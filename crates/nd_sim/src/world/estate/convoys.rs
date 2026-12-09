@@ -90,7 +90,7 @@ impl World {
         let mut escorts = Vec::new();
         for k in 0..n {
             let at = (s - 7.5 * (k as f32 + 1.0)).max(0.0);
-            let id = self.traffic.spawn_car(CitizenId::default(), None, route.clone(), at, s_end, 0);
+            let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Convoy, CitizenId::default(), None, route.clone(), at, s_end, 0);
             if let Some(c) = self.traffic.cars.get_mut(id) {
                 c.model = escort_model();
             }
@@ -98,7 +98,7 @@ impl World {
         }
         let police = police.then(|| {
             let ahead = if route.len() > 1 { (s + 9.0).min(lane_len - 0.5).max(s) } else { s };
-            let id = self.traffic.spawn_car(CitizenId::default(), None, route.clone(), ahead, s_end, 3);
+            let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Convoy, CitizenId::default(), None, route.clone(), ahead, s_end, 3);
             if let Some(c) = self.traffic.cars.get_mut(id) {
                 c.model = police_escort_model();
             }

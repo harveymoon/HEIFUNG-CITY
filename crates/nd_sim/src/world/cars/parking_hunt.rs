@@ -3,81 +3,10 @@
 use super::*;
 
 impl World {
-    /// A vehicle of ours reached the end of its route. True when handled.
-    /// (`step_traffic` in `mod.rs` hands through cars, buses,
-    /// service units, convoys, garbage trucks and lorries elsewhere first.)
-    pub(in crate::world) fn vehicle_arrived(&mut self, car_id: CarId) -> bool {
-        let Some(car) = self.traffic.cars.get(car_id) else { return true };
-        let (errand, owned, citizen) = (car.errand, car.owned, car.citizen);
-        match errand {
-            Errand::Haul { base } => {
-                self.send_back(car_id, base);
-                true
-            }
-            Errand::Return(b) => {
-                self.traffic.remove_car(car_id);
-                if self.buildings.contains_key(b) {
-                    *self.vehicles.fleet_parked.entry(b).or_insert(0) += 1;
-                    self.vehicles.stats.fleet_returned_today += 1;
-                }
-                true
-            }
-            Errand::Leave => {
-                self.traffic.remove_car(car_id);
-                if let Some(vid) = owned {
-                    self.drop_car(vid, CarEvent::Emigrated);
-                }
-                true
-            }
-            // [carlife] Onto the dealer's forecourt, or out of town.
-            Errand::Sale(d) => {
-                self.sale_arrived(car_id, d, owned);
-                true
-            }
-            Errand::Patrol(office) => {
-                self.patrol_arrived(car_id, office);
-                true
-            }
-            Errand::Tow(job) => {
-                self.tow_truck_arrived(car_id, job);
-                true
-            }
-            Errand::Recover(wreck) => {
-                self.recovery_truck_arrived(car_id, wreck);
-                true
-            }
-            Errand::Taxi(cab) => {
-                self.cab_arrived(car_id, cab);
-                true
-            }
-            Errand::Out => {
-                self.out_arrived(car_id);
-                true
-            }
-            Errand::FoodTruck(id) => {
-                self.food_truck_arrived(car_id, id);
-                true
-            }
-            // Its route ends at a highway exit off the map.
-            Errand::Through => {
-                self.traffic.remove_car(car_id);
-                true
-            }
-            Errand::Deliver | Errand::Trip | Errand::Search { .. } | Errand::ToLot(_) | Errand::ToKerb => {
-                if owned.is_some() || self.citizens.contains_key(citizen) {
-                    self.private_arrived(car_id);
-                    true
-                } else {
-                    false
-                }
-            }
-        }
-    }
-
     /// A truck or van done with its job drives back to `base`, or out of
     /// town. With no road to either it holds at the kerb and tries again
     /// (`retire_vehicle`): it no longer vanishes where it stands.
-    pub(super) fn send_back(&mut self, car_id: CarId, base: Option<BuildingId>) {
+    pub(in crate::world) fn send_back(&mut self, car_id: CarId, base: Option<BuildingId>) {
         if let Some(b) = base.filter(|b| self.buildings.contains_key(*b)) {
             if let Some((seg, pt)) = self.truck_stop(b) {
                 if let Some((goal, s_end, _)) = self.traffic.net.nearest_lane_on(seg, pt) {
@@ -122,7 +51,7 @@ impl World {
     }
 
     /// A private car at the end of its route: park it, or go on looking.
-    pub(super) fn private_arrived(&mut self, car_id: CarId) {
+    pub(in crate::world) fn private_arrived(&mut self, car_id: CarId) {
         // [passengers] A stop on the way (a child's school): let them out
         // and drive on.
         if self.traffic.cars.get(car_id).is_some_and(|c| matches!(c.errand, Errand::Trip | Errand::ToLot(_))) && self.drop_off(car_id) {

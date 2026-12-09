@@ -55,27 +55,27 @@ const RING_INNER_LANE: f32 = 4.0;
 /// moving car in a lane it crosses less than this many seconds from the
 /// exit.
 const RING_EXIT_GAP: f32 = 2.0;
-/// [r17-roundabouts] After standing this many seconds at an inner-lane
-/// exit a driver takes any gap it can get: only a moving car about to be
-/// level with it (`RING_EXIT_FORCE` s off) holds it. On a big, busy ring
-/// the outer lane never left a 2 s gap and inner-lane cars stood for many
-/// minutes.
-const RING_EXIT_PATIENCE: f32 = 8.0;
+// [r17-roundabouts] After standing this many seconds at an inner-lane
+// exit a driver takes any gap it can get: only a moving car about to be
+// level with it (`RING_EXIT_FORCE` s off) holds it. On a big, busy ring
+// the outer lane never left a 2 s gap and inner-lane cars stood for many
+// minutes.
+// (RING_EXIT_PATIENCE: `traffic/stuck.rs`, the ladder.)
 const RING_EXIT_FORCE: f32 = 0.7;
 /// Seconds a ring car stands behind a ring that does not move before it
 /// gets off at the arm it is at (`Traffic::bail_off_ring`).
 const RING_BAIL_AFTER: f32 = 20.0;
-/// [r19-jams2] After standing this many seconds (a quarter of a game hour)
-/// at the give-way line of an entry a driver judges the ring by how fast
-/// its cars really go: one standing or crawling round (`RING_CREEP`) is
-/// not about to arrive, and the entry zips in ahead of it (the ring car
-/// then follows it in, see the through-connector case of `ring_wait`).
-/// Judging every ring car as doing at least 2 m/s starved entries for days
-/// on Harvey's day-82 save: two rings joined both ways by one-way streets
-/// (ring 6 -> seg 2032 -> ring 7 -> seg 2033 -> ring 6, by (-330,640) and
-/// (-160,650)) crawled with cars standing at the exits to the full
-/// streets, and the streets' heads stood up to 97 h at the entries.
-const RING_ENTRY_PATIENCE: f32 = 60.0;
+// [r19-jams2] After standing this many seconds (a quarter of a game hour)
+// at the give-way line of an entry a driver judges the ring by how fast
+// its cars really go: one standing or crawling round (`RING_CREEP`) is
+// not about to arrive, and the entry zips in ahead of it (the ring car
+// then follows it in, see the through-connector case of `ring_wait`).
+// Judging every ring car as doing at least 2 m/s starved entries for days
+// on Harvey's day-82 save: two rings joined both ways by one-way streets
+// (ring 6 -> seg 2032 -> ring 7 -> seg 2033 -> ring 6, by (-330,640) and
+// (-160,650)) crawled with cars standing at the exits to the full
+// streets, and the streets' heads stood up to 97 h at the entries.
+// (RING_ENTRY_PATIENCE: `traffic/stuck.rs`, the ladder.)
 const RING_CREEP: f32 = 0.5;
 
 /// The lanes of every roundabout, found when the lane network is rebuilt.
@@ -303,7 +303,7 @@ impl Traffic {
             }
             // Gap acceptance, judged from when this car reaches the line.
             let reach = dist / car.v.max(1.5);
-            let impatient = car.stalled >= RING_ENTRY_PATIENCE;
+            let impatient = car.stuck_at(Rung::RingEntryImpatient);
             return if self.ring_blocks_entry(rn, reach, impatient.then_some(exit).flatten()) { stop } else { RingCall::Go };
         }
         if rn.exits.contains(&conn) {
@@ -315,7 +315,7 @@ impl Traffic {
             }
             // [r17-roundabouts] From a lane further in: across the outer
             // lane(s), giving way to whoever is coming along them.
-            let gap = if car.stalled > RING_EXIT_PATIENCE { RING_EXIT_FORCE } else { RING_EXIT_GAP };
+            let gap = if car.stuck_at(Rung::RingExitImpatient) { RING_EXIT_FORCE } else { RING_EXIT_GAP };
             if self.inner_exit_blocked(rn, conn, dist / car.v.max(1.5), gap) {
                 return stop;
             }
@@ -390,7 +390,7 @@ impl Traffic {
                     let al = &lanes[a as usize];
                     al.cars.last().is_some_and(|&h| {
                         let c = &self.cars[h];
-                        c.route.get(c.idx + 1) == Some(&e) && c.route.get(c.idx) == Some(&a) && c.v < 0.5 && c.stalled >= RING_ENTRY_PATIENCE && !c.entering && al.length - c.s < 6.0
+                        c.route.get(c.idx + 1) == Some(&e) && c.route.get(c.idx) == Some(&a) && c.v < 0.5 && c.stuck_at(Rung::RingEntryImpatient) && !c.entering && al.length - c.s < 6.0
                     })
                 })
         })
@@ -434,7 +434,7 @@ impl Traffic {
             c.route = route;
             c.idx = 0;
             c.s = s;
-            c.cooldown = REROUTE_LANE_CHANGE_AFTER;
+            c.cooldown = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0;
             return true;
         }
         false
@@ -949,9 +949,9 @@ mod tests {
             matches!(t.ring_wait(&car, conn, 3.0), RingCall::Wait(_, _, Wait::Yield))
         };
         assert!(call(0.0, 5.0, 0.3), "just arrived: waits for the crawling ring car");
-        assert!(!call(RING_ENTRY_PATIENCE + 1.0, 5.0, 0.3), "stood a quarter hour: zips in ahead of it");
-        assert!(!call(RING_ENTRY_PATIENCE + 1.0, 5.0, 0.0), "nor waits for one standing");
-        assert!(call(0.0, 12.0, 6.0) && call(RING_ENTRY_PATIENCE + 1.0, 12.0, 6.0), "a ring car coming at speed holds it either way");
+        assert!(!call(stuck::rung_after(stuck::StuckRole::Vehicle, Rung::RingEntryImpatient).0 + 1.0, 5.0, 0.3), "stood a quarter hour: zips in ahead of it");
+        assert!(!call(stuck::rung_after(stuck::StuckRole::Vehicle, Rung::RingEntryImpatient).0 + 1.0, 5.0, 0.0), "nor waits for one standing");
+        assert!(call(0.0, 12.0, 6.0) && call(stuck::rung_after(stuck::StuckRole::Vehicle, Rung::RingEntryImpatient).0 + 1.0, 12.0, 6.0), "a ring car coming at speed holds it either way");
         // Courtesy: the first ring car short of the junction holds back for
         // an entry head left standing, not for one just arrived, and not
         // when it is too close to stop.
@@ -967,8 +967,8 @@ mod tests {
             matches!(t.ring_wait(&ring_car, through, back), RingCall::Wait(_, _, Wait::Yield))
         };
         assert!(!held(0.0, 8.0, 3.0), "an entry just arrived: the ring goes on");
-        assert!(held(RING_ENTRY_PATIENCE + 1.0, 8.0, 3.0), "an entry left standing: the ring car lets it in");
-        assert!(!held(RING_ENTRY_PATIENCE + 1.0, 0.5, 6.0), "too close to stop: it goes on");
+        assert!(held(stuck::rung_after(stuck::StuckRole::Vehicle, Rung::RingEntryImpatient).0 + 1.0, 8.0, 3.0), "an entry left standing: the ring car lets it in");
+        assert!(!held(stuck::rung_after(stuck::StuckRole::Vehicle, Rung::RingEntryImpatient).0 + 1.0, 0.5, 6.0), "too close to stop: it goes on");
     }
 
     #[test]
@@ -1267,6 +1267,7 @@ mod tests {
             c.v = 0.0;
             c.entering = false;
             c.wait = Wait::Yield;
+            c.reason = StopReason::Roundabout;
             c.stalled = 300.0;
         }
         t.insert_sorted(lane, head);

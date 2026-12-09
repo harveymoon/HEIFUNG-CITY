@@ -259,7 +259,7 @@ fn a_lorry_lined_up_at_the_kerb_never_stands_past_its_route_end() {
         assert!(c.s <= c.s_end + 0.01, "s {} past its route end {}", c.s, c.s_end);
     }
     assert_eq!(t.stop_reason(ids[0]), StopReason::Unloading);
-    t.cars[ids[0]].stranded = true;
+    t.cars[ids[0]].set_stranded();
     assert_eq!(t.stop_reason(ids[0]), StopReason::Stranded);
     assert!(t.stop_reason(ids[0]).text(|_| String::new()).starts_with("stranded at the kerb"));
 }
@@ -368,7 +368,7 @@ fn a_car_the_queue_never_lets_out_turns_round() {
     let car = t.spawn_car(CitizenId::default(), None, route, len * 0.5, goal_s, 0);
     assert!(t.cars[car].entering, "no room: it waits at the kerb");
     let mut turned = false;
-    for _ in 0..((KERB_TURN_AFTER + 40.0) / 4.0) as usize {
+    for _ in 0..((stuck::rung_after(stuck::StuckRole::Vehicle, Rung::KerbTurn).0 + 40.0) / 4.0) as usize {
         t.step(4.0, 4);
         if t.cars[car].route[0] == west {
             turned = true;

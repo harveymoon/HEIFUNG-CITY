@@ -129,7 +129,7 @@ impl World {
             let s0 = s0.min(1.0);
             let Some((route, s0, s1)) = self.traffic.net.route_lanes(start_lane, s0, goal, s1) else { continue };
             let color = self.rng.random_range(0..8);
-            let id = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, color);
+            let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Through, CitizenId::default(), None, route, s0, s1, color);
             self.traffic.cars[id].model = crate::vehicle::VehicleModel::through(&mut crate::vehicle::model_rng(self.clock.tick, slotmap::Key::data(&id).as_ffi()));
             self.traffic.cars[id].errand = crate::vehicle::Errand::Through;
             live += 1;
@@ -157,7 +157,7 @@ impl World {
             // Already on the last lane at its very end: it leaves from there.
             let s = if goal == lane { s.min(s1 - 0.5).max(0.0) } else { s };
             if let Some((route, s0, s1)) = self.traffic.net.route_lanes(lane, s, goal, s1) {
-                let id = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, car.color);
+                let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Through, CitizenId::default(), None, route, s0, s1, car.color);
                 let c = &mut self.traffic.cars[id];
                 c.model = car.model;
                 c.errand = crate::vehicle::Errand::Through;

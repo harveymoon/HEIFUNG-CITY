@@ -51,7 +51,8 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
         match (unit, cab) {
             (Some(u), _) => crate::ui::card::title(ui, &format!("{} {} {}  ·  {}", capitalise(u.kind.label()), u.kind.call_sign(), u.number, w.buildings.get(u.station).map_or("", |b| b.name.as_str()))),
             (None, Some(k)) => crate::ui::card::title(ui, &format!("Taxi  ·  cab {}  ·  {}", k.number, car.model.body.label().replace('_', " "))),
-            (None, None) => crate::ui::card::title(ui, &format!("Car  ·  {}", car.model.body.label().replace('_', " "))),
+            // [r33-traffic] What it is, from the sim's one classifier.
+            (None, None) => crate::ui::card::title(ui, &format!("{}  ·  {}", w.vehicle_role(id).label(), car.model.body.label().replace('_', " "))),
         }
         if let Some(k) = cab {
             if let Some(firm) = w.buildings.get(k.company) {

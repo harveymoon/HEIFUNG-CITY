@@ -130,7 +130,7 @@ impl World {
                 let Some((fs, fp)) = self.truck_stop(office) else { continue };
                 let Some((ts, tp)) = self.patrol_target(office) else { continue };
                 let Some((route, s0, s1)) = self.traffic.net.find_route(fs, fp, ts, tp) else { continue };
-                let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 6);
+                let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Patrol, CitizenId::default(), None, route, s0, s1, 6);
                 let c = &mut self.traffic.cars[car];
                 c.model = patrol_model();
                 c.errand = Errand::Patrol(office);
@@ -478,7 +478,7 @@ impl World {
             }
             return;
         };
-        let truck = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 3);
+        let truck = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Tow, CitizenId::default(), None, route, s0, s1, 3);
         let towed = self.vehicles.cars.get(job.car).map_or(BodyType::Sedan, |c| c.model.body);
         // [companies] A local yard's truck in its colours.
         let livery = company.and_then(|c| self.fleet_livery(c, Livery::Utility).map(|l| (l, self.fleet_name(c))));

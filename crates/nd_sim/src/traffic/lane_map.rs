@@ -111,6 +111,22 @@ pub struct RoadLaneWay {
     pub to: (i32, i32),
     pub lanes: u8,
     pub index: u8,
+    /// Which of the pieces between the same two ends (0 for the only one):
+    /// two pieces can join the same two junctions.
+    pub piece: u8,
+    /// The junction the lane runs into, as a driver meets it (`EndJunction`):
+    /// a time learned there is not kept once its arms or lights change.
+    pub end: EndJunction,
+}
+
+/// The junction at a street lane's end as its learned time knows it: how
+/// many arms it has, whether it has signals, and the lane's part there
+/// (main road, give way, stop).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EndJunction {
+    pub arms: u8,
+    pub signals: bool,
+    pub control: u8,
 }
 
 /// [r32-ids] (#16) A lane as it lasts across rebuilds, whatever its id: a
@@ -130,12 +146,25 @@ impl LaneNetwork {
     /// Every lane's lasting key (`LaneWay`), by lane id; `roads` are the
     /// roads these lanes were built from.
     pub fn lane_ways(&self, roads: &RoadNetwork) -> Vec<LaneWay> {
+        // Pieces joining the same two ends, numbered by their way and id.
+        let ends = |a: (i32, i32), b: (i32, i32)| if a <= b { (a, b) } else { (b, a) };
+        let mut twins: HashMap<((i32, i32), (i32, i32)), Vec<(u64, u32)>> = HashMap::new();
+        for (i, s) in roads.segments.iter().enumerate().filter(|(_, s)| s.alive) {
+            twins.entry(ends(cm(roads.node(s.a).pos), cm(roads.node(s.b).pos))).or_default().push((s.way.unwrap_or(0), i as u32));
+        }
+        for v in twins.values_mut() {
+            v.sort_unstable();
+        }
         let road = |l: LaneId| -> Option<RoadLaneWay> {
-            let LaneKind::Road { segment, forward, index } = self.lanes.get(l as usize)?.kind else { return None };
+            let lane = self.lanes.get(l as usize)?;
+            let LaneKind::Road { segment, forward, index } = lane.kind else { return None };
             let s = roads.segments.get(segment.0 as usize)?;
             let (a, b) = (cm(roads.node(s.a).pos), cm(roads.node(s.b).pos));
             let (from, to, lanes) = if forward { (a, b, s.lanes_fwd) } else { (b, a, s.lanes_bwd) };
-            Some(RoadLaneWay { from, to, lanes, index })
+            let piece = twins.get(&ends(a, b)).and_then(|v| v.iter().position(|&(_, i)| i == segment.0)).unwrap_or(0) as u8;
+            let inter = self.node_intersection.get(lane.end_node.0 as usize).and_then(|&i| self.intersections.get(i));
+            let end = EndJunction { arms: inter.map_or(0, |i| i.approaches.min(255) as u8), signals: inter.is_some_and(|i| i.signalized), control: self.control_of(lane) as u8 };
+            Some(RoadLaneWay { from, to, lanes, index, piece, end })
         };
         let shape = |l: &super::Lane| {
             let end = |p: Option<&Vec2>| p.map_or((i32::MIN, i32::MIN), |&p| cm(p));
@@ -196,6 +225,47 @@ mod tests {
         m.for_net(&n);
         assert_eq!(m.lane(&n, 2), Some(&4.0), "binding keeps what was loaded");
         assert_eq!(ron::to_string(&m).unwrap(), "{2:4.0}", "saved as the bare map");
+    }
+
+    /// [r33-traffic] Two pieces joining the same two junctions are two
+    /// roads, each lane its own key; and a junction that gains an arm is a
+    /// new junction for the lanes running into it (their learned times
+    /// were for the old one), not for the lanes running away from it.
+    #[test]
+    fn twin_pieces_and_changed_junctions_get_their_own_keys() {
+        use crate::roads::SegmentId;
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+        roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 0.0)], 1, 1);
+        let mut t = crate::traffic::Traffic::default();
+        t.rebuild(&roads);
+        let before = t.net.lane_ways(&roads);
+        let distinct = |w: &[LaneWay]| w.iter().collect::<std::collections::HashSet<_>>().len();
+        assert_eq!(distinct(&before), before.len(), "one key per lane");
+        // A third arm at (0, 0): the T becomes a crossroads.
+        roads.add_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 200.0)], 1, 1);
+        t.rebuild(&roads);
+        let after = t.net.lane_ways(&roads);
+        let into_cross = |w: &LaneWay| matches!(w, LaneWay::Road(r) if r.to == (0, 0));
+        let away_west = |w: &LaneWay| matches!(w, LaneWay::Road(r) if r.from == (0, 0) && r.to == (-20000, 0));
+        let gone: Vec<_> = before.iter().filter(|w| into_cross(w)).filter(|w| !after.contains(w)).collect();
+        assert_eq!(gone.len(), before.iter().filter(|w| into_cross(w)).count(), "every lane into the changed junction is new: {gone:?}");
+        assert!(before.iter().filter(|w| away_west(w)).all(|w| after.contains(w)), "the lane away from it, to a dead end, is the same lane");
+        // A twin of the west piece, between the same two ends.
+        let west = roads.segments.iter().position(|s| s.alive && roads.node(s.a).pos.x.min(roads.node(s.b).pos.x) < -100.0).expect("the west piece");
+        let mut twin = roads.segments[west].clone();
+        twin.way = Some(9_999);
+        let id = SegmentId(roads.segments.len() as u32);
+        let (a, b) = (twin.a, twin.b);
+        roads.segments.push(twin);
+        roads.nodes[a.0 as usize].segments.push(id);
+        roads.nodes[b.0 as usize].segments.push(id);
+        t.rebuild(&roads);
+        let twins = t.net.lane_ways(&roads);
+        let on = |seg: u32| twins.iter().zip(&t.net.lanes).filter(|(_, l)| matches!(l.kind, LaneKind::Road { segment, .. } if segment.0 == seg)).map(|(w, _)| *w).collect::<Vec<_>>();
+        let (one, two) = (on(west as u32), on(id.0));
+        assert!(!one.is_empty() && !two.is_empty(), "both pieces have lanes");
+        assert!(one.iter().all(|w| !two.contains(w)), "the twins' lanes keep apart: {one:?} {two:?}");
     }
 
     #[test]

@@ -65,6 +65,9 @@ mod substep;
 mod tolls;
 mod vehicle;
 mod why;
+// [r33-traffic] One stuck ladder on one stall clock.
+pub mod stuck;
+use stuck::Rung;
 
 pub use crosswalk::{Hold, PedTraffic, LEADING_WALK_S, PED_CLEARANCE};
 pub use routing::{lane_landmarks, set_lane_landmarks, Detour};
@@ -82,7 +85,7 @@ pub use driver::*;
 use follow::idm_with;
 pub use gridlock::*;
 pub use lane::*;
-pub use lane_map::{new_index, LaneMap, LaneWay, NetBound, RoadLaneWay};
+pub use lane_map::{new_index, EndJunction, LaneMap, LaneWay, NetBound, RoadLaneWay};
 /// [r5-drive] A vehicle's body width, for the player's car to bump into.
 pub use hazard::body_width as hazard_width;
 pub use player::{PlayerCar, PLAYER_HALF_LEN, PLAYER_HALF_WID, PLAYER_LATERAL};
@@ -121,7 +124,6 @@ const RING_CAR_ROOM: f32 = 8.0;
 /// many seconds from the junction, and pushes out anyway after standing
 /// this long (`GIVE_WAY_PATIENCE`, seconds stalled).
 const GIVE_WAY_SECONDS: f32 = 4.0;
-const GIVE_WAY_PATIENCE: f32 = 45.0;
 /// Deceleration (m/s²) a driver plans with to meet a lower speed limit
 /// ahead (a ramp's eased limit, a turn), braking early instead of at the
 /// line.
@@ -251,10 +253,6 @@ const OVERTAKE_GAIN: f32 = 0.6;
 const LC_COOLDOWN: f32 = 4.0;
 /// Sideways speed (m/s) of the drift into the new lane.
 const LC_LATERAL_SPEED: f32 = 0.9;
-/// Seconds a car waits on a full exit (a gridlock ring, a jammed street)
-/// before it looks for another way; a lane change it cannot make (often two
-/// cars that each want the other's full lane) is given up sooner.
-const REROUTE_AFTER: f32 = 40.0;
 /// [rage] A way round a full exit is taken only if it is at most this many
 /// metres, or this share of the drive left, longer (whichever is more):
 /// a far longer one just carries the car back into the jam from another
@@ -263,11 +261,6 @@ const REROUTE_AFTER: f32 = 40.0;
 /// it came to (F18).
 const REROUTE_DETOUR_M: f32 = 350.0;
 const REROUTE_DETOUR_SHARE: f32 = 0.6;
-/// [r19-jams] Traffic seconds (two game hours) standing at the head of a
-/// lane, at a full exit, giving way, or behind a car in the junction that
-/// does not move, after which any way round is taken, however long.
-const STUCK_ANY_WAY: f32 = 480.0;
-const REROUTE_LANE_CHANGE_AFTER: f32 = 10.0;
 /// [r2-traffic] In a re-plan from a stall every vehicle on a lane weighs
 /// this many metres (a queue is time, not distance), and turning back (a
 /// U-turn, a dead end's turning circle) this many: a jammed car went out
@@ -288,30 +281,13 @@ const UTURN_QUEUE_COST: f32 = 30.0;
 /// send it back the same way; at most `AVOID_MAX` remembered.
 const AVOID_SECONDS: f32 = 900.0;
 const AVOID_MAX: usize = 6;
-/// [pt-transit] Seconds a bus stands blocked before it leaves its line to
-/// go another way (round a crash it goes at once).
-const BUS_DETOUR_AFTER: f32 = 240.0;
-/// Seconds a car waits at the kerb before the next driver along lets it
-/// in, if that driver is slow enough to stop comfortably.
-const COURTESY_AFTER: f32 = 15.0;
-/// Seconds two cars stand side by side, each wanting the other's lane,
-/// before they swap places (`Traffic::swap_lanes`).
-const SWAP_AFTER: f32 = 8.0;
 /// Seconds before a car with no other way than the lane change it could
 /// not make looks for one again.
 const SOLID_RETRY: f32 = 2.0;
-/// A vehicle at the kerb whose spot stays covered by standing traffic this
-/// long pulls out into the nearest real gap behind it instead.
-const KERB_SLIDE_AFTER: f32 = 90.0;
 const KERB_SLIDE_REACH: f32 = 80.0;
-/// [r19-jams] Traffic seconds (an hour of game time) at the kerb, not let
-/// in, before a vehicle pulls out the other way (`Traffic::kerb_turn_round`).
-const KERB_TURN_AFTER: f32 = 240.0;
 /// A stalled car tries another way at most this often, doubling the wait
 /// after every try that leaves it standing (from `REROUTE_LANE_CHANGE_AFTER`).
 const REROUTE_BACKOFF_MAX: f32 = 320.0;
-/// Seconds standing still before a vehicle counts in the wait-for graph.
-const WAIT_GRAPH_STALL: f32 = 60.0;
 /// Seconds a car stands at the end of a lane leading off the map, unable to
 /// make the last lane change of its route, before it leaves in its own lane.
 const DEAD_END_GIVE_UP: f32 = 5.0;

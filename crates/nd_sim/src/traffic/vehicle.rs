@@ -51,6 +51,11 @@ pub struct Car {
     /// What held the car back on the last physics step.
     #[serde(default)]
     pub wait: Wait,
+    /// Why it is held up, in plain terms: recorded with `wait` where the
+    /// step decides it (`traffic/why.rs` reads it). Not saved: worked out
+    /// again on load (`Traffic::refresh_reasons`).
+    #[serde(skip)]
+    pub reason: StopReason,
     /// Seconds before the car may change lanes by choice or replan again.
     #[serde(default)]
     pub cooldown: f32,
@@ -69,7 +74,8 @@ pub struct Car {
     /// [r2-traffic] Ways this car gave up on (full exits, turns it could
     /// not get into) and the traffic seconds it still remembers each, so a
     /// re-plan does not send it straight back into them (K52). Lane ids:
-    /// forgotten when the lanes are rebuilt.
+    /// a rebuild carries each to the same lane as built anew and forgets
+    /// the ones that changed (`Traffic::carry_from`).
     #[serde(default)]
     pub avoided: Vec<(LaneId, f32)>,
     /// Squeezing past a left turner waiting at the head of a one-lane
@@ -96,6 +102,12 @@ pub struct Car {
     /// [carlife] The private car this is (`World::vehicles`), if any.
     #[serde(default)]
     pub owned: Option<crate::vehicle::VehicleId>,
+    /// [r33-traffic] What it is (`VehicleRole`), as the fleet that put it
+    /// on the road set it (`Traffic::spawn_vehicle`); unset for the fleets
+    /// that do not yet, and in older saves (`World::vehicle_role` works it
+    /// out).
+    #[serde(default, skip_serializing_if = "crate::vehicle::VehicleRole::is_unset")]
+    pub role: crate::vehicle::VehicleRole,
     /// [carlife] What it is doing beyond its route: looking for a space,
     /// going to be sold, a truck going back to base (`world/cars.rs`).
     #[serde(default)]
@@ -224,6 +236,30 @@ impl Car {
             B::BubbleBus => 1.0,
             B::GarbageTruck | B::PanelTruck | B::BoxVan => 0.6,
             _ => 0.0,
+        }
+    }
+
+    /// The reason a car standing at the kerb on purpose gives: a bus at
+    /// its stop, a private car pulled over, a lorry unloading, or one with
+    /// nowhere it can drive.
+    pub(super) fn dwell_reason(&self) -> StopReason {
+        if self.stranded {
+            StopReason::Stranded
+        } else if self.bus.is_some() {
+            StopReason::BusStop
+        } else if self.cargo.is_none() && self.owned.is_some() {
+            StopReason::PulledOver
+        } else {
+            StopReason::Unloading
+        }
+    }
+
+    /// [r5-fixes] Standing at the kerb with nowhere it can drive (a new
+    /// route clears it): its reason says so from now.
+    pub fn set_stranded(&mut self) {
+        self.stranded = true;
+        if self.hold > 0.0 || self.wait == Wait::Dwell {
+            self.reason = StopReason::Stranded;
         }
     }
 

@@ -196,6 +196,9 @@ impl Traffic {
                     // stood at is forgotten with them.
                     car.drive.stopped_at = None;
                     car.drive.lane = Some(lane);
+                    // The ways it gave up on, on the lanes as built now (a
+                    // lane that changed is a new way, tried afresh).
+                    car.avoided.retain_mut(|(l, _)| same(*l).map(|n| *l = n).is_some());
                     if rerouted {
                         car.age = 0.0;
                         report.rerouted += 1;

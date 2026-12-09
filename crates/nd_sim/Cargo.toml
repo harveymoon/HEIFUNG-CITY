@@ -560,9 +560,5 @@ name = "r31_people_probe"
 required-features = ["probes"]
 
 [[example]]
-name = "r32_ids_probe"
-required-features = ["probes"]
-
-[[example]]
 name = "r33_edit_probe"
 required-features = ["probes"]

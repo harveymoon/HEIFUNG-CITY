@@ -179,7 +179,7 @@ impl Traffic {
                 let forced = lane.length - c.s < 8.0 && c.v < 1.0;
                 if self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() {
                     self.change_lane(id, target, None);
-                } else if forced && c.stalled > SWAP_AFTER {
+                } else if forced && c.stuck_at(Rung::Swap) {
                     self.swap_lanes(id, target);
                 }
                 continue;

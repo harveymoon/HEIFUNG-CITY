@@ -46,12 +46,6 @@ const USUAL_RATE: f32 = 0.05;
 /// How much a lane's usual time counts where it has no fresh one.
 const USUAL_WEIGHT: f32 = 0.5;
 
-/// A near-lane route longer than this times the crow distance, and
-/// `ETA_DETOUR_SLACK` metres on, is checked against both sides of the
-/// street (`drive_eta_secs`).
-const ETA_DETOUR: f32 = 1.6;
-const ETA_DETOUR_SLACK: f32 = 150.0;
-
 /// [r26-traffic] Where a drive will end and what parking there costs.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::world) struct ParkPlan {
@@ -126,14 +120,13 @@ impl World {
         })
     }
 
-    /// [r26-traffic] The route a car pulling out at `from` takes to `to`:
-    /// exactly as `drive_from_spot_with` plans it (`either`: off either
-    /// side of a two-way street, to either side at the far end). (Tests
-    /// compare the ETA's route with it.)
+    /// [r26-traffic] The route a private car pulling out at `from` takes
+    /// to `to` (`either`: it may use either side of the street): the one
+    /// `plan_route` gives the ETA and the drive alike. (Tests compare the
+    /// ETA's route with it.)
     #[cfg(test)]
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
-        let best = if either { self.route_either_side(from.0, from.1, to.0, to.1) } else { None };
-        best.or_else(|| self.route_any_lane(from.0, from.1, to.0, to.1))
+        self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, None, either) })
     }
 
     /// [r26-traffic] Metres along `route` from `s0` on its first lane to
@@ -275,7 +268,7 @@ impl World {
     /// a few minutes' old answer for the same two 100 m cells stands
     /// (`EtaCache`, and `fresh`: the ones worked out for this trip so far).
     /// `None`: no route.
-    pub(in crate::world) fn drive_eta_secs(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool, fresh: &mut EtaFresh) -> Option<f32> {
+    pub(in crate::world) fn drive_eta_secs(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), profile: VehicleProfile, fresh: &mut EtaFresh) -> Option<f32> {
         let key = (eta_cell(from.1), eta_cell(to.1));
         if let Some(&(t, s)) = self.vehicles.eta.map.get(&key) {
             if self.clock.tick.saturating_sub(t) < ETA_TTL {
@@ -285,28 +278,10 @@ impl World {
         if let Some(&(_, s)) = fresh.iter().find(|(k, _)| *k == key) {
             return Some(s);
         }
-        // One search, from the near lane: the either-side planning takes up
-        // to four, and was three quarters of the choice's time on DC2. Only
-        // when that route goes the long way round (a loop round the block to
-        // turn, a far side it cannot reach) are both sides searched, as the
-        // car at the wheel will (`drive_route` with `either`): else the ETA
-        // timed a loop the driver never drives and the car lost short trips.
-        // [r32-ids] The near-lane search is kept for the either-side
-        // planning, which tries that same pair first.
-        let near = crate::prof!("eta_route", self.traffic.net.find_route(from.0, from.1, to.0, to.1));
-        let (route, s0, s1) = match &near {
-            Some(r) => r.clone(),
-            None => crate::prof!("eta_route_any", self.route_off_any_lane(from.0, from.1, to.0, to.1))?,
-        };
-        let mut s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
-        if either && self.route_length(&route, s0, s1) > from.1.distance(to.1) * ETA_DETOUR + ETA_DETOUR_SLACK {
-            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side_from(from.0, from.1, to.0, to.1, Some(&near))) {
-                // (The near route again: its time is the one worked out.)
-                if (&r2, a, b) != (&route, s0, s1) {
-                    s = s.min(self.route_eta(&r2, a, b));
-                }
-            }
-        }
+        // [r33-traffic] (Step 8.3, #17) The route the vehicle will drive,
+        // from the same plan as the drive itself.
+        let (route, s0, s1) = crate::prof!("eta_route", self.plan_route(RouteRequest { from, to, profile }))?;
+        let s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
         fresh.push((key, s));
         Some(s)
     }
@@ -319,16 +294,16 @@ impl World {
     pub(in crate::world) fn car_trip_eta(&self, driver: CitizenId, vid: VehicleId, target: BuildingId, door: Vec2, lots: bool, either: bool, fresh: &mut EtaFresh) -> Option<(f32, ParkPlan)> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let from = self.spot_exit(&spot)?;
-        let either = either && spot.kind != ParkKind::Ferry;
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either);
         let secs = self.config.traffic_seconds_per_tick.max(0.1);
         let plan = crate::prof!("plan_parking", self.plan_parking(driver, target, door, lots, spot.building))?;
-        if let Some(s) = self.drive_eta_secs(from, plan.stop, either, fresh) {
+        if let Some(s) = self.drive_eta_secs(from, plan.stop, profile, fresh) {
             return Some((s / secs, plan));
         }
         // No way into that car park: to the destination's stop, and the hunt.
         if plan.lot.is_some() {
             let plan = self.plan_parking(driver, target, door, false, None)?;
-            return self.drive_eta_secs(from, plan.stop, either, fresh).map(|s| (s / secs, plan));
+            return self.drive_eta_secs(from, plan.stop, profile, fresh).map(|s| (s / secs, plan));
         }
         None
     }
@@ -337,7 +312,8 @@ impl World {
     /// on the nearest street cars use) to `target`'s stop: a cab's ride.
     pub(in crate::world) fn point_eta_secs(&self, from: (SegmentId, Vec2), target: BuildingId, fresh: &mut EtaFresh) -> Option<f32> {
         let to = self.car_stop(target)?;
-        self.drive_eta_secs(from, to, true, fresh)
+        // A cab pulls out off the near lane, as it will drive.
+        self.drive_eta_secs(from, to, VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, None, true), fresh)
     }
 
     /// [r26-traffic] Keep the ETAs a mode choice worked out, and once every

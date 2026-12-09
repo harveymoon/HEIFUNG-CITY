@@ -81,7 +81,9 @@ impl Traffic {
 
     /// Gap, leader speed and the reason for a car with no leader on its
     /// own lane: look down the route for the next car or a red light.
-    pub(super) fn lookahead(&self, car: &Car, lane: &Lane) -> (f32, f32, Wait, Option<LaneId>) {
+    /// With the stop reason where this decides it (who it gives way to;
+    /// `None`: the reason follows from the wait and the blocker).
+    pub(super) fn lookahead(&self, car: &Car, lane: &Lane) -> (f32, f32, Wait, Option<LaneId>, Option<StopReason>) {
         let mut dist = lane.length - car.s;
         let route = &car.route;
         let mut prev = route[car.idx];
@@ -95,7 +97,7 @@ impl Traffic {
             let nl = &self.net.lanes[next as usize];
             if nl.is_connector() && nl.blocked {
                 // [driving] A takeover holds the junction.
-                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Blocked, None);
+                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Blocked, None, Some(StopReason::Takeover));
             }
             if nl.is_connector() && !nl.green {
                 // [driving] Late ambers and reds, by temperament.
@@ -103,7 +105,7 @@ impl Traffic {
                     run = Some(next);
                 } else {
                     // Stop line just before the lane ends; the min gap keeps the nose clear.
-                    return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Signal, None);
+                    return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Signal, None, None);
                 }
             }
             // Do not enter a junction unless the exit lane has room: this is
@@ -114,7 +116,7 @@ impl Traffic {
                     let ring = self.net.rings.nodes.contains_key(&node);
                     if ring {
                         match self.ring_wait(car, next, dist) {
-                            roundabout::RingCall::Wait(gap, v, why) => return (gap, v, why, None),
+                            roundabout::RingCall::Wait(gap, v, why) => return (gap, v, why, None, (why == Wait::Yield).then_some(StopReason::Roundabout)),
                             roundabout::RingCall::Go => ring_go = true,
                         }
                     }
@@ -124,20 +126,25 @@ impl Traffic {
                         // movement crosses or merges into this one's
                         // (`traffic/conflict.rs`).
                         let barging = run.is_some() || car.drive.profile.ignores_signals;
-                        if !barging && Self::gives_way_here(ring, inter, lane) && (self.legacy_rules() || dist < Self::give_way_reach(car)) && self.give_way_at(car, lane, next, inter, approach).is_some() {
-                            return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
+                        if !barging && Self::gives_way_here(ring, inter, lane) && (self.legacy_rules() || dist < Self::give_way_reach(car)) {
+                            if let Some((rule, to)) = self.give_way_at(car, lane, next, inter, approach) {
+                                let why = if ring {
+                                    StopReason::Roundabout
+                                } else if rule == super::conflict::YieldRule::Oncoming { StopReason::TurningLeft { to } } else { StopReason::GiveWay { to } };
+                                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None, Some(why));
+                            }
                         }
                     }
                 }
                 if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go) {
                     if self.exit_blocked(nl, exit, self.at_junction(nl)) {
-                        return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None);
+                        return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
                     }
                 }
             }
             if let Some(&first) = nl.cars.first() {
                 let lead = &self.cars[first];
-                return (dist + lead.s - lead.length(), lead.v, Wait::Leader, run);
+                return (dist + lead.s - lead.length(), lead.v, Wait::Leader, run, None);
             }
             dist += nl.length;
             if dist > LOOKAHEAD {
@@ -145,7 +152,7 @@ impl Traffic {
             }
             prev = next;
         }
-        (LOOKAHEAD * 2.0, ROAD_SPEED, Wait::Free, run)
+        (LOOKAHEAD * 2.0, ROAD_SPEED, Wait::Free, run, None)
     }
 
     /// [r23-roads] (GAP-6) Is a car coming along the main road into

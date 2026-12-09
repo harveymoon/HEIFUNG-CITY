@@ -738,7 +738,7 @@ impl World {
                 self.rescue_trapped(car_id);
                 self.traffic.pull_in_queued(car_id, STRANDED_RETRY_SECONDS);
                 if let Some(c) = self.traffic.cars.get_mut(car_id) {
-                    c.stranded = true;
+                    c.set_stranded();
                 }
             }
             return;

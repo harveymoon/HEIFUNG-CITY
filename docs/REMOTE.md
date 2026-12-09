@@ -1156,7 +1156,7 @@ defaults to 100 m then. Filters (substring match on strings, case-insensitive):
 - buildings: `land_use`, `tier`, `business_kind` ("grocery", "parts fab", ...), `name`,
   `under_construction`, `plant`, `rail`, `depot`, `dilapidated` (worn: condition under 0.3; the old name `derelict` still works)
 - lots: `land_use`, `vacant`, `park`, `min_area`
-- cars: `kind` (car, bus, truck); trains: `kind` (passenger, freight). Train rows carry `headcode`;
+- cars: `kind` ([r33-traffic] `World::vehicle_role`: car, bus, truck, emergency, garbage, taxi, through, van, patrol, tow, food_truck, city, convoy, moto, other); trains: `kind` (passenger, freight). Train rows carry `headcode`;
   metro_trains rows: `id`, `headcode`, `line_name`, `pos`, `passengers`, `dwelling`
 - bots (also `delivery_bots`): `shop` (the owning shop's name). Rows: `id`, `name` ("Lucky Bodega bot #2"),
   `shop`, `pos`, `returning`.

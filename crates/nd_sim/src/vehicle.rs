@@ -816,6 +816,112 @@ impl OwnedCar {
     }
 }
 
+/// [r33-traffic] (refactor Step 8.2, #4) What a vehicle on the road is: who
+/// runs it and so what it does at the end of a route, what happens to it
+/// when it goes, and what it is called. `World::vehicle_role` is the one
+/// place it is worked out (`world/vehicles/`); the fleets that set it when
+/// they put the vehicle on the road (`Traffic::spawn_vehicle`) keep it on
+/// the car (`Car::role`). What the vehicle is doing right now is its
+/// `Errand`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VehicleRole {
+    /// Not kept on the car: worked out from what it is doing
+    /// (`World::vehicle_role`). Every vehicle from before roles were kept.
+    #[default]
+    Unset,
+    /// A household's car: with its driver, or moving by itself (parking
+    /// itself, sold, delivered, leaving town).
+    Private,
+    /// A bus on a line.
+    Bus,
+    /// A lorry carrying freight between businesses.
+    Lorry,
+    /// A fire engine, police car or ambulance of a station.
+    Emergency,
+    /// A garbage truck on its round.
+    Garbage,
+    /// A cab of a taxi company.
+    Taxi,
+    /// Through traffic, from beyond the map to beyond it.
+    Through,
+    /// A business's van or truck out on a job, or back to base.
+    Van,
+    /// A parking enforcement car on its rounds.
+    Patrol,
+    /// A tow truck on a parking job.
+    Tow,
+    /// A tow truck fetching a wreck from the road.
+    Recovery,
+    /// A food truck going to a pitch or home.
+    FoodTruck,
+    /// A city vehicle with nowhere left in town, driving off the map.
+    CityOut,
+    /// A car escorting a tycoon's convoy.
+    Convoy,
+    /// A car fleeing the police.
+    Fugitive,
+    /// A passenger's car or cab to or from the airport terminal.
+    Airport,
+    /// An away fan's car driving to the ground.
+    Fan,
+    /// A rider from out of town in a moto pack.
+    MotoPack,
+    /// Anything else (a street-takeover outsider, a vehicle another system
+    /// tracks by car id).
+    Other,
+}
+
+impl VehicleRole {
+    pub fn is_unset(&self) -> bool {
+        *self == VehicleRole::Unset
+    }
+
+    /// A short machine name, for the remote API (`car_kind`).
+    pub fn key(self) -> &'static str {
+        match self {
+            VehicleRole::Unset | VehicleRole::Other => "other",
+            VehicleRole::Private | VehicleRole::Fugitive | VehicleRole::Airport | VehicleRole::Fan => "car",
+            VehicleRole::Bus => "bus",
+            VehicleRole::Lorry => "truck",
+            VehicleRole::Emergency => "emergency",
+            VehicleRole::Garbage => "garbage",
+            VehicleRole::Taxi => "taxi",
+            VehicleRole::Through => "through",
+            VehicleRole::Van => "van",
+            VehicleRole::Patrol => "patrol",
+            VehicleRole::Tow | VehicleRole::Recovery => "tow",
+            VehicleRole::FoodTruck => "food_truck",
+            VehicleRole::CityOut => "city",
+            VehicleRole::Convoy => "convoy",
+            VehicleRole::MotoPack => "moto",
+        }
+    }
+
+    /// What it is, in plain words, for a card title: "Through traffic".
+    pub fn label(self) -> &'static str {
+        match self {
+            VehicleRole::Unset | VehicleRole::Other | VehicleRole::Private => "Car",
+            VehicleRole::Bus => "Bus",
+            VehicleRole::Lorry => "Delivery truck",
+            VehicleRole::Emergency => "Emergency vehicle",
+            VehicleRole::Garbage => "Garbage truck",
+            VehicleRole::Taxi => "Taxi",
+            VehicleRole::Through => "Through traffic",
+            VehicleRole::Van => "Work van",
+            VehicleRole::Patrol => "Parking patrol",
+            VehicleRole::Tow => "Tow truck",
+            VehicleRole::Recovery => "Recovery truck",
+            VehicleRole::FoodTruck => "Food truck",
+            VehicleRole::CityOut => "City vehicle leaving town",
+            VehicleRole::Convoy => "Convoy escort",
+            VehicleRole::Fugitive => "Fleeing car",
+            VehicleRole::Airport => "Airport car",
+            VehicleRole::Fan => "Away fan's car",
+            VehicleRole::MotoPack => "Moto pack rider",
+        }
+    }
+}
+
 /// What a vehicle on the road is doing beyond driving its route. The
 /// lifecycle (`world/cars.rs`) reads it when the vehicle arrives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

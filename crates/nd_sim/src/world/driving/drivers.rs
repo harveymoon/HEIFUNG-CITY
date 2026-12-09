@@ -187,64 +187,6 @@ impl World {
         }
     }
 
-    /// A vehicle in a few words, for the inspector and the remote API:
-    /// "Mara Voss's hatchback", "bus on Line 2", "delivery truck".
-    pub fn car_label(&self, id: CarId) -> String {
-        let Some(c) = self.traffic.cars.get(id) else { return "a vehicle that has gone".into() };
-        if let Some(bus) = &c.bus {
-            return match self.transit.routes.get(bus.route) {
-                Some(r) => format!("bus on {}", r.name),
-                None => "a bus".into(),
-            };
-        }
-        if c.cargo.is_some() {
-            return "delivery truck".into();
-        }
-        let body = c.model.body.label().replace('_', " ");
-        // [r2-traffic] A wreck in the road says so, whoever it was (K45:
-        // "queued behind an suv passing through" was a write-off).
-        if let Some(cr) = c.drive.crash {
-            let what = if cr.wrecked { "wrecked" } else { "crashed" };
-            return match self.citizens.get(c.citizen) {
-                Some(p) => format!("{}'s {what} {body}", p.name),
-                None => format!("a {what} {body}"),
-            };
-        }
-        // [r19-flagsS] (Harvey FL13: a cab read "a sedan passing through")
-        // A taxi says whose it is.
-        if let crate::vehicle::Errand::Taxi(cab) = c.errand {
-            if let Some(k) = self.taxis.cabs.get(cab) {
-                let firm = self.buildings.get(k.company).map_or("a cab company".to_string(), |b| b.name.clone());
-                return format!("{firm} taxi (cab {})", k.number);
-            }
-            return format!("a taxi {body}");
-        }
-        match self.citizens.get(c.citizen) {
-            Some(p) => format!("{}'s {body}", p.name),
-            None if c.siren || self.services.unit_of_car(id).is_some() => format!("emergency {body}"),
-            // [r13-leftovers] City vehicles another system tracks by car
-            // id read "passing through" before.
-            None if self.society.trash.truck_of_car(id).is_some() => format!("{} on its round", crate::names::a(&body)),
-            None if self.estate.convoys.iter().any(|v| v.escorts.contains(&id) || v.police == Some(id)) => format!("{} in a convoy", crate::names::a(&body)),
-            // [moto] A rider from out of town in a moto pack.
-            None if c.drive.gang.is_some_and(|g| g.pack) => format!("{} with the moto pack", crate::names::a(&body)),
-            None => {
-                let an = if body.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-                match c.errand {
-                    // [carlife] Sold, on its way to the dealer or the trade.
-                    crate::vehicle::Errand::Sale(_) => format!("a used {body} being sold"),
-                    crate::vehicle::Errand::Deliver => format!("{an} {body} being delivered"),
-                    crate::vehicle::Errand::Through => format!("{an} {body} passing through"),
-                    // [tow] Tow trucks, parking patrols and vans on a job.
-                    crate::vehicle::Errand::Tow(_) | crate::vehicle::Errand::Recover(_) => format!("{an} {body} on a call"),
-                    crate::vehicle::Errand::Patrol(_) | crate::vehicle::Errand::Haul { .. } | crate::vehicle::Errand::Return(_) | crate::vehicle::Errand::Out => format!("{an} {body}"),
-                    _ if c.owned.is_some() => format!("{an} {body}"),
-                    _ => format!("{an} {body} passing through"),
-                }
-            }
-        }
-    }
-
     /// Drivers seething in traffic right now (anger at least a half).
     pub fn angry_drivers_now(&self) -> usize {
         self.traffic.cars.values().filter(|c| c.drive.anger >= 0.5).count()

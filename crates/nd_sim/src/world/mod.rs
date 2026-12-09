@@ -83,6 +83,9 @@ mod nature_park_tests;
 #[cfg(test)]
 mod stairs_tests;
 mod cars;
+// [r33-traffic] What each vehicle is, and its end of route.
+mod vehicles;
+use vehicles::{RouteRequest, VehicleProfile};
 mod chases;
 mod enforcement;
 /// [camera] Gifts from the treasury; the places that are someone's.

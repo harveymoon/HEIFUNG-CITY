@@ -648,7 +648,7 @@ impl World {
         t.dest = to.1;
         match route {
             Some((lanes, s0, s1)) if from.distance(to.1) > 8.0 => {
-                let car = self.traffic.spawn_car(CitizenId::default(), None, lanes, s0, s1, 0);
+                let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Garbage, CitizenId::default(), None, lanes, s0, s1, 0);
                 self.traffic.cars[car].model = truck_model(hauler, number);
                 // [companies] A local company's truck in its colours.
                 if let Hauler::Company(b) = hauler {

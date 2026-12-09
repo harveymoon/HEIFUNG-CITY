@@ -460,6 +460,7 @@ fn a_rider_crossing_ignores_a_closed_twin_crosswalk() {
         c.v = 0.0;
         c.stalled = 900.0;
         c.wait = crate::traffic::Wait::Yield;
+        c.reason = crate::traffic::StopReason::Pedestrians { crossing: Some(twin_cr) };
     }
     let mut holds = std::collections::BTreeMap::new();
     holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: twin_cr }]);

@@ -260,7 +260,7 @@ impl Traffic {
             // exit full: giving way to it for good locked two junctions by
             // the ramp at (70,430) on Harvey's day-81 save, each approach
             // waiting on a box car that waited for the other's queue.
-            return o.v >= 0.5 || o.stalled < WAIT_GRAPH_STALL;
+            return o.v >= 0.5 || !o.stuck_at(Rung::BoxStanding);
         }
         o.v >= 0.5 && !o.crashed()
     }
@@ -387,13 +387,13 @@ impl Traffic {
             if let Some(o) = self.box_conflict(conn) {
                 return Some((YieldRule::Box, Some(o)));
             }
-            let side = matches!(me, Control::GiveWay | Control::Stop) && car.stalled < GIVE_WAY_PATIENCE;
+            let side = matches!(me, Control::GiveWay | Control::Stop) && !car.stuck_at(Rung::GiveWayImpatient);
             if side {
                 if let Some(o) = self.main_road_conflict(inter, approach, conn) {
                     return Some((YieldRule::MainRoad, Some(o)));
                 }
             }
-            if me == Control::Major && nl.turn < 0 && car.stalled < GIVE_WAY_PATIENCE {
+            if me == Control::Major && nl.turn < 0 && !car.stuck_at(Rung::GiveWayImpatient) {
                 if let Some(o) = self.oncoming_conflict(inter, approach, conn) {
                     return Some((YieldRule::Oncoming, Some(o)));
                 }
@@ -419,15 +419,15 @@ impl Traffic {
             if me == Control::Stop && car.drive.stopped_at != Some(prev) {
                 return Some((YieldRule::Stop, None));
             }
-            let busy = inter.connectors.iter().filter(|&&(_, ap)| ap != approach).flat_map(|&(lid, _)| lanes[lid as usize].cars.iter().copied()).find(|&o| self.cars[o].v >= 0.5 || self.cars[o].stalled < WAIT_GRAPH_STALL);
+            let busy = inter.connectors.iter().filter(|&&(_, ap)| ap != approach).flat_map(|&(lid, _)| lanes[lid as usize].cars.iter().copied()).find(|&o| self.cars[o].v >= 0.5 || !self.cars[o].stuck_at(Rung::BoxStanding));
             if busy.is_some() {
                 return Some((YieldRule::Box, busy));
             }
-            let side = matches!(me, Control::GiveWay | Control::Stop) && car.stalled < GIVE_WAY_PATIENCE;
+            let side = matches!(me, Control::GiveWay | Control::Stop) && !car.stuck_at(Rung::GiveWayImpatient);
             if side && self.main_road_coming(inter, approach) {
                 return Some((YieldRule::MainRoad, self.main_road_coming_car(inter, approach)));
             }
-            if me == Control::Major && nl.turn < 0 && car.stalled < GIVE_WAY_PATIENCE && self.oncoming(inter, approach) {
+            if me == Control::Major && nl.turn < 0 && !car.stuck_at(Rung::GiveWayImpatient) && self.oncoming(inter, approach) {
                 return Some((YieldRule::Oncoming, self.oncoming_car(inter, approach)));
             }
             return None;
