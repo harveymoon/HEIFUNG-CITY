@@ -106,6 +106,7 @@ fn main() {
             let mut w = World::read_save(path).expect("load");
             println!("pop {} buildings {} cars {} walk nodes {} tow jobs {}", w.citizens.len(), w.buildings.len(), w.traffic.cars.len(), w.walk.nodes.len(), w.enforcement.jobs.len());
             let _ = nd_sim::prof::take();
+            nd_sim::work::enable(true);
             let mut times: Vec<f64> = Vec::new();
             // [r6-perf] Each tick's sections, added up here, so a slow tick
             // can say where it went.
