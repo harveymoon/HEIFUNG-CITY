@@ -261,8 +261,26 @@ impl ForestField {
     }
 }
 
-/// The species for a plant at a site, `r` a 0..1 hash.
+/// The species for a plant at a site, `r` a 0..1 hash: the wild family
+/// ([`wild_kind`]) refined by a second hash into the realism pass's
+/// species ([r34-trees]: temperate woods of oaks and limes with pines on
+/// the dry ground, tropical woods with figs and banyans, Joshua-tree
+/// yuccas among the desert's cacti).
 pub fn species(flora: Flora, cover: Cover, site: &Site, r: f32) -> Species {
+    let r2 = (r * 7.31 + 0.17).fract();
+    let high = site.height > 60.0 || site.slope > 0.5 || site.relief > 3.0;
+    match (wild_kind(flora, cover, site, r), flora) {
+        (Species::Broadleaf, Flora::Leafy) if r2 < 0.38 => Species::Oak,
+        (Species::Conifer, Flora::Leafy | Flora::Conifers) if !high && site.water > 40.0 && r2 < 0.4 => Species::Pine,
+        (Species::Broadleaf, Flora::Palms) if r2 < 0.3 => Species::Fig,
+        (Species::Broadleaf, Flora::Palms) if r2 < 0.4 && cover >= Cover::Grove => Species::Banyan,
+        (Species::Cactus, Flora::Dry) if r2 < 0.45 => Species::Yucca,
+        (sp, _) => sp,
+    }
+}
+
+/// The wild family for a plant at a site, `r` a 0..1 hash.
+fn wild_kind(flora: Flora, cover: Cover, site: &Site, r: f32) -> Species {
     let wet = site.water < 40.0;
     let coast = site.water < 70.0;
     let high = site.height > 60.0 || site.slope > 0.5 || site.relief > 3.0;
@@ -404,13 +422,21 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
     let (forest, grove) = (cover == Cover::Forest, cover == Cover::Grove);
     let pick = |f: (f32, f32), g: (f32, f32), o: (f32, f32)| if forest { f } else if grove { g } else { o };
     let (h, r) = match sp {
-        Species::Broadleaf | Species::Ball => {
+        Species::Broadleaf | Species::Ball | Species::Oak | Species::Plane | Species::Fig | Species::Banyan => {
             let (h0, dh) = pick((16.0, 12.0), (14.0, 10.0), (10.0, 10.0));
             let (r0, dr) = pick((0.13, 0.07), (0.17, 0.08), (0.3, 0.15));
             let h = h0 + a * dh;
-            (h, h * (r0 + b * dr))
+            // [r34-trees] Oaks, figs and banyans spread wider than the
+            // limes and maples (a grown oak 0.8-1.2 x its height across,
+            // RHS; a banyan's crown far wider than tall).
+            let wide = match sp {
+                Species::Oak | Species::Fig => 1.2,
+                Species::Banyan => 1.5,
+                _ => 1.0,
+            };
+            (h, h * (r0 + b * dr) * wide)
         }
-        Species::Conifer => {
+        Species::Conifer | Species::Pine => {
             let (h0, dh) = pick((16.0, 14.0), (14.0, 12.0), (10.0, 12.0));
             let h = h0 + a * dh;
             (h, h * (if forest { 0.1 } else { 0.13 } + b * 0.07))
@@ -428,13 +454,16 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
         Species::Dead if flora == Flora::Dry => (4.0 + a * 7.8, 0.0),
         Species::Dead => (5.0 + a * 13.0, 0.0),
         Species::Cactus => (3.0 + a * 9.0, 0.16 + b * 0.16),
+        // [r34-trees] Joshua trees 4.5-12 m, arms reaching 1.5-4 m (US
+        // National Park Service, Joshua Tree NP).
+        Species::Yucca => (4.5 + a * 7.5, 1.5 + b * 2.5),
         Species::Bush => {
             let h = 0.6 + a * 1.9;
             (h, h * (0.5 + b * 0.4))
         }
     };
     let k = match (flora, sp) {
-        (_, Species::Bush | Species::Cactus | Species::Acacia) => 1.0,
+        (_, Species::Bush | Species::Cactus | Species::Acacia | Species::Yucca) => 1.0,
         (Flora::Conifers, _) => 0.8,
         (Flora::Moss, _) => 0.3,
         _ => 1.0,
@@ -582,7 +611,7 @@ pub fn triangles_of(sp: Species) -> (usize, usize) {
     static TABLE: OnceLock<Vec<(Species, usize, usize)>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let pal = Palette::default();
-        [Species::Broadleaf, Species::Conifer, Species::Palm, Species::Birch, Species::Acacia, Species::Dead, Species::Cactus, Species::Bush]
+        [Species::Broadleaf, Species::Oak, Species::Plane, Species::Fig, Species::Banyan, Species::Pine, Species::Yucca, Species::Conifer, Species::Palm, Species::Birch, Species::Acacia, Species::Dead, Species::Cactus, Species::Bush]
             .into_iter()
             .map(|sp| {
                 let s = TreeSpot { p: Vec2::new(3.3, 7.1), y: 0.0, species: sp, h: 6.0, canopy: 3.0, tint: 0.5, cover: Cover::Grove };
@@ -739,7 +768,9 @@ mod tests {
     fn species_follow_the_climate() {
         let site = Site { height: 0.0, water: 1e4, slope: 0.0, relief: 0.0 };
         let kinds = |fl: Flora| (0..100).map(|k| species(fl, Cover::Forest, &site, k as f32 / 100.0)).collect::<Vec<_>>();
-        assert!(kinds(Flora::Conifers).iter().filter(|s| **s == Species::Conifer).count() > 70);
+        assert!(kinds(Flora::Conifers).iter().filter(|s| matches!(**s, Species::Conifer | Species::Pine)).count() > 70);
+        assert!(kinds(Flora::Leafy).iter().any(|s| *s == Species::Oak));
+        assert!(kinds(Flora::Dry).iter().any(|s| *s == Species::Yucca));
         assert!(kinds(Flora::Dry).iter().any(|s| *s == Species::Cactus));
         assert!(kinds(Flora::Palms).iter().any(|s| *s == Species::Palm));
         let coast = Site { water: 20.0, ..site };

@@ -962,7 +962,7 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
                             // [sc-nature] [tree-size] An avenue tree 10 m tall, crown 6 m across
                             // (young avenue limes/planes, Urban Tree Database);
                             // was a 7 m tree with a 2.3 m crown.
-                            crate::trees::climate_tree(g, pal, w, 10.0, 3.0, mul(pal.foliage, 0.95));
+                            crate::trees::park_tree(g, pal, w, 10.0, 3.0, mul(pal.foliage, 0.95));
                             placed.push((w, 3.0));
                         }
                     }
@@ -1040,7 +1040,7 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
         };
         if tk == Species::Broadleaf {
             // [tree-size] The park tree sized above (Urban Tree Database).
-            crate::trees::climate_tree(g, pal, w, h, canopy, leaf);
+            crate::trees::park_tree(g, pal, w, h, canopy, leaf);
         } else {
             crate::trees::tree(g, w, 0.0, tk, h, canopy, if tk == Species::Dead { mul(pal.bark, 0.8) } else { pal.bark }, leaf);
         }
@@ -1301,7 +1301,7 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
         // [sc-nature] [tree-size] A grown tree on the pond's island
         // (alder or willow by water, 8-12 m; RHS), 9 m with a crown up to
         // 6 m across, inside the pond. Was 6.8 m, crown 2.3 m.
-        crate::trees::climate_tree(g, pal, island, 9.0, 3.0f32.min(r * 0.55 - 0.3).max(1.2), pal.foliage);
+        crate::trees::park_tree(g, pal, island, 9.0, 3.0f32.min(r * 0.55 - 0.3).max(1.2), pal.foliage);
     }
 }
 

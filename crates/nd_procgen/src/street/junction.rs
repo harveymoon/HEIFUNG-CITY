@@ -640,7 +640,9 @@ mod tests {
                 // Nothing over the carriageway but the flush panel and
                 // rails; no ballast or sleepers on the pavements either
                 // (trees and benches stand on them).
-                if p[0].abs() < road - 0.05 && p[2].abs() < 6.0 {
+                // ([r34-trees] A street tree's limbs reach over the road
+                // above the headroom it is pruned to.)
+                if p[0].abs() < road - 0.05 && p[2].abs() < 6.0 && !(s == Wood && p[1] >= crate::trees::ROAD_HEADROOM - 0.05) {
                     assert!(p[1] < MARK_Y + 0.02, "{s:?} at {p:?} stands over the carriageway");
                 }
                 if s == Dirt && p[0].abs() < hw - 0.05 && p[2].abs() < 6.0 {
