@@ -209,6 +209,9 @@ fn main() {
                 let t = Instant::now();
                 let check = w.active_project_check();
                 let enter = ms(t);
+                if std::env::var_os("ND_ENTER").is_some() {
+                    sections("enter");
+                }
                 sections("");
                 let t = Instant::now();
                 let ok = w.try_implement();

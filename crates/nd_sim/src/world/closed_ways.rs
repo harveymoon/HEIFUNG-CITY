@@ -435,6 +435,11 @@ impl World {
         let near_closed = |p: Vec2| closed_cells.contains(&(cc(p.x), cc(p.y)));
         // (who, the closed way they are on now, their leg or the closed
         // leg ahead, a leg ahead off the new graph)
+        // [r33-edit] The walk graph's packed index for the searches below
+        // is laid beside the scan (which reads the world and changes
+        // nothing).
+        let todo = std::thread::scope(|sc| {
+        let _index = std::thread::Builder::new().name("nd-walk-index".into()).stack_size(16 << 20).spawn_scoped(sc, || self.walk.warm_route_index());
         let mut todo: Vec<(CitizenId, Option<SegmentId>, (Vec2, Vec2), bool)> = Vec::new();
         for (id, c) in self.citizens.iter() {
             if c.inside.is_some() || !matches!(c.mode, TravelMode::Walk | TravelMode::Bike) {
@@ -488,6 +493,8 @@ impl World {
                 todo.push((id, None, (path[j - 1], path[j]), edge_gone));
             }
         }
+        todo
+        });
         #[cfg(feature = "profile")]
         drop(_scan);
         #[cfg(feature = "profile")]

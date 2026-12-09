@@ -1001,6 +1001,15 @@ impl Ground {
         let at = |i: usize, j: usize| Vec2::new(-half + i as f32 * GROUND_CELL, -half + j as f32 * GROUND_CELL);
         // [r33-edit] The grading before, if it was on this very raster.
         let before = prev.and_then(|g| g.grade.as_deref()).filter(|st| prev.is_some_and(|g| g.h.len() == n * n && g.fix.len() == n * n) && land_version != 0 && st.landscape == land_version && st.n == n && st.half == half.to_bits());
+        // [r33-edit] The retaining walls (from the pads and the streets, not
+        // the graded raster) are found on a thread beside the grading.
+        let (wall_pads, wall_steps) = (pads.clone(), steps.clone());
+        std::thread::scope(|sc| {
+        let walls = std::thread::Builder::new().name("nd-walls".into()).stack_size(16 << 20).spawn_scoped(sc, move || {
+            let mut w = Ground { pads: wall_pads, steps: wall_steps, ..Default::default() };
+            w.find_retaining(roads, node_z, inner, lots);
+            (w.retaining, w.terraces, w.terrace_index)
+        });
         let natural: std::sync::Arc<Vec<f32>> = match before {
             Some(st) => std::sync::Arc::clone(&st.natural),
             None => std::sync::Arc::new(crate::prof!("gb.natural", (0..n * n).map(|k| land.height(at(k % n, k / n))).collect())),
@@ -1269,9 +1278,17 @@ impl Ground {
             }
         };
         let mut g = g;
-        crate::prof!("gb.retaining", g.find_retaining(roads, node_z, inner, lots));
+        match walls.ok().and_then(|h| h.join().ok()) {
+            Some((retaining, terraces, terrace_index)) => {
+                g.retaining = retaining;
+                g.terraces = terraces;
+                g.terrace_index = terrace_index;
+            }
+            None => crate::prof!("gb.retaining", g.find_retaining(roads, node_z, inner, lots)),
+        }
         crate::prof!("gb.terraces", g.find_terrace_walls(land, roads, lots));
         g
+        })
     }
 
     /// [r4-hillside] The walls round each walled terrace
