@@ -1,0 +1,180 @@
+//! [r34-wild] Rock formations on the open land (`nd_procgen::terrain::rocks`):
+//! talus, boulder piles, tors, hoodoos, buttes, domes and lone rocks.
+//!
+//! Instanced: every piece is an entity holding one of a handful of shared
+//! unit meshes (five shapes, two levels of detail) and one of four rock
+//! materials, so Bevy draws each mesh-and-material pair as one instanced
+//! batch. LOD by tile ([`ROCK_TILE`]): within [`ROCK_NEAR`] of the camera a
+//! tile shows its full pieces (casting shadows), beyond that the coarse
+//! meshes of its pieces big enough to see ([`FAR_MIN`]), out to
+//! [`ROCK_FAR`]. Nature detail Off hides them, as it hides the forests.
+
+use super::ground::{NearWays, ZoneBins};
+use super::*;
+use nd_procgen::terrain::rocks::{formation_counts, rock_spots, unit_mesh, RockInput, RockShape, RockTone};
+
+const ROCK_TILE: f32 = 240.0;
+const ROCK_NEAR: f32 = 420.0;
+const ROCK_FAR: f32 = 2600.0;
+/// Pieces smaller than this (m tall) are left out of the far level.
+const FAR_MIN: f32 = 3.0;
+/// Roads keep the rocks back this far.
+const ROAD_REACH: f32 = 14.0;
+
+#[derive(Resource, Default)]
+pub(super) struct RockRender {
+    signature: Option<(u64, usize, u64, u64, u64, u64)>,
+    /// [shape][0 near, 1 far].
+    meshes: Option<Vec<[Handle<Mesh>; 2]>>,
+    mats: Vec<Handle<StandardMaterial>>,
+}
+
+/// A tile's pieces at one level of detail (the parent of its pieces).
+#[derive(Component)]
+pub(super) struct RockTile {
+    key: (i32, i32),
+    far: bool,
+}
+
+/// The ground distance from the camera to a tile square (camera height
+/// counting 0.8, as the forests measure).
+fn tile_dist(cam: Vec3, key: (i32, i32)) -> f32 {
+    let lo = SVec2::new(key.0 as f32, key.1 as f32) * ROCK_TILE;
+    let q = SVec2::new(cam.x, cam.z).clamp(lo, lo + SVec2::splat(ROCK_TILE));
+    (SVec2::new(cam.x, cam.z).distance(q).powi(2) + (cam.y.max(0.0) * 0.8).powi(2)).sqrt()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_rocks(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    sim: Res<Sim>,
+    mut st: ResMut<RockRender>,
+    mut stats: ResMut<RenderStats>,
+    existing: Query<Entity, With<RockTile>>,
+    mut cleared_key: Local<(u64, u64)>,
+) {
+    let w = &sim.world;
+    let stamp = w.cleared_ground_stamp();
+    if cleared_key.0 != stamp || cleared_key.1 == 0 {
+        *cleared_key = (stamp, w.cleared_ground_key() | 1);
+    }
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version(), w.lots.len() as u64);
+    if st.signature == Some(signature) && !sim.full_rebuild {
+        return;
+    }
+    let _t = crate::frame_stats::span("sync_rocks");
+    st.signature = Some(signature);
+    for e in existing.iter() {
+        commands.entity(e).despawn();
+    }
+    if st.meshes.is_none() {
+        st.meshes = Some(RockShape::ALL.iter().map(|s| [meshes.add(shared_mesh(&unit_mesh(*s, false), false)), meshes.add(shared_mesh(&unit_mesh(*s, true), false))]).collect());
+        st.mats = RockTone::ALL
+            .iter()
+            .map(|t| {
+                let c = t.rgb();
+                materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.95, reflectance: 0.2, ..default() })
+            })
+            .collect();
+    }
+    if w.landscape.is_flat() {
+        stats.rocks = [0; 4];
+        return;
+    }
+    // Open land only: off the roads, out of the zones and the cleared
+    // grounds, but inside a nature park (left as it lies) off its trails.
+    let half = w.landscape.land_half();
+    let ways = NearWays::new(&w.roads, ROAD_REACH, half, |_| true);
+    let cleared = w.cleared_ground();
+    let zones: Vec<(SVec2, SVec2, &[SVec2])> = w
+        .zones
+        .values()
+        .map(|z| z.polygon.as_slice())
+        .chain(cleared.iter().map(|p| p.as_slice()))
+        .filter(|poly| !poly.is_empty())
+        .map(|poly| (poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min), poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max), poly))
+        .collect();
+    let bins = ZoneBins::new(&zones, half, 0.0);
+    let wild: Vec<(&[SVec2], Vec<&[SVec2]>)> = w.lots.values().filter(|l| l.shore.nature && l.building.is_some()).map(|l| (l.polygon.as_slice(), l.park.as_ref().map(|p| p.paths.iter().map(|v| v.as_slice()).collect()).unwrap_or_default())).collect();
+    let clear = |p: SVec2| {
+        if ways.near(p) {
+            return false;
+        }
+        if let Some((_, paths)) = wild.iter().find(|(poly, _)| nd_sim::zoning::point_in_polygon(p, poly)) {
+            return paths.iter().all(|path| path.windows(2).all(|s| nd_sim::roads::project_on_segment(p, s[0], s[1]).1.distance(p) > 7.0));
+        }
+        !bins.at(p).iter().any(|&i| {
+            let (lo, hi, poly) = &zones[i as usize];
+            p.x >= lo.x - 4.0 && p.x <= hi.x + 4.0 && p.y >= lo.y - 4.0 && p.y <= hi.y + 4.0 && (nd_sim::zoning::point_in_polygon(p, poly) || nd_sim::geom::distance_to_outline(p, poly) < 4.0)
+        })
+    };
+    let draw_y = |p: SVec2| w.ground_height(p);
+    let spots = rock_spots(w.config.seed, &RockInput { land: &w.landscape, half: half - 20.0, draw_y: &draw_y, clear: &clear });
+    let mut tiles: HashMap<(i32, i32), Vec<&nd_procgen::terrain::rocks::RockPiece>> = HashMap::new();
+    let mut pieces = 0;
+    for s in &spots {
+        let key = ((s.p.x / ROCK_TILE).floor() as i32, (s.p.y / ROCK_TILE).floor() as i32);
+        let v = tiles.entry(key).or_default();
+        for p in &s.pieces {
+            v.push(p);
+            pieces += 1;
+        }
+    }
+    let Some(unit) = st.meshes.as_ref() else { return };
+    let mut keys: Vec<(i32, i32)> = tiles.keys().copied().collect();
+    keys.sort_unstable();
+    let mut far_n = 0;
+    for key in keys {
+        let list = &tiles[&key];
+        for far in [false, true] {
+            let mut parent = commands.spawn((Transform::IDENTITY, Visibility::Hidden, RockTile { key, far }));
+            if far {
+                parent.insert(NotShadowCaster);
+            }
+            parent.with_children(|c| {
+                for p in list.iter().filter(|p| !far || p.scale.y >= FAR_MIN) {
+                    let t = Transform { translation: Vec3::new(p.at.x, p.at.y, p.at.z), rotation: Quat::from_rotation_y(-p.yaw) * Quat::from_rotation_x(p.tilt), scale: p.scale };
+                    let mut e = c.spawn((Mesh3d(unit[p.shape.index()][far as usize].clone()), MeshMaterial3d(st.mats[p.tone.index()].clone()), t));
+                    if far {
+                        e.insert(NotShadowCaster);
+                        far_n += 1;
+                    }
+                }
+            });
+        }
+    }
+    let counts = formation_counts(&spots);
+    stats.rocks = [spots.len(), pieces, far_n, tiles.len()];
+    stats.rock_kinds = counts.iter().map(|(k, n)| (format!("{k:?}"), *n)).collect();
+}
+
+/// Which level of each tile shows (per frame: a distance per tile parent).
+pub(super) fn rocks_lod(camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&RockTile, &mut Visibility)>) {
+    let Some(cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    let off = lighting.nature == NatureDetail::Off;
+    for (t, mut vis) in tiles.iter_mut() {
+        let d = tile_dist(cam, t.key);
+        let show = !off && if t.far { (ROCK_NEAR..ROCK_FAR).contains(&d) } else { d < ROCK_NEAR };
+        vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_is_near_or_far_never_both() {
+        for &(x, y, z) in &[(0.0, 50.0, 0.0), (900.0, 300.0, -400.0), (-2000.0, 80.0, 100.0)] {
+            let cam = Vec3::new(x, y, z);
+            for i in -10..10 {
+                for j in -10..10 {
+                    let d = tile_dist(cam, (i, j));
+                    assert!(!(d < ROCK_NEAR && (ROCK_NEAR..ROCK_FAR).contains(&d)));
+                }
+            }
+        }
+    }
+}

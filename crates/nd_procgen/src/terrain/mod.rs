@@ -18,6 +18,7 @@ use nd_sim::{PowerPlantKind, World};
 mod docks;
 mod earthworks;
 pub mod forest;
+pub mod rocks;
 mod heightfield;
 mod junction_look;
 mod retaining;
