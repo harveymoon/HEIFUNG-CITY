@@ -342,7 +342,7 @@ pub(super) fn sync_citizens(
         crowd.key = Some(scan_key);
     }
     let eye2 = SVec2::new(eye.x, eye.z);
-    let mut outdoors: Vec<(CitizenId, Entity, nd_procgen::people::PersonKey, f32, f32)> = people.crowd.outdoors.iter().map(|&(id, e, k, s, p)| (id, e, k, s, p.distance_squared(eye2))).collect();
+    let mut outdoors: Vec<(CitizenId, Entity, nd_procgen::people::PersonKey, f32, f32)> = people.crowd.outdoors.iter().map(|&(id, e, k, s, p)| (id, e, k, s, lunch.get(&id).map_or(p, |x| x.0).distance_squared(eye2))).collect();
     outdoors.sort_by(|a, b| a.4.total_cmp(&b.4));
     let mut protected: HashSet<nd_procgen::people::PersonKey> = HashSet::new();
     for o in &outdoors {
@@ -398,7 +398,9 @@ pub(super) fn sync_citizens(
         // crowd is behind the camera or the buildings' side of the screen.
         if let (Some(f), Some(_)) = (frustum, cache.as_ref().and_then(|k| k.written)) {
             // Anywhere between where it was and where it is this tick.
-            let mid = (c.prev_pos + c.pos) * 0.5;
+            // [r34-builders] Or where it is drawn (a crew at work on a job,
+            // someone out at a door): the sim has them inside elsewhere.
+            let mid = lunch.get(&id).map_or((c.prev_pos + c.pos) * 0.5, |s| s.0);
             let at = bevy::math::Vec3A::new(mid.x, tf.translation.y, mid.y);
             let radius = FIGURE_VIEW_RADIUS + c.prev_pos.distance(c.pos) * 0.5;
             if !f.intersects_sphere(&bevy::camera::primitives::Sphere { center: at, radius }, true) {
@@ -408,7 +410,7 @@ pub(super) fn sync_citizens(
         }
         // [r31-island] (Zoom out further) Past the cars' reach a figure is
         // under a pixel: not drawn (the camera now pulls back to 8 km).
-        if c.pos.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
+        if lunch.get(&id).map_or(c.pos, |s| s.0).distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
