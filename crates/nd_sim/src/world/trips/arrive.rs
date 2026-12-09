@@ -101,7 +101,7 @@ impl World {
         if let (Purpose::Visit(LandUse::Park), Some(b), true) = (purpose, to, park_open) {
             // [r34-wild] Into a National Park: the entry fee at the gate.
             if !self.wild.parks.is_empty() {
-                self.national_park_entry(Account::Person(id), b, false);
+                self.national_park_entry(self.purse_of(id), b, false);
             }
             let lot = self.buildings.get(b).map(|bld| bld.lot);
             let pick = self.rng.random_range(0..64usize);

@@ -221,6 +221,10 @@ pub struct Wildfire {
 pub struct Wild {
     pub campgrounds: BTreeMap<BuildingId, Campground>,
     pub trips: Vec<CampTrip>,
+    /// Pitches taken at each campground, counted once an hour (and when
+    /// a trip starts or ends) for the drawing and the campfires: counting
+    /// them scans every tourist (`World::pitches_taken`).
+    pub taken: BTreeMap<BuildingId, u16>,
     /// The National Parks by their park's anchor building.
     pub parks: BTreeMap<BuildingId, NationalPark>,
     pub fires: Vec<Wildfire>,

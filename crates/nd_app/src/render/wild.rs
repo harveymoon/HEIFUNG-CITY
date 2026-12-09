@@ -237,7 +237,7 @@ fn camp_geometry(w: &World) -> Geometry {
 fn camps_key(w: &World) -> u64 {
     let mut h = DefaultHasher::new();
     for &b in w.wild.campgrounds.keys() {
-        (b, w.pitches_taken(b)).hash(&mut h);
+        (b, w.pitches_taken_counted(b)).hash(&mut h);
     }
     w.ground.version().hash(&mut h);
     h.finish()

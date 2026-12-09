@@ -163,21 +163,34 @@ impl World {
         (h >= wd::FIRE_FROM || h < wd::FIRE_OUT) && !self.wild.ban
     }
 
+    /// Recount the pitches taken at every campground (`Wild::taken`).
+    pub(in crate::world) fn refresh_camp_counts(&mut self) {
+        let counts: std::collections::BTreeMap<BuildingId, u16> = self.wild.campgrounds.keys().map(|&b| (b, self.pitches_taken(b))).collect();
+        self.wild.taken = counts;
+    }
+
+    /// Pitches taken at `b` as last counted (`Wild::taken`, hourly).
+    pub fn pitches_taken_counted(&self, b: BuildingId) -> u16 {
+        self.wild.taken.get(&b).copied().unwrap_or(0)
+    }
+
     /// [r34-wild] The campfires burning now at `b`: one at each taken
-    /// pitch in the evening, out by morning, none on a ban day.
+    /// pitch (as last counted) in the evening, out by morning, none on a
+    /// ban day.
     pub fn campfires(&self, b: BuildingId) -> Vec<Vec2> {
         if !self.campfire_hour() {
             return Vec::new();
         }
         let Some(c) = self.wild.campgrounds.get(&b) else { return Vec::new() };
-        let taken = self.pitches_taken(b) as usize;
+        let taken = self.pitches_taken_counted(b) as usize;
         c.order.iter().take(taken).filter_map(|&k| c.pitches.get(k as usize)).map(|p| p.at + Vec2::from_angle(p.facing) * 3.5).collect()
     }
 
-    /// The taken pitches at `b` now (for the tents and vans drawn on them).
+    /// The taken pitches at `b` as last counted (for the tents and vans
+    /// drawn on them).
     pub fn taken_pitches(&self, b: BuildingId) -> Vec<Pitch> {
         let Some(c) = self.wild.campgrounds.get(&b) else { return Vec::new() };
-        let taken = self.pitches_taken(b) as usize;
+        let taken = self.pitches_taken_counted(b) as usize;
         c.order.iter().take(taken).filter_map(|&k| c.pitches.get(k as usize).copied()).collect()
     }
 
@@ -192,6 +205,7 @@ impl World {
         let buildings = &self.buildings;
         self.wild.campgrounds.retain(|b, _| buildings.contains_key(*b));
         if self.wild.campgrounds.is_empty() && self.wild.trips.is_empty() {
+            self.wild.taken.clear();
             return;
         }
         // The morning after the last night: pack up and go home.
@@ -227,6 +241,7 @@ impl World {
         if (14..21).contains(&hour) {
             self.plan_camp_trips();
         }
+        self.refresh_camp_counts();
     }
 
     /// (14:00 to 20:00, so those home from work set off too.)
@@ -255,8 +270,13 @@ impl World {
         let ids: Vec<CitizenId> = self.citizens.keys().collect();
         for id in ids {
             let Some(c) = self.citizens.get(id) else { continue };
-            // A cheap roll first: few think of it on any afternoon.
+            // A cheap roll first: few think of it on any afternoon (the
+            // curious more: their traits are only worked out for the few
+            // whose roll could pass).
             let roll = crate::hash::mix(c.seed ^ tick.wrapping_mul(0x9E37_79B9), SALT) as f32 / u64::MAX as f32;
+            if roll >= 0.02 * 1.4 {
+                continue;
+            }
             let curiosity = crate::vehicle::traits_of(c.seed)[4];
             if roll >= 0.02 * (0.4 + curiosity) {
                 continue;
@@ -265,7 +285,9 @@ impl World {
             if !matches!(c.activity, Activity::AtHome) || c.inside.is_none() || c.inside != c.home || c.asleep || c.stage() == crate::citizens::LifeStage::Child || camping.contains(&id) {
                 continue;
             }
-            if c.savings < wd::NIGHT_FEE * nights as f32 + 30.0 {
+            // The household's purse and their pocket (`savings` alone is
+            // only the pocket: most residents keep little in it).
+            if self.spendable_money(id) < wd::NIGHT_FEE * nights as f32 + 30.0 {
                 continue;
             }
             // Free tonight: no shift from now to midnight, none starting
@@ -313,7 +335,7 @@ impl World {
         let tick = self.clock.tick;
         let nights = self.wild.trips[k].nights;
         let fee = wd::NIGHT_FEE * nights as f32;
-        let paid = self.pay_city(Account::Person(id), Flow::Tickets, fee, Some(Item::Building(b)));
+        let paid = self.pay_city(self.purse_of(id), Flow::Tickets, fee, Some(Item::Building(b)));
         if let Some(c) = self.wild.campgrounds.get_mut(&b) {
             c.takings_today += paid;
             c.takings_total += paid as f64;
