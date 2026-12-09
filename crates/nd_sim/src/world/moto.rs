@@ -273,7 +273,7 @@ impl World {
             let len = self.traffic.net.lanes[lane as usize].length;
             let s = (0.5 + 9.0 * (k / lanes.len()) as f32).min((len - 1.0).max(0.5));
             let Some((route, s0, s1)) = self.route_via((lane, s), via, p.exit) else { continue };
-            let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 0);
+            let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::MotoPack, CitizenId::default(), None, route, s0, s1, 0);
             let body = if rng.random_bool(0.4) { BodyType::AkiraBike } else { BodyType::Motorcycle };
             let leader = k == 0;
             let phase = hash01(key64(car), 0x070_7AFE, 1);

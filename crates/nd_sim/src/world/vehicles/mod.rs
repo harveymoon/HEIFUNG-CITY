@@ -100,12 +100,15 @@ impl World {
                     self.unit_car_arrived(car_id);
                     true
                 }
-                VehicleRole::Bus => {
+                // (A role kept on the car whose job has ended, a bus off
+                // its line or a garbage truck off its round, goes by its
+                // errand.)
+                VehicleRole::Bus if self.traffic.cars.get(car_id).is_some_and(|c| c.bus.is_some()) => {
                     self.bus_arrived(car_id);
                     true
                 }
                 // [society] Garbage trucks.
-                VehicleRole::Garbage => self.society_car_arrived(car_id),
+                VehicleRole::Garbage if self.society.trash.truck_of_car(car_id).is_some() => self.society_car_arrived(car_id),
                 // Lorries deliver and head back to a truck lot, their
                 // business or out of town (`world/industry`).
                 VehicleRole::Lorry => {

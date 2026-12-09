@@ -273,7 +273,7 @@ impl World {
             None => (self.route_from_edge_to(lane, goal_s)?, None),
         };
         let (route, s0, s1) = route;
-        let truck = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 3);
+        let truck = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Recovery, CitizenId::default(), None, route, s0, s1, 3);
         let towed = self.traffic.cars.get(car).map_or(BodyType::Sedan, |c| c.model.body);
         // [companies] A local yard's truck in its colours.
         let livery = company.and_then(|c| self.fleet_livery(c, crate::vehicle::Livery::Utility).map(|l| (l, self.fleet_name(c))));
@@ -453,7 +453,7 @@ impl World {
         let Some((route, s0, s1)) = route else { return false };
         self.enforcement.stats.wrecks_towed_total += 1;
         self.traffic.remove_car(car);
-        let truck = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 0);
+        let truck = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Recovery, CitizenId::default(), None, route, s0, s1, 0);
         // [companies] A local yard's truck in its colours.
         let livery = yard.and_then(|c| self.fleet_livery(c, crate::vehicle::Livery::Utility).map(|l| (l, self.fleet_name(c))));
         let t = &mut self.traffic.cars[truck];
