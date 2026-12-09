@@ -11,7 +11,7 @@
 
 use super::ground::{NearWays, ZoneBins};
 use super::*;
-use nd_procgen::terrain::rocks::{formation_counts, rock_spots, unit_mesh, RockInput, RockShape, RockTone};
+use nd_procgen::terrain::rocks::{formation_counts, place_rocks, rock_candidates, unit_mesh, RockShape, RockSpot, RockTone};
 
 const ROCK_TILE: f32 = 240.0;
 const ROCK_NEAR: f32 = 420.0;
@@ -30,6 +30,11 @@ pub(super) struct RockRender {
     /// Each tile drawn: a hash of its pieces and its near and far parents,
     /// so an edit respawns only the tiles whose rocks changed.
     tiles: HashMap<(i32, i32), (u64, [Entity; 2])>,
+    /// Every formation the land holds before anything is cleared (the
+    /// slow scan of the whole map), kept for its (game, seed, land version,
+    /// half): a road or lot edit only re-tests these against the clear
+    /// ground.
+    candidates: Option<((u64, u64, u64, u32), Vec<RockSpot>)>,
 }
 
 /// A tile's pieces at one level of detail (the parent of its pieces).
@@ -117,7 +122,12 @@ pub(super) fn sync_rocks(
         })
     };
     let draw_y = |p: SVec2| w.ground_height(p);
-    let spots = rock_spots(w.config.seed, &RockInput { land: &w.landscape, half: half - 20.0, draw_y: &draw_y, clear: &clear });
+    let cand_key = (sim.generation, w.config.seed, w.landscape.version(), (half - 20.0).to_bits());
+    if st.candidates.as_ref().is_none_or(|(k, _)| *k != cand_key) {
+        let _c = crate::frame_stats::span("rock_candidates");
+        st.candidates = Some((cand_key, rock_candidates(w.config.seed, &w.landscape, half - 20.0)));
+    }
+    let spots = place_rocks(st.candidates.as_ref().map_or(&[][..], |(_, v)| v.as_slice()), &clear, &draw_y);
     let mut tiles: HashMap<(i32, i32), Vec<&nd_procgen::terrain::rocks::RockPiece>> = HashMap::new();
     let mut pieces = 0;
     for s in &spots {

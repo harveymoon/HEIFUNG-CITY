@@ -308,16 +308,26 @@ fn pieces_of(f: Formation, p: Vec2, y: f32, seed: u64, i: i32, j: i32, arid: boo
     out
 }
 
-/// Every formation over the open land of `inp`, deterministic for `seed`.
-/// The pieces are capped at [`MAX_ROCK_PIECES`] (lowest cell hash first).
+/// Every formation over the open land of `inp`, deterministic for `seed`:
+/// [`rock_candidates`] then [`place_rocks`].
 pub fn rock_spots(seed: u64, inp: &RockInput) -> Vec<RockSpot> {
-    let land = inp.land;
+    place_rocks(&rock_candidates(seed, inp.land, inp.half), inp.clear, inp.draw_y)
+}
+
+/// Every formation the land of a square `half` across holds, whether or
+/// not its ground is clear, with its pieces standing at height 0. The
+/// pieces are capped at [`MAX_ROCK_PIECES`] (lowest cell hash first)
+/// here, before anything is cleared, so clearing ground for a road or a
+/// lot only takes away the rocks on it: every other rock stays put. The
+/// slow part (the land sampled over the whole map); it depends only on
+/// the seed and the land, so the renderer keeps it between edits.
+pub fn rock_candidates(seed: u64, land: &Landscape, half: f32) -> Vec<RockSpot> {
     if land.is_flat() {
         return Vec::new();
     }
     let arid = land.is_arid();
     let cold = matches!(land.params.climate, nd_sim::Climate::Arctic);
-    let n = (inp.half * 2.0 / ROCK_STEP) as i32;
+    let n = (half * 2.0 / ROCK_STEP) as i32;
     let rows: Vec<i32> = (0..n).collect();
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 6);
     let per = rows.len().div_ceil(threads).max(1);
@@ -331,7 +341,7 @@ pub fn rock_spots(seed: u64, inp: &RockInput) -> Vec<RockSpot> {
                         for i in 0..n {
                             let jx = h01(seed, i, j, 1) - 0.5;
                             let jy = h01(seed, i, j, 2) - 0.5;
-                            let p = Vec2::new(-inp.half + (i as f32 + 0.5 + jx * 0.8) * ROCK_STEP, -inp.half + (j as f32 + 0.5 + jy * 0.8) * ROCK_STEP);
+                            let p = Vec2::new(-half + (i as f32 + 0.5 + jx * 0.8) * ROCK_STEP, -half + (j as f32 + 0.5 + jy * 0.8) * ROCK_STEP);
                             let pick = h01(seed, i, j, 3);
                             // Cheap reject first: most cells hold nothing.
                             if pick > 0.8 || land.water_distance(p) < 8.0 {
@@ -340,11 +350,7 @@ pub fn rock_spots(seed: u64, inp: &RockInput) -> Vec<RockSpot> {
                             let g = ground_at(land, p);
                             let granite = patch(seed, p, 420.0, 7);
                             let Some(f) = choose(&g, arid, cold, pick, granite) else { continue };
-                            if !(inp.clear)(p) {
-                                continue;
-                            }
-                            let y = (inp.draw_y)(p);
-                            out.push((h01(seed, i, j, 4), RockSpot { p, formation: f, pieces: pieces_of(f, p, y, seed, i, j, arid) }));
+                            out.push((h01(seed, i, j, 4), RockSpot { p, formation: f, pieces: pieces_of(f, p, 0.0, seed, i, j, arid) }));
                         }
                     }
                     out
@@ -364,6 +370,19 @@ pub fn rock_spots(seed: u64, inp: &RockInput) -> Vec<RockSpot> {
     }
     found.sort_by(|a, b| (a.1.p.y, a.1.p.x).partial_cmp(&(b.1.p.y, b.1.p.x)).unwrap_or(std::cmp::Ordering::Equal));
     found.into_iter().map(|(_, s)| s).collect()
+}
+
+/// The candidates on clear ground (`clear`), lifted onto the drawn ground
+/// (`draw_y` at each spot). Cheap: a test per spot.
+pub fn place_rocks(cands: &[RockSpot], clear: &(dyn Fn(Vec2) -> bool + Sync), draw_y: &(dyn Fn(Vec2) -> f32 + Sync)) -> Vec<RockSpot> {
+    cands
+        .iter()
+        .filter(|s| clear(s.p))
+        .map(|s| {
+            let y = draw_y(s.p);
+            RockSpot { p: s.p, formation: s.formation, pieces: s.pieces.iter().map(|q| RockPiece { at: q.at + Vec3::Y * y, ..*q }).collect() }
+        })
+        .collect()
 }
 
 /// A lumpy ring-stacked solid round the y axis: `profile` is (radius,
@@ -490,6 +509,23 @@ mod tests {
         let tor = pieces_of(Formation::Tor, Vec2::ZERO, 0.0, 7, 1, 1, true);
         let top = tor.iter().map(|p| p.at.y + p.scale.y).fold(0.0f32, f32::max);
         assert!((6.0..=30.0).contains(&top), "a tor 10-25 m high: {top}");
+    }
+
+    #[test]
+    fn clearing_ground_takes_only_the_rocks_on_it() {
+        let cands: Vec<RockSpot> = (0..40)
+            .map(|k| {
+                let p = Vec2::new(k as f32 * 22.0, 5.0);
+                RockSpot { p, formation: Formation::Tor, pieces: pieces_of(Formation::Tor, p, 0.0, 7, k, 0, false) }
+            })
+            .collect();
+        let all = place_rocks(&cands, &|_| true, &|p| p.x * 0.1);
+        let some = place_rocks(&cands, &|p| !(100.0..300.0).contains(&p.x), &|p| p.x * 0.1);
+        assert_eq!(all.len(), 40);
+        assert!(some.len() < all.len());
+        // Every rock left is exactly where it was, lifted onto the ground.
+        assert!(some.iter().all(|s| all.contains(s)));
+        assert!((all[3].pieces[0].at.y - (cands[3].pieces[0].at.y + all[3].p.x * 0.1)).abs() < 1e-4);
     }
 
     #[test]

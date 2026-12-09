@@ -449,7 +449,11 @@ impl LandColours {
             flat = self.covered(flat, c, s.v);
         }
         if s.rock > 0.0 || s.talus > 0.0 {
-            flat = self.cliff_rgb(flat, s, h);
+            // The rock face only where the drawn ground is itself steep: a
+            // pad or a street graded level across a natural cliff keeps
+            // its ground colour (the natural slope under it said rock).
+            let face = s.rock * (1.0 - smoothstep(0.82, 0.94, up));
+            flat = self.cliff_rgb(flat, GroundSpot { rock: face, ..s }, h);
         }
         let rgb = if s.d < 0.0 {
             self.mud
