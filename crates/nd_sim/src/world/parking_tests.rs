@@ -58,6 +58,17 @@ fn set_since(w: &mut World, vid: VehicleId, since: u64) {
     }
 }
 
+/// [r33-fixes] (r32 review (e)) The car has waited in the pound a minute
+/// past `AUCTION_AFTER`. The test town is younger than that, so
+/// `now - AUCTION_AFTER - 1` underflowed (a panic in the dev profile, a
+/// wrap in release): the clock moves on whole days (same time of day) and
+/// the car came in a minute ago, before the jump.
+fn past_auction_time(w: &mut World, vid: VehicleId) {
+    let now = w.clock.tick;
+    w.clock.tick = now + AUCTION_AFTER;
+    set_since(w, vid, now - 1);
+}
+
 fn purse(w: &World, id: CitizenId) -> f32 {
     let c = &w.citizens[id];
     c.household.and_then(|h| w.households.get(h)).map_or(c.savings, |h| h.money)
@@ -287,8 +298,7 @@ fn unclaimed_cars_are_auctioned_never_deleted() {
     if let Some(h) = w.citizens[id].household {
         w.households[h].money = -500.0;
     }
-    let now = w.clock.tick;
-    set_since(&mut w, vid, now - AUCTION_AFTER - 1);
+    past_auction_time(&mut w, vid);
     run(&mut w, 70);
     assert_eq!(w.enforcement.stats.auctioned_total, 1);
     assert!(w.citizens[id].car.is_none(), "no longer theirs");
@@ -1270,8 +1280,7 @@ fn an_auctioned_car_pays_its_owner_what_is_left_after_the_fees() {
     let spot = *w.vehicles.cars[vid].spot().unwrap();
     let said = w.car_whereabouts(id).unwrap();
     assert!(said.contains(&format!("auctions it on day {}", World::auction_day(&spot))), "{said}");
-    let now = w.clock.tick;
-    set_since(&mut w, vid, now - AUCTION_AFTER - 1);
+    past_auction_time(&mut w, vid);
     // A cheap tow (the fee alone ate a cheap car's price).
     if let CarPlace::Parked(s) = &mut w.vehicles.cars[vid].place {
         s.fee = 5.0;
