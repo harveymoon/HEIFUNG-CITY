@@ -18,8 +18,17 @@ const SPREAD_EVERY: u64 = 5;
 /// How long a cell burns before it is burnt out, ticks.
 const BURN_TICKS: u64 = 30;
 /// A cell's chance per spread roll to light each neighbour, at full fuel
-/// with no wind (slow: about one new cell per burning cell unopposed).
-const SPREAD_BASE: f32 = 0.03;
+/// with no wind. A burning cell gets BURN_TICKS / SPREAD_EVERY = 6 rolls at
+/// its 8 neighbours, but inside a fire about half of them are already
+/// burning or burnt: on dry grass (fuel 0.7, risk 0.3) that leaves about
+/// two new cells a burning cell unopposed, so a fire left alone grows
+/// (slowly for a grass fire, about 100 m an hour: in the test town 42
+/// cells, 1.7 ha, after an hour, 318 after three); with an
+/// engine on it (`suppress` 1/3, and a cell knocked down every
+/// [`KNOCK_DOWN`] ticks) under one, so it is put out. (r34-wild fix: 0.03
+/// gave well under one, so fires died by themselves; measured in
+/// `wild_tests`.)
+const SPREAD_BASE: f32 = 0.16;
 /// The most cells one fire burns before it runs out of dry ground.
 const MAX_CELLS: u32 = 500;
 /// Ticks an engine takes to put out one burning cell.
@@ -96,6 +105,7 @@ impl World {
             i.pos = at;
             i.on_road = true;
             i.place = format!("brush fire by {name}");
+            i.wildfire = true;
             i.intensity = 0.1;
         }
         self.wild.next_fire_id += 1;
@@ -158,6 +168,7 @@ impl World {
             fire.burning.sort_by(|a, b| Wild::cell_centre(a.0).distance(at).total_cmp(&Wild::cell_centre(b.0).distance(at)).then(a.0.cmp(&b.0)));
             let n = (engines as usize).min(fire.burning.len());
             let out: Vec<(i32, i32)> = fire.burning.drain(..n).map(|c| c.0).collect();
+            self.wild.stats.cells_burnt_total += out.len() as u64;
             for c in out {
                 // Wetted down: scorched, not burnt through.
                 self.wild.burnt.insert(c, day);
@@ -184,7 +195,9 @@ impl World {
                 }
                 for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
                     let n = (c.0 + dx, c.1 + dy);
-                    if burning.contains(&n) || new.iter().any(|x| x.0 == n) || self.wild.burnt.contains_key(&n) {
+                    // Ground burnt lately has nothing left to burn
+                    // (`fuel_at`); grown back, it burns again.
+                    if burning.contains(&n) || new.iter().any(|x| x.0 == n) {
                         continue;
                     }
                     let p = Wild::cell_centre(n);
@@ -205,10 +218,10 @@ impl World {
             f.burning.retain(|c| !done.contains(&c.0));
             f.burnt += done.len() as u32;
             f.burning.extend(new);
+            self.wild.stats.cells_burnt_total += done.len() as u64;
             for c in done {
                 self.wild.burnt.insert(c, day);
             }
-            self.wild.stats.cells_burnt_total = self.wild.burnt.len() as u64;
         }
         let f = &self.wild.fires[k];
         let burning = f.burning.len();
@@ -227,6 +240,13 @@ impl World {
             return Some(true);
         }
         Some(false)
+    }
+
+    /// [r34-wild] Each day: burnt ground that has grown back is forgotten
+    /// (it can burn again, and the map does not grow without end).
+    pub(super) fn daily_burnt(&mut self) {
+        let day = self.clock.day();
+        self.wild.burnt.retain(|_, d| day.saturating_sub(*d) < wd::REGROW_DAYS);
     }
 
     /// [r34-wild] The cells burning now, over every brush fire (for the

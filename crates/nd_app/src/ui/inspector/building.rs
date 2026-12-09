@@ -319,7 +319,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
                 card::line(ui, &format!("{}: {:.1} ha, scenery {:.0}%, draws visitors like a {:.0}-point sight", r.name, r.area_ha, r.scenery * 100.0, r.pull));
                 card::line(ui, &format!("Rangers {} of {}  ·  {} lookouts  ·  {} cabins ({} guests)  ·  {} campgrounds", r.rangers, r.rangers_wanted, r.lookouts, r.cabins, r.cabin_guests, r.campgrounds));
                 card::line(ui, &format!("Visitors {} today ({} from out of town), {} yesterday  ·  fees ${:.0} today, ${:.0} in all", r.visitors_today, r.tourists_today, r.visitors_yesterday, r.fees_today, r.fees_total));
-                card::note(ui, &format!("Protected land: only campgrounds go on it, only park roads and trails cross it  ·  ${:.0} entry, ${:.0} a cabin night{}", r.entry_fee, r.cabin_fee, if r.fires_burning > 0 { "  ·  A BRUSH FIRE IS BURNING" } else if r.campfire_ban { "  ·  campfire ban today" } else { "" }));
+                card::note(ui, &format!("Protected land: only campgrounds go on it, only two-lane park roads and trails cross it  ·  ${:.0} entry, ${:.0} a cabin night (${:.2} a bed){}", r.entry_fee, r.cabin_fee, r.cabin_fee * 0.5, if r.fires_burning > 0 { "  ·  A BRUSH FIRE IS BURNING" } else if r.campfire_ban { "  ·  campfire ban today" } else { "" }));
             }
             if let Some(park) = park {
                 card::sub(ui, "PARK");

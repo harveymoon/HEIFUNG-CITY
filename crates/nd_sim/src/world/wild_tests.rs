@@ -137,18 +137,18 @@ fn tourists_can_book_a_pitch_as_their_bed() {
     assert_eq!(w.hotel_beds(camp), pitches - 1);
 }
 
+/// [r34-wild fix] The planner read only a resident's pocket (`savings`),
+/// which the ledger keeps small for anyone in a household: it now reads
+/// the household's purse as well (`spendable_money`), and the night is paid
+/// from it.
 #[test]
-// [r34-wild] OPEN: no local set off by themselves in this town in four
-// days although 76 adults were at home, awake and free at 15:23 (filed in
-// todo.md); the trip itself (`a_local_camps_for_the_night...`) works.
-#[ignore]
 fn locals_go_camping_by_themselves() {
     let mut w = town();
     open_camp(&mut w);
-    // Free evenings and the money for a night (a work shift that covers
-    // the evening keeps a resident home; most of this town works).
+    // Free evenings (a work shift that covers the evening keeps a
+    // resident home; most of this town works). Their money is what the
+    // town gave them.
     for c in w.citizens.values_mut() {
-        c.savings = c.savings.max(300.0);
         c.work = None;
     }
     for b in w.buildings.values_mut() {
@@ -187,7 +187,8 @@ fn the_ban_comes_on_hot_dry_windy_days() {
 }
 
 /// A brush fire on the open ground south of the street, with or without
-/// a fire station to answer it. (burnt cells, burning, resolved?)
+/// a fire station to answer it, on a dry windy day held for `hours` (the
+/// weather's own hourly risk would otherwise replace it). (world, incident)
 fn brush_fire(station: bool, hours: usize) -> (World, u32) {
     let mut w = town();
     let camp = open_camp(&mut w);
@@ -206,19 +207,46 @@ fn brush_fire(station: bool, hours: usize) -> (World, u32) {
             w.buildings[fire].workers.push(c);
         }
     }
-    w.weather.wind = 0.7;
-    w.wild.risk = 0.4;
     let id = w.start_wildfire(Vec2::new(-150.0, -160.0), camp).expect("a fire on open ground");
-    run(&mut w, hours * 60);
+    if !station {
+        // Nobody calls it in (else an engine from the next town comes):
+        // the fire left alone.
+        if let Some(i) = w.services.incident_mut(id) {
+            i.report_at = u64::MAX;
+        }
+    }
+    burn_for(&mut w, hours * 60);
     (w, id)
+}
+
+/// Run `ticks` with the day held dry and windy (risk 0.3: a night a
+/// campfire can get away on).
+fn burn_for(w: &mut World, ticks: usize) {
+    for _ in 0..ticks {
+        w.wild.risk = 0.3;
+        w.weather.wind = 0.7;
+        run(w, 1);
+    }
+}
+
+/// Cells burnt and burning by fire `id`.
+fn fire_cells(w: &World, id: u32) -> usize {
+    w.wild.fires.iter().find(|f| f.incident == Some(id)).map_or(0, |f| f.burnt as usize + f.burning.len())
 }
 
 #[test]
 fn a_brush_fire_spreads_slowly_through_open_ground_and_not_into_the_city() {
-    let (w, id) = brush_fire(false, 3);
+    let (mut w, id) = brush_fire(false, 1);
+    let first_hour = fire_cells(&w, id);
+    burn_for(&mut w, 2 * 60);
     let f = w.wild.fires.iter().find(|f| f.incident == Some(id)).expect("the fire");
-    let cells = w.wild.burnt.len() + f.burning.len();
-    assert!(cells >= 2, "it spread: {cells} cells");
+    let cells = fire_cells(&w, id);
+    eprintln!("brush fire unopposed: {first_hour} cells after 1 h, {cells} after 3 h");
+    // Left alone on dry grass it grows: a handful of 20 m cells in the
+    // first hour, several times that by the third, still burning.
+    assert!(first_hour >= 4, "it caught: {first_hour} cells in the first hour");
+    assert!(cells >= 3 * first_hour && cells >= 25, "it grew: {first_hour} -> {cells} cells");
+    assert!(!f.out && !f.burning.is_empty(), "still burning unopposed after three hours");
     assert!(cells < 400, "slowly: {cells} cells in three hours");
     for c in w.wild.burnt.keys().chain(f.burning.iter().map(|x| &x.0)) {
         let p = Wild::cell_centre(*c);
@@ -227,65 +255,98 @@ fn a_brush_fire_spreads_slowly_through_open_ground_and_not_into_the_city() {
     let inc = w.services.incident(id).expect("an incident for it");
     assert_eq!(inc.kind, crate::services::IncidentKind::Fire);
     assert!(inc.on_road, "the engines go to the street nearest the fire");
-    assert!(w.is_wildfire(id));
+    assert!(inc.wildfire && w.is_wildfire(id));
+    // The campground it started from is not itself on fire.
+    assert!(!w.services.is_burning(inc.building));
 }
 
 #[test]
 fn the_fire_service_puts_a_brush_fire_out() {
     let (fought, id) = brush_fire(true, 8);
-    let (free, _) = brush_fire(false, 8);
+    let (free, free_id) = brush_fire(false, 8);
     let f = fought.wild.fires.iter().find(|f| f.incident == Some(id));
     let out = f.is_none_or(|f| f.out);
     let inc = fought.services.incident(id);
     assert!(out, "put out in eight hours: {:?}", f.map(|f| f.burning.len()));
     assert!(inc.is_none_or(|i| i.outcome == Some(Outcome::Extinguished)), "{:?}", inc.map(|i| i.outcome));
-    let burnt_fought = fought.wild.burnt.len();
-    let burnt_free = free.wild.burnt.len() + free.wild.fires.iter().map(|f| f.burning.len()).sum::<usize>();
-    assert!(burnt_fought <= burnt_free, "less burnt with the engines there: {burnt_fought} vs {burnt_free}");
+    // The same fire left alone was still going (or ran out of ground only
+    // after burning far more).
+    let burnt_free = fire_cells(&free, free_id);
+    let free_fire = free.wild.fires.iter().find(|f| f.incident == Some(free_id)).expect("the free fire");
+    assert!(!free_fire.out || burnt_free >= 300, "left alone it keeps burning: {burnt_free} cells, out {}", free_fire.out);
+    let burnt_fought = fought.wild.fires.iter().find(|f| f.incident == Some(id)).map_or(0, |f| f.burnt as usize + f.burning.len()).max(1);
+    eprintln!("8 h: fought {burnt_fought} cells (out), free {burnt_free} cells (out {})", free_fire.out);
+    assert!(burnt_fought * 3 <= burnt_free, "far less burnt with the engines there: {burnt_fought} vs {burnt_free}");
 }
 
 #[test]
-fn burnt_ground_stays_burnt_and_grows_back() {
+fn burnt_ground_stays_burnt_grows_back_and_can_burn_again() {
     let (mut w, _) = brush_fire(false, 2);
     let (c, day) = w.wild.burnt.iter().next().map(|(c, d)| (*c, *d)).expect("burnt ground");
     let p = Wild::cell_centre(c);
     assert!(w.wild.burn_at(p, day) > 0.9);
     assert!(w.wild.burn_at(p, day + 30) > 0.5, "still burnt a month on");
     assert_eq!(w.wild.burn_at(p, day + wd::REGROW_DAYS), 0.0, "grown back");
-    // Burnt ground does not burn again.
+    // Burnt ground does not burn again while it grows back...
     let lots: Vec<&Lot> = Vec::new();
     w.wild.risk = 0.9;
     assert_eq!(w.fuel_at(p, &lots), 0.0);
+    // ...and once grown back it is forgotten (the map does not grow
+    // without end) and has fuel again.
+    for f in w.wild.fires.iter_mut() {
+        f.burning.clear();
+    }
+    w.clock.tick += wd::REGROW_DAYS * 1440;
+    w.daily_burnt();
+    assert!(w.wild.burnt.is_empty(), "grown-back ground forgotten: {}", w.wild.burnt.len());
+    assert!(w.fuel_at(p, &lots) > 0.0, "it can burn again");
+}
+
+/// Every pitch of `camp` taken (locals' stand-ins on their way), counted.
+fn fill_camp(w: &mut World, camp: BuildingId) {
+    let n = w.wild.campgrounds[&camp].pitches.len();
+    let ids: Vec<CitizenId> = w.citizens.keys().take(n).collect();
+    w.wild.trips.clear();
+    for c in ids {
+        w.wild.trips.push(CampTrip { citizen: c, ground: camp, nights: 1, since: w.clock.tick, until: None });
+    }
+    w.refresh_camp_counts();
+}
+
+/// Brush fires started from `camp`'s campfires over `rolls` evening
+/// minutes (21:24 onwards, between the hourly bookkeeping) at `risk`.
+fn escapes(w: &mut World, camp: BuildingId, risk: f32, ban: bool, rolls: usize) -> usize {
+    let tick = w.clock.tick;
+    let at = (tick / 1440 + 1) * 1440 + 21 * 60 + 24;
+    run(w, (at - tick) as usize);
+    let mut n = 0;
+    for _ in 0..rolls.min(55) {
+        fill_camp(w, camp);
+        w.wild.risk = risk;
+        w.wild.ban = ban;
+        w.weather.wind = 0.9;
+        assert!(!w.campfires(camp).is_empty() || ban, "the campfires are lit");
+        let before = w.wild.fires_total;
+        w.campfires_escape();
+        n += (w.wild.fires_total - before) as usize;
+        w.wild.fires.clear();
+        run(w, 1);
+    }
+    n
 }
 
 #[test]
 fn a_campfire_escapes_only_on_a_risky_night_that_is_not_banned() {
     let mut w = town();
     let camp = open_camp(&mut w);
-    // Every pitch taken by tourists' stand-ins: locals on their way.
-    let ids: Vec<CitizenId> = w.citizens.keys().take(w.wild.campgrounds[&camp].pitches.len()).collect();
-    for c in ids {
-        w.wild.trips.push(CampTrip { citizen: c, ground: camp, nights: 1, since: w.clock.tick, until: Some(u64::MAX) });
-    }
-    let fires_in = |w: &mut World, risk: f32, ban: bool, nights: usize| {
-        let mut n = 0;
-        for _ in 0..nights {
-            w.wild.risk = risk;
-            w.wild.ban = ban;
-            w.weather.wind = 0.9;
-            let before = w.wild.fires_total;
-            w.campfires_escape();
-            n += (w.wild.fires_total - before) as usize;
-            // On to the next night's roll.
-            run(w, 1440);
-            w.wild.fires.clear();
-        }
-        n
-    };
-    let tick = w.clock.tick;
-    run(&mut w, ((tick / 1440 + 1) * 1440 + 21 * 60 - tick) as usize);
-    assert_eq!(fires_in(&mut w, 0.1, false, 5), 0, "a calm, damp night: no escape");
-    assert_eq!(fires_in(&mut w, 0.9, true, 5), 0, "banned: no campfires to escape");
+    assert_eq!(escapes(&mut w, camp, 0.1, false, 55), 0, "a calm, damp night: no escape");
+    assert_eq!(escapes(&mut w, camp, 0.9, true, 55), 0, "banned: no campfires to escape");
+    // Dry, windy nights that are not banned: now and then one gets away
+    // (four evenings, 55 rolls each).
+    let n: usize = (0..4).map(|_| escapes(&mut w, camp, 0.4, false, 55)).sum();
+    eprintln!("risky evenings: {n} escapes in 220 rolls of {} campfires", w.campfires(camp).len());
+    assert!(n >= 1, "a campfire got away on a risky night ({} fires lit)", w.campfires(camp).len());
+    assert!(n <= 40, "but rarely: {n} of 220 evening minutes");
 }
 
 // ── National Parks ─────────────────────────────────────────────────────────
@@ -372,3 +433,4 @@ fn a_campground_may_go_in_a_national_park_beside_its_trail() {
         assert!(w.placement_problem(Placeable::Campground, l).is_none_or(|why| !why.contains("National Park")), "campgrounds are allowed");
     }
 }
+

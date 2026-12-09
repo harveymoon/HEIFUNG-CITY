@@ -223,8 +223,9 @@ impl World {
         }
     }
 
-    /// [r34-wild] Beds in a National Park's cabins (`b` its anchor; two to
-    /// a cabin), less the tourists booked in; None for anything else.
+    /// [r34-wild] All the beds in a National Park's cabins (`b` its
+    /// anchor; two to a cabin), taken or not (`hotel_beds` takes the
+    /// tourists booked in off); None for anything else.
     pub fn park_cabin_beds(&self, b: BuildingId) -> Option<u16> {
         let p = self.wild.parks.get(&b)?;
         if p.cabins.is_empty() || !self.buildings.get(b).is_some_and(|x| x.operating()) {
@@ -233,7 +234,8 @@ impl World {
         Some(p.cabins.len() as u16 * 2)
     }
 
-    /// A tourist's night in a park cabin: the fee to the city.
+    /// A tourist's night in a park cabin: half the cabin's fee to the city
+    /// (a cabin of [`wd::CABIN_FEE`] a night sleeps two: a bed is half).
     pub(super) fn park_cabin_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
         let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::CABIN_FEE * 0.5, Some(Item::Building(b)));
         if let Some(p) = self.wild.parks.get_mut(&b) {
@@ -262,6 +264,9 @@ impl World {
     /// [r34-wild] Why a way may not be laid through a National Park: only
     /// park roads (a lane each way at most) and trails cross it, at grade
     /// (a tunnel under it is fine).
+    /// Park roads are roads of one lane each way (or a single lane): an
+    /// ordinary two-lane street counts as one, as the two-lane roads
+    /// through real National Parks; wider roads and railways are refused.
     pub(crate) fn national_park_road_refusal(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Option<String> {
         if self.wild.parks.is_empty() || spec.kind == crate::roads::RoadKind::Path {
             return None;
@@ -282,7 +287,7 @@ impl World {
                 let p = a.lerp(b, k as f32 / n as f32);
                 if let Some(l) = lots.iter().find(|l| point_in_polygon(p, &l.polygon)) {
                     let name = self.national_park_of_lot(self.lots.iter().find(|(_, x)| std::ptr::eq(*x, *l)).map(|(id, _)| id).unwrap_or_default()).and_then(|a| self.wild.parks.get(&a)).map(|p| p.name.clone()).unwrap_or_default();
-                    return Some(format!("{name} is a National Park: only park roads (one lane each way) and trails cross it{}", if rail { "; take the railway round it or under it" } else { "; draw a narrower road, or go round it" }));
+                    return Some(format!("{name} is a National Park: only park roads (one lane each way: a two-lane street is one) and trails cross it{}", if rail { "; take the railway round it or under it" } else { "; draw a narrower road, or go round it" }));
                 }
             }
         }
@@ -328,6 +333,7 @@ impl World {
     /// At midnight: the parks' and campgrounds' books roll over.
     pub(super) fn daily_wild(&mut self) {
         self.daily_camping();
+        self.daily_burnt();
         for p in self.wild.parks.values_mut() {
             p.visitors_yesterday = p.visitors_today;
             p.fees_yesterday = p.fees_today;

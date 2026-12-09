@@ -1297,7 +1297,7 @@ fn live(ui: &mut egui::Ui, p: &mut UiCtx, item: Item) {
         Item::NaturePark => out.push(("nature park plots", format!("{}", w.lots.values().filter(|l| l.shore.nature).count()))),
         Item::NationalPark => {
             out.push(("national parks", format!("{} ({} plots)", w.wild.parks.len(), w.lots.values().filter(|l| l.shore.national).count())));
-            out.push(("fees", format!("${:.0} entry, ${:.0} a cabin night, to the city", nd_sim::wild::ENTRY_FEE, nd_sim::wild::CABIN_FEE)));
+            out.push(("fees", format!("${:.0} entry, ${:.0} a cabin night (two beds, ${:.2} each), to the city", nd_sim::wild::ENTRY_FEE, nd_sim::wild::CABIN_FEE, nd_sim::wild::CABIN_FEE * 0.5)));
             out.push(("protected", "no building but campgrounds; only park roads (a lane each way) and trails".to_string()));
         }
         Item::BusLines => {

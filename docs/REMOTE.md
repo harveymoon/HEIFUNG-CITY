@@ -2520,7 +2520,8 @@ A campground is `place {kind: "campground", at}` (Build > Attractions): refused 
 within 8 m of a footpath or a nature park's trail. A National Park is painted with the Zone tool
 (`tool {name: "zone", kind: "national_park"}`, or `paint {land_use: "national_park", ...}`): a
 nature park that is protected land (only campgrounds are placed on it; only park roads, a lane
-each way, and trails cross it). `inspect {building}` has `campground` and `national_park` (the
+each way (an ordinary two-lane street counts as one; wider roads and railways are refused), and
+trails cross it). `cabin_fee` is a cabin's night; it sleeps two, so each tourist pays half. `inspect {building}` has `campground` and `national_park` (the
 same rows as `wild`) for a campground or any park building of a National Park.
 
 ### Life under the raised roads [r5-layered]
