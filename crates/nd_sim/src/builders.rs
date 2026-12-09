@@ -57,9 +57,11 @@ pub const SHORT_DAYS: u8 = 3;
 /// the gate) faster, up to this.
 pub const MAX_PACE: f32 = 1.25;
 /// [r34-builders] Hands a firm from out of town brings in its own vans (a
-/// foreman and a ganger): its site never stands still, but goes slowly on
-/// them alone.
-pub const OUT_OF_TOWN_OWN_HANDS: u16 = 2;
+/// crew of its own): its site never stands still, even in a town with
+/// nobody to hire at the gate (the demo's first days: with two it was a
+/// third slower and the town filled days later), and goes faster with the
+/// labourers it hires there (up to `MAX_PACE`), at its slower pace.
+pub const OUT_OF_TOWN_OWN_HANDS: u16 = CREW_SIZE;
 /// [r34-builders] A laid-off builder looks this many days for work in town
 /// before taking site work out of town (where the region has it).
 pub const LOOK_DAYS: u32 = 2;
