@@ -546,7 +546,7 @@ impl WalkGraph {
                         let d = g.nodes[street_nodes[i as usize] as usize].pos.distance(fp);
                         if d < FRONT_REACH { d } else { f32::INFINITY }
                     };
-                    if let Some((i, _)) = street_grid.nearest(fp, within) {
+                    if let Some((i, _)) = street_grid.nearest_within(fp, FRONT_REACH, within) {
                         let best = street_nodes[i as usize];
                         g.link(front, best, true);
                         g.nodes[best as usize].near.push(lid);
@@ -691,7 +691,7 @@ impl WalkGraph {
                 let d = g.nodes[street_nodes[i as usize] as usize].pos.distance(fp);
                 if d < LANDLOCKED_REACH { d } else { f32::INFINITY }
             };
-            if let Some((i, _)) = street_grid.nearest(fp, within) {
+            if let Some((i, _)) = street_grid.nearest_within(fp, LANDLOCKED_REACH, within) {
                 let best = street_nodes[i as usize];
                 g.link(front, best, true);
                 g.nodes[best as usize].near.push(lot);

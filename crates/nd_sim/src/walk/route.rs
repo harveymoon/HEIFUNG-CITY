@@ -288,7 +288,7 @@ impl WalkGraph {
             if d <= max_dist && self.nodes[i].level == 0.0 { d } else { f32::INFINITY }
         };
         if self.index.len() == self.nodes.len() {
-            return self.index.nearest(p, |i| within(i as usize)).map(|(i, _)| i);
+            return self.index.nearest_within(p, max_dist, |i| within(i as usize)).map(|(i, _)| i);
         }
         let mut best: Option<(f32, u32)> = None;
         for i in 0..self.nodes.len() {
@@ -320,7 +320,7 @@ impl WalkGraph {
             if d <= 60.0 && x.level == 0.0 && !x.deck { d } else { f32::INFINITY }
         };
         let ground = if self.index.len() == self.nodes.len() {
-            self.index.nearest(p, within).map(|(i, _)| i)
+            self.index.nearest_within(p, 60.0, within).map(|(i, _)| i)
         } else {
             (0..self.nodes.len() as u32).filter(|&i| within(i).is_finite()).min_by(|&x, &y| within(x).total_cmp(&within(y)).then(x.cmp(&y)))
         };
@@ -471,6 +471,18 @@ impl WalkGraph {
     /// graph, hashed: the version and size, the shut lots, and every
     /// crossing's cost both ways (a few thousand, against the thousands of
     /// nodes a search pops).
+    /// [r33-edit] Lay the packed graph the searches go by now (otherwise
+    /// laid by the first search after the graph changed), so it can be
+    /// laid on a thread beside other work.
+    pub(crate) fn warm_route_index(&self) {
+        let n = self.nodes.len();
+        if let Ok(mut m) = self.routes.0.lock() {
+            if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
+                m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
+            }
+        }
+    }
+
     fn route_stamp(&self) -> u64 {
         crate::prof_scope!("walk_route_stamp");
         let mut h: u64 = 0xcbf29ce484222325;
@@ -502,6 +514,11 @@ impl WalkGraph {
     /// edit to the nodes or edges.
     pub(crate) fn forget_routes(&mut self) {
         if let Ok(m) = self.routes.0.get_mut() {
+            // [r33-edit] (Nothing held, nothing to forget: a graph being
+            // built links ~200,000 edges.)
+            if m.routes.is_empty() && m.index.is_none() && m.costs.is_none() {
+                return;
+            }
             *m = MemoInner::default();
         }
     }
