@@ -263,12 +263,18 @@ impl World {
     /// pavement, a path, a Mixed street) running the same way there. With
     /// no direction (a short leg), any closed street there, and any open
     /// way there clears them.
-    pub(in crate::world) fn closed_way_along(&self, p: Vec2, dir: Option<Vec2>) -> Option<SegmentId> {
+    ///
+    /// [r33-edit] `at_surface` (`leg_at_surface`): the leg runs up on the
+    /// ground, so a closed tunnel under it is not its way (a highway tunnel
+    /// reaches 19 m to either side of its line: every walk and ride over
+    /// one was sent on again at every rebuild, the same route planned
+    /// afresh).
+    pub(in crate::world) fn closed_way_along(&self, p: Vec2, dir: Option<Vec2>, at_surface: bool) -> Option<SegmentId> {
         let mut closed: Option<(f32, SegmentId)> = None;
         let near = self.roads.segments_near(p, 16.0);
         for &sid in &near {
             let s = self.roads.segment(sid);
-            if !s.is_street() || s.walkable() {
+            if !s.is_street() || s.walkable() || (at_surface && s.tunnel) {
                 continue;
             }
             let (a, b) = self.roads.segment_points(sid);
@@ -296,6 +302,29 @@ impl World {
             crate::geom::project_on_segment(p, a, b).1.distance(p) <= reach
         });
         (!open_here).then_some(sid)
+    }
+
+    /// [r33-edit] Whether a leg from `p` to `q` runs up on the ground: a
+    /// walker's ends are not below it on the walk graph as it is or as it
+    /// was (`old`; a door or where they stand is not a node, and is up); a
+    /// rider's ends each have an open way beside them that is not in a
+    /// tunnel. Someone down in a bore that closed has a leg below (between
+    /// its walkways' nodes, or along the bore away from the streets).
+    fn leg_at_surface(&self, old: &crate::walk::WalkGraph, p: Vec2, q: Vec2, bike: bool) -> bool {
+        if !bike {
+            return [p, q].iter().all(|&x| self.walk.level_at_node(x) >= 0.0 && old.level_at_node(x) >= 0.0);
+        }
+        [p, q].iter().all(|&x| {
+            self.roads.segments_near(x, 16.0).into_iter().any(|o| {
+                let s = self.roads.segment(o);
+                if s.is_rail() || !s.walkable() || s.tunnel {
+                    return false;
+                }
+                let (a, b) = self.roads.segment_points(o);
+                let reach = s.half_width() + if s.is_street() { crate::zoning::SIDEWALK } else { 0.0 } + 1.0;
+                crate::geom::project_on_segment(x, a, b).1.distance(x) <= reach
+            })
+        })
     }
 
     /// Where someone down in the tunnel `sid` near `pos` comes up: the
@@ -426,7 +455,8 @@ impl World {
             } else {
                 // Where they are, and the rest of this leg.
                 let mid = c.pos.lerp(to, 0.5);
-                near_closed(c.pos).then(|| self.closed_way_along(c.pos, dir_of(from, to))).flatten().or_else(|| (c.pos.distance(to) > SHORT_LEG && near_closed(mid)).then(|| self.closed_way_along(mid, dir_of(from, to))).flatten())
+                let up = || self.leg_at_surface(old, from, to, !walker);
+                near_closed(c.pos).then(|| self.closed_way_along(c.pos, dir_of(from, to), up())).flatten().or_else(|| (c.pos.distance(to) > SHORT_LEG && near_closed(mid)).then(|| self.closed_way_along(mid, dir_of(from, to), up())).flatten())
             };
             if let Some(sid) = here {
                 todo.push((id, Some(sid), (from, to), false));
@@ -444,7 +474,7 @@ impl World {
                     edge_gone = true;
                     return true;
                 }
-                j > *idx && near_closed(p.lerp(q, 0.5)) && !self.leg_raised(p, q) && !on_graph(p, q) && self.closed_way_along(p.lerp(q, 0.5), dir_of(p, q)).is_some()
+                j > *idx && near_closed(p.lerp(q, 0.5)) && !self.leg_raised(p, q) && !on_graph(p, q) && self.closed_way_along(p.lerp(q, 0.5), dir_of(p, q), self.leg_at_surface(old, p, q, !walker)).is_some()
             });
             if let Some(j) = broken {
                 todo.push((id, None, (path[j - 1], path[j]), edge_gone));
