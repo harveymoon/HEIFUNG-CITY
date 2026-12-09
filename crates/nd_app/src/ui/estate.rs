@@ -34,6 +34,17 @@ pub fn owner_text(w: &nd_sim::World, id: nd_sim::BuildingId) -> String {
     }
 }
 
+/// [r32-econ] The market's own gate says whether it is for sale, and why
+/// not (`World::may`). [r33-fixes] One place for the ownership line and
+/// the "Place and land" header, which is folded by default (the line was
+/// never seen in the game).
+pub fn sale_text(w: &nd_sim::World, id: nd_sim::BuildingId) -> String {
+    match w.may(id, nd_sim::world::MarketAction::Buy) {
+        Ok(()) => format!("for sale at {}", money(w.sale_price(id))),
+        Err(why) => format!("not for sale: {}", why.why()),
+    }
+}
+
 pub fn building_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, selection: &mut Selection) {
     let Some(b) = w.buildings.get(id) else { return };
     // [megacorp] The corp or university behind it, with its logo.
@@ -44,12 +55,7 @@ pub fn building_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Buildi
     section(ui, "OWNERSHIP");
     let owner = w.owner_of(id);
     let who = owner_text(w, id);
-    // [r32-econ] The market's own gate says whether it is for sale, and
-    // why not (`World::may`).
-    let sale = match w.may(id, nd_sim::world::MarketAction::Buy) {
-        Ok(()) => format!("for sale at {}", money(w.sale_price(id))),
-        Err(why) => format!("not for sale: {}", why.why()),
-    };
+    let sale = sale_text(w, id);
     ui.label(egui::RichText::new(format!("owned by {who}  ·  {sale}")).color(IVORY));
     // [ledger] Where the rent goes: the owner's account (a resident's
     // purse, a company's, a corp's cash) or the landlords' pool.

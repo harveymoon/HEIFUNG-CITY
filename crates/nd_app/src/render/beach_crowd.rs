@@ -144,7 +144,13 @@ pub(super) fn sync_beach_crowd(
             }
         }
         let none: Vec<SVec2> = Vec::new();
-        for (bid, b) in w.buildings.iter() {
+        // [r33-fixes] (r31 review (r)) The beaches' own buildings (each
+        // anchor and its members), not every building in the city.
+        let mut on_sand: Vec<BuildingId> = w.shore.beaches.iter().flat_map(|(a, s)| std::iter::once(*a).chain(s.members.iter().copied())).collect();
+        on_sand.sort();
+        on_sand.dedup();
+        for bid in on_sand {
+            let Some(b) = w.buildings.get(bid) else { continue };
             let Some(lot) = w.lots.get(b.lot) else { continue };
             if !lot.shore.beach {
                 continue;

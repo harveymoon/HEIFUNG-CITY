@@ -7,6 +7,7 @@ use crate::boats::*;
 use crate::landscape::{LandscapeParams, LandscapePreset};
 use crate::mind::IdleMind;
 use crate::ports::PortKind;
+use crate::world::boats::{BOAT_INCOME, BOAT_MONEY, KEEP_MONEY_SHARE};
 
 /// A riverside street and a large marina on the bank, joined to it.
 fn marina_town() -> (World, BuildingId) {
@@ -266,4 +267,64 @@ fn no_two_hulls_ever_touch() {
         let p = b.drawn(1.0).0;
         assert!(w.landscape.is_water(p) || !w.landscape.is_water(b.pose(1.0).0), "the {} {} lies on land at {p}", b.kind.label(), b.name);
     }
+}
+
+/// [r33-fixes] (r31 review (m)) Boat ownership has hysteresis: a household
+/// buys a boat at `BOAT_MONEY` but keeps the one it has down to
+/// `KEEP_MONEY_SHARE` of that, so a purse swinging round the line does not
+/// sell and buy back a boat from day to day.
+#[test]
+fn a_boat_is_kept_through_a_lean_spell() {
+    let (mut w, marina) = marina_town();
+    let h = w.households.insert(crate::citizens::Household { money: BOAT_MONEY + 100.0, ..Default::default() });
+    let c = w.citizens.insert(crate::citizens::Citizen::newcomer("Ash Tanaka".into(), 7, 40, None, Some(h), Vec2::ZERO, 0));
+    w.citizens[c].income = BOAT_INCOME + 10.0;
+    w.households[h].members.push(c);
+    assert_eq!(w.boat_means(h), 1, "can buy one");
+    w.households[h].money = BOAT_MONEY * 0.8;
+    assert_eq!(w.boat_means(h), 0, "too little to buy one");
+    let seed = 99;
+    w.boats.boats.insert(Boat { kind: BoatKind::JetSki, name: boat_name(seed, BoatKind::JetSki), owner: h, dock: marina, slot: 0, seed, ..Default::default() });
+    assert_eq!(w.boat_means(h), 1, "but the one they have is kept");
+    w.households[h].money = BOAT_MONEY * KEEP_MONEY_SHARE * 0.9;
+    assert_eq!(w.boat_means(h), 0, "sold once the purse is well under the line");
+}
+
+/// [r33-fixes] (r31 review (n)) The owner-boards path: an owner away from
+/// the marina walks there (`boarding`), boards when they reach the door
+/// and sails; the day's count of owners sent is kept past midnight as
+/// yesterday's.
+#[test]
+fn an_owner_away_walks_to_the_marina_and_boards() {
+    let (mut w, marina) = marina_town();
+    let n = fill_berths(&mut w, marina);
+    assert!(n > 0);
+    // Every skipper 150-400 m off along the street, not at the door.
+    let door = w.building_entrance(marina).unwrap();
+    let away = w.roads.nodes.iter().map(|x| x.pos).filter(|p| (150.0..400.0).contains(&p.distance(door))).min_by(|a, b| a.distance(door).total_cmp(&b.distance(door))).expect("a street corner away from the marina");
+    let skippers: Vec<CitizenId> = w.citizens.keys().collect();
+    for c in &skippers {
+        w.citizens[*c].pos = away;
+        w.citizens[*c].prev_pos = away;
+    }
+    w.clock = crate::clock::SimClock::starting_at(5, 6, 0);
+    let mut minds = IdleMind;
+    let (mut sent, mut sailed_from_away) = (0, 0);
+    while w.clock.day() == 5 {
+        w.weather.cloud = 0.2;
+        w.weather.temp_c = 24.0;
+        w.weather.wind = 0.2;
+        let boarding: Vec<CitizenId> = w.boats.boats.values().filter_map(|b| b.boarding.map(|x| x.0)).collect();
+        w.tick(&mut minds);
+        for c in boarding {
+            if w.on_a_boat(c) {
+                sailed_from_away += 1;
+            }
+        }
+        sent = sent.max(w.boats.boarding_today);
+    }
+    assert!(sent > 0, "owners were sent to the marina");
+    assert!(sailed_from_away > 0, "one walked there, boarded and sailed");
+    assert_eq!(w.boats.boarding_today, 0, "a new day");
+    assert_eq!(w.boats.boarding_yesterday, sent, "yesterday's count kept past midnight");
 }

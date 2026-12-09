@@ -473,8 +473,11 @@ pub(super) fn sync_cars(
     mut bm: ResMut<super::boxes::BoxMeshes>,
     mut q: Query<(&mut Transform, Option<&mut InTunnel>), With<CarTag>>,
     mut trailer_q: Query<(&mut Transform, &TrailerTag), Without<CarTag>>,
+    time: Res<Time>,
 ) {
     let _t = crate::frame_stats::span("sync_cars");
+    // [r33-fixes] (r31 review (t)) The frame's time, for easing a bike's lean.
+    let dt = time.delta_secs().clamp(0.0, 0.1);
     let lifted = lifts(*selection);
     vr.ensure_materials(&mut materials);
     let fx_mat = vr.fx.clone().expect("vehicle materials");
@@ -737,7 +740,7 @@ pub(super) fn sync_cars(
         let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none() && steering_model_on();
         match (road, vr.gears.get(id).copied()) {
             (true, Some((gear, bike))) => {
-                let fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike);
+                let fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
                 pos = fl.centre;
                 heading = fl.heading;
                 lean = fl.lean;

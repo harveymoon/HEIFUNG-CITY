@@ -126,7 +126,7 @@ pub mod scenarios;
 /// the `testkit` feature (a dev-dependency on `nd_sim` with it).
 #[cfg(feature = "testkit")]
 pub mod testkit {
-    pub use crate::world::test_util::TestCity;
+    pub use crate::world::test_util::{fit_business, TestCity};
 }
 pub mod services;
 /// [waterfront] Waterfront lots, public beaches and private jetties.

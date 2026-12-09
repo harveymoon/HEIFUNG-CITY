@@ -443,8 +443,9 @@ impl World {
 
     /// [r31-people] (PT31-27 (c), Harvey: "Parks in most districts close
     /// at night") A park's opening hours by its district's story: round the
-    /// clock where the story lives at night (a late licence or the night
-    /// life: Afterglow Mile, the Walled Quarter) and on the Promenade, or
+    /// clock where the district keeps late hours (its late licence, as the
+    /// player set it) or its story lives at night (Afterglow Mile, the
+    /// Walled Quarter) and on the Promenade, or
     /// when the park is lit and kept safe (`ParkState::lit`); the quiet
     /// stories' parks shut at dusk; the rest at about 22:00. All open at 6.
     pub fn park_hours(&self, b: BuildingId) -> crate::clock::Hours {
@@ -458,11 +459,16 @@ impl World {
             return Hours::ALWAYS;
         }
         let at = self.lots.get(bld.lot).map_or(Vec2::ZERO, |l| l.center);
-        let story = self.districts.story_at(at).and_then(|d| d.story);
-        match story {
+        let district = self.districts.story_at(at);
+        // [r33-fixes] (r31 review (o)) The district's own late licence (the
+        // player's policy, on or off), not its story's starting one.
+        if district.is_some_and(|d| d.policies.late_hours) {
+            return Hours::ALWAYS;
+        }
+        match district.and_then(|d| d.story) {
             Some(s) => {
                 let def = s.def();
-                if def.factors.nightlife || def.policies.late_hours || def.key == "promenade" {
+                if def.factors.nightlife || def.key == "promenade" {
                     Hours::ALWAYS
                 } else if matches!(def.key, "quiet_acres" | "eco_village" | "old_town_charter" | "founders_campus") {
                     Hours::new(PARK_OPENS, PARK_CLOSES_AT_DUSK)

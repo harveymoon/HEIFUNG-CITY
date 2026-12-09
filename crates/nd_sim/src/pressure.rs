@@ -184,6 +184,18 @@ pub const fn import_pressure(kind: PressureKind) -> Option<(Resource, f32)> {
 }
 
 impl PressureKind {
+    /// [r33-fixes] (r31 review (k)) A want read as the ones of its kind
+    /// open plus the unmet part (jobs going out of town, old boxes with
+    /// nowhere to go): its cap is on the unmet part (`Pressure::new_over`).
+    pub fn open_plus_unmet(self) -> Option<BusinessKind> {
+        match self {
+            PressureKind::Contractor => Some(BusinessKind::Contractor),
+            PressureKind::TowCompany => Some(BusinessKind::TowYard),
+            PressureKind::ScrapYard => Some(BusinessKind::ScrapYard),
+            _ => None,
+        }
+    }
+
     pub const ALL: [PressureKind; 32] = [
         PressureKind::TowCompany,
         PressureKind::Mechanic,
@@ -763,8 +775,10 @@ pub fn assess(s: &Signals, supply: &Supply) -> Vec<Pressure> {
         // the jobs going out of town: capped at `MAX_WANTED` it read "8
         // wanted, 8 have" in DC2 with 100+ sites a day let out of town, and
         // no ninth ever opened. The cap holds the unmet part only.
-        if kind == PressureKind::Contractor {
-            let open = supply.open[BusinessKind::Contractor.index()] as f32;
+        // [r33-fixes] (r31 review (k)) The same for every want read as "the
+        // ones open plus the unmet part": tow yards and scrap yards too.
+        if let Some(b) = kind.open_plus_unmet() {
+            let open = supply.open[b.index()] as f32;
             p = Pressure::new_over(kind, wanted, open, supply, p.why);
         }
         // [r17-goods] The new chains: what the town imports, against what
@@ -981,6 +995,21 @@ mod tests {
         st.last_opened_day[PressureKind::Contractor.index()] = 10;
         assert!(st.settling(PressureKind::Contractor, 10, 0), "one a day");
         assert!(!st.settling(PressureKind::Contractor, 11, 0));
+    }
+
+    /// [r33-fixes] (r31 review (k)) Tow and scrap yards read their want as
+    /// the contractors do (open plus unmet): past eight open, the unmet
+    /// tows and old boxes still ask for one more.
+    #[test]
+    fn tow_and_scrap_yards_keep_opening_past_eight_while_the_need_is_unmet() {
+        let s = Signals { outside_tows: 12.0 * TOWS_PER_COMPANY, old_boxes: 3.0 * crate::containers::BOXES_PER_SCRAP_YARD, ..Default::default() };
+        for (k, b) in [(PressureKind::TowCompany, BusinessKind::TowYard), (PressureKind::ScrapYard, BusinessKind::ScrapYard)] {
+            let p = get(&assess(&s, &supply_with(b, 9)), k);
+            assert!(p.wants_more() && p.gap >= 2.9, "{k:?} {p:?}");
+            assert!(p.wanted <= 9.0 + MAX_WANTED);
+            let none = get(&assess(&Signals::default(), &supply_with(b, 9)), k);
+            assert!(!none.wants_more(), "{k:?}: nothing unmet, no more wanted");
+        }
     }
 
     #[test]

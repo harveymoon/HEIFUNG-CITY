@@ -11,6 +11,14 @@ use crate::mind::IdleMind;
 /// default config with dead ends leading elsewhere (the old
 /// `WorldConfig::test_town`), and what a test changes on top said by name.
 /// `TestCity::flat().quiet().build()` is the usual one.
+/// [r33-fixes] Puts `z` into a building for another crate's test fixture
+/// (`Building::put_business` is crate-private; a standing building's trade
+/// changes through `World::set_business`).
+#[cfg(any(test, feature = "testkit"))]
+pub fn fit_business(b: &mut Building, z: Option<crate::market::Business>) {
+    b.put_business(z);
+}
+
 #[derive(Clone)]
 pub struct TestCity {
     config: WorldConfig,

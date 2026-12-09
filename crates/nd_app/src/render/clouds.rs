@@ -226,13 +226,31 @@ pub fn encode_fog(start: f32, end: f32, sky: &CloudSky) -> (FogFalloff, f32, f32
     (falloff, GLARE_EXPONENT + 0.99 * cover.clamp(0.0, 1.0), sky.shape.height.round() + sky.shadow.clamp(0.0, 0.99))
 }
 
-/// The linear reach `(start, end)` of the camera's fog, either encoding.
-pub fn fog_range(f: &FogFalloff) -> Option<(f32, f32)> {
+/// [r33-fixes] A camera fog unpacked (`encode_fog`'s layout, or a plain
+/// linear fog): its linear reach and the low mist layer (density per metre
+/// at the water, falling off over `mist_scale` metres up).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FogParts {
+    pub start: f32,
+    pub end: f32,
+    pub mist: f32,
+    pub mist_scale: f32,
+}
+
+/// [r33-fixes] (r31 review (s)) The one place `encode_fog`'s packing is
+/// read back (`fog_range`, `far::FogCurve`); `None` for a fog the city
+/// does not use.
+pub fn decode_fog(f: &FogFalloff) -> Option<FogParts> {
     match f {
-        FogFalloff::Linear { start, end } => Some((*start, *end)),
-        FogFalloff::Atmospheric { extinction, .. } => Some((extinction.x, extinction.y)),
+        FogFalloff::Linear { start, end } => Some(FogParts { start: *start, end: *end, mist: 0.0, mist_scale: 1.0 }),
+        FogFalloff::Atmospheric { extinction, inscattering } => Some(FogParts { start: extinction.x, end: extinction.y, mist: extinction.z, mist_scale: inscattering.x }),
         _ => None,
     }
+}
+
+/// The linear reach `(start, end)` of the camera's fog, either encoding.
+pub fn fog_range(f: &FogFalloff) -> Option<(f32, f32)> {
+    decode_fog(f).map(|d| (d.start, d.end))
 }
 
 /// Write the fog's reach (and the clouds' and mist's parameters) on a
@@ -538,6 +556,9 @@ mod tests {
         let mut fog = DistanceFog::default();
         assert!(apply_fog(&mut fog, 300.0, 2600.0, &sky));
         assert_eq!(fog_range(&fog.falloff), Some((300.0, 2600.0)));
+        // [r33-fixes] The one decoder gives the mist back as it went in.
+        assert_eq!(decode_fog(&fog.falloff), Some(FogParts { start: 300.0, end: 2600.0, mist: 0.01, mist_scale: 12.0 }));
+        assert_eq!(decode_fog(&FogFalloff::Linear { start: 5.0, end: 9.0 }).map(|d| (d.mist, d.mist_scale)), Some((0.0, 1.0)));
         let a = fog.color.to_linear().alpha;
         assert_eq!(a.floor(), 700.0);
         assert!((a - 700.0 - 0.4).abs() < 1e-3);

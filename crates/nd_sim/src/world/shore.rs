@@ -476,10 +476,14 @@ impl World {
         if first {
             return;
         }
+        // [r33-fixes] (r31 review (r)) Only the trades that put umbrellas
+        // out (`shore::umbrella_trade`), not every waterfront business:
+        // twice a day every shop, workshop and marina on the water was
+        // redrawn in one frame.
         let ids: Vec<BuildingId> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.business().is_some() && self.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()))
+            .filter(|(_, b)| b.business().is_some_and(|z| shore::umbrella_trade(z.kind)) && self.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()))
             .map(|(id, _)| id)
             .collect();
         for id in ids {

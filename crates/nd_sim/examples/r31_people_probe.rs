@@ -81,7 +81,7 @@ fn main() {
         let local_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_some())).count();
         let out_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_none())).count();
         println!("  contractors open {} being built {} crews hired (all) {} | sites now local {} out of town {}", sup.open[ci], sup.building[ci], hired, local_sites, out_sites);
-        println!("  parks: sent out at closing (all time) {} turned away at a shut gate {} | boats: owners sent to the marina {} called off {} trips {}", w.parks.closing_left_total, w.parks.closed_turned_away_total, w.boats.boarding_today, w.boats.called_off_today, w.boats.trips_yesterday);
+        println!("  parks: sent out at closing (all time) {} turned away at a shut gate {} | boats: owners sent to the marina {} called off {} trips {}", w.parks.closing_left_total, w.parks.closed_turned_away_total, w.boats.boarding_yesterday, w.boats.called_off_yesterday, w.boats.trips_yesterday);
         println!("  in parks by hour: {:?}", parks);
         println!("  boats out by hour: {:?}", boats);
         println!("  people aboard by hour: {:?}", aboard);

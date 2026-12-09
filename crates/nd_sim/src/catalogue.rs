@@ -3597,14 +3597,54 @@ mod tests {
                     stack.push(p);
                 } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("catalogue.rs") {
                     let text = std::fs::read_to_string(&p).unwrap();
-                    for (i, l) in text.lines().enumerate() {
-                        if l.contains("matches!(") && l.contains("TaxiCompany") && l.contains("CargoHub") {
-                            bad.push(format!("{}:{}", p.display(), i + 1));
+                    // [r33-fixes] Each `matches!(...)` whole, to its closing
+                    // bracket: a list spread over lines is caught too.
+                    for (at, _) in text.match_indices("matches!(") {
+                        let body = matches_body(&text[at + "matches!".len()..]);
+                        if body.contains("TaxiCompany") && body.contains("CargoHub") {
+                            bad.push(format!("{}:{}", p.display(), text[..at].lines().count().max(1)));
                         }
                     }
                 }
             }
         }
         assert!(bad.is_empty(), "use `BusinessKind::market_role` instead: {bad:?}");
+    }
+
+    /// The text of a bracketed group starting at `s` ("(...)"), to its
+    /// matching close (or the end).
+    fn matches_body(s: &str) -> &str {
+        let mut depth = 0i32;
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &s[..=i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// [r33-fixes] (r32 review (d)) The guard above sees a list spread over
+    /// lines, and not two lists that each name one of the kinds.
+    #[test]
+    fn the_kind_list_guard_sees_lists_over_several_lines() {
+        let multi = "matches!(
+    k,
+    BusinessKind::TaxiCompany
+        | BusinessKind::CargoHub
+)";
+        let body = matches_body(&multi["matches!".len()..]);
+        assert!(body.contains("TaxiCompany") && body.contains("CargoHub"));
+        let apart = "matches!(k, K::TaxiCompany) || matches!(k, K::CargoHub)";
+        assert!(apart.match_indices("matches!(").all(|(at, _)| {
+            let b = matches_body(&apart[at + "matches!".len()..]);
+            !(b.contains("TaxiCompany") && b.contains("CargoHub"))
+        }));
     }
 }

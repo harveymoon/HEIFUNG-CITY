@@ -260,7 +260,7 @@ mod tests {
         let shop = w.lots[lot].building.unwrap();
         w.finish_construction(shop);
         let jobs = w.buildings[shop].jobs;
-        w.buildings[shop].put_business(Some(Business::new(BusinessKind::Bakery, jobs)));
+        nd_sim::testkit::fit_business(&mut w.buildings[shop], Some(Business::new(BusinessKind::Bakery, jobs)));
         let branch = w.open_branch(shop).expect("a branch across town");
         for (picked, other) in [(shop, branch), (branch, shop)] {
             let v = ownership(&json!({ "building": key_str(picked) }), &w).unwrap();

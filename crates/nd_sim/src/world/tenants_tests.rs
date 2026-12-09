@@ -157,3 +157,32 @@ fn units_are_let_over_days_with_the_books_exact() {
     let tenants2: Vec<(BuildingId, String)> = again.buildings.iter().filter(|(_, b)| b.is_tenant()).map(|(id, b)| (id, b.name.clone())).collect();
     assert_eq!(tenants, tenants2, "the same units let to the same shops");
 }
+
+/// [r33-fixes] (r32 review (b)) A tenant that leaves goes through
+/// `remove_building`, which also runs `estate_building_gone` (since
+/// d3dbfd80). For a tenant that is right and only does one thing: a tenant
+/// with an owner (a firm's branch opened in a unit) leaves its owner's
+/// books. Before, the owner kept the dead record id in its properties. The
+/// host keeps its lot and its own owner's books are untouched.
+#[test]
+fn a_tenant_that_leaves_leaves_its_owners_books() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("loads");
+    let (host, i) = w
+        .buildings
+        .iter()
+        .find_map(|(id, b)| b.units.iter().position(|u| u.vacant() && u.shopfront).filter(|_| b.operating()).map(|i| (id, i)))
+        .expect("an empty shopfront");
+    let tid = w.open_tenant(host, i, Business::new(BusinessKind::Bakery, 3), None).expect("opens");
+    let firm = w.new_owner("Test Bakeries".into(), crate::estate::OwnerKind::Firm { kind: BusinessKind::Bakery });
+    w.give_to(tid, firm, 0.0);
+    let landlord = w.new_owner("Test Landlord".into(), crate::estate::OwnerKind::Developer);
+    w.give_to(host, landlord, 0.0);
+    assert!(w.estate.owners[firm].properties.contains(&tid));
+    let lot = w.buildings[host].lot;
+    w.vacate_tenant(tid, None);
+    assert!(!w.buildings.contains_key(tid));
+    assert!(!w.estate.owners[firm].properties.contains(&tid), "no dead record in the firm's books");
+    assert_eq!(w.estate.owners[landlord].properties, vec![host], "the host's owner is untouched");
+    assert_eq!(w.lots[lot].building, Some(host), "the host keeps its lot");
+    assert_eq!(w.buildings[host].units[i].occupant, Occupant::Vacant);
+}

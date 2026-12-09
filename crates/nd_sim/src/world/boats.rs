@@ -27,6 +27,12 @@ pub const BOAT_MONEY: f32 = 1500.0;
 pub const BOAT_INCOME: f32 = 140.0;
 pub const YACHT_MONEY: f32 = 20_000.0;
 pub const YACHT_INCOME: f32 = 220.0;
+/// [r33-fixes] (r31 review (m)) A household keeps the boat it has until its
+/// money falls under this share of what buying one takes (and its income
+/// under `KEEP_INCOME_SHARE`): a boat is not sold and bought back as the
+/// purse swings round the line from day to day.
+pub const KEEP_MONEY_SHARE: f32 = 0.5;
+pub const KEEP_INCOME_SHARE: f32 = 0.85;
 
 /// The way from the centre toward `d`, in words: "north", "south-east".
 pub fn compass_word(d: Vec2) -> &'static str {
@@ -51,15 +57,45 @@ impl World {
     /// small boat, 2 a yacht. A boat goes (is sold) when its owners can no
     /// longer keep it (`sync_private_boats` drops it on the next pass).
     pub fn boat_means(&self, h: crate::citizens::HouseholdId) -> u8 {
+        self.boat_means_keeping(h, self.boats_kept().get(&h).copied().unwrap_or(0))
+    }
+
+    /// [r33-fixes] `boat_means` for a household that keeps a boat of level
+    /// `kept` now (0 none, 1 a boat, 2 a yacht): that level holds down to
+    /// the keeping shares of the buying lines (`KEEP_MONEY_SHARE`).
+    pub(super) fn boat_means_keeping(&self, h: crate::citizens::HouseholdId, kept: u8) -> u8 {
         let Some(hh) = self.households.get(h) else { return 0 };
         let income = self.household_income(h);
-        if hh.money >= YACHT_MONEY && income >= YACHT_INCOME {
+        let can = |level: u8, money: f32, inc: f32| {
+            let (m, i) = if kept >= level { (money * KEEP_MONEY_SHARE, inc * KEEP_INCOME_SHARE) } else { (money, inc) };
+            hh.money >= m && income >= i
+        };
+        if can(2, YACHT_MONEY, YACHT_INCOME) {
             2
-        } else if hh.money >= BOAT_MONEY && income >= BOAT_INCOME {
+        } else if can(1, BOAT_MONEY, BOAT_INCOME) {
             1
         } else {
             0
         }
+    }
+
+    /// [r33-fixes] The boat each household keeps at a marina or its own
+    /// dock now: 2 a yacht, 1 any other.
+    pub(super) fn boats_kept(&self) -> BTreeMap<crate::citizens::HouseholdId, u8> {
+        let mut out = BTreeMap::new();
+        for b in self.boats.boats.values().filter(|b| b.mooring.is_private()) {
+            let level = if b.kind == BoatKind::Yacht { 2 } else { 1 };
+            let e = out.entry(b.owner).or_insert(0);
+            *e = (*e).max(level);
+        }
+        out
+    }
+
+    /// [r33-fixes] (r31 review (m)) The fee a day household `h` pays for
+    /// its berth at marina `dock` (`marina_owners`, the one place the fee is
+    /// worked out), if it has one.
+    pub fn berth_fee(&self, h: crate::citizens::HouseholdId, dock: BuildingId) -> Option<f32> {
+        self.marina_owners().into_iter().find(|(b, _)| *b == dock)?.1.into_iter().find(|(x, _)| *x == h).map(|(_, fee)| fee)
     }
 
     pub(super) fn marina_owners(&self) -> Vec<(BuildingId, Vec<(crate::citizens::HouseholdId, f32)>)> {
@@ -68,10 +104,12 @@ impl World {
         if docks.is_empty() {
             return Vec::new();
         }
+        let kept = self.boats_kept();
+        let means = |h: crate::citizens::HouseholdId| self.boat_means_keeping(h, kept.get(&h).copied().unwrap_or(0));
         let rich: Vec<(crate::citizens::HouseholdId, Vec2)> = self
             .households
             .iter()
-            .filter(|(h, _)| self.household_class(*h) == Tier::High && self.boat_means(*h) >= 1)
+            .filter(|(h, _)| self.household_class(*h) == Tier::High && means(*h) >= 1)
             .filter_map(|(h, hh)| hh.home.and_then(|b| self.building_lot(b)).map(|l| (h, l.center)))
             .collect();
         let mut out = Vec::new();
@@ -86,7 +124,7 @@ impl World {
             if kind == PortKind::MarinaLarge {
                 let yachts = (rich.len() / 12).min(berths.saturating_sub(owners.len()));
                 // [r31-people] Only the truly wealthy keep a yacht.
-                let mut far: Vec<crate::citizens::HouseholdId> = rich.iter().map(|(h, _)| *h).filter(|h| !owners.iter().any(|o| o.0 == *h) && self.boat_means(*h) >= 2).collect();
+                let mut far: Vec<crate::citizens::HouseholdId> = rich.iter().map(|(h, _)| *h).filter(|h| !owners.iter().any(|o| o.0 == *h) && means(*h) >= 2).collect();
                 far.sort_by_key(|h| crate::hash::mix2(slotmap::Key::data(h).as_ffi(), slotmap::Key::data(&b).as_ffi()));
                 owners.extend(far.into_iter().take(yachts).map(|h| (h, YACHT_FEE)));
             }
@@ -175,6 +213,7 @@ impl World {
         self.boats.spots = self.find_boat_spots();
         self.boats.synced_day = Some(self.clock.day());
         let owners = self.marina_owners();
+        let kept = self.boats_kept();
         let mut wanted: BTreeMap<(BuildingId, u16), Want> = BTreeMap::new();
         let mut has_boat: std::collections::BTreeSet<crate::citizens::HouseholdId> = Default::default();
         for (b, list) in &owners {
@@ -216,7 +255,7 @@ impl World {
                     }
                     let roll = crate::hash::mix2(key64(h), 0xB0A7) % 6;
                     let tier = self.household_class(h);
-                    let means = self.boat_means(h);
+                    let means = self.boat_means_keeping(h, kept.get(&h).copied().unwrap_or(0));
                     let keeps = match tier {
                         Tier::High => means >= 1,
                         Tier::Mid => roll < 3 && self.households.get(h).is_some_and(|x| x.money >= 0.0),
@@ -278,7 +317,7 @@ impl World {
                 None => {
                     let seed = crate::hash::mix2(crate::hash::mix2(key64(dock), slot as u64), key64(owner));
                     // [r31-people] A yacht berth's boat is a yacht only for the truly wealthy.
-                    let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht && self.boat_means(owner) >= 2));
+                    let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht && self.boat_means_keeping(owner, kept.get(&owner).copied().unwrap_or(0)) >= 2));
                     let name = boat_name(seed, kind);
                     self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None, clear: Default::default(), aboard: Vec::new(), boarding: None });
                 }
@@ -293,6 +332,8 @@ impl World {
         b.trips_yesterday = b.trips_today;
         b.trips_today = 0;
         b.most_out_today = 0;
+        b.boarding_yesterday = b.boarding_today;
+        b.called_off_yesterday = b.called_off_today;
         b.boarding_today = 0;
         b.called_off_today = 0;
         if !self.ports.ports.values().any(|p| p.kind.is_marina()) && self.boats.boats.is_empty() {
@@ -651,8 +692,11 @@ impl World {
             let place = self.buildings.get(b.dock).map_or_else(|| "its berth".to_string(), |x| x.name.clone());
             let text = match b.mooring {
                 Mooring::Marina => {
-                    let fee = if self.boat_means(h) >= 2 && b.kind == BoatKind::Yacht { super::waterfront::YACHT_FEE } else { super::waterfront::BERTH_FEE };
-                    format!("the {} '{}' ({:.0} m), berth {} at {place}, ${fee:.0} a day", b.kind.label(), b.name, b.kind.size().0, b.slot + 1)
+                    let fee = match self.berth_fee(h, b.dock) {
+                        Some(fee) => format!("${fee:.0} a day"),
+                        None => "berth no longer let".to_string(),
+                    };
+                    format!("the {} '{}' ({:.0} m), berth {} at {place}, {fee}", b.kind.label(), b.name, b.kind.size().0, b.slot + 1)
                 }
                 _ => format!("the {} '{}' ({:.0} m) at the home dock", b.kind.label(), b.name, b.kind.size().0),
             };

@@ -548,6 +548,15 @@ impl ShoreState {
     }
 }
 
+/// [r33-fixes] The trades whose look on the water has umbrellas that are
+/// furled after sunset (`umbrellas_down`; drawn by `nd_procgen`'s
+/// `buildings/shore.rs`: the beach resort, the beach bar and a hotel on the
+/// water's terrace).
+pub fn umbrella_trade(kind: crate::market::BusinessKind) -> bool {
+    use crate::market::BusinessKind as K;
+    matches!(kind, K::BeachResort | K::BeachBar | K::Hotel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,5 +622,18 @@ mod tests {
         // [r19-qa2] Every name it makes reads as a beach name.
         assert!((0..200).all(|s| is_beach_name(&beach_name(s))));
         assert!(!is_beach_name("Neon Commons"));
+    }
+
+    /// [r33-fixes] (r31 review (r)) `BeachState::fire` is a saved field
+    /// added in round 31: a beach saved before it (no `fire`) loads with
+    /// no fire (the struct is `#[serde(default)]`), and a fire round-trips.
+    #[test]
+    fn a_beach_saved_before_bonfires_loads_without_one() {
+        let old: BeachState = ron::from_str("(visitors: 3, area: 120.0)").expect("an old beach loads");
+        assert_eq!(old.fire, None);
+        assert_eq!(old.visitors, 3);
+        let lit = BeachState { fire: Some(Vec2::new(4.0, -2.0)), ..Default::default() };
+        let back: BeachState = ron::from_str(&ron::to_string(&lit).unwrap()).unwrap();
+        assert_eq!(back.fire, lit.fire);
     }
 }

@@ -717,12 +717,12 @@ mod tests {
         let farms: Vec<BuildingId> = ids.iter().copied().step_by(3).collect();
         for (i, &id) in farms.iter().enumerate() {
             let kind = [B::GrainFarm, B::VertFarm, B::Dairy, B::Mill][i % 4];
-            w.buildings[id].put_business(Some(nd_sim::Business::new(kind, 4)));
+            nd_sim::testkit::fit_business(&mut w.buildings[id], Some(nd_sim::Business::new(kind, 4)));
             // [malls] A farm is no strip mall (a mall's form decides its look).
             w.buildings[id].plot.form = None;
         }
         let taxi = ids[1];
-        w.buildings[taxi].put_business(Some(nd_sim::Business::new(B::TaxiCompany, 4)));
+        nd_sim::testkit::fit_business(&mut w.buildings[taxi], Some(nd_sim::Business::new(B::TaxiCompany, 4)));
         let mut book = StyleBook::default();
         book.refresh(&w, &rules);
         for &id in &ids {
@@ -738,7 +738,7 @@ mod tests {
         assert!(matches!(building_style(&w, taxi, &rules, Some(&book)), Some(Style::ParkingLot | Style::CarPark)), "a taxi yard is drawn and named as a car park");
         // A building that turns into a farm is restyled on the next refresh.
         let later = ids.iter().copied().find(|id| !farms.contains(id) && *id != taxi && book.style(*id) != Some(Style::Farmstead)).unwrap();
-        w.buildings[later].put_business(Some(nd_sim::Business::new(B::GrainFarm, 4)));
+        nd_sim::testkit::fit_business(&mut w.buildings[later], Some(nd_sim::Business::new(B::GrainFarm, 4)));
         w.buildings[later].plot.form = None;
         book.refresh(&w, &rules);
         assert_eq!(book.style(later), Some(Style::Farmstead));
@@ -781,7 +781,7 @@ mod tests {
         }
         for kind in nd_sim::BusinessKind::ALL {
             let mut b = base.clone();
-            b.put_business(Some(nd_sim::Business::new(kind, 4)));
+            nd_sim::testkit::fit_business(&mut b, Some(nd_sim::Business::new(kind, 4)));
             if role(&b) != role(&base) {
                 probe(format!("{kind:?}"), &b);
             }

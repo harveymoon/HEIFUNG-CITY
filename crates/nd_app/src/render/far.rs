@@ -79,8 +79,9 @@ pub(super) struct FarRender {
     way_mat: Option<Handle<StandardMaterial>>,
     /// Ridges and skylines: the fog's colour, alpha the clarity.
     haze_mat: Option<Handle<StandardMaterial>>,
-    /// Additive lights and the towns' glow.
-    light_mat: Option<Handle<StandardMaterial>>,
+    /// The towns' glow (additive). [r33-fixes] The lamps have their own
+    /// materials by cell (`lamp_cells`); the one shared light material
+    /// nothing drew with any more is gone.
     glow_mat: Option<Handle<StandardMaterial>>,
     /// [r31-faraway] Each town's own materials, shaded by the fog at its
     /// distance from the eye (`town_look`).
@@ -88,9 +89,10 @@ pub(super) struct FarRender {
     /// [r31-faraway] The lamps along the ways by [`LAMP_CELL`]: where each
     /// cell's middle is and its light material.
     lamp_cells: Vec<(Vec3, Handle<StandardMaterial>)>,
-    /// What the materials were last set to: (fog rgb, clarity, night),
-    /// and the fog at each town then each lamp cell (0..1, in 1/50ths).
+    /// What the materials were last set to: (fog rgb, clarity, night).
     look: Option<([f32; 3], f32, f32)>,
+    /// The fog at each town, then at each lamp cell, when last set (0..1,
+    /// in 1/50ths).
     town_fog: Vec<u8>,
     /// Triangles drawn out there.
     pub(super) triangles: usize,
@@ -240,10 +242,6 @@ pub(super) fn sync_far(
         .haze_mat
         .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, ..default() }))
         .clone();
-    let light = state
-        .light_mat
-        .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, ..default() }))
-        .clone();
     let glow = state
         .glow_mat
         .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, ..default() }))
@@ -344,7 +342,6 @@ pub(super) fn sync_far(
         state.lamp_cells.push((Vec3::new(mid.x, y, mid.y), mat.clone()));
         spawn_at(&mut commands, &mut meshes, &m, &mat, true);
     }
-    let _ = &light;
     state.triangles = tris;
     state.towns = town_list.iter().map(|t| t.pos).collect();
     info!("horizon: far landscape built in {:.0} ms, {} triangles, {} towns", t0.elapsed().as_secs_f32() * 1000.0, tris, town_list.len());
@@ -438,12 +435,10 @@ pub(super) struct FogCurve {
 impl FogCurve {
     /// The curve a camera fog carries (`clouds::encode_fog`, or plain
     /// linear fog); `None` for one the city does not use.
+    /// [r33-fixes] (r31 review (s)) Read through `clouds::decode_fog`, the
+    /// one place the encoding is unpacked.
     pub fn of(f: &FogFalloff) -> Option<FogCurve> {
-        match f {
-            FogFalloff::Linear { start, end } => Some(FogCurve { start: *start, end: *end, mist: 0.0, scale: 1.0 }),
-            FogFalloff::Atmospheric { extinction, inscattering } => Some(FogCurve { start: extinction.x, end: extinction.y, mist: extinction.z, scale: inscattering.x }),
-            _ => None,
-        }
+        super::clouds::decode_fog(f).map(|d| FogCurve { start: d.start, end: d.end, mist: d.mist, scale: d.mist_scale })
     }
 
     /// How much of what stands at `p` the fog hides from an eye at `eye`
@@ -568,9 +563,6 @@ pub(super) fn update_far_look(
     state.town_fog = fogs_now;
     if let Some(mut m) = state.haze_mat.as_ref().and_then(|h| materials.get_mut(h)) {
         m.base_color = Color::linear_rgba(rgb[0], rgb[1], rgb[2], clear * 0.92);
-    }
-    if let Some(h) = state.light_mat.as_ref() {
-        set_add(&mut materials, h, shine * 3.0);
     }
     if let Some(h) = state.glow_mat.as_ref() {
         set_add(&mut materials, h, shine * 0.5);

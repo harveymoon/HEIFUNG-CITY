@@ -892,15 +892,15 @@ impl Building {
     /// one being fitted out, a fixture) and for the world's own trade
     /// changes (`World::set_business`, `World::retool_business`): it skips
     /// the business's account and the lot's memory of the old trade.
-    #[doc(hidden)]
-    pub fn put_business(&mut self, z: Option<Business>) {
+    /// [r33-fixes] Crate-private; other crates' test fixtures use
+    /// `nd_sim::testkit::fit_business`.
+    pub(crate) fn put_business(&mut self, z: Option<Business>) {
         self.business = z;
     }
 
     /// Takes the business out, for the world's own trade changes
     /// (`World::retool_business`): see `put_business`.
-    #[doc(hidden)]
-    pub fn take_business(&mut self) -> Option<Business> {
+    pub(crate) fn take_business(&mut self) -> Option<Business> {
         self.business.take()
     }
 

@@ -406,7 +406,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
 
     // ── Place and land: what it is like, the owner, the lot's figures ──
     let mut sel = *selection;
-    card::section(ui, "building", "place", "Place and land", &crate::ui::estate::owner_text(w, id), false, |ui| {
+    // [r33-fixes] (r32 review (f)) Whether it is for sale shows on the
+    // folded header too.
+    let place_note = if b.is_special() || b.land_use == nd_sim::LandUse::Park { crate::ui::estate::owner_text(w, id) } else { format!("{} · {}", crate::ui::estate::owner_text(w, id), crate::ui::estate::sale_text(w, id)) };
+    card::section(ui, "building", "place", "Place and land", &place_note, false, |ui| {
         // [supertall] height, rank, and a league tower's record
         crate::ui::skyline::building_section(ui, w, id, &mut sel, &sim.building_tops, &assets.rules);
         crate::ui::places::building_place(ui, w, id);
