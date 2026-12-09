@@ -5,9 +5,10 @@
 //! [`Role`], and the climate picks it: [`pick`]) and the size; the shapes
 //! live only here:
 //!
-//! - [`tree`]: a plant standing at a world point. The crown and the main
-//!   limbs are in the base mesh (they read from afar); the small lobes, the
-//!   twigs, a fig's buttresses and a palm's dead fronds are near detail;
+//! - [`tree`]: a plant standing at a world point. The crown's clump and
+//!   the trunk are in the base mesh (they read from afar); the main limbs
+//!   near detail; the small lobes, the twigs, a fig's buttresses and a
+//!   palm's dead fronds close detail;
 //! - [`pruned`]: a street tree cut back from the facade and lifted over the
 //!   traffic ([`street_tree`] picks it);
 //! - [`far`]: a few-triangle silhouette of the same plant (the forest's far
@@ -268,7 +269,7 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
                 let col = rgba(bark);
                 let draw = |g: &mut Geometry| limb(g.part(Wood), from, to, 0.08 + 0.02 * h.min(10.0) * 0.1, 0.03, 4, col);
                 if near {
-                    g.lod(Lod::Near, draw);
+                    g.lod(Lod::Close, draw);
                 } else {
                     draw(g);
                 }
@@ -531,9 +532,11 @@ pub fn pruned(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f3
 /// shaded darker underneath. `h` the whole height, `canopy` the crown's
 /// radius (its lumps reach [`CROWN_REACH`] x), `shift` and `base_min` as
 /// [`pruned`]. The base mesh (all a far view draws) is the trunk and the
-/// main mass, ~80 triangles as the single-blob crown was; the lobes round
-/// it and the main limbs are mid detail (~100), the small lobes, twigs,
-/// buttresses and the banyan's other roots near detail.
+/// clump (~120 triangles for a grown tree, ~70 for a small crown of one
+/// mass: the single-blob crown was ~86); the main limbs are near detail
+/// (320 m), the small lobes, twigs, buttresses, the flared foot and the
+/// banyan's other roots close detail (140 m): a forest seen from a few
+/// hundred metres draws no more than its clumps and trunks.
 #[allow(clippy::too_many_arguments)]
 fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let fm = form_of(sp);
@@ -558,50 +561,56 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
     let r0 = trunk_radius(h) * fm.trunk;
     let foot = Vec3::new(w.x, y - 0.05, w.y);
     let (b_lo, b_hi) = bark_tones(sp, bark);
-    {
-        let m = g.part(Wood);
-        let knee = foot.lerp(fork, 0.12_f32.min(0.8 / (fork_y - y).max(0.8)));
-        limb2(m, foot, knee, r0 * 1.3, r0, 5, rgba(mul(b_lo, 0.85)), rgba(b_lo));
-        if sp == Species::Birch || sp == Species::Plane {
-            // Banded or mottled: the trunk in lengths of two tones.
-            let n = 3;
-            for k in 0..n {
-                let (a, b) = (knee.lerp(fork, k as f32 / n as f32), knee.lerp(fork, (k + 1) as f32 / n as f32));
-                let (ra, rb) = (r0 + (r0 * 0.62 - r0) * k as f32 / n as f32, r0 + (r0 * 0.62 - r0) * (k + 1) as f32 / n as f32);
-                let (ca, cb) = if k % 2 == 0 { (b_lo, b_hi) } else { (b_hi, b_lo) };
-                limb2(m, a, b, ra, rb, 5, rgba(ca), rgba(cb));
-            }
-        } else {
-            limb2(m, knee, fork, r0, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
-        }
+    // The trunk in the base mesh from the foot to the fork; its flared foot
+    // near detail.
+    let knee = foot.lerp(fork, 0.12_f32.min(0.8 / (fork_y - y).max(0.8)));
+    if sp == Species::Birch || sp == Species::Plane {
+        // Banded or mottled: the trunk in two lengths of two tones.
+        let mid = foot.lerp(fork, 0.5);
+        limb2(g.part(Wood), foot, mid, r0, r0 * 0.8, 5, rgba(b_lo), rgba(b_hi));
+        limb2(g.part(Wood), mid, fork, r0 * 0.8, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
+    } else {
+        limb2(g.part(Wood), foot, fork, r0, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
     }
+    g.lod(Lod::Close, |g| limb2(g.part(Wood), foot, knee, r0 * 1.3, r0 * 1.02, 5, rgba(mul(b_lo, 0.85)), rgba(b_lo)));
     // The lobes: the main mass, then the ones round it.
+    // The lobes round the main mass are in the base mesh, so the crown's
+    // outline is a clump from any distance (in the mid band they hid in a
+    // main mass drawn to the crown's full size, and a street tree read as
+    // one blob); a small crown is one mass.
     let (n_base, n_near) = fm.lobes;
+    let n_base = if rx < 1.2 { 0 } else if rx < 3.2 { n_base.min(1) } else { n_base };
     let turn = r(6) * TAU;
     let tint = 0.94 + 0.12 * r(7);
     // (centre, radius, half-height, detail band)
-    let mut lobes: Vec<(Vec3, f32, f32, Lod)> = vec![(Vec3::new(c.x, cy, c.y), rx * 0.88, ry * 0.92, Lod::Base)];
+    let main = match n_base {
+        0 => (rx * 0.88, ry * 0.92),
+        1 => (rx * 0.74, ry * 0.85),
+        _ => (rx * 0.66, ry * 0.8),
+    };
+    let mut lobes: Vec<(Vec3, f32, f32, Lod)> = vec![(Vec3::new(c.x, cy, c.y), main.0, main.1, Lod::Base)];
     for k in 0..n_base {
         let a = turn + (k as f32 + 0.3 * (r(20 + k as u64) - 0.5)) * TAU / n_base as f32;
-        let off = (fm.spread * (0.85 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - 0.54);
-        let dy = ry * (-0.2 + 0.5 * r(40 + k as u64));
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.5, ry * 0.55, Lod::Mid));
+        let off = (fm.spread * (0.9 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - 0.56);
+        let dy = ry * (-0.25 + 0.55 * r(40 + k as u64));
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.52, ry * 0.58, Lod::Base));
     }
     for k in 0..n_near {
         let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
         let off = (fm.spread + 0.1).min(LOBE_REACH - 0.38);
         let dy = ry * (-0.3 + 0.7 * r(60 + k as u64));
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Near));
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Close));
     }
     // Main limbs from the fork into the lobes round the main mass (in the
     // base mesh: the branching reads from across the street), twigs near.
     let col_b = rgba(b_hi);
     for k in 0..fm.limbs {
         let target = if k < n_base { lobes[1 + k].0 } else { let a = turn + k as f32 * 2.4; Vec3::new(c.x + a.cos() * rx * 0.3, cy + ry * 0.2, c.y + a.sin() * rx * 0.3) };
+        // (Lobes are pushed in order: base, then near.)
         let tip = fork.lerp(target, 0.85) - Vec3::Y * ry * 0.15;
         let rl = r0 * 0.62 * (0.75 - 0.1 * k as f32).max(0.4);
-        g.lod(Lod::Mid, |g| limb(g.part(Wood), fork, tip, rl, rl * 0.35, 4, col_b));
-        g.lod(Lod::Near, |g| {
+        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, tip, rl, rl * 0.35, 4, col_b));
+        g.lod(Lod::Close, |g| {
             for j in 0..2 {
                 let mid = fork.lerp(tip, 0.55 + 0.25 * j as f32);
                 let a = r(70 + (k * 2 + j) as u64) * TAU;
@@ -621,12 +630,12 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
             let rr = r0 * (0.18 + 0.25 * r(100 + k as u64));
             let col = rgba(mul(b_lo, 0.9));
             let draw = |g: &mut Geometry| limb(g.part(Wood), Vec3::new(p.x, y - 0.05, p.z), p, rr, rr * 0.5, 4, col);
-            g.lod(if k < 3 { Lod::Mid } else { Lod::Near }, draw);
+            g.lod(if k < 3 { Lod::Near } else { Lod::Close }, draw);
         }
     }
     if matches!(sp, Species::Fig | Species::Banyan | Species::Oak) {
         // Buttress roots flaring from the foot (near).
-        g.lod(Lod::Near, |g| {
+        g.lod(Lod::Close, |g| {
             for k in 0..4 {
                 let a = turn + k as f32 * TAU / 4.0 + 0.3;
                 let out = Vec3::new(a.cos(), 0.0, a.sin()) * r0 * 2.6;
@@ -640,7 +649,8 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
     for (k, &(lc, lrx, lry, band)) in lobes.iter().enumerate() {
         let lt = mul(leaf, tint * (0.93 + 0.14 * r(110 + k as u64)));
         let s = hmix(seed, 200 + k as u64);
-        g.lod(band, |g| lobe(g.part(Foliage), lc, lrx, lry, s, if k == 0 { 7 } else { 5 }, lt, crown));
+        let sides = if k > 0 { 5 } else if n_base == 0 { 7 } else { 6 };
+        g.lod(band, |g| lobe(g.part(Foliage), lc, lrx, lry, s, sides, lt, crown));
     }
 }
 
@@ -686,12 +696,15 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
     // long on a grown palm (Chan & Elevitch 2006), shorter on a young one.
     // (Within the crown a caller sized: a palm in a garden bed.)
     let len = if canopy > 0.3 { (0.24 * h).clamp(2.2, 5.5).min((canopy * 0.7 - 0.2).max(0.5)) } else { (0.24 * h).clamp(2.2, 5.5) };
-    for k in 0..7 {
-        let a = k as f32 / 7.0 * TAU + r(3) * TAU;
-        frond(g, top, a, len * (0.9 + 0.14 * r(10 + k as u64)), 0.62, rgba(mul(leaf, 0.86 + 0.06 * (k % 3) as f32)));
+    // Six in the base mesh, two more near.
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * TAU + r(3) * TAU;
+        let col = rgba(mul(leaf, 0.86 + 0.06 * (k % 3) as f32));
+        let (l, droop) = (len * (0.9 + 0.14 * r(10 + k as u64)), 0.62 - 0.1 * r(30 + k as u64));
+        g.lod(if k % 4 == 3 { Lod::Close } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
     }
     g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.45, 0.4, top.y - 0.5, top.y + 0.3, 6, rgba(mul(leaf, 0.75)));
-    g.lod(Lod::Near, |g| {
+    g.lod(Lod::Close, |g| {
         let dead = rgba(mix(bark, [0.45, 0.36, 0.2], 0.6));
         for k in 0..5 {
             let a = k as f32 / 5.0 * TAU + r(4) * TAU;
