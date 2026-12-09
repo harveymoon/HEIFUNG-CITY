@@ -868,6 +868,12 @@ pub struct World {
     pub land_value: crate::versioned::Versioned<LandValue>,
     #[serde(default)]
     land_value_work: LandValueWork,
+    /// [r34-trees] The wild trees burnt or felled (`vegetation.rs`).
+    #[serde(default)]
+    pub vegetation: crate::vegetation::Vegetation,
+    /// [r34-trees] Lots' wild densities read so far (not saved).
+    #[serde(skip)]
+    pub(crate) wild_cache: crate::vegetation::WildCache,
     #[serde(skip)]
     pub events: Vec<SimEvent>,
     next_seed: u64,
@@ -1337,6 +1343,8 @@ impl World {
             economy,
             services: crate::services::Services::default(),
             land_value_work: LandValueWork::default(),
+            vegetation: Default::default(),
+            wild_cache: Default::default(),
             events: Vec::new(),
             next_seed: 1,
             road_component: Vec::new(),

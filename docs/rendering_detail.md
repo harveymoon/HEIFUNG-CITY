@@ -541,3 +541,14 @@ vertex colours and two material extensions. It would need run-time meshlet
 building per chunk on the pool (seconds per chunk at 512 m) and a material
 port; the frame is CPU-bound on draw preparation, which meshlets only help
 once everything is in them. Not now: the cheaper levers (a far glow, per-chunk culling inside a cell) are filed in todo.md.
+
+## Trees [r34-trees]
+
+Every plant is built by `nd_procgen::trees` (one `Species` family: broadleaf, oak, plane, birch,
+fig, banyan, conifer, pine, palm, acacia, yucca, dead, cactus, bush, ball). Callers pick a species
+(or a `Role` and the climate picks it: `trees::pick`) and a real size; the shapes live only there.
+Bands: the base mesh is the trunk and the crown's main mass (~80 triangles, what a far view and
+`far_lod` draw); the lobes round it and the main limbs are Mid; small lobes, twigs, buttresses,
+the banyan's other roots and a palm's dead fronds are Near. The forest's far tiles draw
+`trees::far` (a lobed crown as two spindles). The wild trees a built lot keeps are drawn into its
+own geometry (`terrain::forest::draw_kept`), so they share its chunk and far mesh.

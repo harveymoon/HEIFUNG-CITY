@@ -182,6 +182,23 @@ fn policy_editor(ui: &mut egui::Ui, sim: &mut Sim, id: u16, rename: &mut String)
     if ui.checkbox(&mut no_ror, "no right on red for bikes").on_hover_text("As on the island of Montreal: cyclists wait for the green even to turn right. Off: they may turn right on red, giving way (a junction can still carry its own sign in the Intersection editor).").changed() {
         let _ = sim.world.set_district_no_bike_turn_on_red(id, no_ror);
     }
+    // [r34-trees] How many of the wild trees its builders keep.
+    ui.horizontal_wrapped(|ui| {
+        let own = d.keep_trees;
+        let mut on = own.is_some();
+        let help = "Keep trees: the share of the wild trees a new house, block or works here keeps outside its footprint, yard and drive (100%: build in the woods). Off: the story's share, else by what is built (low houses keep 60%, small blocks 35%, dense blocks, shops and works 10%). A wooded home is worth a little more.";
+        if ui.checkbox(&mut on, "keep trees").on_hover_text(help).changed() {
+            let _ = sim.world.set_district_keep_trees(id, on.then(|| own.unwrap_or(0.6)));
+        }
+        if let Some(k) = own {
+            let mut pct = k * 100.0;
+            if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).on_hover_text(help).changed() {
+                let _ = sim.world.set_district_keep_trees(id, Some(pct / 100.0));
+            }
+        } else if let Some(k) = d.story.and_then(|s| s.def().factors.keep_trees) {
+            ui.label(egui::RichText::new(format!("{:.0}% (its story)", k * 100.0)).weak());
+        }
+    });
     if change.name.is_some() || change.story.is_some() || !change.policies.is_empty() || change.height_limit.is_some() {
         let _ = sim.world.set_district_policy(id, change);
     }

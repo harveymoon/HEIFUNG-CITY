@@ -86,9 +86,56 @@ impl NearWays {
     }
 }
 
-/// Rocks, scrub and dead trees on the open ground: everything at least 40 m
-/// from any road or track and outside every zone. Rebuilt when roads or
-/// zones change, since both push the scrub back.
+/// [r34-trees] The ways' cleared corridors: a point is inside when it is
+/// within a way's corridor (carriageway and pavements,
+/// `Segment::corridor_half_width`) and [`nd_sim::vegetation::ROAD_MARGIN`]
+/// more, plus `extra`. Binned like [`NearWays`]. The wild trees and the
+/// scrub stood back 40 m from every way before (Harvey 2026-12-03: "making
+/// roads removes too many trees").
+pub(super) struct Corridors {
+    cell: f32,
+    origin: SVec2,
+    cols: i32,
+    bins: Vec<Vec<(SVec2, SVec2, f32)>>,
+}
+
+impl Corridors {
+    pub(super) fn new(roads: &nd_sim::RoadNetwork, extra: f32, half_size: f32) -> Self {
+        let cell = 32.0;
+        let pad = 40.0;
+        let origin = SVec2::splat(-half_size - pad);
+        let cols = ((half_size + pad) * 2.0 / cell).ceil() as i32 + 1;
+        let mut me = Self { cell, origin, cols, bins: vec![Vec::new(); (cols * cols) as usize] };
+        for (sid, seg) in roads.alive_segments() {
+            let clear = seg.corridor_half_width() + nd_sim::vegetation::ROAD_MARGIN + extra;
+            let (a, b) = roads.segment_points(sid);
+            let (c0, r0) = me.cell_of(a.min(b) - SVec2::splat(clear));
+            let (c1, r1) = me.cell_of(a.max(b) + SVec2::splat(clear));
+            for r in r0.max(0)..=r1.min(cols - 1) {
+                for c in c0.max(0)..=c1.min(cols - 1) {
+                    me.bins[(r * cols + c) as usize].push((a, b, clear));
+                }
+            }
+        }
+        me
+    }
+
+    fn cell_of(&self, p: SVec2) -> (i32, i32) {
+        (((p.x - self.origin.x) / self.cell).floor() as i32, ((p.y - self.origin.y) / self.cell).floor() as i32)
+    }
+
+    pub(super) fn inside(&self, p: SVec2) -> bool {
+        let (c, r) = self.cell_of(p);
+        if c < 0 || r < 0 || c >= self.cols || r >= self.cols {
+            return false;
+        }
+        self.bins[(r * self.cols + c) as usize].iter().any(|&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < clear)
+    }
+}
+
+/// Rocks, scrub and dead trees on the open ground: off every way's
+/// corridor ([`Corridors`]) and every built lot and paved ground. Rebuilt
+/// when roads, lots or the trees' losses change, since they push it back.
 pub(super) fn sync_scatter(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -99,7 +146,8 @@ pub(super) fn sync_scatter(
     existing: Query<Entity, With<ScatterTag>>,
     mut stats: ResMut<RenderStats>,
     tiles: Query<(Entity, &ForestTile)>,
-    mut cleared_key: Local<(u64, u64)>,
+    mut cleared_key: Local<(u64, u64, u64)>,
+    mut placed: Local<Option<(u64, Vec<nd_procgen::terrain::forest::TreeSpot>)>>,
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
@@ -109,28 +157,49 @@ pub(super) fn sync_scatter(
     // not on every batch: the key visits every lot.
     let stamp = w.cleared_ground_stamp();
     if cleared_key.0 != stamp || cleared_key.1 == 0 {
-        *cleared_key = (stamp, w.cleared_ground_key() | 1);
+        *cleared_key = (stamp, w.cleared_ground_key() | 1, w.wild_clear_key());
     }
     // [r25-site2] And the land: a tile bought on a real place leaves the
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
+    // [r34-trees] With the built lots, the dials and the trees' losses
+    // (`wild_clear_key`): a new house redraws only the forest's tiles
+    // round it from the plants already placed; the scatter and the
+    // placement are redone when the ways, zones, land, paved ground or
+    // losses change.
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1 ^ cleared_key.2, w.ground.version());
     if state.scatter_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
     state.scatter_signature = Some(signature);
-    despawn_all(&mut commands, &existing);
+    let place_sig = {
+        let mut h = DefaultHasher::new();
+        (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version(), w.vegetation.stamp()).hash(&mut h);
+        h.finish()
+    };
+    let replace = placed.as_ref().is_none_or(|(sig, _)| *sig != place_sig) || assets.palette_changed || sim.full_rebuild;
     let cfg = terrain_config(w);
-    const REACH: f32 = 40.0;
-    // Streets and paths keep the scrub back, and so does the railway; the
-    // network's own nearest queries treat them separately, so bin them all.
-    let ways = NearWays::new(&w.roads, REACH, cfg.half_size, |_| true);
+    // [r34-trees] Streets, paths and the railway clear their corridors and
+    // a margin (`Corridors`): a 40 m strip before.
+    let ways = Corridors::new(&w.roads, 0.0, cfg.half_size);
     // Zone polygons with bounding boxes so most samples skip the point test.
     // [r31-island] (PT31-1) With the ground of every large paved facility
     // (an airfield's whole field, a port, a yard, a car park, a stadium):
     // no tree or rock through the tarmac, from the day its site starts.
     let cleared = w.cleared_ground();
+    // [r34-trees] A zone no longer clears its trees: a lot keeps them until
+    // something is built, and a built lot draws the ones its development
+    // kept (`buildings::kept_wild_trees`). So the open ground's plants keep
+    // off built lots and the paved ground; the zones stay first in the
+    // list, for the forest's thinning near the city.
+    let boxed = |poly: &'_ [SVec2]| {
+        let lo = poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
+        let hi = poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
+        (lo, hi)
+    };
+    // The zones, then the paved ground (the scatter of rocks and scrub
+    // keeps off whole zones as before; the forest only off the paved).
     let zones: Vec<(SVec2, SVec2, &[SVec2])> = w
         .zones
         .values()
@@ -138,31 +207,102 @@ pub(super) fn sync_scatter(
         .chain(cleared.iter().map(|p| p.as_slice()))
         .filter(|poly| !poly.is_empty())
         .map(|poly| {
-            let lo = poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
-            let hi = poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
+            let (lo, hi) = boxed(poly);
             (lo, hi, poly)
         })
         .collect();
-    let zone_bins = ZoneBins::new(&zones, cfg.half_size, FOREST_CITY * 0.5);
+    let zone_bins = ZoneBins::new(&zones, cfg.half_size, 0.0);
+    let n_zones = w.zones.values().filter(|z| !z.polygon.is_empty()).count();
+    let inside = |bins: &ZoneBins, list: &[(SVec2, SVec2, &[SVec2])], from: usize, p: SVec2| {
+        bins.at(p).iter().filter(|&&i| i as usize >= from).any(|&i| {
+            let (lo, hi, poly) = &list[i as usize];
+            p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && nd_sim::zoning::point_in_polygon(p, poly)
+        })
+    };
+    // The forest's ground: off the water, the felled ground, the paved
+    // ground and the ways' corridors (the built lots are taken off below).
     let clear = |p: SVec2| {
         // Nothing grows in the water or on the wet sand.
         if !w.landscape.is_flat() && w.landscape.water_distance(p) < 6.0 {
             return false;
         }
-        if zone_bins.at(p).iter().any(|&i| {
-            let (lo, hi, poly) = &zones[i as usize];
-            p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && nd_sim::zoning::point_in_polygon(p, poly)
-        }) {
+        // Felled ground stays open (burnt trees stand as snags).
+        if w.tree_loss(p) == Some(nd_sim::vegetation::TreeLoss::Felled) {
             return false;
         }
-        !ways.near(p)
+        if inside(&zone_bins, &zones, n_zones, p) {
+            return false;
+        }
+        !ways.inside(p)
     };
-    let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &clear);
-    nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
-    spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
-    // [r19-wild] The forests, groves and lone trees over the same open land.
+    if replace {
+        // Rocks, scrub and the odd lone tree: off the zones too.
+        despawn_all(&mut commands, &existing);
+        let scatter_clear = |p: SVec2| clear(p) && !inside(&zone_bins, &zones, 0, p);
+        let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear);
+        nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
+        spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
+        *placed = Some((place_sig, place_forest(w, &assets.palette, &cfg, &clear)));
+    }
+    // [r19-wild] The forests, groves and lone trees over the same open land,
+    // off the built lots: they draw the trees they kept themselves.
+    let built = w.built_lot_outlines();
+    let lots: Vec<(SVec2, SVec2, &[SVec2])> = built
+        .iter()
+        .map(|poly| {
+            let (lo, hi) = boxed(poly);
+            (lo, hi, poly.as_slice())
+        })
+        .collect();
+    let lot_bins = ZoneBins::new(&lots, cfg.half_size, 0.0);
+    let spots: Vec<nd_procgen::terrain::forest::TreeSpot> = placed.as_ref().map_or(Vec::new(), |(_, v)| v.iter().filter(|s| !inside(&lot_bins, &lots, 0, s.p)).copied().collect());
     let redo_all = assets.palette_changed || sim.full_rebuild;
-    stats.forest = spawn_forest(&mut commands, &mut meshes, &mats, w, &assets.palette, &cfg, &zones, &zone_bins, &clear, &tiles, redo_all);
+    stats.forest = spawn_forest(&mut commands, &mut meshes, &mats, &assets.palette, &spots, &tiles, redo_all);
+}
+
+/// [r19-wild] Plant the open land's forests (`nd_procgen::terrain::forest`)
+/// where `clear` lets them grow; burnt ground's trees as snags.
+fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &TerrainConfig, clear: &dyn Fn(SVec2) -> bool) -> Vec<nd_procgen::terrain::forest::TreeSpot> {
+    use nd_procgen::terrain::forest::{forest_spots, ForestField, ForestInput};
+    let _t = crate::frame_stats::span("forest_place");
+    // [r25-site] A real site's forests are its tree cover.
+    let field = ForestField::new(w.config.seed, palette.flora)
+        .with_preserves(super::wildlife::preserve_outlines(w))
+        .with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(w.landscape.land_half()));
+    // [r34-trees] The forest no longer thins near the city: it thinned by
+    // half within 110 m of every way and round every zone, so a suburb
+    // drawn into a wood stood in a half-felled one (a dense block keeps
+    // few of its lot's trees instead, `World::keep_trees_share`).
+    let never = |_: SVec2| false;
+    let flat = w.landscape.is_flat();
+    let hills = nd_procgen::flat_height(cfg);
+    // [r25-site] Heights from the site's low ground: what grows "up high"
+    // is high above the valley floor, not above the sea.
+    let base = w.landscape.base_level();
+    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p) - base, w.landscape.water_distance(p)) };
+    // Each plant stands at its own ground height (not lifted vertex by
+    // vertex afterwards like the scatter: the tiles' bounds must be right
+    // for culling and the distance bands, and a trunk stays upright).
+    let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
+    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear, near_city: &never };
+    let mut spots = forest_spots(&field, w.config.seed, &inp);
+    // [r34-trees] Burnt ground (`World::burn_trees`): its trees stand as
+    // charred snags, a little lower; its bushes are gone.
+    if !w.vegetation.clearings.is_empty() {
+        spots.retain_mut(|s| {
+            if w.tree_loss(s.p) != Some(nd_sim::vegetation::TreeLoss::Burnt) {
+                return true;
+            }
+            if s.species == nd_procgen::trees::Species::Bush {
+                return false;
+            }
+            s.species = nd_procgen::trees::Species::Dead;
+            s.h *= 0.8;
+            s.burnt = true;
+            true
+        });
+    }
+    spots
 }
 
 /// [r19-wild] The zones' bounding boxes binned on a coarse grid (each
@@ -216,8 +356,6 @@ const FOREST_NEAR: f32 = 300.0;
 /// [r19-wild] The full trees' reach at Nature detail Low.
 const FOREST_NEAR_LOW: f32 = 160.0;
 const FOREST_FADE: f32 = 80.0;
-/// The forest thins within this of a road or a zone.
-const FOREST_CITY: f32 = 110.0;
 /// [r19-wild] Far silhouettes are batched FOREST_GROUP x FOREST_GROUP tiles
 /// (960 m) to a mesh: a wide view drew one far mesh per 240 m tile (95 in
 /// Harvey's new city). A group splits back into its tiles' own far meshes
@@ -329,60 +467,23 @@ pub(super) fn forest_lod(camera: Query<&GlobalTransform, With<crate::camera::Orb
     stats.nature_drawn[1] = tris;
 }
 
-/// [r19-wild] Plant the open land's forests (`nd_procgen::terrain::forest`)
-/// and spawn them by tile, near and far; tiles whose plants are unchanged
-/// are kept. Returns (plants, near triangles, far triangles, tiles).
-#[allow(clippy::too_many_arguments)]
+/// [r19-wild] Spawn the placed plants by tile, near and far; tiles whose
+/// plants are unchanged are kept. Returns (plants, near triangles, far
+/// triangles, tiles).
 fn spawn_forest(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &Materials,
-    w: &World,
     palette: &nd_procgen::palette::Palette,
-    cfg: &TerrainConfig,
-    zones: &[(SVec2, SVec2, &[SVec2])],
-    zone_bins: &ZoneBins,
-    clear: &dyn Fn(SVec2) -> bool,
+    spots: &[nd_procgen::terrain::forest::TreeSpot],
     existing: &Query<(Entity, &ForestTile)>,
     redo_all: bool,
 ) -> [usize; 4] {
-    use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, forest_spots, ForestField, ForestInput, TreeSpot};
+    use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, TreeSpot};
     let _t = crate::frame_stats::span("sync_forest");
-    // [r25-site] A real site's forests are its tree cover.
-    let field = ForestField::new(w.config.seed, palette.flora)
-        .with_preserves(super::wildlife::preserve_outlines(w))
-        .with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(w.landscape.land_half()));
-    let near_ways = NearWays::new(&w.roads, FOREST_CITY, cfg.half_size, |_| true);
-    // [r33-fixes] (r31 review (q)) The forest thins by the zones only: the
-    // cleared ground after them in `zones` (an airfield's whole field) is
-    // kept clear point by point (`clear`), not thinned over its bounding
-    // box and 55 m round it.
-    let n_zones = w.zones.values().filter(|z| !z.polygon.is_empty()).count();
-    let near_city = |p: SVec2| {
-        near_ways.near(p)
-            || zone_bins.at(p).iter().filter(|&&i| (i as usize) < n_zones).any(|&i| {
-                let (lo, hi, _) = &zones[i as usize];
-                p.x >= lo.x - FOREST_CITY * 0.5 && p.x <= hi.x + FOREST_CITY * 0.5 && p.y >= lo.y - FOREST_CITY * 0.5 && p.y <= hi.y + FOREST_CITY * 0.5
-            })
-    };
-    let flat = w.landscape.is_flat();
-    let hills = nd_procgen::flat_height(cfg);
-    // [r25-site] Heights from the site's low ground: what grows "up high"
-    // is high above the valley floor, not above the sea.
-    let base = w.landscape.base_level();
-    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p) - base, w.landscape.water_distance(p)) };
-    // Each plant stands at its own ground height (not lifted vertex by
-    // vertex afterwards like the scatter: the tiles' bounds must be right
-    // for culling and the distance bands, and a trunk stays upright).
-    let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
-    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear, near_city: &near_city };
-    let spots = {
-        let _t = crate::frame_stats::span("forest_place");
-        forest_spots(&field, w.config.seed, &inp)
-    };
     let _tm = crate::frame_stats::span("forest_tiles");
     let mut tiles: HashMap<(i32, i32), Vec<TreeSpot>> = HashMap::new();
-    for s in &spots {
+    for s in spots {
         tiles.entry(((s.p.x / FOREST_TILE).floor() as i32, (s.p.y / FOREST_TILE).floor() as i32)).or_default().push(*s);
     }
     let tile_hash = |v: &[TreeSpot]| {
@@ -471,7 +572,7 @@ fn spawn_forest(
     }
     // Triangles: an estimate from the plants (the kept tiles are not rebuilt).
     let (mut near_tris, mut far_tris) = (0, 0);
-    for s in &spots {
+    for s in spots {
         let (n, f) = nd_procgen::terrain::forest::triangles_of(s.species);
         near_tris += n;
         far_tris += f;

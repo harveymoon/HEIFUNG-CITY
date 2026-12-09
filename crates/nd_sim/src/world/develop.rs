@@ -263,6 +263,8 @@ impl World {
                 // [pt-growth] the lie of the land: the hillsides above
                 // town are dearer from the start, the low ground cheaper
                 self.splat_setting(&mut b);
+                // [r34-trees] homes that kept their woods
+                self.splat_woods(&mut b);
             }
             4 => {
                 // The player's rule: a long walk to any park or night out

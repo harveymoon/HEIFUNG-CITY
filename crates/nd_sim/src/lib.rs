@@ -93,6 +93,8 @@ pub mod rider_pose;
 pub mod pillars;
 /// [r5-layered] Life under the raised roads: bays, markets, camps.
 pub mod undercroft;
+// [r34-trees] The wild trees: the density field, the clearing rules, burnt ground.
+pub mod vegetation;
 /// What the Buildings tool places: the catalogue, its categories and costs.
 pub mod placeable;
 pub mod places;

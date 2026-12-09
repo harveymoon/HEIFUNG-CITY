@@ -32,6 +32,18 @@ pub enum Flora {
 }
 
 impl Flora {
+    /// [r34-trees] The climate whose plants these are (the wild tree field,
+    /// `nd_sim::vegetation::WildField`, is keyed by climate).
+    pub fn climate(self) -> Climate {
+        match self {
+            Flora::Dry => Climate::Desert,
+            Flora::Leafy => Climate::Temperate,
+            Flora::Palms => Climate::Tropical,
+            Flora::Conifers => Climate::Arctic,
+            Flora::Moss => Climate::Volcanic,
+        }
+    }
+
     /// Open-ground scatter density over the Desert's (part of the table).
     pub fn growth(self) -> f32 {
         match self {

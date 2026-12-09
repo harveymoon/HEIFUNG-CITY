@@ -99,11 +99,6 @@ impl Species {
     pub fn is_lobed(self) -> bool {
         matches!(self, Species::Broadleaf | Species::Oak | Species::Plane | Species::Birch | Species::Fig | Species::Banyan | Species::Pine | Species::Acacia)
     }
-
-    /// Keeps its leaves all year (no autumn colour, no bare winter).
-    pub fn evergreen(self) -> bool {
-        matches!(self, Species::Conifer | Species::Pine | Species::Palm | Species::Fig | Species::Banyan | Species::Yucca | Species::Cactus)
-    }
 }
 
 /// Where a planted tree stands, for [`pick`].

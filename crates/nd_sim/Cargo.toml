@@ -17,6 +17,8 @@ slotmap = { workspace = true }
 ron = { workspace = true }
 anyhow = { workspace = true }
 geo = "0.30"
+# [r34-trees] The wild tree density field (`vegetation.rs`), shared with the renderer.
+noise = { workspace = true }
 # [saves] Saves gzip-compressed (zlib-rs: fast, pure Rust).
 flate2 = { version = "1.1", features = ["zlib-rs"] }
 # [r25-site] The real-place site file (no Bevy, no network): `landscape/site.rs`.

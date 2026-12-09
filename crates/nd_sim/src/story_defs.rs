@@ -155,6 +155,11 @@ pub struct Factors {
     /// every story that had industry keeps it all; the Empire District takes
     /// New York's light industry only (`World::trade_allowed`).
     pub industry: IndustryPolicy,
+    /// [r34-trees] The share of its wild trees a development keeps outside
+    /// its footprint, yard and drive (`World::keep_trees_share`); `None`
+    /// keeps by land use and density. Eco Village and Quiet Acres build in
+    /// the woods.
+    pub keep_trees: Option<f32>,
 }
 
 /// [r25-empireind] What industry a story lets go up (Harvey 2026-12-02,
@@ -408,7 +413,7 @@ const AFTERGLOW_NIGHT: NightPalette = NightPalette {
 const P: Policies = Policies { rent_support: 0.0, nightlife_levy: 0.0, late_hours: false, pollution_levy: 0.0, heritage_grant: 0.0, business_rate: 0.0, bed_levy: 0.0, air_rights: false, no_bike_turn_on_red: false };
 
 const fn factors(mall_bias: f32) -> Factors {
-    Factors { mall_bias, nightlife: false, self_built: false, industry: IndustryPolicy::All }
+    Factors { mall_bias, nightlife: false, self_built: false, industry: IndustryPolicy::All, keep_trees: None }
 }
 
 const fn old(residential: Option<ResidentialSpec>, commercial: Option<CommercialSpec>, industry: Option<IndustryKind>) -> OldDials {
@@ -462,7 +467,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         street_kit: None,
         night: NightPalette::PLAIN,
         skyline: Skyline::Landmark { style: "TimberTower", label: "a timber tower under planted terraces" },
-        factors: factors(0.5),
+        factors: Factors { keep_trees: Some(0.85), ..factors(0.5) },
         // Eco homes, shops as they come, farming industry.
         old_dials: &[old(Some(R::Eco), None, Some(IndustryKind::Farming))],
     },
@@ -580,7 +585,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         street_kit: None,
         night: NightPalette::PLAIN,
         skyline: Skyline::Landmark { style: "Glasshouse", label: "a park glasshouse" },
-        factors: factors(1.6),
+        factors: Factors { keep_trees: Some(0.8), ..factors(1.6) },
         // Suburban homes, shops as they come.
         old_dials: &[old(Some(R::Suburban), None, None)],
     },

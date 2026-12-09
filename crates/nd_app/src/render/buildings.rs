@@ -257,9 +257,36 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     if b.land_use != nd_sim::LandUse::Park {
         if let Some(soffit) = world.deck_soffit_over(&lot.polygon) {
             fit_under(&mut g, soffit - world.lot_pad(b.lot) - 0.25);
+        } else if b.demolition.is_none() {
+            // [r34-trees] The wild trees its builder kept.
+            kept_wild_trees(world, kit, b.lot, &lot.polygon, &mut g);
         }
     }
     Some(g)
+}
+
+/// [r34-trees] Draw into a built lot's geometry the wild trees its
+/// development kept (`nd_procgen::terrain::forest::draw_kept`): the trees
+/// the open land grew there, the district's 'keep trees' share of them
+/// (`World::keep_trees_share`), off the footprint, the yard, the drive and
+/// the paths. The open ground's forest keeps off built lots (`ground.rs`).
+fn kept_wild_trees(world: &World, kit: Kit, lot: nd_sim::LotId, poly: &[nd_sim::Vec2], g: &mut Geometry) -> usize {
+    use nd_procgen::terrain::forest::{draw_kept, ForestField, ForestInput};
+    let keep = world.keep_trees_share(lot);
+    if keep <= 0.005 || poly.len() < 3 {
+        return 0;
+    }
+    let field = ForestField::new(world.config.seed, kit.palette.flora).with_cover(world.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(world.landscape.land_half()));
+    let cfg = terrain_config(world);
+    let flat = world.landscape.is_flat();
+    let hills = nd_procgen::flat_height(&cfg);
+    let base = world.landscape.base_level();
+    let ground = |p: nd_sim::Vec2| if flat { (hills(p), 1e4) } else { (world.landscape.height(p) - base, world.landscape.water_distance(p)) };
+    let draw_y = |_: nd_sim::Vec2| 0.0;
+    let clear = |p: nd_sim::Vec2| world.tree_loss(p).is_none();
+    let near_city = |_: nd_sim::Vec2| false;
+    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear: &clear, near_city: &near_city };
+    draw_kept(g, kit.palette, &field, world.config.seed, &inp, poly, keep)
 }
 
 /// [r5-layered] Squash a building's geometry (heights over its ground) so

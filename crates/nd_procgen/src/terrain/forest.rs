@@ -21,11 +21,12 @@ use crate::climate::Flora;
 use crate::palette::Palette;
 use crate::surface::Geometry;
 use glam::Vec2;
-use nd_sim::geom::smoothstep;
-use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
-/// The density inside a preserve (nature park): the top of the scale.
-pub const PRESERVE_DENSITY: f32 = 0.92;
+/// [r34-trees] The density field, the site and the preserves' density
+/// live in the sim (`nd_sim::vegetation`), so the land value reads how
+/// wooded a lot is from the same field the forest is planted from.
+pub use nd_sim::vegetation::{CoverFn, Site, PRESERVE_DENSITY};
+use nd_sim::vegetation::WildField;
 /// Grid step of the tree placement, metres (a dense stand's spacing).
 pub const TREE_STEP: f32 = 8.0;
 /// The most trees one map grows (the lowest-hash ones are kept).
@@ -87,19 +88,6 @@ impl Cover {
     }
 }
 
-/// The land at a point, as the field reads it.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Site {
-    /// Natural ground height, metres.
-    pub height: f32,
-    /// Distance to water (negative in it; large on a dry map).
-    pub water: f32,
-    /// Rise over run.
-    pub slope: f32,
-    /// Height over the land around (+ a ridge or knoll, - a valley), metres.
-    pub relief: f32,
-}
-
 /// The kinds of plant drawn: the one tree family ([`crate::trees`]).
 pub use crate::trees::Species;
 
@@ -117,16 +105,10 @@ pub struct TreeSpot {
     pub tint: f32,
     /// The cover it grew in.
     pub cover: Cover,
+    /// [r34-trees] Burnt by a wildfire (`World::burn_trees`): a charred
+    /// snag.
+    pub burnt: bool,
 }
-
-struct Preserve {
-    lo: Vec2,
-    hi: Vec2,
-    poly: Vec<Vec2>,
-}
-
-/// [r25-site] A real site's cover at a point (`Landscape::site_cover_fn`).
-pub type CoverFn = std::sync::Arc<dyn Fn(Vec2) -> Option<nd_sim::landscape::SiteCover> + Send + Sync>;
 
 /// [r25-site] The most trees a real site's map grows: the cap grows with
 /// the land (real forest is dense: 40% cover over a 3.6 km map is past
@@ -139,15 +121,11 @@ pub fn site_tree_cap(half: f32) -> usize {
     ((MAX_TREES as f32 * 1.5 * (half / start).powi(2)) as usize).clamp(MAX_TREES, MAX_SITE_TREES)
 }
 
-/// The seeded forest density over one map.
+/// The seeded forest density over one map ([`WildField`]) with the
+/// palette's flora and the cap on how many plants grow.
 pub struct ForestField {
     flora: Flora,
-    patches: Fbm<Perlin>,
-    edges: Fbm<Perlin>,
-    preserves: Vec<Preserve>,
-    /// [r25-site] On a real site: the tree cover and land cover from data,
-    /// which replace the seeded noise where they are known.
-    cover: Option<CoverFn>,
+    wild: WildField,
     max_trees: usize,
 }
 
@@ -159,28 +137,16 @@ pub fn h01(seed: u64, i: i32, j: i32, salt: u64) -> f32 {
 
 impl ForestField {
     pub fn new(seed: u64, flora: Flora) -> Self {
-        let s = (seed ^ (seed >> 32)) as u32;
-        ForestField {
-            flora,
-            patches: Fbm::<Perlin>::new(s.wrapping_add(0xF0_4E57)).set_octaves(3),
-            edges: Fbm::<Perlin>::new(s.wrapping_add(0x6E0E)).set_octaves(2),
-            preserves: Vec::new(),
-            cover: None,
-            max_trees: MAX_TREES,
-        }
+        ForestField { flora, wild: WildField::new(seed, flora.climate()), max_trees: MAX_TREES }
     }
 
-    /// [r25-site] Forests from a real site's data: where `cover` knows the
-    /// ground, the density is its tree cover (60% and more a closed forest,
-    /// 40% a grove, 25% scattered trees), held under what the land cover
-    /// lets grow (fields, bare ground and real towns a few trees at most),
-    /// with a little seeded raggedness at the edges. At most `max_trees`
-    /// plants are grown.
+    /// [r25-site] Forests from a real site's data (`WildField::with_cover`);
+    /// at most `max_trees` plants are grown.
     pub fn with_cover(mut self, cover: Option<CoverFn>, max_trees: usize) -> Self {
         if cover.is_some() {
             self.max_trees = max_trees;
         }
-        self.cover = cover;
+        self.wild = self.wild.with_cover(cover);
         self
     }
 
@@ -191,14 +157,7 @@ impl ForestField {
 
     /// The preserves (nature parks): their outlines get the densest planting.
     pub fn with_preserves(mut self, polys: impl IntoIterator<Item = Vec<Vec2>>) -> Self {
-        for poly in polys {
-            if poly.len() < 3 {
-                continue;
-            }
-            let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
-            let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
-            self.preserves.push(Preserve { lo, hi, poly });
-        }
+        self.wild = self.wild.with_preserves(polys);
         self
     }
 
@@ -207,57 +166,21 @@ impl ForestField {
     }
 
     pub fn in_preserve(&self, p: Vec2) -> bool {
-        self.preserves.iter().any(|v| p.x >= v.lo.x && p.x <= v.hi.x && p.y >= v.lo.y && p.y <= v.hi.y && nd_sim::geom::point_in_polygon(p, &v.poly))
+        self.wild.in_preserve(p)
     }
 
     /// The noise alone, 0..1 (before the land and the climate).
     pub fn noise(&self, p: Vec2) -> f32 {
-        let n = self.patches.get([p.x as f64 * 0.0019, p.y as f64 * 0.0019]) as f32 * 0.5 + 0.5;
-        let e = self.edges.get([p.x as f64 * 0.011, p.y as f64 * 0.011]) as f32 * 0.5 + 0.5;
-        n + (e - 0.5) * 0.3
+        self.wild.noise(p)
     }
 
     /// Tree density 0..1 at `p` on land `site` (see [`Cover::of`]).
     pub fn density(&self, p: Vec2, site: &Site) -> f32 {
-        if self.in_preserve(p) {
-            return PRESERVE_DENSITY.max(self.density_wild(p, site));
-        }
-        self.density_wild(p, site)
+        self.wild.density(p, site)
     }
 
     fn density_wild(&self, p: Vec2, site: &Site) -> f32 {
-        if let Some(c) = self.cover.as_ref().and_then(|f| f(p)) {
-            let e = self.edges.get([p.x as f64 * 0.011, p.y as f64 * 0.011]) as f32;
-            // The cover's own scale is the field's: 0.62 and up a forest.
-            let d = (c.tree * 1.05 + e * 0.05 * (c.tree * 4.0).min(1.0)).min(c.class.tree_cap());
-            return d.clamp(0.0, 1.0);
-        }
-        // (noise at no trees, noise at full forest, most it reaches, riverbank boost)
-        let (lo, hi, cap, bank) = match self.flora {
-            Flora::Leafy => (0.47, 0.70, 1.0, 0.35),
-            Flora::Palms => (0.43, 0.67, 1.0, 0.4),
-            Flora::Conifers => (0.46, 0.70, 1.0, 0.25),
-            Flora::Dry => (0.56, 0.80, 0.5, 0.85),
-            Flora::Moss => (0.52, 0.76, 0.65, 0.3),
-        };
-        let mut d = ((self.noise(p) - lo) / (hi - lo)).clamp(0.0, 1.0) * cap;
-        // Riverbanks and lake shores (an oasis in the desert).
-        if site.water > 3.0 && site.water < 50.0 {
-            d += (1.0 - site.water / 50.0) * bank;
-        }
-        // Valleys collect water and soil; ridges and knolls are bare.
-        if site.relief < -1.5 {
-            d += (-site.relief - 1.5).min(6.0) * 0.025;
-        } else if site.relief > 2.5 && self.flora != Flora::Conifers {
-            d -= (site.relief - 2.5).min(8.0) * 0.03;
-        }
-        // Steep slopes are rock and thin soil.
-        d *= 1.0 - 0.5 * smoothstep(0.45, 0.9, site.slope);
-        // A treeline on high ground (not for the taiga).
-        if self.flora != Flora::Conifers {
-            d *= 1.0 - 0.45 * smoothstep(70.0, 130.0, site.height);
-        }
-        d.clamp(0.0, 1.0)
+        self.wild.density_wild(p, site)
     }
 }
 
@@ -353,29 +276,46 @@ pub struct ForestInput<'a> {
     pub near_city: &'a dyn Fn(Vec2) -> bool,
 }
 
-/// The site from a coarse grid of heights and water distances.
+/// The site from a coarse grid of heights and water distances, on the
+/// map's lattice (nodes every [`COARSE`] tree steps from `-half - step`), over
+/// all of it or a window of it: a window's nodes are the same nodes the
+/// whole map's are, so a lot reads the same density as the forest did.
 struct Coarse {
     lo: Vec2,
     step: f32,
-    n: i32,
+    nx: i32,
+    ny: i32,
     d: Vec<f32>,
     sites: Vec<Site>,
 }
 
 impl Coarse {
-    fn build(field: &ForestField, seed: u64, inp: &ForestInput) -> Coarse {
-        let _ = seed;
+    fn build(field: &ForestField, inp: &ForestInput) -> Coarse {
         let step = TREE_STEP * COARSE as f32;
         let n = (inp.half * 2.0 / step).ceil() as i32 + 3;
-        let lo = Vec2::splat(-inp.half - step);
-        let at = |i: i32, j: i32| lo + Vec2::new(i as f32, j as f32) * step;
-        let hw: Vec<(f32, f32)> = (0..n * n).map(|k| (inp.ground)(at(k % n, k / n))).collect();
-        let h = |i: i32, j: i32| hw[(j.clamp(0, n - 1) * n + i.clamp(0, n - 1)) as usize].0;
-        let mut sites = Vec::with_capacity((n * n) as usize);
-        let mut d = Vec::with_capacity((n * n) as usize);
-        for j in 0..n {
-            for i in 0..n {
-                let (height, water) = hw[(j * n + i) as usize];
+        Coarse::window(field, inp, (0, 0), (n, n), n)
+    }
+
+    /// Nodes `i0..i0 + nx`, `j0..j0 + ny` of the map's `n` x `n` lattice.
+    fn window(field: &ForestField, inp: &ForestInput, (i0, j0): (i32, i32), (nx, ny): (i32, i32), n: i32) -> Coarse {
+        let step = TREE_STEP * COARSE as f32;
+        let glo = Vec2::splat(-inp.half - step);
+        let at = |i: i32, j: i32| glo + Vec2::new(i as f32, j as f32) * step;
+        // Heights two nodes round the window (the slope and relief read
+        // them), clamped to the map's lattice as the whole map's are.
+        let (ex0, ey0, enx) = ((i0 - 2).max(0), (j0 - 2).max(0), ((i0 + nx + 2).min(n) - (i0 - 2).max(0)).max(1));
+        let eny = ((j0 + ny + 2).min(n) - ey0).max(1);
+        let hw: Vec<(f32, f32)> = (0..enx * eny).map(|k| (inp.ground)(at(ex0 + k % enx, ey0 + k / enx))).collect();
+        let h = |i: i32, j: i32| {
+            let (ci, cj) = (i.clamp(0, n - 1).clamp(ex0, ex0 + enx - 1), j.clamp(0, n - 1).clamp(ey0, ey0 + eny - 1));
+            hw[((cj - ey0) * enx + (ci - ex0)) as usize].0
+        };
+        let mut sites = Vec::with_capacity((nx * ny) as usize);
+        let mut d = Vec::with_capacity((nx * ny) as usize);
+        for j in j0..j0 + ny {
+            for i in i0..i0 + nx {
+                let (ci, cj) = (i.clamp(0, n - 1), j.clamp(0, n - 1));
+                let (height, water) = hw[((cj.clamp(ey0, ey0 + eny - 1) - ey0) * enx + (ci.clamp(ex0, ex0 + enx - 1) - ex0)) as usize];
                 let gx = (h(i + 1, j) - h(i - 1, j)) / (2.0 * step);
                 let gy = (h(i, j + 1) - h(i, j - 1)) / (2.0 * step);
                 let around = (h(i + 2, j) + h(i - 2, j) + h(i, j + 2) + h(i, j - 2)) * 0.25;
@@ -384,19 +324,19 @@ impl Coarse {
                 sites.push(site);
             }
         }
-        Coarse { lo, step, n, d, sites }
+        Coarse { lo: at(i0, j0), step, nx, ny, d, sites }
     }
 
     /// Interpolated density and the nearest node's site.
     fn sample(&self, p: Vec2) -> (f32, Site) {
         let f = (p - self.lo) / self.step;
-        let (i, j) = ((f.x.floor() as i32).clamp(0, self.n - 2), (f.y.floor() as i32).clamp(0, self.n - 2));
+        let (i, j) = ((f.x.floor() as i32).clamp(0, self.nx - 2), (f.y.floor() as i32).clamp(0, self.ny - 2));
         let (tx, ty) = ((f.x - i as f32).clamp(0.0, 1.0), (f.y - j as f32).clamp(0.0, 1.0));
-        let g = |a: i32, b: i32| self.d[(b * self.n + a) as usize];
+        let g = |a: i32, b: i32| self.d[(b * self.nx + a) as usize];
         let top = g(i, j) + (g(i + 1, j) - g(i, j)) * tx;
         let bot = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * tx;
         let (ni, nj) = (i + (tx > 0.5) as i32, j + (ty > 0.5) as i32);
-        (top + (bot - top) * ty, self.sites[(nj * self.n + ni) as usize])
+        (top + (bot - top) * ty, self.sites[(nj * self.nx + ni) as usize])
     }
 }
 
@@ -471,57 +411,56 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
     (h * k, r * k)
 }
 
+/// The plant grid cell `(i, j)` grows, if any, with its rank for the cap
+/// (bushes go first, then lone trees, so the forests stay closed).
+fn cell_spot(field: &ForestField, seed: u64, inp: &ForestInput, coarse: &Coarse, i: i32, j: i32) -> Option<(f32, TreeSpot)> {
+    let jit = Vec2::new(h01(seed, i, j, 1) - 0.5, h01(seed, i, j, 2) - 0.5) * (TREE_STEP * 0.9);
+    let p = Vec2::splat(-inp.half) + (Vec2::new(i as f32, j as f32) + Vec2::splat(0.5)) * TREE_STEP + jit;
+    let (d0, site) = coarse.sample(p);
+    let pre = field.in_preserve(p);
+    let mut d = d0 + (h01(seed, i, j, 3) - 0.5) * 0.08;
+    if pre {
+        d = d.max(PRESERVE_DENSITY);
+    }
+    let roll = h01(seed, i, j, 4);
+    // Cheapest rejections first: most of the map is not a tree.
+    let tc = Cover::of(d);
+    let max_chance = tc.tree_chance() + (1.0 - tc.tree_chance()) * tc.bush_chance();
+    if roll >= max_chance {
+        return None;
+    }
+    // [r25-site] Bare ground, snow and dry beds with no tree cover in the
+    // data grow nothing: not even the open land's lone trees.
+    if !pre && field.wild.barren(p) {
+        return None;
+    }
+    if !pre && d > 0.1 && (inp.near_city)(p) {
+        d *= 0.5;
+    }
+    let cover = Cover::of(d);
+    let tree = roll < cover.tree_chance();
+    let bush = !tree && roll < cover.tree_chance() + (1.0 - cover.tree_chance()) * cover.bush_chance();
+    if !tree && !bush {
+        return None;
+    }
+    if site.water < 5.0 || !(inp.clear)(p) {
+        return None;
+    }
+    let sp = if tree { species(field.flora, cover, &site, h01(seed, i, j, 5)) } else { Species::Bush };
+    let (h, canopy) = size_of(field.flora, sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
+    let spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover, burnt: false };
+    let rank = if !tree { 2.0 } else if cover < Cover::Grove { 1.0 } else { 0.0 };
+    Some((rank + h01(seed, i, j, 9), spot))
+}
+
 /// Every plant of the map's forests, scrub and lone trees.
 pub fn forest_spots(field: &ForestField, seed: u64, inp: &ForestInput) -> Vec<TreeSpot> {
-    let coarse = Coarse::build(field, seed, inp);
+    let coarse = Coarse::build(field, inp);
     let n = (inp.half * 2.0 / TREE_STEP) as i32;
     let mut out: Vec<(f32, TreeSpot)> = Vec::new();
     for j in 0..n {
         for i in 0..n {
-            let jit = Vec2::new(h01(seed, i, j, 1) - 0.5, h01(seed, i, j, 2) - 0.5) * (TREE_STEP * 0.9);
-            let p = Vec2::splat(-inp.half) + (Vec2::new(i as f32, j as f32) + Vec2::splat(0.5)) * TREE_STEP + jit;
-            let (d0, site) = coarse.sample(p);
-            let pre = field.in_preserve(p);
-            let mut d = d0 + (h01(seed, i, j, 3) - 0.5) * 0.08;
-            if pre {
-                d = d.max(PRESERVE_DENSITY);
-            }
-            let roll = h01(seed, i, j, 4);
-            // Cheapest rejections first: most of the map is not a tree.
-            let tc = Cover::of(d);
-            let max_chance = tc.tree_chance() + (1.0 - tc.tree_chance()) * tc.bush_chance();
-            if roll >= max_chance {
-                continue;
-            }
-            // [r25-site] Bare ground, snow and dry beds with no tree cover in
-            // the data grow nothing: not even the open land's lone trees.
-            if !pre {
-                if let Some(c) = field.cover.as_ref().and_then(|f| f(p)) {
-                    use nd_sim::landscape::LandClass as L;
-                    if c.tree < 0.01 && matches!(c.class, L::Bare | L::Snow | L::Water) {
-                        continue;
-                    }
-                }
-            }
-            if !pre && d > 0.1 && (inp.near_city)(p) {
-                d *= 0.5;
-            }
-            let cover = Cover::of(d);
-            let tree = roll < cover.tree_chance();
-            let bush = !tree && roll < cover.tree_chance() + (1.0 - cover.tree_chance()) * cover.bush_chance();
-            if !tree && !bush {
-                continue;
-            }
-            if site.water < 5.0 || !(inp.clear)(p) {
-                continue;
-            }
-            let sp = if tree { species(field.flora, cover, &site, h01(seed, i, j, 5)) } else { Species::Bush };
-            let (h, canopy) = size_of(field.flora, sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
-            let spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover };
-            // Over the cap the bushes go first, then lone trees, so the
-            // forests stay closed (a hash orders each kind).
-            let rank = if !tree { 2.0 } else if cover < Cover::Grove { 1.0 } else { 0.0 };
-            out.push((rank + h01(seed, i, j, 9), spot));
+            out.extend(cell_spot(field, seed, inp, &coarse, i, j));
         }
     }
     if out.len() > field.max_trees {
@@ -530,6 +469,36 @@ pub fn forest_spots(field: &ForestField, seed: u64, inp: &ForestInput) -> Vec<Tr
         out.truncate(field.max_trees);
     }
     out.into_iter().map(|(_, s)| s).collect()
+}
+
+/// [r34-trees] The plants [`forest_spots`] grows whose cells' points fall
+/// in the box `lo..hi`, the same plants (the coarse density read from the
+/// same lattice nodes; the map's cap on the number of plants aside): what
+/// stood on a lot before it was built.
+pub fn spots_in(field: &ForestField, seed: u64, inp: &ForestInput, lo: Vec2, hi: Vec2) -> Vec<TreeSpot> {
+    let step = TREE_STEP * COARSE as f32;
+    let n_coarse = (inp.half * 2.0 / step).ceil() as i32 + 3;
+    let glo = -inp.half - step;
+    let (ci0, cj0) = (((lo.x - glo) / step).floor() as i32 - 1, ((lo.y - glo) / step).floor() as i32 - 1);
+    let (ci1, cj1) = (((hi.x - glo) / step).ceil() as i32 + 1, ((hi.y - glo) / step).ceil() as i32 + 1);
+    let (ci0, cj0) = (ci0.clamp(0, n_coarse - 2), cj0.clamp(0, n_coarse - 2));
+    let (ci1, cj1) = (ci1.clamp(ci0 + 1, n_coarse - 1), cj1.clamp(cj0 + 1, n_coarse - 1));
+    let coarse = Coarse::window(field, inp, (ci0, cj0), (ci1 - ci0 + 1, cj1 - cj0 + 1), n_coarse);
+    let n = (inp.half * 2.0 / TREE_STEP) as i32;
+    let cell = |x: f32| ((x + inp.half) / TREE_STEP).floor() as i32;
+    let (i0, j0) = ((cell(lo.x) - 1).max(0), (cell(lo.y) - 1).max(0));
+    let (i1, j1) = ((cell(hi.x) + 1).min(n - 1), (cell(hi.y) + 1).min(n - 1));
+    let mut out = Vec::new();
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            if let Some((_, s)) = cell_spot(field, seed, inp, &coarse, i, j) {
+                if s.p.x >= lo.x && s.p.x <= hi.x && s.p.y >= lo.y && s.p.y <= hi.y {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// [r19-wild] Dense planting for one preserve (a nature park lot): spots
@@ -562,7 +531,7 @@ pub fn preserve_spots(poly: &[Vec2], seed: u64, flora: Flora, clear: &dyn Fn(Vec
             }
             let sp = if tree { species(flora, cover, &site, h01(seed, gi, gj, 5)) } else { Species::Bush };
             let (h, canopy) = size_of(flora, sp, cover, h01(seed, gi, gj, 6), h01(seed, gi, gj, 7));
-            out.push(TreeSpot { p, y: 0.0, species: sp, h, canopy, tint: h01(seed, gi, gj, 8), cover });
+            out.push(TreeSpot { p, y: 0.0, species: sp, h, canopy, tint: h01(seed, gi, gj, 8), cover, burnt: false });
         }
     }
     out
@@ -584,6 +553,9 @@ const BIRCH_BARK: [f32; 3] = [0.58, 0.56, 0.52];
 
 /// The bark a plant of the wild is drawn with.
 fn bark_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
+    if s.burnt {
+        return [0.07, 0.06, 0.055];
+    }
     match s.species {
         Species::Birch => BIRCH_BARK,
         Species::Palm => mul(pal.bark, 1.4),
@@ -614,7 +586,7 @@ pub fn triangles_of(sp: Species) -> (usize, usize) {
         [Species::Broadleaf, Species::Oak, Species::Plane, Species::Fig, Species::Banyan, Species::Pine, Species::Yucca, Species::Conifer, Species::Palm, Species::Birch, Species::Acacia, Species::Dead, Species::Cactus, Species::Bush]
             .into_iter()
             .map(|sp| {
-                let s = TreeSpot { p: Vec2::new(3.3, 7.1), y: 0.0, species: sp, h: 6.0, canopy: 3.0, tint: 0.5, cover: Cover::Grove };
+                let s = TreeSpot { p: Vec2::new(3.3, 7.1), y: 0.0, species: sp, h: 6.0, canopy: 3.0, tint: 0.5, cover: Cover::Grove, burnt: false };
                 let (mut n, mut f) = (Geometry::default(), Geometry::default());
                 draw_tree(&mut n, &pal, &s);
                 draw_tree_far(&mut f, &pal, &s);
@@ -624,6 +596,162 @@ pub fn triangles_of(sp: Species) -> (usize, usize) {
             .collect()
     });
     table.iter().find(|t| t.0 == sp).map_or((0, 0), |t| (t.1, t.2))
+}
+
+// ── the trees a built lot keeps ─────────────────────────────────────────────
+
+/// [r34-trees] How far a kept tree's trunk stands from anything low built
+/// or paved on its lot (a fence, a hedge, a path, the drive), metres.
+pub const KEEP_CLEAR: f32 = 0.8;
+/// From anything standing to head height and more (a shed, a wall, a
+/// car port).
+pub const KEEP_SHED: f32 = 1.5;
+/// [r34-trees] The yard a builder clears round the house itself: no kept
+/// tree's trunk within this of a structure over [`YARD_TALL`] m (a patio,
+/// light for the rooms); the crown stands half a metre off its walls.
+pub const KEEP_YARD: f32 = 3.0;
+const YARD_TALL: f32 = 2.5;
+/// Under this a thing is low (a fence, a hedge, a bench, a car).
+const LOW: f32 = 1.6;
+
+/// [r34-trees] Ground a drawn lot uses, on a 1 m grid over a box: every
+/// triangle standing over 0.3 m (walls, roofs, sheds, fences, hedges) and
+/// everything paved or decked at ground level (paths, the drive, a car
+/// park, a pool), by how tall it stands: low (under 1.6 m), to head
+/// height, or over [`YARD_TALL`] (the house).
+pub struct Occupancy {
+    lo: Vec2,
+    n: (i32, i32),
+    /// 0 free, 1 low, 2 to head height, 3 tall.
+    cells: Vec<u8>,
+}
+
+impl Occupancy {
+    pub fn of(g: &Geometry, lo: Vec2, hi: Vec2) -> Occupancy {
+        let n = (((hi.x - lo.x).ceil() as i32 + 1).clamp(1, 600), ((hi.y - lo.y).ceil() as i32 + 1).clamp(1, 600));
+        let mut me = Occupancy { lo, n, cells: vec![0; (n.0 * n.1) as usize] };
+        let mut layers: Vec<(crate::surface::Surface, &crate::mesh::MeshData)> = g.iter().collect();
+        for lod in [crate::surface::Lod::Mid, crate::surface::Lod::Near, crate::surface::Lod::Close] {
+            layers.extend(g.detail_iter(lod));
+        }
+        for (s, m) in layers {
+            let ground_ok = matches!(s.base(), crate::surface::Surface::Foliage | crate::surface::Surface::Dirt);
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
+                let top = a[1].max(b[1]).max(c[1]);
+                if top < 0.3 && ground_ok {
+                    continue;
+                }
+                // A garden tree's crown overhead mingles with a kept one's
+                // (its trunk, wood, keeps them apart); a hedge is low.
+                let foliage = s.base() == crate::surface::Surface::Foliage;
+                if foliage && a[1].min(b[1]).min(c[1]) > LOW {
+                    continue;
+                }
+                let v = if foliage { 1 } else if top > YARD_TALL { 3 } else if top > LOW { 2 } else { 1 };
+                me.raster([Vec2::new(a[0], a[2]), Vec2::new(b[0], b[2]), Vec2::new(c[0], c[2])], v);
+            }
+        }
+        me
+    }
+
+    fn raster(&mut self, t: [Vec2; 3], v: u8) {
+        let lo = t[0].min(t[1]).min(t[2]) - self.lo;
+        let hi = t[0].max(t[1]).max(t[2]) - self.lo;
+        let (i0, j0) = ((lo.x.floor() as i32).max(0), (lo.y.floor() as i32).max(0));
+        let (i1, j1) = ((hi.x.floor() as i32).min(self.n.0 - 1), (hi.y.floor() as i32).min(self.n.1 - 1));
+        let area = (t[1] - t[0]).perp_dot(t[2] - t[0]);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                // A cell is used when the triangle covers its middle, or the
+                // triangle is thinner than a cell (a fence, a pole).
+                let p = self.lo + Vec2::new(i as f32 + 0.5, j as f32 + 0.5);
+                let inside = if area.abs() < 0.5 {
+                    true
+                } else {
+                    let e = |a: Vec2, b: Vec2| (b - a).perp_dot(p - a) * area.signum() >= -0.75 * (b - a).length();
+                    e(t[0], t[1]) && e(t[1], t[2]) && e(t[2], t[0])
+                };
+                if inside {
+                    let k = (j * self.n.0 + i) as usize;
+                    self.cells[k] = self.cells[k].max(v);
+                }
+            }
+        }
+    }
+
+    /// The distance from `p` to the nearest used cell, the nearest one to
+    /// head height or taller and the nearest tall one, looked for out to
+    /// `reach` m.
+    pub fn clearance(&self, p: Vec2, reach: f32) -> (f32, f32, f32) {
+        let q = p - self.lo;
+        let r = reach.ceil() as i32;
+        let (ci, cj) = (q.x.floor() as i32, q.y.floor() as i32);
+        let (mut any, mut mid, mut tall) = (reach, reach, reach);
+        for j in (cj - r).max(0)..=(cj + r).min(self.n.1 - 1) {
+            for i in (ci - r).max(0)..=(ci + r).min(self.n.0 - 1) {
+                let v = self.cells[(j * self.n.0 + i) as usize];
+                if v == 0 {
+                    continue;
+                }
+                let c = Vec2::new(i as f32 + 0.5, j as f32 + 0.5);
+                let d = (c.distance(q) - 0.5).max(0.0);
+                any = any.min(d);
+                if v >= 2 {
+                    mid = mid.min(d);
+                }
+                if v == 3 {
+                    tall = tall.min(d);
+                }
+            }
+        }
+        (any, mid, tall)
+    }
+}
+
+/// [r34-trees] Draw into a built lot's geometry `g` (drawn on its pad at
+/// height 0) the wild trees its development kept: the trees the open land
+/// grew over `poly` ([`spots_in`], the same trees the lot stood in before
+/// it was built), a `keep` share of them (a hash of each tree's place: the
+/// same ones stay as the dial turns up), off the footprint, the yard and
+/// the drive (trunks [`KEEP_CLEAR`] from anything paved or low,
+/// [`KEEP_SHED`] from a shed or a wall and [`KEEP_YARD`] from the house),
+/// each crown cut back to stand clear of the house. Returns how many it
+/// drew.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_kept(g: &mut Geometry, pal: &Palette, field: &ForestField, seed: u64, inp: &ForestInput, poly: &[Vec2], keep: f32) -> usize {
+    if keep <= 0.005 || poly.len() < 3 {
+        return 0;
+    }
+    let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
+    let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
+    let mut spots: Vec<TreeSpot> = spots_in(field, seed, inp, lo, hi)
+        .into_iter()
+        .filter(|s| s.species != Species::Bush && nd_sim::geom::point_in_polygon(s.p, poly) && crate::hash::hash01_sin(s.p * 1.37 + Vec2::splat(0.71)) < keep)
+        .collect();
+    if spots.is_empty() {
+        return 0;
+    }
+    let occ = Occupancy::of(g, lo - Vec2::splat(1.0), hi + Vec2::splat(1.0));
+    let mut n = 0;
+    for s in spots.iter_mut() {
+        let (any, mid, tall) = occ.clearance(s.p, KEEP_YARD + 8.0);
+        if any < KEEP_CLEAR || mid < KEEP_SHED || tall < KEEP_YARD {
+            continue;
+        }
+        // The crown clear of the roofs and walls by half a metre.
+        let room = tall - 0.5;
+        if !matches!(s.species, Species::Palm | Species::Dead | Species::Cactus | Species::Yucca) {
+            if room < 1.2 {
+                continue;
+            }
+            s.canopy = s.canopy.min(room);
+        }
+        s.y = 0.0;
+        draw_tree(g, pal, s);
+        n += 1;
+    }
+    n
 }
 
 #[cfg(test)]
