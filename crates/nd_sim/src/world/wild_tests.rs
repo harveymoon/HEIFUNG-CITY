@@ -128,13 +128,18 @@ fn tourists_can_book_a_pitch_as_their_bed() {
     let mut w = town();
     let camp = open_camp(&mut w);
     let pitches = w.wild.campgrounds[&camp].pitches.len() as u16;
-    assert_eq!(w.hotel_beds(camp), pitches);
+    // Half the pitches (rounded up) may be booked ahead by visitors.
+    let bookable = pitches.div_ceil(2);
+    assert_eq!(w.hotel_beds(camp), bookable);
     assert_eq!(w.night_price_at(camp), wd::NIGHT_FEE);
-    assert!(w.hotels().iter().any(|(b, beds, _)| *b == camp && *beds == pitches), "listed as a bed for visitors");
-    // A local's pitch is not a tourist's.
-    let id = camper(&mut w);
-    w.wild.trips.push(CampTrip { citizen: id, ground: camp, nights: 1, since: w.clock.tick, until: None });
-    assert_eq!(w.hotel_beds(camp), pitches - 1);
+    assert!(w.hotels().iter().any(|(b, beds, _)| *b == camp && *beds == bookable), "listed as a bed for visitors");
+    // A local's pitch is not a tourist's: with locals in all but a few,
+    // only what is left can be booked.
+    let ids: Vec<CitizenId> = w.citizens.keys().take(pitches as usize - 1).collect();
+    for id in ids {
+        w.wild.trips.push(CampTrip { citizen: id, ground: camp, nights: 1, since: w.clock.tick, until: None });
+    }
+    assert_eq!(w.hotel_beds(camp), 1);
 }
 
 /// [r34-wild fix] The planner read only a resident's pocket (`savings`),

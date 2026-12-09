@@ -542,6 +542,8 @@ pub struct RenderStats {
     /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
     /// and how many of each formation.
     pub rocks: [usize; 4],
+    /// [r34-wild] Rock placements run and whole-map candidate scans since the start.
+    pub rock_runs: [usize; 2],
     pub rock_kinds: Vec<(String, usize)>,
     pub rock_samples: Vec<(String, [f32; 2])>,
     /// [r34-wild] The wild drawn: static meshes, camp meshes, flames shown, lights lit.

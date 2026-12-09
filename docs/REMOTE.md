@@ -2521,7 +2521,11 @@ within 8 m of a footpath or a nature park's trail. A National Park is painted wi
 (`tool {name: "zone", kind: "national_park"}`, or `paint {land_use: "national_park", ...}`): a
 nature park that is protected land (only campgrounds are placed on it; only park roads, a lane
 each way (an ordinary two-lane street counts as one; wider roads and railways are refused), and
-trails cross it). `cabin_fee` is a cabin's night; it sleeps two, so each tourist pays half. `inspect {building}` has `campground` and `national_park` (the
+trails cross it). `cabin_fee` is a cabin's night; it sleeps two, so each tourist pays half.
+`status.render.rocks`: the rock formations drawn (`formations`, `pieces`, `far_pieces`, `tiles`,
+`kinds`, `samples`), and `placements` / `scans`: how often the rocks were placed on the clear
+ground (each road, zone or lot edit) and how often the whole map was scanned for them (a new or
+changed land) since the start. `status.render.wild`: `static_meshes`, `camp_meshes`, `flames`. `inspect {building}` has `campground` and `national_park` (the
 same rows as `wild`) for a campground or any park building of a National Park.
 
 ### Life under the raised roads [r5-layered]

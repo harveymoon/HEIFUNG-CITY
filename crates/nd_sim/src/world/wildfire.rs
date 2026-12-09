@@ -97,6 +97,12 @@ impl World {
             return None;
         }
         let cell = Wild::cell_of(at);
+        // Nothing to burn (a street, water, a built lot, burnt ground):
+        // no fire. (It used to light the cell anyway: a flame on a road.)
+        let lots: Vec<&Lot> = self.lots.values().filter(|l| l.center.distance(at) < 700.0).collect();
+        if self.fuel_at(Wild::cell_centre(cell), &lots) <= 0.0 {
+            return None;
+        }
         let tick = self.clock.tick;
         let delay = 4 + (roll(tick, cell.0 as u64, cell.1 as u64) * 12.0) as u64;
         let id = self.open_incident(IncidentKind::Fire, from, None, None, delay);

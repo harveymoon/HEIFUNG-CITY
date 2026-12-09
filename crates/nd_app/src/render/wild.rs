@@ -224,8 +224,15 @@ fn camp_geometry(w: &World) -> Geometry {
                 let corner = |s: f32, t: f32, yy: f32| Vec3::new(p.at.x + along.x * s + side.x * t, yy, p.at.y + along.y * s + side.y * t);
                 let (hl, hw, ht) = (1.3, 1.1, 1.3);
                 let m = g.part(Surface::Tarp);
-                m.quad([corner(-hl, -hw, y), corner(hl, -hw, y), corner(hl, 0.0, y + ht), corner(-hl, 0.0, y + ht)], col);
-                m.quad([corner(hl, hw, y), corner(-hl, hw, y), corner(-hl, 0.0, y + ht), corner(hl, 0.0, y + ht)], col);
+                // Each sheet both ways round (one-sided quads left a sheet
+                // missing seen from the other side).
+                let a = [corner(-hl, -hw, y), corner(hl, -hw, y), corner(hl, 0.0, y + ht), corner(-hl, 0.0, y + ht)];
+                let b = [corner(hl, hw, y), corner(-hl, hw, y), corner(-hl, 0.0, y + ht), corner(hl, 0.0, y + ht)];
+                let inner = mul4(col, 0.6);
+                m.quad(a, col);
+                m.quad(b, col);
+                m.quad([a[1], a[0], a[3], a[2]], inner);
+                m.quad([b[1], b[0], b[3], b[2]], inner);
                 m.tri_facing(corner(hl, -hw, y), corner(hl, hw, y), corner(hl, 0.0, y + ht), Vec3::new(along.x, 0.0, along.y), mul4(col, 0.8));
                 m.tri_facing(corner(-hl, -hw, y), corner(-hl, hw, y), corner(-hl, 0.0, y + ht), Vec3::new(-along.x, 0.0, -along.y), mul4(col, 0.8));
             }
@@ -296,9 +303,17 @@ pub(super) fn sync_wild(
             }
         }
     }
+    // A burning cell (20 m) is a ragged line of small flames, not one
+    // block: four tongues scattered over it, the smoke from the first.
     for (p, age) in w.wildfire_cells() {
         if p.distance(cam2) < FIRE_REACH * 1.5 {
-            fires.push((p, 5.0 + 4.0 * (1.0 - age), true, w.ground_height(p)));
+            for k in 0..4u64 {
+                let h = nd_sim::hash::mix2(p.x.to_bits() as u64 ^ (p.y.to_bits() as u64) << 21, k);
+                let off = SVec2::new((h & 0xFF) as f32 / 255.0 - 0.5, ((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 14.0;
+                let q = p + off;
+                let size = (1.8 + 2.4 * (1.0 - age)) * (0.7 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.6);
+                fires.push((q, size, k == 0, w.ground_height(q)));
+            }
         }
     }
     let (flame_mesh, flame_mat, smoke_mesh, smoke_mat) = st

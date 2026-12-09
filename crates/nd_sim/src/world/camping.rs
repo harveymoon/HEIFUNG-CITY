@@ -148,13 +148,18 @@ impl World {
     }
 
     /// [r34-wild] Pitches open to book at `b` (an open campground's
-    /// pitches less the locals': the tourists' beds, `hotel_beds`).
+    /// pitches less the locals': the tourists' beds, `hotel_beds`), at most
+    /// [`wd::TOURIST_SHARE`] of them: the rest are first come, first served
+    /// for locals who turn up (in a city full of visitors the tourists
+    /// booked every pitch and no local ever got one).
     pub fn camp_beds_for_tourists(&self, b: BuildingId) -> u16 {
         let Some(c) = self.wild.campgrounds.get(&b) else { return 0 };
         if !self.buildings.get(b).is_some_and(|x| x.operating()) {
             return 0;
         }
-        (c.pitches.len() as u16).saturating_sub(self.camp_locals(b))
+        let n = c.pitches.len() as u16;
+        let bookable = ((n as f32 * wd::TOURIST_SHARE).ceil() as u16).min(n);
+        n.saturating_sub(self.camp_locals(b)).min(bookable)
     }
 
     /// Are campfires lit now (the evening, no ban)?

@@ -38,6 +38,9 @@ pub const PITCH_SPACING: f32 = 13.0;
 pub const MIN_AREA: f32 = 1500.0;
 /// Most pitches one campground lays out.
 pub const MAX_PITCHES: usize = 80;
+/// The share of a campground's pitches tourists may book ahead (the rest
+/// are kept for locals turning up).
+pub const TOURIST_SHARE: f32 = 0.5;
 /// The nightly fee for a pitch (US public campgrounds charge 20-40 USD).
 pub const NIGHT_FEE: f32 = 28.0;
 /// What a campground costs to lay out, and its upkeep a day.

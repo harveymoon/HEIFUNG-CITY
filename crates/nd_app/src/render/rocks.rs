@@ -126,7 +126,9 @@ pub(super) fn sync_rocks(
     if st.candidates.as_ref().is_none_or(|(k, _)| *k != cand_key) {
         let _c = crate::frame_stats::span("rock_candidates");
         st.candidates = Some((cand_key, rock_candidates(w.config.seed, &w.landscape, half - 20.0)));
+        stats.rock_runs[1] += 1;
     }
+    stats.rock_runs[0] += 1;
     let spots = place_rocks(st.candidates.as_ref().map_or(&[][..], |(_, v)| v.as_slice()), &clear, &draw_y);
     let mut tiles: HashMap<(i32, i32), Vec<&nd_procgen::terrain::rocks::RockPiece>> = HashMap::new();
     let mut pieces = 0;
@@ -196,8 +198,12 @@ pub(super) fn sync_rocks(
 }
 
 /// Which level of each tile shows (per frame: a distance per tile parent).
-pub(super) fn rocks_lod(camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&RockTile, &mut Visibility)>) {
-    let Some(cam) = camera.iter().next().map(|t| t.translation()) else { return };
+pub(super) fn rocks_lod(sim: Res<Sim>, camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&RockTile, &mut Visibility)>) {
+    let Some(mut cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    // The camera's height over the ground under it, not over sea level:
+    // on a high site (Joshua Tree's desert at 1,200 m) every tile counted
+    // as far and only the coarse rocks showed, even close up.
+    cam.y -= sim.world.ground_height(SVec2::new(cam.x, cam.z));
     let off = lighting.nature == NatureDetail::Off;
     for (t, mut vis) in tiles.iter_mut() {
         let d = tile_dist(cam, t.key);
