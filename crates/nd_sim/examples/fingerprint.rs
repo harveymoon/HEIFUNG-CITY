@@ -20,7 +20,7 @@
 //! ```
 //!
 //! One line per city:
-//! `<city>: fingerprint <hash> (<bytes>) [omit <hash>] day <d> tick <t> pop <n> treasury <$> | load <s> s | tick mean <ms> p99 <ms> max <ms>`
+//! `<city>: fingerprint <hash> (<bytes>) [omit <hash>] day <d> tick <t> pop <n> treasury <$> | load <s> s | tick mean <ms> p95 <ms> p99 <ms> max <ms>`
 
 use nd_minds::{HybridMind, MockBackend, RuleBasedMind};
 use nd_sim::{MindProvider, World, WorldConfig};
@@ -117,7 +117,7 @@ fn main() {
             let mean = times.iter().sum::<f64>() / times.len() as f64;
             let mut s = times.clone();
             s.sort_by(f64::total_cmp);
-            format!("tick mean {mean:.2} ms p99 {:.1} max {:.1}", s[(s.len() - 1) * 99 / 100], s[s.len() - 1])
+            format!("tick mean {mean:.2} ms p95 {:.1} p99 {:.1} max {:.1}", s[(s.len() - 1) * 95 / 100], s[(s.len() - 1) * 99 / 100], s[s.len() - 1])
         };
         println!(
             "{city}: fingerprint {h:016x} ({len}){omitted} day {} tick {} pop {} treasury {:.0} | load {load_s:.1} s | {ticks}",
