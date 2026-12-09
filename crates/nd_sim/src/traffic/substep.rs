@@ -42,12 +42,12 @@ impl Traffic {
         // in the next lane leaves it a gap as the queue moves up).
         // Without it a car in a slow queue waited for a gap that the
         // queue beside it never left, and blocked its own lane meanwhile.
-        for (cid, c) in self.cars.iter().filter(|(_, c)| !c.entering && c.wait == Wait::LaneChange && c.stalled > COURTESY_AFTER) {
+        for (cid, c) in self.cars.iter().filter(|(_, c)| !c.entering && c.wait == Wait::LaneChange && c.stuck_at(Rung::LetIn)) {
             if let Some(target) = c.change_pending(&self.net) {
                 claims.entry(target).or_default().push((c.s.min(self.net.lanes[target as usize].length), c.length(), cid));
             }
         }
-        for (cid, c) in self.cars.iter().filter(|(_, c)| c.entering && c.stalled > COURTESY_AFTER) {
+        for (cid, c) in self.cars.iter().filter(|(_, c)| c.entering && c.stuck_at(Rung::LetIn)) {
             let lane = c.route[c.idx];
             claims.entry(lane).or_default().push((c.s, c.length(), cid));
             if c.s < c.length() + IDM_MIN_GAP + 30.0 {
@@ -305,7 +305,7 @@ impl Traffic {
                 c.stalled += dt;
                 c.wait = Wait::Entering;
                 c.reason = StopReason::AtKerb { waiting_for: c.blocked_by };
-                if c.stalled >= KERB_TURN_AFTER {
+                if c.stuck_at(Rung::KerbTurn) {
                     self.kerb_turn_round(id);
                 }
             }
@@ -327,7 +327,7 @@ impl Traffic {
             // [r19-jams] Or one standing two hours, once per two hours:
             // rings left locked solid in Harvey's day-81 save (six of
             // them, 150 vehicles) stood until the half-day replan at 07:30.
-            let stuck = self.cars[cid].stalled >= STUCK_ANY_WAY && self.cars[cid].age > STUCK_ANY_WAY;
+            let stuck = self.cars[cid].stuck_at(Rung::AnyWay) && self.cars[cid].age > stuck::rung_after(stuck::StuckRole::Vehicle, Rung::AnyWay).0;
             if self.cars[cid].age > REPLAN_AFTER || stuck {
                 self.cars[cid].age = 0.0;
                 if !self.cars[cid].entering && self.cars[cid].idx + 1 < self.cars[cid].route.len() {

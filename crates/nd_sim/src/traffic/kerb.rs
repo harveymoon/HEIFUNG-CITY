@@ -127,17 +127,17 @@ impl Traffic {
             return false;
         }
         let lane = self.cars[id].route[self.cars[id].idx];
-        let (waited, len, s) = (self.cars[id].stalled, self.cars[id].length(), self.cars[id].s);
+        let (len, s) = (self.cars[id].length(), self.cars[id].s);
         // [services] Lights and sirens pull straight out; traffic yields.
         let mut room = self.cars[id].siren || self.change_ok(id, lane, LC_SAFE_BRAKE).is_some();
         let (leader, follower) = self.neighbours_at(lane, s.min(self.net.lanes[lane as usize].length), len, id);
-        if !room && waited > COURTESY_AFTER {
+        if !room && self.cars[id].stuck_at(Rung::LetIn) {
             // Committed: only real overlap, or a follower too fast to stop, holds it.
             let clear_ahead = leader.is_none_or(|(_, g)| g >= 0.5);
             let clear_behind = follower.is_none_or(|(f, g)| g >= 0.5 && self.cars[f].v * self.cars[f].v <= 2.0 * LC_FORCED_BRAKE * g);
             room = clear_ahead && clear_behind;
         }
-        if !room && waited > KERB_SLIDE_AFTER {
+        if !room && self.cars[id].stuck_at(Rung::KerbSlide) {
             if let Some(at) = self.kerb_gap(lane, s, len, id) {
                 self.cars[id].s = at;
                 room = true;
@@ -189,7 +189,7 @@ impl Traffic {
     /// there, it waits on (and tries again after as long).
     pub(super) fn kerb_turn_round(&mut self, id: CarId) -> bool {
         let c = &self.cars[id];
-        if !c.entering || c.hold > 0.0 || c.stalled < KERB_TURN_AFTER || c.siren || c.bus.is_some() || c.bay || c.in_stunt() {
+        if !c.entering || c.hold > 0.0 || !c.stuck_at(Rung::KerbTurn) || c.siren || c.bus.is_some() || c.bay || c.in_stunt() {
             return false;
         }
         let here = c.route[c.idx];

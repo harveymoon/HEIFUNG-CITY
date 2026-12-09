@@ -368,7 +368,7 @@ fn a_car_the_queue_never_lets_out_turns_round() {
     let car = t.spawn_car(CitizenId::default(), None, route, len * 0.5, goal_s, 0);
     assert!(t.cars[car].entering, "no room: it waits at the kerb");
     let mut turned = false;
-    for _ in 0..((KERB_TURN_AFTER + 40.0) / 4.0) as usize {
+    for _ in 0..((stuck::rung_after(stuck::StuckRole::Vehicle, Rung::KerbTurn).0 + 40.0) / 4.0) as usize {
         t.step(4.0, 4);
         if t.cars[car].route[0] == west {
             turned = true;

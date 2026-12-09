@@ -145,7 +145,7 @@ fn vehicles_waiting_on_each_other_are_a_gridlock() {
     for (x, y) in [(a, b), (b, a)] {
         let c = &mut t.cars[x];
         c.blocked_by = Some(y);
-        c.stalled = WAIT_GRAPH_STALL + 1.0;
+        c.stalled = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Standing).0 + 1.0;
     }
     let locks = t.gridlocks();
     assert_eq!(locks.len(), 1);
@@ -249,7 +249,7 @@ fn a_car_waits_at_a_full_exit_rather_than_take_a_huge_detour() {
         t.cars[car].entering = false;
         t.insert_sorted(w_lane, car);
     }
-    t.cars[car].stalled = REROUTE_AFTER + 5.0;
+    t.cars[car].stalled = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::GoRound).0 + 5.0;
     assert!(t.exit_blocked(&t.net.lanes[route[1] as usize], exit, true), "the exit is full");
     let other = t.net.route_avoiding(w_lane, len - 2.0, *route.last().unwrap(), s1, Some(exit), None);
     assert!(other.is_some(), "the long way round exists");

@@ -99,7 +99,7 @@ impl Traffic {
     /// knots a lane ring does not, a kerb car and the queue letting it out
     /// included.
     pub(super) fn wait_cycles(&self) -> Vec<Gridlock> {
-        let standing = |id: CarId| self.cars.get(id).is_some_and(|c| c.v < 0.5 && c.stalled > WAIT_GRAPH_STALL);
+        let standing = |id: CarId| self.cars.get(id).is_some_and(|c| c.v < 0.5 && c.stuck_at(Rung::Standing));
         let mut state: HashMap<CarId, u8> = HashMap::new();
         let mut out = Vec::new();
         for (start, _) in self.cars.iter() {

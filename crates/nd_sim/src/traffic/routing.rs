@@ -1135,7 +1135,7 @@ impl Traffic {
         }
         for id in ids {
             let c = &self.cars[id];
-            if c.stalled < REROUTE_LANE_CHANGE_AFTER || c.cooldown > 0.0 || c.hold > 0.0 || c.entering || c.idx + 1 >= c.route.len() {
+            if !c.stuck_at(Rung::Rethink) || c.cooldown > 0.0 || c.hold > 0.0 || c.entering || c.idx + 1 >= c.route.len() {
                 continue;
             }
             let here = c.route[c.idx];
@@ -1152,11 +1152,10 @@ impl Traffic {
             // change (swapping in at the end of the lane, if need be) and
             // for a full exit to clear, and only goes another way after
             // `BUS_DETOUR_AFTER`, or round a crash.
-            let bus_waits = c.bus.is_some() && c.stalled < BUS_DETOUR_AFTER;
-            let mut full_exit = false;
+                        let mut full_exit = false;
             let mut stuck = false;
             let (avoid_lane, avoid_step) = if lane.is_beside(next) {
-                if bus_waits {
+                if !c.stuck_at(Rung::GiveUpLaneChange) {
                     continue;
                 }
                 (None, Some((here, next)))
@@ -1170,9 +1169,9 @@ impl Traffic {
                 // [r2-traffic] A tow truck going to a crash does not go
                 // round it: it is where it is going (K21).
                 continue;
-            } else if wreck_ahead && c.stalled >= REROUTE_AFTER && nl.is_connector() {
+            } else if wreck_ahead && c.stuck_at(Rung::GoRoundCrash) && nl.is_connector() {
                 (Some(next), None)
-            } else if c.stalled < REROUTE_AFTER || bus_waits {
+            } else if !c.stuck_at(Rung::GoRound) {
                 continue;
             } else {
                 match c.route.get(c.idx + 2) {
@@ -1184,7 +1183,7 @@ impl Traffic {
                     // way, or behind a car in the junction that does not
                     // move (a ring packed solid, a knot of cars waiting on
                     // each other in the box): any way but this move.
-                    _ if c.stalled >= STUCK_ANY_WAY && nl.is_connector() && matches!(c.wait, Wait::Yield | Wait::Leader) => {
+                    _ if c.stuck_at(Rung::AnyWay) && nl.is_connector() && matches!(c.wait, Wait::Yield | Wait::Leader) => {
                         stuck = true;
                         (Some(next), None)
                     }
@@ -1209,7 +1208,7 @@ impl Traffic {
             // that long is not clearing, and any way out of it beats it
             // (heads of queues on Harvey's day-81 save stood four to six
             // hours at a full exit before the half-day replan moved them).
-            if full_exit && c.stalled < STUCK_ANY_WAY {
+            if full_exit && !c.stuck_at(Rung::AnyWay) {
                 let left = self.net.route_length(&c.route[c.idx..], s);
                 let cap = REROUTE_DETOUR_M.max(left * REROUTE_DETOUR_SHARE);
                 if found.as_ref().is_some_and(|r| self.net.route_length(&r.0, s) > left + cap) {
@@ -1226,7 +1225,7 @@ impl Traffic {
             self.note_replan(id, why, gave_up, found.as_ref().map(|r| &r.0[..]));
             let c = &mut self.cars[id];
             // Back off: a car that keeps standing tries again ever more rarely.
-            c.cooldown = (REROUTE_LANE_CHANGE_AFTER * 2f32.powi(c.replans as i32)).min(REROUTE_BACKOFF_MAX);
+            c.cooldown = (stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0 * 2f32.powi(c.replans as i32)).min(REROUTE_BACKOFF_MAX);
             c.replans = c.replans.saturating_add(1).min(8);
             if let Some((route, _, _)) = found {
                 c.route = route;

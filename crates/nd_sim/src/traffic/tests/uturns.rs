@@ -121,7 +121,7 @@ fn a_car_held_at_the_line_before_its_u_turn_gives_it_up() {
         t.cars[car].entering = false;
         t.insert_sorted(from, car);
     }
-    t.cars[car].stalled = REROUTE_AFTER + 5.0;
+    t.cars[car].stalled = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::GoRound).0 + 5.0;
     t.cars[car].wait = Wait::ExitFull;
     t.reroute_stalled(1.0);
     let c = &t.cars[car];
