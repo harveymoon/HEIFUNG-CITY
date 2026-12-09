@@ -1231,6 +1231,7 @@ pub fn placeable_key(p: nd_sim::Placeable) -> String {
         nd_sim::Placeable::Airport(s) => s.key().to_string(),
         nd_sim::Placeable::BikePark(s) => s.key().to_string(),
         nd_sim::Placeable::Campground => "campground".to_string(),
+        nd_sim::Placeable::MilitaryBase => "military_base".to_string(),
     }
 }
 

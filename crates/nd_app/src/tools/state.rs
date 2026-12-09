@@ -81,6 +81,9 @@ pub struct ToolState {
     /// [w1-roads] A street drawn for cars only (no pavements, highway speed,
     /// no lots along it): the Use dial. Never changed by the lanes.
     pub car_only: bool,
+    /// [r34-offroad] The street's surface: paved, a gravel road or a dirt
+    /// track (`nd_sim::roads::WaySurface`): the Surface dial.
+    pub surface: nd_sim::roads::WaySurface,
     /// Buildings tool: the open sub-category, the item picked in it and
     /// the tier for services and attractions.
     pub build_cat: nd_sim::BuildCategory,
@@ -406,6 +409,12 @@ pub fn preset_values(label: &str) -> Option<(RoadKind, u8, u8, bool)> {
         "one-way" | "oneway" | "one_way" => (RoadKind::Street, 1, 0, false),
         _ => return None,
     })
+}
+
+/// [r34-offroad] The track road types (the Build window's and the remote
+/// API's `road_type`): "Gravel road" (or "gravel") and "Dirt track" ("dirt").
+pub fn track_type(label: &str) -> Option<nd_sim::roads::WaySurface> {
+    nd_sim::roads::WaySurface::parse(label).filter(|s| s.is_track())
 }
 
 /// [w1-roads] The preset whose values these are exactly (any path is the
@@ -812,7 +821,31 @@ impl ToolState {
     /// a two-way street, a one-way road too narrow for a highway (a ramp
     /// at one lane), or a highway (one-way, three lanes or more).
     pub fn road_type(&self) -> &'static str {
+        // [r34-offroad] A gravel road or dirt track is its own type.
+        if self.kind == RoadKind::Street && self.surface.is_track() {
+            return self.surface.label();
+        }
         road_type_of(self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only)
+    }
+
+    /// [r34-offroad] The surface a street drawn now is laid with.
+    pub fn surface_flag(&self) -> nd_sim::roads::WaySurface {
+        if self.kind == RoadKind::Street && !self.car_only { self.surface } else { nd_sim::roads::WaySurface::Paved }
+    }
+
+    /// [r34-offroad] Set the Surface dial: a gravel road or dirt track is a
+    /// two-way street of one lane each way for everyone (not cars only).
+    pub fn set_surface(&mut self, s: nd_sim::roads::WaySurface) {
+        self.surface = s;
+        if s.is_track() {
+            self.kind = RoadKind::Street;
+            self.car_only = false;
+            (self.lanes_fwd, self.lanes_bwd) = (1, 1);
+            self.roundabout = false;
+            self.interchange = false;
+            self.crosswalk = false;
+            self.tunnel = false;
+        }
     }
 
     /// [w1-roads] The Use dial.
@@ -844,6 +877,10 @@ impl ToolState {
         self.roundabout = false;
         self.interchange = false;
         self.crosswalk = false;
+        // [r34-offroad] A path or a road for cars only is never a track.
+        if u != nd_sim::roads::RoadUse::Mixed {
+            self.surface = nd_sim::roads::WaySurface::Paved;
+        }
     }
 
     /// [w1-roads] The use stored on a road drawn now (`Gesture::Road`).
@@ -856,9 +893,16 @@ impl ToolState {
     /// deep enough). False for a name that is no type.
     pub fn pick_type(&mut self, label: &str) -> bool {
         let ty = label;
+        // [r34-offroad] "Gravel road" and "Dirt track" (the Build window's
+        // and the remote API's road types) set the Surface dial.
+        if let Some(sf) = track_type(ty) {
+            self.set_surface(sf);
+            return true;
+        }
         if preset_values(ty).is_none() {
             return false;
         }
+        self.surface = nd_sim::roads::WaySurface::Paved;
         self.roundabout = false;
         self.interchange = false;
         self.crosswalk = false;
@@ -938,6 +982,7 @@ impl Default for ToolState {
             build_site: None,
             build_verdict: None,
             car_only: false,
+            surface: nd_sim::roads::WaySurface::Paved,
             curved: false,
             selected_gesture: None,
             kind: RoadKind::Street,

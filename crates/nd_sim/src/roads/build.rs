@@ -415,7 +415,7 @@ impl RoadNetwork {
         if let Some(existing) = self.find_link(a, b) {
             return existing;
         }
-        self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use, full_headroom: !self.laying_legacy, way: self.laying_way });
+        self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use, full_headroom: !self.laying_legacy, way: self.laying_way, surface: if kind == RoadKind::Street { self.laying_surface } else { WaySurface::Paved } });
         let id = SegmentId((self.segments.len() - 1) as u32);
         self.pushed.1 += 1;
         self.touch(id);
@@ -483,6 +483,7 @@ impl RoadNetwork {
             self.segments[id.0 as usize].car_only = s.car_only;
             self.segments[id.0 as usize].full_headroom = s.full_headroom;
             self.segments[id.0 as usize].way = s.way;
+            self.segments[id.0 as usize].surface = s.surface;
         }
     }
 
@@ -587,7 +588,7 @@ impl RoadNetwork {
         let mut out = Vec::new();
         let last = points.len().saturating_sub(1);
         self.laying_ring = crate::prof!("ap_ring_way", self.is_ring_way(points, lanes_fwd, lanes_bwd, kind));
-        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring, surface: self.laying_surface }.laying().class();
         let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
         for (i, w) in points.windows(2).enumerate() {
             if w[0].distance(w[1]) < 0.5 {
@@ -668,7 +669,7 @@ impl RoadNetwork {
                 let id = self.link(a, b, sg.lanes_fwd, sg.lanes_bwd, sg.kind);
                 self.touch(id);
                 let seg = &mut self.segments[id.0 as usize];
-                (seg.bridge, seg.viaduct, seg.tunnel, seg.ring, seg.ramp, seg.car_only, seg.full_headroom, seg.way) = (sg.bridge, sg.viaduct, sg.tunnel, sg.ring, sg.ramp, sg.car_only, sg.full_headroom, sg.way);
+                (seg.bridge, seg.viaduct, seg.tunnel, seg.ring, seg.ramp, seg.car_only, seg.full_headroom, seg.way, seg.surface) = (sg.bridge, sg.viaduct, sg.tunnel, sg.ring, sg.ramp, sg.car_only, sg.full_headroom, sg.way, sg.surface);
                 for o in out.iter_mut().filter(|o| **o == s) {
                     *o = id;
                 }
@@ -691,7 +692,7 @@ impl RoadNetwork {
         // candidates are fixed before splitting starts, in ascending id
         // order, so the junction nodes come out as a full scan makes them.
         let candidates = self.grid().in_box(pa.min(pb), pa.max(pb));
-        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring, surface: self.laying_surface }.laying().class();
         for i in candidates {
             let s = self.segments[i as usize].clone();
             if !s.alive || s.a == a || s.a == b || s.b == a || s.b == b {

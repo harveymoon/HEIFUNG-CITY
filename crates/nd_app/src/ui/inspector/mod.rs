@@ -12,6 +12,8 @@ mod boat;
 mod machine;
 /// [airport] The airport card.
 mod airport;
+// [r34-offroad] The military base card.
+mod military;
 mod bot;
 /// [r14-builders] Builders and the builders' merchant.
 mod builders;

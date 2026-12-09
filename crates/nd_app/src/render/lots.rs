@@ -150,7 +150,7 @@ pub(super) fn sync_lots(
             // [sweep-sim] A dock or a station stands on its own unzoned
             // footprint: drawn as itself (a pale transport outline), not as
             // the civic/industrial use its lot carries for the economy.
-            let transport = lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.port.is_some() || b.rail.is_some() || b.airport.is_some());
+            let transport = lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.port.is_some() || b.rail.is_some() || b.airport.is_some() || b.military);
             let c = if lot.shore.beach { BEACH_TINT } else if transport { TRANSPORT_TINT } else { zone_layer_color(lot.land_use) };
             let alpha = if lot.building.is_some() { 0.5 } else { 0.72 };
             // A plant or battery field is a flat yard: the wash would flood
@@ -248,7 +248,7 @@ pub(super) fn fill_of(w: &World, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) 
     if is_backland_meadow(lot) {
         return LotFill::None;
     }
-    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some());
+    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some() || b.military);
     let fill = lot_fill(lot.landlocked, lot.building.is_some(), holed.contains(&id), own_floor);
     // [r15-lots] (F8) A building alone on its own street lot has its
     // apron; a site over joined plots (a yard, a pit, a tower's podium)

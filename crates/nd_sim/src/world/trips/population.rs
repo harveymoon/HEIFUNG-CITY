@@ -312,6 +312,8 @@ impl World {
                 let name = names::member_name(&mut self.rng, &family);
                 let owns_car = stage != LifeStage::Child && self.rng.random_bool(car_chance);
                 let vehicle = owns_car.then(|| VehicleModel::for_owner(income, age, crate::vehicle::hedonism_of(seed), &mut crate::vehicle::model_rng(seed, 1)));
+                // [r34-offroad] Moving in up a track: a car that can drive it.
+                let vehicle = if self.home_on_track(Some(home)) { vehicle.map(VehicleModel::for_tracks) } else { vehicle };
                 let owns_bike = self.rng.random_bool(bike_chance);
                 let savings = if stage == LifeStage::Child { 0.0 } else { self.rng.random_range(10.0..40.0) };
                 let next_decision_tick = tick + self.rng.random_range(5..30);

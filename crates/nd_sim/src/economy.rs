@@ -87,13 +87,17 @@ pub enum Flow {
     /// (`world/back_lots.rs`): a yard, a car park, a granny flat, a second
     /// block. Appended: old rows are padded.
     LandSales,
+    /// [r34-offroad] Payments in lieu of rates: the military base's daily
+    /// fee to the city (its ground is not taxed; `world/military.rs`).
+    /// Appended: old rows are padded.
+    Fees,
 }
 
 /// Number of `Flow`s; the ledger's row length.
-pub const FLOWS: usize = 32;
+pub const FLOWS: usize = 33;
 
 impl Flow {
-    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales];
+    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales, Flow::Fees];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -129,6 +133,7 @@ impl Flow {
             Flow::AirportUpkeep => "airport upkeep",
             Flow::StaffWages => "city staff wages",
             Flow::LandSales => "land sales",
+            Flow::Fees => "fees in lieu of rates",
         }
     }
 
@@ -175,16 +180,35 @@ pub struct ItemEntry {
 /// stay in the row only, so a row can be more than the sum of its items
 /// and the UI shows the rest as "not itemised". One entry per item a day,
 /// so the lists are bounded by the buildings, lines and classes in town.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ledger {
-    #[serde(deserialize_with = "padded")]
+    #[serde(deserialize_with = "padded", serialize_with = "as_tuple")]
     pub today: [f32; FLOWS],
-    #[serde(deserialize_with = "padded")]
+    #[serde(deserialize_with = "padded", serialize_with = "as_tuple")]
     pub yesterday: [f32; FLOWS],
     #[serde(default)]
     pub items_today: Vec<ItemEntry>,
     #[serde(default)]
     pub items_yesterday: Vec<ItemEntry>,
+}
+
+// [r34-offroad] By hand: serde's own array impls stop at 32 and there
+// are more flows than that now.
+impl Default for Ledger {
+    fn default() -> Self {
+        Self { today: [0.0; FLOWS], yesterday: [0.0; FLOWS], items_today: Vec::new(), items_yesterday: Vec::new() }
+    }
+}
+
+/// [r34-offroad] A fixed-size array saved as a tuple, as serde saves
+/// arrays up to 32 long, for arrays longer than that (loaded by `padded`).
+pub(crate) fn as_tuple<S: serde::Serializer, T: Serialize, const N: usize>(a: &[T; N], s: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeTuple;
+    let mut t = s.serialize_tuple(N)?;
+    for x in a {
+        t.serialize_element(x)?;
+    }
+    t.end()
 }
 
 /// A fixed-size array saved when the enum it is indexed by was shorter
@@ -244,12 +268,7 @@ impl<T> std::ops::IndexMut<usize> for KindArray<T> {
 
 impl<T: Serialize> Serialize for KindArray<T> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeTuple;
-        let mut t = s.serialize_tuple(self.0.len())?;
-        for x in &self.0 {
-            t.serialize_element(x)?;
-        }
-        t.end()
+        as_tuple(&self.0, s)
     }
 }
 

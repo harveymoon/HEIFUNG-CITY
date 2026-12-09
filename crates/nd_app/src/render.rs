@@ -54,6 +54,10 @@ mod focus;
 mod haze;
 /// [r25-stories] Steam from the Empire District's street stacks.
 mod street_steam;
+// [r34-offroad] The military base: fence, gate, barracks, motor pool, hangars, Chinooks.
+mod military;
+// [r34-offroad] Dust behind vehicles on dry gravel and dirt.
+mod dust;
 /// [r5-trash] Gulls over the landfills.
 mod gulls;
 /// [r19-wild] Wild animals in the open land and the preserves.
@@ -605,7 +609,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains).before(holo::apply_depth));
         app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync).after(holo::apply_depth));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
-        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
+        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
         app.init_resource::<climate::SceneClock>().add_systems(Update, climate::tick_scene_clock.in_set(SimSet::Input));
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
@@ -711,6 +715,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (car_paint::sync_car_paint, vehicles::vehicle_draw_stats));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
+        app.init_resource::<military::BaseRender>().add_systems(Update, military::sync_military.after(sync_buildings).in_set(SimSet::Sync));
         app.add_plugins(heat::HeatPlugin);
         // [layers] Focus views swap materials before heat vision does (heat wins).
         app.init_resource::<swap::SwapState>().add_systems(PostUpdate, (focus::focus_fog.before(heat::apply_heat), focus::focus_lines, swap::swap_materials));

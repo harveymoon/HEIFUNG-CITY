@@ -165,6 +165,7 @@ impl Default for RoadCondition {
 
 /// Is this piece the city's to wear and mend: an alive street in town (not
 /// a path, not track, not a bored tunnel, which is lined and dry; not a
+/// gravel road or dirt track [r34-offroad], which is graded, not resurfaced; not a
 /// highway carriageway or anything past the map edge, which the region
 /// looks after).
 pub fn wears(roads: &RoadNetwork, i: usize) -> bool {
@@ -173,7 +174,7 @@ pub fn wears(roads: &RoadNetwork, i: usize) -> bool {
         // roads in a bought tile are the city's).
         let edge = crate::landscape::GROWN_HALF - 40.0;
         let inside = |n: crate::roads::NodeId| roads.node(n).pos.abs().max_element() <= edge;
-        s.alive && s.is_street() && !s.tunnel && !s.is_highway() && inside(s.a) && inside(s.b)
+        s.alive && s.is_street() && !s.is_track() && !s.tunnel && !s.is_highway() && inside(s.a) && inside(s.b)
     })
 }
 

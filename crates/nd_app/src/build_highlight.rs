@@ -103,6 +103,8 @@ impl Family {
             Placeable::Dock(_) => Family::Water,
             // [airport]
             Placeable::Airport(_) => Family::Air,
+            // [r34-offroad] The base outlines with the air family (its helipads).
+            Placeable::MilitaryBase => Family::Air,
             Placeable::Toll(_) => return None,
         })
     }

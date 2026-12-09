@@ -164,7 +164,14 @@ impl<'a> StreetCtx<'a> {
     }
 
     /// [r25-walled] Junction `n`'s asphalt.
+    /// [r34-offroad] Where only gravel roads or dirt tracks meet, theirs.
     pub(super) fn asphalt_node(&self, n: u32) -> [f32; 4] {
+        let node = NodeId(n);
+        let mut arms = self.roads.node(node).segments.iter().map(|&s| self.roads.segment(s)).filter(|s| s.alive && s.is_street()).peekable();
+        if arms.peek().is_some() && arms.clone().all(|s| s.is_track()) {
+            let sf = arms.next().map_or(nd_sim::roads::WaySurface::Gravel, |s| s.surface);
+            return crate::color::rgba(super::track_colours(self.pal, sf).0);
+        }
         self.node_kit(n).map_or(self.asphalt_c, |k| k.asphalt_c(self.pal))
     }
 
@@ -462,6 +469,16 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, d
     }
     if run.kind == RoadKind::Rail {
         railway(g, pal, roads, run, pts);
+        return;
+    }
+    // [r34-offroad] A gravel road or dirt track: no kerbs, paint or lamps.
+    if seg.is_track() {
+        let (c0, _) = cx.end_trim(run.start_node, run.end_segs[0]);
+        let (c1, _) = cx.end_trim(run.end_node, run.end_segs[1]);
+        let cut = if c0 == 0.0 && c1 == 0.0 { pts.clone() } else { trim(pts, c0, c1) };
+        if cut.len() >= 2 {
+            track_run(g, pal, &cut, hw, run.lanes_fwd + run.lanes_bwd, seg.surface, &mut rng);
+        }
         return;
     }
     // Cheap streets are neglected: faded markings, potholes, cracked

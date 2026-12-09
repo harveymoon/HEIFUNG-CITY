@@ -162,11 +162,18 @@ impl World {
     pub(crate) fn apply_road_wear(&mut self) {
         self.road_wear.remap(&self.roads);
         let wear = &self.road_wear;
-        for lane in self.traffic.net.lanes.iter_mut() {
-            lane.rough = match lane.kind {
-                LaneKind::Road { segment, .. } => roughness(wear.wear_of(segment.0 as usize)),
+        // [r34-offroad] A gravel road or dirt track rides rough whatever its
+        // wear (and a dirt track rougher in the mud).
+        let tracks = !self.way_surfaces.is_empty();
+        for k in 0..self.traffic.net.lanes.len() {
+            let rough = match self.traffic.net.lanes[k].kind {
+                LaneKind::Road { segment, .. } => {
+                    let worn = roughness(wear.wear_of(segment.0 as usize));
+                    if tracks && self.traffic.net.lanes[k].track { self.roads.try_segment(segment).map_or(worn, |s| worn.max(self.track_rough(s))) } else { worn }
+                }
                 LaneKind::Connector { .. } => 0.0,
             };
+            self.traffic.net.lanes[k].rough = rough;
         }
         self.apply_lane_climbs();
     }

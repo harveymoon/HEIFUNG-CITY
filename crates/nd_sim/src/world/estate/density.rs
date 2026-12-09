@@ -207,6 +207,11 @@ impl World {
     /// empty (its rents fell 10% under main's).
     pub fn look_tier_at(&self, look: crate::districts::Look, tier: Tier, lot: LotId) -> Tier {
         use crate::districts::Look;
+        // [r34-offroad] No look builds above Low on a gravel road or dirt
+        // track (with no look, `lot_value`'s cap keeps it Low).
+        if self.lot_on_track(lot) {
+            return Tier::Low;
+        }
         if matches!(look, Look::Kowloon | Look::Patchwork) && self.lot_block(lot).is_some_and(|d| d.dense_poor_full()) {
             return Tier::Low;
         }

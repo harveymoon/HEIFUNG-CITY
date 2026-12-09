@@ -41,6 +41,7 @@ use OnRemoval::*;
 /// and where.
 const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("airport.rs Airport.lot", Moves, "facility footprints are lots of their own, made again by the rebuild"),
+    ("military.rs Base.lot", Moves, "[r34-offroad] the base's footprint is a lot of its own, made again by every rebuild (`World::base_lot`)"),
     ("buildings.rs Building.lot", Moves, "rebuild: carried onto the new lot (or the building is bought out)"),
     ("cable.rs CableWays.corridor", Rebuilt, "rebuilt with the lines"),
     ("citizens.rs Citizen.pending_footfall", Remapped, "remap_lot_keys: only to the same lot (kept or carried with its shop)"),

@@ -125,7 +125,8 @@ impl World {
         // (after a diverge) brings the last piece alongside. (A
         // roundabout's ring is a one-way street too, but no ramp.)
         let ring = crate::prof!("lr_ring", roads.is_ring_way(&points, fwd, bwd, kind));
-        let profile = WaySpec { kind, lanes_fwd: fwd, lanes_bwd: bwd, car_only, ring }.laying();
+        let surface = if kind == RoadKind::Street { self.way_surface(way) } else { crate::roads::WaySurface::Paved };
+        let profile = WaySpec { kind, lanes_fwd: fwd, lanes_bwd: bwd, car_only, ring, surface }.laying();
         let points = crate::prof!("lr_ramp", if profile.eases_ramp_ends() { crate::roads::ease_ramp_ends(&points, fwd > 0, roads) } else { points });
         // Breaks at every waterline, so a bridge is exactly the span.
         let points = crate::prof!("lr_water", self.split_at_water(&points));
@@ -152,9 +153,12 @@ impl World {
         roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.before(way, super::RULES_FULL_HEADROOM));
         // [r25-roadfix] (A2) Each piece knows the way it was laid for.
         roads.laying_way = Some(way.0);
+        // [r34-offroad] A gravel road's or dirt track's pieces are surfaced so.
+        roads.laying_surface = surface;
         let pieces = crate::prof!("lr_add_polyline", roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only));
         roads.laying_legacy = false;
         roads.laying_way = None;
+        roads.laying_surface = crate::roads::WaySurface::Paved;
         let raised = match (key, landed) {
             (Some(k), Some((pts, lv))) => Some((k, pts, lv, profile.widths().deck)),
             _ => None,

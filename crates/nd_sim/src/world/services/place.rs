@@ -20,6 +20,9 @@ impl World {
         if let Placeable::Airport(s) = what {
             return self.place_airport(s, p, None);
         }
+        if let Placeable::MilitaryBase = what {
+            return self.place_military_base(p);
+        }
         let id = self.place_on_site(what, p)?;
         self.placed_grounds(what);
         Ok(id)
@@ -86,6 +89,10 @@ impl World {
                 let c = self.lots.get(lot).ok_or("no such lot")?.center;
                 self.place_airport(s, c, None)
             }
+            Placeable::MilitaryBase => {
+                let c = self.lots.get(lot).ok_or("no such lot")?.center;
+                self.place_military_base(c)
+            }
         }
     }
 
@@ -98,7 +105,7 @@ impl World {
     /// [free-placement] [`World::placement_problem`] for a lot that may not
     /// exist yet (`lot_id` None: one about to be made on unzoned ground).
     pub(in crate::world) fn lot_problem(&self, what: Placeable, lot: &Lot, lot_id: Option<LotId>) -> Option<String> {
-        if matches!(what, Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Airport(_)) {
+        if matches!(what, Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Airport(_) | Placeable::MilitaryBase) {
             return None;
         }
         if matches!(what, Placeable::Toll(_)) {
@@ -313,6 +320,9 @@ impl World {
         }
         if let Some(s) = b.airport {
             return Some(Placeable::Airport(s));
+        }
+        if b.military {
+            return Some(Placeable::MilitaryBase);
         }
         if b.metro {
             return Some(Placeable::MetroStation);

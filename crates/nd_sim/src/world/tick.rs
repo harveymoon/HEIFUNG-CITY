@@ -221,6 +221,8 @@ impl World {
         // [r34-wild] Campgrounds' nights and National Parks' books.
         crate::prof!("daily_wild", self.daily_wild());
         crate::prof!("daily_airports", self.daily_airports());
+        // [r34-offroad] The base's fee and today's event.
+        crate::prof!("daily_military", self.daily_military());
         // [waterfront] beach tallies, and the households near a good one
         crate::prof!("daily_shore", self.daily_shore());
         // [parks] litter, campers, dealers: how kept each park is
@@ -335,6 +337,11 @@ impl World {
     // [r5-layered] Bays under the decks: found again, camps, stallholders.
     if tick % 60 == 29 {
         crate::prof!("hourly_undercroft", self.hourly_undercroft());
+    }
+    // [r34-offroad] Mud on the dirt tracks; the military base's hour.
+    if tick % 60 == 31 {
+        crate::prof!("hourly_tracks", self.hourly_tracks());
+        crate::prof!("hourly_military", self.hourly_military());
     }
     }
 

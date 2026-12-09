@@ -185,7 +185,8 @@ pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id:
 pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live_parked: bool) -> Option<Geometry> {
     let b = world.buildings.get(id)?;
     // [airport] The whole field is drawn by `render/airport.rs`.
-    if b.airport.is_some() {
+    // [r34-offroad] So is the military base (`render/military.rs`).
+    if b.airport.is_some() || b.military {
         return Some(Geometry::default());
     }
     // [land] A building over merged plots is drawn on their combined

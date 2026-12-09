@@ -198,6 +198,11 @@ impl World {
                 // streets is not four times as good as on one.
                 b.channel(Channel::Roads);
                 for (sid, seg) in self.roads.alive_segments() {
+                    // [r34-offroad] A gravel road or dirt track is no road
+                    // access (`splat_tracks` below lowers the land by it).
+                    if seg.is_track() {
+                        continue;
+                    }
                     let (a, bp) = self.roads.segment_points(sid);
                     let len = a.distance(bp);
                     let steps = (len / 24.0).ceil().max(1.0) as usize;
@@ -207,6 +212,9 @@ impl World {
                     }
                 }
                 b.channel(Channel::Other);
+                self.splat_tracks(&mut b);
+                // [r34-offroad] The military base's noise.
+                self.splat_military(&mut b);
             }
             1 | 2 => {
                 let n = self.buildings.len();
@@ -407,6 +415,11 @@ impl World {
     pub(super) fn splat_building(b: &mut LandValueBuilder, bld: &Building, lots: &SlotMap<LotId, Lot>) {
         // [tenants] A tenant is part of its building's pull, not another.
         if bld.is_tenant() {
+            return;
+        }
+        // [r34-offroad] The military base lifts nothing as a civic building:
+        // its noise is its own (`World::splat_military`).
+        if bld.military {
             return;
         }
         // [under-construction] A site lifts (or sours) nothing yet: the

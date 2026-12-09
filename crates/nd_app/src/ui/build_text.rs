@@ -398,6 +398,15 @@ fn placeable(p: Placeable) -> About {
                 "Put it near your shops and industry, with a good road out of town.",
             ],
         ),
+        Placeable::MilitaryBase => about_of(
+            "A military base. You do not run what goes on inside, but it employs townspeople, pays the city a fee every day, and its lorries, utility vehicles and Chinooks come and go. Its noise lowers the land value round it.",
+            &[
+                "Click near a street: the gate goes on it and the base reaches back from it. What grew there is bought out.",
+                "Step it up from its inspector: Outpost, Garrison, Base, Major base. Each step grows its ground, its jobs, its fee and its fleet.",
+                "Now and then a convoy drives out through town, an exercise runs, or a Chinook flies over. The emergency airlift's Chinook flies from its pads.",
+                "Its vehicles may use gravel roads and dirt tracks.",
+            ],
+        ),
         Placeable::Airport(s) => about_of(
             match s {
                 nd_sim::airport::AirportSize::Airfield => "A regional airfield with one runway. Planes from towns off the map bring visitors for your hotels and take residents and business travellers away, more as the city grows. Dear goods such as electronics fly in and out.",

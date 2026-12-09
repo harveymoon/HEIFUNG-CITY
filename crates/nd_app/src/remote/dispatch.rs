@@ -946,6 +946,29 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("car", "a vehicle id on the road: a heavy-lift helicopter flies in, slings it and flies it away (a resident's car to the pound); costs the treasury"),
         ("returns", "airlift, at, from, to, pound, hook_tick, end_tick"),
     ] },
+    Cmd { name: "tracks", aliases: &["gravel_roads"], effect: Read, run: offroad::tracks, help: &[
+        ("", "[r34-offroad] every gravel road and dirt track: way, surface, label, metres, lanes, limit_kmh, muddy, pave_cost, who may drive it; muddy (rain on the dirt tracks); rules (limits, who, zoning, land value, pave cost)"),
+    ] },
+    Cmd { name: "add_track", aliases: &[], effect: Game, run: offroad::add_track, help: &[
+        ("points", "[[x,y],...]: a gravel road or dirt track (one lane each way) laid now, as the Road tool's Surface dial draws one"),
+        ("surface", "gravel (default) | dirt"),
+        ("returns", "way, surface, pieces, pave_cost"),
+    ] },
+    Cmd { name: "pave", aliases: &["pave_track"], effect: Game, run: offroad::pave, help: &[
+        ("at", "[x,y]: the gravel road or dirt track nearest (within 12 m) is paved into a street (kerbs, pavements, asphalt) at a cost from the treasury"),
+        ("way", "or the way's number (tracks lists them)"),
+        ("check", "true: only the cost"),
+        ("surface", "gravel | dirt: instead turn the street there (one lane each way) into a track, free"),
+        ("returns", "way, message, treasury (check: way, surface, pave_cost)"),
+    ] },
+    Cmd { name: "military", aliases: &["military_base", "army_base"], effect: Game, run: offroad::military, help: &[
+        ("", "[r34-offroad] the military base: its card (base: name, step, step_name, size_m, jobs, workers, fee_per_day, fee_today, fee_total, noise_reach_m, noise_weight, fleet, vehicles_out, chinooks, chinooks_up, event, runs, convoys, exercises, flyovers, upgrade_cost, next_step, upgrade_problem), footprint, gate, center, pads, chinooks_parked, vehicles_out, vehicles_parked, flights, parts [{kind, at, size, floors}]"),
+        ("place", "[x,y]: put it down behind the street nearest (its gate on it); with check: true only whether and where (ok, name, footprint, gate, cost | reason)"),
+        ("upgrade", "true: step it up (Outpost, Garrison, Base, Major base): its ground grows back and sideways, what grew there bought out"),
+        ("event", "routine | convoy | exercise | flyover: today's event (a flyover takes off now)"),
+        ("convoy", "true: a convoy sets off for the map edge now (back in two hours); recall: true brings it back now"),
+        ("flyover", "true: a Chinook takes off on a loop over town now"),
+    ] },
     Cmd { name: "parking_price", aliases: &[], effect: Game, run: city::parking_price, help: &[
         ("building", "id of a parking lot the city runs"),
         ("price", "the fee, 0..50"),

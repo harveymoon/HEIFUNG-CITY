@@ -696,6 +696,11 @@ pub struct Building {
     /// [airport] An airport (its whole field is this building's lot).
     #[serde(default)]
     pub airport: Option<crate::airport::AirportSize>,
+    /// [r34-offroad] The military base (`crate::military`; its whole
+    /// footprint is this building's lot). Not the city's to run: the
+    /// forces pay its staff and a fee.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub military: bool,
     /// A police, fire, health, school or dispatch building, or an
     /// attraction, placed by the player (`nd_sim::services`).
     #[serde(default)]
@@ -959,6 +964,7 @@ impl Building {
             rail_outbound: 0.0,
             port: None,
             airport: None,
+            military: false,
             construction: None,
             service: None,
             demolition: None,
@@ -999,7 +1005,7 @@ impl Building {
     /// disagreed with each other and with [`Building::is_special`] (city
     /// car parks and cargo hubs were missing here, annexes there).
     pub fn is_city_structure(&self) -> bool {
-        self.is_power() || self.depot || self.rail.is_some() || self.port.is_some() || self.airport.is_some() || self.service.is_some() || self.metro || self.cable || self.city_parking || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::CargoHub)
+        self.is_power() || self.depot || self.rail.is_some() || self.port.is_some() || self.airport.is_some() || self.military || self.service.is_some() || self.metro || self.cable || self.city_parking || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::CargoHub)
     }
 
     /// Not an ordinary grown building: a city structure

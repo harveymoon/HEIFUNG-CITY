@@ -174,6 +174,12 @@ pub enum Wait {
 }
 
 impl Car {
+    /// [r34-offroad] May it drive gravel roads and dirt tracks
+    /// (`vehicle::offroad_capable`; any unit on a call with its siren on).
+    pub fn offroad(&self) -> bool {
+        self.siren || crate::vehicle::offroad_capable(self.role, self.model.body)
+    }
+
     /// Where to draw the car a fraction `f` of the way through the last
     /// tick. A tick is several seconds of driving (`traffic_seconds_per_tick`),
     /// so a straight line from the old pose to the new one cuts every

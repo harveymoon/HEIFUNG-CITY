@@ -1287,6 +1287,16 @@ pub struct World {
     /// crews go to work. Not saved.
     #[serde(skip)]
     builder_sites: BTreeMap<BuildingId, Vec<BuildingId>>,
+    /// [r34-offroad] The surface of each way of the plan drawn as a gravel
+    /// road or dirt track, by its gesture number (`Segment::way`); every
+    /// other way is paved. Old saves load with none (`world/tracks.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub way_surfaces: BTreeMap<u64, crate::roads::WaySurface>,
+    /// [r34-offroad] The military base, if one is placed: its upgrade
+    /// step, footprint, motor pool, events and fee (`crate::military`,
+    /// `world/military.rs`). Old saves load with none.
+    #[serde(default)]
+    pub military: crate::military::Military,
 }
 
 impl World {
@@ -1447,6 +1457,8 @@ impl World {
             stress: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
+            way_surfaces: BTreeMap::new(),
+            military: Default::default(),
         };
         let on_site = site.is_some();
         w.landscape.set(site.unwrap_or_else(|| Landscape::new(&w.config.landscape)));
@@ -1522,13 +1534,13 @@ impl World {
     pub fn under_facility(&self, p: Vec2) -> bool {
         // [review] The corners as they are (`footprint()` copies them into
         // a new Vec per facility per call; this runs per lot in many loops).
-        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners()))
+        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners())) || self.military.base.as_ref().is_some_and(|b| point_in_polygon(p, &b.corners()))
     }
 
     /// The ground every station, yard and dock stands on, facilities first
     /// (in slot order), then docks.
     pub(super) fn structure_footprints(&self) -> Vec<Vec<Vec2>> {
-        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).collect()
+        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).chain(self.military.base.iter().map(|b| b.footprint())).collect()
     }
 
     /// How tall the surroundings of a lot justify building: the floors of
@@ -1632,3 +1644,13 @@ pub(crate) fn legacy_save_text() -> String {
 
 /// [r31-island] (PT31-1) Ground cleared of the wild trees and scrub for what is built on it.
 mod clearings;
+/// [r34-offroad] Gravel roads and dirt tracks: their surface per way, who
+/// may drive them, the land along them, paving one.
+pub mod tracks;
+#[cfg(test)]
+mod tracks_tests;
+/// [r34-offroad] The military base: placed, upgraded, its motor pool,
+/// events, fee and noise.
+pub mod military;
+#[cfg(test)]
+mod military_tests;
