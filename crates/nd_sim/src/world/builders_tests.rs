@@ -175,7 +175,7 @@ fn a_site_goes_at_the_pace_of_the_hands_on_it_and_stands_still_with_none() {
     let o = site(&mut w);
     assert!(matches!(contract(&w, o).builder, SiteBuilder::OutOfTown { .. }));
     assert_eq!(w.site_hands(o), crate::builders::OUT_OF_TOWN_OWN_HANDS);
-    assert!((w.site_pace(o) - Construction::OUT_OF_TOWN_PACE).abs() < 1e-6);
+    assert!((w.site_pace(o) - Construction::OUT_OF_TOWN_PACE).abs() < 1e-6, "slower: the town has a trade of its own");
     // The site steps on only with its crew there.
     let slot = super::construction::site_slot(s);
     let step = |w: &mut World| {

@@ -112,6 +112,9 @@ impl World {
         // [r2-traffic] The street networks a truck from out of town can
         // drive (worked out once, only when some site steps now).
         let reach = if ids.is_empty() { None } else { Some(self.supply_networks()) };
+        // [r34-builders] Firms from out of town are slower once the town has
+        // a trade of its own.
+        let local_trade = !ids.is_empty() && self.has_local_trade();
         let tick = self.clock.tick;
         for bid in ids {
             // [r2-traffic] A plot no truck can get to does not build: it
@@ -144,7 +147,7 @@ impl World {
             // [r19-flagsS] (FL15) Carried up the steps: slower.
             // [r34-builders] And at the pace of the hands at work on it now:
             // a site with no crew on it stands still.
-            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 } * crate::builders::hands_pace(self.site_hands(bid));
+            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 } * crate::builders::hands_pace(self.site_hands(bid)) * self.outside_pace(bid, local_trade);
             let (order, waiting, before, after) = {
                 let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
                 let before = c.progress;

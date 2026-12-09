@@ -323,13 +323,14 @@ impl Construction {
     }
 
     /// [r19-civic] How fast its crew works, `1.0` as a rule: a firm from
-    /// out of town (no contractor in town had a crew free) drives its crew
-    /// in and works at [`Construction::OUT_OF_TOWN_PACE`]. [r34-builders]
-    /// On every site, not only the city's own: the dearer, slower fallback.
-    /// (The hands at work on it set the pace too: `World::site_pace`.)
+    /// out of town on one of the city's own sites (no contractor in town
+    /// had a crew free) drives its crew in and works at
+    /// [`Construction::OUT_OF_TOWN_PACE`]. (The hands at work on it set the
+    /// pace too, and [r34-builders] a firm from out of town is slower on
+    /// any site once the town has a trade of its own: `World::site_pace`.)
     pub fn pace(&self) -> f32 {
         let outside = self.contract.as_ref().is_some_and(|k| k.local().is_none());
-        if outside { Self::OUT_OF_TOWN_PACE } else { 1.0 }
+        if self.civic.is_some() && outside { Self::OUT_OF_TOWN_PACE } else { 1.0 }
     }
 
     /// Days of work left, counting stalls as if the truck came now.

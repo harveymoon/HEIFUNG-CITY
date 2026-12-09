@@ -404,7 +404,9 @@ impl World {
     /// [r34-builders] How fast clean-up `id` digs now (1 = a full crew).
     pub fn cleanup_pace(&self, id: u32) -> f32 {
         let Some(j) = self.cleanups.iter().find(|j| j.id == id) else { return 0.0 };
-        let firm = if j.contractor.is_some() { 1.0 } else { Construction::OUT_OF_TOWN_PACE };
+        // A firm from out of town is the slower fallback once the town has a
+        // trade of its own (as on a building site, `World::outside_pace`).
+        let firm = if j.contractor.is_none() && self.has_local_trade() { Construction::OUT_OF_TOWN_PACE } else { 1.0 };
         crate::builders::hands_pace(self.cleanup_hands(id)) * firm
     }
 

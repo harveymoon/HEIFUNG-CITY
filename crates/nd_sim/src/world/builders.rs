@@ -269,7 +269,22 @@ impl World {
     /// out of town is slower, `Construction::pace`).
     pub fn site_pace(&self, bid: BuildingId) -> f32 {
         let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return 0.0 };
-        bld::hands_pace(self.site_hands(bid)) * c.pace()
+        bld::hands_pace(self.site_hands(bid)) * c.pace() * self.outside_pace(bid, self.has_local_trade())
+    }
+
+    /// [r34-builders] Is there a building trade in town (a contractor
+    /// open)? Firms from out of town are the slower fallback only then: a
+    /// new town with none is built by them at the full pace.
+    pub fn has_local_trade(&self) -> bool {
+        self.buildings.values().any(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
+    }
+
+    /// [r34-builders] A firm from out of town's pace on a market site once
+    /// the town has a trade of its own (its city sites: `Construction::pace`).
+    pub fn outside_pace(&self, bid: BuildingId, local_trade: bool) -> f32 {
+        let c = self.buildings.get(bid).and_then(|b| b.construction.as_ref());
+        let outside = c.is_some_and(|c| c.civic.is_none() && c.contract.as_ref().is_some_and(|k| k.local().is_none()));
+        if outside && local_trade { Construction::OUT_OF_TOWN_PACE } else { 1.0 }
     }
 
     // ── tendering ───────────────────────────────────────────────────────────
