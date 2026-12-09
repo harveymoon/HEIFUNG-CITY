@@ -1307,10 +1307,19 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
     let hw = 1.22;
     let (rx, cr) = site_lorry(b, col, hw, 1.1);
     let top = 3.5;
-    let tarp = if m.livery == Livery::None { [0.25, 0.32, 0.42] } else { mix(col, [0.2, 0.2, 0.22], 0.3) };
+    // [r34-offroad] A military lorry's tilt is olive canvas, its roof rail
+    // painted to match (the bright steel roof read as a white box).
+    let military = m.livery == Livery::Military;
+    let tarp = if m.livery == Livery::None {
+        [0.25, 0.32, 0.42]
+    } else if military {
+        mix(col, [0.2, 0.2, 0.12], 0.4)
+    } else {
+        mix(col, [0.2, 0.2, 0.22], 0.3)
+    };
     b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);
     // Roof rail and floor rail in steel.
-    b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), [0.6, 0.6, 0.62]);
+    b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
     b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
     if b.detail {
         for i in 1..9 {
@@ -2168,7 +2177,8 @@ pub fn food_stall(k: u8) -> (MeshData, MeshData) {
 /// Stripes and a lit sign panel for a business fleet, placed for the body.
 fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
     let m = *b.m;
-    if m.livery == Livery::Transit || m.body.is_bus() || m.body == BodyType::DeliveryBot {
+    // [r34-offroad] No marks on a military vehicle: no insignia.
+    if m.livery == Livery::Transit || m.livery == Livery::Military || m.body.is_bus() || m.body == BodyType::DeliveryBot {
         return;
     }
     let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };

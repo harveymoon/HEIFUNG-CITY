@@ -9,7 +9,8 @@
 //! concrete, drab olive and stained steel, no insignia.
 //!
 //! The ground and buildings are one batch of meshes made again only when
-//! the base changes (its step, the vehicles home, its pad height); the
+//! the base changes (its step, place or pad height); the motor pool's
+//! vehicles are two shared meshes set in every bay, shown while home; the
 //! Chinooks are entities, the ones up on a flyover moved every frame from
 //! `nd_sim::military::Flight::pose`.
 
@@ -26,6 +27,11 @@ pub(super) struct BaseRender {
     /// A Chinook per pad: body, front rotor, rear rotor.
     helis: Vec<[Entity; 3]>,
     meshes: Option<(Handle<Mesh>, Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// The motor pool's vehicles: per bay its entities (one per surface),
+    /// shown while its vehicle is home (`World::base_vehicles_home`).
+    bays: Vec<Vec<Entity>>,
+    /// The lorry's and the 4x4's meshes by surface, made once.
+    bay_meshes: Option<[Vec<(Surface, Handle<Mesh>)>; 2]>,
 }
 
 const OLIVE: [f32; 4] = [0.2, 0.22, 0.14, 1.0];
@@ -77,8 +83,9 @@ impl Frame<'_> {
     }
 }
 
-/// The base's ground, fence and buildings, and the vehicles home.
-fn base_geometry(w: &World, b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
+/// The base's ground, fence and buildings (the vehicles home are drawn
+/// apart, `bay_vehicle`).
+fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
     let f = Frame { b, h, yaw: b.along.y.atan2(b.along.x) };
     let mut g = Geometry::default();
     let (wd, dp) = b.size();
@@ -259,48 +266,46 @@ fn base_geometry(w: &World, b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geom
             }
         }
     }
-    // The vehicles home in the motor pool.
-    for (p, heading, lorry) in w.parked_base_vehicles() {
-        let l = b.local(p);
-        let turn = heading - f.yaw;
-        let rot = |dx: f32, dy: f32| {
-            let (s_, c_) = turn.sin_cos();
-            SVec2::new(l.x + dx * c_ - dy * s_, l.y + dx * s_ + dy * c_)
-        };
-        let mut part = |dx: f32, dy: f32, h0: f32, sx: f32, sy: f32, sz: f32, c: [f32; 4], surf: Surface| {
-            let q = rot(dx, dy);
-            f.bx_turned(g.part(surf), q.x, q.y, h0, sx, sy, sz, turn, c);
-        };
-        if lorry {
-            // Cab, bed with a canvas tilt, six wheels.
-            part(3.6, 0.0, 0.7, 2.2, 2.45, 2.2, OLIVE, Surface::Matte);
-            part(4.55, 0.0, 1.7, 0.08, 2.0, 0.8, WINDOW, Surface::Glass);
-            part(-1.2, 0.0, 1.05, 6.6, 2.5, 0.25, OLIVE_DARK, Surface::Matte);
-            part(-1.2, 0.0, 1.3, 6.4, 2.45, 2.0, CANVAS, Surface::Tarp);
-            for wx in [3.4f32, -0.6, -2.4] {
-                for wy in [-1.1f32, 1.1] {
-                    part(wx, wy, 0.0, 1.05, 0.45, 1.05, TYRE, Surface::Matte);
-                }
-            }
-        } else {
-            // A utility 4x4: body, cabin, a spare wheel, a roof rack.
-            part(0.0, 0.0, 0.45, 4.7, 2.0, 1.0, OLIVE, Surface::Matte);
-            part(-0.4, 0.0, 1.45, 2.8, 1.9, 0.75, OLIVE, Surface::Matte);
-            part(1.0, 0.0, 1.5, 0.06, 1.8, 0.6, WINDOW, Surface::Glass);
-            part(-0.4, 0.0, 2.2, 2.4, 1.6, 0.08, OLIVE_DARK, Surface::Metal);
-            part(-2.45, 0.0, 0.9, 0.2, 0.8, 0.8, TYRE, Surface::Matte);
-            for wx in [1.5f32, -1.5] {
-                for wy in [-0.95f32, 0.95] {
-                    part(wx, wy, 0.0, 0.85, 0.35, 0.85, TYRE, Surface::Matte);
-                }
-            }
-        }
-    }
     // Grit: oil stains on the hardstanding, weeds at the fence.
     if let Some(mp) = b.layout().into_iter().find(|p| p.kind == PartKind::MotorPool) {
         for _ in 0..(mp.size.x * mp.size.y / 220.0) as usize {
             let (x, y) = (mp.at.x + rng.random_range(-0.45..0.45) * mp.size.x, mp.at.y + rng.random_range(-0.45..0.45) * mp.size.y);
             f.flat(g.part(Surface::WornAsphalt), x, y, rng.random_range(0.8..2.4), rng.random_range(0.6..1.8), 0.07, [0.08, 0.08, 0.075, 1.0]);
+        }
+    }
+    g
+}
+
+/// A motor-pool vehicle in its own frame (x forward, z to its left, y up
+/// from the ground): a lorry, or a utility 4x4. Drawn once and set in each
+/// bay by its transform.
+fn bay_vehicle(lorry: bool) -> Geometry {
+    let mut g = Geometry::default();
+    let mut part = |dx: f32, dy: f32, h0: f32, sx: f32, sy: f32, sz: f32, c: [f32; 4], surf: Surface| {
+        g.part(surf).boxed(Vec3::new(dx, h0 + sz * 0.5, dy), Vec3::new(sx, sz, sy), 0.0, c);
+    };
+    if lorry {
+        // Cab, bed with a canvas tilt, six wheels.
+        part(3.6, 0.0, 0.7, 2.2, 2.45, 2.2, OLIVE, Surface::Matte);
+        part(4.55, 0.0, 1.7, 0.08, 2.0, 0.8, WINDOW, Surface::Glass);
+        part(-1.2, 0.0, 1.05, 6.6, 2.5, 0.25, OLIVE_DARK, Surface::Matte);
+        part(-1.2, 0.0, 1.3, 6.4, 2.45, 2.0, CANVAS, Surface::Tarp);
+        for wx in [3.4f32, -0.6, -2.4] {
+            for wy in [-1.1f32, 1.1] {
+                part(wx, wy, 0.0, 1.05, 0.45, 1.05, TYRE, Surface::Matte);
+            }
+        }
+    } else {
+        // A utility 4x4: body, cabin, a spare wheel, a roof rack.
+        part(0.0, 0.0, 0.45, 4.7, 2.0, 1.0, OLIVE, Surface::Matte);
+        part(-0.4, 0.0, 1.45, 2.8, 1.9, 0.75, OLIVE, Surface::Matte);
+        part(1.0, 0.0, 1.5, 0.06, 1.8, 0.6, WINDOW, Surface::Glass);
+        part(-0.4, 0.0, 2.2, 2.4, 1.6, 0.08, OLIVE_DARK, Surface::Metal);
+        part(-2.45, 0.0, 0.9, 0.2, 0.8, 0.8, TYRE, Surface::Matte);
+        for wx in [1.5f32, -1.5] {
+            for wy in [-0.95f32, 0.95] {
+                part(wx, wy, 0.0, 0.85, 0.35, 0.85, TYRE, Surface::Matte);
+            }
         }
     }
     g
@@ -323,8 +328,8 @@ pub(super) fn sync_military(
     let w = &sim.world;
     let st = &mut *state;
     let Some(b) = w.military.base.as_ref() else {
-        if !st.ents.is_empty() || !st.helis.is_empty() {
-            for e in st.ents.drain(..).chain(st.helis.drain(..).flatten()) {
+        if !st.ents.is_empty() || !st.helis.is_empty() || !st.bays.is_empty() {
+            for e in st.ents.drain(..).chain(st.helis.drain(..).flatten()).chain(st.bays.drain(..).flatten()) {
                 commands.entity(e).despawn();
             }
             st.key = 0;
@@ -335,14 +340,14 @@ pub(super) fn sync_military(
     let open = b.building.is_some_and(|x| w.buildings.get(x).is_some_and(|y| y.operating()));
     let key = {
         let mut h = DefaultHasher::new();
-        (b.step, b.front.x.to_bits(), b.front.y.to_bits(), pad_h.to_bits(), w.parked_base_vehicles().len(), open, b.lot).hash(&mut h);
+        (b.step, b.front.x.to_bits(), b.front.y.to_bits(), pad_h.to_bits(), open, b.lot).hash(&mut h);
         h.finish() | 1
     };
     if st.key != key || sim.full_rebuild {
-        for e in st.ents.drain(..) {
+        for e in st.ents.drain(..).chain(st.bays.drain(..).flatten()) {
             commands.entity(e).despawn();
         }
-        let g = base_geometry(w, b, pad_h, &assets.palette);
+        let g = base_geometry(b, pad_h, &assets.palette);
         for (s, m) in g.iter() {
             if m.is_empty() {
                 continue;
@@ -353,7 +358,28 @@ pub(super) fn sync_military(
             }
             st.ents.push(e.id());
         }
+        // The motor pool's bays: a vehicle set in each, shown below while
+        // it is home.
+        let kinds = st.bay_meshes.get_or_insert_with(|| {
+            [true, false].map(|lorry| bay_vehicle(lorry).iter().filter(|(_, m)| !m.is_empty()).map(|(s, m)| (s, meshes.add(super::shared_mesh(m, true)))).collect())
+        });
+        for (i, (p, heading)) in b.bays().into_iter().enumerate() {
+            let set = &kinds[if nd_sim::military::bay_holds_lorry(i) { 0 } else { 1 }];
+            let tf = Transform::from_xyz(p.x, pad_h, p.y).with_rotation(Quat::from_rotation_y(-heading));
+            st.bays.push(set.iter().map(|(s, m)| commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(mats.surface(*s)), tf, Visibility::Hidden, BaseTag)).id()).collect());
+        }
         st.key = key;
+    }
+    // Each bay's vehicle shown while it is home (no rebuild as they come
+    // and go).
+    let home = w.base_vehicles_home();
+    for (i, ents) in st.bays.iter().enumerate() {
+        let want = if i < home { Visibility::Visible } else { Visibility::Hidden };
+        for e in ents {
+            if let Ok((_, mut v)) = q.get_mut(*e) {
+                v.set_if_neq(want);
+            }
+        }
     }
     // The Chinooks: one entity set per pad, posed on the pad or up.
     let (body, rotor, blade) = st.meshes.get_or_insert_with(|| {

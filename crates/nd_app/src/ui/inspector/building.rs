@@ -85,13 +85,16 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             tag(ui, &capitalise(s.kind.label()), crate::ui::theme::SERVICE_BLUE);
         } else if let Some(k) = b.plant {
             tag(ui, &capitalise(k.label()), crate::ui::detail::plant_color(k));
+        } else if b.military {
+            // [r34-offroad] Its own kind, no tier (the forces built it).
+            tag(ui, "Military base", egui::Color32::from_rgb(150, 160, 110));
         } else if b.depot {
             tag(ui, "Bus depot", GOLD);
         } else if b.homes > 0 {
             tag(ui, "Homes", egui::Color32::from_gray(170));
         }
         // [attractions] A landmark comes in one size: no tier to show.
-        if !b.service.is_some_and(|s| s.kind.is_landmark()) {
+        if !b.service.is_some_and(|s| s.kind.is_landmark()) && !b.military {
             tag(ui, &format!("{} tier", b.tier.label()), egui::Color32::from_gray(130));
         }
         if let Some(d) = w.district_of_lot(b.lot) {
@@ -188,6 +191,8 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         });
     }
     // ── Key facts ──
+    // [r34-offroad] The base is drawn by its own layout, not a style.
+    let style = style.filter(|_| !b.military);
     card::facts(ui, "building", building_facts(b, style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
     ui.separator();
 
