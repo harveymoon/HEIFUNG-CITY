@@ -1,6 +1,7 @@
 //! Nightlife: shack bars strung with lights, windowless clubs behind giant
 //! screens, cinemas with marquees, casinos and arenas.
 
+use crate::trees::Species;
 use super::parts::*;
 use super::Ctx;
 use crate::surface::{Geometry, Surface::*};
@@ -259,7 +260,7 @@ pub fn casino(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for s in [-1.0f32, 1.0] {
         let p = front.at(s * front.len * 0.38, -2.5);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.6 {
-            tree_kind(g, f.to_world(p.x, p.y), 0.0, TreeKind::Palm, 7.0, 2.2, pal.bark, pal.foliage);
+            crate::trees::tree(g, f.to_world(p.x, p.y), 0.0, Species::Palm, 7.0, 2.2, pal.bark, pal.foliage);
         }
         let limo = front.at(s * front.len * 0.2, -3.0);
         if vehicle_fits(c, limo, front.yaw(), Vehicle::Car) {

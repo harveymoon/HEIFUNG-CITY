@@ -11,6 +11,7 @@
 //! people walk (park, zoo, garden, pier) come from the sim's plan
 //! (`nd_sim::attractions::plan_grounds`) in `Ctx::park`.
 
+use crate::trees::Species;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::palette::Palette;
@@ -1020,7 +1021,7 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // (r x 0.9): 5.5 m, crown 4 m across (0.7 x its height, open-grown
         // broadleaf 0.6-1.0, Urban Tree Database), the perched birds in
         // it. Was a 6.5 m tree through the dome's mesh.
-        tree_kind(g, w, 0.0, TreeKind::Round, 5.5, 2.0, pal.bark, pal.foliage);
+        crate::trees::tree(g, w, 0.0, Species::Broadleaf, 5.5, 2.0, pal.bark, pal.foliage);
     }
     // Trees in the corners left.
     for p in free_spots(c, plan, 2.5, &taken, 14) {
@@ -1057,7 +1058,7 @@ fn enclosure(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, w: Vec2, r: f3
             // 4-20 m with a flat crown wider than tall; Orwa et al. 2009,
             // Agroforestree Database): 7 m, over the giraffes' 4.5-5.5 m
             // heads, its crown inside the fence (0.5 r out, 0.45 r wide).
-            tree_kind(g, w + Vec2::new(r * 0.4, -r * 0.3), 0.0, TreeKind::Round, 7.0, (r * 0.45).min(4.0), pal.bark, mul(pal.foliage_dry, 1.1));
+            crate::trees::tree(g, w + Vec2::new(r * 0.4, -r * 0.3), 0.0, Species::Broadleaf, 7.0, (r * 0.45).min(4.0), pal.bark, mul(pal.foliage_dry, 1.1));
             for k in 0..2 {
                 giraffe(g, n(k), k as f32 * 1.7);
             }
@@ -1497,7 +1498,7 @@ pub fn botanical_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         g.part(Glow).cylinder(w, core * 0.9, core * 0.9, 6.4, 6.6, 12, rgba(mul(WARM, 0.9)));
-        tree_kind(g, w, 0.6, TreeKind::Palm, 9.0, 2.6, pal.bark, pal.foliage);
+        crate::trees::tree(g, w, 0.6, Species::Palm, 9.0, 2.6, pal.bark, pal.foliage);
         // The wings: vaults either side along the lot's width.
         for s in [-1.0f32, 1.0] {
             let along = Vec2::X * s;
@@ -2040,7 +2041,7 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for k in 0..4 {
             let p = Vec2::new(if k % 2 == 0 { plo.x - 1.5 } else { phi.x + 1.5 }, if k < 2 { plo.y } else { phi.y });
             if fits(c, p, 3.6, 0.3) {
-                tree_kind(g, wv(c, p), ph, TreeKind::Palm, 6.0, 3.2, pal.bark, mul(pal.foliage, 1.1));
+                crate::trees::tree(g, wv(c, p), ph, Species::Palm, 6.0, 3.2, pal.bark, mul(pal.foliage, 1.1));
             }
         }
     }

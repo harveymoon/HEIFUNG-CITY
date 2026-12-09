@@ -601,12 +601,6 @@ pub fn planter(g: &mut Geometry, f: &Frame, p: Vec2, r: f32, tub: [f32; 3], leaf
     crate::props::planter(g, f.to_world(p.x, p.y), 0.0, crate::props::Planter::Tub, r, tub, leaf);
 }
 
-/// A ball tree: a slim trunk and a round crown, the garden tree of the
-/// look ([`crate::props::TreeKind::Ball`]).
-pub fn ball_tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, r: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    crate::props::tree(g, f.to_world(p.x, p.y), 0.0, crate::props::TreeKind::Ball, h, r, bark, leaf);
-}
-
 /// A globe lamp on a slim post, lit after dark.
 pub fn globe_lamp(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32) {
     let f = &c.frame;

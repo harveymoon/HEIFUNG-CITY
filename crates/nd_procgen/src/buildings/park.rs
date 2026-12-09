@@ -7,6 +7,7 @@
 //! Dear land: a manicured park with a lake, a fountain, a bandstand, rides,
 //! formal avenues and railings.
 
+use crate::trees::Species;
 use super::parts::*;
 use super::{Ctx, Face, Frame};
 use crate::mesh::MeshData;
@@ -295,9 +296,9 @@ fn wild(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2
         // radius; closed stand, see `terrain::forest::size_of` for the
         // sources). Were 6-10 m broadleaf, 7-12 m conifers.
         if rng.random_bool(0.35) {
-            tree_kind(g, w, 0.0, TreeKind::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf);
+            crate::trees::tree(g, w, 0.0, Species::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf);
         } else {
-            tree_kind(g, w, 0.0, TreeKind::Round, rng.random_range(12.0..22.0), rng.random_range(2.5..4.5), pal.bark, leaf);
+            crate::trees::tree(g, w, 0.0, Species::Broadleaf, rng.random_range(12.0..22.0), rng.random_range(2.5..4.5), pal.bark, leaf);
         }
     }
     // A wooden sign by the way in.
@@ -462,10 +463,10 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
         // [sc-nature] [tree-size] Grown woodland sizes (whole height, crown radius; a
         // closed stand: `terrain::forest::size_of` has the sources).
         match pal.flora {
-            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(10.0..20.0) * k, 2.4 * c, mul(pal.bark, 1.3), leaf),
-            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
-            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
-            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(12.0..22.0) * k, rng.random_range(2.5..4.5) * c, pal.bark, leaf),
+            crate::climate::Flora::Palms if r < 0.4 => crate::trees::tree(g, w, y, Species::Palm, rng.random_range(10.0..20.0) * k, 2.4 * c, mul(pal.bark, 1.3), leaf),
+            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => crate::trees::tree(g, w, y, Species::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
+            _ if r < if leafy { 0.3 } else { 0.15 } => crate::trees::tree(g, w, y, Species::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
+            _ => crate::trees::tree(g, w, y, Species::Broadleaf, rng.random_range(12.0..22.0) * k, rng.random_range(2.5..4.5) * c, pal.bark, leaf),
         }
     }
     // ── near detail: shrubs, tufts and flowers, boulders on the steep ────
@@ -961,7 +962,7 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
                             // [sc-nature] [tree-size] An avenue tree 10 m tall, crown 6 m across
                             // (young avenue limes/planes, Urban Tree Database);
                             // was a 7 m tree with a 2.3 m crown.
-                            crate::climate::climate_tree(g, pal, w, 10.0, 3.0, mul(pal.foliage, 0.95));
+                            crate::trees::climate_tree(g, pal, w, 10.0, 3.0, mul(pal.foliage, 0.95));
                             placed.push((w, 3.0));
                         }
                     }
@@ -1032,16 +1033,16 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
             continue;
         }
         let (tk, leaf) = match kind {
-            0 => (TreeKind::Dead, pal.foliage),
-            2 => (TreeKind::Conifer, mul(pal.foliage, 0.7)),
-            3 => (TreeKind::Palm, mul(pal.foliage, 1.1)),
-            _ => (TreeKind::Round, mul(pal.foliage, rng.random_range(0.8..1.15))),
+            0 => (Species::Dead, pal.foliage),
+            2 => (Species::Conifer, mul(pal.foliage, 0.7)),
+            3 => (Species::Palm, mul(pal.foliage, 1.1)),
+            _ => (Species::Broadleaf, mul(pal.foliage, rng.random_range(0.8..1.15))),
         };
-        if tk == TreeKind::Round {
+        if tk == Species::Broadleaf {
             // [tree-size] The park tree sized above (Urban Tree Database).
-            crate::climate::climate_tree(g, pal, w, h, canopy, leaf);
+            crate::trees::climate_tree(g, pal, w, h, canopy, leaf);
         } else {
-            tree_kind(g, w, 0.0, tk, h, canopy, if tk == TreeKind::Dead { mul(pal.bark, 0.8) } else { pal.bark }, leaf);
+            crate::trees::tree(g, w, 0.0, tk, h, canopy, if tk == Species::Dead { mul(pal.bark, 0.8) } else { pal.bark }, leaf);
         }
         placed.push((w, canopy));
         count += 1;
@@ -1300,7 +1301,7 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
         // [sc-nature] [tree-size] A grown tree on the pond's island
         // (alder or willow by water, 8-12 m; RHS), 9 m with a crown up to
         // 6 m across, inside the pond. Was 6.8 m, crown 2.3 m.
-        crate::climate::climate_tree(g, pal, island, 9.0, 3.0f32.min(r * 0.55 - 0.3).max(1.2), pal.foliage);
+        crate::trees::climate_tree(g, pal, island, 9.0, 3.0f32.min(r * 0.55 - 0.3).max(1.2), pal.foliage);
     }
 }
 

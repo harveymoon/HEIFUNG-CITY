@@ -16,12 +16,11 @@
 //! densest planting on the map. A park renderer can plant a preserve lot
 //! itself with [`preserve_spots`] and [`draw_tree`].
 
-use crate::buildings::parts::{mix, mul, rgba, tree_kind, TreeKind};
+use crate::buildings::parts::{mix, mul};
 use crate::climate::Flora;
-use crate::mesh::MeshData;
 use crate::palette::Palette;
-use crate::surface::{Geometry, Surface};
-use glam::{Vec2, Vec3};
+use crate::surface::Geometry;
+use glam::Vec2;
 use nd_sim::geom::smoothstep;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
@@ -101,19 +100,8 @@ pub struct Site {
     pub relief: f32,
 }
 
-/// The kinds of plant drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Species {
-    Broadleaf,
-    Conifer,
-    Palm,
-    Birch,
-    /// Flat-crowned dry-country tree.
-    Acacia,
-    Dead,
-    Cactus,
-    Bush,
-}
+/// The kinds of plant drawn: the one tree family ([`crate::trees`]).
+pub use crate::trees::Species;
 
 /// One plant to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -416,7 +404,7 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
     let (forest, grove) = (cover == Cover::Forest, cover == Cover::Grove);
     let pick = |f: (f32, f32), g: (f32, f32), o: (f32, f32)| if forest { f } else if grove { g } else { o };
     let (h, r) = match sp {
-        Species::Broadleaf => {
+        Species::Broadleaf | Species::Ball => {
             let (h0, dh) = pick((16.0, 12.0), (14.0, 10.0), (10.0, 10.0));
             let (r0, dr) = pick((0.13, 0.07), (0.17, 0.08), (0.3, 0.15));
             let h = h0 + a * dh;
@@ -565,100 +553,26 @@ fn leaf_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
 
 const BIRCH_BARK: [f32; 3] = [0.58, 0.56, 0.52];
 
-/// Draw one plant in full (near) detail.
+/// The bark a plant of the wild is drawn with.
+fn bark_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
+    match s.species {
+        Species::Birch => BIRCH_BARK,
+        Species::Palm => mul(pal.bark, 1.4),
+        Species::Dead => mul(pal.bark, 0.8),
+        _ => pal.bark,
+    }
+}
+
+/// Draw one plant in full (near) detail ([`crate::trees::tree`]).
 pub fn draw_tree(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
-    let leaf = leaf_of(pal, s);
-    let (p, y, h, c) = (s.p, s.y - 0.1, s.h, s.canopy);
-    match s.species {
-        Species::Broadleaf => tree_kind(g, p, y, TreeKind::Round, h, c, pal.bark, leaf),
-        Species::Conifer => tree_kind(g, p, y, TreeKind::Conifer, h, c, pal.bark, leaf),
-        Species::Palm => tree_kind(g, p, y, TreeKind::Palm, h, 0.0, mul(pal.bark, 1.4), leaf),
-        Species::Birch => tree_kind(g, p, y, TreeKind::Round, h, c, BIRCH_BARK, leaf),
-        Species::Dead => tree_kind(g, p, y, TreeKind::Dead, h, 0.0, mul(pal.bark, 0.8), leaf),
-        Species::Acacia => {
-            // A short forked trunk and a flat, wide crown.
-            // [sc-nature] The crown's top at `h` (it stood 0.45 m over).
-            let top = Vec3::new(p.x, y + h * 0.8, p.y);
-            g.part(Surface::Wood).tube(Vec3::new(p.x, y, p.y), top, crate::props::trunk_radius(h), 5, rgba(pal.bark));
-            let rot = s.tint * std::f32::consts::TAU;
-            let ring = |r: f32, dy: f32| MeshData::ngon(p, r, 7, rot, y + h + dy);
-            g.part(Surface::Foliage).strip(&[ring(c * 0.55, -0.8), ring(c, -0.4), ring(c * 0.7, 0.0)], rgba(leaf));
-        }
-        Species::Cactus => {
-            let col = rgba(leaf);
-            let m = g.part(Surface::Foliage);
-            m.cylinder(p, c, c * 0.85, y, y + h, 7, col);
-            for k in 0..2 {
-                let a = s.tint * 6.0 + k as f32 * 2.6;
-                let d = Vec3::new(a.cos(), 0.0, a.sin());
-                let y0 = y + h * (0.35 + 0.15 * k as f32);
-                let elbow = Vec3::new(p.x, y0, p.y) + d * (c + 0.5);
-                m.beam(Vec3::new(p.x, y0, p.y), elbow, c * 0.9, col);
-                m.beam(elbow, elbow + Vec3::Y * (h * 0.3), c * 0.8, col);
-            }
-        }
-        Species::Bush => {
-            let rot = s.tint * std::f32::consts::TAU;
-            let b = MeshData::ngon(p, c * 0.45, 6, rot, y);
-            let m = MeshData::ngon(p, c, 6, rot + 0.3, y + h * 0.55);
-            let t = MeshData::ngon(p, c * 0.35, 6, rot + 0.6, y + h);
-            let f = g.part(Surface::Foliage);
-            f.frustum(&b, &m, rgba(leaf));
-            f.frustum(&m, &t, rgba(mul(leaf, 1.1)));
-        }
-    }
+    let canopy = if matches!(s.species, Species::Palm | Species::Dead) { 0.0 } else { s.canopy };
+    crate::trees::tree(g, s.p, s.y - 0.1, s.species, s.h, canopy, bark_of(pal, s), leaf_of(pal, s));
 }
 
-/// A double cone: apex at `y0`, a ring of `sides` at `ym` of radius `r`,
-/// apex at `y1`. The far trees' crown: 2 x `sides` triangles.
-fn spindle(m: &mut MeshData, p: Vec2, r: f32, y0: f32, ym: f32, y1: f32, sides: usize, rot: f32, color: [f32; 4]) {
-    let lo = Vec3::new(p.x, y0, p.y);
-    let hi = Vec3::new(p.x, y1, p.y);
-    let mid = Vec3::new(p.x, ym, p.y);
-    let ring: Vec<Vec3> = (0..sides).map(|i| {
-        let a = rot + i as f32 * std::f32::consts::TAU / sides as f32;
-        Vec3::new(p.x + a.cos() * r, ym, p.y + a.sin() * r)
-    }).collect();
-    for i in 0..sides {
-        let (a, b) = (ring[i], ring[(i + 1) % sides]);
-        let out = (a + b) * 0.5 - mid;
-        m.tri_facing(a, b, hi, out + Vec3::Y * r, color);
-        m.tri_facing(a, b, lo, out - Vec3::Y * r, color);
-    }
-}
-
-/// Draw one plant as a far-away silhouette: a crown of a few triangles, no
-/// trunk (bushes are not drawn far). About a tenth of the near tree.
+/// Draw one plant as a far-away silhouette ([`crate::trees::far`]): a
+/// crown of a few triangles, no bushes.
 pub fn draw_tree_far(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
-    let leaf = rgba(leaf_of(pal, s));
-    let (p, y, h, c) = (s.p, s.y - 0.1, s.h, s.canopy);
-    let rot = s.tint * 3.0;
-    let m = g.part(Surface::Foliage);
-    match s.species {
-        Species::Broadleaf | Species::Birch => {
-            // [sc-nature] The near round tree's crown (props::round_tree):
-            // radius ~canopy, half-height min(0.75 canopy, 0.33 h), top at h.
-            let rr = c.clamp(0.3, h.max(1.0) * 0.6);
-            let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
-            let cy = h - ry;
-            spindle(m, p, rr, y + cy - ry, y + cy - ry * 0.1, y + h, 5, rot, leaf);
-            // A trunk stub so a crown does not float over open ground.
-            spindle(m, p, crate::props::trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(if s.species == Species::Birch { BIRCH_BARK } else { pal.bark }));
-        }
-        Species::Conifer => spindle(m, p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, leaf),
-        Species::Palm => {
-            // [sc-nature] The fronds' reach (props: 0.24 h, 2.2-5.5 m); a
-            // palm spot has no canopy, so the far crown was a bare stick.
-            // The near fronds' full reach (it was 0.85 x: the palms grew
-            // 17 % wider at the switch to near detail).
-            let reach = (0.24 * h).clamp(2.2, 5.5);
-            spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(mul(pal.bark, 1.4)));
-            spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, leaf);
-        }
-        Species::Acacia => spindle(m, p, c, y + h - 0.8, y + h - 0.4, y + h, 5, rot, leaf),
-        Species::Cactus | Species::Dead => spindle(m, p, 0.35, y, y + 0.3, y + h, 3, rot, leaf),
-        Species::Bush => {}
-    }
+    crate::trees::far(g, s.p, s.y - 0.1, s.species, s.h, s.canopy, bark_of(pal, s), leaf_of(pal, s));
 }
 
 /// Triangles of one plant of a species, (near, far): one sample drawn and

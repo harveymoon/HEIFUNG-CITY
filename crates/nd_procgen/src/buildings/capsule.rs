@@ -15,6 +15,7 @@
 //! buildable outline (`kit::pack_circles`), so a triangle or an L gets its
 //! domes where it is widest.
 
+use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::Ctx;
@@ -282,8 +283,8 @@ fn grounds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, keep: &[(Vec2, f32)], 
         }
         placed.push((q, r));
         match kind {
-            0..=4 => ball_tree(g, f, q, rng.random_range(3.6..5.8), r, pt.bark, mul(pt.leaf, rng.random_range(0.85..1.1))),
-            5..=7 => tree_kind(g, f.to_world(q.x, q.y), 0.0, TreeKind::Palm, rng.random_range(5.0..7.5), 2.0, pt.bark, pt.leaf),
+            0..=4 => crate::trees::tree(g, f.to_world(q.x, q.y), 0.0, Species::Ball, rng.random_range(3.6..5.8), r, pt.bark, mul(pt.leaf, rng.random_range(0.85..1.1))),
+            5..=7 => crate::trees::tree(g, f.to_world(q.x, q.y), 0.0, Species::Palm, rng.random_range(5.0..7.5), 2.0, pt.bark, pt.leaf),
             _ => planter(g, f, q, r, pt.wall, pt.leaf),
         }
     }

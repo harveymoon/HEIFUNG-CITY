@@ -32,6 +32,7 @@
 //! LOD detail layers; the masses, the lit glazing and the neon stay in the
 //! base mesh so the night city reads the same from afar.
 
+use crate::trees::Species;
 use super::attractions::{fill_site, fits, front_lamps, neon_line, w3, wv};
 use super::parts::*;
 use super::{Ctx, Face};
@@ -443,12 +444,12 @@ fn woods(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, n: usize, conifers: f32,
         let h = rng.random_range(5.5..9.0) * scale;
         let leaf = mul(pal.foliage, rng.random_range(0.75..1.05));
         if rng.random::<f32>() < conifers {
-            tree_kind(g, wv(c, p), 0.0, TreeKind::Conifer, h * 1.2, rng.random_range(1.6..2.3), pal.bark, mul(leaf, 0.8));
+            crate::trees::tree(g, wv(c, p), 0.0, Species::Conifer, h * 1.2, rng.random_range(1.6..2.3), pal.bark, mul(leaf, 0.8));
         } else {
             let bark = if birch { BIRCH_BARK } else { pal.bark };
             // [sc-nature] [tree-size] `h` the whole height, the crown the footprint it
             // was drawn at (round trees take a crown radius now).
-            tree_kind(g, wv(c, p), 0.0, TreeKind::Round, h, rng.random_range(2.2..3.4) * super::parts::LOT_CROWN, bark, leaf);
+            crate::trees::tree(g, wv(c, p), 0.0, Species::Broadleaf, h, rng.random_range(2.2..3.4) * super::parts::LOT_CROWN, bark, leaf);
         }
     }
 }

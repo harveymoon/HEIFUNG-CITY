@@ -4,6 +4,7 @@
 //! walk-up or pavilion version, middle ones a podium and slab, tall ones a
 //! tower with setbacks and a crown.
 
+use crate::trees::Species;
 use super::hk;
 use super::kit::*;
 use super::parts::*;
@@ -536,7 +537,7 @@ pub fn glass_terraces(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let pc = poly_center(&roof);
         // [sc-nature] [tree-size] A planter tree in the roof garden
         // (PLANTER_TREE_H), up through the open pergola frame.
-        tree_kind(g, f.to_world(pc.x, pc.y), y + 0.4, TreeKind::Round, PLANTER_TREE_H, PLANTER_TREE_R.min(inradius(&roof) - 0.5), pal.bark, pal.foliage);
+        crate::trees::tree(g, f.to_world(pc.x, pc.y), y + 0.4, Species::Broadleaf, PLANTER_TREE_H, PLANTER_TREE_R.min(inradius(&roof) - 0.5), pal.bark, pal.foliage);
         for p in &roof {
             f.bx(g, Matte, p.x, y + 1.9, p.y, Vec3::new(0.15, 3.0, 0.15), white);
         }

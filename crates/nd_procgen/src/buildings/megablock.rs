@@ -19,6 +19,7 @@
 //! section, flats one pane each (frames, AC units and cages are the detail
 //! layers the renderer drops with distance).
 
+use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::{hk, Ctx, Extras};
@@ -287,7 +288,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
                         // soil: the height the style drew (old crown top,
                         // 5.6-8.6 m), crown 4 m across inside the 2.5 m the
                         // spot keeps from the deck edge, 7 m apart.
-                        raised_tree(g, c, p, h + 0.05, 5.6 + (k % 4) as f32, 2.0);
+                        crate::trees::tree(g, c.frame.to_world(p.x, p.y), h + 0.05, Species::Broadleaf, 5.6 + (k % 4) as f32, 2.0, c.palette.bark, c.palette.foliage);
                     } else {
                         g.lod(Lod::Mid, |g| raised_planter(g, c, p, h + 0.05, 1.2, mul(concrete, 1.1)));
                     }
@@ -409,7 +410,7 @@ fn sky_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y: f
             if (n + j as usize) % 2 == 0 {
                 // [sc-nature] [tree-size] A small planter tree by the core
                 // (as the style drew it: crown top 2.6 m, 0.9 m across).
-                raised_tree(g, c, p, y + 0.32, (fh * 0.6).min(1.9) + 0.77, 0.45);
+                crate::trees::tree(g, c.frame.to_world(p.x, p.y), y + 0.32, Species::Broadleaf, (fh * 0.6).min(1.9) + 0.77, 0.45, c.palette.bark, c.palette.foliage);
             } else {
                 g.lod(Lod::Mid, |g| raised_planter(g, c, p, y + 0.32, 0.5, mul(wall, 1.1)));
             }
@@ -592,13 +593,6 @@ fn crane(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, at: Vec2, top: f32,
     crane.hook_y = top + 3.0;
     let head = crane.head();
     super::construction::stand_crane(g, c, &crane, head, at, d, m.seed ^ (0xC2A + i as u64));
-}
-
-/// A tree standing on a roof or terrace at height `y` ([tree-size]: its
-/// callers size it).
-fn raised_tree(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, h: f32, canopy: f32) {
-    let w = c.frame.to_world(p.x, p.y);
-    tree_kind(g, w, y, TreeKind::Round, h, canopy, c.palette.bark, c.palette.foliage);
 }
 
 /// A concrete planter of shrubs on a roof or terrace at height `y`.

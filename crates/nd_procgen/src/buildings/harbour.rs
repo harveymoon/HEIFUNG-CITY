@@ -20,6 +20,7 @@
 //! the same from every camera. Frames, shutters, sills, railings, chairs,
 //! pots and the bulbs' daytime glass go in the detail layers.
 
+use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::shore::sea_local;
@@ -1482,7 +1483,7 @@ pub fn pastel_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     for i in 0..if big { 4 } else { 2 } {
         let p = Vec2::new(if i % 2 == 0 { site.u0 + 1.5 } else { site.u1 - 1.5 }, site.v0 + 3.0 + (i / 2) as f32 * (site.d() * 0.5));
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.0 {
-            tree_kind(g, f.to_world(p.x, p.y), 0.0, TreeKind::Palm, rng.random_range(5.0..7.5), 3.2, pal.bark, mul(pal.foliage, 1.05));
+            crate::trees::tree(g, f.to_world(p.x, p.y), 0.0, Species::Palm, rng.random_range(5.0..7.5), 3.2, pal.bark, mul(pal.foliage, 1.05));
         }
     }
     // The boathouse at the back.

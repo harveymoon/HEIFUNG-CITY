@@ -18,6 +18,7 @@
 //! from every camera. Sills, lintels, glazing bars, pots and braces go into
 //! the detail layers ([`Lod`]) the renderer drops with distance.
 
+use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::{Board, Ctx, Face};
@@ -1100,7 +1101,7 @@ pub fn loft_estate(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     // terrace (it stood on the ground under it): a
                     // standard (2.5-3.0 m, Hillier trade sizes after BS
                     // 3936-1), crown 1.2 m across, planters 2.4 m apart.
-                    tree_kind(g, f.to_world(p.x, p.y), h + 0.7, TreeKind::Round, 2.8, 0.6, pal.bark, mul(pal.foliage, 1.1));
+                    crate::trees::tree(g, f.to_world(p.x, p.y), h + 0.7, Species::Broadleaf, 2.8, 0.6, pal.bark, mul(pal.foliage, 1.1));
                 }
             }
         });

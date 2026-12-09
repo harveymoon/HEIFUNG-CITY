@@ -20,6 +20,7 @@
 //! Planters, tanks' lids, wind trees' branches and blades, frames, rails
 //! and crates are mid detail; bikes, cables, seams and glazing bars near.
 
+use crate::trees::Species;
 use super::harbour::{bulbs, gabled};
 use super::kit::*;
 use super::parts::*;
@@ -455,10 +456,10 @@ fn veg_bed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, w: f32, d: f3
 }
 
 /// A small tree in a timber tub standing at `y` (mid): a balcony's
-/// ([`crate::props::tub_tree`]).
+/// ([`crate::trees::tub_tree`]).
 fn potted_tree(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, col: [f32; 3]) {
     let w = c.frame.to_world(p.x, p.y);
-    g.lod(Lod::Mid, |g| crate::props::tub_tree(g, w, y, c.frame.yaw(), mul(c.palette.wood, 0.55), c.palette.bark, col));
+    g.lod(Lod::Mid, |g| crate::trees::tub_tree(g, w, y, c.frame.yaw(), mul(c.palette.wood, 0.55), c.palette.bark, col));
 }
 
 /// A pile of produce crates at lot-local `p` (mid).
@@ -1444,7 +1445,7 @@ pub fn solar_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // rootstock (MM106: 3.5-5.5 m tall and across; RHS apple
             // rootstocks), 4 m apart in rows: 3.5-4.5 m, crown 3.2 m
             // across. Were 2.2-3.4 m with 5.5 m crowns.
-            tree_kind(g, f.to_world(p.x, p.y), 0.0, TreeKind::Round, rng.random_range(3.5..4.5), 1.6, pal.bark, leaf(c, 1.0));
+            crate::trees::tree(g, f.to_world(p.x, p.y), 0.0, Species::Broadleaf, rng.random_range(3.5..4.5), 1.6, pal.bark, leaf(c, 1.0));
         }
     }
     let wt = Vec2::new(site.u0 + 2.2, site.v0 + 2.6);

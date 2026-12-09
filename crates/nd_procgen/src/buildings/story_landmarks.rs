@@ -146,7 +146,7 @@ pub fn glasshouse(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng) {
     // Palms inside, showing through the glass.
     for k in 0..4 {
         let p = c0 + Vec2::new((k as f32 - 1.5) * dr * 0.3, (((k * 7) % 3) as f32 - 1.0) * dr * 0.2);
-        tree_world(g, f.to_world(p.x, p.y), 6.0 + k as f32, 3.0, [0.35, 0.26, 0.16], [0.16, 0.36, 0.12]);
+        tree(g, f, p, 6.0 + k as f32, 3.0, [0.35, 0.26, 0.16], [0.16, 0.36, 0.12]);
     }
 }
 
