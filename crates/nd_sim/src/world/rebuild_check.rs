@@ -12,7 +12,7 @@ pub const GROUND_TOLERANCE: f32 = 0.01;
 impl World {
     /// [r33-edit] Rebuild on a copy of this world, whole, what follows the
     /// roads (the ground and road heights, the lanes, the walk graph and its
-    /// crossings, the kerbs, the bus stops) and list every way the copy
+    /// crossings, the kerbs) and list every way the copy
     /// differs from this world as it stands: empty when the incremental
     /// rebuilds of the last implement gave exactly the whole ones (the
     /// ground within `GROUND_TOLERANCE`).
@@ -23,7 +23,9 @@ impl World {
         full.traffic.rebuild(&full.roads);
         full.build_walk_graph();
         full.refresh_kerbs();
-        full.resnap_bus_stops();
+        // (The bus stops are snapped whole by every rebuild, never
+        // incrementally: snapping them again here is no check, and is not
+        // idempotent after a street with a stop is taken out.)
         crate::roads::set_full_rebuild(was);
         let mut out = Vec::new();
         // Road heights by node.
@@ -99,11 +101,6 @@ impl World {
         };
         if kerbs(self) != kerbs(&full) {
             out.push("kerb slots differ".into());
-        }
-        // Bus stops.
-        let stops = |w: &World| w.transit.routes.values().flat_map(|r| r.stops.iter().map(|s| (s.pos.x.to_bits(), s.pos.y.to_bits()))).collect::<Vec<_>>();
-        if stops(self) != stops(&full) {
-            out.push("bus stops differ".into());
         }
         out
     }

@@ -9,7 +9,7 @@
 //! the edits include a junction moved, and after each the incremental
 //! city is also checked against its own derived state rebuilt whole
 //! (`World::incremental_vs_full`: ground, lanes, walk graph, crossings,
-//! kerbs, stops).
+//! kerbs).
 
 use super::*;
 use crate::roads::RoadKind;
