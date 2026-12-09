@@ -97,7 +97,7 @@ impl World {
         let base = self.land_value.for_use(l.center, l.land_use);
         // [r34-offroad] A lot on a gravel road or dirt track is worth no more
         // than the Low tier's land (`tracks::TRACK_LOT_CAP`).
-        let base = if !self.way_surfaces.is_empty() && self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_track()) { base.min(super::tracks::TRACK_LOT_CAP) } else { base };
+        let base = if self.lot_on_track(lot) { base.min(super::tracks::TRACK_LOT_CAP) } else { base };
         if self.dirty.is_empty() {
             return base;
         }
@@ -917,6 +917,7 @@ impl World {
             Some((lanes, s0, s1)) if !lanes.is_empty() => {
                 let id = self.traffic.spawn_car(CitizenId::default(), Some(cargo), lanes, s0, s1, 7);
                 self.traffic.cars[id].model = model;
+                self.plan_offroad(id);
                 true
             }
             _ => false,

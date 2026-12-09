@@ -454,7 +454,8 @@ impl World {
             }
         }
         let route = match company {
-            Some(c) => self.truck_stop(c).and_then(|(fs, fp)| self.route_any_lane(fs, fp, seg, pt)),
+            // [r34-offroad] A tow truck may take the tracks (`offroad_capable`).
+            Some(c) => self.truck_stop(c).and_then(|(fs, fp)| self.route_any_lane_for(fs, fp, seg, pt, true)),
             None => self.route_from_edge(seg, pt),
         };
         // [tow-moves] On a one-way street with a long way round: in from

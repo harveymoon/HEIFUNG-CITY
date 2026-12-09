@@ -68,7 +68,7 @@ impl World {
         let near = crate::prof!("plan_route_near", self.traffic.net.find_route_for(fseg, fpt, tseg, tpt, req.profile.offroad));
         let route = match &near {
             Some(r) => r.clone(),
-            None => crate::prof!("plan_route_any", self.route_off_any_lane(fseg, fpt, tseg, tpt))?,
+            None => crate::prof!("plan_route_any", self.route_off_any_lane(fseg, fpt, tseg, tpt, req.profile.offroad))?,
         };
         if req.profile.either_side && self.route_length(&route.0, route.1, route.2) > fpt.distance(tpt) * DETOUR + DETOUR_SLACK {
             // [r32-ids] The near-lane search is kept for the either-side

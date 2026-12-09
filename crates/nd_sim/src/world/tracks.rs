@@ -167,6 +167,28 @@ impl World {
         self.events.push(SimEvent::LotsChanged);
     }
 
+    /// [r34-offroad] A vehicle just put on the road, its body set: when it
+    /// may drive the tracks (`Car::offroad`) and the city has some, its
+    /// first route is planned as its re-plans are, by the tracks too (its
+    /// spawner planned before the body was picked). Nothing in a city with
+    /// no tracks.
+    pub(in crate::world) fn plan_offroad(&mut self, car: CarId) {
+        if !self.traffic.net.has_tracks {
+            return;
+        }
+        let Some(c) = self.traffic.cars.get(car).filter(|c| c.offroad()) else { return };
+        let (Some(&goal), s_end) = (c.route.last(), c.s_end) else { return };
+        self.traffic.redirect(car, goal, s_end);
+    }
+
+    /// [r34-offroad] Does lot `lot` front a gravel road or dirt track (its
+    /// front street)? Its land is worth no more than the Low tier's
+    /// (`lot_value`) and nothing above Low is built on it, whatever the
+    /// district's look (`look_tier_at`).
+    pub fn lot_on_track(&self, lot: LotId) -> bool {
+        !self.way_surfaces.is_empty() && self.lots.get(lot).is_some_and(|l| self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_track()))
+    }
+
     /// [r34-offroad] Does building `home` front a gravel road or dirt track
     /// (its lot's street)? Its household's cars must be off-road capable
     /// (`VehicleModel::for_tracks`).
@@ -174,7 +196,7 @@ impl World {
         if self.way_surfaces.is_empty() {
             return false;
         }
-        home.and_then(|b| self.building_lot(b)).is_some_and(|l| self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_track()))
+        home.and_then(|b| self.buildings.get(b)).is_some_and(|b| self.lot_on_track(b.lot))
     }
 
     /// A dirt track turns to mud: rain (heavy cloud) above freezing.

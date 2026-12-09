@@ -157,7 +157,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             }
         });
     }
-    // [r34-offroad] The surface: a gravel road or dirt track is cheap, slow
+    // [r34-offroad] The surface: a gravel road or dirt track is cheap to keep, slow
     // and rough, for off-road vehicles only, and fronts only farms, homes,
     // works and campgrounds.
     if tools.kind == RoadKind::Street && !tools.car_only {
@@ -998,8 +998,8 @@ pub fn level_note(level: f32) -> Option<(String, bool)> {
 fn surface_hint(s: nd_sim::roads::WaySurface) -> &'static str {
     match s {
         nd_sim::roads::WaySurface::Paved => "A paved street: kerbs, pavements, the street's limit, every vehicle.",
-        nd_sim::roads::WaySurface::Gravel => "A gravel road: cheap, no kerbs or pavements, 40 km/h and bumpy. Only off-road vehicles (4x4s, pickups, SUVs, farm and quarry lorries, emergency and military vehicles) use it; other traffic goes round, except to a place on it. Only homes, works, farms and campgrounds zone along it (never in an upmarket district); land along it is cheap. Pave it later from the Edit tool.",
-        nd_sim::roads::WaySurface::Dirt => "A dirt track: cheaper still, 25 km/h, rougher, and mud in the rain. Off-road vehicles only, as gravel.",
+        nd_sim::roads::WaySurface::Gravel => "A gravel road: cheap to keep (never resurfaced), no kerbs or pavements, 40 km/h and bumpy. Only off-road vehicles (4x4s, pickups, SUVs, farm and quarry lorries, emergency and military vehicles) use it; other traffic goes round, except to a place on it. Only homes, works, farms and campgrounds zone along it (never in an upmarket district); land along it is cheap. Pave it later from the Edit tool.",
+        nd_sim::roads::WaySurface::Dirt => "A dirt track: never resurfaced either, 25 km/h, rougher, and mud in the rain. Off-road vehicles only, as gravel.",
     }
 }
 

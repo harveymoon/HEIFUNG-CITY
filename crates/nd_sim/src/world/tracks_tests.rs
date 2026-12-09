@@ -163,6 +163,35 @@ fn land_along_a_track_is_cheap() {
     assert!(super::tracks::TRACK_LOT_CAP < crate::buildings::Tier::MID_FROM);
 }
 
+/// Harvey: "fancy districts cant zone on it". Homes built on a lot along a
+/// track come out Low tier on dear land, and in a district whose look
+/// builds a step up (Suburban: never Low elsewhere) as well.
+#[test]
+fn nothing_above_low_tier_is_built_on_a_track() {
+    use crate::districts::{Look, ResidentialSpec};
+    use crate::world::test_util::square;
+    let mut w = crate::world::test_util::TestCity::flat().quiet().treasury(5_000_000.0).build();
+    w.add_road(&[Vec2::new(-400.0, -300.0), Vec2::new(-400.0, 300.0)], 1, 1);
+    w.add_track(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], WaySurface::Gravel);
+    w.add_zone(square(-300.0, 4.0, 300.0), LandUse::Residential);
+    w.land_value.fill(0.9);
+    let mut lots: Vec<(LotId, f32)> = w.lots.iter().filter(|(id, l)| l.usable() && l.building.is_none() && l.land_use == LandUse::Residential && w.lot_on_track(*id)).map(|(id, l)| (id, l.center.x)).collect();
+    lots.sort_by(|a, b| a.1.total_cmp(&b.1));
+    assert!(lots.len() >= 2, "homes' lots on the gravel: {}", lots.len());
+    assert!(crate::buildings::Tier::for_land_value(w.land_value.at(w.lots[lots[0].0].center)) == Tier::High, "the land itself is dear");
+    // Plain: the lot's value is capped.
+    let b = w.build_on_as(lots[0].0, None).expect("a home goes up");
+    assert_eq!(w.buildings[b].tier, Tier::Low, "no dear homes on a gravel road");
+    // A Suburban district (its look builds Low land a step up) over it.
+    let d = w.create_district(Some("Pinewood".into())).unwrap();
+    w.paint_district_polygon(&square(-400.0, -100.0, 800.0), d).unwrap();
+    w.set_district_policy(d, crate::world::districts::PolicyChange { residential: Some(Some(ResidentialSpec::Suburban)), ..Default::default() }).unwrap();
+    let b = w.build_on_as(lots[1].0, None).expect("a home goes up");
+    assert_eq!(w.buildings[b].look, Some(Look::Suburban));
+    assert_eq!(w.buildings[b].tier, Tier::Low, "the look does not lift it on a track");
+    assert_eq!(w.sale_tier(b), Tier::Low, "nor does the land market");
+}
+
 /// Paving a track costs money and makes it a street every vehicle uses.
 #[test]
 fn paving_a_track_makes_a_street() {
