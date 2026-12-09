@@ -415,6 +415,11 @@ impl World {
         if bld.is_tenant() {
             return;
         }
+        // [r34-offroad] The military base lifts nothing as a civic building:
+        // its noise is its own (`World::splat_military`).
+        if bld.military {
+            return;
+        }
         // [under-construction] A site lifts (or sours) nothing yet: the
         // park, the tower, the station, the smokestack count once open.
         if !bld.operating() {

@@ -25,16 +25,16 @@ pub(super) struct AirliftMeshes {
 const LOAD_PAINT: [[f32; 3]; 6] = [[0.7, 0.1, 0.1], [0.1, 0.2, 0.55], [0.8, 0.8, 0.82], [0.08, 0.08, 0.09], [0.85, 0.6, 0.1], [0.15, 0.4, 0.25]];
 
 /// Rotor hubs along the fuselage (front, back) and their height.
-const HUBS: [f32; 2] = [6.4, -6.4];
-const HUB_Y: f32 = 4.3;
+pub(super) const HUBS: [f32; 2] = [6.4, -6.4];
+pub(super) const HUB_Y: f32 = 4.3;
 /// [rotors] The rear rotor rides this much higher than the front (on its
 /// tall pylon), as on a real tandem: the discs overlap in plan, never in
 /// height.
-const REAR_LIFT: f32 = 1.1;
+pub(super) const REAR_LIFT: f32 = 1.1;
 /// Blade length, hub to tip, metres.
 const BLADE: f32 = 9.0;
 /// [rotors] Rotor speed, radians per scene second (about 2.2 turns).
-const ROTOR_RATE: f32 = 14.0;
+pub(super) const ROTOR_RATE: f32 = 14.0;
 /// [rotors] Past this many radians a frame the eye sees a blur, not
 /// blades: the rotor is drawn as a faint disc with soft streaks.
 const BLUR_STEP: f32 = 0.11;

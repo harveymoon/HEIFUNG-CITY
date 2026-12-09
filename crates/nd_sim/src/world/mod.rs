@@ -1521,13 +1521,13 @@ impl World {
     pub fn under_facility(&self, p: Vec2) -> bool {
         // [review] The corners as they are (`footprint()` copies them into
         // a new Vec per facility per call; this runs per lot in many loops).
-        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners()))
+        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners())) || self.military.base.as_ref().is_some_and(|b| point_in_polygon(p, &b.corners()))
     }
 
     /// The ground every station, yard and dock stands on, facilities first
     /// (in slot order), then docks.
     pub(super) fn structure_footprints(&self) -> Vec<Vec<Vec2>> {
-        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).collect()
+        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).chain(self.military.base.iter().map(|b| b.footprint())).collect()
     }
 
     /// How tall the surroundings of a lot justify building: the floors of
@@ -1639,3 +1639,5 @@ mod tracks_tests;
 /// [r34-offroad] The military base: placed, upgraded, its motor pool,
 /// events, fee and noise.
 pub mod military;
+#[cfg(test)]
+mod military_tests;

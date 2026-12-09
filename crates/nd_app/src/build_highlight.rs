@@ -101,7 +101,7 @@ impl Family {
             Placeable::Dock(_) => Family::Water,
             // [airport]
             Placeable::Airport(_) => Family::Air,
-            Placeable::Toll(_) => return None,
+            Placeable::Toll(_) | Placeable::MilitaryBase => return None,
         })
     }
 

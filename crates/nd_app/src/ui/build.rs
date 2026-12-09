@@ -186,6 +186,8 @@ fn transit_group(p: Placeable) -> &'static str {
         Placeable::CargoHub => "Freight",
         // [airport]
         Placeable::Airport(_) => "Air",
+        // [r34-offroad]
+        Placeable::MilitaryBase => "Military",
         _ => "Other",
     }
 }
@@ -1459,6 +1461,13 @@ pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
             out.push(("port or yard", format!("one within {:.0} m unloads straight in", h::SIDING_REACH)));
             out.push(("road imports", format!("{:.0}% cheaper", (1.0 - h::ROAD_IMPORT_FACTOR) * 100.0)));
             out.push(("exports", format!("{:.0}% more", (h::EXPORT_BONUS - 1.0) * 100.0)));
+        }
+        Placeable::MilitaryBase => {
+            use nd_sim::military as m;
+            out.push(("site", format!("{:.0} × {:.0} m behind a street, growing to {:.0} × {:.0} m", m::STEPS[0].1, m::STEPS[0].2, m::STEPS[3].1, m::STEPS[3].2)));
+            out.push(("jobs", format!("{} to {} townspeople, paid by the forces", m::JOBS[0], m::JOBS[3])));
+            out.push(("fee", format!("${:.0} to ${:.0} a day to the city", m::FEE_PER_DAY[0], m::FEE_PER_DAY[3])));
+            out.push(("noise", format!("land value down within {:.0} to {:.0} m", m::NOISE_REACH + m::NOISE_REACH_STEP, m::NOISE_REACH + 4.0 * m::NOISE_REACH_STEP)));
         }
         Placeable::Airport(s) => {
             let (l, d) = s.size();

@@ -53,3 +53,73 @@ pub(super) fn pave(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let msg = w.pave_way(way)?;
     Ok(json!({ "way": way.0, "message": msg, "treasury": round(w.economy.treasury) }))
 }
+
+/// `military {place?: [x,y], check?, upgrade?, event?: convoy|exercise|flyover|routine, convoy?, recall?}`:
+/// the military base's card, its parts and fleet; or put it down, step it
+/// up, or start an event.
+pub(super) fn military(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let w = &mut ctx.sim.world;
+    let mut message = None;
+    if let Some(p) = opt_vec2(cmd, "place")? {
+        if opt_bool(cmd, "check")?.unwrap_or(false) {
+            return Ok(match w.plan_military_base(p) {
+                Ok(b) => json!({ "ok": true, "name": b.name, "footprint": points(&b.footprint()), "gate": v2(b.gate()), "cost": nd_sim::military::PLACE_COST }),
+                Err(why) => json!({ "ok": false, "reason": why }),
+            });
+        }
+        let id = w.place_military_base(p)?;
+        *ctx.selection = crate::tools::Selection::Building(id);
+        message = Some(format!("{} placed", w.military.base.as_ref().map_or("The base", |b| b.name.as_str())));
+    }
+    let w = &mut ctx.sim.world;
+    if opt_bool(cmd, "upgrade")?.unwrap_or(false) {
+        message = Some(w.upgrade_military_base()?);
+    }
+    if let Some(e) = opt_str(cmd, "event")? {
+        let kind = nd_sim::military::EventKind::parse(e).ok_or("event: routine, convoy, exercise or flyover")?;
+        w.set_base_event(kind)?;
+        message = Some(format!("today: {}", kind.label().to_lowercase()));
+    }
+    if opt_bool(cmd, "convoy")?.unwrap_or(false) {
+        let n = w.send_base_convoy()?;
+        message = Some(format!("a convoy of {n} lorries set off for the map edge"));
+    }
+    if opt_bool(cmd, "recall")?.unwrap_or(false) {
+        let n = w.recall_base_convoy();
+        message = Some(format!("{n} lorries on their way back in"));
+    }
+    if opt_bool(cmd, "flyover")?.unwrap_or(false) {
+        message = Some(if w.base_flyover() { "a Chinook took off on a flyover".into() } else { "no Chinook free".into() });
+    }
+    let w = &ctx.sim.world;
+    let Some(base) = w.military.base.as_ref() else {
+        return Ok(json!({ "base": Value::Null, "message": message, "rule": "place {kind: military_base, x, y} or military {place: [x,y]}: behind the street nearest the point, its gate on it" }));
+    };
+    let report = w.base_report().map(|r| serde_json::to_value(r).unwrap_or(Value::Null)).unwrap_or(Value::Null);
+    let parts: Vec<Value> = w.base_parts().into_iter().map(|(k, at, size, _, floors)| json!({ "kind": k.key(), "at": v2(at), "size": [round(size.x), round(size.y)], "floors": floors })).collect();
+    let tick = w.clock.tick;
+    let flights: Vec<Value> = base
+        .flights
+        .iter()
+        .filter(|f| tick < f.end_tick())
+        .map(|f| {
+            let pad = base.pads().get(f.pad as usize).copied().unwrap_or(base.center());
+            let (pos, h, _, _) = f.pose(pad, tick, 0.0);
+            json!({ "pad": f.pad, "pos": v2(pos), "height_m": round(h), "ends_tick": f.end_tick() })
+        })
+        .collect();
+    Ok(json!({
+        "message": message,
+        "building": base.building.map(key_str),
+        "base": report,
+        "footprint": points(&base.footprint()),
+        "gate": v2(base.gate()),
+        "center": v2(base.center()),
+        "pads": base.pads().iter().map(|p| v2(*p)).collect::<Vec<_>>(),
+        "chinooks_parked": w.parked_chinooks().len(),
+        "vehicles_out": base.out.iter().map(|c| key_str(*c)).collect::<Vec<_>>(),
+        "vehicles_parked": w.parked_base_vehicles().len(),
+        "flights": flights,
+        "parts": parts,
+    }))
+}

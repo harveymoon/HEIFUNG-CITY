@@ -280,6 +280,11 @@ impl World {
                 a => Payer::Site(a),
             };
         }
+        // [r34-offroad] The military base's civilian staff: paid by the
+        // forces from away, not the treasury.
+        if b.military {
+            return Payer::Outside;
+        }
         match &b.business() {
             Some(z) if z.closed => Payer::Outside,
             Some(z) if self.publicly_funded(bid) => {

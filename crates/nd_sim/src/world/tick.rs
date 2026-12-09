@@ -216,6 +216,8 @@ impl World {
         crate::prof!("daily_stories", self.daily_stories());
         crate::prof!("daily_tourism", self.daily_tourism());
         crate::prof!("daily_airports", self.daily_airports());
+        // [r34-offroad] The base's fee and today's event.
+        crate::prof!("daily_military", self.daily_military());
         // [waterfront] beach tallies, and the households near a good one
         crate::prof!("daily_shore", self.daily_shore());
         // [parks] litter, campers, dealers: how kept each park is

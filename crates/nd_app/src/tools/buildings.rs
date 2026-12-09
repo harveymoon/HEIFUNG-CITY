@@ -303,7 +303,9 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
 pub(crate) fn verdict_at(w: &nd_sim::World, what: nd_sim::Placeable, p: SVec2) -> Option<BuildHere> {
     use nd_sim::Placeable;
     match what {
-        Placeable::Toll(_) => None,
+        // [r34-offroad] The base: put behind the street clicked (its card
+        // says where; `military {place, check}` in the remote API).
+        Placeable::Toll(_) | Placeable::MilitaryBase => None,
         Placeable::Dock(_) | Placeable::Rail(_) => piece_here(w, what, p),
         Placeable::Airport(size) => Some(airport_here(size, airport_plan(w, size, p))),
         _ => Some(match w.placement_site(what, p) {
@@ -318,7 +320,7 @@ pub(crate) fn verdict_at(w: &nd_sim::World, what: nd_sim::Placeable, p: SVec2) -
 /// and its verdict while nothing it depends on changes.
 fn cached_verdict(w: &nd_sim::World, tools: &mut ToolState, what: nd_sim::Placeable, p: SVec2) -> Option<BuildHere> {
     use nd_sim::Placeable;
-    if matches!(what, Placeable::Toll(_) | Placeable::Dock(_) | Placeable::Rail(_) | Placeable::Airport(_)) {
+    if matches!(what, Placeable::Toll(_) | Placeable::Dock(_) | Placeable::Rail(_) | Placeable::Airport(_) | Placeable::MilitaryBase) {
         return verdict_at(w, what, p);
     }
     let key = w.parcels.at(p).map(|i| (what, i, w.parcels.version, w.lots.len()));

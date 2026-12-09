@@ -54,6 +54,8 @@ mod focus;
 mod haze;
 /// [r25-stories] Steam from the Empire District's street stacks.
 mod street_steam;
+// [r34-offroad] The military base: fence, gate, barracks, motor pool, hangars, Chinooks.
+mod military;
 // [r34-offroad] Dust behind vehicles on dry gravel and dirt.
 mod dust;
 /// [r5-trash] Gulls over the landfills.
@@ -697,6 +699,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (car_paint::sync_car_paint, vehicles::vehicle_draw_stats));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
+        app.init_resource::<military::BaseRender>().add_systems(Update, military::sync_military.after(sync_buildings).in_set(SimSet::Sync));
         app.add_plugins(heat::HeatPlugin);
         // [layers] Focus views swap materials before heat vision does (heat wins).
         app.init_resource::<swap::SwapState>().add_systems(PostUpdate, (focus::focus_fog.before(heat::apply_heat), focus::focus_lines, swap::swap_materials));

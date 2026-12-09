@@ -35,6 +35,15 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(rush_id)).unwrap_or(false) {
         let _ = sim.world.rush_civic_site(id);
     }
+    // [r34-offroad] The military base's Upgrade, clicked last frame.
+    let up = super::military::upgrade_key(sim.generation, id);
+    if ui.ctx().data_mut(|d| d.remove_temp::<bool>(up)).unwrap_or(false) {
+        let msg = match sim.world.upgrade_military_base() {
+            Ok(m) => format!("{m}."),
+            Err(e) => format!("Not upgraded: {e}."),
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(up.with("msg"), msg));
+    }
     let w = &sim.world;
     let b = &w.buildings[id];
     // ── Header ──
@@ -298,11 +307,14 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     // ── What the place does, where it applies ──
     let park = w.lots.get(b.lot).and_then(|l| l.park.as_ref());
     let racks = w.bike_racks_of(id);
-    let does = b.service.is_some() || b.plant.is_some() || b.battery.is_some() || b.airport.is_some() || b.rail.is_some() || b.metro || b.depot || park.is_some() || b.parking_capacity > 0 || !racks.is_empty() || w.access_problem(id).is_some() || w.access_note(id).is_some() || w.fleet(id).is_some() || crate::ferry_select::is_route_dock(w, id) || w.cable.stations.values().any(|s| s.building == Some(id));
+    let does = b.service.is_some() || b.plant.is_some() || b.battery.is_some() || b.airport.is_some() || b.military || b.rail.is_some() || b.metro || b.depot || park.is_some() || b.parking_capacity > 0 || !racks.is_empty() || w.access_problem(id).is_some() || w.access_note(id).is_some() || w.fleet(id).is_some() || crate::ferry_select::is_route_dock(w, id) || w.cable.stations.values().any(|s| s.building == Some(id));
     if does {
         let what = b.service.map(|s| capitalise(s.kind.label())).or(b.plant.map(|k| capitalise(k.label()))).unwrap_or_default();
         card::section(ui, "building", "does", "What it does", &what, true, |ui| {
             service_and_transit(ui, w, id, b);
+            if b.military {
+                super::military::military_section(ui, w, id, sim.generation);
+            }
             if let Some(park) = park {
                 card::sub(ui, "PARK");
                 // [r8-parks] The whole park's: what it holds over all its lots.

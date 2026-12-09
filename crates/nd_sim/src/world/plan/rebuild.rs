@@ -109,7 +109,7 @@ impl World {
         let old_lots: SlotMap<LotId, Lot> = (*self.lots).clone();
         // (Docks, stations and yards stand on lots of their footprints, made
         // again below.)
-        let lockable = |b: BuildingId| self.is_city_building(b) && self.buildings.get(b).is_some_and(|x| x.port.is_none() && x.rail.is_none() && x.airport.is_none());
+        let lockable = |b: BuildingId| self.is_city_building(b) && self.buildings.get(b).is_some_and(|x| x.port.is_none() && x.rail.is_none() && x.airport.is_none() && !x.military);
         let locked: Vec<LotId> = old_lots.iter().filter(|(_, l)| l.building.is_some_and(lockable)).map(|(id, _)| id).collect();
         let parks: Vec<Vec<Vec2>> = old_lots
             .values()
@@ -167,6 +167,13 @@ impl World {
         let aids: Vec<crate::airport::AirportId> = self.airports.airports.keys().collect();
         for aid in aids {
             self.airports.airports[aid].lot = self.airport_lot(aid).map(|lot| self.lots.insert(lot));
+        }
+        // [r34-offroad] The military base's whole footprint is its lot.
+        if self.military.base.is_some() {
+            let lot = self.base_lot().map(|lot| self.lots.insert(lot));
+            if let Some(b) = self.military.base.as_mut() {
+                b.lot = lot;
+            }
         }
         // Match old lots to new ones through a coarse grid of the new lots'
         // bounding boxes, so a rebuild costs lots × neighbours, not lots².

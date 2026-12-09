@@ -38,6 +38,10 @@ pub enum Placeable {
     Airport(crate::airport::AirportSize),
     /// [bike-parking] A public bike park: open racks, or a covered shelter.
     BikePark(crate::bike_parking::BikeParkSize),
+    /// [r34-offroad] The military base (not on a lot: put down behind the
+    /// street clicked, `World::place_military_base`; one per city, stepped
+    /// up from its inspector).
+    MilitaryBase,
 }
 
 /// The Buildings tool's sub-categories.
@@ -82,7 +86,12 @@ impl BuildCategory {
     pub fn items(self) -> Vec<Placeable> {
         match self {
             BuildCategory::Power => PowerPlantKind::ALL.iter().map(|&k| Placeable::Plant(k)).chain(crate::power::BatteryKind::ALL.iter().map(|&k| Placeable::Battery(k))).collect(),
-            BuildCategory::Services => [ServiceKind::Police, ServiceKind::Fire, ServiceKind::Health, ServiceKind::School, ServiceKind::University, ServiceKind::Dispatch, ServiceKind::Jail, ServiceKind::TrashDepot, ServiceKind::Landfill, ServiceKind::Incinerator, ServiceKind::RecyclingPlant, ServiceKind::TransferStation, ServiceKind::ParkingEnforcement].iter().map(|&k| Placeable::Service(k, Tier::Mid)).collect(),
+            BuildCategory::Services => [ServiceKind::Police, ServiceKind::Fire, ServiceKind::Health, ServiceKind::School, ServiceKind::University, ServiceKind::Dispatch, ServiceKind::Jail, ServiceKind::TrashDepot, ServiceKind::Landfill, ServiceKind::Incinerator, ServiceKind::RecyclingPlant, ServiceKind::TransferStation, ServiceKind::ParkingEnforcement]
+                .iter()
+                .map(|&k| Placeable::Service(k, Tier::Mid))
+                // [r34-offroad] Appended: the military base.
+                .chain(std::iter::once(Placeable::MilitaryBase))
+                .collect(),
             BuildCategory::Transit => {
                 let mut v = vec![Placeable::BusDepot, Placeable::MetroStation, Placeable::Service(ServiceKind::Vertiport, Tier::Mid)];
                 v.extend(crate::enforcement::LotSize::OFFERED.iter().map(|&s| Placeable::ParkingLot(s)));
@@ -115,6 +124,7 @@ impl Placeable {
             Placeable::CargoHub => BuildCategory::Rail,
             Placeable::Airport(_) => BuildCategory::Transit,
             Placeable::BikePark(_) => BuildCategory::Transit,
+            Placeable::MilitaryBase => BuildCategory::Services,
         }
     }
 
@@ -146,6 +156,7 @@ impl Placeable {
             Placeable::CargoHub => "cargo hub".into(),
             Placeable::Airport(s) => s.label().into(),
             Placeable::BikePark(s) => s.label().into(),
+            Placeable::MilitaryBase => "military base".into(),
         }
     }
 
@@ -211,6 +222,7 @@ impl Placeable {
             Placeable::CargoHub => "Cargo hub",
             Placeable::Airport(s) => s.menu_label(),
             Placeable::BikePark(s) => s.menu_label(),
+            Placeable::MilitaryBase => "Military base",
         }
     }
 
@@ -228,6 +240,7 @@ impl Placeable {
             Placeable::CargoHub => crate::cargo_hub::HUB_COST,
             Placeable::Airport(s) => s.cost(),
             Placeable::BikePark(s) => s.cost(),
+            Placeable::MilitaryBase => crate::military::PLACE_COST,
         }
     }
 
@@ -245,6 +258,8 @@ impl Placeable {
             Placeable::CargoHub => crate::cargo_hub::HUB_UPKEEP_PER_DAY,
             Placeable::Airport(s) => s.upkeep_per_day(),
             Placeable::BikePark(s) => s.upkeep_per_day(),
+            // The forces run it: it pays the city a fee instead.
+            Placeable::MilitaryBase => 0.0,
         }
     }
 
@@ -264,6 +279,7 @@ impl Placeable {
             Placeable::Airport(s) => s.jobs(),
             // [bike-parking] An attendant who keeps it tidy and clears the wrecks.
             Placeable::BikePark(_) => 1,
+            Placeable::MilitaryBase => crate::military::JOBS[0],
         }
     }
 
@@ -282,7 +298,7 @@ impl Placeable {
             Placeable::Battery(k) => k.min_area(),
             Placeable::Service(k, t) => k.min_area(t),
             Placeable::BusDepot => crate::transit::DEPOT_MIN_AREA,
-            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::Airport(_) => 0.0,
+            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::Airport(_) | Placeable::MilitaryBase => 0.0,
             Placeable::ParkingLot(s) => s.min_area(),
             Placeable::MetroStation => crate::subway::STATION_MIN_AREA,
             Placeable::CargoHub => crate::cargo_hub::HUB_MIN_AREA,
@@ -333,7 +349,7 @@ impl Placeable {
     /// out front, the lot's size, the site (river, coast, hot spot).
     pub fn allowed_on(self, lu: LandUse) -> bool {
         match self {
-            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::MetroStation | Placeable::Airport(_) | Placeable::BikePark(_) => true,
+            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::MetroStation | Placeable::Airport(_) | Placeable::BikePark(_) | Placeable::MilitaryBase => true,
             _ => lu != LandUse::Park,
         }
     }
@@ -371,6 +387,7 @@ impl Placeable {
             "central_station" | "central" | "main_station" => Some(Placeable::Rail(RailFacility::Central)),
             "metro_station" | "metro" | "subway_station" | "subway" => Some(Placeable::MetroStation),
             "cargo_hub" | "hub" | "cargo" => Some(Placeable::CargoHub),
+            "military_base" | "military" | "base" | "army_base" => Some(Placeable::MilitaryBase),
             other if crate::airport::AirportSize::from_key(other).is_some() => crate::airport::AirportSize::from_key(other).map(Placeable::Airport),
             "clinic" => Some(Placeable::Service(ServiceKind::Health, tier.unwrap_or(Tier::Low))),
             other if crate::enforcement::LotSize::from_key(other).is_some() => crate::enforcement::LotSize::from_key(other).map(Placeable::ParkingLot),
