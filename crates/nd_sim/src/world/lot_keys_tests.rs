@@ -119,7 +119,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("zoning/parcels.rs Parcel.lot", Moves, "re-cut with the lots (build_lots_from_parcels)"),
     ("world/water/heights.rs GroundJob.locked", Transient, "rebuild_road_heights: the lots levelled last, for one grading"),
     ("world/water/heights.rs GroundJob.pad_at", Transient, "rebuild_road_heights: pads set outright, for one grading"),
-    ("vegetation.rs WildCache.lots", Checked, "[r34-trees] a cache of wild densities by lot (not saved), each checked against its lot's centre when read: a retired key is never asked again"),
+    ("vegetation.rs WildCacheInner.lots", Checked, "[r34-trees] a cache of wild densities by lot (not saved, dropped when the land changes), each checked against its lot's centre when read: a retired key is never asked again"),
 ];
 
 /// Every field of a struct or enum variant in `src/` (tests left out)

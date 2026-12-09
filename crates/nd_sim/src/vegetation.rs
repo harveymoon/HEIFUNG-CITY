@@ -221,56 +221,142 @@ pub struct TreeClearing {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Vegetation {
     #[serde(default)]
-    pub clearings: Vec<TreeClearing>,
+    clearings: Vec<TreeClearing>,
+    /// Bumped on every change (not saved): the renderer's per-frame check.
+    #[serde(skip)]
+    version: u64,
+    /// The clearings binned on a grid (not saved; built when first read).
+    #[serde(skip)]
+    index: std::sync::OnceLock<ClearingIndex>,
 }
 
 /// At most this many clearings are kept (the oldest merge away first): a
 /// fire marks a few discs an hour.
 pub const MAX_CLEARINGS: usize = 4096;
 
+/// The side of [`ClearingIndex`]'s cells, metres.
+const CLEARING_CELL: f32 = 64.0;
+
+/// [r34-trees] (fix pass) The clearings by grid cell (each in every cell
+/// its disc's box touches), so [`Vegetation::loss_at`] looks at the few
+/// discs near a point, not all 4096: the forest's placement asks it for
+/// every one of its 100,000+ cells.
+#[derive(Clone, Debug, Default)]
+struct ClearingIndex {
+    lo: Vec2,
+    hi: Vec2,
+    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+}
+
+fn clearing_cell(p: Vec2) -> (i32, i32) {
+    ((p.x / CLEARING_CELL).floor() as i32, (p.y / CLEARING_CELL).floor() as i32)
+}
+
+impl ClearingIndex {
+    fn of(clearings: &[TreeClearing]) -> Self {
+        let mut me = ClearingIndex { lo: Vec2::splat(f32::MAX), hi: Vec2::splat(f32::MIN), cells: Default::default() };
+        for (i, c) in clearings.iter().enumerate() {
+            let (lo, hi) = (c.at - Vec2::splat(c.radius), c.at + Vec2::splat(c.radius));
+            me.lo = me.lo.min(lo);
+            me.hi = me.hi.max(hi);
+            let (a, b) = (clearing_cell(lo), clearing_cell(hi));
+            for x in a.0..=b.0 {
+                for y in a.1..=b.1 {
+                    me.cells.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        me
+    }
+}
+
 impl Vegetation {
-    /// What happened to the trees at `p`, the latest loss first.
+    /// Every clearing, oldest first.
+    pub fn clearings(&self) -> &[TreeClearing] {
+        &self.clearings
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.clearings.is_empty()
+    }
+
+    /// What happened to the trees at `p`, the latest loss first. Cheap: a
+    /// box test, then the discs in `p`'s grid cell.
     pub fn loss_at(&self, p: Vec2) -> Option<TreeLoss> {
-        self.clearings.iter().rev().find(|c| c.at.distance_squared(p) <= c.radius * c.radius).map(|c| c.loss)
+        if self.clearings.is_empty() {
+            return None;
+        }
+        let ix = self.index.get_or_init(|| ClearingIndex::of(&self.clearings));
+        if p.x < ix.lo.x || p.y < ix.lo.y || p.x > ix.hi.x || p.y > ix.hi.y {
+            return None;
+        }
+        // Each cell's list is in the clearings' order: the latest is last.
+        ix.cells.get(&clearing_cell(p))?.iter().rev().map(|&i| &self.clearings[i as usize]).find(|c| c.at.distance_squared(p) <= c.radius * c.radius).map(|c| c.loss)
     }
 
     /// A stamp of the clearings for the renderer (it redraws the forest
-    /// when this moves).
+    /// when this moves). O(1): read every frame.
     pub fn stamp(&self) -> u64 {
-        self.clearings.iter().fold(self.clearings.len() as u64, |h, c| crate::hash::mix2(h, (c.at.x.to_bits() as u64) << 32 | c.at.y.to_bits() as u64 ^ c.radius.to_bits() as u64 ^ c.loss as u64))
+        let last = self.clearings.last().map_or(0, |c| (c.at.x.to_bits() as u64) << 32 | c.at.y.to_bits() as u64 ^ c.radius.to_bits() as u64 ^ c.loss as u64);
+        crate::hash::mix2(crate::hash::mix2(self.clearings.len() as u64, self.version), last)
     }
 
-    fn add(&mut self, c: TreeClearing) {
+    fn add(&mut self, c: TreeClearing) -> bool {
         if c.radius <= 0.0 || !c.at.is_finite() {
-            return;
+            return false;
         }
         // The same ground again: grow the newest disc that holds it.
         if let Some(last) = self.clearings.last_mut() {
             if last.loss == c.loss && last.at.distance(c.at) + c.radius <= last.radius {
-                return;
+                return false;
             }
         }
         if self.clearings.len() >= MAX_CLEARINGS {
             self.clearings.remove(0);
         }
         self.clearings.push(c);
+        self.version += 1;
+        self.index = std::sync::OnceLock::new();
+        true
     }
 }
 
 impl World {
     /// [r34-trees] A wildfire burnt the wild trees within `radius` m of
-    /// `at`: the renderer draws them as charred snags from the next redraw
-    /// (for `r34-wild`'s wildfire). Felled ground stays felled.
+    /// `at` (for `r34-wild`'s wildfire). Felled ground stays felled.
+    ///
+    /// What the player sees: the open land's trees in the disc stand as
+    /// charred snags (their bushes gone) from the next frame drawn (the
+    /// renderer checks [`Vegetation::stamp`] every frame and places the
+    /// forest again, ~10-15 ms on a big map, so mark a fire's spread a few
+    /// discs at a time, not one per tick); the trees a built lot kept are
+    /// snags too, its building redrawn now (a `BuildingChanged` for every
+    /// built lot the disc reaches).
     pub fn burn_trees(&mut self, at: Vec2, radius: f32) {
         let day = self.clock.day();
-        self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Burnt, day });
+        if self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Burnt, day }) {
+            self.redraw_lots_in(at, radius);
+        }
     }
 
     /// [r34-trees] The wild trees within `radius` m of `at` were cut down
-    /// and cleared (a firebreak, a clearing): open ground.
+    /// and cleared (a firebreak, a clearing): open ground, on built lots
+    /// too. Drawn as [`World::burn_trees`] says.
     pub fn fell_trees(&mut self, at: Vec2, radius: f32) {
         let day = self.clock.day();
-        self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Felled, day });
+        if self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Felled, day }) {
+            self.redraw_lots_in(at, radius);
+        }
+    }
+
+    /// The built lots a disc reaches are drawn again (their kept trees).
+    fn redraw_lots_in(&mut self, at: Vec2, radius: f32) {
+        let reach = |l: &crate::Lot| {
+            let (lo, hi) = l.polygon.iter().fold((l.center, l.center), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            at.clamp(lo, hi).distance_squared(at) <= radius * radius
+        };
+        let hit: Vec<crate::BuildingId> = self.lots.values().filter(|l| l.building.is_some() && reach(l)).filter_map(|l| l.building).collect();
+        self.events.extend(hit.into_iter().map(crate::SimEvent::BuildingChanged));
     }
 
     /// [r34-trees] What happened to the wild trees at `p`, if anything.
@@ -306,21 +392,29 @@ impl World {
 
     /// [r34-trees] The wild density over a lot's middle (0..1; a grove from
     /// [`WOODED_DENSITY`]), with the land's lie read at the point. Cached by
-    /// lot (the field is fixed for a map; [`World::reset_wild_cache`] drops
-    /// it when the land changes).
-    pub fn lot_wild_density(&mut self, id: LotId) -> f32 {
+    /// lot and keyed on the landscape's version, so a land tile bought on a
+    /// real site (new cover, new ground) reads afresh, and a running city
+    /// reads what a loaded one would.
+    pub fn lot_wild_density(&self, id: LotId) -> f32 {
         let Some(c) = self.lots.get(id).map(|l| l.center) else { return 0.0 };
-        if let Some(&(at, d)) = self.wild_cache.lots.get(&id) {
-            if at == c {
-                return d;
+        let land = self.landscape.version();
+        let field = {
+            let mut cache = self.wild_cache.lock();
+            if cache.land != Some(land) {
+                *cache = WildCacheInner { land: Some(land), ..Default::default() };
             }
-        }
-        if self.wild_cache.field.is_none() {
-            self.wild_cache.field = Some(std::sync::Arc::new(WildField::of(self)));
-        }
-        let field = self.wild_cache.field.clone().expect("the wild field");
+            if let Some(&(at, d)) = cache.lots.get(&id) {
+                if at == c {
+                    return d;
+                }
+            }
+            cache.field.get_or_insert_with(|| std::sync::Arc::new(WildField::of(self))).clone()
+        };
         let d = field.density_wild(c, &self.wild_site(c));
-        self.wild_cache.lots.insert(id, (c, d));
+        let mut cache = self.wild_cache.lock();
+        if cache.land == Some(land) {
+            cache.lots.insert(id, (c, d));
+        }
         d
     }
 
@@ -344,7 +438,7 @@ impl World {
     /// [r34-trees] How wooded a built lot stays: its wild density times the
     /// share its development kept (0 for a lot in the open or one that kept
     /// nothing).
-    pub fn lot_wooded(&mut self, id: LotId) -> f32 {
+    pub fn lot_wooded(&self, id: LotId) -> f32 {
         let d = self.lot_wild_density(id);
         if d < WOODED_DENSITY {
             return 0.0;
@@ -352,46 +446,55 @@ impl World {
         d * self.keep_trees_share(id)
     }
 
-    /// [r34-trees] The outlines of the lots with something built (or being
-    /// built) on them. The open ground's plants keep off them: a built lot
-    /// draws the trees its development kept itself. A park outside the
-    /// zones (a nature park) is left to the wild trees, as before.
-    pub fn built_lot_outlines(&self) -> Vec<Vec<Vec2>> {
-        self.lots
-            .values()
-            .filter(|l| l.polygon.len() >= 3)
-            .filter_map(|l| {
-                let b = self.buildings.get(l.building?)?;
-                if b.land_use == LandUse::Park && !self.zones.contains_key(l.zone) {
-                    return None;
-                }
-                Some(l.polygon.clone())
-            })
-            .collect()
+    /// [r34-trees] (fix pass) The open land's forest stands on lot `id`:
+    /// nothing is built on it, nothing ever was (no demolition in its lot
+    /// memory: a lot pulled down stays the cleared ground and slab it is
+    /// drawn as, and grows its forest back only once the city has forgotten
+    /// it), no neighbour has it as a back plot (a granny flat, an annex, a
+    /// car park, a pool or a playground), it is no park, beach or plot a
+    /// park plan lays paths on, and it stands in a grove or forest
+    /// ([`WOODED_DENSITY`]). Such a lot is drawn as the wood it is, with no
+    /// vacant dressing (no weeds, young trees, parklet paths or benches
+    /// under the forest); every other lot keeps the forest off and is
+    /// dressed as before. So no wild tree stands through a roof, a path or
+    /// tarmac on any lot.
+    pub fn lot_holds_wild(&self, id: LotId) -> bool {
+        let Some(l) = self.lots.get(id) else { return false };
+        if l.polygon.len() < 3 || l.building.is_some() || l.park.is_some() || l.land_use == LandUse::Park || l.shore.beach || self.estate.backlots.contains_key(&id) {
+            return false;
+        }
+        if self.lot_wild_density(id) < WOODED_DENSITY {
+            return false;
+        }
+        let (lo, hi) = l.polygon.iter().fold((l.center, l.center), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        !self.lot_memory.near(lo, hi).into_iter().any(|t| t.kind == crate::lot_memory::TraceKind::Demolished && l.contains(t.at))
     }
 
-    /// [r34-trees] A hash of what the wild trees' clearing reads beyond
-    /// `World::cleared_ground_key`: which lots are built, each district's
-    /// 'keep trees' dial and the burnt and felled ground. The renderer reads
-    /// it when `cleared_ground_stamp` moves (and the dials and losses are in
-    /// that stamp's day; a dial change redraws its lots at once).
-    pub fn wild_clear_key(&self) -> u64 {
-        let mut h = self.vegetation.stamp();
-        for (id, l) in self.lots.iter() {
-            if l.building.is_some() {
-                h = crate::hash::mix2(h, crate::hash::mix2(slotmap::Key::data(&id).as_ffi(), l.polygon.len() as u64));
+    /// [r34-trees] The lots the open land's forest keeps off: every lot
+    /// but those that hold their wild trees ([`World::lot_holds_wild`]) and
+    /// the nature parks outside the zones (left to the wild trees, as
+    /// before). A built lot draws the trees its development kept itself.
+    pub fn wild_free_lots(&self) -> impl Iterator<Item = (LotId, &crate::Lot)> + '_ {
+        self.lots.iter().filter(move |(id, l)| {
+            if l.polygon.len() < 3 {
+                return false;
             }
-        }
-        for d in self.districts.all() {
-            h = crate::hash::mix2(h, d.keep_trees.map_or(u64::MAX, |k| k.to_bits() as u64));
-        }
-        h
+            if let Some(b) = l.building.and_then(|b| self.buildings.get(b)) {
+                return !(b.land_use == LandUse::Park && !self.zones.contains_key(l.zone));
+            }
+            !self.lot_holds_wild(*id)
+        })
     }
 
-    /// [r34-trees] Drop the cached wild densities (a new map, a load, a
-    /// new piece of land).
-    pub fn reset_wild_cache(&mut self) {
-        self.wild_cache = WildCache::default();
+    /// [r34-trees] A cheap key of what [`World::wild_free_lots`] reads
+    /// beyond [`World::cleared_ground_stamp`] (which has the lots' and
+    /// buildings' counts, the roads, the plan and the day): the lot memory,
+    /// the back plots and the land. Not the lots' version: the lots change
+    /// every batch (their footfall), and the renderer reads this every frame.
+    pub fn wild_lots_key(&self) -> u64 {
+        [self.lot_memory.version, self.estate.backlots.len() as u64, self.landscape.version(), self.cleared_ground_stamp()]
+            .iter()
+            .fold(0x3D_7EE5_u64, |h, x| crate::hash::mix2(h, *x))
     }
 
     /// [r34-trees] The land value round wooded homes: each built mid or
@@ -417,16 +520,33 @@ impl World {
     }
 }
 
-/// [r34-trees] The wild densities read so far, by lot (not saved).
+/// [r34-trees] The wild densities read so far, by lot (not saved), with
+/// the landscape version they were read at.
+#[derive(Default)]
+pub struct WildCache(std::sync::Mutex<WildCacheInner>);
+
 #[derive(Clone, Default)]
-pub struct WildCache {
+struct WildCacheInner {
+    land: Option<u64>,
     field: Option<std::sync::Arc<WildField>>,
     lots: std::collections::HashMap<LotId, (Vec2, f32)>,
 }
 
+impl WildCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, WildCacheInner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Clone for WildCache {
+    fn clone(&self) -> Self {
+        WildCache(std::sync::Mutex::new(self.lock().clone()))
+    }
+}
+
 impl std::fmt::Debug for WildCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "WildCache({} lots)", self.lots.len())
+        write!(f, "WildCache({} lots)", self.lock().lots.len())
     }
 }
 
@@ -458,13 +578,41 @@ mod tests {
         assert_eq!(w.tree_loss(Vec2::new(512.0, 500.0)), Some(TreeLoss::Felled), "the latest loss wins");
         assert_eq!(w.tree_loss(Vec2::new(480.0, 500.0)), Some(TreeLoss::Burnt));
         // A disc inside the last one of its kind adds nothing.
-        let n = w.vegetation.clearings.len();
+        let n = w.vegetation.clearings().len();
         w.fell_trees(Vec2::new(511.0, 500.0), 2.0);
-        assert_eq!(w.vegetation.clearings.len(), n);
+        assert_eq!(w.vegetation.clearings().len(), n);
         // Saved and loaded with the world.
         let ron = ron::to_string(&w.vegetation).unwrap();
         let back: Vegetation = ron::from_str(&ron).unwrap();
-        assert_eq!(back.clearings, w.vegetation.clearings);
+        assert_eq!(back.clearings(), w.vegetation.clearings());
+    }
+
+    /// [r34-trees] (fix pass) Many clearings: the binned lookup answers as
+    /// a scan of every disc (the latest that holds the point), and a burn
+    /// over a built lot redraws it.
+    #[test]
+    fn the_clearings_grid_answers_as_a_scan() {
+        let mut w = town();
+        let mut h = 7u64;
+        for k in 0..600 {
+            h = crate::hash::mix2(h, k);
+            let at = Vec2::new((h % 2000) as f32 - 1000.0, ((h >> 20) % 2000) as f32 - 1000.0);
+            let r = 5.0 + ((h >> 40) % 120) as f32;
+            if k % 3 == 0 { w.fell_trees(at, r) } else { w.burn_trees(at, r) }
+        }
+        let scan = |p: Vec2| w.vegetation.clearings().iter().rev().find(|c| c.at.distance_squared(p) <= c.radius * c.radius).map(|c| c.loss);
+        for i in -60..60 {
+            for j in -60..60 {
+                let p = Vec2::new(i as f32 * 17.3, j as f32 * 16.1);
+                assert_eq!(w.tree_loss(p), scan(p), "at {p:?}");
+            }
+        }
+        let id = w.lots.keys().next().expect("a lot");
+        w.build_on(id);
+        let b = w.lots[id].building.expect("built");
+        w.drain_events();
+        w.burn_trees(w.lots[id].center, 10.0);
+        assert!(w.drain_events().iter().any(|e| matches!(e, crate::SimEvent::BuildingChanged(x) if *x == b)), "the lot's kept trees are redrawn");
     }
 
     /// [r34-trees] The share of its trees a development keeps: by land use

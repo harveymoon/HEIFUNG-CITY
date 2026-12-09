@@ -272,8 +272,9 @@ pub struct ForestInput<'a> {
     pub draw_y: &'a dyn Fn(Vec2) -> f32,
     /// May anything grow here (off roads, zones, water): the clearing rules.
     pub clear: &'a dyn Fn(Vec2) -> bool,
-    /// Near the city (busy roads, zoned land): the forest thins here.
-    pub near_city: &'a dyn Fn(Vec2) -> bool,
+    /// [r34-trees] Burnt by a wildfire (`World::burn_trees`): a tree here
+    /// stands as a charred snag, a little lower, and a bush is gone.
+    pub burnt: &'a dyn Fn(Vec2) -> bool,
 }
 
 /// The site from a coarse grid of heights and water distances, on the
@@ -434,9 +435,6 @@ fn cell_spot(field: &ForestField, seed: u64, inp: &ForestInput, coarse: &Coarse,
     if !pre && field.wild.barren(p) {
         return None;
     }
-    if !pre && d > 0.1 && (inp.near_city)(p) {
-        d *= 0.5;
-    }
     let cover = Cover::of(d);
     let tree = roll < cover.tree_chance();
     let bush = !tree && roll < cover.tree_chance() + (1.0 - cover.tree_chance()) * cover.bush_chance();
@@ -448,7 +446,15 @@ fn cell_spot(field: &ForestField, seed: u64, inp: &ForestInput, coarse: &Coarse,
     }
     let sp = if tree { species(field.flora, cover, &site, h01(seed, i, j, 5)) } else { Species::Bush };
     let (h, canopy) = size_of(field.flora, sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
-    let spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover, burnt: false };
+    let mut spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover, burnt: false };
+    if (inp.burnt)(p) {
+        if !tree {
+            return None;
+        }
+        spot.species = Species::Dead;
+        spot.h *= 0.8;
+        spot.burnt = true;
+    }
     let rank = if !tree { 2.0 } else if cover < Cover::Grove { 1.0 } else { 0.0 };
     Some((rank + h01(seed, i, j, 9), spot))
 }
@@ -764,7 +770,7 @@ mod tests {
 
     fn run(seed: u64, flora: Flora, clear: &dyn Fn(Vec2) -> bool) -> Vec<TreeSpot> {
         let field = ForestField::new(seed, flora);
-        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear, near_city: &|_| false };
+        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear, burnt: &|_| false };
         forest_spots(&field, seed, &inp)
     }
 
@@ -795,7 +801,7 @@ mod tests {
             assert!(field.density(Vec2::new(0.0, y), &site) <= LandClass::Crops.tree_cap(), "fields stay fields");
             assert_eq!(field.density(Vec2::new(500.0, y), &site), 0.0, "bare ground");
         }
-        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, near_city: &|_| false };
+        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, burnt: &|_| false };
         let spots = forest_spots(&field, 5, &inp);
         let count = |lo: f32, hi: f32| spots.iter().filter(|s| s.p.x >= lo && s.p.x < hi && s.species != Species::Bush).count();
         let (forest, fields, bare) = (count(-900.0, -300.0), count(-300.0, 300.0), count(300.0, 700.0));
@@ -882,7 +888,7 @@ mod tests {
         let field = ForestField::new(9, Flora::Leafy).with_preserves([poly.clone()]);
         let site = Site { height: 0.0, water: 1e4, slope: 0.0, relief: 0.0 };
         assert!(field.density(Vec2::new(-100.0, -100.0), &site) >= PRESERVE_DENSITY);
-        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, near_city: &|_| true };
+        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, burnt: &|_| false };
         let spots = forest_spots(&field, 9, &inp);
         let inside = spots.iter().filter(|s| s.species != Species::Bush && nd_sim::geom::point_in_polygon(s.p, &poly)).count() as f32 / (200.0 * 200.0);
         let all = spots.iter().filter(|s| s.species != Species::Bush).count() as f32 / (1800.0 * 1800.0);
@@ -921,7 +927,7 @@ mod survey {
             // Before: the old scatter's trees (pieces with a trunk) over open land.
             let before = crate::terrain::scatter_cells_for_survey(&cfg, 7, fl.growth());
             let field = ForestField::new(7, fl);
-            let inp = ForestInput { half: 1780.0, ground: &|_| (0.0, 1e4), draw_y: &|_| 0.0, clear: &|_| true, near_city: &|_| false };
+            let inp = ForestInput { half: 1780.0, ground: &|_| (0.0, 1e4), draw_y: &|_| 0.0, clear: &|_| true, burnt: &|_| false };
             let t0 = std::time::Instant::now();
             let spots = forest_spots(&field, 7, &inp);
             let ms = t0.elapsed().as_millis();

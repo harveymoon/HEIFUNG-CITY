@@ -181,8 +181,3 @@ required-features = ["probes"]
 [[example]]
 name = "bike_gallery_probe"
 required-features = ["probes"]
-
-# [r34-trees] Trees a new suburb in a forest keeps, before and after.
-[[example]]
-name = "tree_keep_probe"
-required-features = ["probes"]

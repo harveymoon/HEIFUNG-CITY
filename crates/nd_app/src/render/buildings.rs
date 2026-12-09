@@ -283,9 +283,12 @@ fn kept_wild_trees(world: &World, kit: Kit, lot: nd_sim::LotId, poly: &[nd_sim::
     let base = world.landscape.base_level();
     let ground = |p: nd_sim::Vec2| if flat { (hills(p), 1e4) } else { (world.landscape.height(p) - base, world.landscape.water_distance(p)) };
     let draw_y = |_: nd_sim::Vec2| 0.0;
-    let clear = |p: nd_sim::Vec2| world.tree_loss(p).is_none();
-    let near_city = |_: nd_sim::Vec2| false;
-    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear: &clear, near_city: &near_city };
+    // [r34-trees] (fix pass) Felled ground is open; burnt kept trees stand
+    // as snags, as on the open land.
+    use nd_sim::vegetation::TreeLoss;
+    let clear = |p: nd_sim::Vec2| world.tree_loss(p) != Some(TreeLoss::Felled);
+    let burnt = |p: nd_sim::Vec2| world.tree_loss(p) == Some(TreeLoss::Burnt);
+    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear: &clear, burnt: &burnt };
     draw_kept(g, kit.palette, &field, world.config.seed, &inp, poly, keep)
 }
 

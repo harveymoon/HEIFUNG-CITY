@@ -553,3 +553,9 @@ the main limbs are Near (320 m); small lobes, twigs, buttresses, the flared foot
 other roots and a palm's dead fronds are Close (140 m). The forest's far tiles draw
 `trees::far` (a lobed crown as two spindles). The wild trees a built lot keeps are drawn into its
 own geometry (`terrain::forest::draw_kept`), so they share its chunk and far mesh.
+
+[r34-trees fix pass] The open land's forest (`render/ground.rs` `sync_scatter`) keeps off the ways'
+corridors, paved ground and every lot that does not hold its wild trees (`World::wild_free_lots`:
+built lots, back plots, park plans, beaches, lots with a demolition in their memory, lots outside a
+grove). It is placed again only when the ways, land, paved ground or the trees' losses change; when
+lots change, only the forest tiles under the lots that changed are filtered and rebuilt.

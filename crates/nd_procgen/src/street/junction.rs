@@ -635,14 +635,17 @@ mod tests {
         net.rebuild(&roads);
         let g = draw(&roads, &net);
         let (road, hw) = (nd_sim::roads::WaySpec::street(1, 1).widths().carriageway, nd_sim::roads::WaySpec::street(1, 1).widths().corridor);
+        // [r34-trees] A street tree's limbs reach over the road above the
+        // headroom it is pruned to: wood up there passes only inside a
+        // crown (leaves within a few metres), not a timber arm on its own.
+        let leaves = &g.get(Foliage).positions;
+        let in_crown = |p: &[f32; 3]| leaves.iter().any(|q| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2) < 3.5 * 3.5);
         for s in [Dirt, Wood, Metal] {
             for p in &g.get(s).positions {
                 // Nothing over the carriageway but the flush panel and
                 // rails; no ballast or sleepers on the pavements either
                 // (trees and benches stand on them).
-                // ([r34-trees] A street tree's limbs reach over the road
-                // above the headroom it is pruned to.)
-                if p[0].abs() < road - 0.05 && p[2].abs() < 6.0 && !(s == Wood && p[1] >= crate::trees::ROAD_HEADROOM - 0.05) {
+                if p[0].abs() < road - 0.05 && p[2].abs() < 6.0 && !(s == Wood && p[1] >= crate::trees::ROAD_HEADROOM - 0.05 && in_crown(p)) {
                     assert!(p[1] < MARK_Y + 0.02, "{s:?} at {p:?} stands over the carriageway");
                 }
                 if s == Dirt && p[0].abs() < hw - 0.05 && p[2].abs() < 6.0 {
