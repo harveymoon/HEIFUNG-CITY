@@ -30,7 +30,7 @@ pub(super) struct BaseRender {
     /// The motor pool's vehicles: per bay its entities (one per surface),
     /// shown while its vehicle is home (`World::base_vehicles_home`).
     bays: Vec<Vec<Entity>>,
-    /// The lorry's and the 4x4's meshes by surface, made once.
+    /// The lorry's and the 4x4's meshes by surface, made with the base.
     bay_meshes: Option<[Vec<(Surface, Handle<Mesh>)>; 2]>,
 }
 
@@ -276,13 +276,15 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
     g
 }
 
-/// A motor-pool vehicle in its own frame (x forward, z to its left, y up
-/// from the ground): a lorry, or a utility 4x4. Drawn once and set in each
-/// bay by its transform.
-fn bay_vehicle(lorry: bool) -> Geometry {
+/// A motor-pool vehicle about its bay's point (y up from the ground),
+/// facing `yaw` (the bays' heading, as `MeshData::boxed` turns): a lorry,
+/// or a utility 4x4. Drawn once per base and set in each bay by its
+/// translation.
+fn bay_vehicle(lorry: bool, yaw: f32) -> Geometry {
     let mut g = Geometry::default();
-    let mut part = |dx: f32, dy: f32, h0: f32, sx: f32, sy: f32, sz: f32, c: [f32; 4], surf: Surface| {
-        g.part(surf).boxed(Vec3::new(dx, h0 + sz * 0.5, dy), Vec3::new(sx, sz, sy), 0.0, c);
+    let (s, c) = yaw.sin_cos();
+    let mut part = |dx: f32, dy: f32, h0: f32, sx: f32, sy: f32, sz: f32, col: [f32; 4], surf: Surface| {
+        g.part(surf).boxed(Vec3::new(dx * c - dy * s, h0 + sz * 0.5, dx * s + dy * c), Vec3::new(sx, sz, sy), yaw, col);
     };
     if lorry {
         // Cab, bed with a canvas tilt, six wheels.
@@ -360,12 +362,12 @@ pub(super) fn sync_military(
         }
         // The motor pool's bays: a vehicle set in each, shown below while
         // it is home.
-        let kinds = st.bay_meshes.get_or_insert_with(|| {
-            [true, false].map(|lorry| bay_vehicle(lorry).iter().filter(|(_, m)| !m.is_empty()).map(|(s, m)| (s, meshes.add(super::shared_mesh(m, true)))).collect())
-        });
-        for (i, (p, heading)) in b.bays().into_iter().enumerate() {
+        let bays = b.bays();
+        let yaw = bays.first().map_or(0.0, |(_, h)| *h);
+        let kinds = st.bay_meshes.insert([true, false].map(|lorry| bay_vehicle(lorry, yaw).iter().map(|(s, m)| (s, meshes.add(super::shared_mesh(m, true)))).collect()));
+        for (i, (p, _)) in bays.into_iter().enumerate() {
             let set = &kinds[if nd_sim::military::bay_holds_lorry(i) { 0 } else { 1 }];
-            let tf = Transform::from_xyz(p.x, pad_h, p.y).with_rotation(Quat::from_rotation_y(-heading));
+            let tf = Transform::from_xyz(p.x, pad_h, p.y);
             st.bays.push(set.iter().map(|(s, m)| commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(mats.surface(*s)), tf, Visibility::Hidden, BaseTag)).id()).collect());
         }
         st.key = key;
