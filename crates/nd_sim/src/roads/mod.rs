@@ -174,21 +174,14 @@ impl WaySurface {
             WaySurface::Dirt => 0.6,
         }
     }
-
-    /// What laying it costs a metre of way, against a paved street's
-    /// (`TRACK_COST_SHARE`).
-    pub fn cost_share(self) -> f32 {
-        match self {
-            WaySurface::Paved => 1.0,
-            WaySurface::Gravel => 0.3,
-            WaySurface::Dirt => 0.12,
-        }
-    }
 }
 
 /// [r34-offroad] Paving a gravel road or a dirt track into a street, per
 /// metre of way and lane: the base course made good, kerbs, pavements,
-/// asphalt and drains.
+/// asphalt and drains. (Drawing any street is free, a track as a paved
+/// one; a track is cheap to keep: the road crews never resurface it,
+/// `road_wear`. Paving keeps the lots and buildings along the way, which
+/// pulling it up and drawing a street again would not.)
 pub const PAVE_COST_PER_M_LANE: f32 = 55.0;
 /// [r34-offroad] The half shoulder a gravel road keeps beyond its lanes (a
 /// dirt track has none): a paved street's is `SHOULDER`.
@@ -387,9 +380,39 @@ pub struct RoadNetwork {
     /// for a network laid otherwise (a load) or unchanged by an implement.
     #[serde(skip)]
     pub changed: std::sync::Arc<RoadDiff>,
+    /// [r34-offroad] `has_tracks`, worked out once per count of pieces.
+    #[serde(skip)]
+    tracks_seen: TrackCount,
+}
+
+/// [r34-offroad] The answer of `RoadNetwork::has_tracks` and the count of
+/// pieces it was worked out for: `(pieces + 1) << 1 | any`, 0 for not yet.
+/// A piece's surface is set only when it is pushed (`link`, a split
+/// copying its parent's), so the answer holds while the count does.
+#[derive(Debug, Default)]
+struct TrackCount(std::sync::atomic::AtomicU64);
+
+impl Clone for TrackCount {
+    fn clone(&self) -> Self {
+        Self(std::sync::atomic::AtomicU64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))
+    }
 }
 
 impl RoadNetwork {
+    /// [r34-offroad] Is any piece (alive or not) a gravel road or dirt
+    /// track? The frontage checks skip their edge scan when none is.
+    pub fn has_tracks(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n = self.segments.len() as u64 + 1;
+        let seen = self.tracks_seen.0.load(Relaxed);
+        if seen >> 1 == n {
+            return seen & 1 == 1;
+        }
+        let any = self.segments.iter().any(|s| s.is_track());
+        self.tracks_seen.0.store(n << 1 | any as u64, Relaxed);
+        any
+    }
+
     /// The segment index, built if a change dropped it. Items are segment
     /// indices; dead segments get an empty box and are never returned.
     fn grid(&self) -> &Grid {

@@ -183,7 +183,7 @@ impl LaneNetwork {
             let lane = &self.lanes[l as usize];
             let ahead = lane.next.iter().filter(|&&c| {
                 let c = &self.lanes[c as usize];
-                c.permitted && !c.uturn && !c.turnaround && tracks.step(c).is_some()
+                c.permitted && !c.uturn && !c.turnaround && (!tracks.any || tracks.step(c).is_some())
             });
             let steps = ahead.map(|&c| (c, self.lanes[c as usize].length, false));
             let (ring, room) = rooms.lanes.get(l as usize).copied().unwrap_or_else(|| self.lane_room(l));
@@ -542,7 +542,12 @@ impl LaneNetwork {
                 }
                 // [r34-offroad] Onto a gravel road or dirt track only as the
                 // vehicle and its trip allow.
-                let Some(track_k) = tracks.step(&self.lanes[next as usize]) else { continue };
+                let track_k = if tracks.any {
+                    let Some(k) = tracks.step(&self.lanes[next as usize]) else { continue };
+                    k
+                } else {
+                    1.0
+                };
                 // Changing onto the goal lane from the start puts the car
                 // level with where it is: the goal must not be behind that.
                 if lane == start && next == goal && here.is_beside(next) && s_end < s_start + 1.0 {
@@ -760,6 +765,9 @@ impl Detour<'static> {
 /// times, so it drives the least of them it can and never cuts through.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TrackRule {
+    /// Some lane of the network is a track (`LaneNetwork::has_tracks`):
+    /// when none is the searches never read `Lane::track`.
+    pub(crate) any: bool,
     /// None: never onto a track; else the weight of a step onto one.
     on_track: Option<f32>,
 }
@@ -780,8 +788,12 @@ impl TrackRule {
 impl LaneNetwork {
     /// [r34-offroad] The track rule of a search from `start` to `goal`.
     pub(crate) fn track_rule(&self, start: LaneId, goal: LaneId, offroad: bool) -> TrackRule {
+        if !self.has_tracks {
+            return TrackRule { any: false, on_track: Some(1.0) };
+        }
         let on = |l: LaneId| self.lanes.get(l as usize).is_some_and(|l| l.track);
         TrackRule {
+            any: true,
             on_track: if offroad {
                 Some(1.0)
             } else if on(start) || on(goal) {

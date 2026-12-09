@@ -116,6 +116,10 @@ pub(super) fn edge_on_road(roads: &RoadNetwork, a: Vec2, b: Vec2, allow_paths: b
 /// [r34-offroad] Does `poly` front streets only where they are gravel roads
 /// or dirt tracks (at least one edge on a track, none on a paved street)?
 pub fn fronts_only_tracks(poly: &[Vec2], roads: &RoadNetwork) -> bool {
+    // No edge scan in a city with no tracks.
+    if !roads.has_tracks() {
+        return false;
+    }
     let n = poly.len();
     let mut track = false;
     for i in 0..n {

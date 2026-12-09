@@ -163,6 +163,9 @@ pub struct LaneNetwork {
     /// [rail-crossing] Some connector is closed for a level crossing (skips
     /// the crossing checks when none is).
     pub rail_closed_any: bool,
+    /// [r34-offroad] Some lane is a gravel road or dirt track
+    /// (`Lane::track`): the route searches skip the track rule when none is.
+    pub has_tracks: bool,
     /// [r4-flags-sim] Per lane: no way out of it to the rest of the roads
     /// (`mark_traps`).
     pub trap: Vec<bool>,
@@ -286,6 +289,7 @@ impl LaneNetwork {
             }
         }
         self.rail_closed_any = false;
+        self.has_tracks = false;
         // [r30-junctions] (PT31-31) Short pieces in a junction's room go
         // into the junction (before the lanes are cut back to the radii).
         let swallow_joins = crate::prof!("ln.swallow", self.swallow_short_arms(roads));
@@ -326,6 +330,7 @@ impl LaneNetwork {
             let speed = if seg.is_highway() { HIGHWAY_SPEED } else { seg.surface.speed_limit().unwrap_or(ROAD_SPEED) };
             let (highway, ramp) = (seg.is_highway(), seg.ramp);
             let track = seg.is_track();
+            self.has_tracks |= track;
             for i in 0..seg.lanes_fwd {
                 let off = right * (left_edge + (seg.lanes_bwd as f32 + i as f32 + 0.5) * LANE_WIDTH);
                 let id = self.lanes.len() as LaneId;
