@@ -1338,7 +1338,10 @@ impl Building {
     }
 
     pub fn shift_for(&self, seed: u64) -> Hours {
-        if self.construction.is_some() {
+        // [r34-builders] A contractor's crews keep the sites' hours (they
+        // work on them; a site goes only with its crew there): its business
+        // hours' shifts had most of a crew at home while the site worked.
+        if self.construction.is_some() || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::Contractor) {
             return Hours::new(7, 17);
         }
         // Stations, hospitals and dispatch run 24 h in three shifts.
