@@ -153,6 +153,9 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         // [K34] A shipping container: an outline round it.
         Selection::Box(id) if outside => crate::box_select::draw(gizmos, sim, id),
         Selection::Box(_) => {}
+        // [r34-builders] A crane, an excavator, a clean-up's dig.
+        Selection::Machine(m) if outside && !cx.under => crate::machine_select::draw(gizmos, w, m),
+        Selection::Machine(_) => {}
     }
 }
 

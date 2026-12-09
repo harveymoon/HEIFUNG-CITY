@@ -33,12 +33,14 @@ impl World {
         // tick, so they are tallied here rather than in each step.
         let (mut bus_wait, mut rail_wait, mut riding, mut on_train) = (0u32, 0u32, 0u32, 0u32);
         let (mut metro_wait, mut on_metro) = (0u32, 0u32);
-        for c in self.citizens.values() {
+        let away = &self.builders.away;
+        for (id, c) in self.citizens.iter() {
             unhoused += c.home.is_none() as u32;
             // Children and retirees are not looking for work.
+            // [r34-builders] Nor builders on site work out of town.
             if c.can_work() {
                 working_age += 1;
-                unemployed += c.work.is_none() as u32;
+                unemployed += (c.work.is_none() && !away.contains_key(&id)) as u32;
             }
             // Classes and inequality are about earners: children have no income.
             if c.stage() != crate::citizens::LifeStage::Child {

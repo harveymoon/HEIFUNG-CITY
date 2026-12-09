@@ -389,6 +389,10 @@ pub fn zoom_distance(sim: &Sim, sel: Selection) -> f32 {
         Selection::Boat(id) => sim.world.boats.boats.get(id).map_or(40.0, |b| (b.kind.size().0 * 4.0).clamp(28.0, 110.0)),
         // [K34] A box close up: its number readable.
         Selection::Box(_) => 22.0,
+        // [r34-builders] A crane whole; an excavator close; a dig whole.
+        Selection::Machine(crate::machine_select::SiteMachine::Crane(_)) => 90.0,
+        Selection::Machine(crate::machine_select::SiteMachine::Excavator(..)) => 24.0,
+        Selection::Machine(crate::machine_select::SiteMachine::Cleanup(j)) => sim.world.cleanups.iter().find(|x| x.id == j).map_or(80.0, |x| (x.radius * 2.2).clamp(50.0, 400.0)),
         Selection::Building(id) => {
             let w = &sim.world;
             let r = w.buildings.get(id).and_then(|b| w.lots.get(b.lot)).map_or(30.0, |l| l.polygon.iter().map(|p| p.distance(l.center)).fold(0.0, f32::max));
@@ -482,6 +486,8 @@ pub fn thing_pose(sim: &Sim, sel: Selection) -> Option<ThingPose> {
         Selection::FoodTruck(id) => crate::truck_select::pose(w, id, f).map(|(p, h)| ThingPose { pos: p, heading: Some(h), eye: ground(p) + 2.0 }),
         // [r18-water] At the helm.
         Selection::Boat(id) => crate::boat_select::pose(w, id, f).map(|(p, h)| ThingPose { pos: p, heading: Some(h), eye: nd_sim::landscape::WATER_LEVEL + 2.2 }),
+        // [r34-builders] In the cab (a crane's, up the mast).
+        Selection::Machine(m) => crate::machine_select::pose(w, m).map(|(p, h, eye)| ThingPose { pos: p, heading: Some(h), eye }),
         // [K34] Stood on the box's roof.
         Selection::Box(id) => crate::box_select::pose(sim, id).map(|(at, h, _)| ThingPose { pos: Vec2::new(at.x, at.z), heading: Some(h), eye: at.y + nd_procgen::CONTAINER_H + EYE_HEIGHT }),
         Selection::Bot(id) => w.bots.bots.get(id).map(|b| {
@@ -561,6 +567,7 @@ pub fn chase_subject(sim: &Sim, sel: Selection) -> Option<Subject> {
         Selection::Rv(seed) => w.society.homeless.rv(seed).map(|r| simple(r.pos, r.heading, ground(r.pos), SubjectKind::Rv)),
         Selection::FoodTruck(id) => crate::truck_select::pose(w, id, f).map(|(p, h)| simple(p, h, ground(p), SubjectKind::Rv)),
         Selection::Boat(id) => crate::boat_select::pose(w, id, f).map(|(p, h)| simple(p, h, nd_sim::landscape::WATER_LEVEL, SubjectKind::Ship(w.boats.boats.get(id).map_or(8.0, |b| b.kind.size().0.max(6.0))))),
+        Selection::Machine(m) => crate::machine_select::pose(w, m).map(|(p, h, _)| simple(p, h, ground(p), SubjectKind::Rv)),
         Selection::Bot(id) => w.bots.bots.get(id).map(|b| {
             let p = if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos };
             simple(p, lerp_angle(b.prev_heading, b.heading, f), ground(p), SubjectKind::Bot)

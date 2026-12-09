@@ -523,6 +523,7 @@ impl World {
             self.economy.emigrated_total += 1;
             match why {
                 crate::economy::LeaveReason::Unhappy => self.economy.emigrated_unhappy += 1,
+                crate::economy::LeaveReason::NoWork => self.economy.emigrated_no_work += 1,
                 r => self.economy.emigrated_by[r.index()] += 1,
             }
         }

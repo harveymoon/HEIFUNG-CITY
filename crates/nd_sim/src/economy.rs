@@ -319,14 +319,17 @@ pub enum LeaveReason {
     /// [r23-market] (GAP-5) Unhappy at home for days, with nowhere better
     /// in town (`world/liveability.rs`; the worst part in `Liveability::left_by`).
     Unhappy,
+    /// [r34-builders] A builder out of work for days, with no site work in
+    /// town or out of it and no other earner at home (`world/builders.rs`).
+    NoWork,
 }
 
 impl LeaveReason {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
     /// The reasons counted in `Economy::emigrated_by` (saved as a 4-tuple;
     /// later ones have their own fields so old saves load).
     pub const SAVED: usize = 4;
-    pub const ALL: [LeaveReason; Self::COUNT] = [Self::Hunger, Self::Rent, Self::Crime, Self::Homeless, Self::Unhappy];
+    pub const ALL: [LeaveReason; Self::COUNT] = [Self::Hunger, Self::Rent, Self::Crime, Self::Homeless, Self::Unhappy, Self::NoWork];
     pub fn index(self) -> usize {
         self as usize
     }
@@ -337,6 +340,7 @@ impl LeaveReason {
             Self::Crime => "crime",
             Self::Homeless => "homeless",
             Self::Unhappy => "unhappy",
+            Self::NoWork => "no_work",
         }
     }
 }
@@ -444,6 +448,9 @@ pub struct Economy {
     /// [r23-market] Of `emigrated_total`, how many left unhappy (GAP-5).
     #[serde(default)]
     pub emigrated_unhappy: u32,
+    /// [r34-builders] Of `emigrated_total`, builders who left for want of work.
+    #[serde(default)]
+    pub emigrated_no_work: u32,
     /// Immigrants turned away because nothing was affordable, cumulative.
     pub priced_out_total: u32,
     /// Market statistics: their only home (rail's are `Rail::stats`).
@@ -634,6 +641,7 @@ impl Economy {
     pub fn left_for(&self, why: LeaveReason) -> u32 {
         match why {
             LeaveReason::Unhappy => self.emigrated_unhappy,
+            LeaveReason::NoWork => self.emigrated_no_work,
             r => self.emigrated_by[r.index()],
         }
     }

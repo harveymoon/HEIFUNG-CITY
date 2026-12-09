@@ -106,6 +106,33 @@ impl World {
         }
     }
 
+    /// [r33-fixes] (r31 review (j)) Someone leaving job `w` (for another,
+    /// or let go: [r34-builders] one place for both), by the lay-off path:
+    /// off its staff list (its wage bill and job slot no longer count them),
+    /// out of work (`lay_off`, with `memory` if there is a story to it),
+    /// their post given up and the old place's posts dealt again; someone
+    /// at work (there, or out on its site) walks out now instead of staying
+    /// on to the end of the shift.
+    pub(in crate::world) fn leave_job(&mut self, id: CitizenId, w: BuildingId, memory: Option<String>) {
+        if let Some(b) = self.buildings.get_mut(w) {
+            b.workers.retain(|x| *x != id);
+        }
+        self.lay_off(id, memory);
+        self.citizens[id].role = None;
+        self.staff_roles_of(w);
+        if self.citizens[id].inside.is_some() && matches!(self.citizens[id].activity, Activity::Working) {
+            let out = self.leave_building(id);
+            let tick = self.clock.tick;
+            let c = &mut self.citizens[id];
+            if let Some(p) = out {
+                c.pos = p;
+                c.prev_pos = p;
+            }
+            c.activity = Activity::Idle;
+            c.next_decision_tick = tick + 1;
+        }
+    }
+
     /// Personal skill factor, fixed per person, spreading incomes within a job.
     pub(in crate::world) fn skill_of(seed: u64) -> f32 {
         0.75 + (seed % 1000) as f32 / 1000.0 * 0.6

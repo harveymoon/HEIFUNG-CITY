@@ -1646,7 +1646,7 @@ Skyline page (`city_data {tab: "city", sub: "skyline"}`) shows the same.
 
 | Command | Fields |
 | --- | --- |
-| `select` | `citizen` / `building` / `car` / `vehicle` (a parked car) / `bot` (a delivery robot) / `train` / `metro` (a metro train) / `unit` (an emergency unit, see Emergency units) id, `toll` (a booth id, an integer), `road` / `segment` (a street piece: id or [x, y]), or `at: [x, y]` (picks like a click: on a train's car it picks the train; a metro train only with the Underground view on; a road piece when nothing else is there), or nothing to clear |
+| `select` | `citizen` / `building` / `car` / `vehicle` (a parked car) / `bot` (a delivery robot) / `train` / `metro` (a metro train) / `unit` (an emergency unit, see Emergency units) id, `toll` (a booth id, an integer), `road` / `segment` (a street piece: id or [x, y]), or `at: [x, y]` (picks like a click: on a train's car it picks the train; a metro train only with the Underground view on; a road piece when nothing else is there), [r34-builders] `machine` (a site machine: `crane:<site id>`, `excavator:<clean-up id>:<n>` from 1, `cleanup:<clean-up id>`; `inspect` then gives its card: a crane's jib, height, site, contractor, `operator` and `running`, what it is `lifting`; an excavator's or a dig's job, `progress`, `days_left`, `cost`, `firm`, `crew`, `driver`, `doing`), or nothing to clear |
 | `selected` | full detail of the player's selection (see below) |
 | `flags` / `flag` | the player's "Flag for Claude" bookmarks (see below) |
 | `viewer` / `building_notes` | [viewer] the building viewer and the notes left in it (see below) |

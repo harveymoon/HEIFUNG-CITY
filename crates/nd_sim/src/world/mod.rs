@@ -98,6 +98,8 @@ mod civic_sites;
 mod civic_sites_tests;
 /// [r14-builders] Builder companies and the builders' merchant.
 mod builders;
+/// [r34-builders] The job one of a contractor's crews is on.
+pub use builders::CrewJob;
 #[cfg(test)]
 mod builders_tests;
 pub use construction::{SiteStage, SiteStageState};

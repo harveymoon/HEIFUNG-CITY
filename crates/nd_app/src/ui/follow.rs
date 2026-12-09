@@ -26,6 +26,7 @@ pub fn label(sim: &Sim, sel: Selection) -> String {
         Selection::Rv(seed) => crate::rv_select::title(w, seed),
         Selection::FoodTruck(id) => crate::truck_select::title(w, id),
         Selection::Boat(id) => crate::boat_select::title(w, id),
+        Selection::Machine(m) => crate::machine_select::title(w, m),
         Selection::Box(id) => crate::box_select::title(w, id),
         Selection::Parked(id) => w.vehicles.cars.get(id).and_then(|v| w.citizens.get(v.owner)).map_or_else(|| "a parked car".into(), |c| format!("{}'s parked car", c.name)),
         Selection::Building(id) => w.buildings.get(id).map_or_else(|| "a building".into(), |b| b.name.clone()),

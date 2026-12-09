@@ -441,7 +441,7 @@ impl World {
                 let old = c.work;
                 let job = self.better_job(id).ok_or(if old.is_some() { "nothing better-paid is open near home" } else { "no job open near home" })?;
                 if let Some(w) = old {
-                    self.leave_job_for_another(id, w);
+                    self.leave_job(id, w, None);
                 }
                 self.assign_job(id, job);
                 let name = self.buildings[job].name.clone();
@@ -490,31 +490,6 @@ impl World {
                 Ok(if venue { "Went out for a treat with some of the gift".to_string() } else { "Went for a good meal with some of the gift".to_string() })
             }
             TalkAction::Taxi | TalkAction::Drive | TalkAction::Walk | TalkAction::Ride => unreachable!("modes are handled above"),
-        }
-    }
-
-    /// [r33-fixes] (r31 review (j)) Someone leaving job `w` for another,
-    /// by the lay-off path: off its staff list (its wage bill and job slot
-    /// no longer count them), out of work (`lay_off`), their post given up
-    /// and the old place's posts dealt again; someone at work there walks
-    /// out now instead of staying on to the end of the shift.
-    fn leave_job_for_another(&mut self, id: CitizenId, w: BuildingId) {
-        if let Some(b) = self.buildings.get_mut(w) {
-            b.workers.retain(|x| *x != id);
-        }
-        self.lay_off(id, None);
-        self.citizens[id].role = None;
-        self.staff_roles_of(w);
-        if self.citizens[id].inside == Some(w) && matches!(self.citizens[id].activity, Activity::Working) {
-            let out = self.leave_building(id);
-            let tick = self.clock.tick;
-            let c = &mut self.citizens[id];
-            if let Some(p) = out {
-                c.pos = p;
-                c.prev_pos = p;
-            }
-            c.activity = Activity::Idle;
-            c.next_decision_tick = tick + 1;
         }
     }
 

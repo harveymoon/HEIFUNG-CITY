@@ -248,6 +248,9 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
     }
     for rig in geo.cranes.iter_mut() {
         raise_geometry(&mut rig.head, dy);
+        // [r34-builders] Its sizes for the pick and the cab's glass.
+        rig.mast_top += dy;
+        rig.cab.y += dy;
     }
     for s in geo.box_slots.iter_mut() {
         s.at.y += dy;

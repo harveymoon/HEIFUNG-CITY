@@ -45,10 +45,18 @@ pub struct Business {
     /// `World::wants_to_expand` (`world/estate.rs`).
     #[serde(default)]
     pub wants_expand: bool,
-    /// [r31-people] (PT31-21) A contractor's crews hired beyond its yard's
-    /// staff (they work out on the sites): `CREW_SIZE` jobs each.
-    #[serde(default)]
-    pub crews_hired: u16,
+    /// [r34-builders] A contractor's crews on its books: its posts are
+    /// these crews' (`builders::CREW_SIZE` each), taken on and let go with
+    /// its order book (`World::contractors_review`). 0 until it is first
+    /// reviewed (a yard just opened, or an older save: migration 26).
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub crews: u16,
+    /// [r34-builders] Days in a row with crews idle, and with jobs and no
+    /// crew to put on them.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub slack_days: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub short_days: u8,
     /// [camera] The resident who owns it, when one put their money in (a
     /// taxi firm's founder). The inspector pins it among their places.
     #[serde(default)]
@@ -123,7 +131,9 @@ impl Business {
             late_hours: 0,
             rent_day: 0.0,
             livery: None,
-            crews_hired: 0,
+            crews: 0,
+            slack_days: 0,
+            short_days: 0,
         }
     }
 
@@ -249,4 +259,12 @@ impl Business {
         }
         made
     }
+}
+
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
