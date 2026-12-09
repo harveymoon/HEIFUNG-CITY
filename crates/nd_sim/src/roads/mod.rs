@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
-pub use diff::{RoadDiff, DIFF_CELL, DIFF_REACH};
+pub use diff::{full_rebuild, RoadDiff, DIFF_CELL, DIFF_REACH};
+#[cfg(any(test, feature = "probes"))]
+pub use diff::set_full_rebuild;
 
 pub use crate::geom::{project_on_segment, segment_intersection, segment_intersection_closed};
 

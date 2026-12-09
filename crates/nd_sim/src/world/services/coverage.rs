@@ -17,6 +17,10 @@ impl World {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.roads.version.hash(&mut h);
+        // [r33-edit] And the lots: a zoning-only implement recuts lots and
+        // keeps the roads' version (r32-edit), so the roads' version alone
+        // left rezoned lots with stale coverage.
+        self.lots.version().hash(&mut h);
         self.lots.len().hash(&mut h);
         for (id, b) in self.buildings.iter() {
             if let Some(s) = b.service {

@@ -322,8 +322,17 @@ impl World {
     /// tool's junction has one point to move. Only kept when the network
     /// laid from the mended plan is exactly the one built (nothing on the
     /// map changes). How many gestures changed.
+    ///
+    /// [r33-edit] (Step 6.3) Only the junctions where the works changed the
+    /// network (`RoadNetwork::changed`): every other junction was mended by
+    /// the implement that built it. A rebuild that changed no road mends
+    /// nothing.
     pub(in crate::world) fn mend_junctions(&mut self) -> usize {
-        let changes = self.junction_mends(&self.master);
+        let diff = std::sync::Arc::clone(&self.roads.changed);
+        if diff.is_empty() {
+            return 0;
+        }
+        let changes = crate::prof!("mj.find", self.junction_mends_where(&self.master, |p| diff.touches(p)));
         if changes.is_empty() {
             return 0;
         }
@@ -331,7 +340,7 @@ impl World {
         for (id, g) in &changes {
             mended.gestures.insert(*id, g.clone());
         }
-        let (roads, _) = self.lay_roads(&mended);
+        let (roads, _) = crate::prof!("mj.lay", self.lay_roads(&mended));
         if !same_geometry(&self.roads, &roads) {
             return 0;
         }
@@ -437,11 +446,18 @@ impl World {
 
     /// The gestures of `plan` with their junctions mended (see
     /// `mend_junctions`), only those that change.
+    #[cfg(test)]
     pub(in crate::world) fn junction_mends(&self, plan: &Plan) -> Vec<(GestureId, Gesture)> {
+        self.junction_mends_where(plan, |_| true)
+    }
+
+    /// [r33-edit] `junction_mends` of the junctions at the places `at`
+    /// takes.
+    pub(in crate::world) fn junction_mends_where(&self, plan: &Plan, at: impl Fn(Vec2) -> bool) -> Vec<(GestureId, Gesture)> {
         let mut out: BTreeMap<GestureId, Gesture> = BTreeMap::new();
         for (i, node) in self.roads.nodes.iter().enumerate() {
             let live = node.segments.iter().filter(|&&s| self.roads.try_segment(s).is_some()).count();
-            if live < 2 {
+            if live < 2 || !at(node.pos) {
                 continue;
             }
             let j = self.joint_of_node(plan, NodeId(i as u32));

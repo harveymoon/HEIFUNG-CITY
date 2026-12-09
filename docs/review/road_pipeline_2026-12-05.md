@@ -200,3 +200,68 @@ r28-plancheck: the drag frame shows only the laid preview).
   (~160 ms) and its route index (~50 ms), the lane network (~45 ms), the
   routes of cars over the edited street (~135 ms), mend_junctions' check
   lay (~75 ms). Section 6 items 3, 5 (in part) and 4 (in part) are done.
+
+## 8. r33-edit (refactor Step 6.3, the rest), 2026-12-08
+
+What changed (commits on `r33-edit`, each its own):
+
+- Ground: `Ground` keeps its grading (`GradeState`: natural heights, a
+  hash of each cell's inputs, the cones' bounds). A rebuild regrades only
+  the cells whose inputs changed and the cells whose bound came from them
+  (`regrade_bounds`); whole grading on load, another landscape or raster,
+  or changed outer ways. Equal to a whole grading within 1 cm
+  (`GROUND_TOLERANCE`; bounds more than 6 m behind the land are not
+  followed). The retaining walls are found on a thread beside it, and the
+  grading itself runs on a thread beside the lanes and the cars' carry
+  (`rebuild_road_heights` / `ground_of` / `set_ground`, `after_carry`).
+- Lanes: the cars' carry runs on up to four threads (`carry_all`). The
+  lane network itself is still built whole (~45-55 ms on DC2).
+- Walk graph: `Grid::nearest_within` (lot fronts with no pavement node in
+  reach scanned the whole grid: `wg.build` 107 -> 35 ms); the route index
+  is laid beside the closed-ways scan; the scan rejects legs outside the
+  changed area's box; it judges only the legs ahead near what changed
+  (behaviour change); a closed tunnel is no leg's way at the surface
+  (behaviour change: the "~90 stale walkers" were highway tunnels counted
+  under surface legs, sent on every rebuild with the same route). The
+  graph is still built whole (~35 ms) with its passes (~35 ms).
+- `mend_junctions` looks only at junctions in the RoadDiff's area (and
+  none for a zoning-only rebuild); its check lay stays (behaviour change:
+  the mends were checked all together, so one unmendable junction
+  anywhere blocked every later mend).
+- Enter's trial is the implement on an exact copy, so it takes the same
+  incremental path (the ground's grading state is shared by the copy).
+- Checks: `World::incremental_vs_full` (tests, probes) rebuilds ground,
+  lanes, walk graph, crossings and kerbs whole on a copy and lists the
+  differences; `diff_tests` runs 12 edits (street, dead end, roundabout,
+  bulldoze, junction move, zoning) against a real whole rebuild
+  (`roads::set_full_rebuild`); `check_timing ND_KINDS=1 ND_CHECK=1` does the
+  same on a save (DC2, big82, blas62: the same after every edit).
+
+Times (`check_timing ND_KINDS=1`, Enter / implement, ms, two edits each,
+before = main 743033b3; the machine shared with three lanes):
+
+| save | kind | Enter before -> after | implement before -> after |
+|---|---|---|---|
+| dc2_d68 | new street | 1599, 1594 -> 868, 955 | 1284, 1259 -> 657, 653 |
+| | dead end | 1753, 1362 -> 1046, 846 | 1228, 1111 -> 656, 608 |
+| | roundabout | 1369, 1425 -> 771, 771 | 1213, 1254 -> 595, 635 |
+| | bulldoze | 1646, 1501 -> 1005, 889 | 1271, 1228 -> 594, 606 |
+| | zoning only | 2 -> 2 (no trial) | 877, 891 -> 387, 377 |
+| | junction move | 1690, 1400 -> 1048, 797 | 1257, 1176 -> 644, 614 |
+| big82 | street / dead end | 484-846 -> 357-508 | 635-706 -> 373-467 |
+| | roundabout / bulldoze | 913-1001 -> 629-836 | 681-758 -> 403-605 |
+| | zoning / junction move | 1 / 550-1031 -> 1 / 347-775 | 463-466 / 520-723 -> 284-289 / 329-475 |
+| blas62 | street / dead end | 489-923 -> 301-690 | 455-671 -> 324-496 |
+| | roundabout / bulldoze | 732-961 -> 642-847 | 678-693 -> 439-576 |
+| | zoning / junction move | 1 / 894-896 -> 1 / 690-692 | 472-499 / 671-672 -> 287-297 / 438-448 |
+
+Not reached: 300 ms on DC2. What an implement of a new street on DC2
+d68 still spends (~650 ms): the lanes rebuilt whole and the cars carried
+(`rb.lanes` ~115, the ground's grading hidden behind it), the walk graph
+(`rb.walk` ~230: park planning, the build ~35 and its passes ~35, the
+closed-ways reroute ~130 of which the scan ~90), the trial's copy of the
+world (`check.copy` ~55), the lots (`rb.lots` ~55), the two layings
+(`mend_curves` ~27, `mend_junctions`' check ~25). Enter adds the parcel
+recut the first time a plan is checked (`cut.recut` ~280-310: the region
+union `cr.union` ~110 over a 700 m window, memoised for the implement
+after it).

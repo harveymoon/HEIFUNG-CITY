@@ -28,6 +28,8 @@ mod air;
 mod foot_wear;
 // [r26-movebugs] (PT31-22) Walkers and riders off ways closed to them.
 mod closed_ways;
+#[cfg(any(test, feature = "probes"))]
+pub(crate) mod rebuild_check;
 #[cfg(test)]
 mod movebugs_tests;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).

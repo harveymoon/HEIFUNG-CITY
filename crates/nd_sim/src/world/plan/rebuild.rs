@@ -298,14 +298,32 @@ impl World {
         }
 
         // Road heights and the ground they are graded into; new bridges are paid for.
-        crate::prof!("rb.ground", self.rebuild_ground());
+        let job = crate::prof!("rb.heights", self.rebuild_road_heights());
         self.charge_bridges();
-
+        // [r2-traffic] Parked cars keep their slots under the new ids
+        // before anyone stranded by the rebuild looks for a free one.
         if roads_changed {
-            // [r2-traffic] Parked cars keep their slots under the new ids
-            // before anyone stranded by the rebuild looks for a free one.
             self.remap_kerb_slots();
-            crate::prof!("rb.traffic", self.carry_traffic());
+        }
+        // [r33-edit] The ground is graded on a thread while the lanes are
+        // laid again and the cars carried over them (neither reads the
+        // other's work, and nothing before them reads the ground).
+        let (built, carried) = {
+            let (ground, landscape, roads, road_z, road_inner, lots, traffic) = (&self.ground, &self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, &mut self.traffic);
+            std::thread::scope(|sc| {
+                let graded = std::thread::Builder::new().name("nd-ground".into()).stack_size(64 << 20).spawn_scoped(sc, || crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots));
+                let carried = roads_changed.then(|| crate::prof!("rb.lanes", traffic.rebuild_carrying(roads)));
+                let built = match graded.ok().and_then(|h| h.join().ok()) {
+                    Some(g) => g,
+                    None => crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots),
+                };
+                (built, carried)
+            })
+        };
+        crate::prof!("rb.ground", self.set_ground(built));
+
+        if let Some(report) = carried {
+            crate::prof!("rb.traffic", self.after_carry(report));
             // Trains ran on track that may be gone or re-laid, and their stops
             // and node ids are stale either way: everyone gets off where the
             // train stands and the next headway brings fresh ones.
@@ -634,8 +652,12 @@ impl World {
     /// it. Only one whose street was removed, or that has no way on from
     /// where it stands, leaves the road: through traffic rejoins what is
     /// left of the highway, anything else parks or is stranded there.
-    pub(in crate::world) fn carry_traffic(&mut self) {
-        let report = self.traffic.rebuild_carrying(&self.roads);
+    ///
+    /// [r33-edit] Once the lanes are laid and the cars carried
+    /// (`Traffic::rebuild_carrying`, beside the ground's grading): lane
+    /// paths dropped said, tolls and wear, cars with no lane left stranded
+    /// or sent on.
+    pub(in crate::world) fn after_carry(&mut self, report: crate::traffic::CarryReport) {
         // [r26-lanepaths] Lane paths the junction no longer fits: said.
         for (at, seg, why) in std::mem::take(&mut self.traffic.dropped_lane_paths) {
             let street = self.streets.of(seg).map(|s| s.name.clone()).unwrap_or_default();

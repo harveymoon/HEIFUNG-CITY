@@ -180,8 +180,48 @@ impl RoadDiff {
         self.everything || self.cells.contains(&Self::cell(p))
     }
 
+    /// [r33-edit] The box round every touched cell (None: no cell; with
+    /// `everything` it says nothing).
+    pub fn bounds(&self) -> Option<(Vec2, Vec2)> {
+        let mut out: Option<(Vec2, Vec2)> = None;
+        for &(x, y) in &self.cells {
+            let (lo, hi) = (Vec2::new(x as f32, y as f32) * DIFF_CELL, Vec2::new(x as f32 + 1.0, y as f32 + 1.0) * DIFF_CELL);
+            out = Some(out.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        }
+        out
+    }
+
     /// How many cells it touches (for the probes).
     pub fn cell_count(&self) -> usize {
         self.cells.len()
+    }
+}
+
+#[cfg(any(test, feature = "probes"))]
+thread_local! {
+    /// [r33-edit] Tests and probes: everything that follows the roads is
+    /// rebuilt whole (as `RoadDiff::everything()`), to compare with.
+    static FULL_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [r33-edit] Tests and probes: rebuild everything that follows the roads
+/// whole on this thread while `on` (the incremental rebuilds compared with
+/// it: `World::incremental_vs_full`).
+#[cfg(any(test, feature = "probes"))]
+pub fn set_full_rebuild(on: bool) -> bool {
+    FULL_REBUILD.with(|f| f.replace(on))
+}
+
+/// [r33-edit] Whether the incremental rebuilds are switched off (tests and
+/// probes only; always false in the game).
+#[inline]
+pub fn full_rebuild() -> bool {
+    #[cfg(any(test, feature = "probes"))]
+    {
+        FULL_REBUILD.with(|f| f.get())
+    }
+    #[cfg(not(any(test, feature = "probes")))]
+    {
+        false
     }
 }

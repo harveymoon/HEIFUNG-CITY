@@ -4,6 +4,12 @@
 //! demo district, the city is the one a full rebuild makes (lanes, walk
 //! graph nodes and edges, crossings, ground heights, and the whole saved
 //! state: everyone's way on, every car's route).
+//! [r33-edit] The full rebuild is a real one (`roads::set_full_rebuild`:
+//! the ground graded whole, every junction mended, every walker judged),
+//! the edits include a junction moved, and after each the incremental
+//! city is also checked against its own derived state rebuilt whole
+//! (`World::incremental_vs_full`: ground, lanes, walk graph, crossings,
+//! kerbs).
 
 use super::*;
 use crate::roads::RoadKind;
@@ -19,15 +25,20 @@ fn derived(w: &World) -> Vec<String> {
     let nodes: Vec<String> = w.walk.nodes.iter().map(|n| format!("{:?} {} {} {}", n.pos, n.level, n.deck, n.lifted)).collect();
     let edges: Vec<String> = w.walk.adj.iter().map(|a| format!("{:?}", a.iter().map(|e| (e.to, e.len, e.interior, e.park, e.cross, e.raised, e.gate)).collect::<Vec<_>>())).collect();
     let crossings: Vec<String> = w.walk.crossings.iter().map(|c| format!("{} {} {:?} {:?} {:?} {}", c.a, c.b, c.segment, c.kind, c.mid, c.closed)).collect();
-    let mut ground: Vec<String> = Vec::new();
+    // (The ground is compared within `GROUND_TOLERANCE`: `ground_samples`.)
+    let ground: Vec<String> = w.road_z.iter().map(|z| z.to_string()).collect();
+    vec![lanes.join("\n"), nodes.join("\n"), edges.join("\n"), crossings.join("\n"), ground.join(" ")]
+}
+
+/// [r33-edit] The ground's height on a grid of points over the district.
+fn ground_samples(w: &World) -> Vec<f32> {
+    let mut out = Vec::new();
     for i in -40..=40 {
         for j in -40..=40 {
-            let p = Vec2::new(i as f32 * 13.7, j as f32 * 13.7);
-            ground.push(format!("{}", w.ground_height(p)));
+            out.push(w.ground_height(Vec2::new(i as f32 * 13.7, j as f32 * 13.7)));
         }
     }
-    ground.extend(w.road_z.iter().map(|z| z.to_string()));
-    vec![lanes.join("\n"), nodes.join("\n"), edges.join("\n"), crossings.join("\n"), ground.join(" ")]
+    out
 }
 
 #[test]
@@ -43,7 +54,8 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
         (seed >> 8) as usize % n.max(1)
     };
     let mut kinds_done = 0;
-    for k in 0..7 {
+    let mut moved = 0;
+    for k in 0..12 {
         let streets: Vec<(Vec2, Vec2)> = w
             .roads
             .alive_segments()
@@ -55,7 +67,7 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
         let mid = a.lerp(b, 0.5);
         let dir = (b - a).normalize_or_zero();
         let side = Vec2::new(-dir.y, dir.x);
-        match k % 5 {
+        match k % 6 {
             // A new street off a built one.
             0 => {
                 w.add_gesture(street(vec![mid, mid + side * 90.0], 1));
@@ -74,6 +86,17 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
                 let id = roads[rnd(roads.len())];
                 w.remove_gesture(id);
             }
+            // [r33-edit] A junction moved: the end of a street dragged 6 m.
+            5 => {
+                let roads: Vec<GestureId> = w.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() >= 2)).map(|(id, _)| *id).collect();
+                let id = roads[rnd(roads.len())];
+                let mut g = w.master.gestures[&id].clone();
+                let n = g.points().len();
+                let at = g.points()[n - 1] + Vec2::new(6.0, 0.0);
+                g.move_point(n - 1, at);
+                w.set_gesture(id, g, true);
+                moved += 1;
+            }
             // Zoning alone.
             _ => {
                 let c = mid + side * 30.0;
@@ -82,7 +105,9 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
         }
         let mut full = w.exact_copy();
         FULL_REROUTE.with(|f| f.set(true));
+        let was = crate::roads::set_full_rebuild(true);
         let full_ok = full.try_implement();
+        crate::roads::set_full_rebuild(was);
         FULL_REROUTE.with(|f| f.set(false));
         let ok = w.try_implement();
         assert_eq!(ok.is_ok(), full_ok.is_ok(), "edit {k}");
@@ -90,11 +115,23 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
             kinds_done += 1;
         }
         let (dw, df) = (derived(&w), derived(&full));
-        for (i, what) in ["lanes", "walk nodes", "walk edges", "crossings", "ground"].iter().enumerate() {
+        for (i, what) in ["lanes", "walk nodes", "walk edges", "crossings", "road heights"].iter().enumerate() {
             assert!(dw[i] == df[i], "edit {k}: {what} differ");
         }
-        assert_eq!(w.fingerprint().expect("fingerprint"), full.fingerprint().expect("fingerprint"), "edit {k}: the city differs");
+        let gap = ground_samples(&w).iter().zip(ground_samples(&full)).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(gap <= crate::world::rebuild_check::GROUND_TOLERANCE, "edit {k}: the ground differs by {gap} m");
+        let gaps = w.incremental_vs_full();
+        assert!(gaps.is_empty(), "edit {k}: rebuilt whole, {gaps:?}");
+        if w.fingerprint().expect("fingerprint") != full.fingerprint().expect("fingerprint") {
+            // The first lines of the saves that differ, to say where.
+            let (a, b) = (w.to_ron().expect("ron"), full.to_ron().expect("ron"));
+            let (la, lb): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+            let first = la.iter().zip(&lb).position(|(x, y)| x != y).unwrap_or(la.len().min(lb.len()));
+            let from = first.saturating_sub(12);
+            panic!("edit {k}: the city differs from line {first}:\n{}\n--- whole:\n{}", la[from..(first + 4).min(la.len())].join("\n"), lb[from..(first + 4).min(lb.len())].join("\n"));
+        }
         crate::world::test_util::run(&mut w, 60);
     }
-    assert!(kinds_done >= 4, "edits implemented: {kinds_done}");
+    assert!(kinds_done >= 8, "edits implemented: {kinds_done}");
+    assert!(moved >= 2, "junctions moved: {moved}");
 }

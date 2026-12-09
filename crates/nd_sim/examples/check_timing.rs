@@ -21,7 +21,7 @@ fn sections(what: &str) {
     {
         let mut rows: Vec<_> = nd_sim::prof::take().into_iter().filter(|(_, e)| e.total > 0.002 || matches!(e.calls, 1..=9)).collect();
         rows.sort_by(|a, b| b.1.total.total_cmp(&a.1.total));
-        let list: Vec<String> = rows.iter().take(40).map(|(n, e)| format!("{n} x{} {:.0}ms", e.calls, e.total * 1000.0)).collect();
+        let list: Vec<String> = rows.iter().take(if std::env::var_os("ND_ALL").is_some() { 200 } else { 40 }).map(|(n, e)| format!("{n} x{} {:.0}ms", e.calls, e.total * 1000.0)).collect();
         if !what.is_empty() {
             println!("    [{what}] {}", list.join(", "));
         }
@@ -36,6 +36,11 @@ fn ms(t: Instant) -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // [r33-edit] `ND_FULL=1`: rebuild everything that follows the roads
+    // whole, as before the incremental rebuilds (to time against).
+    if std::env::var_os("ND_FULL").is_some() {
+        nd_sim::roads::set_full_rebuild(true);
+    }
     let t = Instant::now();
     let loaded = World::read_save(&args[1]).expect("load");
     let roads: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(3);
@@ -67,7 +72,7 @@ fn main() {
         let dir = (*b - *a).normalize_or_zero();
         let side = Vec2::new(-dir.y, dir.x);
         let (p, q) = (mid, mid + side * 90.0);
-        let mut w = loaded.clone();
+        let mut w = loaded.exact_copy();
         sections("");
         // Enter on the Road tool: the gesture, then the plan view's check.
         let t = Instant::now();
@@ -135,7 +140,7 @@ fn main() {
     // An Edit drag: the end of a built street moved a metre a frame.
     let ids: Vec<_> = loaded.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() >= 2)).map(|(id, _)| *id).collect();
     for (k, id) in ids.iter().step_by((ids.len() / drags.max(1)).max(1)).take(drags).enumerate() {
-        let mut w = loaded.clone();
+        let mut w = loaded.exact_copy();
         let g0 = w.master.gestures[id].clone();
         let n = g0.points().len();
         let mut frames = Vec::new();
@@ -158,13 +163,18 @@ fn main() {
     if std::env::var_os("ND_KINDS").is_some() {
         let pick = |k: usize| streets[(streets.len() * (2 * k + 1) / 11).min(streets.len() - 1)];
         let road_ids: Vec<_> = loaded.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() == 2)).map(|(id, _)| *id).collect();
-        for kind in ["street", "dead end", "roundabout", "bulldoze", "zoning"] {
+        const KINDS: [&str; 6] = ["street", "dead end", "roundabout", "bulldoze", "zoning", "junction move"];
+        let only = std::env::var("ND_KIND").ok();
+        for kind in KINDS {
+            if only.as_deref().is_some_and(|o| o != kind) {
+                continue;
+            }
             for k in 0..2 {
-                let (a, b) = pick(k + 2 * ["street", "dead end", "roundabout", "bulldoze", "zoning"].iter().position(|x| *x == kind).unwrap_or(0));
+                let (a, b) = pick((k + 2 * KINDS.iter().position(|x| *x == kind).unwrap_or(0)) % 10);
                 let mid = a.lerp(b, 0.5);
                 let dir = (b - a).normalize_or_zero();
                 let side = Vec2::new(-dir.y, dir.x);
-                let mut w = loaded.clone();
+                let mut w = loaded.exact_copy();
                 let road = |pts: Vec<Vec2>| Gesture::Road { points: pts, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
                 match kind {
                     "street" => {
@@ -180,6 +190,16 @@ fn main() {
                         let id = road_ids[(road_ids.len() * (3 * k + 1) / 7).min(road_ids.len() - 1)];
                         w.remove_gesture(id);
                     }
+                    "junction move" => {
+                        // [r33-edit] The Edit tool's junction drag, let go:
+                        // the end of a built street moved 6 m.
+                        let id = road_ids[(road_ids.len() * (3 * k + 2) / 7).min(road_ids.len() - 1)];
+                        let mut g = w.master.gestures[&id].clone();
+                        let n = g.points().len();
+                        let at = g.points()[n - 1] + Vec2::new(6.0, 0.0);
+                        g.move_point(n - 1, at);
+                        w.set_gesture(id, g, true);
+                    }
                     _ => {
                         let c = mid + side * 25.0;
                         w.add_gesture(Gesture::Zone { polygon: vec![c, c + Vec2::new(50.0, 0.0), c + Vec2::new(50.0, 50.0), c + Vec2::new(0.0, 50.0)], land_use: LandUse::Commercial });
@@ -189,19 +209,29 @@ fn main() {
                 let t = Instant::now();
                 let check = w.active_project_check();
                 let enter = ms(t);
+                if std::env::var_os("ND_ENTER").is_some() {
+                    sections("enter");
+                }
                 sections("");
                 let t = Instant::now();
                 let ok = w.try_implement();
                 let imp = ms(t);
                 println!("{kind} {k} at ({:.0},{:.0}): Enter {enter:.0} ms, implement {imp:.0} ms, ok {}, refusal {:?}", mid.x, mid.y, ok.is_ok(), check.refusal.map(|s| s.chars().take(50).collect::<String>()));
                 sections("steps");
+                // [r33-edit] What the implement rebuilt where the works
+                // touched, against the same rebuilt whole.
+                if std::env::var_os("ND_CHECK").is_some() {
+                    let gaps = w.incremental_vs_full();
+                    println!("  incremental vs whole: {}", if gaps.is_empty() { "the same".to_string() } else { gaps.join("; ") });
+                    sections("");
+                }
             }
         }
     }
 
     // A zoning brush stroke: six dabs of 60 m squares along a street.
     if let Some((a, b)) = streets.first() {
-        let mut w = loaded.clone();
+        let mut w = loaded.exact_copy();
         let mut gesture = None;
         let mut frames = Vec::new();
         for f in 0..6 {
@@ -218,7 +248,7 @@ fn main() {
         println!("zoning brush: per dab {:?} ms", frames.iter().map(|x| x.round()).collect::<Vec<_>>());
 
         // A district brush stroke.
-        let mut w = loaded.clone();
+        let mut w = loaded.exact_copy();
         let id = w.create_district(None).expect("district");
         let mut frames = Vec::new();
         for f in 0..6 {

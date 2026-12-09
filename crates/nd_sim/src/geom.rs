@@ -422,7 +422,16 @@ impl Grid {
     /// rings outward from `p`; the search stops once no unvisited cell can
     /// hold anything closer. Exact ties go to the lower index, as a linear
     /// scan keeping the first best would resolve them.
-    pub fn nearest(&self, p: Vec2, mut dist: impl FnMut(u32) -> f32) -> Option<(u32, f32)> {
+    pub fn nearest(&self, p: Vec2, dist: impl FnMut(u32) -> f32) -> Option<(u32, f32)> {
+        self.nearest_within(p, f32::INFINITY, dist)
+    }
+
+    /// [r33-edit] [`Grid::nearest`] where `dist` is infinite past `reach`:
+    /// the rings stop once they lie beyond it. With nothing in reach the
+    /// plain search went on through every ring of the grid (the walk
+    /// graph's lot fronts with no pavement node in reach: 65 ms of a build
+    /// on DC2).
+    pub fn nearest_within(&self, p: Vec2, reach: f32, mut dist: impl FnMut(u32) -> f32) -> Option<(u32, f32)> {
         if self.cells.is_empty() || !p.is_finite() {
             return None;
         }
@@ -469,7 +478,7 @@ impl Grid {
             // Anything not yet seen sits in ring r + 1 or beyond, whose
             // nearest point is at least this far from p.
             let bound = r as f32 * self.cell + to_border;
-            if best.is_some_and(|(_, d)| d <= bound) {
+            if best.is_some_and(|(_, d)| d <= bound) || bound > reach {
                 break;
             }
         }
@@ -700,6 +709,15 @@ mod tests {
             });
             let got = grid.nearest(q, |i| pts[i as usize].distance(q));
             assert_eq!(got.map(|(i, _)| i as usize), lin.map(|(i, _)| i), "query {q:?}");
+            // [r33-edit] Within a reach: the same as the plain search with
+            // everything past it skipped.
+            for reach in [3.0f32, 7.5, 18.0, 40.0] {
+                let cut = |i: u32| {
+                    let d = pts[i as usize].distance(q);
+                    if d <= reach { d } else { f32::INFINITY }
+                };
+                assert_eq!(grid.nearest_within(q, reach, cut), grid.nearest(q, cut), "query {q:?} within {reach}");
+            }
         }
         // Filtering skips items; an all-skipped grid finds nothing.
         assert!(grid.nearest(Vec2::ZERO, |_| f32::INFINITY).is_none());

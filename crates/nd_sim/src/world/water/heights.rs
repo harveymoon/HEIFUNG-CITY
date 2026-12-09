@@ -181,6 +181,15 @@ impl World {
     /// from an older save keeps the 4.5 m it was built to
     /// (`landscape::crossing_clearance`): loading reshapes nothing.
     pub(in crate::world) fn rebuild_ground(&mut self) {
+        let job = self.rebuild_road_heights();
+        let built = crate::prof!("gb.build", self.ground_for(&job));
+        self.set_ground(built);
+    }
+
+    /// [r33-edit] `rebuild_ground` up to the ground itself: the road
+    /// heights (and the ramps put on piers), and what the ground's grading
+    /// takes besides the roads and lots (`GroundJob`).
+    pub(in crate::world) fn rebuild_road_heights(&mut self) -> GroundJob {
         let land = &self.landscape;
         let flat = land.is_flat();
         let floor = if flat { 0.0 } else { crate::landscape::BANK_HEIGHT };
@@ -313,7 +322,18 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        let built = crate::prof!("gb.build", crate::landscape::Ground::build_with(&self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, self.ground_half(), &locked, &pad_at));
+        GroundJob { locked, pad_at, half: self.ground_half(), whole: crate::roads::full_rebuild() }
+    }
+
+    /// [r33-edit] The ground for the roads and lots as they stand
+    /// (`rebuild_road_heights` first): regraded only where its inputs
+    /// changed (Step 6.3).
+    pub(in crate::world) fn ground_for(&self, job: &GroundJob) -> crate::landscape::Ground {
+        ground_of(job, &self.ground, &self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots)
+    }
+
+    /// [r33-edit] The ground built (`ground_for`) put in place.
+    pub(in crate::world) fn set_ground(&mut self, built: crate::landscape::Ground) {
         crate::prof!("gb.set", self.ground.set(built));
         // [attractions] A pleasure pier's deck is walked on over the water.
         self.add_pier_decks();
@@ -720,3 +740,21 @@ pub const BENCH_EARTHWORK: f32 = 4.5;
 /// [r22-hills] A leg this short or shorter is judged by the grade the
 /// network eases it to (`benched_climb`), not the land's climb under it.
 pub const BENCH_LEG: f32 = 40.0;
+
+/// [r33-edit] What grading the ground takes besides the roads and lots:
+/// the lots levelled last (the city's own) and the pads set outright.
+pub(in crate::world) struct GroundJob {
+    locked: Vec<LotId>,
+    pad_at: HashMap<LotId, f32>,
+    half: f32,
+    /// Graded whole (tests and probes: `roads::set_full_rebuild`, read on
+    /// the thread that asked).
+    whole: bool,
+}
+
+/// [r33-edit] `World::ground_for` on the fields it reads, so the ground can
+/// be graded on a thread beside work on the rest of the world.
+pub(in crate::world) fn ground_of(job: &GroundJob, prev: &crate::landscape::Ground, land: &crate::versioned::Versioned<crate::landscape::Landscape>, roads: &RoadNetwork, road_z: &[f32], road_inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) -> crate::landscape::Ground {
+    // [r33-edit] (Step 6.3) Regraded only where its inputs changed.
+    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at)
+}

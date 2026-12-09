@@ -244,6 +244,146 @@ pub struct Ground {
     pub(super) terraces: Vec<Terrace>,
     /// `terraces` by square of `TERRACE_BUCKET` metres.
     pub(super) terrace_index: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// [r33-edit] What the grading worked from and came to, for the next
+    /// rebuild to regrade only the cells whose inputs changed (shared by
+    /// the copies of the world: never changed in place).
+    pub(super) grade: Option<std::sync::Arc<GradeState>>,
+}
+
+/// [r33-edit] (refactor Step 6.3) The grading of a [`Ground`]: the natural
+/// heights, a hash of each cell's inputs (what holds it, at what height,
+/// the cones seeded beside the road cores, the caps) and the cones' bounds
+/// as graded. `Ground::build_from` compares the inputs of a rebuild with
+/// these and grades again only the cells whose inputs changed and those
+/// whose bounds came from them (`regrade_bounds`).
+#[derive(Default)]
+pub(super) struct GradeState {
+    landscape: u64,
+    half: u32,
+    n: usize,
+    natural: std::sync::Arc<Vec<f32>>,
+    seeds: Vec<u32>,
+    lo: Vec<f32>,
+    hi: Vec<f32>,
+    outer: Vec<(Vec2, Vec2, f32, f32, f32)>,
+}
+
+/// [r33-edit] How far under the natural ground a cone's bound (`lo`; over
+/// it for `hi`) may lie and still be followed when regrading: past
+/// `TOE_ROUNDING` it no longer moves the settled ground (`settle`), and a
+/// bound only falls further behind the land from cell to cell
+/// (`side_rise` is always more than the land's own rise), so one this far
+/// off is as good as none.
+const REGRADE_REACH: f32 = 6.0;
+
+/// [r33-edit] A cell's grading inputs, hashed.
+fn seed_hash(fix: Fix, set: f32, lo: f32, hi: f32, cap: (f32, f32)) -> u32 {
+    let mut h: u64 = crate::hash::FNV_OFFSET;
+    for v in [fix as u32, set.to_bits(), lo.to_bits(), hi.to_bits(), cap.0.to_bits(), cap.1.to_bits()] {
+        h ^= v as u64;
+        h = h.wrapping_mul(crate::hash::FNV_PRIME);
+    }
+    (h ^ (h >> 32)) as u32
+}
+
+/// [r33-edit] Regrade the cones' bounds `vals` (as graded before; `lo`, or
+/// `hi` negated with `sign` -1) where the inputs changed: the cells of
+/// `dirty`, and every cell whose bound came from one of them (followed back
+/// along the steps where it was tight), are set to their new seeds and the
+/// bounds spread again from them and from the cells round them as they
+/// were; a bound tightened past them spreads on. The same bounds as
+/// [`grade_bounds`] over the whole raster, but for bounds further than
+/// `REGRADE_REACH` behind the land (which settle to the land either way)
+/// and its tolerance of 0.1 mm a step. Every cell whose bound may have
+/// changed is marked in `out`.
+#[allow(clippy::too_many_arguments)]
+fn regrade_bounds(n: usize, natural: &[f32], sign: f32, fix: &[Fix], seed: impl Fn(usize) -> f32, vals: &mut [f32], dirty: &[u32], out: &mut [bool]) {
+    let step = GROUND_CELL / EMBANKMENT_SLOPE;
+    let diag = step * std::f32::consts::SQRT_2;
+    const NB: [(isize, isize, bool); 8] = [(-1, -1, true), (0, -1, false), (1, -1, true), (-1, 0, false), (1, 0, false), (-1, 1, true), (0, 1, false), (1, 1, true)];
+    let near = |k: usize| {
+        let (i, j) = ((k % n) as isize, (k / n) as isize);
+        NB.iter().filter_map(move |&(di, dj, d)| {
+            let (ii, jj) = (i + di, j + dj);
+            (ii >= 0 && jj >= 0 && ii < n as isize && jj < n as isize).then(|| (jj as usize * n + ii as usize, if d { diag } else { step }))
+        })
+    };
+    let relevant = |k: usize, v: f32| v >= sign * natural[k] - REGRADE_REACH;
+    // The cells to regrade: the changed ones, and those whose bound was
+    // tight on a step from one of them.
+    let mut redo = vec![false; n * n];
+    let mut list: Vec<usize> = dirty.iter().map(|&k| k as usize).collect();
+    for &k in &list {
+        redo[k] = true;
+    }
+    let mut at = 0;
+    while at < list.len() {
+        let c = list[at];
+        at += 1;
+        if !relevant(c, vals[c]) {
+            continue;
+        }
+        for (k, s) in near(c) {
+            if redo[k] || fix[k] != Fix::Free || !relevant(k, vals[k]) {
+                continue;
+            }
+            if vals[c] - side_rise(s, natural[k], natural[c]) >= vals[k] - 2e-4 {
+                redo[k] = true;
+                list.push(k);
+            }
+        }
+    }
+    // Spread again, highest bound first, from the new seeds of those cells
+    // and the bounds round them as they were.
+    #[derive(PartialEq)]
+    struct Item(f32, u32);
+    impl Eq for Item {}
+    impl PartialOrd for Item {
+        fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(o))
+        }
+    }
+    impl Ord for Item {
+        fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+            self.0.total_cmp(&o.0).then(o.1.cmp(&self.1))
+        }
+    }
+    let mut heap: std::collections::BinaryHeap<Item> = std::collections::BinaryHeap::new();
+    for &k in &list {
+        vals[k] = seed(k);
+        out[k] = true;
+    }
+    for &k in &list {
+        if vals[k].is_finite() && relevant(k, vals[k]) {
+            heap.push(Item(vals[k], k as u32));
+        }
+        for (m, _) in near(k) {
+            if !redo[m] && vals[m].is_finite() && relevant(m, vals[m]) {
+                heap.push(Item(vals[m], m as u32));
+            }
+        }
+    }
+    while let Some(Item(v, k)) = heap.pop() {
+        let k = k as usize;
+        if v != vals[k] {
+            continue;
+        }
+        for (m, s) in near(k) {
+            if fix[m] != Fix::Free {
+                continue;
+            }
+            let c = v - side_rise(s, natural[m], natural[k]);
+            if !relevant(m, c) {
+                continue;
+            }
+            let better = if redo[m] { c > vals[m] } else { c > vals[m] + 1e-4 };
+            if better {
+                vals[m] = c;
+                out[m] = true;
+                heap.push(Item(c, m as u32));
+            }
+        }
+    }
 }
 
 /// [review] A lot pad standing at least this far over a street it does not
@@ -499,18 +639,23 @@ pub(super) fn keep_water_open(land: &Landscape, n: usize, half: f32, fix: &mut [
         return;
     }
     for k in 0..n * n {
-        if fix[k] != Fix::Free {
-            continue;
+        keep_water_open_at(land, n, half, k, fix, natural, h);
+    }
+}
+
+/// [r33-edit] [`keep_water_open`] for one cell.
+fn keep_water_open_at(land: &Landscape, n: usize, half: f32, k: usize, fix: &mut [Fix], natural: &[f32], h: &mut [f32]) {
+    if fix[k] != Fix::Free {
+        return;
+    }
+    let p = Vec2::new(-half + (k % n) as f32 * GROUND_CELL, -half + (k / n) as f32 * GROUND_CELL);
+    let d = land.water_distance(p);
+    if d < 0.0 || (d < 8.0 && land.is_water(p)) {
+        let bed = h[k].min(natural[k]).min(WATER_BED_MAX);
+        if bed < h[k] - 0.05 {
+            fix[k] = Fix::Quay;
         }
-        let p = Vec2::new(-half + (k % n) as f32 * GROUND_CELL, -half + (k / n) as f32 * GROUND_CELL);
-        let d = land.water_distance(p);
-        if d < 0.0 || (d < 8.0 && land.is_water(p)) {
-            let bed = h[k].min(natural[k]).min(WATER_BED_MAX);
-            if bed < h[k] - 0.05 {
-                fix[k] = Fix::Quay;
-            }
-            h[k] = bed;
-        }
+        h[k] = bed;
     }
 }
 
@@ -616,7 +761,7 @@ pub(super) fn side_rise(step: f32, a: f32, b: f32) -> f32 {
     step.max(side * run)
 }
 
-/// Grade the free cells of an `n`×`n` raster to the cells that are held
+/// [`graded_heights`]: grade the free cells of an `n`×`n` raster to the cells that are held
 /// (`fix`, at `set`). Each held road or pad cell is the apex of two cones
 /// of side slope 1 in `EMBANKMENT_SLOPE`: one below it (`lo`, the least the
 /// ground around may be: an embankment) and one above it (`hi`, the most:
@@ -632,49 +777,54 @@ pub(super) fn side_rise(step: f32, a: f32, b: f32) -> f32 {
 /// spread: (least, most) of the rock face and bank past a wall's cap
 /// (`BENCH_WALL_MAX`). They do not spread themselves: spread at the side
 /// slopes, a rock face cut back above a wall fanned out over the hill.
-pub(super) fn grade_free_ground(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], lo: Vec<f32>, hi: Vec<f32>, cap: &[(f32, f32)]) -> Vec<f32> {
-    let (lo, hi) = grade_bounds(n, natural, fix, set, lo, hi);
-    let raw: Vec<f32> = (0..n * n)
-        .map(|k| {
-            if fix[k] != Fix::Free {
-                return set[k];
-            }
-            let (cl, ch) = cap.get(k).copied().unwrap_or((f32::NEG_INFINITY, f32::INFINITY));
-            settle(natural[k], lo[k].max(cl), hi[k].min(ch))
-        })
-        .collect();
+///
+/// [r33-edit] The cones are spread by [`grade_bounds`] (or, after an edit,
+/// regraded where the inputs changed: `regrade_bounds`); this is the ground
+/// from their bounds (`lo`, `hi`): settled, then smoothed once.
+pub(super) fn graded_heights(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], lo: &[f32], hi: &[f32], cap: &[(f32, f32)]) -> Vec<f32> {
+    let raw: Vec<f32> = (0..n * n).map(|k| raw_height(k, natural, fix, set, lo, hi, cap)).collect();
     // One pass of smoothing over the free ground takes the crease off the
     // top and the foot of every slope. A cut's walls stay sharp.
-    let mut h = raw.clone();
-    for j in 0..n {
-        for i in 0..n {
-            let k = j * n + i;
-            if fix[k] != Fix::Free {
-                continue;
-            }
-            let (mut sum, mut wsum) = (0.0, 0.0);
-            for dj in -1isize..=1 {
-                for di in -1isize..=1 {
-                    let (ii, jj) = (i as isize + di, j as isize + dj);
-                    if ii < 0 || jj < 0 || ii >= n as isize || jj >= n as isize {
-                        continue;
-                    }
-                    let m = jj as usize * n + ii as usize;
-                    if matches!(fix[m], Fix::Cut | Fix::Wall) {
-                        continue;
-                    }
-                    let w = if di == 0 && dj == 0 { 4.0 } else if di == 0 || dj == 0 { 2.0 } else { 1.0 };
-                    sum += raw[m] * w;
-                    wsum += w;
-                }
-            }
-            h[k] = sum / wsum;
-        }
-    }
-    h
+    (0..n * n).map(|k| smoothed_height(n, k, fix, |m| raw[m])).collect()
 }
 
-/// [r25-site2] The cones' bounds of [`grade_free_ground`]: (`lo`, `hi`).
+/// [r33-edit] One cell of the ground before smoothing: a held cell at its
+/// height, a free one settled between its bounds.
+fn raw_height(k: usize, natural: &[f32], fix: &[Fix], set: &[f32], lo: &[f32], hi: &[f32], cap: &[(f32, f32)]) -> f32 {
+    if fix[k] != Fix::Free {
+        return set[k];
+    }
+    let (cl, ch) = cap.get(k).copied().unwrap_or((f32::NEG_INFINITY, f32::INFINITY));
+    settle(natural[k], lo[k].max(cl), hi[k].min(ch))
+}
+
+/// [r33-edit] One cell of the ground after the smoothing pass (`raw`: the
+/// cells before it).
+fn smoothed_height(n: usize, k: usize, fix: &[Fix], raw: impl Fn(usize) -> f32) -> f32 {
+    if fix[k] != Fix::Free {
+        return raw(k);
+    }
+    let (i, j) = (k % n, k / n);
+    let (mut sum, mut wsum) = (0.0, 0.0);
+    for dj in -1isize..=1 {
+        for di in -1isize..=1 {
+            let (ii, jj) = (i as isize + di, j as isize + dj);
+            if ii < 0 || jj < 0 || ii >= n as isize || jj >= n as isize {
+                continue;
+            }
+            let m = jj as usize * n + ii as usize;
+            if matches!(fix[m], Fix::Cut | Fix::Wall) {
+                continue;
+            }
+            let w = if di == 0 && dj == 0 { 4.0 } else if di == 0 || dj == 0 { 2.0 } else { 1.0 };
+            sum += raw(m) * w;
+            wsum += w;
+        }
+    }
+    sum / wsum
+}
+
+/// [r25-site2] The cones' bounds of [`graded_heights`]: (`lo`, `hi`).
 pub(super) fn grade_bounds(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], mut lo: Vec<f32>, mut hi: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
     let step = GROUND_CELL / EMBANKMENT_SLOPE;
     let diag = step * std::f32::consts::SQRT_2;
@@ -775,6 +925,18 @@ impl Ground {
     /// at the waterside, not at the height of the street it is reached by).
     #[allow(clippy::too_many_arguments)]
     pub fn build_with(land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>) -> Ground {
+        Self::build_from(None, 0, land, roads, node_z, inner, lots, half, last, pad_at)
+    }
+
+    /// [r33-edit] (refactor Step 6.3) [`Ground::build_with`], regrading
+    /// only what changed since `prev` (the ground as built before, on the
+    /// landscape of version `land_version`): the cells whose inputs differ
+    /// and those graded from them (`regrade_bounds`); every other cell
+    /// keeps its height. The whole raster is graded when there is no
+    /// `prev`, or it was graded on another landscape or raster, or the
+    /// ways out past the raster changed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>) -> Ground {
         #[cfg(feature = "profile")]
         let _g_pads = crate::prof::Guard::new("gb.pads");
         let mut pads = std::collections::HashMap::new();
@@ -833,14 +995,28 @@ impl Ground {
         if land.is_flat() {
             // No raster: the flat map's ground is level, and a way below
             // it runs out of sight.
-            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default() };
+            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
         }
         let n = (half * 2.0 / GROUND_CELL) as usize + 1;
         let at = |i: usize, j: usize| Vec2::new(-half + i as f32 * GROUND_CELL, -half + j as f32 * GROUND_CELL);
-        let natural: Vec<f32> = crate::prof!("gb.natural", (0..n * n).map(|k| land.height(at(k % n, k / n))).collect());
+        // [r33-edit] The grading before, if it was on this very raster.
+        let before = prev.and_then(|g| g.grade.as_deref()).filter(|st| prev.is_some_and(|g| g.h.len() == n * n && g.fix.len() == n * n) && land_version != 0 && st.landscape == land_version && st.n == n && st.half == half.to_bits());
+        // [r33-edit] The retaining walls (from the pads and the streets, not
+        // the graded raster) are found on a thread beside the grading.
+        let (wall_pads, wall_steps) = (pads.clone(), steps.clone());
+        std::thread::scope(|sc| {
+        let walls = std::thread::Builder::new().name("nd-walls".into()).stack_size(16 << 20).spawn_scoped(sc, move || {
+            let mut w = Ground { pads: wall_pads, steps: wall_steps, ..Default::default() };
+            w.find_retaining(roads, node_z, inner, lots);
+            (w.retaining, w.terraces, w.terrace_index)
+        });
+        let natural: std::sync::Arc<Vec<f32>> = match before {
+            Some(st) => std::sync::Arc::clone(&st.natural),
+            None => std::sync::Arc::new(crate::prof!("gb.natural", (0..n * n).map(|k| land.height(at(k % n, k / n))).collect())),
+        };
         // What holds each cell: the road cores, the underpass cuts and the
         // lot pads are set to their own heights; the free ground between is
-        // graded to them (`grade_free_ground`).
+        // graded to them (`grade_bounds`, `graded_heights`).
         let mut fix = vec![Fix::Free; n * n];
         let mut set = vec![0.0f32; n * n];
         // Free cells just beside a road core take their bounds from the
@@ -1024,16 +1200,95 @@ impl Ground {
                 }
             }
         }
-        let mut h = crate::prof!("gb.grade", grade_free_ground(n, &natural, &fix, &set, lo, hi, &cap));
         #[cfg(feature = "profile")]
-        let _g_finish = crate::prof::Guard::new("gb.finish");
-        keep_water_open(land, n, half, &mut fix, &natural, &mut h);
+        drop(_g_lotcells);
+        let seeds: Vec<u32> = crate::prof!("gb.seeds", (0..n * n).map(|k| seed_hash(fix[k], set[k], lo[k], hi[k], cap[k])).collect());
         let outer_index = index_outer(&outer, land.edge_ring().ground);
-        let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default() };
-        crate::prof!("gb.blend", g.blend_into_outer(land));
-        crate::prof!("gb.retaining", g.find_retaining(roads, node_z, inner, lots));
+        let regrade = before.filter(|st| st.outer == outer);
+        let g = match (prev, regrade) {
+            (Some(prev), Some(st)) => {
+                // [r33-edit] Only where the inputs changed.
+                #[cfg(feature = "profile")]
+                let _g_regrade = crate::prof::Guard::new("gb.regrade");
+                let dirty: Vec<u32> = (0..n * n).filter(|&k| seeds[k] != st.seeds[k]).map(|k| k as u32).collect();
+                let (mut glo, mut ghi) = (st.lo.clone(), st.hi.clone());
+                let mut out = vec![false; n * n];
+                if !dirty.is_empty() {
+                    let seed_lo = |k: usize| match fix[k] {
+                        Fix::Road | Fix::Pad => set[k],
+                        Fix::Cut | Fix::Wall | Fix::Quay => f32::NEG_INFINITY,
+                        Fix::Free => lo[k],
+                    };
+                    let seed_hi = |k: usize| match fix[k] {
+                        Fix::Road | Fix::Pad => -set[k],
+                        Fix::Cut | Fix::Wall | Fix::Quay => f32::NEG_INFINITY,
+                        Fix::Free => -hi[k],
+                    };
+                    regrade_bounds(n, &natural, 1.0, &fix, seed_lo, &mut glo, &dirty, &mut out);
+                    for v in ghi.iter_mut() {
+                        *v = -*v;
+                    }
+                    regrade_bounds(n, &natural, -1.0, &fix, seed_hi, &mut ghi, &dirty, &mut out);
+                    for v in ghi.iter_mut() {
+                        *v = -*v;
+                    }
+                }
+                // The cells whose height may change: those regraded, those
+                // whose inputs changed, and the cells beside them (the
+                // smoothing pass reads round each cell).
+                let mut redo = vec![false; n * n];
+                for k in (0..n * n).filter(|&k| out[k]).chain(dirty.iter().map(|&k| k as usize)) {
+                    let (i, j) = (k % n, k / n);
+                    for jj in j.saturating_sub(1)..=(j + 1).min(n - 1) {
+                        for ii in i.saturating_sub(1)..=(i + 1).min(n - 1) {
+                            redo[jj * n + ii] = true;
+                        }
+                    }
+                }
+                let mut h = prev.h.clone();
+                let mut gfix = prev.fix.clone();
+                let raw = |m: usize| raw_height(m, &natural, &fix, &set, &glo, &ghi, &cap);
+                let cells: Vec<usize> = (0..n * n).filter(|&k| redo[k]).collect();
+                for &k in &cells {
+                    h[k] = smoothed_height(n, k, &fix, raw);
+                    gfix[k] = fix[k];
+                }
+                let mut g = Ground { half, n, h, fix: gfix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                if KEEP_WATER_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+                    for &k in &cells {
+                        keep_water_open_at(land, n, half, k, &mut g.fix, &natural, &mut g.h);
+                    }
+                }
+                for &k in &cells {
+                    g.blend_into_outer_at(land, k);
+                }
+                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone() }));
+                g
+            }
+            _ => {
+                let (glo, ghi) = crate::prof!("gb.grade", grade_bounds(n, &natural, &fix, &set, lo, hi));
+                let mut h = graded_heights(n, &natural, &fix, &set, &glo, &ghi, &cap);
+                #[cfg(feature = "profile")]
+                let _g_finish = crate::prof::Guard::new("gb.finish");
+                keep_water_open(land, n, half, &mut fix, &natural, &mut h);
+                let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                crate::prof!("gb.blend", g.blend_into_outer(land));
+                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone() }));
+                g
+            }
+        };
+        let mut g = g;
+        match walls.ok().and_then(|h| h.join().ok()) {
+            Some((retaining, terraces, terrace_index)) => {
+                g.retaining = retaining;
+                g.terraces = terraces;
+                g.terrace_index = terrace_index;
+            }
+            None => crate::prof!("gb.retaining", g.find_retaining(roads, node_z, inner, lots)),
+        }
         crate::prof!("gb.terraces", g.find_terrace_walls(land, roads, lots));
         g
+        })
     }
 
     /// [r4-hillside] The walls round each walled terrace
@@ -1279,19 +1534,21 @@ impl Ground {
     /// The last stretch of the raster eases into the ground beyond it
     /// (`outer_height`), so there is no seam where the two meet.
     pub(super) fn blend_into_outer(&mut self, land: &Landscape) {
-        let n = self.n;
-        for j in 0..n {
-            for i in 0..n {
-                let p = Vec2::new(-self.half + i as f32 * GROUND_CELL, -self.half + j as f32 * GROUND_CELL);
-                let r = chebyshev(p);
-                if r < self.half - OUTER_BLEND {
-                    continue;
-                }
-                let k = j * n + i;
-                let w = smoothstep(self.half - OUTER_BLEND, self.half, r);
-                self.h[k] = self.h[k] * (1.0 - w) + self.outer_height(land, p) * w;
-            }
+        for k in 0..self.n * self.n {
+            self.blend_into_outer_at(land, k);
         }
+    }
+
+    /// [r33-edit] [`Ground::blend_into_outer`] for one cell.
+    fn blend_into_outer_at(&mut self, land: &Landscape, k: usize) {
+        let n = self.n;
+        let p = Vec2::new(-self.half + (k % n) as f32 * GROUND_CELL, -self.half + (k / n) as f32 * GROUND_CELL);
+        let r = chebyshev(p);
+        if r < self.half - OUTER_BLEND {
+            return;
+        }
+        let w = smoothstep(self.half - OUTER_BLEND, self.half, r);
+        self.h[k] = self.h[k] * (1.0 - w) + self.outer_height(land, p) * w;
     }
 
     /// The ground beyond the raster: natural terrain, graded to the ways
@@ -1792,5 +2049,32 @@ mod grade_rows_tests {
             let changed = (0..n * n).filter(|&k| fix[k] == Fix::Free && (gl[k].is_finite() || gh[k].is_finite())).count();
             assert!(changed > 0, "the cones reached free cells");
         }
+    }
+}
+
+#[cfg(any(test, feature = "probes"))]
+impl Ground {
+    /// [r33-edit] Tests and probes: how far this ground's heights are from
+    /// `other`'s (the largest gap, and how many cells differ by more than
+    /// `tol` metres or in what holds them), and whether the pads, steps,
+    /// decks, retaining walls and terraces agree. None when the rasters do
+    /// not match.
+    pub fn gap_to(&self, other: &Ground, tol: f32) -> Option<(f32, usize, usize, bool)> {
+        if self.n != other.n || self.half != other.half || self.h.len() != other.h.len() {
+            return None;
+        }
+        let mut worst = 0.0f32;
+        let mut over = 0;
+        for (a, b) in self.h.iter().zip(&other.h) {
+            let d = (a - b).abs();
+            worst = worst.max(d);
+            if d > tol {
+                over += 1;
+            }
+        }
+        let fixes = self.fix.iter().zip(&other.fix).filter(|(a, b)| a != b).count();
+        let walls = |g: &Ground| g.retaining.iter().map(|r| (r.lot, r.a.x.to_bits(), r.a.y.to_bits(), r.b.x.to_bits(), r.b.y.to_bits(), r.top.to_bits())).collect::<Vec<_>>();
+        let same = self.pads == other.pads && self.steps.len() == other.steps.len() && self.decks == other.decks && walls(self) == walls(other) && self.terraces.len() == other.terraces.len();
+        Some((worst, over, fixes, same))
     }
 }
