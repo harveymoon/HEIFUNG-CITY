@@ -606,6 +606,12 @@ pub struct PrivateBoats {
     pub boarding_today: u32,
     #[serde(default)]
     pub called_off_today: u32,
+    /// [r33-fixes] (r31 review (n)) Yesterday's, kept at midnight (a
+    /// reader after the day's end found the counts just reset to 0).
+    #[serde(default)]
+    pub boarding_yesterday: u32,
+    #[serde(default)]
+    pub called_off_yesterday: u32,
     /// [r18-eboats] What the stations and docks were when the emergency
     /// boats were last placed (`World::sync_station_boats`).
     #[serde(default)]
