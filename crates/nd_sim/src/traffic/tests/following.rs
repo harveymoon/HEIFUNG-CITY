@@ -19,7 +19,7 @@ fn the_lookahead_sees_a_bus_as_long_as_it_is() {
     t.cars[bus].bus = Some(Bus { route: crate::transit::RouteId::default(), next_stop: 0, passengers: Vec::new(), to_depot: false, retiring: false, depot: BuildingId::default() });
     let car = t.spawn_car(CitizenId::default(), None, route.clone(), s0, s1, 0);
     let lane = &t.net.lanes[route[0] as usize];
-    let (gap, lead_v, _, _) = t.lookahead(&t.cars[car], lane);
+    let (gap, lead_v, _, _, _) = t.lookahead(&t.cars[car], lane);
     let expected = (lane.length - s0) + t.net.lanes[route[1] as usize].length + 6.0 - BUS_LENGTH;
     assert!((gap - expected).abs() < 1e-3, "gap {gap} vs {expected}: the bus is {BUS_LENGTH} m, not a car");
     assert_eq!(lead_v, 0.0);

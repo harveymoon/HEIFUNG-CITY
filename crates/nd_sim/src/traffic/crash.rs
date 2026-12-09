@@ -15,6 +15,7 @@ impl Traffic {
         c.v = 0.0;
         c.entering = true;
         c.wait = Wait::Entering;
+        c.reason = StopReason::AtKerb { waiting_for: None };
         c.blocked_by = None;
         if kerb {
             c.lateral = LANE_WIDTH * 0.6;

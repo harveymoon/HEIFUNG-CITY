@@ -15,7 +15,7 @@ impl Traffic {
         let lane = route[0];
         let (pos, dir) = self.net.lanes[lane as usize].point_at(s_start);
         let heading = dir.y.atan2(dir.x);
-        let id = self.cars.insert(Car { citizen, cargo, route, idx: 0, s: s_start, s_end, v: 0.0, pos, heading, prev_pos: pos, prev_heading: heading, color, age: 0.0, bus: None, hold: 0.0, lateral: 0.0, stalled: 0.0, wait: Wait::Free, cooldown: 0.0, entering: false, blocked_by: None, replans: 0, avoided: Vec::new(), passing: false, turn_wait: 0.0, yielded: 0.0, siren: false, model: Default::default(), owned: None, errand: Default::default(), drive: DriveState::default(), toll_booth: 0, toll_paid: false, occupants: Vec::new(), glide_from: 0.0, glide_len: 0.0, glide_done: 0.0, stranded: false, bay: false });
+        let id = self.cars.insert(Car { citizen, cargo, route, idx: 0, s: s_start, s_end, v: 0.0, pos, heading, prev_pos: pos, prev_heading: heading, color, age: 0.0, bus: None, hold: 0.0, lateral: 0.0, stalled: 0.0, wait: Wait::Free, reason: StopReason::Moving, cooldown: 0.0, entering: false, blocked_by: None, replans: 0, avoided: Vec::new(), passing: false, turn_wait: 0.0, yielded: 0.0, siren: false, model: Default::default(), owned: None, errand: Default::default(), drive: DriveState::default(), toll_booth: 0, toll_paid: false, occupants: Vec::new(), glide_from: 0.0, glide_len: 0.0, glide_done: 0.0, stranded: false, bay: false });
         // [r15-freight] (photo 2026-11-20 F2) Setting off from the kerb
         // where others already wait to pull out (lorries sent off from one
         // depot's gate, cars from one door): behind them, never on top of
@@ -99,6 +99,7 @@ impl Traffic {
         c.hold = c.hold.max(secs);
         c.stalled = 0.0;
         c.wait = Wait::Dwell;
+        c.reason = c.dwell_reason();
         c.blocked_by = None;
         if kerb {
             c.lateral = LANE_WIDTH * 0.6;
@@ -149,12 +150,16 @@ impl Traffic {
                 c.cooldown = LC_COOLDOWN;
             }
             c.blocked_by = None;
+            if c.wait == Wait::Entering {
+                c.reason = StopReason::AtKerb { waiting_for: None };
+            }
             // [r5-fixes] Listed once, on the lane it drives.
             if !self.net.lanes[lane as usize].cars.contains(&id) {
                 self.insert_sorted(lane, id);
             }
         } else {
             c.blocked_by = blocker;
+            c.reason = StopReason::AtKerb { waiting_for: blocker };
             if !c.entering {
                 c.entering = true;
                 c.wait = Wait::Entering;

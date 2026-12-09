@@ -1267,6 +1267,7 @@ mod tests {
             c.v = 0.0;
             c.entering = false;
             c.wait = Wait::Yield;
+            c.reason = StopReason::Roundabout;
             c.stalled = 300.0;
         }
         t.insert_sorted(lane, head);

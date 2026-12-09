@@ -230,6 +230,8 @@ impl World {
         // [r19-fix4] (NR9) The car-light map (not saved) now, not at the
         // next hour: mode choice and car buying read it from the first tick.
         crate::prof!("al_refresh_car_light", self.refresh_car_light());
+        // Why each vehicle stands (not saved), for the inspector at once.
+        self.traffic.refresh_reasons();
         self.parcel_cut.loading = false;
     }
 

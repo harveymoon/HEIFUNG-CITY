@@ -199,19 +199,21 @@ impl Traffic {
     /// crossing, `Wait::Signal` for the stop line before a crossing while
     /// the way on is red (a red light, not giving way: it was counted as
     /// giving way, a large part of the 28% of stopped time "Yield").
-    pub(super) fn crosswalk_gap(&self, car: &Car) -> Option<(f32, Wait)> {
+    /// With the stop reason: the crossing whose people hold it (`None`
+    /// for a stop line: a red light).
+    pub(super) fn crosswalk_gap(&self, car: &Car) -> Option<(f32, Wait, Option<StopReason>)> {
         let stop_lines = self.peds.stop_lines.get(&self.net);
         if self.peds.holds.is_empty() && self.peds.watch.is_empty() && stop_lines.is_none_or(|m| m.is_empty()) {
             return None;
         }
         let can_stop = |dist: f32, brake: f32| car.v * car.v <= 2.0 * brake * dist.max(0.0) + 0.25;
         let mut base = -car.s;
-        let mut best: Option<(f32, Wait)> = None;
-        let mut take = |dist: f32, brake: f32, why: Wait| {
+        let mut best: Option<(f32, Wait, Option<StopReason>)> = None;
+        let mut take = |dist: f32, brake: f32, why: Wait, reason: Option<StopReason>| {
             if dist >= -0.3 && dist < PED_LOOKAHEAD && can_stop(dist, brake) {
                 let g = dist.max(0.0) + IDM_MIN_GAP;
-                if best.is_none_or(|(b, _)| g < b) {
-                    best = Some((g, why));
+                if best.is_none_or(|(b, _, _)| g < b) {
+                    best = Some((g, why, reason));
                 }
             }
         };
@@ -231,26 +233,26 @@ impl Traffic {
                 // stopped holding every lane of a crossing).
                 if let Some(hs) = self.peds.holds.get(&l) {
                     for h in hs {
-                        take(prev_base + h.s, PED_BRAKE, Wait::Yield);
+                        take(prev_base + h.s, PED_BRAKE, Wait::Yield, Some(StopReason::Pedestrians { crossing: Some(h.crossing) }));
                     }
                 }
                 if let Some(hs) = self.peds.watch.get(&l) {
                     for h in hs {
-                        take(prev_base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield);
+                        take(prev_base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield, Some(StopReason::Jaywalker { crossing: Some(h.crossing) }));
                     }
                 }
                 break;
             }
             if let Some(hs) = self.peds.holds.get(&l) {
                 for h in hs {
-                    take(base + h.s, PED_BRAKE, Wait::Yield);
+                    take(base + h.s, PED_BRAKE, Wait::Yield, Some(StopReason::Pedestrians { crossing: Some(h.crossing) }));
                 }
             }
             // Someone actually in the road off a crosswalk: an emergency stop
             // if there is still room for one, else they are run into.
             if let Some(hs) = self.peds.watch.get(&l) {
                 for h in hs {
-                    take(base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield);
+                    take(base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield, Some(StopReason::Jaywalker { crossing: Some(h.crossing) }));
                 }
             }
             // Lights and sirens go through the red, but not through people.
@@ -261,7 +263,11 @@ impl Traffic {
                     nl.is_connector() && !nl.green
                 });
                 if red && car.drive.running != car.route.get(k + 1).copied() {
-                    take(base + s, PED_BRAKE, if self.legacy_rules() { Wait::Yield } else { Wait::Signal });
+                    if self.legacy_rules() {
+                        take(base + s, PED_BRAKE, Wait::Yield, Some(StopReason::RedLight));
+                    } else {
+                        take(base + s, PED_BRAKE, Wait::Signal, None);
+                    }
                 }
             }
             prev_base = base;

@@ -51,6 +51,11 @@ pub struct Car {
     /// What held the car back on the last physics step.
     #[serde(default)]
     pub wait: Wait,
+    /// Why it is held up, in plain terms: recorded with `wait` where the
+    /// step decides it (`traffic/why.rs` reads it). Not saved: worked out
+    /// again on load (`Traffic::refresh_reasons`).
+    #[serde(skip)]
+    pub reason: StopReason,
     /// Seconds before the car may change lanes by choice or replan again.
     #[serde(default)]
     pub cooldown: f32,
@@ -224,6 +229,21 @@ impl Car {
             B::BubbleBus => 1.0,
             B::GarbageTruck | B::PanelTruck | B::BoxVan => 0.6,
             _ => 0.0,
+        }
+    }
+
+    /// The reason a car standing at the kerb on purpose gives: a bus at
+    /// its stop, a private car pulled over, a lorry unloading, or one with
+    /// nowhere it can drive.
+    pub(super) fn dwell_reason(&self) -> StopReason {
+        if self.stranded {
+            StopReason::Stranded
+        } else if self.bus.is_some() {
+            StopReason::BusStop
+        } else if self.cargo.is_none() && self.owned.is_some() {
+            StopReason::PulledOver
+        } else {
+            StopReason::Unloading
         }
     }
 

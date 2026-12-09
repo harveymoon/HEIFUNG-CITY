@@ -1581,6 +1581,7 @@ mod tests {
         c.v = 0.0;
         c.stalled = 900.0;
         c.wait = crate::traffic::Wait::Yield;
+        c.reason = crate::traffic::StopReason::Pedestrians { crossing: Some(cr) };
         let mut holds = std::collections::BTreeMap::new();
         holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: cr }]);
         w.traffic.peds.holds = holds;

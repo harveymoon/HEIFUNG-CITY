@@ -2,22 +2,21 @@
 //! held up, and the chain of vehicles in front of it back to the one that
 //! is really holding the queue (the head of the jam).
 //!
-//! The physics step records only a coarse reason (`Car::wait`) and the one
-//! vehicle it waits for (`Car::blocked_by`), because that is all the
-//! car-following model and the gridlock breaker need. A player looking at a
-//! jam needs more: *which* car it is queued behind, whether a yield is for
-//! oncoming traffic, people on a crossing or a roundabout, and what the car
-//! at the very front is doing. This module derives that on demand from the
-//! same state, read-only, so it costs nothing per tick and can never change
-//! what the simulation does.
+//! The reason is recorded once, where the physics step decides to stop the
+//! car (`Car::reason`, set with `Car::wait` in `traffic/substep.rs` and at
+//! the kerb): which car it is queued behind, whether a yield is for
+//! oncoming traffic, people on a crossing or a roundabout. This module only
+//! reads it and walks the chain to the head of the jam; it never works the
+//! reason out again from the state.
 
 use super::*;
 
 /// What is holding a vehicle up, with the vehicle responsible when there is
 /// one. `Moving` means nothing is: it is driving freely.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum StopReason {
     /// Driving freely (or pulling away).
+    #[default]
     Moving,
     /// Queued behind another vehicle in its lane, or just beyond a junction.
     Queued { behind: CarId },
@@ -197,7 +196,9 @@ const MAX_CHAIN: usize = 400;
 const STANDING: f32 = 0.5;
 
 impl Traffic {
-    /// Why `id` is held up (or `Moving`). Read-only.
+    /// Why `id` is held up (or `Moving`): the reason recorded when the
+    /// physics stopped it, with any vehicle named that has since left the
+    /// road dropped. Read-only.
     pub fn stop_reason(&self, id: CarId) -> StopReason {
         let Some(c) = self.cars.get(id) else { return StopReason::Unexplained };
         if c.in_stunt() {
@@ -206,34 +207,38 @@ impl Traffic {
         if let Some(cr) = c.drive.crash {
             return StopReason::Crashed { wrecked: cr.wrecked };
         }
-        if (c.hold > 0.0 || c.wait == Wait::Dwell) && c.stranded {
-            return StopReason::Stranded;
+        let alive = |b: Option<CarId>| b.filter(|b| self.cars.contains_key(*b));
+        let r = match c.reason {
+            // The vehicle it waited for has left the road (arrived, parked,
+            // off the map): it is about to pull away.
+            StopReason::Queued { behind } | StopReason::LettingOut { car: behind } if !self.cars.contains_key(behind) => StopReason::Moving,
+            StopReason::GiveWay { to } => StopReason::GiveWay { to: alive(to) },
+            StopReason::TurningLeft { to } => StopReason::TurningLeft { to: alive(to) },
+            StopReason::ExitFull { tail } => StopReason::ExitFull { tail: alive(tail) },
+            StopReason::LaneChange { beside } => StopReason::LaneChange { beside: alive(beside) },
+            StopReason::AtKerb { waiting_for } => StopReason::AtKerb { waiting_for: alive(waiting_for) },
+            r => r,
+        };
+        match r {
+            // A car rolling along behind another is not "held up" in any
+            // way a player cares about; it is driving.
+            StopReason::Queued { .. } if c.v > 3.0 => StopReason::Moving,
+            // Standing with nothing in its way for half a minute.
+            StopReason::Moving if c.v < STANDING && c.stalled > 30.0 => StopReason::Unexplained,
+            r => r,
         }
-        if c.hold > 0.0 || c.wait == Wait::Dwell {
-            return if c.bus.is_some() {
-                StopReason::BusStop
-            } else if c.cargo.is_none() && c.owned.is_some() {
-                StopReason::PulledOver
-            } else {
-                StopReason::Unloading
-            };
-        }
-        if c.entering {
-            return StopReason::AtKerb { waiting_for: c.blocked_by.filter(|b| self.cars.contains_key(*b)) };
-        }
-        let Some(&here) = c.route.get(c.idx) else { return StopReason::Unexplained };
-        let by = c.blocked_by.filter(|b| self.cars.contains_key(*b));
-        let r = match c.wait {
-            Wait::Free => {
-                // Nothing in the way: just pulling away from a stop.
-                if c.v < STANDING && c.stalled > 30.0 { StopReason::Unexplained } else { StopReason::Moving }
-            }
+    }
+
+    /// The reason for a wait the step settled on, from the vehicle it
+    /// waits for (`by`), where the check that stopped the car did not give
+    /// one of its own. Called by the physics step when it decides.
+    pub(super) fn reason_for(&self, c: &Car, why: Wait, by: Option<CarId>) -> StopReason {
+        match why {
+            Wait::Free => StopReason::Moving,
             Wait::Leader => match by {
                 Some(b) if self.cars[b].entering => StopReason::LettingOut { car: b },
                 Some(b) => StopReason::Queued { behind: b },
-                // The leader it braked for has just left the road (arrived,
-                // parked, off the map): it is about to pull away.
-                None => self.next_on_route(c).map_or(if c.stalled < 30.0 { StopReason::Moving } else { StopReason::Unexplained }, |b| StopReason::Queued { behind: b }),
+                None => self.next_on_route(c).map_or(StopReason::Moving, |b| StopReason::Queued { behind: b }),
             },
             // At a red light with the road beyond full as well: the light
             // is not what holds it (a player saw a head "at a red light"
@@ -243,22 +248,15 @@ impl Traffic {
                 (Some(&conn), Some(&exit)) if self.net.lanes[conn as usize].is_connector() && self.exit_blocked(&self.net.lanes[conn as usize], exit, true) => StopReason::ExitFull { tail: self.net.lanes[exit as usize].cars.first().copied() },
                 _ => StopReason::RedLight,
             },
-            Wait::Yield => self.yield_reason(c, here),
+            Wait::Yield => StopReason::GiveWay { to: None },
             Wait::ExitFull => StopReason::ExitFull { tail: by },
             Wait::LaneChange => StopReason::LaneChange { beside: self.lane_change_blocker(c) },
             Wait::Entering => StopReason::AtKerb { waiting_for: by },
-            Wait::Dwell => StopReason::Unloading,
+            Wait::Dwell => c.dwell_reason(),
             Wait::Arriving => StopReason::Arriving,
             Wait::Crashed => StopReason::Crashed { wrecked: false },
-            Wait::Blocked if self.scene_zones().iter().any(|z| z.pos.distance(c.pos) < 60.0) => StopReason::Scene,
             Wait::Blocked => StopReason::Takeover,
             Wait::RailCrossing => StopReason::LevelCrossing,
-        };
-        // A car rolling along behind another is not "held up" in any way a
-        // player cares about; it is driving.
-        match r {
-            StopReason::Queued { .. } if c.v > 3.0 => StopReason::Moving,
-            r => r,
         }
     }
 
@@ -282,50 +280,25 @@ impl Traffic {
         None
     }
 
-    /// Who a yielding car gives way to, and why.
-    fn yield_reason(&self, c: &Car, here: LaneId) -> StopReason {
-        let lanes = &self.net.lanes;
-        // Somebody on a crossing in the next stretch of road.
-        let mut base = -c.s;
-        for k in c.idx..(c.idx + 3).min(c.route.len()) {
-            let l = c.route[k];
-            let ahead = |m: &std::collections::BTreeMap<LaneId, Vec<Hold>>| m.get(&l).and_then(|hs| hs.iter().filter(|h| base + h.s >= -0.5 && base + h.s < 40.0).min_by(|a, b| a.s.total_cmp(&b.s)).map(|h| h.crossing));
-            if let Some(cr) = ahead(&self.peds.holds) {
-                return StopReason::Pedestrians { crossing: Some(cr) };
-            }
-            if let Some(cr) = ahead(&self.peds.watch) {
-                return StopReason::Jaywalker { crossing: Some(cr) };
-            }
-            base += lanes[l as usize].length;
-        }
-        let Some(&next) = c.route.get(c.idx + 1) else { return StopReason::GiveWay { to: None } };
-        let nl = &lanes[next as usize];
-        let LaneKind::Connector { node, approach } = nl.kind else { return StopReason::GiveWay { to: None } };
-        if lanes[here as usize].is_connector() {
-            return StopReason::GiveWay { to: None };
-        }
-        if self.net.rings.nodes.contains_key(&node) {
-            return StopReason::Roundabout;
-        }
-        let Some(inter) = self.net.node_intersection.get(node.0 as usize).and_then(|&i| self.net.intersections.get(i)) else { return StopReason::GiveWay { to: None } };
-        // [r27-yield] (PT31-26) The vehicle the give-way rules held it for
-        // (`traffic/conflict.rs`), not whoever happened to be in the box:
-        // Harvey's panel named a motorcycle queued on a turn the other way.
-        let held = Self::gives_way_here(false, inter, &lanes[here as usize]).then(|| self.give_way_at(c, &lanes[here as usize], next, inter, approach)).flatten();
-        match held {
-            Some((super::conflict::YieldRule::Oncoming, to)) => StopReason::TurningLeft { to },
-            Some((_, to)) => StopReason::GiveWay { to },
-            None if inter.signalized && nl.turn < 0 => StopReason::TurningLeft { to: None },
-            None => StopReason::GiveWay { to: None },
-        }
-    }
-
     /// The vehicle in the lane a car wants to move into that is in its way
     /// (the nearest one alongside).
     fn lane_change_blocker(&self, c: &Car) -> Option<CarId> {
         let target = *c.route.get(c.idx + 1)?;
         let tl = &self.net.lanes[target as usize];
         tl.cars.iter().copied().filter(|&o| self.cars.contains_key(o)).min_by(|&a, &b| (self.cars[a].s - c.s).abs().total_cmp(&(self.cars[b].s - c.s).abs()))
+    }
+
+    /// [load] Every car's reason as the step would record it now, for a
+    /// city just loaded (the reason is not saved). Writes nothing else.
+    pub fn refresh_reasons(&mut self) {
+        let claims = self.kerb_claims();
+        let zones = self.scene_zones();
+        for st in self.plan_substep(0.0, &claims, &zones) {
+            self.cars[st.id].reason = st.reason;
+        }
+        for c in self.cars.values_mut().filter(|c| c.entering && !c.in_stunt()) {
+            c.reason = if c.hold > 0.0 || c.wait == Wait::Dwell { c.dwell_reason() } else { StopReason::AtKerb { waiting_for: c.blocked_by } };
+        }
     }
 
     /// Follow who-waits-for-whom from `id` to the head of the jam. The
