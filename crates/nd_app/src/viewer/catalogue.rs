@@ -72,7 +72,7 @@ pub fn group(s: Style) -> &'static str {
         BusDepot | Station | FreightYard | MetroEntrance | CentralStation | Vertiport | CableStation => "Transit and rail",
         ShippingPort | FerryTerminal | MarinaSmall | MarinaLarge | FishingPortSmall | FishingPortLarge => "Docks",
         PoliceStation | FireStation | Hospital | School | DispatchCenter | Prison | TrashDepot | University | Landfill | Incinerator | RecyclingPlant | TransferStation => "City services",
-        Landmark | Stadium | ArtMuseum | ScienceMuseum | HistoryMuseum | PleasurePier | GrandPark | Zoo | Observatory | Aquarium | BotanicalGarden | ConcertHall | AmusementPark | ConventionCentre | Cathedral | CasinoResort | LedgeHouse | PrairieHall | HillChapel | SkySlab | FanLibrary | CultureHouse => "Attractions",
+        Landmark | Stadium | ArtMuseum | ScienceMuseum | HistoryMuseum | PleasurePier | GrandPark | Zoo | Observatory | Aquarium | BotanicalGarden | ConcertHall | AmusementPark | ConventionCentre | Cathedral | CasinoResort | LedgeHouse | PrairieHall | HillChapel | SkySlab | FanLibrary | CultureHouse | Campground => "Attractions",
         Farmstead | OilField | Refinery | ContainerYard | FishProcessing | TruckLot | Smelter | Feedlot | ChemicalWorks | CowFarm | ChickenFarm | Slaughterhouse | StripMine | FishGutting | FishStickFactory | TrashCompany | BuildersYard => "Industry trades",
         // [r17-goods] the new chains
         Brewery | Distillery | BottlingPlant | DrugPlant | CementWorks | BatchingPlant | SawMill | TextileMill => "Industry trades",

@@ -112,6 +112,8 @@ pub use report::{alerts as city_alerts, Alert as CityAlert};
 mod road;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
 mod shore;
+// [r34-wild] campgrounds, National Parks, brush fires
+mod wild;
 /// [dams] (H1) Hydro dam walls.
 mod dams;
 // [r4-tiles] Land for sale.

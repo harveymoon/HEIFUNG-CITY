@@ -27,8 +27,9 @@ fn buildings_tool_categories_hold_every_placeable_once() {
     assert!(crate::tolls::TollSize::OFFERED.iter().all(|&t| BuildCategory::Transit.items().contains(&Placeable::Toll(t))), "toll booths under Transit");
     assert!(seen.contains(&Placeable::Rail(RailFacility::Station)) && seen.contains(&Placeable::Rail(RailFacility::FreightYard)));
     assert!(seen.contains(&Placeable::Dock(PortKind::ShippingPort)) && seen.contains(&Placeable::Dock(PortKind::FerryTerminal)), "docks live under Water");
-    // [attractions] the monument, the stadium and the ten landmarks
-    assert_eq!(BuildCategory::Attractions.items().len(), 2 + ServiceKind::LANDMARKS.len());
+    // [attractions] the monument, the stadium and the ten landmarks,
+    // [r34-wild] and the campground
+    assert_eq!(BuildCategory::Attractions.items().len(), 3 + ServiceKind::LANDMARKS.len());
 }
 
 #[test]

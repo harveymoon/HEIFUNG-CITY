@@ -279,6 +279,12 @@ pub struct Incident {
     /// is where it is kept, `pos` where it burns).
     #[serde(default)]
     pub afloat: Option<crate::boats::BoatId>,
+    /// [r34-wild] A brush fire on the open land (`crate::wild`): `building`
+    /// is only the campground it started from, which is not itself on
+    /// fire (`is_burning` leaves it out). It still counts as a fire
+    /// burning in the stats; `intensity` is its burning cells / 12.
+    #[serde(default)]
+    pub wildfire: bool,
 }
 
 /// [r18-eboats] The way help went out to a call.

@@ -58,6 +58,10 @@ mod street_steam;
 mod gulls;
 /// [r19-wild] Wild animals in the open land and the preserves.
 mod wildlife;
+// [r34-wild] Rock formations on the open land.
+mod rocks;
+// [r34-wild] Campgrounds, National Parks and brush fires drawn live.
+mod wild;
 // [dirty-industry] smoke over the dirty plants and the poisoned ground's stain
 mod grime;
 // [r10-worn-paths] Paths worn by real feet.
@@ -535,6 +539,15 @@ pub struct RenderStats {
     /// frame (draw items before Bevy's batching) and their triangles:
     /// [forest items, forest triangles, animal items, animal triangles].
     pub nature_drawn: [usize; 4],
+    /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
+    /// and how many of each formation.
+    pub rocks: [usize; 4],
+    /// [r34-wild] Rock placements run and whole-map candidate scans since the start.
+    pub rock_runs: [usize; 2],
+    pub rock_kinds: Vec<(String, usize)>,
+    pub rock_samples: Vec<(String, [f32; 2])>,
+    /// [r34-wild] The wild drawn: static meshes, camp meshes, flames shown, lights lit.
+    pub wild: [usize; 4],
 }
 
 /// [r10-chunk-hitch] What redrew building chunks and what it cost, counted
@@ -615,6 +628,9 @@ impl Plugin for RenderPlugin {
         app.init_resource::<far::FarRender>().add_systems(Update, far::sync_far.in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(PostUpdate, far::update_far_look.after(street_look::sync_fog_reach).after(heat::apply_heat).after(focus::focus_fog));
         app.add_systems(Update, retaining::sync_retaining.in_set(SimSet::Sync).after(sync_landscape));
+        // [r34-wild] Rock formations, and which of their levels shows.
+        app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
+        app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));

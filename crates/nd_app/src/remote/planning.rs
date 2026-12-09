@@ -168,6 +168,7 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let nature = super::tool::is_nature(lu_s);
     let industry = match opt_str(cmd, "industry")? {
         _ if beach => Some(nd_sim::shore::BEACH_SUBZONE),
+        _ if nature && super::tool::is_national(lu_s) => Some(nd_sim::wild::NATIONAL_SUBZONE),
         _ if nature => Some(nd_sim::nature_park::NATURE_SUBZONE),
         // [r4-leisure] commercial land's sub-zone: auto, neighbourhood,
         // retail, offices or leisure

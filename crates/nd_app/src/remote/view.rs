@@ -676,6 +676,9 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     v["use"] = json!(b.land_use.label());
     // [bike-parking] its racks, loops and bike park places
     v["bike_racks"] = bike_racks_json(w, id);
+    // [r34-wild] a campground's pitches and nights; a National Park's books
+    v["campground"] = super::wild::campground_json(w, id);
+    v["national_park"] = w.national_park_of(id).or_else(|| w.wild.parks.contains_key(&id).then_some(id)).map_or(Value::Null, |a| super::wild::park_json(w, a));
     // [r18-jobs] growing in place while it trades
     v["extension"] = b.extension.map_or(Value::Null, |x| json!({ "active": x.active, "floors": x.floors, "started_day": x.started_tick / 1440 + 1, "done_day": x.done_tick / 1440 + 1, "done_total": x.done_total }));
     // [tenants] the businesses renting units here, the units, and the building a tenant rents in
@@ -1227,6 +1230,7 @@ pub fn placeable_key(p: nd_sim::Placeable) -> String {
         nd_sim::Placeable::CargoHub => "cargo_hub".to_string(),
         nd_sim::Placeable::Airport(s) => s.key().to_string(),
         nd_sim::Placeable::BikePark(s) => s.key().to_string(),
+        nd_sim::Placeable::Campground => "campground".to_string(),
     }
 }
 

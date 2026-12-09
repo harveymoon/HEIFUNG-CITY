@@ -117,7 +117,7 @@ pub(super) fn incident_row(w: &nd_sim::World, i: &nd_sim::Incident) -> Value {
         "second_alarm": i.second_alarm, "second_unit": i.second.and_then(|u| w.services.units.get(u)).map(|u| format!("{} {}", u.kind.call_sign(), u.number)), "engines_on_scene": (i.kind == nd_sim::IncidentKind::Fire).then(|| w.engines_on_scene(i.id)),
         "people": i.people.iter().map(|p| json!({ "citizen": key_str(p.citizen), "name": p.name, "role": p.role, "taken_to": p.taken_to })).collect::<Vec<_>>(),
         "damage": i.damage.iter().map(|d| json!({ "building": key_str(d.building), "name": d.name, "condition_lost": round(d.lost), "destroyed": d.destroyed })).collect::<Vec<_>>(),
-        "still_burning": i.active() && i.kind == nd_sim::IncidentKind::Fire && w.services.is_burning(i.building),
+        "still_burning": i.active() && i.kind == nd_sim::IncidentKind::Fire && (i.wildfire || w.services.is_burning(i.building)),
         "chase": i.chase.as_ref().map(|c| json!({ "vehicle": c.vehicle, "started": c.started, "ended": c.ended, "result": c.result.map(|r| r.label()), "metres": round(c.metres), "closest_m": round(c.closest) })),
     })
 }

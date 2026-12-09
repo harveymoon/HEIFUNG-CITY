@@ -21,6 +21,14 @@ const TAXI_M_PER_TICK: f32 = 40.0;
 impl World {
     /// Beds in a working hotel (0 for anything else).
     pub fn hotel_beds(&self, b: BuildingId) -> u16 {
+        // [r34-wild] A campground's pitches (less the locals') and a
+        // National Park's cabins are beds too.
+        if self.is_campground(b) {
+            return self.camp_beds_for_tourists(b);
+        }
+        if let Some(n) = self.park_cabin_beds(b) {
+            return n;
+        }
         let Some(bld) = self.buildings.get(b) else { return 0 };
         // [waterfront] Beach resorts sleep visitors too.
         let Some(kind) = bld.business().filter(|z| z.kind.is_lodging() && !z.closed).map(|z| z.kind) else { return 0 };
@@ -36,6 +44,12 @@ impl World {
     /// [waterfront] What a night costs at this hotel or resort: a resort
     /// charges over a hotel of its tier for the beach.
     pub fn night_price_at(&self, b: BuildingId) -> f32 {
+        if self.is_campground(b) {
+            return crate::wild::NIGHT_FEE;
+        }
+        if self.park_cabin_beds(b).is_some() {
+            return crate::wild::CABIN_FEE;
+        }
         let Some(bld) = self.buildings.get(b) else { return 0.0 };
         let resort = bld.business().is_some_and(|z| z.kind == BusinessKind::BeachResort);
         tm::night_price(bld.tier) * if resort { tm::RESORT_PREMIUM } else { 1.0 }
@@ -55,7 +69,7 @@ impl World {
         let guests = self.hotel_guests();
         self.buildings
             .iter()
-            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_lodging()))
+            .filter(|(id, b)| b.business().is_some_and(|z| z.kind.is_lodging()) || self.is_campground(*id) || self.park_cabin_beds(*id).is_some())
             .map(|(id, _)| (id, self.hotel_beds(id), guests.get(&id).copied().unwrap_or(0)))
             .collect()
     }
@@ -161,6 +175,8 @@ impl World {
         }
         // [cable] Scenic cable cars: the ride up for the view.
         out.extend(self.cable_attractions());
+        // [r34-wild] National Parks, by their scenery.
+        out.extend(self.national_park_attractions());
         self.tourism.attractiveness = out.iter().map(|a| a.score).sum();
         self.tourism.attractions = out;
         self.tourism.ways_in = self.tourist_ways_in();
@@ -496,6 +512,15 @@ impl World {
                 // [cable] Up the cable car for the view, and back.
                 if kind == AttractionKind::CableCar {
                     self.cable_sightseer(id);
+                }
+                // [r34-wild] Into the National Park at its lookout: the entry fee.
+                if kind == AttractionKind::NationalPark {
+                    let here = self.tourism.tourists[id].pos;
+                    let park = self.wild.parks.iter().filter_map(|(a, p)| p.lookouts.iter().map(|l| l.0).chain(p.visitor_centre.map(|v| v.0)).map(|q| q.distance(here)).reduce(f32::min).map(|d| (d, *a))).min_by(|x, y| x.0.total_cmp(&y.0)).map(|x| x.1);
+                    if let Some(a) = park {
+                        self.tourism.tourists[id].spent += crate::wild::ENTRY_FEE;
+                        self.national_park_entry(Account::Tourist(id), a, true);
+                    }
                 }
                 let Some(t) = self.tourism.tourists.get_mut(id) else { return };
                 // A ticket at the stadium on a match day.
@@ -858,6 +883,16 @@ impl World {
             }
             let hotel = self.tourism.tourists[id].hotel;
             let price = self.night_price_at(hotel);
+            // [r34-wild] A pitch or a park cabin: the night to the city.
+            if self.is_campground(hotel) || self.park_cabin_beds(hotel).is_some() {
+                let paid = if self.is_campground(hotel) { self.camp_tourist_night(id, hotel) } else { self.park_cabin_night(id, hotel) };
+                self.tourism.tourists[id].spent += paid;
+                let s = &mut self.tourism.stats;
+                s.nights_today += 1;
+                s.spend_hotels_today += paid;
+                s.spend_total += paid as f64;
+                continue;
+            }
             let Some(b) = self.buildings.get_mut(hotel) else { continue };
             let Some(bz) = b.business_mut().filter(|z| z.kind.is_lodging() && !z.closed) else { continue };
             let t = &mut self.tourism.tourists[id];

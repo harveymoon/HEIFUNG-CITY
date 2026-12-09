@@ -55,6 +55,10 @@ const RIVER_MIN_WIDTH: f32 = 14.0;
 ///   off the site is river water ([`river_lakes`]). A save of rules 2 is
 ///   moved on by a save migration ([`Landscape::upgrade_site_water`]).
 const RULES: u32 = 3;
+/// [r34-wild] The cliff rules a new site city's ground is shaped by
+/// (`SiteGround::cliffs`; see [`super::cliffs`]): 1 sharpens the 30 m
+/// source heights into rock faces where the slope says cliff.
+const CLIFFS: u32 = 1;
 /// The rules [`Landscape::settle_site_rules`] settles a rules-1 save on.
 const RULES_SETTLED: u32 = 2;
 
@@ -202,6 +206,10 @@ pub struct SiteGround {
     /// rule move on, the save is checked again.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rules_kept_by: u32,
+    /// [r34-wild] The cliff rules that shaped the ground ([`CLIFFS`]): 0 on
+    /// a city founded before cliffs (its ground stays exactly as it was).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cliffs: u32,
     /// The Köppen climate code of the place ("Csa").
     #[serde(default)]
     pub koppen: String,
@@ -1023,7 +1031,7 @@ struct Derived {
     detail: Vec<String>,
 }
 
-fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules: u32) -> Derived {
+fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules: u32, cliffs: u32) -> Derived {
     use wi_site::WaterKind as W;
     let n = site.height.spec.nx as usize;
     let half = (n - 1) as f32 * CELL * 0.5;
@@ -1348,6 +1356,14 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules
             }
         })
         .collect();
+    let mut h = h;
+    if cliffs >= 1 {
+        let arid = super::cliffs::arid_koppen(&site.climate.koppen_code);
+        let sharpened = super::cliffs::sharpen_cliffs(&mut h, &wet, n, arid);
+        if sharpened > 0 {
+            notes.push(format!("cliffs: {sharpened} cells of steep ground ({:.2} km²) sharpened into rock faces{}", sharpened as f32 * CELL * CELL / 1e6, if arid { " with ledges (arid canyon country)" } else { "" }));
+        }
+    }
     if raised > 0 {
         notes.push(format!("{raised} cells of dry ground below {SITE_LAND_MIN} m ({:.2} km²: beds of dropped water, land below the sea) were raised to it", raised as f32 * CELL * CELL / 1e6));
     }
@@ -1514,7 +1530,7 @@ impl SiteWater {
         if site.height.spec.ny as usize != n || n < 2 || site.water.data.len() != n * n {
             return SiteWater { n: 0, kind: Vec::new() };
         }
-        let f = derive(site, [0.0, 0.0], 1.0, false, rules).field;
+        let f = derive(site, [0.0, 0.0], 1.0, false, rules, 0).field;
         let mut kind = vec![Self::DRY; n * n];
         for k in 0..n * n {
             if f.d[k] >= 0.0 {
@@ -1634,7 +1650,7 @@ impl SiteGround {
             // The bytes were checked when the landscape was made or loaded
             // (`Landscape::check_site`); a bad file gives bare flat ground.
             match self.site() {
-                Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false, self.rules).field),
+                Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false, self.rules, self.cliffs).field),
                 Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0, narrow: Vec::new(), lake_rule: Vec::new() }),
             }
         })
@@ -1705,7 +1721,7 @@ impl Landscape {
             return Err(format!("the 3.6 km starting map does not fit in the {:.1} km site at offset {:.0} m east, {:.0} m north: each may be at most {:.0} m from the site's centre", size / 1000.0, offset[0], offset[1], room.max(0.0)));
         }
         let fingerprint = wi_site::parse_header(bytes).map(|h| h.0.fingerprint).unwrap_or_default();
-        let derived = derive(&site, offset, vs, true, RULES);
+        let derived = derive(&site, offset, vs, true, RULES, CLIFFS);
         let climate = super::site_info::game_climate(&site.climate);
         let preset = if derived.sea.is_some() {
             LandscapePreset::Coast
@@ -1723,6 +1739,7 @@ impl Landscape {
             vertical_scale: vs,
             rules: RULES,
             rules_kept_by: 0,
+            cliffs: CLIFFS,
             koppen: site.climate.koppen_code.clone(),
             highway: Vec::new(),
             trunk: Vec::new(),
@@ -1810,7 +1827,7 @@ impl Landscape {
             // load used to decode the site twice).
             Some(s) if s.field.get().is_none() => {
                 let site = s.site()?;
-                let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false, s.rules).field));
+                let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false, s.rules, s.cliffs).field));
                 Ok(())
             }
             // A field already made from unreadable bytes is the bare
@@ -1834,12 +1851,12 @@ impl Landscape {
         let Ok(site) = s.site() else { return };
         let (offset, vs) = (s.offset, s.vertical_scale);
         let differ = (vs - 1.0).abs() > 1e-6 || site.rivers.iter().any(|r| r.seasonal);
-        let now = derive(&site, offset, vs, differ, RULES_SETTLED);
+        let now = derive(&site, offset, vs, differ, RULES_SETTLED, s.cliffs);
         let fits = |d: &Derived| d.lakes.len() == self.lakes.len() && d.rivers.len() == self.rivers.len();
         let (rules, field) = if !differ || fits(&now) {
             (RULES_SETTLED, now.field)
         } else {
-            let old = derive(&site, offset, vs, true, 1);
+            let old = derive(&site, offset, vs, true, 1, s.cliffs);
             if fits(&old) { (1, old.field) } else { (RULES_SETTLED, now.field) }
         };
         if let Some(s) = self.site.as_mut() {
@@ -1869,7 +1886,7 @@ impl Landscape {
         }
         let site = s.site().ok()?;
         let (offset, vs) = (s.offset, s.vertical_scale);
-        let now = derive(&site, offset, vs, true, RULES);
+        let now = derive(&site, offset, vs, true, RULES, s.cliffs);
         let kept = now.rivers.len().checked_sub(self.rivers.len())?;
         let same = now.lakes.len() == self.lakes.len() && self.rivers.iter().zip(&now.rivers).all(|(a, b)| a.points.len() == b.points.len() && a.points.iter().zip(&b.points).all(|(p, q)| p.distance(*q) < 0.05));
         if !same {

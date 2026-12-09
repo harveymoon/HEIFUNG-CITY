@@ -411,7 +411,9 @@ pub(super) fn sync_emergency(
     }
 
     // Fires: flames on the roof and a smoke column, flickering with intensity.
-    let burning: HashMap<BuildingId, f32> = s.fires().collect();
+    // [r34-wild] A brush fire is drawn over its cells (`wild`), not on the
+    // campground it started from.
+    let burning: HashMap<BuildingId, f32> = s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.intensity > 0.0 && i.afloat.is_none() && !i.wildfire).map(|i| (i.building, i.intensity)).collect();
     let fought: HashSet<BuildingId> = s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.stage == nd_sim::services::Stage::OnScene).map(|i| i.building).collect();
     let out: Vec<BuildingId> = es.fires.keys().copied().filter(|b| !burning.contains_key(b)).collect();
     for b in out {

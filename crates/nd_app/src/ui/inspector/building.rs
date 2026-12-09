@@ -298,11 +298,29 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     // ── What the place does, where it applies ──
     let park = w.lots.get(b.lot).and_then(|l| l.park.as_ref());
     let racks = w.bike_racks_of(id);
-    let does = b.service.is_some() || b.plant.is_some() || b.battery.is_some() || b.airport.is_some() || b.rail.is_some() || b.metro || b.depot || park.is_some() || b.parking_capacity > 0 || !racks.is_empty() || w.access_problem(id).is_some() || w.access_note(id).is_some() || w.fleet(id).is_some() || crate::ferry_select::is_route_dock(w, id) || w.cable.stations.values().any(|s| s.building == Some(id));
+    // [r34-wild] A campground, or a park building of a National Park.
+    let camp = w.campground_report(id);
+    let national = w.national_park_report(id);
+    let does = camp.is_some() || national.is_some() || b.service.is_some() || b.plant.is_some() || b.battery.is_some() || b.airport.is_some() || b.rail.is_some() || b.metro || b.depot || park.is_some() || b.parking_capacity > 0 || !racks.is_empty() || w.access_problem(id).is_some() || w.access_note(id).is_some() || w.fleet(id).is_some() || crate::ferry_select::is_route_dock(w, id) || w.cable.stations.values().any(|s| s.building == Some(id));
     if does {
         let what = b.service.map(|s| capitalise(s.kind.label())).or(b.plant.map(|k| capitalise(k.label()))).unwrap_or_default();
         card::section(ui, "building", "does", "What it does", &what, true, |ui| {
             service_and_transit(ui, w, id, b);
+            // [r34-wild] Pitches, guests tonight, takings; the campfire ban.
+            if let Some(r) = &camp {
+                card::sub(ui, "CAMPGROUND");
+                card::line(ui, &format!("Pitches {} taken, {} free of {} ({} camper pads)", r.taken, r.free, r.pitches, r.camper_pitches));
+                card::line(ui, &format!("Guests tonight: {} locals, {} visitors  ·  last night {}", r.locals_tonight, r.tourists_tonight, r.guests_last_night));
+                card::line(ui, &format!("Takings ${:.0} today, ${:.0} yesterday, ${:.0} in all  ·  ${:.0} a pitch a night", r.takings_today, r.takings_yesterday, r.takings_total, r.night_fee));
+                card::note(ui, &if r.campfire_ban { format!("Campfires BANNED today: fire risk {:.0}% (hot, dry, windy)", r.fire_risk * 100.0) } else { format!("Campfires allowed  ·  fire risk {:.0}%  ·  {} burning now", r.fire_risk * 100.0, r.campfires_now) });
+            }
+            if let Some(r) = &national {
+                card::sub(ui, "NATIONAL PARK");
+                card::line(ui, &format!("{}: {:.1} ha, scenery {:.0}%, draws visitors like a {:.0}-point sight", r.name, r.area_ha, r.scenery * 100.0, r.pull));
+                card::line(ui, &format!("Rangers {} of {}  ·  {} lookouts  ·  {} cabins ({} guests)  ·  {} campgrounds", r.rangers, r.rangers_wanted, r.lookouts, r.cabins, r.cabin_guests, r.campgrounds));
+                card::line(ui, &format!("Visitors {} today ({} from out of town), {} yesterday  ·  fees ${:.0} today, ${:.0} in all", r.visitors_today, r.tourists_today, r.visitors_yesterday, r.fees_today, r.fees_total));
+                card::note(ui, &format!("Protected land: only campgrounds go on it, only two-lane park roads and trails cross it  ·  ${:.0} entry, ${:.0} a cabin night (${:.2} a bed){}", r.entry_fee, r.cabin_fee, r.cabin_fee * 0.5, if r.fires_burning > 0 { "  ·  A BRUSH FIRE IS BURNING" } else if r.campfire_ban { "  ·  campfire ban today" } else { "" }));
+            }
             if let Some(park) = park {
                 card::sub(ui, "PARK");
                 // [r8-parks] The whole park's: what it holds over all its lots.

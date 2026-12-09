@@ -652,6 +652,10 @@ pub struct Building {
     /// a road never buys it out; it has to be bulldozed first.
     #[serde(default)]
     pub city_parking: bool,
+    /// [r34-wild] A National Park's rangers: jobs on its park building on
+    /// top of the parkkeeper (`world/national_park.rs`), paid by the city.
+    #[serde(default, skip_serializing_if = "crate::buildings::is_zero_u16")]
+    pub rangers: u16,
     /// A power plant placed by the player.
     #[serde(default)]
     pub plant: Option<crate::power::PowerPlantKind>,
@@ -943,6 +947,7 @@ impl Building {
             parking_peak: 0,
             parking_price: 0.0,
             city_parking: false,
+            rangers: 0,
             plant: None,
             plant_scale: None,
             battery: None,
@@ -1095,7 +1100,7 @@ impl Building {
                 Tier::Mid => 5,
                 Tier::High => 8,
             }),
-            LandUse::Park => (0, 1),
+            LandUse::Park => (0, 1 + self.rangers),
         };
         // [land] A one-storey row of cheap homes (shacks, a trailer park,
         // huts) houses as many as the two-storey walk-up it replaces; a
@@ -1406,4 +1411,9 @@ impl Building {
             (self.workers.len() as f32 / self.jobs as f32).clamp(0.0, 1.0)
         }
     }
+}
+
+/// [r34-wild] For `skip_serializing_if` on a count.
+pub(crate) fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
 }

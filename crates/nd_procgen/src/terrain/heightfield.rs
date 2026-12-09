@@ -170,6 +170,30 @@ pub(crate) struct GroundSpot {
     pub(crate) hot: Option<f32>,
     /// [r25-site] On a real site: what covers the ground here.
     pub(crate) cover: Option<SpotCover>,
+    /// [r34-wild] How much of a cliff's bare rock face this is (0..1, by
+    /// the natural ground's slope), and how much talus (scree fallen to
+    /// the foot of a cliff just uphill).
+    pub(crate) rock: f32,
+    pub(crate) talus: f32,
+}
+
+/// [r34-wild] A cliff's rock and the talus at its foot at `p`, from the
+/// natural ground's slope (`nd_sim::landscape::cliffs`): (rock, talus).
+pub(crate) fn cliff_spot(land: &nd_sim::Landscape, p: Vec2) -> (f32, f32) {
+    use nd_sim::landscape::cliffs::{CLIFF_SLOPE, ROCK_SLOPE};
+    if land.is_flat() {
+        return (0.0, 0.0);
+    }
+    let s = land.natural_slope(p);
+    let rock = smoothstep(CLIFF_SLOPE * 0.8, ROCK_SLOPE, s);
+    let talus = if rock < 0.5 {
+        let up = land.uphill(p);
+        let above = (1..=3).map(|k| land.natural_slope(p + up * 8.0 * k as f32)).fold(0.0f32, f32::max);
+        smoothstep(CLIFF_SLOPE * 0.9, ROCK_SLOPE, above) * (1.0 - rock) * (1.0 - smoothstep(0.2, 0.6, s) * 0.5)
+    } else {
+        0.0
+    };
+    (rock, talus)
 }
 
 /// [r25-site] A real site's cover at a vertex.
@@ -229,7 +253,8 @@ fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
             let t = smoothstep(0.0, 0.8, 1.0 - q.length() / (s.radius * lobe));
             (t > 0.0).then_some(t * (0.25 + 0.35 * v))
         });
-        GroundSpot { v, d, hot, cover: SpotCover::at(land, p, 0.0) }
+        let (rock, talus) = if d > 6.0 { cliff_spot(land, p) } else { (0.0, 0.0) };
+        GroundSpot { v, d, hot, cover: SpotCover::at(land, p, 0.0), rock, talus }
     })
 }
 
@@ -276,6 +301,10 @@ pub(crate) struct LandColours {
     /// [r25-site] "High ground" is measured from here (a real site's low
     /// ground; the sea on a generated map).
     base: f32,
+    /// [r34-wild] Arid canyon country: rock faces in banded strata.
+    arid: bool,
+    /// [r34-wild] Bare rock: the palette's stone towards the hills.
+    rock: [f32; 3],
 }
 
 /// [r20-scene] (PD11) The open ground and verges where the palette's
@@ -307,7 +336,7 @@ impl LandColours {
     /// [r25-site] The colours for a landscape: its climate's, with a real
     /// site's base level.
     pub(crate) fn for_land(land: &nd_sim::Landscape, palette: &Palette) -> Self {
-        Self { base: land.base_level(), ..Self::for_climate(land.params.climate, palette) }
+        Self { base: land.base_level(), arid: land.is_arid(), ..Self::for_climate(land.params.climate, palette) }
     }
 
     /// [horizon] The same colours for a climate (the far ground's).
@@ -323,6 +352,8 @@ impl LandColours {
             leaf: palette.foliage,
             dirt: look.dirt.unwrap_or_else(|| mix(palette.ground, [0.25, 0.22, 0.16], 0.5)),
             base: 0.0,
+            arid: climate == nd_sim::Climate::Desert,
+            rock: mix(palette.stone, palette.hills, 0.35),
         }
     }
 
@@ -367,6 +398,36 @@ impl LandColours {
         mix(shade, mul(self.leaf, 0.55 + 0.25 * v), (c.canopy * c.tree * 0.9).clamp(0.0, 1.0))
     }
 
+    /// [r34-wild] A cliff's face and the talus below it over `flat`: in
+    /// arid country the rock is banded by height (strata of red, buff and
+    /// pale sandstone over darker shale, [`STRATA_BAND`] each), elsewhere a
+    /// mottled grey granite; the talus is the same rock broken pale and
+    /// mixed with the ground. Gritty, not bright: the night still carries
+    /// the glow.
+    ///
+    /// [`STRATA_BAND`]: nd_sim::landscape::cliffs::STRATA_BAND
+    fn cliff_rgb(&self, flat: [f32; 3], s: GroundSpot, h: f32) -> [f32; 3] {
+        let face = if self.arid {
+            const STRATA: [[f32; 3]; 5] = [[0.42, 0.22, 0.13], [0.55, 0.38, 0.24], [0.62, 0.52, 0.38], [0.36, 0.27, 0.22], [0.50, 0.30, 0.18]];
+            let band = nd_sim::landscape::cliffs::STRATA_BAND * 0.5;
+            let u = (h - self.base) / band + s.v * 0.35;
+            let k = u.floor() as i64;
+            let pick = |k: i64| STRATA[(crate::hash::hash2(k as u64, 0x57A7A) % STRATA.len() as u64) as usize];
+            let f = u - u.floor();
+            // A hard line between beds, a little softened.
+            let c = mix(pick(k), pick(k + 1), smoothstep(0.88, 1.0, f));
+            mul(mix(c, self.rock, 0.25), 0.85 + 0.3 * s.v)
+        } else {
+            // Granite: exfoliation sheets a few metres apart, faintly
+            // banded, mottled by the noise; darker than the bare ground.
+            let sheet = 0.93 + 0.07 * ((h - self.base) / 7.0 + s.v * 2.0).sin();
+            mul(self.rock, (0.58 + 0.34 * s.v) * sheet)
+        };
+        let scree = mix(mul(face, 1.12), flat, 0.35 + 0.2 * s.v);
+        let out = mix(flat, scree, s.talus.clamp(0.0, 1.0) * 0.85);
+        mix(out, face, s.rock.clamp(0.0, 1.0))
+    }
+
     /// A vertex's colour at height `h` (the graded ground's, before it is
     /// held under the streets): hills up high, sand along the water, mud
     /// under it, sulphur at the hot spots.
@@ -386,6 +447,13 @@ impl LandColours {
         }
         if let Some(c) = s.cover {
             flat = self.covered(flat, c, s.v);
+        }
+        if s.rock > 0.0 || s.talus > 0.0 {
+            // The rock face only where the drawn ground is itself steep: a
+            // pad or a street graded level across a natural cliff keeps
+            // its ground colour (the natural slope under it said rock).
+            let face = s.rock * (1.0 - smoothstep(0.82, 0.94, up));
+            flat = self.cliff_rgb(flat, GroundSpot { rock: face, ..s }, h);
         }
         let rgb = if s.d < 0.0 {
             self.mud

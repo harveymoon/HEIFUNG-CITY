@@ -115,7 +115,11 @@ pub(super) fn sync_scatter(
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
+    // [r34-wild] Burnt ground (`nd_sim::wild`, the local tree-burning hook)
+    // clears its trees until it grows back.
+    let day = w.clock.day();
+    let burnt_key = if w.wild.burnt.is_empty() { 0 } else { (w.wild.burnt.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (day / 15) };
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1 ^ burnt_key, w.ground.version());
     if state.scatter_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -147,6 +151,10 @@ pub(super) fn sync_scatter(
     let clear = |p: SVec2| {
         // Nothing grows in the water or on the wet sand.
         if !w.landscape.is_flat() && w.landscape.water_distance(p) < 6.0 {
+            return false;
+        }
+        // [r34-wild] Nor on burnt ground until it grows back.
+        if !w.wild.burnt.is_empty() && w.wild.burn_at(p, day) > 0.3 {
             return false;
         }
         if zone_bins.at(p).iter().any(|&i| {

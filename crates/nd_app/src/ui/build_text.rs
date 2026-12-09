@@ -72,6 +72,14 @@ pub fn about(item: Item) -> About {
                 "It opens once the city has finished building it.",
             ],
         ),
+        Item::NationalPark => about_of(
+            "A National Park: protected wild land, left as it lies like a nature park. Trails, lookouts at the best views (high ground, cliff edges), cabins to rent, a visitor centre and car park at the entrance, and rangers on the city's payroll. Locals visit it, and visitors come from out of town for its scenery. Each pays the entry fee to the city.",
+            &[
+                "Paint it over the wildest ground you have: cliffs, rock and woods make the scenery that draws visitors.",
+                "Nothing is built on it but campgrounds. Only park roads (a lane each way) and trails cross it.",
+                "On dry, windy nights a campfire can start a brush fire. Campfires are banned on high-risk days.",
+            ],
+        ),
         Item::NaturePark => about_of(
             "A wild park that leaves the ground as it lies: trails up to a viewpoint, woodland, shrubs and meadow. It does everything a park does, and it is the way to use hillsides too steep to build on.",
             &["Paint it on any park ground, flat or steep.", "Nothing is levelled. Trails zig-zag up the slope at a walking grade.", "A park on ground too steep to level becomes a nature park by itself."],
@@ -361,6 +369,10 @@ fn placeable(p: Placeable) -> About {
                 "A multi-storey car park run by the city: decks of spaces on a small plot. Drivers coming to the area park here instead of circling the block, and their fees go to the treasury."
             },
             &["It fills the plot it is put on: a bigger plot holds more cars and costs more.", "One put next to another city car park joins it.", "Set the fee in its inspector."],
+        ),
+        Placeable::Campground => about_of(
+            "A campground beside a walking path or trail: tent pitches and camper pads round a loop, a host's hut and a washroom block. Locals come for a night or two away, visitors from out of town book a pitch as their bed. Each pays the nightly fee to the city. Campfires burn at the taken pitches in the evening.",
+            &["It goes only where its plot touches a footpath (Path tool) or a nature park's trail.", "On a dry, windy night a campfire can start a brush fire. On high-risk days campfires are banned.", "It may go inside a National Park."],
         ),
         Placeable::BikePark(s) => about_of(
             if s.covered() {
