@@ -887,8 +887,9 @@ fn walkers_hold_back_for_a_driver_the_zebra_itself_holds() {
     let c = &mut w.traffic.cars[car];
     c.v = 0.0;
     c.stalled = 900.0;
-    // Stopped for someone on the zebra.
+    // Stopped for someone on the zebra (as the step records it).
     c.wait = crate::traffic::Wait::Yield;
+    c.reason = crate::traffic::StopReason::Pedestrians { crossing: Some(cr) };
     let mut holds = std::collections::BTreeMap::new();
     holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: cr }]);
     w.traffic.peds.holds = holds;

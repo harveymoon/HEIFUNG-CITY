@@ -230,7 +230,7 @@ impl World {
             self.rescue_trapped(car);
             self.traffic.pull_in(car, RETIRE_RETRY_SECONDS);
             if let Some(c) = self.traffic.cars.get_mut(car) {
-                c.stranded = true;
+                c.set_stranded();
             }
         }
     }

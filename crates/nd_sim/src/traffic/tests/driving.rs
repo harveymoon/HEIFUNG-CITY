@@ -259,7 +259,7 @@ fn a_lorry_lined_up_at_the_kerb_never_stands_past_its_route_end() {
         assert!(c.s <= c.s_end + 0.01, "s {} past its route end {}", c.s, c.s_end);
     }
     assert_eq!(t.stop_reason(ids[0]), StopReason::Unloading);
-    t.cars[ids[0]].stranded = true;
+    t.cars[ids[0]].set_stranded();
     assert_eq!(t.stop_reason(ids[0]), StopReason::Stranded);
     assert!(t.stop_reason(ids[0]).text(|_| String::new()).starts_with("stranded at the kerb"));
 }

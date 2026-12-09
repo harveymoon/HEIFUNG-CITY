@@ -254,6 +254,15 @@ impl Car {
         }
     }
 
+    /// [r5-fixes] Standing at the kerb with nowhere it can drive (a new
+    /// route clears it): its reason says so from now.
+    pub fn set_stranded(&mut self) {
+        self.stranded = true;
+        if self.hold > 0.0 || self.wait == Wait::Dwell {
+            self.reason = StopReason::Stranded;
+        }
+    }
+
     /// Stopped by a crash (minor or written off).
     pub fn crashed(&self) -> bool {
         self.drive.crash.is_some()
