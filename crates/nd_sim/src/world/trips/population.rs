@@ -200,6 +200,11 @@ impl World {
             return;
         }
         let n = self.arrivals(free_homes);
+        // [r34-builders] Building work going (contractors taking on crews
+        // with nobody in town looking for it): builders move in for it, a
+        // household or two more a round, each with a builder for a post.
+        let mut builder_posts = if n > 0 || free_homes > 0 { self.builder_posts_open() } else { 0 };
+        let n = (n + (builder_posts / crate::builders::CREW_SIZE as u32).min(2)).min(free_homes);
         // [r18-jobs] The town's own jobless are hired first: newcomers take
         // only the jobs left over (the rest come on gig money and look
         // later), and none a mega-block holds for its residents.
@@ -223,6 +228,14 @@ impl World {
                 let (job, income) = match LifeStage::of_age(age) {
                     LifeStage::Child => (None, 0.0),
                     LifeStage::Retiree => (None, PENSION),
+                    // [r34-builders] The first grown-up of a household comes
+                    // for a contractor's post while there are any.
+                    LifeStage::Adult if builder_posts > 0 && taken.is_empty() && self.contractor_hiring(None).is_some() => {
+                        builder_posts -= 1;
+                        let job = self.contractor_hiring(None);
+                        taken.extend(job);
+                        (job, job.and_then(|j| self.buildings.get(j)).map(|b| b.wage() * skill).unwrap_or(GIG_INCOME * skill))
+                    }
                     LifeStage::Adult => {
                         let job = if spare > 0 {
                             spare -= 1;
@@ -328,6 +341,9 @@ impl World {
                 if let Some(job) = job {
                     if self.buildings.get(job).is_some_and(|b| b.free_jobs() > 0) {
                         self.assign_job(id, job);
+                        if self.is_builder(id) {
+                            self.builders.today.moved_in_for_work += 1;
+                        }
                     }
                 }
                 // [carlife] Car owners drive in from out of town (a highway
@@ -360,6 +376,8 @@ impl World {
         self.citizens[id].work = Some(job);
         self.citizens[id].income = Self::base_income(&self.buildings[job], self.citizens[id].seed);
         self.buildings[job].workers.push(id);
+        // [r34-builders] A builder's post, or any job ending a spell out of work.
+        self.note_hired(id, job);
         // [r19-staff] Their post at the new place.
         self.staff_roles_of(job);
         let name = self.buildings[job].name.clone();
@@ -387,6 +405,14 @@ impl World {
             // [r18-jobs] Near home first; not a job a mega-block holds for
             // its own (its residents had theirs above).
             let near = self.citizens.get(id).and_then(|c| c.home).and_then(|h| self.job_spot(h)).filter(|_| self.commute_counts());
+            // [r34-builders] A builder out of work goes back to the trade
+            // first: a contractor taking on a crew.
+            if self.is_builder(id) {
+                if let Some(job) = self.contractor_hiring(near) {
+                    self.assign_job(id, job);
+                    continue;
+                }
+            }
             let Some(job) = self.pick_job_for(&[], near, Some(&reserved)) else { break };
             self.assign_job(id, job);
         }

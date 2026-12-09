@@ -142,7 +142,9 @@ impl World {
                 self.tender_site(bid);
             }
             // [r19-flagsS] (FL15) Carried up the steps: slower.
-            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 };
+            // [r34-builders] And at the pace of the hands at work on it now:
+            // a site with no crew on it stands still.
+            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 } * crate::builders::hands_pace(self.site_hands(bid));
             let (order, waiting, before, after) = {
                 let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
                 let before = c.progress;
@@ -446,7 +448,13 @@ impl World {
         if !self.clock.is_work_hours() {
             return Some(("night", format!("The {stage} is under way; the crew is off until 08:00 (sites work 08:00-17:00).")));
         }
-        Some(("building", format!("The crew is at work on the {stage}.")))
+        // [r34-builders] The hands at work on it set its pace.
+        let hands = self.site_hands(bid);
+        if hands == 0 {
+            let crew = self.site_crew(bid);
+            return Some(("crew", if crew.is_empty() { format!("The {stage} stands still: the builder has no crew free for it (one crew a site); it waits for one, or goes back to tender.") } else { format!("The {stage} stands still until its crew ({} of them) gets here.", crew.len()) }));
+        }
+        Some(("building", format!("The crew is at work on the {stage}: {hands} at work, {:.0}% of a full crew's pace.", self.site_pace(bid) * 100.0)))
     }
 
     /// [r14-materials] A building site's materials stage by stage: the

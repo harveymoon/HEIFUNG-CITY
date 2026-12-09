@@ -77,7 +77,7 @@ fn main() {
         );
         let sup = w.pressure_supply();
         let ci = nd_sim::market::BusinessKind::Contractor.index();
-        let hired: u32 = w.buildings.values().filter_map(|b| b.business()).filter(|z| z.kind == nd_sim::market::BusinessKind::Contractor && !z.closed).map(|z| z.crews_hired as u32).sum();
+        let hired: u32 = w.buildings.values().filter_map(|b| b.business()).filter(|z| z.kind == nd_sim::market::BusinessKind::Contractor && !z.closed).map(|z| z.crews as u32).sum();
         let local_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_some())).count();
         let out_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_none())).count();
         println!("  contractors open {} being built {} crews hired (all) {} | sites now local {} out of town {}", sup.open[ci], sup.building[ci], hired, local_sites, out_sites);
