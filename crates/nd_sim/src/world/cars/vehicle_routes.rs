@@ -23,16 +23,15 @@ impl World {
     }
 
     /// `drive_from_spot`; with `either`, the shorter way off either side of
-    /// a two-way street, to either side at the far end (`route_either_side`).
+    /// a two-way street, to either side at the far end (`route_either_side_from`).
     pub(in crate::world) fn drive_from_spot_with(&mut self, vid: VehicleId, to_seg: SegmentId, to_pt: Vec2, driver: CitizenId, errand: Errand, either: bool) -> Option<CarId> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let (fseg, fpt) = self.spot_exit(&spot)?;
-        // [r22-traffic] Not off a ferry's deck or lanes (they have their own way out).
-        let best = if either && spot.kind != ParkKind::Ferry { self.route_either_side(fseg, fpt, to_seg, to_pt) } else { None };
-        let (route, s0, s1) = match best {
-            Some(r) => r,
-            None => self.route_any_lane(fseg, fpt, to_seg, to_pt)?,
-        };
+        // [r33-traffic] (Step 8.3) The route its driver's ETA timed
+        // (`plan_route`); [r22-traffic] not off a ferry's deck or lanes to
+        // the far side (they have their own way out).
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either);
+        let (route, s0, s1) = self.plan_route(RouteRequest { from: (fseg, fpt), to: (to_seg, to_pt), profile })?;
         let across = self.traffic.net.nearest_lane_on(fseg, fpt).is_some_and(|(l, _, _)| l != route[0]);
         let car = self.launch(vid, spot, route, s0, s1, driver, errand)?;
         // Pulling out across the street: drawn coming from the kerb on the
@@ -53,13 +52,9 @@ impl World {
     /// destination's side: on Harvey's day-82 city a drive under 500 m
     /// crow went 3.9 times that far, round the block at both ends.
     /// `None` when the streets offer no choice (the caller routes as before).
-    pub(in crate::world) fn route_either_side(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_either_side_from(fseg, fpt, to_seg, to_pt, None)
-    }
-
-    /// [r32-ids] `route_either_side`, with the near-lane route already
-    /// searched (`near`: what `LaneNetwork::find_route` gave for the same
-    /// two points, the first pair tried) not searched again.
+    /// [r32-ids] With the near-lane route already searched (`near`: what
+    /// `LaneNetwork::find_route` gave for the same two points, the first
+    /// pair tried) not searched again. Planned through `plan_route`.
     pub(in crate::world) fn route_either_side_from(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, near: Option<&Option<(Vec<LaneId>, f32, f32)>>) -> Option<(Vec<LaneId>, f32, f32)> {
         let net = &self.traffic.net;
         let sides = |seg: SegmentId, p: Vec2| -> Vec<(LaneId, f32, f32)> {

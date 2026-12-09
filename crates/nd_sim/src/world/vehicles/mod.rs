@@ -13,6 +13,9 @@
 use super::*;
 use crate::vehicle::{CarEvent, Errand, VehicleRole};
 
+mod routes;
+pub(in crate::world) use routes::{RouteRequest, VehicleProfile};
+
 impl World {
     /// What vehicle `id` is. The systems that track a vehicle by its car id
     /// first (a vehicle of any fleet can be given one of these jobs), then
