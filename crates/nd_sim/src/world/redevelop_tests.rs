@@ -765,3 +765,34 @@ fn a_cheap_business_on_dear_land_is_rebuilt_on_its_third_day_as_on_main() {
     assert!(homes.iter().all(|b| !coming_down(&h, *b)), "homes are the land market's, a few a year");
     assert_eq!(h.estate.stats.business_rebuilds_total, 0);
 }
+
+/// [r33-fixes] (r32 review (a), behaviour change named) A cargo hub rebuilt
+/// bigger stays a cargo hub, like a taxi yard: `reopen_after_rebuild` leaves
+/// every kind whose `market_role` is not Ordinary alone. Before 0c6c0b7e
+/// only Office, Parking and TaxiCompany were left alone, so a cargo hub
+/// losing money reopened as whatever trade the market wanted. In practice
+/// the market never rebuilds a kept yard (`World::may` refuses Retier), so
+/// the fingerprints of demo, dc2_d68, big82 and blas62 after a day did not
+/// move; the change only shows where a rebuild is forced, as here. An
+/// ordinary trade losing money still changes.
+#[test]
+fn a_cargo_hub_rebuilt_bigger_stays_a_cargo_hub() {
+    use crate::market::{Business, BusinessKind};
+    for (kind, stays) in [(BusinessKind::CargoHub, true), (BusinessKind::TaxiCompany, true), (BusinessKind::Bakery, false)] {
+        let (mut w, shops) = old_street(LandUse::Commercial, false);
+        let b = shops[0];
+        let jobs = w.buildings[b].jobs.max(4);
+        w.set_business(b, Some(Business::new(kind, jobs)));
+        // The trade loses money: cover seen and under break-even.
+        let i = kind.index();
+        w.economy.business_cover_seen[i] = true;
+        w.economy.business_cover[i] = 0.4;
+        w.redevelop(b, Tier::Mid, 3, 0.5);
+        let now = w.buildings[b].business().map(|z| z.kind);
+        if stays {
+            assert_eq!(now, Some(kind), "{kind:?} keeps its trade through a rebuild");
+        } else {
+            assert_ne!(now, Some(kind), "{kind:?} losing money reopens as another trade");
+        }
+    }
+}
