@@ -195,6 +195,16 @@ fn house() -> Geometry {
     g
 }
 
+/// A box-section arm from `a` to `b` in the x-y plane: `depth` deep (in
+/// that plane), `width` across (z), capped at both ends.
+fn bar(g: &mut Geometry, a: Vec3, b: Vec3, depth: f32, width: f32, col: [f32; 4]) {
+    let d = (b - a).normalize_or_zero();
+    let up = Vec3::new(-d.y, d.x, 0.0) * (depth * 0.5);
+    let side = Vec3::Z * (width * 0.5);
+    let ring = |p: Vec3| [p + up + side, p - up + side, p - up - side, p + up - side];
+    g.part(Surface::Matte).frustum_capped(&ring(a), &ring(b), true, true, col);
+}
+
 /// A hydraulic ram from `a` to `b`: the barrel most of the way, the chrome
 /// rod out of it.
 fn ram(g: &mut Geometry, a: Vec3, b: Vec3, r: f32) {
@@ -210,12 +220,12 @@ fn ram(g: &mut Geometry, a: Vec3, b: Vec3, r: f32) {
 fn boom() -> Geometry {
     let mut g = Geometry::default();
     let bend = Vec3::new(2.9, 1.35, 0.0);
-    g.part(Surface::Matte).beam(Vec3::ZERO, bend, 0.62, YELLOW);
-    g.part(Surface::Matte).beam(bend, BOOM_NOSE, 0.55, YELLOW);
+    bar(&mut g, Vec3::new(-0.2, -0.1, 0.0), bend, 0.75, 0.55, YELLOW);
+    bar(&mut g, bend - (bend - BOOM_NOSE).normalize() * 0.3, BOOM_NOSE + (BOOM_NOSE - bend).normalize() * 0.25, 0.6, 0.5, YELLOW);
     for z in [-0.42f32, 0.42] {
         ram(&mut g, Vec3::new(0.25, -0.85, z), Vec3::new(2.1, 0.75, z), 0.1);
     }
-    ram(&mut g, bend + Vec3::new(-0.1, 0.42, 0.0), BOOM_NOSE + Vec3::new(-0.45, 1.25, 0.0), 0.09);
+    ram(&mut g, bend + Vec3::new(-0.3, 0.42, 0.0), BOOM_NOSE + Vec3::new(-0.35, 0.65, 0.0), 0.09);
     for z in [-0.33f32, -0.25] {
         g.part(Surface::Metal).tube(Vec3::new(0.3, 0.35, z), bend + Vec3::new(0.0, 0.25, z), 0.025, 5, RUBBER);
         g.part(Surface::Metal).tube(bend + Vec3::new(0.0, 0.25, z), BOOM_NOSE + Vec3::new(-0.4, 0.2, z), 0.025, 5, RUBBER);
@@ -231,8 +241,8 @@ fn boom() -> Geometry {
 /// the origin.
 fn stick() -> Geometry {
     let mut g = Geometry::default();
-    g.part(Surface::Matte).beam(Vec3::new(-0.45, 1.2, 0.0), STICK_END, 0.44, YELLOW);
-    ram(&mut g, Vec3::new(-0.03, 0.8, 0.0), STICK_END + Vec3::new(-0.15, 0.55, 0.0), 0.075);
+    bar(&mut g, Vec3::new(-0.3, 0.75, 0.0), STICK_END, 0.45, 0.38, YELLOW);
+    ram(&mut g, Vec3::new(-0.55, 0.35, 0.0), STICK_END + Vec3::new(-0.3, 0.75, 0.0), 0.07);
     g.part(Surface::Metal).tube_capped(STICK_END - Vec3::Z * 0.3, STICK_END + Vec3::Z * 0.3, 0.07, 8, true, true, STEEL);
     g
 }
