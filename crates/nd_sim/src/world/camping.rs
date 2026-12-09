@@ -85,7 +85,7 @@ impl World {
     }
 
     /// The pitches of a campground on `lot_id`: a grid [`wd::PITCH_SPACING`]
-    /// apart inside the lot (6 m in from its edge), as many as its area
+    /// apart inside the lot (4.5 m in from its edge), as many as its area
     /// holds; camper pads nearest the gate, tents beyond. And the order
     /// they are let in (a shuffle by hash).
     pub(in crate::world) fn lay_pitches(&self, lot_id: LotId, seed: u64) -> (Vec<Pitch>, Vec<u16>) {
@@ -101,7 +101,7 @@ impl World {
             let mut x = lo.x + s * 0.5 + if ((y - lo.y) / s) as i32 % 2 == 1 { s * 0.5 } else { 0.0 };
             while x < hi.x {
                 let p = Vec2::new(x, y);
-                if point_in_polygon(p, poly) && crate::geom::distance_to_outline(p, poly) >= 6.0 && p.distance(gate) > 14.0 {
+                if point_in_polygon(p, poly) && crate::geom::distance_to_outline(p, poly) >= 4.5 && p.distance(gate) > 10.0 {
                     spots.push(p);
                 }
                 x += s;

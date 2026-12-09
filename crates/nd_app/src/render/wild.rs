@@ -41,11 +41,18 @@ fn rgb4(c: [f32; 3]) -> [f32; 4] {
 /// A flat patch following the ground: `n` by `n` quads over a square of
 /// side `size` centred at `c`, `lift` above the ground.
 fn ground_patch(m: &mut MeshData, w: &World, c: SVec2, size: f32, n: usize, lift: f32, col: [f32; 4]) {
+    ground_patch_at(m, w, None, c, size, n, lift, col)
+}
+
+/// [`ground_patch`] on a level pad at `pad` (a campground's lot), or on
+/// the ground with None.
+#[allow(clippy::too_many_arguments)]
+fn ground_patch_at(m: &mut MeshData, w: &World, pad: Option<f32>, c: SVec2, size: f32, n: usize, lift: f32, col: [f32; 4]) {
     let base = m.positions.len() as u32;
     for j in 0..=n {
         for i in 0..=n {
             let p = c + SVec2::new((i as f32 / n as f32 - 0.5) * size, (j as f32 / n as f32 - 0.5) * size);
-            m.positions.push([p.x, w.ground_height(p) + lift, p.y]);
+            m.positions.push([p.x, pad.unwrap_or_else(|| w.ground_height(p)) + lift, p.y]);
             m.normals.push([0.0, 1.0, 0.0]);
             m.colors.push(col);
             m.uvs.push([p.x, -p.y]);
@@ -76,6 +83,12 @@ fn static_key(w: &World) -> u64 {
     h.finish()
 }
 
+/// The height a campground's things stand at: its lot's pad (the
+/// campground's own building is raised to it), else the ground.
+fn camp_pad(w: &World, b: nd_sim::BuildingId) -> Option<f32> {
+    w.buildings.get(b).map(|x| w.lot_pad(x.lot))
+}
+
 /// The pads, rings, park buildings, burnt ground and snags.
 fn static_geometry(w: &World, pal: &nd_procgen::palette::Palette) -> Geometry {
     let mut g = Geometry::default();
@@ -84,10 +97,12 @@ fn static_geometry(w: &World, pal: &nd_procgen::palette::Palette) -> Geometry {
     let timber = rgb4([0.33, 0.23, 0.15]);
     let roof = rgb4([0.16, 0.17, 0.16]);
     let yv = |p: SVec2| w.ground_height(p);
-    for c in w.wild.campgrounds.values() {
+    for (&b, c) in &w.wild.campgrounds {
+        let pad = camp_pad(w, b);
+        let yv = |p: SVec2| pad.unwrap_or_else(|| w.ground_height(p));
         for p in &c.pitches {
             let size = if p.camper { 8.0 } else { 6.5 };
-            ground_patch(g.part(Surface::Dirt), w, p.at, size, 2, 0.06, gravel);
+            ground_patch_at(g.part(Surface::Dirt), w, pad, p.at, size, 2, 0.06, gravel);
             // The fire ring beside it, and a picnic table.
             let f = p.at + SVec2::from_angle(p.facing) * 3.5;
             let y = yv(f);
@@ -188,8 +203,9 @@ fn camp_geometry(w: &World) -> Geometry {
     let mut g = Geometry::default();
     const TENTS: [[f32; 3]; 5] = [[0.55, 0.25, 0.08], [0.18, 0.32, 0.22], [0.12, 0.2, 0.38], [0.45, 0.42, 0.12], [0.3, 0.12, 0.1]];
     for (&b, _) in &w.wild.campgrounds {
+        let pad = camp_pad(w, b);
         for (k, p) in w.taken_pitches(b).iter().enumerate() {
-            let y = w.ground_height(p.at);
+            let y = pad.unwrap_or_else(|| w.ground_height(p.at));
             let along = SVec2::from_angle(p.facing);
             let side = along.perp();
             if p.camper {
@@ -237,6 +253,7 @@ pub(super) fn sync_wild(
     mats: Res<Materials>,
     time: Res<Time>,
     mut st: ResMut<WildRender>,
+    mut stats: ResMut<RenderStats>,
     statics: Query<Entity, With<WildStatic>>,
     camps: Query<Entity, With<WildCamps>>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
@@ -257,7 +274,7 @@ pub(super) fn sync_wild(
             commands.entity(e).despawn();
         }
         let g = static_geometry(w, &assets.palette);
-        spawn_geometry(&mut commands, &mut meshes, &mats, &g, WildStatic);
+        stats.wild[0] = spawn_geometry(&mut commands, &mut meshes, &mats, &g, WildStatic).len();
     }
     let ck = camps_key(w);
     if st.camps_key != Some(ck) || sim.full_rebuild {
@@ -265,22 +282,23 @@ pub(super) fn sync_wild(
         for e in camps.iter() {
             commands.entity(e).despawn();
         }
-        spawn_geometry(&mut commands, &mut meshes, &mats, &camp_geometry(w), WildCamps);
+        stats.wild[1] = spawn_geometry(&mut commands, &mut meshes, &mats, &camp_geometry(w), WildCamps).len();
     }
     // The flames: campfires at night and the cells of a brush fire.
     let cam = camera.iter().next().map(|t| t.translation()).unwrap_or(Vec3::ZERO);
     let cam2 = SVec2::new(cam.x, cam.z);
-    let mut fires: Vec<(SVec2, f32, bool)> = Vec::new();
+    let mut fires: Vec<(SVec2, f32, bool, f32)> = Vec::new();
     for &b in w.wild.campgrounds.keys() {
+        let pad = camp_pad(w, b);
         for p in w.campfires(b) {
             if p.distance(cam2) < FIRE_REACH {
-                fires.push((p, 0.9, false));
+                fires.push((p, 0.9, false, pad.unwrap_or_else(|| w.ground_height(p))));
             }
         }
     }
     for (p, age) in w.wildfire_cells() {
         if p.distance(cam2) < FIRE_REACH * 1.5 {
-            fires.push((p, 5.0 + 4.0 * (1.0 - age), true));
+            fires.push((p, 5.0 + 4.0 * (1.0 - age), true, w.ground_height(p)));
         }
     }
     let (flame_mesh, flame_mat, smoke_mesh, smoke_mat) = st
@@ -317,10 +335,9 @@ pub(super) fn sync_wild(
     }
     let t = time.elapsed_secs();
     let mut ks = 0;
-    for (i, &(p, size, wild)) in fires.iter().enumerate() {
+    for (i, &(p, size, wild, y)) in fires.iter().enumerate() {
         let seed = (p.x * 0.37 + p.y * 0.11).fract() * 10.0;
         let flicker = 0.8 + 0.25 * (t * 9.0 + seed).sin() + 0.12 * (t * 23.0 + seed * 2.0).sin();
-        let y = w.ground_height(p);
         if let Ok((mut tf, mut vis)) = flames.get_mut(st.flames[i]) {
             tf.translation = Vec3::new(p.x, y, p.y);
             tf.scale = Vec3::new(size, size * flicker * if wild { 0.9 } else { 1.0 }, size);
@@ -346,8 +363,9 @@ pub(super) fn sync_wild(
             *vis = Visibility::Hidden;
         }
     }
+    stats.wild[2] = fires.len();
     // Warm lights at the campfires nearest the camera.
-    let mut near: Vec<&(SVec2, f32, bool)> = fires.iter().collect();
+    let mut near: Vec<&(SVec2, f32, bool, f32)> = fires.iter().collect();
     near.sort_by(|a, b| a.0.distance(cam2).total_cmp(&b.0.distance(cam2)));
     near.truncate(MAX_LIGHTS);
     while st.lights.len() < near.len() {
@@ -357,9 +375,9 @@ pub(super) fn sync_wild(
     for (i, &e) in st.lights.iter().enumerate() {
         let Ok((mut tf, mut vis, mut light)) = lights.get_mut(e) else { continue };
         match near.get(i) {
-            Some(&&(p, size, wild)) => {
+            Some(&&(p, size, wild, y)) => {
                 let flicker = 0.85 + 0.15 * (t * 11.0 + i as f32).sin();
-                tf.translation = Vec3::new(p.x, w.ground_height(p) + 1.0 + size * 0.3, p.y);
+                tf.translation = Vec3::new(p.x, y + 1.0 + size * 0.3, p.y);
                 light.intensity = if wild { 400_000.0 } else { 60_000.0 } * flicker;
                 light.range = if wild { 60.0 } else { 18.0 };
                 *vis = Visibility::Inherited;

@@ -544,6 +544,8 @@ pub struct RenderStats {
     pub rocks: [usize; 4],
     pub rock_kinds: Vec<(String, usize)>,
     pub rock_samples: Vec<(String, [f32; 2])>,
+    /// [r34-wild] The wild drawn: static meshes, camp meshes, flames shown, lights lit.
+    pub wild: [usize; 4],
 }
 
 /// [r10-chunk-hitch] What redrew building chunks and what it cost, counted

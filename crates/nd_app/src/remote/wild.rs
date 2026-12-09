@@ -64,6 +64,11 @@ pub(super) fn wild_fire(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         d(a).total_cmp(&d(b))
     });
     let from = from.ok_or("a brush fire starts from a campground's campfire: there is no campground")?;
+    // A dry, windy night for it, if asked (dev).
+    if let Some(r) = cmd.get("risk").and_then(|v| v.as_f64()) {
+        w.wild.risk = (r as f32).clamp(0.0, 1.0);
+        w.weather.wind = w.weather.wind.max(0.8);
+    }
     let id = w.start_wildfire(at, from).ok_or("nothing to burn there")?;
     Ok(json!({ "incident": id, "at": v2(at), "from": key_str(from) }))
 }

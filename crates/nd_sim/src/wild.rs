@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 /// sites a hectare).
 pub const PITCH_AREA: f32 = 300.0;
 /// Spacing of the pitch grid, metres.
-pub const PITCH_SPACING: f32 = 16.0;
+pub const PITCH_SPACING: f32 = 13.0;
 /// Smallest campground: a few pitches round a loop (0.15 ha; small US
 /// public campgrounds run from a handful of sites).
 pub const MIN_AREA: f32 = 1500.0;

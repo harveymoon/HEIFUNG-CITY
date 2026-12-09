@@ -749,6 +749,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
     ] },
     Cmd { name: "wild_fire", aliases: &[], effect: Game, run: wild::wild_fire, help: &[
         ("at", "[x, y] dev: start a brush fire there, as if a campfire of the nearest campground got away; the fire service answers it"),
+        ("risk", "0..1 dev: set the fire risk (and a stiff wind) for it, until the next hourly reading"),
     ] },
     Cmd { name: "park", aliases: &[], effect: Game, run: parks::park, help: &[
         ("building", "any park building of the park"),
