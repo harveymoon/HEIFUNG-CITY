@@ -19,6 +19,8 @@ pub mod builders;
 pub mod catalogue;
 /// [airport] Airports: runways, flights to towns off the map, air cargo.
 pub mod airport;
+/// [r34-offroad] The military base: its steps, footprint, motor pool and events.
+pub mod military;
 pub mod citizens;
 pub mod clock;
 /// [committee] The mayor's AI committee: pool, seats, alerts, proposals.

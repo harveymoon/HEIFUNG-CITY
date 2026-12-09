@@ -331,6 +331,11 @@ impl World {
     if tick % 60 == 29 {
         crate::prof!("hourly_undercroft", self.hourly_undercroft());
     }
+    // [r34-offroad] Mud on the dirt tracks; the military base's hour.
+    if tick % 60 == 31 {
+        crate::prof!("hourly_tracks", self.hourly_tracks());
+        crate::prof!("hourly_military", self.hourly_military());
+    }
     }
 
     /// A vehicle no system claimed reached the end of its route. Wreck tow

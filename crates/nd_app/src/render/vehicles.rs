@@ -478,6 +478,7 @@ pub(super) fn sync_cars(
     let _t = crate::frame_stats::span("sync_cars");
     // [r33-fixes] (r31 review (t)) The frame's time, for easing a bike's lean.
     let dt = time.delta_secs().clamp(0.0, 0.1);
+    let elapsed = time.elapsed_secs();
     let lifted = lifts(*selection);
     vr.ensure_materials(&mut materials);
     let fx_mat = vr.fx.clone().expect("vehicle materials");
@@ -771,13 +772,15 @@ pub(super) fn sync_cars(
         }
         let lift = lift.unwrap_or_else(|| sim.world.car_height_at(car, pos));
         let tunnel = sim.world.car_in_tunnel(car);
+        // [r34-offroad] Bumping along a gravel road or dirt track.
+        let (bob, pitch, rock) = track_bob(traffic, car, *id, elapsed);
         for e in ents.iter().copied().chain(fx) {
             if let Ok((mut tf, depth)) = q.get_mut(e) {
-                tf.translation = Vec3::new(pos.x, lift + 0.05 + if selected { SELECTED_LIFT } else { 0.0 }, pos.y);
+                tf.translation = Vec3::new(pos.x, lift + 0.05 + bob + if selected { SELECTED_LIFT } else { 0.0 }, pos.y);
                 // [r31-fix] A tuned bike's underglow is a pad on the road:
                 // it stays flat while the bike leans over it.
-                let lean = if Some(e) == fx { 0.0 } else { lean };
-                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_x(lean);
+                let lean = if Some(e) == fx { 0.0 } else { lean + rock };
+                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_x(lean) * Quat::from_rotation_z(pitch);
                 if let Some(mut d) = depth.filter(|d| d.0 != tunnel) {
                     d.0 = tunnel;
                 }
@@ -876,6 +879,25 @@ pub(super) fn check_car_bodies(
     if let Some(id) = example {
         warn!("car bodies: {missing} missing, {hidden} hidden, {no_mesh} without a mesh, {far} away from their car, of {} on the road (e.g. {id:?})", w.traffic.cars.len());
     }
+}
+
+/// [r34-offroad] How a vehicle on a gravel road or dirt track bumps: a lift
+/// (m), a pitch and a rock (radians), from the lane's roughness, its speed
+/// and the clock (each vehicle out of step with the next). Nothing on a
+/// paved lane or standing still.
+pub(super) fn track_bob(traffic: &nd_sim::traffic::Traffic, car: &nd_sim::Car, id: CarId, t: f32) -> (f32, f32, f32) {
+    let Some(lane) = car.route.get(car.idx).and_then(|&l| traffic.net.lanes.get(l as usize)) else { return (0.0, 0.0, 0.0) };
+    if !lane.track || car.v < 0.5 {
+        return (0.0, 0.0, 0.0);
+    }
+    let k = lane.rough.clamp(0.0, 1.0) * (car.v / 8.0).clamp(0.2, 1.0);
+    let ph = (slotmap::Key::data(&id).as_ffi() % 997) as f32 * 0.37;
+    // Two frequencies a wheel's bounce and the body's slower heave.
+    let w = t * (5.5 + car.v * 0.4) + ph;
+    let bob = k * (0.035 * (w).sin().abs() + 0.02 * (w * 0.43 + 1.3).sin());
+    let pitch = k * 0.018 * (w * 0.71 + 0.4).sin();
+    let rock = k * 0.022 * (w * 0.53 + 2.1).sin();
+    (bob, pitch, rock)
 }
 
 /// [carlife] Where a car on the road is drawn this frame: the same pose

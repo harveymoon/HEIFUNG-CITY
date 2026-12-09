@@ -257,6 +257,7 @@ fn livery_code(l: Livery) -> u64 {
         Livery::Medical => 9,
         Livery::Fashion => 10,
         Livery::Escort => 11,
+        Livery::Military => 12,
     }
 }
 
@@ -300,6 +301,9 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
         Livery::Medical => ([0.86, 0.88, 0.88], [0.05, 0.55, 0.25], [0.3, 2.6, 0.9]),
         Livery::Fashion => ([0.05, 0.04, 0.05], [0.95, 0.15, 0.55], [2.8, 0.4, 1.8]),
         Livery::Escort => ([0.05, 0.08, 0.22], [0.85, 0.85, 0.88], [0.4, 0.9, 3.0]),
+        // [r34-offroad] Drab olive, black bumpers and trim, a dim amber
+        // convoy light: no insignia.
+        Livery::Military => ([0.16, 0.17, 0.10], [0.05, 0.05, 0.045], [1.6, 0.9, 0.15]),
         // [megacorp] A dark body tinted with the brand, the brand as accent
         // and lit sign.
         Livery::Corp(c, _) => {

@@ -19,6 +19,8 @@
 /// [sound] The mixer, the beds' readout, WAV captures.
 /// [airport] Airports: the list, placing one, the inspector card.
 mod airports;
+/// [r34-offroad] Gravel roads, dirt tracks and the military base.
+mod offroad;
 mod audio;
 mod ctx;
 mod dispatch;

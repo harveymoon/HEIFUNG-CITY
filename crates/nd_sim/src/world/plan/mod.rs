@@ -173,7 +173,7 @@ fn same_layout(a: &RoadNetwork, b: &RoadNetwork) -> bool {
         && a.segments.len() == b.segments.len()
         && a.rings == b.rings
         && a.nodes.iter().zip(&b.nodes).all(|(x, y)| x.pos.distance(y.pos) <= SAME_PLACE && (x.level - y.level).abs() <= SAME_PLACE && x.segments == y.segments)
-        && a.segments.iter().zip(&b.segments).all(|(x, y)| x.a == y.a && x.b == y.b && x.lanes_fwd == y.lanes_fwd && x.lanes_bwd == y.lanes_bwd && x.alive == y.alive && x.kind == y.kind && x.ring == y.ring && x.ramp == y.ramp && x.car_only == y.car_only)
+        && a.segments.iter().zip(&b.segments).all(|(x, y)| x.a == y.a && x.b == y.b && x.lanes_fwd == y.lanes_fwd && x.lanes_bwd == y.lanes_bwd && x.alive == y.alive && x.kind == y.kind && x.ring == y.ring && x.ramp == y.ramp && x.car_only == y.car_only && x.surface == y.surface)
 }
 
 /// Lots bucketed by the cells their bounding boxes cover, so "which new

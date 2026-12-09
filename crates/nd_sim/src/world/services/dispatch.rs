@@ -298,7 +298,7 @@ impl World {
         sides(from)
             .into_iter()
             .flat_map(|a| ends.iter().map(move |b| (a, *b)))
-            .filter_map(|(a, b)| net.find_route(from.0, a, to.0, b))
+            .filter_map(|(a, b)| net.find_route_for(from.0, a, to.0, b, true))
             .filter(|r| !r.0.is_empty())
             .min_by(|a, b| length(a).total_cmp(&length(b)))
     }

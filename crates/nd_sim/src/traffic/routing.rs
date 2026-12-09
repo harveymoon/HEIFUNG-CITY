@@ -166,6 +166,8 @@ impl LaneNetwork {
             return None;
         }
         let rooms = self.room.get(self);
+        // [r34-offroad] A bus line keeps off the tracks.
+        let tracks = self.track_rule(start, goal, false);
         // Metres to the end of each lane reached, and the lane before.
         let mut dist = vec![f32::INFINITY; n];
         let mut came = vec![LaneId::MAX; n];
@@ -181,7 +183,7 @@ impl LaneNetwork {
             let lane = &self.lanes[l as usize];
             let ahead = lane.next.iter().filter(|&&c| {
                 let c = &self.lanes[c as usize];
-                c.permitted && !c.uturn && !c.turnaround
+                c.permitted && !c.uturn && !c.turnaround && tracks.step(c).is_some()
             });
             let steps = ahead.map(|&c| (c, self.lanes[c as usize].length, false));
             let (ring, room) = rooms.lanes.get(l as usize).copied().unwrap_or_else(|| self.lane_room(l));
@@ -394,6 +396,8 @@ impl LaneNetwork {
     #[allow(clippy::too_many_arguments)]
     fn route_search_in(&self, sc: &mut SearchScratch, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, to: Vec2, d: &Detour, alt: bool) -> (Option<(Vec<LaneId>, f32)>, usize, bool) {
         let tolls = d.tolls;
+        // [r34-offroad] Who may drive the tracks on this search.
+        let tracks = self.track_rule(start, goal, d.offroad);
         // [r15-lots] (F10) Or the goal is in a pocket and the caller may go in.
         let start_trapped = self.trap.get(start as usize).copied().unwrap_or(false) || (d.into_traps && self.trap.get(goal as usize).copied().unwrap_or(false));
         let mut open = BinaryHeap::new();
@@ -536,12 +540,15 @@ impl LaneNetwork {
                 if !start_trapped && self.trap.get(next as usize).copied().unwrap_or(false) {
                     continue;
                 }
+                // [r34-offroad] Onto a gravel road or dirt track only as the
+                // vehicle and its trip allow.
+                let Some(track_k) = tracks.step(&self.lanes[next as usize]) else { continue };
                 // Changing onto the goal lane from the start puts the car
                 // level with where it is: the goal must not be behind that.
                 if lane == start && next == goal && here.is_beside(next) && s_end < s_start + 1.0 {
                     continue;
                 }
-                let cost = gl + step + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
+                let cost = gl + step * track_k + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
                 if sc.g(next).map_or(true, |old| cost < old) {
                     let hn = bound(next);
                     if hn == f32::INFINITY {
@@ -734,11 +741,73 @@ pub struct Detour<'a> {
     /// [r25-buses] Never a U-turn nor a dead end's turning circle (a bus
     /// line's legs and a bus's re-plans).
     pub no_turnback: bool,
+    /// [r34-offroad] An off-road capable vehicle (`vehicle::offroad_capable`):
+    /// it may drive gravel roads and dirt tracks (`Lane::track`) like any
+    /// street. Any other keeps off them unless it starts or ends on one,
+    /// and then drives as little of them as it can (`TRACK_ACCESS_COST`).
+    pub offroad: bool,
 }
 
 impl Detour<'static> {
     /// The plain search: nothing avoided, the usual weights.
-    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false, no_turnback: false };
+    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false, no_turnback: false, offroad: false };
+}
+
+/// [r34-offroad] What a search may make of a gravel road's or dirt track's
+/// lanes (`Lane::track`): every vehicle off-road capable drives them as any
+/// street (bar their low limit); any other only when the trip starts or
+/// ends on one (a home or farm up a track), weighed `TRACK_ACCESS_COST`
+/// times, so it drives the least of them it can and never cuts through.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrackRule {
+    /// None: never onto a track; else the weight of a step onto one.
+    on_track: Option<f32>,
+}
+
+/// [r34-offroad] The weight on a track step for a vehicle that is not off-road
+/// capable going to or from a place on one.
+pub const TRACK_ACCESS_COST: f32 = 4.0;
+
+impl TrackRule {
+    /// The weight of a step onto `lane` (1 for any lane not a track), or
+    /// None where it may not go.
+    #[inline]
+    pub(crate) fn step(&self, lane: &Lane) -> Option<f32> {
+        if lane.track { self.on_track } else { Some(1.0) }
+    }
+}
+
+impl LaneNetwork {
+    /// [r34-offroad] The track rule of a search from `start` to `goal`.
+    pub(crate) fn track_rule(&self, start: LaneId, goal: LaneId, offroad: bool) -> TrackRule {
+        let on = |l: LaneId| self.lanes.get(l as usize).is_some_and(|l| l.track);
+        TrackRule {
+            on_track: if offroad {
+                Some(1.0)
+            } else if on(start) || on(goal) {
+                Some(TRACK_ACCESS_COST)
+            } else {
+                None
+            },
+        }
+    }
+
+    /// [r34-offroad] `find_route` for a vehicle that may (`offroad`) drive
+    /// the gravel roads and dirt tracks.
+    pub fn find_route_for(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
+        if !offroad {
+            return self.find_route(from_seg, from, to_seg, to);
+        }
+        let (start, s_start, _) = self.nearest_lane_on(from_seg, from)?;
+        let (goal, s_end, _) = self.nearest_lane_on(to_seg, to)?;
+        self.route_search(start, s_start, goal, s_end, &Detour { offroad: true, ..Detour::PLAIN })
+    }
+
+    /// [r34-offroad] `route_lanes` for a vehicle that may (`offroad`) drive
+    /// the tracks.
+    pub fn route_lanes_for(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
+        self.route_search(start, s_start, goal, s_end, &Detour { offroad, ..Detour::PLAIN })
+    }
 }
 
 thread_local! {
@@ -1042,15 +1111,22 @@ impl Traffic {
     /// destination, keeping its place in the lane. False when no route
     /// exists (the destination is behind it on its own lane, say).
     pub(super) fn replan_from_here(&mut self, id: CarId) -> bool {
-        let (here, s, goal, s_end, avoid, bus) = {
+        let (here, s, goal, s_end, avoid, bus, offroad) = {
             let c = &self.cars[id];
-            (c.route[c.idx], c.s, *c.route.last().expect("route[idx] is there"), c.s_end, c.avoided.iter().map(|&(l, _)| l).collect::<Vec<_>>(), c.bus.is_some())
+            (c.route[c.idx], c.s, *c.route.last().expect("route[idx] is there"), c.s_end, c.avoided.iter().map(|&(l, _)| l).collect::<Vec<_>>(), c.bus.is_some(), c.offroad())
         };
         // [r2-traffic] Queues weighed, turning back costed, and not back
         // into what it gave up on (with no way round those, any way).
         // [r25-buses] A bus never turns back while another way exists.
-        let replan = if bus { self.net.route_replan_bus(here, s, goal, s_end, &avoid, None) } else { self.net.route_replan(here, s, goal, s_end, &avoid, None) };
-        let found = replan.or_else(|| self.net.route_lanes(here, s, goal, s_end));
+        // [r34-offroad] An off-road vehicle may go round by the tracks.
+        let replan = if bus {
+            self.net.route_replan_bus(here, s, goal, s_end, &avoid, None)
+        } else if offroad {
+            self.net.route_search(here, s, goal, s_end, &Detour { lanes: &avoid, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, offroad: true, ..Detour::PLAIN })
+        } else {
+            self.net.route_replan(here, s, goal, s_end, &avoid, None)
+        };
+        let found = replan.or_else(|| self.net.route_lanes_for(here, s, goal, s_end, offroad));
         // [insight] For the history.
         self.note_replan(id, crate::insight::Why::Stuck, None, found.as_ref().map(|r| &r.0[..]));
         let Some((route, _, _)) = found else { return false };
@@ -1079,7 +1155,8 @@ impl Traffic {
         let c = self.cars.get(id)?;
         let (here, s) = (c.route[c.idx], c.s);
         let bus = c.bus.is_some().then(|| self.net.route_lanes_no_turnback(here, s, goal, s_end)).flatten();
-        bus.or_else(|| self.net.route_lanes(here, s, goal, s_end)).map(|r| r.0)
+        // [r34-offroad] An off-road vehicle may take the tracks.
+        bus.or_else(|| self.net.route_lanes_for(here, s, goal, s_end, c.offroad())).map(|r| r.0)
     }
 
     /// [carlife] Metres a car would drive on `route` (from where it stands

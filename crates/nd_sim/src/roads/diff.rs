@@ -27,7 +27,7 @@ fn piece_key(net: &RoadNetwork, s: &Segment) -> PieceKey {
         None => 0,
         Some(false) => 1,
         Some(true) => 2,
-    }) << 9);
+    }) << 9) | ((s.surface as u16) << 11);
     if ka <= kb {
         ([ka[0], ka[1], ka[2], kb[0], kb[1], kb[2]], s.lanes_fwd, s.lanes_bwd, flags)
     } else {

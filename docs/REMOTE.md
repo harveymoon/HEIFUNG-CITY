@@ -110,7 +110,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -2343,6 +2343,24 @@ Events in the log (`events`): `IncidentStarted`, `EmergencyCall`, `UnitDispatche
 `airlift {car}` (alias `chinook`): a heavy-lift helicopter flies in, slings the vehicle (an id
 on the road) and flies it away (a resident's car to the pound); it costs the treasury. Returns
 `airlift`, `at`, `from`, `to`, `pound`, `hook_tick`, `end_tick`.
+
+### Gravel roads and dirt tracks [r34-offroad]
+
+The Road tool's Surface dial (Paved, Gravel road, Dirt track; also `tool {road_type: "Gravel road"}`
+or `"Dirt track"`, and the Build window's two road items) draws a street of one lane each way with no
+kerbs, pavements, paint or lamps: 40 km/h on gravel, 25 km/h on dirt, rough (vehicles bob, dust behind
+them in the dry; a dirt track rides rougher still in the rain). Only off-road vehicles drive it (4x4s,
+pickups, SUVs, tippers, flatbeds, mixers, tow trucks, emergency and military vehicles); any other
+vehicle routes round it and drives one only to or from a place on it. A parcel fronting only tracks
+zones homes, industry or a park, never in an upmarket district; land along one is cheaper and its lots
+stay Low tier. Households living up one buy a pickup or an SUV.
+
+`tracks` (alias `gravel_roads`) lists them: `tracks` [{`way`, `surface`, `label`, `metres`, `lanes`,
+`limit_kmh`, `muddy`, `pave_cost`, `who`}], `muddy`, `rules`.
+`add_track {points: [[x,y],...], surface: gravel|dirt}` lays one now (returns `way`, `surface`,
+`pieces`, `pave_cost`). `pave {at: [x,y]} | {way}` (alias `pave_track`; `check: true` for the cost
+only) paves the track there into a street at `PAVE_COST_PER_M_LANE` (55) a metre and lane: returns
+`way`, `message`, `treasury`. The Edit tool's Road Upgrade pane has the same Pave button.
 
 ### Emergency units and the fire scene [fire-scene]
 

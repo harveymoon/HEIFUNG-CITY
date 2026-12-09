@@ -939,6 +939,20 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("car", "a vehicle id on the road: a heavy-lift helicopter flies in, slings it and flies it away (a resident's car to the pound); costs the treasury"),
         ("returns", "airlift, at, from, to, pound, hook_tick, end_tick"),
     ] },
+    Cmd { name: "tracks", aliases: &["gravel_roads"], effect: Read, run: offroad::tracks, help: &[
+        ("", "[r34-offroad] every gravel road and dirt track: way, surface, label, metres, lanes, limit_kmh, muddy, pave_cost, who may drive it; muddy (rain on the dirt tracks); rules (limits, who, zoning, land value, pave cost)"),
+    ] },
+    Cmd { name: "add_track", aliases: &[], effect: Game, run: offroad::add_track, help: &[
+        ("points", "[[x,y],...]: a gravel road or dirt track (one lane each way) laid now, as the Road tool's Surface dial draws one"),
+        ("surface", "gravel (default) | dirt"),
+        ("returns", "way, surface, pieces, pave_cost"),
+    ] },
+    Cmd { name: "pave", aliases: &["pave_track"], effect: Game, run: offroad::pave, help: &[
+        ("at", "[x,y]: the gravel road or dirt track nearest (within 12 m) is paved into a street (kerbs, pavements, asphalt) at a cost from the treasury"),
+        ("way", "or the way's number (tracks lists them)"),
+        ("check", "true: only the cost"),
+        ("returns", "way, message, treasury (check: way, surface, pave_cost)"),
+    ] },
     Cmd { name: "parking_price", aliases: &[], effect: Game, run: city::parking_price, help: &[
         ("building", "id of a parking lot the city runs"),
         ("price", "the fee, 0..50"),

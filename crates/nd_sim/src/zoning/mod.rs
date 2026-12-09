@@ -120,6 +120,13 @@ impl LandUse {
         matches!(self, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment | LandUse::Park)
     }
 
+    /// [r34-offroad] May line a gravel road or dirt track (Harvey 2026-12-03:
+    /// low-tier uses only): homes (cabins, rural homes, farmhouses),
+    /// industry (farms, quarries, works yards) and parks (campgrounds).
+    pub fn fronts_tracks(self) -> bool {
+        matches!(self, LandUse::Residential | LandUse::Industrial | LandUse::Park)
+    }
+
     /// Homes and parks may line a footpath; everything else needs a street.
     pub fn fronts_paths(self) -> bool {
         matches!(self, LandUse::Residential | LandUse::Park)

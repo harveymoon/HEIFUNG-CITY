@@ -95,6 +95,9 @@ impl World {
     pub fn lot_value(&self, lot: LotId) -> f32 {
         let Some(l) = self.lots.get(lot) else { return 0.3 };
         let base = self.land_value.for_use(l.center, l.land_use);
+        // [r34-offroad] A lot on a gravel road or dirt track is worth no more
+        // than the Low tier's land (`tracks::TRACK_LOT_CAP`).
+        let base = if !self.way_surfaces.is_empty() && self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_track()) { base.min(super::tracks::TRACK_LOT_CAP) } else { base };
         if self.dirty.is_empty() {
             return base;
         }

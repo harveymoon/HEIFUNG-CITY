@@ -1275,6 +1275,16 @@ pub struct World {
     /// crews go to work. Not saved.
     #[serde(skip)]
     builder_sites: BTreeMap<BuildingId, Vec<BuildingId>>,
+    /// [r34-offroad] The surface of each way of the plan drawn as a gravel
+    /// road or dirt track, by its gesture number (`Segment::way`); every
+    /// other way is paved. Old saves load with none (`world/tracks.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub way_surfaces: BTreeMap<u64, crate::roads::WaySurface>,
+    /// [r34-offroad] The military base, if one is placed: its upgrade
+    /// step, footprint, motor pool, events and fee (`crate::military`,
+    /// `world/military.rs`). Old saves load with none.
+    #[serde(default)]
+    pub military: crate::military::Military,
 }
 
 impl World {
@@ -1434,6 +1444,8 @@ impl World {
             stress: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
+            way_surfaces: BTreeMap::new(),
+            military: Default::default(),
         };
         let on_site = site.is_some();
         w.landscape.set(site.unwrap_or_else(|| Landscape::new(&w.config.landscape)));
@@ -1619,3 +1631,11 @@ pub(crate) fn legacy_save_text() -> String {
 
 /// [r31-island] (PT31-1) Ground cleared of the wild trees and scrub for what is built on it.
 mod clearings;
+/// [r34-offroad] Gravel roads and dirt tracks: their surface per way, who
+/// may drive them, the land along them, paving one.
+pub mod tracks;
+#[cfg(test)]
+mod tracks_tests;
+/// [r34-offroad] The military base: placed, upgraded, its motor pool,
+/// events, fee and noise.
+pub mod military;

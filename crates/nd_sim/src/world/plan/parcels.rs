@@ -740,6 +740,10 @@ impl World {
         if let Some(why) = p.refusal(lu) {
             return Some(why);
         }
+        // [r34-offroad] Along a track in an upmarket district: nothing.
+        if let Some(why) = self.track_refusal(i) {
+            return Some(why);
+        }
         // [land-assembly] Backland nothing in front takes in is zoned all the
         // same (Harvey 2026-10-15, replacing flag G5's refusal): a landlocked
         // lot, built on once a company on a road plot beside it joins it to

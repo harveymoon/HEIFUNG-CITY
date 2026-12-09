@@ -70,7 +70,7 @@ pub mod stuck;
 use stuck::Rung;
 
 pub use crosswalk::{Hold, PedTraffic, LEADING_WALK_S, PED_CLEARANCE};
-pub use routing::{lane_landmarks, set_lane_landmarks, Detour};
+pub use routing::{lane_landmarks, set_lane_landmarks, Detour, TRACK_ACCESS_COST};
 #[cfg(any(test, feature = "probes"))]
 pub use routing::{landmark_build_stats, no_way_back_stats, record_route_searches, route_search_stats, take_capped_searches, take_route_samples};
 pub use remap::CarryReport;

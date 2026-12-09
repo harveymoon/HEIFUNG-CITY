@@ -97,6 +97,27 @@ pub fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, sid: nd
             }
         });
     }
+    // [r34-offroad] A gravel road or dirt track: who drives it, paving it.
+    if let Some(seg) = w.roads.try_segment(sid).filter(|s| s.is_track()) {
+        let (surface, way) = (seg.surface, seg.way);
+        section(ui, &surface.label().to_uppercase());
+        hint(ui, &format!(
+            "{} km/h and rough. Off-road vehicles only (4x4s, pickups, SUVs, farm and quarry lorries, tow trucks, emergency and military); other traffic goes round, except to a place on it. Only homes, works and campgrounds zone along it.{}",
+            surface.speed_limit().map_or(0.0, |v| v * 3.6).round(),
+            if surface == nd_sim::roads::WaySurface::Dirt && w.tracks_muddy() { " Mud now: slower still." } else { "" }
+        ));
+        if let Some(g) = way.map(nd_sim::GestureId) {
+            let cost = w.pave_cost(g);
+            if ui.button(format!("Pave into a street (${cost:.0})")).on_hover_text("Kerbs, pavements and asphalt along the whole way: every vehicle may use it and its lots may take any use.").clicked() {
+                let msg = match sim.world.pave_way(g) {
+                    Ok(m) => format!("{m}."),
+                    Err(e) => format!("Not paved: {e}."),
+                };
+                return Some(msg);
+            }
+        }
+    }
+    let w = &sim.world;
     if card.run.len() > 1 {
         hint(ui, &format!("Piece {} of {} between junctions ({:.0} m in all; the rest traced faintly). Figures are for this piece.", card.run_index + 1, card.run.len(), card.run_length));
     }

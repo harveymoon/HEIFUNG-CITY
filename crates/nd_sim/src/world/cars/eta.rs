@@ -294,7 +294,8 @@ impl World {
     pub(in crate::world) fn car_trip_eta(&self, driver: CitizenId, vid: VehicleId, target: BuildingId, door: Vec2, lots: bool, either: bool, fresh: &mut EtaFresh) -> Option<(f32, ParkPlan)> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let from = self.spot_exit(&spot)?;
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either);
+        let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
         let secs = self.config.traffic_seconds_per_tick.max(0.1);
         let plan = crate::prof!("plan_parking", self.plan_parking(driver, target, door, lots, spot.building))?;
         if let Some(s) = self.drive_eta_secs(from, plan.stop, profile, fresh) {

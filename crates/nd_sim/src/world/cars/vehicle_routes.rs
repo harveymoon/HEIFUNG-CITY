@@ -30,7 +30,8 @@ impl World {
         // [r33-traffic] (Step 8.3) The route its driver's ETA timed
         // (`plan_route`); [r22-traffic] not off a ferry's deck or lanes to
         // the far side (they have their own way out).
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either);
+        let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
         let (route, s0, s1) = self.plan_route(RouteRequest { from: (fseg, fpt), to: (to_seg, to_pt), profile })?;
         let across = self.traffic.net.nearest_lane_on(fseg, fpt).is_some_and(|(l, _, _)| l != route[0]);
         let car = self.launch(vid, spot, route, s0, s1, driver, errand)?;

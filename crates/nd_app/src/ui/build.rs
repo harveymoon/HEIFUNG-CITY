@@ -24,7 +24,7 @@ use crate::tools::{Tool, ToolState, TransitMode, ROAD_PRESETS};
 /// is drawn (in the options): a lane or an avenue is a street of 1 or 3
 /// lanes each way, a highway ramp a one-way road of one lane, a tunnel any
 /// road deep enough. The special roads stamp a layout of their own.
-const ROADS: [&str; 7] = ["Path", "Street", "On-ramp", "Highway", "Interchange", "Roundabout", "Crosswalk"];
+const ROADS: [&str; 9] = ["Path", "Street", "On-ramp", "Highway", "Gravel road", "Dirt track", "Interchange", "Roundabout", "Crosswalk"];
 
 /// A section of the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1118,6 +1118,11 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
         Item::Road("Tunnel") => {
             icons::road(painter, r, RoadKind::Street, 2, 2, col);
             painter.rect_stroke(r.shrink(r.width() * 0.08), r.width() * 0.3, egui::Stroke::new(1.5, Color32::from_rgb(170, 160, 150)), egui::StrokeKind::Inside);
+        }
+        Item::Road(label) if crate::tools::track_type(label).is_some() => {
+            // [r34-offroad] A two-lane road in gravel's or dirt's colour.
+            let dirt = if label.starts_with("Dirt") { Color32::from_rgb(150, 112, 70) } else { Color32::from_rgb(168, 160, 142) };
+            icons::road(painter, r, RoadKind::Street, 1, 1, dirt);
         }
         Item::Road(label) => {
             if let Some((k, f, b, _)) = crate::tools::preset_values(label) {
