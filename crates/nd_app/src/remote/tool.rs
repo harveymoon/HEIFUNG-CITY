@@ -154,17 +154,20 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                     t.land_use = nd_sim::LandUse::Park;
                     t.beach = true;
                     t.nature = false;
+                    t.national = false;
                 }
                 // [r19-nature] "nature": parks painted as nature parks
                 None if is_nature(kind) => {
                     t.land_use = nd_sim::LandUse::Park;
                     t.beach = false;
                     t.nature = true;
+                    t.national = is_national(kind);
                 }
                 None => {
                     t.set_zone_use(land_use_of(kind)?);
                     t.beach = false;
                     t.nature = false;
+                    t.national = false;
                 }
             },
             Tool::District => {
@@ -195,6 +198,7 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             t.set_zone_use(if beach || nature { nd_sim::LandUse::Park } else { land_use_of(lu)? });
             t.beach = beach;
             t.nature = nature;
+            t.national = is_national(lu);
             t.unzone = false;
         }
     }
@@ -345,5 +349,10 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
 
 /// [r19-nature] A nature park, by name ("nature", "nature_park", "nature park").
 pub(super) fn is_nature(s: &str) -> bool {
-    matches!(s.trim().to_ascii_lowercase().as_str(), "nature" | "nature_park" | "nature park" | "naturepark")
+    matches!(s.trim().to_ascii_lowercase().as_str(), "nature" | "nature_park" | "nature park" | "naturepark") || is_national(s)
+}
+
+/// [r34-wild] A National Park, by name ("national", "national_park", "national park").
+pub(super) fn is_national(s: &str) -> bool {
+    matches!(s.trim().to_ascii_lowercase().as_str(), "national" | "national_park" | "national park" | "nationalpark")
 }

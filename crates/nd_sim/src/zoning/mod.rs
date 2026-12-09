@@ -261,6 +261,9 @@ pub struct LotShore {
     /// never levelled or walled (`landscape::Ground::build_with`). Kept
     /// here with the beach flag, the other park sub-zone.
     pub nature: bool,
+    /// [r34-wild] A National Park (`wild::NATIONAL_SUBZONE`): a nature
+    /// park that is protected land (`world/national_park.rs`).
+    pub national: bool,
 }
 
 impl LotShore {

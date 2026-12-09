@@ -98,6 +98,9 @@ impl World {
         crate::prof!("step_fishing", self.step_fishing());
         // [ferries] Day trips out, and anyone stranded abroad.
         crate::prof!("step_ferry_people", self.step_ferry_people());
+        // [r34-wild] Camping trips, the fire risk and any wildfire.
+        crate::prof!("step_camping", self.step_camping());
+        crate::prof!("step_wild", self.step_wild());
         // [ferry-islands] The last boat gone, and riders left aboard.
         crate::prof!("step_ferry_piers", self.step_ferry_piers());
         crate::prof!("step_cargo_hubs", self.step_cargo_hubs());
@@ -215,6 +218,8 @@ impl World {
         // [stories] late licences, noise, heritage grants
         crate::prof!("daily_stories", self.daily_stories());
         crate::prof!("daily_tourism", self.daily_tourism());
+        // [r34-wild] Campgrounds' nights and National Parks' books.
+        crate::prof!("daily_wild", self.daily_wild());
         crate::prof!("daily_airports", self.daily_airports());
         // [waterfront] beach tallies, and the households near a good one
         crate::prof!("daily_shore", self.daily_shore());

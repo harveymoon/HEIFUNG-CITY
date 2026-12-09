@@ -418,7 +418,10 @@ impl LandColours {
             let c = mix(pick(k), pick(k + 1), smoothstep(0.88, 1.0, f));
             mul(mix(c, self.rock, 0.25), 0.85 + 0.3 * s.v)
         } else {
-            mul(self.rock, 0.72 + 0.4 * s.v)
+            // Granite: exfoliation sheets a few metres apart, faintly
+            // banded, mottled by the noise; darker than the bare ground.
+            let sheet = 0.93 + 0.07 * ((h - self.base) / 7.0 + s.v * 2.0).sin();
+            mul(self.rock, (0.58 + 0.34 * s.v) * sheet)
         };
         let scree = mix(mul(face, 1.12), flat, 0.35 + 0.2 * s.v);
         let out = mix(flat, scree, s.talus.clamp(0.0, 1.0) * 0.85);

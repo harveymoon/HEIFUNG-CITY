@@ -433,6 +433,12 @@ mod pressure;
 mod waterfront;
 /// [attractions] Landmark attractions: placement rules, grounds, visits.
 mod attractions;
+/// [r34-wild] Campgrounds, National Parks and wildfire (`crate::wild`).
+mod camping;
+mod national_park;
+mod wildfire;
+#[cfg(test)]
+mod wild_tests;
 /// [dams] (H1) Hydro dam walls drawn bank to bank; no road on a dam.
 mod dams;
 /// [parks] (D5) Parks run down and cleaned up; nature preserves.
@@ -1207,6 +1213,10 @@ pub struct World {
     /// (`crate::attractions`, `world/attractions.rs`). Old saves load with none.
     #[serde(default)]
     pub attractions: crate::attractions::Attractions,
+    /// [r34-wild] Campgrounds, National Parks and wildfire (`crate::wild`).
+    /// Old saves load with none.
+    #[serde(default)]
+    pub wild: crate::wild::Wild,
     /// [dams] (H1) Dam walls the player drew for hydro plants, and the
     /// plants waiting for theirs (`world/dams.rs`). Old saves load with none:
     /// their plants keep the automatic arch.
@@ -1419,6 +1429,7 @@ impl World {
             games: Default::default(),
             airlifts: Vec::new(),
             attractions: Default::default(),
+            wild: Default::default(),
             dams: Default::default(),
             parks: Default::default(),
             insight: Default::default(),

@@ -93,6 +93,9 @@ pub enum Item {
     /// [r19-nature] Paint nature parks: the ground left as it lies, trails,
     /// woodland and a viewpoint (the Zone tool, a park sub-zone).
     NaturePark,
+    /// [r34-wild] Paint a National Park: protected nature with lookouts,
+    /// cabins, a visitor centre and rangers (the Zone tool, a park sub-zone).
+    NationalPark,
     /// Paint districts (the District tool).
     District,
     /// Anything the Buildings tool places (services at their middle tier;
@@ -117,6 +120,7 @@ impl Item {
             Item::Zone(LandUse::Park) => "Park".into(),
             Item::Beach => "Public beach".into(),
             Item::NaturePark => "Nature park".into(),
+            Item::NationalPark => "National Park".into(),
             Item::Zone(lu) => lu.label().to_string(),
             Item::District => "Paint districts".into(),
             // [plant-groups] Solar and wind are sized to the lot: no flat MW
@@ -267,6 +271,7 @@ fn make_groups(cat: Cat) -> Vec<Group> {
             add("Parks", Item::Zone(LandUse::Park));
             add("Parks", Item::Beach);
             add("Parks", Item::NaturePark);
+            add("Parks", Item::NationalPark);
         }
         Cat::Districts => add("Districts", Item::District),
         Cat::Transit => {
@@ -316,6 +321,8 @@ pub fn current_item(t: &ToolState) -> Option<Item> {
         }),
         Tool::Zone => Some(if t.beach && t.land_use == LandUse::Park {
             Item::Beach
+        } else if t.nature && t.national && t.land_use == LandUse::Park {
+            Item::NationalPark
         } else if t.nature && t.land_use == LandUse::Park {
             Item::NaturePark
         } else {
@@ -343,7 +350,7 @@ fn cat_of(item: Item) -> Cat {
         Item::Road(_) => Cat::Roads,
         Item::Track | Item::RailPiece(_) => Cat::Rail,
         Item::Zone(LandUse::Park) => Cat::Parks,
-        Item::Beach | Item::NaturePark => Cat::Parks,
+        Item::Beach | Item::NaturePark | Item::NationalPark => Cat::Parks,
         Item::Zone(_) => Cat::Zoning,
         Item::District => Cat::Districts,
         Item::BusLines | Item::MetroLines | Item::CableLines => Cat::Transit,
@@ -355,7 +362,7 @@ fn cat_of(item: Item) -> Cat {
 pub fn activate(item: Item, t: &mut ToolState) {
     let tool = match item {
         Item::Road(_) | Item::Track => Tool::Road,
-        Item::Zone(_) | Item::Beach | Item::NaturePark => Tool::Zone,
+        Item::Zone(_) | Item::Beach | Item::NaturePark | Item::NationalPark => Tool::Zone,
         Item::District => Tool::District,
         Item::Place(_) => Tool::Buildings,
         Item::RailPiece(_) => Tool::Rail,
@@ -389,18 +396,28 @@ pub fn activate(item: Item, t: &mut ToolState) {
             t.unzone = false;
             t.beach = false;
             t.nature = false;
+            t.national = false;
         }
         Item::Beach => {
             t.land_use = LandUse::Park;
             t.unzone = false;
             t.beach = true;
             t.nature = false;
+            t.national = false;
         }
         Item::NaturePark => {
             t.land_use = LandUse::Park;
             t.unzone = false;
             t.beach = false;
             t.nature = true;
+            t.national = false;
+        }
+        Item::NationalPark => {
+            t.land_use = LandUse::Park;
+            t.unzone = false;
+            t.beach = false;
+            t.nature = true;
+            t.national = true;
         }
         Item::District => {}
         Item::Place(p) => {
@@ -1140,6 +1157,19 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
             painter.line_segment([top, egui::pos2(top.x, inner.center().y + inner.height() * 0.1)], egui::Stroke::new(1.5, Color32::from_gray(60)));
             painter.circle_filled(top, inner.width() * 0.2, Color32::from_rgb(230, 70, 60));
         }
+        Item::NationalPark => {
+            // A red cliff under a pale sky, a pine at its foot.
+            let inner = r.shrink(r.width() * 0.12);
+            let (l, rr, t, bt) = (inner.min.x, inner.max.x, inner.min.y, inner.max.y);
+            let mesa = vec![egui::pos2(l, bt), egui::pos2(l + inner.width() * 0.12, t + inner.height() * 0.3), egui::pos2(l + inner.width() * 0.62, t + inner.height() * 0.3), egui::pos2(rr, bt)];
+            painter.add(egui::Shape::convex_polygon(mesa, Color32::from_rgb(170, 84, 48), egui::Stroke::NONE));
+            for k in 1..4 {
+                let y = t + inner.height() * (0.3 + 0.17 * k as f32);
+                painter.line_segment([egui::pos2(l + inner.width() * 0.08, y), egui::pos2(l + inner.width() * (0.66 + 0.1 * k as f32), y)], egui::Stroke::new(1.0, Color32::from_rgb(120, 58, 34)));
+            }
+            let pine = vec![egui::pos2(rr - inner.width() * 0.2, t + inner.height() * 0.35), egui::pos2(rr - inner.width() * 0.05, bt), egui::pos2(rr - inner.width() * 0.35, bt)];
+            painter.add(egui::Shape::convex_polygon(pine, Color32::from_rgb(40, 82, 52), egui::Stroke::NONE));
+        }
         Item::NaturePark => {
             // A green hill, a trail zig-zagging up it, two dark trees.
             let inner = r.shrink(r.width() * 0.12);
@@ -1265,6 +1295,11 @@ fn live(ui: &mut egui::Ui, p: &mut UiCtx, item: Item) {
             out.push(("beaches", format!("{n} ({open} open and reachable) · {} on the sand now", w.shore.bathers())));
         }
         Item::NaturePark => out.push(("nature park plots", format!("{}", w.lots.values().filter(|l| l.shore.nature).count()))),
+        Item::NationalPark => {
+            out.push(("national parks", format!("{} ({} plots)", w.wild.parks.len(), w.lots.values().filter(|l| l.shore.national).count())));
+            out.push(("fees", format!("${:.0} entry, ${:.0} a cabin night, to the city", nd_sim::wild::ENTRY_FEE, nd_sim::wild::CABIN_FEE)));
+            out.push(("protected", "no building but campgrounds; only park roads (a lane each way) and trails".to_string()));
+        }
         Item::BusLines => {
             let t = &w.economy.transit;
             out.push(("network", format!("{} lines · {} depots for {} buses", w.transit.routes.len(), t.depots, t.depot_capacity)));
@@ -1437,6 +1472,11 @@ pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
             let m2 = if s.surface() { nd_sim::enforcement::SURFACE_M2_PER_SPACE } else { nd_sim::enforcement::DECK_M2_PER_SPACE };
             out.push(("spaces", format!("one per {m2:.0} m² of plot{}", if s.surface() { "" } else { " on every deck" })));
             out.push(("fee", format!("${:.2} a visit (you can change it)", s.default_price())));
+        }
+        Placeable::Campground => {
+            out.push(("pitches", format!("one per {:.0} m² of plot, up to {}", nd_sim::wild::PITCH_AREA, nd_sim::wild::MAX_PITCHES)));
+            out.push(("fee", format!("${:.0} a pitch a night, to the city", nd_sim::wild::NIGHT_FEE)));
+            out.push(("needs", "a walking path or trail beside it".to_string()));
         }
         Placeable::BikePark(s) => {
             let a = s.min_area() * 3.0;

@@ -63,6 +63,7 @@ fn keywords(item: Item, group: &str) -> &'static str {
         Item::Zone(LandUse::Park) => "green garden zone",
         Item::Zone(_) => "zone zoning",
         Item::Beach => "beach sand sea shore water park",
+        Item::NationalPark => "national park protected wild canyon cliffs lookout cabins rangers visitor centre camping scenery",
         Item::NaturePark => "nature park hill hillside trail woods woodland forest wild natural viewpoint green",
         Item::District => "district neighbourhood neighborhood area",
         Item::BusLines => "bus buses stop stops route routes line",

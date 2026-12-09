@@ -2501,6 +2501,28 @@ park that `building` (any of its park buildings) belongs to: `clean_up: true` pa
 true leaves it wild as a nature preserve, false makes it a kept park again; `set {trash 0..1,
 dealers 0..4}` (dev) sets its state.
 
+### The wild: campgrounds, National Parks, brush fires [r34-wild]
+
+`wild`: `fire_risk` (0..1, from the heat, the drought and the wind now) and `campfire_ban` (set at
+7:00 on high-risk days; no campfires that night), `ban_days`, `fires` (brush fires: `origin`,
+`burning_cells`, `burnt_cells`, `incident`, `out`), `burnt_cells` and `burnt_m2` (20 m cells; burnt
+ground grows back over 120 days), `national_parks` (`name`, `area_ha`, `scenery` 0..1, `pull` (as a
+sight), `rangers` and `rangers_wanted` (jobs on its park building, paid by the city), `lookouts`
+and `lookouts_at`, `cabins`, `cabins_at` and `cabin_guests`, `campgrounds`, `visitor_centre`,
+`car_park`, `visitors_today`/`_yesterday`, `tourists_today`, `entry_fee`, `cabin_fee`,
+`fees_today`/`_yesterday`/`_total`) and `campgrounds` (`pitches`, `camper_pitches`, `taken`,
+`free`, `locals_tonight`, `tourists_tonight`, `guests_last_night`, `night_fee`,
+`takings_today`/`_yesterday`/`_total`, `campfires_now`, `campfire_ban`, `in_national_park`).
+`wild_fire {at: [x, y]}` (dev) starts a brush fire there as if a campfire of the nearest
+campground got away; the fire service answers it as a fire incident.
+
+A campground is `place {kind: "campground", at}` (Build > Attractions): refused unless its plot is
+within 8 m of a footpath or a nature park's trail. A National Park is painted with the Zone tool
+(`tool {name: "zone", kind: "national_park"}`, or `paint {land_use: "national_park", ...}`): a
+nature park that is protected land (only campgrounds are placed on it; only park roads, a lane
+each way, and trails cross it). `inspect {building}` has `campground` and `national_park` (the
+same rows as `wild`) for a campground or any park building of a National Park.
+
 ### Life under the raised roads [r5-layered]
 
 The ground between a raised road's columns, under its deck, is cut into *bays* wherever it is free

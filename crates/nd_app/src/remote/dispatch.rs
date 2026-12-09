@@ -473,7 +473,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("implement", "bool"),
     ] },
     Cmd { name: "paint", aliases: &[], effect: Game, run: planning::paint, help: &[
-        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), nature (a nature park: the ground left as it lies, trails and woodland), or none to unzone"),
+        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), nature (a nature park: the ground left as it lies, trails and woodland), national_park ([r34-wild] a National Park: a protected nature park with lookouts, cabins, a visitor centre and rangers), or none to unzone"),
         ("at", "[x,y] brush centre"),
         ("radius", "m (default the tool's)"),
         ("industry", "industrial only: auto|farming|oil|refinery|manufacturing|logistics|fishing|tech|mining|smelting|factory_farming, the sub-zone set on implement"),
@@ -743,6 +743,12 @@ pub(super) static COMMANDS: &[Cmd] = &[
     ] },
     Cmd { name: "parks", aliases: &[], effect: Read, run: parks::parks, help: &[
         ("returns", "[parks] every park (lots side by side are one park, one name): area, kept 0..1, run_down, litter, dealers, campers, homeless, visits, preserve (left wild), cleanups, cleanup_cost, troubles"),
+    ] },
+    Cmd { name: "wild", aliases: &[], effect: Read, run: wild::wild, help: &[
+        ("returns", "[r34-wild] fire_risk 0..1 and campfire_ban (set at 7:00 on high-risk days), ban_days, fires (brush fires: origin, burning_cells, burnt_cells, incident, out), burnt_cells and burnt_m2, national_parks (name, area_ha, scenery, pull, rangers and rangers_wanted, lookouts, cabins and cabin_guests, campgrounds, visitor_centre, visitors_today/yesterday, tourists_today, entry_fee, cabin_fee, fees_today/yesterday/total), campgrounds (pitches, camper_pitches, taken, free, locals_tonight, tourists_tonight, guests_last_night, night_fee, takings_today/yesterday/total, campfires_now)"),
+    ] },
+    Cmd { name: "wild_fire", aliases: &[], effect: Game, run: wild::wild_fire, help: &[
+        ("at", "[x, y] dev: start a brush fire there, as if a campfire of the nearest campground got away; the fire service answers it"),
     ] },
     Cmd { name: "park", aliases: &[], effect: Game, run: parks::park, help: &[
         ("building", "any park building of the park"),
@@ -1450,7 +1456,7 @@ mod dispatch_tests {
     /// [r27-panes] Every field `inspect` gives today (filled from a run on
     /// the demo city, 2026-12-03).
     const CITIZEN_FIELDS: &[&str] = &["activity", "age", "appearance", "arrived_day", "artist", "asleep", "bike_at", "bike_pos", "car_whereabouts", "class", "commute", "doing", "driving_truck", "favourite", "groceries", "heading", "holdings", "home", "home_name", "household", "hungry_days", "id", "income", "inside", "job_title", "life_stage", "memories", "mode", "mood", "name", "owns_bike", "owns_car", "parked_at", "personality", "places", "pos", "pose", "raised_level", "rent", "rent_stress_days", "role", "role_label", "satiety", "savings", "social", "spotlight", "stress", "thought", "travel", "vehicles", "visible", "wakefulness", "way_height", "work", "work_name"];
-    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
+    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "campground", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "national_park", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
     const CAR_FIELDS: &[&str] = &["at_stop", "containers", "crew", "driver", "errand", "heading", "id", "jam", "journey", "kind", "label", "lanes", "model", "occupants", "pos", "route_lanes_left", "speed_kmh", "traffic", "trip", "why", "wreck"];
 
     /// [talk] A chat through the remote API: offline the stand-in answers

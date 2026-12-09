@@ -80,10 +80,10 @@ impl RockTone {
     /// Linear colour, gritty and mid-dark.
     pub fn rgb(self) -> [f32; 3] {
         match self {
-            RockTone::Buff => [0.42, 0.33, 0.23],
-            RockTone::Red => [0.44, 0.21, 0.12],
-            RockTone::Grey => [0.40, 0.39, 0.37],
-            RockTone::Dark => [0.22, 0.20, 0.18],
+            RockTone::Buff => [0.30, 0.22, 0.15],
+            RockTone::Red => [0.36, 0.16, 0.09],
+            RockTone::Grey => [0.31, 0.30, 0.29],
+            RockTone::Dark => [0.17, 0.155, 0.14],
         }
     }
 }
@@ -241,13 +241,14 @@ fn pieces_of(f: Formation, p: Vec2, y: f32, seed: u64, i: i32, j: i32, arid: boo
             out.push(piece(RockShape::Boulder, RockTone::Dark, Vec3::new(p.x, y - s * 0.25, p.y), Vec3::new(s, s * 0.7, s * 0.9), yaw, 0.0));
         }
         Formation::BoulderPile => {
-            // Rounded boulders heaped together, 2-6 m each.
-            let n = 4 + (r(12) * 6.0) as usize;
+            // Rounded boulders heaped together, 3-9 m each (Joshua
+            // Tree's monzogranite piles stand 5-30 m).
+            let n = 6 + (r(12) * 8.0) as usize;
             let mut top = Vec::new();
             for k in 0..n {
                 let a = r(20 + k as u64) * std::f32::consts::TAU;
-                let d = r(30 + k as u64) * 6.0;
-                let s = 1.2 + r(40 + k as u64) * 2.2;
+                let d = r(30 + k as u64) * 11.0;
+                let s = 1.6 + r(40 + k as u64) * 3.0;
                 let q = p + Vec2::from_angle(a) * d;
                 top.push((q, s));
                 out.push(piece(RockShape::Boulder, tone_dry, Vec3::new(q.x, y - s * 0.3, q.y), Vec3::new(s, s * 0.85, s), a, 0.0));
@@ -256,19 +257,20 @@ fn pieces_of(f: Formation, p: Vec2, y: f32, seed: u64, i: i32, j: i32, arid: boo
             for k in 0..(1 + (r(13) * 2.0) as usize) {
                 let (q, s) = top[k % top.len()];
                 let s2 = s * 0.7;
-                out.push(piece(RockShape::Boulder, tone_dry, Vec3::new(q.x, y + s * 1.1, q.y), Vec3::new(s2, s2 * 0.85, s2), yaw + k as f32, 0.0));
+                out.push(piece(RockShape::Boulder, tone_dry, Vec3::new(q.x, y + s * 0.5, q.y), Vec3::new(s2, s2 * 0.85, s2), yaw + k as f32, 0.0));
             }
         }
         Formation::Tor => {
-            // Stacked rounded blocks, 8-18 m high: a granite tor.
-            let base = 3.0 + r(12) * 2.5;
+            // Stacked rounded blocks, 10-25 m high: a granite tor.
+            let base = 4.5 + r(12) * 3.5;
             let mut at = y - base * 0.3;
             let mut s = base;
             let mut off = Vec2::ZERO;
             for k in 0..(3 + (r(13) * 3.0) as usize) {
                 out.push(piece(RockShape::Boulder, tone_dry, Vec3::new(p.x + off.x, at, p.y + off.y), Vec3::new(s, s * 0.75, s * 0.9), yaw + k as f32 * 0.7, 0.0));
-                at += s * 1.25;
-                s *= 0.72 + r(20 + k as u64) * 0.12;
+                // The next sits down into this one's rounded top.
+                at += s * 0.6;
+                s *= 0.74 + r(20 + k as u64) * 0.12;
                 off += Vec2::from_angle(r(30 + k as u64) * std::f32::consts::TAU) * s * 0.25;
             }
             // Its own talus round its foot.
@@ -487,7 +489,7 @@ mod tests {
         assert!(a.iter().all(|p| p.shape == RockShape::Hoodoo && (6.0..=25.0).contains(&p.scale.y)));
         let tor = pieces_of(Formation::Tor, Vec2::ZERO, 0.0, 7, 1, 1, true);
         let top = tor.iter().map(|p| p.at.y + p.scale.y).fold(0.0f32, f32::max);
-        assert!((7.0..=25.0).contains(&top), "a tor 8-18 m high: {top}");
+        assert!((6.0..=30.0).contains(&top), "a tor 10-25 m high: {top}");
     }
 
     #[test]

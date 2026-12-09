@@ -78,6 +78,7 @@ impl World {
             }
             Placeable::ParkingLot(size) => self.build_city_parking(lot, size),
             Placeable::BikePark(size) => self.build_bike_park(lot, size),
+            Placeable::Campground => self.build_campground(lot),
             Placeable::MetroStation => self.build_metro_station(lot),
             Placeable::Toll(_) => Err("a toll booth goes on a road, not a lot (World::place_toll)".into()),
             Placeable::CargoHub => self.build_cargo_hub(lot),
@@ -135,6 +136,11 @@ impl World {
         if let Some(why) = self.deck_problem(what, &lot.polygon) {
             return Some(why);
         }
+        // [r34-wild] A National Park is protected land: its own
+        // campgrounds only.
+        if lot.shore.national && what != Placeable::Campground {
+            return Some(format!("that is a National Park: protected land, where only campgrounds go (not {})", crate::names::a(what.label())));
+        }
         // [free-placement] Zoning is no bar: only a park is kept.
         if !what.allowed_on(lot.land_use) {
             return Some(format!("that is park land: rezone it for building first (an unzoned park stays a park) before putting {} there", crate::names::a(what.label())));
@@ -162,6 +168,12 @@ impl World {
                 if let Some(why) = self.landmark_problem(k, lot) {
                     return Some(why);
                 }
+            }
+        }
+        // [r34-wild] A campground beside a walking path or trail.
+        if what == Placeable::Campground {
+            if let Some(why) = self.campground_problem(lot, lot_id) {
+                return Some(why);
             }
         }
         let needs_street = matches!(what, Placeable::BusDepot | Placeable::ParkingLot(_) | Placeable::CargoHub) || matches!(what, Placeable::Service(k, _) if k.unit_kind().is_some() || k == ServiceKind::Stadium || k == ServiceKind::TrashDepot || k.is_waste() || k == ServiceKind::ParkingEnforcement || k == ServiceKind::University || k.is_landmark());
@@ -192,7 +204,7 @@ impl World {
         let storeys = match what {
             Placeable::ParkingLot(size) => size.floors(),
             Placeable::Service(k, t) => service_floors(k, t),
-            Placeable::BusDepot | Placeable::CargoHub | Placeable::MetroStation | Placeable::Battery(_) | Placeable::BikePark(_) => 1,
+            Placeable::BusDepot | Placeable::CargoHub | Placeable::MetroStation | Placeable::Battery(_) | Placeable::BikePark(_) | Placeable::Campground => 1,
             _ => u8::MAX,
         };
         (storeys > cap).then(|| match cap {
@@ -310,6 +322,9 @@ impl World {
         }
         if let Some(&s) = self.vehicles.bikes.parks.get(&id) {
             return Some(Placeable::BikePark(s));
+        }
+        if self.wild.campgrounds.contains_key(&id) {
+            return Some(Placeable::Campground);
         }
         if let Some(c) = self.vehicles.city_lots.get(&id) {
             return Some(Placeable::ParkingLot(c.size));

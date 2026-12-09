@@ -60,6 +60,8 @@ mod gulls;
 mod wildlife;
 // [r34-wild] Rock formations on the open land.
 mod rocks;
+// [r34-wild] Campgrounds, National Parks and brush fires drawn live.
+mod wild;
 // [dirty-industry] smoke over the dirty plants and the poisoned ground's stain
 mod grime;
 // [r10-worn-paths] Paths worn by real feet.
@@ -541,6 +543,7 @@ pub struct RenderStats {
     /// and how many of each formation.
     pub rocks: [usize; 4],
     pub rock_kinds: Vec<(String, usize)>,
+    pub rock_samples: Vec<(String, [f32; 2])>,
 }
 
 /// [r10-chunk-hitch] What redrew building chunks and what it cost, counted
@@ -622,6 +625,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(PostUpdate, far::update_far_look.after(street_look::sync_fog_reach).after(heat::apply_heat).after(focus::focus_fog));
         app.add_systems(Update, retaining::sync_retaining.in_set(SimSet::Sync).after(sync_landscape));
         // [r34-wild] Rock formations, and which of their levels shows.
+        app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
         app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.

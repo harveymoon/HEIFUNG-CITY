@@ -681,6 +681,9 @@ styles! {
     FoodMarket { label: "food market hall", family: Retail, cluster: -0.3, draw: |g, c, r, _| empire::food_market(g, c, r) },
     /// A studio block: a tall blank sound stage behind a brick office wing.
     StudioBlock { label: "studio block", family: Tech, cluster: -0.2, draw: |g, c, r, _| empire::studio_block(g, c, r) },
+    /// [r34-wild] A campground: gravel, a host's hut, a washroom block
+    /// (the pitches, tents and fires are drawn live). Appended.
+    Campground { label: "campground", family: Special, cluster: 0.0, draw: |g, c, r, _| camping::campground(g, c, r) },
 }
 
 impl Style {

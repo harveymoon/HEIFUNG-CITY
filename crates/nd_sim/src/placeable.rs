@@ -38,6 +38,9 @@ pub enum Placeable {
     Airport(crate::airport::AirportSize),
     /// [bike-parking] A public bike park: open racks, or a covered shelter.
     BikePark(crate::bike_parking::BikeParkSize),
+    /// [r34-wild] A campground beside a walking path or trail
+    /// (`crate::wild`, `world/camping.rs`).
+    Campground,
 }
 
 /// The Buildings tool's sub-categories.
@@ -94,7 +97,7 @@ impl BuildCategory {
             BuildCategory::Rail => vec![Placeable::Rail(RailFacility::Station), Placeable::Rail(RailFacility::Central), Placeable::Rail(RailFacility::FreightYard), Placeable::CargoHub],
             BuildCategory::Water => PortKind::ALL.iter().map(|&k| Placeable::Dock(k)).collect(),
             // [attractions] The monument and stadium, then the landmarks (one of each per city).
-            BuildCategory::Attractions => [ServiceKind::Monument, ServiceKind::Stadium].into_iter().chain(ServiceKind::LANDMARKS).map(|k| Placeable::Service(k, Tier::Mid)).collect(),
+            BuildCategory::Attractions => [ServiceKind::Monument, ServiceKind::Stadium].into_iter().chain(ServiceKind::LANDMARKS).map(|k| Placeable::Service(k, Tier::Mid)).chain([Placeable::Campground]).collect(),
         }
     }
 }
@@ -115,6 +118,7 @@ impl Placeable {
             Placeable::CargoHub => BuildCategory::Rail,
             Placeable::Airport(_) => BuildCategory::Transit,
             Placeable::BikePark(_) => BuildCategory::Transit,
+            Placeable::Campground => BuildCategory::Attractions,
         }
     }
 
@@ -146,6 +150,7 @@ impl Placeable {
             Placeable::CargoHub => "cargo hub".into(),
             Placeable::Airport(s) => s.label().into(),
             Placeable::BikePark(s) => s.label().into(),
+            Placeable::Campground => "campground".into(),
         }
     }
 
@@ -211,6 +216,7 @@ impl Placeable {
             Placeable::CargoHub => "Cargo hub",
             Placeable::Airport(s) => s.menu_label(),
             Placeable::BikePark(s) => s.menu_label(),
+            Placeable::Campground => "Campground (beside a path or trail)",
         }
     }
 
@@ -228,6 +234,7 @@ impl Placeable {
             Placeable::CargoHub => crate::cargo_hub::HUB_COST,
             Placeable::Airport(s) => s.cost(),
             Placeable::BikePark(s) => s.cost(),
+            Placeable::Campground => crate::wild::COST,
         }
     }
 
@@ -245,6 +252,7 @@ impl Placeable {
             Placeable::CargoHub => crate::cargo_hub::HUB_UPKEEP_PER_DAY,
             Placeable::Airport(s) => s.upkeep_per_day(),
             Placeable::BikePark(s) => s.upkeep_per_day(),
+            Placeable::Campground => crate::wild::UPKEEP_PER_DAY,
         }
     }
 
@@ -264,6 +272,8 @@ impl Placeable {
             Placeable::Airport(s) => s.jobs(),
             // [bike-parking] An attendant who keeps it tidy and clears the wrecks.
             Placeable::BikePark(_) => 1,
+            // [r34-wild] A camp host and a cleaner.
+            Placeable::Campground => crate::wild::JOBS,
         }
     }
 
@@ -287,6 +297,7 @@ impl Placeable {
             Placeable::MetroStation => crate::subway::STATION_MIN_AREA,
             Placeable::CargoHub => crate::cargo_hub::HUB_MIN_AREA,
             Placeable::BikePark(s) => s.min_area(),
+            Placeable::Campground => crate::wild::MIN_AREA,
         }
     }
 
@@ -301,6 +312,8 @@ impl Placeable {
             Placeable::Service(ServiceKind::Zoo, _) => 14.0,
             Placeable::Service(ServiceKind::BotanicalGarden, _) => 12.0,
             Placeable::Service(k, _) if k.is_landmark() => 9.0,
+            // [r34-wild] Room for a loop of pitches.
+            Placeable::Campground => 12.0,
             _ => 0.0,
         }
     }
@@ -334,6 +347,8 @@ impl Placeable {
     pub fn allowed_on(self, lu: LandUse) -> bool {
         match self {
             Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::MetroStation | Placeable::Airport(_) | Placeable::BikePark(_) => true,
+            // [r34-wild] A campground goes on park land too (a National Park's).
+            Placeable::Campground => true,
             _ => lu != LandUse::Park,
         }
     }
@@ -371,6 +386,7 @@ impl Placeable {
             "central_station" | "central" | "main_station" => Some(Placeable::Rail(RailFacility::Central)),
             "metro_station" | "metro" | "subway_station" | "subway" => Some(Placeable::MetroStation),
             "cargo_hub" | "hub" | "cargo" => Some(Placeable::CargoHub),
+            "campground" | "campsite" | "camping" => Some(Placeable::Campground),
             other if crate::airport::AirportSize::from_key(other).is_some() => crate::airport::AirportSize::from_key(other).map(Placeable::Airport),
             "clinic" => Some(Placeable::Service(ServiceKind::Health, tier.unwrap_or(Tier::Low))),
             other if crate::enforcement::LotSize::from_key(other).is_some() => crate::enforcement::LotSize::from_key(other).map(Placeable::ParkingLot),

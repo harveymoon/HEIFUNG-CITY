@@ -59,6 +59,10 @@ impl World {
             if self.board_day_trip(id, b) {
                 return;
             }
+            // [r34-wild] At the campground for a night or two.
+            if self.camp_arrive(id, b) {
+                return;
+            }
         }
         // The journey is over (a stop is a pause in it): the shops along
         // the way count the passer-by now.
@@ -95,6 +99,10 @@ impl World {
             }
         }
         if let (Purpose::Visit(LandUse::Park), Some(b), true) = (purpose, to, park_open) {
+            // [r34-wild] Into a National Park: the entry fee at the gate.
+            if !self.wild.parks.is_empty() {
+                self.national_park_entry(Account::Person(id), b, false);
+            }
             let lot = self.buildings.get(b).map(|bld| bld.lot);
             let pick = self.rng.random_range(0..64usize);
             let has_benches = lot.is_some_and(|l| self.walk.benches_in(l).next().is_some());

@@ -27,6 +27,9 @@ pub(super) struct RockRender {
     /// [shape][0 near, 1 far].
     meshes: Option<Vec<[Handle<Mesh>; 2]>>,
     mats: Vec<Handle<StandardMaterial>>,
+    /// Each tile drawn: a hash of its pieces and its near and far parents,
+    /// so an edit respawns only the tiles whose rocks changed.
+    tiles: HashMap<(i32, i32), (u64, [Entity; 2])>,
 }
 
 /// A tile's pieces at one level of detail (the parent of its pieces).
@@ -52,7 +55,6 @@ pub(super) fn sync_rocks(
     sim: Res<Sim>,
     mut st: ResMut<RockRender>,
     mut stats: ResMut<RenderStats>,
-    existing: Query<Entity, With<RockTile>>,
     mut cleared_key: Local<(u64, u64)>,
 ) {
     let w = &sim.world;
@@ -66,9 +68,6 @@ pub(super) fn sync_rocks(
     }
     let _t = crate::frame_stats::span("sync_rocks");
     st.signature = Some(signature);
-    for e in existing.iter() {
-        commands.entity(e).despawn();
-    }
     if st.meshes.is_none() {
         st.meshes = Some(RockShape::ALL.iter().map(|s| [meshes.add(shared_mesh(&unit_mesh(*s, false), false)), meshes.add(shared_mesh(&unit_mesh(*s, true), false))]).collect());
         st.mats = RockTone::ALL
@@ -78,6 +77,13 @@ pub(super) fn sync_rocks(
                 materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.95, reflectance: 0.2, ..default() })
             })
             .collect();
+    }
+    if w.landscape.is_flat() || sim.full_rebuild {
+        for (_, (_, ents)) in st.tiles.drain() {
+            for e in ents {
+                commands.entity(e).despawn();
+            }
+        }
     }
     if w.landscape.is_flat() {
         stats.rocks = [0; 4];
@@ -122,12 +128,31 @@ pub(super) fn sync_rocks(
             pieces += 1;
         }
     }
-    let Some(unit) = st.meshes.as_ref() else { return };
-    let mut keys: Vec<(i32, i32)> = tiles.keys().copied().collect();
+    let hash_of = |v: &[&nd_procgen::terrain::rocks::RockPiece]| {
+        let mut h = DefaultHasher::new();
+        for p in v {
+            (p.at.x.to_bits(), p.at.y.to_bits(), p.at.z.to_bits(), p.scale.y.to_bits(), p.shape.index(), p.tone.index()).hash(&mut h);
+        }
+        h.finish()
+    };
+    // Tiles gone or changed are despawned; unchanged ones kept.
+    let hashes: HashMap<(i32, i32), u64> = tiles.iter().map(|(k, v)| (*k, hash_of(v))).collect();
+    let stale: Vec<(i32, i32)> = st.tiles.iter().filter(|(k, (h, _))| hashes.get(*k) != Some(h)).map(|(k, _)| *k).collect();
+    for k in stale {
+        if let Some((_, ents)) = st.tiles.remove(&k) {
+            for e in ents {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    let Some(unit) = st.meshes.clone() else { return };
+    let mats = st.mats.clone();
+    let mut keys: Vec<(i32, i32)> = tiles.keys().copied().filter(|k| !st.tiles.contains_key(k)).collect();
     keys.sort_unstable();
-    let mut far_n = 0;
+    let far_n = tiles.values().flat_map(|v| v.iter()).filter(|p| p.scale.y >= FAR_MIN).count();
     for key in keys {
         let list = &tiles[&key];
+        let mut ents = [Entity::PLACEHOLDER; 2];
         for far in [false, true] {
             let mut parent = commands.spawn((Transform::IDENTITY, Visibility::Hidden, RockTile { key, far }));
             if far {
@@ -136,16 +161,26 @@ pub(super) fn sync_rocks(
             parent.with_children(|c| {
                 for p in list.iter().filter(|p| !far || p.scale.y >= FAR_MIN) {
                     let t = Transform { translation: Vec3::new(p.at.x, p.at.y, p.at.z), rotation: Quat::from_rotation_y(-p.yaw) * Quat::from_rotation_x(p.tilt), scale: p.scale };
-                    let mut e = c.spawn((Mesh3d(unit[p.shape.index()][far as usize].clone()), MeshMaterial3d(st.mats[p.tone.index()].clone()), t));
+                    let mut e = c.spawn((Mesh3d(unit[p.shape.index()][far as usize].clone()), MeshMaterial3d(mats[p.tone.index()].clone()), t));
                     if far {
                         e.insert(NotShadowCaster);
-                        far_n += 1;
                     }
                 }
             });
+            ents[far as usize] = parent.id();
         }
+        st.tiles.insert(key, (hashes[&key], ents));
     }
     let counts = formation_counts(&spots);
+    // A few of each kind's places, for the API (pictures, checks).
+    let mut samples: Vec<(String, [f32; 2])> = Vec::new();
+    for s in &spots {
+        let k = format!("{:?}", s.formation);
+        if samples.iter().filter(|x| x.0 == k).count() < 4 {
+            samples.push((k, [s.p.x, s.p.y]));
+        }
+    }
+    stats.rock_samples = samples;
     stats.rocks = [spots.len(), pieces, far_n, tiles.len()];
     stats.rock_kinds = counts.iter().map(|(k, n)| (format!("{k:?}"), *n)).collect();
 }

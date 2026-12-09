@@ -131,6 +131,8 @@ pub mod testkit {
 pub mod services;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
 pub mod shore;
+/// [r34-wild] Campgrounds, National Parks and wildfire.
+pub mod wild;
 /// Street names: chains of segments named once and kept across rebuilds.
 pub mod streets;
 /// [events] Street races and warehouse raves.

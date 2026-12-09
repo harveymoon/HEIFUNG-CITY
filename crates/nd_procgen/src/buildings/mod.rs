@@ -83,6 +83,8 @@ mod park;
 /// [r26-backlots] A house's back-yard playground (`back_grow`).
 pub(crate) use park::playground as park_playground;
 mod parking;
+// [r34-wild] campgrounds
+mod camping;
 pub mod parts;
 mod power;
 pub mod rail;

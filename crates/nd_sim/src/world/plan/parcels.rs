@@ -41,9 +41,10 @@ impl World {
         // sub-zone), on parcels that run down to the water.
         let beach = land_use == Some(LandUse::Park) && industry == Some(crate::shore::BEACH_SUBZONE);
         // [r19-nature] Or as a nature park, on any park ground.
-        let nature = land_use == Some(LandUse::Park) && industry == Some(crate::nature_park::NATURE_SUBZONE);
+        // [r34-wild] A National Park is a nature park too.
+        let nature = land_use == Some(LandUse::Park) && (industry == Some(crate::nature_park::NATURE_SUBZONE) || industry == Some(crate::wild::NATIONAL_SUBZONE));
         let industry = industry
-            .filter(|k| land_use == Some(LandUse::Industrial) || (beach && *k == crate::shore::BEACH_SUBZONE) || (nature && *k == crate::nature_park::NATURE_SUBZONE) || (land_use == Some(LandUse::Commercial) && crate::commercial::CommercialSub::is_choice(k)))
+            .filter(|k| land_use == Some(LandUse::Industrial) || (beach && *k == crate::shore::BEACH_SUBZONE) || (nature && (*k == crate::nature_park::NATURE_SUBZONE || *k == crate::wild::NATIONAL_SUBZONE)) || (land_use == Some(LandUse::Commercial) && crate::commercial::CommercialSub::is_choice(k)))
             .map(str::to_string);
         // Plain park over a beach turns it back into a park.
         let mut beaches_now = if land_use == Some(LandUse::Park) && !beach { self.planned_beaches() } else { Vec::new() };
@@ -133,13 +134,14 @@ impl World {
             }
         }
         // [r19-nature] A nature park drawn as a polygon: its parcels.
-        if land_use == LandUse::Park && industry == Some(crate::nature_park::NATURE_SUBZONE) {
+        if land_use == LandUse::Park && (industry == Some(crate::nature_park::NATURE_SUBZONE) || industry == Some(crate::wild::NATIONAL_SUBZONE)) {
+            let sub = industry.unwrap_or(crate::nature_park::NATURE_SUBZONE);
             let mut keys: Vec<ParcelKey> = self.parcels.in_polygon(&polygon).into_iter().filter(|&i| self.parcel_refusal(i, Some(LandUse::Park)).is_none()).map(|i| self.parcels.parcels[i].key).collect();
             keys.sort();
             if !keys.is_empty() {
                 let id = GestureId(self.next_gesture);
                 self.next_gesture += 1;
-                changes.push((id, Some(Gesture::ParcelZone { parcels: keys, land_use: Some(land_use), industry: Some(crate::nature_park::NATURE_SUBZONE.to_string()) })));
+                changes.push((id, Some(Gesture::ParcelZone { parcels: keys, land_use: Some(land_use), industry: Some(sub.to_string()) })));
             }
         }
         // [waterfront] A beach drawn as a polygon: its parcels on the water.
