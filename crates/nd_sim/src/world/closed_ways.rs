@@ -236,7 +236,12 @@ pub(in crate::world) fn walk_changes(old: &crate::walk::WalkGraph, new: &crate::
         }
         m
     };
-    let (a, b) = (sums(old), sums(new));
+    // [r33-edit] The two graphs summed side by side.
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| sums(old));
+        let b = sums(new);
+        (a.join().unwrap_or_else(|_| sums(old)), b)
+    });
     let mut out: HashSet<(i32, i32)> = HashSet::new();
     for (c, v) in &a {
         if b.get(c) != Some(v) {
@@ -404,8 +409,11 @@ impl World {
         let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
         let edge = |p: Vec2, q: Vec2| crate::prof!("cw.edge", *joined.borrow_mut().entry((key(p), key(q))).or_insert_with(|| cells.joined(&self.walk, p, q)));
         let at_node = |p: Vec2| crate::prof!("cw.at_node", !cells.near(&self.walk, p).is_empty());
-        let old_cells = crate::prof!("cw.cells", NodeCells::new(old));
-        let was_node = |p: Vec2| crate::prof!("cw.was_node", !old_cells.near(old, p).is_empty());
+        // [r33-edit] The old graph's cells only when asked for (a leg whose
+        // end is no node of the new graph, someone in a bore that closed).
+        let old_cells_once: std::cell::OnceCell<NodeCells> = std::cell::OnceCell::new();
+        let old_cells = || old_cells_once.get_or_init(|| crate::prof!("cw.cells", NodeCells::new(old)));
+        let was_node = |p: Vec2| crate::prof!("cw.was_node", !old_cells().near(old, p).is_empty());
         // Where a street closed to walkers and riders runs (with its reach):
         // only a leg there can be along one (most legs of most trips are
         // nowhere near a highway or a Cars-only road).
@@ -493,7 +501,7 @@ impl World {
             // a rider beside the walkways of a bore that was open): a
             // tunnel always closed to them (a highway's) they were never
             // drawn in, so they go on from where they are, at the surface.
-            let bore = way.filter(|&sid| self.roads.segment(sid).tunnel && self.was_down_in(old, &old_cells, sid, from, leg, bike));
+            let bore = way.filter(|&sid| self.roads.segment(sid).tunnel && self.was_down_in(old, old_cells(), sid, from, leg, bike));
             let stopped = !self.send_on_by_open_ways(id, bore);
             let to = self.citizens.get(id).map_or(from, |c| c.pos);
             self.peds.closed_way_moves.push(crate::pedestrians::ClosedWayMove { id, bike, from, to, leg, way, stopped, edge_gone, version });
