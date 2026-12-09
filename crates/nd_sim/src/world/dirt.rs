@@ -56,7 +56,7 @@ pub struct CleanupJob {
     pub radius: f32,
     pub start_tick: u64,
     /// [r34-builders] Working hours of digging it takes (round-the-clock
-    /// hours before; migration 27 turns an older save's into working hours).
+    /// hours before; migration 19 turns an older save's into working hours).
     pub hours: u32,
     /// Hours dug so far.
     pub done: u32,

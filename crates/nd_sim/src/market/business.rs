@@ -48,7 +48,7 @@ pub struct Business {
     /// [r34-builders] A contractor's crews on its books: its posts are
     /// these crews' (`builders::CREW_SIZE` each), taken on and let go with
     /// its order book (`World::contractors_review`). 0 until it is first
-    /// reviewed (a yard just opened, or an older save: migration 26).
+    /// reviewed (a yard just opened, or an older save: migration 18).
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     pub crews: u16,
     /// [r34-builders] Days in a row with crews idle, and with jobs and no

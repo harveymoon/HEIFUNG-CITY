@@ -62,9 +62,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
     Migration { version: 17, name: "legacy ways keyed by laying rules", stage: Stage::Data, run: World::migrate_legacy_ways_keyed },
-    // [r34-builders] Block 26-29 (the coordinator renumbers at merge).
-    Migration { version: 26, name: "contractors' crews on their books, one crew a site", stage: Stage::Data, run: World::migrate_contractor_crews },
-    Migration { version: 27, name: "clean-ups dug in working hours", stage: Stage::Data, run: World::migrate_cleanup_hours },
+    // [r34-builders] (lane block 26-29, renumbered 18-19 at merge)
+    Migration { version: 18, name: "contractors' crews on their books, one crew a site", stage: Stage::Data, run: World::migrate_contractor_crews },
+    Migration { version: 19, name: "clean-ups dug in working hours", stage: Stage::Data, run: World::migrate_cleanup_hours },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -444,13 +444,10 @@ mod tests {
     use super::*;
 
     /// Versions rise row by row from 2, so `SAVE_VERSION` is the last.
-    /// [r34-builders] Rising, not by one: a lane of a round numbers its
-    /// rows in its own block (the coordinator closes the gaps at merge).
     #[test]
     fn migrations_are_numbered_in_order() {
-        assert_eq!(MIGRATIONS[0].version, 2);
-        for w in MIGRATIONS.windows(2) {
-            assert!(w[1].version > w[0].version, "{}", w[1].name);
+        for (i, m) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(m.version, i as u32 + 2, "{}", m.name);
         }
         assert_eq!(SAVE_VERSION, LATEST);
         assert_eq!(LATEST, MIGRATIONS.last().unwrap().version);
