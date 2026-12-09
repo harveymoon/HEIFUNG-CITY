@@ -150,7 +150,6 @@ impl World {
     pub(super) fn choose_place(&mut self, id: CitizenId, lu: LandUse, explore: bool) -> Option<BuildingId> {
         crate::prof_scope!("choose_place");
         crate::work!("place_choices", 1);
-        crate::work!("place_buildings_scanned", self.buildings.len());
         let hour = self.clock.hour() as u8;
         let tick = self.clock.tick;
         let here = self.citizens.get(id)?.pos;
@@ -234,6 +233,9 @@ impl World {
             }
         }
         self.keep_crowds(crowds);
+        // [r33-play] The places scored (friends there, pulls, a fresh
+        // venue's character: the costly part), not the city's size.
+        crate::work!("place_scored", known.len() + fresh.len());
         if known.is_empty() && fresh.is_empty() {
             return None;
         }

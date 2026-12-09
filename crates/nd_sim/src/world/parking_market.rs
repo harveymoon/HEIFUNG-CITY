@@ -39,6 +39,11 @@ pub const PAVE_PER_SPACE: f32 = 12.0;
 /// businesses (people there walk, ride and take transit).
 pub const LIGHT_NO_CAR_PARKS: f32 = 0.6;
 
+/// [r33-play] The minute of the day the parking market buys its back lots
+/// (`World::buy_back_lots`): in the quiet of the night, clear of midnight's
+/// work and of the hourly jobs.
+pub const BACK_LOTS_MINUTE: u64 = 3 * 60 + 46;
+
 impl World {
     /// [r18-parking] A car just parked at `spot` (`tries` rounds of the
     /// block): if it is squeezed in or further than [`MISS_WALK`] from where
@@ -92,7 +97,7 @@ impl World {
         let buildings = &self.buildings;
         self.vehicles.market.serves.retain(|p, o| buildings.get(*p).is_some_and(|x| x.is_parking()) && buildings.contains_key(*o));
         self.vehicles.market.missed_at.retain(|b, _| buildings.contains_key(*b));
-        crate::prof!("pm.back_lots", self.buy_back_lots());
+        // [r33-play] The back lots are bought at `BACK_LOTS_MINUTE`, not here.
         self.vehicles.market.light = None;
         crate::prof!("pm.car_light", self.refresh_car_light());
     }
@@ -101,6 +106,9 @@ impl World {
     /// failing to park near them (`missed_at`), with none of their own or
     /// too few, buy an empty plot touching theirs (the backland behind
     /// first) and make it their car park; [`BACK_LOTS_PER_DAY`] at most.
+    /// [r33-play] Run at [`BACK_LOTS_MINUTE`] (from the day's misses rolled at
+    /// midnight): on a night with an alley trial it was ~600 ms of DC2's
+    /// 1.3 s midnight tick, on top of the rest of the day's work.
     pub(super) fn buy_back_lots(&mut self) {
         let mut want: Vec<(BuildingId, f32)> = self.vehicles.market.missed_at.iter().filter(|(_, m)| **m >= BACK_LOT_MISSES).map(|(b, m)| (*b, *m)).collect();
         want.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));

@@ -221,6 +221,9 @@ impl World {
         if self.clock.minute_of_day() == SCHOOL_MINUTE {
             self.send_children_to_school();
         }
+        if !self.services.school_queue.is_empty() {
+            self.step_school_queue();
+        }
         if tick % 10 == 1 {
             self.step_custody();
         }

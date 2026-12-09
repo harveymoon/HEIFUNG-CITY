@@ -66,8 +66,12 @@ pub(super) struct StreetMeshes {
     triangles: usize,
 }
 
-/// [r32-play] The street meshes for `w` (`StreetMeshes`).
-fn build_streets(w: &World, palette: &nd_procgen::Palette) -> StreetMeshes {
+/// [r32-play] The street meshes for `w` (`StreetMeshes`). [r33-play] On the
+/// pool, `halt` is asked between the passes (and inside the street
+/// drawing, every few runs and nodes): a player's edit recalls the world
+/// and waits for the job to let go of it, so the job stops within a few ms
+/// (None) instead of making the edit wait ~250 ms and then copy the city.
+fn build_streets(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool) -> Option<StreetMeshes> {
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
     let closed = w.closed_crosswalks();
@@ -83,7 +87,13 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette) -> StreetMeshes {
     // streets take them in whenever they are drawn).
     let keep_clear = rack_strips(&w.vehicles.bikes);
     // [r25-walled] With the district stories' street kits.
-    let (geo, dress) = nd_procgen::street::generate_street_dressed(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, Some(&w.districts));
+    if halt() {
+        return None;
+    }
+    let (geo, dress) = nd_procgen::street::generate_street_dressed_halting(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, Some(&w.districts), halt)?;
+    if halt() {
+        return None;
+    }
     let mut triangles = geo.triangle_count() + dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
     // [r25-walled] Each kit run's wires and poles (Mid band) and clutter
     // (Near band), and the puddles in a dark mirror.
@@ -96,12 +106,15 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette) -> StreetMeshes {
     let surfaces = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()), weathering::has_channel(data) || matches!(s.base(), Surface::Asphalt))).collect();
     // The tunnels on their own, shown in the underground view.
     let mut tunnels = Vec::new();
+    if halt() {
+        return None;
+    }
     if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
-        let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock });
+        let (geo, _) = nd_procgen::street::generate_street_dressed_halting(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, None, halt)?;
         triangles += geo.triangle_count();
         tunnels = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()))).collect();
     }
-    StreetMeshes { cells, puddles, surfaces, tunnels, lamps: geo.lamps.clone(), tones: dress.lamp_tones, steam: dress.steam, triangles }
+    Some(StreetMeshes { cells, puddles, surfaces, tunnels, lamps: geo.lamps.clone(), tones: dress.lamp_tones, steam: dress.steam, triangles })
 }
 
 /// [r32-play] Spawn the streets from `StreetMeshes` (the old ones already
@@ -212,14 +225,14 @@ pub(super) fn sync_roads(
     // changed): on the pool, the old streets shown until it is done.
     if version == state.roads_version && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild && super::cell_jobs::off_thread(&sim) {
         let palette = assets.palette.clone();
-        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, _halt| Some(build_streets(w, &palette)));
+        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, halt));
         pending.job = Some((job, version, closed_key));
         return;
     }
     state.roads_version = version;
     state.closed_roads = closed_key;
     despawn_all(&mut commands, &existing);
-    let built = build_streets(&sim.world, &assets.palette);
+    let built = build_streets(&sim.world, &assets.palette, &|| false).expect("never halted");
     spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, built);
 }
 

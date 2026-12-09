@@ -131,19 +131,29 @@ pub(super) struct FigureCache {
 }
 
 /// [r32-play] `items.iter().filter_map(f)` on a few threads for a long
-/// list (in order: the same list as one thread makes).
-fn par_filter_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
+/// list (in order: the same list as one thread makes). [r33-play] On Bevy's
+/// compute pool (its threads already running), not OS threads spawned for
+/// every frame that takes in a batch; one thread when there is no pool.
+/// DC2 at 16x, same build: the rescan (`cit_outdoors`) on a batch frame
+/// 10.5 ms on one thread, 8.8 on four OS threads, 7.2 on the pool.
+fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
     const MIN_RUN: usize = 4096;
-    let threads = (items.len() / MIN_RUN).clamp(1, 4);
-    if threads == 1 {
+    let pool = bevy::tasks::ComputeTaskPool::try_get();
+    let threads = pool.map_or(1, |p| (items.len() / MIN_RUN).clamp(1, p.thread_num().clamp(1, 6)));
+    let (Some(pool), true) = (pool, threads > 1) else {
         return items.iter().filter_map(&f).collect();
-    }
+    };
     let run = items.len().div_ceil(threads);
     let f = &f;
-    std::thread::scope(|s| {
-        let parts: Vec<_> = items.chunks(run).map(|part| s.spawn(move || part.iter().filter_map(f).collect::<Vec<U>>())).collect();
-        parts.into_iter().flat_map(|h| h.join().expect("crowd scan thread")).collect()
+    // The scope gives the parts back in the order they were spawned.
+    pool.scope(|s| {
+        for part in items.chunks(run) {
+            s.spawn(async move { part.iter().filter_map(f).collect::<Vec<U>>() });
+        }
     })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// [r6-perf] The radius round a figure's spot that must be out of view

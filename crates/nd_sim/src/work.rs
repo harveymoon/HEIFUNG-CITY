@@ -10,23 +10,53 @@
 mod imp {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// [r33-play] Off until a reader turns it on ([`enable`]): the other
+    /// integration tests build with the feature (Cargo turns a dev
+    /// dependency's features on for them all) but count nothing.
+    static ON: AtomicBool = AtomicBool::new(false);
 
     thread_local! {
-        static COUNTS: RefCell<BTreeMap<&'static str, u64>> = const { RefCell::new(BTreeMap::new()) };
+        /// [r33-play] A handful of names: a short list looked through by
+        /// pointer first (each `work!` site passes the same literal), not
+        /// a map updated in the hot loops.
+        static COUNTS: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
     }
 
+    /// Start (or stop) counting, on every thread.
+    pub fn enable(on: bool) {
+        ON.store(on, Ordering::Relaxed);
+    }
+
+    #[inline]
     pub fn add(name: &'static str, n: u64) {
-        COUNTS.with(|t| *t.borrow_mut().entry(name).or_insert(0) += n);
+        if !ON.load(Ordering::Relaxed) {
+            return;
+        }
+        COUNTS.with(|t| {
+            let mut t = t.borrow_mut();
+            match t.iter_mut().find(|(k, _)| std::ptr::eq(*k, name) || *k == name) {
+                Some((_, v)) => *v += n,
+                None => t.push((name, n)),
+            }
+        });
     }
 
     /// Everything counted on this thread since the last call, and reset.
     pub fn take() -> BTreeMap<&'static str, u64> {
-        COUNTS.with(|t| std::mem::take(&mut *t.borrow_mut()))
+        COUNTS.with(|t| {
+            let mut out = BTreeMap::new();
+            for (k, v) in std::mem::take(&mut *t.borrow_mut()) {
+                *out.entry(k).or_insert(0) += v;
+            }
+            out
+        })
     }
 }
 
 #[cfg(any(test, feature = "profile", feature = "work-counts"))]
-pub use imp::{add, take};
+pub use imp::{add, enable, take};
 
 /// Count `$n` units of work under `$name` (unit tests, `profile` and
 /// `work-counts` only).
