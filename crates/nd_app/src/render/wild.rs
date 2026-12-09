@@ -177,12 +177,25 @@ fn static_geometry(w: &World, pal: &nd_procgen::palette::Palette) -> Geometry {
             continue;
         }
         let char_col = [0.05 + 0.12 * (1.0 - k), 0.045 + 0.14 * (1.0 - k), 0.04 + 0.06 * (1.0 - k), 1.0];
-        ground_patch(g.part(Surface::Dirt), w, p, BURN_CELL * 1.05, 3, 0.05 + 0.01 * ((c.0 + c.1) & 3) as f32, char_col);
+        let near_road = |q: SVec2| w.roads.nearest_street(q).is_some_and(|(_, _, r)| r.distance(q) < 7.0);
+        let m = g.part(Surface::Dirt);
+        let from = m.positions.len();
+        ground_patch(m, w, p, BURN_CELL * 1.05, 3, 0.05 + 0.01 * ((c.0 + c.1) & 3) as f32, char_col);
+        // The street through a burnt cell did not burn: its corners there
+        // are sunk under the road (the 20 m patch drew over it).
+        for v in &mut m.positions[from..] {
+            if near_road(SVec2::new(v[0], v[2])) {
+                v[1] -= 0.8;
+            }
+        }
         let hash = nd_sim::hash::mix2(c.0 as u64, c.1 as u64);
         let snags = if w.landscape.site_cover(p).is_some_and(|cv| cv.tree > 0.3 || cv.class == nd_sim::landscape::LandClass::Trees) { 3 } else { (hash % 2) as usize };
         for s in 0..snags {
             let h = nd_sim::hash::mix2(hash, s as u64);
             let q = p + SVec2::new((h % 1000) as f32 / 1000.0 - 0.5, ((h >> 12) % 1000) as f32 / 1000.0 - 0.5) * BURN_CELL * 0.8;
+            if near_road(q) {
+                continue;
+            }
             let tall = 5.0 + ((h >> 24) % 900) as f32 / 100.0;
             nd_procgen::buildings::parts::tree_kind(&mut g, q, yv(q) - 0.1, nd_procgen::buildings::parts::TreeKind::Dead, tall * (0.5 + 0.5 * k), 0.0, [0.06, 0.05, 0.045], [0.08, 0.07, 0.06]);
         }
