@@ -96,7 +96,7 @@ impl World {
                 // is counted home as if it got there; a truck on a job is
                 // lifted off with its job settled.
                 if matches!(self.traffic.cars[id].errand, Errand::Return(_) | Errand::Out) && self.services.unit_of_car(id).is_none() {
-                    self.vehicle_arrived(id);
+                    self.errand_arrived(id);
                     if self.traffic.cars.contains_key(id) {
                         self.lift_off_road(id, None);
                     }

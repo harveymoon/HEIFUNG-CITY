@@ -489,7 +489,7 @@ impl World {
             return;
         };
         let model = self.food_trucks.trucks[id].model;
-        let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, model.paint);
+        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::FoodTruck, CitizenId::default(), None, route, s0, s1, model.paint);
         {
             let c = &mut self.traffic.cars[car];
             c.model = model;
@@ -709,7 +709,7 @@ impl World {
             self.truck_home_now(id);
             return;
         };
-        let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, model.paint);
+        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::FoodTruck, CitizenId::default(), None, route, s0, s1, model.paint);
         {
             let c = &mut self.traffic.cars[car];
             c.model = model;

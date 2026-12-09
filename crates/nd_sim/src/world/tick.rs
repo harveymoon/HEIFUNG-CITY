@@ -361,53 +361,10 @@ impl World {
         let arrived = self.traffic.step(self.config.traffic_seconds_per_tick, self.config.traffic_substeps);
         // [tolls] Before anyone arriving is taken off the road.
         self.settle_tolls();
+        // Each vehicle at the end of its route does what its role does
+        // there (`world/vehicles`).
         for car_id in arrived {
-            // [emergency] A fugitive got where it was running: on it runs.
-            if self.chase_car_arrived(car_id) {
-                continue;
-            }
-            // [land] A convoy's escort or police car at the end of its run.
-            if self.convoy_car_arrived(car_id) {
-                continue;
-            }
-            // [airport] Passengers' cars and cabs to and from the terminal.
-            if self.airport_car_arrived(car_id) {
-                continue;
-            }
-            // [r18-ferries] At a terminal's ramp for the car ferry across.
-            if self.car_reached_ramp(car_id) {
-                continue;
-            }
-            // Fire engines, police cars and ambulances: services handle them.
-            if self.services.unit_of_car(car_id).is_some() {
-                self.unit_car_arrived(car_id);
-                continue;
-            }
-            if self.traffic.cars.get(car_id).is_some_and(|c| c.bus.is_some()) {
-                self.bus_arrived(car_id);
-                continue;
-            }
-            // [society] Garbage trucks.
-            if self.society_car_arrived(car_id) {
-                continue;
-            }
-            let Some(car) = self.traffic.cars.get(car_id) else { continue };
-            // Lorries deliver and head back to a truck lot, their business
-            // or out of town (`world/industry`).
-            if let Some(_) = car.cargo {
-                self.lorry_arrived(car_id);
-                continue;
-            }
-            // [carlife] Private cars park (or go on looking), trucks and
-            // vans head back to base, cars sold or emigrating leave.
-            // [games] An away fan's car at the ground.
-            if self.fan_car_arrived(car_id) {
-                continue;
-            }
-            if self.vehicle_arrived(car_id) {
-                continue;
-            }
-            self.unclaimed_arrival(car_id);
+            self.vehicle_reached_end(car_id);
         }
         // Keep citizen positions in sync with their cars for inspection.
         for (cid, car) in self.traffic.cars.iter() {

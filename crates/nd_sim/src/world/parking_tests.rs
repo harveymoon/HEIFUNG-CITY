@@ -464,8 +464,8 @@ fn an_hour_of_hunting_for_a_space_ends_with_the_car_left_somewhere() {
     };
     let tired = drive(&mut w, id, vid, tick.saturating_sub(HUNT_GIVE_UP + 5).max(1));
     let fresh = drive(&mut w, id2, vid2, tick);
-    assert!(w.vehicle_arrived(tired));
-    assert!(w.vehicle_arrived(fresh));
+    assert!(w.errand_arrived(tired));
+    assert!(w.errand_arrived(fresh));
     assert!(!w.traffic.cars.contains_key(tired), "the tired hunter left the car");
     assert!(w.vehicles.cars[vid].spot().is_some(), "parked");
     assert!(w.traffic.cars.contains_key(fresh) && w.vehicles.cars[vid2].spot().is_none(), "the fresh one drives on to look: {:?} {:?}", w.traffic.cars.get(fresh).map(|c| c.errand), w.vehicles.cars[vid2].spot().map(|s| (s.kind, s.pos)));

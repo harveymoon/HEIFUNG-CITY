@@ -90,7 +90,7 @@ pub(super) fn find(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "cars" | "car" | "vehicles" => {
             let f_kind = str_filter(filter, "kind");
             for (id, c) in w.traffic.cars.iter() {
-                if !contains(car_kind(w, c), &f_kind) {
+                if !contains(car_kind(w, id), &f_kind) {
                     continue;
                 }
                 if let Some(d) = within(c.pos) {

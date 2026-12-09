@@ -300,7 +300,7 @@ impl World {
             let Some((seg, pt)) = self.car_stop(depot) else { continue };
             let Some((lanes, s0, s1)) = self.traffic.net.find_route(seg, pt, first.segment, first.pos) else { continue };
             let color = self.transit.routes[route].color;
-            let id = self.traffic.spawn_car(CitizenId::default(), None, lanes, s0, s1, color);
+            let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Bus, CitizenId::default(), None, lanes, s0, s1, color);
             self.traffic.cars[id].model = crate::vehicle::VehicleModel::bus(color, &mut crate::vehicle::model_rng(tick, slotmap::Key::data(&id).as_ffi()));
             self.traffic.cars[id].bus = Some(Bus { route, next_stop: start, passengers: Vec::new(), to_depot: false, retiring: false, depot });
             self.transit.last_dispatch_tick = tick;
