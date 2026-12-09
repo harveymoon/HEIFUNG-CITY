@@ -1134,6 +1134,17 @@ pub struct Moving {
 }
 
 impl EstateMarket {
+    /// [r33-fixes] (r32 review (i)) After a re-cut, each densifying deal's
+    /// neighbour plots follow `same` (the same lot: kept, or the new key of
+    /// the lot its building was carried onto); a plot cut away drops out.
+    /// Before, a carried neighbour's old key found nothing, so the deal lost
+    /// it and never withdrew its eviction notice when called off.
+    pub fn remap_deal_lots(&mut self, same: impl Fn(crate::zoning::LotId) -> Option<crate::zoning::LotId>) {
+        for d in self.deals.values_mut() {
+            d.lots = d.lots.iter().filter_map(|l| same(*l)).collect();
+        }
+    }
+
     pub fn elite_of(&self, c: CitizenId) -> Option<&Elite> {
         self.elites.iter().find(|e| e.citizen == c)
     }

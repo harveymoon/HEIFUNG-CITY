@@ -45,12 +45,15 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("cable.rs CableWays.corridor", Rebuilt, "rebuilt with the lines"),
     ("citizens.rs Citizen.pending_footfall", Remapped, "remap_lot_keys: only to the same lot (kept or carried with its shop)"),
     ("corp.rs Campus.pending", Remapped, "remap_lot_keys: only to the same lot, reservations renewed"),
-    ("estate.rs DensifyDeal.lots", Checked, "the deal's neighbours, looked up when it closes"),
+    ("estate.rs DensifyDeal.lots", Remapped, "remap_lot_keys: only to the same lot (kept or carried with its building)"),
     ("estate.rs EstateMarket.backlots", Remapped, "remap_lot_keys, only while still touching its holder"),
     ("estate.rs EstateMarket.reserved", Cleared, "cleared by the rebuild (campus plots renewed)"),
     ("estate.rs EstateMarket.rezoned", Moves, "re-cut with the zoning (plan/parcels.rs, plan/keep.rs)"),
     ("estate.rs Plot.extra_lots", Moves, "rebuild: the extras follow their building"),
     ("estate.rs Plot.pending_lots", Cleared, "plots still waiting are let go by the rebuild"),
+    ("events.rs SimEvent::BuildingRemoved.1", Transient, "an event: drained and read the same frame"),
+    ("events.rs SimEvent::BurnedDown.1", Transient, "an event: drained and read the same frame"),
+    ("events.rs SimEvent::Expropriated.1", Transient, "an event: drained and read the same frame"),
     ("goods.rs GoodsBook.nuclear", Remapped, "remap_lot_keys, with its plant; pruned daily to the plants' lots"),
     ("homeless.rs Camp.lot", Remapped, "remap_lot_keys"),
     ("homeless.rs Spot.lot", Transient, "camp_spots"),
@@ -61,6 +64,8 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("parks.rs ParkState.lots", Rebuilt, "the parks pass groups the park lots afresh"),
     ("pillars.rs PillarPlan.buyouts", Transient, "a raised way's column plan, applied at once"),
     ("pillars.rs PillarPlan.lots", Transient, "a raised way's column plan, applied at once"),
+    ("pillars.rs Site::Buyout.0", Transient, "a raised way's column plan, applied at once"),
+    ("pillars.rs Site::EmptyLot.0", Transient, "a raised way's column plan, applied at once"),
     ("ports.rs Port.lot", Moves, "facility footprints are lots of their own, made again by the rebuild"),
     ("rail/facility.rs Facility.lot", Moves, "facility footprints are lots of their own, made again by the rebuild"),
     ("services/mod.rs Services.coverage", Rebuilt, "the coverage pass after every rebuild"),
@@ -73,6 +78,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("social/groups.rs Work::Mural.lot", Remapped, "remap_lot_keys (null key when gone)"),
     ("street_events.rs Spot.lot", Remapped, "remap_lot_keys, a race's meet and finish"),
     ("walk/build.rs LoopInfo.lot", Transient, "walk graph building"),
+    ("walk/build.rs Stop::Lot.0", Transient, "walk graph building"),
     ("walk/grounds.rs Grounds.lot", Rebuilt, "the walk graph"),
     ("walk/grounds.rs GroundsJunction.lot", Rebuilt, "the walk graph"),
     ("walk/mod.rs WalkGraph.bench_lots", Rebuilt, "the walk graph"),
@@ -90,9 +96,12 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("world/connectivity.rs Island.lots", Rebuilt, "connectivity"),
     ("world/connectivity.rs ParkAccessRow.lot", Transient, "park_access report"),
     ("world/connectivity.rs StrandedArea.lots", Rebuilt, "connectivity"),
+    ("world/corp.rs Buy::Land.0", Transient, "a corp's shopping list, bought from at once"),
     ("world/floors_grid.rs FloorsGrid.cells", Rebuilt, "built from the buildings when asked"),
     ("world/food_need.rs FoodSeller.lot", Transient, "the hunger map"),
     ("world/food_need.rs HungerHome.lot", Transient, "the hunger map"),
+    ("world/industry.rs IndustryArea::Lot.0", Transient, "the player's pick, turned into its polygon at once"),
+    ("world/parking_market.rs AlleyWay::NextDoor.0", Transient, "an alley's route, cut at once"),
     ("world/placement.rs PlacementSite.joined", Transient, "a placement preview"),
     ("world/placement.rs PlacementSite.lot", Transient, "a placement preview"),
     ("world/plan/rebuild.rs HeldLots.lots", Transient, "one rebuild's held lots"),
@@ -110,8 +119,9 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("zoning/parcels.rs Parcel.lot", Moves, "re-cut with the lots (build_lots_from_parcels)"),
 ];
 
-/// Every named field of a struct or enum variant in `src/` (tests left
-/// out) whose type mentions `LotId`, as `"<file> <Type>.<field>"`.
+/// Every field of a struct or enum variant in `src/` (tests left out)
+/// whose type mentions `LotId`, as `"<file> <Type>.<field>"`; a tuple
+/// field by its index (`<Type>.0`, `<Enum>::<Variant>.0`).
 fn lot_key_fields() -> Vec<String> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
@@ -129,69 +139,167 @@ fn lot_key_fields() -> Vec<String> {
             }
         }
     }
-    // `name: Type,` with an optional `pub` / `pub(...)`.
-    let field = |s: &str| -> Option<(String, String)> {
-        let s = s.strip_prefix("pub").map_or(s, |r| if let Some(r) = r.strip_prefix('(') { r.split_once(')').map_or(r, |x| x.1) } else { r }).trim_start();
-        let (name, ty) = s.split_once(':')?;
-        let name = name.trim();
-        (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !ty.starts_with(':')).then(|| (name.to_string(), ty.to_string()))
-    };
     let mut out = Vec::new();
     for p in files {
         let rel = p.strip_prefix(&src).expect("under src").to_string_lossy().replace('\\', "/");
         let text = std::fs::read_to_string(&p).expect("readable");
-        // (kind, name, depth it opened at), the variant being read.
-        let mut stack: Vec<(bool, String, i32)> = Vec::new();
-        let mut depth = 0i32;
-        let mut variant = String::new();
-        for line in text.lines() {
-            let s = line.trim();
-            if s.starts_with("#[cfg(test)]") {
-                break;
-            }
-            if s.starts_with("//") {
-                continue;
-            }
-            let decl = s.strip_prefix("pub").map(|r| if let Some(r) = r.strip_prefix('(') { r.split_once(')').map_or(r, |x| x.1) } else { r }).unwrap_or(s).trim_start();
-            let mut opened = false;
-            for (kw, is_enum) in [("struct ", false), ("enum ", true)] {
-                if let Some(rest) = decl.strip_prefix(kw) {
-                    if s.contains('{') {
-                        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                        stack.push((is_enum, name, depth));
-                        opened = true;
-                    }
-                }
-            }
-            if let (false, Some((is_enum, name, d))) = (opened, stack.last()) {
-                if !is_enum && depth == d + 1 {
-                    if let Some((f, _)) = field(s).filter(|(_, ty)| ty.contains("LotId")) {
-                        out.push(format!("{rel} {name}.{f}"));
-                    }
-                } else if *is_enum && depth == d + 1 {
-                    if let Some((v, rest)) = s.split_once('{') {
-                        variant = v.trim().to_string();
-                        for part in rest.trim_end_matches(['}', ',', ' ']).split(',') {
-                            if let Some((f, _)) = field(part.trim()).filter(|(_, ty)| ty.contains("LotId")) {
-                                out.push(format!("{rel} {name}::{variant}.{f}"));
-                            }
-                        }
-                    }
-                } else if *is_enum && depth == d + 2 {
-                    if let Some((f, _)) = field(s).filter(|(_, ty)| ty.contains("LotId")) {
-                        out.push(format!("{rel} {name}::{variant}.{f}"));
-                    }
-                }
-            }
-            depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
-            while stack.last().is_some_and(|(_, _, d)| depth <= *d) {
-                stack.pop();
-            }
-        }
+        scan_lot_keys(&rel, &text, &mut out);
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// `name: Type` with an optional `pub` / `pub(...)`.
+fn named_field(s: &str) -> Option<(String, String)> {
+    let s = s.strip_prefix("pub").map_or(s, |r| if let Some(r) = r.strip_prefix('(') { r.split_once(')').map_or(r, |x| x.1) } else { r }).trim_start();
+    let (name, ty) = s.split_once(':')?;
+    let name = name.trim();
+    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !ty.starts_with(':')).then(|| (name.to_string(), ty.to_string()))
+}
+
+/// [r33-fixes] The fields of a tuple, `(A, Vec<(B, C)>, D)` -> their
+/// indices whose type mentions `LotId` (commas inside brackets are not
+/// field breaks).
+fn tuple_lot_fields(s: &str) -> Vec<usize> {
+    let Some(open) = s.find('(') else { return Vec::new() };
+    let mut depth = 0i32;
+    let (mut parts, mut cur) = (Vec::new(), String::new());
+    for ch in s[open..].chars() {
+        match ch {
+            '(' | '<' | '[' => {
+                depth += 1;
+                if depth == 1 {
+                    continue;
+                }
+            }
+            ')' | '>' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    parts.push(std::mem::take(&mut cur));
+                    break;
+                }
+            }
+            ',' if depth == 1 => {
+                parts.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    parts.iter().enumerate().filter(|(_, t)| t.contains("LotId")).map(|(i, _)| i).collect()
+}
+
+/// The lot key fields of one file's text (see `lot_key_fields`).
+fn scan_lot_keys(rel: &str, text: &str, out: &mut Vec<String>) {
+    // (kind, name, depth it opened at), the variant being read.
+    let mut stack: Vec<(bool, String, i32)> = Vec::new();
+    let mut depth = 0i32;
+    let mut variant = String::new();
+    for line in text.lines() {
+        let s = line.trim();
+        if s.starts_with("#[cfg(test)]") {
+            break;
+        }
+        if s.starts_with("//") {
+            continue;
+        }
+        let decl = s.strip_prefix("pub").map(|r| if let Some(r) = r.strip_prefix('(') { r.split_once(')').map_or(r, |x| x.1) } else { r }).unwrap_or(s).trim_start();
+        let mut opened = false;
+        for (kw, is_enum) in [("struct ", false), ("enum ", true)] {
+            if let Some(rest) = decl.strip_prefix(kw) {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if s.contains('{') {
+                    stack.push((is_enum, name, depth));
+                    opened = true;
+                } else if !is_enum && rest[name.len()..].trim_start().starts_with('(') {
+                    // [r33-fixes] a tuple struct, `struct Key(pub LotId);`
+                    for i in tuple_lot_fields(&rest[name.len()..]) {
+                        out.push(format!("{rel} {name}.{i}"));
+                    }
+                }
+            }
+        }
+        if let (false, Some((is_enum, name, d))) = (opened, stack.last()) {
+            if !is_enum && depth == d + 1 {
+                if let Some((f, _)) = named_field(s).filter(|(_, ty)| ty.contains("LotId")) {
+                    out.push(format!("{rel} {name}.{f}"));
+                }
+            } else if *is_enum && depth == d + 1 {
+                let head: String = s.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if let Some((v, rest)) = s.split_once('{').filter(|(v, _)| !v.contains('(')) {
+                    variant = v.trim().to_string();
+                    for part in rest.trim_end_matches(['}', ',', ' ']).split(',') {
+                        if let Some((f, _)) = named_field(part.trim()).filter(|(_, ty)| ty.contains("LotId")) {
+                            out.push(format!("{rel} {name}::{variant}.{f}"));
+                        }
+                    }
+                } else if !head.is_empty() && s[head.len()..].starts_with('(') {
+                    // [r33-fixes] a tuple variant, `Lot(LotId),`
+                    for i in tuple_lot_fields(&s[head.len()..]) {
+                        out.push(format!("{rel} {name}::{head}.{i}"));
+                    }
+                }
+            } else if *is_enum && depth == d + 2 {
+                if let Some((f, _)) = named_field(s).filter(|(_, ty)| ty.contains("LotId")) {
+                    out.push(format!("{rel} {name}::{variant}.{f}"));
+                }
+            }
+        }
+        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        while stack.last().is_some_and(|(_, _, d)| depth <= *d) {
+            stack.pop();
+        }
+    }
+}
+
+/// The scanned fields with no row in `LOT_KEY_FIELDS`.
+fn unregistered(found: &[String]) -> Vec<String> {
+    found.iter().filter(|f| !LOT_KEY_FIELDS.iter().any(|r| r.0 == f.as_str())).cloned().collect()
+}
+
+/// [r33-fixes] (r32 review (g)) The guard itself: a new lot key field of
+/// every shape (a named field, a struct variant's field, a tuple variant,
+/// a tuple struct, a key inside a container) is found and fails as
+/// unregistered; fields that are not lot keys are not.
+#[test]
+fn the_lot_key_guard_fails_on_an_unhandled_field() {
+    let text = "\
+pub struct Probe {
+    pub lot: LotId,
+    others: Vec<(u32, LotId)>,
+    count: u32,
+}
+pub enum ProbeEvent {
+    Cut(LotId),
+    Pair(u32, HashMap<u8, Vec<LotId>>, LotId),
+    Moved { from: LotId, to: Option<LotId> },
+    Plain,
+    Building(BuildingId),
+    Long {
+        at: LotId,
+    },
+}
+pub(crate) struct ProbeKey(pub LotId);
+struct NotAKey(u64);
+";
+    let mut found = Vec::new();
+    scan_lot_keys("probe.rs", text, &mut found);
+    found.sort();
+    let want = [
+        "probe.rs Probe.lot",
+        "probe.rs Probe.others",
+        "probe.rs ProbeEvent::Cut.0",
+        "probe.rs ProbeEvent::Long.at",
+        "probe.rs ProbeEvent::Moved.from",
+        "probe.rs ProbeEvent::Moved.to",
+        "probe.rs ProbeEvent::Pair.1",
+        "probe.rs ProbeEvent::Pair.2",
+        "probe.rs ProbeKey.0",
+    ];
+    assert_eq!(found, want);
+    assert_eq!(unregistered(&found), found, "none has a row: the guard would fail on each");
 }
 
 /// (#27) A field that holds a lot key has a row saying what becomes of it
@@ -201,7 +309,7 @@ fn every_lot_key_field_is_registered() {
     let found = lot_key_fields();
     assert!(found.len() > 40, "the scan finds the lot key fields ({})", found.len());
     let listed: Vec<&str> = LOT_KEY_FIELDS.iter().map(|r| r.0).collect();
-    let missing: Vec<&String> = found.iter().filter(|f| !listed.contains(&f.as_str())).collect();
+    let missing = unregistered(&found);
     assert!(missing.is_empty(), "lot key fields with no row in LOT_KEY_FIELDS (world/lot_keys_tests.rs): say what becomes of each when its lot goes, and handle it: {missing:#?}");
     let stale: Vec<&str> = listed.iter().copied().filter(|l| !found.iter().any(|f| f == l)).collect();
     assert!(stale.is_empty(), "rows for fields that are gone: {stale:?}");
@@ -268,4 +376,86 @@ fn lot_keys_are_never_recycled() {
     for k in back.lots.keys() {
         assert!(!retired.contains(&k), "{k:?} handed out again after a load");
     }
+}
+
+/// [r33-fixes] (r32 review (h)) Behaviour change 776827ea: keys bound to
+/// one plot (a shop's owed footfall, a campus's pending annex plot, a
+/// nuclear plant's fuel) follow only the same lot, kept or carried with its
+/// building, and are dropped when their lot is cut away, never handed to
+/// the neighbour's lot that now lies where it was. Keys on lots the works
+/// do not touch stay.
+#[test]
+fn plot_bound_keys_follow_only_their_own_lot() {
+    use crate::world::test_util::built;
+    let mut w = town();
+    // Every other lot of the west blocks built on; the rest stay empty.
+    let mut west: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.center.x < -10.0).map(|(id, _)| id).collect();
+    west.sort_by(|a, b| w.lots[*a].center.x.total_cmp(&w.lots[*b].center.x).then(w.lots[*a].center.y.total_cmp(&w.lots[*b].center.y)));
+    let mut standing = Vec::new();
+    for l in west.iter().step_by(2) {
+        if let Some(b) = built(&mut w, *l) {
+            standing.push(b);
+        }
+    }
+    assert!(!standing.is_empty(), "buildings on the west blocks");
+    // An empty west lot near the new street's line (it is cut away), and
+    // an empty east lot the works do not touch.
+    let cut = *west.iter().filter(|l| w.lots[**l].building.is_none()).min_by(|a, b| (w.lots[**a].center.x + 120.0).abs().total_cmp(&(w.lots[**b].center.x + 120.0).abs())).expect("an empty west lot");
+    let cut_at = w.lots[cut].center;
+    let kept = w.lots.iter().find(|(_, l)| l.usable() && l.center.x > 10.0 && l.building.is_none()).map(|(id, _)| id).expect("an empty east lot");
+    let plant = standing[0];
+    let plant_lot = w.buildings[plant].lot;
+    let fuel = |loads| crate::goods::NuclearFuel { until: 0, convoy: None, loads };
+    w.goods.nuclear.insert(plant_lot, fuel(3));
+    w.goods.nuclear.insert(cut, fuel(5));
+    let shopper = w.citizens.insert(Citizen::newcomer("Shopper".into(), 4242, 35, None, None, Vec2::ZERO, 0));
+    w.citizens[shopper].pending_footfall = vec![cut, kept];
+    w.corps.campuses.push(crate::corp::Campus {
+        building: plant,
+        owner: Default::default(),
+        brand: Default::default(),
+        founded_day: 0,
+        annexes: Vec::new(),
+        pending: vec![(cut, crate::corp::Annex::Theatre), (kept, crate::corp::Annex::Sports)],
+        students: Vec::new(),
+        funds: 0.0,
+        expansions_total: 0,
+    });
+    w.add_road(&[Vec2::new(-120.0, -120.0), Vec2::new(-120.0, 120.0)], 1, 1);
+    assert!(w.lots.get(cut).is_none(), "the empty lot was cut away");
+    let under = w.lots.iter().find(|(_, l)| l.contains(cut_at)).map(|(id, _)| id);
+    // Where a lot now lies under the old one's centre, the old rule would
+    // have handed the keys to it.
+    if let Some(n) = under {
+        assert!(!w.citizens[shopper].pending_footfall.contains(&n), "owed footfall is not handed to the lot now under it");
+        assert!(!w.corps.campuses[0].pending.iter().any(|(l, _)| *l == n), "nor a campus plot");
+    }
+    assert_eq!(w.citizens[shopper].pending_footfall, vec![kept], "the untouched lot's footfall stays");
+    assert_eq!(w.corps.campuses[0].pending, vec![(kept, crate::corp::Annex::Sports)]);
+    // The plant's fuel follows its building's lot (kept or carried).
+    let now_lot = w.buildings.get(plant).map(|b| b.lot).expect("the plant stands");
+    assert_eq!(w.goods.nuclear.get(&now_lot).map(|f| f.loads), Some(3), "the fuel follows its plant");
+    assert_eq!(w.goods.nuclear.len(), 1, "the cut-away lot's fuel is dropped");
+}
+
+/// [r33-fixes] (r32 review (i)) A densifying deal's neighbour plots follow
+/// their buildings through a re-cut (`EstateMarket::remap_deal_lots`, run by
+/// `remap_lot_keys`): a neighbour carried onto a new lot key stays in the
+/// deal, a plot cut away drops out. (With stable parcels a re-cut that keeps
+/// a lot's outline keeps its key, so a carry onto a new key is rare and the
+/// test town's works never make one: the rule is tested on its own.) The
+/// deal's withdrawal then reaches the carried neighbour's notice.
+#[test]
+fn a_densify_deal_keeps_a_carried_neighbour() {
+    use crate::world::test_util::built;
+    let mut w = town();
+    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable()).map(|(id, _)| id).take(4).collect();
+    let on: Vec<BuildingId> = lots.iter().filter_map(|l| built(&mut w, *l)).collect();
+    let (anchor, kept, carried, cut) = (on[0], lots[1], lots[2], lots[3]);
+    let new_key = LotId::default();
+    w.estate.deals.insert(anchor, crate::estate::DensifyDeal { day: 0, lots: vec![kept, carried, cut] });
+    let same = |l: LotId| if l == kept { Some(kept) } else if l == carried { Some(new_key) } else { None };
+    w.estate.remap_deal_lots(same);
+    assert_eq!(w.estate.deals[&anchor].lots, vec![kept, new_key], "kept, carried to its new key; the cut plot dropped");
+    let _ = on;
 }
