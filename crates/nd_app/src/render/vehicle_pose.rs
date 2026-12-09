@@ -27,6 +27,11 @@ const JUMP: f32 = 40.0;
 /// The longest drag step (m): a fast-forwarded car moves several metres a
 /// frame, and a tractrix taken in one long step cuts the corner.
 const STEP: f32 = 0.5;
+/// [r33-fixes] (r31 review (t)) How fast a bike's lean settles to the turn
+/// (s, the time to close ~63% of the gap): per time, not per frame, so it
+/// leans as fast at 30 fps as at 144. 0.075 s is the old fifth a frame at
+/// 60 fps.
+pub(super) const LEAN_TAU: f32 = 0.075;
 
 /// One vehicle's following state and what it was drawn with.
 #[derive(Clone, Copy, Debug, Default)]
@@ -74,6 +79,37 @@ pub(super) fn drag(back: Vec2, from: Vec2, to: Vec2, len: f32) -> Vec2 {
     b
 }
 
+/// [r33-fixes] (r31 review (t)) A rear axle when reversing: it can still
+/// only roll along the body, so as the front axle backs from `from` to
+/// `to` the rear axle moves along the body's own line (toward its back),
+/// by just as much as keeps it `len` from the front. (`drag` pulls it
+/// along the line to the front axle's new place: right when that axle
+/// leads, but backing up it slewed the rear sideways the wrong way.)
+pub(super) fn push_back(back: Vec2, from: Vec2, to: Vec2, len: f32) -> Vec2 {
+    let d = from.distance(to);
+    let n = ((d / STEP).ceil() as usize).clamp(1, 96);
+    let mut b = back;
+    let mut prev = from;
+    for k in 1..=n {
+        let p = from.lerp(to, k as f32 / n as f32);
+        let u = (prev - b).normalize_or(Vec2::X);
+        let q = p - b;
+        let qu = q.dot(u);
+        let disc = qu * qu - q.length_squared() + len * len;
+        b = if disc >= 0.0 {
+            // The root nearest no move at all.
+            let r = disc.sqrt();
+            let s = if (qu - r).abs() <= (qu + r).abs() { qu - r } else { qu + r };
+            b + u * s
+        } else {
+            let l = q.length();
+            if l > 1e-4 { p - q / l * len } else { b }
+        };
+        prev = p;
+    }
+    b
+}
+
 /// The trailing axle held within `max` of `heading` behind `lead`.
 fn hold(lead: Vec2, back: Vec2, heading: f32, len: f32, max: f32) -> (Vec2, f32) {
     let v = lead - back;
@@ -91,7 +127,8 @@ impl Follow {
     /// facing `heading` (the path's tangent at its front): carry on from
     /// `last` (or start straight), with `gear` its running gear and `v` its
     /// speed (m/s, for a bike's lean). `bike`: two wheels, so it leans.
-    pub(crate) fn step(last: Option<&Follow>, centre: Vec2, heading: f32, gear: &Gear, v: f32, bike: bool) -> Follow {
+    /// `dt`: seconds since `last` was drawn (the lean eases by time).
+    pub(crate) fn step(last: Option<&Follow>, centre: Vec2, heading: f32, gear: &Gear, v: f32, bike: bool, dt: f32) -> Follow {
         let wb = gear.wheelbase();
         let front = centre + dir(heading) * gear.front;
         let fresh = || {
@@ -103,13 +140,14 @@ impl Follow {
         // The front wheels point the way the front axle moves (backward
         // when reversing); standing, they stay as they were.
         let moved = front - last.front;
+        let backing = moved.length_squared() > 1e-4 && wrap(moved.y.atan2(moved.x) - last.heading).abs() > std::f32::consts::FRAC_PI_2;
         let motion = if moved.length_squared() > 1e-4 {
             let m = moved.y.atan2(moved.x);
-            if wrap(m - last.heading).abs() > std::f32::consts::FRAC_PI_2 { wrap(m + std::f32::consts::PI) } else { m }
+            if backing { wrap(m + std::f32::consts::PI) } else { m }
         } else {
             last.motion
         };
-        let rear = drag(last.rear, last.front, front, wb);
+        let rear = if backing { push_back(last.rear, last.front, front, wb) } else { drag(last.rear, last.front, front, wb) };
         let (rear, hb) = hold(front, rear, motion, wb, MAX_STEER);
         // The body's middle from its rear axle.
         let mid = rear - dir(hb) * gear.rear;
@@ -132,7 +170,7 @@ impl Follow {
         let lean = if bike {
             let k = steer.tan() / wb;
             let want = (v * v * k / 9.81).atan().clamp(-0.6, 0.6);
-            last.lean + (want - last.lean) * 0.2
+            last.lean + (want - last.lean) * (1.0 - (-dt.max(0.0) / LEAN_TAU).exp())
         } else {
             0.0
         };
@@ -167,7 +205,7 @@ mod tests {
             } else {
                 (Vec2::new(r, r + (s - arc)), std::f32::consts::FRAC_PI_2)
             };
-            out.push(Follow::step(out.last(), p, h, gear, 8.0, false));
+            out.push(Follow::step(out.last(), p, h, gear, 8.0, false, 1.0 / 60.0));
         }
         out
     }
@@ -178,7 +216,7 @@ mod tests {
         let mut last = None;
         for k in 0..50 {
             let c = Vec2::new(k as f32 * 0.4, 3.0);
-            let f = Follow::step(last.as_ref(), c, 0.0, &g, 10.0, false);
+            let f = Follow::step(last.as_ref(), c, 0.0, &g, 10.0, false, 1.0 / 60.0);
             assert!(f.centre.distance(c) < 1e-3 && f.heading.abs() < 1e-4 && f.steer.abs() < 1e-4, "{k}: {f:?}");
             last = Some(f);
         }
@@ -231,11 +269,11 @@ mod tests {
     #[test]
     fn a_jump_starts_straight_and_a_hairpin_is_held_at_full_lock() {
         let g = car();
-        let a = Follow::step(None, Vec2::ZERO, 0.0, &g, 0.0, false);
-        let b = Follow::step(Some(&a), Vec2::new(100.0, 0.0), 1.0, &g, 0.0, false);
+        let a = Follow::step(None, Vec2::ZERO, 0.0, &g, 0.0, false, 1.0 / 60.0);
+        let b = Follow::step(Some(&a), Vec2::new(100.0, 0.0), 1.0, &g, 0.0, false, 1.0 / 60.0);
         assert!((b.heading - 1.0).abs() < 1e-5 && b.steer == 0.0);
         // The path turns back on itself in one step: held at the lock.
-        let c = Follow::step(Some(&a), Vec2::new(0.2, 0.0), 3.0, &g, 0.0, false);
+        let c = Follow::step(Some(&a), Vec2::new(0.2, 0.0), 3.0, &g, 0.0, false, 1.0 / 60.0);
         assert!(c.steer.abs() <= MAX_STEER + 1e-4, "{c:?}");
     }
 
@@ -246,10 +284,65 @@ mod tests {
         for k in 0..80 {
             let a = k as f32 * 0.03;
             let p = Vec2::new(15.0 * a.sin(), 15.0 - 15.0 * a.cos());
-            last = Some(Follow::step(last.as_ref(), p, a, &g, 12.0, true));
+            last = Some(Follow::step(last.as_ref(), p, a, &g, 12.0, true, 1.0 / 60.0));
         }
         let l = last.unwrap().lean;
         // tan(lean) = v^2 / (g r) = 144 / 147: about 44 degrees, held at 0.6.
         assert!(l > 0.4 && l <= 0.6, "lean {l}");
+    }
+
+    /// [r33-fixes] (r31 review (t)) The lean settles by time: after the
+    /// same half second it leans as far at 30 fps as at 144 fps.
+    #[test]
+    fn a_bikes_lean_settles_by_time_not_frames() {
+        let g = Gear { front: 0.7, rear: -0.7, joint: None };
+        let lean_after = |fps: f32| {
+            let dt = 1.0 / fps;
+            let mut last: Option<Follow> = None;
+            let n = (0.5 * fps) as usize;
+            for k in 0..=n {
+                // The same arc, ridden at 12 m/s whatever the frame rate.
+                let s = k as f32 * 12.0 * dt;
+                let a = s / 15.0;
+                let p = Vec2::new(15.0 * a.sin(), 15.0 - 15.0 * a.cos());
+                last = Some(Follow::step(last.as_ref(), p, a, &g, 12.0, true, dt));
+            }
+            last.unwrap().lean
+        };
+        let (slow, fast) = (lean_after(30.0), lean_after(144.0));
+        assert!(slow > 0.3 && (slow - fast).abs() < 0.05, "30 fps {slow} vs 144 fps {fast}");
+    }
+
+    /// [r33-fixes] (r31 review (t)) Backing out of a bay: the rear axle
+    /// rolls back along the body's own line, so backing in a curve swings
+    /// the rear to the side the front wheels point away from, and backing
+    /// straight keeps it straight.
+    #[test]
+    fn reversing_rolls_the_rear_axle_along_the_body() {
+        let g = car();
+        let wb = g.wheelbase();
+        // Straight back: the body slides back on its own line.
+        let a = Follow::step(None, Vec2::new(10.0, 0.0), 0.0, &g, 0.0, false, 1.0 / 60.0);
+        let mut last = a;
+        for k in 1..=20 {
+            last = Follow::step(Some(&last), Vec2::new(10.0 - k as f32 * 0.2, 0.0), 0.0, &g, -2.0, false, 1.0 / 60.0);
+        }
+        assert!(last.heading.abs() < 1e-3 && last.rear.y.abs() < 1e-3, "{last:?}");
+        assert!((last.front.distance(last.rear) - wb).abs() < 1e-3);
+        // Backing with the front swinging to +y: the rear goes to -y (a car
+        // reversing with its wheels turned swings its back the other way),
+        // and every step the rear moved along the body's line.
+        let mut f = a;
+        for k in 1..=20 {
+            let prev = f;
+            let front_centre = Vec2::new(10.0 - k as f32 * 0.2, k as f32 * 0.05);
+            f = Follow::step(Some(&prev), front_centre, 0.0, &g, -2.0, false, 1.0 / 60.0);
+            let along = (prev.front - prev.rear).normalize();
+            let moved = f.rear - prev.rear;
+            if moved.length() > 1e-4 && f.steer.abs() < MAX_STEER - 1e-3 {
+                assert!(moved.normalize().dot(along).abs() > 0.99, "step {k}: the rear slid sideways {moved:?} vs body {along:?}");
+            }
+        }
+        assert!(f.rear.y < 0.0, "the back swung away from the front's side: {f:?}");
     }
 }
