@@ -50,6 +50,9 @@ pub enum Selection {
     /// [r18-water] A resident's private boat (`world.boats`): at its berth
     /// or out on the water.
     Boat(nd_sim::boats::BoatId),
+    /// [r34-builders] A machine on a job (a building site's tower crane, a
+    /// clean-up's excavator) or a clean-up's fenced ground.
+    Machine(crate::machine_select::SiteMachine),
 }
 
 /// [fix/review-app] What the selection should be now that the sim has
@@ -82,6 +85,7 @@ pub fn validated(sel: Selection, sim: &Sim) -> Selection {
         Selection::Box(id) => w.containers.boxes.contains_key(id),
         Selection::FoodTruck(id) => w.food_trucks.trucks.contains_key(id),
         Selection::Boat(id) => w.boats.boats.contains_key(id),
+        Selection::Machine(m) => crate::machine_select::alive(w, m),
     };
     if alive { sel } else { Selection::None }
 }

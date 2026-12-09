@@ -99,6 +99,10 @@ pub struct TowerCrane {
     /// the jib's root where a crane drawn standing still has no room
     /// beside it.
     pub cab_z: f32,
+    /// [r34-builders] The cab's front is left open for the renderer to glaze
+    /// with clear glass (`CraneRig::cab`): its operator is seen inside, and
+    /// its light at night. Off for a crane drawn standing still.
+    pub clear_cab: bool,
 }
 
 /// Side of a tower crane's foundation block (m).
@@ -130,7 +134,15 @@ impl TowerCrane {
             load: CraneLoad::None,
             foot: FOOT,
             cab_z: CAB_OUT,
+            clear_cab: false,
         }
+    }
+
+    /// [r34-builders] The middle of the cab, in mast coordinates (the cab
+    /// is 1.9 m long, 2 m high, 1.45 m wide; its front faces +x).
+    pub fn cab_centre(&self) -> Vec3 {
+        let (hw, jy) = (MAST_W * 0.5, self.jib_y());
+        if self.cab_z.abs() < 0.5 { Vec3::new(hw + 1.15, jy - 1.3, 0.0) } else { Vec3::new(hw + 1.15, jy - 0.55, self.cab_z) }
     }
 
     /// Height of the jib's bottom chords (the trolley's rails).
@@ -291,11 +303,21 @@ impl TowerCrane {
         g.part(Matte).boxed(Vec3::new(0.0, ring + 0.45 + (SLEW_H - 0.45) * 0.5, 0.0), Vec3::new(MAST_W + 0.7, SLEW_H - 0.45, MAST_W + 0.7), 0.0, shade);
         // The cab, hung beside the jib's root: the driver looks down the
         // jib and over the hook.
-        let cab = if self.cab_z.abs() < 0.5 { Vec3::new(hw + 1.15, jy - 1.3, 0.0) } else { Vec3::new(hw + 1.15, jy - 0.55, self.cab_z) };
-        g.part(Matte).boxed(cab, Vec3::new(1.9, 2.0, 1.45), 0.0, rgba([0.86, 0.86, 0.83]));
+        let cab = self.cab_centre();
+        if self.clear_cab {
+            // [r34-builders] The back half shut, a floor and a roof; the
+            // front glazed by the renderer, so its operator shows.
+            g.part(Matte).boxed(cab + Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.9, 2.0, 1.45), 0.0, rgba([0.86, 0.86, 0.83]));
+            g.part(Matte).boxed(cab + Vec3::new(0.0, -0.97, 0.0), Vec3::new(1.9, 0.06, 1.45), 0.0, rgba(crate::color::DARK));
+            for z in [-0.7f32, 0.7] {
+                g.part(Matte).boxed(cab + Vec3::new(0.92, 0.0, z), Vec3::new(0.06, 2.0, 0.06), 0.0, rgba([0.86, 0.86, 0.83]));
+            }
+        } else {
+            g.part(Matte).boxed(cab, Vec3::new(1.9, 2.0, 1.45), 0.0, rgba([0.86, 0.86, 0.83]));
+            g.part(Glass).boxed(cab + Vec3::new(0.52, 0.12, 0.0), Vec3::new(0.92, 1.3, 1.49), 0.0, rgba(self.glass));
+            g.part(Glass).boxed(cab + Vec3::new(0.3, -0.72, 0.0), Vec3::new(1.2, 0.6, 1.2), 0.0, rgba(self.glass));
+        }
         g.part(Matte).boxed(cab + Vec3::new(0.0, 1.04, 0.0), Vec3::new(2.0, 0.1, 1.55), 0.0, paint);
-        g.part(Glass).boxed(cab + Vec3::new(0.52, 0.12, 0.0), Vec3::new(0.92, 1.3, 1.49), 0.0, rgba(self.glass));
-        g.part(Glass).boxed(cab + Vec3::new(0.3, -0.72, 0.0), Vec3::new(1.2, 0.6, 1.2), 0.0, rgba(self.glass));
         // The tower top: an A-frame over the head, the pendants' anchor.
         for (x, z) in [(-hw, -hw), (hw, -hw), (hw, hw), (-hw, hw)] {
             g.part(Matte).beam(Vec3::new(x, jy, z), apex + Vec3::new(x.signum() * 0.18, 0.0, z.signum() * 0.18), 0.16, paint);

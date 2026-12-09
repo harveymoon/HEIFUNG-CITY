@@ -231,7 +231,14 @@ pub(super) fn sync_citizens(
     // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
     // (under the shelter in the rain).
     lunch.extend(ferry_queue_spots(w));
-    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || viewing.contains_key(&id);
+    // [r34-builders] Site and clean-up crews at work, on the job where they
+    // work (`machine_select::crew_spots`), and the operators up in the cabs
+    // of the cranes and excavators (at the cab floor's height).
+    let crew = crate::machine_select::crew_spots(w);
+    let cabs = crate::machine_select::cab_seats();
+    lunch.extend(crew.iter().map(|(k, v)| (*k, *v)));
+    lunch.extend(cabs.iter().map(|(k, (p, h))| (*k, (SVec2::new(p.x, p.z), *h))));
+    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || viewing.contains_key(&id) || crew.contains_key(&id) || cabs.contains_key(&id);
     let f = sim.frac();
     let plain = people::plain();
     flights.refresh(w, sim.generation);
@@ -523,6 +530,11 @@ pub(super) fn sync_citizens(
         // a child half into the slats).
         let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
         let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !kerb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
+        // [r34-builders] Up in a cab: its floor, over the ground the lift
+        // stands it on.
+        if let Some((cab, _)) = cabs.get(&id) {
+            t.translation.y = cab.y - w.surface_height(pos);
+        }
         if c.on_platform() {
             t.translation.y = 0.16 - nd_sim::subway::DEPTH;
         }

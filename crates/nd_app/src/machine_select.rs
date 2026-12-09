@@ -1,0 +1,454 @@
+//! [r34-builders] Site machines and site crews as things to select (Harvey,
+//! 2026-12-01: "i cant click the excivator or the people", "do we have a
+//! crane operator? i cant click cranes").
+//!
+//! - **One pick and one card** for the machines on a job ([`SiteMachine`]):
+//!   a building site's tower crane, a ground clean-up's excavators, and the
+//!   clean-up's fenced ground itself. [`pick_ray`] tests the crane's mast
+//!   and jib and the excavators' bodies along the click's ray;
+//!   [`pick_ground`] the fenced dig. The inspector card is
+//!   `ui/inspector/machine.rs`.
+//! - **The crews at work, drawn where they work** ([`crew_spots`]): the
+//!   sim has a site's or a clean-up's crew inside the job while at work
+//!   (real citizens of a contractor, or labourers a firm from out of town
+//!   hired at the gate); here each gets a spot on the ground round the
+//!   footprint, or by an excavator on the dig front, which the people
+//!   renderer draws them at with their own figure and the click picks them
+//!   at. The hybrid rule: the sim decides who is there; the drawing only
+//!   places them.
+//! - **The operators in their cabs** ([`cab_seats`]): the crane's operator
+//!   (`World::crane_operator`), up in the cab while at work on the site,
+//!   and each excavator's driver (one of the clean-up's crew), placed in
+//!   the cab as the crane slews and the excavator swings (the animation
+//!   systems write where the cabs are each frame).
+
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+use std::sync::Mutex;
+
+use bevy::math::Vec3;
+use nd_sim::world::CleanupJob;
+use nd_sim::{BuildingId, CitizenId, Vec2 as SVec2, World};
+
+/// A machine on a job, or a clean-up's ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SiteMachine {
+    /// The tower crane over a building site (by the site).
+    Crane(BuildingId),
+    /// Excavator `k` of a ground clean-up (by the job's id).
+    Excavator(u32, u8),
+    /// A ground clean-up's fenced dig.
+    Cleanup(u32),
+}
+
+/// A tower crane as drawn this frame (`render::buildings::animate_cranes`).
+#[derive(Clone, Copy, Debug)]
+pub struct CraneSeen {
+    pub site: BuildingId,
+    /// The mast's foot (x, z) and the slewing ring's height (world y).
+    pub pos: SVec2,
+    pub top: f32,
+    /// Jib and counter-jib lengths (m).
+    pub jib: f32,
+    pub counter: f32,
+    /// World heading of the jib now (with its slew), radians from +x to +z.
+    pub heading: f32,
+}
+
+/// The tower cranes drawn this frame.
+pub static CRANES: Mutex<Vec<CraneSeen>> = Mutex::new(Vec::new());
+
+/// Where each operator stands in a cab this frame: the cab floor (world)
+/// and the way they face. Cranes and excavators write their own halves.
+pub static CRANE_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
+pub static DIGGER_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
+
+/// Everyone in a cab now, with the cab floor's height and their heading.
+pub fn cab_seats() -> HashMap<CitizenId, (Vec3, f32)> {
+    let mut out = HashMap::new();
+    for m in [&CRANE_CABS, &DIGGER_CABS] {
+        if let Ok(v) = m.lock() {
+            out.extend(v.iter().map(|(c, p, h)| (*c, (*p, *h))));
+        }
+    }
+    out
+}
+
+/// Excavators a clean-up brings: one per 40 m of radius, one to five.
+pub fn diggers(radius: f32) -> usize {
+    ((radius / 40.0).round() as usize).clamp(1, 5)
+}
+
+/// Is `q` on a street (its carriageway and pavement)?
+fn on_street(w: &World, q: SVec2) -> bool {
+    w.roads.nearest_where(q, |s| !s.tunnel).is_some_and(|(sid, _, at)| at.distance(q) < w.roads.segments[sid.0 as usize].half_width() + 3.0)
+}
+
+/// Is `q` on a lot something is built on?
+fn built(w: &World, q: SVec2) -> bool {
+    w.buildings.values().any(|b| std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()).any(|l| w.lots.get(l).is_some_and(|l| l.contains(q))))
+}
+
+/// Where a clean-up's excavators stand on the dig front, and their tracks'
+/// heading: on open ground (off the streets, clear of buildings), none
+/// where there is no such ground. Indexed by excavator.
+pub fn cleanup_diggers(w: &World, j: &CleanupJob) -> Vec<Option<(SVec2, f32)>> {
+    let m = diggers(j.radius);
+    let dug = j.dug_radius().max(6.0);
+    (0..m)
+        .map(|k| {
+            let place = |t: usize| {
+                let a = (k as f32 + 0.5) / m as f32 * TAU + j.progress() * 2.0 + t as f32 / 16.0 * TAU;
+                (a, j.center + SVec2::from_angle(a) * (dug - 2.0).max(2.0))
+            };
+            (0..16).map(place).find(|(_, q)| !on_street(w, *q) && !built(w, *q)).map(|(a, p)| (p, -a))
+        })
+        .collect()
+}
+
+/// The crew member who drives excavator `k` of a clean-up: crew `k` of its
+/// contractor's crew on it (none for a firm from out of town).
+pub fn digger_driver(w: &World, j: &CleanupJob, k: usize) -> Option<CitizenId> {
+    let crew = w.cleanup_crew(j.id);
+    crew.get(k).copied()
+}
+
+/// [r34-builders] The crews at work on building sites and clean-ups, each
+/// at a spot of their own (and facing their work): round the footprint
+/// between it and the fence, or by an excavator on the dig front.
+/// Operators up in a cab are not here (`cab_seats`). Worked out once a
+/// sim minute.
+pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
+    type Cache = ((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>);
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+    let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len());
+    if let Ok(c) = CACHE.lock() {
+        if let Some((k, v)) = c.as_ref() {
+            if *k == key {
+                return v.clone();
+            }
+        }
+    }
+    let _t = crate::frame_stats::span("crew_spots");
+    let mut out = HashMap::new();
+    let turn = w.clock.tick / 25;
+    for (id, b) in w.buildings.iter() {
+        if b.construction.is_none() || b.demolition.is_some() {
+            continue;
+        }
+        let crew = w.site_crew(id);
+        if crew.is_empty() {
+            continue;
+        }
+        let op = w.crane_operator(id);
+        let here: Vec<CitizenId> = crew.into_iter().filter(|c| w.at_work_on(*c, id) && Some(*c) != op).collect();
+        if here.is_empty() {
+            continue;
+        }
+        let Some(lot) = w.building_lot(id) else { continue };
+        let foot = w.footprint(id).map(|l| l.polygon.clone()).unwrap_or_else(|| lot.polygon.clone());
+        let c = lot.center;
+        for cid in here {
+            let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
+            let a = nd_sim::pedestrians::hash01(seed, turn, 0x51E) * TAU;
+            let dir = SVec2::from_angle(a);
+            let reach = |poly: &[SVec2]| poly.iter().map(|p| (*p - c).dot(dir)).fold(0.0f32, f32::max);
+            let (f, l) = (reach(&foot), reach(&lot.polygon) * 0.92);
+            let d = if l > f + 2.5 { f + 1.2 + (l - f - 2.2) * nd_sim::pedestrians::hash01(seed, turn, 0x51F) } else { f + 0.8 };
+            let mut p = c + dir * d;
+            if !nd_sim::zoning::point_in_polygon(p, &lot.polygon) {
+                p = lot.entrance() - lot.front_dir.normalize_or_zero() * 3.0;
+            }
+            let to = c - p;
+            out.insert(cid, (p, to.y.atan2(to.x)));
+        }
+    }
+    for j in &w.cleanups {
+        let Some(anchor) = j.anchor else { continue };
+        let crew = w.cleanup_crew(j.id);
+        let rigs = cleanup_diggers(w, j);
+        let stands: Vec<(SVec2, f32)> = rigs.iter().flatten().copied().collect();
+        if stands.is_empty() {
+            continue;
+        }
+        for (i, cid) in crew.iter().copied().enumerate() {
+            if !w.at_work_on(cid, anchor) {
+                continue;
+            }
+            // The drivers are in their cabs.
+            if rigs.get(i).is_some_and(|r| r.is_some()) {
+                continue;
+            }
+            let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
+            let (p, yaw) = stands[i % stands.len()];
+            let a = -yaw + 0.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD16) * 1.2;
+            let q = p + SVec2::from_angle(a) * (6.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD17) * 2.5);
+            let to = p - q;
+            out.insert(cid, (q, to.y.atan2(to.x)));
+        }
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((key, out.clone()));
+    }
+    out
+}
+
+/// How far the ray `o + d t` passes from the vertical segment at `at`
+/// between heights `lo` and `hi`, and the `t` there (the nearest approach
+/// of the two lines, clamped to the segment).
+fn ray_to_upright(o: Vec3, d: Vec3, at: SVec2, lo: f32, hi: f32) -> (f32, f32) {
+    ray_to_segment(o, d, Vec3::new(at.x, lo, at.y), Vec3::new(at.x, hi, at.y))
+}
+
+/// How far the ray `o + d t` passes from the segment `a`-`b`, and its `t`.
+fn ray_to_segment(o: Vec3, d: Vec3, a: Vec3, b: Vec3) -> (f32, f32) {
+    let u = b - a;
+    let w0 = o - a;
+    let (aa, bb, cc, dd, ee) = (d.dot(d), d.dot(u), u.dot(u), d.dot(w0), u.dot(w0));
+    let den = aa * cc - bb * bb;
+    let s = if den.abs() < 1e-9 { 0.0 } else { ((aa * ee - bb * dd) / den).clamp(0.0, 1.0) };
+    let q = a + u * s;
+    let t = ((q - o).dot(d) / aa.max(1e-9)).max(0.0);
+    ((o + d * t).distance(q), t)
+}
+
+/// [r34-builders] A tower crane (its mast or its jib) or an excavator the
+/// click's ray (`o`, `d` a unit vector, Bevy coordinates) meets, and `t`.
+pub fn pick_ray(w: &World, o: Vec3, d: Vec3) -> Option<(f32, SiteMachine)> {
+    let mut best: Option<(f32, SiteMachine)> = None;
+    let mut take = |t: f32, m: SiteMachine| {
+        if best.is_none_or(|(bt, _)| t < bt) {
+            best = Some((t, m));
+        }
+    };
+    if let Ok(cranes) = CRANES.lock() {
+        for c in cranes.iter() {
+            let base = w.surface_height(c.pos);
+            let (off, t) = ray_to_upright(o, d, c.pos, base, c.top + 3.0);
+            if off < 1.6 {
+                take(t, SiteMachine::Crane(c.site));
+                continue;
+            }
+            let dir = Vec3::new(c.heading.cos(), 0.0, c.heading.sin());
+            let root = Vec3::new(c.pos.x, c.top + 2.2, c.pos.y);
+            let (off, t) = ray_to_segment(o, d, root - dir * c.counter, root + dir * c.jib);
+            if off < 1.4 {
+                take(t, SiteMachine::Crane(c.site));
+            }
+        }
+    }
+    for j in &w.cleanups {
+        if j.center.distance(SVec2::new(o.x, o.z)) > j.radius + 2000.0 {
+            continue;
+        }
+        for (k, rig) in cleanup_diggers(w, j).into_iter().enumerate() {
+            let Some((p, _)) = rig else { continue };
+            let base = w.surface_height(p);
+            let (off, t) = ray_to_upright(o, d, p, base, base + 3.4);
+            if off < 2.4 {
+                take(t, SiteMachine::Excavator(j.id, k as u8));
+            }
+        }
+    }
+    best
+}
+
+/// [r34-builders] The clean-up whose fenced ground is under `p`.
+pub fn pick_ground(w: &World, p: SVec2) -> Option<SiteMachine> {
+    w.cleanups.iter().filter(|j| j.center.distance(p) <= j.radius).min_by(|a, b| a.center.distance(p).total_cmp(&b.center.distance(p))).map(|j| SiteMachine::Cleanup(j.id))
+}
+
+/// Is the machine still there?
+pub fn alive(w: &World, m: SiteMachine) -> bool {
+    match m {
+        SiteMachine::Crane(b) => w.buildings.get(b).is_some_and(|b| b.construction.is_some()),
+        SiteMachine::Excavator(j, _) | SiteMachine::Cleanup(j) => w.cleanups.iter().any(|x| x.id == j),
+    }
+}
+
+/// The crane drawn over site `b` this frame.
+pub fn crane_seen(b: BuildingId) -> Option<CraneSeen> {
+    CRANES.lock().ok()?.iter().find(|c| c.site == b).copied()
+}
+
+/// Where the machine is (for the camera) and its heading.
+pub fn pose(w: &World, m: SiteMachine) -> Option<(SVec2, f32, f32)> {
+    match m {
+        SiteMachine::Crane(b) => match crane_seen(b) {
+            Some(c) => Some((c.pos, c.heading, c.top)),
+            None => w.building_lot(b).map(|l| (l.center, 0.0, w.surface_height(l.center) + 20.0)),
+        },
+        SiteMachine::Excavator(j, k) => {
+            let job = w.cleanups.iter().find(|x| x.id == j)?;
+            let (p, yaw) = cleanup_diggers(w, job).get(k as usize).copied().flatten()?;
+            Some((p, yaw, w.surface_height(p) + 3.0))
+        }
+        SiteMachine::Cleanup(j) => w.cleanups.iter().find(|x| x.id == j).map(|x| (x.center, 0.0, w.surface_height(x.center))),
+    }
+}
+
+/// Who is doing a clean-up: the contractor in town (and its yard), or the
+/// firm from out of town.
+pub fn cleanup_firm(w: &World, j: &CleanupJob) -> (String, Option<BuildingId>) {
+    match j.contractor {
+        Some(y) => (w.buildings.get(y).map_or_else(|| "a builder since gone".to_string(), |b| b.name.clone()), Some(y)),
+        None if !j.firm.is_empty() => (format!("{} (from out of town)", j.firm), None),
+        None => ("not let yet".to_string(), None),
+    }
+}
+
+/// "Tower crane  ·  Kessler Tower"; "Excavator 2  ·  ground clean-up".
+pub fn title(w: &World, m: SiteMachine) -> String {
+    match m {
+        SiteMachine::Crane(b) => format!("Tower crane  ·  {}", w.buildings.get(b).map_or("a site".to_string(), |b| b.name.clone())),
+        SiteMachine::Excavator(_, k) => format!("Excavator {}  ·  ground clean-up", k + 1),
+        SiteMachine::Cleanup(j) => format!("Ground clean-up  ·  {:.0} m round", w.cleanups.iter().find(|x| x.id == j).map_or(0.0, |x| x.radius)),
+    }
+}
+
+/// What a clean-up's crew is doing now, in a line.
+pub fn cleanup_doing(w: &World, j: &CleanupJob) -> String {
+    let hands = w.cleanup_hands(j.id);
+    if !j.is_let() {
+        return "Waiting to be let to a firm.".into();
+    }
+    if hands == 0 {
+        return if w.clock.is_work_hours() { "Standing still: the crew is not on site.".into() } else { "Standing still: the crew works 08:00-17:00.".into() };
+    }
+    format!("Digging the front: {hands} at work, {:.0}% of a full crew's pace.", w.cleanup_pace(j.id) * 100.0)
+}
+
+/// What site `b`'s crane is lifting now: the stage's materials going up.
+pub fn crane_lifting(w: &World, b: BuildingId) -> String {
+    if !w.crane_running(b) {
+        return "Nothing: it stands still while nobody is in the cab.".into();
+    }
+    let goods = w.site_pile_goods(b);
+    let lift = nd_procgen::crane_slew(w.buildings.get(b).map_or(0, |x| x.seed), w.clock.work_minutes());
+    match goods.get((lift.abs() * 10.0) as usize % goods.len().max(1)) {
+        Some(r) => format!("A load of {} off the pile, up to the deck.", r.label()),
+        None => "A skip of concrete up to the deck.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ray_meets_an_upright_and_a_segment() {
+        let o = Vec3::new(0.0, 10.0, -20.0);
+        let d = Vec3::new(0.0, 0.0, 1.0);
+        let (off, t) = ray_to_upright(o, d, SVec2::new(0.0, 0.0), 0.0, 30.0);
+        assert!(off < 1e-3 && (t - 20.0).abs() < 1e-3);
+        let (off, _) = ray_to_upright(o, d, SVec2::new(5.0, 0.0), 0.0, 30.0);
+        assert!((off - 5.0).abs() < 1e-3);
+        // Above the top: the nearest is the top.
+        let (off, _) = ray_to_upright(Vec3::new(0.0, 50.0, -20.0), d, SVec2::ZERO, 0.0, 30.0);
+        assert!((off - 20.0).abs() < 1e-3);
+        let (off, _) = ray_to_segment(o, d, Vec3::new(-5.0, 10.0, 3.0), Vec3::new(5.0, 10.0, 3.0));
+        assert!(off < 1e-3);
+    }
+
+    #[test]
+    fn a_big_clean_up_brings_more_excavators() {
+        assert_eq!(diggers(20.0), 1);
+        assert_eq!(diggers(120.0), 3);
+        assert_eq!(diggers(300.0), 5);
+    }
+}
+
+/// [r34-builders] The outline round a selected machine (a box round an
+/// excavator, a ring round a crane's mast and its jib's sweep, the fence
+/// of a dig).
+pub fn draw(gizmos: &mut bevy::prelude::Gizmos, w: &World, m: SiteMachine) {
+    use crate::overlay::shapes::{vehicle_box, GOLD};
+    let ring = |gizmos: &mut bevy::prelude::Gizmos, c: SVec2, r: f32, y: f32| {
+        let n = 48;
+        for k in 0..n {
+            let (a, b) = (k as f32 / n as f32 * TAU, (k + 1) as f32 / n as f32 * TAU);
+            let (p, q) = (c + SVec2::from_angle(a) * r, c + SVec2::from_angle(b) * r);
+            gizmos.line(Vec3::new(p.x, y, p.y), Vec3::new(q.x, y, q.y), GOLD);
+        }
+    };
+    match m {
+        SiteMachine::Crane(b) => {
+            if let Some(c) = crane_seen(b) {
+                vehicle_box(gizmos, c.pos, c.heading, 2.6, 2.6, w.surface_height(c.pos) + 0.3, GOLD);
+                ring(gizmos, c.pos, c.jib, c.top + 2.2);
+                let tip = c.pos + SVec2::from_angle(c.heading) * c.jib;
+                gizmos.line(Vec3::new(c.pos.x, c.top + 2.2, c.pos.y), Vec3::new(tip.x, c.top + 2.2, tip.y), GOLD);
+            }
+        }
+        SiteMachine::Excavator(..) => {
+            if let Some((p, h, _)) = pose(w, m) {
+                vehicle_box(gizmos, p, -h, 5.2, 3.4, w.surface_height(p) + 0.3, GOLD);
+            }
+        }
+        SiteMachine::Cleanup(j) => {
+            if let Some(job) = w.cleanups.iter().find(|x| x.id == j) {
+                ring(gizmos, job.center, job.radius, w.surface_height(job.center) + 1.4);
+            }
+        }
+    }
+}
+
+/// [r34-builders] The machine's key for the remote API: `crane:<site id>`,
+/// `excavator:<job>:<n>` (from 1), `cleanup:<job>`.
+pub fn key(m: SiteMachine) -> String {
+    match m {
+        SiteMachine::Crane(b) => format!("crane:{}", crate::remote::key_str(b)),
+        SiteMachine::Excavator(j, k) => format!("excavator:{j}:{}", k + 1),
+        SiteMachine::Cleanup(j) => format!("cleanup:{j}"),
+    }
+}
+
+/// The machine a key names (`key`), if it is there.
+pub fn from_key(w: &World, s: &str) -> Result<SiteMachine, String> {
+    const HOW: &str = "machine: crane:<site id>, excavator:<job>:<n> or cleanup:<job>";
+    let m = if let Some(id) = s.strip_prefix("crane:") {
+        SiteMachine::Crane(crate::remote::key_from(&serde_json::Value::String(id.to_string()))?)
+    } else if let Some(rest) = s.strip_prefix("excavator:") {
+        let (j, k) = rest.split_once(':').ok_or(HOW)?;
+        SiteMachine::Excavator(j.parse().map_err(|_| HOW)?, k.parse::<u8>().map_err(|_| HOW)?.saturating_sub(1))
+    } else if let Some(j) = s.strip_prefix("cleanup:") {
+        SiteMachine::Cleanup(j.parse().map_err(|_| HOW)?)
+    } else {
+        return Err(HOW.into());
+    };
+    if alive(w, m) { Ok(m) } else { Err(format!("machine: no {s}")) }
+}
+
+/// [r34-builders] The machine for the remote API's `inspect`: what the card
+/// shows.
+pub fn machine_json(w: &World, m: SiteMachine) -> serde_json::Value {
+    use serde_json::json;
+    let person = |c: Option<CitizenId>| c.and_then(|c| w.citizens.get(c).map(|x| json!({ "id": crate::remote::key_str(c), "name": x.name, "at_work": x.inside.is_some_and(|b| w.at_work_on(c, b)) })));
+    let job = |j: u32| w.cleanups.iter().find(|x| x.id == j);
+    let dig = |j: &CleanupJob, kind: &str, driver: serde_json::Value| {
+        let (firm, _) = cleanup_firm(w, j);
+        let crew: Vec<_> = w.cleanup_crew(j.id).into_iter().map(|c| person(Some(c))).collect();
+        json!({
+            "kind": kind, "key": key(m), "title": title(w, m),
+            "job": j.id, "radius_m": j.radius, "progress": j.progress(), "days_left": j.days_left(), "cost": j.cost,
+            "firm": firm, "crew": crew, "driver": driver, "doing": cleanup_doing(w, j), "pace": w.cleanup_pace(j.id),
+        })
+    };
+    match m {
+        SiteMachine::Crane(b) => {
+            let seen = crane_seen(b);
+            let site = w.buildings.get(b);
+            json!({
+                "kind": "tower_crane", "key": key(m), "title": title(w, m),
+                "site": crate::remote::key_str(b), "building": site.map(|s| s.name.clone()), "floors": site.map(|s| s.floors),
+                "progress": site.and_then(|s| s.construction.as_ref()).map(|c| c.progress),
+                "jib_m": seen.map(|c| c.jib), "height_m": seen.map(|c| c.top - w.surface_height(c.pos)),
+                "contractor": w.site_builder(b).map(|(n, _)| n),
+                "operator": person(w.crane_operator(b)), "running": w.crane_running(b),
+                "lifting": crane_lifting(w, b),
+            })
+        }
+        SiteMachine::Excavator(j, k) => job(j).map_or(serde_json::Value::Null, |x| dig(x, "excavator", person(digger_driver(w, x, k as usize)).unwrap_or_default())),
+        SiteMachine::Cleanup(j) => job(j).map_or(serde_json::Value::Null, |x| dig(x, "cleanup", serde_json::Value::Null)),
+    }
+}

@@ -790,7 +790,19 @@ pub(super) struct CraneHead {
     pub(super) seed: u64,
     /// Current slew from `yaw`, radians.
     pub(super) slew: f32,
+    /// [r34-builders] Its sizes and cab (`CraneRig`), for the pick, the
+    /// inspector and the operator in the cab.
+    pub(super) pos: SVec2,
+    pub(super) top: f32,
+    pub(super) jib: f32,
+    pub(super) counter: f32,
+    pub(super) cab: Vec3,
 }
+
+/// [r34-builders] The light in a crane's cab: on while its operator is up
+/// there and the light is poor.
+#[derive(Component)]
+pub(super) struct CabLight;
 
 /// Fastest a jib turns on screen, radians per real second, whatever the
 /// sim speed: at 1x a swing takes several seconds, at 256x the crane just
@@ -798,39 +810,86 @@ pub(super) struct CraneHead {
 pub(super) const CRANE_SLEW_RATE: f32 = 0.16;
 
 /// Spawn a crane head (from `Geometry::cranes`) at the slew its site is at.
+/// [r34-builders] A glazed cab gets its clear glass and its light.
 pub(super) fn spawn_crane_head(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, rig: &nd_procgen::CraneRig, work_minutes: u64) -> Vec<Entity> {
     let slew = nd_procgen::crane_slew(rig.seed, work_minutes);
     let tf = Transform::from_xyz(rig.pos.x, 0.0, rig.pos.y).with_rotation(Quat::from_rotation_y(-(rig.yaw + slew)));
-    rig.head
+    let head = || CraneHead { yaw: rig.yaw, seed: rig.seed, slew, pos: rig.pos, top: rig.mast_top, jib: rig.jib, counter: rig.counter, cab: rig.cab };
+    let mut out: Vec<Entity> = rig
+        .head
         .iter()
         .map(|(s, m)| {
-            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), tf, CraneHead { yaw: rig.yaw, seed: rig.seed, slew }, BuildingTag));
+            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), tf, head(), BuildingTag));
             if s.is_glow() {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
             e.id()
         })
-        .collect()
+        .collect();
+    if rig.glazed {
+        let mut glass = nd_procgen::MeshData::default();
+        glass.boxed(rig.cab + Vec3::new(0.47, 0.0, 0.0), Vec3::new(0.96, 1.96, 1.43), 0.0, [1.0, 1.0, 1.0, 1.0]);
+        out.push(commands.spawn((Mesh3d(meshes.add(to_mesh(&glass, false))), MeshMaterial3d(mats.cab_glass.clone()), tf, head(), BuildingTag, NotShadowCaster)).id());
+        let mut lamp = nd_procgen::MeshData::default();
+        lamp.boxed(rig.cab + Vec3::new(0.0, 0.9, 0.0), Vec3::new(1.2, 0.06, 1.0), 0.0, [3.2, 2.7, 1.9, 1.0]);
+        out.push(commands.spawn((Mesh3d(meshes.add(to_mesh(&lamp, false))), MeshMaterial3d(mats.glow()), tf, head(), BuildingTag, CabLight, NotShadowCaster, NotShadowReceiver, Visibility::Hidden)).id());
+    }
+    out
 }
 
 /// Slew the tower cranes: each eases towards the heading of its current
 /// lift (`nd_procgen::crane_slew`, from the sim's working minutes), so
 /// cranes work through the day and stand still from knocking-off time to
-/// the morning, and while the game is paused.
-pub(super) fn animate_cranes(sim: Res<Sim>, time: Res<Time>, mut q: Query<(&mut CraneHead, &mut Transform)>) {
-    if q.is_empty() || sim.paused {
-        return;
+/// the morning, and while the game is paused. [r34-builders] Only a crane
+/// with its operator up in the cab (`World::crane_running`) turns; each is
+/// told to the pick and the inspector (`machine_select::CRANES`), its
+/// operator stands in the cab (`CRANE_CABS`), and its cab light is on while
+/// the operator is up there in poor light.
+pub(super) fn animate_cranes(sim: Res<Sim>, time: Res<Time>, lighting: Res<Lighting>, mut sites: Local<(u64, u64, HashMap<u64, (BuildingId, bool, Option<nd_sim::CitizenId>)>)>, mut q: Query<(&mut CraneHead, &mut Transform, Has<CabLight>, &mut Visibility)>) {
+    let w = &sim.world;
+    // The site of each crane (by its seed) and whether it runs: once a sim
+    // minute, or when the city changes.
+    if sites.0 != w.clock.tick || sites.1 != w.changes() {
+        sites.0 = w.clock.tick;
+        sites.1 = w.changes();
+        let seeds: HashSet<u64> = q.iter().map(|(c, ..)| c.seed).collect();
+        sites.2 = w.buildings.iter().filter(|(_, b)| b.construction.is_some() && seeds.contains(&b.seed)).map(|(id, b)| (b.seed, (id, w.crane_running(id), w.crane_operator(id)))).collect();
     }
-    let work = sim.world.clock.work_minutes();
+    let work = w.clock.work_minutes();
     let dt = time.delta_secs().min(0.1);
-    for (mut c, mut tf) in &mut q {
+    let dark = night_strength(&sim, &lighting) > 0.25 || w.weather.cloud > 0.85;
+    let mut seen: HashMap<u64, crate::machine_select::CraneSeen> = HashMap::new();
+    let mut cabs: Vec<(nd_sim::CitizenId, Vec3, f32)> = Vec::new();
+    for (mut c, mut tf, light, mut vis) in &mut q {
+        let site = sites.2.get(&c.seed).copied();
+        let running = site.is_some_and(|s| s.1);
+        if light {
+            vis.set_if_neq(if running && dark { Visibility::Inherited } else { Visibility::Hidden });
+        }
         let diff = nd_procgen::crane_slew(c.seed, work) - c.slew;
-        if diff.abs() < 1e-4 {
+        if running && !sim.paused && diff.abs() >= 1e-4 {
+            // Eases in to the new heading; slow and steady otherwise.
+            let rate = (0.5 * diff.abs() + 0.02).min(CRANE_SLEW_RATE);
+            c.slew += diff.signum() * (rate * dt).min(diff.abs());
+            tf.rotation = Quat::from_rotation_y(-(c.yaw + c.slew));
+        }
+        let Some((bid, _, op)) = site else { continue };
+        if seen.contains_key(&c.seed) {
             continue;
         }
-        // Eases in to the new heading; slow and steady otherwise.
-        let rate = (0.5 * diff.abs() + 0.02).min(CRANE_SLEW_RATE);
-        c.slew += diff.signum() * (rate * dt).min(diff.abs());
-        tf.rotation = Quat::from_rotation_y(-(c.yaw + c.slew));
+        let th = c.yaw + c.slew;
+        let (sn, cs) = th.sin_cos();
+        let at = |x: f32, z: f32| SVec2::new(c.pos.x + x * cs - z * sn, c.pos.y + x * sn + z * cs);
+        seen.insert(c.seed, crate::machine_select::CraneSeen { site: bid, pos: c.pos, top: c.top, jib: c.jib, counter: c.counter, heading: th });
+        if let Some(op) = op.filter(|o| w.at_work_on(*o, bid)) {
+            let p = at(c.cab.x + 0.3, c.cab.z);
+            cabs.push((op, Vec3::new(p.x, c.cab.y - 0.94, p.y), th));
+        }
+    }
+    if let Ok(mut v) = crate::machine_select::CRANES.lock() {
+        *v = seen.into_values().collect();
+    }
+    if let Ok(mut v) = crate::machine_select::CRANE_CABS.lock() {
+        *v = cabs;
     }
 }

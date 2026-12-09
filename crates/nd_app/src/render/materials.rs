@@ -26,6 +26,9 @@ pub(super) struct Materials {
     pub(super) overlay: Handle<StandardMaterial>,
     /// The surface streets seen from the underground view: faint, see-through.
     pub(super) ghost_road: Handle<StandardMaterial>,
+    /// [r34-builders] A cab's clear glass (a crane's, an excavator's): the
+    /// operator inside shows through.
+    pub(super) cab_glass: Handle<StandardMaterial>,
     /// Building glow: the glow material with window lights switched by
     /// occupancy (see `lights`).
     pub(super) windows: Handle<lights::WindowMaterial>,
@@ -65,6 +68,7 @@ impl Materials {
             ped_stop: default(),
             overlay,
             ghost_road: default(),
+            cab_glass: default(),
             windows,
             lit: default(),
             weather: Vec::new(),
@@ -231,6 +235,7 @@ pub(super) fn setup(
         meshes.add(shared_mesh(&m, false))
     };
     let weather = weathering::make_materials(&surfaces, &materials, &mut weather_materials);
+    let cab_glass = materials.add(StandardMaterial { base_color: Color::linear_rgba(0.32, 0.42, 0.46, 0.28), perceptual_roughness: 0.08, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
     commands.insert_resource(Materials {
         weather,
         surfaces,
@@ -250,6 +255,7 @@ pub(super) fn setup(
         ped_stop,
         overlay,
         ghost_road,
+        cab_glass,
         windows,
         lit,
     });

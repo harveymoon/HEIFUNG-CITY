@@ -135,7 +135,7 @@ pub(super) fn cleanup(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let r = opt_f32(cmd, "radius")?.unwrap_or(100.0);
     let w = &mut ctx.sim.world;
     let q = if opt_bool(cmd, "quote")?.unwrap_or(false) { w.cleanup_quote(p, r)? } else { w.start_cleanup(p, r)? };
-    let crews: Vec<_> = w.cleanups.iter().map(|j| json!({ "id": j.id, "at": [round(j.center.x), round(j.center.y)], "radius": round(j.radius), "progress": round(j.progress()), "days": j.hours / 24, "cost": round(j.cost) })).collect();
+    let crews: Vec<_> = w.cleanups.iter().map(|j| json!({ "id": j.id, "at": [round(j.center.x), round(j.center.y)], "radius": round(j.radius), "progress": round(j.progress()), "days_left": round(j.days_left()), "cost": round(j.cost), "firm": crate::machine_select::cleanup_firm(w, j).0, "key": crate::machine_select::key(crate::machine_select::SiteMachine::Cleanup(j.id)) })).collect();
     Ok(json!({ "ok": true, "radius": round(q.radius), "cells": q.cells, "amount": round(q.amount), "cost": round(q.cost), "days": q.days, "treasury": round(w.economy.treasury), "crews": crews }))
 }
 
