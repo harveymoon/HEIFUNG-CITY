@@ -480,6 +480,11 @@ impl World {
             // to the end.
             let broken = (*idx.max(&1)..path.len()).find(|&j| {
                 let (p, q) = (path[j - 1], path[j]);
+                // [r33-edit] A leg nowhere near what changed is as it was
+                // (judged at the rebuild before, as a walker far off is).
+                if j > *idx && !touched(p.min(q), p.max(q)) {
+                    return false;
+                }
                 // A leg between two walk nodes, of this graph or the one
                 // before (not the last leg, into the door), that the graph
                 // no longer joins.
