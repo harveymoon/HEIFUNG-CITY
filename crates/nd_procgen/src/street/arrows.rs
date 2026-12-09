@@ -39,6 +39,10 @@ pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inne
             0.0
         };
         let seg = roads.segment(ap.segment);
+        // [r34-offroad] No paint on a gravel road or dirt track.
+        if seg.is_track() {
+            continue;
+        }
         let from = if seg.a == ap.node { seg.b } else { seg.a };
         let behind = if pad_node(roads, from) {
             mouths(roads, net, from).iter().find(|m| m.seg == ap.segment).map_or(0.0, |m| (m.marks - lane_end(from, ap.segment)).max(0.0))
