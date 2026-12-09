@@ -313,7 +313,8 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        let built = crate::prof!("gb.build", crate::landscape::Ground::build_with(&self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, self.ground_half(), &locked, &pad_at));
+        // [r33-edit] (Step 6.3) Regraded only where its inputs changed.
+        let built = crate::prof!("gb.build", crate::landscape::Ground::build_from(Some(&*self.ground).filter(|_| !crate::roads::full_rebuild()), self.landscape.version(), &self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, self.ground_half(), &locked, &pad_at));
         crate::prof!("gb.set", self.ground.set(built));
         // [attractions] A pleasure pier's deck is walked on over the water.
         self.add_pier_decks();
