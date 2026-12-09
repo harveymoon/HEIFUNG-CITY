@@ -35,6 +35,24 @@ impl World {
             c.asleep = false;
             c.remember(tick, format!("Off to {name} for the day."));
             self.services.stats.pupils_today += 1;
+            // [r33-play] Setting off a few at a time (`step_school_queue`),
+            // at home (no other plans) until their turn.
+            self.services.school_queue.push_back((cid, sid, lu));
+            let wave = ((self.services.school_queue.len() - 1) / crate::services::SCHOOL_STARTS_PER_TICK) as u64;
+            let c = &mut self.citizens[cid];
+            c.next_decision_tick = c.next_decision_tick.max(tick + wave + 1);
+        }
+    }
+
+    /// [r33-play] Pupils sent to school set off, `SCHOOL_STARTS_PER_TICK`
+    /// a tick in the order they were sent; one no longer at home (or gone)
+    /// is passed over.
+    pub(super) fn step_school_queue(&mut self) {
+        for _ in 0..crate::services::SCHOOL_STARTS_PER_TICK {
+            let Some((cid, sid, lu)) = self.services.school_queue.pop_front() else { return };
+            if !self.citizens.get(cid).is_some_and(|c| matches!(c.activity, Activity::AtHome | Activity::Idle) && c.home.is_some()) || !self.buildings.contains_key(sid) {
+                continue;
+            }
             // [passengers] Driven there by a parent now and then.
             if !self.school_run(cid, sid, Purpose::Visit(lu)) {
                 self.travel_to(cid, Some(sid), Purpose::Visit(lu));

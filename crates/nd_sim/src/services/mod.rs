@@ -140,6 +140,9 @@ pub const EVENT_MINUTE: u64 = 18 * 60;
 pub const EVENT_REACH: f32 = 1600.0;
 /// Pupils set off for school at this minute and stay until it closes.
 pub const SCHOOL_MINUTE: u64 = 7 * 60 + 30;
+/// [r33-play] Pupils setting off for school in one tick, from `SCHOOL_MINUTE`
+/// on (the rest the next ticks, in the order they were sent).
+pub const SCHOOL_STARTS_PER_TICK: usize = 120;
 /// A hospital stay, billed to the patient's household; what it cannot pay
 /// the city covers.
 pub const HOSPITAL_BILL: f32 = 60.0;
@@ -244,6 +247,11 @@ pub struct Services {
     pub rng: Option<crate::SimRng>,
     /// [emergency] Car chases under way.
     pub chases: Vec<Chase>,
+    /// [r33-play] Pupils sent to school at `SCHOOL_MINUTE` still to set off
+    /// (pupil, school, its land use): `SCHOOL_STARTS_PER_TICK` a tick, so the
+    /// school run is not one tick of ~700 trips (DC2: 230 ms at 07:30).
+    #[serde(default)]
+    pub school_queue: std::collections::VecDeque<(CitizenId, BuildingId, crate::zoning::LandUse)>,
 }
 
 impl Services {
