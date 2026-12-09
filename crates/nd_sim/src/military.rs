@@ -425,6 +425,12 @@ impl Base {
     }
 }
 
+/// Does the motor pool's bay `i` (`Base::bays`) hold a lorry (else a
+/// utility 4x4)? Two lorries to a 4x4.
+pub fn bay_holds_lorry(i: usize) -> bool {
+    i % 3 != 2
+}
+
 /// The city's military base, if one is placed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Military {

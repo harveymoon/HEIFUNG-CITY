@@ -147,10 +147,14 @@ impl World {
     /// first step's jobs.
     pub fn place_military_base(&mut self, p: Vec2) -> Result<BuildingId, String> {
         let base = self.plan_military_base(p)?;
+        // Its lot first: nothing is bought out or paid for a base that
+        // finds no street to front.
+        if self.base_lot_for(&base).is_none() {
+            return Err("the base found no street to front".into());
+        }
         for (_, lot) in self.buildings_under(&base.footprint()) {
             self.take_over_lot(lot, "a military base")?;
         }
-        self.economy.debit_item(Flow::Construction, PLACE_COST, Item::Named("Military base".to_string()));
         let name = base.name.clone();
         self.military.base = Some(base);
         self.relay_for_base();
@@ -159,6 +163,8 @@ impl World {
             self.relay_for_base();
             return Err("the base found no street to front".into());
         };
+        // Paid once it stands.
+        self.economy.debit_item(Flow::Construction, PLACE_COST, Item::Named("Military base".to_string()));
         let jobs = crate::military::JOBS[0];
         let id = self.place_special(lot, name, jobs, 0, |b| {
             b.military = true;
@@ -185,16 +191,31 @@ impl World {
         if self.economy.treasury < cost {
             return Err(format!("the treasury has {:.0}; stepping it up costs {cost:.0}", self.economy.treasury));
         }
+        // The bigger lot first: nothing is bought out or paid for a step
+        // that finds no street to front.
+        let mut trial = self.military.base.clone().expect("the base");
+        trial.step = next;
+        if self.base_lot_for(&trial).is_none() {
+            return Err("the bigger base would front no street".into());
+        }
         for (id, lot) in self.buildings_under(&fp) {
             if Some(id) != own {
                 self.take_over_lot(lot, "the military base")?;
             }
         }
-        self.economy.debit_item(Flow::Construction, cost, Item::Named("Military base upgrade".to_string()));
         if let Some(b) = self.military.base.as_mut() {
             b.step = next;
         }
         self.relay_for_base();
+        if self.military.base.as_ref().is_none_or(|b| b.lot.is_none()) {
+            // Back to the step it was, on its old lot; nothing paid.
+            if let Some(b) = self.military.base.as_mut() {
+                b.step = next - 1;
+            }
+            self.relay_for_base();
+            return Err("the bigger base would front no street".into());
+        }
+        self.economy.debit_item(Flow::Construction, cost, Item::Named("Military base upgrade".to_string()));
         let (lot, jobs, name, step) = {
             let b = self.military.base.as_ref().expect("the base");
             (b.lot, b.jobs(), b.name.clone(), b.step_name())
@@ -238,7 +259,11 @@ impl World {
     /// [r34-offroad] The lot the base stands on: its whole footprint,
     /// fronting its street at the gate (for the rebuild).
     pub(in crate::world) fn base_lot(&self) -> Option<Lot> {
-        let base = self.military.base.as_ref()?;
+        self.base_lot_for(self.military.base.as_ref()?)
+    }
+
+    /// The lot `base` would stand on (`base_lot`), for a base not yet set.
+    fn base_lot_for(&self, base: &Base) -> Option<Lot> {
         let corners = base.corners();
         let probe = base.front - base.back() * 2.0;
         let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
@@ -317,9 +342,9 @@ impl World {
         };
         base.event_day = day;
         let (event, name, at) = (base.event, base.name.clone(), base.gate());
-        // In lieu of rates (the forces' ground is not taxed): on the
-        // property tax line, itemised under the base.
-        self.economy.credit_item(Flow::PropertyTax, fee, Item::Building(bid));
+        // In lieu of rates (the forces' ground is not taxed): its own
+        // ledger line, itemised under the base.
+        self.economy.credit_item(Flow::Fees, fee, Item::Building(bid));
         if event != EventKind::Routine {
             self.events.push(SimEvent::Airlift { at, text: format!("{name}: {} today.", event.label().to_lowercase()) });
         }
@@ -411,6 +436,26 @@ impl World {
         car
     }
 
+    /// [r34-offroad] A motor-pool vehicle at the end of its route: from a
+    /// run in town it heads back to the gate; back at the gate it drives
+    /// into its bay (off the road; `parked_base_vehicles` draws it). Never
+    /// counted in a business's fleet (`Vehicles::fleet_parked`). A
+    /// convoy gone off the map goes by its errand (false).
+    pub(in crate::world) fn military_car_arrived(&mut self, car_id: CarId) -> bool {
+        let Some(car) = self.traffic.cars.get(car_id) else { return true };
+        match car.errand {
+            Errand::Haul { base } => {
+                self.send_back(car_id, base);
+                true
+            }
+            Errand::Return(_) => {
+                self.traffic.remove_car(car_id);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A convoy of `n` lorries from the gate out to the nearest map exit
     /// (gone off the map there, `Errand::Out`). How many set off.
     fn send_convoy_out(&mut self, bid: BuildingId, n: u8) -> u8 {
@@ -479,12 +524,17 @@ impl World {
             .collect()
     }
 
-    /// The motor pool's vehicles in their bays now (the fleet less those
-    /// out): (where, heading, a lorry?).
+    /// How many of the motor pool's vehicles are in their bays now (the
+    /// fleet less those out): the first that many of `Base::bays`.
+    pub fn base_vehicles_home(&self) -> usize {
+        self.military.base.as_ref().map_or(0, |b| (b.fleet() as usize).saturating_sub(b.out.len()))
+    }
+
+    /// The motor pool's vehicles in their bays now: (where, heading, a
+    /// lorry? `military::bay_holds_lorry`).
     pub fn parked_base_vehicles(&self) -> Vec<(Vec2, f32, bool)> {
         let Some(base) = self.military.base.as_ref() else { return Vec::new() };
-        let home = (base.fleet() as usize).saturating_sub(base.out.len());
-        base.bays().into_iter().take(home).enumerate().map(|(i, (p, h))| (p, h, i % 3 != 2)).collect()
+        base.bays().into_iter().take(self.base_vehicles_home()).enumerate().map(|(i, (p, h))| (p, h, crate::military::bay_holds_lorry(i))).collect()
     }
 
     /// A free pad and its Chinook (None: no base, or every Chinook is up).

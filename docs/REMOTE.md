@@ -2369,8 +2369,8 @@ street nearest the click, its gate on that street. The player does not run its i
 Upgrade button (or `military {upgrade: true}`) steps it up: Outpost 240 x 170 m, Garrison 340 x 240,
 Base 460 x 310, Major base 600 x 400, the ground growing back and sideways from the gate and what grew
 there bought out (the city pays 40,000 to place, then 60,000, 120,000, 200,000). It employs townspeople
-(60, 150, 280, 450 civilian jobs; the forces pay the wages), pays the city 500 to 4,000 a day (on the
-property tax line, itemised under the base) and its noise lowers land value within 350 to 620 m (0.061
+(60, 150, 280, 450 civilian jobs; the forces pay the wages), pays the city 500 to 4,000 a day (on its own
+ledger line, "fees in lieu of rates", itemised under the base) and its noise lowers land value within 350 to 620 m (0.061
 to 0.109, homes most). Its motor pool's olive lorries and 4x4s run into town and back by day (they may
 drive gravel and dirt); now and then a convoy leaves for the map edge in the morning and returns in the
 afternoon, an exercise doubles the runs and sends a Chinook up, or a Chinook flies a loop over town. The

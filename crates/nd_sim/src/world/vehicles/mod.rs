@@ -92,6 +92,9 @@ impl World {
             VehicleRole::Convoy => self.convoy_car_arrived(car_id),
             // [airport] Passengers' cars and cabs to and from the terminal.
             VehicleRole::Airport => self.airport_car_arrived(car_id),
+            // [r34-offroad] The military base's motor pool: back in its bay,
+            // never a business's fleet.
+            VehicleRole::Military => self.military_car_arrived(car_id),
             _ => false,
         } || self.car_reached_ramp(car_id)
             || match role {

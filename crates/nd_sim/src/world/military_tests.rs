@@ -60,7 +60,13 @@ fn a_step_up_buys_out_what_grew_on_the_new_ground() {
         w.develop();
     }
     let homes_in = |w: &World| w.buildings.values().filter(|x| !x.military && w.lots.get(x.lot).is_some_and(|l| crate::geom::point_in_polygon(l.center, &next))).count();
+    // Whatever the market did not build, built by hand.
+    let empty: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.land_use == LandUse::Residential && crate::geom::point_in_polygon(l.center, &next)).map(|(id, _)| id).take(4).collect();
+    for lot in empty {
+        w.build_on(lot);
+    }
     let had = homes_in(&w);
+    assert!(had > 0, "homes stand on the ground the next step takes");
     w.upgrade_military_base().expect("stepped up over the homes");
     assert_eq!(homes_in(&w), 0, "the {had} buildings on the new ground were bought out");
 }
@@ -77,13 +83,46 @@ fn the_base_pays_a_fee_and_employs_townspeople_its_noise_lowers_land() {
     let (n1, f1) = (w.land_value.for_use(near, LandUse::Residential), w.land_value.for_use(far, LandUse::Residential));
     assert!(n1 + 0.02 < n0, "homes across the street lose value to the noise: {n0:.3} -> {n1:.3}");
     assert!((f1 - f0).abs() < 0.02, "homes 800 m off do not: {f0:.3} -> {f1:.3}");
-    // The fee at midnight, on the property tax line under the base.
+    // The fee at midnight, on the fees line under the base.
     let t = w.economy.treasury;
     w.daily_military();
     assert!(w.economy.treasury - t >= crate::military::FEE_PER_DAY[0] - 0.5);
     assert_eq!(w.military.base.as_ref().unwrap().fee_today, crate::military::FEE_PER_DAY[0]);
-    // Its staff are paid from away, not by the city.
+    let pt = w.economy.ledger.today_of(Flow::PropertyTax);
+    assert!(w.economy.ledger.today_of(Flow::Fees) >= crate::military::FEE_PER_DAY[0] - 0.5, "the fee on its own ledger line");
+    assert_eq!(w.economy.ledger.today_of(Flow::PropertyTax), pt, "not on the property tax");
+    // Its jobs are real jobs the job search fills from the town, and its
+    // staff are paid from away, not by the city.
     assert!(w.buildings[id].jobs > 0 && w.buildings[id].business().is_none());
+    let home = crate::world::test_util::lot_near(&w, Vec2::new(0.0, -30.0), LandUse::Residential);
+    w.build_on(home);
+    w.finish_construction(w.lots[home].building.unwrap());
+    for _ in 0..600 {
+        if !w.citizens.is_empty() {
+            break;
+        }
+        w.tick(&mut crate::mind::IdleMind);
+    }
+    let c = w.citizens.keys().next().expect("someone moved in");
+    if let Some(old) = w.citizens[c].work {
+        w.buildings[old].workers.retain(|&x| x != c);
+    }
+    w.lay_off(c, None);
+    for (b, x) in w.buildings.iter_mut() {
+        if b != id {
+            x.jobs = 0;
+        }
+    }
+    w.job_search();
+    assert_eq!(w.citizens[c].work, Some(id), "a townsperson took a job at the base");
+    assert!(w.buildings[id].workers.contains(&c) && w.citizens[c].income > 0.0);
+    assert_eq!(w.earnings_payer(c), super::market::Payer::Outside, "the forces pay the wage");
+    if let Some(hid) = w.citizens[c].household {
+        let wages = w.economy.ledger.today_of(Flow::StaffWages);
+        w.pay_earnings(c, crate::bank::Account::Household(hid));
+        assert_eq!(w.economy.ledger.today_of(Flow::StaffWages), wages, "not on the city's staff wages");
+    }
+    assert!(w.base_report().is_some_and(|r| r.workers >= 1));
     assert!(w.base_report().is_some_and(|r| r.jobs == 60 && r.fleet == 6 && r.chinooks == 1));
 }
 
@@ -122,6 +161,11 @@ fn the_motor_pool_drives_into_town_and_a_convoy_leaves_by_the_map_edge() {
     let b = w.military.base.as_ref().unwrap();
     assert!(b.convoy_back.is_none() && b.convoys_total >= 1);
     assert!(returning >= n as usize, "the convoy came back in: {returning} of {n}");
+    // Back in their bays, never counted in a business's fleet.
+    for _ in 0..600 {
+        w.tick(&mut crate::mind::IdleMind);
+    }
+    assert_eq!(w.vehicles.fleet_parked.get(&id).copied().unwrap_or(0), 0, "the base is not a business's truck lot");
 }
 
 #[test]
