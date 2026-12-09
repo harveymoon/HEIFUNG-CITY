@@ -131,19 +131,48 @@ pub(super) struct FigureCache {
 }
 
 /// [r32-play] `items.iter().filter_map(f)` on a few threads for a long
-/// list (in order: the same list as one thread makes).
-fn par_filter_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
-    const MIN_RUN: usize = 4096;
-    let threads = (items.len() / MIN_RUN).clamp(1, 4);
-    if threads == 1 {
+/// list (in order: the same list as one thread makes). [r33-play] On Bevy's
+/// compute pool (its threads already running), not OS threads spawned for
+/// every frame that takes in a batch; one thread when there is no pool.
+/// `min_run`: the fewest items worth a thread of their own.
+fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
+    let pool = bevy::tasks::ComputeTaskPool::try_get();
+    let threads = pool.map_or(1, |p| (items.len() / min_run.max(1)).clamp(1, p.thread_num().clamp(1, 6)));
+    let (Some(pool), true) = (pool, threads > 1) else {
         return items.iter().filter_map(&f).collect();
-    }
+    };
     let run = items.len().div_ceil(threads);
     let f = &f;
-    std::thread::scope(|s| {
-        let parts: Vec<_> = items.chunks(run).map(|part| s.spawn(move || part.iter().filter_map(f).collect::<Vec<U>>())).collect();
-        parts.into_iter().flat_map(|h| h.join().expect("crowd scan thread")).collect()
+    // The scope gives the parts back in the order they were spawned.
+    pool.scope(|s| {
+        for part in items.chunks(run) {
+            s.spawn(async move { part.iter().filter_map(f).collect::<Vec<U>>() });
+        }
     })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// [r33-play] A figure in view as `sync_citizens` works it out: the first
+/// pass's findings, its heights filled in by the second (on the pool).
+struct Figure {
+    id: CitizenId,
+    e: Entity,
+    key: nd_procgen::people::PersonKey,
+    stature: f32,
+    pos: SVec2,
+    heading: f32,
+    pose: nd_sim::world::Pose,
+    seated: bool,
+    lying: bool,
+    hkey: HeightKey,
+    bkey: HeightKey,
+    below_known: Option<bool>,
+    /// (below, way height, raised): from the cache, a plain leg, or the pool.
+    heights: Option<(bool, Option<f32>, f32)>,
+    /// Worked out this frame (the tunnel test with it, unless known).
+    below_found: bool,
 }
 
 /// [r6-perf] The radius round a figure's spot that must be out of view
@@ -307,7 +336,7 @@ pub(super) fn sync_citizens(
             });
             Some(((id, e, flags), out, fresh))
         };
-        let all: Vec<_> = par_filter_map(&pairs, one);
+        let all: Vec<_> = par_filter_map(&pairs, 4096, one);
         let crowd = &mut people.crowd;
         crowd.outdoors.clear();
         crowd.flags.clear();
@@ -371,9 +400,16 @@ pub(super) fn sync_citizens(
     };
     // [r29-cycling] The cars on the road, for the riders beside them.
     let car_cells = crate::rider_pose::road_cars(w);
+    // [r33-play] In three passes: what each figure in view needs (in
+    // order, with the caches), then the heights the caches did not hold
+    // worked out side by side on the compute pool (world reads only: on a
+    // frame that takes in a batch every moving figure's heights are new,
+    // 12.8 ms on DC2 at 16x in one pass), then the poses written in order.
+    // The same poses as the one pass made.
+    let mut figures: Vec<Figure> = Vec::with_capacity(outdoors.len());
     for &(id, e, key, stature, _) in &outdoors {
         let Some(c) = w.citizens.get(id) else { continue };
-        let Ok((mut tf, mut vis, _, mut mesh, _, way, platform, mut cache)) = q.get_mut(e) else { continue };
+        let Ok((tf, mut vis, _, _, _, _, _, mut cache)) = q.get_mut(e) else { continue };
         // [r6-perf] Out of the camera's view (figures cast no shadow): kept
         // hidden, and nothing worked out for it, until it comes into view.
         // The test is round where it stands now at the height it was last
@@ -431,7 +467,6 @@ pub(super) fn sync_citizens(
         let cached = cache.as_ref().filter(|k| k.key == Some(hkey)).map(|k| (k.below, k.way, k.raised));
         let bkey = height_key(c, c.pos, stamp);
         let below_known = cache.as_ref().filter(|k| k.below_key == Some(bkey)).map(|k| k.below);
-        let mut below_found = false;
         // A walker on a plain leg (at grade, nothing raised or sunk near)
         // stands on the ground: no search of the roads round them.
         let plain_leg = match &c.activity {
@@ -450,19 +485,34 @@ pub(super) fn sync_citizens(
             }
             _ => false,
         };
-        let (below, way_h, raised) = cached.or(plain_leg.then(|| (c.on_platform(), None, 0.0))).unwrap_or_else(|| {
-            // [walk-networks] Down in a pedestrian tunnel too: shown in the
-            // underground view with the platforms' people.
-            // [K36] Or anyone whose way runs below ground (a street tunnel
-            // under a river), however their leg was found.
-            let below = below_known.unwrap_or_else(|| c.on_platform() || w.citizen_in_tunnel(c) || w.walker_way_height(c, c.pos).is_some_and(|z| z < under_floor(w, c.pos) + UNDERGROUND_WALK));
-            below_found = true;
-            // [tools] Up the stairs and over a footbridge (a raised
-            // walkway); [footbridge] on an elevated path, a viaduct or a
-            // bridge: on its deck.
-            (below, w.walker_way_height(c, pos), w.walker_level(c, pos))
-        });
-        if let Some(k) = cache.as_mut().filter(|_| cached.is_none()) {
+        figures.push(Figure { id, e, key, stature, pos, heading, pose, seated, lying, hkey, bkey, below_known, heights: cached.or(plain_leg.then(|| (c.on_platform(), None, 0.0))), below_found: false });
+    }
+    // The heights no cache held, on the pool (each from the world alone).
+    let missing: Vec<usize> = figures.iter().enumerate().filter(|(_, g)| g.heights.is_none()).map(|(i, _)| i).collect();
+    let found = par_filter_map(&missing, 256, |&i| {
+        let g = &figures[i];
+        let c = w.citizens.get(g.id)?;
+        // [walk-networks] Down in a pedestrian tunnel too: shown in the
+        // underground view with the platforms' people.
+        // [K36] Or anyone whose way runs below ground (a street tunnel
+        // under a river), however their leg was found.
+        let below = g.below_known.unwrap_or_else(|| c.on_platform() || w.citizen_in_tunnel(c) || w.walker_way_height(c, c.pos).is_some_and(|z| z < under_floor(w, c.pos) + UNDERGROUND_WALK));
+        // [tools] Up the stairs and over a footbridge (a raised
+        // walkway); [footbridge] on an elevated path, a viaduct or a
+        // bridge: on its deck.
+        Some((i, (below, w.walker_way_height(c, g.pos), w.walker_level(c, g.pos))))
+    });
+    for (i, h) in found {
+        figures[i].heights = Some(h);
+        figures[i].below_found = true;
+    }
+    for g in figures {
+        let Figure { id, e, key, stature, pos, heading, pose, seated, lying, hkey, bkey, below_known: _, heights, below_found } = g;
+        let Some(c) = w.citizens.get(id) else { continue };
+        let Ok((mut tf, mut vis, _, mut mesh, _, way, platform, mut cache)) = q.get_mut(e) else { continue };
+        let Some((below, way_h, raised)) = heights else { continue };
+        let cached = !below_found && cache.as_ref().is_some_and(|k| k.key == Some(hkey));
+        if let Some(k) = cache.as_mut().filter(|_| !cached) {
             (k.key, k.below, k.way, k.raised) = (Some(hkey), below, way_h, raised);
             k.below_key = below_found.then_some(bkey);
         }
