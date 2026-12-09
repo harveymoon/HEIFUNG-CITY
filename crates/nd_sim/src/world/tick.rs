@@ -283,6 +283,11 @@ impl World {
         // [r8] The forwarders send their lorries round the firms.
         crate::prof!("forwarder_rounds", self.forwarder_rounds());
     }
+    // [r33-play] The parking market's back lots (and any alley trial), in
+    // the night's quiet rather than in the midnight tick.
+    if self.clock.minute_of_day() == super::parking_market::BACK_LOTS_MINUTE {
+        crate::prof!("pm.back_lots", self.buy_back_lots());
+    }
     // [land] People present and moving, at :13 clear of the rest.
     if tick % 60 == 13 {
         crate::prof!("hourly_pressure", self.hourly_pressure());
