@@ -104,9 +104,12 @@ pub(super) fn sync_scatter(
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
     // [r31-island] The cleared ground's key, read again only when the city
-    // on screen changed.
-    if cleared_key.0 != w.changes() || cleared_key.1 == 0 {
-        *cleared_key = (w.changes(), w.cleared_ground_key() | 1);
+    // on screen changed. [r33-fixes] (r31 review (p)) Changed in what the
+    // cleared ground depends on (`cleared_ground_stamp`, a few counters),
+    // not on every batch: the key visits every lot.
+    let stamp = w.cleared_ground_stamp();
+    if cleared_key.0 != stamp || cleared_key.1 == 0 {
+        *cleared_key = (stamp, w.cleared_ground_key() | 1);
     }
     // [r25-site2] And the land: a tile bought on a real place leaves the
     // roads as they were, and its forest and scrub must still be grown.
@@ -350,9 +353,14 @@ fn spawn_forest(
         .with_preserves(super::wildlife::preserve_outlines(w))
         .with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(w.landscape.land_half()));
     let near_ways = NearWays::new(&w.roads, FOREST_CITY, cfg.half_size, |_| true);
+    // [r33-fixes] (r31 review (q)) The forest thins by the zones only: the
+    // cleared ground after them in `zones` (an airfield's whole field) is
+    // kept clear point by point (`clear`), not thinned over its bounding
+    // box and 55 m round it.
+    let n_zones = w.zones.values().filter(|z| !z.polygon.is_empty()).count();
     let near_city = |p: SVec2| {
         near_ways.near(p)
-            || zone_bins.at(p).iter().any(|&i| {
+            || zone_bins.at(p).iter().filter(|&&i| (i as usize) < n_zones).any(|&i| {
                 let (lo, hi, _) = &zones[i as usize];
                 p.x >= lo.x - FOREST_CITY * 0.5 && p.x <= hi.x + FOREST_CITY * 0.5 && p.y >= lo.y - FOREST_CITY * 0.5 && p.y <= hi.y + FOREST_CITY * 0.5
             })
