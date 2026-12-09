@@ -55,9 +55,17 @@ pub(super) struct StreetCtx<'a> {
     pub(super) node_story: HashMap<u32, nd_sim::stories::Story>,
     /// [r25-walled] What the kits draw beside the street mesh.
     pub(super) dress: std::cell::RefCell<super::kit::StreetDressing>,
+    /// [r33-play] Asked between runs and nodes by a drawing on another
+    /// thread that may be called off (`generate_street_dressed_halting`).
+    pub(super) halt: Option<&'a dyn Fn() -> bool>,
 }
 
 impl<'a> StreetCtx<'a> {
+    /// [r33-play] Whether the drawing was called off (the result is thrown away).
+    pub(super) fn halted(&self) -> bool {
+        self.halt.is_some_and(|h| h())
+    }
+
     pub(super) fn new(inp: &'a StreetInput<'a>, runs: &'a [Run], profiles: &'a [(Vec<Vec2>, Vec<f32>)]) -> Self {
         let (pal, roads, net) = (inp.palette, inp.roads, inp.net);
         // Everything a street draws stands within its pavements and wires
@@ -136,6 +144,7 @@ impl<'a> StreetCtx<'a> {
             run_story: Vec::new(),
             node_story: HashMap::new(),
             dress: Default::default(),
+            halt: None,
         }
     }
 
@@ -339,11 +348,26 @@ pub fn generate_street(inp: &StreetInput) -> Geometry {
 /// districts, or with no kit story on the map, the street is exactly
 /// [`generate_street`]'s.
 pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>) -> (Geometry, super::kit::StreetDressing) {
+    generate_street_dressed_halting(inp, districts, &|| false).expect("never halted")
+}
+
+/// [r33-play] [`generate_street_dressed`] for a drawing on another thread:
+/// `halt` is asked between the passes and every few runs and nodes, and
+/// None comes back as soon as it says stop (a player's edit waiting for the
+/// world the drawing reads). Not halted, the same geometry.
+pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &dyn Fn() -> bool) -> Option<(Geometry, super::kit::StreetDressing)> {
     let mut g = Geometry::default();
+    if halt() {
+        return None;
+    }
     let runs = build_runs(inp.roads);
     let node_z = |n: NodeId| inp.heights.get(n.0 as usize).copied().unwrap_or(0.0);
     let profiles: Vec<(Vec<Vec2>, Vec<f32>)> = if inp.heights.is_empty() { Vec::new() } else { runs.iter().map(|r| run_profile(inp.roads, r, &node_z, inp.inner)).collect() };
     let mut cx = StreetCtx::new(inp, &runs, &profiles);
+    cx.halt = Some(halt);
+    if halt() {
+        return None;
+    }
     if let Some(d) = districts.filter(|d| d.all().any(|x| x.story.is_some_and(|s| super::kit::kit_for(s).is_some()))) {
         cx.run_story = super::kit::run_stories(inp.roads, &runs, d);
         cx.node_story = super::kit::node_stories(inp.roads, &cx.arm_run, &cx.run_story);
@@ -353,16 +377,15 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
             }
         }
     }
-    draw_runs(&cx, &mut g);
-    draw_roundabout_aprons(&cx, &mut g);
-    draw_nodes(&cx, &mut g);
-    draw_corners(&cx, &mut g);
-    draw_midblock(&cx, &mut g);
-    draw_ped_signals(&cx, &mut g);
-    draw_signals(&cx, &mut g);
-    // [r23-roads] (GAP-6) Stop and give-way signs and markings.
-    super::road_signs::draw_priority_signs(&cx, &mut g);
-    (g, cx.dress.into_inner())
+    let passes: [fn(&StreetCtx, &mut Geometry); 8] = [draw_runs, draw_roundabout_aprons, draw_nodes, draw_corners, draw_midblock, draw_ped_signals, draw_signals, super::road_signs::draw_priority_signs];
+    // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
+    for pass in passes {
+        pass(&cx, &mut g);
+        if cx.halted() {
+            return None;
+        }
+    }
+    Some((g, cx.dress.into_inner()))
 }
 
 /// Every run: carriageway, markings, kerbs, pavements and furniture, each
@@ -376,6 +399,10 @@ pub(super) fn draw_runs(cx: &StreetCtx, g: &mut Geometry) {
     // profile once it is complete (runs end at several returns).
     let mut drawn: Option<(Vec<usize>, usize)> = None;
     for (ri, run) in cx.runs.iter().enumerate() {
+        // [r33-play] Called off: stop (the caller throws the result away).
+        if ri % 32 == 31 && cx.halted() {
+            return;
+        }
         cx.finish_run(g, &mut drawn);
         if let Some(marks) = worn_from.take() {
             weather_tail(g, marks);
@@ -1073,6 +1100,9 @@ pub(super) fn ring_height_at(nodes: &[(f32, f32)], a: f32) -> f32 {
 /// node's height.
 pub(super) fn draw_nodes(cx: &StreetCtx, g: &mut Geometry) {
     for (i, node) in cx.roads.nodes.iter().enumerate() {
+        if i % 64 == 63 && cx.halted() {
+            return;
+        }
         let nid = NodeId(i as u32);
         let from = (!cx.heights.is_empty()).then(|| (marks(g), cx.node_z(nid)));
         draw_node(cx, g, nid, node);

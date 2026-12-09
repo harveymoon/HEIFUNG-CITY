@@ -45,7 +45,7 @@ mod sweep_visual_tests;
 mod tests;
 
 pub use arrows::*;
-pub use draw::{generate_street, generate_street_dressed};
+pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting};
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
