@@ -241,7 +241,9 @@ impl World {
             .filter(|(b, _)| self.buildings.get(**b).is_some_and(|x| x.operating() && !x.is_derelict()))
             .filter_map(|(b, c)| {
                 let free = (c.pitches.len() as u16).saturating_sub(self.pitches_taken(*b));
-                (free > 0).then(|| self.building_entrance(*b).map(|p| (*b, p, free))).flatten()
+                // Its gate (a campground has no door: the lot's car point).
+                let gate = self.building_entrance(*b).or_else(|| self.buildings.get(*b).and_then(|x| self.lots.get(x.lot)).map(|l| l.car_point));
+                (free > 0).then(|| gate.map(|p| (*b, p, free))).flatten()
             })
             .collect();
         if grounds.is_empty() {
@@ -286,7 +288,9 @@ impl World {
             }
             let ground = grounds[k].0;
             self.travel_to(id, Some(ground), Purpose::Visit(LandUse::Park));
-            let going = self.citizens.get(id).is_some_and(|c| c.activity.is_traveling() || c.to_car.is_some());
+            // On the way: walking, riding or straight into the car
+            // (`Driving` is not `is_traveling`).
+            let going = self.citizens.get(id).is_some_and(|c| c.activity.is_traveling() || c.to_car.is_some() || matches!(c.activity, Activity::Driving { .. } | Activity::Passenger { .. }));
             if going {
                 let name = self.buildings[ground].name.clone();
                 self.citizens[id].thought = format!("Off camping at {name} for {}.", if nights == 2 { "two nights" } else { "the night" });
