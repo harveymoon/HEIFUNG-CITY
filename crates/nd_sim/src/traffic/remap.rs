@@ -175,8 +175,14 @@ impl Traffic {
         let boxes = LaneBoxes::new(&self.net.lanes);
         let mut report = CarryReport::default();
         let ids: Vec<CarId> = self.cars.keys().collect();
-        for id in ids {
-            match self.carry(old, &boxes, id, &same, renumber) {
+        // [r33-edit] Each car's way on is worked out on its own (it reads
+        // only its own state and the new lanes, whose queues are empty until
+        // every car is placed below), so the cars are shared out over a few
+        // threads and the answers taken in car order: the same cars on the
+        // same routes as one after another.
+        let carried = self.carry_all(old, &boxes, &ids, &same, renumber);
+        for (id, way) in ids.into_iter().zip(carried) {
+            match way {
                 Some((route, s, s_end, rerouted)) => {
                     let car = &mut self.cars[id];
                     let lane = route[0];
@@ -212,6 +218,29 @@ impl Traffic {
             self.insert_sorted(lane, id);
         }
         report
+    }
+
+    /// [r33-edit] `carry` for every car of `ids`, in that order, on up to
+    /// four threads (one for a few hundred cars or fewer).
+    #[allow(clippy::type_complexity)]
+    fn carry_all(&self, old: &[Lane], boxes: &LaneBoxes, ids: &[CarId], same: &(impl Fn(LaneId) -> Option<LaneId> + Sync), renumber: bool) -> Vec<Option<(Vec<LaneId>, f32, f32, bool)>> {
+        let threads = std::thread::available_parallelism().map_or(1, |x| x.get()).clamp(1, 4).min(ids.len() / 256 + 1);
+        if threads <= 1 {
+            return ids.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect();
+        }
+        let chunk = ids.len().div_ceil(threads);
+        let parts: Vec<Option<Vec<_>>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = ids
+                .chunks(chunk)
+                .map(|part| std::thread::Builder::new().name("nd-carry".into()).stack_size(16 << 20).spawn_scoped(s, move || part.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect::<Vec<_>>()))
+                .collect();
+            jobs.into_iter().map(|j| j.ok().and_then(|h| h.join().ok())).collect()
+        });
+        if parts.iter().any(Option::is_none) {
+            // A thread could not start: one after another, as before.
+            return ids.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect();
+        }
+        parts.into_iter().flatten().flatten().collect()
     }
 
     /// Where car `id` goes on the new lanes: `(route, s, s_end, rerouted)`,
