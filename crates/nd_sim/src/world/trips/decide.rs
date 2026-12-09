@@ -6,6 +6,14 @@ use super::*;
 /// places are weighed for it.
 pub const WANDER_REACH: f32 = 450.0;
 pub const WANDER_CANDIDATES: u64 = 12;
+/// [r33-play] Trips the citizens' own decisions may start in one tick; those
+/// due after it decide on the next tick. Everyone woken on the hour, sent
+/// home from a shift or out of a closing venue decided in the same tick: on
+/// DC2 (27,000 people) ~3,000 trips at 06:00 (a 1.0 s tick; the day's mean is
+/// ~80 a tick), each choosing a mode and a route. Spread over the next
+/// minutes they cost a few ms each tick instead.
+pub const TRIP_STARTS_PER_TICK: u32 = 200;
+
 /// [r19-shift] Whether shift `sh` starts within `lead` minutes of minute
 /// `now` of the day (a round-the-clock place has no start).
 pub fn shift_starts_within(sh: crate::market::Hours, now: u64, lead: u64) -> bool {
@@ -35,6 +43,11 @@ impl World {
         // [r19-staff] Drivers at the wheel of a firm's lorry stay at work
         // until it is back (`world/crews.rs`).
         let driving: std::collections::BTreeSet<CitizenId> = self.economy.crews.drivers.values().copied().collect();
+        // [r33-play] Trips started by decisions this tick (`TRIP_STARTS_PER_TICK`):
+        // the citizen who last decided, counted once the next one comes up.
+        let mut started = 0u32;
+        let mut last_decided: Option<CitizenId> = None;
+        let set_off = |w: &World, id: Option<CitizenId>| id.and_then(|id| w.citizens.get(id)).is_some_and(|c| c.activity.is_traveling() || c.waiting_for_ride() || c.to_car.is_some());
 
         for id in ids {
             // Walking.
@@ -89,6 +102,15 @@ impl World {
                 self.citizens[id].next_decision_tick = tick + 5;
                 continue;
             }
+            if set_off(self, last_decided.take()) {
+                started += 1;
+            }
+            // [r33-play] The tick's trips are spent: decide next tick.
+            if started >= TRIP_STARTS_PER_TICK {
+                self.citizens[id].next_decision_tick = tick + 1;
+                continue;
+            }
+            last_decided = Some(id);
             // [r19-feat2] Lunch over: back to work.
             if !self.economy.market.lunch_out.is_empty() && self.back_from_lunch(id) {
                 continue;
