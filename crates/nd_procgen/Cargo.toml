@@ -21,6 +21,8 @@ noise = { workspace = true }
 probes = ["nd_sim/probes"]
 
 [dev-dependencies]
+# [r33-fixes] Test fixtures fit businesses out with `nd_sim::testkit::fit_business`.
+nd_sim = { workspace = true, features = ["testkit"] }
 slotmap = { workspace = true }
 nd_minds = { workspace = true }
 ron = { workspace = true }

@@ -36,6 +36,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 gilrs = "0.11"
 
 [dev-dependencies]
+# [r33-fixes] Test fixtures fit businesses out with `nd_sim::testkit::fit_business`.
+nd_sim = { workspace = true, features = ["testkit"] }
 # [fonts] The glyph-coverage test reads the fonts' character maps.
 ttf-parser = "0.25"
 # [chase-cam] Parse and validate the cut-away shader's WGSL (the version Bevy uses).

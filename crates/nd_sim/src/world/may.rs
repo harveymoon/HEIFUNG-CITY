@@ -158,17 +158,24 @@ mod tests {
     fn raw_business_writes_stay_where_they_are() {
         const ALLOWED: &[&str] = &[
             "buildings.rs", "ledger.rs", "industry.rs", "cargo_hubs.rs", "construction.rs", "corp.rs", "develop.rs", "growth.rs", "owners.rs", "parking.rs", "parking_market.rs", "taxis.rs", "towers.rs", "trains.rs",
+            // [r33-fixes] the testkit's fixture helper (other crates' tests)
+            "test_util.rs",
         ];
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root];
+        // [r33-fixes] Every crate of the workspace, not only nd_sim: the
+        // writes are crate-private, and other crates' fixtures use
+        // `nd_sim::testkit::fit_business`.
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let mut stack = vec![crates];
         let mut bad = Vec::new();
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
                 if p.is_dir() {
-                    stack.push(p);
-                } else if name.ends_with(".rs") && !name.contains("tests") && !ALLOWED.contains(&name.as_str()) {
+                    if name != "target" && !name.starts_with('.') {
+                        stack.push(p);
+                    }
+                } else if name.ends_with(".rs") && !name.contains("tests") && !(ALLOWED.contains(&name.as_str()) && p.components().any(|c| c.as_os_str() == "nd_sim")) {
                     let text = std::fs::read_to_string(&p).unwrap();
                     // Unit tests at the foot of a file may fit fixtures out.
                     let code = text.split("#[cfg(test)]").next().unwrap_or("");
@@ -181,5 +188,7 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "change a standing building's trade with World::set_business or World::retool_business: {bad:?}");
+        let b = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/buildings.rs")).unwrap();
+        assert!(b.contains("pub(crate) fn put_business(") && b.contains("pub(crate) fn take_business("), "the raw business writes stay crate-private");
     }
 }
