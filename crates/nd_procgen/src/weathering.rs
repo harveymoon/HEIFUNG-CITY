@@ -44,9 +44,9 @@ pub const HALF_GRIME_DAYS: f32 = 30.0;
 pub fn takes_grime(s: Surface) -> f32 {
     use Surface::*;
     match s {
-        Concrete | Plaster | Brick | Stone | WornConcrete | WornPlaster | WornBrick => 1.0,
-        Panel | WornPanel | Metal | WornMetal | Rust | Wood => 0.8,
-        Tarp | Matte => 0.45,
+        Concrete | Plaster | Brick | Stone | WornConcrete | WornPlaster | WornBrick | Stucco => 1.0,
+        Panel | WornPanel | Metal | WornMetal | Rust | Wood | Siding | Shingles | ClayTile | RoofFelt => 0.8,
+        Tarp | Matte | Trim => 0.45,
         Glass => 0.3,
         _ => 0.0,
     }
