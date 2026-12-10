@@ -37,14 +37,6 @@ pub const WOODED_DENSITY: f32 = 0.42;
 /// wild trees and the scrub stood back 40 m from every road and track
 /// before (Harvey 2026-12-03: "making roads removes too many trees").
 pub const ROAD_MARGIN: f32 = 2.0;
-/// [r34-trees] Land value a wooded home lot adds round itself (the land
-/// value's 0..1 scale) for mid and high tier homes, within
-/// [`WOODED_REACH`] m: a house in the trees is worth a little more to
-/// those who can pay for the quiet (US hedonic studies: 2-7 % more for
-/// tree cover on and round the lot; Sander, Polasky & Haight 2010,
-/// Ecological Economics 69).
-pub const WOODED_LIFT: f32 = 0.03;
-pub const WOODED_REACH: f32 = 35.0;
 
 /// [r25-site] A real site's cover at a point (`Landscape::site_cover_fn`).
 pub type CoverFn = std::sync::Arc<dyn Fn(Vec2) -> Option<SiteCover> + Send + Sync>;
@@ -230,8 +222,10 @@ pub struct Vegetation {
     index: std::sync::OnceLock<ClearingIndex>,
 }
 
-/// At most this many clearings are kept (the oldest merge away first): a
-/// fire marks a few discs an hour.
+/// At most this many clearings are kept: past it a new disc is merged into
+/// the nearest one of its kind (the smallest disc round both), so burnt or
+/// felled ground never grows back by being forgotten. A fire marks a few
+/// discs an hour.
 pub const MAX_CLEARINGS: usize = 4096;
 
 /// The side of [`ClearingIndex`]'s cells, metres.
@@ -268,6 +262,20 @@ impl ClearingIndex {
         }
         me
     }
+}
+
+/// The smallest disc holding the discs (`a`, `ra`) and (`b`, `rb`).
+fn enclose(a: Vec2, ra: f32, b: Vec2, rb: f32) -> (Vec2, f32) {
+    let d = a.distance(b);
+    if d + rb <= ra {
+        return (a, ra);
+    }
+    if d + ra <= rb {
+        return (b, rb);
+    }
+    let r = (d + ra + rb) * 0.5;
+    let dir = (b - a) / d.max(1e-6);
+    (a + dir * (r - ra), r)
 }
 
 impl Vegetation {
@@ -312,9 +320,18 @@ impl Vegetation {
             }
         }
         if self.clearings.len() >= MAX_CLEARINGS {
-            self.clearings.remove(0);
+            // [r34-trees] (fix pass 2) Full: grow the disc of its kind that
+            // grows least to hold both (any disc if none is of its kind).
+            let grown = |o: &TreeClearing| enclose(o.at, o.radius, c.at, c.radius);
+            let pick = |same: bool| {
+                self.clearings.iter().enumerate().filter(|(_, o)| !same || o.loss == c.loss).min_by(|(_, a), (_, b)| grown(a).1.total_cmp(&grown(b).1)).map(|(i, _)| i)
+            };
+            let i = pick(true).or_else(|| pick(false)).expect("full");
+            let (at, radius) = grown(&self.clearings[i]);
+            self.clearings[i] = TreeClearing { at, radius, loss: c.loss, day: c.day };
+        } else {
+            self.clearings.push(c);
         }
-        self.clearings.push(c);
         self.version += 1;
         self.index = std::sync::OnceLock::new();
         true
@@ -413,6 +430,11 @@ impl World {
         let d = field.density_wild(c, &self.wild_site(c));
         let mut cache = self.wild_cache.lock();
         if cache.land == Some(land) {
+            // [r34-trees] (fix pass 2) Lots recut away leave their entries:
+            // drop the dead ones once the cache holds twice the city's lots.
+            if cache.lots.len() > 2 * self.lots.len() + 256 {
+                cache.lots.retain(|k, _| self.lots.contains_key(*k));
+            }
             cache.lots.insert(id, (c, d));
         }
         d
@@ -433,17 +455,6 @@ impl World {
         let (gx, gy) = ((e - w) / (2.0 * s), (n - so) / (2.0 * s));
         let around = (h(p + Vec2::X * 2.0 * s) + h(p - Vec2::X * 2.0 * s) + h(p + Vec2::Y * 2.0 * s) + h(p - Vec2::Y * 2.0 * s)) * 0.25;
         Site { height, water: land.water_distance(p), slope: (gx * gx + gy * gy).sqrt(), relief: height - around }
-    }
-
-    /// [r34-trees] How wooded a built lot stays: its wild density times the
-    /// share its development kept (0 for a lot in the open or one that kept
-    /// nothing).
-    pub fn lot_wooded(&self, id: LotId) -> f32 {
-        let d = self.lot_wild_density(id);
-        if d < WOODED_DENSITY {
-            return 0.0;
-        }
-        d * self.keep_trees_share(id)
     }
 
     /// [r34-trees] (fix pass) The open land's forest stands on lot `id`:
@@ -497,27 +508,6 @@ impl World {
             .fold(0x3D_7EE5_u64, |h, x| crate::hash::mix2(h, *x))
     }
 
-    /// [r34-trees] The land value round wooded homes: each built mid or
-    /// high tier home lot whose wild density is a grove or more and that
-    /// kept at least a third of its trees lifts the land within
-    /// [`WOODED_REACH`] by up to [`WOODED_LIFT`] (scaled by how wooded it
-    /// stays). Cheap: the densities are cached per lot.
-    pub(crate) fn splat_woods(&mut self, b: &mut crate::land_value::LandValueBuilder) {
-        let homes: Vec<(LotId, Vec2)> = self
-            .lots
-            .iter()
-            .filter_map(|(id, l)| {
-                let bld = self.buildings.get(l.building?)?;
-                (bld.land_use == LandUse::Residential && bld.tier != crate::Tier::Low && bld.construction.is_none()).then_some((id, l.center))
-            })
-            .collect();
-        for (id, at) in homes {
-            let wooded = self.lot_wooded(id);
-            if wooded >= WOODED_DENSITY / 3.0 {
-                b.splat(at, WOODED_REACH, WOODED_LIFT * wooded.min(1.0));
-            }
-        }
-    }
 }
 
 /// [r34-trees] The wild densities read so far, by lot (not saved), with

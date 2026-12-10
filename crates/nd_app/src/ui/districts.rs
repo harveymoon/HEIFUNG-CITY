@@ -186,13 +186,22 @@ fn policy_editor(ui: &mut egui::Ui, sim: &mut Sim, id: u16, rename: &mut String)
     ui.horizontal_wrapped(|ui| {
         let own = d.keep_trees;
         let mut on = own.is_some();
-        let help = "Keep trees: the share of the wild trees a new house, block or works here keeps outside its footprint, yard and drive (100%: build in the woods). Off: the story's share, else by what is built (low houses keep 60%, small blocks 35%, dense blocks, shops and works 10%). A wooded home is worth a little more.";
+        let help = "Keep trees: the share of the wild trees a new house, block or works here keeps outside its footprint, yard and drive (100%: build in the woods). Off: the story's share, else by what is built (low houses keep 60%, small blocks 35%, dense blocks, shops and works 10%).";
         if ui.checkbox(&mut on, "keep trees").on_hover_text(help).changed() {
             let _ = sim.world.set_district_keep_trees(id, on.then(|| own.unwrap_or(0.6)));
         }
         if let Some(k) = own {
-            let mut pct = k * 100.0;
-            if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).on_hover_text(help).changed() {
+            // [r34-trees] (fix pass 2) Applied when the drag ends (or on a
+            // click or key): each change redraws every built lot in the
+            // district, so a drag held its value here instead of redrawing
+            // them every frame.
+            let held = egui::Id::new(("keep_trees_drag", id));
+            let mut pct = ui.data(|m| m.get_temp::<f32>(held)).unwrap_or(k * 100.0);
+            let r = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).on_hover_text(help);
+            if r.dragged() {
+                ui.data_mut(|m| m.insert_temp(held, pct));
+            } else if r.drag_stopped() || r.changed() {
+                ui.data_mut(|m| m.remove::<f32>(held));
                 let _ = sim.world.set_district_keep_trees(id, Some(pct / 100.0));
             }
         } else if let Some(k) = d.story.and_then(|s| s.def().factors.keep_trees) {
