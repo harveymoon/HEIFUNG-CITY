@@ -82,9 +82,18 @@ impl WeatherParams {
         let c = climate_grime(climate);
         let v = |rgb: [f32; 3], a: f32| Vec4::new(rgb[0], rgb[1], rgb[2], a);
         // Ground surfaces carry their own wear in the channel: full take.
-        let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt) { 1.0 } else { takes_grime(s) };
+        let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt | Surface::Pavers | Surface::Gravel) { 1.0 } else { takes_grime(s) };
         let ground = ground_kind(s);
         Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground) }
+    }
+
+    /// [r36-tex] With the weathering setting off, no grime, damp or weeds
+    /// (the open ground's twin still shows, for its texture blend).
+    pub(super) fn with_grime(mut self, on: bool) -> Self {
+        if !on {
+            self.surface.x = 0.0;
+        }
+        self
     }
 }
 
@@ -171,6 +180,9 @@ impl Weathering {
 pub(super) struct GroundParams {
     pub tiles_a: Vec4,
     pub tiles_b: Vec4,
+    /// x: metres from the eye within which the ground samples its sets
+    /// ([`ground_near`], by quality tier; 0 none).
+    pub near: Vec4,
 }
 
 /// [r36-tex] The open ground's texture sets (`nd_procgen::GROUND_SETS`) as
@@ -192,7 +204,7 @@ impl GroundSets {
             albedo: images.add(super::materials::dds_layers(&layers(|s| s.albedo), bc)),
             normal: images.add(super::materials::dds_layers(&layers(|s| s.normal), bc)),
             orm: images.add(super::materials::dds_layers(&layers(|s| s.orm), bc)),
-            params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)) },
+            params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)), near: Vec4::new(ground_near(super::look::Quality::High), 0.0, 0.0, 0.0) },
         }
     }
 }
@@ -366,6 +378,7 @@ fn weather_ground(base: vec3<f32>, world: vec3<f32>, wear_in: f32, packed: f32, 
 struct GroundParams {
     tiles_a: vec4<f32>,
     tiles_b: vec4<f32>,
+    near: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var ground_albedo: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var ground_sampler: sampler;
@@ -455,8 +468,8 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     let rdx = dpdx(ruv);
     let rdy = dpdy(ruv);
     let r_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), side_x);
-    // Only the two strongest sets are sampled, and only within GROUND_NEAR
-    // metres of the eye: further off their grain has mipped away to their
+    // Only the two strongest sets are sampled, and only within ground.near.x
+    // metres of the eye (by quality tier, `weathering::ground_near`): further off their grain has mipped away to their
     // mean (stored at 0.5), so the ground takes the mean and its tone.
     var i1 = 0;
     var i2 = 1;
@@ -477,7 +490,7 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     out.bend = vec3(0.0);
     out.rough = 0.9;
     out.ao = 1.0;
-    let fade = 1.0 - smoothstep(GROUND_NEAR * 0.7, GROUND_NEAR, distance(world, eye));
+    let fade = 1.0 - smoothstep(ground.near.x * 0.7, ground.near.x, distance(world, eye));
     if fade > 0.0 {
         let a = g_sample(i1, uv, dx, dy, ruv, rdx, rdy, r_axis);
         var b = a;
@@ -567,18 +580,24 @@ pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
 }
 
 /// [r36-tex] Metres from the eye within which the ground samples its
-/// texture sets (fading out over the last 30 %): further off they have
-/// mipped to their mean, and sampling them cost a large share of the frame
-/// over a big city's open land.
-const GROUND_NEAR: f32 = 240.0;
+/// texture sets (fading out over the last 30 %), by quality tier: further
+/// off they have mipped to their mean, and sampling them cost a large share
+/// of the GPU frame over a big city's open land (the review's fix pass: Low
+/// keeps the street-level grain only, so a weak GPU does not pay for it).
+pub(super) fn ground_near(tier: super::look::Quality) -> f32 {
+    match tier {
+        super::look::Quality::Low => 70.0,
+        super::look::Quality::Medium => 150.0,
+        super::look::Quality::High => 240.0,
+    }
+}
 
 /// [r36-tex] The ground's brightness (its sets are stored at a mean of 0.5;
 /// the blend doubles them) and macro variation, as the surfaces' own.
 fn ground_consts() -> String {
     format!("const GROUND_GAIN: f32 = {:?};
 const GROUND_MACRO: f32 = {:?};
-const GROUND_NEAR: f32 = {:?};
-", super::materials::ALBEDO_GAIN / 2.0, nd_procgen::anti_tiling(Surface::Dirt).1, GROUND_NEAR)
+", super::materials::ALBEDO_GAIN / 2.0, nd_procgen::anti_tiling(Surface::Dirt).1)
 }
 
 /// A mesh whose vertices carry the weathering channel, drawn on this
@@ -623,21 +642,28 @@ pub(super) fn make_materials(surfaces: &[Handle<StandardMaterial>], std_mats: &A
 pub(super) fn sync_weather_materials(
     sim: Res<Sim>,
     mats: Res<Materials>,
+    lighting: Res<Lighting>,
+    stats: Res<super::RenderStats>,
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     std_mats: Res<Assets<StandardMaterial>>,
     mut weather_mats: ResMut<Assets<WeatherMaterial>>,
-    mut climate: Local<Option<(nd_sim::Climate, i32)>>,
+    mut climate: Local<Option<(nd_sim::Climate, i32, bool, super::look::Quality)>>,
 ) {
     let _t = crate::frame_stats::span("sync_weather_materials");
     // [r14-photofix] And the temperature, in 2 degree steps (the green of
     // the weeds and moss follows it).
     let now = sim.world.landscape.params.climate;
     let step = (sim.world.weather.temp_c / 2.0).round() as i32;
-    if *climate != Some((now, step)) {
-        *climate = Some((now, step));
+    // [r36-tex] And the weathering setting (off: the open ground still
+    // wears its twin for the blend of grass, earth and rock, without the
+    // grime) and the quality tier (how far out the ground samples its sets).
+    let key = (now, step, lighting.weathering, stats.graphics.tier);
+    if *climate != Some(key) {
+        *climate = Some(key);
         for (&s, h) in Surface::ALL.iter().zip(&mats.weather) {
             if let Some(mut m) = h.as_ref().and_then(|h| weather_mats.get_mut(h)) {
-                m.extension.params = WeatherParams::of_at(now, s, step as f32 * 2.0);
+                m.extension.params = WeatherParams::of_at(now, s, step as f32 * 2.0).with_grime(lighting.weathering);
+                m.extension.ground.near.x = ground_near(stats.graphics.tier);
             }
         }
     }
@@ -669,15 +695,20 @@ pub(super) fn apply_weathering(
     mats: Res<Materials>,
     meshes: Res<Assets<Mesh>>,
     mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>, (Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Option<&super::far_lod::DetailShadow>)), Without<Twin>>,
-    mut plain: Query<(&Twin, &mut Visibility, Option<&RenderLayers>), (With<Weathered>, Without<TwinOf>)>,
+    mut plain: Query<(&Twin, &Weathered, &mut Visibility, Option<&RenderLayers>), Without<TwinOf>>,
     mut twins: Query<(Entity, &TwinOf, &mut Visibility, Has<RenderLayers>), Without<Weathered>>,
 ) {
     let under = tools.as_deref().is_some_and(|t| t.depth == crate::tools::Depth::Underground);
     let normal = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted)) == View::Normal;
-    let want = lighting.weathering && normal && !under && !overlays.map;
+    // [r36-tex] The open ground's twin shows with the setting off too (its
+    // blend of grass, earth and rock; the grime is off in its params,
+    // `sync_weather_materials`): else terrain wore one earth set all over.
+    let view_ok = normal && !under && !overlays.map;
+    let wants = |s: Surface| view_ok && (lighting.weathering || ground_kind(s) > 0.0);
     let (show, hide) = (Visibility::Inherited, Visibility::Hidden);
     for (e, w, mesh, tf, mut vis, aabb, range, marks) in &mut new {
         let Some(Some(h)) = mats.weather.get(w.0.index()) else { continue };
+        let want = wants(w.0);
         let mut t = commands.spawn((Mesh3d(mesh.0.clone()), MeshMaterial3d(h.clone()), *tf, TwinOf(e), if want { show } else { hide }));
         // Its bounds: the mesh's own (render-world meshes keep their data
         // only until uploaded, in the frame they were added).
@@ -700,12 +731,12 @@ pub(super) fn apply_weathering(
     // brings back what it hid.
     let map = overlays.map;
     if !under && !map {
-        for (_, mut vis, _) in &mut plain {
-            vis.set_if_neq(if want { hide } else { show });
+        for (_, w, mut vis, _) in &mut plain {
+            vis.set_if_neq(if wants(w.0) { hide } else { show });
         }
     }
     for (t, of, mut vis, layered) in &mut twins {
-        let Ok((_, _, layers)) = plain.get(of.0) else {
+        let Ok((_, w, _, layers)) = plain.get(of.0) else {
             commands.entity(t).try_despawn();
             continue;
         };
@@ -714,7 +745,7 @@ pub(super) fn apply_weathering(
             commands.entity(t).try_insert(l.clone());
         }
         if !map {
-            vis.set_if_neq(if want { show } else { hide });
+            vis.set_if_neq(if wants(w.0) { show } else { hide });
         }
     }
 }
@@ -774,12 +805,15 @@ mod tests {
         let mut mats = Materials::for_test(brick.clone(), Handle::default());
         mats.weather = vec![None; Surface::ALL.len()];
         mats.weather[Surface::Brick.index()] = Some(grimy.clone());
+        mats.weather[Surface::Lawn.index()] = Some(grimy.clone());
         app.insert_resource(mats);
         app.add_systems(Update, apply_weathering);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::all()));
         let wall = app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(brick.clone()), Transform::IDENTITY, Visibility::Inherited, Weathered(Surface::Brick))).id();
+        let lawn = app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(brick.clone()), Transform::IDENTITY, Visibility::Inherited, Weathered(Surface::Lawn))).id();
         app.update();
         app.update();
+        let lawn_twin = app.world().get::<Twin>(lawn).expect("a lawn twin").0;
         let twin = app.world().get::<Twin>(wall).expect("a twin").0;
         let w = app.world();
         assert_eq!(w.get::<MeshMaterial3d<WeatherMaterial>>(twin).map(|m| m.0.clone()), Some(grimy.clone()));
@@ -793,6 +827,9 @@ mod tests {
         assert_eq!(w.get::<Visibility>(twin), Some(&Visibility::Hidden));
         assert_eq!(w.get::<Visibility>(wall), Some(&Visibility::Inherited));
         assert!(w.get::<MeshMaterial3d<StandardMaterial>>(wall).is_some() && w.get::<MeshMaterial3d<WeatherMaterial>>(wall).is_none());
+        // [r36-tex] The open ground keeps its twin (the texture blend).
+        assert_eq!(w.get::<Visibility>(lawn_twin), Some(&Visibility::Inherited));
+        assert_eq!(w.get::<Visibility>(lawn), Some(&Visibility::Hidden));
         // Heat vision wants the plain mesh even with the setting on.
         app.world_mut().resource_mut::<Lighting>().weathering = true;
         app.world_mut().resource_mut::<Lighting>().heat = true;

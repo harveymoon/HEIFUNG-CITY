@@ -617,9 +617,22 @@ top). One place for each step:
   ~40 degrees (projected from the side), each set's height deciding the
   edges (`weathering::ground_blend`). Lawns (`Lawn`) blend the same way,
   mostly lawn with rougher grass and worn bare patches. Only the two
-  strongest sets are sampled, and only within `GROUND_NEAR` (240 m) of the
-  eye; further off the ground takes the sets' mean and its lush/dry tone
-  patches. With Weathering off the ground shows its plain set.
+  strongest sets are sampled, and only within `weathering::ground_near` of
+  the eye (by quality tier: High 240 m, Medium 150 m, Low 70 m); further off
+  the ground takes the sets' mean and its lush/dry tone patches. With
+  Weathering off the ground still wears its twin for the blend, with the
+  grime, damp and weeds off (`WeatherParams::with_grime`).
+- **Material reads**: a city surface must never get a `depth_map` (its
+  parallax step count carries the anti-tiling code). The test
+  `the_city_pbr_fragment_is_bevys_plus_marked_blocks` compares the fork,
+  minus its `// [r36-tex]` ... `// [r36-tex] end` blocks, with the locked
+  bevy_pbr's file. `nd_textures/build.rs` fails the build when the sets are
+  Git LFS pointer files (a checkout without git-lfs).
+- **Surfaces in procgen**: flat roofs inside parapets (brick, empire,
+  garden blocks) are `RoofFelt`; house drives and patios `Pavers`; gravel
+  drives, courts and car parks `Gravel`; garden beds `Soil` (vegetables)
+  and `Mulch` (flower and shrub beds); beaches `Sand`; the airport infield
+  `Lawn`.
 - **The grit on top**: the weathering shader (grime bands, streaks, moss,
   weeds, cracks) and the worn variants (`Geometry::weather`, which now move
   a run-down building onto dirtier photo sets) still layer over the sets;
