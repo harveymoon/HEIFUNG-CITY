@@ -914,16 +914,38 @@ fn blob(m: &mut MeshData, p: Vec2, r: f32, y0: f32, y1: f32, sides: usize, rot: 
         let a = rot + (i as f32 + 0.5 * t) * TAU / sides as f32;
         Vec3::new(p.x + a.cos() * r * k, y0 + (y1 - y0) * t, p.y + a.sin() * r * k)
     };
-    let (bot, top) = (Vec3::new(p.x, y0, p.y), Vec3::new(p.x, y1, p.y));
-    let mid = Vec3::new(p.x, (y0 + y1) * 0.5, p.y);
+    // Smooth normals out of the crown's ellipsoid, as a near crown's
+    // (`lobe`): flat facets read as boxes from a few hundred metres.
+    let (mid, ry) = (Vec3::new(p.x, (y0 + y1) * 0.5, p.y), ((y1 - y0) * 0.5).max(0.1));
+    let base = m.positions.len() as u32;
+    let mut push = |q: Vec3, c: [f32; 4]| {
+        let d = q - mid;
+        let n = Vec3::new(d.x / (r * r).max(1e-4), d.y / (ry * ry), d.z / (r * r).max(1e-4)).normalize_or(Vec3::Y);
+        m.positions.push(q.to_array());
+        m.normals.push(n.to_array());
+        m.colors.push(c);
+        m.uvs.push([q.y, 0.0]);
+        let t = n.cross(Vec3::Y).normalize_or(Vec3::X);
+        m.tangents.push([t.x, t.y, t.z, 1.0]);
+    };
+    push(Vec3::new(p.x, y0, p.y), lo);
     for i in 0..sides {
-        let j = (i + 1) % sides;
-        let (a1, b1, a2, b2) = (at(0.3, 0.86, i), at(0.3, 0.86, j), at(0.68, 0.92, i), at(0.68, 0.92, j));
-        let out = |q: Vec3| q - mid;
-        m.tri_facing(a1, b1, bot, out((a1 + b1) * 0.5) - Vec3::Y * r, lo);
-        m.tri_facing(a1, b1, b2, out((a1 + b2) * 0.5), lo);
-        m.tri_facing(a1, b2, a2, out((a1 + b2) * 0.5), hi);
-        m.tri_facing(a2, b2, top, out((a2 + b2) * 0.5) + Vec3::Y * r, hi);
+        push(at(0.3, 0.86, i), lo);
+    }
+    for i in 0..sides {
+        push(at(0.68, 0.92, i), hi);
+    }
+    push(Vec3::new(p.x, y1, p.y), hi);
+    let n = sides as u32;
+    let (bot, r1, r2, top) = (base, base + 1, base + 1 + n, base + 1 + 2 * n);
+    // Wound counter-clockwise seen from outside (the rings turn with +angle
+    // about +Y: x = cos, z = sin).
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.indices.extend_from_slice(&[bot, r1 + i, r1 + j]);
+        m.indices.extend_from_slice(&[r1 + i, r2 + i, r1 + j]);
+        m.indices.extend_from_slice(&[r1 + j, r2 + i, r2 + j]);
+        m.indices.extend_from_slice(&[r2 + i, top, r2 + j]);
     }
 }
 
