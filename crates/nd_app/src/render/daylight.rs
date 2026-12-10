@@ -221,10 +221,10 @@ pub(super) fn update_daylight(
     let overcast = smoothstep(0.72, 1.0, cover).max(0.7 * precip);
 
     // [r36-light] The clear sky and the sun through it, for this sun
-    // (rebuilt when the sun moves about a fifth of a degree).
+    // (rebuilt when the sun moves about 0.4 degrees).
     let haze = haze_scatter(climate) * (1.0 + 2.0 * precip);
     let day = if elev > -0.2 {
-        let key = (elev * 300.0).round() as i64 * 1_000_000 + (haze * 1e7).round() as i64 * 100 + (overcast * 40.0).round() as i64 + ((sun_now.x.atan2(sun_now.z) * 60.0).round() as i64) * 1_000_000_000;
+        let key = (elev * 150.0).round() as i64 * 1_000_000 + (haze * 1e7).round() as i64 * 100 + (overcast * 40.0).round() as i64 + ((sun_now.x.atan2(sun_now.z) * 60.0).round() as i64) * 1_000_000_000;
         match day_cache.as_ref() {
             Some((k, d)) if *k == key => Some(d.clone()),
             _ => {

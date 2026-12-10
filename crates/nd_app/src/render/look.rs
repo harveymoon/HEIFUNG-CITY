@@ -513,7 +513,7 @@ fn apply_camera_effects(
     // frames (no shimmer), else the fixed Gaussian.
     ec.insert(if fx.aa == Aa::Taa { ShadowFilteringMethod::Temporal } else { ShadowFilteringMethod::Gaussian });
     if fx.contact {
-        ec.insert(ContactShadows { linear_steps: 16, thickness: 0.35, length: 0.8 });
+        ec.insert(ContactShadows { linear_steps: 8, thickness: 0.35, length: 0.8 });
     }
     let depth = fx.aa == Aa::Taa || fx.ssao.is_some() || fx.motion_blur || fx.volumetric.is_some() || fx.contact;
     if depth {
