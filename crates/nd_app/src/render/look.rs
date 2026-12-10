@@ -594,12 +594,14 @@ fn cube_dir(face: u32, x: u32, y: u32, n: u32) -> Vec3 {
 }
 
 /// What a reflection sees in direction `d`: the dome above the horizon;
-/// below it the city, darker than the haze it fades into.
+/// below it the city, the haze near the horizon fading into the ground
+/// (`SkyLook::ground`: [r36-light] sunlit and skylit by day, the warm
+/// bounce in the shade).
 fn env_radiance(look: &sky::SkyLook, d: Vec3) -> [f32; 3] {
     if d.y < 0.0 {
-        let k = 0.35 + 0.65 * (1.0 + d.y * 4.0).max(0.0);
-        let h = look.horizon;
-        [h[0] * k, h[1] * k, h[2] * k]
+        let k = (1.0 + d.y * 4.0).max(0.0);
+        let (h, g) = (look.horizon, look.ground);
+        [g[0] + (h[0] - g[0]) * k, g[1] + (h[1] - g[1]) * k, g[2] + (h[2] - g[2]) * k]
     } else {
         sky::sky_color(look, d)
     }
