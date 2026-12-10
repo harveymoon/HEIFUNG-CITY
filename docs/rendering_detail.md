@@ -572,3 +572,28 @@ cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the 
 washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
 left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).
+
+## Light and colour [r36-light]
+
+Art direction since 2026-12-09: realistic, with the grit on top. Where each part lives:
+
+- **Sun** (`render/daylight.rs` `sun_path`, `sun_elev`): the equinox path at a latitude by climate
+  (Temperate 40, Desert 33, Tropical 15, Arctic and Volcanic 64 degrees), rising east (+x) at 06:00,
+  highest at noon towards +z. `sun_elev` is the one place the renderer asks how high the sun is. The
+  sim's hours and solar output (`nd_sim::power::sun_direction`) are unchanged.
+- **Sky** (`render/sky.rs` `DaySky`): single scattering (Rayleigh, Mie haze by climate, ozone) over a
+  round earth, tabulated (40 elevations x 24 angles from the sun) each time the sun moves about 0.2
+  degrees. It paints the dome, gives the sun's colour and strength through the air, the horizon the
+  fog fades into (aerial perspective) and the shade's fill. Overcast (cloud over 0.72, rain) greys it
+  and takes most of the sun. The night's dome (palette `sky`/`fog`, the light-pollution band) is laid
+  over it. The palette's `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+- **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
+  ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
+- **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;
+  bloom additive over a threshold (3.2 by day, 0.8 at night). Photo mode: more contrast, and
+  tilt-shift focus when the View window's Lighting checkbox is on.
+- **Shadows** (`look.rs` `Fx`): temporal shadow filtering under TAA (soft, no shimmer), Gaussian
+  under MSAA; contact shadows at Medium and High.
+- **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
+  shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
+  down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).

@@ -598,7 +598,9 @@ pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> 
     let p = if photo { 1.0 } else { 0.0 };
     ColorGrading {
         global: ColorGradingGlobal {
-            exposure: 0.0,
+            // A quarter stop up by clear day: beside the reference the
+            // ACES curve left sunlit afternoons a touch dark.
+            exposure: 0.25 * clear_day,
             temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
