@@ -286,8 +286,6 @@ impl World {
         }
     }
 
-    /// [r34-builders] A clean-up from before: dug round the clock, its hours
-    /// were the day's 24; the rest of its dig is in working hours now.
     /// [r35-burn] Round 34 saved lost trees twice: r34-trees' discs
     /// (`vegetation.clearings`) and r34-wild's burnt cells (`wild.burnt`).
     /// Both move into the one grid (`crate::vegetation::Vegetation`).
@@ -296,6 +294,8 @@ impl World {
         self.vegetation.take_legacy(burnt);
     }
 
+    /// [r34-builders] A clean-up from before: dug round the clock, its hours
+    /// were the day's 24; the rest of its dig is in working hours now.
     fn migrate_cleanup_hours(&mut self) {
         for j in &mut self.cleanups {
             let left = j.hours.saturating_sub(j.done) as f32;
