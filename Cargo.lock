@@ -4012,6 +4012,7 @@ dependencies = [
  "nd_minds",
  "nd_procgen",
  "nd_sim",
+ "nd_textures",
  "rand 0.9.5",
  "ron",
  "serde",
@@ -4076,6 +4077,10 @@ dependencies = [
  "slotmap",
  "wi_site",
 ]
+
+[[package]]
+name = "nd_textures"
+version = "0.1.0"
 
 [[package]]
 name = "ndk"
