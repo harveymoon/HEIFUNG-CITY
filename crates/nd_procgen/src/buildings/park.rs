@@ -295,10 +295,15 @@ fn wild(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2
         // [sc-nature] [tree-size] A wood's trees at grown sizes (whole height, crown
         // radius; closed stand, see `terrain::forest::size_of` for the
         // sources). Were 6-10 m broadleaf, 7-12 m conifers.
-        if rng.random_bool(0.35) {
-            crate::trees::tree(g, w, 0.0, Species::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf);
+        // [r34-trees] (fix pass 2) Crowns a real wood's: a broadleaf's radius
+        // 0.24-0.32 x its height, a conifer's 0.15-0.21 x (were 2.5-4.5 m
+        // and 2.2-3.4 m on 12-22 m trunks: lollipops).
+        let conifer = rng.random_bool(0.35);
+        let h = rng.random_range(12.0..22.0f32);
+        if conifer {
+            crate::trees::tree(g, w, 0.0, Species::Conifer, h, h * rng.random_range(0.15..0.21), pal.bark, leaf);
         } else {
-            crate::trees::tree(g, w, 0.0, Species::Broadleaf, rng.random_range(12.0..22.0), rng.random_range(2.5..4.5), pal.bark, leaf);
+            crate::trees::tree(g, w, 0.0, Species::Broadleaf, h, h * rng.random_range(0.24..0.32), pal.bark, leaf);
         }
     }
     // A wooden sign by the way in.
@@ -464,9 +469,19 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
         // closed stand: `terrain::forest::size_of` has the sources).
         match pal.flora {
             crate::climate::Flora::Palms if r < 0.4 => crate::trees::tree(g, w, y, Species::Palm, rng.random_range(10.0..20.0) * k, 2.4 * c, mul(pal.bark, 1.3), leaf),
-            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => crate::trees::tree(g, w, y, Species::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
-            _ if r < if leafy { 0.3 } else { 0.15 } => crate::trees::tree(g, w, y, Species::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
-            _ => crate::trees::tree(g, w, y, Species::Broadleaf, rng.random_range(12.0..22.0) * k, rng.random_range(2.5..4.5) * c, pal.bark, leaf),
+            // [r34-trees] (fix pass 2) [tree-size] Real crowns, as the wood above.
+            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => {
+                let h = rng.random_range(12.0..22.0f32);
+                crate::trees::tree(g, w, y, Species::Conifer, h * k, h * rng.random_range(0.15..0.21) * c, pal.bark, leaf)
+            }
+            _ if r < if leafy { 0.3 } else { 0.15 } => {
+                let h = rng.random_range(12.0..22.0f32);
+                crate::trees::tree(g, w, y, Species::Conifer, h * k, h * rng.random_range(0.15..0.21) * c, pal.bark, leaf)
+            }
+            _ => {
+                let h = rng.random_range(12.0..22.0f32);
+                crate::trees::tree(g, w, y, Species::Broadleaf, h * k, h * rng.random_range(0.24..0.32) * c, pal.bark, leaf)
+            }
         }
     }
     // ── near detail: shrubs, tufts and flowers, boulders on the steep ────

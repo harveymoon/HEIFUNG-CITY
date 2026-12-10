@@ -182,13 +182,23 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
             }
         }
         Species::Bush => {
-            let rot = turn_of(w);
-            let b = MeshData::ngon(w, canopy * 0.45, 6, rot, y);
-            let m = MeshData::ngon(w, canopy, 6, rot + 0.3, y + h * 0.55);
-            let t = MeshData::ngon(w, canopy * 0.35, 6, rot + 0.6, y + h);
-            let f = g.part(Foliage);
-            f.frustum(&b, &m, rgba(mul(leaf, 0.85)));
-            f.frustum(&m, &t, rgba(mul(leaf, 1.1)));
+            // [r34-trees] (fix pass 2) A clump of two or three lumpy lobes
+            // sitting on the ground (it was a cut gem: a six-sided double
+            // frustum); the side lobes near detail.
+            let seed = seed_of(w);
+            let (rx, ry) = (canopy.max(0.3), (h * 0.5).max(0.2));
+            let c = Vec3::new(w.x, y + ry * 0.85, w.y);
+            let crown = (c, rx, ry);
+            g.lod(Lod::Base, |g| lobe(g.part(Foliage), c, rx * 0.8, ry, hmix(seed, 1), 5, mul(leaf, 0.95), crown));
+            let turn = turn_of(w);
+            let n = 2 + (h01(seed, 3) > 0.5) as usize;
+            g.lod(Lod::Near, |g| {
+                for k in 0..n {
+                    let a = turn + k as f32 * TAU / n as f32;
+                    let lc = Vec3::new(w.x + a.cos() * rx * 0.55, y + ry * 0.6, w.y + a.sin() * rx * 0.55);
+                    lobe(g.part(Foliage), lc, rx * 0.5, ry * 0.65, hmix(seed, 10 + k as u64), 5, mul(leaf, 0.85 + 0.15 * h01(seed, 20 + k as u64)), crown);
+                }
+            });
         }
         Species::Conifer => {
             // [sc-nature] Trunk from the height (it was 0.22 m on every
@@ -360,7 +370,7 @@ fn lobe(m: &mut MeshData, c: Vec3, rx: f32, ry: f32, seed: u64, sides: usize, le
                     // (Meridians straight: a twisted band on so few sides
                     // folds its slivers against the lobe's normals.)
                     let a = turn + (i as f32 + 0.15 * (h01(seed, 5 + j as u64) - 0.5)) * TAU / sides as f32;
-                    let bump = 0.88 + 0.2 * h01(seed, 10 + (j * sides + i) as u64);
+                    let bump = 0.85 + 0.27 * h01(seed, 10 + (j * sides + i) as u64);
                     let r = rx * fr * bump;
                     Vec3::new(c.x + a.cos() * r, c.y + fy * ry, c.z + a.sin() * r)
                 })
@@ -446,10 +456,13 @@ fn lobe(m: &mut MeshData, c: Vec3, rx: f32, ry: f32, seed: u64, sides: usize, le
 
 /// How a lobed species grows.
 struct Form {
-    /// The crown's half-height over its radius.
-    squat: f32,
-    /// The crown's half-height at most, as a share of the tree's height.
-    deep: f32,
+    /// [r34-trees] (fix pass 2) The live crown ratio of an open-grown tree:
+    /// the crown's depth over the tree's height (grown broadleaves 0.5-0.7,
+    /// oaks the deepest, pines 0.3-0.4, a flat acacia ~0.3; US Forest
+    /// Service FIA crown-ratio field guide, Burns & Honkala 1990). The
+    /// crown's base stands at about (1 - ratio) x the height: a broadleaf's
+    /// at 0.35-0.5 x, not on a bare pole.
+    ratio: f32,
     /// The widest crown, as a share of the height.
     wide: f32,
     /// Lobes round the main mass: in the base mesh, and near detail.
@@ -466,16 +479,16 @@ struct Form {
 }
 
 fn form_of(sp: Species) -> Form {
-    let f = |squat, deep, wide, lobes, spread, fork, limbs, trunk| Form { squat, deep, wide, lobes, spread, fork, limbs, trunk };
+    let f = |ratio, wide, lobes, spread, fork, limbs, trunk| Form { ratio, wide, lobes, spread, fork, limbs, trunk };
     match sp {
-        Species::Oak => f(0.62, 0.3, 0.75, (3, 3), 0.56, 0.55, 4, 1.3),
-        Species::Plane => f(0.85, 0.33, 0.6, (2, 2), 0.46, 0.8, 3, 1.1),
-        Species::Birch => f(1.3, 0.34, 0.4, (2, 2), 0.38, 0.85, 3, 0.75),
-        Species::Fig => f(0.66, 0.32, 0.7, (3, 3), 0.52, 0.7, 4, 1.45),
-        Species::Banyan => f(0.42, 0.26, 0.85, (4, 3), 0.56, 0.75, 5, 1.6),
-        Species::Pine => f(0.45, 0.17, 0.45, (2, 2), 0.5, 0.92, 3, 1.0),
-        Species::Acacia => f(0.3, 0.14, 0.9, (2, 2), 0.54, 0.45, 3, 0.9),
-        _ => f(0.8, 0.33, 0.6, (2, 2), 0.46, 0.85, 3, 1.0),
+        Species::Oak => f(0.64, 0.75, (4, 3), 0.58, 0.38, 5, 1.35),
+        Species::Plane => f(0.58, 0.6, (3, 2), 0.52, 0.6, 4, 1.15),
+        Species::Birch => f(0.58, 0.4, (2, 2), 0.42, 0.75, 3, 0.8),
+        Species::Fig => f(0.6, 0.7, (4, 3), 0.56, 0.45, 5, 1.45),
+        Species::Banyan => f(0.5, 0.85, (4, 3), 0.58, 0.6, 5, 1.6),
+        Species::Pine => f(0.36, 0.45, (3, 2), 0.52, 0.92, 3, 1.05),
+        Species::Acacia => f(0.32, 0.9, (3, 2), 0.56, 0.4, 3, 0.9),
+        _ => f(0.58, 0.6, (3, 2), 0.52, 0.5, 4, 1.05),
     }
 }
 
@@ -490,18 +503,28 @@ pub const CROWN_REACH: f32 = 1.02;
 const LOBE_REACH: f32 = 1.1;
 
 /// (crown radius, crown half-height) of a lobed tree.
+///
+/// [r34-trees] (fix pass 2) The crown's depth comes from the species' live
+/// crown ratio ([`Form::ratio`]), not from its radius: a forest tree with
+/// a narrow crown still carries it from about 0.4 x its height up (a
+/// narrow tall crown, as a fastigiate or forest-grown tree has), never a
+/// small ball on a tall bare pole. Its radius is the `canopy` asked, up to
+/// the species' widest.
 fn crown_of(sp: Species, h: f32, canopy: f32, base_min: f32) -> (f32, f32) {
     let fm = form_of(sp);
     let h = h.max(1.0);
     let rx = canopy.clamp(0.3, h * fm.wide) * 0.92;
-    // Crown depth: at least 0.2 x the height (live crown ratio of grown
-    // trees 0.3-0.6, forest stands at the low end; US Forest Service FIA
-    // crown-ratio field guide) for the round crowns, the species' share
-    // at most.
-    let ry = (rx * fm.squat).max(h * 0.2 * fm.squat.min(1.0)).min(h * fm.deep);
+    let ry = (fm.ratio * h / (CROWN_TOP + CROWN_LOW)).min(rx * 2.2).max(rx * 0.3);
     // A lifted crown is shallower (its lower limbs cut off).
     let ry = if base_min > 0.0 { ry.min(((h - base_min) / (CROWN_TOP + CROWN_LOW)).max(0.3)) } else { ry };
     (rx, ry)
+}
+
+/// [r34-trees] (fix pass 2) The lowest point of a lobed tree's crown over
+/// its foot (unpruned), for a tree `h` tall with crown radius `canopy`.
+pub fn crown_base(sp: Species, h: f32, canopy: f32) -> f32 {
+    let (_, ry) = crown_of(sp, h, canopy, 0.0);
+    h.max(1.0) - ry * (CROWN_TOP + CROWN_LOW)
 }
 
 /// [sc-nature] The lowest point of a round (broadleaf) tree's crown over
@@ -584,16 +607,23 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
     let tint = 0.94 + 0.12 * r(7);
     // (centre, radius, half-height, detail band)
     let main = match n_base {
-        0 => (rx * 0.88, ry * 0.92),
-        1 => (rx * 0.74, ry * 0.85),
-        _ => (rx * 0.66, ry * 0.8),
+        0 => (rx * 0.88, ry * 0.92, 0.0),
+        1 => (rx * 0.74, ry * 0.85, 0.0),
+        _ => (rx * 0.6, ry * 0.68, ry * 0.12),
     };
-    let mut lobes: Vec<(Vec3, f32, f32, Lod)> = vec![(Vec3::new(c.x, cy, c.y), main.0, main.1, Lod::Base)];
+    let mut lobes: Vec<(Vec3, f32, f32, Lod)> = vec![(Vec3::new(c.x, cy + main.2, c.y), main.0, main.1, Lod::Base)];
     for k in 0..n_base {
         let a = turn + (k as f32 + 0.3 * (r(20 + k as u64) - 0.5)) * TAU / n_base as f32;
-        let off = (fm.spread * (0.9 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - 0.56);
-        let dy = ry * (-0.25 + 0.55 * r(40 + k as u64));
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.52, ry * 0.58, Lod::Base));
+        // [r34-trees] (fix pass 2) Side lobes as big as the main mass's
+        // shoulders, standing out past it, so the crown's outline is a
+        // clump of heads (it read as one smooth egg).
+        let (lrx, lry) = (rx * (0.46 + 0.14 * r(25 + k as u64)), ry * (0.5 + 0.12 * r(35 + k as u64)));
+        let off = (fm.spread * (0.95 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - lrx / rx);
+        // (Spread up and down the crown, so a deep crown is a clump all
+        // the way down, not a ball with a skirt; inside the crown's depth.)
+        let (lo, hi) = (-CROWN_LOW * ry + lry * 0.97, 0.85 * ry - lry * 0.97);
+        let dy = lo + (hi - lo).max(0.0) * ((k as f32 + r(40 + k as u64)) / n_base as f32);
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), lrx, lry, Lod::Base));
     }
     for k in 0..n_near {
         let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
@@ -604,11 +634,17 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
     // Main limbs from the fork into the lobes round the main mass (in the
     // base mesh: the branching reads from across the street), twigs near.
     let col_b = rgba(b_hi);
+    // [r34-trees] (fix pass 2) The leader on up from the fork into the
+    // main mass (near), so the limbs fork off a stem, not off a stump.
+    if fork.y < cy - 0.5 {
+        let top = Vec3::new(c.x, cy, c.y);
+        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, top, r0 * 0.6, r0 * 0.22, 4, col_b));
+    }
     for k in 0..fm.limbs {
         let target = if k < n_base { lobes[1 + k].0 } else { let a = turn + k as f32 * 2.4; Vec3::new(c.x + a.cos() * rx * 0.3, cy + ry * 0.2, c.y + a.sin() * rx * 0.3) };
         // (Lobes are pushed in order: base, then near.)
         let tip = fork.lerp(target, 0.85) - Vec3::Y * ry * 0.15;
-        let rl = r0 * 0.62 * (0.75 - 0.1 * k as f32).max(0.4);
+        let rl = r0 * 0.7 * (0.85 - 0.1 * k as f32).max(0.45);
         g.lod(Lod::Near, |g| limb(g.part(Wood), fork, tip, rl, rl * 0.35, 4, col_b));
         g.lod(Lod::Close, |g| {
             for j in 0..2 {
@@ -868,6 +904,29 @@ fn spindle(m: &mut MeshData, p: Vec2, r: f32, y0: f32, ym: f32, y1: f32, sides: 
     }
 }
 
+/// [r34-trees] (fix pass 2) A rounded far crown: apex at `y0`, two rings
+/// of `sides` (at 0.3 and 0.68 of the way up, 0.86 and 0.92 x `r`), apex
+/// at `y1`; 4 x `sides` triangles. The double cone read from a few hundred
+/// metres as a field of diamonds.
+#[allow(clippy::too_many_arguments)]
+fn blob(m: &mut MeshData, p: Vec2, r: f32, y0: f32, y1: f32, sides: usize, rot: f32, lo: [f32; 4], hi: [f32; 4]) {
+    let at = |t: f32, k: f32, i: usize| {
+        let a = rot + (i as f32 + 0.5 * t) * TAU / sides as f32;
+        Vec3::new(p.x + a.cos() * r * k, y0 + (y1 - y0) * t, p.y + a.sin() * r * k)
+    };
+    let (bot, top) = (Vec3::new(p.x, y0, p.y), Vec3::new(p.x, y1, p.y));
+    let mid = Vec3::new(p.x, (y0 + y1) * 0.5, p.y);
+    for i in 0..sides {
+        let j = (i + 1) % sides;
+        let (a1, b1, a2, b2) = (at(0.3, 0.86, i), at(0.3, 0.86, j), at(0.68, 0.92, i), at(0.68, 0.92, j));
+        let out = |q: Vec3| q - mid;
+        m.tri_facing(a1, b1, bot, out((a1 + b1) * 0.5) - Vec3::Y * r, lo);
+        m.tri_facing(a1, b1, b2, out((a1 + b2) * 0.5), lo);
+        m.tri_facing(a1, b2, a2, out((a1 + b2) * 0.5), hi);
+        m.tri_facing(a2, b2, top, out((a2 + b2) * 0.5) + Vec3::Y * r, hi);
+    }
+}
+
 /// A plant as a far-away silhouette: a crown of a few triangles and a
 /// trunk stub (bushes are not drawn far). About a tenth of [`tree`], the
 /// same height and spread; a lobed crown is two spindles (the main mass and
@@ -883,10 +942,10 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
         k if k.is_lobed() => {
             let (rx, ry) = crown_of(k, h, c, 0.0);
             let cy = h - ry * CROWN_TOP;
-            spindle(m, p, rx * 0.95, y + cy - ry * CROWN_LOW, y + cy - ry * 0.1, y + h, 5, rot, rgba(mul(leaf, 0.92)));
+            blob(m, p, rx * 0.95, y + cy - ry * CROWN_LOW, y + h, 5, rot, rgba(mul(leaf, 0.8)), rgba(mul(leaf, 0.98)));
             let a = rot * 2.1;
-            let q = p + Vec2::new(a.cos(), a.sin()) * rx * 0.45;
-            spindle(m, q, rx * 0.55, y + cy - ry * 0.6, y + cy + ry * 0.1, y + cy + ry * 0.75, 4, rot, lc);
+            let q = p + Vec2::new(a.cos(), a.sin()) * rx * 0.5;
+            spindle(m, q, rx * 0.55, y + cy - ry * 0.75, y + cy - ry * 0.05, y + cy + ry * 0.6, 4, rot, lc);
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
             spindle(m, p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
@@ -1055,6 +1114,23 @@ mod tests {
                     let low = g.part(Surface::Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
                     assert!(low >= base - 0.05, "crown base {low} under {base} (h {h}, r {rr})");
                 }
+            }
+        }
+    }
+
+    /// [r34-trees] (fix pass 2) Real proportions: a grown broadleaf's
+    /// crown starts at 0.3-0.5 x its height, its radius is what was asked,
+    /// and its limbs and leader are drawn near.
+    #[test]
+    fn broadleaf_crowns_start_low_and_limbs_show() {
+        for sp in [Species::Broadleaf, Species::Oak, Species::Plane, Species::Fig] {
+            for h in [12.0f32, 20.0, 28.0] {
+                let mut g = Geometry::default();
+                tree(&mut g, Vec2::new(5.3, -2.1), 0.0, sp, h, h * 0.28, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
+                let leaves_low = g.part(Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                assert!(leaves_low > 0.28 * h && leaves_low < 0.52 * h, "{sp:?} h {h}: crown base {leaves_low}");
+                let limbs: usize = g.detail_iter(Lod::Near).filter(|(s, _)| *s == Wood).map(|(_, m)| m.indices.len() / 3).sum();
+                assert!(limbs >= 24, "{sp:?} h {h}: {limbs} limb triangles near");
             }
         }
     }
