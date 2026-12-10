@@ -231,6 +231,8 @@ fn ridge_cap(g: &mut Geometry, f: &Frame, m: &RoofSpan, a0: f32, a1: f32, yr: f3
 /// side at `be` out from the line the roof's points run on, its lip just
 /// under the roof's edge at `ye`. `p(a, y, b)` turns roof coordinates into
 /// world points (b positive outward). Recorded for the downpipes.
+/// [r36-houses] Replaces harbour's `eave_trim` (r20-photo) and the
+/// lofted kit roofs' own gutter box.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gutter_run(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, col: [f32; 3]) {
     let (g0, g1) = (be + 0.008, be + 0.135);
@@ -253,22 +255,6 @@ pub(crate) fn gutter_box(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, ou
     m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, c);
     m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, c);
     g.gutters.push(Gutter { a: p(a0, y0, g1), b: p(a1, y0, g1), out: Vec2::new(out.x, out.z).normalize_or_zero() });
-}
-
-/// [r20-photo] A fascia board under a slope's edge and a gutter on it, for
-/// the styles that draw their own roof planes (harbour, brick, the
-/// lofted kit roofs). `p(a, y, b)` turns the roof's own coordinates into
-/// world points; `be` is the slope's edge (across), `ye` its height, `sd`
-/// the side (+1 or -1) the eave faces.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, sd: f32, fascia: [f32; 3]) {
-    // 13 mm out from the slope's edge, off any wall that stands under it.
-    let be = be + sd * 0.013;
-    g.part(Matte).quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
-    // The gutter in coordinates that grow outward on either side.
-    let ps = |a: f32, yy: f32, b: f32| p(a, yy, sd * b);
-    let be = be * sd;
-    gutter_box(g, &ps, out, a0, a1, be + 0.01, be + 0.13, ye - 0.14, ye - 0.03, GUTTER_C);
 }
 
 /// [r20-arch] A barge board up one verge of a pitched roof (PD9): a board
@@ -556,7 +542,7 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
             }
             // Rails along the sides and the front, a gap for the steps.
             let sw = 1.3f32.min(w - 0.6);
-            let rail_h = 0.9;
+            let rail_h = 0.913;
             g.lod(Lod::Mid, |g| {
                 let runs: [(f32, f32, f32, f32); 4] = [
                     (t - w * 0.5 + post, 0.15, t - w * 0.5 + post, depth - post),
@@ -582,7 +568,7 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
                     face.bx(g, f, Stone, pt, y_eave - 0.08, depth - 0.35, Vec3::new(0.44, 0.16, 0.44), trim);
                 });
             }
-            face.bx(g, f, Stone, t, y_eave + 0.2, depth * 0.5 - 0.05, Vec3::new(w + 0.3, 0.4, depth + 0.1), trim);
+            face.bx(g, f, Stone, t, y_eave + 0.2, depth * 0.5 + 0.012, Vec3::new(w + 0.3, 0.4, depth), trim);
             let m = RoofSpan { cen: face.at(t, depth * 0.5 - 0.05), ax: face.tangent, l: w * 0.5 + 0.15, s: depth * 0.5 + 0.05 };
             let ped = RoofLook { cover: look.cover, wall: (Stone, trim), trim, eave: 0.12, verge: 0.12, gutters: false };
             // The pediment: a low gable facing the street.
@@ -760,7 +746,7 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
                 PorchKind::Hood => (1.7, 0.9, HOUSE_PLINTH + 2.38, door_t),
                 PorchKind::Gabled => (2.8, 1.9, HOUSE_PLINTH + 2.45, door_t),
                 PorchKind::Veranda => ((front.len - 0.4).min(10.0), 2.3, HOUSE_PLINTH + 2.4, 0.0),
-                PorchKind::Portico => (3.6, 2.4, HOUSE_PLINTH + HOUSE_STOREY * storeys.clamp(1, 2) as f32 - 0.4, door_t),
+                PorchKind::Portico => (3.6, 2.4, HOUSE_PLINTH + HOUSE_STOREY * storeys.clamp(1, 2) as f32 - 0.47, door_t),
             };
             house_porch(g, c, &front, t, w, depth, HOUSE_PLINTH, eave, k, &porch_look)
         });

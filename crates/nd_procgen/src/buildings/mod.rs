@@ -383,6 +383,8 @@ fn back_edge_link(lot: &Lot, kind: RailFacility) -> RailLink {
 mod capsule_tests;
 #[cfg(test)]
 mod garden_tests;
+#[cfg(test)]
+mod house_kit_tests;
 
 #[cfg(test)]
 mod brick_tests;

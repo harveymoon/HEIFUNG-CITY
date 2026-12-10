@@ -49,8 +49,10 @@ type Look = HouseLook;
 const SIDING: [[f32; 3]; 7] = [[0.84, 0.84, 0.81], [0.66, 0.67, 0.66], [0.50, 0.56, 0.62], [0.58, 0.63, 0.52], [0.84, 0.76, 0.50], [0.34, 0.37, 0.40], [0.80, 0.75, 0.62]];
 /// Asphalt shingles: grey, charcoal, brown, weathered, green-grey.
 const SHINGLES: [[f32; 3]; 5] = [[0.33, 0.33, 0.34], [0.19, 0.19, 0.20], [0.31, 0.24, 0.19], [0.40, 0.37, 0.33], [0.26, 0.30, 0.28]];
-/// Shutters and doors: black, forest, navy, maroon, red, teal.
-const SHUTTERS: [[f32; 3]; 6] = [[0.08, 0.08, 0.09], [0.10, 0.22, 0.14], [0.10, 0.14, 0.28], [0.32, 0.08, 0.09], [0.55, 0.12, 0.10], [0.12, 0.34, 0.36]];
+/// Shutters: black, forest, navy, charcoal, burgundy, slate blue.
+const SHUTTERS: [[f32; 3]; 6] = [[0.07, 0.07, 0.08], [0.09, 0.19, 0.12], [0.09, 0.12, 0.24], [0.20, 0.21, 0.22], [0.24, 0.07, 0.08], [0.20, 0.26, 0.32]];
+/// Front doors: red, teal, oak, black, white, mustard.
+const DOORS: [[f32; 3]; 6] = [[0.50, 0.10, 0.09], [0.12, 0.34, 0.36], [0.40, 0.26, 0.15], [0.07, 0.07, 0.08], [0.84, 0.83, 0.80], [0.70, 0.52, 0.16]];
 
 /// A suburb house's look by tier and a hash `h` (one per house: no draws
 /// from the building's stream, so the layout keeps its own).
@@ -75,7 +77,7 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
     };
     let shutters = (c.tier != Tier::Low && wall.0 != Brick && u(20) < 0.5).then_some(accent);
     let gl = Glazing { trim, muntins, shutters, head: wall.0 == Wood };
-    let door_col = if u(24) < 0.5 { accent } else { fade(pick_of(&SHUTTERS, 17)) };
+    let door_col = if u(24) < 0.4 { accent } else { fade(pick_of(&DOORS, 17)) };
     let door = DoorLook { door: door_col, trim, glazed: u(28) < 0.4, surround: c.tier == Tier::High || u(28) > 0.85 };
     let pr = u(32);
     let porch = match c.tier {
@@ -616,10 +618,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         front.bx(g, f, Stone, 0.0, 7.4, 2.6, Vec3::new(front.len, 0.5, 3.4), WHITE);
     }
-    let steps = rect(mc.x, mc.y - hd - 3.0, 5.0, 1.4);
-    if poly_inside(c, &offset_poly(&steps, -1.6)) {
-        plinth(g, c, &steps, 3, 0.18, 0.5, Stone, WHITE);
-    }
+    // (The steps up to the door are the kit's.)
     // Drive from the gate to a forecourt with a fountain.
     let front_v = -d * 0.5 + 0.5;
     let fore_v = mc.y - hd - 7.0;

@@ -181,54 +181,21 @@ pub(super) fn brick_body(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, floor
 
 /// A slate roof on a rectangle: two slopes `rise` high meeting at a ridge
 /// along u (`along_u`) or v, the eaves `eave` out over the long walls and
-/// brick gables at the ends.
+/// brick gables at the ends (the kit's [`house_roof`]: fascia, soffit,
+/// barge boards, gutters and ridge tiles; dark painted trim).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, eave: f32, roof: [f32; 3], gable: [f32; 3]) {
-    let f = &c.frame;
-    let p = |a: f32, yy: f32, b: f32| if along_u { f.at(a, yy, b) } else { f.at(b, yy, a) };
-    let d = |a: f32, b: f32| if along_u { f.dir3(Vec2::new(a, b)) } else { f.dir3(Vec2::new(b, a)) };
-    let (a0, a1, b0, b1) = if along_u { (r.u0, r.u1, r.v0, r.v1) } else { (r.v0, r.v1, r.u0, r.u1) };
-    let half = (b1 - b0) * 0.5;
-    if half < 0.3 || a1 - a0 < 0.3 || rise < 0.1 {
+    if r.w().min(r.d()) < 0.6 || rise < 0.1 {
         return;
     }
-    let bm = (b0 + b1) * 0.5;
-    let ye = y - rise * eave / half;
-    let col = rgba(roof);
-    for s in [-1.0f32, 1.0] {
-        let be = bm + s * (half + eave);
-        let n = (d(0.0, s) * rise + Vec3::Y * half).normalize();
-        g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, col);
-        // [r20-photo] Fascia and gutter along the eave.
-        if eave > 0.05 {
-            g.lod(Lod::Mid, |g| super::kit::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, s), a0, a1, be, ye, s, mul(gable, 0.55)));
-        }
-        // [r20-arch] Barge boards up the verges, over the brick gables.
-        g.lod(Lod::Mid, |g| {
-            for (a, sa) in [(a0, -1.0f32), (a1, 1.0)] {
-                super::kit::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable, 0.55));
-            }
-        });
-    }
-    for (a, s) in [(a0, -1.0f32), (a1, 1.0)] {
-        g.part(Brick).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(s, 0.0), rgba(gable));
-    }
+    let look = RoofLook { cover: (Panel, roof), wall: (Brick, gable), trim: mul(gable, 0.55), eave, verge: 0.08, gutters: eave > 0.05 };
+    house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look);
 }
 
 /// A house chimney stack at lot-local `p` standing from `y` (under the
-/// roof) to `top`, with pots.
+/// roof) to `top` (the kit's [`house_chimney`]).
 pub(super) fn chimney_stack(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, top: f32, w: f32, pt: &Paint) {
-    let f = &c.frame;
-    f.bx(g, Brick, p.x, (y + top) * 0.5, p.y, Vec3::new(w, top - y, 0.7), mul(pt.brick, 0.85));
-    f.bx(g, Brick, p.x, top + 0.1, p.y, Vec3::new(w + 0.16, 0.2, 0.86), mul(pt.dark, 1.2));
-    g.lod(Lod::Mid, |g| {
-        let n = ((w / 0.5) as i32).clamp(1, 4);
-        for k in 0..n {
-            let u = p.x - w * 0.5 + (k as f32 + 0.5) * w / n as f32;
-            let wp = f.to_world(u, p.y);
-            g.part(Concrete).cylinder(wp, 0.14, 0.11, top + 0.2, top + 0.75, 6, rgba([0.55, 0.32, 0.24]));
-        }
-    });
+    house_chimney(g, c, p, Vec2::X, y, top, y + 0.6, w, 0.7, mul(pt.brick, 0.85));
 }
 
 /// A sodium lamp on a bracket off a face at height `y`: lit after dark.

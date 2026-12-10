@@ -186,51 +186,23 @@ fn lamp_post(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32) {
 
 /// A gabled roof on a rectangle: its two slopes (`s`) and the gable
 /// triangles in the wall's own finish, the ridge along `u` (`along_u`) or
-/// along `v`.
+/// along `v` (the kit's [`house_roof`]: fascia, soffit, barge boards,
+/// gutters and ridge tiles, the trim a pale shade of the walls).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gabled(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, eave: f32, s: Surface, roof: [f32; 3], wall_s: Surface, wall: [f32; 3]) {
-    let f = &c.frame;
-    let p = |a: f32, yy: f32, b: f32| if along_u { f.at(a, yy, b) } else { f.at(b, yy, a) };
-    let d = |a: f32, b: f32| if along_u { f.dir3(Vec2::new(a, b)) } else { f.dir3(Vec2::new(b, a)) };
-    let (a0, a1, b0, b1) = if along_u { (r.u0, r.u1, r.v0, r.v1) } else { (r.v0, r.v1, r.u0, r.u1) };
-    let half = (b1 - b0) * 0.5;
-    if half < 0.3 || a1 - a0 < 0.3 || rise < 0.1 {
+    if r.w().min(r.d()) < 0.6 || rise < 0.1 {
         return;
     }
-    let bm = (b0 + b1) * 0.5;
-    let ye = y - rise * eave / half;
-    let col = rgba(roof);
-    // The slopes run a little past the gables (verges).
-    let (va, vb) = (a0 - 0.15, a1 + 0.15);
-    for sd in [-1.0f32, 1.0] {
-        let be = bm + sd * (half + eave);
-        let n = (d(0.0, sd) * rise + Vec3::Y * half).normalize();
-        g.part(s).quad_facing([p(va, ye, be), p(vb, ye, be), p(vb, y + rise, bm), p(va, y + rise, bm)], n, col);
-        // The underside of the eave, so the roof has a thickness from below.
-        g.part(s).quad_facing([p(va, ye - 0.08, be), p(va, y + rise - 0.08, bm), p(vb, y + rise - 0.08, bm), p(vb, ye - 0.08, be)], -n, rgba(mul(roof, 0.6)));
-        // [r20-photo] A fascia board closing the eave's edge and a gutter on it.
-        g.lod(Lod::Mid, |g| super::kit::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, sd), va, vb, be, ye, sd, mix(wall, [0.9, 0.9, 0.88], 0.6)));
-        // [r20-arch] Barge boards up both verges, under the slope's edge.
-        g.lod(Lod::Mid, |g| {
-            for (a, sa) in [(va, -1.0f32), (vb, 1.0)] {
-                super::kit::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.04, bm, y + rise - 0.04, mix(wall, [0.9, 0.9, 0.88], 0.6));
-            }
-        });
-    }
-    for (a, sg) in [(a0, -1.0f32), (a1, 1.0)] {
-        g.part(wall_s).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(sg, 0.0), rgba(wall));
-    }
+    let look = RoofLook { cover: (s, roof), wall: (wall_s, wall), trim: mix(wall, [0.9, 0.9, 0.88], 0.6), eave, verge: 0.15, gutters: true };
+    house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look);
 }
 
 /// A hipped roof on a rectangle: eaves `over` out at `y`, a short ridge
-/// `rise` up along the longer side.
+/// `rise` up along the longer side (the kit's [`house_roof`]).
+#[allow(clippy::too_many_arguments)]
 fn hipped(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, over: f32, s: Surface, col: [f32; 3]) {
-    let f = &c.frame;
-    let q = r.c();
-    let (hw, hd) = (r.w() * 0.5, r.d() * 0.5);
-    let bottom = rect(q.x, q.y, hw + over, hd + over);
-    let (rw, rd) = if hw >= hd { ((hw - hd).max(0.3), 0.06) } else { (0.06, (hd - hw).max(0.3)) };
-    loft(g, f, s, &bottom, &rect(q.x, q.y, rw, rd), y, y + rise, col);
+    let look = RoofLook { cover: (s, col), wall: (s, col), trim: TRIM, eave: over, verge: over, gutters: true };
+    house_roof(g, c, &RoofSpan::of(r, r.w() >= r.d()), y, rise, HouseRoof::Hip, &look);
 }
 
 /// A small timber pier out over the water from where the lot meets it,
