@@ -353,7 +353,7 @@ fn low_variant(g: &mut Geometry, floors: u8) {
     // fits under the cap; else only the top of the crown.
     let mut by_h: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
     for (surf, m) in g.iter() {
-        if matches!(surf, Foliage | Wood | Glow) {
+        if matches!(surf, Foliage | Lawn | Wood | Glow) {
             continue;
         }
         for t in m.indices.chunks_exact(3) {
@@ -416,7 +416,7 @@ const ADU_MIN_ROOF_M2: f32 = 15.0;
 fn roofed_area(g: &Geometry) -> f32 {
     let mut a = 0.0;
     for (surf, m) in g.iter() {
-        if matches!(surf, Foliage | Wood | Glow) {
+        if matches!(surf, Foliage | Lawn | Wood | Glow) {
             continue;
         }
         for t in m.indices.chunks_exact(3) {

@@ -66,7 +66,7 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 fn roofs(g: &Geometry) -> Vec<Roof> {
     let mut groups: Vec<(i32, Vec<[Vec2; 3]>)> = Vec::new();
     for s in Surface::ALL {
-        if s.is_glow() || matches!(s, Glass | Foliage | Tarp | Dirt | Asphalt | Paving) {
+        if s.is_glow() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving) {
             continue;
         }
         let m = g.get(s);

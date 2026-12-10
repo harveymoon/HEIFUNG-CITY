@@ -166,7 +166,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parks] (D5) A nature preserve: meadow, a trail, woodland.
     if layout.preserve {
         wild(g, c, rng, &park, &lawn);
-        for s in [Foliage, Dirt, Paving, Stone] {
+        for s in [Foliage, Lawn, Dirt, Paving, Stone] {
             g.part(s).subdivide_flat(6.0, 0.2);
         }
         return;
@@ -199,7 +199,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // lifted at its four corners stood half a metre proud of the slope (or
     // under it) mid-lot, and the people and cars on it, set on the ground
     // as drawn, sank into it or hovered.
-    for s in [Foliage, Dirt, Paving, Stone, Asphalt] {
+    for s in [Foliage, Lawn, Dirt, Paving, Stone, Asphalt] {
         g.part(s).subdivide_flat(6.0, 0.2);
     }
 }
@@ -334,7 +334,8 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
     let spots = park.layout.nature.clone().unwrap_or_default();
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     // ── the ground: meadow and trails, draped on the hillside ────────────
-    let start: Vec<usize> = [Foliage, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
+    // [r36-tex] Lawns laid flat are `Lawn`.
+    let start: Vec<usize> = [Foliage, Lawn, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
     ground_plain(g, f, Foliage, lawn, 0.0, lawn_colour(pal, 0.45, 0.66));
     let trail = rgba(mul(pal.dirt, 0.85));
     for path in &park.layout.paths {
@@ -350,7 +351,7 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
             g.part(Dirt).ground_polygon(&blob, 0.03, rgba(mul(pal.gravel, 0.9)));
         }
     }
-    for (k, s) in [Foliage, Dirt].into_iter().enumerate() {
+    for (k, s) in [Foliage, Lawn, Dirt].into_iter().enumerate() {
         let m = g.part(s);
         m.subdivide_flat(2.5, 0.2);
         for p in m.positions[start[k]..].iter_mut() {
