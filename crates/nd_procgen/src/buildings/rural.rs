@@ -125,10 +125,23 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // A farmhouse at the other end of the yard.
         let hw = (area.w() * 0.18).clamp(4.0, 7.0);
         if let Some(r) = fit(c, R::new(area.u1 - 0.5 - hw * 2.0, area.u1 - 0.5, area.v0 + 1.5, area.v0 + (yard_d - 1.0).min(8.0)), 3.5) {
+            // [r36-houses] A clapboard farmhouse from the kit: a tin roof,
+            // a veranda across the front, sashes, a chimney.
             let wall = pick(rng, &pal.plaster);
-            block(g, c, Plaster, &r, 0.0, 3.0 * t as f32, wall);
-            gable_on(g, c, &r, 3.0 * t as f32, 1.8, true, [0.3, 0.18, 0.12]);
-            pane_row(g, c, rng, &r.front(), 0.0, t as i32, 3.0, 2.4, 1.0, 1.2, true);
+            let board = mix(wall, [0.88, 0.87, 0.83], 0.6);
+            let trim = [0.88, 0.87, 0.83];
+            let look = super::kit::HouseLook {
+                wall: (Wood, board),
+                roof: (Metal, [0.42, 0.20, 0.14]),
+                trim,
+                gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true },
+                door: super::kit::DoorLook { door: [0.30, 0.20, 0.14], trim, glazed: true, surround: false },
+                porch: Some(super::kit::PorchKind::Veranda),
+                kind: super::kit::HouseRoof::Gable,
+                front_gable: false,
+                pitch: 0.7,
+            };
+            super::kit::detached_house(g, c, rng, &r, t as u8, &look, true);
         }
     }
     // The pasture: fenced, cows on it, a trough.
