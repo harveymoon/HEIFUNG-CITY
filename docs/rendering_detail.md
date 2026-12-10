@@ -608,8 +608,28 @@ kinds, sizes and colours, never their own copies.
 - **Depths.** Boxes on a wall keep their back face a centimetre off it (sills, head casings,
   surrounds), steps and porch decks stop just under the floor they lead to: the coplanar guard
   (`coplanar_tests`, which now prints both triangles) holds.
-- **Hedges** (`kit::hedge`): a ring every metre (was 1.6 m), each side bulging on its own, the
-  colour shaded from a dark foot to a sunlit clipped top.
+- **Hedges** (`kit::hedge`): the same rings as before (one every 1.6 m at most, so the same
+  triangles), each side of each ring pulled in on its own so the hedge bulges, the colour shaded
+  from a dark foot to a sunlit clipped top.
+- **Porches fit under the eaves** (fix pass). `front_porch` is the one place porches are sized
+  (hood, gabled porch, veranda across the front, portico). It fits each one under the house's
+  roof (`HostRoof::underside`: the soffit, the fascia and gutter band, the barge boards): first
+  the porch's own eaves height and pitch, then lower eaves down to the least headroom (2.15 m
+  over the floor for posts, 2.3 m for a hood), then a flatter roof (a veranda keeps 2.65 m at the
+  wall). If it still does not fit, the next smaller kind is used (portico, then gabled porch, then
+  hood), and if none fits, steps. A one-storey house's walls stand `ONE_STOREY_WALL` (3.3 m) over
+  its floor (`wall_height`), and the garden's eaves rise with its 0.45 m plinth, so a bungalow
+  keeps its veranda up to a pitch of 0.85. A door keeps its surround only in the open or under
+  a portico at full height (`door_under`). Windows keep clear of the door, its lantern and their
+  shutters (`door_keep_out`), and no upper window is drawn behind a porch roof. The test is
+  `house_kit_tests::porches_fit_under_the_eaves`: points over every porch triangle, against the
+  roof's underside, on one- and two-storey hosts with every roof kind and pitch.
+- **Symmetric fronts.** `HouseLook::centred_door` puts the door (and a portico) in the middle: the
+  McMansion, the mansion, and a suburb house with a portico. The estates' houses draw from their
+  own stream (`estates::house`, by the lot's seed and the house's spot), so the yard round them
+  keeps its draws whatever the house is made of.
+- **The cattle farm's farmhouse** stands past the barn and its silos (it used to stand in them on a
+  narrow farm) and is left out where less than 7 m is left; no hay bales go on its veranda.
 - **Surfaces** stay the callers' (r36-tex owns them): covers are still `Panel`, `Brick` (the garden's
   tiles), `Metal`; trim is `Matte` (`kit::TRIM_S`), so painted-wood trim or shingle kinds are a
   one-line change in the kit and in the styles' looks.
