@@ -310,7 +310,7 @@ fn graphics_setting(ui: &mut egui::Ui, p: &mut UiCtx) {
     });
     let g = &p.stats.graphics;
     let now = if p.lighting.quality == crate::render::QualitySetting::Auto { format!("Auto, at {} now", g.tier.label()) } else { g.tier.label().to_string() };
-    hint(ui, &format!("{now} · {:.1} ms a frame. Auto steps ambient occlusion, volumetric fog, anti-aliasing and shadow detail down to hold 60 fps, and back up when there is room.", g.frame_ms));
+    hint(ui, &format!("{now} · {:.1} ms a frame. Auto steps ambient occlusion, volumetric fog, anti-aliasing and shadow detail down to hold 60 fps where that buys time (not when the CPU fills the frame), and back up when there is room.", g.frame_ms));
 }
 
 fn help_window(ui: &mut egui::Ui) {

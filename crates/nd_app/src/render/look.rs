@@ -15,6 +15,11 @@
 //!   player's. Auto starts at High and lets [`throttle`] step down when the
 //!   frame time stays over budget and back up when it has stayed under,
 //!   with hysteresis and a back-off so it does not flicker between two.
+//!   [r36-light] A step down has to pay: if the frame is no quicker a few
+//!   seconds after it (the main thread, not the GPU, fills the frame, as in
+//!   every big city), Auto goes back up and holds there. Before, a 27,000
+//!   person city fell to Low within seconds and stayed there at the same
+//!   frame time as High.
 //! - **One place.** [`apply_camera_effects`] derives the whole set of
 //!   camera components from the tier and the view (heat vision adds
 //!   motion blur and drops the fog) every frame and only touches the
@@ -159,6 +164,15 @@ const UP_HELD: f32 = 30.0;
 /// After any change, measurements are ignored this long: pipelines for the
 /// new effects compile and the first frames are slow for that reason only.
 const SETTLE: f32 = 3.0;
+/// [r36-light] Seconds measured after a step down (once settled) before
+/// judging whether it bought time.
+const PROBE: f32 = 3.0;
+/// A step down must make the frame at least this much quicker to stay.
+const PROBE_GAIN: f32 = 0.9;
+/// Seconds a step down that bought nothing is not tried again; doubled
+/// each time it is tried and fails, up to [`BLOCK_MAX`].
+const BLOCK: f32 = 90.0;
+const BLOCK_MAX: f32 = 720.0;
 
 /// The throttler's state.
 #[derive(Resource)]
@@ -177,11 +191,18 @@ pub(super) struct Throttle {
     /// [saves] Seconds since a city was loaded or started: hitches before
     /// [`LONG_FRAME_AFTER`] are the meshes being built, not play.
     since_city: f32,
+    /// [r36-light] A step down on trial: the tier it left, the smoothed
+    /// frame time before it, and the seconds measured since it settled.
+    probe: Option<(Quality, f32, f32)>,
+    /// [r36-light] A tier Auto does not step down from (a step down from it
+    /// bought no time), and the seconds left on that.
+    blocked: Option<(Quality, f32)>,
+    block_for: f32,
 }
 
 impl Default for Throttle {
     fn default() -> Self {
-        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0 }
+        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0, probe: None, blocked: None, block_for: BLOCK }
     }
 }
 
@@ -202,6 +223,7 @@ impl Throttle {
         if let QualitySetting::Fixed(q) = setting {
             if self.tier != q {
                 self.tier = q;
+                self.probe = None;
                 self.reset("fixed by the setting");
             }
             self.reason = "fixed by the setting";
@@ -213,6 +235,31 @@ impl Throttle {
         if self.settle > 0.0 {
             self.settle -= dt;
             return self.tier;
+        }
+        if let Some((_, left)) = self.blocked.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.blocked = None;
+            }
+        }
+        // [r36-light] Judge a step down on trial: back up if it bought
+        // nothing, and do not try it again for a while.
+        if let Some((from, before, measured)) = self.probe.as_mut() {
+            *measured += dt;
+            if *measured < PROBE {
+                return self.tier;
+            }
+            let (from, before) = (*from, *before);
+            self.probe = None;
+            if self.ema_ms > before * PROBE_GAIN {
+                self.tier = from;
+                self.steps += 1;
+                self.blocked = Some((from, self.block_for));
+                self.block_for = (self.block_for * 2.0).min(BLOCK_MAX);
+                self.since_up = None;
+                self.reset("holding: a lower tier bought no time (the CPU fills the frame)");
+                return self.tier;
+            }
         }
         if let Some(t) = self.since_up.as_mut() {
             *t += dt;
@@ -238,11 +285,15 @@ impl Throttle {
             if sim_bound {
                 self.reason = "holding: the sim fills the frame";
                 self.over = 0.0;
+            } else if self.blocked.is_some_and(|(t, _)| t == self.tier) {
+                self.reason = "holding: a lower tier bought no time (the CPU fills the frame)";
+                self.over = 0.0;
             } else if let Some(q) = self.tier.down() {
                 // A step up that could not hold: wait longer next time.
                 if self.since_up.take().is_some() {
                     self.up_wait = (self.up_wait * 2.0).min(UP_WAIT_MAX);
                 }
+                self.probe = Some((self.tier, self.ema_ms, 0.0));
                 self.tier = q;
                 self.steps += 1;
                 self.reset("stepped down: over budget");
@@ -792,10 +843,18 @@ mod tests {
     }
 
     fn run(t: &mut Throttle, setting: QualitySetting, ms: f32, secs: f32) -> Quality {
+        run_by(t, setting, |_| ms, secs)
+    }
+
+    /// Run with the frame time a function of the tier in force (a renderer
+    /// whose cost the tiers change).
+    fn run_by(t: &mut Throttle, setting: QualitySetting, ms: impl Fn(Quality) -> f32, secs: f32) -> Quality {
         let mut q = t.tier;
-        let n = (secs * 1000.0 / ms) as usize;
-        for _ in 0..n {
-            q = t.step(setting, ms / 1000.0, 0.0);
+        let mut left = secs * 1000.0;
+        while left > 0.0 {
+            let f = ms(q);
+            q = t.step(setting, f / 1000.0, 0.0);
+            left -= f;
         }
         q
     }
@@ -804,11 +863,49 @@ mod tests {
     fn steps_down_when_slow_and_holds() {
         let mut t = Throttle::default();
         assert_eq!(run(&mut t, QualitySetting::Auto, 16.7, 10.0), Quality::High);
-        // 40 fps: down a tier after the settle and the wait, then another.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 5.6), Quality::Medium);
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 6.0), Quality::Low);
+        // The GPU is the bottleneck: each tier buys time. 40 fps at High:
+        // down a tier after the settle and the wait, then another.
+        let gpu = |q: Quality| match q {
+            Quality::High => 40.0,
+            Quality::Medium => 30.0,
+            Quality::Low => 22.0,
+        };
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 5.6), Quality::Medium);
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 12.0), Quality::Low);
         // Over budget at the lowest tier: it stays there.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 10.0), Quality::Low);
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 20.0), Quality::Low);
+    }
+
+    /// [r36-light] A big city: the main thread fills the frame whatever the
+    /// tier. A step down buys nothing, so Auto goes back to High and stays.
+    #[test]
+    fn a_step_down_that_buys_nothing_is_taken_back() {
+        let mut t = Throttle::default();
+        let (mut high, mut low) = (0, 0);
+        for _ in 0..600 {
+            match run(&mut t, QualitySetting::Auto, 25.0, 0.5) {
+                Quality::High => high += 1,
+                Quality::Low => low += 1,
+                Quality::Medium => {}
+            }
+        }
+        assert_eq!(low, 0, "never fell to Low");
+        assert!(high > 540, "High most of the time: {high} of 600 half-seconds ({})", t.reason);
+        // One trial per block, the block doubling: a handful in 5 minutes.
+        assert!(t.steps <= 8, "{} steps", t.steps);
+    }
+
+    /// Medium buys time, Low does not: Auto settles on Medium.
+    #[test]
+    fn stops_at_the_tier_that_pays() {
+        let mut t = Throttle::default();
+        let ms = |q: Quality| match q {
+            Quality::High => 32.0,
+            Quality::Medium => 23.0,
+            Quality::Low => 22.5,
+        };
+        run_by(&mut t, QualitySetting::Auto, ms, 60.0);
+        assert_eq!(t.tier, Quality::Medium, "{}", t.reason);
     }
 
     #[test]
@@ -817,10 +914,12 @@ mod tests {
         // Fast frames: up after the settle and the first wait.
         assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, SETTLE + UP_WAIT + 1.0), Quality::Medium);
         // Medium is too slow: it is taken back, and the next try waits twice as long.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, SETTLE + DOWN_AFTER + 1.5), Quality::Low);
+        let ms = |q: Quality| if q == Quality::Low { 10.0 } else { 25.0 };
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, ms, SETTLE + DOWN_AFTER + 1.5), Quality::Low);
         assert_eq!(t.up_wait, UP_WAIT * 2.0);
         assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, SETTLE + UP_WAIT + 1.0), Quality::Low);
-        assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, UP_WAIT), Quality::Medium);
+        // (The step down to Low is on trial for PROBE seconds first.)
+        assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, UP_WAIT + PROBE), Quality::Medium);
     }
 
     #[test]
