@@ -2,12 +2,12 @@
 //! pads and fire rings, tents and camper vans at the taken pitches, the
 //! campfires at night (a small flame and a warm light, out by morning, none
 //! on a ban day); the National Parks' visitor centre, car park, lookouts and
-//! cabins; brush fires (flames over the burning cells, a smoke column),
-//! the burnt ground (`World::burn_at`). The burnt trees' snags are the
-//! forest's (`ground.rs`, `World::tree_loss`).
+//! cabins; brush fires (flames over the burning cells, a smoke column) and
+//! the burnt ground they leave (`World::burn_at`, soft charred patches).
+//! The burnt trees' snags are the forest's (`ground.rs`, `World::tree_loss`).
 
 use super::*;
-use nd_sim::vegetation::{loss_cell_centre, LOSS_CELL};
+use nd_sim::vegetation::{loss_cell_centre, TreeLoss, Vegetation, LOSS_CELL};
 
 #[derive(Component, Clone)]
 pub(super) struct WildStatic;
@@ -19,12 +19,20 @@ pub(super) struct WildFlame;
 pub(super) struct WildLight;
 #[derive(Component)]
 pub(super) struct WildSmoke;
+#[derive(Component)]
+pub(super) struct WildBurnt;
 
 #[derive(Resource, Default)]
 pub(super) struct WildRender {
     static_key: Option<u64>,
     camps_key: Option<u64>,
     flame: Option<(Handle<Mesh>, Handle<StandardMaterial>, Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// [r35-burn] The burnt ground's key (store version, day / 3, ground)
+    /// and the real time it was last drawn: while a fire spreads it is
+    /// drawn again at most every [`BURNT_EVERY`] seconds.
+    burnt_key: Option<(u64, u64, u64)>,
+    burnt_at: f32,
+    burnt_mat: Option<Handle<StandardMaterial>>,
     flames: Vec<Entity>,
     smokes: Vec<Entity>,
     lights: Vec<Entity>,
@@ -34,6 +42,8 @@ pub(super) struct WildRender {
 const MAX_LIGHTS: usize = 10;
 /// Campfires and fire cells drawn within this of the camera.
 const FIRE_REACH: f32 = 1600.0;
+/// Real seconds between redraws of the burnt ground while a fire spreads.
+const BURNT_EVERY: f32 = 1.5;
 
 fn rgb4(c: [f32; 3]) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
@@ -78,8 +88,6 @@ fn static_key(w: &World) -> u64 {
         (b, p.lookouts.len(), p.cabins.len(), p.lots.len()).hash(&mut h);
         p.visitor_centre.map(|v| (v.0.x.to_bits(), v.0.y.to_bits())).hash(&mut h);
     }
-    w.vegetation.version().hash(&mut h);
-    (w.clock.day() / 15).hash(&mut h);
     w.ground.version().hash(&mut h);
     h.finish()
 }
@@ -169,31 +177,108 @@ fn static_geometry(w: &World, pal: &nd_procgen::palette::Palette) -> Geometry {
             g.part(Surface::Glow).boxed(Vec3::new(win.x, y + 1.6, win.y), Vec3::new(1.0, 0.7, 0.05), yaw, [1.0, 0.68, 0.32, 1.0]);
         }
     }
-    // Burnt ground: charred patches.
+    g
+}
+
+/// [r35-burn] Smooth value noise 0..1 at `p` over a lattice of `scale` m.
+fn vnoise(p: SVec2, scale: f32, salt: u64) -> f32 {
+    let q = p / scale;
+    let (i, j) = (q.x.floor(), q.y.floor());
+    let (fx, fy) = (q.x - i, q.y - j);
+    let at = |di: i64, dj: i64| (nd_sim::hash::mix2(nd_sim::hash::mix2(salt, (i as i64 + di) as u64), (j as i64 + dj) as u64) >> 40) as f32 / (1u64 << 24) as f32;
+    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * sx;
+    let bot = at(0, 1) + (at(1, 1) - at(0, 1)) * sx;
+    top + (bot - top) * sy
+}
+
+/// [r35-burn] The burnt ground (`World::burn_at`): charred earth over the
+/// burnt cells, its edge soft (alpha-blended) and ragged (noise over the
+/// cells' blend), never over a street; darkest freshly burnt, browning
+/// and fading as it grows back. Drawn on a 5 m mesh over the burnt cells
+/// and their neighbours (the 20 m squares drawn before showed the grid).
+fn burnt_ground(w: &World) -> MeshData {
+    const N: usize = 4;
     let day = w.clock.day();
-    for (c, l) in w.vegetation.cells() {
-        if l.kind != nd_sim::vegetation::TreeLoss::Burnt {
+    let fresh: HashMap<(i32, i32), f32> = w.vegetation.cells().filter(|(_, l)| l.kind == TreeLoss::Burnt).map(|(c, l)| (c, Vegetation::fresh(l, day))).filter(|(_, k)| *k > 0.02).collect();
+    let mut m = MeshData::default();
+    if fresh.is_empty() {
+        return m;
+    }
+    let mut patch: Vec<(i32, i32)> = fresh.keys().flat_map(|c| (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (c.0 + dx, c.1 + dy)))).collect();
+    patch.sort_unstable();
+    patch.dedup();
+    // The cells' blend at `q` (bilinear between cell centres): (burnt 0..1,
+    // freshness of the burnt ones).
+    let blend = |q: SVec2| {
+        let u = q / LOSS_CELL - SVec2::splat(0.5);
+        let (i, j) = (u.x.floor() as i32, u.y.floor() as i32);
+        let (fx, fy) = (u.x - i as f32, u.y - j as f32);
+        let (mut b, mut k, mut wk) = (0.0, 0.0, 0.0);
+        for (di, dj, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+            if let Some(&f) = fresh.get(&(i + di, j + dj)) {
+                b += wt;
+                k += wt * f;
+                wk += wt;
+            }
+        }
+        (b, if wk > 0.0 { k / wk } else { 0.0 })
+    };
+    let step = LOSS_CELL / N as f32;
+    let row = (N + 1) as u32;
+    for c in patch {
+        let o = loss_cell_centre(c) - SVec2::splat(LOSS_CELL * 0.5);
+        // A street through or beside the cell keeps its own surface.
+        let near = w.roads.nearest_street(o + SVec2::splat(LOSS_CELL * 0.5)).is_some_and(|(_, _, r)| r.distance(o + SVec2::splat(LOSS_CELL * 0.5)) < 7.0 + LOSS_CELL * 0.75);
+        let mut verts: Vec<([f32; 3], [f32; 4])> = Vec::with_capacity((N + 1) * (N + 1));
+        let mut any = false;
+        for j in 0..=N {
+            for i in 0..=N {
+                let q = o + SVec2::new(i as f32, j as f32) * step;
+                let (b, k) = blend(q);
+                let n = vnoise(q, 9.0, 0xB0A7) * 0.7 + vnoise(q, 3.3, 0x5EED) * 0.3;
+                let mut a = smoothstep(0.32, 0.62, b + (n - 0.5) * 0.6) * smoothstep(0.0, 0.25, k) * 0.94;
+                if a > 0.0 && near && w.roads.nearest_street(q).is_some_and(|(_, _, r)| r.distance(q) < 7.0) {
+                    a = 0.0;
+                }
+                any |= a > 0.0;
+                // Black ash fresh, browning as the grass comes back; a little
+                // mottled.
+                let t = 1.0 - k;
+                let v = 0.85 + 0.3 * vnoise(q, 2.1, 0xA5);
+                let col = [(0.05 + 0.12 * t) * v, (0.045 + 0.13 * t) * v, (0.04 + 0.06 * t) * v, a];
+                verts.push(([q.x, w.ground_height(q) + 0.07, q.y], col));
+            }
+        }
+        if !any {
             continue;
         }
-        let p = loss_cell_centre(c);
-        let k = nd_sim::vegetation::Vegetation::fresh(l, day);
-        if k <= 0.02 {
-            continue;
+        let base = m.positions.len() as u32;
+        for (p, col) in &verts {
+            m.positions.push(*p);
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.colors.push(*col);
+            m.uvs.push([p[0], -p[2]]);
+            m.tangents.push([1.0, 0.0, 0.0, 1.0]);
         }
-        let char_col = [0.05 + 0.12 * (1.0 - k), 0.045 + 0.14 * (1.0 - k), 0.04 + 0.06 * (1.0 - k), 1.0];
-        let near_road = |q: SVec2| w.roads.nearest_street(q).is_some_and(|(_, _, r)| r.distance(q) < 7.0);
-        let m = g.part(Surface::Dirt);
-        let from = m.positions.len();
-        ground_patch(m, w, p, LOSS_CELL * 1.05, 3, 0.05 + 0.01 * ((c.0 + c.1) & 3) as f32, char_col);
-        // The street through a burnt cell did not burn: its corners there
-        // are sunk under the road (the 20 m patch drew over it).
-        for v in &mut m.positions[from..] {
-            if near_road(SVec2::new(v[0], v[2])) {
-                v[1] -= 0.8;
+        for j in 0..N as u32 {
+            for i in 0..N as u32 {
+                let a = j * row + i;
+                let quad = [a, a + 1, a + row, a + row + 1];
+                if quad.iter().all(|&v| verts[v as usize].1[3] <= 0.0) {
+                    continue;
+                }
+                let a = base + a;
+                m.indices.extend_from_slice(&[a, a + row, a + 1, a + 1, a + row, a + row + 1]);
             }
         }
     }
-    g
+    m
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn mul3(c: [f32; 3], k: f32) -> [f32; 3] {
@@ -269,6 +354,7 @@ pub(super) fn sync_wild(
     mut stats: ResMut<RenderStats>,
     statics: Query<Entity, With<WildStatic>>,
     camps: Query<Entity, With<WildCamps>>,
+    burnt: Query<Entity, With<WildBurnt>>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut flames: Query<(&mut Transform, &mut Visibility), (With<WildFlame>, Without<WildLight>, Without<WildSmoke>)>,
     mut smokes: Query<(&mut Transform, &mut Visibility), (With<WildSmoke>, Without<WildLight>, Without<WildFlame>)>,
@@ -276,7 +362,7 @@ pub(super) fn sync_wild(
 ) {
     let w = &sim.world;
     let w_empty = w.wild.campgrounds.is_empty() && w.wild.parks.is_empty() && w.vegetation.is_empty() && w.wild.fires.is_empty();
-    if w_empty && st.static_key.is_none() && st.flames.is_empty() {
+    if w_empty && st.static_key.is_none() && st.burnt_key.is_none() && st.flames.is_empty() {
         return;
     }
     let _t = crate::frame_stats::span("sync_wild");
@@ -288,6 +374,23 @@ pub(super) fn sync_wild(
         }
         let g = static_geometry(w, &assets.palette);
         stats.wild[0] = spawn_geometry(&mut commands, &mut meshes, &mats, &g, WildStatic).len();
+    }
+    let bk = (w.vegetation.version(), w.clock.day() / 3, w.ground.version());
+    let now = time.elapsed_secs();
+    if sim.full_rebuild || (st.burnt_key != Some(bk) && (now - st.burnt_at >= BURNT_EVERY || !w.wild.burning())) {
+        st.burnt_key = Some(bk);
+        st.burnt_at = now;
+        for e in burnt.iter() {
+            commands.entity(e).despawn();
+        }
+        let m = burnt_ground(w);
+        if !m.indices.is_empty() {
+            let mat = st
+                .burnt_mat
+                .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.03, alpha_mode: AlphaMode::Blend, ..default() }))
+                .clone();
+            commands.spawn((Mesh3d(meshes.add(to_mesh(&m, false))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster, WildBurnt));
+        }
     }
     let ck = camps_key(w);
     if st.camps_key != Some(ck) || sim.full_rebuild {
