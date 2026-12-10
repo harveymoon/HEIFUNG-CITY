@@ -146,6 +146,62 @@ pub(super) struct ForestState {
     /// The lots the forest keeps off: their box and a hash of their outline.
     free: HashMap<nd_sim::LotId, (SVec2, SVec2, u64)>,
     shown: HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>,
+    /// [r35-burn] The lost-trees cells (`World::tree_loss`) the placement
+    /// stands for, the (store version, day) they were read at, and a count
+    /// bumped when ground grows back (the forest is placed again then).
+    lost: HashMap<(i32, i32), nd_sim::vegetation::TreeLoss>,
+    lost_seen: Option<(u64, u64)>,
+    regrown: u64,
+    /// The scatter's key of the lost ground, and the game hour it was read:
+    /// while a fire burns the scatter follows it once an hour.
+    scatter_loss: (u64, u64),
+}
+
+/// [r35-burn] The lost-trees cells as the forest reads them: the store's
+/// cells whose trees have not grown back.
+fn lost_cells(w: &World) -> HashMap<(i32, i32), nd_sim::vegetation::TreeLoss> {
+    let day = w.clock.day();
+    w.vegetation
+        .cells()
+        .filter(|(_, l)| nd_sim::vegetation::Vegetation::fresh(*l, day) > nd_sim::vegetation::TREES_BACK)
+        .map(|(c, l)| (c, l.kind))
+        .collect()
+}
+
+/// [r35-burn] Newly lost cells applied to a placed forest, as
+/// `forest_spots` would place them (the map's cap on plants aside): on
+/// burnt ground a tree stands as a snag and a bush is gone, on felled
+/// ground nothing stands. The tiles touched go into `dirty`.
+fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>, cells: &[((i32, i32), nd_sim::vegetation::TreeLoss)], dirty: &mut HashSet<(i32, i32)>) {
+    use nd_procgen::terrain::forest::Species;
+    use nd_sim::vegetation::{loss_cell, TreeLoss, LOSS_CELL};
+    let kinds: HashMap<(i32, i32), TreeLoss> = cells.iter().copied().collect();
+    let mut tiles = HashSet::new();
+    for (c, _) in cells {
+        let lo = SVec2::new(c.0 as f32, c.1 as f32) * LOSS_CELL;
+        tiles_over(lo, lo + SVec2::splat(LOSS_CELL), &mut tiles);
+    }
+    for t in tiles {
+        let Some(v) = placed.get_mut(&t) else { continue };
+        let n = v.len();
+        let mut changed = false;
+        v.retain_mut(|s| match kinds.get(&loss_cell(s.p)) {
+            None => true,
+            Some(TreeLoss::Felled) => false,
+            Some(TreeLoss::Burnt) if s.burnt => true,
+            Some(TreeLoss::Burnt) if s.species == Species::Bush => false,
+            Some(TreeLoss::Burnt) => {
+                s.species = Species::Dead;
+                s.h *= 0.8;
+                s.burnt = true;
+                changed = true;
+                true
+            }
+        });
+        if changed || v.len() != n {
+            dirty.insert(t);
+        }
+    }
 }
 
 fn forest_tile_of(p: SVec2) -> (i32, i32) {
@@ -203,27 +259,47 @@ pub(super) fn sync_scatter(
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
-    // [r34-wild] Burnt ground (`nd_sim::wild`): read through
-    // `World::tree_loss` (snags), the forest placed again as it burns and
-    // as it grows back (every 15 days).
+    // [r35-burn] The lost trees (`World::tree_loss`, one store): the cells
+    // newly burnt or felled are applied to the placed forest tile by tile
+    // (a fire spreads every few ticks; placing the whole forest again took
+    // 10-15 ms each time); ground growing back places it again (a day's
+    // step at most). The scatter (rocks, scrub, lone trees) keeps off lost
+    // ground too, scattered again at once, or once a game hour while a
+    // fire burns.
     let day = w.clock.day();
-    let burnt_key = if w.wild.burnt.is_empty() { 0 } else { (w.wild.burnt.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (day / 15) };
-    // [r34 merge] The scatter (rocks, scrub, lone trees) keeps off burnt
-    // ground too, and is scattered again as a fire spreads (as on main
-    // before the trees lane).
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1 ^ burnt_key, w.ground.version());
-    // [r34-trees] The forest also follows the trees' losses (an O(1) stamp
-    // read every frame, so a fire shows at once) and the lots it keeps off.
+    let mut newly_lost: Vec<((i32, i32), nd_sim::vegetation::TreeLoss)> = Vec::new();
+    if forest.lost_seen != Some((w.vegetation.version(), day)) {
+        forest.lost_seen = Some((w.vegetation.version(), day));
+        let now = lost_cells(w);
+        if forest.lost.iter().any(|(c, k)| now.get(c) != Some(k)) {
+            forest.regrown += 1;
+        } else {
+            newly_lost = now.iter().filter(|(c, _)| !forest.lost.contains_key(*c)).map(|(c, k)| (*c, *k)).collect();
+            newly_lost.sort_unstable_by_key(|x| x.0);
+        }
+        forest.lost = now;
+    }
+    let hour = w.clock.tick / 60;
+    if forest.scatter_loss.1 != hour || !w.wild.burning() {
+        let mut keys: Vec<_> = forest.lost.iter().map(|(c, k)| (*c, *k as u8)).collect();
+        keys.sort_unstable();
+        let mut h = DefaultHasher::new();
+        keys.hash(&mut h);
+        forest.scatter_loss = (if keys.is_empty() { 0 } else { h.finish() }, hour);
+    }
+    let base = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
+    let signature = (base.0, base.1, base.2, base.3 ^ forest.scatter_loss.0, base.4);
+    // [r34-trees] The forest also follows the lots it keeps off.
     let place_sig = {
         let mut h = DefaultHasher::new();
-        (signature, w.vegetation.stamp(), burnt_key).hash(&mut h);
+        (base, forest.regrown).hash(&mut h);
         h.finish()
     };
     let lots_key = w.wild_lots_key();
     let redo_all = assets.palette_changed || sim.full_rebuild;
     let rescatter = redo_all || state.scatter_signature != Some(signature);
     let replace = redo_all || forest.place_sig != Some(place_sig);
-    if !rescatter && !replace && forest.lots_key == Some(lots_key) {
+    if !rescatter && !replace && forest.lots_key == Some(lots_key) && newly_lost.is_empty() {
         return;
     }
     state.scatter_signature = Some(signature);
@@ -271,7 +347,7 @@ pub(super) fn sync_scatter(
         if rescatter {
             // Rocks, scrub and the odd lone tree: off the zones too.
             despawn_all(&mut commands, &existing);
-            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.wild.burnt.is_empty() || w.wild.burn_at(p, day) <= 0.3);
+            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.vegetation.is_empty() || w.tree_loss(p).is_none());
             let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear);
             nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
             spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
@@ -291,6 +367,9 @@ pub(super) fn sync_scatter(
     // draws the trees it kept itself): only the tiles under lots that
     // changed are filtered again (all of them after a new placement).
     let mut dirty: Option<HashSet<(i32, i32)>> = if replace { None } else { Some(HashSet::new()) };
+    if let Some(d) = dirty.as_mut() {
+        lose_placed(&mut forest.placed, &newly_lost, d);
+    }
     if replace || forest.lots_key != Some(lots_key) {
         let _tl = crate::frame_stats::span("forest_lots");
         let now: HashMap<nd_sim::LotId, (SVec2, SVec2, u64)> = w
@@ -404,8 +483,8 @@ fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &Terrain
     // vertex afterwards like the scatter: the tiles' bounds must be right
     // for culling and the distance bands, and a trunk stays upright).
     let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
-    // [r34-trees] Burnt ground (`World::burn_trees`): its trees stand as
-    // charred snags, a little lower; its bushes are gone.
+    // Burnt ground (`World::tree_loss`): its trees stand as charred snags,
+    // a little lower; its bushes are gone (as `lose_placed` does).
     let burnt = |p: SVec2| w.tree_loss(p) == Some(nd_sim::vegetation::TreeLoss::Burnt);
     let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear, burnt: &burnt };
     forest_spots(&field, w.config.seed, &inp)
@@ -809,5 +888,58 @@ mod forest_lod_tests {
         assert_eq!(NatureDetail::parse(" low "), Some(NatureDetail::Low));
         assert_eq!(NatureDetail::parse("medium"), None);
         assert_eq!(NatureDetail::default(), NatureDetail::Full);
+    }
+}
+
+#[cfg(test)]
+mod lost_trees_tests {
+    use super::*;
+    use nd_procgen::terrain::forest::{forest_spots, ForestField, ForestInput, Species, TreeSpot};
+    use nd_sim::vegetation::{loss_cell, TreeLoss};
+
+    fn place(burnt: &dyn Fn(SVec2) -> bool, clear: &dyn Fn(SVec2) -> bool) -> Vec<TreeSpot> {
+        let field = ForestField::new(11, nd_procgen::climate::Flora::default());
+        let ground = |_: SVec2| (0.0, 1e4);
+        // Half 600 m: under the map's cap on plants, so the cap never picks.
+        let inp = ForestInput { half: 600.0, ground: &ground, draw_y: &|_| 0.0, clear, burnt };
+        forest_spots(&field, 11, &inp)
+    }
+
+    fn key(v: &[TreeSpot]) -> Vec<(u32, u32, u32, bool)> {
+        let mut k: Vec<_> = v.iter().map(|s| (s.p.x.to_bits(), s.p.y.to_bits(), s.h.to_bits(), s.burnt)).collect();
+        k.sort_unstable();
+        k
+    }
+
+    /// [r35-burn] A fire's newly burnt cells applied to the placed forest
+    /// tile by tile give the forest a whole new placement would: snags
+    /// where trees stood on the burnt cells, no bushes there, nothing on
+    /// felled cells, the rest untouched; only the tiles touched are dirty.
+    #[test]
+    fn burnt_cells_patched_into_the_forest_match_a_new_placement() {
+        let before = place(&|_| false, &|_| true);
+        let mut cells: HashMap<(i32, i32), TreeLoss> = HashMap::new();
+        for i in -8..4 {
+            for j in -3..6 {
+                cells.insert((i, j), if i < -6 { TreeLoss::Felled } else { TreeLoss::Burnt });
+            }
+        }
+        let loss = |p: SVec2| cells.get(&loss_cell(p)).copied();
+        let after = place(&|p| loss(p) == Some(TreeLoss::Burnt), &|p| loss(p) != Some(TreeLoss::Felled));
+        let mut placed: HashMap<(i32, i32), Vec<TreeSpot>> = HashMap::new();
+        for s in &before {
+            placed.entry(forest_tile_of(s.p)).or_default().push(*s);
+        }
+        let mut list: Vec<_> = cells.iter().map(|(c, k)| (*c, *k)).collect();
+        list.sort_unstable_by_key(|x| x.0);
+        let mut dirty = HashSet::new();
+        lose_placed(&mut placed, &list, &mut dirty);
+        let patched: Vec<TreeSpot> = placed.values().flatten().copied().collect();
+        assert_eq!(key(&patched), key(&after), "the patch is the placement");
+        let snags = after.iter().filter(|s| s.burnt && s.species == Species::Dead && loss(s.p) == Some(TreeLoss::Burnt)).count();
+        assert!(snags >= 5, "snags stand on the burnt ground: {snags}");
+        assert!(!after.iter().any(|s| loss(s.p).is_some() && s.species == Species::Bush), "no bushes on lost ground");
+        assert!(!after.iter().any(|s| loss(s.p) == Some(TreeLoss::Felled)), "nothing on felled ground");
+        assert!(!dirty.is_empty() && dirty.len() <= 4, "only the tiles under the cells: {}", dirty.len());
     }
 }

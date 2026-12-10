@@ -65,6 +65,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     // [r34-builders] (lane block 26-29, renumbered 18-19 at merge)
     Migration { version: 18, name: "contractors' crews on their books, one crew a site", stage: Stage::Data, run: World::migrate_contractor_crews },
     Migration { version: 19, name: "clean-ups dug in working hours", stage: Stage::Data, run: World::migrate_cleanup_hours },
+    // [r35-burn] (lane block 20-23)
+    Migration { version: 20, name: "burnt and felled ground in one store", stage: Stage::Data, run: World::migrate_lost_trees },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -286,6 +288,14 @@ impl World {
 
     /// [r34-builders] A clean-up from before: dug round the clock, its hours
     /// were the day's 24; the rest of its dig is in working hours now.
+    /// [r35-burn] Round 34 saved lost trees twice: r34-trees' discs
+    /// (`vegetation.clearings`) and r34-wild's burnt cells (`wild.burnt`).
+    /// Both move into the one grid (`crate::vegetation::Vegetation`).
+    fn migrate_lost_trees(&mut self) {
+        let burnt = std::mem::take(&mut self.wild.legacy_burnt);
+        self.vegetation.take_legacy(burnt);
+    }
+
     fn migrate_cleanup_hours(&mut self) {
         for j in &mut self.cleanups {
             let left = j.hours.saturating_sub(j.done) as f32;

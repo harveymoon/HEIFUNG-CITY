@@ -1,17 +1,19 @@
 //! [r34-wild] Wildfire, small and rare (`crate::wild`): the day's fire
 //! risk from the weather, the campfire ban on high-risk days, a campfire
 //! that escapes on a dry, windy night that is not banned, and the brush
-//! fire it starts: it creeps cell by cell ([`wd::BURN_CELL`]) through grass,
+//! fire it starts: it creeps cell by cell ([`crate::vegetation::LOSS_CELL`]) through grass,
 //! scrub and trees, downwind faster, never into the city's lots (a park's
 //! wild ground burns, a built lot does not) nor across water or roads;
 //! the fire service answers it as a fire incident (`services`), knocking
 //! the burning cells down; burnt ground stays burnt and grows back over
-//! [`wd::REGROW_DAYS`]. Every roll is a hash of the fire, the cell and the
+//! [`crate::vegetation::REGROW_DAYS`] (`World::burn_trees`, the one store
+//! of lost trees). Every roll is a hash of the fire, the cell and the
 //! tick: no world RNG draw.
 
 use super::*;
 use crate::services::{IncidentKind, Outcome, Stage};
-use crate::wild::{self as wd, Wild, Wildfire};
+use crate::vegetation::{loss_cell, loss_cell_centre};
+use crate::wild::{self as wd, Wildfire};
 
 /// Ticks between spread rolls.
 const SPREAD_EVERY: u64 = 5;
@@ -96,11 +98,11 @@ impl World {
         if !self.buildings.contains_key(from) {
             return None;
         }
-        let cell = Wild::cell_of(at);
+        let cell = loss_cell(at);
         // Nothing to burn (a street, water, a built lot, burnt ground):
         // no fire. (It used to light the cell anyway: a flame on a road.)
         let lots: Vec<&Lot> = self.lots.values().filter(|l| l.center.distance(at) < 700.0).collect();
-        if self.fuel_at(Wild::cell_centre(cell), &lots) <= 0.0 {
+        if self.fuel_at(loss_cell_centre(cell), &lots) <= 0.0 {
             return None;
         }
         let tick = self.clock.tick;
@@ -129,7 +131,7 @@ impl World {
         if !land.is_flat() && land.water_distance(p) < 3.0 {
             return 0.0;
         }
-        if self.wild.burn_at(p, self.clock.day()) > 0.15 {
+        if self.burn_at(p) > 0.15 {
             return 0.0;
         }
         if self.roads.nearest_street(p).is_some_and(|(_, _, q)| q.distance(p) < 7.0) {
@@ -164,25 +166,24 @@ impl World {
     pub(in crate::world) fn step_wildfire(&mut self, id: u32) -> Option<bool> {
         let k = self.wild.fires.iter().position(|f| f.incident == Some(id) && !f.out)?;
         let tick = self.clock.tick;
-        let day = self.clock.day();
         let fighting = self.services.incident(id).is_some_and(|i| i.stage == Stage::OnScene);
         let engines = if fighting { self.engines_on_scene(id).max(1) as u64 } else { 0 };
         // The crews knock down the cells nearest where they came in.
         if engines > 0 && tick % KNOCK_DOWN == 0 {
             let at = self.services.incident(id).map_or(self.wild.fires[k].origin, |i| i.pos);
             let fire = &mut self.wild.fires[k];
-            fire.burning.sort_by(|a, b| Wild::cell_centre(a.0).distance(at).total_cmp(&Wild::cell_centre(b.0).distance(at)).then(a.0.cmp(&b.0)));
+            fire.burning.sort_by(|a, b| loss_cell_centre(a.0).distance(at).total_cmp(&loss_cell_centre(b.0).distance(at)).then(a.0.cmp(&b.0)));
             let n = (engines as usize).min(fire.burning.len());
             let out: Vec<(i32, i32)> = fire.burning.drain(..n).map(|c| c.0).collect();
             self.wild.stats.cells_burnt_total += out.len() as u64;
             for c in out {
                 // Wetted down: scorched, not burnt through.
-                self.wild.burnt.insert(c, day);
+                self.burn_trees(loss_cell_centre(c), 0.0);
             }
         }
         if tick % SPREAD_EVERY == 0 {
             let fire = self.wild.fires[k].clone();
-            let mid = fire.burning.first().map_or(fire.origin, |c| Wild::cell_centre(c.0));
+            let mid = fire.burning.first().map_or(fire.origin, |c| loss_cell_centre(c.0));
             let lots: Vec<&Lot> = self.lots.values().filter(|l| l.center.distance(mid) < 700.0).collect();
             let wind = crate::weather::wind_dir(tick);
             let strength = self.weather.wind;
@@ -206,7 +207,7 @@ impl World {
                     if burning.contains(&n) || new.iter().any(|x| x.0 == n) {
                         continue;
                     }
-                    let p = Wild::cell_centre(n);
+                    let p = loss_cell_centre(n);
                     let fuel = self.fuel_at(p, &lots);
                     if fuel <= 0.0 {
                         continue;
@@ -226,7 +227,7 @@ impl World {
             f.burning.extend(new);
             self.wild.stats.cells_burnt_total += done.len() as u64;
             for c in done {
-                self.wild.burnt.insert(c, day);
+                self.burn_trees(loss_cell_centre(c), 0.0);
             }
         }
         let f = &self.wild.fires[k];
@@ -248,18 +249,11 @@ impl World {
         Some(false)
     }
 
-    /// [r34-wild] Each day: burnt ground that has grown back is forgotten
-    /// (it can burn again, and the map does not grow without end).
-    pub(super) fn daily_burnt(&mut self) {
-        let day = self.clock.day();
-        self.wild.burnt.retain(|_, d| day.saturating_sub(*d) < wd::REGROW_DAYS);
-    }
-
     /// [r34-wild] The cells burning now, over every brush fire (for the
     /// renderer: flames and smoke), with how long each has burnt (0..1).
     pub fn wildfire_cells(&self) -> Vec<(Vec2, f32)> {
         let tick = self.clock.tick;
-        self.wild.fires.iter().filter(|f| !f.out).flat_map(|f| f.burning.iter().map(move |(c, since)| (Wild::cell_centre(*c), ((tick.saturating_sub(*since)) as f32 / BURN_TICKS as f32).min(1.0)))).collect()
+        self.wild.fires.iter().filter(|f| !f.out).flat_map(|f| f.burning.iter().map(move |(c, since)| (loss_cell_centre(*c), ((tick.saturating_sub(*since)) as f32 / BURN_TICKS as f32).min(1.0)))).collect()
     }
 
     /// Is incident `id` a brush fire (the fire scene draws it apart)?
