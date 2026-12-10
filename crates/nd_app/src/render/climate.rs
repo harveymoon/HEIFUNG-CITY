@@ -223,8 +223,7 @@ fn particle_block(snow: bool) -> Mesh {
 /// Daylight on unlit particles: full by day, dim at night (the city's
 /// glow still catches them a little).
 fn daylight(w: &World, lighting: &Lighting) -> f32 {
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-    let elev = ((t - 0.25) * std::f32::consts::TAU).sin();
+    let elev = super::daylight::sun_elev(w, lighting);
     0.22 + 0.78 * smoothstep(-0.12, 0.3, elev)
 }
 
@@ -411,8 +410,7 @@ pub(super) fn sync_steam(
     }
     // [r17-fixes] (photo F7) Steam takes the smoke's light: lit in the
     // dusk glow, not dark against it.
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-    let light = haze::smoke_light(((t - 0.25) * std::f32::consts::TAU).sin());
+    let light = haze::smoke_light(super::daylight::sun_elev(w, &lighting));
     let light_key = (light * 48.0).round() as i32;
     if state.light_key != Some(light_key) {
         state.light_key = Some(light_key);

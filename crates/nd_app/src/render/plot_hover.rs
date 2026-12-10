@@ -282,8 +282,7 @@ impl MeshOverlay for PlotHoverMesh {
             let speed = if site.as_ref().is_some_and(|s| s.verdict.is_err()) { 5.0 } else { 3.0 };
             if let Some(mut m) = cx.materials.get_mut(&mat) {
                 // Dimmer at night, when the glow has nothing to compete with.
-                let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-                let daylight = smoothstep(-0.12, 0.30, ((t - 0.25) * std::f32::consts::TAU).sin());
+                let daylight = smoothstep(-0.12, 0.30, super::daylight::sun_elev(w, &lighting));
                 let k = 0.45 + 0.55 * daylight;
                 m.base_color = Color::linear_rgba(k, k, k, 0.8 + 0.2 * (time.elapsed_secs() * speed).sin());
             }

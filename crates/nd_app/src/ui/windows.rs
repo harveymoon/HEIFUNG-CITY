@@ -224,7 +224,8 @@ pub(super) fn land(ui: &mut egui::Ui, p: &mut UiCtx) {
     let lighting = &mut *p.lighting;
     let follow = m(&["Follow the clock", "lighting time of day sun light dawn noon dusk night"]);
     let hour = !lighting.follow_clock && m(&["hour dawn noon dusk night", "lighting time of day sun light"]);
-    if follow || hour {
+    let tilt = m(&["Tilt-shift in photo mode", "photo focus blur miniature depth of field lighting"]);
+    if follow || hour || tilt {
         section(ui, "LIGHTING");
         if follow {
             ui.checkbox(&mut lighting.follow_clock, "Follow the clock");
@@ -239,6 +240,15 @@ pub(super) fn land(ui: &mut egui::Ui, p: &mut UiCtx) {
                     }
                 }
             });
+            shown += 1;
+        }
+        // [r36-light] Photo mode's tilt-shift focus.
+        if tilt {
+            let mut on = lighting.tilt_shift;
+            if ui.checkbox(&mut on, "Tilt-shift in photo mode").on_hover_text("In photo mode [F10] the city is in sharp focus round what the camera looks at and blurs nearer and further, like a model railway in a photograph. Orbit view only.").changed() {
+                lighting.tilt_shift = on;
+                crate::ui::theme::save_tilt_shift(on);
+            }
             shown += 1;
         }
     }
@@ -310,7 +320,7 @@ fn graphics_setting(ui: &mut egui::Ui, p: &mut UiCtx) {
     });
     let g = &p.stats.graphics;
     let now = if p.lighting.quality == crate::render::QualitySetting::Auto { format!("Auto, at {} now", g.tier.label()) } else { g.tier.label().to_string() };
-    hint(ui, &format!("{now} · {:.1} ms a frame. Auto steps ambient occlusion, volumetric fog, anti-aliasing and shadow detail down to hold 60 fps, and back up when there is room.", g.frame_ms));
+    hint(ui, &format!("{now} · {:.1} ms a frame. Auto steps ambient occlusion, volumetric fog, anti-aliasing and shadow detail down to hold 60 fps where that buys time (not when the CPU fills the frame), and back up when there is room.", g.frame_ms));
 }
 
 fn help_window(ui: &mut egui::Ui) {

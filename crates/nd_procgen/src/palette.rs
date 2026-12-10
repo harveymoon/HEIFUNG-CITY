@@ -17,15 +17,12 @@ pub const RUST_STAIN: [f32; 3] = [0.30, 0.16, 0.09];
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Palette {
-    /// Night sky, fog and light. Day values below are blended in by the clock.
+    /// Night sky, fog and moonlight. [r36-light] The day's sky, sun and
+    /// haze are computed (`nd_app` `render/sky.rs`); old files' `sky_day`,
+    /// `fog_day`, `sun`, `sun_low` and `sky_dusk` are ignored.
     pub sky: [f32; 3],
     pub fog: [f32; 3],
     pub moon: [f32; 3],
-    pub sky_day: [f32; 3],
-    pub fog_day: [f32; 3],
-    pub sun: [f32; 3],
-    pub sun_low: [f32; 3],
-    pub sky_dusk: [f32; 3],
     pub ground: [f32; 3],
     pub ground_variation: [f32; 3],
     pub hills: [f32; 3],
@@ -169,11 +166,6 @@ impl Default for Palette {
             sky: [0.020, 0.018, 0.028],
             fog: [0.05, 0.045, 0.06],
             moon: [0.5, 0.55, 0.75],
-            sky_day: [0.42, 0.44, 0.46],
-            fog_day: [0.48, 0.47, 0.45],
-            sun: [1.0, 0.93, 0.82],
-            sun_low: [1.0, 0.55, 0.3],
-            sky_dusk: [0.38, 0.22, 0.18],
             ground: [0.075, 0.072, 0.064],
             ground_variation: [0.03, 0.027, 0.022],
             hills: [0.085, 0.09, 0.085],
@@ -416,5 +408,13 @@ mod tests {
         p.validate();
         assert_eq!(p.concrete, Palette::default().concrete);
         assert_eq!(p.metal_paint, Palette::default().metal_paint);
+    }
+
+    /// [r36-light] A palette file written before the day sky was computed
+    /// (with `sky_day`, `sun_low`, ...) still loads.
+    #[test]
+    fn old_files_with_the_retired_day_colours_load() {
+        let p: Palette = ron::from_str("(sky: (0.02, 0.018, 0.028), sky_day: (0.42, 0.44, 0.46), fog_day: (0.48, 0.47, 0.45), sun: (1.0, 0.93, 0.82), sun_low: (1.0, 0.55, 0.3), sky_dusk: (0.38, 0.22, 0.18))").unwrap();
+        assert_eq!(p.sky, [0.02, 0.018, 0.028]);
     }
 }

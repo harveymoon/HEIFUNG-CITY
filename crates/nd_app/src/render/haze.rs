@@ -155,8 +155,7 @@ pub(super) fn sync_haze(
     }
     // Smoke is unlit, so it is shaded here: grey-brown by day, a dim
     // umber at night (lit a little from below by the city).
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-    let elev = ((t - 0.25) * std::f32::consts::TAU).sin();
+    let elev = super::daylight::sun_elev(w, &lighting);
     let light = smoke_light(elev);
     let light_key = (light * 64.0).round() as i32;
     if state.light_key != Some(light_key) {
