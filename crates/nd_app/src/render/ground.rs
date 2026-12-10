@@ -208,7 +208,10 @@ pub(super) fn sync_scatter(
     // as it grows back (every 15 days).
     let day = w.clock.day();
     let burnt_key = if w.wild.burnt.is_empty() { 0 } else { (w.wild.burnt.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (day / 15) };
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
+    // [r34 merge] The scatter (rocks, scrub, lone trees) keeps off burnt
+    // ground too, and is scattered again as a fire spreads (as on main
+    // before the trees lane).
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1 ^ burnt_key, w.ground.version());
     // [r34-trees] The forest also follows the trees' losses (an O(1) stamp
     // read every frame, so a fire shows at once) and the lots it keeps off.
     let place_sig = {
@@ -268,7 +271,7 @@ pub(super) fn sync_scatter(
         if rescatter {
             // Rocks, scrub and the odd lone tree: off the zones too.
             despawn_all(&mut commands, &existing);
-            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p);
+            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.wild.burnt.is_empty() || w.wild.burn_at(p, day) <= 0.3);
             let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear);
             nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
             spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
