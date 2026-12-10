@@ -333,7 +333,7 @@ impl World {
     /// At midnight: the parks' and campgrounds' books roll over.
     pub(super) fn daily_wild(&mut self) {
         self.daily_camping();
-        self.daily_burnt();
+        self.regrow_trees();
         for p in self.wild.parks.values_mut() {
             p.visitors_yesterday = p.visitors_today;
             p.fees_yesterday = p.fees_today;

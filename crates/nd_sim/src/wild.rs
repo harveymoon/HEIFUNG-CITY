@@ -16,7 +16,8 @@
 //!   tourists drawn by its scenery; entry and cabin fees to the city.
 //! - **Wildfire**: in dry, windy weather a campfire may start a brush fire
 //!   that creeps through grass and trees until the fire service puts it
-//!   out; the ground stays burnt and grows back. Campfires are banned on
+//!   out; the ground stays burnt and grows back (`crate::vegetation`, the
+//!   one store of lost trees). Campfires are banned on
 //!   high-risk days.
 
 use crate::buildings::BuildingId;
@@ -194,12 +195,6 @@ pub struct ParkReport {
 
 // ── wildfire ────────────────────────────────────────────────────────────────
 
-/// Burn grid cell, metres.
-pub const BURN_CELL: f32 = 20.0;
-/// Days burnt ground takes to green over again (grass comes back in a
-/// season; the trees on it are drawn burnt until then and young after).
-pub const REGROW_DAYS: u64 = 120;
-
 /// A brush or forest fire on the open land.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -231,8 +226,10 @@ pub struct Wild {
     /// The National Parks by their park's anchor building.
     pub parks: BTreeMap<BuildingId, NationalPark>,
     pub fires: Vec<Wildfire>,
-    /// Burnt ground: cell to the day it burnt.
-    pub burnt: BTreeMap<(i32, i32), u64>,
+    /// r34-wild's burnt ground in an old save (cell to day), moved into
+    /// `World::vegetation` by save migration 20; never written.
+    #[serde(rename = "burnt", skip_serializing)]
+    pub(crate) legacy_burnt: BTreeMap<(i32, i32), u64>,
     /// Today's fire risk (0..1) and whether campfires are banned.
     pub risk: f32,
     pub ban: bool,
@@ -252,26 +249,6 @@ pub struct WildStats {
 }
 
 impl Wild {
-    /// The burn cell holding `p`.
-    pub fn cell_of(p: Vec2) -> (i32, i32) {
-        ((p.x / BURN_CELL).floor() as i32, (p.y / BURN_CELL).floor() as i32)
-    }
-
-    pub fn cell_centre(c: (i32, i32)) -> Vec2 {
-        Vec2::new((c.0 as f32 + 0.5) * BURN_CELL, (c.1 as f32 + 0.5) * BURN_CELL)
-    }
-
-    /// [r34-wild] The local tree-burning hook (r34-trees' vegetation API
-    /// was not on main yet): how burnt the ground at `p` is on `day`, 1
-    /// freshly burnt, falling to 0 as it grows back over [`REGROW_DAYS`];
-    /// 0 never burnt. The forest drawer reads it to leave burnt trees out.
-    pub fn burn_at(&self, p: Vec2, day: u64) -> f32 {
-        match self.burnt.get(&Self::cell_of(p)) {
-            Some(&d) => 1.0 - (day.saturating_sub(d) as f32 / REGROW_DAYS as f32).min(1.0),
-            None => 0.0,
-        }
-    }
-
     /// Is a fire burning now?
     pub fn burning(&self) -> bool {
         self.fires.iter().any(|f| !f.out)
@@ -306,16 +283,5 @@ mod tests {
         assert!(calm_wet < ESCAPE_RISK, "{calm_wet}");
         assert!(hot_dry_windy > BAN_RISK, "{hot_dry_windy}");
         assert!(fire_risk(34.0, 0.3, 0.05, 0.2) < hot_dry_windy, "wind adds to it");
-    }
-
-    #[test]
-    fn burnt_ground_grows_back() {
-        let mut w = Wild::default();
-        let p = Vec2::new(55.0, -12.0);
-        w.burnt.insert(Wild::cell_of(p), 10);
-        assert_eq!(w.burn_at(p, 10), 1.0);
-        assert!(w.burn_at(p, 10 + REGROW_DAYS / 2) > 0.4);
-        assert_eq!(w.burn_at(p, 10 + REGROW_DAYS), 0.0);
-        assert_eq!(w.burn_at(Vec2::new(500.0, 0.0), 10), 0.0);
     }
 }

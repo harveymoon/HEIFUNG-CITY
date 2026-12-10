@@ -41,14 +41,15 @@ pub(super) fn wild(_cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         .iter()
         .map(|f| json!({ "id": f.id, "origin": v2(f.origin), "burning_cells": f.burning.len(), "burnt_cells": f.burnt, "incident": f.incident, "out": f.out, "started_tick": f.started, "from": f.ground.map(key_str) }))
         .collect();
+    let burnt = w.vegetation.cells().filter(|(_, l)| l.kind == nd_sim::vegetation::TreeLoss::Burnt).count();
     Ok(json!({
         "fire_risk": round(w.wild.risk),
         "campfire_ban": w.wild.ban,
         "ban_days": w.wild.stats.ban_days,
         "fires": fires,
         "fires_total": w.wild.fires_total,
-        "burnt_cells": w.wild.burnt.len(),
-        "burnt_m2": w.wild.burnt.len() as f32 * nd_sim::wild::BURN_CELL * nd_sim::wild::BURN_CELL,
+        "burnt_cells": burnt,
+        "burnt_m2": burnt as f32 * nd_sim::vegetation::LOSS_CELL * nd_sim::vegetation::LOSS_CELL,
         "national_parks": w.wild.parks.keys().map(|a| park_json(w, *a)).collect::<Vec<_>>(),
         "campgrounds": w.wild.campgrounds.keys().map(|b| campground_json(w, *b)).collect::<Vec<_>>(),
         "camp_nights_total": w.wild.stats.camp_nights_total,

@@ -203,11 +203,10 @@ pub(super) fn sync_scatter(
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
-    // [r34-wild] Burnt ground (`nd_sim::wild`): read through
-    // `World::tree_loss` (snags), the forest placed again as it burns and
-    // as it grows back (every 15 days).
+    // Lost trees (`World::tree_loss`, `nd_sim::vegetation`): the forest
+    // placed again as ground burns and as it grows back (every 15 days).
     let day = w.clock.day();
-    let burnt_key = if w.wild.burnt.is_empty() { 0 } else { (w.wild.burnt.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (day / 15) };
+    let burnt_key = if w.vegetation.is_empty() { 0 } else { w.vegetation.version().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (w.vegetation.len() as u64) ^ (day / 15) << 40 };
     // [r34 merge] The scatter (rocks, scrub, lone trees) keeps off burnt
     // ground too, and is scattered again as a fire spreads (as on main
     // before the trees lane).
@@ -216,7 +215,7 @@ pub(super) fn sync_scatter(
     // read every frame, so a fire shows at once) and the lots it keeps off.
     let place_sig = {
         let mut h = DefaultHasher::new();
-        (signature, w.vegetation.stamp(), burnt_key).hash(&mut h);
+        (signature, burnt_key).hash(&mut h);
         h.finish()
     };
     let lots_key = w.wild_lots_key();
@@ -271,7 +270,7 @@ pub(super) fn sync_scatter(
         if rescatter {
             // Rocks, scrub and the odd lone tree: off the zones too.
             despawn_all(&mut commands, &existing);
-            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.wild.burnt.is_empty() || w.wild.burn_at(p, day) <= 0.3);
+            let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.vegetation.is_empty() || w.tree_loss(p).is_none());
             let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear);
             nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
             spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
@@ -404,7 +403,7 @@ fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &Terrain
     // vertex afterwards like the scatter: the tiles' bounds must be right
     // for culling and the distance bands, and a trunk stays upright).
     let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
-    // [r34-trees] Burnt ground (`World::burn_trees`): its trees stand as
+    // Burnt ground (`World::tree_loss`): its trees stand as
     // charred snags, a little lower; its bushes are gone.
     let burnt = |p: SVec2| w.tree_loss(p) == Some(nd_sim::vegetation::TreeLoss::Burnt);
     let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear, burnt: &burnt };

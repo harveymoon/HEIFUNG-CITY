@@ -17,9 +17,11 @@
 //!   footprint, the yard and the drive and keeps a share of the rest that
 //!   depends on the district (its 'keep trees' dial, else its story, else
 //!   the land use and density).
-//! - [`Vegetation`]: ground whose trees were burnt or felled
-//!   ([`World::burn_trees`], [`World::fell_trees`]): the renderer draws the
-//!   burnt ones as charred snags and leaves the felled ground open.
+//! - [`Vegetation`]: the one store of ground whose trees were burnt (by a
+//!   brush fire, `world/wildfire.rs`) or felled ([`World::burn_trees`],
+//!   [`World::fell_trees`]), a grid of cells growing back over
+//!   [`REGROW_DAYS`]: the renderer draws the burnt trees as charred snags
+//!   and the burnt ground, and leaves the felled ground open.
 
 use crate::geom::smoothstep;
 use crate::landscape::{Climate, LandClass, SiteCover};
@@ -198,171 +200,194 @@ pub enum TreeLoss {
     Felled,
 }
 
-/// One disc of ground that lost its trees.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TreeClearing {
-    pub at: Vec2,
-    pub radius: f32,
-    pub loss: TreeLoss,
-    /// The day it happened.
-    #[serde(default)]
+/// [r35-burn] Side of the lost-trees grid's cells, metres: a brush fire
+/// burns cell by cell on this grid (`world/wildfire.rs`).
+pub const LOSS_CELL: f32 = 20.0;
+/// Days lost ground takes to grow back (grass comes back in a season; the
+/// trees on it stand burnt, or are gone, until [`TREES_BACK`] and young
+/// after). Grown back, the cell is forgotten.
+pub const REGROW_DAYS: u64 = 120;
+/// A cell's loss reads as lost trees ([`World::tree_loss`]) while its
+/// freshness ([`Vegetation::fresh`]) is over this.
+pub const TREES_BACK: f32 = 0.3;
+
+/// The lost-trees cell holding `p`.
+pub fn loss_cell(p: Vec2) -> (i32, i32) {
+    ((p.x / LOSS_CELL).floor() as i32, (p.y / LOSS_CELL).floor() as i32)
+}
+
+/// The centre of lost-trees cell `c`.
+pub fn loss_cell_centre(c: (i32, i32)) -> Vec2 {
+    Vec2::new((c.0 as f32 + 0.5) * LOSS_CELL, (c.1 as f32 + 0.5) * LOSS_CELL)
+}
+
+/// One cell's loss: what and the day it happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loss {
+    pub kind: TreeLoss,
     pub day: u64,
 }
 
-/// [r34-trees] The wild trees' losses (saved). Old saves have none.
+/// A disc of lost trees as r34-trees saved them (read from old saves only).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct LegacyClearing {
+    at: Vec2,
+    radius: f32,
+    loss: TreeLoss,
+    #[serde(default)]
+    day: u64,
+}
+
+/// [r35-burn] The one store of lost wild trees and burnt ground (saved): a
+/// grid of [`LOSS_CELL`] cells, each burnt or felled on a day and growing
+/// back over [`REGROW_DAYS`]. Written only through [`World::burn_trees`]
+/// and [`World::fell_trees`], read through [`World::tree_loss`] and
+/// [`World::burn_at`]; the fire, the forest, the scatter, the kept trees on
+/// built lots and the burnt ground drawn all read it. (Replaces r34-trees'
+/// list of discs and r34-wild's `Wild::burnt`; old saves' are moved in by
+/// the save migration 20.)
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Vegetation {
     #[serde(default)]
-    clearings: Vec<TreeClearing>,
+    cells: std::collections::BTreeMap<(i32, i32), Loss>,
+    /// r34-trees' discs in an old save (never written).
+    #[serde(default, rename = "clearings", skip_serializing)]
+    legacy_clearings: Vec<LegacyClearing>,
     /// Bumped on every change (not saved): the renderer's per-frame check.
     #[serde(skip)]
     version: u64,
-    /// The clearings binned on a grid (not saved; built when first read).
-    #[serde(skip)]
-    index: std::sync::OnceLock<ClearingIndex>,
-}
-
-/// At most this many clearings are kept: past it a new disc is merged into
-/// the nearest one of its kind (the smallest disc round both), so burnt or
-/// felled ground never grows back by being forgotten. A fire marks a few
-/// discs an hour.
-pub const MAX_CLEARINGS: usize = 4096;
-
-/// The side of [`ClearingIndex`]'s cells, metres.
-const CLEARING_CELL: f32 = 64.0;
-
-/// [r34-trees] (fix pass) The clearings by grid cell (each in every cell
-/// its disc's box touches), so [`Vegetation::loss_at`] looks at the few
-/// discs near a point, not all 4096: the forest's placement asks it for
-/// every one of its 100,000+ cells.
-#[derive(Clone, Debug, Default)]
-struct ClearingIndex {
-    lo: Vec2,
-    hi: Vec2,
-    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
-}
-
-fn clearing_cell(p: Vec2) -> (i32, i32) {
-    ((p.x / CLEARING_CELL).floor() as i32, (p.y / CLEARING_CELL).floor() as i32)
-}
-
-impl ClearingIndex {
-    fn of(clearings: &[TreeClearing]) -> Self {
-        let mut me = ClearingIndex { lo: Vec2::splat(f32::MAX), hi: Vec2::splat(f32::MIN), cells: Default::default() };
-        for (i, c) in clearings.iter().enumerate() {
-            let (lo, hi) = (c.at - Vec2::splat(c.radius), c.at + Vec2::splat(c.radius));
-            me.lo = me.lo.min(lo);
-            me.hi = me.hi.max(hi);
-            let (a, b) = (clearing_cell(lo), clearing_cell(hi));
-            for x in a.0..=b.0 {
-                for y in a.1..=b.1 {
-                    me.cells.entry((x, y)).or_default().push(i as u32);
-                }
-            }
-        }
-        me
-    }
-}
-
-/// The smallest disc holding the discs (`a`, `ra`) and (`b`, `rb`).
-fn enclose(a: Vec2, ra: f32, b: Vec2, rb: f32) -> (Vec2, f32) {
-    let d = a.distance(b);
-    if d + rb <= ra {
-        return (a, ra);
-    }
-    if d + ra <= rb {
-        return (b, rb);
-    }
-    let r = (d + ra + rb) * 0.5;
-    let dir = (b - a) / d.max(1e-6);
-    (a + dir * (r - ra), r)
 }
 
 impl Vegetation {
-    /// Every clearing, oldest first.
-    pub fn clearings(&self) -> &[TreeClearing] {
-        &self.clearings
+    /// Every lost cell with its loss, in cell order.
+    pub fn cells(&self) -> impl Iterator<Item = ((i32, i32), Loss)> + '_ {
+        self.cells.iter().map(|(c, l)| (*c, *l))
+    }
+
+    pub fn len(&self) -> usize {
+        self.cells.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.clearings.is_empty()
+        self.cells.is_empty()
     }
 
-    /// What happened to the trees at `p`, the latest loss first. Cheap: a
-    /// box test, then the discs in `p`'s grid cell.
-    pub fn loss_at(&self, p: Vec2) -> Option<TreeLoss> {
-        if self.clearings.is_empty() {
+    /// Bumped on every change: O(1), read every frame by the renderer.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// How fresh a loss of `day` is on `today`: 1 that day, falling to 0
+    /// as the ground grows back over [`REGROW_DAYS`].
+    pub fn fresh(loss: Loss, today: u64) -> f32 {
+        1.0 - (today.saturating_sub(loss.day) as f32 / REGROW_DAYS as f32).min(1.0)
+    }
+
+    /// The loss of cell `c` and its freshness on `today`, if any is left.
+    pub fn at_cell(&self, c: (i32, i32), today: u64) -> Option<(TreeLoss, f32)> {
+        let l = self.cells.get(&c)?;
+        let k = Self::fresh(*l, today);
+        (k > 0.0).then_some((l.kind, k))
+    }
+
+    /// The loss at `p` and its freshness on `today`.
+    pub fn loss_at(&self, p: Vec2, today: u64) -> Option<(TreeLoss, f32)> {
+        if self.cells.is_empty() {
             return None;
         }
-        let ix = self.index.get_or_init(|| ClearingIndex::of(&self.clearings));
-        if p.x < ix.lo.x || p.y < ix.lo.y || p.x > ix.hi.x || p.y > ix.hi.y {
-            return None;
-        }
-        // Each cell's list is in the clearings' order: the latest is last.
-        ix.cells.get(&clearing_cell(p))?.iter().rev().map(|&i| &self.clearings[i as usize]).find(|c| c.at.distance_squared(p) <= c.radius * c.radius).map(|c| c.loss)
+        self.at_cell(loss_cell(p), today)
     }
 
-    /// A stamp of the clearings for the renderer (it redraws the forest
-    /// when this moves). O(1): read every frame.
-    pub fn stamp(&self) -> u64 {
-        let last = self.clearings.last().map_or(0, |c| (c.at.x.to_bits() as u64) << 32 | c.at.y.to_bits() as u64 ^ c.radius.to_bits() as u64 ^ c.loss as u64);
-        crate::hash::mix2(crate::hash::mix2(self.clearings.len() as u64, self.version), last)
-    }
-
-    fn add(&mut self, c: TreeClearing) -> bool {
-        if c.radius <= 0.0 || !c.at.is_finite() {
+    /// Mark cell `c`. Fresh felled ground stays felled when it burns (no
+    /// snags on cleared ground). True when it changed.
+    fn mark(&mut self, c: (i32, i32), kind: TreeLoss, day: u64) -> bool {
+        if kind == TreeLoss::Burnt && self.at_cell(c, day).is_some_and(|(k, f)| k == TreeLoss::Felled && f > TREES_BACK) {
             return false;
         }
-        // The same ground again: grow the newest disc that holds it.
-        if let Some(last) = self.clearings.last_mut() {
-            if last.loss == c.loss && last.at.distance(c.at) + c.radius <= last.radius {
-                return false;
-            }
-        }
-        if self.clearings.len() >= MAX_CLEARINGS {
-            // [r34-trees] (fix pass 2) Full: grow the disc of its kind that
-            // grows least to hold both (any disc if none is of its kind).
-            let grown = |o: &TreeClearing| enclose(o.at, o.radius, c.at, c.radius);
-            let pick = |same: bool| {
-                self.clearings.iter().enumerate().filter(|(_, o)| !same || o.loss == c.loss).min_by(|(_, a), (_, b)| grown(a).1.total_cmp(&grown(b).1)).map(|(i, _)| i)
-            };
-            let i = pick(true).or_else(|| pick(false)).expect("full");
-            let (at, radius) = grown(&self.clearings[i]);
-            self.clearings[i] = TreeClearing { at, radius, loss: c.loss, day: c.day };
-        } else {
-            self.clearings.push(c);
+        let new = Loss { kind, day };
+        if self.cells.insert(c, new) == Some(new) {
+            return false;
         }
         self.version += 1;
-        self.index = std::sync::OnceLock::new();
         true
+    }
+
+    /// Forget the cells grown back by `today` (they can burn again, and the
+    /// map does not grow without end).
+    fn regrow(&mut self, today: u64) {
+        let n = self.cells.len();
+        self.cells.retain(|_, l| today.saturating_sub(l.day) < REGROW_DAYS);
+        if self.cells.len() != n {
+            self.version += 1;
+        }
+    }
+
+    /// [r35-burn] An old save's lost trees moved into the grid: r34-trees'
+    /// discs (every cell whose centre a disc holds) and r34-wild's burnt
+    /// cells (cell to day). The later loss of a cell wins.
+    pub(crate) fn take_legacy(&mut self, wild_burnt: std::collections::BTreeMap<(i32, i32), u64>) {
+        for d in std::mem::take(&mut self.legacy_clearings) {
+            for c in cells_in_disc(d.at, d.radius) {
+                if self.cells.get(&c).is_none_or(|o| o.day <= d.day) {
+                    self.cells.insert(c, Loss { kind: d.loss, day: d.day });
+                }
+            }
+        }
+        for (c, day) in wild_burnt {
+            if self.cells.get(&c).is_none_or(|o| o.day <= day) {
+                self.cells.insert(c, Loss { kind: TreeLoss::Burnt, day });
+            }
+        }
+        self.version += 1;
     }
 }
 
-impl World {
-    /// [r34-trees] A wildfire burnt the wild trees within `radius` m of
-    /// `at` (for `r34-wild`'s wildfire). Felled ground stays felled.
-    ///
-    /// What the player sees: the open land's trees in the disc stand as
-    /// charred snags (their bushes gone) from the next frame drawn (the
-    /// renderer checks [`Vegetation::stamp`] every frame and places the
-    /// forest again, ~10-15 ms on a big map, so mark a fire's spread a few
-    /// discs at a time, not one per tick); the trees a built lot kept are
-    /// snags too, its building redrawn now (a `BuildingChanged` for every
-    /// built lot the disc reaches).
-    pub fn burn_trees(&mut self, at: Vec2, radius: f32) {
-        let day = self.clock.day();
-        if self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Burnt, day }) {
-            self.redraw_lots_in(at, radius);
+/// The cells a disc marks: the one holding its centre and every cell whose
+/// centre it holds.
+fn cells_in_disc(at: Vec2, radius: f32) -> Vec<(i32, i32)> {
+    if !at.is_finite() || !radius.is_finite() {
+        return Vec::new();
+    }
+    let r = radius.max(0.0);
+    let (a, b) = (loss_cell(at - Vec2::splat(r)), loss_cell(at + Vec2::splat(r)));
+    let mut out = vec![loss_cell(at)];
+    for x in a.0..=b.0 {
+        for y in a.1..=b.1 {
+            if (x, y) != out[0] && loss_cell_centre((x, y)).distance_squared(at) <= r * r {
+                out.push((x, y));
+            }
         }
     }
+    out
+}
 
-    /// [r34-trees] The wild trees within `radius` m of `at` were cut down
-    /// and cleared (a firebreak, a clearing): open ground, on built lots
-    /// too. Drawn as [`World::burn_trees`] says.
+impl World {
+    /// [r35-burn] Burn the wild trees within `radius` m of `at` (every cell
+    /// whose centre is in the disc, and the cell holding `at`): a brush
+    /// fire's cells (`world/wildfire.rs`). Fresh felled ground stays felled.
+    /// The trees there stand as charred snags until the ground grows back
+    /// ([`TREES_BACK`]); built lots the disc reaches are drawn again (their
+    /// kept trees).
+    pub fn burn_trees(&mut self, at: Vec2, radius: f32) {
+        self.lose_trees(at, radius, TreeLoss::Burnt);
+    }
+
+    /// The wild trees within `radius` m of `at` were cut down and cleared
+    /// (a firebreak, a clearing): open ground, on built lots too, growing
+    /// back as burnt ground does.
     pub fn fell_trees(&mut self, at: Vec2, radius: f32) {
+        self.lose_trees(at, radius, TreeLoss::Felled);
+    }
+
+    fn lose_trees(&mut self, at: Vec2, radius: f32, kind: TreeLoss) {
         let day = self.clock.day();
-        if self.vegetation.add(TreeClearing { at, radius, loss: TreeLoss::Felled, day }) {
-            self.redraw_lots_in(at, radius);
+        let mut changed = false;
+        for c in cells_in_disc(at, radius) {
+            changed |= self.vegetation.mark(c, kind, day);
+        }
+        if changed {
+            // The cells' whole squares, not the disc: the lots they reach.
+            self.redraw_lots_in(at, radius.max(0.0) + LOSS_CELL * std::f32::consts::FRAC_1_SQRT_2);
         }
     }
 
@@ -376,17 +401,25 @@ impl World {
         self.events.extend(hit.into_iter().map(crate::SimEvent::BuildingChanged));
     }
 
-    /// [r34-trees] What happened to the wild trees at `p`, if anything.
-    ///
-    /// [r34-trees] (fix pass 2, merge) Also r34-wild's burnt ground
-    /// (`nd_sim::wild`, burnt by its fires and growing back): cleared
-    /// (`Felled`) while `Wild::burn_at` is over 0.3, as main's forest read
-    /// it: `render/wild.rs` stands that ground's own snags.
-    pub fn tree_loss(&self, p: Vec2) -> Option<TreeLoss> {
-        if let Some(l) = self.vegetation.loss_at(p) {
-            return Some(l);
+    /// Each day: ground grown back is forgotten.
+    pub(crate) fn regrow_trees(&mut self) {
+        let day = self.clock.day();
+        self.vegetation.regrow(day);
+    }
+
+    /// [r35-burn] How burnt the ground at `p` is today: 1 freshly burnt,
+    /// falling to 0 as it grows back; 0 never burnt (or felled).
+    pub fn burn_at(&self, p: Vec2) -> f32 {
+        match self.vegetation.loss_at(p, self.clock.day()) {
+            Some((TreeLoss::Burnt, k)) => k,
+            _ => 0.0,
         }
-        (!self.wild.burnt.is_empty() && self.wild.burn_at(p, self.clock.day()) > 0.3).then_some(TreeLoss::Felled)
+    }
+
+    /// What happened to the wild trees at `p`, while they have not grown
+    /// back ([`TREES_BACK`]): burnt (snags) or felled (open ground).
+    pub fn tree_loss(&self, p: Vec2) -> Option<TreeLoss> {
+        self.vegetation.loss_at(p, self.clock.day()).filter(|(_, k)| *k > TREES_BACK).map(|(l, _)| l)
     }
 
     /// [r34-trees] The share of a lot's wild trees its development keeps
@@ -561,50 +594,66 @@ mod tests {
         w
     }
 
-    /// [r34-trees] The fire's API: burnt ground stays burnt (snags), felled
-    /// ground felled, the rest untouched; the stamp moves for the renderer.
+    /// [r35-burn] The one store: burnt ground stays burnt (snags), felled
+    /// ground felled, the rest untouched; the version moves for the
+    /// renderer; the ground grows back and is forgotten; saved and loaded.
     #[test]
-    fn burnt_and_felled_ground_is_marked() {
+    fn burnt_and_felled_ground_is_marked_and_grows_back() {
         let mut w = town();
-        let s0 = w.vegetation.stamp();
+        let v0 = w.vegetation.version();
         assert_eq!(w.tree_loss(Vec2::new(500.0, 500.0)), None);
         w.burn_trees(Vec2::new(500.0, 500.0), 40.0);
         assert_eq!(w.tree_loss(Vec2::new(520.0, 510.0)), Some(TreeLoss::Burnt));
         assert_eq!(w.tree_loss(Vec2::new(560.0, 500.0)), None);
-        assert_ne!(w.vegetation.stamp(), s0);
-        w.fell_trees(Vec2::new(510.0, 500.0), 10.0);
-        assert_eq!(w.tree_loss(Vec2::new(512.0, 500.0)), Some(TreeLoss::Felled), "the latest loss wins");
+        assert_eq!(w.burn_at(Vec2::new(500.0, 500.0)), 1.0);
+        assert_ne!(w.vegetation.version(), v0);
+        w.fell_trees(Vec2::new(510.0, 500.0), 0.0);
+        assert_eq!(w.tree_loss(Vec2::new(512.0, 505.0)), Some(TreeLoss::Felled), "the latest loss wins");
         assert_eq!(w.tree_loss(Vec2::new(480.0, 500.0)), Some(TreeLoss::Burnt));
-        // A disc inside the last one of its kind adds nothing.
-        let n = w.vegetation.clearings().len();
-        w.fell_trees(Vec2::new(511.0, 500.0), 2.0);
-        assert_eq!(w.vegetation.clearings().len(), n);
+        // Burning fresh felled ground leaves it felled; the same burn twice
+        // changes nothing.
+        w.burn_trees(Vec2::new(510.0, 500.0), 0.0);
+        assert_eq!(w.tree_loss(Vec2::new(512.0, 505.0)), Some(TreeLoss::Felled));
+        let v = w.vegetation.version();
+        w.burn_trees(Vec2::new(500.0, 500.0), 40.0);
+        assert_eq!(w.vegetation.version(), v);
         // Saved and loaded with the world.
         let ron = ron::to_string(&w.vegetation).unwrap();
         let back: Vegetation = ron::from_str(&ron).unwrap();
-        assert_eq!(back.clearings(), w.vegetation.clearings());
+        assert_eq!(back.cells().collect::<Vec<_>>(), w.vegetation.cells().collect::<Vec<_>>());
+        // The trees come back once the loss fades under TREES_BACK, the
+        // ground is forgotten after REGROW_DAYS.
+        let p = Vec2::new(520.0, 510.0);
+        w.clock.tick += (REGROW_DAYS / 2) * 1440;
+        assert!(w.burn_at(p) > 0.4 && w.tree_loss(p) == Some(TreeLoss::Burnt), "still burnt half way");
+        w.clock.tick += (REGROW_DAYS / 3) * 1440;
+        assert!(w.burn_at(p) > 0.0 && w.tree_loss(p).is_none(), "young trees again: {}", w.burn_at(p));
+        w.clock.tick += REGROW_DAYS * 1440;
+        w.regrow_trees();
+        assert!(w.vegetation.is_empty(), "grown back and forgotten");
     }
 
-    /// [r34-trees] (fix pass) Many clearings: the binned lookup answers as
-    /// a scan of every disc (the latest that holds the point), and a burn
-    /// over a built lot redraws it.
+    /// [r35-burn] Old saves: r34-trees' discs and r34-wild's burnt cells
+    /// both land in the one grid (a disc as the cells whose centre it
+    /// holds, a wild cell as burnt on its day).
     #[test]
-    fn the_clearings_grid_answers_as_a_scan() {
+    fn old_saves_lost_trees_move_into_the_grid() {
+        let old: Vegetation = ron::from_str("(clearings: [(at: (100.0, 100.0), radius: 25.0, loss: Felled, day: 3)])").unwrap();
+        let mut v = old;
+        let mut burnt = std::collections::BTreeMap::new();
+        burnt.insert(loss_cell(Vec2::new(-50.0, 0.0)), 4u64);
+        v.take_legacy(burnt);
+        assert_eq!(v.loss_at(Vec2::new(105.0, 105.0), 3), Some((TreeLoss::Felled, 1.0)));
+        assert!(v.loss_at(Vec2::new(85.0, 115.0), 3).is_some(), "a cell whose centre the disc holds");
+        assert_eq!(v.loss_at(Vec2::new(160.0, 100.0), 3), None);
+        assert_eq!(v.loss_at(Vec2::new(-45.0, 5.0), 4), Some((TreeLoss::Burnt, 1.0)));
+        assert!(ron::to_string(&v).unwrap().contains("cells") && !ron::to_string(&v).unwrap().contains("clearings"), "the old field is not written");
+    }
+
+    /// [r35-burn] A burn over a built lot redraws it (its kept trees).
+    #[test]
+    fn a_burn_over_a_built_lot_redraws_it() {
         let mut w = town();
-        let mut h = 7u64;
-        for k in 0..600 {
-            h = crate::hash::mix2(h, k);
-            let at = Vec2::new((h % 2000) as f32 - 1000.0, ((h >> 20) % 2000) as f32 - 1000.0);
-            let r = 5.0 + ((h >> 40) % 120) as f32;
-            if k % 3 == 0 { w.fell_trees(at, r) } else { w.burn_trees(at, r) }
-        }
-        let scan = |p: Vec2| w.vegetation.clearings().iter().rev().find(|c| c.at.distance_squared(p) <= c.radius * c.radius).map(|c| c.loss);
-        for i in -60..60 {
-            for j in -60..60 {
-                let p = Vec2::new(i as f32 * 17.3, j as f32 * 16.1);
-                assert_eq!(w.tree_loss(p), scan(p), "at {p:?}");
-            }
-        }
         let id = w.lots.keys().next().expect("a lot");
         w.build_on(id);
         let b = w.lots[id].building.expect("built");

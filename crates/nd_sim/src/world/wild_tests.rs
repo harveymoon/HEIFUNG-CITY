@@ -6,7 +6,8 @@
 
 use super::*;
 use crate::services::{Outcome, Placeable};
-use crate::wild::{self as wd, CampTrip, Wild};
+use crate::vegetation::{self as veg, loss_cell_centre, TreeLoss};
+use crate::wild::{self as wd, CampTrip};
 use crate::world::test_util::{run, square};
 
 /// A street east to west, homes north of it; open ground to the south.
@@ -253,8 +254,9 @@ fn a_brush_fire_spreads_slowly_through_open_ground_and_not_into_the_city() {
     assert!(cells >= 3 * first_hour && cells >= 25, "it grew: {first_hour} -> {cells} cells");
     assert!(!f.out && !f.burning.is_empty(), "still burning unopposed after three hours");
     assert!(cells < 400, "slowly: {cells} cells in three hours");
-    for c in w.wild.burnt.keys().chain(f.burning.iter().map(|x| &x.0)) {
-        let p = Wild::cell_centre(*c);
+    let burnt: Vec<(i32, i32)> = w.vegetation.cells().map(|(c, _)| c).collect();
+    for c in burnt.iter().chain(f.burning.iter().map(|x| &x.0)) {
+        let p = loss_cell_centre(*c);
         assert!(!w.lots.values().any(|l| !l.shore.nature && l.contains(p) && !l.building.is_some_and(|b| w.wild.campgrounds.contains_key(&b))), "burnt a city lot at {p}");
     }
     let inc = w.services.incident(id).expect("an incident for it");
@@ -287,24 +289,66 @@ fn the_fire_service_puts_a_brush_fire_out() {
 #[test]
 fn burnt_ground_stays_burnt_grows_back_and_can_burn_again() {
     let (mut w, _) = brush_fire(false, 2);
-    let (c, day) = w.wild.burnt.iter().next().map(|(c, d)| (*c, *d)).expect("burnt ground");
-    let p = Wild::cell_centre(c);
-    assert!(w.wild.burn_at(p, day) > 0.9);
-    assert!(w.wild.burn_at(p, day + 30) > 0.5, "still burnt a month on");
-    assert_eq!(w.wild.burn_at(p, day + wd::REGROW_DAYS), 0.0, "grown back");
+    let (c, loss) = w.vegetation.cells().next().expect("burnt ground");
+    assert_eq!(loss.kind, TreeLoss::Burnt, "a brush fire burns (snags), it does not fell");
+    let p = loss_cell_centre(c);
+    assert!(w.burn_at(p) > 0.9);
+    assert_eq!(w.tree_loss(p), Some(TreeLoss::Burnt), "the trees there stand as snags");
     // Burnt ground does not burn again while it grows back...
     let lots: Vec<&Lot> = Vec::new();
     w.wild.risk = 0.9;
     assert_eq!(w.fuel_at(p, &lots), 0.0);
-    // ...and once grown back it is forgotten (the map does not grow
-    // without end) and has fuel again.
     for f in w.wild.fires.iter_mut() {
         f.burning.clear();
     }
-    w.clock.tick += wd::REGROW_DAYS * 1440;
-    w.daily_burnt();
-    assert!(w.wild.burnt.is_empty(), "grown-back ground forgotten: {}", w.wild.burnt.len());
+    w.clock.tick += 30 * 1440;
+    assert!(w.burn_at(p) > 0.5, "still burnt a month on");
+    // ...and once grown back it is forgotten (the map does not grow
+    // without end) and has fuel again.
+    w.clock.tick += veg::REGROW_DAYS * 1440;
+    assert_eq!(w.burn_at(p), 0.0, "grown back");
+    w.regrow_trees();
+    assert!(w.vegetation.is_empty(), "grown-back ground forgotten: {}", w.vegetation.len());
     assert!(w.fuel_at(p, &lots) > 0.0, "it can burn again");
+}
+
+/// [r35-burn] The one store of lost trees goes through a save and a load
+/// whole; a save from round 34 with r34-wild's burnt cells (`wild.burnt`)
+/// or r34-trees' discs (`vegetation.clearings`) loads them into it.
+#[test]
+fn burnt_ground_is_saved_and_old_saves_burnt_ground_loads() {
+    let (w, _) = brush_fire(false, 1);
+    let cells: Vec<_> = w.vegetation.cells().collect();
+    assert!(cells.len() >= 3, "{} cells burnt", cells.len());
+    let ron = w.to_ron().unwrap();
+    assert!(!ron.contains("clearings:") && !ron.lines().any(|l| l.trim_start().starts_with("burnt: {")), "only the one store is written");
+    let back = World::from_ron(&ron).unwrap();
+    assert_eq!(back.vegetation.cells().collect::<Vec<_>>(), cells, "the store round-trips");
+    // A round-34 save: the same cells as `wild.burnt`, version 19.
+    let day = cells[0].1.day;
+    let map: String = cells.iter().map(|(c, l)| format!("({}, {}): {}, ", c.0, c.1, l.day)).collect();
+    let veg_line = ron.lines().position(|l| l.trim_start().starts_with("vegetation: (")).expect("the vegetation field");
+    let mut lines: Vec<String> = ron.lines().map(String::from).collect();
+    // Drop the new store (its field to its closing bracket at its depth).
+    let depth = lines[veg_line].len() - lines[veg_line].trim_start().len();
+    let end = (veg_line + 1..lines.len()).find(|&i| lines[i].len() - lines[i].trim_start().len() == depth).unwrap();
+    lines.drain(veg_line..=end);
+    let wild_line = lines.iter().position(|l| l.trim_start().starts_with("wild: (")).expect("the wild field");
+    lines.insert(wild_line + 1, format!("burnt: {{{map}}},"));
+    let ver = lines.iter().position(|l| l.trim_start().starts_with("version: ")).unwrap();
+    lines[ver] = "    version: 19,".into();
+    let old = World::from_ron(&lines.join("\n")).expect("a round-34 save loads");
+    assert!(old.load_report.as_ref().unwrap().migrations.contains(&"burnt and felled ground in one store"));
+    assert_eq!(old.vegetation.cells().collect::<Vec<_>>(), cells, "r34-wild's burnt cells in the one store");
+    assert_eq!(old.tree_loss(loss_cell_centre(cells[0].0)), Some(TreeLoss::Burnt));
+    // r34-trees' discs.
+    let disc = format!("vegetation: (clearings: [(at: ({}, {}), radius: 30.0, loss: Burnt, day: {day})]),", 510.0, 510.0);
+    let mut lines2 = lines.clone();
+    lines2.retain(|l| !l.trim_start().starts_with("burnt: {"));
+    lines2.insert(wild_line, disc);
+    let old2 = World::from_ron(&lines2.join("\n")).expect("a round-34 save with discs loads");
+    assert_eq!(old2.tree_loss(Vec2::new(505.0, 505.0)), Some(TreeLoss::Burnt));
+    assert_eq!(old2.vegetation.len(), 9, "a 30 m disc on a cell's centre: the 3 by 3 cells round it");
 }
 
 /// Every pitch of `camp` taken (locals' stand-ins on their way), counted.
