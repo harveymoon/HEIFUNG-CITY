@@ -168,6 +168,9 @@ pub(super) const ALBEDO_GAIN: f32 = 1.45;
 
 /// [r36-tex] The material of a lit surface: its texture set's colour,
 /// normal and occlusion/roughness maps, tiled at the set's real size.
+/// A city surface must never get a `depth_map`: its parallax step count is
+/// not a step count but the anti-tiling code ([`surface_code`]) the city's
+/// `pbr_fragment` reads, and with a depth map Bevy would relief-map with it.
 pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetImages) -> StandardMaterial {
     let aspect = nd_textures::parse(set.albedo).map_or(1.0, |d| d.height as f32 / d.width as f32);
     StandardMaterial {
@@ -425,5 +428,51 @@ mod tests {
         for part in ["fn nd_macro(", "fn nd_code_of(", "let nd_warp", "let nd_k"] {
             assert!(PBR_FRAGMENT_CITY.contains(part), "{part}");
         }
+    }
+
+    /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to
+    /// `// [r36-tex] end`) taken out is, line for line, the `pbr_fragment.wgsl`
+    /// of the bevy_pbr in Cargo.lock, so a Bevy upgrade fails here instead of
+    /// quietly drawing with an old fragment shader (or misreading the code).
+    #[test]
+    fn the_city_pbr_fragment_is_bevys_plus_marked_blocks() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("Cargo.lock");
+        let ver = lock
+            .split("[[package]]")
+            .find(|p| p.contains("name = \"bevy_pbr\""))
+            .and_then(|p| p.lines().find_map(|l| l.strip_prefix("version = \"")))
+            .map(|v| v.trim_end_matches('"').to_string())
+            .expect("bevy_pbr in Cargo.lock");
+        let home = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| std::path::PathBuf::from(h).join(".cargo"))).expect("cargo home");
+        let upstream = std::fs::read_dir(home.join("registry/src"))
+            .expect("cargo registry")
+            .flatten()
+            .map(|d| d.path().join(format!("bevy_pbr-{ver}/src/render/pbr_fragment.wgsl")))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| panic!("bevy_pbr {ver}'s pbr_fragment.wgsl is not in the cargo registry"));
+        let upstream = std::fs::read_to_string(upstream).unwrap();
+        let mut fork = Vec::new();
+        let mut inside = false;
+        for l in PBR_FRAGMENT_CITY.lines() {
+            let t = l.trim();
+            if inside {
+                inside = t != "// [r36-tex] end";
+            } else if t.starts_with("// [r36-tex]") {
+                inside = t != "// [r36-tex] end";
+            } else {
+                fork.push(l.trim_end());
+            }
+        }
+        assert!(!inside, "a [r36-tex] block has no end marker");
+        let bevy: Vec<&str> = upstream.lines().map(str::trim_end).collect();
+        let first = fork.iter().zip(&bevy).position(|(a, b)| a != b).unwrap_or(fork.len().min(bevy.len()));
+        assert!(
+            fork == bevy,
+            "pbr_fragment_city.wgsl outside its [r36-tex] blocks differs from bevy_pbr {ver} at line {} (fork {:?}, bevy {:?}): copy Bevy's new file and redo the marked parts",
+            first + 1,
+            fork.get(first),
+            bevy.get(first)
+        );
     }
 }

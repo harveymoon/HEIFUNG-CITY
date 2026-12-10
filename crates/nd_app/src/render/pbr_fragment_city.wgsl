@@ -11,8 +11,11 @@
 //   - broad light and dark patches and a faint warm/cool drift over its colour
 //     (byte 0: how strong), from about 3 to 32 m, so a lawn, a road or a long wall
 //     is not one flat tone (this was `weather_macro` in the weathering shader).
-// Every other material is drawn as by Bevy. On a Bevy upgrade, copy the new file
-// and redo the [r36-tex] parts.
+// Every other material is drawn as by Bevy. Each change runs from a `// [r36-tex]`
+// line to a `// [r36-tex] end` line; the test `materials::the_city_pbr_fragment_is_
+// bevys_plus_marked_blocks` strips them and compares the rest with the locked
+// bevy_pbr's file, so a Bevy upgrade fails it: copy the new file and redo the parts.
+// [r36-tex] end
 
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
 
@@ -83,7 +86,7 @@ fn nd_macro(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, k: f32) -> vec3<f32
 fn nd_code_of(code: u32) -> u32 {
     return select(0u, code, (code >> 24u) == 0xA5u);
 }
-
+// [r36-tex] end
 // prepare a basic PbrInput from the vertex stage output, mesh binding and view binding
 fn pbr_input_from_vertex_output(
     in: VertexOutput,
@@ -155,6 +158,7 @@ fn pbr_input_from_standard_material(
 #else   // BINDLESS
     let nd_code = nd_code_of(pbr_bindings::material.max_relief_mapping_search_steps);
 #endif  // BINDLESS
+    // [r36-tex] end
     pbr_input.material.flags = flags;
     pbr_input.material.base_color *= base_color;
     pbr_input.material.deferred_lighting_pass_id = deferred_lighting_pass_id;
@@ -190,6 +194,7 @@ pbr_input.material.uv_transform = uv_transform;
         let q = uv * 0.29;
         uv += nd_warp * (vec2(nd_noise(q + vec2(3.1, 7.7)), nd_noise(q + vec2(11.3, 1.9))) - 0.5);
     }
+    // [r36-tex] end
 #endif
 
 // TODO: Transforming UVs mean we need to apply derivative chain rule for meshlet mesh material pass
@@ -301,12 +306,12 @@ pbr_input.material.uv_transform = uv_transform;
 
     }
 #endif // VERTEX_UVS
-
     // [r36-tex] Macro variation over a city surface's colour.
     let nd_k = f32(nd_code & 0xffu) / 255.0;
     if nd_k > 0.0 {
         pbr_input.material.base_color = vec4(nd_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), nd_k), pbr_input.material.base_color.a);
     }
+    // [r36-tex] end
 
     pbr_input.material.flags = flags;
     pbr_input.material.alpha_cutoff = alpha_cutoff;
