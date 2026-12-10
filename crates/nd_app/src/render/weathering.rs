@@ -108,6 +108,21 @@ pub(super) fn ground_kind(s: Surface) -> f32 {
     }
 }
 
+/// [r36-tex] The standard part of a surface's weathering twin: its own
+/// material, except that the open ground's drops its one texture set (the
+/// twin blends the ground's sets in its place; sampling both cost a third
+/// of the ground's texture reads for nothing).
+pub(super) fn twin_base(s: Surface, m: &StandardMaterial) -> StandardMaterial {
+    let mut b = m.clone();
+    if ground_kind(s) > 0.0 {
+        b.base_color_texture = None;
+        b.normal_map_texture = None;
+        b.metallic_roughness_texture = None;
+        b.occlusion_texture = None;
+    }
+    b
+}
+
 /// [r36-tex] Whether a mesh of surface `s` gets a weathering twin: it
 /// carries the weathering channel, or it is open ground (which wears the
 /// twin for the ground's blend of texture sets).
@@ -374,7 +389,37 @@ fn g_tile(k: i32) -> f32 {
     return ground.tiles_b[k - 4];
 }
 
-fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32) -> Ground {
+struct GLayer {
+    alb: vec3<f32>,
+    orm: vec3<f32>,
+    bend: vec3<f32>,
+}
+
+// One ground set sampled: in plan (x, -z), or the rock (layer 3) from the
+// side; its normal as a bend in world space.
+fn g_sample(k: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ruv: vec2<f32>, rdx: vec2<f32>, rdy: vec2<f32>, r_axis: vec3<f32>) -> GLayer {
+    let s = 1.0 / g_tile(k);
+    var q = uv * s;
+    var gx = dx * s;
+    var gy = dy * s;
+    var t_axis = vec3(1.0, 0.0, 0.0);
+    var b_axis = vec3(0.0, 0.0, 1.0);
+    if k == 3 {
+        q = ruv * s;
+        gx = rdx * s;
+        gy = rdy * s;
+        t_axis = r_axis;
+        b_axis = vec3(0.0, -1.0, 0.0);
+    }
+    var o: GLayer;
+    o.alb = textureSampleGrad(ground_albedo, ground_sampler, q, k, gx, gy).rgb;
+    o.orm = textureSampleGrad(ground_orm, ground_sampler, q, k, gx, gy).rgb;
+    let nxy = textureSampleGrad(ground_normal, ground_sampler, q, k, gx, gy).rg * 2.0 - 1.0;
+    o.bend = t_axis * nxy.x + b_axis * nxy.y;
+    return o;
+}
+
+fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye: vec3<f32>) -> Ground {
     let lum = dot(vcol, vec3(0.2126, 0.7152, 0.0722));
     let hi = max(vcol.r, max(vcol.g, vcol.b));
     let lo = min(vcol.r, min(vcol.g, vcol.b));
@@ -410,58 +455,48 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32) -> G
     let rdx = dpdx(ruv);
     let rdy = dpdy(ruv);
     let r_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), side_x);
-    var alb: array<vec3<f32>, 6>;
-    var orm: array<vec3<f32>, 6>;
-    var bend: array<vec3<f32>, 6>;
-    var score: array<f32, 6>;
-    var top = -1.0;
-    for (var k = 0; k < 6; k++) {
-        score[k] = -1.0;
-        if w[k] < 0.02 {
-            continue;
+    // Only the two strongest sets are sampled, and only within GROUND_NEAR
+    // metres of the eye: further off their grain has mipped away to their
+    // mean (stored at 0.5), so the ground takes the mean and its tone.
+    var i1 = 0;
+    var i2 = 1;
+    if w[1] > w[0] {
+        i1 = 1;
+        i2 = 0;
+    }
+    for (var k = 2; k < 6; k++) {
+        if w[k] > w[i1] {
+            i2 = i1;
+            i1 = k;
+        } else if w[k] > w[i2] {
+            i2 = k;
         }
-        let s = 1.0 / g_tile(k);
-        var q = uv * s;
-        var gx = dx * s;
-        var gy = dy * s;
-        var t_axis = vec3(1.0, 0.0, 0.0);
-        var b_axis = vec3(0.0, 0.0, 1.0);
-        if k == 3 {
-            q = ruv * s;
-            gx = rdx * s;
-            gy = rdy * s;
-            t_axis = r_axis;
-            b_axis = vec3(0.0, -1.0, 0.0);
-        }
-        alb[k] = textureSampleGrad(ground_albedo, ground_sampler, q, k, gx, gy).rgb;
-        orm[k] = textureSampleGrad(ground_orm, ground_sampler, q, k, gx, gy).rgb;
-        let nxy = textureSampleGrad(ground_normal, ground_sampler, q, k, gx, gy).rg * 2.0 - 1.0;
-        bend[k] = t_axis * nxy.x + b_axis * nxy.y;
-        score[k] = w[k] + orm[k].b * 0.5;
-        top = max(top, score[k]);
     }
     var out: Ground;
-    out.albedo = vec3(0.0);
+    out.albedo = vec3(1.0);
     out.bend = vec3(0.0);
-    out.rough = 0.0;
-    out.ao = 0.0;
-    var total = 0.0;
-    for (var k = 0; k < 6; k++) {
-        let f = max(score[k] - top + 0.22, 0.0);
-        if f <= 0.0 {
-            continue;
+    out.rough = 0.9;
+    out.ao = 1.0;
+    let fade = 1.0 - smoothstep(GROUND_NEAR * 0.7, GROUND_NEAR, distance(world, eye));
+    if fade > 0.0 {
+        let a = g_sample(i1, uv, dx, dy, ruv, rdx, rdy, r_axis);
+        var b = a;
+        var sb = -1.0;
+        if w[i2] > 0.02 {
+            b = g_sample(i2, uv, dx, dy, ruv, rdx, rdy, r_axis);
+            sb = w[i2] + b.orm.b * 0.5;
         }
-        out.albedo += alb[k] * f;
-        out.bend += bend[k] * f;
-        out.rough += orm[k].g * f;
-        out.ao += orm[k].r * f;
-        total += f;
+        // Height blend: the higher set wins at the edges.
+        let sa = w[i1] + a.orm.b * 0.5;
+        let top = max(sa, sb);
+        let fa = max(sa - top + 0.22, 0.0);
+        let fb = max(sb - top + 0.22, 0.0);
+        let inv = 1.0 / max(fa + fb, 1e-4);
+        out.albedo = mix(vec3(1.0), (a.alb * fa + b.alb * fb) * inv * 2.0, fade);
+        out.bend = (a.bend * fa + b.bend * fb) * inv * fade;
+        out.rough = mix(0.9, (a.orm.g * fa + b.orm.g * fb) * inv, fade);
+        out.ao = mix(1.0, (a.orm.r * fa + b.orm.r * fb) * inv, fade);
     }
-    let inv = 1.0 / max(total, 1e-4);
-    out.albedo *= inv * 2.0;
-    out.bend *= inv;
-    out.rough *= inv;
-    out.ao *= inv;
     // Lush and dry patches (a few metres and a metre across): the texture's
     // own grain is gone a few dozen metres off, so the tone carries the
     // grass from there; bare ground varies lighter and darker.
@@ -501,7 +536,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // [r36-tex] The open ground blends its texture sets.
     if weather.surface.w > 0.5 {
         let n = normalize(in.world_normal);
-        let g = ground_blend(in.color.rgb, in.world_position.xyz, n, weather.surface.w);
+        let g = ground_blend(in.color.rgb, in.world_position.xyz, n, weather.surface.w, view.world_position);
         let rgb = nd_macro(in.color.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, n, GROUND_MACRO);
         pbr_input.material.base_color = vec4(rgb, pbr_input.material.base_color.a);
         pbr_input.N = normalize(pbr_input.N + g.bend);
@@ -531,12 +566,19 @@ pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(WEATHER_SHADER.id(), Shader::from_wgsl(main, "nd_app/weathering.wgsl"));
 }
 
+/// [r36-tex] Metres from the eye within which the ground samples its
+/// texture sets (fading out over the last 30 %): further off they have
+/// mipped to their mean, and sampling them cost a large share of the frame
+/// over a big city's open land.
+const GROUND_NEAR: f32 = 240.0;
+
 /// [r36-tex] The ground's brightness (its sets are stored at a mean of 0.5;
 /// the blend doubles them) and macro variation, as the surfaces' own.
 fn ground_consts() -> String {
     format!("const GROUND_GAIN: f32 = {:?};
 const GROUND_MACRO: f32 = {:?};
-", super::materials::ALBEDO_GAIN / 2.0, nd_procgen::anti_tiling(Surface::Dirt).1)
+const GROUND_NEAR: f32 = {:?};
+", super::materials::ALBEDO_GAIN / 2.0, nd_procgen::anti_tiling(Surface::Dirt).1, GROUND_NEAR)
 }
 
 /// A mesh whose vertices carry the weathering channel, drawn on this
@@ -569,7 +611,7 @@ pub(super) fn make_materials(surfaces: &[Handle<StandardMaterial>], std_mats: &A
         .zip(surfaces)
         .map(|(&s, h)| {
             let base = std_mats.get(h).filter(|_| !s.is_glow())?;
-            Some(weather_mats.add(WeatherMaterial { base: base.clone(), extension: Weathering::new(WeatherParams::of(nd_sim::Climate::default(), s), ground) }))
+            Some(weather_mats.add(WeatherMaterial { base: twin_base(s, base), extension: Weathering::new(WeatherParams::of(nd_sim::Climate::default(), s), ground) }))
         })
         .collect()
 }
@@ -604,7 +646,7 @@ pub(super) fn sync_weather_materials(
         let Some(k) = mats.surfaces.iter().position(|h| h.id() == *id) else { continue };
         let (Some(o), Some(Some(h))) = (std_mats.get(*id), mats.weather.get(k)) else { continue };
         if let Some(mut m) = weather_mats.get_mut(h) {
-            m.base = o.clone();
+            m.base = twin_base(Surface::ALL[k], o);
         }
     }
 }
@@ -706,7 +748,7 @@ mod tests {
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
-    let g = ground_blend(b, p.xyz, vec3(0.0, 1.0, 0.0), 2.0);
+    let g = ground_blend(b, p.xyz, vec3(0.0, 1.0, 0.0), 2.0, vec3(0.0));
     return vec4(b * g.albedo * GROUND_GAIN + g.bend, g.rough);
 }}",
             format!("{}{WEATHER_FN_SRC}", ground_consts()).replace("#{MATERIAL_BIND_GROUP}", "2")

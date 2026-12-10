@@ -78,7 +78,8 @@ impl Materials {
 
 /// [r36-tex] A texture set's map as a GPU image: the block-compressed DDS
 /// as it is embedded (mips and all), or, on a GPU without BC support,
-/// decoded to RGBA8. Repeats, trilinear, 16x anisotropic.
+/// decoded to RGBA8. Repeats, trilinear, 8x anisotropic (as the old
+/// procedural textures; 16x cost GPU time over the open ground).
 pub(super) fn dds_image(bytes: &[u8], bc: bool) -> Image {
     let dds = nd_textures::parse(bytes).expect("an embedded texture set reads");
     dds_layers(&[dds], bc)
@@ -126,7 +127,7 @@ pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 16,
+        anisotropy_clamp: 8,
         ..ImageSamplerDescriptor::linear()
     });
     img

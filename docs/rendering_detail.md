@@ -572,3 +572,55 @@ cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the 
 washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
 left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).
+
+## Materials: real texture sets [r36-tex]
+
+Every lit `Surface` wears a CC0 photo-scanned texture set (ambientCG and Poly
+Haven only, Harvey 2026-12-09; art direction: realistic, with the grit on
+top). One place for each step:
+
+- **The pipeline**: `tools/textures/textures.py` (standard library only, run
+  `python -I tools/textures/textures.py all`). A pinned list (`SETS`: name,
+  source asset, metres a repeat, metal or not, how much of the photo's own
+  colour variation to keep) is downloaded into
+  `Q:/BUILD_CACHE/Heifung_District/textures_src/<set>/` (only PNG maps; the
+  files' hashes are pinned in `tools/textures/sources.lock.json`) and turned
+  into `assets/textures/<set>/{albedo,normal,orm}.dds` (BC1 sRGB, BC5, BC1;
+  full mips; 1K) plus `assets/textures/CREDITS.md` and the embed table
+  `crates/nd_textures/src/sets.rs`. The albedo is divided by its own mean
+  (and 60 % by its broad local mean) and stored at a mean of 0.5 linear, so
+  the vertex colour still sets the hue and the photo gives grain, bumps and
+  roughness. `orm`: R occlusion, G roughness, B metalness (metal sets) or
+  height. The files are in Git LFS (`.gitattributes`). Total ~100 MB.
+- **Embedded**: the `nd_textures` crate holds the sets with `include_bytes!`
+  (the exe stays one file, run from anywhere), reads the DDS files and
+  decodes them on a GPU without BC support.
+- **Which set**: `nd_procgen::textures::texture_set` (one match over every
+  `Surface`; glow and paint have none). New kinds for realism: `Shingles`,
+  `ClayTile`, `Siding`, `Stucco`, `Trim` (fascias, barge boards), `RoofFelt`,
+  `Pavers`, `Lawn` (every flat lawn: `Surface::laid_flat`), `Soil`, `Mulch`,
+  `Gravel`, `Sand`. Garden houses: render is stucco, boards weatherboard,
+  tiles clay, slates shingles; estates' roofs shingles.
+- **Materials**: `render/materials.rs` (`surface_material`): the set tiled at
+  its real size in world metres (the meshes' UVs are metres), 8x
+  anisotropic, occlusion from `orm`, `Surface::roughness_scale` for glass and
+  metal.
+- **Anti-tiling**: `nd_procgen::anti_tiling` per surface (a slow UV warp for
+  organic sets, macro light/dark and warm/cool patches for all) drawn by the
+  city's copy of Bevy's `pbr_fragment` (`render/pbr_fragment_city.wgsl`,
+  registered like `pbr_functions_city.wgsl`), read from a code in the
+  material's parallax step count (only read with a depth map).
+- **The ground**: terrain and lot ground (Dirt) wear the weathering twin,
+  whose shader blends `nd_procgen::GROUND_SETS` (wild grass, earth, gravel,
+  rock, sand, lawn) from three texture arrays: green ground grass and lawn
+  in patches, brown earth, grey gravel, pale warm sand, rock on slopes over
+  ~40 degrees (projected from the side), each set's height deciding the
+  edges (`weathering::ground_blend`). Lawns (`Lawn`) blend the same way,
+  mostly lawn with rougher grass and worn bare patches. Only the two
+  strongest sets are sampled, and only within `GROUND_NEAR` (240 m) of the
+  eye; further off the ground takes the sets' mean and its lush/dry tone
+  patches. With Weathering off the ground shows its plain set.
+- **The grit on top**: the weathering shader (grime bands, streaks, moss,
+  weeds, cracks) and the worn variants (`Geometry::weather`, which now move
+  a run-down building onto dirtier photo sets) still layer over the sets;
+  glow, windows and neon are unchanged.
