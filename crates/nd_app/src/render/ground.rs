@@ -31,7 +31,9 @@ pub(super) fn sync_terrain(
     despawn_all(&mut commands, &existing);
     let mut data = build_terrain(&terrain_config(&sim.world), &assets.palette);
     nd_procgen::holes::cut_holes(&mut data, &nd_procgen::holes::ground_holes(&sim.world));
-    commands.spawn((Mesh3d(meshes.add(to_mesh(&data, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, TerrainTag));
+    // [r36-tex] Wearing the ground's blend of texture sets, as the
+    // landscape's tiles do.
+    commands.spawn((Mesh3d(meshes.add(to_mesh(&data, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt)));
 }
 
 /// Open ground within `reach` metres of a way, answered from a coarse grid.

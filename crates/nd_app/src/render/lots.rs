@@ -208,8 +208,9 @@ pub(super) fn sync_lots(
         let fill = fill_mesh_in(w, &fills, *k, pal);
         let e = (!fill.is_empty()).then(|| {
             let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&fill, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, LotsTag));
-            // [r12-grime] Weeds and soil in from the lots' edges.
-            if weathering::has_channel(&fill) {
+            // [r12-grime] Weeds and soil in from the lots' edges; [r36-tex]
+            // and the ground's blend of texture sets.
+            if weathering::wants_twin(Surface::Dirt, weathering::has_channel(&fill)) {
                 e.insert(weathering::Weathered(Surface::Dirt));
             }
             e.id()
