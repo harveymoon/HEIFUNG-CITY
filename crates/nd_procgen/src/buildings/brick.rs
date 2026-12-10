@@ -174,7 +174,7 @@ pub(super) fn brick_body(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, floor
         // The flat roof's tar and gravel inside the parapet.
         let roof = offset_poly(poly, 0.36);
         if roof.len() >= 3 {
-            ground(g, f, Concrete, &roof, h + 0.03, mul(ROOFING, 1.0 + 0.3 * c.wear));
+            ground(g, f, RoofFelt, &roof, h + 0.03, mul(ROOFING, 1.0 + 0.3 * c.wear));
         }
     }
 }

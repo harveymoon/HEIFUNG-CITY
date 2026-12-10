@@ -106,14 +106,16 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // Paint fades and goes grey with wear; brick and tile only darken.
     let fade = |col: [f32; 3]| mix(col, [0.55, 0.55, 0.53], 0.35 * c.wear);
     let brick = mul(pick(rng, &pal.brick), 1.0 - 0.15 * c.wear);
+    // [r36-tex] Render is stucco, boards are painted weatherboard, tiles
+    // are clay tiles and slates asphalt shingles (real texture sets).
     let (wall, wall_c) = match rng.random_range(0..10) {
         0..=3 => (Brick, brick),
-        4..=6 => (Plaster, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
-        7..=8 => (Wood, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
+        4..=6 => (Stucco, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
+        7..=8 => (Siding, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
         // Pebbledash.
         _ => (Concrete, fade(mix(RENDERS[4], [0.70, 0.68, 0.62], 0.5))),
     };
-    let (roof, roof_c) = if rng.random_bool(0.6) { (Brick, TILES[rng.random_range(0..TILES.len())]) } else { (Panel, SLATES[rng.random_range(0..SLATES.len())]) };
+    let (roof, roof_c) = if rng.random_bool(0.6) { (ClayTile, TILES[rng.random_range(0..TILES.len())]) } else { (Shingles, SLATES[rng.random_range(0..SLATES.len())]) };
     let trim = if rng.random_bool(0.8) { fade(WHITE) } else { fade([0.30, 0.28, 0.25]) };
     let door = fade(DOORS[rng.random_range(0..DOORS.len())]);
     let fence = if rng.random_bool(0.6) { fade(WHITE) } else { mul(pal.wood, rng.random_range(0.8..1.05)) };
@@ -601,7 +603,7 @@ fn home(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: &
     let drive = plot.rect(ds - 1.4, ds + 1.4, 0.25, dk.max(1.0));
     let drive_ok = on_lot(c, &drive) && (drive_to.is_some() || !overlaps(&drive, &body));
     if drive_ok {
-        ground(g, f, Paving, &drive.poly(), DRIVE_Y, mul(c.palette.paving, 0.95));
+        ground(g, f, Pavers, &drive.poly(), DRIVE_Y, mul(c.palette.paving, 0.95));
         if coin(d, if c.tier == Tier::Low { 0.45 } else { 0.7 }) {
             let q = plot.at(ds, (dk * 0.5).max(2.6));
             let yaw = plot.yaw_in();
@@ -820,7 +822,7 @@ fn back_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_back:
     }
     let patio = plot.rect(-pw * 0.25, pw * 0.15, k_back, k_back + 2.6f32.min(room - 0.5));
     if on_lot(c, &patio) {
-        ground(g, f, Paving, &patio.poly(), PATIO_Y, mul(c.palette.paving, 1.05));
+        ground(g, f, Pavers, &patio.poly(), PATIO_Y, mul(c.palette.paving, 1.05));
         let q = patio.c();
         let shade = coin(d, 0.4).then(|| pick(d, &c.palette.awning_colors));
         g.lod(Lod::Near, |g| table(g, f, q, PATIO_Y, mul(c.palette.wood, 0.9), shade));
@@ -878,7 +880,7 @@ fn back_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_back:
             let s = shed_s.map_or(pw * 0.5 - 1.4, |x| -x.signum() * (pw * 0.5 - 1.4));
             let bed = plot.rect(s - 0.7, s + 0.7, k_back + 3.2, k_back + (room - 3.0).min(8.0));
             if on_lot(c, &bed) && !c.wooded() && !c.kept_in(&bed.poly(), 0.8) {
-                ground(g, f, Dirt, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.8));
+                ground(g, f, Soil, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.8));
                 let (_, _, bk0, bk1) = plot.span(&bed);
                 let leaf = mul(p.leaf, 1.1);
                 g.lod(Lod::Mid, |g| {
@@ -909,7 +911,7 @@ fn front_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_hous
         let bed = plot.rect(s - 1.5, s + 1.5, 0.75, 1.5);
         // [r34-trees] (fix pass 2) Not dug round a kept tree.
         if on_lot(c, &bed) && !c.kept_in(&bed.poly(), 0.8) {
-            ground(g, f, Dirt, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.75));
+            ground(g, f, Mulch, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.75));
             let cols: Vec<[f32; 3]> = (0..6).map(|_| FLOWERS[d.random_range(0..FLOWERS.len())]).collect();
             g.lod(Lod::Near, |g| {
                 for (i, col) in cols.iter().enumerate() {
@@ -1206,7 +1208,7 @@ fn window_rows_from(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
 
 /// A flat roof's felt over a block (inside its parapet).
 fn block_cap(g: &mut Geometry, c: &Ctx, r: &R, top: f32) {
-    block(g, c, Matte, &r.inset(0.31), top, top + 0.06, [0.16, 0.16, 0.17]);
+    block(g, c, RoofFelt, &r.inset(0.31), top, top + 0.06, [0.16, 0.16, 0.17]);
 }
 
 /// A striped canvas awning over a shopfront: a sloped blind, a valance, arms.
@@ -1357,7 +1359,7 @@ pub fn garden_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if park_d > 0.0 {
         let pk = R::new(lr.u0 + 0.5, lr.u1 - 0.5, lr.v0 + 0.5, lr.v0 + park_d);
         if on_lot(c, &pk) {
-            ground(g, f, Dirt, &pk.poly(), LANE_Y, mix(pal.gravel, WHITE, 0.15));
+            ground(g, f, Gravel, &pk.poly(), LANE_Y, mix(pal.gravel, WHITE, 0.15));
             let n = ((pk.w() - 1.0) / 2.6).floor() as i32;
             let cols: Vec<Option<[f32; 3]>> = (0..n).map(|_| coin(&mut d, 0.45).then(|| pick(&mut d, &pal.car_colors))).collect();
             g.lod(Lod::Mid, |g| {
@@ -1564,9 +1566,9 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let pal = c.palette;
     let grand = e.form == Some(nd_sim::estate::Form::Mansion);
     let mut p = paint(c, rng);
-    p.roof = Panel;
+    p.roof = Shingles;
     p.roof_c = SLATES[rng.random_range(0..SLATES.len())];
-    if p.wall == Wood || p.wall == Concrete {
+    if p.wall == Siding || p.wall == Concrete {
         p.wall = Brick;
         p.wall_c = p.brick;
     }
@@ -1699,12 +1701,12 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let gravel = mix(pal.gravel, WHITE, 0.25);
     let drive = plot.rect(-1.8, 1.8, 0.6, (k0 - 6.0).max(1.0));
     if on_lot(c, &drive) {
-        ground(g, f, Dirt, &drive.poly(), DRIVE_Y, gravel);
+        ground(g, f, Gravel, &drive.poly(), DRIVE_Y, gravel);
     }
     let cc = plot.at(0.0, k0 - 6.0);
     let circle = ngon(cc.x, cc.y, 5.5, 18, 0.0);
     if poly_inside(c, &circle) && k0 > 10.0 {
-        ground(g, f, Dirt, &circle, DRIVE_Y + 0.003, gravel);
+        ground(g, f, Gravel, &circle, DRIVE_Y + 0.003, gravel);
         ground(g, f, Foliage, &ngon(cc.x, cc.y, 2.2, 14, 0.0), PATH_Y, mul(p.lawn, 1.1));
         tree_in(g, f, pal, cc, 5.0, 1.6, p.leaf);
         let col = pick(&mut d, &pal.car_colors);
@@ -1770,7 +1772,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                 let k = bk0 + (i as f32 + 0.5) * (bk1 - bk0) / beds as f32;
                 let bed = plot.rect(bs0, bs1, k - 0.6, k + 0.6);
                 if on_lot(c, &bed) {
-                    ground(g, f, Dirt, &bed.poly(), BED_Y, mul(pal.dirt, 0.75));
+                    ground(g, f, Mulch, &bed.poly(), BED_Y, mul(pal.dirt, 0.75));
                     let leaf = mul(p.leaf, 1.1);
                     g.lod(Lod::Mid, |g| {
                         let n = ((bs1 - bs0) / 1.0) as i32;
@@ -1822,7 +1824,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
             }
             let dr = plot.rect(gs - 5.0, gs + 5.0, k0 - 4.0, k0 + 0.9);
             if on_lot(c, &dr) {
-                ground(g, f, Dirt, &dr.poly(), DRIVE_Y, gravel);
+                ground(g, f, Gravel, &dr.poly(), DRIVE_Y, gravel);
             }
         }
     }

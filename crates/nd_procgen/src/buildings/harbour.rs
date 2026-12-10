@@ -228,10 +228,11 @@ pub(super) fn gabled(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_
 /// `p(a, y, b)` turns the roof's own coordinates into world points.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, sd: f32, fascia: [f32; 3]) {
-    let m = g.part(Matte);
     // 13 mm out from the slope's edge, off any wall that stands under it.
     let be = be + sd * 0.013;
-    m.quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
+    // [r36-tex] The fascia is painted timber.
+    g.part(Trim).quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
+    let m = g.part(Matte);
     // The gutter: a box hung on the fascia (top, outer face, bottom, ends).
     let (g0, g1) = (be + sd * 0.01, be + sd * 0.13);
     let (y0, y1) = (ye - 0.14, ye - 0.03);
@@ -254,7 +255,8 @@ pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out
 /// gable faces. Four triangles.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verge_board(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a: f32, sa: f32, be: f32, ye: f32, bm: f32, yr: f32, col: [f32; 3]) {
-    let m = g.part(Matte);
+    // [r36-tex] Painted timber.
+    let m = g.part(Trim);
     let a1 = a + sa * 0.022;
     let (top, drop) = (0.012, 0.21);
     m.quad_facing([p(a1, ye + top, be), p(a1, yr + top, bm), p(a1, yr - drop, bm), p(a1, ye - drop, be)], out, rgba(col));

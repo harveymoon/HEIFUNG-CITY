@@ -1,0 +1,8 @@
+[package]
+name = "nd_textures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The CC0 photo texture sets of HEIFUNG://CITY, embedded (built by tools/textures/textures.py)"
+
+[dependencies]

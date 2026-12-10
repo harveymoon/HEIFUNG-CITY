@@ -192,7 +192,7 @@ pub fn scatter_nature(cfg: &TerrainConfig, palette: &Palette, seed: u64, clear: 
             let leaf = palette.foliage;
             let tuft = |g: &mut Geometry, c: [f32; 3], r: f32| {
                 let rot = tint * std::f32::consts::TAU;
-                g.part(Surface::Foliage).ground_polygon(&ngon(x, z, r, 6, rot), y + 0.12, rgba(c));
+                g.part(Surface::Lawn).ground_polygon(&ngon(x, z, r, 6, rot), y + 0.12, rgba(c));
             };
             // [sc-nature] Lone trees at grown sizes (whole height, crown
             // radius; the same sources as `forest::size_of`'s open-grown

@@ -69,7 +69,7 @@ fn flat_top(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, col: [f32; 3]) {
     cornice(g, c, poly, h + 0.86, 0.12, 0.08, Stone, LIMESTONE);
     let roof = offset_poly(poly, 0.32);
     if roof.len() >= 3 {
-        ground(g, &c.frame, Concrete, &roof, h + 0.03, [0.15, 0.14, 0.14]);
+        ground(g, &c.frame, RoofFelt, &roof, h + 0.03, [0.15, 0.14, 0.14]);
     }
 }
 
@@ -284,7 +284,7 @@ pub fn brownstone(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, mansion: bool) 
     }
     let poly = row.poly();
     parapet(g, c, &poly, h, 0.5, 0.3, Stone, mul(stone, 0.9));
-    ground(g, &c.frame, Concrete, &offset_poly(&poly, 0.32), h + 0.03, [0.15, 0.14, 0.14]);
+    ground(g, &c.frame, RoofFelt, &offset_poly(&poly, 0.32), h + 0.03, [0.15, 0.14, 0.14]);
     for face in [row.left(), row.right()] {
         if face.len > 3.0 {
             downpipes(g, c, rng, &face, h);
@@ -492,7 +492,7 @@ pub fn pre_war_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // On the roof: a brick tank house with the water tower on it.
     parapet(g, c, &poly, h, 1.0, 0.35, Stone, mul(LIMESTONE, 0.9));
-    ground(g, f, Concrete, &offset_poly(&poly, 0.36), h + 0.03, [0.15, 0.14, 0.14]);
+    ground(g, f, RoofFelt, &offset_poly(&poly, 0.36), h + 0.03, [0.15, 0.14, 0.14]);
     let th = R::new(r.c().x - 3.0, r.c().x + 3.0, r.c().y, r.c().y + 5.0);
     if r.w() > 12.0 && r.d() > 12.0 {
         block(g, c, Brick, &th, h, h + 4.0, mul(pt.brick, 0.9));

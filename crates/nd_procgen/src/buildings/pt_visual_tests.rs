@@ -109,7 +109,8 @@ fn a_big_low_garden_tower_is_a_garden_courtyard() {
     let top = g.get(Surface::Plaster).positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
     assert!(top > 8.0 && top < 20.0, "a 3-floor garden court stands {top:.1} m");
     // Planting on the roofs.
-    let roof_green = g.get(Surface::Foliage).positions.iter().filter(|p| p[1] > top - 0.5).count();
+    // [r36-tex] Lawns laid flat are `Lawn`; shrubs stay `Foliage`.
+    let roof_green = [Surface::Foliage, Surface::Lawn].iter().flat_map(|&s| g.get(s).positions.iter()).filter(|p| p[1] > top - 0.5).count();
     assert!(roof_green > 20, "only {roof_green} planted vertices on the roofs");
     // And a courtyard: the centre of the lot is open to the sky.
     let mid = poly_center(&c.poly);

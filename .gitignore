@@ -11,3 +11,5 @@ parcels*.txt
 /docs/reference
 /assets/brand/candidates/a
 /assets/brand/candidates/b
+__pycache__/
+*.pyc

@@ -296,7 +296,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
             }
             // [r12-grime] Walls with the weathering channel wear it
             // (`weathering::apply_weathering`).
-            if weathered {
+            if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
             e.id()
@@ -308,7 +308,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in r.far_meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, DrawnTris(tris as u32), range.clone(), LodCell { cell: super::far_lod::cell_of(r.key.0), far: true }));
-            if weathered {
+            if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
             entities.push(e.id());
@@ -320,7 +320,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
-            if weathered {
+            if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
             entities.push(e.id());

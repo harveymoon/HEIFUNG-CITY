@@ -130,6 +130,6 @@ pub use palette::Palette;
 pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};
 pub use detail::DetailBand;
 pub use terrain::{build_far_ground, build_terrain, flat_height, scatter_nature, terrain_height, TerrainConfig};
-pub use textures::{generate as generate_texture, mip_chain, roughness_map, Texture};
+pub use textures::{anti_tiling, mip_chain, texture_set, GROUND_SETS};
 pub use vacant::{generate_backland, generate_vacant};
 pub use vehicles::{vehicle_mesh, VehicleMesh};

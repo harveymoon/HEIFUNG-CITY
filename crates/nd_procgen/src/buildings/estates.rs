@@ -58,7 +58,8 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, cu: f32, cv: f32, hw: f3
     let eaves = offset_poly(&p, -0.45);
     if eaves.len() == 4 {
         extrude(g, f, Matte, &eaves, top, top + 0.12, mul(roof, 0.8));
-        loft(g, f, Surface::Panel, &eaves, &ridge(&eaves), top + 0.12, top + 0.12 + pitch, roof);
+        // [r36-tex] Asphalt shingles.
+        loft(g, f, Surface::Shingles, &eaves, &ridge(&eaves), top + 0.12, top + 0.12 + pitch, roof);
     }
     let mut spec = WindowSpec::from_ctx(c);
     spec.w = 1.3;
@@ -187,7 +188,7 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let (w, d) = (c.fw, c.fd);
     // The lane up the middle.
     let lane = fit_inside(c, &rect(0.0, 0.0, 2.2, d * 0.5));
-    ground(g, f, Paving, &lane, 0.05, mul(GRAVEL, 0.8));
+    ground(g, f, Gravel, &lane, 0.05, mul(GRAVEL, 0.8));
     let pastel = [[0.78, 0.74, 0.62], [0.62, 0.72, 0.74], [0.80, 0.70, 0.66], [0.70, 0.76, 0.64], [0.86, 0.84, 0.80]];
     let side_w = (w * 0.5 - 2.6).max(3.0);
     let per = ((d - 2.0) / 7.0).floor().max(1.0) as i32;
@@ -270,7 +271,7 @@ pub fn huts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !poly_inside(c, &ring) {
             continue;
         }
-        let wall = if rng.random_bool(0.5) { (Plaster, mul(pick(rng, &pal.plaster), 0.75)) } else { (Wood, mul(pal.wood, 0.85)) };
+        let wall = if rng.random_bool(0.5) { (Stucco, mul(pick(rng, &pal.plaster), 0.75)) } else { (Siding, mul(pal.wood, 0.85)) };
         extrude(g, f, wall.0, &ring, 0.0, 2.0, wall.1);
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.5, 10, 0.0), &ngon(p.x, p.y, 0.15, 10, 0.0), 2.0, 3.8, thatch);
         // The door faces the fire.
@@ -326,8 +327,8 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let hu = cu - if garage { 1.6 } else { 0.0 };
         let wall = match c.tier {
             Tier::Low => (Panel, mul(pick(rng, &pal.plaster), 0.8)),
-            Tier::Mid => if rng.random_bool(0.5) { (Brick, pick(rng, &pal.brick)) } else { (Plaster, pick(rng, &pal.plaster)) },
-            Tier::High => (Plaster, mix(pick(rng, &pal.plaster), WHITE, 0.4)),
+            Tier::Mid => if rng.random_bool(0.5) { (Brick, pick(rng, &pal.brick)) } else { (Stucco, pick(rng, &pal.plaster)) },
+            Tier::High => (Stucco, mix(pick(rng, &pal.plaster), WHITE, 0.4)),
         };
         let Some(h) = house(g, c, rng, hu, cv, hw, hd, 0.0, storeys, wall, roof, 1.8) else { continue };
         let hc = poly_center(&h);
@@ -343,7 +344,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let front_v = -d * 0.5;
                 let gfront = gp.iter().map(|p| p.y).fold(f32::MAX, f32::min);
                 let drive = fit_inside(c, &rect(right + 2.0, (front_v + gfront) * 0.5, 1.5, ((gfront - front_v) * 0.5).max(0.5)));
-                ground(g, f, Paving, &drive, 0.05, mul(pal.paving, 1.05));
+                ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.05));
                 car(g, c, rng, Vec2::new(right + 2.0, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
             }
         } else if c.tier != Tier::Low || rng.random_bool(0.4) {
@@ -424,7 +425,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     let yard_poly = yard(g, c, 0.2, Foliage, LAWN_RICH);
     let (w, d) = (c.fw, c.fd);
-    let wall = (Plaster, mix(pick(rng, &pal.plaster), CREAM, 0.6));
+    let wall = (Stucco, mix(pick(rng, &pal.plaster), CREAM, 0.6));
     let roof = [0.22, 0.20, 0.22];
     let hw = (w * 0.26).clamp(6.0, 13.0);
     let hd = (d * 0.2).clamp(5.0, 9.0);
@@ -458,7 +459,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if poly_inside(c, &gp) {
         extrude(g, f, wall.0, &gp, 0.0, 3.0, wall.1);
         let ge = offset_poly(&gp, -0.4);
-        loft(g, f, Panel, &ge, &ridge(&ge), 3.0, 4.6, roof);
+        loft(g, f, Shingles, &ge, &ridge(&ge), 3.0, 4.6, roof);
         let gf = c.front_face(&gp);
         // Up to three doors, as many as the wing's face holds once fitted.
         let n = ((gf.len - 0.4) / 2.9).floor().clamp(0.0, 3.0) as i32;
@@ -487,7 +488,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let patio = fit_inside(c, &rect(0.0, pool_v, (hw * 0.8).min(9.0), 3.6));
     let pool_w = (hw * 1.1).min(12.0);
     if poly_inside(c, &patio) && poly_inside(c, &rect(0.0, pool_v, pool_w * 0.5 + 0.9, 2.6)) {
-        ground(g, f, Paving, &patio, 0.06, mul(pal.paving, 1.25));
+        ground(g, f, Pavers, &patio, 0.06, mul(pal.paving, 1.25));
         pool(g, c, 0.0, pool_v, pool_w, 3.4);
         for k in -2..=2 {
             f.bx(g, Panel, k as f32 * 1.6, 0.35, pool_v - 2.8, Vec3::new(0.7, 0.3, 1.8), WHITE);
@@ -586,10 +587,10 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front_v = -d * 0.5 + 0.5;
     let fore_v = mc.y - hd - 7.0;
     let drive = fit_inside(c, &rect(0.0, (front_v + fore_v) * 0.5, 2.6, ((fore_v - front_v) * 0.5).max(1.0)));
-    ground(g, f, Paving, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
+    ground(g, f, Gravel, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
     let court = ngon(0.0, fore_v, 7.5, 20, 0.0);
     if poly_inside(c, &court) {
-        ground(g, f, Paving, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
+        ground(g, f, Gravel, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 2.6, 16, 0.0), 0.0, 0.6, WHITE);
         extrude(g, f, Glow, &ngon(0.0, fore_v, 2.2, 16, 0.0), 0.6, 0.65, mul(pal.water, 0.9));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 0.35, 8, 0.0), 0.6, 2.6, WHITE);
@@ -615,7 +616,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if garden_d > 8.0 {
         let gw = (w * 0.5 - 4.0).min(28.0);
         let gpoly = fit_inside(c, &rect(-gw * 0.35, back_v + garden_d * 0.5, gw * 0.55, garden_d * 0.5));
-        ground(g, f, Paving, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
+        ground(g, f, Gravel, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
         let gc = poly_center(&gpoly);
         for i in -1..=1 {
             for j in -1..=1 {

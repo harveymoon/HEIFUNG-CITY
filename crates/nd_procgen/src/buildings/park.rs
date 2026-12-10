@@ -166,7 +166,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parks] (D5) A nature preserve: meadow, a trail, woodland.
     if layout.preserve {
         wild(g, c, rng, &park, &lawn);
-        for s in [Foliage, Dirt, Paving, Stone] {
+        for s in [Foliage, Lawn, Dirt, Paving, Stone] {
             g.part(s).subdivide_flat(6.0, 0.2);
         }
         return;
@@ -199,7 +199,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // lifted at its four corners stood half a metre proud of the slope (or
     // under it) mid-lot, and the people and cars on it, set on the ground
     // as drawn, sank into it or hovered.
-    for s in [Foliage, Dirt, Paving, Stone, Asphalt] {
+    for s in [Foliage, Lawn, Dirt, Paving, Stone, Asphalt] {
         g.part(s).subdivide_flat(6.0, 0.2);
     }
 }
@@ -334,7 +334,8 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
     let spots = park.layout.nature.clone().unwrap_or_default();
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     // ── the ground: meadow and trails, draped on the hillside ────────────
-    let start: Vec<usize> = [Foliage, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
+    // [r36-tex] Lawns laid flat are `Lawn`.
+    let start: Vec<usize> = [Foliage, Lawn, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
     ground_plain(g, f, Foliage, lawn, 0.0, lawn_colour(pal, 0.45, 0.66));
     let trail = rgba(mul(pal.dirt, 0.85));
     for path in &park.layout.paths {
@@ -350,7 +351,7 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
             g.part(Dirt).ground_polygon(&blob, 0.03, rgba(mul(pal.gravel, 0.9)));
         }
     }
-    for (k, s) in [Foliage, Dirt].into_iter().enumerate() {
+    for (k, s) in [Foliage, Lawn, Dirt].into_iter().enumerate() {
         let m = g.part(s);
         m.subdivide_flat(2.5, 0.2);
         for p in m.positions[start[k]..].iter_mut() {
@@ -1085,7 +1086,7 @@ fn feature(g: &mut Geometry, rng: &mut impl Rng, park: &Park, s: &ParkFeatureSlo
         ParkFeature::FlowerBed => flower_bed(g, rng, w, r, pal),
         ParkFeature::Statue => statue(g, park, w, r, yaw, pal),
         ParkFeature::DogRun => dog_run(g, w, r, yaw, pal),
-        ParkFeature::Lawn => g.part(Foliage).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
+        ParkFeature::Lawn => g.part(Lawn).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
         ParkFeature::CommunityCentre => community_centre(g, rng, park, w, r, yaw, pal),
         ParkFeature::Cafe => cafe(g, rng, park, w, r, yaw, pal),
         ParkFeature::Toilets => toilets(g, park, w, r, yaw, pal),
@@ -1696,7 +1697,7 @@ fn sports_pitch(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f
     let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
     let low = park.tier == Tier::Low;
     let turf = if low { mul(pal.dirt, 1.0) } else { mul(pal.foliage, 1.25) };
-    g.part(if low { Dirt } else { Foliage }).ground_polygon(&rect_world(w, hw + 1.0, hd + 1.0, yaw), 0.047, rgba(mul(turf, 0.92)));
+    g.part(if low { Dirt } else { Lawn }).ground_polygon(&rect_world(w, hw + 1.0, hd + 1.0, yaw), 0.047, rgba(mul(turf, 0.92)));
     // Mown stripes.
     if !low {
         let stripes = 8;
@@ -1705,7 +1706,7 @@ fn sports_pitch(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f
                 continue;
             }
             let c = w + d * (-hw + (k as f32 + 0.5) * (2.0 * hw / stripes as f32));
-            g.part(Foliage).decal(Vec3::new(c.x, 0.052, c.y), n3, d3, hd * 2.0, 2.0 * hw / stripes as f32, Vec3::Y, rgba(mul(turf, 1.08)));
+            g.part(Lawn).decal(Vec3::new(c.x, 0.052, c.y), n3, d3, hd * 2.0, 2.0 * hw / stripes as f32, Vec3::Y, rgba(mul(turf, 1.08)));
         }
     }
     let line = if low { mul(pal.chalk, 0.6) } else { pal.chalk };
