@@ -27,6 +27,7 @@
 //! braces, awnings, cabanas, mopeds' bodies and plant are mid detail;
 //! rails, smears, loungers, wheels and window frames near.
 
+use crate::trees::Species;
 use super::glasscampus::{curtain_block, lamp, night_box, rails, roof_plant};
 use super::kit::*;
 use super::parts::*;
@@ -768,7 +769,7 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
                 continue;
             }
             f.bx(g, Concrete, p.x, y + 0.5, p.y, Vec3::new(1.0, 0.65, 1.0), mul(SPANDRELS[0], 1.4));
-            tree_kind(g, f.to_world(p.x, p.y), y + 0.8, TreeKind::Palm, 2.6, 1.0, pal.bark, mul(pal.foliage, 0.9 - 0.25 * c.wear));
+            crate::trees::tree(g, f.to_world(p.x, p.y), y + 0.8, Species::Palm, 2.6, 1.0, pal.bark, mul(pal.foliage, 0.9 - 0.25 * c.wear));
         }
     });
     // Pool lights along the coping after dark.
@@ -1102,8 +1103,8 @@ pub fn sky_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                     // [sc-nature] [tree-size] Planter trees (PLANTER_TREE_H),
                     // crowns 1 m off the penthouse glass and within their
                     // share of the bed.
-                    let room = (pent.v0 - p.y - crate::climate::FACADE_CLEAR).min(bed.w() / k as f32 * 0.5);
-                    tree_kind(g, f.to_world(p.x, p.y), py + 0.1, TreeKind::Round, PLANTER_TREE_H, PLANTER_TREE_R.min(room.max(0.6)), pal.bark, mul(pal.foliage, 1.0 - 0.2 * c.wear));
+                    let room = (pent.v0 - p.y - crate::trees::FACADE_CLEAR).min(bed.w() / k as f32 * 0.5);
+                    crate::trees::tree(g, f.to_world(p.x, p.y), py + 0.1, Species::Broadleaf, PLANTER_TREE_H, PLANTER_TREE_R.min(room.max(0.6)), pal.bark, mul(pal.foliage, 1.0 - 0.2 * c.wear));
                 }
             });
         }

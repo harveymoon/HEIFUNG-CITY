@@ -15,6 +15,7 @@
 //! umbrellas and loungers, swimmers in the water off them, and a sign and
 //! tape when industry has fouled them.
 
+use crate::trees::Species;
 use super::parts::*;
 use super::kit::clip_box;
 use super::kit::{block, fit, flagpole, pane_row, table, R};
@@ -113,7 +114,7 @@ fn palm(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32) {
         return;
     }
     let w = c.frame.to_world(p.x, p.y);
-    tree_kind(g, w, 0.0, TreeKind::Palm, h, h * 0.55, c.palette.bark, mul(c.palette.foliage, 1.1));
+    crate::trees::tree(g, w, 0.0, Species::Palm, h, h * 0.55, c.palette.bark, mul(c.palette.foliage, 1.1));
 }
 
 /// A tiki torch: a pole and a flame that glows.
@@ -745,7 +746,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
             // [sc-nature] Beach coconut palms 10-18 m (grown Cocos nucifera
             // 20-30 m, Chan & Elevitch 2006; younger on a beach the city
             // keeps). Were 6.5-8.5 m.
-            tree_kind(g, p, 0.0, TreeKind::Palm, 10.0 + (h % 9) as f32, 3.6, pal.bark, mul(pal.foliage, 1.1));
+            crate::trees::tree(g, p, 0.0, Species::Palm, 10.0 + (h % 9) as f32, 3.6, pal.bark, mul(pal.foliage, 1.1));
         }
     }
 }

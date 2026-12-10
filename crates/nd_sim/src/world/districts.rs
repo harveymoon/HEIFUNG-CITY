@@ -159,6 +159,22 @@ impl World {
         Ok(())
     }
 
+    /// [r34-trees] District `id`'s 'keep trees' dial (0..1; `None`: its
+    /// story's or by land use, `World::keep_trees_share`; 0 is the city
+    /// story). Its built lots are redrawn with the trees they keep.
+    pub fn set_district_keep_trees(&mut self, id: u16, keep: Option<f32>) -> Result<(), String> {
+        let d = self.districts.get_story_mut(id).ok_or_else(|| format!("no district {id}"))?;
+        d.keep_trees = keep.map(|k| k.clamp(0.0, 1.0));
+        let changed: Vec<crate::BuildingId> = self
+            .lots
+            .iter()
+            .filter(|(lid, _)| self.district_of_lot(*lid).is_some_and(|d| d.id == id))
+            .filter_map(|(_, l)| l.building)
+            .collect();
+        self.events.extend(changed.into_iter().map(SimEvent::BuildingChanged));
+        Ok(())
+    }
+
     /// [r25-stories] District `id`'s own mall bias (`None`: its story's).
     pub fn set_district_mall_bias(&mut self, id: u16, bias: Option<f32>) -> Result<(), String> {
         let d = self.districts.get_mut(id).ok_or_else(|| format!("no district {id}"))?;

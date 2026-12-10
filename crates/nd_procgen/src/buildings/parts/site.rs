@@ -53,27 +53,13 @@ pub const PLANTER_TREE_R: f32 = 1.2;
 /// mild, palms, conifers or birches elsewhere), sized by [`lot_tree_size`].
 pub fn tree_in(g: &mut Geometry, f: &Frame, pal: &crate::palette::Palette, p: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
     let (h, rr) = lot_tree_size(h, canopy);
-    crate::climate::climate_tree(g, pal, f.to_world(p.x, p.y), h, rr, leaf);
+    crate::trees::climate_tree(g, pal, f.to_world(p.x, p.y), h, rr, leaf);
 }
 
+/// A round tree on the lot at lot-local `p`, sized by [`lot_tree_size`].
 pub fn tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    tree_world(g, f.to_world(p.x, p.y), h, canopy, bark, leaf);
-}
-
-/// [r13-detail] The tree family lives in the shared prop library.
-pub use crate::props::TreeKind;
-
-/// A round tree on the ground at a world point, sized by [`lot_tree_size`].
-pub fn tree_world(g: &mut Geometry, w: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let (h, rr) = lot_tree_size(h, canopy);
-    tree_kind(g, w, 0.0, TreeKind::Round, h, rr, bark, leaf);
-}
-
-/// Any tree, standing on ground at height `y` at a world point
-/// ([`crate::props::tree`]).
-#[allow(clippy::too_many_arguments)]
-pub fn tree_kind(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    crate::props::tree(g, w, y, kind, h, canopy, bark, leaf);
+    crate::trees::tree(g, f.to_world(p.x, p.y), 0.0, crate::trees::Species::Broadleaf, h, rr, bark, leaf);
 }
 
 pub fn lamp_post(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, glow: [f32; 3]) {

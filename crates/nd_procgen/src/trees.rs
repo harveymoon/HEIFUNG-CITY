@@ -1,0 +1,1199 @@
+//! [r34-trees] The one tree builder: every plant the game draws (street,
+//! garden, park, forest and the styles' looks) is built here, from one
+//! species family ([`Species`]), sized in real metres (`h` the whole height,
+//! `canopy` the crown's radius). The callers choose the species (or a role,
+//! [`Role`], and the climate picks it: [`pick`]) and the size; the shapes
+//! live only here:
+//!
+//! - [`tree`]: a plant standing at a world point. The crown's clump and
+//!   the trunk are in the base mesh (they read from afar); the main limbs
+//!   near detail; the small lobes, the twigs, a fig's buttresses and a
+//!   palm's dead fronds close detail;
+//! - [`pruned`]: a street tree cut back from the facade and lifted over the
+//!   traffic ([`street_tree`] picks it);
+//! - [`far`]: a few-triangle silhouette of the same plant (the forest's far
+//!   tiles);
+//! - [`climate_tree`], [`park_tree`] and [`street_tree`]: the species for
+//!   the palette's climate and the tree's place.
+//!
+//! [r34-trees] Realism (Harvey 2026-12-08, "better tree realism"; art
+//! direction "stylised, gritty, not cartoonish"): a broadleaf crown is a
+//! clump of lumpy lobes (a main mass and two to four smaller ones round
+//! it, each shaded darker underneath), not one blob; the trunk tapers from
+//! a flared foot to a fork and its main limbs reach up into the lobes;
+//! each species has its own build: a spreading low-forked oak, a tall
+//! plane with mottled bark, a narrow pale birch, a dense dark fig with
+//! buttress roots, a banyan's umbrella with aerial roots, a pine's bare
+//! trunk under a flat crown, a curved palm with a skirt of dead fronds, a
+//! flat-topped acacia, a Joshua-tree yucca. Real sizes (a grown street
+//! tree 8-15 m, a forest conifer 20-30 m) are the callers'.
+//!
+//! Directions (lean, branches, turn of the crown) come from the position,
+//! so no RNG is drawn: callers that place thousands of trees keep their
+//! streams stable.
+
+use crate::buildings::kit::{ball_profile, revolve, Axis};
+use crate::buildings::Frame;
+use crate::climate::Flora;
+use crate::color::{mix, mul, rgba};
+use crate::mesh::MeshData;
+use crate::palette::Palette;
+use crate::surface::{Geometry, Lod, Surface};
+use glam::{Vec2, Vec3};
+use nd_sim::hash::mix as hmix;
+use nd_sim::hash::mix01 as h01;
+use std::f32::consts::TAU;
+use Surface::{Foliage, Wood};
+
+/// A plant's turn (radians) from its place: no RNG.
+fn turn_of(w: Vec2) -> f32 {
+    crate::hash::hash01_sin(w) * TAU
+}
+
+/// A plant's hash seed from its place.
+fn seed_of(w: Vec2) -> u64 {
+    hmix(w.x.to_bits() as u64, w.y.to_bits() as u64)
+}
+
+/// Every kind of plant the game draws: one family for every caller (the
+/// street and garden tree, the park's, the forest's and the styles' looks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Species {
+    /// A round-crowned broadleaf (a lime, a maple): the street, garden and
+    /// park tree.
+    Broadleaf,
+    /// A spreading oak: low fork, thick trunk, a crown wider than tall.
+    Oak,
+    /// A London plane: tall, mottled bark, a high round crown (the street
+    /// tree of temperate cities).
+    Plane,
+    /// A birch: slender, pale bark banded dark, a narrow crown.
+    Birch,
+    /// A fig: a dense dark dome on a buttressed trunk (tropical streets).
+    Fig,
+    /// A banyan: a wide umbrella on several stems and aerial roots.
+    Banyan,
+    /// A spruce or fir: tiers of drooping skirts.
+    Conifer,
+    /// A pine: a long bare trunk, red-brown up top, a flat crown.
+    Pine,
+    /// Leaning, curving trunk with a crown of fronds.
+    Palm,
+    /// Flat-crowned dry-country tree.
+    Acacia,
+    /// A Joshua-tree yucca: a stout trunk forking into arms tipped with
+    /// spiky tufts.
+    Yucca,
+    /// Bare tapering trunk with a few branches, no canopy.
+    Dead,
+    /// A columnar cactus with two arms (`canopy` the stem's radius).
+    Cactus,
+    /// A shrub (`canopy` its radius).
+    Bush,
+    /// A slim trunk and a smooth round crown (`canopy` its radius): the
+    /// clipped garden tree of the dome and capsule looks.
+    Ball,
+}
+
+impl Species {
+    /// Drawn with a lobed broadleaf crown ([`lobed`]).
+    pub fn is_lobed(self) -> bool {
+        matches!(self, Species::Broadleaf | Species::Oak | Species::Plane | Species::Birch | Species::Fig | Species::Banyan | Species::Pine | Species::Acacia)
+    }
+}
+
+/// Where a planted tree stands, for [`pick`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// In the kerbside strip of a street.
+    Street,
+    /// In a garden, a yard, a forecourt, a courtyard.
+    Garden,
+    /// On a park's lawns and avenues.
+    Park,
+}
+
+/// [r34-trees] The species of a planted tree for the climate and its
+/// place, `r` a 0..1 hash. Street trees are what cities plant: planes and
+/// limes in temperate streets, figs and palms in the tropics, palms and
+/// shade trees in dry cities, birches where it is cold (conifers are
+/// almost never street trees: Sjöman et al. 2012). Parks grow oaks and
+/// broadleaves (banyans and figs in the tropics, acacias and palms in dry
+/// country); gardens a mix.
+pub fn pick(flora: Flora, role: Role, r: f32) -> Species {
+    use Species::*;
+    match (flora, role) {
+        (Flora::Leafy, Role::Street) => if r < 0.45 { Plane } else if r < 0.88 { Broadleaf } else { Oak },
+        (Flora::Leafy, Role::Garden) => if r < 0.55 { Broadleaf } else if r < 0.72 { Birch } else if r < 0.9 { Oak } else { Plane },
+        (Flora::Leafy, Role::Park) => if r < 0.4 { Oak } else if r < 0.72 { Broadleaf } else if r < 0.86 { Plane } else { Birch },
+        (Flora::Palms, Role::Street) => if r < 0.5 { Palm } else if r < 0.85 { Fig } else { Broadleaf },
+        (Flora::Palms, Role::Garden) => if r < 0.55 { Palm } else if r < 0.8 { Broadleaf } else { Fig },
+        (Flora::Palms, Role::Park) => if r < 0.35 { Palm } else if r < 0.6 { Banyan } else if r < 0.82 { Fig } else { Broadleaf },
+        (Flora::Dry, Role::Street) => if r < 0.4 { Palm } else { Broadleaf },
+        (Flora::Dry, Role::Garden) => if r < 0.3 { Palm } else if r < 0.45 { Acacia } else { Broadleaf },
+        (Flora::Dry, Role::Park) => if r < 0.3 { Palm } else if r < 0.55 { Acacia } else if r < 0.62 { Yucca } else { Broadleaf },
+        (Flora::Conifers, Role::Street) => Birch,
+        (Flora::Conifers, _) => if r < 0.6 { Conifer } else { Birch },
+        (Flora::Moss, _) => if r < 0.5 { Conifer } else { Birch },
+    }
+}
+
+/// The pale bark a birch is drawn with, whatever bark the caller has.
+pub const BIRCH_BARK: [f32; 3] = [0.6, 0.58, 0.54];
+
+/// [r34-trees] A species' leaf colour from the palette's foliage: oaks and
+/// figs darker, planes and birches yellower, pines blue-green.
+pub fn leaf_tint(sp: Species, leaf: [f32; 3]) -> [f32; 3] {
+    match sp {
+        Species::Oak => mul(mix(leaf, [0.16, 0.24, 0.09], 0.25), 0.88),
+        Species::Plane => mix(leaf, [0.36, 0.44, 0.15], 0.22),
+        Species::Birch => mix(leaf, [0.38, 0.48, 0.14], 0.3),
+        Species::Fig => mul(mix(leaf, [0.08, 0.2, 0.08], 0.3), 0.8),
+        Species::Banyan => mul(leaf, 0.82),
+        Species::Pine => mul(mix(leaf, [0.1, 0.2, 0.15], 0.45), 0.85),
+        Species::Yucca => mix(leaf, [0.32, 0.36, 0.2], 0.5),
+        _ => leaf,
+    }
+}
+
+/// Any tree, standing on ground at height `y` at a world point. Branch and
+/// lean directions come from the position so no RNG is consumed: callers
+/// that place thousands of trees keep their streams stable.
+#[allow(clippy::too_many_arguments)]
+pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let leaf = leaf_tint(kind, leaf);
+    if kind.is_lobed() {
+        lobed(g, w, y, kind, h, canopy, Vec2::ZERO, 0.0, bark, leaf);
+        return;
+    }
+    match kind {
+        Species::Yucca => yucca(g, w, y, h, canopy, bark, leaf),
+        Species::Cactus => {
+            let (col, c) = (rgba(leaf), canopy);
+            let m = g.part(Foliage);
+            m.cylinder(w, c, c * 0.85, y, y + h, 7, col);
+            for k in 0..2 {
+                let a = turn_of(w) * 0.955 + k as f32 * 2.6;
+                let d = Vec3::new(a.cos(), 0.0, a.sin());
+                let y0 = y + h * (0.35 + 0.15 * k as f32);
+                let elbow = Vec3::new(w.x, y0, w.y) + d * (c + 0.5);
+                m.beam(Vec3::new(w.x, y0, w.y), elbow, c * 0.9, col);
+                m.beam(elbow, elbow + Vec3::Y * (h * 0.3), c * 0.8, col);
+            }
+        }
+        Species::Bush => {
+            // [r34-trees] (fix pass 2) A clump of two or three lumpy lobes
+            // sitting on the ground (it was a cut gem: a six-sided double
+            // frustum); the side lobes near detail.
+            let seed = seed_of(w);
+            let (rx, ry) = (canopy.max(0.3), (h * 0.5).max(0.2));
+            let c = Vec3::new(w.x, y + ry * 0.85, w.y);
+            let crown = (c, rx, ry);
+            g.lod(Lod::Base, |g| lobe(g.part(Foliage), c, rx * 0.8, ry, hmix(seed, 1), 4, mul(leaf, 0.95), crown));
+            let turn = turn_of(w);
+            let n = 2 + (h01(seed, 3) > 0.5) as usize;
+            g.lod(Lod::Near, |g| {
+                for k in 0..n {
+                    let a = turn + k as f32 * TAU / n as f32;
+                    let lc = Vec3::new(w.x + a.cos() * rx * 0.55, y + ry * 0.6, w.y + a.sin() * rx * 0.55);
+                    lobe(g.part(Foliage), lc, rx * 0.5, ry * 0.65, hmix(seed, 10 + k as u64), 5, mul(leaf, 0.85 + 0.15 * h01(seed, 20 + k as u64)), crown);
+                }
+            });
+        }
+        Species::Conifer => {
+            // [sc-nature] Trunk from the height (it was 0.22 m on every
+            // size), the crown no wider than a spruce or fir grows: crown
+            // width 0.25-0.5 x height (young to mature Picea abies / Abies
+            // alba, EUFORGEN species sheets; RHS: 12 m+ tall, 4-8 m spread
+            // at 20-50 years), so a radius of at most 0.25 x height (the
+            // widest, 0.5 x height across; was 0.27, past the source).
+            let canopy = canopy.min(h * 0.25);
+            g.part(Wood).cylinder(w, trunk_radius(h), trunk_radius(h) * 0.55, y, y + h * 0.3, 6, rgba(bark));
+            // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
+            // in points (alternate rim points lower and further in), not a
+            // flat-faceted eight-sided cone.
+            // [r20-scene] (PD1) Three to six tiers by height, each standing well out past the
+            // one above, its skirt drooping, with a shaded underside back to
+            // the trunk: three tiers overlapping by two thirds read from a
+            // few storeys up as one tall, flat-faceted cone (the
+            // photographer's "single-cone trees" by the Hong Kong towers'
+            // park). A tier's points turn with the tree's place, so no RNG.
+            // A tier every 3 m or so of height (three on a small tree, six
+            // on a tall one), so the steps stay a branch's size.
+            let tiers = ((h / 3.0).round() as i32).clamp(3, 6);
+            let gap = 0.74 / tiers as f32;
+            // [sc-nature] The tip at `h`: the top tier's cone rose to
+            // ~1.09 x h, so the near tree stood 9 % over the far one
+            // (`draw_tree_far`, tip at 0.95 h) and over the size asked.
+            let hs = h / (0.24 + gap * (tiers as f32 - 1.0) + gap * 1.75);
+            for k in 0..tiers {
+                let kf = k as f32;
+                let y0 = y + hs * (0.24 + gap * kf);
+                let rr = canopy * (1.0 - 0.72 * kf / tiers as f32);
+                let th = hs * gap * if k == tiers - 1 { 1.75 } else { 1.45 };
+                let rot = 0.3 * kf + w.x * 0.21;
+                let ring = |r_even: f32, r_odd: f32, dy_even: f32, dy_odd: f32| -> Vec<Vec3> {
+                    (0..10)
+                        .map(|i| {
+                            let a = rot + i as f32 * TAU / 10.0;
+                            let (r, dy) = if i % 2 == 0 { (r_even, dy_even) } else { (r_odd, dy_odd) };
+                            Vec3::new(w.x + a.cos() * r, y0 + dy, w.y + a.sin() * r)
+                        })
+                        .collect()
+                };
+                let skirt = ring(rr, rr * 0.78, -0.2 * rr, 0.0);
+                let under = ring(rr * 0.3, rr * 0.3, h * 0.07, h * 0.07);
+                let mid = ring(rr * 0.48, rr * 0.46, th * 0.4, th * 0.4);
+                let tip = ring(rr * 0.05, rr * 0.05, th, th);
+                let leaf_k = rgba(mul(leaf, 1.0 - 0.15 * kf / tiers as f32));
+                let m = g.part(Foliage);
+                // The underside, in the tier's shade: from the trunk out to
+                // the skirt, facing down and out.
+                let shade = rgba(mul(leaf, 0.6));
+                bands(m, &[under, skirt.clone()], |r| (r * 0.35 - Vec3::Y).normalize_or(Vec3::NEG_Y), &[shade, shade]);
+                // The cone, lit as a cone (the tube strip's normals were
+                // flat out from the axis: every tier lit like a column).
+                // The skirt's rim darker than the tier's top, so each tier reads
+                // against the one below it even from above.
+                let (rim, top) = (rgba(mul(leaf, 0.74)), rgba(mul(leaf, 1.08 - 0.15 * kf / tiers as f32)));
+                bands(m, &[skirt, mid, tip], |r| (r * th + Vec3::Y * rr).normalize_or(Vec3::Y), &[rim, leaf_k, top]);
+            }
+        }
+        Species::Palm => palm(g, w, y, h, canopy, bark, leaf),
+        Species::Dead => {
+            // A snag: a tapering trunk, a few bare limbs (more up close),
+            // a broken top.
+            let s = seed_of(w);
+            let r = |k: u64| h01(s, k);
+            let lean = Vec2::from_angle(r(1) * TAU) * h * 0.03;
+            let top = Vec3::new(w.x + lean.x, y + h, w.y + lean.y);
+            limb(g.part(Wood), Vec3::new(w.x, y - 0.1, w.y), top, trunk_radius(h) * 0.9, 0.06, 5, rgba(bark));
+            let n = 2 + (r(2) * 2.99) as usize;
+            for k in 0..n {
+                let a = r(3) * TAU + k as f32 * 2.1;
+                let len = (h * (0.22 + 0.12 * r(10 + k as u64))).clamp(0.8, 3.0);
+                let t = 0.5 + 0.4 * k as f32 / n as f32;
+                let from = Vec3::new(w.x, y, w.y).lerp(top, t);
+                let to = from + Vec3::new(a.cos() * len, len * 0.65, a.sin() * len);
+                let near = k >= 2;
+                let col = rgba(bark);
+                let draw = |g: &mut Geometry| limb(g.part(Wood), from, to, 0.08 + 0.02 * h.min(10.0) * 0.1, 0.03, 4, col);
+                if near {
+                    g.lod(Lod::Close, draw);
+                } else {
+                    draw(g);
+                }
+            }
+        }
+        Species::Ball => {
+            let ax = Axis::vertical(&Frame::world(), w, y);
+            revolve(g.part(Wood), &ax, &[(0.2, 0.0), (0.13, h - canopy * 0.5)], 6, None, rgba(bark));
+            // [r19-photo] Smooth-shaded (a ring strip, not flat facets),
+            // the rings nudged in and out a little so the ball is clipped
+            // by hand, not turned on a lathe.
+            let prof = ball_profile(canopy, canopy * 0.92, h, 6);
+            let rings: Vec<Vec<Vec3>> = prof[1..prof.len() - 1]
+                .iter()
+                .enumerate()
+                .map(|(j, &(r, yy))| {
+                    (0..10)
+                        .map(|i| {
+                            let a = i as f32 * TAU / 10.0 + 0.3 * j as f32;
+                            let bump = 0.94 + 0.12 * h01(hmix(w.x.to_bits() as u64, w.y.to_bits() as u64), (j * 10 + i) as u64);
+                            Vec3::new(w.x + a.cos() * r * bump, y + yy, w.y + a.sin() * r * bump)
+                        })
+                        .collect()
+                })
+                .collect();
+            let m = g.part(Foliage);
+            let from = m.positions.len();
+            m.strip(&rings, rgba(leaf));
+            let (_, top) = prof[prof.len() - 1];
+            let (_, bot) = prof[0];
+            crown_normals(m, from, Vec3::new(w.x, y + (top + bot) * 0.5, w.y), canopy, (top - bot) * 0.5);
+        }
+
+        _ => {}
+    }
+}
+
+/// A tapered limb between two points: rings of `sides` at `a` (radius
+/// `r0`) and `b` (`r1`), no caps (its foot is in the ground or the trunk,
+/// its tip in the crown or thin enough not to show).
+#[allow(clippy::too_many_arguments)]
+fn limb(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: usize, color: [f32; 4]) {
+    limb2(m, a, b, r0, r1, sides, color, color);
+}
+
+/// [`limb`] coloured `ca` at its foot and `cb` at its tip.
+#[allow(clippy::too_many_arguments)]
+fn limb2(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: usize, ca: [f32; 4], cb: [f32; 4]) {
+    let d = (b - a).normalize_or(Vec3::Y);
+    let p1 = if d.y.abs() < 0.9 { d.cross(Vec3::Y).normalize() } else { d.cross(Vec3::X).normalize() };
+    let p2 = d.cross(p1);
+    let ring = |c: Vec3, r: f32| -> Vec<Vec3> {
+        (0..sides)
+            .map(|i| {
+                let t = i as f32 / sides as f32 * TAU;
+                c + (p1 * t.cos() + p2 * t.sin()) * r
+            })
+            .collect()
+    };
+    let from = m.positions.len();
+    bands(m, &[ring(a, r0), ring(b, r1)], |r| r, &[ca, cb]);
+    // Normals straight out from the limb's axis (the bands' are level).
+    for i in from..m.positions.len() {
+        let c = if i - from < sides { a } else { b };
+        let v = Vec3::from(m.positions[i]) - c;
+        m.normals[i] = (v - d * v.dot(d)).normalize_or(Vec3::Y).to_array();
+    }
+}
+
+/// One lobe of a crown: a lumpy ellipsoid of five rings round `c` (`rx`
+/// round, `ry` half-height), shaded darker underneath, its normals blended
+/// between its own bulge and the whole crown's (`crown`: centre, rx, ry),
+/// so a clump of lobes lights as one crown with bumps. ~52 triangles.
+#[allow(clippy::too_many_arguments)]
+fn lobe(m: &mut MeshData, c: Vec3, rx: f32, ry: f32, seed: u64, sides: usize, leaf: [f32; 3], crown: (Vec3, f32, f32)) {
+    // (height share -1..1, radius share, shade): five rings for the main
+    // mass, four for a smaller lobe.
+    const RINGS5: [(f32, f32, f32); 5] = [(-0.97, 0.3, 0.55), (-0.5, 0.88, 0.74), (0.12, 1.0, 0.95), (0.66, 0.74, 1.06), (0.97, 0.16, 1.12)];
+    const RINGS4: [(f32, f32, f32); 4] = [(-0.95, 0.36, 0.58), (-0.3, 0.96, 0.8), (0.42, 0.84, 1.02), (0.95, 0.2, 1.1)];
+    let ring_set: &[(f32, f32, f32)] = if sides >= 7 { &RINGS5 } else { &RINGS4 };
+    let turn = h01(seed, 1) * TAU;
+    let rings: Vec<Vec<Vec3>> = ring_set
+        .iter()
+        .enumerate()
+        .map(|(j, &(fy, fr, _))| {
+            (0..sides)
+                .map(|i| {
+                    // (Meridians straight: a twisted band on so few sides
+                    // folds its slivers against the lobe's normals.)
+                    let a = turn + (i as f32 + 0.15 * (h01(seed, 5 + j as u64) - 0.5)) * TAU / sides as f32;
+                    let bump = 0.85 + 0.27 * h01(seed, 10 + (j * sides + i) as u64);
+                    let r = rx * fr * bump;
+                    Vec3::new(c.x + a.cos() * r, c.y + fy * ry, c.z + a.sin() * r)
+                })
+                .collect()
+        })
+        .collect();
+    let cols: Vec<[f32; 4]> = ring_set.iter().map(|&(_, _, k)| rgba(mul(leaf, k))).collect();
+    let from = m.positions.len();
+    let n = sides;
+    for (ri, ring) in rings.iter().enumerate() {
+        for (i, p) in ring.iter().enumerate() {
+            m.positions.push(p.to_array());
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.colors.push(cols[ri]);
+            m.uvs.push([p.y, i as f32 / n as f32]);
+            let t = (ring[(i + 1) % n] - *p).normalize_or(Vec3::X);
+            m.tangents.push([t.x, t.y, t.z, 1.0]);
+        }
+    }
+    // Each triangle wound to face out of the lobe (its own test: bumps
+    // can tip a band's face past the first quad's).
+    for ri in 0..rings.len() - 1 {
+        let (a0, b0) = ((from + ri * n) as u32, (from + (ri + 1) * n) as u32);
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            for tri in [[a0 + i, a0 + j, b0 + j], [a0 + i, b0 + j, b0 + i]] {
+                let [p, q, r] = tri.map(|k| Vec3::from(m.positions[k as usize]));
+                let out = (p + q + r) / 3.0 - c;
+                let out = Vec3::new(out.x / rx.max(1e-3), out.y / ry.max(1e-3), out.z / rx.max(1e-3));
+                if (q - p).cross(r - p).dot(out) >= 0.0 {
+                    m.indices.extend_from_slice(&tri);
+                } else {
+                    m.indices.extend_from_slice(&[tri[0], tri[2], tri[1]]);
+                }
+            }
+        }
+    }
+    // The bottom closed (seen from the pavement under a street tree).
+    let bottom = &rings[0];
+    let base = m.positions.len() as u32;
+    let centre = bottom.iter().copied().sum::<Vec3>() / bottom.len() as f32 - Vec3::Y * ry * 0.02;
+    m.positions.push(centre.to_array());
+    m.normals.push([0.0, -1.0, 0.0]);
+    m.colors.push(cols[0]);
+    m.uvs.push([0.0, 0.0]);
+    m.tangents.push([1.0, 0.0, 0.0, 1.0]);
+    for (i, p) in bottom.iter().enumerate() {
+        m.positions.push(p.to_array());
+        m.normals.push([0.0, -1.0, 0.0]);
+        m.colors.push(cols[0]);
+        m.uvs.push([0.0, i as f32]);
+        m.tangents.push([1.0, 0.0, 0.0, 1.0]);
+    }
+    let n = bottom.len() as u32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        // Wound to face down.
+        let (a, b) = (Vec3::from(m.positions[(base + 1 + i) as usize]), Vec3::from(m.positions[(base + 1 + j) as usize]));
+        if (a - centre).cross(b - centre).y < 0.0 {
+            m.indices.extend_from_slice(&[base, base + 1 + i, base + 1 + j]);
+        } else {
+            m.indices.extend_from_slice(&[base, base + 1 + j, base + 1 + i]);
+        }
+    }
+    // Normals: the lobe's bulge blended with the crown's.
+    let (cc, crx, cry) = crown;
+    // (A flat lobe, an acacia's, shades as a rounder one: its few rim
+    // faces stand steeper than a flat ellipsoid's normals.)
+    let (ry, cry) = (ry.max(rx * 0.55), cry.max(crx * 0.55));
+    let (ix, iy) = (1.0 / (rx * rx).max(1e-4), 1.0 / (ry * ry).max(1e-4));
+    let (jx, jy) = (1.0 / (crx * crx).max(1e-4), 1.0 / (cry * cry).max(1e-4));
+    for i in from..base as usize {
+        let p = Vec3::from(m.positions[i]);
+        let d = p - c;
+        let own = Vec3::new(d.x * ix, d.y * iy, d.z * ix).normalize_or(Vec3::Y);
+        let e = p - cc;
+        let whole = Vec3::new(e.x * jx, e.y * jy, e.z * jx).normalize_or(Vec3::Y);
+        // (Only towards the crown's normal where the two agree: a lobe's
+        // inner side keeps its own, so no normal faces against its face.)
+        m.normals[i] = (own + whole * 0.8 * own.dot(whole).max(0.0)).normalize_or(own).to_array();
+    }
+}
+
+/// How a lobed species grows.
+struct Form {
+    /// [r34-trees] (fix pass 2) The live crown ratio of an open-grown tree:
+    /// the crown's depth over the tree's height (grown broadleaves 0.5-0.7,
+    /// oaks the deepest, pines 0.3-0.4, a flat acacia ~0.3; US Forest
+    /// Service FIA crown-ratio field guide, Burns & Honkala 1990). The
+    /// crown's base stands at about (1 - ratio) x the height: a broadleaf's
+    /// at 0.35-0.5 x, not on a bare pole.
+    ratio: f32,
+    /// The widest crown, as a share of the height.
+    wide: f32,
+    /// Lobes round the main mass: in the base mesh, and near detail.
+    lobes: (usize, usize),
+    /// How far out the lobes sit (share of the crown's radius).
+    spread: f32,
+    /// Where the trunk forks: a share of the way from the foot to the
+    /// crown's underside (1 at the crown).
+    fork: f32,
+    /// Main limbs from the fork.
+    limbs: usize,
+    /// Trunk thickness over [`trunk_radius`].
+    trunk: f32,
+}
+
+fn form_of(sp: Species) -> Form {
+    let f = |ratio, wide, lobes, spread, fork, limbs, trunk| Form { ratio, wide, lobes, spread, fork, limbs, trunk };
+    match sp {
+        Species::Oak => f(0.64, 0.75, (4, 3), 0.58, 0.38, 5, 1.35),
+        Species::Plane => f(0.58, 0.6, (3, 2), 0.52, 0.6, 4, 1.15),
+        Species::Birch => f(0.58, 0.4, (2, 2), 0.42, 0.75, 3, 0.8),
+        Species::Fig => f(0.6, 0.7, (4, 3), 0.56, 0.45, 5, 1.45),
+        Species::Banyan => f(0.5, 0.85, (4, 3), 0.58, 0.6, 5, 1.6),
+        Species::Pine => f(0.36, 0.45, (3, 2), 0.52, 0.92, 3, 1.05),
+        Species::Acacia => f(0.32, 0.9, (3, 2), 0.56, 0.4, 3, 0.9),
+        _ => f(0.58, 0.6, (3, 2), 0.52, 0.5, 4, 1.05),
+    }
+}
+
+/// The crown's top and bottom over its centre, in half-heights (the main
+/// lobe and the lobes round it: see [`lobed`]).
+const CROWN_TOP: f32 = 0.9;
+const CROWN_LOW: f32 = 0.92;
+/// How far the lumps of a crown reach past its radius (the lobes reach
+/// 1.1 x the crown's own radius, 0.92 x the `canopy` asked).
+pub const CROWN_REACH: f32 = 1.02;
+/// The lobes' reach over the crown's own radius.
+const LOBE_REACH: f32 = 1.1;
+
+/// (crown radius, crown half-height) of a lobed tree.
+///
+/// [r34-trees] (fix pass 2) The crown's depth comes from the species' live
+/// crown ratio ([`Form::ratio`]), not from its radius: a forest tree with
+/// a narrow crown still carries it from about 0.4 x its height up (a
+/// narrow tall crown, as a fastigiate or forest-grown tree has), never a
+/// small ball on a tall bare pole. Its radius is the `canopy` asked, up to
+/// the species' widest.
+fn crown_of(sp: Species, h: f32, canopy: f32, base_min: f32) -> (f32, f32) {
+    let fm = form_of(sp);
+    let h = h.max(1.0);
+    let rx = canopy.clamp(0.3, h * fm.wide) * 0.92;
+    let ry = (fm.ratio * h / (CROWN_TOP + CROWN_LOW)).min(rx * 2.2).max(rx * 0.3);
+    // A lifted crown is shallower (its lower limbs cut off).
+    let ry = if base_min > 0.0 { ry.min(((h - base_min) / (CROWN_TOP + CROWN_LOW)).max(0.3)) } else { ry };
+    (rx, ry)
+}
+
+/// [r34-trees] (fix pass 2) The lowest point of a lobed tree's crown over
+/// its foot (unpruned), for a tree `h` tall with crown radius `canopy`.
+pub fn crown_base(sp: Species, h: f32, canopy: f32) -> f32 {
+    let (_, ry) = crown_of(sp, h, canopy, 0.0);
+    h.max(1.0) - ry * (CROWN_TOP + CROWN_LOW)
+}
+
+/// [sc-nature] The lowest point of a round (broadleaf) tree's crown over
+/// its foot, for a tree `h` tall with crown radius `canopy`.
+pub fn round_crown_base(h: f32, canopy: f32) -> f32 {
+    let (_, ry) = crown_of(Species::Broadleaf, h, canopy, 0.0);
+    h.max(1.0) - ry * (CROWN_TOP + CROWN_LOW)
+}
+
+/// [sc-nature] A tree pruned the way street trees are (BS 3998:2010 crown
+/// lifting and building clearance): its crown centre moved `shift` off the
+/// trunk (cut back on the building side, grown out over the road) and its
+/// crown's lowest point at least `base_min` over its foot (5.2 m over a
+/// carriageway, National Highways; 2.4 m over a footway). A `base_min` of
+/// 0 is the open-grown tree. Lobed species only (others are drawn whole).
+#[allow(clippy::too_many_arguments)]
+pub fn pruned(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    if sp.is_lobed() {
+        lobed(g, w, y, sp, h, canopy, shift, base_min, bark, leaf_tint(sp, leaf));
+    } else {
+        tree(g, w, y, sp, h, canopy, bark, leaf);
+    }
+}
+
+/// [r34-trees] A broadleaf (or pine, or acacia) of `sp`'s build: a tapering
+/// trunk from a flared foot to its fork, main limbs up into a clump of
+/// lobes (a main mass and lobes round it, more of them near), each lobe
+/// shaded darker underneath. `h` the whole height, `canopy` the crown's
+/// radius (its lumps reach [`CROWN_REACH`] x), `shift` and `base_min` as
+/// [`pruned`]. The base mesh (all a far view draws) is the trunk and the
+/// clump (~120 triangles for a grown tree, ~70 for a small crown of one
+/// mass: the single-blob crown was ~86); the main limbs are near detail
+/// (320 m), the small lobes, twigs, buttresses, the flared foot and the
+/// banyan's other roots close detail (140 m): a forest seen from a few
+/// hundred metres draws no more than its clumps and trunks.
+#[allow(clippy::too_many_arguments)]
+fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let fm = form_of(sp);
+    let seed = seed_of(w);
+    let r = |k: u64| h01(seed, k);
+    let h = h.max(1.0);
+    let (rx, ry) = crown_of(sp, h, canopy, base_min);
+    // A lean: up to 4 % of the height off plumb (birches and pines more).
+    let lean_k = if matches!(sp, Species::Birch | Species::Pine) { 0.07 } else { 0.035 };
+    // (A pruned street tree stands plumb: its clearances are measured.)
+    let pruned = base_min > 0.0 || shift != Vec2::ZERO;
+    let lean = if pruned { Vec2::ZERO } else { Vec2::from_angle(r(1) * TAU) * (h * lean_k).min(canopy * lean_k * 1.7) * r(2) };
+    let cy = y + h - ry * CROWN_TOP;
+    let c = w + lean + shift;
+    let crown = (Vec3::new(c.x, cy, c.y), rx, ry);
+    // The trunk: flared at the foot, tapering to the fork.
+    let underside = cy - ry * 0.6;
+    // (A pruned tree's limbs start over the headroom it keeps.)
+    let fork_y = (y + (underside - y) * fm.fork).max(y + h * 0.18).max((y + base_min).min(underside));
+    let t = (fork_y - y) / (cy - y).max(0.1);
+    let fork = Vec3::new(w.x + (lean.x + shift.x * 0.4) * t, fork_y, w.y + (lean.y + shift.y * 0.4) * t);
+    let r0 = trunk_radius(h) * fm.trunk;
+    let foot = Vec3::new(w.x, y - 0.05, w.y);
+    let (b_lo, b_hi) = bark_tones(sp, bark);
+    // The trunk in the base mesh from the foot to the fork; its flared foot
+    // near detail.
+    let knee = foot.lerp(fork, 0.12_f32.min(0.8 / (fork_y - y).max(0.8)));
+    if sp == Species::Birch || sp == Species::Plane {
+        // Banded or mottled: the trunk in two lengths of two tones.
+        let mid = foot.lerp(fork, 0.5);
+        limb2(g.part(Wood), foot, mid, r0, r0 * 0.8, 5, rgba(b_lo), rgba(b_hi));
+        limb2(g.part(Wood), mid, fork, r0 * 0.8, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
+    } else {
+        limb2(g.part(Wood), foot, fork, r0, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
+    }
+    g.lod(Lod::Close, |g| limb2(g.part(Wood), foot, knee, r0 * 1.3, r0 * 1.02, 5, rgba(mul(b_lo, 0.85)), rgba(b_lo)));
+    // The lobes: the main mass, then the ones round it.
+    // The lobes round the main mass are in the base mesh, so the crown's
+    // outline is a clump from any distance (in the mid band they hid in a
+    // main mass drawn to the crown's full size, and a street tree read as
+    // one blob); a small crown is one mass.
+    let (n_base, n_near) = fm.lobes;
+    let n_base = if rx < 1.2 { 0 } else if rx < 3.2 { n_base.min(1) } else { n_base };
+    let turn = r(6) * TAU;
+    let tint = 0.94 + 0.12 * r(7);
+    // (centre, radius, half-height, detail band)
+    let main = match n_base {
+        0 => (rx * 0.88, ry * 0.92, 0.0),
+        1 => (rx * 0.74, ry * 0.85, 0.0),
+        _ => (rx * 0.6, ry * 0.68, ry * 0.12),
+    };
+    let mut lobes: Vec<(Vec3, f32, f32, Lod)> = vec![(Vec3::new(c.x, cy + main.2, c.y), main.0, main.1, Lod::Base)];
+    for k in 0..n_base {
+        let a = turn + (k as f32 + 0.3 * (r(20 + k as u64) - 0.5)) * TAU / n_base as f32;
+        // [r34-trees] (fix pass 2) Side lobes as big as the main mass's
+        // shoulders, standing out past it, so the crown's outline is a
+        // clump of heads (it read as one smooth egg).
+        let (lrx, lry) = (rx * (0.46 + 0.14 * r(25 + k as u64)), ry * (0.5 + 0.12 * r(35 + k as u64)));
+        let off = (fm.spread * (0.95 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - lrx / rx);
+        // (Spread up and down the crown, so a deep crown is a clump all
+        // the way down, not a ball with a skirt; inside the crown's depth.)
+        let (lo, hi) = (-CROWN_LOW * ry + lry * 0.97, 0.85 * ry - lry * 0.97);
+        let dy = lo + (hi - lo).max(0.0) * ((k as f32 + r(40 + k as u64)) / n_base as f32);
+        // (Past the second, the side lobes are mid detail (700 m): the
+        // base mesh a lot's budget counts keeps the old two; the forest's
+        // near tiles fold them in.)
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), lrx, lry, if k < 2 { Lod::Base } else { Lod::Mid }));
+    }
+    for k in 0..n_near {
+        let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
+        let off = (fm.spread + 0.1).min(LOBE_REACH - 0.38);
+        let dy = ry * (-0.3 + 0.7 * r(60 + k as u64));
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Close));
+    }
+    // Main limbs from the fork into the lobes round the main mass (in the
+    // base mesh: the branching reads from across the street), twigs near.
+    let col_b = rgba(b_hi);
+    // [r34-trees] (fix pass 2) The leader on up from the fork into the
+    // main mass (near), so the limbs fork off a stem, not off a stump.
+    if fork.y < cy - 0.5 {
+        let top = Vec3::new(c.x, cy, c.y);
+        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, top, r0 * 0.6, r0 * 0.22, 4, col_b));
+    }
+    for k in 0..fm.limbs {
+        let target = if k < n_base { lobes[1 + k].0 } else { let a = turn + k as f32 * 2.4; Vec3::new(c.x + a.cos() * rx * 0.3, cy + ry * 0.2, c.y + a.sin() * rx * 0.3) };
+        // (Lobes are pushed in order: base, then near.)
+        let tip = fork.lerp(target, 0.85) - Vec3::Y * ry * 0.15;
+        let rl = r0 * 0.7 * (0.85 - 0.1 * k as f32).max(0.45);
+        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, tip, rl, rl * 0.35, 4, col_b));
+        g.lod(Lod::Close, |g| {
+            for j in 0..2 {
+                let mid = fork.lerp(tip, 0.55 + 0.25 * j as f32);
+                let a = r(70 + (k * 2 + j) as u64) * TAU;
+                let to = mid + Vec3::new(a.cos() * rx * 0.35, ry * 0.25, a.sin() * rx * 0.35);
+                limb(g.part(Wood), mid, to, rl * 0.4, 0.02, 3, col_b);
+            }
+        });
+    }
+    if sp == Species::Banyan {
+        // Aerial roots from the crown's underside to the ground, a few
+        // thickened into stems (the banyan's walk-through grove).
+        let n = 4 + (r(80) * 3.0) as usize;
+        for k in 0..n {
+            let a = turn + k as f32 * TAU / n as f32 + 0.5 * r(81 + k as u64);
+            let d = rx * (0.45 + 0.35 * r(90 + k as u64));
+            let p = Vec3::new(c.x + a.cos() * d, cy - ry * 0.5, c.y + a.sin() * d);
+            let rr = r0 * (0.18 + 0.25 * r(100 + k as u64));
+            let col = rgba(mul(b_lo, 0.9));
+            let draw = |g: &mut Geometry| limb(g.part(Wood), Vec3::new(p.x, y - 0.05, p.z), p, rr, rr * 0.5, 4, col);
+            g.lod(if k < 3 { Lod::Near } else { Lod::Close }, draw);
+        }
+    }
+    if matches!(sp, Species::Fig | Species::Banyan | Species::Oak) {
+        // Buttress roots flaring from the foot (near).
+        g.lod(Lod::Close, |g| {
+            for k in 0..4 {
+                let a = turn + k as f32 * TAU / 4.0 + 0.3;
+                let out = Vec3::new(a.cos(), 0.0, a.sin()) * r0 * 2.6;
+                let up = Vec3::Y * r0 * 2.2;
+                g.part(Wood).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(-a.sin(), 0.0, a.cos()), rgba(mul(b_lo, 0.8)));
+                g.part(Wood).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(a.sin(), 0.0, -a.cos()), rgba(mul(b_lo, 0.8)));
+            }
+        });
+    }
+    // The leaves.
+    for (k, &(lc, lrx, lry, band)) in lobes.iter().enumerate() {
+        let lt = mul(leaf, tint * (0.93 + 0.14 * r(110 + k as u64)));
+        let s = hmix(seed, 200 + k as u64);
+        let sides = if k > 0 { 5 } else if n_base == 0 { 7 } else { 6 };
+        g.lod(band, |g| lobe(g.part(Foliage), lc, lrx, lry, s, sides, lt, crown));
+    }
+}
+
+/// (lower trunk, upper trunk and limbs) bark of a species: a pine's upper
+/// trunk red-brown, a plane's mottle cream over grey-green, a birch white
+/// banded dark.
+fn bark_tones(sp: Species, bark: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    match sp {
+        Species::Birch => (mul(BIRCH_BARK, 0.55), BIRCH_BARK),
+        Species::Plane => (mix(bark, [0.42, 0.42, 0.34], 0.6), mix(bark, [0.66, 0.62, 0.5], 0.6)),
+        Species::Pine => (mul(bark, 0.85), mix(bark, [0.52, 0.3, 0.18], 0.6)),
+        _ => (mul(bark, 0.9), bark),
+    }
+}
+
+/// [r34-trees] A palm: a trunk curving up from its lean in three tapering
+/// lengths (ring scars darker), a crown of arched fronds, a skirt of dead
+/// brown fronds hanging under them (near).
+#[allow(clippy::too_many_arguments)]
+fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let seed = seed_of(w);
+    let r = |k: u64| h01(seed, k);
+    let dir = Vec2::from_angle(r(1) * TAU);
+    let lean = h * (0.04 + 0.08 * r(2));
+    // (A palm in a spot a caller sized leans and spreads within it.)
+    let lean = if canopy > 0.3 { lean.min(canopy * 0.3) } else { lean };
+    let at = |t: f32| -> Vec3 {
+        // A bow: leaning out at the foot, straightening up top.
+        let off = dir * lean * (2.0 * t - t * t);
+        Vec3::new(w.x + off.x, y + h * t, w.y + off.y)
+    };
+    let n = 3;
+    for k in 0..n {
+        let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+        let (r0, r1) = (0.34 - 0.1 * t0, 0.34 - 0.1 * t1);
+        let (ca, cb) = (rgba(mul(bark, 0.82)), rgba(bark));
+        limb2(g.part(Wood), at(t0), at(t1), if k == 0 { r0 * 1.2 } else { r0 }, r1, if k == 0 { 5 } else { 4 }, ca, cb);
+    }
+    let top = at(1.0);
+    // [r19-photo] Fronds as arched, drooping blades (a V-shaped leaf
+    // widening and narrowing along its length, both faces).
+    // [sc-nature] Frond length with the palm: coconut fronds are 4-6 m
+    // long on a grown palm (Chan & Elevitch 2006), shorter on a young one.
+    // (Within the crown a caller sized: a palm in a garden bed.)
+    let len = if canopy > 0.3 { (0.24 * h).clamp(2.2, 5.5).min((canopy * 0.7 - 0.2).max(0.5)) } else { (0.24 * h).clamp(2.2, 5.5) };
+    // Six in the base mesh, two more near.
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * TAU + r(3) * TAU;
+        let col = rgba(mul(leaf, 0.86 + 0.06 * (k % 3) as f32));
+        let (l, droop) = (len * (0.9 + 0.14 * r(10 + k as u64)), 0.62 - 0.1 * r(30 + k as u64));
+        g.lod(if k % 4 == 3 { Lod::Close } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
+    }
+    g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.45, 0.4, top.y - 0.5, top.y + 0.3, 6, rgba(mul(leaf, 0.75)));
+    g.lod(Lod::Close, |g| {
+        let dead = rgba(mix(bark, [0.45, 0.36, 0.2], 0.6));
+        for k in 0..5 {
+            let a = k as f32 / 5.0 * TAU + r(4) * TAU;
+            frond(g, top - Vec3::Y * 0.4, a, len * 0.7, 2.2, dead);
+        }
+    });
+}
+
+/// [r34-trees] A Joshua-tree yucca: a stout shaggy trunk to about 45 % of
+/// its height, forking into two to four arms that bend up, each tipped
+/// with a spiky tuft. Mojave Joshua trees stand 5-12 m (US National Park
+/// Service).
+#[allow(clippy::too_many_arguments)]
+fn yucca(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let seed = seed_of(w);
+    let r = |k: u64| h01(seed, k);
+    let shag = mix(bark, [0.4, 0.36, 0.26], 0.5);
+    let r0 = (0.035 * h).clamp(0.18, 0.5);
+    let fork = Vec3::new(w.x, y + h * (0.38 + 0.12 * r(1)), w.y);
+    limb(g.part(Wood), Vec3::new(w.x, y - 0.1, w.y), fork, r0 * 1.2, r0, 6, rgba(shag));
+    let arms = 2 + (r(2) * 2.99) as usize;
+    let reach = canopy.clamp(1.0, h * 0.4);
+    for k in 0..arms {
+        let a = r(3) * TAU + k as f32 * TAU / arms as f32 + 0.4 * r(10 + k as u64);
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        let elbow = fork + d * reach * 0.6 + Vec3::Y * (h * 0.15);
+        let tip = elbow + d * reach * 0.3 + Vec3::Y * (h - (elbow.y - y)) * (0.55 + 0.35 * r(20 + k as u64));
+        limb(g.part(Wood), fork, elbow, r0 * 0.75, r0 * 0.6, 5, rgba(shag));
+        limb(g.part(Wood), elbow, tip, r0 * 0.6, r0 * 0.5, 5, rgba(shag));
+        // The tuft: a star of spikes (two crossed double cones).
+        let m = g.part(Foliage);
+        let s = (0.06 * h).clamp(0.4, 0.8);
+        let col = rgba(leaf);
+        for (ax, ay) in [(Vec3::X, 0.0f32), (Vec3::Z, 0.6)] {
+            let _ = ay;
+            m.tri_facing(tip - ax * s, tip + ax * s, tip + Vec3::Y * s * 1.4, ax.cross(Vec3::Y), col);
+            m.tri_facing(tip - ax * s, tip + ax * s, tip + Vec3::Y * s * 1.4, -ax.cross(Vec3::Y), col);
+            m.tri_facing(tip - ax * s, tip + ax * s, tip - Vec3::Y * s * 0.6, ax.cross(Vec3::Y), col);
+            m.tri_facing(tip - ax * s, tip + ax * s, tip - Vec3::Y * s * 0.6, -ax.cross(Vec3::Y), col);
+        }
+    }
+}
+
+/// [sc-nature] A tree trunk's radius at the foot for a tree `h` tall:
+/// about 0.012 x height + 0.02 m (dbh against height of open-grown and
+/// street trees, USDA Urban Tree Database, McPherson et al. 2016: 10 m ~
+/// 0.28 m dbh, 25 m ~ 0.64 m).
+pub fn trunk_radius(h: f32) -> f32 {
+    (0.012 * h + 0.02).clamp(0.05, 0.45)
+}
+
+/// [r20-photo] Point the normals of vertices `from..` out of an ellipsoid
+/// crown (centre, radius `rx` round, `ry` half-height), so a lumpy crown of
+/// few rings shades round instead of in flat bands.
+pub fn crown_normals(m: &mut crate::mesh::MeshData, from: usize, centre: Vec3, rx: f32, ry: f32) {
+    let (ix, iy) = (1.0 / (rx * rx).max(1e-4), 1.0 / (ry * ry).max(1e-4));
+    for i in from..m.positions.len() {
+        let d = Vec3::from(m.positions[i]) - centre;
+        let n = Vec3::new(d.x * ix, d.y * iy, d.z * ix).normalize_or(Vec3::Y);
+        m.normals[i] = n.to_array();
+    }
+}
+
+/// [r20-scene] Bands between rings of equal length, no caps, each vertex's
+/// normal from its horizontal direction out from the rings' axis
+/// (`normal(radial)`), each ring its colour (`colors`, the last repeated),
+/// wound to face the way the normals do.
+fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, colors: &[[f32; 4]]) {
+    let n = rings.iter().map(|r| r.len()).min().unwrap_or(0);
+    if rings.len() < 2 || n < 3 {
+        return;
+    }
+    let base = m.positions.len() as u32;
+    for (ri, ring) in rings.iter().enumerate() {
+        let color = colors[ri.min(colors.len() - 1)];
+        let c = ring[..n].iter().copied().sum::<Vec3>() / n as f32;
+        for i in 0..n {
+            let radial = Vec3::new(ring[i].x - c.x, 0.0, ring[i].z - c.z).normalize_or(Vec3::X);
+            let nrm = normal(radial);
+            let tangent = (ring[(i + 1) % n] - ring[i]).normalize_or(Vec3::X);
+            m.positions.push(ring[i].to_array());
+            m.normals.push(nrm.to_array());
+            m.colors.push(color);
+            m.uvs.push([ring[i].y, i as f32 / n as f32]);
+            m.tangents.push([tangent.x, tangent.y, tangent.z, 1.0]);
+        }
+    }
+    // Winding from the first quad against its vertices' normals.
+    let (p0, p1, p2) = (rings[0][0], rings[0][1], rings[1][1]);
+    let flip = (p1 - p0).cross(p2 - p0).dot(Vec3::from(m.normals[base as usize])) < 0.0;
+    for r in 0..rings.len() - 1 {
+        let a = base + (r * n) as u32;
+        let b = base + ((r + 1) * n) as u32;
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            if flip {
+                m.indices.extend_from_slice(&[a + i, b + j, a + j, a + i, b + i, b + j]);
+            } else {
+                m.indices.extend_from_slice(&[a + i, a + j, b + j, a + i, b + j, b + i]);
+            }
+        }
+    }
+}
+
+/// [r19-photo] One palm frond from `top`, heading `a` (radians), `len` long:
+/// four stations along an arch that rises a little and droops, a rib with
+/// a blade either side folded down into a shallow V; `droop` how far the
+/// tip falls (0.62 a live frond, 2 and more a dead one hanging down).
+fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, droop: f32, c: [f32; 4]) {
+    let dir = Vec3::new(a.cos(), 0.0, a.sin());
+    let side = Vec3::new(-a.sin(), 0.0, a.cos());
+    let st: Vec<(Vec3, f32)> = (0..4)
+        .map(|i| {
+            let t = i as f32 / 3.0;
+            let p = top + dir * (len * t) + Vec3::Y * (len * (0.28 * t - droop * t * t));
+            (p, 0.08 + 0.5 * (std::f32::consts::PI * t.min(0.92)).sin())
+        })
+        .collect();
+    let m = g.part(Foliage);
+    for i in 0..3 {
+        let ((p0, w0), (p1, w1)) = (st[i], st[i + 1]);
+        for s in [1.0f32, -1.0] {
+            let (e0, e1) = (p0 + side * (s * w0) - Vec3::Y * (w0 * 0.35), p1 + side * (s * w1) - Vec3::Y * (w1 * 0.35));
+            let q = [p0, p1, e1, e0];
+            m.quad_facing(q, Vec3::Y, c);
+            m.quad_facing(q, -Vec3::Y, c);
+        }
+    }
+}
+
+/// A small tree in a square timber tub standing at `y` (a balcony's or a
+/// terrace's): the tub turned `yaw` (radians, as `MeshData::boxed`).
+#[allow(clippy::too_many_arguments)]
+pub fn tub_tree(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, tub: [f32; 3], bark: [f32; 3], leaf: [f32; 3]) {
+    g.part(Wood).boxed(Vec3::new(w.x, y + 0.275, w.y), Vec3::new(0.7, 0.55, 0.7), yaw, rgba(tub));
+    g.part(Wood).cylinder(w, 0.07, 0.05, y + 0.6, y + 1.3, 5, rgba(bark));
+    g.part(Foliage).cylinder_capped(w, 0.55, 0.35, y + 1.1, y + 2.1, 7, true, true, rgba(leaf));
+}
+
+
+// ── far silhouettes ─────────────────────────────────────────────────────────
+
+/// A double cone: apex at `y0`, a ring of `sides` at `ym` of radius `r`,
+/// apex at `y1`. The far trees' crown: 2 x `sides` triangles.
+#[allow(clippy::too_many_arguments)]
+fn spindle(m: &mut MeshData, p: Vec2, r: f32, y0: f32, ym: f32, y1: f32, sides: usize, rot: f32, color: [f32; 4]) {
+    let lo = Vec3::new(p.x, y0, p.y);
+    let hi = Vec3::new(p.x, y1, p.y);
+    let mid = Vec3::new(p.x, ym, p.y);
+    let ring: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = rot + i as f32 * TAU / sides as f32;
+            Vec3::new(p.x + a.cos() * r, ym, p.y + a.sin() * r)
+        })
+        .collect();
+    for i in 0..sides {
+        let (a, b) = (ring[i], ring[(i + 1) % sides]);
+        let out = (a + b) * 0.5 - mid;
+        m.tri_facing(a, b, hi, out + Vec3::Y * r, color);
+        m.tri_facing(a, b, lo, out - Vec3::Y * r, color);
+    }
+}
+
+/// [r34-trees] (fix pass 2) A rounded far crown: apex at `y0`, two rings
+/// of `sides` (at 0.3 and 0.68 of the way up, 0.86 and 0.92 x `r`), apex
+/// at `y1`; 4 x `sides` triangles. The double cone read from a few hundred
+/// metres as a field of diamonds.
+#[allow(clippy::too_many_arguments)]
+fn blob(m: &mut MeshData, p: Vec2, r: f32, y0: f32, y1: f32, sides: usize, rot: f32, lo: [f32; 4], hi: [f32; 4]) {
+    let at = |t: f32, k: f32, i: usize| {
+        let a = rot + (i as f32 + 0.5 * t) * TAU / sides as f32;
+        Vec3::new(p.x + a.cos() * r * k, y0 + (y1 - y0) * t, p.y + a.sin() * r * k)
+    };
+    // Smooth normals out of the crown's ellipsoid, as a near crown's
+    // (`lobe`): flat facets read as boxes from a few hundred metres.
+    let (mid, ry) = (Vec3::new(p.x, (y0 + y1) * 0.5, p.y), ((y1 - y0) * 0.5).max(0.1));
+    let base = m.positions.len() as u32;
+    let mut push = |q: Vec3, c: [f32; 4]| {
+        let d = q - mid;
+        let n = Vec3::new(d.x / (r * r).max(1e-4), d.y / (ry * ry), d.z / (r * r).max(1e-4)).normalize_or(Vec3::Y);
+        m.positions.push(q.to_array());
+        m.normals.push(n.to_array());
+        m.colors.push(c);
+        m.uvs.push([q.y, 0.0]);
+        let t = n.cross(Vec3::Y).normalize_or(Vec3::X);
+        m.tangents.push([t.x, t.y, t.z, 1.0]);
+    };
+    push(Vec3::new(p.x, y0, p.y), lo);
+    for i in 0..sides {
+        push(at(0.3, 0.86, i), lo);
+    }
+    for i in 0..sides {
+        push(at(0.68, 0.92, i), hi);
+    }
+    push(Vec3::new(p.x, y1, p.y), hi);
+    let n = sides as u32;
+    let (bot, r1, r2, top) = (base, base + 1, base + 1 + n, base + 1 + 2 * n);
+    // Wound counter-clockwise seen from outside (the rings turn with +angle
+    // about +Y: x = cos, z = sin).
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.indices.extend_from_slice(&[bot, r1 + i, r1 + j]);
+        m.indices.extend_from_slice(&[r1 + i, r2 + i, r1 + j]);
+        m.indices.extend_from_slice(&[r1 + j, r2 + i, r2 + j]);
+        m.indices.extend_from_slice(&[r2 + i, top, r2 + j]);
+    }
+}
+
+/// A plant as a far-away silhouette: a crown of a few triangles and a
+/// trunk stub (bushes are not drawn far). About a tenth of [`tree`], the
+/// same height and spread; a lobed crown is two spindles (the main mass and
+/// a lobe), so a far wood keeps a broken canopy line.
+#[allow(clippy::too_many_arguments)]
+pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let leaf = leaf_tint(kind, leaf);
+    let lc = rgba(leaf);
+    let (p, c) = (w, canopy);
+    let rot = turn_of(w) * 0.477;
+    let m = g.part(Foliage);
+    match kind {
+        k if k.is_lobed() => {
+            let (rx, ry) = crown_of(k, h, c, 0.0);
+            let cy = h - ry * CROWN_TOP;
+            blob(m, p, rx * 0.95, y + cy - ry * CROWN_LOW, y + h, 5, rot, rgba(mul(leaf, 0.8)), rgba(mul(leaf, 0.98)));
+            let a = rot * 2.1;
+            let q = p + Vec2::new(a.cos(), a.sin()) * rx * 0.5;
+            spindle(m, q, rx * 0.55, y + cy - ry * 0.75, y + cy - ry * 0.05, y + cy + ry * 0.6, 4, rot, lc);
+            // A trunk stub so a crown does not float over open ground.
+            let (lo, _) = bark_tones(k, bark);
+            spindle(m, p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
+        }
+        Species::Ball => {
+            let rr = c.clamp(0.3, h.max(1.0) * 0.6);
+            spindle(m, p, rr, y + h - 2.0 * rr, y + h - rr, y + h, 5, rot, lc);
+            spindle(m, p, 0.2, y, y + 0.2, y + h - rr, 3, rot, rgba(bark));
+        }
+        Species::Conifer => spindle(m, p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, lc),
+        Species::Palm => {
+            // [sc-nature] The fronds' full reach (`tree`: 0.24 h, 2.2-5.5 m).
+            let reach = (0.24 * h).clamp(2.2, 5.5);
+            spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(bark));
+            spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, lc);
+        }
+        Species::Yucca => {
+            spindle(m, p, 0.35, y, y + 0.3, y + h * 0.5, 3, rot, rgba(bark));
+            spindle(m, p, c.clamp(1.0, h * 0.4), y + h * 0.55, y + h * 0.8, y + h, 4, rot, lc);
+        }
+        Species::Cactus | Species::Dead => spindle(m, p, 0.35, y, y + 0.3, y + h, 3, rot, lc),
+        _ => {}
+    }
+}
+
+// ── by climate and place ────────────────────────────────────────────────────
+
+/// [r34-trees] A planted tree of `role` for the palette's climate, standing
+/// at `w` on the ground. The species comes from a hash of the position
+/// ([`pick`]), so no RNG is drawn and the callers' streams stay as they
+/// were.
+///
+/// [sc-nature] `h` is the whole height and `canopy` the crown's radius for
+/// every kind. Trees planted together grow to about the same height
+/// whatever the kind (street palms and broadleaf street trees both put on
+/// ~0.5 m a year), so a palm or a conifer takes the height asked; the
+/// conifer keeps its narrower crown, the stunted lava-field trees stay a
+/// little lower (Icelandic downy birch woods stand 2-8 m, Icelandic Forest
+/// Service).
+#[allow(clippy::too_many_arguments)]
+pub fn planted(g: &mut Geometry, pal: &Palette, role: Role, w: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
+    let sp = pick(pal.flora, role, crate::hash::hash01_sin(w));
+    let moss = pal.flora == Flora::Moss;
+    match sp {
+        Species::Palm => tree(g, w, 0.0, sp, h, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1)),
+        Species::Conifer if moss => tree(g, w, 0.0, sp, h * 0.9, canopy * 0.55, pal.bark, leaf),
+        Species::Conifer => tree(g, w, 0.0, sp, h, canopy * 0.7, pal.bark, leaf),
+        Species::Birch if moss => tree(g, w, 0.0, sp, h * 0.8, canopy * 0.7, BIRCH_BARK, mix(leaf, [0.2, 0.24, 0.08], 0.3)),
+        _ => tree(g, w, 0.0, sp, h, canopy, pal.bark, leaf),
+    }
+}
+
+/// A garden, yard or courtyard tree for the palette's climate
+/// ([`planted`], [`Role::Garden`]).
+pub fn climate_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
+    planted(g, pal, Role::Garden, w, h, canopy, leaf);
+}
+
+/// [r34-trees] A park tree for the palette's climate ([`planted`],
+/// [`Role::Park`]): oaks and broadleaves, banyans and figs in the tropics.
+pub fn park_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
+    planted(g, pal, Role::Park, w, h, canopy, leaf);
+}
+
+/// [sc-nature] Crown clearances for street trees: 1 m from a facade
+/// (building clearance pruning, BS 3998:2010; the cross-lane check asked
+/// trunk-to-facade minus about 1 m), 5.2 m over a carriageway and 2.4 m
+/// over a footway (National Highways vegetation clearances; county
+/// guidance gives 5.1-5.3 m and 2.4-2.6 m).
+pub const FACADE_CLEAR: f32 = 1.0;
+pub const ROAD_HEADROOM: f32 = 5.2;
+pub const FOOTWAY_HEADROOM: f32 = 2.4;
+
+/// [sc-nature] A street tree in the kerb-side furniture zone for the
+/// palette's climate ([`pick`], [`Role::Street`]: planes and limes,
+/// figs and palms, birches in the cold), `h` tall with a crown radius of
+/// up to `canopy`, pruned to fit its street: `out` points from the road to
+/// the buildings, `kerb` is the trunk's distance to the kerb face and
+/// `facade` its distance to the nearest facade the street allows. The
+/// crown is cut back on the building side to `facade` - [`FACADE_CLEAR`]
+/// and grows out over the road instead (by up to half its radius), lifted
+/// to [`ROAD_HEADROOM`] where it reaches past the kerb. Palms stand as
+/// drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn street_tree(g: &mut Geometry, pal: &Palette, w: Vec2, out: Vec2, h: f32, canopy: f32, kerb: f32, facade: f32, leaf: [f32; 3]) {
+    let sp = pick(pal.flora, Role::Street, crate::hash::hash01_sin(w));
+    let (h, canopy, bark, leaf) = match (sp, pal.flora) {
+        (Species::Palm, _) => {
+            tree(g, w, 0.0, Species::Palm, h, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1));
+            return;
+        }
+        (_, Flora::Conifers | Flora::Moss) => (h * 0.8, canopy * 0.7, BIRCH_BARK, mix(leaf, [0.2, 0.24, 0.08], 0.3)),
+        _ => (h, canopy, pal.bark, leaf),
+    };
+    let (rr, shift, base) = street_crown(canopy, kerb, facade);
+    pruned(g, w, 0.0, sp, h, rr, -out.normalize_or_zero() * shift, base, bark, leaf);
+}
+
+/// [sc-nature] The pruned street crown (radius, shift toward the road,
+/// lowest point) for a crown asking a radius `canopy`.
+pub fn street_crown(canopy: f32, kerb: f32, facade: f32) -> (f32, f32, f32) {
+    let back = (facade - FACADE_CLEAR).max(0.4);
+    // The crown's lumps reach CROWN_REACH x its radius (`lobed`).
+    let rr = canopy.min(back / (CROWN_REACH - 0.5));
+    let shift = (rr * CROWN_REACH - back).clamp(0.0, rr * 0.5);
+    let base = if rr * CROWN_REACH + shift > kerb { ROAD_HEADROOM } else { FOOTWAY_HEADROOM };
+    (rr, shift, base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [sc-nature] Every direct round-tree caller is sized on purpose: a
+    /// `climate_tree` or broadleaf `trees::tree` call outside the
+    /// tree library must carry a `[tree-size]` note (its real size and
+    /// source) in the lines above it. Changing what the tree arguments mean
+    /// once left 17 callers unconverted; a new or missed one fails here.
+    #[test]
+    fn every_round_tree_caller_is_sized() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let skip = ["trees.rs", "props.rs", "climate.rs", "site.rs", "forest.rs", "golden_tests.rs"];
+        let mut missed = Vec::new();
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if !name.ends_with(".rs") || skip.contains(&name.as_str()) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
+                for (i, l) in lines.iter().enumerate() {
+                    let code = l.split("//").next().unwrap_or("");
+                    let call = code.contains("climate_tree(") || code.contains("park_tree(") || (code.contains("Species::Broadleaf") && code.contains("trees::tree("));
+                    if call && !lines[i.saturating_sub(12)..i].iter().any(|x| x.contains("[tree-size]")) {
+                        missed.push(format!("{}:{}", name, i + 1));
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "round-tree callers with no [tree-size] note: {missed:?}");
+    }
+
+    /// [sc-nature] A street tree's crown clears the facades by 1 m and sits
+    /// 5.2 m over the road wherever it reaches past the kerb.
+    #[test]
+    fn street_crowns_clear_facades_and_traffic() {
+        for (kerb, facade) in [(1.1f32, 2.4f32), (1.1, 4.0), (1.1, 6.0)] {
+            for canopy in [2.0f32, 2.5, 4.0] {
+                for h in [9.0f32, 12.0] {
+                    let (rr, shift, base) = street_crown(canopy, kerb, facade);
+                    assert!(rr * CROWN_REACH - shift <= facade - FACADE_CLEAR + 1e-4, "crown in the facade: {h} {canopy} {facade}");
+                    assert!(shift <= rr * 0.5 + 1e-4);
+                    if rr * CROWN_REACH + shift > kerb {
+                        assert_eq!(base, ROAD_HEADROOM);
+                    }
+                    // Draw it and measure: the foliage's lowest point.
+                    let mut g = Geometry::default();
+                    pruned(&mut g, Vec2::new(3.3, 7.1), 0.0, Species::Broadleaf, h, rr, Vec2::new(0.0, -shift), base, [0.3; 3], [0.2, 0.5, 0.2]);
+                    let low = g.part(Surface::Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                    assert!(low >= base - 0.05, "crown base {low} under {base} (h {h}, r {rr})");
+                }
+            }
+        }
+    }
+
+    /// [r34-trees] (fix pass 2) Real proportions: a grown broadleaf's
+    /// crown starts at 0.3-0.5 x its height, its radius is what was asked,
+    /// and its limbs and leader are drawn near.
+    #[test]
+    fn broadleaf_crowns_start_low_and_limbs_show() {
+        for sp in [Species::Broadleaf, Species::Oak, Species::Plane, Species::Fig] {
+            for h in [12.0f32, 20.0, 28.0] {
+                let mut g = Geometry::default();
+                tree(&mut g, Vec2::new(5.3, -2.1), 0.0, sp, h, h * 0.28, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
+                let leaves_low = g.part(Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                assert!(leaves_low > 0.28 * h && leaves_low < 0.52 * h, "{sp:?} h {h}: crown base {leaves_low}");
+                let limbs: usize = g.detail_iter(Lod::Near).filter(|(s, _)| *s == Wood).map(|(_, m)| m.indices.len() / 3).sum();
+                assert!(limbs >= 24, "{sp:?} h {h}: {limbs} limb triangles near");
+            }
+        }
+    }
+
+    /// [r34-trees] Every species draws clean at many places and sizes: no
+    /// normal against its face's winding, no degenerate or non-finite
+    /// vertex, foot on its ground, top near the height asked.
+    #[test]
+    fn every_species_draws_clean() {
+        use Species::*;
+        let all = [Broadleaf, Oak, Plane, Birch, Fig, Banyan, Conifer, Pine, Palm, Acacia, Yucca, Dead, Cactus, Bush, Ball];
+        for sp in all {
+            for k in 0..40 {
+                let w = Vec2::new(13.7 * k as f32 - 211.3, -7.9 * k as f32 + 93.1);
+                let h = 3.0 + (k % 9) as f32 * 3.0;
+                let canopy = match sp { Cactus => 0.3, Palm | Dead => 0.0, _ => 0.6 + (k % 5) as f32 * 1.4 };
+                let mut g = Geometry::default();
+                tree(&mut g, w, 1.0, sp, h, canopy, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
+                g.flatten_detail();
+                let mut top = f32::MIN;
+                for (s, m) in g.iter() {
+                    for t in m.indices.chunks_exact(3) {
+                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                        let cross = (b - a).cross(c - a);
+                        assert!(a.is_finite() && b.is_finite() && c.is_finite(), "{sp:?} {k}: not finite");
+                        if cross.length() < 1e-6 {
+                            continue;
+                        }
+                        let nv: Vec3 = [t[0], t[1], t[2]].iter().map(|&i| Vec3::from(m.normals[i as usize])).sum();
+                        assert!(!(nv.length() > 0.5 && cross.normalize().dot(nv.normalize()) < -0.2), "{sp:?} {k} (h {h}, c {canopy}): {s:?} normal against winding at {a} {b} {c}: {:?} {:?} {:?} face {}", m.normals[t[0] as usize], m.normals[t[1] as usize], m.normals[t[2] as usize], cross.normalize());
+                    }
+                    top = m.positions.iter().map(|p| p[1]).fold(top, f32::max);
+                }
+                if sp != Palm && sp != Yucca && sp != Ball {
+                    assert!(top <= 1.0 + h + 0.35, "{sp:?} {k}: top {top} over {h}");
+                }
+            }
+        }
+    }
+
+}

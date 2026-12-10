@@ -197,7 +197,7 @@ fn static_geometry(w: &World, pal: &nd_procgen::palette::Palette) -> Geometry {
                 continue;
             }
             let tall = 5.0 + ((h >> 24) % 900) as f32 / 100.0;
-            nd_procgen::buildings::parts::tree_kind(&mut g, q, yv(q) - 0.1, nd_procgen::buildings::parts::TreeKind::Dead, tall * (0.5 + 0.5 * k), 0.0, [0.06, 0.05, 0.045], [0.08, 0.07, 0.06]);
+            nd_procgen::trees::tree(&mut g, q, yv(q) - 0.1, nd_procgen::trees::Species::Dead, tall * (0.5 + 0.5 * k), 0.0, [0.06, 0.05, 0.045], [0.08, 0.07, 0.06]);
         }
     }
     g

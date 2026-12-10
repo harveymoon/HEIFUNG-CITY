@@ -618,7 +618,7 @@ fn misc(out: &Out) {
         let p = crate::climate::palette_for(&pal, c);
         out.debug(format!("climate palette {c:?}"), &p);
         let mut g = Geometry::default();
-        crate::climate::climate_tree(&mut g, &p, Vec2::new(3.0, 4.0), 0.5, 1.2, [0.2, 0.6, 0.2]);
+        crate::trees::climate_tree(&mut g, &p, Vec2::new(3.0, 4.0), 0.5, 1.2, [0.2, 0.6, 0.2]);
         out.geo(format!("climate tree {c:?}"), &g);
         let mut b = generate_building(&odd_lots()[1].1, LandUse::Residential, 3, Tier::Low, 0.5, 3, &BuildingRules::default(), &p, &Extras::default());
         crate::climate::snow_cover(&mut b, 0.7);

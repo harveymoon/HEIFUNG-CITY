@@ -104,7 +104,7 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
                 // 2.5 m the spot keeps from the lot edge. (Were 2.6-4.2 m
                 // bushes with crowns up to 6.9 m across after the round
                 // tree's arguments changed; 4-6.3 m trees before.)
-                crate::climate::climate_tree(&mut g, pal, p, rng.random_range(4.0..8.0), rng.random_range(1.2..2.0), mul(pal.foliage, rng.random_range(0.85..1.1)));
+                crate::trees::climate_tree(&mut g, pal, p, rng.random_range(4.0..8.0), rng.random_range(1.2..2.0), mul(pal.foliage, rng.random_range(0.85..1.1)));
             }
             _ => {}
         }
@@ -371,7 +371,7 @@ fn wild(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
                 // [sc-nature] [tree-size] The odd young self-sown tree (Del
                 // Tredici 2010): 3-6 m, crown 2-3.2 m across, inside the
                 // 2 m the spot keeps from the edge.
-                crate::climate::climate_tree(g, pal, p, rng.random_range(3.0..6.0), rng.random_range(1.0..1.6), mul(pal.foliage, rng.random_range(0.85..1.1)));
+                crate::trees::climate_tree(g, pal, p, rng.random_range(3.0..6.0), rng.random_range(1.0..1.6), mul(pal.foliage, rng.random_range(0.85..1.1)));
             }
             _ => {}
         }
@@ -466,7 +466,7 @@ fn parklet(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
         // Nurseries trade sizes after BS 3936-1), now 5-6 m with crowns
         // 2.4-3 m across, inside the 2.2 m the spots keep from the edge
         // and 4.5 m apart; crown base 2.4 m+ over the path (TDAG).
-        crate::climate::climate_tree(g, pal, p, rng.random_range(5.0..6.0), rng.random_range(1.2..1.5), mul(pal.foliage, rng.random_range(0.9..1.15)));
+        crate::trees::climate_tree(g, pal, p, rng.random_range(5.0..6.0), rng.random_range(1.2..1.5), mul(pal.foliage, rng.random_range(0.9..1.15)));
         // A tidy ring of bark around the trunk.
         patch(g, site, Dirt, p, 0.7, 0.04, rng, mul(pal.dirt, 0.8));
     }
@@ -740,7 +740,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
                 // a few years on 5-7 m with crowns 3-4.6 m across, inside
                 // the 2.5 m the grid keeps from the plot's edge.
                 let (h, r, k) = (rng.random_range(5.0..7.0), rng.random_range(1.5..2.3), rng.random_range(0.85..1.1));
-                crate::climate::climate_tree(&mut g, pal, p, h, r, mul(pal.foliage, k));
+                crate::trees::climate_tree(&mut g, pal, p, h, r, mul(pal.foliage, k));
             }
             let side = to_owner.perp();
             for s in [-1.6f32, 1.6] {

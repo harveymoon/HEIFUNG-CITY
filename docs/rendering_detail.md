@@ -541,3 +541,34 @@ vertex colours and two material extensions. It would need run-time meshlet
 building per chunk on the pool (seconds per chunk at 512 m) and a material
 port; the frame is CPU-bound on draw preparation, which meshlets only help
 once everything is in them. Not now: the cheaper levers (a far glow, per-chunk culling inside a cell) are filed in todo.md.
+
+## Trees [r34-trees]
+
+Every plant is built by `nd_procgen::trees` (one `Species` family: broadleaf, oak, plane, birch,
+fig, banyan, conifer, pine, palm, acacia, yucca, dead, cactus, bush, ball). Callers pick a species
+(or a `Role` and the climate picks it: `trees::pick`) and a real size; the shapes live only there.
+Bands: the base mesh is the trunk and the crown's clump (a main mass and one to three lobes for a
+grown crown, ~120 triangles; one mass for a small crown, ~70: what a far view and `far_lod` draw);
+the main limbs are Near (320 m); small lobes, twigs, buttresses, the flared foot, the banyan's
+other roots and a palm's dead fronds are Close (140 m). The forest's far tiles draw
+`trees::far` (a lobed crown as two spindles). The wild trees a built lot keeps are drawn into its
+own geometry (`terrain::forest::draw_kept`), so they share its chunk and far mesh.
+
+[r34-trees fix pass] The open land's forest (`render/ground.rs` `sync_scatter`) keeps off the ways'
+corridors, paved ground and every lot that does not hold its wild trees (`World::wild_free_lots`:
+built lots, back plots, park plans, beaches, lots with a demolition in their memory, lots outside a
+grove). It is placed again only when the ways, land, paved ground or the trees' losses change; when
+lots change, only the forest tiles under the lots that changed are filtered and rebuilt.
+
+[r34-trees fix pass 2] Proportions: a lobed crown's depth comes from the species' live crown ratio
+(broadleaf ~0.6, oak 0.64, pine 0.36, acacia 0.32 of the height), so a crown starts at 0.35-0.5 x
+the height whatever its width; the forest's broadleaf crowns are 0.24-0.42 x the height in radius
+(were 0.13-0.2: "lollipops"). The trunk forks at about half the crown base into limbs and a leader.
+The forest's near tiles fold the Mid and Near layers (limbs, leader, a bush's side lobes) into their
+own mesh and drop Close: their detail layers under a `VisibilityRange` never showed in game (the
+tiles are switched by distance in `forest_lod` anyway). Far crowns are a rounded blob, not a double
+cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
+(`Extras::kept_trees`): fences stop either side of them (`Ctx::kept_runs`), no shed, pool, bed,
+washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
+of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
+left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).

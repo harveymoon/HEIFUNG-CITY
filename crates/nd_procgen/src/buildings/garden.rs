@@ -509,6 +509,18 @@ fn home(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: &
     let storeys = if kind == Home::House && c.floors >= 2 { 2 } else { 1 };
     let attic = kind == Home::House && (c.floors >= 3 || (c.floors == 1 && rng.random_bool(0.5)));
     let garage_side = if rng.random_bool(0.5) { 1.0f32 } else { -1.0 };
+    // [r34-trees] (fix pass 2) In the woods the garage and drive go on the
+    // side with fewer kept trees.
+    let garage_side = {
+        let (mut left, mut right) = (0, 0);
+        for &q in &c.kept {
+            let (s, k) = plot.local(q);
+            if k > 0.0 && k < pd && s.abs() < pw * 0.5 {
+                if s < 0.0 { left += 1 } else { right += 1 }
+            }
+        }
+        if left == right { garage_side } else if left < right { -1.0 } else { 1.0 }
+    };
     let garage = pw >= 13.0
         && match kind {
             Home::House => c.tier != Tier::Low || rng.random_bool(0.3),
@@ -641,12 +653,12 @@ fn garden_only(g: &mut Geometry, c: &Ctx, plot: &Plot, p: &Paint) {
     let f = &c.frame;
     let (pw, pd) = (plot.width(), plot.depth());
     let shed = plot.rect(-1.0, 1.0, pd * 0.5 - 0.9, pd * 0.5 + 0.9);
-    if pw > 3.0 && pd > 3.0 && on_lot(c, &shed) {
+    if pw > 3.0 && pd > 3.0 && on_lot(c, &shed) && !c.kept_in(&shed.poly(), 1.2) {
         block(g, c, Wood, &shed, 0.0, 2.0, mul(c.palette.wood, 0.9));
         block(g, c, Matte, &shed.inset(-0.12), 2.0, 2.1, mul(p.roof_c, 0.6));
     }
     let q = plot.at(pw * 0.25, pd * 0.25);
-    if c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.6 && q.distance(shed.c()) > 2.8 {
+    if c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.6 && q.distance(shed.c()) > 2.8 && !c.wooded() && !c.near_kept(q, 3.0) {
         tree_in(g, f, c.palette, q, 3.5, 1.4, p.leaf);
     }
 }
@@ -663,6 +675,18 @@ fn boundary(g: &mut Geometry, c: &Ctx, plot: &Plot, inset: f32, gaps: &[(f32, f3
     for (a, b) in runs {
         let (pa, pb) = (plot.at(a, inset), plot.at(b, inset));
         if !c.spans_lot(pa, pb) {
+            continue;
+        }
+        // [r34-trees] (fix pass 2) Stopped either side of a kept tree.
+        let pieces = c.kept_runs(pa, pb, 1.1);
+        if pieces.len() != 1 {
+            for (pa, pb) in pieces {
+                match style {
+                    0..=3 => picket(g, c, pa, pb, 1.0, p.fence),
+                    4..=7 => hedge(g, c, pa, pb, 1.1, 0.7, p.hedge),
+                    _ => {}
+                }
+            }
             continue;
         }
         match style {
@@ -756,7 +780,10 @@ fn side_fences(g: &mut Geometry, c: &Ctx, plot: &Plot, fences: Fences, k_house: 
         if k == 2 {
             let (a, b) = (plot.at(-hs, pd - 0.15), plot.at(hs, pd - 0.15));
             if c.spans_lot(a, b) {
-                board_fence(g, c, a, b, 1.7, wood);
+                // [r34-trees] (fix pass 2) Stopped either side of a kept tree.
+                for (a, b) in c.kept_runs(a, b, 1.1) {
+                    board_fence(g, c, a, b, 1.7, wood);
+                }
             }
             continue;
         }
@@ -764,15 +791,19 @@ fn side_fences(g: &mut Geometry, c: &Ctx, plot: &Plot, fences: Fences, k_house: 
         let kh = k_house.min(pd - 0.2);
         let (a, b) = (plot.at(s, 0.45), plot.at(s, kh));
         if kh > 0.9 && c.spans_lot(a, b) {
-            match style {
-                0..=3 => picket(g, c, a, b, 0.9, p.fence),
-                4..=7 => hedge(g, c, a, b, 1.0, 0.6, p.hedge),
-                _ => {}
+            for (a, b) in c.kept_runs(a, b, 1.1) {
+                match style {
+                    0..=3 => picket(g, c, a, b, 0.9, p.fence),
+                    4..=7 => hedge(g, c, a, b, 1.0, 0.6, p.hedge),
+                    _ => {}
+                }
             }
         }
         let (a, b) = (plot.at(s, kh), plot.at(s, pd - 0.15));
         if c.spans_lot(a, b) {
-            board_fence(g, c, a, b, 1.7, wood);
+            for (a, b) in c.kept_runs(a, b, 1.1) {
+                board_fence(g, c, a, b, 1.7, wood);
+            }
         }
     }
 }
@@ -799,7 +830,8 @@ fn back_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_back:
     if room > 6.0 {
         let s = if d.random_bool(0.5) { 1.0f32 } else { -1.0 } * (pw * 0.5 - 1.6);
         let r = plot.rect(s - 1.1, s + 1.1, pd - 2.4, pd - 0.6);
-        if on_lot(c, &r) {
+        // [r34-trees] (fix pass 2) Not on a kept wild tree's roots.
+        if on_lot(c, &r) && !c.kept_in(&r.poly(), 1.2) {
             let wood = mul(c.palette.wood, d.random_range(0.6..0.95));
             g.lod(Lod::Mid, |g| {
                 block(g, c, Wood, &r, 0.0, 2.0, wood);
@@ -815,14 +847,17 @@ fn back_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_back:
         let q = plot.at(s, k_back + room * d.random_range(0.45..0.6));
         let canopy = d.random_range(1.8..3.0f32);
         let h = d.random_range(4.0..7.5);
-        if shed_s.is_none_or(|x| (x - s).abs() > canopy + 1.4) && c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > canopy * 0.8 {
+        // [r34-trees] (fix pass 2) A garden in the woods plants none: its
+        // wild trees stand there.
+        if shed_s.is_none_or(|x| (x - s).abs() > canopy + 1.4) && c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > canopy * 0.8 && !c.wooded() && !c.near_kept(q, canopy + 1.5) {
             tree_in(g, f, c.palette, q, h, canopy, p.leaf);
         }
     }
     // A washing line across the lawn.
     if room > 6.0 && coin(d, 0.6) {
         let (a, b) = (plot.at(-pw * 0.3, k_back + room * 0.35), plot.at(pw * 0.1, k_back + room * 0.42));
-        if c.spans_lot(a, b) {
+        // [r34-trees] (fix pass 2) No line strung through the wood.
+        if c.spans_lot(a, b) && !c.wooded() && !c.near_kept(a, 1.0) && !c.near_kept(b, 1.0) {
             // The draws the washing took, so the rest of the garden is as it was.
             for _ in 0..4 {
                 let _ = pick(d, &c.palette.tarp_colors);
@@ -842,7 +877,7 @@ fn back_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_back:
         if coin(d, 0.5) {
             let s = shed_s.map_or(pw * 0.5 - 1.4, |x| -x.signum() * (pw * 0.5 - 1.4));
             let bed = plot.rect(s - 0.7, s + 0.7, k_back + 3.2, k_back + (room - 3.0).min(8.0));
-            if on_lot(c, &bed) {
+            if on_lot(c, &bed) && !c.wooded() && !c.kept_in(&bed.poly(), 0.8) {
                 ground(g, f, Dirt, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.8));
                 let (_, _, bk0, bk1) = plot.span(&bed);
                 let leaf = mul(p.leaf, 1.1);
@@ -872,7 +907,8 @@ fn front_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_hous
     let free: Vec<f32> = [-pw * 0.3, pw * 0.3].into_iter().filter(|s| gaps.iter().all(|(a, b)| s + 1.7 < *a || s - 1.7 > *b)).collect();
     if let Some(&s) = free.first() {
         let bed = plot.rect(s - 1.5, s + 1.5, 0.75, 1.5);
-        if on_lot(c, &bed) {
+        // [r34-trees] (fix pass 2) Not dug round a kept tree.
+        if on_lot(c, &bed) && !c.kept_in(&bed.poly(), 0.8) {
             ground(g, f, Dirt, &bed.poly(), BED_Y, mul(c.palette.dirt, 0.75));
             let cols: Vec<[f32; 3]> = (0..6).map(|_| FLOWERS[d.random_range(0..FLOWERS.len())]).collect();
             g.lod(Lod::Near, |g| {
@@ -885,7 +921,8 @@ fn front_garden(g: &mut Geometry, c: &Ctx, d: &mut impl Rng, plot: &Plot, k_hous
         }
         // A shrub or a small tree behind it.
         let q = plot.at(s, (k_house * 0.55).max(2.3));
-        if c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.2 {
+        // [r34-trees] (fix pass 2) Not under a kept wild tree.
+        if c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.2 && !c.near_kept(q, 2.0) {
             if coin(d, 0.5) {
                 tree_in(g, f, c.palette, q, d.random_range(2.6..3.8), d.random_range(0.9..1.3), p.leaf);
             } else {

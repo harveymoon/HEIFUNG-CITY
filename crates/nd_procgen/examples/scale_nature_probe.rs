@@ -8,7 +8,7 @@
 
 use glam::Vec2;
 use nd_procgen::climate::Flora;
-use nd_procgen::props::{tree, TreeKind};
+use nd_procgen::trees::tree;
 use nd_procgen::surface::{Geometry, Surface};
 use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, preserve_spots, Species, TreeSpot};
 use nd_procgen::Palette;
@@ -46,7 +46,7 @@ fn stats(v: &[f32]) -> String {
 fn main() {
     let pal = Palette::default();
     println!("== props::tree, one call each (h, canopy) -> drawn height / crown width / crown base");
-    for kind in [TreeKind::Round, TreeKind::Conifer, TreeKind::Palm, TreeKind::Dead, TreeKind::Ball] {
+    for kind in [Species::Broadleaf, Species::Conifer, Species::Palm, Species::Dead, Species::Ball] {
         for (h, c) in [(3.0, 2.0), (4.0, 3.0), (6.0, 3.0), (8.0, 3.0), (10.0, 4.0), (14.0, 6.0)] {
             let mut hs = Vec::new();
             let mut ws = Vec::new();
@@ -98,7 +98,7 @@ fn main() {
             let mut g = Geometry::default();
             let h = h0 + dh * (k as f32 / 59.0);
             let c = c0 + dc * ((k * 7 % 60) as f32 / 59.0);
-            nd_procgen::climate::climate_tree(&mut g, &p, Vec2::new(11.3 * k as f32, 5.1 * k as f32 + 0.7), h, c, p.foliage);
+            nd_procgen::trees::climate_tree(&mut g, &p, Vec2::new(11.3 * k as f32, 5.1 * k as f32 + 0.7), h, c, p.foliage);
             let (hh, ww, _) = measure(&g);
             hs.push(hh);
             ws.push(ww);
@@ -116,7 +116,7 @@ fn main() {
             let h = 9.0 + 3.0 * (k as f32 / 59.0);
             let c = 2.0 + 0.5 * ((k * 7 % 60) as f32 / 59.0);
             let w = Vec2::new(0.0, 5.1 * k as f32 + 0.7);
-            nd_procgen::climate::street_tree(&mut g, &p, w, Vec2::X, h, c, 1.1, 2.4, p.foliage);
+            nd_procgen::trees::street_tree(&mut g, &p, w, Vec2::X, h, c, 1.1, 2.4, p.foliage);
             let (hh, ww, _) = measure(&g);
             hs.push(hh);
             ws.push(ww);

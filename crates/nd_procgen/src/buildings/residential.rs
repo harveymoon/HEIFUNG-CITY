@@ -2,6 +2,7 @@
 //! courtyard blocks for the middle, glass and terraces for the rich (the
 //! glass castle lives in `towers`).
 
+use crate::trees::Species;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
@@ -621,7 +622,7 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // up to 2.2 m and 0.4 m under the slab, head 0.9 m across.
                 // It was 3.4 m through the slab above, 0.2 m off the glass.
                 let p = face.at(rng.random_range(-face.len * 0.3..face.len * 0.3), -0.8);
-                tree_kind(g, f.to_world(p.x, p.y), y0 + 0.35, TreeKind::Round, (fh - 0.75).clamp(1.5, 2.2), 0.45, pal.bark, pal.foliage);
+                crate::trees::tree(g, f.to_world(p.x, p.y), y0 + 0.35, Species::Broadleaf, (fh - 0.75).clamp(1.5, 2.2), 0.45, pal.bark, pal.foliage);
             }
         }
         prev = plate;
@@ -638,7 +639,7 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // in it), PLANTER_TREE_H, its crown inside the roof's edge.
         let ir = inradius(&roof);
         let w = f.to_world(poly_center(&roof).x, poly_center(&roof).y + ir * 0.75);
-        tree_kind(g, w, top + 0.35, TreeKind::Round, PLANTER_TREE_H, PLANTER_TREE_R.min(ir * 0.25 + 0.9), pal.bark, pal.foliage);
+        crate::trees::tree(g, w, top + 0.35, Species::Broadleaf, PLANTER_TREE_H, PLANTER_TREE_R.min(ir * 0.25 + 0.9), pal.bark, pal.foliage);
     }
     if !low {
         antenna_mast(g, c, poly_center(&prev), top + 0.35, 4.0);

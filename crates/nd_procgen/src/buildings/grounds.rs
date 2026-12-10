@@ -298,7 +298,7 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
         // 2010). Crown up to 4 m across: 2 m inside the lot edge and 5 m
         // from the next tree. Were 2.8-7 m with 1.2-2.9 m crowns.
         let h = rng.random_range(7.0..12.0) * if rough { 0.6 } else { 1.0 };
-        crate::climate::climate_tree(g, pal, p, h, (h * 0.3).min(2.0), mul(leaf, rng.random_range(0.85..1.1)));
+        crate::trees::climate_tree(g, pal, p, h, (h * 0.3).min(2.0), mul(leaf, rng.random_range(0.85..1.1)));
         placed.push(p);
     }
     if rough {

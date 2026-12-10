@@ -4068,6 +4068,7 @@ dependencies = [
  "glam",
  "nd_minds",
  "nd_sim",
+ "noise",
  "rand 0.9.5",
  "rand_chacha",
  "ron",

@@ -968,7 +968,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 // across, cut back 1 m from the facades and lifted over the
                 // carriageway (`climate::street_tree`). Was 5-7 m with a
                 // 3 m crown at the lot line.
-                crate::climate::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
+                crate::trees::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
                 tree_ts.push((s, side));
             }
             s += 13.0 + rng.random_range(0.0..3.0);

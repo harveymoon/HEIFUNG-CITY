@@ -1623,7 +1623,9 @@ fn trees_on_steep_ground_are_short() {
     // the smallest crag tree of each kind (height range low end x 0.4)
     // against the widest crown (radius range high end).
     let c = super::park::steep_crown_scale(0.4);
-    for (h, r) in [(10.0, 2.4), (12.0, 3.4), (12.0, 4.5)] {
+    // ([r34-trees] fix pass 2: the crag's crowns are 0.15-0.21 x and
+    // 0.24-0.32 x its 12-22 m heights.)
+    for (h, r) in [(10.0, 2.4), (12.0, 12.0 * 0.21), (12.0, 12.0 * 0.32)] {
         let (tall, wide) = (h * 0.4, 2.0 * r * c);
         // (It was 0.53 for the round tree: a 4.8 m tree with a 9 m crown.)
         assert!(tall / wide >= 0.8, "{tall} m tall, {wide} m wide");

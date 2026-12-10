@@ -69,7 +69,7 @@ pub fn district_json(w: &World) -> Value {
         .iter()
         .map(|s| {
             let d = w.districts.get(s.id);
-            json!({
+            let mut row = json!({
                 "id": s.id, "name": s.name, "policy": s.policy,
                 "residential": d.and_then(|d| d.residential).map(|x| x.key()),
                 "commercial": d.and_then(|d| d.commercial).map(|x| x.key()),
@@ -97,7 +97,10 @@ pub fn district_json(w: &World) -> Value {
                 "homes": s.homes, "residents": s.residents, "jobs": s.jobs, "workers": s.workers, "businesses_open": s.businesses_open,
                 "hotels": s.hotels, "beds": s.beds, "tourists_staying": s.tourists_staying,
                 "land_value_avg": round(s.land_value_avg), "rent_avg": round(s.rent_avg), "attraction": round(s.attraction),
-            })
+            });
+            // [r34-trees] the 'keep trees' dial (null: the story's or the land use's)
+            row["keep_trees"] = json!(d.and_then(|d| d.keep_trees));
+            row
         })
         .collect();
     json!({ "districts": rows, "count": rows.len() })
@@ -182,8 +185,14 @@ pub fn district(cmd: &Value, w: &mut World, overlays: &mut Overlays, tools: &mut
             if let Some(on) = opt_bool(cmd, "no_bike_turn_on_red")? {
                 w.set_district_no_bike_turn_on_red(id, on)?;
             }
+            // [r34-trees] the 'keep trees' dial, 0..1 (null: the story's)
+            match field(cmd, "keep_trees") {
+                None => {}
+                Some(v) if v.is_null() => w.set_district_keep_trees(id, None)?,
+                Some(v) => w.set_district_keep_trees(id, Some(v.as_f64().ok_or("keep_trees must be a number 0..1 or null")? as f32))?,
+            }
             let d = w.districts.get(id).ok_or("no such district")?;
-            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary(), "air_rights": d.policies.air_rights, "no_bike_turn_on_red": d.policies.no_bike_turn_on_red })
+            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary(), "air_rights": d.policies.air_rights, "no_bike_turn_on_red": d.policies.no_bike_turn_on_red, "keep_trees": d.keep_trees })
         }
         "remove" | "delete" => {
             let id = district_id(cmd, w)?.ok_or("missing id (or district name)")?;

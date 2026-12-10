@@ -552,6 +552,12 @@ pub struct District {
     /// Eastworks keeps Foundry Row's 0.8 this way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mall_bias: Option<f32>,
+    /// [r34-trees] The 'keep trees' dial (0..1): the share of its wild
+    /// trees a development keeps outside its footprint, yard and drive
+    /// (`World::set_district_keep_trees`); `None` follows the story, else
+    /// the land use (`World::keep_trees_share`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_trees: Option<f32>,
 }
 
 /// [stories] A district's money from its policies, by policy (positive:
@@ -584,7 +590,7 @@ impl DistrictBooks {
 impl District {
     /// A new district with nothing set.
     pub fn new(id: u16, name: String, color: u8, tick: u64) -> District {
-        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None, mall_bias: None }
+        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None, mall_bias: None, keep_trees: None }
     }
 
     /// The look a new building of `lu` gets here, if the district gives one.

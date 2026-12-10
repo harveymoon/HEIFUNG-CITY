@@ -210,6 +210,11 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     let probe = (lot.shore.nature && world.relief).then(|| nd_procgen::lot_ground::TerrainProbe::new(world));
     let pad = world.lot_pad(b.lot);
     let ground_at = |p: nd_sim::Vec2| probe.as_ref().map_or(0.0, |pr| pr.height(p) - pad);
+    // [r34-trees] (fix pass 2) The wild trees its development keeps, chosen
+    // before the lot is laid out: the style lays the garden out round them,
+    // then they are drawn where the house, yard and drive left them.
+    let kept = if b.land_use != nd_sim::LandUse::Park && b.demolition.is_none() && world.deck_soffit_over(&lot.polygon).is_none() { kept_wild_spots(world, kit, b.lot, &lot.polygon) } else { Vec::new() };
+    let kept_at: Vec<nd_sim::Vec2> = kept.iter().map(|s| s.p).collect();
     // What decides the style comes from `style_extras`, the same inputs the
     // style book and the inspector's label use (a taxi company's yard is a
     // surface lot whose cabs `render/taxis.rs` stands in the bays); only
@@ -238,6 +243,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
         live_parked,
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
+        kept_trees: &kept_at,
+        keep_trees: if kept.is_empty() { 0.0 } else { world.keep_trees_share(b.lot) },
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
     let g = match &b.demolition {
@@ -258,9 +265,37 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     if b.land_use != nd_sim::LandUse::Park {
         if let Some(soffit) = world.deck_soffit_over(&lot.polygon) {
             fit_under(&mut g, soffit - world.lot_pad(b.lot) - 0.25);
+        } else if b.demolition.is_none() {
+            // [r34-trees] The wild trees its builder kept.
+            nd_procgen::terrain::forest::draw_kept(&mut g, kit.palette, &kept, &lot.polygon);
         }
     }
     Some(g)
+}
+
+/// [r34-trees] The wild trees a built lot's development keeps
+/// (`nd_procgen::terrain::forest::kept_spots`): the trees the open land grew
+/// there, the district's 'keep trees' share of them
+/// (`World::keep_trees_share`). The style lays its garden out round them and
+/// `draw_kept` draws those its house, yard and drive left standing. The
+/// open ground's forest keeps off built lots (`ground.rs`).
+fn kept_wild_spots(world: &World, kit: Kit, lot: nd_sim::LotId, poly: &[nd_sim::Vec2]) -> Vec<nd_procgen::terrain::forest::TreeSpot> {
+    use nd_procgen::terrain::forest::{kept_spots, ForestField, ForestInput};
+    let keep = world.keep_trees_share(lot);
+    if keep <= 0.005 || poly.len() < 3 {
+        return Vec::new();
+    }
+    let field = ForestField::new(world.config.seed, kit.palette.flora).with_cover(world.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(world.landscape.land_half()));
+    let cfg = terrain_config(world);
+    let ground = super::ground::wild_ground(world);
+    let draw_y = |_: nd_sim::Vec2| 0.0;
+    // [r34-trees] (fix pass) Felled ground is open; burnt kept trees stand
+    // as snags, as on the open land.
+    use nd_sim::vegetation::TreeLoss;
+    let clear = |p: nd_sim::Vec2| world.tree_loss(p) != Some(TreeLoss::Felled);
+    let burnt = |p: nd_sim::Vec2| world.tree_loss(p) == Some(TreeLoss::Burnt);
+    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear: &clear, burnt: &burnt };
+    kept_spots(&field, world.config.seed, &inp, poly, keep)
 }
 
 /// [r5-layered] Squash a building's geometry (heights over its ground) so

@@ -472,6 +472,20 @@ impl Geometry {
         }
     }
 
+    /// [r34-trees] (fix pass 2) Fold the mid and near detail layers into the
+    /// base mesh and drop the close one: for meshes the caller switches by
+    /// distance itself (the forest's near tiles, shown within 300 m), whose
+    /// detail layers under a `VisibilityRange` never showed.
+    pub fn fold_near_detail(&mut self) {
+        let [mid, near, close] = &mut self.detail;
+        for layer in [mid, near] {
+            for (a, b) in self.parts.iter_mut().zip(std::mem::take(layer).iter()) {
+                a.append(b);
+            }
+        }
+        *close = Default::default();
+    }
+
     /// Every mesh, base and detail, for passes that move or recolour all of
     /// them (raising onto a pad, snow).
     pub fn meshes_mut(&mut self) -> impl Iterator<Item = (Surface, &mut MeshData)> {

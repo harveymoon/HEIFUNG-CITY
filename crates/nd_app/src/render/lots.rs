@@ -553,7 +553,7 @@ pub(super) fn sync_vacant(
     // [r26-backlots] (re-review) And the styles resolved: after a load the
     // lots are drawn before the buildings' styles are, so a granny flat or
     // second block drawn then is drawn again in its owner's style.
-    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len())) && !rebuild_all {
+    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len(), w.landscape.version())) && !rebuild_all {
         return;
     }
     // Per chunk: the lots in it and a hash of what their dressing depends on.
@@ -566,6 +566,10 @@ pub(super) fn sync_vacant(
         let (h, ids) = per_chunk.entry(chunk_of(lot.center)).or_insert_with(|| (DefaultHasher::new(), Vec::new()));
         id.hash(h);
         meadow.hash(h);
+        // [r34-trees] (fix pass) A lot that holds its wild trees is drawn
+        // as the wood it is (`World::lot_holds_wild`): no dressing.
+        let wild = w.lot_holds_wild(id);
+        wild.hash(h);
         // [r23-backlots] A neighbour's yard, wing, terrace or garden.
         // [r26-backlots] A granny flat or a second block follows its first
         // block's look (style, storeys, tier).
@@ -597,6 +601,9 @@ pub(super) fn sync_vacant(
         for id in ids {
             let lot = &w.lots[id];
             let seed = w.config.seed ^ ((lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64);
+            if w.lot_holds_wild(id) {
+                continue;
+            }
             if is_backland_meadow(lot) {
                 // [r23-backlots] Bought by the neighbour: drawn as its use.
                 match w.back_lot_use(id) {
