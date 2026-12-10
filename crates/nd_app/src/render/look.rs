@@ -31,14 +31,17 @@ use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, VolumetricFog, VolumetricLight};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
-use bevy::post_process::bloom::Bloom;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::post_process::motion_blur::MotionBlur;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
 
-use super::{sky, Lighting, RenderStats, SunTag};
+use super::{sky, smoothstep, Lighting, RenderStats, SunTag};
 use crate::camera::OrbitCamera;
 use crate::sim::Sim;
 
@@ -416,7 +419,7 @@ impl Plugin for LookPlugin {
             .init_resource::<SkyCube>()
             .init_resource::<AppliedFx>()
             .add_systems(Update, throttle.before(crate::sim::SimSet::Sync))
-            .add_systems(PostUpdate, (apply_camera_effects, sync_sky_reflections, sync_fog_volume).chain().after(super::heat::apply_heat));
+            .add_systems(PostUpdate, (apply_camera_effects, sync_sky_reflections, sync_fog_volume, sync_grade).chain().after(super::heat::apply_heat));
     }
 }
 
@@ -526,6 +529,145 @@ fn apply_camera_effects(
         shadow_map.size = fx.shadow_map;
     }
     bloom.max_mip_dimension = fx.bloom_mip;
+}
+
+// ── tone, grade, bloom and the photo focus ──────────────────────────────────
+
+/// [r36-light] The tone curve: how the scene's light is mapped to the
+/// screen. ACES by default (the film curve of most realistic games: deep
+/// shade and sunlit walls far apart, saturated mid-tones, bright neon
+/// rolling towards white); AgX and Tony McMapface came out flat and milky
+/// beside it on the same view, and stay for comparing (`graphics {tone}`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ToneCurve {
+    Agx,
+    TonyMcMapface,
+    #[default]
+    Aces,
+    Filmic,
+}
+
+impl ToneCurve {
+    pub const ALL: [ToneCurve; 4] = [ToneCurve::Agx, ToneCurve::TonyMcMapface, ToneCurve::Aces, ToneCurve::Filmic];
+    pub fn label(self) -> &'static str {
+        match self {
+            ToneCurve::Agx => "agx",
+            ToneCurve::TonyMcMapface => "tony",
+            ToneCurve::Aces => "aces",
+            ToneCurve::Filmic => "filmic",
+        }
+    }
+    pub fn parse(s: &str) -> Option<ToneCurve> {
+        Self::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(s.trim()))
+    }
+    fn tonemapping(self) -> Tonemapping {
+        match self {
+            ToneCurve::Agx => Tonemapping::AgX,
+            ToneCurve::TonyMcMapface => Tonemapping::TonyMcMapface,
+            ToneCurve::Aces => Tonemapping::AcesFitted,
+            ToneCurve::Filmic => Tonemapping::BlenderFilmic,
+        }
+    }
+}
+
+/// [r36-light] The colour grade for the hour: warm sunlit afternoons (white
+/// balance follows the sun down), a little midtone contrast, highlights
+/// eased off; cooler at night with the neon's saturation kept. `photo`
+/// is photo mode's preset: a touch more contrast and colour.
+pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> ColorGrading {
+    let night = 1.0 - daylight;
+    let clear_day = daylight * (1.0 - overcast);
+    let p = if photo { 1.0 } else { 0.0 };
+    ColorGrading {
+        global: ColorGradingGlobal {
+            exposure: 0.0,
+            temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
+            tint: 0.0,
+            hue: 0.0,
+            post_saturation: 1.0 + 0.04 * p,
+            midtones_range: 0.2..0.7,
+        },
+        shadows: ColorGradingSection { saturation: 0.95 + 0.12 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
+        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast: 1.07 + 0.05 * p - 0.04 * overcast, gamma: 1.0, gain: 1.0, lift: 0.0 },
+        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
+    }
+}
+
+/// [r36-light] Bloom on what is really bright only: the sky round the sun
+/// and lamps, neon and lit windows at night. Additive over a threshold
+/// (above a sunlit white wall by day), where it was an energy-conserving
+/// blend of the whole picture, a soft veil over every view.
+fn bloom_for(night: f32) -> (f32, f32) {
+    // (intensity, threshold)
+    (0.05 + 0.09 * night, 3.2 + (0.8 - 3.2) * night)
+}
+
+/// The f-number that blurs something twice as far as the focus by about
+/// `coc_px` pixels of a `height_px` view (a miniature's shallow focus; no
+/// real lens stops down this far, so it is computed, not chosen).
+fn tilt_shift_stops(focus_m: f32, fov: f32, sensor_h: f32, height_px: f32, coc_px: f32) -> f32 {
+    let focal = sensor_h / (2.0 * (fov * 0.5).tan());
+    (focal * focal * 0.5 * height_px / (focus_m.max(1.0) * sensor_h * coc_px)).max(1e-4)
+}
+
+/// [r36-light] Tone curve, grade, bloom and photo mode's tilt-shift focus,
+/// rewritten only when they change. Heat vision keeps its own bloom.
+#[allow(clippy::type_complexity)]
+fn sync_grade(
+    mut commands: Commands,
+    look: Res<sky::SkyLook>,
+    lighting: Res<Lighting>,
+    flags: Res<crate::ui::UiFlags>,
+    mut cams: Query<(Entity, &OrbitCamera, &Projection, &mut Tonemapping, Option<&mut ColorGrading>, &mut Bloom, Option<&mut DepthOfField>)>,
+    mode: Res<crate::camera::CameraMode>,
+    mut last: Local<Option<(i32, i32, i32, bool, bool, ToneCurve)>>,
+) {
+    let Ok((cam, orbit, proj, mut tone, grading, mut bloom, dof)) = cams.single_mut() else { return };
+    let photo = flags.photo_mode;
+    // The focus follows the orbit target every frame.
+    let tilt = photo && lighting.tilt_shift && !lighting.heat && !mode.street();
+    match (tilt, dof) {
+        (true, Some(mut d)) => {
+            let fov = if let Projection::Perspective(p) = proj { p.fov } else { 0.8 };
+            let stops = tilt_shift_stops(orbit.distance, fov, d.sensor_height, 1080.0, 14.0);
+            if (d.focal_distance - orbit.distance).abs() > 0.5 || (d.aperture_f_stops / stops - 1.0).abs() > 0.02 {
+                d.focal_distance = orbit.distance;
+                d.aperture_f_stops = stops;
+            }
+        }
+        (true, None) => {
+            commands.entity(cam).insert(DepthOfField { mode: DepthOfFieldMode::Bokeh, focal_distance: orbit.distance, max_circle_of_confusion_diameter: 40.0, ..default() });
+        }
+        (false, Some(_)) => {
+            commands.entity(cam).remove::<DepthOfField>();
+        }
+        (false, None) => {}
+    }
+    let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
+    let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, photo, lighting.heat, lighting.tone);
+    if *last == Some(key) && grading.is_some() {
+        return;
+    }
+    *last = Some(key);
+    let want = lighting.tone.tonemapping();
+    if *tone != want {
+        *tone = want;
+    }
+    let g = grade(look.daylight, low_sun, overcast, photo);
+    match grading {
+        Some(mut c) => *c = g,
+        None => {
+            commands.entity(cam).insert(g);
+        }
+    }
+    if !lighting.heat {
+        let (intensity, threshold) = bloom_for(1.0 - look.daylight);
+        bloom.intensity = intensity;
+        bloom.low_frequency_boost = 0.5;
+        bloom.composite_mode = BloomCompositeMode::Additive;
+        bloom.prefilter = BloomPrefilter { threshold, threshold_softness: 0.5 };
+    }
 }
 
 // ── reflections of the sky ──────────────────────────────────────────────────
@@ -965,6 +1107,36 @@ mod tests {
         let fx = Fx::of(Quality::High, false);
         assert!(!fx.motion_blur && fx.volumetric.is_some());
         assert_eq!(Fx::of(Quality::Low, false).aa, Aa::Msaa4);
+    }
+
+    /// [r36-light] Warm by a clear low sun, cool at night; photo mode a
+    /// little punchier; bloom only over what is brighter than a sunlit wall
+    /// by day.
+    #[test]
+    fn the_grade_follows_the_hour() {
+        let noon = grade(1.0, 0.0, 0.0, false);
+        let evening = grade(1.0, 1.0, 0.0, false);
+        let night = grade(0.0, 0.0, 0.0, false);
+        assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature > 0.0);
+        assert!(night.global.temperature < 0.0);
+        assert!(grade(1.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
+        assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
+        assert_eq!(ToneCurve::default(), ToneCurve::Aces);
+        assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));
+    }
+
+    /// The tilt-shift's aperture: twice as far as the focus blurs by the
+    /// asked pixels, whatever the distance.
+    #[test]
+    fn tilt_shift_blurs_by_the_asked_amount() {
+        let (fov, sensor, h) = (0.8f32, 0.01866f32, 1080.0f32);
+        for s in [40.0f32, 120.0, 600.0] {
+            let n = tilt_shift_stops(s, fov, sensor, h, 14.0);
+            let f = sensor / (2.0 * (fov * 0.5).tan());
+            let d = 2.0 * s;
+            let coc = f * f * (d - s) / (n * d * (s - f)) / sensor * h;
+            assert!((coc - 14.0).abs() < 0.5, "{s}: {coc}");
+        }
     }
 
     #[test]

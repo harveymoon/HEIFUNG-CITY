@@ -58,11 +58,18 @@ pub struct Lighting {
     /// follows the sim's weather; `Some(None)` no fog; `Some(Some(f))` that
     /// fog. For this run only.
     pub fog_override: Option<Option<nd_sim::weather::Fog>>,
+    /// [r36-light] The tone curve (`graphics {tone}`, for comparing; for
+    /// this run only).
+    pub tone: ToneCurve,
+    /// [r36-light] Tilt-shift focus in photo mode: the city in sharp focus
+    /// round what the camera looks at, blurring nearer and further (View,
+    /// Lighting; saved).
+    pub tilt_shift: bool,
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true), nature: crate::ui::theme::saved_nature().and_then(|s| NatureDetail::parse(&s)).unwrap_or_default(), fog_override: None }
+        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true), nature: crate::ui::theme::saved_nature().and_then(|s| NatureDetail::parse(&s)).unwrap_or_default(), fog_override: None, tone: ToneCurve::default(), tilt_shift: crate::ui::theme::saved_tilt_shift().unwrap_or(false) }
     }
 }
 impl Lighting {
@@ -186,7 +193,6 @@ pub(super) fn update_daylight(
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<SunTag>>,
     mut fog: Query<&mut DistanceFog>,
     mut sky_look: ResMut<sky::SkyLook>,
-    mut blooms: Query<&mut bevy::post_process::bloom::Bloom>,
     mut day_cache: Local<Option<(i64, std::sync::Arc<sky::DaySky>)>>,
 ) {
     let _t = crate::frame_stats::span("update_daylight");
@@ -310,14 +316,7 @@ pub(super) fn update_daylight(
     let amb_night = lerp3([0.35, 0.45, 0.9], [0.85, 0.5, 0.85], 0.45 * city);
     let amb = lerp3(amb_night, [1.0, 0.93, 0.84], daylight);
     ambient.color = Color::linear_rgb(amb[0], amb[1], amb[2]);
-    // Bloom: neon and windows bleed into the haze at night, barely by day.
-    // Heat vision keeps its own (it stores and restores the camera's).
-    if !lighting.heat {
-        for mut b in &mut blooms {
-            b.intensity = 0.07 + 0.09 * night;
-            b.low_frequency_boost = 0.45 + 0.2 * night;
-        }
-    }
+    // [r36-light] Bloom and the colour grade: `look::sync_grade`.
 
     let glow_key = ((1.0 - 0.7 * daylight) * 64.0).round() as i32;
     if state.glow_key != Some(glow_key) || assets.palette_changed {

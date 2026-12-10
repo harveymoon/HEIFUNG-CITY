@@ -117,7 +117,7 @@ mod boats;
 /// [look] Graphics quality, camera effects (SSAO, TAA, volumetric fog,
 /// reflections of the sky) and the frame-rate throttler.
 mod look;
-pub use look::{Graphics, QualitySetting};
+pub use look::{Graphics, QualitySetting, ToneCurve};
 /// The one material swapper heat vision and the focus views share.
 mod swap;
 /// [layers] Map view: a flat street map with names and pins.
