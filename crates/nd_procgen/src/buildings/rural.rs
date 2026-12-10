@@ -98,7 +98,19 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let bw = (area.w() * 0.45).clamp(6.0, 18.0);
     let want = R::new(area.u0 + 0.5, area.u0 + 0.5 + bw, area.v0 + 1.5, area.v0 + yard_d - 0.5);
     let barn_red = mix([0.5, 0.12, 0.08], pick(rng, &pal.metal_paint), 0.2);
-    if let Some(r) = fit(c, want, 3.5) {
+    let barn = fit(c, want, 3.5);
+    // [r36-houses fix] The farmhouse at the other end of the yard, clear of
+    // the barn and its silos (on a narrow farm it stood in them): left out
+    // where less than 7 m is left.
+    let silos = [1, 1, 2][t];
+    let farmhouse = (t > 0)
+        .then(|| {
+            let hw = (area.w() * 0.18).clamp(4.0, 7.0);
+            let u0 = barn.map_or(area.u0 + 0.5, |r| r.u1 + 2.2 + (silos - 1) as f32 * 3.8 + 2.6).max(area.u1 - 0.5 - hw * 2.0);
+            (area.u1 - 0.5 - u0 >= 7.0).then(|| fit(c, R::new(u0, area.u1 - 0.5, area.v0 + 1.5, area.v0 + (yard_d - 1.0).min(8.0)), 3.5)).flatten()
+        })
+        .flatten();
+    if let Some(r) = barn {
         let h = [4.0, 5.0, 6.0][t];
         block(g, c, if t == 0 { Wood } else { Panel }, &r, 0.0, h, barn_red);
         gable_on(g, c, &r, h, (r.d() * 0.3).clamp(1.2, 3.5), true, [0.2, 0.2, 0.22]);
@@ -109,40 +121,39 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         fr.decal(g, f, Matte, 0.0, h * 0.4, 0.07, 0.12, h * 0.75, [0.9, 0.9, 0.86]);
         fr.bx(g, f, Glow, 0.0, h * 0.85, 0.2, Vec3::new(0.4, 0.2, 0.3), pal.street_lamp);
         // Silos by the barn.
-        for k in 0..[1, 1, 2][t] {
+        for k in 0..silos {
             let p = Vec2::new(r.u1 + 2.2 + k as f32 * 3.8, r.c().y + 0.5);
             silo(g, c, p, 1.6, [8.0, 10.0, 13.0][t], mul(pal.steel, 1.1));
         }
         // Bales stacked against it.
         for k in 0..[3, 4, 6][t] {
             let p = Vec2::new(r.u0 + 1.0 + k as f32 * 1.6, r.v0 - 1.0);
-            if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.9 {
+            // (Not on the farmhouse's veranda or its steps.)
+            let by_house = farmhouse.is_some_and(|h| p.x > h.u0 - 1.2 && p.x < h.u1 + 1.2);
+            if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.9 && !by_house {
                 bale(g, f, p, mix([0.75, 0.65, 0.35], pal.foliage_dry, 0.3));
             }
         }
     }
-    if t > 0 {
-        // A farmhouse at the other end of the yard.
-        let hw = (area.w() * 0.18).clamp(4.0, 7.0);
-        if let Some(r) = fit(c, R::new(area.u1 - 0.5 - hw * 2.0, area.u1 - 0.5, area.v0 + 1.5, area.v0 + (yard_d - 1.0).min(8.0)), 3.5) {
-            // [r36-houses] A clapboard farmhouse from the kit: a tin roof,
-            // a veranda across the front, sashes, a chimney.
-            let wall = pick(rng, &pal.plaster);
-            let board = mix(wall, [0.88, 0.87, 0.83], 0.6);
-            let trim = [0.88, 0.87, 0.83];
-            let look = super::kit::HouseLook {
-                wall: (Wood, board),
-                roof: (Metal, [0.42, 0.20, 0.14]),
-                trim,
-                gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true },
-                door: super::kit::DoorLook { door: [0.30, 0.20, 0.14], trim, glazed: true, surround: false },
-                porch: Some(super::kit::PorchKind::Veranda),
-                kind: super::kit::HouseRoof::Gable,
-                front_gable: false,
-                pitch: 0.7,
-            };
-            super::kit::detached_house(g, c, rng, &r, t as u8, &look, true);
-        }
+    if let Some(r) = farmhouse {
+        // [r36-houses] A clapboard farmhouse from the kit: a tin roof,
+        // a veranda across the front, sashes, a chimney.
+        let wall = pick(rng, &pal.plaster);
+        let board = mix(wall, [0.88, 0.87, 0.83], 0.6);
+        let trim = [0.88, 0.87, 0.83];
+        let look = super::kit::HouseLook {
+            wall: (Wood, board),
+            roof: (Metal, [0.42, 0.20, 0.14]),
+            trim,
+            gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true },
+            door: super::kit::DoorLook { door: [0.30, 0.20, 0.14], trim, glazed: true, surround: false },
+            porch: Some(super::kit::PorchKind::Veranda),
+            kind: super::kit::HouseRoof::Gable,
+            front_gable: false,
+            pitch: 0.7,
+            centred_door: false,
+        };
+        super::kit::detached_house(g, c, rng, &r, t as u8, &look, true);
     }
     // The pasture: fenced, cows on it, a trough.
     let pasture = super::kit::clip_box(&offset_poly(&c.lot_poly, 1.2), area.u0 - 3.0, area.u1 + 3.0, area.v0 + yard_d, area.v1 + 3.0);

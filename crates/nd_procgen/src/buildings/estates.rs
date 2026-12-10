@@ -91,21 +91,31 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
         Tier::Low => 0.42 + 0.12 * u(44),
         _ => 0.55 + 0.3 * u(44),
     };
-    Look { wall, roof, trim, gl, door, porch, kind, front_gable, pitch }
+    // A portico stands in the middle of a symmetric front.
+    let centred_door = porch == Some(PorchKind::Portico);
+    Look { wall, roof, trim, gl, door, porch, kind, front_gable, pitch, centred_door }
 }
+
+/// The salt of a house's own detail stream.
+const HOUSE_STREAM: u64 = 0x40_05E5;
 
 /// A house on a rectangle fitted to the lot (the kit's
 /// [`detached_house`]). The wall outline it stood on, or `None` when it
-/// would not fit.
+/// would not fit. [r36-houses fix] Its windows, door and chimney draw
+/// from the house's own stream (by the lot's seed and the house's spot),
+/// not the lot's, so the yard round it (trees, cars) keeps its draws
+/// whatever the house is made of.
 #[allow(clippy::too_many_arguments)]
-fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, cu: f32, cv: f32, hw: f32, hd: f32, storeys: u8, look: &Look, door: bool) -> Option<Vec<Vec2>> {
+fn house(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, hw: f32, hd: f32, storeys: u8, look: &Look, door: bool) -> Option<Vec<Vec2>> {
     let p = fit_inside(c, &rect(cu, cv, hw, hd));
     // Pushed off its spot to fit (an odd or small lot): left out rather
     // than stacked onto another house.
     if p.len() != 4 || !poly_inside(c, &p) || p[0].distance(p[1]) < 3.0 || poly_center(&p).distance(Vec2::new(cu, cv)) > 1.5 {
         return None;
     }
-    detached_house(g, c, rng, &R::of(&p), storeys, look, door);
+    let spot = ((cu * 10.0).round() as i64 as u64) ^ (((cv * 10.0).round() as i64 as u64) << 32);
+    let mut rng = nd_sim::rng_for(crate::hash::hash2_salted(c.seed, spot, HOUSE_STREAM), HOUSE_STREAM);
+    detached_house(g, c, &mut rng, &R::of(&p), storeys, look, door);
     Some(p)
 }
 
@@ -349,7 +359,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let cv = -d * 0.5 + 5.5 + hd;
         let hu = cu - if garage { 1.6 } else { 0.0 };
         let wall = look.wall;
-        let Some(h) = house(g, c, rng, hu, cv, hw, hd, storeys, &look, true) else { continue };
+        let Some(h) = house(g, c, hu, cv, hw, hd, storeys, &look, true) else { continue };
         let hc = poly_center(&h);
         let right = h.iter().map(|p| p.x).fold(f32::MIN, f32::max);
         if garage {
@@ -465,8 +475,9 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         kind: HouseRoof::Hip,
         front_gable: false,
         pitch: 0.55,
+        centred_door: true,
     };
-    let main = house(g, c, rng, 0.0, cv, hw, hd, 2, &look, true);
+    let main = house(g, c, 0.0, cv, hw, hd, 2, &look, true);
     let Some(main) = main else {
         super::residential::villas(g, c, rng);
         return;
@@ -477,7 +488,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // Clear of the main block, so no two walls share a plane.
         let wu = mc.x + side * (hw + 4.0);
         let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.75, ..look };
-        let _ = house(g, c, rng, wu, mc.y - 1.5, 3.4, hd * 0.75, 2, &wing, false);
+        let _ = house(g, c, wu, mc.y - 1.5, 3.4, hd * 0.75, 2, &wing, false);
     }
     // Garage wing: three doors.
     let gu = mc.x + hw + 8.5;
@@ -597,8 +608,9 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         kind: HouseRoof::Hip,
         front_gable: false,
         pitch: 0.6,
+        centred_door: true,
     };
-    let main = house(g, c, rng, 0.0, cv, hw, hd, 3, &look, true);
+    let main = house(g, c, 0.0, cv, hw, hd, 3, &look, true);
     let Some(main) = main else {
         mcmansion(g, c, rng);
         return;
@@ -606,7 +618,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let mc = poly_center(&main);
     for s in [-1.0f32, 1.0] {
         let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.7, ..look };
-        let _ = house(g, c, rng, mc.x + s * (hw + 5.8), mc.y + 1.5, 5.0, hd * 0.8, 2, &wing, false);
+        let _ = house(g, c, mc.x + s * (hw + 5.8), mc.y + 1.5, 5.0, hd * 0.8, 2, &wing, false);
     }
     // Colonnade across the front.
     let front = c.front_face(&main);

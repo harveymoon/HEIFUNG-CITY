@@ -123,6 +123,73 @@ pub(crate) fn house_roof(g: &mut Geometry, c: &Ctx, m: &RoofSpan, y: f32, rise: 
     }
 }
 
+/// [r36-houses fix] A house's roof as something a porch has to fit under:
+/// where its underside (soffit, fascia, gutter, barge boards) is, so a
+/// hood, porch or veranda roof is drawn below it and never through the
+/// eave.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HostRoof {
+    span: RoofSpan,
+    /// The walls' top (the eaves' line at the wall).
+    y: f32,
+    /// The slopes' pitch (rise over run).
+    k: f32,
+    eave: f32,
+    verge: f32,
+    hip: bool,
+}
+
+impl HostRoof {
+    /// The roof [`house_roof`] draws with these arguments.
+    pub fn new(m: &RoofSpan, y: f32, rise: f32, kind: HouseRoof, look: &RoofLook) -> Self {
+        // (A hip turned to run along the longer side keeps the same eaves'
+        // height and pitch: rise over the short half-span.)
+        let span = if kind == HouseRoof::Hip && m.l < m.s * 0.98 { RoofSpan { cen: m.cen, ax: m.ax.perp(), l: m.s, s: m.l } } else { *m };
+        HostRoof { span, y, k: rise / m.s.max(0.3), eave: look.eave, verge: look.verge, hip: kind == HouseRoof::Hip }
+    }
+
+    /// The lowest part of the roof over the lot-local point `p` (the
+    /// soffit, or the fascia and gutter near the eaves, or a barge board
+    /// near a verge); infinity where the roof does not reach.
+    pub fn underside(&self, p: Vec2) -> f32 {
+        let m = &self.span;
+        let d = p - m.cen;
+        let (aa, bb) = (d.dot(m.ax).abs(), d.dot(m.ax.perp()).abs());
+        let ye = self.y - self.eave * self.k;
+        // The gutter hangs 16 cm past the fascia.
+        let reach = 0.17;
+        if self.hip {
+            let o = self.eave + reach;
+            if aa > m.l + o || bb > m.s + o {
+                f32::INFINITY
+            } else if aa > m.l || bb > m.s {
+                ye - FASCIA
+            } else {
+                self.y
+            }
+        } else {
+            if aa > m.l + self.verge + 0.05 || bb > m.s + self.eave + reach {
+                return f32::INFINITY;
+            }
+            let cover = self.y + self.k * (m.s - bb);
+            // The slab's underside; past its edge only the gutter.
+            let mut u = if bb > m.s + self.eave { f32::INFINITY } else { cover - ROOF_T };
+            if bb > m.s + self.eave - 0.1 {
+                u = u.min(ye - FASCIA);
+            }
+            if aa > m.l - 0.05 {
+                u = u.min(cover - FASCIA - 0.03);
+            }
+            u
+        }
+    }
+}
+
+/// The lowest underside of `hosts` over `p`.
+fn under(hosts: &[HostRoof], p: Vec2) -> f32 {
+    hosts.iter().map(|h| h.underside(p)).fold(f32::INFINITY, f32::min)
+}
+
 fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> f32 {
     let (l, s) = (m.l, m.s);
     let k = rise / s.max(0.3);
@@ -490,10 +557,15 @@ pub(crate) struct PorchLook {
 }
 
 /// A porch of `kind` on `face`, centred `t` along it, `w` wide and `depth`
-/// out, its floor at `y0` (the house's floor) and its eaves at `y_eave`.
-/// Returns false (and draws nothing) when the lot has no room in front.
+/// out, its floor at `y0` (the house's floor) and its eaves at `y_eave`
+/// or, where that would reach the roofs `hosts` (the house's own eaves),
+/// lower and flatter until it fits under their soffits, fascias and
+/// gutters. Returns the eaves it got and the top of its roof at the wall,
+/// or `None`
+/// (drawing nothing) when the lot has no room in front or the porch
+/// cannot fit under the eaves with headroom.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, depth: f32, y0: f32, y_eave: f32, kind: PorchKind, look: &PorchLook) -> bool {
+pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, depth: f32, y0: f32, y_eave: f32, kind: PorchKind, look: &PorchLook, hosts: &[HostRoof]) -> Option<(f32, f32)> {
     let f = &c.frame;
     // Room on the lot for the porch, its overhangs and the steps out front.
     let (hw, reach) = (w * 0.5 + 0.45, depth + 0.45 + if kind == PorchKind::Hood { 0.3 } else { 0.9 });
@@ -502,17 +574,20 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
         c.inside_local(face.at(tt, reach)) && c.inside_local(face.at(tt, depth * 0.5)) && c.inside_local(face.at(tt, 0.05))
     });
     if !clear {
-        return false;
+        return None;
     }
+    // [r36-houses fix] Under the house's eaves: the eaves (posts' tops) and
+    // the rise, from the defaults down to the least headroom.
+    let (e, rise) = porch_fit(kind, w, depth, y0, y_eave, &|dt, b| under(hosts, face.at(t + dt, b)))?;
     let trim = look.trim;
     let roof_look = |eave: f32| RoofLook { cover: look.cover, wall: (TRIM_S, trim), trim, eave, verge: 0.18, gutters: false };
     match kind {
         PorchKind::Hood => {
             let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
-            house_roof(g, c, &m, y_eave, w * 0.28, HouseRoof::Gable, &roof_look(0.06));
+            house_roof(g, c, &m, e, rise, HouseRoof::Gable, &roof_look(0.06));
             g.lod(Lod::Mid, |g| {
                 for s in [-1.0f32, 1.0] {
-                    face.bx(g, f, TRIM_S, t + s * (w * 0.5 - 0.1), y_eave - 0.22, depth * 0.45, Vec3::new(0.08, 0.4, depth * 0.85), trim);
+                    face.bx(g, f, TRIM_S, t + s * (w * 0.5 - 0.1), e - 0.22, depth * 0.45, Vec3::new(0.08, 0.4, depth * 0.85), trim);
                 }
             });
             house_steps(g, c, face, t, y0, (w - 0.2).max(1.2), 0.0, look.floor.1);
@@ -526,19 +601,19 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
             let post = 0.15;
             for i in 0..=n {
                 let pt = t - w * 0.5 + post * 0.6 + (w - post * 1.2) * i as f32 / n as f32;
-                face.bx(g, f, TRIM_S, pt, (y0 + y_eave) * 0.5, depth - post * 0.6, Vec3::new(post, y_eave - y0, post), trim);
+                face.bx(g, f, TRIM_S, pt, (y0 + e) * 0.5, depth - post * 0.6, Vec3::new(post, e - y0, post), trim);
                 g.lod(Lod::Mid, |g| {
                     face.bx(g, f, TRIM_S, pt, y0 + 0.12, depth - post * 0.6, Vec3::new(post + 0.06, 0.24, post + 0.06), mul(trim, 0.95));
-                    face.bx(g, f, TRIM_S, pt, y_eave - 0.1, depth - post * 0.6, Vec3::new(post + 0.05, 0.12, post + 0.05), mul(trim, 0.95));
+                    face.bx(g, f, TRIM_S, pt, e - 0.1, depth - post * 0.6, Vec3::new(post + 0.05, 0.12, post + 0.05), mul(trim, 0.95));
                 });
             }
             // The beam over the posts.
-            face.bx(g, f, TRIM_S, t, y_eave + 0.09, depth - post * 0.6, Vec3::new(w, 0.18, post + 0.02), trim);
+            face.bx(g, f, TRIM_S, t, e + 0.09, depth - post * 0.6, Vec3::new(w, 0.18, post + 0.02), trim);
             if kind == PorchKind::Gabled {
                 let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
-                house_roof(g, c, &m, y_eave + 0.18, (w * 0.5 * 0.75).min(1.6), HouseRoof::Gable, &roof_look(0.22));
+                house_roof(g, c, &m, e + 0.18, rise, HouseRoof::Gable, &roof_look(0.22));
             } else {
-                lean_to(g, f, face, t, w, depth, y_eave + 0.18, &roof_look(0.25));
+                lean_to(g, f, face, t, w, depth, e + 0.18, rise, &roof_look(0.25));
             }
             // Rails along the sides and the front, a gap for the steps.
             let sw = 1.3f32.min(w - 0.6);
@@ -562,30 +637,138 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
             for i in 0..n {
                 let pt = t - w * 0.5 + 0.35 + (w - 0.7) * i as f32 / (n - 1) as f32;
                 let q = f.to_world(face.at(pt, depth - 0.35).x, face.at(pt, depth - 0.35).y);
-                g.part(Stone).cylinder(q, 0.2, 0.17, y0, y_eave, 12, rgba(trim));
+                g.part(Stone).cylinder(q, 0.2, 0.17, y0, e, 12, rgba(trim));
                 g.lod(Lod::Mid, |g| {
                     face.bx(g, f, Stone, pt, y0 + 0.1, depth - 0.35, Vec3::new(0.5, 0.2, 0.5), trim);
-                    face.bx(g, f, Stone, pt, y_eave - 0.08, depth - 0.35, Vec3::new(0.44, 0.16, 0.44), trim);
+                    face.bx(g, f, Stone, pt, e - 0.08, depth - 0.35, Vec3::new(0.44, 0.16, 0.44), trim);
                 });
             }
-            face.bx(g, f, Stone, t, y_eave + 0.2, depth * 0.5 + 0.012, Vec3::new(w + 0.3, 0.4, depth), trim);
+            face.bx(g, f, Stone, t, e + 0.2, depth * 0.5 + 0.012, Vec3::new(w + 0.3, 0.4, depth), trim);
             let m = RoofSpan { cen: face.at(t, depth * 0.5 - 0.05), ax: face.tangent, l: w * 0.5 + 0.15, s: depth * 0.5 + 0.05 };
             let ped = RoofLook { cover: look.cover, wall: (Stone, trim), trim, eave: 0.12, verge: 0.12, gutters: false };
             // The pediment: a low gable facing the street.
             let mp = RoofSpan { cen: m.cen, ax: face.out, l: m.s, s: m.l };
-            house_roof(g, c, &mp, y_eave + 0.4, (w * 0.5 * 0.32).min(1.5), HouseRoof::Gable, &ped);
+            house_roof(g, c, &mp, e + 0.4, rise, HouseRoof::Gable, &ped);
             house_steps(g, c, face, t, y0, w * 0.8, depth, look.floor.1);
         }
     }
-    true
+    Some((e, porch_top(kind, w, depth, e, rise, 0.0, 0.0)))
+}
+
+/// The top of a porch's roof of `kind` (eaves `e`, rise `rise`) over the
+/// point `dt` along the face from its middle and `b` out from the wall,
+/// with its ridge tiles, fascia and barge boards (a little over).
+fn porch_top(kind: PorchKind, w: f32, depth: f32, e: f32, rise: f32, dt: f32, b: f32) -> f32 {
+    let gable = |base: f32, s: f32| base + (rise / s.max(0.3) * (s - dt.abs())).max(-0.1) + 0.08;
+    match kind {
+        PorchKind::Hood => gable(e, w * 0.5),
+        PorchKind::Gabled => gable(e + 0.18, w * 0.5),
+        PorchKind::Veranda => e + 0.18 + rise * (1.0 - b.max(0.0) / depth.max(0.5)) + 0.03,
+        PorchKind::Portico => gable(e + 0.4, w * 0.5 + 0.15).max(e + 0.4),
+    }
+}
+
+/// [r36-houses fix] The eaves and rise a porch of `kind` gets under a
+/// house's roofs (`under(dt, b)`: their lowest underside over a point on
+/// its footprint): the defaults (`y_eave` and the kind's pitch) where they
+/// fit; else lower eaves, down to the least headroom over the floor `y0`;
+/// else a flatter roof, down to the least that sheds rain (on a veranda,
+/// high enough at the wall to clear the door and the windows' heads).
+/// `None` when even that reaches the eaves.
+fn porch_fit(kind: PorchKind, w: f32, depth: f32, y0: f32, y_eave: f32, under: &dyn Fn(f32, f32) -> f32) -> Option<(f32, f32)> {
+    let (rise, e_min, r_min) = match kind {
+        PorchKind::Hood => (w * 0.28, y0 + 2.3, 0.2),
+        PorchKind::Gabled => ((w * 0.375).min(1.6), y0 + 2.15, 0.45),
+        // (A veranda at its lowest stays 2.65 m over the floor at the wall,
+        // its soffit clear of the door and the windows' heads.)
+        PorchKind::Veranda => (0.9f32.min(depth * 0.35), y0 + 2.15, 0.32),
+        PorchKind::Portico => ((w * 0.12).min(1.2), y0 + 2.45, 0.25),
+    };
+    let fits = |e: f32, r: f32| {
+        // Every 10 cm or so out from the wall (the fascia and gutter are a
+        // narrow band), across the porch and its overhangs.
+        let half = w * 0.5 + 0.35;
+        let nb = ((depth + 0.3) / 0.1).ceil() as i32;
+        (0..=12).all(|i| {
+            let dt = -half + 2.0 * half * i as f32 / 12.0;
+            (0..=nb).all(|j| {
+                let b = 0.01 + (depth + 0.3) * j as f32 / nb as f32;
+                porch_top(kind, w, depth, e, r, dt, b) <= under(dt, b) - 0.03
+            })
+        })
+    };
+    let mut e = y_eave;
+    loop {
+        if fits(e, rise) {
+            return Some((e, rise));
+        }
+        if e <= e_min {
+            break;
+        }
+        e = (e - 0.05).max(e_min);
+    }
+    (1..=8).map(|i| rise - (rise - r_min).max(0.0) * i as f32 / 8.0).find(|&r| fits(e, r)).map(|r| (e, r))
+}
+
+/// What [`front_porch`] built: its kind, its span along the face (with
+/// its overhangs) and the top of its roof.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct Porch {
+    pub kind: PorchKind,
+    /// The posts' (or columns') tops.
+    pub eave: f32,
+    pub t0: f32,
+    pub t1: f32,
+    pub top: f32,
+}
+
+/// [r36-houses fix] A door's look under `porch`: its surround (pilasters
+/// and a cornice up to 2.6 m over the floor `y0`) only in the open or
+/// under a portico high enough; under a hood, porch or veranda roof the
+/// door is plain.
+pub(crate) fn door_under(dl: &DoorLook, porch: Option<Porch>, y0: f32) -> DoorLook {
+    let surround = dl.surround && porch.is_none_or(|p| p.kind == PorchKind::Portico && p.eave >= y0 + 2.6);
+    DoorLook { surround, ..*dl }
+}
+
+/// [r36-houses fix] A house's front porch, the one sizing for every style:
+/// `want` (a veranda across the face, the others over the door at
+/// `door_t`) with its floor at `y0`, fitted under the house's roofs
+/// `hosts`; where it does not fit (no room on the lot, or the eaves too
+/// low) the next smaller kind (a portico a gabled porch, any other a
+/// hood); where nothing fits, just steps up to the door.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn front_porch(g: &mut Geometry, c: &Ctx, face: &Face, door_t: f32, y0: f32, want: Option<PorchKind>, hosts: &[HostRoof], look: &PorchLook) -> Option<Porch> {
+    let mut next = want;
+    while let Some(kind) = next {
+        let (w, depth, eave, t) = match kind {
+            PorchKind::Hood => (1.7, 0.9, y0 + 2.38, door_t),
+            PorchKind::Gabled => (2.8, 1.9, y0 + 2.45, door_t),
+            PorchKind::Veranda => ((face.len - 0.4).min(10.0), 2.3, y0 + 2.4, 0.0),
+            PorchKind::Portico => (3.6, 2.4, y0 + 2.6, door_t),
+        };
+        if let Some((e, top)) = house_porch(g, c, face, t, w, depth, y0, eave, kind, look, hosts) {
+            return Some(Porch { kind, eave: e, t0: t - w * 0.5 - 0.3, t1: t + w * 0.5 + 0.3, top });
+        }
+        next = match kind {
+            PorchKind::Hood => None,
+            PorchKind::Portico => Some(PorchKind::Gabled),
+            _ => Some(PorchKind::Hood),
+        };
+    }
+    if c.reach_out(face) > 1.2 {
+        house_steps(g, c, face, door_t, y0, 1.5, 0.0, look.floor.1);
+    }
+    None
 }
 
 /// A lean-to roof over a porch: from the wall at `y + rise` down to the
 /// posts at `y`, `depth` out, with fascia, soffit, barge ends and a gutter.
-fn lean_to(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, look: &RoofLook) {
+#[allow(clippy::too_many_arguments)]
+fn lean_to(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, rise: f32, look: &RoofLook) {
     let p = |a: f32, yy: f32, b: f32| f.at2(face.at(t + a, b), yy);
     let (hw, dd) = (w * 0.5 + look.verge, depth + look.eave);
-    let rise = 0.9f32.min(depth * 0.35);
     let k = rise / depth.max(0.5);
     let (yw, ye) = (y + rise, y - look.eave * k);
     let out = f.dir3(face.out);
@@ -679,6 +862,15 @@ pub(crate) fn corner_boards(g: &mut Geometry, f: &Frame, poly: &[Vec2], y0: f32,
 /// The floor of a detached house over its foundation, and its storey.
 pub(crate) const HOUSE_PLINTH: f32 = 0.5;
 pub(crate) const HOUSE_STOREY: f32 = 2.9;
+/// [r36-houses fix] A one-storey house's walls over its floor: a tall
+/// ceiling and the plate a hood or veranda hangs under, so a porch's roof
+/// clears the eaves (gutter and fascia) with headroom under it.
+pub(crate) const ONE_STOREY_WALL: f32 = 3.3;
+
+/// The walls' height over the floor for `storeys` storeys of `storey`.
+pub(crate) fn wall_height(storeys: u8, storey: f32) -> f32 {
+    (storey * storeys.max(1) as f32).max(ONE_STOREY_WALL)
+}
 
 /// One house's look, chosen per house by its style so a street is varied:
 /// walls and roof, the trim, how the windows are dressed, the door, what
@@ -696,18 +888,29 @@ pub(crate) struct HouseLook {
     pub front_gable: bool,
     /// Rise over half the span.
     pub pitch: f32,
+    /// The door in the middle of the front (a symmetric facade: the big
+    /// houses, a portico); otherwise off to one side.
+    pub centred_door: bool,
+}
+
+/// How far a window's middle keeps from the door's: the door's casing and
+/// its lantern (0.95 m out to the side), and the window's shutters.
+fn door_keep_out(w: f32, gl: &Glazing) -> f32 {
+    let shutters = if gl.shutters.is_some() { w * 0.28 + 0.12 } else { 0.0 };
+    w * 0.5 + shutters + 1.2
 }
 
 /// A detached house on the rectangle `r` (lot-local, on the lot): a
 /// foundation, walls (corner boards on clapboard), a pitched roof with its
-/// trim, windows round every storey, the front door (on the face toward
-/// the street) with what stands over it or steps up to it and a lantern,
-/// and a chimney on the ridge. Draws from `rng`: the door's place and the
-/// chimney's end, and two values per window.
+/// trim, the front door (on the face toward the street) with what stands
+/// over it (fitted under the eaves) or steps up to it and a lantern,
+/// windows round every storey and a chimney on the ridge. Draws from
+/// `rng`: the door's place and the chimney's end, and two values per
+/// window.
 pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &super::R, storeys: u8, look: &HouseLook, door: bool) {
     let f = &c.frame;
     let p = r.poly();
-    let top = HOUSE_PLINTH + HOUSE_STOREY * storeys.max(1) as f32;
+    let top = HOUSE_PLINTH + wall_height(storeys, HOUSE_STOREY);
     foundation(g, f, &p, HOUSE_PLINTH, 0.05, Concrete, [0.58, 0.57, 0.54]);
     extrude(g, f, look.wall.0, &p, HOUSE_PLINTH, top, look.wall.1);
     if look.wall.0 == Wood {
@@ -715,10 +918,28 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     }
     let span = RoofSpan::of(r, !look.front_gable);
     let rise = (span.s * look.pitch).clamp(1.0, 5.5);
-    let ridge = house_roof(g, c, &span, top, rise, look.kind, &RoofLook::new(look.roof, look.wall, look.trim));
-    // Windows round every storey; the front leaves room for the door.
+    let roof_look = RoofLook::new(look.roof, look.wall, look.trim);
+    let ridge = house_roof(g, c, &span, top, rise, look.kind, &roof_look);
+    let host = HostRoof::new(&span, top, rise, look.kind, &roof_look);
     let front = c.front_face(&p);
-    let door_t = if door { ((rng.random::<f32>() - 0.5) * front.len * 0.3).clamp(-front.len * 0.5 + 1.2, front.len * 0.5 - 1.2) } else { f32::MAX };
+    let off = rng.random::<f32>();
+    let door_t = if !door {
+        f32::MAX
+    } else if look.centred_door {
+        0.0
+    } else {
+        ((off - 0.5) * front.len * 0.3).clamp(-front.len * 0.5 + 1.2, front.len * 0.5 - 1.2)
+    };
+    // The door, what stands over it (under the eaves) and its lantern.
+    let mut porch = None;
+    if door {
+        let porch_look = PorchLook { cover: look.roof, trim: look.trim, floor: (Concrete, mul(c.palette.paving, 1.12)) };
+        porch = front_porch(g, c, &front, door_t, HOUSE_PLINTH, look.porch, &[host], &porch_look);
+        house_door(g, c, &front, door_t, HOUSE_PLINTH, &door_under(&look.door, porch, HOUSE_PLINTH));
+        porch_light(g, c, &front, door_t + 0.95, HOUSE_PLINTH + 1.95);
+    }
+    // Windows round every storey; the front leaves room for the door and
+    // the upper floors for the porch's roof.
     for face in c.faces(&p) {
         if face.len < 2.5 {
             continue;
@@ -727,33 +948,20 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
         let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
         let step = (face.len - 0.8) / n as f32;
         let w = (step * 0.5).clamp(0.7, 1.25);
+        let keep = door_keep_out(w, &look.gl);
         for k in 0..storeys.max(1) as i32 {
             let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + 1.55;
             for i in 0..n {
                 let t = -(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step;
-                if is_front && k == 0 && (t - door_t).abs() < w * 0.5 + 0.95 {
+                if is_front && k == 0 && (t - door_t).abs() < keep {
+                    continue;
+                }
+                if is_front && k > 0 && porch.is_some_and(|pc: Porch| t + w * 0.5 > pc.t0 && t - w * 0.5 < pc.t1 && y - 0.725 - 0.2 < pc.top) {
                     continue;
                 }
                 house_window(g, c, rng, &face, t, y, w, 1.45, &look.gl);
             }
         }
-    }
-    if door {
-        house_door(g, c, &front, door_t, HOUSE_PLINTH, &look.door);
-        let porch_look = PorchLook { cover: look.roof, trim: look.trim, floor: (Concrete, mul(c.palette.paving, 1.12)) };
-        let built = look.porch.is_some_and(|k| {
-            let (w, depth, eave, t) = match k {
-                PorchKind::Hood => (1.7, 0.9, HOUSE_PLINTH + 2.38, door_t),
-                PorchKind::Gabled => (2.8, 1.9, HOUSE_PLINTH + 2.45, door_t),
-                PorchKind::Veranda => ((front.len - 0.4).min(10.0), 2.3, HOUSE_PLINTH + 2.4, 0.0),
-                PorchKind::Portico => (3.6, 2.4, HOUSE_PLINTH + HOUSE_STOREY * storeys.clamp(1, 2) as f32 - 0.47, door_t),
-            };
-            house_porch(g, c, &front, t, w, depth, HOUSE_PLINTH, eave, k, &porch_look)
-        });
-        if !built && c.reach_out(&front) > 1.3 {
-            house_steps(g, c, &front, door_t, HOUSE_PLINTH, 1.5, 0.0, mul(c.palette.paving, 1.12));
-        }
-        porch_light(g, c, &front, door_t + 0.95, HOUSE_PLINTH + 1.95);
     }
     // A chimney on the ridge near one end.
     let end = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
