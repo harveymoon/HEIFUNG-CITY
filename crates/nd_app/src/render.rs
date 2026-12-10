@@ -18,7 +18,7 @@ use bevy::pbr::DistanceFog;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use nd_procgen::street::{signal_posts, StreetInput};
-use nd_procgen::{build_terrain, bus_stops, generate_building, generate_texture, generate_vacant, mip_chain, scatter_nature, Extras, Geometry, MeshData, StyleBook, Surface, TerrainConfig};
+use nd_procgen::{build_terrain, bus_stops, generate_building, generate_vacant, mip_chain, scatter_nature, Extras, Geometry, MeshData, StyleBook, Surface, TerrainConfig};
 use nd_sim::traffic::LaneId;
 use nd_sim::{BuildingId, CarId, CitizenId, LotId, SimEvent, Vec2 as SVec2, World};
 use std::collections::hash_map::DefaultHasher;
@@ -694,6 +694,8 @@ impl Plugin for RenderPlugin {
         // [r22-sky] Clouds over the city and the fog layer (the fog's packing
         // is written by `sync_fog_reach` in PostUpdate).
         clouds::register_pbr_functions(app);
+        // [r36-tex] The surfaces' anti-tiling and macro variation.
+        materials::register_pbr_fragment(app);
         app.init_resource::<clouds::CloudSky>()
             .add_plugins(MaterialPlugin::<clouds::CloudMaterial>::default())
             .add_systems(Startup, clouds::add_cloud_shader)

@@ -78,7 +78,7 @@ pub fn back_yard(lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal
     let mut g = Geometry::default();
     let mut rng = rng_for(seed, 41);
     let Some((poly, inner, edges)) = outline(lot) else { return g };
-    g.part(Foliage).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
+    g.part(Lawn).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
     picket_fence(&mut g, &mut rng, &edges);
     let fit = nd_sim::estate::back_wing_rect(&poly, toward);
     if pool {
@@ -236,7 +236,7 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
     let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&poly, toward) else { return back_yard(lot, toward, false, owner.tier, owner.seed, pal) };
     let to_owner = (toward - c).normalize_or(Vec2::Y);
     if adu {
-        g.part(Foliage).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
+        g.part(Lawn).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
         picket_fence(&mut g, &mut rng, &edges);
     } else {
         g.part(Paving).ground_polygon(&inner, 0.04, rgba(mul(pal.paving, 1.0)));

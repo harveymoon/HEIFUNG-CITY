@@ -106,14 +106,16 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // Paint fades and goes grey with wear; brick and tile only darken.
     let fade = |col: [f32; 3]| mix(col, [0.55, 0.55, 0.53], 0.35 * c.wear);
     let brick = mul(pick(rng, &pal.brick), 1.0 - 0.15 * c.wear);
+    // [r36-tex] Render is stucco, boards are painted weatherboard, tiles
+    // are clay tiles and slates asphalt shingles (real texture sets).
     let (wall, wall_c) = match rng.random_range(0..10) {
         0..=3 => (Brick, brick),
-        4..=6 => (Plaster, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
-        7..=8 => (Wood, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
+        4..=6 => (Stucco, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
+        7..=8 => (Siding, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
         // Pebbledash.
         _ => (Concrete, fade(mix(RENDERS[4], [0.70, 0.68, 0.62], 0.5))),
     };
-    let (roof, roof_c) = if rng.random_bool(0.6) { (Brick, TILES[rng.random_range(0..TILES.len())]) } else { (Panel, SLATES[rng.random_range(0..SLATES.len())]) };
+    let (roof, roof_c) = if rng.random_bool(0.6) { (ClayTile, TILES[rng.random_range(0..TILES.len())]) } else { (Shingles, SLATES[rng.random_range(0..SLATES.len())]) };
     let trim = if rng.random_bool(0.8) { fade(WHITE) } else { fade([0.30, 0.28, 0.25]) };
     let door = fade(DOORS[rng.random_range(0..DOORS.len())]);
     let fence = if rng.random_bool(0.6) { fade(WHITE) } else { mul(pal.wood, rng.random_range(0.8..1.05)) };
@@ -1564,9 +1566,9 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let pal = c.palette;
     let grand = e.form == Some(nd_sim::estate::Form::Mansion);
     let mut p = paint(c, rng);
-    p.roof = Panel;
+    p.roof = Shingles;
     p.roof_c = SLATES[rng.random_range(0..SLATES.len())];
-    if p.wall == Wood || p.wall == Concrete {
+    if p.wall == Siding || p.wall == Concrete {
         p.wall = Brick;
         p.wall_c = p.brick;
     }

@@ -58,7 +58,8 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, cu: f32, cv: f32, hw: f3
     let eaves = offset_poly(&p, -0.45);
     if eaves.len() == 4 {
         extrude(g, f, Matte, &eaves, top, top + 0.12, mul(roof, 0.8));
-        loft(g, f, Surface::Panel, &eaves, &ridge(&eaves), top + 0.12, top + 0.12 + pitch, roof);
+        // [r36-tex] Asphalt shingles.
+        loft(g, f, Surface::Shingles, &eaves, &ridge(&eaves), top + 0.12, top + 0.12 + pitch, roof);
     }
     let mut spec = WindowSpec::from_ctx(c);
     spec.w = 1.3;
@@ -270,7 +271,7 @@ pub fn huts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !poly_inside(c, &ring) {
             continue;
         }
-        let wall = if rng.random_bool(0.5) { (Plaster, mul(pick(rng, &pal.plaster), 0.75)) } else { (Wood, mul(pal.wood, 0.85)) };
+        let wall = if rng.random_bool(0.5) { (Stucco, mul(pick(rng, &pal.plaster), 0.75)) } else { (Siding, mul(pal.wood, 0.85)) };
         extrude(g, f, wall.0, &ring, 0.0, 2.0, wall.1);
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.5, 10, 0.0), &ngon(p.x, p.y, 0.15, 10, 0.0), 2.0, 3.8, thatch);
         // The door faces the fire.
@@ -326,8 +327,8 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let hu = cu - if garage { 1.6 } else { 0.0 };
         let wall = match c.tier {
             Tier::Low => (Panel, mul(pick(rng, &pal.plaster), 0.8)),
-            Tier::Mid => if rng.random_bool(0.5) { (Brick, pick(rng, &pal.brick)) } else { (Plaster, pick(rng, &pal.plaster)) },
-            Tier::High => (Plaster, mix(pick(rng, &pal.plaster), WHITE, 0.4)),
+            Tier::Mid => if rng.random_bool(0.5) { (Brick, pick(rng, &pal.brick)) } else { (Stucco, pick(rng, &pal.plaster)) },
+            Tier::High => (Stucco, mix(pick(rng, &pal.plaster), WHITE, 0.4)),
         };
         let Some(h) = house(g, c, rng, hu, cv, hw, hd, 0.0, storeys, wall, roof, 1.8) else { continue };
         let hc = poly_center(&h);
@@ -424,7 +425,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     let yard_poly = yard(g, c, 0.2, Foliage, LAWN_RICH);
     let (w, d) = (c.fw, c.fd);
-    let wall = (Plaster, mix(pick(rng, &pal.plaster), CREAM, 0.6));
+    let wall = (Stucco, mix(pick(rng, &pal.plaster), CREAM, 0.6));
     let roof = [0.22, 0.20, 0.22];
     let hw = (w * 0.26).clamp(6.0, 13.0);
     let hd = (d * 0.2).clamp(5.0, 9.0);
@@ -458,7 +459,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if poly_inside(c, &gp) {
         extrude(g, f, wall.0, &gp, 0.0, 3.0, wall.1);
         let ge = offset_poly(&gp, -0.4);
-        loft(g, f, Panel, &ge, &ridge(&ge), 3.0, 4.6, roof);
+        loft(g, f, Shingles, &ge, &ridge(&ge), 3.0, 4.6, roof);
         let gf = c.front_face(&gp);
         // Up to three doors, as many as the wing's face holds once fitted.
         let n = ((gf.len - 0.4) / 2.9).floor().clamp(0.0, 3.0) as i32;

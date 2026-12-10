@@ -65,7 +65,9 @@ pub(super) struct WeatherParams {
     /// rgb: weeds over paving edges; a: how much grows (0..1).
     pub weeds: Vec4,
     /// x: how strongly this surface takes grime; y: storey height (m);
-    /// z: [r14-photofix] how green things grow in today's cold (0..1).
+    /// z: [r14-photofix] how green things grow in today's cold (0..1);
+    /// w: [r36-tex] the ground blend ([`ground_kind`]: 1 open ground, 2
+    /// mown lawn, 0 none) of the ground's texture sets ([`GroundSets`]).
     pub surface: Vec4,
 }
 
@@ -81,7 +83,8 @@ impl WeatherParams {
         let v = |rgb: [f32; 3], a: f32| Vec4::new(rgb[0], rgb[1], rgb[2], a);
         // Ground surfaces carry their own wear in the channel: full take.
         let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt) { 1.0 } else { takes_grime(s) };
-        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), macro_strength(s)) }
+        let ground = ground_kind(s);
+        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground) }
     }
 }
 
@@ -93,27 +96,23 @@ pub(super) fn green_in(temp_c: f32) -> f32 {
     0.33 + 0.67 * t * t * (3.0 - 2.0 * t)
 }
 
-/// [r19-photo] How strongly a surface takes the macro variation (broad
-/// world-space light and dark patches and a faint warm/cool drift over its
-/// tiling texture, so a lawn, a field or a road does not show its 1-6 m
-/// tile repeating): most on the ground, a little on walls, none on glass.
-/// `ND_MACRO_VARY=0` turns it off (for before/after shots).
-pub(super) fn macro_strength(s: Surface) -> f32 {
-    if std::env::var("ND_MACRO_VARY").is_ok_and(|v| v == "0") {
-        return 0.0;
-    }
-    use Surface::*;
-    match s.base() {
-        Dirt | Foliage => 0.34,
-        Asphalt => 0.22,
-        Paving => 0.18,
-        Concrete | Stone | Rust => 0.14,
-        Plaster | Brick | Wood => 0.11,
-        Tarp | Container => 0.08,
-        Metal | Panel => 0.06,
-        Matte => 0.04,
+/// [r36-tex] How a surface's weathering twin blends the ground's texture
+/// sets (`WeatherParams::surface.w`): 1 open ground (terrain, lot ground:
+/// grass, earth, gravel, sand, rock by colour and slope), 2 a mown lawn
+/// (mostly lawn, wilder grass and bare patches here and there), 0 none.
+pub(super) fn ground_kind(s: Surface) -> f32 {
+    match s {
+        Surface::Dirt => 1.0,
+        Surface::Lawn => 2.0,
         _ => 0.0,
     }
+}
+
+/// [r36-tex] Whether a mesh of surface `s` gets a weathering twin: it
+/// carries the weathering channel, or it is open ground (which wears the
+/// twin for the ground's blend of texture sets).
+pub(super) fn wants_twin(s: Surface, has_channel: bool) -> bool {
+    has_channel || ground_kind(s) > 0.0
 }
 
 /// Storey height the sill streaks repeat at (the styles' usual floor).
@@ -132,6 +131,55 @@ pub(super) struct Weathering {
     pub cut: CutParams,
     #[uniform(101)]
     pub params: WeatherParams,
+    /// [r36-tex] The ground's texture sets as arrays (every weathering
+    /// material binds the same ones; only the ground reads them).
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    pub ground_albedo: Handle<Image>,
+    #[texture(104, dimension = "2d_array")]
+    pub ground_normal: Handle<Image>,
+    #[texture(105, dimension = "2d_array")]
+    pub ground_orm: Handle<Image>,
+    #[uniform(106)]
+    pub ground: GroundParams,
+}
+
+impl Weathering {
+    pub(super) fn new(params: WeatherParams, ground: &GroundSets) -> Self {
+        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params }
+    }
+}
+
+/// [r36-tex] The ground sets' tile sizes (metres a repeat, in
+/// `nd_procgen::GROUND_SETS` order).
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+pub(super) struct GroundParams {
+    pub tiles_a: Vec4,
+    pub tiles_b: Vec4,
+}
+
+/// [r36-tex] The open ground's texture sets (`nd_procgen::GROUND_SETS`) as
+/// three texture arrays, made once at start-up.
+#[derive(Clone, Default)]
+pub(super) struct GroundSets {
+    pub albedo: Handle<Image>,
+    pub normal: Handle<Image>,
+    pub orm: Handle<Image>,
+    pub params: GroundParams,
+}
+
+impl GroundSets {
+    pub(super) fn new(images: &mut Assets<Image>, bc: bool) -> Self {
+        let sets: Vec<&nd_textures::Set> = nd_procgen::GROUND_SETS.iter().map(|n| nd_textures::get(n).expect("a ground texture set")).collect();
+        let layers = |pick: fn(&nd_textures::Set) -> &'static [u8]| sets.iter().map(|s| nd_textures::parse(pick(s)).expect("a ground set reads")).collect::<Vec<_>>();
+        let t = |k: usize| sets.get(k).map_or(1.0, |s| s.tile);
+        Self {
+            albedo: images.add(super::materials::dds_layers(&layers(|s| s.albedo), bc)),
+            normal: images.add(super::materials::dds_layers(&layers(|s| s.normal), bc)),
+            orm: images.add(super::materials::dds_layers(&layers(|s| s.orm), bc)),
+            params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)) },
+        }
+    }
 }
 
 impl MaterialExtension for Weathering {
@@ -153,6 +201,7 @@ const WEATHER_HEAD_SRC: &str = r#"
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     mesh_view_bindings::view,
+    pbr_fragment::nd_macro,
 }
 "#;
 
@@ -291,26 +340,141 @@ fn weather_ground(base: vec3<f32>, world: vec3<f32>, wear_in: f32, packed: f32, 
     return c;
 }
 
-// [r19-photo] Macro variation over the tiling textures: three octaves of
-// world-space value noise (about 3, 9 and 32 m) as broad light and dark
-// patches with a faint warm/cool drift, on the ground in plan and on walls
-// along the wall and up it. The repeat of a 1-6 m texture tile is what
-// the eye caught on lawns, fields and long roads; this hides it. Costs
-// three noise lookups a pixel, no texture.
-fn weather_macro(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let k = weather.surface.w;
-    if k <= 0.0 {
-        return base;
+// [r36-tex] The open ground (terrain and lot ground: the Dirt surface) blends
+// real texture sets in place of its one dirt texture: wild grass and mown
+// lawn where the ground is green (patchy between the two, so a field is not
+// one flat green), packed earth where it is brown, gravel where grey, sand
+// where pale and warm, rock on slopes over about 40 degrees (projected from
+// the side), each set's height deciding who wins at the edges (a height
+// blend, not a smear). The vertex colour still sets the hue; the sets give
+// the grain, the bumps and the roughness. Layers in `GROUND_SETS` order.
+struct GroundParams {
+    tiles_a: vec4<f32>,
+    tiles_b: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var ground_albedo: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var ground_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var ground_normal: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var ground_orm: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> ground: GroundParams;
+
+struct Ground {
+    // The blended colour multiplier (about 1 on average), the world-space
+    // bend of the normal, roughness and occlusion.
+    albedo: vec3<f32>,
+    bend: vec3<f32>,
+    rough: f32,
+    ao: f32,
+}
+
+fn g_tile(k: i32) -> f32 {
+    if k < 4 {
+        return ground.tiles_a[k];
     }
-    let t = normalize(vec2(-n.z, n.x) + vec2(1e-4, 0.0));
-    let q = select(vec2(dot(world.xz, t), world.y), world.xz, abs(n.y) > 0.6);
-    let a = w_noise(q * 0.031 + vec2(5.5, 2.2));
-    let b = w_noise(q * 0.11 + vec2(3.1, 7.7));
-    let c = w_noise(q * 0.33 + vec2(9.2, 1.3));
-    let v = (a - 0.5) * 0.9 + (b - 0.5) * 0.6 + (c - 0.5) * 0.35;
-    let lum = 1.0 + v * k;
-    let drift = (w_noise(q * 0.047 + vec2(1.7, 8.3)) - 0.5) * k * 0.35;
-    return base * lum * vec3(1.0 + drift, 1.0, 1.0 - drift);
+    return ground.tiles_b[k - 4];
+}
+
+fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32) -> Ground {
+    let lum = dot(vcol, vec3(0.2126, 0.7152, 0.0722));
+    let hi = max(vcol.r, max(vcol.g, vcol.b));
+    let lo = min(vcol.r, min(vcol.g, vcol.b));
+    let sat = (hi - lo) / max(hi, 1e-3);
+    let green = clamp((vcol.g - 0.5 * (vcol.r + vcol.b)) / max(lum, 0.02) * 2.2, 0.0, 1.0);
+    let warm = clamp((vcol.r - vcol.b) / max(lum, 0.02), 0.0, 1.0);
+    let slope = 1.0 - clamp(n.y, 0.0, 1.0);
+    let rock = smoothstep(0.22, 0.42, slope);
+    let flat = 1.0 - rock;
+    let sand = smoothstep(0.3, 0.5, lum) * smoothstep(0.3, 0.7, warm) * (1.0 - green);
+    let grey = (1.0 - smoothstep(0.06, 0.22, sat)) * (1.0 - green) * (1.0 - smoothstep(0.5, 0.7, lum));
+    // Wild grass and lawn in patches tens of metres across.
+    let patchy = smoothstep(0.3, 0.7, w_noise(world.xz * 0.045 + vec2(2.3, 5.1)) * 0.75 + w_noise(world.xz * 0.21 + vec2(7.7, 0.4)) * 0.25);
+    // A mown lawn is mostly lawn, with rougher grass and worn, bare
+    // patches here and there; open ground is wild grass with some lawn.
+    let mown = select(0.0, 1.0, kind > 1.5);
+    let bare = smoothstep(0.72, 0.9, w_noise(world.xz * 0.13 + vec2(4.4, 9.1))) * mown;
+    var w: array<f32, 6>;
+    w[0] = green * flat * mix(0.3 + 0.7 * patchy, 0.25 * patchy, mown);
+    w[5] = green * flat * mix(0.7 * (1.0 - patchy), 1.0, mown);
+    w[3] = rock;
+    w[4] = sand * flat;
+    w[2] = grey * flat * 0.8;
+    w[1] = max(0.0, 1.0 - green - sand - grey * 0.8) * flat + 0.04 + bare * 0.7;
+    // Warp the ground a little (metres) so no set lines up with its repeat.
+    let p = world.xz + (vec2(w_noise(world.xz * 0.09 + vec2(1.3, 8.1)), w_noise(world.xz * 0.09 + vec2(6.2, 3.3))) - 0.5) * 1.6;
+    let uv = vec2(p.x, -p.y);
+    let dx = dpdx(vec2(world.x, -world.z));
+    let dy = dpdy(vec2(world.x, -world.z));
+    // Rock from the side: along whichever axis the slope faces more.
+    let side_x = abs(n.x) > abs(n.z);
+    let ruv = vec2(select(world.x, world.z, side_x), world.y);
+    let rdx = dpdx(ruv);
+    let rdy = dpdy(ruv);
+    let r_axis = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), side_x);
+    var alb: array<vec3<f32>, 6>;
+    var orm: array<vec3<f32>, 6>;
+    var bend: array<vec3<f32>, 6>;
+    var score: array<f32, 6>;
+    var top = -1.0;
+    for (var k = 0; k < 6; k++) {
+        score[k] = -1.0;
+        if w[k] < 0.02 {
+            continue;
+        }
+        let s = 1.0 / g_tile(k);
+        var q = uv * s;
+        var gx = dx * s;
+        var gy = dy * s;
+        var t_axis = vec3(1.0, 0.0, 0.0);
+        var b_axis = vec3(0.0, 0.0, 1.0);
+        if k == 3 {
+            q = ruv * s;
+            gx = rdx * s;
+            gy = rdy * s;
+            t_axis = r_axis;
+            b_axis = vec3(0.0, -1.0, 0.0);
+        }
+        alb[k] = textureSampleGrad(ground_albedo, ground_sampler, q, k, gx, gy).rgb;
+        orm[k] = textureSampleGrad(ground_orm, ground_sampler, q, k, gx, gy).rgb;
+        let nxy = textureSampleGrad(ground_normal, ground_sampler, q, k, gx, gy).rg * 2.0 - 1.0;
+        bend[k] = t_axis * nxy.x + b_axis * nxy.y;
+        score[k] = w[k] + orm[k].b * 0.5;
+        top = max(top, score[k]);
+    }
+    var out: Ground;
+    out.albedo = vec3(0.0);
+    out.bend = vec3(0.0);
+    out.rough = 0.0;
+    out.ao = 0.0;
+    var total = 0.0;
+    for (var k = 0; k < 6; k++) {
+        let f = max(score[k] - top + 0.22, 0.0);
+        if f <= 0.0 {
+            continue;
+        }
+        out.albedo += alb[k] * f;
+        out.bend += bend[k] * f;
+        out.rough += orm[k].g * f;
+        out.ao += orm[k].r * f;
+        total += f;
+    }
+    let inv = 1.0 / max(total, 1e-4);
+    out.albedo *= inv * 2.0;
+    out.bend *= inv;
+    out.rough *= inv;
+    out.ao *= inv;
+    // Lush and dry patches (a few metres and a metre across): the texture's
+    // own grain is gone a few dozen metres off, so the tone carries the
+    // grass from there; bare ground varies lighter and darker.
+    let t1 = w_noise(world.xz * 0.31 + vec2(3.3, 1.1));
+    let t2 = w_noise(world.xz * 1.27 + vec2(8.8, 2.6));
+    let tone = clamp(t1 * 0.7 + t2 * 0.3, 0.0, 1.0);
+    let veg = mix(vec3(0.74, 0.88, 0.72), vec3(1.2, 1.12, 0.8), smoothstep(0.2, 0.8, tone));
+    out.albedo *= mix(vec3(0.86 + 0.28 * tone), veg, green);
+    // Snow and slush: the white wants its own smoothness, not grass blades.
+    let snow = smoothstep(0.55, 0.8, lum) * (1.0 - smoothstep(0.05, 0.2, sat));
+    out.albedo = mix(out.albedo, vec3(1.0), snow * 0.8);
+    out.bend *= 1.0 - snow * 0.7;
+    return out;
 }
 
 fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>, ao: f32, eye: vec3<f32>) -> vec3<f32> {
@@ -333,7 +497,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
-    pbr_input.material.base_color = vec4(weather_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal)), pbr_input.material.base_color.a);
+#ifdef VERTEX_COLORS
+    // [r36-tex] The open ground blends its texture sets.
+    if weather.surface.w > 0.5 {
+        let n = normalize(in.world_normal);
+        let g = ground_blend(in.color.rgb, in.world_position.xyz, n, weather.surface.w);
+        let rgb = nd_macro(in.color.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, n, GROUND_MACRO);
+        pbr_input.material.base_color = vec4(rgb, pbr_input.material.base_color.a);
+        pbr_input.N = normalize(pbr_input.N + g.bend);
+        pbr_input.material.perceptual_roughness = g.rough;
+        pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao));
+    }
+#endif
 #ifdef VERTEX_UVS_B
     let ao = pbr_input.diffuse_occlusion.g;
     let rgb = weather_color(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), in.uv_b, ao, view.world_position);
@@ -352,8 +527,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
     let cut = super::cutaway::cut_wgsl(100);
-    let main = format!("{WEATHER_HEAD_SRC}{cut}{WEATHER_FN_SRC}{WEATHER_MAIN_SRC}");
+    let main = format!("{WEATHER_HEAD_SRC}{cut}{}{WEATHER_FN_SRC}{WEATHER_MAIN_SRC}", ground_consts());
     let _ = shaders.insert(WEATHER_SHADER.id(), Shader::from_wgsl(main, "nd_app/weathering.wgsl"));
+}
+
+/// [r36-tex] The ground's brightness (its sets are stored at a mean of 0.5;
+/// the blend doubles them) and macro variation, as the surfaces' own.
+fn ground_consts() -> String {
+    format!("const GROUND_GAIN: f32 = {:?};
+const GROUND_MACRO: f32 = {:?};
+", super::materials::ALBEDO_GAIN / 2.0, nd_procgen::anti_tiling(Surface::Dirt).1)
 }
 
 /// A mesh whose vertices carry the weathering channel, drawn on this
@@ -380,13 +563,13 @@ pub(super) fn env_allows() -> bool {
 
 /// One weathering material per lit surface (index = `Surface::index()`;
 /// none for glow), each a copy of the surface's material.
-pub(super) fn make_materials(surfaces: &[Handle<StandardMaterial>], std_mats: &Assets<StandardMaterial>, weather_mats: &mut Assets<WeatherMaterial>) -> Vec<Option<Handle<WeatherMaterial>>> {
+pub(super) fn make_materials(surfaces: &[Handle<StandardMaterial>], std_mats: &Assets<StandardMaterial>, weather_mats: &mut Assets<WeatherMaterial>, ground: &GroundSets) -> Vec<Option<Handle<WeatherMaterial>>> {
     Surface::ALL
         .iter()
         .zip(surfaces)
         .map(|(&s, h)| {
             let base = std_mats.get(h).filter(|_| !s.is_glow())?;
-            Some(weather_mats.add(WeatherMaterial { base: base.clone(), extension: Weathering { cut: CutParams::default(), params: WeatherParams::of(nd_sim::Climate::default(), s) } }))
+            Some(weather_mats.add(WeatherMaterial { base: base.clone(), extension: Weathering::new(WeatherParams::of(nd_sim::Climate::default(), s), ground) }))
         })
         .collect()
 }
@@ -523,10 +706,10 @@ mod tests {
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
-    let c = weather_macro(b, p.xyz, vec3(0.0, 1.0, 0.0));
-    return vec4(c, 1.0);
+    let g = ground_blend(b, p.xyz, vec3(0.0, 1.0, 0.0), 2.0);
+    return vec4(b * g.albedo * GROUND_GAIN + g.bend, g.rough);
 }}",
-            WEATHER_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "2")
+            format!("{}{WEATHER_FN_SRC}", ground_consts()).replace("#{MATERIAL_BIND_GROUP}", "2")
         );
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
@@ -545,7 +728,7 @@ mod tests {
         app.init_resource::<Lighting>().init_resource::<Overlays>();
         app.world_mut().resource_mut::<Lighting>().weathering = true;
         let brick = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
-        let grimy = app.world_mut().resource_mut::<Assets<WeatherMaterial>>().add(WeatherMaterial { base: StandardMaterial::default(), extension: Weathering { cut: CutParams::default(), params: WeatherParams::default() } });
+        let grimy = app.world_mut().resource_mut::<Assets<WeatherMaterial>>().add(WeatherMaterial { base: StandardMaterial::default(), extension: Weathering::new(WeatherParams::default(), &GroundSets::default()) });
         let mut mats = Materials::for_test(brick.clone(), Handle::default());
         mats.weather = vec![None; Surface::ALL.len()];
         mats.weather[Surface::Brick.index()] = Some(grimy.clone());

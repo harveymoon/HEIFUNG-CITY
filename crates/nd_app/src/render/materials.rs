@@ -76,18 +76,49 @@ impl Materials {
     }
 }
 
-pub(super) fn tiling_image(size: usize, rgba: &[u8], srgb: bool) -> Image {
-    let format = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
-    let mut img = Image::new(
-        Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        rgba.to_vec(),
-        format,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    let (data, levels) = mip_chain(size, rgba);
+/// [r36-tex] A texture set's map as a GPU image: the block-compressed DDS
+/// as it is embedded (mips and all), or, on a GPU without BC support,
+/// decoded to RGBA8. Repeats, trilinear, 16x anisotropic.
+pub(super) fn dds_image(bytes: &[u8], bc: bool) -> Image {
+    let dds = nd_textures::parse(bytes).expect("an embedded texture set reads");
+    dds_layers(&[dds], bc)
+}
+
+/// [r36-tex] Several maps of one size and format as one image (a texture
+/// array when there are more than one: the ground's sets).
+pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
+    use nd_textures::Format;
+    let first = layers[0];
+    let format = match (first.format, bc) {
+        (Format::Bc1Srgb, true) => TextureFormat::Bc1RgbaUnormSrgb,
+        (Format::Bc1, true) => TextureFormat::Bc1RgbaUnorm,
+        (Format::Bc5, true) => TextureFormat::Bc5RgUnorm,
+        (Format::Bc1Srgb, false) => TextureFormat::Rgba8UnormSrgb,
+        (Format::Bc1, false) => TextureFormat::Rgba8Unorm,
+        // Two channels, so the normal map is still read as x and y.
+        (Format::Bc5, false) => TextureFormat::Rg8Unorm,
+    };
+    let mut data = Vec::new();
+    for d in layers {
+        assert!(d.width == first.width && d.height == first.height && d.format == first.format && d.mips == first.mips, "texture array layers differ");
+        if bc {
+            data.extend_from_slice(d.data);
+        } else if d.format == Format::Bc5 {
+            data.extend(nd_textures::decode_rgba8(d).chunks(4).flat_map(|p| [p[0], p[1]]));
+        } else {
+            data.extend(nd_textures::decode_rgba8(d));
+        }
+    }
+    let mut img = Image::default();
     img.data = Some(data);
-    img.texture_descriptor.mip_level_count = levels;
+    img.texture_descriptor.size = Extent3d { width: first.width, height: first.height, depth_or_array_layers: layers.len() as u32 };
+    img.texture_descriptor.format = format;
+    img.texture_descriptor.mip_level_count = first.mips;
+    img.texture_descriptor.dimension = TextureDimension::D2;
+    img.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    if layers.len() > 1 {
+        img.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor { dimension: Some(bevy::render::render_resource::TextureViewDimension::D2Array), ..default() });
+    }
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -95,10 +126,81 @@ pub(super) fn tiling_image(size: usize, rgba: &[u8], srgb: bool) -> Image {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
+        anisotropy_clamp: 16,
         ..ImageSamplerDescriptor::linear()
     });
     img
+}
+
+/// [r36-tex] The code the city's `pbr_fragment` reads for a surface's
+/// anti-tiling (`nd_procgen::anti_tiling`), riding in the parallax step
+/// count (only read with a depth map; the surfaces have none): 0xA5 in the
+/// top byte, the warp in tiles (x255) in byte 1, the macro strength (x255)
+/// in byte 0. `ND_MACRO_VARY=0` turns the macro variation off (for
+/// before/after shots, as since r19).
+pub(super) fn surface_code(s: Surface) -> u32 {
+    let (warp, mac) = nd_procgen::anti_tiling(s);
+    let mac = if std::env::var("ND_MACRO_VARY").is_ok_and(|v| v == "0") { 0.0 } else { mac };
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    0xA5 << 24 | q(warp) << 8 | q(mac)
+}
+
+/// [r36-tex] Register the city's copy of Bevy's `pbr_fragment` (the
+/// surfaces' anti-tiling and macro variation: `pbr_fragment_city.wgsl`)
+/// under Bevy's own path, as `clouds::register_pbr_functions` does for the
+/// PBR functions, and reload it.
+pub(super) fn register_pbr_fragment(app: &mut App) {
+    let path = "bevy_pbr/render/pbr_fragment.wgsl";
+    if let Some(reg) = app.world().get_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
+        reg.insert_asset(std::path::PathBuf::new(), std::path::Path::new(path), PBR_FRAGMENT_CITY.as_bytes());
+    }
+    if let Some(server) = app.world().get_resource::<AssetServer>() {
+        server.reload(format!("embedded://{path}"));
+    }
+}
+
+const PBR_FRAGMENT_CITY: &str = include_str!("pbr_fragment_city.wgsl");
+
+/// [r36-tex] The albedo is stored at a mean of 0.5 linear; this brings it
+/// back to the brightness the palette's vertex colours were tuned against.
+pub(super) const ALBEDO_GAIN: f32 = 1.45;
+
+/// [r36-tex] The material of a lit surface: its texture set's colour,
+/// normal and occlusion/roughness maps, tiled at the set's real size.
+pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetImages) -> StandardMaterial {
+    let aspect = nd_textures::parse(set.albedo).map_or(1.0, |d| d.height as f32 / d.width as f32);
+    StandardMaterial {
+        base_color: Color::linear_rgb(ALBEDO_GAIN, ALBEDO_GAIN, ALBEDO_GAIN),
+        base_color_texture: Some(imgs.albedo.clone()),
+        normal_map_texture: Some(imgs.normal.clone()),
+        metallic_roughness_texture: Some(imgs.orm.clone()),
+        occlusion_texture: Some(imgs.orm.clone()),
+        perceptual_roughness: s.roughness_scale(),
+        metallic: s.metallic(),
+        reflectance: if s.base() == Surface::Glass { 0.6 } else { 0.4 },
+        uv_transform: Affine2::from_scale(Vec2::new(1.0 / set.tile, 1.0 / (set.tile * aspect))),
+        parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: surface_code(s) },
+        ..default()
+    }
+}
+
+/// [r36-tex] A texture set's three maps on the GPU.
+#[derive(Clone)]
+pub(super) struct SetImages {
+    pub(super) albedo: Handle<Image>,
+    pub(super) normal: Handle<Image>,
+    pub(super) orm: Handle<Image>,
+}
+
+impl SetImages {
+    pub(super) fn of(set: &nd_textures::Set, images: &mut Assets<Image>, bc: bool) -> Self {
+        Self { albedo: images.add(dds_image(set.albedo, bc)), normal: images.add(dds_image(set.normal, bc)), orm: images.add(dds_image(set.orm, bc)) }
+    }
+}
+
+/// [r36-tex] Whether the GPU reads BC textures (every desktop GPU does).
+pub(super) fn bc_supported(device: Option<&bevy::render::renderer::RenderDevice>) -> bool {
+    device.is_none_or(|d| d.features().contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC))
 }
 
 pub(super) fn setup(
@@ -109,38 +211,30 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     assets: Res<GameAssets>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
     let pal = &assets.palette;
     let unlit = |c: [f32; 3]| StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), unlit: true, ..default() };
 
-    // Surface materials with generated textures.
-    const TEX: usize = 256;
+    // [r36-tex] Surface materials from the texture sets (one GPU copy of a
+    // set however many surfaces wear it).
+    let bc = bc_supported(device.as_deref());
+    if !bc {
+        warn!("[r36-tex] the GPU has no BC texture support: decoding the texture sets to RGBA8");
+    }
+    let mut by_set: HashMap<&'static str, SetImages> = HashMap::new();
     let mut surfaces = Vec::with_capacity(Surface::ALL.len());
     for s in Surface::ALL {
-        let size = s.texels(TEX);
-        let mat = match generate_texture(s, size) {
-            Some(tex) => {
-                let color = images.add(tiling_image(size, &tex.color, true));
-                let normal = images.add(tiling_image(size, &tex.normal, false));
-                // [look] Roughness (and on metal, metalness) varies over the
-                // texture; the map holds the absolute roughness.
-                let rough = images.add(tiling_image(size, &nd_procgen::roughness_map(s, &tex), false));
-                StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: Some(color),
-                    normal_map_texture: Some(normal),
-                    metallic_roughness_texture: Some(rough),
-                    perceptual_roughness: 1.0,
-                    metallic: s.metallic(),
-                    reflectance: if s == Surface::Glass { 0.6 } else { 0.4 },
-                    uv_transform: Affine2::from_scale(Vec2::splat(1.0 / s.tile())),
-                    ..default()
-                }
+        let mat = match nd_procgen::texture_set(s).and_then(nd_textures::get) {
+            Some(set) => {
+                let imgs = by_set.entry(set.name).or_insert_with(|| SetImages::of(set, &mut images, bc)).clone();
+                surface_material(s, set, &imgs)
             }
             None => StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() },
         };
         surfaces.push(materials.add(mat));
     }
+    let ground = weathering::GroundSets::new(&mut images, bc);
 
     let citizen = materials.add(unlit(pal.citizen));
     let citizen_spotlight = materials.add(unlit(pal.citizen_spotlight));
@@ -234,7 +328,7 @@ pub(super) fn setup(
         m.boxed(Vec3::ZERO, Vec3::new(0.08, 0.26, 0.26), 0.0, [1.0, 1.0, 1.0, 1.0]);
         meshes.add(shared_mesh(&m, false))
     };
-    let weather = weathering::make_materials(&surfaces, &materials, &mut weather_materials);
+    let weather = weathering::make_materials(&surfaces, &materials, &mut weather_materials, &ground);
     let cab_glass = materials.add(StandardMaterial { base_color: Color::linear_rgba(0.32, 0.42, 0.46, 0.28), perceptual_roughness: 0.08, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
     commands.insert_resource(Materials {
         weather,
@@ -274,4 +368,61 @@ pub(super) fn setup(
 /// GPU timestamp round them, so `frame_stats.gpu` cannot see them).
 fn sun_shadows() -> bool {
     std::env::var("ND_SHADOWS").map_or(true, |v| v != "0")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r36-tex] Every lit surface wears an embedded set; a surface with
+    /// any metalness wears a metal set (its `orm` blue is metalness, not
+    /// height); the ground's sets can share one texture array.
+    #[test]
+    fn every_surface_wears_an_embedded_set() {
+        for s in Surface::ALL {
+            let Some(name) = nd_procgen::texture_set(s) else {
+                assert!(s.is_glow(), "{s:?}");
+                continue;
+            };
+            let set = nd_textures::get(name).unwrap_or_else(|| panic!("{s:?}: set {name} not embedded"));
+            assert!(s.metallic() == 0.0 || set.metal, "{s:?} is metallic but {name} keeps height in orm.b");
+            let code = surface_code(s);
+            assert_eq!(code >> 24, 0xA5, "{s:?}");
+        }
+        let first = nd_textures::parse(nd_textures::get(nd_procgen::GROUND_SETS[0]).unwrap().albedo).unwrap();
+        for name in nd_procgen::GROUND_SETS {
+            let d = nd_textures::parse(nd_textures::get(name).expect(name).albedo).unwrap();
+            assert_eq!((d.width, d.height, d.mips), (first.width, first.height, first.mips), "{name}");
+        }
+    }
+
+    /// [r36-tex] A set's maps become images of the right format, with every
+    /// mip; without BC support they are decoded to the same layout.
+    #[test]
+    fn set_images_carry_their_mips_in_both_paths() {
+        let set = nd_textures::get("brick").unwrap();
+        for bc in [true, false] {
+            let img = dds_image(set.albedo, bc);
+            let d = nd_textures::parse(set.albedo).unwrap();
+            assert_eq!(img.texture_descriptor.mip_level_count, d.mips);
+            let want: usize = (0..d.mips).map(|m| ((d.width >> m).max(1) * (d.height >> m).max(1)) as usize).sum::<usize>() * 4;
+            if !bc {
+                assert_eq!(img.data.as_ref().unwrap().len(), want);
+            }
+            let n = dds_image(set.normal, bc);
+            assert_eq!(n.texture_descriptor.format, if bc { TextureFormat::Bc5RgUnorm } else { TextureFormat::Rg8Unorm });
+        }
+        let arr = dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
+        assert_eq!(arr.texture_descriptor.size.depth_or_array_layers, nd_procgen::GROUND_SETS.len() as u32);
+    }
+
+    /// [r36-tex] The city's copy of Bevy's `pbr_fragment` keeps Bevy's
+    /// module path and carries the three marked changes.
+    #[test]
+    fn the_city_pbr_fragment_is_patched() {
+        assert!(PBR_FRAGMENT_CITY.starts_with("#define_import_path bevy_pbr::pbr_fragment"));
+        for part in ["fn nd_macro(", "fn nd_code_of(", "let nd_warp", "let nd_k"] {
+            assert!(PBR_FRAGMENT_CITY.contains(part), "{part}");
+        }
+    }
 }

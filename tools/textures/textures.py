@@ -57,11 +57,14 @@ class Set:
     metres one repeat covers on the ground or a wall (`tile`), whether it is
     metal (orm.b holds metalness) and its resolution."""
 
-    def __init__(self, name, site, asset, tile, note, metal=False, res="1k", chroma=0.5):
+    def __init__(self, name, site, asset, tile, note, metal=False, res="1k", chroma=0.5, contrast=1.0):
         self.name, self.site, self.asset, self.tile, self.note, self.metal, self.res = name, site, asset, tile, note, metal, res
         # How much of the photo's own colour variation is kept (0: only
         # light and dark; 1: all of it, relative to its mean hue).
         self.chroma = chroma
+        # How much its light and dark is strengthened: joints and seams that
+        # must still read from a street away (slabs, pavers, shingles).
+        self.contrast = contrast
 
     def page(self):
         return f"https://polyhaven.com/a/{self.asset}" if self.site == "ph" else f"https://ambientcg.com/a/{self.asset}"
@@ -80,10 +83,11 @@ SETS = [
     Set("brick", "ph", "red_brick", 1.4, "running-bond brick", chroma=0.8),
     Set("brick_old", "ph", "castle_brick_02_red", 1.5, "weathered brick", chroma=0.8),
     Set("stone_blocks", "ph", "sandstone_blocks_08", 3.0, "ashlar"),
-    Set("siding", "acg", "WoodSiding009", 2.0, "painted wood weatherboard", chroma=0.2),
+    Set("siding", "acg", "WoodSiding009", 2.0, "painted wood weatherboard", chroma=0.2, contrast=1.3),
     Set("painted_wood", "acg", "PaintedWood007C", 1.2, "painted timber trim", chroma=0.2),
     Set("planks", "ph", "weathered_planks", 2.0, "rough planks"),
-    Set("panel", "ph", "blue_metal_plate", 2.5, "cladding panels and glazing", metal=True, chroma=0.15),
+    Set("panel", "ph", "concrete_tile_facade", 2.09, "cladding panels", metal=True, chroma=0.15, contrast=1.3),
+    Set("glazing", "ph", "blue_metal_plate", 2.5, "glazing: smooth, a seam now and then", metal=True, chroma=0.15),
     Set("panel_rusty", "ph", "rusty_metal_02", 1.0, "weathered cladding", metal=True, chroma=0.8),
     # Metal
     Set("metal_corrugated", "ph", "corrugated_iron_02", 2.7, "corrugated sheet", metal=True),
@@ -94,16 +98,15 @@ SETS = [
     Set("painted_metal", "acg", "PaintedMetal001", 1.0, "painted poles, frames, grilles", metal=True, chroma=0.2),
     Set("tarp", "acg", "Fabric026", 0.6, "woven tarpaulin"),
     # Roofs
-    Set("shingles", "acg", "RoofingTiles003", 2.0, "asphalt shingles"),
+    Set("shingles", "acg", "RoofingTiles003", 2.0, "asphalt shingles", contrast=1.3),
     Set("clay_tiles", "ph", "clay_roof_tiles_02", 2.5, "clay roof tiles"),
     Set("roof_felt", "ph", "asphalt_track", 2.0, "roof felt / bitumen membrane"),
     # Streets
     Set("asphalt", "ph", "asphalt_02", 3.0, "road surface"),
     Set("asphalt_cracked", "acg", "Asphalt026C", 2.5, "worn asphalt with cracks"),
-    Set("paving_slabs", "ph", "concrete_pavement", 1.8, "pavement slabs"),
-    Set("paving_cracked", "ph", "cracked_concrete", 2.0, "broken slabs"),
-    Set("pavers", "ph", "floor_pavement", 2.0, "concrete pavers"),
-    Set("tactile", "acg", "TactilePaving006", 0.9, "tactile paving at crossings"),
+    Set("paving_slabs", "ph", "concrete_pavement", 1.8, "pavement slabs (worn ones too: the weathering cracks and patches them)", contrast=1.7),
+    Set("pavers", "ph", "floor_pavement", 2.0, "concrete pavers", contrast=1.4),
+    Set("tactile", "acg", "TactilePaving006", 0.9, "tactile paving at crossings", contrast=1.2),
     # Ground
     Set("grass", "acg", "Ground037", 2.1, "wild grass and meadow", chroma=0.8),
     Set("lawn", "acg", "Grass004", 1.4, "mown lawn", chroma=0.7),
@@ -313,8 +316,10 @@ def process(s):
     for i in range(n):
         k = 1.0 + DELIGHT * (loc[i] / max(gl, 1e-4) - 1.0)
         light = lum[i] / max(ml * k, 1e-4) * 0.5
+        light = 0.5 + (light - 0.5) * s.contrast
         for c in range(3):
             hue = lin[c][i] / max(mean[c] * k, 1e-4) * 0.5
+            hue = 0.5 + (hue - 0.5) * s.contrast
             norm[c][i] = max(0.0, min(1.0, light + s.chroma * (hue - light)))
     levels = ic.mip_chain(norm, w, h)
     levels = [(w, h, [[ic.linear_to_srgb(v) for v in c] for c in ch]) for (w, h, ch) in levels]

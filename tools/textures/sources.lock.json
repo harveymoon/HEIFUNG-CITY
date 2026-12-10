@@ -120,6 +120,18 @@
   "res": "1k",
   "site": "ph"
  },
+ "glazing": {
+  "asset": "blue_metal_plate",
+  "files": {
+   "blue_metal_plate_ao_1k.png": "31819fd53344e9c9d6050241f22d3af10557d2143c3b920397ba2eed34554ca3",
+   "blue_metal_plate_diff_1k.png": "90eaf269bbfb5a9b456bd414f6d270bb3eabb086ff326b5931f435d985e1a162",
+   "blue_metal_plate_disp_1k.png": "7ebbf2c814625f9a1124044aa981ef8baa0b26c992604ddf28b3b99d53b8faeb",
+   "blue_metal_plate_nor_gl_1k.png": "9f03852e15eadef3b0e6610ed6f040f2e8f0fd818ca31b76c94711e43b4c4e7a",
+   "blue_metal_plate_rough_1k.png": "db0cee2879a04f6449f8abd4dbe51b9ba4be939052dc27dd8f8c2bcee8d2c402"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
  "grass": {
   "asset": "Ground037",
   "files": {
@@ -230,13 +242,13 @@
   "site": "acg"
  },
  "panel": {
-  "asset": "blue_metal_plate",
+  "asset": "concrete_tile_facade",
   "files": {
-   "blue_metal_plate_ao_1k.png": "31819fd53344e9c9d6050241f22d3af10557d2143c3b920397ba2eed34554ca3",
-   "blue_metal_plate_diff_1k.png": "90eaf269bbfb5a9b456bd414f6d270bb3eabb086ff326b5931f435d985e1a162",
-   "blue_metal_plate_disp_1k.png": "7ebbf2c814625f9a1124044aa981ef8baa0b26c992604ddf28b3b99d53b8faeb",
-   "blue_metal_plate_nor_gl_1k.png": "9f03852e15eadef3b0e6610ed6f040f2e8f0fd818ca31b76c94711e43b4c4e7a",
-   "blue_metal_plate_rough_1k.png": "db0cee2879a04f6449f8abd4dbe51b9ba4be939052dc27dd8f8c2bcee8d2c402"
+   "concrete_tile_facade_ao_1k.png": "006d01a3514f1878799540efa7ce10ed1e519cf7d9587de1fc3a399ebe8c15a9",
+   "concrete_tile_facade_diff_1k.png": "d8a3f855c79780d3ba4d1b7343928784201d0287746d779be2b699b5c7ec83f7",
+   "concrete_tile_facade_disp_1k.png": "e63b31286a8d0720d5882841c3c097a347cd877187d685cd96cb586ce777d70d",
+   "concrete_tile_facade_nor_gl_1k.png": "ef2b84add24a36e53a7ba6fb4b9539674bccdf70066b42d9ad8cab9c73d8485c",
+   "concrete_tile_facade_rough_1k.png": "c063707e7ee6281459b1ad17a455eee8f138e04754f321a38b7dfa9a80f111df"
   },
   "res": "1k",
   "site": "ph"
@@ -261,18 +273,6 @@
    "floor_pavement_disp_1k.png": "698ee0767c552cafb39794789c7b3d688500dd0cc09c2af3c8ce10c7d608fd45",
    "floor_pavement_nor_gl_1k.png": "109dc28ced9a583602439c3628304fbfadf579d436af49fd83342a61c8310044",
    "floor_pavement_rough_1k.png": "7233ec58a0d5eeb285d2a6c84961e2fddc22c105a27ba3a018af7abee4ba8bf1"
-  },
-  "res": "1k",
-  "site": "ph"
- },
- "paving_cracked": {
-  "asset": "cracked_concrete",
-  "files": {
-   "cracked_concrete_ao_1k.png": "2548ada04966b26c04bb3d7ade5afed125a5ca47c30148b5babee8e7cb50ce5b",
-   "cracked_concrete_diff_1k.png": "665d98c25d740d18e65a0adb8df02f7811a9447d5396a7339c7ec16a8ed9cbcd",
-   "cracked_concrete_disp_1k.png": "d81049f6f3ec73c7f00b93d09b57423ff3642b9d0bb03b79925fb616e972e89f",
-   "cracked_concrete_nor_gl_1k.png": "a5b3f2aefb2ac27eebc043d10d8e1d0c96385a5432eeff67791c55caf2a2e77c",
-   "cracked_concrete_rough_1k.png": "68720ed9895f6ad0ae40873bbc20cb693ac138fe331319a6a66d1603db885f60"
   },
   "res": "1k",
   "site": "ph"

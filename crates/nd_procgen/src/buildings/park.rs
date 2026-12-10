@@ -1085,7 +1085,7 @@ fn feature(g: &mut Geometry, rng: &mut impl Rng, park: &Park, s: &ParkFeatureSlo
         ParkFeature::FlowerBed => flower_bed(g, rng, w, r, pal),
         ParkFeature::Statue => statue(g, park, w, r, yaw, pal),
         ParkFeature::DogRun => dog_run(g, w, r, yaw, pal),
-        ParkFeature::Lawn => g.part(Foliage).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
+        ParkFeature::Lawn => g.part(Lawn).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
         ParkFeature::CommunityCentre => community_centre(g, rng, park, w, r, yaw, pal),
         ParkFeature::Cafe => cafe(g, rng, park, w, r, yaw, pal),
         ParkFeature::Toilets => toilets(g, park, w, r, yaw, pal),
@@ -1696,7 +1696,7 @@ fn sports_pitch(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f
     let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
     let low = park.tier == Tier::Low;
     let turf = if low { mul(pal.dirt, 1.0) } else { mul(pal.foliage, 1.25) };
-    g.part(if low { Dirt } else { Foliage }).ground_polygon(&rect_world(w, hw + 1.0, hd + 1.0, yaw), 0.047, rgba(mul(turf, 0.92)));
+    g.part(if low { Dirt } else { Lawn }).ground_polygon(&rect_world(w, hw + 1.0, hd + 1.0, yaw), 0.047, rgba(mul(turf, 0.92)));
     // Mown stripes.
     if !low {
         let stripes = 8;
@@ -1705,7 +1705,7 @@ fn sports_pitch(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f
                 continue;
             }
             let c = w + d * (-hw + (k as f32 + 0.5) * (2.0 * hw / stripes as f32));
-            g.part(Foliage).decal(Vec3::new(c.x, 0.052, c.y), n3, d3, hd * 2.0, 2.0 * hw / stripes as f32, Vec3::Y, rgba(mul(turf, 1.08)));
+            g.part(Lawn).decal(Vec3::new(c.x, 0.052, c.y), n3, d3, hd * 2.0, 2.0 * hw / stripes as f32, Vec3::Y, rgba(mul(turf, 1.08)));
         }
     }
     let line = if low { mul(pal.chalk, 0.6) } else { pal.chalk };

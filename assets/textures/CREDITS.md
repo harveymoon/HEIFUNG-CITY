@@ -21,7 +21,8 @@ No attribution is required by CC0; it is given here anyway.
 | siding | ambientCG `WoodSiding009` https://ambientcg.com/a/WoodSiding009 | CC0 1.0 | 2.0 | painted wood weatherboard |
 | painted_wood | ambientCG `PaintedWood007C` https://ambientcg.com/a/PaintedWood007C | CC0 1.0 | 1.2 | painted timber trim |
 | planks | Poly Haven `weathered_planks` https://polyhaven.com/a/weathered_planks | CC0 1.0 | 2.0 | rough planks |
-| panel | Poly Haven `blue_metal_plate` https://polyhaven.com/a/blue_metal_plate | CC0 1.0 | 2.5 | cladding panels and glazing |
+| panel | Poly Haven `concrete_tile_facade` https://polyhaven.com/a/concrete_tile_facade | CC0 1.0 | 2.09 | cladding panels |
+| glazing | Poly Haven `blue_metal_plate` https://polyhaven.com/a/blue_metal_plate | CC0 1.0 | 2.5 | glazing: smooth, a seam now and then |
 | panel_rusty | Poly Haven `rusty_metal_02` https://polyhaven.com/a/rusty_metal_02 | CC0 1.0 | 1.0 | weathered cladding |
 | metal_corrugated | Poly Haven `corrugated_iron_02` https://polyhaven.com/a/corrugated_iron_02 | CC0 1.0 | 2.7 | corrugated sheet |
 | metal_rusty | Poly Haven `rusty_metal_sheet` https://polyhaven.com/a/rusty_metal_sheet | CC0 1.0 | 2.0 | weathered sheet metal |
@@ -35,8 +36,7 @@ No attribution is required by CC0; it is given here anyway.
 | roof_felt | Poly Haven `asphalt_track` https://polyhaven.com/a/asphalt_track | CC0 1.0 | 2.0 | roof felt / bitumen membrane |
 | asphalt | Poly Haven `asphalt_02` https://polyhaven.com/a/asphalt_02 | CC0 1.0 | 3.0 | road surface |
 | asphalt_cracked | ambientCG `Asphalt026C` https://ambientcg.com/a/Asphalt026C | CC0 1.0 | 2.5 | worn asphalt with cracks |
-| paving_slabs | Poly Haven `concrete_pavement` https://polyhaven.com/a/concrete_pavement | CC0 1.0 | 1.8 | pavement slabs |
-| paving_cracked | Poly Haven `cracked_concrete` https://polyhaven.com/a/cracked_concrete | CC0 1.0 | 2.0 | broken slabs |
+| paving_slabs | Poly Haven `concrete_pavement` https://polyhaven.com/a/concrete_pavement | CC0 1.0 | 1.8 | pavement slabs (worn ones too: the weathering cracks and patches them) |
 | pavers | Poly Haven `floor_pavement` https://polyhaven.com/a/floor_pavement | CC0 1.0 | 2.0 | concrete pavers |
 | tactile | ambientCG `TactilePaving006` https://ambientcg.com/a/TactilePaving006 | CC0 1.0 | 0.9 | tactile paving at crossings |
 | grass | ambientCG `Ground037` https://ambientcg.com/a/Ground037 | CC0 1.0 | 2.1 | wild grass and meadow |
