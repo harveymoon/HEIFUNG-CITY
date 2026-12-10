@@ -29,7 +29,8 @@
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
-use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, VolumetricFog, VolumetricLight};
+use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, ShadowFilteringMethod, VolumetricFog, VolumetricLight};
+use bevy::pbr::ContactShadows;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -351,14 +352,19 @@ struct Fx {
     motion_blur: bool,
     shadow_map: usize,
     bloom_mip: u32,
+    /// [r36-light] Screen-space contact shadows (where things meet the
+    /// ground and in the corners the shadow map is too coarse for).
+    contact: bool,
 }
 
 impl Fx {
     fn of(tier: Quality, heat: bool) -> Fx {
         let mut fx = match tier {
-            Quality::High => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), volumetric: Some(40), motion_blur: false, shadow_map: 4096, bloom_mip: 512 },
-            Quality::Medium => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Low), volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 512 },
-            Quality::Low => Fx { aa: Aa::Msaa4, ssao: None, volumetric: None, motion_blur: false, shadow_map: 1024, bloom_mip: 256 },
+            Quality::High => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), volumetric: Some(40), motion_blur: false, shadow_map: 4096, bloom_mip: 512, contact: true },
+            // [r36-light] Medium: SSAO Medium (was Low) and contact
+            // shadows: cheap beside the frame's CPU-bound cost.
+            Quality::Medium => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Medium), volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 512, contact: true },
+            Quality::Low => Fx { aa: Aa::Msaa4, ssao: None, volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 256, contact: false },
         };
         if heat {
             // The drone's sensor smears what moves; its sky is black.
@@ -392,6 +398,9 @@ impl Fx {
             parts.push("motion blur".into());
         }
         parts.push(format!("shadows {}", self.shadow_map));
+        if self.contact {
+            parts.push("contact shadows".into());
+        }
         parts.join(" · ")
     }
 }
@@ -467,7 +476,7 @@ fn apply_camera_effects(
     mut stats: ResMut<RenderStats>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
     mut cams: Query<(Entity, &mut Msaa, &mut Bloom, Option<&mut TemporalAntiAliasing>, &GlobalTransform), With<OrbitCamera>>,
-    sun: Query<(Entity, Has<VolumetricLight>), With<SunTag>>,
+    mut sun: Query<(Entity, Has<VolumetricLight>, &mut DirectionalLight), With<SunTag>>,
     mut applied: ResMut<AppliedFx>,
     mut last_pose: Local<Option<(Vec3, Vec3)>>,
 ) {
@@ -482,7 +491,7 @@ fn apply_camera_effects(
             taa.reset = true;
         }
     }
-    for (e, has) in &sun {
+    for (e, has, _) in &sun {
         if !has {
             commands.entity(e).insert(VolumetricLight);
         }
@@ -490,14 +499,23 @@ fn apply_camera_effects(
     if applied.0 == Some(fx) {
         return;
     }
+    for (_, _, mut light) in &mut sun {
+        light.contact_shadows_enabled = fx.contact;
+    }
     applied.0 = Some(fx);
     stats.graphics.effects = fx.describe();
     let mut ec = commands.entity(cam);
     // Off with everything this system manages, then on with the wanted set
     // (TAA's required jitter and mip bias come off with it explicitly:
     // required components stay when the component that pulled them in goes).
-    ec.remove::<(TemporalAntiAliasing, TemporalJitter, MipBias, ScreenSpaceAmbientOcclusion, VolumetricFog, MotionBlur, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
-    let depth = fx.aa == Aa::Taa || fx.ssao.is_some() || fx.motion_blur || fx.volumetric.is_some();
+    ec.remove::<(TemporalAntiAliasing, TemporalJitter, MipBias, ScreenSpaceAmbientOcclusion, VolumetricFog, MotionBlur, DepthPrepass, NormalPrepass, MotionVectorPrepass, ContactShadows)>();
+    // [r36-light] Soft shadow edges: a rotated kernel that TAA averages over
+    // frames (no shimmer), else the fixed Gaussian.
+    ec.insert(if fx.aa == Aa::Taa { ShadowFilteringMethod::Temporal } else { ShadowFilteringMethod::Gaussian });
+    if fx.contact {
+        ec.insert(ContactShadows { linear_steps: 16, thickness: 0.35, length: 0.8 });
+    }
+    let depth = fx.aa == Aa::Taa || fx.ssao.is_some() || fx.motion_blur || fx.volumetric.is_some() || fx.contact;
     if depth {
         ec.insert(DepthPrepass);
     }
