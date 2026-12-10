@@ -104,7 +104,7 @@ SETS = [
     # Streets
     Set("asphalt", "ph", "asphalt_02", 3.0, "road surface"),
     Set("asphalt_cracked", "acg", "Asphalt026C", 2.5, "worn asphalt with cracks"),
-    Set("paving_slabs", "ph", "concrete_pavement", 1.8, "pavement slabs (worn ones too: the weathering cracks and patches them)", contrast=1.7),
+    Set("paving_slabs", "ph", "concrete_pavement", 1.8, "pavement slabs (worn ones too: the weathering cracks and patches them)", contrast=2.1),
     Set("pavers", "ph", "floor_pavement", 2.0, "concrete pavers", contrast=1.4),
     Set("tactile", "acg", "TactilePaving006", 0.9, "tactile paving at crossings", contrast=1.2),
     # Ground

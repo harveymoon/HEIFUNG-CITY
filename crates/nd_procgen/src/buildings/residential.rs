@@ -747,6 +747,6 @@ pub fn villas(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Drive from the gate.
     let drive = [front.at(-1.0, -3.0), front.at(1.0, -3.0), front.at(1.0, -0.2), front.at(-1.0, -0.2)];
-    ground(g, f, Paving, &drive, 0.05, mul(pal.paving, 1.1));
+    ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.1));
     lamp_post_in(g, c, front.at(-3.5, -3.0), 3.0, pal.lamp);
 }

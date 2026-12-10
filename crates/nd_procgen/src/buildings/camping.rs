@@ -13,7 +13,7 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
     let gravel = mix(pal.ground, [0.33, 0.30, 0.26], 0.55);
-    let yard = yard(g, c, 0.6, Dirt, mul(gravel, 0.95 + 0.1 * c.wear));
+    let yard = yard(g, c, 0.6, Gravel, mul(gravel, 0.95 + 0.1 * c.wear));
     let front = c.front_face(&yard);
     let timber = mix(pal.bark, [0.36, 0.25, 0.16], 0.5);
     let roof = mul(pick(rng, &pal.concrete), 0.55);

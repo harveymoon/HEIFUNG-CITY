@@ -188,7 +188,7 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let (w, d) = (c.fw, c.fd);
     // The lane up the middle.
     let lane = fit_inside(c, &rect(0.0, 0.0, 2.2, d * 0.5));
-    ground(g, f, Paving, &lane, 0.05, mul(GRAVEL, 0.8));
+    ground(g, f, Gravel, &lane, 0.05, mul(GRAVEL, 0.8));
     let pastel = [[0.78, 0.74, 0.62], [0.62, 0.72, 0.74], [0.80, 0.70, 0.66], [0.70, 0.76, 0.64], [0.86, 0.84, 0.80]];
     let side_w = (w * 0.5 - 2.6).max(3.0);
     let per = ((d - 2.0) / 7.0).floor().max(1.0) as i32;
@@ -344,7 +344,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let front_v = -d * 0.5;
                 let gfront = gp.iter().map(|p| p.y).fold(f32::MAX, f32::min);
                 let drive = fit_inside(c, &rect(right + 2.0, (front_v + gfront) * 0.5, 1.5, ((gfront - front_v) * 0.5).max(0.5)));
-                ground(g, f, Paving, &drive, 0.05, mul(pal.paving, 1.05));
+                ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.05));
                 car(g, c, rng, Vec2::new(right + 2.0, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
             }
         } else if c.tier != Tier::Low || rng.random_bool(0.4) {
@@ -488,7 +488,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let patio = fit_inside(c, &rect(0.0, pool_v, (hw * 0.8).min(9.0), 3.6));
     let pool_w = (hw * 1.1).min(12.0);
     if poly_inside(c, &patio) && poly_inside(c, &rect(0.0, pool_v, pool_w * 0.5 + 0.9, 2.6)) {
-        ground(g, f, Paving, &patio, 0.06, mul(pal.paving, 1.25));
+        ground(g, f, Pavers, &patio, 0.06, mul(pal.paving, 1.25));
         pool(g, c, 0.0, pool_v, pool_w, 3.4);
         for k in -2..=2 {
             f.bx(g, Panel, k as f32 * 1.6, 0.35, pool_v - 2.8, Vec3::new(0.7, 0.3, 1.8), WHITE);
@@ -587,10 +587,10 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front_v = -d * 0.5 + 0.5;
     let fore_v = mc.y - hd - 7.0;
     let drive = fit_inside(c, &rect(0.0, (front_v + fore_v) * 0.5, 2.6, ((fore_v - front_v) * 0.5).max(1.0)));
-    ground(g, f, Paving, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
+    ground(g, f, Gravel, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
     let court = ngon(0.0, fore_v, 7.5, 20, 0.0);
     if poly_inside(c, &court) {
-        ground(g, f, Paving, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
+        ground(g, f, Gravel, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 2.6, 16, 0.0), 0.0, 0.6, WHITE);
         extrude(g, f, Glow, &ngon(0.0, fore_v, 2.2, 16, 0.0), 0.6, 0.65, mul(pal.water, 0.9));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 0.35, 8, 0.0), 0.6, 2.6, WHITE);
@@ -616,7 +616,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if garden_d > 8.0 {
         let gw = (w * 0.5 - 4.0).min(28.0);
         let gpoly = fit_inside(c, &rect(-gw * 0.35, back_v + garden_d * 0.5, gw * 0.55, garden_d * 0.5));
-        ground(g, f, Paving, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
+        ground(g, f, Gravel, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
         let gc = poly_center(&gpoly);
         for i in -1..=1 {
             for j in -1..=1 {
