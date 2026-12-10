@@ -365,27 +365,41 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
     let (h, r) = match sp {
         Species::Broadleaf | Species::Ball | Species::Oak | Species::Plane | Species::Fig | Species::Banyan => {
             let (h0, dh) = pick((16.0, 12.0), (14.0, 10.0), (10.0, 10.0));
-            let (r0, dr) = pick((0.13, 0.07), (0.17, 0.08), (0.3, 0.15));
+            // [r34-trees] (fix pass 2) Crown radius over height: a closed
+            // stand's 0.24-0.32 (crowns 0.5-0.65 x the height across), a
+            // grove's 0.28-0.36, a lone tree's 0.32-0.42 (USDA Urban Tree
+            // Database, McPherson et al. 2016; forest crown widths, Pretzsch
+            // 2014). It was 0.13-0.2 in a forest: a 3-4 m crown on a 22 m
+            // pole, the "lollipop" the review flagged.
+            let (r0, dr) = pick((0.24, 0.08), (0.28, 0.08), (0.32, 0.1));
             let h = h0 + a * dh;
             // [r34-trees] Oaks, figs and banyans spread wider than the
             // limes and maples (a grown oak 0.8-1.2 x its height across,
             // RHS; a banyan's crown far wider than tall).
             let wide = match sp {
-                Species::Oak | Species::Fig => 1.2,
-                Species::Banyan => 1.5,
+                Species::Oak | Species::Fig => 1.15,
+                Species::Banyan => 1.35,
                 _ => 1.0,
             };
             (h, h * (r0 + b * dr) * wide)
         }
-        Species::Conifer | Species::Pine => {
-            let (h0, dh) = pick((16.0, 14.0), (14.0, 12.0), (10.0, 12.0));
+        Species::Conifer => {
+            let (h0, dh) = pick((18.0, 12.0), (14.0, 12.0), (10.0, 12.0));
             let h = h0 + a * dh;
-            (h, h * (if forest { 0.1 } else { 0.13 } + b * 0.07))
+            // Spruce and fir crowns 0.3-0.5 x the height across (EUFORGEN).
+            (h, h * (if forest { 0.14 } else { 0.17 } + b * 0.07))
+        }
+        // A pine's crown is a flat-topped spread on its upper third, about
+        // 0.4-0.55 x its height across.
+        Species::Pine => {
+            let (h0, dh) = pick((18.0, 12.0), (14.0, 12.0), (10.0, 12.0));
+            let h = h0 + a * dh;
+            (h, h * (0.2 + b * 0.07))
         }
         Species::Palm => (10.0 + a * 14.0, 0.0),
         Species::Birch => {
             let h = 12.0 + a * 10.0;
-            (h, h * (0.13 + b * 0.07))
+            (h, h * (0.17 + b * 0.06))
         }
         Species::Acacia => (5.0 + a * 7.0, 3.0 + b * 3.5),
         // [sc-nature] A snag is a dead tree of the stand, no taller than its
@@ -595,6 +609,7 @@ pub fn triangles_of(sp: Species) -> (usize, usize) {
                 let s = TreeSpot { p: Vec2::new(3.3, 7.1), y: 0.0, species: sp, h: 6.0, canopy: 3.0, tint: 0.5, cover: Cover::Grove, burnt: false };
                 let (mut n, mut f) = (Geometry::default(), Geometry::default());
                 draw_tree(&mut n, &pal, &s);
+                n.fold_near_detail();
                 draw_tree_far(&mut f, &pal, &s);
                 let tris = |g: &Geometry| g.iter().map(|(_, m)| m.indices.len() / 3).sum::<usize>();
                 (sp, tris(&n), tris(&f))
@@ -608,34 +623,44 @@ pub fn triangles_of(sp: Species) -> (usize, usize) {
 
 /// [r34-trees] How far a kept tree's trunk stands from anything low built
 /// or paved on its lot (a fence, a hedge, a path, the drive), metres.
-pub const KEEP_CLEAR: f32 = 0.8;
+/// [r34-trees] (fix pass 2) 0.3 m past [`Occupancy`]'s cells (which
+/// stand up to 0.75 m proud of what they hold), was 0.8: a fence or a path
+/// runs past a garden tree's trunk.
+pub const KEEP_CLEAR: f32 = 0.3;
 /// From anything standing to head height and more (a shed, a wall, a
-/// car port).
-pub const KEEP_SHED: f32 = 1.5;
+/// car port). (Fix pass 2: 0.6 m, was 1.5.)
+pub const KEEP_SHED: f32 = 0.6;
 /// [r34-trees] The yard a builder clears round the house itself: no kept
 /// tree's trunk within this of a structure over [`YARD_TALL`] m (a patio,
-/// light for the rooms); the crown stands half a metre off its walls.
-pub const KEEP_YARD: f32 = 3.0;
+/// light for the rooms). (Fix pass 2: 2 m, was 3; a crown over the roof
+/// is lifted clear of it instead of the tree being felled.)
+pub const KEEP_YARD: f32 = 2.0;
 const YARD_TALL: f32 = 2.5;
 /// Under this a thing is low (a fence, a hedge, a bench, a car).
 const LOW: f32 = 1.6;
+/// [r34-trees] (fix pass 2) A kept crown's lowest point stands this far
+/// over the roofs under it (a builder's crown lift, BS 3998:2010).
+const ROOF_CLEAR: f32 = 0.8;
 
 /// [r34-trees] Ground a drawn lot uses, on a 1 m grid over a box: every
 /// triangle standing over 0.3 m (walls, roofs, sheds, fences, hedges) and
 /// everything paved or decked at ground level (paths, the drive, a car
 /// park, a pool), by how tall it stands: low (under 1.6 m), to head
-/// height, or over [`YARD_TALL`] (the house).
+/// height, or over [`YARD_TALL`] (the house), with the top of what is
+/// built over each cell.
 pub struct Occupancy {
     lo: Vec2,
     n: (i32, i32),
     /// 0 free, 1 low, 2 to head height, 3 tall.
     cells: Vec<u8>,
+    /// The highest point of a tall thing over each cell (0 if none).
+    tops: Vec<f32>,
 }
 
 impl Occupancy {
     pub fn of(g: &Geometry, lo: Vec2, hi: Vec2) -> Occupancy {
         let n = (((hi.x - lo.x).ceil() as i32 + 1).clamp(1, 600), ((hi.y - lo.y).ceil() as i32 + 1).clamp(1, 600));
-        let mut me = Occupancy { lo, n, cells: vec![0; (n.0 * n.1) as usize] };
+        let mut me = Occupancy { lo, n, cells: vec![0; (n.0 * n.1) as usize], tops: vec![0.0; (n.0 * n.1) as usize] };
         let mut layers: Vec<(crate::surface::Surface, &crate::mesh::MeshData)> = g.iter().collect();
         for lod in [crate::surface::Lod::Mid, crate::surface::Lod::Near, crate::surface::Lod::Close] {
             layers.extend(g.detail_iter(lod));
@@ -655,13 +680,13 @@ impl Occupancy {
                     continue;
                 }
                 let v = if foliage { 1 } else if top > YARD_TALL { 3 } else if top > LOW { 2 } else { 1 };
-                me.raster([Vec2::new(a[0], a[2]), Vec2::new(b[0], b[2]), Vec2::new(c[0], c[2])], v);
+                me.raster([Vec2::new(a[0], a[2]), Vec2::new(b[0], b[2]), Vec2::new(c[0], c[2])], v, top);
             }
         }
         me
     }
 
-    fn raster(&mut self, t: [Vec2; 3], v: u8) {
+    fn raster(&mut self, t: [Vec2; 3], v: u8, top: f32) {
         let lo = t[0].min(t[1]).min(t[2]) - self.lo;
         let hi = t[0].max(t[1]).max(t[2]) - self.lo;
         let (i0, j0) = ((lo.x.floor() as i32).max(0), (lo.y.floor() as i32).max(0));
@@ -681,6 +706,9 @@ impl Occupancy {
                 if inside {
                     let k = (j * self.n.0 + i) as usize;
                     self.cells[k] = self.cells[k].max(v);
+                    if v == 3 {
+                        self.tops[k] = self.tops[k].max(top);
+                    }
                 }
             }
         }
@@ -713,48 +741,101 @@ impl Occupancy {
         }
         (any, mid, tall)
     }
+
+    /// [r34-trees] (fix pass 2) The highest roof or wall within `reach` m
+    /// of `p` (0 if none): what a kept crown there is lifted over.
+    pub fn top_within(&self, p: Vec2, reach: f32) -> f32 {
+        let q = p - self.lo;
+        let r = reach.ceil() as i32;
+        let (ci, cj) = (q.x.floor() as i32, q.y.floor() as i32);
+        let mut top = 0.0f32;
+        for j in (cj - r).max(0)..=(cj + r).min(self.n.1 - 1) {
+            for i in (ci - r).max(0)..=(ci + r).min(self.n.0 - 1) {
+                let k = (j * self.n.0 + i) as usize;
+                if self.cells[k] == 3 && (Vec2::new(i as f32 + 0.5, j as f32 + 0.5).distance(q) - 0.5) < reach {
+                    top = top.max(self.tops[k]);
+                }
+            }
+        }
+        top
+    }
+}
+
+/// [r34-trees] (fix pass 2) The wild trees a built lot's development keeps,
+/// chosen before the lot is laid out: the trees the open land grew over
+/// `poly` ([`spots_in`], the same trees the lot stood in before it was
+/// built), a `keep` share of them (a hash of each tree's place: the same
+/// ones stay as the dial turns up), no bushes. The lot's style lays its
+/// garden out round them (`Extras::kept_trees`); [`draw_kept`] then draws
+/// those the house, its yard and drive left standing.
+pub fn kept_spots(field: &ForestField, seed: u64, inp: &ForestInput, poly: &[Vec2], keep: f32) -> Vec<TreeSpot> {
+    if keep <= 0.005 || poly.len() < 3 {
+        return Vec::new();
+    }
+    let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
+    let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
+    spots_in(field, seed, inp, lo, hi)
+        .into_iter()
+        .filter(|s| s.species != Species::Bush && nd_sim::geom::point_in_polygon(s.p, poly) && crate::hash::hash01_sin(s.p * 1.37 + Vec2::splat(0.71)) < keep)
+        .collect()
 }
 
 /// [r34-trees] Draw into a built lot's geometry `g` (drawn on its pad at
-/// height 0) the wild trees its development kept: the trees the open land
-/// grew over `poly` ([`spots_in`], the same trees the lot stood in before
-/// it was built), a `keep` share of them (a hash of each tree's place: the
-/// same ones stay as the dial turns up), off the footprint, the yard and
-/// the drive (trunks [`KEEP_CLEAR`] from anything paved or low,
-/// [`KEEP_SHED`] from a shed or a wall and [`KEEP_YARD`] from the house),
-/// each crown cut back to stand clear of the house. Returns how many it
-/// drew.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_kept(g: &mut Geometry, pal: &Palette, field: &ForestField, seed: u64, inp: &ForestInput, poly: &[Vec2], keep: f32) -> usize {
-    if keep <= 0.005 || poly.len() < 3 {
+/// height 0) the kept wild trees ([`kept_spots`]) its house, yard and
+/// drive left standing: trunks [`KEEP_CLEAR`] from anything paved or low,
+/// [`KEEP_SHED`] from a shed or a wall and [`KEEP_YARD`] from the house.
+/// A crown that would reach a roof is lifted over it (its lowest point
+/// [`ROOF_CLEAR`] over the roofs under it, as a builder crown-lifts a tree
+/// by a house) when the tree is tall enough, else cut back off the walls.
+/// Returns how many it drew.
+pub fn draw_kept(g: &mut Geometry, pal: &Palette, spots: &[TreeSpot], poly: &[Vec2]) -> usize {
+    if spots.is_empty() || poly.len() < 3 {
         return 0;
     }
     let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
     let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
-    let mut spots: Vec<TreeSpot> = spots_in(field, seed, inp, lo, hi)
-        .into_iter()
-        .filter(|s| s.species != Species::Bush && nd_sim::geom::point_in_polygon(s.p, poly) && crate::hash::hash01_sin(s.p * 1.37 + Vec2::splat(0.71)) < keep)
-        .collect();
-    if spots.is_empty() {
-        return 0;
-    }
     let occ = Occupancy::of(g, lo - Vec2::splat(1.0), hi + Vec2::splat(1.0));
     let mut n = 0;
-    for s in spots.iter_mut() {
-        let (any, mid, tall) = occ.clearance(s.p, KEEP_YARD + 8.0);
+    for s in spots {
+        let mut s = *s;
+        let (any, mid, tall) = occ.clearance(s.p, KEEP_YARD + 10.0);
         if any < KEEP_CLEAR || mid < KEEP_SHED || tall < KEEP_YARD {
             continue;
         }
-        // The crown clear of the roofs and walls by half a metre.
-        let room = tall - 0.5;
-        if !matches!(s.species, Species::Palm | Species::Dead | Species::Cactus | Species::Yucca) {
+        s.y = 0.0;
+        // No more than 2 m over the lot's edge (the street's headroom, a
+        // neighbour's roof: this lot does not see them).
+        s.canopy = s.canopy.min(crate::buildings::parts::distance_to_boundary(s.p, poly) + 2.0);
+        if s.species.is_lobed() && !s.burnt {
+            let reach = s.canopy * crate::trees::CROWN_REACH + 0.5;
+            if tall < reach {
+                let roof = occ.top_within(s.p, reach);
+                let base = crate::trees::crown_base(s.species, s.h, s.canopy);
+                if base < roof + ROOF_CLEAR {
+                    let lift = roof + ROOF_CLEAR;
+                    if s.h - lift >= (0.3 * s.h).max(2.5) {
+                        // Lifted over the roof: the crown keeps its spread.
+                        crate::trees::pruned(g, s.p, 0.0, s.species, s.h, s.canopy, Vec2::ZERO, lift, bark_of(pal, &s), leaf_of(pal, &s));
+                        n += 1;
+                        continue;
+                    }
+                    // Too short to lift: cut back off the walls.
+                    let room = tall - 0.5;
+                    if room < 1.2 {
+                        continue;
+                    }
+                    s.canopy = s.canopy.min(room);
+                }
+            }
+        } else if !matches!(s.species, Species::Palm | Species::Dead | Species::Cactus | Species::Yucca) {
+            // A conifer's skirt off the walls.
+            let room = tall - 0.5;
             if room < 1.2 {
                 continue;
             }
             s.canopy = s.canopy.min(room);
         }
-        s.y = 0.0;
-        draw_tree(g, pal, s);
+        draw_tree(g, pal, &s);
         n += 1;
     }
     n
@@ -896,6 +977,47 @@ mod tests {
         let ps = preserve_spots(&poly, 9, Flora::Leafy, &|_| true);
         assert!(ps.len() as f32 / (200.0 * 200.0) > all * 2.0);
         assert!(ps.iter().all(|s| nd_sim::geom::point_in_polygon(s.p, &poly)));
+    }
+
+    /// [r34-trees] (fix pass 2) Houses in the woods: in a closed forest a
+    /// Garden Suburb house (the Quiet Acres look) and a Suburb house keep
+    /// none of their trees at 0 %, some at 50 %, and at 100 % several per
+    /// lot, the garden laid out round them (no planted tree, shed, bed or
+    /// washing line on a kept one); no kept trunk stands in the house. The
+    /// counts print with `--nocapture` (the "dresser unaware" row is the
+    /// same lots laid out as before, trees fitted into what is left).
+    #[test]
+    fn house_lots_keep_their_trees_by_the_dial() {
+        use crate::buildings::sweep_tests::{lot_of, rect};
+        use crate::buildings::{generate_styled_extras, BuildingRules, Extras, Style};
+        use nd_sim::{LandUse, Tier};
+        let rules = BuildingRules::default();
+        let pal = Palette::default();
+        let wood = vec![Vec2::new(-600.0, 0.0), Vec2::new(600.0, 0.0), Vec2::new(600.0, 200.0), Vec2::new(-600.0, 200.0)];
+        let field = ForestField::new(11, Flora::Leafy).with_preserves([wood]);
+        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, burnt: &|_| false };
+        let lots: Vec<_> = (0..24).map(|k| lot_of(&rect(20.0, 30.0), 0.0, Vec2::new(-500.0 + k as f32 * 37.0, 60.0))).collect();
+        for (style, look) in [(Style::GardenHouse, Some(nd_sim::districts::Look::Garden)), (Style::Suburb, None)] {
+            let mut per = Vec::new();
+            for (keep, aware) in [(0.0f32, true), (0.5, true), (1.0, false), (1.0, true)] {
+                let (mut kept_n, mut wild) = (0usize, 0usize);
+                for (k, lot) in lots.iter().enumerate() {
+                    wild += kept_spots(&field, 11, &inp, &lot.polygon, 1.0).len();
+                    let kept = kept_spots(&field, 11, &inp, &lot.polygon, keep);
+                    let pts: Vec<Vec2> = kept.iter().map(|s| s.p).collect();
+                    let ex = Extras { look, kept_trees: if aware { &pts } else { &[] }, keep_trees: keep, ..Extras::default() };
+                    let mut g = generate_styled_extras(lot, LandUse::Residential, 2, Tier::Mid, 0.9, 40 + k as u64, style, &rules, &pal, &ex);
+                    kept_n += draw_kept(&mut g, &pal, &kept, &lot.polygon);
+                }
+                let mean = kept_n as f32 / lots.len() as f32;
+                println!("{style:?} keep {keep} {}: {kept_n} trees kept on {} lots ({mean:.1} a lot) of {wild} wild trees", if aware { "laid out round them" } else { "dresser unaware" }, lots.len());
+                per.push(mean);
+            }
+            assert_eq!(per[0], 0.0, "{style:?}: 0 % keeps none");
+            assert!(per[1] > 0.5 && per[1] < per[3], "{style:?}: 50 % keeps some: {per:?}");
+            assert!(per[3] >= 2.5, "{style:?}: 100 % keeps several a lot: {per:?}");
+            assert!(per[3] > per[2], "{style:?}: laying the garden out round them keeps more: {per:?}");
+        }
     }
 
     #[test]

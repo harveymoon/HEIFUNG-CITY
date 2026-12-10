@@ -366,6 +366,20 @@ impl<'a> OffLots<'a> {
     }
 }
 
+/// [r34-trees] (fix pass 2) The land the wild density reads (height over
+/// the site's low ground, signed water distance): the landscape's; on a
+/// flat map level ground with no water, as the sim reads it
+/// (`World::wild_site`), so a lot's wild density in the sim (which lots
+/// hold their forest) and the trees placed agree. (The flat map's drawn
+/// hills only lift the trees: `draw_y`.)
+pub(super) fn wild_ground(w: &World) -> impl Fn(SVec2) -> (f32, f32) + '_ {
+    let flat = w.landscape.is_flat();
+    // [r25-site] Heights from the site's low ground: what grows "up high"
+    // is high above the valley floor, not above the sea.
+    let base = w.landscape.base_level();
+    move |p: SVec2| if flat { (0.0, 1e4) } else { (w.landscape.height(p) - base, w.landscape.water_distance(p)) }
+}
+
 /// [r19-wild] Plant the open land's forests (`nd_procgen::terrain::forest`)
 /// where `clear` lets them grow; burnt ground's trees as snags.
 fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &TerrainConfig, clear: &dyn Fn(SVec2) -> bool) -> Vec<nd_procgen::terrain::forest::TreeSpot> {
@@ -377,10 +391,7 @@ fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &Terrain
         .with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(w.landscape.land_half()));
     let flat = w.landscape.is_flat();
     let hills = nd_procgen::flat_height(cfg);
-    // [r25-site] Heights from the site's low ground: what grows "up high"
-    // is high above the valley floor, not above the sea.
-    let base = w.landscape.base_level();
-    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p) - base, w.landscape.water_distance(p)) };
+    let ground = wild_ground(w);
     // Each plant stands at its own ground height (not lifted vertex by
     // vertex afterwards like the scatter: the tiles' bounds must be right
     // for culling and the distance bands, and a trunk stays upright).
@@ -632,7 +643,16 @@ fn spawn_forest(
     let build = |keys: &[(i32, i32)]| -> Built {
         keys.iter()
             .map(|k| {
-                let near = draw_plants(tiles[k].iter(), palette.snow, |g, s| draw_tree(g, palette, s));
+                // [r34-trees] (fix pass 2) The limbs, the leader and the
+                // bushes' side lobes in the tile's own mesh: the near tile
+                // is only shown within FOREST_NEAR, and its detail layers
+                // (under a `VisibilityRange`) never showed in game.
+                let near = draw_plants(tiles[k].iter(), palette.snow, |g, s| {
+                    let mut t = Geometry::default();
+                    draw_tree(&mut t, palette, s);
+                    t.fold_near_detail();
+                    g.append(&t);
+                });
                 let far = draw_plants(tiles[k].iter(), palette.snow, |g, s| draw_tree_far(g, palette, s));
                 (*k, near, far)
             })

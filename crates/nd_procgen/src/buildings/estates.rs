@@ -356,35 +356,55 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (a, b) = (Vec2::new(cu - bay * 0.5 + 0.4, -d * 0.5 + 0.5), Vec2::new(cu + bay * 0.5 - 0.4, -d * 0.5 + 0.5));
         let gap_l = Vec2::new(hu - 0.9, a.y);
         let gap_r = Vec2::new(if garage { right + 3.6 } else { hu + 0.9 }, a.y);
+        // [r34-trees] (fix pass 2) Each run stopped either side of a kept
+        // wild tree (`Ctx::kept_runs`: the whole run on a lot that keeps none).
         match c.tier {
-            Tier::Low if c.all_inside(&[a, b]) => fence(g, c, a, b, 1.2, false),
+            Tier::Low if c.all_inside(&[a, b]) => {
+                for (a, b) in c.kept_runs(a, b, 1.1) {
+                    fence(g, c, a, b, 1.2, false);
+                }
+            }
             Tier::Low => {}
             Tier::Mid => {
                 if c.all_inside(&[a, gap_l]) {
-                    picket(g, c, a, gap_l, 1.0, WHITE);
+                    for (a, b) in c.kept_runs(a, gap_l, 1.1) {
+                        picket(g, c, a, b, 1.0, WHITE);
+                    }
                 }
                 if c.all_inside(&[gap_r, b]) {
-                    picket(g, c, gap_r, b, 1.0, WHITE);
+                    for (a, b) in c.kept_runs(gap_r, b, 1.1) {
+                        picket(g, c, a, b, 1.0, WHITE);
+                    }
                 }
             }
             Tier::High => {
                 if c.all_inside(&[a, gap_l]) {
-                    hedge(g, c, a, gap_l, 1.4, 0.8, pal.foliage);
+                    for (a, b) in c.kept_runs(a, gap_l, 1.1) {
+                        hedge(g, c, a, b, 1.4, 0.8, pal.foliage);
+                    }
                 }
                 if c.all_inside(&[gap_r, b]) {
-                    hedge(g, c, gap_r, b, 1.4, 0.8, pal.foliage);
+                    for (a, b) in c.kept_runs(gap_r, b, 1.1) {
+                        hedge(g, c, a, b, 1.4, 0.8, pal.foliage);
+                    }
                 }
             }
         }
         // Back garden: a tree, and the top tier's pool.
+        // [r34-trees] (fix pass 2) Both laid out round the wild trees the
+        // lot keeps: no pool dug under one, and a garden in the woods plants
+        // no tree of its own (its wild ones stand there).
         let back = (cv + hd + d * 0.5) * 0.5;
-        if c.tier == Tier::High && poly_inside(c, &rect(hu, back + 1.5, 3.9, 2.4)) {
+        if c.tier == Tier::High && poly_inside(c, &rect(hu, back + 1.5, 3.9, 2.4)) && !c.kept_in(&rect(hu, back + 1.5, 3.0, 1.5), 2.0) {
             pool(g, c, hu, back + 1.5, 6.0, 3.0);
         } else {
             let p = Vec2::new(cu + rng.random_range(-bay * 0.3..bay * 0.3), back + 2.0);
             let canopy = rng.random_range(2.5..4.0);
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > canopy {
-                tree_in(g, f, pal, p, rng.random_range(4.0..6.5), canopy, pal.foliage);
+                let h = rng.random_range(4.0..6.5);
+                if !c.wooded() && !c.near_kept(p, canopy + 1.5) {
+                    tree_in(g, f, pal, p, h, canopy, pal.foliage);
+                }
             }
         }
         // A mailbox by the path.

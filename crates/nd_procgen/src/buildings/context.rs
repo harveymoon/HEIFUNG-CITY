@@ -87,6 +87,12 @@ pub struct Ctx<'a> {
     /// [r25-dense] See [`Extras::split`] and [`Extras::rooftop`].
     pub split: u8,
     pub rooftop: u8,
+    /// [r34-trees] (fix pass 2) The wild trees the builder means to keep
+    /// (lot coordinates, see [`Extras::kept_trees`]): the garden dressing
+    /// gives way to them.
+    pub kept: Vec<Vec2>,
+    /// [r34-trees] See [`Extras::keep_trees`].
+    pub keep: f32,
 }
 
 /// [r19-nature] The ground under a world point, metres over the pad the
@@ -427,11 +433,22 @@ pub struct Extras<'a> {
     /// [r19-nature] The ground under the lot over its pad, for a nature
     /// park (None: level at the pad, as previews draw it).
     pub ground: Option<GroundSource<'a>>,
+    /// [r34-trees] (fix pass 2) The wild trees standing on the lot that its
+    /// development keeps (world coordinates, chosen before the lot is laid
+    /// out: `terrain::forest::kept_spots`). The house, its yard and drive
+    /// still clear what they stand on; the garden's own dressing (sheds,
+    /// pools, beds, washing lines, planted trees) is laid out round the
+    /// rest. Empty: nothing kept (previews, the tests, open land).
+    pub kept_trees: &'a [Vec2],
+    /// [r34-trees] (fix pass 2) The share of its wild trees the lot keeps
+    /// (`World::keep_trees_share`): from a half up, a garden in the woods
+    /// leaves out the planted trees, beds and washing line.
+    pub keep_trees: f32,
 }
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None, kept_trees: &[], keep_trees: 0.0 }
     }
 }
 
@@ -515,6 +532,8 @@ impl<'a> Ctx<'a> {
             ground: extras.ground,
             split: extras.split,
             rooftop: extras.rooftop,
+            kept: extras.kept_trees.iter().map(|&p| frame.to_local(p)).collect(),
+            keep: extras.keep_trees,
         }
     }
 }
@@ -539,6 +558,63 @@ impl Ctx<'_> {
 
     /// Whether a lot-local point lies on the parcel. World points go through
     /// `Frame::to_local` first (or `park::Park::inside_world`).
+    /// [r34-trees] (fix pass 2) A kept wild tree's trunk stands within `r`
+    /// m of lot-local `p` (see [`Extras::kept_trees`]).
+    pub fn near_kept(&self, p: Vec2, r: f32) -> bool {
+        self.kept.iter().any(|q| q.distance_squared(p) < r * r)
+    }
+
+    /// [r34-trees] (fix pass 2) A kept wild tree's trunk stands in the
+    /// lot-local outline `poly` or within `margin` m of it.
+    pub fn kept_in(&self, poly: &[Vec2], margin: f32) -> bool {
+        self.kept.iter().any(|&q| point_in_polygon(q, poly) || parts::distance_to_boundary(q, poly) < margin)
+    }
+
+    /// [r34-trees] (fix pass 2) The run of a fence or hedge from `a` to `b`
+    /// (lot coordinates) in pieces that leave a gap of `gap` m either side
+    /// of every kept wild tree's trunk standing within `gap` of it (the
+    /// fence stops at the tree); pieces under 0.4 m are left out. A lot
+    /// that keeps no trees gets the whole run.
+    pub fn kept_runs(&self, a: Vec2, b: Vec2, gap: f32) -> Vec<(Vec2, Vec2)> {
+        let len = a.distance(b);
+        if self.kept.is_empty() || len < 1e-3 {
+            return vec![(a, b)];
+        }
+        let d = (b - a) / len;
+        let mut cuts: Vec<(f32, f32)> = self
+            .kept
+            .iter()
+            .filter_map(|&q| {
+                let t = (q - a).dot(d);
+                let off = (q - a - d * t).length();
+                (off < gap && t > -gap && t < len + gap).then(|| {
+                    let half = (gap * gap - off * off).max(0.0).sqrt();
+                    (t - half, t + half)
+                })
+            })
+            .collect();
+        cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut out = Vec::new();
+        let mut from = 0.0f32;
+        for (c0, c1) in cuts {
+            if c0 - from >= 0.4 {
+                out.push((a + d * from, a + d * c0.min(len)));
+            }
+            from = from.max(c1);
+        }
+        if len - from >= 0.4 {
+            out.push((a + d * from, b));
+        }
+        out
+    }
+
+    /// [r34-trees] (fix pass 2) The lot keeps half or more of its wild
+    /// trees and has some: a garden in the woods (no planted trees, beds or
+    /// washing line of its own).
+    pub fn wooded(&self) -> bool {
+        self.keep >= 0.5 && !self.kept.is_empty()
+    }
+
     pub fn inside_local(&self, p: Vec2) -> bool {
         point_in_polygon(p, &self.lot_poly)
     }
@@ -598,6 +674,14 @@ impl Ctx<'_> {
 
     /// Random point inside the parcel at least `margin` from its edges.
     pub fn random_inside(&self, rng: &mut impl Rng, margin: f32) -> Option<Vec2> {
-        parts::random_in_poly(rng, &self.lot_poly, margin)
+        // [r34-trees] (fix pass 2) Clear of the kept wild trees' trunks
+        // (no draw changes on a lot that keeps none).
+        for _ in 0..4 {
+            let p = parts::random_in_poly(rng, &self.lot_poly, margin)?;
+            if !self.near_kept(p, 1.5) {
+                return Some(p);
+            }
+        }
+        None
     }
 }

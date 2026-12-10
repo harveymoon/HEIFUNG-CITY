@@ -559,3 +559,16 @@ corridors, paved ground and every lot that does not hold its wild trees (`World:
 built lots, back plots, park plans, beaches, lots with a demolition in their memory, lots outside a
 grove). It is placed again only when the ways, land, paved ground or the trees' losses change; when
 lots change, only the forest tiles under the lots that changed are filtered and rebuilt.
+
+[r34-trees fix pass 2] Proportions: a lobed crown's depth comes from the species' live crown ratio
+(broadleaf ~0.6, oak 0.64, pine 0.36, acacia 0.32 of the height), so a crown starts at 0.35-0.5 x
+the height whatever its width; the forest's broadleaf crowns are 0.24-0.42 x the height in radius
+(were 0.13-0.2: "lollipops"). The trunk forks at about half the crown base into limbs and a leader.
+The forest's near tiles fold the Mid and Near layers (limbs, leader, a bush's side lobes) into their
+own mesh and drop Close: their detail layers under a `VisibilityRange` never showed in game (the
+tiles are switched by distance in `forest_lod` anyway). Far crowns are a rounded blob, not a double
+cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
+(`Extras::kept_trees`): fences stop either side of them (`Ctx::kept_runs`), no shed, pool, bed,
+washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
+of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
+left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).
