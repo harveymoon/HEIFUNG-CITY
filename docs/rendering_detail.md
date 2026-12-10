@@ -572,3 +572,44 @@ cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the 
 washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
 left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).
+
+## Houses: the house kit [r36-houses]
+
+Harvey (2026-12-09), with a Cities: Skylines II suburb: "How come we can't get this sort of
+fidelity?". Our houses were boxes under prisms. Every pitched-roof house is now built from one
+kit of real-scale parts, `nd_procgen::buildings::kit::house` (`kit/house.rs`); the styles choose
+kinds, sizes and colours, never their own copies.
+
+| part | function | base mesh | `Mid` (700 m) | `Near` (320 m) |
+|---|---|---|---|---|
+| roof | `house_roof` (`RoofSpan`, `HouseRoof::{Gable, Hip}`, `RoofLook`) | the covering, a sloped soffit under a gable's slabs or a level boxed soffit round a hip, fascia boards, barge boards, gable ends | gutters (each recorded for `footing::dress`'s downpipes), ridge and hip tiles | |
+| gutter | `gutter_run`, `gutter_box` | | an open box with a rolled bead | |
+| chimney | `house_chimney` | stack, concrete cap | corbelled band, lead flashing at the roof | pots |
+| window | `house_window` (`Glazing`, `Muntins::{None, Cross, Sash, Upper}`) | pane (lit or dark), flat frame | sill, head casing, shutters | reveal, glazing bars, shutter louvres |
+| door | `house_door` (`DoorLook`) | casing, leaf, fanlight | pilasters and cornice (surround) | panels or glass, knob, letter plate |
+| steps | `house_steps` | a block per 17 cm rise | | |
+| porch | `house_porch` (`PorchKind::{Hood, Gabled, Veranda, Portico}`) | deck, posts, beam, its roof, columns, entablature, pediment, steps | gutters, post bases and caps, rails, hood brackets | balusters |
+| foundation | `foundation` | the plinth the walls stand on (so the base course leaves them) | | |
+| corner boards | `corner_boards` | | two painted boards up every outside corner of clapboard | |
+| a whole house | `detached_house` (`HouseLook`) | all of the above on a rectangle: plinth, walls, roof, windows round every storey, the door with its porch or steps and a lantern, a chimney | | |
+
+- **Who uses it.** Garden Suburb houses, bungalows, the close and the manor (`garden.rs`: walls on a
+  0.45 m plinth, gabled dormers, a hood, a gabled porch or a bungalow's veranda by a hash, the
+  manor's portico); the suburb, McMansion and mansion (`estates.rs`: `detached_house`, each house
+  of a suburb its own `HouseLook` from a hash: clapboard, brick or render by tier, shingle colour,
+  hip, side or front gable and pitch, sash, craftsman or plain windows, shutters, and a hood,
+  gabled porch, veranda or portico); the cattle farm's farmhouse (`rural.rs`); the brick worker
+  rows and lofts (`brick::pitched`, `brick::chimney_stack`); the Harbour Pastel terraces, villas and
+  sheds (`harbour::gabled`, `harbour::hipped`); the lofted kit roofs' gutters (`kit::roof_trim`).
+  Removed copies: harbour's `eave_trim`, the garden look's roof slab, chimney, window, door, porch
+  light and hand-drawn gutters and downpipes, estates' lofted roof box, brick's and harbour's own
+  roof planes and the kit roofs' gutter box. Old stone keeps its own roofs (`verge_board` is the
+  kit's).
+- **Depths.** Boxes on a wall keep their back face a centimetre off it (sills, head casings,
+  surrounds), steps and porch decks stop just under the floor they lead to: the coplanar guard
+  (`coplanar_tests`, which now prints both triangles) holds.
+- **Hedges** (`kit::hedge`): a ring every metre (was 1.6 m), each side bulging on its own, the
+  colour shaded from a dark foot to a sunlit clipped top.
+- **Surfaces** stay the callers' (r36-tex owns them): covers are still `Panel`, `Brick` (the garden's
+  tiles), `Metal`; trim is `Matte` (`kit::TRIM_S`), so painted-wood trim or shingle kinds are a
+  one-line change in the kit and in the styles' looks.
