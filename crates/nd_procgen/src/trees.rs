@@ -189,7 +189,7 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
             let (rx, ry) = (canopy.max(0.3), (h * 0.5).max(0.2));
             let c = Vec3::new(w.x, y + ry * 0.85, w.y);
             let crown = (c, rx, ry);
-            g.lod(Lod::Base, |g| lobe(g.part(Foliage), c, rx * 0.8, ry, hmix(seed, 1), 5, mul(leaf, 0.95), crown));
+            g.lod(Lod::Base, |g| lobe(g.part(Foliage), c, rx * 0.8, ry, hmix(seed, 1), 4, mul(leaf, 0.95), crown));
             let turn = turn_of(w);
             let n = 2 + (h01(seed, 3) > 0.5) as usize;
             g.lod(Lod::Near, |g| {
@@ -623,7 +623,10 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
         // the way down, not a ball with a skirt; inside the crown's depth.)
         let (lo, hi) = (-CROWN_LOW * ry + lry * 0.97, 0.85 * ry - lry * 0.97);
         let dy = lo + (hi - lo).max(0.0) * ((k as f32 + r(40 + k as u64)) / n_base as f32);
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), lrx, lry, Lod::Base));
+        // (Past the second, the side lobes are mid detail (700 m): the
+        // base mesh a lot's budget counts keeps the old two; the forest's
+        // near tiles fold them in.)
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), lrx, lry, if k < 2 { Lod::Base } else { Lod::Mid }));
     }
     for k in 0..n_near {
         let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
