@@ -1,0 +1,780 @@
+//! [r36-houses] The house kit: the parts every pitched-roof house is built
+//! from, at real scale, in one place. Harvey (2026-12-09), showing a
+//! Cities: Skylines II suburb: "How come we can't get this sort of
+//! fidelity?". Our houses were boxes under prisms; a real house reads by its
+//! roof overhang, fascia and soffit, gutters and downpipes, ridge tiles, a
+//! chimney with a cap and flashing, a porch on posts with steps, windows
+//! with frames, sills, glazing bars and shutters, a door in its surround,
+//! the foundation it stands on and painted corner boards. Each is drawn
+//! here once; the house styles (`garden`, `estates`, `rural`, the terraces)
+//! choose sizes, kinds and colours.
+//!
+//! Level of detail follows `docs/rendering_detail.md`: what makes the
+//! silhouette (roof planes with their fascia and soffit, porches, chimney
+//! stacks, steps, panes and frames) is in the base mesh; gutters, ridge
+//! caps, sills, shutters, surrounds, rails and corner boards are `Lod::Mid`;
+//! glazing bars, reveals, door panels, balusters and chimney pots are
+//! `Lod::Near`.
+//!
+//! Surfaces are the caller's (r36-tex owns the choice of cover, wall and
+//! trim materials); trim defaults to [`TRIM_S`].
+
+use super::super::parts::*;
+use super::super::{Ctx, Face, Frame};
+use crate::surface::{Geometry, Gutter, Lod, Surface, Surface::*};
+use glam::{Vec2, Vec3};
+use rand::Rng;
+
+/// Painted wood trim: fascias, soffits, barge boards, casings, posts.
+pub(crate) const TRIM_S: Surface = Matte;
+/// Gutters and downpipes (dark painted metal or PVC).
+pub(crate) const GUTTER_C: [f32; 3] = [0.17, 0.17, 0.18];
+/// Lead flashing.
+const LEAD: [f32; 3] = [0.30, 0.31, 0.33];
+/// A roof's thickness (deck, rafters and covering) at its edges.
+const ROOF_T: f32 = 0.16;
+/// A fascia board's depth below the roof's edge.
+const FASCIA: f32 = 0.2;
+/// Glazing bars, just proud of the panes (see `crate::depth`).
+const BAR_D: f32 = 0.064;
+/// Shutters stand between the frame (0.03) and the pane (0.05).
+const SHUTTER_D: f32 = 0.0415;
+
+// ── the roof ─────────────────────────────────────────────────────────────────
+
+/// A rectangle for a roof: its centre (lot-local), the ridge's direction
+/// `ax` (unit), half its length `l` along the ridge and half its span `s`
+/// across it. `b` coordinates run across (positive on `ax.perp()`'s side).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoofSpan {
+    pub cen: Vec2,
+    pub ax: Vec2,
+    pub l: f32,
+    pub s: f32,
+}
+
+impl RoofSpan {
+    /// The rectangle `r` with its ridge along `u` (`along_u`) or `v`.
+    pub fn of(r: &super::R, along_u: bool) -> RoofSpan {
+        if along_u {
+            RoofSpan { cen: r.c(), ax: Vec2::X, l: r.w() * 0.5, s: r.d() * 0.5 }
+        } else {
+            RoofSpan { cen: r.c(), ax: Vec2::Y, l: r.d() * 0.5, s: r.w() * 0.5 }
+        }
+    }
+    /// Lot-local point `a` along the ridge, `b` across.
+    pub fn at(&self, a: f32, b: f32) -> Vec2 {
+        self.cen + self.ax * a + self.ax.perp() * b
+    }
+    fn p(&self, f: &Frame, a: f32, y: f32, b: f32) -> Vec3 {
+        f.at2(self.at(a, b), y)
+    }
+    fn dir(&self, f: &Frame, a: f32, b: f32) -> Vec3 {
+        f.dir3(self.ax * a + self.ax.perp() * b)
+    }
+}
+
+/// Gabled (two slopes over gable ends) or hipped (four slopes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HouseRoof {
+    Gable,
+    Hip,
+}
+
+/// What a roof is made of and how far it overhangs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoofLook {
+    /// The covering (tiles, slates, shingles, sheet).
+    pub cover: (Surface, [f32; 3]),
+    /// The gable ends (the walls' own surface and colour).
+    pub wall: (Surface, [f32; 3]),
+    /// Fascia, soffit and barge boards.
+    pub trim: [f32; 3],
+    /// Eaves overhang past the walls, along the slopes' feet.
+    pub eave: f32,
+    /// Overhang past the gable ends.
+    pub verge: f32,
+    /// Gutters along the eaves (and so downpipes, `footing::dress`).
+    pub gutters: bool,
+}
+
+impl RoofLook {
+    pub fn new(cover: (Surface, [f32; 3]), wall: (Surface, [f32; 3]), trim: [f32; 3]) -> Self {
+        RoofLook { cover, wall, trim, eave: 0.45, verge: 0.3, gutters: true }
+    }
+}
+
+/// A pitched roof on the walls of `m`, the eaves at `y` (the walls' top)
+/// and the ridge `rise` over them. A gable roof is a pair of slabs with a
+/// sloped soffit under the overhang, a fascia board along each eave and a
+/// barge board up each verge, the gable triangles in the walls' surface; a
+/// hipped roof has four slopes over a boxed eave (a level soffit back to
+/// the walls). Ridge and hip caps and the gutters (each recorded for the
+/// downpipes) are mid detail. Returns the ridge's height.
+pub(crate) fn house_roof(g: &mut Geometry, c: &Ctx, m: &RoofSpan, y: f32, rise: f32, kind: HouseRoof, look: &RoofLook) -> f32 {
+    match kind {
+        HouseRoof::Hip if m.l >= m.s * 0.98 => hip_roof(g, &c.frame, m, y, rise, look),
+        HouseRoof::Hip => {
+            // A hip runs its ridge along the longer side.
+            let turned = RoofSpan { cen: m.cen, ax: m.ax.perp(), l: m.s, s: m.l };
+            hip_roof(g, &c.frame, &turned, y, rise * m.l / m.s.max(0.1), look)
+        }
+        HouseRoof::Gable => gable_roof(g, &c.frame, m, y, rise, look),
+    }
+}
+
+fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> f32 {
+    let (l, s) = (m.l, m.s);
+    let k = rise / s.max(0.3);
+    let (ll, ss) = (l + look.verge, s + look.eave);
+    let ye = y - look.eave * k;
+    let yr = y + rise;
+    let p = |a: f32, yy: f32, b: f32| m.p(f, a, yy, b);
+    let wall = rgba(look.wall.1);
+    let trim = rgba(look.trim);
+    let under = rgba(mul(look.trim, 0.82));
+    // The gable ends, under the slabs.
+    for e in [-1.0f32, 1.0] {
+        g.part(look.wall.0).tri_facing(p(e * l, y, -s), p(e * l, y, s), p(e * l, yr, 0.0), m.dir(f, e, 0.0), wall);
+    }
+    for sd in [-1.0f32, 1.0] {
+        let out = m.dir(f, 0.0, sd);
+        let n_top = (out * k + Vec3::Y).normalize_or_zero();
+        // The covering: its first edge along the eave, so courses run level.
+        g.part(look.cover.0).quad_facing([p(-ll, ye, sd * ss), p(ll, ye, sd * ss), p(ll, yr, 0.0), p(-ll, yr, 0.0)], n_top, rgba(look.cover.1));
+        // The soffit under the slab (the rafters' boarding), painted.
+        g.part(TRIM_S).quad_facing([p(-ll, ye - ROOF_T, sd * ss), p(ll, ye - ROOF_T, sd * ss), p(ll, yr - ROOF_T, 0.0), p(-ll, yr - ROOF_T, 0.0)], -n_top, under);
+        // The fascia board along the eave, 2 cm out from the slab's edge.
+        let fb = sd * (ss + 0.021);
+        g.part(TRIM_S).quad_facing([p(-ll - 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, fb), p(ll + 0.021, ye + 0.024, fb), p(-ll - 0.021, ye + 0.024, fb)], out, trim);
+        // Its underside, back to the soffit.
+        g.part(TRIM_S).quad_facing([p(-ll - 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, sd * (ss - 0.06)), p(-ll - 0.021, ye - FASCIA, sd * (ss - 0.06))], -Vec3::Y, under);
+        // Barge boards up the verges, over the slabs' ends.
+        for e in [-1.0f32, 1.0] {
+            let a = e * (ll + 0.021);
+            g.part(TRIM_S).quad_facing([p(a, ye + 0.024, sd * (ss + 0.021)), p(a, yr + 0.03, 0.0), p(a, yr - FASCIA - 0.02, 0.0), p(a, ye - FASCIA, sd * (ss + 0.021))], m.dir(f, e, 0.0), trim);
+        }
+        if look.gutters {
+            g.lod(Lod::Mid, |g| {
+                let pf = |a: f32, yy: f32, b: f32| m.p(f, a, yy, sd * b);
+                gutter_run(g, &pf, out, -ll, ll, ss + 0.021, ye, GUTTER_C);
+            });
+        }
+    }
+    // Ridge tiles.
+    g.lod(Lod::Mid, |g| ridge_cap(g, f, m, -ll - 0.03, ll + 0.03, yr, k, look.cover));
+    yr
+}
+
+fn hip_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> f32 {
+    let (l, s) = (m.l, m.s);
+    let k = rise / s.max(0.3);
+    let o = look.eave;
+    let (la, ss) = (l + o, s + o);
+    let ye = y - o * k;
+    let yr = y + rise;
+    let rl = (l - s).max(0.04);
+    let p = |a: f32, yy: f32, b: f32| m.p(f, a, yy, b);
+    let cover = rgba(look.cover.1);
+    let trim = rgba(look.trim);
+    let under = rgba(mul(look.trim, 0.82));
+    let ys = ye - FASCIA;
+    for sd in [-1.0f32, 1.0] {
+        let out = m.dir(f, 0.0, sd);
+        g.part(look.cover.0).quad_facing([p(-la, ye, sd * ss), p(la, ye, sd * ss), p(rl, yr, 0.0), p(-rl, yr, 0.0)], (out * k + Vec3::Y).normalize_or_zero(), cover);
+        let end = m.dir(f, sd, 0.0);
+        g.part(look.cover.0).tri_facing(p(sd * la, ye, -ss), p(sd * la, ye, ss), p(sd * rl, yr, 0.0), (end * k + Vec3::Y).normalize_or_zero(), cover);
+        // The boxed eave: a level soffit back to the walls, the fascia.
+        g.part(TRIM_S).quad_facing([p(-la, ys, sd * ss), p(la, ys, sd * ss), p(l, ys, sd * s), p(-l, ys, sd * s)], -Vec3::Y, under);
+        g.part(TRIM_S).quad_facing([p(sd * la, ys, -ss), p(sd * la, ys, ss), p(sd * l, ys, s), p(sd * l, ys, -s)], -Vec3::Y, under);
+        g.part(TRIM_S).quad_facing([p(-la, ys, sd * ss), p(la, ys, sd * ss), p(la, ye + 0.024, sd * ss), p(-la, ye + 0.024, sd * ss)], out, trim);
+        g.part(TRIM_S).quad_facing([p(sd * la, ys, -ss), p(sd * la, ys, ss), p(sd * la, ye + 0.024, ss), p(sd * la, ye + 0.024, -ss)], end, trim);
+    }
+    if look.gutters {
+        g.lod(Lod::Mid, |g| {
+            for sd in [-1.0f32, 1.0] {
+                let pf = |a: f32, yy: f32, b: f32| m.p(f, a, yy, sd * b);
+                gutter_run(g, &pf, m.dir(f, 0.0, sd), -la - 0.13, la + 0.13, ss, ye, GUTTER_C);
+                let pe = |a: f32, yy: f32, b: f32| m.p(f, sd * b, yy, a);
+                gutter_run(g, &pe, m.dir(f, sd, 0.0), -ss, ss, la, ye, GUTTER_C);
+            }
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        ridge_cap(g, f, m, -rl - 0.05, rl + 0.05, yr, k, look.cover);
+        // Hip tiles: a bar down each hip.
+        let col = rgba(mul(look.cover.1, 0.8));
+        for (ea, eb) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let top = p(ea * rl, yr + 0.05, 0.0);
+            let foot = p(ea * la, ye + 0.05, eb * ss);
+            g.part(look.cover.0).beam(top, foot, 0.13, col);
+        }
+    });
+    yr
+}
+
+/// Ridge tiles: two narrow boards meeting over the ridge from `a0` to
+/// `a1`, on slopes of pitch `k`.
+#[allow(clippy::too_many_arguments)]
+fn ridge_cap(g: &mut Geometry, f: &Frame, m: &RoofSpan, a0: f32, a1: f32, yr: f32, k: f32, cover: (Surface, [f32; 3])) {
+    let w = 0.15;
+    let col = rgba(mul(cover.1, 0.78));
+    let top = yr + 0.07;
+    for sd in [-1.0f32, 1.0] {
+        let low = yr - w * k + 0.035;
+        let out = (m.dir(f, 0.0, sd) * 0.6 + Vec3::Y).normalize_or_zero();
+        g.part(cover.0).quad_facing([m.p(f, a0, low, sd * w), m.p(f, a1, low, sd * w), m.p(f, a1, top, 0.0), m.p(f, a0, top, 0.0)], out, col);
+    }
+}
+
+/// A gutter hung on a fascia: an open box from `a0` to `a1`, its inner
+/// side at `be` out from the line the roof's points run on, its lip just
+/// under the roof's edge at `ye`. `p(a, y, b)` turns roof coordinates into
+/// world points (b positive outward). Recorded for the downpipes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gutter_run(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, col: [f32; 3]) {
+    let (g0, g1) = (be + 0.008, be + 0.135);
+    let (y0, y1) = (ye - 0.15, ye - 0.035);
+    gutter_box(g, p, out, a0, a1, g0, g1, y0, y1, col);
+}
+
+/// The gutter's box (top lip, face with its bead, bottom and ends) and its
+/// record in [`Geometry::gutters`] for `footing::dress`'s downpipes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gutter_box(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, g0: f32, g1: f32, y0: f32, y1: f32, col: [f32; 3]) {
+    let m = g.part(Matte);
+    let c = rgba(col);
+    let along = (p(a1, y0, g1) - p(a0, y0, g1)).normalize_or_zero();
+    m.quad_facing([p(a0, y1, g0), p(a1, y1, g0), p(a1, y1, g1), p(a0, y1, g1)], Vec3::Y, c);
+    m.quad_facing([p(a0, y0, g1), p(a1, y0, g1), p(a1, y1, g1), p(a0, y1, g1)], out, c);
+    // The rolled bead along the front edge, catching the light.
+    m.quad_facing([p(a0, y1 - 0.025, g1 + 0.012), p(a1, y1 - 0.025, g1 + 0.012), p(a1, y1 + 0.006, g1 + 0.012), p(a0, y1 + 0.006, g1 + 0.012)], out, rgba(mul(col, 1.35)));
+    m.quad_facing([p(a0, y0, g0), p(a1, y0, g0), p(a1, y0, g1), p(a0, y0, g1)], -Vec3::Y, c);
+    m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, c);
+    m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, c);
+    g.gutters.push(Gutter { a: p(a0, y0, g1), b: p(a1, y0, g1), out: Vec2::new(out.x, out.z).normalize_or_zero() });
+}
+
+/// [r20-photo] A fascia board under a slope's edge and a gutter on it, for
+/// the styles that draw their own roof planes (harbour, brick, the
+/// lofted kit roofs). `p(a, y, b)` turns the roof's own coordinates into
+/// world points; `be` is the slope's edge (across), `ye` its height, `sd`
+/// the side (+1 or -1) the eave faces.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, sd: f32, fascia: [f32; 3]) {
+    // 13 mm out from the slope's edge, off any wall that stands under it.
+    let be = be + sd * 0.013;
+    g.part(Matte).quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
+    // The gutter in coordinates that grow outward on either side.
+    let ps = |a: f32, yy: f32, b: f32| p(a, yy, sd * b);
+    let be = be * sd;
+    gutter_box(g, &ps, out, a0, a1, be + 0.01, be + 0.13, ye - 0.14, ye - 0.03, GUTTER_C);
+}
+
+/// [r20-arch] A barge board up one verge of a pitched roof (PD9): a board
+/// 21 cm deep under the slope's edge from the eave (`be`, `ye`) to the
+/// ridge (`bm`, `yr`), standing 2.2 cm out past `a` along `out` (the way
+/// the gable faces), with its underside. `sa` is +1 or -1, the side of `a`
+/// the gable faces. Four triangles.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verge_board(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a: f32, sa: f32, be: f32, ye: f32, bm: f32, yr: f32, col: [f32; 3]) {
+    let m = g.part(Matte);
+    let a1 = a + sa * 0.022;
+    let (top, drop) = (0.012, 0.21);
+    m.quad_facing([p(a1, ye + top, be), p(a1, yr + top, bm), p(a1, yr - drop, bm), p(a1, ye - drop, be)], out, rgba(col));
+    let down = (p(a, ye - drop, be) - p(a, yr - drop, bm)).cross(out).normalize_or_zero();
+    let down = if down.y > 0.0 { -down } else { down };
+    m.quad_facing([p(a, ye - drop, be), p(a1, ye - drop, be), p(a1, yr - drop, bm), p(a, yr - drop, bm)], down, rgba(mul(col, 0.7)));
+}
+
+// ── chimney ──────────────────────────────────────────────────────────────────
+
+/// A brick chimney stack at `p` (lot-local) from inside the roof (`y0`) to
+/// `y1`, `w` wide along `ax` and `d` deep: the stack and its concrete cap in
+/// the base mesh, a corbelled band near the top and lead flashing where it
+/// leaves the roof at `y_roof` (mid detail), the pots (near).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn house_chimney(g: &mut Geometry, c: &Ctx, p: Vec2, ax: Vec2, y0: f32, y1: f32, y_roof: f32, w: f32, d: f32, brick: [f32; 3]) {
+    let f = &c.frame;
+    let yaw = ax.y.atan2(ax.x);
+    f.bx_yaw(g, Brick, p.x, (y0 + y1) * 0.5, p.y, Vec3::new(w, y1 - y0, d), brick, yaw);
+    f.bx_yaw(g, Concrete, p.x, y1 + 0.06, p.y, Vec3::new(w + 0.14, 0.12, d + 0.14), [0.56, 0.55, 0.52], yaw);
+    g.lod(Lod::Mid, |g| {
+        f.bx_yaw(g, Brick, p.x, y1 - 0.33, p.y, Vec3::new(w + 0.1, 0.16, d + 0.1), mul(brick, 0.92), yaw);
+        if y_roof > y0 + 0.1 && y_roof < y1 - 0.5 {
+            f.bx_yaw(g, Matte, p.x, y_roof - 0.08, p.y, Vec3::new(w + 0.07, 0.46, d + 0.07), LEAD, yaw);
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let n = if w > 0.95 { 2 } else { 1 };
+        for k in 0..n {
+            let q = p + ax * ((k as f32 - (n - 1) as f32 * 0.5) * (w * 0.45));
+            g.part(Concrete).cylinder_capped(f.to_world(q.x, q.y), 0.12, 0.095, y1 + 0.12, y1 + 0.58, 8, false, true, rgba([0.55, 0.33, 0.24]));
+            g.part(Concrete).cylinder(f.to_world(q.x, q.y), 0.135, 0.135, y1 + 0.5, y1 + 0.56, 8, rgba([0.50, 0.30, 0.22]));
+        }
+    });
+}
+
+// ── windows and doors ────────────────────────────────────────────────────────
+
+/// Glazing bars across a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Muntins {
+    /// One big pane (a modern or cheap window).
+    None,
+    /// A cross: four lights (a casement).
+    Cross,
+    /// A sash: a meeting rail and bars, six over six.
+    Sash,
+    /// Bars in the upper light only (a craftsman's three over one).
+    Upper,
+}
+
+/// How a house's windows are dressed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Glazing {
+    pub trim: [f32; 3],
+    pub muntins: Muntins,
+    /// Louvred shutters either side, in this colour.
+    pub shutters: Option<[f32; 3]>,
+    /// A casing board over the head.
+    pub head: bool,
+}
+
+/// A house window on `face`, `t` along it with its middle at `y`, `w` by
+/// `h`: the pane (lit or dark) and its flat frame in the base mesh; the
+/// sill, head casing and shutters mid detail; the reveal and glazing bars
+/// near. Draws two values from `rng` (lit, and the lamp's warmth).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32, gl: &Glazing) {
+    let lit = coin(rng, c.lit_chance() * 0.85);
+    let warm = mul(c.palette.window_warm, rng.random_range(0.6..0.95));
+    face.glaze(g, c, t, y, crate::depth::PANE, w, h, if lit { Pane::Lit(warm) } else { Pane::Dark });
+    let f = &c.frame;
+    face.window_frame(g, c, t, y, w, h, 0.14, gl.trim);
+    let (hw, hh) = (w * 0.5, h * 0.5);
+    g.lod(Lod::Mid, |g| {
+        // The sill: a board 15 cm proud with its nose, under the surround.
+        face.bx(g, f, Concrete, t, y - hh - 0.115, 0.083, Vec3::new(w + 0.26, 0.055, 0.146), mul(gl.trim, 0.93));
+        if gl.head {
+            face.bx(g, f, TRIM_S, t, y + hh + 0.15, 0.057, Vec3::new(w + 0.3, 0.09, 0.094), gl.trim);
+        }
+        if let Some(sc) = gl.shutters {
+            for s in [-1.0f32, 1.0] {
+                face.decal(g, f, TRIM_S, t + s * (hw + 0.12 + hw * 0.28), y, SHUTTER_D, hw * 0.56, h + 0.08, sc);
+            }
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        face.reveal(g, c, t, y, w, h, 0.075, REVEAL, gl.trim);
+        let bar = |g: &mut Geometry, dt: f32, dy: f32, bw: f32, bh: f32| face.decal(g, f, Matte, t + dt, y + dy, BAR_D, bw, bh, gl.trim);
+        match gl.muntins {
+            Muntins::None => {}
+            Muntins::Cross => {
+                bar(g, 0.0, 0.0, 0.05, h);
+                face.decal(g, f, Matte, t, y + h * 0.12, BAR_D + 0.004, w, 0.05, gl.trim);
+            }
+            Muntins::Sash => {
+                // The meeting rail, then three by two lights in each sash.
+                face.decal(g, f, Matte, t, y, BAR_D + 0.004, w, 0.07, gl.trim);
+                for k in [-1.0f32, 1.0] {
+                    bar(g, k * w / 6.0, 0.0, 0.035, h);
+                }
+                for k in [-1.0f32, 1.0] {
+                    face.decal(g, f, Matte, t, y + k * hh * 0.5, BAR_D + 0.004, w, 0.035, gl.trim);
+                }
+            }
+            Muntins::Upper => {
+                face.decal(g, f, Matte, t, y + h * 0.08, BAR_D + 0.004, w, 0.06, gl.trim);
+                for k in [-1.0f32, 1.0] {
+                    face.decal(g, f, Matte, t + k * w / 6.0, y + h * 0.08 + (hh - h * 0.08) * 0.5, BAR_D, 0.035, hh - h * 0.08, gl.trim);
+                }
+            }
+        }
+        if let Some(sc) = gl.shutters {
+            // Louvre bands on each shutter.
+            for s in [-1.0f32, 1.0] {
+                let st = t + s * (hw + 0.12 + hw * 0.28);
+                for k in 0..4 {
+                    let yy = y - hh + (k as f32 + 0.5) * h / 4.0;
+                    face.decal(g, f, Matte, st, yy, SHUTTER_D + 0.006, hw * 0.44, h / 4.0 - 0.09, mul(sc, 0.78));
+                }
+            }
+        }
+    });
+}
+
+/// A front door.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DoorLook {
+    pub door: [f32; 3],
+    pub trim: [f32; 3],
+    /// Glass in the top of the leaf and a fanlight over it.
+    pub glazed: bool,
+    /// Pilasters and a cornice round the casing.
+    pub surround: bool,
+}
+
+/// The casing (frame) and leaf of a front door over a threshold at `y0`
+/// (the floor: a plinth's top): base mesh. Panels, a fanlight, the knob
+/// and letter plate near; a surround mid. Steps up to it are the caller's
+/// ([`steps`]) or a porch's.
+pub(crate) fn house_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, dl: &DoorLook) {
+    let f = &c.frame;
+    let (w, h) = (0.96, 2.05);
+    let yc = y0 + h * 0.5;
+    face.decal(g, f, Matte, t, yc + 0.07, 0.072, w + 0.26, h + 0.2, dl.trim);
+    face.decal(g, f, Wood, t, yc, 0.081, w, h, dl.door);
+    if dl.glazed {
+        face.glaze(g, c, t, y0 + h + 0.2, 0.0835, w - 0.1, 0.22, Pane::Dark);
+    }
+    g.lod(Lod::Mid, |g| {
+        if dl.surround {
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, TRIM_S, t + s * (w * 0.5 + 0.2), y0 + (h + 0.35) * 0.5, 0.067, Vec3::new(0.17, h + 0.35, 0.114), dl.trim);
+            }
+            face.bx(g, f, TRIM_S, t, y0 + h + 0.44, 0.087, Vec3::new(w + 0.66, 0.16, 0.154), dl.trim);
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let panel = mul(dl.door, 0.8);
+        if dl.glazed {
+            face.decal(g, f, Glass, t, y0 + h * 0.74, 0.087, w * 0.6, h * 0.3, c.palette.glass_dark);
+        } else {
+            for s in [-1.0f32, 1.0] {
+                face.decal(g, f, Wood, t + s * w * 0.21, y0 + h * 0.72, 0.086, w * 0.3, h * 0.34, panel);
+            }
+        }
+        for s in [-1.0f32, 1.0] {
+            face.decal(g, f, Wood, t + s * w * 0.21, y0 + h * 0.27, 0.086, w * 0.3, h * 0.36, panel);
+        }
+        face.bx(g, f, Metal, t + w * 0.36, y0 + 1.0, 0.1, Vec3::new(0.05, 0.05, 0.05), [0.72, 0.62, 0.36]);
+        face.decal(g, f, Metal, t, y0 + h * 0.5, 0.0865, 0.3, 0.06, [0.70, 0.60, 0.34]);
+    });
+}
+
+/// Steps up from the ground to `y0` in front of `face` at `t`, `w` wide:
+/// one per 17 cm, treads 30 cm, base mesh.
+pub(crate) fn house_steps(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, w: f32, d0: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    let n = (y0 / 0.17).round().max(1.0) as i32;
+    let rise = y0 / n as f32;
+    for k in 0..n {
+        // Each step a block from the ground to its tread, the top one a
+        // little under the floor it leads to (never in its plane).
+        let top = y0 - 0.013 - k as f32 * rise;
+        let d = d0 + 0.3 * k as f32;
+        face.bx(g, f, Concrete, t, top * 0.5, d + 0.15, Vec3::new(w, top, 0.3), mul(col, 1.0 - 0.04 * k as f32));
+    }
+}
+
+/// [garden] A carriage lantern on a wall: dark by day; after dark
+/// (`NIGHT_MARK`) its glass glows warm round the dark body.
+pub(crate) fn porch_light(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32) {
+    let f = &c.frame;
+    face.bx(g, f, Matte, t, y, 0.16, Vec3::new(0.14, 0.24, 0.14), CHARCOAL);
+    face.bx(g, f, Matte, t, y + 0.16, 0.16, Vec3::new(0.22, 0.06, 0.22), CHARCOAL);
+    let from = g.get(Glow).colors.len();
+    face.bx(g, f, Glow, t, y - 0.01, 0.16, Vec3::new(0.18, 0.2, 0.18), mul(c.palette.window_warm, 1.3));
+    mark_glow(g, from, NIGHT_MARK);
+}
+
+// ── porches ──────────────────────────────────────────────────────────────────
+
+/// What stands over a front door.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PorchKind {
+    /// A little gabled hood on brackets, steps below.
+    Hood,
+    /// A gabled porch on two posts over a deck with rails and steps.
+    Gabled,
+    /// A veranda: a lean-to roof on posts along the front over a deck.
+    Veranda,
+    /// Columns, an entablature and a pediment (the big houses).
+    Portico,
+}
+
+/// A porch's materials.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PorchLook {
+    pub cover: (Surface, [f32; 3]),
+    pub trim: [f32; 3],
+    /// The deck or slab.
+    pub floor: (Surface, [f32; 3]),
+}
+
+/// A porch of `kind` on `face`, centred `t` along it, `w` wide and `depth`
+/// out, its floor at `y0` (the house's floor) and its eaves at `y_eave`.
+/// Returns false (and draws nothing) when the lot has no room in front.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, depth: f32, y0: f32, y_eave: f32, kind: PorchKind, look: &PorchLook) -> bool {
+    let f = &c.frame;
+    // Room on the lot for the porch, its overhangs and the steps out front.
+    let (hw, reach) = (w * 0.5 + 0.45, depth + 0.45 + if kind == PorchKind::Hood { 0.3 } else { 0.9 });
+    let clear = (0..=6).all(|k| {
+        let tt = t - hw + 2.0 * hw * k as f32 / 6.0;
+        c.inside_local(face.at(tt, reach)) && c.inside_local(face.at(tt, depth * 0.5)) && c.inside_local(face.at(tt, 0.05))
+    });
+    if !clear {
+        return false;
+    }
+    let trim = look.trim;
+    let roof_look = |eave: f32| RoofLook { cover: look.cover, wall: (TRIM_S, trim), trim, eave, verge: 0.18, gutters: false };
+    match kind {
+        PorchKind::Hood => {
+            let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
+            house_roof(g, c, &m, y_eave, w * 0.28, HouseRoof::Gable, &roof_look(0.06));
+            g.lod(Lod::Mid, |g| {
+                for s in [-1.0f32, 1.0] {
+                    face.bx(g, f, TRIM_S, t + s * (w * 0.5 - 0.1), y_eave - 0.22, depth * 0.45, Vec3::new(0.08, 0.4, depth * 0.85), trim);
+                }
+            });
+            house_steps(g, c, face, t, y0, (w - 0.2).max(1.2), 0.0, look.floor.1);
+        }
+        PorchKind::Gabled | PorchKind::Veranda => {
+            // The deck, its edge a board's depth proud of the steps.
+            let deck = y0 - 0.008;
+            face.bx(g, f, look.floor.0, t, deck * 0.5, depth * 0.5, Vec3::new(w, deck, depth), look.floor.1);
+            // Posts at the front corners (and between them on a veranda).
+            let n = if kind == PorchKind::Veranda { ((w / 2.6).round() as i32).max(1) } else { 1 };
+            let post = 0.15;
+            for i in 0..=n {
+                let pt = t - w * 0.5 + post * 0.6 + (w - post * 1.2) * i as f32 / n as f32;
+                face.bx(g, f, TRIM_S, pt, (y0 + y_eave) * 0.5, depth - post * 0.6, Vec3::new(post, y_eave - y0, post), trim);
+                g.lod(Lod::Mid, |g| {
+                    face.bx(g, f, TRIM_S, pt, y0 + 0.12, depth - post * 0.6, Vec3::new(post + 0.06, 0.24, post + 0.06), mul(trim, 0.95));
+                    face.bx(g, f, TRIM_S, pt, y_eave - 0.1, depth - post * 0.6, Vec3::new(post + 0.05, 0.12, post + 0.05), mul(trim, 0.95));
+                });
+            }
+            // The beam over the posts.
+            face.bx(g, f, TRIM_S, t, y_eave + 0.09, depth - post * 0.6, Vec3::new(w, 0.18, post + 0.02), trim);
+            if kind == PorchKind::Gabled {
+                let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
+                house_roof(g, c, &m, y_eave + 0.18, (w * 0.5 * 0.75).min(1.6), HouseRoof::Gable, &roof_look(0.22));
+            } else {
+                lean_to(g, f, face, t, w, depth, y_eave + 0.18, &roof_look(0.25));
+            }
+            // Rails along the sides and the front, a gap for the steps.
+            let sw = 1.3f32.min(w - 0.6);
+            let rail_h = 0.9;
+            g.lod(Lod::Mid, |g| {
+                let runs: [(f32, f32, f32, f32); 4] = [
+                    (t - w * 0.5 + post, 0.15, t - w * 0.5 + post, depth - post),
+                    (t + w * 0.5 - post, 0.15, t + w * 0.5 - post, depth - post),
+                    (t - w * 0.5 + post, depth - post * 0.6, t - sw * 0.5, depth - post * 0.6),
+                    (t + sw * 0.5, depth - post * 0.6, t + w * 0.5 - post, depth - post * 0.6),
+                ];
+                for (ta, da, tb, db) in runs {
+                    porch_rail(g, f, face, ta, da, tb, db, y0, rail_h, trim);
+                }
+            });
+            house_steps(g, c, face, t, y0, sw, depth, look.floor.1);
+        }
+        PorchKind::Portico => {
+            face.bx(g, f, Stone, t, (y0 - 0.008) * 0.5, depth * 0.5, Vec3::new(w, y0 - 0.008, depth), look.floor.1);
+            let n = if w > 5.0 { 4 } else { 2 };
+            for i in 0..n {
+                let pt = t - w * 0.5 + 0.35 + (w - 0.7) * i as f32 / (n - 1) as f32;
+                let q = f.to_world(face.at(pt, depth - 0.35).x, face.at(pt, depth - 0.35).y);
+                g.part(Stone).cylinder(q, 0.2, 0.17, y0, y_eave, 12, rgba(trim));
+                g.lod(Lod::Mid, |g| {
+                    face.bx(g, f, Stone, pt, y0 + 0.1, depth - 0.35, Vec3::new(0.5, 0.2, 0.5), trim);
+                    face.bx(g, f, Stone, pt, y_eave - 0.08, depth - 0.35, Vec3::new(0.44, 0.16, 0.44), trim);
+                });
+            }
+            face.bx(g, f, Stone, t, y_eave + 0.2, depth * 0.5 - 0.05, Vec3::new(w + 0.3, 0.4, depth + 0.1), trim);
+            let m = RoofSpan { cen: face.at(t, depth * 0.5 - 0.05), ax: face.tangent, l: w * 0.5 + 0.15, s: depth * 0.5 + 0.05 };
+            let ped = RoofLook { cover: look.cover, wall: (Stone, trim), trim, eave: 0.12, verge: 0.12, gutters: false };
+            // The pediment: a low gable facing the street.
+            let mp = RoofSpan { cen: m.cen, ax: face.out, l: m.s, s: m.l };
+            house_roof(g, c, &mp, y_eave + 0.4, (w * 0.5 * 0.32).min(1.5), HouseRoof::Gable, &ped);
+            house_steps(g, c, face, t, y0, w * 0.8, depth, look.floor.1);
+        }
+    }
+    true
+}
+
+/// A lean-to roof over a porch: from the wall at `y + rise` down to the
+/// posts at `y`, `depth` out, with fascia, soffit, barge ends and a gutter.
+fn lean_to(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, look: &RoofLook) {
+    let p = |a: f32, yy: f32, b: f32| f.at2(face.at(t + a, b), yy);
+    let (hw, dd) = (w * 0.5 + look.verge, depth + look.eave);
+    let rise = 0.9f32.min(depth * 0.35);
+    let k = rise / depth.max(0.5);
+    let (yw, ye) = (y + rise, y - look.eave * k);
+    let out = f.dir3(face.out);
+    let n_top = (out * k + Vec3::Y).normalize_or_zero();
+    g.part(look.cover.0).quad_facing([p(-hw, ye, dd), p(hw, ye, dd), p(hw, yw, 0.0), p(-hw, yw, 0.0)], n_top, rgba(look.cover.1));
+    g.part(TRIM_S).quad_facing([p(-hw, ye - ROOF_T, dd), p(hw, ye - ROOF_T, dd), p(hw, yw - ROOF_T, 0.0), p(-hw, yw - ROOF_T, 0.0)], -n_top, rgba(mul(look.trim, 0.82)));
+    g.part(TRIM_S).quad_facing([p(-hw - 0.02, ye - FASCIA, dd + 0.02), p(hw + 0.02, ye - FASCIA, dd + 0.02), p(hw + 0.02, ye + 0.024, dd + 0.02), p(-hw - 0.02, ye + 0.024, dd + 0.02)], out, rgba(look.trim));
+    for e in [-1.0f32, 1.0] {
+        let a = e * (hw + 0.02);
+        g.part(TRIM_S).quad_facing([p(a, ye + 0.024, dd + 0.02), p(a, yw + 0.024, 0.0), p(a, yw - FASCIA, 0.0), p(a, ye - FASCIA, dd + 0.02)], f.dir3(face.tangent * e), rgba(look.trim));
+    }
+    g.lod(Lod::Mid, |g| {
+        let pf = |a: f32, yy: f32, b: f32| f.at2(face.at(t + a, b), yy);
+        gutter_run(g, &pf, out, -hw, hw, dd + 0.02, ye, GUTTER_C);
+    });
+}
+
+/// A porch rail from (`ta`, `da`) to (`tb`, `db`) on `face` (along, out):
+/// top and bottom rails mid detail, balusters near.
+#[allow(clippy::too_many_arguments)]
+fn porch_rail(g: &mut Geometry, f: &Frame, face: &Face, ta: f32, da: f32, tb: f32, db: f32, y0: f32, h: f32, col: [f32; 3]) {
+    let (a, b) = (face.at(ta, da), face.at(tb, db));
+    let len = a.distance(b);
+    if len < 0.3 {
+        return;
+    }
+    let tan = (b - a) / len;
+    let yaw = tan.y.atan2(tan.x);
+    let m = (a + b) * 0.5;
+    let fy = |g: &mut Geometry, y: f32, sz: Vec3| f.bx_yaw(g, TRIM_S, m.x, y, m.y, sz, col, yaw);
+    fy(g, y0 + h, Vec3::new(len, 0.07, 0.1));
+    fy(g, y0 + 0.1, Vec3::new(len, 0.06, 0.07));
+    g.lod(Lod::Near, |g| {
+        let n = (len / 0.13).floor() as i32;
+        let side = Face::from_edge(a, b);
+        for i in 0..n {
+            let s = -len * 0.5 + (i as f32 + 0.5) * len / n as f32;
+            for sd in [-1.0f32, 1.0] {
+                side.decal(g, f, TRIM_S, s, y0 + 0.1 + h * 0.5 - 0.05, sd * 0.019, 0.04, h - 0.12, col);
+            }
+        }
+    });
+}
+
+// ── the walls' foot and corners ──────────────────────────────────────────────
+
+/// The foundation a house stands on: `poly` grown `proud` and raised to
+/// `h`, in brick, block or render. The walls start on its top, so the
+/// base course (`footing::dress`) leaves them alone.
+pub(crate) fn foundation(g: &mut Geometry, f: &Frame, poly: &[Vec2], h: f32, proud: f32, s: Surface, col: [f32; 3]) {
+    extrude(g, f, s, &offset_poly(poly, -proud), 0.0, h, col);
+}
+
+/// Painted corner boards up every outside corner of a clapboard mass
+/// `poly` (counter-clockwise or not) from `y0` to `y1`: mid detail, each
+/// two boards 12 cm wide, 2.6 cm proud.
+pub(crate) fn corner_boards(g: &mut Geometry, f: &Frame, poly: &[Vec2], y0: f32, y1: f32, col: [f32; 3]) {
+    let n = poly.len();
+    if n < 3 {
+        return;
+    }
+    let ccw = nd_sim::zoning::polygon_area(poly) > 0.0;
+    g.lod(Lod::Mid, |g| {
+        for i in 0..n {
+            let (prev, v, next) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+            let (ti, tj) = ((v - prev).normalize_or_zero(), (next - v).normalize_or_zero());
+            // Outward normals of the two edges.
+            let (oi, oj) = if ccw { (Vec2::new(ti.y, -ti.x), Vec2::new(tj.y, -tj.x)) } else { (-Vec2::new(ti.y, -ti.x), -Vec2::new(tj.y, -tj.x)) };
+            // Outside corners only.
+            if ti.dot(oj) < 0.2 {
+                continue;
+            }
+            let (arm, d) = (0.12, 0.026);
+            let m = g.part(TRIM_S);
+            let c4 = rgba(col);
+            let w = |p: Vec2, y: f32| f.at2(p, y);
+            let a0 = v - ti * arm + oi * d;
+            let a1 = v + oi * d + oj * d;
+            let b1 = v + tj * arm + oj * d;
+            m.quad_facing([w(a0, y0), w(a1, y0), w(a1, y1), w(a0, y1)], f.dir3(oi), c4);
+            m.quad_facing([w(a1, y0), w(b1, y0), w(b1, y1), w(a1, y1)], f.dir3(oj), c4);
+            // The boards' edges back to the wall.
+            m.quad_facing([w(v - ti * arm, y0), w(a0, y0), w(a0, y1), w(v - ti * arm, y1)], -f.dir3(ti), rgba(mul(col, 0.8)));
+            m.quad_facing([w(b1, y0), w(v + tj * arm, y0), w(v + tj * arm, y1), w(b1, y1)], f.dir3(tj), rgba(mul(col, 0.8)));
+        }
+    });
+}
+
+// ── a whole house ────────────────────────────────────────────────────────────
+
+/// The floor of a detached house over its foundation, and its storey.
+pub(crate) const HOUSE_PLINTH: f32 = 0.5;
+pub(crate) const HOUSE_STOREY: f32 = 2.9;
+
+/// One house's look, chosen per house by its style so a street is varied:
+/// walls and roof, the trim, how the windows are dressed, the door, what
+/// stands over it and the roof's form.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HouseLook {
+    pub wall: (Surface, [f32; 3]),
+    pub roof: (Surface, [f32; 3]),
+    pub trim: [f32; 3],
+    pub gl: Glazing,
+    pub door: DoorLook,
+    pub porch: Option<PorchKind>,
+    pub kind: HouseRoof,
+    /// The ridge runs back from the street (a gable to the front).
+    pub front_gable: bool,
+    /// Rise over half the span.
+    pub pitch: f32,
+}
+
+/// A detached house on the rectangle `r` (lot-local, on the lot): a
+/// foundation, walls (corner boards on clapboard), a pitched roof with its
+/// trim, windows round every storey, the front door (on the face toward
+/// the street) with what stands over it or steps up to it and a lantern,
+/// and a chimney on the ridge. Draws from `rng`: the door's place and the
+/// chimney's end, and two values per window.
+pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &super::R, storeys: u8, look: &HouseLook, door: bool) {
+    let f = &c.frame;
+    let p = r.poly();
+    let top = HOUSE_PLINTH + HOUSE_STOREY * storeys.max(1) as f32;
+    foundation(g, f, &p, HOUSE_PLINTH, 0.05, Concrete, [0.58, 0.57, 0.54]);
+    extrude(g, f, look.wall.0, &p, HOUSE_PLINTH, top, look.wall.1);
+    if look.wall.0 == Wood {
+        corner_boards(g, f, &p, HOUSE_PLINTH, top, look.trim);
+    }
+    let span = RoofSpan::of(r, !look.front_gable);
+    let rise = (span.s * look.pitch).clamp(1.0, 5.5);
+    let ridge = house_roof(g, c, &span, top, rise, look.kind, &RoofLook::new(look.roof, look.wall, look.trim));
+    // Windows round every storey; the front leaves room for the door.
+    let front = c.front_face(&p);
+    let door_t = if door { ((rng.random::<f32>() - 0.5) * front.len * 0.3).clamp(-front.len * 0.5 + 1.2, front.len * 0.5 - 1.2) } else { f32::MAX };
+    for face in c.faces(&p) {
+        if face.len < 2.5 {
+            continue;
+        }
+        let is_front = face.mid().distance(front.mid()) < 0.1;
+        let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
+        let step = (face.len - 0.8) / n as f32;
+        let w = (step * 0.5).clamp(0.7, 1.25);
+        for k in 0..storeys.max(1) as i32 {
+            let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + 1.55;
+            for i in 0..n {
+                let t = -(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step;
+                if is_front && k == 0 && (t - door_t).abs() < w * 0.5 + 0.95 {
+                    continue;
+                }
+                house_window(g, c, rng, &face, t, y, w, 1.45, &look.gl);
+            }
+        }
+    }
+    if door {
+        house_door(g, c, &front, door_t, HOUSE_PLINTH, &look.door);
+        let porch_look = PorchLook { cover: look.roof, trim: look.trim, floor: (Concrete, mul(c.palette.paving, 1.12)) };
+        let built = look.porch.is_some_and(|k| {
+            let (w, depth, eave, t) = match k {
+                PorchKind::Hood => (1.7, 0.9, HOUSE_PLINTH + 2.38, door_t),
+                PorchKind::Gabled => (2.8, 1.9, HOUSE_PLINTH + 2.45, door_t),
+                PorchKind::Veranda => ((front.len - 0.4).min(10.0), 2.3, HOUSE_PLINTH + 2.4, 0.0),
+                PorchKind::Portico => (3.6, 2.4, HOUSE_PLINTH + HOUSE_STOREY * storeys.clamp(1, 2) as f32 - 0.4, door_t),
+            };
+            house_porch(g, c, &front, t, w, depth, HOUSE_PLINTH, eave, k, &porch_look)
+        });
+        if !built && c.reach_out(&front) > 1.3 {
+            house_steps(g, c, &front, door_t, HOUSE_PLINTH, 1.5, 0.0, mul(c.palette.paving, 1.12));
+        }
+        porch_light(g, c, &front, door_t + 0.95, HOUSE_PLINTH + 1.95);
+    }
+    // A chimney on the ridge near one end.
+    let end = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
+    let (l, s) = if look.kind == HouseRoof::Hip && span.l < span.s { (span.s, span.l) } else { (span.l, span.s) };
+    let along = if look.kind == HouseRoof::Hip { (l - s).max(0.0) * 0.8 } else { l - 0.6 };
+    let ax = if look.kind == HouseRoof::Hip && span.l < span.s { span.ax.perp() } else { span.ax };
+    if l > 2.5 {
+        house_chimney(g, c, span.cen + ax * end * along, ax, ridge - 1.5, ridge + 0.85, ridge, 0.85, 0.6, c.palette.brick(0));
+    }
+}

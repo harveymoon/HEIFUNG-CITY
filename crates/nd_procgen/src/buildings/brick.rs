@@ -201,12 +201,12 @@ pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along
         g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, col);
         // [r20-photo] Fascia and gutter along the eave.
         if eave > 0.05 {
-            g.lod(Lod::Mid, |g| super::harbour::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, s), a0, a1, be, ye, s, mul(gable, 0.55)));
+            g.lod(Lod::Mid, |g| super::kit::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, s), a0, a1, be, ye, s, mul(gable, 0.55)));
         }
         // [r20-arch] Barge boards up the verges, over the brick gables.
         g.lod(Lod::Mid, |g| {
             for (a, sa) in [(a0, -1.0f32), (a1, 1.0)] {
-                super::harbour::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable, 0.55));
+                super::kit::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable, 0.55));
             }
         });
     }

@@ -396,7 +396,7 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
         if !matches!(gable.0, Stone | Brick) {
             g.lod(Lod::Mid, |g| {
                 for (a, sa) in [(a0, -1.0f32), (a1, 1.0)] {
-                    super::harbour::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable.1, 0.5));
+                    super::kit::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable.1, 0.5));
                 }
             });
         }
