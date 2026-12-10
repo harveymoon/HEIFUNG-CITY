@@ -391,7 +391,7 @@ fn an_older_saves_contractors_get_their_crews_on_the_books() {
     w.citizens[lab].work = Some(s);
     w.buildings[s].workers.push(lab);
     w.buildings[yard].business_mut().unwrap().crews = 0;
-    w.migrate(25, super::migrations::Stage::Data);
+    w.migrate(17, super::migrations::Stage::Data);
     let z = w.buildings[yard].business().unwrap();
     assert_eq!(z.crews, 2, "seven hands: two crews");
     assert_eq!(w.citizens[lab].work, Some(yard), "the labourer joined its crews");
