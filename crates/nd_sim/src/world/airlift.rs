@@ -28,6 +28,9 @@ pub const AIRLIFT_CRUISE: f32 = 70.0;
 pub const AIRLIFT_HOVER: f32 = 16.0;
 /// How far off the map the helicopter comes from and goes to.
 const OFF_MAP: f32 = 200.0;
+/// [r34-offroad] Ticks flying home to the military base's pad after the
+/// drop, and the climb off the pad at the start.
+pub const AIRLIFT_RETURN: u64 = 10;
 
 /// One airlift under way.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,6 +51,12 @@ pub struct Airlift {
     /// [r5-fixes] Why the city sent it, free (empty: the player called it).
     #[serde(default)]
     pub reason: String,
+    /// [r34-offroad] The military base's pad it took off from and flies
+    /// back to after the drop (None: no base, from the map edge and away).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Vec2>,
 }
 
 /// Where an airlift's helicopter is: position (x, height, y), heading,
@@ -68,7 +77,7 @@ impl Airlift {
     }
 
     pub fn end_tick(&self) -> u64 {
-        self.started + AIRLIFT_INBOUND + AIRLIFT_HOOK + AIRLIFT_OUTBOUND
+        self.started + AIRLIFT_INBOUND + AIRLIFT_HOOK + AIRLIFT_OUTBOUND + if self.home.is_some() { AIRLIFT_RETURN } else { 0 }
     }
 
     /// The helicopter at `tick` plus `frac` of the next (`ground`: the
@@ -86,8 +95,10 @@ impl Airlift {
         };
         if t < inb {
             // In: cruising, then slowing and coming down over the vehicle.
+            // [r34-offroad] From the base: up off its pad first.
             let x = ease(t / inb);
-            let h = ground + AIRLIFT_HOVER + (AIRLIFT_CRUISE - AIRLIFT_HOVER) * (1.0 - ease((t / inb - 0.6) / 0.4));
+            let lift = if self.home.is_some() { ease(t / inb / 0.25) } else { 1.0 };
+            let h = ground + (AIRLIFT_HOVER + (AIRLIFT_CRUISE - AIRLIFT_HOVER) * (1.0 - ease((t / inb - 0.6) / 0.4))) * lift;
             AirliftPose { pos: self.from.lerp(self.at, x), height: h, heading: face(self.from, self.at), carrying: false, done: false }
         } else if t < inb + hook {
             // Over it: down on the sling's length, hooked at half time, up.
@@ -98,6 +109,13 @@ impl Airlift {
             let x = ease((t - inb - hook) / out);
             let h = ground + AIRLIFT_HOVER + (AIRLIFT_CRUISE - AIRLIFT_HOVER) * ease((t - inb - hook) / out * 2.5);
             AirliftPose { pos: self.at.lerp(self.to, x), height: h, heading: face(self.at, self.to), carrying: true, done: false }
+        } else if let Some(home) = self.home.filter(|_| t < inb + hook + out + AIRLIFT_RETURN as f32) {
+            // [r34-offroad] Home to the base's pad, the load dropped, and down.
+            let x = (t - inb - hook - out) / AIRLIFT_RETURN as f32;
+            let h = ground + AIRLIFT_CRUISE * (1.0 - ease((x - 0.7) / 0.3));
+            AirliftPose { pos: self.to.lerp(home, ease(x)), height: h, heading: face(self.to, home), carrying: false, done: false }
+        } else if let Some(home) = self.home {
+            AirliftPose { pos: home, height: ground, heading: face(self.to, home), carrying: false, done: true }
         } else {
             AirliftPose { pos: self.to, height: ground + AIRLIFT_CRUISE, heading: face(self.at, self.to), carrying: true, done: true }
         }
@@ -216,7 +234,10 @@ impl World {
         let c = &self.traffic.cars[car];
         let (at, heading, model, owned) = (c.pos, c.heading, c.model, c.owned);
         let half = self.landscape.land_half() - 40.0;
-        let from = off_map_near(at, half);
+        // [r34-offroad] From the military base's pad when there is a base
+        // with a Chinook on the ground, and back to it after the drop.
+        let pad = self.free_base_pad();
+        let from = pad.map_or_else(|| off_map_near(at, half), |(_, p)| p);
         // A resident's car goes to the pound; anything else off the map.
         let pound = owned.filter(|v| self.vehicles.cars.contains_key(*v)).and_then(|_| self.tow_company_near(at));
         let to = match pound.and_then(|b| self.building_entrance(b)) {
@@ -224,7 +245,7 @@ impl World {
             None => off_map_near(at + (at - from).normalize_or_zero() * 10.0, half),
         };
         let tick = self.clock.tick;
-        self.airlifts.push(Airlift { car: Some(car), model, at, heading, from, to, pound, started: tick, reason: String::new() });
+        self.airlifts.push(Airlift { car: Some(car), model, at, heading, from, to, pound, started: tick, reason: String::new(), pad: pad.map(|p| p.0), home: pad.map(|p| p.1) });
     }
 
     /// [airlift] Lift the vehicles the helicopters are over; done ones go.
@@ -333,7 +354,7 @@ mod tests {
 
     #[test]
     fn the_helicopter_flies_in_hovers_lifts_and_flies_out() {
-        let a = Airlift { car: None, model: Default::default(), at: Vec2::new(100.0, 50.0), heading: 0.0, from: Vec2::new(1400.0, 50.0), to: Vec2::new(-1400.0, 50.0), pound: None, started: 100, reason: String::new() };
+        let a = Airlift { car: None, model: Default::default(), at: Vec2::new(100.0, 50.0), heading: 0.0, from: Vec2::new(1400.0, 50.0), to: Vec2::new(-1400.0, 50.0), pound: None, started: 100, reason: String::new(), pad: None, home: None };
         let p0 = a.pose(100, 0.0, 0.0);
         assert!(p0.pos.distance(a.from) < 1.0 && p0.height > AIRLIFT_CRUISE - 1.0 && !p0.carrying);
         let over = a.pose(100 + AIRLIFT_INBOUND, 0.0, 0.0);

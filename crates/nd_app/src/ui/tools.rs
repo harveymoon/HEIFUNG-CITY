@@ -157,6 +157,19 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             }
         });
     }
+    // [r34-offroad] The surface: a gravel road or dirt track is cheap to keep, slow
+    // and rough, for off-road vehicles only, and fronts only farms, homes,
+    // works and campgrounds.
+    if tools.kind == RoadKind::Street && !tools.car_only {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("    Surface").small().strong());
+            for sf in nd_sim::roads::WaySurface::ALL {
+                if ui.selectable_label(tools.surface == sf, sf.label()).on_hover_text(surface_hint(sf)).clicked() && tools.surface != sf {
+                    tools.set_surface(sf);
+                }
+            }
+        });
+    }
     if tools.kind == RoadKind::Street {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("    Lanes").small().strong());
@@ -494,6 +507,26 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                             (k, f, b, co) = (nk, nf, nb, nc);
                             changed = true;
                         }
+                    }
+                });
+            }
+            // [r34-offroad] A gravel road or dirt track: pave it into a street.
+            let sf = sim.world.way_surface(id);
+            if k == RoadKind::Street && sf.is_track() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("    {}", sf.label())).small().strong());
+                    let cost = sim.world.pave_cost(id);
+                    let label = if cost > 0.0 { format!("Pave into a street (${cost:.0})") } else { "Pave into a street".into() };
+                    if ui.button(label).on_hover_text("Kerbs, pavements and asphalt: every vehicle may use it, its lots may take any use. Paid now (a planned track is simply drawn paved).").clicked() {
+                        tools.status = if cost > 0.0 {
+                            match sim.world.pave_way(id) {
+                                Ok(m) => format!("{m}."),
+                                Err(e) => format!("Not paved: {e}."),
+                            }
+                        } else {
+                            sim.world.set_way_surface(id, nd_sim::roads::WaySurface::Paved);
+                            "The planned track will be laid as a paved street.".into()
+                        };
                     }
                 });
             }
@@ -958,6 +991,15 @@ pub fn level_note(level: f32) -> Option<(String, bool)> {
         Some(("A viaduct on pillars: passes over the roads under it.".into(), false))
     } else {
         None
+    }
+}
+
+/// [r34-offroad] What each surface means, for its button.
+fn surface_hint(s: nd_sim::roads::WaySurface) -> &'static str {
+    match s {
+        nd_sim::roads::WaySurface::Paved => "A paved street: kerbs, pavements, the street's limit, every vehicle.",
+        nd_sim::roads::WaySurface::Gravel => "A gravel road: cheap to keep (never resurfaced), no kerbs or pavements, 40 km/h and bumpy. Only off-road vehicles (4x4s, pickups, SUVs, farm and quarry lorries, emergency and military vehicles) use it; other traffic goes round, except to a place on it. Only homes, works, farms and campgrounds zone along it (never in an upmarket district); land along it is cheap. Pave it later from the Edit tool.",
+        nd_sim::roads::WaySurface::Dirt => "A dirt track: never resurfaced either, 25 km/h, rougher, and mud in the rain. Off-road vehicles only, as gravel.",
     }
 }
 

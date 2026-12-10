@@ -8,8 +8,12 @@ mod air;
 mod food_truck;
 /// [r18-water] Private boats.
 mod boat;
+/// [r34-builders] Site machines: cranes, excavators, a clean-up's dig.
+mod machine;
 /// [airport] The airport card.
 mod airport;
+// [r34-offroad] The military base card.
+mod military;
 mod bot;
 /// [r14-builders] Builders and the builders' merchant.
 mod builders;
@@ -43,7 +47,7 @@ pub use vehicle::occupants;
 /// The actions (Follow, Zoom to, Flag) sit under a card's header where the
 /// card places them, else at its foot. Closing it deselects.
 pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
-    if !matches!(*p.selection, Selection::Building(_) | Selection::Car(_) | Selection::Parked(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Unit(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_)) {
+    if !matches!(*p.selection, Selection::Building(_) | Selection::Car(_) | Selection::Parked(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Unit(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) | Selection::Machine(_)) {
         return;
     }
     let mut open = true;
@@ -133,6 +137,8 @@ fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, assets: &Ga
         Selection::FoodTruck(id) => food_truck::card(ui, &sim.world, selection, id),
         // [r18-water]
         Selection::Boat(id) => boat::card(ui, sim, selection, id),
+        // [r34-builders]
+        Selection::Machine(m) => machine::card(ui, &sim.world, selection, m),
         // The window opens on the kinds above only (its guard); citizens
         // get the person pane, tolls and roads their own windows.
         Selection::None | Selection::Citizen(_) | Selection::Toll(_) | Selection::Road(_) => {}

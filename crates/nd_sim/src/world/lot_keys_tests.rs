@@ -41,6 +41,7 @@ use OnRemoval::*;
 /// and where.
 const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("airport.rs Airport.lot", Moves, "facility footprints are lots of their own, made again by the rebuild"),
+    ("military.rs Base.lot", Moves, "[r34-offroad] the base's footprint is a lot of its own, made again by every rebuild (`World::base_lot`)"),
     ("buildings.rs Building.lot", Moves, "rebuild: carried onto the new lot (or the building is bought out)"),
     ("cable.rs CableWays.corridor", Rebuilt, "rebuilt with the lines"),
     ("citizens.rs Citizen.pending_footfall", Remapped, "remap_lot_keys: only to the same lot (kept or carried with its shop)"),
@@ -62,6 +63,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("landscape/built_ground.rs Retaining.lot", Rebuilt, "rebuild_ground"),
     ("park.rs ParkLayout.cluster", Rebuilt, "a park's lots are planned again with their layout"),
     ("parks.rs ParkState.lots", Rebuilt, "the parks pass groups the park lots afresh"),
+    ("wild.rs NationalPark.lots", Rebuilt, "[r34-wild] the hourly National Park pass takes its lots from the parks afresh and lays the park out again"),
     ("pillars.rs PillarPlan.buyouts", Transient, "a raised way's column plan, applied at once"),
     ("pillars.rs PillarPlan.lots", Transient, "a raised way's column plan, applied at once"),
     ("pillars.rs Site::Buyout.0", Transient, "a raised way's column plan, applied at once"),

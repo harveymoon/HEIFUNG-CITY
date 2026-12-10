@@ -178,9 +178,14 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                     laid.retain(|m| !m.contains("(the Road pane's way up)"));
                 }
                 fold_steep(&mut laid);
-                sim.world.add_gesture(road.gesture);
+                let gid = sim.world.add_gesture(road.gesture);
+                // [r34-offroad] A gravel road or dirt track keeps its surface.
+                let surface = tools.surface_flag();
+                if kind == RoadKind::Street && surface.is_track() {
+                    sim.world.set_way_surface(gid, surface);
+                }
                 let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
-                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
+                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street if tools.surface_flag().is_track() => tools.surface_flag().label(), RoadKind::Street => "road" });
             }
         }
     }

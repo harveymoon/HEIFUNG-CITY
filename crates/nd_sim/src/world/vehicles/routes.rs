@@ -26,6 +26,9 @@ pub(in crate::world) struct VehicleProfile {
     /// the far end (`route_either_side_from`): a private car from a kerb or a
     /// drive, not one rolling off a ferry's deck (it has its own way out).
     pub either_side: bool,
+    /// [r34-offroad] May drive the gravel roads and dirt tracks
+    /// (`vehicle::offroad_capable`): a pickup, an SUV, a 4x4.
+    pub offroad: bool,
 }
 
 impl VehicleProfile {
@@ -34,7 +37,13 @@ impl VehicleProfile {
     /// trip allows it at all (a school run's stop does not).
     pub fn of(role: VehicleRole, from: Option<ParkKind>, either: bool) -> VehicleProfile {
         let private = matches!(role, VehicleRole::Private | VehicleRole::Unset);
-        VehicleProfile { either_side: either && private && from != Some(ParkKind::Ferry) }
+        VehicleProfile { either_side: either && private && from != Some(ParkKind::Ferry), offroad: matches!(role, VehicleRole::Emergency | VehicleRole::Military) }
+    }
+
+    /// [r34-offroad] The profile of a vehicle with this body: off-road
+    /// capable or not (`vehicle::offroad_capable`).
+    pub fn with_body(self, role: VehicleRole, body: crate::vehicle::BodyType) -> VehicleProfile {
+        VehicleProfile { offroad: crate::vehicle::offroad_capable(role, body), ..self }
     }
 }
 
@@ -55,10 +64,11 @@ impl World {
     /// each end. `None`: no route.
     pub(in crate::world) fn plan_route(&self, req: RouteRequest) -> Option<(Vec<LaneId>, f32, f32)> {
         let ((fseg, fpt), (tseg, tpt)) = (req.from, req.to);
-        let near = crate::prof!("plan_route_near", self.traffic.net.find_route(fseg, fpt, tseg, tpt));
+        // [r34-offroad] An off-road vehicle may take the tracks.
+        let near = crate::prof!("plan_route_near", self.traffic.net.find_route_for(fseg, fpt, tseg, tpt, req.profile.offroad));
         let route = match &near {
             Some(r) => r.clone(),
-            None => crate::prof!("plan_route_any", self.route_off_any_lane(fseg, fpt, tseg, tpt))?,
+            None => crate::prof!("plan_route_any", self.route_off_any_lane(fseg, fpt, tseg, tpt, req.profile.offroad))?,
         };
         if req.profile.either_side && self.route_length(&route.0, route.1, route.2) > fpt.distance(tpt) * DETOUR + DETOUR_SLACK {
             // [r32-ids] The near-lane search is kept for the either-side

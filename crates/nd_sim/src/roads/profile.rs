@@ -26,6 +26,10 @@ pub struct WaySpec {
     /// A piece of a roundabout's ring: a one-way street that is never a
     /// highway, whatever its lanes.
     pub ring: bool,
+    /// [r34-offroad] Paved, or a gravel road or dirt track: never a
+    /// highway nor a road for cars only, no kerbs, no pavements, no bus
+    /// stops and no kerb parking.
+    pub surface: WaySurface,
 }
 
 /// Where a way sits in the network, which its own spec cannot tell.
@@ -77,7 +81,7 @@ pub struct WayProfile {
 
 impl WaySpec {
     pub fn new(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> Self {
-        Self { kind, lanes_fwd, lanes_bwd, car_only, ring: false }
+        Self { kind, lanes_fwd, lanes_bwd, car_only, ring: false, surface: WaySurface::Paved }
     }
 
     /// A street with these lanes, its use read from them.
@@ -88,6 +92,16 @@ impl WaySpec {
     /// A roundabout's ring of `lanes` lanes.
     pub fn ring(lanes: u8) -> Self {
         Self { ring: true, ..Self::street(lanes, 0) }
+    }
+
+    /// [r34-offroad] This spec surfaced `surface` (a street only).
+    pub fn surfaced(self, surface: WaySurface) -> Self {
+        Self { surface: if self.kind == RoadKind::Street { surface } else { WaySurface::Paved }, ..self }
+    }
+
+    /// [r34-offroad] A gravel road or dirt track.
+    pub fn is_track(self) -> bool {
+        self.is_street() && self.surface.is_track()
     }
 
     pub fn lanes(self) -> u8 {
@@ -143,7 +157,9 @@ impl WaySpec {
 /// The one function: the profile of a way drawn as `spec` at `topology`.
 pub fn profile(spec: WaySpec, topology: Topology) -> WayProfile {
     let street = spec.is_street();
-    let highway = street && !spec.ring && spec.car_only != Some(false) && spec.one_way() && spec.lanes() >= 3;
+    // [r34-offroad] A track is never a highway nor for cars only.
+    let track = spec.is_track();
+    let highway = street && !track && !spec.ring && spec.car_only != Some(false) && spec.one_way() && spec.lanes() >= 3;
     let (ramp, tunnel) = match topology {
         Topology::Laying => (false, false),
         Topology::Built { ramp, tunnel } => (ramp, tunnel),
@@ -151,11 +167,11 @@ pub fn profile(spec: WaySpec, topology: Topology) -> WayProfile {
     let motorway = match spec.car_only {
         // [w1-roads] A road set to cars only fronts nothing whatever its
         // lanes; one set to Mixed is a street even joined to a highway.
-        Some(car_only) => car_only && street && !spec.ring,
+        Some(car_only) => car_only && street && !spec.ring && !track,
         // Roads with no use set: the highway and (built) its slip roads. A
         // road being drawn is not a slip road yet: as the build lays it
         // unless the network makes it one.
-        None => ramp || highway,
+        None => (ramp && !track) || highway,
     };
     WayProfile { spec, topology, highway, motorway, ramp, tunnel }
 }
@@ -222,7 +238,12 @@ impl WayProfile {
 
     /// Cars may stop at its kerb (legally or not): a street that fronts lots.
     pub fn kerb_parking(&self) -> bool {
-        self.is_street() && self.fronts_lots()
+        self.is_street() && self.fronts_lots() && !self.spec.is_track()
+    }
+
+    /// [r34-offroad] A gravel road or dirt track.
+    pub fn is_track(&self) -> bool {
+        self.spec.is_track()
     }
 
     /// People may walk (and ride) along it: a footpath at any depth, or a
@@ -240,7 +261,7 @@ impl WayProfile {
     /// A bus stop may stand at its kerb: any street but a bored tunnel or
     /// a highway carriageway (slip roads have a shoulder to pull onto).
     pub fn stops(&self) -> bool {
-        self.is_street() && !self.tunnel && !self.highway
+        self.is_street() && !self.tunnel && !self.highway && !self.spec.is_track()
     }
 
     /// May a roundabout cut it and join it? Streets (not highways, which
@@ -274,12 +295,21 @@ impl WayProfile {
             RoadKind::Path => PATH_HALF_WIDTH,
             RoadKind::Rail => RAIL_HALF_WIDTH,
         };
-        let carriageway = if self.is_street() { lanes + SHOULDER } else { lanes };
-        let paved = self.is_street() && !self.motorway;
+        // [r34-offroad] A gravel road has a half-metre verge of loose stone
+        // beyond its lanes, a dirt track none; neither has a pavement (the
+        // corridor keeps a street's, a grass verge people walk along).
+        let shoulder = match self.spec.surface {
+            _ if !self.is_street() => 0.0,
+            WaySurface::Paved => SHOULDER,
+            WaySurface::Gravel => TRACK_SHOULDER,
+            WaySurface::Dirt => 0.0,
+        };
+        let carriageway = lanes + shoulder;
+        let paved = self.is_street() && !self.motorway && !self.spec.is_track();
         let pavement = if paved { crate::zoning::SIDEWALK } else { 0.0 };
         let corridor = carriageway + if self.is_street() { crate::zoning::SIDEWALK } else { 1.0 };
         // A street drawn with no lanes still has a two-lane deck.
-        let deck_carriageway = if self.is_street() && self.spec.lanes() == 0 { lanes_half(2) + SHOULDER } else { carriageway };
+        let deck_carriageway = if self.is_street() && self.spec.lanes() == 0 { lanes_half(2) + shoulder } else { carriageway };
         let deck = deck_carriageway + if paved { crate::zoning::SIDEWALK } else { 0.6 };
         Widths { lanes, carriageway, pavement, corridor, deck }
     }
@@ -288,7 +318,7 @@ impl WayProfile {
 impl Segment {
     /// What it was drawn as.
     pub fn spec(&self) -> WaySpec {
-        WaySpec { kind: self.kind, lanes_fwd: self.lanes_fwd, lanes_bwd: self.lanes_bwd, car_only: self.car_only, ring: self.ring }
+        WaySpec { kind: self.kind, lanes_fwd: self.lanes_fwd, lanes_bwd: self.lanes_bwd, car_only: self.car_only, ring: self.ring, surface: self.surface }
     }
 
     /// Its profile, as built.
@@ -299,5 +329,10 @@ impl Segment {
     /// Its half widths.
     pub fn widths(&self) -> Widths {
         self.profile().widths()
+    }
+
+    /// [r34-offroad] A gravel road or dirt track.
+    pub fn is_track(&self) -> bool {
+        self.is_street() && self.surface.is_track()
     }
 }

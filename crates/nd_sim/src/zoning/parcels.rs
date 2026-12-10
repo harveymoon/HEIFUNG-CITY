@@ -78,6 +78,9 @@ pub struct Parcel {
     /// under it, or one of its columns stands on it: nothing but a park
     /// goes here (the rebuild drops a lot like that, `World::mark_under_decks`).
     pub under_deck: bool,
+    /// [r34-offroad] Fronts gravel roads or dirt tracks and no paved street
+    /// (`fronts_only_tracks`): only homes, works and parks zone here.
+    pub track_only: bool,
     /// Land use as built (from the master plan); None is unzoned.
     pub land_use: Option<LandUse>,
     /// The lot this parcel is part of, once zoned and built into one.
@@ -117,6 +120,11 @@ impl Parcel {
         }
         if !lu.fronts_paths() && !self.street_frontage {
             return Some("fronts only a footpath; this use needs a street");
+        }
+        // [r34-offroad] Along a gravel road or dirt track: farms, cabins and
+        // rural homes, works yards, campgrounds; no shops, clubs or civic halls.
+        if self.track_only && !lu.fronts_tracks() {
+            return Some("fronts only a gravel road or dirt track: shops, clubs and civic buildings need a paved street (pave it, or zone homes, industry or a park)");
         }
         if self.area < lu.min_parcel_area() {
             return Some("too small for this use");
@@ -602,6 +610,7 @@ pub fn reshape_parcel(p: &mut Parcel, poly: Vec<Vec2>, roads: &RoadNetwork) {
     }
     p.path_frontage = home.as_ref().is_some_and(|h| !h.landlocked);
     p.street_frontage = street;
+    p.track_only = fronts_only_tracks(&poly, roads);
     p.awkward = home.as_ref().is_none_or(|h| h.landlocked) && fronts_a_way(&poly, roads);
     p.under_deck = false;
     p.polygon = poly;
@@ -625,6 +634,7 @@ pub(super) fn parcel_of(poly: Vec<Vec2>, roads: &RoadNetwork) -> Option<Parcel> 
         path_frontage: !home.landlocked,
         street_frontage: street,
         awkward: home.landlocked && fronts_a_way(&poly, roads),
+        track_only: fronts_only_tracks(&poly, roads),
         rough: false,
         rough_why: None,
         hillside: false,

@@ -120,6 +120,13 @@ impl LandUse {
         matches!(self, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment | LandUse::Park)
     }
 
+    /// [r34-offroad] May line a gravel road or dirt track (Harvey 2026-12-03:
+    /// low-tier uses only): homes (cabins, rural homes, farmhouses),
+    /// industry (farms, quarries, works yards) and parks (campgrounds).
+    pub fn fronts_tracks(self) -> bool {
+        matches!(self, LandUse::Residential | LandUse::Industrial | LandUse::Park)
+    }
+
     /// Homes and parks may line a footpath; everything else needs a street.
     pub fn fronts_paths(self) -> bool {
         matches!(self, LandUse::Residential | LandUse::Park)
@@ -261,6 +268,10 @@ pub struct LotShore {
     /// never levelled or walled (`landscape::Ground::build_with`). Kept
     /// here with the beach flag, the other park sub-zone.
     pub nature: bool,
+    /// [r34-wild] A National Park (`wild::NATIONAL_SUBZONE`): a nature
+    /// park that is protected land (`world/national_park.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub national: bool,
 }
 
 impl LotShore {

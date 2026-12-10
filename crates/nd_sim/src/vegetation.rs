@@ -377,8 +377,16 @@ impl World {
     }
 
     /// [r34-trees] What happened to the wild trees at `p`, if anything.
+    ///
+    /// [r34-trees] (fix pass 2, merge) Also r34-wild's burnt ground
+    /// (`nd_sim::wild`, burnt by its fires and growing back): cleared
+    /// (`Felled`) while `Wild::burn_at` is over 0.3, as main's forest read
+    /// it: `render/wild.rs` stands that ground's own snags.
     pub fn tree_loss(&self, p: Vec2) -> Option<TreeLoss> {
-        self.vegetation.loss_at(p)
+        if let Some(l) = self.vegetation.loss_at(p) {
+            return Some(l);
+        }
+        (!self.wild.burnt.is_empty() && self.wild.burn_at(p, self.clock.day()) > 0.3).then_some(TreeLoss::Felled)
     }
 
     /// [r34-trees] The share of a lot's wild trees its development keeps

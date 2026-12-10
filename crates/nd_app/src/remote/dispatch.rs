@@ -473,7 +473,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("implement", "bool"),
     ] },
     Cmd { name: "paint", aliases: &[], effect: Game, run: planning::paint, help: &[
-        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), nature (a nature park: the ground left as it lies, trails and woodland), or none to unzone"),
+        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), nature (a nature park: the ground left as it lies, trails and woodland), national_park ([r34-wild] a National Park: a protected nature park with lookouts, cabins, a visitor centre and rangers), or none to unzone"),
         ("at", "[x,y] brush centre"),
         ("radius", "m (default the tool's)"),
         ("industry", "industrial only: auto|farming|oil|refinery|manufacturing|logistics|fishing|tech|mining|smelting|factory_farming, the sub-zone set on implement"),
@@ -744,6 +744,13 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "parks", aliases: &[], effect: Read, run: parks::parks, help: &[
         ("returns", "[parks] every park (lots side by side are one park, one name): area, kept 0..1, run_down, litter, dealers, campers, homeless, visits, preserve (left wild), cleanups, cleanup_cost, troubles"),
     ] },
+    Cmd { name: "wild", aliases: &[], effect: Read, run: wild::wild, help: &[
+        ("returns", "[r34-wild] fire_risk 0..1 and campfire_ban (set at 7:00 on high-risk days), ban_days, fires (brush fires: origin, burning_cells, burnt_cells, incident, out), burnt_cells and burnt_m2, national_parks (name, area_ha, scenery, pull, rangers and rangers_wanted, lookouts, cabins and cabin_guests, campgrounds, visitor_centre, visitors_today/yesterday, tourists_today, entry_fee, cabin_fee, fees_today/yesterday/total), campgrounds (pitches, camper_pitches, taken, free, locals_tonight, tourists_tonight, guests_last_night, night_fee, takings_today/yesterday/total, campfires_now)"),
+    ] },
+    Cmd { name: "wild_fire", aliases: &[], effect: Game, run: wild::wild_fire, help: &[
+        ("at", "[x, y] dev: start a brush fire there, as if a campfire of the nearest campground got away; the fire service answers it"),
+        ("risk", "0..1 dev: set the fire risk (and a stiff wind) for it, until the next hourly reading"),
+    ] },
     Cmd { name: "park", aliases: &[], effect: Game, run: parks::park, help: &[
         ("building", "any park building of the park"),
         ("clean_up", "bool: pay for a clean-up (litter cleared, dealers moved on for 10 days, campers by it found somewhere else)"),
@@ -938,6 +945,29 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "airlift", aliases: &["chinook"], effect: Game, run: city::airlift, help: &[
         ("car", "a vehicle id on the road: a heavy-lift helicopter flies in, slings it and flies it away (a resident's car to the pound); costs the treasury"),
         ("returns", "airlift, at, from, to, pound, hook_tick, end_tick"),
+    ] },
+    Cmd { name: "tracks", aliases: &["gravel_roads"], effect: Read, run: offroad::tracks, help: &[
+        ("", "[r34-offroad] every gravel road and dirt track: way, surface, label, metres, lanes, limit_kmh, muddy, pave_cost, who may drive it; muddy (rain on the dirt tracks); rules (limits, who, zoning, land value, pave cost)"),
+    ] },
+    Cmd { name: "add_track", aliases: &[], effect: Game, run: offroad::add_track, help: &[
+        ("points", "[[x,y],...]: a gravel road or dirt track (one lane each way) laid now, as the Road tool's Surface dial draws one"),
+        ("surface", "gravel (default) | dirt"),
+        ("returns", "way, surface, pieces, pave_cost"),
+    ] },
+    Cmd { name: "pave", aliases: &["pave_track"], effect: Game, run: offroad::pave, help: &[
+        ("at", "[x,y]: the gravel road or dirt track nearest (within 12 m) is paved into a street (kerbs, pavements, asphalt) at a cost from the treasury"),
+        ("way", "or the way's number (tracks lists them)"),
+        ("check", "true: only the cost"),
+        ("surface", "gravel | dirt: instead turn the street there (one lane each way) into a track, free"),
+        ("returns", "way, message, treasury (check: way, surface, pave_cost)"),
+    ] },
+    Cmd { name: "military", aliases: &["military_base", "army_base"], effect: Game, run: offroad::military, help: &[
+        ("", "[r34-offroad] the military base: its card (base: name, step, step_name, size_m, jobs, workers, fee_per_day, fee_today, fee_total, noise_reach_m, noise_weight, fleet, vehicles_out, chinooks, chinooks_up, event, runs, convoys, exercises, flyovers, upgrade_cost, next_step, upgrade_problem), footprint, gate, center, pads, chinooks_parked, vehicles_out, vehicles_parked, flights, parts [{kind, at, size, floors}]"),
+        ("place", "[x,y]: put it down behind the street nearest (its gate on it); with check: true only whether and where (ok, name, footprint, gate, cost | reason)"),
+        ("upgrade", "true: step it up (Outpost, Garrison, Base, Major base): its ground grows back and sideways, what grew there bought out"),
+        ("event", "routine | convoy | exercise | flyover: today's event (a flyover takes off now)"),
+        ("convoy", "true: a convoy sets off for the map edge now (back in two hours); recall: true brings it back now"),
+        ("flyover", "true: a Chinook takes off on a loop over town now"),
     ] },
     Cmd { name: "parking_price", aliases: &[], effect: Game, run: city::parking_price, help: &[
         ("building", "id of a parking lot the city runs"),
@@ -1450,7 +1480,7 @@ mod dispatch_tests {
     /// [r27-panes] Every field `inspect` gives today (filled from a run on
     /// the demo city, 2026-12-03).
     const CITIZEN_FIELDS: &[&str] = &["activity", "age", "appearance", "arrived_day", "artist", "asleep", "bike_at", "bike_pos", "car_whereabouts", "class", "commute", "doing", "driving_truck", "favourite", "groceries", "heading", "holdings", "home", "home_name", "household", "hungry_days", "id", "income", "inside", "job_title", "life_stage", "memories", "mode", "mood", "name", "owns_bike", "owns_car", "parked_at", "personality", "places", "pos", "pose", "raised_level", "rent", "rent_stress_days", "role", "role_label", "satiety", "savings", "social", "spotlight", "stress", "thought", "travel", "vehicles", "visible", "wakefulness", "way_height", "work", "work_name"];
-    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
+    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "campground", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "national_park", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
     const CAR_FIELDS: &[&str] = &["at_stop", "containers", "crew", "driver", "errand", "heading", "id", "jam", "journey", "kind", "label", "lanes", "model", "occupants", "pos", "route_lanes_left", "speed_kmh", "traffic", "trip", "why", "wreck"];
 
     /// [talk] A chat through the remote API: offline the stand-in answers

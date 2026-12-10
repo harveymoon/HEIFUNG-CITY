@@ -1585,6 +1585,22 @@ Citizens are rendered from their simulated positions every frame.
   merchant's trade counter; the API has `under_construction.builder`, `business.builder` /
   `business.trade` and `economy.builders` (the day's books: jobs let local / out of town,
   loads by source, money, busts).
+  [r34-builders] **The construction labour market.** One crew a job: a contractor takes a site
+  (or a ground clean-up) only with a staffed crew free, crew k works its k-th job
+  (`World::crew_job`), and a site goes at the pace of the hands at work on it now
+  (`World::site_pace`: none, it stands still; a full crew of 4 the old pace; at most 1.25). A
+  firm from out of town brings two of its own and works every site at 0.75. Each midnight a
+  contractor sizes its crews on the books (`Business::crews`, its posts = crews x 4, at most 12
+  crews) to its order book (`contractors_review`): every crew busy and work going out of town,
+  it takes on one (if it has $1,500 a crew in hand and its last is filled); two idle for 3 days,
+  it lets one go (`leave_job`); jobs with no crew for 3 days, its newest goes back to tender.
+  The town's builders (`BuildersBook::trade`) go back to the trade first in the job search;
+  out of work 2 days they take site work out of town where the region has it
+  (`builders::region_posts`, a 45-day boom and slump; 0.9 of the site wage; not counted
+  unemployed); after 8 days with nothing and no other earner the household moves away
+  (`LeaveReason::NoWork`). Open contractor posts draw households with a builder. Site
+  machines and crews to click: `nd_app/src/machine_select.rs` (cranes with an operator from the
+  crew, excavators with a driver, the crews drawn at work on the job).
 - **The city's own buildings go up as sites** [r19-civic] (`world/civic_sites.rs`, Harvey
   2026-11-27 "buildings we want also need to take time to build"): a service or attraction,
   plant, battery, bus depot, rail station or yard, metro station, city car park or cargo hub put

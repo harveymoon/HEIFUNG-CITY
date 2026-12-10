@@ -279,7 +279,7 @@ impl Services {
     }
 
     pub fn is_burning(&self, b: BuildingId) -> bool {
-        self.active().any(|i| i.kind == IncidentKind::Fire && i.building == b && i.afloat.is_none())
+        self.active().any(|i| i.kind == IncidentKind::Fire && i.building == b && i.afloat.is_none() && !i.wildfire)
     }
 
     /// [r18-eboats] The residents' boats on fire: the boat, the incident

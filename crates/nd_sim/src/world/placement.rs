@@ -547,6 +547,10 @@ impl World {
         if b.airport.is_some() {
             return self.bulldoze_airport(bid);
         }
+        // [r34-offroad] The military base goes with its whole ground.
+        if b.military {
+            return self.bulldoze_base(bid);
+        }
         // [r19-port] (Harvey F17) A station or yard goes on its own too:
         // a misplaced one was permanent.
         if b.rail.is_some() {

@@ -23,6 +23,8 @@ impl World {
         out.extend(self.airports.airports.values().map(|a| a.footprint()));
         out.extend(self.ports.ports.values().map(|p| p.footprint()));
         out.extend(self.facilities.values().map(|f| f.footprint()));
+        // [r34-offroad] The military base.
+        out.extend(self.military.base.iter().map(|b| b.footprint()));
         out
     }
 
@@ -51,6 +53,7 @@ impl World {
             self.airports.airports.len() as u64,
             self.ports.ports.len() as u64,
             self.facilities.len() as u64,
+            self.military.base.as_ref().map_or(0, |b| b.step as u64),
             self.plan_version,
             self.clock.day(),
         ];
@@ -79,6 +82,9 @@ impl World {
         }
         for f in self.facilities.values() {
             poly(&f.corners());
+        }
+        for b in self.military.base.iter() {
+            poly(&b.corners());
         }
         h.finish()
     }

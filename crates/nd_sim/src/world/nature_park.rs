@@ -13,6 +13,18 @@ impl World {
     /// Which parcels the plan paints as nature park: the newest stroke over
     /// a parcel wins (a later zone or stroke of anything else clears it).
     pub(super) fn parcel_natures(&self, plan: &Plan) -> Vec<bool> {
+        self.parcel_subzones(plan, &[NATURE_SUBZONE, crate::wild::NATIONAL_SUBZONE])
+    }
+
+    /// [r34-wild] Which parcels the plan paints as a National Park (a
+    /// nature park too: [`World::parcel_natures`] holds them).
+    pub(super) fn parcel_nationals(&self, plan: &Plan) -> Vec<bool> {
+        self.parcel_subzones(plan, &[crate::wild::NATIONAL_SUBZONE])
+    }
+
+    /// Which parcels the plan paints as park of one of the sub-zones `subs`:
+    /// the newest stroke over a parcel wins.
+    fn parcel_subzones(&self, plan: &Plan, subs: &[&str]) -> Vec<bool> {
         let mut out = vec![false; self.parcels.len()];
         for g in plan.gestures.values() {
             match g {
@@ -24,7 +36,7 @@ impl World {
                     }
                 }
                 Gesture::ParcelZone { parcels, land_use, industry } => {
-                    let nature = *land_use == Some(LandUse::Park) && industry.as_deref() == Some(NATURE_SUBZONE);
+                    let nature = *land_use == Some(LandUse::Park) && industry.as_deref().is_some_and(|k| subs.contains(&k));
                     for k in parcels {
                         if let Some(i) = self.parcels.find(k) {
                             out[i] = nature;
@@ -43,6 +55,17 @@ impl World {
         self.parcel_natures(self.effective_plan())
     }
 
+    /// [r34-wild] Parcels the effective plan paints as a National Park.
+    pub fn planned_nationals(&self) -> Vec<bool> {
+        self.parcel_nationals(self.effective_plan())
+    }
+
+    /// [r34-wild] The lots of parcels the master plan paints as a National Park.
+    pub(super) fn national_lots_planned(&self) -> std::collections::HashSet<LotId> {
+        let nationals = self.parcel_nationals(&self.master);
+        self.parcels.parcels.iter().enumerate().filter(|(i, _)| nationals.get(*i).copied().unwrap_or(false)).filter_map(|(_, p)| p.lot).collect()
+    }
+
     /// The lots of parcels the master plan paints as nature park.
     pub(super) fn nature_lots_planned(&self) -> std::collections::HashSet<LotId> {
         let natures = self.parcel_natures(&self.master);
@@ -57,9 +80,11 @@ impl World {
     /// them picked nothing, and their ground was walled into shelves).
     pub(super) fn mark_nature_lots(&mut self) {
         let nature = self.nature_lots_planned();
+        let national = self.national_lots_planned();
         let land = &self.landscape;
         for (id, l) in self.lots.iter_mut() {
             l.shore.nature = l.land_use == LandUse::Park && !l.shore.beach && l.polygon.len() >= 3 && (nature.contains(&id) || too_steep_to_level(land, l));
+            l.shore.national = l.shore.nature && national.contains(&id);
         }
     }
 

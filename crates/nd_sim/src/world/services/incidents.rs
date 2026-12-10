@@ -51,6 +51,7 @@ impl World {
             via: Via::Road,
             boat: None,
             afloat: None,
+            wildfire: false,
         });
         // [review] By `slot()`: a crash (index 3) fell off the end of the
         // three counters; it counts with the police, who clear it.

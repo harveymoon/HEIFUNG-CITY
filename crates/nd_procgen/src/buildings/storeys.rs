@@ -73,6 +73,7 @@ pub(crate) const UNCOUNTED: &[Style] = &[
     S::Panopticon, S::PleasurePier, S::GrandPark, S::Zoo, S::BotanicalGarden, S::ConcertHall, S::AmusementPark, S::FoundryWorks, S::VerticalFarm,
     S::GreenhouseRows, S::ServerHall, S::StreetFoodLot, S::Landfill, S::Incinerator, S::RecyclingPlant, S::TransferStation, S::HillChapel,
     S::CableStation, S::Brewery, S::Distillery, S::BottlingPlant, S::CementWorks, S::BatchingPlant, S::SawMill, S::BikePark, S::BikeShelter,
+    S::Campground,
     S::Glasshouse, S::WaterTowerMarket,
 ];
 /// Styles whose storeys do not follow their floors in a simple range (towers

@@ -110,7 +110,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -1648,7 +1648,7 @@ Skyline page (`city_data {tab: "city", sub: "skyline"}`) shows the same.
 
 | Command | Fields |
 | --- | --- |
-| `select` | `citizen` / `building` / `car` / `vehicle` (a parked car) / `bot` (a delivery robot) / `train` / `metro` (a metro train) / `unit` (an emergency unit, see Emergency units) id, `toll` (a booth id, an integer), `road` / `segment` (a street piece: id or [x, y]), or `at: [x, y]` (picks like a click: on a train's car it picks the train; a metro train only with the Underground view on; a road piece when nothing else is there), or nothing to clear |
+| `select` | `citizen` / `building` / `car` / `vehicle` (a parked car) / `bot` (a delivery robot) / `train` / `metro` (a metro train) / `unit` (an emergency unit, see Emergency units) id, `toll` (a booth id, an integer), `road` / `segment` (a street piece: id or [x, y]), or `at: [x, y]` (picks like a click: on a train's car it picks the train; a metro train only with the Underground view on; a road piece when nothing else is there), [r34-builders] `machine` (a site machine: `crane:<site id>`, `excavator:<clean-up id>:<n>` from 1, `cleanup:<clean-up id>`; `inspect` then gives its card: a crane's jib, height, site, contractor, `operator` and `running`, what it is `lifting`; an excavator's or a dig's job, `progress`, `days_left`, `cost`, `firm`, `crew`, `driver`, `doing`), or nothing to clear |
 | `selected` | full detail of the player's selection (see below) |
 | `flags` / `flag` | the player's "Flag for Claude" bookmarks (see below) |
 | `viewer` / `building_notes` | [viewer] the building viewer and the notes left in it (see below) |
@@ -2346,6 +2346,42 @@ Events in the log (`events`): `IncidentStarted`, `EmergencyCall`, `UnitDispatche
 on the road) and flies it away (a resident's car to the pound); it costs the treasury. Returns
 `airlift`, `at`, `from`, `to`, `pound`, `hook_tick`, `end_tick`.
 
+### Gravel roads and dirt tracks [r34-offroad]
+
+The Road tool's Surface dial (Paved, Gravel road, Dirt track; also `tool {road_type: "Gravel road"}`
+or `"Dirt track"`, and the Build window's two road items) draws a street of one lane each way with no
+kerbs, pavements, paint or lamps: 40 km/h on gravel, 25 km/h on dirt, rough (vehicles bob, dust behind
+them in the dry; a dirt track rides rougher still in the rain). Only off-road vehicles drive it (4x4s,
+pickups, SUVs, tippers, flatbeds, mixers, tow trucks, emergency and military vehicles); any other
+vehicle routes round it and drives one only to or from a place on it. A parcel fronting only tracks
+zones homes, industry or a park, never in an upmarket district; land along one is cheaper and its lots
+stay Low tier. Households living up one buy a pickup or an SUV.
+
+`tracks` (alias `gravel_roads`) lists them: `tracks` [{`way`, `surface`, `label`, `metres`, `lanes`,
+`limit_kmh`, `muddy`, `pave_cost`, `who`}], `muddy`, `rules`.
+`add_track {points: [[x,y],...], surface: gravel|dirt}` lays one now (returns `way`, `surface`,
+`pieces`, `pave_cost`). `pave {at: [x,y]} | {way}` (alias `pave_track`; `check: true` for the cost
+only; `surface: gravel|dirt` turns a one-lane-each-way street there into a track instead, free) paves the track there into a street at `PAVE_COST_PER_M_LANE` (55) a metre and lane: returns
+`way`, `message`, `treasury`. The Edit tool's Road Upgrade pane has the same Pave button.
+
+### The military base [r34-offroad]
+
+One per city, under Buildings > Services (or `place {kind: "military_base", x, y}`): put down behind the
+street nearest the click, its gate on that street. The player does not run its inside; the inspector's
+Upgrade button (or `military {upgrade: true}`) steps it up: Outpost 240 x 170 m, Garrison 340 x 240,
+Base 460 x 310, Major base 600 x 400, the ground growing back and sideways from the gate and what grew
+there bought out (the city pays 40,000 to place, then 60,000, 120,000, 200,000). It employs townspeople
+(60, 150, 280, 450 civilian jobs; the forces pay the wages), pays the city 500 to 4,000 a day (on its own
+ledger line, "fees in lieu of rates", itemised under the base) and its noise lowers land value within 350 to 620 m (0.061
+to 0.109, homes most). Its motor pool's olive lorries and 4x4s run into town and back by day (they may
+drive gravel and dirt); now and then a convoy leaves for the map edge in the morning and returns in the
+afternoon, an exercise doubles the runs and sends a Chinook up, or a Chinook flies a loop over town. The
+emergency airlift's Chinook takes off from a free pad and flies back to it.
+
+`military` (aliases `military_base`, `army_base`) returns its card and layout; `military {place: [x,y],
+check?}`, `{upgrade: true}`, `{event: routine|convoy|exercise|flyover}`, `{convoy: true}`,
+`{recall: true}`, `{flyover: true}` act on it.
+
 ### Emergency units and the fire scene [fire-scene]
 
 `units {kind?, out?}` lists every fire engine, police car and ambulance: `unit` (its id), title
@@ -2502,6 +2538,33 @@ park that `building` (any of its park buildings) belongs to: `clean_up: true` pa
 (litter cleared, dealers moved on for 10 days, campers by it found somewhere else); `preserve`
 true leaves it wild as a nature preserve, false makes it a kept park again; `set {trash 0..1,
 dealers 0..4}` (dev) sets its state.
+
+### The wild: campgrounds, National Parks, brush fires [r34-wild]
+
+`wild`: `fire_risk` (0..1, from the heat, the drought and the wind now) and `campfire_ban` (set at
+7:00 on high-risk days; no campfires that night), `ban_days`, `fires` (brush fires: `origin`,
+`burning_cells`, `burnt_cells`, `incident`, `out`), `burnt_cells` and `burnt_m2` (20 m cells; burnt
+ground grows back over 120 days), `national_parks` (`name`, `area_ha`, `scenery` 0..1, `pull` (as a
+sight), `rangers` and `rangers_wanted` (jobs on its park building, paid by the city), `lookouts`
+and `lookouts_at`, `cabins`, `cabins_at` and `cabin_guests`, `campgrounds`, `visitor_centre`,
+`car_park`, `visitors_today`/`_yesterday`, `tourists_today`, `entry_fee`, `cabin_fee`,
+`fees_today`/`_yesterday`/`_total`) and `campgrounds` (`pitches`, `camper_pitches`, `taken`,
+`free`, `locals_tonight`, `tourists_tonight`, `guests_last_night`, `night_fee`,
+`takings_today`/`_yesterday`/`_total`, `campfires_now`, `campfire_ban`, `in_national_park`).
+`wild_fire {at: [x, y]}` (dev) starts a brush fire there as if a campfire of the nearest
+campground got away; the fire service answers it as a fire incident.
+
+A campground is `place {kind: "campground", at}` (Build > Attractions): refused unless its plot is
+within 8 m of a footpath or a nature park's trail. A National Park is painted with the Zone tool
+(`tool {name: "zone", kind: "national_park"}`, or `paint {land_use: "national_park", ...}`): a
+nature park that is protected land (only campgrounds are placed on it; only park roads, a lane
+each way (an ordinary two-lane street counts as one; wider roads and railways are refused), and
+trails cross it). `cabin_fee` is a cabin's night; it sleeps two, so each tourist pays half.
+`status.render.rocks`: the rock formations drawn (`formations`, `pieces`, `far_pieces`, `tiles`,
+`kinds`, `samples`), and `placements` / `scans`: how often the rocks were placed on the clear
+ground (each road, zone or lot edit) and how often the whole map was scanned for them (a new or
+changed land) since the start. `status.render.wild`: `static_meshes`, `camp_meshes`, `flames`. `inspect {building}` has `campground` and `national_park` (the
+same rows as `wild`) for a campground or any park building of a National Park.
 
 ### Life under the raised roads [r5-layered]
 

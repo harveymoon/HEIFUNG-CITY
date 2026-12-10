@@ -19,6 +19,8 @@
 /// [sound] The mixer, the beds' readout, WAV captures.
 /// [airport] Airports: the list, placing one, the inspector card.
 mod airports;
+/// [r34-offroad] Gravel roads, dirt tracks and the military base.
+mod offroad;
 mod audio;
 mod ctx;
 mod dispatch;
@@ -112,6 +114,8 @@ pub use report::{alerts as city_alerts, Alert as CityAlert};
 mod road;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
 mod shore;
+// [r34-wild] campgrounds, National Parks, brush fires
+mod wild;
 /// [dams] (H1) Hydro dam walls.
 mod dams;
 // [r4-tiles] Land for sale.
@@ -158,7 +162,7 @@ use window::WindowRequests;
 
 pub use inspect::{selected_detail, selection_json_brief};
 /// A key as the API writes ids ("12:1"), and a tick as `{tick, day, time}`.
-pub use view::{key_str, tick_time as tick_time_json};
+pub use view::{key_from, key_str, tick_time as tick_time_json};
 
 const DEFAULT_PORT: u16 = 4817;
 

@@ -14,7 +14,10 @@ fn buildings_tool_categories_hold_every_placeable_once() {
             assert!(!seen.contains(&p), "{p:?} listed twice");
             // [tolls] A toll booth is no building: its collectors are in the upkeep.
             let staffed = p.jobs() > 0 || matches!(p, Placeable::Toll(_));
-            assert!(p.cost() > 0.0 && p.upkeep() > 0.0 && staffed, "{p:?} has no cost, upkeep or jobs");
+            // [r34-offroad] The military base is the forces' to run: it pays
+            // the city a fee instead of costing upkeep.
+            let upkeep = p.upkeep() > 0.0 || p == Placeable::MilitaryBase;
+            assert!(p.cost() > 0.0 && upkeep && staffed, "{p:?} has no cost, upkeep or jobs");
             seen.push(p);
         }
     }
@@ -27,8 +30,9 @@ fn buildings_tool_categories_hold_every_placeable_once() {
     assert!(crate::tolls::TollSize::OFFERED.iter().all(|&t| BuildCategory::Transit.items().contains(&Placeable::Toll(t))), "toll booths under Transit");
     assert!(seen.contains(&Placeable::Rail(RailFacility::Station)) && seen.contains(&Placeable::Rail(RailFacility::FreightYard)));
     assert!(seen.contains(&Placeable::Dock(PortKind::ShippingPort)) && seen.contains(&Placeable::Dock(PortKind::FerryTerminal)), "docks live under Water");
-    // [attractions] the monument, the stadium and the ten landmarks
-    assert_eq!(BuildCategory::Attractions.items().len(), 2 + ServiceKind::LANDMARKS.len());
+    // [attractions] the monument, the stadium and the ten landmarks,
+    // [r34-wild] and the campground
+    assert_eq!(BuildCategory::Attractions.items().len(), 3 + ServiceKind::LANDMARKS.len());
 }
 
 #[test]

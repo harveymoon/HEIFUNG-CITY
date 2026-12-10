@@ -98,6 +98,95 @@ pub enum RoadKind {
     Rail,
 }
 
+/// [r34-offroad] What a street is surfaced with (Harvey 2026-12-03:
+/// "gravel and offroads. only special trucks and off-road vehicles can ride
+/// on these roads they are bumpy and traffic moves slower. fancy districts
+/// cant zone on it."). Paved is every street before; a Gravel road or a
+/// Dirt track is a cheap rural way with no kerbs and no pavements, slow
+/// and bumpy, open only to off-road capable vehicles
+/// (`crate::vehicle::offroad_capable`), fronting only low-tier lots
+/// (`zoning::Parcel::track_only`). Kept per way in the plan
+/// (`World::way_surfaces`) and on each piece laid for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaySurface {
+    #[default]
+    Paved,
+    /// Graded gravel: crushed stone, two wheel ruts, dust in dry weather.
+    Gravel,
+    /// A dirt track: bare earth, deep ruts and a grass crown, mud in rain.
+    Dirt,
+}
+
+impl WaySurface {
+    pub const ALL: [WaySurface; 3] = [WaySurface::Paved, WaySurface::Gravel, WaySurface::Dirt];
+
+    pub fn is_paved(&self) -> bool {
+        *self == WaySurface::Paved
+    }
+
+    /// Gravel or dirt: an off-road way.
+    pub fn is_track(self) -> bool {
+        self != WaySurface::Paved
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            WaySurface::Paved => "paved",
+            WaySurface::Gravel => "gravel",
+            WaySurface::Dirt => "dirt",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WaySurface::Paved => "Paved",
+            WaySurface::Gravel => "Gravel road",
+            WaySurface::Dirt => "Dirt track",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<WaySurface> {
+        let s = s.trim().to_ascii_lowercase();
+        match s.as_str() {
+            "paved" | "asphalt" | "street" => Some(WaySurface::Paved),
+            "gravel" | "gravel road" => Some(WaySurface::Gravel),
+            "dirt" | "dirt track" | "track" | "offroad" | "off-road" => Some(WaySurface::Dirt),
+            _ => None,
+        }
+    }
+
+    /// The speed limit on it, m/s: 40 km/h on gravel, 25 km/h on dirt (a
+    /// paved street's is `traffic::ROAD_SPEED`, 47 km/h).
+    pub fn speed_limit(self) -> Option<f32> {
+        match self {
+            WaySurface::Paved => None,
+            WaySurface::Gravel => Some(40.0 / 3.6),
+            WaySurface::Dirt => Some(25.0 / 3.6),
+        }
+    }
+
+    /// How rough it rides (`traffic::Lane::rough`, 0..1): drivers keep
+    /// under the limit and the bodies bob (`road_wear::slow_factor`).
+    pub fn roughness(self) -> f32 {
+        match self {
+            WaySurface::Paved => 0.0,
+            WaySurface::Gravel => 0.35,
+            WaySurface::Dirt => 0.6,
+        }
+    }
+}
+
+/// [r34-offroad] Paving a gravel road or a dirt track into a street, per
+/// metre of way and lane: the base course made good, kerbs, pavements,
+/// asphalt and drains. (Drawing any street is free, a track as a paved
+/// one; a track is cheap to keep: the road crews never resurface it,
+/// `road_wear`. Paving keeps the lots and buildings along the way, which
+/// pulling it up and drawing a street again would not.)
+pub const PAVE_COST_PER_M_LANE: f32 = 55.0;
+/// [r34-offroad] The half shoulder a gravel road keeps beyond its lanes (a
+/// dirt track has none): a paved street's is `SHOULDER`.
+pub const TRACK_SHOULDER: f32 = 0.5;
+
 /// Half the corridor of a single track: ballast shoulder to ballast shoulder.
 pub const RAIL_HALF_WIDTH: f32 = 2.4;
 /// Half the width of a path, in metres.
@@ -166,6 +255,10 @@ pub struct Segment {
     /// laid before it was kept until `World::after_load` fills it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub way: Option<u64>,
+    /// [r34-offroad] Its surface (`WaySurface`): paved, or a gravel road or
+    /// dirt track, as its way was drawn (`World::way_surfaces`).
+    #[serde(default, skip_serializing_if = "WaySurface::is_paved")]
+    pub surface: WaySurface,
 }
 
 impl Segment {
@@ -262,6 +355,9 @@ pub struct RoadNetwork {
     /// [r25-roadfix] The plan's way being laid (`Segment::way`).
     #[serde(skip)]
     pub laying_way: Option<u64>,
+    /// [r34-offroad] The surface of the way being laid (`Segment::surface`).
+    #[serde(skip)]
+    pub laying_surface: WaySurface,
     /// [r25-site2] Roads of the plan that could not be laid (a point not on
     /// the map, a line that grew without bound while it was eased): one
     /// line each, for the plan's warnings. Not saved.
@@ -284,9 +380,39 @@ pub struct RoadNetwork {
     /// for a network laid otherwise (a load) or unchanged by an implement.
     #[serde(skip)]
     pub changed: std::sync::Arc<RoadDiff>,
+    /// [r34-offroad] `has_tracks`, worked out once per count of pieces.
+    #[serde(skip)]
+    tracks_seen: TrackCount,
+}
+
+/// [r34-offroad] The answer of `RoadNetwork::has_tracks` and the count of
+/// pieces it was worked out for: `(pieces + 1) << 1 | any`, 0 for not yet.
+/// A piece's surface is set only when it is pushed (`link`, a split
+/// copying its parent's), so the answer holds while the count does.
+#[derive(Debug, Default)]
+struct TrackCount(std::sync::atomic::AtomicU64);
+
+impl Clone for TrackCount {
+    fn clone(&self) -> Self {
+        Self(std::sync::atomic::AtomicU64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))
+    }
 }
 
 impl RoadNetwork {
+    /// [r34-offroad] Is any piece (alive or not) a gravel road or dirt
+    /// track? The frontage checks skip their edge scan when none is.
+    pub fn has_tracks(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n = self.segments.len() as u64 + 1;
+        let seen = self.tracks_seen.0.load(Relaxed);
+        if seen >> 1 == n {
+            return seen & 1 == 1;
+        }
+        let any = self.segments.iter().any(|s| s.is_track());
+        self.tracks_seen.0.store(n << 1 | any as u64, Relaxed);
+        any
+    }
+
     /// The segment index, built if a change dropped it. Items are segment
     /// indices; dead segments get an empty box and are never returned.
     fn grid(&self) -> &Grid {

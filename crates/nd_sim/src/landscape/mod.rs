@@ -24,6 +24,7 @@ use slotmap::SlotMap;
 use std::sync::OnceLock;
 
 mod built_ground;
+pub mod cliffs;
 pub mod far;
 mod features;
 mod generate;

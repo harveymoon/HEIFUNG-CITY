@@ -137,6 +137,13 @@ fn pick_on_ray(sim: &Sim, click: &Click) -> Option<Selection> {
             }
         }
     }
+    // [r34-builders] A tower crane (its mast or jib) or an excavator, ahead
+    // of a building behind it.
+    if let Some((tm, m)) = crate::machine_select::pick_ray(w, o, d).filter(|(t, _)| *t < ground_t + 2.0) {
+        if air.is_none_or(|(ta, _)| tm < ta) && bld.is_none_or(|(tb, _)| tm < tb + 1.0) {
+            return Some(Selection::Machine(m));
+        }
+    }
     match (air, bld) {
         (Some((ta, a)), Some((tb, _))) if ta <= tb => Some(Selection::Drone(a)),
         (Some((_, a)), None) => Some(Selection::Drone(a)),
@@ -348,6 +355,23 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .filter_map(|(id, c)| person_distance(w, id, c, f, p, ray, reach.person_r).map(|d| (d, id)))
         .filter(|(d, _)| *d < reach.person_r)
         .min_by(|a, b| a.0.total_cmp(&b.0));
+    // [r34-builders] A site's or a clean-up's crew at work, where they are
+    // drawn (inside the job to the sim).
+    let person = if reach.small {
+        let crew = crate::machine_select::crew_spots(w).into_iter().filter_map(|(id, (at, _))| {
+            let d = match ray {
+                Some((o, dir)) if dir.y.abs() > 1e-4 => {
+                    let feet = w.surface_height(at);
+                    ray_to_figure(o, dir, at, feet, feet + FIGURE_HEIGHT)
+                }
+                _ => at.distance(p),
+            };
+            (d < reach.person_r).then_some((d, id))
+        });
+        person.into_iter().chain(crew).min_by(|a, b| a.0.total_cmp(&b.0))
+    } else {
+        person
+    };
     // [camera] Pavement delivery robots: small, so a click must be close,
     // and nearer than any car or person it might be standing by.
     let bot = w
@@ -410,6 +434,10 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((_, vid)) = parked {
         return Selection::Parked(vid);
+    }
+    // [r34-builders] A clean-up's fenced dig.
+    if let Some(m) = crate::machine_select::pick_ground(w, p) {
+        return Selection::Machine(m);
     }
     // [road-inspect] The street piece under the pointer (not in a junction).
     if let Some(sid) = crate::road_select::pick(w, p, depth) {

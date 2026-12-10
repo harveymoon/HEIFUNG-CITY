@@ -201,6 +201,10 @@ impl World {
                 }
             }
         }
+        // [r34-wild] Only park roads and trails cross a National Park.
+        if let Some(why) = self.national_park_road_refusal(points, levels, spec) {
+            return Some(why);
+        }
         self.crossing_refusal(points, levels, spec, &[])
     }
 

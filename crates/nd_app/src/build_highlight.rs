@@ -96,11 +96,15 @@ impl Family {
             Placeable::ParkingLot(_) => Family::Parking,
             // [bike-parking]
             Placeable::BikePark(_) => Family::Parking,
+            // [r34-wild]
+            Placeable::Campground => Family::Attraction,
             Placeable::CargoHub => Family::Freight,
             Placeable::Rail(_) => Family::Rail,
             Placeable::Dock(_) => Family::Water,
             // [airport]
             Placeable::Airport(_) => Family::Air,
+            // [r34-offroad] The base outlines with the air family (its helipads).
+            Placeable::MilitaryBase => Family::Air,
             Placeable::Toll(_) => return None,
         })
     }
@@ -525,6 +529,7 @@ fn compute_from(w: &World, sel: &HighlightSel, all: &[Placeable], area_kinds: &[
             Placeable::Battery(_) => b.battery.as_ref().map(|bat| format!("{:.0} MWh", bat.charge_mwh)),
             Placeable::ParkingLot(_) => Some(format!("{} / {} spaces", b.parking_used, b.parking_capacity)),
             Placeable::BikePark(_) => w.bike_racks_of(id).first().map(|r| format!("{} / {} bikes", r.used, r.capacity)),
+            Placeable::Campground => w.campground_report(id).map(|r| format!("{} / {} pitches", r.taken, r.pitches)),
             _ => None,
         };
         view.marked.push(Marked { id, lot: b.lot, at: lot.center, roof: b.floors as f32 * 3.6 + 4.0, family, level, name: b.name.clone(), label });

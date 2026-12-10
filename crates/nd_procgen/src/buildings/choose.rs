@@ -99,6 +99,8 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         // [bike-parking] The city's bike parks.
         _ if extras.bike_park == Some(nd_sim::bike_parking::BikeParkSize::Small) => Style::BikePark,
         _ if extras.bike_park == Some(nd_sim::bike_parking::BikeParkSize::Large) => Style::BikeShelter,
+        // [r34-wild] a campground
+        _ if extras.campground => Style::Campground,
         _ if extras.cable => Style::CableStation,
         _ if extras.depot => Style::BusDepot,
         _ if extras.port == Some(nd_sim::ports::PortKind::ShippingPort) => Style::ShippingPort,

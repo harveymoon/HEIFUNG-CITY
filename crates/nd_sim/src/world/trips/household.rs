@@ -523,6 +523,7 @@ impl World {
             self.economy.emigrated_total += 1;
             match why {
                 crate::economy::LeaveReason::Unhappy => self.economy.emigrated_unhappy += 1,
+                crate::economy::LeaveReason::NoWork => self.economy.emigrated_no_work += 1,
                 r => self.economy.emigrated_by[r.index()] += 1,
             }
         }
@@ -663,6 +664,8 @@ impl World {
         let transit_used = p.trips[TripMode::Bus.index()] + p.trips[TripMode::Train.index()] + p.trips[TripMode::Subway.index()] > 0.3;
         let cheap_car = self.citizens[m].car.and_then(|v| self.vehicles.cars.get(v)).is_some_and(|v| v.model.class == VehicleClass::Cheap);
         let wants = VehicleModel::for_owner(c.income, c.age, crate::vehicle::hedonism_of(c.seed), &mut crate::vehicle::model_rng(c.seed, today + 2));
+        // [r34-offroad] Home up a track: a car that can drive it.
+        let wants = if self.home_on_track(c.home) { wants.for_tracks() } else { wants };
         // [carlife] A car bought or sold lately is kept (or done without)
         // a while before it is traded again.
         let settled = p.wheels_day > 0 && today + 1 < p.wheels_day + WHEELS_HOLD_DAYS;

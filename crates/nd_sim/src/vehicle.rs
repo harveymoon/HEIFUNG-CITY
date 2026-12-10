@@ -218,6 +218,10 @@ pub enum Livery {
     Fashion,
     /// [r17-goods] A nuclear convoy's escort: dark blue, a light bar.
     Escort,
+    /// [r34-offroad] The military base's lorries and utility vehicles
+    /// (`crate::military`): drab olive, a canvas tilt, black bumpers, no
+    /// insignia (fictional, story-neutral).
+    Military,
 }
 
 impl Livery {
@@ -563,6 +567,18 @@ impl VehicleModel {
         m
     }
 
+    /// [r34-offroad] The car a household up a gravel road or dirt track
+    /// buys instead (the hybrid rule: the resident decides; a sedan cannot
+    /// get home): an ordinary car becomes a pickup for the poor, an SUV
+    /// otherwise; a bike or an off-road car stays as it is.
+    pub fn for_tracks(mut self) -> Self {
+        if !self.body.two_wheeler() && !offroad_capable(VehicleRole::Private, self.body) {
+            self.body = if self.class == VehicleClass::Cheap { BodyType::Pickup } else { BodyType::Suv };
+            self.tuned = false;
+        }
+        self
+    }
+
     /// [r25-flagsb] (PT30-16, Harvey: "why does a cement mixer 'drive back
     /// empty' to a cargo hub") A mixer lorry carries ready-mix from a
     /// batching plant (in town, or the one out of town a site is supplied
@@ -869,6 +885,9 @@ pub enum VehicleRole {
     /// Anything else (a street-takeover outsider, a vehicle another system
     /// tracks by car id).
     Other,
+    /// [r34-offroad] A lorry or utility vehicle of the military base's motor
+    /// pool (`crate::military`): on a run into town and back, or in a convoy.
+    Military,
 }
 
 impl VehicleRole {
@@ -894,6 +913,7 @@ impl VehicleRole {
             VehicleRole::CityOut => "city",
             VehicleRole::Convoy => "convoy",
             VehicleRole::MotoPack => "moto",
+            VehicleRole::Military => "military",
         }
     }
 
@@ -918,8 +938,21 @@ impl VehicleRole {
             VehicleRole::Airport => "Airport car",
             VehicleRole::Fan => "Away fan's car",
             VehicleRole::MotoPack => "Moto pack rider",
+            VehicleRole::Military => "Military vehicle",
         }
     }
+}
+
+/// [r34-offroad] May a vehicle of `role` with this `body` drive gravel roads
+/// and dirt tracks (`roads::WaySurface`)? The one rule (Harvey 2026-12-03:
+/// "only special trucks and off-road vehicles can ride on these roads"):
+/// 4x4s, pickups and SUVs (the cyber-truck too), farm and quarry lorries
+/// (tippers, flatbeds, mixers), tow trucks, the emergency services' units
+/// and the military's. Ordinary cars, vans, buses, semis and bikes route
+/// round them (`traffic::Detour::offroad`).
+pub fn offroad_capable(role: VehicleRole, body: BodyType) -> bool {
+    matches!(role, VehicleRole::Emergency | VehicleRole::Military)
+        || matches!(body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck | BodyType::Tipper | BodyType::Flatbed | BodyType::Mixer | BodyType::TowTruck | BodyType::HeavyTow)
 }
 
 /// What a vehicle on the road is doing beyond driving its route. The

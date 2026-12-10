@@ -131,10 +131,13 @@ pub enum AttractionKind {
     /// [cable] A scenic cable car line: its top station is the sight, and
     /// visitors ride it for the view. Appended.
     CableCar,
+    /// [r34-wild] A National Park: its scenery is the sight, seen from its
+    /// lookouts. Appended.
+    NationalPark,
 }
 
 impl AttractionKind {
-    pub const ALL: [AttractionKind; 28] = [
+    pub const ALL: [AttractionKind; 29] = [
         AttractionKind::Monument,
         AttractionKind::Stadium,
         AttractionKind::Park,
@@ -163,6 +166,7 @@ impl AttractionKind {
         AttractionKind::FanLibrary,
         AttractionKind::CultureHouse,
         AttractionKind::CableCar,
+        AttractionKind::NationalPark,
     ];
 
     /// [attractions] The landmark a sight of this kind is.
@@ -208,6 +212,7 @@ impl AttractionKind {
             AttractionKind::Coast => "waterfront",
             AttractionKind::Beach => "beach",
             AttractionKind::CableCar => "cable car",
+            AttractionKind::NationalPark => "national park",
             k => k.landmark().map_or("landmark", |s| s.label()),
         }
     }

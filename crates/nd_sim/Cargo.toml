@@ -564,3 +564,7 @@ required-features = ["probes"]
 [[example]]
 name = "r33_edit_probe"
 required-features = ["probes"]
+
+[[example]]
+name = "r34_builders_probe"
+required-features = ["probes"]

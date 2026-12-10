@@ -72,6 +72,10 @@ pub struct Lane {
     pub uturn: bool,
     /// [r2-traffic] A connector round a dead end's turning circle.
     pub turnaround: bool,
+    /// [r34-offroad] A lane of a gravel road or dirt track: only off-road
+    /// capable vehicles route along it, others only to or from a place on
+    /// it (`Detour::offroad`, `routing::track_step`).
+    pub track: bool,
 }
 
 /// [tolls] A toll booth on a lane: where along it, what it charges and how
@@ -102,7 +106,7 @@ impl Lane {
             cum.push(cum.last().expect("starts with 0.0") + w[0].distance(w[1]));
         }
         let length = *cum.last().expect("starts with 0.0");
-        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false }
+        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false }
     }
 
     pub fn is_connector(&self) -> bool {

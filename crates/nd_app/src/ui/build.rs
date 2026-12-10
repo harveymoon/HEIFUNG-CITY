@@ -24,7 +24,7 @@ use crate::tools::{Tool, ToolState, TransitMode, ROAD_PRESETS};
 /// is drawn (in the options): a lane or an avenue is a street of 1 or 3
 /// lanes each way, a highway ramp a one-way road of one lane, a tunnel any
 /// road deep enough. The special roads stamp a layout of their own.
-const ROADS: [&str; 7] = ["Path", "Street", "On-ramp", "Highway", "Interchange", "Roundabout", "Crosswalk"];
+const ROADS: [&str; 9] = ["Path", "Street", "On-ramp", "Highway", "Gravel road", "Dirt track", "Interchange", "Roundabout", "Crosswalk"];
 
 /// A section of the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +93,9 @@ pub enum Item {
     /// [r19-nature] Paint nature parks: the ground left as it lies, trails,
     /// woodland and a viewpoint (the Zone tool, a park sub-zone).
     NaturePark,
+    /// [r34-wild] Paint a National Park: protected nature with lookouts,
+    /// cabins, a visitor centre and rangers (the Zone tool, a park sub-zone).
+    NationalPark,
     /// Paint districts (the District tool).
     District,
     /// Anything the Buildings tool places (services at their middle tier;
@@ -117,6 +120,7 @@ impl Item {
             Item::Zone(LandUse::Park) => "Park".into(),
             Item::Beach => "Public beach".into(),
             Item::NaturePark => "Nature park".into(),
+            Item::NationalPark => "National Park".into(),
             Item::Zone(lu) => lu.label().to_string(),
             Item::District => "Paint districts".into(),
             // [plant-groups] Solar and wind are sized to the lot: no flat MW
@@ -186,6 +190,8 @@ fn transit_group(p: Placeable) -> &'static str {
         Placeable::CargoHub => "Freight",
         // [airport]
         Placeable::Airport(_) => "Air",
+        // [r34-offroad]
+        Placeable::MilitaryBase => "Military",
         _ => "Other",
     }
 }
@@ -267,6 +273,7 @@ fn make_groups(cat: Cat) -> Vec<Group> {
             add("Parks", Item::Zone(LandUse::Park));
             add("Parks", Item::Beach);
             add("Parks", Item::NaturePark);
+            add("Parks", Item::NationalPark);
         }
         Cat::Districts => add("Districts", Item::District),
         Cat::Transit => {
@@ -316,6 +323,8 @@ pub fn current_item(t: &ToolState) -> Option<Item> {
         }),
         Tool::Zone => Some(if t.beach && t.land_use == LandUse::Park {
             Item::Beach
+        } else if t.nature && t.national && t.land_use == LandUse::Park {
+            Item::NationalPark
         } else if t.nature && t.land_use == LandUse::Park {
             Item::NaturePark
         } else {
@@ -343,7 +352,7 @@ fn cat_of(item: Item) -> Cat {
         Item::Road(_) => Cat::Roads,
         Item::Track | Item::RailPiece(_) => Cat::Rail,
         Item::Zone(LandUse::Park) => Cat::Parks,
-        Item::Beach | Item::NaturePark => Cat::Parks,
+        Item::Beach | Item::NaturePark | Item::NationalPark => Cat::Parks,
         Item::Zone(_) => Cat::Zoning,
         Item::District => Cat::Districts,
         Item::BusLines | Item::MetroLines | Item::CableLines => Cat::Transit,
@@ -355,7 +364,7 @@ fn cat_of(item: Item) -> Cat {
 pub fn activate(item: Item, t: &mut ToolState) {
     let tool = match item {
         Item::Road(_) | Item::Track => Tool::Road,
-        Item::Zone(_) | Item::Beach | Item::NaturePark => Tool::Zone,
+        Item::Zone(_) | Item::Beach | Item::NaturePark | Item::NationalPark => Tool::Zone,
         Item::District => Tool::District,
         Item::Place(_) => Tool::Buildings,
         Item::RailPiece(_) => Tool::Rail,
@@ -389,18 +398,28 @@ pub fn activate(item: Item, t: &mut ToolState) {
             t.unzone = false;
             t.beach = false;
             t.nature = false;
+            t.national = false;
         }
         Item::Beach => {
             t.land_use = LandUse::Park;
             t.unzone = false;
             t.beach = true;
             t.nature = false;
+            t.national = false;
         }
         Item::NaturePark => {
             t.land_use = LandUse::Park;
             t.unzone = false;
             t.beach = false;
             t.nature = true;
+            t.national = false;
+        }
+        Item::NationalPark => {
+            t.land_use = LandUse::Park;
+            t.unzone = false;
+            t.beach = false;
+            t.nature = true;
+            t.national = true;
         }
         Item::District => {}
         Item::Place(p) => {
@@ -1119,6 +1138,11 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
             icons::road(painter, r, RoadKind::Street, 2, 2, col);
             painter.rect_stroke(r.shrink(r.width() * 0.08), r.width() * 0.3, egui::Stroke::new(1.5, Color32::from_rgb(170, 160, 150)), egui::StrokeKind::Inside);
         }
+        Item::Road(label) if crate::tools::track_type(label).is_some() => {
+            // [r34-offroad] A two-lane road in gravel's or dirt's colour.
+            let dirt = if label.starts_with("Dirt") { Color32::from_rgb(150, 112, 70) } else { Color32::from_rgb(168, 160, 142) };
+            icons::road(painter, r, RoadKind::Street, 1, 1, dirt);
+        }
         Item::Road(label) => {
             if let Some((k, f, b, _)) = crate::tools::preset_values(label) {
                 icons::road(painter, r, k, f, b, col);
@@ -1139,6 +1163,19 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
             let top = egui::pos2(inner.center().x - inner.width() * 0.1, inner.min.y + inner.height() * 0.2);
             painter.line_segment([top, egui::pos2(top.x, inner.center().y + inner.height() * 0.1)], egui::Stroke::new(1.5, Color32::from_gray(60)));
             painter.circle_filled(top, inner.width() * 0.2, Color32::from_rgb(230, 70, 60));
+        }
+        Item::NationalPark => {
+            // A red cliff under a pale sky, a pine at its foot.
+            let inner = r.shrink(r.width() * 0.12);
+            let (l, rr, t, bt) = (inner.min.x, inner.max.x, inner.min.y, inner.max.y);
+            let mesa = vec![egui::pos2(l, bt), egui::pos2(l + inner.width() * 0.12, t + inner.height() * 0.3), egui::pos2(l + inner.width() * 0.62, t + inner.height() * 0.3), egui::pos2(rr, bt)];
+            painter.add(egui::Shape::convex_polygon(mesa, Color32::from_rgb(170, 84, 48), egui::Stroke::NONE));
+            for k in 1..4 {
+                let y = t + inner.height() * (0.3 + 0.17 * k as f32);
+                painter.line_segment([egui::pos2(l + inner.width() * 0.08, y), egui::pos2(l + inner.width() * (0.66 + 0.1 * k as f32), y)], egui::Stroke::new(1.0, Color32::from_rgb(120, 58, 34)));
+            }
+            let pine = vec![egui::pos2(rr - inner.width() * 0.2, t + inner.height() * 0.35), egui::pos2(rr - inner.width() * 0.05, bt), egui::pos2(rr - inner.width() * 0.35, bt)];
+            painter.add(egui::Shape::convex_polygon(pine, Color32::from_rgb(40, 82, 52), egui::Stroke::NONE));
         }
         Item::NaturePark => {
             // A green hill, a trail zig-zagging up it, two dark trees.
@@ -1265,6 +1302,11 @@ fn live(ui: &mut egui::Ui, p: &mut UiCtx, item: Item) {
             out.push(("beaches", format!("{n} ({open} open and reachable) · {} on the sand now", w.shore.bathers())));
         }
         Item::NaturePark => out.push(("nature park plots", format!("{}", w.lots.values().filter(|l| l.shore.nature).count()))),
+        Item::NationalPark => {
+            out.push(("national parks", format!("{} ({} plots)", w.wild.parks.len(), w.lots.values().filter(|l| l.shore.national).count())));
+            out.push(("fees", format!("${:.0} entry, ${:.0} a cabin night (two beds, ${:.2} each), to the city", nd_sim::wild::ENTRY_FEE, nd_sim::wild::CABIN_FEE, nd_sim::wild::CABIN_FEE * 0.5)));
+            out.push(("protected", "no building but campgrounds; only park roads (a lane each way) and trails".to_string()));
+        }
         Item::BusLines => {
             let t = &w.economy.transit;
             out.push(("network", format!("{} lines · {} depots for {} buses", w.transit.routes.len(), t.depots, t.depot_capacity)));
@@ -1438,6 +1480,11 @@ pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
             out.push(("spaces", format!("one per {m2:.0} m² of plot{}", if s.surface() { "" } else { " on every deck" })));
             out.push(("fee", format!("${:.2} a visit (you can change it)", s.default_price())));
         }
+        Placeable::Campground => {
+            out.push(("pitches", format!("one per {:.0} m² of plot, up to {}", nd_sim::wild::PITCH_AREA, nd_sim::wild::MAX_PITCHES)));
+            out.push(("fee", format!("${:.0} a pitch a night, to the city", nd_sim::wild::NIGHT_FEE)));
+            out.push(("needs", "a walking path or trail beside it".to_string()));
+        }
         Placeable::BikePark(s) => {
             let a = s.min_area() * 3.0;
             out.push(("racks", format!("about {} bikes on {a:.0} m²", s.capacity_for(a))));
@@ -1454,6 +1501,13 @@ pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
             out.push(("port or yard", format!("one within {:.0} m unloads straight in", h::SIDING_REACH)));
             out.push(("road imports", format!("{:.0}% cheaper", (1.0 - h::ROAD_IMPORT_FACTOR) * 100.0)));
             out.push(("exports", format!("{:.0}% more", (h::EXPORT_BONUS - 1.0) * 100.0)));
+        }
+        Placeable::MilitaryBase => {
+            use nd_sim::military as m;
+            out.push(("site", format!("{:.0} × {:.0} m behind a street, growing to {:.0} × {:.0} m", m::STEPS[0].1, m::STEPS[0].2, m::STEPS[3].1, m::STEPS[3].2)));
+            out.push(("jobs", format!("{} to {} townspeople, paid by the forces", m::JOBS[0], m::JOBS[3])));
+            out.push(("fee", format!("${:.0} to ${:.0} a day to the city", m::FEE_PER_DAY[0], m::FEE_PER_DAY[3])));
+            out.push(("noise", format!("land value down within {:.0} to {:.0} m", m::NOISE_REACH + m::NOISE_REACH_STEP, m::NOISE_REACH + 4.0 * m::NOISE_REACH_STEP)));
         }
         Placeable::Airport(s) => {
             let (l, d) = s.size();

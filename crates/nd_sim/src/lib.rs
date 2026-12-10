@@ -19,6 +19,8 @@ pub mod builders;
 pub mod catalogue;
 /// [airport] Airports: runways, flights to towns off the map, air cargo.
 pub mod airport;
+/// [r34-offroad] The military base: its steps, footprint, motor pool and events.
+pub mod military;
 pub mod citizens;
 pub mod clock;
 /// [committee] The mayor's AI committee: pool, seats, alerts, proposals.
@@ -133,6 +135,8 @@ pub mod testkit {
 pub mod services;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
 pub mod shore;
+/// [r34-wild] Campgrounds, National Parks and wildfire.
+pub mod wild;
 /// Street names: chains of segments named once and kept across rebuilds.
 pub mod streets;
 /// [events] Street races and warehouse raves.

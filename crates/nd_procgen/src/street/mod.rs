@@ -32,6 +32,7 @@ mod rail_path;
 mod road_signs;
 mod runs;
 mod signals;
+mod track;
 mod tunnel;
 #[cfg(test)]
 mod arrow_tests;
@@ -54,6 +55,8 @@ use rail_path::*;
 use runs::*;
 pub use signals::*;
 pub use tunnel::*;
+pub use track::track_colours;
+use track::track_run;
 use crate::depth::{ASPHALT_Y, KERB_H, MARK_Y};
 use junction::{cul_de_sac, gore_ramp, mouths, pad_node, Mouth};
 

@@ -56,6 +56,8 @@ mod rv_select;
 mod truck_select;
 /// [r18-water] Private boats as things to select.
 mod boat_select;
+/// [r34-builders] Site machines and site crews to select.
+mod machine_select;
 /// [K34] A shipping container selected.
 mod box_select;
 mod remote;

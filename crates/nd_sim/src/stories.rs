@@ -266,6 +266,13 @@ pub enum Story {
 }
 
 impl Story {
+    /// [r34-offroad] The upmarket stories (Harvey 2026-12-03: "fancy
+    /// districts cant zone on it"): no lot in their districts zones along a
+    /// gravel road or dirt track (`World::track_refusal`).
+    pub fn upmarket(self) -> bool {
+        matches!(self, Story::FoundersCampus | Story::AfterglowMile | Story::EmpireDistrict | Story::NeoTokyoHeights | Story::Promenade)
+    }
+
     /// [r4-leisure] The nightlife stories: commercial land on auto there
     /// leans to the leisure sub-zone.
     pub fn is_nightlife(self) -> bool {

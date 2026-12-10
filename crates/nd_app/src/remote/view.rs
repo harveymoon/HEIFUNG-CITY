@@ -255,6 +255,7 @@ pub fn selection(w: &World, sel: Selection) -> Value {
         Selection::FoodTruck(id) => json!({ "kind": "food_truck", "id": key_str(id), "label": crate::truck_select::title(w, id) }),
         Selection::Boat(id) => json!({ "kind": "boat", "id": key_str(id), "label": crate::boat_select::title(w, id), "doing": crate::boat_select::doing(w, id) }),
         Selection::Box(id) => json!({ "kind": "box", "id": key_str(id), "label": crate::box_select::title(w, id) }),
+        Selection::Machine(m) => json!({ "kind": "machine", "id": crate::machine_select::key(m), "label": crate::machine_select::title(w, m) }),
         Selection::Metro(id) => json!({ "kind": "metro_train", "id": key_str(id), "headcode": crate::train_select::metro_code(id), "line": w.subway.trains.get(id).and_then(|t| w.subway.lines.get(t.line)).map(|l| l.name.clone()) }),
     }
 }
@@ -675,6 +676,9 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     v["use"] = json!(b.land_use.label());
     // [bike-parking] its racks, loops and bike park places
     v["bike_racks"] = bike_racks_json(w, id);
+    // [r34-wild] a campground's pitches and nights; a National Park's books
+    v["campground"] = super::wild::campground_json(w, id);
+    v["national_park"] = w.national_park_of(id).or_else(|| w.wild.parks.contains_key(&id).then_some(id)).map_or(Value::Null, |a| super::wild::park_json(w, a));
     // [r18-jobs] growing in place while it trades
     v["extension"] = b.extension.map_or(Value::Null, |x| json!({ "active": x.active, "floors": x.floors, "started_day": x.started_tick / 1440 + 1, "done_day": x.done_tick / 1440 + 1, "done_total": x.done_total }));
     // [tenants] the businesses renting units here, the units, and the building a tenant rents in
@@ -1226,6 +1230,8 @@ pub fn placeable_key(p: nd_sim::Placeable) -> String {
         nd_sim::Placeable::CargoHub => "cargo_hub".to_string(),
         nd_sim::Placeable::Airport(s) => s.key().to_string(),
         nd_sim::Placeable::BikePark(s) => s.key().to_string(),
+        nd_sim::Placeable::Campground => "campground".to_string(),
+        nd_sim::Placeable::MilitaryBase => "military_base".to_string(),
     }
 }
 

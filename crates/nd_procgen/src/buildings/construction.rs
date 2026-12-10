@@ -600,6 +600,16 @@ pub struct CraneRig {
     pub head: Geometry,
     /// The site's seed: the rhythm of its lifts.
     pub seed: u64,
+    /// [r34-builders] Its sizes for the pick and the inspector: the slewing
+    /// ring's height and the jib's and counter-jib's lengths (m), and the
+    /// cab's middle in mast coordinates (its front left open for the
+    /// renderer's clear glass: `TowerCrane::clear_cab`).
+    pub mast_top: f32,
+    pub jib: f32,
+    pub counter: f32,
+    pub cab: Vec3,
+    /// [r34-builders] Its cab's front is open, for the renderer to glaze.
+    pub glazed: bool,
 }
 
 /// Lift cycle of a working crane, in working minutes (`SimClock::work_minutes`).
@@ -739,6 +749,8 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     let clear = if c.crane_clear > 0.0 && c.crane_clear + 3.0 <= height + CRANE_CLEAR_OVER { c.crane_clear + 3.0 } else { 0.0 };
     let mast_h = mast_h.max(clear);
     let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_h, jib_len);
+    // [r34-builders] A slewing crane's cab is glazed by the renderer.
+    crane.clear_cab = c.animated_cranes;
     // Counter-jib with its counterweights: 0.3 of the jib on every model
     // (9, 12 and 15 m), whole like the jib (it swings over the fence too);
     // a still one inside the fence.
@@ -807,7 +819,7 @@ pub(super) fn stand_crane(g: &mut Geometry, c: &Ctx, crane: &super::crane::Tower
     let d3 = f.dir3(dir);
     let yaw = d3.z.atan2(d3.x);
     if c.animated_cranes {
-        g.cranes.push(CraneRig { pos: pivot, yaw, head, seed });
+        g.cranes.push(CraneRig { pos: pivot, yaw, head, seed, mast_top: crane.mast_top, jib: crane.jib, counter: crane.counter, cab: crane.cab_centre(), glazed: crane.clear_cab });
     } else {
         g.append_transformed(&head, at, yaw);
     }

@@ -62,6 +62,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
     Migration { version: 17, name: "legacy ways keyed by laying rules", stage: Stage::Data, run: World::migrate_legacy_ways_keyed },
+    // [r34-builders] (lane block 26-29, renumbered 18-19 at merge)
+    Migration { version: 18, name: "contractors' crews on their books, one crew a site", stage: Stage::Data, run: World::migrate_contractor_crews },
+    Migration { version: 19, name: "clean-ups dug in working hours", stage: Stage::Data, run: World::migrate_cleanup_hours },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -236,6 +239,60 @@ impl World {
         self.settle_city_ground(&[], false);
     }
 
+    /// [r34-builders] Contractors from before the labour market: their crews
+    /// on the books are the staff they have (and the labourers an r31 site
+    /// past their crews hired at its gate, who join them: one crew a site,
+    /// no site hires labourers when a firm in town builds it), enough for
+    /// every site they have on, at most `MAX_CREWS`.
+    fn migrate_contractor_crews(&mut self) {
+        let mut sites: BTreeMap<BuildingId, Vec<BuildingId>> = BTreeMap::new();
+        for (id, b) in self.buildings.iter() {
+            if let Some(y) = b.construction.as_ref().and_then(|c| c.contract.as_ref()).and_then(|k| k.local()) {
+                sites.entry(y).or_default().push(id);
+            }
+        }
+        let yards: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && z.crews == 0)).map(|(id, _)| id).collect();
+        for y in yards {
+            let mine = sites.remove(&y).unwrap_or_default();
+            let mut hands: Vec<CitizenId> = Vec::new();
+            for s in &mine {
+                hands.extend(std::mem::take(&mut self.buildings[*s].workers));
+                self.buildings[*s].recompute_capacity();
+            }
+            let staff = self.buildings[y].workers.len() + hands.len();
+            let crews = (staff.div_ceil(crate::builders::CREW_SIZE as usize) as u16).max(mine.len() as u16).clamp(1, crate::builders::MAX_CREWS);
+            if let Some(z) = self.buildings[y].business_mut() {
+                z.crews = crews;
+            }
+            self.buildings[y].recompute_capacity();
+            for c in hands {
+                if self.citizens.get(c).is_none_or(|c| c.work.is_none()) {
+                    continue;
+                }
+                if self.buildings[y].workers.len() < self.buildings[y].jobs as usize {
+                    self.citizens[c].work = Some(y);
+                    self.buildings[y].workers.push(c);
+                    self.builders.trade.insert(c);
+                } else {
+                    self.citizens[c].work = None;
+                    self.citizens[c].income = GIG_INCOME;
+                }
+            }
+            for c in self.buildings[y].workers.clone() {
+                self.builders.trade.insert(c);
+            }
+        }
+    }
+
+    /// [r34-builders] A clean-up from before: dug round the clock, its hours
+    /// were the day's 24; the rest of its dig is in working hours now.
+    fn migrate_cleanup_hours(&mut self) {
+        for j in &mut self.cleanups {
+            let left = j.hours.saturating_sub(j.done) as f32;
+            j.hours = j.done + (left * crate::clock::WORK_HOURS_PER_DAY / 24.0).ceil() as u32;
+        }
+    }
+
     /// [pt-growth] (F8) Civic halls are two to five storeys (what their
     /// styles draw): an older save's taller ones are cut down to that,
     /// their staff kept about as they were.
@@ -386,7 +443,7 @@ impl World {
 mod tests {
     use super::*;
 
-    /// Versions rise by one per row from 2, so `SAVE_VERSION` is the last.
+    /// Versions rise row by row from 2, so `SAVE_VERSION` is the last.
     #[test]
     fn migrations_are_numbered_in_order() {
         for (i, m) in MIGRATIONS.iter().enumerate() {

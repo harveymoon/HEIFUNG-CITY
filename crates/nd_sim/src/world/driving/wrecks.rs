@@ -266,7 +266,8 @@ impl World {
                 })
                 .collect();
             lanes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
-            lanes.into_iter().find_map(|(l, s, _)| self.traffic.net.route_lanes(l, s, lane, goal_s))
+            // [r34-offroad] A recovery truck may take the tracks.
+            lanes.into_iter().find_map(|(l, s, _)| self.traffic.net.route_lanes_for(l, s, lane, goal_s, true))
         });
         let (route, company) = match from_yard {
             Some(r) => (r, company),
@@ -438,7 +439,7 @@ impl World {
         let mut yard = self.tow_company_near(pos);
         let to_yard = yard.and_then(|y| self.car_stop(y)).and_then(|(seg, p)| {
             let (gl, gs, _) = self.traffic.net.nearest_lane_on(seg, p)?;
-            self.traffic.net.route_lanes(lane, s, gl, gs)
+            self.traffic.net.route_lanes_for(lane, s, gl, gs, true)
         });
         // [services] Any exit it can reach: only the nearest road end was
         // tried, and with no route from the wreck to that one every wreck in
@@ -447,7 +448,7 @@ impl World {
             Some(r) => Some(r),
             None => {
                 yard = None;
-                self.any_exits(pos).into_iter().find_map(|(g, se)| self.traffic.net.route_lanes(lane, s, g, se))
+                self.any_exits(pos).into_iter().find_map(|(g, se)| self.traffic.net.route_lanes_for(lane, s, g, se, true))
             }
         };
         let Some((route, s0, s1)) = route else { return false };

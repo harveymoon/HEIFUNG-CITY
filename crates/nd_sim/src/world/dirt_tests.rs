@@ -331,15 +331,22 @@ fn a_cleanup_crew_digs_the_ground_out_over_a_few_days() {
     assert!((t - w.economy.treasury - q.cost).abs() < 1.0, "paid up front");
     assert_eq!(w.cleanups.len(), 1);
     assert!(w.cleanup_quote(spot + Vec2::new(10.0, 0.0), 60.0).unwrap_err().contains("already"));
+    // [r34-builders] A firm from out of town (no contractor in town) digs
+    // in the working day: nine hours a day.
+    assert!(!w.cleanups[0].firm.is_empty());
+    while !w.clock.is_work_hours() {
+        w.clock.tick += 60;
+    }
     // Half way: the middle is clean, the rim not yet.
-    for _ in 0..q.days * 12 {
+    let hours = q.days * 9;
+    for _ in 0..hours / 2 {
         w.hourly_cleanups();
     }
     let j = w.cleanups[0].clone();
     assert!(j.progress() > 0.45 && j.progress() < 0.55);
     assert_eq!(w.contamination.at(spot), 0.0, "dug out from the middle");
     assert!(w.contamination.within(spot, 80.0) > 0.0, "the rim is still to do");
-    for _ in 0..q.days * 12 {
+    for _ in 0..hours - hours / 2 + 1 {
         w.hourly_cleanups();
     }
     assert!(w.cleanups.is_empty(), "the crew has left");

@@ -164,6 +164,11 @@ fn building(p: Placeable, rules: &nd_procgen::BuildingRules, palette: &nd_procge
             let (w, d) = side(s.min_area());
             (w, d, LandUse::Commercial, s.floors())
         }
+        Placeable::Campground => {
+            extras.campground = true;
+            let (w, d) = side(p.min_area());
+            (w, d, LandUse::Civic, 0)
+        }
         Placeable::BikePark(s) => {
             extras.bike_park = Some(s);
             let (w, d) = side(s.min_area() * 2.0);

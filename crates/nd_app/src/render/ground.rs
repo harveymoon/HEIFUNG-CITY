@@ -203,12 +203,17 @@ pub(super) fn sync_scatter(
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
+    // [r34-wild] Burnt ground (`nd_sim::wild`): read through
+    // `World::tree_loss` (snags), the forest placed again as it burns and
+    // as it grows back (every 15 days).
+    let day = w.clock.day();
+    let burnt_key = if w.wild.burnt.is_empty() { 0 } else { (w.wild.burnt.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (day / 15) };
     let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
     // [r34-trees] The forest also follows the trees' losses (an O(1) stamp
     // read every frame, so a fire shows at once) and the lots it keeps off.
     let place_sig = {
         let mut h = DefaultHasher::new();
-        (signature, w.vegetation.stamp()).hash(&mut h);
+        (signature, w.vegetation.stamp(), burnt_key).hash(&mut h);
         h.finish()
     };
     let lots_key = w.wild_lots_key();

@@ -231,7 +231,14 @@ pub(super) fn sync_citizens(
     // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
     // (under the shelter in the rain).
     lunch.extend(ferry_queue_spots(w));
-    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || viewing.contains_key(&id);
+    // [r34-builders] Site and clean-up crews at work, on the job where they
+    // work (`machine_select::crew_spots`), and the operators up in the cabs
+    // of the cranes and excavators (at the cab floor's height).
+    let crew = crate::machine_select::crew_spots(w);
+    let cabs = crate::machine_select::cab_seats();
+    lunch.extend(crew.iter().map(|(k, v)| (*k, *v)));
+    lunch.extend(cabs.iter().map(|(k, (p, h))| (*k, (SVec2::new(p.x, p.z), *h))));
+    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || viewing.contains_key(&id) || crew.contains_key(&id) || cabs.contains_key(&id);
     let f = sim.frac();
     let plain = people::plain();
     flights.refresh(w, sim.generation);
@@ -335,7 +342,7 @@ pub(super) fn sync_citizens(
         crowd.key = Some(scan_key);
     }
     let eye2 = SVec2::new(eye.x, eye.z);
-    let mut outdoors: Vec<(CitizenId, Entity, nd_procgen::people::PersonKey, f32, f32)> = people.crowd.outdoors.iter().map(|&(id, e, k, s, p)| (id, e, k, s, p.distance_squared(eye2))).collect();
+    let mut outdoors: Vec<(CitizenId, Entity, nd_procgen::people::PersonKey, f32, f32)> = people.crowd.outdoors.iter().map(|&(id, e, k, s, p)| (id, e, k, s, lunch.get(&id).map_or(p, |x| x.0).distance_squared(eye2))).collect();
     outdoors.sort_by(|a, b| a.4.total_cmp(&b.4));
     let mut protected: HashSet<nd_procgen::people::PersonKey> = HashSet::new();
     for o in &outdoors {
@@ -391,7 +398,9 @@ pub(super) fn sync_citizens(
         // crowd is behind the camera or the buildings' side of the screen.
         if let (Some(f), Some(_)) = (frustum, cache.as_ref().and_then(|k| k.written)) {
             // Anywhere between where it was and where it is this tick.
-            let mid = (c.prev_pos + c.pos) * 0.5;
+            // [r34-builders] Or where it is drawn (a crew at work on a job,
+            // someone out at a door): the sim has them inside elsewhere.
+            let mid = lunch.get(&id).map_or((c.prev_pos + c.pos) * 0.5, |s| s.0);
             let at = bevy::math::Vec3A::new(mid.x, tf.translation.y, mid.y);
             let radius = FIGURE_VIEW_RADIUS + c.prev_pos.distance(c.pos) * 0.5;
             if !f.intersects_sphere(&bevy::camera::primitives::Sphere { center: at, radius }, true) {
@@ -401,7 +410,7 @@ pub(super) fn sync_citizens(
         }
         // [r31-island] (Zoom out further) Past the cars' reach a figure is
         // under a pixel: not drawn (the camera now pulls back to 8 km).
-        if c.pos.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
+        if lunch.get(&id).map_or(c.pos, |s| s.0).distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -523,6 +532,11 @@ pub(super) fn sync_citizens(
         // a child half into the slats).
         let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
         let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !kerb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
+        // [r34-builders] Up in a cab: its floor, over the ground the lift
+        // stands it on.
+        if let Some((cab, _)) = cabs.get(&id) {
+            t.translation.y = cab.y - w.surface_height(pos);
+        }
         if c.on_platform() {
             t.translation.y = 0.16 - nd_sim::subway::DEPTH;
         }

@@ -98,6 +98,8 @@ mod civic_sites;
 mod civic_sites_tests;
 /// [r14-builders] Builder companies and the builders' merchant.
 mod builders;
+/// [r34-builders] The job one of a contractor's crews is on.
+pub use builders::CrewJob;
 #[cfg(test)]
 mod builders_tests;
 pub use construction::{SiteStage, SiteStageState};
@@ -433,6 +435,12 @@ mod pressure;
 mod waterfront;
 /// [attractions] Landmark attractions: placement rules, grounds, visits.
 mod attractions;
+/// [r34-wild] Campgrounds, National Parks and wildfire (`crate::wild`).
+mod camping;
+mod national_park;
+mod wildfire;
+#[cfg(test)]
+mod wild_tests;
 /// [dams] (H1) Hydro dam walls drawn bank to bank; no road on a dam.
 mod dams;
 /// [parks] (D5) Parks run down and cleaned up; nature preserves.
@@ -1213,6 +1221,10 @@ pub struct World {
     /// (`crate::attractions`, `world/attractions.rs`). Old saves load with none.
     #[serde(default)]
     pub attractions: crate::attractions::Attractions,
+    /// [r34-wild] Campgrounds, National Parks and wildfire (`crate::wild`).
+    /// Old saves load with none.
+    #[serde(default)]
+    pub wild: crate::wild::Wild,
     /// [dams] (H1) Dam walls the player drew for hydro plants, and the
     /// plants waiting for theirs (`world/dams.rs`). Old saves load with none:
     /// their plants keep the automatic arch.
@@ -1281,6 +1293,16 @@ pub struct World {
     /// crews go to work. Not saved.
     #[serde(skip)]
     builder_sites: BTreeMap<BuildingId, Vec<BuildingId>>,
+    /// [r34-offroad] The surface of each way of the plan drawn as a gravel
+    /// road or dirt track, by its gesture number (`Segment::way`); every
+    /// other way is paved. Old saves load with none (`world/tracks.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub way_surfaces: BTreeMap<u64, crate::roads::WaySurface>,
+    /// [r34-offroad] The military base, if one is placed: its upgrade
+    /// step, footprint, motor pool, events and fee (`crate::military`,
+    /// `world/military.rs`). Old saves load with none.
+    #[serde(default)]
+    pub military: crate::military::Military,
 }
 
 impl World {
@@ -1427,6 +1449,7 @@ impl World {
             games: Default::default(),
             airlifts: Vec::new(),
             attractions: Default::default(),
+            wild: Default::default(),
             dams: Default::default(),
             parks: Default::default(),
             insight: Default::default(),
@@ -1442,6 +1465,8 @@ impl World {
             stress: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
+            way_surfaces: BTreeMap::new(),
+            military: Default::default(),
         };
         let on_site = site.is_some();
         w.landscape.set(site.unwrap_or_else(|| Landscape::new(&w.config.landscape)));
@@ -1517,13 +1542,13 @@ impl World {
     pub fn under_facility(&self, p: Vec2) -> bool {
         // [review] The corners as they are (`footprint()` copies them into
         // a new Vec per facility per call; this runs per lot in many loops).
-        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners()))
+        self.facilities.values().any(|f| point_in_polygon(p, &f.corners())) || self.airports.airports.values().any(|a| point_in_polygon(p, &a.corners())) || self.military.base.as_ref().is_some_and(|b| point_in_polygon(p, &b.corners()))
     }
 
     /// The ground every station, yard and dock stands on, facilities first
     /// (in slot order), then docks.
     pub(super) fn structure_footprints(&self) -> Vec<Vec<Vec2>> {
-        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).collect()
+        self.facilities.values().map(|f| f.footprint()).chain(self.ports.ports.values().map(|p| p.footprint())).chain(self.airports.airports.values().map(|a| a.footprint())).chain(self.military.base.iter().map(|b| b.footprint())).collect()
     }
 
     /// How tall the surroundings of a lot justify building: the floors of
@@ -1627,3 +1652,13 @@ pub(crate) fn legacy_save_text() -> String {
 
 /// [r31-island] (PT31-1) Ground cleared of the wild trees and scrub for what is built on it.
 mod clearings;
+/// [r34-offroad] Gravel roads and dirt tracks: their surface per way, who
+/// may drive them, the land along them, paving one.
+pub mod tracks;
+#[cfg(test)]
+mod tracks_tests;
+/// [r34-offroad] The military base: placed, upgraded, its motor pool,
+/// events, fee and noise.
+pub mod military;
+#[cfg(test)]
+mod military_tests;

@@ -195,12 +195,10 @@ pub struct SiteContract {
     /// When it was let.
     #[serde(default)]
     pub since: u64,
-    /// [r31-demofix] A local contractor's site beyond its own crews (it
-    /// runs two sites a crew, `builders::SITES_PER_CREW`): the contractor
-    /// hires labourers on the site and pays them, as a firm from out of
-    /// town does, instead of bringing its yard's crew. Old saves: false.
-    #[serde(default)]
-    pub hired_labour: bool,
+    /// [r34-builders] Which of a local contractor's crews is on it (the
+    /// crew keeps its job while it lasts; `World::assign_crews`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<u8>,
 }
 
 /// [r14-builders] A local contractor's yard, or a firm from out of town
@@ -251,6 +249,7 @@ impl Construction {
     /// Deliveries a site needs before it can start each quarter.
     pub const DELIVERIES: u8 = 4;
     /// [r19-civic] The pace of an out-of-town firm on a city site.
+    /// [r34-builders] On every site: its crews drive in and stay over.
     pub const OUT_OF_TOWN_PACE: f32 = 0.75;
     /// [r19-civic] Shortest and longest build of a city structure, in days.
     pub const CIVIC_DAYS: (f32, f32) = (0.5, 40.0);
@@ -326,7 +325,9 @@ impl Construction {
     /// [r19-civic] How fast its crew works, `1.0` as a rule: a firm from
     /// out of town on one of the city's own sites (no contractor in town
     /// had a crew free) drives its crew in and works at
-    /// [`Construction::OUT_OF_TOWN_PACE`].
+    /// [`Construction::OUT_OF_TOWN_PACE`]. (The hands at work on it set the
+    /// pace too, and [r34-builders] a firm from out of town is slower on
+    /// any site once the town has a trade of its own: `World::site_pace`.)
     pub fn pace(&self) -> f32 {
         let outside = self.contract.as_ref().is_some_and(|k| k.local().is_none());
         if self.civic.is_some() && outside { Self::OUT_OF_TOWN_PACE } else { 1.0 }
@@ -651,6 +652,10 @@ pub struct Building {
     /// a road never buys it out; it has to be bulldozed first.
     #[serde(default)]
     pub city_parking: bool,
+    /// [r34-wild] A National Park's rangers: jobs on its park building on
+    /// top of the parkkeeper (`world/national_park.rs`), paid by the city.
+    #[serde(default, skip_serializing_if = "crate::buildings::is_zero_u16")]
+    pub rangers: u16,
     /// A power plant placed by the player.
     #[serde(default)]
     pub plant: Option<crate::power::PowerPlantKind>,
@@ -691,6 +696,11 @@ pub struct Building {
     /// [airport] An airport (its whole field is this building's lot).
     #[serde(default)]
     pub airport: Option<crate::airport::AirportSize>,
+    /// [r34-offroad] The military base (`crate::military`; its whole
+    /// footprint is this building's lot). Not the city's to run: the
+    /// forces pay its staff and a fee.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub military: bool,
     /// A police, fire, health, school or dispatch building, or an
     /// attraction, placed by the player (`nd_sim::services`).
     #[serde(default)]
@@ -942,6 +952,7 @@ impl Building {
             parking_peak: 0,
             parking_price: 0.0,
             city_parking: false,
+            rangers: 0,
             plant: None,
             plant_scale: None,
             battery: None,
@@ -953,6 +964,7 @@ impl Building {
             rail_outbound: 0.0,
             port: None,
             airport: None,
+            military: false,
             construction: None,
             service: None,
             demolition: None,
@@ -993,7 +1005,7 @@ impl Building {
     /// disagreed with each other and with [`Building::is_special`] (city
     /// car parks and cargo hubs were missing here, annexes there).
     pub fn is_city_structure(&self) -> bool {
-        self.is_power() || self.depot || self.rail.is_some() || self.port.is_some() || self.airport.is_some() || self.service.is_some() || self.metro || self.cable || self.city_parking || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::CargoHub)
+        self.is_power() || self.depot || self.rail.is_some() || self.port.is_some() || self.airport.is_some() || self.military || self.service.is_some() || self.metro || self.cable || self.city_parking || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::CargoHub)
     }
 
     /// Not an ordinary grown building: a city structure
@@ -1063,10 +1075,9 @@ impl Building {
             // A building site: nobody lives here yet, and the only work is
             // for the crew putting it up. [r14-builders] A contractor in
             // town brings its own crew (its staff): no jobs on the site.
-            // [r31-demofix] Unless it is one of the sites past its crews,
-            // where it hires labourers here (`SiteContract::hired_labour`).
+            // [r34-builders] One crew a site: no labourers hired on it.
             self.homes = 0;
-            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some() && !k.hired_labour) { 0 } else { Construction::crew(self.floors) };
+            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { Construction::crew(self.floors) };
             self.parking_capacity = 0;
             return;
         }
@@ -1095,7 +1106,7 @@ impl Building {
                 Tier::Mid => 5,
                 Tier::High => 8,
             }),
-            LandUse::Park => (0, 1),
+            LandUse::Park => (0, 1 + self.rangers),
         };
         // [land] A one-storey row of cheap homes (shacks, a trailer park,
         // huts) houses as many as the two-storey walk-up it replaces; a
@@ -1148,9 +1159,10 @@ impl Building {
             self.jobs = self.jobs.saturating_add(self.back_jobs);
         }
         let jobs = if has_wing_firm { jobs.saturating_add(self.back_jobs) } else { jobs };
-        // [r31-people] A contractor's hired crews, out on the sites.
-        if let Some(n) = self.business.as_ref().filter(|z| z.kind == crate::market::BusinessKind::Contractor).map(|z| z.crews_hired).filter(|n| *n > 0) {
-            self.jobs = self.jobs.saturating_add(n * crate::builders::CREW_SIZE);
+        // [r34-builders] A contractor's posts are its crews' (taken on and
+        // let go with its order book), not its yard's floors.
+        if let Some(n) = self.business.as_ref().filter(|z| z.kind == crate::market::BusinessKind::Contractor).map(|z| z.crews).filter(|n| *n > 0) {
+            self.jobs = n * crate::builders::CREW_SIZE;
         }
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
@@ -1338,7 +1350,10 @@ impl Building {
     }
 
     pub fn shift_for(&self, seed: u64) -> Hours {
-        if self.construction.is_some() {
+        // [r34-builders] A contractor's crews keep the sites' hours (they
+        // work on them; a site goes only with its crew there): its business
+        // hours' shifts had most of a crew at home while the site worked.
+        if self.construction.is_some() || self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::Contractor) {
             return Hours::new(7, 17);
         }
         // Stations, hospitals and dispatch run 24 h in three shifts.
@@ -1402,4 +1417,9 @@ impl Building {
             (self.workers.len() as f32 / self.jobs as f32).clamp(0.0, 1.0)
         }
     }
+}
+
+/// [r34-wild] For `skip_serializing_if` on a count.
+pub(crate) fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
 }

@@ -57,7 +57,8 @@ pub(super) fn continuation(roads: &RoadNetwork, node: NodeId, from_seg: SegmentI
     let next = roads.node(node).segments.iter().copied().find(|&s| s != from_seg && roads.segment(s).alive && roads.segment(s).kind == kind)?;
     let (_, f, b) = oriented(roads, next, node);
     // A tunnel is a run of its own: it starts at the portal.
-    (f == lanes_fwd && b == lanes_bwd && roads.segment(next).tunnel == roads.segment(from_seg).tunnel).then_some(next)
+    // [r34-offroad] So is a gravel road or dirt track where it meets a street.
+    (f == lanes_fwd && b == lanes_bwd && roads.segment(next).tunnel == roads.segment(from_seg).tunnel && roads.segment(next).surface == roads.segment(from_seg).surface).then_some(next)
 }
 
 pub(super) fn build_runs(roads: &RoadNetwork) -> Vec<Run> {

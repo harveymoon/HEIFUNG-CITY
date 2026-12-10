@@ -96,8 +96,11 @@ fn placed_note(parking: (u16, u16), p: nd_sim::Placeable) -> Option<(String, Str
         P::Dock(K::MarinaLarge) => "Berths for boats and yachts from all over town, and a clubhouse to go out to; it lifts land value nearby and draws seafood restaurants.".into(),
         P::Dock(K::FishingPortSmall | K::FishingPortLarge) => "Adds to the local fishing economy and provides a dock for the fishing fleet: its trawlers put out before dawn and land fish for the gutting sheds, the fish-stick factory and the fish markets nearby.".into(),
         P::CargoHub => "Freight terminal: businesses nearby import through it in shared trucks instead of one lorry each.".into(),
+        P::MilitaryBase => return Some(("A military base.".into(), "The forces run it: it employs townspeople, pays the city a fee and sends its vehicles through town; its noise lowers the land value round it.".into())),
         P::ParkingLot(_) => format!("A car park the city runs: {} spaces ({} taken now). Drivers pay to park here instead of circling the block.", parking.0, parking.1),
         // [bike-parking]
+        // [r34-wild]
+        P::Campground => "A campground the city runs: pitches let for a night or two to locals on a trip away and to visitors from out of town, at a nightly fee to the city. Campfires at the taken pitches in the evening, banned on high-risk days.".into(),
         P::BikePark(s) => format!("A public {} the city runs: racks for anyone's bike, free. Riders lock up here when the racks at the door are full, and bike and ride from here.", s.label()),
         P::BusDepot => return Some(("A bus depot.".into(), "Buses on the lines park here overnight and leave at 05:30; without a depot a line sends no buses.".into())),
         // [airport]

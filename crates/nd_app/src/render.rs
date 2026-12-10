@@ -54,10 +54,18 @@ mod focus;
 mod haze;
 /// [r25-stories] Steam from the Empire District's street stacks.
 mod street_steam;
+// [r34-offroad] The military base: fence, gate, barracks, motor pool, hangars, Chinooks.
+mod military;
+// [r34-offroad] Dust behind vehicles on dry gravel and dirt.
+mod dust;
 /// [r5-trash] Gulls over the landfills.
 mod gulls;
 /// [r19-wild] Wild animals in the open land and the preserves.
 mod wildlife;
+// [r34-wild] Rock formations on the open land.
+mod rocks;
+// [r34-wild] Campgrounds, National Parks and brush fires drawn live.
+mod wild;
 // [dirty-industry] smoke over the dirty plants and the poisoned ground's stain
 mod grime;
 // [r10-worn-paths] Paths worn by real feet.
@@ -341,7 +349,7 @@ pub(crate) fn lifts(sel: Selection) -> Lifts {
         Selection::Car(c) => Lifts { car: Some(c), ..Default::default() },
         Selection::Unit(u) => Lifts { unit: Some(u), ..Default::default() },
         // Outlined by their own gizmos or meshes, not lifted.
-        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) => Lifts::default(),
+        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) | Selection::Machine(_) => Lifts::default(),
     }
 }
 
@@ -535,6 +543,15 @@ pub struct RenderStats {
     /// frame (draw items before Bevy's batching) and their triangles:
     /// [forest items, forest triangles, animal items, animal triangles].
     pub nature_drawn: [usize; 4],
+    /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
+    /// and how many of each formation.
+    pub rocks: [usize; 4],
+    /// [r34-wild] Rock placements run and whole-map candidate scans since the start.
+    pub rock_runs: [usize; 2],
+    pub rock_kinds: Vec<(String, usize)>,
+    pub rock_samples: Vec<(String, [f32; 2])>,
+    /// [r34-wild] The wild drawn: static meshes, camp meshes, flames shown, lights lit.
+    pub wild: [usize; 4],
 }
 
 /// [r10-chunk-hitch] What redrew building chunks and what it cost, counted
@@ -592,7 +609,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains).before(holo::apply_depth));
         app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync).after(holo::apply_depth));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
-        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
+        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
         app.init_resource::<climate::SceneClock>().add_systems(Update, climate::tick_scene_clock.in_set(SimSet::Input));
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
@@ -615,6 +632,9 @@ impl Plugin for RenderPlugin {
         app.init_resource::<far::FarRender>().add_systems(Update, far::sync_far.in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(PostUpdate, far::update_far_look.after(street_look::sync_fog_reach).after(heat::apply_heat).after(focus::focus_fog));
         app.add_systems(Update, retaining::sync_retaining.in_set(SimSet::Sync).after(sync_landscape));
+        // [r34-wild] Rock formations, and which of their levels shows.
+        app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
+        app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
@@ -695,6 +715,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (car_paint::sync_car_paint, vehicles::vehicle_draw_stats));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
+        app.init_resource::<military::BaseRender>().add_systems(Update, military::sync_military.after(sync_buildings).in_set(SimSet::Sync));
         app.add_plugins(heat::HeatPlugin);
         // [layers] Focus views swap materials before heat vision does (heat wins).
         app.init_resource::<swap::SwapState>().add_systems(PostUpdate, (focus::focus_fog.before(heat::apply_heat), focus::focus_lines, swap::swap_materials));

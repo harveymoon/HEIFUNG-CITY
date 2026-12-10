@@ -45,18 +45,40 @@ pub const CLEANUP_MIN_RADIUS: f32 = 20.0;
 /// [dirty-industry] A clean-up crew at work: paid for when ordered, it digs
 /// out the ground from the middle outwards over `hours`, so the stain
 /// shrinks ring by ring (`World::hourly_cleanups`).
+/// [r34-builders] The job is let as a building site is: to a contractor in
+/// town with a crew free (its crew, real people, muster at `anchor` and
+/// dig in the working day, at the pace of the hands there), else to a firm
+/// from out of town (`firm`) whose own men drive in, slower.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CleanupJob {
     pub id: u32,
     pub center: Vec2,
     pub radius: f32,
     pub start_tick: u64,
+    /// [r34-builders] Working hours of digging it takes (round-the-clock
+    /// hours before; migration 19 turns an older save's into working hours).
     pub hours: u32,
     /// Hours dug so far.
     pub done: u32,
     pub cost: f32,
     /// Contamination it was ordered to remove (cells of full contamination).
     pub amount: f32,
+    /// [r34-builders] The contractor in town doing it, if one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contractor: Option<BuildingId>,
+    /// [r34-builders] The firm from out of town doing it, if none in town.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub firm: String,
+    /// [r34-builders] Where its crew report for work: the building nearest
+    /// the dig (they go to it as to a site, and dig from there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<BuildingId>,
+    /// [r34-builders] Part of the next hour dug (the hands' pace).
+    #[serde(default)]
+    pub part: f32,
+    /// [r34-builders] Which of its contractor's crews is on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<u8>,
 }
 
 impl CleanupJob {
@@ -68,6 +90,22 @@ impl CleanupJob {
     /// Radius dug out so far: the area grows evenly with the hours.
     pub fn dug_radius(&self) -> f32 {
         self.radius * self.progress().sqrt()
+    }
+
+    /// [r34-builders] Radius dug out by `progress` (`0..1`).
+    pub fn radius_at(&self, progress: f32) -> f32 {
+        self.radius * progress.clamp(0.0, 1.0).sqrt()
+    }
+
+    /// [r34-builders] Working days of digging left at a full crew's pace.
+    pub fn days_left(&self) -> f32 {
+        self.hours.saturating_sub(self.done) as f32 / crate::clock::WORK_HOURS_PER_DAY
+    }
+
+    /// [r34-builders] Who is doing it: the contractor in town, else the firm
+    /// from out of town (still to be let: None).
+    pub fn is_let(&self) -> bool {
+        self.contractor.is_some() || !self.firm.is_empty()
     }
 }
 
@@ -310,8 +348,66 @@ impl World {
         let q = self.cleanup_quote(center, radius)?;
         self.economy.debit_item(Flow::Construction, q.cost, Item::Named(format!("ground clean-up, {:.0} m round ({:.0}, {:.0})", q.radius, center.x, center.y)));
         let id = self.cleanups.iter().map(|j| j.id + 1).max().unwrap_or(1);
-        self.cleanups.push(CleanupJob { id, center, radius: q.radius, start_tick: self.clock.tick, hours: q.days * 24, done: 0, cost: q.cost, amount: q.amount });
+        let hours = (q.days as f32 * crate::clock::WORK_HOURS_PER_DAY) as u32;
+        self.cleanups.push(CleanupJob { id, center, radius: q.radius, start_tick: self.clock.tick, hours, done: 0, cost: q.cost, amount: q.amount, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None });
+        self.let_cleanup(id);
         Ok(q)
+    }
+
+    /// [r34-builders] Let clean-up `id` as a site is let: to the nearest
+    /// contractor in town with a crew free (paid the job's price, as the
+    /// city's contractor; its crew report at the building nearest the
+    /// dig), else to a firm from out of town.
+    pub(super) fn let_cleanup(&mut self, id: u32) {
+        let Some(j) = self.cleanups.iter().find(|j| j.id == id) else { return };
+        if j.is_let() {
+            return;
+        }
+        let (center, cost) = (j.center, j.cost);
+        let anchor = self.buildings.iter().filter(|(_, b)| b.operating() && b.unit_of.is_none()).filter_map(|(bid, b)| self.lots.get(b.lot).map(|l| (bid, l.center.distance_squared(center)))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|(b, _)| b);
+        let yard = anchor.and_then(|_| self.free_contractor(center));
+        if let Some(y) = yard {
+            self.builders.today.let_local += 1;
+            self.transfer(Account::Outside, Account::Business(y), cost, crate::bank::Kind::Building);
+            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business_mut()) {
+                z.revenue_today += cost;
+                z.deals += 1;
+            }
+            self.builders.today.contracts_paid += cost;
+        } else {
+            self.builders.today.let_outside += 1;
+        }
+        if let Some(j) = self.cleanups.iter_mut().find(|j| j.id == id) {
+            j.anchor = anchor;
+            match yard {
+                Some(y) => j.contractor = Some(y),
+                None => j.firm = crate::builders::out_of_town_name(crate::hash::mix(id as u64, 0xC1EA)),
+            }
+        }
+        if let Some(y) = yard {
+            self.assign_crews(y);
+        }
+    }
+
+    /// [r34-builders] Hands at work on clean-up `id` now: its contractor's
+    /// crew at the muster point, or a firm from out of town's own crew (a
+    /// full one, in the working day).
+    pub fn cleanup_hands(&self, id: u32) -> u16 {
+        let Some(j) = self.cleanups.iter().find(|j| j.id == id) else { return 0 };
+        match (j.contractor, j.anchor) {
+            (Some(_), Some(a)) => self.cleanup_crew(id).into_iter().filter(|m| self.at_work_on(*m, a)).count() as u16,
+            _ if self.clock.is_work_hours() => crate::builders::CREW_SIZE,
+            _ => 0,
+        }
+    }
+
+    /// [r34-builders] How fast clean-up `id` digs now (1 = a full crew).
+    pub fn cleanup_pace(&self, id: u32) -> f32 {
+        let Some(j) = self.cleanups.iter().find(|j| j.id == id) else { return 0.0 };
+        // A firm from out of town is the slower fallback once the town has a
+        // trade of its own (as on a building site, `World::outside_pace`).
+        let firm = if j.contractor.is_none() && self.has_local_trade() { Construction::OUT_OF_TOWN_PACE } else { 1.0 };
+        crate::builders::hands_pace(self.cleanup_hands(id)) * firm
     }
 
     /// [dirty-industry] An hour's digging: each crew clears out to the
@@ -320,9 +416,27 @@ impl World {
         if self.cleanups.is_empty() {
             return;
         }
+        // [r34-builders] Let (again, if its contractor shut), then dug in the
+        // working day at the pace of the hands at work.
+        let ids: Vec<u32> = self.cleanups.iter().map(|j| j.id).collect();
+        for &id in &ids {
+            let gone = self.cleanups.iter().find(|j| j.id == id).and_then(|j| j.contractor).is_some_and(|y| !self.is_contractor(y));
+            if gone {
+                if let Some(j) = self.cleanups.iter_mut().find(|j| j.id == id) {
+                    j.contractor = None;
+                    j.crew = None;
+                }
+            }
+            self.let_cleanup(id);
+        }
+        let paces: Vec<f32> = ids.iter().map(|&id| self.cleanup_pace(id)).collect();
         let mut jobs = std::mem::take(&mut self.cleanups);
-        for j in &mut jobs {
-            j.done = (j.done + 1).min(j.hours);
+        for (j, pace) in jobs.iter_mut().zip(paces) {
+            j.part += pace;
+            while j.part >= 1.0 && j.done < j.hours {
+                j.part -= 1.0;
+                j.done += 1;
+            }
             self.contamination.scale_within(j.center, j.dug_radius(), 0.0);
         }
         jobs.retain(|j| j.done < j.hours);

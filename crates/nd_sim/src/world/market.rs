@@ -280,6 +280,11 @@ impl World {
                 a => Payer::Site(a),
             };
         }
+        // [r34-offroad] The military base's civilian staff: paid by the
+        // forces from away, not the treasury.
+        if b.military {
+            return Payer::Outside;
+        }
         match &b.business() {
             Some(z) if z.closed => Payer::Outside,
             Some(z) if self.publicly_funded(bid) => {
@@ -1220,6 +1225,9 @@ impl World {
                         self.traffic.cars[id].model.livery = crate::vehicle::Livery::fleet(crate::vehicle::Livery::Construction, c);
                     }
                 }
+                // [r34-offroad] A tipper, flatbed, mixer or pickup plans
+                // as it will re-plan: by the tracks too.
+                self.plan_offroad(id);
                 // [K34] The boxes the load is in ride with it.
                 self.boxes_on_dispatch(id, matches!(origin, TruckOrigin::CityEdge), &cargo, to_site);
                 // [r19-staff] Its driver climbs in.

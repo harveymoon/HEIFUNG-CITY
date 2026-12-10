@@ -49,6 +49,10 @@ impl World {
     /// One tick of a fire: growth (or knock-down with an engine there),
     /// damage, spread and burning down. True when the incident ended.
     pub(super) fn step_fire(&mut self, id: u32) -> bool {
+        // [r34-wild] A brush fire on the open land burns by its own rules.
+        if let Some(out) = self.step_wildfire(id) {
+            return out;
+        }
         let tick = self.clock.tick;
         // [r18-eboats] Aboard a boat.
         if let Some(b) = self.services.incident(id).and_then(|i| i.afloat) {

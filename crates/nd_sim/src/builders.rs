@@ -38,16 +38,47 @@ use serde::{Deserialize, Serialize};
 
 /// Staff per crew.
 pub const CREW_SIZE: u16 = 4;
-/// [r31-people] (PT31-21) Sites one crew has on at once (the groundworks of
-/// one while the frame of another waits for its deliveries): one a crew
-/// held 31 crews to 31 of DC2's 1,260 sites.
-pub const SITES_PER_CREW: u16 = 2;
-/// [r31-people] Crews a contractor may hire beyond what its yard holds
-/// (they work out on the sites), one at a time while jobs go out of town.
-pub const MAX_HIRED_CREWS: u16 = 10;
-/// [r31-people] Money a contractor keeps in hand a crew before it hires
-/// another (about ten days of the new crew's pay).
+/// [r34-builders] Most crews one yard keeps on its books (48 staff): past
+/// that the work going out of town opens another contractor (the
+/// pressure), as a firm that outgrows its yard opens a second one.
+pub const MAX_CREWS: u16 = 12;
+/// [r34-builders] Money a contractor keeps in hand a crew before it takes
+/// on another (about ten days of the new crew's pay).
 pub const HIRE_CUSHION: f32 = 1500.0;
+/// [r34-builders] Days in a row with two or more crews idle before a
+/// contractor lets one go.
+pub const SLACK_DAYS: u8 = 3;
+/// [r34-builders] Days in a row a contractor has more jobs than crews to
+/// put on them (staff left) before it hands its newest job back to tender.
+pub const SHORT_DAYS: u8 = 3;
+/// [r34-builders] How fast a site goes with its hands at work: a full crew
+/// ([`CREW_SIZE`]) is the pace a site was always built at; fewer, slower;
+/// more (a firm from out of town's own men and the labourers it hired at
+/// the gate) faster, up to this.
+pub const MAX_PACE: f32 = 1.25;
+/// [r34-builders] Hands a firm from out of town brings in its own vans (a
+/// crew of its own): its site never stands still, even in a town with
+/// nobody to hire at the gate (the demo's first days: with two it was a
+/// third slower and the town filled days later), and goes faster with the
+/// labourers it hires there (up to `MAX_PACE`), at its slower pace.
+pub const OUT_OF_TOWN_OWN_HANDS: u16 = CREW_SIZE;
+/// [r34-builders] A laid-off builder looks this many days for work in town
+/// before taking site work out of town (where the region has it).
+pub const LOOK_DAYS: u32 = 2;
+/// [r34-builders] Out of work this many days with no site work in the
+/// region either, and no other earner at home: the household moves away.
+pub const MOVE_AWAY_DAYS: u32 = 8;
+/// [r34-builders] A spell of site work out of town lasts this many days.
+pub const AWAY_DAYS: u32 = 10;
+/// [r34-builders] Site work out of town pays this share of the site wage
+/// (the drive out and back is theirs).
+pub const AWAY_PAY: f32 = 0.9;
+/// [r34-builders] The region's building trade: posts out of town open to a
+/// town's builders, per thousand people in town, at the middle of the
+/// region's own boom and slump ([`region_posts`]).
+pub const REGION_POSTS_PER_1000: f32 = 3.0;
+/// [r34-builders] The region's boom and slump: a wave of this many days.
+pub const REGION_CYCLE_DAYS: f32 = 45.0;
 /// A contractor this far (m) from a site does not bid for it.
 pub const LOCAL_REACH: f32 = 4500.0;
 /// A local contractor's price over the job's estimate.
@@ -88,6 +119,21 @@ pub const UNITS_PER_MERCHANT: f32 = 300.0;
 pub const PEOPLE_PER_MERCHANT: f32 = 25_000.0;
 /// Days of books kept.
 pub const BOOK_DAYS: usize = 30;
+
+/// [r34-builders] Site work out of town open to the town's builders on
+/// `day`, for a town of `people`: the region's trade rises and falls over
+/// [`REGION_CYCLE_DAYS`] between a fifth and the double of the middle.
+pub fn region_posts(people: usize, day: u64) -> u32 {
+    let mid = people as f32 / 1000.0 * REGION_POSTS_PER_1000;
+    let wave = (day as f32 / REGION_CYCLE_DAYS * std::f32::consts::TAU).sin();
+    (mid * (1.1 + 0.9 * wave)).max(0.0) as u32
+}
+
+/// [r34-builders] How fast a site's work goes with `hands` at work on it
+/// (1.0 = a full crew), before the contract's own pace.
+pub fn hands_pace(hands: u16) -> f32 {
+    (hands as f32 / CREW_SIZE as f32).min(MAX_PACE)
+}
 
 /// Crews a contractor with `staff` workers runs.
 pub fn crews(staff: usize) -> u16 {
@@ -148,8 +194,20 @@ pub struct BuildersDay {
     pub merchant_loads: u32,
     pub maker_loads: u32,
     pub scrap_loads: u32,
-    /// [r31-people] Crews the contractors took on today.
+    /// [r34-builders] Crews the contractors took on today, and let go.
     pub crews_hired: u32,
+    pub crews_let_go: u32,
+    /// [r34-builders] Builders laid off today (crews let go), people who
+    /// moved in for building work, builders who took site work out of
+    /// town, households of builders out of work that moved away.
+    pub laid_off: u32,
+    pub moved_in_for_work: u32,
+    pub went_to_work_away: u32,
+    pub moved_away: u32,
+    /// [r34-builders] Local sites with no crew on them at midnight (more
+    /// jobs than crews), and jobs handed back to tender for want of a crew.
+    pub no_crew_sites: u32,
+    pub handed_back: u32,
     pub import_loads: u32,
     /// [r25-flags] Loads a site waited for that were nowhere on their way
     /// and were ordered again (`World::site_loads_went_missing`).
@@ -196,6 +254,17 @@ pub struct BuildersBook {
     pub let_local_total: u32,
     pub let_outside_total: u32,
     pub busts_total: u32,
+    /// [r34-builders] The town's builders: everyone who has worked for a
+    /// contractor or on a site (the trade they look for work in).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub trade: std::collections::BTreeSet<crate::citizens::CitizenId>,
+    /// [r34-builders] Builders out of work, and the day they lost it.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub out_of_work: std::collections::BTreeMap<crate::citizens::CitizenId, u32>,
+    /// [r34-builders] Builders on site work out of town, and the day the
+    /// spell ends (`World::away_work`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub away: std::collections::BTreeMap<crate::citizens::CitizenId, u32>,
 }
 
 impl BuildersBook {
