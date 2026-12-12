@@ -133,7 +133,7 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     };
     let shutter_cols = [[0.10, 0.11, 0.12], [0.12, 0.24, 0.16], [0.13, 0.17, 0.30], [0.32, 0.33, 0.34], door];
     let shutters = (wall != Brick && roll(16) < 0.35).then(|| fade(shutter_cols[(h >> 40) as usize % shutter_cols.len()]));
-    let gl = Glazing { trim, muntins, shutters, head: wall == Wood || roll(24) < 0.25 };
+    let gl = Glazing { trim, muntins, shutters, head: matches!(wall, Wood | Siding) || roll(24) < 0.25, boarded: 0.0 };
     let door_look = DoorLook { door, trim, glazed: roll(32) < 0.4, surround: roll(48) < 0.3 };
     Paint {
         wall,
@@ -239,20 +239,21 @@ fn quad(cen: Vec2, ax: Vec2, hl: f32, hs: f32) -> Vec<Vec2> {
 /// eaves at `y`, the ridge `rise` over them, the slopes out past the walls
 /// (the kit's [`house_roof`]: fascia, soffit, barge boards, gutters and
 /// ridge tiles). Gabled: two slopes over gable ends in the wall's colour;
-/// hipped: four slopes over a boxed eave. Returns the ridge's height.
+/// hipped: four slopes over a boxed eave. Returns the roof as drawn (its
+/// ridge; a porch's host).
 #[allow(clippy::too_many_arguments)]
-fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, hip: bool, wall: (Surface, [f32; 3]), roof: (Surface, [f32; 3])) -> f32 {
+fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, hip: bool, wall: (Surface, [f32; 3]), roof: (Surface, [f32; 3])) -> HostRoof {
     // White trim on brick; on render and boards a paler shade of the wall.
     let trim = if wall.0.base() == Brick { mul(WHITE, 0.95) } else { mix(wall.1, WHITE, 0.6) };
     let look = RoofLook::new(roof, wall, trim);
     house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, if hip { HouseRoof::Hip } else { HouseRoof::Gable }, &look)
 }
 
-/// A chimney stack on the lot at `p` from `y0` to `y1` through a roof at
-/// `y_roof` (the kit's [`house_chimney`]).
+/// A chimney stack on the lot at `p` from `y0` to `y1` through `roof` (the
+/// kit's [`house_chimney`], its flashing where the roof as drawn meets it).
 #[allow(clippy::too_many_arguments)]
-fn chimney(g: &mut Geometry, c: &Ctx, p: Vec2, ax: Vec2, y0: f32, y1: f32, y_roof: f32, w: f32, brick: [f32; 3]) {
-    house_chimney(g, c, p, ax, y0, y1, y_roof, w, 0.6, brick);
+fn chimney(g: &mut Geometry, c: &Ctx, p: Vec2, ax: Vec2, y0: f32, y1: f32, roof: &HostRoof, w: f32, brick: [f32; 3]) {
+    house_chimney(g, c, p, ax, y0, y1, roof.cover_at(p).unwrap_or(y0), w, 0.6, brick);
 }
 
 // ── facades ──────────────────────────────────────────────────────────────────
@@ -265,7 +266,7 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
 
 /// Casement windows with a cross of glazing bars, in `trim`.
 fn casement(trim: [f32; 3]) -> Glazing {
-    Glazing { trim, muntins: Muntins::Cross, shutters: None, head: false }
+    Glazing { trim, muntins: Muntins::Cross, shutters: None, head: false, boarded: 0.0 }
 }
 
 /// Windows along a face, `storeys` rows, leaving out `skip` (a span along
@@ -290,23 +291,18 @@ fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, store
     }
 }
 
-/// A front door at `t` on `face` over the plinth (the kit's [`house_door`]),
-/// a porch of `porch`'s kind fitted under the house's roofs `hosts` (the
-/// kit's [`front_porch`]: a smaller kind, or just steps, where it does not
-/// fit) and a lantern beside it that lights after dark. Returns the porch
-/// built.
-fn front_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, p: &Paint, porch: Option<PorchKind>, hosts: &[HostRoof]) -> Option<Porch> {
+/// A front door at `t` on `face` over the floor `y0` (the plinth's top; a
+/// shop's floor is the pavement's) (the kit's [`house_door`]), a porch of
+/// `porch`'s kind fitted under the house's roofs `hosts` (the kit's
+/// [`front_porch`]: a smaller kind, or just steps, where it does not fit)
+/// and a lantern beside it that lights after dark. Returns the porch built.
+#[allow(clippy::too_many_arguments)]
+fn front_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, p: &Paint, porch: Option<PorchKind>, hosts: &[HostRoof]) -> Option<Porch> {
     let look = PorchLook { cover: (p.roof, p.roof_c), trim: p.trim, floor: (Concrete, mul(c.palette.paving, 1.1)) };
-    let built = front_porch(g, c, face, t, PLINTH, porch, hosts, &look);
-    house_door(g, c, face, t, PLINTH, &door_under(&p.door_look, built, PLINTH));
-    porch_light(g, c, face, t + 0.95, PLINTH + 1.95);
+    let built = front_porch(g, c, face, t, y0, porch, hosts, &look);
+    house_door(g, c, face, t, y0, &door_under(&p.door_look, built, y0));
+    porch_light(g, c, face, t + 0.95, y0 + 1.95);
     built
-}
-
-/// [r36-houses fix] The roof [`pitched`] draws, as a porch's host.
-fn pitched_host(r: &R, y: f32, rise: f32, along_u: bool, hip: bool) -> HostRoof {
-    let look = RoofLook::new((Panel, WHITE), (Panel, WHITE), WHITE);
-    HostRoof::new(&RoofSpan::of(r, along_u), y, rise, if hip { HouseRoof::Hip } else { HouseRoof::Gable }, &look)
 }
 
 // ── houses ───────────────────────────────────────────────────────────────────
@@ -327,14 +323,19 @@ enum RoofKind {
 #[allow(clippy::too_many_arguments)]
 fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: &Plot, body: &R, storeys: u8, attic: bool, roof: RoofKind, wing: Option<R>, door_s: f32, p: &Paint) -> Vec2 {
     let f = &c.frame;
+    // [r36-houses] Over the door: mostly a hood; a gabled porch on posts on
+    // some, a veranda across a bungalow's front (by a hash of the seed).
+    let pr = unit(crate::hash::hash2_salted(c.seed, (door_s * 10.0) as i64 as u64, 0x9_04C4), 8);
+    let porch = if storeys == 1 && wing.is_none() && pr < 0.45 { PorchKind::Veranda } else if pr < 0.3 { PorchKind::Gabled } else { PorchKind::Hood };
     // [r36-houses fix] The walls stand on the plinth: the eaves rise with
-    // the floor (a one-storey house to the kit's tall ceiling).
-    let top = PLINTH + wall_height(storeys, FH);
+    // the floor ([r36-houses fix 2] a one-storey house's to 2.8 m over it,
+    // 3.2 m under a veranda or gabled porch).
+    let top = PLINTH + wall_height(storeys, FH, Some(porch));
     let along_front = plot.side % 2 == 0;
     // [r36-houses] The walls on a brick plinth just proud of them.
     foundation(g, f, &body.poly(), PLINTH, 0.05, Brick, mul(p.brick, 0.85));
     extrude(g, f, p.wall, &body.poly(), PLINTH, top, p.wall_c);
-    if p.wall == Wood {
+    if matches!(p.wall, Wood | Siding) {
         corner_boards(g, f, &body.poly(), PLINTH, top, p.trim);
     }
     let (s0, s1, k0, k1) = plot.span(body);
@@ -345,8 +346,9 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     let ridge_along_u = if roof == RoofKind::FrontGable { !along_front } else { along_front };
     let wall = (p.wall, p.wall_c);
     let roof_m = (p.roof, p.roof_c);
-    let ridge = pitched(g, c, body, top, rise, ridge_along_u, roof == RoofKind::Hip, wall, roof_m);
-    let mut hosts = vec![pitched_host(body, top, rise, ridge_along_u, roof == RoofKind::Hip)];
+    let main_roof = pitched(g, c, body, top, rise, ridge_along_u, roof == RoofKind::Hip, wall, roof_m);
+    let ridge = main_roof.ridge();
+    let mut hosts = vec![main_roof];
     // The wing: a gable to the street over a bay that stands out of the
     // front, its roof running back into the main one (its back gable buried
     // under the main ridge).
@@ -356,12 +358,11 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
         let (ws0, ws1, wk0, _) = plot.span(&w);
         foundation(g, f, &w.poly(), PLINTH, 0.05, Brick, mul(p.brick, 0.85));
         extrude(g, f, p.wall, &w.poly(), PLINTH, top, p.wall_c);
-        if p.wall == Wood {
+        if matches!(p.wall, Wood | Siding) {
             corner_boards(g, f, &w.poly(), PLINTH, top, p.trim);
         }
         let wrise = ((ws1 - ws0) * 0.5 * 0.85).min(ridge - top - 0.3).max(0.8);
-        pitched(g, c, &w, top, wrise, !along_front, false, wall, roof_m);
-        hosts.push(pitched_host(&w, top, wrise, !along_front, false));
+        hosts.push(pitched(g, c, &w, top, wrise, !along_front, false, wall, roof_m));
         window_rows(g, c, rng, &plot.face_of(&w, 0), storeys, PLINTH, None, &p.gl);
         for (k, ss) in [(1usize, ws1), (3, ws0)] {
             let side = plot.face_of(&w, k);
@@ -375,10 +376,6 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     }
     // Windows round the body; the front leaves the door and the wing.
     let door_t = face_t(&front, plot.at(door_s, k0));
-    // [r36-houses] Over the door: mostly a hood; a gabled porch on posts on
-    // some, a veranda across a bungalow's front (by a hash of the seed).
-    let pr = unit(crate::hash::hash2_salted(c.seed, (door_s * 10.0) as i64 as u64, 0x9_04C4), 8);
-    let porch = if storeys == 1 && wing.is_none() && pr < 0.45 { PorchKind::Veranda } else if pr < 0.3 { PorchKind::Gabled } else { PorchKind::Hood };
     let n = ((front.len - 1.0) / 2.7).floor() as i32;
     if n >= 1 {
         let step = (front.len - 1.0) / n as f32;
@@ -400,7 +397,7 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     for k in 1..4 {
         window_rows(g, c, rng, &plot.face_of(body, k), storeys, PLINTH, None, &p.gl);
     }
-    front_door(g, c, &front, door_t, p, Some(porch), &hosts);
+    front_door(g, c, &front, door_t, PLINTH, p, Some(porch), &hosts);
     // Rooms in the roof: dormers on the front slope, or a gable window.
     if attic && rise > 2.0 {
         if roof == RoofKind::FrontGable {
@@ -424,7 +421,7 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     // (The kit's roof hangs the gutters; `footing::dress` runs the
     // downpipes from them.)
     let ridge_ax = if ridge_along_u { Vec2::X } else { Vec2::Y };
-    chimney(g, c, plot.at(cs, ck), ridge_ax, ridge - 1.6, ridge + 0.9, ridge, 0.9, p.brick);
+    chimney(g, c, plot.at(cs, ck), ridge_ax, ridge - 1.6, ridge + 0.9, &main_roof, 0.9, p.brick);
     // A TV aerial over the roof, or a dish on a side wall.
     let ap = plot.at((s0 + s1) * 0.5 - bw * 0.2, (k0 + k1) * 0.5);
     let aerial = d.random_bool(0.55);
@@ -1117,10 +1114,11 @@ pub fn shopping_parade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         block_cap(g, c, &block, top);
     } else {
         let rise = (block.d() * 0.5 * 0.55).min(4.0);
-        let ridge = pitched(g, c, &block, top, rise, true, false, (ws, wc), (Brick, TILES[rng.random_range(0..TILES.len())]));
+        let roof = pitched(g, c, &block, top, rise, true, false, (ws, wc), (ClayTile, TILES[rng.random_range(0..TILES.len())]));
+        let ridge = roof.ridge();
         for i in 1..units {
             let u = block.u0 + i as f32 * block.w() / units as f32;
-            chimney(g, c, Vec2::new(u, block.c().y), Vec2::X, ridge - 1.2, ridge + 1.0, ridge, 1.2, if brick { wc } else { pick_first(&pal.brick) });
+            chimney(g, c, Vec2::new(u, block.c().y), Vec2::X, ridge - 1.2, ridge + 1.0, &roof, 1.2, if brick { wc } else { pick_first(&pal.brick) });
         }
     }
     let mut d = stream(c);
@@ -1435,8 +1433,9 @@ pub fn corner_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let top = shop_h + (storeys - 1) as f32 * FH;
     extrude(g, f, p.wall, &body.poly(), 0.0, top, p.wall_c);
     let roof_k = rng.random_bool(0.5);
-    let ridge = pitched(g, c, &body, top, (body.w().min(body.d()) * 0.5 * 0.75).min(4.0), !roof_k || body.w() > body.d() * 1.4, false, (p.wall, p.wall_c), (p.roof, p.roof_c));
-    chimney(g, c, Vec2::new(body.c().x + body.w() * 0.2, body.c().y), Vec2::X, ridge - 1.4, ridge + 0.9, ridge, 0.9, p.brick);
+    let roof = pitched(g, c, &body, top, (body.w().min(body.d()) * 0.5 * 0.75).min(4.0), !roof_k || body.w() > body.d() * 1.4, false, (p.wall, p.wall_c), (p.roof, p.roof_c));
+    let ridge = roof.ridge();
+    chimney(g, c, Vec2::new(body.c().x + body.w() * 0.2, body.c().y), Vec2::X, ridge - 1.4, ridge + 0.9, &roof, 0.9, p.brick);
     // Big windows on the street front and the terrace side, lit warm.
     let terrace_side = if left { body.right() } else { body.left() };
     for face in [body.front(), terrace_side] {
@@ -1444,7 +1443,9 @@ pub fn corner_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for i in 0..n {
             let t = -(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * (face.len - 1.0) / n as f32;
             if face.is_front && i == n - 1 && n > 1 {
-                front_door(g, c, &face, t, &p, None, &[]);
+                // [r36-houses fix 2] At the shop's floor (the pavement's),
+                // under the awning.
+                front_door(g, c, &face, t, 0.0, &p, None, &[]);
                 continue;
             }
             let lit = coin(rng, 0.6 + 0.4 * c.lit_chance());
@@ -1598,8 +1599,8 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     foundation(g, f, &body.poly(), PLINTH, 0.06, Stone, [0.66, 0.64, 0.58]);
     extrude(g, f, p.wall, &body.poly(), PLINTH, top, p.wall_c);
     let rise = (body.d() * 0.5 * 0.85).min(5.5);
-    let ridge = pitched(g, c, &body, top, rise, true, true, (p.wall, p.wall_c), (p.roof, p.roof_c));
-    let host = pitched_host(&body, top, rise, true, true);
+    let host = pitched(g, c, &body, top, rise, true, true, (p.wall, p.wall_c), (p.roof, p.roof_c));
+    let ridge = host.ridge();
     // A string course and quoins in stone.
     block(g, c, Stone, &body.inset(-0.04), FH + 0.2, FH + 0.4, [0.74, 0.72, 0.66]);
     // Wings either side, set back, gabled to the front.
@@ -1613,7 +1614,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         let wtop = FH * 2.0;
         foundation(g, f, &w.poly(), PLINTH, 0.06, Stone, [0.66, 0.64, 0.58]);
         extrude(g, f, p.wall, &w.poly(), PLINTH, wtop, p.wall_c);
-        pitched(g, c, &w, wtop, (ww * 0.5 * 0.9).min(rise - 0.5), false, false, (p.wall, p.wall_c), (p.roof, p.roof_c));
+        let wroof = pitched(g, c, &w, wtop, (ww * 0.5 * 0.9).min(rise - 0.5), false, false, (p.wall, p.wall_c), (p.roof, p.roof_c));
         for k in 0..4 {
             if (k == 1 && side < 0.0) || (k == 3 && side > 0.0) {
                 continue;
@@ -1622,7 +1623,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         }
         let cp = plot.at((a + b) * 0.5, k1 - 1.2);
         let ytop = wtop + (ww * 0.45).min(rise) + 1.2;
-        chimney(g, c, cp, Vec2::Y, wtop, ytop, ytop - 1.0, 1.0, p.brick);
+        chimney(g, c, cp, Vec2::Y, wtop, ytop, &wroof, 1.0, p.brick);
     }
     // Two bays up the front, the porch between them.
     let front = plot.face_of(&body, 0);
@@ -1636,28 +1637,31 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         }
         f.bx_yaw(g, p.roof, q.x, top - 0.3, q.y, Vec3::new(3.3, 0.2, 1.5), p.roof_c, front.yaw());
     }
+    // [r36-houses] The portico (the kit's): columns, entablature and a
+    // pediment, steps up; lanterns either side of the door. ([r36-houses
+    // fix 2] Built first: the windows over it follow the porch it got, a
+    // portico, a gabled porch or hood where that did not fit, or none.)
+    let mut pm = p;
+    pm.door_look.surround = true;
+    pm.door_look.glazed = true;
+    let porch = front_door(g, c, &front, 0.0, PLINTH, &pm, Some(PorchKind::Portico), &[host]);
+    porch_light(g, c, &front, -2.2, 2.4);
     let n = ((front.len - 2.0) / 2.6).floor() as i32;
     for k in 0..storeys as i32 {
         for i in 0..n.max(0) {
             let t = -(front.len - 2.0) * 0.5 + (i as f32 + 0.5) * (front.len - 2.0) / n as f32;
-            // (The ground floor leaves the door, the first the portico's
-            // pediment.)
-            if (t.abs() - bay_t).abs() < 2.4 || (k == 0 && t.abs() < 1.6) || (k == 1 && t.abs() < 2.6) {
+            let (y, (w, h)) = (k as f32 * FH + FH * 0.55 + 0.3, (1.2, 1.5));
+            // (The ground floor leaves the door; the upper floors what the
+            // porch's roof stands in front of.)
+            if (t.abs() - bay_t).abs() < 2.4 || (k == 0 && t.abs() < 1.6) || (k > 0 && porch.is_some_and(|pc| pc.covers(t, w, y - h * 0.5))) {
                 continue;
             }
-            window(g, c, rng, &front, t, k as f32 * FH + FH * 0.55 + 0.3, 1.2, 1.5, &p.gl);
+            window(g, c, rng, &front, t, y, w, h, &p.gl);
         }
     }
     for k in 1..4 {
         window_rows(g, c, rng, &plot.face_of(&body, k), storeys, 0.3, None, &p.gl);
     }
-    // [r36-houses] The portico (the kit's): columns, entablature and a
-    // pediment, steps up; lanterns either side of the door.
-    let mut pm = p;
-    pm.door_look.surround = true;
-    pm.door_look.glazed = true;
-    front_door(g, c, &front, 0.0, &pm, Some(PorchKind::Portico), &[host]);
-    porch_light(g, c, &front, -2.2, 2.4);
     // Dormers and chimneys on the main roof.
     let nd = ((s1 - s0) / 5.0).floor().clamp(1.0, 5.0) as i32;
     for i in 0..nd {
@@ -1668,7 +1672,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         dormer(g, c, rng, &plot, s, k0, top, rise, (k1 - k0) * 0.5, &p);
     }
     for s in [s0 + (s1 - s0) * 0.22, s1 - (s1 - s0) * 0.22] {
-        chimney(g, c, plot.at(s, (k0 + k1) * 0.5), Vec2::X, ridge - 1.8, ridge + 1.5, ridge, 1.4, p.brick);
+        chimney(g, c, plot.at(s, (k0 + k1) * 0.5), Vec2::X, ridge - 1.8, ridge + 1.5, &host, 1.4, p.brick);
     }
     // The gravel drive to a turning circle before the door, its island
     // planted with a tree.

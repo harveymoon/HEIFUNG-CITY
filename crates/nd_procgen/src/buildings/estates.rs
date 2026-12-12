@@ -76,7 +76,10 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
         _ => if u(16) < 0.5 { Muntins::Sash } else if u(16) < 0.75 { Muntins::Upper } else { Muntins::Cross },
     };
     let shutters = (c.tier != Tier::Low && wall.0 != Brick && u(20) < 0.5).then_some(accent);
-    let gl = Glazing { trim, muntins, shutters, head: wall.0 == Siding };
+    // [r36-houses fix 2] The grit: a Low-tier street boards up about one
+    // window in ten (as the suburb did before the kit).
+    let boarded = if c.tier == Tier::Low { 0.1 } else { 0.0 };
+    let gl = Glazing { trim, muntins, shutters, head: wall.0 == Siding, boarded };
     let door_col = if u(24) < 0.4 { accent } else { fade(pick_of(&DOORS, 17)) };
     let door = DoorLook { door: door_col, trim, glazed: u(28) < 0.4, surround: c.tier == Tier::High || u(28) > 0.85 };
     let pr = u(32);
@@ -95,6 +98,13 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
     let centred_door = porch == Some(PorchKind::Portico);
     Look { wall, roof, trim, gl, door, porch, kind, front_gable, pitch, centred_door }
 }
+
+/// [r36-houses fix 2] Between a house's wall and a garage's: the house's
+/// eave and gutter (0.45 + 0.17 m) and the garage's (0.3 + 0.17 m), apart.
+const EAVE_GAP: f32 = 1.2;
+/// Between two kit houses' walls (wings): both eaves and gutters and a
+/// path between.
+const EAVE_GAP_WIDE: f32 = 1.5;
 
 /// The salt of a house's own detail stream.
 const HOUSE_STREAM: u64 = 0x40_05E5;
@@ -363,7 +373,10 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let hc = poly_center(&h);
         let right = h.iter().map(|p| p.x).fold(f32::MIN, f32::max);
         if garage {
-            let gp = fit_inside(c, &rect(right + 2.0, hc.y - hd * 0.3, 1.9, 3.0));
+            // [r36-houses fix 2] Clear of the house's eaves and gutter (0.62 m
+            // out) and its own (0.47 m): no fascia in the other's wall.
+            let gu = right + EAVE_GAP + 1.9;
+            let gp = fit_inside(c, &rect(gu, hc.y - hd * 0.3, 1.9, 3.0));
             if poly_inside(c, &gp) {
                 extrude(g, f, wall.0, &gp, 0.0, 2.8, wall.1);
                 let gr = R::of(&gp);
@@ -374,9 +387,9 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // The drive from the street to the garage door.
                 let front_v = -d * 0.5;
                 let gfront = gp.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-                let drive = fit_inside(c, &rect(right + 2.0, (front_v + gfront) * 0.5, 1.5, ((gfront - front_v) * 0.5).max(0.5)));
+                let drive = fit_inside(c, &rect(gu, (front_v + gfront) * 0.5, 1.5, ((gfront - front_v) * 0.5).max(0.5)));
                 ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.05));
-                car(g, c, rng, Vec2::new(right + 2.0, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
+                car(g, c, rng, Vec2::new(gu, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
             }
         } else if c.tier != Tier::Low || rng.random_bool(0.4) {
             car(g, c, rng, Vec2::new(right + 1.6, cv - hd - 1.0), std::f32::consts::FRAC_PI_2, None);
@@ -464,7 +477,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r36-houses] A hipped main block with a portico, gabled wings,
     // shutters and six-over-six sashes: the kit's parts.
     let shutter = SHUTTERS[(c.seed % SHUTTERS.len() as u64) as usize];
-    let gl = Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: Some(shutter), head: true };
+    let gl = Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: Some(shutter), head: true, boarded: 0.0 };
     let look = Look {
         wall,
         roof: (Shingles, roof),
@@ -483,16 +496,28 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     };
     let mc = poly_center(&main);
+    // [r36-houses fix 2] Wings and garage stand a path's width apart, room
+    // for both their eaves and gutters (they used to stand 0.6 m off the
+    // main block, the garage in the right wing): the garage beyond the
+    // right wing, or in its place where the lot has no room for both.
+    let wing_u = hw + EAVE_GAP_WIDE + 3.4;
+    let beyond = fit_inside(c, &rect(mc.x + wing_u + 3.4 + EAVE_GAP_WIDE + 4.6, mc.y - hd * 0.2, 4.6, 3.2));
+    let right_wing = poly_inside(c, &beyond);
+    let (gu, gp) = if right_wing {
+        (mc.x + wing_u + 3.4 + EAVE_GAP_WIDE + 4.6, beyond)
+    } else {
+        let gu = mc.x + hw + EAVE_GAP_WIDE + 4.6;
+        (gu, fit_inside(c, &rect(gu, mc.y - hd * 0.2, 4.6, 3.2)))
+    };
     // Wings either side, set forward, with their own gables.
     for side in [-1.0f32, 1.0] {
-        // Clear of the main block, so no two walls share a plane.
-        let wu = mc.x + side * (hw + 4.0);
+        if side > 0.0 && !right_wing {
+            continue;
+        }
         let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.75, ..look };
-        let _ = house(g, c, wu, mc.y - 1.5, 3.4, hd * 0.75, 2, &wing, false);
+        let _ = house(g, c, mc.x + side * wing_u, mc.y - 1.5, 3.4, hd * 0.75, 2, &wing, false);
     }
     // Garage wing: three doors.
-    let gu = mc.x + hw + 8.5;
-    let gp = fit_inside(c, &rect(gu, mc.y - hd * 0.2, 4.6, 3.2));
     if poly_inside(c, &gp) {
         extrude(g, f, wall.0, &gp, 0.0, 3.0, wall.1);
         let gr = R::of(&gp);
@@ -602,7 +627,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         wall,
         roof: (Shingles, roof),
         trim: WHITE,
-        gl: Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: None, head: true },
+        gl: Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: None, head: true, boarded: 0.0 },
         door: DoorLook { door: [0.10, 0.12, 0.10], trim: WHITE, glazed: true, surround: true },
         porch: None,
         kind: HouseRoof::Hip,
@@ -618,7 +643,9 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let mc = poly_center(&main);
     for s in [-1.0f32, 1.0] {
         let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.7, ..look };
-        let _ = house(g, c, mc.x + s * (hw + 5.8), mc.y + 1.5, 5.0, hd * 0.8, 2, &wing, false);
+        // [r36-houses fix 2] A path's width from the main block (was 0.8 m:
+        // the eaves met).
+        let _ = house(g, c, mc.x + s * (hw + EAVE_GAP_WIDE + 5.0), mc.y + 1.5, 5.0, hd * 0.8, 2, &wing, false);
     }
     // Colonnade across the front.
     let front = c.front_face(&main);

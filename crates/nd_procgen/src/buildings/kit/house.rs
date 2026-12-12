@@ -110,8 +110,9 @@ impl RoofLook {
 /// barge board up each verge, the gable triangles in the walls' surface; a
 /// hipped roof has four slopes over a boxed eave (a level soffit back to
 /// the walls). Ridge and hip caps and the gutters (each recorded for the
-/// downpipes) are mid detail. Returns the ridge's height.
-pub(crate) fn house_roof(g: &mut Geometry, c: &Ctx, m: &RoofSpan, y: f32, rise: f32, kind: HouseRoof, look: &RoofLook) -> f32 {
+/// downpipes) are mid detail. Returns the roof as drawn ([`HostRoof`]: its
+/// ridge, and its underside for what has to fit below it).
+pub(crate) fn house_roof(g: &mut Geometry, c: &Ctx, m: &RoofSpan, y: f32, rise: f32, kind: HouseRoof, look: &RoofLook) -> HostRoof {
     match kind {
         HouseRoof::Hip if m.l >= m.s * 0.98 => hip_roof(g, &c.frame, m, y, rise, look),
         HouseRoof::Hip => {
@@ -123,12 +124,13 @@ pub(crate) fn house_roof(g: &mut Geometry, c: &Ctx, m: &RoofSpan, y: f32, rise: 
     }
 }
 
-/// [r36-houses fix] A house's roof as something a porch has to fit under:
-/// where its underside (soffit, fascia, gutter, barge boards) is, so a
-/// hood, porch or veranda roof is drawn below it and never through the
-/// eave.
+/// [r36-houses fix] A roof as [`house_roof`] drew it, returned by it (the
+/// one description of it: there is no second model): its ridge, and where
+/// its underside (soffit, fascia, gutter, barge boards) is, so a hood,
+/// porch or veranda roof is drawn below it and never through the eave.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HostRoof {
+    /// The span as drawn (a hip turned to run along the longer side).
     span: RoofSpan,
     /// The walls' top (the eaves' line at the wall).
     y: f32,
@@ -137,15 +139,37 @@ pub(crate) struct HostRoof {
     eave: f32,
     verge: f32,
     hip: bool,
+    ridge: f32,
 }
 
 impl HostRoof {
-    /// The roof [`house_roof`] draws with these arguments.
-    pub fn new(m: &RoofSpan, y: f32, rise: f32, kind: HouseRoof, look: &RoofLook) -> Self {
-        // (A hip turned to run along the longer side keeps the same eaves'
-        // height and pitch: rise over the short half-span.)
-        let span = if kind == HouseRoof::Hip && m.l < m.s * 0.98 { RoofSpan { cen: m.cen, ax: m.ax.perp(), l: m.s, s: m.l } } else { *m };
-        HostRoof { span, y, k: rise / m.s.max(0.3), eave: look.eave, verge: look.verge, hip: kind == HouseRoof::Hip }
+    /// The ridge's height.
+    pub fn ridge(&self) -> f32 {
+        self.ridge
+    }
+
+    /// The top of the roof's covering over the lot-local point `p` (its
+    /// slopes, not the ridge tiles); `None` off the roof.
+    pub fn cover_at(&self, p: Vec2) -> Option<f32> {
+        let m = &self.span;
+        let d = p - m.cen;
+        let (aa, bb) = (d.dot(m.ax).abs(), d.dot(m.ax.perp()).abs());
+        let ye = self.y - self.eave * self.k;
+        if self.hip {
+            let o = self.eave;
+            if aa > m.l + o || bb > m.s + o {
+                return None;
+            }
+            // Distance in from the nearest eave line, on the slopes.
+            let rl = (m.l - m.s).max(0.04);
+            let run = (m.s + o - bb).min(rl + m.s + o - aa).max(0.0);
+            Some((ye + self.k * run).min(self.ridge))
+        } else {
+            if aa > m.l + self.verge || bb > m.s + self.eave {
+                return None;
+            }
+            Some(self.y + self.k * (m.s - bb))
+        }
     }
 
     /// The lowest part of the roof over the lot-local point `p` (the
@@ -162,7 +186,8 @@ impl HostRoof {
             let o = self.eave + reach;
             if aa > m.l + o || bb > m.s + o {
                 f32::INFINITY
-            } else if aa > m.l || bb > m.s {
+            } else if aa > m.l - 0.01 || bb > m.s - 0.01 {
+                // (The boxed soffit, level back to the walls' faces.)
                 ye - FASCIA
             } else {
                 self.y
@@ -190,7 +215,7 @@ fn under(hosts: &[HostRoof], p: Vec2) -> f32 {
     hosts.iter().map(|h| h.underside(p)).fold(f32::INFINITY, f32::min)
 }
 
-fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> f32 {
+fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> HostRoof {
     let (l, s) = (m.l, m.s);
     let k = rise / s.max(0.3);
     let (ll, ss) = (l + look.verge, s + look.eave);
@@ -230,10 +255,10 @@ fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look
     }
     // Ridge tiles.
     g.lod(Lod::Mid, |g| ridge_cap(g, f, m, -ll - 0.03, ll + 0.03, yr, k, look.cover));
-    yr
+    HostRoof { span: *m, y, k, eave: look.eave, verge: look.verge, hip: false, ridge: yr }
 }
 
-fn hip_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> f32 {
+fn hip_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: &RoofLook) -> HostRoof {
     let (l, s) = (m.l, m.s);
     let k = rise / s.max(0.3);
     let o = look.eave;
@@ -277,7 +302,7 @@ fn hip_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look: 
             g.part(look.cover.0).beam(top, foot, 0.13, col);
         }
     });
-    yr
+    HostRoof { span: *m, y, k, eave: o, verge: o, hip: true, ridge: yr }
 }
 
 /// Ridge tiles: two narrow boards meeting over the ridge from `a0` to
@@ -392,17 +417,27 @@ pub(crate) struct Glazing {
     pub shutters: Option<[f32; 3]>,
     /// A casing board over the head.
     pub head: bool,
+    /// [r36-houses fix 2] The share of windows boarded up with plywood (the
+    /// grit of a run-down street), each by a hash of its place.
+    pub boarded: f32,
 }
 
 /// A house window on `face`, `t` along it with its middle at `y`, `w` by
 /// `h`: the pane (lit or dark) and its flat frame in the base mesh; the
 /// sill, head casing and shutters mid detail; the reveal and glazing bars
-/// near. Draws two values from `rng` (lit, and the lamp's warmth).
+/// near. A share of them (`gl.boarded`, by a hash of the window's place) are
+/// boarded up: plywood over the opening, no glazing bars. Draws two values
+/// from `rng` (lit, and the lamp's warmth).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32, gl: &Glazing) {
     let lit = coin(rng, c.lit_chance() * 0.85);
     let warm = mul(c.palette.window_warm, rng.random_range(0.6..0.95));
-    face.glaze(g, c, t, y, crate::depth::PANE, w, h, if lit { Pane::Lit(warm) } else { Pane::Dark });
+    let boarded = gl.boarded > 0.0 && {
+        let at = face.at(t, 0.0);
+        let spot = ((at.x * 10.0).round() as i64 as u64) ^ (((at.y * 10.0).round() as i64 as u64) << 21) ^ (((y * 10.0).round() as i64 as u64) << 42);
+        (crate::hash::hash2_salted(c.seed, spot, 0xB0A2D) & 0xFFFF) as f32 / 65_536.0 < gl.boarded
+    };
+    face.glaze(g, c, t, y, crate::depth::PANE, w, h, if boarded { Pane::Boarded } else if lit { Pane::Lit(warm) } else { Pane::Dark });
     let f = &c.frame;
     face.window_frame(g, c, t, y, w, h, 0.14, gl.trim);
     let (hw, hh) = (w * 0.5, h * 0.5);
@@ -422,6 +457,7 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
         face.reveal(g, c, t, y, w, h, 0.075, REVEAL, gl.trim);
         let bar = |g: &mut Geometry, dt: f32, dy: f32, bw: f32, bh: f32| face.decal(g, f, Matte, t + dt, y + dy, BAR_D, bw, bh, gl.trim);
         match gl.muntins {
+            _ if boarded => {}
             Muntins::None => {}
             Muntins::Cross => {
                 bar(g, 0.0, 0.0, 0.05, h);
@@ -510,6 +546,10 @@ pub(crate) fn house_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32
 /// one per 17 cm, treads 30 cm, base mesh.
 pub(crate) fn house_steps(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, w: f32, d0: f32, col: [f32; 3]) {
     let f = &c.frame;
+    // (A door at ground level, a shop's: no steps.)
+    if y0 < 0.06 {
+        return;
+    }
     let n = (y0 / 0.17).round().max(1.0) as i32;
     let rise = y0 / n as f32;
     for k in 0..n {
@@ -679,9 +719,10 @@ fn porch_fit(kind: PorchKind, w: f32, depth: f32, y0: f32, y_eave: f32, under: &
     let (rise, e_min, r_min) = match kind {
         PorchKind::Hood => (w * 0.28, y0 + 2.3, 0.2),
         PorchKind::Gabled => ((w * 0.375).min(1.6), y0 + 2.15, 0.45),
-        // (A veranda at its lowest stays 2.65 m over the floor at the wall,
-        // its soffit clear of the door and the windows' heads.)
-        PorchKind::Veranda => (0.9f32.min(depth * 0.35), y0 + 2.15, 0.32),
+        // (A veranda at its lowest, posts 2.1 m and a 6 degree roof, keeps
+        // its soffit at the wall 2.36 m over the floor: clear of the door's
+        // fanlight and the windows' head casings.)
+        PorchKind::Veranda => (0.9f32.min(depth * 0.35), y0 + 2.1, 0.24),
         PorchKind::Portico => ((w * 0.12).min(1.2), y0 + 2.45, 0.25),
     };
     let fits = |e: f32, r: f32| {
@@ -713,7 +754,6 @@ fn porch_fit(kind: PorchKind, w: f32, depth: f32, y0: f32, y_eave: f32, under: &
 /// What [`front_porch`] built: its kind, its span along the face (with
 /// its overhangs) and the top of its roof.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Porch {
     pub kind: PorchKind,
     /// The posts' (or columns') tops.
@@ -721,6 +761,14 @@ pub(crate) struct Porch {
     pub t0: f32,
     pub t1: f32,
     pub top: f32,
+}
+
+impl Porch {
+    /// Whether the porch's roof stands in front of a window `w` wide at
+    /// `t` along the face whose sill is at `sill` (with its sill board).
+    pub fn covers(&self, t: f32, w: f32, sill: f32) -> bool {
+        t + w * 0.5 > self.t0 && t - w * 0.5 < self.t1 && sill - 0.2 < self.top
+    }
 }
 
 /// [r36-houses fix] A door's look under `porch`: its surround (pilasters
@@ -740,6 +788,16 @@ pub(crate) fn door_under(dl: &DoorLook, porch: Option<Porch>, y0: f32) -> DoorLo
 /// hood); where nothing fits, just steps up to the door.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn front_porch(g: &mut Geometry, c: &Ctx, face: &Face, door_t: f32, y0: f32, want: Option<PorchKind>, hosts: &[HostRoof], look: &PorchLook) -> Option<Porch> {
+    #[cfg(test)]
+    let before = porch_check::sizes(g);
+    let built = porch_or_steps(g, c, face, door_t, y0, want, hosts, look);
+    #[cfg(test)]
+    porch_check::record(g, c, &before, hosts, built);
+    built
+}
+
+#[allow(clippy::too_many_arguments)]
+fn porch_or_steps(g: &mut Geometry, c: &Ctx, face: &Face, door_t: f32, y0: f32, want: Option<PorchKind>, hosts: &[HostRoof], look: &PorchLook) -> Option<Porch> {
     let mut next = want;
     while let Some(kind) = next {
         let (w, depth, eave, t) = match kind {
@@ -761,6 +819,62 @@ pub(crate) fn front_porch(g: &mut Geometry, c: &Ctx, face: &Face, door_t: f32, y
         house_steps(g, c, face, door_t, y0, 1.5, 0.0, look.floor.1);
     }
     None
+}
+
+/// [r36-houses fix 2] Test only: every porch any style builds, checked
+/// against the roofs it was fitted under (points over each of its
+/// triangles, not just their corners), so a style that passes the wrong
+/// roof, or a porch kind that climbs into the eaves, shows in
+/// `house_kit_tests::porches_stay_under_the_eaves_in_every_style`.
+#[cfg(test)]
+pub(crate) mod porch_check {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// A porch: the kind built (None: steps only), how far its highest
+    /// point over the roofs' underside rises above it (negative: clear).
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Seen {
+        pub kind: Option<PorchKind>,
+        pub over: f32,
+    }
+
+    thread_local! {
+        pub(crate) static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The meshes by layer (base, then each detail band).
+    fn layers(g: &Geometry) -> impl Iterator<Item = &Vec<crate::mesh::MeshData>> {
+        std::iter::once(&g.parts).chain(g.detail.iter())
+    }
+
+    pub(super) fn sizes(g: &Geometry) -> Vec<Vec<usize>> {
+        layers(g).map(|l| l.iter().map(|m| m.indices.len()).collect()).collect()
+    }
+
+    pub(super) fn record(g: &Geometry, c: &Ctx, before: &[Vec<usize>], hosts: &[HostRoof], built: Option<Porch>) {
+        let mut over = f32::MIN;
+        for (l, layer) in layers(g).enumerate() {
+            for (i, m) in layer.iter().enumerate() {
+                let b = before.get(l).and_then(|v| v.get(i)).copied().unwrap_or(0);
+                for t in m.indices[b..].chunks_exact(3) {
+                    let [a, p1, p2] = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+                    for i in 0..=6 {
+                        for j in 0..=(6 - i) {
+                            let p = a + (p1 - a) * (i as f32 / 6.0) + (p2 - a) * (j as f32 / 6.0);
+                            over = over.max(p.y - under(hosts, c.frame.to_local(Vec2::new(p.x, p.z))));
+                        }
+                    }
+                }
+            }
+        }
+        SEEN.with(|s| s.borrow_mut().push(Seen { kind: built.map(|p| p.kind), over }));
+    }
+
+    /// What was seen since the last take.
+    pub(crate) fn take() -> Vec<Seen> {
+        SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()))
+    }
 }
 
 /// A lean-to roof over a porch: from the wall at `y + rise` down to the
@@ -859,17 +973,29 @@ pub(crate) fn corner_boards(g: &mut Geometry, f: &Frame, poly: &[Vec2], y0: f32,
 
 // ── a whole house ────────────────────────────────────────────────────────────
 
-/// The floor of a detached house over its foundation, and its storey.
+/// The floor of a detached house over its foundation, and its storey: a
+/// 2.6 m ceiling and the floor or ceiling joists over it.
 pub(crate) const HOUSE_PLINTH: f32 = 0.5;
 pub(crate) const HOUSE_STOREY: f32 = 2.9;
-/// [r36-houses fix] A one-storey house's walls over its floor: a tall
-/// ceiling and the plate a hood or veranda hangs under, so a porch's roof
-/// clears the eaves (gutter and fascia) with headroom under it.
-pub(crate) const ONE_STOREY_WALL: f32 = 3.3;
+/// [r36-houses fix 2] The walls of a one-storey house that wants a veranda
+/// or a gabled porch: the top of real bungalows' range (eaves 2.8-3.2 m
+/// over the floor), so the porch's roof hangs under the soffit at a low
+/// pitch with headroom under its beam.
+pub(crate) const PORCH_WALL: f32 = 3.2;
+/// A house window's middle over its storey's floor and its height: the
+/// head (2.15 m) in line with the door's, the sill at 0.75 m.
+pub(crate) const WINDOW_Y: f32 = 1.45;
+pub(crate) const WINDOW_H: f32 = 1.4;
 
-/// The walls' height over the floor for `storeys` storeys of `storey`.
-pub(crate) fn wall_height(storeys: u8, storey: f32) -> f32 {
-    (storey * storeys.max(1) as f32).max(ONE_STOREY_WALL)
+/// The walls' height over the floor: `storeys` storeys of `storey` (eaves
+/// 2.8-2.9 m over the floor on one storey), or [`PORCH_WALL`] on one storey
+/// under a veranda or gabled porch (`porch`, the kind wanted).
+pub(crate) fn wall_height(storeys: u8, storey: f32, porch: Option<PorchKind>) -> f32 {
+    if storeys <= 1 && matches!(porch, Some(PorchKind::Veranda | PorchKind::Gabled)) {
+        PORCH_WALL.max(storey)
+    } else {
+        storey * storeys.max(1) as f32
+    }
 }
 
 /// One house's look, chosen per house by its style so a street is varied:
@@ -910,7 +1036,7 @@ fn door_keep_out(w: f32, gl: &Glazing) -> f32 {
 pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &super::R, storeys: u8, look: &HouseLook, door: bool) {
     let f = &c.frame;
     let p = r.poly();
-    let top = HOUSE_PLINTH + wall_height(storeys, HOUSE_STOREY);
+    let top = HOUSE_PLINTH + wall_height(storeys, HOUSE_STOREY, look.porch.filter(|_| door));
     foundation(g, f, &p, HOUSE_PLINTH, 0.05, Concrete, [0.58, 0.57, 0.54]);
     extrude(g, f, look.wall.0, &p, HOUSE_PLINTH, top, look.wall.1);
     if matches!(look.wall.0, Wood | Siding) {
@@ -919,8 +1045,8 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     let span = RoofSpan::of(r, !look.front_gable);
     let rise = (span.s * look.pitch).clamp(1.0, 5.5);
     let roof_look = RoofLook::new(look.roof, look.wall, look.trim);
-    let ridge = house_roof(g, c, &span, top, rise, look.kind, &roof_look);
-    let host = HostRoof::new(&span, top, rise, look.kind, &roof_look);
+    let host = house_roof(g, c, &span, top, rise, look.kind, &roof_look);
+    let ridge = host.ridge();
     let front = c.front_face(&p);
     let off = rng.random::<f32>();
     let door_t = if !door {
@@ -950,16 +1076,16 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
         let w = (step * 0.5).clamp(0.7, 1.25);
         let keep = door_keep_out(w, &look.gl);
         for k in 0..storeys.max(1) as i32 {
-            let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + 1.55;
+            let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y;
             for i in 0..n {
                 let t = -(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step;
                 if is_front && k == 0 && (t - door_t).abs() < keep {
                     continue;
                 }
-                if is_front && k > 0 && porch.is_some_and(|pc: Porch| t + w * 0.5 > pc.t0 && t - w * 0.5 < pc.t1 && y - 0.725 - 0.2 < pc.top) {
+                if is_front && k > 0 && porch.is_some_and(|pc: Porch| pc.covers(t, w, y - WINDOW_H * 0.5)) {
                     continue;
                 }
-                house_window(g, c, rng, &face, t, y, w, 1.45, &look.gl);
+                house_window(g, c, rng, &face, t, y, w, WINDOW_H, &look.gl);
             }
         }
     }
@@ -969,6 +1095,7 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     let along = if look.kind == HouseRoof::Hip { (l - s).max(0.0) * 0.8 } else { l - 0.6 };
     let ax = if look.kind == HouseRoof::Hip && span.l < span.s { span.ax.perp() } else { span.ax };
     if l > 2.5 {
-        house_chimney(g, c, span.cen + ax * end * along, ax, ridge - 1.5, ridge + 0.85, ridge, 0.85, 0.6, c.palette.brick(0));
+        let at = span.cen + ax * end * along;
+        house_chimney(g, c, at, ax, ridge - 1.5, ridge + 0.85, host.cover_at(at).unwrap_or(ridge), 0.85, 0.6, c.palette.brick(0));
     }
 }

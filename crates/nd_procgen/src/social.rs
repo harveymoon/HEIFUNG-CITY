@@ -44,8 +44,10 @@ pub(crate) const PAINT: [[f32; 3]; 10] = [
 
 // ── murals ──────────────────────────────────────────────────────────────────
 
-/// Surfaces paint goes on: walls, not glass.
-const PAINTABLE: [Surface; 15] = [Concrete, Plaster, Brick, Stone, Panel, Metal, Rust, Wood, WornConcrete, WornPlaster, WornBrick, WornPanel, WornMetal, Container, WornContainer];
+/// Surfaces paint goes on: walls, not glass. ([r36-houses fix 2] With
+/// r36-tex's house walls, weatherboard and stucco: without them no kit
+/// house had a wall to paint.)
+const PAINTABLE: [Surface; 17] = [Concrete, Plaster, Brick, Stone, Panel, Metal, Rust, Wood, WornConcrete, WornPlaster, WornBrick, WornPanel, WornMetal, Container, WornContainer, Siding, Stucco];
 /// Side of a cell when reading a wall, metres.
 const WALL_CELL: f32 = 0.5;
 /// The biggest mural a crew paints, metres.
@@ -203,8 +205,14 @@ pub fn facade_spot(building: &Geometry, front: Vec2, facing: Vec2) -> Option<Fac
 }
 
 /// The building's paintable walls facing `out2`, grouped by plane.
+/// [r36-houses fix 2] Faces within 8 cm of each other (a wall and the
+/// plinth, boards or decals just proud of it) are one wall, and its plane
+/// is the one with the most area among them: the wall itself, whichever
+/// face was met first (a house's plinth used to become "the wall", or the
+/// wall the thing behind its own plinth, by the order surfaces are read).
 fn wall_planes(building: &Geometry, out2: Vec2) -> Vec<Plane> {
-    let mut planes: Vec<Plane> = Vec::new();
+    // Exact planes first (a centimetre), then the near ones merged.
+    let mut fine: Vec<Plane> = Vec::new();
     for s in PAINTABLE {
         for t in triangles(building.get(s)) {
             let n = (t[1] - t[0]).cross(t[2] - t[0]);
@@ -222,16 +230,60 @@ fn wall_planes(building: &Geometry, out2: Vec2) -> Vec<Plane> {
             }
             let n3 = Vec3::new(nh.x, 0.0, nh.y);
             let d = t[0].dot(n3);
-            match planes.iter_mut().find(|p| p.n.dot(n3) > 0.998 && (p.d - d).abs() < 0.08) {
+            match fine.iter_mut().find(|p| p.n.dot(n3) > 0.998 && (p.d - d).abs() < 0.01) {
                 Some(p) => {
                     p.area += area;
                     p.tris.push(t);
                 }
-                None => planes.push(Plane { n: n3, d, area, tris: vec![t] }),
+                None => fine.push(Plane { n: n3, d, area, tris: vec![t] }),
             }
         }
     }
+    // Biggest first: each takes in the smaller ones near it.
+    fine.sort_by(|a, b| b.area.total_cmp(&a.area));
+    let mut planes: Vec<Plane> = Vec::new();
+    for p in fine {
+        match planes.iter_mut().find(|q| q.n.dot(p.n) > 0.998 && (q.d - p.d).abs() < 0.08) {
+            Some(q) => {
+                q.area += p.area;
+                q.tris.extend(p.tris);
+            }
+            None => planes.push(p),
+        }
+    }
     planes
+}
+
+/// [r36-houses fix 2] The extent (along the wall and up, by `tf`) of the
+/// part of triangle `t` standing 0.5 cm to 3 m in front of its wall (`s`:
+/// its corners' distances out), or None: the triangle clipped to that slab.
+fn in_front(t: &[Vec3; 3], s: &[f32; 3], tf: &dyn Fn(Vec3) -> Vec2) -> Option<(Vec2, Vec2)> {
+    let mut poly: Vec<(Vec3, f32)> = (0..3).map(|i| (t[i], s[i])).collect();
+    for (lim, keep_above) in [(0.005f32, true), (3.0, false)] {
+        let inside = |v: f32| if keep_above { v >= lim } else { v <= lim };
+        let mut next = Vec::with_capacity(poly.len() + 2);
+        for i in 0..poly.len() {
+            let (a, sa) = poly[i];
+            let (b, sb) = poly[(i + 1) % poly.len()];
+            if inside(sa) {
+                next.push((a, sa));
+            }
+            if inside(sa) != inside(sb) {
+                let k = (lim - sa) / (sb - sa);
+                next.push((a + (b - a) * k, lim));
+            }
+        }
+        poly = next;
+        if poly.is_empty() {
+            return None;
+        }
+    }
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (q, _) in poly {
+        lo = lo.min(tf(q));
+        hi = hi.max(tf(q));
+    }
+    Some((lo, hi))
 }
 
 /// The best rectangle to paint on one wall plane and its score: clear wall
@@ -288,7 +340,10 @@ fn plane_spot(building: &Geometry, p: &Plane, front3: Vec3) -> Option<(f32, Faca
         }
         i0.min(n)..((i1 as usize) + 1).min(n)
     };
-    // Anything drawn just in front of the wall keeps the paint off.
+    // Anything drawn just in front of the wall keeps the paint off:
+    // [r36-houses fix 2] the part of it in front (a roof's soffit running
+    // back over the house, a plinth's top under the floor, only where they
+    // stand out of the wall).
     let mut blocked = vec![false; cols * rows];
     for (_, m) in building.iter() {
         for t in triangles(m) {
@@ -297,8 +352,14 @@ fn plane_spot(building: &Geometry, p: &Plane, front3: Vec3) -> Option<(f32, Faca
             if smax < 0.005 || smin > 3.0 {
                 continue;
             }
-            let (a, b, c) = (tf(t[0]), tf(t[1]), tf(t[2]));
-            let (tlo, thi) = (a.min(b).min(c) - Vec2::splat(0.1), a.max(b).max(c) + Vec2::splat(0.1));
+            let Some((tlo, thi)) = in_front(&t, &s, &tf) else { continue };
+            // (A face lying flat, a soffit or a plinth's top, keeps nothing
+            // off by itself: the fascia or the plinth's face under its edge
+            // does.)
+            if thi.y - tlo.y < 0.01 {
+                continue;
+            }
+            let (tlo, thi) = (tlo - Vec2::splat(0.1), thi + Vec2::splat(0.1));
             for r in centres(tlo.y, thi.y, lo.y, rows) {
                 for col in centres(tlo.x, thi.x, lo.x, cols) {
                     blocked[r * cols + col] = true;
@@ -321,34 +382,61 @@ fn plane_spot(building: &Geometry, p: &Plane, front3: Vec3) -> Option<(f32, Faca
     if around {
         score *= 0.35 * free.iter().zip(&wall).filter(|(f, w)| **f && **w).count() as f32 / wall.iter().filter(|w| **w).count().max(1) as f32 + 0.05;
     }
-    // The painted rectangle: centred in the clear stretch, a margin
-    // round it, off the pavement.
-    let rw = wc as f32 * WALL_CELL;
-    let width = (rw - 0.3).min(MURAL_MAX_W);
-    let mut bottom = lo.y + r0 as f32 * WALL_CELL + 0.15;
-    if bottom < 0.3 {
-        bottom = 0.3;
-    }
-    let top = (lo.y + (r0 + hc) as f32 * WALL_CELL - 0.15).min(bottom + MURAL_MAX_H);
-    let height = top - bottom;
-    if width < MURAL_MIN_W * 0.9 || height < MURAL_MIN_H * 0.8 {
-        return None;
-    }
-    let left = lo.x + c0 as f32 * WALL_CELL + (rw - width) * 0.5;
-    let origin = along * left + Vec3::Y * bottom + out * p.d;
-    let mut spot = FacadeSpot::open(origin, along, out, width, height);
-    for r in 0..spot.rows {
-        for c in 0..spot.cols {
-            let u = left + (c as f32 + 0.5) * WALL_CELL;
-            let v = bottom + (r as f32 + 0.5) * WALL_CELL;
-            let gc = (((u - lo.x) / WALL_CELL) as usize).min(cols - 1);
-            let gr = (((v - lo.y) / WALL_CELL) as usize).min(rows - 1);
-            spot.paint[r * spot.cols + c] = free[gr * cols + gc];
+    // The painted rectangle on cells `c0`, `r0`, `wc` by `hc`: centred in
+    // the clear stretch, a margin round it, off the pavement; None when too
+    // small or too little of it takes paint.
+    let paint = |c0: usize, r0: usize, wc: usize, hc: usize| -> Option<FacadeSpot> {
+        let rw = wc as f32 * WALL_CELL;
+        let width = (rw - 0.3).min(MURAL_MAX_W);
+        let mut bottom = lo.y + r0 as f32 * WALL_CELL + 0.15;
+        if bottom < 0.3 {
+            bottom = 0.3;
         }
-    }
-    if spot.clear_share() < 0.3 {
-        return None;
-    }
+        let top = (lo.y + (r0 + hc) as f32 * WALL_CELL - 0.15).min(bottom + MURAL_MAX_H);
+        let height = top - bottom;
+        if width < MURAL_MIN_W * 0.9 || height < MURAL_MIN_H * 0.8 {
+            return None;
+        }
+        let left = lo.x + c0 as f32 * WALL_CELL + (rw - width) * 0.5;
+        let origin = along * left + Vec3::Y * bottom + out * p.d;
+        let mut spot = FacadeSpot::open(origin, along, out, width, height);
+        for r in 0..spot.rows {
+            for c in 0..spot.cols {
+                let u = left + (c as f32 + 0.5) * WALL_CELL;
+                let v = bottom + (r as f32 + 0.5) * WALL_CELL;
+                // (Read within the chosen cells: the spot's grid is offset
+                // from the wall's by its margins.)
+                let gc = (((u - lo.x) / WALL_CELL) as usize).clamp(c0, c0 + wc - 1);
+                let gr = (((v - lo.y) / WALL_CELL) as usize).clamp(r0, r0 + hc - 1);
+                spot.paint[r * spot.cols + c] = free[gr * cols + gc];
+            }
+        }
+        (spot.clear_share() >= 0.3).then_some(spot)
+    };
+    // [r36-houses fix 2] Painted round the windows, its edges are first
+    // brought in off any band along them nothing can go on (a shop's sign,
+    // the eaves, a plinth): the whole wall only if that leaves too little.
+    let trimmed = around.then(|| {
+        let (mut c0, mut r0, mut wc, mut hc) = (c0, r0, wc, hc);
+        let row_free = |r: usize, c0: usize, wc: usize| (c0..c0 + wc).any(|c| free[r * cols + c]);
+        let col_free = |c: usize, r0: usize, hc: usize| (r0..r0 + hc).any(|r| free[r * cols + c]);
+        while hc > 0 && !row_free(r0 + hc - 1, c0, wc) {
+            hc -= 1;
+        }
+        while hc > 0 && !row_free(r0, c0, wc) {
+            r0 += 1;
+            hc -= 1;
+        }
+        while wc > 0 && hc > 0 && !col_free(c0 + wc - 1, r0, hc) {
+            wc -= 1;
+        }
+        while wc > 0 && hc > 0 && !col_free(c0, r0, hc) {
+            c0 += 1;
+            wc -= 1;
+        }
+        (wc > 0 && hc > 0).then(|| paint(c0, r0, wc, hc)).flatten()
+    });
+    let spot = trimmed.flatten().or_else(|| paint(c0, r0, wc, hc))?;
     Some((score, spot))
 }
 
@@ -1056,3 +1144,5 @@ pub fn garden(center: Vec2, front: Vec2, size: f32, seed: u64) -> Geometry {
     g.part(Matte).decal(at(-span + 0.6, span + 0.46, 1.25), Vec3::new(along.x, 0.0, along.y), Vec3::Y, 1.2, 0.55, Vec3::new(out.x, 0.0, out.y), rgba([0.9, 0.85, 0.6]));
     g
 }
+
+

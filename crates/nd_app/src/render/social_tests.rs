@@ -113,3 +113,48 @@ fn ground_pieces_are_kept_once_built() {
         }
     }
 }
+
+/// [r36-houses] Murals on house fronts against free-standing fallbacks, per
+/// save (`ND_MURAL_SAVES`, `;`-separated paths), by style: the check that
+/// the house kit leaves the crews a wall to paint. Run with
+/// `cargo test -p nd_app --profile fast mural_counts -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn mural_counts() {
+    let saves = std::env::var("ND_MURAL_SAVES").unwrap_or_default();
+    for path in saves.split(';').filter(|s| !s.is_empty()) {
+        let w = World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let (rules, pal) = kit_parts();
+        let mut styles = StyleBook::default();
+        styles.refresh(&w, &rules);
+        let items = social_items(&w, &styles, super::super::buildings::Kit { rules: &rules, palette: &pal }, &HashSet::new(), &mut HashMap::new()).0;
+        let (mut facade, mut fell_back, mut no_building) = (0, 0, 0);
+        let mut by_style: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+        let mut on = 0usize;
+        for (i, m) in w.social.murals.iter().enumerate() {
+            // Items come in mural order; a facade item has no index.
+            let src = items.iter().filter(|(_, _, s)| !matches!(s, Source::Garden(_))).nth(i).map(|x| &x.2);
+            let style = m.building.and_then(|b| styles.style(b)).map(|s| format!("{s:?}")).unwrap_or_else(|| "-".into());
+            match (m.building, src) {
+                (None, _) => no_building += 1,
+                (Some(_), Some(Source::Facade(_))) => {
+                    facade += 1;
+                    by_style.entry(style).or_default().0 += 1;
+                }
+                (Some(b), _) => {
+                    fell_back += 1;
+                    if let Some(bd) = w.buildings.get(b) {
+                        let lot = w.lots.get(bd.lot);
+                        println!("  free-standing: {style} floors {} {:?} lot {:?}", bd.floors, bd.tier, lot.map(|l| (l.width().round(), l.depth().round())));
+                    }
+                    by_style.entry(style).or_default().1 += 1;
+                }
+            }
+            on += 1;
+        }
+        println!("{path}: murals {on}: on a facade {facade}, building but free-standing {fell_back}, vacant lot {no_building}");
+        for (s, (a, b)) in by_style {
+            println!("  {s}: facade {a}, free-standing {b}");
+        }
+    }
+}

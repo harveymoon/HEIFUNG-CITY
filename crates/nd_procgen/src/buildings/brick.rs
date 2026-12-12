@@ -193,9 +193,11 @@ pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along
 }
 
 /// A house chimney stack at lot-local `p` standing from `y` (under the
-/// roof) to `top` (the kit's [`house_chimney`]).
-pub(super) fn chimney_stack(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, top: f32, w: f32, pt: &Paint) {
-    house_chimney(g, c, p, Vec2::X, y, top, y + 0.6, w, 0.7, mul(pt.brick, 0.85));
+/// roof) to `top` through the roof at `y_roof` (the roof's surface at the
+/// stack: its lead flashing goes there) (the kit's [`house_chimney`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn chimney_stack(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, top: f32, y_roof: f32, w: f32, pt: &Paint) {
+    house_chimney(g, c, p, Vec2::X, y, top, y_roof, w, 0.7, mul(pt.brick, 0.85));
 }
 
 /// A sodium lamp on a bracket off a face at height `y`: lit after dark.
@@ -424,7 +426,7 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             steel_window(g, c, &back, side * hw * 0.2, k as f32 * fh + fh * 0.52, ww, fh * 0.45, 2, 2, light(c, rng), &pt);
         }
         if i > 0 {
-            chimney_stack(g, c, Vec2::new(hr.u0, row.c().y), ridge - 0.6, ridge + 1.1, 1.0, &pt);
+            chimney_stack(g, c, Vec2::new(hr.u0, row.c().y), ridge - 0.6, ridge + 1.1, ridge, 1.0, &pt);
         }
         if i == n / 2 || coin(rng, 0.3) {
             wall_lamp(g, c, &front, -dt * 0.2, 2.9);
@@ -435,7 +437,7 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     pitched(g, c, &row, h, rise, true, 0.3, pt.roof, pt.brick);
     for (face, end) in [(row.left(), -1.0f32), (row.right(), 1.0)] {
         if face.len > 3.0 {
-            chimney_stack(g, c, Vec2::new(if end < 0.0 { row.u0 + 0.5 } else { row.u1 - 0.5 }, row.c().y), ridge - 0.8, ridge + 1.0, 0.9, &pt);
+            chimney_stack(g, c, Vec2::new(if end < 0.0 { row.u0 + 0.5 } else { row.u1 - 0.5 }, row.c().y), ridge - 0.8, ridge + 1.0, ridge, 0.9, &pt);
             downpipes(g, c, rng, &face, h);
         }
     }
@@ -859,8 +861,11 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Chimneys on the party walls.
     let ry = h + (r.w().min(r.d()) * 0.3).clamp(1.5, 3.5);
+    // (On the hipped ends, 1.6 m in from the end walls: the roof there is
+    // the hip's slope, rise over the half-span.)
+    let y_roof = (h + 1.6 * (ry - h) / (r.w().min(r.d()) * 0.5)).min(ry);
     for u in [r.u0 + 1.6, r.u1 - 1.6] {
-        chimney_stack(g, c, Vec2::new(u, r.c().y), h - 0.5, ry + 0.9, 1.2, &pt);
+        chimney_stack(g, c, Vec2::new(u, r.c().y), h - 0.5, ry + 0.9, y_roof, 1.2, &pt);
     }
     // The beer garden behind under strings of warm bulbs, a barrel or two.
     let back = R::new(r.u0, r.u1, r.v1 + 0.4, (area.v1 - 0.3).min(r.v1 + 12.0));

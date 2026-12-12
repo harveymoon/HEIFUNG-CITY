@@ -145,7 +145,7 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             wall: (Siding, board),
             roof: (Metal, [0.42, 0.20, 0.14]),
             trim,
-            gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true },
+            gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true, boarded: 0.0 },
             door: super::kit::DoorLook { door: [0.30, 0.20, 0.14], trim, glazed: true, surround: false },
             porch: Some(super::kit::PorchKind::Veranda),
             kind: super::kit::HouseRoof::Gable,
