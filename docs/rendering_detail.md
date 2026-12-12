@@ -688,8 +688,11 @@ that sways each plant in the sim's wind by the square of its height and sinks it
 the last 40% of the reach, so the band fades instead of popping. Its clock is Bevy's `globals.time`
 (the prepass has globals at binding 1, declared in `ground_detail.rs`) and the eye the view's; the
 material's uniform (wind direction, strength, reach) is rewritten only when it changes. `status.render.ground_detail` has
-`holders`, `built`, `triangles`, `building`. Cost: about 0.4-0.8 M small triangles built round the
-eye on a suburb at High.
+`holders`, `built`, `triangles`, `building`. Cost: about 0.5-0.95 M small triangles built round the
+eye on a suburb at High (0.15-0.3 M at Low). Measured (fix pass, no vsync, GPU timestamps): about
+0.4 ms of GPU on big82 at High (paired captures, detail on/off), near nothing on dc2; the frame time
+follows the CPU (the render is CPU-bound near 15 ms here). Raw numbers:
+`Q:/BUILD_CACHE/Heifung_District/runs/r36-ground/perf_fixpass.txt`.
 
 **Marks over the surface sets** (the city `pbr_fragment`, byte 2 of the tagged surface code,
 `materials::surface_marks`): Glass gets a dark anodised frame grid (mullions 1.5 m, transoms 3 m, 6 cm
