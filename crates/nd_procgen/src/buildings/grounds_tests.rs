@@ -60,9 +60,10 @@ fn a_small_venue_on_a_huge_site_stands_at_the_street_in_grounds() {
         let nearest = tall.iter().map(|p| frame.to_local(*p).y - front_v).fold(f32::MAX, f32::min);
         assert!(nearest < 12.0, "{style:?}: set back {nearest:.1} m from the street");
         // The grounds: a lawn over the site, and trees.
-        // [r36-tex] The lawn is `Lawn` (laid flat), the trees `Foliage`.
+        // [r36-tex] The lawn is `Lawn` (laid flat); [r36-trees] the trees'
+        // crowns `Leaves` (their cores too, since the fix pass).
         let lawn = g.get(crate::surface::Surface::Lawn);
-        assert!(!lawn.positions.is_empty() && !g.get(crate::surface::Surface::Foliage).positions.is_empty(), "{style:?}: lawn and trees");
+        assert!(!lawn.positions.is_empty() && !g.get(crate::surface::Surface::Leaves).positions.is_empty(), "{style:?}: lawn and trees");
         let bad = faults(&g, &lot, style);
         assert!(bad.is_empty(), "{style:?}: {bad:?}");
     }

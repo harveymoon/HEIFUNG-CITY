@@ -556,10 +556,14 @@ fn rooftop_pads_sit_on_tower_roofs_and_stay_on_the_lot() {
                 };
                 drawn += 1;
                 assert!(p.y > 8.0, "{style:?} lot {li}: the deck is up on a roof ({:.1} m)", p.y);
-                // [r36-trees] (Leaf cards of a roof garden's hedge may brush
-                // the deck's edge: the tower is what must not rise through.)
-                let through = plain.iter().filter(|(s, _)| *s != crate::surface::Surface::Leaves).flat_map(|(_, m)| m.positions.iter()).filter(|q| Vec2::new(q[0], q[2]).distance(Vec2::new(p.x, p.z)) < 2.5 && q[1] > p.y + 0.3).count();
+                // [r36-trees] Leaf cards of a roof garden's hedge may brush
+                // the deck's edge, (fix pass, review r36-trees #9) but no
+                // more than 0.5 m over it.
+                let near = |q: &&[f32; 3]| Vec2::new(q[0], q[2]).distance(Vec2::new(p.x, p.z)) < 2.5;
+                let through = plain.iter().filter(|(s, _)| *s != crate::surface::Surface::Leaves).flat_map(|(_, m)| m.positions.iter()).filter(|q| near(q) && q[1] > p.y + 0.3).count();
                 assert_eq!(through, 0, "{style:?} lot {li}: the tower rises through its deck at {:.1} m", p.y);
+                let leaves_over = plain.iter().filter(|(s, _)| *s == crate::surface::Surface::Leaves).flat_map(|(_, m)| m.positions.iter()).filter(|q| near(q) && q[1] > p.y + 0.5).count();
+                assert_eq!(leaves_over, 0, "{style:?} lot {li}: leaves stand over its deck at {:.1} m", p.y);
             }
         }
     }
