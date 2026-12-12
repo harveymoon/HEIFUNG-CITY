@@ -145,7 +145,7 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
                     let area = overlap_area(&fa, &fb);
                     // Faces turned to the ground are never seen from above.
                     if area > MIN_CLASH && a.n[1] > -0.5 {
-                        let what = format!("{} vs {} at {:?} n {:?} ({area:.3} m2)", a.what, b.what, a.p[0], a.n.map(|x| (x * 100.0).round() / 100.0));
+                        let what = format!("{} vs {} at {:?} / {:?} n {:?} ({area:.3} m2)", a.what, b.what, a.p, b.p, a.n.map(|x| (x * 100.0).round() / 100.0));
                         found.push(Clash { surfaces: [a.s, b.s], normal: a.n, area, what });
                     }
                 }

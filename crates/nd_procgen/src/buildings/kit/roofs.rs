@@ -74,17 +74,9 @@ pub(crate) fn roof_trim(g: &mut Geometry, c: &Ctx, bottom: &[Vec2], top: &[Vec2]
             let o3 = f.dir3(out);
             if run > 0.6 && run > 0.45 * most {
                 // An eave: a gutter hung on the edge (top, face, bottom, ends).
+                // [r36-houses] The kit's gutter (recorded for the downpipes).
                 let p = |u: f32, yy: f32, d: f32| f.at2(b0 + tan * u + out * d, yy);
-                let (g0, g1, y0, y1) = (0.012, 0.135, y - 0.12, y - 0.015);
-                let m = g.part(Matte);
-                let col = rgba(trim);
-                m.quad_facing([p(0.0, y1, g0), p(len, y1, g0), p(len, y1, g1), p(0.0, y1, g1)], glam::Vec3::Y, col);
-                m.quad_facing([p(0.0, y0, g1), p(len, y0, g1), p(len, y1, g1), p(0.0, y1, g1)], o3, col);
-                m.quad_facing([p(0.0, y0, g0), p(len, y0, g0), p(len, y0, g1), p(0.0, y0, g1)], -glam::Vec3::Y, col);
-                m.quad_facing([p(0.0, y0, g0), p(0.0, y0, g1), p(0.0, y1, g1), p(0.0, y1, g0)], -f.dir3(tan), col);
-                m.quad_facing([p(len, y0, g0), p(len, y0, g1), p(len, y1, g1), p(len, y1, g0)], f.dir3(tan), col);
-                // [r21-detail] For the downpipes (`footing::dress`).
-                g.gutters.push(crate::surface::Gutter { a: p(0.0, y0, g1), b: p(len, y0, g1), out: glam::Vec2::new(o3.x, o3.z).normalize_or_zero() });
+                super::gutter_box(g, &p, o3, 0.0, len, 0.012, 0.135, y - 0.12, y - 0.015, trim);
             } else if run.abs() < 0.3 * most {
                 // A verge: a board up each raking edge, just out from the end.
                 for (b, t) in [(b0, t0), (b1, t1)] {
@@ -92,12 +84,10 @@ pub(crate) fn roof_trim(g: &mut Geometry, c: &Ctx, bottom: &[Vec2], top: &[Vec2]
                     if up.abs() < 0.3 {
                         continue;
                     }
-                    let p = |k: f32, yy: f32, d: f32| f.at2(b + (t - b) * k + out * d, yy);
-                    let m = g.part(Matte);
-                    let (d0, d1) = (0.016, 0.034);
-                    let col = rgba(trim);
-                    m.quad_facing([p(0.0, y + 0.01, d1), p(1.0, yr + 0.01, d1), p(1.0, yr - 0.2, d1), p(0.0, y - 0.2, d1)], o3, col);
-                    m.quad_facing([p(0.0, y - 0.2, d0), p(0.0, y - 0.2, d1), p(1.0, yr - 0.2, d1), p(1.0, yr - 0.2, d0)], -glam::Vec3::Y, rgba(mul(trim, 0.7)));
+                    // [r36-houses fix 2] The kit's barge board (`verge_board`),
+                    // `a` out from the end, `b` the share of the way up.
+                    let p = |d: f32, yy: f32, k: f32| f.at2(b + (t - b) * k + out * d, yy);
+                    super::verge_board(g, &p, o3, 0.016, 1.0, 0.0, y - 0.002, 1.0, yr - 0.002, trim);
                 }
             }
         }

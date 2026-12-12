@@ -268,7 +268,7 @@ pub fn brownstone(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, mansion: bool) 
         let back = hr.back();
         sash_rows(g, c, rng, &back, parlour, floors, fh, &[-hw * 0.22, hw * 0.22], w, 0.55, &pt);
         if i > 0 {
-            chimney_stack(g, c, Vec2::new(hr.u0, hr.c().y + 2.0), h - 0.4, h + 1.4, 0.9, &pt);
+            chimney_stack(g, c, Vec2::new(hr.u0, hr.c().y + 2.0), h - 0.4, h + 1.4, h, 0.9, &pt);
         }
         if room > 1.3 {
             // The areaway railing, either side of the stoop.
@@ -866,7 +866,7 @@ pub fn ny_warehouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     flat_top(g, c, &poly, h, pt.brick);
     roof_tank(g, c, rng, &r, h);
     if r.w() > 14.0 && coin(rng, 0.4) {
-        chimney_stack(g, c, Vec2::new(r.u1 - 1.6, r.v1 - 1.6), h, h + 4.0, 1.1, &pt);
+        chimney_stack(g, c, Vec2::new(r.u1 - 1.6, r.v1 - 1.6), h, h + 4.0, h, 1.1, &pt);
     }
     grime(g, c, rng, &front, 1.2, h, 0.8 + 1.6 * c.wear);
 }
