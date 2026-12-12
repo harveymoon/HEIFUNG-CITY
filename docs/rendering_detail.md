@@ -682,3 +682,14 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
 - **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
   shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
   down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).
+  [r36-light2] The back-off after a step down that bought nothing (90 s, doubling to 12 min) is
+  forgotten on a city load, a very different view (400 m away or twice the distance) or a step that
+  paid.
+- **Cost** [r36-light2 re-measure, 2026-12-12]: DC2 day 68 and the big city, High/Medium/Low/Auto at 1x
+  and 16x, 3 runs each, builds alternated (before round 36, before r36-light, main 52e036a7, this lane):
+  all within the run-to-run spread (median differences -12% to +14%, a few +20-40% outliers when another
+  lane's game held the GPU at 99%). `frame_stats` per system: no lighting system (`update_daylight`,
+  `sync_grade`, `throttle`) shows among the costly ones; the frame is `sync_citizens` + `cit_figures`
+  (~12-20 ms on DC2). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
+  map (Low measured no slower than before round 36's 1024). Raw numbers:
+  Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
