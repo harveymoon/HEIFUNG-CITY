@@ -21,6 +21,12 @@
 //!   the main camera to the tree against a dither, so the hand-over is a
 //!   smooth dissolve, not a pop (`Lod`); a tree's detail wholly past it is
 //!   collapsed in the vertex shader (costs no fragments);
+//! - **fades a chunk's detail layers** at their band's end by each vertex's
+//!   own distance, with noise that moves every frame (`range_drop` in the
+//!   WGSL; Bevy measured from the merged mesh's origin, the world origin,
+//!   with a fixed 4 x 4 pattern), and **eases the alpha test** from 0.5 up
+//!   close to 0.22 in the atlas's small mips (`leaf_cut`), so a distant
+//!   crown fills out;
 //! - **cuts** what stands between the chase camera and its subject, as the
 //!   other scenery materials do (`cutaway`);
 //! - **lets the sun through** a leaf (`leaf_glow`), so a sunlit crown glows

@@ -918,6 +918,24 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   silhouettes. Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
   `status.render.forest.drawn` counts the far meshes and the tree instances the camera saw.
 - **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
+- **Cost after fix 2** (2026-12-12, a quiet machine: no other game on the GPU; vsync off
+  (`ND_NO_VSYNC=1`), so the frame time is the real one, shadow passes included; main 92e24f17 best of
+  two runs against the branch; `perf_fix2.txt` in the lane's runs folder). Trims in fix 2: the
+  forest's detail cards cast no shadow (the base cards and cores cast the crown's); a chunk's leaf
+  detail layers cast shadows within 150 m on High, 90 m on Medium, none on Low
+  (`far_lod::leaf_shadow_reach`); the forest's crossfade at 150 / 120 / 90 m by tier
+  (`foliage::fade_at`). **Frame time**: DC2 day 68, High, -3 .. +5 % (edge -3 %, park 0 %, wooded
+  suburb -1 % at 1x and +5 % at 16x, the reference view +4 / +5 %); Auto -2 .. +1 %; big82 -1 .. +7 %.
+  This machine's DC2 frame is held by the CPU (13-17 ms with the GPU at 4-6 ms). **GPU time** (Bevy's
+  top-level passes; the shadow passes are not timed in Bevy 0.19, so their share shows only in the
+  frame time): DC2 High edge 3.3 -> 4.5 ms (+36 %), park 5.6 -> 6.2 (+11 %), wooded suburb 4.0 -> 5.4
+  (+37 %), reference view 4.4 -> 6.3 (+44 %); big82 +1 .. +4 %. **Auto with vsync** (the way the game
+  is played): on DC2 at the reference view main holds Medium ("a lower tier bought no time"), the
+  branch settles at Low after a while at 1x and at once at 16x ("lowest tier, over budget"): the
+  frame sits at the 60 Hz edge (16.6 ms either way) and the leaves' extra 0.5 ms of CPU (about 1,500
+  forest instances and 300 more chunk detail meshes in view, each drawn in the main pass, the
+  prepass and the shadow cascades) tips it over. That, and the GPU's +30-45 % on wooded views, is the
+  price of the leaf cards: Harvey decides.
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
   DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
