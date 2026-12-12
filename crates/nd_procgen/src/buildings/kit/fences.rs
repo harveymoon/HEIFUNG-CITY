@@ -119,10 +119,13 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
             // The ends taper a touch, as clipped hedges do.
             let end = if k == 0 || k == n { 0.9 } else { 1.0 };
             let (hh, hw) = (h * (0.93 + 0.12 * hs) * end, w * 0.5 * (0.9 + 0.2 * ws) * end);
-            PROFILE.iter().map(|&(x, y)| Vec3::new(p.x + side.x * x * hw, hh * y - 0.02, p.y + side.y * x * hw)).collect()
+            PROFILE.iter().map(|&(x, y)| Vec3::new(p.x + side.x * x * hw * 0.88, hh * y * 0.94 - 0.02, p.y + side.y * x * hw * 0.88)).collect()
         })
         .collect();
-    g.part(Foliage).strip(&rings, rgba(color));
+    // [r36-trees] The lofted body is the hedge's dark core now; its leaves
+    // are cards (`trees::hedge`).
+    g.part(Foliage).strip(&rings, rgba(mul(color, 0.5)));
+    crate::trees::hedge(g, wa, wb, 0.0, h, w, color);
 }
 
 /// Height of a building site's hoarding.
@@ -222,5 +225,8 @@ pub(crate) fn hedge_run(g: &mut Geometry, a: Vec2, b: Vec2, inward: Vec2, h: f32
     }
     let t = (b - a) / len;
     let m = (a + b) * 0.5 + inward * (w * 0.5 + 0.1);
-    world_bx(g, Foliage, m, h * 0.5, Vec3::new(len, h, w), t.y.atan2(t.x), col);
+    // [r36-trees] A dark core and leaf cards over it (`trees::hedge`).
+    world_bx(g, Foliage, m, h * 0.47, Vec3::new(len * 0.96, h * 0.92, w * 0.88), t.y.atan2(t.x), mul(col, 0.5));
+    let off = inward * (w * 0.5 + 0.1);
+    crate::trees::hedge(g, a + off, b + off, 0.0, h, w, col);
 }

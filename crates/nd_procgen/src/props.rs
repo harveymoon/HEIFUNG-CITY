@@ -208,11 +208,16 @@ pub fn planter(g: &mut Geometry, w: Vec2, y: f32, kind: Planter, r: f32, tub: [f
             // [r19-polish] (PH6) Rounder: an eight-sided tub and a ten-sided
             // ball read as octagons close up.
             revolve(g.part(Matte), &ax, &[(r * 0.85, 0.0), (r, 0.5), (r * 0.82, 0.62), (0.0, 0.62)], (sides_for(r) + 6).min(16), None, rgba(tub));
-            revolve(g.part(Foliage), &ax, &dome_profile(r * 0.78, 0.55, r * 0.75, 4), 14, None, rgba(leaf));
+            // [r36-trees] A clipped shrub of leaf cards over a dark core.
+            revolve(g.part(Foliage), &ax, &dome_profile(r * 0.7, 0.55, r * 0.68, 4), 14, None, rgba(crate::color::mul(leaf, 0.5)));
+            crate::trees::shrub(g, w, y + 0.55, r * 0.78, r * 0.75, leaf);
         }
         Planter::Trough { yaw } => {
             g.part(Surface::Concrete).boxed(Vec3::new(w.x, y + 0.3, w.y), Vec3::new(r * 2.0, 0.6, r * 2.0), yaw, rgba(tub));
-            g.part(Foliage).boxed(Vec3::new(w.x, y + 0.75, w.y), Vec3::new(r * 1.7, 0.4, r * 1.7), yaw, rgba(leaf));
+            g.part(Foliage).boxed(Vec3::new(w.x, y + 0.72, w.y), Vec3::new(r * 1.6, 0.34, r * 1.6), yaw, rgba(crate::color::mul(leaf, 0.5)));
+            // [r36-trees] The clipped planting's leaves (`trees::hedge`).
+            let d = Vec2::from_angle(yaw) * (r * 0.85);
+            crate::trees::hedge(g, w - d, w + d, y + 0.55, 0.4, r * 1.7, leaf);
         }
         Planter::Pot { seed } => {
             let h = r * 2.0;
