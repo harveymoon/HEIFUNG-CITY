@@ -82,7 +82,9 @@ impl WeatherParams {
         let c = climate_grime(climate);
         let v = |rgb: [f32; 3], a: f32| Vec4::new(rgb[0], rgb[1], rgb[2], a);
         // Ground surfaces carry their own wear in the channel: full take.
-        let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt | Surface::Pavers | Surface::Gravel) { 1.0 } else { takes_grime(s) };
+        // [r36-ground] (review r36-tex 5) Soil, mulch and sand too: they were
+        // Dirt before round 36 and took its edge weeds and soil.
+        let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt | Surface::Pavers | Surface::Gravel | Surface::Soil | Surface::Mulch | Surface::Sand) { 1.0 } else { takes_grime(s) };
         let ground = ground_kind(s);
         Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground) }
     }
@@ -432,12 +434,36 @@ fn g_sample(k: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, ruv: vec2<f32>,
     return o;
 }
 
+// [r36-ground] A colour's hue in degrees (0 red, 60 yellow, 120 green).
+fn g_hue(c: vec3<f32>, hi: f32, lo: f32) -> f32 {
+    let d = max(hi - lo, 1e-5);
+    var h = 0.0;
+    if hi == c.r {
+        h = (c.g - c.b) / d;
+        if h < 0.0 {
+            h += 6.0;
+        }
+    } else if hi == c.g {
+        h = (c.b - c.r) / d + 2.0;
+    } else {
+        h = (c.r - c.g) / d + 4.0;
+    }
+    return h * 60.0;
+}
+
 fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye: vec3<f32>) -> Ground {
     let lum = dot(vcol, vec3(0.2126, 0.7152, 0.0722));
     let hi = max(vcol.r, max(vcol.g, vcol.b));
     let lo = min(vcol.r, min(vcol.g, vcol.b));
     let sat = (hi - lo) / max(hi, 1e-3);
-    let green = clamp((vcol.g - 0.5 * (vcol.r + vcol.b)) / max(lum, 0.02) * 2.2, 0.0, 1.0);
+    // [r36-ground] (review r36-tex 3) Green by hue, from olive and dry grass
+    // (about 50 degrees) to blue-green, once there is a little colour: the
+    // old test (green over the mean of red and blue, x2.2) sent a dull,
+    // greyed verge to gravel or earth. Earth (about 30 degrees) and sand
+    // (40) stay out; a lawn always counts.
+    let hue = g_hue(vcol, hi, lo);
+    let by_hue = smoothstep(42.0, 58.0, hue) * (1.0 - smoothstep(165.0, 190.0, hue)) * smoothstep(0.05, 0.13, sat);
+    let green = select(by_hue, 1.0, kind > 1.5);
     let warm = clamp((vcol.r - vcol.b) / max(lum, 0.02), 0.0, 1.0);
     let slope = 1.0 - clamp(n.y, 0.0, 1.0);
     let rock = smoothstep(0.22, 0.42, slope);

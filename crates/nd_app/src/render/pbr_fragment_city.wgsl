@@ -87,6 +87,55 @@ fn nd_code_of(code: u32) -> u32 {
     return select(0u, code, (code >> 24u) == 0xA5u);
 }
 // [r36-tex] end
+// [r36-tex] [r36-ground] Marks over a city surface (byte 2 of its code,
+// `materials::surface_marks`): a curtain wall's frame grid, a slab set's own
+// joints drawn crisp. `tint`
+// multiplies the colour, `rough` the roughness; `flat` (0..1) is how much the
+// normal map is stilled (standing water).
+struct NdMarks {
+    tint: vec3<f32>,
+    rough: f32,
+    flat: f32,
+}
+
+// A line pattern's coverage: lines `half` wide either side of each integer
+// of `x`, anti-aliased, and fading to their mean darkness where they are
+// finer than a pixel (so a far facade does not shimmer).
+fn nd_lines(x: f32, half: f32) -> f32 {
+    let fw = max(fwidth(x), 1e-5);
+    let d = abs(x - round(x));
+    let line = clamp((half - d) / fw + 0.5, 0.0, 1.0);
+    return mix(line, min(2.0 * half, 1.0), smoothstep(half, half * 6.0, fw));
+}
+
+fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: vec3<f32>) -> NdMarks {
+    var o: NdMarks;
+    o.tint = vec3(1.0);
+    o.rough = 1.0;
+    o.flat = 0.0;
+    // Derivatives first, while the flow is still uniform.
+    let fp = length(fwidth(world.xz));
+    let kind = marks & 3u;
+    if kind == 1u {
+        // Mullions 1.5 m apart and transoms 3 m apart (the glazing set is
+        // one smooth panel): dark anodised frames ~6 cm wide, duller.
+        let f = max(nd_lines(uv_m.x / 1.5, 0.03 / 1.5), nd_lines(uv_m.y / 3.0, 0.035 / 3.0));
+        o.tint = mix(vec3(1.0), vec3(0.16, 0.17, 0.18), f);
+        o.rough = mix(1.0, 2.4, f);
+    } else if kind == 2u {
+        // The slab set's own joints: rows a sixth of a tile, three slabs a
+        // row, alternate rows offset half a slab (as in the photo, found
+        // from its height map), about 8 mm wide.
+        let t = fract(uv_t);
+        let row = floor(t.y * 6.0);
+        let off = select(0.0, 0.5, (u32(row) & 1u) == 1u);
+        let f = max(nd_lines(uv_t.y * 6.0, 0.03), nd_lines(uv_t.x * 3.0 - off, 0.015));
+        o.tint = mix(vec3(1.0), vec3(0.5, 0.5, 0.52), f);
+        o.rough = mix(1.0, 1.15, f);
+    }
+    return o;
+}
+// [r36-tex] end
 // prepare a basic PbrInput from the vertex stage output, mesh binding and view binding
 fn pbr_input_from_vertex_output(
     in: VertexOutput,
@@ -312,6 +361,19 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.base_color = vec4(nd_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), nd_k), pbr_input.material.base_color.a);
     }
     // [r36-tex] end
+    // [r36-tex] [r36-ground] The surface's marks (frames, joints, stains, puddles).
+    var nd_m: NdMarks;
+    nd_m.tint = vec3(1.0);
+    nd_m.rough = 1.0;
+    nd_m.flat = 0.0;
+    let nd_mk = (nd_code >> 16u) & 0xffu;
+#ifdef VERTEX_UVS_A
+    if nd_mk != 0u {
+        nd_m = nd_marks(nd_mk, in.uv, uv, in.world_position.xyz, normalize(in.world_normal));
+        pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * nd_m.tint, pbr_input.material.base_color.a);
+    }
+#endif
+    // [r36-tex] end
 
     pbr_input.material.flags = flags;
     pbr_input.material.alpha_cutoff = alpha_cutoff;
@@ -488,6 +550,9 @@ pbr_input.material.uv_transform = uv_transform;
 #endif
         pbr_input.material.metallic = metallic;
         pbr_input.material.perceptual_roughness = perceptual_roughness;
+        // [r36-tex] [r36-ground] The marks' roughness (glossy oil and water, dull frames).
+        pbr_input.material.perceptual_roughness = clamp(perceptual_roughness * nd_m.rough, 0.045, 1.0);
+        // [r36-tex] end
 
         // Clearcoat factor
 #ifdef BINDLESS
@@ -782,6 +847,9 @@ pbr_input.material.uv_transform = uv_transform;
             ).rgb;
 
         pbr_input.N = pbr_functions::apply_normal_mapping(flags, TBN, double_sided, is_front, Nt);
+        // [r36-tex] [r36-ground] Standing water stills the bumps.
+        pbr_input.N = normalize(mix(pbr_input.N, pbr_input.world_normal, nd_m.flat));
+        // [r36-tex] end
 
 #endif  // STANDARD_MATERIAL_NORMAL_MAP
 
