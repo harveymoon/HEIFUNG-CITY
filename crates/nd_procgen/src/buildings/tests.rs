@@ -243,6 +243,12 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
         for p in &m.positions {
             let q = Vec2::new(p[0], p[2]);
             let mut d = outside_by(q, lot);
+            // [r36-trees] A crown's leaf cards are ragged past its lobes:
+            // they may overhang the lot line 0.6 m more, as real crowns
+            // overhang a fence.
+            if surface == crate::surface::Surface::Leaves {
+                d -= 0.6;
+            }
             if let Some(l) = link {
                 // Platforms, sidings, apron and the gantry reach out to
                 // the track by design; they must stay in its corridor.

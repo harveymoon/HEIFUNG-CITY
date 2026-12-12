@@ -92,10 +92,20 @@ pub enum Surface {
     Gravel,
     /// Sand (beaches, pits).
     Sand,
+    // [r36-trees] The trees' own surfaces (after the others, so older
+    // indices stay put).
+    /// Leaf-cluster cards: alpha-tested photo leaves from the foliage atlas,
+    /// lit through from behind, swaying in the wind (`nd_app`'s foliage
+    /// material). Their UVs are atlas UVs, their `aux` the wind's
+    /// (`trees::wind_aux`).
+    Leaves,
+    /// Tree bark: trunks and limbs (UVs in metres round and along the limb;
+    /// `aux` the wind's, as the leaves').
+    Bark,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 39] = [
+    pub const ALL: [Surface; 41] = [
         Surface::Concrete,
         Surface::Plaster,
         Surface::Brick,
@@ -135,6 +145,8 @@ impl Surface {
         Surface::Mulch,
         Surface::Gravel,
         Surface::Sand,
+        Surface::Leaves,
+        Surface::Bark,
     ];
 
     /// The surfaces that have a weathered variant, paired with it.

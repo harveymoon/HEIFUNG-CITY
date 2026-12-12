@@ -198,7 +198,7 @@ fn no_street_trees_on_a_raised_road() {
         }
         let pal = Palette::default();
         let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
-        g.get(Foliage).positions.len()
+        g.get(crate::surface::Surface::Leaves).positions.len()
     };
     assert!(foliage(0.0) > 0, "a dear avenue on the ground has trees");
     assert_eq!(foliage(8.0), 0, "a raised avenue has none");

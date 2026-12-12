@@ -186,6 +186,8 @@ mod buildings;
 mod games;
 /// [airlift] The heavy-lift helicopter lifting stuck vehicles away.
 mod airlift;
+// [r36-trees] The leaf cards' and bark's material (wind, tint, crossfade).
+mod foliage;
 mod reset;
 mod citizens;
 // [r19-feat2] Where a lunch-goer is drawn (the selection box and clicks follow).
@@ -749,6 +751,12 @@ impl Plugin for RenderPlugin {
             .init_resource::<near_people::NearPeople>()
             .add_systems(Startup, near_people::add_rig_shader)
             .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(holo::apply_depth));
+        // [r36-trees] The foliage material on every leaf and bark mesh, the
+        // wind, the season and the eye each frame.
+        app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
+            .add_systems(Startup, (foliage::add_shader, foliage::setup.after(setup)))
+            .add_systems(PostUpdate, foliage::adopt)
+            .add_systems(Update, foliage::sync_foliage.after(SimSet::Sync));
         // [districts] The district layer; [tourism] visitors on foot, after
         // the citizens whose figure cache they share.
         app.init_resource::<districts::DistrictRender>().add_systems(Update, (districts::sync_district_layer, districts::sync_tourists.after(sync_citizens).before(lift_movers)).in_set(SimSet::Sync));

@@ -234,7 +234,10 @@ pub(super) fn setup(
         let mat = match nd_procgen::texture_set(s).and_then(nd_textures::get) {
             Some(set) => {
                 let imgs = by_set.entry(set.name).or_insert_with(|| SetImages::of(set, &mut images, bc)).clone();
-                surface_material(s, set, &imgs)
+                let mut m = surface_material(s, set, &imgs);
+                // [r36-trees] Leaves alpha-tested and lit through, bark rough.
+                foliage::tune(s, &mut m);
+                m
             }
             None => StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() },
         };

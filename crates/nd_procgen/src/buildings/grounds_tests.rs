@@ -49,7 +49,7 @@ fn a_small_venue_on_a_huge_site_stands_at_the_street_in_grounds() {
         let mine: std::collections::HashSet<[u32; 3]> = alone.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p.map(f32::to_bits))).collect();
         for (s, m) in g.iter() {
             for p in m.positions.iter().filter(|p| p[1] > 2.5 && !mine.contains(&p.map(f32::to_bits))) {
-                assert!(matches!(s, crate::surface::Surface::Foliage | crate::surface::Surface::Lawn | crate::surface::Surface::Wood | crate::surface::Surface::Matte | crate::surface::Surface::Glow | crate::surface::Surface::Metal), "{style:?}: {s:?} {p:?} drawn in the grounds");
+                assert!(matches!(s, crate::surface::Surface::Foliage | crate::surface::Surface::Leaves | crate::surface::Surface::Bark | crate::surface::Surface::Lawn | crate::surface::Surface::Wood | crate::surface::Surface::Matte | crate::surface::Surface::Glow | crate::surface::Surface::Metal), "{style:?}: {s:?} {p:?} drawn in the grounds");
             }
         }
         let tall = tall_points(&alone);

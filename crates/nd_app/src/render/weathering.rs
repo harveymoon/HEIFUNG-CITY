@@ -136,7 +136,9 @@ pub(super) fn twin_base(s: Surface, m: &StandardMaterial) -> StandardMaterial {
 /// carries the weathering channel, or it is open ground (which wears the
 /// twin for the ground's blend of texture sets).
 pub(super) fn wants_twin(s: Surface, has_channel: bool) -> bool {
-    has_channel || ground_kind(s) > 0.0
+    // [r36-trees] Leaves and bark carry their plant in the second UV set,
+    // not the weathering channel.
+    (has_channel && !matches!(s, Surface::Leaves | Surface::Bark)) || ground_kind(s) > 0.0
 }
 
 /// Storey height the sill streaks repeat at (the styles' usual floor).
