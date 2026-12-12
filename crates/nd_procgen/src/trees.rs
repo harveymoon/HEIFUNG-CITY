@@ -447,20 +447,20 @@ struct Sizes {
 }
 
 impl Sizes {
-    /// A tree crown of radius `rx`: about 7 inner cards a metre of radius
-    /// (a grown crown ~30: ~60 triangles, under the lobes' ~120 it
-    /// replaced) and 45 outer.
+    /// A tree crown of radius `rx`: about 11 shell cards a metre of radius
+    /// and 34 small outer ones (fewer: their overdraw cost a suburb view
+    /// GPU time).
     fn tree(rx: f32) -> Self {
         // [r36-trees] (resumed) The base cards cover the crown's shell, not
         // only its inside: past the crossfade a crown is its base alone, and
         // with ~7 cards a metre deep inside it read as a bare tree from
         // 150 m on. Over a dark core (`lobe_core`) the gaps read as the
         // crown's shade.
-        Self { inner: (0.5 * rx).clamp(1.0, 3.4), outer: (0.3 * rx).clamp(0.8, 1.8), n_inner: (11.0 * rx).clamp(8.0, 48.0), n_outer: (45.0 * rx).clamp(16.0, 260.0) }
+        Self { inner: (0.6 * rx).clamp(1.0, 3.4), outer: (0.3 * rx).clamp(0.8, 1.8), n_inner: (11.0 * rx).clamp(8.0, 48.0), n_outer: (34.0 * rx).clamp(14.0, 200.0) }
     }
     /// A shrub of radius `rx` (smaller cards).
     fn shrub(rx: f32) -> Self {
-        Self { inner: (0.7 * rx).clamp(0.4, 1.6), outer: (0.5 * rx).clamp(0.35, 1.1), n_inner: (8.0 * rx).clamp(3.0, 14.0), n_outer: (36.0 * rx).clamp(6.0, 60.0) }
+        Self { inner: (0.7 * rx).clamp(0.4, 1.6), outer: (0.55 * rx).clamp(0.35, 1.1), n_inner: (8.0 * rx).clamp(3.0, 14.0), n_outer: (26.0 * rx).clamp(6.0, 44.0) }
     }
 }
 
@@ -528,7 +528,7 @@ fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: 
                     }
                     // Darker low in the crown and deep inside it.
                     let low = ((q.y - (cc.y - cry)) / (2.0 * cry).max(0.1)).clamp(0.0, 1.0);
-                    let shade = lb.shade * (0.6 + 0.4 * low) * (0.5 + 0.5 * d.min(1.0)) * (0.92 + 0.16 * r(ks + 9));
+                    let shade = lb.shade * (0.74 + 0.3 * low) * (0.72 + 0.28 * d.min(1.0)) * (0.92 + 0.16 * r(ks + 9));
                     // Three in four of a base lobe's shell cards in Mid
                     // (700 m): from further a crown is its core and the
                     // rest, and the buildings' base budgets hold.
@@ -593,7 +593,7 @@ fn clipped_leaves(g: &mut Geometry, c: Vec3, rx: f32, ry: f32, leaf: [f32; 3], s
     let area = 4.0 * std::f32::consts::PI * ((rx * 2.0 + ry) / 3.0).powi(2);
     let size = (0.55 * rx).clamp(0.3, 1.2);
     // (The base few, over the dark core; the near layer dense.)
-    for (band, k, depth) in [(Lod::Base, 0.35, 0.92), (Lod::Near, 1.2, 1.0)] {
+    for (band, k, depth) in [(Lod::Base, 0.35, 0.9), (Lod::Near, 1.2, 0.95)] {
         let n = ((k * area / (size * size)).round() as usize).clamp(6, 120);
         g.lod(band, |g| {
             let m = g.part(Leaves);
@@ -664,7 +664,7 @@ pub fn hedge(g: &mut Geometry, a: Vec2, b: Vec2, y: f32, h: f32, w: f32, leaf: [
         // body (a hedge round a big lot was thousands of triangles in the
         // base, past the buildings' budgets), the near layer the dense
         // small ones.
-        for (band, shift, sz, step) in [(Lod::Base, 0.0f32, size * 1.5, 2.6), (Lod::Near, 0.5, size, 0.7)] {
+        for (band, shift, sz, step) in [(Lod::Base, 0.0f32, size * 1.5, 2.6), (Lod::Near, 0.5, size, 0.95)] {
             // (The sides' and ends' cards near only: from further a hedge
             // reads by its top.)
             if band == Lod::Base && fi >= 1 {
@@ -1317,12 +1317,13 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
         k if k.is_lobed() => {
             let (rx, ry) = crown_of(k, h, c, 0.0);
             let cy = h - ry * CROWN_TOP;
-            // [r36-trees] (resumed) The blob is the crown's dark core now,
-            // a little inside it, and six big leaf cards round it give the
+            // [r36-trees] (resumed) The blob is the crown's core now (a
+            // little darker and inside it: from far off it is most of what
+            // shows, so not much darker), and six big leaf cards round it give the
             // far crown the near one's ragged outline and leaf texture (the
             // bright smooth blob read as a different tree from the leafy
             // ones in front of it).
-            blob(m, p, rx * 0.8, y + cy - ry * CROWN_LOW * 0.85, y + h - ry * 0.15, 5, rot, rgba(mul(leaf, 0.3)), rgba(mul(leaf, 0.42)));
+            blob(m, p, rx * 0.8, y + cy - ry * CROWN_LOW * 0.85, y + h - ry * 0.15, 5, rot, rgba(mul(leaf, 0.62)), rgba(mul(leaf, 0.8)));
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
             spindle(m, p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
@@ -1338,7 +1339,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
                 let q = crown.0 + Vec3::new(u.x * rx, u.y * ry, u.z * rx) * 0.45;
                 let reach = (out_of(q) * 0.7 + Vec3::Y * 0.5).normalize_or(Vec3::Y);
                 let side = reach.cross(if reach.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
-                card(lv, q - reach * size * 0.3, reach, side, size, size, cell, false, mul(leaf, 0.75 + 0.06 * (i % 3) as f32), 0.8, &out_of);
+                card(lv, q - reach * size * 0.3, reach, side, size, size, cell, false, mul(leaf, 0.9 + 0.06 * (i % 3) as f32), 0.8, &out_of);
             }
         }
         Species::Ball => {
