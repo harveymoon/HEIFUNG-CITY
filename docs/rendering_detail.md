@@ -678,23 +678,44 @@ and seed heads on verges and lots, long grass along lawn borders and on home and
 flower borders, flower drifts in beds (geranium, marigold, lavender, rose, salvia, alyssum, petunia,
 coreopsis at their real heights and head sizes), leaf litter under crowns (most in parks), kerb weeds
 hugging the soft edge and the gutter by the street's wear, pots with flowers, a bird bath or a gnome
-by a home's beds, pallets and drums on industrial gravel. Every pick is a hash of position (same sites,
-same mesh). One material: vertex colours, no shadows cast, and a vertex shader (main and prepass)
+by a home's beds, pallets and drums on industrial gravel. Nothing grows under hard ground laid over
+the lawn in the same drawing (paths, drives, patios, decks, sand pits: `Sites::covers`, the hard flat
+triangles that touch soft ground, checked per plant root). On snowed ground (`is_snow`: pale and
+grey, as `climate::snow_cover` leaves it) no flowers or props, a third of the tufts, in the climate's
+dry weed colour. The Settings' Nature detail rules it too: Off draws none, Low half as dense. Every
+pick is a hash of position (same sites, same mesh). One material: vertex colours, no shadows cast, and a vertex shader (main and prepass)
 that sways each plant in the sim's wind by the square of its height and sinks it into the ground over
-the last 40% of the reach, so the band fades instead of popping. `status.render.ground_detail` has
+the last 40% of the reach, so the band fades instead of popping. Its clock is Bevy's `globals.time`
+(the prepass has globals at binding 1, declared in `ground_detail.rs`) and the eye the view's; the
+material's uniform (wind direction, strength, reach) is rewritten only when it changes. `status.render.ground_detail` has
 `holders`, `built`, `triangles`, `building`. Cost: about 0.4-0.8 M small triangles built round the
 eye on a suburb at High.
 
 **Marks over the surface sets** (the city `pbr_fragment`, byte 2 of the tagged surface code,
 `materials::surface_marks`): Glass gets a dark anodised frame grid (mullions 1.5 m, transoms 3 m, 6 cm
-wide) since the glazing set has none; Paving gets its slab set's joints drawn crisp so they survive the
+wide) since the glazing set has none (every Glass, as the procedural Glass texture before r36-tex: on a
+house window it reads as a sash frame; a parked car's window can get a line); Paving gets its slab set's joints drawn crisp so they survive the
 mips; flat Asphalt, Pavers and Concrete get oil drips (2.6 m cells) and faint tyre streaks (14 m
 cells), more on worn kinds; WornAsphalt (chosen by road wear) adds newer-asphalt patches and glossy
 tar-sealed cracks. Bits 4-7 hold the wetness, which `street_look::sync_wet_roads` writes as the rain
 soaks in: standing water in the hollows of a noise height (about a fifth of flat ground at full wet),
 dark, mirror-smooth, with the normal map stilled. The street crack mesh (`nights.rs`) adds oil down
 each lane over the last 4-10 m before a junction, by road wear. Dirt and moss at wall bases are
-r12-grime's rising damp and moss. Line patterns fade to their mean where finer than a pixel.
+r12-grime's rising damp and moss. Line patterns fade to their mean where finer than a pixel. Junction
+oil goes only on the lanes that wait there (forward lanes at end b, backward at end a).
+
+**Street brightness.** `sync_wet_roads` writes the street sets' base colour (Asphalt, WornAsphalt,
+Paving, WornPaving, Tactile, Pavers) every time the wetness changes, and on the first frame. Before
+r36-ground it wrote 1.0 dry, so streets sat at 1.0 while every other set has `ALBEDO_GAIN` (1.45), and
+r36-tex and r36-light were judged with them so. Since r36-ground they are at 1.45 dry too (wet: darker
+from there), on purpose: dry streets read about 16% brighter on screen (a road crop's mean luma 58 to
+68), weathered grey asphalt (albedo ~0.12-0.15) rather than near-black fresh tar, closer to the
+Cities: Skylines II reference, and the oil, patches and seals only read on the lighter grey.
+
+**Lawns from far off.** A mown lawn (`ground_blend`, kind lawn) has stripes: 0.9 m bands one way or the
+other in each ~28 m plot (warped edges), +-7.5%, fading where a band is finer than a couple of pixels:
+they still read from 60-140 m up, where the near detail is gone. A lawn counts as green in the ground
+blend unless its colour reads as snow or has gone brown (hue under ~35 degrees).
 
 **Decided:** kept wild trees (`terrain/forest.rs` `ground_ok`) do not stand on Gravel or Sand (gravel
 drives, pitches, yards, beaches): on purpose, as a tree in a drive or on a beach is wrong. Flowers are

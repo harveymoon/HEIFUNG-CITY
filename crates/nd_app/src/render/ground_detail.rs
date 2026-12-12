@@ -271,8 +271,9 @@ pub(super) fn detail_mesh(m: &MeshData) -> Mesh {
 
 #[derive(Default)]
 pub(super) struct DetailState {
-    /// What the built detail was made for: the tier and the climate.
-    key: Option<(look::Quality, nd_sim::Climate)>,
+    /// What the built detail was made for: the tier, the climate and the
+    /// Nature detail setting.
+    key: Option<(look::Quality, nd_sim::Climate, NatureDetail)>,
     pub(super) built: usize,
     /// Each built detail and its holder (the detail goes when the holder
     /// does: a chunk redrawn, a park rebuilt).
@@ -301,7 +302,12 @@ pub(super) fn sync_ground_detail(
     let Some(mat) = mat else { return };
     let Some(eye) = cams.iter().filter(|(c, _)| c.is_active).map(|(_, g)| g.translation()).next() else { return };
     let tier = stats.graphics.tier;
+    // [r36-ground] The Settings' Nature detail rules it too: Off draws none
+    // (and gives its cost as a number: the frame with and without), Low half
+    // as dense.
+    let nature = lighting.nature;
     let (far, density) = reach(tier);
+    let density = if nature == NatureDetail::Low { density * 0.5 } else { density };
     let climate = sim.world.landscape.params.climate;
     let w = &sim.world;
     {
@@ -318,11 +324,11 @@ pub(super) fn sync_ground_detail(
         }
     }
     // A new tier or climate: everything is built again.
-    let key = (tier, climate);
+    let key = (tier, climate, nature);
     let fresh = st.key != Some(key);
     st.key = Some(key);
     let view_ok = super::swap::View::wanted(&overlays, &lighting, tools.as_deref().and_then(super::swap::Ghost::wanted)) == super::swap::View::Normal && !overlays.map && !tools.as_deref().is_some_and(|t| t.depth == crate::tools::Depth::Underground);
-    let high = eye.y - w.surface_height(SVec2::new(eye.x, eye.z)) > MAX_EYE;
+    let high = eye.y - w.surface_height(SVec2::new(eye.x, eye.z)) > MAX_EYE || nature == NatureDetail::Off;
     let look = gd::Look { climate, density };
     // Detail whose holder is gone goes too; hidden with its holder's view.
     st.pairs.retain(|&(h, c)| {
