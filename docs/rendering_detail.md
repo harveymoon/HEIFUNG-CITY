@@ -772,8 +772,8 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   leaves' mesh, their UVs on an opaque patch of their cell (`LeafCell::solid`, guarded by
   `foliage::tests`), so they sway, tint and turn autumnal with their leaves and read as leaves.
 - **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, growing out and up,
-  normals bent out of the crown, darker low and deep inside; a small dark core in each main lobe
-  (`lobe_core`, 36 triangles) so the gaps read as the crown's depth. Bands: the main core and three
+  normals bent out of the crown, darker low and deep inside; a core in each main lobe (`lobe_core`,
+  36 triangles, 0.5-0.56 of the lobe, leafy: see Surfaces) so the gaps read as the crown's depth. Bands: the main core and three
   quarters of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
   cards Near (320 m) or Close. Small crowns (garden, street) get a few more base cards. Conifers:
   tiers of needle cards round a slim cone; palms and yuccas: frond cards; bushes, hedges and planters:
@@ -808,7 +808,19 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   silhouettes. Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
   `status.render.forest.drawn` counts the far meshes and the tree instances the camera saw.
 - **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
-- **Cost** (measured 2026-12-12 on a machine shared with three other lanes' games, so only the
-  quietest samples count): GPU time per frame, High, DC2 day 68: forest view 3.7 -> 5.2-5.5 ms,
-  wooded suburb 5.3 -> 5.7 ms; big82 city and near views unchanged (5.0-5.1, 4.4-4.5 ms). Frame time
-  is mostly at the 60 Hz cap or CPU-bound by the sim at 16x; see todo for the re-measure.
+- **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
+  each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
+  DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
+  is at the 60 Hz cap or held by the sim's main-thread work). GPU time per frame (top-level passes;
+  shadow passes are not timed): DC2 High, forest edge 3.2 -> 4.4 ms (+37 %), park 4.1 -> 4.5 ms
+  (+8 %), wooded suburb from 250 m 3.9 -> 5.1 ms (+32 %), the reference view (68 m up, wooded)
+  4.2 -> 6.5 ms (+56 %); Auto (which picks High here) +33 .. +88 %; big82 +1 .. +3 %. The main pass
+  is most of it: before the depth-prepass early-out and the cheap sun glow it was 2x main's
+  (5.3 vs 2.4 ms at the reference view). Worth it: the GPU still has two thirds of a 60 Hz frame
+  free on the views that cost most, the frame time does not move, and the leaf cards are what makes
+  the trees read as trees. Triangles: the forest's near trees went from about 2.0 M (merged) to
+  about 5.6 M (instanced, all near plants' base); what the camera drew of the forest
+  (`status.render.forest.drawn`, instances counted since the fix pass) is 0.2-0.4 M on these views.
+  Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
+  out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
+  machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
