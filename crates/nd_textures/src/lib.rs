@@ -45,6 +45,9 @@ pub enum Format {
     Bc1Srgb,
     Bc1,
     Bc5,
+    /// [r36-trees] Colour with alpha (the foliage atlas's alpha-tested
+    /// leaves): a BC4 alpha block and a BC1 colour block.
+    Bc3Srgb,
 }
 
 impl Format {
@@ -52,7 +55,7 @@ impl Format {
     pub fn block_bytes(self) -> usize {
         match self {
             Format::Bc1Srgb | Format::Bc1 => 8,
-            Format::Bc5 => 16,
+            Format::Bc5 | Format::Bc3Srgb => 16,
         }
     }
 }
@@ -84,6 +87,7 @@ pub fn parse(bytes: &[u8]) -> Result<Dds<'_>, String> {
         71 => Format::Bc1,
         72 => Format::Bc1Srgb,
         83 => Format::Bc5,
+        78 => Format::Bc3Srgb,
         f => return Err(format!("DXGI format {f}")),
     };
     let data = &bytes[148..];
@@ -108,7 +112,14 @@ pub fn decode_rgba8(dds: &Dds) -> Vec<u8> {
                 let b = &dds.data[at..at + dds.format.block_bytes()];
                 at += dds.format.block_bytes();
                 let texels = match dds.format {
-                    Format::Bc1 | Format::Bc1Srgb => bc1_block(b),
+                    Format::Bc1 | Format::Bc1Srgb => bc1_block(b, false),
+                    Format::Bc3Srgb => {
+                        let (a, mut c) = (bc4_block(&b[..8]), bc1_block(&b[8..], true));
+                        for (t, a) in c.iter_mut().zip(a) {
+                            t[3] = a;
+                        }
+                        c
+                    }
                     Format::Bc5 => {
                         let (x, y) = (bc4_block(&b[..8]), bc4_block(&b[8..]));
                         std::array::from_fn(|i| [x[i], y[i], 0, 255])
@@ -128,13 +139,15 @@ pub fn decode_rgba8(dds: &Dds) -> Vec<u8> {
     out
 }
 
-fn bc1_block(b: &[u8]) -> [[u8; 4]; 16] {
+/// A BC1 block's 16 texels; `four`: always the four-colour mode (a BC3
+/// block's colour half).
+fn bc1_block(b: &[u8], four: bool) -> [[u8; 4]; 16] {
     let p0 = u16::from_le_bytes([b[0], b[1]]);
     let p1 = u16::from_le_bytes([b[2], b[3]]);
     let rgb = |p: u16| [((p >> 11) & 31) as u32 * 255 / 31, ((p >> 5) & 63) as u32 * 255 / 63, (p & 31) as u32 * 255 / 31];
     let (c0, c1) = (rgb(p0), rgb(p1));
     let mix = |a: u32, b: u32, wa: u32, wb: u32, d: u32| ((a * wa + b * wb) / d) as u8;
-    let pal: [[u8; 4]; 4] = if p0 > p1 {
+    let pal: [[u8; 4]; 4] = if p0 > p1 || four {
         [
             [c0[0] as u8, c0[1] as u8, c0[2] as u8, 255],
             [c1[0] as u8, c1[1] as u8, c1[2] as u8, 255],
@@ -188,7 +201,8 @@ mod tests {
         assert!(!SETS.is_empty());
         for s in SETS {
             let maps = [parse(s.albedo), parse(s.normal), parse(s.orm)].map(|r| r.unwrap_or_else(|e| panic!("{}: {e}", s.name)));
-            assert_eq!(maps[0].format, Format::Bc1Srgb, "{}", s.name);
+            // [r36-trees] The foliage atlas carries alpha.
+            assert!(maps[0].format == Format::Bc1Srgb || (maps[0].format == Format::Bc3Srgb && s.name == "foliage"), "{}", s.name);
             assert_eq!(maps[1].format, Format::Bc5, "{}", s.name);
             assert_eq!(maps[2].format, Format::Bc1, "{}", s.name);
             for m in &maps {

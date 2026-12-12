@@ -314,3 +314,18 @@ def read_dds_header(data):
     (mips,) = struct.unpack("<I", data[28:32])
     (dxgi,) = struct.unpack("<I", data[128:132])
     return w, h, mips, dxgi
+
+
+# [r36-trees] BC3 (colour + a BC4 alpha block) for the foliage atlas's
+# alpha-tested leaves.
+DXGI_BC3_UNORM_SRGB = 78
+
+
+def bc3(r, g, b, a, w, h):
+    """BC3 blocks: the alpha as a BC4 block, then the colour as a BC1 block
+    (always read in its four-colour mode)."""
+    al, col = bc4(a, w, h), bc1(r, g, b, w, h)
+    out = bytearray()
+    for i in range(0, len(al), 8):
+        out += al[i:i + 8] + col[i:i + 8]
+    return bytes(out)
