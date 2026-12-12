@@ -107,6 +107,9 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
     }
     let d = (wb - wa) / len;
     let side = Vec2::new(-d.y, d.x);
+    // [r36-houses] Each side of each ring pulled in on its own, so the
+    // hedge reads as grown and clipped, not extruded (never past its width:
+    // the same rings and triangles as before).
     let n = (len / 1.6).ceil().max(1.0) as usize;
     // (across share of the half width, up share of the height).
     const PROFILE: [(f32, f32); 6] = [(-0.92, 0.0), (-1.0, 0.5), (-0.82, 0.93), (0.82, 0.93), (1.0, 0.5), (0.92, 0.0)];
@@ -114,17 +117,39 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
         .map(|k| {
             let p = wa + d * (len * k as f32 / n as f32);
             let q = ((p.x * 4.0).round() as i64 as u64, (p.y * 4.0).round() as i64 as u64);
-            let hs = nd_sim::hash::mix01(crate::hash::hash2(q.0, q.1), 1);
-            let ws = nd_sim::hash::mix01(crate::hash::hash2(q.0, q.1), 2);
+            let hq = crate::hash::hash2(q.0, q.1);
+            let hs = nd_sim::hash::mix01(hq, 1);
+            let ws = nd_sim::hash::mix01(hq, 2);
             // The ends taper a touch, as clipped hedges do.
             let end = if k == 0 || k == n { 0.9 } else { 1.0 };
             let (hh, hw) = (h * (0.93 + 0.12 * hs) * end, w * 0.5 * (0.9 + 0.2 * ws) * end);
-            PROFILE.iter().map(|&(x, y)| Vec3::new(p.x + side.x * x * hw * 0.88, hh * y * 0.94 - 0.02, p.y + side.y * x * hw * 0.88)).collect()
+            PROFILE
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, y))| {
+                    let bulge = if (1..5).contains(&i) { 0.86 + 0.14 * nd_sim::hash::mix01(hq, 3 + i as u64) } else { 1.0 };
+                    let top = if (2..4).contains(&i) { 1.0 - 0.05 * nd_sim::hash::mix01(hq, 11 + i as u64) } else { 1.0 };
+                    // [r36-trees] Pulled in a little: the body is the dark core
+                    // under the leaf cards (`trees::hedge`).
+                    Vec3::new(p.x + side.x * x * hw * bulge * 0.88, hh * y * top * 0.94 - 0.02, p.y + side.y * x * hw * bulge * 0.88)
+                })
+                .collect()
         })
         .collect();
-    // [r36-trees] The lofted body is the hedge's dark core now; its leaves
-    // are cards (`trees::hedge`).
-    g.part(Foliage).strip(&rings, rgba(mul(color, 0.5)));
+    let m = g.part(Foliage);
+    let from = m.positions.len();
+    m.strip(&rings, rgba(color));
+    // Shade it from a dark, bare-ish foot to its top. [r36-trees] One
+    // darkening only: this gradient is the core's whole darkening (dark
+    // under the cards), where it used to be a flat half tone on top.
+    for i in from..m.positions.len() {
+        let y = ((m.positions[i][1] + 0.02) / h.max(0.1)).clamp(0.0, 1.1);
+        let k = 0.42 + 0.22 * y;
+        let col = &mut m.colors[i];
+        for ch in col.iter_mut().take(3) {
+            *ch = (*ch * k).min(1.0);
+        }
+    }
     crate::trees::hedge(g, wa, wb, 0.0, h, w, color);
 }
 

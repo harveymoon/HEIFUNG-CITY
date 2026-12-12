@@ -573,6 +573,97 @@ washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, 
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
 left (a crown over a roof is lifted clear of it, BS 3998 crown lifting).
 
+## Houses: the house kit [r36-houses]
+
+Harvey (2026-12-09), with a Cities: Skylines II suburb: "How come we can't get this sort of
+fidelity?". Our houses were boxes under prisms. Every pitched-roof house is now built from one
+kit of real-scale parts, `nd_procgen::buildings::kit::house` (`kit/house.rs`); the styles choose
+kinds, sizes and colours, never their own copies.
+
+| part | function | base mesh | `Mid` (700 m) | `Near` (320 m) |
+|---|---|---|---|---|
+| roof | `house_roof` (`RoofSpan`, `HouseRoof::{Gable, Hip}`, `RoofLook`; returns the `HostRoof` it drew) | the covering, a sloped soffit under a gable's slabs or a level boxed soffit round a hip, fascia boards, barge boards, gable ends | gutters (each recorded for `footing::dress`'s downpipes), ridge and hip tiles | |
+| gutter | `gutter_run`, `gutter_box` | | an open box with a rolled bead | |
+| chimney | `house_chimney` | stack, concrete cap | corbelled band, lead flashing at the roof | pots |
+| window | `house_window` (`Glazing`, `Muntins::{None, Cross, Sash, Upper}`, `Glazing::boarded`) | pane (lit, dark or boarded up), flat frame | sill, head casing, shutters | reveal, glazing bars, shutter louvres |
+| door | `house_door` (`DoorLook`) | casing, leaf, fanlight | pilasters and cornice (surround) | panels or glass, knob, letter plate |
+| steps | `house_steps` | a block per 17 cm rise | | |
+| porch | `house_porch` (`PorchKind::{Hood, Gabled, Veranda, Portico}`) | deck, posts, beam, its roof, columns, entablature, pediment, steps | gutters, post bases and caps, rails, hood brackets | balusters |
+| foundation | `foundation` | the plinth the walls stand on (so the base course leaves them) | | |
+| corner boards | `corner_boards` | | two painted boards up every outside corner of clapboard | |
+| a whole house | `detached_house` (`HouseLook`) | all of the above on a rectangle: plinth, walls, roof, windows round every storey, the door with its porch or steps and a lantern, a chimney | | |
+
+- **Who uses it.** Garden Suburb houses, bungalows, the close and the manor (`garden.rs`: walls on a
+  0.45 m plinth, gabled dormers, a hood, a gabled porch or a bungalow's veranda by a hash, the
+  manor's portico); the suburb, McMansion and mansion (`estates.rs`: `detached_house`, each house
+  of a suburb its own `HouseLook` from a hash: clapboard, brick or render by tier, shingle colour,
+  hip, side or front gable and pitch, sash, craftsman or plain windows, shutters, and a hood,
+  gabled porch, veranda or portico); the cattle farm's farmhouse (`rural.rs`); the brick worker
+  rows and lofts (`brick::pitched`, `brick::chimney_stack`); the Harbour Pastel terraces, villas and
+  sheds (`harbour::gabled`, `harbour::hipped`); the lofted kit roofs' gutters (`kit::roof_trim`).
+  Removed copies: harbour's `eave_trim`, the garden look's roof slab, chimney, window, door, porch
+  light and hand-drawn gutters and downpipes, estates' lofted roof box, brick's and harbour's own
+  roof planes and the kit roofs' gutter box. Old stone keeps its own roofs. [fix 2] One barge board,
+  `verge_board`: the house gables', the lofted roofs' (`roof_trim`) and old stone's.
+- **Depths.** Boxes on a wall keep their back face a centimetre off it (sills, head casings,
+  surrounds), steps and porch decks stop just under the floor they lead to: the coplanar guard
+  (`coplanar_tests`, which now prints both triangles) holds.
+- **Hedges** (`kit::hedge`): the same rings as before (one every 1.6 m at most, so the same
+  triangles), each side of each ring pulled in on its own so the hedge bulges, the colour shaded
+  from a dark foot to a sunlit clipped top.
+- **Porches fit under the eaves** (fix pass; fix pass 2). `front_porch` is the one place porches
+  are sized (hood, gabled porch, veranda across the front, portico). It fits each one under the
+  house's roof as drawn: `house_roof` returns a `HostRoof` (its ridge, `underside`: the soffit, the
+  fascia and gutter band, the barge boards; `cover_at`: the covering's height, where a chimney's
+  flashing goes), so there is no second model of the roof. First the porch's own eaves height and
+  pitch, then lower eaves down to the least headroom (posts 2.15 m over the floor, a veranda's
+  2.1 m, a hood 2.3 m), then a flatter roof (a veranda down to about 6 degrees, its soffit at the
+  wall still over the door's fanlight and the windows' heads). If it still does not fit, the next
+  smaller kind is used (portico, then gabled porch, then hood), and if none fits, steps.
+  **Real proportions** (fix pass 2): walls are storeys of 2.9 m (kit) or 2.8 m (garden), eaves
+  2.8-2.9 m over a one-storey floor; only a one-storey house that wants a veranda or a gabled porch
+  stands to `PORCH_WALL` (3.2 m, the top of real bungalows' range; `wall_height`). Windows are
+  1.4 m with their heads at 2.15 m, in line with the door's. A door keeps its surround only in the
+  open or under a portico at full height (`door_under`). Windows keep clear of the door, its
+  lantern and their shutters (`door_keep_out`), and no upper window is drawn behind the porch
+  built (`Porch::covers`; the garden manor too). Tests: `porches_fit_under_the_eaves` (every
+  kind on one- and two-storey hosts, each roof kind and pitch), `porches_stay_under_the_eaves_in_every_style`
+  (every porch the styles build at 1-3 storeys and every tier, checked by `kit::porch_check`
+  against the roofs it was fitted to) and `host_roof_is_the_roof_drawn` (no drawn roof point under
+  `underside`, and the soffit never more than a fascia's depth over it).
+- **Murals on house fronts** (fix pass 2). `social::facade_spot` reads weatherboard and stucco as
+  wall; faces within 8 cm of each other are one wall whose plane is the biggest (the wall, not its
+  plinth); only the part of a thing in front of the wall blocks paint and a face lying flat (a
+  soffit, a plinth's top) blocks nothing by itself; painted round windows, the rectangle is first
+  brought in off bands nothing can go on. Before/after (main 52e036a7 -> fix pass 2, murals on a
+  wall / free-standing): dc2_d68 10/8 -> 13/5, big82 44/14 -> 44/14, blas62 29/17 -> 33/13
+  (`nd_app` test `mural_counts`, ignored, `ND_MURAL_SAVES`). A bungalow whose veranda covers its
+  front still has no wall to paint (free-standing), and dc2's corner cafe, whose shop sign covers
+  its first floor band, just misses the 30 % paintable rule. Test: `a_kit_house_front_takes_a_mural`.
+- **Cost** (fix pass 2, fast builds of main 52e036a7 and the branch, two rounds alternating;
+  `runs/r36-houses/perf_fix3.jsonl`): triangles dc2_d68 12.37M -> 12.50M (+1.0 %), big82 10.06M ->
+  10.07M (+0.07 %). In the matched first round every case was within +5 % (dc2_d68 Low 1x 35.9 ->
+  37.0 ms, Low 16x 37.8 -> 37.5, High 1x 45.4 -> 47.3, High 16x 45.5 -> 46.1; big82 Low 28.6 ->
+  30.1, 30.1 -> 30.0, High 40.0 -> 40.3, 39.5 -> 40.3); the second round ran on a quieter machine
+  and favoured the branch by 10-30 %, so the noise is larger than the change. Sim: one game day
+  on both builds prints the same fingerprints (dc2_d68 700541916eedfa23, big82 e597b84b5adce1b8):
+  nd_sim is unchanged and does not depend on nd_procgen.
+- **Grit.** A Low-tier suburb boards up about one window in ten (`Glazing::boarded`, by a hash of
+  the window's place, so no draw is added).
+- **Neighbours' eaves.** A suburb garage stands `EAVE_GAP` (1.2 m) off its house, McMansion and
+  mansion wings `EAVE_GAP_WIDE` (1.5 m) off the main block, so no fascia or gutter runs into the
+  next wall; the McMansion's garage stands beyond its right wing, or in its place where the lot has
+  no room for both.
+- **Symmetric fronts.** `HouseLook::centred_door` puts the door (and a portico) in the middle: the
+  McMansion, the mansion, and a suburb house with a portico. The estates' houses draw from their
+  own stream (`estates::house`, by the lot's seed and the house's spot), so the yard round them
+  keeps its draws whatever the house is made of.
+- **The cattle farm's farmhouse** stands past the barn and its silos (it used to stand in them on a
+  narrow farm) and is left out where less than 7 m is left; no hay bales go on its veranda.
+- **Surfaces** (r36-tex's kinds, wired at the merge of round 36 wave 1): suburb, McMansion, mansion,
+  brick-row and garden roofs are `Shingles` or `ClayTile` (farmhouse `Metal`), boarded walls `Siding`,
+  rendered walls `Stucco`, and all kit trim (fascia, soffit, barge boards, casings, posts, shutters) is
+  painted timber, `Trim` (`kit::TRIM_S`).
 ## Materials: real texture sets [r36-tex]
 
 Every lit `Surface` wears a CC0 photo-scanned texture set (ambientCG and Poly

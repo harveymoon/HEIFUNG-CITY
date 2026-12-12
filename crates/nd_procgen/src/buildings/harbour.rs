@@ -186,94 +186,23 @@ fn lamp_post(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32) {
 
 /// A gabled roof on a rectangle: its two slopes (`s`) and the gable
 /// triangles in the wall's own finish, the ridge along `u` (`along_u`) or
-/// along `v`.
+/// along `v` (the kit's [`house_roof`]: fascia, soffit, barge boards,
+/// gutters and ridge tiles, the trim a pale shade of the walls).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gabled(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, eave: f32, s: Surface, roof: [f32; 3], wall_s: Surface, wall: [f32; 3]) {
-    let f = &c.frame;
-    let p = |a: f32, yy: f32, b: f32| if along_u { f.at(a, yy, b) } else { f.at(b, yy, a) };
-    let d = |a: f32, b: f32| if along_u { f.dir3(Vec2::new(a, b)) } else { f.dir3(Vec2::new(b, a)) };
-    let (a0, a1, b0, b1) = if along_u { (r.u0, r.u1, r.v0, r.v1) } else { (r.v0, r.v1, r.u0, r.u1) };
-    let half = (b1 - b0) * 0.5;
-    if half < 0.3 || a1 - a0 < 0.3 || rise < 0.1 {
+    if r.w().min(r.d()) < 0.6 || rise < 0.1 {
         return;
     }
-    let bm = (b0 + b1) * 0.5;
-    let ye = y - rise * eave / half;
-    let col = rgba(roof);
-    // The slopes run a little past the gables (verges).
-    let (va, vb) = (a0 - 0.15, a1 + 0.15);
-    for sd in [-1.0f32, 1.0] {
-        let be = bm + sd * (half + eave);
-        let n = (d(0.0, sd) * rise + Vec3::Y * half).normalize();
-        g.part(s).quad_facing([p(va, ye, be), p(vb, ye, be), p(vb, y + rise, bm), p(va, y + rise, bm)], n, col);
-        // The underside of the eave, so the roof has a thickness from below.
-        g.part(s).quad_facing([p(va, ye - 0.08, be), p(va, y + rise - 0.08, bm), p(vb, y + rise - 0.08, bm), p(vb, ye - 0.08, be)], -n, rgba(mul(roof, 0.6)));
-        // [r20-photo] A fascia board closing the eave's edge and a gutter on it.
-        g.lod(Lod::Mid, |g| eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, sd), va, vb, be, ye, sd, mix(wall, [0.9, 0.9, 0.88], 0.6)));
-        // [r20-arch] Barge boards up both verges, under the slope's edge.
-        g.lod(Lod::Mid, |g| {
-            for (a, sa) in [(va, -1.0f32), (vb, 1.0)] {
-                verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.04, bm, y + rise - 0.04, mix(wall, [0.9, 0.9, 0.88], 0.6));
-            }
-        });
-    }
-    for (a, sg) in [(a0, -1.0f32), (a1, 1.0)] {
-        g.part(wall_s).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(sg, 0.0), rgba(wall));
-    }
-}
-
-/// [r20-photo] The trim along an eave at height `ye`, `b` = `be` across the
-/// roof (the side `sd` outward along `out`), from `a0` to `a1`: a 20 cm
-/// fascia board under the slope's edge and a dark gutter on its face.
-/// `p(a, y, b)` turns the roof's own coordinates into world points.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, sd: f32, fascia: [f32; 3]) {
-    // 13 mm out from the slope's edge, off any wall that stands under it.
-    let be = be + sd * 0.013;
-    // [r36-tex] The fascia is painted timber.
-    g.part(Trim).quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
-    let m = g.part(Matte);
-    // The gutter: a box hung on the fascia (top, outer face, bottom, ends).
-    let (g0, g1) = (be + sd * 0.01, be + sd * 0.13);
-    let (y0, y1) = (ye - 0.14, ye - 0.03);
-    let col = rgba([0.17, 0.17, 0.18]);
-    m.quad_facing([p(a0, y1, g0), p(a1, y1, g0), p(a1, y1, g1), p(a0, y1, g1)], Vec3::Y, col);
-    m.quad_facing([p(a0, y0, g1), p(a1, y0, g1), p(a1, y1, g1), p(a0, y1, g1)], out, col);
-    m.quad_facing([p(a0, y0, g0), p(a1, y0, g0), p(a1, y0, g1), p(a0, y0, g1)], -Vec3::Y, col);
-    let along = (p(a1, ye, be) - p(a0, ye, be)).normalize_or_zero();
-    m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, col);
-    m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, col);
-    // [r21-detail] For the downpipes (`footing::dress`).
-    g.gutters.push(crate::surface::Gutter { a: p(a0, y0, g1), b: p(a1, y0, g1), out: glam::Vec2::new(out.x, out.z).normalize_or_zero() });
-}
-
-/// [r20-arch] A barge board up one verge of a pitched roof (PD9): a board
-/// 21 cm deep under the slope's edge from the eave (`be`, `ye`) to the
-/// ridge (`bm`, `yr`), standing 2.2 cm out past `a` along `out` (the way
-/// the gable faces), with its underside. `p(a, y, b)` turns the roof's own
-/// coordinates into world points; `sa` is +1 or -1, the side of `a` the
-/// gable faces. Four triangles.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn verge_board(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a: f32, sa: f32, be: f32, ye: f32, bm: f32, yr: f32, col: [f32; 3]) {
-    // [r36-tex] Painted timber.
-    let m = g.part(Trim);
-    let a1 = a + sa * 0.022;
-    let (top, drop) = (0.012, 0.21);
-    m.quad_facing([p(a1, ye + top, be), p(a1, yr + top, bm), p(a1, yr - drop, bm), p(a1, ye - drop, be)], out, rgba(col));
-    let down = (p(a, ye - drop, be) - p(a, yr - drop, bm)).cross(out).normalize_or_zero();
-    let down = if down.y > 0.0 { -down } else { down };
-    m.quad_facing([p(a, ye - drop, be), p(a1, ye - drop, be), p(a1, yr - drop, bm), p(a, yr - drop, bm)], down, rgba(mul(col, 0.7)));
+    let look = RoofLook { cover: (s, roof), wall: (wall_s, wall), trim: mix(wall, [0.9, 0.9, 0.88], 0.6), eave, verge: 0.15, gutters: true };
+    house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look);
 }
 
 /// A hipped roof on a rectangle: eaves `over` out at `y`, a short ridge
-/// `rise` up along the longer side.
+/// `rise` up along the longer side (the kit's [`house_roof`]).
+#[allow(clippy::too_many_arguments)]
 fn hipped(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, over: f32, s: Surface, col: [f32; 3]) {
-    let f = &c.frame;
-    let q = r.c();
-    let (hw, hd) = (r.w() * 0.5, r.d() * 0.5);
-    let bottom = rect(q.x, q.y, hw + over, hd + over);
-    let (rw, rd) = if hw >= hd { ((hw - hd).max(0.3), 0.06) } else { (0.06, (hd - hw).max(0.3)) };
-    loft(g, f, s, &bottom, &rect(q.x, q.y, rw, rd), y, y + rise, col);
+    let look = RoofLook { cover: (s, col), wall: (s, col), trim: TRIM, eave: over, verge: over, gutters: true };
+    house_roof(g, c, &RoofSpan::of(r, r.w() >= r.d()), y, rise, HouseRoof::Hip, &look);
 }
 
 /// A small timber pier out over the water from where the lot meets it,
