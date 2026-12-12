@@ -640,6 +640,14 @@ kinds, sizes and colours, never their own copies.
   (`nd_app` test `mural_counts`, ignored, `ND_MURAL_SAVES`). A bungalow whose veranda covers its
   front still has no wall to paint (free-standing), and dc2's corner cafe, whose shop sign covers
   its first floor band, just misses the 30 % paintable rule. Test: `a_kit_house_front_takes_a_mural`.
+- **Cost** (fix pass 2, fast builds of main 52e036a7 and the branch, two rounds alternating;
+  `runs/r36-houses/perf_fix3.jsonl`): triangles dc2_d68 12.37M -> 12.50M (+1.0 %), big82 10.06M ->
+  10.07M (+0.07 %). In the matched first round every case was within +5 % (dc2_d68 Low 1x 35.9 ->
+  37.0 ms, Low 16x 37.8 -> 37.5, High 1x 45.4 -> 47.3, High 16x 45.5 -> 46.1; big82 Low 28.6 ->
+  30.1, 30.1 -> 30.0, High 40.0 -> 40.3, 39.5 -> 40.3); the second round ran on a quieter machine
+  and favoured the branch by 10-30 %, so the noise is larger than the change. Sim: one game day
+  on both builds prints the same fingerprints (dc2_d68 700541916eedfa23, big82 e597b84b5adce1b8):
+  nd_sim is unchanged and does not depend on nd_procgen.
 - **Grit.** A Low-tier suburb boards up about one window in ten (`Glazing::boarded`, by a hash of
   the window's place, so no draw is added).
 - **Neighbours' eaves.** A suburb garage stands `EAVE_GAP` (1.2 m) off its house, McMansion and
