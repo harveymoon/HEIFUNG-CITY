@@ -132,7 +132,7 @@ fn a_settled_layer_gives_its_far_mesh_to_the_cell_and_a_live_layer_keeps_its_own
     let mut g = Geometry::default();
     quad(part(&mut g, Surface::Brick), 10.0, 5.0, 0.0, 10.0, 10.0);
     for layer in [chunk_jobs::Layer::Settled, chunk_jobs::Layer::Live] {
-        let l = chunk_jobs::LayerGeo { key: ((0, 0), layer), geo: g.clone(), cells: Vec::new(), drawn: Vec::new() };
+        let l = chunk_jobs::LayerGeo { key: ((0, 0), layer), geo: g.clone(), cells: Vec::new(), drawn: Vec::new(), sites: Default::default() };
         let r = chunk_jobs::ready(l, 0.0);
         assert_eq!(r.near_at, Some(cell_centre((0, 0))));
         match layer {

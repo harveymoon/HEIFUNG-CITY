@@ -76,6 +76,9 @@ pub mod back_grow;
 pub mod lot_memory;
 // [r12-grime] Grime and soft edges: how much, and the weathering channel.
 pub mod weathering;
+/// [r36-ground] Near-camera ground detail: grass clumps, flowers, leaf
+/// litter, kerb weeds and garden clutter, from the drawn ground's sites.
+pub mod ground_detail;
 
 #[cfg(test)]
 mod golden_tests;
