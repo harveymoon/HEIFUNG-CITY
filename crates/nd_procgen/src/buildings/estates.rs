@@ -498,27 +498,35 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let mc = poly_center(&main);
     // [r36-houses fix 2] Wings and garage stand a path's width apart, room
     // for both their eaves and gutters (they used to stand 0.6 m off the
-    // main block, the garage in the right wing): the garage beyond the
-    // right wing, or in its place where the lot has no room for both.
-    let wing_u = hw + EAVE_GAP_WIDE + 3.4;
-    let beyond = fit_inside(c, &rect(mc.x + wing_u + 3.4 + EAVE_GAP_WIDE + 4.6, mc.y - hd * 0.2, 4.6, 3.2));
-    let right_wing = poly_inside(c, &beyond);
-    let (gu, gp) = if right_wing {
-        (mc.x + wing_u + 3.4 + EAVE_GAP_WIDE + 4.6, beyond)
+    // main block, the garage in the right wing), each as wide as the lot
+    // leaves (a wing 4.4-6.8 m, the garage one to three bays): the garage
+    // beyond the right wing, or in its place where the lot has no room for
+    // both.
+    let side_room = w * 0.5 - 1.0 - (mc.x.abs() + hw) - EAVE_GAP_WIDE;
+    let ww = (side_room * 0.5).min(3.4);
+    let garage_hw = |room: f32| (room * 0.5).min(4.6);
+    let beyond_room = side_room - 2.0 * ww - EAVE_GAP_WIDE;
+    let right_wing = ww >= 2.2 && garage_hw(beyond_room) >= 1.7;
+    let (gu, ghw) = if right_wing {
+        let g = garage_hw(beyond_room);
+        (mc.x + hw + EAVE_GAP_WIDE + 2.0 * ww + EAVE_GAP_WIDE + g, g)
     } else {
-        let gu = mc.x + hw + EAVE_GAP_WIDE + 4.6;
-        (gu, fit_inside(c, &rect(gu, mc.y - hd * 0.2, 4.6, 3.2)))
+        let g = garage_hw(side_room);
+        (mc.x + hw + EAVE_GAP_WIDE + g, g)
     };
+    let gp = fit_inside(c, &rect(gu, mc.y - hd * 0.2, ghw, 3.2));
     // Wings either side, set forward, with their own gables.
-    for side in [-1.0f32, 1.0] {
-        if side > 0.0 && !right_wing {
-            continue;
+    if ww >= 2.2 {
+        for side in [-1.0f32, 1.0] {
+            if side > 0.0 && !right_wing {
+                continue;
+            }
+            let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.75, ..look };
+            let _ = house(g, c, mc.x + side * (hw + EAVE_GAP_WIDE + ww), mc.y - 1.5, ww, hd * 0.75, 2, &wing, false);
         }
-        let wing = Look { kind: HouseRoof::Gable, front_gable: true, pitch: 0.75, ..look };
-        let _ = house(g, c, mc.x + side * wing_u, mc.y - 1.5, 3.4, hd * 0.75, 2, &wing, false);
     }
-    // Garage wing: three doors.
-    if poly_inside(c, &gp) {
+    // Garage wing: up to three doors.
+    if ghw >= 1.7 && poly_inside(c, &gp) {
         extrude(g, f, wall.0, &gp, 0.0, 3.0, wall.1);
         let gr = R::of(&gp);
         let gl = RoofLook::new((Shingles, roof), wall, WHITE);
