@@ -755,7 +755,7 @@ impl Plugin for RenderPlugin {
         // wind, the season and the eye each frame.
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
             .add_systems(Startup, (foliage::add_shader, foliage::setup.after(setup)))
-            .add_systems(PostUpdate, foliage::adopt)
+            .add_systems(PostUpdate, foliage::adopt.before(swap::swap_materials))
             .add_systems(Update, foliage::sync_foliage.after(SimSet::Sync));
         // [districts] The district layer; [tourism] visitors on foot, after
         // the citizens whose figure cache they share.

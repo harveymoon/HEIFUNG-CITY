@@ -12,15 +12,21 @@
 //! the focus view take heat's stand-ins for originals and put them back
 //! when it ended, leaving the city in heat colours.
 //!
+//! [r36-trees] The extended materials built on a `StandardMaterial` (car
+//! paint, foliage) swap the same way ([`swap_ext`]): a stand-in is the
+//! extended material with the stand-in of its base.
+//!
 //! Systems that pick a material for an entity (signals, citizens) compare
 //! against [`SwapOriginal`] when it is there, and simply set the material
 //! they want: the swapper sees the change and swaps the new one.
 
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 use super::focus::{self, Focus};
-use super::car_paint::CarPaintMaterial;
+use super::car_paint::{CarPaint, CarPaintMaterial};
+use super::foliage::{Foliage, FoliageMaterial};
 use super::{heat, lights::WindowMaterial, BotTag, CarTag, CitizenTag, Lighting, Materials, Overlays, ParkedTag, ShipTag, TrainTag};
 
 /// Which view the city is drawn in.
@@ -107,9 +113,23 @@ pub(super) struct SwapOriginal(pub(super) Handle<StandardMaterial>);
 #[derive(Component)]
 pub(super) struct SwapOriginalWindow(pub(super) Handle<WindowMaterial>);
 
-/// [r17-cars] The car paint an entity wears outside the stand-in views.
+/// [r17-cars] The extended material (car paint; [r36-trees] foliage) an
+/// entity wears outside the stand-in views.
 #[derive(Component)]
-pub(super) struct SwapOriginalPaint(pub(super) Handle<CarPaintMaterial>);
+pub(super) struct SwapOriginalExt<E: MaterialExtension>(pub(super) Handle<ExtendedMaterial<StandardMaterial, E>>);
+
+/// [r36-trees] An extended material's stand-ins by original and derivation,
+/// and every stand-in (to tell them from originals).
+pub(super) struct ExtSwap<E: MaterialExtension> {
+    derived: HashMap<(AssetId<ExtendedMaterial<StandardMaterial, E>>, Key), Handle<ExtendedMaterial<StandardMaterial, E>>>,
+    stand_ins: HashSet<AssetId<ExtendedMaterial<StandardMaterial, E>>>,
+}
+
+impl<E: MaterialExtension> Default for ExtSwap<E> {
+    fn default() -> Self {
+        Self { derived: HashMap::new(), stand_ins: HashSet::new() }
+    }
+}
 
 /// How a stand-in is derived from its original.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,9 +148,10 @@ pub(super) struct SwapState {
     stand_ins: HashSet<AssetId<StandardMaterial>>,
     windows: HashMap<(AssetId<WindowMaterial>, View), Handle<WindowMaterial>>,
     window_stand_ins: HashSet<AssetId<WindowMaterial>>,
-    /// [r17-cars] Car paint stand-ins by original and derivation.
-    paints: HashMap<(AssetId<CarPaintMaterial>, Key), Handle<CarPaintMaterial>>,
-    paint_stand_ins: HashSet<AssetId<CarPaintMaterial>>,
+    /// [r17-cars] Car paint stand-ins.
+    paints: ExtSwap<CarPaint>,
+    /// [r36-trees] Leaf and bark stand-ins.
+    foliage: ExtSwap<Foliage>,
 }
 
 /// What an entity is, for heat (how hot) and the focus views (what lights up).
@@ -156,7 +177,9 @@ pub(super) fn swap_materials(
     mut q: Query<(Entity, &mut MeshMaterial3d<StandardMaterial>, Option<&SwapOriginal>, HeatTags, FocusTags, GhostTags)>,
     mut windows: Query<(Entity, &mut MeshMaterial3d<WindowMaterial>, Option<&SwapOriginalWindow>)>,
     mut paint_mats: ResMut<Assets<CarPaintMaterial>>,
-    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalPaint>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
+    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
+    mut fol_mats: ResMut<Assets<FoliageMaterial>>,
+    mut fols: Query<(Entity, &mut MeshMaterial3d<FoliageMaterial>, Option<&SwapOriginalExt<Foliage>>, HeatTags, FocusTags, GhostTags)>,
 ) {
     let want = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted));
     // [r25-quickfix] A data layer's lit city by day, flat after dark.
@@ -186,12 +209,7 @@ pub(super) fn swap_materials(
             mat.0.clone()
         };
         let id = original.id();
-        let key = match (want, materials.get(id)) {
-            (View::Normal, _) | (_, None) => None,
-            (View::Heat, Some(o)) => Some(Key::Heat(heat::class_of(o, heat::temperature(heat_tags)))),
-            (View::Focus(f), Some(o)) => focus::classify(f, focus_tags, heat_tags.1, id == overlay, o).map(Key::Focus),
-            (View::Ghost(g), Some(_)) => (g.ghosts(ghost_tags) && id != overlay).then_some(Key::Ghost),
-        };
+        let key = materials.get(id).and_then(|o| key_for(want, o, heat_tags, focus_tags, ghost_tags, id == overlay));
         let Some(key) = key else {
             if showing_stand_in {
                 mat.0 = original;
@@ -223,9 +241,8 @@ pub(super) fn swap_materials(
             commands.entity(e).insert(SwapOriginal(original));
         }
     }
-    // [r17-cars] Vehicle bodies in the car paint: a stand-in is the paint
-    // with the stand-in of its base and the paint's effects off. A near
-    // model counts as its car.
+    // [r17-cars] Vehicle bodies in the car paint: the paint's effects off
+    // in a stand-in. A near model counts as its car.
     for (e, mut mat, orig, mut heat_tags, mut focus_tags, ghost_tags, detail) in &mut paints {
         if !changed && !mat.is_changed() {
             continue;
@@ -234,55 +251,17 @@ pub(super) fn swap_materials(
             heat_tags.0 = true;
             focus_tags.0 = true;
         }
-        let showing_stand_in = state.paint_stand_ins.contains(&mat.0.id());
-        let original = if showing_stand_in {
-            match orig {
-                Some(o) => o.0.clone(),
-                None => continue,
-            }
-        } else {
-            mat.0.clone()
-        };
-        let id = original.id();
-        let base = paint_mats.get(id).map(|m| m.base.clone());
-        let key = match (want, base.as_ref()) {
-            (View::Normal, _) | (_, None) => None,
-            (View::Heat, Some(o)) => Some(Key::Heat(heat::class_of(o, heat::temperature(heat_tags)))),
-            (View::Focus(f), Some(o)) => focus::classify(f, focus_tags, heat_tags.1, false, o).map(Key::Focus),
-            (View::Ghost(g), Some(_)) => g.ghosts(ghost_tags).then_some(Key::Ghost),
-        };
-        let Some(key) = key else {
-            if showing_stand_in {
-                mat.0 = original;
-            }
-            if orig.is_some() {
-                commands.entity(e).remove::<SwapOriginalPaint>();
-            }
+        let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
+        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.paints, &mut paint_mats, |p| p.params.look.z = 1.0);
+    }
+    // [r36-trees] Leaves and bark in the foliage material: scenery, as the
+    // rest of the plant (its core, its pot); nothing cut in a stand-in.
+    for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut fols {
+        if !changed && !mat.is_changed() {
             continue;
-        };
-        let handle = match state.paints.get(&(id, key)) {
-            Some(h) => h.clone(),
-            None => {
-                let Some(o) = paint_mats.get(id) else { continue };
-                let mut m = o.clone();
-                m.base = match key {
-                    Key::Heat(c) => heat::stand_in(&o.base, c),
-                    Key::Focus(c) => focus::stand_in(&o.base, c),
-                    Key::Ghost => ghost_of(&o.base),
-                };
-                m.extension.params.look.z = 1.0;
-                let h = paint_mats.add(m);
-                state.paint_stand_ins.insert(h.id());
-                state.paints.insert((id, key), h.clone());
-                h
-            }
-        };
-        if mat.0 != handle {
-            mat.0 = handle;
         }
-        if orig.is_none_or(|o| o.0 != original) {
-            commands.entity(e).insert(SwapOriginalPaint(original));
-        }
+        let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
+        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.foliage, &mut fol_mats, |f| f.cut = Default::default());
     }
     let window_k = match want {
         View::Normal => None,
@@ -342,6 +321,78 @@ pub(super) fn swap_materials(
     }
 }
 
+/// How the stand-in for an entity's material is derived in a view (`None`:
+/// it wears its original).
+type HeatFlags = (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool);
+fn key_for(want: View, o: &StandardMaterial, heat_tags: HeatFlags, focus_tags: (bool, bool, bool, bool, bool), ghost_tags: (bool, bool, bool), overlay: bool) -> Option<Key> {
+    match want {
+        View::Normal => None,
+        View::Heat => Some(Key::Heat(heat::class_of(o, heat::temperature(heat_tags)))),
+        View::Focus(f) => focus::classify(f, focus_tags, heat_tags.1, overlay, o).map(Key::Focus),
+        View::Ghost(g) => (g.ghosts(ghost_tags) && !overlay).then_some(Key::Ghost),
+    }
+}
+
+/// [r17-cars] [r36-trees] Swap one entity's extended material (built on a
+/// `StandardMaterial`): a stand-in is the material with the stand-in of
+/// its base and `off` applied to its extension (the effects a flat view
+/// has no use for), derived once per original and kind.
+#[allow(clippy::too_many_arguments)]
+fn swap_ext<E: MaterialExtension + Clone>(
+    commands: &mut Commands,
+    e: Entity,
+    mat: &mut Mut<MeshMaterial3d<ExtendedMaterial<StandardMaterial, E>>>,
+    orig: Option<&SwapOriginalExt<E>>,
+    key_of: impl FnOnce(&StandardMaterial) -> Option<Key>,
+    st: &mut ExtSwap<E>,
+    assets: &mut Assets<ExtendedMaterial<StandardMaterial, E>>,
+    off: impl FnOnce(&mut E),
+) {
+    let showing_stand_in = st.stand_ins.contains(&mat.0.id());
+    let original = if showing_stand_in {
+        match orig {
+            Some(o) => o.0.clone(),
+            None => return,
+        }
+    } else {
+        mat.0.clone()
+    };
+    let id = original.id();
+    let key = assets.get(id).and_then(|m| key_of(&m.base));
+    let Some(key) = key else {
+        if showing_stand_in {
+            mat.0 = original;
+        }
+        if orig.is_some() {
+            commands.entity(e).remove::<SwapOriginalExt<E>>();
+        }
+        return;
+    };
+    let handle = match st.derived.get(&(id, key)) {
+        Some(h) => h.clone(),
+        None => {
+            let Some(o) = assets.get(id) else { return };
+            let mut m = o.clone();
+            m.base = match key {
+                Key::Heat(c) => heat::stand_in(&o.base, c),
+                Key::Focus(c) => focus::stand_in(&o.base, c),
+                Key::Ghost => ghost_of(&o.base),
+            };
+            off(&mut m.extension);
+            let h = assets.add(m);
+            st.stand_ins.insert(h.id());
+            st.derived.insert((id, key), h.clone());
+            h
+        }
+    };
+    if mat.0 != handle {
+        mat.0 = handle;
+    }
+    if orig.is_none_or(|o| o.0 != original) {
+        commands.entity(e).insert(SwapOriginalExt(original));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,7 +424,7 @@ mod tests {
     fn views_restore_the_originals() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
-        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<Image>();
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<Image>();
         app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
         let (red, car_paint, overlay) = {
             let mut m = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
@@ -388,11 +439,22 @@ mod tests {
         let wall = app.world_mut().spawn(MeshMaterial3d(red.clone())).id();
         let car = app.world_mut().spawn((MeshMaterial3d(car_paint.clone()), CarTag)).id();
         let glow = app.world_mut().spawn(MeshMaterial3d(windows.clone())).id();
+        // [r36-trees] A tree's leaves (review r36-trees #1: they kept their
+        // photo colours in heat vision and every data layer).
+        let leaf_mat = app.world_mut().resource_mut::<Assets<FoliageMaterial>>().add(FoliageMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..default() }, extension: Foliage { cut: Default::default(), params: Default::default() } });
+        let leaves = app.world_mut().spawn(MeshMaterial3d(leaf_mat.clone())).id();
         let check = |app: &mut App, stand_in: bool| {
             let w = app.world();
             let wall_m = &w.get::<MeshMaterial3d<StandardMaterial>>(wall).unwrap().0;
             let car_m = &w.get::<MeshMaterial3d<StandardMaterial>>(car).unwrap().0;
             let glow_m = &w.get::<MeshMaterial3d<WindowMaterial>>(glow).unwrap().0;
+            let leaves_m = &w.get::<MeshMaterial3d<FoliageMaterial>>(leaves).unwrap().0;
+            assert_eq!(*leaves_m != leaf_mat, stand_in);
+            if stand_in {
+                // Cut out as the leaf it stands in for.
+                let f = w.resource::<Assets<FoliageMaterial>>();
+                assert!(matches!(f.get(leaves_m).unwrap().base.alpha_mode, AlphaMode::Mask(_)));
+            }
             assert_eq!(*wall_m != red, stand_in);
             assert_eq!(*car_m != car_paint, stand_in);
             assert_eq!(*glow_m != windows, stand_in);
@@ -410,5 +472,6 @@ mod tests {
         let m = app.world().resource::<Assets<StandardMaterial>>();
         assert_eq!(m.get(&red).unwrap().base_color, Color::linear_rgb(1.0, 0.0, 0.0));
         assert!(app.world().get::<SwapOriginal>(wall).is_none());
+        assert!(app.world().get::<SwapOriginalExt<Foliage>>(leaves).is_none());
     }
 }

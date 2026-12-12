@@ -2,9 +2,7 @@
 //! limb is drawn with (`Surface::Leaves`, `Surface::Bark`).
 //!
 //! A `StandardMaterial` (the foliage atlas or the bark set; alpha-tested
-//! leaves, both faces drawn, light let through from behind: diffuse
-//! transmission, so a sunlit crown glows when seen against the sun) with a
-//! small extension that
+//! leaves, both faces drawn) with a small extension that
 //!
 //! - **sways** each vertex in the wind (vertex shader, main and prepass
 //!   alike, with the motion of the frame before for TAA): the whole plant
@@ -15,20 +13,27 @@
 //!   its second UV set (the plant's place: world x, z for a merged mesh, the
 //!   model's own (0, 0) for an instanced tree);
 //! - **tints** an instanced tree by its `MeshTag` (the leaf colour of that
-//!   tree over the model's white), and turns deciduous leaves autumnal as
-//!   the weather cools (`weathering::green_in`, the rule the ground's grass
-//!   follows: the game has no calendar), each tree at its own pace;
+//!   tree over the model's white), and turns deciduous leaves autumnal in a
+//!   cool stretch of days where the climate has seasons ([`autumn`]: the
+//!   game has no calendar), each tree at its own pace;
 //! - **dissolves** the forest's detail cards into its base past
 //!   [`FADE_AT`]: every fragment of a tree's detail tests the distance from
 //!   the main camera to the tree against a dither, so the hand-over is a
 //!   smooth dissolve, not a pop (`Lod`); a tree's detail wholly past it is
 //!   collapsed in the vertex shader (costs no fragments);
 //! - **cuts** what stands between the chase camera and its subject, as the
-//!   other scenery materials do (`cutaway`).
+//!   other scenery materials do (`cutaway`);
+//! - **lets the sun through** a leaf (`leaf_glow`), so a sunlit crown glows
+//!   when seen against the sun;
+//! - **skips** a fragment hidden behind what the depth prepass drew before
+//!   lighting it (the cards of a crown lie in many layers).
 //!
 //! Every spawner keeps spawning the surface's `StandardMaterial`
 //! (`Materials::surface`): [`adopt`] puts this material on them in the same
-//! frame, so no spawner needs to know about it.
+//! frame, so no spawner needs to know about it. Heat vision, the data
+//! layers and the ghost views swap it for stand-ins as any other material
+//! (`swap::swap_ext`). At night the leaves lose their sheen ([`night_look`]):
+//! under the sky's faint light a glossy leaf showed as a grey speckle.
 
 use bevy::asset::uuid_handle;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -112,21 +117,36 @@ pub(super) struct FoliageMats {
     std_bark: AssetId<StandardMaterial>,
 }
 
+/// [r36-trees] The leaves' (roughness, reflectance) by day and by night:
+/// a soft sheen in the sun; none at night, when the sky's faint
+/// reflection on every card read as grey speckles over the dark crowns
+/// (the street lamps light the leaves facing them).
+const LEAF_LOOK: [(f32, f32); 2] = [(0.62, 0.35), (0.92, 0.04)];
+
+/// [r36-trees] (fix pass) The leaves' (roughness, reflectance) at a
+/// darkness (`daylight::night_strength`, 0 day .. 1 night).
+pub(super) fn night_look(night: f32) -> (f32, f32) {
+    let k = night.clamp(0.0, 1.0);
+    let [(r0, f0), (r1, f1)] = LEAF_LOOK;
+    (r0 + (r1 - r0) * k, f0 + (f1 - f0) * k)
+}
+
 /// [r36-trees] The look of the leaves' and bark's standard materials (the
 /// ones every spawner hands out, and the foliage material's base): leaves
 /// alpha-tested at half coverage, both faces drawn with the same normal
 /// (the cards' normals are bent out of the crown: a flipped one would face
-/// into it), light let through, a soft sheen; bark rough.
+/// into it), a soft sheen; bark rough. The light let through the leaves is
+/// the foliage shader's own (`leaf_glow`): Bevy's diffuse transmission lit
+/// every leaf a second time by every light and the sky (0.6 ms of GPU time
+/// a frame over a wooded suburb).
 pub(super) fn tune(s: Surface, m: &mut StandardMaterial) {
     match s {
         Surface::Leaves => {
             m.alpha_mode = AlphaMode::Mask(0.5);
             m.cull_mode = None;
             m.double_sided = false;
-            m.diffuse_transmission = 0.42;
-            m.thickness = 0.25;
-            m.perceptual_roughness = 0.62;
-            m.reflectance = 0.35;
+            m.perceptual_roughness = LEAF_LOOK[0].0;
+            m.reflectance = LEAF_LOOK[0].1;
         }
         Surface::Bark => {
             m.perceptual_roughness = 0.95;
@@ -173,11 +193,33 @@ pub(super) fn wind_strength(ms: f32) -> f32 {
     (ms / 11.0).clamp(0.0, 1.6)
 }
 
-/// [r36-trees] How autumnal the deciduous leaves are at an air temperature:
-/// none while the grass is fully green (`weathering::green_in`, from 8 °C),
-/// all of them turned at -4 °C and below.
-pub(super) fn autumn(temp_c: f32) -> f32 {
-    ((1.0 - super::weathering::green_in(temp_c)) / 0.67).clamp(0.0, 1.0)
+/// [r36-trees] (fix pass) How strongly a climate has seasons, 0..1: a real
+/// site's by the spread of its monthly mean temperatures (8 °C between the
+/// warmest and the coldest month: none; 16 °C: full), a generated map's
+/// by its climate (the temperate one; the tropics, the desert, the arctic
+/// and the volcanic isles keep their look the year round).
+pub(super) fn seasonal(w: &nd_sim::World) -> f32 {
+    match w.landscape.site_climate() {
+        Some(c) => {
+            let hi = c.t_mean_c.iter().copied().fold(f32::MIN, f32::max);
+            let lo = c.t_mean_c.iter().copied().fold(f32::MAX, f32::min);
+            ((hi - lo - 8.0) / 8.0).clamp(0.0, 1.0)
+        }
+        None => (w.landscape.params.climate == nd_sim::Climate::Temperate) as u8 as f32,
+    }
+}
+
+/// [r36-trees] (fix pass) How autumnal the deciduous leaves are. The game
+/// has no calendar, so autumn is a cool stretch of days: the weather's
+/// slow anomaly (`Weather::temp_anomaly`, which wanders over days; not the
+/// hour's temperature, whose night chill and cold snaps would turn the
+/// woods orange overnight and green by the afternoon), from 1 °C under the
+/// climate's mean (none) to 4.5 °C under (all), where those days' mean is
+/// under 14 °C, scaled by how strongly the climate has seasons.
+pub(super) fn autumn(seasonal: f32, mean_c: f32, anomaly_c: f32) -> f32 {
+    let cool = ((-anomaly_c - 1.0) / 3.5).clamp(0.0, 1.0);
+    let cold = ((14.0 - (mean_c + anomaly_c)) / 4.0).clamp(0.0, 1.0);
+    seasonal.clamp(0.0, 1.0) * cool * cold
 }
 
 /// Each frame: the wind, the eye, the season, the cut.
@@ -197,7 +239,8 @@ pub(super) fn sync_foliage(
     let w = &sim.world;
     let dir = super::haze::wind_dir(w.clock.tick);
     let strength = wind_strength(w.weather.wind_ms());
-    let season = autumn(w.weather.temp_c);
+    let season = autumn(seasonal(w), w.weather.profile().mean_temp_c, w.weather.temp_anomaly);
+    let look = night_look(if lighting.heat { 0.0 } else { super::daylight::night_strength(&sim, &lighting) });
     // The eye's height over the ground under it (as `forest_lod`'s).
     let eye = camera.iter().next().map(|t| {
         let p = t.translation();
@@ -206,20 +249,32 @@ pub(super) fn sync_foliage(
     let normal = super::swap::View::wanted(&overlays, &lighting, tools.as_deref().and_then(super::swap::Ghost::wanted)) == super::swap::View::Normal;
     let c = cut.map(|c| c.0).filter(|c| c.on && normal).unwrap_or_default();
     let cut = CutParams::of(&c);
-    for (leafy, set) in [(1.0, &fm.leaves), (0.0, &fm.bark)] {
-        for h in set.iter() {
-            let Some(m) = fol.get(h) else { continue };
-            let p = m.extension.params;
-            let want = FoliageParams {
-                wind: Vec4::new(dir.x, dir.y, strength, leafy),
-                eye: eye.map_or(p.eye, |e| e.extend(p.eye.w)),
-                lod: Vec4::new(FADE_AT, FADE_HALF, season, 0.0),
-            };
-            if want != p || m.extension.cut != cut {
-                if let Some(mut m) = fol.get_mut(h) {
-                    m.extension.params = want;
-                    m.extension.cut = cut;
-                }
+    // Every foliage material: the originals and the views' stand-ins (which
+    // keep their own level of detail and kind).
+    let ids: Vec<_> = fol.ids().collect();
+    for id in ids {
+        let Some(m) = fol.get(id) else { continue };
+        let p = m.extension.params;
+        let want = FoliageParams {
+            wind: Vec4::new(dir.x, dir.y, strength, p.wind.w),
+            eye: eye.map_or(p.eye, |e| e.extend(p.eye.w)),
+            lod: Vec4::new(FADE_AT, FADE_HALF, season, 0.0),
+        };
+        if want != p || m.extension.cut != cut {
+            if let Some(mut m) = fol.get_mut(id) {
+                m.extension.params = want;
+                m.extension.cut = cut;
+            }
+        }
+    }
+    // The leaves' sheen by day, none at night (the originals: a stand-in
+    // has its own flat look).
+    for h in &fm.leaves {
+        let Some(m) = fol.get(h) else { continue };
+        if (m.base.perceptual_roughness - look.0).abs() > 0.01 || (m.base.reflectance - look.1).abs() > 0.005 {
+            if let Some(mut m) = fol.get_mut(h) {
+                m.base.perceptual_roughness = look.0;
+                m.base.reflectance = look.1;
             }
         }
     }
@@ -331,7 +386,11 @@ const MAIN_SRC: &str = r#"
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-    mesh_view_bindings::{view, globals},
+    mesh_view_bindings::{view, globals, lights},
+    prepass_utils,
+    pbr_types,
+    shadows,
+    mesh_view_types,
 }
 
 @vertex
@@ -395,6 +454,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #else
     let plant = in.world_position.xz;
 #endif
+#ifdef DEPTH_PREPASS
+    // [r36-trees] (fix pass) A fragment behind what the depth prepass drew
+    // here is dropped before any texture or light is looked at. (A
+    // shader that may discard gets no early depth test: every layer of
+    // cards in a crown was lit in full and then thrown away by the depth
+    // test, which doubled the main pass over a wooded suburb.)
+    if in.position.z < prepass_utils::prepass_depth(in.position, 0u) * 0.9995 {
+        discard;
+    }
+#endif
     if lod_drop(plant, in.position.xy, globals.frame_count) {
         discard;
     }
@@ -407,9 +476,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
+    // (Unlit: heat vision's and the data layers' flat stand-ins.)
+    if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+        out.color = apply_pbr_lighting(pbr_input);
+        if foliage.wind.w > 0.5 {
+            out.color = vec4<f32>(out.color.rgb + leaf_glow(pbr_input.material.base_color.rgb, pbr_input.N, in.world_position, in.position.xy), out.color.a);
+        }
+    } else {
+        out.color = pbr_input.material.base_color;
+    }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
+}
+
+// [r36-trees] (fix pass) The sun let through a leaf: a sunlit crown glows
+// from behind. The sun's diffuse light on the leaf's back face, at the
+// share a thin leaf lets through (0.42), where the sun reaches it (one
+// shadow look-up, so a wood's shaded inside and a crown in a building's
+// shadow stay dark). Bevy's diffuse transmission lit every leaf a second
+// time by every light and the sky, at twice the cost, and took no shadow.
+fn leaf_glow(base: vec3<f32>, n: vec3<f32>, world: vec4<f32>, frag: vec2<f32>) -> vec3<f32> {
+    if lights.n_directional_lights == 0u {
+        return vec3<f32>(0.0);
+    }
+    let l = lights.directional_lights[0].direction_to_light.xyz;
+    let back = clamp(dot(-n, l), 0.0, 1.0);
+    if back <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    var lit = 1.0;
+    if (lights.directional_lights[0].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+        let view_z = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), world);
+        lit = shadows::fetch_directional_shadow(0u, world, -n, view_z, frag);
+    }
+    return base * (0.42 / 3.14159265) * back * lit * lights.directional_lights[0].color.rgb * view.exposure;
 }
 "#;
 
@@ -608,6 +708,35 @@ mod tests {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
     }
 
+    /// [r36-trees] (fix pass) Every leaf cell's solid patch (where a
+    /// crown's core takes its UVs, `trees::LeafCell::solid`) lies inside
+    /// the atlas's leaves, opaque all over with 3 texels to spare, so a
+    /// core never goes see-through (a rebuilt atlas must move them).
+    #[test]
+    fn leaf_cells_solid_patches_are_opaque() {
+        use nd_procgen::trees::LeafCell;
+        let set = nd_textures::get("foliage").expect("the foliage set");
+        let dds = nd_textures::parse(set.albedo).expect("the atlas");
+        let rgba = nd_textures::decode_rgba8(&dds);
+        let (w, h) = (dds.width as i32, dds.height as i32);
+        for cell in [LeafCell::Broadleaf, LeafCell::Oak, LeafCell::Plane, LeafCell::Birch, LeafCell::Tropical, LeafCell::Conifer, LeafCell::Frond, LeafCell::Shrub] {
+            let ([u, v], half) = cell.solid();
+            let [u0, v0, u1, v1] = cell.rect();
+            assert!((u0..u1).contains(&u) && (v0..v1).contains(&v), "{cell:?}: its patch is in its own cell");
+            assert_eq!((w, h), (2048, 1024), "the patches are in texels of a 2048 x 1024 atlas");
+            // (A texture's v runs down its rows.)
+            let (x, y, r) = ((u * w as f32) as i32, (v * h as f32) as i32, half as i32 + 3);
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (px, py) = ((x + dx).clamp(0, w - 1), (y + dy).clamp(0, h - 1));
+                    let a = rgba[((py * w + px) * 4 + 3) as usize];
+                    // (Well over the alpha test's 0.5.)
+                    assert!(a >= 140, "{cell:?}: alpha {a} at {px}, {py}");
+                }
+            }
+        }
+    }
+
     /// The tint tag carries the colour (to 1/128) and is never 0.
     #[test]
     fn tint_tags_round_trip() {
@@ -621,14 +750,29 @@ mod tests {
         }
     }
 
-    /// The wind's strength and the autumn follow the weather.
+    /// The wind's strength follows the weather; the autumn follows a cool
+    /// stretch of days, only where the climate has seasons, never the
+    /// hour's chill; the leaves lose their sheen at night.
     #[test]
     fn wind_and_season_follow_the_weather() {
         assert_eq!(wind_strength(0.0), 0.0);
         assert!((0.3..0.5).contains(&wind_strength(4.0)));
         assert!(wind_strength(25.0) <= 1.6);
-        assert_eq!(autumn(15.0), 0.0);
-        assert!(autumn(2.0) > 0.3 && autumn(2.0) < 1.0);
-        assert!((autumn(-10.0) - 1.0).abs() < 1e-3);
+        // Temperate (13 °C): an ordinary stretch none, a cool one some, a
+        // cold one all.
+        assert_eq!(autumn(1.0, 13.0, 0.0), 0.0);
+        assert_eq!(autumn(1.0, 13.0, -0.8), 0.0);
+        assert!(autumn(1.0, 13.0, -3.0) > 0.3 && autumn(1.0, 13.0, -3.0) < 1.0);
+        assert!((autumn(1.0, 13.0, -6.0) - 1.0).abs() < 1e-3);
+        // No seasons (the arctic at -6 °C, the volcanic isles at 3 °C): green.
+        assert_eq!(autumn(0.0, -6.0, -5.0), 0.0);
+        assert_eq!(autumn(0.0, 3.0, -5.0), 0.0);
+        // A warm climate's cool week stays green.
+        assert_eq!(autumn(1.0, 25.0, -5.0), 0.0);
+        let world = |climate| nd_sim::World::new(nd_sim::WorldConfig { seed: 1, emergencies: false, society: false, landscape: nd_sim::landscape::LandscapeParams { climate, ..nd_sim::landscape::LandscapeParams::flat() }, ..Default::default() });
+        assert_eq!(seasonal(&world(nd_sim::landscape::Climate::Arctic)), 0.0);
+        assert_eq!(seasonal(&world(nd_sim::landscape::Climate::Temperate)), 1.0);
+        assert_eq!(night_look(0.0), LEAF_LOOK[0]);
+        assert!(night_look(1.0).1 < 0.05);
     }
 }
