@@ -201,9 +201,11 @@ fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: v
     if wet > 0.0 {
         // Standing water in the hollows: more and bigger as it rains on.
         let h = nd_noise(p * 0.33 + vec2(2.2, 6.1)) * 0.7 + nd_noise(p * 1.3 + vec2(8.0, 1.0)) * 0.3;
-        let pud = smoothstep(0.74 - 0.16 * wet, 0.77 - 0.16 * wet, h) * up * smoothstep(0.2, 0.6, wet);
-        o.tint *= mix(vec3(1.0), vec3(0.7), pud);
-        o.rough = mix(o.rough, 0.06, pud);
+        // (The noise sits mostly within 0.3-0.7: at full wet about a fifth
+        // of flat ground stands in water, a few per cent in a shower.)
+        let pud = smoothstep(0.66 - 0.1 * wet, 0.68 - 0.1 * wet, h) * up * smoothstep(0.15, 0.45, wet);
+        o.tint *= mix(vec3(1.0), vec3(0.55), pud);
+        o.rough = mix(o.rough, 0.02, pud);
         o.flat = pud;
     }
     return o;

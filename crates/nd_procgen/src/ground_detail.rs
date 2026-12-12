@@ -372,10 +372,11 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
         let park = owner.land_use == Some(LandUse::Park);
         // Plants per square metre.
         let dens = match site.ground {
-            // A sward reads as grass only with a clump every metre or so
-            // (fewer read as dots on a flat green).
-            Ground::Lawn => (0.9 + 0.9 * wear) * growth,
-            Ground::Rough => (1.4 + 0.8 * wear) * growth,
+            // A sward reads as grass only with a couple of clumps a square
+            // metre (fewer read as dots on a flat green); a lawn is watered,
+            // so the climate thins it less than wild ground.
+            Ground::Lawn => (1.8 + 1.2 * wear) * (0.6 + 0.4 * growth),
+            Ground::Rough => (1.6 + 0.8 * wear) * growth,
             Ground::Bare => (0.05 + 0.25 * wear) * growth,
             Ground::Bed => 2.6,
             Ground::Veg => 3.0,
