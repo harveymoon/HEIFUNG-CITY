@@ -729,7 +729,11 @@ impl NearTrees {
                 batch.push((Mesh3d(h.clone()), MeshMaterial3d(fm.bark[Lod::Whole as usize].clone()), t.tf, bevy::mesh::MeshTag(0), ForestTree(*n), ChildOf(tile)));
             }
             if let Some((h, n)) = &t.m.detail {
-                extra.push((Mesh3d(h.clone()), MeshMaterial3d(fm.leaves[Lod::Near as usize].clone()), t.tf, tag(), ForestTree(*n), VisibilityRange { start_margin: 0.0..0.0, end_margin: reach..reach, use_aabb: false }, ChildOf(tile)));
+                // [r36-trees] (fix 2) No shadows from the detail cards: the
+                // base cards and cores cast the crown's (leafy) shadow, and
+                // every detail card was drawn again into each shadow cascade
+                // (the render thread's draws and the GPU's shadow passes).
+                extra.push((Mesh3d(h.clone()), MeshMaterial3d(fm.leaves[Lod::Near as usize].clone()), t.tf, tag(), ForestTree(*n), VisibilityRange { start_margin: 0.0..0.0, end_margin: reach..reach, use_aabb: false }, NotShadowCaster, ChildOf(tile)));
             }
             // (A cactus's or a dead bush's solid parts.)
             if let Some((h, n)) = &t.m.core {

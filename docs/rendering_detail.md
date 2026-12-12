@@ -862,15 +862,34 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   is what stays solid: hedge bodies, cacti, far blobs. (fix pass) The crowns' cores are drawn in the
   leaves' mesh, their UVs on an opaque patch of their cell (`LeafCell::solid`, guarded by
   `foliage::tests`), so they sway, tint and turn autumnal with their leaves and read as leaves.
-- **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, growing out and up,
-  normals bent out of the crown, darker low and deep inside; a core in each main lobe (`lobe_core`,
-  36 triangles, 0.5-0.56 of the lobe, leafy: see Surfaces) so the gaps read as the crown's depth. Bands: the main core and three
-  quarters of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
-  cards Near (320 m) or Close. Small crowns (garden, street) get a few more base cards. Conifers:
+- **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, normals bent out of
+  the crown, darker low and deep inside. (fix 2) Each spray lies across the lobe's surface with its
+  leaves facing out, tipped out from it (the outer ones more, so the outline stays ragged) and a
+  little up: grown straight out, as before, a crown seen from outside showed its cards edge on. A
+  core in each main lobe (`lobe_core`, 64 triangles, 0.6-0.66 of the lobe, eight sides on five rings
+  pushed in and out by a hash, squashed above the ground where a low lobe reaches it, leafy: see
+  Surfaces) so the gaps read as the crown's depth. Bands: the main core and three quarters of the
+  shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer cards and the
+  crown's small side lobes Near (320 m; the side lobes were Close, which fades at 112-140 m, right in
+  the city view). Small crowns (garden, street) get a few more base cards. Conifers:
   tiers of needle cards round a slim cone; palms and yuccas: frond cards; bushes, hedges and planters:
   shrub cards over a dark body (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
   A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
   ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
+- **Detail bands of chunk trees** (fix 2): a chunk's detail layer is one merged mesh at the world's
+  origin, and Bevy's crossfade measures its dither level from the mesh's origin
+  (`world_from_local[3]`), not from its box: every chunk tree's Mid and Near cards faded by the
+  camera's distance from the map's centre (the DC2 park, 700 m out, drew none of its near cards, the
+  "thin wisps" of the round-2 review, and Bevy's fixed 4 x 4 pattern sat on the Mid cards as a still
+  checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
+  by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
+  resolves the fade. The other materials have the same origin rule (filed in todo.md). Street trees'
+  detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
+  detail layers are never spawned), so a street tree has its outer cards and limbs.
+- **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing
+  to 0.22 as the cards shrink into the atlas's small mips, in the main pass and the prepass alike: a
+  spray is a third leaves, and past that the blurred mip fills out into the solid clump a distant
+  crown is.
 - **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
   the frame it appears (`adopt`, before `swap::swap_materials`), so spawners keep handing out
   `Materials::surface`. Heat vision, the data layers and the ghost views swap it for stand-ins like

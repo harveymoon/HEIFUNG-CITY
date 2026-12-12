@@ -115,6 +115,25 @@ pub(super) struct DrawnTris(pub u32);
 #[derive(Component, Clone)]
 pub(super) struct DetailShadow(pub Vec3);
 
+/// [r36-trees] (fix 2) A detail layer of leaf cards (a chunk's trees'
+/// outer cards and small lobes): it casts shadows over a shorter reach,
+/// by the graphics tier ([`leaf_shadow_reach`]).
+#[derive(Component, Clone, Copy)]
+pub(super) struct LeafDetail;
+
+/// [r36-trees] (fix 2) How far from the camera a chunk's leaf-card detail
+/// layers cast shadows, by tier (the base cards and cores always do, so a
+/// crown keeps its shadow; the outer cards' dappling is a near-view
+/// detail): High 150 m, Medium 90 m, Low none. Every card is alpha-tested
+/// in every shadow cascade, the dearest part of the leaves' shadow cost.
+pub(super) fn leaf_shadow_reach(tier: super::look::Quality) -> f32 {
+    match tier {
+        super::look::Quality::High => 150.0,
+        super::look::Quality::Medium => 90.0,
+        super::look::Quality::Low => 0.0,
+    }
+}
+
 /// A chunk's far mesh: per surface, world positions.
 pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
 
@@ -464,11 +483,14 @@ pub(super) fn switch_cells(cams: Query<&GlobalTransform, With<Camera3d>>, mut st
 /// The detail layers cast shadows only near the camera: a sill or an AC
 /// unit 300 m off throws a shadow smaller than a texel of the far cascades
 /// but costs the shadow passes its triangles.
-pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>)>) {
+pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>, Has<LeafDetail>)>) {
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
     let (off2, on2) = (DETAIL_SHADOW_OFF * DETAIL_SHADOW_OFF, DETAIL_SHADOW_ON * DETAIL_SHADOW_ON);
-    for (e, d, none) in &q {
+    let leaf = leaf_shadow_reach(stats.graphics.tier);
+    let (leaf_off2, leaf_on2) = (leaf * leaf, (leaf - 25.0).max(0.0).powi(2));
+    for (e, d, none, leaves) in &q {
         let d2 = eye.distance_squared(d.0);
+        let (off2, on2) = if leaves { (leaf_off2, leaf_on2) } else { (off2, on2) };
         if !none && d2 > off2 {
             commands.entity(e).try_insert(NotShadowCaster);
         } else if none && d2 < on2 {

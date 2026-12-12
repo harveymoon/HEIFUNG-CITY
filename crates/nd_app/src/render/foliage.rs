@@ -59,7 +59,7 @@ pub(super) struct FoliageParams {
     /// at); w: the level of detail this material draws: 0 every plant
     /// whole, 1 the near side of the crossfade (the forest's detail cards).
     pub eye: Vec4,
-    /// x: the crossfade's distance, y: its half-width (metres), z: how
+    /// x: the crossfade's distance (by tier, [`fade_at`]), y: its half-width (metres), z: how
     /// autumnal the deciduous leaves are (0..1), w: unused.
     pub lod: Vec4,
 }
@@ -106,6 +106,17 @@ pub(super) enum Lod {
 /// counting 0.8), and over how many metres either side.
 pub(super) const FADE_AT: f32 = 150.0;
 pub(super) const FADE_HALF: f32 = 18.0;
+
+/// [r36-trees] (fix 2) The crossfade's distance by graphics tier: High
+/// [`FADE_AT`], Medium 120 m, Low 90 m (fewer of the forest's detail
+/// cards drawn and shadowed on a tier picked to save frame time).
+pub(super) fn fade_at(tier: super::look::Quality) -> f32 {
+    match tier {
+        super::look::Quality::High => FADE_AT,
+        super::look::Quality::Medium => 120.0,
+        super::look::Quality::Low => 90.0,
+    }
+}
 
 /// The foliage materials: leaves and bark at each level of detail, and
 /// the standard materials they stand in for.
@@ -230,6 +241,7 @@ pub(super) fn sync_foliage(
     cut: Option<Res<crate::camera::CameraCut>>,
     lighting: Res<super::Lighting>,
     overlays: Res<super::Overlays>,
+    stats: Res<super::RenderStats>,
     tools: Option<Res<crate::tools::ToolState>>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut fol: ResMut<Assets<FoliageMaterial>>,
@@ -258,7 +270,7 @@ pub(super) fn sync_foliage(
         let want = FoliageParams {
             wind: Vec4::new(dir.x, dir.y, strength, p.wind.w),
             eye: eye.map_or(p.eye, |e| e.extend(p.eye.w)),
-            lod: Vec4::new(FADE_AT, FADE_HALF, season, 0.0),
+            lod: Vec4::new(fade_at(stats.graphics.tier), FADE_HALF, season, 0.0),
         };
         if want != p || m.extension.cut != cut {
             if let Some(mut m) = fol.get_mut(id) {

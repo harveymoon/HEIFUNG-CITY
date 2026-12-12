@@ -328,6 +328,9 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
+            if s == nd_procgen::Surface::Leaves {
+                e.insert(super::far_lod::LeafDetail);
+            }
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
