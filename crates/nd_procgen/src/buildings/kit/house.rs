@@ -241,10 +241,10 @@ fn gable_roof(g: &mut Geometry, f: &Frame, m: &RoofSpan, y: f32, rise: f32, look
         g.part(TRIM_S).quad_facing([p(-ll - 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, fb), p(ll + 0.021, ye + 0.024, fb), p(-ll - 0.021, ye + 0.024, fb)], out, trim);
         // Its underside, back to the soffit.
         g.part(TRIM_S).quad_facing([p(-ll - 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, fb), p(ll + 0.021, ye - FASCIA, sd * (ss - 0.06)), p(-ll - 0.021, ye - FASCIA, sd * (ss - 0.06))], -Vec3::Y, under);
-        // Barge boards up the verges, over the slabs' ends.
+        // Barge boards up the verges, over the slabs' ends (the kit's one
+        // barge board).
         for e in [-1.0f32, 1.0] {
-            let a = e * (ll + 0.021);
-            g.part(TRIM_S).quad_facing([p(a, ye + 0.024, sd * (ss + 0.021)), p(a, yr + 0.03, 0.0), p(a, yr - FASCIA - 0.02, 0.0), p(a, ye - FASCIA, sd * (ss + 0.021))], m.dir(f, e, 0.0), trim);
+            verge_board(g, &p, m.dir(f, e, 0.0), e * ll, e, sd * (ss + 0.021), ye + 0.012, 0.0, yr + 0.018, look.trim);
         }
         if look.gutters {
             g.lod(Lod::Mid, |g| {
@@ -353,10 +353,12 @@ pub(crate) fn gutter_box(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, ou
 /// 21 cm deep under the slope's edge from the eave (`be`, `ye`) to the
 /// ridge (`bm`, `yr`), standing 2.2 cm out past `a` along `out` (the way
 /// the gable faces), with its underside. `sa` is +1 or -1, the side of `a`
-/// the gable faces. Four triangles.
+/// the gable faces. Four triangles. [r36-houses fix 2] The one barge board:
+/// the house roofs', the lofted roofs' ([`roof_trim`]) and old stone's,
+/// painted timber.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn verge_board(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a: f32, sa: f32, be: f32, ye: f32, bm: f32, yr: f32, col: [f32; 3]) {
-    let m = g.part(Matte);
+    let m = g.part(TRIM_S);
     let a1 = a + sa * 0.022;
     let (top, drop) = (0.012, 0.21);
     m.quad_facing([p(a1, ye + top, be), p(a1, yr + top, bm), p(a1, yr - drop, bm), p(a1, ye - drop, be)], out, rgba(col));

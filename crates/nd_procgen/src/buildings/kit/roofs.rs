@@ -84,12 +84,10 @@ pub(crate) fn roof_trim(g: &mut Geometry, c: &Ctx, bottom: &[Vec2], top: &[Vec2]
                     if up.abs() < 0.3 {
                         continue;
                     }
-                    let p = |k: f32, yy: f32, d: f32| f.at2(b + (t - b) * k + out * d, yy);
-                    let m = g.part(Matte);
-                    let (d0, d1) = (0.016, 0.034);
-                    let col = rgba(trim);
-                    m.quad_facing([p(0.0, y + 0.01, d1), p(1.0, yr + 0.01, d1), p(1.0, yr - 0.2, d1), p(0.0, y - 0.2, d1)], o3, col);
-                    m.quad_facing([p(0.0, y - 0.2, d0), p(0.0, y - 0.2, d1), p(1.0, yr - 0.2, d1), p(1.0, yr - 0.2, d0)], -glam::Vec3::Y, rgba(mul(trim, 0.7)));
+                    // [r36-houses fix 2] The kit's barge board (`verge_board`),
+                    // `a` out from the end, `b` the share of the way up.
+                    let p = |d: f32, yy: f32, k: f32| f.at2(b + (t - b) * k + out * d, yy);
+                    super::verge_board(g, &p, o3, 0.016, 1.0, 0.0, y - 0.002, 1.0, yr - 0.002, trim);
                 }
             }
         }
