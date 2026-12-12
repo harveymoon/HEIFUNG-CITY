@@ -156,10 +156,9 @@ pub fn surroundings(w: &nd_sim::World, lighting: &Lighting, underground: bool, e
 
 /// Daylight as the renderer lights it: 1 by day, 0 at night (the clock,
 /// or the View window's hour when it does not follow the clock).
+/// [r36-light2] From the drawn sun's height (`render::sun_elev`).
 fn daylight(w: &nd_sim::World, lighting: &Lighting) -> f32 {
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-    let elev = ((t - 0.25) * std::f32::consts::TAU).sin();
-    nd_audio::dsp::smoothstep(-0.12, 0.30, elev)
+    nd_audio::dsp::smoothstep(-0.12, 0.30, crate::render::sun_elev(w, lighting))
 }
 
 #[cfg(test)]

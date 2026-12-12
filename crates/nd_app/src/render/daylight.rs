@@ -141,7 +141,7 @@ pub(super) fn sun_path(t: f32, climate: nd_sim::Climate) -> Vec3 {
 
 /// [r36-light] The drawn sun's elevation (sine) for the hour the view shows:
 /// the one place the renderer asks how high the sun is.
-pub(super) fn sun_elev(world: &nd_sim::World, lighting: &Lighting) -> f32 {
+pub(crate) fn sun_elev(world: &nd_sim::World, lighting: &Lighting) -> f32 {
     sun_path(lighting.shown_hour(&world.clock) / 24.0, world.landscape.params.climate).y
 }
 
