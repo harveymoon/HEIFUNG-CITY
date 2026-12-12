@@ -342,17 +342,58 @@ fn lod_gone(plant: vec2<f32>) -> bool {
     return foliage.eye.w > 0.5 && lod_fade(plant) >= 1.0;
 }
 
+// A dither threshold 0..1 at a pixel (interleaved gradient noise), moved
+// every frame (`frame`), so TAA blends a dissolve instead of showing a
+// fixed screen-door pattern.
+fn dither_at(frag: vec2<f32>, frame: u32) -> f32 {
+    let f = floor(frag) + vec2<f32>(5.588238, 5.588238) * f32(frame % 64u);
+    return fract(52.9829189 * fract(dot(f, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 // Whether this fragment of the detail is dropped: a dither against the
-// crossfade, so the detail dissolves into the base over its width. The
-// noise moves every frame (`frame`), so TAA blends the dissolve instead of
-// showing a fixed screen-door pattern.
+// crossfade, so the detail dissolves into the base over its width.
 fn lod_drop(plant: vec2<f32>, frag: vec2<f32>, frame: u32) -> bool {
     if foliage.eye.w < 0.5 {
         return false;
     }
-    let f = floor(frag) + vec2<f32>(5.588238, 5.588238) * f32(frame % 64u);
-    let n = fract(52.9829189 * fract(dot(f, vec2<f32>(0.06711056, 0.00583715))));
-    return n < lod_fade(plant);
+    return dither_at(frag, frame) < lod_fade(plant);
+}
+
+// [r36-trees] (fix 2) Bevy's visibility-range crossfade (a chunk's detail
+// layers fading out at their band's end: `level` -16..16, as
+// `pbr_functions::visibility_range_dither` takes it) with the moving
+// noise above instead of Bevy's fixed 4 x 4 pattern: over alpha-cut leaf
+// cards that pattern showed as a still checkerboard on every park and
+// garden tree in the fade (review r36-trees round 2, B).
+fn range_drop(frag: vec2<f32>, level: i32, frame: u32) -> bool {
+    if level == 0 {
+        return false;
+    }
+    if level <= -16 || level >= 16 {
+        return true;
+    }
+    let n = dither_at(frag, frame);
+    let k = f32(abs(level)) / 16.0;
+    if level > 0 {
+        return n < k;
+    }
+    return n >= 1.0 - k;
+}
+
+// [r36-trees] (fix 2) The leaves' alpha test at this fragment: half
+// coverage where a leaf is drawn as large as its texels or larger (up
+// close: every leaf cut sharp), easing to 0.22 as the cards shrink into
+// the atlas's small mips (from about 50 m on). The mips keep the
+// full-size coverage at 0.5 (`tools/textures/atlas.py` coverage_mips),
+// but a spray is a third leaves: a crown of them read as loose wisps
+// from the city view (review r36-trees round 2, A). Past that, a lower
+// cut lets each spray's blurred mip fill out into the solid clump a
+// distant crown is. (Derivatives: called before any discard.)
+fn leaf_cut(uv: vec2<f32>) -> f32 {
+    let t = uv * vec2<f32>(2048.0, 1024.0);
+    let d = max(dot(dpdx(t), dpdx(t)), dot(dpdy(t), dpdy(t)));
+    let lod = 0.5 * log2(max(d, 1e-8));
+    return 0.5 - 0.28 * smoothstep(1.0, 4.5, lod);
 }
 
 // An instanced tree's tint (its mesh tag), the autumn, on a leaf colour.
@@ -442,7 +483,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.instance_index = vertex.instance_index;
 #endif
 #ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
+    // [r36-trees] (fix 2) Measured from the vertex, not the mesh's origin:
+    // a chunk's detail layer is a merged mesh at the world's origin, so
+    // Bevy's level (from `world_from_local[3]`) faded every chunk's leaf
+    // cards by the camera's distance from the map's centre (the DC2 park,
+    // 700 m out, drew none of its trees' near cards: wisps; review r36-trees
+    // round 2, A and B). The CPU side culls by the layer's box
+    // (`use_aabb`); this fades each part by its own distance.
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world);
 #endif
     return out;
 }
@@ -453,6 +501,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let plant = in.uv_b;
 #else
     let plant = in.world_position.xz;
+#endif
+#ifdef VERTEX_UVS_A
+    let cut = leaf_cut(in.uv);
+#else
+    let cut = 0.5;
 #endif
 #ifdef DEPTH_PREPASS
     // [r36-trees] (fix pass) A fragment behind what the depth prepass drew
@@ -471,9 +524,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         discard;
     }
 #ifdef VISIBILITY_RANGE_DITHER
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    if range_drop(in.position.xy, in.visibility_range_dither, globals.frame_count) {
+        discard;
+    }
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    pbr_input.material.alpha_cutoff = cut;
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
     // (Unlit: heat vision's and the data layers' flat stand-ins.)
@@ -597,9 +653,48 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.instance_index = vertex.instance_index;
 #endif
 #ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
+    // [r36-trees] (fix 2) Measured from the vertex, not the mesh's origin:
+    // a chunk's detail layer is a merged mesh at the world's origin, so
+    // Bevy's level (from `world_from_local[3]`) faded every chunk's leaf
+    // cards by the camera's distance from the map's centre (the DC2 park,
+    // 700 m out, drew none of its trees' near cards: wisps; review r36-trees
+    // round 2, A and B). The CPU side culls by the layer's box
+    // (`use_aabb`); this fades each part by its own distance.
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world);
 #endif
     return out;
+}
+
+// [r36-trees] (fix 2) `pbr_prepass_functions::prepass_alpha_discard`
+// with the leaves' own cut (`leaf_cut`), so depth and shadows match the
+// main pass.
+fn leaf_alpha_discard(in: prepass_io::VertexOutput, cut: f32) {
+#ifdef MAY_DISCARD
+#ifdef VERTEX_UVS_A
+#ifdef BINDLESS
+    let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    let mi = material_indices[slot].material;
+    var a = pbr_bindings::material_array[mi].base_color.a;
+    let flags = pbr_bindings::material_array[mi].flags;
+    let uv = (pbr_bindings::material_array[mi].uv_transform * vec3(in.uv, 1.0)).xy;
+    if (flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+        a = a * textureSampleBias(bindless_textures_2d[material_indices[slot].base_color_texture], bindless_samplers_filtering[material_indices[slot].base_color_sampler], uv, view.mip_bias).a;
+    }
+#else
+    var a = pbr_bindings::material.base_color.a;
+    let flags = pbr_bindings::material.flags;
+    let uv = (pbr_bindings::material.uv_transform * vec3(in.uv, 1.0)).xy;
+    if (flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+        a = a * textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, view.mip_bias).a;
+    }
+#endif
+    if (flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK && a < cut {
+        discard;
+    }
+#else
+    pbr_prepass_functions::prepass_alpha_discard(in);
+#endif
+#endif
 }
 
 #ifdef PREPASS_FRAGMENT
@@ -609,6 +704,11 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
     let plant = in.uv_b;
 #else
     let plant = in.world_position.xz;
+#endif
+#ifdef VERTEX_UVS_A
+    let cut = leaf_cut(in.uv);
+#else
+    let cut = 0.5;
 #endif
     if lod_drop(plant, in.position.xy, globals.frame_count) {
         discard;
@@ -625,9 +725,11 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
     let uv_transform = pbr_bindings::material.uv_transform;
 #endif
 #ifdef VISIBILITY_RANGE_DITHER
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    if range_drop(in.position.xy, in.visibility_range_dither, globals.frame_count) {
+        discard;
+    }
 #endif
-    pbr_prepass_functions::prepass_alpha_discard(in);
+    leaf_alpha_discard(in, cut);
 
     var out: prepass_io::FragmentOutput;
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
@@ -673,10 +775,20 @@ fn fragment(in: prepass_io::VertexOutput) {
 #else
     let plant = in.world_position.xz;
 #endif
+#ifdef VERTEX_UVS_A
+    let cut = leaf_cut(in.uv);
+#else
+    let cut = 0.5;
+#endif
     if lod_drop(plant, in.position.xy, globals.frame_count) {
         discard;
     }
-    pbr_prepass_functions::prepass_alpha_discard(in);
+#ifdef VISIBILITY_RANGE_DITHER
+    if range_drop(in.position.xy, in.visibility_range_dither, globals.frame_count) {
+        discard;
+    }
+#endif
+    leaf_alpha_discard(in, cut);
 }
 #endif
 "#;
@@ -698,7 +810,8 @@ mod tests {
         let src = format!(
             "{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-    if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) {{ discard; }}
+    let c = leaf_cut(p.xy * 0.001);
+    if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
     return vec4(leaf_colour(w, 16843009u, p.xy, p.zw), 1.0);
 }}",

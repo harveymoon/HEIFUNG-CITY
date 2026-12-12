@@ -317,6 +317,21 @@ impl LeafCell {
         }
     }
 
+    /// [r36-trees] (fix 2) Whether a UV lies in some cell's solid patch:
+    /// only a crown's leafy core ([`leafy_core`]) takes its UVs there (a
+    /// card's corners are its cell's corners), so a triangle whose three
+    /// UVs do is a core's: the tag the winding test checks a closed core
+    /// by, where the open cards are drawn from both faces.
+    pub fn in_solid(uv: [f32; 2]) -> bool {
+        Self::ALL.iter().any(|c| {
+            let ([u, v], half) = c.solid();
+            (uv[0] - u).abs() <= half / 2048.0 + 1e-5 && (uv[1] - v).abs() <= half / 1024.0 + 1e-5
+        })
+    }
+
+    /// Every cell, in the atlas's order.
+    pub const ALL: [LeafCell; 8] = [LeafCell::Broadleaf, LeafCell::Oak, LeafCell::Plane, LeafCell::Birch, LeafCell::Tropical, LeafCell::Conifer, LeafCell::Frond, LeafCell::Shrub];
+
     /// Whether its leaves stay green the year round (no autumn colour).
     pub fn evergreen(self) -> bool {
         matches!(self, LeafCell::Tropical | LeafCell::Conifer | LeafCell::Frond)
@@ -362,7 +377,9 @@ impl Marks {
                 return;
             }
             for i in from..m.positions.len() {
-                if leaves {
+                // (Not a closed leafy core: squashing one folds its faces;
+                // its maker keeps it in bounds.)
+                if leaves && !LeafCell::in_solid(m.uvs[i]) {
                     // A card's corner never under the plant's ground nor
                     // far over its top (squashed back to them: a safety;
                     // the crown's cards keep within its span already).
@@ -518,13 +535,13 @@ fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: 
             let cb = if lb.band == Lod::Base && li > 0 { Lod::Mid } else { lb.band };
             g.lod(cb, |g| lobe_core(g, lb, cell, leaf, span.0));
         }
-        for (band, size, depth, count) in [(lb.band, sz.inner, (0.62, 0.98), sz.n_inner), (outer_band, sz.outer, (0.82, 1.05), sz.n_outer)] {
+        for (layer, (band, size, depth, count)) in [(lb.band, sz.inner, (0.66, 1.0), sz.n_inner), (outer_band, sz.outer, (0.84, 1.06), sz.n_outer)].into_iter().enumerate() {
             let size = size.min(avg * 1.7).max(0.25);
             let n = ((count * share).round() as usize).max(2);
             let turn = r(1) * TAU;
             {
                 for i in 0..n {
-                    let ks = (i as u64) * 7 + if band == lb.band { 1000 } else { 0 };
+                    let ks = (i as u64) * 7 + if layer == 0 { 1000 } else { 0 };
                     // An even spread over the sphere, jittered.
                     let z = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
                     let rr = (1.0 - z * z).max(0.0).sqrt();
@@ -532,13 +549,23 @@ fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: 
                     let u = Vec3::new(rr * a.cos(), z, rr * a.sin());
                     let d = depth.0 + (depth.1 - depth.0) * r(ks + 3);
                     let q = lb.c + Vec3::new(u.x * lb.rx, u.y * lb.ry, u.z * lb.rx) * d;
-                    let out = out_of(q);
-                    // The spray grows out and a little up, turned at random.
+                    // [r36-trees] (fix 2) The spray lies across the lobe's
+                    // surface, its leaves facing out, tipped out from it
+                    // (the outer ones more, so the outline stays ragged)
+                    // and a little up, turned at random about the
+                    // surface's normal. Grown straight out (the card's
+                    // face across the surface, as before), a crown seen
+                    // from outside showed its cards edge on: loose wisps
+                    // from the city view (review r36-trees round 2, A).
+                    let out = crown_out((lb.c, lb.rx, lb.ry), q);
                     let jit = Vec3::new(r(ks + 4) - 0.5, r(ks + 5) - 0.5, r(ks + 6) - 0.5);
-                    let reach = (out * 0.75 + Vec3::Y * 0.4 + jit * 0.6).normalize_or(Vec3::Y);
+                    let t0 = out.cross(if out.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
                     let roll = r(ks + 7) * TAU;
-                    let side0 = reach.cross(if reach.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
-                    let side = (side0 * roll.cos() + reach.cross(side0) * roll.sin()).normalize_or(side0);
+                    let tang = t0 * roll.cos() + out.cross(t0) * roll.sin();
+                    let tr = h01(hmix(ls, 77), i as u64 + 4096 * layer as u64);
+                    let tilt = if layer == 0 { 0.25 + 0.3 * tr } else { 0.45 + 0.5 * tr };
+                    let reach = (tang + out * tilt + Vec3::Y * 0.25 + jit * 0.3).normalize_or(Vec3::Y);
+                    let side = out.cross(reach).normalize_or(t0);
                     let len = size * (0.8 + 0.4 * r(ks + 8));
                     let mut foot = q - reach * (len * 0.45);
                     // Inside the crown's span: the card's lowest and
@@ -587,30 +614,45 @@ fn leafy_core(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCe
     }
 }
 
-/// [r36-trees] (resumed) A lobe's core: a six-sided ellipsoid at about
-/// 0.5-0.56 x the lobe, inside its cards (36 triangles), in the leaves'
-/// colour shaded (the crown's depth, not black: a near-black core showed
-/// through the cards as a faceted blob), never under `floor` (a short,
-/// wide crown's lobes reach the ground).
+/// [r36-trees] (resumed) A lobe's core: a lumpy leafy ellipsoid inside
+/// its cards, in the leaves' colour shaded (the crown's depth, not black:
+/// a near-black core showed through the cards as a faceted blob), never
+/// under `floor` (a short, wide crown's lobes reach the ground).
+///
+/// [r36-trees] (fix 2) A fuller core: about 0.6-0.66 x the lobe (was
+/// 0.5-0.56), eight sides on five rings, each vertex pushed in or out by
+/// its own hash so it is a clump, not a ball, under the cards (which now
+/// lie across the surface, facing out: [`crown_cards`]). 64 triangles a
+/// lobe.
 fn lobe_core(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
-    // (A small crown's core a little bigger: from across a garden its few
-    // cards alone read as a twig.)
-    // (fix pass) Leafy now, a core can fill more of its lobe: past the
-    // crossfade a crown is its base alone, and over a small core the base
-    // cards read as a few loose sprays.
-    let k = 0.5 + 0.06 * ((3.0 - lb.rx) / 1.5).clamp(0.0, 1.0);
+    // (A small crown's shell a little fuller: its few cards cover less.)
+    let k = 0.6 + 0.06 * ((3.0 - lb.rx) / 1.5).clamp(0.0, 1.0);
     let (rx, ry) = (lb.rx * k, lb.ry * k);
     let rot = lb.c.x * 0.37 + lb.c.z * 0.61;
-    let rings: Vec<Vec<Vec3>> = [-0.9f32, -0.1, 0.7, 0.999]
+    let seed = crate::hash::hash2((lb.c.x * 8.0).round() as i64 as u64, (lb.c.z * 8.0).round() as i64 as u64);
+    // (Squashed, not cut, where the lobe reaches under `floor`: its rings
+    // stay in order, so the shell stays closed and faces out.)
+    let top = lb.c.y + ry;
+    let lo = (lb.c.y - ry).max(floor + 0.05).min(top - 0.1);
+    let (cy, ry) = ((lo + top) * 0.5, (top - lo) * 0.5);
+    let rings: Vec<Vec<Vec3>> = [-0.92f32, -0.5, 0.05, 0.6, 0.999]
         .iter()
         .enumerate()
         .map(|(j, &t)| {
             let rr = (1.0 - t * t).max(0.0).sqrt() * rx;
-            let yy = (lb.c.y + t * ry).max(floor + 0.05 + 0.1 * j as f32);
-            (0..6).map(|i| { let a = rot + i as f32 * TAU / 6.0 + 0.5 * j as f32; Vec3::new(lb.c.x + a.cos() * rr, yy, lb.c.z + a.sin() * rr) }).collect()
+            let yy = cy + t * ry;
+            (0..8)
+                .map(|i| {
+                    let a = rot + i as f32 * TAU / 8.0 + 0.4 * j as f32;
+                    // (Smoothed out on a flat lobe, an acacia's: lumps on a
+                    // thin disc folded its faces against its normals.)
+                    let bump = 1.0 + (0.18 * h01(seed, (j * 8 + i) as u64) - 0.09) * (ry / rx.max(0.01)).min(1.0);
+                    Vec3::new(lb.c.x + a.cos() * rr * bump, yy, lb.c.z + a.sin() * rr * bump)
+                })
+                .collect()
         })
         .collect();
-    leafy_core(g, &rings, mul(leaf, 0.4 * lb.shade), cell, (lb.c, rx, ry));
+    leafy_core(g, &rings, mul(leaf, 0.5 * lb.shade), cell, (Vec3::new(lb.c.x, cy, lb.c.z), rx, ry));
 }
 
 /// [r36-trees] A clipped crown (the dome and capsule looks' ball, a
@@ -1047,7 +1089,12 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
         let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
         let off = (fm.spread + 0.1).min(LOBE_REACH - 0.38);
         let dy = ry * (-0.3 + 0.7 * r(60 + k as u64));
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Close));
+        // [r36-trees] (fix 2) In the near band (320 m), not close (140 m):
+        // the close band fades out at 112-140 m, right in the city view,
+        // and a crown's small lobes dissolving there left it a ghost. The
+        // crown's card count is shared over its lobes, so this draws no
+        // more cards, only further.
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Near));
     }
     // Main limbs from the fork into the lobes round the main mass, twigs
     // close.
@@ -1578,7 +1625,12 @@ mod tests {
                 // draws within 700 m.)
                 let mid = g.detail_iter(Lod::Mid).filter(|(s, _)| *s == Leaves).flat_map(|(_, m)| m.positions.iter().map(|p| p[1]).collect::<Vec<_>>()).fold(f32::MAX, f32::min);
                 let leaves_low = g.part(Leaves).positions.iter().map(|p| p[1]).fold(mid, f32::min);
-                assert!(leaves_low > 0.22 * h && leaves_low < 0.52 * h, "{sp:?} h {h}: crown base {leaves_low}");
+                // [r36-trees] (fix 2) Back to the solid crowns' 0.28 x
+                // (the first passes lowered it to 0.22 x for cards hanging
+                // out and down under the crown): the cards now lie across
+                // the crown's surface, so its lowest leaves are at
+                // 0.35-0.48 x (measured: the oak's 0.35 x the lowest).
+                assert!(leaves_low > 0.28 * h && leaves_low < 0.52 * h, "{sp:?} h {h}: crown base {leaves_low}");
                 let limbs: usize = g.detail_iter(Lod::Near).filter(|(s, _)| *s == Bark).map(|(_, m)| m.indices.len() / 3).sum();
                 assert!(limbs >= 24, "{sp:?} h {h}: {limbs} limb triangles near");
             }
@@ -1652,6 +1704,7 @@ mod tests {
                 tree(&mut g, w, 1.0, sp, h, canopy, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
                 g.flatten_detail();
                 let mut top = f32::MIN;
+                let mut cores = 0usize;
                 for (s, m) in g.iter() {
                     for t in m.indices.chunks_exact(3) {
                         let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
@@ -1662,13 +1715,23 @@ mod tests {
                         }
                         let nv: Vec3 = [t[0], t[1], t[2]].iter().map(|&i| Vec3::from(m.normals[i as usize])).sum();
                         // (Leaf cards are drawn from both faces, their
-                        // normals bent out of the crown.)
-                        assert!(s == Leaves || !(nv.length() > 0.5 && cross.normalize().dot(nv.normalize()) < -0.2), "{sp:?} {k} (h {h}, c {canopy}): {s:?} normal against winding at {a} {b} {c}: {:?} {:?} {:?} face {}", m.normals[t[0] as usize], m.normals[t[1] as usize], m.normals[t[2] as usize], cross.normalize());
+                        // normals bent out of the crown; a leafy core is
+                        // closed and is checked: its UVs in a solid patch.)
+                        let core = s == Leaves && t.iter().all(|&i| LeafCell::in_solid(m.uvs[i as usize]));
+                        if core {
+                            cores += 1;
+                        }
+                        assert!((s == Leaves && !core) || !(nv.length() > 0.5 && cross.normalize().dot(nv.normalize()) < -0.2), "{sp:?} {k} (h {h}, c {canopy}): {s:?} normal against winding at {a} {b} {c}: {:?} {:?} {:?} face {}", m.normals[t[0] as usize], m.normals[t[1] as usize], m.normals[t[2] as usize], cross.normalize());
                     }
                     top = m.positions.iter().map(|p| p[1]).fold(top, f32::max);
                 }
                 if sp != Palm && sp != Yucca && sp != Ball {
                     assert!(top <= 1.0 + h + 0.35, "{sp:?} {k}: top {top} over {h}");
+                }
+                // (The tag finds the cores: every lobed crown, the conifer
+                // and the clipped ball have one.)
+                if sp.is_lobed() || matches!(sp, Conifer | Ball) {
+                    assert!(cores > 0, "{sp:?} {k}: no leafy core found by its UVs");
                 }
             }
         }

@@ -204,6 +204,34 @@ fn no_street_trees_on_a_raised_road() {
     assert_eq!(foliage(8.0), 0, "a raised avenue has none");
 }
 
+/// [r36-trees] (fix 2) A street tree's detail (its outer leaf cards and
+/// limbs) is drawn: it goes in the dressing's cells (spawned in their
+/// bands), not the street mesh's own detail layers (never spawned).
+#[test]
+fn street_trees_keep_their_detail() {
+    let mut roads = RoadNetwork::default();
+    let pts: Vec<Vec2> = (0..=8).map(|k| Vec2::new(-200.0 + 50.0 * k as f32, 0.0)).collect();
+    roads.add_polyline_levels(&pts, &[0.0; 9], 2, 2, RoadKind::Street);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let mut lv = LandValue::new(400.0, 50.0);
+    for v in &mut lv.values {
+        *v = 0.9;
+    }
+    let pal = Palette::default();
+    let (g, dress) = super::draw::generate_street_dressed(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] }, None);
+    use crate::surface::{Lod, Surface::{Bark, Leaves}};
+    let base = g.get(Leaves).positions.len();
+    assert!(base > 0, "the avenue has trees");
+    for lod in [Lod::Mid, Lod::Near, Lod::Close] {
+        assert_eq!(g.detail_iter(lod).filter(|(s, _)| *s == Leaves || *s == Bark).count(), 0, "no tree detail left in the street mesh ({lod:?})");
+    }
+    let near: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Leaves).map(|(_, m)| m.positions.len())).sum();
+    let limbs: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Bark).map(|(_, m)| m.positions.len())).sum();
+    assert!(near > base, "the outer cards ({near} vertices) are drawn, more than the base's {base}");
+    assert!(limbs > 0, "and the limbs");
+}
+
 /// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the
 /// apron follows the ring's nodes by angle (it was set at their mean, a
 /// ring floating over the low side), wrapping past the half turn.

@@ -942,6 +942,14 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     let tree_off = hw + TREE_KERB;
     let tree_facade = SIDEWALK + 0.3 - TREE_KERB;
     let mut tree_ts: Vec<(f32, f32)> = Vec::new();
+    // [r36-trees] (fix 2) The street trees' detail layers (their outer
+    // leaf cards, limbs and close lobes): the street mesh's own detail is
+    // never drawn (`render/streets.rs` spawns its base meshes), so a street
+    // tree was its trunk, core and inner cards alone, a few loose sprays
+    // on a dark lump. They go in a dressing cell of the run's own (drawn
+    // in its bands, as a kit's clutter), set on the run's profile here (the
+    // base mesh is, by `finish_run`).
+    let mut tree_detail = Geometry::default();
     if lv_mid > 0.42 && kit.is_none_or(|k| k.trees) {
         let mut s = 4.0;
         while s < len - 3.0 {
@@ -968,11 +976,23 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 // across, cut back 1 m from the facades and lifted over the
                 // carriageway (`climate::street_tree`). Was 5-7 m with a
                 // 3 m crown at the lot line.
+                let marks = g.detail_marks();
                 crate::trees::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
+                g.take_detail_since(&marks, &mut tree_detail);
                 tree_ts.push((s, side));
             }
             s += 13.0 + rng.random_range(0.0..3.0);
         }
+    }
+    if tree_detail.has_detail() {
+        if let Some(Some(profile)) = cx.lifts.get(ri) {
+            for (_, m) in tree_detail.meshes_mut() {
+                for q in m.positions.iter_mut() {
+                    q[1] += profile.height(Vec2::new(q[0], q[2]));
+                }
+            }
+        }
+        cx.dress.borrow_mut().cells.push(tree_detail);
     }
     if lv_mid < 0.4 && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;
