@@ -61,6 +61,8 @@ pub(super) struct StreetMeshes {
     surfaces: Vec<(Surface, Mesh, bool)>,
     tunnels: Vec<(Surface, Mesh)>,
     lamps: Vec<Vec3>,
+    /// [r36-ground] The verges' and kerbs' ground detail sites, in 64 m cells.
+    ground: Vec<nd_procgen::ground_detail::Sites>,
     tones: HashMap<(i32, i32), nd_procgen::street::kit::LampTone>,
     steam: Vec<Vec3>,
     triangles: usize,
@@ -104,6 +106,11 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bo
     // The asphalt too, for the macro variation alone (no channel: no
     // grime), so a long road does not show its tile.
     let surfaces = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()), weathering::has_channel(data) || matches!(s.base(), Surface::Asphalt))).collect();
+    // [r36-ground] Weeds at the pavements' back edges and in the gutters
+    // (by the street's wear), grass on the verges.
+    let mut sites = nd_procgen::ground_detail::Sites::default();
+    nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.4, seed: w.config.seed }, &mut sites);
+    let ground = sites.binned(64.0);
     // The tunnels on their own, shown in the underground view.
     let mut tunnels = Vec::new();
     if halt() {
@@ -114,7 +121,7 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bo
         triangles += geo.triangle_count();
         tunnels = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()))).collect();
     }
-    Some(StreetMeshes { cells, puddles, surfaces, tunnels, lamps: geo.lamps.clone(), tones: dress.lamp_tones, steam: dress.steam, triangles })
+    Some(StreetMeshes { cells, puddles, surfaces, tunnels, lamps: geo.lamps.clone(), ground, tones: dress.lamp_tones, steam: dress.steam, triangles })
 }
 
 /// [r32-play] Spawn the streets from `StreetMeshes` (the old ones already
@@ -128,6 +135,9 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
     lamps.version += 1;
     for cell in built.cells {
         super::cell_jobs::spawn_meshes(commands, meshes, mats, cell, RoadsTag);
+    }
+    for sites in built.ground {
+        super::ground_detail::spawn_sites(commands, sites, RoadsTag);
     }
     if let Some(p) = built.puddles {
         let m = kits.puddle.get_or_insert_with(|| std_mats.add(StandardMaterial { base_color: Color::srgb(0.02, 0.022, 0.026), perceptual_roughness: 0.04, reflectance: 0.9, ..default() })).clone();

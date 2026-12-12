@@ -84,7 +84,7 @@ fn crack_mesh(w: &nd_sim::World) -> MeshData {
             continue;
         }
         let wear = w.road_wear.wear_of(i);
-        if wear < 0.4 {
+        if wear < 0.08 {
             continue;
         }
         let s = &w.roads.segments[i];
@@ -99,6 +99,14 @@ fn crack_mesh(w: &nd_sim::World) -> MeshData {
         let half = (s.widths().lanes - 0.4).max(1.0);
         let mid = (a + b) * 0.5;
         let seed = mix((mid.x * 4.0).round() as i64 as u64, (mid.y * 4.0).round() as i64 as u64);
+        // [r36-ground] Oil where the cars wait: drips down the middle of
+        // each lane over the last metres before a junction (from about
+        // the stop line back), darker the more worn the street (its
+        // traffic wore it), with a drop here and there along the rest.
+        oil_drips(&f, &mut m, s, w, len, wear, seed);
+        if wear < 0.4 {
+            continue;
+        }
         // Cracks: short zigzags, some along the wheel tracks, some across.
         let n = ((len / 4.0) * (wear - 0.35) * 2.2).ceil().min(28.0) as usize;
         for k in 0..n {
@@ -149,6 +157,48 @@ fn crack_mesh(w: &nd_sim::World) -> MeshData {
         }
     }
     m
+}
+
+/// [r36-ground] The oil a street's waiting cars leave (see `crack_mesh`).
+fn oil_drips(f: &Frame, m: &mut MeshData, s: &nd_sim::roads::Segment, w: &nd_sim::World, len: f32, wear: f32, seed: u64) {
+    let lanes = (s.lanes_fwd + s.lanes_bwd).max(1);
+    let total = lanes as f32 * nd_sim::roads::LANE_WIDTH;
+    let junction = |n: nd_sim::roads::NodeId| w.roads.node(n).segments.len() >= 3;
+    let ends = [(junction(s.a), 0.0f32, 1.0f32), (junction(s.b), len, -1.0)];
+    let k = (0.25 + 0.75 * wear).min(1.0);
+    for (lane, c) in (0..lanes).map(|l| (l, -total * 0.5 + (l as f32 + 0.5) * nd_sim::roads::LANE_WIDTH)) {
+        for (e, &(is_j, at, way)) in ends.iter().enumerate() {
+            // Only the lanes that wait at this end: the forward lanes (the
+            // right half, `traffic::build`) run a to b and stop at b, the
+            // backward ones at a; the lanes leaving a junction stay clean.
+            let approaches = if e == 1 { lane >= s.lanes_bwd } else { lane < s.lanes_bwd };
+            if !is_j || !approaches || len < 12.0 {
+                continue;
+            }
+            // From ~6 m off the node (the stop line) back 4-10 m.
+            let reach = (4.0 + 6.0 * wear).min(len * 0.5 - 6.0);
+            let n = (reach / 1.4) as usize;
+            for d in 0..n {
+                let h = mix(seed ^ 0x0111, (lane as u64) << 16 | (e as u64) << 12 | d as u64);
+                if unit(h) > 0.35 + 0.5 * wear {
+                    continue;
+                }
+                let u = at + way * (6.0 + d as f32 * 1.4 + unit(h >> 8) * 0.8);
+                let v = c + (unit(h >> 16) - 0.5) * 0.5;
+                let r = 0.18 + unit(h >> 24) * 0.35;
+                f.blob(m, u, v, (r * 1.4, r), h, 0.066, [0.012, 0.011, 0.01, 0.2 * k + 0.12 * unit(h >> 32) * k]);
+            }
+        }
+        // A drop now and then down the rest of the lane.
+        let n = ((len / 12.0) * wear) as usize;
+        for d in 0..n.min(20) {
+            let h = mix(seed ^ 0x0222, (lane as u64) << 16 | d as u64);
+            let u = 1.0 + unit(h) * (len - 2.0);
+            let v = c + (unit(h >> 16) - 0.5) * 0.4;
+            let r = 0.12 + unit(h >> 24) * 0.2;
+            f.blob(m, u, v, (r * 1.3, r), h, 0.066, [0.012, 0.011, 0.01, 0.14 * k]);
+        }
+    }
 }
 
 /// The Road condition layer: a ribbon down every street piece.

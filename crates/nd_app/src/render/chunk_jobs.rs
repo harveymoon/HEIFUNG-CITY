@@ -101,6 +101,8 @@ pub(super) struct LayerGeo {
     pub geo: Geometry,
     pub cells: Vec<Geometry>,
     pub drawn: Vec<Drawn>,
+    /// [r36-ground] Its buildings' ground detail sites.
+    pub sites: nd_procgen::ground_detail::Sites,
 }
 
 /// Generate one layer's buildings, in the order given. `halt` is asked
@@ -109,6 +111,7 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
     let mut geo = Geometry::default();
     let mut cells: Vec<Geometry> = (0..DETAIL_SPLIT * DETAIL_SPLIT).map(|_| Geometry::default()).collect();
     let mut drawn = Vec::with_capacity(ids.len());
+    let mut sites = nd_procgen::ground_detail::Sites::default();
     for &id in ids {
         if halt() {
             return None;
@@ -117,7 +120,10 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
         let slots_before = geo.box_slots.len();
         let drew = append_building(&mut geo, &mut cells, world, kit, styles, id);
         let (top, ghosts) = (drew.as_ref().map(|d| d.0), drew.as_ref().map_or(0, |d| d.1));
-        let yard = drew.and_then(|d| d.2);
+        let yard = drew.and_then(|d| {
+            sites.append(d.3);
+            d.2
+        });
         // [K34] A depot's stacks are where its real boxes stand; [r8] its
         // painted lorry bays, where the real lorries stand.
         let (marks, slots): (Vec<nd_procgen::BoxSlot>, Vec<nd_procgen::BoxSlot>) = geo.box_slots.drain(slots_before..).partition(|s| !nd_procgen::is_stack_tier(s.tier));
@@ -134,7 +140,7 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
         let plant = world.buildings.get(id).filter(|b| b.plant.is_some_and(|k| k.merges_with_neighbours())).and_then(|b| world.lots.get(b.lot)).map(|l| l.center);
         drawn.push(Drawn { id, top, bays, parks, road, slots, plant, ghosts, yard });
     }
-    Some(LayerGeo { key, geo, cells, drawn })
+    Some(LayerGeo { key, geo, cells, drawn, sites })
 }
 
 /// One detail layer of a detail cell, as meshes.
@@ -166,6 +172,8 @@ pub(super) struct ReadyLayer {
     pub parked: Vec<nd_procgen::ParkedCar>,
     pub triangles: usize,
     pub drawn: Vec<Drawn>,
+    /// [r36-ground] The ground detail sites (built near the camera only).
+    pub sites: nd_procgen::ground_detail::Sites,
     /// Generation and mesh building, milliseconds.
     pub ms: f32,
 }
@@ -216,7 +224,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -332,6 +340,10 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     }
     for rig in &r.games {
         entities.extend(super::games::spawn_game_rig(commands, meshes, mats, rig));
+    }
+    // [r36-ground] The ground detail's sites (`ground_detail`).
+    if let Some(e) = super::ground_detail::spawn_sites(commands, std::mem::take(&mut r.sites), BuildingTag) {
+        entities.push(e);
     }
     // [r18-detail] Each parked car a vehicle of its own (`lot_cars`).
     for c in r.parked.drain(..) {
