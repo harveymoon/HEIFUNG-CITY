@@ -202,11 +202,15 @@ pub(super) struct Throttle {
     /// bought no time), and the seconds left on that.
     blocked: Option<(Quality, f32)>,
     block_for: f32,
+    /// [r36-light2] The view (orbit target x, z and distance) when the
+    /// block was set: a very different view is another frame, so the block
+    /// and its back-off are dropped.
+    block_view: Option<Vec3>,
 }
 
 impl Default for Throttle {
     fn default() -> Self {
-        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0, probe: None, blocked: None, block_for: BLOCK }
+        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0, probe: None, blocked: None, block_for: BLOCK, block_view: None }
     }
 }
 
@@ -255,7 +259,10 @@ impl Throttle {
             }
             let (from, before) = (*from, *before);
             self.probe = None;
-            if self.ema_ms > before * PROBE_GAIN {
+            if self.ema_ms <= before * PROBE_GAIN {
+                // [r36-light2] It paid: the frame is the GPU's again.
+                self.block_for = BLOCK;
+            } else {
                 self.tier = from;
                 self.steps += 1;
                 self.blocked = Some((from, self.block_for));
@@ -317,6 +324,23 @@ impl Throttle {
             }
         }
         self.tier
+    }
+
+    /// [r36-light2] Another city, or a very different view (the target
+    /// moved more than 400 m or the distance changed more than twice): what
+    /// a step down buys there is not known, so the block and its back-off
+    /// go. `view` is the orbit target's x, z and the distance; `None` a load.
+    fn view_changed(&mut self, view: Option<Vec3>) {
+        let moved = match (view, self.block_view) {
+            (Some(v), Some(b)) => Vec2::new(v.x - b.x, v.y - b.y).length() > 400.0 || (v.z.max(1.0) / b.z.max(1.0)).ln().abs() > std::f32::consts::LN_2,
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
+        if moved {
+            self.blocked = None;
+            self.block_for = BLOCK;
+            self.block_view = None;
+        }
     }
 
     fn reset(&mut self, reason: &'static str) {
@@ -437,21 +461,28 @@ impl Plugin for LookPlugin {
 struct AppliedFx(Option<Fx>);
 
 /// Measure the frame and pick the tier (see [`Throttle`]).
-fn throttle(time: Res<Time<Real>>, sim: Res<Sim>, lighting: Res<Lighting>, mut state: ResMut<Throttle>, mut stats: ResMut<RenderStats>) {
+fn throttle(time: Res<Time<Real>>, sim: Res<Sim>, lighting: Res<Lighting>, cams: Query<&OrbitCamera>, mut state: ResMut<Throttle>, mut stats: ResMut<RenderStats>) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
+    let view = cams.iter().next().map(|c| Vec3::new(c.target.x, c.target.z, c.distance));
     if sim.full_rebuild {
         // A city just loaded: the next frames rebuild every mesh.
         state.settle = SETTLE;
         state.since_city = 0.0;
+        state.view_changed(None);
+    } else if let Some(v) = view {
+        state.view_changed(Some(v));
     }
     // The frame that builds the new city's meshes comes after the flag
     // clears: counted from the frame before it.
     let settled = state.since_city > LONG_FRAME_AFTER;
     state.since_city += dt;
     let tier = state.step(lighting.quality, dt, sim.tick_ms);
+    if state.blocked.is_some() && state.block_view.is_none() {
+        state.block_view = view;
+    }
     let g = &mut stats.graphics;
     if dt * 1000.0 > LONG_FRAME_MS && !sim.full_rebuild && settled {
         if g.long_frames.len() >= LONG_FRAMES_KEPT {
@@ -592,7 +623,7 @@ impl ToneCurve {
 /// balance follows the sun down), a little midtone contrast, highlights
 /// eased off; cooler at night with the neon's saturation kept. `photo`
 /// is photo mode's preset: a touch more contrast and colour.
-pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> ColorGrading {
+pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, adapt_ev: f32, photo: bool) -> ColorGrading {
     let night = 1.0 - daylight;
     let clear_day = daylight * (1.0 - overcast);
     let p = if photo { 1.0 } else { 0.0 };
@@ -600,7 +631,9 @@ pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> 
         global: ColorGradingGlobal {
             // A quarter stop up by clear day: beside the reference the
             // ACES curve left sunlit afternoons a touch dark.
-            exposure: 0.25 * clear_day,
+            // [r36-light2] Plus the camera opening up for a dimmer scene (a
+            // grey day, the low sun, the twilight: `SkyLook::adapt_ev`).
+            exposure: 0.25 * clear_day + adapt_ev,
             temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
@@ -640,7 +673,7 @@ fn sync_grade(
     flags: Res<crate::ui::UiFlags>,
     mut cams: Query<(Entity, &OrbitCamera, &Projection, &mut Tonemapping, Option<&mut ColorGrading>, &mut Bloom, Option<&mut DepthOfField>)>,
     mode: Res<crate::camera::CameraMode>,
-    mut last: Local<Option<(i32, i32, i32, bool, bool, ToneCurve)>>,
+    mut last: Local<Option<(i32, i32, i32, i32, bool, bool, ToneCurve)>>,
 ) {
     let Ok((cam, orbit, proj, mut tone, grading, mut bloom, dof)) = cams.single_mut() else { return };
     let photo = flags.photo_mode;
@@ -665,7 +698,7 @@ fn sync_grade(
     }
     let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
     let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
-    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, photo, lighting.heat, lighting.tone);
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (look.adapt_ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
     if *last == Some(key) && grading.is_some() {
         return;
     }
@@ -674,7 +707,7 @@ fn sync_grade(
     if *tone != want {
         *tone = want;
     }
-    let g = grade(look.daylight, low_sun, overcast, photo);
+    let g = grade(look.daylight, low_sun, overcast, look.adapt_ev, photo);
     match grading {
         Some(mut c) => *c = g,
         None => {
@@ -1059,6 +1092,27 @@ mod tests {
         assert!(t.steps <= 8, "{} steps", t.steps);
     }
 
+    /// [r36-light2] The back-off is forgotten for another city or a very
+    /// different view, and kept for a small move.
+    #[test]
+    fn the_block_resets_for_another_view() {
+        let mut t = Throttle::default();
+        run(&mut t, QualitySetting::Auto, 25.0, 60.0);
+        assert!(t.blocked.is_some() && t.block_for > BLOCK, "{} {}", t.reason, t.block_for);
+        t.block_view = Some(Vec3::new(0.0, 0.0, 300.0));
+        t.view_changed(Some(Vec3::new(100.0, 50.0, 400.0)));
+        assert!(t.blocked.is_some(), "a small move keeps it");
+        t.view_changed(Some(Vec3::new(900.0, 0.0, 300.0)));
+        assert!(t.blocked.is_none() && t.block_for == BLOCK);
+        run(&mut t, QualitySetting::Auto, 25.0, 60.0);
+        t.block_view = Some(Vec3::new(0.0, 0.0, 300.0));
+        t.view_changed(Some(Vec3::new(0.0, 0.0, 900.0)));
+        assert!(t.blocked.is_none(), "zoomed out three times");
+        run(&mut t, QualitySetting::Auto, 25.0, 60.0);
+        t.view_changed(None);
+        assert!(t.blocked.is_none() && t.block_for == BLOCK, "a load");
+    }
+
     /// Medium buys time, Low does not: Auto settles on Medium.
     #[test]
     fn stops_at_the_tier_that_pays() {
@@ -1134,12 +1188,12 @@ mod tests {
     /// by day.
     #[test]
     fn the_grade_follows_the_hour() {
-        let noon = grade(1.0, 0.0, 0.0, false);
-        let evening = grade(1.0, 1.0, 0.0, false);
-        let night = grade(0.0, 0.0, 0.0, false);
+        let noon = grade(1.0, 0.0, 0.0, 0.0, false);
+        let evening = grade(1.0, 1.0, 0.0, 0.5, false);
+        let night = grade(0.0, 0.0, 0.0, 0.0, false);
         assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature > 0.0);
         assert!(night.global.temperature < 0.0);
-        assert!(grade(1.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
+        assert!(grade(1.0, 0.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
         assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
         assert_eq!(ToneCurve::default(), ToneCurve::Aces);
         assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));

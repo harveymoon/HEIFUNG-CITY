@@ -87,6 +87,130 @@ fn nd_code_of(code: u32) -> u32 {
     return select(0u, code, (code >> 24u) == 0xA5u);
 }
 // [r36-tex] end
+// [r36-tex] [r36-ground] Marks over a city surface (byte 2 of its code,
+// `materials::surface_marks`): a curtain wall's frame grid, a slab set's own
+// joints drawn crisp, oil drips and tyre marks on paved ground, old asphalt's
+// tar-sealed cracks and patches, puddles in the hollows when wet. `tint`
+// multiplies the colour, `rough` the roughness; `flat` (0..1) is how much the
+// normal map is stilled (standing water).
+struct NdMarks {
+    tint: vec3<f32>,
+    rough: f32,
+    flat: f32,
+}
+
+// A line pattern's coverage: lines `half` wide either side of each integer
+// of `x`, anti-aliased, and fading to their mean darkness where they are
+// finer than a pixel (so a far facade does not shimmer).
+fn nd_lines(x: f32, half: f32) -> f32 {
+    let fw = max(fwidth(x), 1e-5);
+    let d = abs(x - round(x));
+    let line = clamp((half - d) / fw + 0.5, 0.0, 1.0);
+    return mix(line, min(2.0 * half, 1.0), smoothstep(half, half * 6.0, fw));
+}
+
+// A ragged blob of radius `r` round `c` (1 inside, soft edge), its edge
+// broken by noise.
+fn nd_blob(p: vec2<f32>, c: vec2<f32>, r: f32, seed: f32) -> f32 {
+    let d = distance(p, c) / max(r, 1e-3);
+    let rag = nd_noise(p * 3.1 + vec2(seed * 7.3, seed * 3.1)) * 0.55 + nd_noise(p * 9.7 + vec2(seed, 2.0)) * 0.25;
+    return 1.0 - smoothstep(0.55, 1.0, d + rag * 0.6 - 0.25);
+}
+
+fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: vec3<f32>) -> NdMarks {
+    var o: NdMarks;
+    o.tint = vec3(1.0);
+    o.rough = 1.0;
+    o.flat = 0.0;
+    // Derivatives first, while the flow is still uniform.
+    let fp = length(fwidth(world.xz));
+    let kind = marks & 3u;
+    if kind == 1u {
+        // Mullions 1.5 m apart and transoms 3 m apart (the glazing set is
+        // one smooth panel): dark anodised frames ~6 cm wide, duller.
+        let f = max(nd_lines(uv_m.x / 1.5, 0.03 / 1.5), nd_lines(uv_m.y / 3.0, 0.035 / 3.0));
+        o.tint = mix(vec3(1.0), vec3(0.16, 0.17, 0.18), f);
+        o.rough = mix(1.0, 2.4, f);
+    } else if kind == 2u {
+        // The slab set's own joints: rows a sixth of a tile, three slabs a
+        // row, alternate rows offset half a slab (as in the photo, found
+        // from its height map), about 8 mm wide.
+        let t = fract(uv_t);
+        let row = floor(t.y * 6.0);
+        let off = select(0.0, 0.5, (u32(row) & 1u) == 1u);
+        let f = max(nd_lines(uv_t.y * 6.0, 0.03), nd_lines(uv_t.x * 3.0 - off, 0.015));
+        o.tint = mix(vec3(1.0), vec3(0.5, 0.5, 0.52), f);
+        o.rough = mix(1.0, 1.15, f);
+    }
+    let up = smoothstep(0.8, 0.95, n.y);
+    if up <= 0.0 {
+        return o;
+    }
+    let p = world.xz;
+    let worn = select(0.0, 1.0, (marks & 8u) != 0u);
+    if (marks & 4u) != 0u {
+        // Oil drips: one blob in some 2.6 m cells (where a car stood), more
+        // on worn ground; dark, a little glossy.
+        let cell = floor(p / 2.6);
+        let h = nd_hash(cell + vec2(17.0, 3.0));
+        if h < 0.12 + 0.2 * worn {
+            let c = (cell + 0.25 + 0.5 * vec2(nd_hash(cell + vec2(1.0, 9.0)), nd_hash(cell + vec2(5.0, 2.0)))) * 2.6;
+            let r = 0.22 + 0.5 * nd_hash(cell + vec2(8.0, 8.0));
+            let b = nd_blob(p, c, r, h * 13.0) * up;
+            let core = nd_blob(p, c, r * 0.45, h * 5.0);
+            o.tint *= mix(vec3(1.0), vec3(0.52, 0.5, 0.48), b * (0.55 + 0.45 * core));
+            o.rough *= mix(1.0, 0.7, b);
+        }
+        // Tyre marks: a pair of faint streaks 1.6 m apart, a few metres
+        // long, in some 14 m cells.
+        let tc = floor(p / 14.0);
+        let th = nd_hash(tc + vec2(41.0, 7.0));
+        if th < 0.18 + 0.2 * worn {
+            let a = th * 40.0;
+            let dir = vec2(cos(a), sin(a));
+            let q = p - (tc + 0.5) * 14.0;
+            let along = dot(q, dir);
+            let across = dot(q, vec2(-dir.y, dir.x)) + along * along * 0.012;
+            let len = 3.0 + 5.0 * nd_hash(tc + vec2(2.0, 2.0));
+            let reach = 1.0 - smoothstep(len * 0.5, len, abs(along));
+            let track = max(1.0 - smoothstep(0.06, 0.13, abs(across - 0.8)), 1.0 - smoothstep(0.06, 0.13, abs(across + 0.8)));
+            let broken = smoothstep(0.25, 0.6, nd_noise(vec2(along * 1.7, th * 9.0)));
+            o.tint *= mix(vec3(1.0), vec3(0.8, 0.79, 0.78), track * reach * broken * up);
+        }
+    }
+    if worn > 0.0 {
+        // Patches of newer asphalt with crisp edges, and tar-sealed cracks
+        // (black, glossy lines along a warped noise's contour).
+        let pc = floor(p / 4.5);
+        let ph = nd_hash(pc + vec2(23.0, 31.0));
+        if ph < 0.22 {
+            let c = (pc + 0.5) * 4.5;
+            let half = vec2(0.6 + 1.2 * nd_hash(pc + vec2(3.0, 1.0)), 0.5 + 1.0 * nd_hash(pc + vec2(1.0, 3.0)));
+            let d = abs(p - c) - half;
+            let inside = 1.0 - smoothstep(-0.02, 0.02, max(d.x, d.y));
+            o.tint *= mix(vec3(1.0), vec3(0.74, 0.74, 0.76), inside * up);
+            o.rough *= mix(1.0, 0.85, inside);
+        }
+        let warp = vec2(nd_noise(p * 0.21 + vec2(7.1, 2.3)), nd_noise(p * 0.21 + vec2(1.9, 8.4))) * 1.8;
+        let v = nd_noise(p * 0.45 + warp);
+        let seal = (1.0 - smoothstep(0.0, max(fp * 0.4, 0.012), abs(v - 0.5))) * smoothstep(0.35, 0.7, nd_noise(p * 0.13 + vec2(4.0, 4.0)));
+        o.tint *= mix(vec3(1.0), vec3(0.42, 0.42, 0.43), seal * up);
+        o.rough *= mix(1.0, 0.5, seal);
+    }
+    let wet = f32((marks >> 4u) & 15u) / 15.0;
+    if wet > 0.0 {
+        // Standing water in the hollows: more and bigger as it rains on.
+        let h = nd_noise(p * 0.33 + vec2(2.2, 6.1)) * 0.7 + nd_noise(p * 1.3 + vec2(8.0, 1.0)) * 0.3;
+        // (The noise sits mostly within 0.3-0.7: at full wet about a fifth
+        // of flat ground stands in water, a few per cent in a shower.)
+        let pud = smoothstep(0.66 - 0.1 * wet, 0.68 - 0.1 * wet, h) * up * smoothstep(0.15, 0.45, wet);
+        o.tint *= mix(vec3(1.0), vec3(0.55), pud);
+        o.rough = mix(o.rough, 0.02, pud);
+        o.flat = pud;
+    }
+    return o;
+}
+// [r36-tex] end
 // prepare a basic PbrInput from the vertex stage output, mesh binding and view binding
 fn pbr_input_from_vertex_output(
     in: VertexOutput,
@@ -312,6 +436,19 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.base_color = vec4(nd_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), nd_k), pbr_input.material.base_color.a);
     }
     // [r36-tex] end
+    // [r36-tex] [r36-ground] The surface's marks (frames, joints, stains, puddles).
+    var nd_m: NdMarks;
+    nd_m.tint = vec3(1.0);
+    nd_m.rough = 1.0;
+    nd_m.flat = 0.0;
+    let nd_mk = (nd_code >> 16u) & 0xffu;
+#ifdef VERTEX_UVS_A
+    if nd_mk != 0u {
+        nd_m = nd_marks(nd_mk, in.uv, uv, in.world_position.xyz, normalize(in.world_normal));
+        pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * nd_m.tint, pbr_input.material.base_color.a);
+    }
+#endif
+    // [r36-tex] end
 
     pbr_input.material.flags = flags;
     pbr_input.material.alpha_cutoff = alpha_cutoff;
@@ -488,6 +625,9 @@ pbr_input.material.uv_transform = uv_transform;
 #endif
         pbr_input.material.metallic = metallic;
         pbr_input.material.perceptual_roughness = perceptual_roughness;
+        // [r36-tex] [r36-ground] The marks' roughness (glossy oil and water, dull frames).
+        pbr_input.material.perceptual_roughness = clamp(perceptual_roughness * nd_m.rough, 0.045, 1.0);
+        // [r36-tex] end
 
         // Clearcoat factor
 #ifdef BINDLESS
@@ -782,6 +922,9 @@ pbr_input.material.uv_transform = uv_transform;
             ).rgb;
 
         pbr_input.N = pbr_functions::apply_normal_mapping(flags, TBN, double_sided, is_front, Nt);
+        // [r36-tex] [r36-ground] Standing water stills the bumps.
+        pbr_input.N = normalize(mix(pbr_input.N, pbr_input.world_normal, nd_m.flat));
+        // [r36-tex] end
 
 #endif  // STANDARD_MATERIAL_NORMAL_MAP
 

@@ -73,6 +73,8 @@ mod foot_wear;
 mod lot_memory;
 // [r12-grime] Soft edges and shader grime.
 mod weathering;
+// [r36-ground] Near ground detail: grass clumps, flowers, litter, kerb weeds.
+mod ground_detail;
 // [r12-yards] a household's things round its home, near the camera
 pub(crate) mod yards;
 pub use yards::YardProp;
@@ -489,6 +491,9 @@ impl<K: PartialEq> Gate<K> {
 /// Renderer statistics shown in the UI.
 #[derive(Resource, Default)]
 pub struct RenderStats {
+    /// [r36-ground] The near ground detail: holders of sites, built meshes,
+    /// their triangles, builds under way.
+    pub ground_detail: [usize; 4],
     /// Building meshes alive: one per non-empty surface per chunk.
     pub building_entities: usize,
     pub street_triangles: usize,
@@ -726,6 +731,8 @@ impl Plugin for RenderPlugin {
         // [r12-grime] The weathered meshes' twins shown or hidden; the
         // weathering materials kept like their surfaces.
         app.add_systems(PostUpdate, (weathering::sync_weather_materials, weathering::apply_weathering.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)));
+        // [r36-ground] The near ground detail, built round the eye.
+        app.add_plugins(MaterialPlugin::<ground_detail::DetailMaterial>::default()).add_systems(Startup, (ground_detail::add_shaders, ground_detail::setup)).add_systems(Update, ground_detail::sync_ground_detail.in_set(SimSet::Sync));
         app.add_plugins(look::LookPlugin);
         app.insert_gizmo_config(layers::XrayGizmos, bevy::gizmos::config::GizmoConfig { depth_bias: -1.0, line: bevy::gizmos::config::GizmoLineConfig { width: 3.0, ..default() }, ..default() });
         app.add_systems(Update, layers::layer_gizmos.in_set(SimSet::Sync).after(lift_movers));

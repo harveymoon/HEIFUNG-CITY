@@ -519,7 +519,13 @@ pub(super) fn sync_parks(
         let extras = Extras { park: Some(layout), overhead: &overhead, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
-        let ents = super::mesh_util::spawn_geometry_varied(&mut commands, &mut meshes, &mats, &geo, ParkTag);
+        let mut ents = super::mesh_util::spawn_geometry_varied(&mut commands, &mut meshes, &mats, &geo, ParkTag);
+        // [r36-ground] Its lawns' tufts, beds' flowers and the leaf litter
+        // under its trees, near the camera; worn by the land's value.
+        let mut sites = nd_procgen::ground_detail::Sites::default();
+        let wear = nd_procgen::weathering::street_grime(w.land_value.at(lot.center));
+        nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: Some(nd_sim::LandUse::Park), wear, seed }, &mut sites);
+        ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
         state.parks.insert(id, (key, ents));
     }
 }
@@ -631,7 +637,13 @@ pub(super) fn sync_vacant(
             }
         }
         nd_procgen::climate::snow_cover(&mut geo, pal.snow);
-        let ents = if geo.triangle_count() > 0 { spawn_geometry(&mut commands, &mut meshes, &mats, &geo, VacantTag) } else { Vec::new() };
+        let mut ents = if geo.triangle_count() > 0 { spawn_geometry(&mut commands, &mut meshes, &mats, &geo, VacantTag) } else { Vec::new() };
+        // [r36-ground] Weeds and rough grass on the lots, near the camera
+        // (left alone: well worn).
+        let mut sites = nd_procgen::ground_detail::Sites::default();
+        let seed = w.config.seed ^ ((k.0 as i64 as u64) << 20) ^ (k.1 as i64 as u64);
+        nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.7, seed }, &mut sites);
+        ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, VacantTag));
         state.vacant_chunks.insert(k, (key, ents));
     }
 }
