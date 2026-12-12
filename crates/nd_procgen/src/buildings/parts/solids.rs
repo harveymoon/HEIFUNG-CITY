@@ -44,14 +44,14 @@ pub fn band(g: &mut Geometry, f: &Frame, s: Surface, bottom: &[Vec2], top: &[Vec
 pub fn ground(g: &mut Geometry, f: &Frame, s: Surface, poly: &[Vec2], y: f32, color: [f32; 3]) {
     let world: Vec<Vec2> = poly.iter().map(|p| f.to_world(p.x, p.y)).collect();
     let color = if s == Surface::Foliage { lot_lawn(color, f.center) } else { color };
-    g.part(s).ground_polygon(&world, y, rgba(color));
+    g.part(s.laid_flat()).ground_polygon(&world, y, rgba(color));
 }
 
 /// [`ground`] without the lawn toning: parks, whose lawns are already
 /// toned by `park.rs lawn_colour`.
 pub fn ground_plain(g: &mut Geometry, f: &Frame, s: Surface, poly: &[Vec2], y: f32, color: [f32; 3]) {
     let world: Vec<Vec2> = poly.iter().map(|p| f.to_world(p.x, p.y)).collect();
-    g.part(s).ground_polygon(&world, y, rgba(color));
+    g.part(s.laid_flat()).ground_polygon(&world, y, rgba(color));
 }
 
 /// [r20-scene] (PD11) A lot's lawn, toned the way round 19 toned the parks'

@@ -195,8 +195,7 @@ pub(super) fn sync_grime(
     // ── the smoke ──
     // Unlit, so shaded here like the coal smoke: by day, and a dim umber
     // at night.
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
-    let elev = ((t - 0.25) * std::f32::consts::TAU).sin();
+    let elev = super::daylight::sun_elev(w, &lighting);
     // [r17-fixes] (photo 2026-11-24 F7) Lit through dusk like the coal
     // smoke (`haze::smoke_light`): soot shaded dark against the evening sky
     // read as black tears on the horizon.

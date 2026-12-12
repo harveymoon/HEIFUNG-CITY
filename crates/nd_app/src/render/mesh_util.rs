@@ -135,14 +135,15 @@ pub(super) fn spawn_geometry<T: Component + Clone>(commands: &mut Commands, mesh
     out
 }
 
-/// [r19-photo] [`spawn_geometry`], and the base meshes of the ground
-/// surfaces (lawn, dirt, paving, stone) wear their weathering material for
-/// its macro variation (`weathering::weather_macro`): a park's lawn showed
-/// its one-metre leaf tile as a grid.
+/// [r19-photo] [`spawn_geometry`], and the base meshes of the open ground
+/// (dirt, lawn) wear their weathering material: [r36-tex] for the ground's
+/// blend of texture sets (`weathering::ground_blend`). The macro variation
+/// this was for (lawn, paving, stone too) is in every surface's own
+/// material now (`materials::surface_code`).
 pub(super) fn spawn_geometry_varied<T: Component + Clone>(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, geo: &Geometry, tag: T) -> Vec<Entity> {
     let ents = spawn_geometry(commands, meshes, mats, geo, tag);
     for ((lod, s, _), &e) in geometry_layers(geo).into_iter().zip(&ents) {
-        if lod == nd_procgen::Lod::Base && matches!(s.base(), nd_procgen::Surface::Foliage | nd_procgen::Surface::Dirt | nd_procgen::Surface::Paving | nd_procgen::Surface::Stone) {
+        if lod == nd_procgen::Lod::Base && super::weathering::ground_kind(s) > 0.0 {
             commands.entity(e).insert(super::weathering::Weathered(s));
         }
     }

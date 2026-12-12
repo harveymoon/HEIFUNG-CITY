@@ -142,7 +142,7 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let board = mix(wall, [0.88, 0.87, 0.83], 0.6);
         let trim = [0.88, 0.87, 0.83];
         let look = super::kit::HouseLook {
-            wall: (Wood, board),
+            wall: (Siding, board),
             roof: (Metal, [0.42, 0.20, 0.14]),
             trim,
             gl: super::kit::Glazing { trim, muntins: super::kit::Muntins::Sash, shutters: None, head: true },

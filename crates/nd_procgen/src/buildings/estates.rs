@@ -62,21 +62,21 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
     let pick_of = |v: &[[f32; 3]], shift: u32| if v.is_empty() { [0.6, 0.6, 0.58] } else { v[((h >> shift) as usize) % v.len()] };
     let fade = |col: [f32; 3]| mix(col, [0.55, 0.55, 0.53], 0.3 * c.wear);
     let wall = match c.tier {
-        Tier::Low => if u(0) < 0.6 { (Panel, fade(mul(pick_of(&SIDING, 3), 0.92))) } else { (Plaster, fade(mul(pick_of(&pal.plaster, 5), 0.85))) },
+        Tier::Low => if u(0) < 0.6 { (Siding, fade(mul(pick_of(&SIDING, 3), 0.92))) } else { (Stucco, fade(mul(pick_of(&pal.plaster, 5), 0.85))) },
         Tier::Mid => {
-            if u(0) < 0.4 { (Wood, fade(pick_of(&SIDING, 3))) } else if u(0) < 0.7 { (Brick, pick_of(&pal.brick, 7)) } else { (Plaster, fade(pick_of(&pal.plaster, 5))) }
+            if u(0) < 0.4 { (Siding, fade(pick_of(&SIDING, 3))) } else if u(0) < 0.7 { (Brick, pick_of(&pal.brick, 7)) } else { (Stucco, fade(pick_of(&pal.plaster, 5))) }
         }
-        Tier::High => if u(0) < 0.45 { (Wood, pick_of(&SIDING, 3)) } else { (Plaster, mix(pick_of(&pal.plaster, 5), WHITE, 0.4)) },
+        Tier::High => if u(0) < 0.45 { (Siding, pick_of(&SIDING, 3)) } else { (Stucco, mix(pick_of(&pal.plaster, 5), WHITE, 0.4)) },
     };
-    let roof = (Panel, mul(pick_of(&SHINGLES, 11), 1.0 - 0.15 * c.wear));
-    let trim = if wall.0 == Wood && wall.1[0] > 0.8 { mul(WHITE, 0.93) } else { fade(WHITE) };
+    let roof = (Shingles, mul(pick_of(&SHINGLES, 11), 1.0 - 0.15 * c.wear));
+    let trim = if wall.0 == Siding && wall.1[0] > 0.8 { mul(WHITE, 0.93) } else { fade(WHITE) };
     let accent = fade(pick_of(&SHUTTERS, 13));
     let muntins = match c.tier {
         Tier::Low => if u(16) < 0.7 { Muntins::None } else { Muntins::Cross },
         _ => if u(16) < 0.5 { Muntins::Sash } else if u(16) < 0.75 { Muntins::Upper } else { Muntins::Cross },
     };
     let shutters = (c.tier != Tier::Low && wall.0 != Brick && u(20) < 0.5).then_some(accent);
-    let gl = Glazing { trim, muntins, shutters, head: wall.0 == Wood };
+    let gl = Glazing { trim, muntins, shutters, head: wall.0 == Siding };
     let door_col = if u(24) < 0.4 { accent } else { fade(pick_of(&DOORS, 17)) };
     let door = DoorLook { door: door_col, trim, glazed: u(28) < 0.4, surround: c.tier == Tier::High || u(28) > 0.85 };
     let pr = u(32);
@@ -223,7 +223,7 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let (w, d) = (c.fw, c.fd);
     // The lane up the middle.
     let lane = fit_inside(c, &rect(0.0, 0.0, 2.2, d * 0.5));
-    ground(g, f, Paving, &lane, 0.05, mul(GRAVEL, 0.8));
+    ground(g, f, Gravel, &lane, 0.05, mul(GRAVEL, 0.8));
     let pastel = [[0.78, 0.74, 0.62], [0.62, 0.72, 0.74], [0.80, 0.70, 0.66], [0.70, 0.76, 0.64], [0.86, 0.84, 0.80]];
     let side_w = (w * 0.5 - 2.6).max(3.0);
     let per = ((d - 2.0) / 7.0).floor().max(1.0) as i32;
@@ -306,7 +306,7 @@ pub fn huts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !poly_inside(c, &ring) {
             continue;
         }
-        let wall = if rng.random_bool(0.5) { (Plaster, mul(pick(rng, &pal.plaster), 0.75)) } else { (Wood, mul(pal.wood, 0.85)) };
+        let wall = if rng.random_bool(0.5) { (Stucco, mul(pick(rng, &pal.plaster), 0.75)) } else { (Siding, mul(pal.wood, 0.85)) };
         extrude(g, f, wall.0, &ring, 0.0, 2.0, wall.1);
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.5, 10, 0.0), &ngon(p.x, p.y, 0.15, 10, 0.0), 2.0, 3.8, thatch);
         // The door faces the fire.
@@ -375,7 +375,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let front_v = -d * 0.5;
                 let gfront = gp.iter().map(|p| p.y).fold(f32::MAX, f32::min);
                 let drive = fit_inside(c, &rect(right + 2.0, (front_v + gfront) * 0.5, 1.5, ((gfront - front_v) * 0.5).max(0.5)));
-                ground(g, f, Paving, &drive, 0.05, mul(pal.paving, 1.05));
+                ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.05));
                 car(g, c, rng, Vec2::new(right + 2.0, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
             }
         } else if c.tier != Tier::Low || rng.random_bool(0.4) {
@@ -456,7 +456,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     let yard_poly = yard(g, c, 0.2, Foliage, LAWN_RICH);
     let (w, d) = (c.fw, c.fd);
-    let wall = (Plaster, mix(pick(rng, &pal.plaster), CREAM, 0.6));
+    let wall = (Stucco, mix(pick(rng, &pal.plaster), CREAM, 0.6));
     let roof = [0.22, 0.20, 0.22];
     let hw = (w * 0.26).clamp(6.0, 13.0);
     let hd = (d * 0.2).clamp(5.0, 9.0);
@@ -467,7 +467,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let gl = Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: Some(shutter), head: true };
     let look = Look {
         wall,
-        roof: (Panel, roof),
+        roof: (Shingles, roof),
         trim: WHITE,
         gl,
         door: DoorLook { door: shutter, trim: WHITE, glazed: true, surround: true },
@@ -496,7 +496,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if poly_inside(c, &gp) {
         extrude(g, f, wall.0, &gp, 0.0, 3.0, wall.1);
         let gr = R::of(&gp);
-        let gl = RoofLook::new((Panel, roof), wall, WHITE);
+        let gl = RoofLook::new((Shingles, roof), wall, WHITE);
         house_roof(g, c, &RoofSpan::of(&gr, true), 3.0, 1.6, HouseRoof::Hip, &gl);
         let gf = c.front_face(&gp);
         // Up to three doors, as many as the wing's face holds once fitted.
@@ -526,7 +526,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let patio = fit_inside(c, &rect(0.0, pool_v, (hw * 0.8).min(9.0), 3.6));
     let pool_w = (hw * 1.1).min(12.0);
     if poly_inside(c, &patio) && poly_inside(c, &rect(0.0, pool_v, pool_w * 0.5 + 0.9, 2.6)) {
-        ground(g, f, Paving, &patio, 0.06, mul(pal.paving, 1.25));
+        ground(g, f, Pavers, &patio, 0.06, mul(pal.paving, 1.25));
         pool(g, c, 0.0, pool_v, pool_w, 3.4);
         for k in -2..=2 {
             f.bx(g, Panel, k as f32 * 1.6, 0.35, pool_v - 2.8, Vec3::new(0.7, 0.3, 1.8), WHITE);
@@ -600,7 +600,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let roof = [0.20, 0.22, 0.25];
     let look = Look {
         wall,
-        roof: (Panel, roof),
+        roof: (Shingles, roof),
         trim: WHITE,
         gl: Glazing { trim: WHITE, muntins: Muntins::Sash, shutters: None, head: true },
         door: DoorLook { door: [0.10, 0.12, 0.10], trim: WHITE, glazed: true, surround: true },
@@ -635,10 +635,10 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front_v = -d * 0.5 + 0.5;
     let fore_v = mc.y - hd - 7.0;
     let drive = fit_inside(c, &rect(0.0, (front_v + fore_v) * 0.5, 2.6, ((fore_v - front_v) * 0.5).max(1.0)));
-    ground(g, f, Paving, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
+    ground(g, f, Gravel, &drive, 0.05, mix(GRAVEL, WHITE, 0.3));
     let court = ngon(0.0, fore_v, 7.5, 20, 0.0);
     if poly_inside(c, &court) {
-        ground(g, f, Paving, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
+        ground(g, f, Gravel, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 2.6, 16, 0.0), 0.0, 0.6, WHITE);
         extrude(g, f, Glow, &ngon(0.0, fore_v, 2.2, 16, 0.0), 0.6, 0.65, mul(pal.water, 0.9));
         extrude(g, f, Stone, &ngon(0.0, fore_v, 0.35, 8, 0.0), 0.6, 2.6, WHITE);
@@ -664,7 +664,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if garden_d > 8.0 {
         let gw = (w * 0.5 - 4.0).min(28.0);
         let gpoly = fit_inside(c, &rect(-gw * 0.35, back_v + garden_d * 0.5, gw * 0.55, garden_d * 0.5));
-        ground(g, f, Paving, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
+        ground(g, f, Gravel, &gpoly, 0.05, mix(GRAVEL, WHITE, 0.4));
         let gc = poly_center(&gpoly);
         for i in -1..=1 {
             for j in -1..=1 {

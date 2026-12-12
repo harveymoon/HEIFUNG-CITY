@@ -15,6 +15,11 @@
 //!   player's. Auto starts at High and lets [`throttle`] step down when the
 //!   frame time stays over budget and back up when it has stayed under,
 //!   with hysteresis and a back-off so it does not flicker between two.
+//!   [r36-light] A step down has to pay: if the frame is no quicker a few
+//!   seconds after it (the main thread, not the GPU, fills the frame, as in
+//!   every big city), Auto goes back up and holds there. Before, a 27,000
+//!   person city fell to Low within seconds and stayed there at the same
+//!   frame time as High.
 //! - **One place.** [`apply_camera_effects`] derives the whole set of
 //!   camera components from the tier and the view (heat vision adds
 //!   motion blur and drops the fog) every frame and only touches the
@@ -24,16 +29,20 @@
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
-use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, VolumetricFog, VolumetricLight};
+use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, ShadowFilteringMethod, VolumetricFog, VolumetricLight};
+use bevy::pbr::ContactShadows;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
-use bevy::post_process::bloom::Bloom;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::post_process::motion_blur::MotionBlur;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
 
-use super::{sky, Lighting, RenderStats, SunTag};
+use super::{sky, smoothstep, Lighting, RenderStats, SunTag};
 use crate::camera::OrbitCamera;
 use crate::sim::Sim;
 
@@ -159,6 +168,15 @@ const UP_HELD: f32 = 30.0;
 /// After any change, measurements are ignored this long: pipelines for the
 /// new effects compile and the first frames are slow for that reason only.
 const SETTLE: f32 = 3.0;
+/// [r36-light] Seconds measured after a step down (once settled) before
+/// judging whether it bought time.
+const PROBE: f32 = 3.0;
+/// A step down must make the frame at least this much quicker to stay.
+const PROBE_GAIN: f32 = 0.9;
+/// Seconds a step down that bought nothing is not tried again; doubled
+/// each time it is tried and fails, up to [`BLOCK_MAX`].
+const BLOCK: f32 = 90.0;
+const BLOCK_MAX: f32 = 720.0;
 
 /// The throttler's state.
 #[derive(Resource)]
@@ -177,11 +195,18 @@ pub(super) struct Throttle {
     /// [saves] Seconds since a city was loaded or started: hitches before
     /// [`LONG_FRAME_AFTER`] are the meshes being built, not play.
     since_city: f32,
+    /// [r36-light] A step down on trial: the tier it left, the smoothed
+    /// frame time before it, and the seconds measured since it settled.
+    probe: Option<(Quality, f32, f32)>,
+    /// [r36-light] A tier Auto does not step down from (a step down from it
+    /// bought no time), and the seconds left on that.
+    blocked: Option<(Quality, f32)>,
+    block_for: f32,
 }
 
 impl Default for Throttle {
     fn default() -> Self {
-        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0 }
+        Self { tier: Quality::High, ema_ms: TARGET_MS, sim_ms: 0.0, over: 0.0, under: 0.0, settle: SETTLE, up_wait: UP_WAIT, since_up: None, steps: 0, reason: "starting", since_city: 0.0, probe: None, blocked: None, block_for: BLOCK }
     }
 }
 
@@ -202,6 +227,7 @@ impl Throttle {
         if let QualitySetting::Fixed(q) = setting {
             if self.tier != q {
                 self.tier = q;
+                self.probe = None;
                 self.reset("fixed by the setting");
             }
             self.reason = "fixed by the setting";
@@ -213,6 +239,31 @@ impl Throttle {
         if self.settle > 0.0 {
             self.settle -= dt;
             return self.tier;
+        }
+        if let Some((_, left)) = self.blocked.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.blocked = None;
+            }
+        }
+        // [r36-light] Judge a step down on trial: back up if it bought
+        // nothing, and do not try it again for a while.
+        if let Some((from, before, measured)) = self.probe.as_mut() {
+            *measured += dt;
+            if *measured < PROBE {
+                return self.tier;
+            }
+            let (from, before) = (*from, *before);
+            self.probe = None;
+            if self.ema_ms > before * PROBE_GAIN {
+                self.tier = from;
+                self.steps += 1;
+                self.blocked = Some((from, self.block_for));
+                self.block_for = (self.block_for * 2.0).min(BLOCK_MAX);
+                self.since_up = None;
+                self.reset("holding: a lower tier bought no time (the CPU fills the frame)");
+                return self.tier;
+            }
         }
         if let Some(t) = self.since_up.as_mut() {
             *t += dt;
@@ -238,11 +289,15 @@ impl Throttle {
             if sim_bound {
                 self.reason = "holding: the sim fills the frame";
                 self.over = 0.0;
+            } else if self.blocked.is_some_and(|(t, _)| t == self.tier) {
+                self.reason = "holding: a lower tier bought no time (the CPU fills the frame)";
+                self.over = 0.0;
             } else if let Some(q) = self.tier.down() {
                 // A step up that could not hold: wait longer next time.
                 if self.since_up.take().is_some() {
                     self.up_wait = (self.up_wait * 2.0).min(UP_WAIT_MAX);
                 }
+                self.probe = Some((self.tier, self.ema_ms, 0.0));
                 self.tier = q;
                 self.steps += 1;
                 self.reset("stepped down: over budget");
@@ -297,14 +352,19 @@ struct Fx {
     motion_blur: bool,
     shadow_map: usize,
     bloom_mip: u32,
+    /// [r36-light] Screen-space contact shadows (where things meet the
+    /// ground and in the corners the shadow map is too coarse for).
+    contact: bool,
 }
 
 impl Fx {
     fn of(tier: Quality, heat: bool) -> Fx {
         let mut fx = match tier {
-            Quality::High => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), volumetric: Some(40), motion_blur: false, shadow_map: 4096, bloom_mip: 512 },
-            Quality::Medium => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Low), volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 512 },
-            Quality::Low => Fx { aa: Aa::Msaa4, ssao: None, volumetric: None, motion_blur: false, shadow_map: 1024, bloom_mip: 256 },
+            Quality::High => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), volumetric: Some(40), motion_blur: false, shadow_map: 4096, bloom_mip: 512, contact: true },
+            // [r36-light] Medium: SSAO Medium (was Low) and contact
+            // shadows: cheap beside the frame's CPU-bound cost.
+            Quality::Medium => Fx { aa: Aa::Taa, ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Medium), volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 512, contact: true },
+            Quality::Low => Fx { aa: Aa::Msaa4, ssao: None, volumetric: None, motion_blur: false, shadow_map: 2048, bloom_mip: 256, contact: false },
         };
         if heat {
             // The drone's sensor smears what moves; its sky is black.
@@ -338,6 +398,9 @@ impl Fx {
             parts.push("motion blur".into());
         }
         parts.push(format!("shadows {}", self.shadow_map));
+        if self.contact {
+            parts.push("contact shadows".into());
+        }
         parts.join(" · ")
     }
 }
@@ -365,7 +428,7 @@ impl Plugin for LookPlugin {
             .init_resource::<SkyCube>()
             .init_resource::<AppliedFx>()
             .add_systems(Update, throttle.before(crate::sim::SimSet::Sync))
-            .add_systems(PostUpdate, (apply_camera_effects, sync_sky_reflections, sync_fog_volume).chain().after(super::heat::apply_heat));
+            .add_systems(PostUpdate, (apply_camera_effects, sync_sky_reflections, sync_fog_volume, sync_grade).chain().after(super::heat::apply_heat));
     }
 }
 
@@ -413,7 +476,7 @@ fn apply_camera_effects(
     mut stats: ResMut<RenderStats>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
     mut cams: Query<(Entity, &mut Msaa, &mut Bloom, Option<&mut TemporalAntiAliasing>, &GlobalTransform), With<OrbitCamera>>,
-    sun: Query<(Entity, Has<VolumetricLight>), With<SunTag>>,
+    mut sun: Query<(Entity, Has<VolumetricLight>, &mut DirectionalLight), With<SunTag>>,
     mut applied: ResMut<AppliedFx>,
     mut last_pose: Local<Option<(Vec3, Vec3)>>,
 ) {
@@ -428,7 +491,7 @@ fn apply_camera_effects(
             taa.reset = true;
         }
     }
-    for (e, has) in &sun {
+    for (e, has, _) in &sun {
         if !has {
             commands.entity(e).insert(VolumetricLight);
         }
@@ -436,14 +499,23 @@ fn apply_camera_effects(
     if applied.0 == Some(fx) {
         return;
     }
+    for (_, _, mut light) in &mut sun {
+        light.contact_shadows_enabled = fx.contact;
+    }
     applied.0 = Some(fx);
     stats.graphics.effects = fx.describe();
     let mut ec = commands.entity(cam);
     // Off with everything this system manages, then on with the wanted set
     // (TAA's required jitter and mip bias come off with it explicitly:
     // required components stay when the component that pulled them in goes).
-    ec.remove::<(TemporalAntiAliasing, TemporalJitter, MipBias, ScreenSpaceAmbientOcclusion, VolumetricFog, MotionBlur, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
-    let depth = fx.aa == Aa::Taa || fx.ssao.is_some() || fx.motion_blur || fx.volumetric.is_some();
+    ec.remove::<(TemporalAntiAliasing, TemporalJitter, MipBias, ScreenSpaceAmbientOcclusion, VolumetricFog, MotionBlur, DepthPrepass, NormalPrepass, MotionVectorPrepass, ContactShadows)>();
+    // [r36-light] Soft shadow edges: a rotated kernel that TAA averages over
+    // frames (no shimmer), else the fixed Gaussian.
+    ec.insert(if fx.aa == Aa::Taa { ShadowFilteringMethod::Temporal } else { ShadowFilteringMethod::Gaussian });
+    if fx.contact {
+        ec.insert(ContactShadows { linear_steps: 8, thickness: 0.35, length: 0.8 });
+    }
+    let depth = fx.aa == Aa::Taa || fx.ssao.is_some() || fx.motion_blur || fx.volumetric.is_some() || fx.contact;
     if depth {
         ec.insert(DepthPrepass);
     }
@@ -475,6 +547,147 @@ fn apply_camera_effects(
         shadow_map.size = fx.shadow_map;
     }
     bloom.max_mip_dimension = fx.bloom_mip;
+}
+
+// ── tone, grade, bloom and the photo focus ──────────────────────────────────
+
+/// [r36-light] The tone curve: how the scene's light is mapped to the
+/// screen. ACES by default (the film curve of most realistic games: deep
+/// shade and sunlit walls far apart, saturated mid-tones, bright neon
+/// rolling towards white); AgX and Tony McMapface came out flat and milky
+/// beside it on the same view, and stay for comparing (`graphics {tone}`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ToneCurve {
+    Agx,
+    TonyMcMapface,
+    #[default]
+    Aces,
+    Filmic,
+}
+
+impl ToneCurve {
+    pub const ALL: [ToneCurve; 4] = [ToneCurve::Agx, ToneCurve::TonyMcMapface, ToneCurve::Aces, ToneCurve::Filmic];
+    pub fn label(self) -> &'static str {
+        match self {
+            ToneCurve::Agx => "agx",
+            ToneCurve::TonyMcMapface => "tony",
+            ToneCurve::Aces => "aces",
+            ToneCurve::Filmic => "filmic",
+        }
+    }
+    pub fn parse(s: &str) -> Option<ToneCurve> {
+        Self::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(s.trim()))
+    }
+    fn tonemapping(self) -> Tonemapping {
+        match self {
+            ToneCurve::Agx => Tonemapping::AgX,
+            ToneCurve::TonyMcMapface => Tonemapping::TonyMcMapface,
+            ToneCurve::Aces => Tonemapping::AcesFitted,
+            ToneCurve::Filmic => Tonemapping::BlenderFilmic,
+        }
+    }
+}
+
+/// [r36-light] The colour grade for the hour: warm sunlit afternoons (white
+/// balance follows the sun down), a little midtone contrast, highlights
+/// eased off; cooler at night with the neon's saturation kept. `photo`
+/// is photo mode's preset: a touch more contrast and colour.
+pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> ColorGrading {
+    let night = 1.0 - daylight;
+    let clear_day = daylight * (1.0 - overcast);
+    let p = if photo { 1.0 } else { 0.0 };
+    ColorGrading {
+        global: ColorGradingGlobal {
+            // A quarter stop up by clear day: beside the reference the
+            // ACES curve left sunlit afternoons a touch dark.
+            exposure: 0.25 * clear_day,
+            temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
+            tint: 0.0,
+            hue: 0.0,
+            post_saturation: 1.0 + 0.04 * p,
+            midtones_range: 0.2..0.7,
+        },
+        shadows: ColorGradingSection { saturation: 0.95 + 0.12 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
+        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast: 1.07 + 0.05 * p - 0.04 * overcast, gamma: 1.0, gain: 1.0, lift: 0.0 },
+        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
+    }
+}
+
+/// [r36-light] Bloom on what is really bright only: the sky round the sun
+/// and lamps, neon and lit windows at night. Additive over a threshold
+/// (above a sunlit white wall by day), where it was an energy-conserving
+/// blend of the whole picture, a soft veil over every view.
+fn bloom_for(night: f32) -> (f32, f32) {
+    // (intensity, threshold)
+    (0.05 + 0.09 * night, 3.2 + (0.8 - 3.2) * night)
+}
+
+/// The f-number that blurs something twice as far as the focus by about
+/// `coc_px` pixels of a `height_px` view (a miniature's shallow focus; no
+/// real lens stops down this far, so it is computed, not chosen).
+fn tilt_shift_stops(focus_m: f32, fov: f32, sensor_h: f32, height_px: f32, coc_px: f32) -> f32 {
+    let focal = sensor_h / (2.0 * (fov * 0.5).tan());
+    (focal * focal * 0.5 * height_px / (focus_m.max(1.0) * sensor_h * coc_px)).max(1e-4)
+}
+
+/// [r36-light] Tone curve, grade, bloom and photo mode's tilt-shift focus,
+/// rewritten only when they change. Heat vision keeps its own bloom.
+#[allow(clippy::type_complexity)]
+fn sync_grade(
+    mut commands: Commands,
+    look: Res<sky::SkyLook>,
+    lighting: Res<Lighting>,
+    flags: Res<crate::ui::UiFlags>,
+    mut cams: Query<(Entity, &OrbitCamera, &Projection, &mut Tonemapping, Option<&mut ColorGrading>, &mut Bloom, Option<&mut DepthOfField>)>,
+    mode: Res<crate::camera::CameraMode>,
+    mut last: Local<Option<(i32, i32, i32, bool, bool, ToneCurve)>>,
+) {
+    let Ok((cam, orbit, proj, mut tone, grading, mut bloom, dof)) = cams.single_mut() else { return };
+    let photo = flags.photo_mode;
+    // The focus follows the orbit target every frame.
+    let tilt = photo && lighting.tilt_shift && !lighting.heat && !mode.street();
+    match (tilt, dof) {
+        (true, Some(mut d)) => {
+            let fov = if let Projection::Perspective(p) = proj { p.fov } else { 0.8 };
+            let stops = tilt_shift_stops(orbit.distance, fov, d.sensor_height, 1080.0, 14.0);
+            if (d.focal_distance - orbit.distance).abs() > 0.5 || (d.aperture_f_stops / stops - 1.0).abs() > 0.02 {
+                d.focal_distance = orbit.distance;
+                d.aperture_f_stops = stops;
+            }
+        }
+        (true, None) => {
+            commands.entity(cam).insert(DepthOfField { mode: DepthOfFieldMode::Bokeh, focal_distance: orbit.distance, max_circle_of_confusion_diameter: 40.0, ..default() });
+        }
+        (false, Some(_)) => {
+            commands.entity(cam).remove::<DepthOfField>();
+        }
+        (false, None) => {}
+    }
+    let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
+    let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, photo, lighting.heat, lighting.tone);
+    if *last == Some(key) && grading.is_some() {
+        return;
+    }
+    *last = Some(key);
+    let want = lighting.tone.tonemapping();
+    if *tone != want {
+        *tone = want;
+    }
+    let g = grade(look.daylight, low_sun, overcast, photo);
+    match grading {
+        Some(mut c) => *c = g,
+        None => {
+            commands.entity(cam).insert(g);
+        }
+    }
+    if !lighting.heat {
+        let (intensity, threshold) = bloom_for(1.0 - look.daylight);
+        bloom.intensity = intensity;
+        bloom.low_frequency_boost = 0.5;
+        bloom.composite_mode = BloomCompositeMode::Additive;
+        bloom.prefilter = BloomPrefilter { threshold, threshold_softness: 0.5 };
+    }
 }
 
 // ── reflections of the sky ──────────────────────────────────────────────────
@@ -543,12 +756,14 @@ fn cube_dir(face: u32, x: u32, y: u32, n: u32) -> Vec3 {
 }
 
 /// What a reflection sees in direction `d`: the dome above the horizon;
-/// below it the city, darker than the haze it fades into.
+/// below it the city, the haze near the horizon fading into the ground
+/// (`SkyLook::ground`: [r36-light] sunlit and skylit by day, the warm
+/// bounce in the shade).
 fn env_radiance(look: &sky::SkyLook, d: Vec3) -> [f32; 3] {
     if d.y < 0.0 {
-        let k = 0.35 + 0.65 * (1.0 + d.y * 4.0).max(0.0);
-        let h = look.horizon;
-        [h[0] * k, h[1] * k, h[2] * k]
+        let k = (1.0 + d.y * 4.0).max(0.0);
+        let (h, g) = (look.horizon, look.ground);
+        [g[0] + (h[0] - g[0]) * k, g[1] + (h[1] - g[1]) * k, g[2] + (h[2] - g[2]) * k]
     } else {
         sky::sky_color(look, d)
     }
@@ -792,10 +1007,18 @@ mod tests {
     }
 
     fn run(t: &mut Throttle, setting: QualitySetting, ms: f32, secs: f32) -> Quality {
+        run_by(t, setting, |_| ms, secs)
+    }
+
+    /// Run with the frame time a function of the tier in force (a renderer
+    /// whose cost the tiers change).
+    fn run_by(t: &mut Throttle, setting: QualitySetting, ms: impl Fn(Quality) -> f32, secs: f32) -> Quality {
         let mut q = t.tier;
-        let n = (secs * 1000.0 / ms) as usize;
-        for _ in 0..n {
-            q = t.step(setting, ms / 1000.0, 0.0);
+        let mut left = secs * 1000.0;
+        while left > 0.0 {
+            let f = ms(q);
+            q = t.step(setting, f / 1000.0, 0.0);
+            left -= f;
         }
         q
     }
@@ -804,11 +1027,49 @@ mod tests {
     fn steps_down_when_slow_and_holds() {
         let mut t = Throttle::default();
         assert_eq!(run(&mut t, QualitySetting::Auto, 16.7, 10.0), Quality::High);
-        // 40 fps: down a tier after the settle and the wait, then another.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 5.6), Quality::Medium);
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 6.0), Quality::Low);
+        // The GPU is the bottleneck: each tier buys time. 40 fps at High:
+        // down a tier after the settle and the wait, then another.
+        let gpu = |q: Quality| match q {
+            Quality::High => 40.0,
+            Quality::Medium => 30.0,
+            Quality::Low => 22.0,
+        };
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 5.6), Quality::Medium);
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 12.0), Quality::Low);
         // Over budget at the lowest tier: it stays there.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, 10.0), Quality::Low);
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, gpu, 20.0), Quality::Low);
+    }
+
+    /// [r36-light] A big city: the main thread fills the frame whatever the
+    /// tier. A step down buys nothing, so Auto goes back to High and stays.
+    #[test]
+    fn a_step_down_that_buys_nothing_is_taken_back() {
+        let mut t = Throttle::default();
+        let (mut high, mut low) = (0, 0);
+        for _ in 0..600 {
+            match run(&mut t, QualitySetting::Auto, 25.0, 0.5) {
+                Quality::High => high += 1,
+                Quality::Low => low += 1,
+                Quality::Medium => {}
+            }
+        }
+        assert_eq!(low, 0, "never fell to Low");
+        assert!(high > 540, "High most of the time: {high} of 600 half-seconds ({})", t.reason);
+        // One trial per block, the block doubling: a handful in 5 minutes.
+        assert!(t.steps <= 8, "{} steps", t.steps);
+    }
+
+    /// Medium buys time, Low does not: Auto settles on Medium.
+    #[test]
+    fn stops_at_the_tier_that_pays() {
+        let mut t = Throttle::default();
+        let ms = |q: Quality| match q {
+            Quality::High => 32.0,
+            Quality::Medium => 23.0,
+            Quality::Low => 22.5,
+        };
+        run_by(&mut t, QualitySetting::Auto, ms, 60.0);
+        assert_eq!(t.tier, Quality::Medium, "{}", t.reason);
     }
 
     #[test]
@@ -817,10 +1078,12 @@ mod tests {
         // Fast frames: up after the settle and the first wait.
         assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, SETTLE + UP_WAIT + 1.0), Quality::Medium);
         // Medium is too slow: it is taken back, and the next try waits twice as long.
-        assert_eq!(run(&mut t, QualitySetting::Auto, 25.0, SETTLE + DOWN_AFTER + 1.5), Quality::Low);
+        let ms = |q: Quality| if q == Quality::Low { 10.0 } else { 25.0 };
+        assert_eq!(run_by(&mut t, QualitySetting::Auto, ms, SETTLE + DOWN_AFTER + 1.5), Quality::Low);
         assert_eq!(t.up_wait, UP_WAIT * 2.0);
         assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, SETTLE + UP_WAIT + 1.0), Quality::Low);
-        assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, UP_WAIT), Quality::Medium);
+        // (The step down to Low is on trial for PROBE seconds first.)
+        assert_eq!(run(&mut t, QualitySetting::Auto, 10.0, UP_WAIT + PROBE), Quality::Medium);
     }
 
     #[test]
@@ -864,6 +1127,36 @@ mod tests {
         let fx = Fx::of(Quality::High, false);
         assert!(!fx.motion_blur && fx.volumetric.is_some());
         assert_eq!(Fx::of(Quality::Low, false).aa, Aa::Msaa4);
+    }
+
+    /// [r36-light] Warm by a clear low sun, cool at night; photo mode a
+    /// little punchier; bloom only over what is brighter than a sunlit wall
+    /// by day.
+    #[test]
+    fn the_grade_follows_the_hour() {
+        let noon = grade(1.0, 0.0, 0.0, false);
+        let evening = grade(1.0, 1.0, 0.0, false);
+        let night = grade(0.0, 0.0, 0.0, false);
+        assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature > 0.0);
+        assert!(night.global.temperature < 0.0);
+        assert!(grade(1.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
+        assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
+        assert_eq!(ToneCurve::default(), ToneCurve::Aces);
+        assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));
+    }
+
+    /// The tilt-shift's aperture: twice as far as the focus blurs by the
+    /// asked pixels, whatever the distance.
+    #[test]
+    fn tilt_shift_blurs_by_the_asked_amount() {
+        let (fov, sensor, h) = (0.8f32, 0.01866f32, 1080.0f32);
+        for s in [40.0f32, 120.0, 600.0] {
+            let n = tilt_shift_stops(s, fov, sensor, h, 14.0);
+            let f = sensor / (2.0 * (fov * 0.5).tan());
+            let d = 2.0 * s;
+            let coc = f * f * (d - s) / (n * d * (s - f)) / sensor * h;
+            assert!((coc - 14.0).abs() < 0.5, "{s}: {coc}");
+        }
     }
 
     #[test]

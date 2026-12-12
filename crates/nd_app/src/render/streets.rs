@@ -136,7 +136,7 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
     for (s, mesh, weathered) in built.surfaces {
         let mesh = meshes.add(mesh);
         let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, RoadsTag));
-        if weathered {
+        if weathering::wants_twin(s, weathered) {
             e.insert(weathering::Weathered(s));
         }
         if s.is_glow() {

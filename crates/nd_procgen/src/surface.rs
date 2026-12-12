@@ -1,7 +1,8 @@
 //! Material buckets. Every primitive a generator emits goes into the mesh for
-//! one `Surface`; the renderer gives each surface its own tiling texture,
-//! normal map, roughness and metalness. Vertex colours still carry the hue, so
-//! the same brick texture serves red brick, painted brick and soot-black brick.
+//! one `Surface`; the renderer gives each surface its own texture set
+//! ([r36-tex] a CC0 photo-scanned colour, normal and roughness/occlusion set:
+//! `textures::texture_set`). Vertex colours still carry the hue, so the same
+//! brick texture serves red brick, painted brick and soot-black brick.
 
 use crate::mesh::MeshData;
 use serde::{Deserialize, Serialize};
@@ -65,10 +66,36 @@ pub enum Surface {
     /// Tactile paving at a dropped kerb: a square grid of truncated domes
     /// in the texture, so a pad is two triangles however many dots it has.
     Tactile,
+    // [r36-tex] The materials realism wanted (after the old ones, so older
+    // indices stay put).
+    /// Asphalt shingles (house roofs).
+    Shingles,
+    /// Clay roof tiles.
+    ClayTile,
+    /// Painted timber weatherboard (lap siding).
+    Siding,
+    /// Stucco and rough render on houses.
+    Stucco,
+    /// Painted timber trim: fascias, bargeboards, porch posts, frames.
+    Trim,
+    /// Roof felt / bitumen membrane on flat roofs.
+    RoofFelt,
+    /// Concrete pavers (drives, plazas, yards).
+    Pavers,
+    /// Mown lawn.
+    Lawn,
+    /// Garden soil (beds, allotments).
+    Soil,
+    /// Bark mulch (beds round shrubs and trees).
+    Mulch,
+    /// Loose gravel.
+    Gravel,
+    /// Sand (beaches, pits).
+    Sand,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 27] = [
+    pub const ALL: [Surface; 39] = [
         Surface::Concrete,
         Surface::Plaster,
         Surface::Brick,
@@ -96,6 +123,18 @@ impl Surface {
         Surface::WornContainer,
         Surface::Paint,
         Surface::Tactile,
+        Surface::Shingles,
+        Surface::ClayTile,
+        Surface::Siding,
+        Surface::Stucco,
+        Surface::Trim,
+        Surface::RoofFelt,
+        Surface::Pavers,
+        Surface::Lawn,
+        Surface::Soil,
+        Surface::Mulch,
+        Surface::Gravel,
+        Surface::Sand,
     ];
 
     /// The surfaces that have a weathered variant, paired with it.
@@ -129,61 +168,16 @@ impl Surface {
         self as usize
     }
 
-    /// [r14-photofix] How many of its clean tiles a weathered surface's
-    /// texture spans each way, so its stains and streaks repeat less often
-    /// (`textures::generate`): 2 for the worn walls and ground, 1 else.
-    pub fn repeat(self) -> u32 {
-        if self.is_worn() && self.base() != Surface::Container { 2 } else { 1 }
-    }
-
-    /// Metres covered by one texture repeat.
-    pub fn tile(self) -> f32 {
-        self.repeat() as f32 * self.base_tile()
-    }
-
-    /// Metres covered by one repeat of the clean pattern.
-    fn base_tile(self) -> f32 {
+    /// [r36-tex] How much the material scales the texture set's roughness
+    /// (1: as the photo has it). Glass and metal sheen more than their
+    /// photos' roughness says (the photos are of dull, weathered samples).
+    pub fn roughness_scale(self) -> f32 {
         match self.base() {
-            Surface::Concrete => 3.0,
-            Surface::Plaster => 3.0,
-            Surface::Brick => 1.0,
-            Surface::Stone => 3.0,
-            Surface::Panel => 2.4,
-            Surface::Metal => 1.0,
-            Surface::Rust => 2.0,
-            Surface::Glass => 1.5,
-            Surface::Wood => 1.0,
-            Surface::Tarp => 1.0,
-            Surface::Asphalt => 4.0,
-            Surface::Paving => 2.0,
-            Surface::Dirt => 6.0,
-            Surface::Foliage => 1.0,
-            Surface::Matte => 1.0,
-            Surface::Glow => 1.0,
-            // 20 corrugations of 0.28 m.
-            Surface::Container => 5.6,
-            // 4 x 4 domes.
-            Surface::Tactile => 0.6,
+            Surface::Glass => 0.25,
+            Surface::Metal | Surface::Container => 0.8,
+            Surface::Panel => 0.7,
+            Surface::Matte => 0.9,
             _ => 1.0,
-        }
-    }
-
-    pub fn roughness(self) -> f32 {
-        if self.is_worn() {
-            return (self.base().roughness() + 0.08).min(1.0);
-        }
-        match self {
-            Surface::Glass => 0.12,
-            Surface::Metal => 0.45,
-            Surface::Container => 0.55,
-            Surface::Panel => 0.5,
-            Surface::Tarp => 0.55,
-            Surface::Matte => 0.7,
-            Surface::Rust => 0.95,
-            Surface::Asphalt => 0.8,
-            Surface::Dirt => 1.0,
-            Surface::Foliage => 0.9,
-            _ => 0.85,
         }
     }
 
@@ -205,38 +199,11 @@ impl Surface {
         }
     }
 
-    /// Strength of the generated normal map.
-    pub fn bump(self) -> f32 {
-        if self.is_worn() {
-            return self.base().bump() * 1.25;
-        }
-        match self {
-            Surface::Brick => 1.6,
-            Surface::Stone => 2.0,
-            Surface::Metal => 1.4,
-            Surface::Container => 1.5,
-            Surface::Rust => 1.2,
-            Surface::Wood => 1.0,
-            Surface::Paving => 1.2,
-            Surface::Concrete => 0.8,
-            Surface::Panel => 0.9,
-            Surface::Dirt => 1.4,
-            Surface::Foliage => 1.5,
-            Surface::Tarp => 0.6,
-            Surface::Asphalt => 0.7,
-            Surface::Plaster => 0.4,
-            Surface::Glass => 0.3,
-            Surface::Matte => 0.2,
-            Surface::Glow => 0.0,
-            Surface::Tactile => 2.2,
-            _ => 0.5,
-        }
-    }
-
-    /// Texels across one tile. The container sheet spreads its tile over
-    /// 5.6 m, so it gets twice the usual resolution to keep ~90 px a metre.
-    pub fn texels(self, default: usize) -> usize {
-        if self.base() == Surface::Container { default * 2 } else { default * self.repeat() as usize }
+    /// [r36-tex] The surface a flat ground polygon of `self` wears: leaves
+    /// laid flat as ground are a mown lawn (every lot's and park's lawn
+    /// was drawn as `Foliage`, the leaf texture).
+    pub fn laid_flat(self) -> Surface {
+        if self == Surface::Foliage { Surface::Lawn } else { self }
     }
 
     /// Unlit decals with no texture: the Glow surface and road paint.

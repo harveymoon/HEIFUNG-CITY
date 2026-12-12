@@ -174,7 +174,7 @@ pub(super) fn brick_body(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, floor
         // The flat roof's tar and gravel inside the parapet.
         let roof = offset_poly(poly, 0.36);
         if roof.len() >= 3 {
-            ground(g, f, Concrete, &roof, h + 0.03, mul(ROOFING, 1.0 + 0.3 * c.wear));
+            ground(g, f, RoofFelt, &roof, h + 0.03, mul(ROOFING, 1.0 + 0.3 * c.wear));
         }
     }
 }
@@ -188,7 +188,7 @@ pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along
     if r.w().min(r.d()) < 0.6 || rise < 0.1 {
         return;
     }
-    let look = RoofLook { cover: (Panel, roof), wall: (Brick, gable), trim: mul(gable, 0.55), eave, verge: 0.08, gutters: eave > 0.05 };
+    let look = RoofLook { cover: (Shingles, roof), wall: (Brick, gable), trim: mul(gable, 0.55), eave, verge: 0.08, gutters: eave > 0.05 };
     house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look);
 }
 

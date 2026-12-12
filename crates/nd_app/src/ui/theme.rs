@@ -178,6 +178,10 @@ struct Settings {
     /// [r27-panes] The side pane's width (points), as last dragged.
     #[serde(default)]
     pane_width: Option<f32>,
+    /// [r36-light] Tilt-shift focus in photo mode (View, Lighting); off
+    /// unless turned on.
+    #[serde(default)]
+    tilt_shift: Option<bool>,
 }
 
 /// [r25-site2] The extra folder of site files from `settings.ron`, if set.
@@ -310,6 +314,18 @@ pub fn saved_weathering() -> Option<bool> {
 pub fn save_weathering(on: bool) {
     let mut settings = load_settings();
     settings.weathering = Some(on);
+    save_settings(&settings);
+}
+
+/// [r36-light] Whether photo mode's tilt-shift focus was left on.
+pub fn saved_tilt_shift() -> Option<bool> {
+    load_settings().tilt_shift
+}
+
+/// [r36-light] Keep the tilt-shift switch for the next run.
+pub fn save_tilt_shift(on: bool) {
+    let mut settings = load_settings();
+    settings.tilt_shift = Some(on);
     save_settings(&settings);
 }
 

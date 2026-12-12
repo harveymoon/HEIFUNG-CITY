@@ -51,7 +51,7 @@ pub fn builders_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     let pal = c.palette;
     let t = c.tier.index();
     let paint = paint_of(c, rng, e);
-    yard(g, c, 0.3, if t == 0 { Dirt } else { Concrete }, if t == 0 { pal.gravel } else { mul(pal.concrete(0), 0.75) });
+    yard(g, c, 0.3, if t == 0 { Gravel } else { Concrete }, if t == 0 { pal.gravel } else { mul(pal.concrete(0), 0.75) });
     let area = R::of(&c.poly);
     // The shed and office across the back.
     let sd = (area.d() * 0.38).clamp(7.0, 16.0);

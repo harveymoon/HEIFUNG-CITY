@@ -152,7 +152,7 @@ fn sand_strip(g: &mut Geometry, c: &Ctx, from_v: f32) -> Option<R> {
     }
     let poly = clip_box(&offset_poly(&c.lot_poly, 0.2), a.u0, a.u1, from_v, a.v1);
     if poly.len() >= 3 {
-        ground(g, &c.frame, Dirt, &poly, 0.045, SAND);
+        ground(g, &c.frame, Sand, &poly, 0.045, SAND);
     }
     Some(R::new(a.u0 + 0.8, a.u1 - 0.8, from_v + 0.5, a.v1 - 0.8))
 }
@@ -487,7 +487,7 @@ pub fn pier_restaurant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _look: Opt
 pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<ShoreLook>) {
     let f = &c.frame;
     let pal = c.palette;
-    yard(g, c, 0.25, Dirt, SAND);
+    yard(g, c, 0.25, Sand, SAND);
     let area = R::of(&c.poly);
     let accent = neon_color(rng);
     let sw = (area.w() * 0.45).clamp(5.0, 12.0);
@@ -691,7 +691,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     let (merged, anchor) = c.park.as_ref().map_or((false, true), |l| (l.cluster_lots > 1, l.anchor));
     // Sand.
     let inner = if merged { c.lot_poly.to_vec() } else { offset_poly(&c.lot_poly, 0.2) };
-    ground(g, f, Dirt, &inner, 0.05, SAND);
+    ground(g, f, Sand, &inner, 0.05, SAND);
     // Wet sand along the water.
     let (v0, v1) = lot.iter().map(|p| p.dot(sea)).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
     let (u0, u1) = lot.iter().map(|p| p.dot(across)).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
@@ -699,7 +699,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     if wet.len() >= 2 {
         let world_strip: Vec<Vec2> = clip_box(&lot.iter().map(|w| Vec2::new(w.dot(across), w.dot(sea))).collect::<Vec<_>>(), u0, u1, v1 - 4.0, v1).into_iter().map(|q| across * q.x + sea * q.y).collect();
         if world_strip.len() >= 3 {
-            g.part(Dirt).ground_polygon(&world_strip, 0.06, rgba(mul(SAND, 0.72)));
+            g.part(Sand).ground_polygon(&world_strip, 0.06, rgba(mul(SAND, 0.72)));
         }
     }
     // The boardwalk.

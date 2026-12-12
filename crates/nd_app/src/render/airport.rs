@@ -204,7 +204,8 @@ fn field_geometry(w: &World, a: &Airport, base: f32, grass: [f32; 4]) -> Geometr
     let mut g = Geometry::default();
     // The infield: rough grass over the levelled ground.
     let (fw, fd) = a.size.size();
-    f.flat(g.part(Surface::Foliage), Rect::new(-fw * 0.5, -fd * 0.5, fw * 0.5, fd * 0.5), 0.03, grass);
+    // [r36-tex] Lawn (the mown-grass set and the ground blend), not leaves.
+    f.flat(g.part(Surface::Lawn), Rect::new(-fw * 0.5, -fd * 0.5, fw * 0.5, fd * 0.5), 0.03, grass);
     if let Some(stage) = site_stage(w, a) {
         site_geometry(&f, &mut g, &lay, stage);
         return g;

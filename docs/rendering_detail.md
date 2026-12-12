@@ -630,6 +630,95 @@ kinds, sizes and colours, never their own copies.
   keeps its draws whatever the house is made of.
 - **The cattle farm's farmhouse** stands past the barn and its silos (it used to stand in them on a
   narrow farm) and is left out where less than 7 m is left; no hay bales go on its veranda.
-- **Surfaces** stay the callers' (r36-tex owns them): covers are still `Panel`, `Brick` (the garden's
-  tiles), `Metal`; trim is `Matte` (`kit::TRIM_S`), so painted-wood trim or shingle kinds are a
-  one-line change in the kit and in the styles' looks.
+- **Surfaces** (r36-tex's kinds, wired at the merge of round 36 wave 1): suburb, McMansion, mansion,
+  brick-row and garden roofs are `Shingles` or `ClayTile` (farmhouse `Metal`), boarded walls `Siding`,
+  rendered walls `Stucco`, and all kit trim (fascia, soffit, barge boards, casings, posts, shutters) is
+  painted timber, `Trim` (`kit::TRIM_S`).
+## Materials: real texture sets [r36-tex]
+
+Every lit `Surface` wears a CC0 photo-scanned texture set (ambientCG and Poly
+Haven only, Harvey 2026-12-09; art direction: realistic, with the grit on
+top). One place for each step:
+
+- **The pipeline**: `tools/textures/textures.py` (standard library only, run
+  `python -I tools/textures/textures.py all`). A pinned list (`SETS`: name,
+  source asset, metres a repeat, metal or not, how much of the photo's own
+  colour variation to keep) is downloaded into
+  `Q:/BUILD_CACHE/Heifung_District/textures_src/<set>/` (only PNG maps; the
+  files' hashes are pinned in `tools/textures/sources.lock.json`) and turned
+  into `assets/textures/<set>/{albedo,normal,orm}.dds` (BC1 sRGB, BC5, BC1;
+  full mips; 1K) plus `assets/textures/CREDITS.md` and the embed table
+  `crates/nd_textures/src/sets.rs`. The albedo is divided by its own mean
+  (and 60 % by its broad local mean) and stored at a mean of 0.5 linear, so
+  the vertex colour still sets the hue and the photo gives grain, bumps and
+  roughness. `orm`: R occlusion, G roughness, B metalness (metal sets) or
+  height. The files are in Git LFS (`.gitattributes`). Total ~100 MB.
+- **Embedded**: the `nd_textures` crate holds the sets with `include_bytes!`
+  (the exe stays one file, run from anywhere), reads the DDS files and
+  decodes them on a GPU without BC support.
+- **Which set**: `nd_procgen::textures::texture_set` (one match over every
+  `Surface`; glow and paint have none). New kinds for realism: `Shingles`,
+  `ClayTile`, `Siding`, `Stucco`, `Trim` (fascias, barge boards), `RoofFelt`,
+  `Pavers`, `Lawn` (every flat lawn: `Surface::laid_flat`), `Soil`, `Mulch`,
+  `Gravel`, `Sand`. Garden houses: render is stucco, boards weatherboard,
+  tiles clay, slates shingles; estates' roofs shingles.
+- **Materials**: `render/materials.rs` (`surface_material`): the set tiled at
+  its real size in world metres (the meshes' UVs are metres), 8x
+  anisotropic, occlusion from `orm`, `Surface::roughness_scale` for glass and
+  metal.
+- **Anti-tiling**: `nd_procgen::anti_tiling` per surface (a slow UV warp for
+  organic sets, macro light/dark and warm/cool patches for all) drawn by the
+  city's copy of Bevy's `pbr_fragment` (`render/pbr_fragment_city.wgsl`,
+  registered like `pbr_functions_city.wgsl`), read from a code in the
+  material's parallax step count (only read with a depth map).
+- **The ground**: terrain and lot ground (Dirt) wear the weathering twin,
+  whose shader blends `nd_procgen::GROUND_SETS` (wild grass, earth, gravel,
+  rock, sand, lawn) from three texture arrays: green ground grass and lawn
+  in patches, brown earth, grey gravel, pale warm sand, rock on slopes over
+  ~40 degrees (projected from the side), each set's height deciding the
+  edges (`weathering::ground_blend`). Lawns (`Lawn`) blend the same way,
+  mostly lawn with rougher grass and worn bare patches. Only the two
+  strongest sets are sampled, and only within `weathering::ground_near` of
+  the eye (by quality tier: High 240 m, Medium 150 m, Low 70 m); further off
+  the ground takes the sets' mean and its lush/dry tone patches. With
+  Weathering off the ground still wears its twin for the blend, with the
+  grime, damp and weeds off (`WeatherParams::with_grime`).
+- **Material reads**: a city surface must never get a `depth_map` (its
+  parallax step count carries the anti-tiling code). The test
+  `the_city_pbr_fragment_is_bevys_plus_marked_blocks` compares the fork,
+  minus its `// [r36-tex]` ... `// [r36-tex] end` blocks, with the locked
+  bevy_pbr's file. `nd_textures/build.rs` fails the build when the sets are
+  Git LFS pointer files (a checkout without git-lfs).
+- **Surfaces in procgen**: flat roofs inside parapets (brick, empire,
+  garden blocks) are `RoofFelt`; house drives and patios `Pavers`; gravel
+  drives, courts and car parks `Gravel`; garden beds `Soil` (vegetables)
+  and `Mulch` (flower and shrub beds); beaches `Sand`; the airport infield
+  `Lawn`.
+- **The grit on top**: the weathering shader (grime bands, streaks, moss,
+  weeds, cracks) and the worn variants (`Geometry::weather`, which now move
+  a run-down building onto dirtier photo sets) still layer over the sets;
+  glow, windows and neon are unchanged.
+## Light and colour [r36-light]
+
+Art direction since 2026-12-09: realistic, with the grit on top. Where each part lives:
+
+- **Sun** (`render/daylight.rs` `sun_path`, `sun_elev`): the equinox path at a latitude by climate
+  (Temperate 40, Desert 33, Tropical 15, Arctic and Volcanic 64 degrees), rising east (+x) at 06:00,
+  highest at noon towards +z. `sun_elev` is the one place the renderer asks how high the sun is. The
+  sim's hours and solar output (`nd_sim::power::sun_direction`) are unchanged.
+- **Sky** (`render/sky.rs` `DaySky`): single scattering (Rayleigh, Mie haze by climate, ozone) over a
+  round earth, tabulated (40 elevations x 24 angles from the sun) each time the sun moves about 0.2
+  degrees. It paints the dome, gives the sun's colour and strength through the air, the horizon the
+  fog fades into (aerial perspective) and the shade's fill. Overcast (cloud over 0.72, rain) greys it
+  and takes most of the sun. The night's dome (palette `sky`/`fog`, the light-pollution band) is laid
+  over it. The palette's `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+- **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
+  ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
+- **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;
+  bloom additive over a threshold (3.2 by day, 0.8 at night). Photo mode: more contrast, and
+  tilt-shift focus when the View window's Lighting checkbox is on.
+- **Shadows** (`look.rs` `Fx`): temporal shadow filtering under TAA (soft, no shimmer), Gaussian
+  under MSAA; contact shadows at Medium and High.
+- **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
+  shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
+  down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).

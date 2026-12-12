@@ -213,7 +213,7 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
         let frames_here = s.base() == Surface::Matte;
         // Trees are made of small leaves: thinned, a canopy would go
         // see-through and paler from afar. Kept whole.
-        let min_area = if s.base() == Surface::Foliage { 0.0 } else { MIN_AREA };
+        let min_area = if matches!(s.base(), Surface::Foliage | Surface::Lawn) { 0.0 } else { MIN_AREA };
         let mut far = MeshData::default();
         let mut remap = vec![u32::MAX; m.positions.len()];
         let has_aux = !m.aux.is_empty();

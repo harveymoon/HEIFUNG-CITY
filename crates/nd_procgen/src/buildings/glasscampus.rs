@@ -1297,7 +1297,7 @@ pub fn glass_pavilion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     });
     let drive = R::new(gu - gw * 0.5 + 0.4, gu + gw * 0.5 - 0.4, wall_v + 0.2, house.v0 - 0.5);
     if drive.d() > 3.0 {
-        ground(g, f, Paving, &drive.poly(), 0.05, mul(pal.paving, 0.85));
+        ground(g, f, Pavers, &drive.poly(), 0.05, mul(pal.paving, 0.85));
         let cp = Vec2::new(drive.c().x, drive.v1 - 3.0);
         if drive.d() > 7.0 && vehicle_fits(c, cp, std::f32::consts::FRAC_PI_2, Vehicle::Car) {
             vehicle(g, f, pal, rng, cp, 0.05, std::f32::consts::FRAC_PI_2, Vehicle::Car, [[0.08, 0.08, 0.09], [0.82, 0.82, 0.80], [0.30, 0.32, 0.34]][(c.seed % 3) as usize]);

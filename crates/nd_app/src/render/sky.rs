@@ -11,18 +11,32 @@
 //! The dome is far out (the projection has no far plane, so it is always
 //! behind the world), unlit, out of the fog and the shadows, and follows the
 //! camera's position, never its rotation.
+//!
+//! [r36-light] By day the dome is a physically based clear sky
+//! ([`DaySky`]): single scattering of sunlight by air (Rayleigh) and haze
+//! (Mie) over a round earth, with the ozone layer's absorption, integrated
+//! along each view ray into a small table over the view's elevation and its
+//! angle round from the sun, every time the sun moves a step. The same
+//! integral gives the sun's own colour and strength through the air (warm
+//! and weak low down) and the colour of the horizon the fog fades into, so
+//! the sun, the sky, the haze and the sky's light in the shade (the
+//! environment light painted from this dome, `look`) all agree. Grey
+//! overcast and the night's light-pollution band are laid over it.
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use nd_procgen::MeshData;
+use std::sync::Arc;
 
 use super::{smoothstep, Lighting};
 
 /// Radius of the dome: past anything drawn (the fog is solid at
 /// `landscape::SIGHT`, a few kilometres).
 const RADIUS: f32 = 30_000.0;
-const RINGS: usize = 18;
-const SEGMENTS: usize = 48;
+/// [r36-light] Finer than the old gradient needed: the glow round the sun
+/// is a few degrees wide.
+const RINGS: usize = 30;
+const SEGMENTS: usize = 96;
 
 /// The sky as `update_daylight` last chose it, linear RGB.
 #[derive(Resource, Clone, PartialEq)]
@@ -42,14 +56,289 @@ pub(super) struct SkyLook {
     /// [look] How much day it is, `0..1` (night to full day): the haze's
     /// density and colour follow it.
     pub daylight: f32,
+    /// [r36-light] The clear day sky, scaled to the screen and faded with
+    /// the day (`None` at night).
+    pub day: Option<Arc<DaySky>>,
+    /// [r36-light] The night's own dome under it, already weighted by how
+    /// much night it is: zenith, horizon and the light-pollution band.
+    pub night: [[f32; 3]; 3],
+    /// [r36-light] Glare the dome draws round `sun_dir` over the day sky
+    /// (the moon's halo; the day sky has the sun's own).
+    pub halo: [f32; 3],
+    /// [r36-light] The ground as the sky's light sees it from above: what
+    /// reflections and the shade's fill take from below the horizon.
+    pub ground: [f32; 3],
     /// Bumped on every change so the dome is repainted.
     pub version: u64,
 }
 
 impl Default for SkyLook {
     fn default() -> Self {
-        Self { zenith: [0.01, 0.01, 0.03], horizon: [0.05, 0.045, 0.06], glow: [0.05, 0.045, 0.06], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, version: 0 }
+        let n = [[0.01, 0.01, 0.03], [0.05, 0.045, 0.06], [0.05, 0.045, 0.06]];
+        Self { zenith: n[0], horizon: n[1], glow: n[2], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, day: None, night: n, halo: [0.0; 3], ground: [0.02; 3], version: 0 }
     }
+}
+
+// ── the clear day sky: single scattering ────────────────────────────────────
+
+const R_GROUND: f32 = 6_360_000.0;
+const R_TOP: f32 = 6_420_000.0;
+/// Scale heights of the air and the haze, m.
+const H_AIR: f32 = 8_000.0;
+const H_HAZE: f32 = 1_200.0;
+/// Rayleigh scattering at sea level for red, green and blue, per metre.
+const BETA_AIR: [f32; 3] = [5.8e-6, 13.5e-6, 33.1e-6];
+/// Ozone absorption (per metre at the layer's peak, 25 km up): it takes
+/// red and green out of the long low light, the blue of the twilight.
+const BETA_OZONE: [f32; 3] = [0.65e-6, 1.881e-6, 0.085e-6];
+/// Haze's forward scattering (Henyey-Greenstein `g`).
+const MIE_G: f32 = 0.76;
+/// The camera's height for the sky, m (a city's rooftops).
+const EYE: f32 = 60.0;
+/// Rows of the table (view elevation, packed towards the horizon) and
+/// columns (angle round from the sun, 0..180 degrees).
+const LUT_EL: usize = 40;
+const LUT_AZ: usize = 24;
+/// The lowest elevation in the table, radians (a little under the horizon:
+/// the camera is above the ground).
+const EL_MIN: f32 = -0.06;
+/// Steps along a view ray and towards the sun.
+const VIEW_STEPS: usize = 20;
+const SUN_STEPS: usize = 8;
+
+/// Density of the air, the haze and the ozone at height `h` (m).
+fn densities(h: f32) -> (f32, f32, f32) {
+    let h = h.max(0.0);
+    ((-h / H_AIR).exp(), (-h / H_HAZE).exp(), (1.0 - (h - 25_000.0).abs() / 15_000.0).max(0.0))
+}
+
+/// Distance from radius `r` along a ray whose cosine to the local up is `mu`
+/// to the sphere of radius `big` (which encloses the point).
+fn exit_distance(r: f32, mu: f32, big: f32) -> f32 {
+    let disc = r * r * (mu * mu - 1.0) + big * big;
+    (-r * mu + disc.max(0.0).sqrt()).max(0.0)
+}
+
+/// Distance to the ground along the ray, if it reaches it.
+fn ground_distance(r: f32, mu: f32) -> Option<f32> {
+    if mu >= 0.0 {
+        return None;
+    }
+    let disc = r * r * (mu * mu - 1.0) + R_GROUND * R_GROUND;
+    (disc >= 0.0).then(|| -r * mu - disc.sqrt()).filter(|t| *t > 0.0)
+}
+
+/// Optical depth (air, haze, ozone) from radius `r` towards the sun at
+/// cosine `mu_s` to the local up; `None` when the earth is in the way.
+fn depth_to_sun(r: f32, mu_s: f32) -> Option<[f32; 3]> {
+    if ground_distance(r, mu_s).is_some() {
+        return None;
+    }
+    let len = exit_distance(r, mu_s, R_TOP);
+    let dt = len / SUN_STEPS as f32;
+    let mut d = [0.0; 3];
+    for i in 0..SUN_STEPS {
+        let t = (i as f32 + 0.5) * dt;
+        let h = (r * r + t * t + 2.0 * r * t * mu_s).sqrt() - R_GROUND;
+        let (a, m, o) = densities(h);
+        d[0] += a * dt;
+        d[1] += m * dt;
+        d[2] += o * dt;
+    }
+    Some(d)
+}
+
+fn extinction(depth: [f32; 3], haze: f32) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    for i in 0..3 {
+        out[i] = (-(BETA_AIR[i] * depth[0] + haze * 1.11 * depth[1] + BETA_OZONE[i] * depth[2])).exp();
+    }
+    out
+}
+
+fn phase_air(cos: f32) -> f32 {
+    3.0 / (16.0 * std::f32::consts::PI) * (1.0 + cos * cos)
+}
+
+fn phase_haze(cos: f32) -> f32 {
+    let g2 = MIE_G * MIE_G;
+    // Cornette-Shanks: Henyey-Greenstein with the Rayleigh-like bump.
+    3.0 / (8.0 * std::f32::consts::PI) * (1.0 - g2) * (1.0 + cos * cos) / ((2.0 + g2) * (1.0 + g2 - 2.0 * MIE_G * cos).powf(1.5))
+}
+
+/// Sky radiance in direction `d` for the sun in `sun` (unit vectors, y
+/// up), per unit of sunlight above the air; `haze` is the haze's
+/// scattering at sea level per metre.
+fn scatter(d: Vec3, sun: Vec3, haze: f32) -> [f32; 3] {
+    let r0 = R_GROUND + EYE;
+    let mu = d.y;
+    let len = ground_distance(r0, mu).unwrap_or_else(|| exit_distance(r0, mu, R_TOP));
+    let cos = d.dot(sun);
+    let (pa, ph) = (phase_air(cos), phase_haze(cos));
+    let mut depth = [0.0f32; 3];
+    let mut sum = [0.0f32; 3];
+    // Steps packed towards the eye, where the air and the haze are thick.
+    let mut prev = 0.0;
+    for i in 0..VIEW_STEPS {
+        let u = (i as f32 + 1.0) / VIEW_STEPS as f32;
+        let t1 = len * u * u;
+        let dt = t1 - prev;
+        let t = prev + 0.5 * dt;
+        prev = t1;
+        // The point: from the earth's centre, eye at (0, r0).
+        let p = Vec3::new(d.x * t, r0 + d.y * t, d.z * t);
+        let r = p.length();
+        let up = p / r;
+        let (a, m, o) = densities(r - R_GROUND);
+        depth[0] += a * dt;
+        depth[1] += m * dt;
+        depth[2] += o * dt;
+        let Some(to_sun) = depth_to_sun(r, up.dot(sun)) else { continue };
+        let tr = extinction([depth[0] + to_sun[0], depth[1] + to_sun[1], depth[2] + to_sun[2]], haze);
+        for c in 0..3 {
+            sum[c] += tr[c] * (BETA_AIR[c] * a * pa + haze * m * ph) * dt;
+        }
+    }
+    sum
+}
+
+/// The clear sky by day for one position of the sun, as a table, plus the
+/// sun's light through the air (see the file's header).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct DaySky {
+    /// Radiance, already scaled to the screen: `LUT_EL` rows of `LUT_AZ`.
+    lut: Vec<[f32; 3]>,
+    /// The sun's colour through the air at the ground (per unit above it).
+    pub sun_through: [f32; 3],
+    /// The horizon averaged all round, and towards the sun.
+    pub horizon: [f32; 3],
+    pub horizon_sun: [f32; 3],
+    pub zenith: [f32; 3],
+    /// The cosine-weighted average of the sky over the upper half: what a
+    /// level surface in the shade is lit by.
+    pub fill: [f32; 3],
+    /// How overcast, `0..1`: the table is greyed towards a flat bright
+    /// overcast of the same light, brightest overhead.
+    pub overcast: f32,
+    sun: Vec3,
+}
+
+fn el_of_row(i: usize) -> f32 {
+    let u = i as f32 / (LUT_EL - 1) as f32;
+    EL_MIN + (std::f32::consts::FRAC_PI_2 - EL_MIN) * u * u
+}
+
+fn row_of_el(el: f32) -> f32 {
+    let u = ((el - EL_MIN) / (std::f32::consts::FRAC_PI_2 - EL_MIN)).clamp(0.0, 1.0).sqrt();
+    u * (LUT_EL - 1) as f32
+}
+
+impl DaySky {
+    /// The table for the sun in `sun`, with `haze` (see [`scatter`]),
+    /// `scale` from radiance per unit sunlight to the screen and
+    /// `overcast` `0..1`.
+    pub fn new(sun: Vec3, haze: f32, scale: f32, overcast: f32) -> DaySky {
+        // The sun's azimuth is the table's zero.
+        let flat = Vec2::new(sun.x, sun.z);
+        let az0 = if flat.length_squared() > 1e-8 { flat.y.atan2(flat.x) } else { 0.0 };
+        let mut lut = Vec::with_capacity(LUT_EL * LUT_AZ);
+        for i in 0..LUT_EL {
+            let el = el_of_row(i);
+            for j in 0..LUT_AZ {
+                let az = az0 + j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI;
+                let d = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
+                let c = scatter(d, sun, haze);
+                lut.push([c[0] * scale, c[1] * scale, c[2] * scale]);
+            }
+        }
+        let sun_through = match depth_to_sun(R_GROUND + EYE, sun.y) {
+            Some(dep) => extinction(dep, haze),
+            None => [0.0; 3],
+        };
+        let mut sky = DaySky { lut, sun_through, horizon: [0.0; 3], horizon_sun: [0.0; 3], zenith: [0.0; 3], fill: [0.0; 3], overcast: overcast.clamp(0.0, 1.0), sun };
+        // The summaries, read through the overcast.
+        let row = row_of_el(0.0).round() as usize;
+        let mut h = [0.0; 3];
+        for j in 0..LUT_AZ {
+            let c = sky.cell(row, j);
+            for k in 0..3 {
+                h[k] += c[k] / LUT_AZ as f32;
+            }
+        }
+        sky.horizon = h;
+        sky.horizon_sun = sky.cell(row, 0);
+        sky.zenith = sky.cell(LUT_EL - 1, 0);
+        let (mut f, mut w) = ([0.0f32; 3], 0.0f32);
+        for i in 0..LUT_EL - 1 {
+            let (e0, e1) = (el_of_row(i).max(0.0), el_of_row(i + 1).max(0.0));
+            // The band's share of a level surface's light: sin^2 between.
+            let k = e1.sin().powi(2) - e0.sin().powi(2);
+            for j in 0..LUT_AZ {
+                let c = sky.cell(i, j);
+                for n in 0..3 {
+                    f[n] += c[n] * k;
+                }
+            }
+            w += k * LUT_AZ as f32;
+        }
+        sky.fill = f.map(|x| x / w.max(1e-6));
+        sky
+    }
+
+    /// A cell of the table with the overcast laid over it.
+    fn cell(&self, i: usize, j: usize) -> [f32; 3] {
+        let c = self.lut[i * LUT_AZ + j];
+        self.overcast_over(c, el_of_row(i))
+    }
+
+    fn overcast_over(&self, c: [f32; 3], el: f32) -> [f32; 3] {
+        if self.overcast <= 0.0 {
+            return c;
+        }
+        // An overcast's light: about the clear sky's average, flat grey,
+        // three times as bright overhead as at the horizon (CIE overcast).
+        let l = lum3(self.mean_clear());
+        let grey = l * 0.9 * (1.0 + 2.0 * el.max(0.0).sin()) / 2.2;
+        let o = self.overcast;
+        [c[0] + (grey * 0.97 - c[0]) * o, c[1] + (grey - c[1]) * o, c[2] + (grey * 1.04 - c[2]) * o]
+    }
+
+    fn mean_clear(&self) -> [f32; 3] {
+        let row = row_of_el(0.35).round() as usize;
+        let mut m = [0.0; 3];
+        for j in 0..LUT_AZ {
+            let c = self.lut[row * LUT_AZ + j];
+            for k in 0..3 {
+                m[k] += c[k] / LUT_AZ as f32;
+            }
+        }
+        m
+    }
+
+    /// Radiance on the screen in direction `d` (y up).
+    pub fn sample(&self, d: Vec3) -> [f32; 3] {
+        let el = d.y.clamp(-1.0, 1.0).asin();
+        let flat = Vec2::new(d.x, d.z);
+        let sflat = Vec2::new(self.sun.x, self.sun.z);
+        let cos_az = if flat.length_squared() > 1e-8 && sflat.length_squared() > 1e-8 { flat.normalize().dot(sflat.normalize()) } else { 1.0 };
+        let fi = row_of_el(el);
+        let fj = cos_az.clamp(-1.0, 1.0).acos() / std::f32::consts::PI * (LUT_AZ - 1) as f32;
+        let (i0, j0) = (fi.floor() as usize, fj.floor() as usize);
+        let (i1, j1) = ((i0 + 1).min(LUT_EL - 1), (j0 + 1).min(LUT_AZ - 1));
+        let (ti, tj) = (fi - i0 as f32, fj - j0 as f32);
+        let at = |i: usize, j: usize| self.lut[i * LUT_AZ + j];
+        let mut c = [0.0; 3];
+        for k in 0..3 {
+            let a = at(i0, j0)[k] + (at(i0, j1)[k] - at(i0, j0)[k]) * tj;
+            let b = at(i1, j0)[k] + (at(i1, j1)[k] - at(i1, j0)[k]) * tj;
+            c[k] = a + (b - a) * ti;
+        }
+        self.overcast_over(c, el)
+    }
+}
+
+pub(super) fn lum3(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 #[derive(Component)]
@@ -64,23 +353,31 @@ pub(super) fn sky_color(l: &SkyLook, d: Vec3) -> [f32; 3] {
         return l.horizon;
     }
     let up = d.y;
-    // Horizon to glow band to zenith, the band fading out quickly as the
+    // [r36-light] The night's dome (weighted by the night already):
+    // horizon to glow band to zenith, the band fading out quickly as the
     // haze thins with height.
+    let [zenith, horizon, glow] = l.night;
     let band = (1.0 - up / l.glow_height.max(0.02)).clamp(0.0, 1.0);
     let band = band * band;
     let k = up.powf(0.55);
     let mut c = [0.0; 3];
     for i in 0..3 {
-        let base = l.horizon[i] + (l.zenith[i] - l.horizon[i]) * k;
-        c[i] = base + (l.glow[i] - base) * band * (1.0 - smoothstep(0.0, 0.04, 0.04 - up) * 0.5);
+        let base = horizon[i] + (zenith[i] - horizon[i]) * k;
+        c[i] = base + (glow[i] - base) * band * (1.0 - smoothstep(0.0, 0.04, 0.04 - up) * 0.5);
     }
-    // Glare round the sun: a broad halo and a tighter core (Mie-like),
-    // stronger low in the sky where the light crosses more air.
+    // The clear day sky over it.
+    if let Some(day) = &l.day {
+        let s = day.sample(d);
+        for i in 0..3 {
+            c[i] += s[i];
+        }
+    }
+    // Glare round the moon: a broad halo and a tighter core.
     let cosang = d.dot(l.sun_dir).max(0.0);
     let halo = cosang.powf(6.0) * 0.45 + cosang.powf(48.0) * 1.2;
     let low = 1.0 - up * 0.6;
     for i in 0..3 {
-        c[i] += l.sun_glare[i] * halo * low;
+        c[i] += l.halo[i] * halo * low;
     }
     c
 }
@@ -164,6 +461,53 @@ pub(super) fn sync_sky(
         *painted = Some(look.version);
         if let Some(mut m) = meshes.get_mut(&mesh.0) {
             repaint(&mut m, &look);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sun_at(el_deg: f32) -> Vec3 {
+        let e = el_deg.to_radians();
+        Vec3::new(e.cos(), e.sin(), 0.0)
+    }
+
+    /// [r36-light] A clear sky is blue overhead, paler at the horizon,
+    /// brightest round the sun; the sun is white high up and orange low.
+    #[test]
+    fn the_day_sky_is_blue_and_the_low_sun_is_warm() {
+        let sky = DaySky::new(sun_at(40.0), 2.0e-5, 1.0, 0.0);
+        let z = sky.zenith;
+        assert!(z[2] > z[1] && z[1] > z[0], "zenith blue: {z:?}");
+        let h = sky.horizon;
+        assert!(h[2] / h[0] < z[2] / z[0], "horizon paler than the zenith: {h:?} {z:?}");
+        assert!(lum3(sky.horizon_sun) > lum3(sky.horizon), "brighter towards the sun");
+        let high = sky.sun_through;
+        let low = DaySky::new(sun_at(3.0), 2.0e-5, 1.0, 0.0).sun_through;
+        assert!(high[2] / high[0] > 0.6, "high sun near white: {high:?}");
+        assert!(low[2] / low[0] < 0.25, "low sun orange: {low:?}");
+        assert!(lum3(low) < 0.5 * lum3(high));
+        // Below the horizon no direct sun.
+        assert_eq!(DaySky::new(sun_at(-4.0), 2.0e-5, 1.0, 0.0).sun_through, [0.0; 3]);
+    }
+
+    #[test]
+    fn overcast_greys_the_sky() {
+        let sky = DaySky::new(sun_at(40.0), 2.0e-5, 1.0, 1.0);
+        let z = sky.zenith;
+        assert!((z[2] / z[0]) < 1.1, "grey: {z:?}");
+        assert!(lum3(sky.zenith) > lum3(sky.horizon), "brighter overhead");
+    }
+
+    #[test]
+    fn the_table_matches_the_integral() {
+        let sun = sun_at(25.0);
+        let sky = DaySky::new(sun, 2.0e-5, 1.0, 0.0);
+        for d in [Vec3::new(0.3, 0.5, 0.8).normalize(), Vec3::new(-0.9, 0.1, 0.2).normalize(), Vec3::Y] {
+            let (a, b) = (sky.sample(d), scatter(d, sun, 2.0e-5));
+            assert!((lum3(a) / lum3(b) - 1.0).abs() < 0.12, "{d}: {a:?} vs {b:?}");
         }
     }
 }

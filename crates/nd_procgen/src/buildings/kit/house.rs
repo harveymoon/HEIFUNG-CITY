@@ -26,7 +26,7 @@ use glam::{Vec2, Vec3};
 use rand::Rng;
 
 /// Painted wood trim: fascias, soffits, barge boards, casings, posts.
-pub(crate) const TRIM_S: Surface = Matte;
+pub(crate) const TRIM_S: Surface = Trim;
 /// Gutters and downpipes (dark painted metal or PVC).
 pub(crate) const GUTTER_C: [f32; 3] = [0.17, 0.17, 0.18];
 /// Lead flashing.
@@ -913,7 +913,7 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     let top = HOUSE_PLINTH + wall_height(storeys, HOUSE_STOREY);
     foundation(g, f, &p, HOUSE_PLINTH, 0.05, Concrete, [0.58, 0.57, 0.54]);
     extrude(g, f, look.wall.0, &p, HOUSE_PLINTH, top, look.wall.1);
-    if look.wall.0 == Wood {
+    if matches!(look.wall.0, Wood | Siding) {
         corner_boards(g, f, &p, HOUSE_PLINTH, top, look.trim);
     }
     let span = RoofSpan::of(r, !look.front_gable);

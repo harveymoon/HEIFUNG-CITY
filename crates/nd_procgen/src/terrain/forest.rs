@@ -666,7 +666,7 @@ impl Occupancy {
             layers.extend(g.detail_iter(lod));
         }
         for (s, m) in layers {
-            let ground_ok = matches!(s.base(), crate::surface::Surface::Foliage | crate::surface::Surface::Dirt);
+            let ground_ok = matches!(s.base(), crate::surface::Surface::Foliage | crate::surface::Surface::Lawn | crate::surface::Surface::Dirt | crate::surface::Surface::Soil | crate::surface::Surface::Mulch);
             for t in m.indices.chunks_exact(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
                 let top = a[1].max(b[1]).max(c[1]);
