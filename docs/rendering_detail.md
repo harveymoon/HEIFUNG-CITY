@@ -661,3 +661,41 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
 - **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
   shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
   down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).
+
+## Ground detail and grit [r36-ground]
+
+**Near ground detail** (`nd_procgen::ground_detail`, `render/ground_detail.rs`). Whatever draws ground
+(a building chunk's layer, a park, the vacant lots, the streets in 64 m cells) collects its detail
+*sites* when it is built: flat Lawn, green lot ground (green by hue, as the ground shader sorts it),
+Mulch beds, Soil plots, Gravel, the soft back edge and gutter strip of pavements that carry the
+weathering channel (with their wear), the lawns' outlines, and the tree crowns over the ground. The
+sites ride on a holder entity tagged like the drawing, so they go when it is redrawn. Each frame the
+holders within the tier's reach (Low 70 m at half density, Medium 110 m at 3/4, High 150 m) are built
+on the async pool, nearest first (two starts a frame, four jobs at most), and dropped past 1.3x the
+reach or with the eye over 260 m. What grows, at real scale: lawn tufts about two a square metre
+(more where worn; a watered lawn thins less with the climate), rosette weeds and daisies, rough grass
+and seed heads on verges and lots, long grass along lawn borders and on home and park lawns some
+flower borders, flower drifts in beds (geranium, marigold, lavender, rose, salvia, alyssum, petunia,
+coreopsis at their real heights and head sizes), leaf litter under crowns (most in parks), kerb weeds
+hugging the soft edge and the gutter by the street's wear, pots with flowers, a bird bath or a gnome
+by a home's beds, pallets and drums on industrial gravel. Every pick is a hash of position (same sites,
+same mesh). One material: vertex colours, no shadows cast, and a vertex shader (main and prepass)
+that sways each plant in the sim's wind by the square of its height and sinks it into the ground over
+the last 40% of the reach, so the band fades instead of popping. `status.render.ground_detail` has
+`holders`, `built`, `triangles`, `building`. Cost: about 0.4-0.8 M small triangles built round the
+eye on a suburb at High.
+
+**Marks over the surface sets** (the city `pbr_fragment`, byte 2 of the tagged surface code,
+`materials::surface_marks`): Glass gets a dark anodised frame grid (mullions 1.5 m, transoms 3 m, 6 cm
+wide) since the glazing set has none; Paving gets its slab set's joints drawn crisp so they survive the
+mips; flat Asphalt, Pavers and Concrete get oil drips (2.6 m cells) and faint tyre streaks (14 m
+cells), more on worn kinds; WornAsphalt (chosen by road wear) adds newer-asphalt patches and glossy
+tar-sealed cracks. Bits 4-7 hold the wetness, which `street_look::sync_wet_roads` writes as the rain
+soaks in: standing water in the hollows of a noise height (about a fifth of flat ground at full wet),
+dark, mirror-smooth, with the normal map stilled. The street crack mesh (`nights.rs`) adds oil down
+each lane over the last 4-10 m before a junction, by road wear. Dirt and moss at wall bases are
+r12-grime's rising damp and moss. Line patterns fade to their mean where finer than a pixel.
+
+**Decided:** kept wild trees (`terrain/forest.rs` `ground_ok`) do not stand on Gravel or Sand (gravel
+drives, pitches, yards, beaches): on purpose, as a tree in a drive or on a beach is wrong. Flowers are
+modelled geometry (no CC0 flower set added: the texture budget is left to the leaf atlases).
