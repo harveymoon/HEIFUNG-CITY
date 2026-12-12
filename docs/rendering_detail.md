@@ -661,3 +661,45 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
 - **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
   shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
   down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).
+
+## Trees: leaf cards [r36-trees]
+
+Art direction since 2026-12-09: realistic, with the grit on top. Every plant is still built by
+`nd_procgen::trees`; what changed is what a crown is made of and how the forest is drawn.
+
+- **Textures**: `assets/textures/foliage` is a leaf-cluster atlas (4 x 2 cells, `trees::LeafCell`:
+  broadleaf, oak, plane, birch, tropical, conifer, palm frond, shrub) composited by
+  `tools/textures/atlas.py` from seven CC0 ambientCG Leaf Sets (pinned in the lock file); its albedo
+  is BC3 (colour + alpha coverage, mips that keep an alpha test's coverage), divided by each cell's
+  mean so the vertex colour sets the species' hue. `assets/textures/bark` is ambientCG Bark002.
+- **Surfaces**: `Surface::Leaves` (cards; atlas UVs; colour alpha = how far the wind moves the vertex,
+  `trees::sway`; `aux` = the plant's place) and `Surface::Bark` (trunks and limbs). `Surface::Foliage`
+  is what stays solid: crown cores, hedge bodies, cacti, far blobs.
+- **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, growing out and up,
+  normals bent out of the crown, darker low and deep inside; a small dark core in each main lobe
+  (`lobe_core`, 36 triangles) so the gaps read as the crown's depth. Bands: the main core and a
+  quarter of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
+  cards Near (320 m) or Close. Conifers: tiers of needle cards round a slim dark cone; palms and
+  yuccas: frond cards; bushes, hedges and planters: shrub cards over a dark body (`trees::hedge`,
+  `trees::shrub`, `Species::Bush` for every scrub bush). Far silhouettes (`trees::far`): a dark blob
+  and six big cards.
+- **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
+  the frame it appears (`adopt`), so spawners keep handing out `Materials::surface`. Leaves
+  alpha-tested at 0.5, both faces with one normal, diffuse transmission 0.42 (sunlit crowns glow
+  from behind, lamp light comes through at night). Vertex shader (main and prepass, previous
+  position for TAA motion): the plant bends with the sim's wind (`haze::wind_dir`,
+  `Weather::wind_ms`) in travelling gusts, leaves flutter. Autumn colour on the deciduous cells as
+  the weather cools (`foliage::autumn`, from `weathering::green_in`: the game has no calendar).
+- **Forest instancing** (`render/ground.rs` `ForestModels`, `terrain::forest::{instance,
+  draw_model}`): each near plant of the open land is an instance of one of a few models per species
+  (crown shape class x 3 variants, burnt or not), turned, scaled and tinted (`MeshTag`) to the
+  plant; Bevy draws a model once for all its instances. A model's base (trunk, cores, base + Mid
+  cards) shows while its tile is near (`FOREST_NEAR` 300 m, from the camera's height over the
+  ground); its Near/Close cards within `foliage::FADE_AT` (150 m), dissolving into the base by a
+  dither that moves each frame (TAA blends it). Far tiles and groups stay merged silhouettes.
+  Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
+- **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
+- **Cost** (measured 2026-12-12 on a machine shared with three other lanes' games, so only the
+  quietest samples count): GPU time per frame, High, DC2 day 68: forest view 3.7 -> 5.2-5.5 ms,
+  wooded suburb 5.3 -> 5.7 ms; big82 city and near views unchanged (5.0-5.1, 4.4-4.5 ms). Frame time
+  is mostly at the 60 Hz cap or CPU-bound by the sim at 16x; see todo for the re-measure.
