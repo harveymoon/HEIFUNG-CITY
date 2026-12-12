@@ -677,8 +677,8 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   is what stays solid: crown cores, hedge bodies, cacti, far blobs.
 - **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, growing out and up,
   normals bent out of the crown, darker low and deep inside; a small dark core in each main lobe
-  (`lobe_core`, 36 triangles) so the gaps read as the crown's depth. Bands: the main core and a
-  quarter of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
+  (`lobe_core`, 36 triangles) so the gaps read as the crown's depth. Bands: the main core and three
+  quarters of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
   cards Near (320 m) or Close. Conifers: tiers of needle cards round a slim dark cone; palms and
   yuccas: frond cards; bushes, hedges and planters: shrub cards over a dark body (`trees::hedge`,
   `trees::shrub`, `Species::Bush` for every scrub bush). Far silhouettes (`trees::far`): a dark blob
