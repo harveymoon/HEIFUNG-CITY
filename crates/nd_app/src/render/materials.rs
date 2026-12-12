@@ -150,18 +150,32 @@ pub(super) fn surface_code(s: Surface) -> u32 {
 /// [r36-ground] Marks the city's `pbr_fragment` draws over a surface's set
 /// (byte 2 of [`surface_code`]): bits 0-1 the pattern ([`MARK_MULLIONS`]: a
 /// curtain wall's frame grid in metres; [`MARK_JOINTS`]: the slab set's own
-/// joints, drawn crisp so they survive the mips).
+/// joints, drawn crisp so they survive the mips), bit 2 [`MARK_STAINS`]
+/// (oil drips and tyre marks on flat paved ground), bit 3 [`MARK_SEALS`]
+/// (old asphalt's tar-sealed cracks and patches), bits 4-7 how wet it is
+/// (puddles in hollows: [`with_wetness`], set by `street_look::sync_wet_roads`).
 pub(super) fn surface_marks(s: Surface) -> u32 {
     use Surface::*;
     match s {
         Glass => MARK_MULLIONS,
         Paving | WornPaving => MARK_JOINTS,
+        Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
+        WornAsphalt => MARK_STAINS | MARK_SEALS,
         _ => 0,
     }
 }
 
 pub(super) const MARK_MULLIONS: u32 = 1;
 pub(super) const MARK_JOINTS: u32 = 2;
+pub(super) const MARK_STAINS: u32 = 4;
+pub(super) const MARK_SEALS: u32 = 8;
+
+/// [r36-ground] A surface's code with its wetness (0..1, in sixteenths) in
+/// the marks' top bits: the shader lays puddles in the ground's hollows.
+pub(super) fn with_wetness(code: u32, wet: f32) -> u32 {
+    let w = (wet.clamp(0.0, 1.0) * 15.0).round() as u32;
+    (code & !(0xF0 << 16)) | w << 20
+}
 
 /// [r36-tex] Register the city's copy of Bevy's `pbr_fragment` (the
 /// surfaces' anti-tiling and macro variation: `pbr_fragment_city.wgsl`)
@@ -452,7 +466,7 @@ mod tests {
 
     /// [r36-ground] The marks' WGSL (the noise, `nd_lines`, `nd_blob`,
     /// `nd_marks`) parses and validates with a fragment that calls it for
-    /// every mark, and the code carries each surface's marks.
+    /// every mark, and the code carries each surface's marks and wetness.
     #[test]
     fn the_marks_validate_and_ride_in_the_code() {
         let from = PBR_FRAGMENT_CITY.find("fn nd_hash(").expect("nd_hash");
@@ -477,8 +491,12 @@ mod tests {
         let marks = |s: Surface| (surface_code(s) >> 16) & 0xff;
         assert_eq!(marks(Surface::Glass), MARK_MULLIONS);
         assert_eq!(marks(Surface::Paving), MARK_JOINTS);
+        assert_eq!(marks(Surface::WornAsphalt), MARK_STAINS | MARK_SEALS);
         assert_eq!(marks(Surface::Brick), 0);
         assert_eq!(surface_code(Surface::Brick) >> 24, 0xA5);
+        let wet = with_wetness(surface_code(Surface::Asphalt), 1.0);
+        assert_eq!((wet >> 20) & 15, 15);
+        assert_eq!(with_wetness(wet, 0.0), surface_code(Surface::Asphalt));
     }
 
     /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to

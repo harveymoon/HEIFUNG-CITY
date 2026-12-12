@@ -455,7 +455,8 @@ pub(super) fn sync_lamp_pools(
 // ── wet roads ───────────────────────────────────────────────────────────────
 
 /// The street surfaces that get wet.
-const WET_SURFACES: [Surface; 5] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile];
+/// [r36-ground] And drives' pavers.
+const WET_SURFACES: [Surface; 6] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile, Surface::Pavers];
 /// Seconds (real) to soak through at full rain, and to dry.
 const WET_UP_S: f32 = 12.0;
 const DRY_S: f32 = 45.0;
@@ -484,8 +485,13 @@ pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Light
     let (dark, rough) = wet_look(key as f32 / 48.0);
     for s in WET_SURFACES {
         if let Some(mut m) = materials.get_mut(&mats.surface(s)) {
-            m.base_color = Color::linear_rgb(dark, dark, dark);
-            m.perceptual_roughness = rough;
+            // [r36-ground] On the sets' brightness gain (this set 1.0 and
+            // left the streets at two thirds of their tuned brightness).
+            let k = dark * super::materials::ALBEDO_GAIN;
+            m.base_color = Color::linear_rgb(k, k, k);
+            m.perceptual_roughness = rough * s.roughness_scale();
+            // [r36-ground] Puddles in the hollows as it gets wetter.
+            m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: super::materials::with_wetness(super::materials::surface_code(s), key as f32 / 48.0) };
         }
     }
 }
