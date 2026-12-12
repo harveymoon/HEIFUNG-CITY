@@ -391,11 +391,14 @@ def clump(cv, src, rng, leaves):
 
 # (cell name, source folder under textures_src, layout, seed)
 CELLS = [
-    ("broadleaf", "src_leaf_beech", lambda cv, s, r: spray(cv, s, r, 64, (0.12, 0.18)), 11),
-    ("oak", "src_leaf_oak", lambda cv, s, r: spray(cv, s, r, 58, (0.13, 0.19)), 12),
-    ("plane", "src_leaf_maple", lambda cv, s, r: spray(cv, s, r, 38, (0.17, 0.24)), 13),
-    ("birch", "src_leaf_birch", lambda cv, s, r: spray(cv, s, r, 90, (0.09, 0.13)), 14),
-    ("tropical", "src_leaf_glossy", lambda cv, s, r: spray(cv, s, r, 40, (0.16, 0.24)), 15),
+    # [r36-trees] (fix pass) Denser sprays (about half as many leaves
+    # again): at a card's 20-30 % coverage a crown of cards read thin and
+    # see-through from 60 m up (review r36-trees #7).
+    ("broadleaf", "src_leaf_beech", lambda cv, s, r: spray(cv, s, r, 100, (0.12, 0.18)), 11),
+    ("oak", "src_leaf_oak", lambda cv, s, r: spray(cv, s, r, 92, (0.13, 0.19)), 12),
+    ("plane", "src_leaf_maple", lambda cv, s, r: spray(cv, s, r, 58, (0.17, 0.24)), 13),
+    ("birch", "src_leaf_birch", lambda cv, s, r: spray(cv, s, r, 140, (0.09, 0.13)), 14),
+    ("tropical", "src_leaf_glossy", lambda cv, s, r: spray(cv, s, r, 62, (0.16, 0.24)), 15),
     ("conifer", "src_leaf_conifer", fir, 16),
     ("frond", "src_leaf_glossy", frond, 17),
     ("shrub", "src_leaf_small", lambda cv, s, r: clump(cv, s, r, 260), 18),

@@ -306,11 +306,11 @@ impl LeafCell {
     /// with its leaves) and shows leaves, never a hole.
     pub fn solid(self) -> ([f32; 2], f32) {
         match self {
-            LeafCell::Broadleaf => ([0.1208, 0.8931], 40.0),
-            LeafCell::Oak => ([0.3557, 0.8843], 30.0),
-            LeafCell::Plane => ([0.5920, 0.8101], 40.0),
-            LeafCell::Birch => ([0.8684, 0.8901], 27.0),
-            LeafCell::Tropical => ([0.1531, 0.3931], 28.0),
+            LeafCell::Broadleaf => ([0.1077, 0.8247], 40.0),
+            LeafCell::Oak => ([0.3835, 0.8032], 40.0),
+            LeafCell::Plane => ([0.6428, 0.7827], 40.0),
+            LeafCell::Birch => ([0.8674, 0.8726], 32.0),
+            LeafCell::Tropical => ([0.1580, 0.3716], 40.0),
             LeafCell::Conifer => ([0.3079, 0.2417], 2.0),
             LeafCell::Frond => ([0.6160, 0.3228], 21.0),
             LeafCell::Shrub => ([0.8733, 0.3794], 40.0),
@@ -478,8 +478,9 @@ impl Sizes {
         // [r36-trees] (fix pass) A small crown (a garden's, a street's) a
         // few more: at the reference view (60 m up) they read thinner than
         // the old solid crowns.
-        let n_inner = (11.0 * rx + (8.0 - 2.0 * rx).max(0.0)).clamp(20.0, 48.0);
-        Self { inner: (0.6 * rx).clamp(1.0, 3.4), outer: (0.3 * rx).clamp(0.8, 1.8), n_inner, n_outer: (34.0 * rx).clamp(14.0, 200.0) }
+        let n_inner = (11.0 * rx + (24.0 - 6.0 * rx).max(0.0)).clamp(20.0, 48.0);
+        let n_outer = (34.0 * rx + (40.0 - 13.0 * rx).max(0.0)).clamp(14.0, 200.0);
+        Self { inner: (0.6 * rx).clamp(1.2, 3.4), outer: (0.3 * rx).clamp(0.8, 1.8), n_inner, n_outer }
     }
     /// A shrub of radius `rx` (smaller cards).
     fn shrub(rx: f32) -> Self {
@@ -587,14 +588,17 @@ fn leafy_core(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCe
 }
 
 /// [r36-trees] (resumed) A lobe's core: a six-sided ellipsoid at about
-/// half the lobe, well inside its cards (36 triangles), in the leaves'
+/// 0.5-0.56 x the lobe, inside its cards (36 triangles), in the leaves'
 /// colour shaded (the crown's depth, not black: a near-black core showed
 /// through the cards as a faceted blob), never under `floor` (a short,
 /// wide crown's lobes reach the ground).
 fn lobe_core(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
     // (A small crown's core a little bigger: from across a garden its few
     // cards alone read as a twig.)
-    let k = if lb.rx < 1.5 { 0.55 } else { 0.42 };
+    // (fix pass) Leafy now, a core can fill more of its lobe: past the
+    // crossfade a crown is its base alone, and over a small core the base
+    // cards read as a few loose sprays.
+    let k = 0.5 + 0.06 * ((3.0 - lb.rx) / 1.5).clamp(0.0, 1.0);
     let (rx, ry) = (lb.rx * k, lb.ry * k);
     let rot = lb.c.x * 0.37 + lb.c.z * 0.61;
     let rings: Vec<Vec<Vec3>> = [-0.9f32, -0.1, 0.7, 0.999]
@@ -1669,5 +1673,4 @@ mod tests {
             }
         }
     }
-
 }
