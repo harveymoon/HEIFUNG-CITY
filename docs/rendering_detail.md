@@ -646,11 +646,32 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   highest at noon towards +z. `sun_elev` is the one place the renderer asks how high the sun is. The
   sim's hours and solar output (`nd_sim::power::sun_direction`) are unchanged.
 - **Sky** (`render/sky.rs` `DaySky`): single scattering (Rayleigh, Mie haze by climate, ozone) over a
-  round earth, tabulated (40 elevations x 24 angles from the sun) each time the sun moves about 0.2
-  degrees. It paints the dome, gives the sun's colour and strength through the air, the horizon the
-  fog fades into (aerial perspective) and the shade's fill. Overcast (cloud over 0.72, rain) greys it
-  and takes most of the sun. The night's dome (palette `sky`/`fog`, the light-pollution band) is laid
-  over it. The palette's `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+  round earth, tabulated (40 elevations x 24 angles from the sun). [r36-light2] The table depends only on
+  the sun's height (`SkyTable`, one per 1/150 of its elevation sine, about 0.4 degrees near the horizon):
+  `daylight.rs` `SkyTables` keeps every table it has built (a day is about 180 per haze), builds new ones
+  on the task pool ahead of the sun and blends the two either side of it, so the sky moves smoothly and
+  the 1.8 ms build never lands on the main thread (it was a hitch several times a second at 64x and up).
+  It paints the dome, gives the sun's colour and strength through the air, the horizon the fog fades
+  into (aerial perspective) and the shade's fill. A twilight gain (`twilight_gain`, up to 2.5x once the
+  sun is down) stands in for the light scattered more than once, which is most of the blue hour's sky.
+  The night's dome (palette `sky`/`fog`, the light-pollution band) is laid over it. The palette's
+  `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+- **Cloud and rain** [r36-light2] (`daylight.rs` `overcast_of`, `sun_through_cloud`): the sky greys
+  smoothly from a cover of 0.3 to a full deck at 0.92 (the Temperate average of 0.51 is about a third
+  grey), and any rain or snow means a deck of at least 0.8. The overcast is a cool grey three times as
+  bright overhead as at the horizon, with a brighter, warmer patch where the sun is behind a thin deck
+  (`sky.rs` `overcast_over`). The direct sun falls to under a tenth under a full deck (shadows fade
+  rather than switch off); the sun's glare dims with it; broken cloud's moving shadows are `clouds.rs`.
+  Before, greying began at 0.72 and light rain fell from a clear blue sky in full sun.
+- **Sun and moon** [r36-light2]: one directional light does both; the sun fades out over its last few
+  degrees (elevation sine 0.08 to 0.02) and the moon in below (0.02 to -0.06), so the swap happens at
+  nothing; the dome's glare goes from the sun's colour to an afterglow orange as it sets, and the moon's
+  halo comes in only once the glare has moved to the moon.
+- **Exposure** [r36-light2] (`daylight.rs` `adapt_ev`, applied in `look.rs` `grade`): the camera opens up
+  for a dim scene as an eye or a camera does, half the drop in light under 5,000 lux on open ground, at
+  most 1.5 stops, fading out as the twilight ends (night keeps its tuned look). A clear day is unchanged;
+  sunset and dusk come out about as bright as the old palette dusk (they had gone much darker with
+  r36-light), a grey day a little brighter than the light it lost.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
 - **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;

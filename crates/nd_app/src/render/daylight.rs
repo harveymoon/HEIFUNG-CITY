@@ -193,9 +193,13 @@ pub(super) fn update_daylight(
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<SunTag>>,
     mut fog: Query<&mut DistanceFog>,
     mut sky_look: ResMut<sky::SkyLook>,
-    mut day_cache: Local<Option<(i64, std::sync::Arc<sky::DaySky>)>>,
+    mut tables: Local<SkyTables>,
 ) {
     let _t = crate::frame_stats::span("update_daylight");
+    // [r36-light2] A sky table finished off the main thread: draw with it.
+    if tables.collect() {
+        state.daylight_key = None;
+    }
     let pal = &assets.palette;
     let t = lighting.shown_hour(&sim.world.clock) / 24.0;
     // Quantised to 1/4096 of a day (about 20 sim seconds, a 0.09 degree
@@ -218,29 +222,26 @@ pub(super) fn update_daylight(
     let night = 1.0 - daylight;
     // [r36-light] An overcast hides the sun and greys the sky; broken
     // cloud leaves the sun (its shadows move over the city, `clouds`).
-    let overcast = smoothstep(0.72, 1.0, cover).max(0.7 * precip);
+    let overcast = overcast_of(cover, precip);
 
-    // [r36-light] The clear sky and the sun through it, for this sun
-    // (rebuilt when the sun moves about 0.4 degrees).
-    let haze = haze_scatter(climate) * (1.0 + 2.0 * precip);
-    let day = if elev > -0.2 {
-        let key = (elev * 150.0).round() as i64 * 1_000_000 + (haze * 1e7).round() as i64 * 100 + (overcast * 40.0).round() as i64 + ((sun_now.x.atan2(sun_now.z) * 60.0).round() as i64) * 1_000_000_000;
-        match day_cache.as_ref() {
-            Some((k, d)) if *k == key => Some(d.clone()),
-            _ => {
-                let d = std::sync::Arc::new(sky::DaySky::new(sun_now, haze, SUN_TOP / 1000.0 * SKY_GAIN, overcast));
-                *day_cache = Some((key, d.clone()));
-                Some(d)
-            }
-        }
-    } else {
-        None
-    };
+    // [r36-light2] The clear sky and the sun through it, for this sun: the
+    // two tables either side of its height, blended (the tables are kept
+    // and built off the main thread, `SkyTables`), so the sky moves on
+    // smoothly instead of in steps and never stalls the frame.
+    let precip_q = (precip * 8.0).round() as i32;
+    let haze_key = climate_ix * 16 + precip_q;
+    let haze = haze_scatter(climate) * (1.0 + 2.0 * precip_q as f32 / 8.0);
+    let day = (elev > -0.2).then(|| {
+        let f = elev * ELEV_STEPS;
+        let k = f.floor() as i32;
+        let table = tables.blended(k, f - k as f32, haze_key, haze);
+        std::sync::Arc::new(sky::DaySky::from_table(table, sun_now, overcast, twilight_gain(elev)))
+    });
     let through = day.as_ref().map_or([0.0; 3], |d| d.sun_through);
     let through_max = through[0].max(through[1]).max(through[2]).max(1e-6);
     let sun_tint = [through[0] / through_max, through[1] / through_max, through[2] / through_max];
     // The sun's light at the ground, lux (the overcast takes most of it).
-    let sun_lux = SUN_TOP * sky::lum3(through) * (1.0 - 0.88 * overcast);
+    let sun_lux = SUN_TOP * sky::lum3(through) * sun_through_cloud(overcast);
 
     // Moonlight plus the city's own glow off the haze: night stays night
     // (the sky is dark, the shadows soft and blue) but streets read.
@@ -252,8 +253,17 @@ pub(super) fn update_daylight(
     // Sodium orange under neon magenta, as the haze over a big city at night.
     let glow_color = [0.26, 0.10, 0.22];
     // The sun while it is up; the moon (a fixed high light) once it is down.
-    let use_sun = elev > 0.02;
-    let (light_color, light_lux, light_dir) = if use_sun { (sun_tint, sun_lux, sun_now) } else { (pal.moon, moon_lux.max(sun_lux), Vec3::new(0.4, 0.75, -0.5).normalize()) };
+    // [r36-light2] One light does both, so it cannot blend direction: the
+    // sun fades out over its last few degrees and the moon in below the
+    // horizon, both through nothing at the switch (the sky's light carries
+    // the scene there). It used to swap a few hundred lux of orange sun
+    // for 500 lux of blue moon pointing elsewhere in one frame.
+    let use_sun = elev > SUN_MOON_SWITCH;
+    let (light_color, light_lux, light_dir) = if use_sun {
+        (sun_tint, sun_lux * smoothstep(SUN_MOON_SWITCH, SUN_MOON_SWITCH + 0.06, elev), sun_now)
+    } else {
+        (pal.moon, moon_lux * smoothstep(SUN_MOON_SWITCH, SUN_MOON_SWITCH - 0.08, elev), Vec3::new(0.4, 0.75, -0.5).normalize())
+    };
     for (mut light, mut tf) in &mut sun {
         light.color = Color::linear_rgb(light_color[0], light_color[1], light_color[2]);
         light.illuminance = light_lux;
@@ -289,8 +299,11 @@ pub(super) fn update_daylight(
     let fill = day.as_ref().map_or([0.0; 3], |d| d.fill);
     let sun_on_ground = sun_lux * elev.max(0.0) / 1000.0 / std::f32::consts::PI;
     let ground = [0, 1, 2].map(|i| GROUND_ALBEDO * (sun_on_ground * sun_tint[i] + fill[i] * std::f32::consts::PI * 0.5) + fog_c[i] * 0.35 * night);
-    let glare_k = 0.35 * daylight + 0.9 * (1.0 - smoothstep(0.0, 0.22, elev.abs())) * 0.8 + 0.04 * night;
-    let glare_c = if use_sun { sun_tint } else { pal.moon };
+    // [r36-light2] The glare round the sun dims under cloud, and its colour
+    // goes from the sun's own to the afterglow's as it sets (it was the
+    // moon's blue from the switch on, a pop in the sky at sunset).
+    let glare_k = (0.35 * daylight + 0.9 * (1.0 - smoothstep(0.0, 0.22, elev.abs())) * 0.8 + 0.04 * night) * (1.0 - 0.85 * overcast);
+    let glare_c = lerp3(AFTERGLOW, sun_tint, smoothstep(0.0, 0.03, elev));
     let next = sky::SkyLook {
         zenith,
         horizon: fog_c,
@@ -303,8 +316,10 @@ pub(super) fn update_daylight(
         daylight,
         day,
         night: night_dome,
-        halo: pal.moon.map(|c| c * 0.04 * night * (!use_sun) as u8 as f32),
+        // The moon's halo once the dome's glare has left the sun for it.
+        halo: pal.moon.map(|c| c * 0.04 * night * (elev <= -0.2) as u8 as f32 * smoothstep(-0.2, -0.3, elev)),
         ground,
+        adapt_ev: adapt_ev(sun_lux * elev.max(0.0) + std::f32::consts::PI * sky::lum3(fill) * 1000.0, elev),
         version: sky_look.version + 1,
     };
     *sky_look = next;
@@ -346,6 +361,140 @@ pub(super) fn update_daylight(
     }
 }
 
+/// [r36-light2] How overcast the sky is drawn, `0..1`, for the sim's cloud
+/// cover and what falls (`0..1`): greying begins with broken cloud and
+/// rises smoothly to a full deck (the climate's average cover of about 0.5
+/// a third of the way); rain or snow, from the first drop, means a deck
+/// overhead (at least 0.8, a full one as it falls harder: at 0.6 the
+/// light rain still fell from a half-blue sky in half sun). Before,
+/// greying began at 0.72 and light rain fell from a clear blue sky.
+pub(super) fn overcast_of(cover: f32, precip: f32) -> f32 {
+    let deck = smoothstep(0.3, 0.92, cover);
+    let rain = smoothstep(0.0, 0.015, precip) * (0.8 + 0.2 * smoothstep(0.0, 0.5, precip));
+    deck.max(rain)
+}
+
+/// [r36-light2] The share of the direct sun that gets through an overcast
+/// of `o`: broken cloud's own shadows (`clouds`) do the rest; a full deck
+/// lets through under a tenth, enough for faint soft shadows.
+pub(super) fn sun_through_cloud(o: f32) -> f32 {
+    1.0 - 0.92 * o.clamp(0.0, 1.0)
+}
+
+/// [r36-light2] Light on open ground (lux) down to which the camera keeps
+/// the exposure the clear day was tuned at (a clear afternoon is about
+/// 5,000, noon about 10,000).
+const ADAPT_FROM_LUX: f32 = 5_000.0;
+/// [r36-light2] The most it opens up, stops (more blew out the lamp-lit
+/// walls at dusk).
+const ADAPT_MAX: f32 = 1.5;
+
+/// [r36-light2] How many stops the camera opens up for a scene lit by
+/// `lux` on open ground with the sun at `elev`: half the drop under
+/// [`ADAPT_FROM_LUX`] (a camera, like the eye, adapts but not all the way,
+/// so a grey day and a sunset read darker than day but not murky), at most [`ADAPT_MAX`],
+/// fading out as the twilight ends (the night keeps its tuned look: lamps
+/// and neon in the dark). Before, dusk was a whole lot darker than the old
+/// palette dusk, and a grey day as dark as the light it lost.
+pub(super) fn adapt_ev(lux: f32, elev: f32) -> f32 {
+    (0.5 * (ADAPT_FROM_LUX / lux.max(1.0)).log2()).clamp(0.0, ADAPT_MAX) * smoothstep(-0.22, -0.1, elev)
+}
+
+/// [r36-light2] Light scattered more than once, which the single-scattering
+/// table leaves out: small by day, but most of the sky's light once the sun
+/// is down (the blue hour's sky was half as bright as a real one, and dusk
+/// went dark too early beside the old palette dusk).
+fn twilight_gain(elev: f32) -> f32 {
+    1.0 + 1.5 * smoothstep(0.08, -0.1, elev)
+}
+
+/// [r36-light2] The glare's colour round a sun just set (the afterglow).
+const AFTERGLOW: [f32; 3] = [1.0, 0.45, 0.15];
+
+/// [r36-light2] The sun's elevation (sine) where the one directional light
+/// changes from the sun to the moon.
+const SUN_MOON_SWITCH: f32 = 0.02;
+
+/// [r36-light2] Sky tables per unit of the sun's elevation sine (one
+/// every 0.4 degrees near the horizon).
+const ELEV_STEPS: f32 = 150.0;
+
+/// [r36-light2] The clear-sky tables built so far, by (elevation step,
+/// haze key), and the ones being built on the task pool. A table is about
+/// 1.8 ms of work: building one on the main thread every time the sun moved
+/// a step was a hitch several times a second at 64x and over (r36-light's
+/// review); a day's tables are kept, so later days build none.
+#[derive(Default)]
+pub(super) struct SkyTables {
+    built: std::collections::HashMap<(i32, i32), std::sync::Arc<sky::SkyTable>>,
+    pending: Vec<((i32, i32), bevy::tasks::Task<sky::SkyTable>)>,
+}
+
+impl SkyTables {
+    /// At most this many tables are kept (a day is about 180 per haze).
+    const KEEP: usize = 1200;
+
+    /// Take in the finished builds; true if there were any.
+    fn collect(&mut self) -> bool {
+        let mut any = false;
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending[i].1.is_finished() {
+                let (key, task) = self.pending.swap_remove(i);
+                let t = bevy::tasks::block_on(task);
+                self.built.insert(key, std::sync::Arc::new(t));
+                any = true;
+            } else {
+                i += 1;
+            }
+        }
+        any
+    }
+
+    fn spawn(&mut self, key: (i32, i32), haze: f32) {
+        if self.built.contains_key(&key) || self.pending.iter().any(|(k, _)| *k == key) || self.pending.len() >= 4 {
+            return;
+        }
+        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { sky::SkyTable::build(key.0 as f32 / ELEV_STEPS, haze, SUN_TOP / 1000.0 * SKY_GAIN) });
+        self.pending.push((key, task));
+    }
+
+    /// The table for step `k` (built here if it is far from any built one:
+    /// a jump of the hour; else the nearest built while it is on its way).
+    fn get(&mut self, k: i32, hz: i32, haze: f32) -> std::sync::Arc<sky::SkyTable> {
+        if let Some(t) = self.built.get(&(k, hz)) {
+            return t.clone();
+        }
+        for d in 1..=2 {
+            for kk in [k - d, k + d] {
+                if let Some(t) = self.built.get(&(kk, hz)).cloned() {
+                    self.spawn((k, hz), haze);
+                    return t;
+                }
+            }
+        }
+        // Built here instead: drop a build of it already on its way.
+        self.pending.retain(|(key, _)| *key != (k, hz));
+        if self.built.len() > Self::KEEP {
+            self.built.clear();
+        }
+        let t = std::sync::Arc::new(sky::SkyTable::build(k as f32 / ELEV_STEPS, haze, SUN_TOP / 1000.0 * SKY_GAIN));
+        self.built.insert((k, hz), t.clone());
+        t
+    }
+
+    /// The sky for elevation step `k` plus `frac` of the next, and the
+    /// neighbours started ahead (the sun goes either way past noon).
+    fn blended(&mut self, k: i32, frac: f32, hz: i32, haze: f32) -> sky::SkyTable {
+        let a = self.get(k, hz, haze);
+        let b = self.get(k + 1, hz, haze);
+        for kk in [k + 2, k - 1] {
+            self.spawn((kk, hz), haze);
+        }
+        sky::SkyTable::blend(&a, &b, frac)
+    }
+}
+
 /// [r36-light] The flat fill by day (cd/m², times the camera's exposure):
 /// light bounced off the sunlit street and the walls opposite. It was 420
 /// and drowned the sky's blue in the shade with a flat grey.
@@ -360,4 +509,63 @@ const NIGHT_GROUND_FILL: f32 = 0.012;
 fn night_ground_fill() -> f32 {
     static K: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     NIGHT_GROUND_FILL * *K.get_or_init(|| std::env::var("ND_NIGHT_GROUND").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.0, 10.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r36-light2] The overcast rises smoothly with the cover, the
+    /// climate's average cover is partly grey, and rain never falls from a
+    /// clear sky.
+    #[test]
+    fn the_overcast_follows_cover_and_rain() {
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let c = i as f32 / 100.0;
+            let o = overcast_of(c, 0.0);
+            assert!(o >= last && o - last < 0.05, "smooth at {c}: {last} -> {o}");
+            last = o;
+        }
+        assert!(overcast_of(0.2, 0.0) < 0.01, "fair weather is clear");
+        let avg = overcast_of(0.51, 0.0);
+        assert!(avg > 0.2 && avg < 0.5, "the average cover partly grey: {avg}");
+        assert!(overcast_of(0.6, 0.02) >= 0.8, "light rain under a deck");
+        assert!(overcast_of(0.95, 0.9) > 0.95);
+        assert!(sun_through_cloud(0.0) == 1.0 && sun_through_cloud(0.6) < 0.5 && sun_through_cloud(1.0) < 0.1);
+    }
+
+    /// [r36-light2] The camera opens up for dimmer scenes, by half the
+    /// drop, at most two stops, and not at night.
+    #[test]
+    fn the_exposure_adapts_partly() {
+        assert_eq!(adapt_ev(10_000.0, 0.8), 0.0, "noon as tuned");
+        assert_eq!(adapt_ev(ADAPT_FROM_LUX, 0.4), 0.0);
+        assert!((adapt_ev(ADAPT_FROM_LUX / 4.0, 0.8) - 1.0).abs() < 1e-4, "a quarter of the light: one stop");
+        assert_eq!(adapt_ev(10.0, 0.0), ADAPT_MAX);
+        assert_eq!(adapt_ev(1.0, -0.5), 0.0, "night keeps its look");
+        assert!(adapt_ev(1.0, -0.15) > 0.3 && adapt_ev(1.0, -0.15) < ADAPT_MAX, "fading out through the twilight");
+    }
+
+    /// [r36-light2] The sky's tables blend, a missing table stands in with
+    /// its built neighbour while it is built off the main thread, and a far
+    /// one (a jump of the hour) is built at once.
+    #[test]
+    fn sky_tables_blend_and_build_ahead() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let haze = haze_scatter(nd_sim::Climate::Temperate);
+        let (a, b) = (sky::SkyTable::build(0.2, haze, 1.0), sky::SkyTable::build(0.3, haze, 1.0));
+        assert_eq!(sky::SkyTable::blend(&a, &b, 0.0), a);
+        assert_eq!(sky::SkyTable::blend(&a, &b, 1.0), b);
+        let mut t = SkyTables::default();
+        let first = t.get(30, 0, haze);
+        assert_eq!(t.built.len(), 1, "nothing near: built at once");
+        let next = t.get(31, 0, haze);
+        assert!(std::sync::Arc::ptr_eq(&first, &next), "the neighbour stands in");
+        assert_eq!(t.pending.len(), 1, "31 on its way");
+        while !t.collect() {
+            std::thread::yield_now();
+        }
+        assert!(t.built.contains_key(&(31, 0)));
+    }
 }

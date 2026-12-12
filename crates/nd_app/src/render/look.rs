@@ -623,7 +623,7 @@ impl ToneCurve {
 /// balance follows the sun down), a little midtone contrast, highlights
 /// eased off; cooler at night with the neon's saturation kept. `photo`
 /// is photo mode's preset: a touch more contrast and colour.
-pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> ColorGrading {
+pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, adapt_ev: f32, photo: bool) -> ColorGrading {
     let night = 1.0 - daylight;
     let clear_day = daylight * (1.0 - overcast);
     let p = if photo { 1.0 } else { 0.0 };
@@ -631,7 +631,9 @@ pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, photo: bool) -> 
         global: ColorGradingGlobal {
             // A quarter stop up by clear day: beside the reference the
             // ACES curve left sunlit afternoons a touch dark.
-            exposure: 0.25 * clear_day,
+            // [r36-light2] Plus the camera opening up for a dimmer scene (a
+            // grey day, the low sun, the twilight: `SkyLook::adapt_ev`).
+            exposure: 0.25 * clear_day + adapt_ev,
             temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
@@ -671,7 +673,7 @@ fn sync_grade(
     flags: Res<crate::ui::UiFlags>,
     mut cams: Query<(Entity, &OrbitCamera, &Projection, &mut Tonemapping, Option<&mut ColorGrading>, &mut Bloom, Option<&mut DepthOfField>)>,
     mode: Res<crate::camera::CameraMode>,
-    mut last: Local<Option<(i32, i32, i32, bool, bool, ToneCurve)>>,
+    mut last: Local<Option<(i32, i32, i32, i32, bool, bool, ToneCurve)>>,
 ) {
     let Ok((cam, orbit, proj, mut tone, grading, mut bloom, dof)) = cams.single_mut() else { return };
     let photo = flags.photo_mode;
@@ -696,7 +698,7 @@ fn sync_grade(
     }
     let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
     let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
-    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, photo, lighting.heat, lighting.tone);
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (look.adapt_ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
     if *last == Some(key) && grading.is_some() {
         return;
     }
@@ -705,7 +707,7 @@ fn sync_grade(
     if *tone != want {
         *tone = want;
     }
-    let g = grade(look.daylight, low_sun, overcast, photo);
+    let g = grade(look.daylight, low_sun, overcast, look.adapt_ev, photo);
     match grading {
         Some(mut c) => *c = g,
         None => {
@@ -1186,12 +1188,12 @@ mod tests {
     /// by day.
     #[test]
     fn the_grade_follows_the_hour() {
-        let noon = grade(1.0, 0.0, 0.0, false);
-        let evening = grade(1.0, 1.0, 0.0, false);
-        let night = grade(0.0, 0.0, 0.0, false);
+        let noon = grade(1.0, 0.0, 0.0, 0.0, false);
+        let evening = grade(1.0, 1.0, 0.0, 0.5, false);
+        let night = grade(0.0, 0.0, 0.0, 0.0, false);
         assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature > 0.0);
         assert!(night.global.temperature < 0.0);
-        assert!(grade(1.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
+        assert!(grade(1.0, 0.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
         assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
         assert_eq!(ToneCurve::default(), ToneCurve::Aces);
         assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));
