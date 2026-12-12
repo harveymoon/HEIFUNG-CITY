@@ -646,11 +646,32 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   highest at noon towards +z. `sun_elev` is the one place the renderer asks how high the sun is. The
   sim's hours and solar output (`nd_sim::power::sun_direction`) are unchanged.
 - **Sky** (`render/sky.rs` `DaySky`): single scattering (Rayleigh, Mie haze by climate, ozone) over a
-  round earth, tabulated (40 elevations x 24 angles from the sun) each time the sun moves about 0.2
-  degrees. It paints the dome, gives the sun's colour and strength through the air, the horizon the
-  fog fades into (aerial perspective) and the shade's fill. Overcast (cloud over 0.72, rain) greys it
-  and takes most of the sun. The night's dome (palette `sky`/`fog`, the light-pollution band) is laid
-  over it. The palette's `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+  round earth, tabulated (40 elevations x 24 angles from the sun). [r36-light2] The table depends only on
+  the sun's height (`SkyTable`, one per 1/150 of its elevation sine, about 0.4 degrees near the horizon):
+  `daylight.rs` `SkyTables` keeps every table it has built (a day is about 180 per haze), builds new ones
+  on the task pool ahead of the sun and blends the two either side of it, so the sky moves smoothly and
+  the 1.8 ms build never lands on the main thread (it was a hitch several times a second at 64x and up).
+  It paints the dome, gives the sun's colour and strength through the air, the horizon the fog fades
+  into (aerial perspective) and the shade's fill. A twilight gain (`twilight_gain`, up to 2.5x once the
+  sun is down) stands in for the light scattered more than once, which is most of the blue hour's sky.
+  The night's dome (palette `sky`/`fog`, the light-pollution band) is laid over it. The palette's
+  `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
+- **Cloud and rain** [r36-light2] (`daylight.rs` `overcast_of`, `sun_through_cloud`): the sky greys
+  smoothly from a cover of 0.3 to a full deck at 0.92 (the Temperate average of 0.51 is about a third
+  grey), and any rain or snow means a deck of at least 0.8. The overcast is a cool grey three times as
+  bright overhead as at the horizon, with a brighter, warmer patch where the sun is behind a thin deck
+  (`sky.rs` `overcast_over`). The direct sun falls to under a tenth under a full deck (shadows fade
+  rather than switch off); the sun's glare dims with it; broken cloud's moving shadows are `clouds.rs`.
+  Before, greying began at 0.72 and light rain fell from a clear blue sky in full sun.
+- **Sun and moon** [r36-light2]: one directional light does both; the sun fades out over its last few
+  degrees (elevation sine 0.08 to 0.02) and the moon in below (0.02 to -0.06), so the swap happens at
+  nothing; the dome's glare goes from the sun's colour to an afterglow orange as it sets, and the moon's
+  halo comes in only once the glare has moved to the moon.
+- **Exposure** [r36-light2] (`daylight.rs` `adapt_ev`, applied in `look.rs` `grade`): the camera opens up
+  for a dim scene as an eye or a camera does, half the drop in light under 5,000 lux on open ground, at
+  most 1.5 stops, fading out as the twilight ends (night keeps its tuned look). A clear day is unchanged;
+  sunset and dusk come out about as bright as the old palette dusk (they had gone much darker with
+  r36-light), a grey day a little brighter than the light it lost.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
 - **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;
@@ -661,6 +682,79 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
 - **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
   shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
   down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).
+
+## Ground detail and grit [r36-ground]
+
+**Near ground detail** (`nd_procgen::ground_detail`, `render/ground_detail.rs`). Whatever draws ground
+(a building chunk's layer, a park, the vacant lots, the streets in 64 m cells) collects its detail
+*sites* when it is built: flat Lawn, green lot ground (green by hue, as the ground shader sorts it),
+Mulch beds, Soil plots, Gravel, the soft back edge and gutter strip of pavements that carry the
+weathering channel (with their wear), the lawns' outlines, and the tree crowns over the ground. The
+sites ride on a holder entity tagged like the drawing, so they go when it is redrawn. Each frame the
+holders within the tier's reach (Low 70 m at half density, Medium 110 m at 3/4, High 150 m) are built
+on the async pool, nearest first (two starts a frame, four jobs at most), and dropped past 1.3x the
+reach or with the eye over 260 m. What grows, at real scale: lawn tufts about two a square metre
+(more where worn; a watered lawn thins less with the climate), rosette weeds and daisies, rough grass
+and seed heads on verges and lots, long grass along lawn borders and on home and park lawns some
+flower borders, flower drifts in beds (geranium, marigold, lavender, rose, salvia, alyssum, petunia,
+coreopsis at their real heights and head sizes), leaf litter under crowns (most in parks), kerb weeds
+hugging the soft edge and the gutter by the street's wear, pots with flowers, a bird bath or a gnome
+by a home's beds, pallets and drums on industrial gravel. Nothing grows under hard ground laid over
+the lawn in the same drawing (paths, drives, patios, decks, sand pits: `Sites::covers`, the hard flat
+triangles that touch soft ground, checked per plant root). On snowed ground (`is_snow`: pale and
+grey, as `climate::snow_cover` leaves it) no flowers or props, a third of the tufts, in the climate's
+dry weed colour. The Settings' Nature detail rules it too: Off draws none, Low half as dense. Every
+pick is a hash of position (same sites, same mesh). One material: vertex colours, no shadows cast, and a vertex shader (main and prepass)
+that sways each plant in the sim's wind by the square of its height and sinks it into the ground over
+the last 40% of the reach, so the band fades instead of popping. Its clock is Bevy's `globals.time`
+(the prepass has globals at binding 1, declared in `ground_detail.rs`) and the eye the view's; the
+material's uniform (wind direction, strength, reach) is rewritten only when it changes. `status.render.ground_detail` has
+`holders`, `built`, `triangles`, `building`. Cost: about 0.5-0.95 M small triangles built round the
+eye on a suburb at High (0.15-0.3 M at Low). Measured (fix pass, no vsync, GPU timestamps): about
+0.4 ms of GPU on big82 at High (paired captures, detail on/off), near nothing on dc2; the frame time
+follows the CPU (the render is CPU-bound near 15 ms here). Raw numbers:
+`Q:/BUILD_CACHE/Heifung_District/runs/r36-ground/perf_fixpass.txt`.
+
+**Marks over the surface sets** (the city `pbr_fragment`, byte 2 of the tagged surface code,
+`materials::surface_marks`): Glass gets a dark anodised frame grid (mullions 1.5 m, transoms 3 m, 6 cm
+wide) since the glazing set has none (every Glass, as the procedural Glass texture before r36-tex: on a
+house window it reads as a sash frame; a parked car's window can get a line); Paving gets its slab set's joints drawn crisp so they survive the
+mips; flat Asphalt, Pavers and Concrete get oil drips (2.6 m cells) and faint tyre streaks (14 m
+cells), more on worn kinds; WornAsphalt (chosen by road wear) adds newer-asphalt patches and glossy
+tar-sealed cracks. Bits 4-7 hold the wetness, which `street_look::sync_wet_roads` writes as the rain
+soaks in: standing water in the hollows of a noise height (about a fifth of flat ground at full wet),
+dark, mirror-smooth, with the normal map stilled. The street crack mesh (`nights.rs`) adds oil down
+each lane over the last 4-10 m before a junction, by road wear. Dirt and moss at wall bases are
+r12-grime's rising damp and moss. Line patterns fade to their mean where finer than a pixel. Junction
+oil goes only on the lanes that wait there (forward lanes at end b, backward at end a).
+
+**Street brightness.** `sync_wet_roads` writes the street sets' base colour (Asphalt, WornAsphalt,
+Paving, WornPaving, Tactile, Pavers) every time the wetness changes, and on the first frame. Before
+r36-ground it wrote 1.0 dry, so streets sat at 1.0 while every other set has `ALBEDO_GAIN` (1.45), and
+r36-tex and r36-light were judged with them so. Since r36-ground they are at 1.45 dry too (wet: darker
+from there), on purpose: dry streets read about 16% brighter on screen (a road crop's mean luma 58 to
+68), weathered grey asphalt (albedo ~0.12-0.15) rather than near-black fresh tar, closer to the
+Cities: Skylines II reference, and the oil, patches and seals only read on the lighter grey.
+
+**Lawns from far off.** A mown lawn (`ground_blend`, kind lawn) has stripes: 0.9 m bands one way or the
+other in each ~28 m plot (warped edges), +-7.5%, fading where a band is finer than a couple of pixels:
+they still read from 60-140 m up, where the near detail is gone. A lawn counts as green in the ground
+blend unless its colour reads as snow or has gone brown (hue under ~35 degrees).
+
+**Decided:** kept wild trees (`terrain/forest.rs` `ground_ok`) do not stand on Gravel or Sand (gravel
+drives, pitches, yards, beaches): on purpose, as a tree in a drive or on a beach is wrong. Flowers are
+modelled geometry (no CC0 flower set added: the texture budget is left to the leaf atlases).
+  [r36-light2] The back-off after a step down that bought nothing (90 s, doubling to 12 min) is
+  forgotten on a city load, a very different view (400 m away or twice the distance) or a step that
+  paid.
+- **Cost** [r36-light2 re-measure, 2026-12-12]: DC2 day 68 and the big city, High/Medium/Low/Auto at 1x
+  and 16x, 3 runs each, builds alternated (before round 36, before r36-light, main 52e036a7, this lane):
+  all within the run-to-run spread (median differences -12% to +14%, a few +20-40% outliers when another
+  lane's game held the GPU at 99%). `frame_stats` per system: no lighting system (`update_daylight`,
+  `sync_grade`, `throttle`) shows among the costly ones; the frame is `sync_citizens` + `cit_figures`
+  (~12-20 ms on DC2). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
+  map (Low measured no slower than before round 36's 1024). Raw numbers:
+  Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
 
 ## Trees: leaf cards [r36-trees]
 

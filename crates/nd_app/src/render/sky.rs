@@ -68,6 +68,9 @@ pub(super) struct SkyLook {
     /// [r36-light] The ground as the sky's light sees it from above: what
     /// reflections and the shade's fill take from below the horizon.
     pub ground: [f32; 3],
+    /// [r36-light2] Stops the camera opens up by, as an eye or a camera
+    /// adapts to a dimmer scene (`daylight::adapt_ev`): the grade's.
+    pub adapt_ev: f32,
     /// Bumped on every change so the dome is repainted.
     pub version: u64,
 }
@@ -75,7 +78,7 @@ pub(super) struct SkyLook {
 impl Default for SkyLook {
     fn default() -> Self {
         let n = [[0.01, 0.01, 0.03], [0.05, 0.045, 0.06], [0.05, 0.045, 0.06]];
-        Self { zenith: n[0], horizon: n[1], glow: n[2], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, day: None, night: n, halo: [0.0; 3], ground: [0.02; 3], version: 0 }
+        Self { zenith: n[0], horizon: n[1], glow: n[2], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, day: None, night: n, halo: [0.0; 3], ground: [0.02; 3], adapt_ev: 0.0, version: 0 }
     }
 }
 
@@ -202,6 +205,50 @@ fn scatter(d: Vec3, sun: Vec3, haze: f32) -> [f32; 3] {
     sum
 }
 
+/// [r36-light2] The clear sky's table for one height of the sun, with the
+/// sun at azimuth 0 (the table only depends on the sun's elevation: its
+/// columns are angles round from the sun), plus the sun's light through the
+/// air. The expensive part (about 1.8 ms): `update_daylight` keeps the ones
+/// it has built, builds new ones off the main thread and blends the two
+/// either side of the sun's height, so the sky moves smoothly.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SkyTable {
+    /// Radiance, already scaled to the screen: `LUT_EL` rows of `LUT_AZ`.
+    lut: Vec<[f32; 3]>,
+    /// The sun's colour through the air at the ground (per unit above it).
+    sun_through: [f32; 3],
+}
+
+impl SkyTable {
+    /// The table for the sun at elevation sine `sun_y`, with `haze` (see
+    /// [`scatter`]) and `scale` from radiance per unit sunlight to the screen.
+    pub fn build(sun_y: f32, haze: f32, scale: f32) -> SkyTable {
+        let y = sun_y.clamp(-1.0, 1.0);
+        let sun = Vec3::new((1.0 - y * y).max(0.0).sqrt(), y, 0.0);
+        let mut lut = Vec::with_capacity(LUT_EL * LUT_AZ);
+        for i in 0..LUT_EL {
+            let el = el_of_row(i);
+            for j in 0..LUT_AZ {
+                let az = j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI;
+                let d = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
+                let c = scatter(d, sun, haze);
+                lut.push([c[0] * scale, c[1] * scale, c[2] * scale]);
+            }
+        }
+        let sun_through = match depth_to_sun(R_GROUND + EYE, sun.y) {
+            Some(dep) => extinction(dep, haze),
+            None => [0.0; 3],
+        };
+        SkyTable { lut, sun_through }
+    }
+
+    /// `a` towards `b` by `t` (0..1), cell by cell.
+    pub fn blend(a: &SkyTable, b: &SkyTable, t: f32) -> SkyTable {
+        let mix = |x: [f32; 3], y: [f32; 3]| [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
+        SkyTable { lut: a.lut.iter().zip(&b.lut).map(|(x, y)| mix(*x, *y)).collect(), sun_through: mix(a.sun_through, b.sun_through) }
+    }
+}
+
 /// The clear sky by day for one position of the sun, as a table, plus the
 /// sun's light through the air (see the file's header).
 #[derive(Clone, Debug, PartialEq)]
@@ -217,9 +264,12 @@ pub(super) struct DaySky {
     /// The cosine-weighted average of the sky over the upper half: what a
     /// level surface in the shade is lit by.
     pub fill: [f32; 3],
-    /// How overcast, `0..1`: the table is greyed towards a flat bright
-    /// overcast of the same light, brightest overhead.
+    /// How overcast, `0..1`: the table is greyed towards a bright
+    /// overcast of the same light, brightest overhead and round the sun.
     pub overcast: f32,
+    /// [r36-light2] The overcast's brightness: about the clear sky's
+    /// average at 20 degrees up (worked out once per sky).
+    overcast_l: f32,
     sun: Vec3,
 }
 
@@ -234,28 +284,26 @@ fn row_of_el(el: f32) -> f32 {
 }
 
 impl DaySky {
-    /// The table for the sun in `sun`, with `haze` (see [`scatter`]),
+    /// The sky for the sun in `sun`, with `haze` (see [`scatter`]),
     /// `scale` from radiance per unit sunlight to the screen and
-    /// `overcast` `0..1`.
+    /// `overcast` `0..1`, its table built here (tests; the game keeps its
+    /// tables, [`SkyTable`]).
+    #[cfg(test)]
     pub fn new(sun: Vec3, haze: f32, scale: f32, overcast: f32) -> DaySky {
-        // The sun's azimuth is the table's zero.
-        let flat = Vec2::new(sun.x, sun.z);
-        let az0 = if flat.length_squared() > 1e-8 { flat.y.atan2(flat.x) } else { 0.0 };
-        let mut lut = Vec::with_capacity(LUT_EL * LUT_AZ);
-        for i in 0..LUT_EL {
-            let el = el_of_row(i);
-            for j in 0..LUT_AZ {
-                let az = az0 + j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI;
-                let d = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
-                let c = scatter(d, sun, haze);
-                lut.push([c[0] * scale, c[1] * scale, c[2] * scale]);
+        DaySky::from_table(SkyTable::build(sun.y, haze, scale), sun, overcast, 1.0)
+    }
+
+    /// The sky for the sun in `sun` from a table built for its height
+    /// (cheap: the summaries only), its light times `gain`.
+    pub fn from_table(table: SkyTable, sun: Vec3, overcast: f32, gain: f32) -> DaySky {
+        let SkyTable { mut lut, sun_through } = table;
+        if gain != 1.0 {
+            for c in &mut lut {
+                *c = c.map(|x| x * gain);
             }
         }
-        let sun_through = match depth_to_sun(R_GROUND + EYE, sun.y) {
-            Some(dep) => extinction(dep, haze),
-            None => [0.0; 3],
-        };
-        let mut sky = DaySky { lut, sun_through, horizon: [0.0; 3], horizon_sun: [0.0; 3], zenith: [0.0; 3], fill: [0.0; 3], overcast: overcast.clamp(0.0, 1.0), sun };
+        let mut sky = DaySky { lut, sun_through, horizon: [0.0; 3], horizon_sun: [0.0; 3], zenith: [0.0; 3], fill: [0.0; 3], overcast: overcast.clamp(0.0, 1.0), overcast_l: 0.0, sun };
+        sky.overcast_l = lum3(sky.mean_clear());
         // The summaries, read through the overcast.
         let row = row_of_el(0.0).round() as usize;
         let mut h = [0.0; 3];
@@ -288,19 +336,28 @@ impl DaySky {
     /// A cell of the table with the overcast laid over it.
     fn cell(&self, i: usize, j: usize) -> [f32; 3] {
         let c = self.lut[i * LUT_AZ + j];
-        self.overcast_over(c, el_of_row(i))
+        self.overcast_over(c, el_of_row(i), j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI)
     }
 
-    fn overcast_over(&self, c: [f32; 3], el: f32) -> [f32; 3] {
+    /// The overcast laid over clear-sky radiance `c` at elevation `el`,
+    /// `az` radians round from the sun.
+    fn overcast_over(&self, c: [f32; 3], el: f32, az: f32) -> [f32; 3] {
         if self.overcast <= 0.0 {
             return c;
         }
-        // An overcast's light: about the clear sky's average, flat grey,
+        // An overcast's light: about the clear sky's average, a cool grey,
         // three times as bright overhead as at the horizon (CIE overcast).
-        let l = lum3(self.mean_clear());
-        let grey = l * 0.9 * (1.0 + 2.0 * el.max(0.0).sin()) / 2.2;
+        // [r36-light2] Through a thin or broken deck the sun's place stays
+        // a brighter, warmer patch (it fades as the deck thickens): a
+        // realistic grey day, not a flat grey card.
         let o = self.overcast;
-        [c[0] + (grey * 0.97 - c[0]) * o, c[1] + (grey - c[1]) * o, c[2] + (grey * 1.04 - c[2]) * o]
+        let grey = self.overcast_l * 0.9 * (1.0 + 2.0 * el.max(0.0).sin()) / 2.2;
+        let el_s = self.sun.y.clamp(-1.0, 1.0).asin();
+        let cos_sun = (el.cos() * el_s.cos() * az.cos() + el.sin() * el_s.sin()).max(0.0);
+        let patch = 1.4 * (1.0 - 0.75 * o) * cos_sun.powi(6) * smoothstep(-0.05, 0.1, self.sun.y);
+        let tint = [0.96 + 0.08 * patch, 1.0, 1.04 - 0.06 * patch];
+        let g = grey * (1.0 + patch);
+        [c[0] + (g * tint[0] - c[0]) * o, c[1] + (g * tint[1] - c[1]) * o, c[2] + (g * tint[2] - c[2]) * o]
     }
 
     fn mean_clear(&self) -> [f32; 3] {
@@ -325,6 +382,7 @@ impl DaySky {
         let fj = cos_az.clamp(-1.0, 1.0).acos() / std::f32::consts::PI * (LUT_AZ - 1) as f32;
         let (i0, j0) = (fi.floor() as usize, fj.floor() as usize);
         let (i1, j1) = ((i0 + 1).min(LUT_EL - 1), (j0 + 1).min(LUT_AZ - 1));
+        let az = cos_az.clamp(-1.0, 1.0).acos();
         let (ti, tj) = (fi - i0 as f32, fj - j0 as f32);
         let at = |i: usize, j: usize| self.lut[i * LUT_AZ + j];
         let mut c = [0.0; 3];
@@ -333,7 +391,7 @@ impl DaySky {
             let b = at(i1, j0)[k] + (at(i1, j1)[k] - at(i1, j0)[k]) * tj;
             c[k] = a + (b - a) * ti;
         }
-        self.overcast_over(c, el)
+        self.overcast_over(c, el, az)
     }
 }
 

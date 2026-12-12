@@ -140,12 +140,43 @@ pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
 /// count (only read with a depth map; the surfaces have none): 0xA5 in the
 /// top byte, the warp in tiles (x255) in byte 1, the macro strength (x255)
 /// in byte 0. `ND_MACRO_VARY=0` turns the macro variation off (for
-/// before/after shots, as since r19).
+/// before/after shots, as since r19). [r36-ground] Byte 2 carries the
+/// surface's marks ([`surface_marks`]).
 pub(super) fn surface_code(s: Surface) -> u32 {
     let (warp, mac) = nd_procgen::anti_tiling(s);
     let mac = if std::env::var("ND_MACRO_VARY").is_ok_and(|v| v == "0") { 0.0 } else { mac };
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    0xA5 << 24 | q(warp) << 8 | q(mac)
+    0xA5 << 24 | surface_marks(s) << 16 | q(warp) << 8 | q(mac)
+}
+
+/// [r36-ground] Marks the city's `pbr_fragment` draws over a surface's set
+/// (byte 2 of [`surface_code`]): bits 0-1 the pattern ([`MARK_MULLIONS`]: a
+/// curtain wall's frame grid in metres; [`MARK_JOINTS`]: the slab set's own
+/// joints, drawn crisp so they survive the mips), bit 2 [`MARK_STAINS`]
+/// (oil drips and tyre marks on flat paved ground), bit 3 [`MARK_SEALS`]
+/// (old asphalt's tar-sealed cracks and patches), bits 4-7 how wet it is
+/// (puddles in hollows: [`with_wetness`], set by `street_look::sync_wet_roads`).
+pub(super) fn surface_marks(s: Surface) -> u32 {
+    use Surface::*;
+    match s {
+        Glass => MARK_MULLIONS,
+        Paving | WornPaving => MARK_JOINTS,
+        Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
+        WornAsphalt => MARK_STAINS | MARK_SEALS,
+        _ => 0,
+    }
+}
+
+pub(super) const MARK_MULLIONS: u32 = 1;
+pub(super) const MARK_JOINTS: u32 = 2;
+pub(super) const MARK_STAINS: u32 = 4;
+pub(super) const MARK_SEALS: u32 = 8;
+
+/// [r36-ground] A surface's code with its wetness (0..1, in sixteenths) in
+/// the marks' top bits: the shader lays puddles in the ground's hollows.
+pub(super) fn with_wetness(code: u32, wet: f32) -> u32 {
+    let w = (wet.clamp(0.0, 1.0) * 15.0).round() as u32;
+    (code & !(0xF0 << 16)) | w << 20
 }
 
 /// [r36-tex] Register the city's copy of Bevy's `pbr_fragment` (the
@@ -175,7 +206,7 @@ pub(super) const ALBEDO_GAIN: f32 = 1.45;
 /// `pbr_fragment` reads, and with a depth map Bevy would relief-map with it.
 pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetImages) -> StandardMaterial {
     let aspect = nd_textures::parse(set.albedo).map_or(1.0, |d| d.height as f32 / d.width as f32);
-    StandardMaterial {
+    let m = StandardMaterial {
         base_color: Color::linear_rgb(ALBEDO_GAIN, ALBEDO_GAIN, ALBEDO_GAIN),
         base_color_texture: Some(imgs.albedo.clone()),
         normal_map_texture: Some(imgs.normal.clone()),
@@ -187,7 +218,10 @@ pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetIma
         uv_transform: Affine2::from_scale(Vec2::new(1.0 / set.tile, 1.0 / (set.tile * aspect))),
         parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: surface_code(s) },
         ..default()
-    }
+    };
+    // [r36-ground] (review r36-tex 6) Checked where the material is made.
+    debug_assert!(m.depth_map.is_none(), "a city surface with a depth map would relief-map with the anti-tiling code");
+    m
 }
 
 /// [r36-tex] A texture set's three maps on the GPU.
@@ -433,6 +467,41 @@ mod tests {
         for part in ["fn nd_macro(", "fn nd_code_of(", "let nd_warp", "let nd_k"] {
             assert!(PBR_FRAGMENT_CITY.contains(part), "{part}");
         }
+    }
+
+    /// [r36-ground] The marks' WGSL (the noise, `nd_lines`, `nd_blob`,
+    /// `nd_marks`) parses and validates with a fragment that calls it for
+    /// every mark, and the code carries each surface's marks and wetness.
+    #[test]
+    fn the_marks_validate_and_ride_in_the_code() {
+        let from = PBR_FRAGMENT_CITY.find("fn nd_hash(").expect("nd_hash");
+        let to = PBR_FRAGMENT_CITY.find("// [r36-tex] The city code of a material").expect("code block");
+        let marks_from = PBR_FRAGMENT_CITY.find("struct NdMarks").expect("marks");
+        let marks_to = marks_from + PBR_FRAGMENT_CITY[marks_from..].find("// [r36-tex] end").expect("marks end");
+        let src = format!(
+            "{}{}
+@fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
+    var c = vec3(0.0);
+    for (var k = 1u; k < 256u; k = k * 2u) {{
+        let m = nd_marks(k | 0xF0u, p.xy, p.yx, p.xyz, vec3(0.0, 1.0, 0.0));
+        c += m.tint * m.rough + vec3(m.flat);
+    }}
+    return vec4(c, 1.0);
+}}",
+            &PBR_FRAGMENT_CITY[from..to],
+            &PBR_FRAGMENT_CITY[marks_from..marks_to]
+        );
+        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        let marks = |s: Surface| (surface_code(s) >> 16) & 0xff;
+        assert_eq!(marks(Surface::Glass), MARK_MULLIONS);
+        assert_eq!(marks(Surface::Paving), MARK_JOINTS);
+        assert_eq!(marks(Surface::WornAsphalt), MARK_STAINS | MARK_SEALS);
+        assert_eq!(marks(Surface::Brick), 0);
+        assert_eq!(surface_code(Surface::Brick) >> 24, 0xA5);
+        let wet = with_wetness(surface_code(Surface::Asphalt), 1.0);
+        assert_eq!((wet >> 20) & 15, 15);
+        assert_eq!(with_wetness(wet, 0.0), surface_code(Surface::Asphalt));
     }
 
     /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to

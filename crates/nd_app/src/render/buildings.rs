@@ -73,7 +73,7 @@ impl<'a> Kit<'a> {
 /// detail layers into the chunk's detail cell for it.
 /// Returns its drawn height, the triangles of ghosts on its walls and,
 /// for a home, [r12-yards] the free ground and windows round it.
-pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(f32, u32, Option<nd_procgen::yards::Spots>)> {
+pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(f32, u32, Option<nd_procgen::yards::Spots>, nd_procgen::ground_detail::Sites)> {
     let b = world.buildings.get(id)?;
     let mut g = building_geometry(world, kit, styles, id)?;
     // [r19-feat2] Its shop doors as drawn, for the lunch-goers.
@@ -128,8 +128,11 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
         d.detail = std::mem::take(&mut g.detail);
         cells[detail_cell(world, id).min(cells.len() - 1)].append(&d);
     }
+    // [r36-ground] Its lawns, beds and yards for the near ground detail.
+    let mut sites = nd_procgen::ground_detail::Sites::default();
+    nd_procgen::ground_detail::collect(&g, nd_procgen::ground_detail::Owner { land_use: Some(b.land_use), wear: building_wear(world, styles, id), seed: b.seed }, &mut sites);
     geo.append(&g);
-    Some((top, ghost_tris, yard))
+    Some((top, ghost_tris, yard, sites))
 }
 
 /// [r25-quickfix] PT31-19: the top, over this lot's pad, of the tallest

@@ -1135,7 +1135,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("quality", "auto|low|medium|high: pin the graphics tier (pin one before screenshots that must compare) or hand it back to the frame-rate throttler; omitted reports the setting, the tier in force, the smoothed frame time and the effects on the camera"),
         ("weathering", "bool: [r12-grime] grime and soft edges drawn (shader weathering on walls, pavements and lot floors); for this run only, the Settings checkbox saves it"),
         ("power_icons", "bool: [r18-power] the outage icons over buildings losing power, for this run (the View window's checkbox saves it)"),
-        ("tone", "agx|tony|aces|filmic: [r36-light] the tone curve, for this run (AgX by default)"),
+        ("tone", "agx|tony|aces|filmic: [r36-light] the tone curve, for this run (ACES by default)"),
         ("tilt_shift", "bool: [r36-light] photo mode's tilt-shift focus, for this run (the View window's Lighting checkbox saves it)"),
     ] },
     Cmd { name: "screenshot", aliases: &[], effect: Files, run: files::screenshot, help: &[
