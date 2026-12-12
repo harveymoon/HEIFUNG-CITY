@@ -460,10 +460,14 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     // (about 50 degrees) to blue-green, once there is a little colour: the
     // old test (green over the mean of red and blue, x2.2) sent a dull,
     // greyed verge to gravel or earth. Earth (about 30 degrees) and sand
-    // (40) stay out; a lawn always counts.
+    // (40) stay out. A lawn counts as green unless it reads as snow (pale and
+    // grey, as `climate::snow_cover` leaves it; `ground_detail::is_snow` is
+    // the same test) or has gone brown (its hue under ~35 degrees).
     let hue = g_hue(vcol, hi, lo);
     let by_hue = smoothstep(42.0, 58.0, hue) * (1.0 - smoothstep(165.0, 190.0, hue)) * smoothstep(0.05, 0.13, sat);
-    let green = select(by_hue, 1.0, kind > 1.5);
+    let snowy = smoothstep(0.42, 0.55, lum) * (1.0 - smoothstep(0.12, 0.25, sat));
+    let lawn = smoothstep(28.0, 40.0, hue) * (1.0 - smoothstep(165.0, 190.0, hue)) * (1.0 - snowy);
+    let green = select(by_hue, max(by_hue * (1.0 - snowy), lawn), kind > 1.5);
     let warm = clamp((vcol.r - vcol.b) / max(lum, 0.02), 0.0, 1.0);
     let slope = 1.0 - clamp(n.y, 0.0, 1.0);
     let rock = smoothstep(0.22, 0.42, slope);
@@ -544,6 +548,15 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     let tone = clamp(t1 * 0.7 + t2 * 0.3, 0.0, 1.0);
     let veg = mix(vec3(0.74, 0.88, 0.72), vec3(1.2, 1.12, 0.8), smoothstep(0.2, 0.8, tone));
     out.albedo *= mix(vec3(0.86 + 0.28 * tone), veg, green);
+    // [r36-ground] (review 9) A mown lawn's stripes, 0.9 m bands one way or
+    // the other in each ~28 m plot: the grain the near detail gives is gone
+    // from 60-80 m up, the stripes still read there; fading where a band is
+    // finer than a couple of pixels.
+    let plot = floor((world.xz + vec2(w_noise(world.xz * 0.05), w_noise(world.xz * 0.05 + vec2(3.0, 7.0))) * 6.0) / 28.0);
+    let across = select(world.x, world.z, w_noise(plot * 1.37 + vec2(0.5, 0.5)) > 0.5) / 0.9;
+    let band = clamp(sin(across * 3.14159) * 2.5, -1.0, 1.0);
+    let stripe_k = 0.075 * mown * green * (1.0 - snowy) * (1.0 - smoothstep(0.25, 0.6, fwidth(across)));
+    out.albedo *= 1.0 + band * stripe_k;
     // Snow and slush: the white wants its own smoothness, not grass blades.
     let snow = smoothstep(0.55, 0.8, lum) * (1.0 - smoothstep(0.05, 0.2, sat));
     out.albedo = mix(out.albedo, vec3(1.0), snow * 0.8);

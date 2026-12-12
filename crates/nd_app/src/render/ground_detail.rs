@@ -15,7 +15,10 @@
 //! shadows cast (blades a centimetre wide), and a vertex shader that sways
 //! every plant in the wind (the sim's wind direction and strength) and sinks
 //! it into the ground over the last stretch of the reach, so the detail
-//! fades out instead of popping.
+//! fades out instead of popping. The clock and the eye come from Bevy's own
+//! view and globals bindings; the material's uniform (wind and reach) is
+//! written only when they change, so its bind group is not rebuilt every
+//! frame.
 
 use super::*;
 use bevy::asset::uuid_handle;
@@ -32,11 +35,8 @@ pub(super) type DetailMaterial = ExtendedMaterial<StandardMaterial, Sway>;
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 pub(super) struct SwayParams {
     /// x, y: the wind's direction in plan (world x, z); z: its strength
-    /// (0..1); w: seconds.
+    /// (0..1); w: the reach (metres) the plants sink into the ground towards.
     pub wind: Vec4,
-    /// xyz: the eye; w: the reach (metres) the plants sink into the ground
-    /// towards.
-    pub eye: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -66,15 +66,27 @@ const MAIN_HEADER: &str = r#"
 #import bevy_pbr::{
     mesh_functions,
     forward_io::{Vertex, VertexOutput},
+    mesh_view_bindings::{view, globals},
     view_transformations::position_world_to_clip,
+}
+fn sway_time() -> f32 {
+    return globals.time;
 }
 "#;
 
+// The prepass view layout has Bevy's globals at binding 1 (the main pass at
+// 11), and no WGSL module of Bevy's declares it there.
 const PREPASS_HEADER: &str = r#"
 #import bevy_pbr::{
     mesh_functions,
     prepass_io::{Vertex, VertexOutput},
+    mesh_view_bindings::view,
     view_transformations::position_world_to_clip,
+}
+#import bevy_render::globals::Globals
+@group(0) @binding(1) var<uniform> prepass_globals: Globals;
+fn sway_time() -> f32 {
+    return prepass_globals.time;
 }
 "#;
 
@@ -83,7 +95,6 @@ const PREPASS_HEADER: &str = r#"
 pub(super) const SWAY_FN: &str = r#"
 struct SwayParams {
     wind: vec4<f32>,
-    eye: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> sway: SwayParams;
 
@@ -92,7 +103,7 @@ fn swayed(p: vec3<f32>, hp: vec2<f32>) -> vec3<f32> {
     if h <= 0.0 {
         return p;
     }
-    let t = sway.wind.w;
+    let t = sway_time();
     let ph = hp.y * 6.2831853;
     // Gusts roll across the ground; each plant flutters on its own.
     let gust = 0.55 + 0.45 * sin(t * 0.63 - dot(p.xz, sway.wind.xy) * 0.09);
@@ -103,8 +114,8 @@ fn swayed(p: vec3<f32>, hp: vec2<f32>) -> vec3<f32> {
     let bend = h * h * 0.9;
     var q = p + vec3(sway.wind.x, 0.0, sway.wind.y) * s * bend;
     // Towards the edge of the reach the plants sink into the ground.
-    let d = distance(p, sway.eye.xyz);
-    q.y -= h * smoothstep(sway.eye.w * 0.55, sway.eye.w * 0.95, d);
+    let d = distance(p, view.world_position);
+    q.y -= h * smoothstep(sway.wind.w * 0.55, sway.wind.w * 0.95, d);
     return q;
 }
 "#;
@@ -269,7 +280,7 @@ pub(super) struct DetailState {
 }
 
 /// Build the holders near the eye, drop the ones it left; keep the sway
-/// uniform (wind, time, eye, reach) current.
+/// uniform (wind and reach) current, written only when it changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_ground_detail(
     mut commands: Commands,
@@ -279,7 +290,6 @@ pub(super) fn sync_ground_detail(
     lighting: Res<Lighting>,
     overlays: Res<Overlays>,
     tools: Option<Res<crate::tools::ToolState>>,
-    time: Res<Time>,
     mat: Option<Res<DetailMat>>,
     mut mats: ResMut<Assets<DetailMaterial>>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
@@ -294,10 +304,18 @@ pub(super) fn sync_ground_detail(
     let (far, density) = reach(tier);
     let climate = sim.world.landscape.params.climate;
     let w = &sim.world;
-    if let Some(mut m) = mats.get_mut(&mat.0) {
+    {
+        // Steps of about a degree and a hundredth of strength: the wind
+        // turns slowly, so the material changes now and then, not each frame.
         let dir = nd_sim::weather::wind_dir(w.clock.tick);
         let strength = 0.12 + 0.88 * w.weather.wind.clamp(0.0, 1.0);
-        m.extension.params = SwayParams { wind: Vec4::new(dir.x, dir.y, strength, time.elapsed_secs_wrapped()), eye: eye.extend(far) };
+        let q = |v: f32, k: f32| (v * k).round() / k;
+        let want = SwayParams { wind: Vec4::new(q(dir.x, 64.0), q(dir.y, 64.0), q(strength, 100.0), far) };
+        if mats.get(&mat.0).is_some_and(|m| m.extension.params != want) {
+            if let Some(mut m) = mats.get_mut(&mat.0) {
+                m.extension.params = want;
+            }
+        }
     }
     // A new tier or climate: everything is built again.
     let key = (tier, climate);
@@ -381,6 +399,9 @@ mod tests {
     fn the_sway_shader_validates() {
         let src = format!(
             "{}
+struct View {{ world_position: vec3<f32>, }}
+@group(0) @binding(0) var<uniform> view: View;
+fn sway_time() -> f32 {{ return 1.0; }}
 @vertex fn main(@location(0) p: vec3<f32>, @location(1) hp: vec2<f32>) -> @builtin(position) vec4<f32> {{
     return vec4(swayed(p, hp), 1.0);
 }}",

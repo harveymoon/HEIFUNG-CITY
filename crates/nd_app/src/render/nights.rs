@@ -168,7 +168,11 @@ fn oil_drips(f: &Frame, m: &mut MeshData, s: &nd_sim::roads::Segment, w: &nd_sim
     let k = (0.25 + 0.75 * wear).min(1.0);
     for (lane, c) in (0..lanes).map(|l| (l, -total * 0.5 + (l as f32 + 0.5) * nd_sim::roads::LANE_WIDTH)) {
         for (e, &(is_j, at, way)) in ends.iter().enumerate() {
-            if !is_j || len < 12.0 {
+            // Only the lanes that wait at this end: the forward lanes (the
+            // right half, `traffic::build`) run a to b and stop at b, the
+            // backward ones at a; the lanes leaving a junction stay clean.
+            let approaches = if e == 1 { lane >= s.lanes_bwd } else { lane < s.lanes_bwd };
+            if !is_j || !approaches || len < 12.0 {
                 continue;
             }
             // From ~6 m off the node (the stop line) back 4-10 m.

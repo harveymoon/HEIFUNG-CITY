@@ -91,9 +91,14 @@ pub struct Sites {
     /// Tree crowns over the ground: a 2.5 m cell's centre and the lowest
     /// leaves in it (leaf litter falls under them).
     pub crowns: Vec<(Vec2, f32)>,
+    /// Hard ground drawn over the soft (a front path, a drive or a patio
+    /// laid on the lawn's polygon): nothing grows under it ([`Covers`]).
+    pub covers: Vec<[Vec3; 3]>,
     pub owners: Vec<Owner>,
     pub lo: Vec3,
     pub hi: Vec3,
+    /// Whether `lo`/`hi` hold a point yet.
+    bounded: bool,
 }
 
 impl Sites {
@@ -101,8 +106,10 @@ impl Sites {
         self.sites.is_empty() && self.borders.is_empty()
     }
 
+    /// Take `p` into the bounds (the first point starts them).
     fn grow(&mut self, p: Vec3) {
-        if self.sites.is_empty() && self.borders.is_empty() {
+        if !self.bounded {
+            self.bounded = true;
             self.lo = p;
             self.hi = p;
         } else {
@@ -134,22 +141,25 @@ impl Sites {
             let c = (site.tri[0] + site.tri[1] + site.tri[2]) / 3.0;
             let s = out.entry(key(c)).or_default();
             site.owner = owner_in(s, site.owner);
-            for p in site.tri {
+            let tri = site.tri;
+            s.sites.push(site);
+            for p in tri {
                 s.grow(p);
             }
-            s.sites.push(site);
         }
         for (a, b, o) in self.borders {
             let s = out.entry(key((a + b) * 0.5)).or_default();
             let o = owner_in(s, o);
+            s.borders.push((a, b, o));
             s.grow(a);
             s.grow(b);
-            s.borders.push((a, b, o));
         }
         let mut cells: Vec<((i32, i32), Sites)> = out.into_iter().collect();
         cells.sort_by_key(|(k, _)| *k);
+        let covers = Covers::new(&self.covers, 8.0);
         for (_, s) in cells.iter_mut() {
             s.crowns = self.crowns.iter().copied().filter(|(c, _)| c.x >= s.lo.x - 4.0 && c.x <= s.hi.x + 4.0 && c.y >= s.lo.z - 4.0 && c.y <= s.hi.z + 4.0).collect();
+            s.covers = covers.within(s.lo, s.hi).into_iter().map(|k| self.covers[k]).collect();
         }
         cells.into_iter().map(|(_, s)| s).collect()
     }
@@ -160,17 +170,80 @@ impl Sites {
         self.owners.extend(other.owners);
         for mut s in other.sites {
             s.owner += base;
-            for p in s.tri {
+            let tri = s.tri;
+            self.sites.push(s);
+            for p in tri {
                 self.grow(p);
             }
-            self.sites.push(s);
         }
         for (a, b, o) in other.borders {
+            self.borders.push((a, b, o + base));
             self.grow(a);
             self.grow(b);
-            self.borders.push((a, b, o + base));
         }
         self.crowns.extend(other.crowns);
+        self.covers.extend(other.covers);
+    }
+}
+
+/// [r36-ground] Hard ground over the soft, in a grid of `cell`-metre cells:
+/// is a point under a path, a drive or a patio?
+pub struct Covers<'a> {
+    tris: &'a [[Vec3; 3]],
+    cell: f32,
+    grid: HashMap<(i32, i32), Vec<u32>>,
+}
+
+impl<'a> Covers<'a> {
+    pub fn new(tris: &'a [[Vec3; 3]], cell: f32) -> Self {
+        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (k, t) in tris.iter().enumerate() {
+            let lo = t[0].min(t[1]).min(t[2]);
+            let hi = t[0].max(t[1]).max(t[2]);
+            for i in (lo.x / cell).floor() as i32..=(hi.x / cell).floor() as i32 {
+                for j in (lo.z / cell).floor() as i32..=(hi.z / cell).floor() as i32 {
+                    grid.entry((i, j)).or_default().push(k as u32);
+                }
+            }
+        }
+        Self { tris, cell, grid }
+    }
+
+    /// The covers whose cells touch the box `lo`-`hi` (each once).
+    fn within(&self, lo: Vec3, hi: Vec3) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for i in (lo.x / self.cell).floor() as i32..=(hi.x / self.cell).floor() as i32 {
+            for j in (lo.z / self.cell).floor() as i32..=(hi.z / self.cell).floor() as i32 {
+                if let Some(v) = self.grid.get(&(i, j)) {
+                    out.extend(v.iter().map(|&k| k as usize));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Whether `p` lies under a cover: inside it in plan, with the cover at
+    /// or a little over `p` (laid on the lawn), not far over it (a roof).
+    pub fn over(&self, p: Vec3) -> bool {
+        let key = ((p.x / self.cell).floor() as i32, (p.z / self.cell).floor() as i32);
+        let Some(v) = self.grid.get(&key) else { return false };
+        v.iter().any(|&k| {
+            let [a, b, c] = self.tris[k as usize];
+            let (e1, e2, q) = (Vec2::new(b.x - a.x, b.z - a.z), Vec2::new(c.x - a.x, c.z - a.z), Vec2::new(p.x - a.x, p.z - a.z));
+            let det = e1.perp_dot(e2);
+            if det.abs() < 1e-6 {
+                return false;
+            }
+            let u = q.perp_dot(e2) / det;
+            let w = e1.perp_dot(q) / det;
+            if u < -0.01 || w < -0.01 || u + w > 1.01 {
+                return false;
+            }
+            let y = a.y + (b.y - a.y) * u + (c.y - a.y) * w;
+            y > p.y - 0.03 && y < p.y + 1.5
+        })
     }
 }
 
@@ -193,6 +266,25 @@ pub fn is_green(c: [f32; 3]) -> f32 {
     smooth(42.0, 58.0, h) * (1.0 - smooth(165.0, 190.0, h)) * smooth(0.05, 0.13, sat)
 }
 
+/// [r36-ground] Whether a ground colour reads as snow (pale and grey, as
+/// `climate::snow_cover` leaves it; the ground shader's `ground_blend` uses
+/// the same test to keep a snowed lawn out of the grass sets).
+pub fn is_snow(c: [f32; 3]) -> f32 {
+    let hi = c[0].max(c[1]).max(c[2]);
+    let lo = c[0].min(c[1]).min(c[2]);
+    let sat = (hi - lo) / hi.max(1e-3);
+    let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    smooth(0.42, 0.55, lum) * (1.0 - smooth(0.12, 0.25, sat))
+}
+
+/// Hard ground that can be laid over a lawn or a bed in the same drawing.
+fn is_hard(s: Surface) -> bool {
+    matches!(
+        s,
+        Surface::Paving | Surface::WornPaving | Surface::Pavers | Surface::Concrete | Surface::WornConcrete | Surface::Asphalt | Surface::WornAsphalt | Surface::Gravel | Surface::Tactile | Surface::Stone | Surface::Wood | Surface::Sand
+    )
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -206,6 +298,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
     let o = out.owners.len() as u16;
     out.owners.push(owner);
+    let first = out.sites.len();
     for (s, m) in g.iter() {
         let kind = match s {
             Surface::Lawn => Some(Ground::Lawn),
@@ -265,9 +358,6 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
                     continue;
                 }
             }
-            for p in tri {
-                out.grow(p);
-            }
             if ground == Ground::Lawn {
                 for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
                     let (kp, kq) = (qkey(p), qkey(q));
@@ -276,6 +366,9 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
                 }
             }
             out.sites.push(site);
+            for p in tri {
+                out.grow(p);
+            }
         }
         // A lawn's outline: the edges only one of its triangles has.
         let mut edges: Vec<_> = lawn_edges.into_iter().filter(|(_, e)| e.2 == 1).collect();
@@ -285,6 +378,43 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
                 // Ordered so the lawn lies to the left ([`inward`]).
                 let inside = inward(a, b).dot(third - (a + b) * 0.5) > 0.0;
                 out.borders.push(if inside { (a, b, o) } else { (b, a, o) });
+            }
+        }
+    }
+    // [r36-ground] The paths, drives and patios laid over these lawns and
+    // beds (the yards draw them on top of the lawn's whole polygon): keep
+    // the flat hard triangles that touch a 2 m cell of soft ground.
+    let mut soft: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+    for site in &out.sites[first..] {
+        if matches!(site.ground, Ground::Kerb | Ground::Gravel) {
+            continue;
+        }
+        let lo = site.tri[0].min(site.tri[1]).min(site.tri[2]);
+        let hi = site.tri[0].max(site.tri[1]).max(site.tri[2]);
+        for i in (lo.x / 2.0).floor() as i32..=(hi.x / 2.0).floor() as i32 {
+            for j in (lo.z / 2.0).floor() as i32..=(hi.z / 2.0).floor() as i32 {
+                soft.insert((i, j));
+            }
+        }
+    }
+    if soft.is_empty() {
+        return;
+    }
+    for (s, m) in g.iter() {
+        if !is_hard(s) {
+            continue;
+        }
+        for t in m.indices.chunks_exact(3) {
+            let tri = [Vec3::from(m.positions[t[0] as usize]), Vec3::from(m.positions[t[1] as usize]), Vec3::from(m.positions[t[2] as usize])];
+            let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+            if n.length() < 1e-4 || n.y.abs() < 0.92 * n.length() {
+                continue;
+            }
+            let lo = tri[0].min(tri[1]).min(tri[2]);
+            let hi = tri[0].max(tri[1]).max(tri[2]);
+            let touches = ((lo.x / 2.0).floor() as i32..=(hi.x / 2.0).floor() as i32).any(|i| ((lo.z / 2.0).floor() as i32..=(hi.z / 2.0).floor() as i32).any(|j| soft.contains(&(i, j))));
+            if touches {
+                out.covers.push(tri);
             }
         }
     }
@@ -361,10 +491,25 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
     };
     let mut items = 0usize;
     let mut props_done: Vec<bool> = vec![false; sites.owners.len()];
+    // [r36-ground] Nothing grows under a path laid over the lawn.
+    let covers = Covers::new(&sites.covers, 2.0);
+    // Snow on the ground: no flowers or props, fewer tufts, in the
+    // climate's dry weed colour (not the snow's white); an owner whose
+    // lawns are snowed on has snowed borders too.
+    let weeds = [gc.weeds[0] * 3.0, gc.weeds[1] * 3.0, gc.weeds[2] * 3.0];
+    let mut snowed: Vec<bool> = vec![false; sites.owners.len()];
+    for site in &sites.sites {
+        if matches!(site.ground, Ground::Lawn | Ground::Bed | Ground::Rough) && is_snow(site.tone) > 0.5 {
+            if let Some(x) = snowed.get_mut(site.owner as usize) {
+                *x = true;
+            }
+        }
+    }
     for site in &sites.sites {
         if items >= MAX_ITEMS {
             break;
         }
+        let snow = site.ground != Ground::Kerb && is_snow(site.tone) > 0.5;
         let owner = sites.owners.get(site.owner as usize).copied().unwrap_or(Owner { land_use: None, wear: 0.3, seed: 1 });
         let [a, b, c] = site.tri;
         let area = (b - a).cross(c - a).length() * 0.5;
@@ -382,7 +527,8 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
             Ground::Veg => 3.0,
             Ground::Gravel => (0.03 + 0.3 * wear) * growth,
             Ground::Kerb => 2.4 * (0.2 + wear) * growth,
-        } * look.density;
+        } * look.density
+            * if snow { 0.3 } else { 1.0 };
         let mut pk = Pick::at(owner.seed, (a + b + c) / 3.0, 0x6D0D);
         let expect = area * dens;
         let n = expect.floor() as usize + usize::from(pk.f() < expect.fract());
@@ -390,8 +536,17 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
             let (u, v) = (pk.f(), pk.f());
             let (u, v) = if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) };
             let p = a + (b - a) * u + (c - a) * v;
+            if !matches!(site.ground, Ground::Kerb | Ground::Gravel) && covers.over(p) {
+                continue;
+            }
             let mut r = Pick::at(owner.seed, p, 0x9A55);
             let (q, q2) = (r.f(), r.f());
+            if snow {
+                // Dry stalks through the snow.
+                tuft(&mut m, p, &mut r, weeds, lerp(0.08, 0.25, q), 5, 0.6);
+                items += 1;
+                continue;
+            }
             match site.ground {
                 Ground::Lawn => {
                     // Leaf litter under trees (most in parks), else the
@@ -480,13 +635,17 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
         let len = a.distance(b);
         let mut pk = Pick::at(owner.seed, (a + b) * 0.5, 0xB0D);
         let side = inward(a, b);
-        let gardened = matches!(owner.land_use, Some(LandUse::Residential) | Some(LandUse::Park) | Some(LandUse::Civic));
+        let snow = snowed.get(o as usize).copied().unwrap_or(false);
+        let gardened = !snow && matches!(owner.land_use, Some(LandUse::Residential) | Some(LandUse::Park) | Some(LandUse::Civic));
         let border = gardened && len > 1.5 && pk.f() < 0.4 * (1.0 - 0.6 * owner.wear);
         if border {
             let depth = pk.range(0.5, 0.9);
             let n = (len * depth * 4.5 * look.density) as usize;
             for _ in 0..n.min(500) {
                 let p = a.lerp(b, pk.range(0.03, 0.97)) + side * pk.range(0.08, depth);
+                if covers.over(p) {
+                    continue;
+                }
                 let mut r = Pick::at(owner.seed, p, 0x7F);
                 let cell = Vec3::new((p.x / 1.4).floor(), 0.0, (p.z / 1.4).floor());
                 let mut d = Pick::at(owner.seed, cell, 0xF11);
@@ -498,20 +657,25 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
             if !props_done[o as usize] && owner.land_use == Some(LandUse::Residential) {
                 props_done[o as usize] = true;
                 let p = a.lerp(b, pk.f()) + side * (depth + 0.3);
-                let mut r = Pick::at(owner.seed, p, 0x5A);
-                garden_props(&mut m, p, &mut r);
+                if !covers.over(p) {
+                    let mut r = Pick::at(owner.seed, p, 0x5A);
+                    garden_props(&mut m, p, &mut r);
+                }
             }
             continue;
         }
-        let per_m = (1.6 + 3.0 * owner.wear) * growth * look.density;
+        let per_m = (1.6 + 3.0 * owner.wear) * growth * look.density * if snow { 0.4 } else { 1.0 };
         let n = (len * per_m) as usize;
         for _ in 0..n.min(600) {
             let t = pk.f();
             // Hugging the line, a clump spilling a little over it.
             let p = a.lerp(b, t) + side * pk.range(-0.05, 0.18);
+            if covers.over(p) {
+                continue;
+            }
             let mut r = Pick::at(owner.seed, p, 0x77);
             let q = r.f();
-            let tone = [0.06, 0.13, 0.035];
+            let tone = if snow { weeds } else { [0.06, 0.13, 0.035] };
             tuft(&mut m, p, &mut r, tone, lerp(0.16, 0.38, q) * (0.75 + 0.5 * owner.wear), 9, 0.3 + 0.4 * dry);
             items += 1;
         }
@@ -855,6 +1019,46 @@ mod tests {
         assert!(is_green([0.2, 0.23, 0.19]) > 0.5, "a dull, greyed verge");
         assert!(is_green([0.34, 0.29, 0.22]) < 0.1, "earth");
         assert!(is_green([0.3, 0.3, 0.3]) < 0.1, "grey");
+    }
+
+    /// [r36-ground] (review 2) A front path laid over the lawn's polygon:
+    /// nothing grows on it (no tufts, flowers or border), and the lawn beside
+    /// it keeps its detail; binning carries the path along.
+    #[test]
+    fn nothing_grows_on_a_path_over_the_lawn() {
+        let mut g = lawn_geo();
+        // A 1.2 m path across the lawn, 2 cm over it.
+        g.part(Surface::Paving).ground_polygon(&[Vec2::new(4.4, -0.5), Vec2::new(5.6, -0.5), Vec2::new(5.6, 11.5), Vec2::new(4.4, 11.5)], 0.05, [0.6, 0.6, 0.58, 1.0]);
+        let mut s = Sites::default();
+        collect(&g, Owner { land_use: Some(LandUse::Residential), wear: 0.4, seed: 7 }, &mut s);
+        assert!(!s.covers.is_empty());
+        let look = Look { climate: Climate::Temperate, density: 1.0 };
+        let on_path = |m: &MeshData| m.positions.iter().zip(&m.aux).filter(|(p, x)| x[0] == 0.0 && p[0] > 4.5 && p[0] < 5.5).count();
+        let a = generate(&s, look);
+        assert_eq!(on_path(&a), 0, "roots on the path");
+        assert!(a.indices.len() / 3 > 300, "the rest of the lawn still grows");
+        let bins = s.clone().binned(4.0);
+        let n: usize = bins.iter().map(|b| on_path(&generate(b, look))).sum();
+        assert_eq!(n, 0, "roots on the path after binning");
+    }
+
+    /// [r36-ground] (review 5) A snowed lawn and bed: no flowers, no white
+    /// blades, fewer tufts.
+    #[test]
+    fn snow_has_no_flowers_and_no_white_grass() {
+        let mut g = lawn_geo();
+        crate::climate::snow_cover(&mut g, 1.0);
+        let mut s = Sites::default();
+        collect(&g, Owner { land_use: Some(LandUse::Residential), wear: 0.4, seed: 7 }, &mut s);
+        assert!(s.sites.iter().filter(|x| x.ground == Ground::Lawn).all(|x| is_snow(x.tone) > 0.5));
+        let look = Look { climate: Climate::Arctic, density: 1.0 };
+        let snowy = generate(&s, look);
+        assert!(!snowy.colors.iter().any(|c| c[0] > c[1] * 2.0 || c[2] > c[1] * 1.5), "no flowers in snow");
+        assert!(!snowy.colors.iter().any(|c| is_snow([c[0], c[1], c[2]]) > 0.5 && c[0] > 0.45), "no white blades");
+        let mut green = Sites::default();
+        collect(&lawn_geo(), Owner { land_use: Some(LandUse::Residential), wear: 0.4, seed: 7 }, &mut green);
+        assert!(snowy.indices.len() < generate(&green, look).indices.len() / 2);
+        assert!(is_snow([0.22, 0.34, 0.18]) < 0.1 && is_snow(crate::climate::SNOW) > 0.9);
     }
 
     /// [r36-ground] Binning keeps every site and border, each with its owner.
