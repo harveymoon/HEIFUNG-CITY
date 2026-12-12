@@ -175,7 +175,6 @@ fn lost_cells(w: &World) -> HashMap<(i32, i32), nd_sim::vegetation::TreeLoss> {
 /// burnt ground a tree stands as a snag and a bush is gone, on felled
 /// ground nothing stands. The tiles touched go into `dirty`.
 fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>, cells: &[((i32, i32), nd_sim::vegetation::TreeLoss)], dirty: &mut HashSet<(i32, i32)>) {
-    use nd_procgen::terrain::forest::Species;
     use nd_sim::vegetation::{loss_cell, TreeLoss, LOSS_CELL};
     let kinds: HashMap<(i32, i32), TreeLoss> = cells.iter().copied().collect();
     let mut tiles = HashSet::new();
@@ -190,14 +189,12 @@ fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest:
         v.retain_mut(|s| match kinds.get(&loss_cell(s.p)) {
             None => true,
             Some(TreeLoss::Felled) => false,
-            Some(TreeLoss::Burnt) if s.burnt => true,
-            Some(TreeLoss::Burnt) if s.species == Species::Bush => false,
+            // [r36-trees] The placement's own rule (`forest::burn_spot`).
             Some(TreeLoss::Burnt) => {
-                s.species = Species::Dead;
-                s.h *= 0.8;
-                s.burnt = true;
-                changed = true;
-                true
+                let was = s.burnt;
+                let stands = nd_procgen::terrain::forest::burn_spot(s);
+                changed |= stands && !was;
+                stands
             }
         });
         if changed || v.len() != n {
@@ -618,9 +615,13 @@ fn forest_dist(cam: Vec3, lo: SVec2, size: f32) -> f32 {
 /// full trees' reach. (Done here rather than with a `VisibilityRange`: the
 /// near tiles under one were dropped from the main pass while still casting
 /// shadows.) Per frame this is a distance per mesh entity (~0.01 ms).
-pub(super) fn forest_lod(camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&ForestTile, &mut Visibility, &ViewVisibility)>, mut stats: ResMut<RenderStats>) {
+pub(super) fn forest_lod(sim: Res<Sim>, camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&ForestTile, &mut Visibility, &ViewVisibility)>, mut stats: ResMut<RenderStats>) {
     let _t = crate::frame_stats::span("forest_lod");
-    let Some(cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    let Some(mut cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    // [r36-trees] The camera's height over the ground under it, as the
+    // rocks' (`rocks_lod`): over sea level every tile of a high site
+    // (Joshua Tree at ~1,200 m) counted as far.
+    cam.y -= sim.world.ground_height(SVec2::new(cam.x, cam.z));
     let detail = lighting.nature;
     let near_r = if detail == NatureDetail::Low { FOREST_NEAR_LOW } else { FOREST_NEAR };
     let group_size = FOREST_TILE * FOREST_GROUP as f32;

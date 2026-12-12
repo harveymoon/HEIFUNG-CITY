@@ -461,16 +461,28 @@ fn cell_spot(field: &ForestField, seed: u64, inp: &ForestInput, coarse: &Coarse,
     let sp = if tree { species(field.flora, cover, &site, h01(seed, i, j, 5)) } else { Species::Bush };
     let (h, canopy) = size_of(field.flora, sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
     let mut spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover, burnt: false };
-    if (inp.burnt)(p) {
-        if !tree {
-            return None;
-        }
-        spot.species = Species::Dead;
-        spot.h *= 0.8;
-        spot.burnt = true;
+    if (inp.burnt)(p) && !burn_spot(&mut spot) {
+        return None;
     }
     let rank = if !tree { 2.0 } else if cover < Cover::Grove { 1.0 } else { 0.0 };
     Some((rank + h01(seed, i, j, 9), spot))
+}
+
+/// [r36-trees] The one rule for a plant on burnt ground (the placement's
+/// and the renderer's patch of newly burnt cells, `render/ground.rs`): a
+/// tree stands as a charred snag a fifth shorter, a bush is gone (false).
+/// A snag already burnt stays as it is.
+pub fn burn_spot(s: &mut TreeSpot) -> bool {
+    if s.burnt {
+        return true;
+    }
+    if s.species == Species::Bush {
+        return false;
+    }
+    s.species = Species::Dead;
+    s.h *= 0.8;
+    s.burnt = true;
+    true
 }
 
 /// Every plant of the map's forests, scrub and lone trees.
