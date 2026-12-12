@@ -674,30 +674,45 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   mean so the vertex colour sets the species' hue. `assets/textures/bark` is ambientCG Bark002.
 - **Surfaces**: `Surface::Leaves` (cards; atlas UVs; colour alpha = how far the wind moves the vertex,
   `trees::sway`; `aux` = the plant's place) and `Surface::Bark` (trunks and limbs). `Surface::Foliage`
-  is what stays solid: crown cores, hedge bodies, cacti, far blobs.
+  is what stays solid: hedge bodies, cacti, far blobs. (fix pass) The crowns' cores are drawn in the
+  leaves' mesh, their UVs on an opaque patch of their cell (`LeafCell::solid`, guarded by
+  `foliage::tests`), so they sway, tint and turn autumnal with their leaves and read as leaves.
 - **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, growing out and up,
   normals bent out of the crown, darker low and deep inside; a small dark core in each main lobe
   (`lobe_core`, 36 triangles) so the gaps read as the crown's depth. Bands: the main core and three
   quarters of the shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer
-  cards Near (320 m) or Close. Conifers: tiers of needle cards round a slim dark cone; palms and
-  yuccas: frond cards; bushes, hedges and planters: shrub cards over a dark body (`trees::hedge`,
-  `trees::shrub`, `Species::Bush` for every scrub bush). Far silhouettes (`trees::far`): a dark blob
-  and six big cards.
+  cards Near (320 m) or Close. Small crowns (garden, street) get a few more base cards. Conifers:
+  tiers of needle cards round a slim cone; palms and yuccas: frond cards; bushes, hedges and planters:
+  shrub cards over a dark body (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
+  A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
+  ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
 - **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
-  the frame it appears (`adopt`), so spawners keep handing out `Materials::surface`. Leaves
-  alpha-tested at 0.5, both faces with one normal, diffuse transmission 0.42 (sunlit crowns glow
-  from behind, lamp light comes through at night). Vertex shader (main and prepass, previous
-  position for TAA motion): the plant bends with the sim's wind (`haze::wind_dir`,
-  `Weather::wind_ms`) in travelling gusts, leaves flutter. Autumn colour on the deciduous cells as
-  the weather cools (`foliage::autumn`, from `weathering::green_in`: the game has no calendar).
+  the frame it appears (`adopt`, before `swap::swap_materials`), so spawners keep handing out
+  `Materials::surface`. Heat vision, the data layers and the ghost views swap it for stand-ins like
+  any other material (`swap::swap_ext`, shared with the car paint). Leaves alpha-tested at 0.5, both
+  faces with one normal. Fragment: a fragment behind what the depth prepass drew is dropped before any
+  texture or light (a shader that may discard gets no early depth test, and a crown is many layers of
+  cards); the sun let through a leaf's back face (`leaf_glow`: 0.42 of its diffuse light, with one
+  shadow look-up), so sunlit crowns glow from behind (Bevy's diffuse transmission cost twice as much).
+  At night the leaves lose their sheen (`night_look`: roughness 0.62 -> 0.92, reflectance 0.35 ->
+  0.04; the sky's faint reflection showed as grey speckles on the dark crowns). Vertex shader (main
+  and prepass, previous position for TAA motion): the plant bends with the sim's wind
+  (`haze::wind_dir`, `Weather::wind_ms`) in travelling gusts, leaves flutter. Autumn colour on the
+  deciduous cells (`foliage::autumn`): the game has no calendar, so autumn is a cool stretch of days
+  (the weather's slow `temp_anomaly`, 1 to 4.5 °C under the climate's mean, where those days' mean
+  is under 14 °C), never the hour's chill, and only where the climate has seasons
+  (`foliage::seasonal`: a site's monthly spread, else the temperate climate).
 - **Forest instancing** (`render/ground.rs` `ForestModels`, `terrain::forest::{instance,
   draw_model}`): each near plant of the open land is an instance of one of a few models per species
   (crown shape class x 3 variants, burnt or not), turned, scaled and tinted (`MeshTag`) to the
-  plant; Bevy draws a model once for all its instances. A model's base (trunk, cores, base + Mid
-  cards) shows while its tile is near (`FOREST_NEAR` 300 m, from the camera's height over the
-  ground); its Near/Close cards within `foliage::FADE_AT` (150 m), dissolving into the base by a
-  dither that moves each frame (TAA blends it). Far tiles and groups stay merged silhouettes.
-  Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
+  plant; Bevy draws a model once for all its instances. A near tile holds its trees as a list
+  (`NearTrees`) and `forest_lod` spawns them as its children only while it is shown (and despawns
+  them when it goes): three entities a tree (leaves with cores, detail cards, bark), none in hidden
+  tiles. A model's base shows while its tile is near (`FOREST_NEAR` 300 m, from the camera's
+  height over the ground); its Near/Close cards within `foliage::FADE_AT` (150 m), dissolving into
+  the base by a dither that moves each frame (TAA blends it). Far tiles and groups stay merged
+  silhouettes. Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
+  `status.render.forest.drawn` counts the far meshes and the tree instances the camera saw.
 - **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
 - **Cost** (measured 2026-12-12 on a machine shared with three other lanes' games, so only the
   quietest samples count): GPU time per frame, High, DC2 day 68: forest view 3.7 -> 5.2-5.5 ms,
