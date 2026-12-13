@@ -1,8 +1,8 @@
 //! The ground: a flat basin for the city with procedural hills around it, and
-//! a scatter pass that puts rocks, scrub and dead trees on the open ground.
+//! a scatter pass that puts ground tufts on the open ground (r37-wild: the trees,
+//! bushes and rocks are `forest` and `rocks`).
 
-use crate::trees::Species;
-use crate::buildings::parts::{mix, mul, ngon, rgba, rock_world, scrub_world};
+use crate::buildings::parts::{mix, mul, ngon, rgba};
 use crate::climate::{self, Flora};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
@@ -170,67 +170,39 @@ fn scatter_spot(cfg: &TerrainConfig, rng: &mut impl Rng, i: i32, j: i32) -> Vec2
     Vec2::new(x, z)
 }
 
+/// [r37-wild] (item 33) The open land's ground tufts: a patch of grass,
+/// moss or dry growth at each scatter cell the caller's `clear` lets grow.
+/// Only tufts: the trees and bushes of the open land are the forest
+/// field's (`terrain::forest`) and its boulders `terrain::rocks`'. The
+/// scatter drew lone trees, scrub and rocks too, over land those passes
+/// already cover, so they stacked (and felled or burnt ground kept its
+/// scatter trees).
 pub fn scatter_nature(cfg: &TerrainConfig, palette: &Palette, seed: u64, clear: &dyn Fn(Vec2) -> bool) -> Geometry {
     let mut g = Geometry::default();
     let heights = height_noise(cfg);
     let dry = palette.foliage_dry;
-    let rock = mix(palette.stone, palette.hills, 0.3);
-    // [climate] Lusher climates grow more, and may draw more pieces.
+    let leaf = palette.foliage;
+    // [climate] Lusher climates grow more.
     let growth = palette.flora.growth();
     for (i, j) in scatter_cells(cfg, seed, growth, clear) {
-        {
-            let mut rng = scatter_rng(seed, i, j);
-            let p = scatter_spot(cfg, &mut rng, i, j);
-            // The chance draw `scatter_cells` made, so the rest follows.
-            let _: u64 = rng.random();
-            let (x, z) = (p.x, p.y);
-            // Sunk a little so nothing floats where the mesh cuts a corner.
-            let y = terrain_height(cfg, &heights, x, z) - 0.1;
-            let kind = rng.random_range(0..10);
-            let size: f32 = rng.random();
-            let tint: f32 = rng.random();
-            let leaf = palette.foliage;
-            let tuft = |g: &mut Geometry, c: [f32; 3], r: f32| {
-                let rot = tint * std::f32::consts::TAU;
-                g.part(Surface::Lawn).ground_polygon(&ngon(x, z, r, 6, rot), y + 0.12, rgba(c));
-            };
-            // [sc-nature] Lone trees at grown sizes (whole height, crown
-            // radius; the same sources as `forest::size_of`'s open-grown
-            // trees): they were 5-12 m broadleaf, 7-13 m conifers.
-            match (palette.flora, kind) {
-                (Flora::Dry, 0..=4) => scrub_world(&mut g, &mut rng, p, y, 0.7 + size * 0.9, mix(dry, palette.foliage, tint * 0.4)),
-                (Flora::Dry, 5..=7) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 1.2, mul(rock, 0.85 + tint * 0.4)),
-                (Flora::Dry, 8) => crate::trees::tree(&mut g, p, y, Species::Dead, 4.0 + size * 8.0, 0.0, mul(palette.bark, 0.8), dry),
-                (Flora::Dry, _) => tuft(&mut g, mul(dry, 0.9), 0.8 + size * 1.2),
-                // Meadow and woodland: leafy trees in clumps, bushes, grass.
-                // [tree-size] Lone open-land trees 10-20 m, crown radius
-                // 0.3-0.42 x height (open-grown spread 0.6-1.0 x height,
-                // Urban Tree Database); jungle-edge 10-22 m.
-                (Flora::Leafy, 0..=3) => scrub_world(&mut g, &mut rng, p, y, 0.8 + size * 1.0, mul(mix(leaf, dry, tint * 0.3), 0.9 + tint * 0.3)),
-                (Flora::Leafy, 4) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 1.0, mul(rock, 0.85 + tint * 0.3)),
-                (Flora::Leafy, 5..=7) => crate::trees::tree(&mut g, p, y, Species::Broadleaf, 10.0 + size * 10.0, (10.0 + size * 10.0) * (0.3 + 0.12 * size), palette.bark, mul(leaf, 0.8 + tint * 0.45)),
-                (Flora::Leafy, 8) => crate::trees::tree(&mut g, p, y, Species::Conifer, 10.0 + size * 12.0, (10.0 + size * 12.0) * 0.16, palette.bark, mul(leaf, 0.7)),
-                (Flora::Leafy, _) => tuft(&mut g, mul(leaf, 0.8 + tint * 0.3), 1.0 + size * 1.6),
-                // Jungle edge: palms, broad trees and dense undergrowth.
-                (Flora::Palms, 0..=2) => scrub_world(&mut g, &mut rng, p, y, 1.0 + size * 1.3, mul(leaf, 0.85 + tint * 0.4)),
-                (Flora::Palms, 3..=5) => crate::trees::tree(&mut g, p, y, Species::Palm, 10.0 + size * 14.0, 0.0, mul(palette.bark, 1.4), mul(leaf, 0.9 + tint * 0.4)),
-                (Flora::Palms, 6..=7) => crate::trees::tree(&mut g, p, y, Species::Broadleaf, 10.0 + size * 12.0, (10.0 + size * 12.0) * 0.35, palette.bark, mul(leaf, 0.75 + tint * 0.4)),
-                (Flora::Palms, 8) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 0.8, mul(rock, 0.8)),
-                (Flora::Palms, _) => tuft(&mut g, mul(leaf, 0.9 + tint * 0.3), 1.2 + size * 1.8),
-                // Taiga: spruce, boulders, the odd bare birch, low dark shrubs.
-                (Flora::Conifers, 0..=4) => crate::trees::tree(&mut g, p, y, Species::Conifer, 8.0 + size * 14.0, (8.0 + size * 14.0) * 0.15, palette.bark, mul(leaf, 0.8 + tint * 0.4)),
-                (Flora::Conifers, 5..=6) => rock_world(&mut g, &mut rng, p, y, 0.5 + size * 1.4, mul(rock, 0.8 + tint * 0.3)),
-                (Flora::Conifers, 7) => crate::trees::tree(&mut g, p, y, Species::Dead, 4.0 + size * 10.0, 0.0, [0.5, 0.48, 0.45], dry),
-                (Flora::Conifers, _) => scrub_world(&mut g, &mut rng, p, y, 0.6 + size * 0.7, mul(leaf, 0.9)),
-                // Lava field: moss cushions over black rock, a stunted tree or two.
-                // [tree-size] Downy birch 2-7 m (Icelandic woods 2-8 m,
-                // Icelandic Forest Service).
-                (Flora::Moss, 0..=4) => tuft(&mut g, mul(mix(leaf, dry, tint * 0.4), 0.8 + tint * 0.4), 1.4 + size * 2.4),
-                (Flora::Moss, 5..=7) => rock_world(&mut g, &mut rng, p, y, 0.5 + size * 1.6, mul(palette.ground, 1.6 + tint)),
-                (Flora::Moss, 8) => crate::trees::tree(&mut g, p, y, Species::Broadleaf, 2.0 + size * 5.0, (2.0 + size * 5.0) * 0.35, [0.55, 0.53, 0.5], mul(leaf, 0.9)),
-                (Flora::Moss, _) => scrub_world(&mut g, &mut rng, p, y, 0.5 + size * 0.6, mul(leaf, 0.7)),
-            }
-        }
+        let mut rng = scatter_rng(seed, i, j);
+        let p = scatter_spot(cfg, &mut rng, i, j);
+        // The chance draw `scatter_cells` made, then the piece's kind (no
+        // longer read: kept so the sizes and tints stay the cells' own).
+        let _: u64 = rng.random();
+        let _kind = rng.random_range(0..10);
+        let size: f32 = rng.random();
+        let tint: f32 = rng.random();
+        // Sunk a little so nothing floats where the mesh cuts a corner.
+        let y = terrain_height(cfg, &heights, p.x, p.y) - 0.1;
+        let (c, r) = match palette.flora {
+            Flora::Dry => (mul(dry, 0.9), 0.8 + size * 1.2),
+            Flora::Leafy => (mul(leaf, 0.8 + tint * 0.3), 1.0 + size * 1.6),
+            Flora::Palms => (mul(leaf, 0.9 + tint * 0.3), 1.2 + size * 1.8),
+            Flora::Conifers => (mul(leaf, 0.75 + tint * 0.2), 0.8 + size * 1.0),
+            Flora::Moss => (mul(mix(leaf, dry, tint * 0.4), 0.8 + tint * 0.4), 1.4 + size * 2.4),
+        };
+        g.part(Surface::Lawn).ground_polygon(&ngon(p.x, p.y, r, 6, tint * std::f32::consts::TAU), y + 0.12, rgba(c));
     }
     g
 }

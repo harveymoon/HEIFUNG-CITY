@@ -9,7 +9,7 @@
 //! meshes of its pieces big enough to see ([`FAR_MIN`]), out to
 //! [`ROCK_FAR`]. Nature detail Off hides them, as it hides the forests.
 
-use super::ground::{NearWays, ZoneBins};
+use super::ground::{Corridors, ZoneBins};
 use super::*;
 use nd_procgen::terrain::rocks::{formation_counts, place_rocks, rock_candidates, unit_mesh, RockShape, RockSpot, RockTone};
 
@@ -18,8 +18,12 @@ const ROCK_NEAR: f32 = 420.0;
 const ROCK_FAR: f32 = 2600.0;
 /// Pieces smaller than this (m tall) are left out of the far level.
 const FAR_MIN: f32 = 3.0;
-/// Roads keep the rocks back this far.
-const ROAD_REACH: f32 = 14.0;
+/// [r37-wild] (item 32) Rocks keep this far past a way's cleared corridor
+/// (the trees' rule, `ground::Corridors`: the corridor and
+/// `vegetation::ROAD_MARGIN`), a pile being wider than a trunk. A flat 14 m
+/// from the centre line before, so a boulder could sit on a wide avenue's
+/// pavement.
+const ROCK_ROAD_EXTRA: f32 = 4.0;
 
 #[derive(Resource, Default)]
 pub(super) struct RockRender {
@@ -97,7 +101,7 @@ pub(super) fn sync_rocks(
     // Open land only: off the roads, out of the zones and the cleared
     // grounds, but inside a nature park (left as it lies) off its trails.
     let half = w.landscape.land_half();
-    let ways = NearWays::new(&w.roads, ROAD_REACH, half, |_| true);
+    let ways = Corridors::new(&w.roads, ROCK_ROAD_EXTRA, half);
     let cleared = w.cleared_ground();
     let zones: Vec<(SVec2, SVec2, &[SVec2])> = w
         .zones
@@ -108,9 +112,9 @@ pub(super) fn sync_rocks(
         .map(|poly| (poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min), poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max), poly))
         .collect();
     let bins = ZoneBins::new(&zones, half, 0.0);
-    let wild: Vec<(&[SVec2], Vec<&[SVec2]>)> = w.lots.values().filter(|l| l.shore.nature && l.building.is_some()).map(|l| (l.polygon.as_slice(), l.park.as_ref().map(|p| p.paths.iter().map(|v| v.as_slice()).collect()).unwrap_or_default())).collect();
+    let wild: Vec<(&[SVec2], Vec<&[SVec2]>)> = w.lots.values().filter(|l| nd_sim::parks::ParkKind::wild_lot(l) && l.building.is_some()).map(|l| (l.polygon.as_slice(), l.park.as_ref().map(|p| p.paths.iter().map(|v| v.as_slice()).collect()).unwrap_or_default())).collect();
     let clear = |p: SVec2| {
-        if ways.near(p) {
+        if ways.inside(p) {
             return false;
         }
         if let Some((_, paths)) = wild.iter().find(|(poly, _)| nd_sim::zoning::point_in_polygon(p, poly)) {

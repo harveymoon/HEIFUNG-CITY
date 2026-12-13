@@ -16,11 +16,10 @@ use crate::landscape::cliffs::CLIFF_SLOPE;
 use crate::wild::{self as wd, NationalPark};
 
 impl World {
-    /// The National Parks now: each park (`World::parks`) with lots marked
-    /// National Park, laid out again when its lots change; rangers set on
-    /// its building. Hourly, from `step_wild`.
-    pub(super) fn refresh_national_parks(&mut self) {
-        let mut now: std::collections::BTreeMap<BuildingId, Vec<LotId>> = std::collections::BTreeMap::new();
+    /// The National Parks' lots now: each park (`World::parks`) with lots
+    /// marked National Park, by its anchor.
+    fn national_park_lots(&self) -> std::collections::BTreeMap<BuildingId, Vec<LotId>> {
+        let mut now = std::collections::BTreeMap::new();
         for (anchor, s) in &self.parks.parks {
             let mut lots: Vec<LotId> = s.lots.iter().copied().filter(|l| self.lots.get(*l).is_some_and(|x| x.shore.national)).collect();
             if !lots.is_empty() {
@@ -28,6 +27,14 @@ impl World {
                 now.insert(*anchor, lots);
             }
         }
+        now
+    }
+
+    /// The National Parks now: each park (`World::parks`) with lots
+    /// marked National Park, laid out again when its lots change; rangers
+    /// set on its building. Hourly, from `step_wild`.
+    pub(super) fn refresh_national_parks(&mut self) {
+        let now = self.national_park_lots();
         // Gone: their rangers' jobs too.
         let gone: Vec<BuildingId> = self.wild.parks.keys().copied().filter(|a| !now.contains_key(a)).collect();
         for a in gone {
@@ -38,33 +45,48 @@ impl World {
             }
         }
         for (anchor, lots) in now {
-            if self.wild.parks.get(&anchor).is_some_and(|p| p.lots == lots) {
-                continue;
+            if self.wild.parks.get(&anchor).is_none_or(|p| p.lots != lots) {
+                self.relayout_national_park(anchor, &lots);
             }
-            let books = self.wild.parks.remove(&anchor).unwrap_or_default();
-            let mut park = self.lay_national_park(anchor, &lots);
-            park.visitors_today = books.visitors_today;
-            park.visitors_yesterday = books.visitors_yesterday;
-            park.tourists_today = books.tourists_today;
-            park.fees_today = books.fees_today;
-            park.fees_yesterday = books.fees_yesterday;
-            park.fees_total = books.fees_total;
-            park.cabin_nights_today = books.cabin_nights_today;
-            if let Some(b) = self.buildings.get_mut(anchor) {
-                b.rangers = park.rangers;
-                b.recompute_capacity();
-            }
-            self.wild.parks.insert(anchor, park);
         }
     }
 
-    /// Lay out a National Park over `lots` (the park held by `anchor`):
-    /// its scenery, lookouts, cabins, visitor centre and car park, rangers.
-    pub(in crate::world) fn lay_national_park(&self, anchor: BuildingId, lots: &[LotId]) -> NationalPark {
+    /// [r37-wild] (item 45) Lay every National Park out again on its
+    /// lots' trails as they are now (`World::plan_park_grounds`, after the
+    /// trails are planned again). Parks not yet listed wait for the hourly
+    /// [`World::refresh_national_parks`].
+    pub(super) fn relayout_national_parks(&mut self) {
+        if self.wild.parks.is_empty() {
+            return;
+        }
+        let now = self.national_park_lots();
+        let anchors: Vec<BuildingId> = self.wild.parks.keys().copied().collect();
+        for anchor in anchors {
+            // Its lots as the park list has them (a park just cut anew keeps
+            // its old lots until the hourly refresh lists the new ones).
+            let lots = now.get(&anchor).cloned().unwrap_or_else(|| self.wild.parks[&anchor].lots.clone());
+            self.relayout_national_park(anchor, &lots);
+        }
+    }
+
+    /// Lay National Park `anchor` out over `lots`, keeping its books, and
+    /// set its rangers.
+    fn relayout_national_park(&mut self, anchor: BuildingId, lots: &[LotId]) {
+        let book = self.wild.parks.remove(&anchor).map(|p| p.book).unwrap_or_default();
+        let park = wd::NationalPark { book, ..self.lay_national_park(lots) };
+        if let Some(b) = self.buildings.get_mut(anchor) {
+            b.rangers = park.rangers;
+            b.recompute_capacity();
+        }
+        self.wild.parks.insert(anchor, park);
+    }
+
+    /// Lay out a National Park over `lots`: its scenery, lookouts, cabins,
+    /// visitor centre and car park, rangers.
+    pub(in crate::world) fn lay_national_park(&self, lots: &[LotId]) -> NationalPark {
         let land = &self.landscape;
         let polys: Vec<&Lot> = lots.iter().filter_map(|l| self.lots.get(*l)).collect();
         let area: f32 = polys.iter().map(|l| l.area()).sum();
-        let name = self.parks.of(anchor).map(|s| s.name.clone()).or_else(|| self.buildings.get(anchor).map(|b| b.name.clone())).unwrap_or_default();
         // Sample the park on a 20 m grid, inside its lots, off their edges.
         let mut pts: Vec<Vec2> = Vec::new();
         for l in &polys {
@@ -157,7 +179,6 @@ impl World {
             }
         }
         NationalPark {
-            name,
             lots: lots.to_vec(),
             area,
             visitor_centre,
@@ -185,16 +206,20 @@ impl World {
         let cliffs = sample.iter().filter(|p| land.natural_slope(**p) > CLIFF_SLOPE).count() as f32 / n;
         let (mut trees, mut bare) = (0.0, 0.0);
         for p in &sample {
+            trees += self.wild_density_at(*p);
             if let Some(c) = land.site_cover(*p) {
-                trees += c.tree;
                 bare += matches!(c.class, crate::landscape::LandClass::Bare | crate::landscape::LandClass::Snow) as u8 as f32;
-            } else {
-                trees += 0.4;
             }
         }
         let water = sample.iter().filter(|p| land.water_distance(**p) < 120.0).count() as f32 / n;
         let s = 0.35 * (relief / 180.0).min(1.0) + 0.25 * (cliffs * 4.0).min(1.0) + 0.2 * (trees / n).min(1.0) + 0.1 * (bare / n * 2.0).min(1.0) + 0.1 * (water * 2.0).min(1.0);
         s.clamp(0.0, 1.0)
+    }
+
+    /// [r37-wild] (item 57) A National Park's name: its park's
+    /// (`World::parks`, the one name a park has), else its building's.
+    pub fn national_park_name(&self, anchor: BuildingId) -> String {
+        self.parks.of(anchor).map(|s| s.name.clone()).or_else(|| self.buildings.get(anchor).map(|b| b.name.clone())).unwrap_or_default()
     }
 
     /// The National Park whose land holds `lot` (its anchor), if any.
@@ -214,12 +239,7 @@ impl World {
         let Some(anchor) = (if self.wild.parks.contains_key(&b) { Some(b) } else { self.national_park_of(b) }) else { return };
         let paid = self.pay_city(payer, Flow::Tickets, wd::ENTRY_FEE, Some(Item::Building(anchor)));
         if let Some(p) = self.wild.parks.get_mut(&anchor) {
-            p.visitors_today += 1;
-            if tourist {
-                p.tourists_today += 1;
-            }
-            p.fees_today += paid;
-            p.fees_total += paid as f64;
+            p.book.visit(tourist, paid);
         }
     }
 
@@ -239,9 +259,7 @@ impl World {
     pub(super) fn park_cabin_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
         let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::CABIN_FEE * 0.5, Some(Item::Building(b)));
         if let Some(p) = self.wild.parks.get_mut(&b) {
-            p.fees_today += paid;
-            p.fees_total += paid as f64;
-            p.cabin_nights_today += 1;
+            p.book.take(paid);
         }
         paid
     }
@@ -256,7 +274,7 @@ impl World {
             .filter_map(|(a, p)| {
                 let pos = p.lookouts.first().map(|l| l.0).or(p.visitor_centre.map(|v| v.0))?;
                 let score = national_park_score(p.scenery, p.area);
-                Some(crate::tourism::Attraction { kind: crate::tourism::AttractionKind::NationalPark, name: p.name.clone(), pos, building: Some(*a), score })
+                Some(crate::tourism::Attraction { kind: crate::tourism::AttractionKind::NationalPark, name: self.national_park_name(*a), pos, building: Some(*a), score })
             })
             .collect()
     }
@@ -286,7 +304,7 @@ impl World {
             for k in 0..=n {
                 let p = a.lerp(b, k as f32 / n as f32);
                 if let Some(l) = lots.iter().find(|l| point_in_polygon(p, &l.polygon)) {
-                    let name = self.national_park_of_lot(self.lots.iter().find(|(_, x)| std::ptr::eq(*x, *l)).map(|(id, _)| id).unwrap_or_default()).and_then(|a| self.wild.parks.get(&a)).map(|p| p.name.clone()).unwrap_or_default();
+                    let name = self.national_park_of_lot(self.lots.iter().find(|(_, x)| std::ptr::eq(*x, *l)).map(|(id, _)| id).unwrap_or_default()).map(|a| self.national_park_name(a)).unwrap_or_default();
                     return Some(format!("{name} is a National Park: only park roads (one lane each way: a two-lane street is one) and trails cross it{}", if rail { "; take the railway round it or under it" } else { "; draw a narrower road, or go round it" }));
                 }
             }
@@ -303,7 +321,7 @@ impl World {
         let cabin_guests = self.tourism.tourists.values().filter(|t| t.commuter.is_none() && t.hotel == anchor).count() as u16;
         let camps: Vec<BuildingId> = self.wild.campgrounds.iter().filter(|(c, _)| self.buildings.get(**c).is_some_and(|x| p.lots.contains(&x.lot) || p.lots.iter().any(|l| self.lots.get(*l).is_some_and(|ll| point_in_polygon(self.lots.get(x.lot).map_or(Vec2::splat(f32::MAX), |q| q.center), &ll.polygon))))).map(|(c, _)| *c).collect();
         Some(wd::ParkReport {
-            name: p.name.clone(),
+            name: self.national_park_name(anchor),
             anchor,
             lots: p.lots.len() as u16,
             area_ha: p.area / 10_000.0,
@@ -316,14 +334,14 @@ impl World {
             cabin_guests,
             campgrounds: camps.len() as u16,
             visitor_centre: p.visitor_centre.map(|v| [v.0.x, v.0.y]),
-            visitors_today: p.visitors_today,
-            visitors_yesterday: p.visitors_yesterday,
-            tourists_today: p.tourists_today,
+            visitors_today: p.book.visitors_today(),
+            visitors_yesterday: p.book.visitors_yesterday(),
+            tourists_today: p.book.tourists_today,
             entry_fee: wd::ENTRY_FEE,
             cabin_fee: wd::CABIN_FEE,
-            fees_today: p.fees_today,
-            fees_yesterday: p.fees_yesterday,
-            fees_total: p.fees_total,
+            fees_today: p.book.takings_today,
+            fees_yesterday: p.book.takings_yesterday,
+            fees_total: p.book.takings_total,
             fire_risk: self.wild.risk,
             campfire_ban: self.wild.ban,
             fires_burning: self.wild.fires.iter().filter(|f| !f.out).count() as u16,
@@ -335,12 +353,7 @@ impl World {
         self.daily_camping();
         self.regrow_trees();
         for p in self.wild.parks.values_mut() {
-            p.visitors_yesterday = p.visitors_today;
-            p.fees_yesterday = p.fees_today;
-            p.visitors_today = 0;
-            p.tourists_today = 0;
-            p.fees_today = 0.0;
-            p.cabin_nights_today = 0;
+            p.book.roll();
         }
     }
 }

@@ -54,9 +54,35 @@ pub const JOBS: u16 = 2;
 pub const PATH_REACH: f32 = 8.0;
 /// Locals who think of camping live within this of it (metres): a drive.
 pub const CATCHMENT: f32 = 9_000.0;
-/// The campfire burns from this hour to [`FIRE_OUT`] (the next day).
-pub const FIRE_FROM: u8 = 19;
-pub const FIRE_OUT: u8 = 1;
+/// [r37-wild] (item 43) An evening fire out in the open: a campground's
+/// campfires or a beach's bonfire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenFire {
+    Campfire,
+    Bonfire,
+}
+
+/// Evening fires are lit from this hour (of the day).
+pub const FIRE_FROM: f32 = 19.0;
+
+impl OpenFire {
+    /// Hours it burns from [`FIRE_FROM`]: campfires until 01:00, a beach's
+    /// bonfire until 23:30 (`shore::beach_nightfall` sends its group home).
+    pub fn burns_for(self) -> f32 {
+        match self {
+            OpenFire::Campfire => 6.0,
+            OpenFire::Bonfire => 4.5,
+        }
+    }
+}
+
+/// [r37-wild] (item 43) The one rule for an evening fire: is a fire of
+/// `kind` lit at `hour` (of the day, fractional) with the day's campfire
+/// ban `ban` (`Wild::ban`)? None on a ban day, beach bonfires too (they
+/// burnt through the ban before, with their own hours).
+pub fn evening_fire_lit(kind: OpenFire, hour: f32, ban: bool) -> bool {
+    !ban && (hour - FIRE_FROM).rem_euclid(24.0) < kind.burns_for()
+}
 
 /// One pitch: where, which way it faces, and whether it is a camper-van
 /// pitch (gravel pad) or a tent pitch.
@@ -77,11 +103,19 @@ pub struct Campground {
     pub order: Vec<u16>,
     /// In a National Park (its campground).
     pub in_park: bool,
-    pub takings_today: f32,
-    pub takings_yesterday: f32,
-    pub takings_total: f64,
+    /// [r37-wild] (item 57) Its books: the nights' takings, and its
+    /// guest-nights all time as its visits.
+    pub book: crate::attractions::SiteBook,
     pub guests_last_night: u16,
-    pub nights_total: u64,
+    /// An old save's books (moved into `book` by the save migration 22).
+    #[serde(rename = "takings_today", skip_serializing)]
+    pub(crate) legacy_takings_today: f32,
+    #[serde(rename = "takings_yesterday", skip_serializing)]
+    pub(crate) legacy_takings_yesterday: f32,
+    #[serde(rename = "takings_total", skip_serializing)]
+    pub(crate) legacy_takings_total: f64,
+    #[serde(rename = "nights_total", skip_serializing)]
+    pub(crate) legacy_nights_total: u64,
 }
 
 /// [r34-wild] A campground in numbers (the inspector, `inspect`).
@@ -137,8 +171,8 @@ pub const MAX_RANGERS: u16 = 24;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NationalPark {
-    pub name: String,
-    /// Its lots' park buildings' anchor (the park's own, `World::parks`).
+    /// Its lots (its name is its park's, `World::parks`: one name, so a
+    /// renamed park's National Park follows).
     pub lots: Vec<crate::zoning::LotId>,
     pub area: f32,
     /// The entrance: the visitor centre (and which way it faces) and the
@@ -153,13 +187,47 @@ pub struct NationalPark {
     /// Its scenery, 0..1 (relief, cliffs, rock, woods, water).
     pub scenery: f32,
     pub rangers: u16,
-    pub visitors_today: u32,
-    pub visitors_yesterday: u32,
-    pub tourists_today: u32,
-    pub fees_today: f32,
-    pub fees_yesterday: f32,
-    pub fees_total: f64,
-    pub cabin_nights_today: u32,
+    /// [r37-wild] (item 57) Its books: visitors at the gate (locals and
+    /// tourists), the entry fees and cabin nights taken.
+    pub book: crate::attractions::SiteBook,
+    /// An old save's books (moved into `book` by the save migration 22).
+    #[serde(rename = "visitors_today", skip_serializing)]
+    pub(crate) legacy_visitors_today: u32,
+    #[serde(rename = "visitors_yesterday", skip_serializing)]
+    pub(crate) legacy_visitors_yesterday: u32,
+    #[serde(rename = "tourists_today", skip_serializing)]
+    pub(crate) legacy_tourists_today: u32,
+    #[serde(rename = "fees_today", skip_serializing)]
+    pub(crate) legacy_fees_today: f32,
+    #[serde(rename = "fees_yesterday", skip_serializing)]
+    pub(crate) legacy_fees_yesterday: f32,
+    #[serde(rename = "fees_total", skip_serializing)]
+    pub(crate) legacy_fees_total: f64,
+}
+
+impl NationalPark {
+    /// [r37-wild] An old save's books moved into [`NationalPark::book`]
+    /// (its visitors counted locals and tourists together).
+    pub(crate) fn take_legacy_book(&mut self) {
+        let b = &mut self.book;
+        b.tourists_today = std::mem::take(&mut self.legacy_tourists_today);
+        b.visits_today = std::mem::take(&mut self.legacy_visitors_today).saturating_sub(b.tourists_today);
+        b.visits_yesterday = std::mem::take(&mut self.legacy_visitors_yesterday);
+        b.takings_today = std::mem::take(&mut self.legacy_fees_today);
+        b.takings_yesterday = std::mem::take(&mut self.legacy_fees_yesterday);
+        b.takings_total = std::mem::take(&mut self.legacy_fees_total);
+    }
+}
+
+impl Campground {
+    /// [r37-wild] An old save's books moved into [`Campground::book`].
+    pub(crate) fn take_legacy_book(&mut self) {
+        let b = &mut self.book;
+        b.takings_today = std::mem::take(&mut self.legacy_takings_today);
+        b.takings_yesterday = std::mem::take(&mut self.legacy_takings_yesterday);
+        b.takings_total = std::mem::take(&mut self.legacy_takings_total);
+        b.visits_total = std::mem::take(&mut self.legacy_nights_total);
+    }
 }
 
 /// [r34-wild] A National Park in numbers (the inspector, `inspect`,
@@ -275,6 +343,23 @@ pub const ESCAPE_CHANCE: f32 = 0.004;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r37-wild] (item 43) One rule lights campfires and beach bonfires:
+    /// from 19:00, the bonfire out at 23:30 and the campfires at 01:00,
+    /// and neither on a fire-ban day.
+    #[test]
+    fn evening_fires_share_their_hours_and_the_ban() {
+        use OpenFire::*;
+        for kind in [Campfire, Bonfire] {
+            assert!(!evening_fire_lit(kind, 18.9, false));
+            assert!(evening_fire_lit(kind, 19.0, false));
+            assert!(evening_fire_lit(kind, 23.0, false));
+            assert!(!evening_fire_lit(kind, 21.0, true), "{kind:?} on a ban day");
+            assert!(!evening_fire_lit(kind, 12.0, false));
+        }
+        assert!(!evening_fire_lit(Bonfire, 23.5, false));
+        assert!(evening_fire_lit(Campfire, 0.0, false) && !evening_fire_lit(Campfire, 1.0, false));
+    }
 
     #[test]
     fn risk_rises_with_heat_drought_and_wind() {

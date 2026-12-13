@@ -67,6 +67,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 19, name: "clean-ups dug in working hours", stage: Stage::Data, run: World::migrate_cleanup_hours },
     // [r35-burn] (lane block 20-23)
     Migration { version: 20, name: "burnt and felled ground in one store", stage: Stage::Data, run: World::migrate_lost_trees },
+    // [r37-wild]
+    Migration { version: 21, name: "visitor sites keep one book", stage: Stage::Data, run: World::migrate_site_books },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -227,10 +229,7 @@ impl World {
     /// its park lots regroup and the city renames and builds them as one.
     fn migrate_park_grounds(&mut self) {
         if self.lots.values().any(|l| l.land_use == LandUse::Park && l.polygon.len() >= 3 && l.park.as_ref().is_none_or(|p| p.cluster.is_none())) {
-            let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
-            crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
-            crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
-            self.plan_attraction_grounds();
+            self.plan_park_grounds();
             self.refresh_parks();
         }
     }
@@ -292,6 +291,17 @@ impl World {
     fn migrate_lost_trees(&mut self) {
         let burnt = std::mem::take(&mut self.wild.legacy_burnt);
         self.vegetation.take_legacy(burnt);
+    }
+
+    /// [r37-wild] (item 57) The National Parks' and campgrounds' books from
+    /// before the one visitor-site book (`attractions::SiteBook`).
+    fn migrate_site_books(&mut self) {
+        for p in self.wild.parks.values_mut() {
+            p.take_legacy_book();
+        }
+        for c in self.wild.campgrounds.values_mut() {
+            c.take_legacy_book();
+        }
     }
 
     /// [r34-builders] A clean-up from before: dug round the clock, its hours

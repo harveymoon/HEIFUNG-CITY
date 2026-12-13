@@ -495,7 +495,7 @@ impl World {
     /// out on a beach goes home (children first of all), but on a big beach
     /// that has a bonfire tonight (`shore::bonfire_tonight`) a group of
     /// grown-ups, the ones nearest the fire, stays round it until it is put
-    /// out (`shore::BONFIRE_OUT`). Walkers passing along the boardwalk are
+    /// out (`wild::evening_fire_lit`: never on a fire-ban day). Walkers passing along the boardwalk are
     /// travelling, not sitting, and go their way. On a beach of 21:00 in
     /// Harvey's island city 600-700 people sat on the sand (children of
     /// four among them) until midnight. No random draws: the group and the
@@ -504,7 +504,7 @@ impl World {
         let hour = self.clock.minute_of_day() as f32 / 60.0;
         let dark = shore::beach_dark(hour);
         let day = self.clock.day();
-        let fire_on = dark && hour.rem_euclid(24.0) >= shore::BEACH_DUSK && hour < shore::BONFIRE_OUT;
+        let fire_on = dark && crate::wild::evening_fire_lit(crate::wild::OpenFire::Bonfire, hour, self.wild.ban);
         let ids: Vec<BuildingId> = self.shore.beaches.keys().copied().collect();
         // Tonight's fires.
         for b in &ids {

@@ -4,7 +4,7 @@
 
 use bevy::math::Vec2;
 use bevy_egui::egui;
-use nd_sim::parks::ParkState;
+use nd_sim::parks::{ParkKind, ParkState};
 use nd_sim::BuildingId;
 
 use super::pane::{cards, heading, kpi};
@@ -12,10 +12,10 @@ use super::theme::GOOD;
 use super::{hint, Selection, UiCtx, GOLD, IVORY, WARN};
 
 /// A park's state as a coloured word.
-fn kept_word(s: &ParkState) -> egui::RichText {
+fn kept_word(s: &ParkState, kind: ParkKind) -> egui::RichText {
     let pct = (s.kept * 100.0).round();
-    if s.preserve {
-        egui::RichText::new(format!("wild, {pct:.0}%")).color(GOOD)
+    if kind.is_wild() {
+        egui::RichText::new(format!("wild ({}), {pct:.0}%", kind.label())).color(GOOD)
     } else if s.run_down() {
         egui::RichText::new(format!("run down, {pct:.0}%")).color(WARN)
     } else if s.kept < 0.75 {
@@ -34,15 +34,18 @@ fn actions(ui: &mut egui::Ui, w: &mut crate::sim_thread::SimCore, id: BuildingId
     let mut msg = None;
     let cost = s.cleanup_cost();
     let dirty = s.trash >= 0.1 || s.dealers > 0 || s.campers > 0;
-    if ui.add_enabled(dirty && !s.preserve, egui::Button::new(format!("Clean up ({cost:.0})"))).on_hover_text("A crew clears the litter, moves the dealers on (they keep away for ten days) and finds the people camping by it somewhere else to go").clicked() {
+    let kind = w.park_kind(id);
+    if ui.add_enabled(dirty && !kind.is_wild(), egui::Button::new(format!("Clean up ({cost:.0})"))).on_hover_text("A crew clears the litter, moves the dealers on (they keep away for ten days) and finds the people camping by it somewhere else to go").clicked() {
         msg = Some(match w.clean_up_park(id) {
             Ok((_, m)) => m,
             Err(e) => format!("Cannot: {e}."),
         });
     }
-    let label = if s.preserve { "Make it a kept park" } else { "Leave it wild" };
-    if ui.button(label).on_hover_text("A nature preserve: meadow and woodland with a trail, no lawns, rides or courts; little litter and no dealers").clicked() {
-        msg = Some(match w.set_park_preserve(id, !s.preserve) {
+    // A nature or National Park is wild by its sub-zone: no button.
+    let preserve = kind == ParkKind::Preserve;
+    let label = if preserve { "Make it a kept park" } else { "Leave it wild" };
+    if matches!(kind, ParkKind::Kept | ParkKind::Preserve) && ui.button(label).on_hover_text("A nature preserve: meadow and woodland with a trail, no lawns, rides or courts; little litter and no dealers").clicked() {
+        msg = Some(match w.set_park_preserve(id, !preserve) {
             Ok(m) => m,
             Err(e) => format!("Cannot: {e}."),
         });
@@ -69,7 +72,7 @@ pub fn inspector(ui: &mut egui::Ui, sim: &mut crate::sim::Sim, id: BuildingId) -
     super::pane::heading(ui, "PARK");
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(&s.name).color(IVORY).strong());
-        ui.label(kept_word(&s));
+        ui.label(kept_word(&s, w.park_kind(a)));
     });
     hint(ui, &format!("{} lot{}, {:.0} m² · {} visitor-hours yesterday", s.lots.len().max(1), if s.lots.len() > 1 { "s" } else { "" }, s.area, s.visits_yesterday));
     let t = s.troubles();
@@ -97,7 +100,7 @@ pub fn page(ui: &mut egui::Ui, p: &mut UiCtx) {
         kpi(ui, "parks", egui::RichText::new(format!("{}", parks.len())));
         kpi(ui, "ground", egui::RichText::new(format!("{:.1} ha", area / 10_000.0)));
         kpi(ui, "run down", super::tools::warn_if(run_down > 0, format!("{run_down}")));
-        kpi(ui, "nature preserves", egui::RichText::new(format!("{}", parks.iter().filter(|(_, s)| s.preserve).count())));
+        kpi(ui, "wild parks", egui::RichText::new(format!("{}", parks.iter().filter(|(a, _)| w.park_kind(*a).is_wild()).count())));
         kpi(ui, "dealers", super::tools::warn_if(parks.iter().any(|(_, s)| s.dealers > 0), format!("{}", parks.iter().map(|(_, s)| s.dealers as u32).sum::<u32>())));
         kpi(ui, "visitor-hours yesterday", egui::RichText::new(format!("{}", parks.iter().map(|(_, s)| s.visits_yesterday).sum::<u32>())));
     });
@@ -123,7 +126,7 @@ pub fn page(ui: &mut egui::Ui, p: &mut UiCtx) {
                 }
             }
             ui.label(egui::RichText::new(format!("{:.0} m²", s.area)).small());
-            ui.label(kept_word(s).small());
+            ui.label(kept_word(s, p.sim.world.park_kind(*a)).small());
             let t = s.troubles();
             ui.label(egui::RichText::new(if t.is_empty() { "-".to_string() } else { t.join(", ") }).small());
             ui.label(egui::RichText::new(format!("{}", s.visits_yesterday)).small());

@@ -22,7 +22,8 @@ const BURN_TICKS: u64 = 30;
 /// A cell's chance per spread roll to light each neighbour, at full fuel
 /// with no wind. A burning cell gets BURN_TICKS / SPREAD_EVERY = 6 rolls at
 /// its 8 neighbours, but inside a fire about half of them are already
-/// burning or burnt: on dry grass (fuel 0.7, risk 0.3) that leaves about
+/// burning or burnt: on dry grass (fuel 0.6 to 0.8 by the wild
+/// density, `vegetation::fuel`; risk 0.3) that leaves about
 /// two new cells a burning cell unopposed, so a fire left alone grows
 /// (slowly for a grass fire, about 100 m an hour: in the test town 42
 /// cells, 1.7 ha, after an hour, 318 after three); with an
@@ -123,8 +124,8 @@ impl World {
         Some(id)
     }
 
-    /// How much there is to burn at `p`, 0..1: grass, scrub and trees by
-    /// the land's cover; nothing on water, roads, built lots or ground
+    /// How much there is to burn at `p`, 0..1 ([`crate::vegetation::fuel`]
+    /// of the wild density and the land's cover); nothing on water, roads, built lots or ground
     /// burnt in the last stretch of its regrowth.
     pub(in crate::world) fn fuel_at(&self, p: Vec2, lots: &[&Lot]) -> f32 {
         let land = &self.landscape;
@@ -134,28 +135,13 @@ impl World {
         if self.burn_at(p) > 0.15 {
             return 0.0;
         }
-        if self.roads.nearest_street(p).is_some_and(|(_, _, q)| q.distance(p) < 7.0) {
+        if self.in_way_corridor(p, 0.0) {
             return 0.0;
         }
-        if lots.iter().any(|l| !l.shore.nature && point_in_polygon(p, &l.polygon) && !l.building.is_some_and(|b| self.wild.campgrounds.contains_key(&b))) {
+        if lots.iter().any(|l| !crate::parks::ParkKind::wild_lot(l) && point_in_polygon(p, &l.polygon) && !l.building.is_some_and(|b| self.wild.campgrounds.contains_key(&b))) {
             return 0.0;
         }
-        use crate::landscape::LandClass as L;
-        match land.site_cover(p) {
-            Some(c) => {
-                let base = match c.class {
-                    L::Trees | L::Mangrove => 0.9,
-                    L::Shrub => 0.95,
-                    L::Grass | L::Unknown => 0.8,
-                    L::Crops | L::Wetland | L::Moss => 0.35,
-                    L::BuiltUp => 0.3,
-                    L::Bare => 0.08,
-                    L::Snow | L::Water => 0.0,
-                };
-                base * (0.75 + 0.25 * c.tree)
-            }
-            None => 0.7,
-        }
+        crate::vegetation::fuel(self.wild_density_at(p), land.site_cover(p).map(|c| c.class))
     }
 
     /// [r34-wild] One tick of a brush fire (from `step_fire`): the engines

@@ -222,6 +222,10 @@ fn a_dirt_track_turns_to_mud_in_rain() {
     let dry = rough(&w);
     w.weather.cloud = 0.9;
     w.weather.temp_c = 12.0;
+    // [r37-wild] The test town is a desert: its heavy sky stays dry (the
+    // one rain rule, `Weather::precip`), a temperate one's rains.
+    assert!(!w.tracks_muddy(), "no rain in a desert");
+    w.weather.climate = crate::landscape::Climate::Temperate;
     w.hourly_tracks();
     assert!(w.tracks_muddy());
     assert!(rough(&w) > dry + 0.2, "mud: {} against {dry}", rough(&w));

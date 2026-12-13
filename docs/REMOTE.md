@@ -2532,7 +2532,7 @@ sales` flows.
 ### Parks: run-down parks, clean-ups and preserves [parks]
 
 `parks`: every park (lots side by side are one park with one name): `area`, `kept` 0..1,
-`run_down`, `litter`, `dealers`, `campers`, `homeless`, `visits`, `preserve` (left wild),
+`run_down`, `litter`, `dealers`, `campers`, `homeless`, `visits`, `kind` (park, beach, nature preserve, nature park, national park), `preserve` (wild: any of the last three; r37-wild),
 `cleanups`, `cleanup_cost`, `troubles`. `park {building, clean_up?, preserve?, set?}` acts on the
 park that `building` (any of its park buildings) belongs to: `clean_up: true` pays for a clean-up
 (litter cleared, dealers moved on for 10 days, campers by it found somewhere else); `preserve`

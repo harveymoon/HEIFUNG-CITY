@@ -34,7 +34,7 @@ impl World {
         let hours_so_far = (self.clock.hour() as f32 - 9.0).clamp(1.0, 10.0);
         // Parks.
         for (anchor, st) in &self.parks.parks {
-            if st.preserve {
+            if self.park_kind(*anchor).is_wild() {
                 continue;
             }
             let Some(lot) = self.building_lot(*anchor) else { continue };

@@ -1502,15 +1502,7 @@ impl World {
         // [park-paths] Paths just drawn to a park's gate are joined to it,
         // and the parks lay their walkways out to meet them.
         self.note_path_links();
-        let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
-        crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
-        // [r19-nature] Nature parks: trails on the hillside as it lies.
-        crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
-        // [r8-parks] The parks' car parks: their bays are the spaces.
-        self.sync_park_bays();
-        // [attractions] The park clears every non-park lot's plan: the
-        // landmarks people walk round lay theirs out again.
-        self.plan_attraction_grounds();
+        self.plan_park_grounds();
         self.build_walk_graph();
     }
 

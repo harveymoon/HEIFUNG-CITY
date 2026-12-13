@@ -221,6 +221,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Three 0.6 constants and four rules. Deserts get mud and umbrellas but no drawn rain; storms are wet in yards but give no mud or drawn rain. Two sources for the climate.
 - **Consolidate:** Weather::precip() -> Option<(Rain|Snow, intensity)> that yards, tracks, the renderer and umbrellas call.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-wild]** (05bfcef1): `Weather::precip` / `precip_intensity` read by yards, tracks, the drawn rain, umbrellas and boat shelters; the other constants and the procgen Precip table removed.
 
 <a id="15"></a>
 ### 15. Three "wild park" flags read by different consumers
@@ -228,6 +229,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Preserve button, nature sub-zone and National Park each mark a wild park. Forest density, animals, fire and rocks read the nature flag; litter, dealers and crowds read the Preserve flag. Nature parks get dealers and full litter; Preserve parks never burn and get no wild-forest density. Park flags live in a struct named LotShore.
 - **Consolidate:** One ParkKind {Kept, Preserve, Nature, National, Beach} on the park; drop the preserves point list. Save migration.
 - **Size / risk:** M / medium. **New.**
+- **DONE [r37-wild]** (4ab87458): `parks::ParkKind` + `World::park_kind`; every reader asks `is_wild()`; `ParkState.preserve` removed. LEFT (todo.md): the marks are still saved as three lot flags and the plan's `preserve`; `Parks::preserves` kept (survives lot re-cuts).
 
 <a id="16"></a>
 ### 16. Park sub-zone flags replayed without the land-use accepts rules
@@ -340,6 +342,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** WildField::density is the rule, but fire fuel, National Park scenery and the snag count read site_cover and fall back to constants on generated maps (fuel 0.7 everywhere, scenery 0.4). Fire spreads the same through meadow and forest. The Grove cut-off 0.42 and the slope/relief formula are each written twice.
 - **Consolidate:** World::wild_density_at(p) over the cached field; fuel = f(density, class); move Cover::of beside WOODED_DENSITY; one Site::from_samples.
 - **Size / risk:** S / medium (fire balance; check wild tests). **New.**
+- **DONE [r37-wild]** (c529b560): `World::wild_density_at` (the cached `WildField`) is the one answer; fuel = `vegetation::fuel(density, class)`; National Park scenery reads the density. LEFT (after r36-trees, todo.md): forest.rs `Cover::of` cut-offs and its `Site` formula.
 
 <a id="32"></a>
 ### 32. Open-ground and road-corridor tests rebuilt per nature layer
@@ -347,6 +350,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** The zones + cleared-ground bins are built identically in ground.rs and rocks.rs. Road clearance has drifted: trees use corridor+2 m, rocks a flat 14 m (so rocks can sit on a wide avenue's pavement), fire and burnt patches 7 m, pickers half_width+3 m (copied twice). Water 6 m vs 5 m. bf64496b ("scatter keeps off burnt ground again, lost in the merge") is proof this already drifted once. Three copies of the bin grid (the row check only works because grids are square). This also breaks review rule 3 (the sim decides).
 - **Consolidate:** RoadNetwork::in_corridor(p, margin); one sim-side OpenGround (open(p), stamp) queried by forest, scatter, rocks, wildlife and fuel_at; one generic Bins<T>.
 - **Size / risk:** M / medium. **New.**
+- **PARTLY DONE [r37-wild]** (6f22ae67): `World::in_way_corridor` (corridor + ROAD_MARGIN) for the fire; rocks use `ground::Corridors` (+4 m). LEFT (after r36-trees, todo.md): one OpenGround and bin grid, water 6/5 m, pickers (r37-app).
 
 <a id="33"></a>
 ### 33. Three passes plant trees and rocks on the same open land
@@ -354,6 +358,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** scatter_nature still draws lone trees, scrub and boulders over land the forest field and rocks.rs now cover, so they stack. The scatter never reads World::vegetation, so felled or burnt ground keeps its scatter trees.
 - **Consolidate:** Forest field = only trees and bushes; rocks.rs = only boulders; scatter keeps ground tufts or goes. Every pass reads one open-ground test (#32) and tree_loss.
 - **Size / risk:** M / medium (visible look change; goldens). **New.**
+- **DONE [r37-wild]** (af3d89d0): the scatter draws ground tufts only; trees/bushes are the forest's, boulders rocks.rs'. LEFT: the forest survey's old-scatter helper, golden re-bless.
 
 <a id="34"></a>
 ### 34. Forest and rock LOD copied and drifted
@@ -424,6 +429,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Beach bonfires burn on ban days; hours differ (19:00-23:30 vs 19:00-01:00).
 - **Consolidate:** One evening_fire_lit(kind, hour, ban) for both.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-wild]** (fee6bb63): `wild::evening_fire_lit(OpenFire, hour, ban)` for campfires and bonfires; bonfires obey the ban.
 
 <a id="44"></a>
 ### 44. City parking lots priced two ways
@@ -438,6 +444,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** National Park lookouts and cabins relayout only when the lot set changes, so a replan that moves trails leaves them on old trails. The park-ground step sequence is copied in rebuild_walk and the migration.
 - **Consolidate:** One plan_park_grounds() including National Park layout keyed on lots and trails.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-wild]** (80445863): `World::plan_park_grounds()` for rebuild_walk and migration 8, ending with the National Park relayout.
 
 <a id="46"></a>
 ### 46. Compass names use opposite norths
@@ -524,6 +531,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** NationalPark has no tourists_yesterday; relayout copies 7 book fields by hand; the park name is copied once and goes stale after a rename.
 - **Consolidate:** One SiteBook with roll(); NationalPark reads its name from ParkState.
 - **Size / risk:** M / low. **New.**
+- **DONE [r37-wild]** (80445863): `attractions::SiteBook` for landmarks, National Parks and campgrounds; National Park name from its park; save migration 22.
 
 <a id="58"></a>
 ### 58. AttractionKind repeats 20 landmark ServiceKinds

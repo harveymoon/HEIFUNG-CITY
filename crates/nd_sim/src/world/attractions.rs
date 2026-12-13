@@ -191,14 +191,7 @@ impl World {
         if paid > 0.0 {
             self.pay_city(payer, Flow::Tickets, paid, Some(Item::Building(b)));
         }
-        let book = self.attractions.books.entry(b).or_default();
-        if tourist {
-            book.tourists_today += 1;
-        } else {
-            book.visits_today += 1;
-        }
-        book.visits_total += 1;
-        book.takings_today += paid;
+        self.attractions.books.entry(b).or_default().visit(tourist, paid);
         paid
     }
 

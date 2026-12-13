@@ -107,10 +107,9 @@ pub const BEACH_DUSK: f32 = 19.0;
 /// hour after sunset until the morning.
 pub const UMBRELLAS_DOWN: f32 = 18.5;
 pub const UMBRELLAS_UP: f32 = 7.0;
-/// [r31-island] (PT31-8) Most people round a beach's bonfire after dark,
-/// and the hour it is put out.
+/// [r31-island] (PT31-8) Most people round a beach's bonfire after dark
+/// (its hours and the fire ban: `wild::evening_fire_lit`).
 pub const BONFIRE_GROUP: usize = 6;
-pub const BONFIRE_OUT: f32 = 23.5;
 
 /// [r31-island] (PT31-8) Umbrellas furled and towels packed away (the
 /// hour of the day, fractional): after sunset and before the morning.

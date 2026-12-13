@@ -180,22 +180,13 @@ pub(super) fn preserve_outlines(w: &World) -> Vec<Vec<SVec2>> {
     w.lots.iter().filter(|(id, l)| l.polygon.len() >= 3 && is_preserve(w, *id, l)).map(|(_, l)| l.polygon.clone()).collect()
 }
 
-/// [r19-wild] Is a lot a preserve (a nature park)? The one hook for
-/// r19-nature's nature parks: everything else is wired already
-/// ([`preserve_outlines`] feeds `ForestField::with_preserves` in
-/// `ground::spawn_forest` and in [`sync_wildlife`], and the animals' spot
-/// test asks this per lot).
-///
-/// MERGE r19-nature (one line): replace the body with `_l.shore.nature`
-/// (and drop the underscores). Nothing else changes: the forest field then
-/// reads `PRESERVE_DENSITY` over those lots (it plants it where the land
-/// is open; a park lot inside a zone is planted by its own renderer, which
-/// can call `nd_procgen::terrain::forest::preserve_spots`), and the animals
-/// favour them most (the big ones even near roads). A change of the flag
-/// shows on the next road or zone edit (both fields rebuild then).
+/// [r19-wild] Is a lot a preserve: a wild park of any kind
+/// ([`nd_sim::parks::ParkKind::is_wild`], r37-wild: the Preserve button's
+/// parks too, not only the nature sub-zone's)? [`preserve_outlines`] feeds
+/// `ForestField::with_preserves` in `ground::spawn_forest` and in
+/// [`sync_wildlife`], and the animals' spot test asks this per lot.
 pub(super) fn is_preserve(_w: &World, _id: nd_sim::LotId, l: &nd_sim::zoning::Lot) -> bool {
-    // [r19 merge] Wired: r19-nature's nature parks are the preserves.
-    l.shore.nature
+    nd_sim::parks::ParkKind::wild_lot(l)
 }
 
 fn is_park(l: &nd_sim::zoning::Lot) -> bool {

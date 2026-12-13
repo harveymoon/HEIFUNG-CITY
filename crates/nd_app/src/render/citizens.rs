@@ -794,7 +794,7 @@ pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         Err(_) => HashMap::new(),
     };
     let mut out = HashMap::new();
-    if !decks.is_empty() && w.weather.cloud < super::climate::CLOUD_START {
+    if !decks.is_empty() && w.weather.precip_intensity().is_none() {
         let mut there: std::collections::BTreeMap<BuildingId, Vec<(u64, CitizenId)>> = std::collections::BTreeMap::new();
         let turn = w.clock.tick / VIEWER_TURN;
         for (id, c) in w.citizens.iter() {
@@ -852,7 +852,7 @@ pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
             }
         }
     }
-    let rain = w.weather.cloud >= super::climate::CLOUD_START;
+    let rain = w.weather.precip_intensity().is_some();
     for (b, mut riders) in by_pier {
         let Some(port) = w.ports.port_of(b) else { continue };
         riders.sort();

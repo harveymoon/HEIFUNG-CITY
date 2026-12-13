@@ -38,10 +38,6 @@ pub const TRACK_VALUE_STEP: f32 = 45.0;
 /// `Tier::MID_FROM`, so what goes up or is kept there is Low tier (Harvey
 /// 2026-12-03: low-tier uses only along gravel).
 pub const TRACK_LOT_CAP: f32 = crate::buildings::Tier::MID_FROM - 0.02;
-/// Cloud cover from which it rains (`nd_app` `render::climate::CLOUD_START`)
-/// and a dirt track turns to mud while the air is above freezing.
-pub const MUD_CLOUD: f32 = 0.6;
-pub const MUD_ABOVE_C: f32 = 1.0;
 /// How much rougher a dirt track rides in mud (a gravel road drains).
 pub const MUD_ROUGH: f32 = 0.3;
 
@@ -199,9 +195,10 @@ impl World {
         home.and_then(|b| self.buildings.get(b)).is_some_and(|b| self.lot_on_track(b.lot))
     }
 
-    /// A dirt track turns to mud: rain (heavy cloud) above freezing.
+    /// A dirt track turns to mud in the rain (`Weather::precip`: not in
+    /// snow, and never in a desert but in a storm).
     pub fn tracks_muddy(&self) -> bool {
-        self.weather.cloud >= MUD_CLOUD && self.weather.temp_c > MUD_ABOVE_C
+        matches!(self.weather.precip(self.clock.tick), Some((crate::weather::Fall::Rain, _)))
     }
 
     /// How rough piece `seg` of a track rides now (0 for a paved street):

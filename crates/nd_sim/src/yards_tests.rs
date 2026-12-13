@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::citizens::Household;
+use crate::landscape::Climate;
 use crate::weather::Weather;
 
 fn legacy() -> World {
