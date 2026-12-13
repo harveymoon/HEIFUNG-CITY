@@ -19,7 +19,7 @@ pub fn park_json(w: &World, a: BuildingId, s: &ParkState) -> Value {
         "building": key_str(a), "name": s.name, "pos": w.buildings.get(a).and_then(|b| w.lots.get(b.lot)).map(|l| v2(l.center)),
         "lots": s.lots.len().max(1), "members": s.members.iter().map(|m| key_str(*m)).collect::<Vec<_>>(), "area_m2": round(s.area),
         "kept": round(s.kept), "run_down": s.run_down(), "litter": round(s.trash), "dealers": s.dealers, "campers": s.campers, "homeless": s.homeless,
-        "visits_today": s.visits_today, "visits_yesterday": s.visits_yesterday, "preserve": s.preserve, "cleanups": s.cleanups,
+        "visits_today": s.visits_today, "visits_yesterday": s.visits_yesterday, "kind": w.park_kind(a).label(), "preserve": w.park_kind(a).is_wild(), "cleanups": s.cleanups,
         "cleanup_cost": round(s.cleanup_cost()), "troubles": s.troubles(),
     })
 }
@@ -27,7 +27,7 @@ pub fn park_json(w: &World, a: BuildingId, s: &ParkState) -> Value {
 pub(super) fn parks(_cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let w = &ctx.sim.world;
     let list: Vec<Value> = w.parks.parks.iter().map(|(a, s)| park_json(w, *a, s)).collect();
-    Ok(json!({ "parks": list, "run_down": w.parks.parks.values().filter(|s| s.run_down()).count(), "preserves": w.parks.parks.values().filter(|s| s.preserve).count() }))
+    Ok(json!({ "parks": list, "run_down": w.parks.parks.values().filter(|s| s.run_down()).count(), "preserves": w.parks.parks.keys().filter(|a| w.park_kind(**a).is_wild()).count() }))
 }
 
 pub(super) fn park(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {

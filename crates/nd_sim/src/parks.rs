@@ -44,6 +44,73 @@ pub const CLEAN_GRACE_DAYS: u64 = 10;
 pub const CLEANUP_BASE: f32 = 300.0;
 pub const CLEANUP_PER_M2: f32 = 0.3;
 
+/// [r37-wild] (item 15) What kind of park a park lot is: the one answer
+/// for "is this park wild?". Three things made a wild park before and each
+/// reader asked one of them (the forest, the animals, the fire and the
+/// rocks the nature sub-zone; the litter, the dealers and the crowds the
+/// Preserve button), so a nature park drew dealers and full litter and a
+/// preserve never burnt. Read from the lot's own marks: the National Park
+/// and nature sub-zones (`LotShore::national`, `nature`, set from the zone
+/// plan by `World::mark_nature_lots`), the Preserve button (the park plan's
+/// `preserve`, laid from [`Parks::preserves`]) and the beach sub-zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ParkKind {
+    /// Lawns, paths, rides and courts, kept by the city.
+    #[default]
+    Kept,
+    /// A public beach (the beach sub-zone).
+    Beach,
+    /// A park the player left wild (the Preserve button).
+    Preserve,
+    /// A nature park (the nature sub-zone, or ground too steep to level):
+    /// the ground left as it lies, trails.
+    Nature,
+    /// A National Park: a nature park that is protected land.
+    National,
+}
+
+impl ParkKind {
+    /// The kind of park lot `l`, None when it is no park.
+    pub fn of_lot(l: &crate::zoning::Lot) -> Option<ParkKind> {
+        if l.shore.national {
+            Some(ParkKind::National)
+        } else if l.shore.nature {
+            Some(ParkKind::Nature)
+        } else if l.park.as_ref().is_some_and(|p| p.preserve) {
+            Some(ParkKind::Preserve)
+        } else if l.shore.beach {
+            Some(ParkKind::Beach)
+        } else if l.land_use == crate::LandUse::Park {
+            Some(ParkKind::Kept)
+        } else {
+            None
+        }
+    }
+
+    /// Left to the wild: meadow and woodland with trails. It drops little
+    /// litter, draws no dealers and no crowds, holds the densest wild
+    /// trees and the most animals, keeps its rocks, and its grass and
+    /// trees burn in a brush fire.
+    pub fn is_wild(self) -> bool {
+        matches!(self, ParkKind::Preserve | ParkKind::Nature | ParkKind::National)
+    }
+
+    /// Is lot `l` a wild park ([`ParkKind::is_wild`])?
+    pub fn wild_lot(l: &crate::zoning::Lot) -> bool {
+        ParkKind::of_lot(l).is_some_and(ParkKind::is_wild)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ParkKind::Kept => "park",
+            ParkKind::Beach => "beach",
+            ParkKind::Preserve => "nature preserve",
+            ParkKind::Nature => "nature park",
+            ParkKind::National => "national park",
+        }
+    }
+}
+
 /// How one park is doing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,8 +135,6 @@ pub struct ParkState {
     /// Visitor-hours today and yesterday.
     pub visits_today: u32,
     pub visits_yesterday: u32,
-    /// Left wild: a nature preserve.
-    pub preserve: bool,
     /// Tick of the last clean-up, and how many there have been.
     pub cleaned: Option<u64>,
     pub cleanups: u32,
@@ -80,7 +145,7 @@ pub struct ParkState {
 
 impl Default for ParkState {
     fn default() -> Self {
-        Self { name: String::new(), members: Vec::new(), lots: Vec::new(), area: 0.0, trash: 0.0, dealers: 0, campers: 0, homeless_today: 0, homeless: 0, kept: 1.0, visits_today: 0, visits_yesterday: 0, preserve: false, cleaned: None, cleanups: 0, lit: false }
+        Self { name: String::new(), members: Vec::new(), lots: Vec::new(), area: 0.0, trash: 0.0, dealers: 0, campers: 0, homeless_today: 0, homeless: 0, kept: 1.0, visits_today: 0, visits_yesterday: 0, cleaned: None, cleanups: 0, lit: false }
     }
 }
 

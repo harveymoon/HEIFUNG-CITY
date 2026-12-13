@@ -64,7 +64,6 @@ impl World {
         self.parks.parks.retain(|b, _| keep.contains(b));
         let mut names: HashMap<LotId, String> = HashMap::new();
         for (b, others, lots, key) in anchors {
-            let preserve = lots.iter().any(|l| self.lots[*l].park.as_ref().is_some_and(|p| p.preserve));
             if !self.parks.parks.contains_key(&b) {
                 let name = self.buildings[b].name.clone();
                 let mut s = ParkState { name, ..Default::default() };
@@ -80,7 +79,6 @@ impl World {
             }
             let area: f32 = lots.iter().map(|l| self.lots[*l].area()).sum();
             let s = self.parks.parks.get_mut(&b).expect("inserted above");
-            s.preserve = preserve;
             if s.members != others || s.lots != lots {
                 s.members = others.clone();
                 s.lots = lots;
@@ -565,14 +563,15 @@ impl World {
                 .sum();
             let lv = self.land_value.at(centre);
             let police = self.services.coverage_of(lot_ids[0], ServiceKind::Police);
+            let wild = self.park_kind(a).is_wild();
             let s = &self.parks.parks[&a];
             let grace = s.cleaned.is_some_and(|t| tick < t + pk::CLEAN_GRACE_DAYS * 1440);
             let load = s.visits_today as f32 / (area / 50.0).max(1.0);
-            let wild = if s.preserve { 0.4 } else { 1.0 };
-            let trash = (s.trash + pk::LITTER_PER_VISIT * load * wild - if served { pk::LITTER_CLEARED } else { pk::LITTER_CLEARED_UNSERVED }).clamp(0.0, 1.0);
+            let litter = if wild { 0.4 } else { 1.0 };
+            let trash = (s.trash + pk::LITTER_PER_VISIT * load * litter - if served { pk::LITTER_CLEARED } else { pk::LITTER_CLEARED_UNSERVED }).clamp(0.0, 1.0);
             let homeless = s.homeless_today;
             let campers = campers.min(u16::MAX as u32) as u16;
-            let dealers = if s.preserve || grace {
+            let dealers = if wild || grace {
                 0
             } else {
                 // Only cheap land the police seldom reach draws them; litter
@@ -686,17 +685,18 @@ impl World {
     /// make it a kept park again. Its lots are planned again at once.
     pub fn set_park_preserve(&mut self, b: BuildingId, on: bool) -> Result<String, String> {
         let a = self.parks.anchor(b).ok_or("not one of the city's parks")?;
+        let kind = self.park_kind(a);
+        if matches!(kind, pk::ParkKind::Nature | pk::ParkKind::National) {
+            return Err(format!("it is a {}: wild by its sub-zone (repaint it with the Zone tool to change that)", kind.label()));
+        }
         let lots: Vec<Vec<Vec2>> = self.park_lots(a).into_iter().filter_map(|l| self.lots.get(l)).map(|l| l.polygon.clone()).collect();
         let centre = self.buildings.get(a).and_then(|x| self.lots.get(x.lot)).map(|l| crate::zoning::inner_center(&l.polygon)).ok_or("no lot")?;
         self.parks.preserves.retain(|p| !lots.iter().any(|poly| point_in_polygon(*p, poly)));
         if on {
             self.parks.preserves.push(centre);
         }
-        if let Some(s) = self.parks.parks.get_mut(&a) {
-            s.preserve = on;
-            if on {
-                s.dealers = 0;
-            }
+        if let Some(s) = self.parks.parks.get_mut(&a).filter(|_| on) {
+            s.dealers = 0;
         }
         self.rebuild_walk();
         let members = self.parks.parks.get(&a).map(|s| s.members.clone()).unwrap_or_default();
@@ -800,9 +800,57 @@ mod tests {
         let lot = w.buildings[b].lot;
         assert!(w.lots[lot].park.as_ref().is_some_and(|p| p.preserve && p.features.is_empty()), "planned wild");
         w.refresh_parks();
-        assert!(w.parks.of(b).is_some_and(|s| s.preserve));
+        assert_eq!(w.park_kind(b), pk::ParkKind::Preserve);
         w.set_park_preserve(b, false).expect("a park again");
         assert!(w.lots[lot].park.as_ref().is_some_and(|p| !p.preserve));
+        assert_eq!(w.park_kind(b), pk::ParkKind::Kept);
+    }
+
+    /// [r37-wild] (item 15) One wild-park rule: a preserve and a nature
+    /// park are both wild to every reader. Before, a nature park drew
+    /// dealers and a crowd (they read the Preserve button) and a preserve
+    /// never burnt (the fire read the nature sub-zone).
+    #[test]
+    fn every_wild_park_is_wild_to_every_reader() {
+        let (mut w, parks) = park_town();
+        let Some(&b) = parks.first() else { return };
+        w.refresh_parks();
+        let a = w.parks.anchor(b).expect("a park");
+        let lot = w.buildings[a].lot;
+        let inside = crate::zoning::inner_center(&w.lots[lot].polygon);
+        let near: Vec<LotId> = w.lots.keys().collect();
+        let fuel = |w: &World| {
+            let lots: Vec<&Lot> = near.iter().filter_map(|l| w.lots.get(*l)).collect();
+            w.fuel_at(inside, &lots)
+        };
+        // Busy enough to count as a crowd (`crowd_spots` keeps those).
+        if let Some(s) = w.parks.parks.get_mut(&a) {
+            s.visits_yesterday = 10_000;
+        }
+        let crowd = |w: &World| w.crowd_spots().iter().any(|c| c.building == Some(a));
+        assert_eq!(w.park_kind(a), pk::ParkKind::Kept);
+        assert_eq!(fuel(&w), 0.0, "a kept park does not burn");
+        assert!(crowd(&w), "a kept park draws a crowd");
+        w.set_park_preserve(a, true).expect("made a preserve");
+        w.refresh_parks();
+        assert!(w.park_kind(a).is_wild());
+        assert!(fuel(&w) > 0.0, "a preserve's grass and trees burn");
+        assert!(!crowd(&w), "no crowd in a preserve");
+        w.set_park_preserve(a, false).expect("a park again");
+        w.refresh_parks();
+        let lots = w.park_lots(a);
+        for l in &lots {
+            w.lots[*l].shore.nature = true;
+        }
+        assert_eq!(w.park_kind(a), pk::ParkKind::Nature);
+        assert!(fuel(&w) > 0.0 && !crowd(&w));
+        assert!(w.set_park_preserve(a, true).is_err(), "a nature park is wild by its sub-zone");
+        // The day's pass: no dealers on the cheapest, unpoliced ground.
+        if let Some(s) = w.parks.parks.get_mut(&a) {
+            s.dealers = 2;
+        }
+        w.daily_parks();
+        assert_eq!(w.parks.parks[&a].dealers, 0, "a nature park draws no dealers");
     }
 
     /// [r8-parks] A deep park zone: lots on the street and backland behind.

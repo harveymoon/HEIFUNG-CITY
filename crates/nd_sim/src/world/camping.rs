@@ -41,7 +41,7 @@ impl World {
                 return true;
             }
         }
-        self.lots.iter().filter(|(id, l)| Some(*id) != own && l.shore.nature).any(|(_, l)| l.park.as_ref().is_some_and(|p| p.paths.iter().any(|w| w.windows(2).any(|s| near(s[0], s[1])))))
+        self.lots.iter().filter(|(id, l)| Some(*id) != own && crate::parks::ParkKind::wild_lot(l)).any(|(_, l)| l.park.as_ref().is_some_and(|p| p.paths.iter().any(|w| w.windows(2).any(|s| near(s[0], s[1])))))
     }
 
     /// [r34-wild] Why a campground cannot go on `lot` (beyond the checks

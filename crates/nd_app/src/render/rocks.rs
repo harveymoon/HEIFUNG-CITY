@@ -108,7 +108,7 @@ pub(super) fn sync_rocks(
         .map(|poly| (poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min), poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max), poly))
         .collect();
     let bins = ZoneBins::new(&zones, half, 0.0);
-    let wild: Vec<(&[SVec2], Vec<&[SVec2]>)> = w.lots.values().filter(|l| l.shore.nature && l.building.is_some()).map(|l| (l.polygon.as_slice(), l.park.as_ref().map(|p| p.paths.iter().map(|v| v.as_slice()).collect()).unwrap_or_default())).collect();
+    let wild: Vec<(&[SVec2], Vec<&[SVec2]>)> = w.lots.values().filter(|l| nd_sim::parks::ParkKind::wild_lot(l) && l.building.is_some()).map(|l| (l.polygon.as_slice(), l.park.as_ref().map(|p| p.paths.iter().map(|v| v.as_slice()).collect()).unwrap_or_default())).collect();
     let clear = |p: SVec2| {
         if ways.near(p) {
             return false;
