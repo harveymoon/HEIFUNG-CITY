@@ -50,15 +50,11 @@ pub const COVERED: f32 = 0.5;
 /// Hourly chance a building catches fire, by tier, before condition, land
 /// use and fire coverage. Cheap, worn buildings burn.
 pub const FIRE_RISK: [f32; 3] = [4.0e-5, 2.5e-5, 1.5e-5];
-/// Hourly chance of a crime at an occupied building, before unemployment,
-/// land value, night and police coverage.
-pub const CRIME_RISK: f32 = 2.0e-4;
 /// Hourly chance a citizen indoors falls ill, before age, hunger and
 /// healthcare coverage.
 pub const SICK_RISK: f32 = 1.2e-4;
 /// How much full coverage cuts each risk.
 pub const FIRE_COVER_CUT: f32 = 0.7;
-pub const CRIME_COVER_CUT: f32 = 0.75;
 pub const SICK_COVER_CUT: f32 = 0.5;
 /// Fire intensity gained per tick while nobody fights it (full in ~5.5 h).
 pub const FIRE_GROWTH: f32 = 0.003;

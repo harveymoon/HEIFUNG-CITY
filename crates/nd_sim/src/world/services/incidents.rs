@@ -183,31 +183,6 @@ impl World {
         Some((id, medical))
     }
 
-    /// A crime at a building: a victim from whoever is there, a suspect
-    /// from the town's idle and unhappy, if any.
-    pub fn start_crime(&mut self, bid: BuildingId) -> Option<u32> {
-        let b = self.buildings.get(bid)?;
-        if self.services.active().any(|i| i.kind == IncidentKind::Crime && i.building == bid) {
-            return None;
-        }
-        let name = b.name.clone();
-        let regulars: Vec<CitizenId> = b.residents.iter().chain(b.workers.iter()).copied().collect();
-        let present: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| c.inside == Some(bid)).map(|(id, _)| id).collect();
-        let pool: Vec<CitizenId> = if present.is_empty() { regulars } else { present };
-        let victim = pool.choose(self.srng()).copied();
-        let suspects: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| c.work.is_none() && c.can_work() && c.mood < 0.5 && Some(*id) != victim && !self.services.in_custody(*id)).map(|(id, _)| id).collect();
-        let suspect = if self.srng().random_bool(0.7) { suspects.choose(self.srng()).copied() } else { None };
-        let tick = self.clock.tick;
-        if let Some(v) = victim.and_then(|v| self.citizens.get_mut(v)) {
-            v.remember(tick, format!("Got robbed at {name}."));
-            self.concerns.heard(victim.unwrap_or_default(), v, crate::concerns::Concern::Safety, 0.6);
-            v.mood = (v.mood - 0.1).max(0.0);
-            v.thought = "Somebody just robbed me.".to_string();
-        }
-        let kind = *[CrimeKind::Robbery, CrimeKind::Theft, CrimeKind::Assault, CrimeKind::Vandalism].choose(self.srng()).expect("not empty");
-        self.report_crime(kind, bid, suspect, victim)
-    }
-
     /// A citizen indoors is taken ill and stays put until help comes.
     pub fn fall_ill(&mut self, cid: CitizenId) -> Option<u32> {
         let c = self.citizens.get(cid)?;

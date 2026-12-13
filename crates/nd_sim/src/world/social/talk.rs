@@ -270,7 +270,7 @@ impl World {
         if let Some(c) = self.citizens.get_mut(killer) {
             c.remember(tick, format!("The feud with {vname} ended the worst way."));
         }
-        self.murder(killer, victim, at, true)
+        self.murder(Some(killer), victim, at, true)
     }
 
     /// `c` has no partner, or it is `a` or `b`.

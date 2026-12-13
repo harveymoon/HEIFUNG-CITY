@@ -690,4 +690,35 @@ mod tests {
         assert_eq!(back.society.crime.offenders.len(), a.society.crime.offenders.len());
         assert_eq!(back.society.trash.trucks.len(), a.society.trash.trucks.len());
     }
+
+    /// [r37-people] (audit #4) One crime model: an opportunist's crime
+    /// (the hourly roll, the remote command) is an offence like an
+    /// offender's: counted by kind, heat on the map, the till emptied, the
+    /// suspect the one who did it; and the night and police deterrence are
+    /// the crime rules' own.
+    #[test]
+    fn an_opportunist_crime_is_an_offence() {
+        let mut w = town(3);
+        populate(&mut w, 30);
+        let shop = building_at(&mut w, 100.0);
+        let folk = adults(&w);
+        for &c in &folk {
+            if let Some(j) = w.citizens[c].work.take() {
+                w.buildings[j].workers.retain(|k| *k != c);
+            }
+            w.citizens[c].mood = 0.2;
+        }
+        let before: u32 = w.society.crime.stats.offences_total.iter().sum();
+        let id = w.start_crime(shop).expect("a crime");
+        let after: u32 = w.society.crime.stats.offences_total.iter().sum();
+        assert_eq!(after, before + 1, "counted with the offences");
+        assert!(w.society.crime.heat_at(w.lots[w.buildings[shop].lot].center, 10.0) > 0.0, "heat on the map");
+        let i = w.services.incident(id).expect("reported");
+        assert!(i.suspect.is_some_and(|s| folk.contains(&s)), "an idle local did it");
+        assert!(w.start_crime(shop).is_none(), "one open crime per building");
+        // Night and deterrence: the crime rules' constants.
+        assert!(crate::crime::is_night(23) && crate::crime::is_night(3) && !crate::crime::is_night(12));
+        let day = w.opportunist_chance(shop, 0.5);
+        assert!(day > 0.0);
+    }
 }
