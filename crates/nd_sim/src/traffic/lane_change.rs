@@ -255,14 +255,14 @@ impl Traffic {
     /// it stood for minutes (found in a player's save: the highway's three
     /// lanes funnelled into one at both ends of the map, cars standing up to
     /// five minutes). A car standing at the end of such a lane for
-    /// `DEAD_END_GIVE_UP` seconds drops the change and leaves in its own
+    /// `Rung::DeadEndGiveUp` seconds drops the change and leaves in its own
     /// lane. Only then: a car that merges on the way, as nearly all do,
     /// drives exactly as before.
     pub(super) fn drop_dead_end_changes(&mut self) {
         let lanes = &self.net.lanes;
         for car in self.cars.values_mut() {
             let n = car.route.len();
-            if car.entering || n < 2 || car.idx + 2 != n || car.v >= 0.5 || car.stalled < DEAD_END_GIVE_UP {
+            if car.entering || n < 2 || car.idx + 2 != n || car.v >= 0.5 || !car.stuck_at(Rung::DeadEndGiveUp) {
                 continue;
             }
             let (here, to) = (car.route[n - 2], car.route[n - 1]);

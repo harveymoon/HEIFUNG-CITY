@@ -288,9 +288,7 @@ const KERB_SLIDE_REACH: f32 = 80.0;
 /// A stalled car tries another way at most this often, doubling the wait
 /// after every try that leaves it standing (from `REROUTE_LANE_CHANGE_AFTER`).
 const REROUTE_BACKOFF_MAX: f32 = 320.0;
-/// Seconds a car stands at the end of a lane leading off the map, unable to
-/// make the last lane change of its route, before it leaves in its own lane.
-const DEAD_END_GIVE_UP: f32 = 5.0;
+// (DEAD_END_GIVE_UP: `Rung::DeadEndGiveUp` in `traffic/stuck.rs`.)
 /// Trucks cruise a little below the limit, which is what gets them overtaken.
 const TRUCK_SPEED_FACTOR: f32 = 0.85;
 /// [services] Emergency vehicles drive this much over the limit; cars
