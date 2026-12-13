@@ -66,14 +66,24 @@ pub const OFFENCE_PER_HOUR: f32 = 0.012;
 /// Crime is likelier at night (`is_night`, 21:00-06:00) by this much, and
 /// full police coverage where it would happen cuts it by `POLICE_DETER`:
 /// for offenders and opportunists alike.
+/// [r37-merge] One deterrence, the stronger of the two the crime rules had
+/// (offenders 0.5, the services' crime roll 0.75): when the roll became
+/// the opportunists here (audit #4), police deterred their crimes less,
+/// and the demo's police and jail held crime back by less (society_demo:
+/// served/bare 0.77 against 0.75 allowed). Police deter every crime at
+/// least as much as before.
 pub const NIGHT_FACTOR: f32 = 2.0;
-pub const POLICE_DETER: f32 = 0.5;
+pub const POLICE_DETER: f32 = 0.75;
 /// [r37-people] (audit #4) Opportunists: the hourly chance of an offence at
 /// an occupied building by someone idle and unhappy who is not a regular
 /// offender, before the town's joblessness, the land value, the night,
 /// the kind of place, the residents' stress and police coverage
 /// (`World::opportunist_chance`). Once the services' own crime roll.
-pub const OPPORTUNIST_PER_HOUR: f32 = 2.0e-4;
+/// [r37-merge] 2.0e-4 there, with its own night (20:00-05:00, x1.6): on
+/// the crime rules' night (nine hours x`NIGHT_FACTOR`) the same rate would
+/// be an eighth more crime a day, so it is scaled to keep the roll's daily
+/// total (2.0e-4 x 1.225 / 1.375).
+pub const OPPORTUNIST_PER_HOUR: f32 = 1.78e-4;
 /// Offenders strike within this distance of where they are.
 pub const REACH: f32 = 260.0;
 /// Share of assaults that end in a death.
@@ -598,20 +608,39 @@ impl World {
         self.citizens.values().filter(|c| c.work.is_none()).count() as f32 / pop as f32
     }
 
-    /// An opportunist's offence at `bid` (the hourly roll, the remote
-    /// `incident` command, drills): someone idle and unhappy in town (out
-    /// of work, in a mood, not in custody) does what the place invites,
-    /// through `offend` like any offender. Nobody to hand: a stranger from
-    /// out of town, whom the police have no name for. None while a crime
-    /// there is still open.
+    /// An opportunist's offence at `bid` (the hourly roll): someone idle
+    /// and unhappy in town (out of work, in a mood, not in custody) does
+    /// what the place invites, through `offend` like any offender. Nobody
+    /// to hand: a stranger from out of town, whom the police have no name
+    /// for. None while a crime there is still open.
     pub fn start_crime(&mut self, bid: BuildingId) -> Option<u32> {
-        if !self.buildings.contains_key(bid) || self.services.active().any(|i| i.kind == crate::services::IncidentKind::Crime && i.building == bid) {
+        if !self.crime_call_free(bid) {
             return None;
         }
         let pool: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| c.work.is_none() && c.can_work() && c.mood < 0.5 && c.inside != Some(bid) && !self.services.in_custody(*id)).map(|(id, _)| id).collect();
         let who = pool.choose(self.society_rng()).copied();
         let offence = self.offence_at(bid)?;
         self.offend_by(who, bid, offence)
+    }
+
+    /// [r37-merge] A crime call with no offence behind it: a 911 drill (the
+    /// society demo's) or one started by hand (the remote `incident`
+    /// command). A theft at `bid` is reported, nobody named, and the
+    /// police come as to any call; nobody is robbed, hurt or killed, and
+    /// it is not on the offences' books (a drill is no crime: since every
+    /// opportunist's crime is an offence (audit #4), drills through
+    /// `start_crime` were counted as the town's crime and could kill). None
+    /// while a crime there is still open.
+    pub fn crime_drill(&mut self, bid: BuildingId) -> Option<u32> {
+        if !self.crime_call_free(bid) {
+            return None;
+        }
+        self.report_crime(CrimeKind::Theft, bid, None, None)
+    }
+
+    /// No crime call open at `bid` (one at a time a building).
+    fn crime_call_free(&self, bid: BuildingId) -> bool {
+        self.buildings.contains_key(bid) && !self.services.active().any(|i| i.kind == crate::services::IncidentKind::Crime && i.building == bid)
     }
 
     /// Carry out one offence and report it.

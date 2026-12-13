@@ -720,5 +720,15 @@ mod tests {
         assert!(crate::crime::is_night(23) && crate::crime::is_night(3) && !crate::crime::is_night(12));
         let day = w.opportunist_chance(shop, 0.5);
         assert!(day > 0.0);
+        // [r37-merge] A drill (or a crime started by hand) is a call, not
+        // an offence: nothing counted, taken or anyone hurt.
+        let other = building_at(&mut w, -100.0);
+        let (pop, money) = (w.citizens.len(), w.buildings[other].business().map(|z| z.money));
+        let call = w.crime_drill(other).expect("a call");
+        assert_eq!(w.society.crime.stats.offences_total.iter().sum::<u32>(), after, "not on the offences' books");
+        assert_eq!((w.citizens.len(), w.buildings[other].business().map(|z| z.money)), (pop, money), "nobody hurt, nothing taken");
+        let i = w.services.incident(call).expect("reported");
+        assert!(i.suspect.is_none() && i.crime.is_some());
+        assert!(w.crime_drill(other).is_none(), "one open crime call per building");
     }
 }

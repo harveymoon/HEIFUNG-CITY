@@ -2325,7 +2325,10 @@ patients before the queue runs. Round-the-clock posts keep all three shifts mann
 night crews keep night hours.
 
 `incident {kind, building | citizen}` starts one by hand (fire, crime or medical) for testing; reply
-`incident` (its id, as in the report and the events). [fire-scene] A fire takes `intensity` (dev,
+`incident` (its id, as in the report and the events). [r37-merge] A crime started by hand is a call
+with no crime behind it (`World::crime_drill`): a theft is reported there, nobody named, and the police
+come as to any call; nobody is robbed, hurt or killed and it is not counted with the town's offences.
+[fire-scene] A fire takes `intensity` (dev,
 0..1) to start it that big: one engine knocks off 0.012 a minute, so 0.8 keeps it busy about 70
 minutes. `incidents {kind}` filters by fire, crime or
 medical (crash victims are medical incidents).

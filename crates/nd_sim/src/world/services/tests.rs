@@ -213,7 +213,7 @@ fn without_a_dispatcher_the_job_goes_out_slower() {
     let target = building_at(&mut w, 150.0);
     // No dispatch centre: the regional line.
     assert_eq!(w.dispatcher(), (None, DISPATCH_REGIONAL));
-    let slow = w.start_crime(target).unwrap();
+    let slow = w.crime_drill(target).unwrap();
     run_until(&mut w, 200, |w| w.services.incident(slow).unwrap().reported.is_some());
     let i = w.services.incident(slow).unwrap();
     let slow_delay = i.dispatch_at.unwrap() - i.reported.unwrap();
@@ -224,7 +224,7 @@ fn without_a_dispatcher_the_job_goes_out_slower() {
     staff(&mut w, desk, &crew[6..7], true);
     assert_eq!(w.dispatcher(), (Some(crew[6]), DISPATCH_ON_SHIFT));
     let target2 = building_at(&mut w, 450.0);
-    let fast = w.start_crime(target2).unwrap();
+    let fast = w.crime_drill(target2).unwrap();
     run_until(&mut w, 200, |w| w.services.incident(fast).unwrap().reported.is_some());
     let i = w.services.incident(fast).unwrap();
     let fast_delay = i.dispatch_at.unwrap() - i.reported.unwrap();

@@ -16,7 +16,7 @@ pub(super) fn incident(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             if !w.buildings.contains_key(b) {
                 return Err("no such building".into());
             }
-            let id = if kind == "fire" { w.start_fire(b) } else { w.start_crime(b) }.ok_or("cannot start that here (already burning, a site, a park or a station)")?;
+            let id = if kind == "fire" { w.start_fire(b) } else { w.crime_drill(b) }.ok_or("cannot start that here (already burning, a site, a park or a station)")?;
             // [fire-scene] Dev: start it already this big (0..1), for a fire
             // that takes the engine a while to knock down.
             if let Some(k) = opt_f32(cmd, "intensity")?.filter(|_| kind == "fire") {

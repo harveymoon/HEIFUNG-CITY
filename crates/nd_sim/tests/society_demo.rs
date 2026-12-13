@@ -79,7 +79,7 @@ fn run(services: bool, seed: u64) -> Day8 {
                 };
                 let occupied: Vec<_> = world.buildings.iter().filter(|(_, b)| b.service.is_none() && b.construction.is_none() && (!b.residents.is_empty() || !b.workers.is_empty())).map(|(id, _)| id).collect();
                 if minute % 90 == 17 && !occupied.is_empty() {
-                    world.start_crime(occupied[next(occupied.len())]);
+                    world.crime_drill(occupied[next(occupied.len())]);
                 }
                 // Only what can burn: start_fire turns down parks, stations
                 // and anything already alight, and a refused pick left the
