@@ -457,15 +457,10 @@ impl ServiceKind {
         }
     }
 
-    /// Index into coverage arrays for the kinds that cover ground.
+    /// Index into coverage arrays for the kinds that cover ground: the
+    /// place in [`COVERING`](Self::COVERING).
     pub fn coverage_index(self) -> Option<usize> {
-        match self {
-            ServiceKind::Police => Some(0),
-            ServiceKind::Fire => Some(1),
-            ServiceKind::Health => Some(2),
-            ServiceKind::School => Some(3),
-            _ => None,
-        }
+        Self::COVERING.iter().position(|k| *k == self)
     }
 
     pub fn unit_kind(self) -> Option<UnitKind> {

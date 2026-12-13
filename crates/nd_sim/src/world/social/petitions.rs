@@ -35,7 +35,7 @@ impl World {
     pub(super) fn ask_met(&self, p: &Petition) -> bool {
         let Some(g) = self.social.group(p.group) else { return false };
         match p.ask {
-            Ask::MorePolice => self.lots.iter().filter(|(_, l)| l.center.distance(p.at) < 60.0).any(|(id, _)| self.services.coverage_of(id, ServiceKind::Police) >= 0.6),
+            Ask::MorePolice => self.lots.iter().filter(|(_, l)| l.center.distance(p.at) < 60.0).any(|(id, _)| self.services.coverage_of(id, ServiceKind::Police) >= crate::services::COVERED),
             Ask::LowerRent => g.members.iter().all(|m| self.citizens.get(*m).is_none_or(|c| c.household.and_then(|h| self.households.get(h)).is_none_or(|h| h.rent_stress_days == 0))),
             Ask::Crossing => !self.peds.recent.iter().any(|x| x.pos.distance(p.at) < 300.0 && x.tick + 1440 * 2 > self.clock.tick),
             Ask::CleanStreets => !self.society.trash.bins.iter().any(|(b, x)| x.overflow() > 0.3 && self.building_lot(*b).is_some_and(|l| l.center.distance(p.at) < 250.0)),

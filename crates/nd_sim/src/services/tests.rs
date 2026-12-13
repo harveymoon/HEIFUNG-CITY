@@ -90,3 +90,20 @@ fn each_offence_is_filed_as_its_own_crime_kind() {
     assert!(!Offence::Burglary.crime_kind().violent());
     assert!(Offence::Assault.crime_kind().violent() && Offence::Murder.crime_kind().violent());
 }
+
+/// [r37-people] (audit #69) One bridge between the slot order (fire,
+/// police, ambulance) and the coverage order (police, fire, health, school).
+#[test]
+fn unit_slots_and_coverage_order_agree() {
+    for (slot, uk) in UnitKind::ALL.iter().enumerate() {
+        assert_eq!(uk.slot(), slot);
+        assert_eq!(uk.service().unit_kind(), Some(*uk));
+    }
+    for (k, sk) in ServiceKind::COVERING.iter().enumerate() {
+        assert_eq!(sk.coverage_index(), Some(k));
+    }
+    for ik in [IncidentKind::Fire, IncidentKind::Crime, IncidentKind::Medical, IncidentKind::Crash] {
+        assert_eq!(UnitKind::ALL[ik.slot()], ik.unit());
+        assert_eq!(ik.service(), ik.unit().service());
+    }
+}

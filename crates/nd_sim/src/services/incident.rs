@@ -26,7 +26,7 @@ impl IncidentKind {
     /// `response_min_today`, ...): fire, police, ambulance. Crashes count
     /// with the police, who clear the scene.
     pub fn slot(self) -> usize {
-        self.unit() as usize
+        self.unit().slot()
     }
 
     pub fn label(self) -> &'static str {
@@ -47,12 +47,7 @@ impl IncidentKind {
     }
 
     pub fn service(self) -> ServiceKind {
-        match self {
-            IncidentKind::Fire => ServiceKind::Fire,
-            IncidentKind::Crime => ServiceKind::Police,
-            IncidentKind::Medical => ServiceKind::Health,
-            IncidentKind::Crash => ServiceKind::Police,
-        }
+        self.unit().service()
     }
 }
 

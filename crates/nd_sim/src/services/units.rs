@@ -11,6 +11,26 @@ pub enum UnitKind {
 }
 
 impl UnitKind {
+    /// [r37-people] (audit #69) In slot order (the per-service response
+    /// figures: fire, police, ambulance).
+    pub const ALL: [UnitKind; 3] = [UnitKind::FireEngine, UnitKind::PoliceCar, UnitKind::Ambulance];
+
+    /// Its slot in the per-service figures (`IncidentKind::slot`).
+    pub fn slot(self) -> usize {
+        self as usize
+    }
+
+    /// [r37-people] (audit #69) The service that runs it: the one bridge
+    /// between the slot order and the coverage order
+    /// (`ServiceKind::COVERING`, police first).
+    pub fn service(self) -> ServiceKind {
+        match self {
+            UnitKind::FireEngine => ServiceKind::Fire,
+            UnitKind::PoliceCar => ServiceKind::Police,
+            UnitKind::Ambulance => ServiceKind::Health,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             UnitKind::FireEngine => "fire engine",
