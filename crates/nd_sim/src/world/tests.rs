@@ -2256,6 +2256,31 @@ fn an_early_shift_gets_up_for_work() {
     assert!(w.citizens[late].asleep, "the 14:00 shift sleeps on");
 }
 
+/// [r37-people] (audit #8) One person's shift for every system: a lorry
+/// driver at a shop works the freight day (05-13 or 12-20 by the person),
+/// not the shop's own hours, and `World::work_shift` / `on_shift` (what
+/// camping, lifts, day trips and outings ask) say so.
+#[test]
+fn a_person_has_one_shift_for_every_system() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    {
+        let c = &mut w.citizens[id];
+        c.work = Some(shop);
+        c.role = Some(crate::roles::Role::TruckDriver);
+    }
+    let c = &w.citizens[id];
+    let own = w.buildings[shop].shift_of(c.seed, c.role);
+    assert!(own == crate::clock::Hours::new(5, 13) || own == crate::clock::Hours::new(12, 20), "the freight day: {own:?}");
+    assert_eq!(w.work_shift(c), Some(own));
+    for h in 0..24u8 {
+        assert_eq!(w.on_shift(c, h), own.contains(h), "hour {h}");
+    }
+    let mut jobless = c.clone();
+    jobless.work = None;
+    assert_eq!(w.work_shift(&jobless), None);
+}
+
 /// [r4-hunger] A household that lost its home eats the groceries it has
 /// wherever it is; with a home, only at home (or the packed meal). On
 /// Harvey's day-62 city 1,100 people on the street with no camp bed went

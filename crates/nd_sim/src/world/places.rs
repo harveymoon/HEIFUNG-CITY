@@ -380,7 +380,7 @@ impl World {
             .filter(|&(m, family)| {
                 let Some(x) = self.citizens.get(m) else { return false };
                 let grown = x.stage() != crate::citizens::LifeStage::Child;
-                let on_shift = x.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(x.seed, x.role).contains(hour));
+                let on_shift = self.on_shift(x, hour);
                 matches!(x.activity, Activity::AtHome | Activity::Idle)
                     && !x.asleep
                     && x.wakefulness > crate::citizens::TIRED + 0.1

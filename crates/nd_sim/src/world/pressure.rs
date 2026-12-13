@@ -1070,7 +1070,7 @@ impl World {
             for cid in guests {
                 let Some(c) = self.citizens.get(cid) else { continue };
                 let free = matches!(c.activity, Activity::AtHome | Activity::Idle) && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.1 && c.to_car.is_none();
-                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
+                let on_shift = self.on_shift(c, hour);
                 if !free || on_shift || self.services.in_custody(cid) || self.is_patient(cid) {
                     continue;
                 }

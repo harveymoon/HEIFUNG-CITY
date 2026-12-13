@@ -197,7 +197,7 @@ impl World {
             .iter()
             .filter_map(|m| self.citizens.get(*m))
             .filter(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 75)
-            .map(|c| c.work.and_then(|w| self.buildings.get(w)).map(|b| b.shift_for(c.seed)))
+            .map(|c| self.work_shift(c))
             .collect();
         if shifts.is_empty() || shifts.iter().any(|s| s.is_none()) {
             return Vec::new();
@@ -403,7 +403,7 @@ impl World {
             if !free {
                 continue;
             }
-            let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
+            let on_shift = self.on_shift(c, hour);
             if on_shift {
                 continue;
             }

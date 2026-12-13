@@ -955,7 +955,7 @@ impl World {
             appeal -= ((sail + wait - 15.0) / 60.0).clamp(0.0, 0.5);
             // The boats there and back round the shift.
             let Some(b) = self.buildings.get(job) else { continue };
-            let shift = b.shift_for(p.1);
+            let shift = b.shift_of(p.1, None);
             if shift == crate::clock::Hours::ALWAYS {
                 continue;
             }

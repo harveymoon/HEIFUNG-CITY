@@ -415,7 +415,7 @@ impl World {
         let (cars, citizens, buildings) = (&self.traffic.cars, &self.citizens, &self.buildings);
         self.economy.crews.cabs.retain(|car, cid| {
             let on_road = cars.get(*car).is_some_and(|c| matches!(c.errand, crate::vehicle::Errand::Taxi(_)));
-            on_road && citizens.get(*cid).is_some_and(|c| matches!(c.activity, Activity::Working) && c.work.and_then(|w| buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour)))
+            on_road && citizens.get(*cid).is_some_and(|c| matches!(c.activity, Activity::Working) && crate::buildings::work_shift(buildings, c).is_some_and(|s| s.contains(hour)))
         });
     }
 

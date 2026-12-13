@@ -265,7 +265,7 @@ impl World {
                 let Some(w) = work.and_then(|w| self.buildings.get(w)) else { return };
                 for &m in w.workers.iter().filter(|m| **m != driver).take(40) {
                     let Some(x) = self.citizens.get(m) else { continue };
-                    let soon = w.shift_for(x.seed).contains(hour) || w.shift_for(x.seed).contains((hour + 1) % 24);
+                    let soon = self.on_shift(x, hour) || self.on_shift(x, (hour + 1) % 24);
                     let at_home = x.home.is_some() && x.inside == x.home && matches!(x.activity, Activity::AtHome);
                     if soon && at_home {
                         pool.push((m, target, Purpose::Work, RideKind::Carpool));
@@ -279,7 +279,7 @@ impl World {
                         continue;
                     }
                     let family = household.is_some() && x.household == household && matches!(x.activity, Activity::Visiting(_) | Activity::Working);
-                    let mate = work == Some(o) && x.work == Some(o) && matches!(x.activity, Activity::Working) && self.buildings.get(o).is_some_and(|b| !b.shift_for(x.seed).contains(hour)) && to_near(self, x.home);
+                    let mate = work == Some(o) && x.work == Some(o) && matches!(x.activity, Activity::Working) && !self.on_shift(x, hour) && to_near(self, x.home);
                     // [bike-parking] Not someone whose bike is locked up
                     // outside: they ride it home rather than leave it.
                     let own_bike = self.bike_waiting_here(m, x.pos);
@@ -338,8 +338,8 @@ impl World {
                 continue;
             }
             let Some((car, at)) = self.car_ready(m, door) else { continue };
-            let job = x.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.shift_for(x.seed).contains(hour) || b.shift_for(x.seed).contains((hour + 1) % 24)));
-            let shift_later = x.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| (hour..hour.saturating_add(4).min(23)).any(|h| b.shift_for(x.seed).contains(h)));
+            let job = x.work.filter(|_| self.on_shift(x, hour) || self.on_shift(x, (hour + 1) % 24));
+            let shift_later = self.work_shift(x).is_some_and(|s| (hour..hour.saturating_add(4).min(23)).any(|h| s.contains(h)));
             match job {
                 Some(w) => {
                     best = Some((m, (car, at), w, Purpose::Work));

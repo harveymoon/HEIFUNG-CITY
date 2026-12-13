@@ -298,7 +298,7 @@ impl World {
             // Free tonight: no shift from now to midnight, none starting
             // before six; one with work tomorrow camps one night and packs
             // up in time for it (`camp_arrive`).
-            let shift = c.work.and_then(|w| self.buildings.get(w)).map(|b| b.shift_for(c.seed));
+            let shift = self.work_shift(c);
             if let Some(s) = shift.filter(|s| !s.always()) {
                 if (hour..24).any(|h| s.contains(h)) || s.open < 6 {
                     continue;
@@ -350,8 +350,7 @@ impl World {
         let day_start = tick - tick % 1440;
         let roll = crate::hash::mix(self.citizens[id].seed ^ tick, SALT ^ 0x5) % 120;
         let mut until = day_start + nights as u64 * 1440 + 8 * 60 + roll;
-        let seed = self.citizens[id].seed;
-        if let Some(s) = self.citizens[id].work.and_then(|w| self.buildings.get(w)).map(|b| b.shift_for(seed)).filter(|s| !s.always()) {
+        if let Some(s) = self.work_shift(&self.citizens[id]).filter(|s| !s.always()) {
             until = until.min(day_start + nights as u64 * 1440 + (s.open as u64 * 60).saturating_sub(75));
         }
         self.wild.trips[k].until = Some(until);

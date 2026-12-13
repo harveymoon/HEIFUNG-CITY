@@ -3,6 +3,21 @@
 use super::*;
 
 impl World {
+    /// [r37-people] (audit #8) The hours `c` works (`buildings::work_shift`:
+    /// their workplace's shift for them, by person and role), None without
+    /// a job. Every people system asks this, so a lorry driver on the
+    /// freight day is on shift for camping, lifts and outings alike.
+    pub fn work_shift(&self, c: &Citizen) -> Option<crate::clock::Hours> {
+        crate::buildings::work_shift(&self.buildings, c)
+    }
+
+    /// [r37-people] (audit #8) `c` is due at work in `hour`.
+    pub fn on_shift(&self, c: &Citizen, hour: u8) -> bool {
+        self.work_shift(c).is_some_and(|s| s.contains(hour))
+    }
+}
+
+impl World {
     pub(in crate::world) fn entry_node(&mut self) -> Option<NodeId> {
         let leaves = self.city_leaves();
         if leaves.is_empty() {
