@@ -3265,3 +3265,13 @@ fn one_rule_says_which_homes_are_on_offer() {
     w.connectivity.walk_cut.insert(lot);
     assert!(!w.offers_home(&w.buildings[home]), "cut off from the walk grid");
 }
+
+/// [r37-people] (audit #70) One share-out for the grid and the Power map:
+/// whole needs while the power lasts, the edge gets the rest, then nothing.
+#[test]
+fn power_is_shared_out_one_way() {
+    let id = BuildingId::default();
+    let order = [(id, 2.0), (id, 0.0), (id, 3.0), (id, 1.0)];
+    assert_eq!(super::power::share_out(&order, 3.0), vec![1.0, 1.0, 1.0 / 3.0, 0.0]);
+    assert_eq!(super::power::share_out(&order, 10.0), vec![1.0; 4]);
+}

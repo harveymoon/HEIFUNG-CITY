@@ -579,21 +579,11 @@ impl World {
         // export line); a shortfall shares what came in. The thousandth of a
         // megawatt keeps rounding from browning out the last building.
         let delivered = supply + d.discharge_mw + imported - d.grid_charge_mw;
-        let mut remaining = delivered.min(demand + 1e-3);
         let order = self.power_order(hour, temp);
+        let shares = share_out(&order, delivered.min(demand + 1e-3));
         let mut unpowered = 0;
-        for (id, need) in order {
+        for ((id, _), powered) in order.into_iter().zip(shares) {
             let b = &mut self.buildings[id];
-            let powered = if need <= 0.0 {
-                1.0
-            } else if remaining >= need {
-                remaining -= need;
-                1.0
-            } else {
-                let p = remaining / need;
-                remaining = 0.0;
-                p
-            };
             b.powered = powered;
             if powered < 0.6 {
                 if hourly {
@@ -853,4 +843,29 @@ mod tests {
         assert_eq!(w.economy.power.battery_savings_today, 0.0);
         assert!((w.buildings[bat].battery.as_ref().unwrap().savings_yesterday - own).abs() < 1e-3);
     }
+}
+
+/// [r37-people] (audit #70) Who gets what in a shortfall: `delivered` MW
+/// down `order` (`World::power_order`, the first kept longest), each
+/// building its whole need while it lasts, the one at the edge the rest,
+/// everyone after it nothing. The share (0..1) of each, in order. The one
+/// share-out: the grid's every tick and the Power map's replay of the
+/// worst hour (`world/power_map.rs`).
+pub fn share_out(order: &[(BuildingId, f32)], delivered: f32) -> Vec<f32> {
+    let mut remaining = delivered;
+    order
+        .iter()
+        .map(|&(_, need)| {
+            if need <= 0.0 {
+                1.0
+            } else if remaining >= need {
+                remaining -= need;
+                1.0
+            } else {
+                let p = remaining / need;
+                remaining = 0.0;
+                p
+            }
+        })
+        .collect()
 }
