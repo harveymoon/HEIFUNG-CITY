@@ -218,7 +218,7 @@ impl World {
             let home = self.citizens[id].home;
             let name = self.buildings.get(ground).map(|b| b.name.clone()).unwrap_or_default();
             if let Some(b) = self.buildings.get_mut(ground) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
             let c = &mut self.citizens[id];
             c.activity = Activity::Idle;
@@ -291,13 +291,13 @@ impl World {
             }
             // The household's purse and their pocket (`savings` alone is
             // only the pocket: most residents keep little in it).
-            if self.spendable_money(id) < wd::NIGHT_FEE * nights as f32 + 30.0 {
+            if self.spendable(c) < wd::NIGHT_FEE * nights as f32 + 30.0 {
                 continue;
             }
             // Free tonight: no shift from now to midnight, none starting
             // before six; one with work tomorrow camps one night and packs
             // up in time for it (`camp_arrive`).
-            let shift = c.work.and_then(|w| self.buildings.get(w)).map(|b| b.shift_for(c.seed));
+            let shift = self.work_shift(c);
             if let Some(s) = shift.filter(|s| !s.always()) {
                 if (hour..24).any(|h| s.contains(h)) || s.open < 6 {
                     continue;
@@ -309,7 +309,7 @@ impl World {
             let Some(home) = c.home.and_then(|h| self.building_entrance(h)) else { continue };
             // The nearest campground with a free pitch within a drive.
             let Some(k) = (0..grounds.len()).filter(|&k| free[k] > 0 && grounds[k].1.distance(home) <= wd::CATCHMENT).min_by(|&a, &b| grounds[a].1.distance(home).total_cmp(&grounds[b].1.distance(home))) else { continue };
-            if self.services.in_custody(id) || self.is_patient(id) {
+            if self.held(id).is_some() {
                 continue;
             }
             let ground = grounds[k].0;
@@ -348,8 +348,7 @@ impl World {
         let day_start = tick - tick % 1440;
         let roll = crate::hash::mix(self.citizens[id].seed ^ tick, SALT ^ 0x5) % 120;
         let mut until = day_start + nights as u64 * 1440 + 8 * 60 + roll;
-        let seed = self.citizens[id].seed;
-        if let Some(s) = self.citizens[id].work.and_then(|w| self.buildings.get(w)).map(|b| b.shift_for(seed)).filter(|s| !s.always()) {
+        if let Some(s) = self.work_shift(&self.citizens[id]).filter(|s| !s.always()) {
             until = until.min(day_start + nights as u64 * 1440 + (s.open as u64 * 60).saturating_sub(75));
         }
         self.wild.trips[k].until = Some(until);
@@ -363,7 +362,7 @@ impl World {
         c.remember(tick, format!("Went camping at {name}."));
         c.mood = (c.mood + 0.06).min(1.0);
         if let Some(bld) = self.buildings.get_mut(b) {
-            bld.visitors += 1;
+            bld.enter_visit();
         }
         true
     }
@@ -387,8 +386,9 @@ impl World {
 
     /// [r34-wild] A tourist's night at a campground (`daily_tourism`): the
     /// fee to the city. Returns what was paid.
-    pub(super) fn camp_tourist_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
-        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::NIGHT_FEE, Some(Item::Building(b)));
+    /// [r37-people] `price`: the night as `World::lodging` quotes it.
+    pub(super) fn camp_tourist_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId, price: f32) -> f32 {
+        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, price, Some(Item::Building(b)));
         if let Some(c) = self.wild.campgrounds.get_mut(&b) {
             c.book.take(paid);
         }

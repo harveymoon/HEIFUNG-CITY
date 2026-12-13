@@ -1088,3 +1088,20 @@ fn a_game_day_brings_away_fans_cars_and_sends_them_home() {
     assert_eq!(w.game_phase(stadium), None);
     assert!(w.games.driving_in.is_empty());
 }
+
+/// [r37-people] (audit #54) One reading of where a fire burns, and one
+/// measure of the firefighting there.
+#[test]
+fn a_fire_knows_where_it_burns() {
+    let mut w = town();
+    let target = building_at(&mut w, 150.0);
+    let id = w.start_fire(target).expect("a fire");
+    let i = w.services.incident(id).unwrap();
+    assert_eq!(i.fire_site(), Some(crate::services::FireSite::Building));
+    assert!(i.is_building_fire() && w.services.is_burning(target));
+    assert_eq!(w.fire_power(id), 0.0, "nobody there yet");
+    // The same incident as brush that started at the building: not the building burning.
+    w.services.incident_mut(id).unwrap().wildfire = true;
+    assert_eq!(w.services.incident(id).unwrap().fire_site(), Some(crate::services::FireSite::Brush));
+    assert!(!w.services.is_burning(target));
+}

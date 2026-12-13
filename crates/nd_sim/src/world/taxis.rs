@@ -87,12 +87,6 @@ impl World {
         self.taxis.cabs.insert(Cab { company, number, model, place: CabPlace::Yard, job: CabJob::Idle, on_duty: false, last_pos: pos, since: tick })
     }
 
-    /// What a citizen could put into a business: their own savings and
-    /// their household's.
-    pub(super) fn wealth_of(&self, c: &crate::citizens::Citizen) -> f32 {
-        c.savings.max(0.0) + c.household.and_then(|h| self.households.get(h)).map_or(0.0, |h| h.money.max(0.0))
-    }
-
     /// Development's taxi branch: when enough trips today wanted a cab and
     /// found none, a citizen with savings opens a company on a vacant lot
     /// (commercial land first) near where those trips began. True if one
@@ -125,7 +119,7 @@ impl World {
         }
         // The founder: a grown-up with savings living near the demand.
         let lot_pos = self.lots[lot_id].center;
-        let wealth = |c: &crate::citizens::Citizen| self.wealth_of(c);
+        let wealth = |c: &crate::citizens::Citizen| self.spendable(c);
         let founder = self
             .citizens
             .iter()
@@ -148,7 +142,7 @@ impl World {
         let Some(company) = self.build_taxi_company(lot_id, name.clone()) else { return false };
         let tick = self.clock.tick;
         if let Some(f) = founder {
-            let stake = (self.wealth_of(&self.citizens[f]) * 0.4).min(1500.0);
+            let stake = (self.spendable(&self.citizens[f]) * 0.4).min(1500.0);
             // [ledger] The founder's savings into the firm.
             if self.business_account(company).is_some() {
                 self.transfer(self.purse_of(f), Account::Business(company), stake, Kind::Investment);
@@ -326,7 +320,7 @@ impl World {
         };
         let metres = dist * 1.3;
         let fare = taxi::fare(metres);
-        let purse = c.savings + c.household.and_then(|h| self.households.get(h)).map_or(0.0, |h| h.money.max(0.0));
+        let purse = self.spendable(c);
         if purse < fare * 2.0 {
             return None;
         }
@@ -712,19 +706,7 @@ impl World {
             return;
         }
         match (trip, entrance, arrived) {
-            (Some(t), Some(e), true) => {
-                let mut path = match self.walk.route(at, e) {
-                    Some((pts, _)) if at.distance(e) > 3.0 => pts,
-                    _ => Vec::new(),
-                };
-                path.push(e);
-                let x = &mut self.citizens[rider];
-                x.pos = at;
-                x.prev_pos = at;
-                x.inside = None;
-                x.mode = TravelMode::Walk;
-                x.activity = Activity::Traveling { to: Some(t.target), purpose: t.purpose, path, idx: 0 };
-            }
+            (Some(t), Some(e), true) => self.walk_last_stretch(rider, at, e, t.target, t.purpose),
             _ => {
                 let x = &mut self.citizens[rider];
                 x.activity = Activity::Idle;

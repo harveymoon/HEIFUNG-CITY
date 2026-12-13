@@ -3,6 +3,60 @@
 use super::*;
 
 impl World {
+    /// [r37-people] (audit #8) The hours `c` works (`buildings::work_shift`:
+    /// their workplace's shift for them, by person and role), None without
+    /// a job. Every people system asks this, so a lorry driver on the
+    /// freight day is on shift for camping, lifts and outings alike.
+    pub fn work_shift(&self, c: &Citizen) -> Option<crate::clock::Hours> {
+        crate::buildings::work_shift(&self.buildings, c)
+    }
+
+    /// [r37-people] (audit #8) `c` is due at work in `hour`.
+    pub fn on_shift(&self, c: &Citizen, hour: u8) -> bool {
+        self.work_shift(c).is_some_and(|s| s.contains(hour))
+    }
+
+    /// [r37-people] (audit #9) What holds `id` so that nothing else may
+    /// pull them in now (a lift, a talk's errand, a crowd, a race, a boat
+    /// trip, a night out), or None. The one list: in custody, in hospital,
+    /// heading for a ride, at the wheel of the firm's lorry (still
+    /// "working" there), out on a boat, away camping. Each feature keeps
+    /// only its own extras (whom it wants, where they must be, how
+    /// rested).
+    pub fn held(&self, id: CitizenId) -> Option<&'static str> {
+        let Some(c) = self.citizens.get(id) else { return Some("not here") };
+        if c.to_car.is_some() || c.waiting_for_ride() {
+            return Some("on my way to a ride");
+        }
+        if self.services.in_custody(id) {
+            return Some("in custody");
+        }
+        if self.is_patient(id) {
+            return Some("in hospital");
+        }
+        match c.activity {
+            // [r19-shift] A lorry driver at the wheel is "at work".
+            Activity::Working if self.economy.crews.drivers.values().any(|d| *d == id) => Some("driving the firm's lorry"),
+            // Boat trips and camping trips show as a visit (to the dock,
+            // to the campground).
+            Activity::Visiting(_) if self.on_a_boat(id) => Some("out on the boat"),
+            Activity::Visiting(_) if self.wild.trips.iter().any(|t| t.citizen == id) => Some("away camping"),
+            _ => None,
+        }
+    }
+
+    /// [r37-people] (audit #42) A place that takes on staff now, whoever
+    /// is asking (an arrival, a worker moving nearer, a friend's word in a
+    /// talk): not a shut business ([r15-money]: it pays no one), not one a
+    /// mega-block holds, and [dock-access] a dock or station off the roads
+    /// only when people can walk in ([sweep-sim]). Free posts and whether
+    /// a site under construction may hire are the caller's.
+    pub(in crate::world) fn hires_now(&self, id: BuildingId, b: &Building, reserved: &std::collections::BTreeSet<BuildingId>) -> bool {
+        !b.business().is_some_and(|z| z.closed) && !reserved.contains(&id) && !((b.port.is_some() || b.rail.is_some()) && self.access_serves(id) == Some(false))
+    }
+}
+
+impl World {
     pub(in crate::world) fn entry_node(&mut self) -> Option<NodeId> {
         let leaves = self.city_leaves();
         if leaves.is_empty() {
@@ -11,11 +65,6 @@ impl World {
         let max = leaves.iter().map(|&n| self.roads.node(n).pos.length()).fold(0.0, f32::max);
         let far: Vec<NodeId> = leaves.iter().copied().filter(|&n| self.roads.node(n).pos.length() >= max * 0.6).collect();
         far.choose(&mut self.rng).copied()
-    }
-
-    pub(in crate::world) fn pick_building<F: Fn(&Building) -> bool>(&mut self, pred: F) -> Option<BuildingId> {
-        let candidates: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| pred(b)).map(|(id, _)| id).collect();
-        candidates.choose(&mut self.rng).copied()
     }
 
     /// An open job for someone arriving or looking: the least-staffed
@@ -36,6 +85,7 @@ impl World {
     /// nearer ones are taken first. `reserved` jobs (a mega-block's, held
     /// for its own residents) are passed over.
     pub(in crate::world) fn pick_job_for(&mut self, taken: &[BuildingId], near: Option<Vec2>, reserved: Option<&std::collections::BTreeSet<BuildingId>>) -> Option<BuildingId> {
+        let no_hold = std::collections::BTreeSet::new();
         // Upstream food businesses (farms, vats, mills) jump the queue only
         // while their output is short (under a day of it in stock): a farm
         // sitting on unsold grain needs no more hands.
@@ -56,14 +106,7 @@ impl World {
             // station or plant whose lot is still being cleared hires
             // nobody yet.
             .filter(|(_, b)| b.operating() || b.construction.is_some())
-            // [r15-money] A shut business hires nobody (its staff are paid
-            // by it, and it pays no one).
-            .filter(|(_, b)| !b.business().is_some_and(|z| z.closed))
-            // [dock-access] A dock or station off the roads hires nobody yet.
-            // [sweep-sim] One people can walk to (a ferry terminal or a
-            // station joined by a path) hires: its staff walk in too.
-            .filter(|(id, b)| !((b.port.is_some() || b.rail.is_some()) && self.access_serves(*id) == Some(false)))
-            .filter(|(id, _)| reserved.is_none_or(|r| !r.contains(id)))
+            .filter(|(id, b)| self.hires_now(*id, b, reserved.unwrap_or(&no_hold)))
             .map(|(id, b)| {
                 let far = match (near, self.lots.get(b.lot)) {
                     (Some(h), Some(l)) => h.distance(l.center) / 1000.0 * super::job_growth::COMMUTE_WEIGHT_PER_KM,
@@ -340,7 +383,8 @@ impl World {
                 let id = self.citizens.insert(citizen);
                 self.households[hid].members.push(id);
                 self.buildings[home].residents.push(id);
-                if let Some(job) = job {
+                // [r37-people] (audit #7) A newcomer here to study takes no job.
+                if let Some(job) = job.filter(|_| self.citizens[id].can_work()) {
                     if self.buildings.get(job).is_some_and(|b| b.free_jobs() > 0) {
                         self.assign_job(id, job);
                         if self.is_builder(id) {

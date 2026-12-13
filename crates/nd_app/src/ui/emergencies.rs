@@ -16,6 +16,7 @@ use super::{hint, UiCtx};
 const FIRE: egui::Color32 = egui::Color32::from_rgb(255, 120, 60);
 const CRIME: egui::Color32 = egui::Color32::from_rgb(110, 160, 255);
 const MEDICAL: egui::Color32 = super::theme::GOOD_BRIGHT;
+const CRASH: egui::Color32 = egui::Color32::from_rgb(230, 200, 90);
 
 fn kind_color(k: IncidentKind) -> egui::Color32 {
     match k {
@@ -34,7 +35,8 @@ fn charts(ui: &mut egui::Ui, p: &mut UiCtx) {
     heading(ui, "Calls per day");
     let series = [
         Series::new("fire", FIRE, pane::col(&days, |d| d.incidents[0] as f32)),
-        Series::new("crime", CRIME, pane::col(&days, |d| d.incidents[1] as f32)),
+        Series::new("crime", CRIME, pane::col(&days, |d| d.crimes() as f32)),
+        Series::new("crash", CRASH, pane::col(&days, |d| d.crashes as f32)),
         Series::new("medical", MEDICAL, pane::col(&days, |d| d.incidents[2] as f32)),
     ];
     pane::stacked_bars(ui, &labels, &series, 110.0, false, None, &|x| format!("{x:.0}"));
@@ -94,8 +96,8 @@ pub fn page(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
     ));
     ui.label(egui::RichText::new(format!(
-        "today: {} fires · {} crimes · {} medical · {} unanswered · {} arrests · {} car chases ({} tagged, {} lost) · {} out-of-town calls ({:.0}) · {} in hospital · {} in jail · {} held at stations",
-        st.incidents_today[0], st.incidents_today[1], st.incidents_today[2], st.unanswered_today, st.arrests_today, st.chases_today, st.chases_tagged_today, st.chases_lost_today, st.out_of_town_calls_today, st.out_of_town_fees_today, st.in_hospital, st.jailed, st.held_at_stations
+        "today: {} fires · {} crimes · {} crashes · {} medical · {} unanswered · {} arrests · {} car chases ({} tagged, {} lost) · {} out-of-town calls ({:.0}) · {} in hospital · {} in jail · {} held at stations",
+        st.incidents_today[0], st.crimes_today(), st.crashes_today, st.incidents_today[2], st.unanswered_today, st.arrests_today, st.chases_today, st.chases_tagged_today, st.chases_lost_today, st.out_of_town_calls_today, st.out_of_town_fees_today, st.in_hospital, st.jailed, st.held_at_stations
     )).small());
     ui.label(egui::RichText::new(format!("homes covered: police {:.0}% · fire {:.0}% · health {:.0}% · schools {:.0}%", st.coverage[0] * 100.0, st.coverage[1] * 100.0, st.coverage[2] * 100.0, st.coverage[3] * 100.0)).small().weak());
 

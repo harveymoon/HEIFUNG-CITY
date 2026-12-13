@@ -75,3 +75,35 @@ fn remote_kinds_parse_with_tiers() {
     assert_eq!(Placeable::Service(ServiceKind::Vertiport, Tier::Low).category(), BuildCategory::Transit);
     assert_eq!(Placeable::parse("castle", None), None);
 }
+
+/// [r37-people] (audit #5) Every offence is filed as its own crime kind
+/// (one each, no two the same); a burglary is not violent, so it does not
+/// jump the queue as a robbery did.
+#[test]
+fn each_offence_is_filed_as_its_own_crime_kind() {
+    use crate::crime::Offence;
+    let kinds: Vec<CrimeKind> = Offence::ALL.iter().map(|o| o.crime_kind()).collect();
+    for (i, k) in kinds.iter().enumerate() {
+        assert!(!kinds[..i].contains(k), "{k:?} filed twice");
+        assert_eq!(k.label(), Offence::ALL[i].key().replace("murder", "homicide"), "{:?}", Offence::ALL[i]);
+    }
+    assert!(!Offence::Burglary.crime_kind().violent());
+    assert!(Offence::Assault.crime_kind().violent() && Offence::Murder.crime_kind().violent());
+}
+
+/// [r37-people] (audit #69) One bridge between the slot order (fire,
+/// police, ambulance) and the coverage order (police, fire, health, school).
+#[test]
+fn unit_slots_and_coverage_order_agree() {
+    for (slot, uk) in UnitKind::ALL.iter().enumerate() {
+        assert_eq!(uk.slot(), slot);
+        assert_eq!(uk.service().unit_kind(), Some(*uk));
+    }
+    for (k, sk) in ServiceKind::COVERING.iter().enumerate() {
+        assert_eq!(sk.coverage_index(), Some(k));
+    }
+    for ik in [IncidentKind::Fire, IncidentKind::Crime, IncidentKind::Medical, IncidentKind::Crash] {
+        assert_eq!(UnitKind::ALL[ik.slot()], ik.unit());
+        assert_eq!(ik.service(), ik.unit().service());
+    }
+}

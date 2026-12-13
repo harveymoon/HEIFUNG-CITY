@@ -132,7 +132,9 @@ fn tourists_can_book_a_pitch_as_their_bed() {
     // Half the pitches (rounded up) may be booked ahead by visitors.
     let bookable = pitches.div_ceil(2);
     assert_eq!(w.hotel_beds(camp), bookable);
-    assert_eq!(w.night_price_at(camp), wd::NIGHT_FEE);
+    assert_eq!(w.lodging(camp).map(|l| (l.night_price, l.taxed)), Some((wd::NIGHT_FEE, false)));
+    // [r37-people] (audit #12) The booking sets aside what the nights charge: no tax on a pitch.
+    assert_eq!(w.lodging_quote(camp, 2), 2.0 * wd::NIGHT_FEE);
     assert!(w.hotels().iter().any(|(b, beds, _)| *b == camp && *beds == bookable), "listed as a bed for visitors");
     // A local's pitch is not a tourist's: with locals in all but a few,
     // only what is left can be booked.
@@ -469,7 +471,8 @@ fn a_national_park_draws_tourists_and_takes_entry_fees() {
     // Cabins are beds for visitors.
     if !w.wild.parks[&anchor].cabins.is_empty() {
         assert!(w.hotel_beds(anchor) >= 2);
-        assert_eq!(w.night_price_at(anchor), wd::CABIN_FEE);
+        // [r37-people] (audit #12) A guest's night is a bed: half the cabin, untaxed, as charged.
+        assert_eq!(w.lodging(anchor).map(|l| (l.night_price, l.taxed)), Some((wd::CABIN_FEE * 0.5, false)));
     }
 }
 

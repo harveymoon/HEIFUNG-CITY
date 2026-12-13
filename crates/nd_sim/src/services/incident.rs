@@ -26,7 +26,7 @@ impl IncidentKind {
     /// `response_min_today`, ...): fire, police, ambulance. Crashes count
     /// with the police, who clear the scene.
     pub fn slot(self) -> usize {
-        self.unit() as usize
+        self.unit().slot()
     }
 
     pub fn label(self) -> &'static str {
@@ -47,12 +47,7 @@ impl IncidentKind {
     }
 
     pub fn service(self) -> ServiceKind {
-        match self {
-            IncidentKind::Fire => ServiceKind::Fire,
-            IncidentKind::Crime => ServiceKind::Police,
-            IncidentKind::Medical => ServiceKind::Health,
-            IncidentKind::Crash => ServiceKind::Police,
-        }
+        self.unit().service()
     }
 }
 
@@ -75,6 +70,9 @@ pub enum CrimeKind {
     Homicide,
     /// [moto] A motorbike pack tearing through town.
     RecklessRiding,
+    /// [r37-people] (audit #5) A home broken into while nobody stopped it:
+    /// money gone, nobody hurt (not violent; once filed as a robbery).
+    Burglary,
 }
 
 impl CrimeKind {
@@ -96,6 +94,7 @@ impl CrimeKind {
             CrimeKind::Rave => "illegal rave",
             CrimeKind::Homicide => "homicide",
             CrimeKind::RecklessRiding => "reckless riding",
+            CrimeKind::Burglary => "burglary",
         }
     }
 }
@@ -285,6 +284,39 @@ pub struct Incident {
     /// burning in the stats; `intensity` is its burning cells / 12.
     #[serde(default)]
     pub wildfire: bool,
+}
+
+/// [r37-people] (audit #54) Where a fire burns: the one reading of the
+/// incident's `afloat` and `wildfire` flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FireSite {
+    /// A building (`Incident::building`).
+    Building,
+    /// [r18-eboats] One of the residents' boats.
+    Boat(crate::boats::BoatId),
+    /// [r34-wild] Brush on the open land (`building` is only the
+    /// campground it started from).
+    Brush,
+}
+
+impl Incident {
+    /// [r37-people] (audit #54) Where this fire burns; None for anything
+    /// but a fire.
+    pub fn fire_site(&self) -> Option<FireSite> {
+        if self.kind != IncidentKind::Fire {
+            return None;
+        }
+        Some(match (self.afloat, self.wildfire) {
+            (Some(b), _) => FireSite::Boat(b),
+            (None, true) => FireSite::Brush,
+            (None, false) => FireSite::Building,
+        })
+    }
+
+    /// [r37-people] (audit #54) A building on fire (not a boat, not brush).
+    pub fn is_building_fire(&self) -> bool {
+        self.fire_site() == Some(FireSite::Building)
+    }
 }
 
 /// [r18-eboats] The way help went out to a call.

@@ -562,6 +562,9 @@ pub struct Building {
     pub households: Vec<HouseholdId>,
     pub workers: Vec<CitizenId>,
     /// Citizens currently inside who neither live nor work here.
+    /// [r37-people] (audit #90) Kept only by `enter_visit` and
+    /// `leave_visit` (and `clear_visitors` when the place empties); read it
+    /// freely.
     pub visitors: u16,
     pub built_tick: u64,
     /// Physical state in `0..1`; cheap buildings wear down, upgrades restore.
@@ -1349,7 +1352,10 @@ impl Building {
         if crate::hash::mix(seed, 0xD12_7E55) % 2 == 0 { Hours::new(5, 13) } else { Hours::new(12, 20) }
     }
 
-    pub fn shift_for(&self, seed: u64) -> Hours {
+    /// The shift a place gives a worker with `seed`, before their role:
+    /// for staffing (`world/services/staffing.rs`) and `shift_of`. People
+    /// code asks `World::work_shift` (audit #8).
+    pub(crate) fn shift_for(&self, seed: u64) -> Hours {
         // [r34-builders] A contractor's crews keep the sites' hours (they
         // work on them; a site goes only with its crew there): its business
         // hours' shifts had most of a crew at home while the site worked.
@@ -1364,6 +1370,23 @@ impl Building {
             Some(z) => z.kind.hours().shift(seed),
             None => Hours::new(8, 17),
         }
+    }
+
+    /// [r37-people] (audit #90) Someone who neither lives nor works here
+    /// came in (a visit, a seat, lunch, a night out, a hospital visit).
+    pub fn enter_visit(&mut self) {
+        self.visitors = self.visitors.saturating_add(1);
+    }
+
+    /// [r37-people] (audit #90) A visitor left.
+    pub fn leave_visit(&mut self) {
+        self.visitors = self.visitors.saturating_sub(1);
+    }
+
+    /// [r37-people] (audit #90) Everyone is out (a building pulled down, a
+    /// unit given up).
+    pub fn clear_visitors(&mut self) {
+        self.visitors = 0;
     }
 
     /// Customers it can serve at once; unlimited for places without a door
@@ -1428,4 +1451,12 @@ impl Building {
 /// [r34-wild] For `skip_serializing_if` on a count.
 pub(crate) fn is_zero_u16(v: &u16) -> bool {
     *v == 0
+}
+
+/// [r37-people] (audit #8) The hours `c` works: their workplace's shift
+/// for them, by person and role (`Building::shift_of`), or None without a
+/// job. The one reading of a person's shift: `World::work_shift` and
+/// `World::on_shift` for code holding the world.
+pub fn work_shift(buildings: &slotmap::SlotMap<BuildingId, Building>, c: &crate::citizens::Citizen) -> Option<Hours> {
+    c.work.and_then(|w| buildings.get(w)).map(|b| b.shift_of(c.seed, c.role))
 }

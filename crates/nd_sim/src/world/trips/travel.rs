@@ -18,7 +18,7 @@ impl World {
         }
         if let Activity::Sitting { park, at } = self.citizens[id].activity {
             if let Some(b) = self.buildings.get_mut(park) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
             // [benches] Neighbours may have got talking; the seat is free.
             self.stand_up(id, at, park);
@@ -29,7 +29,7 @@ impl World {
         let inside = c.inside.take()?;
         if matches!(c.activity, Activity::Visiting(_)) {
             if let Some(b) = self.buildings.get_mut(inside) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
         }
         // [clarity] Where the trip starts, for "coming from".
@@ -151,8 +151,7 @@ impl World {
         // ground modes below. Drone trips keep their own statistics.
         if allow_bus {
             if let Some(plan) = crate::prof!("tt_consider_air", self.consider_air(id, target, purpose, walk_from, entrance)) {
-                self.note_trip(id, &[(crate::insight::AIR, 0.0)], 0, purpose, target, fresh);
-                self.log_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh);
+                self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
                 self.start_air_trip(id, plan, target, purpose, fresh);
                 return;
             }
@@ -202,8 +201,7 @@ impl World {
                     } else if !self.start_drive(id, car, target, purpose) {
                         continue;
                     }
-                    self.note_trip(id, &modes, k, purpose, target, fresh);
-                    self.log_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh);
+                    self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
                     if fresh {
                         self.begin_trip(id, opt.mode, dist);
                         // [passengers] Coworkers and family setting off
@@ -241,14 +239,13 @@ impl World {
                     }
                 }
             }
-            self.note_trip(id, &modes, k, purpose, target, fresh);
             let mut bits = if matches!(opt.plan, ModePlan::Lift { .. }) { crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(opt.mode) } else { crate::travel_log::mode_bit(opt.mode) };
             if no_other_way && opt.mode == TripMode::Walk {
                 bits |= crate::travel_log::MODE_NO_OTHER_WAY;
                 self.vehicles.stats.walked_no_other_way_today += 1;
                 self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far / 1000.0);
             }
-            self.log_leg(id, log_from, target, purpose, bits, fresh);
+            self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
             }
@@ -721,6 +718,27 @@ impl World {
 
     /// [pt-transit] A later walk of the same journey (after a ride): its
     /// lots join the ones already noted, each counted once.
+    /// [r37-people] (audit #92) Set down at `at` (off a drone, out of a
+    /// cab): walk the rest of the way to `entrance` of `target`, the
+    /// pavement's footfall counted as on any leg of a trip
+    /// (`add_footfall`). The one last stretch on foot.
+    pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
+        let mut path = match self.walk.route(at, entrance) {
+            Some((pts, nodes)) if at.distance(entrance) > 3.0 => {
+                self.add_footfall(id, &nodes);
+                pts
+            }
+            _ => Vec::new(),
+        };
+        path.push(entrance);
+        let Some(x) = self.citizens.get_mut(id) else { return };
+        x.pos = at;
+        x.prev_pos = at;
+        x.inside = None;
+        x.mode = TravelMode::Walk;
+        x.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
+    }
+
     pub(in crate::world) fn add_footfall(&mut self, id: CitizenId, walk_nodes: &[u32]) {
         let lots = self.walk.lots_passed(walk_nodes);
         if let Some(c) = self.citizens.get_mut(id) {
@@ -742,14 +760,21 @@ impl World {
             return;
         }
         self.economy.walk_trips_today += 1;
-        for lid in lots {
+        self.credit_footfall(&lots, super::market::Passer::Citizen(id));
+    }
+
+    /// [r37-people] (audit #51) Someone walked past `lots`: each counts the
+    /// footstep (the hour's and the day's) and [r15-money] keeps a few of
+    /// them by name, to pay for what they buy. The one credit, for
+    /// citizens (`settle_footfall`) and tourists alike.
+    pub(in crate::world) fn credit_footfall(&mut self, lots: &[LotId], who: super::market::Passer) {
+        for &lid in lots {
             if let Some(l) = self.lots.get_mut(lid) {
                 l.footfall_today += 1;
                 l.footfall_hour += 1;
-                // [r15-money] A few of them by name, to pay for what they buy.
                 let seen = self.passers.entry(lid).or_default();
                 if seen.len() < super::market::PASSERS_KEPT {
-                    seen.push(super::market::Passer::Citizen(id));
+                    seen.push(who);
                 }
             }
         }

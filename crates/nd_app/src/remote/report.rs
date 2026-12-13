@@ -1082,7 +1082,7 @@ fn emergency(w: &World) -> Value {
     let tick = w.clock.tick;
     let mut v = json!({
         "coverage_pct_of_homes": { "police": cov(0), "fire": cov(1), "health": cov(2), "school": cov(3) },
-        "incidents_today": { "fire": st.incidents_today[0], "crime": st.incidents_today[1], "medical": st.incidents_today[2] },
+        "incidents_today": { "fire": st.incidents_today[0], "crime": st.crimes_today(), "crash": st.crashes_today, "medical": st.incidents_today[2] },
         "resolved_today": st.resolved_today.iter().sum::<u32>(), "unanswered_today": st.unanswered_today, "arrests_today": st.arrests_today,
         "avg_response_min": round(st.avg_response()), "avg_response_min_yesterday": round(st.avg_response_yesterday),
         "units": st.units, "units_busy": st.units_busy, "fires_burning": st.fires_burning, "burned_down_total": st.burned_down_total,

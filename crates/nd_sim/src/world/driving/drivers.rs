@@ -11,7 +11,7 @@ impl World {
                 Activity::Visiting(b) => buildings.get(b).is_some_and(|b| b.land_use == LandUse::Entertainment || b.business().is_some_and(|z| z.kind == BusinessKind::Venue)),
                 _ => false,
             };
-            if at_venue && c.age >= 18 {
+            if at_venue && c.is_adult() {
                 let (_, hedonism) = driver_traits(c.seed);
                 c.drunk = (c.drunk + DRINK_RATE * (hedonism - 0.3).max(0.0) * ticks as f32).min(1.0);
             } else if c.drunk > 0.0 {

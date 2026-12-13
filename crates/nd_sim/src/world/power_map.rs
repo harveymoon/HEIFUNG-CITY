@@ -157,14 +157,13 @@ impl World {
         if let Some(r) = worst {
             let order = self.power_order(r.hour as f32, r.temp_c);
             let total: f32 = order.iter().map(|(_, d)| *d).sum();
-            let mut remaining = r.served.clamp(0.0, 1.0) * total + 1e-3;
+            // [r37-people] (audit #70) The grid's own share-out, replayed.
+            let shares = super::power::share_out(&order, r.served.clamp(0.0, 1.0) * total + 1e-3);
             let mut w = WorstHour { day: r.day, hour: r.hour, demand_mw: r.demand_mw, delivered_mw: r.demand_mw * r.served.clamp(0.0, 1.0), short_mw: r.demand_mw * (1.0 - r.served.clamp(0.0, 1.0)), cut: 0, food_cut: 0, cut_by_tier: [0; 3] };
-            for (id, need) in order {
+            for ((id, need), share) in order.into_iter().zip(shares) {
                 if need <= 0.0 {
                     continue;
                 }
-                let share = if remaining >= need { 1.0 } else { remaining / need };
-                remaining = (remaining - need).max(0.0);
                 if share < FULL_SHARE {
                     cut_then.insert(id);
                     let b = &self.buildings[id];

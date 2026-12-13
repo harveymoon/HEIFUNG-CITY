@@ -607,31 +607,57 @@ impl World {
 
     // ── the danger layer ──────────────────────────────────────────────────
 
-    /// [clarity] Crashes on the record per street segment (the nearest
-    /// within `CRASH_SITE_REACH`), worst first.
-    pub fn crashes_per_segment(&self) -> Vec<(SegmentId, u32)> {
-        let mut counts: HashMap<SegmentId, u32> = HashMap::new();
-        for s in &self.journeys.crash_sites {
-            if let Some((sid, _, p)) = self.roads.nearest_street(s.pos) {
-                if p.distance(s.pos) <= CRASH_SITE_REACH {
-                    *counts.entry(sid).or_default() += 1;
+    /// [r37-people] (audit #30) The harm on the record per street segment:
+    /// car crashes (the last `CRASH_SITES_KEPT`) and people hit by cars
+    /// (the week's danger marks), each placed by where it happened (the
+    /// nearest street within `CRASH_SITE_REACH`), so a rebuilt street
+    /// never inherits an old segment's count. `(segment, crashes, people
+    /// hit)`, the most harm first. The one reading for the danger layer
+    /// and the Dangerous Streets concern.
+    pub fn harm_per_segment(&self) -> Vec<(SegmentId, u32, u32)> {
+        let mut counts: HashMap<SegmentId, (u32, u32)> = HashMap::new();
+        let mut place = |pos: Vec2, hit: bool| {
+            if let Some((sid, _, p)) = self.roads.nearest_street(pos) {
+                if p.distance(pos) <= CRASH_SITE_REACH {
+                    let e = counts.entry(sid).or_default();
+                    if hit {
+                        e.1 += 1;
+                    } else {
+                        e.0 += 1;
+                    }
                 }
             }
+        };
+        for s in &self.journeys.crash_sites {
+            place(s.pos, false);
         }
-        let mut out: Vec<(SegmentId, u32)> = counts.into_iter().collect();
+        let from = self.clock.tick.saturating_sub(crate::pedestrians::DANGER_KEEP_TICKS);
+        for d in self.peds.danger.iter().filter(|d| d.hurt && d.tick >= from) {
+            place(d.pos, true);
+        }
+        let mut out: Vec<(SegmentId, u32, u32)> = counts.into_iter().map(|(s, (c, h))| (s, c, h)).collect();
+        out.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)).then(a.0 .0.cmp(&b.0 .0)));
+        out
+    }
+
+    /// [clarity] Crashes on the record per street segment (`harm_per_segment`
+    /// without the people hit), worst first: the danger layer's rings.
+    pub fn crashes_per_segment(&self) -> Vec<(SegmentId, u32)> {
+        let mut out: Vec<(SegmentId, u32)> = self.harm_per_segment().into_iter().filter(|x| x.1 > 0).map(|(s, c, _)| (s, c)).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.cmp(&b.0 .0)));
         out
     }
 
     /// [clarity] Once a day: people who live or work on a street with
     /// `DANGEROUS_STREET` crashes or more on the record complain of it.
+    /// [r37-people] (audit #30) People hit by cars there count too.
     pub(super) fn daily_dangerous_streets(&mut self) {
-        let bad: Vec<(SegmentId, u32)> = self.crashes_per_segment().into_iter().filter(|(_, n)| *n >= DANGEROUS_STREET).collect();
+        let bad: Vec<(SegmentId, u32, u32)> = self.harm_per_segment().into_iter().filter(|(_, c, h)| c + h >= DANGEROUS_STREET).collect();
         if bad.is_empty() {
             return;
         }
         let tick = self.clock.tick;
-        for (sid, n) in bad {
+        for (sid, n, hit) in bad {
             // The buildings fronting it.
             let fronting: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| l.car_segment == Some(sid))).map(|(id, _)| id).collect();
             let mut said = 0;
@@ -639,8 +665,12 @@ impl World {
                 let people: Vec<CitizenId> = self.buildings[b].residents.iter().copied().take(2).collect();
                 for p in people {
                     let Some(c) = self.citizens.get(p) else { continue };
-                    let severity = (0.3 + 0.08 * n as f32).min(0.9);
-                    let text = format!("{n} crashes on our street. Someone's going to get killed out there.");
+                    let severity = (0.3 + 0.08 * (n + hit) as f32).min(0.9);
+                    let text = match (n, hit) {
+                        (_, 0) => format!("{n} crashes on our street. Someone's going to get killed out there."),
+                        (0, _) => format!("{hit} people hit by cars on our street. Someone's going to get killed out there."),
+                        _ => format!("{n} crashes and {hit} people hit by cars on our street. Someone's going to get killed out there."),
+                    };
                     self.concerns.said(tick, p, c, crate::concerns::Concern::DangerousStreets, severity, &text);
                     said += 1;
                 }

@@ -955,7 +955,7 @@ impl World {
             appeal -= ((sail + wait - 15.0) / 60.0).clamp(0.0, 0.5);
             // The boats there and back round the shift.
             let Some(b) = self.buildings.get(job) else { continue };
-            let shift = b.shift_for(p.1);
+            let shift = b.shift_of(p.1, None);
             if shift == crate::clock::Hours::ALWAYS {
                 continue;
             }
@@ -995,7 +995,7 @@ impl World {
         let to = self
             .buildings
             .iter()
-            .filter(|(id, b)| *id != home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && b.tier >= tier && b.rent <= budget)
+            .filter(|(id, b)| *id != home && self.offers_home(b) && b.tier >= tier && self.rent_felt(Some(hid), *id) <= budget)
             .filter(|(id, _)| self.island_of(*id).is_none())
             .min_by(|a, b| a.1.rent.total_cmp(&b.1.rent).then(a.0.cmp(&b.0)))
             .map(|(id, _)| id);

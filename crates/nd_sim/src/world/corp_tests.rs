@@ -401,6 +401,10 @@ fn a_university_buys_dorms_claims_the_park_and_builds_its_annexes_nearby() {
         assert!(matches!(w.brand_mark(*b).map(|m| m.role), Some(BrandRole::Annex(_))));
     }
     assert!(!k.students.is_empty(), "students enrolled");
+    // [r37-people] (audit #7) One study status: everyone on the roll is
+    // studying, and nobody studying holds a job.
+    assert!(k.students.iter().all(|s| w.citizens[*s].is_student()), "only those studying are enrolled");
+    assert!(w.citizens.values().all(|c| !(c.is_student() && c.work.is_some())), "students hold no jobs");
     let s = k.students.iter().copied().find(|s| w.citizens[*s].home.is_some_and(|h| k.annex_of(h) == Some(Annex::Dorm))).expect("a student lives in a dorm");
     let (hid, home) = (w.citizens[s].household.unwrap(), w.citizens[s].home.unwrap());
     assert!(w.rent_due(hid, home) < w.buildings[home].rent, "dorm rent is discounted");
@@ -622,6 +626,16 @@ fn an_old_save_loads_with_no_corps_and_runs() {
 fn a_local_student_leaves_the_family_home_for_a_dorm() {
     let (mut w, _) = campus_town();
     people(&mut w);
+    // [r37-people] (audit #7) The town's young grown-ups living with family
+    // are studying (as `life::studies_on` decides for some), so the campus
+    // enrols them.
+    let young: Vec<CitizenId> = w.citizens.iter().filter(|(_, c)| c.stage() == crate::citizens::LifeStage::Adult && c.age < crate::life::STUDY_UNTIL).map(|(id, _)| id).collect();
+    for id in young {
+        if let Some(j) = w.citizens[id].work.take() {
+            w.buildings[j].workers.retain(|x| *x != id);
+        }
+        w.citizens[id].studies_until = crate::life::STUDY_UNTIL;
+    }
     for _ in 0..30 {
         w.clock.tick += 1440;
         w.daily_campuses();
@@ -640,6 +654,7 @@ fn a_local_student_leaves_the_family_home_for_a_dorm() {
         .expect("a family with a would-be boarder");
     let parent = w.households[hid].members.iter().copied().find(|m| *m != kid).unwrap();
     w.citizens[kid].age = 20;
+    w.citizens[kid].studies_until = crate::life::STUDY_UNTIL;
     w.citizens[parent].age = 47;
     w.citizens[kid].activity = Activity::AtHome;
     if !w.corps.campuses[0].students.contains(&kid) {
@@ -736,4 +751,5 @@ fn a_new_student_arrives_fresh_whoever_lives_in_town() {
     assert_eq!(c.commute.parking_pain, 0.0);
     assert_eq!(c.home, Some(dorm));
     assert_eq!(c.memories.len(), 1, "only their own arrival");
+    assert!(c.is_student() && !c.can_work(), "here to study, not to work");
 }

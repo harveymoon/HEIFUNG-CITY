@@ -1069,9 +1069,9 @@ impl World {
         for (g, guests) in tonight {
             for cid in guests {
                 let Some(c) = self.citizens.get(cid) else { continue };
-                let free = matches!(c.activity, Activity::AtHome | Activity::Idle) && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.1 && c.to_car.is_none();
-                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
-                if !free || on_shift || self.services.in_custody(cid) || self.is_patient(cid) {
+                let free = matches!(c.activity, Activity::AtHome | Activity::Idle) && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.1;
+                let on_shift = self.on_shift(c, hour);
+                if !free || on_shift || self.held(cid).is_some() {
                     continue;
                 }
                 // Not everyone makes it: about two in three.
@@ -1230,7 +1230,7 @@ impl World {
                 let best = self
                     .buildings
                     .iter()
-                    .filter(|(id, b)| *id != old && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.tier == Tier::Low && b.rent <= old_rent && !self.home_cut_off(b))
+                    .filter(|(id, b)| *id != old && self.offers_home(b) && b.tier == Tier::Low && b.rent <= old_rent)
                     .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, near_warehouse(l.center))))
                     .filter(|(_, d)| *d <= 500.0)
                     .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));

@@ -99,10 +99,10 @@ impl World {
             self.refresh_coverage();
             return;
         }
-        let hour = self.clock.hour();
-        let night = !(5..20).contains(&hour);
-        let pop = self.citizens.len().max(1);
-        let unemployment = self.citizens.values().filter(|c| c.work.is_none()).count() as f32 / pop as f32;
+        // [r37-people] (audit #4) Crime has one model, `crate::crime`: the
+        // per-building roll here is its opportunist side, and a hit is an
+        // offence like any other (`World::start_crime`).
+        let unemployment = self.jobless_share();
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for bid in ids {
             let b = &self.buildings[bid];
@@ -110,7 +110,6 @@ impl World {
                 continue;
             }
             let lot = b.lot;
-            let lv = self.lots.get(lot).map_or(b.land_value, |l| self.land_value.at(l.center));
             let lu_fire = match b.land_use {
                 LandUse::Industrial => 2.0,
                 LandUse::Entertainment => 1.4,
@@ -118,14 +117,7 @@ impl World {
             } * if b.is_derelict() { 2.0 } else { 1.0 };
             let p_fire = FIRE_RISK[b.tier.index()] * (1.0 + 2.0 * (1.0 - b.condition)) * lu_fire * (1.0 - FIRE_COVER_CUT * self.services.coverage_of(lot, ServiceKind::Fire));
             let occupied = !b.residents.is_empty() || !b.workers.is_empty() || b.business().is_some();
-            let lu_crime = match b.land_use {
-                LandUse::Entertainment => 1.5,
-                LandUse::Commercial => 1.2,
-                _ => 1.0,
-            };
-            // [r24-stress] A little more where the residents are worn down.
-            let strained = 1.0 + crate::stress::CRIME_LIFT * self.stress.home_stress(bid);
-            let p_crime = CRIME_RISK * (1.0 + 3.0 * unemployment) * (1.4 - lv).max(0.3) * if night { 1.6 } else { 1.0 } * lu_crime * strained * (1.0 - CRIME_COVER_CUT * self.services.coverage_of(lot, ServiceKind::Police));
+            let p_crime = self.opportunist_chance(bid, unemployment);
             if self.srng().random::<f32>() < p_fire {
                 self.start_fire(bid);
             }
@@ -385,6 +377,7 @@ impl World {
         st.incidents_today = [0; 3];
         st.resolved_today = [0; 3];
         st.unanswered_today = 0;
+        st.crashes_today = 0;
         st.arrests_today = 0;
         st.response_ticks_today = 0;
         st.responses_today = 0;

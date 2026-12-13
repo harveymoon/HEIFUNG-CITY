@@ -21,6 +21,31 @@ pub(in crate::world) const UNUSED_CAR_DAYS: u64 = 4;
 pub(in crate::world) const CAR_BUYS_PER_TICK: usize = 8;
 
 impl World {
+    /// [r37-people] (audit #10) A home anyone moving could take: a
+    /// residential building that is open, has a free home, is no campus
+    /// dorm and is not cut off from the walk grid. Every mover (the rent
+    /// and debt moves, moving up, islanders, families near a school,
+    /// workers near their job, artists, a friend's tip, corp staff) starts
+    /// from this and keeps only its own ranking.
+    pub fn offers_home(&self, b: &Building) -> bool {
+        b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && !self.home_cut_off(b)
+    }
+
+    /// [r37-people] (audit #10) The day's rent of `bid` as household `hid`
+    /// feels it: what it is charged (`rent_due`: a corp's staff and a
+    /// campus's students pay less; the asking rent with no household) net
+    /// of the district's rent support. The one reading of rent for moving
+    /// and for strain.
+    pub fn rent_felt(&self, hid: Option<HouseholdId>, bid: BuildingId) -> f32 {
+        let Some(b) = self.buildings.get(bid) else { return 0.0 };
+        let due = hid.map_or(b.rent, |h| self.rent_due(h, bid));
+        if self.any_district_policy() {
+            due * (1.0 - self.rent_support_of(bid))
+        } else {
+            due
+        }
+    }
+
     pub(in crate::world) fn daily_citizens(&mut self) {
         let cids: Vec<CitizenId> = self.citizens.keys().collect();
         for cid in cids {
@@ -292,8 +317,7 @@ impl World {
         if rent > income * AFFORDABLE_SHARE {
             if self.rng.random::<f32>() < 0.25 {
                 if let Some(b) = self.choose_home(income, Some((home, rent)), self.has_children(hid)) {
-                    let support = if any_policy { self.rent_support_of(b) } else { 0.0 };
-                    if self.buildings[b].rent * (1.0 - support) <= income * AFFORDABLE_SHARE {
+                    if self.rent_felt(Some(hid), b) <= income * AFFORDABLE_SHARE {
                         self.move_household(hid, b, "Found somewhere cheaper: {}.");
                     }
                 }
@@ -316,9 +340,8 @@ impl World {
         if money > 300.0 && self.rng.random::<f32>() < 0.2 {
             let ct = self.buildings[home].tier;
             if ct < Self::tier_affordable(income) {
-                let cut = self.connectivity.walk_cut.clone();
-                let better = self.pick_building(|b| b.land_use == LandUse::Residential && b.operating() && b.tier > ct && b.free_homes() > 0 && b.rent <= income * AFFORDABLE_SHARE && !cut.contains(&b.lot));
-                if let Some(new_home) = better {
+                let better: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| self.offers_home(b) && b.tier > ct && self.rent_felt(Some(hid), *id) <= income * AFFORDABLE_SHARE).map(|(id, _)| id).collect();
+                if let Some(&new_home) = better.choose(&mut self.rng) {
                     self.move_household(hid, new_home, "Moving up to {}.");
                 }
             }
@@ -387,14 +410,12 @@ impl World {
     /// (a sixth of them, four at least) rather than any.
     pub(in crate::world) fn choose_home_near(&mut self, income: f32, cheaper_than: Option<(BuildingId, f32)>, family: bool, near: Option<Vec2>, keep: &dyn Fn(&World, BuildingId) -> bool) -> Option<BuildingId> {
         // [stories] Rent as the household will feel it: net of a district's
-        // rent support.
-        let any_policy = self.any_district_policy();
-        let net = |w: &World, id: BuildingId, rent: f32| if any_policy { rent * (1.0 - w.rent_support_of(id)) } else { rent };
+        // rent support (`rent_felt`).
         let candidates: Vec<(BuildingId, Tier, f32)> = self
             .buildings
             .iter()
-            .filter(|(id, b)| b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && !self.home_cut_off(b) && keep(self, *id))
-            .map(|(id, b)| (id, b.tier, net(self, id, b.rent)))
+            .filter(|(id, b)| self.offers_home(b) && keep(self, *id))
+            .map(|(id, b)| (id, b.tier, self.rent_felt(None, id)))
             .filter(|(id, _, rent)| cheaper_than.is_none_or(|(h, r)| *id != h && *rent < r * 0.95))
             .filter(|(_, _, rent)| *rent <= income * RENT_STRESS_SHARE)
             .collect();
@@ -542,7 +563,7 @@ impl World {
             _ => None,
         };
         if let Some(b) = visiting.and_then(|b| self.buildings.get_mut(b)) {
-            b.visitors = b.visitors.saturating_sub(1);
+            b.leave_visit();
         }
         let Some(c) = self.citizens.remove(cid) else { return false };
         // [r33-fixes] (r31 review (l)) A mode a chat talked them into.

@@ -153,6 +153,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Services roll random crime per building (suspect: any jobless unhappy citizen; police cut 0.75; night 20-05 x1.6). crime.rs runs offenders (police cut 0.5; night 21-06 x2.0). Only offend() adds hotspot heat, moves money, counts offences and tracks the offender. So the crime map and stats miss part of what the police answer. Share not measured.
 - **Consolidate:** crime.rs is the only crime model. Remove the services roll or route it through an "opportunist" path that calls offend(). One deterrence constant and one night window. remote/incidents.rs:19 and three tests need a replacement entry point. Measure crime on fixed seeds; own commit.
 - **Size / risk:** M / medium. **New.**
+- DONE [r37-people] (1bf18b3e): crime.rs is the one model; the services' hourly roll is its opportunist side (`opportunist_chance`, `start_crime` moved to crime.rs, through `offend_by`); one night window (`crime::is_night`) and one deterrence (`POLICE_DETER`); CRIME_RISK/CRIME_COVER_CUT deleted.
 
 <a id="5"></a>
 ### 5. Police-slot "crime" counts include crashes; burglary treated as violent robbery
@@ -160,6 +161,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Two crime enums mapped by hand. A home burglary becomes a violent "robbery" and jumps the dispatch queue. The police slot also counts crash scenes, but the committee ("crime rising"), the API and the Emergencies pane call it crime.
 - **Consolidate:** One crime enum (add Burglary, non-violent; keep Offence serde order). Count incidents per IncidentKind, or give committee/API/UI a crime-only counter. Small history migration.
 - **Size / risk:** M / low. **New.**
+- DONE [r37-people] (7f4eae3e): `CrimeKind::Burglary` (not violent); crash scenes counted (`ServiceStats::crashes_today`, `DayRecord::crashes`); `crimes_today()` / `DayRecord::crimes()` read by the committee, the API (`crime`, new `crash`) and the Emergencies pane. `Offence` stays as the saved tallies' index, mapped one-to-one.
 
 <a id="6"></a>
 ### 6. Two couple systems (pair_ups vs social partners)
@@ -167,6 +169,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** pair_ups hand-rolls a move-in that move_into_household already does, and they disagree: pair_ups moves money only if positive (debt vanishes), drops groceries, skips the property-owner check and never calls leave_building. Ages 20-45 gap 8 vs 18+ gap 12. pair_ups couples get no partner tie, so the social system treats them as single. Births infer couples a third way.
 - **Consolidate:** pair_ups sets the partner tie and calls move_into_household; births read the tie (age fallback only for seeded households); one age/gap rule. Pin today's behaviour with a test first.
 - **Size / risk:** M / medium. **New.**
+- DONE [r37-people] (3e26562c): `pair_ups` sets the partner tie (`World::pair_off`, also used by talks) and moves with `move_into_household`; one age rule `life::may_pair` (gap 12); births take the household's partners (age guess only where no partners are on record).
 
 <a id="7"></a>
 ### 7. Two student systems (studies_until vs campus enrolment)
@@ -174,6 +177,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** can_work reads only studies_until; life rules read only the campus list; enrolment ignores both studies_until and jobs. So campus students can hold jobs, and studying citizens are never on a campus.
 - **Consolidate:** One study status on Citizen set at coming of age; enrol picks from those studying; one Citizen::is_student; one age constant.
 - **Size / risk:** M / medium. **New.**
+- DONE [r37-people] (568a7fdd, a0c3ffc5): `Citizen::is_student` is the one status (can_work its negation); `life::studies_on` decides once (coming of age, and newcomers under STUDY_UNTIL); the campus enrols/keeps only students (`Corporations::enrolled`); STUDENT_AGES and the 65% hash deleted; a studying newcomer takes no job on arrival.
 
 <a id="8"></a>
 ### 8. Work shift computed two ways (shift_of vs shift_for)
@@ -181,6 +185,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Truck drivers go to work by shift_of, but camping, day trips, carpools and food-truck crews ask shift_for (the building's base shift). The same person is on shift in one system and free in another.
 - **Consolidate:** World::shift_of_citizen and free_until; people code uses them; shift_for stays private to staffing.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (31f7c2f3): `buildings::work_shift` / `World::work_shift` / `World::on_shift` for every people system; `shift_for` is pub(crate) for staffing and `shift_of`.
 
 <a id="9"></a>
 ### 9. "Free to be picked now" predicate written about 14 times
@@ -188,6 +193,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Each feature re-filters activity, sleep, custody, ward, lorry crews, boats and camping. Only rides excludes lorry drivers; only boats checks on_a_boat; tiredness bars differ. A camper (Visiting) can be pulled into a takeover, its crowd, a ride or a talk action; a lorry driver at the wheel counts as free for talk.
 - **Consolidate:** World::availability(id) -> Busy(reason) | Free{at_home, awake}; features keep only their extras.
 - **Size / risk:** M / medium. **New.**
+- DONE [r37-people] (86afec22): `World::held(id)` is the one list (custody, hospital, heading for a ride, at the wheel of a lorry, out on a boat, away camping); all 14 copies ask it and keep only their own extras.
 
 <a id="10"></a>
 ### 10. "Find another home" filter copied about 10 times; rent read three ways
@@ -195,6 +201,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Island moves and corp staff housing skip home_cut_off, so they can house people in homes cut off from the walk grid. Rent is read raw, net of rent support, or as rent_due; rent_shortfall (talk actions) uses raw rent while households are charged rent_due.
 - **Consolidate:** World::home_offers (base filter) and net_rent(hid, bid); movers keep only their ranking; rent_shortfall uses net_rent.
 - **Size / risk:** M / medium. **New.**
+- DONE [r37-people] (9a79aed2): `World::offers_home` and `World::rent_felt(hid, bid)` (rent_due net of support) for every mover and `rent_shortfall`; islands and corp staff housing now skip cut-off homes; `pick_building` deleted.
 
 <a id="11"></a>
 ### 11. Toll price shown flat but charged per lane; placement code written twice
@@ -209,6 +216,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Tourists are funded for a cabin at 85 plus tax but charged 42.5 untaxed; a pitch at 28 plus tax but charged 28 untaxed. Hotel, campground and cabin branch separately in four functions. The tourist literal and rooms formula are copied into airports.rs. park_cabin_beds' doc is stale.
 - **Consolidate:** One lodging(b) -> Lodging{beds, night_price, taxed, kind} that quotes and charges; one new_tourist() for both arrival paths.
 - **Size / risk:** M / low. **New.**
+- DONE [r37-people] (f6f7bd81): `World::lodging(b) -> Lodging{kind, beds, night_price, taxed}` quotes and charges (`lodging_quote`); `World::new_tourist` for every arrival path; `night_price_at` deleted.
 
 <a id="13"></a>
 ### 13. Spendable money and debt answered about 10 ways
@@ -216,6 +224,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** spendable_money and wealth_of are the same function. Taxi and drone affordability counts negative pockets. Pockets are pooled at midnight and redrawn only when positive, so a household in the red shows pocket 0 and never gets Debt stress or the talk "in need" outcome.
 - **Consolidate:** spendable(id), purse_money(id), in_debt(id) (purse-based) in world/ledger.rs; deliberate variants become named helpers.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (541cd66d): `purse_money`, `spendable`, `debt_of`, `in_debt` in world/ledger.rs; spendable_money and wealth_of deleted; taxis, drones, stress and talks use them.
 
 <a id="14"></a>
 ### 14. Rain decided in 4 places
@@ -324,6 +333,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Food-truck errands show as "other" in replay and inspect.
 - **Consolidate:** Activity/Errand tag() and key() from one frozen table; names index it; a round-trip test.
 - **Size / risk:** S / low. **New** (in the spirit of Step 11.3 / #43).
+- DONE [r37-people] (20466d31): `insight::errand_tag` beside ERRAND_NAMES (15 = food_truck); `errand_name`/`act_name` for the app; round-trip test.
 
 <a id="29"></a>
 ### 29. Two per-citizen trip recorders
@@ -331,6 +341,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Both stores record recent trips per citizen with different mode encodings. Lifts, school runs, pound walks and commute legs reach only TravelBook, so inspect history misses them.
 - **Consolidate:** One World::record_leg writing one record (with optional mode-choice data); one mode encoding.
 - **Size / risk:** M / low (recording only). **New.**
+- DONE in part [r37-people] (f5d26e42): `World::record_leg` is the one entry (both stores, one mode bridge `travel_log::insight_mode`); lifts, school runs, pound walks and commute legs now reach insight. Left: one stored record instead of two stores (filed).
 
 <a id="30"></a>
 ### 30. Two street-danger ledgers
@@ -338,6 +349,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Car crashes keyed by position, pedestrian danger by segment id. The Dangerous Streets concern reads only car crashes, so people being hit never raise it; stored segment ids can point at the wrong street after a rebuild.
 - **Consolidate:** One DangerLog keyed by position (until Step 6 stable ids) with kind CarCrash|PersonHit|NearMiss; the concern counts people hit.
 - **Size / risk:** M / medium. **New.**
+- DONE in part [r37-people] (4b124126): `World::harm_per_segment` reads crashes and people hit by position; the concern counts people hit. Left: one stored DangerLog (filed).
 
 <a id="31"></a>
 ### 31. "How wooded is this ground" answered three ways; fire fuel ignores the forest
@@ -427,6 +439,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** A talk action can hand out a job at a port or rail building with no access.
 - **Consolidate:** fn hires_now(...) in population.rs for all three.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (86afec22): `World::hires_now` for arrivals, job moves, talk actions and a friend's word.
 
 <a id="43"></a>
 ### 43. Bonfires ignore the fire ban that campfires obey
@@ -496,6 +509,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Tourists step a polyline with no crossing, light or danger logic; footfall is a copy of settle_footfall credited at planning, not arrival.
 - **Consolidate:** Now: one credit_footfall used by both (S). Later: tourists use the citizen walker (L).
 - **Size / risk:** L (footfall part S) / medium. **New.**
+- Footfall part DONE [r37-people] (0ddfb0c4): `World::credit_footfall` for citizens and tourists. Left: tourists on the citizen walker; credit on arrival (filed).
 
 <a id="52"></a>
 ### 52. Emergency fleet built outside the vehicle pipeline; two police light bars
@@ -518,6 +532,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Firefighting power has three formulas (brush fires ignore fireboats); services.fires() omits !wildfire while others include it; two SPREAD_EVERY constants (one shadows the other); duplicate counters.
 - **Consolidate:** FireSite enum on Incident; Incident::is_building_fire(); one fire_power(); rename the brush constant.
 - **Size / risk:** M / low. **New.**
+- DONE in part [r37-people] (e44c79a8): `Incident::fire_site` / `is_building_fire`, `World::fire_power` (building, boat and brush fires), `BRUSH_SPREAD_EVERY`; the unused `services.fires()` deleted. Left: a saved FireSite in place of the flags; the app's copy of the filter (lane 5) (filed).
 
 <a id="55"></a>
 ### 55. Fire flames and smoke drawn by four drawers
@@ -532,6 +547,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Parking wardens have their own list, staffing, beat picker (on the world RNG, so turning enforcement on shifts other systems' draws), go-home and cleanup.
 - **Consolidate:** UnitKind::Warden on the services unit machinery; keep only ticketing in enforcement.rs. Fingerprint changes; save migration.
 - **Size / risk:** L / medium. **New** (related to Step 8.2).
+- Not done [r37-people]: L, and enforcement.rs is lane 2's; filed (the world-RNG beat picker first).
 
 <a id="57"></a>
 ### 57. Visitor-site books written three times; NationalPark copies its name
@@ -547,6 +563,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Adding a landmark takes six edits; the stadium sight closes an hour before the stadium.
 - **Consolidate:** AttractionKind::Landmark(ServiceKind); hours from ServiceKind::hours.
 - **Size / risk:** M / low. **Partly planned: Step 11.3 / #43** (ATTRACTION_AREA only).
+- Hours part DONE [r37-people] (0ddfb0c4): the stadium sight keeps `ServiceKind::Stadium.hours()`. Left: `AttractionKind::Landmark(ServiceKind)` (saved enum, migration; Step 11.3) (filed).
 
 <a id="59"></a>
 ### 59. PressureKind mirrors 32 BusinessKinds
@@ -630,6 +647,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Literal index arrays bridge Police-first and Fire-first orders; a police petition needs 0.6 cover while the game calls 0.5 covered.
 - **Consolidate:** Iterate COVERING with key()/unit_kind(); petitions use COVERED.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (ee985066): `UnitKind::ALL/slot/service`, `coverage_index` from COVERING, IncidentKind maps through the unit; petitions use COVERED. The app's alert arrays (remote/report.rs) are lane 5's (filed).
 
 <a id="70"></a>
 ### 70. Power share-out replayed in power_map
@@ -637,6 +655,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** The worst-hour "cut" list uses a different epsilon and demand basis from the real share-out.
 - **Consolidate:** power::share_out(order, delivered) used by both. (Threshold constants are in #27.)
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (69297c90): `power::share_out` for the grid and the Power map's replay.
 
 <a id="71"></a>
 ### 71. Age bands as literals
@@ -644,6 +663,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Food-truck owners must be under 65, crew under 75, RETIRE_AGE is 67.
 - **Consolidate:** Named bands and Citizen::is_adult/is_working_age/out_alone; feature bands stay named by feature.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (6c47be29): `Citizen::is_adult/is_working_age/out_alone/is_hale_adult` (OUT_ALONE_AGE, HALE_UNTIL); food-truck owners now the working age (to 66).
 
 <a id="72"></a>
 ### 72. Lot contact measured 3 ways; two pub fns named lots_touch
@@ -775,6 +795,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Places:** increments in `world/trips/arrive.rs:231, 277, 336, 378`, `camping.rs:368`, `boats.rs:643`, `nights.rs:865`, `pressure.rs:1117`, `services/care.rs:156, 226`; decrements `trips/travel.rs:21, 32`, `camping.rs:222`, `trips/household.rs:545`.
 - **Consolidate:** enter_visit/leave_visit, field private.
 - **Size / risk:** S / low. **New.**
+- DONE [r37-people] (adf5e114): `Building::enter_visit/leave_visit/clear_visitors`; fingerprint-identical. The field stays pub for 5 app readers (filed).
 
 <a id="91"></a>
 ### 91. Night events copy the crowd gatherer
@@ -782,6 +803,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Takeover onlookers are not woken (asleep not cleared) unlike race onlookers.
 - **Consolidate:** keen(), wild_crew(), gather_crowd() using walk_to_stand; home_lane_goal().
 - **Size / risk:** M / low. **New.**
+- DONE [r37-people] (02c53879): `citizens::keen_on_spectacle`, `World::walk_to_stand`, `World::home_lane_goal` shared by races, takeovers and packs; fingerprint-identical.
 
 <a id="92"></a>
 ### 92. Walk-the-last-stretch copied 5 times, none counting footfall
@@ -789,6 +811,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Walks after a drone, taxi, lift or parking spot never count footfall or jaywalk.
 - **Consolidate:** One walk_on() modelled on walk_to_transit.
 - **Size / risk:** S-M / medium. **New.**
+- DONE in part [r37-people] (cb18be65): `World::walk_last_stretch` (with footfall) off drones and cabs. Left: lifts (arrive at once when close) and the parking/commute walks (lane 4) (filed).
 
 <a id="93"></a>
 ### 93. Street-access, map-edge routes and boat stepping copied

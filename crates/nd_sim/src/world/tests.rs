@@ -2256,6 +2256,31 @@ fn an_early_shift_gets_up_for_work() {
     assert!(w.citizens[late].asleep, "the 14:00 shift sleeps on");
 }
 
+/// [r37-people] (audit #8) One person's shift for every system: a lorry
+/// driver at a shop works the freight day (05-13 or 12-20 by the person),
+/// not the shop's own hours, and `World::work_shift` / `on_shift` (what
+/// camping, lifts, day trips and outings ask) say so.
+#[test]
+fn a_person_has_one_shift_for_every_system() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    {
+        let c = &mut w.citizens[id];
+        c.work = Some(shop);
+        c.role = Some(crate::roles::Role::TruckDriver);
+    }
+    let c = &w.citizens[id];
+    let own = w.buildings[shop].shift_of(c.seed, c.role);
+    assert!(own == crate::clock::Hours::new(5, 13) || own == crate::clock::Hours::new(12, 20), "the freight day: {own:?}");
+    assert_eq!(w.work_shift(c), Some(own));
+    for h in 0..24u8 {
+        assert_eq!(w.on_shift(c, h), own.contains(h), "hour {h}");
+    }
+    let mut jobless = c.clone();
+    jobless.work = None;
+    assert_eq!(w.work_shift(&jobless), None);
+}
+
 /// [r4-hunger] A household that lost its home eats the groceries it has
 /// wherever it is; with a home, only at home (or the packed meal). On
 /// Harvey's day-62 city 1,100 people on the street with no camp bed went
@@ -3189,4 +3214,118 @@ fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     assert_eq!(c.pos, door, "out at the door");
     assert_eq!(c.next_decision_tick, w.clock.tick + 1);
     assert!(c.memories.last().unwrap().text.contains("was demolished"));
+}
+
+/// [r37-people] (audit #42) One hiring rule for arrivals, job moves, a
+/// friend's word and talk actions: a shut business and a mega-block's held
+/// place take nobody on.
+#[test]
+fn one_rule_says_who_is_hiring() {
+    let (mut w, shop) = family_street();
+    let none = std::collections::BTreeSet::new();
+    assert!(w.hires_now(shop, &w.buildings[shop], &none));
+    let held: std::collections::BTreeSet<BuildingId> = [shop].into_iter().collect();
+    assert!(!w.hires_now(shop, &w.buildings[shop], &held), "held for a mega-block");
+    if let Some(z) = w.buildings[shop].business_mut() {
+        z.closed = true;
+    }
+    assert!(!w.hires_now(shop, &w.buildings[shop], &none), "shut");
+}
+
+/// [r37-people] (audit #9) One list of what holds someone: a camper (shown
+/// visiting the campground) and a lorry driver at the wheel (shown at
+/// work) are not free for a lift, a talk's errand or a crowd.
+#[test]
+fn one_list_says_who_is_held() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    w.citizens[id].activity = Activity::AtHome;
+    w.citizens[id].to_car = None;
+    assert_eq!(w.held(id), None);
+    w.citizens[id].activity = Activity::Visiting(shop);
+    w.wild.trips.push(crate::wild::CampTrip { citizen: id, ground: shop, nights: 1, since: 0, until: None });
+    assert_eq!(w.held(id), Some("away camping"));
+    w.wild.trips.clear();
+    w.citizens[id].activity = Activity::Working;
+    w.economy.crews.drivers.insert(Default::default(), id);
+    assert_eq!(w.held(id), Some("driving the firm's lorry"));
+}
+
+/// [r37-people] (audit #10) One rule for a home a mover may take: an open
+/// home with room, no dorm, not cut off from the walk grid; and one rent
+/// as a household feels it.
+#[test]
+fn one_rule_says_which_homes_are_on_offer() {
+    let (mut w, _) = family_street();
+    let home = w.buildings.iter().find(|(_, b)| b.land_use == LandUse::Residential && b.operating()).map(|(id, _)| id).expect("a home");
+    w.buildings[home].homes += 4;
+    assert!(w.offers_home(&w.buildings[home]));
+    assert_eq!(w.rent_felt(None, home), w.buildings[home].rent);
+    let lot = w.buildings[home].lot;
+    w.connectivity.walk_cut.insert(lot);
+    assert!(!w.offers_home(&w.buildings[home]), "cut off from the walk grid");
+}
+
+/// [r37-people] (audit #70) One share-out for the grid and the Power map:
+/// whole needs while the power lasts, the edge gets the rest, then nothing.
+#[test]
+fn power_is_shared_out_one_way() {
+    let id = BuildingId::default();
+    let order = [(id, 2.0), (id, 0.0), (id, 3.0), (id, 1.0)];
+    assert_eq!(super::power::share_out(&order, 3.0), vec![1.0, 1.0, 1.0 / 3.0, 0.0]);
+    assert_eq!(super::power::share_out(&order, 10.0), vec![1.0; 4]);
+}
+
+/// [r37-people] (audit #29) One way a leg is recorded: a lift (set off by
+/// the ride code, not the mode choice) reaches both the travel history and
+/// the insight trip log, as a car.
+#[test]
+fn a_lift_is_recorded_in_both_trip_logs() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    let home = w.citizens[id].home;
+    let bits = crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(crate::citizens::TripMode::Car);
+    assert_eq!(crate::travel_log::insight_mode(bits), crate::citizens::TripMode::Car.index() as u8);
+    assert_eq!(crate::travel_log::insight_mode(crate::travel_log::MODE_AIR), crate::insight::AIR);
+    let before = w.travel.trips(id).count();
+    w.record_leg(id, home, shop, crate::citizens::Purpose::Work, bits, true, None);
+    assert_eq!(w.travel.trips(id).count(), before + 1, "in the travel history");
+    assert_eq!(w.travel.trips(id).last().map(|t| (t.to, t.modes)), Some((Some(shop), bits)));
+    let recs = w.insight.people.get(id).expect("an insight log").trips.records();
+    assert!(recs.iter().any(|r| matches!(r.ev, crate::insight::Ev::Trip { mode, .. } if mode == crate::citizens::TripMode::Car.index() as u8)), "in the insight trip log");
+}
+
+/// [r37-people] (audit #92) Set down off a drone or out of a cab, the walk
+/// the rest of the way is one routine, and its pavement counts footfall.
+#[test]
+fn the_last_stretch_on_foot_counts_footfall() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    let entrance = w.building_entrance(shop).expect("a door");
+    let at = entrance + Vec2::new(150.0, 0.0);
+    let expect = w.walk.route(at, entrance).map(|(_, nodes)| w.walk.lots_passed(&nodes)).unwrap_or_default();
+    w.citizens[id].pending_footfall.clear();
+    w.walk_last_stretch(id, at, entrance, shop, crate::citizens::Purpose::Work);
+    let c = &w.citizens[id];
+    assert!(matches!(&c.activity, Activity::Traveling { to: Some(t), path, .. } if *t == shop && path.last() == Some(&entrance)));
+    assert_eq!((c.pos, c.inside, c.mode), (at, None, crate::citizens::TravelMode::Walk));
+    for l in expect {
+        assert!(c.pending_footfall.contains(&l), "footfall on the way");
+    }
+}
+
+/// [r37-people] (audit #51) One footfall credit for citizens and tourists.
+/// [r37-people] (audit #58) A stadium's sight keeps the stadium's hours.
+#[test]
+fn footfall_is_credited_one_way_and_sights_keep_their_hours() {
+    let (mut w, shop) = family_street();
+    let lot = w.buildings[shop].lot;
+    let (today, hour) = (w.lots[lot].footfall_today, w.lots[lot].footfall_hour);
+    w.credit_footfall(&[lot], super::market::Passer::Tourist(Default::default()));
+    assert_eq!((w.lots[lot].footfall_today, w.lots[lot].footfall_hour), (today + 1, hour + 1));
+    assert!(w.passers.get(&lot).is_some_and(|p| !p.is_empty()));
+    let stadium = crate::services::ServiceKind::Stadium.hours();
+    for h in 0..24u32 {
+        assert_eq!(crate::tourism::AttractionKind::Stadium.open_at(h), stadium.contains(h as u8), "hour {h}");
+    }
 }

@@ -86,9 +86,18 @@ fn why_words(t: &TripEntry) -> String {
 }
 
 impl World {
-    /// [r7-citizen-story] A trip (`fresh`) or a leg of one set off by
-    /// `modes` (`travel_log::mode_bit`) from `origin` to `target`.
-    pub(in crate::world) fn log_leg(&mut self, id: CitizenId, origin: Option<BuildingId>, target: BuildingId, purpose: Purpose, modes: u16, fresh: bool) {
+    /// [r37-people] (audit #29) A trip (`fresh`) or a leg of one set off
+    /// by `modes` (`travel_log` bits) from `origin` to `target`: the one
+    /// way a leg is recorded, into both the travel history (the person
+    /// pane, `inspect`) and the insight trip log (replay), so lifts, school
+    /// runs, pound walks and commute legs reach both. `choice`: the ranked
+    /// `(insight mode, minutes)` and the one taken, where a mode was
+    /// chosen; else the mode the bits name.
+    pub(in crate::world) fn record_leg(&mut self, id: CitizenId, origin: Option<BuildingId>, target: BuildingId, purpose: Purpose, modes: u16, fresh: bool, choice: Option<(&[(u8, f32)], usize)>) {
+        match choice {
+            Some((ranked, k)) => self.note_trip(id, ranked, k, purpose, target, fresh),
+            None => self.note_trip(id, &[(crate::travel_log::insight_mode(modes), 0.0)], 0, purpose, target, fresh),
+        }
         crate::prof_scope!("tt_log_leg");
         if fresh {
             // Not inside anything (at home but stepped out, on a bench):

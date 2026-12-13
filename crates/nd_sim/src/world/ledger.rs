@@ -43,6 +43,36 @@ impl World {
         }
     }
 
+    // ── [r37-people] (audit #13) what a person has ──────────────────────
+
+    /// The purse `c` lives from: their household's money, or their own
+    /// pocket when they have no household. May be below zero (a debt).
+    pub fn purse_money(&self, c: &Citizen) -> f32 {
+        c.household.and_then(|h| self.households.get(h)).map_or(c.savings, |h| h.money)
+    }
+
+    /// What `c` could spend now (a trip, a night away, a stake in a
+    /// business): the household's purse and their pocket, neither counted
+    /// below zero. The one answer for every "can they afford it".
+    pub fn spendable(&self, c: &Citizen) -> f32 {
+        let pocket = if c.household.is_some_and(|h| self.households.contains_key(h)) { c.savings.max(0.0) } else { 0.0 };
+        self.purse_money(c).max(0.0) + pocket
+    }
+
+    /// What `c` owes: the purse in the red and their pocket in the red.
+    /// Pockets go back to the purse at midnight and are drawn again only
+    /// from a positive purse, so a household in debt shows its debt here,
+    /// not as a pocket of 0.
+    pub fn debt_of(&self, c: &Citizen) -> f32 {
+        let pocket = if c.household.is_some_and(|h| self.households.contains_key(h)) { (-c.savings).max(0.0) } else { 0.0 };
+        (-self.purse_money(c)).max(0.0) + pocket
+    }
+
+    /// `c` is in debt ([`debt_of`](Self::debt_of) above zero).
+    pub fn in_debt(&self, c: &Citizen) -> bool {
+        self.debt_of(c) > 0.0
+    }
+
     /// Where `cid` pays from and is paid into: the household's purse, or
     /// their own pocket when they have no household.
     pub fn purse_of(&self, cid: CitizenId) -> Account {

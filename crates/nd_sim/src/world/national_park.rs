@@ -244,8 +244,9 @@ impl World {
     }
 
     /// [r34-wild] All the beds in a National Park's cabins (`b` its
-    /// anchor; two to a cabin), taken or not (`hotel_beds` takes the
-    /// tourists booked in off); None for anything else.
+    /// anchor; two to a cabin), taken or not; None for anything else.
+    /// (`World::lodging` offers them all: guests are counted against the
+    /// beds by `hotels`.)
     pub fn park_cabin_beds(&self, b: BuildingId) -> Option<u16> {
         let p = self.wild.parks.get(&b)?;
         if p.cabins.is_empty() || !self.buildings.get(b).is_some_and(|x| x.operating()) {
@@ -254,10 +255,10 @@ impl World {
         Some(p.cabins.len() as u16 * 2)
     }
 
-    /// A tourist's night in a park cabin: half the cabin's fee to the city
-    /// (a cabin of [`wd::CABIN_FEE`] a night sleeps two: a bed is half).
-    pub(super) fn park_cabin_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
-        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::CABIN_FEE * 0.5, Some(Item::Building(b)));
+    /// A tourist's night in a park cabin to the city, at `price` (a bed:
+    /// `World::lodging`, half a cabin of [`wd::CABIN_FEE`]).
+    pub(super) fn park_cabin_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId, price: f32) -> f32 {
+        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, price, Some(Item::Building(b)));
         if let Some(p) = self.wild.parks.get_mut(&b) {
             p.book.take(paid);
         }

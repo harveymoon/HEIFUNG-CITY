@@ -380,7 +380,7 @@ impl World {
             .filter(|&(m, family)| {
                 let Some(x) = self.citizens.get(m) else { return false };
                 let grown = x.stage() != crate::citizens::LifeStage::Child;
-                let on_shift = x.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(x.seed, x.role).contains(hour));
+                let on_shift = self.on_shift(x, hour);
                 matches!(x.activity, Activity::AtHome | Activity::Idle)
                     && !x.asleep
                     && x.wakefulness > crate::citizens::TIRED + 0.1
@@ -389,7 +389,7 @@ impl World {
                     && !x.places.is_never(target)
                     && x.home.is_some()
             })
-            .filter(|(m, _)| !self.services.in_custody(*m) && !self.is_patient(*m))
+            .filter(|(m, _)| self.held(*m).is_none())
             .collect::<Vec<(CitizenId, bool)>>()
             .into_iter()
             .map(|(m, _)| m)

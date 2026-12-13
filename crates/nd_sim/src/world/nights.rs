@@ -96,7 +96,7 @@ impl World {
         let mut out: Vec<(CitizenId, f32)> = self
             .citizens
             .iter()
-            .filter(|(id, c)| (18..=42).contains(&c.age) && c.owns_car && c.car.is_some() && !busy.contains(id) && !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, c)| (18..=42).contains(&c.age) && c.owns_car && c.car.is_some() && !busy.contains(id) && self.held(*id).is_none())
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
             .filter_map(|(id, c)| {
                 let model = c.car.and_then(|v| self.vehicles.cars.get(v)).map(|o| o.model)?;
@@ -437,11 +437,10 @@ impl World {
             .iter()
             .filter(|(id, c)| !r.crowd.contains(id) && !r.racers.contains(id) && (16..=40).contains(&c.age) && !c.asleep)
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
-            .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(spot.centre);
-                let (caution, hedonism) = driver_traits(c.seed);
-                let keen = 0.6 * hedonism + 0.4 * (1.0 - caution);
+                let keen = crate::citizens::keen_on_spectacle(c.seed);
                 (d < 500.0 && keen > 0.5).then_some((id, d))
             })
             .collect();
@@ -455,8 +454,17 @@ impl World {
         }
     }
 
-    /// Walk someone out to stand at `spot` until `until`.
-    fn walk_to_stand(&mut self, cid: CitizenId, spot: Vec2, until: u64, thought: &str) -> bool {
+    /// [r37-people] (audit #91) The lane a car bound for `home` drives to
+    /// (its kerb stop's nearest lane): racers, takeover drivers and riders
+    /// leaving the pack all head here.
+    pub(in crate::world) fn home_lane_goal(&self, home: Option<BuildingId>) -> Option<(crate::traffic::LaneId, f32, f32)> {
+        home.and_then(|h| self.car_stop(h)).and_then(|(seg, p)| self.traffic.net.nearest_lane_on(seg, p))
+    }
+
+    /// Walk someone out to stand at `spot` until `until` (woken if they
+    /// dozed off): [r37-people] (audit #91) the one way a night event's
+    /// onlookers go to watch (races, takeovers).
+    pub(in crate::world) fn walk_to_stand(&mut self, cid: CitizenId, spot: Vec2, until: u64, thought: &str) -> bool {
         let from = match self.citizens[cid].inside.and_then(|b| self.building_entrance(b)) {
             Some(e) => e,
             None => self.citizens[cid].pos,
@@ -550,8 +558,7 @@ impl World {
         let Some(c) = self.traffic.cars.get(car) else { return false };
         let driver = c.citizen;
         let home = self.citizens.get(driver).and_then(|p| p.home);
-        let dest = home.and_then(|h| self.car_stop(h));
-        let goal = dest.and_then(|(seg, p)| self.traffic.net.nearest_lane_on(seg, p));
+        let goal = self.home_lane_goal(home);
         let mut ok = false;
         if c.in_stunt() {
             // Out the way it came in: the lot's street.
@@ -775,8 +782,8 @@ impl World {
             .iter()
             .filter(|(id, c)| !rave.guests.contains(id) && (night_owl(c) || (super::pressure::is_artist(c) && c.age <= 50)))
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
-            .filter(|(_, c)| c.work.and_then(|w| self.buildings.get(w)).is_none_or(|b| !b.shift_of(c.seed, c.role).contains(hour)))
-            .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(_, c)| !self.on_shift(c, hour))
+            .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(rave.centre);
                 (d < RAVE_GUEST_REACH).then_some((id, d))
@@ -862,7 +869,7 @@ impl World {
                 c.remember(tick, format!("Danced at a warehouse rave at {place}."));
                 c.mood = (c.mood + 0.08).min(1.0);
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                 }
                 r.inside.push(cid);
                 let_in += 1;

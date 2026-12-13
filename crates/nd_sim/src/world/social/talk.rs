@@ -92,7 +92,7 @@ impl World {
         let hed = (ta[2] + tb[2]) * 0.5;
         let single = |c: CitizenId| self.single_for(c, a, b);
         let partners = tie_ab.as_ref().is_some_and(|t| t.partner);
-        let in_need = |c: &Citizen| c.work.is_none() && c.can_work() || c.savings < 0.0;
+        let in_need = |c: &Citizen| c.work.is_none() && c.can_work() || self.in_debt(c);
         let outcome = if roll < p_good {
             if may_court(ca, cb) && single(a) && single(b) && (partners || (compat > 0.1 && aff > 0.25)) && s < 0.12 + 0.2 * hed + if partners { 0.3 } else { 0.0 } {
                 Outcome::Flirted
@@ -180,11 +180,7 @@ impl World {
         // A couple.
         let spark = |me: CitizenId, other: CitizenId| self.social.circles.get(&me).and_then(|c| c.tie(other)).map_or(0.0, |t| if t.affinity >= 0.5 { t.spark } else { 0.0 });
         if outcome == Outcome::Flirted && !partners && spark(a, b) >= 0.55 && spark(b, a) >= 0.55 && self.single_for(a, a, b) && self.single_for(b, a, b) {
-            for (me, other) in [(a, b), (b, a)] {
-                if let Some(t) = self.social.circles.get_mut(&me).and_then(|c| c.tie_mut(other)) {
-                    t.partner = true;
-                }
-            }
+            self.pair_off(a, b);
             self.social.today.couples += 1;
             self.social.couples_total += 1;
             self.remember_both(a, b, |o| format!("{o} and I are together now."));
@@ -270,7 +266,7 @@ impl World {
         if let Some(c) = self.citizens.get_mut(killer) {
             c.remember(tick, format!("The feud with {vname} ended the worst way."));
         }
-        self.murder(killer, victim, at, true)
+        self.murder(Some(killer), victim, at, true)
     }
 
     /// `c` has no partner, or it is `a` or `b`.

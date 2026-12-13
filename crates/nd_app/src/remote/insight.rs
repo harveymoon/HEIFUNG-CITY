@@ -5,7 +5,7 @@
 //! field of the world itself (`get {field, path}`), and a listing of a kind
 //! with filters on any field (`query`).
 
-use nd_sim::insight::{mode_key, unffi, wait_key, Ev, Rec, Trip, ACT_NAMES, ERRAND_NAMES};
+use nd_sim::insight::{act_name, errand_name, mode_key, unffi, wait_key, Ev, Rec, Trip};
 use nd_sim::{BuildingId, CarId, CitizenId, SegmentId, Vec2 as SVec2, World};
 use serde::ser::{self, Impossible, Serialize};
 use serde_json::{json, Map, Value};
@@ -86,7 +86,7 @@ pub fn record_json(w: &World, r: &Rec) -> Value {
         Ev::Crash => put("event", json!("crash")),
         Ev::Errand { what, tries, building } => {
             put("event", json!("errand"));
-            put("errand", json!(ERRAND_NAMES.get(*what as usize).copied().unwrap_or("other")));
+            put("errand", json!(errand_name(*what)));
             if *tries > 0 {
                 put("tries", json!(tries));
             }
@@ -107,7 +107,7 @@ pub fn record_json(w: &World, r: &Rec) -> Value {
         }
         Ev::Act(a) => {
             put("event", json!("activity"));
-            put("activity", json!(ACT_NAMES.get(a.tag as usize).copied().unwrap_or("unknown")));
+            put("activity", json!(act_name(a.tag)));
             if a.tag == 5 {
                 put("by", json!(if a.mode == 1 { "bike" } else { "foot" }));
             }
@@ -268,7 +268,7 @@ pub fn citizen_history(w: &World, id: CitizenId) -> Value {
                 cur = Some((r.tick, record_json(w, r), Vec::new()));
             }
             Ev::Act(a) => {
-                let name = ACT_NAMES.get(a.tag as usize).copied().unwrap_or("unknown");
+                let name = act_name(a.tag);
                 if cur.is_some() && arrived(a.tag) {
                     close(&mut cur, &mut trips, Some((r.tick, name)));
                     continue;

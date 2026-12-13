@@ -16,7 +16,6 @@ const BIRTH_SALT: u64 = 0xB127_4D00;
 const MOVE_SALT: u64 = 0x0E70_0115;
 const PAIR_SALT: u64 = 0x0C0F_1E55;
 const ILL_SALT: u64 = 0x111_0E55;
-const STUDY_SALT: u64 = 0x57_0D_1E5;
 
 impl World {
     /// Midnight: everyone's age from their birth day, then deaths, births,
@@ -94,7 +93,7 @@ impl World {
     }
 
     /// Ages advance with the calendar: a child of 18 is a grown-up who
-    /// looks for work (or study: `campus::enrol` takes 18-24s), a worker of
+    /// looks for work (or studies, `Citizen::is_student`: the campus enrols only those), a worker of
     /// 67 retires on a pension.
     pub(in crate::world) fn age_everyone(&mut self, today: u64) {
         self.fill_birth_days();
@@ -110,7 +109,7 @@ impl World {
             c.age = age;
             match (was, c.stage()) {
                 (LifeStage::Child, LifeStage::Adult) => {
-                    if unit(mix(c.seed ^ STUDY_SALT, 18)) < STUDY_SHARE {
+                    if studies_on(c.seed) {
                         // Further study first: part-time pay, no job search.
                         c.studies_until = STUDY_UNTIL;
                         if c.work.is_none() && c.income <= 0.0 {
@@ -264,8 +263,9 @@ impl World {
         }
     }
 
-    /// Couples at home have children: two grown-ups of 18-55 within 15
-    /// years who are not parent and child or siblings; the younger
+    /// Couples at home have children: partners of 18-55 living together
+    /// (or, in a household with no partners on record, two grown-ups of
+    /// 18-55 within 15 years who are not parent and child or siblings); the younger
     /// partner's age sets the rate (real fertility by age, per game day).
     /// No births to people on their own, nor to students. Fewer once
     /// there are children in the house already.
@@ -279,8 +279,16 @@ impl World {
             }
             let people: Vec<(CitizenId, u8)> = hh.members.iter().filter_map(|m| self.citizens.get(*m).map(|c| (*m, c.age))).collect();
             let grown: Vec<(CitizenId, u8)> = people.iter().copied().filter(|p| (18..=55).contains(&p.1)).collect();
-            let mut couple = None;
-            'pick: for (i, a) in grown.iter().enumerate() {
+            // [r37-people] (audit #6) The couple is the partners living
+            // here; only a household with no partners on record (one that
+            // came to town together, or an old save) is read by age.
+            let partners = grown.iter().find_map(|a| {
+                let p = self.social.circles.get(&a.0).and_then(|k| k.partner())?;
+                grown.iter().find(|b| b.0 == p).map(|b| [*a, *b])
+            });
+            let paired = people.iter().any(|p| self.social.circles.get(&p.0).is_some_and(|k| k.partner().is_some()));
+            let mut couple = partners;
+            'pick: for (i, a) in grown.iter().enumerate().filter(|_| !paired) {
                 for b in &grown[i + 1..] {
                     if a.1.abs_diff(b.1) <= 15 && !self.kin(a.0, b.0) {
                         couple = Some([*a, *b]);
@@ -294,7 +302,7 @@ impl World {
             if rate <= 0.0 || unit(mix(key64(hid) ^ BIRTH_SALT, today)) >= per_day(rate) {
                 continue;
             }
-            if couple.iter().any(|p| self.corps.is_student(p.0)) {
+            if couple.iter().any(|p| self.citizens.get(p.0).is_some_and(|c| c.is_student())) {
                 continue;
             }
             self.born(hid, home, &couple, today);
@@ -358,7 +366,7 @@ impl World {
             }
             let Some(h) = c.household.and_then(|h| self.households.get(h)) else { continue };
             let parent = c.parents.iter().any(|p| h.members.contains(p));
-            if parent && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) && !self.corps.is_student(id) {
+            if parent && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) && !c.is_student() {
                 movers.push(id);
             }
         }
@@ -402,9 +410,13 @@ impl World {
     }
 
     /// Singles of about the same age pair up and move in together: the
-    /// one with the thinner purse moves to the other's home with their
-    /// money, and their old home is free.
-    fn pair_ups(&mut self, today: u64, keep: &BTreeSet<CitizenId>) {
+    /// one with the thinner purse moves to the other's home. [r37-people]
+    /// (audit #6) A couple like any other: the partner tie
+    /// (`World::pair_off`), the one age rule (`life::may_pair`), and the
+    /// move the social side uses (`move_into_household`: money and debts
+    /// and groceries come along, an owner of property stays put, someone
+    /// at home walks over). Nobody already with a partner looks.
+    pub(in crate::world) fn pair_ups(&mut self, today: u64, keep: &BTreeSet<CitizenId>) {
         let mut lookers: Vec<(u8, CitizenId, HouseholdId)> = self
             .households
             .iter()
@@ -412,7 +424,8 @@ impl World {
             .filter_map(|(hid, h)| {
                 let cid = h.members[0];
                 let c = self.citizens.get(cid)?;
-                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR) && !self.corps.is_student(cid)).then_some((c.age, cid, hid))
+                let single = self.social.circles.get(&cid).and_then(|k| k.partner()).is_none();
+                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR) && !c.is_student() && single).then_some((c.age, cid, hid))
             })
             .collect();
         lookers.sort();
@@ -421,33 +434,23 @@ impl World {
         let mut pairs = 0;
         while i + 1 < lookers.len() && pairs < COUPLES_PER_DAY {
             let (a, b) = (lookers[i], lookers[i + 1]);
-            if b.0 - a.0 > PAIR_AGE_GAP {
+            if !may_pair(a.0, b.0) {
                 i += 1;
                 continue;
             }
             i += 2;
-            pairs += 1;
             let (host, mover) = if self.households[a.2].money >= self.households[b.2].money { (a, b) } else { (b, a) };
             let home = self.households[host.2].home.expect("a looker has a home");
-            let money = self.households[mover.2].money;
-            if money > 0.0 {
-                self.transfer(Account::Household(mover.2), Account::Household(host.2), money, Kind::Gifts);
+            if !self.move_into_household(mover.1, host.2) {
+                continue;
             }
-            if let Some(old) = self.citizens[mover.1].home.and_then(|h| self.buildings.get_mut(h)) {
-                old.residents.retain(|r| *r != mover.1);
-            }
-            self.households[mover.2].members.clear();
-            self.remove_household(mover.2);
-            self.households[host.2].members.push(mover.1);
-            self.buildings[home].residents.push(mover.1);
+            pairs += 1;
+            self.pair_off(host.1, mover.1);
             let home_name = self.buildings[home].name.clone();
             let (hn, mn) = (self.citizens[host.1].name.clone(), self.citizens[mover.1].name.clone());
             let first = |n: &str| n.split_whitespace().next().unwrap_or("them").to_string();
             {
                 let c = &mut self.citizens[mover.1];
-                c.home = Some(home);
-                c.household = Some(host.2);
-                c.rent_stress_days = 0;
                 c.remember(tick, format!("Moved in with {} at {home_name}.", first(&hn)));
                 c.mood = (c.mood + 0.15).min(1.0);
                 c.next_decision_tick = c.next_decision_tick.min(tick + 1);

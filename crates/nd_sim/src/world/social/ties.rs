@@ -50,13 +50,14 @@ impl World {
         let tick = self.clock.tick;
         // Jobs.
         let jobless: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.work.is_none() && c.can_work())).collect();
+        let reserved = if jobless.is_empty() { Default::default() } else { self.megablock_reserved() };
         for id in jobless {
             let ties: Vec<(f32, CitizenId)> = self.social.circles[&id].ties.iter().filter(|t| t.bond().is_friendly() && t.trust >= 0.3).map(|t| (t.affinity, t.who)).collect();
             let mut best: Option<(f32, BuildingId, CitizenId)> = None;
             for (aff, f) in ties {
                 let Some(w) = self.citizens.get(f).and_then(|c| c.work) else { continue };
                 let Some(b) = self.buildings.get(w) else { continue };
-                if b.free_jobs() == 0 || b.business().is_some_and(|z| z.closed) || !b.operating() {
+                if b.free_jobs() == 0 || !b.operating() || !self.hires_now(w, b, &reserved) {
                     continue;
                 }
                 if best.is_none_or(|x| aff > x.0) {
@@ -79,8 +80,8 @@ impl World {
         let squeezed: Vec<HouseholdId> = self.households.iter().filter(|(_, h)| h.rent_stress_days >= 2 && h.home.is_some() && h.moved_day < self.clock.day()).map(|(id, _)| id).collect();
         for hid in squeezed {
             let Some(hh) = self.households.get(hid) else { continue };
-            let Some(cur) = hh.home.and_then(|h| self.buildings.get(h)) else { continue };
-            let cur_rent = cur.rent;
+            let Some(cur) = hh.home.filter(|h| self.buildings.contains_key(*h)) else { continue };
+            let cur_rent = self.rent_felt(Some(hid), cur);
             let income = self.household_income(hid);
             let members = hh.members.clone();
             let mut found: Option<(BuildingId, CitizenId)> = None;
@@ -89,7 +90,8 @@ impl World {
                 for t in c.ties.iter().filter(|t| t.bond().is_friendly()) {
                     let Some(h) = self.citizens.get(t.who).and_then(|x| x.home) else { continue };
                     let Some(b) = self.buildings.get(h) else { continue };
-                    if Some(h) != hh.home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && !self.home_cut_off(b) && b.rent < cur_rent * 0.9 && b.rent <= income * trips::RENT_STRESS_SHARE {
+                    let rent = self.rent_felt(Some(hid), h);
+                    if Some(h) != hh.home && self.offers_home(b) && rent < cur_rent * 0.9 && rent <= income * trips::RENT_STRESS_SHARE {
                         found = Some((h, t.who));
                         break 'm;
                     }
@@ -128,7 +130,7 @@ impl World {
     /// pools every pocket into it first, so pockets alone never qualified.
     pub(in crate::world) fn loans(&mut self) {
         let tick = self.clock.tick;
-        let broke: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.age >= 18) && self.loan_purse(*id).is_some_and(|p| p.1 < -10.0)).collect();
+        let broke: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.is_adult()) && self.loan_purse(*id).is_some_and(|p| p.1 < -10.0)).collect();
         for id in broke {
             // A household member may already have borrowed for it.
             let Some((own_hh, purse)) = self.loan_purse(id) else { continue };
@@ -215,9 +217,28 @@ impl World {
         }
     }
 
+    /// [r37-people] (audit #6) `a` and `b` are a couple: the partner tie
+    /// both ways. A tie made here (two singles who met off-screen, paired
+    /// at midnight by `pair_ups`) starts warm and familiar enough to last.
+    /// The one place a couple is made.
+    pub(in crate::world) fn pair_off(&mut self, a: CitizenId, b: CitizenId) {
+        let tick = self.clock.tick;
+        for (me, other) in [(a, b), (b, a)] {
+            let circle = self.social.circles.entry(me).or_default();
+            let new = circle.tie(other).is_none();
+            let t = circle.tie_or_new(other, tick, crate::social::Met::Around, None);
+            t.partner = true;
+            if new {
+                t.affinity = 0.6;
+                t.familiarity = 0.5;
+                t.trust = 0.5;
+            }
+        }
+    }
+
     /// `cid` (alone in their household) joins household `into`: their home
-    /// is let go, their money comes along.
-    pub(super) fn move_into_household(&mut self, cid: CitizenId, into: HouseholdId) -> bool {
+    /// is let go, their money comes along (debts too), and their groceries.
+    pub(in crate::world) fn move_into_household(&mut self, cid: CitizenId, into: HouseholdId) -> bool {
         let Some(old) = self.citizens.get(cid).and_then(|c| c.household) else { return false };
         if self.households.get(old).is_none_or(|h| h.size() != 1) || !self.properties_of(cid).is_empty() {
             return false;

@@ -257,7 +257,7 @@ fn a_burning_boat_out_on_the_water_gets_the_fireboat() {
     assert!(phases.contains(&DutyPhase::Fighting), "alongside, monitors on: {phases:?}");
     let i = w.services.incident(id).unwrap();
     assert!(!i.active());
-    assert!(w.services.fires().next().is_none(), "no building was ever on fire");
+    assert!(!w.services.active().any(|i| i.is_building_fire()), "no building was ever on fire");
 }
 
 #[test]

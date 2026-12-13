@@ -43,8 +43,16 @@ pub const PAIR_AGES: std::ops::RangeInclusive<u8> = 20..=45;
 /// another single of about their age (real: a few percent of singles a
 /// year start living together).
 pub const PAIR_PER_YEAR: f32 = 0.06;
-/// The largest age gap of two singles who pair up.
-pub const PAIR_AGE_GAP: u8 = 8;
+/// [r37-people] (audit #6) The largest age gap of a couple: singles
+/// pairing up at midnight and two people courting after a talk alike.
+pub const PAIR_AGE_GAP: u8 = 12;
+
+/// [r37-people] (audit #6) Two people of an age to be a couple: both grown
+/// up, at most [`PAIR_AGE_GAP`] years apart. The one rule for `pair_ups`
+/// and for courting (`world/social`).
+pub fn may_pair(age_a: u8, age_b: u8) -> bool {
+    age_a >= crate::citizens::ADULT_AGE && age_b >= crate::citizens::ADULT_AGE && age_a.abs_diff(age_b) <= PAIR_AGE_GAP
+}
 
 /// Share of school leavers who study on (college, training) before they
 /// look for work: about the real share of 18-21s in tertiary education.
@@ -53,6 +61,15 @@ pub const STUDY_SHARE: f32 = 0.45;
 pub const STUDY_UNTIL: u8 = 22;
 /// Part-time pay while studying, as a share of gig money.
 pub const STUDY_PAY: f32 = 0.4;
+const STUDY_SALT: u64 = 0x57_0D_1E5;
+
+/// [r37-people] (audit #7) Whether someone with `seed` goes on to study
+/// after school ([`STUDY_SHARE`] of them, by a hash): asked once, when a
+/// child of the town comes of age or a newcomer under [`STUDY_UNTIL`]
+/// arrives. The answer is `Citizen::studies_until`.
+pub fn studies_on(seed: u64) -> bool {
+    crate::hash::unit(crate::hash::mix(seed ^ STUDY_SALT, 18)) < STUDY_SHARE
+}
 
 /// Ages a grown child moves out of the family home at.
 pub const MOVE_OUT_AGES: std::ops::RangeInclusive<u8> = 18..=34;

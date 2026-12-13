@@ -417,7 +417,7 @@ impl World {
         let Some(t) = self.buildings.get_mut(tid) else { return };
         let Some(host) = t.unit_of else { return };
         let workers = std::mem::take(&mut t.workers);
-        t.visitors = 0;
+        t.clear_visitors();
         if let Some(z) = t.business_mut() {
             z.closed = true;
         }

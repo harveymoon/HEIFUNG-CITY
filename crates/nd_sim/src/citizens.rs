@@ -14,6 +14,12 @@ new_key_type! {
 pub const ADULT_AGE: u8 = 18;
 /// Age at which an adult retires and lives on a pension.
 pub const RETIRE_AGE: u8 = 67;
+/// [r37-people] (audit #71) From this age a young person goes about alone:
+/// talks to strangers, sees a crash and calls it in.
+pub const OUT_ALONE_AGE: u8 = 12;
+/// [r37-people] (audit #71) Grown-ups up to this age (not past it) are hale
+/// enough to crew a food truck or keep a household of the undercroft going.
+pub const HALE_UNTIL: u8 = 75;
 /// School years: children of this age go to school in the morning when one
 /// is open (see `Citizen::goes_to_school`, `world/services`).
 pub const SCHOOL_AGES: std::ops::Range<u8> = 6..ADULT_AGE;
@@ -714,6 +720,14 @@ pub fn patience(seed: u64) -> f32 {
     (0.5 * caution + 0.3 * (1.0 - ambition) + 0.2 * (1.0 - hedonism)).clamp(0.0, 1.0)
 }
 
+/// [r37-people] (audit #91) How keen someone is on a street spectacle (a
+/// takeover, a race), `0..1`: pleasure-seeking and careless. The one
+/// measure the night events' crowds are drawn by.
+pub fn keen_on_spectacle(seed: u64) -> f32 {
+    let (caution, hedonism) = driver_traits(seed);
+    0.6 * hedonism + 0.4 * (1.0 - caution)
+}
+
 /// How little someone cares for rules, `0..1`: careless and pleasure-seeking.
 pub fn rebelliousness(caution: f32, hedonism: f32) -> f32 {
     (0.55 * (1.0 - caution) + 0.45 * hedonism).clamp(0.0, 1.0)
@@ -842,7 +856,9 @@ impl Citizen {
             look: None,
             role: None,
             born_day: None,
-            studies_until: 0,
+            // [r37-people] (audit #7) A newcomer of student age may be
+            // studying, as a child of the town coming of age would be.
+            studies_until: if (ADULT_AGE..crate::life::STUDY_UNTIL).contains(&age) && crate::life::studies_on(seed) { crate::life::STUDY_UNTIL } else { 0 },
             parents: Vec::new(),
             stress: Default::default(),
         }
@@ -905,10 +921,39 @@ impl Citizen {
         LifeStage::of_age(self.age)
     }
 
+    /// [r37-people] (audit #71) Grown up (working age or retired).
+    pub fn is_adult(&self) -> bool {
+        self.age >= ADULT_AGE
+    }
+
+    /// [r37-people] (audit #71) Of working age: grown up, not yet retired.
+    pub fn is_working_age(&self) -> bool {
+        self.stage() == LifeStage::Adult
+    }
+
+    /// [r37-people] (audit #71) Old enough to go about alone
+    /// ([`OUT_ALONE_AGE`]).
+    pub fn out_alone(&self) -> bool {
+        self.age >= OUT_ALONE_AGE
+    }
+
+    /// [r37-people] (audit #71) A grown-up still hale ([`HALE_UNTIL`]).
+    pub fn is_hale_adult(&self) -> bool {
+        self.is_adult() && self.age < HALE_UNTIL
+    }
+
     /// Only adults take jobs.
     /// [r23-life] Not while in further study after school.
     pub fn can_work(&self) -> bool {
-        self.stage() == LifeStage::Adult && self.age >= self.studies_until
+        self.stage() == LifeStage::Adult && !self.is_student()
+    }
+
+    /// [r37-people] (audit #7) In further study after school (until
+    /// `studies_until`, set when they came of age or came to town to
+    /// study): no job, no move-out, no couple or baby yet. The campus
+    /// enrols only these (`Corporations::enrolled`).
+    pub fn is_student(&self) -> bool {
+        self.stage() == LifeStage::Adult && self.age < self.studies_until
     }
 
     /// Of school age: the services send these children to a school with

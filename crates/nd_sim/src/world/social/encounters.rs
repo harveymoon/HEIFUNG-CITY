@@ -37,7 +37,7 @@ impl World {
         guests.dedup();
         let mut spots: Vec<(u8, u64, CitizenId)> = Vec::with_capacity(self.citizens.len() / 2);
         for (id, c) in self.citizens.iter() {
-            if c.age < 12 || c.asleep {
+            if !c.out_alone() || c.asleep {
                 continue;
             }
             let s = match &c.activity {

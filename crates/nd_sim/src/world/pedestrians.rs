@@ -711,7 +711,7 @@ impl World {
         }
         let c = &self.citizens[id];
         let hour = self.clock.hour() as u8;
-        c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour))
+        self.on_shift(c, hour)
     }
 
     /// How likely this citizen is to jaywalk right now.
@@ -1247,7 +1247,7 @@ impl World {
     fn ped_witness(&self, p: Vec2, except: &[CitizenId]) -> Option<CitizenId> {
         self.citizens
             .iter()
-            .filter(|(id, c)| !except.contains(id) && !c.asleep && c.age >= 12 && c.inside.is_none() && !matches!(c.activity, Activity::OnTrain { .. } | Activity::OnMetro { .. } | Activity::Arriving))
+            .filter(|(id, c)| !except.contains(id) && !c.asleep && c.out_alone() && c.inside.is_none() && !matches!(c.activity, Activity::OnTrain { .. } | Activity::OnMetro { .. } | Activity::Arriving))
             .map(|(id, c)| (id, c.pos.distance(p)))
             .filter(|(_, d)| *d < 300.0)
             .min_by(|a, b| a.1.total_cmp(&b.1))

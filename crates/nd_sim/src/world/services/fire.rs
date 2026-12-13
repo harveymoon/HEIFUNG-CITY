@@ -51,6 +51,14 @@ impl World {
         }
     }
 
+    /// [r37-people] (audit #54) The firefighting at incident `id`: each
+    /// engine on scene, and [r18-eboats] the fireboats (a fireboat's
+    /// monitors count for two, its crew ashore with a pump for less than
+    /// one). The one measure for building, boat and brush fires.
+    pub fn fire_power(&self, id: u32) -> f32 {
+        self.engines_on_scene(id) as f32 + self.fireboats_on_scene(id)
+    }
+
     /// One tick of a fire: growth (or knock-down with an engine there),
     /// damage, spread and burning down. True when the incident ended.
     pub(super) fn step_fire(&mut self, id: u32) -> bool {
@@ -66,7 +74,8 @@ impl World {
         // [fire-scene] Each engine at work knocks it down (a fire from out
         // of town has its one engine); [r18-eboats] a fireboat's monitors
         // count for two, its crew ashore with a pump for less than one.
-        let engines = (self.engines_on_scene(id) as f32 + self.fireboats_on_scene(id)).max(1.0);
+        // A fire from out of town has its one engine.
+        let engines = self.fire_power(id).max(1.0);
         self.maybe_second_alarm(id);
         let (bid, fighting, intensity) = {
             let i = self.services.incident_mut(id).expect("the fire being stepped");

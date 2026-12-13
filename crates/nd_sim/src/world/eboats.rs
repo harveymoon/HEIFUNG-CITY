@@ -1066,7 +1066,7 @@ impl World {
             self.resolve(id, crate::services::Outcome::Gone);
             return true;
         }
-        let power = self.engines_on_scene(id) as f32 + self.fireboats_on_scene(id);
+        let power = self.fire_power(id);
         let (intensity, fighting) = {
             let Some(i) = self.services.incident_mut(id) else { return true };
             let fighting = i.stage == Stage::OnScene && power > 0.0;
@@ -1129,12 +1129,9 @@ impl World {
                     best[slot] = Some((minutes, via));
                 }
             };
-            for (slot, sk) in [(0, ServiceKind::Fire), (1, ServiceKind::Police), (2, ServiceKind::Health)] {
-                let uk = match slot {
-                    0 => UnitKind::FireEngine,
-                    1 => UnitKind::PoliceCar,
-                    _ => UnitKind::Ambulance,
-                };
+            // [r37-people] (audit #69) Each unit kind in slot order, with its service.
+            for uk in UnitKind::ALL {
+                let (slot, sk) = (uk.slot(), uk.service());
                 let stations: Vec<(BuildingId, Vec2, bool)> = self
                     .buildings
                     .iter()

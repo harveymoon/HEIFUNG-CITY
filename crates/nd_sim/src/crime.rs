@@ -63,8 +63,17 @@ pub const MAX_SHARE: f32 = 0.08;
 /// Hourly chance an active offender strikes, before boldness, the night and
 /// police deterrence where they are.
 pub const OFFENCE_PER_HOUR: f32 = 0.012;
+/// Crime is likelier at night (`is_night`, 21:00-06:00) by this much, and
+/// full police coverage where it would happen cuts it by `POLICE_DETER`:
+/// for offenders and opportunists alike.
 pub const NIGHT_FACTOR: f32 = 2.0;
 pub const POLICE_DETER: f32 = 0.5;
+/// [r37-people] (audit #4) Opportunists: the hourly chance of an offence at
+/// an occupied building by someone idle and unhappy who is not a regular
+/// offender, before the town's joblessness, the land value, the night,
+/// the kind of place, the residents' stress and police coverage
+/// (`World::opportunist_chance`). Once the services' own crime roll.
+pub const OPPORTUNIST_PER_HOUR: f32 = 2.0e-4;
 /// Offenders strike within this distance of where they are.
 pub const REACH: f32 = 260.0;
 /// Share of assaults that end in a death.
@@ -140,16 +149,23 @@ impl Offence {
         }
     }
 
-    /// How the police record it.
+    /// How the police record it: one kind each ([r37-people] audit #5: a
+    /// burglary is a burglary, not a violent robbery). `Offence` stays as
+    /// the index of the saved per-kind tallies.
     pub fn crime_kind(self) -> CrimeKind {
         match self {
             Offence::Theft => CrimeKind::Theft,
-            Offence::Burglary => CrimeKind::Robbery,
+            Offence::Burglary => CrimeKind::Burglary,
             Offence::Assault => CrimeKind::Assault,
             Offence::Murder => CrimeKind::Homicide,
             Offence::Vandalism => CrimeKind::Vandalism,
         }
     }
+}
+
+/// [r37-people] The night of the crime rules, 21:00-06:00.
+pub fn is_night(hour: u64) -> bool {
+    !(6..21).contains(&hour)
 }
 
 /// Someone who offends.
@@ -477,8 +493,7 @@ impl World {
 
     fn commit_offences(&mut self) {
         crate::prof_scope!("commit_offences");
-        let hour = self.clock.hour();
-        let night = !(6..21).contains(&hour);
+        let night = is_night(self.clock.hour());
         let active: Vec<(CitizenId, f32)> = self.society.crime.active().map(|o| (o.citizen, o.boldness)).collect();
         for (cid, boldness) in active {
             let Some(c) = self.citizens.get(cid) else { continue };
@@ -513,6 +528,14 @@ impl World {
                 *near.choose(self.society_rng())?
             }
         };
+        let offence = self.offence_at(target)?;
+        self.offend(cid, target, offence)
+    }
+
+    /// What an offence at `target` is: it follows the place (a home is
+    /// burgled, a business robbed of its till, anything vandalised), and
+    /// now and then an assault ends in a death.
+    fn offence_at(&mut self, target: BuildingId) -> Option<Offence> {
         let roll: f32 = self.society_rng().random();
         let b = self.buildings.get(target)?;
         let has_business = b.business().is_some_and(|z| !z.closed);
@@ -547,18 +570,65 @@ impl World {
         if offence == Offence::Assault && self.society_rng().random::<f32>() < MURDER_SHARE {
             offence = Offence::Murder;
         }
-        self.offend(cid, target, offence)
+        Some(offence)
+    }
+
+    // ── [r37-people] (audit #4) opportunists ──────────────────────────────
+
+    /// Hourly chance of an opportunist's offence at `bid`
+    /// (`OPPORTUNIST_PER_HOUR` and the factors), with the town's share of
+    /// working-age people out of work.
+    pub(crate) fn opportunist_chance(&self, bid: BuildingId, jobless_share: f32) -> f32 {
+        let Some(b) = self.buildings.get(bid) else { return 0.0 };
+        let lv = self.lots.get(b.lot).map_or(b.land_value, |l| self.land_value.at(l.center));
+        let place = match b.land_use {
+            LandUse::Entertainment => 1.5,
+            LandUse::Commercial => 1.2,
+            _ => 1.0,
+        };
+        // [r24-stress] A little more where the residents are worn down.
+        let strained = 1.0 + crate::stress::CRIME_LIFT * self.stress.home_stress(bid);
+        let night = if is_night(self.clock.hour()) { NIGHT_FACTOR } else { 1.0 };
+        OPPORTUNIST_PER_HOUR * (1.0 + 3.0 * jobless_share) * (1.4 - lv).max(0.3) * night * place * strained * (1.0 - POLICE_DETER * self.services.coverage_of(b.lot, ServiceKind::Police))
+    }
+
+    /// Share of the town with no job (the opportunists' pool).
+    pub(crate) fn jobless_share(&self) -> f32 {
+        let pop = self.citizens.len().max(1);
+        self.citizens.values().filter(|c| c.work.is_none()).count() as f32 / pop as f32
+    }
+
+    /// An opportunist's offence at `bid` (the hourly roll, the remote
+    /// `incident` command, drills): someone idle and unhappy in town (out
+    /// of work, in a mood, not in custody) does what the place invites,
+    /// through `offend` like any offender. Nobody to hand: a stranger from
+    /// out of town, whom the police have no name for. None while a crime
+    /// there is still open.
+    pub fn start_crime(&mut self, bid: BuildingId) -> Option<u32> {
+        if !self.buildings.contains_key(bid) || self.services.active().any(|i| i.kind == crate::services::IncidentKind::Crime && i.building == bid) {
+            return None;
+        }
+        let pool: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| c.work.is_none() && c.can_work() && c.mood < 0.5 && c.inside != Some(bid) && !self.services.in_custody(*id)).map(|(id, _)| id).collect();
+        let who = pool.choose(self.society_rng()).copied();
+        let offence = self.offence_at(bid)?;
+        self.offend_by(who, bid, offence)
     }
 
     /// Carry out one offence and report it.
     pub fn offend(&mut self, cid: CitizenId, target: BuildingId, offence: Offence) -> Option<u32> {
+        self.offend_by(Some(cid), target, offence)
+    }
+
+    /// [`offend`](Self::offend) by someone in town, or (`None`) a stranger
+    /// passing through: no offender's record, no cut of the takings.
+    pub fn offend_by(&mut self, who: Option<CitizenId>, target: BuildingId, offence: Offence) -> Option<u32> {
         let tick = self.clock.tick;
         let (bname, at) = {
             let b = self.buildings.get(target)?;
             (b.name.clone(), self.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center))
         };
-        let present: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| *id != cid && c.inside == Some(target)).map(|(id, _)| id).collect();
-        let regulars: Vec<CitizenId> = self.buildings[target].residents.iter().chain(self.buildings[target].workers.iter()).copied().filter(|c| *c != cid).collect();
+        let present: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| Some(*id) != who && c.inside == Some(target)).map(|(id, _)| id).collect();
+        let regulars: Vec<CitizenId> = self.buildings[target].residents.iter().chain(self.buildings[target].workers.iter()).copied().filter(|c| Some(*c) != who).collect();
         let mut victim: Option<CitizenId> = None;
         let mut stolen = 0.0;
         // [ledger] Cash taken, by whom it was taken from.
@@ -610,7 +680,7 @@ impl World {
             Offence::Assault | Offence::Murder => {
                 victim = present.choose(self.society_rng()).copied().or_else(|| regulars.first().copied());
                 let Some(v) = victim else {
-                    return self.offend(cid, target, Offence::Vandalism);
+                    return self.offend_by(who, target, Offence::Vandalism);
                 };
                 if offence == Offence::Murder {
                     // Grief, the news and the report: `World::murder`, below.
@@ -640,7 +710,7 @@ impl World {
         }
         // The offender's side of it.
         let (reoffend, first_since) = {
-            let o = self.society.crime.offenders.iter_mut().find(|o| o.citizen == cid);
+            let o = self.society.crime.offenders.iter_mut().find(|o| Some(o.citizen) == who);
             match o {
                 Some(o) => {
                     o.crimes += 1;
@@ -669,18 +739,18 @@ impl World {
         for (from, cash) in taken {
             self.transfer(from, crate::bank::Account::Outside, cash, crate::bank::Kind::Theft);
         }
-        if stolen > 0.0 && self.citizens.contains_key(cid) {
+        if let Some(cid) = who.filter(|c| stolen > 0.0 && self.citizens.contains_key(*c)) {
             self.transfer(crate::bank::Account::Outside, crate::bank::Account::Person(cid), stolen * 0.5, crate::bank::Kind::Theft);
         }
-        if let Some(c) = self.citizens.get_mut(cid) {
+        if let Some(c) = who.and_then(|w| self.citizens.get_mut(w)) {
             c.thought = if first_since { "First job done. My hands are still shaking.".to_string() } else { "Nobody saw a thing.".to_string() };
             c.remember(tick, format!("Did {} at {bname}.", crate::names::a(offence.key())));
         }
         if offence == Offence::Murder {
             // A stranger's work: the police have no name to go on.
-            return self.murder(cid, victim?, target, false);
+            return self.murder(who, victim?, target, false);
         }
-        let id = self.report_crime(offence.crime_kind(), target, Some(cid), victim);
+        let id = self.report_crime(offence.crime_kind(), target, who, victim);
         if offence == Offence::Assault {
             // Hurt: taken ill where they stand, an ambulance case.
             if let Some(v) = victim {
@@ -702,7 +772,7 @@ impl World {
     /// `GRIEF_RADIUS` are shaken, and a line goes in the city news. Then
     /// it is reported as a homicide (a long investigation) and the victim
     /// is removed. Returns the incident. No new draws: the report's own.
-    pub fn murder(&mut self, killer: CitizenId, victim: CitizenId, at: BuildingId, known: bool) -> Option<u32> {
+    pub fn murder(&mut self, killer: Option<CitizenId>, victim: CitizenId, at: BuildingId, known: bool) -> Option<u32> {
         let tick = self.clock.tick;
         let (vname, household) = self.citizens.get(victim).map(|c| (c.name.clone(), c.household))?;
         let (bname, place) = {
@@ -710,9 +780,9 @@ impl World {
             (b.name.clone(), self.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center))
         };
         let mut family: Vec<CitizenId> = household.and_then(|h| self.households.get(h)).map(|h| h.members.clone()).unwrap_or_default();
-        family.retain(|m| *m != victim && *m != killer);
+        family.retain(|m| *m != victim && Some(*m) != killer);
         let mut friends: Vec<CitizenId> = self.social.circles.get(&victim).map(|c| c.friends().map(|t| t.who).collect()).unwrap_or_default();
-        friends.retain(|f| *f != killer && !family.contains(f));
+        friends.retain(|f| Some(*f) != killer && !family.contains(f));
         friends.sort();
         for m in &family {
             if let Some(c) = self.citizens.get_mut(*m) {
@@ -734,7 +804,7 @@ impl World {
         let near: Vec<CitizenId> = self
             .citizens
             .iter()
-            .filter(|(id, _)| *id != victim && *id != killer && !family.contains(id) && !friends.contains(id))
+            .filter(|(id, _)| *id != victim && Some(*id) != killer && !family.contains(id) && !friends.contains(id))
             .filter(|(id, c)| regulars.contains(id) || c.home.and_then(|h| self.buildings.get(h)).and_then(|b| self.lots.get(b.lot)).is_some_and(|l| l.center.distance(place) <= GRIEF_RADIUS))
             .map(|(id, _)| id)
             .collect();
@@ -745,14 +815,14 @@ impl World {
                 c.mood = (c.mood - 0.06).max(0.0);
             }
         }
-        if let Some(c) = self.citizens.get_mut(killer) {
+        if let Some(c) = killer.and_then(|k| self.citizens.get_mut(k)) {
             c.remember(tick, format!("It went too far at {bname}. {vname} isn't getting up."));
             c.thought = "What have I done.".to_string();
         }
         self.social.push_news(tick, format!("🕯 {vname} was killed at {bname}. Police are investigating."), place, None);
         self.society.crime.add_heat(place, 3.0);
         self.society.crime.stats.killed_total += 1;
-        let id = self.report_crime(CrimeKind::Homicide, at, Some(killer), Some(victim));
+        let id = self.report_crime(CrimeKind::Homicide, at, killer, Some(victim));
         if let Some(i) = id.and_then(|i| self.services.incident_mut(i)) {
             i.known_suspect = known;
         }

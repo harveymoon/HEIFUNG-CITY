@@ -153,7 +153,7 @@ impl World {
                 let hours = if self.hospital_short(h) { (hours as f32 * crate::goods::SHORT_STAY_FACTOR) as u64 } else { hours };
                 let until = tick + hours * 60;
                 let hname = self.buildings[h].name.clone();
-                self.buildings[h].visitors += 1;
+                self.buildings[h].enter_visit();
                 let c = &mut self.citizens[p];
                 c.inside = Some(h);
                 c.activity = Activity::Visiting(h);
@@ -223,7 +223,7 @@ impl World {
         self.leave_building(s);
         let entrance = self.building_entrance(place).unwrap_or(at);
         let pname = self.buildings[place].name.clone();
-        self.buildings[place].visitors += 1;
+        self.buildings[place].enter_visit();
         let c = &mut self.citizens[s];
         c.inside = Some(place);
         c.activity = Activity::Visiting(place);

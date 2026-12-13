@@ -152,7 +152,7 @@ fn resorts_and_pier_restaurants_open_on_the_water_and_nowhere_else() {
     let wet = vacant.iter().copied().find(|id| w.lots[*id].shore.is_waterfront()).unwrap();
     let r = w.open_business(wet, BusinessKind::BeachResort, true).expect("a resort on the water");
     assert!(w.hotel_beds(r) > 0, "a resort sleeps visitors");
-    assert!(w.night_price_at(r) > crate::tourism::night_price(w.buildings[r].tier), "and charges for the beach");
+    assert!(w.lodging(r).unwrap().night_price > crate::tourism::night_price(w.buildings[r].tier), "and charges for the beach");
 }
 
 #[test]

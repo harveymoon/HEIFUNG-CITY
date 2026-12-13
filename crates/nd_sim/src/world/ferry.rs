@@ -316,10 +316,10 @@ impl World {
                         && c.stage() != crate::citizens::LifeStage::Child
                         && c.savings >= 2.0 * ports::FERRY_FARE + 15.0
                         && c.home.and_then(|h| self.building_entrance(h)).is_some_and(|p| p.distance(at) <= ports::FERRY_CATCHMENT)
-                        && !c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| (hour..20).any(|h| b.shift_for(c.seed).contains(h)))
+                        && !self.work_shift(c).is_some_and(|s| (hour..20).any(|h| s.contains(h)))
                 })
                 .map(|(id, _)| id)
-                .filter(|id| !self.services.in_custody(*id) && !self.is_patient(*id))
+                .filter(|id| self.held(*id).is_none())
                 .collect();
             for id in candidates {
                 if left == 0 {

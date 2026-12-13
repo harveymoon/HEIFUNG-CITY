@@ -60,16 +60,11 @@ enum Now {
 
 impl World {
     fn talk_now(&self, id: CitizenId) -> Now {
+        // [r37-people] (audit #9) Whatever holds them (`World::held`).
+        if let Some(why) = self.held(id) {
+            return Now::Locked(why);
+        }
         let Some(c) = self.citizens.get(id) else { return Now::Locked("not here") };
-        if self.services.in_custody(id) {
-            return Now::Locked("in custody");
-        }
-        if self.is_patient(id) {
-            return Now::Locked("in hospital");
-        }
-        if c.to_car.is_some() || c.waiting_for_ride() {
-            return Now::Locked("on my way to a ride");
-        }
         match &c.activity {
             Activity::AtHome | Activity::Working | Activity::Visiting(_) | Activity::Idle | Activity::Sitting { .. } => Now::Free,
             Activity::Traveling { to: Some(t), purpose, .. } if !matches!(purpose, Purpose::ToStop | Purpose::Sit) && c.transit.is_none() => Now::OnTheWay(*t, *purpose),
@@ -84,14 +79,6 @@ impl World {
             Activity::Arriving => Now::Locked("not in town yet"),
             _ => Now::Locked("busy"),
         }
-    }
-
-    /// The money they can spend: the household's purse (or their own) and
-    /// their pocket.
-    pub fn spendable_money(&self, id: CitizenId) -> f32 {
-        let Some(c) = self.citizens.get(id) else { return 0.0 };
-        let purse = c.household.and_then(|h| self.households.get(h)).map_or(0.0, |h| h.money);
-        purse.max(0.0) + c.savings.max(0.0)
     }
 
     /// The trip a mode would be judged on: the one they are on, else home
@@ -139,7 +126,7 @@ impl World {
                 _ => format!("I can't {} to {name} from here", mode_phrase(mode)),
             });
         };
-        if o.money > self.spendable_money(id) + 0.5 {
+        if o.money > self.citizens.get(id).map_or(0.0, |c| self.spendable(c)) + 0.5 {
             return Err(format!("{} to {name} costs about ${:.0} and I can't afford it", mode_phrase(mode), o.money));
         }
         let cost = if o.money >= 0.5 { format!(", about ${:.0}", o.money) } else { String::new() };
@@ -231,7 +218,7 @@ impl World {
         let reserved = self.megablock_reserved();
         self.buildings
             .iter()
-            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && !b.business().is_some_and(|z| z.closed) && !reserved.contains(bid) && Some(*bid) != c.work)
+            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && self.hires_now(*bid, b, &reserved) && Some(*bid) != c.work)
             .filter(|(_, b)| b.wage() >= wage * BETTER_JOB)
             .filter_map(|(bid, b)| Some((self.lots.get(b.lot)?.center.distance(home), bid)))
             .filter(|(d, _)| *d <= JOB_REACH)
@@ -549,7 +536,8 @@ impl World {
     /// The day's rent over `RENT_STRESS_SHARE` of the household's income.
     pub fn rent_shortfall(&self, hid: crate::citizens::HouseholdId) -> f32 {
         let Some(hh) = self.households.get(hid) else { return 0.0 };
-        let rent = hh.home.and_then(|h| self.buildings.get(h)).map_or(0.0, |b| b.rent);
+        // [r37-people] (audit #10) The rent as charged and supported.
+        let rent = hh.home.map_or(0.0, |h| self.rent_felt(Some(hid), h));
         (rent - self.household_income(hid) * super::trips::RENT_STRESS_SHARE).max(0.0)
     }
 

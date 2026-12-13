@@ -85,7 +85,7 @@ impl World {
             self.pack_meal(p);
             self.begin_trip(p, TripMode::Car, dpos.distance(entrance));
         }
-        self.log_leg(p, origin, to, purpose, crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(TripMode::Car), begin);
+        self.record_leg(p, origin, to, purpose, crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(TripMode::Car), begin, None);
         self.rides.note(kind);
         true
     }
@@ -238,12 +238,8 @@ impl World {
 
     /// Free to come along now: at home or idle, awake, not held or in a ward.
     fn free_to_ride(&self, id: CitizenId) -> bool {
-        // [r19-shift] Not a driver at the wheel of the firm's lorry (still
-        // "at work" there): a colleague's lift home took them out of it.
-        if self.economy.crews.drivers.values().any(|d| *d == id) {
-            return false;
-        }
-        self.citizens.get(id).is_some_and(|c| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Working | Activity::Visiting(_)) && !c.asleep && c.wakefulness > crate::citizens::TIRED) && !self.services.in_custody(id) && !self.is_patient(id)
+        // [r37-people] (audit #9) Nothing else holds them (`World::held`).
+        self.citizens.get(id).is_some_and(|c| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Working | Activity::Visiting(_)) && !c.asleep && c.wakefulness > crate::citizens::TIRED) && self.held(id).is_none()
     }
 
     /// [passengers] A driver just set off to work or home: coworkers who
@@ -265,7 +261,7 @@ impl World {
                 let Some(w) = work.and_then(|w| self.buildings.get(w)) else { return };
                 for &m in w.workers.iter().filter(|m| **m != driver).take(40) {
                     let Some(x) = self.citizens.get(m) else { continue };
-                    let soon = w.shift_for(x.seed).contains(hour) || w.shift_for(x.seed).contains((hour + 1) % 24);
+                    let soon = self.on_shift(x, hour) || self.on_shift(x, (hour + 1) % 24);
                     let at_home = x.home.is_some() && x.inside == x.home && matches!(x.activity, Activity::AtHome);
                     if soon && at_home {
                         pool.push((m, target, Purpose::Work, RideKind::Carpool));
@@ -279,7 +275,7 @@ impl World {
                         continue;
                     }
                     let family = household.is_some() && x.household == household && matches!(x.activity, Activity::Visiting(_) | Activity::Working);
-                    let mate = work == Some(o) && x.work == Some(o) && matches!(x.activity, Activity::Working) && self.buildings.get(o).is_some_and(|b| !b.shift_for(x.seed).contains(hour)) && to_near(self, x.home);
+                    let mate = work == Some(o) && x.work == Some(o) && matches!(x.activity, Activity::Working) && !self.on_shift(x, hour) && to_near(self, x.home);
                     // [bike-parking] Not someone whose bike is locked up
                     // outside: they ride it home rather than leave it.
                     let own_bike = self.bike_waiting_here(m, x.pos);
@@ -338,8 +334,8 @@ impl World {
                 continue;
             }
             let Some((car, at)) = self.car_ready(m, door) else { continue };
-            let job = x.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.shift_for(x.seed).contains(hour) || b.shift_for(x.seed).contains((hour + 1) % 24)));
-            let shift_later = x.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| (hour..hour.saturating_add(4).min(23)).any(|h| b.shift_for(x.seed).contains(h)));
+            let job = x.work.filter(|_| self.on_shift(x, hour) || self.on_shift(x, (hour + 1) % 24));
+            let shift_later = self.work_shift(x).is_some_and(|s| (hour..hour.saturating_add(4).min(23)).any(|h| s.contains(h)));
             match job {
                 Some(w) => {
                     best = Some((m, (car, at), w, Purpose::Work));
@@ -370,7 +366,7 @@ impl World {
             return false;
         }
         self.begin_trip(parent, TripMode::Car, from.distance(gate));
-        self.log_leg(parent, origin, school, Purpose::Visit(lu), crate::travel_log::mode_bit(TripMode::Car), true);
+        self.record_leg(parent, origin, school, Purpose::Visit(lu), crate::travel_log::mode_bit(TripMode::Car), true, None);
         if !self.join_ride(kid, parent, school, purpose, RideKind::SchoolRun, true) {
             return false;
         }

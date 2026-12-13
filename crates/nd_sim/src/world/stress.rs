@@ -284,8 +284,10 @@ impl World {
             d.jobless = c.can_work() && c.stage() == LifeStage::Adult;
         }
         d.rent_stress_days = c.rent_stress_days;
-        if c.savings < 0.0 {
-            d.debt_days = -c.savings / c.income.max(20.0);
+        // [r37-people] (audit #13) The purse's debt, not the pocket's.
+        let debt = self.debt_of(c);
+        if debt > 0.0 {
+            d.debt_days = debt / c.income.max(20.0);
         }
         let hh = c.household.and_then(|h| self.households.get(h));
         let members = hh.map_or(1, |h| h.members.len()) as f32;
