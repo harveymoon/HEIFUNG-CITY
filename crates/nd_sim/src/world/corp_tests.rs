@@ -753,3 +753,38 @@ fn a_new_student_arrives_fresh_whoever_lives_in_town() {
     assert_eq!(c.memories.len(), 1, "only their own arrival");
     assert!(c.is_student() && !c.can_work(), "here to study, not to work");
 }
+
+/// [r37-merge] An old save's campus roll (enrolled by the old 18-24 hash,
+/// most of them holding a job, none with `studies_until`) keeps its
+/// students of study age through a load: migration 22 makes them students
+/// (no job, part-time pay); those past `life::STUDY_UNTIL` have finished
+/// and leave the roll at the next midnight.
+#[test]
+fn an_old_saves_campus_roll_is_kept_as_students() {
+    let (mut w, _) = campus_town();
+    people(&mut w);
+    w.clock.tick += 1440;
+    w.daily_campuses();
+    assert!(!w.corps.campuses.is_empty(), "a campus");
+    let workers: Vec<CitizenId> = w.citizens.iter().filter(|(_, c)| c.work.is_some() && c.stage() == crate::citizens::LifeStage::Adult).map(|(id, _)| id).take(4).collect();
+    assert_eq!(workers.len(), 4, "grown-ups at work");
+    for (id, age) in workers.iter().zip([19u8, 20, 21, 23]) {
+        let c = &mut w.citizens[*id];
+        c.age = age;
+        c.born_day = None;
+        c.studies_until = 0;
+    }
+    w.corps.campuses[0].students = workers.clone();
+    w.version = 21;
+    let mut w = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+    assert!(w.load_report.as_ref().unwrap().migrations.contains(&"campus students study"));
+    let (young, older) = (&workers[..3], workers[3]);
+    for s in young {
+        let c = &w.citizens[*s];
+        assert!(c.is_student() && c.work.is_none() && !c.can_work(), "studying, no job: {:?}", (c.age, c.studies_until, c.work));
+        assert!(w.buildings.values().all(|b| !b.workers.contains(s)), "off the staff lists");
+    }
+    assert!(w.citizens[older].work.is_some() && !w.citizens[older].is_student(), "past study age: keeps the job");
+    w.prune_campuses();
+    assert_eq!(w.corps.campuses[0].students, young.to_vec(), "the roll is kept but for the one who has finished");
+}

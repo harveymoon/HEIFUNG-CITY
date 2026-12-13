@@ -69,6 +69,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 20, name: "burnt and felled ground in one store", stage: Stage::Data, run: World::migrate_lost_trees },
     // [r37-wild]
     Migration { version: 21, name: "visitor sites keep one book", stage: Stage::Data, run: World::migrate_site_books },
+    // [r37-merge]
+    Migration { version: 22, name: "campus students study", stage: Stage::Settled, run: World::migrate_campus_students },
+    Migration { version: 23, name: "siren cars are the emergency services'", stage: Stage::Data, run: World::migrate_siren_roles },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -304,6 +307,47 @@ impl World {
         }
     }
 
+    /// [r37-merge] A campus roll from before one student status (audit #7):
+    /// the campus enrolled 18-24s by its own hash, nearly all of them with
+    /// a job and no `studies_until`, so the first midnight dropped them all
+    /// (big82's roll 320 -> 8 in a day). Those of study age (under
+    /// `life::STUDY_UNTIL`) study now, as one who comes of age studying
+    /// does: `studies_until` set, the job given up, part-time pay. Older
+    /// ones on the roll have finished and leave it at the next midnight.
+    fn migrate_campus_students(&mut self) {
+        let mut on_roll: Vec<(CitizenId, String)> = self.corps.campuses.iter().flat_map(|k| {
+            let name = self.buildings.get(k.building).map(|b| b.name.clone()).unwrap_or_default();
+            k.students.iter().map(move |s| (*s, name.clone()))
+        }).collect();
+        on_roll.sort_by_key(|s| s.0);
+        on_roll.dedup_by_key(|s| s.0);
+        let tick = self.clock.tick;
+        for (id, campus) in on_roll {
+            let Some(c) = self.citizens.get_mut(id) else { continue };
+            if c.stage() != crate::citizens::LifeStage::Adult || c.age >= crate::life::STUDY_UNTIL || c.is_student() {
+                continue;
+            }
+            c.studies_until = crate::life::STUDY_UNTIL;
+            if let Some(w) = c.work {
+                self.leave_job(id, w, None);
+            }
+            let c = &mut self.citizens[id];
+            c.income = crate::economy::GIG_INCOME * crate::life::STUDY_PAY;
+            c.remember(tick, format!("Studying full time at {campus} now."));
+        }
+    }
+
+    /// [r37-merge] A unit on a call saved before vehicles carried their role
+    /// (r33) has its siren on and no role: it is the emergency services'
+    /// (`VehicleRole::Emergency`, as `World::vehicle_role` reads it), so it
+    /// keeps the tracks it could take when `Car::offroad` still asked the
+    /// siren (audit #18: the role and the body are the one rule now).
+    fn migrate_siren_roles(&mut self) {
+        for c in self.traffic.cars.values_mut().filter(|c| c.siren && c.role.is_unset()) {
+            c.role = crate::vehicle::VehicleRole::Emergency;
+        }
+    }
+
     /// [r34-builders] A clean-up from before: dug round the clock, its hours
     /// were the day's 24; the rest of its dig is in working hours now.
     fn migrate_cleanup_hours(&mut self) {
@@ -462,6 +506,28 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r37-merge] (migration 23) A unit on a call from a save before
+    /// vehicles carried their role (siren on, role unset) is the emergency
+    /// services' after a load, and may take the tracks as it could before.
+    #[test]
+    fn an_old_siren_car_is_the_emergency_services() {
+        use crate::vehicle::VehicleRole;
+        let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.tick(&mut crate::mind::IdleMind);
+        let (seg, _, pt) = w.roads.nearest_street(Vec2::new(0.0, 6.0)).unwrap();
+        let (lane, s0, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+        let id = w.traffic.spawn_vehicle(VehicleRole::Unset, Default::default(), None, vec![lane], s0, s0 + 1.0, 0);
+        w.traffic.cars[id].model.body = crate::vehicle::BodyType::Sedan;
+        w.traffic.cars[id].siren = true;
+        assert!(!w.traffic.cars[id].offroad(), "the old shape: no role");
+        w.version = 22;
+        let w = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+        let c = &w.traffic.cars[id];
+        assert_eq!(c.role, VehicleRole::Emergency);
+        assert!(c.offroad());
+    }
 
     /// Versions rise row by row from 2, so `SAVE_VERSION` is the last.
     #[test]
