@@ -195,6 +195,43 @@ pub fn wind_dir(tick: u64) -> Vec2 {
     Vec2::new(a.cos(), a.sin())
 }
 
+/// [r37-wild] (item 14) Cloud cover from which rain or snow falls, heaviest
+/// at full cover ([`Weather::precip`]).
+pub const RAIN_CLOUD: f32 = 0.6;
+/// How hard it falls at the least in a storm (0..1), whatever the cloud.
+pub const STORM_PRECIP: f32 = 0.5;
+/// [r17-fixes] Air temperature (°C) under which it snows, before the
+/// climate's lean: a sleet band of [`SLEET_BAND`] either side of it falls
+/// as one or the other, hour by hour.
+pub const SNOW_BELOW_C: f32 = 1.0;
+pub const SLEET_BAND: f32 = 1.0;
+
+/// What falls from the sky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fall {
+    Rain,
+    Snow,
+}
+
+impl Fall {
+    pub fn key(self) -> &'static str {
+        match self {
+            Fall::Rain => "rain",
+            Fall::Snow => "snow",
+        }
+    }
+}
+
+/// Whether what falls at `temp_c` is snow: under [`SNOW_BELOW_C`] (moved up
+/// a little where the climate snows, so its sleet leans to snow), and in the
+/// sleet band either side of it one or the other by `hour_hash` (0..1, the
+/// same for the hour), more often snow the colder it is.
+pub fn snows_at(temp_c: f32, snowy_climate: bool, hour_hash: f32) -> bool {
+    let line = SNOW_BELOW_C + if snowy_climate { 0.5 } else { 0.0 };
+    let snow_share = ((line + SLEET_BAND - temp_c) / (2.0 * SLEET_BAND)).clamp(0.0, 1.0);
+    hour_hash < snow_share
+}
+
 /// Sky, wind and temperature, stepped once a sim hour. Cloud dims solar;
 /// wind drives the turbines; heat and cold drive the city's demand.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -255,6 +292,36 @@ impl Weather {
 
     pub fn profile(&self) -> ClimateProfile {
         self.normals.unwrap_or_else(|| profile(self.climate))
+    }
+
+    /// [r37-wild] (item 14) How hard rain or snow falls now (0..1), if any:
+    /// the one rain rule the yards (washing in), the dirt tracks (mud), the
+    /// drawn rain and snow, the umbrellas and the boats' shelters read.
+    /// Heavy cloud ([`RAIN_CLOUD`] and up) on a map that has rain or snow
+    /// (a desert has neither), or a storm anywhere (at least
+    /// [`STORM_PRECIP`]). Before, the yards counted storms and the others
+    /// did not, and the mud and the boats rained in the desert.
+    pub fn precip_intensity(&self) -> Option<f32> {
+        let mut i = if self.climate == Climate::Desert { 0.0 } else { ((self.cloud - RAIN_CLOUD) / (1.0 - RAIN_CLOUD)).clamp(0.0, 1.0) };
+        if self.cloud >= RAIN_CLOUD && self.climate != Climate::Desert {
+            i = i.max(f32::MIN_POSITIVE);
+        }
+        if self.spell == Spell::Storm {
+            i = i.max(STORM_PRECIP);
+        }
+        (i > 0.0).then_some(i)
+    }
+
+    /// [r37-wild] (item 14) What falls now and how hard ([`Weather::precip_intensity`]),
+    /// rain or snow by the air temperature (the climate only a lean:
+    /// Arctic and Volcanic maps lean to snow), the sleet band settled hour
+    /// by hour by a hash of `tick`'s hour.
+    pub fn precip(&self, tick: u64) -> Option<(Fall, f32)> {
+        let i = self.precip_intensity()?;
+        let snowy = matches!(self.climate, Climate::Arctic | Climate::Volcanic);
+        let k = (tick as u32 / 60) ^ 0x5EE7;
+        let hour_hash = crate::hash::top24_01(crate::hash::fin32(k.wrapping_mul(crate::hash::PHI32) ^ 0x85EB_CA6B));
+        Some((if snows_at(self.temp_c, snowy, hour_hash) { Fall::Snow } else { Fall::Rain }, i))
     }
 
     /// One hour on: `abs_hour` is the sim's hour count since the start
@@ -503,6 +570,43 @@ impl SiteResource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r17-fixes] (photo 2026-11-24 F1) Rain or snow by the air: a storm
+    /// at 8 °C rains even where the climate leans to snow, frost snows
+    /// anywhere, and the sleet band falls as either.
+    #[test]
+    fn rain_or_snow_by_the_temperature() {
+        for h in [0.0, 0.3, 0.7, 0.99] {
+            assert!(!snows_at(8.0, true, h), "8 °C rains on a snowy map");
+            assert!(!snows_at(4.0, false, h));
+            assert!(snows_at(-3.0, false, h), "frost snows anywhere");
+            assert!(snows_at(-0.5, true, h));
+        }
+        assert!(snows_at(1.0, false, 0.2) && !snows_at(1.0, false, 0.8), "the sleet band falls as either");
+    }
+
+    /// [r37-wild] (item 14) One rain rule: heavy cloud rains (harder the
+    /// heavier) except in a desert; a storm rains anywhere; frost snows.
+    #[test]
+    fn one_rule_says_when_it_rains() {
+        let mut w = Weather::for_climate(Climate::Temperate);
+        w.temp_c = 12.0;
+        w.cloud = 0.3;
+        assert_eq!(w.precip(0), None);
+        w.cloud = 0.8;
+        let (f, i) = w.precip(0).expect("rain");
+        assert!(f == Fall::Rain && (i - 0.5).abs() < 1e-5);
+        w.temp_c = -6.0;
+        assert_eq!(w.precip(0).map(|p| p.0), Some(Fall::Snow));
+        let mut d = Weather::for_climate(Climate::Desert);
+        d.temp_c = 30.0;
+        d.cloud = 0.9;
+        assert_eq!(d.precip(0), None, "a desert's heavy sky stays dry");
+        d.spell = Spell::Storm;
+        d.cloud = 0.2;
+        assert_eq!(d.precip(0), Some((Fall::Rain, STORM_PRECIP)), "a storm rains anywhere");
+        assert!(crate::yards::wet(&d));
+    }
     use crate::landscape::{LandscapeParams, LandscapePreset};
     use rand::SeedableRng;
 

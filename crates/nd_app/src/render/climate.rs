@@ -1,7 +1,7 @@
-//! [climate] Weather you can see. When the sky is heavy (`world.weather.cloud`
-//! over [`CLOUD_START`]) it rains or snows by the air temperature
-//! ([`snows_at`], [r17-fixes]; Arctic and Volcanic lean to snow, deserts stay
-//! dry): a few blocks of streaks or flakes round the
+//! [climate] Weather you can see. When it rains or snows in the sim
+//! (`Weather::precip`: heavy cloud or a storm, rain or snow by the air
+//! temperature; Arctic and Volcanic lean to snow, deserts stay dry but in
+//! a storm): a few blocks of streaks or flakes round the
 //! camera, scrolled down (and downwind) every frame, one shared mesh and one
 //! material, nothing per particle on the CPU. Off at the Low graphics tier.
 //!
@@ -12,15 +12,13 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use nd_procgen::climate::{look, Precip};
+use nd_sim::weather::Fall;
 use nd_sim::World;
 
 use super::look::Quality;
 use super::{haze, smoothstep, Lighting, RenderStats};
 use crate::sim::Sim;
 
-/// Cloud cover at which rain or snow starts; it is heaviest at full cover.
-pub const CLOUD_START: f32 = 0.6;
 /// Side and height of one block of falling particles, metres.
 const TILE: f32 = 120.0;
 /// Particles per block.
@@ -78,35 +76,10 @@ pub fn umbrella_weather(w: &World, lighting: &Lighting) -> bool {
     precip_shown(w, lighting).is_some_and(|(_, i)| i > UMBRELLA_PRECIP)
 }
 
-/// [r17-fixes] Air temperature (°C) under which it snows, before the
-/// climate's lean: a sleet band of [`SLEET_BAND`] either side of it falls
-/// as one or the other, hour by hour.
-pub const SNOW_BELOW_C: f32 = 1.0;
-pub const SLEET_BAND: f32 = 1.0;
-
-/// Whether what falls at `temp_c` is snow: under [`SNOW_BELOW_C`] (moved up
-/// a little where the climate snows, so its sleet leans to snow), and in the
-/// sleet band either side of it one or the other by `hour_hash` (0..1, the
-/// same for the hour), more often snow the colder it is.
-pub fn snows_at(temp_c: f32, snowy_climate: bool, hour_hash: f32) -> bool {
-    let line = SNOW_BELOW_C + if snowy_climate { 0.5 } else { 0.0 };
-    let snow_share = ((line + SLEET_BAND - temp_c) / (2.0 * SLEET_BAND)).clamp(0.0, 1.0);
-    hour_hash < snow_share
-}
-
-/// What is falling now and how hard (0..1), if anything. [r17-fixes] Rain
-/// or snow by the air temperature (`weather.temp_c`), the climate only a
-/// lean (r16 photo F1: a Volcanic city snowed at 8 °C and never rained); a
-/// climate that never rains (desert) stays dry.
+/// What is falling now and how hard (0..1), if anything: the sim's
+/// weather (`Weather::precip`, the one rain rule: r37-wild item 14).
 pub fn precip_now(w: &World) -> Option<(&'static str, f32)> {
-    let snowy = match look(w.landscape.params.climate).precip {
-        Precip::None => return None,
-        Precip::Rain => false,
-        Precip::Snow => true,
-    };
-    let i = ((w.weather.cloud - CLOUD_START) / (1.0 - CLOUD_START)).clamp(0.0, 1.0);
-    let kind = if snows_at(w.weather.temp_c, snowy, hash(w.clock.tick as u32 / 60 ^ 0x5EE7)) { "snow" } else { "rain" };
-    (i > 0.0).then_some((kind, i))
+    w.weather.precip(w.clock.tick).map(|(f, i)| (f.key(), i))
 }
 
 // ── [r17-fixes] flakes and drops fade near the eye ──────────────────────────
@@ -177,7 +150,7 @@ pub(super) struct PrecipState {
     snow: Option<Handle<Mesh>>,
     material: Option<Handle<PrecipMaterial>>,
     spawned: bool,
-    shown: Option<Precip>,
+    shown: Option<Fall>,
 }
 
 fn hash(k: u32) -> f32 {
@@ -266,7 +239,7 @@ pub(super) fn sync_precipitation(
         return;
     }
     let mesh = if snow { state.snow.clone() } else { state.rain.clone() }.unwrap_or_default();
-    state.shown = Some(if snow { Precip::Snow } else { Precip::Rain });
+    state.shown = Some(if snow { Fall::Snow } else { Fall::Rain });
     if let Some(mut m) = state.material.as_ref().and_then(|h| materials.get_mut(h)) {
         let light = daylight(w, &lighting);
         let (rgb, a) = if snow { ([0.86, 0.89, 0.95], 0.85) } else { ([0.62, 0.68, 0.78], 0.32) };
@@ -455,20 +428,6 @@ pub(super) fn sync_steam(
 
 #[cfg(test)]
 mod tests {
-    /// [r17-fixes] (photo 2026-11-24 F1) Rain or snow by the air: a storm
-    /// at 8 °C rains even where the climate leans to snow, frost snows
-    /// anywhere, and the sleet band falls as either.
-    #[test]
-    fn rain_or_snow_by_the_temperature() {
-        for h in [0.0, 0.3, 0.7, 0.99] {
-            assert!(!super::snows_at(8.0, true, h), "8 °C rains on a snowy map");
-            assert!(!super::snows_at(4.0, false, h));
-            assert!(super::snows_at(-3.0, false, h), "frost snows anywhere");
-            assert!(super::snows_at(-0.5, true, h));
-        }
-        assert!(super::snows_at(1.0, false, 0.2) && !super::snows_at(1.0, false, 0.8), "the sleet band falls as either");
-    }
-
     use super::*;
 
     /// [scene-clock] Paused, the weather stands still; faster game speeds
@@ -487,6 +446,7 @@ mod tests {
     fn hiding_the_weather_hides_only_the_drawing() {
         let mut w = World::new(nd_sim::WorldConfig::default());
         w.landscape.params.climate = nd_sim::Climate::Temperate;
+        w.weather.climate = nd_sim::Climate::Temperate;
         w.weather.cloud = 0.95;
         let mut l = Lighting { show_weather: true, ..Lighting::default() };
         assert!(precip_shown(&w, &l).is_some());

@@ -56,14 +56,6 @@ impl Flora {
     }
 }
 
-/// What falls when the sky is heavy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Precip {
-    None,
-    Rain,
-    Snow,
-}
-
 /// One climate's row of the table.
 #[derive(Clone, Copy, Debug)]
 pub struct ClimateLook {
@@ -86,7 +78,6 @@ pub struct ClimateLook {
     pub flora: Flora,
     /// 0..1: snow on roofs, rocks and anything facing up.
     pub snow: f32,
-    pub precip: Precip,
     /// Steam plume size over the base (hot spots).
     pub steam: f32,
 }
@@ -105,7 +96,6 @@ pub fn look(c: Climate) -> ClimateLook {
             sea_ice: 0.0,
             flora: Flora::Dry,
             snow: 0.0,
-            precip: Precip::None,
             steam: 1.0,
         },
         Climate::Temperate => ClimateLook {
@@ -119,7 +109,6 @@ pub fn look(c: Climate) -> ClimateLook {
             sea_ice: 0.0,
             flora: Flora::Leafy,
             snow: 0.0,
-            precip: Precip::Rain,
             steam: 1.0,
         },
         Climate::Tropical => ClimateLook {
@@ -133,7 +122,6 @@ pub fn look(c: Climate) -> ClimateLook {
             sea_ice: 0.0,
             flora: Flora::Palms,
             snow: 0.0,
-            precip: Precip::Rain,
             steam: 0.8,
         },
         Climate::Arctic => ClimateLook {
@@ -147,7 +135,6 @@ pub fn look(c: Climate) -> ClimateLook {
             sea_ice: 70.0,
             flora: Flora::Conifers,
             snow: 0.85,
-            precip: Precip::Snow,
             steam: 1.6,
         },
         Climate::Volcanic => ClimateLook {
@@ -161,7 +148,6 @@ pub fn look(c: Climate) -> ClimateLook {
             sea_ice: 0.0,
             flora: Flora::Moss,
             snow: 0.0,
-            precip: Precip::Snow,
             steam: 2.4,
         },
     }

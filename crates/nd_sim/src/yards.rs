@@ -19,14 +19,10 @@
 use crate::buildings::BuildingId;
 use crate::citizens::{traits_of, Citizen, CitizenId, HouseholdId};
 use crate::hash::mix;
-use crate::landscape::Climate;
 use crate::market::BusinessKind;
-use crate::weather::{Spell, Weather};
+use crate::weather::Weather;
 use crate::world::World;
 
-/// Cloud cover at which it rains (or snows) on the maps that have weather:
-/// the same line the renderer starts its rain at (`render/climate.rs`).
-pub const RAIN_CLOUD: f32 = 0.6;
 /// Cloud under which a day is bright enough to hang the washing out.
 pub const DRY_CLOUD: f32 = 0.55;
 /// The hours the washing may be out, 08:00 to 19:00.
@@ -165,10 +161,9 @@ pub struct HomeCtx {
     pub near_beach: bool,
 }
 
-/// Whether it is raining (or snowing) now: heavy cloud on a map that has
-/// rain or snow, or a storm.
+/// Whether it is raining (or snowing) now (`Weather::precip_intensity`).
 pub fn wet(weather: &Weather) -> bool {
-    weather.spell == Spell::Storm || (weather.climate != Climate::Desert && weather.cloud >= RAIN_CLOUD)
+    weather.precip_intensity().is_some()
 }
 
 /// Whether the washing is out at `hour` (0..24): by day, dry and bright, not

@@ -45,7 +45,7 @@ const SHUTTER_OPEN: f32 = std::f32::consts::PI - nd_procgen::SLIT_ARC;
 /// dusk, the shutter opens; above it at dawn, it closes.
 const DUSK: f32 = -0.035;
 /// Cloud over this shuts the domes (the rain begins at 0.6:
-/// `climate::CLOUD_START`).
+/// `nd_sim::weather::RAIN_CLOUD`).
 pub(crate) const CLOUD_SHUT: f32 = 0.55;
 /// Game minutes a target holds before the dome picks a new spot.
 const AIM_MINUTES: u64 = 15;
