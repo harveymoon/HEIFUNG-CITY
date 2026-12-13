@@ -657,7 +657,8 @@ impl Economy {
     }
 
     /// [r37-app] (audit 27) Unemployment over this share is high: the
-    /// remote API's alert reads it (the committee's rule says 10% too).
+    /// remote API's alert and the People pane's warning read it (the
+    /// committee's rule says 10% too).
     pub const HIGH_UNEMPLOYMENT: f32 = 0.10;
 
     /// Share of working-age adults without a job.

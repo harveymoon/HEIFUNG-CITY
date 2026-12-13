@@ -40,7 +40,7 @@ pub fn population(ui: &mut egui::Ui, p: &mut UiCtx) {
         pane::kpi(ui, &format!("change over {} d", days.len()), warn_if(now < first, format!("{:+.0}", now - first)));
         pane::kpi(ui, "growth yesterday", egui::RichText::new(format!("{:+.1}%", e.growth_per_day * 100.0)));
         pane::kpi(ui, "households", egui::RichText::new(format!("{}", e.households)));
-        pane::kpi(ui, "unemployment", warn_if(e.unemployment_share() > 0.08, format!("{:.0}%", e.unemployment_share() * 100.0)));
+        pane::kpi(ui, "unemployment", warn_if(e.unemployment_share() > nd_sim::Economy::HIGH_UNEMPLOYMENT, format!("{:.0}%", e.unemployment_share() * 100.0)));
         pane::kpi(ui, "unhoused", warn_if(e.unhoused > 0, format!("{}", e.unhoused)));
     });
     heading(ui, "Population over time");

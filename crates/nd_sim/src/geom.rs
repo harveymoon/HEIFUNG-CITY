@@ -488,7 +488,6 @@ impl Grid {
 
 // ── scalar, angle and segment helpers ───────────────────────────────────────
 
-/// Hermite smoothstep of `x` between the edges `e0` and `e1`, `0..1`.
 /// [r37-app] (audit 46) The map's compass, the one place it is decided:
 /// north is -y (up the map as the camera starts and as a real site's north
 /// lies), east +x. The bearing of direction `d`, degrees clockwise from north.
@@ -510,6 +509,7 @@ pub fn compass8(d: Vec2) -> &'static str {
     COMPASS8[compass8_of(bearing_deg(d))].1
 }
 
+/// Hermite smoothstep of `x` between the edges `e0` and `e1`, `0..1`.
 pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

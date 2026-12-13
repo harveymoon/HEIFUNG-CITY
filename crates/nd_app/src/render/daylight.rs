@@ -73,14 +73,14 @@ impl Default for Lighting {
     }
 }
 impl Lighting {
-    /// [r15-polish] The hour the view shows, 0..24: the sim clock's when
-    /// following it, else the pinned hour (F14: `status.lighting.hour`
-    /// read the pinned 14.0 at night while following the clock).
     /// [r37-app] (audit 78) The same as a fraction of the day, 0..1.
     pub fn shown_day_fraction(&self, clock: &nd_sim::SimClock) -> f32 {
         (self.shown_hour(clock) / 24.0).rem_euclid(1.0)
     }
 
+    /// [r15-polish] The hour the view shows, 0..24: the sim clock's when
+    /// following it, else the pinned hour (F14: `status.lighting.hour`
+    /// read the pinned 14.0 at night while following the clock).
     pub fn shown_hour(&self, clock: &nd_sim::SimClock) -> f32 {
         if self.follow_clock {
             clock.day_fraction() * 24.0

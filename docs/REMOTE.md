@@ -2124,7 +2124,9 @@ understaffed below 50 %; unpowered = under 60 % of demand met; rent stress = ren
 income; stuck = in traffic and standing still for 180 s (not a bus at a stop, not at a red light;
 cars waiting at the kerb to pull out are counted apart, and gridlock rings are listed with the
 junctions they pass through); high demand ≥ 0.6; unemployment
-≥ 15 % of working-age adults (children and retirees are not counted); scarce = average price ≥ 1.3 × base.
+over 10 % of working-age adults (children and retirees are not counted; [r37-app] the sim's own
+`Economy::HIGH_UNEMPLOYMENT`, which the People pane's warning reads too: it was ≥ 15 % here before
+round 37); scarce = average price ≥ 1.3 × base.
 
 Trimmed real reply (day 10 of the demo district):
 
@@ -2371,7 +2373,9 @@ zones homes, industry or a park, never in an upmarket district; land along one i
 stay Low tier. Households living up one buy a pickup or an SUV.
 
 `tracks` (alias `gravel_roads`) lists them: `tracks` [{`way`, `surface`, `label`, `metres`, `lanes`,
-`limit_kmh`, `muddy`, `pave_cost`, `who`}], `muddy`, `rules`.
+`limit_kmh`, `muddy`, `pave_cost`, `who`}], `muddy`, `rules` (`gravel_limit_kmh`, `dirt_limit_kmh`: [r37-app]
+numbers read from the surfaces' own limits, so JSON floats `40.0` and `25.0` since round 37, where
+they were the integers 40 and 25; `who`, `zoning`, `land`, `pave_cost_per_m_lane`).
 `add_track {points: [[x,y],...], surface: gravel|dirt}` lays one now (returns `way`, `surface`,
 `pieces`, `pave_cost`). `pave {at: [x,y]} | {way}` (alias `pave_track`; `check: true` for the cost
 only; `surface: gravel|dirt` turns a one-lane-each-way street there into a track instead, free) paves the track there into a street at `PAVE_COST_PER_M_LANE` (55) a metre and lane: returns

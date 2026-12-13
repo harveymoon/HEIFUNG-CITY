@@ -455,8 +455,6 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
     r
 }
 
-/// [r19-qa2] A placed city building starts as a building site
-/// ([r19-civic]): its status says so, not "built".
 /// [r37-app] (audit 11) What placing `what` as building `id` for `paid`
 /// says, the one wording the Build tool and the remote `place` share: a
 /// plant's MW and its park, a dock or station off the roads, an airport's
@@ -504,6 +502,8 @@ pub(crate) fn toll_note(w: &nd_sim::World, id: u32, paid: f32) -> String {
     }
 }
 
+/// [r19-qa2] A placed city building starts as a building site
+/// ([r19-civic]): its status says so, not "built".
 pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: String) -> String {
     match world.buildings.get(id).and_then(|b| b.construction.as_ref()) {
         Some(c) => {

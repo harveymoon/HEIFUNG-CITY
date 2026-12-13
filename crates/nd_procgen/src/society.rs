@@ -288,15 +288,15 @@ fn side_quad(f: &Frame, v: f32, u0: f32, u1: f32, y0: f32, y1: f32) -> [Vec3; 4]
     [f.v3(u0, v, y0), f.v3(u1, v, y0), f.v3(u1, v, y1), f.v3(u0, v, y1)]
 }
 
-/// An RV (camper) or an old van someone lives in, parked at `p` facing
-/// `heading`: rust, a cracked windscreen covered in cardboard, curtains,
-/// a blue tarp over the roof and a chair on the pavement side.
 /// [r37-app] (audit 48) A camper's or old van's length, width and height
 /// as drawn (the pick box reads it too).
 pub fn rv_size(camper: bool) -> (f32, f32, f32) {
     if camper { (7.0, 2.4, 2.9) } else { (5.2, 2.0, 2.2) }
 }
 
+/// An RV (camper) or an old van someone lives in, parked at `p` facing
+/// `heading`: rust, a cracked windscreen covered in cardboard, curtains,
+/// a blue tarp over the roof and a chair on the pavement side.
 pub fn rv(p: Vec2, heading: f32, camper: bool, seed: u64, pal: &Palette) -> Geometry {
     rv_kept(p, heading, camper, seed, false, pal)
 }

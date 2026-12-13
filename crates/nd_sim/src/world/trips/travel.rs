@@ -716,8 +716,6 @@ impl World {
         }
     }
 
-    /// [pt-transit] A later walk of the same journey (after a ride): its
-    /// lots join the ones already noted, each counted once.
     /// [r37-people] (audit #92) Set down at `at` (off a drone, out of a
     /// cab): walk the rest of the way to `entrance` of `target`, the
     /// pavement's footfall counted as on any leg of a trip
@@ -739,6 +737,8 @@ impl World {
         x.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
     }
 
+    /// [pt-transit] A later walk of the same journey (after a ride): its
+    /// lots join the ones already noted, each counted once.
     pub(in crate::world) fn add_footfall(&mut self, id: CitizenId, walk_nodes: &[u32]) {
         let lots = self.walk.lots_passed(walk_nodes);
         if let Some(c) = self.citizens.get_mut(id) {

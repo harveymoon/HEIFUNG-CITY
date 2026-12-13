@@ -325,7 +325,6 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
     })
 }
 
-/// Bumper-to-bumper length of a body, for parking and spacing.
 /// [r37-app] (audit 48) A vehicle's drawn length as the sim sizes it on
 /// the road: a semi by its trailer (`vehicle::road_length`: 11.4 m bare,
 /// 16.8 m with a box, 16.5 m otherwise), every other body by `body_length`.
@@ -333,6 +332,7 @@ pub fn model_length(m: &nd_sim::VehicleModel) -> f32 {
     nd_sim::vehicle::road_length(m.body, m.boxed).unwrap_or_else(|| body_length(m.body))
 }
 
+/// Bumper-to-bumper length of a body, for parking and spacing.
 pub fn body_length(b: BodyType) -> f32 {
     match b {
         BodyType::Hatchback => 3.9,
