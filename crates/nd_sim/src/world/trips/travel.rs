@@ -718,6 +718,27 @@ impl World {
 
     /// [pt-transit] A later walk of the same journey (after a ride): its
     /// lots join the ones already noted, each counted once.
+    /// [r37-people] (audit #92) Set down at `at` (off a drone, out of a
+    /// cab): walk the rest of the way to `entrance` of `target`, the
+    /// pavement's footfall counted as on any leg of a trip
+    /// (`add_footfall`). The one last stretch on foot.
+    pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
+        let mut path = match self.walk.route(at, entrance) {
+            Some((pts, nodes)) if at.distance(entrance) > 3.0 => {
+                self.add_footfall(id, &nodes);
+                pts
+            }
+            _ => Vec::new(),
+        };
+        path.push(entrance);
+        let Some(x) = self.citizens.get_mut(id) else { return };
+        x.pos = at;
+        x.prev_pos = at;
+        x.inside = None;
+        x.mode = TravelMode::Walk;
+        x.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
+    }
+
     pub(in crate::world) fn add_footfall(&mut self, id: CitizenId, walk_nodes: &[u32]) {
         let lots = self.walk.lots_passed(walk_nodes);
         if let Some(c) = self.citizens.get_mut(id) {

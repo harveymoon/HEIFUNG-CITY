@@ -293,17 +293,7 @@ impl World {
             self.strand_flyer(c, at);
             return;
         };
-        let mut path = match self.walk.route(at, entrance) {
-            Some((pts, _)) if at.distance(entrance) > 3.0 => pts,
-            _ => Vec::new(),
-        };
-        path.push(entrance);
-        let x = &mut self.citizens[c];
-        x.pos = at;
-        x.prev_pos = at;
-        x.inside = None;
-        x.mode = TravelMode::Walk;
-        x.activity = Activity::Traveling { to: Some(trip.target), purpose: trip.purpose, path, idx: 0 };
+        self.walk_last_stretch(c, at, entrance, trip.target, trip.purpose);
     }
 
     // ── the tick ───────────────────────────────────────────────────────────

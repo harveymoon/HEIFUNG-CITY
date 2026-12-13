@@ -706,19 +706,7 @@ impl World {
             return;
         }
         match (trip, entrance, arrived) {
-            (Some(t), Some(e), true) => {
-                let mut path = match self.walk.route(at, e) {
-                    Some((pts, _)) if at.distance(e) > 3.0 => pts,
-                    _ => Vec::new(),
-                };
-                path.push(e);
-                let x = &mut self.citizens[rider];
-                x.pos = at;
-                x.prev_pos = at;
-                x.inside = None;
-                x.mode = TravelMode::Walk;
-                x.activity = Activity::Traveling { to: Some(t.target), purpose: t.purpose, path, idx: 0 };
-            }
+            (Some(t), Some(e), true) => self.walk_last_stretch(rider, at, e, t.target, t.purpose),
             _ => {
                 let x = &mut self.citizens[rider];
                 x.activity = Activity::Idle;

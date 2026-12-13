@@ -3295,3 +3295,21 @@ fn a_lift_is_recorded_in_both_trip_logs() {
     assert!(recs.iter().any(|r| matches!(r.ev, crate::insight::Ev::Trip { mode, .. } if mode == crate::citizens::TripMode::Car.index() as u8)), "in the insight trip log");
 }
 
+/// [r37-people] (audit #92) Set down off a drone or out of a cab, the walk
+/// the rest of the way is one routine, and its pavement counts footfall.
+#[test]
+fn the_last_stretch_on_foot_counts_footfall() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    let entrance = w.building_entrance(shop).expect("a door");
+    let at = entrance + Vec2::new(150.0, 0.0);
+    let expect = w.walk.route(at, entrance).map(|(_, nodes)| w.walk.lots_passed(&nodes)).unwrap_or_default();
+    w.citizens[id].pending_footfall.clear();
+    w.walk_last_stretch(id, at, entrance, shop, crate::citizens::Purpose::Work);
+    let c = &w.citizens[id];
+    assert!(matches!(&c.activity, Activity::Traveling { to: Some(t), path, .. } if *t == shop && path.last() == Some(&entrance)));
+    assert_eq!((c.pos, c.inside, c.mode), (at, None, crate::citizens::TravelMode::Walk));
+    for l in expect {
+        assert!(c.pending_footfall.contains(&l), "footfall on the way");
+    }
+}
