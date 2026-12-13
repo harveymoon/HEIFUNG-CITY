@@ -392,6 +392,14 @@ pub struct CityLot {
 }
 
 impl CityLot {
+    /// [r37-econ] (audit item 44) What it cost to build: by its plot's area
+    /// (`LotSize::cost_for`, what placing it charged), the size's fixed
+    /// figure only for a save from before plots were measured. The base
+    /// for its repair bill.
+    pub fn build_cost(&self) -> f32 {
+        if self.area > 0.0 { self.size.cost_for(self.area) } else { self.size.cost() }
+    }
+
     /// [parking-fit] Upkeep a day: by its plot's area.
     pub fn upkeep_per_day(&self) -> f32 {
         if self.area > 0.0 { self.size.upkeep_for(self.area) } else { self.size.upkeep_per_day() }
