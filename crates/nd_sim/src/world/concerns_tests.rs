@@ -139,6 +139,27 @@ fn crashes_piling_up_on_a_street_bring_dangerous_street_complaints() {
     assert!(q.text.contains("crashes"), "{}", q.text);
 }
 
+/// [r37-people] (audit #30) People hit by cars count towards a dangerous
+/// street as crashes do (one record of harm, placed by where it happened).
+#[test]
+fn people_hit_on_a_street_bring_dangerous_street_complaints() {
+    let (mut w, home) = town();
+    let at = w.building_lot(home).unwrap().car_point;
+    let seg = w.building_lot(home).unwrap().car_segment.unwrap();
+    let tick = w.clock.tick;
+    for i in 0..crate::world::journeys::DANGEROUS_STREET {
+        w.peds.danger.push(crate::pedestrians::DangerMark { tick, pos: at + Vec2::new(i as f32 * 3.0, 0.0), segment: u32::MAX, hurt: true, cause: crate::pedestrians::PedCause::Jaywalk, driver_fault: false });
+    }
+    let harm = w.harm_per_segment();
+    assert_eq!(harm.first().map(|h| (h.0, h.1, h.2)), Some((seg, 0, crate::world::journeys::DANGEROUS_STREET)), "placed by where they were hit, not the stored segment: {harm:?}");
+    assert!(w.crashes_per_segment().is_empty(), "no crashes");
+    let today = w.clock.day();
+    w.daily_dangerous_streets();
+    assert!(w.concerns.count(Concern::DangerousStreets, today, today) >= 1, "the residents complain");
+    let q = w.concerns.quotes(Concern::DangerousStreets).next().unwrap();
+    assert!(q.text.contains("people hit"), "{}", q.text);
+}
+
 #[test]
 fn a_town_without_a_hospital_complains_of_healthcare() {
     let (mut w, _) = town();
