@@ -643,29 +643,37 @@ fn leafy_core(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCe
 fn lobe_core(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
     // (A small crown's shell a little fuller: its few cards cover less.)
     let k = 0.6 + 0.06 * ((3.0 - lb.rx) / 1.5).clamp(0.0, 1.0);
-    let (rings, crown) = lobe_rings(lb, k, floor, 8);
+    let (rings, crown) = lobe_rings(lb, k, floor, 8, &CORE_RINGS);
     leafy_core(g, &rings, mul(leaf, 0.5 * lb.shade), cell, crown);
 }
 
 /// [r36-trees] (fix 4) A lobe's far crown ([`far_shell`]): the lumpy
-/// ellipsoid of its core grown out to where its cards reach (0.95 x the
-/// lobe), in the cards' mean colour (their leaf colour at the crown's
-/// average shade), six sides on five rings (48 triangles).
+/// ellipsoid of its core grown out to where its cards reach
+/// ([`SHELL_K`] x the lobe), in the cards' mean colour (their leaf colour
+/// at the crown's average shade), five sides on four rings (30
+/// triangles: a park's base mesh keeps to its budget, and from 300 m a
+/// lobe is a few pixels across).
 fn lobe_shell(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
-    let (rings, crown) = lobe_rings(lb, SHELL_K, floor, 6);
+    let (rings, crown) = lobe_rings(lb, SHELL_K, floor, 5, &SHELL_RINGS);
     far_shell(g, &rings, mul(leaf, SHELL_SHADE * lb.shade), cell, crown);
 }
 
 /// [r36-trees] (fix 4) How far out of a lobe its far crown reaches, and
 /// how light it is against the leaf colour (the cards' mean shade over
 /// the crown: `crown_cards`' 0.74-1.04 low to high, 0.72-1.0 deep to out).
-const SHELL_K: f32 = 1.0;
+const SHELL_K: f32 = 1.04;
 const SHELL_SHADE: f32 = 1.0;
 
+/// The heights of a core's rings and a far crown's (-1 the lobe's
+/// bottom, 1 its top). (A far crown's five-sided rings take 1.04 x the
+/// lobe: a pentagon covers 0.76 of its circle, the core's octagon 0.9.)
+const CORE_RINGS: [f32; 5] = [-0.92, -0.5, 0.05, 0.6, 0.999];
+const SHELL_RINGS: [f32; 4] = [-0.9, -0.3, 0.45, 0.999];
+
 /// The rings of a lobe's lumpy ellipsoid at `k` x its size (`sides` a
-/// ring, five rings), squashed over `floor`, and its (centre, radius
-/// round, half-height).
-fn lobe_rings(lb: &Lobe, k: f32, floor: f32, sides: usize) -> (Vec<Vec<Vec3>>, (Vec3, f32, f32)) {
+/// ring, at the heights `ts`), squashed over `floor`, and its (centre,
+/// radius round, half-height).
+fn lobe_rings(lb: &Lobe, k: f32, floor: f32, sides: usize, ts: &[f32]) -> (Vec<Vec<Vec3>>, (Vec3, f32, f32)) {
     let (rx, ry) = (lb.rx * k, lb.ry * k);
     let rot = lb.c.x * 0.37 + lb.c.z * 0.61;
     let seed = crate::hash::hash2((lb.c.x * 8.0).round() as i64 as u64, (lb.c.z * 8.0).round() as i64 as u64);
@@ -674,7 +682,7 @@ fn lobe_rings(lb: &Lobe, k: f32, floor: f32, sides: usize) -> (Vec<Vec<Vec3>>, (
     let top = lb.c.y + ry;
     let lo = (lb.c.y - ry).max(floor + 0.05).min(top - 0.1);
     let (cy, ry) = ((lo + top) * 0.5, (top - lo) * 0.5);
-    let rings: Vec<Vec<Vec3>> = [-0.92f32, -0.5, 0.05, 0.6, 0.999]
+    let rings: Vec<Vec<Vec3>> = ts
         .iter()
         .enumerate()
         .map(|(j, &t)| {
@@ -1442,7 +1450,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
             // (A little darker than a near tree's far crown: its six big
             // cards always lie over it, where a near tree's shell comes in
             // under cards that are a few pixels each.)
-            let (rings, shell) = lobe_rings(&lb, SHELL_K, y, 5);
+            let (rings, shell) = lobe_rings(&lb, SHELL_K, y, 5, &SHELL_RINGS);
             leafy_core(g, &rings, mul(leaf, SHELL_SHADE * 0.88), LeafCell::of(k), shell);
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);

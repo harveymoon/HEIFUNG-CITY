@@ -908,7 +908,9 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   under main at the city view; tuning the alpha cut did not bring them back). Every lobe of a grown
   crown that has a core (the main and side lobes, Base and Mid), and every conifer, also draws a far
   crown in the base mesh: the lobe's lumpy leafy ellipsoid (`lobe_rings`, shared with the core) at
-  1.0 x the lobe (the core is 0.6-0.66), six sides on five rings (48 triangles a lobe), in the cards'
+  1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
+  budget test counts them against the detail allowance, since they are collapsed wherever the
+  detail layers draw), in the cards'
   colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
@@ -918,8 +920,8 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   leaves' alpha is their sway and is taken out in the vertex shader). Being in the base mesh, the
   far cells draw it with the same rule, and the forest's far tiles use the same shell (always on).
   Green pixels (G over R and B by 10+, DC2 day 68, main 92e24f17 against fix 4, same cameras as the
-  fix-3 shots): park from 700 m -5 %, 1,100 m -8 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
-  -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -14 / -15 %.
+  fix-3 shots): park from 700 m -6 %, 1,100 m -9 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
+  -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -15 / -15 %.
   Test: `trees::tests::crowns_have_a_far_shell_the_size_of_the_crown`.
 - **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
   set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
@@ -1011,8 +1013,9 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   garden +26 / +34 %, far park +7 / +9 %**; DC2 Auto 1x +1 .. +4 %, Auto 16x +2 .. +23 %; big82 1x
   -2 .. +6 %, 16x -4 .. +7 %. Over the +10 % target: DC2 at 16x near the wooded park and garden
   (it was +10 .. +23 % in fix 3's same-round pairs, not the +4 .. +14 % best-against-best given
-  there) and the GPU-bound garden view's second round. What fix 4 adds is GPU work: each grown
-  crown's far shell (48 triangles a lobe in the base mesh, run through the vertex shader in the main
+  there) and the GPU-bound garden view's second round. (Measured with 48-triangle shells; the
+  final shells are 30 triangles, so the cost is at most this.) What fix 4 adds is GPU work: each grown
+  crown's far shell (triangles in the base mesh, run through the vertex shader in the main
   pass, the prepass and the shadow cascades even where it is collapsed), the shells drawn and
   shadowed past 300 m, and the forest's far crowns in the alpha-tested leaf material instead of the
   opaque blob (+1.9-2.0 ms at 4K on the far view; Bevy's timed passes 6.7 -> 7.6 ms at 1080p). It

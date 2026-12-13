@@ -277,6 +277,13 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
 /// facades, and a share per square metre for yards and parks.
 /// [r17-logos] Signs spell real letters now (stroke font, about 12
 /// triangles a letter where a lit block was 2): 600 more for them.
+/// [r36-trees] (fix 4) The base mesh's far-crown triangles (leaves whose
+/// three UVs are a far shell's, `trees::LeafCell::in_shell`).
+fn far_crown_triangles(g: &Geometry) -> usize {
+    let m = &g.parts[crate::surface::Surface::Leaves.index()];
+    m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| crate::trees::LeafCell::in_shell(m.uvs[i as usize]))).count()
+}
+
 fn budget(floors: u8, lot: &Lot) -> usize {
     4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
@@ -486,7 +493,12 @@ fn geometry_stays_near_its_lot() {
                     // [r4-style] The budget is the base mesh's, what is drawn
                     // from anywhere; the detail layers, drawn only near the
                     // camera, get two and a half times it again.
-                    let tris = g.base_triangle_count();
+                    // [r36-trees] (fix 4) A crown's far crown (`trees::far_shell`)
+                    // is in the base mesh but drawn only past 300 m, where the
+                    // near detail layers are gone (nearer it is collapsed in the
+                    // vertex shader): it counts against the detail allowance.
+                    let shell = far_crown_triangles(&g);
+                    let tris = g.base_triangle_count() - shell;
                     // [r20-arch] The close layer (drawn within 140 m: the
                     // dense rows' upper reveals) gets its own allowance.
                     let close = g.detail_triangle_count(crate::surface::Lod::Close);
