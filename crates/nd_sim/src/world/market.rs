@@ -1075,13 +1075,11 @@ impl World {
     }
 
     /// Where a truck can pull up at a building: its street, or for a lot
-    /// that lines a footpath, the nearest street it was given.
+    /// that lines a footpath, the nearest street it was given. [r37-traffic]
+    /// (audit #93) The lot's own street access (`lot_access`): never a
+    /// street piece that is gone.
     pub(super) fn truck_stop(&self, b: BuildingId) -> Option<(SegmentId, Vec2)> {
-        let lot = self.building_lot(b)?;
-        Some(match lot.car_segment {
-            Some(s) => (s, lot.car_point),
-            None => (lot.front_segment, lot.entrance()),
-        })
+        self.building_lot(b).and_then(|l| self.lot_access(l))
     }
 
     /// Put a truck on the road with `cargo`, from a building or the city
