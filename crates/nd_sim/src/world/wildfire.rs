@@ -135,7 +135,7 @@ impl World {
         if self.burn_at(p) > 0.15 {
             return 0.0;
         }
-        if self.roads.nearest_street(p).is_some_and(|(_, _, q)| q.distance(p) < 7.0) {
+        if self.in_way_corridor(p, 0.0) {
             return 0.0;
         }
         if lots.iter().any(|l| !crate::parks::ParkKind::wild_lot(l) && point_in_polygon(p, &l.polygon) && !l.building.is_some_and(|b| self.wild.campgrounds.contains_key(&b))) {

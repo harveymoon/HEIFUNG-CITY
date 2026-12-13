@@ -520,6 +520,17 @@ impl World {
         self.wild_field().density_wild(p, &self.wild_site(p))
     }
 
+    /// [r37-wild] (item 32) Is `p` inside the cleared corridor of its
+    /// nearest street (carriageway and pavements,
+    /// `Segment::corridor_half_width`, and [`ROAD_MARGIN`]) plus `extra`
+    /// metres: the sim's one road clearance (the renderer's trees and rocks
+    /// read the same rule, `render::ground::Corridors`). A brush fire stops
+    /// here (a flat 7 m from the centre line before, so a fire crossed a
+    /// wide avenue's pavement).
+    pub fn in_way_corridor(&self, p: Vec2, extra: f32) -> bool {
+        self.roads.nearest_street(p).is_some_and(|(sid, _, q)| q.distance(p) < self.roads.segment(sid).corridor_half_width() + ROAD_MARGIN + extra)
+    }
+
     /// The land at `p` as the wild field reads it (height over the site's
     /// low ground, water distance, slope and relief over 24 m).
     pub fn wild_site(&self, p: Vec2) -> Site {
@@ -652,6 +663,18 @@ mod tests {
         assert!(fuel(1.0, Some(LandClass::Trees)) > fuel(1.0, Some(LandClass::Crops)));
         assert_eq!(fuel(0.5, Some(LandClass::Water)), 0.0);
         assert!((fuel(0.0, None) - 0.6).abs() < 1e-6 && (fuel(1.0, None) - 0.8).abs() < 1e-6);
+    }
+
+    /// [r37-wild] (item 32) The sim's road clearance is the way's corridor
+    /// and the margin, as wide as the way is: what the fire stops at.
+    #[test]
+    fn the_road_clearance_is_the_ways_corridor() {
+        let w = town();
+        let (sid, _, _) = w.roads.nearest_street(Vec2::new(0.0, 1.0)).expect("the street");
+        let clear = w.roads.segment(sid).corridor_half_width() + ROAD_MARGIN;
+        assert!(w.in_way_corridor(Vec2::new(0.0, clear - 0.5), 0.0));
+        assert!(!w.in_way_corridor(Vec2::new(0.0, clear + 0.5), 0.0));
+        assert!(w.in_way_corridor(Vec2::new(0.0, clear + 0.5), 1.0), "and the extra");
     }
 
     /// [r35-burn] The one store: burnt ground stays burnt (snags), felled
