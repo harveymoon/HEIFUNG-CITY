@@ -284,7 +284,10 @@ impl World {
     /// sometimes round two.)
     pub(in crate::world) fn siren_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2)) -> Option<(Vec<crate::traffic::LaneId>, f32, f32)> {
         let net = &self.traffic.net;
-        let length = |r: &(Vec<crate::traffic::LaneId>, f32, f32)| r.0.iter().map(|l| net.lanes[*l as usize].length).sum::<f32>() - r.1 - net.lanes[*r.0.last().expect("a found route has lanes") as usize].length + r.2;
+        // [r37-traffic] (audit #66) Measured as every route is
+        // (`LaneNetwork::route_metres`): a lane change counted as a whole
+        // lane biased the choice against multi-lane routes.
+        let length = |r: &(Vec<crate::traffic::LaneId>, f32, f32)| net.route_metres(&r.0, r.1, r.2, crate::traffic::LANE_CHANGE_COST);
         // A point and its mirror across the street's centre line.
         let sides = |(seg, p): (SegmentId, Vec2)| -> Vec<Vec2> {
             match self.roads.nearest_street(p).filter(|(s, _, q)| *s == seg && q.distance(p) > 0.5) {
