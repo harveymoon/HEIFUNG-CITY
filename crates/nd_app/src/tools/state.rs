@@ -1150,8 +1150,6 @@ pub enum ZoneTarget {
 }
 
 impl ZoneTarget {
-    pub const PARKS: [ZoneTarget; 3] = [ZoneTarget::Beach, ZoneTarget::NaturePark, ZoneTarget::NationalPark];
-
     /// A name the API takes: a land use (`LandUse::parse`, "leisure"
     /// included), "beach", "nature" or "national_park" and their spellings.
     pub fn parse(s: &str) -> Option<ZoneTarget> {
@@ -1208,7 +1206,7 @@ mod zone_target_tests {
     /// target picked after an unzone paints (it used to keep erasing).
     #[test]
     fn zone_targets_round_trip_and_end_unzoning() {
-        let mut all: Vec<ZoneTarget> = ZoneTarget::PARKS.to_vec();
+        let mut all: Vec<ZoneTarget> = vec![ZoneTarget::Beach, ZoneTarget::NaturePark, ZoneTarget::NationalPark];
         all.extend([LandUse::Residential, LandUse::Commercial, LandUse::Industrial, LandUse::Park].map(ZoneTarget::Use));
         for z in all {
             assert_eq!(ZoneTarget::parse(z.key()), Some(z), "{}", z.key());
