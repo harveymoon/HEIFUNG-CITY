@@ -14,6 +14,12 @@ new_key_type! {
 pub const ADULT_AGE: u8 = 18;
 /// Age at which an adult retires and lives on a pension.
 pub const RETIRE_AGE: u8 = 67;
+/// [r37-people] (audit #71) From this age a young person goes about alone:
+/// talks to strangers, sees a crash and calls it in.
+pub const OUT_ALONE_AGE: u8 = 12;
+/// [r37-people] (audit #71) Grown-ups up to this age (not past it) are hale
+/// enough to crew a food truck or keep a household of the undercroft going.
+pub const HALE_UNTIL: u8 = 75;
 /// School years: children of this age go to school in the morning when one
 /// is open (see `Citizen::goes_to_school`, `world/services`).
 pub const SCHOOL_AGES: std::ops::Range<u8> = 6..ADULT_AGE;
@@ -905,6 +911,27 @@ impl Citizen {
 
     pub fn stage(&self) -> LifeStage {
         LifeStage::of_age(self.age)
+    }
+
+    /// [r37-people] (audit #71) Grown up (working age or retired).
+    pub fn is_adult(&self) -> bool {
+        self.age >= ADULT_AGE
+    }
+
+    /// [r37-people] (audit #71) Of working age: grown up, not yet retired.
+    pub fn is_working_age(&self) -> bool {
+        self.stage() == LifeStage::Adult
+    }
+
+    /// [r37-people] (audit #71) Old enough to go about alone
+    /// ([`OUT_ALONE_AGE`]).
+    pub fn out_alone(&self) -> bool {
+        self.age >= OUT_ALONE_AGE
+    }
+
+    /// [r37-people] (audit #71) A grown-up still hale ([`HALE_UNTIL`]).
+    pub fn is_hale_adult(&self) -> bool {
+        self.is_adult() && self.age < HALE_UNTIL
     }
 
     /// Only adults take jobs.

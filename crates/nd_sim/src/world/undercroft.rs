@@ -400,7 +400,7 @@ impl World {
             if home.center.distance(bay.pos) > REACH {
                 continue;
             }
-            let adult = hh.members.iter().filter_map(|m| self.citizens.get(*m)).any(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 75);
+            let adult = hh.members.iter().filter_map(|m| self.citizens.get(*m)).any(|c| c.is_hale_adult());
             if !adult {
                 continue;
             }
@@ -548,7 +548,7 @@ impl World {
                 let until = tick + (end - start) * 60;
                 let Some(hh) = self.households.get(*hid) else { continue };
                 let who = hh.members.iter().copied().find(|m| {
-                    self.citizens.get(*m).is_some_and(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 75 && !c.asleep && matches!(c.activity, Activity::AtHome | Activity::Idle) && c.inside.is_none_or(|b| Some(b) == hh.home))
+                    self.citizens.get(*m).is_some_and(|c| c.is_hale_adult() && !c.asleep && matches!(c.activity, Activity::AtHome | Activity::Idle) && c.inside.is_none_or(|b| Some(b) == hh.home))
                 });
                 let Some(cid) = who else { continue };
                 let thought = match bay.use_ {

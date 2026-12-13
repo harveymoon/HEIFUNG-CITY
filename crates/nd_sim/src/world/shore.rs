@@ -541,7 +541,7 @@ impl World {
         for (id, c) in self.citizens.iter() {
             if let Activity::Sitting { park, at } = c.activity {
                 if let Some(b) = self.shore.beach_anchor(park) {
-                    sitting.push((b, id, at, c.age >= 18));
+                    sitting.push((b, id, at, c.is_adult()));
                 }
             }
         }

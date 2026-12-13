@@ -547,7 +547,7 @@ impl World {
             .members
             .iter()
             .filter_map(|m| self.citizens.get(*m).map(|c| (*m, c)))
-            .filter(|(_, c)| c.age >= 18 && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.15)
+            .filter(|(_, c)| c.is_adult() && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.15)
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Visiting(_)))
             .filter(|(_, c)| mooring != Mooring::Home || c.inside == Some(dock))
             .filter(|(_, c)| {

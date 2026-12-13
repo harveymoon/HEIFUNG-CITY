@@ -130,7 +130,7 @@ impl World {
     /// pools every pocket into it first, so pockets alone never qualified.
     pub(in crate::world) fn loans(&mut self) {
         let tick = self.clock.tick;
-        let broke: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.age >= 18) && self.loan_purse(*id).is_some_and(|p| p.1 < -10.0)).collect();
+        let broke: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.is_adult()) && self.loan_purse(*id).is_some_and(|p| p.1 < -10.0)).collect();
         for id in broke {
             // A household member may already have borrowed for it.
             let Some((own_hh, purse)) = self.loan_purse(id) else { continue };

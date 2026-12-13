@@ -196,7 +196,7 @@ impl World {
             .members
             .iter()
             .filter_map(|m| self.citizens.get(*m))
-            .filter(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 75)
+            .filter(|c| c.is_hale_adult())
             .map(|c| self.work_shift(c))
             .collect();
         if shifts.is_empty() || shifts.iter().any(|s| s.is_none()) {
@@ -392,7 +392,7 @@ impl World {
         let mut best: Option<(u8, CitizenId)> = None;
         for &m in &hh.members {
             let Some(c) = self.citizens.get(m) else { continue };
-            if c.age < crate::citizens::ADULT_AGE || c.age >= 75 || self.food_trucks.crewed_by(m).is_some() || self.economy.crews.drivers.values().any(|d| *d == m) {
+            if !c.is_hale_adult() || self.food_trucks.crewed_by(m).is_some() || self.economy.crews.drivers.values().any(|d| *d == m) {
                 continue;
             }
             // Not on the move (in a car, on a bus or a train) and not at a
@@ -1165,7 +1165,7 @@ impl World {
                     if self.truck_stop(home).is_none() {
                         continue;
                     }
-                    let adults: Vec<&crate::citizens::Citizen> = h.members.iter().filter_map(|m| self.citizens.get(*m)).filter(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 65).collect();
+                    let adults: Vec<&crate::citizens::Citizen> = h.members.iter().filter_map(|m| self.citizens.get(*m)).filter(|c| c.is_working_age()).collect();
                     if adults.is_empty() {
                         continue;
                     }
@@ -1179,7 +1179,7 @@ impl World {
             }
         };
         let home = self.households[hh].home.ok_or("the household has no home")?;
-        let operator = self.households[hh].members.iter().copied().filter(|m| self.citizens.get(*m).is_some_and(|c| c.age >= crate::citizens::ADULT_AGE && c.age < 65)).min_by_key(|m| (self.citizens[*m].work.is_some(), slotmap::Key::data(m).as_ffi()));
+        let operator = self.households[hh].members.iter().copied().filter(|m| self.citizens.get(*m).is_some_and(|c| c.is_working_age())).min_by_key(|m| (self.citizens[*m].work.is_some(), slotmap::Key::data(m).as_ffi()));
         let family = self.households[hh].members.iter().filter_map(|m| self.citizens.get(*m)).next().map(|c| c.name.rsplit(' ').next().unwrap_or(&c.name).to_string()).unwrap_or_else(|| "Corner".into());
         self.transfer(Account::Household(hh), Account::Outside, TRUCK_DEPOSIT, Kind::Cars);
         self.food_trucks.numbered += 1;

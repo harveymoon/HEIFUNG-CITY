@@ -88,10 +88,10 @@ fn pair_key(a: u64, b: u64) -> u64 {
 /// Two people of an age to talk: adults with anyone grown, teenagers with
 /// those near their own age; no small children.
 fn may_talk(a: &Citizen, b: &Citizen) -> bool {
-    if a.age < 12 || b.age < 12 {
+    if !a.out_alone() || !b.out_alone() {
         return false;
     }
-    if a.age < 18 || b.age < 18 {
+    if !a.is_adult() || !b.is_adult() {
         return (a.age as i32 - b.age as i32).abs() <= 4;
     }
     true
