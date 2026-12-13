@@ -273,6 +273,12 @@ impl World {
                     LifeStage::Retiree => (None, PENSION),
                     // [r34-builders] The first grown-up of a household comes
                     // for a contractor's post while there are any.
+                    // [r37-merge] A newcomer here to study (`life::arrives_studying`)
+                    // takes no job, post or share of the free jobs: part-time pay,
+                    // as a child of the town who studies on has. (They were picked
+                    // a job they then did not take: the free jobs counted for them
+                    // went to nobody, and the next arrivals came jobless.)
+                    LifeStage::Adult if crate::life::arrives_studying(age, seed) => (None, GIG_INCOME * crate::life::STUDY_PAY),
                     LifeStage::Adult if builder_posts > 0 && taken.is_empty() && self.contractor_hiring(None).is_some() => {
                         builder_posts -= 1;
                         let job = self.contractor_hiring(None);
@@ -383,8 +389,7 @@ impl World {
                 let id = self.citizens.insert(citizen);
                 self.households[hid].members.push(id);
                 self.buildings[home].residents.push(id);
-                // [r37-people] (audit #7) A newcomer here to study takes no job.
-                if let Some(job) = job.filter(|_| self.citizens[id].can_work()) {
+                if let Some(job) = job {
                     if self.buildings.get(job).is_some_and(|b| b.free_jobs() > 0) {
                         self.assign_job(id, job);
                         if self.is_builder(id) {

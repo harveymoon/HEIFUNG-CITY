@@ -71,6 +71,15 @@ pub fn studies_on(seed: u64) -> bool {
     crate::hash::unit(crate::hash::mix(seed ^ STUDY_SALT, 18)) < STUDY_SHARE
 }
 
+/// [r37-merge] Whether a newcomer of `age` with `seed` comes to town
+/// studying: a grown-up under [`STUDY_UNTIL`] who [`studies_on`]. Asked
+/// before they are picked a job (immigration) and when they are made
+/// (`Citizen::newcomer` sets `studies_until` by it), so a studying
+/// newcomer is never counted on a job, a builder's post or a wage.
+pub fn arrives_studying(age: u8, seed: u64) -> bool {
+    (crate::citizens::ADULT_AGE..STUDY_UNTIL).contains(&age) && studies_on(seed)
+}
+
 /// Ages a grown child moves out of the family home at.
 pub const MOVE_OUT_AGES: std::ops::RangeInclusive<u8> = 18..=34;
 

@@ -858,7 +858,7 @@ impl Citizen {
             born_day: None,
             // [r37-people] (audit #7) A newcomer of student age may be
             // studying, as a child of the town coming of age would be.
-            studies_until: if (ADULT_AGE..crate::life::STUDY_UNTIL).contains(&age) && crate::life::studies_on(seed) { crate::life::STUDY_UNTIL } else { 0 },
+            studies_until: if crate::life::arrives_studying(age, seed) { crate::life::STUDY_UNTIL } else { 0 },
             parents: Vec::new(),
             stress: Default::default(),
         }
