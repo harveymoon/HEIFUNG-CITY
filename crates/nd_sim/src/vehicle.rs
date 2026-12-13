@@ -890,9 +890,38 @@ pub enum VehicleRole {
     Military,
 }
 
+/// [r37-traffic] (audit #20) What a vehicle counts as on the map layers,
+/// the remote report and the traffic history: one answer from its role
+/// (`VehicleRole::display_class`), not guessed from bus, cargo and siren.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DisplayClass {
+    /// A car: a household's, a cab, through traffic, a fan's, a convoy's.
+    Car,
+    Bus,
+    /// A lorry or a work truck: freight, garbage, tow and recovery, the
+    /// military's, a business's van, a food truck.
+    Truck,
+    /// A fire engine, police car or ambulance.
+    Emergency,
+    /// A city vehicle: a parking patrol, one leaving town.
+    Service,
+}
+
 impl VehicleRole {
     pub fn is_unset(&self) -> bool {
         *self == VehicleRole::Unset
+    }
+
+    /// [r37-traffic] (audit #20) What it counts as (`DisplayClass`). The
+    /// app reads `World::vehicle_role(id).display_class()`.
+    pub fn display_class(self) -> DisplayClass {
+        match self {
+            VehicleRole::Bus => DisplayClass::Bus,
+            VehicleRole::Emergency => DisplayClass::Emergency,
+            VehicleRole::Lorry | VehicleRole::Garbage | VehicleRole::Tow | VehicleRole::Recovery | VehicleRole::Military | VehicleRole::Van | VehicleRole::FoodTruck => DisplayClass::Truck,
+            VehicleRole::Patrol | VehicleRole::CityOut => DisplayClass::Service,
+            VehicleRole::Unset | VehicleRole::Other | VehicleRole::Private | VehicleRole::Taxi | VehicleRole::Through | VehicleRole::Convoy | VehicleRole::Fugitive | VehicleRole::Airport | VehicleRole::Fan | VehicleRole::MotoPack => DisplayClass::Car,
+        }
     }
 
     /// A short machine name, for the remote API (`car_kind`).
