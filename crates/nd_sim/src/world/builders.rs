@@ -265,11 +265,36 @@ impl World {
 
     /// [r34-builders] How fast site `bid` goes now: the hands at work on it
     /// (`builders::hands_pace`: none, it stands still; a full crew, the
-    /// pace it was always built at) times its contract's pace (a firm from
-    /// out of town is slower, `Construction::pace`).
+    /// pace it was always built at) times the site's own pace
+    /// ([`World::site_factor`]). [r37-econ] (audit item 22) The one pace:
+    /// the tick, the inspector and the ETA all read it.
     pub fn site_pace(&self, bid: BuildingId) -> f32 {
+        self.site_pace_with(bid, self.has_local_trade())
+    }
+
+    /// [`World::site_pace`] with the town's trade known (`has_local_trade`).
+    pub(in crate::world) fn site_pace_with(&self, bid: BuildingId, local_trade: bool) -> f32 {
+        if !self.buildings.get(bid).is_some_and(|b| b.construction.is_some()) {
+            return 0.0;
+        }
+        bld::hands_pace(self.site_hands(bid)) * self.site_factor(bid, local_trade)
+    }
+
+    /// [r37-econ] (audit item 22) Site `bid`'s pace with a full crew on it:
+    /// carried up the steps by hand ([`super::construction::CARRY_PACE`]),
+    /// times its firm's pace (`Construction::firm_pace`).
+    pub fn site_factor(&self, bid: BuildingId, local_trade: bool) -> f32 {
         let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return 0.0 };
-        bld::hands_pace(self.site_hands(bid)) * c.pace() * self.outside_pace(bid, self.has_local_trade())
+        let carry = if self.site_carried(bid) { super::construction::CARRY_PACE } else { 1.0 };
+        carry * c.firm_pace(local_trade)
+    }
+
+    /// [r37-econ] (audit item 22) Working hours left on site `bid` at its
+    /// own pace with a full crew (carrying and the firm counted), for the
+    /// inspector's "done about".
+    pub fn site_work_hours_left(&self, bid: BuildingId) -> f32 {
+        let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return 0.0 };
+        c.work_hours_left() / self.site_factor(bid, self.has_local_trade()).max(0.01)
     }
 
     /// [r34-builders] Is there a building trade in town (a contractor
@@ -277,14 +302,6 @@ impl World {
     /// new town with none is built by them at the full pace.
     pub fn has_local_trade(&self) -> bool {
         self.buildings.values().any(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
-    }
-
-    /// [r34-builders] A firm from out of town's pace on a market site once
-    /// the town has a trade of its own (its city sites: `Construction::pace`).
-    pub fn outside_pace(&self, bid: BuildingId, local_trade: bool) -> f32 {
-        let c = self.buildings.get(bid).and_then(|b| b.construction.as_ref());
-        let outside = c.is_some_and(|c| c.civic.is_none() && c.contract.as_ref().is_some_and(|k| k.local().is_none()));
-        if outside && local_trade { Construction::OUT_OF_TOWN_PACE } else { 1.0 }
     }
 
     // ── tendering ───────────────────────────────────────────────────────────
@@ -296,7 +313,8 @@ impl World {
         let Some(c) = &b.construction else { return (0.0, 0.0) };
         // The whole bill (every stage) at the estimate's price.
         let materials = crate::catalogue::bill_value(&self.site_bill(bid)) * bld::MATERIAL_ESTIMATE;
-        let labour = Construction::crew(b.floors) as f32 * c.days * Building::SITE_WAGE * bld::LABOUR_SHARE;
+        // [r37-econ] (audit item 22) One crew a site, as hired.
+        let labour = bld::CREW_SIZE as f32 * c.days * Building::SITE_WAGE * bld::LABOUR_SHARE;
         // [r19-flagsS] (FL15) Carried up the steps by hand: the crew is on
         // it a quarter longer.
         let labour = if self.site_carried(bid) { labour / super::construction::CARRY_PACE } else { labour };

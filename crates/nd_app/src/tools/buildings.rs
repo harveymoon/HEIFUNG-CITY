@@ -484,7 +484,7 @@ pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: Str
             // [r19-fix7] GR7: an out-of-town firm works at 0.75 pace; with
             // no contract let yet, quote that pace when no builder is in town.
             let outside = match &c.contract {
-                Some(_) => c.pace() < 1.0,
+                Some(_) => c.firm_pace(false) < 1.0,
                 None => c.civic.is_some() && !world.buildings.keys().any(|b| world.is_contractor(b)),
             };
             let days = c.days / if outside { nd_sim::buildings::Construction::OUT_OF_TOWN_PACE } else { 1.0 };

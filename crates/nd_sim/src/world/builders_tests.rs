@@ -111,7 +111,7 @@ fn with_no_crew_free_the_job_goes_to_a_firm_from_out_of_town_at_a_markup() {
     assert!(!name.is_empty());
     let (materials, labour) = w.job_estimate(a);
     assert!((k.price - (materials + labour * crate::builders::OUT_OF_TOWN_MARKUP)).abs() < 1.0);
-    assert_eq!(w.buildings[a].jobs, Construction::crew(w.buildings[a].floors), "its labourers are hired at the gate");
+    assert_eq!(w.buildings[a].jobs, crate::builders::CREW_SIZE, "its labourers are hired at the gate");
     // [r34-builders] A contractor with one crew takes one job (one crew a
     // site); the next goes out of town.
     let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 3);

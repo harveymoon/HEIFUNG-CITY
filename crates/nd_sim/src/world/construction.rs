@@ -147,7 +147,7 @@ impl World {
             // [r19-flagsS] (FL15) Carried up the steps: slower.
             // [r34-builders] And at the pace of the hands at work on it now:
             // a site with no crew on it stands still.
-            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 } * crate::builders::hands_pace(self.site_hands(bid)) * self.outside_pace(bid, local_trade);
+            let pace = self.site_pace_with(bid, local_trade);
             let (order, waiting, before, after) = {
                 let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
                 let before = c.progress;
@@ -1342,7 +1342,7 @@ mod tests {
         }
         let c = w.buildings[bid].construction.as_ref().expect("then a building site");
         assert!(c.deliveries <= 1, "parts are ordered once the lot is clear");
-        assert_eq!(w.buildings[bid].jobs, Construction::crew(w.buildings[bid].floors), "the building crew replaces the wrecking crew");
+        assert_eq!(w.buildings[bid].jobs, crate::builders::CREW_SIZE, "the building crew replaces the wrecking crew");
         run_until(&mut w, 15 * 1440, |w| w.buildings[bid].construction.is_none());
         let b = &w.buildings[bid];
         assert!(b.construction.is_none() && b.homes > 0, "and the new building opens");

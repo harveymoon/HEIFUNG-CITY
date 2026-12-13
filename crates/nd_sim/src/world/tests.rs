@@ -938,7 +938,7 @@ fn buildings_go_up_over_days_and_people_move_in_after() {
         assert_eq!(c.progress, 0.0);
         assert!((c.days - Construction::days_for(floors, tier)).abs() < 1e-6 && c.days >= 1.0);
         assert_eq!(b.homes, 0, "nobody can live on a site");
-        assert_eq!(b.jobs, Construction::crew(floors), "the crew is the only work here");
+        assert_eq!(b.jobs, crate::builders::CREW_SIZE, "the crew is the only work here");
         assert!(b.wage() > 0.0, "labourers are paid");
         assert_eq!(b.parking_capacity, 0);
     }
@@ -1071,7 +1071,7 @@ fn a_site_waits_for_its_materials_and_resumes_on_delivery() {
     let b = &w.buildings[id];
     assert!(b.construction.is_none());
     assert_eq!((b.homes, b.jobs), planned);
-    assert!(b.jobs > 0 && b.jobs != Construction::crew(b.floors));
+    assert!(b.jobs > 0 && b.jobs != crate::builders::CREW_SIZE);
 }
 
 #[test]

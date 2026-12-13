@@ -174,7 +174,7 @@ fn a_shop_under_construction_hires_only_its_crew_and_serves_nobody() {
     freeze(&mut w, shop);
     let b = &w.buildings[shop];
     assert!(b.business().is_some() && !b.operating());
-    assert_eq!(b.jobs, Construction::crew(b.floors), "a site's only jobs are the crew's");
+    assert_eq!(b.jobs, crate::builders::CREW_SIZE, "a site's only jobs are the crew's");
     assert!(!b.takes_customers() && !(0..24).any(|h| b.serves_at(h)), "a site serves nobody");
     for _ in 0..40 {
         if let Some(j) = w.pick_job() {

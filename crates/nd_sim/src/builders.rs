@@ -135,6 +135,19 @@ pub fn hands_pace(hands: u16) -> f32 {
     (hands as f32 / CREW_SIZE as f32).min(MAX_PACE)
 }
 
+/// [r37-econ] (audit item 22) The one out-of-town rule: a firm from out of
+/// town (`outside`) works at [`crate::buildings::Construction::OUT_OF_TOWN_PACE`]
+/// on one of the city's own sites (`city_site`), and on any other site or
+/// ground clean-up once the town has a building trade of its own
+/// (`local_trade`); a new town with none is built by them at the full pace.
+pub fn firm_pace(outside: bool, city_site: bool, local_trade: bool) -> f32 {
+    if outside && (city_site || local_trade) {
+        crate::buildings::Construction::OUT_OF_TOWN_PACE
+    } else {
+        1.0
+    }
+}
+
 /// Crews a contractor with `staff` workers runs.
 pub fn crews(staff: usize) -> u16 {
     let n = (staff as u16) / CREW_SIZE;
@@ -329,5 +342,27 @@ mod tests {
         assert_eq!(b.yesterday().map(|d| d.day), Some(3));
         assert_eq!(b.let_local_total, 2);
         assert_eq!(b.today, BuildersDay::default());
+    }
+}
+
+#[cfg(test)]
+mod firm_pace_tests {
+    use super::*;
+    use crate::buildings::Construction;
+
+    /// [r37-econ] (audit item 22) The one out-of-town rule: slower on the
+    /// city's own sites always, on other sites and clean-ups only once the
+    /// town has a trade of its own; a firm in town never.
+    #[test]
+    fn one_out_of_town_pace() {
+        let slow = Construction::OUT_OF_TOWN_PACE;
+        assert_eq!(firm_pace(true, true, false), slow);
+        assert_eq!(firm_pace(true, true, true), slow);
+        assert_eq!(firm_pace(true, false, true), slow);
+        assert_eq!(firm_pace(true, false, false), 1.0);
+        assert_eq!(firm_pace(false, true, true), 1.0);
+        assert_eq!(firm_pace(false, false, true), 1.0);
+        // One crew a site: a full crew is the pace a site was always built at.
+        assert_eq!(hands_pace(CREW_SIZE), 1.0);
     }
 }

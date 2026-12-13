@@ -97,7 +97,7 @@ impl World {
     /// stalls as if every truck came now.
     pub fn site_opens_day(&self, id: BuildingId) -> Option<u64> {
         let c = self.buildings.get(id)?.construction.as_ref()?;
-        let left = (1.0 - c.progress).max(0.0) * c.days / c.pace();
+        let left = (1.0 - c.progress).max(0.0) * c.days / self.site_factor(id, self.has_local_trade()).max(0.01);
         Some(self.clock.day() + left.ceil() as u64)
     }
 

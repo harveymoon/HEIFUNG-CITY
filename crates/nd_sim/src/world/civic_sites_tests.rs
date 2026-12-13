@@ -67,7 +67,7 @@ fn a_placed_clinic_covers_nothing_until_built_and_the_treasury_pays_once() {
     let b = &w.buildings[clinic];
     let site = b.construction.as_ref().expect("a building site, not open at once");
     assert!(site.civic.is_some_and(|p| p.jobs == ServiceKind::Health.jobs(Tier::Low)), "it keeps the staff it opens with");
-    assert!(!b.operating() && b.jobs <= Construction::crew(b.floors), "only the crew works there");
+    assert!(!b.operating() && b.jobs <= crate::builders::CREW_SIZE, "only the crew works there");
     assert!(w.is_civic_site(clinic) && w.civic_sites() == vec![clinic]);
     assert!(w.site_opens_day(clinic).is_some_and(|d| d >= w.clock.day() + 1));
     w.refresh_coverage();
