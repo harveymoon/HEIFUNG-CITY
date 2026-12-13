@@ -164,8 +164,7 @@ impl World {
 
     /// Are campfires lit now (the evening, no ban)?
     pub fn campfire_hour(&self) -> bool {
-        let h = self.clock.hour() as u8;
-        (h >= wd::FIRE_FROM || h < wd::FIRE_OUT) && !self.wild.ban
+        wd::evening_fire_lit(wd::OpenFire::Campfire, self.clock.hour() as f32, self.wild.ban)
     }
 
     /// Recount the pitches taken at every campground (`Wild::taken`).

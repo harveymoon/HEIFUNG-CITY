@@ -54,9 +54,35 @@ pub const JOBS: u16 = 2;
 pub const PATH_REACH: f32 = 8.0;
 /// Locals who think of camping live within this of it (metres): a drive.
 pub const CATCHMENT: f32 = 9_000.0;
-/// The campfire burns from this hour to [`FIRE_OUT`] (the next day).
-pub const FIRE_FROM: u8 = 19;
-pub const FIRE_OUT: u8 = 1;
+/// [r37-wild] (item 43) An evening fire out in the open: a campground's
+/// campfires or a beach's bonfire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenFire {
+    Campfire,
+    Bonfire,
+}
+
+/// Evening fires are lit from this hour (of the day).
+pub const FIRE_FROM: f32 = 19.0;
+
+impl OpenFire {
+    /// Hours it burns from [`FIRE_FROM`]: campfires until 01:00, a beach's
+    /// bonfire until 23:30 (`shore::beach_nightfall` sends its group home).
+    pub fn burns_for(self) -> f32 {
+        match self {
+            OpenFire::Campfire => 6.0,
+            OpenFire::Bonfire => 4.5,
+        }
+    }
+}
+
+/// [r37-wild] (item 43) The one rule for an evening fire: is a fire of
+/// `kind` lit at `hour` (of the day, fractional) with the day's campfire
+/// ban `ban` (`Wild::ban`)? None on a ban day, beach bonfires too (they
+/// burnt through the ban before, with their own hours).
+pub fn evening_fire_lit(kind: OpenFire, hour: f32, ban: bool) -> bool {
+    !ban && (hour - FIRE_FROM).rem_euclid(24.0) < kind.burns_for()
+}
 
 /// One pitch: where, which way it faces, and whether it is a camper-van
 /// pitch (gravel pad) or a tent pitch.
@@ -275,6 +301,23 @@ pub const ESCAPE_CHANCE: f32 = 0.004;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r37-wild] (item 43) One rule lights campfires and beach bonfires:
+    /// from 19:00, the bonfire out at 23:30 and the campfires at 01:00,
+    /// and neither on a fire-ban day.
+    #[test]
+    fn evening_fires_share_their_hours_and_the_ban() {
+        use OpenFire::*;
+        for kind in [Campfire, Bonfire] {
+            assert!(!evening_fire_lit(kind, 18.9, false));
+            assert!(evening_fire_lit(kind, 19.0, false));
+            assert!(evening_fire_lit(kind, 23.0, false));
+            assert!(!evening_fire_lit(kind, 21.0, true), "{kind:?} on a ban day");
+            assert!(!evening_fire_lit(kind, 12.0, false));
+        }
+        assert!(!evening_fire_lit(Bonfire, 23.5, false));
+        assert!(evening_fire_lit(Campfire, 0.0, false) && !evening_fire_lit(Campfire, 1.0, false));
+    }
 
     #[test]
     fn risk_rises_with_heat_drought_and_wind() {
