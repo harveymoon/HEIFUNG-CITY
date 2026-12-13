@@ -284,6 +284,13 @@ fn far_crown_triangles(g: &Geometry) -> usize {
     m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| crate::trees::LeafCell::in_shell(m.uvs[i as usize]))).count()
 }
 
+/// [r36-trees] (fix 5) The far-crown triangles a lot may have: a dense
+/// wood's worth (a grown crown is three to five 30-triangle lobes, crowns
+/// about 6 m apart) over its area, and a few crowns on any lot.
+fn far_crown_budget(lot: &Lot) -> usize {
+    600 + (polygon_area(&lot.polygon).abs() * 3.0) as usize
+}
+
 fn budget(floors: u8, lot: &Lot) -> usize {
     4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
@@ -480,6 +487,7 @@ fn geometry_stays_near_its_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
     let mut worst: Vec<(f32, String)> = Vec::new();
+    let mut shell_worst = (0.0f32, 0usize, 0usize);
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
         assert!(lots.len() > 10, "{lu:?}: {} lots", lots.len());
@@ -498,6 +506,15 @@ fn geometry_stays_near_its_lot() {
                     // near detail layers are gone (nearer it is collapsed in the
                     // vertex shader): it counts against the detail allowance.
                     let shell = far_crown_triangles(&g);
+                    // [r36-trees] (fix 5) And they have their own cap, so an
+                    // oversized park's far crowns cannot grow unseen (their
+                    // vertices are transformed wherever the lot is drawn).
+                    let area = polygon_area(&lot.polygon).abs();
+                    let k = shell as f32 / far_crown_budget(lot) as f32;
+                    if k > shell_worst.0 {
+                        shell_worst = (k, shell, area as usize);
+                    }
+                    assert!(shell <= far_crown_budget(lot), "{style:?} {lu:?} lot {li}: {shell} far-crown triangles, over {} (area {area:.0} m2)", far_crown_budget(lot));
                     let tris = g.base_triangle_count() - shell;
                     // [r20-arch] The close layer (drawn within 140 m: the
                     // dense rows' upper reveals) gets its own allowance.
@@ -515,6 +532,7 @@ fn geometry_stays_near_its_lot() {
             }
         }
     }
+    eprintln!("far crowns: worst {:.2} of the cap ({} triangles on {} m2)", shell_worst.0, shell_worst.1, shell_worst.2);
     worst.sort_by(|a, b| b.0.total_cmp(&a.0));
     // One line per style: its worst case and how many lots it fails on.
     let mut seen: Vec<String> = Vec::new();

@@ -543,8 +543,16 @@ fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: 
         // close lobes): no daylight through the middle of a grown crown, and the
         // gaps between the cards read as its depth.
         // (The main lobe's in the base mesh, the others' from Mid on.)
-        // (A bush's cards are dense enough on their own.)
-        if matches!(lb.band, Lod::Base | Lod::Mid) && cell != LeafCell::Shrub {
+        // [r36-trees] (fix 5) A bush's main lobe too: its cards alone were
+        // loose flakes over the lawn (review r36-trees fix 4 re-review, A).
+        if cell == LeafCell::Shrub {
+            // (One cheap clump, five sides on four rings, 0.8 x the lobe,
+            // and no far crown: a lot's bushes are many and small.)
+            if li == 0 {
+                let (rings, c) = lobe_rings(lb, 0.8, span.0, 5, &SHELL_RINGS);
+                leafy_core(g, &rings, mul(leaf, 0.6 * lb.shade), cell, c);
+            }
+        } else if matches!(lb.band, Lod::Base | Lod::Mid) {
             let cb = if lb.band == Lod::Base && li > 0 { Lod::Mid } else { lb.band };
             g.lod(cb, |g| lobe_core(g, lb, cell, leaf, span.0));
             // [r36-trees] (fix 4) And the lobe's far crown (base mesh: far
@@ -661,7 +669,10 @@ fn lobe_shell(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor
 /// [r36-trees] (fix 4) How far out of a lobe its far crown reaches, and
 /// how light it is against the leaf colour (the cards' mean shade over
 /// the crown: `crown_cards`' 0.74-1.04 low to high, 0.72-1.0 deep to out).
-const SHELL_K: f32 = 1.04;
+/// [r36-trees] (fix 5) 0.94 x the lobe (was 1.04): once the atlas was
+/// sampled right the shell is solid all over, and at 1.04 the far parks
+/// stood 18-28 % greener than main's crowns.
+const SHELL_K: f32 = 0.94;
 const SHELL_SHADE: f32 = 1.0;
 
 /// The heights of a core's rings and a far crown's (-1 the lobe's
@@ -888,10 +899,15 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
     // a spruce's middle).
     {
         let ring = |yy: f32, rr: f32| -> Vec<Vec3> { (0..6).map(|i| { let a = i as f32 * TAU / 6.0; Vec3::new(w.x + a.cos() * rr, yy, w.y + a.sin() * rr) }).collect() };
-        let rings = [ring(base_y, canopy * 0.42), ring(base_y + (y + h - base_y) * 0.55, canopy * 0.28), ring(y + h * 0.97, 0.05)];
-        leafy_core(g, &rings, mul(leaf, 0.5), LeafCell::Conifer, (crown.0, canopy * 0.5, crown.2));
+        // [r36-trees] (fix 5) A spruce's cone, not a cypress's column: the
+        // core 0.55 x the crown at its foot (was 0.42: once the atlas drew
+        // it, a slim dark pillar under the tiers; wider, a smooth cone hid
+        // the branches), the far crown out to where the lowest tier's
+        // branches reach.
+        let rings = [ring(base_y, canopy * 0.55), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.33), ring(y + h * 0.97, 0.05)];
+        leafy_core(g, &rings, mul(leaf, 0.4), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2));
         // [r36-trees] (fix 4) Its far crown: the cone the tiers make.
-        let rings = [ring(base_y, canopy * 0.85), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.55), ring(y + h * 0.97, 0.05)];
+        let rings = [ring(base_y, canopy * 0.95), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.58), ring(y + h * 0.97, 0.05)];
         far_shell(g, &rings, mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2));
     }
     for k in 0..tiers {
@@ -905,11 +921,13 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
             let kb = (k as u64) * 40 + b as u64;
             let a = rot + (b as f32 + 0.3 * (r(100 + kb) - 0.5)) * TAU / nb as f32;
             let dir = Vec3::new(a.cos(), 0.0, a.sin());
-            let reach_len = rr * (0.95 + 0.15 * r(200 + kb));
+            // [r36-trees] (fix 5) Out past the core, wide: a branch's
+            // needles fill the middle third of its cell only.
+            let reach_len = rr * (1.1 + 0.15 * r(200 + kb));
             let droop = -0.28 - 0.2 * r(300 + kb);
             let reach = (dir + Vec3::Y * droop).normalize();
             let foot = Vec3::new(w.x, y0 + 0.3 * rr * r(400 + kb), w.y) - dir * 0.15;
-            let wide = (reach_len * 0.62).max(0.5);
+            let wide = (reach_len * 0.8).max(0.6);
             let flat = Vec3::Y.cross(dir).normalize();
             let shade = (0.7 + 0.3 * (1.0 - t * 0.5)) * (0.9 + 0.2 * r(500 + kb));
             let col = mul(leaf, shade);

@@ -902,7 +902,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   straight-edged sliver), and the near-whole 0.03 step is off in a sun's shadow cascade (coarse
   texels made every card a few texels there: card-shaped blocky shadows at 60-150 m; the far crowns
   cast the far shadows).
-- **Far crowns** (fix 4, `trees::far_shell`, `foliage::SHELL_AT`): past the card bands a crown's
+- **Far crowns** (fix 4, `trees::far_shell`, `foliage::shell_band`): past the card bands a crown's
   cards are a few pixels each and cannot hold its mass: with the plants' places right (fix 3), park,
   lot and street trees from ~400 m out and in far cells drew as thin dark wisps (green pixels 24-31 %
   under main at the city view; tuning the alpha cut did not bring them back). Every lobe of a grown
@@ -914,7 +914,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
-  `SHELL_AT` (300 m from the eye, as the crossfade measures), dithered in over +-50 m with the
+  300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
   moving noise (fixed in shadow cascades); nearer, its vertices are collapsed and cost no fragments.
   The flag rides to the fragment in the vertex colour's alpha (`shell_mark`/`shell_drop`; the
   leaves' alpha is their sway and is taken out in the vertex shader). Being in the base mesh, the
@@ -923,6 +923,31 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   fix-3 shots): park from 700 m -6 %, 1,100 m -9 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
   -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -15 / -15 %.
   Test: `trees::tests::crowns_have_a_far_shell_the_size_of_the_crown`.
+- **The atlas is sampled unscaled** (fix 5, `foliage::tune`): the leaves' material was made like
+  every texture set's (`materials::surface_material`), whose `uv_transform` scales by
+  (1 / tile, 1 / (tile x aspect)): (1, 2) on the 2:1 foliage atlas. Every leaf card drew two atlas
+  cells squashed into one (a spruce's branch at half its width, half an oak spray beside it: bare
+  spines with a few needle cards), and every core and far crown sampled its cell's solid patch at
+  twice its v: the conifer's (2 texels on the twig) fell on empty atlas, so no spruce or pine had a
+  core or a far crown at any distance, and the broadleaf cores were holed. The leaves' transform is
+  the identity now (test `foliage::tests::leaves_sample_the_atlas_unscaled`; the solid-patch test
+  reads the atlas at the UVs as made). With the crowns drawn as built: the conifer's core is a cone
+  0.55 x its crown at the foot (was 0.42) and its far crown 0.95 (was 0.85), its branch cards
+  1.1-1.25 x the tier's reach and 0.8 x as wide (the needles fill the middle of their cell); a
+  bush's main lobe has a cheap core (five sides on four rings, 0.8 x the lobe; loose flakes
+  before); a lobe's far crown is 0.94 x the lobe (1.04 overshot main by 18-28 % green once solid).
+- **The far crown's fade is the cards' fade** (fix 5, `foliage::shell_band`): the shell dissolves
+  in linearly over the Near band's own fade (256-320 m, measured from the LOD camera as Bevy's
+  visibility range is, `view.lod_view_world_position`), with the same moving dither, drawn where
+  the cards are dropped (`shell_drop` keeps dither < fade, `range_drop` drops dither < level), so
+  the two sum to one crown across the band (it came in over 250-350 m before: 250-400 m thinned
+  13-19 %). `lod.w` of the foliage uniform is unused.
+- Green pixels after fix 5 (DC2 day 68, main 92e24f17, same cameras, 1080p High, 16:30): the
+  waterfront park (look_at -460,-420, pitch 0.4) from 250 m -9 %, 450 m -1 %, 650 m +17 %; the f4
+  park views from 300 m +2 %, 450 m +1 %, 700 m +9 %, 1,100 m +3 %, 1,500 m +25 %, the wide view
+  +24 % (the far woods read a little brighter green than main's, not thinner; by eye the same
+  clumps). The lots' far crowns have their own cap in `buildings::tests::geometry_stays_near_its_lot`
+  (`far_crown_budget`: 600 + 3 a square metre; worst lot 0.79 of it).
 - **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
   set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
   twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
