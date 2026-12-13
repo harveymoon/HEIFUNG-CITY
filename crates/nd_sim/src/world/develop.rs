@@ -456,8 +456,7 @@ impl World {
                     b.channel(Channel::Commerce);
                     b.splat(c, r, w);
                 }
-                let loud = kind.loudness();
-                if kind.is_eat_or_go_out() && loud >= 0.4 {
+                if let Some(loud) = kind.night_noise() {
                     b.splat_nuisance(c, 70.0 + 60.0 * loud, 0.02 * loud);
                 }
             }

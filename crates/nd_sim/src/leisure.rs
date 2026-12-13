@@ -43,6 +43,10 @@ pub const ALL_NIGHTS_OUT: [BusinessKind; 18] = {
     out
 };
 
+/// [r37-econ] (audit item 85) Loudness from which a place to eat or go out
+/// is a loud venue at night (`BusinessKind::night_noise`).
+pub const NIGHT_NOISE_FROM: f32 = 0.4;
+
 impl BusinessKind {
     /// One of the new places to eat or go out (not the nightclub, which
     /// is older and keeps its own rules: the cover at the door, its name).
@@ -94,6 +98,15 @@ impl BusinessKind {
     /// the land round it (homes mind it most).
     pub fn loudness(self) -> f32 {
         self.row().loudness
+    }
+
+    /// [r37-econ] (audit item 85) A loud venue at night: a place to eat or
+    /// go out at least this loud ([`NIGHT_NOISE_FROM`]) is noise next door;
+    /// its loudness, or None. The land value's nuisance and the night-noise
+    /// stress both read it.
+    pub fn night_noise(self) -> Option<f32> {
+        let loud = self.loudness();
+        (self.is_eat_or_go_out() && loud >= NIGHT_NOISE_FROM).then_some(loud)
     }
 
     /// Trash a worker's day leaves here against its land use's rate:
@@ -387,5 +400,15 @@ mod tests {
         assert!((200..600).contains(&n), "{n}");
         let days = (0..700u64).filter(|d| gym_day(7, *d)).count();
         assert!((300..560).contains(&days), "{days}");
+    }
+
+    /// [r37-econ] (audit item 85) One "loud venue at night" rule.
+    #[test]
+    fn a_loud_venue_at_night_is_one_rule() {
+        for k in BusinessKind::ALL {
+            let want = k.is_eat_or_go_out() && k.loudness() >= NIGHT_NOISE_FROM;
+            assert_eq!(k.night_noise().is_some(), want, "{k:?}");
+        }
+        assert!(BusinessKind::ALL.iter().any(|k| k.night_noise().is_some()), "some venue is loud");
     }
 }

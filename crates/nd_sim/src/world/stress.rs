@@ -158,8 +158,7 @@ impl World {
                 continue;
             }
             if let Some(kind) = b.business().filter(|z| !z.closed).map(|z| z.kind) {
-                let loud = kind.loudness();
-                if kind.is_eat_or_go_out() && loud >= 0.4 {
+                if let Some(loud) = kind.night_noise() {
                     night.entry(cell_of(p)).or_default().push(Src { p, len: 0.0, n: loud, kind: 0 });
                 }
             }
