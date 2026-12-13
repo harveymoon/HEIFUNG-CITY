@@ -1757,7 +1757,10 @@ mod tests {
             }
             assert!(n >= 18, "{sp:?}: {n} shell vertices");
             // (Its reach and height against the base cards'.)
-            assert!(shell[2] > 0.6 * cards[2] && shell[2] <= cards[2], "{sp:?}: shell reach {} cards {}", shell[2], cards[2]);
+            // [r36-trees] (fix 5) Half the cards' reach at least: the
+            // shell is 0.94 x its lobe now (solid once the atlas was read
+            // right), and a young tree's outer cards reach well past it.
+            assert!(shell[2] > 0.5 * cards[2] && shell[2] <= cards[2], "{sp:?}: shell reach {} cards {}", shell[2], cards[2]);
             assert!(shell[1] - shell[0] > 0.55 * (cards[1] - cards[0]), "{sp:?}: shell height {:?} cards {:?}", shell, cards);
             // No card corner (u up to 1) is taken for a shell's.
             assert!(!LeafCell::in_shell([1.0, 0.5]));
