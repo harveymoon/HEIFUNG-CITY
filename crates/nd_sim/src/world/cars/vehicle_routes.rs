@@ -98,8 +98,7 @@ impl World {
                     _ => net.route_lanes(start, s0, goal, s1),
                 };
                 let Some(r) = found else { continue };
-                let last = net.lanes[*r.0.last().expect("a route has lanes") as usize].length;
-                let metres = net.route_length(&r.0, s0) - (last - s1).max(0.0) + c0 + c1;
+                let metres = net.route_metres(&r.0, s0, s1, crate::traffic::LANE_CHANGE_COST) + c0 + c1;
                 if best.as_ref().is_none_or(|(m, _)| metres < *m) {
                     best = Some((metres, r));
                 }

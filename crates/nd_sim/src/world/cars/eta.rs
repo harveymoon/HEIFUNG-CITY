@@ -129,24 +129,6 @@ impl World {
         self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, crate::vehicle::BodyType::Sedan, None, either) })
     }
 
-    /// [r26-traffic] Metres along `route` from `s0` on its first lane to
-    /// `s1` on its last (lane changes beside count nothing).
-    pub(in crate::world) fn route_length(&self, route: &[LaneId], s0: f32, s1: f32) -> f32 {
-        let net = &self.traffic.net;
-        let last = route.len().saturating_sub(1);
-        let mut m = 0.0;
-        for (k, &l) in route.iter().enumerate() {
-            let Some(lane) = net.lanes.get(l as usize) else { continue };
-            if k > 0 && net.lanes[route[k - 1] as usize].is_beside(l) {
-                continue;
-            }
-            let from = if k == 0 { s0 } else { 0.0 };
-            let to = if k == last { s1.min(lane.length) } else { lane.length };
-            m += (to - from).max(0.0);
-        }
-        m
-    }
-
     /// [r26-traffic] Every tick: the lanes the vehicles on the road drove
     /// end to end since the last, timed (`EtaCache::lanes`). What the ETA
     /// reads besides the cars on each lane now: the queues that discharge

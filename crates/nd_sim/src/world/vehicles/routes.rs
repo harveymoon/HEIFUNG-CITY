@@ -82,7 +82,7 @@ impl World {
             Some(r) => r.clone(),
             None => crate::prof!("plan_route_any", self.route_off_any_lane(fseg, fpt, tseg, tpt, req.profile.offroad))?,
         };
-        if req.profile.either_side && self.route_length(&route.0, route.1, route.2) > fpt.distance(tpt) * DETOUR + DETOUR_SLACK {
+        if req.profile.either_side && self.traffic.net.route_metres(&route.0, route.1, route.2, 0.0) > fpt.distance(tpt) * DETOUR + DETOUR_SLACK {
             // [r32-ids] The near-lane search is kept for the either-side
             // planning, which tries that same pair first.
             if let Some(best) = crate::prof!("plan_route_either", self.route_either_side_from(fseg, fpt, tseg, tpt, Some(&near))) {
@@ -125,7 +125,7 @@ mod tests {
         assert_eq!(w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: cab }), w.traffic.net.find_route(fseg, fpt, tseg, tpt).or_else(|| w.route_off_any_lane(fseg, fpt, tseg, tpt, false)));
         let car = VehicleProfile::of(VehicleRole::Private, crate::vehicle::BodyType::Sedan, Some(ParkKind::Kerb), true);
         let either = w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: car }).expect("a route");
-        assert!(w.route_length(&either.0, either.1, either.2) <= 2.0 * a.distance(b) + 160.0, "a private car takes the far side rather than round the block");
+        assert!(w.traffic.net.route_metres(&either.0, either.1, either.2, 0.0) <= 2.0 * a.distance(b) + 160.0, "a private car takes the far side rather than round the block");
     }
 
     /// [r37-traffic] (audit #18) Who may drive the tracks is one rule of

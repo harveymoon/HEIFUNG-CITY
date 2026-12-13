@@ -15,8 +15,7 @@ fn cross() -> World {
 }
 
 fn metres(w: &World, r: &(Vec<crate::traffic::LaneId>, f32, f32)) -> f32 {
-    let last = w.traffic.net.lanes[*r.0.last().unwrap() as usize].length;
-    w.traffic.net.route_length(&r.0, r.1) - (last - r.2).max(0.0)
+    w.traffic.net.route_metres(&r.0, r.1, r.2, crate::traffic::LANE_CHANGE_COST)
 }
 
 #[test]

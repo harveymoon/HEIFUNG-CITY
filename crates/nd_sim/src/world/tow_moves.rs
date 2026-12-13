@@ -90,10 +90,7 @@ impl World {
     }
 
     fn route_len(&self, r: &(Vec<LaneId>, f32, f32)) -> f32 {
-        let net = &self.traffic.net;
-        let full = net.route_length(&r.0, r.1);
-        let last = r.0.last().map_or(0.0, |&l| net.lanes[l as usize].length);
-        (full - (last - r.2).max(0.0)).max(0.0)
+        self.traffic.net.route_metres(&r.0, r.1, r.2, crate::traffic::LANE_CHANGE_COST)
     }
 
     /// [tow-moves] For a truck to reach the car parked at `spot` on `seg`

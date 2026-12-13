@@ -19,7 +19,7 @@ impl LaneNetwork {
         let paid: Vec<u32> = route.iter().filter_map(|&l| self.lanes.get(l as usize).and_then(|l| l.toll)).map(|t| t.booth).collect();
         let (Some(a), Some(b)) = (self.lanes.get(first as usize), self.lanes.get(last as usize)) else { return Vec::new() };
         let (from, to) = (a.point_at(s_start).0, b.point_at(s_end).0);
-        let drive = self.route_length(route, s_start) - (b.length - s_end).max(0.0);
+        let drive = self.route_metres(route, s_start, s_end, LANE_CHANGE_COST);
         let reach = drive * 1.15 + 60.0;
         let near: Vec<u32> = self.toll_points.iter().filter(|(id, p)| !paid.contains(id) && from.distance(*p) + p.distance(to) <= reach).map(|(id, _)| *id).collect();
         if near.is_empty() {

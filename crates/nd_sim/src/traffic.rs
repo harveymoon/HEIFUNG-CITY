@@ -197,7 +197,7 @@ const BIKE_START_S: f32 = 2.0;
 const MAX_GREEN: f32 = 40.0;
 /// Routing penalty (metres) for a lane change and per vehicle on a lane,
 /// so routes spread over parallel lanes and around queues.
-const LANE_CHANGE_COST: f32 = 8.0;
+pub(crate) const LANE_CHANGE_COST: f32 = 8.0;
 const QUEUE_COST: f32 = 6.0;
 /// Extra routing cost of a lane change on a piece of lane with less than
 /// `SHORT_CHANGE_LEN` before the solid line of the junction ahead (planned

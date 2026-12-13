@@ -109,8 +109,7 @@ fn the_eta_reads_each_lane_at_its_speed_now() {
     let (tseg, _, tpt) = w.roads.nearest_street(Vec2::new(250.0, 2.0)).unwrap();
     let (route, s0, s1) = w.drive_route((fseg, fpt), (tseg, tpt), false).expect("a route");
     let empty = w.traffic.route_eta_seconds(&route, s0, s1);
-    let last = w.traffic.net.lanes[*route.last().unwrap() as usize].length;
-    let metres = w.traffic.net.route_length(&route, s0) - (last - s1).max(0.0);
+    let metres = w.traffic.net.route_metres(&route, s0, s1, crate::traffic::LANE_CHANGE_COST);
     let limit = w.traffic.net.lanes[route[0] as usize].speed_limit;
     // Empty streets: about free flow, and the wait at the junction.
     assert!(empty >= metres / limit && empty <= metres / (limit * 0.6) + 20.0, "{empty:.0} s for {metres:.0} m at {limit} m/s");
