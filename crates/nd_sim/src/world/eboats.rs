@@ -1066,7 +1066,7 @@ impl World {
             self.resolve(id, crate::services::Outcome::Gone);
             return true;
         }
-        let power = self.engines_on_scene(id) as f32 + self.fireboats_on_scene(id);
+        let power = self.fire_power(id);
         let (intensity, fighting) = {
             let Some(i) = self.services.incident_mut(id) else { return true };
             let fighting = i.stage == Stage::OnScene && power > 0.0;

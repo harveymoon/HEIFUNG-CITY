@@ -16,11 +16,11 @@ use crate::vegetation::{loss_cell, loss_cell_centre};
 use crate::wild::{self as wd, Wildfire};
 
 /// Ticks between spread rolls.
-const SPREAD_EVERY: u64 = 5;
+const BRUSH_SPREAD_EVERY: u64 = 5;
 /// How long a cell burns before it is burnt out, ticks.
 const BURN_TICKS: u64 = 30;
 /// A cell's chance per spread roll to light each neighbour, at full fuel
-/// with no wind. A burning cell gets BURN_TICKS / SPREAD_EVERY = 6 rolls at
+/// with no wind. A burning cell gets BURN_TICKS / BRUSH_SPREAD_EVERY = 6 rolls at
 /// its 8 neighbours, but inside a fire about half of them are already
 /// burning or burnt: on dry grass (fuel 0.7, risk 0.3) that leaves about
 /// two new cells a burning cell unopposed, so a fire left alone grows
@@ -167,7 +167,9 @@ impl World {
         let k = self.wild.fires.iter().position(|f| f.incident == Some(id) && !f.out)?;
         let tick = self.clock.tick;
         let fighting = self.services.incident(id).is_some_and(|i| i.stage == Stage::OnScene);
-        let engines = if fighting { self.engines_on_scene(id).max(1) as u64 } else { 0 };
+        // [r37-people] (audit #54) The crews' power as at any fire
+        // (`fire_power`: fireboats count too), in whole crews.
+        let engines = if fighting { self.fire_power(id).round().max(1.0) as u64 } else { 0 };
         // The crews knock down the cells nearest where they came in.
         if engines > 0 && tick % KNOCK_DOWN == 0 {
             let at = self.services.incident(id).map_or(self.wild.fires[k].origin, |i| i.pos);
@@ -181,7 +183,7 @@ impl World {
                 self.burn_trees(loss_cell_centre(c), 0.0);
             }
         }
-        if tick % SPREAD_EVERY == 0 {
+        if tick % BRUSH_SPREAD_EVERY == 0 {
             let fire = self.wild.fires[k].clone();
             let mid = fire.burning.first().map_or(fire.origin, |c| loss_cell_centre(c.0));
             let lots: Vec<&Lot> = self.lots.values().filter(|l| l.center.distance(mid) < 700.0).collect();

@@ -286,6 +286,39 @@ pub struct Incident {
     pub wildfire: bool,
 }
 
+/// [r37-people] (audit #54) Where a fire burns: the one reading of the
+/// incident's `afloat` and `wildfire` flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FireSite {
+    /// A building (`Incident::building`).
+    Building,
+    /// [r18-eboats] One of the residents' boats.
+    Boat(crate::boats::BoatId),
+    /// [r34-wild] Brush on the open land (`building` is only the
+    /// campground it started from).
+    Brush,
+}
+
+impl Incident {
+    /// [r37-people] (audit #54) Where this fire burns; None for anything
+    /// but a fire.
+    pub fn fire_site(&self) -> Option<FireSite> {
+        if self.kind != IncidentKind::Fire {
+            return None;
+        }
+        Some(match (self.afloat, self.wildfire) {
+            (Some(b), _) => FireSite::Boat(b),
+            (None, true) => FireSite::Brush,
+            (None, false) => FireSite::Building,
+        })
+    }
+
+    /// [r37-people] (audit #54) A building on fire (not a boat, not brush).
+    pub fn is_building_fire(&self) -> bool {
+        self.fire_site() == Some(FireSite::Building)
+    }
+}
+
 /// [r18-eboats] The way help went out to a call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Via {
