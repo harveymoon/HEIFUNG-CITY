@@ -43,6 +43,7 @@ fn main() {
             nd_sim::life::LifeCounts { births: t.births + d.births, deaths: [t.deaths[0] + d.deaths[0], t.deaths[1] + d.deaths[1], t.deaths[2] + d.deaths[2]], couples: t.couples + d.couples, graduated: t.graduated + d.graduated, ..Default::default() }
         };
         let emig0 = w.economy.emigrated_total;
+        let why0: Vec<u32> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| w.economy.left_for(*r)).collect();
         let mut last_id = w.services.incidents.iter().map(|i| i.id).max().unwrap_or(0);
         let mut calls: BTreeMap<String, u32> = BTreeMap::new();
         let mut times: Vec<f64> = Vec::with_capacity((hours * 60) as usize);
@@ -79,5 +80,7 @@ fn main() {
         println!("  offences: {} | murders {} | arrests {}", offences.join(", "), w.society.crime.stats.killed_total - killed0, w.society.crime.stats.arrests_total - arr0);
         println!("  calls: {}", calls.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
         println!("  births {} deaths {} couples {} graduated {} | emigrated households {}", l1.0 - l0.0, l1.1 - l0.1, l1.2 - l0.2, l1.3 - l0.3, w.economy.emigrated_total - emig0);
+        let why: Vec<String> = nd_sim::economy::LeaveReason::ALL.iter().zip(&why0).map(|(r, b)| format!("{r:?} {}", w.economy.left_for(*r) - b)).collect();
+        println!("  left town by reason: {}", why.join(", "));
     }
 }
