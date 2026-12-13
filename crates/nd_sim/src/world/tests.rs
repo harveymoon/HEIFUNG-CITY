@@ -3313,3 +3313,19 @@ fn the_last_stretch_on_foot_counts_footfall() {
         assert!(c.pending_footfall.contains(&l), "footfall on the way");
     }
 }
+
+/// [r37-people] (audit #51) One footfall credit for citizens and tourists.
+/// [r37-people] (audit #58) A stadium's sight keeps the stadium's hours.
+#[test]
+fn footfall_is_credited_one_way_and_sights_keep_their_hours() {
+    let (mut w, shop) = family_street();
+    let lot = w.buildings[shop].lot;
+    let (today, hour) = (w.lots[lot].footfall_today, w.lots[lot].footfall_hour);
+    w.credit_footfall(&[lot], super::market::Passer::Tourist(Default::default()));
+    assert_eq!((w.lots[lot].footfall_today, w.lots[lot].footfall_hour), (today + 1, hour + 1));
+    assert!(w.passers.get(&lot).is_some_and(|p| !p.is_empty()));
+    let stadium = crate::services::ServiceKind::Stadium.hours();
+    for h in 0..24u32 {
+        assert_eq!(crate::tourism::AttractionKind::Stadium.open_at(h), stadium.contains(h as u8), "hour {h}");
+    }
+}

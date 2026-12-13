@@ -222,11 +222,12 @@ impl AttractionKind {
     }
 
     /// Open to sightseers at this hour: nightlife after dark, everything
-    /// else by day, stadiums from noon to late.
+    /// else by day, stadiums and the landmarks by their own hours.
     pub fn open_at(self, hour: u32) -> bool {
         match self {
             AttractionKind::Nightlife => hour >= 18 || hour < 2,
-            AttractionKind::Stadium => (12..23).contains(&hour),
+            // [r37-people] (audit #58) By the stadium's own hours.
+            AttractionKind::Stadium => crate::services::ServiceKind::Stadium.hours().contains(hour as u8),
             AttractionKind::District => (9..24).contains(&hour),
             // [attractions] By the landmark's own hours.
             k if k.landmark().is_some() => k.landmark().is_some_and(|s| s.hours().contains(hour as u8)),

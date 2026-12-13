@@ -479,18 +479,10 @@ impl World {
                 path.push(to);
                 t.state = TouristState::Walking { goal, path, step: 1 };
                 t.next_tick = u64::MAX;
-                // Their footsteps count for the shops they pass.
-                for lot in self.walk.lots_passed(&nodes) {
-                    if let Some(l) = self.lots.get_mut(lot) {
-                        l.footfall_hour += 1;
-                        l.footfall_today += 1;
-                        // [r15-money] By name, to pay for what they buy.
-                        let seen = self.passers.entry(lot).or_default();
-                        if seen.len() < super::market::PASSERS_KEPT {
-                            seen.push(super::market::Passer::Tourist(id));
-                        }
-                    }
-                }
+                // Their footsteps count for the shops they pass (credited as
+                // they set off; a citizen's on arrival).
+                let lots = self.walk.lots_passed(&nodes);
+                self.credit_footfall(&lots, super::market::Passer::Tourist(id));
             }
             None => {
                 let until = tick + 4 + (dist / TAXI_M_PER_TICK).ceil() as u64;

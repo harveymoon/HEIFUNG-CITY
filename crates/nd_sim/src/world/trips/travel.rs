@@ -760,14 +760,21 @@ impl World {
             return;
         }
         self.economy.walk_trips_today += 1;
-        for lid in lots {
+        self.credit_footfall(&lots, super::market::Passer::Citizen(id));
+    }
+
+    /// [r37-people] (audit #51) Someone walked past `lots`: each counts the
+    /// footstep (the hour's and the day's) and [r15-money] keeps a few of
+    /// them by name, to pay for what they buy. The one credit, for
+    /// citizens (`settle_footfall`) and tourists alike.
+    pub(in crate::world) fn credit_footfall(&mut self, lots: &[LotId], who: super::market::Passer) {
+        for &lid in lots {
             if let Some(l) = self.lots.get_mut(lid) {
                 l.footfall_today += 1;
                 l.footfall_hour += 1;
-                // [r15-money] A few of them by name, to pay for what they buy.
                 let seen = self.passers.entry(lid).or_default();
                 if seen.len() < super::market::PASSERS_KEPT {
-                    seen.push(super::market::Passer::Citizen(id));
+                    seen.push(who);
                 }
             }
         }
