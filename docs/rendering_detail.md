@@ -1090,6 +1090,13 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   exes except main's garden view (Low at 1x, Medium at 16x; the branch's Auto picked High there),
   so the Auto garden rows (+15 %) compare High against Low/Medium and are not like for like; the
   pinned High rows (+4 / +6 / -5 %) are the fair comparison. big82: High on every row.
+- **Cost after fix 6** (2026-12-13, one same-round pair main 92e24f17 against fix 6, DC2 day 68,
+  `ND_GPU_TIMING=1`, five other lanes on the machine; `runs/r36-trees/perf_fix6.txt`). Pinned High,
+  mean frame: park 1x -0 % / 16x -12 %, garden +1 / -0 %, far park (1,100 m) +1 / +4 %; 4K paused
+  +8 / +10 / +6 % (GPU 18.6 -> 19.7, 17.5 -> 18.5, 16.8 -> 18.3 ms). Auto (the tier it picked:
+  main / fix 6): park High / High +10 % at 16x; garden Low-Medium / High +24 / +61 % (not like for
+  like); far park High / Low-Medium +9 / +6 %. Fix 6 itself adds only the tiered spruce cores (12-48
+  more triangles a spruce); the rest is fix 5's cost, which Harvey left for a later round.
 
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
