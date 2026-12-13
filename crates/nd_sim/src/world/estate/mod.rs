@@ -20,6 +20,7 @@ mod price;
 mod growth;
 #[cfg(test)]
 pub use growth::DealStep;
+pub use growth::HousingSlack;
 mod redevelop;
 pub use redevelop::*;
 mod split;

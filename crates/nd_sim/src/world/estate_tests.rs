@@ -587,3 +587,21 @@ fn a_dead_billionaires_estate_goes_on_the_market() {
     }
     assert!(w.estate.nimby.iter().all(|n| n.mansion != mansion), "the NIMBY leaves with them");
 }
+
+/// [r37-econ] (audit item 64) The cheap-homes signals read one count:
+/// rehousing room is the free Low and Mid homes less the waiting, free
+/// cheap homes the Low ones; a household out on the street takes one off.
+#[test]
+fn the_cheap_homes_signals_read_one_count() {
+    let (mut w, _, _) = two_blocks();
+    run(&mut w, 600);
+    let s = w.housing_slack();
+    assert!(s.free_low + s.free_mid > 0, "{s:?}");
+    assert_eq!(w.rehousing_room(), (s.free_low + s.free_mid) as i64 - s.waiting as i64);
+    assert_eq!(w.free_cheap_homes(), s.free_low);
+    let h = w.households.keys().find(|h| w.households[*h].home.is_some() && !w.households[*h].members.is_empty()).expect("a housed household");
+    let before = w.housing_slack();
+    w.households[h].home = None;
+    assert_eq!(w.housing_slack().waiting, before.waiting + 1);
+    assert_eq!(w.rehousing_room(), before.rehousing_room() - 1);
+}

@@ -377,14 +377,25 @@ impl World {
     /// and the night the homeless fell under its 2% line all of them came
     /// down at once (homeless 167 -> 541).
     pub fn rehousing_room(&self) -> i64 {
-        let free: i64 = self
-            .buildings
-            .values()
-            .filter(|b| b.land_use == LandUse::Residential && b.tier < Tier::High && b.construction.is_none() && b.annex.is_none() && b.operating())
-            .map(|b| b.free_homes() as i64)
-            .sum();
-        let waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as i64;
-        free - waiting
+        self.housing_slack().rehousing_room()
+    }
+
+    /// [r37-econ] (audit item 64) The cheap-homes counts, counted in one
+    /// pass: free Low and Mid homes in open blocks and the households on
+    /// the street waiting for one. `rehousing_room`, `free_cheap_homes` and
+    /// `short_of_cheap_homes` each read their own meaning off it.
+    pub fn housing_slack(&self) -> HousingSlack {
+        let mut s = HousingSlack::default();
+        for b in self.buildings.values() {
+            if b.land_use == LandUse::Residential && b.tier < Tier::High && b.construction.is_none() && b.annex.is_none() && b.operating() {
+                match b.tier {
+                    Tier::Low => s.free_low += b.free_homes() as u32,
+                    _ => s.free_mid += b.free_homes() as u32,
+                }
+            }
+        }
+        s.waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as u32;
+        s
     }
 
     /// [r21-homeless] Whether `households` put out of their homes today
@@ -406,8 +417,8 @@ impl World {
         if demand <= 2.0 && homeless <= 20 {
             return false;
         }
-        let waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as f32;
-        (self.free_cheap_homes() as f32) < waiting.max(demand)
+        let s = self.housing_slack();
+        (s.free_low as f32) < (s.waiting as f32).max(demand)
     }
 
     /// [r25-dense] [`World::short_of_cheap_homes`] once a tick: the
@@ -428,11 +439,7 @@ impl World {
 
     /// [r25-tall] Free homes in open low-tier blocks.
     pub fn free_cheap_homes(&self) -> u32 {
-        self.buildings
-            .values()
-            .filter(|b| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.construction.is_none() && b.annex.is_none() && b.operating())
-            .map(|b| b.free_homes() as u32)
-            .sum()
+        self.housing_slack().free_low
     }
 
     /// [r19-housing] A housing crisis: more than 2% of the town (and over
@@ -956,5 +963,25 @@ impl World {
         }
         // [rich] The garage fills.
         self.fill_garage(bid);
+    }
+}
+
+/// [r37-econ] (audit item 64) The town's cheap-housing slack, counted once
+/// (`World::housing_slack`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HousingSlack {
+    /// Free homes in open Low-tier blocks.
+    pub free_low: u32,
+    /// Free homes in open Mid-tier blocks.
+    pub free_mid: u32,
+    /// Households in town with no home, waiting for one.
+    pub waiting: u32,
+}
+
+impl HousingSlack {
+    /// [r21-homeless] Room to rehouse tenants put out today: free Low and
+    /// Mid homes less the households already waiting.
+    pub fn rehousing_room(&self) -> i64 {
+        (self.free_low + self.free_mid) as i64 - self.waiting as i64
     }
 }
