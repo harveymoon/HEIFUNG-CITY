@@ -626,6 +626,16 @@ fn an_old_save_loads_with_no_corps_and_runs() {
 fn a_local_student_leaves_the_family_home_for_a_dorm() {
     let (mut w, _) = campus_town();
     people(&mut w);
+    // [r37-people] (audit #7) The town's young grown-ups living with family
+    // are studying (as `life::studies_on` decides for some), so the campus
+    // enrols them.
+    let young: Vec<CitizenId> = w.citizens.iter().filter(|(_, c)| c.stage() == crate::citizens::LifeStage::Adult && c.age < crate::life::STUDY_UNTIL).map(|(id, _)| id).collect();
+    for id in young {
+        if let Some(j) = w.citizens[id].work.take() {
+            w.buildings[j].workers.retain(|x| *x != id);
+        }
+        w.citizens[id].studies_until = crate::life::STUDY_UNTIL;
+    }
     for _ in 0..30 {
         w.clock.tick += 1440;
         w.daily_campuses();
@@ -644,6 +654,7 @@ fn a_local_student_leaves_the_family_home_for_a_dorm() {
         .expect("a family with a would-be boarder");
     let parent = w.households[hid].members.iter().copied().find(|m| *m != kid).unwrap();
     w.citizens[kid].age = 20;
+    w.citizens[kid].studies_until = crate::life::STUDY_UNTIL;
     w.citizens[parent].age = 47;
     w.citizens[kid].activity = Activity::AtHome;
     if !w.corps.campuses[0].students.contains(&kid) {

@@ -355,7 +355,8 @@ impl World {
                 let id = self.citizens.insert(citizen);
                 self.households[hid].members.push(id);
                 self.buildings[home].residents.push(id);
-                if let Some(job) = job {
+                // [r37-people] (audit #7) A newcomer here to study takes no job.
+                if let Some(job) = job.filter(|_| self.citizens[id].can_work()) {
                     if self.buildings.get(job).is_some_and(|b| b.free_jobs() > 0) {
                         self.assign_job(id, job);
                         if self.is_builder(id) {
