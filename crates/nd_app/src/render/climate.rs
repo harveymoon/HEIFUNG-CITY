@@ -12,6 +12,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
+use nd_procgen::climate::look;
 use nd_sim::weather::Fall;
 use nd_sim::World;
 
