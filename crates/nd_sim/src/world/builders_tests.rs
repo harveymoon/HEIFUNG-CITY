@@ -508,3 +508,19 @@ fn the_pressures_ask_for_a_contractor_and_a_merchant_when_jobs_go_out_of_town() 
     assert_eq!(crate::pressure::PressureKind::Contractor.business(), Some(BusinessKind::Contractor));
 }
 
+
+/// [r37-econ] (audit item 53) One "open contractor" test: `contractors()`
+/// lists exactly the yards `is_contractor` accepts, and a shut yard is in
+/// neither (nor is the trade "local" any more).
+#[test]
+fn contractors_lists_the_open_yards_only() {
+    let mut w = town();
+    let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 4);
+    let ids: Vec<BuildingId> = w.contractors().map(|(id, _)| id).collect();
+    let open_ones: Vec<BuildingId> = w.buildings.keys().filter(|b| w.is_contractor(*b)).collect();
+    assert_eq!(ids, open_ones);
+    assert!(ids.contains(&yard) && w.has_local_trade());
+    w.buildings[yard].business_mut().unwrap().closed = true;
+    assert!(!w.is_contractor(yard) && !w.contractors().any(|(id, _)| id == yard));
+    assert!(!w.has_local_trade());
+}
