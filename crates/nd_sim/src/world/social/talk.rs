@@ -92,7 +92,7 @@ impl World {
         let hed = (ta[2] + tb[2]) * 0.5;
         let single = |c: CitizenId| self.single_for(c, a, b);
         let partners = tie_ab.as_ref().is_some_and(|t| t.partner);
-        let in_need = |c: &Citizen| c.work.is_none() && c.can_work() || c.savings < 0.0;
+        let in_need = |c: &Citizen| c.work.is_none() && c.can_work() || self.in_debt(c);
         let outcome = if roll < p_good {
             if may_court(ca, cb) && single(a) && single(b) && (partners || (compat > 0.1 && aff > 0.25)) && s < 0.12 + 0.2 * hed + if partners { 0.3 } else { 0.0 } {
                 Outcome::Flirted

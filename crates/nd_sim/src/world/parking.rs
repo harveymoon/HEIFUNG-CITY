@@ -358,8 +358,8 @@ impl World {
         let founder = self
             .citizens
             .iter()
-            .filter(|(id, c)| c.stage() == crate::citizens::LifeStage::Adult && !self.estate.is_elite(*id) && self.wealth_of(c) >= cost)
-            .filter_map(|(id, c)| c.home.and_then(|h| self.building_lot(h)).map(|l| (id, l.center.distance(lot_pos), self.wealth_of(c))))
+            .filter(|(id, c)| c.stage() == crate::citizens::LifeStage::Adult && !self.estate.is_elite(*id) && self.spendable(c) >= cost)
+            .filter_map(|(id, c)| c.home.and_then(|h| self.building_lot(h)).map(|l| (id, l.center.distance(lot_pos), self.spendable(c))))
             .filter(|(_, d, _)| *d <= 1500.0)
             .max_by(|a, b| (a.2 - a.1 * 0.5).total_cmp(&(b.2 - b.1 * 0.5)).then(b.0.cmp(&a.0)))
             .map(|(id, _, _)| id);
@@ -375,7 +375,7 @@ impl World {
         let tick = self.clock.tick;
         match founder {
             Some(f) => {
-                let stake = cost.max(self.wealth_of(&self.citizens[f]) * 0.25).min(cost * 2.0);
+                let stake = cost.max(self.spendable(&self.citizens[f]) * 0.25).min(cost * 2.0);
                 // [ledger] The founder's savings into the business.
                 if self.business_account(bid).is_some() {
                     self.transfer(self.purse_of(f), Account::Business(bid), stake, Kind::Investment);

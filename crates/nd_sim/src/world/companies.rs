@@ -230,7 +230,7 @@ impl World {
             .iter()
             .filter(|(id, c)| c.stage() == crate::citizens::LifeStage::Adult && !taken.contains(id) && !self.estate.is_elite(*id))
             .filter(|(_, c)| !c.household.is_some_and(|h| homes.contains(&h)) && !families.contains(&c.name.rsplit(' ').next().unwrap_or("")))
-            .filter_map(|(id, c)| c.home.and_then(|h| self.building_lot(h)).map(|l| (id, l.center.distance(at), self.wealth_of(c))))
+            .filter_map(|(id, c)| c.home.and_then(|h| self.building_lot(h)).map(|l| (id, l.center.distance(at), self.spendable(c))))
             .max_by(|a, b| (a.2 - a.1 * 0.2).total_cmp(&(b.2 - b.1 * 0.2)).then(b.0.cmp(&a.0)))
             .map(|(id, _, _)| id)
     }

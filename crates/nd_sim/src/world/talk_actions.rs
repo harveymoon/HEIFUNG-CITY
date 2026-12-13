@@ -86,14 +86,6 @@ impl World {
         }
     }
 
-    /// The money they can spend: the household's purse (or their own) and
-    /// their pocket.
-    pub fn spendable_money(&self, id: CitizenId) -> f32 {
-        let Some(c) = self.citizens.get(id) else { return 0.0 };
-        let purse = c.household.and_then(|h| self.households.get(h)).map_or(0.0, |h| h.money);
-        purse.max(0.0) + c.savings.max(0.0)
-    }
-
     /// The trip a mode would be judged on: the one they are on, else home
     /// (or work, from home).
     fn talk_trip(&self, id: CitizenId) -> Option<(BuildingId, Purpose, bool)> {
@@ -139,7 +131,7 @@ impl World {
                 _ => format!("I can't {} to {name} from here", mode_phrase(mode)),
             });
         };
-        if o.money > self.spendable_money(id) + 0.5 {
+        if o.money > self.citizens.get(id).map_or(0.0, |c| self.spendable(c)) + 0.5 {
             return Err(format!("{} to {name} costs about ${:.0} and I can't afford it", mode_phrase(mode), o.money));
         }
         let cost = if o.money >= 0.5 { format!(", about ${:.0}", o.money) } else { String::new() };

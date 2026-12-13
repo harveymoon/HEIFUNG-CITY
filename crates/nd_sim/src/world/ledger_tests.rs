@@ -300,3 +300,29 @@ fn the_independent_landlords_pay_their_rent_profit_to_savers_in_town() {
     assert_eq!(w.site_payer(site), Account::Landlords);
     assert_eq!(w.ledger_sum(), 0);
 }
+
+/// [r37-people] (audit #13) One answer for money: what someone can spend
+/// counts neither purse nor pocket below zero, and a household in the red
+/// is in debt even though its members' pockets show nothing.
+#[test]
+fn spendable_money_and_debt_have_one_answer() {
+    let mut w = World::new(WorldConfig::test_town());
+    let hid = w.households.insert(Household { members: Vec::new(), home: None, money: -120.0, groceries: 0.0, rent_stress_days: 0, moved_day: 0, notice: None });
+    let mut c = Citizen::newcomer("Ana Test".into(), 7, 30, None, Some(hid), Vec2::ZERO, 0);
+    c.savings = 0.0;
+    let id = w.citizens.insert(c);
+    w.households[hid].members.push(id);
+    let c = w.citizens[id].clone();
+    assert_eq!(w.spendable(&c), 0.0, "a purse in the red buys nothing");
+    assert!(w.in_debt(&c) && (w.debt_of(&c) - 120.0).abs() < 1e-3, "the household's debt is theirs");
+    w.households[hid].money = 50.0;
+    w.citizens[id].savings = -10.0;
+    let c = w.citizens[id].clone();
+    assert_eq!(w.spendable(&c), 50.0, "a pocket in the red is not spent");
+    assert!((w.debt_of(&c) - 10.0).abs() < 1e-3);
+    // On their own: the pocket is the purse.
+    let mut alone = c.clone();
+    alone.household = None;
+    alone.savings = 30.0;
+    assert_eq!((w.purse_money(&alone), w.spendable(&alone), w.in_debt(&alone)), (30.0, 30.0, false));
+}

@@ -248,7 +248,7 @@ impl World {
         }
         let metres = a.pos.distance(b.pos);
         let fare = air::fare(metres);
-        let purse = c.savings + c.household.and_then(|h| self.households.get(h)).map_or(0.0, |h| h.money.max(0.0));
+        let purse = self.spendable(c);
         if purse < fare {
             return None;
         }

@@ -292,7 +292,7 @@ impl World {
             }
             // The household's purse and their pocket (`savings` alone is
             // only the pocket: most residents keep little in it).
-            if self.spendable_money(id) < wd::NIGHT_FEE * nights as f32 + 30.0 {
+            if self.spendable(c) < wd::NIGHT_FEE * nights as f32 + 30.0 {
                 continue;
             }
             // Free tonight: no shift from now to midnight, none starting
