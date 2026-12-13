@@ -8,9 +8,10 @@ use nd_sim::{CitizenId, Vec2 as SVec2, World};
 
 use crate::overlay::shapes::{vehicle_box, GOLD};
 
-/// Drawn length and width (`render::society::rv`): a camper is longer.
+/// Drawn length and width (`nd_procgen::society::rv_size`): a camper is longer.
 pub fn size(r: &Rv) -> (f32, f32) {
-    if r.camper { (7.0, 2.4) } else { (5.2, 2.0) }
+    let (len, wide, _) = nd_procgen::society::rv_size(r.camper);
+    (len, wide)
 }
 
 /// The camper or van under `p`, by its seed.
@@ -21,10 +22,7 @@ pub fn pick(w: &World, p: SVec2) -> Option<u64> {
         .iter()
         .filter_map(|r| {
             let (len, wid) = size(r);
-            let fwd = SVec2::new(r.heading.cos(), r.heading.sin());
-            let rel = p - r.pos;
-            let (a, b) = (rel.dot(fwd).abs(), rel.perp_dot(fwd).abs());
-            (a < len * 0.5 + 1.0 && b < wid * 0.5 + 1.0).then_some((rel.length(), r.seed))
+            crate::selection::in_box_heading(p, r.pos, r.heading, len, wid, (1.0, 1.0)).map(|(d, _)| (d, r.seed))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, s)| s)

@@ -20,10 +20,7 @@ pub fn pick(w: &World, p: SVec2) -> Option<TruckId> {
     w.parked_food_trucks()
         .filter_map(|(id, at, heading, _, _, _)| {
             let (len, wid) = size(w, id);
-            let fwd = SVec2::new(heading.cos(), heading.sin());
-            let rel = p - at;
-            let (a, b) = (rel.dot(fwd).abs(), rel.perp_dot(fwd).abs());
-            (a < len * 0.5 + 1.0 && b < wid * 0.5 + 1.5).then_some((rel.length(), id))
+            crate::selection::in_box_heading(p, at, heading, len, wid, (1.0, 1.5)).map(|(d, _)| (d, id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id)

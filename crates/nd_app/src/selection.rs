@@ -115,3 +115,31 @@ pub(crate) fn apply_pick(sim: &Sim, tools: &mut ToolState, selection: &mut Selec
         tools.route_sel = line;
     }
 }
+
+/// [r37-app] (audit 48) The one pick test for a thing drawn as a box: is
+/// `p` on the box at `centre` facing unit `dir`, `len` long and `wide`
+/// across, with `margin` metres of slack round it? `(distance from the
+/// centre, distance off the centreline)` if so.
+pub fn in_box(p: nd_sim::Vec2, centre: nd_sim::Vec2, dir: nd_sim::Vec2, len: f32, wide: f32, margin: (f32, f32)) -> Option<(f32, f32)> {
+    let rel = p - centre;
+    let (along, across) = (rel.dot(dir).abs(), rel.perp_dot(dir).abs());
+    (along <= len * 0.5 + margin.0 && across <= wide * 0.5 + margin.1).then_some((rel.length(), across))
+}
+
+/// [r37-app] (audit 48) `in_box` for a heading in radians.
+pub fn in_box_heading(p: nd_sim::Vec2, centre: nd_sim::Vec2, heading: f32, len: f32, wide: f32, margin: (f32, f32)) -> Option<(f32, f32)> {
+    in_box(p, centre, nd_sim::Vec2::new(heading.cos(), heading.sin()), len, wide, margin)
+}
+
+#[cfg(test)]
+mod in_box_tests {
+    use nd_sim::Vec2;
+
+    #[test]
+    fn in_box_is_oriented() {
+        let east = Vec2::X;
+        assert!(super::in_box(Vec2::new(5.5, 0.0), Vec2::ZERO, east, 10.0, 2.0, (1.0, 1.0)).is_some());
+        assert!(super::in_box(Vec2::new(0.0, 2.5), Vec2::ZERO, east, 10.0, 2.0, (1.0, 1.0)).is_none());
+        assert!(super::in_box_heading(Vec2::new(0.0, 5.5), Vec2::ZERO, std::f32::consts::FRAC_PI_2, 10.0, 2.0, (1.0, 1.0)).is_some());
+    }
+}
