@@ -85,7 +85,6 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if was.street() && *ctx.mode == CameraMode::Orbit && posed {
         ctx.walk.keep_orbit = true;
     }
-    let w = &ctx.sim.world;
     let mut follow: Option<Selection> = None;
     if let Some(f) = field(cmd, "follow") {
         // A citizen id, a car id, or an object {citizen|car|building: id}.
@@ -93,81 +92,9 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             Value::Object(m) => m.iter().next().map(|(k, v)| (k.as_str(), v)).ok_or("follow: empty object")?,
             v => ("citizen", v),
         };
-        follow = Some(match kind {
-            "citizen" => {
-                // A bare id may name a citizen or a car; try both.
-                let cid: nd_sim::CitizenId = key_from(id)?;
-                let car: nd_sim::CarId = key_from(id)?;
-                if w.citizens.contains_key(cid) {
-                    Selection::Citizen(cid)
-                } else if w.traffic.cars.contains_key(car) {
-                    Selection::Car(car)
-                } else {
-                    return Err("follow: no such citizen or car".into());
-                }
-            }
-            "car" => {
-                let id = key_from(id)?;
-                if !w.traffic.cars.contains_key(id) {
-                    return Err("follow: no such car".into());
-                }
-                Selection::Car(id)
-            }
-            "building" => {
-                let id = key_from(id)?;
-                if !w.buildings.contains_key(id) {
-                    return Err("follow: no such building".into());
-                }
-                Selection::Building(id)
-            }
-            "bot" => {
-                let id = key_from(id)?;
-                if !w.bots.bots.contains_key(id) {
-                    return Err("follow: no such delivery bot".into());
-                }
-                Selection::Bot(id)
-            }
-            // [fire-scene]
-            "unit" => {
-                let id = key_from(id)?;
-                if crate::fire_scene::unit_pose(w, id, ctx.sim.frac()).is_none() {
-                    return Err("follow: no such unit out of its station".into());
-                }
-                Selection::Unit(id)
-            }
-            // [train-inspect]
-            "train" => {
-                let id = key_from(id)?;
-                if !w.rail.trains.contains_key(id) {
-                    return Err("follow: no such train".into());
-                }
-                Selection::Train(id)
-            }
-            "metro" => {
-                let id = key_from(id)?;
-                if !w.subway.trains.contains_key(id) {
-                    return Err("follow: no such metro train".into());
-                }
-                Selection::Metro(id)
-            }
-            // [ferry-routes]
-            "ship" => {
-                let id = key_from(id)?;
-                if !w.ports.ships.contains_key(id) {
-                    return Err("follow: no such ship".into());
-                }
-                Selection::Ship(id)
-            }
-            // [r18-water]
-            "boat" => {
-                let id = key_from(id)?;
-                if !w.boats.boats.contains_key(id) {
-                    return Err("follow: no such boat".into());
-                }
-                Selection::Boat(id)
-            }
-            _ => return Err("follow: one of citizen, car, bot, building, train, metro, ship, boat".into()),
-        });
+        // [r37-app] (audit 23) Any kind of the one table; a bare id may
+        // name a citizen or a car.
+        follow = Some(super::select_kind::parse(&ctx.sim, ctx.tools.depth, kind, id).map_err(|e| format!("follow: {e}"))?);
     }
     let look_at = opt_vec2(cmd, "look_at")?;
     let x = opt_f32(cmd, "x")?;

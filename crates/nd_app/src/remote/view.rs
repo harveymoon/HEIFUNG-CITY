@@ -7,7 +7,7 @@ use nd_minds::Personality;
 use nd_sim::citizens::TravelMode;
 use nd_sim::roads::RoadKind;
 use nd_sim::zoning::polygon_area;
-use nd_sim::{Activity, Building, BuildingId, Car, CarId, Citizen, CitizenId, Gesture, GestureId, LandUse, Lot, LotId, PowerPlantKind, RailFacility, RouteId, Tier, Train, TrainId, TrainKind, Vec2 as SVec2, World};
+use nd_sim::{Activity, Building, BuildingId, Car, CarId, Citizen, CitizenId, Gesture, GestureId, LandUse, Lot, LotId, PowerPlantKind, RouteId, Tier, Train, TrainId, TrainKind, Vec2 as SVec2, World};
 use serde_json::{json, Map, Value};
 use slotmap::{Key, KeyData};
 
@@ -197,14 +197,6 @@ pub fn plant_name(k: PowerPlantKind) -> &'static str {
     }
 }
 
-pub fn rail_name(k: RailFacility) -> &'static str {
-    match k {
-        RailFacility::Station => "station",
-        RailFacility::FreightYard => "freight_yard",
-        RailFacility::Central => "central_station",
-    }
-}
-
 pub fn transit_mode_name(m: TransitMode) -> &'static str {
     match m {
         TransitMode::Route => "route",
@@ -237,44 +229,30 @@ pub fn building_name(w: &World, b: Option<BuildingId>) -> Value {
     b.and_then(|b| w.buildings.get(b)).map_or(Value::Null, |b| Value::String(b.name.clone()))
 }
 
+/// Kind, id and label of a selection; [r37-app] (audit 23) the kind is
+/// the `select_kind` key, which every command accepts back.
 pub fn selection(w: &World, sel: Selection) -> Value {
+    let Some(kind) = super::select_kind::key_of(sel) else { return Value::Null };
     match sel {
         Selection::None => Value::Null,
-        Selection::Toll(id) => json!({ "kind": "toll", "id": id, "name": w.tolls.get(id).map(|b| b.name.as_str()) }),
-        Selection::Road(sid) => json!({ "kind": "road", "id": sid.0, "name": crate::road_select::name(w, sid), "road_kind": crate::road_select::kind(w, sid) }),
-        Selection::Citizen(id) => json!({ "kind": "citizen", "id": key_str(id), "name": w.citizens.get(id).map(|c| c.name.as_str()) }),
-        Selection::Building(id) => json!({ "kind": "building", "id": key_str(id), "name": w.buildings.get(id).map(|b| b.name.as_str()) }),
-        Selection::Car(id) => json!({ "kind": "car", "id": key_str(id), "label": w.car_label(id), "why": w.traffic.cars.contains_key(id).then(|| w.stop_reason_text(id)) }),
-        Selection::Parked(id) => json!({ "kind": "parked_car", "id": key_str(id) }),
-        Selection::Bot(id) => json!({ "kind": "bot", "id": key_str(id), "name": nd_sim::bots::bot_name(w, id) }),
-        Selection::Train(id) => json!({ "kind": "train", "id": key_str(id), "headcode": w.rail.trains.get(id).map(|t| crate::train_select::headcode(id, t.kind)) }),
-        Selection::Unit(id) => json!({ "kind": "unit", "id": key_str(id), "label": crate::fire_scene::unit_title(w, id), "doing": crate::fire_scene::unit_doing(w, id) }),
-        Selection::Ship(id) => json!({ "kind": "ship", "id": key_str(id), "label": crate::ferry_select::ship_title(w, id), "doing": crate::ferry_select::ship_doing(w, id) }),
-        Selection::Drone(id) => json!({ "kind": "drone", "id": key_str(id), "label": crate::air_select::title(w, id), "doing": crate::air_select::doing(w, id) }),
-        Selection::Rv(seed) => json!({ "kind": "rv", "id": seed, "label": crate::rv_select::title(w, seed) }),
-        Selection::FoodTruck(id) => json!({ "kind": "food_truck", "id": key_str(id), "label": crate::truck_select::title(w, id) }),
-        Selection::Boat(id) => json!({ "kind": "boat", "id": key_str(id), "label": crate::boat_select::title(w, id), "doing": crate::boat_select::doing(w, id) }),
-        Selection::Box(id) => json!({ "kind": "box", "id": key_str(id), "label": crate::box_select::title(w, id) }),
-        Selection::Machine(m) => json!({ "kind": "machine", "id": crate::machine_select::key(m), "label": crate::machine_select::title(w, m) }),
-        Selection::Metro(id) => json!({ "kind": "metro_train", "id": key_str(id), "headcode": crate::train_select::metro_code(id), "line": w.subway.trains.get(id).and_then(|t| w.subway.lines.get(t.line)).map(|l| l.name.clone()) }),
+        Selection::Toll(id) => json!({ "kind": kind, "id": id, "name": w.tolls.get(id).map(|b| b.name.as_str()) }),
+        Selection::Road(sid) => json!({ "kind": kind, "id": sid.0, "name": crate::road_select::name(w, sid), "road_kind": crate::road_select::kind(w, sid) }),
+        Selection::Citizen(id) => json!({ "kind": kind, "id": key_str(id), "name": w.citizens.get(id).map(|c| c.name.as_str()) }),
+        Selection::Building(id) => json!({ "kind": kind, "id": key_str(id), "name": w.buildings.get(id).map(|b| b.name.as_str()) }),
+        Selection::Car(id) => json!({ "kind": kind, "id": key_str(id), "label": w.car_label(id), "why": w.traffic.cars.contains_key(id).then(|| w.stop_reason_text(id)) }),
+        Selection::Parked(id) => json!({ "kind": kind, "id": key_str(id) }),
+        Selection::Bot(id) => json!({ "kind": kind, "id": key_str(id), "name": nd_sim::bots::bot_name(w, id) }),
+        Selection::Train(id) => json!({ "kind": kind, "id": key_str(id), "headcode": w.rail.trains.get(id).map(|t| crate::train_select::headcode(id, t.kind)) }),
+        Selection::Unit(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::fire_scene::unit_title(w, id), "doing": crate::fire_scene::unit_doing(w, id) }),
+        Selection::Ship(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::ferry_select::ship_title(w, id), "doing": crate::ferry_select::ship_doing(w, id) }),
+        Selection::Drone(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::air_select::title(w, id), "doing": crate::air_select::doing(w, id) }),
+        Selection::Rv(seed) => json!({ "kind": kind, "id": seed, "label": crate::rv_select::title(w, seed) }),
+        Selection::FoodTruck(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::truck_select::title(w, id) }),
+        Selection::Boat(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::boat_select::title(w, id), "doing": crate::boat_select::doing(w, id) }),
+        Selection::Box(id) => json!({ "kind": kind, "id": key_str(id), "label": crate::box_select::title(w, id) }),
+        Selection::Machine(m) => json!({ "kind": kind, "id": crate::machine_select::key(m), "label": crate::machine_select::title(w, m) }),
+        Selection::Metro(id) => json!({ "kind": kind, "id": key_str(id), "headcode": crate::train_select::metro_code(id), "line": w.subway.trains.get(id).and_then(|t| w.subway.lines.get(t.line)).map(|l| l.name.clone()) }),
     }
-}
-
-/// [feat/pt-ux] A drone taxi or helicopter: what it is, what it does,
-/// where it is going and who is aboard.
-pub fn drone_json(w: &World, id: nd_sim::air::DroneId) -> Value {
-    let Some(d) = w.air.drones.get(id) else { return Value::Null };
-    let (rider, crew) = crate::air_select::aboard(w, id);
-    json!({
-        "kind": "drone", "id": key_str(id), "craft": d.craft.label(),
-        "label": crate::air_select::title(w, id), "doing": crate::air_select::doing(w, id),
-        "phase": d.phase.label(), "job": d.job.label(),
-        "base": building_name(w, Some(d.base)),
-        "destination": crate::air_select::destination(w, id).map(|(n, p)| json!({ "name": n, "at": [p.x, p.y] })),
-        "altitude": d.alt, "battery": d.battery,
-        "aboard": rider.map(|c| json!({ "id": key_str(c), "name": w.citizens.get(c).map(|c| c.name.as_str()) })),
-        "crew": crew.iter().map(|&c| json!({ "id": key_str(c), "name": w.citizens.get(c).map(|c| c.name.as_str()) })).collect::<Vec<_>>(),
-    })
 }
 
 /// [feat/pt-ux] A camper or van at the kerb: who lives in it, or that it
@@ -502,7 +480,7 @@ pub fn building_row(w: &World, id: BuildingId, b: &Building) -> Value {
         "homes": b.homes, "residents": b.residents.len(), "jobs": b.jobs, "workers": b.workers.len(),
         "under_construction": b.construction.is_some() && !b.being_demolished(), "being_demolished": b.demolition.is_some(),
         "business": b.business().map(|z| z.kind.label()), "plant": b.plant.map(plant_name),
-        "depot": b.depot, "rail": b.rail.as_ref().map(|r| rail_name(r.kind)), "dilapidated": b.is_derelict(),
+        "depot": b.depot, "rail": b.rail.as_ref().map(|r| r.kind.key()), "dilapidated": b.is_derelict(),
         "service": b.service.map(|s| format!("{}:{}", s.kind.key(), tier_key(s.tier))), "burning": w.services.is_burning(id),
         // [tenants] units let to other businesses, and the building a tenant rents in
         "tenants": w.tenants_of(id).len(), "units": b.units.len(), "units_vacant": b.vacant_units(),
@@ -574,7 +552,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     });
     let rail = b.rail.as_ref().map(|l| {
         json!({
-            "kind": rail_name(l.kind), "rail_connected": l.rail_connected, "road_connected": l.road_connected, "walk_connected": l.walk_connected, "works": l.works(),
+            "kind": l.kind.key(), "rail_connected": l.rail_connected, "road_connected": l.road_connected, "walk_connected": l.walk_connected, "works": l.works(),
             "platform": points(&l.platform), "inbound_orders": w.rail.orders_for(id).0,
             "inbound_units": round(w.rail.orders_for(id).1), "aboard_units": round(w.rail.aboard_for(id)), "outbound_units": round(b.rail_outbound),
         })
@@ -1216,7 +1194,7 @@ pub fn placeable_key(p: nd_sim::Placeable) -> String {
         nd_sim::Placeable::Battery(k) => k.key().to_string(),
         nd_sim::Placeable::Service(k, t) => format!("{}:{}", k.key(), tier_key(t)),
         nd_sim::Placeable::BusDepot => "depot".to_string(),
-        nd_sim::Placeable::Rail(f) => rail_name(f).to_string(),
+        nd_sim::Placeable::Rail(f) => f.key().to_string(),
         nd_sim::Placeable::Dock(nd_sim::PortKind::ShippingPort) => "shipping_port".to_string(),
         nd_sim::Placeable::Dock(nd_sim::PortKind::FerryTerminal) => "ferry_terminal".to_string(),
         nd_sim::Placeable::Dock(nd_sim::PortKind::FerryTerminalLarge) => "ferry_terminal_large".to_string(),
@@ -1295,7 +1273,14 @@ pub fn drone_detail(w: &World, id: nd_sim::air::DroneId) -> Option<Value> {
         nd_sim::air::Job::Home => json!({ "kind": "home" }),
         nd_sim::air::Job::Idle => json!({ "kind": "idle" }),
     };
+    // [r37-app] (audit 24) One schema for `inspect`, `selected` and `find`:
+    // the card's title, what it is doing, where to and who is aboard too.
+    let (rider, crew) = crate::air_select::aboard(w, id);
+    let who = |c: nd_sim::CitizenId| json!({ "id": key_str(c), "name": w.citizens.get(c).map(|c| c.name.as_str()) });
     Some(json!({
+        "kind": "drone", "label": crate::air_select::title(w, id), "doing_now": crate::air_select::doing(w, id),
+        "destination": crate::air_select::destination(w, id).map(|(n, p)| json!({ "name": n, "at": [p.x, p.y] })),
+        "rider": rider.map(who), "crew": crew.iter().map(|&c| who(c)).collect::<Vec<_>>(),
         "id": key_str(id), "craft": d.craft.label(), "call_sign": format!("{} {}", d.craft.call_sign(), d.number),
         "base": key_str(d.base), "base_name": building_name(w, Some(d.base)),
         "pos": v2(d.pos), "altitude_m": round(d.alt), "heading": round(d.heading),

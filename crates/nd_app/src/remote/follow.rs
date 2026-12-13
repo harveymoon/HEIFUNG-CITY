@@ -6,67 +6,24 @@ use nd_sim::bots::{bot_code, bot_name, fleet_colour};
 use nd_sim::{BotId, Vec2 as SVec2, World};
 use serde_json::{json, Value};
 
-use super::view::{building_name, field, key_from, key_str, opt_bool, opt_f32, opt_str, opt_vec2, round, selection, v2};
+use super::view::{building_name, field, key_str, opt_bool, opt_f32, opt_str, opt_vec2, round, selection, v2};
 use super::ctx::Ctx;
 use crate::camera::{chase_subject, thing_pose, zoom_distance, CameraMode, FlyGoal, FollowView};
 use crate::tools::Selection;
 
-/// The thing a command names: `{citizen|car|bot|building|vehicle: id}`
-/// (a bare `id` field may name a citizen or a car), else the player's
+/// The thing a command names: any kind of `select_kind` by its id (a
+/// bare `id` field may name a citizen or a car), else the player's
 /// selection. Errors name what is missing.
 pub(super) fn target_of(cmd: &Value, ctx: &Ctx, what: &str) -> Result<Selection, String> {
-    let w = &ctx.sim.world;
-    if let Some(v) = field(cmd, "citizen") {
-        let id = key_from(v)?;
-        return w.citizens.contains_key(id).then_some(Selection::Citizen(id)).ok_or_else(|| format!("{what}: no such citizen"));
-    }
-    if let Some(v) = field(cmd, "car") {
-        let id = key_from(v)?;
-        return w.traffic.cars.contains_key(id).then_some(Selection::Car(id)).ok_or_else(|| format!("{what}: no such car"));
-    }
-    if let Some(v) = field(cmd, "bot") {
-        let id = key_from(v)?;
-        return w.bots.bots.contains_key(id).then_some(Selection::Bot(id)).ok_or_else(|| format!("{what}: no such delivery bot"));
-    }
-    if let Some(v) = field(cmd, "building") {
-        let id = key_from(v)?;
-        return w.buildings.contains_key(id).then_some(Selection::Building(id)).ok_or_else(|| format!("{what}: no such building"));
-    }
-    // [train-inspect]
-    if let Some(v) = field(cmd, "train") {
-        let id = key_from(v)?;
-        return w.rail.trains.contains_key(id).then_some(Selection::Train(id)).ok_or_else(|| format!("{what}: no such train"));
-    }
-    if let Some(v) = field(cmd, "metro") {
-        let id = key_from(v)?;
-        return w.subway.trains.contains_key(id).then_some(Selection::Metro(id)).ok_or_else(|| format!("{what}: no such metro train"));
-    }
-    if let Some(v) = field(cmd, "unit") {
-        let id = key_from(v)?;
-        return crate::fire_scene::unit_pose(w, id, ctx.sim.frac()).map(|_| Selection::Unit(id)).ok_or_else(|| format!("{what}: no such unit out of its station"));
-    }
-    if let Some(v) = field(cmd, "vehicle") {
-        let id = key_from(v)?;
-        return w.vehicles.cars.get(id).is_some_and(|c| c.spot().is_some()).then_some(Selection::Parked(id)).ok_or_else(|| format!("{what}: no such parked vehicle"));
-    }
-    // [r18-water] A resident's private boat.
-    if let Some(v) = field(cmd, "boat") {
-        let id = key_from::<nd_sim::boats::BoatId>(v)?;
-        return w.boats.boats.contains_key(id).then_some(Selection::Boat(id)).ok_or_else(|| format!("{what}: no such boat"));
+    // [r37-app] (audit 23) The one table of kinds.
+    if let Some((_, sel)) = super::select_kind::from_cmd(&ctx.sim, ctx.tools.depth, cmd) {
+        return sel.map_err(|e| format!("{what}: {e}"));
     }
     if let Some(v) = field(cmd, "id") {
-        let cid: nd_sim::CitizenId = key_from(v)?;
-        let car: nd_sim::CarId = key_from(v)?;
-        if w.citizens.contains_key(cid) {
-            return Ok(Selection::Citizen(cid));
-        }
-        if w.traffic.cars.contains_key(car) {
-            return Ok(Selection::Car(car));
-        }
-        return Err(format!("{what}: no such citizen or car"));
+        return super::select_kind::parse(&ctx.sim, ctx.tools.depth, "citizen", v).map_err(|_| format!("{what}: no such citizen or car"));
     }
     match *ctx.selection {
-        Selection::None => Err(format!("{what}: name one of citizen, car, bot, building, vehicle (an id), or select something first")),
+        Selection::None => Err(format!("{what}: name one of {} (an id), or select something first", super::select_kind::names())),
         s => Ok(s),
     }
 }

@@ -47,6 +47,8 @@ mod files;
 mod flags;
 mod incidents;
 mod inspect;
+// [r37-app] (audit 23) The one table of selection kinds.
+mod select_kind;
 /// [insight] History, replays and the read-only dump.
 mod insight;
 mod look;
