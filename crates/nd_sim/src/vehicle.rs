@@ -1200,8 +1200,10 @@ pub struct Vehicles {
 }
 
 /// [r26-traffic] The two 100 m cells an ETA is kept for: where the car
-/// pulls out and where it parks.
-pub type EtaKey = ((i32, i32), (i32, i32));
+/// pulls out and where it parks; [r37-traffic] (audit #19) and the profile
+/// it was timed for (`VehicleProfile::key`: either side of the street,
+/// off-road), so a cab is never timed on a private car's route.
+pub type EtaKey = ((i32, i32), (i32, i32), u8);
 
 /// [r26-traffic] (PT31-23) Drive times worked out for the mode choice
 /// (seconds of driving at the roads' speeds then), by the cells of the two
@@ -1210,7 +1212,10 @@ pub type EtaKey = ((i32, i32), (i32, i32));
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EtaCache {
-    pub map: std::collections::BTreeMap<EtaKey, (u64, f32)>,
+    /// [r37-traffic] (#19) Keyed by the profile too; the old `map` (one
+    /// time per cell pair, any profile) is not read: a loaded game times
+    /// its first trips afresh.
+    pub drives: std::collections::BTreeMap<EtaKey, (u64, f32)>,
     /// The tick the stale ones were last forgotten.
     pub pruned: u64,
     /// [r26-traffic] Each vehicle on the road: the lane it is on, the tick

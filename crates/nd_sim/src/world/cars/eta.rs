@@ -269,8 +269,8 @@ impl World {
     /// (`EtaCache`, and `fresh`: the ones worked out for this trip so far).
     /// `None`: no route.
     pub(in crate::world) fn drive_eta_secs(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), profile: VehicleProfile, fresh: &mut EtaFresh) -> Option<f32> {
-        let key = (eta_cell(from.1), eta_cell(to.1));
-        if let Some(&(t, s)) = self.vehicles.eta.map.get(&key) {
+        let key = (eta_cell(from.1), eta_cell(to.1), profile.key());
+        if let Some(&(t, s)) = self.vehicles.eta.drives.get(&key) {
             if self.clock.tick.saturating_sub(t) < ETA_TTL {
                 return Some(s);
             }
@@ -325,11 +325,11 @@ impl World {
         let tick = self.clock.tick;
         let cache = &mut self.vehicles.eta;
         if tick.saturating_sub(cache.pruned) >= ETA_TTL {
-            cache.map.retain(|_, v| tick.saturating_sub(v.0) < ETA_TTL);
+            cache.drives.retain(|_, v| tick.saturating_sub(v.0) < ETA_TTL);
             cache.pruned = tick;
         }
         for (k, s) in fresh {
-            cache.map.insert(k, (tick, s));
+            cache.drives.insert(k, (tick, s));
         }
     }
 }

@@ -183,13 +183,13 @@ fn etas_are_kept_a_few_minutes_and_saved() {
     w.give_car_parked(c, w.building_entrance(home).unwrap());
     let q = query(&w, c, shop, Purpose::Shop(Resource::Goods));
     w.choose_mode(c, &q);
-    assert!(!w.vehicles.eta.map.is_empty(), "the drive's ETA is kept");
+    assert!(!w.vehicles.eta.drives.is_empty(), "the drive's ETA is kept");
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert_eq!(back.vehicles.eta.map, w.vehicles.eta.map, "and saved");
+    assert_eq!(back.vehicles.eta.drives, w.vehicles.eta.drives, "and saved");
     run(&mut w, (crate::world::cars::ETA_TTL * 3) as usize);
     w.choose_mode(c, &q);
     let tick = w.clock.tick;
-    assert!(w.vehicles.eta.map.values().all(|(t, _)| tick - t < 2 * crate::world::cars::ETA_TTL), "stale ones forgotten");
+    assert!(w.vehicles.eta.drives.values().all(|(t, _)| tick - t < 2 * crate::world::cars::ETA_TTL), "stale ones forgotten");
 }
 
 /// [r28-hygiene] (#16) Lane times are for the lanes they were learned on.

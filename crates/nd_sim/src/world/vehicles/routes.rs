@@ -50,6 +50,13 @@ impl VehicleProfile {
     pub fn of_role(role: VehicleRole) -> VehicleProfile {
         VehicleProfile { either_side: false, offroad: crate::vehicle::offroad_by_role(role) }
     }
+
+    /// [r37-traffic] (audit #19) The profile as part of a kept ETA's key
+    /// (`EtaKey`): two profiles that may plan different routes never share
+    /// a time.
+    pub fn key(self) -> u8 {
+        self.either_side as u8 | (self.offroad as u8) << 1
+    }
 }
 
 /// A drive to plan: from a point beside street `from.0` to one beside
@@ -115,7 +122,7 @@ mod tests {
         let (fseg, _, fpt) = w.roads.nearest_street(a).unwrap();
         let (tseg, _, tpt) = w.roads.nearest_street(b).unwrap();
         let cab = VehicleProfile::of(VehicleRole::Taxi, crate::vehicle::BodyType::Sedan, None, true);
-        assert_eq!(w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: cab }), w.traffic.net.find_route(fseg, fpt, tseg, tpt));
+        assert_eq!(w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: cab }), w.traffic.net.find_route(fseg, fpt, tseg, tpt).or_else(|| w.route_off_any_lane(fseg, fpt, tseg, tpt, false)));
         let car = VehicleProfile::of(VehicleRole::Private, crate::vehicle::BodyType::Sedan, Some(ParkKind::Kerb), true);
         let either = w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: car }).expect("a route");
         assert!(w.route_length(&either.0, either.1, either.2) <= 2.0 * a.distance(b) + 160.0, "a private car takes the far side rather than round the block");
@@ -149,5 +156,29 @@ mod tests {
             c.siren = siren;
             assert_eq!(c.offroad(), off(role, body), "{role:?} {body:?} siren {siren}");
         }
+    }
+
+    /// [r37-traffic] (audit #19) A kept ETA is for the profile it was timed
+    /// for: a private car's either-side time between two cells is not the
+    /// time a cab (near lane only) is given for the same two cells.
+    #[test]
+    fn a_kept_eta_is_per_profile() {
+        let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+        w.tick(&mut crate::mind::IdleMind);
+        let (a, b) = (Vec2::new(200.0, 6.0), Vec2::new(80.0, 6.0));
+        let (fseg, _, fpt) = w.roads.nearest_street(a).unwrap();
+        let (tseg, _, tpt) = w.roads.nearest_street(b).unwrap();
+        let car = VehicleProfile::of(VehicleRole::Private, crate::vehicle::BodyType::Sedan, Some(ParkKind::Kerb), true);
+        let cab = VehicleProfile::of_role(VehicleRole::Taxi);
+        assert_ne!(car.key(), cab.key());
+        let mut fresh = Vec::new();
+        let by_car = w.drive_eta_secs((fseg, fpt), (tseg, tpt), car, &mut fresh).expect("a time");
+        w.keep_etas(fresh);
+        let by_cab = w.drive_eta_secs((fseg, fpt), (tseg, tpt), cab, &mut Vec::new()).expect("a time");
+        let (r, s0, s1) = w.plan_route(RouteRequest { from: (fseg, fpt), to: (tseg, tpt), profile: cab }).expect("a route");
+        assert_eq!(by_cab, w.route_eta(&r, s0, s1), "the cab is timed on its own route");
+        assert!(by_cab > by_car, "round the block: {by_cab} vs the car's {by_car}");
     }
 }
