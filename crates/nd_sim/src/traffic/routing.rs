@@ -242,20 +242,15 @@ impl LaneNetwork {
         self.route_search(start, s_start, goal, s_end, &Detour { into_traps: true, ..Detour::PLAIN })
     }
 
-    /// [pt-transit] `find_route`, and where the goal lies behind the start
-    /// on its own lane (which `find_route` never routes: it does not
-    /// re-enter its start lane), the drive off the end of the lane and
-    /// round the block back onto it. For bus lines, whose legs may run
-    /// back along the street they started on; other vehicles look for
-    /// another way to start instead.
-    pub fn find_route_round(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.find_route_round_by(from_seg, from, to_seg, to, false)
-    }
-
-    /// [r25-buses] A bus line's leg: [`Self::find_route_round`] never
-    /// turning back (no U-turn, no dead end's turning circle) where there
-    /// is any other way; else the way that does, and `true` with it (the
-    /// line says so: `LineProblem::TurnsBack`).
+    /// [r25-buses] A bus's drive (a line's leg; [r37-traffic] (audit #67)
+    /// and every other drive a bus makes or is measured by: out of the
+    /// depot, a line's health, a suggested line): `find_route`, and where
+    /// the goal lies behind the start on its own lane (which `find_route`
+    /// never routes: it does not re-enter its start lane), the drive off
+    /// the end of the lane and round the block back onto it; never turning
+    /// back (no U-turn, no dead end's turning circle) where there is any
+    /// other way; else the way that does, and `true` with it (the line says
+    /// so: `LineProblem::TurnsBack`).
     pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
         if let Some(r) = self.find_route_round_by(from_seg, from, to_seg, to, true) {
             return Some((r, false));

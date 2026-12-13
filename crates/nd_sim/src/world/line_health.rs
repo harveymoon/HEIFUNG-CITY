@@ -306,7 +306,7 @@ impl World {
         if let Some((_, a, b)) = far {
             let ride: f32 = (0..r.hops(a, b)).map(|k| r.leg_minutes((a + k) % n, secs).0).sum();
             let (sa, sb) = (r.stops[a], r.stops[b]);
-            let metres = self.traffic.net.find_route_round(sa.segment, sa.pos, sb.segment, sb.pos).map_or(sa.pos.distance(sb.pos) * 1.3, |(lanes, s0, s1)| crate::geom::path_length(&self.traffic.net.polyline(&lanes, s0, s1)));
+            let metres = self.traffic.net.find_bus_leg(sa.segment, sa.pos, sb.segment, sb.pos).map(|(r, _)| r).map_or(sa.pos.distance(sb.pos) * 1.3, |(lanes, s0, s1)| crate::geom::path_length(&self.traffic.net.polyline(&lanes, s0, s1)));
             let drive = metres / (DRIVE_SPEED * secs.max(0.1)) + 2.0;
             h.end_to_end = Some(EndToEnd { from: a, to: b, ride_min: ride, drive_min: drive, metres });
         }
@@ -498,7 +498,7 @@ impl World {
             BusStop::snap(&self.roads, q + (p - q).normalize_or_zero() * 0.5).or_else(|| BusStop::snap(&self.roads, q)).filter(|s| s.segment == seg || s.pos.distance(q) < 15.0)
         };
         let (sa, sb) = (near_stop(a)?, near_stop(b)?);
-        let (lanes, s0, s1) = self.traffic.net.find_route(sa.segment, sa.pos, sb.segment, sb.pos)?;
+        let ((lanes, s0, s1), _) = self.traffic.net.find_bus_leg(sa.segment, sa.pos, sb.segment, sb.pos)?;
         let path = self.traffic.net.polyline(&lanes, s0, s1);
         let metres = crate::geom::path_length(&path);
         if metres < SUGGEST_SPACING * 1.5 {
