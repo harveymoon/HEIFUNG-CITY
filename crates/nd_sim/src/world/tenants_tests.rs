@@ -186,3 +186,21 @@ fn a_tenant_that_leaves_leaves_its_owners_books() {
     assert_eq!(w.lots[lot].building, Some(host), "the host keeps its lot");
     assert_eq!(w.buildings[host].units[i].occupant, Occupant::Vacant);
 }
+
+/// [r37-econ] (audit item 41) One table of letting allowances: each kind of
+/// host its own allowance a day and its units a building a day, and the
+/// kind read off the building (a mall form, a mega-block, the rest the
+/// street).
+#[test]
+fn one_letting_table_for_every_kind_of_host() {
+    use tenants::LetClass;
+    let allowances: Vec<usize> = LetClass::ALL.iter().map(|c| c.allowance()).collect();
+    assert_eq!(allowances, vec![8, 2, 5, 4]);
+    assert!(LetClass::ALL.iter().all(|c| c.units_a_day() <= c.allowance()), "one building cannot take more than the day's allowance");
+    let mut b = plain(LandUse::Commercial, 2, Tier::Mid);
+    assert_eq!(LetClass::of(&b), LetClass::Street);
+    b.plot.form = Some(crate::estate::Form::Mall);
+    assert_eq!(LetClass::of(&b), LetClass::Mall);
+    b.plot.form = Some(crate::estate::Form::MegaBlock);
+    assert_eq!(LetClass::of(&b), LetClass::Mega);
+}
