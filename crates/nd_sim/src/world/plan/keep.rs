@@ -86,14 +86,7 @@ impl PlanImpact {
     }
 }
 
-/// "$1.2M", "$340k".
-pub fn money(v: f64) -> String {
-    if v >= 1_000_000.0 {
-        format!("${:.1}M", v / 1_000_000.0)
-    } else {
-        format!("${:.0}k", v / 1000.0)
-    }
-}
+pub use crate::fmt::money;
 
 impl World {
     /// The row the plan lists for building `bid`.

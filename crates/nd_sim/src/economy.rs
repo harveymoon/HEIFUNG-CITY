@@ -421,16 +421,7 @@ impl Shortfall {
 
 /// 12,345 for 12345.4.
 fn thousands(x: f32) -> String {
-    let n = x.max(0.0).round() as u64;
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    crate::fmt::thousands(x.max(0.0) as f64)
 }
 
 /// Deliberately simple demand model. Demand per land use is in `0..1` and

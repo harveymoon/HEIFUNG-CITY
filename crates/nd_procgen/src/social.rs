@@ -25,8 +25,7 @@ use glam::{Vec2, Vec3};
 use nd_sim::rng_for;
 use rand::Rng;
 
-/// Height of a lot's ground.
-const LOT_Y: f32 = 0.04;
+use crate::depth::LOT_Y;
 
 /// The paint: neon and street colours (linear).
 pub(crate) const PAINT: [[f32; 3]; 10] = [
