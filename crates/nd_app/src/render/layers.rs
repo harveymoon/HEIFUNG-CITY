@@ -42,19 +42,6 @@ pub(super) struct MarkerAssets {
     materials: Vec<Handle<StandardMaterial>>,
 }
 
-/// What a vehicle is. Emergency units on a call run with `siren` set.
-pub(super) fn vehicle_class(car: &nd_sim::traffic::Car) -> VehicleClass {
-    if car.siren {
-        VehicleClass::Emergency
-    } else if car.bus.is_some() {
-        VehicleClass::Bus
-    } else if car.cargo.is_some() {
-        VehicleClass::Truck
-    } else {
-        VehicleClass::Car
-    }
-}
-
 /// The occupied part of the map (every lot, plus a margin).
 fn occupied(w: &World) -> Option<(SVec2, SVec2)> {
     let mut lo = SVec2::splat(f32::MAX);
@@ -316,7 +303,7 @@ pub(super) fn pollution_grid(w: &World) -> Option<HeatGrid> {
         }
     }
     for car in w.traffic.cars.values() {
-        let w8 = if car.cargo.is_some() || car.bus.is_some() { 0.07 } else { 0.035 };
+        let w8 = if crate::vehicle_kind::big(car) { 0.07 } else { 0.035 };
         g.splat_radius(car.pos, 35.0, w8);
     }
     g.blur();
@@ -440,7 +427,7 @@ pub(super) fn sync_layers(
         if have.contains(&id) {
             continue;
         }
-        let k = vehicle_class(car).index();
+        let k = crate::vehicle_kind::class_of(w, id, car).index();
         let p = car.body_pose_at(f).0;
         commands.spawn((
             Mesh3d(marker_assets.meshes[k].clone()),
@@ -521,7 +508,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
             }
             let (p, heading) = car.body_pose_at(f);
             let y = w.car_height_at(car, p) + 1.0;
-            let (half_l, half_w) = if car.bus.is_some() { (6.0, 1.4) } else if car.cargo.is_some() { (4.2, 1.3) } else { (2.3, 1.0) };
+            let (half_l, half_w) = crate::vehicle_kind::half_extent(car);
             let c = crate::overlay::shapes::box_corners(p, heading, half_l, half_w, y);
             gizmos.linestrip([c[0], c[1], c[2], c[3], c[0]], car_col);
             gizmos.line(c[0], c[2], car_col);

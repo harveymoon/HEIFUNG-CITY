@@ -364,7 +364,7 @@ pub fn zoom_distance(sim: &Sim, sel: Selection) -> f32 {
         Selection::Citizen(_) => 32.0,
         Selection::Bot(_) => 22.0,
         Selection::Car(id) => {
-            if sim.world.traffic.cars.get(id).is_some_and(|c| c.bus.is_some() || c.cargo.is_some()) {
+            if sim.world.traffic.cars.get(id).is_some_and(crate::vehicle_kind::big) {
                 55.0
             } else {
                 40.0
@@ -480,7 +480,7 @@ fn subject(sim: &Sim, sel: Selection) -> Option<Placed> {
     // A vehicle on the road; `kind`/`head` default from its body.
     let on_road = |id: nd_sim::CarId, kind: Option<SubjectKind>, head: Option<f32>| {
         w.traffic.cars.get(id).map(|car| {
-            let big = car.bus.is_some() || car.cargo.is_some();
+            let big = crate::vehicle_kind::big(car);
             let kind = kind.unwrap_or(if big { SubjectKind::Big } else { SubjectKind::Car });
             let head = head.unwrap_or(if big { 2.6 } else { 1.25 });
             // [r8] A lorry in a depot's bay is where the bay is drawn.

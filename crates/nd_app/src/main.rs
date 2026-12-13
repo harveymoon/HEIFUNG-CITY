@@ -78,6 +78,8 @@ mod ferry_select;
 mod ui;
 /// [viewer] The building viewer: city buildings and the style catalogue on a turntable, with notes.
 mod viewer;
+// [r37-app] (audit 20) What a vehicle is, for the app.
+mod vehicle_kind;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;

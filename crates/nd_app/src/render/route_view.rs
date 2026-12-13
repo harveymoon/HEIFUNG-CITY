@@ -160,24 +160,21 @@ pub fn measure(w: &World, s: Subject) -> RouteView {
     let lane_end = |l: u32| net.lanes.get(l as usize).and_then(|x| x.points.last().copied());
     let home_of = |b: Option<BuildingId>| b.and_then(|b| w.buildings.get(b)).and_then(|b| w.lots.get(b.lot)).map(|l| l.center);
     let mut v = RouteView { subject: Some(s), ..Default::default() };
-    let car_mode = |c: &nd_sim::traffic::Car| {
-        if c.siren {
-            RouteMode::Emergency
-        } else if c.bus.is_some() {
-            RouteMode::Bus
-        } else if c.cargo.is_some() || w.citizens.get(c.citizen).is_none() {
-            RouteMode::Freight
-        } else {
-            RouteMode::Car
-        }
+    // [r37-app] (audit 20) What it is from its role: a household's car,
+    // else freight and fleets.
+    let car_mode = |id: nd_sim::CarId, c: &nd_sim::traffic::Car| match crate::vehicle_kind::class_of(w, id, c) {
+        nd_procgen::overlay::VehicleClass::Emergency => RouteMode::Emergency,
+        nd_procgen::overlay::VehicleClass::Bus => RouteMode::Bus,
+        _ if crate::vehicle_kind::is_private(w, id) => RouteMode::Car,
+        _ => RouteMode::Freight,
     };
     match s {
         Subject::Street(_) | Subject::Junction(_) => {
             let mask = lane_mask(w, s);
             let on = |l: &u32| mask.get(*l as usize).copied().unwrap_or(false);
-            for (_, c) in w.traffic.cars.iter() {
+            for (id, c) in w.traffic.cars.iter() {
                 if c.route.iter().any(on) {
-                    v.trips.push(TripEnds { from: c.route.first().and_then(|l| lane_start(*l)), to: c.route.last().and_then(|l| lane_end(*l)), mode: car_mode(c) });
+                    v.trips.push(TripEnds { from: c.route.first().and_then(|l| lane_start(*l)), to: c.route.last().and_then(|l| lane_end(*l)), mode: car_mode(id, c) });
                 }
             }
             // Walkers and cyclists whose path runs along the lanes.
@@ -225,7 +222,7 @@ pub fn measure(w: &World, s: Subject) -> RouteView {
                     }
                     Activity::Driving { car, to, .. } => {
                         let route = w.traffic.cars.get(*car);
-                        let mode = route.map_or(RouteMode::Car, car_mode);
+                        let mode = route.map_or(RouteMode::Car, |r| car_mode(*car, r));
                         if *to == Some(b) {
                             v.trips.push(TripEnds { from: route.and_then(|r| r.route.first()).and_then(|l| lane_start(*l)), to: None, mode });
                         } else if lives_here {

@@ -885,14 +885,22 @@ fn services(w: &World) -> Value {
     let (mut cars, mut trucks, mut buses, mut stopped, mut stuck, mut kerb) = (0, 0, 0, 0, 0, 0);
     let mut speed_sum = 0.0f32;
     let mut moving = 0;
-    for c in w.traffic.cars.values() {
-        if let Some(bus) = &c.bus {
-            buses += 1;
-            *buses_on_route.entry(key_str(bus.route)).or_default() += 1;
-        } else if c.cargo.is_some() {
-            trucks += 1;
-        } else {
-            cars += 1;
+    // [r37-app] (audit 20) Counted by the sim's role: "cars" are
+    // households' cars, "trucks" freight lorries; fleets in by_role.
+    let mut by_role: std::collections::BTreeMap<&'static str, u32> = Default::default();
+    for (id, c) in w.traffic.cars.iter() {
+        let role = w.vehicle_role(id);
+        *by_role.entry(role.key()).or_default() += 1;
+        match role {
+            nd_sim::vehicle::VehicleRole::Bus => {
+                buses += 1;
+                if let Some(bus) = &c.bus {
+                    *buses_on_route.entry(key_str(bus.route)).or_default() += 1;
+                }
+            }
+            nd_sim::vehicle::VehicleRole::Lorry => trucks += 1,
+            _ if crate::vehicle_kind::is_private(w, id) => cars += 1,
+            _ => {}
         }
         if c.v < STUCK_SPEED {
             stopped += 1;
@@ -993,6 +1001,8 @@ fn services(w: &World) -> Value {
             "rule": format!("shops deliver to homes within {} m; by pavement robot where shop and home both have land value >= {}, else by van", nd_sim::bots::DELIVERY_RANGE, nd_sim::bots::BOT_LAND_VALUE),
         },
     });
+    // [r37-app] (audit 20) Every vehicle on the road by the sim's role.
+    out["traffic"]["by_role"] = json!(by_role);
     // [bike-parking] (outside the literal: json!'s recursion limit)
     out["bike_parking"] = super::view::bike_parking_json(w);
     // [cable] Cable cars (outside the macro: it is at its recursion limit).
