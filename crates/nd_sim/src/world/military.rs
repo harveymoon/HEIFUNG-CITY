@@ -463,9 +463,7 @@ impl World {
     /// (gone off the map there, `Errand::Out`). How many set off.
     fn send_convoy_out(&mut self, bid: BuildingId, n: u8) -> u8 {
         let Some(from) = self.truck_stop(bid) else { return 0 };
-        let Some((start, s0, _)) = self.traffic.net.nearest_lane_on(from.0, from.1) else { return 0 };
-        let offroad = VehicleProfile::of_role(VehicleRole::Military).offroad;
-        let Some((route, s1)) = self.edge_exits(from.1).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes_for(start, s0, goal, s_end, offroad).map(|r| (r.0, s_end))) else { return 0 };
+        let Some((route, s0, s1)) = self.route_out(from, from.1, VehicleProfile::of_role(VehicleRole::Military).offroad) else { return 0 };
         for k in 0..n {
             // One behind the other down the first lane.
             let s = (s0 - 14.0 * k as f32).max(0.0);
@@ -481,10 +479,8 @@ impl World {
         let (entries, _) = self.highway_ends();
         let mut starts: Vec<(f32, SegmentId, Vec2)> = entries.iter().map(|&(nd, s)| (self.roads.node(nd).pos.distance(to.1), s, self.roads.node(nd).pos)).collect();
         // Or any road end at the city's edge.
-        for nd in self.city_leaves() {
-            if let Some(&s) = self.roads.node(nd).segments.iter().find(|&&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()) {
-                starts.push((self.roads.node(nd).pos.distance(to.1) + 1.0, s, self.roads.node(nd).pos));
-            }
+        for (nd, s) in self.street_leaves() {
+            starts.push((self.roads.node(nd).pos.distance(to.1) + 1.0, s, self.roads.node(nd).pos));
         }
         starts.sort_by(|a, b| a.0.total_cmp(&b.0));
         let offroad = VehicleProfile::of_role(VehicleRole::Military).offroad;

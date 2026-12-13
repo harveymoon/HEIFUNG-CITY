@@ -965,9 +965,8 @@ impl World {
                     CabPlace::Rank { segment, pos, .. } | CabPlace::Kerb { segment, pos, .. } => Some((segment, pos)),
                     _ => self.truck_stop(cab.company).or_else(|| self.roads.nearest_street(cab.last_pos).map(|(s, _, q)| (s, q))),
                 };
-                from.and_then(|(fseg, fpt)| {
-                    let (start, s0, _) = self.traffic.net.nearest_lane_on(fseg, fpt)?;
-                    let (route, s0, s1) = self.edge_exits(fpt).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes(start, s0, goal, s_end))?;
+                from.and_then(|from| {
+                    let (route, s0, s1) = self.route_out(from, from.1, false)?;
                     let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Taxi, CitizenId::default(), None, route, s0, s1, cab.model.paint);
                     self.traffic.cars[car].model = cab.model;
                     Some(car)
