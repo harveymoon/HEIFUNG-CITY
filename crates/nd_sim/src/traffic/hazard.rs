@@ -28,7 +28,7 @@ pub fn body_width(c: &Car) -> f32 {
     match c.model.body {
         b if b.two_wheeler() => 0.8,
         B::Semi | B::ArticulatedBus | B::BubbleBus | B::GarbageTruck | B::PanelTruck | B::BoxVan => 2.5,
-        _ if c.cargo.is_some() => 2.5,
+        _ if c.heavy() => 2.5,
         _ => CAR_WIDTH,
     }
 }

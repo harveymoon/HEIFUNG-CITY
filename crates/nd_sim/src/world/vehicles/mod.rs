@@ -240,13 +240,19 @@ impl World {
             // [carlife] Sold, on its way to the dealer or the trade.
             _ if matches!(c.errand, Errand::Sale(_)) => format!("a used {body} being sold"),
             _ if c.errand == Errand::Deliver => format!("{a} being delivered"),
+            // [r37-traffic] (audit #20) Only through traffic is "passing
+            // through": every other role says what it is.
             VehicleRole::Through => format!("{a} passing through"),
             // [tow] Tow trucks, parking patrols and vans on a job.
             VehicleRole::Tow | VehicleRole::Recovery => format!("{a} on a call"),
             VehicleRole::Patrol | VehicleRole::Van | VehicleRole::CityOut => a,
             _ if c.owned.is_some() => a,
             VehicleRole::FoodTruck => format!("{a} on its way"),
-            _ => format!("{a} passing through"),
+            VehicleRole::Military => format!("a military {body}"),
+            VehicleRole::Fugitive => format!("{a} fleeing the police"),
+            VehicleRole::Airport => format!("{a} on an airport run"),
+            VehicleRole::Fan => format!("an away fan's {body}"),
+            VehicleRole::Private | VehicleRole::Unset | VehicleRole::Other | VehicleRole::Taxi => a,
         }
     }
 }
@@ -290,5 +296,26 @@ mod tests {
         assert_eq!(back.traffic.cars[through].role, VehicleRole::Through);
         assert_eq!(back.traffic.cars[food].role, VehicleRole::Unset);
         assert_eq!(back.vehicle_role(food), VehicleRole::FoodTruck);
+    }
+
+    /// [r37-traffic] (audit #20) Only through traffic reads "passing
+    /// through": the military's lorries, airport runs, fleeing cars, fans
+    /// and vehicles nobody claims say what they are, by their role.
+    #[test]
+    fn only_through_traffic_is_passing_through() {
+        let mut w = TestCity::flat().quiet().build();
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        let lane = w.traffic.net.lanes.iter().position(|l| !l.is_connector()).expect("a lane") as crate::traffic::LaneId;
+        for role in [VehicleRole::Military, VehicleRole::Fugitive, VehicleRole::Airport, VehicleRole::Fan, VehicleRole::Other, VehicleRole::Through] {
+            let id = w.traffic.spawn_vehicle(role, CitizenId::default(), None, vec![lane], 5.0, 50.0, 0);
+            w.traffic.cars[id].model.body = crate::vehicle::BodyType::Curtainsider;
+            let label = w.car_label(id);
+            assert_eq!(label.contains("passing through"), role == VehicleRole::Through, "{role:?}: {label}");
+        }
+        // The class the app draws and counts by comes from the role.
+        assert_eq!(VehicleRole::Military.display_class(), crate::vehicle::DisplayClass::Truck);
+        assert_eq!(VehicleRole::Garbage.display_class(), crate::vehicle::DisplayClass::Truck);
+        assert_eq!(VehicleRole::Taxi.display_class(), crate::vehicle::DisplayClass::Car);
+        assert_eq!(VehicleRole::Patrol.display_class(), crate::vehicle::DisplayClass::Service);
     }
 }

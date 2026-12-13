@@ -197,7 +197,7 @@ const BIKE_START_S: f32 = 2.0;
 const MAX_GREEN: f32 = 40.0;
 /// Routing penalty (metres) for a lane change and per vehicle on a lane,
 /// so routes spread over parallel lanes and around queues.
-const LANE_CHANGE_COST: f32 = 8.0;
+pub(crate) const LANE_CHANGE_COST: f32 = 8.0;
 const QUEUE_COST: f32 = 6.0;
 /// Extra routing cost of a lane change on a piece of lane with less than
 /// `SHORT_CHANGE_LEN` before the solid line of the junction ahead (planned
@@ -288,9 +288,7 @@ const KERB_SLIDE_REACH: f32 = 80.0;
 /// A stalled car tries another way at most this often, doubling the wait
 /// after every try that leaves it standing (from `REROUTE_LANE_CHANGE_AFTER`).
 const REROUTE_BACKOFF_MAX: f32 = 320.0;
-/// Seconds a car stands at the end of a lane leading off the map, unable to
-/// make the last lane change of its route, before it leaves in its own lane.
-const DEAD_END_GIVE_UP: f32 = 5.0;
+// (DEAD_END_GIVE_UP: `Rung::DeadEndGiveUp` in `traffic/stuck.rs`.)
 /// Trucks cruise a little below the limit, which is what gets them overtaken.
 const TRUCK_SPEED_FACTOR: f32 = 0.85;
 /// [services] Emergency vehicles drive this much over the limit; cars
@@ -514,7 +512,7 @@ impl Traffic {
 
     pub fn remove_car(&mut self, id: CarId) -> Option<Car> {
         let car = self.cars.remove(id)?;
-        self.gone.push(Gone { id, pos: car.pos, heading: car.heading, body: car.model.body, lorry: car.cargo.is_some(), drove_in: false });
+        self.gone.push(Gone { id, pos: car.pos, heading: car.heading, body: car.model.body, lorry: car.heavy(), drove_in: false });
         // [r4-hillside] Off every lane listing it: usually only the one it
         // is on, but a car part way through a lane change or just over a
         // lane's end can be listed on another too, and an id left behind

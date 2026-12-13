@@ -632,9 +632,8 @@ impl World {
         let mut no_road: Vec<(SegmentId, Vec2)> = Vec::new();
         for (_, uid) in &free {
             let u = &self.services.units[*uid];
-            let here = u.car.and_then(|c| self.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
-            let from = if u.state == UnitState::Idle { self.building_lot(u.station).and_then(|l| self.lot_access(l)) } else { self.roads.nearest_street(here).map(|(s, _, _)| (s, here)) };
-            let Some(from) = from else { continue };
+            // [r37-traffic] (#65) Where the unit would set off from.
+            let Some(from) = self.unit_departure(u) else { continue };
             let turnout = if u.state == UnitState::Idle { 1.0 } else { 0.0 };
             match self.siren_route(from, to) {
                 Some((lanes, _, _)) => {
@@ -652,7 +651,7 @@ impl World {
             if let Some(from) = no_road.first() {
                 if let Some((lanes, _, _, x, y)) = self.unit_ferry_route(*from, to) {
                     let metres = self.ports.links.iter().find(|l| (l.a == x && l.b == y) || (l.a == y && l.b == x)).map_or(600.0, |l| l.metres);
-                    let sail = metres / self.config.metres_per_tick(crate::ports::FERRY_SPEED).max(0.01) + crate::ports::FERRY_DWELL as f32 * 0.5;
+                    let sail = self.sail_minutes(metres);
                     let on = self.building_entrance(y).map_or(0.0, |e| e.distance(inc.pos) * 1.3 / (SIREN_MPS * tps));
                     best = Some((1.0 + drive(&lanes) + 4.0 + sail * 1.5 + on, Via::Ferry));
                 }

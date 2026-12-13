@@ -262,6 +262,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Spawn routing decides off-road per call; every replan uses Car::offroad(). SUV cabs plan and are timed without tracks but re-plan onto them; lorries plan twice.
 - **Consolidate:** VehicleProfile::for_vehicle(role, body); spawners pick the model before routing; plan_offroad goes; fleets use plan_route(RouteRequest).
 - **Size / risk:** M / medium. **Partly planned: Step 8.3 / #17** (extends it to fleets).
+- **DONE [r37-traffic]** (8550e40d): `VehicleProfile::of(role, body, from, either)` / `of_role` is the one source of off-road permission (`vehicle::offroad_capable`, `offroad_by_role`); `Car::offroad` reads the same rule (no siren term). Gone: `with_body`, `route_any_lane(_for)`, the literal true/false at military, dispatch, units, wrecks, enforcement; taxis, food trucks, car-ferry planning and tow trucks use `plan_route`. LEFT: `plan_offroad` stays for industry.rs/market.rs (lane 2 picks the lorry body after routing; todo.md).
 
 <a id="19"></a>
 ### 19. ETA cache ignores the vehicle profile
@@ -269,6 +270,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** One ETA per cell pair is shared by every profile, so a cab can be timed on a private car's either-side or off-road route for up to 10 minutes.
 - **Consolidate:** Put (either_side, offroad) into EtaKey; optionally record net.version per entry.
 - **Size / risk:** S / low. **Partly planned:** follow-up to Step 6.2 / #16 and Step 8.3 / #17 (marked done).
+- **DONE [r37-traffic]** (af587081): `EtaKey` carries `VehicleProfile::key()`; the cache is `EtaCache::drives` (old `map` ignored on load). Behaviour change, numbers in todo.md.
 
 <a id="20"></a>
 ### 20. Step 8.2 leftovers: labels and vehicle classes guessed outside VehicleRole
@@ -276,6 +278,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Military motor-pool vehicles (and Airport, Fugitive, Fan cars) read "a curtainsider passing through". The report and history count garbage, tow, patrol, taxi and military vehicles as "cars" while car_kind names them properly. Sizes guessed from bus/cargo instead of the body.
 - **Consolidate:** car_label from vehicle_role().label(); VehicleRole::display_class() for the app; sizes from car.model.body; a test that only Through labels as "passing through".
 - **Size / risk:** S / low. **Planned: Step 8.2 / #4** (these readers were not migrated).
+- **DONE (sim side) [r37-traffic]** (9bc1ef1b): `car_label` says 'passing through' only for `VehicleRole::Through`; `VehicleRole::display_class()` (`DisplayClass`) for the app. LEFT: the app readers (lane 5), insight.rs trip_kind (lane 3), drivers.rs `pro` (would change driver profiles; todo.md).
 
 <a id="21"></a>
 ### 21. "Heavy vehicle" means cargo.is_some()
@@ -283,6 +286,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Military lorries, garbage and tow trucks and empty fleet vans drive, climb and pay tolls as cars.
 - **Consolidate:** Car::heavy() = body.is_truck() || cargo; call it at the six sites. Check jam probes (behaviour change).
 - **Size / risk:** S / medium. **New.**
+- **DONE [r37-traffic]** (227e0085): `Car::heavy()` (freight, or a lorry body bar a delivery van) at speed, climb, hazard width, gone record and tolls. Behaviour change, numbers in todo.md.
 
 <a id="22"></a>
 ### 22. Builder crew size and site pace written several ways
@@ -619,6 +623,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Departure pasted 3 times; dispatched and returning units routed by different rules; road_offer times the road with a fourth model (no congestion); sail time copied from sail_minutes.
 - **Consolidate:** unit_departure(uid); merge send_second; a siren VehicleProfile; road_offer uses route_eta and sail_minutes.
 - **Size / risk:** M / medium. **Partly planned:** extends Step 8.3 / #17.
+- **PARTLY DONE [r37-traffic]** (4b805fd2): `unit_departure` and `unit_sets_off` (send_unit_by and send_second share them; road_offer reads unit_departure and `sail_minutes`). The siren profile is #18's `of_role(Emergency)`. LEFT: road_offer's no-congestion drive time and drive_unit's own rule (todo.md).
 
 <a id="66"></a>
 ### 66. Route length measured several ways
@@ -626,6 +631,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** siren_route counts each lane change as a whole lane, biasing dispatch against multi-lane routes.
 - **Consolidate:** LaneNetwork::route_metres(route, s0, s1, lane_change_cost) at all six sites.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-traffic]** (3a8a3553 pure, cfdbd000 siren_route): `LaneNetwork::route_metres(route, s0, s1, lane_change)` at every site; `World::route_length` and the tow_moves/tolls/Traffic copies gone. Not fingerprint-identical: plan_route's either-side detour check now measures a route ending in a lane change correctly (numbers in todo.md).
 
 <a id="67"></a>
 ### 67. Bus routes planned with U-turns outside the bus planner
@@ -633,6 +639,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Depot runs, line-health distances and suggested lines can U-turn where buses do not.
 - **Consolidate:** A Bus profile, or call find_bus_leg at those sites.
 - **Size / risk:** S / low. **Partly planned: Step 8.3 / #17.**
+- **DONE [r37-traffic]** (b873a38a): depot runs, line health, suggested lines and the leg-against check use `find_bus_leg`; public `find_route_round` gone. Behaviour change, numbers in todo.md.
 
 <a id="68"></a>
 ### 68. Stall thresholds outside the stuck ladder
@@ -640,6 +647,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Ring bail-out and dead-end give-up use their own constants, so buses get no extra patience there.
 - **Consolidate:** Two new Rungs in rung_after.
 - **Size / risk:** S / low. **Planned: Step 8.4 / #38.**
+- **DONE [r37-traffic]** (680aed6a): `Rung::RingBail`, `Rung::DeadEndGiveUp`; the two constants gone (same values for a bus). why.rs's 30 s is a display threshold, left.
 
 <a id="69"></a>
 ### 69. Covering services indexed in two orders; petitions use 0.6
@@ -819,6 +827,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** truck_stop can return a dead segment where lot_access returns None; each fleet rebuilds edge entry/exit routes; boat stepping repeated (boats.rs doc says both ends slow, code slows one).
 - **Consolidate:** street_access(lot); edge_ends() cached with route_out/route_in; Trip::advance with BerthEase.
 - **Size / risk:** M / low. **New.**
+- **PARTLY DONE [r37-traffic]** (95b833a4, 29735568): `truck_stop` reads `lot_access`; `route_out(from, near, offroad)` and `street_leaves()` replace 5 + 5 copies. LEFT: boat stepping (Trip::advance with BerthEase; boats.rs/eboats.rs/barges.rs, todo.md).
 
 <a id="94"></a>
 ### 94. Small sim copies: witness/building_near, area biases, alley pricing, nd_minds traits

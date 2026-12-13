@@ -126,25 +126,7 @@ impl World {
     /// ETA's route with it.)
     #[cfg(test)]
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, None, either) })
-    }
-
-    /// [r26-traffic] Metres along `route` from `s0` on its first lane to
-    /// `s1` on its last (lane changes beside count nothing).
-    pub(in crate::world) fn route_length(&self, route: &[LaneId], s0: f32, s1: f32) -> f32 {
-        let net = &self.traffic.net;
-        let last = route.len().saturating_sub(1);
-        let mut m = 0.0;
-        for (k, &l) in route.iter().enumerate() {
-            let Some(lane) = net.lanes.get(l as usize) else { continue };
-            if k > 0 && net.lanes[route[k - 1] as usize].is_beside(l) {
-                continue;
-            }
-            let from = if k == 0 { s0 } else { 0.0 };
-            let to = if k == last { s1.min(lane.length) } else { lane.length };
-            m += (to - from).max(0.0);
-        }
-        m
+        self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, crate::vehicle::BodyType::Sedan, None, either) })
     }
 
     /// [r26-traffic] Every tick: the lanes the vehicles on the road drove
@@ -269,8 +251,8 @@ impl World {
     /// (`EtaCache`, and `fresh`: the ones worked out for this trip so far).
     /// `None`: no route.
     pub(in crate::world) fn drive_eta_secs(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), profile: VehicleProfile, fresh: &mut EtaFresh) -> Option<f32> {
-        let key = (eta_cell(from.1), eta_cell(to.1));
-        if let Some(&(t, s)) = self.vehicles.eta.map.get(&key) {
+        let key = (eta_cell(from.1), eta_cell(to.1), profile.key());
+        if let Some(&(t, s)) = self.vehicles.eta.drives.get(&key) {
             if self.clock.tick.saturating_sub(t) < ETA_TTL {
                 return Some(s);
             }
@@ -295,7 +277,7 @@ impl World {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let from = self.spot_exit(&spot)?;
         let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, body, Some(spot.kind), either);
         let secs = self.config.traffic_seconds_per_tick.max(0.1);
         let plan = crate::prof!("plan_parking", self.plan_parking(driver, target, door, lots, spot.building))?;
         if let Some(s) = self.drive_eta_secs(from, plan.stop, profile, fresh) {
@@ -313,8 +295,10 @@ impl World {
     /// on the nearest street cars use) to `target`'s stop: a cab's ride.
     pub(in crate::world) fn point_eta_secs(&self, from: (SegmentId, Vec2), target: BuildingId, fresh: &mut EtaFresh) -> Option<f32> {
         let to = self.car_stop(target)?;
-        // A cab pulls out off the near lane, as it will drive.
-        self.drive_eta_secs(from, to, VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, None, true), fresh)
+        // A cab pulls out off the near lane, as it will drive; which cab
+        // comes is not known yet, so it is timed off the tracks
+        // (`VehicleProfile::of_role`).
+        self.drive_eta_secs(from, to, VehicleProfile::of_role(crate::vehicle::VehicleRole::Taxi), fresh)
     }
 
     /// [r26-traffic] Keep the ETAs a mode choice worked out, and once every
@@ -323,11 +307,11 @@ impl World {
         let tick = self.clock.tick;
         let cache = &mut self.vehicles.eta;
         if tick.saturating_sub(cache.pruned) >= ETA_TTL {
-            cache.map.retain(|_, v| tick.saturating_sub(v.0) < ETA_TTL);
+            cache.drives.retain(|_, v| tick.saturating_sub(v.0) < ETA_TTL);
             cache.pruned = tick;
         }
         for (k, s) in fresh {
-            cache.map.insert(k, (tick, s));
+            cache.drives.insert(k, (tick, s));
         }
     }
 }

@@ -159,7 +159,7 @@ impl World {
         let Some((seg, pt)) = self.truck_stop(b) else { return };
         let Some((goal, s_end, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { return };
         let mut ends: Vec<(NodeId, SegmentId)> = self.highway_ends().0;
-        ends.extend(self.city_leaves().into_iter().filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s))));
+        ends.extend(self.street_leaves());
         if ends.is_empty() {
             return;
         }

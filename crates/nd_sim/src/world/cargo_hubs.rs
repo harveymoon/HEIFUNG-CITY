@@ -261,9 +261,8 @@ impl World {
         if self.cargo_hubs.hubs[&h].outbound < hub::EXPORT_TRUNK {
             return;
         }
-        let Some((seg, pt)) = self.truck_stop(h) else { return };
-        let Some((start, s0, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { return };
-        let Some((route, s0, s1)) = self.edge_exits(pt).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes(start, s0, goal, s_end)) else { return };
+        let Some(from) = self.truck_stop(h) else { return };
+        let Some((route, s0, s1)) = self.route_out(from, from.1, false) else { return };
         self.cargo_hubs.hubs.get_mut(&h).expect("h is a listed hub").outbound -= hub::EXPORT_TRUNK;
         self.cargo_hubs.stats.trunks_out_today += 1;
         let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 6);

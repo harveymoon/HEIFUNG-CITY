@@ -284,7 +284,10 @@ impl World {
     /// sometimes round two.)
     pub(in crate::world) fn siren_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2)) -> Option<(Vec<crate::traffic::LaneId>, f32, f32)> {
         let net = &self.traffic.net;
-        let length = |r: &(Vec<crate::traffic::LaneId>, f32, f32)| r.0.iter().map(|l| net.lanes[*l as usize].length).sum::<f32>() - r.1 - net.lanes[*r.0.last().expect("a found route has lanes") as usize].length + r.2;
+        // [r37-traffic] (audit #66) Measured as every route is
+        // (`LaneNetwork::route_metres`): a lane change counted as a whole
+        // lane biased the choice against multi-lane routes.
+        let length = |r: &(Vec<crate::traffic::LaneId>, f32, f32)| net.route_metres(&r.0, r.1, r.2, crate::traffic::LANE_CHANGE_COST);
         // A point and its mirror across the street's centre line.
         let sides = |(seg, p): (SegmentId, Vec2)| -> Vec<Vec2> {
             match self.roads.nearest_street(p).filter(|(s, _, q)| *s == seg && q.distance(p) > 0.5) {
@@ -295,12 +298,50 @@ impl World {
         // ([fire-scene] A fire engine may come up either side: it crosses
         // to the building's kerb as it pulls in, `park_engine`.)
         let ends = sides(to);
+        // [r37-traffic] (#18) A unit may drive what its profile allows.
+        let offroad = crate::world::vehicles::VehicleProfile::of_role(crate::vehicle::VehicleRole::Emergency).offroad;
         sides(from)
             .into_iter()
             .flat_map(|a| ends.iter().map(move |b| (a, *b)))
-            .filter_map(|(a, b)| net.find_route_for(from.0, a, to.0, b, true))
+            .filter_map(|(a, b)| net.find_route_for(from.0, a, to.0, b, offroad))
             .filter(|r| !r.0.is_empty())
             .min_by(|a, b| length(a).total_cmp(&length(b)))
+    }
+
+    /// [r37-traffic] (audit #65) Where unit `u` sets off: an idle unit
+    /// from its station's street, one out from where it stands (or drives).
+    /// What the dispatcher times (`road_offer`) and what the unit drives.
+    pub(in crate::world) fn unit_departure(&self, u: &crate::services::Unit) -> Option<(SegmentId, Vec2)> {
+        if u.state == UnitState::Idle {
+            return self.building_lot(u.station).and_then(|l| self.lot_access(l));
+        }
+        let here = u.car.and_then(|c| self.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
+        self.roads.nearest_street(here).map(|(s, _, _)| (s, here))
+    }
+
+    /// [r37-traffic] (audit #65) Put `uid` on the road to `to` with lights
+    /// and sirens: from `unit_departure`, by `siren_route`, or across on a
+    /// car ferry (`ferry`: `Some(false)` by road only, `Some(true)` only by a
+    /// ferry where no road leads, `None` by road else by ferry). The car,
+    /// and whether it is crossing. `None`: no way there (nothing changed).
+    fn unit_sets_off(&mut self, uid: UnitId, to: (SegmentId, Vec2), ferry: Option<bool>) -> Option<(CarId, bool)> {
+        let from = self.unit_departure(self.services.units.get(uid)?)?;
+        let (lanes, s0, s1, crossing) = match (self.siren_route(from, to), ferry) {
+            (Some((l, a, b)), None | Some(false)) => (l, a, b, None),
+            (Some(_), Some(true)) | (None, Some(false)) => return None,
+            (None, _) => {
+                let (l, a, b, x, y) = self.unit_ferry_route(from, to)?;
+                (l, a, b, Some((x, y)))
+            }
+        };
+        self.pull_off_road(uid);
+        if let Some((x, y)) = crossing {
+            self.unit_to_ramp(uid, x, y, to, true);
+        }
+        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
+        self.traffic.cars[car].siren = true;
+        self.services.by_car.insert(car, uid);
+        Some((car, crossing.is_some()))
     }
 
     /// Help from the next town: billed, and there in `travel` minutes.
@@ -351,27 +392,8 @@ impl World {
     /// ramp when no road leads there (lights on to the ramp, across, on).
     pub(super) fn send_unit_by(&mut self, uid: UnitId, id: u32, to: (SegmentId, Vec2), ferry: bool) -> bool {
         let tick = self.clock.tick;
-        let Some(u) = self.services.units.get(uid) else { return false };
-        let (station, state) = (u.station, u.state);
-        let here = u.car.and_then(|c| self.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
-        let from = if state == UnitState::Idle { self.building_lot(station).and_then(|l| self.lot_access(l)) } else { self.roads.nearest_street(here).map(|(s, _, _)| (s, here)) };
-        let Some(from) = from else { return false };
-        let (lanes, s0, s1, crossing) = match self.siren_route(from, to) {
-            Some((l, a, b)) if !ferry => (l, a, b, None),
-            Some(_) => return false,
-            None if !ferry => return false,
-            None => {
-                let Some((l, a, b, x, y)) = self.unit_ferry_route(from, to) else { return false };
-                (l, a, b, Some((x, y)))
-            }
-        };
-        self.pull_off_road(uid);
-        if let Some((x, y)) = crossing {
-            self.unit_to_ramp(uid, x, y, to, true);
-        }
-        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
-        self.traffic.cars[car].siren = true;
-        self.services.by_car.insert(car, uid);
+        let Some(station) = self.services.units.get(uid).map(|u| u.station) else { return false };
+        let Some((car, crossing)) = self.unit_sets_off(uid, to, Some(ferry)) else { return false };
         let (call, number) = {
             let u = &mut self.services.units[uid];
             u.state = UnitState::Responding;
@@ -384,7 +406,7 @@ impl World {
         let (kind, bid, dispatcher) = {
             let i = self.services.incident_mut(id).expect("the incident being dispatched");
             i.stage = Stage::Dispatched;
-            i.via = if crossing.is_some() { Via::Ferry } else { Via::Road };
+            i.via = if crossing { Via::Ferry } else { Via::Road };
             i.dispatched = Some(tick);
             i.unit = Some(uid);
             i.unit_name = Some(format!("{call} {number}, {sname}"));
@@ -403,26 +425,9 @@ impl World {
     /// left as they are. False if no road leads there.
     pub(in crate::world) fn send_second(&mut self, uid: UnitId, id: u32, to: (SegmentId, Vec2)) -> bool {
         let tick = self.clock.tick;
-        let Some(u) = self.services.units.get(uid) else { return false };
-        let (station, state) = (u.station, u.state);
-        let here = u.car.and_then(|c| self.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
-        let from = if state == UnitState::Idle { self.building_lot(station).and_then(|l| self.lot_access(l)) } else { self.roads.nearest_street(here).map(|(s, _, _)| (s, here)) };
-        let Some(from) = from else { return false };
+        let Some(station) = self.services.units.get(uid).map(|u| u.station) else { return false };
         // [r18-ferries] Or across on a car ferry.
-        let (lanes, s0, s1, crossing) = match self.siren_route(from, to) {
-            Some((l, a, b)) => (l, a, b, None),
-            None => {
-                let Some((l, a, b, x, y)) = self.unit_ferry_route(from, to) else { return false };
-                (l, a, b, Some((x, y)))
-            }
-        };
-        self.pull_off_road(uid);
-        if let Some((x, y)) = crossing {
-            self.unit_to_ramp(uid, x, y, to, true);
-        }
-        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
-        self.traffic.cars[car].siren = true;
-        self.services.by_car.insert(car, uid);
+        let Some((car, _)) = self.unit_sets_off(uid, to, None) else { return false };
         let (call, number) = {
             let u = &mut self.services.units[uid];
             u.state = UnitState::Responding;

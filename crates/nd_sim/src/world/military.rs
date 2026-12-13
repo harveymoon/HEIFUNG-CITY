@@ -12,6 +12,7 @@
 //! No draws from the world's stream: the day's event and the runs are
 //! picked by hash.
 
+use crate::world::vehicles::VehicleProfile;
 use super::*;
 use crate::military::{Base, EventKind, Flight, PartKind, MAX_EARTHWORK, PLACE_COST};
 use crate::traffic::LaneId;
@@ -405,7 +406,9 @@ impl World {
         let start = (h % n as u64) as usize;
         let Some(dest) = self.buildings.iter().cycle().skip(start).take(n.min(64)).find(|(id, b)| *id != bid && b.operating() && b.business().is_some()).map(|(id, _)| id) else { return false };
         let Some(to) = self.truck_stop(dest) else { return false };
-        let Some((route, s0, s1)) = self.traffic.net.find_route_for(from.0, from.1, to.0, to.1, true) else { return false };
+        // [r37-traffic] (#18) As the motor pool may drive (`VehicleProfile`).
+        let offroad = VehicleProfile::of_role(VehicleRole::Military).offroad;
+        let Some((route, s0, s1)) = self.traffic.net.find_route_for(from.0, from.1, to.0, to.1, offroad) else { return false };
         self.put_military_vehicle(route, s0, s1, h % 3 == 0, Errand::Haul { base: Some(bid) }, h);
         if let Some(b) = self.military.base.as_mut() {
             b.runs_today += 1;
@@ -460,8 +463,7 @@ impl World {
     /// (gone off the map there, `Errand::Out`). How many set off.
     fn send_convoy_out(&mut self, bid: BuildingId, n: u8) -> u8 {
         let Some(from) = self.truck_stop(bid) else { return 0 };
-        let Some((start, s0, _)) = self.traffic.net.nearest_lane_on(from.0, from.1) else { return 0 };
-        let Some((route, s1)) = self.edge_exits(from.1).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes_for(start, s0, goal, s_end, true).map(|r| (r.0, s_end))) else { return 0 };
+        let Some((route, s0, s1)) = self.route_out(from, from.1, VehicleProfile::of_role(VehicleRole::Military).offroad) else { return 0 };
         for k in 0..n {
             // One behind the other down the first lane.
             let s = (s0 - 14.0 * k as f32).max(0.0);
@@ -477,13 +479,12 @@ impl World {
         let (entries, _) = self.highway_ends();
         let mut starts: Vec<(f32, SegmentId, Vec2)> = entries.iter().map(|&(nd, s)| (self.roads.node(nd).pos.distance(to.1), s, self.roads.node(nd).pos)).collect();
         // Or any road end at the city's edge.
-        for nd in self.city_leaves() {
-            if let Some(&s) = self.roads.node(nd).segments.iter().find(|&&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()) {
-                starts.push((self.roads.node(nd).pos.distance(to.1) + 1.0, s, self.roads.node(nd).pos));
-            }
+        for (nd, s) in self.street_leaves() {
+            starts.push((self.roads.node(nd).pos.distance(to.1) + 1.0, s, self.roads.node(nd).pos));
         }
         starts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((route, s0, s1)) = starts.iter().find_map(|&(_, s, p)| self.traffic.net.find_route_for(s, p, to.0, to.1, true)) else { return };
+        let offroad = VehicleProfile::of_role(VehicleRole::Military).offroad;
+        let Some((route, s0, s1)) = starts.iter().find_map(|&(_, s, p)| self.traffic.net.find_route_for(s, p, to.0, to.1, offroad)) else { return };
         for k in 0..n {
             let s = (s0 - 14.0 * k as f32).max(0.0);
             self.put_military_vehicle(route.clone(), s, s1, true, Errand::Return(bid), k as u64 * 2);

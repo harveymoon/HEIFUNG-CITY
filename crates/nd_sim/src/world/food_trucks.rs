@@ -484,7 +484,9 @@ impl World {
             self.skip_stint(id, i, "no street from home");
             return;
         };
-        let Some((route, s0, s1)) = self.route_any_lane(fseg, fpt, pitch.segment, pitch.pos) else {
+        // [r37-traffic] (#18) As this truck may drive (`VehicleProfile`).
+        let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::FoodTruck, self.food_trucks.trucks[id].model.body, None, false);
+        let Some((route, s0, s1)) = self.plan_route(crate::world::vehicles::RouteRequest { from: (fseg, fpt), to: (pitch.segment, pitch.pos), profile: profile }) else {
             self.skip_stint(id, i, "no road there");
             return;
         };
@@ -704,7 +706,8 @@ impl World {
             return;
         };
         let to = self.truck_stop(base);
-        let route = to.and_then(|(seg, pt)| self.route_any_lane(p.segment, p.pos, seg, pt));
+        let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::FoodTruck, model.body, None, false);
+        let route = to.and_then(|(seg, pt)| self.plan_route(crate::world::vehicles::RouteRequest { from: (p.segment, p.pos), to: (seg, pt), profile: profile }));
         let Some((route, s0, s1)) = route else {
             self.truck_home_now(id);
             return;

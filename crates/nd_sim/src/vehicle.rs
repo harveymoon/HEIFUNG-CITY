@@ -890,9 +890,38 @@ pub enum VehicleRole {
     Military,
 }
 
+/// [r37-traffic] (audit #20) What a vehicle counts as on the map layers,
+/// the remote report and the traffic history: one answer from its role
+/// (`VehicleRole::display_class`), not guessed from bus, cargo and siren.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DisplayClass {
+    /// A car: a household's, a cab, through traffic, a fan's, a convoy's.
+    Car,
+    Bus,
+    /// A lorry or a work truck: freight, garbage, tow and recovery, the
+    /// military's, a business's van, a food truck.
+    Truck,
+    /// A fire engine, police car or ambulance.
+    Emergency,
+    /// A city vehicle: a parking patrol, one leaving town.
+    Service,
+}
+
 impl VehicleRole {
     pub fn is_unset(&self) -> bool {
         *self == VehicleRole::Unset
+    }
+
+    /// [r37-traffic] (audit #20) What it counts as (`DisplayClass`). The
+    /// app reads `World::vehicle_role(id).display_class()`.
+    pub fn display_class(self) -> DisplayClass {
+        match self {
+            VehicleRole::Bus => DisplayClass::Bus,
+            VehicleRole::Emergency => DisplayClass::Emergency,
+            VehicleRole::Lorry | VehicleRole::Garbage | VehicleRole::Tow | VehicleRole::Recovery | VehicleRole::Military | VehicleRole::Van | VehicleRole::FoodTruck => DisplayClass::Truck,
+            VehicleRole::Patrol | VehicleRole::CityOut => DisplayClass::Service,
+            VehicleRole::Unset | VehicleRole::Other | VehicleRole::Private | VehicleRole::Taxi | VehicleRole::Through | VehicleRole::Convoy | VehicleRole::Fugitive | VehicleRole::Airport | VehicleRole::Fan | VehicleRole::MotoPack => DisplayClass::Car,
+        }
     }
 
     /// A short machine name, for the remote API (`car_kind`).
@@ -951,8 +980,14 @@ impl VehicleRole {
 /// and the military's. Ordinary cars, vans, buses, semis and bikes route
 /// round them (`traffic::Detour::offroad`).
 pub fn offroad_capable(role: VehicleRole, body: BodyType) -> bool {
+    offroad_by_role(role) || matches!(body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck | BodyType::Tipper | BodyType::Flatbed | BodyType::Mixer | BodyType::TowTruck | BodyType::HeavyTow)
+}
+
+/// [r37-traffic] (audit #18) The part of `offroad_capable` that is the role
+/// alone: the emergency services' units and the military's, whatever they
+/// drive.
+pub fn offroad_by_role(role: VehicleRole) -> bool {
     matches!(role, VehicleRole::Emergency | VehicleRole::Military)
-        || matches!(body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck | BodyType::Tipper | BodyType::Flatbed | BodyType::Mixer | BodyType::TowTruck | BodyType::HeavyTow)
 }
 
 /// What a vehicle on the road is doing beyond driving its route. The
@@ -1194,8 +1229,10 @@ pub struct Vehicles {
 }
 
 /// [r26-traffic] The two 100 m cells an ETA is kept for: where the car
-/// pulls out and where it parks.
-pub type EtaKey = ((i32, i32), (i32, i32));
+/// pulls out and where it parks; [r37-traffic] (audit #19) and the profile
+/// it was timed for (`VehicleProfile::key`: either side of the street,
+/// off-road), so a cab is never timed on a private car's route.
+pub type EtaKey = ((i32, i32), (i32, i32), u8);
 
 /// [r26-traffic] (PT31-23) Drive times worked out for the mode choice
 /// (seconds of driving at the roads' speeds then), by the cells of the two
@@ -1204,7 +1241,10 @@ pub type EtaKey = ((i32, i32), (i32, i32));
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EtaCache {
-    pub map: std::collections::BTreeMap<EtaKey, (u64, f32)>,
+    /// [r37-traffic] (#19) Keyed by the profile too; the old `map` (one
+    /// time per cell pair, any profile) is not read: a loaded game times
+    /// its first trips afresh.
+    pub drives: std::collections::BTreeMap<EtaKey, (u64, f32)>,
     /// The tick the stale ones were last forgotten.
     pub pruned: u64,
     /// [r26-traffic] Each vehicle on the road: the lane it is on, the tick

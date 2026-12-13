@@ -802,7 +802,7 @@ impl Transit {
                 None => {
                     route.legs.push(vec![a.pos, b.pos]);
                     route.broken.push(i);
-                    if net.find_route_round(b.segment, b.pos, a.segment, a.pos).is_some() {
+                    if net.find_bus_leg(b.segment, b.pos, a.segment, a.pos).is_some() {
                         route.against.push(i);
                     }
                     route.leg_lanes.push(None);

@@ -154,7 +154,7 @@ fn a_car_leaving_the_map_does_not_wait_to_change_lanes_at_the_edge() {
         }
     }
     assert!(arrived.contains(&car), "it leaves the map in its own lane");
-    assert!(waited <= DEAD_END_GIVE_UP + 3.0, "stood {waited} s at the edge of the map trying to change lanes");
+    assert!(waited <= stuck::rung_after(stuck::StuckRole::Vehicle, Rung::DeadEndGiveUp).0 + 3.0, "stood {waited} s at the edge of the map trying to change lanes");
     assert_eq!(t.cars[car].route, vec![right]);
     t.remove_car(car);
     // And the car behind it is not held up for long either.

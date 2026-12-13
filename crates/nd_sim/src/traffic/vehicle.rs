@@ -174,10 +174,21 @@ pub enum Wait {
 }
 
 impl Car {
+    /// [r37-traffic] (audit #21) A heavy vehicle: one carrying freight, or
+    /// any lorry body (`BodyType::is_truck`) bar a delivery van, loaded or
+    /// not (the military's lorries, garbage and tow trucks, a fleet lorry
+    /// going back empty). The one rule for driving below the limit, climbing
+    /// as a lorry, a lorry's width beside a hazard and the lorry toll.
+    pub fn heavy(&self) -> bool {
+        self.cargo.is_some() || (self.model.body.is_truck() && self.model.body != crate::vehicle::BodyType::DeliveryVan)
+    }
+
     /// [r34-offroad] May it drive gravel roads and dirt tracks
-    /// (`vehicle::offroad_capable`; any unit on a call with its siren on).
+    /// (`vehicle::offroad_capable`, of its role and body: every unit of the
+    /// emergency services by its role, siren or not). [r37-traffic] (#18)
+    /// The same rule its first route was planned by (`VehicleProfile::of`).
     pub fn offroad(&self) -> bool {
-        self.siren || crate::vehicle::offroad_capable(self.role, self.model.body)
+        crate::vehicle::offroad_capable(self.role, self.model.body)
     }
 
     /// Where to draw the car a fraction `f` of the way through the last
@@ -321,7 +332,7 @@ impl Car {
         if self.siren {
             return limit * if self.drive.chasing.is_some() { PURSUIT_SPEED_FACTOR } else { SIREN_SPEED_FACTOR };
         }
-        let base = if self.cargo.is_some() { limit * TRUCK_SPEED_FACTOR } else { limit };
+        let base = if self.heavy() { limit * TRUCK_SPEED_FACTOR } else { limit };
         base * self.drive.profile.speed
     }
 
@@ -358,4 +369,29 @@ pub struct Bus {
     #[serde(default)]
     pub retiring: bool,
     pub depot: crate::buildings::BuildingId,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::vehicle::{BodyType as B, VehicleRole};
+    use glam::Vec2;
+
+    /// [r37-traffic] (audit #21) Heavy is the body or the load, not only
+    /// the load: a military curtainsider or a garbage truck drives, climbs
+    /// and pays as a lorry; a delivery van or a sedan only with freight.
+    #[test]
+    fn heavy_is_the_body_or_the_load() {
+        let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.tick(&mut crate::mind::IdleMind);
+        let (seg, _, pt) = w.roads.nearest_street(Vec2::new(0.0, 6.0)).unwrap();
+        let (lane, s0, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+        for (body, heavy) in [(B::Curtainsider, true), (B::GarbageTruck, true), (B::TowTruck, true), (B::DeliveryVan, false), (B::Sedan, false), (B::Suv, false)] {
+            let id = w.traffic.spawn_vehicle(VehicleRole::Military, Default::default(), None, vec![lane], s0, s0 + 1.0, 0);
+            let c = &mut w.traffic.cars[id];
+            c.model.body = body;
+            assert_eq!(c.heavy(), heavy, "{body:?}");
+            assert_eq!(c.desired_speed(20.0) < 20.0 * c.drive.profile.speed, heavy, "{body:?} below the limit");
+        }
+    }
 }

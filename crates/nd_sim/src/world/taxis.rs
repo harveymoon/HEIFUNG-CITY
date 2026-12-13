@@ -608,7 +608,10 @@ impl World {
                     _ => self.truck_stop(cab.company),
                 };
                 let Some((fseg, fpt)) = from else { return false };
-                let Some((route, s0, s1)) = self.route_any_lane(fseg, fpt, seg, pt) else { return false };
+                // [r37-traffic] (#18) As this cab may drive: an SUV cab by the
+                // tracks too, as it re-plans.
+                let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, cab.model.body, None, false);
+                let Some((route, s0, s1)) = self.plan_route(crate::world::vehicles::RouteRequest { from: (fseg, fpt), to: (seg, pt), profile: profile }) else { return false };
                 let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Taxi, CitizenId::default(), None, route, s0, s1, cab.model.paint);
                 let c = &mut self.traffic.cars[car];
                 c.model = cab.model;
@@ -944,9 +947,8 @@ impl World {
                     CabPlace::Rank { segment, pos, .. } | CabPlace::Kerb { segment, pos, .. } => Some((segment, pos)),
                     _ => self.truck_stop(cab.company).or_else(|| self.roads.nearest_street(cab.last_pos).map(|(s, _, q)| (s, q))),
                 };
-                from.and_then(|(fseg, fpt)| {
-                    let (start, s0, _) = self.traffic.net.nearest_lane_on(fseg, fpt)?;
-                    let (route, s0, s1) = self.edge_exits(fpt).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes(start, s0, goal, s_end))?;
+                from.and_then(|from| {
+                    let (route, s0, s1) = self.route_out(from, from.1, false)?;
                     let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Taxi, CitizenId::default(), None, route, s0, s1, cab.model.paint);
                     self.traffic.cars[car].model = cab.model;
                     Some(car)

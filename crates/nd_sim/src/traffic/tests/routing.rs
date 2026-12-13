@@ -518,3 +518,25 @@ fn a_goal_behind_an_avoided_lane_is_known_without_a_search() {
     assert!(plain > 300, "the plain search expanded {plain}");
     assert_eq!(last_expanded(), 0, "no search");
 }
+
+/// [r37-traffic] (audit #66) One measure of a drive: a lane change beside
+/// counts what the caller weighs it at, never the lane's whole length, and
+/// the drive runs from `s0` on the first lane to `s1` on the last.
+#[test]
+fn a_route_is_measured_one_way() {
+    let roads = avenue_cross();
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let seg = roads.nearest_street(Vec2::new(-200.0, 0.0)).unwrap().0;
+    let a = lane_of(&t, seg, Vec2::X, 0);
+    let b = lane_of(&t, seg, Vec2::X, 1);
+    assert!(t.net.lanes[a as usize].is_beside(b), "two lanes side by side");
+    let len = t.net.lanes[b as usize].length;
+    assert!((t.net.route_metres(&[a], 10.0, 60.0, 8.0) - 50.0).abs() < 1e-3);
+    // Over into the lane beside and on to 60 m along it: 50 m, plus the
+    // change at what it is weighed.
+    assert!((t.net.route_metres(&[a, b], 10.0, 60.0, 0.0) - (t.net.lanes[a as usize].length - 10.0 - (len - 60.0))).abs() < 1e-3);
+    assert!((t.net.route_metres(&[a, b], 10.0, 60.0, 8.0) - t.net.route_metres(&[a, b], 10.0, 60.0, 0.0) - 8.0).abs() < 1e-3);
+    assert!(t.net.route_metres(&[a, b], 10.0, 60.0, 8.0) < len, "never the lane's length for the change");
+    assert_eq!(t.net.route_metres(&[], 0.0, 0.0, 8.0), 0.0);
+}

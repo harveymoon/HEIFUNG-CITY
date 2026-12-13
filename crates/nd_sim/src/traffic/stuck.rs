@@ -51,6 +51,14 @@ pub enum Rung {
     KerbTurn,
     /// Takes any way out, however long.
     AnyWay,
+    /// [r37-traffic] (audit #68) At the end of a ring lane behind a ring
+    /// that does not move: gets off at the arm it is at
+    /// (`Traffic::bail_off_ring`).
+    RingBail,
+    /// [r37-traffic] (audit #68) At the end of a lane leading off the map,
+    /// unable to make its route's last lane change: drops it and leaves in
+    /// its own lane (`Traffic::drop_dead_end_changes`).
+    DeadEndGiveUp,
 }
 
 /// What the ladder is read for: who waits longer before giving a way up.
@@ -95,6 +103,10 @@ pub fn rung_after(role: StuckRole, rung: Rung) -> (f32, bool) {
         (Rung::KerbTurn, _) => (240.0, false),
         // [r19-jams] Two game hours.
         (Rung::AnyWay, _) => (480.0, false),
+        // [r37-traffic] (#68) Were the ring's and the dead end's own
+        // constants (RING_BAIL_AFTER, DEAD_END_GIVE_UP); the same for a bus.
+        (Rung::RingBail, _) => (20.0, false),
+        (Rung::DeadEndGiveUp, _) => (5.0, false),
     }
 }
 
@@ -132,6 +144,14 @@ mod tests {
             assert!(at(Rung::GoRound) <= at(Rung::KerbTurn) && at(Rung::KerbTurn) < at(Rung::AnyWay));
         }
         assert!(rung_after(StuckRole::Bus, Rung::GoRound).0 > rung_after(StuckRole::Vehicle, Rung::GoRound).0);
+        // [r37-traffic] (#68) The ring bail-out and the dead-end give-up
+        // are rungs too: a ring car gets off before the driver behind lets
+        // anyone in; a dead end's lane change goes before a rethink.
+        for role in [StuckRole::Vehicle, StuckRole::Bus] {
+            let at = |r| rung_after(role, r).0;
+            assert!(at(Rung::DeadEndGiveUp) <= at(Rung::Rethink) && at(Rung::RingBail) < at(Rung::GoRound));
+        }
+        assert!(!reached(StuckRole::Vehicle, Rung::RingBail, 19.9) && reached(StuckRole::Vehicle, Rung::RingBail, 20.0));
         // At a rung or only past it, as each was always read.
         assert!(reached(StuckRole::Vehicle, Rung::GoRound, 40.0) && !reached(StuckRole::Vehicle, Rung::LetIn, 15.0));
     }

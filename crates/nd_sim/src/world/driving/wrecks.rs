@@ -254,6 +254,8 @@ impl World {
             _ => (lane, back.clamp(0.5f32.min(len), len)),
         };
         let company = self.tow_company_near(pos);
+        // [r37-traffic] (#18) As the truck it sends may drive.
+        let offroad = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Recovery, super::enforcement::tow_model_for(c.model.body).body, None, false).offroad;
         let from_yard = company.and_then(|y| self.truck_stop(y)).and_then(|(seg, pt)| {
             let mut lanes: Vec<(crate::traffic::LaneId, f32, f32)> = self
                 .traffic
@@ -267,7 +269,7 @@ impl World {
                 .collect();
             lanes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
             // [r34-offroad] A recovery truck may take the tracks.
-            lanes.into_iter().find_map(|(l, s, _)| self.traffic.net.route_lanes_for(l, s, lane, goal_s, true))
+            lanes.into_iter().find_map(|(l, s, _)| self.traffic.net.route_lanes_for(l, s, lane, goal_s, offroad))
         });
         let (route, company) = match from_yard {
             Some(r) => (r, company),
@@ -437,9 +439,11 @@ impl World {
         // [parking] The city's tow companies haul wrecks too; with none in
         // town (or no road to it), one from out of town takes it off the map.
         let mut yard = self.tow_company_near(pos);
+        // [r37-traffic] (#18) As the truck that tows it may drive.
+        let offroad = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Recovery, super::enforcement::tow_model_for(model.body).body, None, false).offroad;
         let to_yard = yard.and_then(|y| self.car_stop(y)).and_then(|(seg, p)| {
             let (gl, gs, _) = self.traffic.net.nearest_lane_on(seg, p)?;
-            self.traffic.net.route_lanes_for(lane, s, gl, gs, true)
+            self.traffic.net.route_lanes_for(lane, s, gl, gs, offroad)
         });
         // [services] Any exit it can reach: only the nearest road end was
         // tried, and with no route from the wreck to that one every wreck in
@@ -448,7 +452,7 @@ impl World {
             Some(r) => Some(r),
             None => {
                 yard = None;
-                self.any_exits(pos).into_iter().find_map(|(g, se)| self.traffic.net.route_lanes_for(lane, s, g, se, true))
+                self.any_exits(pos).into_iter().find_map(|(g, se)| self.traffic.net.route_lanes_for(lane, s, g, se, offroad))
             }
         };
         let Some((route, s0, s1)) = route else { return false };

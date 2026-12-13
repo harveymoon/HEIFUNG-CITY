@@ -31,7 +31,7 @@ impl World {
         // (`plan_route`); [r22-traffic] not off a ferry's deck or lanes to
         // the far side (they have their own way out).
         let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, body, Some(spot.kind), either);
         let (route, s0, s1) = self.plan_route(RouteRequest { from: (fseg, fpt), to: (to_seg, to_pt), profile })?;
         let across = self.traffic.net.nearest_lane_on(fseg, fpt).is_some_and(|(l, _, _)| l != route[0]);
         let car = self.launch(vid, spot, route, s0, s1, driver, errand)?;
@@ -98,8 +98,7 @@ impl World {
                     _ => net.route_lanes(start, s0, goal, s1),
                 };
                 let Some(r) = found else { continue };
-                let last = net.lanes[*r.0.last().expect("a route has lanes") as usize].length;
-                let metres = net.route_length(&r.0, s0) - (last - s1).max(0.0) + c0 + c1;
+                let metres = net.route_metres(&r.0, s0, s1, crate::traffic::LANE_CHANGE_COST) + c0 + c1;
                 if best.as_ref().is_none_or(|(m, _)| metres < *m) {
                     best = Some((metres, r));
                 }
@@ -108,24 +107,10 @@ impl World {
         best.map(|(_, r)| r)
     }
 
-    /// [parking] A route from a point beside a street: from the nearest
-    /// lane, else from any lane of the street (pulling out the other way:
-    /// the goal may lie behind on the near lane with no turning place).
-    pub(in crate::world) fn route_any_lane(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_any_lane_for(fseg, fpt, to_seg, to_pt, false)
-    }
-
-    /// [r34-offroad] `route_any_lane` for a vehicle that may (`offroad`)
-    /// drive the gravel roads and dirt tracks.
-    pub(in crate::world) fn route_any_lane_for(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
-        if let Some(r) = self.traffic.net.find_route_for(fseg, fpt, to_seg, to_pt, offroad) {
-            return Some(r);
-        }
-        self.route_off_any_lane(fseg, fpt, to_seg, to_pt, offroad)
-    }
-
-    /// `route_any_lane` once the near lane found no route: from any lane of
-    /// the street; `offroad` as `route_any_lane_for`.
+    /// [parking] A route once the near lane found none (`plan_route`): from
+    /// any lane of the street (pulling out the other way: the goal may lie
+    /// behind on the near lane with no turning place); `offroad`: the
+    /// vehicle may drive the tracks (`VehicleProfile::offroad`).
     pub(in crate::world) fn route_off_any_lane(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let (goal, s_end, _) = self.traffic.net.nearest_lane_on(to_seg, to_pt)?;
         let lanes = self.traffic.net.lanes_on(&fseg)?.clone();
@@ -138,9 +123,8 @@ impl World {
     /// Drive a parked car off the map (sold out of town, emigrating).
     pub(in crate::world) fn drive_out_of_town(&mut self, vid: VehicleId, errand: Errand) -> Option<CarId> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
-        let (fseg, fpt) = self.spot_exit(&spot)?;
-        let (start, s0, _) = self.traffic.net.nearest_lane_on(fseg, fpt)?;
-        let (route, s0, s1) = self.edge_exits(spot.pos).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes(start, s0, goal, s_end))?;
+        let from = self.spot_exit(&spot)?;
+        let (route, s0, s1) = self.route_out(from, spot.pos, false)?;
         self.launch(vid, spot, route, s0, s1, CitizenId::default(), errand)
     }
 
@@ -168,6 +152,24 @@ impl World {
         Some(car)
     }
 
+    /// [r37-traffic] (audit #93) The city's road ends off the map
+    /// (`city_leaves`), each with the street piece that leads off there:
+    /// the one list every fleet coming in or leaving by a road end reads.
+    pub(in crate::world) fn street_leaves(&self) -> Vec<(NodeId, SegmentId)> {
+        self.city_leaves().into_iter().filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s))).collect()
+    }
+
+    /// [r37-traffic] (audit #93) A route off the map from `from` (a point
+    /// beside a street): from its nearest lane to the first exit it can
+    /// reach of those nearest `near` (`edge_exits`: where the vehicle
+    /// stands or is parked); `offroad`: by the tracks too
+    /// (`VehicleProfile::offroad`). Every fleet sending a vehicle out of
+    /// town from a kerb, a space or a gate plans it here.
+    pub(in crate::world) fn route_out(&self, from: (SegmentId, Vec2), near: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
+        let (start, s0, _) = self.traffic.net.nearest_lane_on(from.0, from.1)?;
+        self.edge_exits(near).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes_for(start, s0, goal, s_end, offroad))
+    }
+
     /// Exits off the map for a car near `from`, nearest first: highway
     /// carriageways leaving the map, then road ends at the city's edge.
     /// Each is a lane and where on it the car is gone.
@@ -176,11 +178,7 @@ impl World {
         let near = |a: &(NodeId, SegmentId), b: &(NodeId, SegmentId)| self.roads.node(a.0).pos.distance(from).total_cmp(&self.roads.node(b.0).pos.distance(from));
         ends.sort_by(near);
         ends.truncate(3);
-        let mut leaves: Vec<(NodeId, SegmentId)> = self
-            .city_leaves()
-            .into_iter()
-            .filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s)))
-            .collect();
+        let mut leaves = self.street_leaves();
         let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
         leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
         leaves.sort_by(near);
@@ -270,8 +268,7 @@ impl World {
     /// to the nearest exit it can reach.
     pub(in crate::world) fn route_out_from(&self, from: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
         let (seg, _, q) = self.roads.nearest_street(from)?;
-        let (start, s0, _) = self.traffic.net.nearest_lane_on(seg, q)?;
-        self.edge_exits(from).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes(start, s0, goal, s_end))
+        self.route_out((seg, q), from, false)
     }
 
     /// A route onto the map from out of town to `to` on `to_seg`: in on a
@@ -289,10 +286,7 @@ impl World {
         let key = (self.clock.tick, self.roads.version(), self.lots.version(), self.zones.len());
         if self.vehicles.edge_ends.as_ref().is_none_or(|(k, ..)| *k != key) {
             let (highway, _) = crate::prof!("rfe_highway_ends", self.highway_ends());
-            let mut leaves: Vec<(NodeId, SegmentId)> = crate::prof!("rfe_city_leaves", self.city_leaves())
-                .into_iter()
-                .filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s)))
-                .collect();
+            let mut leaves: Vec<(NodeId, SegmentId)> = crate::prof!("rfe_city_leaves", self.street_leaves());
             // The far ends of the city's roads, as people walking in use.
             let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
             leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
@@ -311,11 +305,7 @@ impl World {
         // a recovery truck must get to a wreck however it can.
         crate::prof_scope!("rfe_fallback");
         let to = self.traffic.net.lanes.get(goal as usize)?.point_at(s_end).0;
-        let mut all: Vec<(NodeId, SegmentId)> = self
-            .city_leaves()
-            .into_iter()
-            .filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s)))
-            .collect();
+        let mut all = self.street_leaves();
         all.sort_by(|a, b| self.roads.node(a.0).pos.distance(to).total_cmp(&self.roads.node(b.0).pos.distance(to)).then(a.0 .0.cmp(&b.0 .0)));
         all.into_iter().find_map(|(n, sid)| self.route_in_from(n, sid, goal, s_end))
     }

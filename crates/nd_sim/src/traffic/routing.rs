@@ -242,20 +242,15 @@ impl LaneNetwork {
         self.route_search(start, s_start, goal, s_end, &Detour { into_traps: true, ..Detour::PLAIN })
     }
 
-    /// [pt-transit] `find_route`, and where the goal lies behind the start
-    /// on its own lane (which `find_route` never routes: it does not
-    /// re-enter its start lane), the drive off the end of the lane and
-    /// round the block back onto it. For bus lines, whose legs may run
-    /// back along the street they started on; other vehicles look for
-    /// another way to start instead.
-    pub fn find_route_round(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.find_route_round_by(from_seg, from, to_seg, to, false)
-    }
-
-    /// [r25-buses] A bus line's leg: [`Self::find_route_round`] never
-    /// turning back (no U-turn, no dead end's turning circle) where there
-    /// is any other way; else the way that does, and `true` with it (the
-    /// line says so: `LineProblem::TurnsBack`).
+    /// [r25-buses] A bus's drive (a line's leg; [r37-traffic] (audit #67)
+    /// and every other drive a bus makes or is measured by: out of the
+    /// depot, a line's health, a suggested line): `find_route`, and where
+    /// the goal lies behind the start on its own lane (which `find_route`
+    /// never routes: it does not re-enter its start lane), the drive off
+    /// the end of the lane and round the block back onto it; never turning
+    /// back (no U-turn, no dead end's turning circle) where there is any
+    /// other way; else the way that does, and `true` with it (the line says
+    /// so: `LineProblem::TurnsBack`).
     pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
         if let Some(r) = self.find_route_round_by(from_seg, from, to_seg, to, true) {
             return Some((r, false));
@@ -708,15 +703,32 @@ impl LaneNetwork {
         limit
     }
 
-    /// Metres left to drive on `route` from `s` along its first lane.
+    /// Metres left to drive on `route` from `s` along its first lane (to
+    /// the end of its last), a lane change counted `LANE_CHANGE_COST`.
     pub fn route_length(&self, route: &[LaneId], s: f32) -> f32 {
+        self.lanes_metres(route, s, LANE_CHANGE_COST)
+    }
+
+    /// [r37-traffic] (audit #66) The one measure of a drive: metres along
+    /// `route` from `s0` on its first lane to `s1` on its last, each lane
+    /// change beside counted `lane_change` metres (the drive goes on level
+    /// along the lane beside; never that lane's whole length). Never less
+    /// than 0. `LANE_CHANGE_COST` where a route is weighed as it is
+    /// searched; 0 for the plain distance.
+    pub fn route_metres(&self, route: &[LaneId], s0: f32, s1: f32, lane_change: f32) -> f32 {
+        let Some(&last) = route.last() else { return 0.0 };
+        let tail = (self.lanes[last as usize].length - s1).max(0.0);
+        (self.lanes_metres(route, s0, lane_change) - tail).max(0.0)
+    }
+
+    fn lanes_metres(&self, route: &[LaneId], s: f32, lane_change: f32) -> f32 {
         let mut total = 0.0;
         for (k, &l) in route.iter().enumerate() {
             let lane = &self.lanes[l as usize];
             total += if k == 0 {
                 lane.length - s
             } else if self.lanes[route[k - 1] as usize].is_beside(l) {
-                LANE_CHANGE_COST
+                lane_change
             } else {
                 lane.length
             };
@@ -1175,9 +1187,7 @@ impl Traffic {
     /// on the first lane to `s_end` on the last).
     pub fn route_metres(&self, id: CarId, route: &[LaneId], s_end: f32) -> f32 {
         let s = self.cars.get(id).map_or(0.0, |c| c.s);
-        let full = self.net.route_length(route, s);
-        let last = route.last().map_or(0.0, |&l| self.net.lanes[l as usize].length);
-        (full - (last - s_end).max(0.0)).max(0.0)
+        self.net.route_metres(route, s, s_end, LANE_CHANGE_COST)
     }
 
     /// [carlife] Follow `route` (from `route_from_here`) from where the car

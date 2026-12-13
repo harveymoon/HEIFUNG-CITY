@@ -62,9 +62,7 @@ const RING_EXIT_GAP: f32 = 2.0;
 // minutes.
 // (RING_EXIT_PATIENCE: `traffic/stuck.rs`, the ladder.)
 const RING_EXIT_FORCE: f32 = 0.7;
-/// Seconds a ring car stands behind a ring that does not move before it
-/// gets off at the arm it is at (`Traffic::bail_off_ring`).
-const RING_BAIL_AFTER: f32 = 20.0;
+// (RING_BAIL_AFTER: `Rung::RingBail` in `traffic/stuck.rs`, the ladder.)
 // [r19-jams2] After standing this many seconds (a quarter of a game hour)
 // at the give-way line of an entry a driver judges the ring by how fast
 // its cars really go: one standing or crawling round (`RING_CREEP`) is
@@ -404,7 +402,7 @@ impl Traffic {
     /// gets off.
     pub(super) fn bail_off_ring(&mut self, id: CarId) -> bool {
         let c = &self.cars[id];
-        if c.stalled < RING_BAIL_AFTER || c.cooldown > 0.0 || c.entering || c.hold > 0.0 || c.wait != Wait::Leader || c.idx + 1 >= c.route.len() {
+        if !c.stuck_at(Rung::RingBail) || c.cooldown > 0.0 || c.entering || c.hold > 0.0 || c.wait != Wait::Leader || c.idx + 1 >= c.route.len() {
             return false;
         }
         let here = c.route[c.idx];
