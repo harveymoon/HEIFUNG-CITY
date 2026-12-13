@@ -112,7 +112,7 @@ impl World {
         for pass in std::mem::take(&mut self.traffic.toll_passes) {
             let Some(car) = self.traffic.cars.get(pass.car) else { continue };
             let free = car.bus.is_some() || car.siren || self.services.unit_of_car(pass.car).is_some();
-            let truck = car.cargo.is_some();
+            let truck = car.heavy();
             let price = if free { 0.0 } else { pass.price * if truck { tolls::TRUCK_FACTOR } else { 1.0 } };
             let Some(booth) = self.tolls.get_mut(pass.booth) else { continue };
             booth.count_pass(truck, free, price);

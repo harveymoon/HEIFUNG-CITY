@@ -514,7 +514,7 @@ impl Traffic {
 
     pub fn remove_car(&mut self, id: CarId) -> Option<Car> {
         let car = self.cars.remove(id)?;
-        self.gone.push(Gone { id, pos: car.pos, heading: car.heading, body: car.model.body, lorry: car.cargo.is_some(), drove_in: false });
+        self.gone.push(Gone { id, pos: car.pos, heading: car.heading, body: car.model.body, lorry: car.heavy(), drove_in: false });
         // [r4-hillside] Off every lane listing it: usually only the one it
         // is on, but a car part way through a lane change or just over a
         // lane's end can be listed on another too, and an id left behind
