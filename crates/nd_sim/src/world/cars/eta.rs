@@ -126,7 +126,7 @@ impl World {
     /// ETA's route with it.)
     #[cfg(test)]
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, None, either) })
+        self.plan_route(RouteRequest { from, to, profile: VehicleProfile::of(crate::vehicle::VehicleRole::Private, crate::vehicle::BodyType::Sedan, None, either) })
     }
 
     /// [r26-traffic] Metres along `route` from `s0` on its first lane to
@@ -295,7 +295,7 @@ impl World {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let from = self.spot_exit(&spot)?;
         let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, body, Some(spot.kind), either);
         let secs = self.config.traffic_seconds_per_tick.max(0.1);
         let plan = crate::prof!("plan_parking", self.plan_parking(driver, target, door, lots, spot.building))?;
         if let Some(s) = self.drive_eta_secs(from, plan.stop, profile, fresh) {
@@ -313,8 +313,10 @@ impl World {
     /// on the nearest street cars use) to `target`'s stop: a cab's ride.
     pub(in crate::world) fn point_eta_secs(&self, from: (SegmentId, Vec2), target: BuildingId, fresh: &mut EtaFresh) -> Option<f32> {
         let to = self.car_stop(target)?;
-        // A cab pulls out off the near lane, as it will drive.
-        self.drive_eta_secs(from, to, VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, None, true), fresh)
+        // A cab pulls out off the near lane, as it will drive; which cab
+        // comes is not known yet, so it is timed off the tracks
+        // (`VehicleProfile::of_role`).
+        self.drive_eta_secs(from, to, VehicleProfile::of_role(crate::vehicle::VehicleRole::Taxi), fresh)
     }
 
     /// [r26-traffic] Keep the ETAs a mode choice worked out, and once every

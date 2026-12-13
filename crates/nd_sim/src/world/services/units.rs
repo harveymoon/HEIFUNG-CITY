@@ -488,11 +488,13 @@ impl World {
         let Some((seg, _, q)) = self.roads.nearest_street(from) else { return false };
         // A goal just behind on the same street has no route (lanes are one
         // way): set off from the nearer end of the street instead.
-        let route = self.traffic.net.find_route_for(seg, q, to.0, to.1, true).or_else(|| {
+        // [r37-traffic] (#18) A unit may drive what its profile allows.
+        let offroad = crate::world::vehicles::VehicleProfile::of_role(crate::vehicle::VehicleRole::Emergency).offroad;
+        let route = self.traffic.net.find_route_for(seg, q, to.0, to.1, offroad).or_else(|| {
             let (a, b) = self.roads.segment_points(seg);
             let mut ends = [a, b];
             ends.sort_by(|x, y| x.distance(q).total_cmp(&y.distance(q)));
-            ends.iter().find_map(|e| self.traffic.net.find_route_for(seg, *e, to.0, to.1, true))
+            ends.iter().find_map(|e| self.traffic.net.find_route_for(seg, *e, to.0, to.1, offroad))
         });
         // [r18-ferries] No road there (an island, or back from one): to a
         // car ferry's ramp, and across.

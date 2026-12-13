@@ -295,10 +295,12 @@ impl World {
         // ([fire-scene] A fire engine may come up either side: it crosses
         // to the building's kerb as it pulls in, `park_engine`.)
         let ends = sides(to);
+        // [r37-traffic] (#18) A unit may drive what its profile allows.
+        let offroad = crate::world::vehicles::VehicleProfile::of_role(crate::vehicle::VehicleRole::Emergency).offroad;
         sides(from)
             .into_iter()
             .flat_map(|a| ends.iter().map(move |b| (a, *b)))
-            .filter_map(|(a, b)| net.find_route_for(from.0, a, to.0, b, true))
+            .filter_map(|(a, b)| net.find_route_for(from.0, a, to.0, b, offroad))
             .filter(|r| !r.0.is_empty())
             .min_by(|a, b| length(a).total_cmp(&length(b)))
     }

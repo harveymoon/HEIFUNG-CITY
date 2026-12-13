@@ -454,8 +454,13 @@ impl World {
             }
         }
         let route = match company {
-            // [r34-offroad] A tow truck may take the tracks (`offroad_capable`).
-            Some(c) => self.truck_stop(c).and_then(|(fs, fp)| self.route_any_lane_for(fs, fp, seg, pt, true)),
+            // [r34-offroad] A tow truck may take the tracks: [r37-traffic]
+            // (#18) by the one rule (`VehicleProfile`) for the truck it sends.
+            Some(c) => {
+                let towed = self.vehicles.cars.get(job.car).map_or(BodyType::Sedan, |c| c.model.body);
+                let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Tow, tow_model_for(towed).body, None, false);
+                self.truck_stop(c).and_then(|(fs, fp)| self.plan_route(crate::world::vehicles::RouteRequest { from: (fs, fp), to: (seg, pt), profile }))
+            }
             None => self.route_from_edge(seg, pt),
         };
         // [tow-moves] On a one-way street with a long way round: in from

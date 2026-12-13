@@ -614,7 +614,10 @@ impl World {
                     _ => self.truck_stop(cab.company),
                 };
                 let Some((fseg, fpt)) = from else { return false };
-                let Some((route, s0, s1)) = self.route_any_lane(fseg, fpt, seg, pt) else { return false };
+                // [r37-traffic] (#18) As this cab may drive: an SUV cab by the
+                // tracks too, as it re-plans.
+                let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, cab.model.body, None, false);
+                let Some((route, s0, s1)) = self.plan_route(crate::world::vehicles::RouteRequest { from: (fseg, fpt), to: (seg, pt), profile: profile }) else { return false };
                 let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Taxi, CitizenId::default(), None, route, s0, s1, cab.model.paint);
                 let c = &mut self.traffic.cars[car];
                 c.model = cab.model;

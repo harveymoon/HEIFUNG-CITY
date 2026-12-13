@@ -480,7 +480,7 @@ impl World {
     /// `to` (a street point) by road at both ends: car decks at both
     /// terminals, both working and on the roads. With the drive to the
     /// ramp's route; the nearest crossing first.
-    fn car_crossings(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2)) -> Vec<(BuildingId, BuildingId, f32, (Vec<crate::traffic::LaneId>, f32, f32))> {
+    fn car_crossings(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), profile: crate::world::vehicles::VehicleProfile) -> Vec<(BuildingId, BuildingId, f32, (Vec<crate::traffic::LaneId>, f32, f32))> {
         let mut out = Vec::new();
         let road = |b: BuildingId| self.ports.port_of(b).is_some_and(|p| p.works() && p.road_connected);
         for l in self.ports.links.iter().filter(|l| l.cars) {
@@ -493,8 +493,8 @@ impl World {
                 if !self.may_drive_between(from.0, sx.0) || !self.may_drive_between(sy.0, to.0) {
                     continue;
                 }
-                let Some(there) = self.route_any_lane(from.0, from.1, sx.0, sx.1) else { continue };
-                if self.route_any_lane(sy.0, sy.1, to.0, to.1).is_none() {
+                let Some(there) = self.plan_route(crate::world::vehicles::RouteRequest { from: (from.0, from.1), to: (sx.0, sx.1), profile: profile }) else { continue };
+                if self.plan_route(crate::world::vehicles::RouteRequest { from: (sy.0, sy.1), to: (to.0, to.1), profile: profile }).is_none() {
                     continue;
                 }
                 out.push((x, y, self.sail_minutes(l.metres), there));
@@ -531,14 +531,16 @@ impl World {
         let lot = self.building_lot(q.target)?;
         let to = (lot.car_segment?, lot.car_point);
         // A road there: no ferry wanted.
-        if self.may_drive_between(from.0, to.0) && self.route_any_lane(from.0, from.1, to.0, to.1).is_some() {
+        // [r37-traffic] (#18) As this car may drive (`VehicleProfile`).
+        let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Private, self.vehicles.cars.get(car)?.model.body, None, false);
+        if self.may_drive_between(from.0, to.0) && self.plan_route(crate::world::vehicles::RouteRequest { from: (from.0, from.1), to: (to.0, to.1), profile: profile }).is_some() {
             return None;
         }
         let secs = self.config.traffic_seconds_per_tick;
         let walk = self.config.walk_speed.max(0.1);
         let now = self.clock.minute_of_day() as u32;
         let mut best: Option<(f32, BuildingId, BuildingId)> = None;
-        for (x, y, sail, _) in self.car_crossings(from, to) {
+        for (x, y, sail, _) in self.car_crossings(from, to, profile) {
             let (Some(px), Some(py)) = (self.building_entrance(x), self.building_entrance(y)) else { continue };
             let first = at.distance(q.from) / walk + spot.pos.distance(px) * 1.3 / (9.0 * secs);
             let Some(mut wait) = self.ferry_wait(x, y, now + first.ceil() as u32) else { continue };
@@ -589,7 +591,7 @@ impl World {
         if !self.ports.links.iter().any(|l| l.cars) {
             return None;
         }
-        let (x, y, _, (lanes, s0, s1)) = self.car_crossings(from, to).into_iter().next()?;
+        let (x, y, _, (lanes, s0, s1)) = self.car_crossings(from, to, crate::world::vehicles::VehicleProfile::of_role(crate::vehicle::VehicleRole::Emergency)).into_iter().next()?;
         (!lanes.is_empty()).then_some((lanes, s0, s1, x, y))
     }
 

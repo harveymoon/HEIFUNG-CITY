@@ -31,7 +31,7 @@ impl World {
         // (`plan_route`); [r22-traffic] not off a ferry's deck or lanes to
         // the far side (they have their own way out).
         let body = self.vehicles.cars.get(vid).map_or(crate::vehicle::BodyType::Sedan, |c| c.model.body);
-        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, Some(spot.kind), either).with_body(crate::vehicle::VehicleRole::Private, body);
+        let profile = VehicleProfile::of(crate::vehicle::VehicleRole::Private, body, Some(spot.kind), either);
         let (route, s0, s1) = self.plan_route(RouteRequest { from: (fseg, fpt), to: (to_seg, to_pt), profile })?;
         let across = self.traffic.net.nearest_lane_on(fseg, fpt).is_some_and(|(l, _, _)| l != route[0]);
         let car = self.launch(vid, spot, route, s0, s1, driver, errand)?;
@@ -108,24 +108,10 @@ impl World {
         best.map(|(_, r)| r)
     }
 
-    /// [parking] A route from a point beside a street: from the nearest
-    /// lane, else from any lane of the street (pulling out the other way:
-    /// the goal may lie behind on the near lane with no turning place).
-    pub(in crate::world) fn route_any_lane(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_any_lane_for(fseg, fpt, to_seg, to_pt, false)
-    }
-
-    /// [r34-offroad] `route_any_lane` for a vehicle that may (`offroad`)
-    /// drive the gravel roads and dirt tracks.
-    pub(in crate::world) fn route_any_lane_for(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
-        if let Some(r) = self.traffic.net.find_route_for(fseg, fpt, to_seg, to_pt, offroad) {
-            return Some(r);
-        }
-        self.route_off_any_lane(fseg, fpt, to_seg, to_pt, offroad)
-    }
-
-    /// `route_any_lane` once the near lane found no route: from any lane of
-    /// the street; `offroad` as `route_any_lane_for`.
+    /// [parking] A route once the near lane found none (`plan_route`): from
+    /// any lane of the street (pulling out the other way: the goal may lie
+    /// behind on the near lane with no turning place); `offroad`: the
+    /// vehicle may drive the tracks (`VehicleProfile::offroad`).
     pub(in crate::world) fn route_off_any_lane(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, offroad: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let (goal, s_end, _) = self.traffic.net.nearest_lane_on(to_seg, to_pt)?;
         let lanes = self.traffic.net.lanes_on(&fseg)?.clone();

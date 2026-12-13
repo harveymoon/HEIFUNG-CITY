@@ -951,8 +951,14 @@ impl VehicleRole {
 /// and the military's. Ordinary cars, vans, buses, semis and bikes route
 /// round them (`traffic::Detour::offroad`).
 pub fn offroad_capable(role: VehicleRole, body: BodyType) -> bool {
+    offroad_by_role(role) || matches!(body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck | BodyType::Tipper | BodyType::Flatbed | BodyType::Mixer | BodyType::TowTruck | BodyType::HeavyTow)
+}
+
+/// [r37-traffic] (audit #18) The part of `offroad_capable` that is the role
+/// alone: the emergency services' units and the military's, whatever they
+/// drive.
+pub fn offroad_by_role(role: VehicleRole) -> bool {
     matches!(role, VehicleRole::Emergency | VehicleRole::Military)
-        || matches!(body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck | BodyType::Tipper | BodyType::Flatbed | BodyType::Mixer | BodyType::TowTruck | BodyType::HeavyTow)
 }
 
 /// What a vehicle on the road is doing beyond driving its route. The

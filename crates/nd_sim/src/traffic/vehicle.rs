@@ -175,9 +175,11 @@ pub enum Wait {
 
 impl Car {
     /// [r34-offroad] May it drive gravel roads and dirt tracks
-    /// (`vehicle::offroad_capable`; any unit on a call with its siren on).
+    /// (`vehicle::offroad_capable`, of its role and body: every unit of the
+    /// emergency services by its role, siren or not). [r37-traffic] (#18)
+    /// The same rule its first route was planned by (`VehicleProfile::of`).
     pub fn offroad(&self) -> bool {
-        self.siren || crate::vehicle::offroad_capable(self.role, self.model.body)
+        crate::vehicle::offroad_capable(self.role, self.model.body)
     }
 
     /// Where to draw the car a fraction `f` of the way through the last

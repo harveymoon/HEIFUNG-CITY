@@ -31,7 +31,7 @@ fn a_short_drive_back_along_the_street_does_not_go_round_the_block() {
     let either = w.route_either_side_from(fseg, fpt, tseg, tpt, None).expect("a route either side");
     let m = metres(&w, &either);
     assert!(m < 2.0 * a.distance(b), "either side: {m:.0} m for {:.0} m", a.distance(b));
-    let plain = w.route_any_lane(fseg, fpt, tseg, tpt).map(|r| metres(&w, &r));
+    let plain = w.traffic.net.find_route(fseg, fpt, tseg, tpt).map(|r| metres(&w, &r));
     assert!(plain.is_none_or(|p| p + 1.0 >= m), "never longer than the plain route: {m:.0} vs {plain:?}");
 }
 
