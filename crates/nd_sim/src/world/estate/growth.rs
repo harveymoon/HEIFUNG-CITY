@@ -307,11 +307,6 @@ impl World {
         n.plot.form = Some(Form::Merged);
         n.plot.extra_lots = picked.clone();
         n.recompute_capacity();
-        let per_unit = match tier {
-            Tier::Low => 15_000.0,
-            Tier::Mid => 40_000.0,
-            Tier::High => 120_000.0,
-        };
         // [r25-dense] No net loss of homes: the new block holds at least
         // the homes standing on its plots.
         if lu == LandUse::Residential {
@@ -320,7 +315,7 @@ impl World {
                 return off;
             }
         }
-        let worth = area as f64 * (25.0 + 400.0 * value.max(0.0) as f64) + (n.homes as f64 + n.jobs as f64) * per_unit;
+        let worth = Self::worth_new(area, value, &n);
         if worth < price * 1.2 {
             return off;
         }

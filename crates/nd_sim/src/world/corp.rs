@@ -798,7 +798,7 @@ impl World {
         // debt comes down.
         let price = match pick {
             Buy::Building(bid) => self.sale_price(bid),
-            Buy::Land(lid) => self.lots.get(lid).map_or(0.0, |l| l.area() as f64 * (25.0 + 400.0 * self.lot_value(lid).max(0.0) as f64)),
+            Buy::Land(lid) => self.land_price(lid),
         };
         if !self.corp_can_finance(ci, price) {
             self.corps.stats.refused_credit_today += 1;

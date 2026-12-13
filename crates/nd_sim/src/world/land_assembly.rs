@@ -51,13 +51,6 @@ pub const SITE_MIN_DAYS: u16 = 7;
 pub const SITE_MIN_COVER: f32 = 1.0;
 
 impl World {
-    /// [land-assembly] What an empty plot sells for: its land at its value
-    /// (the land term of `sale_price`).
-    pub fn land_price(&self, lot: LotId) -> f64 {
-        let Some(l) = self.lots.get(lot) else { return 0.0 };
-        l.area() as f64 * (25.0 + 400.0 * self.lot_value(lot).max(0.0) as f64)
-    }
-
     /// [land-assembly] An open-ground business that grows in place
     /// (`grows_in_place`; a car park only as a surface lot).
     pub fn grows_over_land(&self, bid: BuildingId) -> bool {
