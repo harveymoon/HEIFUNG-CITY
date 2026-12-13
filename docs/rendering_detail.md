@@ -876,6 +876,8 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   shrub cards over a dark body (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
   A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
   ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
+  (fix 4) The blob is now the far crown below, always drawn, at 0.88 of its shade (its six cards
+  always lie over it).
 - **Detail bands of chunk trees** (fix 2): a chunk's detail layer is one merged mesh at the world's
   origin, and Bevy's crossfade measures its dither level from the mesh's origin
   (`world_from_local[3]`), not from its box: every chunk tree's Mid and Near cards faded by the
@@ -895,6 +897,30 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   trees all but vanished from 700 m out. The atlas's empty texels carry their leaves' colour,
   normal, occlusion and roughness (`atlas.py` `push_pull`, before the mips), not 0.5 grey and a flat
   normal, so neither the whole far card nor the lowered cut's fringe at 60-120 m shows grey flakes.
+  (fix 4) The level of detail behind the cut is the geometric mean of the two screen derivatives,
+  not the larger (a card seen near edge on is thin one way only and took a whole card's cut: a
+  straight-edged sliver), and the near-whole 0.03 step is off in a sun's shadow cascade (coarse
+  texels made every card a few texels there: card-shaped blocky shadows at 60-150 m; the far crowns
+  cast the far shadows).
+- **Far crowns** (fix 4, `trees::far_shell`, `foliage::SHELL_AT`): past the card bands a crown's
+  cards are a few pixels each and cannot hold its mass: with the plants' places right (fix 3), park,
+  lot and street trees from ~400 m out and in far cells drew as thin dark wisps (green pixels 24-31 %
+  under main at the city view; tuning the alpha cut did not bring them back). Every lobe of a grown
+  crown that has a core (the main and side lobes, Base and Mid), and every conifer, also draws a far
+  crown in the base mesh: the lobe's lumpy leafy ellipsoid (`lobe_rings`, shared with the core) at
+  1.0 x the lobe (the core is 0.6-0.66), six sides on five rings (48 triangles a lobe), in the cards'
+  colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
+  `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
+  `SHELL_AT` (300 m from the eye, as the crossfade measures), dithered in over +-50 m with the
+  moving noise (fixed in shadow cascades); nearer, its vertices are collapsed and cost no fragments.
+  The flag rides to the fragment in the vertex colour's alpha (`shell_mark`/`shell_drop`; the
+  leaves' alpha is their sway and is taken out in the vertex shader). Being in the base mesh, the
+  far cells draw it with the same rule, and the forest's far tiles use the same shell (always on).
+  Green pixels (G over R and B by 10+, DC2 day 68, main 92e24f17 against fix 4, same cameras as the
+  fix-3 shots): park from 700 m -5 %, 1,100 m -8 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
+  -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -14 / -15 %.
+  Test: `trees::tests::crowns_have_a_far_shell_the_size_of_the_crown`.
 - **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
   set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
   twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
@@ -967,12 +993,35 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   and 28.6 -> 28.8 (0 %). Of that, Bevy's timed passes at 4K +1.1 / 0.0 / +0.5 ms, so the untimed
   rest (mostly the shadow cascades) +0.3 / +0.7 / 0 ms. At 1920 x 1080 the timed passes are
   +0.5 ms (park, +8 %), +0.7 (garden, +11 %), +0.3 (far park, +4 %). **Frame time** at 1080p (the
-  frame is held by the CPU at 15-22 ms): DC2 High 1x -4 .. +6 %, 16x +4 .. +14 % (park +10 %,
-  garden +14 %); Auto 1x +1 .. +7 %, 16x +1 .. +14 %; big82 -1 .. +5 % at 1x, -3 .. +9 % at 16x.
+  frame is held by the CPU at 15-22 ms): DC2 High 1x -4 .. +6 %, 16x +4 .. +14 % best against best
+  (park +10 %, garden +14 %; in same-round pairs +10 .. +23 %: see 'Cost after fix 4'); Auto 1x +1 .. +7 %, 16x +1 .. +14 %; big82 -1 .. +5 % at 1x, -3 .. +9 % at 16x.
   The 16x frames on DC2 are over +10 %: the extra is CPU (the forest's instances and the chunk
   trees' detail meshes extracted and queued in the main pass, the prepass and four cascades each
   frame), which shows when the sim's batches already fill the frame. Auto (vsync off) held High on
   DC2 in both builds (one Medium sample each way); on big82 both dropped to Low/Medium at times.
+- **Cost after fix 4** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
+  against the branch in two alternating rounds on each city; every figure below is a **same-round
+  pair** (main and branch measured back to back), p50 frame time, both rounds given;
+  `perf_fix4.txt` and `perf_fix4_pairs.txt` in the lane's runs folder). **GPU-bound** (3840 x 2160,
+  paused, High, nvidia-smi 100 %: the frame time is the GPU's whole frame, shadow passes included):
+  DC2 park (120 m) 31.8 -> 33.6 / 30.7 -> 33.4 ms (+6 / +9 %), garden suburb (75 m) +7 / +15 %
+  (29.8 -> 31.9, 27.2 -> 31.2), the park from 1,100 m 26.7 -> 28.8 / 26.8 -> 28.8 (+8 / +8 %);
+  big82 city +1 / +1 %, suburb -4 / +2 %. **Frame time at 1080p** (held by the CPU, 15-22 ms):
+  DC2 High 1x park +4 / +4 %, garden -1 / -1 %, far park +1 / +6 %; **DC2 High 16x park +25 / +21 %,
+  garden +26 / +34 %, far park +7 / +9 %**; DC2 Auto 1x +1 .. +4 %, Auto 16x +2 .. +23 %; big82 1x
+  -2 .. +6 %, 16x -4 .. +7 %. Over the +10 % target: DC2 at 16x near the wooded park and garden
+  (it was +10 .. +23 % in fix 3's same-round pairs, not the +4 .. +14 % best-against-best given
+  there) and the GPU-bound garden view's second round. What fix 4 adds is GPU work: each grown
+  crown's far shell (48 triangles a lobe in the base mesh, run through the vertex shader in the main
+  pass, the prepass and the shadow cascades even where it is collapsed), the shells drawn and
+  shadowed past 300 m, and the forest's far crowns in the alpha-tested leaf material instead of the
+  opaque blob (+1.9-2.0 ms at 4K on the far view; Bevy's timed passes 6.7 -> 7.6 ms at 1080p). It
+  adds no entities and nothing to extraction; the 16x rise beyond fix 3's is most likely the
+  bigger base meshes rebuilt as the city grows at 16x (more vertices built and uploaded), on top of
+  the CPU cost fix 3 described. Worth it: without the far crowns every park, lot and street tree
+  from ~400 m out read as wisps (the re-review's blocker), and main's solid crowns cost the same
+  kind of triangles. Cheaper ways, filed: fewer shell sides on small lobes, instancing the chunk
+  trees, impostors.
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
   DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame

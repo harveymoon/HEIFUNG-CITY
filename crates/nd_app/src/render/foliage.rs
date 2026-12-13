@@ -27,6 +27,10 @@
 //!   with a fixed 4 x 4 pattern), and **eases the alpha test** from 0.5 up
 //!   close to 0.22 in the atlas's small mips (`leaf_cut`), so a distant
 //!   crown fills out;
+//! - **brings in the far crowns** (`nd_procgen::trees::far_shell`, fix 4):
+//!   a solid leafy shell the size of each crown, drawn only past
+//!   [`SHELL_AT`], where the cards are a few pixels and cannot hold the
+//!   crown's mass (`shell_mark`, `shell_drop` in the WGSL);
 //! - **cuts** what stands between the chase camera and its subject, as the
 //!   other scenery materials do (`cutaway`);
 //! - **lets the sun through** a leaf (`leaf_glow`), so a sunlit crown glows
