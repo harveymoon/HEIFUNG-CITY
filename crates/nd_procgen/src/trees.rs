@@ -672,8 +672,17 @@ fn lobe_shell(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor
 /// [r36-trees] (fix 5) 0.94 x the lobe (was 1.04): once the atlas was
 /// sampled right the shell is solid all over, and at 1.04 the far parks
 /// stood 18-28 % greener than main's crowns.
+/// [r36-trees] (fix 6) A near tree's far crown 0.78 x the leaf colour (was
+/// 1.0), and a far tile's crown and its six big cards 0.85 x what they
+/// were ([`FAR_SHADE`]): drawn solid and lit all over, with no gaps or
+/// self-shadow between cards, the far woods stood 17-25 % greener than
+/// main's from 600 m out. Darker, not smaller: the size matches the
+/// cards' reach. (`crowns_have_a_far_shell_the_size_of_the_crown` holds
+/// the shell to at least 0.5 x the cards' reach, loosened from 0.6 with
+/// SHELL_K's 0.94 in fix 5.)
 const SHELL_K: f32 = 0.94;
-const SHELL_SHADE: f32 = 1.0;
+const SHELL_SHADE: f32 = 0.78;
+const FAR_SHADE: f32 = 0.85;
 
 /// The heights of a core's rings and a far crown's (-1 the lobe's
 /// bottom, 1 its top). (A far crown's five-sided rings take 1.04 x the
@@ -904,8 +913,24 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
         // it, a slim dark pillar under the tiers; wider, a smooth cone hid
         // the branches), the far crown out to where the lowest tier's
         // branches reach.
-        let rings = [ring(base_y, canopy * 0.55), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.33), ring(y + h * 0.97, 0.05)];
-        leafy_core(g, &rings, mul(leaf, 0.4), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2));
+        // [r36-trees] (fix 6) Tiered as the branches are: at each tier's
+        // foot as wide as before (0.55 x the tier's reach), pulled in to
+        // 0.22 x two thirds of the way up to the next, then stepping out
+        // under it, and a little lighter (0.5 x the leaf colour, was 0.4),
+        // so the branch cards carry a spruce's shape up close (a smooth
+        // dark cone read as a cypress column: review r36-trees fix 5
+        // re-review). 12 triangles a tier.
+        let gap = (y + h * 0.9 - base_y) / tiers as f32;
+        let mut rings = Vec::with_capacity(2 * tiers as usize + 1);
+        for k in 0..tiers {
+            let t = k as f32 / tiers as f32;
+            let y0 = base_y + gap * k as f32;
+            let rr = canopy * (1.0 - 0.78 * t);
+            rings.push(ring(y0, rr * 0.55));
+            rings.push(ring(y0 + gap * 0.66, rr * 0.22));
+        }
+        rings.push(ring(y + h * 0.97, 0.05));
+        leafy_core(g, &rings, mul(leaf, 0.5), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2));
         // [r36-trees] (fix 4) Its far crown: the cone the tiers make.
         let rings = [ring(base_y, canopy * 0.95), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.58), ring(y + h * 0.97, 0.05)];
         far_shell(g, &rings, mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2));
@@ -1469,7 +1494,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
             // cards always lie over it, where a near tree's shell comes in
             // under cards that are a few pixels each.)
             let (rings, shell) = lobe_rings(&lb, SHELL_K, y, 5, &SHELL_RINGS);
-            leafy_core(g, &rings, mul(leaf, SHELL_SHADE * 0.88), LeafCell::of(k), shell);
+            leafy_core(g, &rings, mul(leaf, FAR_SHADE * 0.88), LeafCell::of(k), shell);
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
             spindle(g.part(Foliage), p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
@@ -1485,7 +1510,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
                 let q = crown.0 + Vec3::new(u.x * rx, u.y * ry, u.z * rx) * 0.45;
                 let reach = (out_of(q) * 0.7 + Vec3::Y * 0.5).normalize_or(Vec3::Y);
                 let side = reach.cross(if reach.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
-                card(lv, q - reach * size * 0.3, reach, side, size, size, cell, false, mul(leaf, 0.9 + 0.06 * (i % 3) as f32), 0.8, &out_of);
+                card(lv, q - reach * size * 0.3, reach, side, size, size, cell, false, mul(leaf, FAR_SHADE * (0.9 + 0.06 * (i % 3) as f32)), 0.8, &out_of);
             }
         }
         Species::Ball => {

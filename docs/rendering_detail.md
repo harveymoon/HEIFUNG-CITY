@@ -948,6 +948,29 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   +24 % (the far woods read a little brighter green than main's, not thinner; by eye the same
   clumps). The lots' far crowns have their own cap in `buildings::tests::geometry_stays_near_its_lot`
   (`far_crown_budget`: 600 + 3 a square metre; worst lot 0.79 of it).
+- **One fade per plant** (fix 6, `foliage::shell_point`): fix 5 measured the far crown's fade from
+  each vertex at its own height, so a shell across 256 m had some vertices collapsed to clip
+  (10, 10, 10, 1) and others not: long flat-green streaks toward the top right (review r36-trees
+  fix 5 re-review, A). The fade is now one distance per plant, from the LOD camera to the plant's
+  x, z at one height (the ground under the camera plus 5 m, `SHELL_Y`), in the main pass and in the
+  prepass and shadow passes alike, and a shell not drawn yet collapses to that one point of its
+  plant, so even a split decision could only pull a triangle to its own crown. Checked by eye on
+  the reviewer's view (DC2, look_at -470,-560, pitch 0.4) at 250, 260, 275, 290, 305 and 320 m and
+  on the park from 300 m: no streaks (`shots/r36-trees/tri_a250.png`, `tri_park300.png`,
+  `sweep_f6_x1.png`).
+- **Darker far crowns** (fix 6, `trees::SHELL_SHADE` 0.78, `FAR_SHADE` 0.85): drawn solid and lit all
+  over (no gaps or self-shadow between cards), the far crowns left the woods past 600 m 17-25 %
+  greener than main's. A near tree's far crown is 0.78 x its leaf colour (was 1.0); a far tile's
+  crown and its six big cards 0.85 x what they were (the far woods). Size unchanged (`SHELL_K`
+  0.94, fix 5; with it `crowns_have_a_far_shell_the_size_of_the_crown` was loosened to hold the
+  shell to at least 0.5 x the cards' reach, from 0.6). Green pixels against main 92e24f17 (same
+  cameras, 1080p High, 16:30): waterfront 650 m -2 % (fix 5 +17 %), park 700 m -3 % (+9 %),
+  1,100 m -9 % (+3 %), 1,500 m +9 % (+25 %), wide +6 % (+24 %). Nearer, inside the card bands,
+  -7 .. -16 % (park 300 m -13 %; fix 5's +2 % there counted its streak).
+- **Tiered spruce core** (fix 6, `trees::conifer`): the core steps out at each tier's foot
+  (0.55 x the tier's reach) and pulls in to 0.22 x two thirds of the way to the next, a little
+  lighter (0.5 x the leaf colour, was 0.4), so a spruce up close is a stack of tiers, not a smooth
+  dark column (12 triangles a tier, 36-72 a tree; was 24). `shots/r36-trees/crop_f6_spruce_f5_f6_main.png`.
 - **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
   set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
   twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
@@ -1063,6 +1086,10 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   cards, cores and far crowns. Not fixed in fix 5 (no cheap change found: a leaf-only rebuild would
   still regenerate the trees, whose geometry is the cost; instancing the lot, park and street trees
   is the real cure, filed). Harvey decides on the cost.
+  Tiers (fix 6 note): every High row is pinned to High. Auto picked High on every row of both
+  exes except main's garden view (Low at 1x, Medium at 16x; the branch's Auto picked High there),
+  so the Auto garden rows (+15 %) compare High against Low/Medium and are not like for like; the
+  pinned High rows (+4 / +6 / -5 %) are the fair comparison. big82: High on every row.
 
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,

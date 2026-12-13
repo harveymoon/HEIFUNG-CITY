@@ -400,6 +400,19 @@ fn shell_fade(d: f32) -> f32 {
     return clamp((d - SHELL_FROM) / (SHELL_TO - SHELL_FROM), 0.0, 1.0);
 }
 
+// [r36-trees] (fix 6) The one point a plant's far crown is measured from
+// and collapses to: the plant's x, z at one height for every plant (the
+// ground under the camera, `cam` the camera the visibility ranges
+// measure from, plus SHELL_Y, a crown's middle). Fix 5 measured each
+// vertex at its own height, so a shell across SHELL_FROM had some
+// vertices collapsed off screen and others not: long green streaks
+// (review r36-trees fix 5 re-review). One distance per plant, one point
+// a collapsed shell shares: a split can never stretch a triangle.
+const SHELL_Y: f32 = 5.0;
+fn shell_point(plant: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(plant.x, cam.y - foliage.eye.y + SHELL_Y, plant.y);
+}
+
 // What a vertex passes on in its colour's alpha (which the leaves never
 // use: their sway is taken out before): 1 for any leaf, 2 + the fade for
 // a far shell's; 0 when the whole shell is not drawn yet (the vertex is
@@ -571,14 +584,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     var mark = 1.0;
 #ifdef VERTEX_UVS_A
     // (From the camera the visibility ranges measure from, also in a
-    // shadow view, to the plant at this height.)
-    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, vec3<f32>(plant.x, world.y, plant.y)));
+    // shadow view, to the plant's one point: `shell_point`.)
+    let sp = shell_point(plant, view.lod_view_world_position);
+    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, sp));
     uv = vertex.uv - vec2<f32>(select(0.0, SHELL_U, mark != 1.0), 0.0);
     out.uv = uv;
-#endif
     if mark == 0.0 {
-        out.position = vec4<f32>(10.0, 10.0, 10.0, 1.0);
+        out.position = position_world_to_clip(sp);
     }
+#endif
 #ifdef VERTEX_UVS_B
     out.uv_b = plant;
 #endif
@@ -758,20 +772,21 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     if lod_gone(plant) {
         out.position = vec4<f32>(10.0, 10.0, 10.0, 1.0);
     }
+    var mark = 1.0;
+#ifdef VERTEX_UVS_A
+    // (From the camera the visibility ranges measure from, also in a
+    // shadow view, to the plant's one point: `shell_point`.)
+    let sp = shell_point(plant, view.lod_view_world_position);
+    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, sp));
+    out.uv = vertex.uv - vec2<f32>(select(0.0, SHELL_U, mark != 1.0), 0.0);
+    if mark == 0.0 {
+        out.position = position_world_to_clip(sp);
+    }
+#endif
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0);
 #endif
-    var mark = 1.0;
-#ifdef VERTEX_UVS_A
-    // (From the camera the visibility ranges measure from, also in a
-    // shadow view, to the plant at this height.)
-    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, vec3<f32>(plant.x, world.y, plant.y)));
-    out.uv = vertex.uv - vec2<f32>(select(0.0, SHELL_U, mark != 1.0), 0.0);
-#endif
-    if mark == 0.0 {
-        out.position = vec4<f32>(10.0, 10.0, 10.0, 1.0);
-    }
 #ifdef VERTEX_UVS_B
     out.uv_b = plant;
 #endif
