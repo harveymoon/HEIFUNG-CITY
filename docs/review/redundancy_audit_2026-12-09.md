@@ -594,7 +594,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** siren_route counts each lane change as a whole lane, biasing dispatch against multi-lane routes.
 - **Consolidate:** LaneNetwork::route_metres(route, s0, s1, lane_change_cost) at all six sites.
 - **Size / risk:** S / low. **New.**
-- **DONE [r37-traffic]** (3a8a3553 pure, cfdbd000 siren_route): `LaneNetwork::route_metres(route, s0, s1, lane_change)` at every site; `World::route_length` and the tow_moves/tolls/Traffic copies gone.
+- **DONE [r37-traffic]** (3a8a3553 pure, cfdbd000 siren_route): `LaneNetwork::route_metres(route, s0, s1, lane_change)` at every site; `World::route_length` and the tow_moves/tolls/Traffic copies gone. Not fingerprint-identical: plan_route's either-side detour check now measures a route ending in a lane change correctly (numbers in todo.md).
 
 <a id="67"></a>
 ### 67. Bus routes planned with U-turns outside the bus planner
