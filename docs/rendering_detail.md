@@ -226,7 +226,7 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   overhangs, which now swing out. Drawing only: the sim's positions and
   timing are untouched and on a straight road the body stands where it did;
   a jump over 40 m in a frame (a load, a bay) starts the pose straight.
-  `ND_CAR_POSE=0` draws the old way, for comparisons. Bikes lean into the
+  (The `ND_CAR_POSE=0` comparison switch was removed in r37-app.) Bikes lean into the
   turn (`tan(lean) = v^2 k / g` from the steer angle). Other code that
   reads `body_pose_at` (selection outlines, the chase camera) still uses
   the sim's pose, at most about a metre off in a tight turn.
