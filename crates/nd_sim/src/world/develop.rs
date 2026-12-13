@@ -286,12 +286,13 @@ impl World {
             }
             _ => {
                 b.finish(crate::land_value::BASE, &mut self.land_value);
-                let lv = &self.land_value;
-                for bld in self.buildings.values_mut() {
-                    if let Some(lot) = self.lots.get(bld.lot) {
-                        // [industry] as the building's land use feels it
-                        bld.update_rent(lv.for_use(lot.center, bld.land_use));
-                    }
+                // [r37-econ] (audit item 2) Every building's cached value is
+                // its lot's `lot_value` (the track cap and the dirty-works
+                // discount included), as every other writer has it: the
+                // rebuild used to drop both until something touched it.
+                let values: Vec<(BuildingId, f32)> = self.buildings.iter().filter(|(_, b)| self.lots.contains_key(b.lot)).map(|(id, b)| (id, self.lot_value(b.lot))).collect();
+                for (id, v) in values {
+                    self.buildings[id].update_rent(v);
                 }
                 return;
             }

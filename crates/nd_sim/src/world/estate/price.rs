@@ -120,4 +120,26 @@ mod tests {
         assert!(new > land_worth(w.lots[full].area(), b.land_value), "land plus a structure");
         assert!(unit_worth(Tier::Low) < unit_worth(Tier::Mid) && unit_worth(Tier::Mid) < unit_worth(Tier::High));
     }
+
+    /// [r37-econ] (audit item 2) The land-value rebuild writes each
+    /// building's cached value from its lot's `lot_value`: a home on a
+    /// gravel road keeps the track cap (the rebuild used to drop it).
+    #[test]
+    fn the_rebuild_keeps_the_track_cap_in_the_cache() {
+        use crate::roads::WaySurface;
+        let mut w = crate::world::test_util::TestCity::flat().quiet().treasury(5_000_000.0).build();
+        w.add_road(&[Vec2::new(-400.0, -300.0), Vec2::new(-400.0, 300.0)], 1, 1);
+        w.add_track(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], WaySurface::Gravel);
+        w.add_zone(rect(-300.0, 8.0, 200.0, 60.0), LandUse::Residential);
+        let on_track: Vec<LotId> = w.lots.iter().filter(|(id, l)| l.usable() && l.land_use == LandUse::Residential && w.lot_on_track(*id)).map(|(id, _)| id).collect();
+        assert!(!on_track.is_empty(), "lots along the track");
+        let bid = built(&mut w, on_track[0]).expect("a home on the track");
+        // A stale cache (as an old rebuild left it): the rebuild puts it right.
+        w.buildings[bid].update_rent(0.95);
+        w.update_land_value();
+        for (id, b) in w.buildings.iter() {
+            assert_eq!(b.land_value, w.lot_value(b.lot), "building {id:?}: the cache is the lot's value");
+        }
+        assert!(w.buildings[bid].land_value <= crate::world::tracks::TRACK_LOT_CAP);
+    }
 }
