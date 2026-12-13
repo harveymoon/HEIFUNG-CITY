@@ -1050,6 +1050,20 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   from ~400 m out read as wisps (the re-review's blocker), and main's solid crowns cost the same
   kind of triangles. Cheaper ways, filed: fewer shell sides on small lobes, instancing the chunk
   trees, impostors.
+- **Cost after fix 5** (2026-12-12, same-round pair main 92e24f17 against fix 5, DC2 day 68,
+  `ND_GPU_TIMING=1`, 1080p unless 4K; the machine was busier than for fix 4: main's own frame 22-33
+  ms, CPU-held; one clean round, the other round's branch run lost to a load time-out; data in
+  `runs/r36-trees/perf_fix5.txt`). 1x: -3 .. -21 % (noise in the branch's favour). **16x** mean
+  frame: park +4 % (High) / +16 % (Auto), garden +6 / +15 %, far park -5 / -9 %. **4K GPU-bound**:
+  park +6 %, garden +19 % (GPU 16.2 -> 18.7 ms: the cores and far crowns now draw as solid as
+  they were built, more overdraw), far park +4 %. **The 16x cost, tested**: the number of chunk
+  rebuilds in the 10 s windows is about the same (main 46-163, branch 38-143), but the time a chunk
+  takes to build (`status.render.chunks.gen_ms` / `rebuilt`) is 1.5-3 x main's (park 21-23 -> 43-49
+  ms, garden 10-22 -> 31-32 ms, far park 12-16 -> 22-24 ms): generating and merging every tree's
+  cards, cores and far crowns. Not fixed in fix 5 (no cheap change found: a leaf-only rebuild would
+  still regenerate the trees, whose geometry is the cost; instancing the lot, park and street trees
+  is the real cure, filed). Harvey decides on the cost.
+
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
   DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
