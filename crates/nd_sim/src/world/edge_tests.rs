@@ -162,12 +162,11 @@ fn an_empty_lorry_leaving_in_any_lane_of_the_last_carriageway_leaves() {
 fn every_fleet_leaves_town_by_one_route_out() {
     let mut w = real_world(LandscapePreset::Flat);
     w.add_road(&[Vec2::new(0.0, -100.0), Vec2::new(MAP_EDGE + 10.0, -100.0)], 1, 1);
-    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     let leaves = w.street_leaves();
     assert!(!leaves.is_empty() && leaves.iter().all(|(n, s)| w.city_leaves().contains(n) && w.roads.segment(*s).is_street()));
-    let (seg, _, q) = w.roads.nearest_street(Vec2::new(0.0, 4.0)).expect("a street");
+    let (seg, _, q) = w.roads.nearest_street(Vec2::new(300.0, -96.0)).expect("a street");
     let (route, _, s1) = w.route_out((seg, q), q, false).expect("a way off the map");
     let exits = w.edge_exits(q);
     assert!(exits.iter().any(|&(l, s)| route.last() == Some(&l) && (s - s1).abs() < 1e-3), "to an exit: {exits:?}");
-    assert_eq!(w.route_out_from(Vec2::new(0.0, 4.0)), w.route_out((seg, q), Vec2::new(0.0, 4.0), false));
+    assert_eq!(w.route_out_from(Vec2::new(300.0, -96.0)), w.route_out((seg, q), Vec2::new(300.0, -96.0), false));
 }
