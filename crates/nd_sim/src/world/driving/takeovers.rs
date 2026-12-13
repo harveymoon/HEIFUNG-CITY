@@ -344,8 +344,7 @@ impl World {
             .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(t.centre);
-                let (caution, hedonism) = driver_traits(c.seed);
-                let keen = 0.6 * hedonism + 0.4 * (1.0 - caution);
+                let keen = crate::citizens::keen_on_spectacle(c.seed);
                 (d < takeover::CROWD_REACH && keen > 0.45 && (!matches!(c.activity, Activity::AtHome) || keen > 0.6)).then_some((id, d))
             })
             .collect();
@@ -355,23 +354,10 @@ impl World {
         for (cid, _) in pool.into_iter().take(3) {
             let k = t.crowd.len();
             let spot = takeover::crowd_spot(t.centre, t.radius, k, rng.random::<f32>() * 0.4);
-            let from = match self.citizens[cid].inside.and_then(|b| self.building_entrance(b)) {
-                Some(e) => e,
-                None => self.citizens[cid].pos,
-            };
-            let Some((mut path, _)) = self.walk.route(from, spot) else { continue };
-            path.push(spot);
-            let exit = self.leave_building(cid);
-            let c = &mut self.citizens[cid];
-            if let Some(p) = exit {
-                c.pos = p;
-                c.prev_pos = p;
+            // [r37-people] (audit #91) Out to watch as race onlookers go.
+            if !self.walk_to_stand(cid, spot, ends, "Engines screaming. Gotta see this.") {
+                continue;
             }
-            c.mode = crate::citizens::TravelMode::Walk;
-            c.transit = None;
-            c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path, idx: 0 };
-            c.next_decision_tick = ends;
-            c.thought = "Engines screaming. Gotta see this.".to_string();
             t.crowd.push(cid);
         }
     }

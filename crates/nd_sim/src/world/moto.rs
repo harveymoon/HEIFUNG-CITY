@@ -316,7 +316,7 @@ impl World {
         let Some(c) = self.traffic.cars.get(car) else { return };
         let driver = c.citizen;
         let home = self.citizens.get(driver).and_then(|p| p.home);
-        let goal = home.and_then(|h| self.car_stop(h)).and_then(|(s, q)| self.traffic.net.nearest_lane_on(s, q));
+        let goal = self.home_lane_goal(home);
         let (here, s, entering) = (c.route[c.idx], c.s, c.entering);
         let on_home_route = goal.is_some_and(|(g, _, _)| c.route.last() == Some(&g));
         if !on_home_route {

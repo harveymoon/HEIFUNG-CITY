@@ -720,6 +720,14 @@ pub fn patience(seed: u64) -> f32 {
     (0.5 * caution + 0.3 * (1.0 - ambition) + 0.2 * (1.0 - hedonism)).clamp(0.0, 1.0)
 }
 
+/// [r37-people] (audit #91) How keen someone is on a street spectacle (a
+/// takeover, a race), `0..1`: pleasure-seeking and careless. The one
+/// measure the night events' crowds are drawn by.
+pub fn keen_on_spectacle(seed: u64) -> f32 {
+    let (caution, hedonism) = driver_traits(seed);
+    0.6 * hedonism + 0.4 * (1.0 - caution)
+}
+
 /// How little someone cares for rules, `0..1`: careless and pleasure-seeking.
 pub fn rebelliousness(caution: f32, hedonism: f32) -> f32 {
     (0.55 * (1.0 - caution) + 0.45 * hedonism).clamp(0.0, 1.0)
