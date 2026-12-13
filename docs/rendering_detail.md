@@ -889,7 +889,29 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
 - **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing
   to 0.22 as the cards shrink into the atlas's small mips, in the main pass and the prepass alike: a
   spray is a third leaves, and past that the blurred mip fills out into the solid clump a distant
-  crown is.
+  crown is. (fix 3) Where a whole card is a few pixels (its cell in the 6th to 8th mip: a park tree
+  from ~400 m, any tree in a far cell) the cut falls on to 0.03, so the card is drawn near whole, an
+  opaque patch of leaves: the base cards at 0.22 were faint dark specks there and a park of young
+  trees all but vanished from 700 m out. The atlas's empty texels carry their leaves' colour,
+  normal, occlusion and roughness (`atlas.py` `push_pull`, before the mips), not 0.5 grey and a flat
+  normal, so neither the whole far card nor the lowered cut's fringe at 60-120 m shows grey flakes.
+- **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
+  set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
+  twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
+  x, z as grime, so every park and lot tree past the switch (~900 m) drew as white or sky-coloured
+  flecks. `put` asks `wants_twin` as every other spawner does. `far_lod::offset` also moves the
+  plants' place with the positions (a merged mesh placed at its cell's centre: the shader puts the
+  place through the mesh's transform, `plant_of`), so a far or near cell's trees take their wind,
+  autumn and cutaway from where they stand. Test: `far_lod_tests`
+  `a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin`.
+- **Shadows of the band fades** (fix 3): the fade dithers' noise moves every frame for the camera
+  (TAA blends it) but is fixed in a sun's shadow cascade (an orthographic view, `dither_frame` in the
+  prepass), so leaf shadows in a band's fade do not shimmer under a still camera.
+- **Bevy upgrades**: the prepass's alpha test (`leaf_alpha_discard`) copies Bevy 0.19.1's
+  `prepass_alpha_discard` with the bindless layout; the test
+  `leaf_alpha_discard_compiles_with_and_without_bindless` compiles both paths with naga against Bevy
+  0.19.1's declarations and fails when bevy_pbr's version in Cargo.lock changes, so whoever upgrades
+  re-checks the copy.
 - **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
   the frame it appears (`adopt`, before `swap::swap_materials`), so spawners keep handing out
   `Materials::surface`. Heat vision, the data layers and the ghost views swap it for stand-ins like
@@ -936,6 +958,21 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   forest instances and 300 more chunk detail meshes in view, each drawn in the main pass, the
   prepass and the shadow cascades) tips it over. That, and the GPU's +30-45 % on wooded views, is the
   price of the leaf cards: Harvey decides.
+- **Cost after fix 3** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
+  against the branch, two alternating rounds on DC2 day 68 and one on big82, best p50 kept;
+  `perf_fix3.txt` in the lane's runs folder). **Full GPU time, shadow passes included**: the window
+  at 3840 x 2160, paused, High, so the GPU is the limit (nvidia-smi 99-100 %) and the frame time is
+  the GPU's whole frame: DC2 park (120 m) 31.2 -> 32.6 ms (+1.4 ms, +5 %), garden suburb (75 m)
+  29.2 -> 29.8 (+0.6, +2 %), the park from 1,100 m 25.2 -> 25.7 (+0.5, +2 %); big82 26.6 -> 26.5
+  and 28.6 -> 28.8 (0 %). Of that, Bevy's timed passes at 4K +1.1 / 0.0 / +0.5 ms, so the untimed
+  rest (mostly the shadow cascades) +0.3 / +0.7 / 0 ms. At 1920 x 1080 the timed passes are
+  +0.5 ms (park, +8 %), +0.7 (garden, +11 %), +0.3 (far park, +4 %). **Frame time** at 1080p (the
+  frame is held by the CPU at 15-22 ms): DC2 High 1x -4 .. +6 %, 16x +4 .. +14 % (park +10 %,
+  garden +14 %); Auto 1x +1 .. +7 %, 16x +1 .. +14 %; big82 -1 .. +5 % at 1x, -3 .. +9 % at 16x.
+  The 16x frames on DC2 are over +10 %: the extra is CPU (the forest's instances and the chunk
+  trees' detail meshes extracted and queued in the main pass, the prepass and four cascades each
+  frame), which shows when the sim's batches already fill the frame. Auto (vsync off) held High on
+  DC2 in both builds (one Medium sample each way); on big82 both dropped to Low/Medium at times.
 - **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
   each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
   DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
