@@ -340,3 +340,27 @@ fn singles_paired_at_midnight_are_partners_in_one_household() {
     assert!((w.households[ha].groceries - 8.0).abs() < 0.01);
     assert_eq!(w.society.life.today.couples, 1);
 }
+
+/// [r37-merge] A household's couple for births: its partners when it has
+/// them; else the age guess, passing over only someone whose partner lives
+/// elsewhere (parents from before partner ties, living with a grown child
+/// courting outside, are still a couple).
+#[test]
+fn the_birth_age_guess_passes_over_only_those_partnered_elsewhere() {
+    let mut w = town();
+    let home = building(&mut w, Vec2::new(1100.0, 20.0), LandUse::Residential);
+    let flat = building(&mut w, Vec2::new(1000.0, 60.0), LandUse::Residential);
+    let (_, fam) = family(&mut w, home, &[40, 42, 30], 910);
+    let (_, out) = family(&mut w, flat, &[31], 915);
+    let people = |w: &World| fam.iter().map(|c| (*c, w.citizens[*c].age)).collect::<Vec<_>>();
+    let pick = |w: &World| w.birth_couple(&people(w)).map(|c| [c[0].0, c[1].0]);
+    // Nobody paired: the first two within fifteen years.
+    assert_eq!(pick(&w), Some([fam[0], fam[1]]));
+    // The 40-year-old's partner lives elsewhere: the guess skips them only.
+    w.pair_off(fam[0], out[0]);
+    assert_eq!(pick(&w), Some([fam[1], fam[2]]));
+    // Partners living here are the couple.
+    w.pair_off(fam[1], fam[2]);
+    let c = pick(&w).expect("the partners");
+    assert!(c.contains(&fam[1]) && c.contains(&fam[2]));
+}

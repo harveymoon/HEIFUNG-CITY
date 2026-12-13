@@ -278,25 +278,7 @@ impl World {
                 continue;
             }
             let people: Vec<(CitizenId, u8)> = hh.members.iter().filter_map(|m| self.citizens.get(*m).map(|c| (*m, c.age))).collect();
-            let grown: Vec<(CitizenId, u8)> = people.iter().copied().filter(|p| (18..=55).contains(&p.1)).collect();
-            // [r37-people] (audit #6) The couple is the partners living
-            // here; only a household with no partners on record (one that
-            // came to town together, or an old save) is read by age.
-            let partners = grown.iter().find_map(|a| {
-                let p = self.social.circles.get(&a.0).and_then(|k| k.partner())?;
-                grown.iter().find(|b| b.0 == p).map(|b| [*a, *b])
-            });
-            let paired = people.iter().any(|p| self.social.circles.get(&p.0).is_some_and(|k| k.partner().is_some()));
-            let mut couple = partners;
-            'pick: for (i, a) in grown.iter().enumerate().filter(|_| !paired) {
-                for b in &grown[i + 1..] {
-                    if a.1.abs_diff(b.1) <= 15 && !self.kin(a.0, b.0) {
-                        couple = Some([*a, *b]);
-                        break 'pick;
-                    }
-                }
-            }
-            let Some(couple) = couple else { continue };
+            let Some(couple) = self.birth_couple(&people) else { continue };
             let kids = people.iter().filter(|p| p.1 < crate::citizens::ADULT_AGE).count();
             let rate = fertility_per_year(couple[0].1.min(couple[1].1)) * [1.0, 1.0, 0.5, 0.25][kids.min(3)];
             if rate <= 0.0 || unit(mix(key64(hid) ^ BIRTH_SALT, today)) >= per_day(rate) {
@@ -307,6 +289,32 @@ impl World {
             }
             self.born(hid, home, &couple, today);
         }
+    }
+
+    /// The couple of a household of `people` (id, age) who may have a baby:
+    /// [r37-people] (audit #6) the partners living here, both 18-55; only
+    /// with none on record (a household that came to town together, or an
+    /// old save) two grown-ups of 18-55 within 15 years who are not kin.
+    /// [r37-merge] That guess passes over only those with a partner on
+    /// record (who lives elsewhere): parents who paired before partner ties,
+    /// living with a grown child who courts someone outside, are still a
+    /// couple.
+    pub(in crate::world) fn birth_couple(&self, people: &[(CitizenId, u8)]) -> Option<[(CitizenId, u8); 2]> {
+        let grown: Vec<(CitizenId, u8)> = people.iter().copied().filter(|p| (18..=55).contains(&p.1)).collect();
+        let partners = grown.iter().find_map(|a| {
+            let p = self.social.circles.get(&a.0).and_then(|k| k.partner())?;
+            grown.iter().find(|b| b.0 == p).map(|b| [*a, *b])
+        });
+        if partners.is_some() {
+            return partners;
+        }
+        let single: Vec<(CitizenId, u8)> = grown.into_iter().filter(|p| self.social.circles.get(&p.0).is_none_or(|k| k.partner().is_none())).collect();
+        for (i, a) in single.iter().enumerate() {
+            if let Some(b) = single[i + 1..].iter().find(|b| a.1.abs_diff(b.1) <= 15 && !self.kin(a.0, b.0)) {
+                return Some([*a, *b]);
+            }
+        }
+        None
     }
 
     /// A baby is born at home.
