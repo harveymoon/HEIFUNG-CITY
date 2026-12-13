@@ -389,8 +389,9 @@ impl World {
 
     /// [r34-wild] A tourist's night at a campground (`daily_tourism`): the
     /// fee to the city. Returns what was paid.
-    pub(super) fn camp_tourist_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
-        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::NIGHT_FEE, Some(Item::Building(b)));
+    /// [r37-people] `price`: the night as `World::lodging` quotes it.
+    pub(super) fn camp_tourist_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId, price: f32) -> f32 {
+        let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, price, Some(Item::Building(b)));
         if let Some(c) = self.wild.campgrounds.get_mut(&b) {
             c.takings_today += paid;
             c.takings_total += paid as f64;

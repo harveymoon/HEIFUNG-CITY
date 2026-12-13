@@ -18,41 +18,104 @@ const SALT: u64 = Stream::Tourism.salt();
 /// Metres a taxi covers per tick (about 10 m/s for 4 s of motion).
 const TAXI_M_PER_TICK: f32 = 40.0;
 
+/// [r37-people] (audit #12) What kind of place a visitor sleeps at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LodgingKind {
+    /// A hotel or beach resort (a lodging business).
+    Hotel,
+    /// [r34-wild] A campground's pitches.
+    Campground,
+    /// [r34-wild] A National Park's cabins.
+    ParkCabin,
+}
+
+/// [r37-people] (audit #12) A place visitors sleep at, as one record: what
+/// the booking quotes is what the night charges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lodging {
+    pub kind: LodgingKind,
+    /// Beds open to visitors now (0: shut, derelict, or full of locals).
+    pub beds: u16,
+    /// What one guest pays a night (a cabin of `CABIN_FEE` sleeps two).
+    pub night_price: f32,
+    /// The tourist tax is added on top (hotels; the city's own pitches
+    /// and cabins are not taxed).
+    pub taxed: bool,
+}
+
 impl World {
-    /// Beds in a working hotel (0 for anything else).
-    pub fn hotel_beds(&self, b: BuildingId) -> u16 {
+    /// [r37-people] (audit #12) The place `b` as lodging (None: nobody
+    /// sleeps there): the one answer for beds, the night's price and the
+    /// tax, for the booking and the bill alike.
+    pub fn lodging(&self, b: BuildingId) -> Option<Lodging> {
         // [r34-wild] A campground's pitches (less the locals') and a
         // National Park's cabins are beds too.
         if self.is_campground(b) {
-            return self.camp_beds_for_tourists(b);
+            return Some(Lodging { kind: LodgingKind::Campground, beds: self.camp_beds_for_tourists(b), night_price: crate::wild::NIGHT_FEE, taxed: false });
         }
         if let Some(n) = self.park_cabin_beds(b) {
-            return n;
+            return Some(Lodging { kind: LodgingKind::ParkCabin, beds: n, night_price: crate::wild::CABIN_FEE * 0.5, taxed: false });
         }
-        let Some(bld) = self.buildings.get(b) else { return 0 };
-        // [waterfront] Beach resorts sleep visitors too.
-        let Some(kind) = bld.business().filter(|z| z.kind.is_lodging() && !z.closed).map(|z| z.kind) else { return 0 };
-        if !bld.operating() || bld.is_derelict() {
-            return 0;
-        }
-        // [r26-backlots] Its second block on the plot behind.
-        let beds = (bld.floors.max(1) as u16 * tm::beds_per_floor(bld.tier)).saturating_add(bld.back_beds);
-        // A resort's low wings spread over its grounds: rooms by the acre.
-        if kind == BusinessKind::BeachResort { beds * 2 } else { beds }
+        let bld = self.buildings.get(b)?;
+        // [waterfront] Beach resorts sleep visitors too, and charge over a
+        // hotel of their tier for the beach.
+        let z = bld.business().filter(|z| z.kind.is_lodging())?;
+        let resort = z.kind == BusinessKind::BeachResort;
+        let night_price = tm::night_price(bld.tier) * if resort { tm::RESORT_PREMIUM } else { 1.0 };
+        let beds = if z.closed || !bld.operating() || bld.is_derelict() {
+            0
+        } else {
+            // [r26-backlots] Its second block on the plot behind; a
+            // resort's low wings spread over its grounds: rooms by the acre.
+            let beds = (bld.floors.max(1) as u16 * tm::beds_per_floor(bld.tier)).saturating_add(bld.back_beds);
+            if resort { beds * 2 } else { beds }
+        };
+        Some(Lodging { kind: LodgingKind::Hotel, beds, night_price, taxed: true })
     }
 
-    /// [waterfront] What a night costs at this hotel or resort: a resort
-    /// charges over a hotel of its tier for the beach.
-    pub fn night_price_at(&self, b: BuildingId) -> f32 {
-        if self.is_campground(b) {
-            return crate::wild::NIGHT_FEE;
+    /// Beds open to visitors at `b` (0 for anything else): `lodging`.
+    pub fn hotel_beds(&self, b: BuildingId) -> u16 {
+        self.lodging(b).map_or(0, |l| l.beds)
+    }
+
+    /// [r37-people] (audit #12) What `nights` at `b` cost a visitor, tax
+    /// and all: what a booking sets aside, and what the nights then charge.
+    pub fn lodging_quote(&self, b: BuildingId, nights: u32) -> f32 {
+        let Some(l) = self.lodging(b) else { return 0.0 };
+        let tax = if l.taxed { self.economy.taxes.tourist_tax() } else { 0.0 };
+        l.night_price * (1.0 + tax) * nights as f32
+    }
+
+    /// [r37-people] (audit #12) A visitor of `class` booked into `hotel`
+    /// for a few nights (drawn here with the budget and the age), arriving
+    /// `via` (at `port`) and starting at `start`: the one way a tourist is
+    /// made, for the road, rail, ferry and air arrivals alike.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_tourist(&self, rng: &mut crate::SimRng, seed: u64, class: Tier, hotel: BuildingId, via: Arrival, port: Option<BuildingId>, start: Vec2) -> Tourist {
+        let nights = 1 + rng.random_range(0..=tm::MAX_EXTRA_NIGHTS);
+        let budget = Tourist::daily_budget(class) * (nights + 1) as f32 * rng.random_range(0.8..1.25);
+        let rooms = self.lodging_quote(hotel, nights);
+        let age = rng.random_range(19..72u8);
+        Tourist {
+            seed,
+            age,
+            class,
+            pos: start,
+            prev_pos: start,
+            heading: 0.0,
+            prev_heading: 0.0,
+            hotel,
+            via,
+            port,
+            arrived_tick: self.clock.tick,
+            leave_day: self.clock.day() + nights as u64,
+            money: budget + rooms,
+            spent: 0.0,
+            state: TouristState::InHotel,
+            next_tick: self.clock.tick + 1,
+            sights: 0,
+            commuter: None,
         }
-        if self.park_cabin_beds(b).is_some() {
-            return crate::wild::CABIN_FEE;
-        }
-        let Some(bld) = self.buildings.get(b) else { return 0.0 };
-        let resort = bld.business().is_some_and(|z| z.kind == BusinessKind::BeachResort);
-        tm::night_price(bld.tier) * if resort { tm::RESORT_PREMIUM } else { 1.0 }
     }
 
     /// Visitors booked into each hotel.
@@ -69,8 +132,7 @@ impl World {
         let guests = self.hotel_guests();
         self.buildings
             .iter()
-            .filter(|(id, b)| b.business().is_some_and(|z| z.kind.is_lodging()) || self.is_campground(*id) || self.park_cabin_beds(*id).is_some())
-            .map(|(id, _)| (id, self.hotel_beds(id), guests.get(&id).copied().unwrap_or(0)))
+            .filter_map(|(id, _)| self.lodging(id).map(|l| (id, l.beds, guests.get(&id).copied().unwrap_or(0))))
             .collect()
     }
 
@@ -322,31 +384,8 @@ impl World {
                 Arrival::Ferry => ferries.choose(&mut rng).copied(),
                 Arrival::Air => pads.choose(&mut rng).copied(),
             };
-            let nights = 1 + rng.random_range(0..=tm::MAX_EXTRA_NIGHTS);
-            let budget = Tourist::daily_budget(class) * (nights + 1) as f32 * rng.random_range(0.8..1.25);
-            let rooms = self.night_price_at(hotel) * (1.0 + self.economy.taxes.tourist_tax()) * nights as f32;
             let start = port.and_then(|p| self.building_entrance(p)).or_else(|| self.building_entrance(hotel)).unwrap_or_default();
-            let age = rng.random_range(19..72u8);
-            let tourist = Tourist {
-                seed,
-                age,
-                class,
-                pos: start,
-                prev_pos: start,
-                heading: 0.0,
-                prev_heading: 0.0,
-                hotel,
-                via,
-                port,
-                arrived_tick: tick,
-                leave_day: self.clock.day() + nights as u64,
-                money: budget + rooms,
-                spent: 0.0,
-                state: TouristState::InHotel,
-                next_tick: tick + 1,
-                sights: 0,
-                commuter: None,
-            };
+            let tourist = self.new_tourist(&mut rng, seed, class, hotel, via, port, start);
             let id = self.tourism.tourists.insert(tourist);
             let s = &mut self.tourism.stats;
             s.arrivals_today += 1;
@@ -882,10 +921,12 @@ impl World {
                 continue;
             }
             let hotel = self.tourism.tourists[id].hotel;
-            let price = self.night_price_at(hotel);
+            // [r37-people] (audit #12) The night as `lodging` quoted it.
+            let Some(lodging) = self.lodging(hotel) else { continue };
+            let price = lodging.night_price;
             // [r34-wild] A pitch or a park cabin: the night to the city.
-            if self.is_campground(hotel) || self.park_cabin_beds(hotel).is_some() {
-                let paid = if self.is_campground(hotel) { self.camp_tourist_night(id, hotel) } else { self.park_cabin_night(id, hotel) };
+            if lodging.kind != LodgingKind::Hotel {
+                let paid = if lodging.kind == LodgingKind::Campground { self.camp_tourist_night(id, hotel, price) } else { self.park_cabin_night(id, hotel, price) };
                 self.tourism.tourists[id].spent += paid;
                 let s = &mut self.tourism.stats;
                 s.nights_today += 1;
@@ -896,7 +937,7 @@ impl World {
             let Some(b) = self.buildings.get_mut(hotel) else { continue };
             let Some(bz) = b.business_mut().filter(|z| z.kind.is_lodging() && !z.closed) else { continue };
             let t = &mut self.tourism.tourists[id];
-            let tax = price * rate;
+            let tax = if lodging.taxed { price * rate } else { 0.0 };
             // Rooms are paid ahead (in their money from the start); a broke
             // visitor still has the room they booked.
             t.spent += price + tax;

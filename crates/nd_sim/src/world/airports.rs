@@ -7,7 +7,7 @@
 use super::market::TruckOrigin;
 use super::*;
 use crate::airport::{self as ap, AirLoad, Airport, AirportId, AirportSize, Plane, PlaneKind, PlanePhase};
-use crate::tourism::{self as tm, Arrival, Goal, Tourist, TouristState};
+use crate::tourism::{self as tm, Arrival, Goal};
 
 /// Salt for the airport's hashes (no world RNG draws).
 const SALT: u64 = 0xa1_77_0b_7e;
@@ -1102,7 +1102,6 @@ impl World {
     /// (their own kind of hotel first, as those who come by road), check
     /// in and are on their way there. How many found one.
     fn air_tourists(&mut self, port: BuildingId, n: usize, seed: u64) -> u32 {
-        let tick = self.clock.tick;
         let mut free: Vec<(BuildingId, i32, Tier)> = self.hotels().into_iter().filter(|(_, beds, _)| *beds > 0).map(|(id, beds, guests)| (id, beds as i32 - guests as i32, self.buildings[id].tier)).filter(|f| f.1 > 0).collect();
         if free.is_empty() {
             self.tourism.stats.turned_away_today += n as u32;
@@ -1129,29 +1128,7 @@ impl World {
             };
             free[pick].1 -= 1;
             let hotel = free[pick].0;
-            let nights = 1 + rng.random_range(0..=tm::MAX_EXTRA_NIGHTS);
-            let budget = Tourist::daily_budget(class) * (nights + 1) as f32 * rng.random_range(0.8..1.25);
-            let rooms = self.night_price_at(hotel) * (1.0 + self.economy.taxes.tourist_tax()) * nights as f32;
-            let tourist = Tourist {
-                seed: s,
-                age: rng.random_range(19..72u8),
-                class,
-                pos: start,
-                prev_pos: start,
-                heading: 0.0,
-                prev_heading: 0.0,
-                hotel,
-                via: Arrival::Air,
-                port: Some(port),
-                arrived_tick: tick,
-                leave_day: self.clock.day() + nights as u64,
-                money: budget + rooms,
-                spent: 0.0,
-                state: TouristState::InHotel,
-                next_tick: tick + 1,
-                sights: 0,
-                commuter: None,
-            };
+            let tourist = self.new_tourist(&mut rng, s, class, hotel, Arrival::Air, Some(port), start);
             let id = self.tourism.tourists.insert(tourist);
             let st = &mut self.tourism.stats;
             st.arrivals_today += 1;
