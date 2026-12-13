@@ -403,8 +403,7 @@ impl World {
                 // [r37-econ] (audit item 3) An empty plot costs its land.
                 None => self.land_price(lid),
                 Some(b) => {
-                    let Some(bld) = self.buildings.get(b) else { continue };
-                    if self.may(b, MarketAction::Buy).is_err() || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
+                    if !self.neighbour_building_ok(b, &PlotBar { max_floors, not_owner: owner, ..PlotBar::ANY }) {
                         continue;
                     }
                     self.sale_price(b)

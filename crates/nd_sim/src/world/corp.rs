@@ -568,7 +568,7 @@ impl World {
         }
         match l.building {
             None => true,
-            Some(b) => self.may(b, MarketAction::Buy).is_ok() && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none() && x.floors <= 14 && x.plot.owner.is_none_or(|o| self.corps.corp_of_owner(o).is_none() && self.corps.campus_of_owner(o).is_none())),
+            Some(b) => self.neighbour_building_ok(b, &super::estate::PlotBar { max_floors: 14, no_form: true, ..super::estate::PlotBar::ANY }) && self.buildings[b].plot.owner.is_none_or(|o| self.corps.corp_of_owner(o).is_none() && self.corps.campus_of_owner(o).is_none()),
         }
     }
 
@@ -730,7 +730,7 @@ impl World {
         let wants_homes = (homes as f32) < staff * HOUSING_PER_STAFF;
         let mut out: Vec<(f32, Buy)> = Vec::new();
         for (bid, b) in self.buildings.iter() {
-            if b.plot.owner.is_some() || b.plot.merged() || self.may(bid, MarketAction::Buy).is_err() {
+            if !self.neighbour_building_ok(bid, &super::estate::PlotBar { unowned: true, ..super::estate::PlotBar::ANY }) {
                 continue;
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };

@@ -161,7 +161,7 @@ impl World {
         let Some(o) = on else { return true };
         let Some(x) = self.buildings.get(o) else { return false };
         let owner = self.buildings.get(bid).and_then(|b| b.plot.owner);
-        o != bid && self.may(o, MarketAction::Buy).is_ok() && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
+        o != bid && self.neighbour_building_ok(o, &super::estate::PlotBar { max_floors: ALLEY_MAX_FLOORS_BOUGHT, not_owner: owner, ..super::estate::PlotBar::ANY }) && self.simple_plot(o) && x.homes == 0 && !x.is_parking()
     }
 
     /// [r37-econ] (audit item 50) Has `bid` a car park of its own already:

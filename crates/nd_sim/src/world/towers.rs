@@ -234,7 +234,7 @@ impl World {
         }
         match l.building {
             None => true,
-            Some(b) => self.may(b, MarketAction::Buy).is_ok() && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none()),
+            Some(b) => self.neighbour_building_ok(b, &super::estate::PlotBar { no_form: true, ..super::estate::PlotBar::ANY }),
         }
     }
 

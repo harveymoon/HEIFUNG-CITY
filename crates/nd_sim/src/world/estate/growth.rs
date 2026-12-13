@@ -854,7 +854,7 @@ impl World {
             }
             let ok = match l.building {
                 None => true,
-                Some(b) => self.may(b, MarketAction::Buy).is_ok() && self.buildings[b].floors <= 2 && self.buildings[b].tier != Tier::High && self.buildings[b].plot.owner.is_none() && !self.buildings[b].plot.merged(),
+                Some(b) => self.neighbour_building_ok(b, &PlotBar { max_floors: 2, below_high: true, unowned: true, ..PlotBar::ANY }),
             };
             if ok {
                 cands.push((value, lid));
