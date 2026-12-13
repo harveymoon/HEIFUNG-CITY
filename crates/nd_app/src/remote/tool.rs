@@ -12,7 +12,7 @@ use crate::tools::{Tool, ToolState, TransitMode, ZoneMode, BRUSH_MAX, BRUSH_MIN,
 pub(super) fn tool_state(t: &ToolState) -> Value {
     json!({
         "name": tool_name(t.tool), "district": { "selected": t.district.selected, "mode": format!("{:?}", t.district.mode).to_lowercase(), "radius": t.district.radius, "erase": t.district.erase, "points": t.district.points.len() }, "road_kind": road_kind_name(t.kind), "lanes_fwd": t.lanes_fwd, "lanes_bwd": t.lanes_bwd, "curved": t.curved, "road_type": t.road_type(), "use": t.road_use().key(), "draw_method": t.draw_method().label(), "road_label": crate::ui::tools::road_label(t),
-        "land_use": t.land_use.label(), "zone_mode": t.zone_mode.label(), "brush_radius": t.brush_radius, "unzone": t.unzone, "industry": t.industry, "sub_zone": t.commercial, "building": placeable_key(t.build_item()), "building_category": t.build_cat.key(), "rail_kind": rail_name(t.rail_kind),
+        "land_use": t.land_use().label(), "zone": t.zone.key(), "zone_mode": t.zone_mode.label(), "brush_radius": t.brush_radius, "unzone": t.unzone, "industry": t.industry, "sub_zone": t.commercial, "building": placeable_key(t.build_item()), "building_category": t.build_cat.key(), "rail_kind": t.rail_kind.key(),
         "transit_mode": transit_mode_name(t.transit_mode), "route": opt_key(t.route_sel), "show_routes": t.show_routes,
         "pending_points": t.points.len(), "selected_gesture": t.selected_gesture.map(|g| g.0), "status": t.status,
         "elevation": t.elevation, "elevation_label": crate::tools::elevation_label(t.elevation), "point_levels": t.levels(), "tunnel": t.tunnel, "depth": t.depth.label(), "grade_warnings": t.grade_warnings,
@@ -130,12 +130,7 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 }
             }
             Tool::Rail => {
-                t.rail_kind = match kind.to_ascii_lowercase().as_str() {
-                    "station" => RailFacility::Station,
-                    "freight_yard" | "yard" => RailFacility::FreightYard,
-                    "central_station" | "central" => RailFacility::Central,
-                    _ => return Err(format!("unknown rail kind {kind:?}; station, central_station or freight_yard")),
-                }
+                t.rail_kind = RailFacility::from_key(kind).ok_or_else(|| format!("unknown rail kind {kind:?}; station, central_station or freight_yard"))?
             }
             Tool::Transit => {
                 t.transit_mode = match kind.to_ascii_lowercase().as_str() {
@@ -147,28 +142,10 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 };
                 t.route_sel = None;
             }
+            // A zone mode, or [r37-app] (audit 26) what it paints.
             Tool::Zone => match ZoneMode::parse(kind) {
                 Some(m) => t.zone_mode = m,
-                // [waterfront] "beach": parks painted as public beaches
-                None if kind.eq_ignore_ascii_case("beach") => {
-                    t.land_use = nd_sim::LandUse::Park;
-                    t.beach = true;
-                    t.nature = false;
-                    t.national = false;
-                }
-                // [r19-nature] "nature": parks painted as nature parks
-                None if is_nature(kind) => {
-                    t.land_use = nd_sim::LandUse::Park;
-                    t.beach = false;
-                    t.nature = true;
-                    t.national = is_national(kind);
-                }
-                None => {
-                    t.set_zone_use(land_use_of(kind)?);
-                    t.beach = false;
-                    t.nature = false;
-                    t.national = false;
-                }
+                None => t.set_zone(zone_target_of(kind)?),
             },
             Tool::District => {
                 t.district.mode = match kind.to_ascii_lowercase().as_str() {
@@ -191,15 +168,7 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         if lu.eq_ignore_ascii_case("none") || lu.eq_ignore_ascii_case("unzoned") {
             t.unzone = true;
         } else {
-            // [waterfront] "beach": parks painted as public beaches
-            let beach = lu.eq_ignore_ascii_case("beach") || lu.eq_ignore_ascii_case("public_beach");
-            let nature = is_nature(lu);
-            // [r4-leisure] "leisure"/"entertainment": commercial, leisure sub-zone
-            t.set_zone_use(if beach || nature { nd_sim::LandUse::Park } else { land_use_of(lu)? });
-            t.beach = beach;
-            t.nature = nature;
-            t.national = is_national(lu);
-            t.unzone = false;
+            t.set_zone(zone_target_of(lu)?);
         }
     }
     if let Some(m) = opt_str(cmd, "mode")? {
@@ -347,12 +316,7 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     Ok(v)
 }
 
-/// [r19-nature] A nature park, by name ("nature", "nature_park", "nature park").
-pub(super) fn is_nature(s: &str) -> bool {
-    matches!(s.trim().to_ascii_lowercase().as_str(), "nature" | "nature_park" | "nature park" | "naturepark") || is_national(s)
-}
-
-/// [r34-wild] A National Park, by name ("national", "national_park", "national park").
-pub(super) fn is_national(s: &str) -> bool {
-    matches!(s.trim().to_ascii_lowercase().as_str(), "national" | "national_park" | "national park" | "nationalpark")
+/// [r37-app] (audit 26) What the Zone tool paints, by name.
+pub(super) fn zone_target_of(s: &str) -> Result<crate::tools::ZoneTarget, String> {
+    crate::tools::ZoneTarget::parse(s).ok_or_else(|| format!("unknown land_use {s:?}; one of residential, commercial, industrial, civic, park, leisure (commercial with the leisure sub-zone), beach, nature_park or national_park"))
 }

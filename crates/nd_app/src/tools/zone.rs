@@ -73,8 +73,8 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
         ZoneMode::Polygon => {
             if click && ctrl {
                 if let Some(id) = tools.hover_gesture {
-                    if sim.world.repaint_zone(id, tools.land_use) {
-                        tools.status = format!("Zone repainted as {}. Ctrl+Enter implements.", tools.land_use.label());
+                    if sim.world.repaint_zone(id, tools.land_use()) {
+                        tools.status = format!("Zone repainted as {}. Ctrl+Enter implements.", tools.land_use().label());
                     }
                 }
             } else if click {
@@ -85,8 +85,8 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
             if finish {
                 if tools.points.len() >= 3 {
                     let industry = tools.paint_industry();
-                    sim.world.add_zone_gesture(tools.points.clone(), tools.land_use, industry);
-                    tools.status = format!("{} zone added to project: the parcels whose centre it holds take it. Ctrl+Enter implements.", tools.land_use.label());
+                    sim.world.add_zone_gesture(tools.points.clone(), tools.land_use(), industry);
+                    tools.status = format!("{} zone added to project: the parcels whose centre it holds take it. Ctrl+Enter implements.", tools.land_use().label());
                 }
                 tools.points.clear();
             }

@@ -17,7 +17,7 @@ use nd_sim::roads::RoadKind;
 use nd_sim::{BuildCategory, LandUse, Placeable, PortKind, RailFacility, ServiceKind, Tier};
 
 use super::{help, hint, icons, pane, section, UiCtx, GOLD, IVORY};
-use crate::tools::{Tool, ToolState, TransitMode, ROAD_PRESETS};
+use crate::tools::{Tool, ToolState, TransitMode, ZoneTarget, ROAD_PRESETS};
 
 /// The road types offered under Roads, in menu order (Rail track is under
 /// Rail). [fix/roads-tools] A type, then its lanes and level, then how it
@@ -321,14 +321,12 @@ pub fn current_item(t: &ToolState) -> Option<Item> {
                 ty => Item::Road(ROADS.iter().copied().find(|r| *r == ty).unwrap_or("Street")),
             }
         }),
-        Tool::Zone => Some(if t.beach && t.land_use == LandUse::Park {
-            Item::Beach
-        } else if t.nature && t.national && t.land_use == LandUse::Park {
-            Item::NationalPark
-        } else if t.nature && t.land_use == LandUse::Park {
-            Item::NaturePark
-        } else {
-            Item::Zone(t.land_use)
+        // [r37-app] (audit 26) The one zone target.
+        Tool::Zone => Some(match t.zone {
+            ZoneTarget::Use(lu) => Item::Zone(lu),
+            ZoneTarget::Beach => Item::Beach,
+            ZoneTarget::NaturePark => Item::NaturePark,
+            ZoneTarget::NationalPark => Item::NationalPark,
         }),
         Tool::District => Some(Item::District),
         Tool::Buildings => Some(match t.build {
@@ -393,34 +391,10 @@ pub fn activate(item: Item, t: &mut ToolState) {
         Item::Track => {
             t.pick_preset("Rail");
         }
-        Item::Zone(lu) => {
-            t.set_zone_use(lu);
-            t.unzone = false;
-            t.beach = false;
-            t.nature = false;
-            t.national = false;
-        }
-        Item::Beach => {
-            t.land_use = LandUse::Park;
-            t.unzone = false;
-            t.beach = true;
-            t.nature = false;
-            t.national = false;
-        }
-        Item::NaturePark => {
-            t.land_use = LandUse::Park;
-            t.unzone = false;
-            t.beach = false;
-            t.nature = true;
-            t.national = false;
-        }
-        Item::NationalPark => {
-            t.land_use = LandUse::Park;
-            t.unzone = false;
-            t.beach = false;
-            t.nature = true;
-            t.national = true;
-        }
+        Item::Zone(lu) => t.set_zone(ZoneTarget::Use(lu)),
+        Item::Beach => t.set_zone(ZoneTarget::Beach),
+        Item::NaturePark => t.set_zone(ZoneTarget::NaturePark),
+        Item::NationalPark => t.set_zone(ZoneTarget::NationalPark),
         Item::District => {}
         Item::Place(p) => {
             // Keep the tier the player chose; the grid shows middle tiers.
@@ -1380,12 +1354,18 @@ pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
         Placeable::Plant(k) => k.reference_area().map(|a| 1000.0 / a),
         _ => None,
     };
-    match per {
-        Some(f) => {
+    match (what, per) {
+        // [r37-app] (audit 11) A booth is priced by its road: a kiosk a lane.
+        (Placeable::Toll(s), _) if s.cost_for(1) != s.cost_for(2) => {
+            use nd_sim::tolls::{QUOTE_LANES as q, TOLL_BASE_COST, TOLL_BASE_UPKEEP, TOLL_LANE_COST, TOLL_LANE_UPKEEP};
+            out.push(("cost", format!("{} on a {q}-lane road ({} + {} a lane)", money(s.cost_for(q)), money(TOLL_BASE_COST), money(TOLL_LANE_COST))));
+            out.push(("upkeep", format!("{} a day on a {q}-lane road ({} + {} a lane)", money(s.upkeep_for(q)), money(TOLL_BASE_UPKEEP), money(TOLL_LANE_UPKEEP))));
+        }
+        (_, Some(f)) => {
             out.push(("cost", format!("{} per 1,000 m²", money(what.cost() * f))));
             out.push(("upkeep", format!("{} a day per 1,000 m²", money(what.upkeep() * f))));
         }
-        None => {
+        (_, None) => {
             out.push(("cost", money(what.cost())));
             out.push(("upkeep", format!("{} a day", money(what.upkeep()))));
         }

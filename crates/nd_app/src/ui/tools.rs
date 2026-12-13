@@ -334,16 +334,14 @@ fn hover_beach_refusal(ctx: &egui::Context, w: &nd_sim::World, i: usize) -> Opti
 fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
     // The land use is picked in the Build window (Zoning, Parks).
     ui.horizontal_wrapped(|ui| {
-        let colour = super::theme::rgb_f(crate::map_layers::zone_hue(tools.land_use));
-        let what = if tools.painting_beach() {
-            "Public beach".to_string()
-        } else if tools.painting_nature() {
-            "Nature park".to_string()
-        } else if tools.land_use == LandUse::Commercial {
+        let colour = super::theme::rgb_f(crate::map_layers::zone_hue(tools.land_use()));
+        let what = if !matches!(tools.zone, crate::tools::ZoneTarget::Use(_)) {
+            tools.zone.label().to_string()
+        } else if tools.land_use() == LandUse::Commercial {
             // [r4-leisure] with its sub-zone
             format!("Commercial · {}", nd_sim::commercial::COMMERCIAL_CHOICES.iter().find(|c| c.0 == tools.commercial).map_or("auto", |c| c.1))
         } else {
-            tools.land_use.label().to_string()
+            tools.land_use().label().to_string()
         };
         let text = if tools.unzone { egui::RichText::new("Unzoning").strong() } else { egui::RichText::new(format!("Zoning: {what}")).strong().color(colour) };
         ui.label(text);
@@ -352,7 +350,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
         }
     });
     // Industrial land: the sub-zone painting sets.
-    if tools.land_use == LandUse::Industrial && !tools.unzone {
+    if tools.land_use() == LandUse::Industrial && !tools.unzone {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("sub-zone").small());
             for (key, label) in nd_sim::world::INDUSTRY_CHOICES {
@@ -364,7 +362,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
     }
     // [r4-leisure] Commercial land: its sub-zone, leisure the old
     // Entertainment zone.
-    if tools.land_use == LandUse::Commercial && !tools.unzone {
+    if tools.land_use() == LandUse::Commercial && !tools.unzone {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("sub-zone").small());
             for (key, label) in nd_sim::commercial::COMMERCIAL_CHOICES {
@@ -418,9 +416,9 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
                 Some(why) => format!(" · no beach: {why}"),
             }
         } else {
-            match tools.hover_parcel.and_then(|i| sim.world.parcel_refusal(i, Some(tools.land_use))).or_else(|| p.refusal(tools.land_use)) {
-                None => format!(" · takes {}", tools.land_use.label()),
-                Some(why) => format!(" · no {}: {why}", tools.land_use.label()),
+            match tools.hover_parcel.and_then(|i| sim.world.parcel_refusal(i, Some(tools.land_use()))).or_else(|| p.refusal(tools.land_use())) {
+                None => format!(" · takes {}", tools.land_use().label()),
+                Some(why) => format!(" · no {}: {why}", tools.land_use().label()),
             }
         };
         hint(ui, &format!("Parcel {:.0} m² · {front} · {built}{plan_note}{water}{verdict}", p.area));
@@ -452,7 +450,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
             };
             hint(ui, &text);
         }
-        if tools.land_use == LandUse::Industrial {
+        if tools.land_use() == LandUse::Industrial {
             let i = tools.hover_parcel.unwrap_or_default();
             let ground = sim.world.suggested_industry(i).map_or_else(String::new, |k| format!("the ground suggests {k}"));
             let set = sim.world.industry_choice_at(p.center).map_or_else(String::new, |k| format!(" · sub-zone set: {k}"));
