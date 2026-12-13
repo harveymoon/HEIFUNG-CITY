@@ -46,26 +46,15 @@ pub fn act_of(c: &Citizen) -> Act {
     Act { tag, with, mode }
 }
 
-/// An errand as recorded: its tag (`insight::ERRAND_NAMES`), the hunt's
+/// An errand as recorded: its tag (`insight::errand_tag`), the hunt's
 /// tries and the building it names.
 pub fn errand_of(e: Errand) -> (u8, u8, u64) {
+    let tag = crate::insight::errand_tag(&e);
     match e {
-        Errand::Trip => (0, 0, 0),
-        Errand::Search { tries } => (1, tries, 0),
-        Errand::ToLot(b) => (2, 0, ffi(Some(b))),
-        Errand::ToKerb => (3, 0, 0),
-        Errand::Sale(b) => (4, 0, ffi(Some(b))),
-        Errand::Deliver => (5, 0, 0),
-        Errand::Leave => (6, 0, 0),
-        Errand::Haul { base } => (7, 0, ffi(base)),
-        Errand::Return(b) => (8, 0, ffi(Some(b))),
-        Errand::Patrol(b) => (9, 0, ffi(Some(b))),
-        Errand::Tow(_) => (10, 0, 0),
-        Errand::Recover(_) => (11, 0, 0),
-        Errand::Taxi(_) => (12, 0, 0),
-        Errand::Through => (13, 0, 0),
-        Errand::Out => (14, 0, 0),
-        Errand::FoodTruck(_) => (15, 0, 0),
+        Errand::Search { tries } => (tag, tries, 0),
+        Errand::ToLot(b) | Errand::Sale(b) | Errand::Return(b) | Errand::Patrol(b) => (tag, 0, ffi(Some(b))),
+        Errand::Haul { base } => (tag, 0, ffi(base)),
+        _ => (tag, 0, 0),
     }
 }
 

@@ -354,8 +354,44 @@ pub fn wait_key(w: Wait) -> &'static str {
     }
 }
 
-/// `Errand` tags, by `Ev::Errand::what`.
-pub const ERRAND_NAMES: [&str; 18] = ["trip", "parking_search", "to_parking_lot", "to_kerb_space", "to_dealer", "delivered_to_owner", "leaving_town", "haul", "return_to_base", "patrol", "tow_job", "recover_wreck", "taxi", "through", "out", "other", "other", "other"];
+/// `Errand` tags, by `Ev::Errand::what` (`errand_tag`).
+pub const ERRAND_NAMES: [&str; 18] = ["trip", "parking_search", "to_parking_lot", "to_kerb_space", "to_dealer", "delivered_to_owner", "leaving_town", "haul", "return_to_base", "patrol", "tow_job", "recover_wreck", "taxi", "through", "out", "food_truck", "other", "other"];
+
+/// [r37-people] (audit #28) The tag an errand is recorded under, next to
+/// the names it is read back by (`ERRAND_NAMES`): one table. Tags are
+/// frozen (old records keep their names); a new errand takes the next
+/// free tag and its name here. `errands_round_trip` pins it.
+pub fn errand_tag(e: &crate::vehicle::Errand) -> u8 {
+    use crate::vehicle::Errand;
+    match e {
+        Errand::Trip => 0,
+        Errand::Search { .. } => 1,
+        Errand::ToLot(_) => 2,
+        Errand::ToKerb => 3,
+        Errand::Sale(_) => 4,
+        Errand::Deliver => 5,
+        Errand::Leave => 6,
+        Errand::Haul { .. } => 7,
+        Errand::Return(_) => 8,
+        Errand::Patrol(_) => 9,
+        Errand::Tow(_) => 10,
+        Errand::Recover(_) => 11,
+        Errand::Taxi(_) => 12,
+        Errand::Through => 13,
+        Errand::Out => 14,
+        Errand::FoodTruck(_) => 15,
+    }
+}
+
+/// [r37-people] (audit #28) A recorded errand tag's name.
+pub fn errand_name(tag: u8) -> &'static str {
+    ERRAND_NAMES.get(tag as usize).copied().unwrap_or("other")
+}
+
+/// [r37-people] (audit #28) A recorded activity tag's name (`ACT_NAMES`).
+pub fn act_name(tag: u8) -> &'static str {
+    ACT_NAMES.get(tag as usize).copied().unwrap_or("unknown")
+}
 
 /// A key as ffi bits (0: none).
 pub fn ffi<K: Key>(k: Option<K>) -> u64 {
@@ -1192,5 +1228,40 @@ mod tests {
         assert!(bad.live.is_empty());
         assert_eq!(unbase64(&base64(b"ab")).unwrap(), b"ab");
         assert_eq!(unbase64(&base64(b"abcd")).unwrap(), b"abcd");
+    }
+
+    /// [r37-people] (audit #28) Every errand has its own tag and a name of
+    /// its own (no "other"); every recorded activity tag has a distinct name.
+    #[test]
+    fn errands_round_trip() {
+        use crate::vehicle::Errand;
+        let all = [
+            Errand::Trip,
+            Errand::Search { tries: 2 },
+            Errand::ToLot(Default::default()),
+            Errand::ToKerb,
+            Errand::Sale(Default::default()),
+            Errand::Deliver,
+            Errand::Leave,
+            Errand::Haul { base: None },
+            Errand::Return(Default::default()),
+            Errand::Patrol(Default::default()),
+            Errand::Tow(1),
+            Errand::Recover(Default::default()),
+            Errand::Taxi(Default::default()),
+            Errand::Through,
+            Errand::Out,
+            Errand::FoodTruck(Default::default()),
+        ];
+        let mut names: Vec<&str> = Vec::new();
+        for e in &all {
+            let name = errand_name(errand_tag(e));
+            assert_ne!(name, "other", "{e:?} has no name");
+            assert!(!names.contains(&name), "{e:?} shares the name {name}");
+            names.push(name);
+        }
+        for (i, a) in ACT_NAMES.iter().enumerate() {
+            assert!(!ACT_NAMES[..i].contains(a), "activity name {a} twice");
+        }
     }
 }
