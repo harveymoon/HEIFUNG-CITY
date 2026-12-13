@@ -20,7 +20,7 @@
 /// [airport] Airports: the list, placing one, the inspector card.
 mod airports;
 /// [r34-offroad] Gravel roads, dirt tracks and the military base.
-mod offroad;
+pub(crate) mod offroad;
 mod audio;
 mod ctx;
 mod dispatch;

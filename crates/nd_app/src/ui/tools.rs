@@ -992,12 +992,15 @@ pub fn level_note(level: f32) -> Option<(String, bool)> {
     }
 }
 
-/// [r34-offroad] What each surface means, for its button.
-fn surface_hint(s: nd_sim::roads::WaySurface) -> &'static str {
+/// [r34-offroad] What each surface means, for its button; [r37-app]
+/// (audit 80) its figures and lists from the sim's own rules.
+fn surface_hint(s: nd_sim::roads::WaySurface) -> String {
+    use crate::remote::offroad::{limit_kmh, track_uses, upmarket_districts, who_drives_tracks};
+    use nd_sim::roads::WaySurface;
     match s {
-        nd_sim::roads::WaySurface::Paved => "A paved street: kerbs, pavements, the street's limit, every vehicle.",
-        nd_sim::roads::WaySurface::Gravel => "A gravel road: cheap to keep (never resurfaced), no kerbs or pavements, 40 km/h and bumpy. Only off-road vehicles (4x4s, pickups, SUVs, farm and quarry lorries, emergency and military vehicles) use it; other traffic goes round, except to a place on it. Only homes, works, farms and campgrounds zone along it (never in an upmarket district); land along it is cheap. Pave it later from the Edit tool.",
-        nd_sim::roads::WaySurface::Dirt => "A dirt track: never resurfaced either, 25 km/h, rougher, and mud in the rain. Off-road vehicles only, as gravel.",
+        WaySurface::Paved => "A paved street: kerbs, pavements, the street's limit, every vehicle.".into(),
+        WaySurface::Gravel => format!("A gravel road: cheap to keep (never resurfaced), no kerbs or pavements, {:.0} km/h and bumpy. Only off-road vehicles ({}) use it; other traffic goes round, except to a place on it. Only {} zone along it (never in an upmarket district: {}); land along it is cheap. Pave it later from the Edit tool.", limit_kmh(WaySurface::Gravel), who_drives_tracks(), track_uses(), upmarket_districts()),
+        WaySurface::Dirt => format!("A dirt track: never resurfaced either, {:.0} km/h, rougher, and mud in the rain. Off-road vehicles only, as gravel.", limit_kmh(WaySurface::Dirt)),
     }
 }
 
