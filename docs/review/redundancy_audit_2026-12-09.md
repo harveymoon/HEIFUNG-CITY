@@ -154,6 +154,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** crime.rs is the only crime model. Remove the services roll or route it through an "opportunist" path that calls offend(). One deterrence constant and one night window. remote/incidents.rs:19 and three tests need a replacement entry point. Measure crime on fixed seeds; own commit.
 - **Size / risk:** M / medium. **New.**
 - DONE [r37-people] (1bf18b3e): crime.rs is the one model; the services' hourly roll is its opportunist side (`opportunist_chance`, `start_crime` moved to crime.rs, through `offend_by`); one night window (`crime::is_night`) and one deterrence (`POLICE_DETER`); CRIME_RISK/CRIME_COVER_CUT deleted.
+- DONE [r37-merge] (4d5397fd): one police deterrence for offenders and opportunists, 0.75 (the roll's, the stronger); opportunists keep the crime rules' night (21-06 x2.0) at a rate scaled to the old roll's daily total (1.78e-4); drills and the remote `incident crime` are calls with no offence (`World::crime_drill`), so the society demo's served towns no longer count their drill as crime.
 
 <a id="5"></a>
 ### 5. Police-slot "crime" counts include crashes; burglary treated as violent robbery
@@ -170,6 +171,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** pair_ups sets the partner tie and calls move_into_household; births read the tie (age fallback only for seeded households); one age/gap rule. Pin today's behaviour with a test first.
 - **Size / risk:** M / medium. **New.**
 - DONE [r37-people] (3e26562c): `pair_ups` sets the partner tie (`World::pair_off`, also used by talks) and moves with `move_into_household`; one age rule `life::may_pair` (gap 12); births take the household's partners (age guess only where no partners are on record).
+- DONE [r37-merge] (ce9aa530): `World::birth_couple` is the one reading; the age guess passes over only those with a partner on record (living elsewhere), not the whole household.
 
 <a id="7"></a>
 ### 7. Two student systems (studies_until vs campus enrolment)
@@ -178,6 +180,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** One study status on Citizen set at coming of age; enrol picks from those studying; one Citizen::is_student; one age constant.
 - **Size / risk:** M / medium. **New.**
 - DONE [r37-people] (568a7fdd, a0c3ffc5): `Citizen::is_student` is the one status (can_work its negation); `life::studies_on` decides once (coming of age, and newcomers under STUDY_UNTIL); the campus enrols/keeps only students (`Corporations::enrolled`); STUDENT_AGES and the 65% hash deleted; a studying newcomer takes no job on arrival.
+- DONE [r37-merge] (e6e31fdf, e69ecb55): `life::arrives_studying` is read when immigration draws a household's people, so a studying newcomer is picked no job, post or share of the free jobs (the cause of demo_city's late unemployment at the merge); save migration 22 makes an old save's enrolled students of study age students (job given up, part-time pay), so the roll survives the first midnight.
 
 <a id="8"></a>
 ### 8. Work shift computed two ways (shift_of vs shift_for)
@@ -210,6 +213,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** Drop the flat Booth arms or derive them from cost_for; one place(w, what, p, opts) -> Placed{paid, upkeep, note} both call; RailFacility::parse/key in nd_sim.
 - **Size / risk:** M (toll part S) / low. **New** (like review #11 for roads, but for buildings).
 - **DONE [r37-app]** (items 11 and 27 a38c5cff, Build menu f65568a7: TollSize::cost_for/upkeep_for the only price (flat Booth arms deleted, menu quotes QUOTE_LANES); tools::buildings::toll_note/placed_note shared by tool and remote; RailFacility::key/from_key).
+- FIX [r37-merge] (216e9800): `site_note` gets its doc comment back.
 
 <a id="12"></a>
 ### 12. Lodging special-cased in 4 places; quoted price differs from charged price
@@ -264,6 +268,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** VehicleProfile::for_vehicle(role, body); spawners pick the model before routing; plan_offroad goes; fleets use plan_route(RouteRequest).
 - **Size / risk:** M / medium. **Partly planned: Step 8.3 / #17** (extends it to fleets).
 - **DONE [r37-traffic]** (8550e40d): `VehicleProfile::of(role, body, from, either)` / `of_role` is the one source of off-road permission (`vehicle::offroad_capable`, `offroad_by_role`); `Car::offroad` reads the same rule (no siren term). Gone: `with_body`, `route_any_lane(_for)`, the literal true/false at military, dispatch, units, wrecks, enforcement; taxis, food trucks, car-ferry planning and tow trucks use `plan_route`. LEFT: `plan_offroad` stays for industry.rs/market.rs (lane 2 picks the lorry body after routing; todo.md).
+- DONE [r37-merge] (e69ecb55, 3547f5ce): save migration 23 gives a siren car with no role (pre-r33 saves) `VehicleRole::Emergency`, so it keeps the tracks; r22_traffic_tests checks the plain route (near lane, else any lane) again.
 
 <a id="19"></a>
 ### 19. ETA cache ignores the vehicle profile
@@ -289,6 +294,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** Car::heavy() = body.is_truck() || cargo; call it at the six sites. Check jam probes (behaviour change).
 - **Size / risk:** S / medium. **New.**
 - **DONE [r37-traffic]** (227e0085): `Car::heavy()` (freight, or a lorry body bar a delivery van) at speed, climb, hazard width, gone record and tolls. Behaviour change, numbers in todo.md.
+- NOTE [r37-merge] (3547f5ce): `traffic/kerb.rs`'s lorry gate stays by the load (the body is set after the spawn), now said there.
 
 <a id="22"></a>
 ### 22. Builder crew size and site pace written several ways
@@ -297,6 +303,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** crew_for_site(floors) for hiring, estimates and hands_pace; site_pace returns the full product used by tick, card and ETA; one out_of_town_factor.
 - **Size / risk:** S / medium (balance; check r34_builders_probe). **New.**
 - **DONE** [r37-econ] (edcc906a): one crew a site (`builders::CREW_SIZE` hired at the gate and paid in estimates; `Construction::crew` gone); one out-of-town rule `builders::firm_pace` (`Construction::pace`, `World::outside_pace` and dirt.rs's copy gone); `World::site_pace` = hands x `site_factor` (carrying x firm) read by the tick, the inspector line and `site_work_hours_left` (inspector ETA) and `site_opens_day`. Left: parks.rs's park-site step (Lane 1's file) still uses the full-crew step. Test `one_out_of_town_pace`.
+- MEASURED [r37-merge]: the one-crew rule is the biggest lever on the demo's late unemployment: an out-of-town site hires 4 at the gate where it hired 3+floors/2, about 150-300 fewer jobs in the demo's rebuild days. Days 18-22 out of work over demo seeds 1-16: merge 12.5%, merge with the old crew sizes 6.9%; over seeds 1-24 main 9.5%, wild+econ 10.0%. Kept (it is the audit's intended rule); demo_city's late check has little headroom (todo.md).
 
 <a id="23"></a>
 ### 23. Remote API turns ids into a Selection in 3 parsers
@@ -337,6 +344,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** Import HUNGRY_NOW, STARVING_DAYS, RENT_STRESS_SHARE, sells_food; add power::UNPOWERED_BELOW; use FULL_SHARE/DARK_SHARE; the alert reads e.unemployment_share() and one shared constant.
 - **Size / risk:** S / low. **Partly planned: Step 11.1 / #22** (CityAlert).
 - **DONE [r37-app]** (a38c5cff: report imports the sim's cut-offs, power::UNPOWERED_BELOW, sells_food, Economy::HIGH_UNEMPLOYMENT; committee side filed for lane 3).
+- DONE [r37-merge] (216e9800): the People pane's warning reads `Economy::HIGH_UNEMPLOYMENT` too; REMOTE.md documents the alert's threshold (over 10%, was >= 15%). The committee's rezone suggestion (`committee/proposals/suggest.rs` 0.08) is still its own figure (filed).
 
 <a id="28"></a>
 ### 28. Insight tag tables kept in step by hand
@@ -476,6 +484,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** One plan_park_grounds() including National Park layout keyed on lots and trails.
 - **Size / risk:** S / low. **New.**
 - **DONE [r37-wild]** (80445863): `World::plan_park_grounds()` for rebuild_walk and migration 8, ending with the National Park relayout.
+- CHECKED [r37-merge]: the relayout on every rebuild_walk timed on dc2_camp (see todo.md, r37-merge line).
 
 <a id="46"></a>
 ### 46. Compass names use opposite norths
@@ -484,6 +493,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** One geom::compass8(dir); Harvey decides whether generated-map tile names change.
 - **Size / risk:** S / low. **New.**
 - **DONE [r37-app]** (3138c8f0: geom::compass8/bearing_deg; generated-map tile names left for Harvey).
+- FIX [r37-merge] (216e9800): `smoothstep`'s doc comment back on it (bearing_deg was inserted under it).
 
 <a id="47"></a>
 ### 47. Road piece "level" worded two ways in one reply
@@ -500,6 +510,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** Ship::length_of/beam_of, BodyType::length(boxed) and Rv::size in nd_sim as the only tables; one in_box pick helper (fits the SelectKind table).
 - **Size / risk:** S / low. **New.**
 - **DONE [r37-app]** (a546a122 and 45141864: selection::in_box, Ship::beam_of picks, rv_size, vehicles::model_length; yacht mesh size filed).
+- FIX [r37-merge] (216e9800): `body_length` and `rv` get their doc comments back (model_length, rv_size were inserted under them).
 
 <a id="49"></a>
 ### 49. Tree species, size and tint rules spread over 5 places
@@ -572,6 +583,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** One SiteBook with roll(); NationalPark reads its name from ParkState.
 - **Size / risk:** M / low. **New.**
 - **DONE [r37-wild]** (80445863): `attractions::SiteBook` for landmarks, National Parks and campgrounds; National Park name from its park; save migration 22.
+- DONE [r37-merge] (3be015b6): `NationalPark::with_books_of` keeps an old save's legacy book fields through migration 8's relayout, for migration 21.
 
 <a id="58"></a>
 ### 58. AttractionKind repeats 20 landmark ServiceKinds
@@ -734,6 +746,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** A SunNow resource computed once a frame.
 - **Size / risk:** S / low. **New.**
 - **DONE [r37-app]** (64832bbe: daylight::day_share and Lighting::shown_day_fraction).
+- FIX [r37-merge] (216e9800): `shown_hour` gets its doc comment back.
 
 <a id="79"></a>
 ### 79. Layer colour ramps hand-written beside overlay::ramp
@@ -838,6 +851,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** One walk_on() modelled on walk_to_transit.
 - **Size / risk:** S-M / medium. **New.**
 - DONE in part [r37-people] (cb18be65): `World::walk_last_stretch` (with footfall) off drones and cabs. Left: lifts (arrive at once when close) and the parking/commute walks (lane 4) (filed).
+- FIX [r37-merge] (216e9800): `add_footfall` gets its doc comment back (walk_last_stretch was inserted under it).
 
 <a id="93"></a>
 ### 93. Street-access, map-edge routes and boat stepping copied
