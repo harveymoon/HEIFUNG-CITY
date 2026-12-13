@@ -75,6 +75,9 @@ pub enum CrimeKind {
     Homicide,
     /// [moto] A motorbike pack tearing through town.
     RecklessRiding,
+    /// [r37-people] (audit #5) A home broken into while nobody stopped it:
+    /// money gone, nobody hurt (not violent; once filed as a robbery).
+    Burglary,
 }
 
 impl CrimeKind {
@@ -96,6 +99,7 @@ impl CrimeKind {
             CrimeKind::Rave => "illegal rave",
             CrimeKind::Homicide => "homicide",
             CrimeKind::RecklessRiding => "reckless riding",
+            CrimeKind::Burglary => "burglary",
         }
     }
 }

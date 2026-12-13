@@ -58,6 +58,9 @@ impl World {
         if let Some(n) = self.services.stats.incidents_today.get_mut(kind.slot()) {
             *n += 1;
         }
+        if kind == IncidentKind::Crash {
+            self.services.stats.crashes_today += 1;
+        }
         self.events.push(SimEvent::IncidentStarted(id));
         id
     }

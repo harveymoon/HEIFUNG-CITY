@@ -149,11 +149,13 @@ impl Offence {
         }
     }
 
-    /// How the police record it.
+    /// How the police record it: one kind each ([r37-people] audit #5: a
+    /// burglary is a burglary, not a violent robbery). `Offence` stays as
+    /// the index of the saved per-kind tallies.
     pub fn crime_kind(self) -> CrimeKind {
         match self {
             Offence::Theft => CrimeKind::Theft,
-            Offence::Burglary => CrimeKind::Robbery,
+            Offence::Burglary => CrimeKind::Burglary,
             Offence::Assault => CrimeKind::Assault,
             Offence::Murder => CrimeKind::Homicide,
             Offence::Vandalism => CrimeKind::Vandalism,

@@ -377,6 +377,7 @@ impl World {
         st.incidents_today = [0; 3];
         st.resolved_today = [0; 3];
         st.unanswered_today = 0;
+        st.crashes_today = 0;
         st.arrests_today = 0;
         st.response_ticks_today = 0;
         st.responses_today = 0;

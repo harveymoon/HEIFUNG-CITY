@@ -131,6 +131,8 @@ fn a_strangers_red_light_does_not_get_their_victim_arrested() {
     // [review] The crash scene is in the day's calls (with the police).
     let medical = w.services.active().filter(|i| i.kind == IncidentKind::Medical).count() as u32;
     assert_eq!(w.services.stats.incidents_today[1], 1, "the crash counted with the police");
+    // [r37-people] (audit #5) ... but it is no crime.
+    assert_eq!((w.services.stats.crashes_today, w.services.stats.crimes_today()), (1, 0), "a crash, not a crime");
     assert_eq!(w.services.stats.incidents_today[2], medical);
     // And a citizen who ran the light is the suspect.
     let (mut w, culprit, other) = two_on_the_road();

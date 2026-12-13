@@ -35,6 +35,7 @@ impl World {
             incidents: st.incidents_today,
             resolved: st.resolved_today,
             unanswered: st.unanswered_today,
+            crashes: st.crashes_today,
             out_of_town_calls: st.out_of_town_calls_today,
             avg_response_min: st.avg_response(),
             ..Default::default()

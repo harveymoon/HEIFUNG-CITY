@@ -115,12 +115,22 @@ pub struct DayRecord {
     #[serde(deserialize_with = "crate::economy::padded")]
     pub resolved: [u32; IncidentKind::SLOTS],
     pub unanswered: u32,
+    /// [r37-people] (audit #5) Crash scenes among the police calls
+    /// (`incidents[1]`); days saved before have none, so their crime is the
+    /// whole slot as it was shown then.
+    pub crashes: u32,
     pub out_of_town_calls: u32,
     /// Mean minutes from call to arrival.
     pub avg_response_min: f32,
 }
 
 impl DayRecord {
+    /// [r37-people] (audit #5) The day's crime calls: the police calls
+    /// less the crash scenes.
+    pub fn crimes(&self) -> u32 {
+        self.incidents[IncidentKind::Crime.slot()].saturating_sub(self.crashes)
+    }
+
     /// The day's total under `flow` (zero for a flow newer than the record).
     pub fn flow(&self, flow: Flow) -> f32 {
         self.ledger.get(flow.index()).copied().unwrap_or(0.0)

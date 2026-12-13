@@ -14,6 +14,10 @@ pub struct ServiceStats {
     #[serde(deserialize_with = "crate::economy::padded")]
     pub resolved_today: [u32; IncidentKind::SLOTS],
     pub unanswered_today: u32,
+    /// [r37-people] (audit #5) Crash scenes among today's police calls
+    /// (`incidents_today[1]` counts both: the police clear crashes). Crime
+    /// itself is `crimes_today()`.
+    pub crashes_today: u32,
     pub arrests_today: u32,
     pub response_ticks_today: u64,
     pub responses_today: u32,
@@ -140,6 +144,13 @@ pub fn response_summary(v: &[u16], within: u16) -> Option<(u16, u16, f32)> {
 }
 
 impl ServiceStats {
+    /// [r37-people] (audit #5) Today's crime calls: the police slot less
+    /// the crash scenes. What the committee, the API and the Emergencies
+    /// pane call crime.
+    pub fn crimes_today(&self) -> u32 {
+        self.incidents_today[IncidentKind::Crime.slot()].saturating_sub(self.crashes_today)
+    }
+
     /// Average minutes from call to arrival today (yesterday's if none yet).
     pub fn avg_response(&self) -> f32 {
         if self.responses_today > 0 {
