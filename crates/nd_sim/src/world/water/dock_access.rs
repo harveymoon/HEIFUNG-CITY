@@ -119,7 +119,7 @@ impl World {
         match what {
             Placeable::Dock(kind) => Some(afford(self.plan_port(kind, p).map(|port| {
                 let probe = port.front_mid() - port.seaward * rail::ROAD_GAP;
-                if self.roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= rail::ROAD_EDGE_FUSE) {
+                if rail::fuses_to_street(&self.roads, probe) {
                     "on the water's edge, fronting the street here".to_string()
                 } else {
                     let ferry = if kind.is_ferry() { " (its ferries sail meanwhile, carrying no one)" } else { "" };

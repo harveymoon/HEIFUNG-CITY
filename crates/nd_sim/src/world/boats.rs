@@ -34,14 +34,6 @@ pub const YACHT_INCOME: f32 = 220.0;
 pub const KEEP_MONEY_SHARE: f32 = 0.5;
 pub const KEEP_INCOME_SHARE: f32 = 0.85;
 
-/// The way from the centre toward `d`, in words: "north", "south-east".
-pub fn compass_word(d: Vec2) -> &'static str {
-    // North is -y on the map (as `nd_app::drive::bearing`), east +x.
-    let deg = d.x.atan2(-d.y).to_degrees().rem_euclid(360.0);
-    const P: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
-    P[((deg + 22.5) / 45.0) as usize % 8]
-}
-
 fn rotate(v: Vec2, a: f32) -> Vec2 {
     let (s, c) = a.sin_cos();
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
@@ -771,8 +763,8 @@ impl World {
                 Mooring::Home | Mooring::Station | Mooring::Works => "home".to_string(),
             };
             to = match purpose {
-                Purpose::Fishing => format!("fishing grounds {} of {name}", compass_word(mid - centre)),
-                _ => format!("the open water {} of {name}", compass_word(mid - centre)),
+                Purpose::Fishing => format!("fishing grounds {} of {name}", crate::geom::compass8(mid - centre)),
+                _ => format!("the open water {} of {name}", crate::geom::compass8(mid - centre)),
             };
         }
         path.dedup_by(|a, b| a.distance(*b) < 0.5);

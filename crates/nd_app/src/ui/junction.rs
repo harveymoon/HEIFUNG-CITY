@@ -127,17 +127,8 @@ pub fn target_at(w: &World, p: SVec2) -> Option<SVec2> {
 /// Where a street arrives from, by the way it leaves the junction (north
 /// is up on the view: -y).
 pub fn compass(dir: SVec2) -> &'static str {
-    let a = dir.y.atan2(dir.x).to_degrees();
-    match a {
-        a if (-22.5..22.5).contains(&a) => "east",
-        a if (22.5..67.5).contains(&a) => "south-east",
-        a if (67.5..112.5).contains(&a) => "south",
-        a if (112.5..157.5).contains(&a) => "south-west",
-        a if (-67.5..-22.5).contains(&a) => "north-east",
-        a if (-112.5..-67.5).contains(&a) => "north",
-        a if (-157.5..-112.5).contains(&a) => "north-west",
-        _ => "west",
-    }
+    // [r37-app] (audit 46) The one compass.
+    nd_sim::geom::compass8(dir)
 }
 
 // ---- Lane options (pure) ----

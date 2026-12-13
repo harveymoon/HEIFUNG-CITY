@@ -232,10 +232,8 @@ impl Facility {
         if rail_fused {
             // A street already along the road side counts too.
             let mid = f.front_mid() - f.inward() * ROAD_GAP;
-            if let Some((_, _, q)) = roads.nearest_street(mid) {
-                if q.distance(mid) <= ROAD_EDGE_FUSE {
-                    road_fused = true;
-                }
+            if fuses_to_street(roads, mid) {
+                road_fused = true;
             }
         }
         (f, rail_fused, road_fused)

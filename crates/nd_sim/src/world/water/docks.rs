@@ -41,7 +41,7 @@ impl World {
         }
         self.economy.debit_item(Flow::Construction, kind.cost(), Item::Named(kind.label().to_string()));
         let probe = port.front_mid() - port.seaward * rail::ROAD_GAP;
-        let fused = self.roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= rail::ROAD_EDGE_FUSE);
+        let fused = rail::fuses_to_street(&self.roads, probe);
         // [dock-access] No road needed: a dock not set down by a street gets
         // a short access road of its own from its gate inland, a dead end
         // the player draws a road onto to join it to the network.
