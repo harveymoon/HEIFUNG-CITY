@@ -952,7 +952,7 @@ mod tests {
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let c = leaf_cut(p.xy * 0.001, true);
     let m = shell_mark(p.xy, p.zw);
-    if shell_drop(m, p.xy, 3u) { discard; }
+    if shell_drop(m, p.xy, 3u) {{ discard; }}
     if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
     return vec4(leaf_colour(w, 16843009u, p.xy, p.zw), 1.0);
