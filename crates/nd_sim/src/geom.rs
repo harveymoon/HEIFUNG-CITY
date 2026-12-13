@@ -489,6 +489,27 @@ impl Grid {
 // ── scalar, angle and segment helpers ───────────────────────────────────────
 
 /// Hermite smoothstep of `x` between the edges `e0` and `e1`, `0..1`.
+/// [r37-app] (audit 46) The map's compass, the one place it is decided:
+/// north is -y (up the map as the camera starts and as a real site's north
+/// lies), east +x. The bearing of direction `d`, degrees clockwise from north.
+pub fn bearing_deg(d: Vec2) -> f32 {
+    d.x.atan2(-d.y).to_degrees().rem_euclid(360.0)
+}
+
+/// [r37-app] (audit 46) The eight compass points for a bearing, short (N,
+/// NE, ...) and long ("north", "north-east", ...).
+pub const COMPASS8: [(&str, &str); 8] = [("N", "north"), ("NE", "north-east"), ("E", "east"), ("SE", "south-east"), ("S", "south"), ("SW", "south-west"), ("W", "west"), ("NW", "north-west")];
+
+/// The compass point (index into `COMPASS8`) of bearing `deg`.
+pub fn compass8_of(deg: f32) -> usize {
+    ((deg.rem_euclid(360.0) + 22.5) / 45.0) as usize % 8
+}
+
+/// "north", "south-east", ... for direction `d` on the map.
+pub fn compass8(d: Vec2) -> &'static str {
+    COMPASS8[compass8_of(bearing_deg(d))].1
+}
+
 pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -727,5 +748,21 @@ mod tests {
         let hits = grid.in_box(Vec2::new(-1.0, -1.0), Vec2::new(11.0, 11.0));
         assert_eq!(hits, vec![0, 1, 20, 21]);
         assert!(Grid::new(10.0, std::iter::empty()).nearest(Vec2::ZERO, |_| 0.0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod compass_tests {
+    use super::*;
+
+    /// [r37-app] (audit 46) One north: -y.
+    #[test]
+    fn north_is_minus_y() {
+        assert_eq!(compass8(Vec2::new(0.0, -1.0)), "north");
+        assert_eq!(compass8(Vec2::new(1.0, 0.0)), "east");
+        assert_eq!(compass8(Vec2::new(0.0, 1.0)), "south");
+        assert_eq!(compass8(Vec2::new(1.0, 1.0)), "south-east");
+        assert_eq!(compass8(Vec2::new(-1.0, -1.0)), "north-west");
+        assert_eq!(COMPASS8[compass8_of(359.0)].0, "N");
     }
 }

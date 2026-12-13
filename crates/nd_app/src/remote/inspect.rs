@@ -229,127 +229,12 @@ pub(super) fn travel_json(w: &nd_sim::World, id: nd_sim::CitizenId) -> Value {
 
 pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let w = &ctx.sim.world;
-    // [toll-inspect] A toll booth by its id.
-    if let Some(v) = field(cmd, "toll") {
-        let id = tolls::toll_id(w, v)?;
-        return Ok(json!({ "toll": tolls::toll_detail(w, id) }));
-    }
-    if let Some(v) = field(cmd, "citizen") {
-        let id = key_from(v)?;
-        let c = w.citizens.get(id).ok_or("no such citizen")?;
-        let mut v = citizen_detail(w, id, c, ctx.tools.favorites.contains(&id));
-        v["places"] = places::citizen_places(w, id);
-        v["social"] = social::citizen_social(w, id);
-        v["holdings"] = follow::holdings_json(w, id);
-        // [r31-people] (PT31-28) Their household's boats, and the one they are out on.
-        v["boats"] = json!(w.boats_of(id).into_iter().map(|(b, t)| json!({ "boat": key_str(b), "text": t })).collect::<Vec<_>>());
-        v["aboard"] = json!(w.boat_aboard(id).map(key_str));
-        // [r7-citizen-story] Today's and yesterday's trips, and the car.
-        v["travel"] = travel_json(w, id);
-        v["car_whereabouts"] = json!(w.car_whereabouts(id));
-        // [insight] Trips, legs, failed routes, life events, the last drive.
-        if opt_bool(cmd, "history")?.unwrap_or(false) {
-            v["history"] = super::insight::citizen_history(w, id);
-        }
-        return Ok(json!({ "citizen": v }));
-    }
-    if let Some(v) = field(cmd, "boat") {
-        // [r18-water] A resident's private boat.
-        let id = key_from::<nd_sim::boats::BoatId>(v)?;
-        return super::boats::boat_json(w, id, ctx.sim.frac()).map(|b| json!({ "boat": b })).ok_or_else(|| "no such boat".to_string());
-    }
-    if let Some(v) = field(cmd, "box") {
-        // [K34] A shipping container's life story.
-        return Ok(json!({ "box": super::containers::box_json(w, super::containers::box_id(w, v)?) }));
-    }
-    if let Some(v) = field(cmd, "building") {
-        let id = key_from(v)?;
-        let b = w.buildings.get(id).ok_or("no such building")?;
-        let mut v = building_detail(w, id, b, building_style(&ctx.sim, id, &ctx.assets));
-        // [r30-junctions] (PT31-32) the storeys its style draws (the card's
-        // floors), beside the sim's `floors`
-        v["storeys_drawn"] = json!(ctx.sim.styles.style(id).and_then(|s| nd_procgen::drawn_storeys(s, b.floors)).unwrap_or(b.floors));
-        // [K34] a depot's boxes, or the boxes a Stacks home is built of
-        v["containers"] = super::containers::building_boxes(w, id);
-        v["place"] = places::building_place(w, id);
-        // [land] owner, sale price, plots, form, pressure
-        v["land"] = property::building_land(w, id);
-        // [megacorp] the owning corp or university and its logo
-        v["brand"] = corp::building_brand(w, id);
-        // [megablocks] an arcology's stage, what is inside, its trips
-        v["megablock"] = super::megablock::building_megablock(w, id);
-        // [supertall] height, rank in the skyline, and a league tower's record
-        v["tower"] = skyline::building_tower(w, id);
-        // [airport] the airport's card
-        if b.airport.is_some() {
-            v["airport"] = super::airports::building_airport(w, id);
-        }
-        // [ferry-routes] a terminal's routes, a shipping port's lane
-        if crate::ferry_select::is_route_dock(w, id) {
-            v["routes"] = ferry::routes_json(w, id);
-        }
-        // [insight] Built, sold, opened, closed, households, incidents.
-        if opt_bool(cmd, "history")?.unwrap_or(false) {
-            v["history"] = super::insight::building_history(w, id);
-        }
-        return Ok(json!({ "building": v }));
-    }
+    let history = opt_bool(cmd, "history")?.unwrap_or(false);
+    // Things that are not selections: a lot, a bus route, a gesture, a junction.
     if let Some(v) = field(cmd, "lot") {
         let id = key_from(v)?;
         let l = w.lots.get(id).ok_or("no such lot")?;
         return Ok(json!({ "lot": lot_detail(w, id, l) }));
-    }
-    if let Some(v) = field(cmd, "car") {
-        let id = key_from(v)?;
-        let history = opt_bool(cmd, "history")?.unwrap_or(false);
-        // [insight] A car gone from the road still has its last trip.
-        let Some(c) = w.traffic.cars.get(id) else {
-            return match history && w.insight.trip_of(id).is_some() {
-                true => Ok(json!({ "car": null, "on_road": false, "history": super::insight::car_history(w, id) })),
-                false => Err("no such car".into()),
-            };
-        };
-        let mut v = json!({ "car": car_detail(w, id, c) });
-        if history {
-            v["history"] = super::insight::car_history(w, id);
-        }
-        // [fire-scene] An emergency unit's car: the unit card as well.
-        if let Some(uid) = w.services.unit_of_car(id) {
-            v["unit"] = units::unit_detail(&ctx.sim, uid, &ctx.assets.rules).unwrap_or(Value::Null);
-        }
-        return Ok(v);
-    }
-    if let Some(v) = field(cmd, "unit") {
-        let id = key_from(v)?;
-        return Ok(json!({ "unit": units::unit_detail(&ctx.sim, id, &ctx.assets.rules).ok_or("no such unit")? }));
-    }
-    if let Some(v) = field(cmd, "vehicle") {
-        let id = key_from(v)?;
-        return Ok(json!({ "vehicle": vehicle_detail(w, id).ok_or("no such vehicle")? }));
-    }
-    if let Some(v) = field(cmd, "bot") {
-        let id = key_from(v)?;
-        return Ok(json!({ "bot": follow::bot_detail(w, id).ok_or("no such delivery bot")? }));
-    }
-    if let Some(v) = field(cmd, "junction") {
-        let k = junction_near(w, vec2_of(v)?).ok_or("no junctions")?;
-        return Ok(json!({ "junction": junction_detail(w, k) }));
-    }
-    if let Some(v) = field(cmd, "drone") {
-        let id: nd_sim::air::DroneId = key_from(v)?;
-        return Ok(json!({ "drone": drone_detail(w, id).ok_or("no such drone")? }));
-    }
-    if let Some(v) = field(cmd, "train") {
-        let id = key_from(v)?;
-        return Ok(json!({ "train": trains::train_detail(w, id, &ctx.assets.palette.car_colors).ok_or("no such train")? }));
-    }
-    if let Some(v) = field(cmd, "metro") {
-        let id = key_from(v)?;
-        return Ok(json!({ "metro": trains::metro_detail(w, id).ok_or("no such metro train")? }));
-    }
-    if let Some(v) = field(cmd, "ship") {
-        let id = key_from(v)?;
-        return Ok(json!({ "ship": ferry::ship_json(w, id).ok_or("no such ship")? }));
     }
     if let Some(v) = field(cmd, "route") {
         let id = key_from(v)?;
@@ -361,68 +246,175 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let g = w.gesture(id).ok_or("no such gesture")?;
         return Ok(json!({ "gesture": gesture(id, &g) }));
     }
-    // A road piece: by id, or the one nearest a point.
-    // [road-inspect] `road`: an id, or [x, y] picked as a click would be.
-    let seg = match (field(cmd, "segment"), field(cmd, "road")) {
-        (Some(v), _) => Some(nd_sim::SegmentId(v.as_u64().ok_or("segment id is a number")? as u32)),
-        (None, Some(v)) => Some(road::road_id(w, v, ctx.tools.depth)?),
-        _ => None,
-    };
-    if let Some(sid) = seg {
-        let s = w.roads.try_segment(sid).ok_or("no such segment")?;
-        let (a, b) = w.roads.segment_points(sid);
-        let z = |n: nd_sim::NodeId| w.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
-        let level = if s.tunnel { "tunnel" } else if s.viaduct { "viaduct" } else if s.bridge { "bridge" } else if w.roads.node(s.a).level < 0.0 || w.roads.node(s.b).level < 0.0 { "cutting" } else { "ground" };
-        let crossings: Vec<Value> = w
-            .roads
-            .grade_crossings()
-            .into_iter()
-            .filter(|c| c.upper.0 == sid || c.lower.0 == sid)
-            .map(|c| {
-                let other = if c.upper.0 == sid { c.lower.0 } else { c.upper.0 };
-                json!({ "at": [round(c.at.x), round(c.at.y)], "passes": if c.upper.0 == sid { "over" } else { "under" }, "other_segment": other.0, "clearance": round((w.road_height(c.upper.0, c.upper.1) - w.road_height(c.lower.0, c.lower.1)).abs()) })
-            })
-            .collect();
-        // [r15-hillside] The heights in the `road` reply too: it has the
-        // same `level` field, and readers looked for `levels` and `heights`
-        // beside it and found nulls (photographer 2026-11-20, F3).
-        let mut road = road::road_detail(w, sid);
-        if let Some(m) = road.as_mut().and_then(|r| r.as_object_mut()) {
-            m.insert("levels".into(), json!([w.roads.node(s.a).level, w.roads.node(s.b).level]));
-            m.insert("heights".into(), json!([round(z(s.a)), round(z(s.b))]));
-            m.insert("inner_heights".into(), json!(w.road_inner.get(sid.0 as usize).map(|v| v.iter().map(|(t, h)| [round(*t), round(*h)]).collect::<Vec<_>>()).unwrap_or_default()));
-            m.insert("grade_crossings".into(), json!(crossings));
-        }
-        return Ok(json!({ "segment": {
-            "id": sid.0, "from": [round(a.x), round(a.y)], "to": [round(b.x), round(b.y)], "kind": road_kind_name(s.kind),
-            "lanes_fwd": s.lanes_fwd, "lanes_bwd": s.lanes_bwd, "highway": s.is_highway(),
-            "level": level, "levels": [w.roads.node(s.a).level, w.roads.node(s.b).level], "heights": [round(z(s.a)), round(z(s.b))], "inner_heights": w.road_inner.get(sid.0 as usize).map(|v| v.iter().map(|(t, h)| [round(*t), round(*h)]).collect::<Vec<_>>()).unwrap_or_default(),
-            "bridge": s.bridge, "viaduct": s.viaduct, "tunnel": s.tunnel,
-            "nodes": [s.a.0, s.b.0], "junction_degrees": [w.roads.neighbors(s.a).count(), w.roads.neighbors(s.b).count()],
-            "grade_crossings": crossings,
-            "condition": nights::segment_condition(w, sid),
-        }, "road": road }));
+    if let Some(v) = field(cmd, "junction") {
+        let k = junction_near(w, vec2_of(v)?).ok_or("no junctions")?;
+        return Ok(json!({ "junction": junction_detail(w, k) }));
     }
-    // No id: whatever is selected.
-    match *ctx.selection {
-        Selection::Toll(id) => inspect(&json!({ "toll": id }), ctx),
-        Selection::Road(sid) => inspect(&json!({ "segment": sid.0 }), ctx),
-        Selection::Citizen(id) => inspect(&json!({ "citizen": key_str(id) }), ctx),
-        Selection::Building(id) => inspect(&json!({ "building": key_str(id) }), ctx),
-        Selection::Car(id) => inspect(&json!({ "car": key_str(id) }), ctx),
-        Selection::Parked(id) => inspect(&json!({ "vehicle": key_str(id) }), ctx),
-        Selection::Bot(id) => inspect(&json!({ "bot": key_str(id) }), ctx),
-        Selection::Train(id) => inspect(&json!({ "train": key_str(id) }), ctx),
-        Selection::Metro(id) => inspect(&json!({ "metro": key_str(id) }), ctx),
-        Selection::Unit(id) => inspect(&json!({ "unit": key_str(id) }), ctx),
-        Selection::Ship(id) => inspect(&json!({ "ship": key_str(id) }), ctx),
-        Selection::Drone(id) => Ok(drone_json(&ctx.sim.world, id)),
-        Selection::Rv(seed) => Ok(rv_json(&ctx.sim.world, seed)),
-        Selection::FoodTruck(id) => Ok(json!({ "food_truck": super::food_trucks::truck_json(&ctx.sim.world, id) })),
-        Selection::Boat(id) => Ok(json!({ "boat": super::boats::boat_json(&ctx.sim.world, id, ctx.sim.frac()) })),
-        Selection::Box(id) => Ok(json!({ "box": super::containers::box_json(&ctx.sim.world, id) })),
-        Selection::Machine(m) => Ok(json!({ "machine": crate::machine_select::machine_json(&ctx.sim.world, m) })),
-        Selection::None => Err("inspect needs one of citizen, building, lot, car, bot, train, metro, toll, road, segment, route, gesture (an id), or a selection".into()),
+    // [insight] A car gone from the road still has its last trip.
+    if let Some(v) = field(cmd, "car").filter(|_| history) {
+        let id: nd_sim::CarId = key_from(v)?;
+        if !w.traffic.cars.contains_key(id) && w.insight.trip_of(id).is_some() {
+            return Ok(json!({ "car": null, "on_road": false, "history": super::insight::car_history(w, id) }));
+        }
+    }
+    // [r37-app] (audit 23) Any kind by its id, from the one table; no id:
+    // whatever is selected.
+    let sel = match super::select_kind::from_cmd(&ctx.sim, ctx.tools.depth, cmd) {
+        Some((_, sel)) => sel?,
+        None => *ctx.selection,
+    };
+    if sel == Selection::None {
+        return Err(format!("inspect needs one of {}, lot, route, gesture, junction (an id), or a selection", super::select_kind::names()));
+    }
+    detail_reply(&ctx.sim, sel, &ctx.assets, &ctx.tools.favorites, history)
+}
+
+/// [r37-app] (audit 24) The key `inspect` wraps a kind's detail under (the
+/// field it is named by: `vehicle` for a parked car, `metro`, `segment`).
+fn reply_key(sel: Selection) -> &'static str {
+    match sel {
+        Selection::Parked(_) => "vehicle",
+        Selection::Metro(_) => "metro",
+        Selection::Road(_) => "segment",
+        s => super::select_kind::key_of(s).unwrap_or("none"),
+    }
+}
+
+/// [r37-app] (audit 24) Everything about one selected thing, the one
+/// builder `inspect`, `selected` and the Flag-for-Claude snapshots share:
+/// `{<reply_key>: detail, ...}` with a few kinds' sections beside it (a
+/// car's emergency unit, a road piece's card).
+pub fn detail_reply(sim: &crate::sim::Sim, sel: Selection, assets: &GameAssets, favourites: &[nd_sim::CitizenId], history: bool) -> Result<Value, String> {
+    let w = &sim.world;
+    let key = reply_key(sel);
+    let one = |v: Option<Value>, what: &str| -> Result<Value, String> {
+        let v = v.ok_or_else(|| format!("no such {what}"))?;
+        Ok(json!({ key: v }))
+    };
+    match sel {
+        Selection::None => Ok(Value::Null),
+        // [toll-inspect] A toll booth by its id.
+        Selection::Toll(id) => one(tolls::toll_detail(w, id), "toll booth"),
+        Selection::Citizen(id) => {
+            let c = w.citizens.get(id).ok_or("no such citizen")?;
+            let mut v = citizen_detail(w, id, c, favourites.contains(&id));
+            v["places"] = places::citizen_places(w, id);
+            v["social"] = social::citizen_social(w, id);
+            v["holdings"] = follow::holdings_json(w, id);
+            // [r31-people] (PT31-28) Their household's boats, and the one they are out on.
+            v["boats"] = json!(w.boats_of(id).into_iter().map(|(b, t)| json!({ "boat": key_str(b), "text": t })).collect::<Vec<_>>());
+            v["aboard"] = json!(w.boat_aboard(id).map(key_str));
+            // [r7-citizen-story] Today's and yesterday's trips, and the car.
+            v["travel"] = travel_json(w, id);
+            v["car_whereabouts"] = json!(w.car_whereabouts(id));
+            if let nd_sim::Activity::Driving { car, .. } = c.activity {
+                if let Some(x) = w.traffic.cars.get(car) {
+                    v["driving_car"] = car_detail(w, car, x);
+                }
+            }
+            // [insight] Trips, legs, failed routes, life events, the last drive.
+            if history {
+                v["history"] = super::insight::citizen_history(w, id);
+            }
+            Ok(json!({ key: v }))
+        }
+        Selection::Building(id) => {
+            let b = w.buildings.get(id).ok_or("no such building")?;
+            let mut v = building_detail(w, id, b, building_style(sim, id, assets));
+            // [r30-junctions] (PT31-32) the storeys its style draws (the card's
+            // floors), beside the sim's `floors`
+            v["storeys_drawn"] = json!(sim.styles.style(id).and_then(|s| nd_procgen::drawn_storeys(s, b.floors)).unwrap_or(b.floors));
+            // [K34] a depot's boxes, or the boxes a Stacks home is built of
+            v["containers"] = super::containers::building_boxes(w, id);
+            v["place"] = places::building_place(w, id);
+            // [land] owner, sale price, plots, form, pressure
+            v["land"] = property::building_land(w, id);
+            // [megacorp] the owning corp or university and its logo
+            v["brand"] = corp::building_brand(w, id);
+            // [megablocks] an arcology's stage, what is inside, its trips
+            v["megablock"] = super::megablock::building_megablock(w, id);
+            // [supertall] height, rank in the skyline, and a league tower's record
+            v["tower"] = skyline::building_tower(w, id);
+            // [airport] the airport's card
+            if b.airport.is_some() {
+                v["airport"] = super::airports::building_airport(w, id);
+            }
+            // [ferry-routes] a terminal's routes, a shipping port's lane
+            if crate::ferry_select::is_route_dock(w, id) {
+                v["routes"] = ferry::routes_json(w, id);
+            }
+            // [insight] Built, sold, opened, closed, households, incidents.
+            if history {
+                v["history"] = super::insight::building_history(w, id);
+            }
+            Ok(json!({ key: v }))
+        }
+        Selection::Car(id) => {
+            let c = w.traffic.cars.get(id).ok_or("no such car")?;
+            let mut v = json!({ key: car_detail(w, id, c) });
+            if history {
+                v["history"] = super::insight::car_history(w, id);
+            }
+            // [fire-scene] An emergency unit's car: the unit card as well.
+            if let Some(uid) = w.services.unit_of_car(id) {
+                v["unit"] = units::unit_detail(sim, uid, &assets.rules).unwrap_or(Value::Null);
+            }
+            Ok(v)
+        }
+        Selection::Unit(id) => one(units::unit_detail(sim, id, &assets.rules), "unit"),
+        Selection::Parked(id) => one(vehicle_detail(w, id), "vehicle"),
+        Selection::Bot(id) => one(follow::bot_detail(w, id), "delivery bot"),
+        Selection::Drone(id) => one(drone_detail(w, id), "drone"),
+        Selection::Train(id) => one(trains::train_detail(w, id, &assets.palette.car_colors), "train"),
+        Selection::Metro(id) => one(trains::metro_detail(w, id), "metro train"),
+        Selection::Ship(id) => one(ferry::ship_json(w, id), "ship"),
+        // [r18-water] A resident's private boat.
+        Selection::Boat(id) => one(super::boats::boat_json(w, id, sim.frac()), "boat"),
+        // [K34] A shipping container's life story.
+        Selection::Box(id) => Ok(json!({ key: super::containers::box_json(w, id) })),
+        Selection::Rv(seed) => Ok(json!({ key: rv_json(w, seed) })),
+        Selection::FoodTruck(id) => Ok(json!({ key: super::food_trucks::truck_json(w, id) })),
+        Selection::Machine(m) => Ok(json!({ key: crate::machine_select::machine_json(w, m) })),
+        // A road piece: [road-inspect] its card (`road`) beside the piece.
+        Selection::Road(sid) => {
+            let s = w.roads.try_segment(sid).ok_or("no such segment")?;
+            let (a, b) = w.roads.segment_points(sid);
+            let z = |n: nd_sim::NodeId| w.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
+            let crossings: Vec<Value> = w
+                .roads
+                .grade_crossings()
+                .into_iter()
+                .filter(|c| c.upper.0 == sid || c.lower.0 == sid)
+                .map(|c| {
+                    let other = if c.upper.0 == sid { c.lower.0 } else { c.upper.0 };
+                    json!({ "at": [round(c.at.x), round(c.at.y)], "passes": if c.upper.0 == sid { "over" } else { "under" }, "other_segment": other.0, "clearance": round((w.road_height(c.upper.0, c.upper.1) - w.road_height(c.lower.0, c.lower.1)).abs()) })
+                })
+                .collect();
+            // [r37-app] (audit 47) One set of heights and one word for the
+            // level (`road_select::level`), in both blocks: [r15-hillside]
+            // readers look for `levels` and `heights` in the `road` reply too.
+            let heights = json!({
+                "level": crate::road_select::level(w, s),
+                "levels": [w.roads.node(s.a).level, w.roads.node(s.b).level],
+                "heights": [round(z(s.a)), round(z(s.b))],
+                "inner_heights": w.road_inner.get(sid.0 as usize).map(|v| v.iter().map(|(t, h)| [round(*t), round(*h)]).collect::<Vec<_>>()).unwrap_or_default(),
+                "grade_crossings": crossings,
+            });
+            let mut road = road::road_detail(w, sid);
+            let mut seg = json!({
+                "id": sid.0, "from": [round(a.x), round(a.y)], "to": [round(b.x), round(b.y)], "kind": road_kind_name(s.kind),
+                "lanes_fwd": s.lanes_fwd, "lanes_bwd": s.lanes_bwd, "highway": s.is_highway(),
+                "bridge": s.bridge, "viaduct": s.viaduct, "tunnel": s.tunnel,
+                "nodes": [s.a.0, s.b.0], "junction_degrees": [w.roads.neighbors(s.a).count(), w.roads.neighbors(s.b).count()],
+                "condition": nights::segment_condition(w, sid),
+            });
+            for block in [Some(&mut seg), road.as_mut()].into_iter().flatten() {
+                if let (Some(m), Some(h)) = (block.as_object_mut(), heights.as_object()) {
+                    m.extend(h.clone());
+                }
+            }
+            Ok(json!({ key: seg, "road": road }))
+        }
     }
 }
 
@@ -443,46 +435,19 @@ pub(super) fn building_style(sim: &crate::sim::Sim, id: nd_sim::BuildingId, asse
 /// parked car; plus the bus line picked in City Data's Services, Transit, if any.
 pub fn selected_detail(sim: &crate::sim::Sim, sel: Selection, route_sel: Option<nd_sim::RouteId>, assets: &GameAssets, favourites: &[nd_sim::CitizenId]) -> Value {
     let w = &sim.world;
-    let detail = match sel {
-        Selection::None => Value::Null,
-        Selection::Toll(id) => tolls::toll_detail(w, id).unwrap_or(Value::Null),
-        Selection::Road(sid) => road::road_detail(w, sid).unwrap_or(Value::Null),
-        Selection::Car(id) => w.traffic.cars.get(id).map_or(Value::Null, |c| car_detail(w, id, c)),
-        Selection::Citizen(id) => match w.citizens.get(id) {
-            Some(c) => {
-                let mut v = citizen_detail(w, id, c, favourites.contains(&id));
-                v["places"] = places::citizen_places(w, id);
-                v["social"] = social::citizen_social(w, id);
-                v["holdings"] = follow::holdings_json(w, id);
-                if let nd_sim::Activity::Driving { car, .. } = c.activity {
-                    if let Some(x) = w.traffic.cars.get(car) {
-                        v["driving_car"] = car_detail(w, car, x);
-                    }
+    // [r37-app] (audit 24) The same detail `inspect` gives, its sections
+    // beside it (a car's unit, a road's card) folded in.
+    let detail = match detail_reply(sim, sel, assets, favourites, false) {
+        Ok(Value::Object(mut m)) => {
+            let mut d = m.remove(reply_key(sel)).unwrap_or(Value::Null);
+            if let Some(o) = d.as_object_mut() {
+                for (k, v) in m {
+                    o.entry(k).or_insert(v);
                 }
-                v
             }
-            None => Value::Null,
-        },
-        Selection::Building(id) => match w.buildings.get(id) {
-            Some(b) => {
-                let mut v = building_detail(w, id, b, building_style(sim, id, assets));
-                v["place"] = places::building_place(w, id);
-                v
-            }
-            None => Value::Null,
-        },
-        Selection::Parked(id) => vehicle_detail(w, id).unwrap_or(Value::Null),
-        Selection::Bot(id) => follow::bot_detail(w, id).unwrap_or(Value::Null),
-        Selection::Train(id) => trains::train_detail(w, id, &assets.palette.car_colors).unwrap_or(Value::Null),
-        Selection::Metro(id) => trains::metro_detail(w, id).unwrap_or(Value::Null),
-        Selection::Unit(id) => units::unit_detail(sim, id, &assets.rules).unwrap_or(Value::Null),
-        Selection::Ship(id) => ferry::ship_json(w, id).unwrap_or(Value::Null),
-        Selection::Drone(id) => drone_json(w, id),
-        Selection::Rv(seed) => rv_json(w, seed),
-        Selection::FoodTruck(id) => super::food_trucks::truck_json(w, id),
-        Selection::Boat(id) => super::boats::boat_json(w, id, sim.frac()).unwrap_or(Value::Null),
-        Selection::Box(id) => super::containers::box_json(w, id),
-        Selection::Machine(m) => crate::machine_select::machine_json(w, m),
+            d
+        }
+        _ => Value::Null,
     };
     let bus_line = route_sel.and_then(|r| w.transit.routes.get(r).map(|route| {
         let mut v = route_row(r, route);
@@ -515,104 +480,9 @@ fn aim_point(cmd: &Value, w: &nd_sim::World) -> Result<Option<bevy::math::Vec3>,
 
 pub(super) fn select(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let w = &ctx.sim.world;
-    let sel = if let Some(v) = field(cmd, "toll") {
-        // [toll-inspect]
-        Selection::Toll(tolls::toll_id(w, v)?)
-    } else if let Some(v) = field(cmd, "road").or_else(|| field(cmd, "segment")) {
-        // [road-inspect] A street piece by id, or the one under [x, y].
-        Selection::Road(road::road_id(w, v, ctx.tools.depth)?)
-    } else if let Some(v) = field(cmd, "citizen") {
-        let id = key_from(v)?;
-        if !w.citizens.contains_key(id) {
-            return Err("no such citizen".into());
-        }
-        Selection::Citizen(id)
-    } else if let Some(v) = field(cmd, "building") {
-        let id = key_from(v)?;
-        if !w.buildings.contains_key(id) {
-            return Err("no such building".into());
-        }
-        Selection::Building(id)
-    } else if let Some(v) = field(cmd, "car") {
-        let id = key_from(v)?;
-        if !w.traffic.cars.contains_key(id) {
-            return Err("no such car".into());
-        }
-        Selection::Car(id)
-    } else if let Some(v) = field(cmd, "vehicle") {
-        let id = key_from(v)?;
-        if !w.vehicles.cars.get(id).is_some_and(|c| c.spot().is_some()) {
-            return Err("no such parked vehicle".into());
-        }
-        Selection::Parked(id)
-    } else if let Some(v) = field(cmd, "bot") {
-        let id = key_from(v)?;
-        if !w.bots.bots.contains_key(id) {
-            return Err("no such delivery bot".into());
-        }
-        Selection::Bot(id)
-    } else if let Some(v) = field(cmd, "train") {
-        let id = key_from(v)?;
-        if !w.rail.trains.contains_key(id) {
-            return Err("no such train".into());
-        }
-        Selection::Train(id)
-    } else if let Some(v) = field(cmd, "metro") {
-        let id = key_from(v)?;
-        if !w.subway.trains.contains_key(id) {
-            return Err("no such metro train".into());
-        }
-        Selection::Metro(id)
-    } else if let Some(v) = field(cmd, "unit") {
-        // [fire-scene] An emergency unit (`units` lists them), driving or on scene.
-        let id = key_from(v)?;
-        if crate::fire_scene::unit_pose(w, id, ctx.sim.frac()).is_none() {
-            return Err(if w.services.units.contains_key(id) { "that unit is in its station".into() } else { "no such unit".into() });
-        }
-        Selection::Unit(id)
-    } else if let Some(v) = field(cmd, "ship") {
-        // [ferry-routes] A ferry or freighter (`landscape` lists the ships).
-        let id = key_from(v)?;
-        if !w.ports.ships.contains_key(id) {
-            return Err("no such ship".into());
-        }
-        Selection::Ship(id)
-    } else if let Some(v) = field(cmd, "drone") {
-        // [feat/pt-ux] A drone taxi or helicopter (`air` lists them).
-        let id = key_from(v)?;
-        if !w.air.drones.contains_key(id) {
-            return Err("no such drone".into());
-        }
-        Selection::Drone(id)
-    } else if let Some(v) = field(cmd, "box") {
-        // [K34] A shipping container by its id or number.
-        Selection::Box(super::containers::box_id(w, v)?)
-    } else if let Some(v) = field(cmd, "machine") {
-        // [r34-builders] A site machine: `crane:<site id>`,
-        // `excavator:<job>:<n>`, `cleanup:<job>`.
-        Selection::Machine(crate::machine_select::from_key(w, v.as_str().ok_or("machine: a string")?)?)
-    } else if let Some(v) = field(cmd, "boat") {
-        // [r18-water] A resident's private boat, by its id (`boats`).
-        let id = key_from::<nd_sim::boats::BoatId>(v)?;
-        if !w.boats.boats.contains_key(id) {
-            return Err("no such boat".into());
-        }
-        Selection::Boat(id)
-    } else if let Some(v) = field(cmd, "food_truck") {
-        // [r14-foodtrucks] A food truck, by its id (`food_trucks`).
-        let id = key_from::<nd_sim::food_trucks::TruckId>(v)?;
-        if !w.food_trucks.trucks.contains_key(id) {
-            return Err("no such food truck".into());
-        }
-        Selection::FoodTruck(id)
-    } else if let Some(v) = field(cmd, "rv") {
-        // [feat/pt-ux] A camper or van at the kerb, by its id (`society`'s `rv_list`).
-        let seed = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).ok_or("rv: an id (a number)")?;
-        if w.society.homeless.rv(seed).is_none() {
-            return Err("no such camper or van".into());
-        }
-        Selection::Rv(seed)
-    } else if let Some(aim) = aim_point(cmd, w)? {
+    // [r37-app] (audit 23) Any kind by its id, from the one table.
+    let sel = if let Some((_, sel)) = super::select_kind::from_cmd(&ctx.sim, ctx.tools.depth, cmd) {
+        sel?    } else if let Some(aim) = aim_point(cmd, w)? {
         // [feat/pt-ux] A click from the camera as it stands at the point
         // `aim` [x, y, height above the ground] (or the ground at `at` with
         // `click: true`): by the ray, as the Inspect tool picks, a tower by
@@ -632,6 +502,8 @@ pub(super) fn select(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     };
     // [fix/review-app] As a click does: a unit's car selects the unit, a
     // bus its line.
+    // A unit in its station selects the station.
+    let sel = crate::selection::validated(sel, &ctx.sim);
     crate::tools::apply_pick(&ctx.sim, &mut ctx.tools, &mut ctx.selection, sel);
     let sel = *ctx.selection;
     Ok(json!({ "selection": selection(&ctx.sim.world, sel) }))

@@ -50,6 +50,8 @@ pub mod enforcement;
 pub mod estate;
 pub mod events;
 pub mod geom;
+// [r37-app] (audit 96) Money and numbers in words.
+pub mod fmt;
 /// Stable hashes (splitmix, FNV) for seeds, names and stream-free decisions.
 pub mod hash;
 pub mod history;

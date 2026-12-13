@@ -100,6 +100,19 @@ the replies back. So:
   back into `inspect`, `select`, `camera {follow}`, `bus {route}`. A stale id (the thing is gone and
   the slot reused) fails with "no such ..." rather than pointing at something else. Ids survive
   save and load of the same city.
+- [r37-app] One table of selectable kinds (`crates/nd_app/src/remote/select_kind.rs`): `toll`,
+  `road` (alias `segment`), `citizen`, `building`, `car`, `parked_car` (alias `vehicle`), `bot`,
+  `train`, `metro_train` (alias `metro`), `unit`, `ship`, `drone`, `box`, `machine`, `boat`,
+  `food_truck`, `rv`. `select`, `inspect`, `follow`, `zoom_to`, `gift` and `camera {follow: {kind:
+  id}}` all take any of them, and the `kind` a reply reports is accepted back. `inspect` (by id or
+  of the selection) always wraps the detail under the field it is named by (`{drone: {...}}`,
+  `{rv: {...}}`); `selected` and the Flag-for-Claude snapshots carry the same detail as `inspect`
+  (a building's nine sections, a car's `unit`, a road piece's `road` card folded in). A drone has
+  one schema (adds `label`, `doing_now`, `destination`, `rider`, `crew`). A road piece's `level`
+  is the card's word (`at grade`, `embankment`, `cutting`, `bridge`, `viaduct`, `tunnel`) in both
+  blocks. `report.traffic` counts `cars` as households' cars only and gains `by_role` (every
+  vehicle by `VehicleRole::key`); `tool` gains `zone` (what the Zone tool paints: a land use,
+  `beach`, `nature_park` or `national_park`), and picking one ends unzoning.
 - Plan gestures (roads and zones as drawn) have plain integer ids (`gesture_id`).
 - Positions are **`[x, y]` in sim metres** on the ground plane (the renderer's x and z). The starter
   avenues run along x = 0 and y = 0; the map spans about ±1000 m; the rail trunk is at y = -480.

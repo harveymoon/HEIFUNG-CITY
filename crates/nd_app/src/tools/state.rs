@@ -23,7 +23,9 @@ pub struct ToolState {
     pub tool: Tool,
     pub lanes_fwd: u8,
     pub lanes_bwd: u8,
-    pub land_use: LandUse,
+    /// [r37-app] (audit 26) What the Zone tool paints: a land use, a public
+    /// beach, a nature park or a National Park (`set_zone` sets it).
+    pub zone: ZoneTarget,
     pub points: Vec<SVec2>,
     pub status: String,
     pub drag: Option<(GestureId, usize)>,
@@ -148,15 +150,6 @@ pub struct ToolState {
     /// (a key of `nd_sim::commercial::COMMERCIAL_CHOICES`; "auto" lets the
     /// city decide; "leisure" paints leisure land, the old Entertainment).
     pub commercial: &'static str,
-    /// [waterfront] Zone tool, parks: paint public beaches (parcels that
-    /// run down to the water) instead of green parks.
-    pub beach: bool,
-    /// [r19-nature] Zone tool, parks: paint nature parks (the ground left
-    /// as it lies: trails, woodland, a viewpoint) instead of green parks.
-    pub nature: bool,
-    /// [r34-wild] Zone tool, parks: paint a National Park (a nature park
-    /// that is protected land; `nature` is set with it).
-    pub national: bool,
     /// Road tool: stamp roundabouts instead of drawing roads.
     pub roundabout: bool,
     /// [interchange] Road tool, Interchange preset: two clicks across the
@@ -736,7 +729,7 @@ impl ToolState {
             tool: self.tool,
             lanes_fwd: self.lanes_fwd,
             lanes_bwd: self.lanes_bwd,
-            land_use: self.land_use,
+            zone: self.zone,
             status: std::mem::take(&mut self.status),
             cleanup: self.cleanup,
             cleanup_radius: self.cleanup_radius,
@@ -756,9 +749,6 @@ impl ToolState {
             unzone: self.unzone,
             industry: self.industry,
             commercial: self.commercial,
-            beach: self.beach,
-            nature: self.nature,
-            national: self.national,
             roundabout: self.roundabout,
             interchange: self.interchange,
             interchange_layout: self.interchange_layout,
@@ -960,7 +950,7 @@ impl Default for ToolState {
             tool: Tool::Inspect,
             lanes_fwd: 1,
             lanes_bwd: 1,
-            land_use: LandUse::Residential,
+            zone: ZoneTarget::Use(LandUse::Residential),
             points: Vec::new(),
             status: String::new(),
             drag: None,
@@ -1014,9 +1004,6 @@ impl Default for ToolState {
             rename: None,
             industry: "auto",
             commercial: "auto",
-            beach: false,
-            nature: false,
-            national: false,
             roundabout: false,
             interchange: false,
             crosswalk: false,
@@ -1095,7 +1082,7 @@ impl ToolState {
     /// The land use a paint stroke gives: the selected one, or none when
     /// unzoning.
     pub fn paint_use(&self, erase: bool) -> Option<LandUse> {
-        if erase || self.unzone { None } else { Some(self.land_use) }
+        if erase || self.unzone { None } else { Some(self.land_use()) }
     }
 
     /// The industry sub-zone painting industrial land records.
@@ -1103,29 +1090,32 @@ impl ToolState {
         if self.unzone {
             return None;
         }
-        match self.land_use {
-            LandUse::Industrial => Some(self.industry),
+        match self.zone {
+            ZoneTarget::Use(LandUse::Industrial) => Some(self.industry),
             // [r4-leisure] commercial land's sub-zone (leisure included)
-            LandUse::Commercial | LandUse::Entertainment => Some(self.commercial),
-            // [waterfront] a park painted as a public beach
-            LandUse::Park if self.beach => Some(nd_sim::shore::BEACH_SUBZONE),
-            // [r19-nature] a park painted as a nature park
-            // [r34-wild] a park painted as a National Park
-            LandUse::Park if self.nature && self.national => Some(nd_sim::wild::NATIONAL_SUBZONE),
-            LandUse::Park if self.nature => Some(nd_sim::nature_park::NATURE_SUBZONE),
-            _ => None,
+            ZoneTarget::Use(LandUse::Commercial | LandUse::Entertainment) => Some(self.commercial),
+            z => z.park_sub_zone(),
         }
     }
 
-    /// [r4-leisure] Pick a land use for the Zone tool: leisure (the old
+    /// The land use the Zone tool paints (a park for the park kinds).
+    pub fn land_use(&self) -> LandUse {
+        self.zone.land_use()
+    }
+
+    /// [r37-app] (audit 26) Pick what the Zone tool paints, painting (not
+    /// unzoning) from now: the one setter the Build window, the remote
+    /// `tool` and its `land_use` share. [r4-leisure] Leisure (the old
     /// Entertainment) is Commercial with the leisure sub-zone.
-    pub fn set_zone_use(&mut self, lu: LandUse) {
-        if lu == LandUse::Entertainment {
-            self.land_use = LandUse::Commercial;
-            self.commercial = "leisure";
-        } else {
-            self.land_use = lu;
-        }
+    pub fn set_zone(&mut self, z: ZoneTarget) {
+        self.unzone = false;
+        self.zone = match z {
+            ZoneTarget::Use(LandUse::Entertainment) => {
+                self.commercial = "leisure";
+                ZoneTarget::Use(LandUse::Commercial)
+            }
+            z => z,
+        };
     }
 
     /// [r4-leisure] Set the commercial sub-zone by key ("auto", "offices",
@@ -1141,12 +1131,95 @@ impl ToolState {
 
     /// [waterfront] Painting public beaches.
     pub fn painting_beach(&self) -> bool {
-        self.land_use == LandUse::Park && self.beach && !self.unzone
+        self.zone == ZoneTarget::Beach && !self.unzone
+    }
+}
+
+/// [r37-app] (audit 26) What the Zone tool paints: the one encoding the
+/// tool, the Build window's items and the remote API (`tool`, `paint`)
+/// share, with its names. A park kind paints park land with its sub-zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneTarget {
+    Use(LandUse),
+    /// [waterfront] Public beaches: parks on parcels that run down to the water.
+    Beach,
+    /// [r19-nature] Nature parks: the ground left as it lies (trails, woodland, a viewpoint).
+    NaturePark,
+    /// [r34-wild] A National Park: a nature park that is protected land.
+    NationalPark,
+}
+
+impl ZoneTarget {
+    /// A name the API takes: a land use (`LandUse::parse`, "leisure"
+    /// included), "beach", "nature" or "national_park" and their spellings.
+    pub fn parse(s: &str) -> Option<ZoneTarget> {
+        match s.trim().to_ascii_lowercase().replace([' ', '-'], "_").as_str() {
+            "beach" | "public_beach" => Some(ZoneTarget::Beach),
+            "nature" | "nature_park" | "naturepark" => Some(ZoneTarget::NaturePark),
+            "national" | "national_park" | "nationalpark" => Some(ZoneTarget::NationalPark),
+            other => LandUse::parse(other).map(ZoneTarget::Use),
+        }
     }
 
-    /// [r19-nature] Painting nature parks.
-    pub fn painting_nature(&self) -> bool {
-        self.land_use == LandUse::Park && self.nature && !self.beach && !self.unzone
+    /// The name replies report it under (parsed back by `parse`).
+    pub fn key(self) -> &'static str {
+        match self {
+            ZoneTarget::Use(lu) => lu.label(),
+            ZoneTarget::Beach => "beach",
+            ZoneTarget::NaturePark => "nature_park",
+            ZoneTarget::NationalPark => "national_park",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ZoneTarget::Use(lu) => lu.label(),
+            ZoneTarget::Beach => "Public beach",
+            ZoneTarget::NaturePark => "Nature park",
+            ZoneTarget::NationalPark => "National Park",
+        }
+    }
+
+    pub fn land_use(self) -> LandUse {
+        match self {
+            ZoneTarget::Use(lu) => lu,
+            _ => LandUse::Park,
+        }
+    }
+
+    /// The sub-zone a park kind paints with.
+    pub fn park_sub_zone(self) -> Option<&'static str> {
+        match self {
+            ZoneTarget::Use(_) => None,
+            ZoneTarget::Beach => Some(nd_sim::shore::BEACH_SUBZONE),
+            ZoneTarget::NaturePark => Some(nd_sim::nature_park::NATURE_SUBZONE),
+            ZoneTarget::NationalPark => Some(nd_sim::wild::NATIONAL_SUBZONE),
+        }
+    }
+}
+
+#[cfg(test)]
+mod zone_target_tests {
+    use super::*;
+
+    /// [r37-app] (audit 26) Every target's key parses back to it, and a
+    /// target picked after an unzone paints (it used to keep erasing).
+    #[test]
+    fn zone_targets_round_trip_and_end_unzoning() {
+        let mut all: Vec<ZoneTarget> = vec![ZoneTarget::Beach, ZoneTarget::NaturePark, ZoneTarget::NationalPark];
+        all.extend([LandUse::Residential, LandUse::Commercial, LandUse::Industrial, LandUse::Park].map(ZoneTarget::Use));
+        for z in all {
+            assert_eq!(ZoneTarget::parse(z.key()), Some(z), "{}", z.key());
+        }
+        assert_eq!(ZoneTarget::parse("public beach"), Some(ZoneTarget::Beach));
+        assert_eq!(ZoneTarget::parse("National Park"), Some(ZoneTarget::NationalPark));
+        let mut t = ToolState::default();
+        t.unzone = true;
+        t.set_zone(ZoneTarget::Beach);
+        assert!(!t.unzone && t.painting_beach() && t.land_use() == LandUse::Park);
+        assert_eq!(t.paint_industry(), Some(nd_sim::shore::BEACH_SUBZONE));
+        t.set_zone(ZoneTarget::Use(LandUse::Entertainment));
+        assert_eq!((t.land_use(), t.commercial), (LandUse::Commercial, "leisure"));
     }
 }
 

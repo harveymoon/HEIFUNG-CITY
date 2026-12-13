@@ -18,14 +18,8 @@ pub(super) struct RaveTag;
 
 /// Green (new) through yellow to red (crumbling), `t` the wear `0..1`.
 pub fn road_wear_color(t: f32) -> [f32; 3] {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        let u = t / 0.5;
-        [0.15 + 0.85 * u, 0.85, 0.3 - 0.15 * u]
-    } else {
-        let u = (t - 0.5) / 0.5;
-        [1.0, 0.85 - 0.72 * u, 0.15 - 0.05 * u]
-    }
+    // [r37-app] (audit 79) On the one ramp.
+    nd_procgen::overlay::ramp(&[(0.0, [0.15, 0.85, 0.3]), (0.5, [1.0, 0.85, 0.15]), (1.0, [1.0, 0.13, 0.10])], t)
 }
 
 use nd_sim::hash::{mix, unit};

@@ -146,15 +146,6 @@ pub fn ship_pose(s: &Ship, f: f32) -> (SVec2, f32) {
     (p, d.y.atan2(d.x))
 }
 
-fn ship_width(s: &Ship) -> f32 {
-    match s.kind {
-        ShipKind::Freighter => 13.0,
-        ShipKind::Ferry => 9.0,
-        ShipKind::CarFerry => 16.0,
-        _ => 5.0,
-    }
-}
-
 /// The ferry or freighter under `p`, by its drawn hull, and how far off its
 /// centreline the click is.
 pub fn pick(w: &World, p: SVec2, f: f32) -> Option<(f32, ShipId)> {
@@ -163,11 +154,9 @@ pub fn pick(w: &World, p: SVec2, f: f32) -> Option<(f32, ShipId)> {
         .iter()
         .filter(|(_, s)| matches!(s.kind, ShipKind::Ferry | ShipKind::CarFerry | ShipKind::Freighter))
         .filter_map(|(id, s)| {
+            // [r37-app] (audit 48) The hull as the sim sizes it (Ship::beam_of).
             let (c, h) = ship_pose(s, f);
-            let fwd = SVec2::new(h.cos(), h.sin());
-            let d = p - c;
-            let (along, across) = (d.dot(fwd).abs(), d.perp_dot(fwd).abs());
-            (along <= s.length() * 0.5 + 2.0 && across <= ship_width(s) * 0.5 + 2.0).then_some((across, id))
+            crate::selection::in_box_heading(p, c, h, s.length(), Ship::beam_of(s.kind), (2.0, 2.0)).map(|(_, across)| (across, id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
@@ -384,7 +373,7 @@ fn draw(mut gizmos: Gizmos, mut lit_g: Gizmos<LitGizmos>, mut dim_g: Gizmos<DimG
                 continue;
             }
             let (p, h) = ship_pose(s, f);
-            vehicle_box(&mut gizmos, p, h, s.length() + 4.0, ship_width(s) + 3.0, LIFT + 1.0, glow(l, 0.9));
+            vehicle_box(&mut gizmos, p, h, s.length() + 4.0, Ship::beam_of(s.kind) + 3.0, LIFT + 1.0, glow(l, 0.9));
         }
     }
     if let Some(b) = dock {
@@ -407,7 +396,7 @@ pub fn draw_ship(gizmos: &mut Gizmos, w: &World, net: &WaterNet, id: ShipId, f: 
     };
     if shown {
         let (p, h) = ship_pose(s, f);
-        vehicle_box(gizmos, p, h, s.length() + 4.0, ship_width(s) + 3.0, LIFT + 1.0, GOLD);
+        vehicle_box(gizmos, p, h, s.length() + 4.0, Ship::beam_of(s.kind) + 3.0, LIFT + 1.0, GOLD);
     }
 }
 

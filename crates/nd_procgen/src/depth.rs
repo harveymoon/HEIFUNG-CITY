@@ -10,6 +10,10 @@
 
 /// The pavement's top: the kerb's height.
 pub const KERB_H: f32 = 0.16;
+/// [r37-app] (audit 96) Where the street scenes stand: the pavement as the
+/// street generator lays it, and a lot's ground.
+pub const PAVE_Y: f32 = 0.155;
+pub const LOT_Y: f32 = 0.04;
 /// The carriageway's surface.
 pub const ASPHALT_Y: f32 = 0.05;
 /// Lane lines and arrows, over the asphalt.

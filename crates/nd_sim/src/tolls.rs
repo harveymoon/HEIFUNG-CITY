@@ -38,6 +38,15 @@ pub const TOLL_LANE_COST: f32 = 1_250.0;
 /// [toll-fit] Its upkeep a day: a fixed part, and a kiosk per lane.
 pub const TOLL_BASE_UPKEEP: f32 = 15.0;
 pub const TOLL_LANE_UPKEEP: f32 = 22.5;
+/// [r37-app] (audit 11) The old six-booth plaza's flat price and upkeep
+/// (it does not fit the road).
+pub const PLAZA_COST: f32 = 15_000.0;
+pub const PLAZA_UPKEEP: f32 = 200.0;
+/// [r37-app] (audit 11) A booth's price depends on its road; where no road
+/// is known yet (the Build menu's list, a booth saved before [toll-fit])
+/// it is quoted on a two-lane street. Everything else asks `cost_for` /
+/// `upkeep_for` with the road's own lanes.
+pub const QUOTE_LANES: u8 = 2;
 /// [toll-inspect] Hours of passages each booth keeps for its chart.
 pub const HOURS_KEPT: usize = 72;
 /// [toll-inspect] A car counts as queueing for a booth when it is this far
@@ -66,7 +75,7 @@ impl TollSize {
     pub fn cost_for(self, lanes: u8) -> f32 {
         match self {
             TollSize::Booth => TOLL_BASE_COST + TOLL_LANE_COST * lanes.max(1) as f32,
-            TollSize::Plaza => self.cost(),
+            TollSize::Plaza => PLAZA_COST,
         }
     }
 
@@ -74,7 +83,7 @@ impl TollSize {
     pub fn upkeep_for(self, lanes: u8) -> f32 {
         match self {
             TollSize::Booth => TOLL_BASE_UPKEEP + TOLL_LANE_UPKEEP * lanes.max(1) as f32,
-            TollSize::Plaza => self.upkeep_per_day(),
+            TollSize::Plaza => PLAZA_UPKEEP,
         }
     }
 
@@ -104,20 +113,6 @@ impl TollSize {
         match self {
             TollSize::Booth => "Toll plaza (fits the road)",
             TollSize::Plaza => "Toll plaza (6 booths)",
-        }
-    }
-
-    pub fn cost(self) -> f32 {
-        match self {
-            TollSize::Booth => 4_000.0,
-            TollSize::Plaza => 15_000.0,
-        }
-    }
-
-    pub fn upkeep_per_day(self) -> f32 {
-        match self {
-            TollSize::Booth => 60.0,
-            TollSize::Plaza => 200.0,
         }
     }
 
@@ -313,7 +308,7 @@ impl TollBooth {
 
     /// [toll-fit] Its upkeep a day: a kiosk for every lane it was built for.
     pub fn upkeep_per_day(&self) -> f32 {
-        if self.paid_lanes == 0 { self.size.upkeep_per_day() } else { self.size.upkeep_for(self.paid_lanes) }
+        self.size.upkeep_for(if self.paid_lanes == 0 { QUOTE_LANES } else { self.paid_lanes })
     }
 }
 
@@ -452,7 +447,7 @@ mod tests {
         assert_eq!((b.cars_today, b.trucks_today, b.free_today, b.avoided_today), (0, 0, 0, 0));
         assert_eq!(b.revenue_today, 0.0);
         assert_eq!((b.cars_total, b.trucks_total, b.free_total, b.avoided_total), (5, 1, 1, 1));
-        assert!((b.net_per_day() - (10.0 - TollSize::Booth.upkeep_per_day())).abs() < 1e-4);
+        assert!((b.net_per_day() - (10.0 - TollSize::Booth.upkeep_for(QUOTE_LANES))).abs() < 1e-4);
         assert_eq!(t.paid_today, 0);
         assert_eq!(t.nearest(Vec2::new(3.0, 0.0), 5.0).map(|b| b.id), Some(1));
     }

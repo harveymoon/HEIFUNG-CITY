@@ -209,6 +209,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** A 4-lane toll costs 6,500 and 105/day, but the app's status line and menus say 4,000 and 60/day (right only on 2 lanes). The remote API prints the right figure. More broadly, placing a building and wording the result is written twice (tool and remote) and they differ (plant group MW, access notes, dam step).
 - **Consolidate:** Drop the flat Booth arms or derive them from cost_for; one place(w, what, p, opts) -> Placed{paid, upkeep, note} both call; RailFacility::parse/key in nd_sim.
 - **Size / risk:** M (toll part S) / low. **New** (like review #11 for roads, but for buildings).
+- **DONE [r37-app]** (items 11 and 27 a38c5cff, Build menu f65568a7: TollSize::cost_for/upkeep_for the only price (flat Booth arms deleted, menu quotes QUOTE_LANES); tools::buildings::toll_note/placed_note shared by tool and remote; RailFacility::key/from_key).
 
 <a id="12"></a>
 ### 12. Lodging special-cased in 4 places; quoted price differs from charged price
@@ -279,6 +280,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Consolidate:** car_label from vehicle_role().label(); VehicleRole::display_class() for the app; sizes from car.model.body; a test that only Through labels as "passing through".
 - **Size / risk:** S / low. **Planned: Step 8.2 / #4** (these readers were not migrated).
 - **DONE (sim side) [r37-traffic]** (9bc1ef1b): `car_label` says 'passing through' only for `VehicleRole::Through`; `VehicleRole::display_class()` (`DisplayClass`) for the app. LEFT: the app readers (lane 5), insight.rs trip_kind (lane 3), drivers.rs `pro` (would change driver profiles; todo.md).
+- **DONE [r37-app]** (71f35bb2 (app readers): nd_app vehicle_kind.rs (class from vehicle_role, size from the body); report/history count by role, report.traffic.by_role. Sim car_label filed for lane 4).
 
 <a id="21"></a>
 ### 21. "Heavy vehicle" means cargo.is_some()
@@ -302,6 +304,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Accepted kinds differ: camera follow refuses drones, follow refuses ships, inspect has no rv/food_truck/machine. selection() reports "parked_car"/"metro_train" which no parser accepts back.
 - **Consolidate:** Selection::from_json and Selection::key from one SelectKind table; all commands use it.
 - **Size / risk:** M / low. **Partly planned: Step 11.2 / #42** (remote parsers not named).
+- **DONE [r37-app]** (30a94756: remote/select_kind.rs, the one table every command parses through).
 
 <a id="24"></a>
 ### 24. inspect and selected build the same detail twice
@@ -309,6 +312,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** inspect adds 9 building sections that `selected` and Flag-for-Claude snapshots lack; drones have two schemas; some kinds come back wrapped, some bare.
 - **Consolidate:** One detail_json(sim, sel, opts) per kind used by inspect, selected and flags.
 - **Size / risk:** S / low. **Partly planned: Step 11.1 / #22.**
+- **DONE [r37-app]** (30a94756: inspect::detail_reply used by inspect, selected and flags; one drone schema).
 
 <a id="25"></a>
 ### 25. Camera pose per kind written twice
@@ -316,6 +320,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Since the review it has drifted further: POV uses the depot bay pose and chase does not; chase puts metro-platform citizens underground and POV does not.
 - **Consolidate:** As Step 11.2: one subject(sim, sel) both cameras read.
 - **Size / risk:** M / low. **Planned: Step 11.2 / #42.**
+- **DONE [r37-app]** (a09a1ade: camera::subject read by thing_pose and chase_subject).
 
 <a id="26"></a>
 ### 26. Zone tool target encoded 4 ways
@@ -323,6 +328,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Five booleans set by hand in UI, remote tool and remote paint. `tool {kind: beach}` after an unzone keeps erasing (never clears unzone); name spellings differ.
 - **Consolidate:** One ZoneTarget enum with parse/key/label used by ToolState, Item::Zone and remote.
 - **Size / risk:** M / low. **New.**
+- **DONE [r37-app]** (f65568a7: tools::ZoneTarget with parse/key/label, set_zone).
 
 <a id="27"></a>
 ### 27. Remote report and UI copy sim thresholds; alerts disagree with the sim
@@ -330,6 +336,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Most copies agree today, but: the food-staff alert omits kitchens and restaurants (sells_food includes cooks_meals); the report recounts unemployment including builders away on out-of-town sites while serialising the sim's figure too, so one reply has two shares; the API alert fires at 15%, the committee at 10%.
 - **Consolidate:** Import HUNGRY_NOW, STARVING_DAYS, RENT_STRESS_SHARE, sells_food; add power::UNPOWERED_BELOW; use FULL_SHARE/DARK_SHARE; the alert reads e.unemployment_share() and one shared constant.
 - **Size / risk:** S / low. **Partly planned: Step 11.1 / #22** (CityAlert).
+- **DONE [r37-app]** (a38c5cff: report imports the sim's cut-offs, power::UNPOWERED_BELOW, sells_food, Economy::HIGH_UNEMPLOYMENT; committee side filed for lane 3).
 
 <a id="28"></a>
 ### 28. Insight tag tables kept in step by hand
@@ -420,6 +427,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Only patchwork snaps tops so none are coplanar; the shared copy z-fights in four styles. Three tyre stacks.
 - **Consolidate:** One plane-safe scrap heap with a materials argument; all tyres call kit::tyres.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (4594e57e: parts::scrap_heap (plane-safe) with a materials argument; tyres via kit::tyres).
 
 <a id="40"></a>
 ### 40. Units-per-container constant 40 vs 25/50
@@ -475,6 +483,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** On generated maps tile and map-edge names call +y north; everything else calls -y north.
 - **Consolidate:** One geom::compass8(dir); Harvey decides whether generated-map tile names change.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (3138c8f0: geom::compass8/bearing_deg; generated-map tile names left for Harvey).
 
 <a id="47"></a>
 ### 47. Road piece "level" worded two ways in one reply
@@ -482,6 +491,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** inspect returns "ground" and "embankment" for the same piece; the heights block is built twice.
 - **Consolidate:** Use road_select::level and build the heights once.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (30a94756: road_select::level in both blocks, heights built once).
 
 <a id="48"></a>
 ### 48. Vehicle and ship dimensions copied across crates
@@ -489,6 +499,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Yacht 18x5 m in the sim but 22x6 in the mesh table; ship pick widths 1-2 m wider than Ship::beam_of; every semi framed and parked as 16.5 m though drawn at 11.4 or 16.8; car outline widths guessed from bus/cargo. The pick box test is pasted six times.
 - **Consolidate:** Ship::length_of/beam_of, BodyType::length(boxed) and Rv::size in nd_sim as the only tables; one in_box pick helper (fits the SelectKind table).
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (a546a122 and 45141864: selection::in_box, Ship::beam_of picks, rv_size, vehicles::model_length; yacht mesh size filed).
 
 <a id="49"></a>
 ### 49. Tree species, size and tint rules spread over 5 places
@@ -521,6 +532,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Fire engines, police cars and ambulances are hand-built box meshes with no LOD. Two light bars differ in colour, strength and flash rate (5 vs 3 per second).
 - **Consolidate:** Emergency BodyTypes drawn through VehicleRender; one LightBar (S on its own).
 - **Size / risk:** L / medium. **New.**
+- **DONE [r37-app]** (3e86769d (light bar only): emergency::flash_on and lens colours shared with convoys; bodies via VehicleRender left).
 
 <a id="53"></a>
 ### 53. Building sites and ground clean-ups are two contract systems
@@ -721,12 +733,14 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Places:** `render/daylight.rs:73, 112-154`; `render/climate.rs:226-228, 414-415`; `render/haze.rs:158-159`; `render/grime.rs:198-199`; `render/plot_hover.rs:285-286`; `render/observatory.rs:209`; `render/solar.rs:76`; `audio/listen.rs:160-162`.
 - **Consolidate:** A SunNow resource computed once a frame.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (64832bbe: daylight::day_share and Lighting::shown_day_fraction).
 
 <a id="79"></a>
 ### 79. Layer colour ramps hand-written beside overlay::ramp
 - **Places:** `render/hunger_layer.rs:29-35`; `render/pt_layers.rs:536-542, 652-662`; `render/nights.rs:20-29`; `nd_procgen/src/overlay.rs:27-28`.
 - **Consolidate:** overlay::ramp with named stop tables.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (64832bbe: overlay::ramp public, layers as stop tables).
 
 <a id="80"></a>
 ### 80. Gravel and dirt track rules restated as prose
@@ -734,6 +748,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Limits and lists typed by hand; the UI omits tow trucks.
 - **Consolidate:** WaySurface::rules() in nd_sim that both format.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (286632b2: remote::offroad rule wording from the sim).
 
 <a id="81"></a>
 ### 81. Tool facts in three hand-synced tables
@@ -741,6 +756,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** The API error text omits district.
 - **Consolidate:** One row per Tool.
 - **Size / risk:** S / low. **Planned: Step 11.3 / #43.**
+- **DONE [r37-app]** (cdca04b6: Tool::row).
 
 <a id="82"></a>
 ### 82. Walk camera re-implements the viaduct column rule
@@ -753,6 +769,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Places:** `nd_app/src/tools/buildings.rs:210-211`; `world/water/docks.rs:43-44`; `world/water/dock_access.rs:121-122`; `world/airports.rs:436-437`; `rail/facility.rs:212-214`; `rail/mod.rs:53`.
 - **Consolidate:** World::fuses_to_street(probe); the dock preview reads the stub from plan_port.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (3138c8f0: rail::fuses_to_street).
 
 <a id="84"></a>
 ### 84. Builder fleet colour fallback hashed two ways
@@ -760,6 +777,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Only matters for closed or corp-owned contractors; yard lorries and site vans can differ.
 - **Consolidate:** fleet_colour_or_default(bid).
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (c991bec2: World::fleet_colour_or_default).
 
 <a id="85"></a>
 ### 85. "Loud venue at night" written twice
@@ -850,12 +868,14 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Plan rows print $2B as "$2000.0M" and small sums as "$0k"; Sample.riders/crime never read; LOT_Y declared twice.
 - **Consolidate:** nd_sim::fmt re-exported by the app; drop the dead sample fields; decal heights in depth.rs.
 - **Size / risk:** S / low. **New.**
+- **DONE [r37-app]** (45141864: nd_sim::fmt (money, thousands); LOT_Y/PAVE_Y in depth.rs; committee sample ring left for lane 3).
 
 <a id="97"></a>
 ### 97. ND_* switches and leftover comparison or dead code
 - **Places:** 22 `env::var("ND_*")` reads in nd_app/render (e.g. `render/vehicles.rs:66-71`, `far_lod.rs:58`, `landscape.rs:217`); `nd_procgen/src/terrain/heightfield.rs:703-723` (PROBE_STREET_HOLD_MODE atomic in a hot path); `terrain/earthworks.rs:77-83`; `terrain/rocks.rs:313-315` (rock_spots, no callers); `trees.rs:532-535` (round_crown_base); `props.rs:1-13` stale doc; `terrain/mod.rs:137-160`.
 - **Consolidate:** DebugSettings resource; delete finished comparison switches and dead functions.
 - **Size / risk:** S / low. **Planned: Step 10.1 / #44** (procgen dead code is new).
+- **DONE [r37-app]** (826e3ec9 (part): ND_CAR_POSE deleted; DebugSettings and the rest filed).
 
 <a id="98"></a>
 ### 98. Test town builders and family sweep loops copied

@@ -51,6 +51,13 @@ pub const FUSE_RAIL: f32 = 40.0;
 pub const FUSE_ROAD: f32 = 40.0;
 /// A fused road must lie this close to the facility's road edge.
 pub const ROAD_EDGE_FUSE: f32 = 14.0;
+
+/// [r37-app] (audit 83) The one "fuses to a street" test: a station's,
+/// dock's or airport's road edge, probed at `probe` (its front edge moved
+/// out by `ROAD_GAP`), joins an existing street within `ROAD_EDGE_FUSE`.
+pub fn fuses_to_street(roads: &RoadNetwork, probe: Vec2) -> bool {
+    roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= ROAD_EDGE_FUSE)
+}
 /// From the footprint edge to the track centreline.
 pub const RAIL_GAP: f32 = 6.0;
 /// From the footprint edge to a 1+1 street's centreline (lane, shoulder, pavement).

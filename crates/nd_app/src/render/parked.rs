@@ -69,7 +69,7 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         // [boot] An orange clamp on the front wheel on the street side.
         let clamp = spot.booted.then(|| {
             let (mesh, mat) = pr.clamp.get_or_insert_with(|| (meshes.add(clamp_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.45, 0.02), emissive: LinearRgba::rgb(0.9, 0.3, 0.0), perceptual_roughness: 0.5, ..default() }))).clone();
-            let len = nd_procgen::vehicles::body_length(car.model.body);
+            let len = nd_procgen::vehicles::model_length(&car.model);
             let ax = len * 0.5 - 0.85;
             let (h, p) = (spot.heading, spot.pos);
             let left = SVec2::new(-h.sin(), h.cos());

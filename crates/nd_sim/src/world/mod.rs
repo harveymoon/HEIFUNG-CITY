@@ -423,7 +423,7 @@ pub use transit_report::{CommuteChoice, CommuteOption, RidershipReport};
 mod tourism;
 mod trips;
 /// [r26-traffic] The mode choice's query and options, for probes.
-pub use trips::{ModeOption, ModePlan, TripQuery};
+pub use trips::{ModeOption, ModePlan, TripQuery, RENT_STRESS_SHARE};
 pub(crate) mod water;
 pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;

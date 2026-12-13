@@ -25,35 +25,81 @@ impl Tool {
     /// Toolbar order, which is also the digit hotkey order (1 to 9).
     pub const ALL: [Tool; 9] = [Tool::Inspect, Tool::Road, Tool::Zone, Tool::Edit, Tool::Bulldoze, Tool::Buildings, Tool::Transit, Tool::Rail, Tool::District];
 
-    /// The name on the toolbar button.
-    pub fn label(self) -> &'static str {
+    /// [r37-app] (audit 81) Every fact about a tool in one row: the name
+    /// on its button, its API key and aliases, and its letter hotkey (the
+    /// digit is its place in `ALL`). Edit has no letter: Q and E turn the
+    /// camera.
+    pub fn row(self) -> ToolRow {
+        let r = |label, key, aliases, letter| ToolRow { label, key, aliases, letter };
         match self {
-            Tool::Inspect => "Inspect",
-            Tool::Road => "Road",
-            Tool::Zone => "Zone",
-            Tool::Edit => "Edit",
-            Tool::Bulldoze => "Bulldoze",
-            Tool::Buildings => "Buildings",
-            Tool::Transit => "Buses",
-            Tool::Rail => "Rail",
-            Tool::District => "Districts",
+            Tool::Inspect => r("Inspect", "inspect", &[], Some(('I', KeyCode::KeyI))),
+            Tool::Road => r("Road", "road", &[], Some(('R', KeyCode::KeyR))),
+            Tool::Zone => r("Zone", "zone", &[], Some(('Z', KeyCode::KeyZ))),
+            Tool::Edit => r("Edit", "edit", &[], None),
+            Tool::Bulldoze => r("Bulldoze", "bulldoze", &[], Some(('B', KeyCode::KeyB))),
+            Tool::Buildings => r("Buildings", "buildings", &["building", "power", "services"], Some(('N', KeyCode::KeyN))),
+            Tool::Transit => r("Buses", "transit", &["bus", "buses"], Some(('T', KeyCode::KeyT))),
+            Tool::Rail => r("Rail", "rail", &[], Some(('Y', KeyCode::KeyY))),
+            Tool::District => r("Districts", "district", &["districts"], None),
         }
     }
 
+    /// The name on the toolbar button.
+    pub fn label(self) -> &'static str {
+        self.row().label
+    }
+
+    /// The API's key for it.
+    pub fn key(self) -> &'static str {
+        self.row().key
+    }
+
+    /// The tool named `s` (its key or an alias).
+    pub fn parse(s: &str) -> Option<Tool> {
+        let s = s.trim().to_ascii_lowercase();
+        Tool::ALL.into_iter().find(|t| t.key() == s || t.row().aliases.contains(&s.as_str()))
+    }
+
+    /// Its digit key (1 to 9: its place on the toolbar).
+    pub fn digit(self) -> usize {
+        Tool::ALL.iter().position(|t| *t == self).unwrap_or(0) + 1
+    }
+
     /// The keys that pick the tool (see `tool_hotkeys`), shown under the
-    /// button. Edit has no letter: Q and E turn the camera.
-    pub fn hotkey(self) -> &'static str {
-        match self {
-            Tool::Inspect => "1 / I",
-            Tool::Road => "2 / R",
-            Tool::Zone => "3 / Z",
-            Tool::Edit => "4",
-            Tool::Bulldoze => "5 / B",
-            Tool::Buildings => "6 / N",
-            Tool::Transit => "7 / T",
-            Tool::Rail => "8 / Y",
-            Tool::District => "9",
+    /// button.
+    pub fn hotkey(self) -> String {
+        match self.row().letter {
+            Some((c, _)) => format!("{} / {c}", self.digit()),
+            None => self.digit().to_string(),
         }
+    }
+}
+
+/// [r37-app] (audit 81) One tool's facts (`Tool::row`).
+pub struct ToolRow {
+    pub label: &'static str,
+    pub key: &'static str,
+    pub aliases: &'static [&'static str],
+    pub letter: Option<(char, KeyCode)>,
+}
+
+#[cfg(test)]
+mod tool_row_tests {
+    use super::*;
+
+    /// Every tool parses back from its key, and the hotkeys read as they did.
+    #[test]
+    fn tool_rows_round_trip() {
+        for t in Tool::ALL {
+            assert_eq!(Tool::parse(t.key()), Some(t));
+            for a in t.row().aliases {
+                assert_eq!(Tool::parse(a), Some(t));
+            }
+        }
+        assert_eq!(Tool::Inspect.hotkey(), "1 / I");
+        assert_eq!(Tool::Edit.hotkey(), "4");
+        assert_eq!(Tool::District.hotkey(), "9");
+        assert_eq!(Tool::parse("power"), Some(Tool::Buildings));
     }
 }
 

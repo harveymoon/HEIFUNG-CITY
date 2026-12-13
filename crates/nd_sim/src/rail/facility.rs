@@ -13,6 +13,28 @@ pub enum RailFacility {
 }
 
 impl RailFacility {
+    pub const ALL: [RailFacility; 3] = [RailFacility::Station, RailFacility::FreightYard, RailFacility::Central];
+
+    /// [r37-app] (audit 11) The one key the remote API, the tools and
+    /// `Placeable::parse` use for it.
+    pub fn key(self) -> &'static str {
+        match self {
+            RailFacility::Station => "station",
+            RailFacility::FreightYard => "freight_yard",
+            RailFacility::Central => "central_station",
+        }
+    }
+
+    /// [r37-app] (audit 11) The key back, with its aliases.
+    pub fn from_key(s: &str) -> Option<RailFacility> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "station" => Some(RailFacility::Station),
+            "freight_yard" | "yard" => Some(RailFacility::FreightYard),
+            "central_station" | "central" | "main_station" => Some(RailFacility::Central),
+            _ => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             RailFacility::Station => "railway station",
@@ -210,10 +232,8 @@ impl Facility {
         if rail_fused {
             // A street already along the road side counts too.
             let mid = f.front_mid() - f.inward() * ROAD_GAP;
-            if let Some((_, _, q)) = roads.nearest_street(mid) {
-                if q.distance(mid) <= ROAD_EDGE_FUSE {
-                    road_fused = true;
-                }
+            if fuses_to_street(roads, mid) {
+                road_fused = true;
             }
         }
         (f, rail_fused, road_fused)

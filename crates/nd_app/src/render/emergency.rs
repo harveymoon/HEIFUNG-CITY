@@ -173,8 +173,7 @@ fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMateria
     let paint_of = |materials: &mut Assets<StandardMaterial>, c: [f32; 3], metal: f32| materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.35, metallic: metal, ..default() });
     let paint = [paint_of(materials, [0.55, 0.03, 0.02], 0.4), paint_of(materials, [0.95, 0.95, 0.97], 0.3), paint_of(materials, [0.9, 0.9, 0.86], 0.2)];
     let light = |materials: &mut Assets<StandardMaterial>, c: [f32; 3]| materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), emissive: LinearRgba::rgb(c[0] * 6.0, c[1] * 6.0, c[2] * 6.0), unlit: true, ..default() });
-    let red = [3.0, 0.15, 0.1];
-    let blue = [0.15, 0.4, 3.2];
+    let (red, blue) = (LIGHT_RED, LIGHT_BLUE);
     let amber = [3.0, 1.6, 0.2];
     let whitel = [2.6, 2.6, 2.6];
     let light_a = [light(materials, red), light(materials, red), light(materials, red)];
@@ -387,7 +386,7 @@ pub(super) fn sync_emergency(
         };
         let y = ground + 0.05 + if lifted.unit == Some(*uid) { super::SELECTED_LIFT } else { 0.0 };
         // Lights and sirens: the two halves of the bar alternate.
-        let phase = ((t * 5.0 + phase_of(*uid)) as i64) % 2 == 0;
+        let phase = flash_on(t, *uid);
         for (i, e) in ents.iter().enumerate() {
             if let Ok((mut tf, mut vis, depth)) = q.get_mut(*e) {
                 tf.translation = Vec3::new(pos.x, y, pos.y);
@@ -574,6 +573,19 @@ fn pose_rig(rig: &Rig, pose: &LadderPose, parts: &mut Query<&mut Transform, (Wit
             tf.scale = Vec3::new(1.0, 0.05 + 0.75 * pose.outriggers, 1.0);
         }
     }
+}
+
+/// [r37-app] (audit 52) The one light bar: its lenses' colours and how
+/// fast the halves alternate, for the units and the convoys' police cars.
+pub(super) const LIGHT_RED: [f32; 3] = [3.0, 0.15, 0.1];
+pub(super) const LIGHT_BLUE: [f32; 3] = [0.15, 0.4, 3.2];
+/// Half-flashes a second.
+pub(super) const FLASH_RATE: f32 = 5.0;
+
+/// Whether the first (red) half of `id`'s light bar is lit at scene time
+/// `t`, each bar on its own phase.
+pub(super) fn flash_on<T: Hash>(t: f32, id: T) -> bool {
+    ((t * FLASH_RATE + phase_of(id)) as i64) % 2 == 0
 }
 
 /// A stable phase in `0..1` per thing, so lights and flames do not beat in step.

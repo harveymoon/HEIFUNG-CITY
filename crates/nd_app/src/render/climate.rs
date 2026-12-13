@@ -197,8 +197,7 @@ fn particle_block(snow: bool) -> Mesh {
 /// Daylight on unlit particles: full by day, dim at night (the city's
 /// glow still catches them a little).
 fn daylight(w: &World, lighting: &Lighting) -> f32 {
-    let elev = super::daylight::sun_elev(w, lighting);
-    0.22 + 0.78 * smoothstep(-0.12, 0.3, elev)
+    0.22 + 0.78 * super::daylight::day_share(w, lighting)
 }
 
 #[allow(clippy::too_many_arguments)]

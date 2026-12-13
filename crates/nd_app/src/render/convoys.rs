@@ -20,7 +20,12 @@ pub(super) struct ConvoyRender {
 
 fn bar_mesh(red_on: bool) -> MeshData {
     let mut m = MeshData::default();
-    let (r, b) = if red_on { ([4.0, 0.15, 0.1, 1.0], [0.05, 0.08, 0.4, 1.0]) } else { ([0.4, 0.03, 0.02, 1.0], [0.15, 0.35, 4.0, 1.0]) };
+    // [r37-app] (audit 52) The units' lenses: lit, or a tenth when dark.
+    let lens = |c: [f32; 3], on: bool| {
+        let k = if on { 1.0 } else { 0.1 };
+        [c[0] * k, c[1] * k, c[2] * k, 1.0]
+    };
+    let (r, b) = (lens(super::emergency::LIGHT_RED, red_on), lens(super::emergency::LIGHT_BLUE, !red_on));
     m.boxed(Vec3::new(-0.3, 0.0, -0.45), Vec3::new(0.5, 0.18, 0.8), 0.0, r);
     m.boxed(Vec3::new(-0.3, 0.0, 0.45), Vec3::new(0.5, 0.18, 0.8), 0.0, b);
     m
@@ -55,7 +60,7 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
     let [red, blue] = cr.bars.clone().unwrap();
     let guard_mesh = cr.guard.clone().unwrap();
     let f = sim.frac();
-    let flash = (time.elapsed_secs() * 3.0) as i64 % 2 == 0;
+    let t = time.elapsed_secs();
     // Light bars on the police cars leading a convoy.
     let police: Vec<CarId> = w.estate.convoys.iter().filter_map(|c| c.police).filter(|p| w.traffic.cars.contains_key(*p)).collect();
     let stale: Vec<CarId> = cr.lit.keys().copied().filter(|c| !police.contains(c) || sim.full_rebuild).collect();
@@ -68,7 +73,7 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
         let car = &w.traffic.cars[id];
         let mut pose = car_pose(car, f, w);
         pose.translation.y += 1.55;
-        let mesh = if flash { red.clone() } else { blue.clone() };
+        let mesh = if super::emergency::flash_on(t, id) { red.clone() } else { blue.clone() };
         match cr.lit.get(&id).copied() {
             Some(e) => {
                 if let Ok((mut tf, mut m)) = q.get_mut(e) {

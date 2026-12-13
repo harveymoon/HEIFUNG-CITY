@@ -585,7 +585,7 @@ impl World {
         for ((id, _), powered) in order.into_iter().zip(shares) {
             let b = &mut self.buildings[id];
             b.powered = powered;
-            if powered < 0.6 {
+            if powered < crate::power::UNPOWERED_BELOW {
                 if hourly {
                     b.unpowered_hours_today = b.unpowered_hours_today.saturating_add(1);
                 }
@@ -615,7 +615,7 @@ impl World {
         for cid in ids {
             let Some(inside) = self.citizens[cid].inside else { continue };
             let powered = self.buildings.get(inside).map_or(1.0, |b| b.powered);
-            if powered < 0.6 {
+            if powered < crate::power::UNPOWERED_BELOW {
                 let name = self.buildings[inside].name.clone();
                 let c = &mut self.citizens[cid];
                 c.mood = (c.mood - 0.012).max(0.0);

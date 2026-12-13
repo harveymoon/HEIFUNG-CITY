@@ -53,22 +53,9 @@ pub fn signed(v: f32) -> String {
     }
 }
 
-/// Money with a unit: "$950", "$12k", "$3.4M", "$1.2B" (the land and
-/// estate lines). [r19-ui3] A negative sum: "-$2.5M" (was "$-2500000").
-pub fn money(v: f64) -> String {
-    if v < 0.0 {
-        return format!("-{}", money(-v));
-    }
-    if v >= 1e9 {
-        format!("${:.1}B", v / 1e9)
-    } else if v >= 1e6 {
-        format!("${:.1}M", v / 1e6)
-    } else if v >= 1e3 {
-        format!("${:.0}k", v / 1e3)
-    } else {
-        format!("${v:.0}")
-    }
-}
+/// Money with a unit: "$950", "$12k", "$3.4M", "$1.2B" ([r37-app] audit 96:
+/// the sim's one copy).
+pub use nd_sim::fmt::money;
 
 /// [r19-ui] A whole number with thousands separators: 5373744 → "5,373,744".
 pub fn thousands(x: f64) -> String {

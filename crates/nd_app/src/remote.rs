@@ -20,7 +20,7 @@
 /// [airport] Airports: the list, placing one, the inspector card.
 mod airports;
 /// [r34-offroad] Gravel roads, dirt tracks and the military base.
-mod offroad;
+pub(crate) mod offroad;
 mod audio;
 mod ctx;
 mod dispatch;
@@ -47,6 +47,8 @@ mod files;
 mod flags;
 mod incidents;
 mod inspect;
+// [r37-app] (audit 23) The one table of selection kinds.
+mod select_kind;
 /// [insight] History, replays and the read-only dump.
 mod insight;
 mod look;

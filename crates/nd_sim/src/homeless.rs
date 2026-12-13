@@ -666,7 +666,7 @@ impl World {
             let members = self.households.get(hid).map(|h| h.members.clone()).unwrap_or_default();
             for m in members {
                 let Some(c) = self.citizens.get(m) else { continue };
-                if c.satiety < 0.3 {
+                if c.satiety < crate::world::food_need::HUNGRY_NOW {
                     // [ledger] A meal at the kitchen, bought in from outside.
                     if let Some(p) = self.households.get(hid).map(|h| h.money.clamp(0.0, MEAL_COST)) {
                         self.transfer(crate::bank::Account::Household(hid), crate::bank::Account::Outside, p, crate::bank::Kind::Shopping);

@@ -17,9 +17,9 @@ pub(super) fn tracks(_cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "tracks": list,
         "muddy": w.tracks_muddy(),
         "rules": {
-            "gravel_limit_kmh": 40, "dirt_limit_kmh": 25,
-            "who": "off-road vehicles only (4x4s, pickups, SUVs, tippers, flatbeds, mixers, tow trucks, emergency and military vehicles); other vehicles only to or from a place on one, weighed x4",
-            "zoning": "parcels fronting only tracks: homes, industry and parks; never in an upmarket district (Founders' Campus, Afterglow Mile, Empire District, Neo-Tokyo Heights, Promenade)",
+            "gravel_limit_kmh": limit_kmh(WaySurface::Gravel), "dirt_limit_kmh": limit_kmh(WaySurface::Dirt),
+            "who": format!("off-road vehicles only ({}); other vehicles only to or from a place on one, weighed x4", who_drives_tracks()),
+            "zoning": format!("parcels fronting only tracks: {}; never in an upmarket district ({})", track_uses(), upmarket_districts()),
             "land": format!("land value -{:.2} within {:.0} m; lots capped at {:.2} (Low tier)", nd_sim::world::tracks::TRACK_VALUE_HIT, nd_sim::world::tracks::TRACK_VALUE_REACH, nd_sim::world::tracks::TRACK_LOT_CAP),
             "pave_cost_per_m_lane": nd_sim::roads::PAVE_COST_PER_M_LANE,
         }
@@ -128,4 +128,45 @@ pub(super) fn military(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "flights": flights,
         "parts": parts,
     }))
+}
+
+// ── [r37-app] (audit 80) the track rules, worded from the sim's own ──────
+
+/// A track's limit in km/h (`WaySurface::speed_limit`).
+pub fn limit_kmh(s: WaySurface) -> f32 {
+    s.speed_limit().map_or(0.0, |v| (v * 3.6).round())
+}
+
+/// The bodies `vehicle::offroad_capable` lets on a track, and the fleets.
+pub fn who_drives_tracks() -> String {
+    let mut v: Vec<String> = nd_sim::BodyType::ALL.iter().filter(|b| nd_sim::vehicle::offroad_capable(nd_sim::vehicle::VehicleRole::Private, **b)).map(|b| b.label().replace('_', " ")).collect();
+    v.push("emergency and military vehicles".into());
+    v.join(", ")
+}
+
+/// The land uses that may front only tracks (`LandUse::fronts_tracks`).
+pub fn track_uses() -> String {
+    [nd_sim::LandUse::Residential, nd_sim::LandUse::Commercial, nd_sim::LandUse::Industrial, nd_sim::LandUse::Civic, nd_sim::LandUse::Park].iter().filter(|l| l.fronts_tracks()).map(|l| l.label()).collect::<Vec<_>>().join(", ")
+}
+
+/// The districts no track lot zones in (`Story::upmarket`).
+pub fn upmarket_districts() -> String {
+    nd_sim::stories::Story::ALL.iter().filter(|s| s.upmarket()).map(|s| s.label()).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r37-app] (audit 80) The wording follows the sim: the limits, the
+    /// tow truck (the hand-typed UI text left it out), the upmarket list.
+    #[test]
+    fn track_rules_come_from_the_sim() {
+        assert_eq!(limit_kmh(WaySurface::Gravel), 40.0);
+        assert_eq!(limit_kmh(WaySurface::Dirt), 25.0);
+        assert!(who_drives_tracks().contains("tow"), "{}", who_drives_tracks());
+        for s in nd_sim::stories::Story::ALL.iter().filter(|s| s.upmarket()) {
+            assert!(upmarket_districts().contains(s.label()));
+        }
+    }
 }

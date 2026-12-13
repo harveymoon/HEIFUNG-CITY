@@ -646,7 +646,7 @@ fn person_cell(r: &PersonRow, c: PersonCol) -> (String, Color32) {
             } else if r.hungry_days > 0 {
                 (format!("hungry {}d", r.hungry_days), super::theme::AMBER)
             } else {
-                (format!("fed {:.0}%", r.satiety * 100.0), if r.satiety < 0.3 { super::theme::AMBER } else { IVORY })
+                (format!("fed {:.0}%", r.satiety * 100.0), if r.satiety < nd_sim::world::food_need::HUNGRY_NOW { super::theme::AMBER } else { IVORY })
             }
         }
         PersonCol::Commute => (r.commute.map_or("-".into(), |m| m.key().into()), Color32::from_gray(200)),

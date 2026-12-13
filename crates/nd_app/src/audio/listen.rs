@@ -158,7 +158,7 @@ pub fn surroundings(w: &nd_sim::World, lighting: &Lighting, underground: bool, e
 /// or the View window's hour when it does not follow the clock).
 /// [r36-light2] From the drawn sun's height (`render::sun_elev`).
 fn daylight(w: &nd_sim::World, lighting: &Lighting) -> f32 {
-    nd_audio::dsp::smoothstep(-0.12, 0.30, crate::render::sun_elev(w, lighting))
+    crate::render::day_share(w, lighting)
 }
 
 #[cfg(test)]

@@ -195,13 +195,13 @@ impl History {
 
     fn push_hourly(&mut self, w: &World) {
         let (mut cars, mut trucks, mut buses) = (0u32, 0u32, 0u32);
-        for car in w.traffic.cars.values() {
-            if car.bus.is_some() {
-                buses += 1;
-            } else if car.cargo.is_some() {
-                trucks += 1;
-            } else {
-                cars += 1;
+        // [r37-app] (audit 20) By the sim's role, as the report counts.
+        for id in w.traffic.cars.keys() {
+            match w.vehicle_role(id) {
+                nd_sim::vehicle::VehicleRole::Bus => buses += 1,
+                nd_sim::vehicle::VehicleRole::Lorry => trucks += 1,
+                _ if crate::vehicle_kind::is_private(w, id) => cars += 1,
+                _ => {}
             }
         }
         let row = vec![

@@ -18,10 +18,7 @@ use nd_sim::rng_for;
 use rand::Rng;
 use std::f32::consts::TAU;
 
-/// Height of the pavement surface (as the street generator lays it).
-pub const PAVE_Y: f32 = 0.155;
-/// Height of a lot's ground.
-pub const LOT_Y: f32 = 0.04;
+use crate::depth::{LOT_Y, PAVE_Y};
 
 /// A frame on the ground: `along` the kerb, `out` towards the street.
 #[derive(Clone, Copy)]
@@ -294,6 +291,12 @@ fn side_quad(f: &Frame, v: f32, u0: f32, u1: f32, y0: f32, y1: f32) -> [Vec3; 4]
 /// An RV (camper) or an old van someone lives in, parked at `p` facing
 /// `heading`: rust, a cracked windscreen covered in cardboard, curtains,
 /// a blue tarp over the roof and a chair on the pavement side.
+/// [r37-app] (audit 48) A camper's or old van's length, width and height
+/// as drawn (the pick box reads it too).
+pub fn rv_size(camper: bool) -> (f32, f32, f32) {
+    if camper { (7.0, 2.4, 2.9) } else { (5.2, 2.0, 2.2) }
+}
+
 pub fn rv(p: Vec2, heading: f32, camper: bool, seed: u64, pal: &Palette) -> Geometry {
     rv_kept(p, heading, camper, seed, false, pal)
 }
@@ -310,7 +313,7 @@ pub fn rv_kept(p: Vec2, heading: f32, camper: bool, seed: u64, abandoned: bool, 
     let yaw = f.yaw();
     let body = mix(pick(&mut rng, &pal.car_colors), [0.75, 0.72, 0.66], if camper { 0.75 } else { 0.35 });
     let body = if abandoned { mul(mix(body, [0.35, 0.3, 0.25], 0.4), 0.7) } else { body };
-    let (len, w, h) = if camper { (7.0, 2.4, 2.9) } else { (5.2, 2.0, 2.2) };
+    let (len, w, h) = rv_size(camper);
     // [r20-scene] (PD6) A rounded shell lofted from cross-sections (round
     // roof edges, a rounded tail, a raked windscreen down to a short
     // bonnet; on a camper the bunk over the cab), turned tyres with rims in

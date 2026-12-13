@@ -31,12 +31,8 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
     }
     let (id, note) = match kind.as_str() {
-        "station" | "freight_yard" | "yard" | "central_station" | "central" | "main_station" => {
-            let fac = match kind.as_str() {
-                "station" => RailFacility::Station,
-                "freight_yard" | "yard" => RailFacility::FreightYard,
-                _ => RailFacility::Central,
-            };
+        other if RailFacility::from_key(other).is_some() => {
+            let fac = RailFacility::from_key(other).expect("matched on is_some");
             let id = w.place_rail_facility(fac, p)?;
             let link = w.buildings.get(id).and_then(|b| b.rail.as_ref()).map(|l| (l.rail_connected, l.road_connected));
             let note = match link {
@@ -55,12 +51,10 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         // [tolls] Across the road at the point: not a building.
         other if nd_sim::tolls::TollSize::from_key(other).is_some() => {
             let size = nd_sim::tolls::TollSize::from_key(other).expect("matched on is_some");
+            let before = w.economy.treasury;
             let id = w.place_toll(p, size)?;
             let row = w.tolls.get(id).map(|b| taxes::booth_row(w, b)).unwrap_or(Value::Null);
-            // [toll-fit] Priced by the lanes of its road.
-            let lanes = w.tolls.get(id).map_or(2, |b| b.paid_lanes);
-            let upkeep = w.tolls.get(id).map_or(size.upkeep_per_day(), |b| b.upkeep_per_day());
-            let note = format!("{} across {lanes} lanes built for {:.0}; {:.0}/day; toll {:.1} (lorries double)", size.label(), size.cost_for(lanes), upkeep, size.default_price());
+            let note = crate::tools::buildings::toll_note(w, id, before - w.economy.treasury);
             ctx.tools.status = note.clone();
             return Ok(json!({ "toll": id, "message": note, "row": row, "treasury": round(w.economy.treasury) }));
         }
@@ -114,20 +108,10 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             if await_wall {
                 w.await_dam_wall(id);
             }
-            // [plant-groups] What was paid, and a plant's MW on its lot and its park.
+            // [plant-groups] What was paid; [r37-app] (audit 11) worded as the Build tool words it.
             let paid = before - w.economy.treasury;
-            let note = match w.buildings.get(id).filter(|b| b.plant.is_some()) {
-                Some(b) => {
-                    let mut s = format!("{} built: {:.1} MW for {:.0}; {:.0}/day ({here})", what.label(), w.plant_capacity_mw(b), paid, w.plant_upkeep(b));
-                    if let Some(g) = w.plant_group_of(id) {
-                        s += &format!("; part of {} ({} lots)", g.name, g.members.len());
-                    }
-                    s
-                }
-                None => format!("{} built for {:.0}; {:.0}/day ({here})", what.label(), paid, what.upkeep()),
-            };
-            // [r19-qa2] A site, not built yet ([r19-civic]).
-            (id, crate::tools::buildings::site_note(w, id, note))
+            let note = crate::tools::buildings::placed_note(w, what, id, paid);
+            (id, format!("{note} ({here})"))
         }
     };
     // [r19-qa2] A site the builders cannot drive to waits: say so at once
@@ -153,13 +137,7 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
 /// tool's), parking and tolls a refusal. None: the kind checks itself
 /// (buildings, airports).
 fn check_piece(w: &nd_sim::World, kind: &str, p: SVec2) -> Option<Value> {
-    let rail = match kind {
-        "station" => Some(RailFacility::Station),
-        "freight_yard" | "yard" => Some(RailFacility::FreightYard),
-        "central_station" | "central" | "main_station" => Some(RailFacility::Central),
-        _ => None,
-    };
-    let what = rail.map(nd_sim::Placeable::Rail).or_else(|| land::dock_of(kind).map(nd_sim::Placeable::Dock));
+    let what = RailFacility::from_key(kind).map(nd_sim::Placeable::Rail).or_else(|| land::dock_of(kind).map(nd_sim::Placeable::Dock));
     if let Some(what) = what {
         return Some(match w.piece_verdict(what, p) {
             Some(Ok(note)) => json!({ "ok": true, "note": note }),

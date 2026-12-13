@@ -23,13 +23,7 @@ fn league_color(l: League) -> egui::Color32 {
     }
 }
 
-fn money(v: f64) -> String {
-    if v >= 1e9 {
-        format!("${:.1}B", v / 1e9)
-    } else {
-        format!("${:.0}M", v / 1e6)
-    }
-}
+use super::fmt::money;
 
 /// A standing building's place in `ranking` (`World::skyline_ranking`), 1
 /// for the tallest: `World::skyline_rank` on a ranking already made.

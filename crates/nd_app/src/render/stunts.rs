@@ -244,8 +244,8 @@ pub(super) fn sync_stunts(
         let car = &traffic.cars[id];
         let (p, h) = car.body_pose_at(f);
         let dir = SVec2::new(h.cos(), h.sin());
-        let truck_len = nd_procgen::vehicles::body_length(car.model.body);
-        let towed_len = nd_procgen::vehicles::body_length(model.body);
+        let truck_len = nd_procgen::vehicles::model_length(&car.model);
+        let towed_len = nd_procgen::vehicles::model_length(&model);
         let hitch = p - dir * (truck_len * 0.5 + 0.1);
         // Front wheels in the lift; the rear axle on the road behind.
         let wheelbase = (towed_len - 1.7).max(1.2);

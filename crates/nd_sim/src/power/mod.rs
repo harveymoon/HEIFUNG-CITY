@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::weather::{SiteResource, Spell, Weather};
 
+/// [r37-app] (audit 27) A building with less than this share of its power
+/// counts as unpowered: `unpowered_buildings`, its dark hours, the mood of
+/// people inside, the API's alerts and map all read it from here.
+pub const UNPOWERED_BELOW: f32 = 0.6;
+
 mod battery;
 mod dispatch;
 mod load;

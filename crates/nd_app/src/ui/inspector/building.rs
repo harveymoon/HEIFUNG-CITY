@@ -120,7 +120,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         // shops here, but those already living or working here stay.
         card::alert(ui, "Dilapidated: nobody new moves in", WARN).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
     }
-    if b.plant.is_none() && b.powered < 0.98 && b.construction.is_none() {
+    if b.plant.is_none() && b.powered < nd_sim::world::power_map::FULL_SHARE && b.construction.is_none() {
         card::alert(ui, &format!("Underpowered: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today), WARN);
     }
     // [r25-keep] (PT30-13) Standing on ground since zoned for another use.

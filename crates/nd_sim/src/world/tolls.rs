@@ -277,6 +277,23 @@ mod tests {
         assert_eq!(TollSize::OFFERED.len(), 1, "one kind of toll on offer");
     }
 
+    /// [r37-app] (audit 11) One price rule: a 4-lane booth is 6,500 and
+    /// 105 a day, the menu quotes the same rule on a two-lane road, and the
+    /// flat 4,000 / 60 list price is gone.
+    #[test]
+    fn the_toll_price_is_one_rule_by_lanes() {
+        assert_eq!(TollSize::Booth.cost_for(4), 6_500.0);
+        assert_eq!(TollSize::Booth.upkeep_for(4), 105.0);
+        let menu = crate::Placeable::Toll(TollSize::Booth);
+        assert_eq!(menu.cost(), TollSize::Booth.cost_for(tolls::QUOTE_LANES));
+        assert_eq!(menu.upkeep(), TollSize::Booth.upkeep_for(tolls::QUOTE_LANES));
+        assert_eq!(TollSize::Plaza.cost_for(2), TollSize::Plaza.cost_for(6), "the old plaza is flat");
+        for f in crate::rail::RailFacility::ALL {
+            assert_eq!(crate::rail::RailFacility::from_key(f.key()), Some(f));
+            assert_eq!(crate::Placeable::parse(f.key(), None), Some(crate::Placeable::Rail(f)));
+        }
+    }
+
     #[test]
     fn a_car_slows_through_the_booth_and_pays_the_toll() {
         let mut w = flat();
@@ -465,6 +482,6 @@ mod tests {
         w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
         w.place_toll(Vec2::new(0.0, 0.0), TollSize::Plaza).unwrap();
         w.daily_tolls();
-        assert_eq!(w.economy.ledger.today_of(Flow::TollUpkeep), -TollSize::Plaza.upkeep_per_day());
+        assert_eq!(w.economy.ledger.today_of(Flow::TollUpkeep), -TollSize::Plaza.upkeep_for(2));
     }
 }

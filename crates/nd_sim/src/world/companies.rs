@@ -449,6 +449,14 @@ impl World {
         }
     }
 
+    /// [r37-app] (audit 84) The fleet colour (a `FLEET_COLOURS` index) of
+    /// the business at `bid`, or one hashed from its id when it has none
+    /// (closed, or owned by a corp): the one fallback the yard's lorries and
+    /// its site vans share.
+    pub fn fleet_colour_or_default(&self, bid: BuildingId) -> u8 {
+        self.fleet_colour(bid).unwrap_or(crate::hash::mix(slotmap::Key::data(&bid).as_ffi(), 0xC0) as u8 % 16)
+    }
+
     /// [companies] The livery the vehicles of the business at `bid` wear:
     /// a corp's brand, else its own company's colour over `base` (the
     /// trade's livery); `None` to keep `base`.

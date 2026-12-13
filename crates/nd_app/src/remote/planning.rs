@@ -135,14 +135,12 @@ pub(super) fn project(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
 /// Only parcels that accept the use take it; the rest are listed with why.
 pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let lu_s = req_str(cmd, "land_use")?;
-    let land_use = match lu_s.trim().to_ascii_lowercase().as_str() {
+    // [r37-app] (audit 26) What it paints, as the Zone tool names it.
+    let target = match lu_s.trim().to_ascii_lowercase().as_str() {
         "none" | "unzoned" | "erase" => None,
-        // [waterfront] a public beach: a park on parcels down to the water
-        "beach" | "public_beach" | "public beach" => Some(nd_sim::LandUse::Park),
-        // [r19-nature] a nature park: the ground left as it lies
-        other if super::tool::is_nature(other) => Some(nd_sim::LandUse::Park),
-        other => Some(land_use_of(other)?),
+        other => Some(super::tool::zone_target_of(other)?),
     };
+    let land_use = target.map(|t| t.land_use());
     let w = &mut ctx.sim.world;
     let ids: Vec<usize> = if let Some(at) = opt_vec2(cmd, "at")? {
         let r = opt_f32(cmd, "radius")?.unwrap_or(ctx.tools.brush_radius).clamp(BRUSH_MIN, BRUSH_MAX * 4.0);
@@ -156,7 +154,7 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     } else {
         return Err("give at (+ radius), rect or polygon".into());
     };
-    let beach = matches!(lu_s.trim().to_ascii_lowercase().as_str(), "beach" | "public_beach" | "public beach");
+    let beach = target == Some(crate::tools::ZoneTarget::Beach);
     let refused: Vec<Value> = match land_use {
         Some(lu) => ids.iter().filter_map(|&i| (if beach { w.beach_refusal(i) } else { w.parcel_refusal(i, Some(lu)) }).map(|why| json!({ "parcel": i, "center": v2(w.parcels.parcels[i].center), "why": why, "ground": w.parcel_ground_note(i) }))).collect(),
         None => Vec::new(),
@@ -165,11 +163,9 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // road, past the buildable land), as the hover says at the cursor.
     // [r30-ringlots] With what lies behind it (`no_parcel_debug`).
     let none_why = if ids.is_empty() { opt_vec2(cmd, "at")?.and_then(|at| w.no_parcel_debug(at)) } else { None };
-    let nature = super::tool::is_nature(lu_s);
+    let park = target.and_then(|t| t.park_sub_zone());
     let industry = match opt_str(cmd, "industry")? {
-        _ if beach => Some(nd_sim::shore::BEACH_SUBZONE),
-        _ if nature && super::tool::is_national(lu_s) => Some(nd_sim::wild::NATIONAL_SUBZONE),
-        _ if nature => Some(nd_sim::nature_park::NATURE_SUBZONE),
+        _ if park.is_some() => park,
         // [r4-leisure] commercial land's sub-zone: auto, neighbourhood,
         // retail, offices or leisure
         _ if land_use.is_some_and(|l| l.is_commercial()) => match opt_str(cmd, "sub_zone")? {

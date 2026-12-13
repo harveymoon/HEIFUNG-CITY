@@ -16,9 +16,7 @@ pub fn pick(w: &World, p: SVec2, f: f32) -> Option<BoatId> {
         .filter_map(|(id, b)| {
             let (c, d) = b.drawn(f);
             let (len, beam) = b.kind.size();
-            let rel = p - c;
-            let (along, across) = (rel.dot(d).abs(), rel.perp_dot(d).abs());
-            (along <= len * 0.5 + 1.5 && across <= beam * 0.5 + 1.5).then_some((rel.length(), id))
+            crate::selection::in_box(p, c, d, len, beam, (1.5, 1.5)).map(|(dist, _)| (dist, id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id)

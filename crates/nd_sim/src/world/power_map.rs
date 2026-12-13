@@ -15,8 +15,8 @@ use crate::buildings::Tier;
 
 /// A share of power at or above this reads as full.
 pub const FULL_SHARE: f32 = 0.98;
-/// Under this a building reads as dark (the sim counts under 0.6 as
-/// unpowered; the one building at the edge of a shortfall gets the
+/// Under this a building reads as dark (the sim counts under
+/// `power::UNPOWERED_BELOW` as unpowered; the one building at the edge of a shortfall gets the
 /// remainder, anything from 0 to 1).
 pub const DARK_SHARE: f32 = 0.05;
 

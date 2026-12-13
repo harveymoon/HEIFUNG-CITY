@@ -380,7 +380,7 @@ pub(super) fn update_window_lights(
         // A power cut is instant; otherwise ease over, at this building's
         // own pace (12..44 of 255 a turn), so lights come on and go off a
         // few windows at a time.
-        if first || dark || (target == 0 && b.powered < 0.05) {
+        if first || dark || (target == 0 && b.powered < nd_sim::world::power_map::DARK_SHARE) {
             *cur = target;
         } else {
             let pace = 12 + (bh >> 8) % 33;

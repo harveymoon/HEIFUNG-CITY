@@ -63,13 +63,6 @@ pub(super) fn hitch_transform(pivot: f32, hitch: f32) -> Transform {
     Transform::from_translation(k - r * k).with_rotation(r)
 }
 
-/// [r31-vehicles] (PT31-4) `ND_CAR_POSE=0` draws the old way (the body
-/// turned about its middle along the path's tangent), for comparisons.
-pub(super) fn steering_model_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ND_CAR_POSE").map_or(true, |v| v != "0"))
-}
-
 #[derive(Clone)]
 pub(super) struct NearMeshes {
     /// [r18-detail] The body with its wheels in place (parked, standing).
@@ -169,7 +162,7 @@ impl VariantMeshes {
     /// lamps, and for an articulated one the trailer's body and lamps as
     /// their children (`[body, lights]`, the trailer's pair).
     pub(super) fn spawn_road(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, glow: Handle<StandardMaterial>, body_b: impl Bundle, lights_b: impl Bundle) -> ([Entity; 2], Option<[Entity; 2]>) {
-        let Some(a) = self.art.as_ref().filter(|_| steering_model_on()) else {
+        let Some(a) = self.art.as_ref() else {
             let body = self.spawn_body_rolling(commands, paint, body_b);
             let lights = self.spawn_lights(commands, glow, lights_b);
             return ([body, lights], None);
@@ -738,7 +731,7 @@ pub(super) fn sync_cars(
         // or in a show): posed by the steering model, the rear axle
         // following the front through the turn.
         let mut lean = 0.0;
-        let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none() && steering_model_on();
+        let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none();
         match (road, vr.gears.get(id).copied()) {
             (true, Some((gear, bike))) => {
                 let fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);

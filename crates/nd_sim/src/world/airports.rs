@@ -226,7 +226,7 @@ impl World {
                         let lim = ap::terrain_limit(out);
                         let rise = land.height(q) - level;
                         if rise > lim && blocked.is_none() {
-                            blocked = Some((rise - lim, format!("a hill rises {:.0} m too close under the glide path {:.0} m off the runway's {} end (at most {:.0} m there)", rise - lim, out, end_name(a.along * s), lim)));
+                            blocked = Some((rise - lim, format!("a hill rises {:.0} m too close under the glide path {:.0} m off the runway's {} end (at most {:.0} m there)", rise - lim, out, crate::geom::compass8(a.along * s), lim)));
                         }
                     }
                     out += 100.0;
@@ -434,7 +434,7 @@ impl World {
             AirportSize::International => format!("{n} International"),
         };
         let probe = a.front_mid() + a.across() * rail::ROAD_GAP;
-        let fused = self.roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= rail::ROAD_EDGE_FUSE);
+        let fused = rail::fuses_to_street(&self.roads, probe);
         if !fused {
             a.stub = Some(a.forecourt());
         }
@@ -1398,10 +1398,3 @@ fn edge_distance(p: Vec2, dir: Vec2) -> f32 {
     if t == f32::MAX { 0.0 } else { t.max(0.0) }
 }
 
-/// "east", "north-west", ... for the runway end `dir` points out of.
-fn end_name(dir: Vec2) -> &'static str {
-    // The sim's +y is drawn as south on the map (z down the screen).
-    const NAMES: [&str; 8] = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
-    let a = dir.y.atan2(dir.x).to_degrees().rem_euclid(360.0);
-    NAMES[(((a + 22.5) / 45.0) as usize) % 8]
-}

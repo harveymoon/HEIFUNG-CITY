@@ -374,15 +374,14 @@ pub fn assist_steer(heading: f32, lane_heading: f32, right_of_centre: f32, v: f3
 
 /// A compass bearing (degrees clockwise from north) for a sim heading.
 /// North is -y in sim axes (up the map as the orbit camera starts), east +x.
+/// [r37-app] (audit 46) `nd_sim::geom`'s one compass.
 pub fn bearing(heading: f32) -> f32 {
-    let d = Vec2::new(heading.cos(), heading.sin());
-    d.x.atan2(-d.y).to_degrees().rem_euclid(360.0)
+    nd_sim::geom::bearing_deg(nd_sim::Vec2::new(heading.cos(), heading.sin()))
 }
 
 /// The compass point for a bearing: N, NE, E, ...
 pub fn compass_point(deg: f32) -> &'static str {
-    const P: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    P[((deg.rem_euclid(360.0) + 22.5) / 45.0) as usize % 8]
+    nd_sim::geom::COMPASS8[nd_sim::geom::compass8_of(deg)].0
 }
 
 // ── the state ───────────────────────────────────────────────────────────────

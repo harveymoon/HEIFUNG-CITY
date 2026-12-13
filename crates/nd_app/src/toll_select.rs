@@ -26,10 +26,7 @@ pub fn pick(w: &World, p: SVec2) -> Option<u32> {
         .iter()
         .filter_map(|b| {
             let (c, dir, depth, wide) = footprint(w, b);
-            let d = p - c;
-            let along = d.dot(dir).abs();
-            let across = d.dot(SVec2::new(-dir.y, dir.x)).abs();
-            (along <= depth * 0.5 + 1.5 && across <= wide * 0.5 + 1.5).then(|| (d.length(), b.id))
+            crate::selection::in_box(p, c, dir, depth, wide, (1.5, 1.5)).map(|(d, _)| (d, b.id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id)

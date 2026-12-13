@@ -1297,7 +1297,12 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if let Some(p) = clear_spot(c, rng, &rooms, 3.6) {
             if spot(c, p, 3.0) {
                 let (pr, ph) = (rng.random_range(2.0..3.2), rng.random_range(1.4..2.4));
-                scrap_heap(g, c, rng, p, pr, ph);
+                // [r37-app] (audit 39) The one heap, in patched sheet.
+                crate::buildings::parts::scrap_heap(g, c, rng, p, pr, ph, |c, rng| match rng.random_range(0..4) {
+                    0 | 1 => sheet(c, rng),
+                    2 => (Tarp, mul(any(rng, &TARPS), 0.7)),
+                    _ => (Metal, mul([0.80, 0.80, 0.76], 0.7)),
+                });
                 rooms.push(R::new(p.x - 3.0, p.x + 3.0, p.y - 3.0, p.y + 3.0));
             }
         }
@@ -1321,38 +1326,6 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         fire_barrel(g, c, p);
     }
     weeds(g, c, rng, &yard_poly, 8);
-}
-
-/// A heap of scrap at lot-local `p`: bent sheet, drums, fridges, doors and
-/// tarps tipped any way, higher in the middle; each piece a few
-/// millimetre apart from the others, so no two tops share a plane. Tyres
-/// on the side.
-fn scrap_heap(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32) {
-    let f = &c.frame;
-    let n = (r * r * 1.3) as i32 + 5;
-    for k in 0..n {
-        let d = rng.random_range(0.0..r);
-        let a = rng.random_range(0.0..std::f32::consts::TAU);
-        let q = p + Vec2::new(a.cos(), a.sin()) * d;
-        let size = Vec3::new(rng.random_range(0.5..2.0), rng.random_range(0.2..1.0), rng.random_range(0.5..1.8));
-        if !spot(c, q, size.x.max(size.z) * 0.75) {
-            continue;
-        }
-        // Tops on a 2 cm grid, each piece its own 0.6 mm above it (and
-        // clear of the tyres' tops, on even centimetres).
-        let top = (1.0 - d / r) * h * rng.random_range(0.3..1.0) + size.y;
-        let y = (top / 0.02).floor() * 0.02 + 0.007 + k.min(17) as f32 * 0.0006 - size.y;
-        let (s, col) = match rng.random_range(0..4) {
-            0 | 1 => sheet(c, rng),
-            2 => (Tarp, mul(any(rng, &TARPS), 0.7)),
-            _ => (Metal, mul([0.80, 0.80, 0.76], 0.7)),
-        };
-        f.bx_yaw(g, s, q.x, y + size.y * 0.5, q.y, size, mul(col, 0.85), rng.random_range(0.0..3.0));
-    }
-    let tp = p + Vec2::new(r * 0.7, 0.0);
-    if spot(c, tp, 0.6) {
-        tyres(g, f, tp, rng.random_range(2..5));
-    }
 }
 
 /// A workshop under a lean-to: a block shed with its sign, a deep sheet

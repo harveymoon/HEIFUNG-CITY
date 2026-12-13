@@ -4,36 +4,41 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// Heap of scrap: tyres, sheet, drums and a car on top sometimes.
+/// Heap of scrap: rusted sheet, metal, tarps and dark junk, with tyres.
 pub fn scrap_pile(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32) {
+    scrap_heap(g, c, rng, p, r, h, |c, rng| match rng.random_range(0..4) {
+        0 => (Rust, c.palette.rust),
+        1 => (Metal, pick(rng, &c.palette.container_colors)),
+        2 => (Tarp, pick(rng, &c.palette.tarp_colors)),
+        _ => (Matte, DARK),
+    });
+}
+
+/// [r37-app] (audit 39) The one scrap heap at lot-local `p` (radius `r`,
+/// `h` high in the middle): pieces in `material`, tipped any way, kept
+/// inside the lot; each piece's top on a 2 cm grid plus its own 0.6 mm,
+/// so no two tops share a plane (no z-fighting), and clear of the tyres'
+/// tops on even centimetres. A stack of tyres (`kit::tyres`) on the side.
+pub fn scrap_heap<R: Rng>(g: &mut Geometry, c: &Ctx, rng: &mut R, p: Vec2, r: f32, h: f32, material: impl Fn(&Ctx, &mut R) -> (Surface, [f32; 3])) {
     let f = &c.frame;
-    let n = (r * r * 1.2) as i32 + 4;
-    for _ in 0..n {
+    let spot = |q: Vec2, m: f32| c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) >= m;
+    let n = (r * r * 1.3) as i32 + 5;
+    for k in 0..n {
         let d = rng.random_range(0.0..r);
         let a = rng.random_range(0.0..std::f32::consts::TAU);
         let q = p + Vec2::new(a.cos(), a.sin()) * d;
-        let size = Vec3::new(rng.random_range(0.5..2.2), rng.random_range(0.3..1.2), rng.random_range(0.5..2.0));
-        let y = (1.0 - d / r) * h * rng.random_range(0.3..1.0);
-        let (s, col) = match rng.random_range(0..4) {
-            0 => (Rust, c.palette.rust),
-            1 => (Metal, pick(rng, &c.palette.container_colors)),
-            2 => (Tarp, pick(rng, &c.palette.tarp_colors)),
-            _ => (Matte, DARK),
-        };
-        // Pieces near the edge of the heap can stick out past the fence.
-        if !c.inside_local(q) || distance_to_boundary(q, &c.lot_poly) < size.x.max(size.z) * 0.75 {
+        let size = Vec3::new(rng.random_range(0.5..2.0), rng.random_range(0.2..1.0), rng.random_range(0.5..1.8));
+        if !spot(q, size.x.max(size.z) * 0.75) {
             continue;
         }
-        f.bx_yaw(g, s, q.x, y + size.y * 0.5, q.y, size, mul(col, 0.8), rng.random_range(0.0..3.0));
+        let top = (1.0 - d / r) * h * rng.random_range(0.3..1.0) + size.y;
+        let y = (top / 0.02).floor() * 0.02 + 0.007 + k.min(17) as f32 * 0.0006 - size.y;
+        let (s, col) = material(c, rng);
+        f.bx_yaw(g, s, q.x, y + size.y * 0.5, q.y, size, mul(col, 0.85), rng.random_range(0.0..3.0));
     }
-    // tyre stack
-    let tp = p + Vec2::new(r * 0.6, 0.0);
-    if !c.inside_local(tp) || distance_to_boundary(tp, &c.lot_poly) < 0.6 {
-        return;
-    }
-    let w = f.to_world(tp.x, tp.y);
-    for k in 0..rng.random_range(2..6) {
-        g.part(Matte).cylinder(w, 0.45, 0.45, k as f32 * 0.25, k as f32 * 0.25 + 0.22, 10, rgba(DARK));
+    let tp = p + Vec2::new(r * 0.7, 0.0);
+    if spot(tp, 0.6) {
+        crate::buildings::kit::tyres(g, f, tp, rng.random_range(2..5));
     }
 }
 

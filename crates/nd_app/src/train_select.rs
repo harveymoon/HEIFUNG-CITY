@@ -88,11 +88,8 @@ pub fn car_poses(w: &World, sel: Selection, f: f32) -> Vec<(SVec2, f32, f32)> {
 /// How far `p` is from the centreline of a car whose body it falls on, if
 /// it falls on one: within the car's length and a little over its width.
 fn on_car(p: SVec2, centre: SVec2, heading: f32, len: f32) -> Option<f32> {
-    let fwd = SVec2::new(heading.cos(), heading.sin());
-    let d = p - centre;
-    let along = d.dot(fwd).abs();
-    let across = d.perp_dot(fwd).abs();
-    (along <= len * 0.5 + 0.8 && across <= 2.6).then_some(across)
+    // A car 2.6 m either side of its centreline at most.
+    crate::selection::in_box_heading(p, centre, heading, len, 5.2, (0.8, 0.0)).map(|(_, across)| across)
 }
 
 /// The train with a car under `p`, by its drawn pose, and how far from the
