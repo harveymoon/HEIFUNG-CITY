@@ -191,6 +191,26 @@ impl WildField {
     }
 }
 
+/// [r37-wild] How much a brush fire finds to burn on ground of wild
+/// density `density` ([`World::wild_density_at`]) and land cover `class`
+/// (a real site's; None on a generated map, read as grass), 0..1: the
+/// cover's grass, scrub or crops, more where trees stand. The one fuel
+/// rule (`World::fuel_at` adds what never burns: water, roads, built lots,
+/// fresh burnt ground).
+pub fn fuel(density: f32, class: Option<LandClass>) -> f32 {
+    use LandClass as L;
+    let base = match class.unwrap_or(L::Grass) {
+        L::Trees | L::Mangrove => 0.9,
+        L::Shrub => 0.95,
+        L::Grass | L::Unknown => 0.8,
+        L::Crops | L::Wetland | L::Moss => 0.35,
+        L::BuiltUp => 0.3,
+        L::Bare => 0.08,
+        L::Snow | L::Water => 0.0,
+    };
+    base * (0.75 + 0.25 * density.clamp(0.0, 1.0))
+}
+
 /// Why a piece of ground lost its wild trees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TreeLoss {
@@ -456,7 +476,7 @@ impl World {
     pub fn lot_wild_density(&self, id: LotId) -> f32 {
         let Some(c) = self.lots.get(id).map(|l| l.center) else { return 0.0 };
         let land = self.landscape.version();
-        let field = {
+        {
             let mut cache = self.wild_cache.lock();
             if cache.land != Some(land) {
                 *cache = WildCacheInner { land: Some(land), ..Default::default() };
@@ -466,9 +486,8 @@ impl World {
                     return d;
                 }
             }
-            cache.field.get_or_insert_with(|| std::sync::Arc::new(WildField::of(self))).clone()
-        };
-        let d = field.density_wild(c, &self.wild_site(c));
+        }
+        let d = self.wild_density_at(c);
         let mut cache = self.wild_cache.lock();
         if cache.land == Some(land) {
             // [r34-trees] (fix pass 2) Lots recut away leave their entries:
@@ -479,6 +498,26 @@ impl World {
             cache.lots.insert(id, (c, d));
         }
         d
+    }
+
+    /// [r37-wild] The world's wild field (no preserves), built once per
+    /// landscape version and cached.
+    fn wild_field(&self) -> std::sync::Arc<WildField> {
+        let land = self.landscape.version();
+        let mut cache = self.wild_cache.lock();
+        if cache.land != Some(land) {
+            *cache = WildCacheInner { land: Some(land), ..Default::default() };
+        }
+        cache.field.get_or_insert_with(|| std::sync::Arc::new(WildField::of(self))).clone()
+    }
+
+    /// [r37-wild] How wooded the ground at `p` is, 0..1 ([`WildField::density_wild`]
+    /// on the land's lie there): the one answer the land value (through
+    /// [`World::lot_wild_density`]), the brush fire's fuel and the National
+    /// Park's scenery read. A real site's tree cover where it has one, else
+    /// the seeded field (the old readers fell back to constants there).
+    pub fn wild_density_at(&self, p: Vec2) -> f32 {
+        self.wild_field().density_wild(p, &self.wild_site(p))
     }
 
     /// The land at `p` as the wild field reads it (height over the site's
@@ -592,6 +631,27 @@ mod tests {
         w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
         w.add_zone(vec![Vec2::new(-290.0, 8.0), Vec2::new(290.0, 8.0), Vec2::new(290.0, 60.0), Vec2::new(-290.0, 60.0)], LandUse::Residential);
         w
+    }
+
+    /// [r37-wild] (item 31) One answer to "how wooded is this ground": a
+    /// lot's density is the point density at its middle, and the fire's
+    /// fuel grows with it (a forest burns hotter than the meadow beside it,
+    /// on a generated map too, where the fuel was a flat 0.7).
+    #[test]
+    fn wooded_ground_is_one_density_and_feeds_the_fire() {
+        let w = town();
+        for (id, l) in w.lots.iter() {
+            assert_eq!(w.lot_wild_density(id), w.wild_density_at(l.center));
+        }
+        let field = WildField::new(5, Climate::Temperate);
+        let site = Site { height: 0.0, water: 1e4, slope: 0.0, relief: 0.0 };
+        let pts: Vec<Vec2> = (0..400).map(|k| Vec2::new((k % 20) as f32 * 97.0, (k / 20) as f32 * 97.0)).collect();
+        let (lo, hi) = pts.iter().map(|p| field.density_wild(*p, &site)).fold((1.0f32, 0.0f32), |(a, b), d| (a.min(d), b.max(d)));
+        assert!(hi - lo > 0.4, "the field has woods and meadow: {lo}..{hi}");
+        assert!(fuel(hi, None) > fuel(lo, None) + 0.05, "woods burn hotter than meadow");
+        assert!(fuel(1.0, Some(LandClass::Trees)) > fuel(1.0, Some(LandClass::Crops)));
+        assert_eq!(fuel(0.5, Some(LandClass::Water)), 0.0);
+        assert!((fuel(0.0, None) - 0.6).abs() < 1e-6 && (fuel(1.0, None) - 0.8).abs() < 1e-6);
     }
 
     /// [r35-burn] The one store: burnt ground stays burnt (snags), felled

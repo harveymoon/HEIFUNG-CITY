@@ -185,11 +185,9 @@ impl World {
         let cliffs = sample.iter().filter(|p| land.natural_slope(**p) > CLIFF_SLOPE).count() as f32 / n;
         let (mut trees, mut bare) = (0.0, 0.0);
         for p in &sample {
+            trees += self.wild_density_at(*p);
             if let Some(c) = land.site_cover(*p) {
-                trees += c.tree;
                 bare += matches!(c.class, crate::landscape::LandClass::Bare | crate::landscape::LandClass::Snow) as u8 as f32;
-            } else {
-                trees += 0.4;
             }
         }
         let water = sample.iter().filter(|p| land.water_distance(**p) < 120.0).count() as f32 / n;
