@@ -813,7 +813,7 @@ impl World {
             if !self.citizens[id].activity.is_traveling() {
                 continue;
             }
-            self.log_leg(id, Some(home), home, Purpose::Home, crate::travel_log::mode_bit(crate::citizens::TripMode::Walk), true);
+            self.record_leg(id, Some(home), home, Purpose::Home, crate::travel_log::mode_bit(crate::citizens::TripMode::Walk), true, None);
             self.travel.note(id, crate::travel_log::ev::FETCH_CAR, 0.0);
             self.begin_trip(id, crate::citizens::TripMode::Car, d);
             self.citizens[id].thought = "Going to get the car. It's been sitting miles from home.".to_string();

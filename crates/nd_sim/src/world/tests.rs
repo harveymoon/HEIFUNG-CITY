@@ -3275,3 +3275,23 @@ fn power_is_shared_out_one_way() {
     assert_eq!(super::power::share_out(&order, 3.0), vec![1.0, 1.0, 1.0 / 3.0, 0.0]);
     assert_eq!(super::power::share_out(&order, 10.0), vec![1.0; 4]);
 }
+
+/// [r37-people] (audit #29) One way a leg is recorded: a lift (set off by
+/// the ride code, not the mode choice) reaches both the travel history and
+/// the insight trip log, as a car.
+#[test]
+fn a_lift_is_recorded_in_both_trip_logs() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    let home = w.citizens[id].home;
+    let bits = crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(crate::citizens::TripMode::Car);
+    assert_eq!(crate::travel_log::insight_mode(bits), crate::citizens::TripMode::Car.index() as u8);
+    assert_eq!(crate::travel_log::insight_mode(crate::travel_log::MODE_AIR), crate::insight::AIR);
+    let before = w.travel.trips(id).count();
+    w.record_leg(id, home, shop, crate::citizens::Purpose::Work, bits, true, None);
+    assert_eq!(w.travel.trips(id).count(), before + 1, "in the travel history");
+    assert_eq!(w.travel.trips(id).last().map(|t| (t.to, t.modes)), Some((Some(shop), bits)));
+    let recs = w.insight.people.get(id).expect("an insight log").trips.records();
+    assert!(recs.iter().any(|r| matches!(r.ev, crate::insight::Ev::Trip { mode, .. } if mode == crate::citizens::TripMode::Car.index() as u8)), "in the insight trip log");
+}
+

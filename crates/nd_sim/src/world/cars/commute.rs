@@ -70,7 +70,7 @@ impl World {
                 self.note_left(id, b);
             }
             let from = self.citizens.get(id).map_or(s.pos, |c| c.pos);
-            self.log_leg(id, origin, target, purpose, crate::travel_log::mode_bit(TripMode::Car), true);
+            self.record_leg(id, origin, target, purpose, crate::travel_log::mode_bit(TripMode::Car), true, None);
             let dist = self.building_entrance(target).map_or(0.0, |e| e.distance(from));
             self.begin_trip(id, TripMode::Car, dist);
             self.pay_release(id, s);

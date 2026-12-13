@@ -94,6 +94,16 @@ pub fn mode_bit(m: TripMode) -> u16 {
     1 << m.index()
 }
 
+/// [r37-people] (audit #29) The insight log's mode (`insight::mode_key`)
+/// for a leg's `modes` bits: a drone flight, else the lowest trip mode set
+/// (a lift is a car). The one bridge between the two encodings.
+pub fn insight_mode(modes: u16) -> u8 {
+    if modes & MODE_AIR != 0 {
+        return crate::insight::AIR;
+    }
+    (0..TripMode::ALL.len() as u8).find(|m| modes & (1 << m) != 0).unwrap_or(0)
+}
+
 impl TravelBook {
     /// The trips kept for `id`, oldest first.
     pub fn trips(&self, id: CitizenId) -> impl DoubleEndedIterator<Item = &TripEntry> {

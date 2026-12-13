@@ -151,8 +151,7 @@ impl World {
         // ground modes below. Drone trips keep their own statistics.
         if allow_bus {
             if let Some(plan) = crate::prof!("tt_consider_air", self.consider_air(id, target, purpose, walk_from, entrance)) {
-                self.note_trip(id, &[(crate::insight::AIR, 0.0)], 0, purpose, target, fresh);
-                self.log_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh);
+                self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
                 self.start_air_trip(id, plan, target, purpose, fresh);
                 return;
             }
@@ -202,8 +201,7 @@ impl World {
                     } else if !self.start_drive(id, car, target, purpose) {
                         continue;
                     }
-                    self.note_trip(id, &modes, k, purpose, target, fresh);
-                    self.log_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh);
+                    self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
                     if fresh {
                         self.begin_trip(id, opt.mode, dist);
                         // [passengers] Coworkers and family setting off
@@ -241,14 +239,13 @@ impl World {
                     }
                 }
             }
-            self.note_trip(id, &modes, k, purpose, target, fresh);
             let mut bits = if matches!(opt.plan, ModePlan::Lift { .. }) { crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(opt.mode) } else { crate::travel_log::mode_bit(opt.mode) };
             if no_other_way && opt.mode == TripMode::Walk {
                 bits |= crate::travel_log::MODE_NO_OTHER_WAY;
                 self.vehicles.stats.walked_no_other_way_today += 1;
                 self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far / 1000.0);
             }
-            self.log_leg(id, log_from, target, purpose, bits, fresh);
+            self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
             }

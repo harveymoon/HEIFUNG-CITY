@@ -85,7 +85,7 @@ impl World {
             self.pack_meal(p);
             self.begin_trip(p, TripMode::Car, dpos.distance(entrance));
         }
-        self.log_leg(p, origin, to, purpose, crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(TripMode::Car), begin);
+        self.record_leg(p, origin, to, purpose, crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(TripMode::Car), begin, None);
         self.rides.note(kind);
         true
     }
@@ -366,7 +366,7 @@ impl World {
             return false;
         }
         self.begin_trip(parent, TripMode::Car, from.distance(gate));
-        self.log_leg(parent, origin, school, Purpose::Visit(lu), crate::travel_log::mode_bit(TripMode::Car), true);
+        self.record_leg(parent, origin, school, Purpose::Visit(lu), crate::travel_log::mode_bit(TripMode::Car), true, None);
         if !self.join_ride(kid, parent, school, purpose, RideKind::SchoolRun, true) {
             return false;
         }
