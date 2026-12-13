@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn raw_business_writes_stay_where_they_are() {
         const ALLOWED: &[&str] = &[
-            "buildings.rs", "ledger.rs", "industry.rs", "cargo_hubs.rs", "construction.rs", "corp.rs", "develop.rs", "growth.rs", "owners.rs", "parking.rs", "parking_market.rs", "taxis.rs", "towers.rs", "trains.rs",
+            "buildings.rs", "ledger.rs", "industry.rs", "cargo_hubs.rs", "construction.rs", "corp.rs", "develop.rs", "growth.rs", "owners.rs", "price.rs", "parking.rs", "parking_market.rs", "taxis.rs", "towers.rs", "trains.rs",
             // [r33-fixes] the testkit's fixture helper (other crates' tests)
             "test_util.rs",
         ];

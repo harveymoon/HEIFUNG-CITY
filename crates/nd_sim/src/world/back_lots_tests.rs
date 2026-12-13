@@ -578,8 +578,8 @@ fn a_store_holds_one_car_park_not_one_of_each_kind() {
     // The other way round: a car park of its own bought next door.
     let mut h = w.clone();
     let grocer = trading(&mut h, front, BusinessKind::Grocery, 20.0);
-    let other = h.buildings.keys().find(|b| *b != grocer).expect("another building");
-    h.vehicles.market.serves.insert(other, grocer);
+    // (A car park id of its own; the map only says whom it serves.)
+    h.vehicles.market.serves.insert(BuildingId::default(), grocer);
     assert!(h.has_own_car_park(grocer));
     assert!(h.back_lot_neighbours(back).iter().filter(|n| n.building == grocer).all(|n| n.use_ != BackUse::CarPark), "no back car park beside it");
 }
