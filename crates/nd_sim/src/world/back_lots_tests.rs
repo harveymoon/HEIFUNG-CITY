@@ -561,3 +561,25 @@ fn a_save_with_a_low_deck_and_held_back_plots_loads_with_the_same_lots() {
     assert_eq!(held(&w2), held(&w), "every back plot with its holder");
     assert_eq!(w2.back_lot_use(back).map(|r| r.by), Some(shop));
 }
+
+/// [r37-econ] (audit item 50) One car park a store: a store with a back
+/// plot paved as its car park buys no plot next door for another, and a
+/// store with one bought next door paves no back plot.
+#[test]
+fn a_store_holds_one_car_park_not_one_of_each_kind() {
+    let w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    let mut g = w.clone();
+    let grocer = trading(&mut g, front, BusinessKind::Grocery, 20.0);
+    assert!(!g.has_own_car_park(grocer));
+    assert!(g.take_back_lot(grocer, back, BackUse::CarPark));
+    assert!(g.has_own_car_park(grocer), "its back car park counts");
+    assert!(g.buy_back_lot(grocer).is_none(), "no second car park next door");
+    // The other way round: a car park of its own bought next door.
+    let mut h = w.clone();
+    let grocer = trading(&mut h, front, BusinessKind::Grocery, 20.0);
+    let other = h.buildings.keys().find(|b| *b != grocer).expect("another building");
+    h.vehicles.market.serves.insert(other, grocer);
+    assert!(h.has_own_car_park(grocer));
+    assert!(h.back_lot_neighbours(back).iter().filter(|n| n.building == grocer).all(|n| n.use_ != BackUse::CarPark), "no back car park beside it");
+}

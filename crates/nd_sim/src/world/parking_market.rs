@@ -164,6 +164,14 @@ impl World {
         o != bid && self.may(o, MarketAction::Buy).is_ok() && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
     }
 
+    /// [r37-econ] (audit item 50) Has `bid` a car park of its own already:
+    /// a plot bought next door and paved (r18, a parking building of its
+    /// own) or a back plot paved as its car park (r26, `BackUse::CarPark`)?
+    /// Neither buyer takes a second one of the other kind.
+    pub fn has_own_car_park(&self, bid: BuildingId) -> bool {
+        self.vehicles.market.car_park_of(bid).is_some() || self.estate.backlots.values().any(|r| r.by == bid && r.use_ == crate::estate::BackUse::CarPark)
+    }
+
     /// [r18-parking] Does `bid` want (and may it have) a car park of its
     /// own? An ordinary building that stands and trades, reached by car,
     /// with no car park yet, out of a car-light neighbourhood.
@@ -175,7 +183,7 @@ impl World {
         if b.business().is_some_and(|z| z.closed) || (b.business().is_none() && b.homes == 0) {
             return false;
         }
-        if self.vehicles.market.car_park_of(bid).is_some() {
+        if self.has_own_car_park(bid) {
             return false;
         }
         let Some(l) = self.lots.get(b.lot) else { return false };

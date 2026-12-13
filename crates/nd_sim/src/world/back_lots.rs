@@ -248,7 +248,12 @@ impl World {
         let Some(b) = self.buildings.get(bid) else { return 0 };
         let Some(z) = &b.business() else { return 0 };
         let store = b.land_use == LandUse::Commercial && z.kind.customers_per_job().is_some() && !z.kind.is_eat_or_go_out() && !z.kind.is_lodging() && !matches!(z.kind, BusinessKind::Venue | BusinessKind::Office | BusinessKind::Cafe);
-        if !store || b.plot.form.is_some_and(|f| matches!(f, crate::estate::Form::StripMall | crate::estate::Form::Mall | crate::estate::Form::MegaMall)) {
+        if !store || b.plot.form.is_some_and(|f| f.is_mall()) {
+            return 0;
+        }
+        // [r37-econ] (audit item 50) Not beside a car park bought next door
+        // (`World::has_own_car_park`: one car park a store).
+        if self.vehicles.market.car_park_of(bid).is_some() {
             return 0;
         }
         let Some(l) = self.lots.get(b.lot) else { return 0 };
