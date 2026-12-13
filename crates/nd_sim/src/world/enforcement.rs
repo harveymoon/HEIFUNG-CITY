@@ -749,7 +749,12 @@ impl World {
                 self.auction(vid);
             } else if let Some(owner) = self.done_with_pounded_car(vid) {
                 self.sell_from_pound(owner);
-            } else {
+            } else if !self.done_with_car_in_pound(vid) {
+                // [r37-merge] An owner done with the car sells it at an hour
+                // of their own (above) and does not go and fetch it in the
+                // hours before: whether they fetched or sold hung on the
+                // car's id and the hour (`a_biker_sells_...` failed when who
+                // moved in first changed).
                 self.maybe_collect(vid);
             }
         }

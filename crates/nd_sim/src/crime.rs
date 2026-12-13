@@ -586,8 +586,9 @@ impl World {
     // ── [r37-people] (audit #4) opportunists ──────────────────────────────
 
     /// Hourly chance of an opportunist's offence at `bid`
-    /// (`OPPORTUNIST_PER_HOUR` and the factors), with the town's share of
-    /// working-age people out of work.
+    /// (`OPPORTUNIST_PER_HOUR` and the factors), with `jobless_share`: the
+    /// share of everyone in town with no job (children and the retired
+    /// counted, as the services' roll always did).
     pub(crate) fn opportunist_chance(&self, bid: BuildingId, jobless_share: f32) -> f32 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         let lv = self.lots.get(b.lot).map_or(b.land_value, |l| self.land_value.at(l.center));
