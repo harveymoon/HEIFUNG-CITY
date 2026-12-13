@@ -72,8 +72,8 @@ impl World {
     /// Lay National Park `anchor` out over `lots`, keeping its books, and
     /// set its rangers.
     fn relayout_national_park(&mut self, anchor: BuildingId, lots: &[LotId]) {
-        let book = self.wild.parks.remove(&anchor).map(|p| p.book).unwrap_or_default();
-        let park = wd::NationalPark { book, ..self.lay_national_park(lots) };
+        let old = self.wild.parks.remove(&anchor).unwrap_or_default();
+        let park = self.lay_national_park(lots).with_books_of(old);
         if let Some(b) = self.buildings.get_mut(anchor) {
             b.rangers = park.rangers;
             b.recompute_capacity();

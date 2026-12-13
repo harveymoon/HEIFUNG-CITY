@@ -532,11 +532,15 @@ fn a_national_park_keeps_one_book_and_its_parks_name() {
 }
 
 /// [r37-wild] (item 57) An old save's National Park and campground books
-/// move into the one book (save migration 22).
+/// move into the one book (save migration 21), and a layout again on the
+/// way (migration 8 lays the parks out first) keeps them for it.
 #[test]
 fn old_saves_site_books_move_into_the_one_book() {
-    let mut p: wd::NationalPark = ron::from_str("(name: \"Old Wilds\", visitors_today: 7, tourists_today: 3, visitors_yesterday: 9, fees_today: 105.0, fees_yesterday: 135.0, fees_total: 900.0, cabin_nights_today: 1)").expect("an old park");
+    let p: wd::NationalPark = ron::from_str("(name: \"Old Wilds\", visitors_today: 7, tourists_today: 3, visitors_yesterday: 9, fees_today: 105.0, fees_yesterday: 135.0, fees_total: 900.0, cabin_nights_today: 1)").expect("an old park");
     let mut c: wd::Campground = ron::from_str("(takings_today: 40.0, takings_yesterday: 60.0, takings_total: 500.0, nights_total: 30, guests_last_night: 4)").expect("an old ground");
+    let laid = wd::NationalPark { rangers: 3, ..Default::default() };
+    let mut p = laid.with_books_of(p);
+    assert_eq!(p.rangers, 3, "the new layout");
     p.take_legacy_book();
     c.take_legacy_book();
     assert_eq!((p.book.visits_today, p.book.tourists_today, p.book.visits_yesterday), (4, 3, 9));

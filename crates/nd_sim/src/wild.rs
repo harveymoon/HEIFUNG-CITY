@@ -107,7 +107,7 @@ pub struct Campground {
     /// guest-nights all time as its visits.
     pub book: crate::attractions::SiteBook,
     pub guests_last_night: u16,
-    /// An old save's books (moved into `book` by the save migration 22).
+    /// An old save's books (moved into `book` by the save migration 21).
     #[serde(rename = "takings_today", skip_serializing)]
     pub(crate) legacy_takings_today: f32,
     #[serde(rename = "takings_yesterday", skip_serializing)]
@@ -190,7 +190,7 @@ pub struct NationalPark {
     /// [r37-wild] (item 57) Its books: visitors at the gate (locals and
     /// tourists), the entry fees and cabin nights taken.
     pub book: crate::attractions::SiteBook,
-    /// An old save's books (moved into `book` by the save migration 22).
+    /// An old save's books (moved into `book` by the save migration 21).
     #[serde(rename = "visitors_today", skip_serializing)]
     pub(crate) legacy_visitors_today: u32,
     #[serde(rename = "visitors_yesterday", skip_serializing)]
@@ -206,6 +206,22 @@ pub struct NationalPark {
 }
 
 impl NationalPark {
+    /// This park laid out anew, keeping `old`'s books: its book, and an old
+    /// save's book fields too ([r37-merge] save migration 8 lays the parks
+    /// out again before migration 21 moves those into the book).
+    pub(crate) fn with_books_of(self, old: NationalPark) -> Self {
+        NationalPark {
+            book: old.book,
+            legacy_visitors_today: old.legacy_visitors_today,
+            legacy_visitors_yesterday: old.legacy_visitors_yesterday,
+            legacy_tourists_today: old.legacy_tourists_today,
+            legacy_fees_today: old.legacy_fees_today,
+            legacy_fees_yesterday: old.legacy_fees_yesterday,
+            legacy_fees_total: old.legacy_fees_total,
+            ..self
+        }
+    }
+
     /// [r37-wild] An old save's books moved into [`NationalPark::book`]
     /// (its visitors counted locals and tourists together).
     pub(crate) fn take_legacy_book(&mut self) {
