@@ -428,83 +428,133 @@ pub struct ThingPose {
 }
 
 pub fn thing_pose(sim: &Sim, sel: Selection) -> Option<ThingPose> {
+    let s = subject(sim, sel)?;
+    let pos = match s.heading {
+        Some(h) if s.pov_ahead != 0.0 => s.pos + Vec2::new(h.cos(), h.sin()) * s.pov_ahead,
+        _ => s.pos,
+    };
+    Some(ThingPose { pos, heading: s.heading, eye: s.floor + s.head })
+}
+
+/// [chase-cam] The followed thing as the chase camera sees it: where it is
+/// drawn, which way it faces, the floor under it (road, deck, rails,
+/// water, tunnel) and what kind of thing it is. `None` for what has no
+/// heading (a building, a toll booth, a road) or is indoors: those keep the
+/// high view.
+pub fn chase_subject(sim: &Sim, sel: Selection) -> Option<Subject> {
+    let s = subject(sim, sel)?;
+    match (s.heading, s.kind) {
+        (Some(heading), Some(kind)) if !s.indoors => Some(Subject { pos: s.pos, heading, floor: s.floor, kind, underground: s.underground }),
+        _ => None,
+    }
+}
+
+/// [r37-app] (audit 25) Where a selected thing is this frame: the one
+/// answer the point of view (`thing_pose`) and the chase camera
+/// (`chase_subject`) both read, so they cannot drift (POV used a depot
+/// bay's pose and chase did not; chase put metro-platform citizens
+/// underground and POV did not).
+struct Placed {
+    pos: Vec2,
+    heading: Option<f32>,
+    /// The floor under it (road, pavement, deck, rails, water, tunnel).
+    floor: f32,
+    /// Eyes above the floor, for a point of view.
+    head: f32,
+    /// How the chase camera frames it; `None`: not chased (a box).
+    kind: Option<SubjectKind>,
+    underground: bool,
+    /// Indoors: a point of view, but nothing to chase.
+    indoors: bool,
+    /// A point of view this far ahead of `pos` (a train's cab, a ship's bow).
+    pov_ahead: f32,
+}
+
+fn subject(sim: &Sim, sel: Selection) -> Option<Placed> {
     let w = &sim.world;
     let f = sim.frac();
-    let car_pose = |id: nd_sim::CarId, head: f32| {
-        w.traffic.cars.get(id).map(|car| {
-            // [r8] A lorry in a depot's bay is where the bay is drawn.
-            if let Some((p, h, y)) = sim.bay_pose(id) {
-                return ThingPose { pos: p, heading: Some(h), eye: y + head };
-            }
-            let (p, h) = car.body_pose_at(f);
-            ThingPose { pos: p, heading: Some(h), eye: w.car_height_at(car, p) + head }
-        })
-    };
     // Where a walker or a robot stands: the level they are on (under a
     // viaduct, not on its deck), as `render::lift_movers` draws them.
     let ground = |p: Vec2| w.surface_height_near(p, w.ground_height(p));
+    let at = |pos: Vec2, heading: Option<f32>, floor: f32, head: f32, kind: Option<SubjectKind>| Placed { pos, heading, floor, head, kind, underground: false, indoors: false, pov_ahead: 0.0 };
+    // A vehicle on the road; `kind`/`head` default from its body.
+    let on_road = |id: nd_sim::CarId, kind: Option<SubjectKind>, head: Option<f32>| {
+        w.traffic.cars.get(id).map(|car| {
+            let big = car.bus.is_some() || car.cargo.is_some();
+            let kind = kind.unwrap_or(if big { SubjectKind::Big } else { SubjectKind::Car });
+            let head = head.unwrap_or(if big { 2.6 } else { 1.25 });
+            // [r8] A lorry in a depot's bay is where the bay is drawn.
+            if let Some((p, h, y)) = sim.bay_pose(id) {
+                return at(p, Some(h), y, head, Some(kind));
+            }
+            let (p, h) = car.body_pose_at(f);
+            Placed { underground: w.car_in_tunnel(car), ..at(p, Some(h), w.car_height_at(car, p), head, Some(kind)) }
+        })
+    };
     match sel {
         Selection::None => None,
-        Selection::Toll(id) => w.tolls.get(id).map(|b| ThingPose { pos: b.pos, heading: None, eye: w.surface_height(b.pos) + EYE_HEIGHT }),
+        Selection::Toll(id) => w.tolls.get(id).map(|b| at(b.pos, None, w.surface_height(b.pos), EYE_HEIGHT, None)),
         Selection::Road(sid) => w.roads.try_segment(sid).filter(|s| s.alive).map(|_| {
             let (a, b) = w.roads.segment_points(sid);
-            ThingPose { pos: (a + b) * 0.5, heading: None, eye: w.road_height(sid, 0.5) + EYE_HEIGHT }
+            at((a + b) * 0.5, None, w.road_height(sid, 0.5), EYE_HEIGHT, None)
         }),
-        Selection::Car(id) => {
-            let big = w.traffic.cars.get(id).is_some_and(|c| c.bus.is_some() || c.cargo.is_some());
-            car_pose(id, if big { 2.6 } else { 1.25 })
-        }
-        Selection::Parked(id) => w.vehicles.cars.get(id).and_then(|c| c.spot()).map(|s| ThingPose { pos: s.pos, heading: Some(s.heading), eye: ground(s.pos) + 1.2 }),
+        Selection::Building(id) => w.buildings.get(id).and_then(|b| w.lots.get(b.lot)).map(|l| at(l.center, None, ground(l.center), EYE_HEIGHT, None)),
+        Selection::Car(id) => on_road(id, None, None),
+        Selection::Parked(id) => w.vehicles.cars.get(id).and_then(|c| c.spot()).map(|s| at(s.pos, Some(s.heading), ground(s.pos), 1.2, Some(SubjectKind::Car))),
         // [fire-scene] On the road its car's pose; standing, where it stopped.
         Selection::Unit(id) => {
-            let tall = w.services.units.get(id).is_some_and(|u| u.kind != nd_sim::UnitKind::PoliceCar);
-            let head = if tall { 2.4 } else { 1.25 };
-            match w.services.units.get(id).and_then(|u| u.car) {
-                Some(car) if w.traffic.cars.contains_key(car) => car_pose(car, head),
-                _ => crate::fire_scene::unit_pose(w, id, f).map(|(p, h)| ThingPose { pos: p, heading: Some(h), eye: ground(p) + head }),
+            let u = w.services.units.get(id)?;
+            let police = u.kind == nd_sim::UnitKind::PoliceCar;
+            let (kind, head) = if police { (SubjectKind::Car, 1.25) } else { (SubjectKind::Big, 2.4) };
+            match u.car {
+                Some(car) if w.traffic.cars.contains_key(car) => on_road(car, Some(kind), Some(head)),
+                _ => crate::fire_scene::unit_pose(w, id, f).map(|(p, h)| at(p, Some(h), ground(p), head, Some(kind))),
             }
         }
-        Selection::Building(id) => w.buildings.get(id).and_then(|b| w.lots.get(b.lot)).map(|l| ThingPose { pos: l.center, heading: None, eye: ground(l.center) + EYE_HEIGHT }),
         // [train-inspect] The locomotive's cab (the metro's front car, in its tunnel).
         Selection::Train(_) | Selection::Metro(_) => {
             let (p, h, _) = crate::train_select::car_poses(w, sel, f).first().copied()?;
-            let fwd = Vec2::new(h.cos(), h.sin()) * 6.0;
-            let floor = match sel {
-                Selection::Metro(_) => (if w.relief { w.ground_height(p) } else { 0.0 }) - nd_sim::subway::DEPTH,
-                _ => w.surface_height(p),
-            };
-            Some(ThingPose { pos: p + fwd, heading: Some(h), eye: floor + 3.4 })
+            let metro = matches!(sel, Selection::Metro(_));
+            let floor = if metro { (if w.relief { w.ground_height(p) } else { 0.0 }) - nd_sim::subway::DEPTH } else { w.surface_height(p) };
+            let kind = if metro { SubjectKind::Metro } else { SubjectKind::Train };
+            Some(Placed { underground: metro, pov_ahead: 6.0, ..at(p, Some(h), floor, 3.4, Some(kind)) })
         }
         // [ferry-routes] On deck, up front.
         Selection::Ship(id) => w.ports.ships.get(id).map(|s| {
             let (p, h) = crate::ferry_select::ship_pose(s, f);
-            ThingPose { pos: p + Vec2::new(h.cos(), h.sin()) * (s.length() * 0.3), heading: Some(h), eye: nd_sim::landscape::WATER_LEVEL + 7.0 }
+            Placed { pov_ahead: s.length() * 0.3, ..at(p, Some(h), nd_sim::landscape::WATER_LEVEL, 7.0, Some(SubjectKind::Ship(s.length()))) }
         }),
         // [feat/pt-ux] In the cabin; a camper from its driver's seat.
-        Selection::Drone(id) => crate::air_select::pose(w, id, f).map(|(at, h)| ThingPose { pos: Vec2::new(at.x, at.z), heading: Some(h), eye: at.y + 1.2 }),
-        Selection::Rv(seed) => w.society.homeless.rv(seed).map(|r| ThingPose { pos: r.pos, heading: Some(r.heading), eye: ground(r.pos) + 1.8 }),
-        Selection::FoodTruck(id) => crate::truck_select::pose(w, id, f).map(|(p, h)| ThingPose { pos: p, heading: Some(h), eye: ground(p) + 2.0 }),
+        Selection::Drone(id) => crate::air_select::pose(w, id, f).map(|(p, h)| at(Vec2::new(p.x, p.z), Some(h), p.y, 1.2, Some(SubjectKind::Air))),
+        Selection::Rv(seed) => w.society.homeless.rv(seed).map(|r| at(r.pos, Some(r.heading), ground(r.pos), 1.8, Some(SubjectKind::Rv))),
+        Selection::FoodTruck(id) => crate::truck_select::pose(w, id, f).map(|(p, h)| at(p, Some(h), ground(p), 2.0, Some(SubjectKind::Rv))),
         // [r18-water] At the helm.
-        Selection::Boat(id) => crate::boat_select::pose(w, id, f).map(|(p, h)| ThingPose { pos: p, heading: Some(h), eye: nd_sim::landscape::WATER_LEVEL + 2.2 }),
+        Selection::Boat(id) => crate::boat_select::pose(w, id, f).map(|(p, h)| {
+            let len = w.boats.boats.get(id).map_or(8.0, |b| b.kind.size().0.max(6.0));
+            at(p, Some(h), nd_sim::landscape::WATER_LEVEL, 2.2, Some(SubjectKind::Ship(len)))
+        }),
         // [r34-builders] In the cab (a crane's, up the mast).
-        Selection::Machine(m) => crate::machine_select::pose(w, m).map(|(p, h, eye)| ThingPose { pos: p, heading: Some(h), eye }),
-        // [K34] Stood on the box's roof.
-        Selection::Box(id) => crate::box_select::pose(sim, id).map(|(at, h, _)| ThingPose { pos: Vec2::new(at.x, at.z), heading: Some(h), eye: at.y + nd_procgen::CONTAINER_H + EYE_HEIGHT }),
+        Selection::Machine(m) => crate::machine_select::pose(w, m).map(|(p, h, eye)| {
+            let floor = ground(p);
+            at(p, Some(h), floor, eye - floor, Some(SubjectKind::Rv))
+        }),
+        // [K34] Stood on the box's roof; not chased.
+        Selection::Box(id) => crate::box_select::pose(sim, id).map(|(p, h, _)| at(Vec2::new(p.x, p.z), Some(h), p.y + nd_procgen::CONTAINER_H, EYE_HEIGHT, None)),
         Selection::Bot(id) => w.bots.bots.get(id).map(|b| {
             let p = if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos };
-            ThingPose { pos: p, heading: Some(lerp_angle(b.prev_heading, b.heading, f)), eye: ground(p) + 0.75 }
+            at(p, Some(lerp_angle(b.prev_heading, b.heading, f)), ground(p), 0.75, Some(SubjectKind::Bot))
         }),
         Selection::Citizen(id) => {
             let c = w.citizens.get(id)?;
             // [fire-scene] Out with their fire engine, ambulance or police car.
             if let Some((p, h, eye)) = crate::fire_scene::crew_pose(w, &sim.building_tops, id, f) {
-                return Some(ThingPose { pos: p, heading: Some(h), eye });
+                return Some(at(p, Some(h), eye - 1.65, 1.65, Some(SubjectKind::Walker)));
             }
             let riding = match &c.activity {
-                nd_sim::Activity::Driving { car, .. } => car_pose(*car, 1.2),
-                nd_sim::Activity::Riding { bus } => car_pose(*bus, 2.6),
+                nd_sim::Activity::Driving { car, .. } => on_road(*car, None, Some(1.2)),
+                nd_sim::Activity::Riding { bus } => on_road(*bus, Some(SubjectKind::Big), Some(2.6)),
                 nd_sim::Activity::Passenger { driver, seated: true, .. } => match w.citizens.get(*driver).map(|d| &d.activity) {
-                    Some(nd_sim::Activity::Driving { car, .. }) => car_pose(*car, 1.2),
+                    Some(nd_sim::Activity::Driving { car, .. }) => on_road(*car, None, Some(1.2)),
                     _ => None,
                 },
                 _ => None,
@@ -512,94 +562,14 @@ pub fn thing_pose(sim: &Sim, sel: Selection) -> Option<ThingPose> {
             riding.or_else(|| {
                 let p = if c.prev_pos.distance(c.pos) < 30.0 { c.prev_pos.lerp(c.pos, f) } else { c.pos };
                 // [footbridge] On a raised way's deck (as drawn), and up a
-                // footbridge's stairs.
-                let feet = w.walker_way_height(c, p).unwrap_or_else(|| ground(p)) + w.walker_level(c, p);
-                Some(ThingPose { pos: p, heading: Some(lerp_angle(c.prev_heading, c.heading, f)), eye: feet + EYE_HEIGHT - 0.05 })
-            })
-        }
-    }
-}
-
-/// [chase-cam] The followed thing as the chase camera sees it: where it is
-/// drawn, which way it faces, the floor under it (road, deck, rails,
-/// water, tunnel) and what kind of thing it is. `None` for what has no
-/// heading (a building, a toll booth, a road): those keep the high view.
-pub fn chase_subject(sim: &Sim, sel: Selection) -> Option<Subject> {
-    let w = &sim.world;
-    let f = sim.frac();
-    let ground = |p: Vec2| w.surface_height_near(p, w.ground_height(p));
-    let on_road = |id: nd_sim::CarId, kind: Option<SubjectKind>| {
-        w.traffic.cars.get(id).map(|car| {
-            let (p, h) = car.body_pose_at(f);
-            let big = car.bus.is_some() || car.cargo.is_some();
-            let kind = kind.unwrap_or(if big { SubjectKind::Big } else { SubjectKind::Car });
-            Subject { pos: p, heading: h, floor: w.car_height_at(car, p), kind, underground: w.car_in_tunnel(car) }
-        })
-    };
-    let simple = |pos: Vec2, heading: f32, floor: f32, kind: SubjectKind| Subject { pos, heading, floor, kind, underground: false };
-    match sel {
-        Selection::None | Selection::Building(_) | Selection::Toll(_) | Selection::Road(_) | Selection::Box(_) => None,
-        Selection::Car(id) => on_road(id, None),
-        Selection::Parked(id) => w.vehicles.cars.get(id).and_then(|c| c.spot()).map(|s| simple(s.pos, s.heading, ground(s.pos), SubjectKind::Car)),
-        Selection::Unit(id) => {
-            let u = w.services.units.get(id)?;
-            let kind = if u.kind == nd_sim::UnitKind::PoliceCar { SubjectKind::Car } else { SubjectKind::Big };
-            match u.car {
-                Some(car) if w.traffic.cars.contains_key(car) => on_road(car, Some(kind)),
-                _ => crate::fire_scene::unit_pose(w, id, f).map(|(p, h)| simple(p, h, ground(p), kind)),
-            }
-        }
-        Selection::Train(_) | Selection::Metro(_) => {
-            let (p, h, _) = crate::train_select::car_poses(w, sel, f).first().copied()?;
-            Some(match sel {
-                Selection::Metro(_) => {
-                    let floor = (if w.relief { w.ground_height(p) } else { 0.0 }) - nd_sim::subway::DEPTH;
-                    Subject { pos: p, heading: h, floor, kind: SubjectKind::Metro, underground: true }
-                }
-                _ => simple(p, h, w.surface_height(p), SubjectKind::Train),
-            })
-        }
-        Selection::Ship(id) => w.ports.ships.get(id).map(|s| {
-            let (p, h) = crate::ferry_select::ship_pose(s, f);
-            simple(p, h, nd_sim::landscape::WATER_LEVEL, SubjectKind::Ship(s.length()))
-        }),
-        Selection::Drone(id) => crate::air_select::pose(w, id, f).map(|(at, h)| simple(Vec2::new(at.x, at.z), h, at.y, SubjectKind::Air)),
-        Selection::Rv(seed) => w.society.homeless.rv(seed).map(|r| simple(r.pos, r.heading, ground(r.pos), SubjectKind::Rv)),
-        Selection::FoodTruck(id) => crate::truck_select::pose(w, id, f).map(|(p, h)| simple(p, h, ground(p), SubjectKind::Rv)),
-        Selection::Boat(id) => crate::boat_select::pose(w, id, f).map(|(p, h)| simple(p, h, nd_sim::landscape::WATER_LEVEL, SubjectKind::Ship(w.boats.boats.get(id).map_or(8.0, |b| b.kind.size().0.max(6.0))))),
-        Selection::Machine(m) => crate::machine_select::pose(w, m).map(|(p, h, _)| simple(p, h, ground(p), SubjectKind::Rv)),
-        Selection::Bot(id) => w.bots.bots.get(id).map(|b| {
-            let p = if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos };
-            simple(p, lerp_angle(b.prev_heading, b.heading, f), ground(p), SubjectKind::Bot)
-        }),
-        Selection::Citizen(id) => {
-            let c = w.citizens.get(id)?;
-            if let Some((p, h, eye)) = crate::fire_scene::crew_pose(w, &sim.building_tops, id, f) {
-                return Some(simple(p, h, eye - 1.65, SubjectKind::Walker));
-            }
-            let riding = match &c.activity {
-                nd_sim::Activity::Driving { car, .. } => on_road(*car, None),
-                nd_sim::Activity::Riding { bus } => on_road(*bus, Some(SubjectKind::Big)),
-                nd_sim::Activity::Passenger { driver, seated: true, .. } => match w.citizens.get(*driver).map(|d| &d.activity) {
-                    Some(nd_sim::Activity::Driving { car, .. }) => on_road(*car, None),
-                    _ => None,
-                },
-                _ => None,
-            };
-            // Indoors: nothing to chase; the high view over the building.
-            if riding.is_none() && c.inside.is_some() {
-                return None;
-            }
-            riding.or_else(|| {
-                let p = if c.prev_pos.distance(c.pos) < 30.0 { c.prev_pos.lerp(c.pos, f) } else { c.pos };
+                // footbridge's stairs; on a metro platform, down there.
                 let floor = if c.on_platform() { -nd_sim::subway::DEPTH } else { w.walker_way_height(c, p).unwrap_or_else(|| ground(p)) + w.walker_level(c, p) };
                 let bike = c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling();
-                Some(Subject {
-                    pos: p,
-                    heading: lerp_angle(c.prev_heading, c.heading, f),
-                    floor,
-                    kind: if bike { SubjectKind::Cyclist } else { SubjectKind::Walker },
+                Some(Placed {
                     underground: c.on_platform() || w.citizen_in_tunnel(c),
+                    // Indoors: nothing to chase; the high view over the building.
+                    indoors: c.inside.is_some(),
+                    ..at(p, Some(lerp_angle(c.prev_heading, c.heading, f)), floor, EYE_HEIGHT - 0.05, Some(if bike { SubjectKind::Cyclist } else { SubjectKind::Walker }))
                 })
             })
         }
@@ -2141,5 +2111,34 @@ mod r25_camwalk_tests {
         assert!(!walk_spot_clear(&w, &stepped, p));
         let kerb = move |q: Vec2| if q.x > wall_x { 0.15 } else { 0.0 };
         assert!(walk_spot_clear(&w, &kerb, p));
+    }
+}
+
+#[cfg(test)]
+mod subject_tests {
+    use super::*;
+
+    /// [r37-app] (audit 25) The point of view and the chase camera read one
+    /// subject: for every car and walker in a running demo district both
+    /// put it in the same place, facing the same way, the POV's eyes over
+    /// the chase camera's floor.
+    #[test]
+    fn pov_and_chase_agree_on_every_subject() {
+        let mut sim = Sim::new();
+        sim.seed_demo_district();
+        for _ in 0..480 {
+            sim.world.tick(&mut sim.minds);
+        }
+        let mut sels: Vec<Selection> = sim.world.traffic.cars.keys().map(Selection::Car).collect();
+        sels.extend(sim.world.citizens.keys().map(Selection::Citizen));
+        let mut chased = 0;
+        for sel in sels {
+            let (Some(pov), Some(chase)) = (thing_pose(&sim, sel), chase_subject(&sim, sel)) else { continue };
+            chased += 1;
+            assert!(pov.pos.distance(chase.pos) < 1e-3, "{:?}", pov);
+            assert_eq!(pov.heading, Some(chase.heading));
+            assert!(pov.eye > chase.floor + 0.5 && pov.eye < chase.floor + 3.0, "eye {} floor {}", pov.eye, chase.floor);
+        }
+        assert!(chased > 10, "only {chased} subjects");
     }
 }
