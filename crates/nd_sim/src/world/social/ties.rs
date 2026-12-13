@@ -80,8 +80,8 @@ impl World {
         let squeezed: Vec<HouseholdId> = self.households.iter().filter(|(_, h)| h.rent_stress_days >= 2 && h.home.is_some() && h.moved_day < self.clock.day()).map(|(id, _)| id).collect();
         for hid in squeezed {
             let Some(hh) = self.households.get(hid) else { continue };
-            let Some(cur) = hh.home.and_then(|h| self.buildings.get(h)) else { continue };
-            let cur_rent = cur.rent;
+            let Some(cur) = hh.home.filter(|h| self.buildings.contains_key(*h)) else { continue };
+            let cur_rent = self.rent_felt(Some(hid), cur);
             let income = self.household_income(hid);
             let members = hh.members.clone();
             let mut found: Option<(BuildingId, CitizenId)> = None;
@@ -90,7 +90,8 @@ impl World {
                 for t in c.ties.iter().filter(|t| t.bond().is_friendly()) {
                     let Some(h) = self.citizens.get(t.who).and_then(|x| x.home) else { continue };
                     let Some(b) = self.buildings.get(h) else { continue };
-                    if Some(h) != hh.home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && !self.home_cut_off(b) && b.rent < cur_rent * 0.9 && b.rent <= income * trips::RENT_STRESS_SHARE {
+                    let rent = self.rent_felt(Some(hid), h);
+                    if Some(h) != hh.home && self.offers_home(b) && rent < cur_rent * 0.9 && rent <= income * trips::RENT_STRESS_SHARE {
                         found = Some((h, t.who));
                         break 'm;
                     }

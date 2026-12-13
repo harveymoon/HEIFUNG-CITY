@@ -67,11 +67,6 @@ impl World {
         far.choose(&mut self.rng).copied()
     }
 
-    pub(in crate::world) fn pick_building<F: Fn(&Building) -> bool>(&mut self, pred: F) -> Option<BuildingId> {
-        let candidates: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| pred(b)).map(|(id, _)| id).collect();
-        candidates.choose(&mut self.rng).copied()
-    }
-
     /// An open job for someone arriving or looking: the least-staffed
     /// employer first, food sellers (grocers, bakeries) well ahead of the
     /// rest and the farms, vats and mills that feed them next, so a growing

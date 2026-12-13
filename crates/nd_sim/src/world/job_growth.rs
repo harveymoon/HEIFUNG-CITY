@@ -358,13 +358,11 @@ impl World {
             return false;
         }
         let tier = hb.tier;
-        let any_policy = self.any_district_policy();
         let budget = income * trips::AFFORDABLE_SHARE;
         let mut cands: Vec<(f32, BuildingId)> = self
             .buildings
             .iter()
-            .filter(|(id, b)| *id != home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && b.tier >= tier && !self.home_cut_off(b))
-            .filter(|(id, b)| (if any_policy { b.rent * (1.0 - self.rent_support_of(*id)) } else { b.rent }) <= budget)
+            .filter(|(id, b)| *id != home && self.offers_home(b) && b.tier >= tier && self.rent_felt(Some(hid), *id) <= budget)
             .filter_map(|(id, b)| Some((far(self.lots.get(b.lot)?.center), id)))
             .filter(|(x, id)| *x <= d * SWITCH_SHARE && self.island_of(*id).is_none())
             .collect();

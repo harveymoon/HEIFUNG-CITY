@@ -3250,3 +3250,18 @@ fn one_list_says_who_is_held() {
     w.economy.crews.drivers.insert(Default::default(), id);
     assert_eq!(w.held(id), Some("driving the firm's lorry"));
 }
+
+/// [r37-people] (audit #10) One rule for a home a mover may take: an open
+/// home with room, no dorm, not cut off from the walk grid; and one rent
+/// as a household feels it.
+#[test]
+fn one_rule_says_which_homes_are_on_offer() {
+    let (mut w, _) = family_street();
+    let home = w.buildings.iter().find(|(_, b)| b.land_use == LandUse::Residential && b.operating()).map(|(id, _)| id).expect("a home");
+    w.buildings[home].homes += 4;
+    assert!(w.offers_home(&w.buildings[home]));
+    assert_eq!(w.rent_felt(None, home), w.buildings[home].rent);
+    let lot = w.buildings[home].lot;
+    w.connectivity.walk_cut.insert(lot);
+    assert!(!w.offers_home(&w.buildings[home]), "cut off from the walk grid");
+}

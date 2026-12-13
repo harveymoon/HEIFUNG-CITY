@@ -536,7 +536,8 @@ impl World {
     /// The day's rent over `RENT_STRESS_SHARE` of the household's income.
     pub fn rent_shortfall(&self, hid: crate::citizens::HouseholdId) -> f32 {
         let Some(hh) = self.households.get(hid) else { return 0.0 };
-        let rent = hh.home.and_then(|h| self.buildings.get(h)).map_or(0.0, |b| b.rent);
+        // [r37-people] (audit #10) The rent as charged and supported.
+        let rent = hh.home.map_or(0.0, |h| self.rent_felt(Some(hid), h));
         (rent - self.household_income(hid) * super::trips::RENT_STRESS_SHARE).max(0.0)
     }
 

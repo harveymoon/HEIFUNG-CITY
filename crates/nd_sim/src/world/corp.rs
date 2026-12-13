@@ -956,7 +956,7 @@ impl World {
     pub(super) fn house_staff(&mut self, ci: usize) {
         let owner = self.corps.corps[ci].owner;
         let (_, blocks) = self.corp_homes(owner);
-        let mut free: Vec<BuildingId> = blocks.into_iter().filter(|b| self.buildings[*b].operating() && self.buildings[*b].free_homes() > 0).collect();
+        let mut free: Vec<BuildingId> = blocks.into_iter().filter(|b| self.offers_home(&self.buildings[*b])).collect();
         if free.is_empty() {
             return;
         }
@@ -985,7 +985,7 @@ impl World {
             let size = self.households[hid].members.len();
             let work = c.work.and_then(|w| self.building_lot(w)).map_or(Vec2::ZERO, |l| l.center);
             let Some(k) = (0..free.len())
-                .filter(|k| self.buildings[free[*k]].rent * (1.0 - STAFF_RENT_DISCOUNT) <= income * trips::AFFORDABLE_SHARE.max(0.3) && (size <= 4 || self.buildings[free[*k]].free_homes() > 0))
+                .filter(|k| self.rent_felt(Some(hid), free[*k]) <= income * trips::AFFORDABLE_SHARE.max(0.3) && (size <= 4 || self.buildings[free[*k]].free_homes() > 0))
                 .min_by(|a, b| {
                     let da = self.building_lot(free[*a]).map_or(f32::MAX, |l| l.center.distance(work));
                     let db = self.building_lot(free[*b]).map_or(f32::MAX, |l| l.center.distance(work));
