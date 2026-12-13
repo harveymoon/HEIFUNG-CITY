@@ -40,6 +40,7 @@ pub mod story_defs;
 /// [dams] (H1) Hydro dam walls the player draws.
 pub mod dams;
 /// [r4-leisure] Commercial sub-zones: neighbourhood, retail, offices, leisure.
+pub mod area_bias;
 pub mod commercial;
 /// [K34] Shipping containers, box by box: numbers, wear, owners and lives.
 pub mod containers;

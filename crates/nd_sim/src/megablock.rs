@@ -57,8 +57,6 @@ pub const MAX_OFFICES: usize = 10;
 /// Shop floor area per job, office floor area per job (m²).
 pub const SHOP_M2_PER_JOB: f32 = 45.0;
 pub const OFFICE_M2_PER_JOB: f32 = 18.0;
-/// Units let a day across the city's mega-blocks (on top of the streets').
-pub const LETS_PER_DAY: usize = 5;
 /// Residents working outside who take a free job inside, a day per block.
 /// [r18-jobs] 30 -> 100: its jobs now wait for its residents (outsiders
 /// pass them over while any work outside), so they move in faster.

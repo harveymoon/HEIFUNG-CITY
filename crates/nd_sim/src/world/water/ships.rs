@@ -301,7 +301,8 @@ impl World {
                     // its imports and loads the city's exports.
                     let from = out.get(1).copied().unwrap_or(port.berth + port.seaward);
                     let quay = Some(port.quay_for(from));
-                    let boxes_in = cargo.iter().map(|c| ports::boxes_for(c.amount)).sum::<u32>().min(ports::MAX_BOXES);
+                    // [r37-econ] (audit item 40) Boxes as the deck counted them.
+                    let boxes_in = cargo.iter().map(|c| crate::containers::boxes_for_load(c.amount) as u32).sum::<u32>().min(ports::SHIP_BOXES);
                     // [r8] What it takes on is chosen alongside (the boxes
                     // of exports and the empties there then): nothing leaves
                     // the quay until the crane lifts it aboard.

@@ -110,18 +110,14 @@ impl World {
             }
         }
         // Busy: every post filled, open a while and paying its way.
-        if b.jobs == 0 || b.free_jobs() > 0 || z.days_open < 5 || z.books.len() < 3 {
-            return None;
-        }
-        let last = &z.books[z.books.len() - 3..];
-        if !last.iter().all(|d| d.revenue > 0.0 && d.revenue > d.spend * 1.05) {
+        if b.jobs == 0 || b.free_jobs() > 0 || z.days_open < 5 || !z.trading(3, 1.05, true) {
             return None;
         }
         // Short of room: the town has people looking for work, or wants
         // more of this use, or the trade is so good it pays to grow.
         let e = &self.economy;
         let jobless = e.unemployed as f32 > e.jobs_free as f32 + 0.01 * e.working_age as f32;
-        let thriving = last.iter().all(|d| d.revenue > d.spend * 1.3);
+        let thriving = z.trading(3, 1.3, true);
         if !jobless && !thriving && e.demand_for(b.land_use) < 0.3 {
             return None;
         }

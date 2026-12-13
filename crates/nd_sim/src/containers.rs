@@ -219,7 +219,10 @@ impl Goods {
 }
 
 /// [r14-materials] Units a full box holds (a forty holds two TEU).
-pub fn full_load(forty: bool) -> f32 {
+/// [r37-econ] (audit item 40) With [`BOX_UNITS`] and [`boxes_for_load`],
+/// the one rule for goods to a box: forwarders fill fortys, and the
+/// exports counted on the quay leave in fortys too.
+pub const fn full_load(forty: bool) -> f32 {
     BOX_UNITS * if forty { 2.0 } else { 1.0 }
 }
 
@@ -1096,5 +1099,15 @@ mod tests {
         assert_eq!(boxes_for_load(10.0), 1);
         assert_eq!(boxes_for_load(60.0), 3);
         assert_eq!(boxes_for_load(1000.0), MAX_BOXES_PER_LOAD);
+    }
+
+    /// [r37-econ] (audit item 40) One rule for goods to a box: a TEU holds
+    /// `BOX_UNITS`, a forty two of them, and a load's boxes count TEUs.
+    #[test]
+    fn one_rule_for_goods_to_a_box() {
+        assert_eq!(full_load(false), BOX_UNITS);
+        assert_eq!(full_load(true), 2.0 * BOX_UNITS);
+        assert_eq!(boxes_for_load(full_load(true)), 2);
+        assert_eq!(boxes_for_load(BOX_UNITS + 1.0), 2);
     }
 }

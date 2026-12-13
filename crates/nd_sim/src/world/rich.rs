@@ -134,12 +134,11 @@ impl World {
             .filter(|(id, b)| b.plot.owner.is_none() && b.operating() && self.may(*id, MarketAction::Buy).is_ok())
             .filter_map(|(id, b)| {
                 let z = b.business()?;
-                if z.closed || z.owner.is_some() || z.books.len() < 3 {
+                if z.closed || z.owner.is_some() || !z.trading(3, 1.0, true) {
                     return None;
                 }
-                let last = &z.books[z.books.len() - 3..];
-                let profit: f32 = last.iter().map(|d| d.revenue - d.spend).sum();
-                (last.iter().all(|d| d.revenue > d.spend)).then_some((profit, id))
+                let profit: f32 = z.books[z.books.len() - 3..].iter().map(|d| d.revenue - d.spend).sum();
+                Some((profit, id))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
             .map(|(_, id)| id)

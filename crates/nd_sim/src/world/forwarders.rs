@@ -17,7 +17,7 @@ use super::containers::DepotKind;
 /// for it with a part-filled box.
 const PENDING_HOURS: u64 = 4;
 /// Units a full forty-foot box takes (two twenty-foot boxes' worth).
-const BOX_FULL: f32 = cx::BOX_UNITS * 2.0;
+const BOX_FULL: f32 = cx::full_load(true);
 
 impl World {
     /// [r8] The open freight forwarders, with their lot centres.

@@ -137,6 +137,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** lot_value is the rule. Each land-value rebuild rewrites every building's cached value from the raw for_use, dropping the r34 gravel-track cap and the dirty-works discount until something else touches the building. Rent, sale_price, value_of_new and elite/rich picks read the cache; land_price and corp land buys read lot_value; parking reads a third value.
 - **Consolidate:** The rebuild calls update_rent(self.lot_value(lot)) (batched). Then sale_price/value_of_new read a consistent cache or lot_value; optionally growth.rs:852 too.
 - **Size / risk:** S / medium (rent and prices change on track and dirty-adjacent lots). **New.**
+- **DONE** [r37-econ] (4e03fd2b): the rebuild writes `lot_value` into every building's cache (track cap and dirt discount kept); parking reprices from that cache. Test `the_rebuild_keeps_the_track_cap_in_the_cache`. Balance change, numbers in the r37-econ report / todo.
 
 <a id="3"></a>
 ### 3. Land and property price formula copied 5 times; vacant plots free to some buyers
@@ -144,6 +145,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** One price written five times. A vacant plot is free to a tower, HQ, megablock, mall or densify buyer but costs its land value to land assembly, parking, a corp land buy or a back-lot sale. growth.rs:301-323 is value_of_new pasted inline. parking_market's alley_way and alley_cost paste plot_for_car_park and plot_price again.
 - **Consolidate:** `estate/price.rs` with land_price(lot), structure_value, sale_price, value_of_new, plot_price; everyone calls them. Pure refactor first; charging for vacant plots goes in its own commit with a probe.
 - **Size / risk:** S / medium. **New.**
+- **DONE** [r37-econ] (e19bb612 pure refactor, 73c01e42 balance): `world/estate/price.rs` (land_worth, unit_worth, land_price, plot_price, plots_price, sale_price, value_of_new, worth_new); the five copies, growth's pasted value_of_new, corp's land term and parking's plot_price/alley pastes are gone. A vacant plot now costs its land to every buyer. Tests `one_price_rule_for_land_and_buildings`, `vacant_plots_cost_their_land_to_every_buyer`.
 
 <a id="4"></a>
 ### 4. Two crime generators
@@ -279,6 +281,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** r34 says one 4-man crew a site, but out-of-town sites still hire 3+floors/2 and estimates pay for 3+floors/2 men (13 on a 20-floor job). The tick multiplies pace inline with CARRY_PACE, the inspector's site_pace omits it (a carried site shows 100% while at 80%), and the ETA ignores hands and market slowdown. The out-of-town 0.75 appears three times.
 - **Consolidate:** crew_for_site(floors) for hiring, estimates and hands_pace; site_pace returns the full product used by tick, card and ETA; one out_of_town_factor.
 - **Size / risk:** S / medium (balance; check r34_builders_probe). **New.**
+- **DONE** [r37-econ] (edcc906a): one crew a site (`builders::CREW_SIZE` hired at the gate and paid in estimates; `Construction::crew` gone); one out-of-town rule `builders::firm_pace` (`Construction::pace`, `World::outside_pace` and dirt.rs's copy gone); `World::site_pace` = hands x `site_factor` (carrying x firm) read by the tick, the inspector line and `site_work_hours_left` (inspector ETA) and `site_opens_day`. Left: parks.rs's park-site step (Lane 1's file) still uses the full-crew step. Test `one_out_of_town_pace`.
 
 <a id="23"></a>
 ### 23. Remote API turns ids into a Selection in 3 parsers
@@ -408,6 +411,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Crane counts match tracked boxes when container tracking runs, but the fallback crane sizing and quay exports use 40 units a box while forwarders fill at 50. Two ship caps (14 and 24).
 - **Consolidate:** containers::BOX_UNITS and boxes_for_load are the only rule; delete ports::CONTAINER_UNITS.
 - **Size / risk:** S / low. **New.**
+- **DONE** [r37-econ] (c8a5ded3): `ports::CONTAINER_UNITS`, `ports::MAX_BOXES` and `ports::boxes_for` gone; quay exports leave in fortys (`containers::full_load(true)`, as forwarders fill) up to `SHIP_BOXES`; boxes_in counts as the deck did. Test `one_rule_for_goods_to_a_box`.
 
 <a id="41"></a>
 ### 41. Unit letting copied; daily allowances overshoot
@@ -415,6 +419,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** let_megablock_units copies let_units' loop. Allowance is checked before a 2-unit let, so megablocks can let 6 (cap 5) and malls 3 (cap 2). Two constants named LETS_PER_DAY (8 and 5).
 - **Consolidate:** LetClass table and one let_host loop checking the allowance per unit.
 - **Size / risk:** S / low. **New.**
+- **DONE** [r37-econ] (6343d6f9): `tenants::LetClass` table (Street 8, Mall 2, Mega 5, Ferry 4 a day; units a building a day) and one `let_units` loop checking the allowance per unit; `let_megablock_units` and the four constants gone. Test `one_letting_table_for_every_kind_of_host`.
 
 <a id="42"></a>
 ### 42. Hire filter copied 3 times; talk actions skip the access check
@@ -437,6 +442,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Placement charges by plot area, but the menu and fire-repair bills use the old fixed size prices.
 - **Consolidate:** Placeable cost/upkeep take the site; civic_value reads CityLot.area. Own commit (repair bills change).
 - **Size / risk:** S / low. **New.**
+- **PARTLY** DONE [r37-econ] (112b5a7d): `CityLot::build_cost` (by plot area) is the repair bill's base (`civic_value`, a 4-line read in services/fire.rs). LEFT (Lane 5): the build menu's `Placeable` cost/upkeep still quote the fixed size prices.
 
 <a id="45"></a>
 ### 45. National Park layout skipped when only the trails change; park layout sequence copied
@@ -482,6 +488,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** r18 buys a touching plot as a separate Parking building; r26 takes a landlocked back plot as back_spaces on the store. Neither checks the other, so a store can hold both. Capacity counted two ways; eligibility gates copied. back_lots.rs:252 lists mall forms instead of Form::is_mall.
 - **Consolidate:** has_own_car_park(bid) guard now; later one model (r18 records its purchase as BackUse::CarPark).
 - **Size / risk:** M / medium. **New** (Step 7.4 covers other buyers, not these).
+- **PARTLY** DONE [r37-econ] (173aeeff): `World::has_own_car_park` guard on both buyers (one car park a store); `Form::is_mall` used. LEFT: one model (r18 recording its purchase as `BackUse::CarPark`), capacity counted one way. Test `a_store_holds_one_car_park_not_one_of_each_kind`.
 
 <a id="51"></a>
 ### 51. Tourists walk on a second mover
@@ -503,6 +510,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Clean-ups have their own contract fields, re-let check, crew and hands functions. The "open contractor" test is pasted 5 times beside is_contractor; has_local_trade rescans every building per site.
 - **Consolidate:** CleanupJob gets SiteContract; one let_job/job_hands/job_crew over CrewJob; contractors() iterator; local_trade memoised per tick.
 - **Size / risk:** M / low. **New.**
+- **PARTLY** DONE [r37-econ] (bc338441): one `open_contractor` test and `World::contractors()`; the five pasted copies gone. LEFT: CleanupJob onto SiteContract with one let_job/job_hands/job_crew (saved data), has_local_trade memo. Test `contractors_lists_the_open_yards_only`.
 
 <a id="54"></a>
 ### 54. Three fire models via ad-hoc Incident flags
@@ -546,6 +554,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** A pure 1:1 variant map with its own ALL, label and key tables.
 - **Consolidate:** A catalogue pressure column; PressureKind becomes a thin wrapper.
 - **Size / risk:** M / low. **Planned: Step 7.1 / #12.**
+- **PARTLY** DONE [r37-econ] (8060672c, Step 7.1 part): the catalogue's `pressure` column holds the pressure-to-business map; `PressureKind::business`/`of_business` read it (the 32-arm match is gone). LEFT: PressureKind's own label/key tables (API wording). Test `each_pressure_is_one_catalogue_row`.
 
 <a id="60"></a>
 ### 60. ResidentialSpec, CommercialSpec and Look share 10 variants
@@ -569,6 +578,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Each buyer has its own "plain neighbour plot" bar; tower, HQ, megablock and mansion primary plots still skip the rehousing gate.
 - **Consolidate:** As Step 7.4: AcquireRequest, one neighbour_plot_ok, rehousing gate inside acquire_site.
 - **Size / risk:** L / medium. **Planned: Step 7.4 / #5.**
+- **PARTLY** DONE [r37-econ] (d6af5812, Step 7.4 first part): `World::neighbour_building_ok` with a `PlotBar` per buyer (world/estate/acquire.rs) for towers, HQ, corp buys, mansions, densify, firms next door, campuses, car parks. LEFT: `acquire_site(AcquireRequest)` and the rehousing gate on primary plots (behaviour change). Test `one_bar_for_the_building_next_door`.
 
 <a id="63"></a>
 ### 63. "Trading well" read 5 ways
@@ -576,6 +586,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Five windows, margins, staffing and age bars. The "one restocking day spoils the 3-day rule" fix was made twice in two shapes and wants_to_expand still has the bug.
 - **Consolidate:** Business::trading(window, margin, each_day) and Building::staffed_at(share); keep each caller's numbers; Harvey decides on wants_to_expand.
 - **Size / risk:** S / low. **New.**
+- **DONE** [r37-econ] (14deaa54): `Business::trading(window, margin, each_day)` and `Building::staffed_at(share)`; growth, back_lots, land_assembly, job_growth and rich read them with their own numbers; back_week gone. wants_to_expand keeps each-of-three-days (Harvey's call). Test `trading_reads_the_books_one_way`.
 
 <a id="64"></a>
 ### 64. Cheap-homes signals each re-count
@@ -583,6 +594,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** The meanings differ on purpose; the counting is duplicated and rehousing_room rescans everything per call.
 - **Consolidate:** One HousingSlack per tick with the three predicates as methods.
 - **Size / risk:** S / low. **New.**
+- **DONE** [r37-econ] (444799ec): `World::housing_slack` (one pass: free Low, free Mid, waiting); rehousing_room, free_cheap_homes and short_of_cheap_homes read it. Not memoised per tick (callers within a tick need it live). Test `the_cheap_homes_signals_read_one_count`.
 
 <a id="65"></a>
 ### 65. Emergency unit departure, routing and drive time per caller
@@ -653,6 +665,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Capacity, drawn bays and drawn cars are three independent numbers on every mall (bay width 2.6 vs 2.5).
 - **Consolidate:** Malls use parking_layout::bays_in and live occupancy.
 - **Size / risk:** S / low. **Partly planned:** next to Step 8.5 / #36.
+- **LEFT** [r37-econ]: the sim cannot count a mall's bays without the car-park rectangle, which only nd_procgen's malls.rs knows; filed in todo.md for Lane 5 + econ (move the mall car-park outline into nd_sim `parking_layout` and count bays_in there).
 
 <a id="75"></a>
 ### 75. Storey heights in several places
@@ -725,6 +738,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **Places:** `world/develop.rs:458-460`; `world/stress.rs:161-163`.
 - **Consolidate:** BusinessKind::night_noise().
 - **Size / risk:** S / low. **New.**
+- **DONE** [r37-econ] (ed3b988f): `BusinessKind::night_noise` (leisure.rs, `NIGHT_NOISE_FROM`); develop.rs and stress.rs read it. Test `a_loud_venue_at_night_is_one_rule`.
 
 <a id="86"></a>
 ### 86. Procgen look drift: colours, grass toning, retaining walls, cranes, small props
@@ -789,6 +803,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Three identical nearest-building functions; two witness pickers (one allows indoor witnesses); two polygon-bias stores; nd_minds redraws traits.
 - **Consolidate:** One building_near and witness(outdoors); generic AreaBias<T> (serde alias for kind/sub); from_seed calls traits_of. (Alley pricing is in #3.)
 - **Size / risk:** S / low. **New.**
+- **PARTLY** DONE [r37-econ] (d232f8eb, the area-biases part): `crate::area_bias::AreaBias<T>` with bias_at/push_bias; IndustryBias and CommercialBias are aliases (commercial `sub` loads by serde alias). The witness/building_near and nd_minds parts are Lane 3's.
 
 <a id="95"></a>
 ### 95. Render plumbing copies: cell layers, chunk job, TerrainProbe, nature-park planting

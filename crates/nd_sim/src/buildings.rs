@@ -318,19 +318,20 @@ impl Construction {
     /// [pt-growth] Progress made in one hour of the working day: sites work
     /// only those hours, so a day's work is done in them and `days` stays
     /// the calendar time.
+    /// (At a full crew's pace: the site's own pace, hands, carrying and the
+    /// firm, is `World::site_pace`.)
     pub fn work_hour_step(&self) -> f32 {
-        1.0 / (self.days * crate::clock::WORK_HOURS_PER_DAY) * self.pace()
+        1.0 / (self.days * crate::clock::WORK_HOURS_PER_DAY)
     }
 
-    /// [r19-civic] How fast its crew works, `1.0` as a rule: a firm from
-    /// out of town on one of the city's own sites (no contractor in town
-    /// had a crew free) drives its crew in and works at
-    /// [`Construction::OUT_OF_TOWN_PACE`]. (The hands at work on it set the
-    /// pace too, and [r34-builders] a firm from out of town is slower on
-    /// any site once the town has a trade of its own: `World::site_pace`.)
-    pub fn pace(&self) -> f32 {
+    /// [r19-civic] [r34-builders] The firm's pace on this site
+    /// (`builders::firm_pace`): a firm from out of town drives its crew in
+    /// and works at [`Construction::OUT_OF_TOWN_PACE`] on one of the city's
+    /// own sites, and on any site once the town has a trade of its own
+    /// (`local_trade`).
+    pub fn firm_pace(&self, local_trade: bool) -> f32 {
         let outside = self.contract.as_ref().is_some_and(|k| k.local().is_none());
-        if self.civic.is_some() && outside { Self::OUT_OF_TOWN_PACE } else { 1.0 }
+        crate::builders::firm_pace(outside, self.civic.is_some(), local_trade)
     }
 
     /// Days of work left, counting stalls as if the truck came now.
@@ -338,14 +339,11 @@ impl Construction {
         ((1.0 - self.progress) * self.days).max(0.0)
     }
 
-    /// [pt-growth] Hours of the working day still to go (stalls aside).
+    /// [pt-growth] Hours of the working day still to go at a full crew's
+    /// pace (stalls aside; `World::site_work_hours_left` counts the site's
+    /// own pace).
     pub fn work_hours_left(&self) -> f32 {
         (1.0 - self.progress).max(0.0) / self.work_hour_step()
-    }
-
-    /// Site crew for a building of this size.
-    pub fn crew(floors: u8) -> u16 {
-        3 + floors as u16 / 2
     }
 }
 
@@ -1077,7 +1075,9 @@ impl Building {
             // town brings its own crew (its staff): no jobs on the site.
             // [r34-builders] One crew a site: no labourers hired on it.
             self.homes = 0;
-            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { Construction::crew(self.floors) };
+            // [r37-econ] (audit item 22) A firm from out of town hires one
+            // crew at the gate (`builders::CREW_SIZE`), whatever the height.
+            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { crate::builders::CREW_SIZE };
             self.parking_capacity = 0;
             return;
         }
@@ -1410,6 +1410,12 @@ impl Building {
     }
 
     /// Fraction of jobs filled.
+    /// [r37-econ] (audit item 63) Staffed at least `share` (a building with
+    /// no posts counts as staffed).
+    pub fn staffed_at(&self, share: f32) -> bool {
+        self.jobs == 0 || self.staffing() >= share
+    }
+
     pub fn staffing(&self) -> f32 {
         if self.jobs == 0 {
             0.0

@@ -27,6 +27,7 @@ use crate::food_trucks::{SpotKind, TruckKind};
 use crate::companies::Specialty;
 use crate::shore::JettyKind;
 use crate::tax::TaxCategory;
+use crate::pressure::PressureKind;
 use crate::vehicle::Livery;
 
 use BusinessKind as K;
@@ -836,6 +837,9 @@ pub struct BusinessRow {
     /// Share of its output ground contamination costs, per unit of
     /// contamination (`World::industry_hourly`; the inspector says it).
     pub soil_loss: f32,
+    /// [r37-econ] (audit item 59, refactor review Step 7.1) The pressure
+    /// that asks for one more of it (was `PressureKind::business`'s match).
+    pub pressure: Option<PressureKind>,
 }
 
 /// A kind's place in the land market: an ordinary trade, or one the
@@ -976,6 +980,7 @@ const BASE: BusinessRow = BusinessRow {
     market_role: MarketRole::Ordinary,
     growth: Growth::Rebuild,
     soil_loss: 0.0,
+    pressure: None,
 };
 
 // Inspector lines shared by several kinds.
@@ -1213,6 +1218,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // fees.
     BusinessRow {
         kind: K::ContainerYard,
+        pressure: Some(PressureKind::ContainerStorage),
         label: "container yard",
         inputs: &[(R::Fuel, 0.15)],
         hours: Hours::ALWAYS,
@@ -1268,6 +1274,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::TowYard,
+        pressure: Some(PressureKind::TowCompany),
         label: "tow company",
         hours: Hours::ALWAYS,
         about: Some("Tows broken-down and illegally parked cars to its pound; owners pay to get them back."),
@@ -1322,6 +1329,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // (`world/cars.rs`) and contracts (`trash.rs`).
     BusinessRow {
         kind: K::Mechanic,
+        pressure: Some(PressureKind::Mechanic),
         label: "car repair shop",
         hours: Hours::new(8, 18),
         max_floors: Some(1),
@@ -1335,6 +1343,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::CarDealer,
+        pressure: Some(PressureKind::CarDealer),
         label: "car dealership",
         hours: Hours::new(9, 19),
         max_floors: Some(1),
@@ -1347,6 +1356,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::TrashCompany,
+        pressure: Some(PressureKind::TrashCompany),
         label: "trash company",
         hours: Hours::new(6, 18),
         max_floors: Some(1),
@@ -1361,6 +1371,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::BikeShop,
+        pressure: Some(PressureKind::BikeShop),
         label: "bike shop",
         hours: Hours::new(9, 19),
         customers_per_job: Some(3),
@@ -1411,6 +1422,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Slaughterhouse,
+        pressure: Some(PressureKind::Slaughterhouse),
         label: "slaughterhouse",
         inputs: &[(R::Livestock, 2.0)],
         outputs: &[(R::Meat, 2.0)],
@@ -1444,6 +1456,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // tab_factor: A drink at the clubhouse or the marina café.
     BusinessRow {
         kind: K::Marina,
+        pressure: Some(PressureKind::Marina),
         label: "marina",
         hours: Hours::ALWAYS,
         outing: true,
@@ -1469,6 +1482,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishGutting,
+        pressure: Some(PressureKind::FishGutting),
         label: "fish gutting shed",
         inputs: &[(R::Fish, 2.0)],
         outputs: &[(R::Fillets, 2.0)],
@@ -1485,6 +1499,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishStickFactory,
+        pressure: Some(PressureKind::FishStickFactory),
         label: "fish-stick factory",
         inputs: &[(R::Fillets, 1.5)],
         outputs: &[(R::Meat, 2.2)],
@@ -1501,6 +1516,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishMarket,
+        pressure: Some(PressureKind::FishMarket),
         label: "fish market",
         inputs: &[(R::Fish, 2.0)],
         outputs: &[(R::Groceries, 3.0)],
@@ -1519,6 +1535,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Diners and golfers pay at the door (`World::venue_tabs`).
     BusinessRow {
         kind: K::SeafoodRestaurant,
+        pressure: Some(PressureKind::SeafoodRestaurant),
         label: "seafood restaurant",
         inputs: &[(R::Fillets, 0.3), (R::Drinks, 0.1)],
         hours: Hours::new(11, 23),
@@ -1536,6 +1553,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // hours: Floodlit until late.
     BusinessRow {
         kind: K::GolfRange,
+        pressure: Some(PressureKind::GolfRange),
         label: "golf driving range",
         hours: Hours::new(8, 23),
         customers_per_job: Some(6),
@@ -1551,6 +1569,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ArtStudio,
+        pressure: Some(PressureKind::ArtStudio),
         label: "artists' studios",
         outputs: &[(R::Art, 0.5)],
         hours: Hours::new(10, 20),
@@ -1565,6 +1584,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // tab_factor: Entry is free; sales and donations pay (`world/pressure.rs`).
     BusinessRow {
         kind: K::Gallery,
+        pressure: Some(PressureKind::Gallery),
         label: "gallery",
         inputs: &[(R::Art, 0.1)],
         hours: Hours::new(11, 22),
@@ -1634,6 +1654,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // [waterfront] Breakfasts and the bar; rooms are paid by the night (`World::daily_tourism`).
     BusinessRow {
         kind: K::BeachResort,
+        pressure: Some(PressureKind::BeachResort),
         label: "beach resort",
         inputs: &[(R::Groceries, 0.25)],
         hours: Hours::ALWAYS,
@@ -1650,6 +1671,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // pedalo.
     BusinessRow {
         kind: K::PierRestaurant,
+        pressure: Some(PressureKind::PierRestaurant),
         label: "pier restaurant",
         inputs: &[(R::Groceries, 0.35), (R::Drinks, 0.15)],
         hours: Hours::new(12, 24),
@@ -1668,6 +1690,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // max_floors: [waterfront] Low on the shore: a resort spreads, it does not climb.
     BusinessRow {
         kind: K::BeachBar,
+        pressure: Some(PressureKind::BeachBar),
         label: "beach bar",
         inputs: &[(R::Drinks, 0.24)],
         hours: Hours::new(10, 2),
@@ -1684,6 +1707,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::BoatRental,
+        pressure: Some(PressureKind::BoatRental),
         label: "boat rental",
         inputs: &[(R::Fuel, 0.05)],
         hours: Hours::new(8, 20),
@@ -1743,6 +1767,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // the other scrap brought in over the gate (cars, sheet, appliances).
     BusinessRow {
         kind: K::ScrapYard,
+        pressure: Some(PressureKind::ScrapYard),
         label: "scrap yard",
         outputs: &[(R::Metal, 0.04)],
         hours: Hours::new(7, 18),
@@ -2114,6 +2139,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // [r8] Its lorries burn fuel; its trade is the fees.
     BusinessRow {
         kind: K::FreightForwarder,
+        pressure: Some(PressureKind::FreightForwarder),
         label: "freight forwarder",
         inputs: &[(R::Fuel, 0.1)],
         hours: Hours::new(6, 22),
@@ -2126,6 +2152,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // paid by the developer in instalments, it pays its crews and buys each site's materials.
     BusinessRow {
         kind: K::Contractor,
+        pressure: Some(PressureKind::Contractor),
         label: "building contractor",
         hours: Hours::new(7, 18),
         max_floors: Some(2),
@@ -2143,6 +2170,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // recipe is the DIY floor: paint, tools and garden things (goods) for residents.
     BusinessRow {
         kind: K::BuildersMerchant,
+        pressure: Some(PressureKind::BuildersMerchant),
         label: "builders' merchant",
         inputs: &[(R::Plastics, 0.3)],
         outputs: &[(R::Goods, 0.45)],
@@ -2188,6 +2216,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Drinks. A brewer's hand turns a tonne of grain (1) into three crates of beer (15).
     BusinessRow {
         kind: K::Brewery,
+        pressure: Some(PressureKind::Brewery),
         label: "brewery",
         inputs: &[(R::Grain, 1.0)],
         outputs: &[(R::Drinks, 3.0)],
@@ -2239,6 +2268,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Medicine: four tenths of plastics (6.4) make half a crate of medicine (15).
     BusinessRow {
         kind: K::DrugMaker,
+        pressure: Some(PressureKind::DrugMaker),
         label: "drug maker",
         inputs: &[(R::Plastics, 0.4)],
         outputs: &[(R::Medicine, 0.5)],
@@ -2275,6 +2305,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Cement and concrete.
     BusinessRow {
         kind: K::Quarry,
+        pressure: Some(PressureKind::Quarry),
         label: "limestone quarry",
         outputs: &[(R::Limestone, 4.0)],
         hours: Hours::new(6, 22),
@@ -2292,6 +2323,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // One and a half of limestone (4.5) and a little fuel (0.6) make 1.2 of cement (7.2).
     BusinessRow {
         kind: K::CementWorks,
+        pressure: Some(PressureKind::CementWorks),
         label: "cement works",
         inputs: &[(R::Limestone, 1.5), (R::Fuel, 0.05)],
         outputs: &[(R::Cement, 1.2)],
@@ -2310,6 +2342,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Four tenths of cement (2.4) and a tonne of sand and gravel (4) make 1.6 of ready-mix (9.6).
     BusinessRow {
         kind: K::BatchingPlant,
+        pressure: Some(PressureKind::BatchingPlant),
         label: "concrete batching plant",
         inputs: &[(R::Cement, 0.4), (R::Aggregate, 1.0)],
         outputs: &[(R::Concrete, 1.6)],
@@ -2327,6 +2360,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Timber: one and a half of logs (5.25) saw into 1.2 of boards (9.6).
     BusinessRow {
         kind: K::SawMill,
+        pressure: Some(PressureKind::SawMill),
         label: "saw mill",
         inputs: &[(R::Logs, 1.5)],
         outputs: &[(R::Timber, 1.2)],
@@ -2344,6 +2378,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Textiles and clothing.
     BusinessRow {
         kind: K::TextileMill,
+        pressure: Some(PressureKind::TextileMill),
         label: "textile mill",
         inputs: &[(R::Produce, 0.6), (R::Plastics, 0.15)],
         outputs: &[(R::Cloth, 1.2)],
@@ -2359,6 +2394,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::GarmentWorkshop,
+        pressure: Some(PressureKind::GarmentWorkshop),
         label: "garment workshop",
         inputs: &[(R::Cloth, 0.8)],
         outputs: &[(R::Clothing, 0.8)],
@@ -2393,6 +2429,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FashionWholesaler,
+        pressure: Some(PressureKind::FashionDistrict),
         label: "fashion wholesaler",
         inputs: &[(R::Clothing, 0.6)],
         outputs: &[(R::Goods, 0.45)],

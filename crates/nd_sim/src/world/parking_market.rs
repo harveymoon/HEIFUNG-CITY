@@ -161,15 +161,15 @@ impl World {
         let Some(o) = on else { return true };
         let Some(x) = self.buildings.get(o) else { return false };
         let owner = self.buildings.get(bid).and_then(|b| b.plot.owner);
-        o != bid && self.may(o, MarketAction::Buy).is_ok() && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
+        o != bid && self.neighbour_building_ok(o, &super::estate::PlotBar { max_floors: ALLEY_MAX_FLOORS_BOUGHT, not_owner: owner, ..super::estate::PlotBar::ANY }) && self.simple_plot(o) && x.homes == 0 && !x.is_parking()
     }
 
-    /// [r18-parking] What a plot costs to buy: its land, or what stands on it.
-    fn plot_price(&self, lot: LotId) -> f64 {
-        match self.lots.get(lot).and_then(|l| l.building) {
-            Some(b) => self.sale_price(b),
-            None => self.land_price(lot),
-        }
+    /// [r37-econ] (audit item 50) Has `bid` a car park of its own already:
+    /// a plot bought next door and paved (r18, a parking building of its
+    /// own) or a back plot paved as its car park (r26, `BackUse::CarPark`)?
+    /// Neither buyer takes a second one of the other kind.
+    pub fn has_own_car_park(&self, bid: BuildingId) -> bool {
+        self.vehicles.market.car_park_of(bid).is_some() || self.estate.backlots.values().any(|r| r.by == bid && r.use_ == crate::estate::BackUse::CarPark)
     }
 
     /// [r18-parking] Does `bid` want (and may it have) a car park of its
@@ -183,7 +183,7 @@ impl World {
         if b.business().is_some_and(|z| z.closed) || (b.business().is_none() && b.homes == 0) {
             return false;
         }
-        if self.vehicles.market.car_park_of(bid).is_some() {
+        if self.has_own_car_park(bid) {
             return false;
         }
         let Some(l) = self.lots.get(b.lot) else { return false };
@@ -421,20 +421,14 @@ impl World {
             return Some(AlleyWay::Own(side.0, side.1, side.2));
         }
         let owner_lot = self.buildings.get(owner)?.lot;
-        let owned = self.buildings.get(owner)?.plot.owner;
         let mut cands: Vec<(f64, LotId)> = self
             .lots
             .iter()
             .filter(|(id, l)| *id != owner_lot && *id != plot && !l.landlocked && l.car_segment.is_some_and(|s| self.roads.try_segment(s).is_some_and(|g| g.is_street() && !g.is_highway())))
             .filter(|(_, l)| l.center.distance(fl.center) < 80.0 && crate::estate::lots_touch(fl, l) && crate::estate::lots_touch(p, l))
             .filter(|(_, l)| l.corners[0].distance(l.corners[1]) >= alley_inset() * 2.0 - 1.0)
-            .filter_map(|(id, l)| match l.building {
-                None => Some((self.land_price(id), id)),
-                Some(b) => {
-                    let x = self.buildings.get(b)?;
-                    (self.may(b, MarketAction::Buy).is_ok() && self.simple_plot(b) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owned.is_none() || x.plot.owner != owned)).then(|| (self.sale_price(b), id))
-                }
-            })
+            .filter(|(_, l)| self.plot_for_car_park(owner, l.building))
+            .map(|(id, _)| (self.plot_price(id), id))
             .collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         cands.first().map(|c| AlleyWay::NextDoor(c.1))
@@ -446,11 +440,7 @@ impl World {
         match way {
             AlleyWay::Own(..) => 0.0,
             AlleyWay::NextDoor(l) => {
-                let price = match self.lots.get(l).and_then(|x| x.building) {
-                    Some(b) => self.sale_price(b),
-                    None => self.land_price(l),
-                };
-                (price * super::land_assembly::LAND_DEPOSIT) as f32
+                (self.plot_price(l) * super::land_assembly::LAND_DEPOSIT) as f32
             }
         }
     }

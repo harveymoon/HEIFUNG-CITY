@@ -207,7 +207,7 @@ impl World {
             }
             match l.building {
                 None => true,
-                Some(b) => self.buildings.get(b).is_some_and(|x| x.floors <= 2 && x.tier != Tier::High && x.plot.owner.is_none() && !x.plot.merged()) && self.may(b, MarketAction::Buy).is_ok(),
+                Some(b) => self.neighbour_building_ok(b, &PlotBar { max_floors: 2, below_high: true, unowned: true, ..PlotBar::ANY }),
             }
         };
         let quiet_max = {

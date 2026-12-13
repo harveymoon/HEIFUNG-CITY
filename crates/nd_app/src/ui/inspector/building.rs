@@ -591,8 +591,7 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     let c = b.construction.as_ref()?;
     let (homes, jobs) = b.planned_capacity();
     // [pt-growth] Sites work the working day only: when it should be done.
-    let carry = if w.site_carried(id) { nd_sim::world::CARRY_PACE } else { 1.0 };
-    let ready = w.clock.after_work_hours(c.work_hours_left() / carry);
+    let ready = w.clock.after_work_hours(w.site_work_hours_left(id));
     let left = format!("done about day {} {}", fmt::day(ready), fmt::hhmm(ready));
     let status = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { if c.ordered { ", waiting for materials (truck on its way)" } else { ", waiting for materials" } } else { "" };
     // [r2-traffic] A site no truck can get to says so (K6).

@@ -200,7 +200,7 @@ fn freighters_berth_broadside_and_the_crane_works_their_cargo() {
     w.add_road(&[s0, road_at - flow * 300.0], 1, 1);
     // Exports waiting on the quay; the next ship takes three boxes, the
     // port's own empties [r8], when the crane lifts them aboard.
-    w.ports.outbound = 3.0 * crate::ports::CONTAINER_UNITS + 5.0;
+    w.ports.outbound = 3.0 * crate::containers::full_load(true) + 5.0;
     let port_b = w.ports.port_of(id).unwrap().building.unwrap();
     let empties: Vec<crate::containers::BoxId> = (0..3).map(|_| w.make_box(crate::rail::BoxKind::Dry, true, crate::containers::Where::Stored(port_b), None, crate::containers::Event::Counted, port_b)).collect();
     for &e in &empties {
@@ -228,7 +228,7 @@ fn freighters_berth_broadside_and_the_crane_works_their_cargo() {
         if s.docked && !docked {
             docked = true;
             assert_eq!(s.boxes_out, 3, "it loads the exports by the box");
-            assert!(w.ports.outbound < crate::ports::CONTAINER_UNITS, "taken off the quay");
+            assert!(w.ports.outbound < crate::containers::full_load(true), "taken off the quay");
             assert!(empties.iter().all(|e| w.containers.boxes[*e].at != crate::containers::Where::Ship(sid)), "none aboard yet as it ties up");
         }
         if empties.iter().any(|e| w.containers.boxes.get(*e).is_some_and(|r| r.at == crate::containers::Where::Lifting(port_b))) {

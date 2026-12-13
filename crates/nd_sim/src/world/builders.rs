@@ -46,7 +46,19 @@ impl World {
 
     /// A contractor's yard that is open for work.
     pub fn is_contractor(&self, bid: BuildingId) -> bool {
-        self.buildings.get(bid).is_some_and(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
+        self.buildings.get(bid).is_some_and(Self::open_contractor)
+    }
+
+    /// [r37-econ] (audit item 53) The one "open contractor" test: a
+    /// standing building whose business is a contractor, not shut.
+    fn open_contractor(b: &Building) -> bool {
+        b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed)
+    }
+
+    /// [r37-econ] (audit item 53) Every contractor's yard open for work, in
+    /// id order.
+    pub fn contractors(&self) -> impl Iterator<Item = (BuildingId, &Building)> + '_ {
+        self.buildings.iter().filter(|(_, b)| Self::open_contractor(b))
     }
 
     /// The crews a contractor runs (its staff in crews of `CREW_SIZE`).
@@ -265,26 +277,43 @@ impl World {
 
     /// [r34-builders] How fast site `bid` goes now: the hands at work on it
     /// (`builders::hands_pace`: none, it stands still; a full crew, the
-    /// pace it was always built at) times its contract's pace (a firm from
-    /// out of town is slower, `Construction::pace`).
+    /// pace it was always built at) times the site's own pace
+    /// ([`World::site_factor`]). [r37-econ] (audit item 22) The one pace:
+    /// the tick, the inspector and the ETA all read it.
     pub fn site_pace(&self, bid: BuildingId) -> f32 {
+        self.site_pace_with(bid, self.has_local_trade())
+    }
+
+    /// [`World::site_pace`] with the town's trade known (`has_local_trade`).
+    pub(in crate::world) fn site_pace_with(&self, bid: BuildingId, local_trade: bool) -> f32 {
+        if !self.buildings.get(bid).is_some_and(|b| b.construction.is_some()) {
+            return 0.0;
+        }
+        bld::hands_pace(self.site_hands(bid)) * self.site_factor(bid, local_trade)
+    }
+
+    /// [r37-econ] (audit item 22) Site `bid`'s pace with a full crew on it:
+    /// carried up the steps by hand ([`super::construction::CARRY_PACE`]),
+    /// times its firm's pace (`Construction::firm_pace`).
+    pub fn site_factor(&self, bid: BuildingId, local_trade: bool) -> f32 {
         let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return 0.0 };
-        bld::hands_pace(self.site_hands(bid)) * c.pace() * self.outside_pace(bid, self.has_local_trade())
+        let carry = if self.site_carried(bid) { super::construction::CARRY_PACE } else { 1.0 };
+        carry * c.firm_pace(local_trade)
+    }
+
+    /// [r37-econ] (audit item 22) Working hours left on site `bid` at its
+    /// own pace with a full crew (carrying and the firm counted), for the
+    /// inspector's "done about".
+    pub fn site_work_hours_left(&self, bid: BuildingId) -> f32 {
+        let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return 0.0 };
+        c.work_hours_left() / self.site_factor(bid, self.has_local_trade()).max(0.01)
     }
 
     /// [r34-builders] Is there a building trade in town (a contractor
     /// open)? Firms from out of town are the slower fallback only then: a
     /// new town with none is built by them at the full pace.
     pub fn has_local_trade(&self) -> bool {
-        self.buildings.values().any(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
-    }
-
-    /// [r34-builders] A firm from out of town's pace on a market site once
-    /// the town has a trade of its own (its city sites: `Construction::pace`).
-    pub fn outside_pace(&self, bid: BuildingId, local_trade: bool) -> f32 {
-        let c = self.buildings.get(bid).and_then(|b| b.construction.as_ref());
-        let outside = c.is_some_and(|c| c.civic.is_none() && c.contract.as_ref().is_some_and(|k| k.local().is_none()));
-        if outside && local_trade { Construction::OUT_OF_TOWN_PACE } else { 1.0 }
+        self.contractors().next().is_some()
     }
 
     // ── tendering ───────────────────────────────────────────────────────────
@@ -296,7 +325,8 @@ impl World {
         let Some(c) = &b.construction else { return (0.0, 0.0) };
         // The whole bill (every stage) at the estimate's price.
         let materials = crate::catalogue::bill_value(&self.site_bill(bid)) * bld::MATERIAL_ESTIMATE;
-        let labour = Construction::crew(b.floors) as f32 * c.days * Building::SITE_WAGE * bld::LABOUR_SHARE;
+        // [r37-econ] (audit item 22) One crew a site, as hired.
+        let labour = bld::CREW_SIZE as f32 * c.days * Building::SITE_WAGE * bld::LABOUR_SHARE;
         // [r19-flagsS] (FL15) Carried up the steps by hand: the crew is on
         // it a quarter longer.
         let labour = if self.site_carried(bid) { labour / super::construction::CARRY_PACE } else { labour };
@@ -321,11 +351,7 @@ impl World {
     pub(super) fn free_contractor(&self, at: Vec2) -> Option<BuildingId> {
         let load = self.contractor_load();
         let mut best: Option<(f32, BuildingId)> = None;
-        for (id, b) in self.buildings.iter() {
-            let Some(z) = &b.business() else { continue };
-            if z.kind != BusinessKind::Contractor || z.closed || !b.operating() {
-                continue;
-            }
+        for (id, b) in self.contractors() {
             let crews = bld::crews(b.workers.len());
             let busy = load.get(&id).copied().unwrap_or(0);
             if crews == 0 || busy >= crews {
@@ -901,7 +927,7 @@ impl World {
     /// older save) starts from the posts it opened with.
     pub(super) fn contractors_review(&mut self, outside_today: u32) {
         let load = self.contractor_load();
-        let ids: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed)).map(|(id, _)| id).collect();
+        let ids: Vec<BuildingId> = self.contractors().map(|(id, _)| id).collect();
         for id in ids {
             let (staffed, mut book, money, mut slack, mut short, free) = {
                 let b = &self.buildings[id];
@@ -987,15 +1013,14 @@ impl World {
     /// [r34-builders] Builders who can take a contractor's open post: in
     /// the trade, out of work and looking.
     pub(in crate::world) fn builder_posts_open(&self) -> u32 {
-        self.buildings.values().filter(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed)).map(|b| b.free_jobs() as u32).sum()
+        self.contractors().map(|(_, b)| b.free_jobs() as u32).sum()
     }
 
     /// [r34-builders] A contractor with posts open, the nearest to `near`
     /// (or any), for a builder looking for work or moving in for it.
     pub(in crate::world) fn contractor_hiring(&self, near: Option<Vec2>) -> Option<BuildingId> {
-        self.buildings
-            .iter()
-            .filter(|(_, b)| b.operating() && b.free_jobs() > 0 && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
+        self.contractors()
+            .filter(|(_, b)| b.free_jobs() > 0)
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, near.map_or(0.0, |p| p.distance(l.center)))))
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
             .map(|(id, _)| id)

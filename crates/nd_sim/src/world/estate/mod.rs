@@ -15,7 +15,10 @@ use std::borrow::Cow;
 use crate::vehicle::VehicleModel;
 
 mod density;
+mod acquire;
+pub(in crate::world) use acquire::PlotBar;
 mod owners;
+mod price;
 mod growth;
 #[cfg(test)]
 pub use growth::DealStep;

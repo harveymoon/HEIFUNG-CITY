@@ -111,7 +111,7 @@ fn with_no_crew_free_the_job_goes_to_a_firm_from_out_of_town_at_a_markup() {
     assert!(!name.is_empty());
     let (materials, labour) = w.job_estimate(a);
     assert!((k.price - (materials + labour * crate::builders::OUT_OF_TOWN_MARKUP)).abs() < 1.0);
-    assert_eq!(w.buildings[a].jobs, Construction::crew(w.buildings[a].floors), "its labourers are hired at the gate");
+    assert_eq!(w.buildings[a].jobs, crate::builders::CREW_SIZE, "its labourers are hired at the gate");
     // [r34-builders] A contractor with one crew takes one job (one crew a
     // site); the next goes out of town.
     let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 3);
@@ -508,3 +508,19 @@ fn the_pressures_ask_for_a_contractor_and_a_merchant_when_jobs_go_out_of_town() 
     assert_eq!(crate::pressure::PressureKind::Contractor.business(), Some(BusinessKind::Contractor));
 }
 
+
+/// [r37-econ] (audit item 53) One "open contractor" test: `contractors()`
+/// lists exactly the yards `is_contractor` accepts, and a shut yard is in
+/// neither (nor is the trade "local" any more).
+#[test]
+fn contractors_lists_the_open_yards_only() {
+    let mut w = town();
+    let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 4);
+    let ids: Vec<BuildingId> = w.contractors().map(|(id, _)| id).collect();
+    let open_ones: Vec<BuildingId> = w.buildings.keys().filter(|b| w.is_contractor(*b)).collect();
+    assert_eq!(ids, open_ones);
+    assert!(ids.contains(&yard) && w.has_local_trade());
+    w.buildings[yard].business_mut().unwrap().closed = true;
+    assert!(!w.is_contractor(yard) && !w.contractors().any(|(id, _)| id == yard));
+    assert!(!w.has_local_trade());
+}

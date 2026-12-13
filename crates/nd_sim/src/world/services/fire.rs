@@ -13,6 +13,11 @@ impl World {
         if let Some(k) = b.plant {
             return k.cost_at(self.plant_scale(b));
         }
+        // [r37-econ] (audit item 44) A city car park at what placing it
+        // charged (its plot's area), not the size's old fixed price.
+        if let Some(lot) = self.vehicles.city_lots.get(&id) {
+            return lot.build_cost();
+        }
         self.placed_as(id).map_or(0.0, |p| p.cost())
     }
 

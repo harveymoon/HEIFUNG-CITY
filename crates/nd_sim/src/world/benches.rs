@@ -313,6 +313,12 @@ mod tests {
     #[test]
     fn nobody_shares_a_seat_and_a_full_park_sends_people_to_another() {
         let (mut w, small, big) = town();
+        // [r37-econ] While the parks are open: how long the town takes to
+        // fill (the builders' pace, the rents) moved the visit into the
+        // night, when the visitors were turned away at the gate.
+        while !w.park_open_now(small) {
+            w.clock.tick += 60;
+        }
         let lot = w.buildings[small].lot;
         let (seats, _) = w.seats_in(lot);
         assert!(seats >= SEATS_PER_BENCH, "the small park has a bench: {seats} seats");

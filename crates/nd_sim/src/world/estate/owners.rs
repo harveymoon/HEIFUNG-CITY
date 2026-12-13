@@ -4,62 +4,6 @@
 use super::*;
 
 impl World {
-    /// [review] What the buildings standing on `plots` sell for, summed
-    /// (`sale_price` each; a vacant plot costs nothing here).
-    pub(in crate::world) fn plots_price(&self, plots: &[LotId]) -> f64 {
-        plots.iter().filter_map(|l| self.lots.get(*l).and_then(|x| x.building)).map(|b| self.sale_price(b)).sum()
-    }
-
-    /// What it would take to buy a building and its plots: the land at its
-    /// value, the structure by size, tier and condition, and a business's
-    /// goodwill (a year of its recent profit). Every owner has one.
-    pub fn sale_price(&self, bid: BuildingId) -> f64 {
-        let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        let area: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
-        let value = b.land_value.max(0.0);
-        let land = area as f64 * (25.0 + 400.0 * value as f64);
-        let (homes, jobs) = b.planned_capacity();
-        let per_unit = match b.tier {
-            Tier::Low => 15_000.0,
-            Tier::Mid => 40_000.0,
-            Tier::High => 120_000.0,
-        };
-        let structure = (homes as f64 + jobs as f64) * per_unit * (0.4 + 0.6 * b.condition as f64);
-        let goodwill = b.business().map_or(0.0, |z| {
-            let n = z.books.len().max(1) as f64;
-            let profit: f64 = z.books.iter().map(|d| (d.revenue - d.spend) as f64).sum::<f64>() / n;
-            (profit * 365.0).max(0.0)
-        });
-        let grand = match b.plot.form {
-            Some(Form::Mansion) => 3.0,
-            Some(Form::McMansion) => 1.6,
-            _ => 1.0,
-        };
-        ((land + structure + goodwill) * grand).round()
-    }
-
-    /// What `bid` would be worth rebuilt at `tier` and `floors`: its land
-    /// and the new structure, before any business makes it its own.
-    pub(super) fn value_of_new(&self, bid: BuildingId, tier: Tier, floors: u8) -> f64 {
-        let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        let mut n = b.clone();
-        n.tier = tier;
-        n.floors = floors;
-        n.construction = None;
-        n.demolition = None;
-        n.condition = 1.0;
-        n.put_business(None);
-        n.recompute_capacity();
-        let area: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
-        let land = area as f64 * (25.0 + 400.0 * b.land_value.max(0.0) as f64);
-        let per_unit = match tier {
-            Tier::Low => 15_000.0,
-            Tier::Mid => 40_000.0,
-            Tier::High => 120_000.0,
-        };
-        land + (n.homes as f64 + n.jobs as f64) * per_unit
-    }
-
     pub fn owner_of(&self, bid: BuildingId) -> Option<(OwnerId, &Owner)> {
         let oid = self.buildings.get(bid)?.plot.owner?;
         self.estate.owners.get(oid).map(|o| (oid, o))
@@ -456,10 +400,10 @@ impl World {
                 continue;
             }
             let cost = match l.building {
-                None => 0.0,
+                // [r37-econ] (audit item 3) An empty plot costs its land.
+                None => self.land_price(lid),
                 Some(b) => {
-                    let Some(bld) = self.buildings.get(b) else { continue };
-                    if self.may(b, MarketAction::Buy).is_err() || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
+                    if !self.neighbour_building_ok(b, &PlotBar { max_floors, not_owner: owner, ..PlotBar::ANY }) {
                         continue;
                     }
                     self.sale_price(b)

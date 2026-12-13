@@ -457,7 +457,7 @@ impl World {
                 None => (if touching { near * 0.1 } else { 60.0 + near }, None),
                 Some(b) => {
                     let Some(x) = self.buildings.get(b) else { continue };
-                    if self.may(b, MarketAction::Buy).is_err() || x.plot.owner.is_some() || x.plot.merged() || x.floors > 4 || x.annex.is_some() {
+                    if !self.neighbour_building_ok(b, &super::estate::PlotBar { max_floors: 4, unowned: true, ..super::estate::PlotBar::ANY }) || x.annex.is_some() {
                         continue;
                     }
                     // A standing building next door before an empty plot

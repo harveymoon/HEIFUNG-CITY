@@ -239,6 +239,9 @@ fn a_parking_lot_next_to_the_citys_own_joins_it() {
     assert_eq!(w.buildings[p].parking_capacity, crate::parking_layout::surface_capacity(&w.lots[w.buildings[p].lot]), "with the bays of both");
     assert!(w.buildings[p].parking_capacity > spaces_a, "more than one plot's");
     assert!((w.vehicles.city_lots[&p].upkeep_per_day() - LotSize::Large.upkeep_for(area)).abs() < 1e-3);
+    // [r37-econ] (audit item 44) Its build cost (the repair bill's base) by
+    // its plot too, as placing it charged.
+    assert!((w.vehicles.city_lots[&p].build_cost() - LotSize::Large.cost_for(area)).abs() < 1e-3);
     // A multi-storey car park is another kind: it does not join a surface lot.
     let c = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Residential && l.usable() && l.building.is_none() && l.area() >= LotSize::MultiStorey.min_area()).min_by(|x, y| x.1.center.distance(w.lots[w.buildings[p].lot].center).total_cmp(&y.1.center.distance(w.lots[w.buildings[p].lot].center))).map(|(id, _)| id);
     if let Some(c) = c {

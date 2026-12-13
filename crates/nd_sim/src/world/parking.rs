@@ -233,8 +233,6 @@ impl World {
     /// more, which is what draws others to open near it.
     pub(super) fn reprice_parking(&mut self) {
         let city: Vec<BuildingId> = self.vehicles.city_lots.keys().copied().collect();
-        let lots = &self.lots;
-        let lv = &self.land_value;
         let private = &self.vehicles.market.serves;
         for (id, b) in self.buildings.iter_mut() {
             // [r18-parking] A building's own car park charges nothing.
@@ -243,7 +241,9 @@ impl World {
                 continue;
             }
             let full = b.parking_peak as f32 / b.parking_capacity as f32;
-            let value = lots.get(b.lot).map_or(b.land_value, |l| lv.at(l.center));
+            // [r37-econ] (audit item 2) The building's own land value (its
+            // lot's `lot_value`), not a third reading of the raw grid.
+            let value = b.land_value;
             let base = Self::parking_base_price(b.tier, value);
             if full >= PARKING_FULL {
                 b.parking_price = (b.parking_price * 1.15).min(base * 2.5);

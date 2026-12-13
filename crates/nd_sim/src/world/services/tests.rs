@@ -104,7 +104,9 @@ fn repairs_are_priced_off_what_was_built() {
     let bat = w.build_battery(civic_lot(&w, -450.0), crate::power::BatteryKind::Small).unwrap();
     assert_eq!(w.civic_value(bat), Placeable::Battery(crate::power::BatteryKind::Small).cost());
     let park = w.build_city_parking(civic_lot(&w, 450.0), crate::enforcement::LotSize::Small).unwrap();
-    assert_eq!(w.civic_value(park), Placeable::ParkingLot(crate::enforcement::LotSize::Small).cost());
+    // [r37-econ] (audit item 44) A city car park at what placing it charged:
+    // by its plot's area.
+    assert_eq!(w.civic_value(park), w.vehicles.city_lots[&park].build_cost());
     assert_ne!(w.civic_value(park), Placeable::CargoHub.cost());
 }
 

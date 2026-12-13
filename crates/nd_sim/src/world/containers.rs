@@ -409,8 +409,10 @@ impl World {
         }
         // The exports counted on the quay since the last call go out in
         // empties (the town's exports no forwarder boxed).
-        let abstract_n = ((self.ports.outbound / crate::ports::CONTAINER_UNITS) as usize).min(crate::ports::MAX_BOXES as usize);
-        self.ports.outbound = (self.ports.outbound - abstract_n as f32 * crate::ports::CONTAINER_UNITS).max(0.0);
+        // [r37-econ] (audit item 40) In fortys (`cx::full_load`), at most a
+        // deck's worth (`ports::SHIP_BOXES`).
+        let abstract_n = ((self.ports.outbound / cx::full_load(true)) as usize).min(crate::ports::SHIP_BOXES as usize);
+        self.ports.outbound = (self.ports.outbound - abstract_n as f32 * cx::full_load(true)).max(0.0);
         let day = self.today();
         let over_room = self.box_depot(port).is_some_and(|k| self.depot_stock(port) > self.box_room(port, k));
         let mut out = self.empties_to_send(port, if over_room { MAX_SHIP_OUT_SURPLUS } else { MAX_SHIP_OUT });

@@ -88,9 +88,8 @@ pub const MEGA_MALL_CHANCE: f32 = 0.35;
 pub const MEGA_MIN_SHOPS: usize = 12;
 pub const MEGA_MAX_SHOPS: usize = 28;
 pub const FOOD_COURT_COUNTERS: usize = 4;
-/// Mall units let across the city in a day (on top of `LETS_PER_DAY`), and
-/// how much more readily than a shopfront on the street.
-pub const MALL_LETS_PER_DAY: usize = 2;
+/// How much more readily a mall unit lets than a shopfront on the street
+/// (its allowance a day: `tenants::LetClass::Mall`).
 pub const MALL_LET_PULL: f32 = 1.0;
 /// How far people come for a shop in a mall and in a mega-mall: the
 /// distance they weigh is divided by this.
