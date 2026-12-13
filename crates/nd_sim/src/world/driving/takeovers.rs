@@ -9,7 +9,7 @@ impl World {
         let mut out: Vec<(CitizenId, f32)> = self
             .citizens
             .iter()
-            .filter(|(id, c)| (17..=36).contains(&c.age) && c.owns_car && c.car.is_some() && !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, c)| (17..=36).contains(&c.age) && c.owns_car && c.car.is_some() && self.held(*id).is_none())
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Visiting(_) | Activity::Idle))
             .filter_map(|(id, c)| {
                 let (caution, hedonism) = driver_traits(c.seed);
@@ -341,7 +341,7 @@ impl World {
             .iter()
             .filter(|(id, c)| !t.crowd.contains(id) && !t.residents.contains(id) && (15..=45).contains(&c.age) && !c.asleep)
             .filter(|(_, c)| matches!(c.activity, Activity::Idle | Activity::Visiting(_) | Activity::AtHome))
-            .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(t.centre);
                 let (caution, hedonism) = driver_traits(c.seed);

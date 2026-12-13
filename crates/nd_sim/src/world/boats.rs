@@ -547,7 +547,7 @@ impl World {
             .members
             .iter()
             .filter_map(|m| self.citizens.get(*m).map(|c| (*m, c)))
-            .filter(|(_, c)| c.age >= 18 && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.15 && c.to_car.is_none())
+            .filter(|(_, c)| c.age >= 18 && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.15)
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Visiting(_)))
             .filter(|(_, c)| mooring != Mooring::Home || c.inside == Some(dock))
             .filter(|(_, c)| {
@@ -556,7 +556,7 @@ impl World {
                     sh.contains(hour) || (!sh.always() && (sh.open as u64 * 60 + 1440 - minute % 1440) % 1440 <= 240)
                 })
             })
-            .filter(|(m, _)| !self.services.in_custody(*m) && !self.is_patient(*m) && !self.on_a_boat(*m))
+            .filter(|(m, _)| self.held(*m).is_none())
             .map(|(m, c)| (c.age, m))
             .collect();
         free.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));

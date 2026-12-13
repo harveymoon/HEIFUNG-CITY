@@ -261,8 +261,7 @@ impl World {
         let mut open: Vec<(BuildingId, Vec2, f32, u16)> = self
             .buildings
             .iter()
-            .filter(|(id, b)| b.operating() && b.free_jobs() > 0 && !b.business().is_some_and(|z| z.closed) && !reserved.contains(id))
-            .filter(|(id, b)| !((b.port.is_some() || b.rail.is_some()) && self.access_serves(*id) == Some(false)))
+            .filter(|(id, b)| b.operating() && b.free_jobs() > 0 && self.hires_now(*id, b, &reserved))
             .filter_map(|(id, b)| Some((id, self.lots.get(b.lot)?.center, b.wage(), b.free_jobs())))
             .collect();
         if open.is_empty() {

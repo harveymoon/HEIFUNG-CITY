@@ -1069,9 +1069,9 @@ impl World {
         for (g, guests) in tonight {
             for cid in guests {
                 let Some(c) = self.citizens.get(cid) else { continue };
-                let free = matches!(c.activity, Activity::AtHome | Activity::Idle) && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.1 && c.to_car.is_none();
+                let free = matches!(c.activity, Activity::AtHome | Activity::Idle) && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.1;
                 let on_shift = self.on_shift(c, hour);
-                if !free || on_shift || self.services.in_custody(cid) || self.is_patient(cid) {
+                if !free || on_shift || self.held(cid).is_some() {
                     continue;
                 }
                 // Not everyone makes it: about two in three.

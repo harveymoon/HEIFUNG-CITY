@@ -50,13 +50,14 @@ impl World {
         let tick = self.clock.tick;
         // Jobs.
         let jobless: Vec<CitizenId> = self.social.circles.keys().copied().filter(|id| self.citizens.get(*id).is_some_and(|c| c.work.is_none() && c.can_work())).collect();
+        let reserved = if jobless.is_empty() { Default::default() } else { self.megablock_reserved() };
         for id in jobless {
             let ties: Vec<(f32, CitizenId)> = self.social.circles[&id].ties.iter().filter(|t| t.bond().is_friendly() && t.trust >= 0.3).map(|t| (t.affinity, t.who)).collect();
             let mut best: Option<(f32, BuildingId, CitizenId)> = None;
             for (aff, f) in ties {
                 let Some(w) = self.citizens.get(f).and_then(|c| c.work) else { continue };
                 let Some(b) = self.buildings.get(w) else { continue };
-                if b.free_jobs() == 0 || b.business().is_some_and(|z| z.closed) || !b.operating() {
+                if b.free_jobs() == 0 || !b.operating() || !self.hires_now(w, b, &reserved) {
                     continue;
                 }
                 if best.is_none_or(|x| aff > x.0) {

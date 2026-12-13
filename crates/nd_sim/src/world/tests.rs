@@ -3215,3 +3215,38 @@ fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     assert_eq!(c.next_decision_tick, w.clock.tick + 1);
     assert!(c.memories.last().unwrap().text.contains("was demolished"));
 }
+
+/// [r37-people] (audit #42) One hiring rule for arrivals, job moves, a
+/// friend's word and talk actions: a shut business and a mega-block's held
+/// place take nobody on.
+#[test]
+fn one_rule_says_who_is_hiring() {
+    let (mut w, shop) = family_street();
+    let none = std::collections::BTreeSet::new();
+    assert!(w.hires_now(shop, &w.buildings[shop], &none));
+    let held: std::collections::BTreeSet<BuildingId> = [shop].into_iter().collect();
+    assert!(!w.hires_now(shop, &w.buildings[shop], &held), "held for a mega-block");
+    if let Some(z) = w.buildings[shop].business_mut() {
+        z.closed = true;
+    }
+    assert!(!w.hires_now(shop, &w.buildings[shop], &none), "shut");
+}
+
+/// [r37-people] (audit #9) One list of what holds someone: a camper (shown
+/// visiting the campground) and a lorry driver at the wheel (shown at
+/// work) are not free for a lift, a talk's errand or a crowd.
+#[test]
+fn one_list_says_who_is_held() {
+    let (mut w, shop) = family_street();
+    let id = w.citizens.keys().next().expect("someone");
+    w.citizens[id].activity = Activity::AtHome;
+    w.citizens[id].to_car = None;
+    assert_eq!(w.held(id), None);
+    w.citizens[id].activity = Activity::Visiting(shop);
+    w.wild.trips.push(crate::wild::CampTrip { citizen: id, ground: shop, nights: 1, since: 0, until: None });
+    assert_eq!(w.held(id), Some("away camping"));
+    w.wild.trips.clear();
+    w.citizens[id].activity = Activity::Working;
+    w.economy.crews.drivers.insert(Default::default(), id);
+    assert_eq!(w.held(id), Some("driving the firm's lorry"));
+}

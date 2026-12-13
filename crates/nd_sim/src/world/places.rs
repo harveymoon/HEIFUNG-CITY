@@ -389,7 +389,7 @@ impl World {
                     && !x.places.is_never(target)
                     && x.home.is_some()
             })
-            .filter(|(m, _)| !self.services.in_custody(*m) && !self.is_patient(*m))
+            .filter(|(m, _)| self.held(*m).is_none())
             .collect::<Vec<(CitizenId, bool)>>()
             .into_iter()
             .map(|(m, _)| m)

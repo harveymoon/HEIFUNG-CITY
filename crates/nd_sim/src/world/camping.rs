@@ -310,7 +310,7 @@ impl World {
             let Some(home) = c.home.and_then(|h| self.building_entrance(h)) else { continue };
             // The nearest campground with a free pitch within a drive.
             let Some(k) = (0..grounds.len()).filter(|&k| free[k] > 0 && grounds[k].1.distance(home) <= wd::CATCHMENT).min_by(|&a, &b| grounds[a].1.distance(home).total_cmp(&grounds[b].1.distance(home))) else { continue };
-            if self.services.in_custody(id) || self.is_patient(id) {
+            if self.held(id).is_some() {
                 continue;
             }
             let ground = grounds[k].0;

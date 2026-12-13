@@ -60,16 +60,11 @@ enum Now {
 
 impl World {
     fn talk_now(&self, id: CitizenId) -> Now {
+        // [r37-people] (audit #9) Whatever holds them (`World::held`).
+        if let Some(why) = self.held(id) {
+            return Now::Locked(why);
+        }
         let Some(c) = self.citizens.get(id) else { return Now::Locked("not here") };
-        if self.services.in_custody(id) {
-            return Now::Locked("in custody");
-        }
-        if self.is_patient(id) {
-            return Now::Locked("in hospital");
-        }
-        if c.to_car.is_some() || c.waiting_for_ride() {
-            return Now::Locked("on my way to a ride");
-        }
         match &c.activity {
             Activity::AtHome | Activity::Working | Activity::Visiting(_) | Activity::Idle | Activity::Sitting { .. } => Now::Free,
             Activity::Traveling { to: Some(t), purpose, .. } if !matches!(purpose, Purpose::ToStop | Purpose::Sit) && c.transit.is_none() => Now::OnTheWay(*t, *purpose),
@@ -223,7 +218,7 @@ impl World {
         let reserved = self.megablock_reserved();
         self.buildings
             .iter()
-            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && !b.business().is_some_and(|z| z.closed) && !reserved.contains(bid) && Some(*bid) != c.work)
+            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && self.hires_now(*bid, b, &reserved) && Some(*bid) != c.work)
             .filter(|(_, b)| b.wage() >= wage * BETTER_JOB)
             .filter_map(|(bid, b)| Some((self.lots.get(b.lot)?.center.distance(home), bid)))
             .filter(|(d, _)| *d <= JOB_REACH)

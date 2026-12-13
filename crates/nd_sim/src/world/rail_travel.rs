@@ -127,7 +127,7 @@ impl World {
                         && !self.work_shift(c).is_some_and(|s| (hour..20).any(|h| s.contains(h)))
                 })
                 .map(|(id, _)| id)
-                .filter(|id| !self.services.in_custody(*id) && !self.is_patient(*id))
+                .filter(|id| self.held(*id).is_none())
                 .collect();
             for id in candidates {
                 if left == 0 {

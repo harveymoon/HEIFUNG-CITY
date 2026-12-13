@@ -96,7 +96,7 @@ impl World {
         let mut out: Vec<(CitizenId, f32)> = self
             .citizens
             .iter()
-            .filter(|(id, c)| (18..=42).contains(&c.age) && c.owns_car && c.car.is_some() && !busy.contains(id) && !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, c)| (18..=42).contains(&c.age) && c.owns_car && c.car.is_some() && !busy.contains(id) && self.held(*id).is_none())
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
             .filter_map(|(id, c)| {
                 let model = c.car.and_then(|v| self.vehicles.cars.get(v)).map(|o| o.model)?;
@@ -437,7 +437,7 @@ impl World {
             .iter()
             .filter(|(id, c)| !r.crowd.contains(id) && !r.racers.contains(id) && (16..=40).contains(&c.age) && !c.asleep)
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
-            .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(spot.centre);
                 let (caution, hedonism) = driver_traits(c.seed);
@@ -776,7 +776,7 @@ impl World {
             .filter(|(id, c)| !rave.guests.contains(id) && (night_owl(c) || (super::pressure::is_artist(c) && c.age <= 50)))
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
             .filter(|(_, c)| !self.on_shift(c, hour))
-            .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
+            .filter(|(id, _)| self.held(*id).is_none())
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(rave.centre);
                 (d < RAVE_GUEST_REACH).then_some((id, d))
