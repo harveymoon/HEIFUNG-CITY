@@ -18,7 +18,7 @@ impl World {
         }
         if let Activity::Sitting { park, at } = self.citizens[id].activity {
             if let Some(b) = self.buildings.get_mut(park) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
             // [benches] Neighbours may have got talking; the seat is free.
             self.stand_up(id, at, park);
@@ -29,7 +29,7 @@ impl World {
         let inside = c.inside.take()?;
         if matches!(c.activity, Activity::Visiting(_)) {
             if let Some(b) = self.buildings.get_mut(inside) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
         }
         // [clarity] Where the trip starts, for "coming from".

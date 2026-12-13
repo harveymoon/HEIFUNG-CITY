@@ -862,7 +862,7 @@ impl World {
                 c.remember(tick, format!("Danced at a warehouse rave at {place}."));
                 c.mood = (c.mood + 0.08).min(1.0);
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                 }
                 r.inside.push(cid);
                 let_in += 1;

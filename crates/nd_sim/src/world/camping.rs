@@ -219,7 +219,7 @@ impl World {
             let home = self.citizens[id].home;
             let name = self.buildings.get(ground).map(|b| b.name.clone()).unwrap_or_default();
             if let Some(b) = self.buildings.get_mut(ground) {
-                b.visitors = b.visitors.saturating_sub(1);
+                b.leave_visit();
             }
             let c = &mut self.citizens[id];
             c.activity = Activity::Idle;
@@ -364,7 +364,7 @@ impl World {
         c.remember(tick, format!("Went camping at {name}."));
         c.mood = (c.mood + 0.06).min(1.0);
         if let Some(bld) = self.buildings.get_mut(b) {
-            bld.visitors += 1;
+            bld.enter_visit();
         }
         true
     }

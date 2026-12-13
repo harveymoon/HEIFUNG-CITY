@@ -640,7 +640,7 @@ impl World {
                 self.citizens[m].inside = Some(dock);
                 self.citizens[m].activity = Activity::Visiting(dock);
                 if let Some(b) = self.buildings.get_mut(dock) {
-                    b.visitors += 1;
+                    b.enter_visit();
                 }
             }
             let c = &mut self.citizens[m];

@@ -955,7 +955,7 @@ impl World {
         let residents = std::mem::take(&mut b.residents);
         let households = std::mem::take(&mut b.households);
         let workers = std::mem::take(&mut b.workers);
-        b.visitors = 0;
+        b.clear_visitors();
         let name = b.name.clone();
         let lot = b.lot;
         let note = memory.unwrap_or_else(|| format!("{name} was demolished. Homeless again."));

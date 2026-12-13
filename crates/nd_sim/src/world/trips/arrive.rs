@@ -228,7 +228,7 @@ impl World {
         if let (Purpose::Shop(_), Some(b)) = (purpose, to) {
             if self.lunch_place(id) == Some(b) {
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                 }
                 self.sit_down_to_lunch(id, b);
                 return;
@@ -274,7 +274,7 @@ impl World {
                 }
                 c.prev_pos = c.pos;
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                     let name = bld.name.clone();
                     c.remember(tick, format!("Sat on a bench in {name}."));
                     c.mood = (c.mood + 0.08).min(1.0);
@@ -333,7 +333,7 @@ impl World {
                 c.stress.outing_day = (tick / crate::clock::MINUTES_PER_DAY) as u32 + 1;
                 let hour = self.clock.hour() as u8;
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                     let name = bld.name.clone();
                     let kind = bld.business().map(|z| z.kind);
                     // [r4-leisure-places] Counted by kind and hour; each
@@ -375,7 +375,7 @@ impl World {
                 c.inside = Some(b);
                 let hour = self.clock.hour() as u8;
                 if let Some(bld) = self.buildings.get_mut(b) {
-                    bld.visitors += 1;
+                    bld.enter_visit();
                     // [r4-leisure-places] A lunch at a noodle bar counts as a visit.
                     if let Some(k) = bld.business().map(|z| z.kind) {
                         self.economy.market.leisure.note(k, hour);

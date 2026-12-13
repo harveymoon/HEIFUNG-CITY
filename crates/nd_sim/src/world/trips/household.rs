@@ -563,7 +563,7 @@ impl World {
             _ => None,
         };
         if let Some(b) = visiting.and_then(|b| self.buildings.get_mut(b)) {
-            b.visitors = b.visitors.saturating_sub(1);
+            b.leave_visit();
         }
         let Some(c) = self.citizens.remove(cid) else { return false };
         // [r33-fixes] (r31 review (l)) A mode a chat talked them into.
