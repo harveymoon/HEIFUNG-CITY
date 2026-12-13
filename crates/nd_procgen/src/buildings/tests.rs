@@ -243,6 +243,12 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
         for p in &m.positions {
             let q = Vec2::new(p[0], p[2]);
             let mut d = outside_by(q, lot);
+            // [r36-trees] A crown's leaf cards are ragged past its lobes:
+            // they may overhang the lot line 0.6 m more, as real crowns
+            // overhang a fence.
+            if surface == crate::surface::Surface::Leaves {
+                d -= 0.6;
+            }
             if let Some(l) = link {
                 // Platforms, sidings, apron and the gantry reach out to
                 // the track by design; they must stay in its corridor.
@@ -271,6 +277,20 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
 /// facades, and a share per square metre for yards and parks.
 /// [r17-logos] Signs spell real letters now (stroke font, about 12
 /// triangles a letter where a lit block was 2): 600 more for them.
+/// [r36-trees] (fix 4) The base mesh's far-crown triangles (leaves whose
+/// three UVs are a far shell's, `trees::LeafCell::in_shell`).
+fn far_crown_triangles(g: &Geometry) -> usize {
+    let m = &g.parts[crate::surface::Surface::Leaves.index()];
+    m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| crate::trees::LeafCell::in_shell(m.uvs[i as usize]))).count()
+}
+
+/// [r36-trees] (fix 5) The far-crown triangles a lot may have: a dense
+/// wood's worth (a grown crown is three to five 30-triangle lobes, crowns
+/// about 6 m apart) over its area, and a few crowns on any lot.
+fn far_crown_budget(lot: &Lot) -> usize {
+    600 + (polygon_area(&lot.polygon).abs() * 3.0) as usize
+}
+
 fn budget(floors: u8, lot: &Lot) -> usize {
     4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
@@ -467,6 +487,7 @@ fn geometry_stays_near_its_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
     let mut worst: Vec<(f32, String)> = Vec::new();
+    let mut shell_worst = (0.0f32, 0usize, 0usize);
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
         assert!(lots.len() > 10, "{lu:?}: {} lots", lots.len());
@@ -480,7 +501,21 @@ fn geometry_stays_near_its_lot() {
                     // [r4-style] The budget is the base mesh's, what is drawn
                     // from anywhere; the detail layers, drawn only near the
                     // camera, get two and a half times it again.
-                    let tris = g.base_triangle_count();
+                    // [r36-trees] (fix 4) A crown's far crown (`trees::far_shell`)
+                    // is in the base mesh but drawn only past 300 m, where the
+                    // near detail layers are gone (nearer it is collapsed in the
+                    // vertex shader): it counts against the detail allowance.
+                    let shell = far_crown_triangles(&g);
+                    // [r36-trees] (fix 5) And they have their own cap, so an
+                    // oversized park's far crowns cannot grow unseen (their
+                    // vertices are transformed wherever the lot is drawn).
+                    let area = polygon_area(&lot.polygon).abs();
+                    let k = shell as f32 / far_crown_budget(lot) as f32;
+                    if k > shell_worst.0 {
+                        shell_worst = (k, shell, area as usize);
+                    }
+                    assert!(shell <= far_crown_budget(lot), "{style:?} {lu:?} lot {li}: {shell} far-crown triangles, over {} (area {area:.0} m2)", far_crown_budget(lot));
+                    let tris = g.base_triangle_count() - shell;
                     // [r20-arch] The close layer (drawn within 140 m: the
                     // dense rows' upper reveals) gets its own allowance.
                     let close = g.detail_triangle_count(crate::surface::Lod::Close);
@@ -497,6 +532,7 @@ fn geometry_stays_near_its_lot() {
             }
         }
     }
+    eprintln!("far crowns: worst {:.2} of the cap ({} triangles on {} m2)", shell_worst.0, shell_worst.1, shell_worst.2);
     worst.sort_by(|a, b| b.0.total_cmp(&a.0));
     // One line per style: its worst case and how many lots it fails on.
     let mut seen: Vec<String> = Vec::new();
@@ -550,8 +586,14 @@ fn rooftop_pads_sit_on_tower_roofs_and_stay_on_the_lot() {
                 };
                 drawn += 1;
                 assert!(p.y > 8.0, "{style:?} lot {li}: the deck is up on a roof ({:.1} m)", p.y);
-                let through = plain.iter().flat_map(|(_, m)| m.positions.iter()).filter(|q| Vec2::new(q[0], q[2]).distance(Vec2::new(p.x, p.z)) < 2.5 && q[1] > p.y + 0.3).count();
+                // [r36-trees] Leaf cards of a roof garden's hedge may brush
+                // the deck's edge, (fix pass, review r36-trees #9) but no
+                // more than 0.5 m over it.
+                let near = |q: &&[f32; 3]| Vec2::new(q[0], q[2]).distance(Vec2::new(p.x, p.z)) < 2.5;
+                let through = plain.iter().filter(|(s, _)| *s != crate::surface::Surface::Leaves).flat_map(|(_, m)| m.positions.iter()).filter(|q| near(q) && q[1] > p.y + 0.3).count();
                 assert_eq!(through, 0, "{style:?} lot {li}: the tower rises through its deck at {:.1} m", p.y);
+                let leaves_over = plain.iter().filter(|(s, _)| *s == crate::surface::Surface::Leaves).flat_map(|(_, m)| m.positions.iter()).filter(|q| near(q) && q[1] > p.y + 0.5).count();
+                assert_eq!(leaves_over, 0, "{style:?} lot {li}: leaves stand over its deck at {:.1} m", p.y);
             }
         }
     }

@@ -307,7 +307,9 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             Surface::Soil => Some(Ground::Veg),
             Surface::Gravel => Some(Ground::Gravel),
             Surface::Paving | Surface::WornPaving if !m.aux.is_empty() => Some(Ground::Kerb),
-            Surface::Foliage => {
+            // [r36-trees] (merge) A crown is leaf cards (`Leaves`) since
+            // round 36; `Foliage` is what stays solid (hedge bodies).
+            Surface::Foliage | Surface::Leaves => {
                 crowns(m, &mut out.crowns);
                 continue;
             }

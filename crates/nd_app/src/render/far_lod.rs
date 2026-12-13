@@ -115,6 +115,25 @@ pub(super) struct DrawnTris(pub u32);
 #[derive(Component, Clone)]
 pub(super) struct DetailShadow(pub Vec3);
 
+/// [r36-trees] (fix 2) A detail layer of leaf cards (a chunk's trees'
+/// outer cards and small lobes): it casts shadows over a shorter reach,
+/// by the graphics tier ([`leaf_shadow_reach`]).
+#[derive(Component, Clone, Copy)]
+pub(super) struct LeafDetail;
+
+/// [r36-trees] (fix 2) How far from the camera a chunk's leaf-card detail
+/// layers cast shadows, by tier (the base cards and cores always do, so a
+/// crown keeps its shadow; the outer cards' dappling is a near-view
+/// detail): High 150 m, Medium 90 m, Low none. Every card is alpha-tested
+/// in every shadow cascade, the dearest part of the leaves' shadow cost.
+pub(super) fn leaf_shadow_reach(tier: super::look::Quality) -> f32 {
+    match tier {
+        super::look::Quality::High => 150.0,
+        super::look::Quality::Medium => 90.0,
+        super::look::Quality::Low => 0.0,
+    }
+}
+
 /// A chunk's far mesh: per surface, world positions.
 pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
 
@@ -213,7 +232,7 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
         let frames_here = s.base() == Surface::Matte;
         // Trees are made of small leaves: thinned, a canopy would go
         // see-through and paler from afar. Kept whole.
-        let min_area = if matches!(s.base(), Surface::Foliage | Surface::Lawn) { 0.0 } else { MIN_AREA };
+        let min_area = if matches!(s.base(), Surface::Foliage | Surface::Lawn | Surface::Leaves) { 0.0 } else { MIN_AREA };
         let mut far = MeshData::default();
         let mut remap = vec![u32::MAX; m.positions.len()];
         let has_aux = !m.aux.is_empty();
@@ -257,13 +276,24 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
     (out, count)
 }
 
-/// Move a mesh's positions by `-at` (a chunk's base mesh placed at its
-/// cell's centre).
-pub(super) fn offset(m: &mut MeshData, at: Vec3) {
+/// Move a mesh of surface `s` by `-at` (a chunk's base mesh placed at its
+/// cell's centre). [r36-trees] (fix 3) Leaves and bark carry their
+/// plant's world x, z in the second UV set, which the foliage shader puts
+/// through the mesh's transform (`plant_of`): it moves with the positions,
+/// or every plant of a cell placed at its centre sat a cell centre away
+/// from its tree (its wind, autumn and cutaway taken from the wrong place).
+pub(super) fn offset(s: Surface, m: &mut MeshData, at: Vec3) {
     for p in m.positions.iter_mut() {
         p[0] -= at.x;
         p[1] -= at.y;
         p[2] -= at.z;
+    }
+    if matches!(s, Surface::Leaves | Surface::Bark) && !m.aux.is_empty() {
+        m.aux = m.aux_full();
+        for a in m.aux.iter_mut() {
+            a[0] -= at.x;
+            a[1] -= at.z;
+        }
     }
 }
 
@@ -289,7 +319,7 @@ fn merge(parts: &[FarParts], at: Vec3) -> Merged {
         if !tangents_ok[k] {
             m.tangents.clear();
         }
-        offset(&mut m, at);
+        offset(Surface::ALL[k], &mut m, at);
         let tris = m.indices.len() / 3;
         out.push((Surface::ALL[k], to_mesh(&m, true), tris));
     }
@@ -376,7 +406,14 @@ impl FarCells {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let r = range(true, switch_at(showing_far));
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, LodCell { cell: k, far: true }, r, DrawnTris(tris as u32)));
-            if weathered {
+            // [r36-trees] (fix 3) As every other spawner (`wants_twin`):
+            // leaves and bark carry their plant in the second UV set, not
+            // the weathering channel. Read as grime, a far cell's leaves
+            // got a weathering twin (the plain building material, its plant
+            // x, z as dirt and streaks): every park and lot tree past the
+            // switch (~900 m) drew as white or sky-coloured flecks (review
+            // r36-trees fix 2 re-review, the blocker).
+            if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
             cell.triangles += tris;
@@ -464,11 +501,14 @@ pub(super) fn switch_cells(cams: Query<&GlobalTransform, With<Camera3d>>, mut st
 /// The detail layers cast shadows only near the camera: a sill or an AC
 /// unit 300 m off throws a shadow smaller than a texel of the far cascades
 /// but costs the shadow passes its triangles.
-pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>)>) {
+pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>, Has<LeafDetail>)>) {
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
     let (off2, on2) = (DETAIL_SHADOW_OFF * DETAIL_SHADOW_OFF, DETAIL_SHADOW_ON * DETAIL_SHADOW_ON);
-    for (e, d, none) in &q {
+    let leaf = leaf_shadow_reach(stats.graphics.tier);
+    let (leaf_off2, leaf_on2) = (leaf * leaf, (leaf - 25.0).max(0.0).powi(2));
+    for (e, d, none, leaves) in &q {
         let d2 = eye.distance_squared(d.0);
+        let (off2, on2) = if leaves { (leaf_off2, leaf_on2) } else { (off2, on2) };
         if !none && d2 > off2 {
             commands.entity(e).try_insert(NotShadowCaster);
         } else if none && d2 < on2 {

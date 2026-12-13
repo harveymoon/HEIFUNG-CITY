@@ -48,3 +48,5 @@ No attribution is required by CC0; it is given here anyway.
 | sand | Poly Haven `sand_01` https://polyhaven.com/a/sand_01 | CC0 1.0 | 1.5 | sand and beaches |
 | rock | Poly Haven `rock_face_03` https://polyhaven.com/a/rock_face_03 | CC0 1.0 | 2.7 | rock faces and steep ground |
 | leaves | Poly Haven `forest_leaves_02` https://polyhaven.com/a/forest_leaves_02 | CC0 1.0 | 3.0 | foliage and leaf litter |
+| bark | ambientCG `Bark002` https://ambientcg.com/a/Bark002 | CC0 1.0 | 0.9 | tree bark: trunks and limbs |
+| foliage | composited by tools/textures/atlas.py from ambientCG `LeafSet024` https://ambientcg.com/a/LeafSet024, ambientCG `LeafSet016` https://ambientcg.com/a/LeafSet016, ambientCG `LeafSet010` https://ambientcg.com/a/LeafSet010, ambientCG `LeafSet014` https://ambientcg.com/a/LeafSet014, ambientCG `LeafSet022` https://ambientcg.com/a/LeafSet022, ambientCG `LeafSet019` https://ambientcg.com/a/LeafSet019, ambientCG `LeafSet009` https://ambientcg.com/a/LeafSet009 | CC0 1.0 | atlas | leaf-cluster cards: trees, bushes, hedges |

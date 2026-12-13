@@ -129,7 +129,9 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
                 .map(|(i, &(x, y))| {
                     let bulge = if (1..5).contains(&i) { 0.86 + 0.14 * nd_sim::hash::mix01(hq, 3 + i as u64) } else { 1.0 };
                     let top = if (2..4).contains(&i) { 1.0 - 0.05 * nd_sim::hash::mix01(hq, 11 + i as u64) } else { 1.0 };
-                    Vec3::new(p.x + side.x * x * hw * bulge, hh * y * top - 0.02, p.y + side.y * x * hw * bulge)
+                    // [r36-trees] Pulled in a little: the body is the dark core
+                    // under the leaf cards (`trees::hedge`).
+                    Vec3::new(p.x + side.x * x * hw * bulge * 0.88, hh * y * top * 0.94 - 0.02, p.y + side.y * x * hw * bulge * 0.88)
                 })
                 .collect()
         })
@@ -137,15 +139,18 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
     let m = g.part(Foliage);
     let from = m.positions.len();
     m.strip(&rings, rgba(color));
-    // Shade it from a dark, bare-ish foot to a sunlit clipped top.
+    // Shade it from a dark, bare-ish foot to its top. [r36-trees] One
+    // darkening only: this gradient is the core's whole darkening (dark
+    // under the cards), where it used to be a flat half tone on top.
     for i in from..m.positions.len() {
         let y = ((m.positions[i][1] + 0.02) / h.max(0.1)).clamp(0.0, 1.1);
-        let k = 0.68 + 0.4 * y;
+        let k = 0.42 + 0.22 * y;
         let col = &mut m.colors[i];
         for ch in col.iter_mut().take(3) {
             *ch = (*ch * k).min(1.0);
         }
     }
+    crate::trees::hedge(g, wa, wb, 0.0, h, w, color);
 }
 
 /// Height of a building site's hoarding.
@@ -245,5 +250,8 @@ pub(crate) fn hedge_run(g: &mut Geometry, a: Vec2, b: Vec2, inward: Vec2, h: f32
     }
     let t = (b - a) / len;
     let m = (a + b) * 0.5 + inward * (w * 0.5 + 0.1);
-    world_bx(g, Foliage, m, h * 0.5, Vec3::new(len, h, w), t.y.atan2(t.x), col);
+    // [r36-trees] A dark core and leaf cards over it (`trees::hedge`).
+    world_bx(g, Foliage, m, h * 0.47, Vec3::new(len * 0.96, h * 0.92, w * 0.88), t.y.atan2(t.x), mul(col, 0.5));
+    let off = inward * (w * 0.5 + 0.1);
+    crate::trees::hedge(g, a + off, b + off, 0.0, h, w, col);
 }

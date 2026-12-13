@@ -94,7 +94,9 @@ pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
         (Format::Bc1Srgb, true) => TextureFormat::Bc1RgbaUnormSrgb,
         (Format::Bc1, true) => TextureFormat::Bc1RgbaUnorm,
         (Format::Bc5, true) => TextureFormat::Bc5RgUnorm,
-        (Format::Bc1Srgb, false) => TextureFormat::Rgba8UnormSrgb,
+        // [r36-trees] The foliage atlas: colour and alpha.
+        (Format::Bc3Srgb, true) => TextureFormat::Bc3RgbaUnormSrgb,
+        (Format::Bc1Srgb | Format::Bc3Srgb, false) => TextureFormat::Rgba8UnormSrgb,
         (Format::Bc1, false) => TextureFormat::Rgba8Unorm,
         // Two channels, so the normal map is still read as x and y.
         (Format::Bc5, false) => TextureFormat::Rg8Unorm,
@@ -266,7 +268,10 @@ pub(super) fn setup(
         let mat = match nd_procgen::texture_set(s).and_then(nd_textures::get) {
             Some(set) => {
                 let imgs = by_set.entry(set.name).or_insert_with(|| SetImages::of(set, &mut images, bc)).clone();
-                surface_material(s, set, &imgs)
+                let mut m = surface_material(s, set, &imgs);
+                // [r36-trees] Leaves alpha-tested and lit through, bark rough.
+                foliage::tune(s, &mut m);
+                m
             }
             None => StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() },
         };

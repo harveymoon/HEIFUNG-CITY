@@ -49,7 +49,7 @@ fn a_small_venue_on_a_huge_site_stands_at_the_street_in_grounds() {
         let mine: std::collections::HashSet<[u32; 3]> = alone.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p.map(f32::to_bits))).collect();
         for (s, m) in g.iter() {
             for p in m.positions.iter().filter(|p| p[1] > 2.5 && !mine.contains(&p.map(f32::to_bits))) {
-                assert!(matches!(s, crate::surface::Surface::Foliage | crate::surface::Surface::Lawn | crate::surface::Surface::Wood | crate::surface::Surface::Matte | crate::surface::Surface::Glow | crate::surface::Surface::Metal), "{style:?}: {s:?} {p:?} drawn in the grounds");
+                assert!(matches!(s, crate::surface::Surface::Foliage | crate::surface::Surface::Leaves | crate::surface::Surface::Bark | crate::surface::Surface::Lawn | crate::surface::Surface::Wood | crate::surface::Surface::Matte | crate::surface::Surface::Glow | crate::surface::Surface::Metal), "{style:?}: {s:?} {p:?} drawn in the grounds");
             }
         }
         let tall = tall_points(&alone);
@@ -60,9 +60,10 @@ fn a_small_venue_on_a_huge_site_stands_at_the_street_in_grounds() {
         let nearest = tall.iter().map(|p| frame.to_local(*p).y - front_v).fold(f32::MAX, f32::min);
         assert!(nearest < 12.0, "{style:?}: set back {nearest:.1} m from the street");
         // The grounds: a lawn over the site, and trees.
-        // [r36-tex] The lawn is `Lawn` (laid flat), the trees `Foliage`.
+        // [r36-tex] The lawn is `Lawn` (laid flat); [r36-trees] the trees'
+        // crowns `Leaves` (their cores too, since the fix pass).
         let lawn = g.get(crate::surface::Surface::Lawn);
-        assert!(!lawn.positions.is_empty() && !g.get(crate::surface::Surface::Foliage).positions.is_empty(), "{style:?}: lawn and trees");
+        assert!(!lawn.positions.is_empty() && !g.get(crate::surface::Surface::Leaves).positions.is_empty(), "{style:?}: lawn and trees");
         let bad = faults(&g, &lot, style);
         assert!(bad.is_empty(), "{style:?}: {bad:?}");
     }

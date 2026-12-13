@@ -58,6 +58,9 @@ pub fn texture_set(s: Surface) -> Option<&'static str> {
         Mulch => "mulch",
         Gravel => "gravel",
         Sand => "sand",
+        // [r36-trees] The leaf-cluster atlas and real bark.
+        Leaves => "foliage",
+        Bark => "bark",
     })
 }
 
@@ -92,6 +95,9 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Tactile => (0.0, 0.1),
         Matte | Trim => (0.0, 0.04),
         Glass | Glow | Paint => (0.0, 0.0),
+        // [r36-trees] Atlas UVs must not warp; bark a little macro.
+        Leaves => (0.0, 0.0),
+        Bark => (0.0, 0.08),
     }
 }
 

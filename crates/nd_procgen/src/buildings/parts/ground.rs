@@ -16,16 +16,13 @@ pub fn rock_world(g: &mut Geometry, rng: &mut impl Rng, p: Vec2, y: f32, r: f32,
     g.part(Stone).frustum(&bottom, &top, rgba(color));
 }
 
-/// A low bush: two stacked frusta that read as a rounded clump.
+/// A low bush. [r36-trees] The one shrub of the tree builder
+/// (`trees::Species::Bush`: leaf cards over a clump of lobes); it was two
+/// stacked frusta. The two draws it took stay, so the callers' streams do.
 pub fn scrub_world(g: &mut Geometry, rng: &mut impl Rng, p: Vec2, y: f32, r: f32, color: [f32; 3]) {
-    let rot = rng.random_range(0.0..std::f32::consts::TAU);
+    let _rot = rng.random_range(0.0..std::f32::consts::TAU);
     let h = r * rng.random_range(0.6..1.1);
-    let b = MeshData::ngon(p, r * 0.45, 6, rot, y);
-    let m = MeshData::ngon(p, r, 6, rot + 0.3, y + h * 0.55);
-    let t = MeshData::ngon(p, r * 0.35, 6, rot + 0.6, y + h);
-    let f = g.part(Foliage);
-    f.frustum(&b, &m, rgba(color));
-    f.frustum(&m, &t, rgba(mul(color, 1.1)));
+    crate::trees::tree(g, p, y, crate::trees::Species::Bush, h, r, [0.3, 0.25, 0.2], color);
 }
 
 // ── sampling and scatter ─────────────────────────────────────────────────────

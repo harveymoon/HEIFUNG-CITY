@@ -242,3 +242,34 @@ fn far_lod_probe() {
         }
     }
 }
+
+/// [r36-trees] (fix 3) A far cell's leaves keep their plant: the second UV
+/// set moves with the positions (centre + plant = the tree's world x, z,
+/// as the shader's `plant_of` reads it), and a leaf mesh, which carries
+/// that set, never gets a weathering twin (it drew far parks as white
+/// flecks); a wall's weathering channel is left as it is.
+#[test]
+fn a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin() {
+    let mut g = Geometry::default();
+    quad(part(&mut g, Surface::Leaves), 300.0, 5.0, 40.0, 2.0, 2.0);
+    part(&mut g, Surface::Leaves).set_aux(0, [300.0, 40.0]);
+    quad(part(&mut g, Surface::Brick), 310.0, 5.0, 40.0, 10.0, 10.0);
+    part(&mut g, Surface::Brick).set_aux(0, [0.7, 0.2]);
+    let (far, _) = simplify(&g);
+    let at = cell_centre((0, 0));
+    let merged = merge(&[Arc::new(far)], at);
+    for (s, mesh, _) in &merged {
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(aux)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else { panic!("{s:?}: the second UV set") };
+        match s {
+            Surface::Leaves => {
+                assert!(aux.iter().all(|a| (a[0] + at.x - 300.0).abs() < 1e-3 && (a[1] + at.z - 40.0).abs() < 1e-3), "plant local to the cell: {aux:?}");
+                assert!(!super::weathering::wants_twin(*s, true), "leaves: no weathering twin");
+            }
+            Surface::Brick => {
+                assert!(aux.iter().all(|a| *a == [0.7, 0.2]), "the weathering channel is not a place");
+                assert!(super::weathering::wants_twin(*s, true));
+            }
+            _ => {}
+        }
+    }
+}

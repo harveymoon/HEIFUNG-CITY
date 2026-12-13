@@ -476,7 +476,8 @@ fn no_trees_under_a_viaduct() {
     assert!(!junction::under_deck(&roads, &heights, &[], Vec2::new(60.0, 9.0), 0.0, 1.0, 12.0), "out in the open");
     assert!(!junction::under_deck(&roads, &heights, &[], Vec2::new(reach - 1.0, 9.0), 8.0, 1.0, 12.0), "on the deck itself");
     let g = draw(&roads, &net, &heights);
-    let leaves = g.get(Foliage);
+    // [r36-trees] The street trees' leaf cards.
+    let leaves = g.get(crate::surface::Surface::Leaves);
     let under: Vec<[f32; 3]> = leaves.positions.iter().copied().filter(|p| p[0].abs() < reach + 2.0 && p[1] < 8.0 && p[2].abs() < 30.0).collect();
     assert!(under.is_empty(), "foliage under the viaduct at {:?}", &under[..under.len().min(4)]);
     assert!(leaves.positions.iter().any(|p| p[0].abs() > 40.0 && p[2].abs() < 15.0), "the street keeps its trees away from the viaduct");

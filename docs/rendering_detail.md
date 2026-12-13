@@ -846,3 +846,271 @@ modelled geometry (no CC0 flower set added: the texture budget is left to the le
   (~12-20 ms on DC2). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
   map (Low measured no slower than before round 36's 1024). Raw numbers:
   Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
+
+## Trees: leaf cards [r36-trees]
+
+Art direction since 2026-12-09: realistic, with the grit on top. Every plant is still built by
+`nd_procgen::trees`; what changed is what a crown is made of and how the forest is drawn.
+
+- **Textures**: `assets/textures/foliage` is a leaf-cluster atlas (4 x 2 cells, `trees::LeafCell`:
+  broadleaf, oak, plane, birch, tropical, conifer, palm frond, shrub) composited by
+  `tools/textures/atlas.py` from seven CC0 ambientCG Leaf Sets (pinned in the lock file); its albedo
+  is BC3 (colour + alpha coverage, mips that keep an alpha test's coverage), divided by each cell's
+  mean so the vertex colour sets the species' hue. `assets/textures/bark` is ambientCG Bark002.
+- **Surfaces**: `Surface::Leaves` (cards; atlas UVs; colour alpha = how far the wind moves the vertex,
+  `trees::sway`; `aux` = the plant's place) and `Surface::Bark` (trunks and limbs). `Surface::Foliage`
+  is what stays solid: hedge bodies, cacti, far blobs. (fix pass) The crowns' cores are drawn in the
+  leaves' mesh, their UVs on an opaque patch of their cell (`LeafCell::solid`, guarded by
+  `foliage::tests`), so they sway, tint and turn autumnal with their leaves and read as leaves.
+- **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, normals bent out of
+  the crown, darker low and deep inside. (fix 2) Each spray lies across the lobe's surface with its
+  leaves facing out, tipped out from it (the outer ones more, so the outline stays ragged) and a
+  little up: grown straight out, as before, a crown seen from outside showed its cards edge on. A
+  core in each main lobe (`lobe_core`, 64 triangles, 0.6-0.66 of the lobe, eight sides on five rings
+  pushed in and out by a hash, squashed above the ground where a low lobe reaches it, leafy: see
+  Surfaces) so the gaps read as the crown's depth. Bands: the main core and three quarters of the
+  shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer cards and the
+  crown's small side lobes Near (320 m; the side lobes were Close, which fades at 112-140 m, right in
+  the city view). Small crowns (garden, street) get a few more base cards. Conifers:
+  tiers of needle cards round a slim cone; palms and yuccas: frond cards; bushes, hedges and planters:
+  shrub cards over a dark body (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
+  A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
+  ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
+  (fix 4) The blob is now the far crown below, always drawn, at 0.88 of its shade (its six cards
+  always lie over it).
+- **Detail bands of chunk trees** (fix 2): a chunk's detail layer is one merged mesh at the world's
+  origin, and Bevy's crossfade measures its dither level from the mesh's origin
+  (`world_from_local[3]`), not from its box: every chunk tree's Mid and Near cards faded by the
+  camera's distance from the map's centre (the DC2 park, 700 m out, drew none of its near cards, the
+  "thin wisps" of the round-2 review, and Bevy's fixed 4 x 4 pattern sat on the Mid cards as a still
+  checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
+  by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
+  resolves the fade. The other materials have the same origin rule (filed in todo.md). Street trees'
+  detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
+  detail layers are never spawned), so a street tree has its outer cards and limbs.
+- **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing
+  to 0.22 as the cards shrink into the atlas's small mips, in the main pass and the prepass alike: a
+  spray is a third leaves, and past that the blurred mip fills out into the solid clump a distant
+  crown is. (fix 3) Where a whole card is a few pixels (its cell in the 6th to 8th mip: a park tree
+  from ~400 m, any tree in a far cell) the cut falls on to 0.03, so the card is drawn near whole, an
+  opaque patch of leaves: the base cards at 0.22 were faint dark specks there and a park of young
+  trees all but vanished from 700 m out. The atlas's empty texels carry their leaves' colour,
+  normal, occlusion and roughness (`atlas.py` `push_pull`, before the mips), not 0.5 grey and a flat
+  normal, so neither the whole far card nor the lowered cut's fringe at 60-120 m shows grey flakes.
+  (fix 4) The level of detail behind the cut is the geometric mean of the two screen derivatives,
+  not the larger (a card seen near edge on is thin one way only and took a whole card's cut: a
+  straight-edged sliver), and the near-whole 0.03 step is off in a sun's shadow cascade (coarse
+  texels made every card a few texels there: card-shaped blocky shadows at 60-150 m; the far crowns
+  cast the far shadows).
+- **Far crowns** (fix 4, `trees::far_shell`, `foliage::shell_band`): past the card bands a crown's
+  cards are a few pixels each and cannot hold its mass: with the plants' places right (fix 3), park,
+  lot and street trees from ~400 m out and in far cells drew as thin dark wisps (green pixels 24-31 %
+  under main at the city view; tuning the alpha cut did not bring them back). Every lobe of a grown
+  crown that has a core (the main and side lobes, Base and Mid), and every conifer, also draws a far
+  crown in the base mesh: the lobe's lumpy leafy ellipsoid (`lobe_rings`, shared with the core) at
+  1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
+  budget test counts them against the detail allowance, since they are collapsed wherever the
+  detail layers draw), in the cards'
+  colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
+  `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
+  300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
+  moving noise (fixed in shadow cascades); nearer, its vertices are collapsed and cost no fragments.
+  The flag rides to the fragment in the vertex colour's alpha (`shell_mark`/`shell_drop`; the
+  leaves' alpha is their sway and is taken out in the vertex shader). Being in the base mesh, the
+  far cells draw it with the same rule, and the forest's far tiles use the same shell (always on).
+  Green pixels (G over R and B by 10+, DC2 day 68, main 92e24f17 against fix 4, same cameras as the
+  fix-3 shots): park from 700 m -6 %, 1,100 m -9 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
+  -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -15 / -15 %.
+  Test: `trees::tests::crowns_have_a_far_shell_the_size_of_the_crown`.
+- **The atlas is sampled unscaled** (fix 5, `foliage::tune`): the leaves' material was made like
+  every texture set's (`materials::surface_material`), whose `uv_transform` scales by
+  (1 / tile, 1 / (tile x aspect)): (1, 2) on the 2:1 foliage atlas. Every leaf card drew two atlas
+  cells squashed into one (a spruce's branch at half its width, half an oak spray beside it: bare
+  spines with a few needle cards), and every core and far crown sampled its cell's solid patch at
+  twice its v: the conifer's (2 texels on the twig) fell on empty atlas, so no spruce or pine had a
+  core or a far crown at any distance, and the broadleaf cores were holed. The leaves' transform is
+  the identity now (test `foliage::tests::leaves_sample_the_atlas_unscaled`; the solid-patch test
+  reads the atlas at the UVs as made). With the crowns drawn as built: the conifer's core is a cone
+  0.55 x its crown at the foot (was 0.42) and its far crown 0.95 (was 0.85), its branch cards
+  1.1-1.25 x the tier's reach and 0.8 x as wide (the needles fill the middle of their cell); a
+  bush's main lobe has a cheap core (five sides on four rings, 0.8 x the lobe; loose flakes
+  before); a lobe's far crown is 0.94 x the lobe (1.04 overshot main by 18-28 % green once solid).
+- **The far crown's fade is the cards' fade** (fix 5, `foliage::shell_band`): the shell dissolves
+  in linearly over the Near band's own fade (256-320 m, measured from the LOD camera as Bevy's
+  visibility range is, `view.lod_view_world_position`), with the same moving dither, drawn where
+  the cards are dropped (`shell_drop` keeps dither < fade, `range_drop` drops dither < level), so
+  the two sum to one crown across the band (it came in over 250-350 m before: 250-400 m thinned
+  13-19 %). `lod.w` of the foliage uniform is unused.
+- Green pixels after fix 5 (DC2 day 68, main 92e24f17, same cameras, 1080p High, 16:30): the
+  waterfront park (look_at -460,-420, pitch 0.4) from 250 m -9 %, 450 m -1 %, 650 m +17 %; the f4
+  park views from 300 m +2 %, 450 m +1 %, 700 m +9 %, 1,100 m +3 %, 1,500 m +25 %, the wide view
+  +24 % (the far woods read a little brighter green than main's, not thinner; by eye the same
+  clumps). The lots' far crowns have their own cap in `buildings::tests::geometry_stays_near_its_lot`
+  (`far_crown_budget`: 600 + 3 a square metre; worst lot 0.79 of it).
+- **One fade per plant** (fix 6, `foliage::shell_point`): fix 5 measured the far crown's fade from
+  each vertex at its own height, so a shell across 256 m had some vertices collapsed to clip
+  (10, 10, 10, 1) and others not: long flat-green streaks toward the top right (review r36-trees
+  fix 5 re-review, A). The fade is now one distance per plant, from the LOD camera to the plant's
+  x, z at one height (the ground under the camera plus 5 m, `SHELL_Y`), in the main pass and in the
+  prepass and shadow passes alike, and a shell not drawn yet collapses to that one point of its
+  plant, so even a split decision could only pull a triangle to its own crown. Checked by eye on
+  the reviewer's view (DC2, look_at -470,-560, pitch 0.4) at 250, 260, 275, 290, 305 and 320 m and
+  on the park from 300 m: no streaks (`shots/r36-trees/tri_a250.png`, `tri_park300.png`,
+  `sweep_f6_x1.png`).
+- **Darker far crowns** (fix 6, `trees::SHELL_SHADE` 0.78, `FAR_SHADE` 0.85): drawn solid and lit all
+  over (no gaps or self-shadow between cards), the far crowns left the woods past 600 m 17-25 %
+  greener than main's. A near tree's far crown is 0.78 x its leaf colour (was 1.0); a far tile's
+  crown and its six big cards 0.85 x what they were (the far woods). Size unchanged (`SHELL_K`
+  0.94, fix 5; with it `crowns_have_a_far_shell_the_size_of_the_crown` was loosened to hold the
+  shell to at least 0.5 x the cards' reach, from 0.6). Green pixels against main 92e24f17 (same
+  cameras, 1080p High, 16:30): waterfront 650 m -2 % (fix 5 +17 %), park 700 m -3 % (+9 %),
+  1,100 m -9 % (+3 %), 1,500 m +9 % (+25 %), wide +6 % (+24 %). Nearer, inside the card bands,
+  -7 .. -16 % (park 300 m -13 %; fix 5's +2 % there counted its streak).
+- **Tiered spruce core** (fix 6, `trees::conifer`): the core steps out at each tier's foot
+  (0.55 x the tier's reach) and pulls in to 0.22 x two thirds of the way to the next, a little
+  lighter (0.5 x the leaf colour, was 0.4), so a spruce up close is a stack of tiers, not a smooth
+  dark column (12 triangles a tier, 36-72 a tree; was 24). `shots/r36-trees/crop_f6_spruce_f5_f6_main.png`.
+- **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
+  set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
+  twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
+  x, z as grime, so every park and lot tree past the switch (~900 m) drew as white or sky-coloured
+  flecks. `put` asks `wants_twin` as every other spawner does. `far_lod::offset` also moves the
+  plants' place with the positions (a merged mesh placed at its cell's centre: the shader puts the
+  place through the mesh's transform, `plant_of`), so a far or near cell's trees take their wind,
+  autumn and cutaway from where they stand. Test: `far_lod_tests`
+  `a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin`.
+- **Shadows of the band fades** (fix 3): the fade dithers' noise moves every frame for the camera
+  (TAA blends it) but is fixed in a sun's shadow cascade (an orthographic view, `dither_frame` in the
+  prepass), so leaf shadows in a band's fade do not shimmer under a still camera.
+- **Bevy upgrades**: the prepass's alpha test (`leaf_alpha_discard`) copies Bevy 0.19.1's
+  `prepass_alpha_discard` with the bindless layout; the test
+  `leaf_alpha_discard_compiles_with_and_without_bindless` compiles both paths with naga against Bevy
+  0.19.1's declarations and fails when bevy_pbr's version in Cargo.lock changes, so whoever upgrades
+  re-checks the copy.
+- **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
+  the frame it appears (`adopt`, before `swap::swap_materials`), so spawners keep handing out
+  `Materials::surface`. Heat vision, the data layers and the ghost views swap it for stand-ins like
+  any other material (`swap::swap_ext`, shared with the car paint). Leaves alpha-tested at 0.5, both
+  faces with one normal. Fragment: a fragment behind what the depth prepass drew is dropped before any
+  texture or light (a shader that may discard gets no early depth test, and a crown is many layers of
+  cards); the sun let through a leaf's back face (`leaf_glow`: 0.42 of its diffuse light, with one
+  shadow look-up), so sunlit crowns glow from behind (Bevy's diffuse transmission cost twice as much).
+  At night the leaves lose their sheen (`night_look`: roughness 0.62 -> 0.92, reflectance 0.35 ->
+  0.04; the sky's faint reflection showed as grey speckles on the dark crowns). Vertex shader (main
+  and prepass, previous position for TAA motion): the plant bends with the sim's wind
+  (`haze::wind_dir`, `Weather::wind_ms`) in travelling gusts, leaves flutter. Autumn colour on the
+  deciduous cells (`foliage::autumn`): the game has no calendar, so autumn is a cool stretch of days
+  (the weather's slow `temp_anomaly`, 1 to 4.5 °C under the climate's mean, where those days' mean
+  is under 14 °C), never the hour's chill, and only where the climate has seasons
+  (`foliage::seasonal`: a site's monthly spread, else the temperate climate).
+- **Forest instancing** (`render/ground.rs` `ForestModels`, `terrain::forest::{instance,
+  draw_model}`): each near plant of the open land is an instance of one of a few models per species
+  (crown shape class x 3 variants, burnt or not), turned, scaled and tinted (`MeshTag`) to the
+  plant; Bevy draws a model once for all its instances. A near tile holds its trees as a list
+  (`NearTrees`) and `forest_lod` spawns them as its children only while it is shown (and despawns
+  them when it goes): three entities a tree (leaves with cores, detail cards, bark), none in hidden
+  tiles. A model's base shows while its tile is near (`FOREST_NEAR` 300 m, from the camera's
+  height over the ground); its Near/Close cards within `foliage::FADE_AT` (150 m), dissolving into
+  the base by a dither that moves each frame (TAA blends it). Far tiles and groups stay merged
+  silhouettes. Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
+  `status.render.forest.drawn` counts the far meshes and the tree instances the camera saw.
+- **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
+- **Cost after fix 2** (2026-12-12, a quiet machine: no other game on the GPU; vsync off
+  (`ND_NO_VSYNC=1`), so the frame time is the real one, shadow passes included; main 92e24f17 best of
+  two runs against the branch; `perf_fix2.txt` in the lane's runs folder). Trims in fix 2: the
+  forest's detail cards cast no shadow (the base cards and cores cast the crown's); a chunk's leaf
+  detail layers cast shadows within 150 m on High, 90 m on Medium, none on Low
+  (`far_lod::leaf_shadow_reach`); the forest's crossfade at 150 / 120 / 90 m by tier
+  (`foliage::fade_at`). **Frame time**: DC2 day 68, High, -3 .. +5 % (edge -3 %, park 0 %, wooded
+  suburb -1 % at 1x and +5 % at 16x, the reference view +4 / +5 %); Auto -2 .. +1 %; big82 -1 .. +7 %.
+  This machine's DC2 frame is held by the CPU (13-17 ms with the GPU at 4-6 ms). **GPU time** (Bevy's
+  top-level passes; the shadow passes are not timed in Bevy 0.19, so their share shows only in the
+  frame time): DC2 High edge 3.3 -> 4.5 ms (+36 %), park 5.6 -> 6.2 (+11 %), wooded suburb 4.0 -> 5.4
+  (+37 %), reference view 4.4 -> 6.3 (+44 %); big82 +1 .. +4 %. **Auto with vsync** (the way the game
+  is played): on DC2 at the reference view main holds Medium ("a lower tier bought no time"), the
+  branch settles at Low after a while at 1x and at once at 16x ("lowest tier, over budget"): the
+  frame sits at the 60 Hz edge (16.6 ms either way) and the leaves' extra 0.5 ms of CPU (about 1,500
+  forest instances and 300 more chunk detail meshes in view, each drawn in the main pass, the
+  prepass and the shadow cascades) tips it over. That, and the GPU's +30-45 % on wooded views, is the
+  price of the leaf cards: Harvey decides.
+- **Cost after fix 3** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
+  against the branch, two alternating rounds on DC2 day 68 and one on big82, best p50 kept;
+  `perf_fix3.txt` in the lane's runs folder). **Full GPU time, shadow passes included**: the window
+  at 3840 x 2160, paused, High, so the GPU is the limit (nvidia-smi 99-100 %) and the frame time is
+  the GPU's whole frame: DC2 park (120 m) 31.2 -> 32.6 ms (+1.4 ms, +5 %), garden suburb (75 m)
+  29.2 -> 29.8 (+0.6, +2 %), the park from 1,100 m 25.2 -> 25.7 (+0.5, +2 %); big82 26.6 -> 26.5
+  and 28.6 -> 28.8 (0 %). Of that, Bevy's timed passes at 4K +1.1 / 0.0 / +0.5 ms, so the untimed
+  rest (mostly the shadow cascades) +0.3 / +0.7 / 0 ms. At 1920 x 1080 the timed passes are
+  +0.5 ms (park, +8 %), +0.7 (garden, +11 %), +0.3 (far park, +4 %). **Frame time** at 1080p (the
+  frame is held by the CPU at 15-22 ms): DC2 High 1x -4 .. +6 %, 16x +4 .. +14 % best against best
+  (park +10 %, garden +14 %; in same-round pairs +10 .. +23 %: see 'Cost after fix 4'); Auto 1x +1 .. +7 %, 16x +1 .. +14 %; big82 -1 .. +5 % at 1x, -3 .. +9 % at 16x.
+  The 16x frames on DC2 are over +10 %: the extra is CPU (the forest's instances and the chunk
+  trees' detail meshes extracted and queued in the main pass, the prepass and four cascades each
+  frame), which shows when the sim's batches already fill the frame. Auto (vsync off) held High on
+  DC2 in both builds (one Medium sample each way); on big82 both dropped to Low/Medium at times.
+- **Cost after fix 4** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
+  against the branch in two alternating rounds on each city; every figure below is a **same-round
+  pair** (main and branch measured back to back), p50 frame time, both rounds given;
+  `perf_fix4.txt` and `perf_fix4_pairs.txt` in the lane's runs folder). **GPU-bound** (3840 x 2160,
+  paused, High, nvidia-smi 100 %: the frame time is the GPU's whole frame, shadow passes included):
+  DC2 park (120 m) 31.8 -> 33.6 / 30.7 -> 33.4 ms (+6 / +9 %), garden suburb (75 m) +7 / +15 %
+  (29.8 -> 31.9, 27.2 -> 31.2), the park from 1,100 m 26.7 -> 28.8 / 26.8 -> 28.8 (+8 / +8 %);
+  big82 city +1 / +1 %, suburb -4 / +2 %. **Frame time at 1080p** (held by the CPU, 15-22 ms):
+  DC2 High 1x park +4 / +4 %, garden -1 / -1 %, far park +1 / +6 %; **DC2 High 16x park +25 / +21 %,
+  garden +26 / +34 %, far park +7 / +9 %**; DC2 Auto 1x +1 .. +4 %, Auto 16x +2 .. +23 %; big82 1x
+  -2 .. +6 %, 16x -4 .. +7 %. Over the +10 % target: DC2 at 16x near the wooded park and garden
+  (it was +10 .. +23 % in fix 3's same-round pairs, not the +4 .. +14 % best-against-best given
+  there) and the GPU-bound garden view's second round. (Measured with 48-triangle shells; the
+  final shells are 30 triangles, so the cost is at most this.) What fix 4 adds is GPU work: each grown
+  crown's far shell (triangles in the base mesh, run through the vertex shader in the main
+  pass, the prepass and the shadow cascades even where it is collapsed), the shells drawn and
+  shadowed past 300 m, and the forest's far crowns in the alpha-tested leaf material instead of the
+  opaque blob (+1.9-2.0 ms at 4K on the far view; Bevy's timed passes 6.7 -> 7.6 ms at 1080p). It
+  adds no entities and nothing to extraction; the 16x rise beyond fix 3's is most likely the
+  bigger base meshes rebuilt as the city grows at 16x (more vertices built and uploaded), on top of
+  the CPU cost fix 3 described. Worth it: without the far crowns every park, lot and street tree
+  from ~400 m out read as wisps (the re-review's blocker), and main's solid crowns cost the same
+  kind of triangles. Cheaper ways, filed: fewer shell sides on small lobes, instancing the chunk
+  trees, impostors.
+- **Cost after fix 5** (2026-12-12, same-round pair main 92e24f17 against fix 5, DC2 day 68,
+  `ND_GPU_TIMING=1`, 1080p unless 4K; the machine was busier than for fix 4: main's own frame 22-33
+  ms, CPU-held; one clean round, the other round's branch run lost to a load time-out; data in
+  `runs/r36-trees/perf_fix5.txt`). 1x: -3 .. -21 % (noise in the branch's favour). **16x** mean
+  frame: park +4 % (High) / +16 % (Auto), garden +6 / +15 %, far park -5 / -9 %. **4K GPU-bound**:
+  park +6 %, garden +19 % (GPU 16.2 -> 18.7 ms: the cores and far crowns now draw as solid as
+  they were built, more overdraw), far park +4 %. **The 16x cost, tested**: the number of chunk
+  rebuilds in the 10 s windows is about the same (main 46-163, branch 38-143), but the time a chunk
+  takes to build (`status.render.chunks.gen_ms` / `rebuilt`) is 1.5-3 x main's (park 21-23 -> 43-49
+  ms, garden 10-22 -> 31-32 ms, far park 12-16 -> 22-24 ms): generating and merging every tree's
+  cards, cores and far crowns. Not fixed in fix 5 (no cheap change found: a leaf-only rebuild would
+  still regenerate the trees, whose geometry is the cost; instancing the lot, park and street trees
+  is the real cure, filed). Harvey decides on the cost.
+  Tiers (fix 6 note): every High row is pinned to High. Auto picked High on every row of both
+  exes except main's garden view (Low at 1x, Medium at 16x; the branch's Auto picked High there),
+  so the Auto garden rows (+15 %) compare High against Low/Medium and are not like for like; the
+  pinned High rows (+4 / +6 / -5 %) are the fair comparison. big82: High on every row.
+- **Cost after fix 6** (2026-12-13, one same-round pair main 92e24f17 against fix 6, DC2 day 68,
+  `ND_GPU_TIMING=1`, five other lanes on the machine; `runs/r36-trees/perf_fix6.txt`). Pinned High,
+  mean frame: park 1x -0 % / 16x -12 %, garden +1 / -0 %, far park (1,100 m) +1 / +4 %; 4K paused
+  +8 / +10 / +6 % (GPU 18.6 -> 19.7, 17.5 -> 18.5, 16.8 -> 18.3 ms). Auto (the tier it picked:
+  main / fix 6): park High / High +10 % at 16x; garden Low-Medium / High +24 / +61 % (not like for
+  like); far park High / Low-Medium +9 / +6 %. Fix 6 itself adds only the tiered spruce cores (12-48
+  more triangles a spruce); the rest is fix 5's cost, which Harvey left for a later round.
+
+- **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
+  each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
+  DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
+  is at the 60 Hz cap or held by the sim's main-thread work). GPU time per frame (top-level passes;
+  shadow passes are not timed): DC2 High, forest edge 3.2 -> 4.4 ms (+37 %), park 4.1 -> 4.5 ms
+  (+8 %), wooded suburb from 250 m 3.9 -> 5.1 ms (+32 %), the reference view (68 m up, wooded)
+  4.2 -> 6.5 ms (+56 %); Auto (which picks High here) +33 .. +88 %; big82 +1 .. +3 %. The main pass
+  is most of it: before the depth-prepass early-out and the cheap sun glow it was 2x main's
+  (5.3 vs 2.4 ms at the reference view). Worth it: the GPU still has two thirds of a 60 Hz frame
+  free on the views that cost most, the frame time does not move, and the leaf cards are what makes
+  the trees read as trees. Triangles: the forest's near trees went from about 2.0 M (merged) to
+  about 5.6 M (instanced, all near plants' base); what the camera drew of the forest
+  (`status.render.forest.drawn`, instances counted since the fix pass) is 0.2-0.4 M on these views.
+  Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
+  out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
+  machine's commit charge was at its limit (other lanes' builds and games), not the game growing.

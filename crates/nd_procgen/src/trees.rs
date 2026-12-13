@@ -43,7 +43,7 @@ use glam::{Vec2, Vec3};
 use nd_sim::hash::mix as hmix;
 use nd_sim::hash::mix01 as h01;
 use std::f32::consts::TAU;
-use Surface::{Foliage, Wood};
+use Surface::{Bark, Foliage, Leaves, Wood};
 
 /// A plant's turn (radians) from its place: no RNG.
 fn turn_of(w: Vec2) -> f32 {
@@ -159,9 +159,28 @@ pub fn leaf_tint(sp: Species, leaf: [f32; 3]) -> [f32; 3] {
 /// Any tree, standing on ground at height `y` at a world point. Branch and
 /// lean directions come from the position so no RNG is consumed: callers
 /// that place thousands of trees keep their streams stable.
+///
+/// [r36-trees] The crowns are leaf-cluster cards ([`Surface::Leaves`]: photo
+/// leaves cut out of the foliage atlas, [`LeafCell`]) round the branch
+/// structure, the trunks and limbs real bark ([`Surface::Bark`]); every
+/// vertex of both carries its plant's place (`aux`) and how far the wind
+/// sways it (colour alpha, [`sway`]) for the foliage material's wind.
 #[allow(clippy::too_many_arguments)]
 pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    let leaf = leaf_tint(kind, leaf);
+    tree_tinted(g, w, y, kind, h, canopy, bark, leaf_tint(kind, leaf));
+}
+
+/// [`tree`] with the species' leaf tint already applied (`leaf`): an
+/// instanced model is drawn with white leaves and tinted per tree.
+#[allow(clippy::too_many_arguments)]
+pub fn tree_tinted(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let marks = Marks::of(g);
+    draw(g, w, y, kind, h, canopy, bark, leaf);
+    marks.finish(g, w, y, h);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     if kind.is_lobed() {
         lobed(g, w, y, kind, h, canopy, Vec2::ZERO, 0.0, bark, leaf);
         return;
@@ -182,83 +201,24 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
             }
         }
         Species::Bush => {
-            // [r34-trees] (fix pass 2) A clump of two or three lumpy lobes
-            // sitting on the ground (it was a cut gem: a six-sided double
-            // frustum); the side lobes near detail.
+            // [r36-trees] A clump of leaf cards (the shrub cell) over two
+            // or three lobes sitting on the ground: a few big cards in the
+            // base mesh, the rest near.
             let seed = seed_of(w);
             let (rx, ry) = (canopy.max(0.3), (h * 0.5).max(0.2));
             let c = Vec3::new(w.x, y + ry * 0.85, w.y);
             let crown = (c, rx, ry);
-            g.lod(Lod::Base, |g| lobe(g.part(Foliage), c, rx * 0.8, ry, hmix(seed, 1), 4, mul(leaf, 0.95), crown));
             let turn = turn_of(w);
             let n = 2 + (h01(seed, 3) > 0.5) as usize;
-            g.lod(Lod::Near, |g| {
-                for k in 0..n {
-                    let a = turn + k as f32 * TAU / n as f32;
-                    let lc = Vec3::new(w.x + a.cos() * rx * 0.55, y + ry * 0.6, w.y + a.sin() * rx * 0.55);
-                    lobe(g.part(Foliage), lc, rx * 0.5, ry * 0.65, hmix(seed, 10 + k as u64), 5, mul(leaf, 0.85 + 0.15 * h01(seed, 20 + k as u64)), crown);
-                }
-            });
-        }
-        Species::Conifer => {
-            // [sc-nature] Trunk from the height (it was 0.22 m on every
-            // size), the crown no wider than a spruce or fir grows: crown
-            // width 0.25-0.5 x height (young to mature Picea abies / Abies
-            // alba, EUFORGEN species sheets; RHS: 12 m+ tall, 4-8 m spread
-            // at 20-50 years), so a radius of at most 0.25 x height (the
-            // widest, 0.5 x height across; was 0.27, past the source).
-            let canopy = canopy.min(h * 0.25);
-            g.part(Wood).cylinder(w, trunk_radius(h), trunk_radius(h) * 0.55, y, y + h * 0.3, 6, rgba(bark));
-            // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
-            // in points (alternate rim points lower and further in), not a
-            // flat-faceted eight-sided cone.
-            // [r20-scene] (PD1) Three to six tiers by height, each standing well out past the
-            // one above, its skirt drooping, with a shaded underside back to
-            // the trunk: three tiers overlapping by two thirds read from a
-            // few storeys up as one tall, flat-faceted cone (the
-            // photographer's "single-cone trees" by the Hong Kong towers'
-            // park). A tier's points turn with the tree's place, so no RNG.
-            // A tier every 3 m or so of height (three on a small tree, six
-            // on a tall one), so the steps stay a branch's size.
-            let tiers = ((h / 3.0).round() as i32).clamp(3, 6);
-            let gap = 0.74 / tiers as f32;
-            // [sc-nature] The tip at `h`: the top tier's cone rose to
-            // ~1.09 x h, so the near tree stood 9 % over the far one
-            // (`draw_tree_far`, tip at 0.95 h) and over the size asked.
-            let hs = h / (0.24 + gap * (tiers as f32 - 1.0) + gap * 1.75);
-            for k in 0..tiers {
-                let kf = k as f32;
-                let y0 = y + hs * (0.24 + gap * kf);
-                let rr = canopy * (1.0 - 0.72 * kf / tiers as f32);
-                let th = hs * gap * if k == tiers - 1 { 1.75 } else { 1.45 };
-                let rot = 0.3 * kf + w.x * 0.21;
-                let ring = |r_even: f32, r_odd: f32, dy_even: f32, dy_odd: f32| -> Vec<Vec3> {
-                    (0..10)
-                        .map(|i| {
-                            let a = rot + i as f32 * TAU / 10.0;
-                            let (r, dy) = if i % 2 == 0 { (r_even, dy_even) } else { (r_odd, dy_odd) };
-                            Vec3::new(w.x + a.cos() * r, y0 + dy, w.y + a.sin() * r)
-                        })
-                        .collect()
-                };
-                let skirt = ring(rr, rr * 0.78, -0.2 * rr, 0.0);
-                let under = ring(rr * 0.3, rr * 0.3, h * 0.07, h * 0.07);
-                let mid = ring(rr * 0.48, rr * 0.46, th * 0.4, th * 0.4);
-                let tip = ring(rr * 0.05, rr * 0.05, th, th);
-                let leaf_k = rgba(mul(leaf, 1.0 - 0.15 * kf / tiers as f32));
-                let m = g.part(Foliage);
-                // The underside, in the tier's shade: from the trunk out to
-                // the skirt, facing down and out.
-                let shade = rgba(mul(leaf, 0.6));
-                bands(m, &[under, skirt.clone()], |r| (r * 0.35 - Vec3::Y).normalize_or(Vec3::NEG_Y), &[shade, shade]);
-                // The cone, lit as a cone (the tube strip's normals were
-                // flat out from the axis: every tier lit like a column).
-                // The skirt's rim darker than the tier's top, so each tier reads
-                // against the one below it even from above.
-                let (rim, top) = (rgba(mul(leaf, 0.74)), rgba(mul(leaf, 1.08 - 0.15 * kf / tiers as f32)));
-                bands(m, &[skirt, mid, tip], |r| (r * th + Vec3::Y * rr).normalize_or(Vec3::Y), &[rim, leaf_k, top]);
+            let mut lobes = vec![Lobe { c, rx: rx * 0.8, ry, band: Lod::Base, shade: 0.95 }];
+            for k in 0..n {
+                let a = turn + k as f32 * TAU / n as f32;
+                let lc = Vec3::new(w.x + a.cos() * rx * 0.55, y + ry * 0.6, w.y + a.sin() * rx * 0.55);
+                lobes.push(Lobe { c: lc, rx: rx * 0.5, ry: ry * 0.65, band: Lod::Near, shade: 0.85 + 0.15 * h01(seed, 20 + k as u64) });
             }
+            crown_cards(g, &lobes, crown, LeafCell::Shrub, leaf, seed, Sizes::shrub(rx), (y, y + h + 0.15));
         }
+        Species::Conifer => conifer(g, w, y, h, canopy, bark, leaf),
         Species::Palm => palm(g, w, y, h, canopy, bark, leaf),
         Species::Dead => {
             // A snag: a tapering trunk, a few bare limbs (more up close),
@@ -267,7 +227,7 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
             let r = |k: u64| h01(s, k);
             let lean = Vec2::from_angle(r(1) * TAU) * h * 0.03;
             let top = Vec3::new(w.x + lean.x, y + h, w.y + lean.y);
-            limb(g.part(Wood), Vec3::new(w.x, y - 0.1, w.y), top, trunk_radius(h) * 0.9, 0.06, 5, rgba(bark));
+            limb(g.part(Bark), Vec3::new(w.x, y - 0.1, w.y), top, trunk_radius(h) * 0.9, 0.06, 5, rgba(bark));
             let n = 2 + (r(2) * 2.99) as usize;
             for k in 0..n {
                 let a = r(3) * TAU + k as f32 * 2.1;
@@ -277,7 +237,7 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
                 let to = from + Vec3::new(a.cos() * len, len * 0.65, a.sin() * len);
                 let near = k >= 2;
                 let col = rgba(bark);
-                let draw = |g: &mut Geometry| limb(g.part(Wood), from, to, 0.08 + 0.02 * h.min(10.0) * 0.1, 0.03, 4, col);
+                let draw = |g: &mut Geometry| limb(g.part(Bark), from, to, 0.08 + 0.02 * h.min(10.0) * 0.1, 0.03, 4, col);
                 if near {
                     g.lod(Lod::Close, draw);
                 } else {
@@ -287,33 +247,733 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f3
         }
         Species::Ball => {
             let ax = Axis::vertical(&Frame::world(), w, y);
-            revolve(g.part(Wood), &ax, &[(0.2, 0.0), (0.13, h - canopy * 0.5)], 6, None, rgba(bark));
-            // [r19-photo] Smooth-shaded (a ring strip, not flat facets),
-            // the rings nudged in and out a little so the ball is clipped
-            // by hand, not turned on a lathe.
-            let prof = ball_profile(canopy, canopy * 0.92, h, 6);
-            let rings: Vec<Vec<Vec3>> = prof[1..prof.len() - 1]
-                .iter()
-                .enumerate()
-                .map(|(j, &(r, yy))| {
-                    (0..10)
-                        .map(|i| {
-                            let a = i as f32 * TAU / 10.0 + 0.3 * j as f32;
-                            let bump = 0.94 + 0.12 * h01(hmix(w.x.to_bits() as u64, w.y.to_bits() as u64), (j * 10 + i) as u64);
-                            Vec3::new(w.x + a.cos() * r * bump, y + yy, w.y + a.sin() * r * bump)
-                        })
-                        .collect()
-                })
-                .collect();
-            let m = g.part(Foliage);
-            let from = m.positions.len();
-            m.strip(&rings, rgba(leaf));
-            let (_, top) = prof[prof.len() - 1];
-            let (_, bot) = prof[0];
-            crown_normals(m, from, Vec3::new(w.x, y + (top + bot) * 0.5, w.y), canopy, (top - bot) * 0.5);
+            revolve(g.part(Bark), &ax, &[(0.2, 0.0), (0.13, h - canopy * 0.5)], 6, None, rgba(bark));
+            // (A short ball's crown sits on the ground, never in it.)
+            let cy = (y + h - canopy * 0.92).max(y + canopy * 0.92 + (0.55 * canopy).clamp(0.3, 1.2) * 0.6);
+            clipped(g, Vec3::new(w.x, cy, w.y), canopy, canopy * 0.92, leaf, seed_of(w));
         }
-
         _ => {}
+    }
+}
+
+// ── leaf cards [r36-trees] ──────────────────────────────────────────────────
+
+/// [r36-trees] The cells of the foliage atlas (`assets/textures/foliage`,
+/// laid out by `tools/textures/atlas.py` in this order, 4 x 2): each a
+/// spray of photo leaves on a twig, its stem at the middle of the bottom
+/// edge (the conifer branch and the palm frond lie along the cell instead,
+/// their trunk end at the left).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LeafCell {
+    Broadleaf,
+    Oak,
+    Plane,
+    Birch,
+    Tropical,
+    Conifer,
+    Frond,
+    Shrub,
+}
+
+impl LeafCell {
+    /// The cell's UV rectangle `[u0, v0, u1, v1]` in the atlas (v runs up:
+    /// the image's top row of cells is v 0.5..1).
+    pub fn rect(self) -> [f32; 4] {
+        let k = self as u32;
+        let (c, r) = ((k % 4) as f32, (k / 4) as f32);
+        [c / 4.0, 1.0 - (r + 1.0) / 2.0, (c + 1.0) / 4.0, 1.0 - r / 2.0]
+    }
+
+    /// The cell a species' crown is made of.
+    pub fn of(sp: Species) -> Self {
+        match sp {
+            Species::Oak => LeafCell::Oak,
+            Species::Plane => LeafCell::Plane,
+            Species::Birch | Species::Acacia => LeafCell::Birch,
+            Species::Fig | Species::Banyan => LeafCell::Tropical,
+            Species::Conifer | Species::Pine => LeafCell::Conifer,
+            Species::Palm | Species::Yucca => LeafCell::Frond,
+            Species::Bush | Species::Ball => LeafCell::Shrub,
+            _ => LeafCell::Broadleaf,
+        }
+    }
+
+    /// [r36-trees] (fix pass) A patch deep inside the cell's leaves: its
+    /// centre (UV) and its half-size in texels of the 2048 x 1024 atlas
+    /// (opaque all over: found in the atlas's alpha, guarded by `nd_app`
+    /// `foliage::tests`). A crown's core takes its UVs from it, so the
+    /// core wears the foliage material (it sways, tints and turns autumnal
+    /// with its leaves) and shows leaves, never a hole.
+    pub fn solid(self) -> ([f32; 2], f32) {
+        match self {
+            LeafCell::Broadleaf => ([0.1077, 0.8247], 40.0),
+            LeafCell::Oak => ([0.3835, 0.8032], 40.0),
+            LeafCell::Plane => ([0.6428, 0.7827], 40.0),
+            LeafCell::Birch => ([0.8674, 0.8726], 32.0),
+            LeafCell::Tropical => ([0.1580, 0.3716], 40.0),
+            LeafCell::Conifer => ([0.3079, 0.2417], 2.0),
+            LeafCell::Frond => ([0.6160, 0.3228], 21.0),
+            LeafCell::Shrub => ([0.8733, 0.3794], 40.0),
+        }
+    }
+
+    /// [r36-trees] (fix 2) Whether a UV lies in some cell's solid patch:
+    /// only a crown's leafy core ([`leafy_core`]) takes its UVs there (a
+    /// card's corners are its cell's corners), so a triangle whose three
+    /// UVs do is a core's: the tag the winding test checks a closed core
+    /// by, where the open cards are drawn from both faces.
+    pub fn in_solid(uv: [f32; 2]) -> bool {
+        Self::ALL.iter().any(|c| {
+            let ([u, v], half) = c.solid();
+            (uv[0] - u).abs() <= half / 2048.0 + 1e-5 && (uv[1] - v).abs() <= half / 1024.0 + 1e-5
+        })
+    }
+
+    /// [r36-trees] (fix 4) Whether a UV is a far crown shell's
+    /// ([`far_shell`]: its cell's solid patch moved one atlas over, the
+    /// foliage shader's sign to draw it only past the card bands).
+    pub fn in_shell(uv: [f32; 2]) -> bool {
+        uv[0] > SHELL_U - 0.5
+    }
+
+    /// Every cell, in the atlas's order.
+    pub const ALL: [LeafCell; 8] = [LeafCell::Broadleaf, LeafCell::Oak, LeafCell::Plane, LeafCell::Birch, LeafCell::Tropical, LeafCell::Conifer, LeafCell::Frond, LeafCell::Shrub];
+
+    /// Whether its leaves stay green the year round (no autumn colour).
+    pub fn evergreen(self) -> bool {
+        matches!(self, LeafCell::Tropical | LeafCell::Conifer | LeafCell::Frond)
+    }
+}
+
+/// [r36-trees] (fix 4) What a far crown shell adds to its UVs' u (the
+/// foliage shader takes it off again: `nd_app` `foliage.rs`, `SHELL_U`;
+/// two atlases over, so no card's corner on the atlas's right edge, u 1,
+/// reads as one).
+pub const SHELL_U: f32 = 2.0;
+
+/// [r36-trees] How far the wind sways a point of a plant per unit of wind
+/// (metres, before the material's wind strength), stored in its colour's
+/// alpha: nothing at the foot, rising with the square of the height up the
+/// plant (a stem bends like a cantilever), more for a taller plant (its
+/// crown moves further), plus a little for reach out from the trunk.
+pub fn sway(rise: f32, out: f32, h: f32) -> f32 {
+    let h = h.max(0.5);
+    let t = (rise / h).clamp(0.0, 1.2);
+    ((t * t) * (0.03 * h).min(0.7) + 0.02 * out.min(6.0) * t.min(1.0)).clamp(0.0, 1.0)
+}
+
+/// [r36-trees] The vertex counts of the leaves and bark in every layer of a
+/// geometry before a plant is drawn, so [`Marks::finish`] can give the
+/// plant's new vertices their wind (whatever layer the caller draws in).
+struct Marks([[usize; 2]; 4]);
+
+const WINDY: [Surface; 2] = [Leaves, Bark];
+
+impl Marks {
+    fn of(g: &Geometry) -> Self {
+        let mut m = [[0; 2]; 4];
+        for (k, s) in WINDY.iter().enumerate() {
+            m[0][k] = g.parts[s.index()].positions.len();
+            for l in 0..3 {
+                m[l + 1][k] = g.detail[l].get(s.index()).map_or(0, |d| d.positions.len());
+            }
+        }
+        Self(m)
+    }
+
+    /// The plant at `w` (foot at `y`, `h` tall): its place into every new
+    /// leaf and bark vertex's `aux`, its sway into their colour's alpha.
+    fn finish(&self, g: &mut Geometry, w: Vec2, y: f32, h: f32) {
+        let foot = Vec3::new(w.x, y, w.y);
+        let one = |m: &mut MeshData, from: usize, leaves: bool| {
+            if m.positions.len() <= from {
+                return;
+            }
+            for i in from..m.positions.len() {
+                // (Not a closed leafy core: squashing one folds its faces;
+                // its maker keeps it in bounds.)
+                if leaves && !LeafCell::in_solid(m.uvs[i]) && !LeafCell::in_shell(m.uvs[i]) {
+                    // A card's corner never under the plant's ground nor
+                    // far over its top (squashed back to them: a safety;
+                    // the crown's cards keep within its span already).
+                    m.positions[i][1] = m.positions[i][1].clamp(foot.y + 0.02, foot.y + h.max(0.3) * 1.2 + 1.0);
+                }
+                let p = Vec3::from(m.positions[i]);
+                let out = Vec2::new(p.x - foot.x, p.z - foot.z).length();
+                m.colors[i][3] = sway(p.y - foot.y, out, h);
+            }
+            m.set_aux(from, [w.x, w.y]);
+        };
+        for (k, s) in WINDY.iter().enumerate() {
+            let leaves = *s == Leaves;
+            one(&mut g.parts[s.index()], self.0[0][k], leaves);
+            for l in 0..3 {
+                if let Some(m) = g.detail[l].get_mut(s.index()) {
+                    one(m, self.0[l + 1][k], leaves);
+                }
+            }
+        }
+    }
+}
+
+/// [r36-trees] One leaf-cluster card. `foot` is the spray's stem end (the
+/// middle of the cell's bottom edge; with `along_u` the cell's left edge
+/// middle: the conifer branch's and the frond's trunk end), `reach` the way
+/// the spray grows (unit), `across` the card's other side (unit), `len` x
+/// `wide` metres. Its normals are bent from the card's own toward the
+/// crown's surface (`out_of`, by `bend`), so a crown of cards lights as one
+/// rounded mass, and are not flipped on the back face (the foliage
+/// material draws both faces with the same normal).
+#[allow(clippy::too_many_arguments)]
+fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len: f32, wide: f32, cell: LeafCell, along_u: bool, col: [f32; 3], bend: f32, out_of: &dyn Fn(Vec3) -> Vec3) {
+    let [u0, v0, u1, v1] = cell.rect();
+    let half = across * (wide * 0.5);
+    let corners = [foot - half, foot + half, foot + half + reach * len, foot - half + reach * len];
+    // (s across 0..1, t along 0..1)
+    let st = [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    let mid = foot + reach * (len * 0.5);
+    let mut nc = across.cross(reach).normalize_or(Vec3::Y);
+    if nc.dot(out_of(mid)) < 0.0 {
+        nc = -nc;
+    }
+    // The texture's u direction on the card, and its handedness against
+    // the card's normal (the bitangent along v).
+    let (tu, tv) = if along_u { (reach, across) } else { (across, reach) };
+    let hand = if nc.cross(tu).dot(tv) >= 0.0 { 1.0 } else { -1.0 };
+    let base = m.positions.len() as u32;
+    for (p, (s, t)) in corners.iter().zip(st) {
+        let mut n = (nc * (1.0 - bend) + out_of(*p) * bend).normalize_or(nc);
+        // (Never turned against the card's face: its shading flips there.)
+        if n.dot(nc) < 0.3 {
+            n = (n + nc * (0.3 - n.dot(nc) + 0.05)).normalize_or(nc);
+        }
+        let uv = if along_u { [u0 + (u1 - u0) * t, v0 + (v1 - v0) * s] } else { [u0 + (u1 - u0) * s, v0 + (v1 - v0) * t] };
+        m.positions.push(p.to_array());
+        m.normals.push(n.to_array());
+        m.colors.push(rgba(col));
+        m.uvs.push(uv);
+        m.tangents.push([tu.x, tu.y, tu.z, hand]);
+    }
+    let [a, b, c, d] = corners;
+    if (b - a).cross(c - a).dot(nc) >= 0.0 {
+        m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    } else {
+        m.indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+    let _ = d;
+}
+
+/// The outward normal of an ellipsoid crown (centre, radius round,
+/// half-height) at a point.
+fn crown_out(crown: (Vec3, f32, f32), p: Vec3) -> Vec3 {
+    let (c, rx, ry) = crown;
+    let d = p - c;
+    Vec3::new(d.x / (rx * rx).max(1e-4), d.y / (ry * ry).max(1e-4), d.z / (rx * rx).max(1e-4)).normalize_or(Vec3::Y)
+}
+
+/// One lobe of a crown: an ellipsoid (`rx` round, `ry` half-height) whose
+/// shell the cards fill, the detail band of its own cards, its shade.
+#[derive(Clone, Copy, Debug)]
+struct Lobe {
+    c: Vec3,
+    rx: f32,
+    ry: f32,
+    band: Lod,
+    shade: f32,
+}
+
+/// The cards of a crown: the big inner cards (in the lobe's own band, the
+/// base mesh for the main lobes: what a far view draws, and what the
+/// buildings' triangle budgets count) and the smaller outer ones (near
+/// detail), their sizes in metres and how many the whole crown has (shared
+/// by the lobes by their size).
+#[derive(Clone, Copy, Debug)]
+struct Sizes {
+    inner: f32,
+    outer: f32,
+    n_inner: f32,
+    n_outer: f32,
+}
+
+impl Sizes {
+    /// A tree crown of radius `rx`: about 11 shell cards a metre of radius
+    /// and 34 small outer ones (fewer: their overdraw cost a suburb view
+    /// GPU time).
+    fn tree(rx: f32) -> Self {
+        // [r36-trees] (resumed) The base cards cover the crown's shell, not
+        // only its inside: past the crossfade a crown is its base alone, and
+        // with ~7 cards a metre deep inside it read as a bare tree from
+        // 150 m on. Over a dark core (`lobe_core`) the gaps read as the
+        // crown's shade.
+        // [r36-trees] (fix pass) A small crown (a garden's, a street's) a
+        // few more: at the reference view (60 m up) they read thinner than
+        // the old solid crowns.
+        let n_inner = (11.0 * rx + (24.0 - 6.0 * rx).max(0.0)).clamp(20.0, 48.0);
+        let n_outer = (34.0 * rx + (40.0 - 13.0 * rx).max(0.0)).clamp(14.0, 200.0);
+        Self { inner: (0.6 * rx).clamp(1.2, 3.4), outer: (0.3 * rx).clamp(0.8, 1.8), n_inner, n_outer }
+    }
+    /// A shrub of radius `rx` (smaller cards).
+    fn shrub(rx: f32) -> Self {
+        Self { inner: (0.7 * rx).clamp(0.4, 1.6), outer: (0.55 * rx).clamp(0.35, 1.1), n_inner: (8.0 * rx).clamp(3.0, 14.0), n_outer: (26.0 * rx).clamp(6.0, 44.0) }
+    }
+}
+
+/// [r36-trees] Fill a crown's lobes with leaf cards: big cards deep inside
+/// each lobe (so the crown is never see-through) in the lobe's own band,
+/// smaller cards over its shell near (Close for a lobe already in Close),
+/// spread evenly over the lobe (a Fibonacci sphere, turned by the plant's
+/// hash), each a spray growing out and up from inside the crown, darker
+/// low and deep in the crown (the crown shades itself).
+/// `span`: the lowest and highest a card may reach (a pruned street
+/// crown's headroom, the tree's top): a card past either is moved back.
+#[allow(clippy::too_many_arguments)]
+fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: LeafCell, leaf: [f32; 3], seed: u64, sz: Sizes, span: (f32, f32)) {
+    const GOLDEN: f32 = 2.399_963;
+    let out_of = |p: Vec3| crown_out(crown, p);
+    let (cc, _, cry) = crown;
+    let area_of = |lb: &Lobe| { let avg = (lb.rx * 2.0 + lb.ry) / 3.0; avg * avg };
+    let total: f32 = lobes.iter().map(area_of).sum::<f32>().max(1e-3);
+    for (li, lb) in lobes.iter().enumerate() {
+        let ls = hmix(seed, 300 + li as u64);
+        let r = |k: u64| h01(ls, k);
+        let avg = (lb.rx * 2.0 + lb.ry) / 3.0;
+        let share = area_of(lb) / total;
+        let outer_band = if lb.band == Lod::Close { Lod::Close } else { Lod::Near };
+        // A dark core in the lobe's own band (not for the small near and
+        // close lobes): no daylight through the middle of a grown crown, and the
+        // gaps between the cards read as its depth.
+        // (The main lobe's in the base mesh, the others' from Mid on.)
+        // [r36-trees] (fix 5) A bush's main lobe too: its cards alone were
+        // loose flakes over the lawn (review r36-trees fix 4 re-review, A).
+        if cell == LeafCell::Shrub {
+            // (One cheap clump, five sides on four rings, 0.8 x the lobe,
+            // and no far crown: a lot's bushes are many and small.)
+            if li == 0 {
+                let (rings, c) = lobe_rings(lb, 0.8, span.0, 5, &SHELL_RINGS);
+                leafy_core(g, &rings, mul(leaf, 0.6 * lb.shade), cell, c);
+            }
+        } else if matches!(lb.band, Lod::Base | Lod::Mid) {
+            let cb = if lb.band == Lod::Base && li > 0 { Lod::Mid } else { lb.band };
+            g.lod(cb, |g| lobe_core(g, lb, cell, leaf, span.0));
+            // [r36-trees] (fix 4) And the lobe's far crown (base mesh: far
+            // cells draw it), shown past the card bands.
+            lobe_shell(g, lb, cell, leaf, span.0);
+        }
+        for (layer, (band, size, depth, count)) in [(lb.band, sz.inner, (0.66, 1.0), sz.n_inner), (outer_band, sz.outer, (0.84, 1.06), sz.n_outer)].into_iter().enumerate() {
+            let size = size.min(avg * 1.7).max(0.25);
+            let n = ((count * share).round() as usize).max(2);
+            let turn = r(1) * TAU;
+            {
+                for i in 0..n {
+                    let ks = (i as u64) * 7 + if layer == 0 { 1000 } else { 0 };
+                    // An even spread over the sphere, jittered.
+                    let z = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
+                    let rr = (1.0 - z * z).max(0.0).sqrt();
+                    let a = turn + i as f32 * GOLDEN + 0.3 * (r(ks + 2) - 0.5);
+                    let u = Vec3::new(rr * a.cos(), z, rr * a.sin());
+                    let d = depth.0 + (depth.1 - depth.0) * r(ks + 3);
+                    let q = lb.c + Vec3::new(u.x * lb.rx, u.y * lb.ry, u.z * lb.rx) * d;
+                    // [r36-trees] (fix 2) The spray lies across the lobe's
+                    // surface, its leaves facing out, tipped out from it
+                    // (the outer ones more, so the outline stays ragged)
+                    // and a little up, turned at random about the
+                    // surface's normal. Grown straight out (the card's
+                    // face across the surface, as before), a crown seen
+                    // from outside showed its cards edge on: loose wisps
+                    // from the city view (review r36-trees round 2, A).
+                    let out = crown_out((lb.c, lb.rx, lb.ry), q);
+                    let jit = Vec3::new(r(ks + 4) - 0.5, r(ks + 5) - 0.5, r(ks + 6) - 0.5);
+                    let t0 = out.cross(if out.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+                    let roll = r(ks + 7) * TAU;
+                    let tang = t0 * roll.cos() + out.cross(t0) * roll.sin();
+                    let tr = h01(hmix(ls, 77), i as u64 + 4096 * layer as u64);
+                    let tilt = if layer == 0 { 0.25 + 0.3 * tr } else { 0.45 + 0.5 * tr };
+                    let reach = (tang + out * tilt + Vec3::Y * 0.25 + jit * 0.3).normalize_or(Vec3::Y);
+                    let side = out.cross(reach).normalize_or(t0);
+                    let len = size * (0.8 + 0.4 * r(ks + 8));
+                    let mut foot = q - reach * (len * 0.45);
+                    // Inside the crown's span: the card's lowest and
+                    // highest corners.
+                    let ys = [0.0f32, 1.0].map(|t| foot.y + reach.y * len * t);
+                    let (lo, hi) = (ys[0].min(ys[1]) - side.y.abs() * len * 0.5, ys[0].max(ys[1]) + side.y.abs() * len * 0.5);
+                    if lo < span.0 {
+                        foot.y += span.0 - lo;
+                    } else if hi > span.1 {
+                        foot.y -= (hi - span.1).min(lo - span.0);
+                    }
+                    // Darker low in the crown and deep inside it.
+                    let low = ((q.y - (cc.y - cry)) / (2.0 * cry).max(0.1)).clamp(0.0, 1.0);
+                    let shade = lb.shade * (0.74 + 0.3 * low) * (0.72 + 0.28 * d.min(1.0)) * (0.92 + 0.16 * r(ks + 9));
+                    // One in four of a base lobe's shell cards in Mid
+                    // (700 m): from further a crown is its core and three
+                    // quarters of its shell (the far cells and the chunks'
+                    // base meshes: a thinner base vanished at 500 m), and
+                    // the buildings' base budgets hold.
+                    let b = if band == Lod::Base && i % 4 == 3 { Lod::Mid } else { band };
+                    g.lod(b, |g| card(g.part(Leaves), foot, reach, side, len, len, cell, false, mul(leaf, shade), 0.75, &out_of));
+                }
+            }
+        }
+    }
+}
+
+/// [r36-trees] (fix pass) A crown's solid core drawn as leaves: the strip
+/// of `rings` in the leaves' mesh, its UVs spread over the cell's solid
+/// patch by the way each vertex faces ([`LeafCell::solid`]: leaves all
+/// over, so it reads as the dense middle of the crown, not a smooth
+/// shell), its normals the crown's (centre, radius round, half-height). In the foliage material it sways with the crown, takes an
+/// instanced tree's tint and turns autumnal with its leaves (review
+/// r36-trees #7: a standard-material core stood still and green while
+/// its leaves moved and turned).
+fn leafy_core(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCell, crown: (Vec3, f32, f32)) {
+    let m = g.part(Leaves);
+    let from = m.positions.len();
+    m.strip(rings, rgba(col));
+    crown_normals(m, from, crown.0, crown.1, crown.2);
+    let ([u, v], half) = cell.solid();
+    let (hu, hv) = (half / 2048.0, half / 1024.0);
+    for i in from..m.uvs.len() {
+        let n = m.normals[i];
+        m.uvs[i] = [u + hu * n[0], v + hv * (0.7 * n[2] + 0.3 * n[1])];
+    }
+}
+
+/// [r36-trees] (resumed) A lobe's core: a lumpy leafy ellipsoid inside
+/// its cards, in the leaves' colour shaded (the crown's depth, not black:
+/// a near-black core showed through the cards as a faceted blob), never
+/// under `floor` (a short, wide crown's lobes reach the ground).
+///
+/// [r36-trees] (fix 2) A fuller core: about 0.6-0.66 x the lobe (was
+/// 0.5-0.56), eight sides on five rings, each vertex pushed in or out by
+/// its own hash so it is a clump, not a ball, under the cards (which now
+/// lie across the surface, facing out: [`crown_cards`]). 64 triangles a
+/// lobe.
+fn lobe_core(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
+    // (A small crown's shell a little fuller: its few cards cover less.)
+    let k = 0.6 + 0.06 * ((3.0 - lb.rx) / 1.5).clamp(0.0, 1.0);
+    let (rings, crown) = lobe_rings(lb, k, floor, 8, &CORE_RINGS);
+    leafy_core(g, &rings, mul(leaf, 0.5 * lb.shade), cell, crown);
+}
+
+/// [r36-trees] (fix 4) A lobe's far crown ([`far_shell`]): the lumpy
+/// ellipsoid of its core grown out to where its cards reach
+/// ([`SHELL_K`] x the lobe), in the cards' mean colour (their leaf colour
+/// at the crown's average shade), five sides on four rings (30
+/// triangles: a park's base mesh keeps to its budget, and from 300 m a
+/// lobe is a few pixels across).
+fn lobe_shell(g: &mut Geometry, lb: &Lobe, cell: LeafCell, leaf: [f32; 3], floor: f32) {
+    let (rings, crown) = lobe_rings(lb, SHELL_K, floor, 5, &SHELL_RINGS);
+    far_shell(g, &rings, mul(leaf, SHELL_SHADE * lb.shade), cell, crown);
+}
+
+/// [r36-trees] (fix 4) How far out of a lobe its far crown reaches, and
+/// how light it is against the leaf colour (the cards' mean shade over
+/// the crown: `crown_cards`' 0.74-1.04 low to high, 0.72-1.0 deep to out).
+/// [r36-trees] (fix 5) 0.94 x the lobe (was 1.04): once the atlas was
+/// sampled right the shell is solid all over, and at 1.04 the far parks
+/// stood 18-28 % greener than main's crowns.
+/// [r36-trees] (fix 6) A near tree's far crown 0.78 x the leaf colour (was
+/// 1.0), and a far tile's crown and its six big cards 0.85 x what they
+/// were ([`FAR_SHADE`]): drawn solid and lit all over, with no gaps or
+/// self-shadow between cards, the far woods stood 17-25 % greener than
+/// main's from 600 m out. Darker, not smaller: the size matches the
+/// cards' reach. (`crowns_have_a_far_shell_the_size_of_the_crown` holds
+/// the shell to at least 0.5 x the cards' reach, loosened from 0.6 with
+/// SHELL_K's 0.94 in fix 5.)
+const SHELL_K: f32 = 0.94;
+const SHELL_SHADE: f32 = 0.78;
+const FAR_SHADE: f32 = 0.85;
+
+/// The heights of a core's rings and a far crown's (-1 the lobe's
+/// bottom, 1 its top). (A far crown's five-sided rings take 1.04 x the
+/// lobe: a pentagon covers 0.76 of its circle, the core's octagon 0.9.)
+const CORE_RINGS: [f32; 5] = [-0.92, -0.5, 0.05, 0.6, 0.999];
+const SHELL_RINGS: [f32; 4] = [-0.9, -0.3, 0.45, 0.999];
+
+/// The rings of a lobe's lumpy ellipsoid at `k` x its size (`sides` a
+/// ring, at the heights `ts`), squashed over `floor`, and its (centre,
+/// radius round, half-height).
+fn lobe_rings(lb: &Lobe, k: f32, floor: f32, sides: usize, ts: &[f32]) -> (Vec<Vec<Vec3>>, (Vec3, f32, f32)) {
+    let (rx, ry) = (lb.rx * k, lb.ry * k);
+    let rot = lb.c.x * 0.37 + lb.c.z * 0.61;
+    let seed = crate::hash::hash2((lb.c.x * 8.0).round() as i64 as u64, (lb.c.z * 8.0).round() as i64 as u64);
+    // (Squashed, not cut, where the lobe reaches under `floor`: its rings
+    // stay in order, so the shell stays closed and faces out.)
+    let top = lb.c.y + ry;
+    let lo = (lb.c.y - ry).max(floor + 0.05).min(top - 0.1);
+    let (cy, ry) = ((lo + top) * 0.5, (top - lo) * 0.5);
+    let rings: Vec<Vec<Vec3>> = ts
+        .iter()
+        .enumerate()
+        .map(|(j, &t)| {
+            let rr = (1.0 - t * t).max(0.0).sqrt() * rx;
+            let yy = cy + t * ry;
+            (0..sides)
+                .map(|i| {
+                    let a = rot + i as f32 * TAU / sides as f32 + 0.4 * j as f32;
+                    // (Smoothed out on a flat lobe, an acacia's: lumps on a
+                    // thin disc folded its faces against its normals.)
+                    let bump = 1.0 + (0.18 * h01(seed, (j * 8 + i) as u64) - 0.09) * (ry / rx.max(0.01)).min(1.0);
+                    Vec3::new(lb.c.x + a.cos() * rr * bump, yy, lb.c.z + a.sin() * rr * bump)
+                })
+                .collect()
+        })
+        .collect();
+    (rings, (Vec3::new(lb.c.x, cy, lb.c.z), rx, ry))
+}
+
+/// [r36-trees] (fix 4) The far crown: a closed leafy shell ([`leafy_core`])
+/// the size of the crown, in the base mesh (so a far cell draws it too),
+/// its UVs moved [`SHELL_U`] over, which tells the foliage shader to draw
+/// it only past the card bands, dithered in over its band (`shell_fade`).
+/// From there on a crown's cards are a few pixels each and could not hold
+/// its mass (a park of young trees all but vanished from 700 m out:
+/// review r36-trees fix 3 re-review, A); the shell is what main's solid
+/// crowns were, in the leaves' own texture, tint and season.
+fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCell, crown: (Vec3, f32, f32)) {
+    g.lod(Lod::Base, |g| {
+        let from = g.part(Leaves).positions.len();
+        leafy_core(g, rings, col, cell, crown);
+        for uv in &mut g.part(Leaves).uvs[from..] {
+            uv[0] += SHELL_U;
+        }
+    });
+}
+
+/// [r36-trees] A clipped crown (the dome and capsule looks' ball, a
+/// tub tree, a hedge's top): a dark solid core and leaf cards laid flat on
+/// its surface, as a clipped shrub's outer leaves lie.
+fn clipped(g: &mut Geometry, c: Vec3, rx: f32, ry: f32, leaf: [f32; 3], seed: u64) {
+    clipped_core(g, c, rx, ry, leaf);
+    clipped_leaves(g, c, rx, ry, leaf, seed);
+}
+
+/// A clipped crown's dark solid core.
+fn clipped_core(g: &mut Geometry, c: Vec3, rx: f32, ry: f32, leaf: [f32; 3]) {
+    let prof = ball_profile(rx * 0.9, ry * 0.88, c.y, 6);
+    let rings: Vec<Vec<Vec3>> = prof[1..prof.len() - 1]
+        .iter()
+        .enumerate()
+        .map(|(j, &(r, yy))| (0..6).map(|i| {
+            let a = i as f32 * TAU / 6.0 + 0.3 * j as f32;
+            Vec3::new(c.x + a.cos() * r, yy, c.z + a.sin() * r)
+        }).collect())
+        .collect();
+    leafy_core(g, &rings, mul(leaf, 0.55), LeafCell::Shrub, (c, rx, ry));
+}
+
+/// A clipped crown's leaf cards, laid flat on its surface.
+fn clipped_leaves(g: &mut Geometry, c: Vec3, rx: f32, ry: f32, leaf: [f32; 3], seed: u64) {
+    let crown = (c, rx, ry);
+    let out_of = |p: Vec3| crown_out(crown, p);
+    let area = 4.0 * std::f32::consts::PI * ((rx * 2.0 + ry) / 3.0).powi(2);
+    let size = (0.55 * rx).clamp(0.3, 1.2);
+    // (The base few, over the dark core; the near layer dense.)
+    for (band, k, depth) in [(Lod::Base, 0.35, 0.9), (Lod::Near, 1.2, 0.95)] {
+        let n = ((k * area / (size * size)).round() as usize).clamp(6, 120);
+        g.lod(band, |g| {
+            let m = g.part(Leaves);
+            for i in 0..n {
+                let ks = i as u64 * 5 + if band == Lod::Base { 0 } else { 5000 };
+                let z = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
+                let rr = (1.0 - z * z).max(0.0).sqrt();
+                let a = i as f32 * 2.399_963 + h01(seed, ks) * 0.5;
+                let u = Vec3::new(rr * a.cos(), z, rr * a.sin());
+                let q = c + Vec3::new(u.x * rx, u.y * ry, u.z * rx) * depth;
+                let out = out_of(q);
+                // Flat on the surface: the spray along the surface, its face out.
+                let t0 = out.cross(if out.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+                let roll = h01(seed, ks + 1) * TAU;
+                let reach = (t0 * roll.cos() + out.cross(t0) * roll.sin()).normalize_or(t0);
+                let side = out.cross(reach).normalize_or(t0);
+                let reach = (reach + out * (0.15 + 0.3 * h01(seed, ks + 3))).normalize();
+                let shade = 0.75 + 0.3 * ((q.y - c.y) / ry.max(0.1) * 0.5 + 0.5).clamp(0.0, 1.0);
+                card(m, q - reach * size * 0.5, reach, side, size, size, LeafCell::Shrub, false, mul(leaf, shade * (0.92 + 0.16 * h01(seed, ks + 2))), 0.5, &out_of);
+            }
+        });
+    }
+}
+
+/// [r36-trees] A clipped shrub's leaves (a planter's ball): cards over an
+/// ellipsoid `rx` round and `ry` half-height standing on `y`
+/// at `w`, over the dark core the caller draws.
+pub fn shrub(g: &mut Geometry, w: Vec2, y: f32, rx: f32, ry: f32, leaf: [f32; 3]) {
+    let marks = Marks::of(g);
+    clipped_leaves(g, Vec3::new(w.x, y + ry * 0.5, w.y), rx, ry, leaf, seed_of(w));
+    marks.finish(g, w, y, (ry * 2.0).max(1.0));
+}
+
+/// [r36-trees] A clipped hedge from `a` to `b` (world x/z, its foot at
+/// `y`), `h` tall and `w` thick: leaf cards (the shrub cell) laid on its
+/// top, sides and ends, over the dark core the caller draws (the one place
+/// a hedge's leaves are made: the fences', the lots' and the planters').
+pub fn hedge(g: &mut Geometry, a: Vec2, b: Vec2, y: f32, h: f32, w: f32, leaf: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.3 || h < 0.1 || w < 0.05 {
+        return;
+    }
+    let d = (b - a) / len;
+    let along = Vec3::new(d.x, 0.0, d.y);
+    let side = Vec3::new(-d.y, 0.0, d.x);
+    let mid = (a + b) * 0.5;
+    let c = Vec3::new(mid.x, y + h * 0.5, mid.y);
+    let seed = seed_of(mid);
+    let marks = Marks::of(g);
+    let size = (h * 0.75).clamp(0.35, 0.75);
+    // The faces' outward normals: the top, the two sides, the two ends.
+    let out_of = |p: Vec3| {
+        let q = p - c;
+        let (x, s, up) = (q.dot(along) / (len * 0.5).max(0.05), q.dot(side) / (w * 0.5).max(0.05), q.y / (h * 0.5).max(0.05));
+        if up >= s.abs() && up >= x.abs() { Vec3::Y } else if s.abs() >= x.abs() { side * s.signum() } else { along * x.signum() }
+    };
+    // (normal, along the face, up the face, the face's half sizes)
+    let faces = [
+        (Vec3::Y, along, side, len * 0.5, w * 0.5, h * 0.5),
+        (side, along, Vec3::Y, len * 0.5, h * 0.5, w * 0.5),
+        (-side, along, Vec3::Y, len * 0.5, h * 0.5, w * 0.5),
+        (along, side, Vec3::Y, w * 0.5, h * 0.5, len * 0.5),
+        (-along, side, Vec3::Y, w * 0.5, h * 0.5, len * 0.5),
+    ];
+    for (fi, &(n, fa, fb, ea, eb, off)) in faces.iter().enumerate() {
+        let centre = c + n * off;
+        // [r36-trees] (resumed) The base mesh a few big cards over the dark
+        // body (a hedge round a big lot was thousands of triangles in the
+        // base, past the buildings' budgets), the near layer the dense
+        // small ones. (fix pass, review r36-trees #8) Every card a hedge's
+        // length needs is drawn: at most `BASE_CARDS` along it in the base,
+        // the rest of the big ones in Mid; the near layer as long as the
+        // hedge (a long hedge had sparse cards over its dark body).
+        const BASE_CARDS: usize = 60;
+        for (band, shift, sz, step) in [(Lod::Base, 0.0f32, size * 1.5, 2.6), (Lod::Near, 0.5, size, 0.95)] {
+            // (The sides' and ends' cards near only: from further a hedge
+            // reads by its top.)
+            if band == Lod::Base && fi >= 1 {
+                continue;
+            }
+            let (na, nb) = (((ea * 2.0) / (sz * step)).ceil().clamp(1.0, 2000.0) as usize, ((eb * 2.0) / (sz * step)).ceil().clamp(1.0, 6.0) as usize);
+            let size = sz;
+            for i in 0..na {
+                // (Base cards evenly picked along the hedge; the rest Mid.)
+                let b = if band != Lod::Base || na <= BASE_CARDS || i * BASE_CARDS / na != (i + 1) * BASE_CARDS / na { band } else { Lod::Mid };
+                g.lod(b, |g| {
+                    let m = g.part(Leaves);
+                    for j in 0..nb {
+                        let k = ((fi * 4096 + i * 8 + j) as u64) * 4 + (shift * 2.0) as u64;
+                        let ta = ((i as f32 + 0.5 + shift * 0.5) / na as f32 - 0.5) * 2.0 * ea * 0.96;
+                        let tb = ((j as f32 + 0.5 + shift * 0.5) / nb as f32 - 0.5) * 2.0 * eb * 0.96;
+                        let q = centre + fa * ta + fb * tb + n * (0.03 + 0.07 * h01(seed, k));
+                        let roll = h01(seed, k + 1) * TAU;
+                        let reach = (fa * roll.cos() + fb * roll.sin() + n * (0.2 + 0.3 * h01(seed, k + 3))).normalize();
+                        let across = n.cross(reach).normalize_or(fa);
+                        let shade = if n == Vec3::Y { 1.0 } else { 0.86 } * (0.9 + 0.2 * h01(seed, k + 2));
+                        // (Never under the hedge's foot: a card squashed
+                        // flat there would lie on its neighbours.)
+                        let mut foot = q - reach * size * 0.5;
+                        let lowest = foot.y + (reach.y * size).min(0.0) - across.y.abs() * size * 0.5;
+                        foot.y += (y + 0.03 - lowest).max(0.0);
+                        card(m, foot, reach, across, size, size, LeafCell::Shrub, false, mul(leaf, shade), 0.4, &out_of);
+                    }
+                });
+            }
+        }
+    }
+    // (Its top cards stand a little over the clipped top: not squashed flat.)
+    marks.finish(g, mid, y, (h + 0.5).max(1.5));
+}
+
+/// [r36-trees] A spruce or fir: a slim dark core and tiers of drooping
+/// branches, each branch two needle cards (the conifer cell, its trunk end
+/// at the trunk), one lying near level and one rolled up (so a tier reads
+/// from the side as well as from above); every other branch near detail,
+/// a spire of crossed cards at the top.
+fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    // [sc-nature] The crown no wider than a spruce or fir grows: crown
+    // width 0.25-0.5 x height (EUFORGEN; RHS), a radius of at most 0.25 x
+    // the height.
+    let canopy = canopy.min(h * 0.25);
+    let seed = seed_of(w);
+    let r = |k: u64| h01(seed, k);
+    let trunk_top = Vec3::new(w.x, y + h * 0.92, w.y);
+    limb2(g.part(Bark), Vec3::new(w.x, y - 0.05, w.y), trunk_top, trunk_radius(h), trunk_radius(h) * 0.2, 6, rgba(mul(bark, 0.9)), rgba(bark));
+    // Three to six tiers by height ([r20-scene] PD1: a tier every 3 m or
+    // so, each standing out past the one above).
+    let tiers = ((h / 3.0).round() as i32).clamp(3, 6);
+    let base_y = y + h * 0.2;
+    let crown = (Vec3::new(w.x, (base_y + y + h) * 0.5, w.y), canopy, (y + h - base_y) * 0.5);
+    let out_of = |p: Vec3| {
+        let d = p - crown.0;
+        Vec3::new(d.x, d.y * 0.35 + crown.2 * 0.25, d.z).normalize_or(Vec3::Y)
+    };
+    // The core: a slim dark cone the tiers hang off (no daylight through
+    // a spruce's middle).
+    {
+        let ring = |yy: f32, rr: f32| -> Vec<Vec3> { (0..6).map(|i| { let a = i as f32 * TAU / 6.0; Vec3::new(w.x + a.cos() * rr, yy, w.y + a.sin() * rr) }).collect() };
+        // [r36-trees] (fix 5) A spruce's cone, not a cypress's column: the
+        // core 0.55 x the crown at its foot (was 0.42: once the atlas drew
+        // it, a slim dark pillar under the tiers; wider, a smooth cone hid
+        // the branches), the far crown out to where the lowest tier's
+        // branches reach.
+        // [r36-trees] (fix 6) Tiered as the branches are: at each tier's
+        // foot as wide as before (0.55 x the tier's reach), pulled in to
+        // 0.22 x two thirds of the way up to the next, then stepping out
+        // under it, and a little lighter (0.5 x the leaf colour, was 0.4),
+        // so the branch cards carry a spruce's shape up close (a smooth
+        // dark cone read as a cypress column: review r36-trees fix 5
+        // re-review). 12 triangles a tier.
+        let gap = (y + h * 0.9 - base_y) / tiers as f32;
+        let mut rings = Vec::with_capacity(2 * tiers as usize + 1);
+        for k in 0..tiers {
+            let t = k as f32 / tiers as f32;
+            let y0 = base_y + gap * k as f32;
+            let rr = canopy * (1.0 - 0.78 * t);
+            rings.push(ring(y0, rr * 0.55));
+            rings.push(ring(y0 + gap * 0.66, rr * 0.22));
+        }
+        rings.push(ring(y + h * 0.97, 0.05));
+        leafy_core(g, &rings, mul(leaf, 0.5), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2));
+        // [r36-trees] (fix 4) Its far crown: the cone the tiers make.
+        let rings = [ring(base_y, canopy * 0.95), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.58), ring(y + h * 0.97, 0.05)];
+        far_shell(g, &rings, mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2));
+    }
+    for k in 0..tiers {
+        let kf = k as f32;
+        let t = kf / tiers as f32;
+        let y0 = base_y + (y + h * 0.9 - base_y) * t;
+        let rr = canopy * (1.0 - 0.78 * t) * (0.92 + 0.16 * r(10 + k as u64));
+        let nb = ((rr * 3.4).round() as usize).clamp(5, 12);
+        let rot = r(20 + k as u64) * TAU;
+        for b in 0..nb {
+            let kb = (k as u64) * 40 + b as u64;
+            let a = rot + (b as f32 + 0.3 * (r(100 + kb) - 0.5)) * TAU / nb as f32;
+            let dir = Vec3::new(a.cos(), 0.0, a.sin());
+            // [r36-trees] (fix 5) Out past the core, wide: a branch's
+            // needles fill the middle third of its cell only.
+            let reach_len = rr * (1.1 + 0.15 * r(200 + kb));
+            let droop = -0.28 - 0.2 * r(300 + kb);
+            let reach = (dir + Vec3::Y * droop).normalize();
+            let foot = Vec3::new(w.x, y0 + 0.3 * rr * r(400 + kb), w.y) - dir * 0.15;
+            let wide = (reach_len * 0.8).max(0.6);
+            let flat = Vec3::Y.cross(dir).normalize();
+            let shade = (0.7 + 0.3 * (1.0 - t * 0.5)) * (0.9 + 0.2 * r(500 + kb));
+            let col = mul(leaf, shade);
+            let roll = 0.25 * (r(600 + kb) - 0.5);
+            let across = (flat * roll.cos() + reach.cross(flat) * roll.sin()).normalize();
+            let band = if b % 2 == 0 { Lod::Base } else { Lod::Near };
+            g.lod(band, |g| card(g.part(Leaves), foot, reach, across, reach_len, wide, LeafCell::Conifer, true, col, 0.55, &out_of));
+            // The rolled-up partner, near.
+            let up_roll = 1.15 + 0.3 * r(700 + kb);
+            let across2 = (flat * up_roll.cos() + reach.cross(flat) * up_roll.sin()).normalize();
+            g.lod(Lod::Near, |g| card(g.part(Leaves), foot, reach, across2, reach_len * 0.85, wide * 0.8, LeafCell::Conifer, true, mul(col, 0.92), 0.55, &out_of));
+        }
+    }
+    // The spire: two crossed cards standing up from the top tier.
+    let spire = (h * 0.16).clamp(0.8, 4.0);
+    for (i, a) in [0.0f32, TAU / 4.0].iter().enumerate() {
+        let a = a + r(800) * TAU;
+        let across = Vec3::new(a.cos(), 0.0, a.sin());
+        let foot = Vec3::new(w.x, y + h - spire, w.y);
+        let band = if i == 0 { Lod::Base } else { Lod::Near };
+        g.lod(band, |g| card(g.part(Leaves), foot, Vec3::Y, across, spire, spire * 0.55, LeafCell::Conifer, true, mul(leaf, 1.05), 0.4, &out_of));
     }
 }
 
@@ -325,132 +985,41 @@ fn limb(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: usize, colo
     limb2(m, a, b, r0, r1, sides, color, color);
 }
 
-/// [`limb`] coloured `ca` at its foot and `cb` at its tip.
+/// [`limb`] coloured `ca` at its foot and `cb` at its tip. [r36-trees] UVs
+/// in metres for the bark: round the limb (the seam doubled, so the bark
+/// does not smear across it) and up it from the foot's height (a trunk in
+/// two lengths runs on).
 #[allow(clippy::too_many_arguments)]
 fn limb2(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: usize, ca: [f32; 4], cb: [f32; 4]) {
     let d = (b - a).normalize_or(Vec3::Y);
     let p1 = if d.y.abs() < 0.9 { d.cross(Vec3::Y).normalize() } else { d.cross(Vec3::X).normalize() };
     let p2 = d.cross(p1);
-    let ring = |c: Vec3, r: f32| -> Vec<Vec3> {
-        (0..sides)
-            .map(|i| {
-                let t = i as f32 / sides as f32 * TAU;
-                c + (p1 * t.cos() + p2 * t.sin()) * r
-            })
-            .collect()
-    };
-    let from = m.positions.len();
-    bands(m, &[ring(a, r0), ring(b, r1)], |r| r, &[ca, cb]);
-    // Normals straight out from the limb's axis (the bands' are level).
-    for i in from..m.positions.len() {
-        let c = if i - from < sides { a } else { b };
-        let v = Vec3::from(m.positions[i]) - c;
-        m.normals[i] = (v - d * v.dot(d)).normalize_or(Vec3::Y).to_array();
-    }
-}
-
-/// One lobe of a crown: a lumpy ellipsoid of five rings round `c` (`rx`
-/// round, `ry` half-height), shaded darker underneath, its normals blended
-/// between its own bulge and the whole crown's (`crown`: centre, rx, ry),
-/// so a clump of lobes lights as one crown with bumps. ~52 triangles.
-#[allow(clippy::too_many_arguments)]
-fn lobe(m: &mut MeshData, c: Vec3, rx: f32, ry: f32, seed: u64, sides: usize, leaf: [f32; 3], crown: (Vec3, f32, f32)) {
-    // (height share -1..1, radius share, shade): five rings for the main
-    // mass, four for a smaller lobe.
-    const RINGS5: [(f32, f32, f32); 5] = [(-0.97, 0.3, 0.55), (-0.5, 0.88, 0.74), (0.12, 1.0, 0.95), (0.66, 0.74, 1.06), (0.97, 0.16, 1.12)];
-    const RINGS4: [(f32, f32, f32); 4] = [(-0.95, 0.36, 0.58), (-0.3, 0.96, 0.8), (0.42, 0.84, 1.02), (0.95, 0.2, 1.1)];
-    let ring_set: &[(f32, f32, f32)] = if sides >= 7 { &RINGS5 } else { &RINGS4 };
-    let turn = h01(seed, 1) * TAU;
-    let rings: Vec<Vec<Vec3>> = ring_set
-        .iter()
-        .enumerate()
-        .map(|(j, &(fy, fr, _))| {
-            (0..sides)
-                .map(|i| {
-                    // (Meridians straight: a twisted band on so few sides
-                    // folds its slivers against the lobe's normals.)
-                    let a = turn + (i as f32 + 0.15 * (h01(seed, 5 + j as u64) - 0.5)) * TAU / sides as f32;
-                    let bump = 0.85 + 0.27 * h01(seed, 10 + (j * sides + i) as u64);
-                    let r = rx * fr * bump;
-                    Vec3::new(c.x + a.cos() * r, c.y + fy * ry, c.z + a.sin() * r)
-                })
-                .collect()
-        })
-        .collect();
-    let cols: Vec<[f32; 4]> = ring_set.iter().map(|&(_, _, k)| rgba(mul(leaf, k))).collect();
-    let from = m.positions.len();
-    let n = sides;
-    for (ri, ring) in rings.iter().enumerate() {
-        for (i, p) in ring.iter().enumerate() {
-            m.positions.push(p.to_array());
-            m.normals.push([0.0, 1.0, 0.0]);
-            m.colors.push(cols[ri]);
-            m.uvs.push([p.y, i as f32 / n as f32]);
-            let t = (ring[(i + 1) % n] - *p).normalize_or(Vec3::X);
-            m.tangents.push([t.x, t.y, t.z, 1.0]);
-        }
-    }
-    // Each triangle wound to face out of the lobe (its own test: bumps
-    // can tip a band's face past the first quad's).
-    for ri in 0..rings.len() - 1 {
-        let (a0, b0) = ((from + ri * n) as u32, (from + (ri + 1) * n) as u32);
-        for i in 0..n as u32 {
-            let j = (i + 1) % n as u32;
-            for tri in [[a0 + i, a0 + j, b0 + j], [a0 + i, b0 + j, b0 + i]] {
-                let [p, q, r] = tri.map(|k| Vec3::from(m.positions[k as usize]));
-                let out = (p + q + r) / 3.0 - c;
-                let out = Vec3::new(out.x / rx.max(1e-3), out.y / ry.max(1e-3), out.z / rx.max(1e-3));
-                if (q - p).cross(r - p).dot(out) >= 0.0 {
-                    m.indices.extend_from_slice(&tri);
-                } else {
-                    m.indices.extend_from_slice(&[tri[0], tri[2], tri[1]]);
-                }
-            }
-        }
-    }
-    // The bottom closed (seen from the pavement under a street tree).
-    let bottom = &rings[0];
+    let len = (b - a).length();
+    let girth = TAU * (r0 + r1) * 0.5;
     let base = m.positions.len() as u32;
-    let centre = bottom.iter().copied().sum::<Vec3>() / bottom.len() as f32 - Vec3::Y * ry * 0.02;
-    m.positions.push(centre.to_array());
-    m.normals.push([0.0, -1.0, 0.0]);
-    m.colors.push(cols[0]);
-    m.uvs.push([0.0, 0.0]);
-    m.tangents.push([1.0, 0.0, 0.0, 1.0]);
-    for (i, p) in bottom.iter().enumerate() {
-        m.positions.push(p.to_array());
-        m.normals.push([0.0, -1.0, 0.0]);
-        m.colors.push(cols[0]);
-        m.uvs.push([0.0, i as f32]);
-        m.tangents.push([1.0, 0.0, 0.0, 1.0]);
-    }
-    let n = bottom.len() as u32;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        // Wound to face down.
-        let (a, b) = (Vec3::from(m.positions[(base + 1 + i) as usize]), Vec3::from(m.positions[(base + 1 + j) as usize]));
-        if (a - centre).cross(b - centre).y < 0.0 {
-            m.indices.extend_from_slice(&[base, base + 1 + i, base + 1 + j]);
-        } else {
-            m.indices.extend_from_slice(&[base, base + 1 + j, base + 1 + i]);
+    for (c, r, col, v) in [(a, r0, ca, a.y), (b, r1, cb, a.y + len)] {
+        for i in 0..=sides {
+            let t = i as f32 / sides as f32 * TAU;
+            let radial = p1 * t.cos() + p2 * t.sin();
+            m.positions.push((c + radial * r).to_array());
+            m.normals.push(radial.to_array());
+            m.colors.push(col);
+            m.uvs.push([i as f32 / sides as f32 * girth.max(0.3), v]);
+            let tan = d.cross(radial).normalize_or(p1);
+            m.tangents.push([tan.x, tan.y, tan.z, 1.0]);
         }
     }
-    // Normals: the lobe's bulge blended with the crown's.
-    let (cc, crx, cry) = crown;
-    // (A flat lobe, an acacia's, shades as a rounder one: its few rim
-    // faces stand steeper than a flat ellipsoid's normals.)
-    let (ry, cry) = (ry.max(rx * 0.55), cry.max(crx * 0.55));
-    let (ix, iy) = (1.0 / (rx * rx).max(1e-4), 1.0 / (ry * ry).max(1e-4));
-    let (jx, jy) = (1.0 / (crx * crx).max(1e-4), 1.0 / (cry * cry).max(1e-4));
-    for i in from..base as usize {
-        let p = Vec3::from(m.positions[i]);
-        let d = p - c;
-        let own = Vec3::new(d.x * ix, d.y * iy, d.z * ix).normalize_or(Vec3::Y);
-        let e = p - cc;
-        let whole = Vec3::new(e.x * jx, e.y * jy, e.z * jx).normalize_or(Vec3::Y);
-        // (Only towards the crown's normal where the two agree: a lobe's
-        // inner side keeps its own, so no normal faces against its face.)
-        m.normals[i] = (own + whole * 0.8 * own.dot(whole).max(0.0)).normalize_or(own).to_array();
+    let n = sides as u32 + 1;
+    for i in 0..sides as u32 {
+        let (a0, a1, b0, b1) = (base + i, base + i + 1, base + n + i, base + n + i + 1);
+        // Wound to face out (the ring turns from p1 to p2 about d).
+        let (pa, pb, pc) = (Vec3::from(m.positions[a0 as usize]), Vec3::from(m.positions[a1 as usize]), Vec3::from(m.positions[b1 as usize]));
+        let out = Vec3::from(m.normals[a0 as usize]) + Vec3::from(m.normals[a1 as usize]);
+        if (pb - pa).cross(pc - pa).dot(out) >= 0.0 {
+            m.indices.extend_from_slice(&[a0, a1, b1, a0, b1, b0]);
+        } else {
+            m.indices.extend_from_slice(&[a0, b1, a1, a0, b0, b1]);
+        }
     }
 }
 
@@ -543,7 +1112,9 @@ pub fn round_crown_base(h: f32, canopy: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub fn pruned(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
     if sp.is_lobed() {
+        let marks = Marks::of(g);
         lobed(g, w, y, sp, h, canopy, shift, base_min, bark, leaf_tint(sp, leaf));
+        marks.finish(g, w, y, h);
     } else {
         tree(g, w, y, sp, h, canopy, bark, leaf);
     }
@@ -551,15 +1122,14 @@ pub fn pruned(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f3
 
 /// [r34-trees] A broadleaf (or pine, or acacia) of `sp`'s build: a tapering
 /// trunk from a flared foot to its fork, main limbs up into a clump of
-/// lobes (a main mass and lobes round it, more of them near), each lobe
-/// shaded darker underneath. `h` the whole height, `canopy` the crown's
-/// radius (its lumps reach [`CROWN_REACH`] x), `shift` and `base_min` as
-/// [`pruned`]. The base mesh (all a far view draws) is the trunk and the
-/// clump (~120 triangles for a grown tree, ~70 for a small crown of one
-/// mass: the single-blob crown was ~86); the main limbs are near detail
-/// (320 m), the small lobes, twigs, buttresses, the flared foot and the
-/// banyan's other roots close detail (140 m): a forest seen from a few
-/// hundred metres draws no more than its clumps and trunks.
+/// lobes (a main mass and lobes round it, more of them near). `h` the whole
+/// height, `canopy` the crown's radius (its lumps reach [`CROWN_REACH`] x),
+/// `shift` and `base_min` as [`pruned`]. [r36-trees] The lobes are filled
+/// with leaf cards ([`crown_cards`]): the big inner cards of the main mass
+/// and the first side lobes in the base mesh (what a far view draws), the
+/// outer ones and the other lobes near; the main limbs near (320 m), the
+/// twigs, buttresses, the flared foot and the banyan's other roots close
+/// (140 m).
 #[allow(clippy::too_many_arguments)]
 fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let fm = form_of(sp);
@@ -590,19 +1160,20 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
     if sp == Species::Birch || sp == Species::Plane {
         // Banded or mottled: the trunk in two lengths of two tones.
         let mid = foot.lerp(fork, 0.5);
-        limb2(g.part(Wood), foot, mid, r0, r0 * 0.8, 5, rgba(b_lo), rgba(b_hi));
-        limb2(g.part(Wood), mid, fork, r0 * 0.8, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
+        limb2(g.part(Bark), foot, mid, r0, r0 * 0.8, 6, rgba(b_lo), rgba(b_hi));
+        limb2(g.part(Bark), mid, fork, r0 * 0.8, r0 * 0.62, 6, rgba(b_lo), rgba(b_hi));
     } else {
-        limb2(g.part(Wood), foot, fork, r0, r0 * 0.62, 5, rgba(b_lo), rgba(b_hi));
+        limb2(g.part(Bark), foot, fork, r0, r0 * 0.62, 6, rgba(b_lo), rgba(b_hi));
     }
-    g.lod(Lod::Close, |g| limb2(g.part(Wood), foot, knee, r0 * 1.3, r0 * 1.02, 5, rgba(mul(b_lo, 0.85)), rgba(b_lo)));
+    g.lod(Lod::Close, |g| limb2(g.part(Bark), foot, knee, r0 * 1.3, r0 * 1.02, 6, rgba(mul(b_lo, 0.85)), rgba(b_lo)));
     // The lobes: the main mass, then the ones round it.
     // The lobes round the main mass are in the base mesh, so the crown's
-    // outline is a clump from any distance (in the mid band they hid in a
-    // main mass drawn to the crown's full size, and a street tree read as
-    // one blob); a small crown is one mass.
+    // outline is a clump from any distance; a small crown is one mass.
     let (n_base, n_near) = fm.lobes;
-    let n_base = if rx < 1.2 { 0 } else if rx < 3.2 { n_base.min(1) } else { n_base };
+    // [r36-trees] (r34 follow-up (e): street trees read as one clump) A
+    // crown of 2.4 m and more takes every side lobe (was 3.2 m: a pruned
+    // street crown was one or two lumps).
+    let n_base = if rx < 1.2 { 0 } else if rx < 2.4 { n_base.min(1) } else { n_base };
     let turn = r(6) * TAU;
     let tint = 0.94 + 0.12 * r(7);
     // (centre, radius, half-height, detail band)
@@ -616,45 +1187,47 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
         let a = turn + (k as f32 + 0.3 * (r(20 + k as u64) - 0.5)) * TAU / n_base as f32;
         // [r34-trees] (fix pass 2) Side lobes as big as the main mass's
         // shoulders, standing out past it, so the crown's outline is a
-        // clump of heads (it read as one smooth egg).
+        // clump of heads.
         let (lrx, lry) = (rx * (0.46 + 0.14 * r(25 + k as u64)), ry * (0.5 + 0.12 * r(35 + k as u64)));
         let off = (fm.spread * (0.95 + 0.3 * r(30 + k as u64))).min(LOBE_REACH - lrx / rx);
         // (Spread up and down the crown, so a deep crown is a clump all
-        // the way down, not a ball with a skirt; inside the crown's depth.)
+        // the way down; inside the crown's depth.)
         let (lo, hi) = (-CROWN_LOW * ry + lry * 0.97, 0.85 * ry - lry * 0.97);
         let dy = lo + (hi - lo).max(0.0) * ((k as f32 + r(40 + k as u64)) / n_base as f32);
-        // (Past the second, the side lobes are mid detail (700 m): the
-        // base mesh a lot's budget counts keeps the old two; the forest's
-        // near tiles fold them in.)
         lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), lrx, lry, if k < 2 { Lod::Base } else { Lod::Mid }));
     }
     for k in 0..n_near {
         let a = turn + (k as f32 + 0.5) * TAU / n_near as f32 + 0.4 * r(50 + k as u64);
         let off = (fm.spread + 0.1).min(LOBE_REACH - 0.38);
         let dy = ry * (-0.3 + 0.7 * r(60 + k as u64));
-        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Close));
+        // [r36-trees] (fix 2) In the near band (320 m), not close (140 m):
+        // the close band fades out at 112-140 m, right in the city view,
+        // and a crown's small lobes dissolving there left it a ghost. The
+        // crown's card count is shared over its lobes, so this draws no
+        // more cards, only further.
+        lobes.push((Vec3::new(c.x + a.cos() * rx * off, cy + dy, c.y + a.sin() * rx * off), rx * 0.35, ry * 0.38, Lod::Near));
     }
-    // Main limbs from the fork into the lobes round the main mass (in the
-    // base mesh: the branching reads from across the street), twigs near.
+    // Main limbs from the fork into the lobes round the main mass, twigs
+    // close.
     let col_b = rgba(b_hi);
     // [r34-trees] (fix pass 2) The leader on up from the fork into the
     // main mass (near), so the limbs fork off a stem, not off a stump.
     if fork.y < cy - 0.5 {
         let top = Vec3::new(c.x, cy, c.y);
-        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, top, r0 * 0.6, r0 * 0.22, 4, col_b));
+        g.lod(Lod::Near, |g| limb(g.part(Bark), fork, top, r0 * 0.6, r0 * 0.22, 5, col_b));
     }
     for k in 0..fm.limbs {
         let target = if k < n_base { lobes[1 + k].0 } else { let a = turn + k as f32 * 2.4; Vec3::new(c.x + a.cos() * rx * 0.3, cy + ry * 0.2, c.y + a.sin() * rx * 0.3) };
         // (Lobes are pushed in order: base, then near.)
         let tip = fork.lerp(target, 0.85) - Vec3::Y * ry * 0.15;
         let rl = r0 * 0.7 * (0.85 - 0.1 * k as f32).max(0.45);
-        g.lod(Lod::Near, |g| limb(g.part(Wood), fork, tip, rl, rl * 0.35, 4, col_b));
+        g.lod(Lod::Near, |g| limb(g.part(Bark), fork, tip, rl, rl * 0.35, 5, col_b));
         g.lod(Lod::Close, |g| {
             for j in 0..2 {
                 let mid = fork.lerp(tip, 0.55 + 0.25 * j as f32);
                 let a = r(70 + (k * 2 + j) as u64) * TAU;
                 let to = mid + Vec3::new(a.cos() * rx * 0.35, ry * 0.25, a.sin() * rx * 0.35);
-                limb(g.part(Wood), mid, to, rl * 0.4, 0.02, 3, col_b);
+                limb(g.part(Bark), mid, to, rl * 0.4, 0.02, 3, col_b);
             }
         });
     }
@@ -668,7 +1241,7 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
             let p = Vec3::new(c.x + a.cos() * d, cy - ry * 0.5, c.y + a.sin() * d);
             let rr = r0 * (0.18 + 0.25 * r(100 + k as u64));
             let col = rgba(mul(b_lo, 0.9));
-            let draw = |g: &mut Geometry| limb(g.part(Wood), Vec3::new(p.x, y - 0.05, p.z), p, rr, rr * 0.5, 4, col);
+            let draw = |g: &mut Geometry| limb(g.part(Bark), Vec3::new(p.x, y - 0.05, p.z), p, rr, rr * 0.5, 4, col);
             g.lod(if k < 3 { Lod::Near } else { Lod::Close }, draw);
         }
     }
@@ -679,18 +1252,17 @@ fn lobed(g: &mut Geometry, w: Vec2, y: f32, sp: Species, h: f32, canopy: f32, sh
                 let a = turn + k as f32 * TAU / 4.0 + 0.3;
                 let out = Vec3::new(a.cos(), 0.0, a.sin()) * r0 * 2.6;
                 let up = Vec3::Y * r0 * 2.2;
-                g.part(Wood).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(-a.sin(), 0.0, a.cos()), rgba(mul(b_lo, 0.8)));
-                g.part(Wood).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(a.sin(), 0.0, -a.cos()), rgba(mul(b_lo, 0.8)));
+                g.part(Bark).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(-a.sin(), 0.0, a.cos()), rgba(mul(b_lo, 0.8)));
+                g.part(Bark).tri_facing(foot + out, foot + up + out * 0.15, foot - out * 0.1, Vec3::new(a.sin(), 0.0, -a.cos()), rgba(mul(b_lo, 0.8)));
             }
         });
     }
-    // The leaves.
-    for (k, &(lc, lrx, lry, band)) in lobes.iter().enumerate() {
-        let lt = mul(leaf, tint * (0.93 + 0.14 * r(110 + k as u64)));
-        let s = hmix(seed, 200 + k as u64);
-        let sides = if k > 0 { 5 } else if n_base == 0 { 7 } else { 6 };
-        g.lod(band, |g| lobe(g.part(Foliage), lc, lrx, lry, s, sides, lt, crown));
-    }
+    // The leaves: every lobe filled with cards.
+    let lobes: Vec<Lobe> = lobes.iter().enumerate().map(|(k, &(lc, lrx, lry, band))| Lobe { c: lc, rx: lrx, ry: lry, band, shade: tint * (0.93 + 0.14 * r(110 + k as u64)) }).collect();
+    let sizes = if sp == Species::Acacia { Sizes { inner: (0.3 * rx).clamp(0.8, 2.0), outer: (0.22 * rx).clamp(0.6, 1.3), ..Sizes::tree(rx) } } else { Sizes::tree(rx) };
+    // The cards keep over a pruned crown's headroom and under the top.
+    let span = (if base_min > 0.0 { y + base_min } else { y + 0.3 }, y + h + 0.2);
+    crown_cards(g, &lobes, crown, LeafCell::of(sp), leaf, seed, sizes, span);
 }
 
 /// (lower trunk, upper trunk and limbs) bark of a species: a pine's upper
@@ -701,7 +1273,12 @@ fn bark_tones(sp: Species, bark: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         Species::Birch => (mul(BIRCH_BARK, 0.55), BIRCH_BARK),
         Species::Plane => (mix(bark, [0.42, 0.42, 0.34], 0.6), mix(bark, [0.66, 0.62, 0.5], 0.6)),
         Species::Pine => (mul(bark, 0.85), mix(bark, [0.52, 0.3, 0.18], 0.6)),
-        _ => (mul(bark, 0.9), bark),
+        _ => {
+            // [r36-trees] Greyed: the photo bark carries its own browns
+            // (the palette's bark on it read orange).
+            let grey = |c: [f32; 3]| mix(c, [0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; 3], 0.55);
+            (grey(mul(bark, 0.9)), grey(bark))
+        }
     }
 }
 
@@ -726,25 +1303,24 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
         let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
         let (r0, r1) = (0.34 - 0.1 * t0, 0.34 - 0.1 * t1);
         let (ca, cb) = (rgba(mul(bark, 0.82)), rgba(bark));
-        limb2(g.part(Wood), at(t0), at(t1), if k == 0 { r0 * 1.2 } else { r0 }, r1, if k == 0 { 5 } else { 4 }, ca, cb);
+        limb2(g.part(Bark), at(t0), at(t1), if k == 0 { r0 * 1.2 } else { r0 }, r1, if k == 0 { 6 } else { 5 }, ca, cb);
     }
     let top = at(1.0);
-    // [r19-photo] Fronds as arched, drooping blades (a V-shaped leaf
-    // widening and narrowing along its length, both faces).
-    // [sc-nature] Frond length with the palm: coconut fronds are 4-6 m
-    // long on a grown palm (Chan & Elevitch 2006), shorter on a young one.
-    // (Within the crown a caller sized: a palm in a garden bed.)
+    // [r19-photo] Fronds as arched, drooping blades. [sc-nature] Frond
+    // length with the palm: coconut fronds are 4-6 m long on a grown palm
+    // (Chan & Elevitch 2006), shorter on a young one. (Within the crown a
+    // caller sized: a palm in a garden bed.)
     let len = if canopy > 0.3 { (0.24 * h).clamp(2.2, 5.5).min((canopy * 0.7 - 0.2).max(0.5)) } else { (0.24 * h).clamp(2.2, 5.5) };
-    // Six in the base mesh, two more near.
-    for k in 0..8 {
-        let a = k as f32 / 8.0 * TAU + r(3) * TAU;
-        let col = rgba(mul(leaf, 0.86 + 0.06 * (k % 3) as f32));
+    // Five in the base mesh, the rest near.
+    for k in 0..10 {
+        let a = k as f32 / 10.0 * TAU + r(3) * TAU + 0.2 * (r(40 + k as u64) - 0.5);
+        let col = mul(leaf, 0.86 + 0.06 * (k % 3) as f32);
         let (l, droop) = (len * (0.9 + 0.14 * r(10 + k as u64)), 0.62 - 0.1 * r(30 + k as u64));
-        g.lod(if k % 4 == 3 { Lod::Close } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
+        g.lod(if k % 2 == 1 { Lod::Near } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
     }
-    g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.45, 0.4, top.y - 0.5, top.y + 0.3, 6, rgba(mul(leaf, 0.75)));
+    g.part(Bark).cylinder(Vec2::new(top.x, top.z), 0.42, 0.36, top.y - 0.5, top.y + 0.25, 6, rgba(mul(bark, 0.7)));
     g.lod(Lod::Close, |g| {
-        let dead = rgba(mix(bark, [0.45, 0.36, 0.2], 0.6));
+        let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
         for k in 0..5 {
             let a = k as f32 / 5.0 * TAU + r(4) * TAU;
             frond(g, top - Vec3::Y * 0.4, a, len * 0.7, 2.2, dead);
@@ -755,7 +1331,8 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
 /// [r34-trees] A Joshua-tree yucca: a stout shaggy trunk to about 45 % of
 /// its height, forking into two to four arms that bend up, each tipped
 /// with a spiky tuft. Mojave Joshua trees stand 5-12 m (US National Park
-/// Service).
+/// Service). [r36-trees] The tufts are blade cards (the frond cell) in a
+/// star.
 #[allow(clippy::too_many_arguments)]
 fn yucca(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = seed_of(w);
@@ -763,7 +1340,7 @@ fn yucca(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3],
     let shag = mix(bark, [0.4, 0.36, 0.26], 0.5);
     let r0 = (0.035 * h).clamp(0.18, 0.5);
     let fork = Vec3::new(w.x, y + h * (0.38 + 0.12 * r(1)), w.y);
-    limb(g.part(Wood), Vec3::new(w.x, y - 0.1, w.y), fork, r0 * 1.2, r0, 6, rgba(shag));
+    limb(g.part(Bark), Vec3::new(w.x, y - 0.1, w.y), fork, r0 * 1.2, r0, 6, rgba(shag));
     let arms = 2 + (r(2) * 2.99) as usize;
     let reach = canopy.clamp(1.0, h * 0.4);
     for k in 0..arms {
@@ -771,18 +1348,17 @@ fn yucca(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3],
         let d = Vec3::new(a.cos(), 0.0, a.sin());
         let elbow = fork + d * reach * 0.6 + Vec3::Y * (h * 0.15);
         let tip = elbow + d * reach * 0.3 + Vec3::Y * (h - (elbow.y - y)) * (0.55 + 0.35 * r(20 + k as u64));
-        limb(g.part(Wood), fork, elbow, r0 * 0.75, r0 * 0.6, 5, rgba(shag));
-        limb(g.part(Wood), elbow, tip, r0 * 0.6, r0 * 0.5, 5, rgba(shag));
-        // The tuft: a star of spikes (two crossed double cones).
-        let m = g.part(Foliage);
-        let s = (0.06 * h).clamp(0.4, 0.8);
-        let col = rgba(leaf);
-        for (ax, ay) in [(Vec3::X, 0.0f32), (Vec3::Z, 0.6)] {
-            let _ = ay;
-            m.tri_facing(tip - ax * s, tip + ax * s, tip + Vec3::Y * s * 1.4, ax.cross(Vec3::Y), col);
-            m.tri_facing(tip - ax * s, tip + ax * s, tip + Vec3::Y * s * 1.4, -ax.cross(Vec3::Y), col);
-            m.tri_facing(tip - ax * s, tip + ax * s, tip - Vec3::Y * s * 0.6, ax.cross(Vec3::Y), col);
-            m.tri_facing(tip - ax * s, tip + ax * s, tip - Vec3::Y * s * 0.6, -ax.cross(Vec3::Y), col);
+        limb(g.part(Bark), fork, elbow, r0 * 0.75, r0 * 0.6, 5, rgba(shag));
+        limb(g.part(Bark), elbow, tip, r0 * 0.6, r0 * 0.5, 5, rgba(shag));
+        // The tuft: blades out in every direction from the tip.
+        let s = (0.08 * h).clamp(0.5, 1.0);
+        let out_of = |p: Vec3| (p - tip).normalize_or(Vec3::Y);
+        for j in 0..6 {
+            let b = r(30 + k as u64) * TAU + j as f32 * TAU / 6.0;
+            let up = (Vec3::new(b.cos(), 0.0, b.sin()) * 0.8 + Vec3::Y * (0.6 - 0.25 * (j % 2) as f32)).normalize();
+            let across = up.cross(Vec3::new(-b.sin(), 0.0, b.cos())).normalize_or(Vec3::X);
+            let band = if j % 2 == 0 { Lod::Base } else { Lod::Near };
+            g.lod(band, |g| card(g.part(Leaves), tip - up * 0.1, up, across, s, s * 0.35, LeafCell::Frond, true, mul(leaf, 0.9 + 0.1 * (j % 3) as f32), 0.3, &out_of));
         }
     }
 }
@@ -807,80 +1383,64 @@ pub fn crown_normals(m: &mut crate::mesh::MeshData, from: usize, centre: Vec3, r
     }
 }
 
-/// [r20-scene] Bands between rings of equal length, no caps, each vertex's
-/// normal from its horizontal direction out from the rings' axis
-/// (`normal(radial)`), each ring its colour (`colors`, the last repeated),
-/// wound to face the way the normals do.
-fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, colors: &[[f32; 4]]) {
-    let n = rings.iter().map(|r| r.len()).min().unwrap_or(0);
-    if rings.len() < 2 || n < 3 {
-        return;
-    }
-    let base = m.positions.len() as u32;
-    for (ri, ring) in rings.iter().enumerate() {
-        let color = colors[ri.min(colors.len() - 1)];
-        let c = ring[..n].iter().copied().sum::<Vec3>() / n as f32;
-        for i in 0..n {
-            let radial = Vec3::new(ring[i].x - c.x, 0.0, ring[i].z - c.z).normalize_or(Vec3::X);
-            let nrm = normal(radial);
-            let tangent = (ring[(i + 1) % n] - ring[i]).normalize_or(Vec3::X);
-            m.positions.push(ring[i].to_array());
-            m.normals.push(nrm.to_array());
-            m.colors.push(color);
-            m.uvs.push([ring[i].y, i as f32 / n as f32]);
-            m.tangents.push([tangent.x, tangent.y, tangent.z, 1.0]);
-        }
-    }
-    // Winding from the first quad against its vertices' normals.
-    let (p0, p1, p2) = (rings[0][0], rings[0][1], rings[1][1]);
-    let flip = (p1 - p0).cross(p2 - p0).dot(Vec3::from(m.normals[base as usize])) < 0.0;
-    for r in 0..rings.len() - 1 {
-        let a = base + (r * n) as u32;
-        let b = base + ((r + 1) * n) as u32;
-        for i in 0..n as u32 {
-            let j = (i + 1) % n as u32;
-            if flip {
-                m.indices.extend_from_slice(&[a + i, b + j, a + j, a + i, b + i, b + j]);
-            } else {
-                m.indices.extend_from_slice(&[a + i, a + j, b + j, a + i, b + j, b + i]);
-            }
-        }
-    }
-}
-
 /// [r19-photo] One palm frond from `top`, heading `a` (radians), `len` long:
-/// four stations along an arch that rises a little and droops, a rib with
-/// a blade either side folded down into a shallow V; `droop` how far the
-/// tip falls (0.62 a live frond, 2 and more a dead one hanging down).
-fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, droop: f32, c: [f32; 4]) {
+/// four stations along an arch that rises a little and droops; `droop` how
+/// far the tip falls (0.62 a live frond, 2 and more a dead one hanging
+/// down). [r36-trees] Each length of it two frond cards (the frond cell's
+/// halves, its rib along the arch), folded down into a shallow V, the
+/// leaflets along the cell's u from the crown out.
+fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, droop: f32, c: [f32; 3]) {
     let dir = Vec3::new(a.cos(), 0.0, a.sin());
     let side = Vec3::new(-a.sin(), 0.0, a.cos());
     let st: Vec<(Vec3, f32)> = (0..4)
         .map(|i| {
             let t = i as f32 / 3.0;
             let p = top + dir * (len * t) + Vec3::Y * (len * (0.28 * t - droop * t * t));
-            (p, 0.08 + 0.5 * (std::f32::consts::PI * t.min(0.92)).sin())
+            (p, t)
         })
         .collect();
-    let m = g.part(Foliage);
+    let [u0, v0, u1, v1] = LeafCell::Frond.rect();
+    let vm = (v0 + v1) * 0.5;
+    let half = len * 0.24;
+    let m = g.part(Leaves);
     for i in 0..3 {
-        let ((p0, w0), (p1, w1)) = (st[i], st[i + 1]);
+        let ((p0, t0), (p1, t1)) = (st[i], st[i + 1]);
         for s in [1.0f32, -1.0] {
-            let (e0, e1) = (p0 + side * (s * w0) - Vec3::Y * (w0 * 0.35), p1 + side * (s * w1) - Vec3::Y * (w1 * 0.35));
-            let q = [p0, p1, e1, e0];
-            m.quad_facing(q, Vec3::Y, c);
-            m.quad_facing(q, -Vec3::Y, c);
+            let fold = Vec3::Y * (-0.35 * half);
+            let (e0, e1) = (p0 + side * (s * half) + fold, p1 + side * (s * half) + fold);
+            let along = (p1 - p0).normalize_or(dir);
+            let n = (side * s).cross(along).normalize_or(Vec3::Y) * s;
+            let n = if n.y < 0.0 { -n } else { n };
+            let n = (n + Vec3::Y * 0.4).normalize();
+            let base = m.positions.len() as u32;
+            let ve = if s > 0.0 { v1 } else { v0 };
+            for (p, uv) in [(p0, [u0 + (u1 - u0) * t0, vm]), (p1, [u0 + (u1 - u0) * t1, vm]), (e1, [u0 + (u1 - u0) * t1, ve]), (e0, [u0 + (u1 - u0) * t0, ve])] {
+                m.positions.push(p.to_array());
+                m.normals.push(n.to_array());
+                m.colors.push(rgba(c));
+                m.uvs.push(uv);
+                m.tangents.push([along.x, along.y, along.z, 1.0]);
+            }
+            let (q0, q1, q2) = (p0, p1, e1);
+            if (q1 - q0).cross(q2 - q0).dot(n) >= 0.0 {
+                m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            } else {
+                m.indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
         }
     }
 }
 
 /// A small tree in a square timber tub standing at `y` (a balcony's or a
 /// terrace's): the tub turned `yaw` (radians, as `MeshData::boxed`).
+/// [r36-trees] Its clipped crown is leaf cards over a dark core.
 #[allow(clippy::too_many_arguments)]
 pub fn tub_tree(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, tub: [f32; 3], bark: [f32; 3], leaf: [f32; 3]) {
     g.part(Wood).boxed(Vec3::new(w.x, y + 0.275, w.y), Vec3::new(0.7, 0.55, 0.7), yaw, rgba(tub));
-    g.part(Wood).cylinder(w, 0.07, 0.05, y + 0.6, y + 1.3, 5, rgba(bark));
-    g.part(Foliage).cylinder_capped(w, 0.55, 0.35, y + 1.1, y + 2.1, 7, true, true, rgba(leaf));
+    let marks = Marks::of(g);
+    limb(g.part(Bark), Vec3::new(w.x, y + 0.6, w.y), Vec3::new(w.x, y + 1.3, w.y), 0.07, 0.05, 5, rgba(bark));
+    clipped(g, Vec3::new(w.x, y + 1.6, w.y), 0.55, 0.5, leaf, seed_of(w));
+    marks.finish(g, w, y, 2.1);
 }
 
 
@@ -907,51 +1467,6 @@ fn spindle(m: &mut MeshData, p: Vec2, r: f32, y0: f32, ym: f32, y1: f32, sides: 
     }
 }
 
-/// [r34-trees] (fix pass 2) A rounded far crown: apex at `y0`, two rings
-/// of `sides` (at 0.3 and 0.68 of the way up, 0.86 and 0.92 x `r`), apex
-/// at `y1`; 4 x `sides` triangles. The double cone read from a few hundred
-/// metres as a field of diamonds.
-#[allow(clippy::too_many_arguments)]
-fn blob(m: &mut MeshData, p: Vec2, r: f32, y0: f32, y1: f32, sides: usize, rot: f32, lo: [f32; 4], hi: [f32; 4]) {
-    let at = |t: f32, k: f32, i: usize| {
-        let a = rot + (i as f32 + 0.5 * t) * TAU / sides as f32;
-        Vec3::new(p.x + a.cos() * r * k, y0 + (y1 - y0) * t, p.y + a.sin() * r * k)
-    };
-    // Smooth normals out of the crown's ellipsoid, as a near crown's
-    // (`lobe`): flat facets read as boxes from a few hundred metres.
-    let (mid, ry) = (Vec3::new(p.x, (y0 + y1) * 0.5, p.y), ((y1 - y0) * 0.5).max(0.1));
-    let base = m.positions.len() as u32;
-    let mut push = |q: Vec3, c: [f32; 4]| {
-        let d = q - mid;
-        let n = Vec3::new(d.x / (r * r).max(1e-4), d.y / (ry * ry), d.z / (r * r).max(1e-4)).normalize_or(Vec3::Y);
-        m.positions.push(q.to_array());
-        m.normals.push(n.to_array());
-        m.colors.push(c);
-        m.uvs.push([q.y, 0.0]);
-        let t = n.cross(Vec3::Y).normalize_or(Vec3::X);
-        m.tangents.push([t.x, t.y, t.z, 1.0]);
-    };
-    push(Vec3::new(p.x, y0, p.y), lo);
-    for i in 0..sides {
-        push(at(0.3, 0.86, i), lo);
-    }
-    for i in 0..sides {
-        push(at(0.68, 0.92, i), hi);
-    }
-    push(Vec3::new(p.x, y1, p.y), hi);
-    let n = sides as u32;
-    let (bot, r1, r2, top) = (base, base + 1, base + 1 + n, base + 1 + 2 * n);
-    // Wound counter-clockwise seen from outside (the rings turn with +angle
-    // about +Y: x = cos, z = sin).
-    for i in 0..n {
-        let j = (i + 1) % n;
-        m.indices.extend_from_slice(&[bot, r1 + i, r1 + j]);
-        m.indices.extend_from_slice(&[r1 + i, r2 + i, r1 + j]);
-        m.indices.extend_from_slice(&[r1 + j, r2 + i, r2 + j]);
-        m.indices.extend_from_slice(&[r2 + i, top, r2 + j]);
-    }
-}
-
 /// A plant as a far-away silhouette: a crown of a few triangles and a
 /// trunk stub (bushes are not drawn far). About a tenth of [`tree`], the
 /// same height and spread; a lobed crown is two spindles (the main mass and
@@ -962,38 +1477,65 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
     let lc = rgba(leaf);
     let (p, c) = (w, canopy);
     let rot = turn_of(w) * 0.477;
-    let m = g.part(Foliage);
+    let marks = Marks::of(g);
     match kind {
         k if k.is_lobed() => {
             let (rx, ry) = crown_of(k, h, c, 0.0);
             let cy = h - ry * CROWN_TOP;
-            blob(m, p, rx * 0.95, y + cy - ry * CROWN_LOW, y + h, 5, rot, rgba(mul(leaf, 0.8)), rgba(mul(leaf, 0.98)));
-            let a = rot * 2.1;
-            let q = p + Vec2::new(a.cos(), a.sin()) * rx * 0.5;
-            spindle(m, q, rx * 0.55, y + cy - ry * 0.75, y + cy - ry * 0.05, y + cy + ry * 0.6, 4, rot, lc);
+            // [r36-trees] (fix 4) The crown is the far crown of a near
+            // tree ([`far_shell`]'s leafy shell at the crown's size and
+            // mean shade, always drawn: a far tile is the far side of the
+            // crossfade already), and six big leaf cards round it give it
+            // the near one's ragged outline. (The darker, smaller solid
+            // blob before it left the far woods darker and sparser than
+            // main's: review r36-trees fix 3 re-review.)
+            let lb = Lobe { c: Vec3::new(p.x, y + cy - ry * (CROWN_LOW - CROWN_TOP) * 0.5, p.y), rx, ry: ry * (CROWN_LOW + CROWN_TOP) * 0.5, band: Lod::Base, shade: 1.0 };
+            // (A little darker than a near tree's far crown: its six big
+            // cards always lie over it, where a near tree's shell comes in
+            // under cards that are a few pixels each.)
+            let (rings, shell) = lobe_rings(&lb, SHELL_K, y, 5, &SHELL_RINGS);
+            leafy_core(g, &rings, mul(leaf, FAR_SHADE * 0.88), LeafCell::of(k), shell);
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
-            spindle(m, p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
+            spindle(g.part(Foliage), p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));
+            let crown = (Vec3::new(p.x, y + cy, p.y), rx, ry);
+            let out_of = |q: Vec3| crown_out(crown, q);
+            let cell = LeafCell::of(k);
+            let size = (rx * 1.05).max(1.0);
+            let lv = g.part(Leaves);
+            for i in 0..6 {
+                let a = rot * 3.0 + i as f32 * TAU / 5.0;
+                // Five round the crown, one on top.
+                let u = if i == 5 { Vec3::Y } else { Vec3::new(a.cos() * 0.92, 0.25 * ((i % 2) as f32 * 2.0 - 1.0), a.sin() * 0.92) };
+                let q = crown.0 + Vec3::new(u.x * rx, u.y * ry, u.z * rx) * 0.45;
+                let reach = (out_of(q) * 0.7 + Vec3::Y * 0.5).normalize_or(Vec3::Y);
+                let side = reach.cross(if reach.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+                card(lv, q - reach * size * 0.3, reach, side, size, size, cell, false, mul(leaf, FAR_SHADE * (0.9 + 0.06 * (i % 3) as f32)), 0.8, &out_of);
+            }
         }
         Species::Ball => {
+            let m = g.part(Foliage);
             let rr = c.clamp(0.3, h.max(1.0) * 0.6);
             spindle(m, p, rr, y + h - 2.0 * rr, y + h - rr, y + h, 5, rot, lc);
             spindle(m, p, 0.2, y, y + 0.2, y + h - rr, 3, rot, rgba(bark));
         }
-        Species::Conifer => spindle(m, p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, lc),
+        Species::Conifer => spindle(g.part(Foliage), p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, lc),
         Species::Palm => {
+            let m = g.part(Foliage);
             // [sc-nature] The fronds' full reach (`tree`: 0.24 h, 2.2-5.5 m).
             let reach = (0.24 * h).clamp(2.2, 5.5);
             spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(bark));
             spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, lc);
         }
         Species::Yucca => {
+            let m = g.part(Foliage);
             spindle(m, p, 0.35, y, y + 0.3, y + h * 0.5, 3, rot, rgba(bark));
             spindle(m, p, c.clamp(1.0, h * 0.4), y + h * 0.55, y + h * 0.8, y + h, 4, rot, lc);
         }
-        Species::Cactus | Species::Dead => spindle(m, p, 0.35, y, y + 0.3, y + h, 3, rot, lc),
+        Species::Cactus | Species::Dead => spindle(g.part(Foliage), p, 0.35, y, y + 0.3, y + h, 3, rot, lc),
         _ => {}
     }
+    marks.finish(g, w, y, h);
 }
 
 // ── by climate and place ────────────────────────────────────────────────────
@@ -1136,7 +1678,8 @@ mod tests {
                     // Draw it and measure: the foliage's lowest point.
                     let mut g = Geometry::default();
                     pruned(&mut g, Vec2::new(3.3, 7.1), 0.0, Species::Broadleaf, h, rr, Vec2::new(0.0, -shift), base, [0.3; 3], [0.2, 0.5, 0.2]);
-                    let low = g.part(Surface::Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                    // [r36-trees] The leaf cards, every layer.
+                    let low = g.meshes_mut().filter(|(s, _)| *s == Leaves).flat_map(|(_, m)| m.positions.iter().map(|p| p[1]).collect::<Vec<_>>()).fold(f32::MAX, f32::min);
                     assert!(low >= base - 0.05, "crown base {low} under {base} (h {h}, r {rr})");
                 }
             }
@@ -1152,12 +1695,114 @@ mod tests {
             for h in [12.0f32, 20.0, 28.0] {
                 let mut g = Geometry::default();
                 tree(&mut g, Vec2::new(5.3, -2.1), 0.0, sp, h, h * 0.28, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
-                let leaves_low = g.part(Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                // (The crown's own cards: the base mesh's and Mid's, what
+                // draws within 700 m.)
+                let mid = g.detail_iter(Lod::Mid).filter(|(s, _)| *s == Leaves).flat_map(|(_, m)| m.positions.iter().map(|p| p[1]).collect::<Vec<_>>()).fold(f32::MAX, f32::min);
+                let leaves_low = g.part(Leaves).positions.iter().map(|p| p[1]).fold(mid, f32::min);
+                // [r36-trees] (fix 2) Back to the solid crowns' 0.28 x
+                // (the first passes lowered it to 0.22 x for cards hanging
+                // out and down under the crown): the cards now lie across
+                // the crown's surface, so its lowest leaves are at
+                // 0.35-0.48 x (measured: the oak's 0.35 x the lowest).
                 assert!(leaves_low > 0.28 * h && leaves_low < 0.52 * h, "{sp:?} h {h}: crown base {leaves_low}");
-                let limbs: usize = g.detail_iter(Lod::Near).filter(|(s, _)| *s == Wood).map(|(_, m)| m.indices.len() / 3).sum();
+                let limbs: usize = g.detail_iter(Lod::Near).filter(|(s, _)| *s == Bark).map(|(_, m)| m.indices.len() / 3).sum();
                 assert!(limbs >= 24, "{sp:?} h {h}: {limbs} limb triangles near");
             }
         }
+    }
+
+    /// [r36-trees] Every species' crown is leaf cards inside the atlas
+    /// cell its species takes, every leaf and bark vertex carries its plant
+    /// (`aux`) and a sway (colour alpha) from nothing at the foot to under
+    /// a metre at the top; a far view's base mesh has cards of its own.
+    #[test]
+    fn leaves_and_bark_carry_their_plant_and_sway() {
+        use Species::*;
+        for sp in [Broadleaf, Oak, Plane, Birch, Fig, Banyan, Conifer, Pine, Palm, Acacia, Yucca, Bush, Ball] {
+            let w = Vec2::new(41.3, -17.9);
+            let (h, canopy) = if sp == Bush { (1.6, 1.0) } else { (14.0, 4.0) };
+            let mut g = Geometry::default();
+            tree(&mut g, w, 2.0, sp, h, canopy, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
+            assert!(!g.part(Leaves).is_empty(), "{sp:?}: no base cards");
+            let [u0, v0, u1, v1] = LeafCell::of(sp).rect();
+            let mut n = 0;
+            for (s, m) in g.meshes_mut() {
+                if !matches!(s, Leaves | Bark) {
+                    continue;
+                }
+                assert_eq!(m.aux.len(), m.positions.len(), "{sp:?} {s:?}");
+                for (i, p) in m.positions.iter().enumerate() {
+                    assert_eq!(m.aux[i], [w.x, w.y], "{sp:?} {s:?}: plant");
+                    let a = m.colors[i][3];
+                    assert!((0.0..=1.0).contains(&a), "{sp:?} {s:?}: sway {a}");
+                    if p[1] < 2.3 {
+                        assert!(a < 0.05, "{sp:?} {s:?}: sways {a} at the foot");
+                    }
+                    if s == Leaves {
+                        let mut uv = m.uvs[i];
+                        if LeafCell::in_shell(uv) {
+                            uv[0] -= SHELL_U;
+                        }
+                        assert!(uv[0] >= u0 - 1e-4 && uv[0] <= u1 + 1e-4 && uv[1] >= v0 - 1e-4 && uv[1] <= v1 + 1e-4, "{sp:?}: uv {uv:?} off its cell");
+                        n += 1;
+                    }
+                }
+            }
+            assert!(n >= 12, "{sp:?}: {n} leaf vertices");
+        }
+    }
+
+    /// [r36-trees] (fix 4) A grown crown, a young park tree's and a
+    /// conifer have a far crown in the base mesh (what far cells draw),
+    /// closed, reaching most of the way to the crown's cards' extent and
+    /// no further, marked by its UVs; no card is marked.
+    #[test]
+    fn crowns_have_a_far_shell_the_size_of_the_crown() {
+        use Species::*;
+        for (sp, h, canopy) in [(Broadleaf, 14.0, 4.0), (Oak, 6.0, 1.0), (Plane, 10.0, 2.0), (Conifer, 12.0, 2.5), (Birch, 9.0, 2.0)] {
+            let w = Vec2::new(12.0, 30.0);
+            let mut g = Geometry::default();
+            tree(&mut g, w, 0.0, sp, h, canopy, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
+            let m = g.part(Leaves);
+            let (mut shell, mut cards) = ([f32::MAX, f32::MIN, 0.0f32], [f32::MAX, f32::MIN, 0.0f32]);
+            let mut n = 0;
+            for (i, p) in m.positions.iter().enumerate() {
+                let r = Vec2::new(p[0] - w.x, p[2] - w.y).length();
+                let b = if LeafCell::in_shell(m.uvs[i]) {
+                    n += 1;
+                    &mut shell
+                } else if LeafCell::in_solid(m.uvs[i]) {
+                    continue;
+                } else {
+                    &mut cards
+                };
+                b[0] = b[0].min(p[1]);
+                b[1] = b[1].max(p[1]);
+                b[2] = b[2].max(r);
+            }
+            assert!(n >= 18, "{sp:?}: {n} shell vertices");
+            // (Its reach and height against the base cards'.)
+            // [r36-trees] (fix 5) Half the cards' reach at least: the
+            // shell is 0.94 x its lobe now (solid once the atlas was read
+            // right), and a young tree's outer cards reach well past it.
+            assert!(shell[2] > 0.5 * cards[2] && shell[2] <= cards[2], "{sp:?}: shell reach {} cards {}", shell[2], cards[2]);
+            assert!(shell[1] - shell[0] > 0.55 * (cards[1] - cards[0]), "{sp:?}: shell height {:?} cards {:?}", shell, cards);
+            // No card corner (u up to 1) is taken for a shell's.
+            assert!(!LeafCell::in_shell([1.0, 0.5]));
+        }
+    }
+
+    /// [r36-trees] The atlas cells tile the atlas: four across, two down,
+    /// none overlapping.
+    #[test]
+    fn leaf_cells_tile_the_atlas() {
+        use LeafCell::*;
+        let all = [Broadleaf, Oak, Plane, Birch, Tropical, Conifer, Frond, Shrub];
+        let area: f32 = all.iter().map(|c| { let r = c.rect(); (r[2] - r[0]) * (r[3] - r[1]) }).sum();
+        assert!((area - 1.0).abs() < 1e-5);
+        assert_eq!(Broadleaf.rect(), [0.0, 0.5, 0.25, 1.0]);
+        assert_eq!(Shrub.rect(), [0.75, 0.0, 1.0, 0.5]);
+        assert!(Conifer.evergreen() && !Oak.evergreen());
     }
 
     /// [r34-trees] Every species draws clean at many places and sizes: no
@@ -1176,6 +1821,7 @@ mod tests {
                 tree(&mut g, w, 1.0, sp, h, canopy, [0.3, 0.25, 0.2], [0.2, 0.45, 0.15]);
                 g.flatten_detail();
                 let mut top = f32::MIN;
+                let mut cores = 0usize;
                 for (s, m) in g.iter() {
                     for t in m.indices.chunks_exact(3) {
                         let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
@@ -1185,15 +1831,26 @@ mod tests {
                             continue;
                         }
                         let nv: Vec3 = [t[0], t[1], t[2]].iter().map(|&i| Vec3::from(m.normals[i as usize])).sum();
-                        assert!(!(nv.length() > 0.5 && cross.normalize().dot(nv.normalize()) < -0.2), "{sp:?} {k} (h {h}, c {canopy}): {s:?} normal against winding at {a} {b} {c}: {:?} {:?} {:?} face {}", m.normals[t[0] as usize], m.normals[t[1] as usize], m.normals[t[2] as usize], cross.normalize());
+                        // (Leaf cards are drawn from both faces, their
+                        // normals bent out of the crown; a leafy core is
+                        // closed and is checked: its UVs in a solid patch.)
+                        let core = s == Leaves && t.iter().all(|&i| LeafCell::in_solid(m.uvs[i as usize]) || LeafCell::in_shell(m.uvs[i as usize]));
+                        if core {
+                            cores += 1;
+                        }
+                        assert!((s == Leaves && !core) || !(nv.length() > 0.5 && cross.normalize().dot(nv.normalize()) < -0.2), "{sp:?} {k} (h {h}, c {canopy}): {s:?} normal against winding at {a} {b} {c}: {:?} {:?} {:?} face {}", m.normals[t[0] as usize], m.normals[t[1] as usize], m.normals[t[2] as usize], cross.normalize());
                     }
                     top = m.positions.iter().map(|p| p[1]).fold(top, f32::max);
                 }
                 if sp != Palm && sp != Yucca && sp != Ball {
                     assert!(top <= 1.0 + h + 0.35, "{sp:?} {k}: top {top} over {h}");
                 }
+                // (The tag finds the cores: every lobed crown, the conifer
+                // and the clipped ball have one.)
+                if sp.is_lobed() || matches!(sp, Conifer | Ball) {
+                    assert!(cores > 0, "{sp:?} {k}: no leafy core found by its UVs");
+                }
             }
         }
     }
-
 }

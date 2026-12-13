@@ -175,7 +175,6 @@ fn lost_cells(w: &World) -> HashMap<(i32, i32), nd_sim::vegetation::TreeLoss> {
 /// burnt ground a tree stands as a snag and a bush is gone, on felled
 /// ground nothing stands. The tiles touched go into `dirty`.
 fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>, cells: &[((i32, i32), nd_sim::vegetation::TreeLoss)], dirty: &mut HashSet<(i32, i32)>) {
-    use nd_procgen::terrain::forest::Species;
     use nd_sim::vegetation::{loss_cell, TreeLoss, LOSS_CELL};
     let kinds: HashMap<(i32, i32), TreeLoss> = cells.iter().copied().collect();
     let mut tiles = HashSet::new();
@@ -190,14 +189,12 @@ fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest:
         v.retain_mut(|s| match kinds.get(&loss_cell(s.p)) {
             None => true,
             Some(TreeLoss::Felled) => false,
-            Some(TreeLoss::Burnt) if s.burnt => true,
-            Some(TreeLoss::Burnt) if s.species == Species::Bush => false,
+            // [r36-trees] The placement's own rule (`forest::burn_spot`).
             Some(TreeLoss::Burnt) => {
-                s.species = Species::Dead;
-                s.h *= 0.8;
-                s.burnt = true;
-                changed = true;
-                true
+                let was = s.burnt;
+                let stands = nd_procgen::terrain::forest::burn_spot(s);
+                changed |= stands && !was;
+                stands
             }
         });
         if changed || v.len() != n {
@@ -246,6 +243,7 @@ pub(super) fn sync_scatter(
     tiles: Query<(Entity, &ForestTile)>,
     mut cleared_key: Local<(u64, u64)>,
     mut forest: Local<ForestState>,
+    mut models: Local<ForestModels>,
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
@@ -432,7 +430,7 @@ pub(super) fn sync_scatter(
     if dirty.as_ref().is_some_and(|d| d.is_empty()) {
         return;
     }
-    stats.forest = spawn_forest(&mut commands, &mut meshes, &mats, &assets.palette, &forest.shown, dirty.as_ref(), &tiles, redo_all);
+    stats.forest = spawn_forest(&mut commands, &mut meshes, &mats, &mut models, &assets.palette, &forest.shown, dirty.as_ref(), &tiles, redo_all);
 }
 
 /// [r34-trees] (fix pass) The lots the forest keeps off, binned: is a
@@ -617,17 +615,38 @@ fn forest_dist(cam: Vec3, lo: SVec2, size: f32) -> f32 {
 /// Nature detail (Settings, Graphics) Off hides it all; Low shortens the
 /// full trees' reach. (Done here rather than with a `VisibilityRange`: the
 /// near tiles under one were dropped from the main pass while still casting
-/// shadows.) Per frame this is a distance per mesh entity (~0.01 ms).
-pub(super) fn forest_lod(camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, lighting: Res<Lighting>, mut tiles: Query<(&ForestTile, &mut Visibility, &ViewVisibility)>, mut stats: ResMut<RenderStats>) {
+/// shadows.) Per frame this is a distance per tile entity (~0.01 ms).
+/// [r36-trees] (fix pass) A near tile's trees exist only while it is shown:
+/// they are spawned as instances when it comes near and despawned when it
+/// goes ([`NearTrees`]; review r36-trees #4: every tree on the map was 3-4
+/// entities, in hidden tiles too, which the visibility, transform and
+/// extraction systems walked every frame). The drawn count is what the
+/// camera saw: far meshes and tree instances (a near tile has no mesh).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn forest_lod(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
+    lighting: Res<Lighting>,
+    fm: Option<Res<super::foliage::FoliageMats>>,
+    mats: Res<Materials>,
+    mut tiles: Query<(Entity, &ForestTile, &mut Visibility, &ViewVisibility, Option<&NearTrees>)>,
+    trees: Query<(&ForestTree, &ViewVisibility)>,
+    mut stats: ResMut<RenderStats>,
+) {
     let _t = crate::frame_stats::span("forest_lod");
-    let Some(cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    let Some(mut cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    // [r36-trees] The camera's height over the ground under it, as the
+    // rocks' (`rocks_lod`): over sea level every tile of a high site
+    // (Joshua Tree at ~1,200 m) counted as far.
+    cam.y -= sim.world.ground_height(SVec2::new(cam.x, cam.z));
     let detail = lighting.nature;
     let near_r = if detail == NatureDetail::Low { FOREST_NEAR_LOW } else { FOREST_NEAR };
     let group_size = FOREST_TILE * FOREST_GROUP as f32;
     // A group splits while any tile of it may show its full trees.
     let split = |g: (i32, i32)| forest_dist(cam, SVec2::new(g.0 as f32, g.1 as f32) * group_size, group_size) < near_r + FOREST_FADE;
     let (mut items, mut tris) = (0, 0);
-    for (t, mut vis, seen) in tiles.iter_mut() {
+    for (e, t, mut vis, seen, near_trees) in tiles.iter_mut() {
         if seen.get() {
             items += 1;
             tris += t.tris as usize;
@@ -648,10 +667,146 @@ pub(super) fn forest_lod(camera: Query<&GlobalTransform, With<crate::camera::Orb
                     }
                 }
             };
-        vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+        let want = if show { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != want {
+            if let (Some(trees), Some(fm)) = (near_trees, fm.as_deref()) {
+                if show {
+                    trees.spawn(&mut commands, e, fm, &mats);
+                } else {
+                    commands.entity(e).despawn_related::<Children>();
+                }
+            }
+            *vis = want;
+        }
+    }
+    for (t, seen) in &trees {
+        if seen.get() {
+            items += 1;
+            tris += t.0 as usize;
+        }
     }
     stats.nature_drawn[0] = items;
     stats.nature_drawn[1] = tris;
+}
+
+/// [r36-trees] (fix pass) A near forest tile's trees, each an instance of
+/// one of the species' models (`terrain::forest::instance`): spawned as
+/// the tile's children while it is shown ([`forest_lod`]).
+#[derive(Component)]
+pub(super) struct NearTrees(Vec<TreeInst>);
+
+/// One tree of a near tile: its model, where it stands (turned and
+/// scaled), its leaf tint (`foliage::tint_tag`).
+struct TreeInst {
+    m: ModelMeshes,
+    tf: Transform,
+    tint: u32,
+}
+
+/// [r36-trees] (fix pass) A forest tree's instance mesh and its triangles
+/// (for `status.render.forest.drawn`).
+#[derive(Component)]
+pub(super) struct ForestTree(u32);
+
+impl NearTrees {
+    /// The trees as the tile's children: per tree its base (leaf cards and
+    /// cores, drawn while the tile is near), its detail cards (within the
+    /// crossfade, `foliage::FADE_AT`, dissolving into the base as they go)
+    /// and its bark; every model is drawn once on the GPU for all its
+    /// instances.
+    fn spawn(&self, commands: &mut Commands, tile: Entity, fm: &super::foliage::FoliageMats, mats: &Materials) {
+        use super::foliage::Lod;
+        let reach = super::foliage::FADE_AT + super::foliage::FADE_HALF + 40.0;
+        let mut batch = Vec::with_capacity(self.0.len() * 3);
+        let mut extra = Vec::new();
+        for t in &self.0 {
+            let tag = || bevy::mesh::MeshTag(t.tint);
+            if let Some((h, n)) = &t.m.leaves {
+                batch.push((Mesh3d(h.clone()), MeshMaterial3d(fm.leaves[Lod::Whole as usize].clone()), t.tf, tag(), ForestTree(*n), ChildOf(tile)));
+            }
+            if let Some((h, n)) = &t.m.bark {
+                // (Tag 0: bark is not tinted.)
+                batch.push((Mesh3d(h.clone()), MeshMaterial3d(fm.bark[Lod::Whole as usize].clone()), t.tf, bevy::mesh::MeshTag(0), ForestTree(*n), ChildOf(tile)));
+            }
+            if let Some((h, n)) = &t.m.detail {
+                // [r36-trees] (fix 2) No shadows from the detail cards: the
+                // base cards and cores cast the crown's (leafy) shadow, and
+                // every detail card was drawn again into each shadow cascade
+                // (the render thread's draws and the GPU's shadow passes).
+                extra.push((Mesh3d(h.clone()), MeshMaterial3d(fm.leaves[Lod::Near as usize].clone()), t.tf, tag(), ForestTree(*n), VisibilityRange { start_margin: 0.0..0.0, end_margin: reach..reach, use_aabb: false }, NotShadowCaster, ChildOf(tile)));
+            }
+            // (A cactus's or a dead bush's solid parts.)
+            if let Some((h, n)) = &t.m.core {
+                commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(mats.surface(Surface::Foliage)), t.tf, ForestTree(*n), ChildOf(tile)));
+            }
+        }
+        commands.spawn_batch(batch);
+        commands.spawn_batch(extra);
+    }
+}
+
+/// [r36-trees] The instanced forest's models (`terrain::forest::draw_model`):
+/// each model's meshes, made the first time a plant needs them, again
+/// when the palette changes.
+#[derive(Default)]
+pub(super) struct ForestModels {
+    palette: u64,
+    models: HashMap<nd_procgen::terrain::forest::ModelKey, ModelMeshes>,
+}
+
+/// A model's meshes and their triangles: the base leaf cards and the crowns'
+/// cores (always drawn near), the detail cards (within the crossfade,
+/// `foliage::FADE_AT`), the bark, and whatever else stays solid.
+#[derive(Clone, Default)]
+struct ModelMeshes {
+    leaves: Option<(Handle<Mesh>, u32)>,
+    detail: Option<(Handle<Mesh>, u32)>,
+    bark: Option<(Handle<Mesh>, u32)>,
+    core: Option<(Handle<Mesh>, u32)>,
+}
+
+impl ForestModels {
+    /// Forget the models when the palette changed (once per rebuild; review
+    /// r36-trees #6: it was hashed per tree).
+    fn sync_palette(&mut self, palette: &nd_procgen::palette::Palette) {
+        let ph = {
+            let mut h = DefaultHasher::new();
+            format!("{:?}{:?}{:?}{:?}", palette.foliage, palette.bark, palette.snow, palette.foliage_dry).hash(&mut h);
+            h.finish()
+        };
+        if ph != self.palette {
+            self.palette = ph;
+            self.models.clear();
+        }
+    }
+
+    fn get(&mut self, meshes: &mut Assets<Mesh>, palette: &nd_procgen::palette::Palette, key: nd_procgen::terrain::forest::ModelKey) -> ModelMeshes {
+        self.models
+            .entry(key)
+            .or_insert_with(|| {
+                let g = nd_procgen::terrain::forest::draw_model(palette, key);
+                let mut detail = MeshData::default();
+                let (mut bark, mut core) = (g.get(Surface::Bark).clone(), g.get(Surface::Foliage).clone());
+                let mut base = g.get(Surface::Leaves).clone();
+                for lod in nd_procgen::Lod::DETAIL {
+                    for (s, m) in g.detail_iter(lod) {
+                        match s {
+                            // (Mid, the crown's shell, is drawn as far as the
+                            // tile is near: past the crossfade a crown is all
+                            // of its base and Mid.)
+                            Surface::Leaves if lod == nd_procgen::Lod::Mid => base.append(m),
+                            Surface::Leaves => detail.append(m),
+                            Surface::Bark => bark.append(m),
+                            Surface::Foliage => core.append(m),
+                            _ => {}
+                        }
+                    }
+                }
+                let mut add = |m: &MeshData| (!m.is_empty()).then(|| (meshes.add(to_mesh(m, true)), (m.indices.len() / 3) as u32));
+                ModelMeshes { leaves: add(&base), detail: add(&detail), bark: add(&bark), core: add(&core) }
+            })
+            .clone()
+    }
 }
 
 /// [r19-wild] Spawn the placed plants by tile, near and far; tiles whose
@@ -663,14 +818,16 @@ fn spawn_forest(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &Materials,
+    models: &mut ForestModels,
     palette: &nd_procgen::palette::Palette,
     tiles: &HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>,
     dirty: Option<&HashSet<(i32, i32)>>,
     existing: &Query<(Entity, &ForestTile)>,
     redo_all: bool,
 ) -> [usize; 4] {
-    use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, TreeSpot};
+    use nd_procgen::terrain::forest::{draw_tree_far, TreeSpot};
     let _t = crate::frame_stats::span("sync_forest");
+    models.sync_palette(palette);
     let _tm = crate::frame_stats::span("forest_tiles");
     let tile_hash = |v: &[TreeSpot]| {
         let mut h = DefaultHasher::new();
@@ -726,26 +883,13 @@ fn spawn_forest(
     let mut todo_groups: Vec<(i32, i32)> = group_tiles.keys().copied().filter(|g| !kept_groups.contains(g)).collect();
     todo_groups.sort_unstable();
     // Build the tiles' meshes (and the changed groups' far meshes) on a few threads.
-    type Built = Vec<((i32, i32), (Geometry, PlantCenters), (Geometry, PlantCenters))>;
+    type Built = Vec<((i32, i32), (Geometry, PlantCenters))>;
     type BuiltGroups = Vec<((i32, i32), (Geometry, PlantCenters))>;
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 6);
     let build = |keys: &[(i32, i32)]| -> Built {
-        keys.iter()
-            .map(|k| {
-                // [r34-trees] (fix pass 2) The limbs, the leader and the
-                // bushes' side lobes in the tile's own mesh: the near tile
-                // is only shown within FOREST_NEAR, and its detail layers
-                // (under a `VisibilityRange`) never showed in game.
-                let near = draw_plants(tiles[k].iter(), palette.snow, |g, s| {
-                    let mut t = Geometry::default();
-                    draw_tree(&mut t, palette, s);
-                    t.fold_near_detail();
-                    g.append(&t);
-                });
-                let far = draw_plants(tiles[k].iter(), palette.snow, |g, s| draw_tree_far(g, palette, s));
-                (*k, near, far)
-            })
-            .collect()
+        // [r36-trees] The near trees are instances (below); a tile's far
+        // silhouettes are merged here.
+        keys.iter().map(|k| (*k, draw_plants(tiles[k].iter(), palette.snow, |g, s| draw_tree_far(g, palette, s)))).collect()
     };
     let build_groups = |keys: &[(i32, i32)]| -> BuiltGroups {
         keys.iter().map(|g| (*g, draw_plants(group_tiles[g].iter().flat_map(|k| tiles[k].iter()), palette.snow, |g, s| draw_tree_far(g, palette, s)))).collect()
@@ -761,23 +905,27 @@ fn spawn_forest(
             (parts.into_iter().flat_map(|h| h.join().expect("forest tiles")).collect(), gparts.into_iter().flat_map(|h| h.join().expect("forest groups")).collect())
         })
     };
-    for (key, (near, near_c), (far, far_c)) in &built {
+    for (key, (far, far_c)) in &built {
         let tag = |part: ForestPart, data: &MeshData| ForestTile { key: *key, hash: hashes[key], part, tris: (data.indices.len() / 3) as u32 };
-        for (lod, s, data) in geometry_layers(near) {
-            // The limbs (near detail) only under the crowns' own band.
-            let mut e = commands.spawn((Mesh3d(meshes.add(forest_mesh(data, true, near_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(ForestPart::Near, data), Visibility::Hidden));
-            if lod != nd_procgen::Lod::Base {
-                e.insert(detail_range(lod));
-            }
-        }
+        // [r36-trees] The near trees: each an instance of one of the
+        // species' models, spawned by `forest_lod` while the tile is near.
+        let trees: Vec<TreeInst> = tiles[key]
+            .iter()
+            .map(|s| {
+                let inst = nd_procgen::terrain::forest::instance(palette, s);
+                let tf = Transform { translation: Vec3::new(inst.at.x, inst.at.y, inst.at.z), rotation: Quat::from_rotation_y(inst.turn), scale: Vec3::new(inst.scale.x, inst.scale.y, inst.scale.z) };
+                TreeInst { m: models.get(meshes, palette, inst.key), tf, tint: super::foliage::tint_tag(inst.leaf) }
+            })
+            .collect();
+        commands.spawn((Transform::IDENTITY, Visibility::Hidden, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Near, tris: 0 }, NearTrees(trees)));
         for (lod, s, data) in geometry_layers(far) {
-            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, false, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(ForestPart::Far, data), Visibility::Hidden, NotShadowCaster));
+            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, s == Surface::Leaves, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(ForestPart::Far, data), Visibility::Hidden, NotShadowCaster));
         }
     }
     for (g, (far, far_c)) in &built_groups {
         for (lod, s, data) in geometry_layers(far) {
             let tag = ForestTile { key: *g, hash: group_hashes[g], part: ForestPart::Group, tris: (data.indices.len() / 3) as u32 };
-            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, false, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Inherited, NotShadowCaster));
+            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, s == Surface::Leaves, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Inherited, NotShadowCaster));
         }
     }
     // Triangles: an estimate from the plants (the kept tiles are not rebuilt).

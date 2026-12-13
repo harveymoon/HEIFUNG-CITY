@@ -638,7 +638,8 @@ mod tests {
         // [r34-trees] A street tree's limbs reach over the road above the
         // headroom it is pruned to: wood up there passes only inside a
         // crown (leaves within a few metres), not a timber arm on its own.
-        let leaves = &g.get(Foliage).positions;
+        // [r36-trees] (A crown is its leaf cards and core: `Leaves`.)
+        let leaves: Vec<[f32; 3]> = g.get(Foliage).positions.iter().chain(g.get(crate::surface::Surface::Leaves).positions.iter()).copied().collect();
         let in_crown = |p: &[f32; 3]| leaves.iter().any(|q| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2) < 3.5 * 3.5);
         for s in [Dirt, Wood, Metal] {
             for p in &g.get(s).positions {

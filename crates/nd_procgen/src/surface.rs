@@ -92,10 +92,20 @@ pub enum Surface {
     Gravel,
     /// Sand (beaches, pits).
     Sand,
+    // [r36-trees] The trees' own surfaces (after the others, so older
+    // indices stay put).
+    /// Leaf-cluster cards: alpha-tested photo leaves from the foliage atlas,
+    /// lit through from behind, swaying in the wind (`nd_app`'s foliage
+    /// material). Their UVs are atlas UVs, their `aux` the wind's
+    /// (`trees::wind_aux`).
+    Leaves,
+    /// Tree bark: trunks and limbs (UVs in metres round and along the limb;
+    /// `aux` the wind's, as the leaves').
+    Bark,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 39] = [
+    pub const ALL: [Surface; 41] = [
         Surface::Concrete,
         Surface::Plaster,
         Surface::Brick,
@@ -135,6 +145,8 @@ impl Surface {
         Surface::Mulch,
         Surface::Gravel,
         Surface::Sand,
+        Surface::Leaves,
+        Surface::Bark,
     ];
 
     /// The surfaces that have a weathered variant, paired with it.
@@ -429,6 +441,31 @@ impl Geometry {
         self.detail.iter().any(|l| l.iter().any(|m| !m.is_empty()))
     }
 
+    /// [r36-trees] (fix 2) Where every detail layer's meshes stand now
+    /// (vertices, indices), for [`Geometry::take_detail_since`].
+    pub fn detail_marks(&self) -> [Vec<(usize, usize)>; 3] {
+        self.detail.each_ref().map(|l| l.iter().map(|m| (m.positions.len(), m.indices.len())).collect())
+    }
+
+    /// [r36-trees] (fix 2) Move what the detail layers gained since
+    /// `marks` into `into`'s detail layers (same layer, same surface).
+    pub fn take_detail_since(&mut self, marks: &[Vec<(usize, usize)>; 3], into: &mut Geometry) {
+        for k in 0..3 {
+            for (si, m) in self.detail[k].iter_mut().enumerate() {
+                let (v, i) = marks[k].get(si).copied().unwrap_or((0, 0));
+                if m.positions.len() <= v {
+                    continue;
+                }
+                let tail = m.take_from(v, i);
+                let dst = &mut into.detail[k];
+                if dst.len() <= si {
+                    dst.resize_with(si + 1, MeshData::default);
+                }
+                dst[si].append(&tail);
+            }
+        }
+    }
+
     /// Fold the detail layers into the base mesh (a building coming down is
     /// cut as one).
     pub fn flatten_detail(&mut self) {
@@ -437,20 +474,6 @@ impl Geometry {
                 a.append(b);
             }
         }
-    }
-
-    /// [r34-trees] (fix pass 2) Fold the mid and near detail layers into the
-    /// base mesh and drop the close one: for meshes the caller switches by
-    /// distance itself (the forest's near tiles, shown within 300 m), whose
-    /// detail layers under a `VisibilityRange` never showed.
-    pub fn fold_near_detail(&mut self) {
-        let [mid, near, close] = &mut self.detail;
-        for layer in [mid, near] {
-            for (a, b) in self.parts.iter_mut().zip(std::mem::take(layer).iter()) {
-                a.append(b);
-            }
-        }
-        *close = Default::default();
     }
 
     /// Every mesh, base and detail, for passes that move or recolour all of

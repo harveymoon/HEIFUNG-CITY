@@ -117,7 +117,24 @@ SETS = [
     Set("sand", "ph", "sand_01", 1.5, "sand and beaches"),
     Set("rock", "ph", "rock_face_03", 2.7, "rock faces and steep ground"),
     Set("leaves", "ph", "forest_leaves_02", 3.0, "foliage and leaf litter", chroma=0.8),
+    # [r36-trees] Tree bark (trunks and limbs; the vertex colour gives each
+    # species its tone: a birch white, a plane mottled).
+    Set("bark", "acg", "Bark002", 0.9, "tree bark: trunks and limbs"),
 ]
+
+# [r36-trees] The foliage atlas (`atlas.py`): leaf-cluster cards composited
+# from these CC0 leaf sets (each fetched into its own folder like a set, its
+# files pinned in the lock; not a set of its own in the game).
+LEAF_SOURCES = [
+    Set("src_leaf_beech", "acg", "LeafSet024", 1.0, "beech-like leaves: the broadleaf cell"),
+    Set("src_leaf_oak", "acg", "LeafSet016", 1.0, "oak leaves: the oak cell"),
+    Set("src_leaf_maple", "acg", "LeafSet010", 1.0, "maple leaves: the plane cell"),
+    Set("src_leaf_birch", "acg", "LeafSet014", 1.0, "small serrated leaves: the birch cell"),
+    Set("src_leaf_glossy", "acg", "LeafSet022", 1.0, "glossy oval leaves: the tropical and palm-frond cells"),
+    Set("src_leaf_conifer", "acg", "LeafSet019", 1.0, "conifer sprays: the conifer cell"),
+    Set("src_leaf_small", "acg", "LeafSet009", 1.0, "small leaves: the shrub cell"),
+]
+ATLAS = "foliage"
 
 # Maps wanted: our role -> Poly Haven key, ambientCG file suffix.
 MAPS = {
@@ -127,10 +144,12 @@ MAPS = {
     "ao": ("AO", "AmbientOcclusion"),
     "height": ("Displacement", "Displacement"),
     "metal": ("Metal", "Metalness"),
+    # [r36-trees] The leaf sets' cut-out.
+    "opacity": ("Opacity", "Opacity"),
 }
 REQUIRED = ("albedo", "normal")
 # How Poly Haven names the files of each map.
-PH_FILE = {"albedo": "_diff", "normal": "_nor_gl_", "rough": "_rough_", "ao": "_ao_", "height": "_disp_", "metal": "_metal_"}
+PH_FILE = {"albedo": "_diff", "normal": "_nor_gl_", "rough": "_rough_", "ao": "_ao_", "height": "_disp_", "metal": "_metal_", "opacity": "_opacity_"}
 
 
 def load_lock():
@@ -376,6 +395,9 @@ def write_table():
     for s in SETS:
         site = "Poly Haven" if s.site == "ph" else "ambientCG"
         lines.append(f"| {s.name} | {site} `{s.asset}` {s.page()} | CC0 1.0 | {s.tile} | {s.note} |")
+    # [r36-trees] The foliage atlas, made from the leaf sets.
+    srcs = ", ".join(f"ambientCG `{s.asset}` {s.page()}" for s in LEAF_SOURCES)
+    lines.append(f"| {ATLAS} | composited by tools/textures/atlas.py from {srcs} | CC0 1.0 | atlas | leaf-cluster cards: trees, bushes, hedges |")
     with open(os.path.join(OUT, "CREDITS.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     rs = [
@@ -394,6 +416,14 @@ def write_table():
             f'    Set {{ name: "{s.name}", tile: {float(s.tile)!r}, metal: {"true" if s.metal else "false"}, mean: [{mean[0]!r}, {mean[1]!r}, {mean[2]!r}], '
             f'albedo: include_bytes!("{p}/albedo.dds"), normal: include_bytes!("{p}/normal.dds"), orm: include_bytes!("{p}/orm.dds") }},'
         )
+    # [r36-trees] The foliage atlas (its albedo BC3 with alpha).
+    with open(os.path.join(OUT, ATLAS, "mean.json"), encoding="utf-8") as f:
+        mean = json.load(f)["mean_linear"]
+    p = f"../../../assets/textures/{ATLAS}"
+    rs.append(
+        f'    Set {{ name: "{ATLAS}", tile: 1.0, metal: false, mean: [{mean[0]!r}, {mean[1]!r}, {mean[2]!r}], '
+        f'albedo: include_bytes!("{p}/albedo.dds"), normal: include_bytes!("{p}/normal.dds"), orm: include_bytes!("{p}/orm.dds") }},'
+    )
     rs.append("];")
     with open(TABLE, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(rs) + "\n")
@@ -426,9 +456,11 @@ def main(argv):
     cmd = argv[0] if argv else "all"
     names = set(argv[1:])
     chosen = [s for s in SETS if not names or s.name in names]
+    # [r36-trees] The foliage atlas: by name, or with everything.
+    atlas = not names or ATLAS in names
     if cmd in ("fetch", "all"):
         lock = load_lock()
-        for s in chosen:
+        for s in chosen + (LEAF_SOURCES if atlas else []):
             fetch(s, lock)
             print("fetched", s.name, flush=True)
         save_lock(lock)
@@ -437,6 +469,13 @@ def main(argv):
         with ProcessPoolExecutor(max_workers=jobs) as ex:
             for s, _ in zip(chosen, ex.map(process, chosen)):
                 print("processed", s.name, flush=True)
+        if atlas:
+            import atlas as at
+            mean = at.build(SRC, os.path.join(OUT, ATLAS))
+            with open(os.path.join(OUT, ATLAS, "mean.json"), "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"mean_linear": [round(m, 4) for m in mean]}, f)
+                f.write("\n")
+            print("processed", ATLAS, flush=True)
     if cmd in ("all", "table", "process"):
         write_table()
     if cmd == "sheet":
