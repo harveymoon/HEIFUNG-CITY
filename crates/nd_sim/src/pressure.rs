@@ -235,42 +235,10 @@ impl PressureKind {
         self as usize
     }
 
-    /// The business it opens.
+    /// The business it opens: [r37-econ] (audit item 59, Step 7.1) read
+    /// off the catalogue's `pressure` column (the kind whose row names it).
     pub fn business(self) -> Option<BusinessKind> {
-        Some(match self {
-            PressureKind::TowCompany => BusinessKind::TowYard,
-            PressureKind::Mechanic => BusinessKind::Mechanic,
-            PressureKind::CarDealer => BusinessKind::CarDealer,
-            PressureKind::TrashCompany => BusinessKind::TrashCompany,
-            PressureKind::BikeShop => BusinessKind::BikeShop,
-            PressureKind::Slaughterhouse => BusinessKind::Slaughterhouse,
-            PressureKind::FishGutting => BusinessKind::FishGutting,
-            PressureKind::FishStickFactory => BusinessKind::FishStickFactory,
-            PressureKind::FishMarket => BusinessKind::FishMarket,
-            PressureKind::SeafoodRestaurant => BusinessKind::SeafoodRestaurant,
-            PressureKind::GolfRange => BusinessKind::GolfRange,
-            PressureKind::ArtStudio => BusinessKind::ArtStudio,
-            PressureKind::Gallery => BusinessKind::Gallery,
-            PressureKind::Marina => BusinessKind::Marina,
-            PressureKind::BeachResort => BusinessKind::BeachResort,
-            PressureKind::PierRestaurant => BusinessKind::PierRestaurant,
-            PressureKind::BeachBar => BusinessKind::BeachBar,
-            PressureKind::BoatRental => BusinessKind::BoatRental,
-            PressureKind::ScrapYard => BusinessKind::ScrapYard,
-            PressureKind::FreightForwarder => BusinessKind::FreightForwarder,
-            PressureKind::ContainerStorage => BusinessKind::ContainerYard,
-            PressureKind::Contractor => BusinessKind::Contractor,
-            PressureKind::BuildersMerchant => BusinessKind::BuildersMerchant,
-            PressureKind::Brewery => BusinessKind::Brewery,
-            PressureKind::DrugMaker => BusinessKind::DrugMaker,
-            PressureKind::Quarry => BusinessKind::Quarry,
-            PressureKind::CementWorks => BusinessKind::CementWorks,
-            PressureKind::BatchingPlant => BusinessKind::BatchingPlant,
-            PressureKind::SawMill => BusinessKind::SawMill,
-            PressureKind::TextileMill => BusinessKind::TextileMill,
-            PressureKind::GarmentWorkshop => BusinessKind::GarmentWorkshop,
-            PressureKind::FashionDistrict => BusinessKind::FashionWholesaler,
-        })
+        crate::catalogue::BUSINESSES.iter().find(|r| r.pressure == Some(self)).map(|r| r.kind)
     }
 
     /// The pressure that opens businesses of `kind`, if one does.
@@ -278,7 +246,7 @@ impl PressureKind {
     /// are the logistics industry's trade first (retooled with it, and one
     /// going broke does not hold back the storage the lines pay for).
     pub fn of_business(kind: BusinessKind) -> Option<PressureKind> {
-        PressureKind::ALL.into_iter().filter(|p| *p != PressureKind::ContainerStorage).find(|p| p.business() == Some(kind))
+        kind.row().pressure.filter(|p| *p != PressureKind::ContainerStorage)
     }
 
     /// The player builds these; the pressure only says they would pay.
@@ -963,6 +931,25 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r37-econ] (audit item 59) Every pressure opens one kind of business,
+    /// named once in the catalogue; a kind's pressure is the one whose row
+    /// names it (container yards apart: the logistics trade's first).
+    #[test]
+    fn each_pressure_is_one_catalogue_row() {
+        for p in PressureKind::ALL {
+            let rows: Vec<_> = crate::catalogue::BUSINESSES.iter().filter(|r| r.pressure == Some(p)).collect();
+            assert_eq!(rows.len(), 1, "{p:?}");
+            let k = p.business().expect("a business");
+            if p == PressureKind::ContainerStorage {
+                assert_eq!(PressureKind::of_business(k), None);
+            } else {
+                assert_eq!(PressureKind::of_business(k), Some(p));
+            }
+        }
+        assert_eq!(PressureKind::TowCompany.business(), Some(BusinessKind::TowYard));
+        assert_eq!(PressureKind::FashionDistrict.business(), Some(BusinessKind::FashionWholesaler));
+    }
 
     fn supply_with(k: BusinessKind, n: u32) -> Supply {
         let mut s = Supply::default();
