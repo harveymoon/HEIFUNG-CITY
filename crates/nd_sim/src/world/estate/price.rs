@@ -22,10 +22,12 @@ pub(in crate::world) fn unit_worth(tier: Tier) -> f64 {
 }
 
 impl World {
-    /// [review] What the buildings standing on `plots` sell for, summed
-    /// (`sale_price` each; a vacant plot costs nothing here).
+    /// [review] What `plots` cost together, each at `plot_price`.
+    /// [r37-econ] (audit item 3) A vacant plot costs its land, to every
+    /// buyer (it was free to a tower, HQ, megablock, mall or densify buyer
+    /// and dear to land assembly, a car park or a corp land buy).
     pub(in crate::world) fn plots_price(&self, plots: &[LotId]) -> f64 {
-        plots.iter().filter_map(|l| self.lots.get(*l).and_then(|x| x.building)).map(|b| self.sale_price(b)).sum()
+        plots.iter().map(|l| self.plot_price(*l)).sum()
     }
 
     /// [r18-parking] What a plot costs to buy: what stands on it, or its
@@ -141,5 +143,19 @@ mod tests {
             assert_eq!(b.land_value, w.lot_value(b.lot), "building {id:?}: the cache is the lot's value");
         }
         assert!(w.buildings[bid].land_value <= crate::world::tracks::TRACK_LOT_CAP);
+    }
+
+    /// [r37-econ] (audit item 3) A vacant plot is never free: the plots a
+    /// buyer assembles cost their land when empty.
+    #[test]
+    fn vacant_plots_cost_their_land_to_every_buyer() {
+        let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.add_zone(rect(-200.0, 8.0, 160.0, 60.0), LandUse::Residential);
+        let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Residential && l.building.is_none()).map(|(id, _)| id).collect();
+        assert!(lots.len() >= 2);
+        let sum: f64 = lots.iter().map(|l| w.land_price(*l)).sum();
+        assert!(sum > 0.0);
+        assert_eq!(w.plots_price(&lots), sum);
     }
 }
