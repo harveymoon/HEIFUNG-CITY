@@ -28,10 +28,7 @@ impl Plugin for HungerLayerPlugin {
 
 /// Green (nobody hungry) through amber (half) to red (everyone).
 pub fn hunger_color(share: f32) -> [f32; 3] {
-    let t = share.clamp(0.0, 1.0);
-    let (green, amber, red) = ([0.15, 0.85, 0.3], [1.0, 0.7, 0.1], [1.0, 0.1, 0.08]);
-    let (a, b, k) = if t < 0.5 { (green, amber, t * 2.0) } else { (amber, red, (t - 0.5) * 2.0) };
-    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+    nd_procgen::overlay::ramp(&[(0.0, [0.15, 0.85, 0.3]), (0.5, [1.0, 0.7, 0.1]), (1.0, [1.0, 0.1, 0.08])], share)
 }
 
 /// The second ring round a home with someone starving.

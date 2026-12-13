@@ -541,10 +541,7 @@ pub const PARK_ACCESS_FAR: f32 = 15.0;
 /// at [`PARK_ACCESS_FAR`] and beyond; magenta for no park in walking reach.
 pub fn park_access_color(minutes: Option<f32>) -> [f32; 3] {
     let Some(m) = minutes else { return [0.75, 0.05, 0.6] };
-    let t = (m / PARK_ACCESS_FAR).clamp(0.0, 1.0);
-    let (green, yellow, red) = ([0.1, 0.85, 0.3], [1.0, 0.85, 0.1], [1.0, 0.12, 0.08]);
-    let (a, b, k) = if t < 0.5 { (green, yellow, t * 2.0) } else { (yellow, red, (t - 0.5) * 2.0) };
-    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+    nd_procgen::overlay::ramp(&[(0.0, [0.1, 0.85, 0.3]), (0.5, [1.0, 0.85, 0.1]), (1.0, [1.0, 0.12, 0.08])], m / PARK_ACCESS_FAR)
 }
 
 /// [park-access] The last summary the layer measured, for its legend (the
@@ -658,14 +655,7 @@ pub const TRASH_SITE_COLOR: [f32; 3] = [0.75, 0.45, 1.0];
 /// Trash on a street or a block, `0..1`: green clean, yellow, orange,
 /// brown-red buried.
 pub fn trash_color(t: f32) -> [f32; 3] {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        let k = t / 0.5;
-        [0.15 + 0.85 * k, 0.75 + 0.1 * k, 0.3 - 0.2 * k]
-    } else {
-        let k = (t - 0.5) / 0.5;
-        [1.0 - 0.25 * k, 0.85 - 0.6 * k, 0.1]
-    }
+    nd_procgen::overlay::ramp(&[(0.0, [0.15, 0.75, 0.3]), (0.5, [1.0, 0.85, 0.1]), (1.0, [0.75, 0.25, 0.1])], t)
 }
 
 /// How trashy a street piece is: its litter, and the overflow of the bins

@@ -76,6 +76,11 @@ impl Lighting {
     /// [r15-polish] The hour the view shows, 0..24: the sim clock's when
     /// following it, else the pinned hour (F14: `status.lighting.hour`
     /// read the pinned 14.0 at night while following the clock).
+    /// [r37-app] (audit 78) The same as a fraction of the day, 0..1.
+    pub fn shown_day_fraction(&self, clock: &nd_sim::SimClock) -> f32 {
+        (self.shown_hour(clock) / 24.0).rem_euclid(1.0)
+    }
+
     pub fn shown_hour(&self, clock: &nd_sim::SimClock) -> f32 {
         if self.follow_clock {
             clock.day_fraction() * 24.0
@@ -145,10 +150,17 @@ pub(crate) fn sun_elev(world: &nd_sim::World, lighting: &Lighting) -> f32 {
     sun_path(lighting.shown_hour(&world.clock) / 24.0, world.landscape.params.climate).y
 }
 
+/// [r37-app] (audit 78) How light it is, `0` (night) to `1` (day), from the
+/// same sun: the one dusk ramp the smoke, the hover glow, the particles
+/// and the city's sound read.
+pub(crate) fn day_share(world: &nd_sim::World, lighting: &Lighting) -> f32 {
+    smoothstep(-0.12, 0.30, sun_elev(world, lighting))
+}
+
 /// How dark it is, `0` (day) to `1` (night), from the same sun the
 /// lighting uses.
 pub(super) fn night_strength(sim: &Sim, lighting: &Lighting) -> f32 {
-    1.0 - smoothstep(-0.12, 0.30, sun_elev(&sim.world, lighting))
+    1.0 - day_share(&sim.world, lighting)
 }
 
 /// [r36-light] The sun's light above the air, in the renderer's lux (the

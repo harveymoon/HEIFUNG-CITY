@@ -73,7 +73,7 @@ pub(super) fn sync_solar(
             }
         }
     }
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
+    let t = lighting.shown_day_fraction(&w.clock);
     let facing = panel_facing(t);
     let turn = Quat::from_rotation_arc(Vec3::Y, facing);
     // Which farms stand (built, not still clearing the old building), and

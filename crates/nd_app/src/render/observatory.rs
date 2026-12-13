@@ -206,7 +206,7 @@ pub(super) fn sync_observatories(
     if reg.is_empty() {
         return;
     }
-    let t = if lighting.follow_clock { w.clock.day_fraction() } else { (lighting.hour / 24.0).rem_euclid(1.0) };
+    let t = lighting.shown_day_fraction(&w.clock);
     let cloud = w.weather.cloud;
     let slot = w.clock.tick / AIM_MINUTES;
     let dt = if sim.paused { 0.0 } else { time.delta_secs().min(0.1) };

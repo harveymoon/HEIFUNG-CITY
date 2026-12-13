@@ -150,7 +150,9 @@ pub fn industry_wash(share: f32) -> f32 {
     (share / 0.7).clamp(0.0, 1.0).powf(0.75)
 }
 
-fn ramp(stops: &[(f32, [f32; 3])], t: f32) -> [f32; 3] {
+/// [r37-app] (audit 79) The one colour ramp for every map layer: `t`
+/// (clamped to `0..1`) between the named stops, linearly.
+pub fn ramp(stops: &[(f32, [f32; 3])], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     for w in stops.windows(2) {
         let (t0, a) = w[0];
