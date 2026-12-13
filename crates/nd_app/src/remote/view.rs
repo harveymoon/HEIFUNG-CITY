@@ -149,32 +149,8 @@ pub fn road_kind_of(s: &str) -> Result<RoadKind, String> {
 }
 
 pub fn tool_of(s: &str) -> Result<Tool, String> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "inspect" => Ok(Tool::Inspect),
-        "road" => Ok(Tool::Road),
-        "zone" => Ok(Tool::Zone),
-        "edit" => Ok(Tool::Edit),
-        "bulldoze" => Ok(Tool::Bulldoze),
-        "buildings" | "building" | "power" | "services" => Ok(Tool::Buildings),
-        "transit" | "bus" | "buses" => Ok(Tool::Transit),
-        "rail" => Ok(Tool::Rail),
-        "district" | "districts" => Ok(Tool::District),
-        _ => Err(format!("unknown tool {s:?}; one of inspect, road, zone, edit, bulldoze, buildings (alias power), transit, rail")),
-    }
-}
-
-pub fn tool_name(t: Tool) -> &'static str {
-    match t {
-        Tool::Inspect => "inspect",
-        Tool::Road => "road",
-        Tool::Zone => "zone",
-        Tool::Edit => "edit",
-        Tool::Bulldoze => "bulldoze",
-        Tool::Buildings => "buildings",
-        Tool::Transit => "transit",
-        Tool::Rail => "rail",
-        Tool::District => "district",
-    }
+    // [r37-app] (audit 81) The one row per tool (district was missing here).
+    Tool::parse(s).ok_or_else(|| format!("unknown tool {s:?}; one of {}", Tool::ALL.map(|t| t.key()).join(", ")))
 }
 
 pub fn road_kind_name(k: RoadKind) -> &'static str {

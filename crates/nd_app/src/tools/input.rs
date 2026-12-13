@@ -87,18 +87,10 @@ pub(crate) fn tool_input(
     // Tool hotkeys.
     // Digits always; letters as aliases where they do not clash with the
     // camera (Q/E yaw, WASD pan) — so Edit has no letter.
-    let picks = [
-        (KeyCode::Digit1, Some(KeyCode::KeyI), Tool::Inspect),
-        (KeyCode::Digit2, Some(KeyCode::KeyR), Tool::Road),
-        (KeyCode::Digit3, Some(KeyCode::KeyZ), Tool::Zone),
-        (KeyCode::Digit4, None, Tool::Edit),
-        (KeyCode::Digit5, Some(KeyCode::KeyB), Tool::Bulldoze),
-        (KeyCode::Digit6, Some(KeyCode::KeyN), Tool::Buildings),
-        (KeyCode::Digit7, Some(KeyCode::KeyT), Tool::Transit),
-        (KeyCode::Digit8, Some(KeyCode::KeyY), Tool::Rail),
-        (KeyCode::Digit9, None, Tool::District),
-    ];
-    for (a, b, tool) in picks {
+    // [r37-app] (audit 81) From the one row per tool.
+    const DIGITS: [KeyCode; 9] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
+    for tool in Tool::ALL {
+        let (a, b) = (DIGITS[tool.digit() - 1], tool.row().letter.map(|(_, k)| k));
         let alias = b.is_some_and(|b| key(b) && !ctrl);
         if (key(a) || alias) && !(tool == Tool::Zone && ctrl) {
             tools.tool = tool;

@@ -102,7 +102,7 @@ fn sub_pane(ui: &mut egui::Ui, p: &mut UiCtx) {
             ui.set_max_width(SUB_PANE_MAX_WIDTH.min(ui.available_width()));
             ui.horizontal(|ui| {
                 section(ui, &tool.label().to_uppercase());
-                hint(ui, tool.hotkey());
+                hint(ui, &tool.hotkey());
                 if in_window {
                     if let Some(item) = build::current_item(p.tools) {
                         ui.label(egui::RichText::new(item.label()).color(IVORY).strong());
