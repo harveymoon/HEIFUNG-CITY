@@ -21,7 +21,8 @@ stems. One atlas, 4 x 2 cells of 512 texels; the cell order is the game's
 
 Outputs, as the surface sets (textures.py `process`), with full mips:
   albedo.dds BC3 sRGB: colour divided by the cell's own mean (stored at 0.5,
-             the vertex colour sets the species' hue), alpha = coverage, its
+             the vertex colour sets the species' hue; the empty texels
+             filled from their leaves, `push_pull`), alpha = coverage, its
              mips scaled to keep the coverage of an alpha test at 0.5 (so a
              far crown does not thin out);
   normal.dds BC5: each leaf's photo normal turned with the leaf, the twigs
@@ -435,6 +436,54 @@ def coverage_mips(alpha_levels, cut=0.5):
     return out
 
 
+def push_pull(chans, weight, w, h):
+    """[r36-trees] (fix 3) Fill every channel's empty texels from its
+    neighbours (push-pull: averaged down a pyramid by `weight`, then
+    pushed back up into what the weight leaves open), so a transparent
+    texel next to a leaf carries that leaf's colour, normal, occlusion and
+    roughness, not a neutral grey: the alpha test's lowered cut at
+    distance (`foliage.rs` leaf_cut) lets a mip's blurred fringe through,
+    and grey there showed as pale flakes round the crowns (review
+    r36-trees fix 2 re-review). A texel keeps its own value by its weight
+    (1 where it is leaf)."""
+    levels = [(w, h, [[v * wt for v, wt in zip(c, weight)] for c in chans], list(weight))]
+    while levels[-1][0] > 1 or levels[-1][1] > 1:
+        pw, ph, pc, pwt = levels[-1]
+        nw, nh = max(1, pw // 2), max(1, ph // 2)
+        nc = [[0.0] * (nw * nh) for _ in chans]
+        nwt = [0.0] * (nw * nh)
+        for y in range(nh):
+            for x in range(nw):
+                o = y * nw + x
+                idx = [min(2 * y + dy, ph - 1) * pw + min(2 * x + dx, pw - 1) for dy in (0, 1) for dx in (0, 1)]
+                sw = sum(pwt[i] for i in idx)
+                if sw <= 0.0:
+                    continue
+                k = min(1.0, sw) / sw
+                nwt[o] = min(1.0, sw)
+                for c in range(len(chans)):
+                    nc[c][o] = sum(pc[c][i] for i in idx) * k
+        levels.append((nw, nh, nc, nwt))
+    for li in range(len(levels) - 2, -1, -1):
+        fw, fh, fc, fwt = levels[li]
+        cw, ch_, cc, cwt = levels[li + 1]
+        for y in range(fh):
+            for x in range(fw):
+                o = y * fw + x
+                if fwt[o] >= 1.0:
+                    continue
+                co = min(y // 2, ch_ - 1) * cw + min(x // 2, cw - 1)
+                cwo = cwt[co]
+                if cwo <= 0.0:
+                    continue
+                r = (1.0 - fwt[o]) / cwo
+                for c in range(len(chans)):
+                    fc[c][o] += cc[c][co] * r
+                fwt[o] = 1.0
+    _, _, fc, fwt = levels[0]
+    return [[v / wt if wt > 0.0 else 0.5 for v, wt in zip(c, fwt)] for c in fc]
+
+
 def build(src_root, out_dir, chroma=0.6):
     """Lay out every cell and write albedo/normal/orm DDS files; returns the
     atlas's mean linear colour (over the leaves)."""
@@ -455,6 +504,10 @@ def build(src_root, out_dir, chroma=0.6):
             sums[c] += mean[c] * wsum
         count += wsum
         ml = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]
+        # The cell's own channels (colour, normal, occlusion, roughness),
+        # each texel weighted by its coverage, dilated into the empty ones.
+        cr_, cg_, cb_, cnx, cny, cao, cro = ([0.0] * (CELL * CELL) for _ in range(7))
+        wt = [0.0] * (CELL * CELL)
         for y in range(CELL):
             for x in range(CELL):
                 i = y * CELL + x
@@ -469,14 +522,21 @@ def build(src_root, out_dir, chroma=0.6):
                 for cc, m in ((cr, mean[0]), (cg, mean[1]), (cb, mean[2])):
                     hue = cc / max(m, 1e-4) * 0.5
                     rgb.append(max(0.0, min(1.0, light + chroma * (hue - light))))
-                # Edges blend to the cell's mean (0.5) so mips do not darken.
-                R[o] = 0.5 + (rgb[0] - 0.5) * min(1.0, a * 1.5)
-                G[o] = 0.5 + (rgb[1] - 0.5) * min(1.0, a * 1.5)
-                B[o] = 0.5 + (rgb[2] - 0.5) * min(1.0, a * 1.5)
+                cr_[i], cg_[i], cb_[i] = rgb
+                cnx[i], cny[i] = cv.nx[i] / a, cv.ny[i] / a
+                cao[i] = cv.ao[i] / a
+                cro[i] = cv.rough[i] / a
+                wt[i] = min(1.0, a * 2.0)
                 A[o] = a
-                NX[o], NY[o] = cv.nx[i] / a, cv.ny[i] / a
-                AO[o] = cv.ao[i] / a
-                RO[o] = cv.rough[i] / a
+        # [r36-trees] (fix 3) The empty texels take their leaves' values
+        # (push-pull), not 0.5 grey and a flat, unshaded normal: the mips
+        # then blur leaf into leaf-coloured fringe (`push_pull`).
+        filled = push_pull([cr_, cg_, cb_, cnx, cny, cao, cro], wt, CELL, CELL)
+        for y in range(CELL):
+            for x in range(CELL):
+                i = y * CELL + x
+                o = (oy + y) * W + ox + x
+                R[o], G[o], B[o], NX[o], NY[o], AO[o], RO[o] = (c[i] for c in filled)
         print("cell", k, name, "coverage %.2f" % (sum(1 for v in cv.a if v >= 0.5) / len(cv.a)), flush=True)
 
     # The game's orientation: rows flipped (v runs up), normal y negated.

@@ -192,14 +192,14 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         let parts = far.take().unwrap_or_default();
         for (s, m) in parts.iter() {
             let mut m = m.clone();
-            super::far_lod::offset(&mut m, at);
+            super::far_lod::offset(*s, &mut m, at);
             far_meshes.push((*s, to_mesh(&m, true), m.indices.len() / 3));
         }
     }
     if let Some(at) = near_at {
         for (k, m) in l.geo.parts.iter_mut().enumerate() {
             if !Surface::ALL[k].is_glow() {
-                super::far_lod::offset(m, at);
+                super::far_lod::offset(Surface::ALL[k], m, at);
             }
         }
     }

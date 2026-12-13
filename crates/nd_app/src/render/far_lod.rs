@@ -276,13 +276,24 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
     (out, count)
 }
 
-/// Move a mesh's positions by `-at` (a chunk's base mesh placed at its
-/// cell's centre).
-pub(super) fn offset(m: &mut MeshData, at: Vec3) {
+/// Move a mesh of surface `s` by `-at` (a chunk's base mesh placed at its
+/// cell's centre). [r36-trees] (fix 3) Leaves and bark carry their
+/// plant's world x, z in the second UV set, which the foliage shader puts
+/// through the mesh's transform (`plant_of`): it moves with the positions,
+/// or every plant of a cell placed at its centre sat a cell centre away
+/// from its tree (its wind, autumn and cutaway taken from the wrong place).
+pub(super) fn offset(s: Surface, m: &mut MeshData, at: Vec3) {
     for p in m.positions.iter_mut() {
         p[0] -= at.x;
         p[1] -= at.y;
         p[2] -= at.z;
+    }
+    if matches!(s, Surface::Leaves | Surface::Bark) && !m.aux.is_empty() {
+        m.aux = m.aux_full();
+        for a in m.aux.iter_mut() {
+            a[0] -= at.x;
+            a[1] -= at.z;
+        }
     }
 }
 
@@ -308,7 +319,7 @@ fn merge(parts: &[FarParts], at: Vec3) -> Merged {
         if !tangents_ok[k] {
             m.tangents.clear();
         }
-        offset(&mut m, at);
+        offset(Surface::ALL[k], &mut m, at);
         let tris = m.indices.len() / 3;
         out.push((Surface::ALL[k], to_mesh(&m, true), tris));
     }
@@ -395,7 +406,14 @@ impl FarCells {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let r = range(true, switch_at(showing_far));
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, LodCell { cell: k, far: true }, r, DrawnTris(tris as u32)));
-            if weathered {
+            // [r36-trees] (fix 3) As every other spawner (`wants_twin`):
+            // leaves and bark carry their plant in the second UV set, not
+            // the weathering channel. Read as grime, a far cell's leaves
+            // got a weathering twin (the plain building material, its plant
+            // x, z as dirt and streaks): every park and lot tree past the
+            // switch (~900 m) drew as white or sky-coloured flecks (review
+            // r36-trees fix 2 re-review, the blocker).
+            if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
             cell.triangles += tris;

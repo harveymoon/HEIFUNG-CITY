@@ -407,11 +407,20 @@ fn range_drop(frag: vec2<f32>, level: i32, frame: u32) -> bool {
 // from the city view (review r36-trees round 2, A). Past that, a lower
 // cut lets each spray's blurred mip fill out into the solid clump a
 // distant crown is. (Derivatives: called before any discard.)
+// [r36-trees] (fix 3) Further out, where a whole card is a few pixels
+// (its 512-texel cell in the 6th to 8th mip: a park tree from ~400 m, any
+// tree in a far cell), the cut falls on to 0.03 and the card is drawn
+// near whole, an opaque patch of leaves: past the bands that hold a
+// crown's outer cards, its few base cards at 0.22 were faint dark specks
+// and a park of young trees all but vanished from 700 m out (review
+// r36-trees fix 2 re-review, the far parks). The atlas's empty texels
+// carry their leaves' colour, normal and shade (`atlas.py` push_pull), so
+// a whole card reads as leaves, not a grey square.
 fn leaf_cut(uv: vec2<f32>) -> f32 {
     let t = uv * vec2<f32>(2048.0, 1024.0);
     let d = max(dot(dpdx(t), dpdx(t)), dot(dpdy(t), dpdy(t)));
     let lod = 0.5 * log2(max(d, 1e-8));
-    return 0.5 - 0.28 * smoothstep(1.0, 4.5, lod);
+    return 0.5 - 0.28 * smoothstep(1.0, 4.5, lod) - 0.19 * smoothstep(5.5, 7.5, lod);
 }
 
 // An instanced tree's tint (its mesh tag), the autumn, on a leaf colour.
@@ -612,6 +621,20 @@ const PREPASS_SRC: &str = r#"
 #import bevy_pbr::pbr_bindings::material_indices
 #endif
 
+// [r36-trees] (fix 3) The frame the fade dithers take their noise from:
+// the main camera's (moving: TAA blends it), but a fixed one in a sun's
+// shadow cascade (an orthographic view). A shadow map has no TAA under
+// it: the moving noise made the leaf shadows in a band's fade shimmer
+// every frame (review r36-trees fix 2 re-review). (A spot or point
+// light's shadow view is a perspective one, but no lamp casts shadows
+// from the leaves' far bands.)
+fn dither_frame() -> u32 {
+    if view.clip_from_view[3][3] > 0.5 {
+        return 0u;
+    }
+    return globals.frame_count;
+}
+
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -686,6 +709,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 // [r36-trees] (fix 2) `pbr_prepass_functions::prepass_alpha_discard`
 // with the leaves' own cut (`leaf_cut`), so depth and shadows match the
 // main pass.
+// RE-CHECK ON EVERY BEVY UPGRADE: this copies Bevy 0.19.1's internal
+// prepass_alpha_discard (bevy_pbr/src/render/pbr_prepass_functions.wgsl),
+// including the bindless material-index layout (`material_indices`,
+// `material_array`, the mesh's bind-group slot). Only one of its two
+// paths runs on a given GPU; the test
+// `leaf_alpha_discard_compiles_with_and_without_bindless` checks both
+// against Bevy 0.19.1's declarations and fails when bevy_pbr's version
+// in Cargo.lock changes, so whoever upgrades looks here.
 fn leaf_alpha_discard(in: prepass_io::VertexOutput, cut: f32) {
 #ifdef MAY_DISCARD
 #ifdef VERTEX_UVS_A
@@ -728,7 +759,7 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     let cut = 0.5;
 #endif
-    if lod_drop(plant, in.position.xy, globals.frame_count) {
+    if lod_drop(plant, in.position.xy, dither_frame()) {
         discard;
     }
     if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
@@ -743,7 +774,7 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
     let uv_transform = pbr_bindings::material.uv_transform;
 #endif
 #ifdef VISIBILITY_RANGE_DITHER
-    if range_drop(in.position.xy, in.visibility_range_dither, globals.frame_count) {
+    if range_drop(in.position.xy, in.visibility_range_dither, dither_frame()) {
         discard;
     }
 #endif
@@ -798,11 +829,11 @@ fn fragment(in: prepass_io::VertexOutput) {
 #else
     let cut = 0.5;
 #endif
-    if lod_drop(plant, in.position.xy, globals.frame_count) {
+    if lod_drop(plant, in.position.xy, dither_frame()) {
         discard;
     }
 #ifdef VISIBILITY_RANGE_DITHER
-    if range_drop(in.position.xy, in.visibility_range_dither, globals.frame_count) {
+    if range_drop(in.position.xy, in.visibility_range_dither, dither_frame()) {
         discard;
     }
 #endif
@@ -865,6 +896,86 @@ mod tests {
                     assert!(a >= 140, "{cell:?}: alpha {a} at {px}, {py}");
                 }
             }
+        }
+    }
+
+    /// The WGSL between `start` and the next top-level `}` line.
+    fn wgsl_fn(src: &str, start: &str) -> String {
+        let i = src.find(start).expect("the function");
+        let end = src[i..].find("\n}\n").expect("its end") + i + 3;
+        src[i..end].to_string()
+    }
+
+    /// A small `#ifdef` / `#else` / `#endif` preprocessor (nested), as
+    /// Bevy's shader composer runs over these blocks.
+    fn preprocess(src: &str, defs: &[&str]) -> String {
+        let mut out = String::new();
+        let mut stack: Vec<(bool, bool)> = Vec::new(); // (parent on, this branch on)
+        for line in src.lines() {
+            let t = line.trim();
+            let on = stack.last().map_or(true, |s| s.0 && s.1);
+            if let Some(d) = t.strip_prefix("#ifdef ") {
+                stack.push((on, defs.contains(&d.split_whitespace().next().unwrap_or(""))));
+            } else if t.starts_with("#else") {
+                let s = stack.last_mut().expect("an #ifdef");
+                s.1 = !s.1;
+            } else if t.starts_with("#endif") {
+                stack.pop().expect("an #ifdef");
+            } else if on {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        assert!(stack.is_empty(), "balanced");
+        out
+    }
+
+    /// [r36-trees] (fix 3) The prepass's copy of Bevy's alpha test
+    /// (`leaf_alpha_discard`) compiles on both of its paths, bindless and
+    /// not, against Bevy 0.19.1's declarations of the material, its
+    /// bindless indices and the mesh's slot (only one path runs on a given
+    /// GPU). Bevy's version is pinned here: an upgrade fails this test, so
+    /// the copy is compared with the new `prepass_alpha_discard` (review
+    /// r36-trees fix 2 re-review).
+    #[test]
+    fn leaf_alpha_discard_compiles_with_and_without_bindless() {
+        let lock = include_str!("../../../../Cargo.lock");
+        let pbr = lock.split("[[package]]").find(|p| p.contains("name = \"bevy_pbr\"")).expect("bevy_pbr in Cargo.lock");
+        assert!(pbr.contains("version = \"0.19.1\""), "bevy_pbr changed: re-check `leaf_alpha_discard` (foliage.rs) against bevy_pbr's prepass_alpha_discard and these declarations, then move this pin");
+        let body = wgsl_fn(PREPASS_SRC, "fn leaf_alpha_discard(").replace("pbr_bindings::", "").replace("pbr_types::", "").replace("prepass_io::", "");
+        // (Bevy 0.19.1: pbr_types.wgsl, pbr_bindings.wgsl, mesh_types.wgsl,
+        // the fields used.)
+        let common = r#"
+struct StandardMaterial { base_color: vec4<f32>, uv_transform: mat3x3<f32>, flags: u32, alpha_cutoff: f32 }
+const STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT: u32 = 1u;
+const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS: u32 = 3758096384u;
+const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK: u32 = 536870912u;
+struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) instance_index: u32 }
+struct Mesh { material_and_lightmap_bind_group_slot: u32 }
+struct View { mip_bias: f32 }
+@group(0) @binding(0) var<uniform> view: View;
+@group(1) @binding(0) var<storage> mesh: array<Mesh>;
+"#;
+        let bindless = r#"
+struct StandardMaterialBindings { material: u32, base_color_texture: u32, base_color_sampler: u32 }
+@group(2) @binding(0) var<storage> material_indices: array<StandardMaterialBindings>;
+@group(2) @binding(10) var<storage> material_array: array<StandardMaterial>;
+@group(3) @binding(0) var bindless_textures_2d: binding_array<texture_2d<f32>>;
+@group(3) @binding(1) var bindless_samplers_filtering: binding_array<sampler>;
+"#;
+        let plain = r#"
+@group(2) @binding(0) var<uniform> material: StandardMaterial;
+@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
+@group(2) @binding(2) var base_color_sampler: sampler;
+"#;
+        for with in [true, false] {
+            let mut defs = vec!["MAY_DISCARD", "VERTEX_UVS_A"];
+            if with {
+                defs.push("BINDLESS");
+            }
+            let src = format!("{common}{}{}\n@fragment fn main(in: VertexOutput) {{ leaf_alpha_discard(in, 0.3); }}\n", if with { bindless } else { plain }, preprocess(&body, &defs));
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("bindless {with}: {}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("bindless {with}: {e:?}"));
         }
     }
 
