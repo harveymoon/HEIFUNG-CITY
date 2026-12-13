@@ -172,15 +172,10 @@ pub fn choice_note(key: &str) -> &'static str {
 }
 
 /// The player's commercial sub-zone over an area: newer entries win.
-/// `sub: None` hands the area back to the city ("auto") over an older one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CommercialBias {
-    pub polygon: Vec<glam::Vec2>,
-    pub sub: Option<CommercialSub>,
-}
-
-/// The most area biases kept; the oldest go first.
-pub const MAX_COMMERCIAL_BIASES: usize = 256;
+/// `kind: None` hands the area back to the city ("auto") over an older one.
+/// [r37-econ] (audit item 94) The shared store (`crate::area_bias`; an old
+/// save's `sub` loads as `kind`).
+pub type CommercialBias = crate::area_bias::AreaBias<CommercialSub>;
 
 /// What the city weighs when it picks a sub-zone for a lot on auto.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

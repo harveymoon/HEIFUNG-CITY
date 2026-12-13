@@ -223,11 +223,8 @@ pub const STRIP_MINE_MIN_AREA: f32 = 1500.0;
 
 /// The player's industry sub-zone over an area: newer entries win. `kind:
 /// None` hands the area back to the ground over an older bias.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct IndustryBias {
-    pub polygon: Vec<glam::Vec2>,
-    pub kind: Option<IndustryKind>,
-}
+/// [r37-econ] (audit item 94) The shared store (`crate::area_bias`).
+pub type IndustryBias = crate::area_bias::AreaBias<IndustryKind>;
 
 /// Everything a lot's industry choice weighs. Proximities are `0..1`
 /// (1 on the spot, 0 out of reach).

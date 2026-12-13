@@ -3,13 +3,13 @@
 //! pick for lots on auto, and the demand per sub-zone for the panels.
 
 use super::*;
-use crate::commercial::{AutoSite, CommercialBias, CommercialSub, HOMES_REACH, MAX_COMMERCIAL_BIASES};
+use crate::commercial::{AutoSite, CommercialSub, HOMES_REACH};
 
 impl World {
     /// The commercial sub-zone set over `p`: `Some(Some(sub))` a sub-zone,
     /// `Some(None)` "auto" over an older one, `None` nothing set (auto).
     pub fn commercial_bias_at(&self, p: Vec2) -> Option<Option<CommercialSub>> {
-        self.commercial_bias.iter().rev().find(|b| b.polygon.len() >= 3 && point_in_polygon(p, &b.polygon)).map(|b| b.sub)
+        crate::area_bias::bias_at(&self.commercial_bias, p)
     }
 
     /// Set (or with `None` hand back to the city) the commercial sub-zone
@@ -23,11 +23,7 @@ impl World {
         if sub == Some(CommercialSub::Leisure) {
             return Err("leisure is zoned (land use leisure), not set over the ground".into());
         }
-        self.commercial_bias.push(CommercialBias { polygon, sub });
-        if self.commercial_bias.len() > MAX_COMMERCIAL_BIASES {
-            let extra = self.commercial_bias.len() - MAX_COMMERCIAL_BIASES;
-            self.commercial_bias.drain(..extra);
-        }
+        crate::area_bias::push_bias(&mut self.commercial_bias, polygon, sub);
         Ok(())
     }
 

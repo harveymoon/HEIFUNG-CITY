@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::ground::{self, GroundSample};
-use crate::industry::{self, IndustryBias, IndustryKind, IndustrySite};
+use crate::industry::{self, IndustryKind, IndustrySite};
 use crate::ports::PortKind;
 use crate::story_defs::IndustryPolicy;
 use crate::vehicle::VehicleModel;
@@ -42,8 +42,6 @@ pub const HANDLING_PER_JOB_HOUR: f32 = 2.0;
 pub const BAY_FEE_PER_HOUR: f32 = 0.5;
 /// Contamination this strong takes this much land value (and scales down).
 pub const CONTAMINATION_VALUE_PENALTY: f32 = 0.6;
-/// The most area biases kept; the oldest go first.
-pub const MAX_INDUSTRY_BIASES: usize = 256;
 
 /// Where the player sets an industry bias: one lot, or an area.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,11 +109,7 @@ impl World {
     /// The bias covering `p`: `Some(Some(kind))` forces a kind, `Some(None)`
     /// says "let the ground decide" over an older bias, `None` no bias.
     pub fn industry_bias_at(&self, p: Vec2) -> Option<Option<IndustryKind>> {
-        self.industry_bias
-            .iter()
-            .rev()
-            .find(|b| b.polygon.len() >= 3 && point_in_polygon(p, &b.polygon))
-            .map(|b| b.kind)
+        crate::area_bias::bias_at(&self.industry_bias, p)
             // [districts] a district's industry policy, under any drawn bias
             // [r25-stories] (a painted district's only: the city story's
             // dial does not turn every works in the city to its trade, as
@@ -137,11 +131,7 @@ impl World {
         if polygon.len() < 3 {
             return Err("an industry area needs at least three corners".into());
         }
-        self.industry_bias.push(IndustryBias { polygon: polygon.clone(), kind });
-        if self.industry_bias.len() > MAX_INDUSTRY_BIASES {
-            let extra = self.industry_bias.len() - MAX_INDUSTRY_BIASES;
-            self.industry_bias.drain(..extra);
-        }
+        crate::area_bias::push_bias(&mut self.industry_bias, polygon.clone(), kind);
         let Some(kind) = kind else { return Ok(0) };
         let ids: Vec<BuildingId> = self
             .buildings
