@@ -734,7 +734,7 @@ impl World {
             m.avg_price.insert(r, if n > 0 { sum / n as f32 } else { r.base_price() });
             m.stock.insert(r, stock);
         }
-        m.hungry = self.citizens.values().filter(|c| c.satiety < 0.3).count() as u32;
+        m.hungry = self.citizens.values().filter(|c| c.satiety < super::food_need::HUNGRY_NOW).count() as u32;
     }
 
     /// Every hour: people sleep at home or tire; satiety drains (slower

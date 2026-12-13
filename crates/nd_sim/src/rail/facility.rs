@@ -13,6 +13,28 @@ pub enum RailFacility {
 }
 
 impl RailFacility {
+    pub const ALL: [RailFacility; 3] = [RailFacility::Station, RailFacility::FreightYard, RailFacility::Central];
+
+    /// [r37-app] (audit 11) The one key the remote API, the tools and
+    /// `Placeable::parse` use for it.
+    pub fn key(self) -> &'static str {
+        match self {
+            RailFacility::Station => "station",
+            RailFacility::FreightYard => "freight_yard",
+            RailFacility::Central => "central_station",
+        }
+    }
+
+    /// [r37-app] (audit 11) The key back, with its aliases.
+    pub fn from_key(s: &str) -> Option<RailFacility> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "station" => Some(RailFacility::Station),
+            "freight_yard" | "yard" => Some(RailFacility::FreightYard),
+            "central_station" | "central" | "main_station" => Some(RailFacility::Central),
+            _ => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             RailFacility::Station => "railway station",

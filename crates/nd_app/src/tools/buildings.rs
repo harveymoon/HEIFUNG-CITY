@@ -48,8 +48,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             let what = tools.build_item();
             // [tolls] A toll booth goes across the road, not on a lot.
             if let nd_sim::Placeable::Toll(size) = what {
+                let before = sim.world.economy.treasury;
                 tools.status = match sim.world.place_toll(p, size) {
-                    Ok(_) => format!("{} built for {:.0}; {:.0}/day to run. Toll {:.1} a car (set it in City Data, Economy, Taxes).", what.label(), what.cost(), what.upkeep(), size.default_price()),
+                    Ok(id) => toll_note(&sim.world, id, before - sim.world.economy.treasury),
                     Err(e) => format!("Cannot build: {e}."),
                 };
                 return;
@@ -58,37 +59,16 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             tools.status = match sim.world.place_building(what, p) {
                 Ok(id) => {
                     *selection = Selection::Building(id);
-                    // [clarity] Solar and wind are sized to their lot;
-                    // [plant-groups] the price is what was paid.
                     let paid = before - sim.world.economy.treasury;
-                    let note = match sim.world.buildings.get(id).filter(|b| b.plant.is_some()) {
-                        // [dams] (H1) A hydro plant: now its wall.
-                        Some(b) if b.plant == Some(nd_sim::PowerPlantKind::Hydro) => {
-                            let s = format!("{} built for {:.0}. Now its dam: click the bank by the plant, then the far bank (Esc: later).", b.name, paid);
-                            sim.world.await_dam_wall(id);
-                            tools.dam = Some(super::DamStep { plant: id, a: None });
-                            s
-                        }
-                        Some(b) => {
-                            let mut s = format!("{} built: {:.1} MW for {:.0}; {:.0}/day to run.", what.label(), sim.world.plant_capacity_mw(b), paid, sim.world.plant_upkeep(b));
-                            if let Some(g) = sim.world.plant_group_of(id) {
-                                let mw: f32 = g.members.iter().filter_map(|m| sim.world.buildings.get(*m)).map(|m| sim.world.plant_capacity_mw(m)).sum();
-                                s += &format!(" Part of {}: {} lots, {:.0} MW.", g.name, g.members.len(), mw);
-                            }
-                            s
-                        }
-                        // [dock-access] A dock or station off the roads says so.
-                        // (D7) Joined by a footpath only: what works and what needs a road.
-                        None if sim.world.road_access(id) == Some(false) => match sim.world.access_problem(id).or_else(|| sim.world.access_note(id)) {
-                            Some(why) if sim.world.footpath_only(id) == Some(true) => format!("{} built for {:.0}. It is {why}.", what.label(), paid),
-                            _ => format!("{} built for {:.0}. Not connected to the road network yet: draw a road to the marked end of its street stub.", what.label(), paid),
-                        },
-                        // [airport] Its forecourt road needs joining to the city.
-                        None if sim.world.airports.by_building(id).is_some_and(|(_, a)| !a.road_connected) => format!("{} built for {:.0}. Not connected to the road network yet: draw a road to its forecourt road.", what.label(), paid),
-                        None => format!("{} built for {:.0}; {:.0}/day to run.", what.label(), paid, what.upkeep()),
-                    };
-                    // [r19-qa2] A site, not built yet ([r19-civic]).
-                    site_note(&sim.world, id, note)
+                    // [dams] (H1) A hydro plant: now its wall.
+                    if sim.world.buildings.get(id).is_some_and(|b| b.plant == Some(nd_sim::PowerPlantKind::Hydro)) {
+                        let name = sim.world.buildings[id].name.clone();
+                        sim.world.await_dam_wall(id);
+                        tools.dam = Some(super::DamStep { plant: id, a: None });
+                        site_note(&sim.world, id, format!("{name} built for {paid:.0}. Now its dam: click the bank by the plant, then the far bank (Esc: later)."))
+                    } else {
+                        placed_note(&sim.world, what, id, paid)
+                    }
                 }
                 Err(e) => format!("Cannot build: {e}."),
             };
@@ -477,6 +457,53 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
 
 /// [r19-qa2] A placed city building starts as a building site
 /// ([r19-civic]): its status says so, not "built".
+/// [r37-app] (audit 11) What placing `what` as building `id` for `paid`
+/// says, the one wording the Build tool and the remote `place` share: a
+/// plant's MW and its park, a dock or station off the roads, an airport's
+/// forecourt, then the building-site note.
+pub(crate) fn placed_note(w: &nd_sim::World, what: nd_sim::Placeable, id: nd_sim::BuildingId, paid: f32) -> String {
+    let note = match w.buildings.get(id).filter(|b| b.plant.is_some()) {
+        // [clarity] Solar and wind are sized to their lot; [plant-groups]
+        // the price is what was paid.
+        Some(b) => {
+            let mut s = format!("{} built: {:.1} MW for {:.0}; {:.0}/day to run.", what.label(), w.plant_capacity_mw(b), paid, w.plant_upkeep(b));
+            if let Some(g) = w.plant_group_of(id) {
+                let mw: f32 = g.members.iter().filter_map(|m| w.buildings.get(*m)).map(|m| w.plant_capacity_mw(m)).sum();
+                s += &format!(" Part of {}: {} lots, {:.0} MW.", g.name, g.members.len(), mw);
+            }
+            s
+        }
+        // [dock-access] A dock or station off the roads says so.
+        // (D7) Joined by a footpath only: what works and what needs a road.
+        None if w.road_access(id) == Some(false) => match w.access_problem(id).or_else(|| w.access_note(id)) {
+            Some(why) if w.footpath_only(id) == Some(true) => format!("{} built for {:.0}. It is {why}.", what.label(), paid),
+            _ => format!("{} built for {:.0}. Not connected to the road network yet: draw a road to the marked end of its street stub.", what.label(), paid),
+        },
+        // [airport] Its forecourt road needs joining to the city.
+        None if w.airports.by_building(id).is_some_and(|(_, a)| !a.road_connected) => format!("{} built for {:.0}. Not connected to the road network yet: draw a road to its forecourt road.", what.label(), paid),
+        None => format!("{} built for {:.0}; {:.0}/day to run.", what.label(), paid, what.upkeep()),
+    };
+    // [r19-qa2] A site, not built yet ([r19-civic]).
+    site_note(w, id, note)
+}
+
+/// [r37-app] (audit 11) What placing toll booth `id` for `paid` says, for
+/// the tool and the remote API: priced by the lanes of its road
+/// ([toll-fit]), so the figures are the booth's own, never a flat list price.
+pub(crate) fn toll_note(w: &nd_sim::World, id: u32, paid: f32) -> String {
+    match w.tolls.get(id) {
+        Some(b) => format!(
+            "{} across {} lanes built for {:.0}; {:.0}/day to run. Toll {:.1} a car, lorries double (set it in City Data, Economy, Taxes).",
+            b.size.label(),
+            b.paid_lanes,
+            paid,
+            b.upkeep_per_day(),
+            b.price
+        ),
+        None => format!("toll booth built for {paid:.0}"),
+    }
+}
+
 pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: String) -> String {
     match world.buildings.get(id).and_then(|b| b.construction.as_ref()) {
         Some(c) => {
@@ -492,5 +519,24 @@ pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: Str
             format!("{} Opens in about {:.1} days of work{slow} (Rush in the inspector).{held}", note.replacen(" built", " ordered, now a building site", 1), days)
         }
         None => note,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nd_sim::{Vec2, World, WorldConfig};
+
+    /// [r37-app] (audit 11) The tool and the remote API word a toll by what
+    /// was paid on its road: a four-lane booth says 6,500 and 105 a day,
+    /// not the old flat 4,000 and 60.
+    #[test]
+    fn a_toll_note_quotes_its_own_road() {
+        let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() });
+        w.economy.treasury = 100_000.0;
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+        let before = w.economy.treasury;
+        let id = w.place_toll(Vec2::ZERO, nd_sim::tolls::TollSize::Booth).unwrap();
+        let note = super::toll_note(&w, id, before - w.economy.treasury);
+        assert!(note.contains("across 4 lanes built for 6500; 105/day"), "{note}");
     }
 }

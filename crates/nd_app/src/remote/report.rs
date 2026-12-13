@@ -21,30 +21,26 @@ use nd_sim::transit::TransitLeg;
 use nd_sim::{Activity, Building, BuildingId, BusinessKind, LandUse, Resource, Tier, TrainKind, Vec2 as SVec2, World};
 use serde_json::{json, Map, Value};
 
-use super::view::{building_name, key_str, plant_name, rail_name, round, tier_key, v2};
+use super::view::{building_name, key_str, plant_name, round, tier_key, v2};
 
 // ── thresholds ──────────────────────────────────────────────────────────────
 //
 // Named so a reader of the docs and of a reply can tell what "hungry" or
 // "stuck" means; they mirror the sim's own cut-offs where it has one.
 
-/// Satiety below which a citizen counts as hungry (the sim's market stats
-/// use the same cut).
-pub const HUNGRY_SATIETY: f32 = 0.3;
-/// Days without a proper meal that make an alert urgent: at four the sim
-/// sends the citizen away.
-pub const STARVING_DAYS: u8 = 2;
+/// [r37-app] (audit 27) The sim's own cut-offs, named here for the docs
+/// and replies: hungry under `HUNGRY_SATIETY`, starving from
+/// `STARVING_DAYS` nights, unpowered under `UNPOWERED_BELOW`, rent stress
+/// over `RENT_STRESS_SHARE` of income (the sim's trigger for moving out).
+pub use nd_sim::power::UNPOWERED_BELOW;
+pub use nd_sim::world::food_need::{HUNGRY_NOW as HUNGRY_SATIETY, STARVING_DAYS};
+pub use nd_sim::world::RENT_STRESS_SHARE;
 /// A food seller below this staffing share is flagged.
 pub const FOOD_SELLER_MIN_STAFFING: f32 = 0.5;
 /// Units of its retail output under which a food seller counts as empty.
 pub const FOOD_STOCK_EMPTY: f32 = 1.0;
-/// A building with less than this share of its power counts as unpowered
-/// (the sim's own threshold for `unpowered_buildings`).
-pub const UNPOWERED_BELOW: f32 = 0.6;
-/// Rent above this share of income is a burden; above the second it is
-/// stress, the sim's trigger for moving out.
+/// Rent above this share of income is a burden (under the stress share).
 pub const RENT_BURDEN_SHARE: f32 = 0.3;
-pub const RENT_STRESS_SHARE: f32 = 0.5;
 /// A vehicle slower than this (m/s) counts as stopped.
 pub const STUCK_SPEED: f32 = 0.5;
 /// A vehicle in traffic that has stood still for this many seconds of sim
@@ -56,8 +52,6 @@ pub const STUCK_SPEED: f32 = 0.5;
 pub const STUCK_STALL_S: f32 = 180.0;
 /// Demand (0..1) at which vacant lots of that land use are worth flagging.
 pub const HIGH_DEMAND: f32 = 0.6;
-/// Unemployment share that makes an alert.
-pub const UNEMPLOYMENT_ALERT: f32 = 0.15;
 /// A resource whose average price is this many times its base is scarce.
 pub const SCARCE_PRICE_RATIO: f32 = 1.3;
 /// Memories newer than this many ticks count as "recent".
@@ -931,7 +925,7 @@ fn services(w: &World) -> Value {
         .filter_map(|(id, b)| b.rail.as_ref().map(|l| (id, b, l)))
         .map(|(id, b, l)| {
             json!({
-                "id": key_str(id), "name": b.name, "kind": rail_name(l.kind), "rail_connected": l.rail_connected, "road_connected": l.road_connected,
+                "id": key_str(id), "name": b.name, "kind": l.kind.key(), "rail_connected": l.rail_connected, "road_connected": l.road_connected,
                 "works": l.works() && !b.is_derelict(), "waiting_passengers": station_waiting.get(&id).copied().unwrap_or(0),
                 "inbound_units": round(w.rail.orders_for(id).1), "aboard_units": round(w.rail.aboard_for(id)), "outbound_units": round(b.rail_outbound), "pos": building_pos(w, b).map_or(Value::Null, v2),
             })
@@ -1354,7 +1348,8 @@ pub fn alerts(w: &World) -> Vec<Alert> {
         let at = building_pos(w, b);
         if b.construction.is_none() {
             if let Some(z) = &b.business() {
-                let food = matches!(z.kind, BusinessKind::Grocery | BusinessKind::Bakery | BusinessKind::Cafe);
+                // [r37-app] (audit 27) The sim's food sellers, kitchens too.
+                let food = nd_sim::world::food_need::sells_food(z.kind);
                 if z.closed {
                     closed.add_id(id, at);
                 } else {
@@ -1464,7 +1459,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     starving.message = format!("{} citizens have gone {STARVING_DAYS}+ days without a proper meal", starving.count);
     unhoused.message = format!("{} citizens have no home ({} more immigrants waiting, {} homes free)", unhoused.count, e.waiting_immigrants, e.homes_free);
     rent.message = format!("{} residents pay more than {:.0}% of their income in rent", rent.count, RENT_STRESS_SHARE * 100.0);
-    food_staff.message = format!("{} open groceries/bakeries are below {:.0}% staffing", food_staff.count, FOOD_SELLER_MIN_STAFFING * 100.0);
+    food_staff.message = format!("{} open food sellers (groceries, bakeries, cafés, kitchens) are below {:.0}% staffing", food_staff.count, FOOD_SELLER_MIN_STAFFING * 100.0);
     food_empty.message = format!("{} open groceries/bakeries have nothing to sell", food_empty.count);
     closed.message = format!("{} businesses are closed ({} closures in total)", closed.count, e.market.closed_total);
     let open_businesses = w.buildings.values().filter(|b| b.construction.is_none() && b.business().is_some_and(|z| !z.closed)).count();
@@ -1556,11 +1551,10 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     uncovered.extend(out_of_town_alerts(w));
     let mut out = vec![fires, hungry, starving, unhoused, rent, food_staff, food_empty, closed, broke, unpowered, crowded, rail_broken, dock_off, route_broken, no_buses, fleet_short, sites_cut, sites, stuck, rings_over, derelict, vacant_demand];
     // City-wide conditions with no single place.
-    // Only working-age adults look for work: children and retirees are not
-    // unemployed.
-    let adults = w.citizens.values().filter(|c| c.can_work()).count();
-    let unemployed = w.citizens.values().filter(|c| c.can_work() && c.work.is_none()).count();
-    if adults > 0 && unemployed as f32 / adults as f32 >= UNEMPLOYMENT_ALERT {
+    // [r37-app] (audit 27) The sim's own figure: working-age adults (not
+    // children, retirees or builders away on out-of-town sites).
+    let (adults, unemployed) = (e.working_age as usize, e.unemployed as usize);
+    if adults > 0 && e.unemployment_share() > nd_sim::Economy::HIGH_UNEMPLOYMENT {
         let mut a = Alert::new("high_unemployment", 2, "zone commercial or industrial; the jobs free figure shows whether jobs exist but are out of reach");
         a.count = unemployed;
         a.message = format!("{:.0}% of working-age adults have no job ({unemployed} of {adults}; {} jobs free)", unemployed as f32 / adults as f32 * 100.0, e.jobs_free);
@@ -1996,4 +1990,23 @@ fn stress_summary(w: &nd_sim::World) -> serde_json::Value {
         "left_town_over_stress_households": w.liveability.left_by.get(nd_sim::world::LiveFactor::Stress.index()).copied().unwrap_or(0),
         "history_mean_by_day": s.history.iter().map(|x| r3(*x)).collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use nd_sim::{World, WorldConfig};
+
+    /// [r37-app] (audit 27) The unemployment alert reads the sim's own
+    /// figure and cut-off (`Economy::unemployment_share`,
+    /// `Economy::HIGH_UNEMPLOYMENT`), not a recount with its own threshold.
+    #[test]
+    fn the_unemployment_alert_is_the_sims_figure() {
+        let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() });
+        let fires = |w: &World| super::alerts(w).iter().any(|a| a.kind == "high_unemployment");
+        w.economy.working_age = 100;
+        w.economy.unemployed = 12;
+        assert!(fires(&w), "12% is over the sim's 10%, though no citizen is counted");
+        w.economy.unemployed = 9;
+        assert!(!fires(&w));
+    }
 }

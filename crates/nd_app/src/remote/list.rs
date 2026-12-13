@@ -14,7 +14,7 @@ use nd_sim::{Activity, World};
 use serde_json::{json, Map, Value};
 
 use super::report::{building_pos, lu_key, route_length, UNPOWERED_BELOW};
-use super::view::{key_str, opt_key, plant_name, rail_name, round, v2};
+use super::view::{key_str, opt_key, plant_name, round, v2};
 
 pub const WHATS: &[&str] = &["businesses", "buildings", "citizens", "lots", "routes", "plants", "facilities"];
 pub const DEFAULT_LIMIT: usize = 50;
@@ -70,7 +70,7 @@ fn lazy_rows<'a>(w: &'a World, what: &str) -> Result<Vec<Row<'a>>, String> {
                         "rent": round(b.rent), "land_value": round(b.land_value), "condition": round(b.condition), "powered": round(b.powered),
                         "unpowered": b.powered < UNPOWERED_BELOW && nd_sim::power::demand_mw(b) > 0.0, "under_construction": b.construction.is_some(),
                         "business": b.business().map(|z| z.kind.label()), "closed": b.business().is_some_and(|z| z.closed),
-                        "plant": b.plant.map(plant_name), "depot": b.depot, "rail": b.rail.as_ref().map(|r| rail_name(r.kind)),
+                        "plant": b.plant.map(plant_name), "depot": b.depot, "rail": b.rail.as_ref().map(|r| r.kind.key()),
                         "dilapidated": b.is_derelict(), "built_day": b.built_tick / 1440 + 1, "lot": key_str(b.lot), "pos": pos(b),
                         "tenants": w.tenants_of(id).len(), "units_vacant": b.vacant_units(),
                     })
@@ -153,7 +153,7 @@ fn lazy_rows<'a>(w: &'a World, what: &str) -> Result<Vec<Row<'a>>, String> {
             .map(|(id, b, l)| -> Row<'a> {
                 Box::new(move || {
                     json!({
-                        "id": key_str(id), "name": b.name, "kind": rail_name(l.kind), "rail_connected": l.rail_connected, "road_connected": l.road_connected,
+                        "id": key_str(id), "name": b.name, "kind": l.kind.key(), "rail_connected": l.rail_connected, "road_connected": l.road_connected,
                         "works": l.works() && !b.is_derelict(), "inbound_units": round(w.rail.orders_for(id).1), "aboard_units": round(w.rail.aboard_for(id)),
                         "outbound_units": round(b.rail_outbound), "workers": b.workers.len(), "jobs": b.jobs, "dilapidated": b.is_derelict(), "pos": pos(b),
                     })
