@@ -3,6 +3,7 @@
 //! tidal caissons and the hot spots' vents.
 
 use super::*;
+use crate::buildings::parts::rock_world;
 
 /// A deck's section: slab depth, and the rail and parapet wall along each
 /// edge (heights over the deck's datum).
