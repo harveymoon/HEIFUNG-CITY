@@ -1410,6 +1410,12 @@ impl Building {
     }
 
     /// Fraction of jobs filled.
+    /// [r37-econ] (audit item 63) Staffed at least `share` (a building with
+    /// no posts counts as staffed).
+    pub fn staffed_at(&self, share: f32) -> bool {
+        self.jobs == 0 || self.staffing() >= share
+    }
+
     pub fn staffing(&self) -> f32 {
         if self.jobs == 0 {
             0.0

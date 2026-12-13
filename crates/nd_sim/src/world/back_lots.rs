@@ -288,11 +288,6 @@ impl World {
         }
     }
 
-    /// Its last [`BACK_LOT_BOOK_DAYS`] closed days: revenue, spend.
-    fn back_week(z: &crate::market::Business) -> (f32, f32) {
-        z.books.iter().rev().take(BACK_LOT_BOOK_DAYS).fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend))
-    }
-
     /// Busy and short of room, on a week's books: open a week, took a
     /// tenth more than it paid out over it, mostly staffed. (The estate's
     /// `wants_to_expand` needs each of the last three days 10% up, which
@@ -303,8 +298,7 @@ impl World {
         if z.closed || !b.operating() || b.is_derelict() || (z.days_open as usize) < BACK_LOT_BOOK_DAYS || z.books.len() < BACK_LOT_BOOK_DAYS {
             return false;
         }
-        let (rev, spend) = Self::back_week(z);
-        rev > 0.0 && rev >= spend * 1.1 && b.jobs > 0 && b.staffing() >= 0.7
+        z.trading(BACK_LOT_BOOK_DAYS, 1.1, false) && b.jobs > 0 && b.staffed_at(0.7)
     }
 
     /// The floor area of the wing that fits back plot `lid` for the
@@ -379,8 +373,7 @@ impl World {
         if z.days_open < BACK_LOT_MIN_DAYS || z.books.len() < 3 {
             return Some(format!("it has been open under {BACK_LOT_MIN_DAYS} days"));
         }
-        let (rev, spend) = Self::back_week(z);
-        if rev < spend {
+        if !z.trading(z.books.len().min(BACK_LOT_BOOK_DAYS), 1.0, false) {
             return Some(format!("it lost money over its last {} days", z.books.len().min(BACK_LOT_BOOK_DAYS)));
         }
         // An office's or hall's garden is its landlord's to buy.

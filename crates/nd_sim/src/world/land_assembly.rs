@@ -194,22 +194,15 @@ impl World {
         if z.closed || !b.operating() || b.is_derelict() || z.days_open < SITE_MIN_DAYS || z.books.len() < 3 {
             return false;
         }
-        if b.jobs > 0 && b.staffing() < 0.6 {
+        if !b.staffed_at(0.6) {
             return false;
         }
-        if crate::estate::is_farm(z.kind) {
-            // [r26-backlots] A farm is judged on a week's books, not each of
-            // the last three days: one slack day (a feed bill, a wage day)
-            // kept sound farms from ever growing.
-            let (rev, spend) = z.books.iter().rev().take(7).fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend));
-            if rev < spend {
-                return false;
-            }
-        } else {
-            let last = &z.books[z.books.len() - 3..];
-            if !last.iter().all(|d| d.revenue >= d.spend) {
-                return false;
-            }
+        // [r26-backlots] A farm is judged on a week's books, not each of
+        // the last three days: one slack day (a feed bill, a wage day) kept
+        // sound farms from ever growing.
+        let paying = if crate::estate::is_farm(z.kind) { z.trading(7, 1.0, false) } else { z.trading(3, 1.0, true) };
+        if !paying {
+            return false;
         }
         self.economy.cover_of(z.kind).is_none_or(|c| c >= SITE_MIN_COVER) && z.money >= 400.0
     }

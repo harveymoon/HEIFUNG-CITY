@@ -137,6 +137,26 @@ impl Business {
         }
     }
 
+    /// [r37-econ] (audit item 63) Trading well, the one reading: over its
+    /// last `window` closed days it took something, and at least `margin`
+    /// times what it paid out, on each of those days (`each_day`) or over
+    /// the window as a whole (one restocking day does not spoil a good
+    /// week). False with fewer than `window` days on its books. Each caller
+    /// keeps its own window and margin.
+    pub fn trading(&self, window: usize, margin: f32, each_day: bool) -> bool {
+        if window == 0 || self.books.len() < window {
+            return false;
+        }
+        let last = &self.books[self.books.len() - window..];
+        let well = |rev: f32, spend: f32| rev > 0.0 && rev >= spend * margin;
+        if each_day {
+            last.iter().all(|d| well(d.revenue, d.spend))
+        } else {
+            let (rev, spend) = last.iter().fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend));
+            well(rev, spend)
+        }
+    }
+
     /// [economy] Days of the last `n` closed that took less than they paid out.
     pub fn losing_days(&self, n: usize) -> usize {
         self.books.iter().rev().take(n).filter(|d| d.revenue < d.spend).count()
@@ -267,4 +287,25 @@ fn is_zero_u16(v: &u16) -> bool {
 
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
+}
+
+#[cfg(test)]
+mod trading_tests {
+    use super::*;
+
+    /// [r37-econ] (audit item 63) The one "trading well" reading: each day
+    /// or over the window, a margin, and too few days is not trading.
+    #[test]
+    fn trading_reads_the_books_one_way() {
+        let mut z = Business::new(BusinessKind::Grocery, 2);
+        let day = |revenue: f32, spend: f32| DayBook { revenue, spend };
+        z.books = vec![day(120.0, 100.0), day(80.0, 100.0), day(130.0, 100.0)];
+        assert!(!z.trading(3, 1.0, true), "one restocking day spoils each-day");
+        assert!(z.trading(3, 1.0, false), "the week as a whole pays");
+        assert!(!z.trading(3, 1.2, false), "but not by a fifth");
+        assert!(!z.trading(4, 1.0, false), "too few days on its books");
+        assert!(z.trading(1, 1.3, true), "the last day alone");
+        z.books = vec![day(0.0, 0.0); 3];
+        assert!(!z.trading(3, 1.0, false) && !z.trading(3, 1.0, true), "no takings is not trading");
+    }
 }

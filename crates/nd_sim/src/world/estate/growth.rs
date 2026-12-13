@@ -630,13 +630,10 @@ impl World {
         if z.wants_expand && !z.closed && b.operating() {
             return true;
         }
-        if z.closed || !b.operating() || b.is_derelict() || z.days_open < 6 || z.books.len() < 3 {
+        if z.closed || !b.operating() || b.is_derelict() || z.days_open < 6 {
             return false;
         }
-        let last = &z.books[z.books.len() - 3..];
-        let paying = last.iter().all(|d| d.revenue > d.spend * 1.1 && d.revenue > 0.0);
-        let staffed = b.jobs == 0 || b.staffing() >= 0.7;
-        paying && staffed && z.money >= 400.0 + 60.0 * b.jobs as f32
+        z.trading(3, 1.1, true) && b.staffed_at(0.7) && z.money >= 400.0 + 60.0 * b.jobs as f32
     }
 
     /// Successful firms grow, two a day at most: branch kinds open a
