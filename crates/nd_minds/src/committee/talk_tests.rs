@@ -244,7 +244,9 @@ fn chat_with(w: &mut World, id: CitizenId, reply: &'static str) -> nd_sim::talk:
 #[test]
 fn a_chat_can_send_them_home_through_the_normal_trip_code() {
     let mut w = grown().clone();
-    let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.inside.is_some() && c.inside != c.home && matches!(c.activity, nd_sim::Activity::Working | nd_sim::Activity::Visiting(_))).map(|(id, _)| id).expect("someone out");
+    // [r37-people] (audit #9) Not someone held elsewhere (a lorry driver
+    // at the wheel is "working" but cannot be talked into anything).
+    let id = w.citizens.iter().find(|(id, c)| c.home.is_some() && c.inside.is_some() && c.inside != c.home && matches!(c.activity, nd_sim::Activity::Working | nd_sim::Activity::Visiting(_)) && w.held(*id).is_none()).map(|(id, _)| id).expect("someone out");
     let req = talk_request(&w, id, "Why not head home?", &[], 300).unwrap();
     let sys = system_prompt(&req);
     assert!(sys.contains("Things you could do right now") && sys.contains("go_home: head home"), "offered: {sys}");
@@ -264,7 +266,7 @@ fn a_chat_can_send_them_home_through_the_normal_trip_code() {
 #[test]
 fn a_chat_cannot_make_them_do_what_was_not_offered() {
     let mut w = grown().clone();
-    let id = w.citizens.iter().find(|(_, c)| !c.owns_car && c.home.is_some() && c.inside.is_some()).map(|(id, _)| id).expect("someone without a car");
+    let id = w.citizens.iter().find(|(id, c)| !c.owns_car && c.home.is_some() && c.inside.is_some() && w.held(*id).is_none()).map(|(id, _)| id).expect("someone without a car");
     let mems = w.citizens[id].memories.len();
     let line = chat_with(&mut w, id, "Fine.\nACTION: drive | why not");
     assert_eq!(line.action, None, "no car: drive was not offered");
