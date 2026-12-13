@@ -707,7 +707,8 @@ impl World {
         // [berthing] And by sea: onto the quay for the next freighter's
         // crane (what it loads; a show of the trade, the money is paid).
         if shipped > 0.0 && !self.ports.working(crate::ports::PortKind::ShippingPort).is_empty() {
-            self.ports.outbound = (self.ports.outbound + shipped).min(crate::ports::CONTAINER_UNITS * crate::ports::MAX_BOXES as f32 * 4.0);
+            // [r37-econ] (audit item 40) Four decks' worth at most.
+            self.ports.outbound = (self.ports.outbound + shipped).min(crate::containers::full_load(true) * crate::ports::SHIP_BOXES as f32 * 4.0);
         }
         self.drain_stranded_rail_imports();
         // Statistics.

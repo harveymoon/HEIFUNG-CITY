@@ -701,9 +701,6 @@ pub struct Quay {
 /// [berthing] Metres before (and after) the berth over which a freighter
 /// turns broadside to the quay.
 pub const BERTH_TURN: f32 = 90.0;
-/// [berthing] Goods (units) to a container, and the most a call works.
-pub const CONTAINER_UNITS: f32 = 40.0;
-pub const MAX_BOXES: u32 = 14;
 /// [berthing] Minutes of the dwell the crane works (the rest is mooring
 /// and casting off). [r19-port] Before Harvey's F12 ("it seems like its
 /// moving way too fast") every call's moves were squeezed into these 50
@@ -742,11 +739,6 @@ pub fn freighter_dwell(moves: u32) -> u32 {
 /// (`World::step_ship_boxes` holds the crane there while the quay is full).
 pub fn dwell_at_move(moves: u32, m: u32) -> u32 {
     freighter_dwell(moves).saturating_sub(MOOR_MINUTES + (m as f32 * CRANE_MOVE_MINUTES).ceil() as u32).max(1)
-}
-
-/// [berthing] Containers for a load of `amount` units.
-pub fn boxes_for(amount: f32) -> u32 {
-    ((amount / CONTAINER_UNITS).ceil() as u32).max(1)
 }
 
 /// [berthing] The quay crane at work on a freighter: where its trolley is
