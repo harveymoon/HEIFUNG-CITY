@@ -61,6 +61,15 @@ pub const STUDY_SHARE: f32 = 0.45;
 pub const STUDY_UNTIL: u8 = 22;
 /// Part-time pay while studying, as a share of gig money.
 pub const STUDY_PAY: f32 = 0.4;
+const STUDY_SALT: u64 = 0x57_0D_1E5;
+
+/// [r37-people] (audit #7) Whether someone with `seed` goes on to study
+/// after school ([`STUDY_SHARE`] of them, by a hash): asked once, when a
+/// child of the town comes of age or a newcomer under [`STUDY_UNTIL`]
+/// arrives. The answer is `Citizen::studies_until`.
+pub fn studies_on(seed: u64) -> bool {
+    crate::hash::unit(crate::hash::mix(seed ^ STUDY_SALT, 18)) < STUDY_SHARE
+}
 
 /// Ages a grown child moves out of the family home at.
 pub const MOVE_OUT_AGES: std::ops::RangeInclusive<u8> = 18..=34;

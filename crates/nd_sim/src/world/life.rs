@@ -16,7 +16,6 @@ const BIRTH_SALT: u64 = 0xB127_4D00;
 const MOVE_SALT: u64 = 0x0E70_0115;
 const PAIR_SALT: u64 = 0x0C0F_1E55;
 const ILL_SALT: u64 = 0x111_0E55;
-const STUDY_SALT: u64 = 0x57_0D_1E5;
 
 impl World {
     /// Midnight: everyone's age from their birth day, then deaths, births,
@@ -94,7 +93,7 @@ impl World {
     }
 
     /// Ages advance with the calendar: a child of 18 is a grown-up who
-    /// looks for work (or study: `campus::enrol` takes 18-24s), a worker of
+    /// looks for work (or studies, `Citizen::is_student`: the campus enrols only those), a worker of
     /// 67 retires on a pension.
     pub(in crate::world) fn age_everyone(&mut self, today: u64) {
         self.fill_birth_days();
@@ -110,7 +109,7 @@ impl World {
             c.age = age;
             match (was, c.stage()) {
                 (LifeStage::Child, LifeStage::Adult) => {
-                    if unit(mix(c.seed ^ STUDY_SALT, 18)) < STUDY_SHARE {
+                    if studies_on(c.seed) {
                         // Further study first: part-time pay, no job search.
                         c.studies_until = STUDY_UNTIL;
                         if c.work.is_none() && c.income <= 0.0 {
@@ -303,7 +302,7 @@ impl World {
             if rate <= 0.0 || unit(mix(key64(hid) ^ BIRTH_SALT, today)) >= per_day(rate) {
                 continue;
             }
-            if couple.iter().any(|p| self.corps.is_student(p.0)) {
+            if couple.iter().any(|p| self.citizens.get(p.0).is_some_and(|c| c.is_student())) {
                 continue;
             }
             self.born(hid, home, &couple, today);
@@ -367,7 +366,7 @@ impl World {
             }
             let Some(h) = c.household.and_then(|h| self.households.get(h)) else { continue };
             let parent = c.parents.iter().any(|p| h.members.contains(p));
-            if parent && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) && !self.corps.is_student(id) {
+            if parent && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) && !c.is_student() {
                 movers.push(id);
             }
         }
@@ -426,7 +425,7 @@ impl World {
                 let cid = h.members[0];
                 let c = self.citizens.get(cid)?;
                 let single = self.social.circles.get(&cid).and_then(|k| k.partner()).is_none();
-                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR) && !self.corps.is_student(cid) && single).then_some((c.age, cid, hid))
+                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR) && !c.is_student() && single).then_some((c.age, cid, hid))
             })
             .collect();
         lookers.sort();

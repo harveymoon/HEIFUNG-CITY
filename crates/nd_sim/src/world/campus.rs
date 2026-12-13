@@ -124,7 +124,8 @@ impl World {
         for c in &mut self.corps.campuses {
             c.annexes.retain(|(b, _)| buildings.get(*b).is_some_and(|x| x.plot.owner == Some(c.owner)));
             c.pending.retain(|(l, _)| lots.contains_key(*l));
-            c.students.retain(|s| citizens.get(*s).is_some_and(|x| STUDENT_AGES.contains(&x.age)));
+            // [r37-people] (audit #7) Only those studying stay on the roll.
+            c.students.retain(|s| citizens.get(*s).is_some_and(|x| x.is_student()));
         }
     }
 
@@ -151,8 +152,8 @@ impl World {
         }
     }
 
-    /// Young adults in town fill the places, nearest the campus first; a
-    /// hash of their seed decides who studies at all (about two in three).
+    /// Young adults in town who study (`Citizen::is_student`, decided when
+    /// they came of age) fill the places, nearest the campus first.
     pub(super) fn enrol(&mut self, ki: usize) {
         let places = self.campus_places(ki);
         if self.corps.campuses[ki].students.len() >= places {
@@ -162,7 +163,7 @@ impl World {
         let mut cands: Vec<(f32, CitizenId)> = self
             .citizens
             .iter()
-            .filter(|(id, c)| STUDENT_AGES.contains(&c.age) && c.home.is_some() && unit(mix(c.seed, 0x57_0D)) < 0.65 && !self.corps.is_student(*id))
+            .filter(|(id, c)| c.is_student() && c.home.is_some() && !self.corps.enrolled(*id))
             .map(|(id, c)| (c.home.and_then(|h| self.building_lot(h)).map_or(f32::MAX, |l| l.center.distance(at)), id))
             .collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -224,7 +225,7 @@ impl World {
                 let hid = c.household?;
                 let h = self.households.get(hid)?;
                 let home = c.home?;
-                let family = h.members.len() > 1 && h.members.iter().any(|m| *m != s && self.citizens.get(*m).is_some_and(|o| o.age > *STUDENT_AGES.end()));
+                let family = h.members.len() > 1 && h.members.iter().any(|m| *m != s && self.citizens.get(*m).is_some_and(|o| o.age >= crate::life::STUDY_UNTIL));
                 (family && !dorms.contains(&home) && unit(mix(c.seed, 0xD0_4E)) < LOCAL_DORM_SHARE && matches!(c.activity, Activity::AtHome | Activity::Idle)).then_some((s, hid))
             })
             .collect();
@@ -292,6 +293,8 @@ impl World {
             ..Citizen::newcomer(name, seed, age, Some(dorm), Some(hid), pos, tick)
         };
         c.memories.clear();
+        // [r37-people] (audit #7) Here to study: no job until they finish.
+        c.studies_until = crate::life::STUDY_UNTIL;
         let town = if self.identity.name.is_empty() { "town".to_string() } else { self.identity.name.clone() };
         c.remember(tick, format!("Came to {town} to study at {campus}. Moved into the dorm."));
         let id = self.citizens.insert(c);

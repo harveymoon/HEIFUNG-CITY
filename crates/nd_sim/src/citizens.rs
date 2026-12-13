@@ -842,7 +842,9 @@ impl Citizen {
             look: None,
             role: None,
             born_day: None,
-            studies_until: 0,
+            // [r37-people] (audit #7) A newcomer of student age may be
+            // studying, as a child of the town coming of age would be.
+            studies_until: if (ADULT_AGE..crate::life::STUDY_UNTIL).contains(&age) && crate::life::studies_on(seed) { crate::life::STUDY_UNTIL } else { 0 },
             parents: Vec::new(),
             stress: Default::default(),
         }
@@ -908,7 +910,15 @@ impl Citizen {
     /// Only adults take jobs.
     /// [r23-life] Not while in further study after school.
     pub fn can_work(&self) -> bool {
-        self.stage() == LifeStage::Adult && self.age >= self.studies_until
+        self.stage() == LifeStage::Adult && !self.is_student()
+    }
+
+    /// [r37-people] (audit #7) In further study after school (until
+    /// `studies_until`, set when they came of age or came to town to
+    /// study): no job, no move-out, no couple or baby yet. The campus
+    /// enrols only these (`Corporations::enrolled`).
+    pub fn is_student(&self) -> bool {
+        self.stage() == LifeStage::Adult && self.age < self.studies_until
     }
 
     /// Of school age: the services send these children to a school with

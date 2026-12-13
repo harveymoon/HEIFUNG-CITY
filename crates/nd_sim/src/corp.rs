@@ -104,8 +104,6 @@ pub const CAMPUS_REACH: f32 = 420.0;
 /// Shops and bars this close feel the students (full at the gate, none at
 /// the edge).
 pub const STUDENT_TRADE_REACH: f32 = 600.0;
-/// Students' age band.
-pub const STUDENT_AGES: std::ops::RangeInclusive<u8> = 18..=24;
 /// Annexes a campus may build, by tier.
 pub const ANNEX_CAP: [usize; 3] = [4, 7, 12];
 /// Daily tuition a student pays the campus (from their pocket).
@@ -651,7 +649,8 @@ impl Corporations {
         self.campuses.iter().find(|c| c.building == b || c.annexes.iter().any(|(x, _)| *x == b))
     }
 
-    pub fn is_student(&self, c: CitizenId) -> bool {
+    /// On a campus's roll (a studying citizen, `Citizen::is_student`).
+    pub fn enrolled(&self, c: CitizenId) -> bool {
         self.campuses.iter().any(|k| k.students.contains(&c))
     }
 
