@@ -98,7 +98,7 @@ fn may_talk(a: &Citizen, b: &Citizen) -> bool {
 }
 
 fn may_court(a: &Citizen, b: &Citizen) -> bool {
-    a.age >= 18 && b.age >= 18 && (a.age as i32 - b.age as i32).abs() <= 12
+    crate::life::may_pair(a.age, b.age)
 }
 
 fn surname(name: &str) -> &str {

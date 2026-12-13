@@ -306,3 +306,37 @@ fn the_dead_leave_no_record_pointing_at_them() {
     assert!(w.citizens.values().all(|c| c.household.is_none_or(|h| w.households.contains_key(h))));
     assert!(w.society.life.today.deaths_total() + w.society.life.total.deaths_total() >= 1);
 }
+
+/// [r37-people] (audit #6) Two singles paired at midnight are a couple like
+/// one made by a talk: partners both ways, one household (the mover's debt
+/// and groceries come along, their old home is let go), and the household's
+/// babies are theirs. Gaps past `PAIR_AGE_GAP` never pair, nor does
+/// someone with a partner elsewhere.
+#[test]
+fn singles_paired_at_midnight_are_partners_in_one_household() {
+    let mut w = town();
+    let home = building(&mut w, Vec2::new(1100.0, 20.0), LandUse::Residential);
+    let flat = building(&mut w, Vec2::new(1000.0, 60.0), LandUse::Residential);
+    let (ha, a) = family(&mut w, home, &[30], 900);
+    let (hb, b) = family(&mut w, flat, &[33], 905);
+    w.households[hb].money = -40.0;
+    w.households[hb].groceries = 3.0;
+    w.fill_birth_days();
+    assert!(crate::life::may_pair(30, 33) && !crate::life::may_pair(30, 30 + PAIR_AGE_GAP + 1) && !crate::life::may_pair(17, 20));
+    let keep = Default::default();
+    let mut days = 0;
+    // Both must look on the same night (a small daily chance each).
+    while w.citizens[b[0]].household != Some(ha) && days < 40_000 {
+        next_day(&mut w);
+        let d = w.clock.day();
+        w.pair_ups(d, &keep);
+        days += 1;
+    }
+    assert_eq!(w.citizens[b[0]].household, Some(ha), "paired within {days} days");
+    assert_eq!(w.social.circles[&a[0]].partner(), Some(b[0]));
+    assert_eq!(w.social.circles[&b[0]].partner(), Some(a[0]));
+    assert!(!w.households.contains_key(hb) && !w.buildings[flat].residents.contains(&b[0]));
+    assert!((w.households[ha].money - 460.0).abs() < 0.01, "the debt came along: {}", w.households[ha].money);
+    assert!((w.households[ha].groceries - 8.0).abs() < 0.01);
+    assert_eq!(w.society.life.today.couples, 1);
+}

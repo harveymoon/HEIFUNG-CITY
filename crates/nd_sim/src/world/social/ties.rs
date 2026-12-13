@@ -215,9 +215,28 @@ impl World {
         }
     }
 
+    /// [r37-people] (audit #6) `a` and `b` are a couple: the partner tie
+    /// both ways. A tie made here (two singles who met off-screen, paired
+    /// at midnight by `pair_ups`) starts warm and familiar enough to last.
+    /// The one place a couple is made.
+    pub(in crate::world) fn pair_off(&mut self, a: CitizenId, b: CitizenId) {
+        let tick = self.clock.tick;
+        for (me, other) in [(a, b), (b, a)] {
+            let circle = self.social.circles.entry(me).or_default();
+            let new = circle.tie(other).is_none();
+            let t = circle.tie_or_new(other, tick, crate::social::Met::Around, None);
+            t.partner = true;
+            if new {
+                t.affinity = 0.6;
+                t.familiarity = 0.5;
+                t.trust = 0.5;
+            }
+        }
+    }
+
     /// `cid` (alone in their household) joins household `into`: their home
-    /// is let go, their money comes along.
-    pub(super) fn move_into_household(&mut self, cid: CitizenId, into: HouseholdId) -> bool {
+    /// is let go, their money comes along (debts too), and their groceries.
+    pub(in crate::world) fn move_into_household(&mut self, cid: CitizenId, into: HouseholdId) -> bool {
         let Some(old) = self.citizens.get(cid).and_then(|c| c.household) else { return false };
         if self.households.get(old).is_none_or(|h| h.size() != 1) || !self.properties_of(cid).is_empty() {
             return false;

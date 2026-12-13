@@ -43,8 +43,16 @@ pub const PAIR_AGES: std::ops::RangeInclusive<u8> = 20..=45;
 /// another single of about their age (real: a few percent of singles a
 /// year start living together).
 pub const PAIR_PER_YEAR: f32 = 0.06;
-/// The largest age gap of two singles who pair up.
-pub const PAIR_AGE_GAP: u8 = 8;
+/// [r37-people] (audit #6) The largest age gap of a couple: singles
+/// pairing up at midnight and two people courting after a talk alike.
+pub const PAIR_AGE_GAP: u8 = 12;
+
+/// [r37-people] (audit #6) Two people of an age to be a couple: both grown
+/// up, at most [`PAIR_AGE_GAP`] years apart. The one rule for `pair_ups`
+/// and for courting (`world/social`).
+pub fn may_pair(age_a: u8, age_b: u8) -> bool {
+    age_a >= crate::citizens::ADULT_AGE && age_b >= crate::citizens::ADULT_AGE && age_a.abs_diff(age_b) <= PAIR_AGE_GAP
+}
 
 /// Share of school leavers who study on (college, training) before they
 /// look for work: about the real share of 18-21s in tertiary education.

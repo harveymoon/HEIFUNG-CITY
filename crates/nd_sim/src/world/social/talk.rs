@@ -180,11 +180,7 @@ impl World {
         // A couple.
         let spark = |me: CitizenId, other: CitizenId| self.social.circles.get(&me).and_then(|c| c.tie(other)).map_or(0.0, |t| if t.affinity >= 0.5 { t.spark } else { 0.0 });
         if outcome == Outcome::Flirted && !partners && spark(a, b) >= 0.55 && spark(b, a) >= 0.55 && self.single_for(a, a, b) && self.single_for(b, a, b) {
-            for (me, other) in [(a, b), (b, a)] {
-                if let Some(t) = self.social.circles.get_mut(&me).and_then(|c| c.tie_mut(other)) {
-                    t.partner = true;
-                }
-            }
+            self.pair_off(a, b);
             self.social.today.couples += 1;
             self.social.couples_total += 1;
             self.remember_both(a, b, |o| format!("{o} and I are together now."));
