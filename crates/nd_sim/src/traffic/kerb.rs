@@ -28,6 +28,8 @@ impl Traffic {
         // depot's gate, cars from one door): behind them, never on top of
         // them. Up to 36 lorries stood on one point at a cargo hub's gate.
         // (Lorries only: cars leave from their own spaces.)
+        // [r37-merge] By the load, not `Car::heavy` (audit #21): the body is
+        // set by the caller after the spawn, so here only the load is known.
         if cargo.is_some() && self.net.lanes[lane as usize].right.is_none() {
             let s = self.kerb_room(lane, id);
             if (s - s_start).abs() > 0.01 {
