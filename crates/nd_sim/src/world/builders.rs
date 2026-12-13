@@ -74,7 +74,7 @@ impl World {
     pub fn site_builder_livery(&self, bid: BuildingId) -> Option<(u8, bool)> {
         let k = self.buildings.get(bid)?.construction.as_ref()?.contract.as_ref()?;
         match &k.builder {
-            SiteBuilder::Local(c) => Some((self.fleet_colour(*c).unwrap_or(crate::hash::mix(slotmap::Key::data(c).as_ffi(), 0xC0) as u8 % 16), true)),
+            SiteBuilder::Local(c) => Some((self.fleet_colour_or_default(*c), true)),
             SiteBuilder::OutOfTown { livery, .. } => Some((*livery, false)),
         }
     }
