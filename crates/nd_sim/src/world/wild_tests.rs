@@ -464,7 +464,7 @@ fn a_national_park_draws_tourists_and_takes_entry_fees() {
         }
         None => w.national_park_entry(Account::Outside, anchor, true),
     }
-    assert_eq!(w.wild.parks[&anchor].visitors_today, 1);
+    assert_eq!(w.wild.parks[&anchor].book.visitors_today(), 1);
     assert!(w.economy.ledger.today_of(Flow::Tickets) > before, "the fee to the city");
     // Cabins are beds for visitors.
     if !w.wild.parks[&anchor].cabins.is_empty() {
@@ -483,3 +483,62 @@ fn a_campground_may_go_in_a_national_park_beside_its_trail() {
     }
 }
 
+
+/// [r37-wild] (item 45) A replan of the park grounds (any road, zone or
+/// path edit) lays the National Park out again on the trails it planned,
+/// keeping its books: before, only a change of its lots did, so a replan
+/// that moved the trails left the cabins and lookouts on the old ones.
+#[test]
+fn a_replan_lays_the_national_park_out_on_its_new_trails() {
+    let (mut w, _) = national_park();
+    let anchor = *w.wild.parks.keys().next().unwrap();
+    let laid = w.wild.parks[&anchor].clone();
+    {
+        let p = w.wild.parks.get_mut(&anchor).unwrap();
+        p.cabins = vec![(Vec2::new(5_000.0, 5_000.0), 0.0)];
+        p.lookouts.clear();
+        p.book.visits_today = 5;
+        p.book.takings_total = 12.0;
+    }
+    w.rebuild_walk();
+    let p = &w.wild.parks[&anchor];
+    assert_eq!(p.cabins, laid.cabins, "cabins back on the trails as planned");
+    assert_eq!(p.lookouts, laid.lookouts);
+    assert_eq!((p.book.visits_today, p.book.takings_total), (5, 12.0), "the books kept");
+}
+
+/// [r37-wild] (item 57) A National Park keeps one book (as the landmarks'
+/// and the campgrounds'), with yesterday's tourists too; its name is its
+/// park's, so a renamed park's National Park follows.
+#[test]
+fn a_national_park_keeps_one_book_and_its_parks_name() {
+    let (mut w, _) = national_park();
+    let anchor = *w.wild.parks.keys().next().unwrap();
+    w.national_park_entry(Account::Outside, anchor, true);
+    w.national_park_entry(Account::Outside, anchor, true);
+    let r = w.national_park_report(anchor).unwrap();
+    assert_eq!((r.visitors_today, r.tourists_today), (2, 2));
+    w.daily_wild();
+    let p = &w.wild.parks[&anchor];
+    assert_eq!((p.book.visitors_today(), p.book.tourists_yesterday, p.book.visitors_yesterday()), (0, 2, 2));
+    assert_eq!(w.national_park_report(anchor).unwrap().fees_yesterday, r.fees_today);
+    if let Some(s) = w.parks.parks.get_mut(&anchor) {
+        s.name = "Renamed Wilds".into();
+    }
+    assert_eq!(w.national_park_report(anchor).unwrap().name, "Renamed Wilds");
+}
+
+/// [r37-wild] (item 57) An old save's National Park and campground books
+/// move into the one book (save migration 22).
+#[test]
+fn old_saves_site_books_move_into_the_one_book() {
+    let mut p: wd::NationalPark = ron::from_str("(name: \"Old Wilds\", visitors_today: 7, tourists_today: 3, visitors_yesterday: 9, fees_today: 105.0, fees_yesterday: 135.0, fees_total: 900.0, cabin_nights_today: 1)").expect("an old park");
+    let mut c: wd::Campground = ron::from_str("(takings_today: 40.0, takings_yesterday: 60.0, takings_total: 500.0, nights_total: 30, guests_last_night: 4)").expect("an old ground");
+    p.take_legacy_book();
+    c.take_legacy_book();
+    assert_eq!((p.book.visits_today, p.book.tourists_today, p.book.visits_yesterday), (4, 3, 9));
+    assert_eq!((p.book.takings_today, p.book.takings_yesterday, p.book.takings_total), (105.0, 135.0, 900.0));
+    assert_eq!((c.book.takings_today, c.book.takings_yesterday, c.book.takings_total, c.book.visits_total, c.guests_last_night), (40.0, 60.0, 500.0, 30, 4));
+    let again: wd::NationalPark = ron::from_str(&ron::to_string(&p).unwrap()).unwrap();
+    assert_eq!(again.book, p.book, "saved in the new form");
+}

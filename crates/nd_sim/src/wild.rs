@@ -103,11 +103,19 @@ pub struct Campground {
     pub order: Vec<u16>,
     /// In a National Park (its campground).
     pub in_park: bool,
-    pub takings_today: f32,
-    pub takings_yesterday: f32,
-    pub takings_total: f64,
+    /// [r37-wild] (item 57) Its books: the nights' takings, and its
+    /// guest-nights all time as its visits.
+    pub book: crate::attractions::SiteBook,
     pub guests_last_night: u16,
-    pub nights_total: u64,
+    /// An old save's books (moved into `book` by the save migration 22).
+    #[serde(rename = "takings_today", skip_serializing)]
+    pub(crate) legacy_takings_today: f32,
+    #[serde(rename = "takings_yesterday", skip_serializing)]
+    pub(crate) legacy_takings_yesterday: f32,
+    #[serde(rename = "takings_total", skip_serializing)]
+    pub(crate) legacy_takings_total: f64,
+    #[serde(rename = "nights_total", skip_serializing)]
+    pub(crate) legacy_nights_total: u64,
 }
 
 /// [r34-wild] A campground in numbers (the inspector, `inspect`).
@@ -163,8 +171,8 @@ pub const MAX_RANGERS: u16 = 24;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NationalPark {
-    pub name: String,
-    /// Its lots' park buildings' anchor (the park's own, `World::parks`).
+    /// Its lots (its name is its park's, `World::parks`: one name, so a
+    /// renamed park's National Park follows).
     pub lots: Vec<crate::zoning::LotId>,
     pub area: f32,
     /// The entrance: the visitor centre (and which way it faces) and the
@@ -179,13 +187,47 @@ pub struct NationalPark {
     /// Its scenery, 0..1 (relief, cliffs, rock, woods, water).
     pub scenery: f32,
     pub rangers: u16,
-    pub visitors_today: u32,
-    pub visitors_yesterday: u32,
-    pub tourists_today: u32,
-    pub fees_today: f32,
-    pub fees_yesterday: f32,
-    pub fees_total: f64,
-    pub cabin_nights_today: u32,
+    /// [r37-wild] (item 57) Its books: visitors at the gate (locals and
+    /// tourists), the entry fees and cabin nights taken.
+    pub book: crate::attractions::SiteBook,
+    /// An old save's books (moved into `book` by the save migration 22).
+    #[serde(rename = "visitors_today", skip_serializing)]
+    pub(crate) legacy_visitors_today: u32,
+    #[serde(rename = "visitors_yesterday", skip_serializing)]
+    pub(crate) legacy_visitors_yesterday: u32,
+    #[serde(rename = "tourists_today", skip_serializing)]
+    pub(crate) legacy_tourists_today: u32,
+    #[serde(rename = "fees_today", skip_serializing)]
+    pub(crate) legacy_fees_today: f32,
+    #[serde(rename = "fees_yesterday", skip_serializing)]
+    pub(crate) legacy_fees_yesterday: f32,
+    #[serde(rename = "fees_total", skip_serializing)]
+    pub(crate) legacy_fees_total: f64,
+}
+
+impl NationalPark {
+    /// [r37-wild] An old save's books moved into [`NationalPark::book`]
+    /// (its visitors counted locals and tourists together).
+    pub(crate) fn take_legacy_book(&mut self) {
+        let b = &mut self.book;
+        b.tourists_today = std::mem::take(&mut self.legacy_tourists_today);
+        b.visits_today = std::mem::take(&mut self.legacy_visitors_today).saturating_sub(b.tourists_today);
+        b.visits_yesterday = std::mem::take(&mut self.legacy_visitors_yesterday);
+        b.takings_today = std::mem::take(&mut self.legacy_fees_today);
+        b.takings_yesterday = std::mem::take(&mut self.legacy_fees_yesterday);
+        b.takings_total = std::mem::take(&mut self.legacy_fees_total);
+    }
+}
+
+impl Campground {
+    /// [r37-wild] An old save's books moved into [`Campground::book`].
+    pub(crate) fn take_legacy_book(&mut self) {
+        let b = &mut self.book;
+        b.takings_today = std::mem::take(&mut self.legacy_takings_today);
+        b.takings_yesterday = std::mem::take(&mut self.legacy_takings_yesterday);
+        b.takings_total = std::mem::take(&mut self.legacy_takings_total);
+        b.visits_total = std::mem::take(&mut self.legacy_nights_total);
+    }
 }
 
 /// [r34-wild] A National Park in numbers (the inspector, `inspect`,

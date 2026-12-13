@@ -341,8 +341,7 @@ impl World {
         let fee = wd::NIGHT_FEE * nights as f32;
         let paid = self.pay_city(self.purse_of(id), Flow::Tickets, fee, Some(Item::Building(b)));
         if let Some(c) = self.wild.campgrounds.get_mut(&b) {
-            c.takings_today += paid;
-            c.takings_total += paid as f64;
+            c.book.take(paid);
         }
         // Home the morning after the last night, between 8 and 10, or in
         // time for work (packed up 75 minutes before the shift).
@@ -378,9 +377,8 @@ impl World {
             nights += taken as u32;
             if let Some(c) = self.wild.campgrounds.get_mut(&b) {
                 c.guests_last_night = taken;
-                c.nights_total += taken as u64;
-                c.takings_yesterday = c.takings_today;
-                c.takings_today = 0.0;
+                c.book.visits_total += taken as u64;
+                c.book.roll();
             }
         }
         self.wild.stats.camp_nights_today = nights;
@@ -392,8 +390,7 @@ impl World {
     pub(super) fn camp_tourist_night(&mut self, tourist: crate::tourism::TouristId, b: BuildingId) -> f32 {
         let paid = self.pay_city(Account::Tourist(tourist), Flow::Tickets, wd::NIGHT_FEE, Some(Item::Building(b)));
         if let Some(c) = self.wild.campgrounds.get_mut(&b) {
-            c.takings_today += paid;
-            c.takings_total += paid as f64;
+            c.book.take(paid);
         }
         paid
     }
@@ -411,10 +408,10 @@ impl World {
             tourists_tonight: self.camp_tourists(b),
             guests_last_night: c.guests_last_night,
             night_fee: wd::NIGHT_FEE,
-            takings_today: c.takings_today,
-            takings_yesterday: c.takings_yesterday,
-            takings_total: c.takings_total,
-            nights_total: c.nights_total,
+            takings_today: c.book.takings_today,
+            takings_yesterday: c.book.takings_yesterday,
+            takings_total: c.book.takings_total,
+            nights_total: c.book.visits_total,
             campfires_now: self.campfires(b).len() as u16,
             campfire_ban: self.wild.ban,
             fire_risk: self.wild.risk,

@@ -136,10 +136,12 @@ pub fn plan_pier(poly: &[Vec2], land: &Landscape) -> Result<PierDeck, String> {
     Err("open sea is too far out or too narrow here for a pier".into())
 }
 
-/// One attraction's figures.
+/// [r37-wild] (item 57) A visitor site's books, the one kind for every
+/// site people pay to visit: a landmark attraction, a National Park and a
+/// campground (`wild::NationalPark::book`, `wild::Campground::book`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct AttractionBook {
+pub struct SiteBook {
     /// Visits by the town's own people today and yesterday.
     pub visits_today: u32,
     pub visits_yesterday: u32,
@@ -149,10 +151,45 @@ pub struct AttractionBook {
     /// Admissions taken at the door (to the treasury).
     pub takings_today: f32,
     pub takings_yesterday: f32,
+    /// Visits all time (a campground's: guest-nights).
     pub visits_total: u64,
+    /// Takings all time.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub takings_total: f64,
 }
 
-impl AttractionBook {
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+impl SiteBook {
+    /// A visit: a local's or a tourist's, and what they paid.
+    pub fn visit(&mut self, tourist: bool, paid: f32) {
+        if tourist {
+            self.tourists_today += 1;
+        } else {
+            self.visits_today += 1;
+        }
+        self.visits_total += 1;
+        self.take(paid);
+    }
+
+    /// Money taken (a fee, a night).
+    pub fn take(&mut self, paid: f32) {
+        self.takings_today += paid;
+        self.takings_total += paid as f64;
+    }
+
+    /// Visitors today and yesterday, locals and tourists.
+    pub fn visitors_today(&self) -> u32 {
+        self.visits_today + self.tourists_today
+    }
+
+    pub fn visitors_yesterday(&self) -> u32 {
+        self.visits_yesterday + self.tourists_yesterday
+    }
+
+    /// The day's close: today's figures become yesterday's.
     pub fn roll(&mut self) {
         self.visits_yesterday = std::mem::take(&mut self.visits_today);
         self.tourists_yesterday = std::mem::take(&mut self.tourists_today);
@@ -166,11 +203,11 @@ impl AttractionBook {
 #[serde(default)]
 pub struct Attractions {
     pub piers: HashMap<BuildingId, PierDeck>,
-    pub books: HashMap<BuildingId, AttractionBook>,
+    pub books: HashMap<BuildingId, SiteBook>,
 }
 
 impl Attractions {
-    pub fn book(&self, b: BuildingId) -> AttractionBook {
+    pub fn book(&self, b: BuildingId) -> SiteBook {
         self.books.get(&b).cloned().unwrap_or_default()
     }
 }

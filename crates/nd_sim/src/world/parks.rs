@@ -111,6 +111,31 @@ impl World {
         self.parks.reindex();
     }
 
+    /// [r37-wild] (item 45) Lay out every park's ground, in the one order:
+    /// the parks (walkways meeting the paths drawn to their gates, the
+    /// preserves left wild), the nature parks' trails on the land as it
+    /// lies, the parks' car park bays, the landmarks' grounds (the park
+    /// plan clears every non-park lot's), and the National Parks' lookouts
+    /// and cabins on the trails just laid (they were laid out again only
+    /// when their lots changed, so a replan that moved the trails left
+    /// them on the old ones). The walks (`rebuild_walk`) and an old save's
+    /// migration both call this.
+    pub(super) fn plan_park_grounds(&mut self) {
+        let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
+        crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
+        crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
+        self.sync_park_bays();
+        self.plan_attraction_grounds();
+        self.relayout_national_parks();
+    }
+
+    /// [r37-wild] (item 15) What kind of park `anchor`'s park is: the
+    /// wildest of its lots' kinds ([`pk::ParkKind::of_lot`]), so a park any
+    /// of whose lots is wild is wild. Kept for a building that is no park.
+    pub fn park_kind(&self, anchor: BuildingId) -> pk::ParkKind {
+        self.park_lots(anchor).into_iter().filter_map(|l| self.lots.get(l)).filter_map(pk::ParkKind::of_lot).max().unwrap_or_default()
+    }
+
     /// [r8-parks] The park a park lot is part of: the key every lot of its
     /// layout cluster carries (the lot itself when it has no plan).
     pub fn park_key(&self, lot: LotId) -> LotId {
