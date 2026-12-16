@@ -240,6 +240,13 @@ fn main() {
                     sections("");
                 }
                 if fp {
+                    let area: f64 = w.parcels.parcels.iter().map(|p| p.area as f64).sum();
+                    println!("  parcels {kind} {k}: {} over {area:.1} m2", w.parcels.parcels.len());
+                    // The bus stops the edit moved, and those it took.
+                    let stops = |w: &World| w.transit.routes.values().flat_map(|r| r.stops.iter().map(|s| s.pos)).collect::<Vec<_>>();
+                    let (before, after) = (stops(&loaded), stops(&w));
+                    let moved = before.iter().filter(|p| !after.iter().any(|q| q.distance(**p) <= 0.05)).count();
+                    println!("  bus stops {kind} {k}: {} before, {} after, {moved} not where they stood", before.len(), after.len());
                     let (h, _) = w.fingerprint().expect("fingerprint");
                     let mut mind = nd_minds::RuleBasedMind::default();
                     for _ in 0..60 {

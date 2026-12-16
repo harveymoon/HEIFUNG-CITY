@@ -12,7 +12,7 @@ pub const GROUND_TOLERANCE: f32 = 0.01;
 impl World {
     /// [r33-edit] Rebuild on a copy of this world, whole, what follows the
     /// roads (the ground and road heights, the lanes, the walk graph and its
-    /// crossings, the kerbs) and list every way the copy
+    /// crossings, the kerbs, the bus stops) and list every way the copy
     /// differs from this world as it stands: empty when the incremental
     /// rebuilds of the last implement gave exactly the whole ones (the
     /// ground within `GROUND_TOLERANCE`).
@@ -23,9 +23,8 @@ impl World {
         full.traffic.rebuild(&full.roads);
         full.build_walk_graph();
         full.refresh_kerbs();
-        // (The bus stops are snapped whole by every rebuild, never
-        // incrementally: snapping them again here is no check, and is not
-        // idempotent after a street with a stop is taken out.)
+        // [r38-edit] Snapped again, every bus stop is where it is.
+        full.resnap_bus_stops();
         crate::roads::set_full_rebuild(was);
         let mut out = Vec::new();
         // Road heights by node.
@@ -85,7 +84,10 @@ impl World {
         };
         let ((na, ea, ca), (nb, eb, cb)) = (walk(self), walk(&full));
         if na != nb {
-            out.push(format!("walk nodes: {} vs {}", na.len(), nb.len()));
+            // One of those only here and one only there, to say where.
+            let show = |n: Option<&(u32, u32, u32, bool, bool, Option<LotId>)>| n.map(|n| (f32::from_bits(n.0), f32::from_bits(n.1), f32::from_bits(n.2), n.5));
+            let (only_a, only_b) = (na.iter().find(|x| nb.binary_search(x).is_err()), nb.iter().find(|x| na.binary_search(x).is_err()));
+            out.push(format!("walk nodes: {} vs {}, such as {:?} and {:?} (x, y, level, lot)", na.len(), nb.len(), show(only_a), show(only_b)));
         }
         if ea != eb {
             out.push(format!("walk edges: {} vs {}", ea.len(), eb.len()));
@@ -101,6 +103,12 @@ impl World {
         };
         if kerbs(self) != kerbs(&full) {
             out.push("kerb slots differ".into());
+        }
+        let stops = |w: &World| w.transit.routes.iter().map(|(id, r)| (id, r.stops.iter().map(|s| (s.segment, s.pos.x.to_bits(), s.pos.y.to_bits())).collect())).collect::<Vec<(RouteId, Vec<_>)>>();
+        let (sa, sb) = (stops(self), stops(&full));
+        if sa != sb {
+            let count = |v: &[(RouteId, Vec<(SegmentId, u32, u32)>)]| v.iter().map(|r| r.1.len()).sum::<usize>();
+            out.push(format!("bus stops: {} vs {}", count(&sa), count(&sb)));
         }
         out
     }
