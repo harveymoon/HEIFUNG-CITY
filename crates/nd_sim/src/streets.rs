@@ -270,8 +270,11 @@ impl StreetNames {
         let mut streets: Vec<Street> = Vec::with_capacity(chains.len());
         // Best old match per chain, strongest claims first so a street cut
         // in two keeps its name on the larger piece (both may keep it).
-        let mut claims: Vec<(usize, Option<usize>, f32)> = Vec::new();
-        for (ci, (segs, pts)) in chains.iter().enumerate() {
+        // [r38-edit] On a few threads: each chain looks for its own.
+        let numbered: Vec<(usize, &(Vec<SegmentId>, Vec<Vec2>))> = chains.iter().enumerate().collect();
+        let claims: Vec<(usize, Option<usize>, f32)> = crate::par::runs(&numbered, 8, 16, |some| {
+            let mut claims = Vec::with_capacity(some.len());
+            for &(ci, (segs, pts)) in some {
             let class = class_of(roads, segs[0]);
             let sm = samples(pts, 8.0);
             let (lo, hi) = bounds(pts);
@@ -290,7 +293,9 @@ impl StreetNames {
                 }
             }
             claims.push((ci, best.map(|b| b.0), best.map_or(0.0, |b| b.1)));
-        }
+            }
+            claims
+        });
         let mut names: Vec<Option<String>> = vec![None; chains.len()];
         for (ci, oi, _) in &claims {
             if let Some(oi) = oi {

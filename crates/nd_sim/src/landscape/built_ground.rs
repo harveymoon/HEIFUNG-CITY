@@ -911,6 +911,18 @@ impl std::fmt::Debug for Ground {
     }
 }
 
+/// Threads the ways' and the lots' cells are found on.
+const CELL_THREADS: usize = 6;
+
+/// [r38-edit] The raster cells one way reaches: (cell, distance from its
+/// centerline, its height there).
+struct WayCells {
+    core: f32,
+    walled: bool,
+    bench: bool,
+    cells: Vec<(usize, f32, f32)>,
+}
+
 impl Ground {
     /// Build over the square of half-side `half`.
     pub fn build(land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32) -> Ground {
@@ -1038,12 +1050,17 @@ impl Ground {
         #[cfg(feature = "profile")]
         let _g_roadcells = crate::prof::Guard::new("gb.roadcells");
         let seed_band = GROUND_CELL * 1.5;
-        for (sid, seg) in roads.alive_segments() {
+        // [r38-edit] The cells each way reaches, with its height at them,
+        // are found on a few threads; they are put on the raster one way
+        // after the other, in the ways' own order.
+        let ways: Vec<(crate::roads::SegmentId, &crate::roads::Segment)> = roads
+            .alive_segments()
             // Water bridges leave the ground alone; a viaduct only grades
             // it where its deck comes down near it (the foot of a ramp).
-            if (seg.bridge && !seg.viaduct) || seg.tunnel {
-                continue;
-            }
+            .filter(|(_, seg)| !((seg.bridge && !seg.viaduct) || seg.tunnel))
+            .collect();
+        let way_cells = |&(sid, seg): &(crate::roads::SegmentId, &crate::roads::Segment)| {
+            let mut cells: Vec<(usize, f32, f32)> = Vec::new();
             let foot = seg.viaduct;
             // A road the player sank (a cutting, a portal ramp) is held by
             // retaining walls: the ground comes down to it within metres.
@@ -1097,32 +1114,38 @@ impl Ground {
                     if foot && z - natural[k] > 2.0 {
                         continue;
                     }
-                    let z = floor_at(p, z);
-                    if d <= core {
-                        // Where cores overlap at about one height (a junction,
-                        // a ramp merging) the lower way holds, so the ground
-                        // stays under both surfaces: the higher one held, and
-                        // a ramp a few centimetres above the carriageway it
-                        // joins raised the ground through the carriageway's
-                        // asphalt (the bare wedge in the gore). Ways well
-                        // apart (an embankment beside a road) keep the higher.
-                        if fix[k] == Fix::Free || fix[k] == Fix::Wall {
-                            set[k] = z;
-                        } else if (z - set[k]).abs() < 1.5 {
-                            set[k] = set[k].min(z);
-                        } else if z > set[k] {
-                            set[k] = z;
-                        }
-                        fix[k] = if walled && fix[k] != Fix::Road { Fix::Wall } else { Fix::Road };
-                    } else if bench {
-                        let out = d - core;
-                        cap[k].0 = cap[k].0.max(z - BENCH_WALL_MAX - out * BENCH_FILL_SLOPE);
-                        cap[k].1 = cap[k].1.min(z + BENCH_WALL_MAX + out * BENCH_ROCK_SLOPE);
-                    } else {
-                        let e = (d - core) * rise;
-                        lo[k] = lo[k].max(z - e);
-                        hi[k] = hi[k].min(z + e);
+                    cells.push((k, d, floor_at(p, z)));
+                }
+            }
+            WayCells { core, walled, bench, cells }
+        };
+        let found = crate::par::runs(&ways, CELL_THREADS, 64, |some| some.iter().map(way_cells).collect());
+        for WayCells { core, walled, bench, cells } in found {
+            for (k, d, z) in cells {
+                if d <= core {
+                    // Where cores overlap at about one height (a junction,
+                    // a ramp merging) the lower way holds, so the ground
+                    // stays under both surfaces: the higher one held, and
+                    // a ramp a few centimetres above the carriageway it
+                    // joins raised the ground through the carriageway's
+                    // asphalt (the bare wedge in the gore). Ways well
+                    // apart (an embankment beside a road) keep the higher.
+                    if fix[k] == Fix::Free || fix[k] == Fix::Wall {
+                        set[k] = z;
+                    } else if (z - set[k]).abs() < 1.5 {
+                        set[k] = set[k].min(z);
+                    } else if z > set[k] {
+                        set[k] = z;
                     }
+                    fix[k] = if walled && fix[k] != Fix::Road { Fix::Wall } else { Fix::Road };
+                } else if bench {
+                    let out = d - core;
+                    cap[k].0 = cap[k].0.max(z - BENCH_WALL_MAX - out * BENCH_FILL_SLOPE);
+                    cap[k].1 = cap[k].1.min(z + BENCH_WALL_MAX + out * BENCH_ROCK_SLOPE);
+                } else {
+                    let e = (d - core) * rise;
+                    lo[k] = lo[k].max(z - e);
+                    hi[k] = hi[k].min(z + e);
                 }
             }
         }
@@ -1152,12 +1175,13 @@ impl Ground {
         let nature: Vec<(&[Vec2], (Vec2, Vec2))> = lots.values().filter(|l| l.shore.nature && l.polygon.len() >= 3).map(|l| (l.polygon.as_slice(), crate::geom::bounds(&l.polygon))).collect();
         let in_nature = |p: Vec2| nature.iter().any(|(poly, (lo, hi))| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && point_in_polygon(p, poly));
         let order = lots.iter().filter(|(id, _)| !last.contains(id)).chain(last.iter().filter_map(|id| lots.get(*id).map(|l| (*id, l))));
-        for (id, lot) in order {
-            // [r19-nature] A nature park's ground is left as it lies: no
-            // pad held over it, nothing graded round it.
-            if lot.shore.nature {
-                continue;
-            }
+        // [r19-nature] A nature park's ground is left as it lies: no
+        // pad held over it, nothing graded around it.
+        let order: Vec<(LotId, &Lot)> = order.filter(|(_, lot)| !lot.shore.nature).collect();
+        // [r38-edit] Each lot's cells on a few threads, as the ways' above.
+        let way_fix = &fix;
+        let lot_cells = |&(id, lot): &(LotId, &Lot)| {
+            let mut cells: Vec<(usize, Option<f32>, (f32, f32))> = Vec::new();
             let pad = pads[&id];
             let terraced = walled_terrace(land, lot, pad);
             // [r5-hillside] A stepped lot's back part stands on its own pad.
@@ -1172,31 +1196,44 @@ impl Ground {
             let (j0, j1) = range(lo_b.y - margin, hi_b.y + margin);
             for j in j0..=j1 {
                 for i in i0..=i1 {
-                    let p = at(i, j);
-                    let inside_poly = point_in_polygon(p, &lot.polygon);
-                    let edge = if inside_poly { 0.0 } else { distance_to_outline(p, &lot.polygon) };
-                    // [r19-nature] A lot's margin stops at a nature park.
-                    let inside = inside_poly || (edge < 2.0 && !in_nature(p));
                     let k = j * n + i;
-                    if !inside {
-                        if terraced && edge <= margin && fix[k] == Fix::Free {
-                            let out = edge - 2.0;
-                            let pad = pad_of(p);
-                            cap[k].0 = cap[k].0.max(pad - BENCH_WALL_MAX - out * BENCH_FILL_SLOPE);
-                            cap[k].1 = cap[k].1.min(pad + BENCH_WALL_MAX + out * BENCH_ROCK_SLOPE);
-                        }
-                        continue;
-                    }
                     // A road's corridor keeps its own height: the margin
                     // round a lot reaches over the pavement, and a corner
                     // lot levelled to its higher street used to lift the
                     // side street's kerb and lanes to its pad.
-                    if inside && !matches!(fix[k], Fix::Road | Fix::Wall) {
-                        // [r4-hillside] A walled terrace holds its own
-                        // ground and grades nothing round it.
-                        fix[k] = if terraced { Fix::Wall } else { Fix::Pad };
-                        set[k] = floor_at(p, pad_of(p));
+                    if matches!(way_fix[k], Fix::Road | Fix::Wall) {
+                        continue;
                     }
+                    let p = at(i, j);
+                    let inside_poly = point_in_polygon(p, &lot.polygon);
+                    let edge = if inside_poly { 0.0 } else { distance_to_outline(p, &lot.polygon) };
+                    // [r19-nature] A lot's margin stops at a nature park.
+                    if inside_poly || (edge < 2.0 && !in_nature(p)) {
+                        cells.push((k, Some(floor_at(p, pad_of(p))), (0.0, 0.0)));
+                    } else if terraced && edge <= margin {
+                        let out = edge - 2.0;
+                        let pad = pad_of(p);
+                        cells.push((k, None, (pad - BENCH_WALL_MAX - out * BENCH_FILL_SLOPE, pad + BENCH_WALL_MAX + out * BENCH_ROCK_SLOPE)));
+                    }
+                }
+            }
+            (terraced, cells)
+        };
+        let found = crate::par::runs(&order, CELL_THREADS, 64, |some| some.iter().map(lot_cells).collect());
+        for (terraced, cells) in found {
+            for (k, held, around) in cells {
+                match held {
+                    // [r4-hillside] A walled terrace holds its own ground
+                    // and grades nothing around it.
+                    Some(z) if !matches!(fix[k], Fix::Road | Fix::Wall) => {
+                        fix[k] = if terraced { Fix::Wall } else { Fix::Pad };
+                        set[k] = z;
+                    }
+                    None if fix[k] == Fix::Free => {
+                        cap[k].0 = cap[k].0.max(around.0);
+                        cap[k].1 = cap[k].1.min(around.1);
+                    }
+                    _ => {}
                 }
             }
         }

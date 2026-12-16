@@ -83,12 +83,12 @@ impl World {
             roads.version = self.roads.version + 1;
             self.roads.set(roads);
             self.mark_bridges();
-            self.rebuild_road_components();
-            self.streets.update(&self.roads, self.config.seed);
+            crate::prof!("rb.components", self.rebuild_road_components());
+            crate::prof!("rb.streets", self.streets.update(&self.roads, self.config.seed));
             // [r38-edit] The new lanes depend on the roads alone: laid on a
             // thread while the lots are cut, and put in place below, so
             // whoever the works pull down still sees the old ones.
-            if !trial {
+            if !trial && !crate::roads::full_rebuild() {
                 let (roads, legacy_arms) = ((*self.roads).clone(), self.traffic.net.legacy_arms);
                 lanes_ahead = Some(crate::par::ahead(move || crate::traffic::LaneNetwork::laid(&roads, legacy_arms)));
             }
@@ -106,7 +106,7 @@ impl World {
         // [tools] Columns under the raised roads, placed against the old
         // lots (they still hold the buildings): grown buildings in the way
         // are bought out below.
-        let pillar_taken: std::collections::HashSet<BuildingId> = if roads_changed { self.place_pillars(&raised, true) } else { Default::default() };
+        let pillar_taken: std::collections::HashSet<BuildingId> = if roads_changed { crate::prof!("rb.pillars", self.place_pillars(&raised, true)) } else { Default::default() };
 
         // Parcels along every road, the master's zoning onto them, a lot
         // for every zoned parcel; then old lots with buildings are matched
@@ -183,6 +183,8 @@ impl World {
                 b.lot = lot;
             }
         }
+        #[cfg(feature = "profile")]
+        let _match = crate::prof::Guard::new("rb.match");
         // Match old lots to new ones through a coarse grid of the new lots'
         // bounding boxes, so a rebuild costs lots × neighbours, not lots².
         let grid = LotGrid::new(&self.lots);
@@ -302,6 +304,8 @@ impl World {
             }
         }
 
+        #[cfg(feature = "profile")]
+        drop(_match);
         // Everything else that names a lot by key follows it to its new key.
         crate::prof!("rb.remap", self.remap_lot_keys(&old_lots, &grid, &carried));
         // [free-placement] City buildings' lots are the city's (an older
@@ -328,7 +332,7 @@ impl World {
         let ((built, walk), carried) = {
             let (ground, landscape, roads, road_z, road_inner, lots, traffic) = (&self.ground, &self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, &mut self.traffic);
             let (land_value, placed, version) = (&self.land_value, &self.crosswalks.placed, self.walk.version + 1);
-            crate::par::beside(
+            crate::prof!("rb.ground_walk_lanes", crate::par::beside(
                 || {
                     crate::par::beside(
                         || crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots),
@@ -336,7 +340,7 @@ impl World {
                     )
                 },
                 || roads_changed.then(|| crate::prof!("rb.lanes", traffic.rebuild_carrying(roads, lanes_ahead.map(crate::par::Ahead::take)))),
-            )
+            ))
         };
         crate::prof!("rb.ground", self.set_ground(built));
 

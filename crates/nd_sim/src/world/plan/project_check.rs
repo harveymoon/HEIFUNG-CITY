@@ -117,6 +117,7 @@ impl World {
                 self.plan_warnings = w.plan_warnings.clone();
             }
             self.implement_refused = Some(why.clone());
+            crate::par::drop_aside(trial);
             return Err(why);
         }
         match trial.world.take() {
@@ -142,7 +143,7 @@ impl World {
             world.project = Some(project.clone());
         }
         let built = world.implement_now(false, Some(works));
-        let check = self.check_with(project, &pv, Some(&world));
+        let check = crate::prof!("check.with", self.check_with(project, &pv, Some(&world)));
         let refusal = check.refusal.clone().or(built.err());
         Trial { key, check, refusal, world: Some(world) }
     }
@@ -207,7 +208,7 @@ impl World {
         // there: as worked out, unless the rebuild laid the roads a second
         // time (a path cut back with its park, `settle_path_links`).
         match works.mends {
-            Some(mends) if self.roads.version <= laid_on + 1 => self.put_mends(mends),
+            Some(mends) if self.roads.version <= laid_on + 1 && !crate::roads::full_rebuild() => self.put_mends(mends),
             _ => crate::prof!("impl.mend_junctions", self.mend_junctions()),
         };
         crate::prof!("impl.industry", self.apply_industry_strokes(&project));

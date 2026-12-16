@@ -54,13 +54,28 @@ impl World {
         if Self::mend_curves(&laid.0, &mut master, &touched) > 0 {
             laid = self.lay_roads_by(&master, legacy.as_ref());
         }
-        // [fix/roads-tools] Roads meeting at a junction share one point there.
-        let mends = mends.then(|| {
-            if same_layout(&self.roads, &laid.0) {
-                return Vec::new();
-            }
-            self.junction_mends_kept(&laid.0, &master, &crate::roads::RoadDiff::between(&self.roads, &laid.0), legacy.as_ref())
-        });
+        // [fix/roads-tools] Roads meeting at a junction share one point
+        // there. Beside it, the land the parcels near the works are cut
+        // from again (kept for the recut, `warm_recut`).
+        let changed = !same_layout(&self.roads, &laid.0);
+        let (mends, ()) = crate::par::beside(
+            || {
+                mends.then(|| {
+                    if !changed {
+                        return Vec::new();
+                    }
+                    self.junction_mends_kept(&laid.0, &master, &crate::roads::RoadDiff::between(&self.roads, &laid.0), legacy.as_ref())
+                })
+            },
+            || {
+                if changed {
+                    let mut roads = laid.0.clone();
+                    Self::mark_bridges_on(&self.landscape, &mut roads);
+                    let (water, clip, shore) = self.cut_inputs();
+                    crate::zoning::warm_recut(&self.parcel_cut.basis, &roads, &water, clip, shore);
+                }
+            },
+        );
         Ok(Works { master, legacy, laid, mends })
     }
 }

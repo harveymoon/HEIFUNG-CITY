@@ -398,12 +398,64 @@ fn geo_union(polys: &[Vec<Vec2>]) -> MultiPolygon<f64> {
     union_robust(polys.iter().map(|p| p.as_slice()))
 }
 
+/// Where the land itself may differ: a square round every change.
+fn change_squares(changes: &[Change], reach_r: f32) -> Vec<Vec<Vec2>> {
+    changes
+        .iter()
+        .map(|c| {
+            let r = if c.along { c.hw + reach_r + 2.0 } else { c.hw.max(12.0) + 4.0 };
+            vec![c.at + Vec2::new(-r, -r), c.at + Vec2::new(r, -r), c.at + Vec2::new(r, r), c.at + Vec2::new(-r, r)]
+        })
+        .collect()
+}
+
+/// The box round the changes' squares, and the window a recut looks at.
+fn recut_window(squares: &[Vec<Vec2>]) -> ((Vec2, Vec2), (Vec2, Vec2)) {
+    let (mut clo, mut chi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for s in squares {
+        clo = clo.min(s[0]);
+        chi = chi.max(s[2]);
+    }
+    ((clo, chi), (clo - Vec2::splat(CHUNK_WINDOW), chi + Vec2::splat(CHUNK_WINDOW)))
+}
+
+/// The land inside `window` (`cut_region`), the last one kept: a project's
+/// works find it before the rebuild asks for it (`warm_recut`). The inputs
+/// are compared in full.
+fn recut_region(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, window: (Vec2, Vec2)) -> MultiPolygon<f64> {
+    use std::sync::{Arc, Mutex};
+    static LAST: Mutex<Option<(Vec<u64>, Arc<MultiPolygon<f64>>)>> = Mutex::new(None);
+    let mut key = parcel_inputs(roads, water, clip, shore_reach);
+    key.extend([window.0.x, window.0.y, window.1.x, window.1.y].map(|v| v.to_bits() as u64));
+    if let Some((_, hit)) = LAST.lock().ok().as_ref().and_then(|l| l.as_ref()).filter(|(k, _)| *k == key) {
+        return (**hit).clone();
+    }
+    let out = cut_region(roads, water, clip, shore_reach, Some(window)).unwrap_or(MultiPolygon(vec![]));
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some((key, Arc::new(out.clone())));
+    }
+    out
+}
+
+/// [r38-edit] Find the land a recut of `prev_basis`'s parcels for `roads`
+/// will cut from, ahead of it (it is then there for `recut_parcels`).
+pub fn warm_recut(prev_basis: &CutBasis, roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>) {
+    let Some(changes) = prev_basis.changes_to(&CutBasis::of(roads, water, clip, shore_reach)).filter(|c| !c.is_empty()) else { return };
+    let (_, window) = recut_window(&change_squares(&changes, recut_reach(water, shore_reach)));
+    recut_region(roads, water, clip, shore_reach, window);
+}
+
+/// How far from a road the land a recut looks at reaches.
+fn recut_reach(water: &WaterMask, shore_reach: Option<f32>) -> f32 {
+    shore_reach.filter(|r| *r > PARCEL_REACH && !water.is_empty()).unwrap_or(PARCEL_REACH)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, locked: &[Vec<Vec2>], built: &[Vec2]) -> Recut {
     use geo::Intersects;
     let basis = CutBasis::of(roads, water, clip, shore_reach);
     let changes = if prev.is_empty() { None } else { prev_basis.changes_to(&basis) };
-    let reach_r = shore_reach.filter(|r| *r > PARCEL_REACH && !water.is_empty()).unwrap_or(PARCEL_REACH);
+    let reach_r = recut_reach(water, shore_reach);
     let locked: Vec<&Vec<Vec2>> = locked.iter().filter(|l| l.len() >= 3).collect();
     let locked_union = (!locked.is_empty()).then(|| geo_union(&locked.iter().map(|l| (*l).clone()).collect::<Vec<_>>()));
     let Some(mut changes) = changes else {
@@ -449,29 +501,17 @@ fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water:
     // Where the land itself may differ: within a changed piece's reach of
     // it (a new or removed street's rows), or within a corridor's width of
     // a node whose junction changed (the corners there).
-    let radius = |c: &Change| if c.along { c.hw + reach_r + 2.0 } else { c.hw.max(12.0) + 4.0 };
-    let squares: Vec<Vec<Vec2>> = changes
-        .iter()
-        .map(|c| {
-            let r = radius(c);
-            vec![c.at + Vec2::new(-r, -r), c.at + Vec2::new(r, -r), c.at + Vec2::new(r, r), c.at + Vec2::new(-r, r)]
-        })
-        .collect();
+    let squares = change_squares(&changes, reach_r);
     let touched = crate::prof!("rc.touched", geo_union(&squares));
     // [fix/roads-tools] A building the works themselves come over: within
     // `PROTECT` of a changed piece's corridor (what the plan outlines in
     // red), or at a junction that changed.
     let under_works = |b: Vec2| changes.iter().any(|c| c.at.distance(b) <= c.hw + PROTECT + if c.along { SAMPLE_STEP * 0.5 } else { 4.0 });
     let built_in = |poly: &[Vec2]| built.iter().copied().find(|b| point_in_polygon(*b, poly));
-    let (mut clo, mut chi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-    for s in &squares {
-        clo = clo.min(s[0]);
-        chi = chi.max(s[2]);
-    }
     // The region round the changes, far enough out that every chunk the
     // changes touch is whole (a bigger chunk is recut only near them).
-    let window = (clo - Vec2::splat(CHUNK_WINDOW), chi + Vec2::splat(CHUNK_WINDOW));
-    let region = crate::prof!("rc.region", cut_region(roads, water, clip, shore_reach, Some(window)).unwrap_or(MultiPolygon(vec![])));
+    let ((clo, chi), window) = recut_window(&squares);
+    let region = crate::prof!("rc.region", recut_region(roads, water, clip, shore_reach, window));
     let boxes: Vec<(Vec2, Vec2)> = prev.iter().map(|p| bounds_of(&p.polygon)).collect();
     let mut drop = vec![false; prev.len()];
     // Every chunk of every block the changes reach, and which of them are

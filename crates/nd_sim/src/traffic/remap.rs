@@ -30,7 +30,7 @@ const GOAL_REACH: f32 = 25.0;
 const SAME_WAY: f32 = 0.7;
 
 /// Threads the vehicles are carried on at most.
-const CARRY_THREADS: usize = 8;
+const CARRY_THREADS: usize = 12;
 
 /// What became of the vehicles when the lanes were rebuilt.
 #[derive(Debug, Default)]
@@ -231,7 +231,7 @@ impl Traffic {
     /// four threads (one for a few hundred cars or fewer).
     #[allow(clippy::type_complexity)]
     fn carry_all(&self, old: &[Lane], boxes: &LaneBoxes, ids: &[CarId], same: &(impl Fn(LaneId) -> Option<LaneId> + Sync), renumber: bool) -> Vec<Option<(Vec<LaneId>, f32, f32, bool)>> {
-        crate::par::runs(ids, CARRY_THREADS, 128, |part| part.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect())
+        crate::par::runs(ids, CARRY_THREADS, 64, |part| part.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect())
     }
 
     /// Where car `id` goes on the new lanes: `(route, s, s_end, rerouted)`,

@@ -551,7 +551,7 @@ impl World {
         // [r38-edit] Each one's way on, again on a few threads, then taken in
         // order.
         let this = &*self;
-        let ways = crate::par::runs(&todo, SCAN_THREADS, 4, |some| {
+        let ways = crate::par::runs(&todo, SCAN_THREADS, 1, |some| {
             some.iter()
                 .map(|&(id, way, leg, _)| {
                     let (from, bike) = (this.citizens[id].pos, this.citizens[id].mode == TravelMode::Bike);

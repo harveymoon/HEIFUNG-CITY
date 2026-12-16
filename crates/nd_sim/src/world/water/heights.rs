@@ -51,16 +51,25 @@ impl World {
     /// Flag every segment whose middle is over water, and every segment
     /// the player drew well above the ground (a viaduct: a deck too).
     pub(in crate::world) fn mark_bridges(&mut self) {
-        let flat = self.landscape.is_flat();
-        let ids: Vec<(SegmentId, Vec2, Vec2)> = self.roads.alive_segments().map(|(id, _)| (id, self.roads.segment_points(id).0, self.roads.segment_points(id).1)).collect();
-        for (id, a, b) in ids {
-            let wet = !flat && [0.25, 0.5, 0.75].iter().filter(|&&t| self.landscape.is_water(a.lerp(b, t))).count() >= 2;
-            let seg = self.roads.segment(id);
-            let (la, lb) = (self.roads.node(seg.a).level, self.roads.node(seg.b).level);
+        Self::mark_bridges_on(&self.landscape, &mut self.roads);
+    }
+
+    /// `mark_bridges` of `roads` (laid for a plan, not the city's yet).
+    pub(in crate::world) fn mark_bridges_on(land: &crate::landscape::Landscape, roads: &mut RoadNetwork) {
+        let flat = land.is_flat();
+        for k in 0..roads.segments.len() {
+            let id = SegmentId(k as u32);
+            if roads.try_segment(id).is_none() {
+                continue;
+            }
+            let (a, b) = roads.segment_points(id);
+            let wet = !flat && [0.25, 0.5, 0.75].iter().filter(|&&t| land.is_water(a.lerp(b, t))).count() >= 2;
+            let seg = roads.segment(id);
+            let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
             let viaduct = la.max(lb) >= crate::roads::VIADUCT_LEVEL;
             // Under the water a tunnel is still a tunnel.
             let tunnel = la.max(lb) <= crate::roads::TUNNEL_LEVEL;
-            let s = &mut self.roads.segments[id.0 as usize];
+            let s = &mut roads.segments[k];
             s.bridge = (wet && !tunnel) || viaduct;
             s.viaduct = viaduct && !wet;
             s.tunnel = tunnel;
