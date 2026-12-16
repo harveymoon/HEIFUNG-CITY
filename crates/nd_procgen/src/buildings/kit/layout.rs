@@ -69,69 +69,18 @@ pub(crate) fn on_lot(c: &Ctx, r: &R) -> bool {
     poly_inside(c, &r.poly())
 }
 
-/// The largest version of a wanted rectangle that stands on the parcel:
-/// shrunk about its centre and nudged inward (see [`fit_inside`]); `None`
-/// when less than `min` across is left.
+pub(crate) use nd_sim::geom::common_span;
+
+/// The largest version of a wanted rectangle that stands on the parcel
+/// (`nd_sim::geom::fit_rect`); `None` when less than `min` across is left.
 pub(crate) fn fit(c: &Ctx, r: R, min: f32) -> Option<R> {
-    if r.w() < min || r.d() < min {
-        return None;
-    }
-    if poly_inside(c, &r.poly()) {
-        return Some(r);
-    }
-    // Lots are cut by slanted streets: first trim the sides to the span the
-    // parcel has across the rectangle's whole depth, then the ends to its
-    // span along the width, keeping as much as possible.
-    let mut t = r;
-    if let Some((lo, hi)) = common_span(&c.lot_poly, t.v0, t.v1, false) {
-        t = R::new(t.u0.max(lo + 0.05), t.u1.min(hi - 0.05), t.v0, t.v1);
-    }
-    if t.u1 > t.u0 {
-        if let Some((lo, hi)) = common_span(&c.lot_poly, t.u0, t.u1, true) {
-            t = R::new(t.u0, t.u1, t.v0.max(lo + 0.05), t.v1.min(hi - 0.05));
-        }
-    }
-    if t.u1 > t.u0 && t.v1 > t.v0 && t.w() >= min && t.d() >= min && poly_inside(c, &t.poly()) {
-        return Some(t);
-    }
-    let p = fit_inside(c, &r.poly());
-    if !poly_inside(c, &p) {
-        return None;
-    }
-    let out = R::of(&p);
-    (out.w() >= min && out.d() >= min).then_some(out)
+    nd_sim::geom::fit_rect(&c.lot_poly, (Vec2::new(r.u0, r.v0), Vec2::new(r.u1, r.v1)), min).map(R::from)
 }
 
-/// The interval of `u` a polygon covers on every line `v = x` for `x`
-/// between `a` and `b` (with `vertical`, the interval of `v` on every line
-/// `u = x`): the intersection of the spans of lines sampled a metre apart.
-/// Treats the polygon as convex along each line (outermost crossings).
-pub(crate) fn common_span(poly: &[Vec2], a: f32, b: f32, vertical: bool) -> Option<(f32, f32)> {
-    let n = poly.len();
-    let steps = ((b - a) / 1.0).ceil().max(1.0) as i32;
-    let (mut lo, mut hi) = (f32::MIN, f32::MAX);
-    for k in 0..=steps {
-        let x = a + (b - a) * k as f32 / steps as f32;
-        let (mut s0, mut s1) = (f32::MAX, f32::MIN);
-        for i in 0..n {
-            let (p, q) = (poly[i], poly[(i + 1) % n]);
-            // Line `y = x` (or `u = x` when vertical) against the edge.
-            let (pa, qa, pb, qb) = if vertical { (p.x, q.x, p.y, q.y) } else { (p.y, q.y, p.x, q.x) };
-            if (pa - x) * (qa - x) > 0.0 || (pa - qa).abs() < 1e-6 {
-                continue;
-            }
-            let t = (x - pa) / (qa - pa);
-            let c = pb + (qb - pb) * t;
-            s0 = s0.min(c);
-            s1 = s1.max(c);
-        }
-        if s0 > s1 {
-            return None;
-        }
-        lo = lo.max(s0);
-        hi = hi.min(s1);
+impl From<(Vec2, Vec2)> for R {
+    fn from((lo, hi): (Vec2, Vec2)) -> Self {
+        Self::new(lo.x, hi.x, lo.y, hi.y)
     }
-    (hi > lo).then_some((lo, hi))
 }
 
 /// A solid block on a rectangle.

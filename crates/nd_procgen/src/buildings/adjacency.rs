@@ -354,7 +354,7 @@ fn role(b: &nd_sim::Building) -> u16 {
         3
     } else if b.battery.is_some() {
         5
-    } else if b.parking_visual().is_some() {
+    } else if b.is_parking() && b.parking_capacity > 0 {
         4
     } else {
         0
@@ -487,7 +487,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
     // [taxis] A taxi company's yard is drawn as a surface lot with empty bays.
     let taxi_yard = b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::TaxiCompany);
     Extras {
-        parking: b.parking_visual().or(taxi_yard.then_some(0.0)),
+        parking: b.parking_visual().filter(|_| b.is_parking()).or(taxi_yard.then_some(0.0)),
+        own_parking: b.parking_visual(),
         plant: b.plant,
         // [plant-scale] how big the plant is (modules, not stretching)
         plant_scale: world.plant_scale(b),

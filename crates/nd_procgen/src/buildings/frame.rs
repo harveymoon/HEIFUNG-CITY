@@ -34,15 +34,7 @@ impl Frame {
     /// outside the mesh that must line up with it (smoke vents, solar
     /// trackers, turbines, parking bays) reads the outline from here.
     pub fn local_poly(&self, lot: &Lot) -> Vec<Vec2> {
-        let mut poly = parts::clean_poly(&lot.polygon.iter().map(|p| self.to_local(*p)).collect::<Vec<_>>(), 0.3);
-        if poly.len() < 3 {
-            let (hw, hd) = (self.width * 0.5, self.depth * 0.5);
-            poly = vec![Vec2::new(-hw, -hd), Vec2::new(hw, -hd), Vec2::new(hw, hd), Vec2::new(-hw, hd)];
-        }
-        if polygon_area(&poly) < 0.0 {
-            poly.reverse();
-        }
-        poly
+        nd_sim::parking_layout::outline(lot)
     }
 
     /// A lot's frame and its outline in it ([`Frame::local_poly`]).

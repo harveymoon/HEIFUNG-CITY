@@ -120,7 +120,7 @@ fn a_car_park_grows_over_the_plots_behind_it() {
 }
 
 /// A strip mall: a row of shopfronts (one per 7 m of street front, three
-/// to eight) under offices, ten to twenty spaces out front; its own shop
+/// to eight) under offices, a small car park out front; its own shop
 /// keeps one shopfront and the rest are to let.
 #[test]
 fn a_strip_mall_is_a_row_of_shops_behind_a_small_car_park() {
@@ -134,9 +134,36 @@ fn a_strip_mall_is_a_row_of_shops_behind_a_small_car_park() {
     b.recompute_capacity();
     super::tenants::assign_main(&mut b, false, 0);
     assert_eq!(b.units.iter().filter(|u| u.occupant == Occupant::Main).count(), 1, "its own shop has one unit");
-    assert!((10..=20).contains(&b.parking_capacity), "a small car park: {}", b.parking_capacity);
+    // [r38-traffic] Its spaces are the bays drawn out front.
+    let lot = [Vec2::new(-20.0, -16.0), Vec2::new(20.0, -16.0), Vec2::new(20.0, 16.0), Vec2::new(-20.0, 16.0)];
+    b.mall_bays = crate::parking_layout::mall_site(Form::StripMall, &lot).expect("a site").spaces();
+    b.recompute_capacity();
+    assert!((10..=30).contains(&b.parking_capacity), "a small car park: {}", b.parking_capacity);
     let wide = super::tenants::unit_layout(&b, 200.0, 600.0).iter().filter(|u| u.shopfront).count();
     assert_eq!(wide, super::malls::STRIP_MAX_SHOPS);
+}
+
+/// [r38-traffic] (Step 8.5, audit item 74) A mall that opens counts the
+/// bays drawn on its site, and an older save's malls count theirs as it
+/// loads.
+#[test]
+fn malls_count_the_bays_drawn() {
+    let mut w = block(LandUse::Commercial);
+    let (front, _) = front_with_backland(&w, LandUse::Commercial);
+    let id = match w.lots[front].building { Some(b) => b, None => w.build_on_as(front, Some(BusinessKind::Grocery)).expect("a shop") };
+    w.finish_construction(id);
+    w.buildings[id].plot.form = Some(Form::StripMall);
+    w.count_mall_bays(id);
+    w.buildings[id].recompute_capacity();
+    let site = crate::parking_layout::mall_site(Form::StripMall, &crate::parking_layout::outline(&w.lots[w.buildings[id].lot])).expect("a site");
+    assert!(site.spaces() > 0);
+    assert_eq!(w.buildings[id].parking_capacity, site.spaces());
+    // An older save's number gives way to the bays.
+    w.buildings[id].parking_capacity = 500;
+    w.buildings[id].mall_bays = 0;
+    w.version = 23;
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(back.buildings[id].parking_capacity, site.spaces());
 }
 
 /// A mall is many shops round its car park, its store an anchor; a

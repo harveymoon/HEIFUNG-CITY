@@ -742,6 +742,11 @@ pub struct Building {
     pub back_beds: u16,
     #[serde(default)]
     pub back_spaces: u16,
+    /// [r38-traffic] (audit item 74) The spaces of a mall's car park and
+    /// decks: its bays (`parking_layout::mall_site`), counted on its site
+    /// when it opens.
+    #[serde(default)]
+    pub mall_bays: u16,
     /// [land] Extra plots it spans, the form it was built in and who owns
     /// it (`crate::estate`). Default: one plot, independently owned.
     #[serde(default)]
@@ -977,6 +982,7 @@ impl Building {
             back_homes: 0,
             back_beds: 0,
             back_spaces: 0,
+            mall_bays: 0,
             extension: None,
             plot: Default::default(),
             units: Vec::new(),
@@ -1035,9 +1041,10 @@ impl Building {
         self.parking_capacity.saturating_sub(self.parking_used)
     }
 
-    /// Share of spaces in use, for parking lots whose look should show it.
+    /// Share of spaces in use, for car parks whose look shows it: parking
+    /// businesses and the malls' own.
     pub fn parking_visual(&self) -> Option<f32> {
-        if self.is_parking() && self.parking_capacity > 0 {
+        if (self.is_parking() || self.plot.form.is_some_and(|f| f.is_mall())) && self.parking_capacity > 0 {
             Some(self.parking_used as f32 / self.parking_capacity as f32)
         } else {
             None
@@ -1173,13 +1180,10 @@ impl Building {
             Tier::Mid => (homes + jobs) / 4,
             Tier::Low => 0,
         };
-        // [malls] A strip mall's car park out front (10 to 20 cars, by its
-        // seed: what is drawn), a mall's lot round it, a mega-mall's deck.
-        let k = 1 + self.plot.extra_lots.len() as u16;
         match self.plot.form {
-            Some(crate::estate::Form::StripMall) => self.parking_capacity = 10 + (self.seed % 11) as u16,
-            Some(crate::estate::Form::Mall) => self.parking_capacity = 30 * k,
-            Some(crate::estate::Form::MegaMall) => self.parking_capacity = 60 * k,
+            // [malls] The bays of a mall's own car park, as drawn
+            // (`World::count_mall_bays`).
+            Some(f) if f.is_mall() => self.parking_capacity = self.mall_bays,
             // [megablocks] Car decks in the podium.
             Some(crate::estate::Form::MegaBlock) => self.parking_capacity = (homes as f32 * crate::megablock::PARKING_PER_HOME) as u16 + 40,
             _ => {}

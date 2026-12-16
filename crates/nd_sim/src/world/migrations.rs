@@ -72,6 +72,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     // [r37-merge]
     Migration { version: 22, name: "campus students study", stage: Stage::Settled, run: World::migrate_campus_students },
     Migration { version: 23, name: "siren cars are the emergency services'", stage: Stage::Data, run: World::migrate_siren_roles },
+    // [r38-traffic]
+    Migration { version: 24, name: "malls count the bays drawn", stage: Stage::Settled, run: World::migrate_mall_bays },
 ];
 
 /// The newest migration's version: what a save is written as.

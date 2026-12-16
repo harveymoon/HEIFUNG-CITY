@@ -9,19 +9,19 @@
 //! The lot's street side is `v0`: the car park lies in front, the shops
 //! face it.
 
-use super::kit::{fit, R};
+use super::kit::R;
 use super::parts::*;
 use super::{Ctx, Extras, Face};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::buildings::{Unit, UnitRole};
+use nd_sim::estate::Form;
+use nd_sim::parking_layout::{mall_site, MallSite, MALL_DECKS};
 use nd_sim::rng_for;
 use rand::Rng;
 
 const TO_LET: [f32; 3] = [0.62, 0.60, 0.55];
 const STUCCO: [[f32; 3]; 4] = [[0.72, 0.64, 0.52], [0.66, 0.60, 0.55], [0.58, 0.55, 0.50], [0.70, 0.58, 0.48]];
-const BAY_W: f32 = 2.6;
-const BAY_D: f32 = 5.0;
 /// Bay lines' paint.
 const BAY_PAINT: [f32; 3] = [0.82, 0.8, 0.72];
 
@@ -87,40 +87,19 @@ fn shop_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, let
     }
 }
 
-/// Painted bays in a lot-local rectangle (rows across `r`, bays facing the
-/// building at `v1`), cars in a share of them, and the bays' count.
-fn bays_in(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, share: f32, rows: i32) -> usize {
-    let f = &c.frame;
-    let pal = c.palette;
-    let n = (r.w() / BAY_W).floor() as i32;
-    if n < 1 || r.d() < BAY_D {
-        return 0;
-    }
-    let mut count = 0;
-    for row in 0..rows {
-        let v = r.v1 - BAY_D * 0.5 - row as f32 * (BAY_D * 2.0 + 6.0);
-        if v - BAY_D * 0.5 < r.v0 - 0.01 {
-            break;
-        }
-        for k in 0..n {
-            let u = r.u0 + (k as f32 + 0.5) * r.w() / n as f32;
-            let p = Vec2::new(u, v);
-            let corners = [p + Vec2::new(-1.3, -2.5), p + Vec2::new(1.3, -2.5), p + Vec2::new(1.3, 2.5), p + Vec2::new(-1.3, 2.5)];
-            if !c.all_inside(&corners) {
-                continue;
-            }
-            count += 1;
-            // [p2-look] Painted lines (they were a faint glow, lost by day).
-            for s in [-1.0f32, 1.0] {
-                f.flat(g, Matte, u + s * BAY_W * 0.5, 0.06, v, 0.12, BAY_D * 0.9, 0.0, mul(BAY_PAINT, 1.0 - 0.35 * c.wear));
-            }
-            if coin(rng, share) && vehicle_fits(c, p, std::f32::consts::FRAC_PI_2, Vehicle::Car) {
-                let col = pick(rng, &pal.car_colors);
-                vehicle(g, f, pal, rng, p, 0.0, std::f32::consts::FRAC_PI_2, Vehicle::Car, col);
-            }
-        }
-    }
-    count
+/// [r38-traffic] (audit item 74) A mall's car park: the bays the sim counts
+/// as its spaces (`parking_layout::mall_site`), painted, with a car in the
+/// share of them taken.
+fn car_bays(g: &mut Geometry, c: &Ctx, e: &Extras, bays: &[(Vec2, f32)], y: f32) {
+    let mut rng = rng_for(c.seed, 0x5A11 + y as u64);
+    super::parking::fill_bays(g, c, &mut rng, bays, y, e.own_parking.unwrap_or(0.4), (Matte, mul(BAY_PAINT, 1.0 - 0.35 * c.wear)));
+}
+
+/// The sim's plan of a mall of `form` on this lot (`parking_layout::mall_site`).
+fn site(c: &Ctx, form: Form) -> Option<(MallSite, R, R)> {
+    let m = mall_site(form, &c.lot_poly)?;
+    let (block, park) = (R::from(m.block), R::from(m.park));
+    Some((m, block, park))
 }
 
 /// [p2-look] A shop's sign on the fascia along a covered walk's edge,
@@ -227,17 +206,9 @@ pub fn strip_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let fh = c.fh().max(3.2);
     let ground_h = fh + 0.6;
     let height = ground_h + (floors - 1) as f32 * fh;
-    // [p2-look] A shallow block (8 to 14 m) at the back, the car park in
-    // front taking the rest: one row of bays and an aisle, deeper lots two
-    // (a deep plot used to get an 18 m deep box behind one row of bays).
-    let block_d = (lot.d() * 0.42).clamp(8.0, 14.0);
-    let park_d = (lot.d() - block_d - 1.5).max(BAY_D + 6.5);
-    let block = R::new(lot.u0 + 1.0, lot.u1 - 1.0, lot.v0 + park_d, lot.v0 + park_d + block_d);
-    let poly = fit_inside(c, &block.poly());
-    if poly.len() < 3 {
-        return;
-    }
-    let br = R::of(&poly);
+    // [p2-look] A shallow block at the back, the car park in front.
+    let Some((plan, br, park)) = site(c, Form::StripMall) else { return };
+    let poly = br.poly();
     let stucco = mul(pick(rng, &STUCCO), 1.0 - 0.3 * c.wear);
     extrude(g, f, Concrete, &poly, 0.0, height, stucco);
     parapet(g, c, &poly, height, 0.9, 0.25, Concrete, mul(stucco, 0.9));
@@ -326,9 +297,7 @@ pub fn strip_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         grime(g, c, rng, face, 0.0, height, 1.5);
     }
     // The car park: bays, cars, lamps, a pylon sign by the street.
-    let park = R::new(lot.u0 + 1.2, lot.u1 - 1.2, lot.v0 + 1.0, br.v0 - walk.max(0.5) - 0.3);
-    let mut prng = rng_for(c.seed, 0x5A11);
-    bays_in(g, c, &mut prng, &park, 0.55 + 0.3 * (1.0 - c.wear), if park.d() > 2.0 * BAY_D + 6.0 { 2 } else { 1 });
+    car_bays(g, c, e, &plan.bays, 0.045);
     lot_lamps(g, c, &R::new(park.u0, park.u1, park.v0, park.v0 + 1.0), 16.0);
     let panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = units.iter().enumerate().map(|(i, u)| (u.lit, sign_colour(c, i), u.mark.clone())).collect();
     pylon(g, c, Vec2::new(lot.u1 - 2.0, lot.v0 + 1.6), 8.5, &panels);
@@ -487,7 +456,8 @@ fn food_court(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, y0: f32, h: f
 /// [p2-look] A parking structure on `r`: open decks on columns, a ramp up
 /// the side, stair cores at two corners, strip lights under each deck, a
 /// lit P sign and cars on every level.
-fn parking_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, decks: i32) {
+fn parking_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, r: R, bays: &[(Vec2, f32)]) {
+    let decks = MALL_DECKS;
     let f = &c.frame;
     let pal = c.palette;
     let deck = r.poly();
@@ -526,21 +496,8 @@ fn parking_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, decks: i32)
     df.decal(g, f, Glow, df.len * 0.3, top + 1.6, 0.36, 1.9, 1.9, pal.parking_sign);
     df.bx(g, f, Metal, df.len * 0.3, top + 0.2, 0.2, Vec3::new(0.2, 0.4, 0.2), mul(pal.steel, 0.6));
     // Cars on every level: the decks below seen through their open sides.
-    let mut drng = rng_for(c.seed, 0xDEC);
-    let bays = R::new(dr.u0 + 2.0, dr.u1 - 2.0, dr.v0 + 2.0, dr.v1 - 2.0);
-    let n = (bays.w() / BAY_W).floor() as i32;
     for level in 0..=decks {
-        let y = level as f32 * dh + 0.01;
-        for row in 0..((bays.d() / (BAY_D + 3.0)).floor() as i32).max(0) {
-            let v = bays.v0 + BAY_D * 0.5 + row as f32 * (BAY_D + 3.0);
-            for k in 0..n {
-                let p = Vec2::new(bays.u0 + (k as f32 + 0.5) * BAY_W, v);
-                if coin(&mut drng, if level == decks { 0.55 } else { 0.7 }) && c.inside_local(p) {
-                    let col = pick(&mut drng, &pal.car_colors);
-                    vehicle(g, f, pal, &mut drng, p, y, std::f32::consts::FRAC_PI_2, Vehicle::Car, col);
-                }
-            }
-        }
+        car_bays(g, c, e, bays, level as f32 * dh + 0.01);
     }
     // Lamps on the open top deck.
     for (u, v) in [(dr.u0 + dr.w() * 0.33, dr.c().y), (dr.u0 + dr.w() * 0.67, dr.c().y)] {
@@ -605,13 +562,10 @@ fn halls(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, height: f32, level
 
 /// The car park in front of a mall: bays in rows, lamps down the middle,
 /// planted islands at the row ends, a trolley bay; its rectangle.
-fn front_car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: R, salt: u64) {
+fn front_car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, park: R, bays: &[(Vec2, f32)]) {
     let f = &c.frame;
     let pal = c.palette;
-    let mut prng = rng_for(c.seed, salt);
-    let rows = ((park.d() + 6.0) / (BAY_D * 2.0 + 6.0)).ceil().max(1.0) as i32;
-    let inner = R::new(park.u0 + 3.0, park.u1 - 3.0, park.v0, park.v1);
-    bays_in(g, c, &mut prng, &inner, 0.5 + 0.3 * (1.0 - c.wear), rows * 2);
+    car_bays(g, c, e, bays, 0.045);
     lot_lamps(g, c, &R::new(park.u0, park.u1, park.c().y - 0.5, park.c().y + 0.5), 18.0);
     // Planted islands at both ends of the rows.
     for u in [park.u0 + 1.4, park.u1 - 1.4] {
@@ -645,9 +599,7 @@ pub fn mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let lot = R::of(&c.poly);
     yard(g, c, 0.3, Asphalt, mul(pal.asphalt, 1.1 + 0.4 * c.wear));
     let height = 2.0 * c.fh().max(3.4) * 1.35;
-    let park_d = (lot.d() * 0.38).clamp(12.0, 30.0);
-    let side = (lot.w() * 0.06).clamp(1.5, 6.0);
-    let Some(block) = fit(c, R::new(lot.u0 + side, lot.u1 - side, lot.v0 + park_d, lot.v1 - 3.0), 8.0) else { return };
+    let Some((plan, block, park)) = site(c, Form::Mall) else { return };
     let units = shops_or(e.units, e.shop_marks, 8);
     // The owner's store is the anchor, at the end the seed picks.
     let main = units.iter().position(|u| u.main || u.role == UnitRole::Anchor);
@@ -677,8 +629,7 @@ pub fn mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     if hall_r.w() > w + fw + 6.0 {
         food_court(g, c, rng, R::new(fu - fw * 0.5, fu + fw * 0.5, hall_r.v0 - 3.0, hall_r.v0 + 0.5), height * 0.5, height * 0.5 - 0.2, &[]);
     }
-    let park = R::new(lot.u0 + 1.0, lot.u1 - 1.0, lot.v0 + 1.0, block.v0 - 4.5);
-    front_car_park(g, c, rng, park, 0x3A11);
+    front_car_park(g, c, rng, e, park, &plan.bays);
     let panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = units.iter().enumerate().take(6).map(|(i, u)| (u.lit, sign_colour(c, i), u.mark.clone())).collect();
     pylon(g, c, Vec2::new(if left { lot.u1 - 2.5 } else { lot.u0 + 2.5 }, lot.v0 + 2.0), 11.0, &panels);
 }
@@ -700,13 +651,7 @@ pub fn mega_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let height = 2.0 * fh;
     // The parking structure beside the mall on a wide site, behind it on a
     // deep one; the surface car park in front.
-    let wide = lot.w() >= lot.d() * 1.1 && lot.w() >= 60.0;
-    let deck_w = if wide { (lot.w() * 0.26).clamp(16.0, 36.0) } else { 0.0 };
-    let park_d = (lot.d() * if wide { 0.32 } else { 0.24 }).clamp(14.0, 34.0);
-    let deck_d = if wide { 0.0 } else { (lot.d() * 0.26).clamp(14.0, 30.0) };
-    let mall_back = if wide { lot.v1 - 3.0 } else { lot.v1 - deck_d - 6.0 };
-    let want = R::new(lot.u0 + 2.0, lot.u1 - if wide { deck_w + 5.0 } else { 2.0 }, lot.v0 + park_d, mall_back.max(lot.v0 + park_d + 14.0));
-    let Some(block) = fit(c, want, 10.0) else { return };
+    let Some((plan, block, park)) = site(c, Form::MegaMall) else { return };
     let units = shops_or(e.units, e.shop_marks, 18);
     let anchors: Vec<usize> = units.iter().enumerate().filter(|(_, u)| u.role == UnitRole::Anchor).map(|(i, _)| i).collect();
     let aw = (block.w() * 0.24).clamp(10.0, 30.0);
@@ -735,13 +680,11 @@ pub fn mega_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         }
     }
     // The parking structure.
-    let deck_r = if wide { R::new(lot.u1 - deck_w - 1.5, lot.u1 - 1.5, lot.v0 + park_d * 0.6, lot.v1 - 2.0) } else { R::new(lot.u0 + 3.0, lot.u1 - 8.0, lot.v1 - deck_d - 1.5, lot.v1 - 1.5) };
-    if let Some(dr) = fit(c, deck_r, 12.0) {
-        parking_deck(g, c, rng, dr, 3);
+    if let Some(r) = plan.deck {
+        parking_deck(g, c, rng, e, R::from(r), &plan.deck_bays);
     }
     // The surface car park in front, the pylon by the road.
-    let park = R::new(lot.u0 + 1.0, lot.u1 - if wide { deck_w + 3.0 } else { 1.0 }, lot.v0 + 1.0, block.v0 - 5.5);
-    front_car_park(g, c, rng, park, 0x3E6A);
+    front_car_park(g, c, rng, e, park, &plan.bays);
     let mut panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = anchors.iter().map(|&i| (units[i].lit, sign_colour(c, i), units[i].mark.clone())).collect();
     panels.extend(signs.iter().take(4).map(|s| (s.1, sign_colour(c, s.0), units.get(s.0).and_then(|u| u.mark.clone()))));
     pylon(g, c, Vec2::new(lot.u0 + 2.5, lot.v0 + 2.0), 15.0, &panels);

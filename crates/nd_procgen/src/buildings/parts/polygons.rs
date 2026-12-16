@@ -230,86 +230,18 @@ pub fn ragged_blob(cu: f32, cv: f32, r: f32, rot: f32) -> Vec<Vec2> {
         .collect()
 }
 
-/// Keep a lot-local polygon inside the parcel. A polygon whose centre is off
-/// the lot (odd lots are triangles and slivers, and generators lay things out
-/// in the lot's bounding box) is first moved onto it, then the polygon is
-/// scaled about its centre until every vertex, and three points along every
-/// edge, is inside. The edge points matter on concave lots, where an edge
-/// between two inside vertices can still cut across a notch.
+/// [r38-traffic] The sim's (`nd_sim::geom`): it lays out the car parks it
+/// counts with the same shapes.
+pub use nd_sim::geom::{clean_poly, interior_anchor};
+
+/// `poly` (lot-local) kept on the parcel (`nd_sim::geom::fit_inside`).
 pub fn fit_inside(c: &Ctx, poly: &[Vec2]) -> Vec<Vec2> {
-    let mut p = poly.to_vec();
-    if p.len() < 3 {
-        return p;
-    }
-    let anchor = interior_anchor(&c.lot_poly);
-    let centre = poly_center(&p);
-    if !c.inside_local(centre) {
-        p = shift_poly(&p, anchor - centre);
-    }
-    for _ in 0..30 {
-        if poly_inside(c, &p) {
-            break;
-        }
-        // Shrink, and edge towards the deep interior: a polygon centred a
-        // hand's breadth inside a slanted edge never fits by shrinking alone.
-        p = scale_poly(&p, 0.9);
-        let d = anchor - poly_center(&p);
-        p = shift_poly(&p, d * 0.15);
-    }
-    p
+    nd_sim::geom::fit_inside(&c.lot_poly, poly)
 }
 
-/// Whether a lot-local polygon lies on the parcel: its vertices and points
-/// every metre and a half along each edge, close enough that a diagonal lot
-/// edge cannot slip between two samples by more than a few centimetres.
+/// Whether a lot-local polygon lies on the parcel (`nd_sim::geom::poly_inside`).
 pub fn poly_inside(c: &Ctx, poly: &[Vec2]) -> bool {
-    let n = poly.len();
-    (0..n).all(|i| {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        let steps = (a.distance(b) / 1.5).ceil().max(1.0) as i32;
-        (0..steps).all(|k| c.inside_local(a.lerp(b, k as f32 / steps as f32)))
-    })
-}
-
-/// Drop consecutive vertices closer than `eps`. Lot outlines from the
-/// zoner sometimes repeat a vertex, which gives offset_poly a zero-length
-/// edge and a mitre pointing nowhere.
-pub fn clean_poly(poly: &[Vec2], eps: f32) -> Vec<Vec2> {
-    let mut out: Vec<Vec2> = Vec::with_capacity(poly.len());
-    for p in poly {
-        if out.last().is_none_or(|q| q.distance(*p) > eps) {
-            out.push(*p);
-        }
-    }
-    while out.len() > 1 && out[0].distance(out[out.len() - 1]) <= eps {
-        out.pop();
-    }
-    out
-}
-
-/// A point well inside a polygon: the centroid when it is inside, else the
-/// deepest point among samples between the centroid and the edge midpoints.
-pub fn interior_anchor(poly: &[Vec2]) -> Vec2 {
-    let c = poly_center(poly);
-    if point_in_polygon(c, poly) {
-        return c;
-    }
-    let n = poly.len();
-    let mut best = (f32::MIN, c);
-    for i in 0..n {
-        let m = (poly[i] + poly[(i + 1) % n]) * 0.5;
-        for k in 1..8 {
-            let t = k as f32 / 8.0;
-            let p = m.lerp(c, t);
-            if point_in_polygon(p, poly) {
-                let d = distance_to_boundary(p, poly);
-                if d > best.0 {
-                    best = (d, p);
-                }
-            }
-        }
-    }
-    best.1
+    nd_sim::geom::poly_inside(&c.lot_poly, poly)
 }
 
 /// `p` moved `d` towards `target` (a corner pulled in towards the middle).

@@ -4,14 +4,13 @@
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::rng_for;
 use rand::seq::SliceRandom;
 use rand::Rng;
 
-const BAY_W: f32 = 2.5;
-const BAY_D: f32 = 5.0;
+use nd_sim::parking_layout::{BAY_D, BAY_W};
 
 /// [taxis] The bays a surface lot on `lot` paints, in world coordinates
 /// with each bay's heading (the way a car parked in it faces), in the
@@ -23,7 +22,7 @@ pub fn surface_lot_bays_world(lot: &nd_sim::Lot) -> Vec<(Vec2, f32)> {
 }
 
 /// Paint the bay lines and put cars in a share of the bays.
-fn fill_bays(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bays: &[(Vec2, f32)], y: f32, occupancy: f32, line: [f32; 3]) {
+pub(super) fn fill_bays(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bays: &[(Vec2, f32)], y: f32, occupancy: f32, (paint, line): (Surface, [f32; 3])) {
     let f = &c.frame;
     for (p, yaw) in bays {
         // Side lines of the bay, along its depth: painted, so one quad each.
@@ -31,7 +30,7 @@ fn fill_bays(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bays: &[(Vec2, f32)]
             let (sn, cs) = yaw.sin_cos();
             let off = Vec2::new(-sn, cs) * (BAY_W * 0.5 * s);
             let q = *p + off;
-            f.flat(g, Glow, q.x, y + 0.012, q.y, BAY_D * 0.9, 0.1, *yaw, line);
+            f.flat(g, paint, q.x, y + 0.012, q.y, BAY_D * 0.9, 0.1, *yaw, line);
         }
     }
     let n = ((bays.len() as f32) * occupancy.clamp(0.0, 1.0)).round() as usize;
@@ -72,7 +71,7 @@ pub fn parking_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parking] The bays the sim counts as the lot's spaces
     // (`nd_sim::parking_layout`), so the cars drawn are the cars parked.
     let b = nd_sim::parking_layout::bays_local(&c.lot_poly);
-    fill_bays(g, c, rng, &b, 0.045, occupancy, mul(pal.lane_marker, 0.6));
+    fill_bays(g, c, rng, &b, 0.045, occupancy, (Glow, mul(pal.lane_marker, 0.6)));
     gate(g, c, rng, &front, 0.0);
     for (i, face) in c.faces(&yard).iter().enumerate() {
         if face.is_front {
@@ -121,10 +120,10 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             pilotis(g, c, &offset_poly(poly, 0.6), y, y + fh, 7.5, 0.5, Concrete, mul(concrete, 0.95));
             // Cars visible along the open edges of each deck.
             let edge_bays: Vec<(Vec2, f32)> = deck_bays.iter().copied().filter(|(p, _)| !nd_sim::zoning::point_in_polygon(*p, &offset_poly(poly, 7.0))).collect();
-            fill_bays(g, c, rng, &edge_bays, y + 0.01, occupancy * 0.9, mul(pal.lane_marker, 0.5));
+            fill_bays(g, c, rng, &edge_bays, y + 0.01, occupancy * 0.9, (Glow, mul(pal.lane_marker, 0.5)));
         } else {
             // Roof deck: full bay layout, lamps and the lift head.
-            fill_bays(g, c, rng, &deck_bays, y + 0.01, occupancy, mul(pal.lane_marker, 0.6));
+            fill_bays(g, c, rng, &deck_bays, y + 0.01, occupancy, (Glow, mul(pal.lane_marker, 0.6)));
             parapet(g, c, poly, y, 1.1, 0.25, Concrete, mul(concrete, 1.05));
             for face in c.faces(poly) {
                 if face.len > 12.0 {
