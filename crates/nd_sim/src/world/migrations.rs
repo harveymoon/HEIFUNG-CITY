@@ -74,6 +74,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 23, name: "siren cars are the emergency services'", stage: Stage::Data, run: World::migrate_siren_roles },
     // [r38-traffic]
     Migration { version: 24, name: "malls count the bays drawn", stage: Stage::Settled, run: World::migrate_mall_bays },
+    Migration { version: 25, name: "one store of junction settings", stage: Stage::Data, run: World::migrate_junction_settings },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -296,6 +297,12 @@ impl World {
     fn migrate_lost_trees(&mut self) {
         let burnt = std::mem::take(&mut self.wild.legacy_burnt);
         self.vegetation.take_legacy(burnt);
+    }
+
+    /// [r38-traffic] (refactor Step 8.6) The player's lane rules into the
+    /// junctions' settings (`Traffic::junctions`).
+    fn migrate_junction_settings(&mut self) {
+        self.traffic.take_legacy_lanes(&self.roads);
     }
 
     /// [r37-wild] (item 57) The National Parks' and campgrounds' books from

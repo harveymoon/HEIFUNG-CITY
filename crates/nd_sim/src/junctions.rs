@@ -1,8 +1,9 @@
 //! [tools] What the Intersection editor sets, as saved: per junction the
 //! signal (as the junction decides, forced on, or none), the green of each
-//! phase, the protected left arrow and the approaches with left turns
-//! forbidden (`JunctionRule`, kept by the traffic model and applied to the
-//! lane network on every rebuild); per crosswalk an upgrade, a push-button
+//! phase, the protected left arrow, the approaches with left turns
+//! forbidden and the lanes of each approach (`JunctionSettings`, kept by the
+//! traffic model in one store, `Traffic::junctions`, and applied to the lane
+//! network on every rebuild); per crosswalk an upgrade, a push-button
 //! signal or a footbridge (`CrossingRule`, applied to the walk graph).
 //!
 //! Rules are anchored by position (and direction), not by node or segment
@@ -14,9 +15,6 @@
 //! junction (`CrossingAnchor`): the roads of the plan meeting there and
 //! the leg it crosses. Moving the junction, or editing its legs, carries
 //! it along; deleting the leg takes it away (`World::fit_crossing_rules`).
-//!
-//! Lane permissions per lane are the player's lane arrows
-//! (`traffic::LaneUseRule`), set from the editor as well.
 
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -137,9 +135,38 @@ impl ApproachPriority {
     }
 }
 
-/// The player's settings for one junction.
+/// [r38-traffic] What the player set the lanes of one approach to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LaneMoves {
+    /// Arrow bits per lane, leftmost first.
+    Arrows(Vec<u8>),
+    /// [r26-lanepaths] Path by path: per lane (leftmost first), the unit
+    /// directions the exit streets it may drive into leave the junction in
+    /// (its own street's for the U-turn). The arrows painted follow.
+    Paths {
+        paths: Vec<Vec<Vec2>>,
+        /// The directions every exit of the approach left the junction in
+        /// when the paths were set (the U-turn's too). A rebuild that adds
+        /// or takes away an exit, or turns one past matching, drops the
+        /// paths (back to automatic, the player told) rather than leave a
+        /// new street banned from this approach unasked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exits: Option<Vec<Vec2>>,
+    },
+}
+
+/// [r38-traffic] The lanes of one approach, as the player set them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ApproachLanes {
+    /// The direction its street leaves the junction in.
+    pub away: Vec2,
+    pub moves: LaneMoves,
+}
+
+/// The player's settings for one junction, all of them: what a save keeps
+/// and every rebuild applies.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct JunctionRule {
+pub struct JunctionSettings {
     /// Where the junction is.
     pub at: Vec2,
     #[serde(default)]
@@ -155,7 +182,9 @@ pub struct JunctionRule {
     #[serde(default)]
     pub arrow_seconds: f32,
     /// Approaches (by the direction their street leaves the junction in)
-    /// from which no one may turn left.
+    /// from which no one may turn left while their lanes are automatic or
+    /// set by arrows. Paths say it themselves: `LaneNetwork::lefts_closed`
+    /// is what holds, and what the editor shows.
     #[serde(default)]
     pub no_left: Vec<Vec2>,
     /// [r23-roads] (GAP-6) Priority by approach (the direction its street
@@ -173,16 +202,21 @@ pub struct JunctionRule {
     /// take Montreal's rule for all its junctions).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_bike_turn_on_red: bool,
+    /// [r38-traffic] The lanes of the approaches the player has set (by
+    /// arrows or paths); the others are automatic. Set through
+    /// `Traffic::set_lane_use` and `set_lane_paths`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lanes: Vec<ApproachLanes>,
 }
 
-impl JunctionRule {
+impl JunctionSettings {
     pub fn new(at: Vec2) -> Self {
         Self { at, ..Default::default() }
     }
 
     /// Nothing set: the junction as the game would make it.
     pub fn is_default(&self) -> bool {
-        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty() && self.priority.is_empty() && !self.all_way_stop && !self.no_bike_turn_on_red
+        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty() && self.priority.is_empty() && !self.all_way_stop && !self.no_bike_turn_on_red && self.lanes.is_empty()
     }
 
     /// [r23-roads] The priority set for the approach leaving in `dir`.

@@ -193,7 +193,7 @@ fn a_side_road_waits_only_for_main_road_traffic_it_meets() {
     let roads = avenue_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, crate::junctions::JunctionRule { signal: crate::junctions::SignalMode::Unsignalised, ..crate::junctions::JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, crate::junctions::JunctionSettings { signal: crate::junctions::SignalMode::Unsignalised, ..crate::junctions::JunctionSettings::new(Vec2::ZERO) });
     let cs = connectors(&t);
     // The side street's approaches give way; find a side turn and a main
     // straight movement that do not meet, and one that does.

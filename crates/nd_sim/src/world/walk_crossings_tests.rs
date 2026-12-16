@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::citizens::TravelMode;
-use crate::junctions::{CrossingUpgrade, JunctionRule, SignalMode};
+use crate::junctions::{CrossingUpgrade, JunctionSettings, SignalMode};
 use crate::transit::{TransitLeg, TransitTrip, BUS_BIKE_RACK};
 use crate::walk::CrossingKind;
 use crate::world::test_util::{finish_all, rect as square, run};
@@ -296,7 +296,7 @@ fn no_walker_crosses_a_highway_ramp_except_at_a_proper_crossing() {
     // The on-ramp's mouth is shut even with signals.
     let on = ramps.iter().copied().find(|&k| w.walk.crossings[k as usize].mid.x > 0.0).expect("the on-ramp's mouth");
     let on_node = w.walk.crossings[on as usize].node.unwrap();
-    let mut rule = JunctionRule::new(w.roads.node(on_node).pos);
+    let mut rule = JunctionSettings::new(w.roads.node(on_node).pos);
     rule.signal = SignalMode::Signals;
     w.set_junction_rule(rule).unwrap();
     assert!(w.walk.crossings[on as usize].shut, "nobody walks over an on-ramp's mouth, signals or not");
@@ -317,7 +317,7 @@ fn no_walker_crosses_a_highway_ramp_except_at_a_proper_crossing() {
     let k = ramps.iter().copied().find(|&k| w.walk.crossings[k as usize].mid.x < 0.0).expect("the off-ramp's mouth");
     let node = w.walk.crossings[k as usize].node.unwrap();
     let at = w.roads.node(node).pos;
-    let mut rule = JunctionRule::new(at);
+    let mut rule = JunctionSettings::new(at);
     rule.signal = SignalMode::Signals;
     w.set_junction_rule(rule).unwrap();
     let k = w.walk.crossings.iter().position(|c| c.ramp && c.node == Some(node)).unwrap();
@@ -325,7 +325,7 @@ fn no_walker_crosses_a_highway_ramp_except_at_a_proper_crossing() {
     assert!(w.peds.crossings[k].signal.is_some(), "and lit by them");
     // Signals off again, and a footbridge over the mouth instead: its
     // stairs stand on the streets' pavements, not on the ramp.
-    let mut rule = JunctionRule::new(at);
+    let mut rule = JunctionSettings::new(at);
     rule.signal = SignalMode::Unsignalised;
     w.set_junction_rule(rule).unwrap();
     assert!(w.walk.crossings[k].shut, "shut again without signals");

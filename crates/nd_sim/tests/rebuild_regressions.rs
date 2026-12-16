@@ -55,7 +55,7 @@ fn lane_arrows_stay_on_their_junction_when_ids_change() {
     let ai = west(&w).expect("west approach");
     let (seg, node) = (w.traffic.net.approaches[ai].segment, w.traffic.net.approaches[ai].node);
     let arrows = vec![LEFT, STRAIGHT | RIGHT];
-    w.traffic.set_lane_use(seg, node, Some(arrows.clone())).unwrap();
+    w.traffic.set_lane_use(&w.roads, seg, node, Some(arrows.clone())).unwrap();
     w.remove_gesture(r0);
     w.implement();
     let ai = west(&w).expect("west approach after");
@@ -63,8 +63,7 @@ fn lane_arrows_stay_on_their_junction_when_ids_change() {
     assert!(ap.segment != seg || ap.node != node, "the rebuild renumbered the approach (else this tests nothing)");
     assert!(ap.fixed, "the player's arrows are still set");
     assert_eq!(ap.arrows, arrows);
-    assert_eq!(w.traffic.lane_use.len(), 1);
-    assert_eq!((w.traffic.lane_use[0].segment, w.traffic.lane_use[0].node), (ap.segment, ap.node));
+    assert_eq!(w.traffic.lanes_set(), 1);
     // No other approach picked the rule up by a reused id.
     assert_eq!(w.traffic.net.approaches.iter().filter(|a| a.fixed).count(), 1);
     // And through a save it stays.

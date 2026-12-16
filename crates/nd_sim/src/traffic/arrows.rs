@@ -2,6 +2,7 @@
 //! demand, the player's rules and the slow adaptation to measured turns.
 
 use super::*;
+use crate::junctions::LaneMoves;
 
 /// Arrow bit for a connector's turn.
 pub fn turn_bit(turn: i8) -> u8 {
@@ -87,36 +88,6 @@ pub fn default_arrows(n: usize, exits: u8, left_share: Option<f32>, now: Option<
     a
 }
 
-/// Arrows for the lanes (leftmost first) of `segment` arriving at `node`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LaneUseRule {
-    pub segment: SegmentId,
-    pub node: NodeId,
-    pub arrows: Vec<u8>,
-    /// Where the junction is and the unit direction the street leaves it
-    /// in: how the rule finds its approach again after a rebuild has
-    /// renumbered segments and nodes (`Traffic::anchor_lane_use`). None in
-    /// saves from before anchoring, and until the next rebuild for a rule
-    /// just set; those are matched by id on the network they were made on.
-    #[serde(default)]
-    pub at: Option<Vec2>,
-    #[serde(default)]
-    pub away: Option<Vec2>,
-    /// [r26-lanepaths] The player's paths, per lane (leftmost first): the
-    /// unit directions the exit streets it may drive into leave the
-    /// junction in (its own street's for the U-turn). Over `arrows` when
-    /// set; None in older saves and for rules set by arrows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paths: Option<Vec<Vec<Vec2>>>,
-    /// [r26-lanepaths] The directions every exit of the approach left the
-    /// junction in when the paths were set (the U-turn's too). A rebuild
-    /// that adds or takes away an exit, or turns one past matching, drops
-    /// the paths (back to automatic, the player told) rather than leave a
-    /// new street banned from this approach unasked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exits: Option<Vec<Vec2>>,
-}
-
 impl Traffic {
     /// Mean and maximum of the recent left turn waits, and how many.
     pub fn left_wait_stats(&self) -> (f32, f32, usize) {
@@ -129,11 +100,11 @@ impl Traffic {
 
     /// Set (or with `None` clear) the player's arrows for the lanes of
     /// `segment` arriving at `node`, leftmost first.
-    pub fn set_lane_use(&mut self, segment: SegmentId, node: NodeId, arrows: Option<Vec<u8>>) -> Result<(), String> {
+    pub fn set_lane_use(&mut self, roads: &RoadNetwork, segment: SegmentId, node: NodeId, arrows: Option<Vec<u8>>) -> Result<(), String> {
         let Some(ai) = self.net.approaches.iter().position(|a| a.segment == segment && a.node == node) else {
             return Err("that street does not arrive at a junction there".into());
         };
-        self.lane_use.retain(|r| !(r.segment == segment && r.node == node));
+        self.store_lanes(roads, ai, None);
         match arrows {
             Some(a) => {
                 let ap = &self.net.approaches[ai];
@@ -151,7 +122,7 @@ impl Traffic {
                 if let Some((i, j)) = arrows_cross(&a) {
                     return Err(format!("lanes {} and {} would cross each other's turns", i + 1, j + 1));
                 }
-                self.lane_use.push(LaneUseRule { segment, node, arrows: a.clone(), at: None, away: None, paths: None, exits: None });
+                self.store_lanes(roads, ai, Some(LaneMoves::Arrows(a.clone())));
                 self.net.approaches[ai].paths = None;
                 self.net.approaches[ai].fixed = true;
                 self.net.set_arrows(ai, a);

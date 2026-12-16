@@ -391,6 +391,6 @@ pub(super) fn lane_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         ),
         _ => return Err("field \"lanes\": [\"L\", \"S+R\", ...] leftmost first, or \"reset\"".into()),
     };
-    w.traffic.set_lane_use(segment, node, arrows)?;
+    w.traffic.set_lane_use(&w.roads, segment, node, arrows)?;
     Ok(json!({ "junction": junction_detail(w, k) }))
 }

@@ -1423,7 +1423,7 @@ fn a_rider_held_inside_a_junction_goes_round_soon() {
 fn a_junction_sign_forbids_a_cyclists_right_turn_on_red() {
     let mut w = town();
     let centre = arm(&w).3;
-    w.set_junction_rule(crate::junctions::JunctionRule { no_bike_turn_on_red: true, ..crate::junctions::JunctionRule::new(centre) }).unwrap();
+    w.set_junction_rule(crate::junctions::JunctionSettings { no_bike_turn_on_red: true, ..crate::junctions::JunctionSettings::new(centre) }).unwrap();
     assert!(w.traffic.junction_rule(centre).is_some_and(|j| j.no_bike_turn_on_red), "the sign is up");
     run(&mut w, 1);
     let (cr, k, ap, centre, out) = arm(&w);

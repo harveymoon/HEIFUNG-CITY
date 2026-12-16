@@ -1486,7 +1486,7 @@ impl World {
     ///
     /// Allowed by default (Harvey: "they usually always right turn on red");
     /// not under Montreal's rule (`Policies::no_bike_turn_on_red`), not at a
-    /// junction the player signed against it (`JunctionRule::
+    /// junction the player signed against it (`JunctionSettings::
     /// no_bike_turn_on_red`), never onto a street whose traffic all comes
     /// toward the junction. Clear: nobody on foot on (or stepping onto)
     /// either crosswalk the turn rides over, and `RED_GIVE_WAY_GAP_S` before

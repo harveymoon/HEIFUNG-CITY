@@ -2,7 +2,7 @@
 //! junctions without signals (GAP-6).
 
 use super::*;
-use crate::junctions::{ApproachPriority, JunctionRule, SignalMode};
+use crate::junctions::{ApproachPriority, JunctionSettings, SignalMode};
 
 /// A street east-west through (-300,0) and (300,0), and a one-way
 /// three-lane highway eastbound looping south between those two points:
@@ -49,7 +49,7 @@ fn junction_waits_cost_time_in_the_search() {
     let roads = avenue_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) });
     let k = t.net.intersection_at(&roads, Vec2::ZERO).unwrap();
     let cost_from = |t: &Traffic, from: LaneId| {
         let l = &t.net.lanes[from as usize];
@@ -63,7 +63,7 @@ fn junction_waits_cost_time_in_the_search() {
     assert_eq!(cost_from(&t, a), 0.0, "straight along the main road: no wait");
     assert!((cost_from(&t, s) - GIVE_WAY_DELAY * ROAD_SPEED).abs() < 1e-3, "the side road gives way");
     // With signals both wait.
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Signals, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Signals, ..JunctionSettings::new(Vec2::ZERO) });
     assert!(t.net.intersections[k].signalized);
     assert!(cost_from(&t, a) > 0.0 && (cost_from(&t, a) - cost_from(&t, s)).abs() < 1e-3);
 }
@@ -73,14 +73,14 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
     let roads = avenue_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) });
     let c = controls_at(&t, &roads, Vec2::ZERO);
     assert_eq!(control_from(&c, Vec2::X), Control::Major);
     assert_eq!(control_from(&c, -Vec2::X), Control::Major);
     assert_eq!(control_from(&c, Vec2::Y), Control::GiveWay);
     assert_eq!(control_from(&c, -Vec2::Y), Control::GiveWay);
     // One street approach made a stop: the other keeps giving way.
-    let mut rule = JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) };
+    let mut rule = JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) };
     rule.set_priority(Vec2::Y, ApproachPriority::Stop);
     t.set_junction_rule(&roads, rule.clone());
     let c = controls_at(&t, &roads, Vec2::ZERO);
@@ -96,7 +96,7 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
     assert!(controls_at(&t, &roads, Vec2::ZERO).iter().all(|(_, c)| *c == Control::Stop));
     // [r23-roads review] A main road named on the street: the avenue
     // (the roads' own main road) gives way now; no two crossing main roads.
-    let mut rule = JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) };
+    let mut rule = JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) };
     rule.set_priority(Vec2::Y, ApproachPriority::Priority);
     rule.set_priority(-Vec2::Y, ApproachPriority::Priority);
     t.set_junction_rule(&roads, rule);
@@ -110,7 +110,7 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
     let roads = street_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    let mut rule = JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) };
+    let mut rule = JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) };
     t.set_junction_rule(&roads, rule.clone());
     assert!(controls_at(&t, &roads, Vec2::ZERO).iter().all(|(_, c)| *c == Control::Open));
     rule.set_priority(-Vec2::Y, ApproachPriority::GiveWay);
@@ -125,11 +125,11 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
 
 #[test]
 fn an_old_junction_rule_loads_without_the_new_fields() {
-    let r: JunctionRule = ron::from_str("(at: (1.0, 2.0), signal: Unsignalised)").expect("old rule");
+    let r: JunctionSettings = ron::from_str("(at: (1.0, 2.0), signal: Unsignalised)").expect("old rule");
     assert!(r.priority.is_empty() && !r.all_way_stop);
     let mut r2 = r.clone();
     r2.set_priority(Vec2::X, ApproachPriority::Priority);
-    let back: JunctionRule = ron::from_str(&ron::to_string(&r2).unwrap()).unwrap();
+    let back: JunctionSettings = ron::from_str(&ron::to_string(&r2).unwrap()).unwrap();
     assert_eq!(back, r2);
     assert_eq!(ron::to_string(&r).unwrap().contains("priority"), false, "nothing written when unset");
 }
@@ -141,7 +141,7 @@ fn the_side_road_gives_way_to_the_main_road() {
     let roads = avenue_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) });
     let w = LANE_WIDTH;
     let side = send(&mut t, &roads, Vec2::new(-0.5 * w, -25.0), Vec2::new(-0.5 * w, 300.0));
     let main = send(&mut t, &roads, Vec2::new(-90.0, 1.5 * w), Vec2::new(300.0, 1.5 * w));
@@ -178,7 +178,7 @@ fn a_stop_sign_is_stopped_at() {
     let roads = street_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, all_way_stop: true, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, all_way_stop: true, ..JunctionSettings::new(Vec2::ZERO) });
     let w = LANE_WIDTH;
     let car = send(&mut t, &roads, Vec2::new(-120.0, 0.5 * w), Vec2::new(300.0, 0.5 * w));
     let mut stood = false;

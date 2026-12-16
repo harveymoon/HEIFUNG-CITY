@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::world::test_util::TestCity;
-use crate::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode};
+use crate::junctions::{CrossingUpgrade, JunctionSettings, LeftArrow, SignalMode};
 use crate::pillars::PILLAR_RADIUS;
 use crate::traffic::{LaneKind, LEFT, RIGHT, STRAIGHT};
 use crate::world::test_util::{rect as square, run};
@@ -231,7 +231,7 @@ fn pillars_and_intersection_settings_survive_save_and_load() {
     let text = w.to_ron().unwrap();
     let w2 = World::from_ron(&text).unwrap();
     assert_eq!(w2.pillars, pillars);
-    assert_eq!(w2.traffic.junction_rules, vec![rule]);
+    assert_eq!(w2.traffic.junctions, vec![rule]);
     assert_eq!(w2.crosswalks.rules.len(), 1);
     assert_eq!(w2.walk.footbridges.len(), 1, "the footbridge is back on the walk graph");
     let k2 = w2.junction_at(Vec2::ZERO, 2.0).unwrap();
@@ -395,9 +395,9 @@ fn signal_timing_edits_change_the_phases() {
     assert!(!w.traffic.net.intersections[k].signalized);
     assert!(w.traffic.net.lanes.iter().all(|l| l.green), "every light green (none) at an unsignalised junction");
     // Back to auto.
-    w.set_junction_rule(JunctionRule::new(rule.at)).unwrap();
+    w.set_junction_rule(JunctionSettings::new(rule.at)).unwrap();
     assert!(w.traffic.net.intersections[k].signalized);
-    assert!(w.traffic.junction_rules.is_empty());
+    assert!(w.traffic.junctions.is_empty());
 }
 
 /// A long street with a mid-block zebra and lots to walk between.
@@ -573,12 +573,12 @@ fn a_save_from_before_the_tools_loads() {
         out
     }
     let mut old = text.clone();
-    for key in ["pillars", "junction_rules", "crosswalks", "button_presses_total", "button_reds_total"] {
+    for key in ["pillars", "junctions", "crosswalks", "button_presses_total", "button_reds_total"] {
         old = drop_field(&old, key);
     }
-    assert!(!old.contains("junction_rules") && !old.contains("crosswalks"), "the fields were dropped");
+    assert!(!old.contains("junctions") && !old.contains("crosswalks"), "the fields were dropped");
     let w2 = World::from_ron(&old).expect("an old save loads");
-    assert!(w2.pillars.is_empty() && w2.traffic.junction_rules.is_empty() && w2.crosswalks.rules.is_empty());
+    assert!(w2.pillars.is_empty() && w2.traffic.junctions.is_empty() && w2.crosswalks.rules.is_empty());
     assert_eq!(w2.roads.alive_segments().count(), w.roads.alive_segments().count());
 }
 

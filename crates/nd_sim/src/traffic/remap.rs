@@ -358,84 +358,18 @@ impl Traffic {
         }
         goals.into_iter().find_map(|(g, gs)| self.net.route_lanes(lane, s, g, gs).map(|(r, _, s1)| (r, s1)))
     }
+}
 
-    /// Before the roads are replaced: note where each player arrow rule
-    /// stands (its junction's position and the way its street leaves it),
-    /// so `rebuild` can find it again on the renumbered network.
-    pub fn anchor_lane_use(&mut self, roads: &RoadNetwork) {
-        for r in &mut self.lane_use {
-            if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, r.segment, r.node), r.node) {
-                r.at = Some(at);
-                r.away = Some(away);
-            }
-        }
-    }
-
-    /// Put the player's arrow rules on the approaches they belong to after
-    /// a rebuild: found by geometry when anchored (by id for a rule from a
-    /// save that predates anchoring, which loads onto the same network it
-    /// was made on). A rule is kept only while it still fits: the same
-    /// number of lanes, every lane with a movement the junction offers,
-    /// every exit reachable (the checks `set_lane_use` makes). A rule that
-    /// fits nowhere is dropped and the approach goes back to defaults.
-    pub(super) fn resolve_lane_use(&mut self, roads: &RoadNetwork) {
-        let rules = std::mem::take(&mut self.lane_use);
-        for mut r in rules {
-            let found = match (r.at, r.away) {
-                (Some(at), Some(away)) => self.net.approaches.iter().position(|a| {
-                    approach_geometry(roads, self.net.arm_at(roads, a.segment, a.node), a.node).is_some_and(|(p, d)| p.distance(at) < 1.0 && d.dot(away) > 0.98)
-                }),
-                _ => self.net.approaches.iter().position(|a| a.segment == r.segment && a.node == r.node),
-            };
-            let Some(ai) = found else { continue };
-            // [r26-lanepaths] A rule by paths: its paths, where they still fit.
-            if let Some(dirs) = r.paths.clone() {
-                let ap = &self.net.approaches[ai];
-                if self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) {
-                    continue;
-                }
-                // (Review of r26) Paths that no longer fit go, and the
-                // player is told: a new street is never banned unasked.
-                if let Err(why) = self.resolve_paths(roads, ai, &dirs, r.exits.as_deref()) {
-                    let ap = &self.net.approaches[ai];
-                    self.dropped_lane_paths.push((roads.node(ap.node).pos, ap.segment, why));
-                    continue;
-                }
-                let ap = &self.net.approaches[ai];
-                r.segment = ap.segment;
-                r.node = ap.node;
-                r.arrows = ap.arrows.clone();
-                if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, ap.segment, ap.node), ap.node) {
-                    r.at = Some(at);
-                    r.away = Some(away);
-                }
-                self.lane_use.push(r);
-                continue;
-            }
-            let ap = &self.net.approaches[ai];
-            let fits = ap.lanes.len() == r.arrows.len() && r.arrows.iter().all(|&x| x & ap.exits != 0) && r.arrows.iter().fold(0, |acc, &x| acc | x) & ap.exits == ap.exits;
-            if !fits || self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) {
-                continue;
-            }
-            r.segment = ap.segment;
-            r.node = ap.node;
-            if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, ap.segment, ap.node), ap.node) {
-                r.at = Some(at);
-                r.away = Some(away);
-            }
-            self.net.approaches[ai].fixed = true;
-            // [tools] A banned left takes the movement off the arrows too
-            // (the rule keeps it, should the ban be lifted).
-            let exits = self.net.approaches[ai].exits;
-            self.net.set_arrows(ai, r.arrows.iter().map(|&x| x & exits).collect());
-            self.lane_use.push(r);
-        }
-    }
+impl Traffic {
+    /// Nothing to note any more: the junctions' settings are kept by place,
+    /// never by id. Called by `plan::rebuild` before it replaces the roads;
+    /// goes with that call.
+    pub fn anchor_lane_use(&mut self, _roads: &RoadNetwork) {}
 }
 
 /// Where an approach is: its junction's position, and the unit direction
 /// its street leaves the junction in.
-fn approach_geometry(roads: &RoadNetwork, segment: SegmentId, node: NodeId) -> Option<(Vec2, Vec2)> {
+pub(super) fn approach_geometry(roads: &RoadNetwork, segment: SegmentId, node: NodeId) -> Option<(Vec2, Vec2)> {
     let seg = roads.segments.get(segment.0 as usize).filter(|s| s.alive)?;
     let at = roads.nodes.get(node.0 as usize)?.pos;
     let far = if seg.a == node {

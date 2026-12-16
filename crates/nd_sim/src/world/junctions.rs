@@ -6,7 +6,7 @@
 //! for and put on the walk graph at once.
 
 use super::*;
-use crate::junctions::{CrossingUpgrade, JunctionRule};
+use crate::junctions::{CrossingUpgrade, JunctionSettings};
 use crate::walk::CrossingKind;
 
 /// One street arriving at the junction.
@@ -129,7 +129,7 @@ pub struct IntersectionView {
     pub radius: f32,
     pub signalized: bool,
     pub roundabout: bool,
-    pub rule: JunctionRule,
+    pub rule: JunctionSettings,
     pub approaches: Vec<ApproachView>,
     pub phases: Vec<PhaseView>,
     pub crossings: Vec<CrossingView>,
@@ -231,7 +231,7 @@ impl World {
             radius: 6.0,
             signalized: false,
             roundabout: false,
-            rule: JunctionRule::new(c.mid),
+            rule: JunctionSettings::new(c.mid),
             approaches: Vec::new(),
             phases: Vec::new(),
             crossings: self.crossing_view(k).into_iter().collect(),
@@ -243,16 +243,18 @@ impl World {
         let net = &self.traffic.net;
         let inter = &net.intersections[k];
         let at = self.roads.node(inter.node).pos;
-        let rule = self.traffic.junction_rule(at).cloned().unwrap_or_else(|| JunctionRule::new(at));
+        let mut rule = self.traffic.junction_rule(at).cloned().unwrap_or_else(|| JunctionSettings::new(at));
         let dirs = net.approach_dirs(&self.roads, k);
+        // [r38-traffic] Where the lanes are set by paths, they say whether
+        // lefts are closed.
+        for (dir, closed, _) in self.path_lefts(k) {
+            rule.set_left_forbidden(dir, closed);
+        }
         let approaches: Vec<ApproachView> = dirs
             .iter()
             .map(|&(sid, dir)| {
                 let ai = net.approaches.iter().position(|a| a.node == inter.node && a.segment == sid);
                 let ap = ai.map(|i| &net.approaches[i]);
-                // Left possible: some connector from its lanes turns left
-                // (whether permitted or not).
-                let left_possible = ap.is_some_and(|a| a.lanes.iter().any(|&l| net.lanes[l as usize].next.iter().any(|&c| net.lanes[c as usize].turn < 0)));
                 ApproachView {
                     segment: sid,
                     dir,
@@ -262,11 +264,10 @@ impl World {
                     exits: ap.map_or(0, |a| a.exits),
                     fixed: ap.is_some_and(|a| a.fixed),
                     paths: ap.is_some_and(|a| a.paths.is_some()),
-                    // [r26-lanepaths] Set by paths: no lane with a left path left.
-                    no_left: rule.left_forbidden(dir) || (left_possible && ai.is_some_and(|i| net.approaches[i].paths.is_some() && net.current_paths(i).iter().enumerate().all(|(k, p)| net.lane_paths(i, k).iter().all(|lp| lp.turn >= 0 || !p.contains(&lp.exit))))),
+                    no_left: ai.is_some_and(|i| net.lefts_closed(i)),
                     priority: if rule.all_way_stop { crate::junctions::ApproachPriority::Stop } else { rule.priority_for(dir) },
                     control: ap.map_or(crate::traffic::Control::Open, |a| a.control),
-                    left_possible,
+                    left_possible: ai.is_some_and(|i| net.left_possible(i)),
                     queued: ap.map_or(0, |a| a.lanes.iter().map(|&l| net.lanes[l as usize].cars.len()).sum()),
                     lanes: ai.map(|i| (0..net.approaches[i].lanes.len()).map(|k| lane_view(net, i, k)).collect()).unwrap_or_default(),
                 }
@@ -290,15 +291,27 @@ impl World {
 
     /// Set a junction's rule (signals, greens, arrow, banned lefts) and
     /// apply it now.
-    pub fn set_junction_rule(&mut self, rule: JunctionRule) -> Result<(), String> {
+    pub fn set_junction_rule(&mut self, rule: JunctionSettings) -> Result<(), String> {
         let k = self.junction_at(rule.at, 2.0).ok_or("no junction there")?;
         if self.roads.ring_of_node(self.traffic.net.intersections[k].node).is_some() {
             return Err("a roundabout's junctions give way by its own rules".into());
         }
-        let before = self.traffic.junction_rule(rule.at).cloned().unwrap_or_else(|| JunctionRule::new(rule.at));
-        self.traffic.set_junction_rule(&self.roads, rule.clone());
-        // [r26-lanepaths] Approaches set by paths follow a left ban too.
-        self.fit_paths_to_left_bans(k, &before, &rule);
+        // [r26-lanepaths] Approaches set by paths follow a left ban, or its
+        // lifting, too; a ban kept for when they go back to automatic
+        // stays where nothing is asked of their lefts.
+        let mut rule = rule;
+        let kept = self.traffic.junction_rule(rule.at).cloned().unwrap_or_default();
+        let mut change: Vec<(usize, bool)> = Vec::new();
+        for (dir, was, ai) in self.path_lefts(k) {
+            let now = rule.left_forbidden(dir);
+            if now == was {
+                rule.set_left_forbidden(dir, kept.left_forbidden(dir));
+            } else {
+                change.push((ai, now));
+            }
+        }
+        self.traffic.set_junction_rule(&self.roads, rule);
+        self.close_or_open_lefts(&change);
         self.refresh_crossings_now();
         self.events.push(SimEvent::RoadsChanged);
         Ok(())
@@ -309,7 +322,7 @@ impl World {
     pub fn set_lane_permissions(&mut self, k: usize, segment: SegmentId, arrows: Option<Vec<u8>>) -> Result<(), String> {
         let node = self.traffic.net.intersections.get(k).ok_or("no such junction")?.node;
         let auto = arrows.is_none();
-        self.traffic.set_lane_use(segment, node, arrows)?;
+        self.traffic.set_lane_use(&self.roads, segment, node, arrows)?;
         // [r26-lanepaths] Back to automatic arrows: the junction's own rule
         // (a left ban the player set) goes on again, so lefts do not come
         // back unasked (review of r26).
