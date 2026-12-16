@@ -15,6 +15,28 @@ fn threads(max: usize) -> usize {
     std::thread::available_parallelism().map_or(1, |x| x.get()).clamp(1, max.max(1))
 }
 
+/// `f` of each of `items`, on up to `max` threads, each taking the next
+/// item as it is done with one (for few items of very uneven cost); the
+/// answers in the items' order.
+pub fn each<T: Sync, R: Send>(items: &[T], max: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let n = threads(max).min(items.len());
+    if n <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let take = |_: &[usize]| {
+        let mut out = Vec::new();
+        loop {
+            let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(x) = items.get(k) else { return out };
+            out.push((k, f(x)));
+        }
+    };
+    let mut out = runs(&vec![0usize; n], n, 1, take);
+    out.sort_by_key(|(k, _)| *k);
+    out.into_iter().map(|(_, r)| r).collect()
+}
+
 /// `f` of runs of `items`, on up to `max` threads (this one included) with
 /// at least `least` items a run, the answers joined in order. `f` answers a
 /// run with any number of things (a filter, a map).
@@ -88,6 +110,10 @@ pub fn drop_aside<T: Send + 'static>(v: T) {
 mod tests {
     #[test]
     fn runs_answers_in_order_whatever_the_threads() {
+        let few: Vec<u32> = (0..23).collect();
+        for max in [1, 3, 8, 64] {
+            assert_eq!(super::each(&few, max, |x| x * 3), few.iter().map(|x| x * 3).collect::<Vec<_>>());
+        }
         let v: Vec<u32> = (0..1000).collect();
         let odd = |p: &[u32]| p.iter().filter(|x| **x % 3 == 1).map(|x| x * 2).collect::<Vec<_>>();
         for max in [1, 2, 7, 64] {

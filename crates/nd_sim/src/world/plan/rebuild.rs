@@ -69,7 +69,7 @@ impl World {
         // everything hanging off them (lanes, vehicles, trains, bus stops,
         // signals, takeover blocks) stay as they are: only lots are re-cut.
         let roads_changed = !same_layout(&self.roads, &roads);
-        let mut lanes_ahead = None;
+        let (mut lanes_ahead, mut streets_ahead) = (None, None);
         // [r25-site2] What could not be laid, for the plan's warnings.
         let faults = std::mem::take(&mut roads.faults);
         for f in &faults {
@@ -84,7 +84,14 @@ impl World {
             self.roads.set(roads);
             self.mark_bridges();
             crate::prof!("rb.components", self.rebuild_road_components());
-            crate::prof!("rb.streets", self.streets.update(&self.roads, self.config.seed));
+            // [r38-edit] The streets' names, beside the lots: nobody asks
+            // for one until buildings come down (`streets_ahead` below).
+            let (roads, streets, seed) = ((*self.roads).clone(), self.streets.clone(), self.config.seed);
+            streets_ahead = Some(crate::par::ahead(move || {
+                let mut streets = streets.clone();
+                streets.update(&roads, seed);
+                streets
+            }));
             // [r38-edit] The new lanes depend on the roads alone: laid on a
             // thread while the lots are cut, and put in place below, so
             // whoever the works pull down still sees the old ones.
@@ -182,6 +189,9 @@ impl World {
             if let Some(b) = self.military.base.as_mut() {
                 b.lot = lot;
             }
+        }
+        if let Some(named) = streets_ahead.map(crate::par::Ahead::take) {
+            self.streets = named;
         }
         #[cfg(feature = "profile")]
         let _match = crate::prof::Guard::new("rb.match");

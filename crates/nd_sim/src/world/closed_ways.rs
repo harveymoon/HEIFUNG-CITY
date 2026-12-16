@@ -66,7 +66,7 @@ pub(in crate::world) struct OffWays {
 }
 
 /// [r38-edit] Threads the walkers and riders are judged on at most.
-const SCAN_THREADS: usize = 8;
+const SCAN_THREADS: usize = 12;
 
 /// Cell size (m) of the edge index.
 const EDGE_CELL: f32 = 16.0;
@@ -535,7 +535,7 @@ impl World {
         }
         todo
         };
-        let todo = crate::par::runs(&out, SCAN_THREADS, 256, judge);
+        let todo = crate::par::runs(&out, SCAN_THREADS, 128, judge);
         OffWays { todo, old_cells }
     }
 
@@ -554,19 +554,15 @@ impl World {
         // [r38-edit] Each one's way on, again on a few threads, then taken in
         // order.
         let this = &*self;
-        let ways = crate::par::runs(&todo, SCAN_THREADS, 1, |some| {
-            some.iter()
-                .map(|&(id, way, leg, _)| {
-                    let (from, bike) = (this.citizens[id].pos, this.citizens[id].mode == TravelMode::Bike);
-                    // Down in the bore only if they were below ground on the walk
-                    // graph as it was (a walker's leg between nodes down there, or
-                    // a rider beside the walkways of a bore that was open): a
-                    // tunnel always closed to them (a highway's) they were never
-                    // drawn in, so they go on from where they are, at the surface.
-                    let bore = way.filter(|&sid| this.roads.segment(sid).tunnel && this.was_down_in(old, &old_cells, sid, from, leg, bike));
-                    this.open_way_on(id, bore)
-                })
-                .collect()
+        let ways = crate::par::each(&todo, SCAN_THREADS, |&(id, way, leg, _)| {
+            let (from, bike) = (this.citizens[id].pos, this.citizens[id].mode == TravelMode::Bike);
+            // Down in the bore only if they were below ground on the walk
+            // graph as it was (a walker's leg between nodes down there, or
+            // a rider beside the walkways of a bore that was open): a
+            // tunnel always closed to them (a highway's) they were never
+            // drawn in, so they go on from where they are, at the surface.
+            let bore = way.filter(|&sid| this.roads.segment(sid).tunnel && this.was_down_in(old, &old_cells, sid, from, leg, bike));
+            this.open_way_on(id, bore)
         });
         for ((id, way, leg, edge_gone), way_on) in todo.into_iter().zip(ways) {
             let (from, bike) = (self.citizens[id].pos, self.citizens[id].mode == TravelMode::Bike);

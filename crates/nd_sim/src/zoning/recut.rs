@@ -642,20 +642,15 @@ fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water:
     crate::prof_scope!("rc.slice");
     // [r38-edit] On a few threads: each is cut from its own shape.
     let recut: Vec<&Vec<Vec2>> = chunks.iter().zip(&fresh).filter(|(_, f)| **f).map(|((cpts, _, _), _)| cpts).collect();
-    parcels.extend(crate::par::runs(&recut, 8, 1, |some| {
-        let mut out = Vec::new();
-        for cpts in some {
-            let chunk = to_geo(cpts);
-            let pieces: Vec<Polygon<f64>> = match &locked_union {
-                Some(l) if l.intersects(&chunk) => chunk.difference(l).0,
-                _ => vec![chunk],
-            };
-            for piece in pieces {
-                out.extend(slice_chunk(piece, roads, water, shore_reach, CutRules::CURRENT));
-            }
-        }
-        out
-    }));
+    let sliced = crate::par::each(&recut, 12, |cpts| {
+        let chunk = to_geo(cpts);
+        let pieces: Vec<Polygon<f64>> = match &locked_union {
+            Some(l) if l.intersects(&chunk) => chunk.difference(l).0,
+            _ => vec![chunk],
+        };
+        pieces.into_iter().flat_map(|piece| slice_chunk(piece, roads, water, shore_reach, CutRules::CURRENT)).collect::<Vec<_>>()
+    });
+    parcels.extend(sliced.into_iter().flatten());
     kept.resize(parcels.len(), false);
     if let Some(mut land) = piece_land {
         let blockers: Vec<Vec<Vec2>> = parcels
