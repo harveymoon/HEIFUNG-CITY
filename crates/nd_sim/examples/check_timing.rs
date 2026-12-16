@@ -10,7 +10,11 @@
 //! (`rb.lay_roads`, `impl.mend_curves`) and rebuilds (`rebuild`) it took,
 //! and what else ran on the road change. `ND_FP=1` prints the fingerprint
 //! of the world after each implement (the same before and after a
-//! refactor: the same city).
+//! refactor: the same city). With `ND_KINDS=1` too, after each kind's
+//! implement and an hour of play on it (the state no save holds, the lanes
+//! and the walk graph, shows in what the hour does). `ND_REPS=n` makes
+//! every kind's edit n times on fresh copies and prints the median and the
+//! spread ([r38-edit]).
 use nd_sim::plan::Gesture;
 use nd_sim::roads::RoadKind;
 use nd_sim::{LandUse, Vec2, World};
@@ -169,7 +173,10 @@ fn main() {
             if only.as_deref().is_some_and(|o| o != kind) {
                 continue;
             }
+            let reps: usize = std::env::var("ND_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
             for k in 0..2 {
+                let mut times: Vec<(f64, f64)> = Vec::new();
+                for rep in 0..reps {
                 let (a, b) = pick((k + 2 * KINDS.iter().position(|x| *x == kind).unwrap_or(0)) % 10);
                 let mid = a.lerp(b, 0.5);
                 let dir = (b - a).normalize_or_zero();
@@ -216,6 +223,10 @@ fn main() {
                 let t = Instant::now();
                 let ok = w.try_implement();
                 let imp = ms(t);
+                times.push((enter, imp));
+                if rep > 0 {
+                    continue;
+                }
                 println!("{kind} {k} at ({:.0},{:.0}): Enter {enter:.0} ms, implement {imp:.0} ms, ok {}, refusal {:?}", mid.x, mid.y, ok.is_ok(), check.refusal.map(|s| s.chars().take(50).collect::<String>()));
                 sections("steps");
                 // [r33-edit] What the implement rebuilt where the works
@@ -224,6 +235,25 @@ fn main() {
                     let gaps = w.incremental_vs_full();
                     println!("  incremental vs whole: {}", if gaps.is_empty() { "the same".to_string() } else { gaps.join("; ") });
                     sections("");
+                }
+                if fp {
+                    let (h, _) = w.fingerprint().expect("fingerprint");
+                    let mut mind = nd_minds::RuleBasedMind::default();
+                    for _ in 0..60 {
+                        w.tick(&mut mind);
+                    }
+                    let (h2, _) = w.fingerprint().expect("fingerprint");
+                    println!("  fingerprint {kind} {k}: {h:016x}, an hour on {h2:016x}, buildings {} lots {} treasury {:.2}", w.buildings.len(), w.lots.len(), w.economy.treasury);
+                    sections("");
+                }
+                }
+                if reps > 1 {
+                    let of = |pick: fn(&(f64, f64)) -> f64| {
+                        let mut v: Vec<f64> = times.iter().map(pick).collect();
+                        v.sort_by(f64::total_cmp);
+                        format!("{:.0} ({:.0}-{:.0})", v[v.len() / 2], v[0], v[v.len() - 1])
+                    };
+                    println!("{kind} {k}, {reps} times: Enter {} ms, implement {} ms", of(|t| t.0), of(|t| t.1));
                 }
             }
         }
