@@ -245,6 +245,33 @@ pub(super) fn uturn_street(roads: &RoadNetwork, seg: SegmentId) -> bool {
 }
 
 impl LaneNetwork {
+    /// [r38-edit] The lanes `rebuild` makes of `roads`, as a network of
+    /// their own to `install` (built beside other work; `legacy_arms` as
+    /// the network they will replace).
+    pub(crate) fn laid(roads: &RoadNetwork, legacy_arms: bool) -> Self {
+        let mut net = LaneNetwork { legacy_arms, ..Default::default() };
+        net.rebuild(roads);
+        net
+    }
+
+    /// [r38-edit] Take `laid`'s lanes in place of these: what `rebuild`
+    /// leaves alone (the signals' version, the tolls) stays, and the
+    /// versions go on from this network's. (Tested against `rebuild`.)
+    fn install(&mut self, laid: LaneNetwork) {
+        let (version, arrows_version) = (self.version + laid.version, self.arrows_version + laid.arrows_version);
+        let (signals_version, tolls, toll_points) = (self.signals_version, self.tolls, std::mem::take(&mut self.toll_points));
+        // (What was looked up on the new network is kept by its version.)
+        *self = LaneNetwork { version, arrows_version, signals_version, tolls, toll_points, room: Default::default(), reach: Default::default(), ..laid };
+    }
+
+    /// `rebuild`, or `install` the lanes `laid` from `roads` already.
+    pub(super) fn renew(&mut self, roads: &RoadNetwork, laid: Option<LaneNetwork>) {
+        match laid {
+            Some(l) => self.install(l),
+            None => self.rebuild(roads),
+        }
+    }
+
     pub fn rebuild(&mut self, roads: &RoadNetwork) {
         self.lanes.clear();
         self.intersections.clear();
@@ -1019,5 +1046,37 @@ impl LaneNetwork {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod laid_tests {
+    use super::*;
+
+    /// [r38-edit] The lanes laid on their own and put in place are the
+    /// network `rebuild` makes, in everything it holds.
+    #[test]
+    fn lanes_laid_ahead_are_the_rebuilt_network() {
+        let mut w = crate::World::new(crate::WorldConfig::default());
+        crate::scenarios::demo_district(&mut w);
+        let before = w.traffic.net.clone();
+        assert!(before.lanes.len() > 100);
+        let mid = w.roads.segment_points(w.roads.alive_segments().next().expect("a road").0);
+        w.add_gesture(crate::plan::Gesture::Road { points: vec![mid.0.lerp(mid.1, 0.5), mid.0.lerp(mid.1, 0.5) + Vec2::new(90.0, 70.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: crate::roads::RoadKind::Street, elevation: Vec::new(), car_only: None });
+        w.implement();
+        let (mut whole, mut ahead) = (before.clone(), before);
+        whole.renew(&w.roads, None);
+        ahead.renew(&w.roads, Some(LaneNetwork::laid(&w.roads, ahead.legacy_arms)));
+        // (Maps print in any order: sorted.)
+        let text = |n: &LaneNetwork| {
+            let mut lanes: Vec<_> = n.segment_lanes.iter().map(|(k, v)| (*k, v.clone())).collect();
+            lanes.sort();
+            let mut back: Vec<_> = n.stop_back.iter().map(|(k, v)| (*k, v.to_bits())).collect();
+            back.sort();
+            let mut gone: Vec<_> = n.swallowed.iter().map(|(k, v)| (*k, *v)).collect();
+            gone.sort();
+            format!("{:?} {:?} {lanes:?} {back:?} {gone:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}", n.lanes, n.intersections, n.approaches, n.node_radius, n.node_intersection, n.trap, n.conflicts, (n.version, n.arrows_version, n.signals_version), (n.tolls, &n.toll_points, n.rail_closed_any, n.has_tracks, n.legacy_arms))
+        };
+        assert!(text(&whole) == text(&ahead), "the same network");
     }
 }

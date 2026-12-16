@@ -3,8 +3,12 @@
 //! simulation stays deterministic whatever the machine. Only for work that
 //! reads shared state and changes nothing.
 
-/// Stack of a helper thread (the geometry code recurses).
+use std::sync::{Arc, Mutex};
+
+/// Stack of a helper thread (the geometry code recurses), and of one that
+/// does a whole step.
 const STACK: usize = 16 << 20;
+const BIG_STACK: usize = 64 << 20;
 
 /// How many threads to use, at most `max`.
 fn threads(max: usize) -> usize {
@@ -38,17 +42,39 @@ pub fn runs<T: Sync, R: Send>(items: &[T], max: usize, least: usize, f: impl Fn(
 }
 
 /// `a` on a thread beside `b` on this one.
-pub fn beside<A: Send, B>(a: impl Fn() -> A + Sync, b: impl FnOnce() -> B) -> (A, B) {
-    let a = &a;
+pub fn beside<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    // (Held here too: with no thread to be had it is done on this one.)
+    let a = Mutex::new(Some(a));
+    let run = || a.lock().ok().and_then(|mut a| a.take()).map(|a| a());
     std::thread::scope(|s| {
-        let job = std::thread::Builder::new().name("nd-beside".into()).stack_size(64 << 20).spawn_scoped(s, a);
+        let job = std::thread::Builder::new().name("nd-beside".into()).stack_size(BIG_STACK).spawn_scoped(s, run);
         let b = b();
-        let a = match job {
+        let done = match job {
             Ok(j) => j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            Err(_) => a(),
+            Err(_) => run(),
         };
-        (a, b)
+        (done.expect("taken once"), b)
     })
+}
+
+/// Work started ahead on a thread of its own, its answer taken later.
+pub struct Ahead<T>(Arc<dyn Fn() -> T + Send + Sync>, Option<std::thread::JoinHandle<T>>);
+
+/// Start `f` now, to `take` later (it holds all it reads).
+pub fn ahead<T: Send + 'static>(f: impl Fn() -> T + Send + Sync + 'static) -> Ahead<T> {
+    let f: Arc<dyn Fn() -> T + Send + Sync> = Arc::new(f);
+    let run = Arc::clone(&f);
+    Ahead(f, std::thread::Builder::new().name("nd-ahead".into()).stack_size(BIG_STACK).spawn(move || run()).ok())
+}
+
+impl<T> Ahead<T> {
+    /// The answer, waiting for it if need be.
+    pub fn take(self) -> T {
+        match self.1 {
+            Some(job) => job.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            None => (self.0)(),
+        }
+    }
 }
 
 /// Free a big value on a thread of its own: freeing a city takes tens of
@@ -69,5 +95,6 @@ mod tests {
         }
         assert!(super::runs(&[] as &[u32], 4, 1, odd).is_empty());
         assert_eq!(super::beside(|| 3, || 4), (3, 4));
+        assert_eq!(super::ahead(|| 5).take(), 5);
     }
 }

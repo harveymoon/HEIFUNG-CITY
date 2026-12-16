@@ -102,6 +102,13 @@ impl World {
         self.walk.junction_near(p, r)
     }
 
+    /// [r38-edit] What the walk graph is laid from, brought up to the roads
+    /// and lots: the paths joined to grounds, and every park's plan.
+    pub(super) fn plan_walk_grounds(&mut self) {
+        self.note_path_links();
+        self.plan_park_grounds();
+    }
+
     /// Before the parks are planned: joins whose path was moved or removed
     /// are dropped, and path ends now built on a snap point (as shown when
     /// the path was drawn) are joined.
@@ -127,13 +134,31 @@ impl World {
     /// and the joined paths; joins with no grounds left are set aside for
     /// `settle_path_links`.
     pub(super) fn build_walk_graph(&mut self) {
-        crate::prof_scope!("build_walk_graph");
+        let laid = crate::prof!("wg.build", self.lay_walk_graph());
+        self.finish_walk_graph(laid);
+    }
+
+    /// [r38-edit] The walk graph of the roads and lots as they are, before
+    /// what stands on it (`finish_walk_graph`). It only reads the city.
+    pub(super) fn lay_walk_graph(&self) -> crate::walk::WalkGraph {
+        Self::walk_graph_of(&self.roads, &self.lots, &self.land_value, &self.crosswalks.placed, self.walk.version + 1)
+    }
+
+    /// `lay_walk_graph` of these parts of the city.
+    pub(super) fn walk_graph_of(roads: &crate::roads::RoadNetwork, lots: &slotmap::SlotMap<LotId, crate::zoning::Lot>, land_value: &crate::land_value::LandValue, placed: &[crate::junctions::PlacedCrossing], version: u64) -> crate::walk::WalkGraph {
+        // [r27-crossings] Mid-block zebras only where the player placed them.
+        let zebras = crate::walk::placed_crossings(roads, placed);
+        crate::walk::WalkGraph::build(roads, lots, land_value, version, &zebras)
+    }
+
+    /// [r38-edit] The second half of `build_walk_graph`: `laid` becomes the
+    /// city's, with the crossings' upgrades, the grounds and the joined
+    /// paths on it, and whoever was on a way gone now is sent on.
+    pub(super) fn finish_walk_graph(&mut self, laid: crate::walk::WalkGraph) {
+        crate::prof_scope!("finish_walk_graph");
         // [r26-movebugs] (PT31-22) The graph as it was, to find who was
         // walking a way that is gone now.
-        let old = std::mem::take(&mut self.walk);
-        // [r27-crossings] Mid-block zebras only where the player placed them.
-        let zebras = crate::walk::placed_crossings(&self.roads, &self.crosswalks.placed);
-        self.walk = crate::prof!("wg.build", crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1, &zebras));
+        let old = std::mem::replace(&mut self.walk, laid);
         // [r4-edge-bridges] Footbridges follow their junction (moved, or its
         // legs edited) onto its crossings as laid now.
         crate::prof!("wg.fit_rules", self.fit_crossing_rules());
@@ -146,12 +171,22 @@ impl World {
         let joined = crate::prof!("wg.add_grounds", self.walk.add_grounds(&self.roads, &grounds, &links));
         // [pt-walk] The graph is complete: label its components.
         crate::prof!("wg.components", self.walk.compute_components());
-        crate::prof!("wg.networks", self.refresh_walk_networks());
-        self.connectivity.mark_dirty();
         self.refresh_closed_grounds();
         // [r26-movebugs] (PT31-22) Walkers and riders on a way closed to
         // them now (a tunnel set to Cars only) go on by an open one.
-        self.reroute_off_closed_ways(&old);
+        // [r38-edit] They are looked for beside the networks' relabeling
+        // and the packed index their searches go by (each only reads the
+        // city).
+        let mut nets = std::mem::take(&mut self.walk_networks);
+        let this = &*self;
+        let (_, (_, off)) = crate::par::beside(
+            || this.update_walk_networks(&mut nets),
+            || crate::par::beside(|| this.walk.warm_route_index(), || this.walkers_on_closed_ways(&old)),
+        );
+        self.walk_networks = nets;
+        self.connectivity.mark_dirty();
+        self.reroute_off_closed_ways(&old, off);
+        crate::par::drop_aside(old);
         let gone: Vec<PathLink> = self.path_links.links.iter().zip(&joined).filter(|(_, ok)| !**ok).map(|(l, _)| l.clone()).collect();
         for l in gone {
             if !self.path_links.vanished.contains(&l) {

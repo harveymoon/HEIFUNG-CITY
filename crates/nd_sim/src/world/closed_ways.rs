@@ -52,6 +52,16 @@ pub struct NodeCells(HashMap<(i32, i32), Vec<u32>>, std::sync::OnceLock<HashMap<
 /// Cell size (m) of the closed streets' cells (`reroute_off_closed_ways`).
 const CLOSED_CELL: f32 = 32.0;
 
+/// Someone to send on: who, the closed way they are on now, their leg or
+/// the closed leg ahead, and whether that leg ahead is off the new graph.
+type OffWay = (CitizenId, Option<SegmentId>, (Vec2, Vec2), bool);
+
+/// [r38-edit] What `World::walkers_on_closed_ways` found.
+pub(in crate::world) struct OffWays {
+    todo: Vec<OffWay>,
+    old_cells: NodeCells,
+}
+
 /// [r38-edit] Threads the walkers and riders are judged on at most.
 const SCAN_THREADS: usize = 8;
 
@@ -376,28 +386,18 @@ impl World {
         Some(w.unwrap_or_else(|| self.kerbside(at)))
     }
 
-    /// Everyone out on foot or riding whose way on uses a way now closed to
-    /// them is sent on by an open one (see the module notes). A walker's
-    /// leg between two walk nodes that the graph no longer joins (a lot
-    /// path built over, a pavement gone with its street) counts as closed
-    /// too. `old` is the walk graph before this rebuild (empty on load):
-    /// who was down in a tunnel that closed.
-    /// Returns how many were sent on.
-    pub(in crate::world) fn reroute_off_closed_ways(&mut self, old: &crate::walk::WalkGraph) -> usize {
-        crate::prof_scope!("closed_ways::reroute_off_closed_ways");
+    /// [r38-edit] Who `reroute_off_closed_ways` sends on: everyone out on
+    /// foot or by bike whose way is closed or gone, now that `old` is the
+    /// walk graph as it was. Nothing changes.
+    pub(in crate::world) fn walkers_on_closed_ways(&self, old: &crate::walk::WalkGraph) -> OffWays {
+        crate::prof_scope!("cw.scan");
         // [r32-edit] (Step 6.3) Only someone with a leg where the walk graph
         // or the roads changed can be on a way that closed: the rest are
         // judged as at the rebuild before, which sent them on already.
-        // [r38-edit] Found beside the two graphs' node cells and the packed
-        // index the searches below go by (neither changes anything).
-        let (cells, old_cells, walk_changed) = {
-            let (new, as_was) = (&self.walk, old);
-            let ((cells, old_cells), changed) = crate::par::beside(
-                || crate::par::beside(|| NodeCells::new(new), || NodeCells::new(as_was)),
-                || crate::par::beside(|| new.warm_route_index(), || crate::prof!("cw.walk_diff", walk_changes(old, new))).1,
-            );
-            (cells, old_cells, changed)
-        };
+        let (cells, (old_cells, walk_changed)) = crate::par::beside(
+            || NodeCells::new(&self.walk),
+            || crate::par::beside(|| NodeCells::new(old), || crate::prof!("cw.walk_diff", walk_changes(old, &self.walk))),
+        );
         #[cfg(any(test, feature = "probes"))]
         let walk_changed = walk_changed.filter(|_| !FULL_REROUTE.with(|f| f.get()));
         let roads_diff = std::sync::Arc::clone(&self.roads.changed);
@@ -436,8 +436,6 @@ impl World {
             }
             (c0.0..=c1.0).any(|x| (c0.1..=c1.1).any(|y| cells.contains(&(x, y))))
         };
-        #[cfg(feature = "profile")]
-        let _scan = crate::prof::Guard::new("cw.scan");
         let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
         let at_node = |p: Vec2| crate::prof!("cw.at_node", !cells.near(&self.walk, p).is_empty());
         let was_node = |p: Vec2| crate::prof!("cw.was_node", !old_cells.near(old, p).is_empty());
@@ -464,13 +462,13 @@ impl World {
         // leg ahead, a leg ahead off the new graph)
         // [r38-edit] Judged on a few threads (each on their own: it reads
         // the world and changes nothing), in order.
-        let this = &*self;
+        let this = self;
         let out: Vec<(CitizenId, &Citizen)> = this.citizens.iter().filter(|(_, c)| c.inside.is_none() && matches!(c.mode, TravelMode::Walk | TravelMode::Bike)).collect();
         let judge = |some: &[(CitizenId, &Citizen)]| {
         // (Walkers share legs: each tested once.)
         let joined: std::cell::RefCell<HashMap<((u32, u32), (u32, u32)), bool>> = Default::default();
         let edge = |p: Vec2, q: Vec2| crate::prof!("cw.edge", *joined.borrow_mut().entry((key(p), key(q))).or_insert_with(|| cells.joined(&this.walk, p, q)));
-        let mut todo: Vec<(CitizenId, Option<SegmentId>, (Vec2, Vec2), bool)> = Vec::new();
+        let mut todo: Vec<OffWay> = Vec::new();
         for &(id, c) in some {
             let Activity::Traveling { path, idx, .. } = &c.activity else { continue };
             if *idx >= path.len() {
@@ -528,11 +526,19 @@ impl World {
         todo
         };
         let todo = crate::par::runs(&out, SCAN_THREADS, 256, judge);
-        drop(out);
-        #[cfg(feature = "profile")]
-        drop(_scan);
-        #[cfg(feature = "profile")]
-        let _send = crate::prof::Guard::new("cw.send");
+        OffWays { todo, old_cells }
+    }
+
+    /// Everyone out on foot or riding whose way on uses a way now closed to
+    /// them is sent on by an open one (see the module notes). A walker's
+    /// leg between two walk nodes that the graph no longer joins (a lot
+    /// path built over, a pavement gone with its street) counts as closed
+    /// too. `old` is the walk graph before this rebuild (empty on load):
+    /// who was down in a tunnel that closed.
+    /// Returns how many were sent on.
+    pub(in crate::world) fn reroute_off_closed_ways(&mut self, old: &crate::walk::WalkGraph, off: OffWays) -> usize {
+        crate::prof_scope!("cw.send");
+        let OffWays { todo, old_cells } = off;
         let n = todo.len();
         let version = self.walk.version;
         // [r38-edit] Each one's way on, again on a few threads, then taken in
