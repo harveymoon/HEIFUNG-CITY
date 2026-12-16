@@ -276,6 +276,27 @@ fn a_rider_at_a_corner_over_a_cars_only_tunnel_is_not_moved_to_its_portal() {
     let _ = before;
 }
 
+/// [r38-edit] (round 33 review) A rider on one leg along the bore from the
+/// street at one end to the street at the other, as a ride through a
+/// tunnel laid in one piece is: sent on when the tunnel closes (both ends
+/// of the leg are on open streets, so the leg was taken for one up on the
+/// ground).
+#[test]
+fn a_rider_on_one_leg_from_portal_to_portal_is_sent_on_when_the_tunnel_closes() {
+    let (mut w, id) = mixed_tunnel_town();
+    way_round(&mut w);
+    let path = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 400.0), Vec2::new(-200.0, 400.0)];
+    let r = traveller(&mut w, 8, TravelMode::Bike, path, 1);
+    assert!(w.citizen_in_tunnel(&w.citizens[r]), "down in the bore");
+    set_use(&mut w, id, true);
+    assert!(w.peds.closed_way_moves.iter().any(|m| m.id == r), "sent on");
+    let c = &w.citizens[r];
+    assert!(!over_bore(c.pos), "out of the closed bore: at {}", c.pos);
+    if let Activity::Traveling { path, idx, .. } = &c.activity {
+        assert!(path[*idx..].windows(2).all(|l| !over_bore(l[0].lerp(l[1], 0.5))), "nothing ahead along it: {path:?}");
+    }
+}
+
 /// [r26-movebugs] (PT31-17, review) A delivery with no driver that finds
 /// no space at the owner's home starts its own hunt clock in
 /// `look_for_space` (it used the driver's, and a delivery has none, so

@@ -328,14 +328,17 @@ impl World {
     /// [r33-edit] Whether a leg from `p` to `q` runs up on the ground: a
     /// walker's ends are not below it on the walk graph as it is or as it
     /// was (`old`; a door or where they stand is not a node, and is up); a
-    /// rider's ends each have an open way beside them that is not in a
-    /// tunnel. Someone down in a bore that closed has a leg below (between
-    /// its walkways' nodes, or along the bore away from the streets).
+    /// rider's ends and the middle of their leg each have an open way
+    /// beside them that is not in a tunnel ([r38-edit] the middle too: a
+    /// bore laid in one piece is ridden in one leg from portal to portal, with
+    /// a street at both ends). Someone down in a bore that closed has a leg
+    /// below (between its walkways' nodes, or along the bore away from the
+    /// streets).
     fn leg_at_surface(&self, old: &crate::walk::WalkGraph, p: Vec2, q: Vec2, bike: bool) -> bool {
         if !bike {
             return [p, q].iter().all(|&x| self.walk.level_at_node(x) >= 0.0 && old.level_at_node(x) >= 0.0);
         }
-        [p, q].iter().all(|&x| {
+        [p, p.lerp(q, 0.5), q].iter().all(|&x| {
             self.roads.segments_near(x, 16.0).into_iter().any(|o| {
                 let s = self.roads.segment(o);
                 if s.is_rail() || !s.walkable() || s.tunnel {
