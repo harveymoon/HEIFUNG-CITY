@@ -405,14 +405,18 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
     }
     #[cfg(feature = "profile")]
     drop(_chains);
-    let mut region: MultiPolygon<f64> = crate::prof!("cr.union", geo::unary_union(&reach));
+    // [r38-edit] The three unions side by side. (No water near: nothing of
+    // the wider reach would be kept.)
+    if water.near(lo, hi).is_none() {
+        wide.clear();
+    }
+    let ((wide, corridors), mut region) = crate::par::beside(|| crate::par::beside(|| union_many(&wide), || union_many(&corridors)), || crate::prof!("cr.union", union_many(&reach)));
     #[cfg(feature = "profile")]
     let _rest = crate::prof::Guard::new("cr.rest");
     // [waterfront] Land past the usual reach that runs down to the water
     // (nothing else in the way) joins the region: between a road and the
     // shore, every metre is somebody's lot.
-    if !wide.is_empty() {
-        let wide: MultiPolygon<f64> = crate::prof!("cr.wide", geo::unary_union(&wide));
+    if !wide.0.is_empty() {
         let mut extra = crate::prof!("cr.wide_diff", wide.difference(&region));
         if let Some(w) = crate::prof!("cr.water_near", water.near(lo, hi)) {
             extra = crate::prof!("cr.wide_water", extra.difference(&w));
@@ -438,7 +442,6 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
             })
             .collect(),
     );
-    let corridors: MultiPolygon<f64> = crate::prof!("cr.corridors", geo::unary_union(&corridors));
     region = crate::prof!("cr.diff", region.difference(&corridors));
     if let Some((clo, chi)) = clip {
         region = region.intersection(&MultiPolygon(vec![to_geo(&[clo, Vec2::new(chi.x, clo.y), chi, Vec2::new(clo.x, chi.y)])]));

@@ -391,6 +391,28 @@ fn untangle_into(ring: Vec<Vec2>, depth: u32, out: &mut Vec<Vec<Vec2>>) {
     }
 }
 
+/// How many outlines `union_many` joins at a time.
+const UNION_GROUP: usize = 16;
+
+/// [r38-edit] The union of many overlapping outlines (in an order where
+/// those near each other come together): joined by groups on a few threads,
+/// then the groups' unions in the same way, so each step has few edges
+/// left to cross. A corner can lie a millionth of a meter off where one
+/// union of them all puts it. The groups are the same on any machine.
+pub(super) fn union_many(polys: &[Polygon<f64>]) -> MultiPolygon<f64> {
+    if polys.len() <= 2 * UNION_GROUP {
+        return geo::unary_union(polys);
+    }
+    let groups: Vec<&[Polygon<f64>]> = polys.chunks(UNION_GROUP).collect();
+    let mut parts: Vec<MultiPolygon<f64>> = crate::par::runs(&groups, 8, 1, |some| some.iter().map(|g| geo::unary_union(*g)).collect());
+    while parts.len() > UNION_GROUP {
+        let groups: Vec<&[MultiPolygon<f64>]> = parts.chunks(UNION_GROUP / 2).collect();
+        let joined = crate::par::runs(&groups, 8, 1, |some| some.iter().map(|g| geo::unary_union(*g)).collect());
+        parts = joined;
+    }
+    geo::unary_union(&parts)
+}
+
 /// [r30-ringlots] (PT31-30) The union of outlines, robust to a bad one: a
 /// self-crossing outline is untangled first (`untangle`), as one such
 /// outline made `geo::unary_union` of a whole set come out EMPTY (geo
