@@ -838,6 +838,10 @@ pub struct World {
     /// had its whole night at midnight: none.
     #[serde(default)]
     pub(crate) night_left: u8,
+    /// [r38-load] The first citizen the last tick's cap on trips put off
+    /// (`trips::TRIP_STARTS_PER_TICK`): the next tick's turns start there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) first_put_off: Option<CitizenId>,
     /// [r15-money] The shops and places households spend their everyday
     /// money at (`World::spend_in_town`): (the tick it was read at, each
     /// open one with its staff summed so far). Rebuilt when stale.
@@ -1352,6 +1356,7 @@ impl World {
             plan_cache: None,
             wages_paid: Default::default(),
             night_left: 0,
+            first_put_off: None,
             town_shops: Default::default(),
             passers: Default::default(),
             implement_refused: None,

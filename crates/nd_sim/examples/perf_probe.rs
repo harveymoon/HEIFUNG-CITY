@@ -153,7 +153,7 @@ fn main() {
             let mut sorted = times.clone();
             sorted.sort_by(f64::total_cmp);
             let pct = |q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize];
-            println!("ticks {ticks}: mean {:.2} ms, p50 {:.2}, p99 {:.2}, max {:.2} ms; pop now {}", total / ticks as f64, pct(0.5), pct(0.99), pct(1.0), w.citizens.len());
+            println!("ticks {ticks}: mean {:.2} ms, p50 {:.2}, p95 {:.2}, p99 {:.2}, max {:.2} ms; pop now {}", total / ticks as f64, pct(0.5), pct(0.95), pct(0.99), pct(1.0), w.citizens.len());
             println!("events: {events:?}");
             println!("parks found full {} | bench meetings {} | cyclists ran reds {}", w.seats.full_total, w.seats.met_total, w.peds.red_lights_run_total);
             // [r19-midnight] The night's back-lot buying (alley trials).
@@ -205,6 +205,50 @@ fn main() {
                     }
                     std::process::exit(2);
                 }
+            }
+        }
+        // [r38-load] How late people start work: the minutes after their
+        // shift opened that each was first at it, over a day, by quarters of
+        // the citizens in id order (who decides first in a tick).
+        Some("shifts") => {
+            let mut w = World::read_save(args.get(2).expect("save path")).expect("load");
+            nd_sim::work::enable(true);
+            let mut first: std::collections::BTreeMap<nd_sim::CitizenId, (u8, u64)> = Default::default();
+            let mut due: std::collections::BTreeMap<nd_sim::CitizenId, u8> = Default::default();
+            // Minutes each spent put off by the cap on trips a tick.
+            let mut waited: std::collections::BTreeMap<nd_sim::CitizenId, u64> = Default::default();
+            let mut capped = 0;
+            let mut put_off = 0;
+            for _ in 0..1440 {
+                w.tick(minds);
+                w.drain_events();
+                let n = nd_sim::work::take().get("trips_put_off").copied().unwrap_or(0);
+                capped += (n > 0) as u32;
+                put_off += n;
+                let now = w.clock.minute_of_day();
+                for (id, c) in w.citizens.iter() {
+                    if n > 0 && c.next_decision_tick == w.clock.tick + 1 && !c.activity.is_traveling() {
+                        *waited.entry(id).or_default() += 1;
+                    }
+                    let Some(s) = w.work_shift(c).filter(|s| !s.always()) else { continue };
+                    if now == s.open as u64 * 60 {
+                        due.insert(id, s.open);
+                    }
+                    if due.get(&id) == Some(&s.open) && !first.contains_key(&id) && matches!(c.activity, nd_sim::Activity::Working) {
+                        first.insert(id, (s.open, (now + 1440 - s.open as u64 * 60) % 1440));
+                    }
+                }
+            }
+            println!("ticks at the cap {capped}, decisions put off {put_off}");
+            let order: Vec<nd_sim::CitizenId> = w.citizens.keys().filter(|id| due.contains_key(id)).collect();
+            for (q, ids) in order.chunks(order.len().div_ceil(4).max(1)).enumerate() {
+                let mut late: Vec<u64> = ids.iter().filter_map(|id| first.get(id).map(|f| f.1)).collect();
+                late.sort_unstable();
+                let at = |p: f64| late.get(((late.len().max(1) - 1) as f64 * p) as usize).copied().unwrap_or(0);
+                let mut waits: Vec<u64> = ids.iter().map(|id| waited.get(id).copied().unwrap_or(0)).collect();
+                waits.sort_unstable();
+                println!("quarter {}: put off {:.1} minutes a day on average, p90 {}", q + 1, waits.iter().sum::<u64>() as f64 / waits.len().max(1) as f64, waits[(waits.len() - 1) * 9 / 10]);
+                println!("quarter {}: {} due, {} came; minutes late mean {:.1}, p50 {}, p90 {}, p99 {}; over 30 min {}", q + 1, ids.len(), late.len(), late.iter().sum::<u64>() as f64 / late.len().max(1) as f64, at(0.5), at(0.9), at(0.99), late.iter().filter(|m| **m > 30).count());
             }
         }
         // [r6-perf] Run a saved city on for some days (a row a day) and

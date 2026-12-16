@@ -11,7 +11,9 @@ pub const WANDER_CANDIDATES: u64 = 12;
 /// home from a shift or out of a closing venue decided in the same tick: on
 /// DC2 (27,000 people) ~3,000 trips at 06:00 (a 1.0 s tick; the day's mean is
 /// ~80 a tick), each choosing a mode and a route. Spread over the next
-/// minutes they cost a few ms each tick instead.
+/// minutes they cost a few ms each tick instead. [r38-load] The next tick
+/// starts with the first one put off (`World::first_put_off`): always taken
+/// in the order of their ids, the newest citizens waited out every rush.
 pub const TRIP_STARTS_PER_TICK: u32 = 200;
 
 /// [r19-shift] Whether shift `sh` starts within `lead` minutes of minute
@@ -36,7 +38,11 @@ impl World {
         let meals_for_sale = self.meals_for_sale;
         let hour = self.clock.hour() as u8;
         let minute_of_day = self.clock.minute_of_day();
-        let ids: Vec<CitizenId> = self.citizens.keys().collect();
+        let mut ids: Vec<CitizenId> = self.citizens.keys().collect();
+        if let Some(first) = self.first_put_off.take() {
+            let k = ids.partition_point(|id| *id < first) % ids.len().max(1);
+            ids.rotate_left(k);
+        }
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
@@ -107,6 +113,8 @@ impl World {
             }
             // [r33-play] The tick's trips are spent: decide next tick.
             if started >= TRIP_STARTS_PER_TICK {
+                crate::work!("trips_put_off", 1);
+                self.first_put_off.get_or_insert(id);
                 self.citizens[id].next_decision_tick = tick + 1;
                 continue;
             }

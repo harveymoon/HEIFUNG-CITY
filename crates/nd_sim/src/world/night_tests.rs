@@ -91,3 +91,42 @@ fn the_days_record_and_the_books_add_up_the_same() {
     assert!(spread.wages_paid.is_empty() && at_once.wages_paid.is_empty(), "every wage is on its business's books");
     assert_eq!((spread.ledger_sum(), at_once.ledger_sum()), (0, 0), "no money made or lost");
 }
+
+/// Everyone always wants a stroll.
+struct Restless;
+impl crate::mind::MindProvider for Restless {
+    fn decide(&mut self, _: &crate::mind::MindContext) -> Option<crate::mind::Decision> {
+        Some(crate::mind::Decision { intent: crate::mind::Intent::Wander, thought: String::new(), memory: None })
+    }
+    fn name(&self) -> &'static str {
+        "restless"
+    }
+}
+
+/// [r38-load] The cap on trips a tick puts people off in turn: the next
+/// tick starts with the first one put off, not with the lowest ids again.
+#[test]
+fn those_put_off_by_the_trip_cap_go_first_next_tick() {
+    let mut w = town();
+    let cap = crate::world::trips::TRIP_STARTS_PER_TICK as usize;
+    let model = w.citizens.values().find(|c| c.home.is_some()).expect("someone at home").clone();
+    let ids: Vec<CitizenId> = (0..cap * 3).map(|_| w.citizens.insert(model.clone())).collect();
+    let send_home = |w: &mut World| {
+        let tick = w.clock.tick;
+        for c in w.citizens.values_mut() {
+            c.activity = Activity::Idle;
+            c.next_decision_tick = tick;
+        }
+    };
+    let mut set_off: std::collections::BTreeSet<CitizenId> = Default::default();
+    for _ in 0..w.citizens.len() / cap + 1 {
+        send_home(&mut w);
+        w.step_citizens(&mut Restless);
+        let out: Vec<CitizenId> = w.citizens.iter().filter(|(_, c)| c.activity.is_traveling()).map(|(id, _)| id).collect();
+        assert!(out.len() <= cap + 1, "{} set off in a tick", out.len());
+        set_off.extend(out);
+    }
+    assert!(w.first_put_off.is_some(), "the cap was reached");
+    let new = ids.iter().filter(|id| set_off.contains(id)).count();
+    assert!(new * 2 > ids.len(), "everyone gets a turn: {new} of the {} newest set off", ids.len());
+}
