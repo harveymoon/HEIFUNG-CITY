@@ -388,7 +388,14 @@ impl World {
     /// [r23-market] Midnight, after the households' own day: refresh every
     /// home's place, count who is unhappy at home and act on it, set the
     /// city's appeal and pull, then move rents and wages.
+    #[cfg(test)]
     pub(in crate::world) fn daily_liveability(&mut self) {
+        self.daily_places_and_stress();
+        self.live_and_markets();
+    }
+
+    /// Every home's place parts, then the stress read from them.
+    pub(in crate::world) fn daily_places_and_stress(&mut self) {
         // Places.
         let homes: Vec<(BuildingId, LotId, Vec2)> = self
             .buildings
@@ -402,7 +409,6 @@ impl World {
         }
         // [r24-stress] Stress reads the fresh places; liveability reads it.
         crate::prof!("du_stress", self.daily_stress());
-        self.live_and_markets();
     }
 
     /// [r23-market] `daily_liveability` after the places are refreshed.

@@ -829,9 +829,15 @@ pub struct World {
     plan_cache: Option<(u64, Plan)>,
     /// [p1-sim] Wages each business paid its staff in today's household
     /// pass (`daily_household`), taken off its payroll in the market's
-    /// daily books just after (`daily_businesses`). Empty between days.
-    #[serde(skip)]
+    /// daily books after (`daily_businesses`). Empty between days.
+    /// [r38-load] Saved: the two passes are some minutes apart now.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) wages_paid: std::collections::BTreeMap<BuildingId, f32>,
+    /// [r38-load] The passes of the night still to run (`tick::NIGHT`), from
+    /// its end: all of them at midnight, none by day. A save from before it
+    /// had its whole night at midnight: none.
+    #[serde(default)]
+    pub(crate) night_left: u8,
     /// [r15-money] The shops and places households spend their everyday
     /// money at (`World::spend_in_town`): (the tick it was read at, each
     /// open one with its staff summed so far). Rebuilt when stale.
@@ -1345,6 +1351,7 @@ impl World {
             plan_version: 0,
             plan_cache: None,
             wages_paid: Default::default(),
+            night_left: 0,
             town_shops: Default::default(),
             passers: Default::default(),
             implement_refused: None,
@@ -1649,6 +1656,8 @@ mod clearings;
 pub mod tracks;
 #[cfg(test)]
 mod tracks_tests;
+#[cfg(test)]
+mod night_tests;
 /// [r34-offroad] The military base: placed, upgraded, its motor pool,
 /// events, fee and noise.
 pub mod military;

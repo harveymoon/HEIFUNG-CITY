@@ -4,6 +4,44 @@
 
 use super::*;
 
+/// [r38-load] The night's heavy passes, each a minute of the day and what
+/// runs then, in the order they had when they were all part of the midnight
+/// tick (half a second of it on a city of 27,000). On minutes clear of the
+/// other staggered jobs (`periodic`). The wages and rents are paid before
+/// the businesses close their books, which are closed before the owners,
+/// towers and corps read them.
+pub(super) const NIGHT: [(u64, fn(&mut World)); 13] = [
+    // [r23-life] Ages, deaths, births and new households, before the
+    // households' day.
+    (3, |w| crate::prof!("daily_life", w.daily_life())),
+    (4, |w| w.daily_households(0, 4)),
+    (5, |w| w.daily_households(1, 4)),
+    (6, |w| w.daily_households(2, 4)),
+    (8, |w| w.daily_households(3, 4)),
+    // [r23-market] Liveability, the unhappy, rents and wages.
+    (9, |w| crate::prof!("du_places_and_stress", w.daily_places_and_stress())),
+    (11, |w| {
+        crate::prof!("du_liveability", w.live_and_markets());
+        crate::prof!("du_daily_businesses", w.daily_businesses());
+    }),
+    // [tenants] Shut tenants out, empty units let, growing businesses into
+    // the unit next door.
+    (14, |w| crate::prof!("du_daily_tenants", w.daily_tenants())),
+    (16, |w| w.daily_places()),
+    // [social] ties fade, friends help, groups form and make things
+    (18, |w| w.daily_social()),
+    // [land] Buyouts, branches, merges, McMansions, billionaires.
+    (19, |w| w.daily_estate()),
+    // [supertall] Tower developers' money, and maybe a new project.
+    // [megacorp] Mega-corps and campuses grow.
+    (26, |w| {
+        crate::prof!("daily_towers", w.daily_towers());
+        crate::prof!("daily_corps", w.daily_corps());
+    }),
+    // [megablocks] Their arcologies: tallies, jobs inside, new projects.
+    (28, |w| crate::prof!("daily_megablocks", w.daily_megablocks())),
+];
+
 impl World {
     pub fn tick(&mut self, minds: &mut dyn MindProvider) {
         // [park-paths] A path whose park went since the last tick is cut back.
@@ -23,6 +61,7 @@ impl World {
             crate::prof!("daily", self.daily());
         }
         self.periodic(tick);
+        self.night();
         // [r19-midnight] The cars chosen at midnight, a few a tick after it.
         if !self.vehicles.buys_due.is_empty() && self.clock.minute_of_day() != 0 {
             crate::prof!("car_buys_due", self.car_buys_due());
@@ -159,9 +198,18 @@ impl World {
         }
     }
 
+    /// [r38-load] The night's next pass ([`NIGHT`]), when its minute has come.
+    fn night(&mut self) {
+        let Some(next) = NIGHT.len().checked_sub(self.night_left as usize).and_then(|k| NIGHT.get(k)) else { return };
+        if self.clock.minute_of_day() >= next.0 {
+            self.night_left -= 1;
+            next.1(self);
+        }
+    }
+
     /// Midnight: the day's work, in order. The books close
-    /// (`close_day_record`) after the systems that settle into them and
-    /// before the estate, towers and corps that read them.
+    /// (`close_day_record`) after the systems that settle into them; the
+    /// heavy passes that follow run over the next minutes ([`NIGHT`]).
     fn daily(&mut self) {
         self.events.push(SimEvent::NewDay(self.clock.day()));
         // The day's counters, read before anything below resets them.
@@ -188,11 +236,8 @@ impl World {
         // [r12-hunger] Who went to bed hungry, and where: demand for food.
         crate::prof!("daily_food_need", self.daily_food_need());
         crate::prof!("daily_food_retool", self.daily_food_retool());
-        // [r23-life] Ages, deaths, births and new households, before the
-        // households' day.
         // [r24-stress] The trains that ran today, before the counts reset.
         self.note_stress_day();
-        crate::prof!("daily_life", self.daily_life());
         crate::prof!("daily_update", self.daily_update());
         // [economy] the city's needs read and met, before the vehicles' day rolls
         crate::prof!("daily_pressure", self.daily_pressure());
@@ -203,9 +248,6 @@ impl World {
         crate::prof!("daily_containers", self.daily_containers());
         crate::prof!("industry_daily", self.industry_daily());
         crate::prof!("goods_daily", self.goods_daily());
-        crate::prof!("daily_places", self.daily_places());
-        // [social] ties fade, friends help, groups form and make things
-        crate::prof!("daily_social", self.daily_social());
         self.rides.stats.roll();
         // [r19-staff] the day's driving
         crate::prof!("daily_crews", self.daily_crews());
@@ -228,14 +270,7 @@ impl World {
         // [parks] litter, campers, dealers: how kept each park is
         crate::prof!("daily_parks", self.daily_parks());
         crate::prof!("close_day_record", self.close_day_record(record));
-        // [land] Buyouts, branches, merges, McMansions, billionaires.
-        crate::prof!("daily_estate", self.daily_estate());
-        // [supertall] Tower developers' money, and maybe a new project.
-        crate::prof!("daily_towers", self.daily_towers());
-        // [megacorp] Mega-corps and campuses grow.
-        crate::prof!("daily_corps", self.daily_corps());
-        // [megablocks] Their arcologies: tallies, jobs inside, new projects.
-        crate::prof!("daily_megablocks", self.daily_megablocks());
+        self.night_left = NIGHT.len() as u8;
     }
 
     /// The periodic jobs by minute of the hour (or of two hours), staggered

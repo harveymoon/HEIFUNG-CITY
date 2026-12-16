@@ -550,8 +550,9 @@ impl World {
         }
     }
 
-    /// Once a sim day: buildings wear, upgrade or decay; citizens pay rent and
-    /// react to it.
+    /// Once a sim day, at midnight: the city's books close; buildings wear,
+    /// upgrade or decay. (Wages, rents and the businesses' own books follow
+    /// in the night: `daily_households`, `daily_businesses`.)
     pub(super) fn daily_update(&mut self) {
         crate::prof_scope!("daily_update");
         // Treasury: yesterday's taxes came in as they were earned; plant
@@ -801,30 +802,32 @@ impl World {
             }
         }
         crate::prof!("du_daily_citizens", self.daily_citizens());
-        let hids: Vec<crate::citizens::HouseholdId> = self.households.keys().collect();
         // [RS6] The day's count of commute home moves starts here, so the
         // report reads it after the households' pass (it was zeroed later
         // in the same tick by `commute_job_moves`).
         self.job_growth.home_moves_today = 0;
-        crate::prof!("du_households", for hid in hids {
-            self.daily_household(hid);
-        });
-        // [r23-market] Liveability, the unhappy, rents and wages.
-        crate::prof!("du_liveability", self.daily_liveability());
-        // Unmet demand for each tier of housing fades over a few days.
-        for d in self.economy.housing_demand_by_tier.iter_mut() {
-            *d *= 0.6;
-        }
         self.economy.roll_population(self.citizens.len() as u32);
         // [r14-builders] The builders' and merchants' day, before the
         // businesses close their books.
         self.builders_daily();
-        crate::prof!("du_daily_businesses", self.daily_businesses());
-        // [tenants] Shut tenants out, empty units let, growing businesses
-        // into the unit next door.
-        crate::prof!("du_daily_tenants", self.daily_tenants());
         // Conditions moved: a station or yard may have gone derelict.
         crate::prof!("du_refresh_facility_cache", self.refresh_facility_cache());
+    }
+
+    /// [r38-load] The households' day (`daily_household`), for one in `of`
+    /// of them: the `share`th by their slot.
+    pub(super) fn daily_households(&mut self, share: u64, of: u64) {
+        crate::prof_scope!("du_households");
+        let hids: Vec<crate::citizens::HouseholdId> = self.households.keys().filter(|h| (slotmap::Key::data(h).as_ffi() & 0xFFFF_FFFF) % of == share).collect();
+        for hid in hids {
+            self.daily_household(hid);
+        }
+        if share + 1 == of {
+            // Unmet demand for each tier of housing fades over a few days.
+            for d in self.economy.housing_demand_by_tier.iter_mut() {
+                *d *= 0.6;
+            }
+        }
     }
 
     /// A park standing on a lot since rezoned for something else: it stays

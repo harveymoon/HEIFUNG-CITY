@@ -513,13 +513,18 @@ fn a_broke_friend_borrows_at_midnight_and_pays_back() {
     // Through the real midnight: households pool their pockets first.
     t.w.clock = SimClock::starting_at(6, 23, 59);
     let mut minds = IdleMind;
-    t.w.tick(&mut minds);
+    // (The night's passes run over the first half hour, `tick::NIGHT`.)
+    for _ in 0..30 {
+        t.w.tick(&mut minds);
+    }
     let lent = t.w.social.circles[&b].tie(a).map_or(0.0, |x| x.lent);
     assert!(lent > 0.0, "a friend lent money: {:?}", t.w.citizens[a].memories);
     // Flush again: the debt is paid back the next midnight.
     t.w.households[ha].money = 5000.0;
     t.w.clock = SimClock::starting_at(7, 23, 59);
-    t.w.tick(&mut minds);
+    for _ in 0..30 {
+        t.w.tick(&mut minds);
+    }
     assert_eq!(t.w.social.circles[&b].tie(a).map_or(-1.0, |x| x.lent), 0.0, "paid back");
 }
 
