@@ -68,7 +68,7 @@ impl World {
     /// [r26-traffic] Where `driver` going to `target` (its door `door`)
     /// will park, as planned before setting off: the building's own space
     /// (or the car park it keeps), else whichever costs them less
-    /// (`ParkOption::decide`, as on arrival) of a car park with room within
+    /// (`ParkOption::decide`, the cost and reach used on arrival) of a car park with room within
     /// `LOT_WALK` and a free kerb slot within `KERB_WALK` of the door; with neither, the
     /// destination's stop and the hunt there. `lots`: false keeps to the
     /// destination's stop (a school run's stop on the way, a car to a bus

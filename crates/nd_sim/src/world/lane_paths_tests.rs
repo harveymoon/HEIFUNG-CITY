@@ -302,3 +302,27 @@ fn a_left_closed_by_paths_is_a_left_ban_the_switch_can_lift() {
     w.set_junction_rule(rule).unwrap();
     assert_eq!(closed(&w), (false, false), "lefts allowed again");
 }
+
+/// [r38-traffic] A T-junction on a two-lane-each-way avenue: the arm with no
+/// street to its left offers only the U-turn, which is no left: the editor
+/// shows no ban there (and no switch for one).
+#[test]
+fn an_arm_with_no_street_to_its_left_shows_no_left_ban() {
+    let mut w = TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 300.0)], 2, 2);
+    let (k, _, ai) = west(&w);
+    let exits = w.traffic.net.approach_exits(ai);
+    assert!(exits.iter().any(|e| e.1), "the avenue's U-turn: {exits:?}");
+    assert!(exits.iter().all(|e| e.1 || e.2 >= 0), "no street to the left: {exits:?}");
+    let v = w.junction_view(k);
+    assert!(v.approaches.iter().all(|a| !a.no_left), "nobody banned a left");
+    let arm = |x: f32| v.approaches.iter().find(|a| a.dir.x * x > 0.9).unwrap();
+    assert!(!arm(-1.0).left_possible && arm(1.0).left_possible, "only the other arm has a left to ban");
+    // A real ban still shows.
+    let mut rule = v.rule.clone();
+    rule.set_left_forbidden(arm(1.0).dir, true);
+    w.set_junction_rule(rule).unwrap();
+    let banned: Vec<bool> = w.junction_view(k).approaches.iter().map(|a| a.no_left).collect();
+    assert_eq!(banned.iter().filter(|b| **b).count(), 1);
+}

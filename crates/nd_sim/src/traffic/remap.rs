@@ -12,9 +12,10 @@
 //! street was removed) or no way on from there is given back to the world
 //! (`World::rebuild_from_master` parks or strands it).
 //!
-//! Player lane arrows (`LaneUseRule`) are anchored the same way: by the
-//! junction's position and the direction the street leaves it in, not by
-//! the segment and node ids that a rebuild renumbers.
+//! Player lane arrows and paths need no carrying: they are part of their
+//! junction's settings (`JunctionSettings::lanes`), kept by the junction's
+//! position and the direction the street leaves it in, not by the segment
+//! and node ids that a rebuild renumbers.
 
 use super::*;
 

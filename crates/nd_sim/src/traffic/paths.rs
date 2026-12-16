@@ -147,17 +147,18 @@ impl LaneNetwork {
         (0..n).map(|k| self.lane_paths(ai, k).into_iter().filter(|p| p.on).map(|p| p.exit).collect()).collect()
     }
 
-    /// [r38-traffic] The junction's shape offers a left from approach `ai`
-    /// at all (permitted or not).
+    /// [r38-traffic] The junction's shape offers a left into another street
+    /// from approach `ai` at all (permitted or not). A U-turn alone is no
+    /// left: where there is no street to the left, nothing can be banned.
     pub fn left_possible(&self, ai: usize) -> bool {
-        self.approaches.get(ai).is_some_and(|a| a.lanes.iter().any(|&l| self.lanes[l as usize].next.iter().any(|&c| self.lanes[c as usize].turn < 0)))
+        self.approach_exits(ai).iter().any(|&(_, uturn, turn)| !uturn && turn < 0)
     }
 
     /// [r38-traffic] No one may turn left from approach `ai`, though the
-    /// junction offers it: no lane has a left (or U-turn) path on. The one
+    /// junction offers it: no lane has a left path on (U-turns aside). The one
     /// answer, whether a ban, arrows or paths closed it.
     pub fn lefts_closed(&self, ai: usize) -> bool {
-        self.left_possible(ai) && (0..self.approaches[ai].lanes.len()).all(|k| self.lane_paths(ai, k).iter().all(|p| !p.on || p.turn >= 0))
+        self.left_possible(ai) && (0..self.approaches[ai].lanes.len()).all(|k| self.lane_paths(ai, k).iter().all(|p| !p.on || p.uturn || p.turn >= 0))
     }
 
     /// The first two lanes (left one first) of approach `ai` whose `paths`

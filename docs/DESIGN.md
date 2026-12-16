@@ -1400,7 +1400,7 @@ Citizens are rendered from their simulated positions every frame.
   with only a one-way check: the Paris guide's exclusions (bus stops and lanes, tram track, close
   exits, a bike lane across car lanes) are not built (todo). [r29-cycling fix 2] A junction can
   carry a sign against it (Intersection editor "Bikes: right turn on red", remote `junction`
-  `no_bike_turn_on_red`, `JunctionRule::no_bike_turn_on_red`), and a district can take
+  `no_bike_turn_on_red`, `JunctionSettings::no_bike_turn_on_red`), and a district can take
   Montreal's rule for all its junctions (`Policies::no_bike_turn_on_red`: District panel "no
   right on red for bikes", remote `district`); there the bold turn right on red anyway, as an
   offence (half their boldness per roll, against 2% going straight). The right hook (StVO 9(3)):

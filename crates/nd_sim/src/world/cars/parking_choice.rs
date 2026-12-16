@@ -1,16 +1,19 @@
-//! [r38-traffic] (refactor Step 8.5, #36) Where a driver parks: one rule for
-//! the trip being weighed (`plan_parking`, the ETA) and for the car looking
-//! for a space (`look_for_space`, `hunters_turn_in`).
+//! [r38-traffic] (refactor Step 8.5, #36) Where a driver parks: the same
+//! cost formula and the same reach for the trip being weighed
+//! (`plan_parking`, the ETA) and for the car looking for a space
+//! (`look_for_space`, `hunters_turn_in`).
 //!
 //! A building's own space (or the car park it keeps) comes first, wherever
 //! it is free (`World::own_space_for`). With none, every place in reach is a
 //! `ParkOption` with what it costs the driver: the drive there, the walk
 //! back, the fee as they see money, and the trouble it may bring; the
-//! cheapest wins (`ParkOption::decide`). Before this the ETA sent drivers to
-//! car parks 400 m off with the walk counted at 1.25 of the crow distance,
-//! while the driver at the door looked at car parks within 180 m only,
-//! nearest first whatever they charged, with the walk counted as the crow
-//! flies.
+//! cheapest wins (`ParkOption::decide`). The two can still pick different
+//! places: the ETA leaves out the drive to each and weighs one kerb slot,
+//! the driver at the door adds the real drive and weighs up to five slots
+//! and three car parks. Before this the ETA sent drivers to car parks 400 m
+//! off with the walk counted at 1.25 of the crow distance, while the driver
+//! at the door looked at car parks within 180 m only, nearest first
+//! whatever they charged, with the walk counted as the crow flies.
 
 use super::*;
 
