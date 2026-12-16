@@ -266,15 +266,38 @@ pub(super) struct GradeState {
     lo: Vec<f32>,
     hi: Vec<f32>,
     outer: Vec<(Vec2, Vec2, f32, f32, f32)>,
+    /// [r38-edit] How far behind the land the bounds are true
+    /// (`regrade_reach`; infinite when graded whole).
+    reach: f32,
 }
 
 /// [r33-edit] How far under the natural ground a cone's bound (`lo`; over
-/// it for `hi`) may lie and still be followed when regrading: past
-/// `TOE_ROUNDING` it no longer moves the settled ground (`settle`), and a
-/// bound only falls further behind the land from cell to cell
-/// (`side_rise` is always more than the land's own rise), so one this far
-/// off is as good as none.
+/// it for `hi`) may lie and still be followed when regrading, at the least
+/// (`regrade_reach`): past `TOE_ROUNDING` it no longer moves the settled
+/// ground (`settle`), and a bound only falls further behind the land from
+/// cell to cell (`side_rise` is always more than the land's own rise), so
+/// one this far off is as good as none.
 const REGRADE_REACH: f32 = 6.0;
+
+/// [r38-edit] The reach this ground needs. Where two deep works meet, the
+/// shallower one's bound lies as far behind the land as the deeper one
+/// goes, and still counts (the ground runs between the two: `settle` with
+/// `lo > hi`). So: further than anything is cut under the land or banked
+/// over it, in whole steps of `REGRADE_REACH`.
+fn regrade_reach(natural: &[f32], fix: &[Fix], set: &[f32], lo: &[f32], hi: &[f32], cap: &[(f32, f32)]) -> f32 {
+    let mut deep = 0.0f32;
+    for k in 0..natural.len() {
+        let z = natural[k];
+        match fix[k] {
+            Fix::Road | Fix::Pad => deep = deep.max((z - set[k]).abs()),
+            Fix::Cut | Fix::Wall | Fix::Quay => {}
+            // (A bound that is not there is infinitely far on its own
+            // side, and one past the land that way asks for nothing.)
+            Fix::Free => deep = deep.max(z - hi[k]).max(z - cap[k].1).max(lo[k] - z).max(cap[k].0 - z),
+        }
+    }
+    REGRADE_REACH * ((deep / REGRADE_REACH).floor() + 1.0)
+}
 
 /// [r33-edit] A cell's grading inputs, hashed.
 fn seed_hash(fix: Fix, set: f32, lo: f32, hi: f32, cap: (f32, f32)) -> u32 {
@@ -293,11 +316,11 @@ fn seed_hash(fix: Fix, set: f32, lo: f32, hi: f32, cap: (f32, f32)) -> u32 {
 /// bounds spread again from them and from the cells round them as they
 /// were; a bound tightened past them spreads on. The same bounds as
 /// [`grade_bounds`] over the whole raster, but for bounds further than
-/// `REGRADE_REACH` behind the land (which settle to the land either way)
+/// `reach` (`regrade_reach`) behind the land (which settle to the land either way)
 /// and its tolerance of 0.1 mm a step. Every cell whose bound may have
 /// changed is marked in `out`.
 #[allow(clippy::too_many_arguments)]
-fn regrade_bounds(n: usize, natural: &[f32], sign: f32, fix: &[Fix], seed: impl Fn(usize) -> f32, vals: &mut [f32], dirty: &[u32], out: &mut [bool]) {
+fn regrade_bounds(n: usize, natural: &[f32], sign: f32, fix: &[Fix], seed: impl Fn(usize) -> f32, reach: f32, vals: &mut [f32], dirty: &[u32], out: &mut [bool]) {
     let step = GROUND_CELL / EMBANKMENT_SLOPE;
     let diag = step * std::f32::consts::SQRT_2;
     const NB: [(isize, isize, bool); 8] = [(-1, -1, true), (0, -1, false), (1, -1, true), (-1, 0, false), (1, 0, false), (-1, 1, true), (0, 1, false), (1, 1, true)];
@@ -308,7 +331,7 @@ fn regrade_bounds(n: usize, natural: &[f32], sign: f32, fix: &[Fix], seed: impl 
             (ii >= 0 && jj >= 0 && ii < n as isize && jj < n as isize).then(|| (jj as usize * n + ii as usize, if d { diag } else { step }))
         })
     };
-    let relevant = |k: usize, v: f32| v >= sign * natural[k] - REGRADE_REACH;
+    let relevant = |k: usize, v: f32| v >= sign * natural[k] - reach;
     // The cells to regrade: the changed ones, and those whose bound was
     // tight on a step from one of them.
     let mut redo = vec![false; n * n];
@@ -1241,7 +1264,9 @@ impl Ground {
         drop(_g_lotcells);
         let seeds: Vec<u32> = crate::prof!("gb.seeds", (0..n * n).map(|k| seed_hash(fix[k], set[k], lo[k], hi[k], cap[k])).collect());
         let outer_index = index_outer(&outer, land.edge_ring().ground);
-        let regrade = before.filter(|st| st.outer == outer);
+        // [r38-edit] (Works deeper than the bounds were followed for: whole.)
+        let reach = regrade_reach(&natural, &fix, &set, &lo, &hi, &cap);
+        let regrade = before.filter(|st| st.outer == outer && st.reach >= reach);
         let g = match (prev, regrade) {
             (Some(prev), Some(st)) => {
                 // [r33-edit] Only where the inputs changed.
@@ -1261,11 +1286,11 @@ impl Ground {
                         Fix::Cut | Fix::Wall | Fix::Quay => f32::NEG_INFINITY,
                         Fix::Free => -hi[k],
                     };
-                    regrade_bounds(n, &natural, 1.0, &fix, seed_lo, &mut glo, &dirty, &mut out);
+                    regrade_bounds(n, &natural, 1.0, &fix, seed_lo, reach, &mut glo, &dirty, &mut out);
                     for v in ghi.iter_mut() {
                         *v = -*v;
                     }
-                    regrade_bounds(n, &natural, -1.0, &fix, seed_hi, &mut ghi, &dirty, &mut out);
+                    regrade_bounds(n, &natural, -1.0, &fix, seed_hi, reach, &mut ghi, &dirty, &mut out);
                     for v in ghi.iter_mut() {
                         *v = -*v;
                     }
@@ -1299,7 +1324,7 @@ impl Ground {
                 for &k in &cells {
                     g.blend_into_outer_at(land, k);
                 }
-                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone() }));
+                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone(), reach }));
                 g
             }
             _ => {
@@ -1310,7 +1335,7 @@ impl Ground {
                 keep_water_open(land, n, half, &mut fix, &natural, &mut h);
                 let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
                 crate::prof!("gb.blend", g.blend_into_outer(land));
-                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone() }));
+                g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone(), reach: f32::INFINITY }));
                 g
             }
         };
@@ -2055,6 +2080,45 @@ mod grade_rows_tests {
             }
         }
         (lo, hi)
+    }
+
+    /// [r38-edit] (round 33 review) Two deep cuttings side by side, the
+    /// second dug after the first: regraded where it changed, the ground
+    /// between them is the ground graded whole. The shallower one's bound
+    /// lies more than `REGRADE_REACH` under the land and was not followed,
+    /// so the ground there fell to the deeper one's side alone.
+    #[test]
+    fn two_deep_cuttings_meeting_regrade_as_graded_whole() {
+        let n = 60usize;
+        let natural = vec![0.0f32; n * n];
+        let free = (vec![f32::NEG_INFINITY; n * n], vec![f32::INFINITY; n * n], vec![(f32::NEG_INFINITY, f32::INFINITY); n * n]);
+        let with = |roads: &[(usize, f32)]| {
+            let (mut fix, mut set) = (vec![Fix::Free; n * n], vec![0.0f32; n * n]);
+            for &(col, z) in roads {
+                for j in 0..n {
+                    fix[j * n + col] = Fix::Road;
+                    set[j * n + col] = z;
+                }
+            }
+            (fix, set)
+        };
+        let heights = |fix: &[Fix], set: &[f32], lo: &[f32], hi: &[f32]| (0..n * n).map(|k| raw_height(k, &natural, fix, set, lo, hi, &free.2)).collect::<Vec<f32>>();
+        let (was, was_set) = with(&[(28, -20.0)]);
+        let (fix, set) = with(&[(28, -20.0), (31, -9.0)]);
+        let (mut lo, hi) = grade_bounds(n, &natural, &was, &was_set, free.0.clone(), free.1.clone());
+        let mut up: Vec<f32> = hi.iter().map(|v| -v).collect();
+        let dirty: Vec<u32> = (0..n * n).filter(|&k| fix[k] != was[k]).map(|k| k as u32).collect();
+        let reach = regrade_reach(&natural, &fix, &set, &free.0, &free.1, &free.2);
+        assert!(reach > 20.0, "past the deeper cutting: {reach}");
+        let mut out = vec![false; n * n];
+        regrade_bounds(n, &natural, 1.0, &fix, |k| if fix[k] == Fix::Road { set[k] } else { f32::NEG_INFINITY }, reach, &mut lo, &dirty, &mut out);
+        regrade_bounds(n, &natural, -1.0, &fix, |k| if fix[k] == Fix::Road { -set[k] } else { f32::NEG_INFINITY }, reach, &mut up, &dirty, &mut out);
+        let hi: Vec<f32> = up.iter().map(|v| -v).collect();
+        let (wlo, whi) = grade_bounds(n, &natural, &fix, &set, free.0.clone(), free.1.clone());
+        assert!((0..n * n).any(|k| fix[k] == Fix::Free && wlo[k] > whi[k] && wlo[k] < natural[k] - REGRADE_REACH), "the two meet, deep down");
+        let (got, want) = (heights(&fix, &set, &lo, &hi), heights(&fix, &set, &wlo, &whi));
+        let gap = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(gap < 0.01, "off by {gap} m");
     }
 
     /// [r25-site2] Skipping rows that cannot change gives exactly the
