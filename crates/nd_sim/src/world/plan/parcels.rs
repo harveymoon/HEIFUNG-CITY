@@ -408,7 +408,7 @@ impl World {
         let _part = crate::prof::Guard::new("bl.pins");
         let mut pinned_to: Vec<Option<usize>> = vec![None; zoning.len()];
         // [r38-edit] (Each outline with its box: a center outside it, half
-        // a metre out, is not in the outline.)
+        // a meter out, is not in the outline.)
         fn boxed(polys: &[Vec<Vec2>]) -> Vec<(&[Vec2], (Vec2, Vec2))> {
             polys.iter().map(|p| (p.as_slice(), crate::geom::bounds(p))).collect()
         }

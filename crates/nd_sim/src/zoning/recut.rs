@@ -409,7 +409,7 @@ fn change_squares(changes: &[Change], reach_r: f32) -> Vec<Vec<Vec2>> {
         .collect()
 }
 
-/// The box round the changes' squares, and the window a recut looks at.
+/// The box around the changes' squares, and the window a recut looks at.
 fn recut_window(squares: &[Vec<Vec2>]) -> ((Vec2, Vec2), (Vec2, Vec2)) {
     let (mut clo, mut chi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
     for s in squares {

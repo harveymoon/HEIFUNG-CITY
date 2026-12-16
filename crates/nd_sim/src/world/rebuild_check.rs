@@ -12,7 +12,7 @@ pub const GROUND_TOLERANCE: f32 = 0.01;
 impl World {
     /// [r33-edit] Rebuild on a copy of this world, whole, what follows the
     /// roads (the ground and road heights, the lanes, the walk graph and its
-    /// crossings, the kerbs, the bus stops) and list every way the copy
+    /// crossings, the curbs, the bus stops) and list every way the copy
     /// differs from this world as it stands: empty when the incremental
     /// rebuilds of the last implement gave exactly the whole ones (the
     /// ground within `GROUND_TOLERANCE`).

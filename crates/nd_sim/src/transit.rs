@@ -216,7 +216,7 @@ impl BusStop {
     /// Snap a click to the nearest street: the stop sits by the kerb on
     /// the side that was clicked, so buses driving that way serve it.
     ///
-    /// [r38-edit] A stop already at a kerb stays exactly where it is
+    /// [r38-edit] A stop already at a curb stays exactly where it is
     /// (`standing`): snapped again it went to the street next to its own
     /// where that one ran nearer (and off a wide street altogether), so
     /// stops moved or went at edits nowhere near them.
@@ -238,16 +238,16 @@ impl BusStop {
         let right = Vec2::new(-d.y, d.x);
         let side = if (p - q).dot(right) >= 0.0 { 1.0 } else { -1.0 };
         let q = Self::off_junctions(roads, segment, q);
-        Some(BusStop { segment, pos: q + right * side * Self::kerb_off(roads, segment), stats: StopStats::default(), back: false })
+        Some(BusStop { segment, pos: q + right * side * Self::curb_off(roads, segment), stats: StopStats::default(), back: false })
     }
 
     /// How far off a street's middle its stops stand.
-    fn kerb_off(roads: &RoadNetwork, segment: SegmentId) -> f32 {
+    fn curb_off(roads: &RoadNetwork, segment: SegmentId) -> f32 {
         (roads.segment(segment).half_width() - 1.4).max(1.5)
     }
 
     /// [r38-edit] The stop at `p` when `p` is just where a street's stop
-    /// stands: at its kerb, clear of its junctions (the street it fits
+    /// stands: at its curb, clear of its junctions (the street it fits
     /// best, then the lower number).
     fn standing(roads: &RoadNetwork, p: Vec2) -> Option<BusStop> {
         const SAME: f32 = 0.05;
@@ -259,7 +259,7 @@ impl BusStop {
             }
             let d = (b - a).normalize_or_zero();
             let foot = a + d * (p - a).dot(d);
-            let gap = (p.distance(foot) - Self::kerb_off(roads, segment)).abs().max(Self::off_junctions(roads, segment, foot).distance(foot));
+            let gap = (p.distance(foot) - Self::curb_off(roads, segment)).abs().max(Self::off_junctions(roads, segment, foot).distance(foot));
             if gap <= SAME && best.is_none_or(|(g, s)| (gap, segment) < (g, s)) {
                 best = Some((gap, segment));
             }

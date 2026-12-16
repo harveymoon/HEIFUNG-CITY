@@ -7,7 +7,7 @@
 //! What that compares, and what it does not: with them off the ground is
 //! graded whole, every walker is judged, and the lanes and the junctions'
 //! mends are worked out in their turn from the city, not ahead of it
-//! ([r38-edit]). The lanes, the walk graph, the kerbs and the bus stops are
+//! ([r38-edit]). The lanes, the walk graph, the curbs and the bus stops are
 //! laid whole either way; for them `World::incremental_vs_full` says that
 //! laying them once more from the city as it stands changes nothing. The
 //! parcels near the works are recut either way (a whole recut of the map
@@ -50,8 +50,8 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
     crate::scenarios::demo_district(&mut w);
     // [r38-edit] A bus line, its stops on streets the edits change.
     let line = w.add_bus_route();
-    let kerbs: Vec<Vec2> = w.roads.alive_segments().filter(|(_, s)| s.stop_allowed()).map(|(id, _)| w.roads.segment_points(id)).filter(|(a, b)| a.distance(*b) > 50.0).map(|(a, b)| a.lerp(b, 0.4)).step_by(4).take(8).collect();
-    let stops = kerbs.into_iter().filter(|p| w.add_bus_stop(line, *p).is_ok()).count();
+    let curbs: Vec<Vec2> = w.roads.alive_segments().filter(|(_, s)| s.stop_allowed()).map(|(id, _)| w.roads.segment_points(id)).filter(|(a, b)| a.distance(*b) > 50.0).map(|(a, b)| a.lerp(b, 0.4)).step_by(4).take(8).collect();
+    let stops = curbs.into_iter().filter(|p| w.add_bus_stop(line, *p).is_ok()).count();
     assert!(stops >= 4, "a line with {stops} stops");
     // People out walking and riding, cars on the road.
     crate::world::test_util::run(&mut w, 400);
