@@ -52,6 +52,7 @@ fn a_shop_whose_people_cannot_park_buys_the_plot_beside_it_for_a_car_park() {
     // Its visitors keep missing: the next midnight it buys.
     w.vehicles.market.missed_at.insert(shop, 5.0);
     w.buy_back_lots();
+    w.end_alley_trial();
     let park = w.vehicles.market.car_park_of(shop).expect("bought a car park");
     assert_eq!(w.buildings[park].lot, plot, "on the plot next to it");
     assert!(w.buildings[park].is_parking() && w.buildings[park].parking_capacity >= 4);
@@ -62,6 +63,7 @@ fn a_shop_whose_people_cannot_park_buys_the_plot_beside_it_for_a_car_park() {
     // Only one.
     w.vehicles.market.missed_at.insert(shop, 5.0);
     w.buy_back_lots();
+    w.end_alley_trial();
     assert_eq!(w.vehicles.market.stats.back_lots_total, 1);
 }
 
@@ -110,6 +112,7 @@ fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
     let segs = w.roads.alive_segments().count();
     let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
     w.buy_back_lots();
+    w.end_alley_trial();
     assert!(w.buildings.contains_key(shop) && w.buildings[shop].demolition.is_none() && w.buildings[shop].construction.is_none(), "the shop still stands");
     let next_door = w.vehicles.market.stats.alleys_total;
     let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
@@ -214,6 +217,7 @@ fn an_alley_that_would_take_a_neighbour_is_not_cut() {
     w.vehicles.market.missed_at.insert(shop, 5.0);
     let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
     w.buy_back_lots();
+    w.end_alley_trial();
     // Either cut harmlessly or refused; never anyone else's building taken
     // beyond the plot next door bought for it.
     let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
@@ -239,6 +243,7 @@ fn a_night_tries_only_a_few_alleys() {
     let alley_wanted = shops.iter().filter(|&&b| w.back_lot_for(b).is_some_and(|l| w.lots[l].landlocked)).count();
     assert!(alley_wanted > super::parking_market::ALLEY_TRIALS_PER_NIGHT, "enough shops want an alley ({alley_wanted})");
     w.buy_back_lots();
+    w.end_alley_trial();
     let s = &w.vehicles.market.stats;
     let tried = (s.alleys_total + s.alleys_refused_total) as usize;
     assert!(tried >= 1 && tried <= super::parking_market::ALLEY_TRIALS_PER_NIGHT, "{tried} alleys tried in a night");
@@ -280,4 +285,35 @@ fn a_refused_alley_leaves_the_city_exactly_as_it_was() {
     assert_eq!(w.roads.alive_segments().count(), segs, "no alley");
     assert_eq!(w.roads.version(), roads_version, "the very roads it had");
     assert_eq!(w.fingerprint().expect("save").0, before, "the city as it was");
+}
+
+/// [r38-load] The night's alley is tried on a copy off the tick and read at
+/// its minute: the same answer as tried at once; a save made in between has
+/// it; and if the ground about it changed meanwhile nothing is cut and the
+/// misses are kept.
+#[test]
+fn an_alley_tried_off_the_tick_is_cut_as_if_tried_at_once() {
+    let mut w = block_with_backland();
+    let (shop, _) = shop_with_plot(&mut w, true);
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    let mut now = w.exact_copy();
+    now.buy_back_lot(shop);
+    w.buy_back_lots();
+    let roads = w.roads.alive_segments().count();
+    assert!(w.vehicles.market.trial.is_some(), "the trial is out");
+    let mut loaded = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    let mut moved = w.exact_copy();
+    let count = |w: &World| (w.vehicles.market.stats.alleys_total, w.vehicles.market.stats.alleys_refused_total, w.vehicles.market.stats.back_lots_total, w.roads.alive_segments().count());
+    for x in [&mut w, &mut loaded] {
+        x.end_alley_trial();
+        assert_eq!(count(x), count(&now));
+        assert!(x.vehicles.market.trial.is_none());
+    }
+    assert_eq!(count(&w).0 + count(&w).1, 1, "one alley tried");
+    if count(&now).0 > 0 {
+        moved.plan_version += 1;
+        moved.end_alley_trial();
+        assert_eq!(moved.roads.alive_segments().count(), roads, "the plan changed: not cut tonight");
+        assert!(moved.vehicles.market.missed_at.contains_key(&shop));
+    }
 }

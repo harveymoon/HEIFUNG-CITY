@@ -330,6 +330,9 @@ impl World {
     if self.clock.minute_of_day() == super::parking_market::BACK_LOTS_MINUTE {
         crate::prof!("pm.back_lots", self.buy_back_lots());
     }
+    if self.clock.minute_of_day() == super::parking_market::ALLEY_MINUTE {
+        crate::prof!("pm.alley", self.end_alley_trial());
+    }
     // [land] People present and moving, at :13 clear of the rest.
     if tick % 60 == 13 {
         crate::prof!("hourly_pressure", self.hourly_pressure());
