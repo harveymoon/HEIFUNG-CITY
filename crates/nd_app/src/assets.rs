@@ -105,7 +105,12 @@ impl GameAssets {
     }
 }
 
-fn poll_assets(time: Res<Time>, mut assets: ResMut<GameAssets>) {
+fn poll_assets(time: Res<Time>, mut assets: ResMut<GameAssets>, first: Option<Res<crate::render::first_build::FirstBuild>>) {
+    // [r38-load] No renderer has seen the flags while a new city's ground is
+    // being built: they stand until one has.
+    if first.is_some_and(|f| f.waiting()) {
+        return;
+    }
     assets.palette_changed = false;
     assets.rules_changed = false;
     assets.poll_timer += time.delta_secs();
@@ -146,7 +151,7 @@ fn poll_assets(time: Res<Time>, mut assets: ResMut<GameAssets>) {
 /// [climate] When the map's climate changes (a new game, a load), redo the
 /// palette from the file's and flag it changed for this frame, so every
 /// renderer rebuilds in the climate's colours and plants.
-fn follow_climate(sim: Res<crate::sim::Sim>, mut assets: ResMut<GameAssets>) {
+pub(crate) fn follow_climate(sim: Res<crate::sim::Sim>, mut assets: ResMut<GameAssets>) {
     let climate = sim.world.landscape.params.climate;
     if climate == assets.climate {
         return;

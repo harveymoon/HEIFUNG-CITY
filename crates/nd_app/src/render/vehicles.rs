@@ -356,34 +356,71 @@ impl VehicleRender {
     /// per variant.
     pub(super) fn variant(&mut self, meshes: &mut Assets<Mesh>, model: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
         let key = nd_procgen::vehicles::variant_key(model);
-        self.variants
-            .entry(key)
-            .or_insert_with(|| {
-                let v = nd_procgen::vehicles::vehicle_mesh_with(&key, pal);
-                let tris = |m: &MeshData| (m.indices.len() / 3) as u32;
-                // [r31-vehicles] (PT31-4) An articulated one cut at its joint.
-                let near_mesh = nd_procgen::vehicles::vehicle_mesh_near(&key, pal, near_step());
-                let art = v.articulated().map(|[fb, tb, fl, tl]| {
-                    let near_cut = near_mesh.as_ref().and_then(|n| n.articulated());
-                    let mut add = |m: &MeshData| (meshes.add(shared_mesh(m, false)), tris(m));
-                    let (nfb, ntb, nfl, ntl) = match &near_cut {
-                        Some([a, b, c, d]) => (Some(add(a)), Some(add(b)), Some(add(c)), Some(add(d))),
-                        None => (None, None, None, None),
-                    };
-                    Articulated { front: Half { body: add(&fb), lights: add(&fl), near_body: nfb, near_lights: nfl }, trailer: Half { body: add(&tb), lights: add(&tl), near_body: ntb, near_lights: ntl } }
-                });
-                // [r17-cars] And its near model.
-                let near = near_mesh.map(|n| {
-                    // [r18-detail] Standing (wheels in place) and rolling (wheels apart).
-                    let whole = n.body_with_wheels();
-                    let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (meshes.add(shared_mesh(w, false)), tris(w))).collect();
-                    let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
-                    NearMeshes { body: meshes.add(shared_mesh(&whole, false)), lights: meshes.add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: meshes.add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: meshes.add(shared_mesh(&sp.mesh, false)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
-                });
-                VariantMeshes { body: meshes.add(shared_mesh(&v.body, false)), lights: meshes.add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| meshes.add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
-            })
-            .clone()
+        self.variants.entry(key).or_insert_with(|| build_variant(&mut |m| meshes.add(m), &key, pal)).clone()
     }
+
+    /// [r38-load] Take in variants built off the frame ([`new_variants`]).
+    pub(super) fn add_variants(&mut self, meshes: &mut Assets<Mesh>, built: Vec<NewVariant>) {
+        for v in built {
+            for (id, m) in v.meshes {
+                let _ = meshes.insert(id, m);
+            }
+            self.variants.insert(v.key, v.drawn);
+        }
+    }
+}
+
+/// [r38-load] A variant built off the frame: its meshes under the handles
+/// they are drawn by.
+pub(super) struct NewVariant {
+    key: nd_sim::VehicleModel,
+    drawn: VariantMeshes,
+    meshes: Vec<(AssetId<Mesh>, Mesh)>,
+}
+
+/// [r38-load] The variants of every vehicle in the city not `known` yet, on
+/// a few threads (a first load built some 100 of them in one frame, 0.9 s).
+pub(super) fn new_variants(w: &World, pal: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider) -> Vec<NewVariant> {
+    let road = w.traffic.cars.iter().map(|(_, c)| car_model(c));
+    let owned = w.vehicles.cars.iter().map(|(_, c)| c.model);
+    let mut seen = HashSet::new();
+    let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();
+    super::mesh_util::par_map(&keys, 2, |key| {
+        let mut meshes = Vec::new();
+        let mut add = |m: Mesh| {
+            let h: Handle<Mesh> = handles.reserve_handle().typed();
+            meshes.push((h.id(), m));
+            h
+        };
+        let drawn = build_variant(&mut add, key, pal);
+        NewVariant { key: *key, drawn, meshes }
+    })
+}
+
+/// A variant's meshes, each kept by `add`.
+fn build_variant(add: &mut dyn FnMut(Mesh) -> Handle<Mesh>, key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
+    let v = nd_procgen::vehicles::vehicle_mesh_with(key, pal);
+    let tris = |m: &MeshData| (m.indices.len() / 3) as u32;
+    // [r31-vehicles] (PT31-4) An articulated one cut at its joint.
+    let near_mesh = nd_procgen::vehicles::vehicle_mesh_near(key, pal, near_step());
+    let art = v.articulated().map(|[fb, tb, fl, tl]| {
+        let near_cut = near_mesh.as_ref().and_then(|n| n.articulated());
+        let mut put = |m: &MeshData| (add(shared_mesh(m, false)), tris(m));
+        let (nfb, ntb, nfl, ntl) = match &near_cut {
+            Some([a, b, c, d]) => (Some(put(a)), Some(put(b)), Some(put(c)), Some(put(d))),
+            None => (None, None, None, None),
+        };
+        Articulated { front: Half { body: put(&fb), lights: put(&fl), near_body: nfb, near_lights: nfl }, trailer: Half { body: put(&tb), lights: put(&tl), near_body: ntb, near_lights: ntl } }
+    });
+    // [r17-cars] And its near model.
+    let near = near_mesh.map(|n| {
+        // [r18-detail] Standing (wheels in place) and rolling (wheels apart).
+        let whole = n.body_with_wheels();
+        let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (add(shared_mesh(w, false)), tris(w))).collect();
+        let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
+        NearMeshes { body: add(shared_mesh(&whole, false)), lights: add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: add(shared_mesh(&sp.mesh, false)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
+    });
+    VariantMeshes { body: add(shared_mesh(&v.body, false)), lights: add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
 }
 
 /// What a car is drawn as. Cars from saves before vehicle models (and

@@ -219,10 +219,8 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
     ctx.data_mut(|d| d.insert_temp(pick_id(), pick));
     if let Some(path) = load {
         // [fix/review-app] A failed load keeps the title screen up (its
-        // message says why).
-        if super::saves::load_now(&path, p.sim, p.flags).is_ok() {
-            p.saves.title = false;
-        }
+        // message says why); one that works takes it down (`finish_load`).
+        let _ = super::saves::start_load(&path, false, p.sim, p.saves, p.flags);
     }
     if new_game {
         super::newgame::set_open(ctx, true);

@@ -113,8 +113,13 @@ pub(super) fn sync_retaining(
         despawn_all(&mut commands, &existing);
         return;
     }
-    // In play (not a load, not a palette change): on the pool.
-    if st.last.is_some() && !assets.palette_changed && !sim.full_rebuild && super::cell_jobs::off_thread(&sim) {
+    // In play (not a palette change): on the pool.
+    // [r38-load] And a new city's, under the loading card.
+    let repaint = st.last.is_some() && !assets.palette_changed;
+    if (repaint || sim.full_rebuild) && super::cell_jobs::off_thread(&sim) {
+        if sim.full_rebuild {
+            st.last = None;
+        }
         let palette = assets.palette.clone();
         let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_retaining(w, &palette, halt));
         st.job = Some((job, key));

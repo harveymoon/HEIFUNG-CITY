@@ -14,7 +14,8 @@
 //! the world recalls it, and the cells are drawn again from the new world.
 
 use super::*;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use super::first_build::{pool, Out};
+use bevy::tasks::{block_on, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -57,6 +58,7 @@ pub(super) fn off_thread(sim: &Sim) -> bool {
 pub(super) struct CellJob<T: Send + 'static> {
     stop: Arc<AtomicBool>,
     task: Task<Option<T>>,
+    _out: Out,
 }
 
 impl<T: Send + 'static> CellJob<T> {
@@ -65,21 +67,21 @@ impl<T: Send + 'static> CellJob<T> {
     pub(super) fn start(lease: crate::sim_thread::Lease, work: impl FnOnce(&World, &dyn Fn() -> bool) -> Option<T> + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let task = AsyncComputeTaskPool::get().spawn(async move {
+        let task = pool().spawn(async move {
             let halt = || flag.load(Ordering::Relaxed) || lease.recalled();
             let out = work(lease.world(), &halt);
             drop(lease);
             out
         });
-        Self { stop, task }
+        Self { stop, task, _out: Out::new() }
     }
 
     /// Run `work` on the pool without the world (it has all it needs).
     pub(super) fn detached(work: impl FnOnce(&dyn Fn() -> bool) -> Option<T> + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let task = AsyncComputeTaskPool::get().spawn(async move { work(&|| flag.load(Ordering::Relaxed)) });
-        Self { stop, task }
+        let task = pool().spawn(async move { work(&|| flag.load(Ordering::Relaxed)) });
+        Self { stop, task, _out: Out::new() }
     }
 
     pub(super) fn finished(&self) -> bool {

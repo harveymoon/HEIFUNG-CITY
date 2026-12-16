@@ -776,14 +776,14 @@ pub fn write(sim: &mut Sim, path: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Replace the running city with a save; it comes up paused so the player
-/// can look first. Returns the message to show (the load's report when it
-/// laid the roads again). The tools, the selection and the plan cache refer
-/// to the old city's ids: `city_reset` clears them for the new
-/// `Sim::generation`.
-pub fn load(path: &Path, sim: &mut Sim) -> Result<String, String> {
+/// Replace the running city with one read from the save `path`
+/// (`sim::read_city`); it comes up paused so the player can look first.
+/// Returns the message to show (the load's report when it laid the roads
+/// again). The tools, the selection and the plan cache refer to the old
+/// city's ids: `city_reset` clears them for the new `Sim::generation`.
+pub fn take_in(path: &Path, world: nd_sim::World, sim: &mut Sim) -> String {
     let shown = path.display().to_string();
-    sim.load(&shown).map_err(|e| format!("load failed: {e}"))?;
+    sim.take_city(world, path);
     sim.paused = true;
     if let Some(example) = starter_of(&sim.world) {
         // [identity] An example city at its first day (the bundled
@@ -791,7 +791,7 @@ pub fn load(path: &Path, sim: &mut Sim) -> Result<String, String> {
         // so its saves never pass for the example's.
         sim.world.identity = nd_sim::CityIdentity { name: String::new(), game_id: new_game_id() };
         let name = rename_city(&mut sim.world, &crate::ui::newgame::suggest_name());
-        return Ok(format!("new game {name} started from the example {example} (paused); rename it in the City or Saves window"));
+        return format!("new game {name} started from the example {example} (paused); rename it in the City or Saves window");
     }
     // [identity] A named save from before city names: the name it was
     // saved under becomes the city's.
@@ -810,13 +810,13 @@ pub fn load(path: &Path, sim: &mut Sim) -> Result<String, String> {
     // than the save's: said, with what came down.
     let relaid = sim.world.load_report.as_ref().and_then(|r| r.relay.as_ref()).filter(|r| r.relaid).map(|r| format!("; {}", r.line())).unwrap_or_default();
     let kept = sim.world.load_report.as_ref().map(|r| ring_kept_text(&r.ring_kept)).unwrap_or_default();
-    Ok(format!("loaded {shown} (paused){relaid}{kept}"))
+    format!("loaded {shown} (paused){relaid}{kept}")
 }
 
 /// [r30-roads] (PT31-29) The roads the old ring rule built across rings
 /// otherwise than drawn, kept as built (Harvey 2026-12-06: "keep + list
 /// them"): one line each under the load message (the first eight; every
-/// one goes in the Alerts window with its place, `ui::saves::load_now`).
+/// one goes in the Alerts window with its place, `ui::saves::take_in`).
 pub fn ring_kept_text(kept: &[nd_sim::RingKept]) -> String {
     if kept.is_empty() {
         return String::new();
@@ -855,6 +855,11 @@ pub fn mark(sim: &mut Sim, label: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A save read and taken in at once, as the load does over some frames.
+    fn load(path: &Path, sim: &mut Sim) -> Result<String, String> {
+        crate::sim::read_city(path).map(|world| take_in(path, world, sim))
+    }
     use crate::sim::Sim;
 
     #[test]
@@ -1154,7 +1159,7 @@ mod tests {
         let meta = read_meta(&written[RESCUES_KEPT]).expect("a sidecar");
         assert_eq!((meta.city.as_str(), meta.game_id.as_str()), ("Rescue Bay", sim.world.identity.game_id.as_str()));
         let mut other = Sim::new();
-        other.load(written[RESCUES_KEPT].to_str().unwrap()).expect("a rescue save loads");
+        load(&written[RESCUES_KEPT], &mut other).expect("a rescue save loads");
         assert_eq!(other.world.clock.tick, sim.world.clock.tick);
         assert_eq!(other.world.buildings.len(), sim.world.buildings.len());
         let _ = std::fs::remove_dir_all(&dir);

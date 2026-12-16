@@ -34,7 +34,7 @@
 //! `ND_FAR_LOD=0` turns it off (every chunk drawn as before).
 
 use super::*;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use std::sync::Arc;
 
 /// Chunks per far cell side.
@@ -378,7 +378,12 @@ impl FarCells {
     /// Everything goes (a load, a new look).
     pub(super) fn clear(&mut self, commands: &mut Commands) {
         self.jobs.clear();
-        self.chunks.clear();
+        // [r38-load] (Hundreds of megabytes of a big city's meshes: freed on a
+        // thread of their own, not in the frame.)
+        let old = std::mem::take(&mut self.chunks);
+        if !old.is_empty() {
+            let _ = std::thread::Builder::new().name("nd-free-far".into()).spawn(move || drop(old));
+        }
         self.showing_far.clear();
         self.live.clear();
         for (_, c) in self.cells.drain() {
@@ -421,6 +426,11 @@ impl FarCells {
         }
     }
 
+    /// [r38-load] Cells are being merged or wait to be.
+    pub(super) fn busy(&self) -> bool {
+        !self.jobs.is_empty() || self.cells.values().any(|c| c.dirty)
+    }
+
     /// Merge every dirty cell now, on every core (after a load).
     pub(super) fn build_all_now(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials) {
         let keys: Vec<CellKey> = self.cells.iter().filter(|(_, c)| c.dirty).map(|(k, _)| *k).collect();
@@ -446,11 +456,13 @@ impl FarCells {
         }
         let mut dirty: Vec<CellKey> = self.cells.iter().filter(|(k, c)| c.dirty && !self.jobs.contains_key(k)).map(|(k, _)| *k).collect();
         dirty.sort_unstable();
-        for k in dirty.into_iter().take(MAX_JOBS.saturating_sub(self.jobs.len())) {
+        // [r38-load] A new city's: all at once, on its pool.
+        let room = if super::first_build::active() { usize::MAX } else { MAX_JOBS.saturating_sub(self.jobs.len()) };
+        for k in dirty.into_iter().take(room) {
             let parts = self.parts_of(k);
             self.cells.get_mut(&k).expect("listed").dirty = false;
             let at = cell_centre(k);
-            self.jobs.insert(k, AsyncComputeTaskPool::get().spawn(async move { merge(&parts, at) }));
+            self.jobs.insert(k, super::first_build::pool().spawn(async move { merge(&parts, at) }));
         }
         // Cells left with no chunk and no meshes.
         self.cells.retain(|k, c| !c.entities.is_empty() || c.dirty || self.jobs.contains_key(k));
@@ -465,6 +477,10 @@ impl FarCells {
 /// Merge the far cells whose chunks changed (on the pool, a few at once).
 pub(super) fn sync_far_cells(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<Materials>, mut state: ResMut<RenderState>, mut stats: ResMut<RenderStats>) {
     let _t = crate::frame_stats::span("sync_far_cells");
+    // [r38-load] A new city's far cells are merged once, when its chunks are in.
+    if super::first_build::active() && !(state.pending_chunks.is_empty() && state.chunk_jobs.is_empty()) {
+        return;
+    }
     state.far.step(&mut commands, &mut meshes, &mats);
     stats.far = state.far.stats();
 }

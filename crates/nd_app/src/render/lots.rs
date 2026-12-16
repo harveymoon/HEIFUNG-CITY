@@ -79,7 +79,7 @@ pub(super) fn sync_lots(
     // Unzoned parcels are outlined grey with the zoning overlay, and always
     // while the Zone tool is out (they are what it paints).
     let show_parcels = overlays.zoning || tools.tool == crate::tools::Tool::Zone;
-    let fresh = !assets.palette_changed && !sim.full_rebuild;
+    let redo = assets.palette_changed || fresh(&sim, Turn::Lots);
     // [p2-look] A strip mine's plots are floored by the mine (its yard
     // round the pit dug into them), not with the lot gravel; a mine opening
     // or growing changes no lot, so they are in the gate.
@@ -89,7 +89,7 @@ pub(super) fn sync_lots(
         holed.hash(&mut h);
         h.finish()
     };
-    if state.lots_gate.same((sim.generation, w.lots.version(), w.parcels.version, w.zones.len(), w.roads.version, overlays.zoning, show_parcels, holed_sig)) && state.lots_signature.is_some() && fresh {
+    if state.lots_gate.same((sim.generation, w.lots.version(), w.parcels.version, w.zones.len(), w.roads.version, overlays.zoning, show_parcels, holed_sig)) && state.lots_signature.is_some() && !redo {
         return;
     }
     let mut h = DefaultHasher::new();
@@ -100,7 +100,7 @@ pub(super) fn sync_lots(
     }
     (w.parcels.version, show_parcels).hash(&mut h);
     let signature = (w.lots.len(), w.zones.len(), w.roads.version, overlays.zoning, h.finish());
-    if state.lots_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
+    if state.lots_signature == Some(signature) && !redo {
         return;
     }
     state.lots_signature = Some(signature);
@@ -184,7 +184,7 @@ pub(super) fn sync_lots(
     // changed are built again.
     let fills = lot_fills(w, &holed);
     let hashes = fill_hashes(w, &fills);
-    if assets.palette_changed || sim.full_rebuild {
+    if redo {
         state.lot_fills.retain(|_, (_, e)| {
             if let Some(e) = e {
                 commands.entity(*e).despawn();
@@ -488,7 +488,7 @@ pub(super) fn sync_parks(
 ) {
     let _t = crate::frame_stats::span("sync_parks");
     let w = &sim.world;
-    let rebuild_all = assets.palette_changed || assets.rules_changed || sim.full_rebuild;
+    let rebuild_all = assets.palette_changed || assets.rules_changed || fresh(&sim, Turn::Parks);
     if state.parks_gate.same((sim.generation, w.lots.version())) && !rebuild_all {
         return;
     }
@@ -507,24 +507,27 @@ pub(super) fn sync_parks(
             }
         }
     }
-    for (id, key) in wanted {
-        if state.parks.contains_key(&id) {
-            continue;
-        }
+    // [r38-load] Drawn on a few threads (a load draws every park).
+    let todo: Vec<(LotId, u64)> = wanted.into_iter().filter(|(id, _)| !state.parks.contains_key(id)).collect();
+    let drawn = super::mesh_util::par_map(&todo, 4, |&(id, _)| {
         let lot = &w.lots[id];
-        let Some(layout) = &lot.park else { continue };
+        let layout = lot.park.as_ref()?;
         let seed = (lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64;
         // [r5-layered] No trees under a raised deck over the park.
         let overhead = nd_procgen::undercroft::deck_quads(w, &lot.polygon);
         let extras = Extras { park: Some(layout), overhead: &overhead, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
-        let mut ents = super::mesh_util::spawn_geometry_varied(&mut commands, &mut meshes, &mats, &geo, ParkTag);
         // [r36-ground] Its lawns' tufts, beds' flowers and the leaf litter
         // under its trees, near the camera; worn by the land's value.
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let wear = nd_procgen::weathering::street_grime(w.land_value.at(lot.center));
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: Some(nd_sim::LandUse::Park), wear, seed }, &mut sites);
+        Some((super::cell_jobs::geometry_meshes(&geo), sites))
+    });
+    for ((id, key), drawn) in todo.into_iter().zip(drawn) {
+        let Some((ready, sites)) = drawn else { continue };
+        let mut ents = super::mesh_util::spawn_meshes_varied(&mut commands, &mut meshes, &mats, ready, ParkTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
         state.parks.insert(id, (key, ents));
     }
@@ -555,7 +558,7 @@ pub(super) fn sync_vacant(
 ) {
     let _t = crate::frame_stats::span("sync_vacant");
     let w = &sim.world;
-    let rebuild_all = assets.palette_changed || sim.full_rebuild;
+    let rebuild_all = assets.palette_changed || fresh(&sim, Turn::Vacant);
     // [r11-lot-memory] Old slabs follow the lot history and fade by the day.
     // [r26-backlots] (re-review) And the styles resolved: after a load the
     // lots are drawn before the buildings' styles are, so a granny flat or
@@ -599,13 +602,13 @@ pub(super) fn sync_vacant(
             }
         }
     }
+    // [r38-load] Drawn on a few threads (a load draws every chunk).
     let pal = &assets.palette;
-    for (k, (key, ids)) in wanted {
-        if state.vacant_chunks.contains_key(&k) {
-            continue;
-        }
+    let (styles, rules): (&StyleBook, &GameAssets) = (&sim.styles, &assets);
+    let todo: Vec<(ChunkKey, (u64, Vec<LotId>))> = wanted.into_iter().filter(|(k, _)| !state.vacant_chunks.contains_key(k)).collect();
+    let drawn = super::mesh_util::par_map(&todo, 2, |(k, (_, ids))| {
         let mut geo = Geometry::default();
-        for id in ids {
+        for &id in ids {
             let lot = &w.lots[id];
             let seed = w.config.seed ^ ((lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64);
             if w.lot_holds_wild(id) {
@@ -618,7 +621,7 @@ pub(super) fn sync_vacant(
                         let owner = w.buildings.get(r.by);
                         let toward = owner.and_then(|b| w.lots.get(b.lot)).map_or(lot.center, |l| l.center);
                         let works = owner.is_some_and(|b| b.land_use == nd_sim::LandUse::Industrial);
-                        geo.append(&back_use_geometry(w, &sim.styles, &assets, lot, r, toward, works, seed));
+                        geo.append(&back_use_geometry(w, styles, rules, lot, r, toward, works, seed));
                     }
                     None => geo.append(&nd_procgen::generate_backland(lot, seed, pal)),
                 }
@@ -637,12 +640,15 @@ pub(super) fn sync_vacant(
             }
         }
         nd_procgen::climate::snow_cover(&mut geo, pal.snow);
-        let mut ents = if geo.triangle_count() > 0 { spawn_geometry(&mut commands, &mut meshes, &mats, &geo, VacantTag) } else { Vec::new() };
         // [r36-ground] Weeds and rough grass on the lots, near the camera
         // (left alone: well worn).
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let seed = w.config.seed ^ ((k.0 as i64 as u64) << 20) ^ (k.1 as i64 as u64);
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.7, seed }, &mut sites);
+        (super::cell_jobs::geometry_meshes(&geo), sites)
+    });
+    for ((k, (key, _)), (ready, sites)) in todo.into_iter().zip(drawn) {
+        let mut ents = super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, ready, VacantTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, VacantTag));
         state.vacant_chunks.insert(k, (key, ents));
     }

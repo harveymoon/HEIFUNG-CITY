@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use serde_json::{json, Value};
 
 use super::ctx::Ctx;
-use super::server::{Inbox, Reply, QUEUED, TAKEN};
+use super::server::{Pending, Inbox, Reply, QUEUED, TAKEN};
 use super::view::*;
 use super::*;
 
@@ -71,15 +71,71 @@ fn lookup(name: &str) -> Option<&'static Cmd> {
         .copied()
 }
 
-pub(super) fn remote_commands(inbox: Res<Inbox>, mut ctx: Ctx) {
+/// [r38-load] Requests waiting for a city to be in: a load reads the save on
+/// a worker thread and a new city's first drawing takes many frames, so the
+/// command that asked for it is answered only once the city is there, and
+/// whatever else came meanwhile waits its turn (commands that only read are
+/// answered at once).
+#[derive(Resource, Default)]
+pub(super) struct Held {
+    queue: std::collections::VecDeque<Pending>,
+    waiting: Option<Waiting>,
+}
+
+/// A command that replaced the city, with its answer (a load's is made when
+/// the load ends).
+struct Waiting {
+    p: Pending,
+    reply: Reply,
+    load: bool,
+}
+
+/// Run condition for [`remote_commands`]: a request is waiting or held.
+pub(super) fn requests(inbox: Res<Inbox>, held: Res<Held>) -> bool {
+    super::server::inbox_waiting(inbox) || held.waiting.is_some() || !held.queue.is_empty()
+}
+
+/// A save is being read, or a new city drawn for the first time.
+fn city_on_its_way(ctx: &Ctx) -> bool {
+    ctx.saves.loading() || ctx.sim.full_rebuild || ctx.sim.held
+}
+
+/// The command only reads (or is unknown: it is refused at once).
+fn reads(cmd: &Value) -> bool {
+    cmd.get("cmd").and_then(Value::as_str).and_then(lookup).is_none_or(|c| matches!(c.effect, Effect::Read))
+}
+
+pub(super) fn remote_commands(inbox: Res<Inbox>, mut held: ResMut<Held>, mut ctx: Ctx) {
     // Take the batch out first: the lock must not be held while commands run.
-    for p in inbox.drain() {
+    held.queue.extend(inbox.drain());
+    if !city_on_its_way(&ctx) {
+        if let Some(w) = held.waiting.take() {
+            let reply = match ctx.saves.load_result.take().filter(|_| w.load) {
+                Some(r) => shape(r.and_then(|m| files::loaded(m, &w.p.cmd, &mut ctx))),
+                None => w.reply,
+            };
+            let _ = w.p.reply.send(reply);
+        }
+    }
+    let mut next = 0;
+    while next < held.queue.len() {
+        if city_on_its_way(&ctx) && !reads(&held.queue[next].cmd) {
+            next += 1;
+            continue;
+        }
+        let Some(p) = held.queue.remove(next) else { break };
         // Withdrawn after a 504: running it now would surprise a client
         // that was told it did not run.
         if p.state.compare_exchange(QUEUED, TAKEN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             continue;
         }
+        let before = (ctx.saves.loading(), ctx.sim.generation);
         let reply = run_one(&p.cmd, &mut ctx);
+        let load = ctx.saves.loading() && !before.0;
+        if load || ctx.sim.generation != before.1 {
+            held.waiting = Some(Waiting { p, reply, load });
+            continue;
+        }
         // The HTTP side may have timed out and gone; nothing to do then.
         let _ = p.reply.send(reply);
     }
@@ -95,6 +151,10 @@ pub(super) fn run_one(cmd: &Value, ctx: &mut Ctx) -> Reply {
         let Ctx { sim, epoch, tools, selection, eplan, follow, fly, overlays, lighting, .. } = ctx;
         crate::city_reset::catch_up(sim.generation, epoch, tools, selection, eplan, follow, fly, overlays, lighting);
     }
+    shape(result)
+}
+
+fn shape(result: Result<Value, String>) -> Reply {
     match result {
         Ok(mut body) => {
             if body.get("ok").is_none() {
@@ -1892,7 +1952,7 @@ mod dispatch_tests {
         let path = dir.join("broken.ron");
         let text = app.world().resource::<Sim>().world.to_save_ron().expect("serialises");
         std::fs::write(&path, &text[..text.len() / 2]).unwrap();
-        let r = app.world_mut().resource_mut::<Sim>().load(path.to_str().unwrap());
+        let r = crate::sim::read_city(&path).map(|w| app.world_mut().resource_mut::<Sim>().take_city(w, &path));
         assert!(r.is_err(), "a truncated save is refused");
         assert_eq!(app.world().resource::<Sim>().generation, generation, "the city running stays");
         let _ = std::fs::remove_dir_all(&dir);

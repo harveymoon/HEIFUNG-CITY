@@ -17,7 +17,7 @@
 
 use super::*;
 use super::buildings::{append_building, Kit, DETAIL_SPLIT};
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,7 +34,8 @@ pub(super) enum Layer {
 pub(super) type LayerKey = (ChunkKey, Layer);
 
 /// Jobs out at once (one chunk each); Bevy gives the async pool a quarter
-/// of the cores, up to 4.
+/// of the cores, up to 4. ([r38-load] A new city's first drawing starts them
+/// all, on a pool of its own: `first_build`.)
 pub(super) const MAX_JOBS: usize = 4;
 
 /// A building whose drawing changes as the city runs, often: a building
@@ -246,6 +247,7 @@ pub(super) struct Job {
     /// next building.
     stop: Arc<AtomicBool>,
     task: Task<Option<Vec<ReadyLayer>>>,
+    _out: super::first_build::Out,
 }
 
 impl Job {
@@ -254,7 +256,7 @@ impl Job {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let layers = groups.iter().map(|(k, _)| k.1).collect();
-        let task = AsyncComputeTaskPool::get().spawn(async move {
+        let task = super::first_build::pool().spawn(async move {
             let halt = || flag.load(Ordering::Relaxed) || lease.recalled();
             let out = build_chunk(lease.world(), kit.kit(), &styles, &groups, &halt);
             // The world goes back here, on the pool's thread: if it was the
@@ -262,7 +264,7 @@ impl Job {
             drop(lease);
             out
         });
-        Job { layers, stop, task }
+        Job { layers, stop, task, _out: super::first_build::Out::new() }
     }
 
     pub(super) fn finished(&self) -> bool {

@@ -191,13 +191,19 @@ pub(super) fn load_replaces(cmd: &Value, _: &Ctx) -> Result<Replaces, String> {
     Ok(Replaces::IfUnsaved)
 }
 
-/// `load {path, confirm?}`.
+/// `load {path, confirm?}`. [r38-load] Starts the load; the answer is
+/// [`loaded`], sent once the city is in (`dispatch::Held`).
 pub(super) fn load(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let path = allowed_path(req_str(cmd, "path")?, "ron", false)?;
-    let message = crate::ui::saves::load_now(&path, &mut ctx.sim, &mut ctx.flags)?;
-    ctx.saves.mark_dirty();
-    ctx.saves.title = false;
-    ctx.history.follow_city(ctx.sim.generation, &ctx.sim.world, "city loaded");
+    crate::ui::saves::start_load(&path, false, &ctx.sim, &mut ctx.saves, &mut ctx.flags)?;
+    Ok(json!({ "loading": path.to_string_lossy().replace('\\', "/") }))
+}
+
+/// The answer to `load` and to `game_history {action: revert}` (`cmd`): the
+/// city is in, with the load's `message`.
+pub(super) fn loaded(message: String, cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let why = if cmd.get("cmd").and_then(Value::as_str) == Some("load") { "city loaded" } else { "reverted" };
+    ctx.history.follow_city(ctx.sim.generation, &ctx.sim.world, why);
     // [r28-saves] What the load changed beyond its caches: the save's
     // version, the migrations it ran, and a relay of the roads (laying
     // rules newer than the save's).
@@ -207,5 +213,5 @@ pub(super) fn load(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let kept: Vec<_> = r.ring_kept.iter().map(|k| json!({ "road": k.way.0, "name": k.name, "drawn": [k.drawn.x, k.drawn.y], "built": [k.built.x, k.built.y], "rings_crossed": k.rings_crossed, "project": k.project, "line": k.line() })).collect();
         json!({ "from_version": r.from_version, "migrations": r.migrations, "relay": r.relay.as_ref().map(|x| x.line()), "ring_kept": kept })
     });
-    Ok(json!({ "message": message, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "load_report": report }))
+    Ok(json!({ "message": message, "day": ctx.sim.world.clock.day() + 1, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "city": super::identity::identity_json(&ctx.sim.world), "load_report": report }))
 }

@@ -30,6 +30,11 @@ pub struct Saves {
     /// [saves] The quick save being written on a worker thread: the
     /// message to show when it is done.
     quick: Option<std::thread::JoinHandle<Result<String, String>>>,
+    /// [r38-load] The save being read on a worker thread ([`start_load`]).
+    loading: Option<Loading>,
+    /// [r38-load] How the last load ended (its message), until the remote
+    /// API has answered with it.
+    pub load_result: Option<Result<String, String>>,
     /// Pictures to render (PNG paths); `render/thumbs.rs` takes them.
     shots: Vec<PathBuf>,
     /// [saves] Pictures that are copies of another being rendered (the
@@ -79,7 +84,7 @@ impl Default for Saves {
     fn default() -> Self {
         // [r25-site] Started on a site file: straight into it.
         let title = !std::env::var("ND_TITLE").is_ok_and(|v| v == "0") && crate::sim::site_switch().is_none();
-        Self { slots: Vec::new(), dirty: true, pending_load: None, autosave: None, quick: None, shots: Vec::new(), picture_copies: Vec::new(), pictures: HashMap::new(), pictures_checked: HashMap::new(), pictures_due: HashMap::new(), history: None, games: None, name: String::new(), title, history_requested: None, new_city_name: String::new(), last_auto: None, auto_mark: (u64::MAX, 0, 0), quick_mark: None, quit_wait: None }
+        Self { slots: Vec::new(), dirty: true, pending_load: None, autosave: None, quick: None, loading: None, load_result: None, shots: Vec::new(), picture_copies: Vec::new(), pictures: HashMap::new(), pictures_checked: HashMap::new(), pictures_due: HashMap::new(), history: None, games: None, name: String::new(), title, history_requested: None, new_city_name: String::new(), last_auto: None, auto_mark: (u64::MAX, 0, 0), quick_mark: None, quit_wait: None }
     }
 }
 
@@ -312,10 +317,75 @@ pub fn save_now_in_background(sim: &mut Sim, saves: &mut Saves, flags: &mut UiFl
     }
 }
 
-/// Load a save ([`crate::saves::load`]); the message also goes in
-/// `flags.message`.
-pub fn load_now(path: &Path, sim: &mut Sim, flags: &mut UiFlags) -> Result<String, String> {
-    let result = crate::saves::load(path, sim);
+/// [r38-load] A save being read on a worker thread, under the loading card
+/// (`load_card`), the running city held still.
+struct Loading {
+    path: PathBuf,
+    /// Going back to a moment of the game's history: its day, if listed.
+    revert: Option<Option<u64>>,
+    job: std::thread::JoinHandle<Result<nd_sim::World, String>>,
+}
+
+impl Saves {
+    /// [r38-load] A save is being read.
+    pub fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+}
+
+/// [r38-load] Start loading a save: read, parsed and set up on a worker
+/// thread (2-3 s for a big city, which used to freeze the window), then put
+/// on screen by [`finish_load`]. The caller has asked first. `revert`: the
+/// save is a moment of the running game's history. An error (one already
+/// loading) also goes in `flags.message`.
+pub fn start_load(path: &Path, revert: bool, sim: &Sim, saves: &mut Saves, flags: &mut UiFlags) -> Result<(), String> {
+    let started = if saves.loading.is_some() {
+        Err("a save is being loaded already".to_string())
+    } else {
+        saves.load_result = None;
+        let revert = revert.then(|| revert_day(path, sim));
+        let p = path.to_path_buf();
+        // (A deep stack: the parser goes down the save's nesting.)
+        let job = std::thread::Builder::new().name("nd-load".into()).stack_size(64 << 20).spawn(move || {
+            crate::crash::survivable_thread();
+            crate::sim::read_city(&p)
+        });
+        job.map(|job| saves.loading = Some(Loading { path: path.to_path_buf(), revert, job })).map_err(|e| format!("load failed: {e}"))
+    };
+    if let Err(e) = &started {
+        flags.message = e.clone();
+    }
+    started
+}
+
+/// [r38-load] Put the city read by [`start_load`] on screen once it is in.
+/// A failed load leaves everything as it was, the title screen too, with
+/// the message saying why.
+pub fn finish_load(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMut<UiFlags>) {
+    if !saves.loading.as_ref().is_some_and(|l| l.job.is_finished()) {
+        return;
+    }
+    let l = saves.loading.take().expect("checked above");
+    let read = l.job.join().unwrap_or_else(|_| Err("the loading thread panicked".into()));
+    let result = take_in(&l.path, read, l.revert, &mut sim, &mut flags);
+    if result.is_ok() {
+        saves.title = false;
+        saves.mark_dirty();
+    }
+    saves.load_result = Some(result);
+}
+
+/// The day of the history entry `path` of the running game, if listed.
+fn revert_day(path: &Path, sim: &Sim) -> Option<u64> {
+    super::history::list(Path::new(DIR), &sim.world.identity.game_id).into_iter().find(|e| e.path == path).map(|e| e.meta.day)
+}
+
+/// Replace the city with one read from `path` ([`crate::saves::take_in`]);
+/// the message (or why the read failed) also goes in `flags.message`.
+/// [identity] `revert`: back to a moment of the game's history, of the day
+/// given.
+fn take_in(path: &Path, read: Result<nd_sim::World, String>, revert: Option<Option<u64>>, sim: &mut Sim, flags: &mut UiFlags) -> Result<String, String> {
+    let result = read.map(|w| crate::saves::take_in(path, w, sim)).map_err(|e| format!("load failed: {e}"));
     // [r30-roads] (PT31-29) Each road kept as built across rings goes in
     // the Alerts window with its place (the message lists the first few);
     // the toast's Zoom to goes to the first.
@@ -327,6 +397,11 @@ pub fn load_now(path: &Path, sim: &mut Sim, flags: &mut UiFlags) -> Result<Strin
         }
         flags.message_at = kept.first().map(|k| Vec2::new(k.drawn.x, k.drawn.y));
     }
+    let result = result.map(|m| match revert {
+        Some(Some(d)) => format!("reverted to day {d} (paused)"),
+        Some(None) => format!("reverted to {} (paused)", path.display()),
+        None => m,
+    });
     flags.message = match &result {
         Ok(m) | Err(m) => m.clone(),
     };
@@ -340,19 +415,6 @@ pub fn mark_now(sim: &mut Sim, saves: &mut Saves, label: &str) -> Result<PathBuf
     saves.want_picture(path.with_extension("png"));
     saves.mark_dirty();
     Ok(path)
-}
-
-/// [identity] Go back to a moment of the game's history: load it as Load
-/// does (the city comes up paused). The caller has asked first.
-pub fn revert(path: &Path, sim: &mut Sim, saves: &mut Saves, flags: &mut UiFlags) -> Result<String, String> {
-    let day = super::history::list(Path::new(DIR), &sim.world.identity.game_id).into_iter().find(|e| e.path == path).map(|e| e.meta.day);
-    load_now(path, sim, flags)?;
-    saves.mark_dirty();
-    flags.message = match day {
-        Some(d) => format!("reverted to day {d} (paused)"),
-        None => format!("reverted to {} (paused)", path.display()),
-    };
-    Ok(flags.message.clone())
 }
 
 /// [identity] The city's name with a Rename control: shown at the top of
@@ -446,7 +508,7 @@ pub fn panel(ui: &mut egui::Ui, sim: &mut Sim, saves: &mut Saves, flags: &mut Ui
         ui.label(egui::RichText::new(format!("Load {label}? The running city (day {}, {}) is lost unless saved.", sim.world.clock.day() + 1, sim.world.clock.format_hhmm())).color(WARN));
         ui.horizontal(|ui| {
             if ui.button("Load it").clicked() {
-                let _ = load_now(&pending, sim, flags);
+                let _ = start_load(&pending, false, sim, saves, flags);
                 saves.pending_load = None;
             }
             if ui.button("Cancel").clicked() {
@@ -498,7 +560,7 @@ pub fn panel(ui: &mut egui::Ui, sim: &mut Sim, saves: &mut Saves, flags: &mut Ui
         if sim.world.clock.tick > 0 {
             saves.pending_load = Some(path);
         } else {
-            let _ = load_now(&path, sim, flags);
+            let _ = start_load(&path, false, sim, saves, flags);
         }
     }
 }
@@ -753,9 +815,9 @@ mod tests {
         sim.save(&late).unwrap();
         sim.set_city_name("Renamed later");
         assert_ne!(sim.world.clock.tick, early_tick);
-        let (mut saves, mut flags) = (Saves::default(), UiFlags::default());
+        let mut flags = UiFlags::default();
         let generation = sim.generation;
-        revert(&early, &mut sim, &mut saves, &mut flags).unwrap();
+        take_in(&early, crate::sim::read_city(&early), Some(Some(1)), &mut sim, &mut flags).unwrap();
         assert!(flags.message.starts_with("reverted"), "{}", flags.message);
         assert_eq!(sim.world.clock.tick, early_tick);
         assert_eq!(sim.world.identity.game_id, game, "the same game");
@@ -763,6 +825,59 @@ mod tests {
         assert!(sim.paused);
         assert!(sim.generation > generation, "renderers rebuild");
         assert_eq!(super::super::history::list(&dir, &game).len(), 2, "the later entry stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// [r38-load] A load runs off the frame: the running city stays until
+    /// it is in; a damaged or missing save leaves the city, the title screen
+    /// and the pause as they were, with the message.
+    #[test]
+    fn a_load_runs_off_the_frame_and_a_failed_one_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("nd_load_test_{}_{}", std::process::id(), new_game_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Sim::new()).insert_resource(Saves { title: true, ..Saves::default() }).init_resource::<UiFlags>().add_systems(Update, finish_load);
+        let good = dir.join("good.ron");
+        let saved;
+        {
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            sim.set_city_name("Threadville");
+            sim.step_ticks(5);
+            sim.save(&good).unwrap();
+            saved = sim.world.clock.tick;
+            sim.step_ticks(5);
+        }
+        let bad = dir.join("bad.ron");
+        let bytes = std::fs::read(&good).unwrap();
+        std::fs::write(&bad, &bytes[..bytes.len() / 2]).unwrap();
+        let load = |app: &mut App, path: &Path| {
+            app.world_mut().resource_scope(|w, mut saves: Mut<Saves>| {
+                w.resource_scope(|w, mut flags: Mut<UiFlags>| {
+                    start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).unwrap();
+                    assert!(start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).is_err(), "one at a time");
+                });
+            });
+            while app.world().resource::<Saves>().loading() {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            app.world_mut().resource_mut::<Saves>().load_result.take().expect("ended")
+        };
+        for path in [&bad, &dir.join("none.ron")] {
+            let (generation, tick) = (app.world().resource::<Sim>().generation, app.world().resource::<Sim>().world.clock.tick);
+            let e = load(&mut app, path).unwrap_err();
+            assert!(e.starts_with("load failed"), "{e}");
+            let sim = app.world().resource::<Sim>();
+            assert_eq!((sim.generation, sim.world.clock.tick), (generation, tick), "the city stays");
+            assert!(app.world().resource::<Saves>().title, "the title screen stays");
+            assert_eq!(app.world().resource::<UiFlags>().message, e);
+        }
+        let generation = app.world().resource::<Sim>().generation;
+        load(&mut app, &good).unwrap();
+        let sim = app.world().resource::<Sim>();
+        assert_eq!((sim.generation, sim.world.clock.tick, sim.paused), (generation + 1, saved, true));
+        assert_eq!(sim.world.identity.name, "Threadville");
+        assert!(!app.world().resource::<Saves>().title);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

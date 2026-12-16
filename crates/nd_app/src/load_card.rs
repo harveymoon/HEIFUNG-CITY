@@ -10,6 +10,11 @@
 //! the card lifts once no pipeline has been waiting for a while, so the
 //! first seconds the player sees are smooth. Render only.
 //!
+//! [r38-load] The card also covers the load itself (the save read on a worker
+//! thread, `ui::saves::start_load`) and the city's first drawing, spread over
+//! frames (`render::first_build`); it keeps moving, so the window never
+//! looks hung, and takes the clicks meant for the city under it.
+//!
 //! The card is left out of screenshots (a pending `Screenshot` hides it),
 //! and `ND_LOAD_CARD=0` turns it off.
 
@@ -20,6 +25,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::render::first_build::FirstBuild;
 use crate::sim::Sim;
 
 /// Pipelines the render world has queued and not built yet (set each frame).
@@ -29,7 +35,7 @@ static WAITING: AtomicU32 = AtomicU32::new(0);
 const QUIET_FRAMES: u32 = 20;
 /// The card stays up at least this long (s), so it does not flash.
 const MIN_UP: f32 = 0.4;
-/// And never longer than this (s).
+/// And never longer than this (s) for shaders alone.
 const MAX_UP: f32 = 40.0;
 
 /// The card's state for `frame_stats`: up now (1/0), and how long it was
@@ -53,7 +59,13 @@ pub struct LoadCard {
     generation: Option<u64>,
     /// When it went up, while it is up.
     since: Option<std::time::Instant>,
+    /// A new city came in since it went up (else the load failed).
+    city: bool,
+    /// When the city under it was drawn (shaders may still be building).
+    drawn: Option<std::time::Instant>,
     quiet: u32,
+    /// What is going on now.
+    step: &'static str,
     /// How long it was up the last time (s), for `frame_stats`.
     pub last_up: f32,
 }
@@ -82,27 +94,32 @@ fn count_waiting(cache: Res<PipelineCache>) {
     WAITING.store(cache.waiting_pipelines().count() as u32, Ordering::Relaxed);
 }
 
-/// Raise the card when a different city starts (not the first city: the
-/// title screen covers the start), lift it when the pipelines are built.
-fn track(sim: Res<Sim>, mut card: ResMut<LoadCard>) {
-    let generation = sim.generation;
-    match card.generation {
-        None => {
-            card.generation = Some(generation);
-            return;
-        }
-        Some(g) if g != generation => {
-            card.generation = Some(generation);
-            card.since = Some(std::time::Instant::now());
-            card.quiet = 0;
-            UP.store(1, Ordering::Relaxed);
-        }
-        _ => {}
+/// Raise the card when a load or a different city starts (not the first
+/// city: the title screen covers the start), lift it when the city is drawn
+/// and the pipelines are built, or when the load failed.
+fn track(sim: Res<Sim>, saves: Res<crate::ui::Saves>, first: Res<FirstBuild>, mut card: ResMut<LoadCard>) {
+    let new_city = card.generation.replace(sim.generation).is_some_and(|g| g != sim.generation);
+    if (saves.loading() || new_city) && card.since.is_none() {
+        card.since = Some(std::time::Instant::now());
+        card.city = false;
+        UP.store(1, Ordering::Relaxed);
     }
+    card.city |= new_city;
     let Some(since) = card.since else { return };
+    let busy = saves.loading() || sim.full_rebuild || first.active();
+    if busy {
+        card.step = if saves.loading() { "reading the save" } else { first.step() };
+        card.drawn = None;
+        card.quiet = 0;
+        return;
+    }
+    let drawn = *card.drawn.get_or_insert_with(std::time::Instant::now);
+    card.step = if pipelines_waiting() > 0 { "building shaders" } else { "almost there" };
     card.quiet = if pipelines_waiting() == 0 { card.quiet + 1 } else { 0 };
     let up = since.elapsed().as_secs_f32();
-    if (card.quiet >= QUIET_FRAMES && up >= MIN_UP) || up >= MAX_UP {
+    // A failed load: straight back to where it was started from.
+    if !card.city || (card.quiet >= QUIET_FRAMES && up >= MIN_UP) || drawn.elapsed().as_secs_f32() >= MAX_UP {
+        card.drawn = None;
         card.since = None;
         card.last_up = up;
         UP.store(0, Ordering::Relaxed);
@@ -117,12 +134,24 @@ fn draw(mut contexts: EguiContexts, card: Option<Res<LoadCard>>, shots: Query<()
     }
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let screen = ctx.content_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("r23_load_card")));
+    // Over the title screen too; the clicks stop here.
+    let area = egui::Area::new(egui::Id::new("r23_load_card")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_rect(screen, egui::Sense::click_and_drag());
+        ui.painter().clone()
+    });
+    let painter = area.inner.with_clip_rect(screen);
     painter.rect_filled(screen, 0.0, egui::Color32::from_rgba_unmultiplied(6, 5, 10, 250));
     let n = pipelines_waiting();
     let c = screen.center();
     painter.text(c, egui::Align2::CENTER_CENTER, "PREPARING THE CITY", egui::FontId::proportional(28.0), egui::Color32::from_rgb(120, 230, 240));
-    let sub = if n > 0 { format!("building shaders: {n} to go") } else { "almost there".to_string() };
+    let sub = if n > 0 && card.drawn.is_some() { format!("{}: {n} to go", card.step) } else { card.step.to_string() };
     painter.text(c + egui::vec2(0.0, 34.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(15.0), egui::Color32::from_rgb(200, 190, 210));
+    // A light running along a line, so it shows the game is at work.
+    let (half, y) = (170.0, c.y + 62.0);
+    let t = (ctx.input(|i| i.time) * 0.6).rem_euclid(1.0) as f32;
+    let line = |a: f32, b: f32, color| painter.line_segment([egui::pos2(c.x + a * half, y), egui::pos2(c.x + b * half, y)], egui::Stroke::new(3.0, color));
+    line(-1.0, 1.0, egui::Color32::from_rgb(38, 34, 52));
+    let at = t * 2.6 - 1.3;
+    line((at - 0.3).clamp(-1.0, 1.0), (at + 0.3).clamp(-1.0, 1.0), egui::Color32::from_rgb(120, 230, 240));
     ctx.request_repaint();
 }
