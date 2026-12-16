@@ -456,16 +456,9 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
 /// fixed world positions along its long frontages, every chunk subdivided
 /// with its own random stream, backland merged or chopped.
 pub(super) fn slice_region(region: MultiPolygon<f64>, roads: &RoadNetwork, water: &WaterMask, shore_reach: Option<f32>, rules: CutRules) -> Vec<Parcel> {
-    let mut out = Vec::new();
-    for block in region.0 {
-        if area_f(&block) < MIN_AREA {
-            continue;
-        }
-        for chunk in chunk_block(block, roads) {
-            out.extend(slice_chunk(chunk, roads, water, shore_reach, rules));
-        }
-    }
-    out
+    let chunks: Vec<Polygon<f64>> = region.0.into_iter().filter(|b| area_f(b) >= MIN_AREA).flat_map(|b| chunk_block(b, roads)).collect();
+    // [r38-edit] On a few threads: each is cut from its own shape.
+    crate::par::runs(&chunks, 8, 1, |some| some.iter().flat_map(|c| slice_chunk(c.clone(), roads, water, shore_reach, rules)).collect())
 }
 
 /// One chunk of a block sliced into parcels: subdivided with its own

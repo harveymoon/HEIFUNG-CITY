@@ -47,7 +47,10 @@ const SHORT_LEG: f32 = 6.0;
 /// path to the node it was laid on (a node laid again a hair off where it
 /// was, as the roads are laid again, is the same node) and to test a leg
 /// between two of them against the graph.
-pub struct NodeCells(HashMap<(i32, i32), Vec<u32>>, std::sync::OnceLock<HashMap<(i32, i32), Vec<(u32, u32)>>>);
+pub struct NodeCells(Cells<u32>, std::sync::OnceLock<Cells<(u32, u32)>>);
+
+/// What lies in each cell (only ever looked up, never gone through).
+type Cells<T> = HashMap<(i32, i32), Vec<T>, crate::hash::BuildFast>;
 
 /// Cell size (m) of the closed streets' cells (`reroute_off_closed_ways`).
 const CLOSED_CELL: f32 = 32.0;
@@ -74,7 +77,7 @@ impl NodeCells {
     }
 
     pub fn new(walk: &crate::walk::WalkGraph) -> Self {
-        let mut at: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut at: Cells<u32> = Cells::default();
         for (i, n) in walk.nodes.iter().enumerate() {
             at.entry(Self::cell(n.pos)).or_default().push(i as u32);
         }
@@ -82,13 +85,13 @@ impl NodeCells {
     }
 
     /// Every edge, in each cell its box touches (laid the first time it is
-    /// wanted: most rebuilds never need it).
-    fn edges(&self, walk: &crate::walk::WalkGraph) -> &HashMap<(i32, i32), Vec<(u32, u32)>> {
+    /// wanted).
+    fn edges(&self, walk: &crate::walk::WalkGraph) -> &Cells<(u32, u32)> {
         self.1.get_or_init(|| Self::edge_cells(walk))
     }
 
-    fn edge_cells(walk: &crate::walk::WalkGraph) -> HashMap<(i32, i32), Vec<(u32, u32)>> {
-        let mut edges: HashMap<(i32, i32), Vec<(u32, u32)>> = HashMap::new();
+    fn edge_cells(walk: &crate::walk::WalkGraph) -> Cells<(u32, u32)> {
+        let mut edges: Cells<(u32, u32)> = Cells::default();
         let ec = |v: f32| (v / EDGE_CELL).floor() as i32;
         for (i, adj) in walk.adj.iter().enumerate() {
             for e in adj {
@@ -224,7 +227,7 @@ pub(in crate::world) fn walk_changes(old: &crate::walk::WalkGraph, new: &crate::
     }
     let cell = |p: Vec2| ((p.x / WALK_DIFF_CELL).floor() as i32, (p.y / WALK_DIFF_CELL).floor() as i32);
     let sums = |g: &crate::walk::WalkGraph| {
-        let mut m: HashMap<(i32, i32), (u64, u32)> = HashMap::new();
+        let mut m: HashMap<(i32, i32), (u64, u32), crate::hash::BuildFast> = HashMap::default();
         for (i, n) in g.nodes.iter().enumerate() {
             let mut h = crate::hash::FNV_OFFSET;
             let mut eat = |v: u64| {
@@ -395,7 +398,11 @@ impl World {
         // or the roads changed can be on a way that closed: the rest are
         // judged as at the rebuild before, which sent them on already.
         let (cells, (old_cells, walk_changed)) = crate::par::beside(
-            || NodeCells::new(&self.walk),
+            || {
+                let cells = NodeCells::new(&self.walk);
+                cells.edges(&self.walk);
+                cells
+            },
             || crate::par::beside(|| NodeCells::new(old), || crate::prof!("cw.walk_diff", walk_changes(old, &self.walk))),
         );
         #[cfg(any(test, feature = "probes"))]

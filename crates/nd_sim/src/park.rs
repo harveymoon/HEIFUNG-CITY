@@ -492,16 +492,16 @@ pub fn plan_parks_wild(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, l
     }
     let roots: Vec<usize> = (0..n).map(|i| root(&mut cluster, i)).collect();
     let mut done = vec![false; n];
-    let mut planned: Vec<(LotId, ParkLayout)> = Vec::with_capacity(n);
-    for s in 0..n {
-        if done[roots[s]] {
-            continue;
-        }
-        done[roots[s]] = true;
+    let firsts: Vec<usize> = (0..n).filter(|&s| !std::mem::replace(&mut done[roots[s]], true)).collect();
+    // [r38-edit] Each cluster from its own lots, on a few threads.
+    let was = &*lots;
+    let planned = crate::par::runs(&firsts, 8, 2, |some| {
+        let mut planned: Vec<(LotId, ParkLayout)> = Vec::new();
+        for &s in some {
         let members: Vec<usize> = (0..n).filter(|&i| roots[i] == roots[s]).collect();
         let cj: Vec<&Joint> = joints.iter().filter(|j| roots[j.a] == roots[s]).collect();
         let preserve = members.iter().any(|&i| preserves.iter().any(|p| point_in_polygon(*p, polys[i])));
-        let mut layouts = plan_cluster(&members, &ids, &cj, &seams, &linked, lots, land_value, preserve);
+        let mut layouts = plan_cluster(&members, &ids, &cj, &seams, &linked, was, land_value, preserve);
         // [parks] A nature preserve: no lawns' features, a trail, a bench
         // in three.
         if preserve {
@@ -533,7 +533,9 @@ pub fn plan_parks_wild(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, l
             layout.seams = seams[*m].clone();
             planned.push((ids[*m], layout));
         }
-    }
+        }
+        planned
+    });
     drop(polys);
     for (id, layout) in planned {
         lots[id].park = Some(layout);

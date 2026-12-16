@@ -251,7 +251,12 @@ impl World {
 
     /// [tools] `project_check` of the active project (none: all clear).
     pub fn active_project_check(&self) -> ProjectCheck {
-        self.active_trial().map(|t| t.check).unwrap_or_default()
+        let Some(mut trial) = self.active_trial() else { return Default::default() };
+        // (Its city is not wanted.)
+        if let Some(w) = trial.world.take() {
+            crate::par::drop_aside(w);
+        }
+        trial.check
     }
 
     /// Whether a stretch with no room for a column lies on or under one of
