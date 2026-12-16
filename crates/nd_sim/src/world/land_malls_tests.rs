@@ -50,6 +50,16 @@ fn opened(w: &mut World, lot: LotId, kind: BusinessKind) -> BuildingId {
     id
 }
 
+/// A strip mall standing open on `lot`.
+fn strip_mall(w: &mut World, lot: LotId) -> BuildingId {
+    let id = w.build_on_as(lot, Some(BusinessKind::Grocery)).expect("a shop");
+    w.finish_construction(id);
+    w.buildings[id].plot.form = Some(Form::StripMall);
+    w.count_mall_bays(id);
+    w.buildings[id].recompute_capacity();
+    id
+}
+
 fn site_area(w: &World, bid: BuildingId) -> f32 {
     w.footprint(bid).map_or(0.0, |l| l.area())
 }
@@ -150,11 +160,7 @@ fn a_strip_mall_is_a_row_of_shops_behind_a_small_car_park() {
 fn malls_count_the_bays_drawn() {
     let mut w = block(LandUse::Commercial);
     let (front, _) = front_with_backland(&w, LandUse::Commercial);
-    let id = match w.lots[front].building { Some(b) => b, None => w.build_on_as(front, Some(BusinessKind::Grocery)).expect("a shop") };
-    w.finish_construction(id);
-    w.buildings[id].plot.form = Some(Form::StripMall);
-    w.count_mall_bays(id);
-    w.buildings[id].recompute_capacity();
+    let id = strip_mall(&mut w, front);
     let site = crate::parking_layout::mall_site(Form::StripMall, &crate::parking_layout::outline(&w.lots[w.buildings[id].lot])).expect("a site");
     assert!(site.spaces() > 0);
     assert_eq!(w.buildings[id].parking_capacity, site.spaces());
@@ -164,6 +170,52 @@ fn malls_count_the_bays_drawn() {
     w.version = 23;
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     assert_eq!(back.buildings[id].parking_capacity, site.spaces());
+}
+
+/// [r38-traffic] An older save's mall with more cars than bays: the cars
+/// over go to the street and off the mall's count (they stayed on it, and a
+/// mall with free bays turned drivers away).
+#[test]
+fn an_older_saves_overfull_mall_counts_only_the_cars_left_in_it() {
+    let mut w = block(LandUse::Commercial);
+    let (front, _) = front_with_backland(&w, LandUse::Commercial);
+    let id = strip_mall(&mut w, front);
+    let bays = w.buildings[id].parking_capacity;
+    w.buildings[id].parking_capacity = bays + 7;
+    for _ in 0..bays + 7 {
+        // (A dealer's stock: cars that need no owner.)
+        let vid = w.vehicles.cars.insert(crate::vehicle::OwnedCar { owner: CitizenId::default(), model: Default::default(), place: crate::vehicle::CarPlace::Driving(Default::default()), color: 0, since: 0, spare: false, usual: false, dealer: Some(BuildingId::default()) });
+        let spot = w.building_spot(crate::vehicle::ParkKind::Building, id).expect("a spot");
+        w.park_at(vid, spot);
+    }
+    w.version = 23;
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    let inside = back.vehicles.cars.values().filter(|c| c.spot().is_some_and(|s| s.kind.uses_building() && s.building == Some(id))).count();
+    assert_eq!(back.vehicles.cars.len(), bays as usize + 7, "no car is lost");
+    assert_eq!(inside, bays as usize, "a car in every bay, the rest on the street");
+    assert_eq!(back.buildings[id].parking_used as usize, inside, "and the count is the cars in it");
+}
+
+/// [r38-traffic] Road works that take a plot of a mall that stays open: its
+/// spaces are the bays of the site it has left.
+#[test]
+fn a_mall_that_loses_a_plot_to_road_works_counts_its_bays_again() {
+    let mut w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    let id = strip_mall(&mut w, front);
+    let alone = w.buildings[id].parking_capacity;
+    w.buildings[id].plot.extra_lots.push(back);
+    w.lots[back].building = Some(id);
+    w.recount_malls(false);
+    let both = w.buildings[id].parking_capacity;
+    assert_ne!(both, alone, "the plot behind changes the car park");
+    w.lots[back].building = None;
+    w.rebuild_from_plan();
+    let b = &w.buildings[id];
+    assert!(b.operating() && b.plot.extra_lots.is_empty(), "open, on its road plot alone");
+    let site = crate::parking_layout::mall_site(Form::StripMall, &crate::parking_layout::outline(&w.footprint(id).unwrap())).expect("a site");
+    assert_eq!((b.mall_bays, b.parking_capacity), (site.spaces(), site.spaces()));
+    assert_eq!(b.parking_capacity, alone);
 }
 
 /// A mall is many shops round its car park, its store an anchor; a

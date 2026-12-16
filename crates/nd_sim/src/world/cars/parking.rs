@@ -172,6 +172,7 @@ impl World {
             self.park_stranded(vid, pos);
         }
         self.vehicles.reindex_kerbs();
+        self.recount_malls(false);
     }
 
     /// [r2-traffic] Roads rebuilt renumber their pieces: a car whose kerb

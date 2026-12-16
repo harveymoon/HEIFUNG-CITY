@@ -61,11 +61,18 @@ fn main() {
     let (mut search, mut last_search) = (0f64, w.vehicles.stats.search_seconds_today);
     let (mut standing, mut long, mut queue, mut on_road) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut times = Vec::new();
+    // Redraws asked for: of malls, and of any building.
+    let (mut mall_redraws, mut redraws) = (0u64, 0u64);
     for t in 0..hours * 60 {
         let t0 = Instant::now();
         w.tick(&mut minds);
         times.push(t0.elapsed().as_secs_f32() * 1000.0);
-        w.drain_events();
+        for e in w.drain_events() {
+            if let nd_sim::SimEvent::BuildingChanged(b) = e {
+                redraws += 1;
+                mall_redraws += w.buildings.get(b).is_some_and(|b| b.plot.form.is_some_and(|f| f.is_mall())) as u64;
+            }
+        }
         let mut now: HashMap<CarId, (f32, u32)> = HashMap::with_capacity(on.len());
         for (id, c) in w.traffic.cars.iter().filter(|(id, c)| c.owned.is_some() && w.citizens.contains_key(c.citizen) && !at_start.contains(id)) {
             let (d, n) = on.remove(&id).unwrap_or_default();
@@ -98,6 +105,7 @@ fn main() {
     println!("  private drives {}: km mean {:.3} median {:.3} p90 {:.3}; clock min mean {:.2} median {:.0} p90 {:.0}", km.len(), mean(&km), q(&mut km.clone(), 0.5), q(&mut km.clone(), 0.9), mean(&min), q(&mut min.clone(), 0.5), q(&mut min.clone(), 0.9));
     println!("  parked [own, lot, kerb, overflow] {parked:?}; circled {circled}; hunt {:.1} clock min a parked car", search / w.config.traffic_seconds_per_tick as f64 / parked.iter().sum::<u64>().max(1) as f64);
     println!("  vehicles mean {:.0}; standing > 60 s mean {:.1} max {:.0}; > 480 s mean {:.1} max {:.0}; longest queue mean {:.1} max {:.0}", mean(&on_road), mean(&standing), q(&mut standing, 1.0), mean(&long), q(&mut long, 1.0), mean(&queue), q(&mut queue, 1.0));
+    println!("  building redraws {redraws}, of malls {mall_redraws}");
     spaces(&w);
     println!("  after {hours} h: people {} treasury {:.0}; tick mean {:.2} p95 {:.1} max {:.1} ms", w.citizens.len(), w.economy.treasury, mean(&times), q(&mut times.clone(), 0.95), q(&mut times, 1.0));
 }

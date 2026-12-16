@@ -138,7 +138,8 @@ impl World {
         self.buildings[bid].parking_capacity = cap;
         let inside: Vec<VehicleId> = self.vehicles.cars.iter().filter(|(_, c)| c.spot().is_some_and(|s| s.kind.uses_building() && s.building == Some(bid))).map(|(id, _)| id).collect();
         for &vid in inside.iter().skip(cap as usize) {
-            let pos = self.vehicles.cars[vid].spot().map(|s| s.pos).unwrap_or_default();
+            // (Off the building's count first: nothing recounts it later.)
+            let pos = self.unpark(vid).map(|s| s.pos).unwrap_or_default();
             self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
             let spot = self.place_near(pos, None).unwrap_or_else(|| self.squeezed_spot(pos));
             self.park_at(vid, spot);
@@ -151,11 +152,21 @@ impl World {
     pub(in crate::world) fn migrate_mall_bays(&mut self) {
         self.refresh_no_kerb();
         self.vehicles.reindex_kerbs();
+        self.recount_malls(true);
+    }
+
+    /// [r38-traffic] Count every mall's bays on its site as it is now; one
+    /// whose count changed (`all`: every one) has that many spaces from now
+    /// on. Run when the roads are rebuilt too: the works may take a plot
+    /// of a mall that stays open (`refresh_kerbs`).
+    pub(in crate::world) fn recount_malls(&mut self, all: bool) {
         let malls: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.plot.form.is_some_and(|f| f.is_mall())).map(|(id, _)| id).collect();
         for bid in malls {
+            let before = self.buildings[bid].mall_bays;
             self.count_mall_bays(bid);
             let b = &self.buildings[bid];
-            if b.construction.is_none() && b.parking_capacity > 0 {
+            let opened = b.construction.is_none() && self.lots.get(b.lot).is_some_and(|l| l.car_access());
+            if opened && (all || b.mall_bays != before) {
                 self.set_spaces(bid, b.mall_bays.saturating_add(b.back_spaces));
             }
         }
