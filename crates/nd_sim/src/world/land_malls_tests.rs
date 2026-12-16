@@ -196,6 +196,28 @@ fn an_older_saves_overfull_mall_counts_only_the_cars_left_in_it() {
     assert_eq!(back.buildings[id].parking_used as usize, inside, "and the count is the cars in it");
 }
 
+/// [r38-traffic] A mall's car park is drawn again by quarters as it fills
+/// and empties, not for every car.
+#[test]
+fn a_mall_is_redrawn_by_quarters_of_its_bays() {
+    let mut w = block(LandUse::Commercial);
+    let (front, _) = front_with_backland(&w, LandUse::Commercial);
+    let id = strip_mall(&mut w, front);
+    let bands = |w: &mut World, cap: u16| {
+        w.buildings[id].parking_capacity = cap;
+        let mut seen: Vec<u32> = (0..=cap)
+            .map(|n| {
+                w.buildings[id].parking_used = n;
+                super::cars::fill_band(&w.buildings[id])
+            })
+            .collect();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(bands(&mut w, 12), vec![0, 1, 2, 3, 4, 5], "empty, the first car, each quarter, full");
+    assert_eq!(bands(&mut w, 60).len(), 6);
+}
+
 /// [r38-traffic] Road works that take a plot of a mall that stays open: its
 /// spaces are the bays of the site it has left.
 #[test]

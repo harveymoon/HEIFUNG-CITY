@@ -16,6 +16,18 @@ pub(in crate::world) fn parking_band(used: u16, capacity: u16) -> u32 {
     }
 }
 
+/// [r38-traffic] The band building `b`'s car park is drawn in. A mall's
+/// goes by quarters: its few bays by the shops fill and empty all day, and
+/// each redraw builds the whole block again (by the car, malls alone made
+/// half as many parking redraws again as every car park together).
+pub(in crate::world) fn fill_band(b: &Building) -> u32 {
+    if b.plot.form.is_some_and(|f| f.is_mall()) {
+        (b.parking_used > 0) as u32 + b.parking_used as u32 * 4 / b.parking_capacity.max(1) as u32
+    } else {
+        parking_band(b.parking_used, b.parking_capacity)
+    }
+}
+
 impl World {
     /// Put a car in a space: the building's count, the kerb index, the
     /// owner's `parked_at`.
@@ -25,9 +37,9 @@ impl World {
         let owner = car.owner;
         if spot.kind.uses_building() {
             if let Some(b) = spot.building.and_then(|b| self.buildings.get_mut(b)) {
-                let before = parking_band(b.parking_used, b.parking_capacity);
+                let before = fill_band(b);
                 b.parking_used = b.parking_used.saturating_add(1);
-                if b.parking_visual().is_some() && before != parking_band(b.parking_used, b.parking_capacity) {
+                if b.parking_visual().is_some() && before != fill_band(b) {
                     self.events.push(SimEvent::BuildingChanged(spot.building.expect("found above")));
                 }
             }
@@ -47,9 +59,9 @@ impl World {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         if spot.kind.uses_building() {
             if let Some(b) = spot.building.and_then(|b| self.buildings.get_mut(b)) {
-                let before = parking_band(b.parking_used, b.parking_capacity);
+                let before = fill_band(b);
                 b.parking_used = b.parking_used.saturating_sub(1);
-                if b.parking_visual().is_some() && before != parking_band(b.parking_used, b.parking_capacity) {
+                if b.parking_visual().is_some() && before != fill_band(b) {
                     self.events.push(SimEvent::BuildingChanged(spot.building.expect("found above")));
                 }
             }
