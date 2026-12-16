@@ -215,7 +215,15 @@ pub fn stop_refusal(roads: &RoadNetwork, p: Vec2) -> String {
 impl BusStop {
     /// Snap a click to the nearest street: the stop sits by the kerb on
     /// the side that was clicked, so buses driving that way serve it.
+    ///
+    /// [r38-edit] A stop already at a kerb stays exactly where it is
+    /// (`standing`): snapped again it went to the street next to its own
+    /// where that one ran nearer (and off a wide street altogether), so
+    /// stops moved or went at edits nowhere near them.
     pub fn snap(roads: &RoadNetwork, p: Vec2) -> Option<BusStop> {
+        if let Some(s) = Self::standing(roads, p) {
+            return Some(s);
+        }
         // [r4] (K3) Only where a bus can pull in: not in a bored tunnel
         // under the street clicked (the stop snapped to a tunnel running
         // under a roundabout), nor on a highway carriageway. Slip roads
@@ -229,9 +237,34 @@ impl BusStop {
         let d = (b - a).normalize_or_zero();
         let right = Vec2::new(-d.y, d.x);
         let side = if (p - q).dot(right) >= 0.0 { 1.0 } else { -1.0 };
-        let hw = roads.segment(segment).half_width();
         let q = Self::off_junctions(roads, segment, q);
-        Some(BusStop { segment, pos: q + right * side * (hw - 1.4).max(1.5), stats: StopStats::default(), back: false })
+        Some(BusStop { segment, pos: q + right * side * Self::kerb_off(roads, segment), stats: StopStats::default(), back: false })
+    }
+
+    /// How far off a street's middle its stops stand.
+    fn kerb_off(roads: &RoadNetwork, segment: SegmentId) -> f32 {
+        (roads.segment(segment).half_width() - 1.4).max(1.5)
+    }
+
+    /// [r38-edit] The stop at `p` when `p` is just where a street's stop
+    /// stands: at its kerb, clear of its junctions (the street it fits
+    /// best, then the lower number).
+    fn standing(roads: &RoadNetwork, p: Vec2) -> Option<BusStop> {
+        const SAME: f32 = 0.05;
+        let mut best: Option<(f32, SegmentId)> = None;
+        for segment in roads.segments_near(p, 40.0) {
+            let (a, b) = roads.segment_points(segment);
+            if !roads.segment(segment).stop_allowed() || a.distance(b) < 0.5 {
+                continue;
+            }
+            let d = (b - a).normalize_or_zero();
+            let foot = a + d * (p - a).dot(d);
+            let gap = (p.distance(foot) - Self::kerb_off(roads, segment)).abs().max(Self::off_junctions(roads, segment, foot).distance(foot));
+            if gap <= SAME && best.is_none_or(|(g, s)| (gap, segment) < (g, s)) {
+                best = Some((gap, segment));
+            }
+        }
+        best.map(|(_, segment)| BusStop { segment, pos: p, stats: StopStats::default(), back: false })
     }
 
     /// [QA3-9] Slide a point on `segment` along it out of the junction box at
