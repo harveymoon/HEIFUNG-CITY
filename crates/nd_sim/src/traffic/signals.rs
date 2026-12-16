@@ -36,8 +36,19 @@ pub fn default_signalized(approaches: usize, two_way: usize, phases: usize) -> b
 }
 
 impl LaneNetwork {
+    /// The light every connector shows, as its junction stands now: after
+    /// the lanes are built and when a junction gains or loses its signals.
     pub(super) fn apply_signals(&mut self) {
-        for inter in &self.intersections {
+        self.show_lights(false, 0.0);
+    }
+
+    /// Show the lights, and run the clock since each went red on by `dt`.
+    /// `signalized`: only at the junctions with signals. [r38-traffic] The
+    /// others' connectors are green and stay so, so a physics step goes by
+    /// them (it wrote every connector's light, and went over every lane in
+    /// the city for the clock).
+    fn show_lights(&mut self, signalized: bool, dt: f32) {
+        for inter in self.intersections.iter().filter(|i| i.signalized || !signalized) {
             let group = inter.phases.get(inter.phase);
             for &(lane, approach) in &inter.connectors {
                 let mine = group.is_some_and(|g| g.contains(&approach));
@@ -61,7 +72,9 @@ impl LaneNetwork {
                         }).is_some_and(|out| out < 64 && inter.lpi & (1 << out) != 0 && !group.is_some_and(|g| g.contains(&out)));
                     inter.timer < inter.green_end() && (!led || inter.timer >= inter.arrow + LEADING_WALK_S)
                 };
-                self.lanes[lane as usize].green = !inter.signalized || (mine && open);
+                let lane = &mut self.lanes[lane as usize];
+                lane.green = !inter.signalized || (mine && open);
+                lane.red_for = if lane.green { 0.0 } else { lane.red_for + dt };
             }
         }
     }
@@ -145,7 +158,7 @@ impl LaneNetwork {
                 };
             }
         }
-        self.apply_signals();
+        self.show_lights(true, dt);
     }
 }
 

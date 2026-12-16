@@ -899,3 +899,36 @@ fn walkers_hold_back_for_a_driver_the_zebra_itself_holds() {
     let since = w.clock.tick - crate::crossing_rule::JAM_WALK_THROUGH_TICKS;
     assert_eq!(w.may_cross(id, &walker, cr, since, false), None, "the zebra holds the driver: the walkers coming up let it go");
 }
+
+/// [r38-traffic] The lights are stepped only at junctions with signals, so
+/// one whose signals the player took off shows green everywhere, at once and
+/// after the roads are laid again; the others' red clocks run.
+#[test]
+fn a_junction_without_signals_is_green_after_a_rebuild() {
+    let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(600.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    w.add_road(&[Vec2::new(300.0, -300.0), Vec2::new(300.0, 300.0)], 1, 1);
+    // (connectors red, red with no clock) at the junction at `at`.
+    let red = |w: &World, at: Vec2| {
+        let k = w.junction_at(at, 2.0).expect("a junction");
+        let inter = &w.traffic.net.intersections[k];
+        let on: Vec<_> = inter.connectors.iter().map(|&(l, _)| &w.traffic.net.lanes[l as usize]).filter(|l| !l.green).collect();
+        (on.len(), on.iter().filter(|l| l.red_for <= 0.0).count())
+    };
+    let (off, lit) = (Vec2::ZERO, Vec2::new(300.0, 0.0));
+    w.tick(&mut crate::mind::IdleMind);
+    assert!(red(&w, off).0 > 0 && red(&w, lit).0 > 0, "both have signals");
+    let mut rule = w.junction_view(w.junction_at(off, 2.0).unwrap()).rule;
+    rule.signal = crate::junctions::SignalMode::Unsignalised;
+    w.set_junction_rule(rule).unwrap();
+    assert_eq!(red(&w, off), (0, 0));
+    w.add_road(&[Vec2::new(150.0, 0.0), Vec2::new(150.0, 250.0)], 1, 1);
+    assert_eq!(red(&w, off), (0, 0), "laid again");
+    for _ in 0..3 {
+        w.tick(&mut crate::mind::IdleMind);
+        assert_eq!(red(&w, off), (0, 0));
+        let (n, no_clock) = red(&w, lit);
+        assert!(n > 0 && no_clock == 0, "{n} red, {no_clock} without a clock");
+    }
+}

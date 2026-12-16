@@ -447,6 +447,9 @@ impl Traffic {
         // Player arrows go back on their approaches by geometry
         // (`traffic/remap.rs`): ids are renumbered by every rebuild.
         crate::prof!("tr.apply_lanes", self.apply_lanes(roads));
+        // [r38-traffic] The lights of junctions whose signals the player
+        // switched on or off.
+        self.net.apply_signals();
         // [r2-traffic] U-turns follow the signals and arrows just set.
         self.net.refresh_uturns();
     }
@@ -602,10 +605,6 @@ impl Traffic {
             }
             crate::prof!("tr_step_signals", self.net.step_signals(dt, Some(&demand)));
             crate::prof!("tr_update_walk", self.update_walk(&demand));
-            for lane in self.net.lanes.iter_mut().filter(|l| l.is_connector()) {
-                lane.red_for = if lane.green { 0.0 } else { lane.red_for + dt };
-            }
-
             let claims = crate::prof!("tr_kerb_claims", self.kerb_claims());
             // [emergency] Sirens and fugitives plan their way round.
             crate::prof!("tr_plan_offlaw", self.plan_offlaw(dt));
