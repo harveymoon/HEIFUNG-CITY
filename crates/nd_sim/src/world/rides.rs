@@ -37,7 +37,16 @@ impl World {
 
     /// The citizens riding with `driver`.
     pub fn passengers_of(&self, driver: CitizenId) -> Vec<CitizenId> {
-        self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::Passenger { driver: d, .. } if d == driver)).map(|(id, _)| id).collect()
+        let with_them = |c: &Citizen| matches!(c.activity, Activity::Passenger { driver: d, .. } if d == driver);
+        // [r38-load] Of the few who ride (this walked every citizen, for
+        // each driver setting off).
+        let Some(riding) = &self.rides.riding else {
+            return self.citizens.iter().filter(|(_, c)| with_them(c)).map(|(id, _)| id).collect();
+        };
+        let mut with: Vec<CitizenId> = riding.iter().copied().filter(|id| self.citizens.get(*id).is_some_and(with_them)).collect();
+        with.sort_unstable();
+        with.dedup();
+        with
     }
 
     /// [passengers] Everyone in a car on the road besides the driver.
@@ -81,6 +90,9 @@ impl World {
         c.pos = dpos;
         c.mode = TravelMode::Walk;
         c.activity = Activity::Passenger { driver, to: Some(to), purpose, seated };
+        if let Some(riding) = &mut self.rides.riding {
+            riding.push(p);
+        }
         if begin {
             self.pack_meal(p);
             self.begin_trip(p, TripMode::Car, dpos.distance(entrance));
@@ -102,6 +114,7 @@ impl World {
             Activity::Passenger { driver, seated, .. } => Some((id, driver, seated)),
             _ => None,
         }).collect();
+        self.rides.riding = Some(riders.iter().map(|r| r.0).collect());
         for (p, driver, seated) in riders {
             enum Next {
                 Ride(CarId, Vec2, f32),
@@ -270,7 +283,16 @@ impl World {
             }
             Purpose::Home => {
                 let Some(o) = origin else { return };
-                for (m, x) in self.citizens.iter() {
+                // [r38-load] Only family and people who work here can be in
+                // the pool (this walked every citizen), in the citizens' order.
+                let mut near: Vec<CitizenId> = household.and_then(|h| self.households.get(h)).map_or(Vec::new(), |h| h.members.clone());
+                if work == Some(o) {
+                    near.extend(self.buildings.get(o).into_iter().flat_map(|b| b.workers.iter().copied()));
+                }
+                near.sort_unstable();
+                near.dedup();
+                for m in near {
+                    let Some(x) = self.citizens.get(m) else { continue };
                     if m == driver || x.inside != Some(o) {
                         continue;
                     }
@@ -288,11 +310,8 @@ impl World {
         }
         let tick = self.clock.tick;
         let name = self.citizens[driver].name.clone();
-        // [r21-speed] The seats counted once (`seats_left` walks every
-        // citizen) and one off for each who joins: only a join changes it
+        // [r21-speed] The seats counted once and one off for each who joins: only a join changes it
         // here (the one joining was free, so no passenger of anyone before).
-        // At 07:01 on Harvey's day-82 city this loop asked 40 coworkers each
-        // twice over 17,000 people: 200 of the tick's 640 ms.
         let mut seats = if pool.is_empty() { 0 } else { self.seats_left(driver) };
         for (m, to, why, kind) in pool {
             if seats == 0 {

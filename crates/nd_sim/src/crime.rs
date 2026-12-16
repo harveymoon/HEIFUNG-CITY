@@ -908,11 +908,14 @@ impl World {
         }
         // Fear: homes near hot spots sour; the better-off may move away.
         let hids: Vec<crate::citizens::HouseholdId> = self.households.keys().collect();
+        // [r38-load] Read once a building: a block's households share it
+        // (nothing here moves a spot).
+        let mut heats: std::collections::HashMap<BuildingId, f32> = std::collections::HashMap::new();
         for hid in hids {
             let Some(h) = self.households.get(hid) else { continue };
             let Some(home) = h.home else { continue };
             let Some(at) = self.building_lot(home).map(|l| l.center) else { continue };
-            let heat = self.society.crime.heat_at(at, FEAR_RADIUS);
+            let heat = *heats.entry(home).or_insert_with(|| self.society.crime.heat_at(at, FEAR_RADIUS));
             if heat < 0.5 {
                 continue;
             }

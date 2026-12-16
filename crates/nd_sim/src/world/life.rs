@@ -27,20 +27,20 @@ impl World {
             return;
         }
         let today = self.clock.day();
-        let keep = self.life_exempt();
-        self.age_everyone(today);
+        let keep = crate::prof!("life.exempt", self.life_exempt());
+        crate::prof!("life.age", self.age_everyone(today));
         let dying: Vec<CitizenId> = self
             .citizens
             .iter()
             .filter(|(id, c)| !keep.contains(id) && unit(mix(c.seed ^ DEATH_SALT, today)) < per_day(mortality_per_year(c.age)))
             .map(|(id, _)| id)
             .collect();
-        for cid in dying {
+        crate::prof!("life.deaths", for cid in dying {
             self.die(cid, DeathCause::Natural);
-        }
-        self.pair_ups(today, &keep);
-        self.move_outs(today, &keep);
-        self.births(today);
+        });
+        crate::prof!("life.pair_ups", self.pair_ups(today, &keep));
+        crate::prof!("life.move_outs", self.move_outs(today, &keep));
+        crate::prof!("life.births", self.births(today));
         self.society.life.roll();
     }
 

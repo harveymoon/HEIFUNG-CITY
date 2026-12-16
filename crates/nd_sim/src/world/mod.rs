@@ -1009,7 +1009,7 @@ pub struct World {
     /// scan of every citizen per decision. Arrivals later in the same tick
     /// show from the next one.
     #[serde(skip)]
-    crowds_cache: Option<(u64, HashMap<BuildingId, Vec<CitizenId>>)>,
+    crowds_cache: Option<(u64, places::Crowds)>,
     /// [benches] Who sits (or is on the way to sit) on which park bench seat.
     #[serde(default)]
     pub seats: benches::Seats,
