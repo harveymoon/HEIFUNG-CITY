@@ -165,12 +165,20 @@ impl World {
     /// this network's as they are. Run when the lanes are built on a load
     /// and before each tick's timing (`clock_lanes`).
     pub(in crate::world) fn follow_lanes(&mut self) {
+        use crate::traffic::{LaneWay, RoadLaneWay};
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
         if cache.ways.version() == Some(net.version) {
             return;
         }
-        let new_ways = net.lane_ways(&self.roads);
+        // [r38-traffic] A turn ends where the street after it begins: what
+        // the junction at that street's far end looks like is no part of it
+        // (a change there made the turn's learned time start afresh).
+        let turn = |w: LaneWay| match w {
+            LaneWay::Turn(a, b) => LaneWay::Turn(a, RoadLaneWay { end: Default::default(), ..b }),
+            w => w,
+        };
+        let new_ways: Vec<LaneWay> = net.lane_ways(&self.roads).into_iter().map(turn).collect();
         let new_id = crate::traffic::new_index(&new_ways);
         let mut old_ways = Vec::new();
         cache.ways.rebind(net, |old| {

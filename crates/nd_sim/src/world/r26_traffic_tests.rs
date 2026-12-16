@@ -271,6 +271,61 @@ fn lane_times_follow_their_lanes_through_a_renumbering() {
     assert_eq!(w.vehicles.eta.usual.get(net).unwrap().len(), west.len());
 }
 
+/// [r38-traffic] A turn's learned time is the turn's: the junction one
+/// street further on gaining an arm leaves it, while the street lane that
+/// runs into that junction starts afresh.
+#[test]
+fn a_turns_time_outlives_a_change_one_junction_on() {
+    use crate::traffic::LaneWay;
+    let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(600.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    w.add_road(&[Vec2::new(300.0, -300.0), Vec2::new(300.0, 0.0)], 1, 1);
+    w.follow_lanes();
+    // From the west arm straight on, and the street it leads to.
+    let find = |w: &World| {
+        let ways = w.traffic.net.lane_ways(&w.roads);
+        let turn = ways.iter().position(|x| matches!(x, LaneWay::Turn(a, b) if a.from == (-30000, 0) && b.from == (0, 0) && b.to == (30000, 0))).expect("the turn");
+        let street = ways.iter().position(|x| matches!(x, LaneWay::Road(r) if r.from == (0, 0) && r.to == (30000, 0))).expect("the street");
+        (turn as crate::traffic::LaneId, street as crate::traffic::LaneId)
+    };
+    let (turn, street) = find(&w);
+    let usual = w.vehicles.eta.usual.for_net(&w.traffic.net);
+    usual.insert(turn, 42.0);
+    usual.insert(street, 24.0);
+    w.add_road(&[Vec2::new(300.0, 0.0), Vec2::new(300.0, 300.0)], 1, 1);
+    w.follow_lanes();
+    let (turn, street) = find(&w);
+    assert_eq!(w.vehicles.eta.usual.lane(&w.traffic.net, turn), Some(&42.0), "the turn is the same turn");
+    assert_eq!(w.vehicles.eta.usual.lane(&w.traffic.net, street), None, "the street runs into a new junction");
+}
+
+/// [r38-traffic] A way a driver gave up on stays given up on when a road is
+/// built elsewhere, at the lane's new id; a lane the edit changed is
+/// forgotten. (The rebuild cleared the list before it was carried.)
+#[test]
+fn a_way_given_up_on_is_remembered_through_a_road_edit() {
+    let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(0.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    let lane_from = |w: &World, at: Vec2, dir: Vec2| {
+        let l = w.traffic.net.lanes.iter().position(|l| matches!(l.kind, crate::traffic::LaneKind::Road { .. }) && l.points[0].distance(at) < 25.0 && l.point_at(l.length * 0.5).1.dot(dir) > 0.9);
+        l.expect("a lane") as crate::traffic::LaneId
+    };
+    let start = lane_from(&w, Vec2::new(-300.0, 0.0), Vec2::X);
+    let (north, east) = (lane_from(&w, Vec2::ZERO, Vec2::Y), lane_from(&w, Vec2::ZERO, Vec2::X));
+    let car = w.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Through, CitizenId::default(), None, vec![start], 20.0, 200.0, 0);
+    w.traffic.cars[car].avoided = vec![(north, 90.0), (east, 60.0)];
+    let was: Vec<Vec2> = w.traffic.net.lanes[north as usize].points.clone();
+    // A side street off the east arm: that piece is split, all ids move.
+    w.add_road(&[Vec2::new(150.0, 0.0), Vec2::new(150.0, 250.0)], 1, 1);
+    let kept = &w.traffic.cars[car].avoided;
+    assert_eq!(kept.len(), 1, "the split street is a new way: {kept:?}");
+    assert_eq!(kept[0].1, 90.0);
+    assert_eq!(w.traffic.net.lanes[kept[0].0 as usize].points, was, "the same lane, by its new id");
+}
+
 // ── 2. parking that uses the car parks ──────────────────────────────────
 
 #[test]

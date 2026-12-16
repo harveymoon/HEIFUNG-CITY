@@ -439,10 +439,6 @@ pub struct MissedTurns {
 impl Traffic {
     pub fn rebuild(&mut self, roads: &RoadNetwork) {
         crate::prof!("tr.net", self.net.rebuild(roads));
-        // [r2-traffic] Lane ids are new: what cars meant to avoid is gone.
-        for c in self.cars.values_mut() {
-            c.avoided.clear();
-        }
         // [tools] The player's junction settings first: a banned left
         // takes the movement away before the arrows are fitted.
         // [r23-roads] (GAP-6) Main roads by class, before the player's rules.
@@ -468,6 +464,11 @@ impl Traffic {
         let dropped: Vec<(CarId, Car)> = invalid.into_iter().filter_map(|id| self.cars.remove(id).map(|c| (id, c))).collect();
         for lane in &mut self.net.lanes {
             lane.cars.clear();
+        }
+        // [r2-traffic] What cars meant to avoid was on the lanes as they
+        // were; `carry_from` renumbers it, this does not.
+        for c in self.cars.values_mut() {
+            c.avoided.clear();
         }
         let ids: Vec<CarId> = self.cars.keys().filter(|&id| !self.cars[id].entering && !self.cars[id].in_stunt()).collect();
         for id in ids {
