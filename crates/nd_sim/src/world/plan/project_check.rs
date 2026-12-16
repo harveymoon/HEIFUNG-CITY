@@ -72,11 +72,11 @@ impl World {
         match self.active_trial() {
             Some(trial) => {
                 if let Some(world) = self.accept_trial(trial)? {
-                    *self = *world;
+                    crate::par::drop_aside(std::mem::replace(self, *world));
                 }
                 Ok(())
             }
-            None => self.implement_now(false),
+            None => self.implement_now(false, None),
         }
     }
 
@@ -107,7 +107,7 @@ impl World {
             drop(trial);
             return match self.active_trial() {
                 Some(t) => self.accept_trial(t),
-                None => self.implement_now(false).map(|_| None),
+                None => self.implement_now(false, None).map(|_| None),
             };
         }
         if let Some(why) = trial.refusal.take() {
@@ -121,7 +121,7 @@ impl World {
         }
         match trial.world.take() {
             Some(world) => Ok(Some(world)),
-            None => self.implement_now(false).map(|_| None),
+            None => self.implement_now(false, None).map(|_| None),
         }
     }
 
@@ -135,11 +135,13 @@ impl World {
             let check = self.check_with(project, &pv, None);
             return Trial { key, refusal: check.refusal.clone(), check, world: None };
         }
-        let mut world = Box::new(crate::prof!("check.copy", self.exact_copy()));
+        // [r38-edit] What it builds is worked out beside the copy.
+        let (works, copy) = crate::prof!("check.copy", crate::par::beside(|| self.works_of(project, true), || self.exact_copy()));
+        let mut world = Box::new(copy);
         if world.project.as_ref().map(|p| p.id) != Some(project.id) {
             world.project = Some(project.clone());
         }
-        let built = world.implement_now(false);
+        let built = world.implement_now(false, Some(works));
         let check = self.check_with(project, &pv, Some(&world));
         let refusal = check.refusal.clone().or(built.err());
         Trial { key, check, refusal, world: Some(world) }
@@ -157,20 +159,21 @@ impl World {
     /// trial): for works that check the outcome themselves and undo it
     /// (`cut_alley`).
     pub(in crate::world) fn implement_unchecked(&mut self) {
-        let _ = self.implement_now(false);
+        let _ = self.implement_now(false, None);
     }
 
     /// [r19-midnight] `implement_unchecked` only as far as the lots and
     /// buildings (`rebuild_from_master_with(true)`): what a trial asks of
     /// the works, on a world that is put back after (`cut_alley`).
     pub(in crate::world) fn implement_trial(&mut self) {
-        let _ = self.implement_now(true);
+        let _ = self.implement_now(true, None);
     }
 
     /// Implement the active project here, unchecked (a plan with a point off
     /// the map is still refused). `trial`: only as far as the lots and
-    /// buildings.
-    fn implement_now(&mut self, trial: bool) -> Result<(), String> {
+    /// buildings. `works`: its works on this very city, when they are
+    /// worked out already.
+    fn implement_now(&mut self, trial: bool, works: Option<Result<works::Works, String>>) -> Result<(), String> {
         let Some(project) = self.project.take() else {
             self.implement_refused = None;
             return Ok(());
@@ -181,44 +184,32 @@ impl World {
             self.plan_changed();
             return Ok(());
         }
-        let before = std::mem::take(&mut self.master);
-        self.master = project.apply_to(&before);
-        // [r25-site2] A changed road or zone with a point that is not on
-        // the map (not a number, or hundreds of kilometres out) is refused
-        // here, in words, before anything is built from it.
-        let fault = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).find_map(|(_, g)| crate::plan::line_fault(g.points()));
-        if let Some(why) = fault {
-            let why = format!("The plan cannot be built: {why}.");
-            self.master = before;
-            self.project = Some(project);
-            self.implement_refused = Some(why.clone());
-            return Err(why);
-        }
-        // [w1-roads] Curved roads through the project's junctions get their
-        // point there before they are built.
-        let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
-        // [sc-street] A way of an older save the player redraws is laid by
-        // today's rules from now on (`legacy_ways`). [r30-roads] Only
-        // built roads are in it (`mark_ways_laid_by`): a new road of the
-        // project is laid by today's rules, as its preview showed it.
-        if let Some(legacy) = self.legacy_ways.as_mut() {
-            for id in touched.iter().filter(|id| before.gestures.contains_key(id)) {
-                legacy.forget(*id);
+        let works = match works.unwrap_or_else(|| self.works_of(&project, !trial)) {
+            Ok(w) => w,
+            Err(why) => {
+                self.project = Some(project);
+                self.implement_refused = Some(why.clone());
+                return Err(why);
             }
-        }
-        drop(before);
-        let (_, laid) = crate::prof!("impl.mend_curves", self.mend_curves_through_laid(&touched));
+        };
+        self.master = works.master;
+        self.legacy_ways = works.legacy;
         // [r5-fixes] Pockets of streets with no way out the works make.
         let traps_before = crate::prof!("impl.traps", self.roads.traps());
-        // [r19-midnight] The roads mend_curves laid, if it changed nothing.
-        self.rebuild_from_master_laid(trial, laid);
+        let laid_on = self.roads.version;
+        self.rebuild_from_master_laid(trial, Some(works.laid));
         // [r25-site2] Roads the build had to leave out say so.
         self.plan_warnings.extend(self.roads.faults.iter().map(|f| format!("Warning: {f}.")));
         if trial {
             return Ok(());
         }
-        // [fix/roads-tools] Roads meeting at a junction share one point there.
-        crate::prof!("impl.mend_junctions", self.mend_junctions());
+        // [fix/roads-tools] Roads meeting at a junction share one point
+        // there: as worked out, unless the rebuild laid the roads a second
+        // time (a path cut back with its park, `settle_path_links`).
+        match works.mends {
+            Some(mends) if self.roads.version <= laid_on + 1 => self.put_mends(mends),
+            _ => crate::prof!("impl.mend_junctions", self.mend_junctions()),
+        };
         crate::prof!("impl.industry", self.apply_industry_strokes(&project));
         let made = crate::prof!("impl.traps", new_traps(&traps_before, &self.roads.traps()));
         self.plan_warnings.extend(made.iter().map(|t| format!("Warning: {}.", crate::roads::trap_warning(t))));

@@ -155,7 +155,7 @@ impl PlanCheck {
         let Some(key) = plan_key(core) else {
             self.seen = None;
             if let Some(d) = self.done.take() {
-                drop_off_thread(d.trial);
+                nd_sim::par::drop_aside(d.trial);
             }
             return;
         };
@@ -200,21 +200,13 @@ impl PlanCheck {
     fn land(&mut self, mut d: Done, changes_now: u64) {
         if d.changes != changes_now {
             if let Some(w) = d.trial.forget_world() {
-                drop_off_thread(w);
+                nd_sim::par::drop_aside(w);
             }
         }
         if let Some(old) = self.done.replace(d) {
-            drop_off_thread(old.trial);
+            nd_sim::par::drop_aside(old.trial);
         }
         self.generation += 1;
-    }
-}
-
-/// Free a big value (a trial's city) on a thread of its own: freeing a
-/// city takes tens of ms.
-fn drop_off_thread<T: Send + 'static>(v: T) {
-    if let Err(e) = std::thread::Builder::new().name("nd-plan-drop".into()).spawn(move || drop(v)) {
-        bevy::log::warn!("[plan-check] freeing on the frame: {e}");
     }
 }
 
@@ -224,7 +216,7 @@ fn drop_off_thread<T: Send + 'static>(v: T) {
 pub fn implement_with(w: &mut World, trial: Option<Trial>) -> Result<(), String> {
     let Some(trial) = trial else { return w.try_implement() };
     if let Some(new) = w.accept_trial(trial)? {
-        drop_off_thread(std::mem::replace(w, *new));
+        nd_sim::par::drop_aside(std::mem::replace(w, *new));
     }
     Ok(())
 }

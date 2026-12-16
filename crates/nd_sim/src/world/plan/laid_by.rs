@@ -167,10 +167,10 @@ impl RingKept {
 }
 
 impl World {
-    /// The ring ends kept as built, by way (`Plan::built_roads_levels_by`).
-    pub(in crate::world) fn kept_ring_ends(&self) -> BTreeMap<GestureId, Vec<(Vec2, Vec2)>> {
+    /// The ring ends `legacy` keeps as built, by way (`Plan::built_roads_levels_by`).
+    fn kept_ring_ends(legacy: Option<&LaidBy>) -> BTreeMap<GestureId, Vec<(Vec2, Vec2)>> {
         let mut out: BTreeMap<GestureId, Vec<(Vec2, Vec2)>> = BTreeMap::new();
-        for (id, d, b) in self.legacy_ways.iter().flat_map(|l| l.ring_ends()) {
+        for (id, d, b) in legacy.iter().flat_map(|l| l.ring_ends()) {
             out.entry(id).or_default().push((d, b));
         }
         out
@@ -180,7 +180,13 @@ impl World {
     /// of ways laid by older rules kept where they were built.
     #[allow(clippy::type_complexity)]
     pub(in crate::world) fn built_ways(&self, plan: &Plan) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
-        plan.built_roads_levels_by(&self.kept_ring_ends())
+        Self::built_ways_by(plan, self.legacy_ways.as_ref())
+    }
+
+    /// `built_ways` with `legacy` for the city's `legacy_ways`.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn built_ways_by(plan: &Plan, legacy: Option<&LaidBy>) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
+        plan.built_roads_levels_by(&Self::kept_ring_ends(legacy))
     }
 
     /// A load of a city laid by older rules: every built way of it (the
