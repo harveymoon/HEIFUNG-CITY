@@ -412,10 +412,10 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
     // (nothing else in the way) joins the region: between a road and the
     // shore, every metre is somebody's lot.
     if !wide.is_empty() {
-        let wide: MultiPolygon<f64> = geo::unary_union(&wide);
-        let mut extra = wide.difference(&region);
-        if let Some(w) = water.near(lo, hi) {
-            extra = extra.difference(&w);
+        let wide: MultiPolygon<f64> = crate::prof!("cr.wide", geo::unary_union(&wide));
+        let mut extra = crate::prof!("cr.wide_diff", wide.difference(&region));
+        if let Some(w) = crate::prof!("cr.water_near", water.near(lo, hi)) {
+            extra = crate::prof!("cr.wide_water", extra.difference(&w));
         }
         // Only land that also borders the road's own reach: not the far
         // bank across the water.
@@ -444,7 +444,7 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
         region = region.intersection(&MultiPolygon(vec![to_geo(&[clo, Vec2::new(chi.x, clo.y), chi, Vec2::new(clo.x, chi.y)])]));
     }
     if let Some(w) = water.near(lo, hi) {
-        region = region.difference(&w);
+        region = crate::prof!("cr.water", region.difference(&w));
     }
     Some(region)
 }

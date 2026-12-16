@@ -169,14 +169,17 @@ fn main() {
         let road_ids: Vec<_> = loaded.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() == 2)).map(|(id, _)| *id).collect();
         const KINDS: [&str; 6] = ["street", "dead end", "roundabout", "bulldoze", "zoning", "junction move"];
         let only = std::env::var("ND_KIND").ok();
-        for kind in KINDS {
+        // Every kind in turn, then all again: the parcel cut remembers its
+        // last few answers, so the same edit twice running would time a
+        // repeated Enter, not the first one a player waits for.
+        let reps: usize = std::env::var("ND_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+        let mut times: std::collections::BTreeMap<(usize, usize), Vec<(f64, f64)>> = Default::default();
+        for rep in 0..reps {
+        for (ki, kind) in KINDS.into_iter().enumerate() {
             if only.as_deref().is_some_and(|o| o != kind) {
                 continue;
             }
-            let reps: usize = std::env::var("ND_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
             for k in 0..2 {
-                let mut times: Vec<(f64, f64)> = Vec::new();
-                for rep in 0..reps {
                 let (a, b) = pick((k + 2 * KINDS.iter().position(|x| *x == kind).unwrap_or(0)) % 10);
                 let mid = a.lerp(b, 0.5);
                 let dir = (b - a).normalize_or_zero();
@@ -223,7 +226,7 @@ fn main() {
                 let t = Instant::now();
                 let ok = w.try_implement();
                 let imp = ms(t);
-                times.push((enter, imp));
+                times.entry((ki, k)).or_default().push((enter, imp));
                 if rep > 0 {
                     continue;
                 }
@@ -246,15 +249,17 @@ fn main() {
                     println!("  fingerprint {kind} {k}: {h:016x}, an hour on {h2:016x}, buildings {} lots {} treasury {:.2}", w.buildings.len(), w.lots.len(), w.economy.treasury);
                     sections("");
                 }
-                }
-                if reps > 1 {
-                    let of = |pick: fn(&(f64, f64)) -> f64| {
-                        let mut v: Vec<f64> = times.iter().map(pick).collect();
-                        v.sort_by(f64::total_cmp);
-                        format!("{:.0} ({:.0}-{:.0})", v[v.len() / 2], v[0], v[v.len() - 1])
-                    };
-                    println!("{kind} {k}, {reps} times: Enter {} ms, implement {} ms", of(|t| t.0), of(|t| t.1));
-                }
+            }
+        }
+        }
+        if reps > 1 {
+            for ((ki, k), t) in &times {
+                let of = |pick: fn(&(f64, f64)) -> f64| {
+                    let mut v: Vec<f64> = t.iter().map(pick).collect();
+                    v.sort_by(f64::total_cmp);
+                    format!("{:.0} ({:.0}-{:.0})", v[v.len() / 2], v[0], v[v.len() - 1])
+                };
+                println!("{} {k}, {reps} times: Enter {} ms, implement {} ms", KINDS[*ki], of(|t| t.0), of(|t| t.1));
             }
         }
     }
