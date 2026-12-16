@@ -1,7 +1,23 @@
 //! Embeds the HEIFUNG://CITY icon and version details (product name, file
 //! description, version) in the Windows exe, so Explorer, the taskbar and the
-//! file's Properties show them before the game sets its window icon. Where no
-//! resource compiler is available the build goes on without them.
+//! file's Properties show them before the game sets its window icon, and the
+//! manifest ([`MANIFEST`]). Where no resource compiler is available the build
+//! goes on without them.
+
+/// [r38-load] The game runs on Windows' segment heap. On the default heap,
+/// what a load leaves behind scatters every later copy of the city through
+/// gigabytes of holes: a city of 28,000 at 16x drew a frame in 39-62 ms on
+/// average (worse the less memory the load peaked at), 26-27 on this one.
+/// (Windows before 10 version 2004 ignores it.)
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+    </windowsSettings>
+  </application>
+</assembly>
+"#;
 
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
@@ -12,8 +28,11 @@ fn main() {
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it"));
     let rc = out.join("icon.rc");
-    let path = ico.canonicalize().unwrap_or(ico).display().to_string().replace(std::path::MAIN_SEPARATOR, "/").trim_start_matches("//?/").to_string();
-    std::fs::write(&rc, format!("1 ICON \"{path}\"\n{}", version_info())).expect("write icon.rc");
+    let xml = out.join("heifung_city.manifest");
+    std::fs::write(&xml, MANIFEST).expect("write the manifest");
+    let shown = |p: std::path::PathBuf| p.canonicalize().unwrap_or(p).display().to_string().replace(std::path::MAIN_SEPARATOR, "/").trim_start_matches("//?/").to_string();
+    // (24: RT_MANIFEST.)
+    std::fs::write(&rc, format!("1 ICON \"{}\"\n1 24 \"{}\"\n{}", shown(ico), shown(xml), version_info())).expect("write icon.rc");
     if let Err(e) = embed_resource::compile(&rc, embed_resource::NONE).manifest_optional() {
         println!("cargo:warning=exe icon not embedded: {e}");
     }
