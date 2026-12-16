@@ -296,7 +296,7 @@ fn a_driver_plans_the_car_park_and_drives_straight_in() {
 fn a_car_park_is_planned_only_within_a_few_minutes_walk_and_after_the_own_space() {
     let (mut w, shop, lot, _) = town(false);
     let c = resident(&mut w);
-    let reach = crate::world::cars::PLAN_LOT_WALK;
+    let reach = crate::world::cars::LOT_WALK;
     for (b, _) in w.buildings.iter() {
         let Some(door) = w.building_entrance(b) else { continue };
         if let Some(p) = w.plan_parking(c, b, door, true, None) {
@@ -317,6 +317,32 @@ fn a_car_park_is_planned_only_within_a_few_minutes_walk_and_after_the_own_space(
     no_kerbs(&mut w);
     assert_eq!(w.plan_parking(c, shop, door, true, None).unwrap().lot, Some(lot));
     assert_eq!(w.plan_parking(c, shop, door, false, None).unwrap().lot, None);
+}
+
+/// [r38-traffic] (Step 8.5) The car looking for a space at the door takes
+/// the car park its ETA counted on, however far the walk the plan allowed
+/// (at the door it looked at car parks within 180 m only).
+#[test]
+fn the_driver_at_the_door_picks_the_car_park_the_eta_planned() {
+    let (mut w, shop, lot, _) = town(false);
+    no_kerbs(&mut w);
+    w.buildings[shop].parking_capacity = 0;
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    let vid = w.give_car_parked(c, w.building_entrance(home).unwrap());
+    assert!(w.start_drive(c, vid, shop, Purpose::Shop(Resource::Goods)));
+    let CarPlace::Driving(cid) = w.vehicles.cars[vid].place else { panic!("driving") };
+    w.traffic.cars[cid].entering = false;
+    let at = w.lots[w.buildings[lot].lot].center;
+    for d in [60.0, 250.0, 380.0] {
+        let door = at + Vec2::new(0.0, d);
+        assert_eq!(w.plan_parking(c, shop, door, true, None).unwrap().lot, Some(lot), "{d} m off: planned");
+        w.traffic.cars[cid].errand = Errand::Trip;
+        w.look_for_space(cid, vid, c, door, 0);
+        assert_eq!(w.traffic.cars[cid].errand, Errand::ToLot(lot), "{d} m off: driven to");
+    }
+    let door = at + Vec2::new(0.0, crate::world::cars::LOT_WALK + 5.0);
+    assert_eq!(w.plan_parking(c, shop, door, true, None).unwrap().lot, None, "too far to walk");
 }
 
 // ── 3. walking and cycling for the right trips ──────────────────────────

@@ -35,13 +35,15 @@ pub(in crate::world) use parking::parking_band;
 pub(in crate::world) use parking_hunt::REAL_VALUE_OF_TIME;
 mod vehicle_routes;
 mod parking_hunt;
+mod parking_choice;
+pub(in crate::world) use parking_choice::{ParkOption, ParkPlace, LOT_WALK};
 mod car_market;
 pub(in crate::world) use car_market::used_car_worth;
 mod commute;
 mod eta;
 pub(in crate::world) use eta::{EtaFresh, PARKING_LEARN_CAP};
 #[cfg(test)]
-pub(in crate::world) use eta::{ETA_TTL, PLAN_LOT_WALK};
+pub(in crate::world) use eta::ETA_TTL;
 mod jam;
 
 /// A parked car this close to where a trip starts is walked to and driven.
@@ -88,8 +90,6 @@ pub(super) const RETIRE_RETRY_SECONDS: f32 = 300.0;
 const KERB_PITCH: f32 = 6.5;
 /// How far from the destination a driver will park at a kerb.
 const KERB_WALK: f32 = 170.0;
-/// And at a parking business.
-const LOT_WALK: f32 = 180.0;
 /// [parking] A hunting driver sees a lot's gate this far ahead (m).
 const LOT_SPOT_AHEAD: f32 = 70.0;
 /// Streets a driver circles through looking for a space.
