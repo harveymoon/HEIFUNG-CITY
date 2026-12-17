@@ -214,7 +214,7 @@ fn an_edit_recalls_a_job_instead_of_copying_the_city() {
 
 /// [r39-roads] (PT31-13) Only the glow, whose UVs `tag_windows` codes, wears
 /// the window lights; marking paint wears its own material. In the window
-/// lights its UVs (metres) read as some building's windows, and faces of
+/// lights its UVs (meters) read as some building's windows, and faces of
 /// whatever was painted went missing.
 #[test]
 fn marking_paint_does_not_wear_the_window_lights() {

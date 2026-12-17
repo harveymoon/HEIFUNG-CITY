@@ -213,7 +213,7 @@ fn over_lanes(roads: &RoadNetwork, p: Vec2) -> bool {
     })
 }
 
-/// [r39-roads] The place `out` metres on from `p` along street `sid`
+/// [r39-roads] The place `out` meters on from `p` along street `sid`
 /// (heading `along`), as far from its middle as `p` is, with the way and
 /// the piece there: on over joints into the next piece; none past a
 /// junction, a dead end, or where the street leaves the ground.
@@ -261,7 +261,7 @@ impl WalkGraph {
         roads.try_segment(c.segment)?;
         let ways = self.stair_ways(c, roads);
         let usual = [self.nodes[c.a as usize].pos + ways[0].0 * (FOOTBRIDGE_WIDTH + 0.5), self.nodes[c.b as usize].pos + ways[1].0 * (FOOTBRIDGE_WIDTH + 0.5)];
-        // One end, `out` metres further along, with the biggest stairs that
+        // One end, `out` meters further along, with the biggest stairs that
         // stand clear (the biggest there is room for when none do).
         let end = |i: usize, out: f32| -> Option<(Vec2, Stair, bool)> {
             let (top, along, sid) = further_along(roads, ways[i].1, ways[i].0, usual[i], out)?;

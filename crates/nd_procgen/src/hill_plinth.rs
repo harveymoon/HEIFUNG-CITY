@@ -294,7 +294,7 @@ mod tests {
         let pal = Palette::default();
         // A lot of five corners, its back cut off at a slant.
         let lot = [Vec2::ZERO, Vec2::new(40.0, 0.0), Vec2::new(40.0, 22.0), Vec2::new(24.0, 40.0), Vec2::new(6.0, 30.0)];
-        // A terrace wall all round it, a metre in.
+        // A terrace wall all round it, a meter in.
         let mut b = Geometry::default();
         let mid = Vec2::new(22.0, 18.0);
         for k in 0..lot.len() {

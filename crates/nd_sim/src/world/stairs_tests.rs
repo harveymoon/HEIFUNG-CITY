@@ -102,7 +102,7 @@ fn stairs_fit_the_pavement_they_have() {
 
 /// [r39-roads] (PT31-5) A junction as Harvey's at Cinder Circus was left by
 /// his edits: an arm leaving a wide street at a sharp angle, its first
-/// piece only ten metres long. The crossing over it ends on the asphalt;
+/// piece only ten meters long. The crossing over it ends on the asphalt;
 /// the footbridge stands further out, every point of it off the lanes.
 #[test]
 fn a_footbridge_stands_clear_of_the_lanes_at_a_cut_up_junction() {

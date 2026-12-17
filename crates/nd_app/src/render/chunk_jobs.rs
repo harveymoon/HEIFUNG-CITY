@@ -300,7 +300,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
             let mut e = commands.spawn((mesh, Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32)));
             // [r39-roads] (PT31-13) The window lights read what a vertex is
             // off its UVs, and only the glow's carry that (`tag_windows`).
-            // Marking paint wore them too: its UVs are metres, so faces of
+            // Marking paint wore them too: its UVs are meters, so faces of
             // it went dark as if they were some building's windows.
             if s == Surface::Glow {
                 e.insert(MeshMaterial3d(mats.windows.clone()));

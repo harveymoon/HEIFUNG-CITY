@@ -2948,7 +2948,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   view does not show the surface. `depth::below()` marks what lies below ground (road tunnels, the
   metro, platform figures, the see-through streets; cars, units and people while they are in a
   tunnel), `depth::both()` what belongs to both views (the tools' holograms, the selection, the
-  information layers, the sky, trains and aircraft, which go see-through there). A new renderer on
+  information layers, the sky, trains and aircraft, which go see-through there). What goes along with a car as its own entity (smoke, hazard
+  lamp, towed car, light trail) carries `depth::OfCar` and follows its tunnel. A new renderer on
   the surface needs nothing. It is done with render layers (the camera and the sun look at layer 0
   or at `UNDER_LAYER`), so nothing's `Visibility` is touched. `status`'s `render.underground` lists
   what the view is drawing by kind (`seen`) and anything of the surface that got through

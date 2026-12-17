@@ -584,7 +584,3 @@ required-features = ["probes"]
 [[example]]
 name = "r38_traffic_probe"
 required-features = ["probes"]
-
-[[example]]
-name = "r39_roads_probe"
-required-features = ["probes"]

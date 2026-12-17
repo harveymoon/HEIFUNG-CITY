@@ -255,7 +255,7 @@ fn turn_back(pts: &[Vec2], d_in: Vec2, d_out: Vec2) -> Option<(f32, f32)> {
     }
     let (p, q) = (pts[0], *pts.last()?);
     if angle.abs() < 0.35 {
-        // Nearly straight on: two metres between the lanes' ends.
+        // Nearly straight on: two meters between the lanes' ends.
         let short = (2.0 - (q - p).dot(d_in)).max(0.0) * 0.5;
         return Some((short, short));
     }

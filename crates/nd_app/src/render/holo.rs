@@ -652,7 +652,7 @@ pub fn sync_plan_holograms(
     }
 }
 
-/// The centre lines over the see-through streets (`GhostRoadTag`) in the
+/// The center lines over the see-through streets (`GhostRoadTag`) in the
 /// Underground view. What that view shows at all is `depth`'s rule.
 pub fn ghost_centre_lines(tools: Res<ToolState>, sim: Res<Sim>, mut gizmos: Gizmos) {
     if tools.depth != Depth::Underground {

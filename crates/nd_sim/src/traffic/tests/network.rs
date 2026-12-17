@@ -347,7 +347,7 @@ fn uneven(net: &LaneNetwork) -> Vec<String> {
 
 /// [r39-roads] (PT31-5) A street meeting a one-way ring of short pieces at
 /// a sharp angle, as Harvey's roundabout at Cinder Circus was left after
-/// his edits: the kerb lane ended past where the ring's lane began, and
+/// his edits: the curb lane ended past where the ring's lane began, and
 /// cars went right round on the spot to get onto the circle. And a wide
 /// street curving in short pieces, whose inner lanes overlapped at every
 /// joint.
