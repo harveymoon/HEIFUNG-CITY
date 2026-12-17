@@ -241,6 +241,15 @@ pub(super) fn cut_back(len: f32, ra: f32, rb: f32) -> (f32, f32) {
 /// (as `cut_back` keeps).
 const SHORTEST_LANE: f32 = 2.0;
 
+/// [r39-merge] The most `clear_turn_backs` takes off one end of a lane:
+/// `LONGEST_CUT`, and of a lane longer than `QUEUE_LANE` only what leaves
+/// that much for cars to wait on (`SHORT_CUT` at least). A way that asks
+/// for more is left alone.
+const SHORT_CUT: f32 = 10.0;
+const LONGEST_CUT: f32 = 25.0;
+const QUEUE_LANE: f32 = 20.0;
+
+
 /// [r39-roads] Whether the way `pts` from a lane heading `d_in` into one
 /// heading `d_out` turns back on itself (more than 60 degrees past the
 /// angle between the two, or round the other way), and then how much sooner the first lane
@@ -899,6 +908,14 @@ impl LaneNetwork {
         if self.legacy_arms {
             return;
         }
+        // What each lane has left to give at its start and its end.
+        let limit = |l: &Lane| if l.length <= QUEUE_LANE { LONGEST_CUT } else { (l.length - QUEUE_LANE).clamp(SHORT_CUT, LONGEST_CUT) };
+        let mut left: std::collections::BTreeMap<(SegmentId, bool), [f32; 2]> = Default::default();
+        for l in &self.lanes {
+            if let LaneKind::Road { segment, forward, .. } = l.kind {
+                left.insert((segment, forward), [limit(l); 2]);
+            }
+        }
         // (A lane slid along may need the same at its other end: a few
         // rounds, over the ways that still turn back.)
         for _ in 0..3 {
@@ -914,6 +931,9 @@ impl LaneNetwork {
                 let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
                 let Some((before, after)) = turn_back(&l.points, from.end_dir(), to.start_dir()) else { continue };
                 let (Some(a), Some(b)) = (way(inc), way(out)) else { continue };
+                if before > left[&a][1] || after > left[&b][0] {
+                    continue;
+                }
                 let e = cuts.entry(a).or_default();
                 e[1] = e[1].max(before);
                 let e = cuts.entry(b).or_default();
@@ -924,6 +944,8 @@ impl LaneNetwork {
             }
             let mut moved: std::collections::HashSet<LaneId> = Default::default();
             for ((segment, forward), [start, end]) in cuts {
+                let l = left.get_mut(&(segment, forward)).expect("a street's lanes");
+                *l = [l[0] - start, l[1] - end];
                 moved.extend(self.shift_ends(roads, segment, forward, start, end));
             }
             for k in 0..self.lanes.len() {

@@ -397,6 +397,8 @@ struct Lent {
     last: Option<Vec3>,
     tag: u32,
     glow: u8,
+    /// On the layer below ground, as its source is (`depth`).
+    below: bool,
 }
 
 #[derive(Resource, Default)]
@@ -511,7 +513,7 @@ pub(super) fn sync_near_people(
     mut meshes: ResMut<Assets<Mesh>>,
     (std_mats, mut rig_mats): (Res<Assets<StandardMaterial>>, ResMut<Assets<RigMaterial>>),
     camera: Query<&GlobalTransform, With<Camera3d>>,
-    sources: Query<(&Transform, &Visibility), Without<NearProxy>>,
+    (sources, below): (Query<(&Transform, &Visibility), Without<NearProxy>>, Query<(), With<PlatformTag>>),
     mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag), With<NearProxy>>,
     (mats, mut proxy_mats): (Res<Materials>, Query<&mut MeshMaterial3d<RigMaterial>, With<NearProxy>>),
 ) {
@@ -625,7 +627,9 @@ pub(super) fn sync_near_people(
             None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat_for(c.glow)), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, MeshTag(0), proxy_range(band), NearProxy)).id(),
         };
         commands.entity(c.src).try_insert(far_range(band));
-        st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX, glow: u8::MAX });
+        st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX, glow: u8::MAX, below: false });
+        // (A figure used before may still be marked for a tunnel.)
+        commands.entity(proxy).try_remove::<depth::Shown>();
     }
     if band_moved {
         for (src, l) in st.lent.iter() {
@@ -645,6 +649,16 @@ pub(super) fn sync_near_people(
         let mesh_tris = st.meshes.get(&st.lent[&src].key).map_or(0, |e| e.2);
         let l = st.lent.get_mut(&src).unwrap();
         l.stature = c.stature;
+        // Down on a platform or in a tunnel: seen where the far figure is.
+        let is_below = below.contains(src);
+        if l.below != is_below {
+            l.below = is_below;
+            if is_below {
+                commands.entity(l.proxy).try_insert(depth::below());
+            } else {
+                commands.entity(l.proxy).try_remove::<depth::Shown>();
+            }
+        }
         if l.glow != c.glow {
             l.glow = c.glow;
             if let Ok(mut m) = proxy_mats.get_mut(l.proxy) {

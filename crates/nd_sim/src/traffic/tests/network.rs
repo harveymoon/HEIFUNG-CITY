@@ -382,6 +382,33 @@ fn no_way_through_a_junction_turns_back_on_itself() {
     assert_eq!(uneven(&t.net), Vec::<String>::new());
 }
 
+/// [r39-merge] Two streets running side by side from a ring to the next
+/// one, as on Harvey's day-63 city: their lines meet far down both, and
+/// cutting them back to there left 2 m of lane on each.
+#[test]
+fn streets_side_by_side_keep_their_lanes() {
+    let mut roads = RoadNetwork::default();
+    let at = |p: &[(f32, f32)]| p.iter().map(|&(x, y)| Vec2::new(x, y) + Vec2::new(700.0, 1200.0)).collect::<Vec<Vec2>>();
+    roads.add_polyline(&at(&[(-704.6, -1179.3), (-696.2, -1184.8), (-688.3, -1191.0), (-680.9, -1197.8), (-674.1, -1205.2)]), 2, 0);
+    roads.add_polyline(&at(&[(-730.3, -1224.9), (-722.1, -1230.8), (-714.9, -1237.8), (-708.7, -1245.7)]), 2, 0);
+    for end in [(-722.1, -1230.8), (-714.9, -1237.8)] {
+        roads.add_polyline(&at(&[end, (-688.3, -1191.0)]), 2, 2);
+    }
+    roads.add_polyline(&at(&[(-688.3, -1191.0), (-562.0, -1042.7)]), 2, 2);
+    roads.add_polyline(&at(&[(-752.6, -1266.5), (-722.1, -1230.8)]), 2, 2);
+    for s in roads.segments.iter_mut().filter(|s| s.lanes_bwd == 0) {
+        s.ring = true;
+    }
+    for (x, y, radius) in [(-768.2, -1285.1, 123.4), (-767.2, -1284.8, 70.4)] {
+        roads.rings.push(crate::roads::Ring { center: at(&[(x, y)])[0], radius, lanes: 2, level: 0.0 });
+    }
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let between: Vec<f32> = t.net.lanes.iter().filter(|l| matches!(l.kind, LaneKind::Road { segment, .. } if { let (a, b) = roads.segment_points(segment); (50.0..56.0).contains(&a.distance(b)) })).map(|l| l.length).collect();
+    assert_eq!(between.len(), 8, "both streets, two lanes each way: {between:?}");
+    assert!(between.iter().all(|&l| l > 20.0), "{between:?}");
+}
+
 /// [r39-roads] A car changing lanes moves across the street and not along
 /// it, also where the lanes were drawn back from a sharp corner (they were
 /// drawn back one by one at first, and cars jumped up to 17 m).

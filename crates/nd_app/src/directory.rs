@@ -1221,7 +1221,6 @@ mod tests {
         assert_eq!(Status::of(&Activity::Arriving, false, false, false), Status::Arriving);
     }
 
-    /// Column and state names parse from the API's words.
     /// [r39-hunt] (BH-6) "Open now" goes by the doors, not the money: a shop
     /// in the red trades on in its hours, and nobody trades after them,
     /// without staff or out of business.
@@ -1246,6 +1245,7 @@ mod tests {
         assert!(!BizState::trading(&b, &z, open), "out of business");
     }
 
+    /// Column and state names parse from the API's words.
     #[test]
     fn names_parse() {
         for c in BizCol::ALL {
