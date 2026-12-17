@@ -53,10 +53,35 @@ mod imp {
             out
         })
     }
+
+    /// [r39-crash] What a helper thread counted ([`tally`]), for the thread
+    /// it worked for to add to its own ([`add_tally`]; `crate::par`).
+    pub type Tally = Vec<(&'static str, u64)>;
+
+    pub fn tally() -> Tally {
+        COUNTS.with(|t| std::mem::take(&mut *t.borrow_mut()))
+    }
+
+    pub fn add_tally(t: Tally) {
+        for (name, n) in t {
+            add(name, n);
+        }
+    }
 }
 
 #[cfg(any(test, feature = "profile", feature = "work-counts"))]
-pub use imp::{add, enable, take};
+pub use imp::{add, add_tally, enable, take, tally, Tally};
+
+/// Nothing is counted in the game.
+#[cfg(not(any(test, feature = "profile", feature = "work-counts")))]
+mod none {
+    pub type Tally = ();
+    pub fn tally() {}
+    pub fn add_tally(_: Tally) {}
+}
+
+#[cfg(not(any(test, feature = "profile", feature = "work-counts")))]
+pub use none::{add_tally, tally, Tally};
 
 /// Count `$n` units of work under `$name` (unit tests, `profile` and
 /// `work-counts` only).

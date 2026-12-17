@@ -34,18 +34,22 @@ pub fn survivable<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
 
 /// [r39-crash] `f` as a helper thread of this one runs it: a panic there is
 /// passed on to this thread ([`join`]), so it is taken care of if one here
-/// would be.
-pub(crate) fn helper<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
+/// would be; and the work it counts (`crate::work`) comes back with its
+/// answer, to be added to this thread's.
+pub(crate) fn helper<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> (R, crate::work::Tally) {
     let caught = caught();
     move || {
         set_caught(caught);
-        f()
+        let r = f();
+        (r, crate::work::tally())
     }
 }
 
-/// The answer of a [`helper`], its panic passed on.
-fn join<R>(done: std::thread::Result<R>) -> R {
-    done.unwrap_or_else(|e| std::panic::resume_unwind(e))
+/// The answer of a [`helper`], its panic passed on, its work counted here.
+fn join<R>(done: std::thread::Result<(R, crate::work::Tally)>) -> R {
+    let (r, counted) = done.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    crate::work::add_tally(counted);
+    r
 }
 
 /// Stack of a helper thread (the geometry code recurses), and of one that
@@ -123,7 +127,7 @@ pub fn beside<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -
 }
 
 /// Work started ahead on a thread of its own, its answer taken later.
-pub struct Ahead<T>(Arc<dyn Fn() -> T + Send + Sync>, Option<std::thread::JoinHandle<T>>);
+pub struct Ahead<T>(Arc<dyn Fn() -> T + Send + Sync>, Option<std::thread::JoinHandle<(T, crate::work::Tally)>>);
 
 /// Start `f` now, to `take` later (it holds all it reads).
 pub fn ahead<T: Send + 'static>(f: impl Fn() -> T + Send + Sync + 'static) -> Ahead<T> {
@@ -154,7 +158,7 @@ mod tests {
     use super::*;
 
     /// [r39-crash] What a helper's panic counts as follows the thread that
-    /// waits for it.
+    /// waits for it, and the work a helper counts is counted there.
     #[test]
     fn a_helper_stands_for_the_thread_it_works_for() {
         let items = [0u8; 64];
@@ -164,6 +168,17 @@ mod tests {
         assert!(seen().iter().all(|c| *c), "caught here, so caught there");
         set_caught(was);
         assert!(std::thread::spawn(survivable(caught)).join().unwrap());
+
+        crate::work::enable(true);
+        let _ = crate::work::take();
+        let one = |p: &[u8]| {
+            crate::work!("par_test", p.len());
+            Vec::<u8>::new()
+        };
+        runs(&items, 4, 1, one);
+        beside(|| one(&items), || one(&items));
+        ahead(move || one(&items)).take();
+        assert_eq!(crate::work::take().get("par_test"), Some(&256), "64 each: runs, both sides of beside, ahead");
     }
 
     #[test]
