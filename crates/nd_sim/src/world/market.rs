@@ -231,6 +231,12 @@ impl World {
         for bid in let_go {
             self.vacate_main(bid);
         }
+        // [r39-hunt] (BH-4) Posts cut since yesterday (its own floors let,
+        // a smaller trade moved in): nobody is kept on without one.
+        let over: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.operating() && b.workers.len() > b.jobs as usize).map(|(id, _)| id).collect();
+        for bid in over {
+            self.trim_staff(bid, "has fewer posts now");
+        }
         for (i, (takings, costs)) in cover.into_iter().enumerate() {
             if let Some(kind) = BusinessKind::ALL.get(i) {
                 self.economy.record_cover(*kind, takings, costs);
