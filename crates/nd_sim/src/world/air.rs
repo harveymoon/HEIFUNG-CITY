@@ -300,8 +300,9 @@ impl World {
 
     /// Off the drone at its pad: walk the rest of the way.
     fn walk_from_pad(&mut self, c: CitizenId, at: Vec2) {
-        let Some(trip) = self.citizens.get_mut(c).and_then(|x| x.transit.take()) else { return };
-        let Some(entrance) = self.building_entrance(trip.target) else {
+        // (No trip left, or nothing there any more: on the ground here.)
+        let trip = self.citizens.get_mut(c).and_then(|x| x.transit.take());
+        let Some((trip, entrance)) = trip.and_then(|t| Some((t, self.building_entrance(t.target)?))) else {
             self.strand_flyer(c, at);
             return;
         };
@@ -1649,6 +1650,7 @@ mod tests {
         w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: 0, bike: false });
         let mut stuck = w.clone();
         let mut lost = w.clone();
+        let mut tripless = w.clone();
         let mut minds = IdleMind;
         for _ in 0..60 {
             w.tick(&mut minds);
@@ -1668,6 +1670,11 @@ mod tests {
         assert!(lost.air.pad(office).is_none(), "the pad is gone");
         assert_eq!(lost.air.drones[taxi].job, Job::Home);
         assert!(!matches!(lost.citizens[rich].activity, Activity::Flying { .. }), "set down when the pad went away");
+
+        // Landed with no trip left to finish: off the drone all the same.
+        tripless.citizens[rich].transit = None;
+        tripless.walk_from_pad(rich, pad.pos);
+        assert!(!matches!(tripless.citizens[rich].activity, Activity::Flying { .. }), "set down with no trip");
     }
 
     /// [r4] (K28) Flights are given their landing slot before they leave:
