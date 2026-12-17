@@ -1,8 +1,8 @@
 //! Embeds the HEIFUNG://CITY icon and version details (product name, file
 //! description, version) in the Windows exe, so Explorer, the taskbar and the
 //! file's Properties show them before the game sets its window icon, and the
-//! manifest ([`MANIFEST`]). Where no resource compiler is available the build
-//! goes on without them.
+//! manifest ([`MANIFEST`]). Without a resource compiler the build stops: an exe
+//! without the manifest plays, but slower.
 
 /// [r38-load] The game runs on Windows' segment heap. On the default heap,
 /// what a load leaves behind scatters every later copy of the city through
@@ -33,9 +33,7 @@ fn main() {
     let shown = |p: std::path::PathBuf| p.canonicalize().unwrap_or(p).display().to_string().replace(std::path::MAIN_SEPARATOR, "/").trim_start_matches("//?/").to_string();
     // (24: RT_MANIFEST.)
     std::fs::write(&rc, format!("1 ICON \"{}\"\n1 24 \"{}\"\n{}", shown(ico), shown(xml), version_info())).expect("write icon.rc");
-    if let Err(e) = embed_resource::compile(&rc, embed_resource::NONE).manifest_optional() {
-        println!("cargo:warning=exe icon not embedded: {e}");
-    }
+    embed_resource::compile(&rc, embed_resource::NONE).manifest_required().expect("a resource compiler (rc.exe of the Windows SDK) to embed the icon and the manifest");
 }
 
 /// The VERSIONINFO block: the game's name as the player sees it (the crate
