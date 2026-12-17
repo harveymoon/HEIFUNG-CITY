@@ -1166,6 +1166,11 @@ impl Building {
         if let Some(n) = self.business.as_ref().filter(|z| z.kind == crate::market::BusinessKind::Contractor).map(|z| z.crews).filter(|n| *n > 0) {
             self.jobs = n * crate::builders::CREW_SIZE;
         }
+        // [r39-hunt] (BH-10) A cab company's are its drivers' shifts: its
+        // yard has no floors, and a recount left it with none.
+        if self.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::TaxiCompany) {
+            self.jobs = crate::taxi::COMPANY_JOBS;
+        }
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
             Tier::High => (homes + jobs) / 2 + 2,

@@ -60,6 +60,22 @@ fn assert_cabs_have_a_place(w: &World) {
     }
 }
 
+/// [r39-hunt] (BH-10) A cab company keeps its drivers' posts when its
+/// building is counted again, and a save where they were lost gets them back.
+#[test]
+fn a_cab_company_keeps_its_posts() {
+    let (mut w, _) = town();
+    let lot = yard_lot(&w);
+    let company = w.build_taxi_company(lot, "Test Cabs".into()).expect("company opens");
+    finish_all(&mut w);
+    w.buildings[company].recompute_capacity();
+    assert_eq!(w.buildings[company].jobs, taxi::COMPANY_JOBS);
+    w.buildings[company].jobs = 0;
+    w.version = 27;
+    let back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+    assert_eq!(back.buildings[company].jobs, taxi::COMPANY_JOBS);
+}
+
 #[test]
 fn a_rider_hails_a_cab_rides_it_and_pays_the_company() {
     let (mut w, shop) = town();

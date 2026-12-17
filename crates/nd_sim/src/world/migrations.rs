@@ -78,6 +78,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     // [r39-hunt]
     Migration { version: 26, name: "visitors counted again", stage: Stage::Data, run: World::migrate_visitor_counts },
     Migration { version: 27, name: "staff lists name who works there", stage: Stage::Data, run: World::migrate_staff_lists },
+    Migration { version: 28, name: "cab companies have posts", stage: Stage::Data, run: World::migrate_cab_posts },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -361,6 +362,16 @@ impl World {
                 if let Some(b) = self.buildings.get_mut(at) {
                     b.enter_visit();
                 }
+            }
+        }
+    }
+
+    /// [r39-hunt] (BH-10) A recount took a cab company's posts away (its
+    /// yard has no floors); its drivers stayed on without one.
+    fn migrate_cab_posts(&mut self) {
+        for b in self.buildings.values_mut() {
+            if b.business().is_some_and(|z| z.kind == crate::market::BusinessKind::TaxiCompany) {
+                b.recompute_capacity();
             }
         }
     }
