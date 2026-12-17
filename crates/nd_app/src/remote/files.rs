@@ -213,5 +213,5 @@ pub(super) fn loaded(message: String, cmd: &Value, ctx: &mut Ctx) -> Result<Valu
         let kept: Vec<_> = r.ring_kept.iter().map(|k| json!({ "road": k.way.0, "name": k.name, "drawn": [k.drawn.x, k.drawn.y], "built": [k.built.x, k.built.y], "rings_crossed": k.rings_crossed, "project": k.project, "line": k.line() })).collect();
         json!({ "from_version": r.from_version, "migrations": r.migrations, "relay": r.relay.as_ref().map(|x| x.line()), "ring_kept": kept })
     });
-    Ok(json!({ "message": message, "day": ctx.sim.world.clock.day() + 1, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "city": super::identity::identity_json(&ctx.sim.world), "load_report": report }))
+    Ok(json!({ "message": message, "edit_tick": ctx.sim.world.clock.tick, "day": ctx.sim.world.clock.day() + 1, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "city": super::identity::identity_json(&ctx.sim.world), "load_report": report }))
 }
