@@ -156,10 +156,10 @@ mod units;
 use bevy::prelude::*;
 
 use crate::sim::SimSet;
-use dispatch::remote_commands;
+use dispatch::{remote_commands, requests, Held};
 use events::{log_events, record_history, EventLog};
 use history::History;
-use server::{inbox_waiting, serve};
+use server::serve;
 use window::WindowRequests;
 
 pub use inspect::{selected_detail, selection_json_brief};
@@ -189,10 +189,11 @@ impl Plugin for RemotePlugin {
             }
         }
         app.insert_resource(inbox)
+            .init_resource::<Held>()
             .init_resource::<EventLog>()
             .init_resource::<History>()
             .init_resource::<WindowRequests>()
-            .add_systems(Update, remote_commands.run_if(inbox_waiting).in_set(SimSet::Input).before(crate::tools::tool_input).before(crate::city_reset::on_city_replaced))
+            .add_systems(Update, remote_commands.run_if(requests).in_set(SimSet::Input).before(crate::tools::tool_input).before(crate::city_reset::on_city_replaced))
             .add_systems(Update, (log_events, record_history).in_set(SimSet::Sync))
             // Before the panel draws, so a request shows the same frame.
             .add_systems(bevy_egui::EguiPrimaryContextPass, window::apply_window_requests.before(crate::ui::side_panel));

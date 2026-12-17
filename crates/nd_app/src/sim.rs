@@ -59,6 +59,10 @@ pub struct Sim {
     /// stand still: after [`EDIT_STREAK`] such frames the ticks run in the
     /// frame, as before the thread, until the writes stop.
     pub edit_streak: u32,
+    /// [r38-load] The clock stands still, paused or not: a save is being
+    /// read, or a new city drawn for the first time under the loading card
+    /// (`render::first_build`, its one writer).
+    pub held: bool,
     edits_seen: u64,
     /// Events produced since the previous frame.
     pub events: Vec<SimEvent>,
@@ -227,6 +231,7 @@ impl Sim {
             player_car: None,
             threaded: std::env::var("ND_SIM_THREAD").map_or(true, |v| v != "0"),
             edit_streak: 0,
+            held: false,
             edits_seen: 0,
             events: Vec::new(),
             full_rebuild: true,
@@ -458,28 +463,13 @@ impl Sim {
         w.buildings.is_empty() && !w.has_project() && w.master.gestures.len() <= self.start_gestures
     }
 
-    pub fn load(&mut self, path: &str) -> Result<(), String> {
-        crate::crash::note_io("loading", Path::new(path));
-        // [saves] Compressed or plain RON (saves from before compression).
-        let t = std::time::Instant::now();
-        // [r16-crash] A panic reading it or settling it after (a damaged
-        // or hand-edited save) is the load failing: the city running stays.
-        let world = crate::crash::contain_logged("loading a save", || World::read_save(path)).map_err(|m| format!("the save could not be read ({m})")).and_then(|r| r)?;
-        // [r16-speed] What a load costs on the frame, beside what the
-        // renderers' rebuild costs on the next (`frame_stats`).
-        bevy::log::info!("load: {path} read, parsed and set up in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
-        let mut world = world;
-        // [r25-site] A city on a real site carries the site file: damaged,
-        // the load fails rather than showing bare ground.
-        world.landscape.check_site().map_err(|e| format!("the save's real-site ground could not be read ({e})"))?;
-        // [bike-parking] `ND_BIKE_PARKING=0`: bike parking off (every bike
-        // to hand, no racks), for before/after comparisons.
-        world.vehicles.bikes.disabled = std::env::var("ND_BIKE_PARKING").is_ok_and(|v| v == "0");
+    /// [r38-load] Put a city read by [`read_city`] on screen in place of
+    /// the one running.
+    pub fn take_city(&mut self, world: World, path: &Path) {
         self.world.replace(world);
-        crate::crash::note_io("loaded", Path::new(path));
+        crate::crash::note_io("loaded", path);
         self.city_replaced();
         self.mark_saved();
-        Ok(())
     }
 
     /// A different city now runs: renderers rebuild, and anything keyed by
@@ -716,6 +706,24 @@ pub fn write_atomic_with(path: &Path, fill: impl FnOnce(&mut std::io::BufWriter<
     result
 }
 
+/// [r38-load] Read a save, parse it and set the city up (compressed or plain
+/// RON), off the frame: `ui::saves::start_load` runs it on a thread. A panic
+/// in it (a damaged or hand-edited save) is the load failing.
+pub fn read_city(path: &Path) -> Result<World, String> {
+    crate::crash::note_io("loading", path);
+    let t = std::time::Instant::now();
+    let shown = path.display().to_string();
+    let mut world = crate::crash::contain_logged("loading a save", || World::read_save(&shown)).map_err(|m| format!("the save could not be read ({m})")).and_then(|r| r)?;
+    // [r25-site] A city on a real site carries the site file: damaged, the
+    // load fails rather than showing bare ground.
+    world.landscape.check_site().map_err(|e| format!("the save's real-site ground could not be read ({e})"))?;
+    // [bike-parking] `ND_BIKE_PARKING=0`: bike parking off (every bike to
+    // hand, no racks), for before/after comparisons.
+    world.vehicles.bikes.disabled = std::env::var("ND_BIKE_PARKING").is_ok_and(|v| v == "0");
+    bevy::log::info!("load: {shown} read, parsed and set up in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
+    Ok(world)
+}
+
 pub struct SimPlugin;
 
 impl Plugin for SimPlugin {
@@ -780,7 +788,8 @@ fn sim_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut flags: ResMut<UiFlags>, mode
 }
 
 fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>) {
-    sim.advance(time.delta_secs());
+    let dt = if sim.held { 0.0 } else { time.delta_secs() };
+    sim.advance(dt);
 }
 
 /// [r19-port2] The point of segment `a`-`b` closest to `p`.

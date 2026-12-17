@@ -459,6 +459,20 @@ fn the_merchant_restocks_and_sells_to_builders_and_residents() {
     assert_eq!(found.map(|f| f.0), Some(merchant));
 }
 
+/// [r38-load] What a merchant takes between midnight and its own books a few
+/// minutes later is in the builders' books too.
+#[test]
+fn a_merchants_takings_reach_the_days_books_whole() {
+    let mut w = town();
+    let merchant = open(&mut w, LandUse::Commercial, BusinessKind::BuildersMerchant, 4);
+    let sell = |w: &mut World, x: f32| w.buildings[merchant].business_mut().unwrap().revenue_today += x;
+    sell(&mut w, 100.0);
+    w.builders_daily();
+    sell(&mut w, 20.0);
+    w.daily_businesses();
+    assert_eq!(w.builders.yesterday().unwrap().merchant_takings, 120.0);
+}
+
 #[test]
 fn a_builder_with_no_work_goes_bust_and_its_job_is_let_again() {
     let mut w = town();

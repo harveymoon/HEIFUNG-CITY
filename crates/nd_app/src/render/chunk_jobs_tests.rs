@@ -1,6 +1,7 @@
 //! [r10-chunk-hitch] Building chunk layers and jobs.
 
 use super::*;
+use bevy::tasks::AsyncComputeTaskPool;
 use crate::render::buildings::changed_layers;
 
 /// The demo district built out: every empty zoned lot built on, most

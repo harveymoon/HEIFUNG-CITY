@@ -14,7 +14,8 @@
 //! ties to the lower id.
 
 use super::*;
-use crate::parking_market::{light_cell_of, LIGHT_CELL};
+use crate::hash::mix;
+use crate::parking_market::{light_cell_of, AlleyTrial, Verdict, LIGHT_CELL};
 use crate::vehicle::{ParkKind, ParkSpot};
 
 /// A driver who parked further than this from where they were going missed.
@@ -27,8 +28,7 @@ pub const BACK_LOTS_PER_DAY: usize = 4;
 /// most (each look scans the plots round it), whether or not they buy.
 pub const BACK_LOT_LOOKS_PER_NIGHT: usize = 16;
 /// [r19-fix4] (NR3) Alleys tried in a night, at most: each trial is a
-/// copy of the whole city and two rebuilds of its roads (`cut_alley`),
-/// about 2.4 s on Harvey's day-82 city. A building whose alley waits
+/// rebuild of a copy of the whole city (`alley_fits`). A building whose alley waits
 /// keeps its misses and tries another night.
 pub const ALLEY_TRIALS_PER_NIGHT: usize = 1;
 /// A plot smaller than this makes no car park, m².
@@ -43,6 +43,10 @@ pub const LIGHT_NO_CAR_PARKS: f32 = 0.6;
 /// (`World::buy_back_lots`): in the quiet of the night, clear of midnight's
 /// work and of the hourly jobs.
 pub const BACK_LOTS_MINUTE: u64 = 3 * 60 + 46;
+/// [r38-load] When the night's alley trial, begun at [`BACK_LOTS_MINUTE`], is
+/// read: time enough at any speed for its thread to be done (most of a
+/// second on a city of 27,000), so the tick does not wait.
+pub const ALLEY_MINUTE: u64 = 4 * 60 + 8;
 
 impl World {
     /// [r18-parking] A car just parked at `spot` (`tries` rounds of the
@@ -109,13 +113,15 @@ impl World {
     /// [r33-play] Run at [`BACK_LOTS_MINUTE`] (from the day's misses rolled at
     /// midnight): on a night with an alley trial it was ~600 ms of DC2's
     /// 1.3 s midnight tick, on top of the rest of the day's work.
+    /// [r38-load] An alley trial runs on a thread of its own from here, and
+    /// is answered at [`ALLEY_MINUTE`] (`end_alley_trial`).
     pub(super) fn buy_back_lots(&mut self) {
         let mut want: Vec<(BuildingId, f32)> = self.vehicles.market.missed_at.iter().filter(|(_, m)| **m >= BACK_LOT_MISSES).map(|(b, m)| (*b, *m)).collect();
         want.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut bought = 0;
         // [r19-fix4] (NR3) Failed tries count too: a night once ran a trial
         // alley (a copy of the city) for every building wanting one.
-        let mut budget = BackLotBudget { looks: BACK_LOT_LOOKS_PER_NIGHT, alleys: ALLEY_TRIALS_PER_NIGHT };
+        let mut budget = BackLotBudget { looks: BACK_LOT_LOOKS_PER_NIGHT, alleys: AlleyBudget::Tonight(ALLEY_TRIALS_PER_NIGHT) };
         for (bid, _) in want {
             if bought >= BACK_LOTS_PER_DAY || budget.looks == 0 {
                 break;
@@ -124,6 +130,33 @@ impl World {
                 bought += 1;
             }
         }
+    }
+
+    /// [r38-load] The night's alley trial answered: if it fits (and the
+    /// ground about it lies as it did), it is cut and the car park bought; if
+    /// not, the misses build up again first.
+    pub(super) fn end_alley_trial(&mut self) {
+        let Some(t) = self.vehicles.market.trial.take() else { return };
+        if !t.fits.wait() {
+            self.vehicles.market.stats.alleys_refused_total += 1;
+            self.vehicles.market.missed_at.remove(&t.owner);
+            return;
+        }
+        self.buy_back_lot_within(t.owner, &mut BackLotBudget { looks: 1, alleys: AlleyBudget::Tried(t) });
+    }
+
+    /// [r38-load] How the ground about `at` lies: every plot near by, its
+    /// outline and what stands on it, and the city's plan.
+    fn ground_about(&self, at: Vec2) -> u64 {
+        let mut h = mix(self.plan_version, self.roads.alive_segments().count() as u64);
+        for (id, l) in self.lots.iter().filter(|(_, l)| l.center.distance(at) < 250.0) {
+            h = mix(h, slotmap::Key::data(&id).as_ffi());
+            h = mix(h, l.building.map_or(0, |b| slotmap::Key::data(&b).as_ffi()));
+            for p in &l.polygon {
+                h = mix(h, (p.x.to_bits() as u64) << 32 | p.y.to_bits() as u64);
+            }
+        }
+        h
     }
 
     /// [r18-parking] The plot `bid` would make its car park: touching its
@@ -197,7 +230,7 @@ impl World {
     /// rest, as for any plot it buys); a landlord's from out of town. When
     /// the plot has no street, an alley is cut to it (`cut_alley`).
     pub fn buy_back_lot(&mut self, bid: BuildingId) -> Option<BuildingId> {
-        self.buy_back_lot_within(bid, &mut BackLotBudget { looks: usize::MAX, alleys: usize::MAX })
+        self.buy_back_lot_within(bid, &mut BackLotBudget { looks: usize::MAX, alleys: AlleyBudget::Now })
     }
 
     /// [r19-fix4] (NR3) [`World::buy_back_lot`] within the night's
@@ -221,14 +254,32 @@ impl World {
         // re-cut along it), then the car park on what the plot became.
         let landlocked = self.lots[lot_id].landlocked;
         if landlocked {
-            // [r19-fix4] (NR3) No trials left tonight: another night (the
-            // misses kept).
-            if budget.alleys == 0 {
-                return None;
-            }
-            budget.alleys -= 1;
             let at = self.lots[lot_id].center;
-            if !self.cut_alley(bid, lot_id) || !self.buildings.contains_key(bid) {
+            let about = self.ground_about(at);
+            let cut = match &mut budget.alleys {
+                // [r19-fix4] (NR3) No trials left tonight: another night (the
+                // misses kept).
+                AlleyBudget::Tonight(0) => return None,
+                AlleyBudget::Tonight(n) => {
+                    let Some((way, line)) = self.alley_line(bid, lot_id) else {
+                        // No way to lay one: as an alley that does not fit,
+                        // and the night's trial is left for the next buyer.
+                        self.vehicles.market.missed_at.remove(&bid);
+                        return None;
+                    };
+                    *n -= 1;
+                    let copy = crate::prof!("alley.keep", self.exact_copy());
+                    let tried = line.clone();
+                    let fits = Verdict::ask(move || copy.alley_fits(bid, lot_id, way, &tried));
+                    self.vehicles.market.trial = Some(AlleyTrial { owner: bid, line, about, fits });
+                    return None;
+                }
+                // The ground moved since: another night.
+                AlleyBudget::Tried(t) if t.about != about || self.alley_line(bid, lot_id).is_none_or(|(_, line)| line != t.line) => return None,
+                AlleyBudget::Tried(_) => self.cut_tried_alley(bid, lot_id),
+                AlleyBudget::Now => self.cut_alley(bid, lot_id),
+            };
+            if !cut || !self.buildings.contains_key(bid) {
                 // Not again tomorrow (each try is a trial rebuild): the
                 // misses build up again first.
                 self.vehicles.market.missed_at.remove(&bid);
@@ -452,11 +503,22 @@ impl World {
     /// pulled down); into the plot a little way, so the plot fronts it. A
     /// real road: cars route on it. Built as a road gesture (the plan holds
     /// it, as if the player had drawn it). The owner's plot may be re-cut
-    /// along it; the owner stays. False if it could not be built.
+    /// along it; the owner stays. Tried first (`alley_fits`). False if it
+    /// could not be built.
     pub(super) fn cut_alley(&mut self, owner: BuildingId, plot: LotId) -> bool {
-        let Some(way) = self.alley_way(owner, plot) else { return false };
-        let Some(seg) = self.building_lot(owner).and_then(|l| l.car_segment) else { return false };
-        let Some((to, poly)) = self.lots.get(plot).map(|l| (l.center, l.polygon.clone())) else { return false };
+        let Some((way, line)) = self.alley_line(owner, plot) else { return false };
+        if !self.exact_copy().alley_fits(owner, plot, way, &line) {
+            self.vehicles.market.stats.alleys_refused_total += 1;
+            return false;
+        }
+        self.cut_tried_alley(owner, plot)
+    }
+
+    /// Where `owner`'s alley to `plot` runs, and its middle line.
+    fn alley_line(&self, owner: BuildingId, plot: LotId) -> Option<(AlleyWay, Vec<Vec2>)> {
+        let way = self.alley_way(owner, plot)?;
+        let seg = self.building_lot(owner)?.car_segment?;
+        let (to, poly) = self.lots.get(plot).map(|l| (l.center, &l.polygon))?;
         let (front, back, street) = match way {
             AlleyWay::Own(f, b, inward) => (f + inward * alley_inset(), b + inward * alley_inset(), seg),
             AlleyWay::NextDoor(n) => {
@@ -469,45 +531,44 @@ impl World {
         // Into the plot a little way, so the plot fronts it.
         let edge = (0..poly.len()).map(|i| crate::geom::project_on_segment(back, poly[i], poly[(i + 1) % poly.len()]).1).min_by(|a, b| a.distance(back).total_cmp(&b.distance(back))).unwrap_or(back);
         let entry = edge + (to - edge).normalize_or_zero() * ALLEY_INTO_PLOT.min(edge.distance(to));
-        let pts = if back.distance(entry) > 6.0 { vec![start, back, entry] } else { vec![start, entry] };
-        // A trial first: a new street re-cuts the plots along both its
-        // sides, and an alley that would take anyone else's building (or
-        // set the owner rebuilding) is not cut. On Harvey's save the first
-        // alleys pulled whole blocks down.
-        // [r19-midnight] The trial runs on the city itself, kept aside first
-        // (an exact copy, on four threads) and put back after: the plot next
-        // door cleared and the alley laid only as far as the lots and
-        // buildings (`add_road_unchecked`, trial). It used to be a whole copy
-        // of the city with the alley laid in full on it (`add_road`: the
-        // project check's own copy and trial rebuild, then the rebuild, the
-        // ground, the walks, the lanes), then the same again for real: ~2.3 s
-        // of a 2.6 s midnight on Harvey's day-82 city. The check is the
-        // project check's own (a structure of the city's taken is a building
-        // lost; a column with no room is a gap on the alley), so a refused
-        // alley leaves the city exactly as before, and a cut one is built
-        // just as before.
+        Some((way, if back.distance(entry) > 6.0 { vec![start, back, entry] } else { vec![start, entry] }))
+    }
+
+    /// The trial of an alley, on a copy of the city (used up): a new street
+    /// re-cuts the plots along both its sides, and an alley that would take
+    /// anyone else's building (or set the owner rebuilding) is not cut. On
+    /// Harvey's save the first alleys pulled whole blocks down.
+    /// [r19-midnight] The plot next door is cleared and the alley laid only
+    /// as far as the lots and buildings (`add_road_unchecked`, trial). The
+    /// check is the project check's own (a structure of the city's taken is a
+    /// building lost; a column with no room is a gap on the alley).
+    fn alley_fits(mut self, owner: BuildingId, plot: LotId, way: AlleyWay, pts: &[Vec2]) -> bool {
+        let to = self.lots[plot].center;
         let next_door = match way {
             AlleyWay::NextDoor(n) => self.lots[n].building,
             AlleyWay::Own(..) => None,
         };
-        let before = crate::prof!("alley.keep", self.exact_copy());
+        let gaps_before = self.pillar_gaps.clone();
+        let outlines: HashMap<LotId, Vec<Vec2>> = self.lots.iter().map(|(id, l)| (id, l.polygon.clone())).collect();
+        let standing: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
         self.clear_for_alley(owner, way);
         self.vehicles.market.keep_through_works.insert(owner);
-        crate::prof!("alley.trial", self.add_road_unchecked(&pts, 1, 1, true));
-        let gap = self.pillar_gaps.iter().any(|g| Self::gap_touches(g, &[&pts[..]]) && !before.pillar_gaps.iter().any(|o| o.a.distance(g.a) < 3.0 && o.b.distance(g.b) < 3.0));
+        crate::prof!("alley.trial", self.add_road_unchecked(pts, 1, 1, true));
+        let gap = self.pillar_gaps.iter().any(|g| Self::gap_touches(g, &[pts]) && !gaps_before.iter().any(|o| o.a.distance(g.a) < 3.0 && o.b.distance(g.b) < 3.0));
         // [r25-keep] (PT30-13) Neighbours' lots are held through road works
         // now: an alley that would cut a strip off one is not cut either.
-        let strip = self.lots.iter().any(|(id, l)| l.building.is_some_and(|b| Some(b) != next_door && !self.vehicles.market.keep_through_works.contains(&b)) && before.lots.get(id).is_some_and(|o| o.polygon != l.polygon));
-        let lost = gap || strip || before.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| self.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()));
+        let strip = self.lots.iter().any(|(id, l)| l.building.is_some_and(|b| Some(b) != next_door && !self.vehicles.market.keep_through_works.contains(&b)) && outlines.get(&id).is_some_and(|o| *o != l.polygon));
+        let lost = gap || strip || standing.into_iter().any(|id| self.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()));
         // And the plot, re-cut along the alley, must still hold a car park
         // (else the alley would lead to nothing).
-        let takes_others = lost || self.recut_car_park_lot(to).is_none_or(|l| crate::parking_layout::surface_capacity(&self.lots[l]) < 4);
-        let tried = std::mem::replace(self, before);
-        drop_elsewhere(tried);
-        if takes_others {
-            self.vehicles.market.stats.alleys_refused_total += 1;
-            return false;
-        }
+        let fits = !lost && self.recut_car_park_lot(to).is_some_and(|l| crate::parking_layout::surface_capacity(&self.lots[l]) >= 4);
+        drop_elsewhere(self);
+        fits
+    }
+
+    /// Cut an alley its trial found to fit.
+    fn cut_tried_alley(&mut self, owner: BuildingId, plot: LotId) -> bool {
+        let Some((way, pts)) = self.alley_line(owner, plot) else { return false };
         // [r19-fix4] (NR7) Paid for only once the alley is built (below):
         // the road needs the plot clear first, but an owner whose alley
         // does not build pays nothing (the trial, run the same way, makes
@@ -554,10 +615,21 @@ fn drop_elsewhere(w: World) {
 
 /// [r19-fix4] (NR3) What a night's back-lot buying may still spend:
 /// buildings that may look for a plot, and alley trials.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct BackLotBudget {
     pub looks: usize,
-    pub alleys: usize,
+    pub alleys: AlleyBudget,
+}
+
+/// [r38-load] How a buyer whose plot needs an alley gets it.
+#[derive(Debug)]
+pub(super) enum AlleyBudget {
+    /// Tried off the tick, this many more tonight.
+    Tonight(usize),
+    /// This one has been tried, and fits.
+    Tried(AlleyTrial),
+    /// Tried and cut at once (asked for by hand).
+    Now,
 }
 
 /// [r18-parking] Parking demand in a line, for the Demand window and the

@@ -1220,12 +1220,22 @@ pub struct Vehicles {
     /// trips as the run that never stopped would.
     #[serde(default)]
     pub eta: EtaCache,
-    /// [r19-midnight] The road ends cars come in from for `route_from_edge`
-    /// (highway entries; far road ends), for the (tick, roads version, lots
-    /// version, zones) they were found for: the same for every car bought
-    /// in one tick.
+    /// [r19-midnight] The road ends cars come in and leave by this tick.
     #[serde(skip)]
-    pub edge_ends: Option<((u64, u64, u64, usize), Vec<(crate::roads::NodeId, crate::roads::SegmentId)>, Vec<(crate::roads::NodeId, crate::roads::SegmentId)>)>,
+    pub edge_ends: Option<EdgeEnds>,
+}
+
+/// [r19-midnight] The city's ways in and out at the map's edge: the same
+/// for every car that comes or goes in one tick.
+#[derive(Clone, Debug)]
+pub struct EdgeEnds {
+    /// The tick, roads version, lots version and zones they were found for.
+    pub key: (u64, u64, u64, usize),
+    /// The highway's carriageways onto the map, and off it.
+    pub ways_in: Vec<(crate::roads::NodeId, crate::roads::SegmentId)>,
+    pub ways_out: Vec<(crate::roads::NodeId, crate::roads::SegmentId)>,
+    /// The far ends of the city's own roads.
+    pub leaves: Vec<(crate::roads::NodeId, crate::roads::SegmentId)>,
 }
 
 /// [r26-traffic] The two 100 m cells an ETA is kept for: where the car

@@ -296,7 +296,7 @@ pub(super) fn sync_scatter(
         h.finish()
     };
     let lots_key = w.wild_lots_key();
-    let redo_all = assets.palette_changed || sim.full_rebuild;
+    let redo_all = assets.palette_changed || super::first_build::fresh(&sim, super::first_build::Turn::Scatter);
     let rescatter = redo_all || state.scatter_signature != Some(signature);
     let replace = redo_all || forest.place_sig != Some(place_sig);
     if !rescatter && !replace && forest.lots_key == Some(lots_key) && newly_lost.is_empty() {
@@ -883,30 +883,17 @@ fn spawn_forest(
     let mut todo_groups: Vec<(i32, i32)> = group_tiles.keys().copied().filter(|g| !kept_groups.contains(g)).collect();
     todo_groups.sort_unstable();
     // Build the tiles' meshes (and the changed groups' far meshes) on a few threads.
-    type Built = Vec<((i32, i32), (Geometry, PlantCenters))>;
-    type BuiltGroups = Vec<((i32, i32), (Geometry, PlantCenters))>;
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 6);
-    let build = |keys: &[(i32, i32)]| -> Built {
-        // [r36-trees] The near trees are instances (below); a tile's far
-        // silhouettes are merged here.
-        keys.iter().map(|k| (*k, draw_plants(tiles[k].iter(), palette.snow, |g, s| draw_tree_far(g, palette, s)))).collect()
+    // [r38-load] The meshes too (their tangents were made one after another
+    // on the frame).
+    let far_meshes = |spots: &mut dyn Iterator<Item = &TreeSpot>| -> Vec<(Surface, Mesh, u32)> {
+        let (far, far_c) = draw_plants(spots, palette.snow, |g, s| draw_tree_far(g, palette, s));
+        geometry_layers(&far).map(|(lod, s, data)| (s, forest_mesh(data, s == Surface::Leaves, far_c.get(&(lod, s))), (data.indices.len() / 3) as u32)).collect()
     };
-    let build_groups = |keys: &[(i32, i32)]| -> BuiltGroups {
-        keys.iter().map(|g| (*g, draw_plants(group_tiles[g].iter().flat_map(|k| tiles[k].iter()), palette.snow, |g, s| draw_tree_far(g, palette, s)))).collect()
-    };
-    let (built, built_groups): (Built, BuiltGroups) = if todo.len() < 4 || threads == 1 {
-        (build(&todo), build_groups(&todo_groups))
-    } else {
-        let per = todo.len().div_ceil(threads);
-        let per_g = todo_groups.len().div_ceil(threads).max(1);
-        std::thread::scope(|sc| {
-            let parts: Vec<_> = todo.chunks(per).map(|c| sc.spawn(move || build(c))).collect();
-            let gparts: Vec<_> = todo_groups.chunks(per_g).map(|c| sc.spawn(move || build_groups(c))).collect();
-            (parts.into_iter().flat_map(|h| h.join().expect("forest tiles")).collect(), gparts.into_iter().flat_map(|h| h.join().expect("forest groups")).collect())
-        })
-    };
-    for (key, (far, far_c)) in &built {
-        let tag = |part: ForestPart, data: &MeshData| ForestTile { key: *key, hash: hashes[key], part, tris: (data.indices.len() / 3) as u32 };
+    // [r36-trees] The near trees are instances (below); a tile's far
+    // silhouettes are merged here.
+    let built = super::mesh_util::par_map(&todo, 4, |k| far_meshes(&mut tiles[k].iter()));
+    let built_groups = super::mesh_util::par_map(&todo_groups, 4, |g| far_meshes(&mut group_tiles[g].iter().flat_map(|k| tiles[k].iter())));
+    for (key, far) in todo.iter().zip(built) {
         // [r36-trees] The near trees: each an instance of one of the
         // species' models, spawned by `forest_lod` while the tile is near.
         let trees: Vec<TreeInst> = tiles[key]
@@ -918,14 +905,15 @@ fn spawn_forest(
             })
             .collect();
         commands.spawn((Transform::IDENTITY, Visibility::Hidden, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Near, tris: 0 }, NearTrees(trees)));
-        for (lod, s, data) in geometry_layers(far) {
-            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, s == Surface::Leaves, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(ForestPart::Far, data), Visibility::Hidden, NotShadowCaster));
+        for (s, mesh, tris) in far {
+            let tag = ForestTile { key: *key, hash: hashes[key], part: ForestPart::Far, tris };
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Hidden, NotShadowCaster));
         }
     }
-    for (g, (far, far_c)) in &built_groups {
-        for (lod, s, data) in geometry_layers(far) {
-            let tag = ForestTile { key: *g, hash: group_hashes[g], part: ForestPart::Group, tris: (data.indices.len() / 3) as u32 };
-            commands.spawn((Mesh3d(meshes.add(forest_mesh(data, s == Surface::Leaves, far_c.get(&(lod, s))))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Inherited, NotShadowCaster));
+    for (g, far) in todo_groups.iter().zip(built_groups) {
+        for (s, mesh, tris) in far {
+            let tag = ForestTile { key: *g, hash: group_hashes[g], part: ForestPart::Group, tris };
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Inherited, NotShadowCaster));
         }
     }
     // Triangles: an estimate from the plants (the kept tiles are not rebuilt).

@@ -186,6 +186,9 @@ impl World {
             bz.days_open = bz.days_open.saturating_add(1);
             let spent = bz.spend_today;
             bz.close_books(revenue, spent);
+            if kind == BusinessKind::BuildersMerchant {
+                self.builders.note_merchant_takings(revenue);
+            }
             bz.revenue_today = 0.0;
             bz.spend_today = 0.0;
             if bz.money < -300.0 && !publicly_funded {
@@ -211,6 +214,7 @@ impl World {
                 }
                 self.economy.market.closed_total += 1;
                 self.note_business_closed(kind);
+                self.cool_down(kind);
                 self.events.push(SimEvent::BusinessClosed(bid));
                 self.events.push(SimEvent::BuildingChanged(bid));
             }
@@ -237,15 +241,6 @@ impl World {
             // [pt-growth] Shut a week: the lot changes hands.
             self.tag_demolition(bid, crate::buildings::DemolitionReason::Abandoned);
         }
-        self.economy.market.deals_today = 0;
-        self.economy.market.imports_today = 0.0;
-        self.economy.market.exports_today = 0.0;
-        self.economy.market.meals_sold_today = 0;
-        self.economy.market.grocery_imports_today = 0.0;
-        self.economy.market.turned_away_today = 0;
-        self.economy.market.leisure.roll();
-        self.economy.market.food.roll();
-        self.economy.market.lunch_walked.clear();
         self.wages_paid.clear();
     }
 

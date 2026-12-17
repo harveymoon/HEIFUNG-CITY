@@ -163,8 +163,7 @@ impl World {
         self.district_policies_of(bid).map_or(1.0, |(_, p)| (1.0 - LEVY_FILTERS * p.pollution_levy).clamp(0.3, 1.0))
     }
 
-    /// [stories] The day's district work, at midnight after the businesses
-    /// and households settled: late licences on the venues, the noise on
+    /// [stories] The day's district work, at midnight: late licences on the venues, the noise on
     /// the neighbours, heritage grants to the owners. (The books roll with
     /// the ledger's day, `daily_update`.)
     pub(super) fn daily_stories(&mut self) {

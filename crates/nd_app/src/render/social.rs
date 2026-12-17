@@ -181,13 +181,47 @@ fn social_key(w: &World) -> u64 {
 #[allow(clippy::type_complexity)]
 pub(super) fn social_items(w: &World, styles: &StyleBook, kit: super::buildings::Kit, changed: &HashSet<BuildingId>, facades: &mut HashMap<u64, Option<Paint>>) -> (Vec<(ChunkKey, u64, Source)>, HashSet<BuildingId>, HashSet<ChunkKey>) {
     let s = &w.social;
+    let tag_of = |m: &nd_sim::social::Mural| s.group(m.group).map(|g| crew_tag(&g.name)).unwrap_or_default();
+    let facade_key = |m: &nd_sim::social::Mural, bid: BuildingId, b: &nd_sim::Building, tag: &str| {
+        let mut h = DefaultHasher::new();
+        (m.seed, m.group, quality_band(m.quality), m.pos.x.to_bits(), m.pos.y.to_bits(), m.facing.x.to_bits(), m.facing.y.to_bits(), bid, tag).hash(&mut h);
+        (b.seed, b.floors, b.tier, b.land_use, b.demolition.is_some(), b.lot, format!("{:?}", w.lot_pad(b.lot))).hash(&mut h);
+        h.finish()
+    };
+    // [r38-load] The facades to paint (each needs its building's whole
+    // geometry) on a few threads: a load paints them all.
+    let mut asked: HashSet<u64> = HashSet::new();
+    let mut todo: Vec<(u64, &nd_sim::social::Mural, BuildingId, &nd_sim::Building, String)> = Vec::new();
+    for m in &s.murals {
+        let Some((bid, b)) = m.building.and_then(|bid| Some((bid, w.buildings.get(bid)?))).filter(|(_, b)| b.construction.is_none()) else { continue };
+        let tag = tag_of(m);
+        let fkey = facade_key(m, bid, b, &tag);
+        if (changed.contains(&bid) || !facades.contains_key(&fkey)) && asked.insert(fkey) {
+            todo.push((fkey, m, bid, b, tag));
+        }
+    }
+    if !todo.is_empty() {
+        let _p = crate::frame_stats::span("social_paint");
+        let painted = super::mesh_util::par_map(&todo, 4, |(_, m, bid, b, tag)| {
+            let geo = building_geometry(w, kit, styles, *bid)?;
+            // The lot's street edge: the mural's record stands just inside it.
+            let front = m.pos + m.facing.normalize_or_zero() * 0.9;
+            let spot = facade_spot(&geo, front, m.facing)?;
+            let (mut day, mut night) = paint_mural(&spot, m.quality, m.seed, m.group as u64, tag, kit.palette);
+            let pad = w.lot_pad(b.lot);
+            nd_procgen::terrain::raise_geometry(&mut day, pad);
+            nd_procgen::terrain::raise_geometry(&mut night, pad);
+            Some(Arc::new((day, night)))
+        });
+        facades.extend(todo.iter().map(|t| t.0).zip(painted));
+    }
     let mut used: HashSet<u64> = HashSet::new();
     let mut walls = HashSet::new();
     let mut repaint = HashSet::new();
     let mut items = Vec::new();
     for (i, m) in s.murals.iter().enumerate() {
         let crew = m.group as u64;
-        let tag = s.group(m.group).map(|g| crew_tag(&g.name)).unwrap_or_default();
+        let tag = tag_of(m);
         let cell = cell_of(m.pos);
         let on_facade = m.building.and_then(|bid| {
             let b = w.buildings.get(bid)?;
@@ -202,29 +236,9 @@ pub(super) fn social_items(w: &World, styles: &StyleBook, kit: super::buildings:
                 ("works", bid).hash(&mut h);
                 return Some((h.finish(), Arc::new((Geometry::default(), Geometry::default()))));
             }
-            let pad = w.lot_pad(b.lot);
-            let fkey = {
-                let mut h = DefaultHasher::new();
-                (m.seed, m.group, quality_band(m.quality), m.pos.x.to_bits(), m.pos.y.to_bits(), m.facing.x.to_bits(), m.facing.y.to_bits(), bid, &tag).hash(&mut h);
-                (b.seed, b.floors, b.tier, b.land_use, b.demolition.is_some(), b.lot, format!("{pad:?}")).hash(&mut h);
-                h.finish()
-            };
+            let fkey = facade_key(m, bid, b, &tag);
             used.insert(fkey);
-            if changed.contains(&bid) {
-                facades.remove(&fkey);
-            }
-            let painted = facades.entry(fkey).or_insert_with(|| {
-                let _p = crate::frame_stats::span("social_paint");
-                let geo = building_geometry(w, kit, styles, bid)?;
-                // The lot's street edge: the mural's record stands just inside it.
-                let front = m.pos + m.facing.normalize_or_zero() * 0.9;
-                let spot = facade_spot(&geo, front, m.facing)?;
-                let (mut day, mut night) = paint_mural(&spot, m.quality, m.seed, crew, &tag, kit.palette);
-                nd_procgen::terrain::raise_geometry(&mut day, pad);
-                nd_procgen::terrain::raise_geometry(&mut night, pad);
-                Some(Arc::new((day, night)))
-            });
-            painted.clone().map(|p| (fkey, p))
+            facades.get(&fkey).cloned().flatten().map(|p| (fkey, p))
         });
         match on_facade {
             Some((fkey, p)) => items.push((cell, fkey, Source::Facade(p))),
@@ -283,7 +297,8 @@ pub(super) fn sync_social(mut commands: Commands, mut meshes: ResMut<Assets<Mesh
         }
     }
     let w = &sim.world;
-    let renew = sim.full_rebuild || assets.rules_changed || assets.palette_changed;
+    let fresh = fresh(&sim, Turn::Social);
+    let renew = fresh || assets.rules_changed || assets.palette_changed;
     // [r11-adopt-frames] Cells merged on the pool: swapped in together. New
     // rules, palette or city drop what is being drawn.
     if renew {
@@ -308,7 +323,7 @@ pub(super) fn sync_social(mut commands: Commands, mut meshes: ResMut<Assets<Mesh
     state.key = Some(key);
     // A new city: the old one's cells go now. New rules or palette:
     // everything paints again (the old drawing stays till then).
-    if sim.full_rebuild {
+    if fresh {
         for (_, (_, day, night)) in state.cells.drain() {
             for e in day.into_iter().chain(night) {
                 commands.entity(e).despawn();

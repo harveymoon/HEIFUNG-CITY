@@ -377,6 +377,9 @@ fn redraw_cause(world: &World, e: &SimEvent) -> &'static str {
 /// chunks before the rest wait for the next frame (at least one is done);
 /// [r10-chunk-hitch] only when they are not built on the async pool.
 const CHUNK_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+/// [r38-load] And putting finished chunks on screen before the rest wait for
+/// the next frame (at least one is).
+const SWAP_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
 
 /// Buildings, batched per [`CHUNK`] cell: one mesh per non-empty surface per
 /// cell and layer instead of one per surface per building. A layer is
@@ -390,7 +393,8 @@ const CHUNK_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 /// on the async pool (`chunk_jobs::Job`) and swapped in when done; otherwise
 /// (`ND_SIM_THREAD=0`, a window writing the city every frame,
 /// `ND_CHUNK_JOBS=0`) on the main thread within [`CHUNK_BUDGET`] a frame.
-/// A load or a new palette draws everything at once, on every core.
+/// A new palette draws everything at once, on every core; a load starts
+/// every chunk's job at once ([r38-load] `first_build`).
 pub(super) fn sync_buildings(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -416,7 +420,10 @@ pub(super) fn sync_buildings(
         // Every building's resolved style and the older neighbours it was
         // picked against live in `Sim::styles` (`nd_procgen::buildings::
         // adjacency`), where the inspector reads them too.
-        sim.styles.clear();
+        // ([r38-load] A new city's come resolved with its ground.)
+        if !(super::first_build::active() && sim.full_rebuild && super::cell_jobs::off_thread(&sim)) {
+            sim.styles.clear();
+        }
         // [fix/review-app] Drawn heights are keyed by building id too.
         sim.building_tops.0.clear();
         // [r12-yards] And the free ground round each home.
@@ -543,8 +550,13 @@ pub(super) fn sync_buildings(
     }
     let work = sim.world.clock.work_minutes();
     let rebuilt_before = stats.chunks.rebuilt;
-    if rebuild_all {
-        // A load or a palette change draws everything now, on every core.
+    let asynchronous = super::cell_jobs::off_thread(&sim);
+    // [r38-load] A new city's first drawing: every chunk's job at once, on
+    // the first build's pool, the chunks coming in as they are done.
+    let first = super::first_build::active();
+    if rebuild_all && !(first && asynchronous) {
+        // A palette change (or a load without the sim thread) draws
+        // everything now, on every core.
         let groups = chunk_groups(&mut sim, &assets, &dirty);
         let kit = Kit::of(&assets);
         let (world, styles): (&World, &StyleBook) = (&sim.world, &sim.styles);
@@ -567,7 +579,12 @@ pub(super) fn sync_buildings(
         state.pending_chunks.extend(dirty.drain());
         // Swap in what the jobs finished, every layer of a chunk at once.
         let done: Vec<ChunkKey> = state.chunk_jobs.iter().filter(|(_, j)| j.finished()).map(|(k, _)| *k).collect();
+        let swapping = Instant::now();
         for c in done {
+            // [r38-load] The rest next frame.
+            if swapping.elapsed() > SWAP_BUDGET {
+                break;
+            }
             let Some(mut job) = state.chunk_jobs.remove(&c) else { continue };
             match job.take() {
                 Some(mut layers) => {
@@ -593,8 +610,7 @@ pub(super) fn sync_buildings(
         }
         waiting.sort_unstable_by_key(|(t, k)| (*t, k.0, k.1));
         waiting.dedup_by_key(|(_, k)| *k);
-        let asynchronous = chunk_jobs_on() && sim.threaded && sim.world.threaded() && sim.edit_streak < crate::sim::EDIT_STREAK;
-        let room = if asynchronous { MAX_JOBS.saturating_sub(state.chunk_jobs.len()) } else { usize::MAX };
+        let room = if asynchronous && !first { MAX_JOBS.saturating_sub(state.chunk_jobs.len()) } else { usize::MAX };
         let start: Vec<ChunkKey> = waiting.into_iter().map(|(_, k)| k).take(room).collect();
         if !start.is_empty() {
             let keys: HashSet<LayerKey> = state.pending_chunks.iter().copied().filter(|k| start.contains(&k.0)).collect();

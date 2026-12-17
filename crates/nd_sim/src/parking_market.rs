@@ -86,6 +86,10 @@ pub struct ParkingMarket {
     /// plot and they stay (no eminent domain for their own alley).
     #[serde(skip)]
     pub keep_through_works: std::collections::BTreeSet<BuildingId>,
+    /// [r38-load] Tonight's alley trial, on a thread of its own until its
+    /// minute comes (`World::end_alley_trial`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial: Option<AlleyTrial>,
     /// How car-light each neighbourhood is (0 to 1), by `light_cell_of`;
     /// worked out again each day, and on first use after a load.
     #[serde(skip)]
@@ -99,6 +103,62 @@ pub struct ParkingMarket {
     /// [r32-ids] Bound to its lane network (`NetBound`).
     #[serde(skip)]
     pub hunt_gates: crate::traffic::NetBound<Option<(HuntGateKey, std::collections::HashMap<crate::traffic::LaneId, Vec<(BuildingId, f32, Vec2)>>)>>,
+}
+
+/// [r38-load] An alley being tried on a copy of the city, off the tick: for
+/// whom, along what line, and how the ground about it lay
+/// (`World::ground_about`) when it was asked. The answer depends only on
+/// the city as it was then, and is read at a fixed minute, so a run is the
+/// same however long the trial takes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AlleyTrial {
+    pub owner: BuildingId,
+    pub line: Vec<crate::Vec2>,
+    pub about: u64,
+    pub fits: Verdict,
+}
+
+/// [r38-load] A yes or no worked out on another thread. Reading it waits for
+/// it; so does saving it (the save has the answer, not the question).
+#[derive(Clone, Debug, Default)]
+pub struct Verdict(std::sync::Arc<std::sync::OnceLock<bool>>);
+
+impl Verdict {
+    /// Work `f` out on a thread of its own (here, if none can start). A
+    /// panic in it is a no.
+    pub fn ask(f: impl FnOnce() -> bool + Send + 'static) -> Verdict {
+        let v = Verdict::default();
+        // (Shared, so that it is still here if the thread does not start.)
+        let (out, f) = (v.clone(), std::sync::Arc::new(std::sync::Mutex::new(Some(f))));
+        let run = move || {
+            let Some(f) = f.lock().ok().and_then(|mut f| f.take()) else { return };
+            let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(false);
+            let _ = out.0.set(yes);
+        };
+        // (A city's rebuild is deep: the stack the game gives its own thread.)
+        if std::thread::Builder::new().name("nd-alley-trial".into()).stack_size(256 << 20).spawn(run.clone()).is_err() {
+            run();
+        }
+        v
+    }
+
+    pub fn wait(&self) -> bool {
+        *self.0.wait()
+    }
+}
+
+impl Serialize for Verdict {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.wait().serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Verdict {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Verdict::default();
+        let _ = v.0.set(bool::deserialize(d)?);
+        Ok(v)
+    }
 }
 
 /// [r19-fix4] (NR5) What the hunters' gate map was built for besides its

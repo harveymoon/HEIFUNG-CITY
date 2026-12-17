@@ -183,6 +183,113 @@ fn centred(m: &MeshData) -> (MeshData, Vec3) {
     (out, c)
 }
 
+/// [r38-load] The far land built and turned into meshes, ready to spawn: each
+/// mesh with the middle it is placed at.
+pub(super) struct FarBuilt {
+    key: u64,
+    ground: Vec<Mesh>,
+    ridges: Vec<(Mesh, Vec3)>,
+    water: Vec<(Mesh, Vec3)>,
+    towns: Vec<TownBuilt>,
+    ribbons: Option<(Mesh, Vec3)>,
+    /// The lamps by square: the square's middle at the lamps' height, then
+    /// the mesh.
+    lamps: Vec<(Vec3, (Mesh, Vec3))>,
+    triangles: usize,
+}
+
+/// One town's meshes (None: nothing to draw).
+struct TownBuilt {
+    pos: SVec2,
+    ground: f32,
+    base: Option<Mesh>,
+    towers: Option<Mesh>,
+    lights: Option<Mesh>,
+    streets: Option<Mesh>,
+    glow: Option<Mesh>,
+}
+
+/// Build the far land of `w`: `tiles` its landscape's tiles (None on the
+/// flat map, or not drawn yet: nothing is built). Nothing either when it
+/// would be the one drawn for `drawn` (unless `forced`).
+pub(super) fn build_far(w: &World, pal: &nd_procgen::Palette, tiles: Option<&nd_procgen::terrain::LandscapeTiles>, drawn: Option<u64>, forced: bool) -> Option<FarBuilt> {
+    // The playable ground's edge: the landscape's tiles, or the flat map's hills.
+    let flat = w.landscape.is_flat();
+    let cfg = terrain_config(w);
+    let seam = if flat {
+        let m = nd_procgen::build_terrain(&cfg, pal);
+        Seam::from_meshes([&m], cfg.half_size, cfg.cell)
+    } else {
+        let tiles = tiles?;
+        Seam::from_meshes((0..tiles.len()).map(|t| tiles.mesh(t)), w.landscape.land_half(), 8.0)
+    };
+    let key = far_key(w, seam_hash(&seam));
+    if drawn == Some(key) && !forced {
+        return None;
+    }
+    let t0 = std::time::Instant::now();
+    let far = FarLand::new(&w.landscape);
+    let flat_h = nd_procgen::flat_height(&cfg);
+    let near = |p: SVec2| if flat { flat_h(p) } else { w.ground_height(p) };
+    let ground = horizon::far_ground(&far, &near, &seam, pal);
+    let height = |p: SVec2| near(p) + far.extra(p);
+    let mut triangles = ground.triangles();
+    let placed = |m: &MeshData| {
+        let (local, at) = centred(m);
+        (to_mesh(&local, false), at)
+    };
+    let some = |m: &MeshData| (!m.is_empty()).then(|| to_mesh(m, false));
+
+    let mut water = Vec::new();
+    if !flat {
+        for m in horizon::far_water(&far, pal).iter().filter(|m| !m.is_empty()) {
+            triangles += m.indices.len() / 3;
+            water.push(placed(m));
+        }
+    }
+    // The towns where the ways lead, and the ways on to them.
+    let ends = ways::way_ends(w);
+    let exits: Vec<SVec2> = ends.iter().map(|e| e.dir).collect();
+    let town_list = towns::place(&far, &exits, &height);
+    let mut built = Vec::with_capacity(town_list.len());
+    for t in &town_list {
+        let sk = towns::skyline(t, &|o| height(t.pos + o) - t.ground);
+        triangles += sk.triangles();
+        built.push(TownBuilt { pos: t.pos, ground: t.ground, base: some(&sk.base), towers: some(&sk.towers), lights: some(&sk.lights), streets: some(&sk.streets), glow: some(&sk.glow) });
+    }
+    let (ribbons, lamps) = ways::ways(&ends, &town_list, &height);
+    triangles += ribbons.indices.len() / 3;
+    // Lamps along the ways from the map's edge out to their ends too, and
+    // the buoys of the shipping lanes.
+    let mut lit = lamps;
+    lit.append(&near_lamps(w, &near));
+    if !flat {
+        lit.append(&ways::lane_lights(&ways::lanes(&far, &ways::lane_starts(w))));
+    }
+    triangles += lit.indices.len() / 3;
+    // [r31-faraway] (P25-3) By squares, each shaded by the fog at it.
+    let lamps = split_by_cell(&lit, LAMP_CELL)
+        .into_iter()
+        .map(|(mid, m)| {
+            let y = m.positions.iter().map(|p| p[1]).sum::<f32>() / m.positions.len().max(1) as f32;
+            (Vec3::new(mid.x, y, mid.y), placed(&m))
+        })
+        .collect();
+    info!("horizon: far landscape built in {:.0} ms, {} triangles, {} towns", t0.elapsed().as_secs_f32() * 1000.0, triangles, town_list.len());
+    Some(FarBuilt {
+        key,
+        // The far ground: opaque, fogged, casting no shadow (a 10 km mesh in
+        // every shadow cascade was the old far ground's biggest cost).
+        ground: ground.ground.iter().filter(|m| !m.is_empty()).map(|m| to_mesh(m, true)).collect(),
+        ridges: ground.ridges.iter().filter(|m| !m.is_empty()).map(placed).collect(),
+        water,
+        towns: built,
+        ribbons: (!ribbons.is_empty()).then(|| placed(&ribbons)),
+        lamps,
+        triangles,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_far(
     mut commands: Commands,
@@ -191,7 +298,7 @@ pub(super) fn sync_far(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
-    land_render: Res<LandscapeRender>,
+    mut land_render: ResMut<LandscapeRender>,
     mut state: ResMut<FarRender>,
     existing: Query<Entity, With<FarTag>>,
     mut water_mats: ResMut<Assets<super::water_look::WaterMaterial>>,
@@ -203,40 +310,24 @@ pub(super) fn sync_far(
     if state.gate.same((sim.generation, w.landscape.version(), w.roads.version(), w.ground.version(), w.config.half_extent.to_bits(), w.ports.ports.len())) && state.key.is_some() && !forced {
         return;
     }
-    // The playable ground's edge: the landscape's tiles, or the flat map's hills.
-    let flat = w.landscape.is_flat();
-    let cfg = terrain_config(w);
-    let seam = if flat {
-        let m = nd_procgen::build_terrain(&cfg, &assets.palette);
-        Seam::from_meshes([&m], cfg.half_size, cfg.cell)
-    } else {
-        let Some(tiles) = land_render.tiles.as_ref() else {
+    // [r38-load] A new city's comes built with its ground (`first_build`).
+    let built = match land_render.far_ready.take() {
+        Some(b) => b,
+        None if !w.landscape.is_flat() && land_render.tiles.is_none() => {
             // Not drawn yet: next frame.
             state.key = None;
             return;
-        };
-        Seam::from_meshes((0..tiles.len()).map(|t| tiles.mesh(t)), w.landscape.land_half(), 8.0)
+        }
+        None => match build_far(w, &assets.palette, land_render.tiles.as_ref(), state.key, forced) {
+            Some(b) => b,
+            None => return,
+        },
     };
-    let key = far_key(w, seam_hash(&seam));
-    if state.key == Some(key) && !forced {
-        return;
-    }
-    let t0 = std::time::Instant::now();
-    state.key = Some(key);
+    state.key = Some(built.key);
     despawn_all(&mut commands, &existing);
-    let pal = &assets.palette;
-    let far = FarLand::new(&w.landscape);
-    let flat_h = nd_procgen::flat_height(&cfg);
-    let near = |p: SVec2| if flat { flat_h(p) } else { w.ground_height(p) };
-    let ground = horizon::far_ground(&far, &near, &seam, pal);
-    let height = |p: SVec2| near(p) + far.extra(p);
-    let mut tris = ground.triangles();
-
-    // The far ground: opaque, fogged, casting no shadow (a 10 km mesh in
-    // every shadow cascade was the old far ground's biggest cost).
     let dirt = mats.surface(Surface::Dirt);
-    for m in ground.ground.iter().filter(|m| !m.is_empty()) {
-        commands.spawn((Mesh3d(meshes.add(to_mesh(m, true))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, NotShadowCaster, FarTag));
+    for m in built.ground {
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, NotShadowCaster, FarTag));
     }
     let haze = state
         .haze_mat
@@ -247,35 +338,16 @@ pub(super) fn sync_far(
         .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, ..default() }))
         .clone();
     state.look = None;
-    let spawn_at = |commands: &mut Commands, meshes: &mut Assets<Mesh>, m: &MeshData, mat: &Handle<StandardMaterial>, lights: bool| {
-        if m.is_empty() {
-            return;
-        }
-        let (local, at) = centred(m);
-        let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&local, false))), MeshMaterial3d(mat.clone()), Transform::from_translation(at), NotShadowCaster, NotShadowReceiver, FarTag));
-        if lights {
-            e.insert((FarLights, Visibility::Hidden));
-        }
-    };
-    for m in &ground.ridges {
-        spawn_at(&mut commands, &mut meshes, m, &haze, false);
+    for (m, at) in built.ridges {
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(haze.clone()), Transform::from_translation(at), NotShadowCaster, NotShadowReceiver, FarTag));
     }
-
-    // The far water.
-    if !flat {
-        // [r15-water] The same water as the sheet (`water_look`).
+    // [r15-water] The same water as the sheet (`water_look`).
+    if !built.water.is_empty() {
         let water_mat = water_look.material(&mut water_mats);
-        for m in horizon::far_water(&far, pal).iter().filter(|m| !m.is_empty()) {
-            tris += m.indices.len() / 3;
-            let (local, at) = centred(m);
-            commands.spawn((Mesh3d(meshes.add(to_mesh(&local, false))), MeshMaterial3d(water_mat.clone()), Transform::from_translation(at), NotShadowCaster, FarTag));
+        for (m, at) in built.water {
+            commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(water_mat.clone()), Transform::from_translation(at), NotShadowCaster, FarTag));
         }
     }
-
-    // The towns where the ways lead, and the ways on to them.
-    let ends = ways::way_ends(w);
-    let exits: Vec<SVec2> = ends.iter().map(|e| e.dir).collect();
-    let town_list = towns::place(&far, &exits, &height);
     // [r31-faraway] (P25-3) Materials of its own per town (a few): each
     // is shaded by the fog at its own distance.
     for t in std::mem::take(&mut state.town_mats) {
@@ -287,64 +359,38 @@ pub(super) fn sync_far(
         materials.remove(&h);
     }
     state.town_fog.clear();
+    state.towns = built.towns.iter().map(|t| t.pos).collect();
     let blend = || StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, ..default() };
     let add = || StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, ..default() };
-    for t in &town_list {
-        let sk = towns::skyline(t, &|o| height(t.pos + o) - t.ground);
-        tris += sk.triangles();
+    for t in built.towns {
         let at = Transform::from_xyz(t.pos.x, t.ground, t.pos.y);
         let mut own = TownMats { at: at.translation, haze: materials.add(blend()), solid: materials.add(blend()), haze_e: None, base_e: None, windows: materials.add(add()), streets: materials.add(add()) };
         // The hazed skyline and its solid base are drawn in the same
         // colour (`town_look`), so where both show their blend is the same
         // whichever is drawn first; each is hidden while it shows nothing.
-        for (m, layer) in [(&sk.base, 0), (&sk.towers, 1)] {
-            if m.is_empty() {
-                continue;
+        let mut layer = |m: Option<Mesh>, mat: &Handle<StandardMaterial>| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), at, NotShadowCaster, NotShadowReceiver, TownLayer, Visibility::Hidden, FarTag)).id());
+        own.base_e = layer(t.base, &own.solid);
+        own.haze_e = layer(t.towers, &own.haze);
+        for (m, mat) in [(t.lights, &own.windows), (t.streets, &own.streets), (t.glow, &glow)] {
+            if let Some(m) = m {
+                commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), at, NotShadowCaster, NotShadowReceiver, FarLights, Visibility::Hidden, FarTag));
             }
-            let mat = if layer == 0 { own.solid.clone() } else { own.haze.clone() };
-            let e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, false))), MeshMaterial3d(mat), at, NotShadowCaster, NotShadowReceiver, TownLayer, Visibility::Hidden, FarTag)).id();
-            if layer == 0 {
-                own.base_e = Some(e);
-            } else {
-                own.haze_e = Some(e);
-            }
-        }
-        for (m, mat) in [(&sk.lights, &own.windows), (&sk.streets, &own.streets), (&sk.glow, &glow)] {
-            if m.is_empty() {
-                continue;
-            }
-            commands.spawn((Mesh3d(meshes.add(to_mesh(m, false))), MeshMaterial3d(mat.clone()), at, NotShadowCaster, NotShadowReceiver, FarLights, Visibility::Hidden, FarTag));
         }
         state.town_mats.push(own);
     }
-    let (ribbons, lamps) = ways::ways(&ends, &town_list, &height);
-    if !ribbons.is_empty() {
-        tris += ribbons.indices.len() / 3;
+    if let Some((m, at)) = built.ribbons {
         let way_mat = state
             .way_mat
             .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() }))
             .clone();
-        let (local, at) = centred(&ribbons);
-        commands.spawn((Mesh3d(meshes.add(to_mesh(&local, false))), MeshMaterial3d(way_mat), Transform::from_translation(at), NotShadowCaster, FarTag));
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(way_mat), Transform::from_translation(at), NotShadowCaster, FarTag));
     }
-    // Lamps along the ways from the map's edge out to their ends too, and
-    // the buoys of the shipping lanes.
-    let mut lit = lamps;
-    lit.append(&near_lamps(w, &near));
-    if !flat {
-        lit.append(&ways::lane_lights(&ways::lanes(&far, &ways::lane_starts(w))));
-    }
-    tris += lit.indices.len() / 3;
-    // [r31-faraway] (P25-3) By squares, each shaded by the fog at it.
-    for (mid, m) in split_by_cell(&lit, LAMP_CELL) {
+    for (mid, (m, at)) in built.lamps {
         let mat = materials.add(add());
-        let y = m.positions.iter().map(|p| p[1]).sum::<f32>() / m.positions.len().max(1) as f32;
-        state.lamp_cells.push((Vec3::new(mid.x, y, mid.y), mat.clone()));
-        spawn_at(&mut commands, &mut meshes, &m, &mat, true);
+        state.lamp_cells.push((mid, mat.clone()));
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), Transform::from_translation(at), NotShadowCaster, NotShadowReceiver, FarTag, FarLights, Visibility::Hidden));
     }
-    state.triangles = tris;
-    state.towns = town_list.iter().map(|t| t.pos).collect();
-    info!("horizon: far landscape built in {:.0} ms, {} triangles, {} towns", t0.elapsed().as_secs_f32() * 1000.0, tris, town_list.len());
+    state.triangles = built.triangles;
 }
 
 /// Lamps along the map's ways from its edge out to where they end, a pair

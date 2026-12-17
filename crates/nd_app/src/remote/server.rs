@@ -20,21 +20,59 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// [r25-site2] The wait for a read that must answer (`tiles`).
 const PATIENT_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a command the main thread has already started
-/// (a `step` of many days can run for a minute).
+/// (a `step` of many days can run for a minute) or holds until a city is in.
 const LONG_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// One parked request: the parsed command, where the reply goes, and
 /// whether it is still wanted ([`QUEUED`] until the main thread takes it,
-/// [`CANCELLED`] if the HTTP side gave up first).
+/// [`HELD`] while that waits for a city to come in, [`CANCELLED`] if the
+/// HTTP side gave up first).
 pub(super) struct Pending {
     pub(super) cmd: Value,
     pub(super) reply: Sender<Reply>,
     pub(super) state: Arc<AtomicU8>,
 }
 
-pub(super) const QUEUED: u8 = 0;
-pub(super) const TAKEN: u8 = 1;
+const QUEUED: u8 = 0;
+const TAKEN: u8 = 1;
 const CANCELLED: u8 = 2;
+const HELD: u8 = 3;
+
+impl Pending {
+    /// The main thread runs it now; false if it was withdrawn (a 504): running
+    /// it would surprise a client that was told it did not run.
+    pub(super) fn take(&self) -> bool {
+        self.state.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |s| (s != CANCELLED).then_some(TAKEN)).is_ok()
+    }
+
+    /// [r38-load] The main thread has seen it, and it waits for the city on
+    /// its way: the HTTP side waits with it.
+    pub(super) fn hold(&self) {
+        let _ = self.state.compare_exchange(QUEUED, HELD, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Wait for a command's reply: `wait` for the main thread to see it, then
+/// `long` while it is held or runs. Given up before it started, it is
+/// withdrawn, so the caller can retry without it running twice.
+fn await_reply(rx: &Receiver<Reply>, state: &AtomicU8, wait: Duration, long: Duration) -> Reply {
+    let withdraw = |from: u8| state.compare_exchange(from, CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    let gave_up = |error: &str| Reply { status: 504, body: json!({ "ok": false, "error": error }) };
+    if let Ok(r) = rx.recv_timeout(wait) {
+        return r;
+    }
+    if withdraw(QUEUED) {
+        return gave_up("the game did not answer in time (frame stalled or window closing); the command was withdrawn and did not run");
+    }
+    if let Ok(r) = rx.recv_timeout(long) {
+        return r;
+    }
+    if withdraw(HELD) {
+        return gave_up("a city is still loading; the command was withdrawn and did not run");
+    }
+    // Taken just now, or still running.
+    rx.recv_timeout(wait).unwrap_or_else(|_| gave_up("the command started but did not finish in time; it may still take effect"))
+}
 
 pub(super) struct Reply {
     pub(super) status: u16,
@@ -164,19 +202,7 @@ fn handle(mut req: tiny_http::Request, tx: &Queue, port: u16) {
                 // The app is shutting down; the receiver is gone.
                 return;
             }
-            match reply_rx.recv_timeout(wait) {
-                Ok(r) => r,
-                // Not started yet: withdraw it, so the caller can retry
-                // without the command running twice.
-                Err(_) if state.compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok() => {
-                    Reply { status: 504, body: json!({ "ok": false, "error": "the game did not answer in time (frame stalled or window closing); the command was withdrawn and did not run" }) }
-                }
-                // Already running (a long `step`): its answer is coming.
-                Err(_) => match reply_rx.recv_timeout(LONG_REPLY_TIMEOUT) {
-                    Ok(r) => r,
-                    Err(_) => Reply { status: 504, body: json!({ "ok": false, "error": "the command started but did not finish in time; it may still take effect" }) },
-                },
-            }
+            await_reply(&reply_rx, &state, wait, LONG_REPLY_TIMEOUT)
         }
     };
     respond(req, reply);
@@ -194,4 +220,41 @@ fn read_body(req: &mut tiny_http::Request) -> Result<Value, (u16, String)> {
         return Err(too_big());
     }
     serde_json::from_slice::<Value>(&body).map_err(|e| (400, format!("body is not JSON: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r38-load] A command held for a loading city outlives the short wait
+    /// and is answered; one nobody took, or held past the long wait, is
+    /// withdrawn and can no longer be taken.
+    #[test]
+    fn a_held_command_is_waited_for_and_an_unseen_one_withdrawn() {
+        let ms = Duration::from_millis;
+        let pending = || {
+            let (reply, rx) = mpsc::channel();
+            (Pending { cmd: json!({}), reply, state: Arc::new(AtomicU8::new(QUEUED)) }, rx)
+        };
+        let (p, rx) = pending();
+        assert_eq!(await_reply(&rx, &p.state, ms(1), ms(1)).status, 504);
+        assert!(!p.take(), "withdrawn");
+
+        let (p, rx) = pending();
+        p.hold();
+        let state = p.state.clone();
+        let city_in = std::thread::spawn(move || {
+            std::thread::sleep(ms(50));
+            assert!(p.take());
+            let _ = p.reply.send(Reply { status: 200, body: json!({}) });
+        });
+        assert_eq!(await_reply(&rx, &state, ms(1), Duration::from_secs(20)).status, 200);
+        city_in.join().unwrap();
+
+        let (p, rx) = pending();
+        p.hold();
+        let r = await_reply(&rx, &p.state, ms(1), ms(1));
+        assert!(r.status == 504 && r.body["error"].as_str().unwrap().contains("loading"), "{}", r.body);
+        assert!(!p.take(), "withdrawn");
+    }
 }

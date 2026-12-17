@@ -13,7 +13,7 @@ pub(in crate::world) use household::{STEEP_HOME_CLIMB, VIEW_SPREAD_M};
 mod population;
 mod decide;
 #[cfg(test)]
-pub(in crate::world) use decide::WANDER_REACH;
+pub(in crate::world) use decide::{TRIP_STARTS_PER_TICK, WANDER_REACH};
 mod arrive;
 mod travel;
 #[cfg(test)]

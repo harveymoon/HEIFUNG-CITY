@@ -476,15 +476,12 @@ impl World {
 
     // ── the day ───────────────────────────────────────────────────────────
 
-    /// [megablocks] Once a day after the corps: each block's tallies roll,
-    /// residents working outside take the free jobs inside, and maybe one
+    /// [megablocks] Once a day after the corps (each block's tallies rolled
+    /// at midnight, `World::roll_day_counts`): residents working outside take the free jobs inside, and maybe one
     /// corp breaks ground.
     pub(super) fn daily_megablocks(&mut self) {
         let blocks = self.megablock_list();
         for &bid in &blocks {
-            if let Some(m) = self.buildings[bid].plot.megablock.as_mut() {
-                m.roll_day();
-            }
             if self.megablock_of(bid) == Some(bid) {
                 self.move_jobs_inside(bid);
             }

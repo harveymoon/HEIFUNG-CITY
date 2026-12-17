@@ -38,8 +38,20 @@ pub(super) fn tab_factor(tier: Tier) -> f32 {
     }
 }
 
-/// Who is inside each place now (visitors and people on park benches).
-type Crowds = HashMap<BuildingId, Vec<CitizenId>>;
+/// A tick's reading of the places, shared by everyone choosing one this
+/// tick. [r38-load] The parts of a venue that are the same for everyone
+/// were worked out for each chooser.
+#[derive(Clone, Debug, Default)]
+pub(in crate::world) struct Crowds {
+    /// Who is inside each place (visitors and people on park benches).
+    inside: HashMap<BuildingId, Vec<CitizenId>>,
+    /// The buildings to look through for each land use, in their order.
+    of_use: BTreeMap<usize, Vec<BuildingId>>,
+    /// The crowd's mean class and the crime around, once asked for.
+    read: HashMap<BuildingId, (Option<f32>, f32)>,
+    /// The crime the readings were made under (it can grow in the tick).
+    heat: f64,
+}
 
 impl World {
     /// What a citizen likes in a place, today.
@@ -60,14 +72,14 @@ impl World {
     }
 
     fn crowds(&self) -> Crowds {
-        let mut out: Crowds = HashMap::new();
+        let mut out: HashMap<BuildingId, Vec<CitizenId>> = HashMap::new();
         for (id, c) in self.citizens.iter() {
             match c.activity {
                 Activity::Visiting(b) | Activity::Sitting { park: b, .. } => out.entry(b).or_default().push(id),
                 _ => {}
             }
         }
-        out
+        Crowds { inside: out, ..Default::default() }
     }
 
     /// This tick's crowds, from the cache or freshly counted; hand them
@@ -85,12 +97,22 @@ impl World {
     }
 
     fn surroundings_with(&self, b: BuildingId, inside: &[CitizenId]) -> Surroundings {
+        self.surroundings_read(b, inside.len(), self.read_surroundings(b, inside))
+    }
+
+    /// The mean class of those `inside` `b`, and the crime around it.
+    fn read_surroundings(&self, b: BuildingId, inside: &[CitizenId]) -> (Option<f32>, f32) {
         let class: Vec<f32> = inside.iter().filter_map(|c| self.citizens.get(*c)).map(|c| c.class().index() as f32).collect();
         let at = self.building_lot(b).map_or(Vec2::ZERO, |l| l.center);
+        let mean = if class.is_empty() { None } else { Some(class.iter().sum::<f32>() / class.len() as f32) };
+        (mean, self.society.crime.heat_at(at, crate::crime::FEAR_RADIUS))
+    }
+
+    fn surroundings_read(&self, b: BuildingId, inside: usize, (mean_class, heat): (Option<f32>, f32)) -> Surroundings {
         Surroundings {
-            visitors: self.buildings.get(b).map_or(0, |x| x.visitors.max(inside.len() as u16)),
-            mean_class: if class.is_empty() { None } else { Some(class.iter().sum::<f32>() / class.len() as f32) },
-            heat: self.society.crime.heat_at(at, crate::crime::FEAR_RADIUS),
+            visitors: self.buildings.get(b).map_or(0, |x| x.visitors.max(inside as u16)),
+            mean_class,
+            heat,
             overflow: self.society.trash.bin(b).map_or(0.0, |x| x.overflow()),
         }
     }
@@ -154,7 +176,22 @@ impl World {
         let tick = self.clock.tick;
         let here = self.citizens.get(id)?.pos;
         let taste = self.taste_of(id)?;
-        let crowds = self.take_crowds();
+        let mut crowds = self.take_crowds();
+        let heat: f64 = self.society.crime.hotspots.iter().map(|h| h.heat as f64).sum();
+        if crowds.heat != heat {
+            crowds.read.clear();
+            crowds.heat = heat;
+        }
+        // [economy] A night out also finds the restaurants, driving
+        // ranges, galleries and marina clubhouses on other land.
+        let outing = |b: &Building| lu == LandUse::Entertainment && b.business().is_some_and(|z| z.kind.is_outing() && z.kind != BusinessKind::Venue);
+        // [attractions] A landmark is a day out (a museum, the zoo, the
+        // grand park) or a night out (the opera, the pier, the stars).
+        let is_landmark = |b: &Building| b.service.is_some_and(|s| s.kind.is_landmark());
+        let there: Vec<BuildingId> = crowds
+            .of_use
+            .remove(&lu.index())
+            .unwrap_or_else(|| self.buildings.iter().filter(|(_, b)| b.land_use == lu || outing(b) || is_landmark(b)).map(|(id, _)| id).collect());
         let reach = match lu {
             LandUse::Park => REACH_PARK,
             LandUse::Entertainment => REACH_NIGHT,
@@ -170,18 +207,14 @@ impl World {
         let who = if lu == LandUse::Entertainment { self.outgoer(id) } else { None };
         // [megablocks] A corp with a standing arcology: its brand draws.
         let brands = self.megablock_brands();
-        for (bid, b) in self.buildings.iter() {
-            // [economy] A night out also finds the restaurants, driving
-            // ranges, galleries and marina clubhouses on other land.
-            let outing = lu == LandUse::Entertainment && b.business().is_some_and(|z| z.kind.is_outing() && z.kind != BusinessKind::Venue);
-            // [attractions] A landmark is a day out (a museum, the zoo, the
-            // grand park) or a night out (the opera, the pier, the stars).
-            let landmark = b.service.is_some_and(|s| s.kind.is_landmark());
+        for &bid in &there {
+            let Some(b) = self.buildings.get(bid) else { continue };
+            let landmark = is_landmark(b);
             if landmark {
                 if !self.landmark_for_outing(b, lu, hour) {
                     continue;
                 }
-            } else if (b.land_use != lu && !outing) || !b.serves_at(hour) {
+            } else if (b.land_use != lu && !outing(b)) || !b.serves_at(hour) {
                 continue;
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };
@@ -202,7 +235,7 @@ impl World {
             if memory.is_some_and(|m| m.never) {
                 continue;
             }
-            let inside = crowds.get(&bid).unwrap_or(&empty);
+            let inside = crowds.inside.get(&bid).unwrap_or(&empty);
             let (regular_friends, friends_there) = self.friends_at(id, bid, inside);
             let mut social = 0.08 * regular_friends.min(3) as f32 + 0.15 * friends_there.min(2) as f32 + self.brand_pull(bid, &brands);
             if let (Some(w), Some(z)) = (&who, b.business()) {
@@ -226,12 +259,18 @@ impl World {
                     known.push((bid, u, d));
                 }
                 None => {
-                    let impression = if places::is_place(b) { places::fit(&taste, &places::character(b, self.surroundings_with(bid, inside))) } else { 0.0 };
+                    let impression = if places::is_place(b) {
+                        let read = *crowds.read.entry(bid).or_insert_with(|| self.read_surroundings(bid, inside));
+                        places::fit(&taste, &places::character(b, self.surroundings_read(bid, inside.len(), read)))
+                    } else {
+                        0.0
+                    };
                     let pull = self.places.reputation.get(&bid).map_or(0.0, |r| r.pull());
                     fresh.push((bid, 0.8 * impression + pull + social - d / reach, d));
                 }
             }
         }
+        crowds.of_use.insert(lu.index(), there);
         self.keep_crowds(crowds);
         // [r33-play] The places scored (friends there, pulls, a fresh
         // venue's character: the costly part), not the city's size.
@@ -444,7 +483,7 @@ impl World {
         let crowds = self.take_crowds();
         // Still there (the cache is from the start of the tick).
         let here = |cid: CitizenId| self.citizens.get(cid).is_some_and(|c| matches!(c.activity, Activity::Visiting(x) | Activity::Sitting { park: x, .. } if x == b));
-        let inside: Vec<CitizenId> = crowds.get(&b).map_or(Vec::new(), |v| v.iter().copied().filter(|&cid| cid != id && here(cid)).collect());
+        let inside: Vec<CitizenId> = crowds.inside.get(&b).map_or(Vec::new(), |v| v.iter().copied().filter(|&cid| cid != id && here(cid)).collect());
         self.keep_crowds(crowds);
         let ch = places::character(&self.buildings[b], self.surroundings_with(b, &inside));
         let c = &self.citizens[id];
@@ -541,8 +580,9 @@ impl World {
         }
     }
 
-    /// Midnight: forget places that are gone, count each place's regulars
-    /// and sworn-off customers, start the day's tallies.
+    /// Each night: forget places that are gone, count each place's regulars
+    /// and sworn-off customers. (The day's tallies roll at midnight,
+    /// `Places::roll_day`.)
     pub(super) fn daily_places(&mut self) {
         crate::prof_scope!("daily_places");
         let buildings = &self.buildings;
@@ -555,11 +595,6 @@ impl World {
         for r in self.places.reputation.values_mut() {
             r.regulars = 0;
             r.never_again = 0;
-            r.visits_yesterday = r.visits_today;
-            r.regular_revenue_yesterday = r.regular_revenue_today;
-            r.visits_today = 0;
-            r.regular_visits_today = 0;
-            r.regular_revenue_today = 0.0;
         }
         for c in citizens.values() {
             for p in &c.places.places {
@@ -573,8 +608,6 @@ impl World {
                 }
             }
         }
-        self.places.outings_together_today = 0;
-        self.places.family_outings_yesterday = std::mem::take(&mut self.places.family_outings_today);
     }
 
     /// The citizen's favourite places, best first: (building, memory).

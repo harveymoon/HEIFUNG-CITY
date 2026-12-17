@@ -294,6 +294,14 @@ impl BuildersBook {
         self.days.push(t);
     }
 
+    /// [r38-load] A merchant's books close some minutes after the day rolled
+    /// (`World::daily_businesses`): its takings go to the day that closed.
+    pub(crate) fn note_merchant_takings(&mut self, takings: f32) {
+        if let Some(d) = self.days.last_mut() {
+            d.merchant_takings += takings;
+        }
+    }
+
     /// The last closed day.
     pub fn yesterday(&self) -> Option<&BuildersDay> {
         self.days.last()

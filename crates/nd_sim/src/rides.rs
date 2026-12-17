@@ -85,6 +85,12 @@ pub struct Rides {
     /// Road cars given occupants last tick, to clear before the next.
     #[serde(skip)]
     pub cars: Vec<crate::traffic::CarId>,
+    /// [r38-load] Everyone who may be a passenger: those who were when
+    /// `step_passengers` last looked, and all who joined a ride since
+    /// (`None` until it has). Who still rides, and with whom, is their
+    /// `Activity`.
+    #[serde(skip)]
+    pub riding: Option<Vec<CitizenId>>,
 }
 
 impl Rides {

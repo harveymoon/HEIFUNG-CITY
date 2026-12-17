@@ -122,6 +122,7 @@ impl World {
 
     /// Drive a parked car off the map (sold out of town, emigrating).
     pub(in crate::world) fn drive_out_of_town(&mut self, vid: VehicleId, errand: Errand) -> Option<CarId> {
+        self.keep_edge_ends();
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let from = self.spot_exit(&spot)?;
         let (route, s0, s1) = self.route_out(from, spot.pos, false)?;
@@ -170,17 +171,43 @@ impl World {
         self.edge_exits(near).into_iter().find_map(|(goal, s_end)| self.traffic.net.route_lanes_for(start, s0, goal, s_end, offroad))
     }
 
+    fn edge_ends_key(&self) -> (u64, u64, u64, usize) {
+        (self.clock.tick, self.roads.version(), self.lots.version(), self.zones.len())
+    }
+
+    /// The ways in and out of town at the map's edge: the highway's, and
+    /// the far ends of the city's roads, as people walking in use.
+    fn find_edge_ends(&self) -> crate::vehicle::EdgeEnds {
+        let (ways_in, ways_out) = crate::prof!("rfe_highway_ends", self.highway_ends());
+        let mut leaves: Vec<(NodeId, SegmentId)> = crate::prof!("rfe_city_leaves", self.street_leaves());
+        let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
+        leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
+        crate::vehicle::EdgeEnds { key: self.edge_ends_key(), ways_in, ways_out, leaves }
+    }
+
+    /// [r19-midnight] The road ends, found once a tick (a night's 200+ cars
+    /// bought out of town each looked them all up; [r38-load] and the cars
+    /// of everyone leaving town at midnight).
+    fn keep_edge_ends(&mut self) {
+        if self.vehicles.edge_ends.as_ref().is_none_or(|e| e.key != self.edge_ends_key()) {
+            self.vehicles.edge_ends = Some(self.find_edge_ends());
+        }
+    }
+
     /// Exits off the map for a car near `from`, nearest first: highway
     /// carriageways leaving the map, then road ends at the city's edge.
     /// Each is a lane and where on it the car is gone.
     pub(in crate::world) fn edge_exits(&self, from: Vec2) -> Vec<(LaneId, f32)> {
-        let (_, mut ends) = self.highway_ends();
+        let (mut ends, mut leaves) = match &self.vehicles.edge_ends {
+            Some(e) if e.key == self.edge_ends_key() => (e.ways_out.clone(), e.leaves.clone()),
+            _ => {
+                let e = self.find_edge_ends();
+                (e.ways_out, e.leaves)
+            }
+        };
         let near = |a: &(NodeId, SegmentId), b: &(NodeId, SegmentId)| self.roads.node(a.0).pos.distance(from).total_cmp(&self.roads.node(b.0).pos.distance(from));
         ends.sort_by(near);
         ends.truncate(3);
-        let mut leaves = self.street_leaves();
-        let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
-        leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
         leaves.sort_by(near);
         ends.extend(leaves.into_iter().take(3));
         ends.into_iter()
@@ -215,6 +242,7 @@ impl World {
     /// Send a car on the road off the map by the first exit it can reach.
     pub(in crate::world) fn redirect_out(&mut self, car: CarId) -> bool {
         let pos = self.traffic.cars[car].pos;
+        self.keep_edge_ends();
         self.edge_exits(pos).into_iter().any(|(goal, s_end)| self.traffic.redirect(car, goal, s_end))
     }
 
@@ -281,19 +309,9 @@ impl World {
 
     /// `route_from_edge` to a given lane: `s_end` metres along `goal`.
     pub(in crate::world) fn route_from_edge_to(&mut self, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
-        // [r19-midnight] The road ends, found once a tick (a night's 200+
-        // cars bought out of town each looked them all up).
-        let key = (self.clock.tick, self.roads.version(), self.lots.version(), self.zones.len());
-        if self.vehicles.edge_ends.as_ref().is_none_or(|(k, ..)| *k != key) {
-            let (highway, _) = crate::prof!("rfe_highway_ends", self.highway_ends());
-            let mut leaves: Vec<(NodeId, SegmentId)> = crate::prof!("rfe_city_leaves", self.street_leaves());
-            // The far ends of the city's roads, as people walking in use.
-            let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
-            leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
-            self.vehicles.edge_ends = Some((key, highway, leaves));
-        }
-        let (_, highway, leaves) = self.vehicles.edge_ends.as_ref().expect("just set");
-        let (mut highway, mut leaves) = (highway.clone(), leaves.clone());
+        self.keep_edge_ends();
+        let ends = self.vehicles.edge_ends.as_ref().expect("just set");
+        let (mut highway, mut leaves) = (ends.ways_in.clone(), ends.leaves.clone());
         highway.shuffle(&mut self.rng);
         leaves.shuffle(&mut self.rng);
         for (n, sid) in highway.into_iter().take(3).chain(leaves.into_iter().take(3)) {

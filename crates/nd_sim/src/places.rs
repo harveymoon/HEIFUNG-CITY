@@ -652,6 +652,19 @@ pub struct Places {
     pub family_outings_yesterday: u32,
 }
 
+impl Places {
+    /// Midnight: the day's visits and outings become yesterday's.
+    pub(crate) fn roll_day(&mut self) {
+        for r in self.reputation.values_mut() {
+            r.visits_yesterday = std::mem::take(&mut r.visits_today);
+            r.regular_revenue_yesterday = std::mem::take(&mut r.regular_revenue_today);
+            r.regular_visits_today = 0;
+        }
+        self.outings_together_today = 0;
+        self.family_outings_yesterday = std::mem::take(&mut self.family_outings_today);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

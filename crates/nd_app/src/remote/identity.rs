@@ -10,7 +10,6 @@ use super::view::*;
 use super::ctx::Ctx;
 use super::dispatch::Replaces;
 use super::files::{absolute, allowed_path, slash};
-use super::status::clock;
 use crate::ui::history;
 use crate::saves::DIR;
 use crate::ui::saves;
@@ -109,10 +108,9 @@ pub fn game_history(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "revert" => {
             // `confirm` was checked first (`replaces`).
             let e = entry_of(cmd, ctx)?;
-            saves::revert(&e.path, &mut ctx.sim, &mut ctx.saves, &mut ctx.flags)?;
-            ctx.saves.title = false;
-            ctx.history.follow_city(ctx.sim.generation, &ctx.sim.world, "reverted");
-            Ok(json!({ "message": ctx.flags.message, "day": e.meta.day, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "city": identity_json(&ctx.sim.world) }))
+            // [r38-load] Answered by `files::loaded` once the city is in.
+            saves::start_load(&e.path, true, &ctx.sim, &mut ctx.saves, &mut ctx.flags)?;
+            Ok(json!({ "loading": e.path.to_string_lossy().replace('\\', "/") }))
         }
         other => Err(format!("unknown action {other:?}; one of list, bookmark, unmark, mark, revert")),
     }

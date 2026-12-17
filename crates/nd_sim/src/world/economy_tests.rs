@@ -120,11 +120,21 @@ fn a_kind_that_closed_broke_waits_before_another_is_tried() {
         day(&mut w);
     }
     let yard = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::TowYard)).map(|(id, _)| id).expect("a tow company");
-    // It goes under (as `daily_businesses` shuts it: closed, the count reset).
-    let z = w.buildings[yard].business_mut().unwrap();
-    z.closed = true;
-    z.broke_days = 0;
+    // Wanted long enough for another, when it goes under: after the night's
+    // reading, and the same day's development already waits.
+    let tow = PressureKind::TowCompany;
+    w.enforcement.stats.tows_out_of_town_total += 60;
     w.daily_pressure();
+    w.pressure.held_days[tow.index()] = crate::pressure::OPEN_DAYS;
+    let z = w.buildings[yard].business_mut().unwrap();
+    z.money = -10_000.0;
+    z.broke_days = 4;
+    w.daily_businesses();
+    assert!(w.buildings[yard].business().unwrap().closed);
+    assert_eq!((w.pressure.cooling(tow), w.pressure.held_days[tow.index()]), (crate::pressure::COOLDOWN_DAYS - 1, 0));
+    let v = vacant(&w);
+    w.open_by_pressure(&v);
+    assert_eq!(count(&w, BusinessKind::TowYard), 0, "none the day it closed");
     for _ in 0..4 {
         w.enforcement.stats.tows_out_of_town_total += 14;
         day(&mut w);

@@ -233,7 +233,14 @@ pub(super) fn sync_roads(
     }
     // In play, with the roads as drawn (only the paint and the furniture
     // changed): on the pool, the old streets shown until it is done.
-    if version == state.roads_version && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild && super::cell_jobs::off_thread(&sim) {
+    // [r38-load] And a new city's, under the loading card.
+    let repaint = version == state.roads_version && !existing.is_empty() && !assets.palette_changed;
+    if (repaint || sim.full_rebuild) && super::cell_jobs::off_thread(&sim) {
+        if sim.full_rebuild {
+            // (The old city's may have the same numbers.)
+            state.roads_version = version;
+            state.closed_roads = !closed_key;
+        }
         let palette = assets.palette.clone();
         let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, halt));
         pending.job = Some((job, version, closed_key));

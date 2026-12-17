@@ -177,6 +177,8 @@ mod chunk_jobs;
 mod far_lod;
 /// [r11-adopt-frames] Merged map cells (skid row, the trash) drawn on the async pool.
 mod cell_jobs;
+/// [r38-load] A new city's first drawing, spread over frames.
+pub(crate) mod first_build;
 mod materials;
 mod daylight;
 mod ground;
@@ -230,6 +232,7 @@ use self::streets::*;
 use self::preview::*;
 use self::lots::*;
 pub(crate) use self::buildings::*;
+use self::first_build::{fresh, turn, Turn};
 use self::reset::*;
 use self::citizens::*;
 pub(crate) use self::vehicles::*;
@@ -599,7 +602,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins(turntable::TurntablePlugin);
         app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Overlays>().init_resource::<Lighting>().init_resource::<RenderStats>().add_plugins(MaterialPlugin::<lights::WindowMaterial>::default()).add_plugins(MaterialPlugin::<street_look::PoolMaterial>::default()).add_plugins(MaterialPlugin::<cutaway::CutMaterial>::default()).add_plugins(MaterialPlugin::<weathering::WeatherMaterial>::default()).add_plugins(MaterialPlugin::<water_look::WaterMaterial>::default()).init_resource::<water_look::WaterLook>().add_systems(Startup, water_look::add_water_shader).add_systems(Startup, weathering::add_shader).init_resource::<cutaway::CutState>().add_systems(Startup, cutaway::add_shader).init_resource::<sky::SkyLook>().add_systems(Startup, (lights::add_shader, street_look::add_pool_shader, setup)).add_systems(
             Update,
-            (sync_terrain, sync_scatter, sync_roads, sync_signals, sync_preview, sync_lots, sync_parks, sync_vacant, sync_overlay, sync_paths, sync_walk_networks, sync_transit, sync_buildings, sync_citizens, sync_cars, sync_bots, sync_trains, update_daylight)
+            (sync_terrain, sync_scatter.run_if(turn(Turn::Scatter)), sync_roads, sync_signals, sync_preview, sync_lots.run_if(turn(Turn::Lots)), sync_parks.run_if(turn(Turn::Parks)), sync_vacant.run_if(turn(Turn::Vacant)), sync_overlay, sync_paths, sync_walk_networks, sync_transit, sync_buildings, sync_citizens, sync_cars.run_if(turn(Turn::Cars)), sync_bots, sync_trains, update_daylight)
                 .chain()
                 .in_set(SimSet::Sync),
         );
@@ -680,7 +683,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<shore::JettyRender>().add_systems(Update, shore::sync_jetties.after(sync_vacant).before(update_daylight).in_set(SimSet::Sync));
         app.add_systems(Update, shore::sync_coasters.in_set(SimSet::Sync).after(update_daylight));
         // [social] Murals and gardens.
-        app.init_resource::<social::SocialRender>().add_systems(Update, social::sync_social.after(sync_vacant).after(sync_buildings).before(update_daylight).in_set(SimSet::Sync));
+        app.init_resource::<social::SocialRender>().add_systems(Update, social::sync_social.run_if(turn(Turn::Social)).after(sync_vacant).after(sync_buildings).before(update_daylight).in_set(SimSet::Sync));
         // [dirty-industry] Clean-up crews.
         app.init_resource::<cleanup::CleanupRender>().add_systems(Update, cleanup::sync_cleanup.after(sync_vacant).before(update_daylight).in_set(SimSet::Sync));
         // [cable] Gondolas and aerial tramways, over the buildings they clear.
@@ -769,7 +772,13 @@ impl Plugin for RenderPlugin {
         app.init_resource::<districts::DistrictRender>().add_systems(Update, (districts::sync_district_layer, districts::sync_tourists.after(sync_citizens).before(lift_movers)).in_set(SimSet::Sync));
         // After every renderer, before the UI (which may load a city and set
         // the flag again for the next frame's renderers).
-        app.add_systems(Update, clear_full_rebuild.after(SimSet::Sync));
+        app.add_systems(Update, (clear_full_rebuild.run_if(first_build::ground_in), first_build::finish).chain().after(SimSet::Sync));
+        // [r38-load] No renderer runs until a new city's ground is built (on a
+        // worker thread), and its meshes go to the graphics card by turns.
+        app.init_resource::<first_build::FirstBuild>()
+            .configure_sets(Update, SimSet::Sync.run_if(first_build::ground_in))
+            .add_systems(Update, first_build::begin.after(crate::assets::follow_climate).before(SimSet::Sync))
+            .add_systems(PostUpdate, first_build::meter_meshes.after(bevy::asset::AssetEventSystems).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds));
         // [tools] A label at each spot with no room for a column.
         app.add_systems(bevy_egui::EguiPrimaryContextPass, holo::gap_labels);
         // [r19-hills] Each road point's height while editing.

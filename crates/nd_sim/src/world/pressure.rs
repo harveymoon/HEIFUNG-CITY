@@ -174,6 +174,11 @@ pub struct BusinessStory {
     pub wants_expand: bool,
 }
 
+/// Why a pressure is not answered while its kind cools down.
+fn cooling_text(days: u16) -> String {
+    format!("one closed for lack of trade lately: {days} days before another is tried")
+}
+
 impl World {
     // ── reading the city ────────────────────────────────────────────────
 
@@ -383,21 +388,25 @@ impl World {
 
     // ── the daily reading ───────────────────────────────────────────────
 
+    /// A business of `kind` went under tonight (`daily_businesses`): its
+    /// kind waits before another is tried. The night's reading was taken
+    /// at midnight, minutes ago: it is put right here, and the first of
+    /// the days is this one.
+    pub(super) fn cool_down(&mut self, kind: BusinessKind) {
+        let Some(p) = PressureKind::of_business(kind) else { return };
+        self.pressure.pad();
+        self.pressure.cooldown[p.index()] = pressure::COOLDOWN_DAYS - 1;
+        self.pressure.held_days[p.index()] = 0;
+        if let Some(r) = self.pressure.readings.iter_mut().find(|r| r.kind == p && r.wants_more() && r.held.is_none()) {
+            r.held = Some(cooling_text(pressure::COOLDOWN_DAYS));
+        }
+    }
+
     /// Midnight: the trades' bills, the signals, the pressures, the
     /// waterfront's fees and the art scene.
     pub(super) fn daily_pressure(&mut self) {
         self.pressure.pad();
         self.settle_trade_bills();
-        // Businesses that went under today cool their kind down: shut
-        // tonight, their count of days shut not yet started
-        // (`daily_businesses` closes with `broke_days` reset to 0 and counts
-        // it up each night after).
-        let closed: Vec<BusinessKind> = self.buildings.values().filter_map(|b| b.business()).filter(|z| z.closed && z.broke_days == 0).map(|z| z.kind).collect();
-        for k in closed {
-            if let Some(p) = PressureKind::of_business(k) {
-                self.pressure.cooldown[p.index()] = pressure::COOLDOWN_DAYS;
-            }
-        }
         let today = self.read_signals();
         self.pressure.signals.blend(&today);
         let supply = self.pressure_supply();
@@ -406,7 +415,7 @@ impl World {
             let i = r.kind.index();
             let cooling = self.pressure.cooldown[i];
             if r.wants_more() && cooling > 0 && r.held.is_none() {
-                r.held = Some(format!("one closed for lack of trade lately: {cooling} days before another is tried"));
+                r.held = Some(cooling_text(cooling));
             }
             let counts = r.wants_more() && !r.kind.player_placed() && cooling == 0;
             self.pressure.held_days[i] = if counts { self.pressure.held_days[i].saturating_add(1) } else { 0 };

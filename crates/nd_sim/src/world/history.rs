@@ -42,6 +42,20 @@ impl World {
         }
     }
 
+    /// [r38-load] The day's counts start again, at once when the record has
+    /// read them: whatever is booked from here on is the new day's. Not in
+    /// the night's passes (`tick::NIGHT`), which run minutes into that day
+    /// and would wipe what it had booked by then.
+    pub(super) fn roll_day_counts(&mut self) {
+        self.economy.market.roll_day();
+        self.places.roll_day();
+        for b in self.buildings.values_mut() {
+            if let Some(m) = b.plot.megablock.as_mut() {
+                m.roll_day();
+            }
+        }
+    }
+
     /// The second half: the closed ledger and the levels the day ended on.
     /// One pass over the citizens for the employed count.
     pub(super) fn close_day_record(&mut self, mut d: DayRecord) {

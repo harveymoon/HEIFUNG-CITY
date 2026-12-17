@@ -22,6 +22,11 @@ pub(super) struct LandscapeRender {
     /// on its own): an edit rebuilds only the tiles it moved.
     pub(super) tiles: Option<nd_procgen::terrain::LandscapeTiles>,
     pub(super) tile_ents: Vec<Option<Entity>>,
+    /// [r38-load] A new city's ground, built on a worker thread
+    /// (`first_build`), to be spawned.
+    pub(super) ready: Option<GroundReady>,
+    /// [r38-load] And its far land, for `far::sync_far`.
+    pub(super) far_ready: Option<super::far::FarBuilt>,
     /// [refactor/app] The counters `signature` was hashed under.
     pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64, u64)>,
     /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
@@ -134,6 +139,63 @@ pub(super) fn landscape_signature(w: &World) -> u64 {
     h.finish()
 }
 
+/// [r38-load] A landscape's ground, water, works and far land, built and
+/// turned into meshes, ready to spawn; and what else the renderers would
+/// work out first in the frame the city comes in.
+pub(super) struct GroundReady {
+    tiles: nd_procgen::terrain::LandscapeTiles,
+    /// Each tile's mesh, in order (None: an empty tile).
+    tile_meshes: Vec<Option<Mesh>>,
+    drawn: nd_procgen::drawn_ground::DrawnGround,
+    water: Option<Mesh>,
+    works: Vec<super::cell_jobs::ReadyMesh>,
+    far: Option<super::far::FarBuilt>,
+    /// The vehicle models the city drives that were not drawn before.
+    pub(super) vehicles: Vec<super::vehicles::NewVariant>,
+    /// Every building's style.
+    pub(super) styles: StyleBook,
+}
+
+/// [r38-load] Build all of `w`'s ground (None: told to stop).
+pub(super) fn build_ground(w: &World, rules: &nd_procgen::BuildingRules, palette: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider, halt: &dyn Fn() -> bool) -> Option<GroundReady> {
+    std::thread::scope(|s| {
+        let styles = s.spawn(|| {
+            let mut book = StyleBook::default();
+            book.refresh(w, rules);
+            book
+        });
+        let vehicles = s.spawn(|| super::vehicles::new_variants(w, palette, known, handles));
+        let land = build_land(w, palette, halt);
+        let (styles, vehicles) = (styles.join().expect("styles"), vehicles.join().expect("vehicle models"));
+        land.map(|g| GroundReady { styles, vehicles, ..g })
+    })
+}
+
+fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool) -> Option<GroundReady> {
+    let tiles = nd_procgen::terrain::LandscapeTiles::new(w, palette, 8.0);
+    if halt() {
+        return None;
+    }
+    let data: Vec<&nd_procgen::MeshData> = (0..tiles.len()).map(|t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
+    let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
+    let tile_meshes = (0..tiles.len()).map(|t| (!tiles.mesh(t).is_empty()).then(|| made.next().expect("one mesh a tile"))).collect();
+    if halt() {
+        return None;
+    }
+    let drawn = tiles.drawn(w);
+    let sheet = nd_procgen::terrain::build_water(w, palette);
+    let water = (!sheet.is_empty()).then(|| to_mesh(&sheet, false));
+    if halt() {
+        return None;
+    }
+    let works = super::cell_jobs::geometry_meshes(&nd_procgen::terrain::waterworks(w, palette));
+    if halt() {
+        return None;
+    }
+    let far = super::far::build_far(w, palette, Some(&tiles), None, false);
+    Some(GroundReady { tiles, tile_meshes, drawn, water, works, far, vehicles: Vec::new(), styles: StyleBook::default() })
+}
+
 /// The ground of a landscape (graded to the roads and lots), the water
 /// sheet, and the bridges, piers, weirs and vents. The ground and works are
 /// redrawn when roads, lots, docks or plants change, since the ground is
@@ -193,6 +255,26 @@ pub(super) fn sync_landscape(
         which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect()
     };
     let reuse = !fresh && state.water_signature == Some(map);
+    let sim_ground = std::env::var_os("ND_SIM_GROUND").is_some();
+    // [r38-load] A new city's, built off the frame.
+    if let Some(mut g) = state.ready.take().filter(|_| sim.full_rebuild) {
+        despawn_all(&mut commands, &terrain);
+        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect();
+        state.tiles = Some(g.tiles);
+        if sim_ground {
+            nd_procgen::drawn_ground::clear();
+        } else {
+            nd_procgen::drawn_ground::install(g.drawn);
+        }
+        state.water_signature = Some(map);
+        despawn_all(&mut commands, &water);
+        if let Some(m) = g.water {
+            commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(water_look.material(&mut water_mats)), Transform::IDENTITY, NotShadowCaster, WaterTag));
+        }
+        super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, g.works, WaterworksTag);
+        state.far_ready = g.far;
+        return;
+    }
     match state.tiles.as_mut().filter(|_| reuse) {
         Some(tiles) => {
             let changed = tiles.update(w);
@@ -214,7 +296,7 @@ pub(super) fn sync_landscape(
     // [r16-ground] What is drawn is what things are set on
     // (`ND_SIM_GROUND=1`: on the sim's ground, as before, to compare).
     match &state.tiles {
-        Some(tiles) if std::env::var_os("ND_SIM_GROUND").is_none() => nd_procgen::drawn_ground::install(tiles.drawn(w)),
+        Some(tiles) if !sim_ground => nd_procgen::drawn_ground::install(tiles.drawn(w)),
         _ => nd_procgen::drawn_ground::clear(),
     }
     if state.water_signature != Some(map) || fresh {
