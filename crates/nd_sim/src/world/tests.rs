@@ -1213,6 +1213,34 @@ fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     (w, branch, a, b, yard)
 }
 
+/// [r39-people] Trains run through one way: nobody plans a ride to, or
+/// boards for, a station the train has already left behind (110 people a
+/// day on DC2 were carried off the map and walked home over the water).
+#[test]
+fn nobody_boards_a_train_that_does_not_go_there() {
+    let (mut w, _, station_a, station_b, _) = rail_city();
+    let (a, b) = (w.building_entrance(station_a).unwrap(), w.building_entrance(station_b).unwrap());
+    assert!(w.buildings[station_a].rail.as_ref().unwrap().centre().x < w.buildings[station_b].rail.as_ref().unwrap().centre().x);
+    assert!(w.plan_rail_trip(b, a).is_none(), "no train goes back");
+    let rider = w.citizens.insert(Citizen::newcomer("Someone".into(), 7, 30, None, None, b, 0));
+    let mut minds = IdleMind;
+    let mut called = false;
+    for _ in 0..1500 {
+        let tick = w.clock.tick;
+        let c = &mut w.citizens[rider];
+        c.pos = b;
+        c.activity = Activity::Waiting { at: b };
+        c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
+        w.tick(&mut minds);
+        assert!(!matches!(w.citizens[rider].activity, Activity::OnTrain { .. }), "aboard a train that has left their station behind");
+        called |= w.rail.trains.values().any(|t| t.kind == crate::rail::TrainKind::Passenger && t.dwell > 0.0 && t.stops.get(t.next_stop).is_some_and(|s| s.0 == station_b));
+        if called && w.rail.trains.is_empty() {
+            break;
+        }
+    }
+    assert!(called, "a train called there");
+}
+
 #[test]
 fn bulldozing_the_branch_takes_the_trains_off_and_strands_riders_sanely() {
     use crate::rail::TrainKind;

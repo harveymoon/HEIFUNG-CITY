@@ -356,6 +356,12 @@ impl World {
         if a == b || da + db + 200.0 > from.distance(to) {
             return None;
         }
+        // [r39-people] Trains run through the town one way, from the west
+        // (`plan_train_route`): none goes back to a station behind this one.
+        let x = |s: BuildingId| self.buildings[s].rail.as_ref().map(|l| l.centre().x);
+        if x(a) >= x(b) {
+            return None;
+        }
         Some((a, b, pa))
     }
 
@@ -1029,7 +1035,11 @@ impl World {
                     self.travel_to_impl(p, Some(trip.target), trip.purpose, true, false);
                 }
                 let name = self.buildings.get(at).map(|b| b.name.clone()).unwrap_or_default();
-                let boarding = self.board_waiting(|t| matches!(&t.leg, TransitLeg::Rail { board, .. } if *board == at), rail::TRAIN_CAPACITY.saturating_sub(keep.len()), rail::RAIL_FARE, Flow::RailFares, Item::Building(at), &format!("Took the train from {name}."));
+                // [r39-people] Only those it takes where they are going: it
+                // took everyone, and whoever wanted a station it had left
+                // behind was carried off the map and walked home from there.
+                let ahead: Vec<BuildingId> = self.rail.trains[id].stops.iter().skip(self.rail.trains[id].next_stop + 1).map(|s| s.0).collect();
+                let boarding = self.board_waiting(|t| matches!(&t.leg, TransitLeg::Rail { board, alight } if *board == at && ahead.contains(alight)), rail::TRAIN_CAPACITY.saturating_sub(keep.len()), rail::RAIL_FARE, Flow::RailFares, Item::Building(at), &format!("Took the train from {name}."));
                 let tick = self.clock.tick;
                 let hour = self.clock.minute_of_day() as u32 / 60;
                 for p in boarding {
