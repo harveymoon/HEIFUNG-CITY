@@ -5,14 +5,13 @@
 //! `confirm` before one that replaces the city, and runs it.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use serde_json::{json, Value};
 
 use super::ctx::Ctx;
-use super::server::{Pending, Inbox, Reply, QUEUED, TAKEN};
+use super::server::{Pending, Inbox, Reply};
 use super::view::*;
 use super::*;
 
@@ -74,8 +73,8 @@ fn lookup(name: &str) -> Option<&'static Cmd> {
 /// [r38-load] Requests waiting for a city to be in: a load reads the save on
 /// a worker thread and a new city's first drawing takes many frames, so the
 /// command that asked for it is answered only once the city is there, and
-/// whatever else came meanwhile waits its turn (commands that only read are
-/// answered at once).
+/// whatever else came meanwhile waits its turn, and its caller with it
+/// (`Pending::hold`; commands that only read are answered at once).
 #[derive(Resource, Default)]
 pub(super) struct Held {
     queue: std::collections::VecDeque<Pending>,
@@ -120,13 +119,12 @@ pub(super) fn remote_commands(inbox: Res<Inbox>, mut held: ResMut<Held>, mut ctx
     let mut next = 0;
     while next < held.queue.len() {
         if city_on_its_way(&ctx) && !reads(&held.queue[next].cmd) {
+            held.queue[next].hold();
             next += 1;
             continue;
         }
         let Some(p) = held.queue.remove(next) else { break };
-        // Withdrawn after a 504: running it now would surprise a client
-        // that was told it did not run.
-        if p.state.compare_exchange(QUEUED, TAKEN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        if !p.take() {
             continue;
         }
         let before = (ctx.saves.loading(), ctx.sim.generation);
