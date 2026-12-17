@@ -107,8 +107,8 @@ fn books(w: &World) -> BTreeMap<String, Vec<String>> {
                 }
             }
         }
-        // A tenant stands on its host's lot.
-        if w.lots.get(b.lot).is_none_or(|l| l.building != Some(b.unit_of.unwrap_or(id))) {
+        // A tenant stands on its host's lot; one coming down has given its up.
+        if b.demolition.is_none() && w.lots.get(b.lot).is_none_or(|l| l.building != Some(b.unit_of.unwrap_or(id))) {
             say("its lot does not hold it", who.clone());
         }
         let n = inside.get(&id).copied().unwrap_or(0);
