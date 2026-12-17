@@ -1158,6 +1158,14 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 Five lanes, no new features: r39-hunt (plays the cities and looks for new bugs), r39-crash (crashes, loads and saves), r39-cars (mall lots, cars left overnight, trucks unloading forever, overlapping trucks), r39-people (riders in junctions, bike over water, invisible person, boats), r39-roads (nested roundabouts, tunnel junction, flooded park, Underground view, coast guard booth). Every bug is reproduced on main first; one that is already gone is ticked with the proof.
 
+- [ ] 2026-12-16 [Harvey] **Edit mode has sub-modes: Move, Grading, Intersections, Upgrade** (his words: "edit mode has different sub modes, like grading or moving or intersections. These are different modes. Grading shows lines on each road segment and shift click to select multiple segments at once"). Not started.
+  - One Edit tool with a mode switch in its panel (and a key to step through the modes). Each mode shows only its own handles, its own hint line and its own panel, and a click means one thing in it. Today everything is on at once (`nd_app/src/tools/edit.rs`): points to drag, the upgrade panel, Page Up / Page Down for heights, the "Edit intersection" button.
+  - **Move:** what dragging does now: drag, add and delete points. Shift+click keeps adding a point here.
+  - **Grading:** a line along every road segment showing its grade. Confirmed by Harvey: colored by how steep it is against the road's limit, with the percent and an arrow uphill. Click picks a segment, Shift+click adds or removes more, across different roads too. The selection is then changed together: raise or lower, one even grade from end to end, level, or back to the ground. Roads that meet a changed end follow it (the `point_level` rules), too-steep legs turn red before Enter, and it is one undo step.
+  - **Intersections:** junctions and crosswalks light up, a click opens the Intersection editor; roads and points cannot be dragged by accident.
+  - **Upgrade** (Harvey: yes, its own mode): click a road to change its lanes, direction, use or curve in the upgrade panel; clicking a road in Move never opens that panel.
+  - Remote API: `tool {name: edit, mode}` and the list of picked segments; docs/REMOTE.md.
+
 ## Round 39 bug hunt
 
 [r39-hunt] Six cities (dc2_d68, dc2_camp, big82, blas62, island_d108, jt) played headless 3 to 4 game days on main 766595d9 and toured in the game by day, night and storm; a new town played from nothing; loads, saves, edits and junction settings stressed. No crash, no panic, no broken numbers (NaN) anywhere; memory levels off (big82 about 470 MB, dc2 about 780 MB). Worst first. Pictures in Q:/BUILD_CACHE/Heifung_District/shots/r39-hunt. The check is `r39_hunt_probe save.ron [ticks] [rows] [out.ron]`.
