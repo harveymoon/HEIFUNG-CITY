@@ -74,6 +74,13 @@ fn lane_arrows_default_from_demand_and_can_be_set() {
     // It survives a rebuild of the network and can be cleared.
     t.rebuild(&roads);
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT | STRAIGHT);
+    // [r39-crash] A refused change leaves the setting as it was, after a
+    // rebuild too (the stored one was dropped before the new was checked).
+    for bad in [vec![LEFT, LEFT], vec![LEFT], vec![STRAIGHT | RIGHT, LEFT]] {
+        assert!(t.set_lane_use(&roads, west, node, Some(bad)).is_err());
+        t.rebuild(&roads);
+        assert_eq!((t.lanes_set(), t.net.lanes[inner as usize].arrows), (1, LEFT | STRAIGHT));
+    }
     t.set_lane_use(&roads, west, node, None).unwrap();
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT);
 

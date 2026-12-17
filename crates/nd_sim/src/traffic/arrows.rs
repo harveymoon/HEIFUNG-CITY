@@ -104,7 +104,6 @@ impl Traffic {
         let Some(ai) = self.net.approaches.iter().position(|a| a.segment == segment && a.node == node) else {
             return Err("that street does not arrive at a junction there".into());
         };
-        self.store_lanes(roads, ai, None);
         match arrows {
             Some(a) => {
                 let ap = &self.net.approaches[ai];
@@ -128,6 +127,7 @@ impl Traffic {
                 self.net.set_arrows(ai, a);
             }
             None => {
+                self.store_lanes(roads, ai, None);
                 let ap = &self.net.approaches[ai];
                 let a = default_arrows(ap.lanes.len(), ap.exits, None, None);
                 self.net.approaches[ai].fixed = false;
