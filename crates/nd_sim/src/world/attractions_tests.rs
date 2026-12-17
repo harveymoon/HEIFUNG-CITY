@@ -4,6 +4,7 @@
 //! and visitors (the town's own and tourists) coming through the door.
 
 use super::*;
+use crate::citizens::TravelMode;
 use crate::attractions::{OBSERVATORY_RISE, PIER_MIN_LENGTH};
 use crate::landscape::{LandscapeParams, LandscapePreset, WaterKind};
 use crate::mind::IdleMind;
@@ -148,8 +149,10 @@ fn coast_spot(w: &World) -> (Vec2, Vec2, Vec2) {
     (p, inland, along)
 }
 
-#[test]
-fn a_pier_goes_only_on_the_sea_shore_and_runs_out_over_the_water() {
+/// A street 75 m in from a straight coast, shops zoned down to the water:
+/// the world, the spot on the shore, the ways inland and along it, and the
+/// middle of the street.
+fn shore_street() -> (World, Vec2, Vec2, Vec2, Vec2) {
     let mut w = coast_world(7);
     let (p, inland, along) = coast_spot(&w);
     w.landscape.reshape_for_test(move |q, h| {
@@ -164,6 +167,55 @@ fn a_pier_goes_only_on_the_sea_shore_and_runs_out_over_the_water() {
     let a = p - inland * 30.0 - along * 150.0;
     let b = p - inland * 30.0 + along * 150.0;
     w.add_zone(vec![a, b, b + inland * 200.0, a + inland * 200.0], LandUse::Commercial);
+    (w, p, inland, along, mid)
+}
+
+/// The free lot on the water nearest `p`.
+fn lot_on_the_water(w: &World, p: Vec2, along: Vec2) -> crate::zoning::LotId {
+    w.lots
+        .iter()
+        .filter(|(_, l)| l.usable() && l.shore.is_waterfront() && (l.center - p).dot(along).abs() < 60.0)
+        .min_by(|x, y| (x.1.center - p).dot(along).abs().total_cmp(&(y.1.center - p).dot(along).abs()))
+        .map(|(id, _)| id)
+        .expect("a lot on the water")
+}
+
+/// A coast with a pleasure pier: the world, the pier, the way along the
+/// shore.
+pub(super) fn pier_on_the_coast() -> (World, BuildingId, Vec2) {
+    let (mut w, p, _, along, _) = shore_street();
+    let lot = lot_on_the_water(&w, p, along);
+    let id = w.place_building(landmark(ServiceKind::Pier), w.lots[lot].center).expect("a pier on the sea shore");
+    (w, id, along)
+}
+
+/// [r39-people] (PT31-7) A ride begun at a bench out on the pier comes in
+/// along its boards: its first leg was the straight line to the street,
+/// across the sea.
+#[test]
+fn a_ride_from_the_end_of_a_pier_comes_in_along_it() {
+    let (mut w, p, _, along, mid) = shore_street();
+    let lot = lot_on_the_water(&w, p, along);
+    let id = w.place_building(landmark(ServiceKind::Pier), w.lots[lot].center).expect("a pier on the sea shore");
+    let head = w.attractions.piers[&id].head_centre();
+    let door = mid + along * 150.0;
+    let street = w.roads.nearest_where(mid, |s| s.is_street() && s.walkable()).map(|(s, _, _)| w.roads.segment(s)).unwrap();
+    let streets = if (w.roads.node(street.b).pos - w.roads.node(street.a).pos).dot(along) > 0.0 { vec![street.a, street.b] } else { vec![street.b, street.a] };
+    let over_the_sea = |from: Vec2, path: &[Vec2]| {
+        let way: Vec<Vec2> = std::iter::once(from).chain(path.iter().copied()).collect();
+        way.windows(2).flat_map(|l| (0..=50).map(|k| l[0].lerp(l[1], k as f32 / 50.0)).collect::<Vec<_>>()).find(|q| w.landscape.is_water(*q) && w.surface_height(*q) < 0.3)
+    };
+    assert!(over_the_sea(head, &[streets.first().map(|n| w.roads.node(*n).pos).unwrap()]).is_some(), "the straight line is over the sea");
+    let back: Vec<_> = streets.iter().rev().copied().collect();
+    for (from, nodes, to) in [(head, &streets, door), (door, &back, head)] {
+        let path = w.street_path(nodes, TravelMode::Bike, from, to);
+        assert_eq!(over_the_sea(from, &path), None, "over the sea from {from} to {to}: {path:?}");
+    }
+}
+
+#[test]
+fn a_pier_goes_only_on_the_sea_shore_and_runs_out_over_the_water() {
+    let (mut w, p, inland, along, mid) = shore_street();
     let what = landmark(ServiceKind::Pier);
     // Inland, across the street from the sea: refused, and the hover says why.
     let inland_lot = w
@@ -176,13 +228,7 @@ fn a_pier_goes_only_on_the_sea_shore_and_runs_out_over_the_water() {
     let err = w.placement_problem_at(what, w.lots[inland_lot].center).expect_err("no pier inland");
     assert!(err.contains("sea shore"), "{err}");
     // On the water: the deck runs out over open sea on its piles.
-    let shore_lot = w
-        .lots
-        .iter()
-        .filter(|(_, l)| l.usable() && l.shore.is_waterfront() && (l.center - p).dot(along).abs() < 60.0)
-        .min_by(|x, y| (x.1.center - p).dot(along).abs().total_cmp(&(y.1.center - p).dot(along).abs()))
-        .map(|(id, _)| id)
-        .expect("a lot on the water");
+    let shore_lot = lot_on_the_water(&w, p, along);
     let id = w.place_building(what, w.lots[shore_lot].center).expect("a pier on the sea shore");
     let deck = w.attractions.piers.get(&id).cloned().expect("its deck");
     assert!(deck.length() >= PIER_MIN_LENGTH, "{:.0} m out", deck.length());

@@ -1389,6 +1389,22 @@ fn the_ride_to_the_car_needs_the_bike_to_hand() {
     assert_eq!(w.citizens[id].mode, crate::citizens::TravelMode::Bike, "rides from home");
 }
 
+/// [r39-people] (PT31-7, Harvey: "this person just rode their bike over the
+/// water!") Nobody sets off for a car no walkway leads to (left on the
+/// next island): with no way there they rode to it in a straight line.
+#[test]
+fn a_car_no_walkway_leads_to_is_not_fetched() {
+    let mut w = town();
+    let (id, vid) = parked_far(&mut w);
+    let at = w.vehicles.cars[vid].spot().unwrap().pos;
+    let home = w.building_entrance(w.citizens[id].home.unwrap()).unwrap();
+    assert!(w.car_ready_within(id, home, 5000.0).is_some(), "from home it can be walked to");
+    let apart = at + Vec2::new(0.0, 1500.0);
+    w.add_road(&[apart - Vec2::new(100.0, 0.0), apart + Vec2::new(100.0, 0.0)], 1, 1);
+    assert!(w.walk.route(apart, at).is_none(), "a street joined to nothing");
+    assert!(w.car_ready_within(id, apart, 5000.0).is_none(), "no way to it from there");
+}
+
 /// [r19-follow] The person pane said "bike: at home" for homeless people.
 #[test]
 fn a_homeless_owners_bike_is_with_them_not_at_home() {

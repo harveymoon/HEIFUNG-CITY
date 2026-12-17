@@ -403,10 +403,7 @@ impl World {
             t.bike = true;
         }
         let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
-        let mut path = self.route_path(&nodes, TravelMode::Bike);
-        Self::trim_route_ends(&mut path, self.citizens[id].pos, stop);
-        path.push(stop);
-        self.bike_over_footbridges(&mut path);
+        let path = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop);
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };

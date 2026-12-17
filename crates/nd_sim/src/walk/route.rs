@@ -875,6 +875,15 @@ impl WalkGraph {
         best.into_iter().map(|(_, c, i)| (c, i)).collect()
     }
 
+    /// [r39-people] Can someone walk from `a` to `b`: both on (or a step
+    /// off) the same walkways, or so close together that it makes no odds?
+    pub fn linked(&self, a: Vec2, b: Vec2) -> bool {
+        if a.distance(b) <= 25.0 || self.comp.len() != self.nodes.len() {
+            return true;
+        }
+        matches!((self.snap_end(a), self.snap_end(b)), (Some(x), Some(y)) if self.comp[x as usize] == self.comp[y as usize])
+    }
+
     /// Lots passed by a route, each once.
     pub fn lots_passed(&self, nodes: &[u32]) -> Vec<LotId> {
         let mut out: Vec<LotId> = Vec::new();

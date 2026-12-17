@@ -542,10 +542,7 @@ impl World {
         if !matches!(self.citizens[id].activity, Activity::Traveling { purpose: Purpose::ToStop, .. }) {
             return;
         }
-        let mut path = self.route_path(&nodes, TravelMode::Bike);
-        Self::trim_route_ends(&mut path, self.citizens[id].pos, stop);
-        path.push(stop);
-        self.bike_over_footbridges(&mut path);
+        let path = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop);
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         if let Activity::Traveling { path: p, idx, .. } = &mut c.activity {
