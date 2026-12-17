@@ -364,3 +364,23 @@ fn a_tenants_people_park_in_the_buildings_own_lot() {
     assert_eq!(w.own_space_at(shop), None);
     assert_eq!(w.own_space_at(host), None);
 }
+
+/// [r39-cars] A mall lets its spare spaces to people going somewhere near,
+/// not to a neighbor parking for home: that car stood there for days.
+#[test]
+fn a_mall_lets_no_space_to_a_car_parked_for_home() {
+    let mut w = town();
+    let (host, _) = host_and_tenant(&mut w, 24, 0);
+    let b = &mut w.buildings[host];
+    if let Some(z) = b.business_mut() {
+        z.closed = false;
+    }
+    assert!(w.spaces_to_let(host) > 0, "it has spaces to let");
+    assert!(w.lot_takes(host, false));
+    assert!(!w.lot_takes(host, true));
+    let door = w.building_entrance(host).unwrap();
+    let offered = |w: &World, home| w.lots_near(door, None, home).any(|o| matches!(o.place, super::cars::ParkPlace::Lot(b, _) if b == host));
+    assert!(offered(&w, false) && !offered(&w, true));
+    w.buildings[host].plot.form = None;
+    assert!(w.lot_takes(host, true), "any other building lets to whoever comes");
+}

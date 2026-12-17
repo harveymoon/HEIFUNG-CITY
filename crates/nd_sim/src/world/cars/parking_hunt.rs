@@ -102,7 +102,7 @@ impl World {
             _ => 0,
         };
         if let Errand::ToLot(b) = errand {
-            if self.lot_takes(b) {
+            if self.lot_takes(b, self.parking_for_home(car_id)) {
                 if let Some(spot) = self.building_spot(ParkKind::Lot, b) {
                     self.pay_lot(driver, b);
                     self.finish_park(car_id, vid, spot, tries);
@@ -190,7 +190,7 @@ impl World {
                 continue;
             }
             if let Some(list) = all.get(&lane) {
-                let open: Vec<(BuildingId, f32, Vec2)> = list.iter().filter(|(b, _, _)| self.lot_takes(*b)).copied().collect();
+                let open: Vec<(BuildingId, f32, Vec2)> = list.iter().filter(|(b, _, _)| self.lot_takes(*b, false)).copied().collect();
                 if !open.is_empty() {
                     gates.insert(lane, open);
                 }
@@ -224,7 +224,8 @@ impl World {
             // a free kerb slot turns in only where that beats the slot.
             let money_w = self.money_weight(driver);
             let drive = 9.0 * self.config.traffic_seconds_per_tick;
-            let ahead = gates[&lane].iter().filter(|(_, gate_s, center)| (3.0..LOT_SPOT_AHEAD).contains(&(gate_s - s)) && center.distance(target) <= LOT_WALK);
+            let for_home = self.parking_for_home(id);
+            let ahead = gates[&lane].iter().filter(|(b, gate_s, center)| (3.0..LOT_SPOT_AHEAD).contains(&(gate_s - s)) && center.distance(target) <= LOT_WALK && self.lot_takes(*b, for_home));
             let options: Vec<(ParkOption, f32, f32)> = ahead.filter_map(|&(b, gate_s, _)| Some((self.lot_option(b, target)?, (gate_s - s) / drive, gate_s))).collect();
             let Some((o, gate_s)) = ParkOption::decide(options, money_w) else { continue };
             let ParkPlace::Lot(b, _) = o.place else { continue };
@@ -357,7 +358,7 @@ impl World {
             }
             // [r18-parking] And the spaces buildings let. The cheapest three
             // before the drive are worth a route.
-            let mut lots: Vec<ParkOption> = self.lots_near(target, None).collect();
+            let mut lots: Vec<ParkOption> = self.lots_near(target, None, self.parking_for_home(car_id)).collect();
             lots.sort_by(|a, b| a.cost(money_w, 0.0).total_cmp(&b.cost(money_w, 0.0)));
             for o in lots.into_iter().take(3) {
                 let ParkPlace::Lot(_, gate) = o.place else { continue };
