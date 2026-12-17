@@ -349,9 +349,6 @@ impl Traffic {
     }
 }
 
-impl Traffic {
-}
-
 /// Where an approach is: its junction's position, and the unit direction
 /// its street leaves the junction in.
 pub(super) fn approach_geometry(roads: &RoadNetwork, segment: SegmentId, node: NodeId) -> Option<(Vec2, Vec2)> {

@@ -79,7 +79,6 @@ impl World {
             eprintln!("[plan] {f}");
         }
         if roads_changed {
-            // Player arrows note where they stand before ids are renumbered.
             // [r32-edit] (Step 6.3) What changed, for what follows the roads.
             roads.changed = std::sync::Arc::new(crate::prof!("rb.diff", crate::roads::RoadDiff::between(&self.roads, &roads)));
             roads.version = self.roads.version + 1;
