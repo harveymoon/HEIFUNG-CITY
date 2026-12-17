@@ -284,7 +284,7 @@ fn grounds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, keep: &[(Vec2, f32)], 
         placed.push((q, r));
         match kind {
             0..=4 => crate::trees::tree(g, f.to_world(q.x, q.y), 0.0, Species::Ball, rng.random_range(3.6..5.8), r, pt.bark, mul(pt.leaf, rng.random_range(0.85..1.1))),
-            5..=7 => crate::trees::tree(g, f.to_world(q.x, q.y), 0.0, Species::Palm, rng.random_range(5.0..7.5), 2.0, pt.bark, pt.leaf),
+            5..=7 => crate::trees::tree(g, f.to_world(q.x, q.y), 0.0, Species::Palm, rng.random_range(5.0..7.5), r, pt.bark, pt.leaf),
             _ => planter(g, f, q, r, pt.wall, pt.leaf),
         }
     }

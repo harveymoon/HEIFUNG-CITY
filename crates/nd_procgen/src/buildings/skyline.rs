@@ -769,7 +769,7 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
                 continue;
             }
             f.bx(g, Concrete, p.x, y + 0.5, p.y, Vec3::new(1.0, 0.65, 1.0), mul(SPANDRELS[0], 1.4));
-            crate::trees::tree(g, f.to_world(p.x, p.y), y + 0.8, Species::Palm, 2.6, 1.0, pal.bark, mul(pal.foliage, 0.9 - 0.25 * c.wear));
+            crate::trees::tree(g, f.to_world(p.x, p.y), y + 0.8, Species::Palm, TUB_PALM_H, TUB_PALM_R, pal.bark, mul(pal.foliage, 0.9 - 0.25 * c.wear));
         }
     });
     // Pool lights along the coping after dark.

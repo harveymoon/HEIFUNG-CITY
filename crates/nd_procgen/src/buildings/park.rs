@@ -469,7 +469,10 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
         // [sc-nature] [tree-size] Grown woodland sizes (whole height, crown radius; a
         // closed stand: `terrain::forest::size_of` has the sources).
         match pal.flora {
-            crate::climate::Flora::Palms if r < 0.4 => crate::trees::tree(g, w, y, Species::Palm, rng.random_range(10.0..20.0) * k, 2.4 * c, mul(pal.bark, 1.3), leaf),
+            crate::climate::Flora::Palms if r < 0.4 => {
+                let h = rng.random_range(10.0..20.0) * k;
+                crate::trees::tree(g, w, y, Species::Palm, h, crate::trees::palm_crown(h), mul(pal.bark, 1.3), leaf)
+            }
             // [r34-trees] (fix pass 2) [tree-size] Real crowns, as the wood above.
             crate::climate::Flora::Conifers | crate::climate::Flora::Moss => {
                 let h = rng.random_range(12.0..22.0f32);
@@ -1030,12 +1033,12 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
                 _ => (1, rng.random_range(10.0..16.0), rng.random_range(3.5..6.0)),
             },
         };
-        // Room each kind needs to the lot edge: a palm's fronds reach
-        // 0.24 x its height (2.2-5.5 m); a crown its radius.
+        // Room each kind needs to the lot edge: a palm's fronds
+        // (`trees::palm_fronds`); a crown its radius.
         let reach = match kind {
             0 => 1.6,
             2 => canopy + 0.4,
-            3 => (0.24f32 * h).clamp(2.2, 5.5) + 0.3,
+            3 => crate::trees::palm_fronds(h) + 0.3,
             // The crown's bumps reach 1.07 x its radius: the crown kept
             // over the park's own ground (a neighbour may cut back what
             // hangs over the boundary, the common-law right of abatement;
@@ -1058,6 +1061,8 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
             // [tree-size] The park tree sized above (Urban Tree Database).
             crate::trees::park_tree(g, pal, w, h, canopy, leaf);
         } else {
+            // [r39-hunt] (BH-9) A palm's crown fills the room kept for it.
+            let canopy = if tk == Species::Palm { reach } else { canopy };
             crate::trees::tree(g, w, 0.0, tk, h, canopy, if tk == Species::Dead { mul(pal.bark, 0.8) } else { pal.bark }, leaf);
         }
         placed.push((w, canopy));
