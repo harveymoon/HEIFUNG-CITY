@@ -1315,7 +1315,7 @@ impl Building {
     /// be refitted to `to` at and keep at least the homes it has: the least
     /// that does, or `None` (a Mid floor of 2 would hold one High flat).
     /// [r39-hunt] (BH-7) Counted on the building itself: by homes a floor
-    /// alone a one-storey Low block (6 homes, not 3) was refitted to 3 with
+    /// alone a one-story Low block (6 homes, not 3) was refitted to 3 with
     /// its 6 households still in it.
     pub fn refit_split(&self, to: Tier) -> Option<u8> {
         (0..=2u8).find(|&s| {

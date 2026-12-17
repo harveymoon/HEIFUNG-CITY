@@ -446,7 +446,7 @@ fn a_refit_up_keeps_the_homes() {
     assert_eq!(split_for(Tier::Low, 3, 2, Tier::Mid), None, "six a floor: no Mid split holds them");
     assert_eq!(split_for(Tier::Mid, 3, 0, Tier::High), None);
     assert_eq!(split_for(Tier::Mid, 3, 0, Tier::Mid), Some(0));
-    // [r39-hunt] (BH-7) One storey of cheap homes is six of them.
+    // [r39-hunt] (BH-7) One story of cheap homes is six of them.
     assert_eq!(split_for(Tier::Low, 1, 0, Tier::Mid), None, "six homes on one floor");
 }
 
