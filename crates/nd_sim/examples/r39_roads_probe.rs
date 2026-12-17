@@ -82,5 +82,15 @@ fn turns(w: &World) {
             println!("  SHARP ring node {} at ({:.0},{:.0}) sweeps {sweep:.0} len {:.1}", node.0, pts[0].x, pts[0].y, l.length);
         }
     }
+    let mut worst = 0.0f32;
+    let mut uneven = 0;
+    for l in &net.lanes {
+        let Some(r) = l.right else { continue };
+        let r = &net.lanes[r as usize];
+        let off = (r.start() - l.start()).dot((l.end() - l.start()).normalize_or_zero()).abs().max((r.length - l.length).abs());
+        uneven += (off > 0.05) as usize;
+        worst = worst.max(off);
+    }
+    println!("{uneven} pairs of lanes side by side not level, worst {worst:.1} m");
     println!("{n} permitted turns, {loops} loops, {sharp} sharp at a roundabout");
 }

@@ -330,6 +330,21 @@ fn turning_back(net: &LaneNetwork) -> Vec<String> {
         .collect()
 }
 
+/// The lanes side by side that do not begin and end level.
+fn uneven(net: &LaneNetwork) -> Vec<String> {
+    let along = |l: &Lane| (l.start(), l.start_dir(), l.length);
+    net.lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(k, l)| l.right.map(|r| (k, l, r)))
+        .filter_map(|(k, l, r)| {
+            let ((p, d, len), (q, _, other)) = (along(l), along(&net.lanes[r as usize]));
+            let off = (q - p).dot(d);
+            (off.abs() > 0.05 || (len - other).abs() > 0.05).then(|| format!("{k} and {r}: {off:.1} m apart, {len:.1} and {other:.1} m long"))
+        })
+        .collect()
+}
+
 /// [r39-roads] (PT31-5) A street meeting a one-way ring of short pieces at
 /// a sharp angle, as Harvey's roundabout at Cinder Circus was left after
 /// his edits: the kerb lane ended past where the ring's lane began, and
@@ -350,6 +365,7 @@ fn no_way_through_a_junction_turns_back_on_itself() {
     t.rebuild(&roads);
     assert!(t.net.intersections.iter().any(|i| i.approaches >= 3), "the arms meet the ring");
     assert_eq!(turning_back(&t.net), Vec::<String>::new());
+    assert_eq!(uneven(&t.net), Vec::<String>::new());
 
     let mut roads = RoadNetwork::default();
     let (mut p, mut a) = (Vec2::ZERO, 0.0f32);
@@ -362,4 +378,37 @@ fn no_way_through_a_junction_turns_back_on_itself() {
     roads.add_polyline(&curve, 4, 4);
     t.rebuild(&roads);
     assert_eq!(turning_back(&t.net), Vec::<String>::new());
+    assert_eq!(uneven(&t.net), Vec::<String>::new());
+}
+
+/// [r39-roads] A car changing lanes moves across the street and not along
+/// it, also where the lanes were drawn back from a sharp corner (they were
+/// drawn back one by one at first, and cars jumped up to 17 m).
+#[test]
+fn a_lane_change_never_moves_a_car_along_the_street() {
+    // A three-lane street bending sharply in short pieces, then meeting a
+    // street at a sharp angle.
+    let mut roads = RoadNetwork::default();
+    let mut curve = vec![Vec2::ZERO];
+    for k in 0..8 {
+        curve.push(*curve.last().unwrap() + Vec2::from_angle(17f32.to_radians() * k as f32) * if k == 4 { 60.0 } else { 7.0 });
+    }
+    roads.add_polyline(&curve, 3, 3);
+    let end = *curve.last().unwrap();
+    roads.add_polyline(&[end + Vec2::new(-80.0, 25.0), end, end + Vec2::new(80.0, -25.0)], 2, 2);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let pairs: Vec<(LaneId, LaneId)> = (0..t.net.lanes.len() as LaneId).flat_map(|l| [t.net.lanes[l as usize].left, t.net.lanes[l as usize].right].into_iter().flatten().map(move |o| (l, o))).collect();
+    assert!(pairs.len() > 20);
+    for (from, to) in pairs {
+        let (len, dir) = (t.net.lanes[from as usize].length, t.net.lanes[from as usize].start_dir());
+        for share in [0.1, 0.5, 0.95] {
+            let id = t.spawn_car(CitizenId::default(), None, vec![from], share * len, len, 0);
+            let before = t.net.lanes[from as usize].start() + dir * t.cars[id].s;
+            t.change_lane(id, to, Some(vec![to]));
+            let after = t.net.lanes[to as usize].start() + dir * t.cars[id].s;
+            assert!((after - before).dot(dir).abs() < 0.1, "{from} to {to} at {:.1} of {len:.1}: {:.1} m along", share * len, (after - before).dot(dir));
+            t.remove_car(id);
+        }
+    }
 }

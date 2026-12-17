@@ -891,8 +891,10 @@ impl LaneNetwork {
     /// 180 to get onto the circle"). The lane ends that much sooner, or the
     /// next one starts that much later; on a short piece of a bending
     /// street the lane slides along into the room its far joint does not
-    /// need. Only the lanes' ends move: which lane leads where, and the
-    /// lanes' numbers, stay.
+    /// need. All lanes of a street's one direction move together: a car
+    /// changing lanes keeps its distance along the lane, so lanes side by
+    /// side begin and end level. Only the lanes' ends move: which lane
+    /// leads where, and the lanes' numbers, stay.
     fn clear_turn_backs(&mut self, roads: &RoadNetwork) {
         if self.legacy_arms {
             return;
@@ -900,25 +902,29 @@ impl LaneNetwork {
         // (A lane slid along may need the same at its other end: a few
         // rounds, over the ways that still turn back.)
         for _ in 0..3 {
-            // How much sooner each lane ends, and how much later it starts.
-            let mut cuts: std::collections::BTreeMap<LaneId, [f32; 2]> = Default::default();
+            // How much later each street's lanes of one direction start,
+            // and how much sooner they end.
+            let mut cuts: std::collections::BTreeMap<(SegmentId, bool), [f32; 2]> = Default::default();
+            let way = |id: LaneId| match self.lanes[id as usize].kind {
+                LaneKind::Road { segment, forward, .. } => Some((segment, forward)),
+                _ => None,
+            };
             for l in self.lanes.iter().filter(|l| l.is_connector() && !l.uturn && !l.turnaround) {
                 let (Some(&inc), Some(&out)) = (l.prev.first(), l.next.first()) else { continue };
                 let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
                 let Some((before, after)) = turn_back(&l.points, from.end_dir(), to.start_dir()) else { continue };
-                let e = cuts.entry(inc).or_default();
+                let (Some(a), Some(b)) = (way(inc), way(out)) else { continue };
+                let e = cuts.entry(a).or_default();
                 e[1] = e[1].max(before);
-                let e = cuts.entry(out).or_default();
+                let e = cuts.entry(b).or_default();
                 e[0] = e[0].max(after);
             }
             if cuts.is_empty() {
                 return;
             }
             let mut moved: std::collections::HashSet<LaneId> = Default::default();
-            for (id, [start, end]) in cuts {
-                if self.shift_ends(roads, id, start, end) {
-                    moved.insert(id);
-                }
+            for ((segment, forward), [start, end]) in cuts {
+                moved.extend(self.shift_ends(roads, segment, forward, start, end));
             }
             for k in 0..self.lanes.len() {
                 let LaneKind::Connector { node, .. } = self.lanes[k].kind else { continue };
@@ -933,16 +939,20 @@ impl LaneNetwork {
         }
     }
 
-    /// Move a street lane's start on by `start` and its end back by `end`,
-    /// keeping `SHORTEST_LANE` of it: where there is less, the other end
-    /// gives way, if that is a joint between two pieces (up to the joint
-    /// itself), and what still does not fit is left. Whether it moved.
-    fn shift_ends(&mut self, roads: &RoadNetwork, id: LaneId, start: f32, end: f32) -> bool {
-        let LaneKind::Road { segment, forward, .. } = self.lanes[id as usize].kind else { return false };
+    /// Move the start of a street's lanes of one direction on by `start`
+    /// and their end back by `end`, keeping `SHORTEST_LANE` of them: where
+    /// there is less, the other end gives way, if that is a joint between
+    /// two pieces (up to the joint itself), and what still does not fit is
+    /// left. The lanes moved.
+    fn shift_ends(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32) -> Vec<LaneId> {
+        let same_way = |l: &LaneId| matches!(self.lanes[*l as usize].kind, LaneKind::Road { forward: f, .. } if f == forward);
+        let lanes: Vec<LaneId> = self.segment_lanes.get(&segment).into_iter().flatten().copied().filter(same_way).collect();
+        // (They are laid level, so any one of them speaks for all.)
+        let Some(&one) = lanes.first() else { return lanes };
         let seg = roads.segment(segment);
         let (first, last) = if forward { (seg.a, seg.b) } else { (seg.b, seg.a) };
         let joint = |n: NodeId| roads.streets_at(n).count() == 2 && crate::level_crossing::stop_radius(roads, n).is_none();
-        let l = &self.lanes[id as usize];
+        let l = &self.lanes[one as usize];
         let (p, q, d, len) = (l.start(), l.end(), l.start_dir(), l.length);
         // The room between each end and its node's middle.
         let room = |n: NodeId, at: Vec2, out: f32| ((roads.node(n).pos - at).dot(d) * out - 0.3).max(0.0);
@@ -962,10 +972,13 @@ impl LaneNetwork {
             }
         }
         if from.abs() < 0.05 && (to - len).abs() < 0.05 {
-            return false;
+            return Vec::new();
         }
-        self.lanes[id as usize].set_points(vec![p + d * from, p + d * to]);
-        true
+        for &id in &lanes {
+            let p = self.lanes[id as usize].start();
+            self.lanes[id as usize].set_points(vec![p + d * from, p + d * to]);
+        }
+        lanes
     }
 
     /// [r30-junctions] The piece of an approach's arm that touches `node`:
