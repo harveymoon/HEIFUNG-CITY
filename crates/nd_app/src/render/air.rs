@@ -12,6 +12,7 @@ use super::*;
 use nd_sim::air::{Craft, DroneId, Phase};
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct AirTag;
 
 /// Entities of one aircraft.

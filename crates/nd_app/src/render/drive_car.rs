@@ -16,6 +16,7 @@ pub(super) struct DriveCarRender {
 /// (it shows in a tunnel and out of one), and so does the watchdog over
 /// the traffic's bodies.
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct DriveCarTag;
 
 /// The look of the player's car.

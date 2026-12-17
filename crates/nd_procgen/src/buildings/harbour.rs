@@ -262,7 +262,7 @@ fn small_pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, from: O
         let boat = root + sea * (len * 0.55) - across * (w * 0.5 + 1.1);
         let yaw = sea.y.atan2(sea.x) - f.yaw();
         let hull = BRIGHT[rng.random_range(0..BRIGHT.len())];
-        f.bx_yaw(g, Paint, boat.x, -drop + 0.25, boat.y, Vec3::new(3.6, 0.5, 1.3), mul(hull, 0.85 - 0.3 * c.wear), yaw);
+        f.bx_yaw(g, Matte, boat.x, -drop + 0.25, boat.y, Vec3::new(3.6, 0.5, 1.3), mul(hull, 0.85 - 0.3 * c.wear), yaw);
         f.bx_yaw(g, Wood, boat.x, -drop + 0.52, boat.y, Vec3::new(3.0, 0.06, 1.0), wood, yaw);
     });
     g.lod(Lod::Near, |g| {
@@ -291,7 +291,7 @@ fn harbour_clutter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2) {
     g.lod(Lod::Near, |g| {
         for k in 0..3 {
             let q = p + Vec2::new(-0.9, k as f32 * 0.45);
-            g.part(Paint).cylinder(f.to_world(q.x, q.y), 0.2, 0.2, 0.0, 0.42, 8, rgba(BRIGHT[(k + rng.random_range(0..3)) % BRIGHT.len()]));
+            g.part(Matte).cylinder(f.to_world(q.x, q.y), 0.2, 0.2, 0.0, 0.42, 8, rgba(BRIGHT[(k + rng.random_range(0..3)) % BRIGHT.len()]));
         }
     });
 }
@@ -523,7 +523,7 @@ fn boathouse_shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: 
             let p = face.at(-face.len * 0.3, 0.12);
             g.lod(Lod::Mid, |g| {
                 let a = f.at(p.x, 1.6, p.y);
-                g.part(Paint).tube(a - f.dir3(face.out) * 0.06, a + f.dir3(face.out) * 0.06, 0.38, 10, rgba([0.92, 0.36, 0.14]));
+                g.part(Matte).tube(a - f.dir3(face.out) * 0.06, a + f.dir3(face.out) * 0.06, 0.38, 10, rgba([0.92, 0.36, 0.14]));
             });
         }
     }
@@ -568,7 +568,7 @@ pub fn boathouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         if (i == 0 || i == n - 1) && c.inside_local(side) && distance_to_boundary(side, &c.lot_poly) > 1.0 {
             let hull = BRIGHT[rng.random_range(0..BRIGHT.len())];
             g.lod(Lod::Mid, |g| {
-                f.bx(g, Paint, side.x, 0.85, side.y, Vec3::new(1.1, 0.4, 3.4), mul(hull, 0.8 - 0.3 * c.wear));
+                f.bx(g, Matte, side.x, 0.85, side.y, Vec3::new(1.1, 0.4, 3.4), mul(hull, 0.8 - 0.3 * c.wear));
                 for s in [-1.0f32, 1.0] {
                     f.bx(g, Wood, side.x, 0.32, side.y + s * 1.1, Vec3::new(1.2, 0.64, 0.1), mul(pal.wood, 0.6));
                 }
@@ -929,7 +929,7 @@ pub fn seafood_shack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     g.lod(Lod::Near, |g| {
         for k in 0..3 {
             let p = side.at(-0.8 + k as f32 * 0.8, 0.2);
-            g.part(Paint).cylinder(f.to_world(p.x, p.y), 0.16, 0.16, 1.0 + (k % 2) as f32 * 0.3, 1.35 + (k % 2) as f32 * 0.3, 8, rgba(BRIGHT[(k + 1) % BRIGHT.len()]));
+            g.part(Matte).cylinder(f.to_world(p.x, p.y), 0.16, 0.16, 1.0 + (k % 2) as f32 * 0.3, 1.35 + (k % 2) as f32 * 0.3, 8, rgba(BRIGHT[(k + 1) % BRIGHT.len()]));
         }
     });
     // A smoker out the back: a drum and its stack.

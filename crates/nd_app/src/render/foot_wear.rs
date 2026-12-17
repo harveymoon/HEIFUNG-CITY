@@ -69,6 +69,7 @@ enum Ground {
 pub(super) struct FootWearTag;
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct FootWearLayerTag;
 
 struct Sheet {

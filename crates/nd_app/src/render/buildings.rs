@@ -80,8 +80,8 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     super::citizens::keep_shop_doors(id, &g.shop_doors);
     // [r5-hillside] On a lot stepped down the hill, storeys under its back
     // part down to the lower pad (lit with the building's own windows).
-    if let Some(step) = world.ground.steps.get(&b.lot) {
-        let plinth = nd_procgen::hill_plinth::hill_plinth(&g, step, world.lot_pad(b.lot), b.seed, kit.palette, true);
+    if let (Some(step), Some(lot)) = (world.ground.steps.get(&b.lot), world.lots.get(b.lot)) {
+        let plinth = nd_procgen::hill_plinth::hill_plinth(&g, step, &lot.polygon, world.lot_pad(b.lot), b.seed, kit.palette, true);
         g.append(&plinth);
     }
     // [r5-hillside] A terraced lot's pad off its street's height: steps up

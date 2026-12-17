@@ -43,7 +43,7 @@ pub(super) enum View {
 /// [pt-ux] What a ghost view makes see-through.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Ghost {
-    /// The Underground view: the surface is hidden (`holo::apply_depth`)
+    /// The Underground view: the surface is hidden (`depth`)
     /// but trains and aircraft, which pass over the tunnels, stay as
     /// ghosts so the city above can still be read.
     Underground,

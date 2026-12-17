@@ -428,6 +428,7 @@ fn sync_trails(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
 }
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct TrailsTag;
 
 // ── land density ───────────────────────────────────────────────────────────

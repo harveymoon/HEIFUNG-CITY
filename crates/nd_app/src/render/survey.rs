@@ -24,6 +24,7 @@ use super::{despawn_all, to_mesh, Materials, Overlays};
 use crate::sim::Sim;
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct LandLayerTag;
 
 /// Metres the wash floats over the graded ground: enough to clear the

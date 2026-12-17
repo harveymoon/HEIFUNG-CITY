@@ -238,6 +238,16 @@ pub(super) fn sync_precipitation(
         }
         return;
     }
+    let Some(cam) = cams.iter().next() else { return };
+    let eye = cam.translation();
+    // [r31-island] (Zoom out further) Above the rain: from high up the
+    // streaks round the eye hung in the sky over the city far below.
+    if eye.y > PRECIP_CEILING {
+        for (_, _, mut vis, _) in &mut blocks {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let mesh = if snow { state.snow.clone() } else { state.rain.clone() }.unwrap_or_default();
     state.shown = Some(if snow { Fall::Snow } else { Fall::Rain });
     if let Some(mut m) = state.material.as_ref().and_then(|h| materials.get_mut(h)) {
@@ -248,16 +258,11 @@ pub(super) fn sync_precipitation(
         if m.base.base_color != want {
             m.base.base_color = want;
         }
-    }
-    let Some(cam) = cams.iter().next() else { return };
-    let eye = cam.translation();
-    // [r31-island] (Zoom out further) Above the rain: from high up the
-    // streaks round the eye hung in the sky over the city far below.
-    if eye.y > PRECIP_CEILING {
-        for (_, _, mut vis, _) in &mut blocks {
-            vis.set_if_neq(Visibility::Hidden);
+        let (gone, whole) = near_fade(eye.y - w.surface_height(nd_sim::Vec2::new(eye.x, eye.z)));
+        let want = Vec4::new(gone, whole, 0.0, 0.0);
+        if m.extension.fade != want {
+            m.extension.fade = want;
         }
-        return;
     }
     // [scene-clock] Game time: the snow hangs still while paused.
     let t = clock.t;
@@ -283,8 +288,22 @@ pub(super) fn sync_precipitation(
 }
 
 /// [r31-island] The highest the eye sees rain or snow falling round it,
-/// metres (about a rain cloud's base).
+/// meters (about a rain cloud's base).
 const PRECIP_CEILING: f32 = 1500.0;
+
+/// [r39-roads] (P25-7) The near fade with the eye `up` meters over the
+/// ground: [`NEAR_FADE`] down in the streets, wider from higher up, to
+/// [`NEAR_FADE_MOST`]. A drop a few meters from a high eye is seen against
+/// the city far below and stood over whole blocks: streaks like poles
+/// hundreds of meters tall, flakes like big white squares over the map. Only
+/// those nearest the eye go; the blocks reach well past the widest fade.
+fn near_fade(up: f32) -> (f32, f32) {
+    let gone = (up * 0.4).clamp(NEAR_FADE.0, NEAR_FADE_MOST);
+    (gone, (gone * 1.5).max(NEAR_FADE.1))
+}
+
+/// The widest the near fade gets, meters.
+const NEAR_FADE_MOST: f32 = 50.0;
 
 // ── steam over hot spots ────────────────────────────────────────────────────
 
@@ -439,6 +458,20 @@ mod tests {
         let rates: Vec<f32> = crate::sim::SPEEDS.iter().map(|(_, m)| SceneClock::rate_for(false, *m)).collect();
         assert!(rates.windows(2).all(|r| r[1] >= r[0]), "{rates:?}");
         assert!(rates.iter().all(|r| (0.25..=6.0).contains(r)), "{rates:?}");
+    }
+
+    /// [r39-roads] (P25-7) From high up no drop stands over whole blocks,
+    /// and most of the rain is still seen; in the streets nothing changes.
+    #[test]
+    fn only_the_drops_nearest_a_high_eye_go() {
+        assert_eq!(near_fade(2.0), NEAR_FADE);
+        for up in [20.0f32, 70.0, 150.0, 400.0, 1400.0] {
+            let (gone, whole) = near_fade(up);
+            // A 2.2 m streak covers this much of the ground straight below.
+            assert!(2.2 * up / gone < up * 0.05 + 6.0, "{up} m up: {gone}");
+            let (most, all) = (4.0 / 3.0 * std::f32::consts::PI * whole.powi(3), 4.0 * LAYERS as f32 * TILE.powi(3));
+            assert!(most < 0.1 * all, "{up} m up: whole from {whole} m");
+        }
     }
 
     /// [show-weather] Hidden weather is still the sim's weather.

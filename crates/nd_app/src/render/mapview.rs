@@ -39,6 +39,7 @@ impl Plugin for MapViewPlugin {
 
 /// The map's own meshes.
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct MapTag;
 /// Hidden by the map view, to be shown again when it ends.
 #[derive(Component)]

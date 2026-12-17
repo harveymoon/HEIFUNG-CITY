@@ -1,8 +1,8 @@
 //! [subway] The metro in the Underground view: the bores, platforms and
 //! shafts (`nd_procgen::metro::tunnels`, redrawn when a station or line
 //! changes) and the trains running in them. Both carry `TunnelTag`, so
-//! `holo::apply_depth` shows them only underground; at street level the
-//! entrances are ordinary buildings.
+//! they show only underground (`depth`); at street level the entrances are
+//! ordinary buildings.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -77,6 +77,7 @@ pub(super) fn platform_spot(id_bits: u64, at: SVec2, dir: SVec2, half_len: f32, 
 
 /// [pt-ux] The figures waiting on the platforms in the Underground view.
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::below())]
 pub(super) struct PlatformFigure;
 
 /// [pt-ux] People waiting for a metro stand on its platform, drawn in the
@@ -161,7 +162,7 @@ pub(super) fn sync_metro_tunnels(mut commands: Commands, mut meshes: ResMut<Asse
     }
     let geo = tunnels(&lines, &sites, &|p| ground(w, p), &assets.palette);
     for (s, data) in geo.iter() {
-        let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, TunnelTag, MetroTunnelTag, Visibility::Hidden, NotShadowCaster));
+        let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, TunnelTag, MetroTunnelTag, NotShadowCaster));
         if s.is_glow() {
             e.insert(bevy::light::NotShadowReceiver);
         }
@@ -194,7 +195,7 @@ pub(super) fn sync_metro_trains(mut commands: Commands, mut meshes: ResMut<Asset
         let parts = state.cars[&colour].clone();
         let mut ents = Vec::new();
         for _ in 0..CARS {
-            let parent = commands.spawn((Transform::IDENTITY, Visibility::Hidden, TunnelTag, MetroCarTag)).id();
+            let parent = commands.spawn((Transform::IDENTITY, Visibility::default(), TunnelTag, MetroCarTag)).id();
             for (s, mesh) in &parts {
                 let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(*s)), Transform::IDENTITY, NotShadowCaster)).id();
                 commands.entity(parent).add_child(child);

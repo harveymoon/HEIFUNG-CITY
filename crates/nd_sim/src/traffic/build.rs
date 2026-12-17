@@ -237,6 +237,37 @@ pub(super) fn cut_back(len: f32, ra: f32, rb: f32) -> (f32, f32) {
     }
 }
 
+/// [r39-roads] The least of a street lane kept between two junctions
+/// (as `cut_back` keeps).
+const SHORTEST_LANE: f32 = 2.0;
+
+/// [r39-roads] Whether the way `pts` from a lane heading `d_in` into one
+/// heading `d_out` turns back on itself (more than 60 degrees past the
+/// angle between the two, or round the other way), and then how much sooner the first lane
+/// would have to end and how much later the second to start for a plain
+/// turn between them.
+fn turn_back(pts: &[Vec2], d_in: Vec2, d_out: Vec2) -> Option<(f32, f32)> {
+    let bends = || pts.windows(3).map(|p| (p[1] - p[0]).angle_to(p[2] - p[1])).filter(|a| a.is_finite());
+    let (angle, past) = (d_in.angle_to(d_out), 60f32.to_radians());
+    // All its bends added up, or round the wrong way.
+    if bends().map(f32::abs).sum::<f32>() < angle.abs() + past && (bends().sum::<f32>() - angle).abs() < past {
+        return None;
+    }
+    let (p, q) = (pts[0], *pts.last()?);
+    if angle.abs() < 0.35 {
+        // Nearly straight on: two meters between the lanes' ends.
+        let short = (2.0 - (q - p).dot(d_in)).max(0.0) * 0.5;
+        return Some((short, short));
+    }
+    // The corner where the two lanes' lines meet, at least this far ahead
+    // of the one and behind the other (a turn of 1.5 m radius at least).
+    let leg = (1.5 * (angle.abs() * 0.5).tan()).clamp(0.5, 5.0);
+    let denom = d_in.perp_dot(d_out);
+    let a = (q - p).perp_dot(d_out) / denom;
+    let b = -(q - p).perp_dot(d_in) / denom;
+    Some(((leg - a).max(0.0), (leg - b).max(0.0)))
+}
+
 /// [r2-traffic] A street wide enough for a U-turn at its junctions: two
 /// or more lanes each way, not a highway, slip road or roundabout.
 pub(super) fn uturn_street(roads: &RoadNetwork, seg: SegmentId) -> bool {
@@ -621,6 +652,7 @@ impl LaneNetwork {
                 self.lanes[next].prev.push(id as LaneId);
             }
         }
+        crate::prof!("ln.turn_backs", self.clear_turn_backs(roads));
         crate::prof!("ln.ramp_profiles", self.ramp_profiles(roads));
         crate::prof!("ln.roundabouts", self.apply_roundabouts(roads));
         // [r25-buses] Now every junction is known: the lanes straight on
@@ -849,6 +881,104 @@ impl LaneNetwork {
             }
         }
         joins
+    }
+
+    /// [r39-roads] (PT31-5) No way through a junction or a bend turns back
+    /// on itself. Where two streets meet at a sharp angle, or a wide street
+    /// bends in short pieces, a lane could end past the place where the one
+    /// it leads into begins: the path between them then went forward, back
+    /// and round (Harvey's roundabout at Cinder Circus: "i see cars do a
+    /// 180 to get onto the circle"). The lane ends that much sooner, or the
+    /// next one starts that much later; on a short piece of a bending
+    /// street the lane slides along into the room its far joint does not
+    /// need. All lanes of a street's one direction move together: a car
+    /// changing lanes keeps its distance along the lane, so lanes side by
+    /// side begin and end level. Only the lanes' ends move: which lane
+    /// leads where, and the lanes' numbers, stay.
+    fn clear_turn_backs(&mut self, roads: &RoadNetwork) {
+        if self.legacy_arms {
+            return;
+        }
+        // (A lane slid along may need the same at its other end: a few
+        // rounds, over the ways that still turn back.)
+        for _ in 0..3 {
+            // How much later each street's lanes of one direction start,
+            // and how much sooner they end.
+            let mut cuts: std::collections::BTreeMap<(SegmentId, bool), [f32; 2]> = Default::default();
+            let way = |id: LaneId| match self.lanes[id as usize].kind {
+                LaneKind::Road { segment, forward, .. } => Some((segment, forward)),
+                _ => None,
+            };
+            for l in self.lanes.iter().filter(|l| l.is_connector() && !l.uturn && !l.turnaround) {
+                let (Some(&inc), Some(&out)) = (l.prev.first(), l.next.first()) else { continue };
+                let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
+                let Some((before, after)) = turn_back(&l.points, from.end_dir(), to.start_dir()) else { continue };
+                let (Some(a), Some(b)) = (way(inc), way(out)) else { continue };
+                let e = cuts.entry(a).or_default();
+                e[1] = e[1].max(before);
+                let e = cuts.entry(b).or_default();
+                e[0] = e[0].max(after);
+            }
+            if cuts.is_empty() {
+                return;
+            }
+            let mut moved: std::collections::HashSet<LaneId> = Default::default();
+            for ((segment, forward), [start, end]) in cuts {
+                moved.extend(self.shift_ends(roads, segment, forward, start, end));
+            }
+            for k in 0..self.lanes.len() {
+                let LaneKind::Connector { node, .. } = self.lanes[k].kind else { continue };
+                let (Some(&inc), Some(&out)) = (self.lanes[k].prev.first(), self.lanes[k].next.first()) else { continue };
+                if !moved.contains(&inc) && !moved.contains(&out) {
+                    continue;
+                }
+                let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
+                let pts = connector_curve(from.end(), from.end_dir(), to.start(), to.start_dir(), self.node_radius[node.0 as usize]);
+                self.lanes[k].set_points(pts);
+            }
+        }
+    }
+
+    /// Move the start of a street's lanes of one direction on by `start`
+    /// and their end back by `end`, keeping `SHORTEST_LANE` of them: where
+    /// there is less, the other end gives way, if that is a joint between
+    /// two pieces (up to the joint itself), and what still does not fit is
+    /// left. The lanes moved.
+    fn shift_ends(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32) -> Vec<LaneId> {
+        let same_way = |l: &LaneId| matches!(self.lanes[*l as usize].kind, LaneKind::Road { forward: f, .. } if f == forward);
+        let lanes: Vec<LaneId> = self.segment_lanes.get(&segment).into_iter().flatten().copied().filter(same_way).collect();
+        // (They are laid level, so any one of them speaks for all.)
+        let Some(&one) = lanes.first() else { return lanes };
+        let seg = roads.segment(segment);
+        let (first, last) = if forward { (seg.a, seg.b) } else { (seg.b, seg.a) };
+        let joint = |n: NodeId| roads.streets_at(n).count() == 2 && crate::level_crossing::stop_radius(roads, n).is_none();
+        let l = &self.lanes[one as usize];
+        let (p, q, d, len) = (l.start(), l.end(), l.start_dir(), l.length);
+        // The room between each end and its node's middle.
+        let room = |n: NodeId, at: Vec2, out: f32| ((roads.node(n).pos - at).dot(d) * out - 0.3).max(0.0);
+        let (slack_first, slack_last) = (room(first, p, -1.0), room(last, q, 1.0));
+        let spare = (len - SHORTEST_LANE).max(0.0);
+        let (mut from, mut to) = (start, len - end);
+        if start + end > spare {
+            if end <= 0.0 && joint(last) {
+                to = (from + SHORTEST_LANE).min(len + slack_last).max(len);
+                from = from.min(to - SHORTEST_LANE.min(len));
+            } else if start <= 0.0 && joint(first) {
+                from = (to - SHORTEST_LANE).max(-slack_first).min(0.0);
+                to = to.max(from + SHORTEST_LANE.min(len));
+            } else {
+                let k = spare / (start + end);
+                (from, to) = (start * k, len - end * k);
+            }
+        }
+        if from.abs() < 0.05 && (to - len).abs() < 0.05 {
+            return Vec::new();
+        }
+        for &id in &lanes {
+            let p = self.lanes[id as usize].start();
+            self.lanes[id as usize].set_points(vec![p + d * from, p + d * to]);
+        }
+        lanes
     }
 
     /// [r30-junctions] The piece of an approach's arm that touches `node`:

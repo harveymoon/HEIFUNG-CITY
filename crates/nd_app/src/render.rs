@@ -83,6 +83,7 @@ pub mod climate;
 /// Drone heat vision (render/heat.rs).
 mod heat;
 /// Planned roads as holograms of the real thing; the depth view.
+pub(crate) mod depth;
 mod holo;
 pub mod plan_check;
 pub use holo::gap_spot;
@@ -277,6 +278,7 @@ struct VacantTag;
 struct PreviewTag;
 /// The Road tool's roundabout under the pointer: what stamping it would do.
 #[derive(Component)]
+#[require(depth::Shown = depth::both())]
 struct RingPreviewTag;
 #[derive(Component)]
 struct SignalTag(LaneId);
@@ -288,11 +290,13 @@ struct PedSignalTag(usize, usize);
 #[derive(Component, Clone)]
 struct LaneArrowsTag;
 #[derive(Component)]
+#[require(depth::Shown = depth::both())]
 struct OverlayTag;
 #[derive(Component)]
 struct PathsTag;
 /// [walk-networks] The Walk networks layer's mesh.
 #[derive(Component)]
+#[require(depth::Shown = depth::both())]
 struct WalkNetTag;
 #[derive(Component, Clone)]
 struct TransitTag;
@@ -302,6 +306,7 @@ struct TollTag;
 /// Marker only: which train an entity belongs to is tracked in
 /// [`RenderState::trains`], so the tag carries no id.
 #[derive(Component)]
+#[require(depth::Shown = depth::both())]
 struct TrainTag;
 
 /// One chunk's worth of building geometry. Which buildings a mesh holds is
@@ -314,20 +319,16 @@ pub struct BuildingTag;
 #[derive(Component)]
 pub struct CitizenTag;
 /// [pt-transit] A citizen waiting on a metro platform: the Underground view
-/// shows them (`holo::apply_depth` hides every other figure there).
+/// shows them (`depth`).
 #[derive(Component)]
 pub struct PlatformTag;
 #[derive(Component)]
 pub struct CarTag;
 /// [render] A car's body, lights or glow, and whether the car is in a
-/// tunnel (`World::car_in_tunnel`): the depth view shows it with the
-/// Underground layer and hides it above ground (`holo::apply_depth`).
-#[derive(Component)]
+/// tunnel (`World::car_in_tunnel`): it shows in the Underground view then
+/// and not above ground (`depth`).
+#[derive(Component, Default)]
 pub struct InTunnel(pub bool);
-
-/// A vehicle drawn lower than this (metres) is in a tunnel: the
-/// underground view shows it, and only it can be clicked there.
-pub const UNDERGROUND_BELOW: f32 = -2.5;
 
 /// A mover that sets its own height (cars, from the road they are on);
 /// `lift_movers` leaves it alone.
@@ -496,6 +497,8 @@ impl<K: PartialEq> Gate<K> {
 /// Renderer statistics shown in the UI.
 #[derive(Resource, Default)]
 pub struct RenderStats {
+    /// [r39-roads] What the Underground view is drawing, while it is up.
+    pub underground: Option<depth::SeenBelow>,
     /// [r36-ground] The near ground detail: holders of sites, built meshes,
     /// their triangles, builds under way.
     pub ground_detail: [usize; 4],
@@ -599,6 +602,7 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<people::PeopleRender>();
         app.add_plugins(thumbs::ThumbsPlugin);
+        app.add_plugins(depth::DepthPlugin);
         app.add_plugins(turntable::TurntablePlugin);
         app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Overlays>().init_resource::<Lighting>().init_resource::<RenderStats>().add_plugins(MaterialPlugin::<lights::WindowMaterial>::default()).add_plugins(MaterialPlugin::<street_look::PoolMaterial>::default()).add_plugins(MaterialPlugin::<cutaway::CutMaterial>::default()).add_plugins(MaterialPlugin::<weathering::WeatherMaterial>::default()).add_plugins(MaterialPlugin::<water_look::WaterMaterial>::default()).init_resource::<water_look::WaterLook>().add_systems(Startup, water_look::add_water_shader).add_systems(Startup, weathering::add_shader).init_resource::<cutaway::CutState>().add_systems(Startup, cutaway::add_shader).init_resource::<sky::SkyLook>().add_systems(Startup, (lights::add_shader, street_look::add_pool_shader, setup)).add_systems(
             Update,
@@ -612,12 +616,9 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (holo::sync_draw_hologram, (plan_check::sync_plan_check, holo::sync_plan_holograms).chain()).in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
         // [r19-hills] The way up a hill for the road being drawn.
         app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
-        app.add_systems(Update, holo::apply_depth.in_set(SimSet::Sync).after(lift_movers));
-        app.add_systems(Update, holo::sync_tunnel_hints.in_set(SimSet::Sync));
-        // [pt-ux] The rest of the surface, after every owner (PostUpdate).
-        app.add_systems(PostUpdate, holo::hide_surface_extras.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
-        app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains).before(holo::apply_depth));
-        app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync).after(holo::apply_depth));
+        app.add_systems(Update, (holo::sync_tunnel_hints, holo::ghost_centre_lines).in_set(SimSet::Sync));
+        app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains));
+        app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
         app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
@@ -756,11 +757,11 @@ impl Plugin for RenderPlugin {
         app.add_plugins(sites_layer::SitesLayerPlugin);
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
-        // lifted and hidden by depth.
+        // lifted.
         app.add_plugins(MaterialPlugin::<near_people::RigMaterial>::default())
             .init_resource::<near_people::NearPeople>()
             .add_systems(Startup, near_people::add_rig_shader)
-            .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(holo::apply_depth));
+            .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(lift_movers));
         // [r36-trees] The foliage material on every leaf and bark mesh, the
         // wind, the season and the eye each frame.
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
@@ -787,8 +788,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<plot_hover::PlotHover>().add_plugins(crate::overlay::mesh::MeshOverlayPlugin::<plot_hover::PlotHoverMesh>::default());
         app.add_systems(bevy_egui::EguiPrimaryContextPass, plot_hover::plot_hover_label);
         // [tools] Footbridges, and the Intersection editor's road view.
-        app.add_systems(Update, junction_view::sync_footbridges.after(sync_roads).before(lift_spawned).in_set(SimSet::Sync))
-            .add_systems(PostUpdate, junction_view::tag_road_layers);
+        app.add_systems(Update, junction_view::sync_footbridges.after(sync_roads).before(lift_spawned).in_set(SimSet::Sync));
     }
 }
 

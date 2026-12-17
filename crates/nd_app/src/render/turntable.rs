@@ -248,7 +248,7 @@ fn run_turntable(
             }
             let mesh = Mesh3d(meshes.add(to_mesh(data, !s.is_glow())));
             let tf = Transform::from_translation(offset);
-            if s.is_glow() {
+            if s == nd_procgen::Surface::Glow {
                 let vis = if tt.lights { Visibility::Inherited } else { Visibility::Hidden };
                 let e = commands.spawn((mesh, MeshMaterial3d(stage.glow_mat.clone()), tf, vis, NotShadowCaster, NotShadowReceiver, layer.clone())).id();
                 stage.glow.push(e);

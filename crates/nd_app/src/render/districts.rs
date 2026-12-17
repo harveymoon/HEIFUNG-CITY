@@ -20,6 +20,7 @@ use nd_sim::districts::{DistrictGrid, COLORS};
 use nd_sim::tourism::TouristId;
 
 #[derive(Component, Clone)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct DistrictLayerTag;
 
 #[derive(Component)]

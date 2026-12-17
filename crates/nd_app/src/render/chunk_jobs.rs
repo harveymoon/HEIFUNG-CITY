@@ -297,7 +297,17 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
         let mesh = Mesh3d(meshes.add(mesh));
         let e = if s.is_glow() {
-            commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32))).id()
+            let mut e = commands.spawn((mesh, Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32)));
+            // [r39-roads] (PT31-13) The window lights read what a vertex is
+            // off its UVs, and only the glow's carry that (`tag_windows`).
+            // Marking paint wore them too: its UVs are meters, so faces of
+            // it went dark as if they were some building's windows.
+            if s == Surface::Glow {
+                e.insert(MeshMaterial3d(mats.windows.clone()));
+            } else {
+                e.insert(MeshMaterial3d(mats.surface(s)));
+            }
+            e.id()
         } else {
             let mut e = commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
             // [r21-lod] Fades out where its far cell fades in.

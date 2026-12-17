@@ -45,7 +45,7 @@ use nd_procgen::weathering::{climate_grime, takes_grime};
 use nd_procgen::Surface;
 
 use bevy::camera::primitives::{Aabb, MeshAabb};
-use bevy::camera::visibility::{RenderLayers, VisibilityRange};
+use bevy::camera::visibility::VisibilityRange;
 
 use super::cutaway::CutParams;
 use super::swap::{Ghost, View};
@@ -722,9 +722,7 @@ pub(super) fn sync_weather_materials(
 /// wearing its surface's weathering material) when it first appears, and
 /// one of the two is shown: the twin in the normal view with the setting
 /// on, the plain mesh otherwise (heat vision, the focus and ghost views,
-/// setting off). In the Underground view the twins are hidden and the
-/// plain meshes left to it (`holo::apply_depth`); the map view hides and
-/// restores both itself. Twins whose mesh is gone
+/// setting off). The map view hides and restores both itself. Twins whose mesh is gone
 /// go too. Nothing changes material type: an entity switched between
 /// material types was specialised again every frame (300 ms frames).
 #[allow(clippy::type_complexity)]
@@ -736,15 +734,14 @@ pub(super) fn apply_weathering(
     mats: Res<Materials>,
     meshes: Res<Assets<Mesh>>,
     mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>, (Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Option<&super::far_lod::DetailShadow>)), Without<Twin>>,
-    mut plain: Query<(&Twin, &Weathered, &mut Visibility, Option<&RenderLayers>), Without<TwinOf>>,
-    mut twins: Query<(Entity, &TwinOf, &mut Visibility, Has<RenderLayers>), Without<Weathered>>,
+    mut plain: Query<(&Twin, &Weathered, &mut Visibility), Without<TwinOf>>,
+    mut twins: Query<(Entity, &TwinOf, &mut Visibility), Without<Weathered>>,
 ) {
-    let under = tools.as_deref().is_some_and(|t| t.depth == crate::tools::Depth::Underground);
     let normal = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted)) == View::Normal;
     // [r36-tex] The open ground's twin shows with the setting off too (its
     // blend of grass, earth and rock; the grime is off in its params,
     // `sync_weather_materials`): else terrain wore one earth set all over.
-    let view_ok = normal && !under && !overlays.map;
+    let view_ok = normal && !overlays.map;
     let wants = |s: Surface| view_ok && (lighting.weathering || ground_kind(s) > 0.0);
     let (show, hide) = (Visibility::Inherited, Visibility::Hidden);
     for (e, w, mesh, tf, mut vis, aabb, range, marks) in &mut new {
@@ -771,20 +768,16 @@ pub(super) fn apply_weathering(
     // The map view hides every mesh itself (`mapview::hide_for_map`) and
     // brings back what it hid.
     let map = overlays.map;
-    if !under && !map {
-        for (_, w, mut vis, _) in &mut plain {
+    if !map {
+        for (_, w, mut vis) in &mut plain {
             vis.set_if_neq(if wants(w.0) { hide } else { show });
         }
     }
-    for (t, of, mut vis, layered) in &mut twins {
-        let Ok((_, w, _, layers)) = plain.get(of.0) else {
+    for (t, of, mut vis) in &mut twins {
+        let Ok((_, w, _)) = plain.get(of.0) else {
             commands.entity(t).try_despawn();
             continue;
         };
-        // [junction editor] On the plain mesh's render layers too.
-        if let (Some(l), false) = (layers, layered) {
-            commands.entity(t).try_insert(l.clone());
-        }
         if !map {
             vis.set_if_neq(if wants(w.0) { show } else { hide });
         }

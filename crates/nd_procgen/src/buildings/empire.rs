@@ -711,9 +711,9 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if face.len < 3.0 {
             continue;
         }
-        face.decal(g, f, crate::surface::Surface::Paint, 0.0, 1.05, FRAME * 0.5, face.len, 0.22, stripe);
+        face.decal(g, f, crate::surface::Surface::Matte, 0.0, 1.05, FRAME * 0.5, face.len, 0.22, stripe);
         face.glaze(g, c, 0.0, 2.1, PANE, face.len - 1.0, 1.25, Pane::Lit(mul([1.4, 1.05, 0.6], rng.random_range(0.75..1.0))));
-        face.decal(g, f, crate::surface::Surface::Paint, 0.0, 3.05, FRAME * 0.5, face.len, 0.14, stripe);
+        face.decal(g, f, crate::surface::Surface::Matte, 0.0, 3.05, FRAME * 0.5, face.len, 0.14, stripe);
     }
     let front = r.front();
     front.decal(g, f, Matte, front.len * 0.3, 1.2, FRAME, 1.1, 2.3, [0.15, 0.15, 0.16]);

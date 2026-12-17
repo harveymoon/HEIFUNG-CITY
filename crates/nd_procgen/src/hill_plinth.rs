@@ -24,58 +24,94 @@ pub const PLINTH_STOREY: f32 = 3.2;
 /// their lowest vertices.
 const MASS: [Surface; 10] = [Surface::Concrete, Surface::Plaster, Surface::Brick, Surface::Stone, Surface::Panel, Surface::Glass, Surface::WornConcrete, Surface::WornPlaster, Surface::WornBrick, Surface::WornPanel];
 
+/// The outline of `building`'s ground floor over `step`'s back part, down to
+/// the step's wall: the hull of its walls' feet there, kept on its own lot
+/// (`lot`). Empty when it does not reach over the back part.
+///
+/// [r39-roads] (PT31-10) This was the bounding rectangle of the feet: under
+/// the observatory's terrace, which follows a lot of seven corners, it stood
+/// out over the plot next door as an open shell of windows.
+fn back_outline(building: &Geometry, step: &PadStep, lot: &[Vec2]) -> Vec<Vec2> {
+    let len = step.a.distance(step.b);
+    let u = (step.b - step.a).normalize_or_zero();
+    let d = step.back_dir;
+    let mut feet: Vec<Vec2> = Vec::new();
+    let (mut u0, mut u1, mut dmax) = (f32::MAX, f32::MIN, f32::MIN);
+    for s in MASS {
+        for p in &building.get(s).positions {
+            let q = Vec2::new(p[0], p[2]) - step.a;
+            let (uu, dd) = (q.dot(u), q.dot(d));
+            if p[1] > 0.8 || dd <= 0.3 {
+                continue;
+            }
+            u0 = u0.min(uu);
+            u1 = u1.max(uu);
+            dmax = dmax.max(dd);
+            feet.push(step.a + q);
+        }
+    }
+    let (u0, u1) = (u0.max(0.0), u1.min(len));
+    if u1 - u0 < 3.0 || dmax < 2.0 {
+        return Vec::new();
+    }
+    feet.extend([step.a + u * u0 - d * 0.2, step.a + u * u1 - d * 0.2]);
+    // (The hull runs counter-clockwise: its outside is on the right.)
+    let hull = nd_sim::geom::convex_hull(&feet);
+    let mut out = lot.to_vec();
+    for k in 0..hull.len() {
+        let (a, b) = (hull[k], hull[(k + 1) % hull.len()]);
+        out = nd_sim::geom::clip_half_plane(&out, a, -(b - a).perp());
+    }
+    out.dedup_by(|a, b| a.distance(*b) < 0.02);
+    if out.len() < 3 {
+        return Vec::new();
+    }
+    out
+}
+
 /// The storeys under `building` (drawn on its front pad `pad`, heights
 /// relative to that pad) where it stands over `step`'s back pad lower down:
 /// empty if the back pad is not lower or the building does not reach over
-/// it. `dynamic_lights` marks the windows for the renderer's switching.
-pub fn hill_plinth(building: &Geometry, step: &PadStep, pad: f32, seed: u64, palette: &Palette, dynamic_lights: bool) -> Geometry {
+/// it. They stay on the building's own lot (`lot`) and are closed on top.
+/// `dynamic_lights` marks the windows for the renderer's switching.
+#[allow(clippy::too_many_arguments)]
+pub fn hill_plinth(building: &Geometry, step: &PadStep, lot: &[Vec2], pad: f32, seed: u64, palette: &Palette, dynamic_lights: bool) -> Geometry {
     let mut g = Geometry::default();
     let drop = pad - step.back;
     if drop < 1.0 {
         return g;
     }
-    let len = step.a.distance(step.b);
-    let u = (step.b - step.a).normalize_or_zero();
-    let d = step.back_dir;
-    // The building's ground floor over the back part, in the step's frame.
-    let (mut u0, mut u1, mut dmax) = (f32::MAX, f32::MIN, f32::MIN);
-    for s in MASS {
-        for p in &building.get(s).positions {
-            if p[1] > 0.8 {
-                continue;
-            }
-            let q = Vec2::new(p[0], p[2]) - step.a;
-            let dd = q.dot(d);
-            if dd <= 0.3 {
-                continue;
-            }
-            let uu = q.dot(u);
-            u0 = u0.min(uu);
-            u1 = u1.max(uu);
-            dmax = dmax.max(dd);
-        }
-    }
-    let (u0, u1) = (u0.max(0.0), u1.min(len));
-    if u1 - u0 < 3.0 || dmax < 2.0 {
+    let outline = back_outline(building, step, lot);
+    if outline.is_empty() {
         return g;
     }
-    let at = |uu: f32, dd: f32| step.a + u * uu + d * dd;
+    let d = step.back_dir;
     let v = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
     let base = -drop - 0.3;
     let top = 0.05;
     let wall = rgba(mul(palette.concrete(0), 0.62));
     let band = rgba(mul(palette.concrete(0), 0.48));
-    // Three faces out to the hill (the fourth stands against the step's
-    // wall): (start, end, outward).
-    let back = (at(u1, dmax), at(u0, dmax), d);
-    let left = (at(u0, dmax), at(u0, -0.2), -u);
-    let right = (at(u1, -0.2), at(u1, dmax), u);
-    let faces = [back, left, right];
+    // The faces out to the hill (what runs along the step stands against
+    // its wall): (start, end, outward), the one looking furthest down the
+    // hill first (it has the service door).
+    let n = outline.len();
+    let turn = (0..n).map(|k| outline[k].perp_dot(outline[(k + 1) % n])).sum::<f32>().signum();
+    let mut faces: Vec<(Vec2, Vec2, Vec2)> = (0..n)
+        .map(|k| (outline[k], outline[(k + 1) % n]))
+        .filter(|(a, b)| a.distance(*b) > 0.05 && (*a - step.a).dot(d).max((*b - step.a).dot(d)) > 0.3)
+        .map(|(a, b)| (a, b, -(b - a).perp().normalize_or_zero() * turn))
+        .collect();
+    let down = |f: &(Vec2, Vec2, Vec2)| f.2.dot(d) * f.0.distance(f.1);
+    if let Some(k) = (0..faces.len()).max_by(|&i, &j| down(&faces[i]).total_cmp(&down(&faces[j]))) {
+        faces.swap(0, k);
+    }
     for &(a, b, out) in &faces {
         let o3 = Vec3::new(out.x, 0.0, out.y);
         g.part(Surface::WornConcrete).quad_facing([v(a, base), v(b, base), v(b, top), v(a, top)], o3, wall);
     }
-    // The underside is the hill; the top is the building's floor.
+    // The underside is the hill; the top is closed just under the
+    // building's floor, which need not reach over all of it.
+    g.part(Surface::RoofFelt).ground_polygon(&outline, -0.02, rgba(mul(palette.concrete(0), 0.4)));
     let storeys = ((drop / PLINTH_STOREY).round() as usize).max(1);
     let h = drop / storeys as f32;
     let mut k = seed.wrapping_mul(nd_sim::hash::PHI);
@@ -142,7 +178,8 @@ pub fn hill_plinth(building: &Geometry, step: &PadStep, pad: f32, seed: u64, pal
     }
     // A drainpipe down a back corner and stains of run-off under the
     // floor bands: grit.
-    let pipe = at(u0 + 0.3, dmax) + d * 0.12;
+    let (pa, pb, po) = faces[0];
+    let pipe = pa + (pb - pa).normalize_or_zero() * 0.3 + po * 0.12;
     g.part(Surface::Metal).beam(v(pipe, base + 0.3), v(pipe, top), 0.12, rgba(mul(palette.steel, 0.5)));
     g
 }
@@ -228,7 +265,8 @@ mod tests {
         // crosses it at y = 15.
         let b = box_building(Vec2::new(2.0, 2.0), Vec2::new(18.0, 26.0), 12.0);
         let step = PadStep { a: Vec2::new(0.0, 15.0), b: Vec2::new(20.0, 15.0), back_dir: Vec2::Y, back: 41.0 };
-        let g = hill_plinth(&b, &step, 50.0, 7, &pal, true);
+        let lot = [Vec2::ZERO, Vec2::new(20.0, 0.0), Vec2::new(20.0, 30.0), Vec2::new(0.0, 30.0)];
+        let g = hill_plinth(&b, &step, &lot, 50.0, 7, &pal, true);
         let ys: Vec<f32> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).collect();
         let lowest = ys.iter().copied().fold(f32::MAX, f32::min);
         assert!(lowest <= -9.0 && lowest > -10.0, "down to the back pad: {lowest}");
@@ -241,10 +279,45 @@ mod tests {
         assert!(lit > 0, "lit windows");
         assert!(g.triangle_count() < 1500, "{} triangles", g.triangle_count());
         let up = PadStep { back: 58.0, ..step };
-        assert!(hill_plinth(&b, &up, 50.0, 7, &pal, true).triangle_count() == 0);
+        assert!(hill_plinth(&b, &up, &lot, 50.0, 7, &pal, true).triangle_count() == 0);
         // A building on the front part alone has nothing to step down.
         let front_only = box_building(Vec2::new(2.0, 2.0), Vec2::new(18.0, 14.0), 12.0);
-        assert!(hill_plinth(&front_only, &step, 50.0, 7, &pal, true).triangle_count() == 0);
+        assert!(hill_plinth(&front_only, &step, &lot, 50.0, 7, &pal, true).triangle_count() == 0);
+    }
+
+    /// [r39-roads] (PT31-10) Under a terrace that fills a lot narrowing to
+    /// the back (the observatory on Harvey's island), the storeys keep to
+    /// the lot: nothing stands out over the plot next door, and no open
+    /// top shows their inside.
+    #[test]
+    fn the_storeys_keep_to_an_odd_lot_and_are_closed_on_top() {
+        let pal = Palette::default();
+        // A lot of five corners, its back cut off at a slant.
+        let lot = [Vec2::ZERO, Vec2::new(40.0, 0.0), Vec2::new(40.0, 22.0), Vec2::new(24.0, 40.0), Vec2::new(6.0, 30.0)];
+        // A terrace wall all round it, a meter in.
+        let mut b = Geometry::default();
+        let mid = Vec2::new(22.0, 18.0);
+        for k in 0..lot.len() {
+            let (p, q) = (lot[k].lerp(mid, 0.06), lot[(k + 1) % lot.len()].lerp(mid, 0.06));
+            let (m, along) = ((p + q) * 0.5, q - p);
+            b.part(Surface::Stone).boxed(Vec3::new(m.x, 0.5, m.y), Vec3::new(along.length(), 1.0, 0.4), along.to_angle(), [1.0; 4]);
+        }
+        let step = PadStep { a: Vec2::new(3.0, 15.0), b: Vec2::new(40.0, 15.0), back_dir: Vec2::Y, back: 80.0 };
+        let g = hill_plinth(&b, &step, &lot, 86.4, 7, &pal, true);
+        assert!(g.triangle_count() > 50);
+        for (s, m) in g.iter() {
+            for p in &m.positions {
+                let q = Vec2::new(p[0], p[2]);
+                let off = if nd_sim::zoning::point_in_polygon(q, &lot) { 0.0 } else { nd_sim::geom::distance_to_outline(q, &lot) };
+                assert!(off < 0.4, "{s:?} at {q:?} stands {off:.1} m off the lot");
+            }
+        }
+        // The top covers the whole of it, facing up.
+        let lid = g.get(Surface::RoofFelt);
+        let tri = |t: &[u32]| { let p = |i: u32| Vec3::from(lid.positions[i as usize]); (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).y * 0.5 };
+        let covered: f32 = lid.indices.chunks(3).map(tri).sum();
+        let outline = back_outline(&b, &step, &lot);
+        assert!(covered > 300.0 && (covered - nd_sim::geom::polygon_area(&outline).abs()).abs() < 1.0, "lid {covered} m2");
     }
 
     /// Entrance steps climb from the street to a pad above it, along the

@@ -39,9 +39,19 @@ fn every_style_builds_on_odd_parcels_without_nans() {
                     let g = generate_styled(lot, lu, floors, tier, 0.7, 42, style, &rules, &pal);
                     assert!(g.triangle_count() > 0, "{style:?} produced nothing");
                     check_mesh(&g, &format!("{style:?}"));
+                    flat_paint_only(&g, &format!("{style:?}"));
                 }
             }
         }
+    }
+}
+
+/// [r39-roads] (PT31-13) `Surface::Paint` is marking paint: unlit, brighter
+/// by day, no shadow. A lifeguard's cabin, hulls, crates and buoys were made
+/// of it; painted solid things are `Matte`.
+fn flat_paint_only(g: &Geometry, what: &str) {
+    for n in &g.get(Surface::Paint).normals {
+        assert!(n[1] > 0.9, "{what}: marking paint on a face that is not the ground ({n:?})");
     }
 }
 

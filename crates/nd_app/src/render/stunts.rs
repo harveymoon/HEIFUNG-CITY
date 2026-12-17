@@ -4,6 +4,7 @@
 //! askew), and the car a tow truck pulls on its wheel lift. The crowd round
 //! a takeover needs nothing here: its people are citizens, drawn as such.
 
+use super::depth::OfCar;
 use super::*;
 use nd_sim::traffic::StuntKind;
 
@@ -100,7 +101,6 @@ pub(super) fn sync_stunts(
     mut st: Local<StuntState>,
     mut q: Query<(&mut Transform, &mut Visibility), With<StuntTag>>,
     mut cars: Query<&mut Transform, (With<CarTag>, Without<StuntTag>)>,
-    tools: Res<crate::tools::ToolState>,
     mut vr: ResMut<VehicleRender>,
     game: Res<GameAssets>,
 ) {
@@ -142,7 +142,7 @@ pub(super) fn sync_stunts(
         keep
     });
     for &(id, p, h, centre) in &spinning {
-        let e = *st.smoke.entry(id).or_insert_with(|| commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag)).id());
+        let e = *st.smoke.entry(id).or_insert_with(|| commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id());
         let y = traffic.cars.get(id).map_or(0.0, |c| w.car_height(c));
         if let Ok((mut tf, _)) = q.get_mut(e) {
             let billow = 1.0 + 0.15 * (t * 4.0 + p.x).sin();
@@ -173,9 +173,6 @@ pub(super) fn sync_stunts(
         }
         keep
     });
-    // [render] In the layer its car is seen in: a crash in a tunnel only in
-    // the Underground view.
-    let under = tools.depth == crate::tools::Depth::Underground;
     // [driving] Wrecks on their side or roof, rolling back onto their
     // wheels while the recovery crew rights them: (roll, lift).
     let now = w.clock.tick as f32 + f;
@@ -192,23 +189,22 @@ pub(super) fn sync_stunts(
         .collect();
     for &(id, wrecked) in &crashed {
         let Some(car) = traffic.cars.get(id) else { continue };
-        let seen = w.car_in_tunnel(car) == under;
         let (p, h) = car.body_pose_at(f);
         let y = w.car_height(car);
         let es = *st.crashed.entry(id).or_insert_with(|| {
-            let smoke = commands.spawn((Mesh3d(a.bonnet.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag)).id();
-            let lamp = commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.35, 0.18, 0.35))), MeshMaterial3d(a.hazard.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag)).id();
+            let smoke = commands.spawn((Mesh3d(a.bonnet.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id();
+            let lamp = commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.35, 0.18, 0.35))), MeshMaterial3d(a.hazard.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id();
             [smoke, lamp]
         });
         let skew = if wrecked { 0.5 } else { 0.0 };
         if let Ok((mut tf, mut vis)) = q.get_mut(es[0]) {
             tf.translation = Vec3::new(p.x, y, p.y);
             tf.rotation = Quat::from_rotation_y(-(h + skew));
-            *vis = if wrecked && seen { Visibility::Inherited } else { Visibility::Hidden };
+            *vis = if wrecked { Visibility::Inherited } else { Visibility::Hidden };
         }
         if let Ok((mut tf, mut vis)) = q.get_mut(es[1]) {
             tf.translation = Vec3::new(p.x, y + 1.7, p.y);
-            *vis = if seen && (t * 2.5) as i64 % 2 == 0 { Visibility::Inherited } else { Visibility::Hidden };
+            *vis = if (t * 2.5) as i64 % 2 == 0 { Visibility::Inherited } else { Visibility::Hidden };
         }
         if wrecked {
             if let Some(ents) = state.cars.get(&id) {
@@ -257,7 +253,7 @@ pub(super) fn sync_stunts(
         }
         let entry = st.loads.entry(id).or_insert_with(|| {
             let v = vr.variant(&mut meshes, &model, &game.palette);
-            let e = v.spawn_body(&mut commands, vr.paint(), (Transform::IDENTITY, StuntTag));
+            let e = v.spawn_body(&mut commands, vr.paint(), (Transform::IDENTITY, StuntTag, OfCar(id)));
             (e, model, hitch - dir * wheelbase)
         });
         // Trail the rear axle after the hitch (reset after a jump).
