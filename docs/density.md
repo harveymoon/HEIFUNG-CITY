@@ -58,10 +58,13 @@ day on the build before and after gives the same fingerprint (8301685624ebac25).
   boxes go back to the yards (`salvage_home`) and it stands on as a walk-up with its homes and tenants
   (`box_homes_reclad_total`; Marrow Block beside Kalexa Tower was one).
 - r25-tall's rule that made new Low homes on High land Mid is gone (answer 1).
-- **A refit up keeps the homes** (`buildings::refit_split`): a full block of homes refitted a tier up
+- **A refit up keeps the homes** (`Building::refit_split`): a full block of homes refitted a tier up
   in place has its flats split as far as it takes (a Low floor of 3 becomes a Mid floor of 3); a Mid
   block (two flats a floor) is not refitted to High (one). These refits were most of r25-tall's lost
-  homes and dearer rents.
+  homes and dearer rents. [r39-hunt] (BH-7) Counted on the building's own homes: a one-story cheap
+  block has 6 homes on its one floor, and no Mid split holds 6 a floor, so it is never refitted to
+  Mid in place. It waits for redevelopment (before, it was refitted to 3 homes with 6 households in
+  them).
 
 ## Denser in place (phase 3)
 

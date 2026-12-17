@@ -486,6 +486,9 @@ fn trains_call_at_stations_and_yards_bring_freight() {
         }
     }
     assert!(saw_train && dwelt_at_a, "train {saw_train} dwelt {dwelt_at_a}");
+    // [r39-hunt] (BH-2) A train calling is no visitor: each was counted in
+    // and never out (a station of Harvey's had 248 with nobody there).
+    assert_eq!(w.buildings[station_a].visitors, 0, "nobody is at the station");
     assert!(w.rail.stats.passenger_trains_today >= 1);
     for _ in 0..(4 * 60) {
         w.tick(&mut minds);

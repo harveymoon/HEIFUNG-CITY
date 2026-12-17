@@ -777,7 +777,7 @@ impl World {
                     // (Refits up of full blocks, fewer and dearer flats, were
                     // most of r25-tall's lost homes and dearer rents.)
                     let up = tier.up();
-                    let keep = if lu == LandUse::Residential { crate::buildings::refit_split(tier, b.split, up) } else { Some(b.split) };
+                    let keep = if lu == LandUse::Residential { b.refit_split(up) } else { Some(b.split) };
                     if let Some(split) = keep {
                         b.tier = up;
                         b.split = split;

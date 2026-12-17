@@ -25,13 +25,15 @@ impl World {
             self.note_left(id, park);
             self.citizens[id].activity = Activity::Idle;
         }
-        let c = &mut self.citizens[id];
-        let inside = c.inside.take()?;
-        if matches!(c.activity, Activity::Visiting(_)) {
-            if let Some(b) = self.buildings.get_mut(inside) {
+        // [r39-hunt] (BH-1) A visit ends here wherever the visitor was: a
+        // lunch guest is at the door, not inside, and was never counted out.
+        if let Activity::Visiting(at) = self.citizens[id].activity {
+            if let Some(b) = self.buildings.get_mut(at) {
                 b.leave_visit();
             }
+            self.citizens[id].activity = Activity::Idle;
         }
+        let inside = self.citizens[id].inside.take()?;
         // [clarity] Where the trip starts, for "coming from".
         self.note_left(id, inside);
         self.building_entrance(inside)

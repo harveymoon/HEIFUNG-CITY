@@ -1043,9 +1043,6 @@ impl World {
                     self.rail.stats.fares_today += rail::RAIL_FARE;
                     self.rail.stats.riders_today += 1;
                 }
-                if let Some(b) = self.buildings.get_mut(at) {
-                    b.enter_visit();
-                }
                 self.rail.trains[id].passengers = keep;
                 // [pt-transit] And whoever it brings from out of town.
                 self.rail_arrivals(at);

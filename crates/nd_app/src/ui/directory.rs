@@ -170,7 +170,7 @@ pub fn businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
     let takings: f32 = rows.iter().map(|r| r.revenue_today).sum();
     pane::cards(ui, |ui| {
         pane::kpi(ui, "businesses", egui::RichText::new(format!("{}", rows.len())).color(GOLD));
-        pane::kpi(ui, "open now", egui::RichText::new(format!("{}", count(BizState::Open))).color(GOOD));
+        pane::kpi(ui, "open now", egui::RichText::new(format!("{}", rows.iter().filter(|r| r.trading).count())).color(GOOD));
         pane::kpi(ui, "broke or out of business", egui::RichText::new(format!("{}", count(BizState::Broke) + count(BizState::Shut))).color(if count(BizState::Broke) + count(BizState::Shut) > 0 { WARN } else { IVORY }));
         pane::kpi(ui, "under construction", egui::RichText::new(format!("{}", count(BizState::Building))));
         pane::kpi(ui, "staff of jobs", egui::RichText::new(format!("{} / {}", super::fmt::thousands(staff as f64), super::fmt::thousands(jobs as f64))));

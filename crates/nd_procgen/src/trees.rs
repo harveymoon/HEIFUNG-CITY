@@ -219,7 +219,7 @@ fn draw(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, b
             crown_cards(g, &lobes, crown, LeafCell::Shrub, leaf, seed, Sizes::shrub(rx), (y, y + h + 0.15));
         }
         Species::Conifer => conifer(g, w, y, h, canopy, bark, leaf),
-        Species::Palm => palm(g, w, y, h, canopy, bark, leaf),
+        Species::Palm => palm(g, w, y, h, canopy, None, bark, leaf),
         Species::Dead => {
             // A snag: a tapering trunk, a few bare limbs (more up close),
             // a broken top.
@@ -1282,35 +1282,60 @@ fn bark_tones(sp: Species, bark: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     }
 }
 
+/// [sc-nature] The length of a palm's fronds for its height: coconut fronds
+/// are 4-6 m long on a grown palm (Chan & Elevitch 2006), shorter on a young
+/// one. They reach 1.04 x this at most ([`PALM_REACH`]).
+pub fn palm_fronds(h: f32) -> f32 {
+    (0.24 * h).clamp(2.2, 5.5)
+}
+
+/// How far a palm's longest frond reaches against [`palm_fronds`].
+const PALM_REACH: f32 = 1.04;
+
+/// The share of a palm's crown radius its fronds take; the rest is left for
+/// the trunk's lean.
+const PALM_FROND_SHARE: f32 = 0.8;
+
+/// [r39-hunt] (BH-9) The crown radius a palm `h` tall needs for its full
+/// fronds and its lean: what a caller with room for one asks for.
+pub fn palm_crown(h: f32) -> f32 {
+    palm_fronds(h) / PALM_FROND_SHARE
+}
+
 /// [r34-trees] A palm: a trunk curving up from its lean in three tapering
 /// lengths (ring scars darker), a crown of arched fronds, a skirt of dead
-/// brown fronds hanging under them (near).
+/// brown fronds hanging under them (near). Fronds and lean keep inside
+/// `canopy` (0: as far as they grow). `lean` is the head's offset from the
+/// foot where the caller sets it; by default its own.
 #[allow(clippy::too_many_arguments)]
-fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, lean: Option<Vec2>, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = seed_of(w);
     let r = |k: u64| h01(seed, k);
-    let dir = Vec2::from_angle(r(1) * TAU);
-    let lean = h * (0.04 + 0.08 * r(2));
-    // (A palm in a spot a caller sized leans and spreads within it.)
-    let lean = if canopy > 0.3 { lean.min(canopy * 0.3) } else { lean };
+    // [r39-hunt] (BH-9) The fronds first, the lean in what is left: a palm
+    // in a small spot spent a third of it leaning and had stubs for fronds.
+    let grown = palm_fronds(h);
+    let len = if canopy > 0.3 { grown.min((canopy * PALM_FROND_SHARE).max(0.5)) } else { grown };
+    let lean = lean.unwrap_or_else(|| {
+        let own = h * (0.04 + 0.08 * r(2));
+        Vec2::from_angle(r(1) * TAU) * if canopy > 0.3 { own.min((canopy - len * PALM_REACH).max(0.0)) } else { own }
+    });
+    // A young palm's trunk and head are as stout as it is tall (a grown
+    // trunk 2.6 m high read as a cut stump).
+    let stout = (h / 7.0).clamp(0.35, 1.0);
     let at = |t: f32| -> Vec3 {
         // A bow: leaning out at the foot, straightening up top.
-        let off = dir * lean * (2.0 * t - t * t);
+        let off = lean * (2.0 * t - t * t);
         Vec3::new(w.x + off.x, y + h * t, w.y + off.y)
     };
     let n = 3;
     for k in 0..n {
         let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-        let (r0, r1) = (0.34 - 0.1 * t0, 0.34 - 0.1 * t1);
+        let (r0, r1) = ((0.34 - 0.1 * t0) * stout, (0.34 - 0.1 * t1) * stout);
         let (ca, cb) = (rgba(mul(bark, 0.82)), rgba(bark));
         limb2(g.part(Bark), at(t0), at(t1), if k == 0 { r0 * 1.2 } else { r0 }, r1, if k == 0 { 6 } else { 5 }, ca, cb);
     }
     let top = at(1.0);
-    // [r19-photo] Fronds as arched, drooping blades. [sc-nature] Frond
-    // length with the palm: coconut fronds are 4-6 m long on a grown palm
-    // (Chan & Elevitch 2006), shorter on a young one. (Within the crown a
-    // caller sized: a palm in a garden bed.)
-    let len = if canopy > 0.3 { (0.24 * h).clamp(2.2, 5.5).min((canopy * 0.7 - 0.2).max(0.5)) } else { (0.24 * h).clamp(2.2, 5.5) };
+    // [r19-photo] Fronds as arched, drooping blades.
     // Five in the base mesh, the rest near.
     for k in 0..10 {
         let a = k as f32 / 10.0 * TAU + r(3) * TAU + 0.2 * (r(40 + k as u64) - 0.5);
@@ -1318,12 +1343,12 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
         let (l, droop) = (len * (0.9 + 0.14 * r(10 + k as u64)), 0.62 - 0.1 * r(30 + k as u64));
         g.lod(if k % 2 == 1 { Lod::Near } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
     }
-    g.part(Bark).cylinder(Vec2::new(top.x, top.z), 0.42, 0.36, top.y - 0.5, top.y + 0.25, 6, rgba(mul(bark, 0.7)));
+    g.part(Bark).cylinder(Vec2::new(top.x, top.z), 0.42 * stout, 0.36 * stout, top.y - 0.5 * stout, top.y + 0.25 * stout, 6, rgba(mul(bark, 0.7)));
     g.lod(Lod::Close, |g| {
         let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
         for k in 0..5 {
             let a = k as f32 / 5.0 * TAU + r(4) * TAU;
-            frond(g, top - Vec3::Y * 0.4, a, len * 0.7, 2.2, dead);
+            frond(g, top - Vec3::Y * 0.4 * stout, a, (len * 0.7).min(0.2 * h), 2.2, dead);
         }
     });
 }
@@ -1522,8 +1547,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
         Species::Conifer => spindle(g.part(Foliage), p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, lc),
         Species::Palm => {
             let m = g.part(Foliage);
-            // [sc-nature] The fronds' full reach (`tree`: 0.24 h, 2.2-5.5 m).
-            let reach = (0.24 * h).clamp(2.2, 5.5);
+            let reach = palm_fronds(h);
             spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(bark));
             spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, lc);
         }
@@ -1594,14 +1618,19 @@ pub const FOOTWAY_HEADROOM: f32 = 2.4;
 /// `facade` its distance to the nearest facade the street allows. The
 /// crown is cut back on the building side to `facade` - [`FACADE_CLEAR`]
 /// and grows out over the road instead (by up to half its radius), lifted
-/// to [`ROAD_HEADROOM`] where it reaches past the kerb. Palms stand as
-/// drawn.
+/// to [`ROAD_HEADROOM`] where it reaches past the kerb. [r39-hunt] (BH-9) A
+/// palm is not cut back: it has its full fronds and leans out over the road
+/// until they clear the facade ([`street_palm_lean`]).
 #[allow(clippy::too_many_arguments)]
 pub fn street_tree(g: &mut Geometry, pal: &Palette, w: Vec2, out: Vec2, h: f32, canopy: f32, kerb: f32, facade: f32, leaf: [f32; 3]) {
     let sp = pick(pal.flora, Role::Street, crate::hash::hash01_sin(w));
     let (h, canopy, bark, leaf) = match (sp, pal.flora) {
         (Species::Palm, _) => {
-            tree(g, w, 0.0, Species::Palm, h, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1));
+            let d = -out.normalize_or_zero();
+            let lean = d * street_palm_lean(h, facade) + d.perp() * h * 0.04 * (crate::hash::hash01_sin(w + Vec2::splat(7.3)) - 0.5);
+            let marks = Marks::of(g);
+            palm(g, w, 0.0, h, 0.0, Some(lean), mul(pal.bark, 1.3), leaf_tint(Species::Palm, mul(leaf, 1.1)));
+            marks.finish(g, w, 0.0, h);
             return;
         }
         (_, Flora::Conifers | Flora::Moss) => (h * 0.8, canopy * 0.7, BIRCH_BARK, mix(leaf, [0.2, 0.24, 0.08], 0.3)),
@@ -1609,6 +1638,12 @@ pub fn street_tree(g: &mut Geometry, pal: &Palette, w: Vec2, out: Vec2, h: f32, 
     };
     let (rr, shift, base) = street_crown(canopy, kerb, facade);
     pruned(g, w, 0.0, sp, h, rr, -out.normalize_or_zero() * shift, base, bark, leaf);
+}
+
+/// [r39-hunt] (BH-9) How far a street palm's head stands out over the road
+/// from its foot: its fronds [`FACADE_CLEAR`] from a facade `facade` away.
+pub fn street_palm_lean(h: f32, facade: f32) -> f32 {
+    (palm_fronds(h) * PALM_REACH + FACADE_CLEAR - facade).max(0.04 * h)
 }
 
 /// [sc-nature] The pruned street crown (radius, shift toward the road,
@@ -1682,6 +1717,68 @@ mod tests {
                     let low = g.meshes_mut().filter(|(s, _)| *s == Leaves).flat_map(|(_, m)| m.positions.iter().map(|p| p[1]).collect::<Vec<_>>()).fold(f32::MAX, f32::min);
                     assert!(low >= base - 0.05, "crown base {low} under {base} (h {h}, r {rr})");
                 }
+            }
+        }
+    }
+
+    /// (trunk radius at the foot, height of the trunk's top, the longest
+    /// frond's reach from that top, the fronds' furthest +x and lowest
+    /// point) of a palm standing at `w`.
+    fn palm_measures(mut g: Geometry, w: Vec2) -> (f32, f32, f32, f32, f32) {
+        g.flatten_detail();
+        let bark = &g.part(Bark).positions;
+        let top = bark.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        let foot = bark.iter().filter(|p| p[1] < 0.3).map(|p| Vec2::new(p[0], p[2]).distance(w)).fold(0.0, f32::max);
+        let head: Vec<Vec2> = bark.iter().filter(|p| p[1] > top - 0.02).map(|p| Vec2::new(p[0], p[2])).collect();
+        let head = head.iter().sum::<Vec2>() / head.len() as f32;
+        let leaves = &g.part(Leaves).positions;
+        let reach = leaves.iter().map(|p| Vec2::new(p[0], p[2]).distance(head)).fold(0.0, f32::max);
+        let x = leaves.iter().map(|p| p[0] - w.x).fold(f32::MIN, f32::max);
+        (foot, top, reach, x, leaves.iter().map(|p| p[1]).fold(f32::MAX, f32::min))
+    }
+
+    /// [r39-hunt] (BH-9) A palm stands as tall as its caller asks with
+    /// fronds that fit its height: on a street (clear of the facade and the
+    /// traffic), in a park, and in a roof's tub or a garden bed, where its
+    /// trunk is a young palm's.
+    #[test]
+    fn palms_keep_their_height_and_have_fronds_to_fit() {
+        use crate::buildings::parts::{TUB_PALM_H, TUB_PALM_R};
+        let pal = Palette { flora: Flora::Palms, ..Palette::default() };
+        let spots = |role| (0..200).map(|k| Vec2::new(13.7 * k as f32 - 911.3, 5.1 * k as f32 + 93.1)).filter(move |w| pick(Flora::Palms, role, crate::hash::hash01_sin(*w)) == Species::Palm).take(12);
+        let leaf = [0.2, 0.45, 0.15];
+        let grown = |name: &str, g: Geometry, w: Vec2, h: f32| {
+            let m = palm_measures(g, w);
+            assert!(m.1 >= h && m.1 < h + 0.5, "{name}: {h} m palm is {} m tall", m.1);
+            assert!(m.2 > 0.19 * h, "{name}: {h} m palm, fronds reach {}", m.2);
+            m
+        };
+        for w in spots(Role::Street) {
+            for h in [9.0f32, 10.5, 12.0] {
+                let mut g = Geometry::default();
+                street_tree(&mut g, &pal, w, Vec2::X, h, 2.0, 1.1, 2.4, leaf);
+                let m = grown("street", g, w, h);
+                assert!(m.3 <= 2.4 - FACADE_CLEAR * 0.5, "street: {h} m palm reaches {} to a facade 2.4 m off", m.3);
+                assert!(m.4 >= ROAD_HEADROOM, "street: {h} m palm hangs to {}", m.4);
+            }
+        }
+        for w in spots(Role::Park) {
+            let mut g = Geometry::default();
+            park_tree(&mut g, &pal, w, 10.0, 3.0, leaf);
+            grown("park avenue", g, w, 10.0);
+            for h in [8.0f32, 12.0, 20.0] {
+                let mut g = Geometry::default();
+                tree(&mut g, w, 0.0, Species::Palm, h, palm_crown(h), pal.bark, leaf);
+                grown("park", g, w, h);
+            }
+        }
+        for (h, crown) in [(TUB_PALM_H, TUB_PALM_R), (5.0, 1.5)] {
+            for w in spots(Role::Garden) {
+                let mut g = Geometry::default();
+                tree(&mut g, w, 0.0, Species::Palm, h, crown, pal.bark, leaf);
+                let m = grown("small", g, w, h);
+                assert!(m.0 < 0.065 * h, "small: {h} m palm with a trunk {} m in radius: a stump", m.0);
+                assert!(m.4 > 0.25 * h, "small: {h} m palm hangs to {}", m.4);
             }
         }
     }

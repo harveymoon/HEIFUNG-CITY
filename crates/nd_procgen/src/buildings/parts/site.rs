@@ -49,6 +49,11 @@ pub fn lot_tree_size(h: f32, canopy: f32) -> (f32, f32) {
 pub const PLANTER_TREE_H: f32 = 4.5;
 pub const PLANTER_TREE_R: f32 = 1.2;
 
+/// [r39-hunt] (BH-9) A small palm in a tub on a pool deck: 2.6 m tall, its
+/// fronds and lean within 2 m.
+pub const TUB_PALM_H: f32 = 2.6;
+pub const TUB_PALM_R: f32 = 2.0;
+
 /// A tree on the lot for the palette's climate (round where it is dry or
 /// mild, palms, conifers or birches elsewhere), sized by [`lot_tree_size`].
 pub fn tree_in(g: &mut Geometry, f: &Frame, pal: &crate::palette::Palette, p: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {

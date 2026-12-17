@@ -204,3 +204,22 @@ fn one_letting_table_for_every_kind_of_host() {
     b.plot.form = Some(crate::estate::Form::MegaBlock);
     assert_eq!(LetClass::of(&b), LetClass::Mega);
 }
+
+/// [r39-hunt] (BH-4) A place whose own business is gone (its floors are
+/// others' or to let) has no posts: its staff are let go at the day's
+/// books instead of staying on, paid, for good (three office blocks in
+/// Harvey's big city had 15 to 20 each). Who has a post keeps it.
+#[test]
+fn a_place_lets_go_of_staff_it_has_no_posts_for() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("loads");
+    let host = w.buildings.iter().find(|(_, b)| !b.units.is_empty() && b.operating() && b.workers.len() >= 2).map(|(id, _)| id).expect("a block with staff");
+    let staff = w.buildings[host].workers.clone();
+    let keeps = w.buildings.iter().find(|(id, b)| *id != host && b.operating() && !b.workers.is_empty() && b.workers.len() <= b.jobs as usize && b.business().is_some_and(|z| !z.closed && z.broke_days == 0)).map(|(id, _)| id).expect("another employer");
+    let kept = w.buildings[keeps].workers.clone();
+    w.vacate_main(host);
+    assert_eq!(w.buildings[host].jobs, 0, "none of its units are its own");
+    w.daily_businesses();
+    assert!(w.buildings[host].workers.is_empty(), "no posts, no staff");
+    assert!(staff.iter().all(|c| w.citizens[*c].work.is_none()), "and they know it");
+    assert_eq!(w.buildings[keeps].workers, kept);
+}

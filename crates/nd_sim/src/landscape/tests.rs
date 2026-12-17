@@ -586,3 +586,23 @@ fn a_lot_on_a_sunken_street_by_the_water_stays_over_it() {
     assert!(pad >= PAD_FLOOR && pad > WATER_LEVEL, "pad {pad:.2} under the water");
     assert!(step.is_none_or(|s| s.back >= PAD_FLOOR));
 }
+
+/// [r39-hunt] (BH-8) Deep water is deep off a river's mouth too: out of
+/// reach of the shore but within reach of the river, the bed kept the
+/// height of the hills there (two 90 m cones in the sea off Harvey's
+/// islands city, whose land this is).
+#[test]
+fn no_hills_stand_in_the_sea_off_a_river_mouth() {
+    let harvey = LandscapeParams { seed: 10495, water: 0.0, relief: 1.0, branching: 0.65, islands: 8, climate: Climate::Tropical, ..LandscapeParams::preset(LandscapePreset::Islands, 10495) };
+    let all = std::iter::once(harvey).chain((1..7).flat_map(|s| [LandscapePreset::Islands, LandscapePreset::Coast, LandscapePreset::Delta].map(|p| LandscapeParams::preset(p, s))));
+    for params in all {
+        let l = Landscape::new(&params);
+        let Some(sea) = l.sea_now() else { continue };
+        for (i, j) in (-180..=180).flat_map(|i| (-180..=180).map(move |j| (i, j))) {
+            let p = Vec2::new(i as f32, j as f32) * CELL;
+            if sea.contains(p) {
+                assert!(l.height(p) <= WATER_LEVEL, "{:?} seed {}: {} m at {p:?} in the sea", params.preset, params.seed, l.height(p));
+            }
+        }
+    }
+}

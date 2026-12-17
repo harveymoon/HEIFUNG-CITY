@@ -206,8 +206,10 @@ impl Landscape {
             let outline = l.outline.clone();
             shore_d(&l.outline, true, &|p| point_in_polygon(p, &outline), &mut d);
             // Deep inside a big lake, beyond the reach of its outline.
+            // [r39-hunt] (BH-8) Whatever a river near by says of it: such a
+            // cell off a river's mouth stayed dry, a 90 m spike in the sea.
             for (k, v) in d.iter_mut().enumerate() {
-                if *v >= FAR && point_in_polygon(at(k % n, k / n), &l.outline) {
+                if *v >= 0.0 && point_in_polygon(at(k % n, k / n), &l.outline) {
                     *v = -FAR;
                 }
             }
@@ -218,7 +220,7 @@ impl Landscape {
                 shore_d(&line, closed, &|p| sea.contains(p), &mut d);
             }
             for (k, v) in d.iter_mut().enumerate() {
-                if *v >= FAR && sea.contains(at(k % n, k / n)) {
+                if *v >= 0.0 && sea.contains(at(k % n, k / n)) {
                     *v = -FAR;
                 }
             }

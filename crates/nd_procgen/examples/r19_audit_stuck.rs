@@ -18,7 +18,7 @@ fn main() {
         if n > 40 {
             continue;
         }
-        let b = |id| w.buildings.get(id).map(|b| format!("{} [{:?} {:?} op {} ent {:?}]", b.name, b.land_use, b.business.as_ref().map(|x| x.kind), b.operating(), b.construction.is_some())).unwrap_or_else(|| "GONE".into());
+        let b = |id| w.buildings.get(id).map(|b| format!("{} [{:?} {:?} op {} ent {:?}]", b.name, b.land_use, b.business().map(|x| x.kind), b.operating(), b.construction.is_some())).unwrap_or_else(|| "GONE".into());
         let lane = c.route.get(c.idx).copied();
         println!(
             "{id:?} at ({:.0},{:.0}) idx {}/{} s {:.1}/{:.1} wait {:?} stalled {:.0} blocked_by {:?} replans {} entering {} | {:?} {:.1} from {} to {} | lane {:?}",

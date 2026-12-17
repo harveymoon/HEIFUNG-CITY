@@ -172,6 +172,38 @@ impl BizState {
         }
     }
 
+    /// [r39-hunt] (BH-6) How business `z` in `b` stands at `hour`: the one
+    /// answer for the directory and the market page (which called every
+    /// business not shut for good "open now", at midnight too).
+    pub fn of(b: &nd_sim::buildings::Building, z: &nd_sim::market::Business, hour: u8) -> BizState {
+        match BizState::doors(b, z, hour) {
+            s @ (BizState::Building | BizState::Shut) => s,
+            _ if z.broke_days > 0 || z.money < -300.0 => BizState::Broke,
+            s => s,
+        }
+    }
+
+    /// Is it trading at `hour`? A shop in the red still is: what both pages
+    /// count as "open now".
+    pub fn trading(b: &nd_sim::buildings::Building, z: &nd_sim::market::Business, hour: u8) -> bool {
+        BizState::doors(b, z, hour) == BizState::Open
+    }
+
+    /// Its doors at `hour`, whatever its money (never `Broke`).
+    fn doors(b: &nd_sim::buildings::Building, z: &nd_sim::market::Business, hour: u8) -> BizState {
+        if b.construction.is_some() {
+            BizState::Building
+        } else if z.closed {
+            BizState::Shut
+        } else if !z.kind.hours().contains(hour) {
+            BizState::AfterHours
+        } else if b.jobs > 0 && b.workers.is_empty() {
+            BizState::NoStaff
+        } else {
+            BizState::Open
+        }
+    }
+
     pub fn parse(s: &str) -> Option<BizState> {
         let s = s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
         let s = if s == "under_construction" { "building".to_string() } else { s };
@@ -208,6 +240,8 @@ pub struct BizRow {
     /// People who walked past its door today.
     pub footfall: u32,
     pub state: BizState,
+    /// Trading this hour ([`BizState::trading`]), in the red or not.
+    pub trading: bool,
     pub pos: Option<Vec2>,
     /// Lower-case text the search looks in.
     hay: String,
@@ -388,19 +422,7 @@ pub fn businesses(w: &World) -> Vec<BizRow> {
                 (None, Some(c)) => (c.name.clone(), "person"),
                 (None, None) => (String::new(), ""),
             };
-            let state = if b.construction.is_some() {
-                BizState::Building
-            } else if z.closed {
-                BizState::Shut
-            } else if z.broke_days > 0 || z.money < -300.0 {
-                BizState::Broke
-            } else if !z.kind.hours().contains(hour) {
-                BizState::AfterHours
-            } else if b.jobs > 0 && b.workers.is_empty() {
-                BizState::NoStaff
-            } else {
-                BizState::Open
-            };
+            let state = BizState::of(b, z, hour);
             let kind_label = match z.kind.industry() {
                 Some(i) => format!("{} · {}", capitalise(z.kind.label()), i.label()),
                 None => capitalise(z.kind.label()),
@@ -431,6 +453,7 @@ pub fn businesses(w: &World) -> Vec<BizRow> {
                 rated: rep.map_or(0, |r| r.rated),
                 footfall: lot.map_or(0, |l| l.footfall_today),
                 state,
+                trading: BizState::trading(b, z, hour),
                 pos: w.building_lot(id).map(|l| l.center),
                 hay,
             }
@@ -1042,6 +1065,7 @@ mod tests {
             rated: rating.map_or(0, |_| 4),
             footfall: 0,
             state,
+            trading: state == BizState::Open,
             pos: None,
         }
     }
@@ -1198,6 +1222,30 @@ mod tests {
     }
 
     /// Column and state names parse from the API's words.
+    /// [r39-hunt] (BH-6) "Open now" goes by the doors, not the money: a shop
+    /// in the red trades on in its hours, and nobody trades after them,
+    /// without staff or out of business.
+    #[test]
+    fn a_broke_shop_still_trades_in_its_hours() {
+        let mut b = nd_sim::buildings::Building::new(Default::default(), nd_sim::zoning::LandUse::Commercial, 1, nd_sim::Tier::Low, 1, "Corner".into(), 0, 1.0);
+        b.construction = None;
+        b.jobs = 2;
+        b.workers = vec![Default::default()];
+        let mut z = nd_sim::market::Business::new(BusinessKind::Grocery, 2);
+        let hours = z.kind.hours();
+        let (open, shut) = ((0..24).find(|h| hours.contains(*h)).unwrap(), (0..24).find(|h| !hours.contains(*h)).unwrap());
+        assert!(BizState::of(&b, &z, open) == BizState::Open && BizState::trading(&b, &z, open));
+        z.money = -5000.0;
+        z.broke_days = 2;
+        assert!(BizState::of(&b, &z, open) == BizState::Broke && BizState::trading(&b, &z, open), "broke, and open");
+        assert!(BizState::of(&b, &z, shut) == BizState::Broke && !BizState::trading(&b, &z, shut));
+        b.workers.clear();
+        assert!(!BizState::trading(&b, &z, open), "nobody to open it");
+        b.workers = vec![Default::default()];
+        z.closed = true;
+        assert!(!BizState::trading(&b, &z, open), "out of business");
+    }
+
     #[test]
     fn names_parse() {
         for c in BizCol::ALL {

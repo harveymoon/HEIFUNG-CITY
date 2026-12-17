@@ -318,15 +318,26 @@ impl World {
         assign_main(b, keep_shops, staff);
         b.recompute_capacity();
         // Staff beyond the business's units (none on a migration).
-        let over = b.workers.len().saturating_sub(b.jobs as usize);
-        let gone: Vec<CitizenId> = (0..over).filter_map(|_| self.buildings[bid].workers.pop()).collect();
-        let name = self.buildings[bid].name.clone();
+        self.trim_staff(bid, "let part of its floors");
+        self.events.push(SimEvent::BuildingChanged(bid));
+    }
+
+    /// [r39-hunt] (BH-4) The one way a place whose posts were cut (floors
+    /// let, its own business gone, a smaller trade moved in) lets go of the
+    /// staff it has no posts for, the last hired first.
+    pub(super) fn trim_staff(&mut self, bid: BuildingId, why: &str) {
+        let Some(b) = self.buildings.get_mut(bid) else { return };
+        let posts = b.jobs as usize;
+        if b.workers.len() <= posts {
+            return;
+        }
+        let gone = b.workers.split_off(posts);
+        let name = b.name.clone();
         for c in gone {
             if self.citizens.get(c).is_some_and(|x| x.work == Some(bid)) {
-                self.lay_off(c, Some(format!("{name} let part of its floors. Out of a job.")));
+                self.lay_off(c, Some(format!("{name} {why}. Out of a job.")));
             }
         }
-        self.events.push(SimEvent::BuildingChanged(bid));
     }
 
     /// [tenants] A business opens in unit `i` of `host`: a tenant record on

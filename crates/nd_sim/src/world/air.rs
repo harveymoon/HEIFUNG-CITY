@@ -117,8 +117,13 @@ impl World {
             let lost_dest = self.air.drones[id].dest.is_some_and(|b| self.air.pad(b).is_none());
             if lost_slot || lost_dest {
                 let d = &mut self.air.drones[id];
-                d.at = None;
-                if d.phase.airborne() || lost_dest {
+                if lost_slot {
+                    d.at = None;
+                }
+                // [r39-hunt] (BH-3) The pad it was flying to is gone: anyone
+                // aboard is set down first, or they "fly" for good.
+                if lost_dest {
+                    self.let_go(id);
                     self.air_go_home(id);
                 }
             }
@@ -127,7 +132,14 @@ impl World {
 
     /// Take an aircraft out of service: a passenger is set down where it is.
     fn scrap_drone(&mut self, id: DroneId) {
-        let Some(d) = self.air.drones.remove(id) else { return };
+        self.let_go(id);
+        self.air.drones.remove(id);
+    }
+
+    /// An aircraft whose base or destination went away lets go of its job:
+    /// anyone aboard is put on the ground below, a patient back in the queue.
+    fn let_go(&mut self, id: DroneId) {
+        let Some(d) = self.air.drones.get(id).cloned() else { return };
         if let Some(c) = d.aboard() {
             self.strand_flyer(c, d.pos);
         }
@@ -288,8 +300,9 @@ impl World {
 
     /// Off the drone at its pad: walk the rest of the way.
     fn walk_from_pad(&mut self, c: CitizenId, at: Vec2) {
-        let Some(trip) = self.citizens.get_mut(c).and_then(|x| x.transit.take()) else { return };
-        let Some(entrance) = self.building_entrance(trip.target) else {
+        // (No trip left, or nothing there any more: on the ground here.)
+        let trip = self.citizens.get_mut(c).and_then(|x| x.transit.take());
+        let Some((trip, entrance)) = trip.and_then(|t| Some((t, self.building_entrance(t.target)?))) else {
             self.strand_flyer(c, at);
             return;
         };
@@ -894,11 +907,14 @@ impl World {
         };
         match job {
             Job::Taxi { rider, from, aboard: false, .. } if dest == Some(from) => self.try_board(id, rider, from),
-            Job::Taxi { rider, to, aboard: true, .. } if dest == Some(to) => {
-                let fare_pad = self.air.pad(to).map(|p| p.pos).unwrap_or(pos);
-                self.walk_from_pad(rider, fare_pad);
+            // [r39-hunt] (BH-3) The rider gets out wherever it lands: one
+            // forced down in the street by a flat battery kept "flying" with
+            // a drone that had gone home, for good.
+            Job::Taxi { rider, to, aboard: true, .. } => {
+                let there = dest == Some(to);
+                self.walk_from_pad(rider, pos);
                 if let Some(x) = self.citizens.get_mut(rider) {
-                    x.thought = "Above the smog in four minutes. Worth every cent.".to_string();
+                    x.thought = if there { "Above the smog in four minutes. Worth every cent." } else { "Flat battery. They set me down in the street. I'm walking." }.to_string();
                 }
                 let d = &mut self.air.drones[id];
                 d.job = Job::Idle;
@@ -1607,6 +1623,58 @@ mod tests {
             }
         }
         assert!(home_again, "recharged and flew home: {:?} {:?} {:.2}", w.air.drones[taxi].phase, w.air.drones[taxi].job, w.air.drones[taxi].battery);
+    }
+
+    /// [r39-hunt] (BH-3) A taxi that comes down in the street with someone
+    /// aboard lets them out there; and a save that already has someone
+    /// flying in a drone that does not carry them sets them down.
+    #[test]
+    fn a_forced_landing_lets_the_rider_out() {
+        let (mut w, rich, home, office) = tower_town(11);
+        let taxi = w.air.drones.iter().find(|(_, d)| d.craft == Craft::Taxi).map(|(id, _)| id).unwrap();
+        let pad = *w.air.pad(office).unwrap();
+        {
+            let d = &mut w.air.drones[taxi];
+            d.at = None;
+            d.phase = Phase::Cruising;
+            d.alt = air::TAXI_ALT;
+            d.pos = pad.pos + Vec2::new(-1500.0, 600.0);
+            d.dest = Some(office);
+            d.goal = pad.pos;
+            d.goal_alt = pad.height;
+            d.job = Job::Taxi { rider: rich, from: home, to: office, aboard: true };
+            d.battery = 0.03;
+        }
+        w.leave_building(rich);
+        w.citizens[rich].activity = Activity::Flying { drone: taxi };
+        w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: 0, bike: false });
+        let mut stuck = w.clone();
+        let mut lost = w.clone();
+        let mut tripless = w.clone();
+        let mut minds = IdleMind;
+        for _ in 0..60 {
+            w.tick(&mut minds);
+        }
+        assert_eq!(w.air.stats.forced_landings_today, 1);
+        assert!(!matches!(w.citizens[rich].activity, Activity::Flying { .. }), "let out where it came down");
+
+        stuck.air.drones[taxi].job = Job::Home;
+        let back = World::from_ron(&stuck.to_ron().unwrap()).unwrap();
+        assert!(!matches!(back.citizens[rich].activity, Activity::Flying { .. }), "nobody flies in a drone that does not carry them");
+
+        // The pad it is flying to goes away on the flight (a tower loses its
+        // rooftop pad): set down, not forgotten in the air.
+        lost.air.rooftops.retain(|b| *b != office);
+        lost.buildings[office].service = None;
+        lost.refresh_pads();
+        assert!(lost.air.pad(office).is_none(), "the pad is gone");
+        assert_eq!(lost.air.drones[taxi].job, Job::Home);
+        assert!(!matches!(lost.citizens[rich].activity, Activity::Flying { .. }), "set down when the pad went away");
+
+        // Landed with no trip left to finish: off the drone all the same.
+        tripless.citizens[rich].transit = None;
+        tripless.walk_from_pad(rich, pad.pos);
+        assert!(!matches!(tripless.citizens[rich].activity, Activity::Flying { .. }), "set down with no trip");
     }
 
     /// [r4] (K28) Flights are given their landing slot before they leave:
