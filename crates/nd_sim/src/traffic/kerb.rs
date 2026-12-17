@@ -30,7 +30,7 @@ impl Traffic {
         // (Lorries only: cars leave from their own spaces.)
         // [r37-merge] By the load, not `Car::heavy` (audit #21): the body is
         // set by the caller after the spawn, so here only the load is known.
-        if cargo.is_some() && self.net.lanes[lane as usize].right.is_none() {
+        if cargo.is_some() {
             let s = self.kerb_room(lane, id);
             if (s - s_start).abs() > 0.01 {
                 let (p, d) = self.net.lanes[lane as usize].point_at(s);
@@ -91,7 +91,9 @@ impl Traffic {
         if !c.entering {
             self.net.lanes[lane as usize].cars.retain(|&o| o != id);
         }
-        if kerb && queue {
+        // [r39-cars] On an inner lane too: a truck leaving a bay for a turn
+        // ahead waits to pull out there, and four stood in one.
+        if queue {
             let s = self.kerb_room(lane, id);
             let c = &mut self.cars[id];
             c.s = s;

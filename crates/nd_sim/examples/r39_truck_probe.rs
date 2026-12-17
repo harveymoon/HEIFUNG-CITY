@@ -45,6 +45,7 @@ fn main() {
     let mut told: std::collections::HashSet<CarId> = Default::default();
     let (mut pairs, mut samples) = (0usize, 0usize);
     let mut seen: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+    let mut at: HashMap<(i32, i32), (usize, String)> = Default::default();
     for t in 0..hours * 60 {
         w.tick(&mut minds);
         w.drain_events();
@@ -86,6 +87,12 @@ fn main() {
                 let mut k = [format!("{:?}", x.model.body), format!("{:?}", y.model.body)];
                 k.sort();
                 let kind = if x.entering { "curb" } else { "lane" };
+                let truck = |c: &nd_sim::traffic::Car| c.model.body.is_truck() && c.owned.is_none();
+                if x.entering && truck(x) && truck(y) {
+                    let e = at.entry(((x.pos.x / 20.0).round() as i32 * 20, (x.pos.y / 20.0).round() as i32 * 20)).or_insert((0usize, String::new()));
+                    e.0 += 1;
+                    e.1 = format!("{:?} s {:.0} hold {:.0} {:?} / {:?} s {:.0} hold {:.0} {:?}, lane {:.0} m", w.lorry_status(a), x.s, x.hold, w.traffic.stop_reason(a), w.lorry_status(b), y.s, y.hold, w.traffic.stop_reason(b), w.traffic.net.lanes[x.route[x.idx] as usize].length);
+                }
                 let e = seen.entry(format!("{kind} {} / {}", k[0], k[1])).or_default();
                 e.0 += 1;
                 e.1 = e.1.max(over);
@@ -93,6 +100,11 @@ fn main() {
         }
     }
     println!("{}: {} vehicles stood over 2 h; overlapping pairs {:.2} a sample", args[1], told.len(), pairs as f32 / samples.max(1) as f32);
+    let mut at: Vec<_> = at.into_iter().collect();
+    at.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    for (p, (n, what)) in at.iter().take(12) {
+        println!("   {n} pairs of trucks on one spot at the curb at {p:?}: {what}");
+    }
     for (k, (n, m)) in seen {
         println!("   {n:5} {k}, {m:.1} m at most");
     }

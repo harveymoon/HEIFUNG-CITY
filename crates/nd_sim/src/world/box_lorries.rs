@@ -754,8 +754,11 @@ impl World {
         let car = &mut self.traffic.cars[c];
         car.cargo = Some(cargo.unwrap_or_else(|| return_cargo(home, to.unwrap_or_default())));
         car.bay = false;
-        car.hold = PULL_OUT;
+        car.hold = 0.0;
         car.stranded = false;
+        // [r39-cars] Behind (or ahead of) whoever still waits to pull out
+        // there, never on top of them.
+        self.traffic.pull_in_queued(c, PULL_OUT);
         self.begin_leg(c);
         self.car_departs_from(c, d);
         let bays_there = to.filter(|b| self.bay_depot(*b).is_some());

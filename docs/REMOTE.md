@@ -1722,7 +1722,7 @@ A car's detail (`inspect {car}`, `selected`) carries:
 - `label`: "Mara Voss's hatchback", "bus on Line 2", "delivery truck", "a sedan passing through".
 - `why`: `reason` (moving, queued, letting_out, red_light, pedestrians, jaywalker, give_way, turning_left,
   roundabout, exit_full, lane_change, at_kerb, bus_stop, unloading, arriving, crashed, takeover,
-  in_show, scene, at_work, level_crossing, unexplained), `text` (plain language, naming the vehicle
+  in_show, scene, at_work, in_bay (a truck in a depot's bay, off the street), at_gate (in line at a depot's gate), level_crossing, unexplained), `text` (plain language, naming the vehicle
   or person responsible), `by` and `by_label` (that vehicle: select it to follow the queue; for
   `pedestrians` / `jaywalker`, the person on the crossing nearest the car, e.g. "Ana Ruiz on a bike"),
   `by_kind` (`vehicle`, `citizen` or null), `people_on_crossing` (how many, for `pedestrians` /
