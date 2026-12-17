@@ -894,11 +894,14 @@ impl World {
         };
         match job {
             Job::Taxi { rider, from, aboard: false, .. } if dest == Some(from) => self.try_board(id, rider, from),
-            Job::Taxi { rider, to, aboard: true, .. } if dest == Some(to) => {
-                let fare_pad = self.air.pad(to).map(|p| p.pos).unwrap_or(pos);
-                self.walk_from_pad(rider, fare_pad);
+            // [r39-hunt] (BH-3) The rider gets out wherever it lands: one
+            // forced down in the street by a flat battery kept "flying" with
+            // a drone that had gone home, for good.
+            Job::Taxi { rider, to, aboard: true, .. } => {
+                let there = dest == Some(to);
+                self.walk_from_pad(rider, pos);
                 if let Some(x) = self.citizens.get_mut(rider) {
-                    x.thought = "Above the smog in four minutes. Worth every cent.".to_string();
+                    x.thought = if there { "Above the smog in four minutes. Worth every cent." } else { "Flat battery. They set me down in the street. I'm walking." }.to_string();
                 }
                 let d = &mut self.air.drones[id];
                 d.job = Job::Idle;
@@ -1607,6 +1610,42 @@ mod tests {
             }
         }
         assert!(home_again, "recharged and flew home: {:?} {:?} {:.2}", w.air.drones[taxi].phase, w.air.drones[taxi].job, w.air.drones[taxi].battery);
+    }
+
+    /// [r39-hunt] (BH-3) A taxi that comes down in the street with someone
+    /// aboard lets them out there; and a save that already has someone
+    /// flying in a drone that does not carry them sets them down.
+    #[test]
+    fn a_forced_landing_lets_the_rider_out() {
+        let (mut w, rich, home, office) = tower_town(11);
+        let taxi = w.air.drones.iter().find(|(_, d)| d.craft == Craft::Taxi).map(|(id, _)| id).unwrap();
+        let pad = *w.air.pad(office).unwrap();
+        {
+            let d = &mut w.air.drones[taxi];
+            d.at = None;
+            d.phase = Phase::Cruising;
+            d.alt = air::TAXI_ALT;
+            d.pos = pad.pos + Vec2::new(-1500.0, 600.0);
+            d.dest = Some(office);
+            d.goal = pad.pos;
+            d.goal_alt = pad.height;
+            d.job = Job::Taxi { rider: rich, from: home, to: office, aboard: true };
+            d.battery = 0.03;
+        }
+        w.leave_building(rich);
+        w.citizens[rich].activity = Activity::Flying { drone: taxi };
+        w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: 0, bike: false });
+        let mut stuck = w.clone();
+        let mut minds = IdleMind;
+        for _ in 0..60 {
+            w.tick(&mut minds);
+        }
+        assert_eq!(w.air.stats.forced_landings_today, 1);
+        assert!(!matches!(w.citizens[rich].activity, Activity::Flying { .. }), "let out where it came down");
+
+        stuck.air.drones[taxi].job = Job::Home;
+        let back = World::from_ron(&stuck.to_ron().unwrap()).unwrap();
+        assert!(!matches!(back.citizens[rich].activity, Activity::Flying { .. }), "nobody flies in a drone that does not carry them");
     }
 
     /// [r4] (K28) Flights are given their landing slot before they leave:

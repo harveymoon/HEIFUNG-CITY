@@ -464,7 +464,7 @@ impl World {
         }
         let buildings = &self.buildings;
         let routes = &self.transit.routes;
-        for c in self.citizens.values_mut() {
+        for (id, c) in self.citizens.iter_mut() {
             let mut lost = false;
             for slot in [&mut c.home, &mut c.work, &mut c.inside, &mut c.parked_at] {
                 if slot.is_some_and(|b| !buildings.contains_key(b)) {
@@ -493,7 +493,7 @@ impl World {
                 Activity::Working => c.work.is_none(),
                 Activity::Waiting { .. } | Activity::Riding { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
                 Activity::OnFerry { to, .. } => c.transit.is_none() || !buildings.contains_key(*to),
-                Activity::Flying { drone } => !self.air.drones.contains_key(*drone),
+                Activity::Flying { drone } => self.air.drones.get(*drone).and_then(|d| d.aboard()) != Some(id),
                 // Trains are not saved: `subway_after_load` sets riders down.
                 Activity::OnMetro { .. } => c.transit.is_none(),
                 // [cable] Cabins' riders are not saved: `cable_after_load`.
