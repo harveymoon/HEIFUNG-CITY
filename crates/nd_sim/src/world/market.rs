@@ -211,6 +211,7 @@ impl World {
                 }
                 self.economy.market.closed_total += 1;
                 self.note_business_closed(kind);
+                self.cool_down(kind);
                 self.events.push(SimEvent::BusinessClosed(bid));
                 self.events.push(SimEvent::BuildingChanged(bid));
             }
