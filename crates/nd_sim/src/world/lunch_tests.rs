@@ -130,6 +130,7 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
         if at_shop.is_none() && matches!(c.activity, Activity::Visiting(b) if b == bakery) {
             assert!(c.inside.is_none(), "drawn at the door, not inside");
             assert!(w.activity_line(id).starts_with("on lunch at"), "{}", w.activity_line(id));
+            assert_eq!(w.buildings[bakery].visitors, 1, "counted in at the door");
             at_shop = Some(t);
         }
         if at_shop.is_some() && matches!(c.activity, Activity::Working) && c.inside == Some(work) {
@@ -140,6 +141,9 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
     let (s, b) = (at_shop.expect("reached the bakery"), back.expect("back at work"));
     // 10-15 minutes at the shop, plus the walk back.
     assert!(b - s >= 10, "stayed {} min", b - s);
+    // [r39-hunt] (BH-1) And counted out: every lunch took a place in the
+    // shop for good, till it was "packed" with nobody in it.
+    assert_eq!(w.buildings[bakery].visitors, 0, "nobody is there any more");
     assert_eq!(w.lunch_place(id), None);
     // [r19-feat2] Once a day: hungry again within the day, the bite is
     // eaten at work (no second walk; a skint worker walked out every hour).
