@@ -15,15 +15,23 @@ pub(super) fn idm_with(v: f32, v0: f32, gap: f32, dv: f32, headway: f32, accel: 
 }
 
 impl Traffic {
-    /// Would a car entering the connector `conn` find no room on `exit`?
+    /// [r39-cars] The last vehicle on `lane` other than `me`. A route around
+    /// a short loop (the 4-6 m pieces inside a big junction, a turn back)
+    /// comes by the lane a driver is still on: a bus saw its own tail there,
+    /// waited behind it for hours and locked the middle of Harvey's DC2.
+    pub(super) fn tail_on(&self, lane: LaneId, me: &Car) -> Option<CarId> {
+        self.net.lanes[lane as usize].cars.iter().copied().find(|&c| !std::ptr::eq(&self.cars[c], me))
+    }
+
+    /// Would the car `me` entering the connector `conn` find no room on `exit`?
     /// Room is measured with the real vehicles on the exit lane: a bus
     /// takes nearly three cars' worth. `strict` (a real junction, where a
     /// car left in the box blocks cross traffic) also counts a stopped
     /// tail right at the start of the exit as no room.
-    pub(super) fn exit_blocked(&self, conn: &Lane, exit: LaneId, strict: bool) -> bool {
+    pub(super) fn exit_blocked(&self, conn: &Lane, exit: LaneId, strict: bool, me: &Car) -> bool {
         let el = &self.net.lanes[exit as usize];
-        let queue: f32 = el.cars.iter().map(|&c| self.cars[c].length() + IDM_MIN_GAP).sum();
-        let last = el.cars.first().map(|&c| &self.cars[c]);
+        let queue: f32 = el.cars.iter().map(|&c| &self.cars[c]).filter(|c| !std::ptr::eq(*c, me)).map(|c| c.length() + IDM_MIN_GAP).sum();
+        let last = self.tail_on(exit, me).map(|c| &self.cars[c]);
         // Its tail is at the very start and the lane is packed, or that
         // tail is not moving off.
         let blocked = last.is_some_and(|c| c.s < c.length() + IDM_MIN_GAP + 1.0 && (queue > el.length - conn.length || (strict && c.v < 0.5)));
@@ -137,12 +145,12 @@ impl Traffic {
                     }
                 }
                 if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go) {
-                    if self.exit_blocked(nl, exit, self.at_junction(nl)) {
+                    if self.exit_blocked(nl, exit, self.at_junction(nl), car) {
                         return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
                     }
                 }
             }
-            if let Some(&first) = nl.cars.first() {
+            if let Some(first) = self.tail_on(next, car) {
                 let lead = &self.cars[first];
                 return (dist + lead.s - lead.length(), lead.v, Wait::Leader, run, None);
             }

@@ -32,7 +32,7 @@ impl Traffic {
             let conn = *c.route.get(c.idx + 1)?;
             let exit = *c.route.get(c.idx + 2)?;
             let cl = &self.net.lanes[conn as usize];
-            (cl.is_connector() && self.exit_blocked(cl, exit, true)).then_some(exit as usize)
+            (cl.is_connector() && self.exit_blocked(cl, exit, true, c)).then_some(exit as usize)
         };
         let mut state = vec![0u8; self.net.lanes.len()];
         let mut out = Vec::new();
@@ -78,14 +78,14 @@ impl Traffic {
     pub(super) fn blocker_ahead(&self, car: &Car, why: Wait) -> Option<CarId> {
         if why == Wait::ExitFull {
             let exit = *car.route.get(car.idx + 2)?;
-            return self.net.lanes[exit as usize].cars.first().copied();
+            return self.tail_on(exit, car);
         }
         let mut prev = car.route[car.idx];
         for &next in car.route.iter().skip(car.idx + 1).take(4) {
             if self.net.lanes[prev as usize].is_beside(next) {
                 return None;
             }
-            if let Some(&first) = self.net.lanes[next as usize].cars.first() {
+            if let Some(first) = self.tail_on(next, car) {
                 return Some(first);
             }
             prev = next;

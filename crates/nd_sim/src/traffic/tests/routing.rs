@@ -250,7 +250,7 @@ fn a_car_waits_at_a_full_exit_rather_than_take_a_huge_detour() {
         t.insert_sorted(w_lane, car);
     }
     t.cars[car].stalled = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::GoRound).0 + 5.0;
-    assert!(t.exit_blocked(&t.net.lanes[route[1] as usize], exit, true), "the exit is full");
+    assert!(t.exit_blocked(&t.net.lanes[route[1] as usize], exit, true, &t.cars[car]), "the exit is full");
     let other = t.net.route_avoiding(w_lane, len - 2.0, *route.last().unwrap(), s1, Some(exit), None);
     assert!(other.is_some(), "the long way round exists");
     t.reroute_stalled(1.0);

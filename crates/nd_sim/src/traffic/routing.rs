@@ -1274,7 +1274,7 @@ impl Traffic {
                 continue;
             } else {
                 match c.route.get(c.idx + 2) {
-                    Some(&exit) if self.exit_blocked(&self.net.lanes[next as usize], exit, true) => {
+                    Some(&exit) if self.exit_blocked(&self.net.lanes[next as usize], exit, true, c) => {
                         full_exit = true;
                         (Some(exit), None)
                     }

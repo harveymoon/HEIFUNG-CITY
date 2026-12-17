@@ -180,10 +180,11 @@ fn cars_in_the_junction_count_against_the_room_on_its_exit() {
     // A tail standing 10 m into the exit: room for one more car.
     let tail = t.spawn_car(CitizenId::default(), None, vec![out], 10.0, 300.0, 0);
     t.cars[tail].hold = 1000.0;
-    assert!(!t.exit_blocked(&t.net.lanes[conn as usize], out, true), "room for one");
+    let next = t.spawn_car(CitizenId::default(), None, vec![into, conn, out], 100.0, 300.0, 0);
+    assert!(!t.exit_blocked(&t.net.lanes[conn as usize], out, true, &t.cars[next]), "room for one");
     let inside = t.spawn_car(CitizenId::default(), None, vec![conn, out], 4.0, 300.0, 0);
     assert_eq!(t.net.lanes[conn as usize].cars, vec![inside]);
-    assert!(t.exit_blocked(&t.net.lanes[conn as usize], out, true), "that room is taken by the car already in the junction");
+    assert!(t.exit_blocked(&t.net.lanes[conn as usize], out, true, &t.cars[next]), "that room is taken by the car already in the junction");
 }
 
 /// [r4-flags-sim] Harvey's "stacked trucks" (day 13): a two-way street

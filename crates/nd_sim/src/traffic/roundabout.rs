@@ -307,7 +307,7 @@ impl Traffic {
         if rn.exits.contains(&conn) {
             // Leaving: only into room on the arm, as at any junction.
             if let (Some(x), Some(_)) = (exit, car.route.iter().position(|&l| l == conn)) {
-                if self.exit_blocked(&lanes[conn as usize], x, false) {
+                if self.exit_blocked(&lanes[conn as usize], x, false, car) {
                     return RingCall::Wait(dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull);
                 }
             }
@@ -422,7 +422,7 @@ impl Traffic {
         let exits: Vec<LaneId> = rn.exits.iter().copied().filter(|&x| self.net.lanes[x as usize].prev.contains(&here)).collect();
         for x in exits {
             let Some(&arm) = self.net.lanes[x as usize].next.first() else { continue };
-            if self.exit_blocked(&self.net.lanes[x as usize], arm, false) {
+            if self.exit_blocked(&self.net.lanes[x as usize], arm, false, c) {
                 continue;
             }
             let Some((rest, _, _)) = self.net.route_lanes(arm, 0.0, goal, s_end) else { continue };
