@@ -424,3 +424,26 @@ fn sold_cars_do_not_pile_up_in_the_parking() {
     let new = cars[..100].iter().filter(|v| waits(&w, **v)).count();
     assert!(old < 10 && new > 80, "the ones sold first went first: {old} of the oldest 100 left, {new} of the newest");
 }
+
+/// [r39-cars] A lot's last spaces go to the cars already on their way: the
+/// next driver picks another. Everyone around picked the same one, one got
+/// in, and the rest went from full lot to full lot for hours.
+#[test]
+fn nobody_sets_off_for_spaces_others_are_driving_to() {
+    let mut w = town();
+    let (host, _) = host_and_tenant(&mut w, 24, 0);
+    w.buildings[host].business_mut().unwrap().closed = false;
+    let free = w.spaces_to_let(host);
+    assert!(free > 1);
+    let door = w.building_entrance(host).unwrap();
+    let offered = |w: &World| w.lots_near(door, None, false).any(|o| matches!(o.place, super::cars::ParkPlace::Lot(b, _) if b == host));
+    let (seg, _, pt) = w.roads.nearest_street(Vec2::new(-100.0, 0.0)).unwrap();
+    let (lane, s0, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+    for _ in 0..free {
+        assert!(offered(&w));
+        let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s0, s0, 0);
+        w.traffic.cars[car].errand = crate::vehicle::Errand::ToLot(host);
+    }
+    assert!(!offered(&w), "{free} spaces, {free} cars on their way");
+    assert!(w.lot_takes(host, false), "and it still takes whoever is at its gate");
+}

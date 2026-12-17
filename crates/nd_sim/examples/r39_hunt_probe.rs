@@ -34,7 +34,7 @@ fn main() {
             let leg = match c.errand {
                 Errand::Search { .. } => "circle",
                 Errand::ToKerb => "to curb",
-                Errand::ToLot(_) => "to lot",
+                Errand::ToLot(_) if c.drive.hunt_since > 0 => "to lot",
                 _ => continue,
             };
             let Some(vid) = c.owned else { continue };
