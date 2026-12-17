@@ -877,14 +877,6 @@ pub fn split_homes(tier: Tier, split: u8) -> u16 {
     }
 }
 
-/// [r25-dense] (Harvey's answer 3) A block of homes of `from` at `split`
-/// refitted to `to` keeps at least its homes a floor: the least split of
-/// `to` that does, or `None` (a Mid floor of 2 would hold one High flat).
-pub fn refit_split(from: Tier, split: u8, to: Tier) -> Option<u8> {
-    let had = split_homes(from, split);
-    (0..=2u8).find(|s| split_homes(to, *s) >= had)
-}
-
 /// [r25-tall] (Harvey flag 10) Land value from which nothing new is built in
 /// a bottom-tier style (the Stacks and the other slum looks, shacks,
 /// trailers, huts): half way up the middle band, well under the high tier
@@ -1312,6 +1304,22 @@ impl Building {
             1 => 0.8,
             _ => 0.6,
         }
+    }
+
+    /// [r25-dense] (Harvey's answer 3) The split this block of homes would
+    /// be refitted to `to` at and keep at least the homes it has: the least
+    /// that does, or `None` (a Mid floor of 2 would hold one High flat).
+    /// [r39-hunt] (BH-7) Counted on the building itself: by homes a floor
+    /// alone a one-storey Low block (6 homes, not 3) was refitted to 3 with
+    /// its 6 households still in it.
+    pub fn refit_split(&self, to: Tier) -> Option<u8> {
+        (0..=2u8).find(|&s| {
+            let mut n = self.clone();
+            n.tier = to;
+            n.split = s;
+            n.recompute_capacity();
+            n.homes >= self.homes
+        })
     }
 
     /// Homes not taken by a household.

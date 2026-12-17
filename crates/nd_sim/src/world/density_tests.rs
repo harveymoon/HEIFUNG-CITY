@@ -427,12 +427,27 @@ fn air_rights_districts_make_a_supertall_buy_the_air_over_its_neighbours() {
 /// dearer rents were mostly such refits.
 #[test]
 fn a_refit_up_keeps_the_homes() {
-    use crate::buildings::refit_split;
-    assert_eq!(refit_split(Tier::Low, 0, Tier::Mid), Some(1));
-    assert_eq!(refit_split(Tier::Low, 1, Tier::Mid), Some(2));
-    assert_eq!(refit_split(Tier::Low, 2, Tier::Mid), None, "six a floor: no Mid split holds them");
-    assert_eq!(refit_split(Tier::Mid, 0, Tier::High), None);
-    assert_eq!(refit_split(Tier::Mid, 0, Tier::Mid), Some(0));
+    let (mut w, homes) = street(6);
+    let b = &mut w.buildings[homes[0]];
+    let mut split_for = |tier: Tier, floors: u8, split: u8, to: Tier| {
+        (b.tier, b.floors, b.split) = (tier, floors, split);
+        b.recompute_capacity();
+        let (had, got) = (b.homes, b.refit_split(to));
+        if let Some(s) = got {
+            let mut n = b.clone();
+            (n.tier, n.split) = (to, s);
+            n.recompute_capacity();
+            assert!(n.homes >= had, "{tier:?} {floors} floors split {split} to {to:?}: {had} homes, then {}", n.homes);
+        }
+        got
+    };
+    assert_eq!(split_for(Tier::Low, 3, 0, Tier::Mid), Some(1));
+    assert_eq!(split_for(Tier::Low, 3, 1, Tier::Mid), Some(2));
+    assert_eq!(split_for(Tier::Low, 3, 2, Tier::Mid), None, "six a floor: no Mid split holds them");
+    assert_eq!(split_for(Tier::Mid, 3, 0, Tier::High), None);
+    assert_eq!(split_for(Tier::Mid, 3, 0, Tier::Mid), Some(0));
+    // [r39-hunt] (BH-7) One storey of cheap homes is six of them.
+    assert_eq!(split_for(Tier::Low, 1, 0, Tier::Mid), None, "six homes on one floor");
 }
 
 /// [r25-dense fix pass] A quarter of dear residential blocks either side
