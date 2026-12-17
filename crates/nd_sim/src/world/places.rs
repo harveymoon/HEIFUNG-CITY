@@ -580,8 +580,9 @@ impl World {
         }
     }
 
-    /// Midnight: forget places that are gone, count each place's regulars
-    /// and sworn-off customers, start the day's tallies.
+    /// Each night: forget places that are gone, count each place's regulars
+    /// and sworn-off customers. (The day's tallies roll at midnight,
+    /// `Places::roll_day`.)
     pub(super) fn daily_places(&mut self) {
         crate::prof_scope!("daily_places");
         let buildings = &self.buildings;
@@ -594,11 +595,6 @@ impl World {
         for r in self.places.reputation.values_mut() {
             r.regulars = 0;
             r.never_again = 0;
-            r.visits_yesterday = r.visits_today;
-            r.regular_revenue_yesterday = r.regular_revenue_today;
-            r.visits_today = 0;
-            r.regular_visits_today = 0;
-            r.regular_revenue_today = 0.0;
         }
         for c in citizens.values() {
             for p in &c.places.places {
@@ -612,8 +608,6 @@ impl World {
                 }
             }
         }
-        self.places.outings_together_today = 0;
-        self.places.family_outings_yesterday = std::mem::take(&mut self.places.family_outings_today);
     }
 
     /// The citizen's favourite places, best first: (building, memory).

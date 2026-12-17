@@ -878,9 +878,9 @@ impl World {
         }
     }
 
-    /// Midnight, before the businesses close their books: the merchants'
-    /// takings and the contractors' standing go into the day's books, which
-    /// roll. (Contractors going bust are counted as they shut,
+    /// Midnight: the merchants' and contractors' standing go into the day's
+    /// books, which roll. (The merchants' takings follow as they close
+    /// their own, `BuildersBook::note_merchant_takings`. Contractors going bust are counted as they shut,
     /// `note_business_closed`.)
     pub(super) fn builders_daily(&mut self) {
         let mut t = self.builders.today;
@@ -902,7 +902,6 @@ impl World {
                 }
                 BusinessKind::BuildersMerchant => {
                     t.merchants += 1;
-                    t.merchant_takings += z.revenue_today;
                 }
                 _ => {}
             }

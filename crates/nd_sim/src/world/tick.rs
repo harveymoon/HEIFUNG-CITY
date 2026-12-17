@@ -10,6 +10,21 @@ use super::*;
 /// other staggered jobs (`periodic`). The wages and rents are paid before
 /// the businesses close their books, which are closed before the owners,
 /// towers and corps read them.
+///
+/// What is left in the midnight tick (`daily`) used to run after the
+/// households' day and the businesses' books, and runs before them now:
+/// - the day's record has the treasury and the head count as the day ended,
+///   without the night's income, deaths and births (those are the new day's);
+/// - the pressures (`daily_pressure`) go by households and by shops in debt
+///   as the night before left them; a business going under tells them itself
+///   (`cool_down`);
+/// - the hotels' nights are in the books closed minutes later, not in the
+///   next night's;
+/// - district work, beaches and parks touch moods and grants only, and the
+///   rest roll counts of their own, which no pass here reads.
+///
+/// No pass here may zero a count the day record or a window calls today's:
+/// the new day has booked into it by then (`roll_day_counts`).
 pub(super) const NIGHT: [(u64, fn(&mut World)); 13] = [
     // [r23-life] Ages, deaths, births and new households, before the
     // households' day.
@@ -27,7 +42,10 @@ pub(super) const NIGHT: [(u64, fn(&mut World)); 13] = [
     // [tenants] Shut tenants out, empty units let, growing businesses into
     // the unit next door.
     (14, |w| crate::prof!("du_daily_tenants", w.daily_tenants())),
-    (16, |w| w.daily_places()),
+    (16, |w| {
+        w.fade_commutes();
+        w.daily_places();
+    }),
     // [social] ties fade, friends help, groups form and make things
     (18, |w| w.daily_social()),
     // [land] Buyouts, branches, merges, McMansions, billionaires.
@@ -207,13 +225,14 @@ impl World {
         }
     }
 
-    /// Midnight: the day's work, in order. The books close
+    /// Midnight: the day's work, in order. The city's books close
     /// (`close_day_record`) after the systems that settle into them; the
     /// heavy passes that follow run over the next minutes ([`NIGHT`]).
     fn daily(&mut self) {
         self.events.push(SimEvent::NewDay(self.clock.day()));
         // The day's counters, read before anything below resets them.
         let record = self.open_day_record();
+        self.roll_day_counts();
         // Services settle their upkeep before the books close.
         crate::prof!("daily_services", self.daily_services());
         // [subway] Upkeep before the books close.

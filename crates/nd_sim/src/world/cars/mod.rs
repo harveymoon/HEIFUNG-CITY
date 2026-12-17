@@ -289,7 +289,7 @@ impl World {
         }
     }
 
-    /// Midnight: yesterday's counts, memories fade.
+    /// Midnight: the day's counts start again.
     pub(super) fn daily_vehicles(&mut self) {
         self.daily_city_lots();
         let s = &mut self.vehicles.stats;
@@ -308,6 +308,11 @@ impl World {
         s.eta_drove_today = 0.0;
         s.walked_no_other_way_today = 0;
         s.stayed_no_way_today = 0;
+    }
+
+    /// Each night: what people remember of their trips fades. After the
+    /// households' day and the stress, which go by the day as it was.
+    pub(super) fn fade_commutes(&mut self) {
         for c in self.citizens.values_mut() {
             c.commute.fade();
         }

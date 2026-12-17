@@ -1,6 +1,6 @@
 //! [r38-load] Tests of the night's passes (`tick::NIGHT`): spread over the
-//! minutes after midnight, the day's record and the books add up as when the
-//! midnight tick did it all.
+//! minutes after midnight, the books add up as when one tick did it all, and
+//! each day's record holds what was booked in it.
 
 use super::*;
 use crate::mind::IdleMind;
@@ -55,11 +55,10 @@ fn the_nights_passes_run_once_each_in_their_minutes() {
     assert_eq!(back.economy.treasury, w.economy.treasury);
 }
 
-/// The same night, spread and all in the midnight tick: the same record of
-/// the day that closed, the same wages, rents and taxes, and money neither
+/// The same night, spread and all in one tick: the same wages, rents and taxes, and money neither
 /// made nor lost.
 #[test]
-fn the_days_record_and_the_books_add_up_the_same() {
+fn the_nights_books_add_up_the_same_as_in_one_tick() {
     let mut spread = town();
     let opened = spread.economy.treasury - spread.economy.ledger.today.iter().sum::<f32>();
     let mut at_once = spread.exact_copy();
@@ -70,8 +69,6 @@ fn the_days_record_and_the_books_add_up_the_same() {
     for (_, pass) in NIGHT {
         pass(&mut at_once);
     }
-    let day = |w: &World| format!("{:?}", w.economy.history.days.back().expect("a day closed"));
-    assert_eq!(day(&spread), day(&at_once), "the record of the day that closed");
     // The closed day's ledger is the whole of the treasury's change in it.
     let d = spread.economy.history.days.back().unwrap().clone();
     let booked = spread.economy.ledger.today.iter().sum::<f32>();
@@ -90,6 +87,39 @@ fn the_days_record_and_the_books_add_up_the_same() {
     close(purses(&spread), purses(&at_once), "the households' money");
     assert!(spread.wages_paid.is_empty() && at_once.wages_paid.is_empty(), "every wage is on its business's books");
     assert_eq!((spread.ledger_sum(), at_once.ledger_sum()), (0, 0), "no money made or lost");
+}
+
+/// [r38-load] The trade booked over two whole days, tick by tick, is what
+/// their records say: nothing booked in the minutes before a night's pass is
+/// lost, and none of yesterday's is still called today's after midnight.
+#[test]
+fn the_days_record_holds_all_the_trade_booked_in_it() {
+    let mut w = town();
+    let count = |w: &World| {
+        let m = &w.economy.market;
+        [m.imports_today as f64, m.exports_today as f64, m.deals_today as f64, m.food.today.made as f64]
+    };
+    w.tick(&mut IdleMind);
+    for day in 0..2 {
+        let mut last = count(&w);
+        let mut booked = last;
+        let early = booked;
+        for _ in 1..1440 {
+            w.tick(&mut IdleMind);
+            let now = count(&w);
+            for i in 0..4 {
+                assert!(now[i] >= last[i], "count {i} went from {} to {} at {}", last[i], now[i], w.clock.format_hhmm());
+                booked[i] += now[i] - last[i];
+            }
+            last = now;
+        }
+        assert!(early[0] + early[1] > 0.0 && booked[0] > early[0], "trade at midnight and by day: {early:?} of {booked:?}");
+        w.tick(&mut IdleMind);
+        let d = w.economy.history.days.back().expect("a day closed");
+        for (said, b, what) in [(d.imports as f64, booked[0], "imports"), (d.exports as f64, booked[1], "exports"), (d.deals as f64, booked[2], "deals"), (w.economy.market.food.yesterday.made as f64, booked[3], "groceries made")] {
+            assert!((said - b).abs() <= 1e-3 * b.max(1.0), "day {day}, {what}: the record says {said}, {b} was booked");
+        }
+    }
 }
 
 /// Everyone always wants a stroll.

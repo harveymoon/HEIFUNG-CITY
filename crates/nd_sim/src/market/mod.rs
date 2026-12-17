@@ -107,6 +107,22 @@ pub struct MarketStats {
     pub food: FoodStats,
 }
 
+impl MarketStats {
+    /// Midnight: the day's counts start again (its record has read them,
+    /// `World::open_day_record`).
+    pub(crate) fn roll_day(&mut self) {
+        self.deals_today = 0;
+        self.imports_today = 0.0;
+        self.exports_today = 0.0;
+        self.meals_sold_today = 0;
+        self.grocery_imports_today = 0.0;
+        self.turned_away_today = 0;
+        self.leisure.roll();
+        self.food.roll();
+        self.lunch_walked.clear();
+    }
+}
+
 /// [r12-hunger] The grocers' day: made, sold to the town's households,
 /// sold to passers-by, and the shoppers who left with nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
