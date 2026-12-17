@@ -314,3 +314,52 @@ fn two_junctions_a_few_short_pieces_apart_stay_two() {
         }
     }
 }
+
+/// The ways through junctions and bends that turn back on themselves: their
+/// turning is more than 60 degrees off the angle between their two lanes.
+fn turning_back(net: &LaneNetwork) -> Vec<String> {
+    net.lanes
+        .iter()
+        .filter(|l| l.is_connector() && !l.uturn && !l.turnaround)
+        .filter_map(|l| {
+            let (from, to) = (&net.lanes[l.prev[0] as usize], &net.lanes[l.next[0] as usize]);
+            let turned: f32 = l.points.windows(3).map(|p| (p[1] - p[0]).angle_to(p[2] - p[1])).filter(|a| a.is_finite()).sum();
+            let angle = from.end_dir().angle_to(to.start_dir());
+            ((turned - angle).abs() > 60f32.to_radians()).then(|| format!("{:.0} degrees for a turn of {:.0}: {:?}", turned.to_degrees(), angle.to_degrees(), l.points))
+        })
+        .collect()
+}
+
+/// [r39-roads] (PT31-5) A street meeting a one-way ring of short pieces at
+/// a sharp angle, as Harvey's roundabout at Cinder Circus was left after
+/// his edits: the kerb lane ended past where the ring's lane began, and
+/// cars went right round on the spot to get onto the circle. And a wide
+/// street curving in short pieces, whose inner lanes overlapped at every
+/// joint.
+#[test]
+fn no_way_through_a_junction_turns_back_on_itself() {
+    let mut roads = RoadNetwork::default();
+    let ring: Vec<Vec2> = (0..8).map(|k| Vec2::from_angle(-0.15 * k as f32 + 0.5) * 66.0).collect();
+    roads.add_polyline(&ring, 2, 0);
+    let (n, on) = (ring[4], (ring[5] - ring[4]).normalize());
+    for side in [37f32, -37.0] {
+        let arm = Vec2::from_angle(on.y.atan2(on.x) + side.to_radians());
+        roads.add_polyline(&[n + arm * 70.0, n + arm * 10.0, n], 2, 2);
+    }
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    assert!(t.net.intersections.iter().any(|i| i.approaches >= 3), "the arms meet the ring");
+    assert_eq!(turning_back(&t.net), Vec::<String>::new());
+
+    let mut roads = RoadNetwork::default();
+    let (mut p, mut a) = (Vec2::ZERO, 0.0f32);
+    let mut curve = vec![p];
+    for _ in 0..8 {
+        p += Vec2::from_angle(a) * 7.0;
+        a += 17f32.to_radians();
+        curve.push(p);
+    }
+    roads.add_polyline(&curve, 4, 4);
+    t.rebuild(&roads);
+    assert_eq!(turning_back(&t.net), Vec::<String>::new());
+}

@@ -481,6 +481,9 @@ impl Traffic {
         let ids: Vec<CarId> = self.cars.keys().filter(|&id| !self.cars[id].entering && !self.cars[id].in_stunt()).collect();
         for id in ids {
             let lane = self.cars[id].route[self.cars[id].idx];
+            // (A lane may end sooner than when the car was saved on it.)
+            let len = self.net.lanes[lane as usize].length;
+            self.cars[id].s = self.cars[id].s.min(len);
             self.insert_sorted(lane, id);
         }
         dropped
