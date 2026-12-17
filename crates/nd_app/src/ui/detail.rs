@@ -129,7 +129,7 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
     for b in w.buildings.values() {
         if let Some(bz) = &b.business() {
             count[bz.kind.index()] += 1;
-            open[bz.kind.index()] += u32::from(crate::directory::BizState::of(b, bz, hour) == crate::directory::BizState::Open);
+            open[bz.kind.index()] += u32::from(crate::directory::BizState::trading(b, bz, hour));
         }
     }
     let losing = BusinessKind::ALL.iter().filter(|k| count[k.index()] > 0 && e.cover_of(**k).is_some_and(|c| c < 1.0)).count();
