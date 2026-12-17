@@ -55,7 +55,10 @@ impl World {
 
     /// [r19-midnight] `rebuild_from_master_with`, with the roads already
     /// laid from this very plan (`lay_roads(&self.master)`) when given.
-    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) {
+    /// Whether it laid the roads a second time, for a path cut back with
+    /// its park (`settle_path_links`): what was worked out on `laid` is out
+    /// of date then.
+    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) -> bool {
         crate::prof_scope!("rebuild");
         crate::prof!("rb.plan_changed", self.plan_changed());
 
@@ -323,7 +326,7 @@ impl World {
         // not survive the works goes back to the plan.
         self.settle_city_ground(&pinned, false);
         if trial {
-            return;
+            return false;
         }
 
         // Road heights and the ground they are graded into; new bridges are paid for.
@@ -381,7 +384,7 @@ impl World {
         self.events.push(SimEvent::LotsChanged);
         self.events.push(SimEvent::PlanChanged);
         // [park-paths] Paths whose park went with these works are cut back.
-        crate::prof!("rb.paths", self.settle_path_links());
+        crate::prof!("rb.paths", self.settle_path_links())
     }
 
     /// [r25-keep] (PT30-13) The lots that keep their place through this

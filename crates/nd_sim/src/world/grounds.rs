@@ -217,9 +217,10 @@ impl World {
     /// point is dropped (the path now ends at the one before), or the path
     /// is removed when fewer than two points would be left. Then one
     /// rebuild, so no walk edge points at grounds that are not there.
-    pub fn settle_path_links(&mut self) {
+    /// Whether it did: the roads were laid again.
+    pub fn settle_path_links(&mut self) -> bool {
         if self.path_links.vanished.is_empty() || self.path_links.settling {
-            return;
+            return false;
         }
         let gone = std::mem::take(&mut self.path_links.vanished);
         self.path_links.links.retain(|l| !gone.contains(l));
@@ -259,5 +260,6 @@ impl World {
             self.rebuild_from_master();
             self.path_links.settling = false;
         }
+        changed
     }
 }

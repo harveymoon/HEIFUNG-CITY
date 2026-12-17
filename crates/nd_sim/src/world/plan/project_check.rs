@@ -197,8 +197,7 @@ impl World {
         self.legacy_ways = works.legacy;
         // [r5-fixes] Pockets of streets with no way out the works make.
         let traps_before = crate::prof!("impl.traps", self.roads.traps());
-        let laid_on = self.roads.version;
-        self.rebuild_from_master_laid(trial, Some(works.laid));
+        let laid_again = self.rebuild_from_master_laid(trial, Some(works.laid));
         // [r25-site2] Roads the build had to leave out say so.
         self.plan_warnings.extend(self.roads.faults.iter().map(|f| format!("Warning: {f}.")));
         if trial {
@@ -208,7 +207,7 @@ impl World {
         // there: as worked out, unless the rebuild laid the roads a second
         // time (a path cut back with its park, `settle_path_links`).
         match works.mends {
-            Some(mends) if self.roads.version <= laid_on + 1 && !crate::roads::full_rebuild() => self.put_mends(mends),
+            Some(mends) if !laid_again && !crate::roads::full_rebuild() => self.put_mends(mends),
             _ => crate::prof!("impl.mend_junctions", self.mend_junctions()),
         };
         crate::prof!("impl.industry", self.apply_industry_strokes(&project));
