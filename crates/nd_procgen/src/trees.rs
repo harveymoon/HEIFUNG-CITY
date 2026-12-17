@@ -1289,6 +1289,17 @@ fn bark_tones(sp: Species, bark: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = seed_of(w);
     let r = |k: u64| h01(seed, k);
+    // [r19-photo] Fronds as arched, drooping blades. [sc-nature] Frond
+    // length with the palm: coconut fronds are 4-6 m long on a grown palm
+    // (Chan & Elevitch 2006), shorter on a young one. (Within the crown a
+    // caller sized: a palm in a garden bed.)
+    let grown = (0.24 * h).clamp(2.2, 5.5);
+    let len = if canopy > 0.3 { grown.min((canopy * 0.7 - 0.2).max(0.5)) } else { grown };
+    // [r39-hunt] (BH-9) Where there is no room for a grown crown a young
+    // palm stands: as tall and as stout as its fronds say (a full trunk
+    // and head over half-meter fronds read as a cut stump).
+    let young = (len / 2.2).min(1.0);
+    let h = if young < 1.0 { h.min(len / 0.24) } else { h };
     let dir = Vec2::from_angle(r(1) * TAU);
     let lean = h * (0.04 + 0.08 * r(2));
     // (A palm in a spot a caller sized leans and spreads within it.)
@@ -1301,16 +1312,11 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
     let n = 3;
     for k in 0..n {
         let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-        let (r0, r1) = (0.34 - 0.1 * t0, 0.34 - 0.1 * t1);
+        let (r0, r1) = ((0.34 - 0.1 * t0) * young, (0.34 - 0.1 * t1) * young);
         let (ca, cb) = (rgba(mul(bark, 0.82)), rgba(bark));
         limb2(g.part(Bark), at(t0), at(t1), if k == 0 { r0 * 1.2 } else { r0 }, r1, if k == 0 { 6 } else { 5 }, ca, cb);
     }
     let top = at(1.0);
-    // [r19-photo] Fronds as arched, drooping blades. [sc-nature] Frond
-    // length with the palm: coconut fronds are 4-6 m long on a grown palm
-    // (Chan & Elevitch 2006), shorter on a young one. (Within the crown a
-    // caller sized: a palm in a garden bed.)
-    let len = if canopy > 0.3 { (0.24 * h).clamp(2.2, 5.5).min((canopy * 0.7 - 0.2).max(0.5)) } else { (0.24 * h).clamp(2.2, 5.5) };
     // Five in the base mesh, the rest near.
     for k in 0..10 {
         let a = k as f32 / 10.0 * TAU + r(3) * TAU + 0.2 * (r(40 + k as u64) - 0.5);
@@ -1318,7 +1324,7 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], 
         let (l, droop) = (len * (0.9 + 0.14 * r(10 + k as u64)), 0.62 - 0.1 * r(30 + k as u64));
         g.lod(if k % 2 == 1 { Lod::Near } else { Lod::Base }, |g| frond(g, top, a, l, droop, col));
     }
-    g.part(Bark).cylinder(Vec2::new(top.x, top.z), 0.42, 0.36, top.y - 0.5, top.y + 0.25, 6, rgba(mul(bark, 0.7)));
+    g.part(Bark).cylinder(Vec2::new(top.x, top.z), 0.42 * young, 0.36 * young, top.y - 0.5 * young, top.y + 0.25 * young, 6, rgba(mul(bark, 0.7)));
     g.lod(Lod::Close, |g| {
         let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
         for k in 0..5 {
