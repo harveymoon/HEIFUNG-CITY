@@ -385,7 +385,9 @@ fn revert_day(path: &Path, sim: &Sim) -> Option<u64> {
 /// [identity] `revert`: back to a moment of the game's history, of the day
 /// given.
 fn take_in(path: &Path, read: Result<nd_sim::World, String>, revert: Option<Option<u64>>, sim: &mut Sim, flags: &mut UiFlags) -> Result<String, String> {
-    let result = read.map(|w| crate::saves::take_in(path, w, sim)).map_err(|e| format!("load failed: {e}"));
+    // [r39-crash] A panic here is this load failing, not the game (off the
+    // remote API's own containment since loads wait for a thread).
+    let result = read.and_then(|w| crate::crash::contain_logged("putting a loaded city on screen", || crate::saves::take_in(path, w, sim)).map_err(|m| format!("the city could not be put on screen ({m}); details in saves/crash.log"))).map_err(|e| format!("load failed: {e}"));
     // [r30-roads] (PT31-29) Each road kept as built across rings goes in
     // the Alerts window with its place (the message lists the first few);
     // the toast's Zoom to goes to the first.
@@ -852,6 +854,13 @@ mod tests {
         std::fs::write(&bad, &bytes[..bytes.len() / 2]).unwrap();
         let load = |app: &mut App, path: &Path| {
             app.world_mut().resource_scope(|w, mut saves: Mut<Saves>| {
+        // [r39-crash] An empty one, a newer game's, and one that reads but
+        // panics as it is put on screen (`settle_in`).
+        let (empty, newer, panics) = (dir.join("empty.ron"), dir.join("newer.ron"), dir.join("panics.ron"));
+        std::fs::write(&empty, b"").unwrap();
+        let text = nd_sim::world::save_text(&bytes).unwrap();
+        std::fs::write(&newer, text.replacen("version: ", "version: 9", 1)).unwrap();
+        std::fs::write(&panics, &bytes).unwrap();
                 w.resource_scope(|w, mut flags: Mut<UiFlags>| {
                     start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).unwrap();
                     assert!(start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).is_err(), "one at a time");
@@ -863,10 +872,10 @@ mod tests {
             }
             app.world_mut().resource_mut::<Saves>().load_result.take().expect("ended")
         };
-        for path in [&bad, &dir.join("none.ron")] {
+        for (path, why) in [(&bad, "cut off"), (&dir.join("none.ron"), "no such file"), (&empty, "is empty"), (&newer, "newer version"), (&panics, "a test panic")] {
             let (generation, tick) = (app.world().resource::<Sim>().generation, app.world().resource::<Sim>().world.clock.tick);
             let e = load(&mut app, path).unwrap_err();
-            assert!(e.starts_with("load failed"), "{e}");
+            assert!(e.starts_with("load failed") && e.contains(why), "{e}");
             let sim = app.world().resource::<Sim>();
             assert_eq!((sim.generation, sim.world.clock.tick), (generation, tick), "the city stays");
             assert!(app.world().resource::<Saves>().title, "the title screen stays");
