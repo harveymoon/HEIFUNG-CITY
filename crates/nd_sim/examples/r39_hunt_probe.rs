@@ -157,7 +157,10 @@ fn main() {
                 still.note(format!("person {} {id:?}", activity(&c.activity)), spot(c.pos), t);
             }
             if c.activity.is_traveling() || matches!(c.activity, Activity::Waiting { .. }) {
-                still.note(format!("trip {id:?}"), activity(&c.activity), t);
+                // Purpose and end too: a new trip is not the old one.
+                let d = format!("{:?}", c.activity);
+                let what = d.split("path:").next().unwrap_or("").trim_end_matches([' ', ',']).to_string();
+                still.note(format!("trip {} {id:?}", activity(&c.activity)), what, t);
             }
         }
         for (id, c) in w.traffic.cars.iter() {
@@ -205,9 +208,9 @@ fn main() {
             println!("== day {} {} pop {} treasury {:.0}", w.clock.day() + 1, w.clock.format_hhmm(), w.citizens.len(), w.economy.treasury);
             let mut by: BTreeMap<String, Vec<(u64, String)>> = BTreeMap::new();
             for (id, (s, since, _)) in &still.0 {
-                let (kind, hours) = (id.split(' ').take(if id.starts_with("person") || id.starts_with("car") || id.starts_with("unit") { 2 } else { 1 }).collect::<Vec<_>>().join(" "), (t - since) / 60);
+                let (kind, hours) = (id.split(' ').take(if id.starts_with("person") || id.starts_with("car") || id.starts_with("unit") || id.starts_with("trip") { 2 } else { 1 }).collect::<Vec<_>>().join(" "), (t - since) / 60);
                 let limit = match kind.as_str() {
-                    "trip" => 4,
+                    k if k.starts_with("trip") => 4,
                     "site" => 24,
                     "cleanup" => 30,
                     "incident" | "ship" | "boat" => 6,
