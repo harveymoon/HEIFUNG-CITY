@@ -595,12 +595,12 @@ pub(super) fn sync_cars(
                         if let Some(mut m) = meshes.get_mut(&h) {
                             write_trail(&mut m, &trail_mesh(&std::collections::VecDeque::new()));
                         }
-                        commands.entity(e).insert(Visibility::Inherited);
+                        commands.entity(e).insert((Visibility::Inherited, super::depth::OfCar(id)));
                         (e, h)
                     }
                     None => {
                         let h = meshes.add(shared_mesh(&trail_mesh(&std::collections::VecDeque::new()), false));
-                        let e = commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(fx_mat.clone()), Transform::IDENTITY, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, bevy::camera::visibility::NoFrustumCulling)).id();
+                        let e = commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(fx_mat.clone()), Transform::IDENTITY, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, bevy::camera::visibility::NoFrustumCulling, super::depth::OfCar(id))).id();
                         (e, h)
                     }
                 };

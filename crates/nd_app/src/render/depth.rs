@@ -43,8 +43,25 @@ impl Plugin for DepthPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate));
         app.configure_sets(PostUpdate, PropagateSet::<RenderLayers>::default().before(VisibilitySystems::CheckVisibility));
-        app.add_systems(PostUpdate, (mark_movers, look_at_depth).before(PropagateSet::<RenderLayers>::default()));
+        app.add_systems(PostUpdate, ((go_with_cars, mark_movers).chain(), look_at_depth).before(PropagateSet::<RenderLayers>::default()));
         app.add_systems(Last, count_seen);
+    }
+}
+
+/// What goes along with a car as an entity of its own (its smoke, its hazard
+/// lamp, the car on a tow truck's lift, a light trail): in the tunnel when
+/// the car is.
+#[derive(Component)]
+#[require(InTunnel)]
+pub(crate) struct OfCar(pub CarId);
+
+fn go_with_cars(sim: Option<Res<Sim>>, mut things: Query<(&OfCar, &mut InTunnel)>) {
+    let Some(sim) = sim else { return };
+    for (of, mut tunnel) in &mut things {
+        let now = sim.world.traffic.cars.get(of.0).is_some_and(|c| sim.world.car_in_tunnel(c));
+        if tunnel.0 != now {
+            tunnel.0 = now;
+        }
     }
 }
 
@@ -218,6 +235,58 @@ mod tests {
         assert!(!seen(&mut app, Depth::Ground, car) && !seen(&mut app, Depth::Ground, wheel));
         app.world_mut().get_mut::<InTunnel>(car).unwrap().0 = false;
         assert!(seen(&mut app, Depth::Ground, car) && seen(&mut app, Depth::Ground, wheel));
+    }
+
+    /// A wreck's smoke and hazard lamp, the car on a tow truck's lift and a
+    /// bike's light trail are seen where their car is: in the Underground
+    /// view while it is in a tunnel, above ground when it is not.
+    #[test]
+    fn what_goes_along_with_a_car_goes_below_with_it() {
+        use nd_sim::{roads::TUNNEL_DEPTH as T, Vec2 as SVec2};
+        let mut sim = Sim::new();
+        *sim.world = nd_sim::World::new(nd_sim::WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..default() });
+        let w = &mut sim.world;
+        w.add_road(&[SVec2::new(-400.0, 0.0), SVec2::new(400.0, 0.0)], 1, 1);
+        w.add_road(&[SVec2::new(-400.0, 400.0), SVec2::new(400.0, 400.0)], 1, 1);
+        let points = [(-300.0, 0.0), (-300.0, -130.0), (0.0, -130.0), (0.0, 530.0), (150.0, 530.0), (150.0, 400.0)].map(|(x, y)| SVec2::new(x, y)).to_vec();
+        w.add_gesture(nd_sim::Gesture::Road { points, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: nd_sim::roads::RoadKind::Street, elevation: vec![0.0, T, T, T, T, 0.0], car_only: None });
+        w.implement();
+        // Two lanes' middles: in the bore and on the street.
+        let lane = |w: &nd_sim::World, tunnel: bool| {
+            let l = w.traffic.net.lanes.iter().position(|l| matches!(l.kind, nd_sim::traffic::LaneKind::Road { segment, .. } if w.roads.segment(segment).tunnel == tunnel) && l.length > 60.0);
+            let l = l.expect("a lane");
+            (l as nd_sim::LaneId, w.traffic.net.lanes[l].length)
+        };
+        let ways = [lane(w, true), lane(w, false)];
+        let [wreck, truck] = [0.3f32, 0.7].map(|share| w.traffic.spawn_car(default(), None, vec![ways[0].0], ways[0].1 * share, ways[0].1, 0));
+        w.traffic.cars[wreck].drive.crash = Some(nd_sim::traffic::CrashState { id: 1, hold: 0.0, wrecked: true });
+        w.driving.tows.push(nd_sim::world::Tow { truck, model: default(), yard: None });
+        assert!(w.car_in_tunnel(&w.traffic.cars[wreck]) && w.car_in_tunnel(&w.traffic.cars[truck]));
+
+        let mut app = app();
+        app.init_asset::<StandardMaterial>().init_asset::<super::super::car_paint::CarPaintMaterial>();
+        app.insert_resource(sim).insert_resource(Materials::for_test(default(), default())).insert_resource(GameAssets::for_tests());
+        app.init_resource::<RenderState>().init_resource::<VehicleRender>();
+        app.add_systems(Update, stunts::sync_stunts);
+        let trail = thing(&mut app);
+        app.world_mut().entity_mut(trail).insert(OfCar(wreck));
+        app.update();
+        app.update();
+        let layers = |app: &mut App| -> Vec<RenderLayers> {
+            let mut q = app.world_mut().query_filtered::<Option<&RenderLayers>, With<OfCar>>();
+            q.iter(app.world()).map(|l| l.cloned().unwrap_or_default()).collect()
+        };
+        // Smoke, lamp, the towed car and the trail.
+        assert_eq!(layers(&mut app), vec![RenderLayers::layer(UNDER_LAYER); 4], "below with their cars");
+        // The same cars out on the street.
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        for id in [wreck, truck] {
+            let c = &mut sim.world.traffic.cars[id];
+            (c.route, c.s) = (vec![ways[1].0], ways[1].1 * 0.5);
+        }
+        app.update();
+        app.update();
+        assert_eq!(layers(&mut app), vec![RenderLayers::default(); 4], "up on the street with them");
     }
 
     #[test]

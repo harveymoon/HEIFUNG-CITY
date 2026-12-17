@@ -327,7 +327,7 @@ pub struct CarTag;
 /// [render] A car's body, lights or glow, and whether the car is in a
 /// tunnel (`World::car_in_tunnel`): it shows in the Underground view then
 /// and not above ground (`depth`).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct InTunnel(pub bool);
 
 /// A mover that sets its own height (cars, from the road they are on);
