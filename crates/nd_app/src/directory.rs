@@ -172,6 +172,25 @@ impl BizState {
         }
     }
 
+    /// [r39-hunt] (BH-6) How business `z` in `b` stands at `hour`: the one
+    /// answer for the directory and the market page (which called every
+    /// business not shut for good "open now", at midnight too).
+    pub fn of(b: &nd_sim::buildings::Building, z: &nd_sim::market::Business, hour: u8) -> BizState {
+        if b.construction.is_some() {
+            BizState::Building
+        } else if z.closed {
+            BizState::Shut
+        } else if z.broke_days > 0 || z.money < -300.0 {
+            BizState::Broke
+        } else if !z.kind.hours().contains(hour) {
+            BizState::AfterHours
+        } else if b.jobs > 0 && b.workers.is_empty() {
+            BizState::NoStaff
+        } else {
+            BizState::Open
+        }
+    }
+
     pub fn parse(s: &str) -> Option<BizState> {
         let s = s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
         let s = if s == "under_construction" { "building".to_string() } else { s };
@@ -388,19 +407,7 @@ pub fn businesses(w: &World) -> Vec<BizRow> {
                 (None, Some(c)) => (c.name.clone(), "person"),
                 (None, None) => (String::new(), ""),
             };
-            let state = if b.construction.is_some() {
-                BizState::Building
-            } else if z.closed {
-                BizState::Shut
-            } else if z.broke_days > 0 || z.money < -300.0 {
-                BizState::Broke
-            } else if !z.kind.hours().contains(hour) {
-                BizState::AfterHours
-            } else if b.jobs > 0 && b.workers.is_empty() {
-                BizState::NoStaff
-            } else {
-                BizState::Open
-            };
+            let state = BizState::of(b, z, hour);
             let kind_label = match z.kind.industry() {
                 Some(i) => format!("{} · {}", capitalise(z.kind.label()), i.label()),
                 None => capitalise(z.kind.label()),

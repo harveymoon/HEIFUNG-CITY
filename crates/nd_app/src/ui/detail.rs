@@ -125,15 +125,16 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
     let m = &e.market;
     let mut count = [0u32; BusinessKind::COUNT];
     let mut open = [0u32; BusinessKind::COUNT];
+    let hour = w.clock.hour() as u8;
     for b in w.buildings.values() {
         if let Some(bz) = &b.business() {
             count[bz.kind.index()] += 1;
-            open[bz.kind.index()] += u32::from(!bz.closed);
+            open[bz.kind.index()] += u32::from(crate::directory::BizState::of(b, bz, hour) == crate::directory::BizState::Open);
         }
     }
     let losing = BusinessKind::ALL.iter().filter(|k| count[k.index()] > 0 && e.cover_of(**k).is_some_and(|c| c < 1.0)).count();
     pane::cards(ui, |ui| {
-        pane::kpi(ui, "businesses", egui::RichText::new(format!("{}", m.businesses)).color(GOLD));
+        pane::kpi(ui, "businesses", egui::RichText::new(format!("{}", count.iter().sum::<u32>())).color(GOLD));
         pane::kpi(ui, "open now", egui::RichText::new(format!("{}", open.iter().sum::<u32>())));
         pane::kpi(ui, "closed so far", egui::RichText::new(format!("{}", m.closed_total)));
         pane::kpi(ui, "kinds losing money", warn_if(losing > 0, format!("{losing}")));
