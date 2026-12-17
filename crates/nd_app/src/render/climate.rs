@@ -238,26 +238,25 @@ pub(super) fn sync_precipitation(
         }
         return;
     }
+    let Some(cam) = cams.iter().next() else { return };
+    let eye = cam.translation();
+    let seen = falling_seen(eye.y - w.surface_height(nd_sim::Vec2::new(eye.x, eye.z)));
+    if seen <= 0.0 {
+        for (_, _, mut vis, _) in &mut blocks {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let mesh = if snow { state.snow.clone() } else { state.rain.clone() }.unwrap_or_default();
     state.shown = Some(if snow { Fall::Snow } else { Fall::Rain });
     if let Some(mut m) = state.material.as_ref().and_then(|h| materials.get_mut(h)) {
         let light = daylight(w, &lighting);
         let (rgb, a) = if snow { ([0.86, 0.89, 0.95], 0.85) } else { ([0.62, 0.68, 0.78], 0.32) };
-        let a = a * (0.35 + 0.65 * intensity);
+        let a = a * (0.35 + 0.65 * intensity) * seen;
         let want = Color::linear_rgba(rgb[0] * light, rgb[1] * light, rgb[2] * light, a);
         if m.base.base_color != want {
             m.base.base_color = want;
         }
-    }
-    let Some(cam) = cams.iter().next() else { return };
-    let eye = cam.translation();
-    // [r31-island] (Zoom out further) Above the rain: from high up the
-    // streaks round the eye hung in the sky over the city far below.
-    if eye.y > PRECIP_CEILING {
-        for (_, _, mut vis, _) in &mut blocks {
-            vis.set_if_neq(Visibility::Hidden);
-        }
-        return;
     }
     // [scene-clock] Game time: the snow hangs still while paused.
     let t = clock.t;
@@ -282,9 +281,19 @@ pub(super) fn sync_precipitation(
     }
 }
 
-/// [r31-island] The highest the eye sees rain or snow falling round it,
-/// metres (about a rain cloud's base).
-const PRECIP_CEILING: f32 = 1500.0;
+/// [r39-roads] (P25-7) How much of the rain or snow falling around the eye
+/// is drawn with the eye `up` metres over the ground: all of it down among
+/// the streets, none from high above. A drop a few metres from the eye is
+/// seen against the city below, and from high up it stood over whole
+/// blocks: streaks like poles hundreds of metres tall, flakes like big
+/// white squares over the map. (From up there the rain is in the sky, the
+/// haze and the wet streets.)
+fn falling_seen(up: f32) -> f32 {
+    1.0 - smoothstep(FALLING_SEEN.0, FALLING_SEEN.1, up)
+}
+
+/// All of it up to the first height, none from the second (metres).
+const FALLING_SEEN: (f32, f32) = (45.0, 130.0);
 
 // ── steam over hot spots ────────────────────────────────────────────────────
 
@@ -439,6 +448,15 @@ mod tests {
         let rates: Vec<f32> = crate::sim::SPEEDS.iter().map(|(_, m)| SceneClock::rate_for(false, *m)).collect();
         assert!(rates.windows(2).all(|r| r[1] >= r[0]), "{rates:?}");
         assert!(rates.iter().all(|r| (0.25..=6.0).contains(r)), "{rates:?}");
+    }
+
+    /// [r39-roads] (P25-7) Rain falls around the eye in the streets and not
+    /// around one high over the city.
+    #[test]
+    fn rain_is_seen_from_the_street_and_not_from_high_up() {
+        assert_eq!(falling_seen(2.0), 1.0);
+        assert!((0.2..0.8).contains(&falling_seen(85.0)));
+        assert_eq!(falling_seen(150.0), 0.0);
     }
 
     /// [show-weather] Hidden weather is still the sim's weather.
