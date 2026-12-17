@@ -10,7 +10,11 @@
 //! (`rb.lay_roads`, `impl.mend_curves`) and rebuilds (`rebuild`) it took,
 //! and what else ran on the road change. `ND_FP=1` prints the fingerprint
 //! of the world after each implement (the same before and after a
-//! refactor: the same city).
+//! refactor: the same city). With `ND_KINDS=1` too, after each kind's
+//! implement and an hour of play on it (the state no save holds, the lanes
+//! and the walk graph, shows in what the hour does). `ND_REPS=n` makes
+//! every kind's edit n times on fresh copies and prints the median and the
+//! spread ([r38-edit]).
 use nd_sim::plan::Gesture;
 use nd_sim::roads::RoadKind;
 use nd_sim::{LandUse, Vec2, World};
@@ -165,7 +169,13 @@ fn main() {
         let road_ids: Vec<_> = loaded.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() == 2)).map(|(id, _)| *id).collect();
         const KINDS: [&str; 6] = ["street", "dead end", "roundabout", "bulldoze", "zoning", "junction move"];
         let only = std::env::var("ND_KIND").ok();
-        for kind in KINDS {
+        // Every kind in turn, then all again: the parcel cut remembers its
+        // last few answers, so the same edit twice running would time a
+        // repeated Enter, not the first one a player waits for.
+        let reps: usize = std::env::var("ND_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+        let mut times: std::collections::BTreeMap<(usize, usize), Vec<(f64, f64)>> = Default::default();
+        for rep in 0..reps {
+        for (ki, kind) in KINDS.into_iter().enumerate() {
             if only.as_deref().is_some_and(|o| o != kind) {
                 continue;
             }
@@ -216,6 +226,10 @@ fn main() {
                 let t = Instant::now();
                 let ok = w.try_implement();
                 let imp = ms(t);
+                times.entry((ki, k)).or_default().push((enter, imp));
+                if rep > 0 {
+                    continue;
+                }
                 println!("{kind} {k} at ({:.0},{:.0}): Enter {enter:.0} ms, implement {imp:.0} ms, ok {}, refusal {:?}", mid.x, mid.y, ok.is_ok(), check.refusal.map(|s| s.chars().take(50).collect::<String>()));
                 sections("steps");
                 // [r33-edit] What the implement rebuilt where the works
@@ -225,6 +239,34 @@ fn main() {
                     println!("  incremental vs whole: {}", if gaps.is_empty() { "the same".to_string() } else { gaps.join("; ") });
                     sections("");
                 }
+                if fp {
+                    let area: f64 = w.parcels.parcels.iter().map(|p| p.area as f64).sum();
+                    println!("  parcels {kind} {k}: {} over {area:.1} m2", w.parcels.parcels.len());
+                    // The bus stops the edit moved, and those it took.
+                    let stops = |w: &World| w.transit.routes.values().flat_map(|r| r.stops.iter().map(|s| s.pos)).collect::<Vec<_>>();
+                    let (before, after) = (stops(&loaded), stops(&w));
+                    let moved = before.iter().filter(|p| !after.iter().any(|q| q.distance(**p) <= 0.05)).count();
+                    println!("  bus stops {kind} {k}: {} before, {} after, {moved} not where they stood", before.len(), after.len());
+                    let (h, _) = w.fingerprint().expect("fingerprint");
+                    let mut mind = nd_minds::RuleBasedMind::default();
+                    for _ in 0..60 {
+                        w.tick(&mut mind);
+                    }
+                    let (h2, _) = w.fingerprint().expect("fingerprint");
+                    println!("  fingerprint {kind} {k}: {h:016x}, an hour on {h2:016x}, buildings {} lots {} treasury {:.2}", w.buildings.len(), w.lots.len(), w.economy.treasury);
+                    sections("");
+                }
+            }
+        }
+        }
+        if reps > 1 {
+            for ((ki, k), t) in &times {
+                let of = |pick: fn(&(f64, f64)) -> f64| {
+                    let mut v: Vec<f64> = t.iter().map(pick).collect();
+                    v.sort_by(f64::total_cmp);
+                    format!("{:.0} ({:.0}-{:.0})", v[v.len() / 2], v[0], v[v.len() - 1])
+                };
+                println!("{} {k}, {reps} times: Enter {} ms, implement {} ms", KINDS[*ki], of(|t| t.0), of(|t| t.1));
             }
         }
     }

@@ -437,7 +437,12 @@ pub struct MissedTurns {
 
 impl Traffic {
     pub fn rebuild(&mut self, roads: &RoadNetwork) {
-        crate::prof!("tr.net", self.net.rebuild(roads));
+        self.rebuild_with(roads, None);
+    }
+
+    /// `rebuild`, with the lanes `laid` from these roads already.
+    fn rebuild_with(&mut self, roads: &RoadNetwork, laid: Option<LaneNetwork>) {
+        crate::prof!("tr.net", self.net.renew(roads, laid));
         // [r2-traffic] Lane ids are new: what cars meant to avoid is gone.
         for c in self.cars.values_mut() {
             c.avoided.clear();

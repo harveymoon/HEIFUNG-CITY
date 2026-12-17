@@ -32,7 +32,7 @@ pub struct LaidWay {
     /// [tools] A raised way, for its columns: key, line with its ends as
     /// the network lays them, levels, deck half width (as laid here; the
     /// callers put in the deck of its pieces once the network is classified,
-    /// `World::way_decks`).
+    /// `pillars::way_decks`).
     pub raised: Option<(u64, Vec<Vec2>, Vec<f32>, f32)>,
 }
 
@@ -100,9 +100,9 @@ impl World {
     /// [r30-roads] Lay one way of the plan into `roads` (the rings and the
     /// ways laid before it): `drawn` and `levels` are its line as the plan
     /// builds it (a curve sampled, cut by the rings). Err: why it was left
-    /// out (`RoadNetwork::faults`).
+    /// out (`RoadNetwork::faults`). `legacy`: the ways laid by older rules.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::world) fn lay_way(&self, roads: &mut RoadNetwork, way: GestureId, drawn: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind, car_only: Option<bool>) -> Result<LaidWay, String> {
+    pub(in crate::world) fn lay_way(&self, roads: &mut RoadNetwork, way: GestureId, drawn: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind, car_only: Option<bool>, legacy: Option<&LaidBy>) -> Result<LaidWay, String> {
         // [r25-site2] A road with a point that is not on the map, or one
         // that comes out of easing far off it or with points without
         // number, is left out with a line saying so instead of being laid:
@@ -150,7 +150,7 @@ impl World {
         // for its columns, before it is laid.
         let landed = crate::prof!("lr_as_built", key.map(|_| roads.as_built(&points, &levels, kind)));
         // [sc-street] A way of an older save keeps its old clearance.
-        roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.before(way, super::RULES_FULL_HEADROOM));
+        roads.laying_legacy = legacy.is_some_and(|l| l.before(way, super::RULES_FULL_HEADROOM));
         // [r25-roadfix] (A2) Each piece knows the way it was laid for.
         roads.laying_way = Some(way.0);
         // [r34-offroad] A gravel road's or dirt track's pieces are surfaced so.
@@ -215,7 +215,7 @@ impl World {
         }
         let mut ways = Vec::new();
         for (p, l) in stretches {
-            if let Ok(w) = self.lay_way(&mut roads, way, &p, &l, spec.lanes_fwd, spec.lanes_bwd, spec.kind, spec.car_only) {
+            if let Ok(w) = self.lay_way(&mut roads, way, &p, &l, spec.lanes_fwd, spec.lanes_bwd, spec.kind, spec.car_only, self.legacy_ways.as_ref()) {
                 ways.push(w);
             }
         }
@@ -273,12 +273,19 @@ impl World {
     /// every road in the order it was drawn (`lay_way`), then street ends
     /// left a few metres off a junction join it.
     pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> rebuild::LaidRoads {
+        self.lay_roads_by(plan, self.legacy_ways.as_ref())
+    }
+
+    /// `lay_roads` with `legacy` for the city's `legacy_ways` (a plan about
+    /// to be built, `works_of`).
+    pub(super) fn lay_roads_by(&self, plan: &Plan, legacy: Option<&LaidBy>) -> rebuild::LaidRoads {
+        crate::prof_scope!("lay_roads");
         let mut roads = RoadNetwork::default();
-        let (built, rings) = crate::prof!("lr_built", self.built_ways(plan));
+        let (built, rings) = crate::prof!("lr_built", Self::built_ways_by(plan, legacy));
         roads.rings = rings;
         let mut raised: Vec<(GestureId, (u64, Vec<Vec2>, Vec<f32>, f32))> = Vec::new();
         for (gid, drawn, levels, fwd, bwd, kind) in built {
-            match self.lay_way(&mut roads, gid, &drawn, &levels, fwd, bwd, kind, plan.car_only(gid)) {
+            match self.lay_way(&mut roads, gid, &drawn, &levels, fwd, bwd, kind, plan.car_only(gid), legacy) {
                 Ok(w) => raised.extend(w.raised.map(|r| (gid, r))),
                 Err(why) => roads.faults.push(why),
             }
@@ -288,7 +295,7 @@ impl World {
             roads.classify();
         }
         // The columns hold up each deck as built (`deck_half`).
-        let decks = self.way_decks(&roads);
+        let decks = crate::world::pillars::way_decks(legacy, &roads);
         let raised = raised.into_iter().map(|(gid, (k, p, l, d))| (k, p, l, decks.get(&gid.0).copied().unwrap_or(d))).collect();
         (roads, raised)
     }

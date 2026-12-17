@@ -55,7 +55,10 @@ impl World {
 
     /// [r19-midnight] `rebuild_from_master_with`, with the roads already
     /// laid from this very plan (`lay_roads(&self.master)`) when given.
-    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) {
+    /// Whether it laid the roads a second time, for a path cut back with
+    /// its park (`settle_path_links`): what was worked out on `laid` is out
+    /// of date then.
+    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) -> bool {
         crate::prof_scope!("rebuild");
         crate::prof!("rb.plan_changed", self.plan_changed());
 
@@ -69,6 +72,7 @@ impl World {
         // everything hanging off them (lanes, vehicles, trains, bus stops,
         // signals, takeover blocks) stay as they are: only lots are re-cut.
         let roads_changed = !same_layout(&self.roads, &roads);
+        let (mut lanes_ahead, mut streets_ahead) = (None, None);
         // [r25-site2] What could not be laid, for the plan's warnings.
         let faults = std::mem::take(&mut roads.faults);
         for f in &faults {
@@ -82,8 +86,22 @@ impl World {
             roads.version = self.roads.version + 1;
             self.roads.set(roads);
             self.mark_bridges();
-            self.rebuild_road_components();
-            self.streets.update(&self.roads, self.config.seed);
+            crate::prof!("rb.components", self.rebuild_road_components());
+            // [r38-edit] The streets' names, beside the lots: nobody asks
+            // for one until buildings come down (`streets_ahead` below).
+            let (roads, streets, seed) = ((*self.roads).clone(), self.streets.clone(), self.config.seed);
+            streets_ahead = Some(crate::par::ahead(move || {
+                let mut streets = streets.clone();
+                streets.update(&roads, seed);
+                streets
+            }));
+            // [r38-edit] The new lanes depend on the roads alone: laid on a
+            // thread while the lots are cut, and put in place below, so
+            // whoever the works pull down still sees the old ones.
+            if !trial && !crate::roads::full_rebuild() {
+                let (roads, legacy_arms) = ((*self.roads).clone(), self.traffic.net.legacy_arms);
+                lanes_ahead = Some(crate::par::ahead(move || crate::traffic::LaneNetwork::laid(&roads, legacy_arms)));
+            }
         } else {
             // [r32-edit] (Step 6.3) The roads as they were: their version
             // stays, so nothing keyed on it (the street meshes, the routes'
@@ -98,7 +116,7 @@ impl World {
         // [tools] Columns under the raised roads, placed against the old
         // lots (they still hold the buildings): grown buildings in the way
         // are bought out below.
-        let pillar_taken: std::collections::HashSet<BuildingId> = if roads_changed { self.place_pillars(&raised, true) } else { Default::default() };
+        let pillar_taken: std::collections::HashSet<BuildingId> = if roads_changed { crate::prof!("rb.pillars", self.place_pillars(&raised, true)) } else { Default::default() };
 
         // Parcels along every road, the master's zoning onto them, a lot
         // for every zoned parcel; then old lots with buildings are matched
@@ -175,6 +193,11 @@ impl World {
                 b.lot = lot;
             }
         }
+        if let Some(named) = streets_ahead.map(crate::par::Ahead::take) {
+            self.streets = named;
+        }
+        #[cfg(feature = "profile")]
+        let _match = crate::prof::Guard::new("rb.match");
         // Match old lots to new ones through a coarse grid of the new lots'
         // bounding boxes, so a rebuild costs lots × neighbours, not lots².
         let grid = LotGrid::new(&self.lots);
@@ -294,6 +317,8 @@ impl World {
             }
         }
 
+        #[cfg(feature = "profile")]
+        drop(_match);
         // Everything else that names a lot by key follows it to its new key.
         crate::prof!("rb.remap", self.remap_lot_keys(&old_lots, &grid, &carried));
         // [free-placement] City buildings' lots are the city's (an older
@@ -301,7 +326,7 @@ impl World {
         // not survive the works goes back to the plan.
         self.settle_city_ground(&pinned, false);
         if trial {
-            return;
+            return false;
         }
 
         // Road heights and the ground they are graded into; new bridges are paid for.
@@ -312,20 +337,23 @@ impl World {
         if roads_changed {
             self.remap_kerb_slots();
         }
-        // [r33-edit] The ground is graded on a thread while the lanes are
-        // laid again and the cars carried over them (neither reads the
-        // other's work, and nothing before them reads the ground).
-        let (built, carried) = {
+        crate::prof!("rb.parks", self.plan_walk_grounds());
+        // [r33-edit] The ground is graded on a thread while the cars are
+        // carried over to the new lanes, and [r38-edit] the walk graph laid
+        // on another (none reads the others' work, and nothing before them
+        // reads the ground).
+        let ((built, walk), carried) = {
             let (ground, landscape, roads, road_z, road_inner, lots, traffic) = (&self.ground, &self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, &mut self.traffic);
-            std::thread::scope(|sc| {
-                let graded = std::thread::Builder::new().name("nd-ground".into()).stack_size(64 << 20).spawn_scoped(sc, || crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots));
-                let carried = roads_changed.then(|| crate::prof!("rb.lanes", traffic.rebuild_carrying(roads)));
-                let built = match graded.ok().and_then(|h| h.join().ok()) {
-                    Some(g) => g,
-                    None => crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots),
-                };
-                (built, carried)
-            })
+            let (land_value, placed, version) = (&self.land_value, &self.crosswalks.placed, self.walk.version + 1);
+            crate::prof!("rb.ground_walk_lanes", crate::par::beside(
+                || {
+                    crate::par::beside(
+                        || crate::world::water::ground_of(&job, ground, landscape, roads, road_z, road_inner, lots),
+                        || Self::walk_graph_of(roads, lots, land_value, placed, version),
+                    )
+                },
+                || roads_changed.then(|| crate::prof!("rb.lanes", traffic.rebuild_carrying(roads, lanes_ahead.map(crate::par::Ahead::take)))),
+            ))
         };
         crate::prof!("rb.ground", self.set_ground(built));
 
@@ -340,7 +368,7 @@ impl World {
         // [carlife] Parked cars on streets that changed find a kerb again.
         crate::prof!("rb.kerbs", self.refresh_kerbs());
         crate::prof!("rb.links", { self.refresh_rail_links(); self.refresh_port_links(); self.refresh_airport_links() });
-        crate::prof!("rb.walk", self.rebuild_walk());
+        crate::prof!("rb.walk", self.finish_walk_graph(walk));
         // [r4-flags-sim] Footbridges and buttons follow a crosswalk that
         // moved with its junction (Harvey moved a junction a little and
         // "all the footbridges I made are now gone", flag day 8).
@@ -356,7 +384,7 @@ impl World {
         self.events.push(SimEvent::LotsChanged);
         self.events.push(SimEvent::PlanChanged);
         // [park-paths] Paths whose park went with these works are cut back.
-        crate::prof!("rb.paths", self.settle_path_links());
+        crate::prof!("rb.paths", self.settle_path_links())
     }
 
     /// [r25-keep] (PT30-13) The lots that keep their place through this

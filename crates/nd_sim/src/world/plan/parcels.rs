@@ -236,7 +236,7 @@ impl World {
     /// under the player's buildings) whole: rough ground marked, nothing
     /// under a station, yard or dock footprint.
     pub(super) fn cut_parcels(&mut self, locked: &[Vec<Vec2>]) -> Vec<Parcel> {
-        let (water, clip, shore) = self.cut_inputs();
+        let (water, clip, shore) = crate::prof!("cut.inputs", self.cut_inputs());
         // Where something stands (the lots as they were): a whole chunk is
         // not recut under a building far from the works.
         let mut built: Vec<Vec2> = self.lots.values().filter(|l| l.building.is_some()).map(|l| l.center).collect();
@@ -394,23 +394,32 @@ impl World {
         } else {
             cut_round.extend(hold.near.iter().filter_map(|id| self.lots.get(*id)).map(|l| l.polygon.clone()));
         }
-        let parcels = self.cut_parcels(&cut_round);
+        let parcels = crate::prof!("bl.cut", self.cut_parcels(&cut_round));
         self.parcels = ParcelMap::new(parcels, old_parcels.version + 1);
         if self.parcel_cut.recut_some {
             self.rebase_painted_parcels();
         }
         self.zones.clear();
-        let mut zoning = parcel_zoning(&self.parcels, &self.master);
+        let mut zoning = crate::prof!("bl.zoning", parcel_zoning(&self.parcels, &self.master));
         // [free-placement] Ground under the city's own buildings is not the
         // zone's, whatever zoning was painted or drawn over it since: those
         // parcels change only once the building is bulldozed.
+        #[cfg(feature = "profile")]
+        let _part = crate::prof::Guard::new("bl.pins");
         let mut pinned_to: Vec<Option<usize>> = vec![None; zoning.len()];
+        // [r38-edit] (Each outline with its box: a center outside it, half
+        // a meter out, is not in the outline.)
+        fn boxed(polys: &[Vec<Vec2>]) -> Vec<(&[Vec2], (Vec2, Vec2))> {
+            polys.iter().map(|p| (p.as_slice(), crate::geom::bounds(p))).collect()
+        }
+        let within = |c: Vec2, (poly, b): &(&[Vec2], (Vec2, Vec2))| crate::geom::boxes_overlap(*b, (c, c), 0.5) && point_in_polygon(c, poly);
+        let (pin_boxes, park_boxes) = (boxed(&pins), boxed(parks));
         for (i, z) in zoning.iter_mut().enumerate() {
             let c = self.parcels.parcels[i].center;
-            if let Some(k) = pins.iter().position(|poly| point_in_polygon(c, poly)) {
+            if let Some(k) = pin_boxes.iter().position(|p| within(c, p)) {
                 pinned_to[i] = Some(k);
                 *z = None;
-            } else if z.is_none() && parks.iter().any(|poly| point_in_polygon(c, poly)) {
+            } else if z.is_none() && park_boxes.iter().any(|p| within(c, p)) {
                 *z = Some((LandUse::Park, GestureId(u64::MAX)));
             }
         }
@@ -426,6 +435,10 @@ impl World {
                 *h = grid.near(c, 0.0).into_iter().filter(|id| hold.lots.contains(id) && self.lots[*id].contains(c)).min();
             }
         }
+        #[cfg(feature = "profile")]
+        drop(_part);
+        #[cfg(feature = "profile")]
+        let _part = crate::prof::Guard::new("bl.keep");
         // Zones newest first, as they always were listed.
         let zones: Vec<(GestureId, Vec<Vec2>, LandUse)> = self.master.zones().map(|(id, p, lu)| (id, p.to_vec(), lu)).collect();
         let mut zone_of: HashMap<GestureId, ZoneId> = HashMap::new();
@@ -457,7 +470,8 @@ impl World {
             // (flag G5), not part of a usable lot yet: the empty lots of
             // that use beside it are cut again so it can be folded into
             // one (a kept lot is out of the joining).
-            let in_old_lot = |i: usize| members_of.values().any(|m| m.contains(&i));
+            let old_members: std::collections::HashSet<usize> = members_of.values().flatten().copied().collect();
+            let in_old_lot = |i: usize| old_members.contains(&i);
             let wanting: Vec<(usize, LandUse)> = (0..zoning.len())
                 .filter_map(|i| {
                     let (lu, _) = zoning[i]?;
@@ -494,6 +508,10 @@ impl World {
                 }
             }
         }
+        #[cfg(feature = "profile")]
+        drop(_part);
+        #[cfg(feature = "profile")]
+        let _part = crate::prof::Guard::new("bl.held");
         // Everything else goes; the kept lots, the held and the locked
         // ones stay.
         self.lots.retain(|id, _| keep.binary_search(&id).is_ok() || locked.contains(&id) || hold.lots.contains(&id));
@@ -548,7 +566,10 @@ impl World {
             let since = before.get(&lid).filter(|r| r.to == to).map_or(day, |r| r.day);
             self.estate.rezoned.insert(lid, crate::estate::Rezoned { to, day: since });
         }
-        for &lid in &keep {
+        // [r38-edit] The kept lots on the new roads, on a few threads.
+        let (lots, roads) = (&self.lots, &self.roads);
+        let on_roads = crate::par::runs(&keep, 8, 64, |ids| ids.iter().map(|id| lot_on_roads(&lots[*id], roads, false)).collect());
+        for (&lid, fresh) in keep.iter().zip(on_roads) {
             let m = members_of[&lid].clone();
             let first = *m.iter().min().expect("not empty");
             let Some((lu, gid)) = zoning[first] else { continue };
@@ -557,10 +578,9 @@ impl World {
                 None => self.zones.insert(Zone { polygon: self.lots[lid].polygon.clone(), land_use: lu }),
             };
             let rough = m.iter().any(|&k| self.parcels.parcels[k].rough);
-            let roads = &self.roads;
             let lot = &mut self.lots[lid];
             lot.zone = zid;
-            refresh_lot_roads(lot, roads, false);
+            take_lot_roads(lot, fresh);
             lot.landlocked |= rough;
             for &k in &m {
                 let p = &mut self.parcels.parcels[k];
@@ -569,6 +589,10 @@ impl World {
                 done[k] = true;
             }
         }
+        #[cfg(feature = "profile")]
+        drop(_part);
+        #[cfg(feature = "profile")]
+        let _part = crate::prof::Guard::new("bl.join");
         // [waterfront] Unzoned backland between a lot and the water: a lot
         // in front of it takes it in, so waterfront lots (and beaches) run
         // the whole way down to the shore.
@@ -613,6 +637,9 @@ impl World {
                 }
             }
         }
+        #[cfg(feature = "profile")]
+        drop(_part);
+        crate::prof_scope!("bl.city");
         // [free-placement] [stable-parcels] The city's lots stay as they
         // are, outline and all; only what hangs off the roads is refreshed.
         let mut pinned = Vec::new();
@@ -650,7 +677,7 @@ impl World {
             }
             pinned.push(lid);
         }
-        self.refresh_planned_zoning();
+        crate::prof!("bl.planned", self.refresh_planned_zoning());
         pinned
     }
 
@@ -881,13 +908,23 @@ impl World {
 /// (their ids change) the way it was made (`placed`: a city building's
 /// lot, `make_placed_lot`).
 pub(in crate::world) fn refresh_lot_roads(lot: &mut Lot, roads: &RoadNetwork, placed: bool) {
-    let fresh = if placed {
+    let fresh = lot_on_roads(lot, roads, placed);
+    take_lot_roads(lot, fresh);
+}
+
+/// `refresh_lot_roads`'s first half: the lot laid out afresh on `roads`.
+fn lot_on_roads(lot: &Lot, roads: &RoadNetwork, placed: bool) -> Option<Lot> {
+    if placed {
         // [attractions] The city's own ground keeps its street front
         // whatever notches its plots left (a landmark over joined plots).
         crate::zoning::make_placed_lot(lot.zone, lot.polygon.clone(), lot.center, roads).filter(|f| !f.landlocked).or_else(|| crate::zoning::make_placed_lot_concave(lot.zone, lot.polygon.clone(), lot.center, roads))
     } else {
         make_lot(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads)
-    };
+    }
+}
+
+/// `refresh_lot_roads`'s second half: what of `fresh` hangs off the roads.
+fn take_lot_roads(lot: &mut Lot, fresh: Option<Lot>) {
     let Some(f) = fresh else { return };
     lot.corners = f.corners;
     lot.front_edge = f.front_edge;

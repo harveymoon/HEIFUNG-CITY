@@ -1513,8 +1513,7 @@ impl World {
     fn rebuild_walk(&mut self) {
         // [park-paths] Paths just drawn to a park's gate are joined to it,
         // and the parks lay their walkways out to meet them.
-        self.note_path_links();
-        self.plan_park_grounds();
+        self.plan_walk_grounds();
         self.build_walk_graph();
     }
 

@@ -29,6 +29,9 @@ const GOAL_REACH: f32 = 25.0;
 /// own (cosine): never the oncoming lane of the same street.
 const SAME_WAY: f32 = 0.7;
 
+/// Threads the vehicles are carried on at most.
+const CARRY_THREADS: usize = 12;
+
 /// What became of the vehicles when the lanes were rebuilt.
 #[derive(Debug, Default)]
 pub struct CarryReport {
@@ -57,7 +60,7 @@ fn lane_key(l: &Lane) -> LaneKey {
 /// each of the hundreds of cars an edit reroutes.
 pub(super) struct LaneBoxes {
     boxes: Vec<(Vec2, Vec2)>,
-    cells: HashMap<(i32, i32), Vec<u32>>,
+    cells: HashMap<(i32, i32), Vec<u32>, crate::hash::BuildFast>,
 }
 
 const LANE_BOX_CELL: f32 = 32.0;
@@ -68,7 +71,7 @@ impl LaneBoxes {
     }
 
     pub(super) fn new(lanes: &[Lane]) -> Self {
-        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut cells: HashMap<(i32, i32), Vec<u32>, crate::hash::BuildFast> = HashMap::default();
         let boxes: Vec<(Vec2, Vec2)> = lanes.iter().map(|l| l.points.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))).collect();
         for (i, (l, &(lo, hi))) in lanes.iter().zip(&boxes).enumerate() {
             if l.points.len() < 2 {
@@ -143,9 +146,10 @@ impl Traffic {
     /// Rebuild the lanes for a changed road network and carry every vehicle
     /// across (see the module notes). Cars keep their ids, so whoever holds
     /// one (a driver, a service unit, a taxi firm) still finds it.
-    pub fn rebuild_carrying(&mut self, roads: &RoadNetwork) -> CarryReport {
+    /// `laid`: the lanes laid from `roads` already (`LaneNetwork::laid`).
+    pub(crate) fn rebuild_carrying(&mut self, roads: &RoadNetwork, laid: Option<LaneNetwork>) -> CarryReport {
         let old = std::mem::take(&mut self.net.lanes);
-        crate::prof!("tr.rebuild", self.rebuild(roads));
+        crate::prof!("tr.rebuild", self.rebuild_with(roads, laid));
         crate::prof!("tr.carry", self.carry_from(&old, false))
     }
 
@@ -162,7 +166,7 @@ impl Traffic {
         for lane in &mut self.net.lanes {
             lane.cars.clear();
         }
-        let mut by_key: HashMap<LaneKey, LaneId> = HashMap::with_capacity(self.net.lanes.len());
+        let mut by_key: HashMap<LaneKey, LaneId, crate::hash::BuildFast> = HashMap::with_capacity_and_hasher(self.net.lanes.len(), Default::default());
         for (i, l) in self.net.lanes.iter().enumerate() {
             if l.points.len() >= 2 {
                 by_key.entry(lane_key(l)).or_insert(i as LaneId);
@@ -172,7 +176,7 @@ impl Traffic {
         // for every lane of every car's route).
         let same_of: Vec<Option<LaneId>> = old.iter().map(|l| if l.points.len() >= 2 { by_key.get(&lane_key(l)).copied() } else { None }).collect();
         let same = |lane: LaneId| same_of.get(lane as usize).copied().flatten();
-        let boxes = LaneBoxes::new(&self.net.lanes);
+        let boxes = crate::prof!("tr.boxes", LaneBoxes::new(&self.net.lanes));
         let mut report = CarryReport::default();
         let ids: Vec<CarId> = self.cars.keys().collect();
         // [r33-edit] Each car's way on is worked out on its own (it reads
@@ -180,7 +184,7 @@ impl Traffic {
         // every car is placed below), so the cars are shared out over a few
         // threads and the answers taken in car order: the same cars on the
         // same routes as one after another.
-        let carried = self.carry_all(old, &boxes, &ids, &same, renumber);
+        let carried = crate::prof!("tr.carry_all", self.carry_all(old, &boxes, &ids, &same, renumber));
         for (id, way) in ids.into_iter().zip(carried) {
             match way {
                 Some((route, s, s_end, rerouted)) => {
@@ -227,23 +231,7 @@ impl Traffic {
     /// four threads (one for a few hundred cars or fewer).
     #[allow(clippy::type_complexity)]
     fn carry_all(&self, old: &[Lane], boxes: &LaneBoxes, ids: &[CarId], same: &(impl Fn(LaneId) -> Option<LaneId> + Sync), renumber: bool) -> Vec<Option<(Vec<LaneId>, f32, f32, bool)>> {
-        let threads = std::thread::available_parallelism().map_or(1, |x| x.get()).clamp(1, 4).min(ids.len() / 256 + 1);
-        if threads <= 1 {
-            return ids.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect();
-        }
-        let chunk = ids.len().div_ceil(threads);
-        let parts: Vec<Option<Vec<_>>> = std::thread::scope(|s| {
-            let jobs: Vec<_> = ids
-                .chunks(chunk)
-                .map(|part| std::thread::Builder::new().name("nd-carry".into()).stack_size(16 << 20).spawn_scoped(s, move || part.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect::<Vec<_>>()))
-                .collect();
-            jobs.into_iter().map(|j| j.ok().and_then(|h| h.join().ok())).collect()
-        });
-        if parts.iter().any(Option::is_none) {
-            // A thread could not start: one after another, as before.
-            return ids.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect();
-        }
-        parts.into_iter().flatten().flatten().collect()
+        crate::par::runs(ids, CARRY_THREADS, 64, |part| part.iter().map(|&id| self.carry(old, boxes, id, same, renumber)).collect())
     }
 
     /// Where car `id` goes on the new lanes: `(route, s, s_end, rerouted)`,

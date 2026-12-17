@@ -543,7 +543,7 @@ impl World {
     /// width (its built pieces' `deck_half`).
     pub(super) fn raised_ways(&self) -> Vec<(u64, Vec<Vec2>, Vec<f32>, f32)> {
         let (built, _) = self.built_ways(&self.master);
-        let decks = self.way_decks(&self.roads);
+        let decks = way_decks(self.legacy_ways.as_ref(), &self.roads);
         built
             .into_iter()
             .filter(|(_, _, levels, ..)| pillars::is_raised(levels))
@@ -567,21 +567,21 @@ impl World {
     pub fn deck_half(&self, seg: &crate::roads::Segment) -> f32 {
         deck_half_in(self.legacy_ways.as_ref(), seg)
     }
+}
 
-    /// The widest `deck_half` of each way's live pieces in `roads`, by the
-    /// way's gesture number: a raised way's columns stand for its deck as
-    /// built (a one-way street with no use set the network made a slip road
-    /// has no pavements).
-    pub(in crate::world) fn way_decks(&self, roads: &crate::roads::RoadNetwork) -> HashMap<u64, f32> {
-        let mut out: HashMap<u64, f32> = HashMap::new();
-        for (_, s) in roads.alive_segments() {
-            if let Some(w) = s.way {
-                let d = self.deck_half(s);
-                out.entry(w).and_modify(|x| *x = x.max(d)).or_insert(d);
-            }
+/// The widest `deck_half_in` of each way's live pieces in `roads`, by the
+/// way's gesture number: a raised way's columns stand for its deck as
+/// built (a one-way street with no use set the network made a slip road
+/// has no pavements).
+pub(in crate::world) fn way_decks(legacy: Option<&super::plan::LaidBy>, roads: &crate::roads::RoadNetwork) -> HashMap<u64, f32> {
+    let mut out: HashMap<u64, f32> = HashMap::new();
+    for (_, s) in roads.alive_segments() {
+        if let Some(w) = s.way {
+            let d = deck_half_in(legacy, s);
+            out.entry(w).and_modify(|x| *x = x.max(d)).or_insert(d);
         }
-        out
     }
+    out
 }
 
 /// `World::deck_half` with the world's `legacy_ways`.

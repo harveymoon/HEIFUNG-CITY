@@ -277,8 +277,13 @@ pub(super) fn parcel_inputs(roads: &RoadNetwork, water: &WaterMask, clip: Option
     }
     k.push(roads.segments.len() as u64);
     for s in &roads.segments {
-        let flags = [s.alive, s.bridge, s.viaduct, s.tunnel, s.ring, s.ramp].iter().enumerate().fold(0u64, |acc, (i, &b)| acc | (b as u64) << i);
-        k.extend([s.a.0 as u64, s.b.0 as u64, (s.lanes_fwd as u64) << 8 | s.lanes_bwd as u64, s.kind as u64, flags]);
+        // Every field named, so a new one is either in the key or said not
+        // to matter here. The use (`car_only`) decides whether the way
+        // fronts lots, the surface how wide it is ([r38-edit] both were
+        // left out: a street set to Cars only and back got no lots again).
+        let &crate::roads::Segment { a, b, lanes_fwd, lanes_bwd, alive, kind, bridge, viaduct, tunnel, ring, ramp, car_only, full_headroom: _, way: _, surface } = s;
+        let flags = [alive, bridge, viaduct, tunnel, ring, ramp, car_only.is_some(), car_only == Some(true)].iter().enumerate().fold(0u64, |acc, (i, &b)| acc | (b as u64) << i);
+        k.extend([a.0 as u64, b.0 as u64, (lanes_fwd as u64) << 8 | lanes_bwd as u64, (surface as u64) << 8 | kind as u64, flags]);
     }
     k.push(roads.rings.len() as u64);
     for r in &roads.rings {
@@ -405,17 +410,21 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
     }
     #[cfg(feature = "profile")]
     drop(_chains);
-    let mut region: MultiPolygon<f64> = crate::prof!("cr.union", geo::unary_union(&reach));
+    // [r38-edit] The three unions side by side. (No water near: nothing of
+    // the wider reach would be kept.)
+    if water.near(lo, hi).is_none() {
+        wide.clear();
+    }
+    let ((wide, corridors), mut region) = crate::par::beside(|| crate::par::beside(|| union_many(&wide), || union_many(&corridors)), || crate::prof!("cr.union", union_many(&reach)));
     #[cfg(feature = "profile")]
     let _rest = crate::prof::Guard::new("cr.rest");
     // [waterfront] Land past the usual reach that runs down to the water
     // (nothing else in the way) joins the region: between a road and the
     // shore, every metre is somebody's lot.
-    if !wide.is_empty() {
-        let wide: MultiPolygon<f64> = geo::unary_union(&wide);
-        let mut extra = wide.difference(&region);
-        if let Some(w) = water.near(lo, hi) {
-            extra = extra.difference(&w);
+    if !wide.0.is_empty() {
+        let mut extra = crate::prof!("cr.wide_diff", wide.difference(&region));
+        if let Some(w) = crate::prof!("cr.water_near", water.near(lo, hi)) {
+            extra = crate::prof!("cr.wide_water", extra.difference(&w));
         }
         // Only land that also borders the road's own reach: not the far
         // bank across the water.
@@ -438,13 +447,12 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
             })
             .collect(),
     );
-    let corridors: MultiPolygon<f64> = crate::prof!("cr.corridors", geo::unary_union(&corridors));
     region = crate::prof!("cr.diff", region.difference(&corridors));
     if let Some((clo, chi)) = clip {
         region = region.intersection(&MultiPolygon(vec![to_geo(&[clo, Vec2::new(chi.x, clo.y), chi, Vec2::new(clo.x, chi.y)])]));
     }
     if let Some(w) = water.near(lo, hi) {
-        region = region.difference(&w);
+        region = crate::prof!("cr.water", region.difference(&w));
     }
     Some(region)
 }
@@ -453,16 +461,9 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
 /// fixed world positions along its long frontages, every chunk subdivided
 /// with its own random stream, backland merged or chopped.
 pub(super) fn slice_region(region: MultiPolygon<f64>, roads: &RoadNetwork, water: &WaterMask, shore_reach: Option<f32>, rules: CutRules) -> Vec<Parcel> {
-    let mut out = Vec::new();
-    for block in region.0 {
-        if area_f(&block) < MIN_AREA {
-            continue;
-        }
-        for chunk in chunk_block(block, roads) {
-            out.extend(slice_chunk(chunk, roads, water, shore_reach, rules));
-        }
-    }
-    out
+    let chunks: Vec<Polygon<f64>> = region.0.into_iter().filter(|b| area_f(b) >= MIN_AREA).flat_map(|b| chunk_block(b, roads)).collect();
+    // [r38-edit] On a few threads: each is cut from its own shape.
+    crate::par::each(&chunks, 12, |c| slice_chunk(c.clone(), roads, water, shore_reach, rules)).into_iter().flatten().collect()
 }
 
 /// One chunk of a block sliced into parcels: subdivided with its own

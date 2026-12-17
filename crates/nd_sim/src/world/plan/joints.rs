@@ -332,22 +332,33 @@ impl World {
         if diff.is_empty() {
             return 0;
         }
-        let changes = crate::prof!("mj.find", self.junction_mends_where(&self.master, |p| diff.touches(p)));
-        if changes.is_empty() {
-            return 0;
-        }
-        let mut mended = self.master.clone();
-        for (id, g) in &changes {
-            mended.gestures.insert(*id, g.clone());
-        }
-        let (roads, _) = crate::prof!("mj.lay", self.lay_roads(&mended));
-        if !same_geometry(&self.roads, &roads) {
-            return 0;
-        }
+        let changes = self.junction_mends_kept(&self.roads, &self.master, &diff, self.legacy_ways.as_ref());
+        self.put_mends(changes)
+    }
+
+    /// [r38-edit] Put the junctions' mends `changes` in the master plan. How
+    /// many roads changed.
+    pub(in crate::world) fn put_mends(&mut self, changes: Vec<(GestureId, Gesture)>) -> usize {
         let n = changes.len();
-        self.master = mended;
-        self.plan_changed();
+        if n > 0 {
+            self.master.gestures.extend(changes);
+            self.plan_changed();
+        }
         n
+    }
+
+    /// [r38-edit] The mends of `roads` (laid from `plan`) where `diff`
+    /// changed them, or none when the network laid from the mended plan is
+    /// not exactly `roads`.
+    pub(in crate::world) fn junction_mends_kept(&self, roads: &RoadNetwork, plan: &Plan, diff: &crate::roads::RoadDiff, legacy: Option<&LaidBy>) -> Vec<(GestureId, Gesture)> {
+        let changes = crate::prof!("mj.find", Self::junction_mends_where(roads, plan, |p| diff.touches(p)));
+        if changes.is_empty() {
+            return changes;
+        }
+        let mut mended = plan.clone();
+        mended.gestures.extend(changes.iter().cloned());
+        let (again, _) = crate::prof!("mj.lay", self.lay_roads_by(&mended, legacy));
+        if same_geometry(roads, &again) { changes } else { Vec::new() }
     }
 
     /// [w1-roads] Curved roads running through a junction get a control
@@ -361,17 +372,14 @@ impl World {
     /// no more than `CURVE_MEND_TOL` from the curve drawn (else it is left
     /// as drawn). Only junctions of the roads in `touched` (the project's).
     /// How many roads were mended.
-    ///
-    /// [r19-midnight] Also hands back the roads it laid from the plan when
-    /// it mended nothing: the plan is then the one about to be built, so the
-    /// rebuild need not lay them again (`lay_roads`, ~0.3 s on Harvey's
-    /// day-82 city, depends only on the plan and the landscape).
-    pub(in crate::world) fn mend_curves_through_laid(&mut self, touched: &BTreeSet<GestureId>) -> (usize, Option<super::rebuild::LaidRoads>) {
+    /// `roads`: the network laid from `master`, which is to be laid again
+    /// when any was.
+    pub(super) fn mend_curves(roads: &RoadNetwork, master: &mut Plan, touched: &BTreeSet<GestureId>) -> usize {
+        crate::prof_scope!("impl.mend_curves");
         let curved = |g: &Gesture| matches!(g, Gesture::Road { curved: true, .. });
-        if touched.is_empty() || !self.master.gestures.values().any(curved) {
-            return (0, None);
+        if touched.is_empty() || !master.gestures.values().any(curved) {
+            return 0;
         }
-        let (roads, raised) = self.lay_roads(&self.master);
         let mut out: BTreeMap<GestureId, Gesture> = BTreeMap::new();
         let mut done: Vec<(Vec2, BTreeSet<GestureId>)> = Vec::new();
         for i in 0..roads.nodes.len() {
@@ -380,7 +388,7 @@ impl World {
             if live < 3 {
                 continue;
             }
-            let j = Self::joint_in(&roads, &self.master, n);
+            let j = Self::joint_in(roads, master, n);
             let gs = j.gestures();
             if gs.len() < 2 || !gs.iter().any(|g| touched.contains(g)) {
                 continue;
@@ -398,7 +406,7 @@ impl World {
             // however the curve is sampled round it.
             let mut mended_curve = false;
             for &(id, _) in &j.through {
-                let Some(g) = out.get(&id).or_else(|| self.master.gestures.get(&id)) else { continue };
+                let Some(g) = out.get(&id).or_else(|| master.gestures.get(&id)) else { continue };
                 if !curved(g) {
                     continue;
                 }
@@ -412,7 +420,7 @@ impl World {
             }
             done.push((j.at, gs.clone()));
             for &(id, k) in &j.points {
-                let Some(g) = out.get(&id).or_else(|| self.master.gestures.get(&id)).cloned() else { continue };
+                let Some(g) = out.get(&id).or_else(|| master.gestures.get(&id)).cloned() else { continue };
                 let mut g = g;
                 if g.points().get(k).is_some_and(|c| *c != j.at) {
                     g.move_point(k, j.at);
@@ -420,7 +428,7 @@ impl World {
                 }
             }
             for &(id, _) in &j.through {
-                let Some(g) = out.get(&id).or_else(|| self.master.gestures.get(&id)).cloned() else { continue };
+                let Some(g) = out.get(&id).or_else(|| master.gestures.get(&id)).cloned() else { continue };
                 if curved(&g) {
                     continue;
                 }
@@ -435,32 +443,27 @@ impl World {
             }
         }
         let n = out.len();
-        if n == 0 {
-            return (0, Some((roads, raised)));
-        }
-        for (id, g) in out {
-            self.master.gestures.insert(id, g);
-        }
-        (n, None)
+        master.gestures.extend(out);
+        n
     }
 
     /// The gestures of `plan` with their junctions mended (see
     /// `mend_junctions`), only those that change.
     #[cfg(test)]
     pub(in crate::world) fn junction_mends(&self, plan: &Plan) -> Vec<(GestureId, Gesture)> {
-        self.junction_mends_where(plan, |_| true)
+        Self::junction_mends_where(&self.roads, plan, |_| true)
     }
 
-    /// [r33-edit] `junction_mends` of the junctions at the places `at`
-    /// takes.
-    pub(in crate::world) fn junction_mends_where(&self, plan: &Plan, at: impl Fn(Vec2) -> bool) -> Vec<(GestureId, Gesture)> {
+    /// [r33-edit] `junction_mends` of `roads`' junctions at the places
+    /// `at` takes.
+    pub(in crate::world) fn junction_mends_where(roads: &RoadNetwork, plan: &Plan, at: impl Fn(Vec2) -> bool) -> Vec<(GestureId, Gesture)> {
         let mut out: BTreeMap<GestureId, Gesture> = BTreeMap::new();
-        for (i, node) in self.roads.nodes.iter().enumerate() {
-            let live = node.segments.iter().filter(|&&s| self.roads.try_segment(s).is_some()).count();
+        for (i, node) in roads.nodes.iter().enumerate() {
+            let live = node.segments.iter().filter(|&&s| roads.try_segment(s).is_some()).count();
             if live < 2 || !at(node.pos) {
                 continue;
             }
-            let j = self.joint_of_node(plan, NodeId(i as u32));
+            let j = Self::joint_in(roads, plan, NodeId(i as u32));
             if j.gestures().len() < 2 {
                 continue;
             }

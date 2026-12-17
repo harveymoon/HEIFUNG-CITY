@@ -152,6 +152,11 @@ The root of about 10 re-anchoring systems and many "it changed after I edited" b
 4. **(M)** Stable lot keys: fresh generational keys, never recycled in a session. Add a test that fails on any LotId field not handled (#27).
 5. **(L)** Stable NodeId/SegmentId per gesture piece, then stable CrossingKey (#crossings). Needs a save migration through Step 5's table.
 
+**Status of 3 (2026-12-16, r38-edit): still open, waiting on 5.** `RoadDiff` exists and the ground, the parcels, the
+junction mends and the closed-ways scan follow it; the lanes, the walk graph, crossings, curbs, stops and wear are still
+made whole on every road edit (on threads, beside other work: the 0.3 s was met that way). Splicing them needs the
+stable ids of 5, whose design is in `todo.md` ("Step 6.5, stable road ids").
+
 - **Fixes:** footbridges lost on junction moves (flag 143, day-8 flag), Bulldoze hover showing the drawn piece, keys pointing at a neighbour's lot, stale lane ids (r4-hillside panic class).
 - **Lanes:** 1 and 3 Roads lane; 2 Traffic lane; 4 Roads lane after Step 4; 5 last.
 

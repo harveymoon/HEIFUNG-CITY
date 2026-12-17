@@ -91,6 +91,10 @@ const LANDMARK_SLACK: f32 = 0.999;
 /// component, with every node's walking cost from each.
 const LANDMARKS: usize = 8;
 
+/// [r38-edit] Width (cost, m) of a bucket of [`RouteIndex::costs_from`]:
+/// about an edge long.
+const COST_BUCKET: f64 = 8.0;
+
 /// The cost factor of an edge, before any crossing's extra.
 fn edge_factor(e: &WalkEdge) -> f32 {
     if e.park {
@@ -174,37 +178,38 @@ impl RouteIndex {
 
     /// Every node's cost from `src` over all edges at their factor (in
     /// f64, so the sums are as close as can be).
+    ///
+    /// [r38-edit] By buckets of [`COST_BUCKET`] instead of a heap, a third
+    /// of the time: a node may be gone over again within its bucket, and
+    /// ends at the same cost to the bit (the least sum over every way to
+    /// it, in whatever order they are tried).
     fn costs_from(&self, src: u32) -> Vec<f64> {
-        #[derive(PartialEq)]
-        struct Item(f64, u32);
-        impl Eq for Item {}
-        impl PartialOrd for Item {
-            fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
-                Some(self.cmp(o))
-            }
-        }
-        impl Ord for Item {
-            fn cmp(&self, o: &Self) -> std::cmp::Ordering {
-                o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
-            }
-        }
-        let n = self.pos.len();
-        let mut dist = vec![f64::INFINITY; n];
-        let mut heap = BinaryHeap::new();
+        let at = |d: f64| (d / COST_BUCKET) as usize;
+        // Round and round: no edge reaches past the last bucket.
+        let longest = self.cost.iter().copied().filter(|c| c.is_finite()).fold(0.0f32, f32::max) as f64;
+        let n = at(longest) + 2;
+        let mut buckets: Vec<Vec<(f64, u32)>> = vec![Vec::new(); n];
+        let mut dist = vec![f64::INFINITY; self.pos.len()];
         dist[src as usize] = 0.0;
-        heap.push(Item(0.0, src));
-        while let Some(Item(d, u)) = heap.pop() {
-            if d > dist[u as usize] {
-                continue;
-            }
-            for k in self.offs[u as usize] as usize..self.offs[u as usize + 1] as usize {
-                let v = self.to[k] as usize;
-                let nd = d + self.cost[k] as f64;
-                if nd < dist[v] {
-                    dist[v] = nd;
-                    heap.push(Item(nd, v as u32));
+        buckets[0].push((0.0, src));
+        let (mut held, mut k) = (1usize, 0usize);
+        while held > 0 {
+            while let Some((d, u)) = buckets[k % n].pop() {
+                held -= 1;
+                if d > dist[u as usize] {
+                    continue;
+                }
+                for e in self.offs[u as usize] as usize..self.offs[u as usize + 1] as usize {
+                    let v = self.to[e] as usize;
+                    let nd = d + self.cost[e] as f64;
+                    if nd < dist[v] {
+                        dist[v] = nd;
+                        buckets[at(nd) % n].push((nd, v as u32));
+                        held += 1;
+                    }
                 }
             }
+            k += 1;
         }
         dist
     }
@@ -882,5 +887,41 @@ impl WalkGraph {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    /// [r38-edit] The bucket search's costs are the least sums to the bit:
+    /// the same as trying every edge over and over until nothing changes.
+    #[test]
+    fn the_bucket_search_finds_the_least_costs_to_the_bit() {
+        let mut w = crate::World::new(crate::WorldConfig::default());
+        crate::scenarios::demo_district(&mut w);
+        let x = RouteIndex::build(&w.walk);
+        assert!(x.pos.len() > 100, "a real graph: {} nodes", x.pos.len());
+        for src in [0u32, (x.pos.len() / 2) as u32] {
+            let mut want = vec![f64::INFINITY; x.pos.len()];
+            want[src as usize] = 0.0;
+            loop {
+                let mut changed = false;
+                for u in 0..want.len() {
+                    for e in x.offs[u] as usize..x.offs[u + 1] as usize {
+                        let d = want[u] + x.cost[e] as f64;
+                        if d < want[x.to[e] as usize] {
+                            want[x.to[e] as usize] = d;
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            let got = x.costs_from(src);
+            assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "from {src}");
+        }
     }
 }

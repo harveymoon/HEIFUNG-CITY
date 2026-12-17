@@ -210,6 +210,12 @@ impl World {
     /// graph was rebuilt; `build_walk_graph`).
     pub(super) fn refresh_walk_networks(&mut self) {
         let mut nets = std::mem::take(&mut self.walk_networks);
+        self.update_walk_networks(&mut nets);
+        self.walk_networks = nets;
+    }
+
+    /// Bring `nets` (the city's own, taken out) up to the walk graph.
+    pub(super) fn update_walk_networks(&self, nets: &mut WalkNetworks) {
         let lots = &self.lots;
         let buildings = &self.buildings;
         let lot_info = |l: LotId| {
@@ -222,7 +228,6 @@ impl World {
             (q.distance(p) < 400.0).then(|| self.streets.of(sid).map(|s| s.name.clone())).flatten()
         };
         nets.update(&self.walk, lot_info, street_name);
-        self.walk_networks = nets;
     }
 }
 

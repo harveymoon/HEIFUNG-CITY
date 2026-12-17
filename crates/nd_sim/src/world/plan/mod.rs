@@ -105,6 +105,7 @@ pub(in crate::world) use parcels::refresh_lot_roads;
 mod project_check;
 pub use project_check::{CheckKey, Trial};
 mod rebuild;
+mod works;
 pub use rebuild::{KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod keep;
 pub use keep::{money, ImpactRow, PlanImpact};
