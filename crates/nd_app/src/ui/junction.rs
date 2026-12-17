@@ -32,7 +32,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nd_sim::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode, ARROW_MAX_SECONDS, ARROW_MIN_SECONDS, GREEN_MAX, GREEN_MIN};
+use nd_sim::junctions::{CrossingUpgrade, JunctionSettings, LeftArrow, SignalMode, ARROW_MAX_SECONDS, ARROW_MIN_SECONDS, GREEN_MAX, GREEN_MIN};
 use nd_sim::traffic::{LEFT, RIGHT, STRAIGHT};
 use nd_sim::{IntersectionView, Vec2 as SVec2, World};
 
@@ -770,7 +770,7 @@ fn controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: &Intersec
     ui.separator();
     ui.horizontal(|ui| {
         if v.node.is_some() && !v.roundabout && ui.button("Reset junction").on_hover_text("Signals as the junction decides, default timing, left turns allowed, every street's lanes automatic.").clicked() {
-            let mut ok = w.set_junction_rule(JunctionRule::new(v.at));
+            let mut ok = w.set_junction_rule(JunctionSettings::new(v.at));
             if let Some(k) = v.intersection {
                 for a in v.approaches.iter().filter(|a| a.fixed) {
                     ok = ok.and(w.set_lane_permissions(k, a.segment, None));
@@ -861,7 +861,7 @@ fn auto_tag(ui: &mut egui::Ui, is_auto: bool) -> bool {
 }
 
 fn junction_controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: &IntersectionView) {
-    let mut rule: JunctionRule = v.rule.clone();
+    let mut rule: JunctionSettings = v.rule.clone();
     let before = rule.clone();
     // Signals: on or off; the junction decides until set.
     ui.horizontal(|ui| {

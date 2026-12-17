@@ -138,21 +138,125 @@ fn bays_square(poly: &[Vec2], edge: f32) -> Vec<(Vec2, f32)> {
     best
 }
 
+/// The lot's outline in its own frame (`u` along the frontage, `v` inward),
+/// exactly as the styles see it (`nd_procgen`'s `Ctx::lot_poly`): cleaned at
+/// 0.3 m, the bounding rectangle when too little of it survives,
+/// counter-clockwise.
+pub fn outline(lot: &Lot) -> Vec<Vec2> {
+    let (center, along, inward) = frame(lot);
+    let local = |p: &Vec2| Vec2::new((*p - center).dot(along), (*p - center).dot(inward));
+    let mut poly = crate::geom::clean_poly(&lot.polygon.iter().map(local).collect::<Vec<_>>(), 0.3);
+    if poly.len() < 3 {
+        let half = Vec2::new(lot.width(), lot.depth()) * 0.5;
+        poly = crate::geom::box_poly((-half, half));
+    }
+    if crate::geom::polygon_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    poly
+}
+
 /// The bays of a surface lot on `lot`, in world coordinates with the
 /// heading of a car parked in each, in a fixed order.
 pub fn surface_bays(lot: &Lot) -> Vec<(Vec2, f32)> {
     let (center, along, inward) = frame(lot);
-    let local: Vec<Vec2> = lot.polygon.iter().map(|p| {
-        let d = *p - center;
-        Vec2::new(d.dot(along), d.dot(inward))
-    }).collect();
     let yaw0 = along.y.atan2(along.x);
-    bays_local(&local).into_iter().map(|(p, yaw)| (center + along * p.x + inward * p.y, yaw0 + yaw)).collect()
+    bays_local(&outline(lot)).into_iter().map(|(p, yaw)| (center + along * p.x + inward * p.y, yaw0 + yaw)).collect()
 }
 
 /// Spaces a surface lot on `lot` has: its bays.
 pub fn surface_capacity(lot: &Lot) -> u16 {
-    surface_bays(lot).len().min(u16::MAX as usize) as u16
+    bays_local(&outline(lot)).len().min(u16::MAX as usize) as u16
+}
+
+// ── [r38-traffic] (refactor Step 8.5, audit item 74) the malls' car parks:
+// the spaces counted are the bays drawn ─────────────────────────────────────
+
+/// Decks of a mega-mall's parking structure over its ground floor.
+pub const MALL_DECKS: i32 = 3;
+
+/// Where a strip mall, mall or mega-mall stands on its site and where its
+/// customers park (lot-local).
+#[derive(Clone, Debug, Default)]
+pub struct MallSite {
+    /// The shops' block, as a box.
+    pub block: (Vec2, Vec2),
+    /// The car park out front, as a box (it may reach past a slanted edge).
+    pub park: (Vec2, Vec2),
+    /// Its bays.
+    pub bays: Vec<(Vec2, f32)>,
+    /// A mega-mall's parking structure, as a box, and one deck's bays.
+    pub deck: Option<(Vec2, Vec2)>,
+    pub deck_bays: Vec<(Vec2, f32)>,
+}
+
+impl MallSite {
+    /// Customers' spaces.
+    pub fn spaces(&self) -> u16 {
+        (self.bays.len() + self.deck_bays.len() * (MALL_DECKS as usize + 1)).min(u16::MAX as usize) as u16
+    }
+}
+
+/// The plan of a mall of `form` on the outline `poly` (lot-local): the shops
+/// at the back, the car park in front taking the rest, a mega-mall's parking
+/// structure beside it on a wide site, behind it on a deep one. `None` for
+/// other forms, or where no block fits.
+pub fn mall_site(form: crate::estate::Form, poly: &[Vec2]) -> Option<MallSite> {
+    use crate::estate::Form;
+    use crate::geom::{bounds, box_poly, clip_half_plane, fit_inside, fit_rect, inset_ring, poly_inside};
+    // The yard: the lot less its setback.
+    let (lo, hi) = bounds(poly);
+    let (lo, hi) = (lo + 1.5, hi - 1.5);
+    let (w, d) = (hi.x - lo.x, hi.y - lo.y);
+    if w < 4.0 || d < 4.0 {
+        return None;
+    }
+    // Planted islands at the ends of a big mall's rows.
+    let mut ends = 3.0;
+    let mut deck = None;
+    let (block, park) = match form {
+        Form::StripMall => {
+            // [p2-look] A shallow block (8 to 14 m) at the back, the covered
+            // walk in front of it.
+            let block_d = (d * 0.42).clamp(8.0, 14.0);
+            let park_d = (d - block_d - 1.5).max(BAY_D + 6.5);
+            let b = fit_inside(poly, &box_poly((Vec2::new(lo.x + 1.0, lo.y + park_d), Vec2::new(hi.x - 1.0, lo.y + park_d + block_d))));
+            let b = bounds(&b);
+            ends = 0.0;
+            (b, (lo + Vec2::new(1.2, 1.0), Vec2::new(hi.x - 1.2, b.0.y - 2.7)))
+        }
+        Form::Mall => {
+            let park_d = (d * 0.38).clamp(12.0, 30.0);
+            let side = (w * 0.06).clamp(1.5, 6.0);
+            let b = fit_rect(poly, (Vec2::new(lo.x + side, lo.y + park_d), Vec2::new(hi.x - side, hi.y - 3.0)), 8.0)?;
+            (b, (lo + 1.0, Vec2::new(hi.x - 1.0, b.0.y - 4.5)))
+        }
+        Form::MegaMall => {
+            let wide = w >= d * 1.1 && w >= 60.0;
+            let deck_w = if wide { (w * 0.26).clamp(16.0, 36.0) } else { 0.0 };
+            let park_d = (d * if wide { 0.32 } else { 0.24 }).clamp(14.0, 34.0);
+            let deck_d = if wide { 0.0 } else { (d * 0.26).clamp(14.0, 30.0) };
+            let back = if wide { hi.y - 3.0 } else { hi.y - deck_d - 6.0 };
+            let want = (Vec2::new(lo.x + 2.0, lo.y + park_d), Vec2::new(hi.x - if wide { deck_w + 5.0 } else { 2.0 }, back.max(lo.y + park_d + 14.0)));
+            let b = fit_rect(poly, want, 10.0)?;
+            let r = if wide { (Vec2::new(hi.x - deck_w - 1.5, lo.y + park_d * 0.6), Vec2::new(hi.x - 1.5, hi.y - 2.0)) } else { (Vec2::new(lo.x + 3.0, hi.y - deck_d - 1.5), Vec2::new(hi.x - 8.0, hi.y - 1.5)) };
+            deck = fit_rect(poly, r, 12.0).filter(|r| poly_inside(poly, &box_poly(*r)));
+            (b, (lo + 1.0, Vec2::new(hi.x - if wide { deck_w + 3.0 } else { 1.0 }, b.0.y - 5.5)))
+        }
+        _ => return None,
+    };
+    // The bays out front: on the lot, between the islands.
+    let mut ground = inset_ring(poly, 0.5);
+    for (at, out) in [(Vec2::new(park.0.x + ends, 0.0), -Vec2::X), (Vec2::new(park.1.x - ends, 0.0), Vec2::X), (Vec2::new(0.0, park.0.y), -Vec2::Y), (Vec2::new(0.0, park.1.y), Vec2::Y)] {
+        ground = clip_half_plane(&ground, at, out);
+    }
+    let bays = if park.1.y > park.0.y { bays_in(&crate::geom::clean_poly(&ground, 0.05), 0.0) } else { Vec::new() };
+    // A deck's: clear of the stair cores at two of its corners.
+    let deck_bays = deck.map_or(Vec::new(), |(a, b)| {
+        let near = |p: Vec2, core: Vec2| ((p - core).abs() - (1.6 + BAY_D * 0.5)).max_element() <= 0.0;
+        bays_in(&box_poly((a, b)), 1.0).into_iter().filter(|(p, _)| !near(*p, a + 1.6) && !near(*p, b - 1.6)).collect()
+    });
+    Some(MallSite { block, park, bays, deck, deck_bays })
 }
 
 #[cfg(test)]
@@ -225,5 +329,27 @@ mod tests {
         }
         // Deterministic.
         assert_eq!(bays_in(&rect(60.0, 38.0), EDGE), bays_in(&rect(60.0, 38.0), EDGE));
+    }
+
+    /// [r38-traffic] (audit item 74) Every mall's bays stand on its lot,
+    /// clear of the shops and of each other, on straight and slanted sites.
+    #[test]
+    fn mall_bays_stand_clear_of_the_shops_on_the_lot() {
+        use crate::estate::Form;
+        let slant = vec![Vec2::new(-34.0, -28.0), Vec2::new(30.0, -20.0), Vec2::new(36.0, 30.0), Vec2::new(-30.0, 26.0)];
+        for (form, polys) in [(Form::StripMall, vec![rect(34.0, 32.0), slant.clone()]), (Form::Mall, vec![rect(60.0, 56.0), slant.clone()]), (Form::MegaMall, vec![rect(110.0, 80.0), rect(70.0, 100.0)])] {
+            for poly in polys {
+                let m = mall_site(form, &poly).expect("a site");
+                println!("{form:?}: {} bays out front, {} a deck, {} spaces", m.bays.len(), m.deck_bays.len(), m.spaces());
+                assert!(m.bays.len() >= 8, "{form:?}: {}", m.bays.len());
+                assert_eq!(m.deck.is_some(), form == Form::MegaMall);
+                for (i, (p, _)) in m.bays.iter().enumerate() {
+                    assert!(crate::geom::point_in_polygon(*p, &poly));
+                    assert!(p.y + 2.0 < m.block.0.y, "{form:?}: a bay at {p} in the shops {:?}", m.block);
+                    assert!(m.bays[i + 1..].iter().all(|(q, _)| p.distance(*q) > BAY_W * 0.99));
+                }
+            }
+        }
+        assert!(mall_site(Form::Tower, &rect(60.0, 56.0)).is_none());
     }
 }

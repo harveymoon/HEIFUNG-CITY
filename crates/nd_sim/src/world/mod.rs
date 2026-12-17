@@ -1122,7 +1122,7 @@ pub struct World {
     pub undercroft: crate::undercroft::Undercroft,
     /// [tools] Crosswalk upgrades from the Intersection editor (push-button
     /// signals, footbridges): `world/junctions.rs`. The junctions' own
-    /// settings live with the traffic (`Traffic::junction_rules`).
+    /// settings live with the traffic (`Traffic::junctions`).
     #[serde(default)]
     pub crosswalks: crate::junctions::Crosswalks,
     /// [land] The land market: pressure, owners, merged plots, the

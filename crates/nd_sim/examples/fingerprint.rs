@@ -14,7 +14,10 @@
 //!   --omit a,b      also print a fingerprint without these fields (a field's
 //!                   line and everything nested under it): for a commit that
 //!                   deletes saved state, the baseline and the new build agree
-//!                   on this one when nothing else changed
+//!                   on this one when nothing else changed. A dotted name
+//!                   is the field inside the named ones only:
+//!                   `traffic.cars.value.role` is the role of a vehicle on the
+//!                   road, not a citizen's `role`
 //!   --rules         the rule-based mind (default: the game's own mind, the
 //!                   rules plus the mock spotlight backend)
 //! ```
@@ -32,6 +35,8 @@ fn fingerprint_without(ron: &str, omit: &[String]) -> u64 {
     let indent = |l: &str| l.len() - l.trim_start().len();
     let mut lines: Vec<&str> = Vec::new();
     let mut skip_to: Option<usize> = None;
+    // The named fields a line is inside, outermost first.
+    let mut inside: Vec<(usize, &str)> = Vec::new();
     for l in ron.lines() {
         if let Some(depth) = skip_to {
             // Nested lines of a skipped field, then its closing bracket at
@@ -46,13 +51,25 @@ fn fingerprint_without(ron: &str, omit: &[String]) -> u64 {
             }
         }
         let t = l.trim_start();
+        let depth = indent(l);
+        while inside.last().is_some_and(|&(d, _)| d >= depth) {
+            inside.pop();
+        }
         if let Some((name, rest)) = t.split_once(':') {
-            if omit.iter().any(|o| o == name) {
-                let rest = rest.trim_end();
-                if rest.ends_with('[') || rest.ends_with('(') || rest.ends_with('{') {
-                    skip_to = Some(indent(l));
+            let rest = rest.trim_end();
+            let opens = rest.ends_with('[') || rest.ends_with('(') || rest.ends_with('{');
+            let named = |o: &String| {
+                let mut parts = o.rsplit('.');
+                parts.next() == Some(name) && parts.zip(inside.iter().rev().map(|&(_, n)| Some(n)).chain(std::iter::repeat(None))).all(|(p, n)| Some(p) == n)
+            };
+            if omit.iter().any(named) {
+                if opens {
+                    skip_to = Some(depth);
                 }
                 continue;
+            }
+            if opens {
+                inside.push((depth, name));
             }
         }
         lines.push(l);

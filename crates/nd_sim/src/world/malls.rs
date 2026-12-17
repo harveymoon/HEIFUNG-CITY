@@ -198,6 +198,16 @@ pub struct MallStats {
 }
 
 impl World {
+    /// [r38-traffic] (audit item 74) Count the bays of mall `bid` on its
+    /// site (the ones drawn); 0 for any other building.
+    pub(in crate::world) fn count_mall_bays(&mut self, bid: BuildingId) {
+        let form = self.buildings.get(bid).and_then(|b| b.plot.form).filter(|f| f.is_mall());
+        let bays = form.and_then(|f| crate::parking_layout::mall_site(f, &crate::parking_layout::outline(&*self.footprint(bid)?))).map_or(0, |m| m.spaces());
+        if let Some(b) = self.buildings.get_mut(bid) {
+            b.mall_bays = bays;
+        }
+    }
+
     /// [malls] How readily malls go up on `lot`: its district's story
     /// (`Story::mall_bias`), 1 elsewhere.
     pub fn mall_bias(&self, lot: LotId) -> f32 {

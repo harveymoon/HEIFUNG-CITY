@@ -109,7 +109,7 @@ fn a_right_lane_left_across_a_straight_left_lane_is_refused() {
     assert!(w.set_lane_path(k, seg, 0, right, Some(true)).unwrap_err().contains("cross"));
     // Arrows by the remote API keep the order as well.
     let node = w.traffic.net.approaches[ai].node;
-    assert!(w.traffic.set_lane_use(seg, node, Some(vec![STRAIGHT, LEFT | STRAIGHT | RIGHT])).is_err());
+    assert!(w.traffic.set_lane_use(&w.roads, seg, node, Some(vec![STRAIGHT, LEFT | STRAIGHT | RIGHT])).is_err());
     // Both lanes left: then the right lane may turn left.
     w.set_lane_moves(k, seg, 0, LEFT).unwrap();
     w.set_lane_path(k, seg, 1, left, Some(true)).expect("a double left");
@@ -196,7 +196,7 @@ fn a_new_arm_at_a_junction_set_by_paths_drops_them_and_says_so() {
     w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 300.0)], 2, 2);
     let (_, _, ai) = west(&w);
     assert!(w.traffic.net.approaches[ai].paths.is_none(), "the paths no longer fit");
-    assert!(w.traffic.lane_use.iter().all(|r| r.paths.is_none()));
+    assert!(w.traffic.lanes_set() == 0);
     assert!(w.events.iter().any(|e| matches!(e, SimEvent::LanePathsDropped { why, .. } if why.contains("exits"))), "the player is told");
     // Every exit is reached from the west arm again.
     let ap = &w.traffic.net.approaches[ai];
@@ -236,4 +236,93 @@ fn footbridge_all_lanes_undoes_in_one_step_and_charges_only_what_is_built() {
     // A plan step after it is the newest: undo is the plan's then.
     w.add_road(&[Vec2::new(-300.0, 100.0), Vec2::new(-200.0, 100.0)], 1, 1);
     assert!(w.crossings_undo_at().is_none());
+}
+
+/// [r38-traffic] (refactor Step 8.6) A save from before the one store: the
+/// lane rules kept apart (with their place, or only the ids they were made
+/// on) join the settings of their junction, and none is lost.
+#[test]
+fn an_older_saves_lane_rules_join_their_junctions_settings() {
+    let mut w = TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
+    let net = &w.traffic.net;
+    let node = net.approaches[west(&w).2].node;
+    let arm = |dir: Vec2| net.approaches.iter().find(|a| a.node == node && w.roads.away_dir(a.segment, node).dot(dir) > 0.9).map(|a| a.segment.0).expect("an arm");
+    let (west_arm, north_arm) = (arm(Vec2::NEG_X), arm(Vec2::Y));
+    w.version = 24;
+    let text = w.to_ron().unwrap();
+    assert_eq!(text.matches("junctions: [],").count(), 1);
+    let old = text.replace(
+        "junctions: [],",
+        &format!(
+            "lane_use: [(segment: ({west_arm}), node: ({0}), arrows: [1, 6], at: Some((0.0, 0.0)), away: Some((-1.0, 0.0))), (segment: ({north_arm}), node: ({0}), arrows: [3, 6])], junction_rules: [(at: (0.0, 0.0), signal: Signals, no_left: [(1.0, 0.0)])],",
+            node.0
+        ),
+    );
+    let back = World::from_ron(&old).expect("loads");
+    assert_eq!((back.traffic.junctions.len(), back.traffic.lanes_set()), (1, 2), "{:?}", back.traffic.junctions);
+    let j = &back.traffic.junctions[0];
+    assert_eq!((j.signal, j.no_left.len()), (crate::junctions::SignalMode::Signals, 1));
+    let arrows = |w: &World, d: Vec2| w.traffic.net.approaches.iter().find(|a| w.roads.node(a.node).pos.length() < 1.0 && w.roads.away_dir(a.segment, a.node).dot(d) > 0.9).map(|a| (a.fixed, a.arrows.clone())).unwrap();
+    assert_eq!(arrows(&back, Vec2::NEG_X), (true, vec![1, 6]));
+    assert_eq!(arrows(&back, Vec2::Y), (true, vec![3, 6]));
+    // And through a save of today's.
+    let again = World::from_ron(&back.to_ron().unwrap()).unwrap();
+    assert_eq!(again.traffic.junctions, back.traffic.junctions);
+}
+
+/// [r38-traffic] The editor's left bans are what the lanes do: a left taken
+/// away path by path shows as banned, another setting of the junction
+/// leaves it so, and allowing lefts gives it back (the switch did nothing:
+/// the junction's own list never said it was closed).
+#[test]
+fn a_left_closed_by_paths_is_a_left_ban_the_switch_can_lift() {
+    let mut w = TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
+    let (k, seg, _) = west(&w);
+    w.set_lane_moves(k, seg, 0, STRAIGHT).expect("allowed");
+    let closed = |w: &World| {
+        let v = w.junction_view(west(w).0);
+        let a = v.approaches.iter().find(|a| a.segment == seg).unwrap().clone();
+        (a.no_left, v.rule.left_forbidden(a.dir))
+    };
+    assert_eq!(closed(&w), (true, true));
+    let mut rule = w.junction_view(k).rule;
+    rule.arrow_seconds = 9.0;
+    w.set_junction_rule(rule).unwrap();
+    assert_eq!(closed(&w), (true, true), "another setting leaves it");
+    let at = w.roads.node(w.traffic.net.intersections[k].node).pos;
+    assert!(w.traffic.junction_rule(at).unwrap().no_left.is_empty(), "the paths hold it, not a second list");
+    let mut rule = w.junction_view(k).rule;
+    for d in rule.no_left.clone() {
+        rule.set_left_forbidden(d, false);
+    }
+    w.set_junction_rule(rule).unwrap();
+    assert_eq!(closed(&w), (false, false), "lefts allowed again");
+}
+
+/// [r38-traffic] A T-junction on a two-lane-each-way avenue: the arm with no
+/// street to its left offers only the U-turn, which is no left: the editor
+/// shows no ban there (and no switch for one).
+#[test]
+fn an_arm_with_no_street_to_its_left_shows_no_left_ban() {
+    let mut w = TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 300.0)], 2, 2);
+    let (k, _, ai) = west(&w);
+    let exits = w.traffic.net.approach_exits(ai);
+    assert!(exits.iter().any(|e| e.1), "the avenue's U-turn: {exits:?}");
+    assert!(exits.iter().all(|e| e.1 || e.2 >= 0), "no street to the left: {exits:?}");
+    let v = w.junction_view(k);
+    assert!(v.approaches.iter().all(|a| !a.no_left), "nobody banned a left");
+    let arm = |x: f32| v.approaches.iter().find(|a| a.dir.x * x > 0.9).unwrap();
+    assert!(!arm(-1.0).left_possible && arm(1.0).left_possible, "only the other arm has a left to ban");
+    // A real ban still shows.
+    let mut rule = v.rule.clone();
+    rule.set_left_forbidden(arm(1.0).dir, true);
+    w.set_junction_rule(rule).unwrap();
+    let banned: Vec<bool> = w.junction_view(k).approaches.iter().map(|a| a.no_left).collect();
+    assert_eq!(banned.iter().filter(|b| **b).count(), 1);
 }

@@ -581,6 +581,7 @@ impl World {
         if self.buildings.get(bid).is_some_and(|b| b.demolition.is_some()) {
             self.finish_demolition(bid);
         }
+        self.count_mall_bays(bid);
         let tick = self.clock.tick;
         let (car_access, entrance) = match self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)) {
             Some(l) => (l.car_access(), l.entrance()),

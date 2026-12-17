@@ -1,5 +1,5 @@
 //! [tools] The player's junction settings on the lane network
-//! (`crate::junctions::JunctionRule`): applied after every rebuild of the
+//! (`crate::junctions::JunctionSettings`): applied after every rebuild of the
 //! lanes, found again by the junction's position and the directions its
 //! streets leave it in.
 //!
@@ -11,9 +11,11 @@
 //! - No left turn from an approach: its left movement is taken out of what
 //!   the junction offers there, so its lane arrows lose it and routes
 //!   never use its left-turn connectors.
+//! - [r38-traffic] The lanes of an approach, by arrows or by paths
+//!   (`JunctionSettings::lanes`): after the rest, where they still fit.
 
 use super::*;
-use crate::junctions::{JunctionRule, SignalMode};
+use crate::junctions::{ApproachLanes, JunctionSettings, LaneMoves, SignalMode};
 
 /// How far a rule's anchor may be from its junction and still apply.
 pub const RULE_REACH: f32 = 1.5;
@@ -115,17 +117,19 @@ fn main_pair(arms: &[(SegmentId, Vec2)]) -> Vec<SegmentId> {
 
 impl Traffic {
     /// The player's rule for the junction at `at`, if any.
-    pub fn junction_rule(&self, at: Vec2) -> Option<&JunctionRule> {
-        self.junction_rules.iter().find(|r| r.at.distance(at) < RULE_REACH)
+    pub fn junction_rule(&self, at: Vec2) -> Option<&JunctionSettings> {
+        self.junctions.iter().find(|r| r.at.distance(at) < RULE_REACH)
     }
 
     /// Set (or with a default rule, clear) the rule of a junction and apply
     /// it at once. The lanes keep their ids: only signals, greens and
-    /// which connectors are permitted change.
-    pub fn set_junction_rule(&mut self, roads: &RoadNetwork, rule: JunctionRule) {
-        self.junction_rules.retain(|r| r.at.distance(rule.at) >= RULE_REACH);
+    /// which connectors are permitted change. The lanes of its approaches
+    /// stay as they are set (`set_lane_use`, `set_lane_paths`).
+    pub fn set_junction_rule(&mut self, roads: &RoadNetwork, mut rule: JunctionSettings) {
+        rule.lanes = self.junction_rule(rule.at).map(|r| r.lanes.clone()).unwrap_or_default();
+        self.junctions.retain(|r| r.at.distance(rule.at) >= RULE_REACH);
         if !rule.is_default() {
-            self.junction_rules.push(rule.clone());
+            self.junctions.push(rule.clone());
         }
         if let Some(k) = self.net.intersection_at(roads, rule.at) {
             let was = self.net.intersections[k].signalized;
@@ -135,7 +139,7 @@ impl Traffic {
             self.reset_junction(roads, k);
             self.apply_rule(roads, k, &rule);
             // The player's own arrows go back on where they still fit.
-            self.resolve_lane_use(roads);
+            self.apply_lanes(roads);
             self.net.apply_signals();
             // [r2-traffic] Signals off closes the junction's U-turns (and
             // on opens them); cars routed through a closed one plan again.
@@ -189,7 +193,7 @@ impl Traffic {
     }
 
     /// Apply one rule to intersection `k`.
-    fn apply_rule(&mut self, roads: &RoadNetwork, k: usize, rule: &JunctionRule) {
+    fn apply_rule(&mut self, roads: &RoadNetwork, k: usize, rule: &JunctionSettings) {
         let dirs = self.net.approach_dirs(roads, k);
         let node = self.net.intersections[k].node;
         {
@@ -299,14 +303,159 @@ impl Traffic {
 
     /// Every rule onto the freshly rebuilt network.
     pub(super) fn apply_junction_rules(&mut self, roads: &RoadNetwork) {
-        if self.junction_rules.is_empty() {
+        if self.junctions.is_empty() {
             return;
         }
-        let rules = self.junction_rules.clone();
+        let rules = self.junctions.clone();
         for r in &rules {
             if let Some(k) = self.net.intersection_at(roads, r.at) {
                 self.apply_rule(roads, k, r);
             }
         }
     }
+
+    /// [r38-traffic] Where approach `ai` is: its junction's position and
+    /// the direction its street leaves it in.
+    fn approach_at(&self, roads: &RoadNetwork, ai: usize) -> Option<(Vec2, Vec2)> {
+        let a = &self.net.approaches[ai];
+        super::remap::approach_geometry(roads, self.net.arm_at(roads, a.segment, a.node), a.node)
+    }
+
+    /// [r38-traffic] Keep (or with `None` forget) what the player set the
+    /// lanes of approach `ai` to.
+    pub(super) fn store_lanes(&mut self, roads: &RoadNetwork, ai: usize, moves: Option<LaneMoves>) {
+        let a = &self.net.approaches[ai];
+        let (at, away) = self.approach_at(roads, ai).unwrap_or_else(|| (roads.node(a.node).pos, exit_dir(roads, a.segment, a.node)));
+        self.keep_lanes(at, away, moves);
+    }
+
+    /// [`Self::store_lanes`] by place: the approach whose street leaves the
+    /// junction at `at` along `away`.
+    fn keep_lanes(&mut self, at: Vec2, away: Vec2, moves: Option<LaneMoves>) {
+        let k = self.junctions.iter().position(|r| r.at.distance(at) < RULE_REACH);
+        let Some(k) = k.or_else(|| moves.is_some().then(|| {
+            self.junctions.push(JunctionSettings::new(at));
+            self.junctions.len() - 1
+        })) else { return };
+        let r = &mut self.junctions[k];
+        r.lanes.retain(|l| l.away.dot(away) <= 0.98);
+        if let Some(moves) = moves {
+            r.at = at;
+            r.lanes.push(ApproachLanes { away, moves });
+        }
+        if r.is_default() {
+            self.junctions.remove(k);
+        }
+    }
+
+    /// [r38-traffic] The player lifted the left ban on the approach leaving
+    /// the junction at `at` along `dir`.
+    pub(crate) fn lift_left_ban(&mut self, at: Vec2, dir: Vec2) {
+        for r in self.junctions.iter_mut().filter(|r| r.at.distance(at) < RULE_REACH) {
+            r.set_left_forbidden(dir, false);
+        }
+        self.junctions.retain(|r| !r.is_default());
+    }
+
+    /// Approaches whose lanes the player has set.
+    pub fn lanes_set(&self) -> usize {
+        self.junctions.iter().map(|r| r.lanes.len()).sum()
+    }
+
+    /// Put the lanes the player set on the approaches they belong to, found
+    /// by the junction's position and the direction the street leaves it
+    /// in (a rebuild renumbers ids). Arrows are kept only while they still
+    /// fit: the same number of lanes, every lane with a movement the
+    /// junction offers, every exit reachable (the checks `set_lane_use`
+    /// makes); paths while `resolve_paths` takes them, else the player is
+    /// told: a new street is never banned unasked. What fits nowhere is
+    /// dropped and the approach goes back to automatic.
+    pub(super) fn apply_lanes(&mut self, roads: &RoadNetwork) {
+        if self.junctions.iter().all(|r| r.lanes.is_empty()) {
+            return;
+        }
+        let places: Vec<Option<(Vec2, Vec2)>> = (0..self.net.approaches.len()).map(|ai| self.approach_at(roads, ai)).collect();
+        let mut rules = std::mem::take(&mut self.junctions);
+        let mut taken: Vec<usize> = Vec::new();
+        for r in &mut rules {
+            let at = r.at;
+            for mut l in std::mem::take(&mut r.lanes) {
+                let found = places
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(ai, g)| g.filter(|(p, d)| p.distance(at) < RULE_REACH && d.dot(l.away) > 0.98).map(|g| (ai, g)))
+                    .min_by(|a, b| a.1 .0.distance(at).total_cmp(&b.1 .0.distance(at)));
+                let Some((ai, (p, away))) = found.filter(|f| !taken.contains(&f.0)) else { continue };
+                match &l.moves {
+                    LaneMoves::Paths { paths, exits } => {
+                        if let Err(why) = self.resolve_paths(roads, ai, paths, exits.as_deref()) {
+                            self.dropped_lane_paths.push((p, self.net.approaches[ai].segment, why));
+                            continue;
+                        }
+                    }
+                    LaneMoves::Arrows(arrows) => {
+                        let ap = &self.net.approaches[ai];
+                        let fits = ap.lanes.len() == arrows.len() && arrows.iter().all(|&x| x & ap.exits != 0) && arrows.iter().fold(0, |acc, &x| acc | x) & ap.exits == ap.exits;
+                        if !fits {
+                            continue;
+                        }
+                        // [tools] A banned left takes the movement off the
+                        // arrows too (the setting keeps it, should the ban
+                        // be lifted).
+                        let exits = ap.exits;
+                        self.net.approaches[ai].fixed = true;
+                        self.net.set_arrows(ai, arrows.iter().map(|&x| x & exits).collect());
+                    }
+                }
+                taken.push(ai);
+                // The settings follow the junction as it is moved a little.
+                (r.at, l.away) = (p, away);
+                r.lanes.push(l);
+            }
+        }
+        rules.retain(|r| !r.is_default());
+        self.junctions = rules;
+    }
+
+    /// [r38-traffic] (refactor Step 8.6) Migration 25: the lane rules kept
+    /// apart from the junctions' settings (`lane_use`) join them. Every one
+    /// is kept; a rule set just before the save, with no place noted yet,
+    /// is placed by the ids it was made on.
+    pub(crate) fn take_legacy_lanes(&mut self, roads: &RoadNetwork) {
+        let mut net: Option<LaneNetwork> = None;
+        for l in std::mem::take(&mut self.legacy_lane_use) {
+            let place = l.at.zip(l.away).or_else(|| super::remap::approach_geometry(roads, l.segment, l.node)).or_else(|| {
+                // An arm taken into its junction: as the lanes have it.
+                let net = net.get_or_insert_with(|| {
+                    let mut n = LaneNetwork::default();
+                    n.rebuild(roads);
+                    n
+                });
+                super::remap::approach_geometry(roads, net.arm_at(roads, l.segment, l.node), l.node)
+            });
+            let Some((at, away)) = place else { continue };
+            let moves = match l.paths {
+                Some(paths) => LaneMoves::Paths { paths, exits: l.exits },
+                None => LaneMoves::Arrows(l.arrows),
+            };
+            self.keep_lanes(at, away, Some(moves));
+        }
+    }
+}
+
+/// [r38-traffic] A lane rule as saves before version 25 kept it, apart from
+/// the junction's settings.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct LegacyLaneUse {
+    segment: SegmentId,
+    node: NodeId,
+    arrows: Vec<u8>,
+    #[serde(default)]
+    at: Option<Vec2>,
+    #[serde(default)]
+    away: Option<Vec2>,
+    #[serde(default)]
+    paths: Option<Vec<Vec<Vec2>>>,
+    #[serde(default)]
+    exits: Option<Vec<Vec2>>,
 }

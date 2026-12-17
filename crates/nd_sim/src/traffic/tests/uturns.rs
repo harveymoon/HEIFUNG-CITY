@@ -2,7 +2,7 @@
 //! re-plans that do not send a car out and back down a dead end.
 
 use super::*;
-use crate::junctions::{JunctionRule, SignalMode};
+use crate::junctions::{JunctionSettings, SignalMode};
 
 /// Two 2+2 avenues crossing (a signalled four-way), ending in dead ends.
 fn avenues() -> RoadNetwork {
@@ -57,12 +57,12 @@ fn narrow_streets_and_unsignalled_junctions_have_no_u_turn() {
     let roads = avenues();
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) });
     assert!(t.net.lanes.iter().filter(|l| l.uturn).all(|l| !l.permitted), "closed without signals");
     let (from, s0, to, s1) = back_west(&t, &roads);
     let (route, _, _) = t.net.route_lanes(from, s0, to, s1).expect("the long way");
     assert!(!route.iter().any(|&l| t.net.lanes[l as usize].uturn));
-    t.set_junction_rule(&roads, JunctionRule::new(Vec2::ZERO));
+    t.set_junction_rule(&roads, JunctionSettings::new(Vec2::ZERO));
     assert!(t.net.lanes.iter().filter(|l| l.uturn).all(|l| l.permitted), "open again with the signals back");
 }
 

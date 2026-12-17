@@ -717,7 +717,7 @@ Closing: [Suggested consolidation lanes](#lanes)
 - **What:** Capacity, drawn bays and drawn cars are three independent numbers on every mall (bay width 2.6 vs 2.5).
 - **Consolidate:** Malls use parking_layout::bays_in and live occupancy.
 - **Size / risk:** S / low. **Partly planned:** next to Step 8.5 / #36.
-- **LEFT** [r37-econ]: the sim cannot count a mall's bays without the car-park rectangle, which only nd_procgen's malls.rs knows; filed in todo.md for Lane 5 + econ (move the mall car-park outline into nd_sim `parking_layout` and count bays_in there).
+- **DONE** [r38-traffic]: `nd_sim::parking_layout::mall_site` lays out a mall's shops, car park and decks; the sim counts its bays (`Building::mall_bays`, a migration for older saves) and nd_procgen draws the same bays, filled by live occupancy. Garages still count by area (todo.md, [r38-traffic]).
 
 <a id="75"></a>
 ### 75. Storey heights in several places

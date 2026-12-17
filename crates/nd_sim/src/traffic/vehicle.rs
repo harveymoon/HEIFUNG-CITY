@@ -183,6 +183,19 @@ impl Car {
         self.cargo.is_some() || (self.model.body.is_truck() && self.model.body != crate::vehicle::BodyType::DeliveryVan)
     }
 
+    /// [r38-traffic] What the vehicle is by its own fields: a bus on its
+    /// line, a lorry with a load, else the role its fleet gave it. The part
+    /// of `World::vehicle_role` the traffic model can read itself.
+    pub fn own_role(&self) -> crate::vehicle::VehicleRole {
+        if self.bus.is_some() {
+            crate::vehicle::VehicleRole::Bus
+        } else if self.cargo.is_some() {
+            crate::vehicle::VehicleRole::Lorry
+        } else {
+            self.role
+        }
+    }
+
     /// [r34-offroad] May it drive gravel roads and dirt tracks
     /// (`vehicle::offroad_capable`, of its role and body: every unit of the
     /// emergency services by its role, siren or not). [r37-traffic] (#18)

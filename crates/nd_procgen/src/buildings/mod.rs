@@ -152,7 +152,9 @@ use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
 use glam::{Vec2, Vec3};
 use nd_sim::rng_for;
-use nd_sim::zoning::{point_in_polygon, polygon_area};
+use nd_sim::zoning::point_in_polygon;
+#[cfg(test)]
+use nd_sim::zoning::polygon_area;
 use nd_sim::park::ParkLayout;
 use nd_sim::rail::{RailFacility, RailLink};
 use nd_sim::power::PowerPlantKind;

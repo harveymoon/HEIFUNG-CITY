@@ -30,18 +30,20 @@ mod kerbs;
 pub(in crate::world) use kerbs::{SQUEEZE_REACH, SQUEEZE_SLOT};
 mod parking;
 #[cfg(test)]
-pub(in crate::world) use parking::parking_band;
+pub(in crate::world) use parking::{fill_band, parking_band};
 #[cfg(test)]
 pub(in crate::world) use parking_hunt::REAL_VALUE_OF_TIME;
 mod vehicle_routes;
 mod parking_hunt;
+mod parking_choice;
+pub(in crate::world) use parking_choice::{ParkOption, ParkPlace, LOT_WALK};
 mod car_market;
 pub(in crate::world) use car_market::used_car_worth;
 mod commute;
 mod eta;
 pub(in crate::world) use eta::{EtaFresh, PARKING_LEARN_CAP};
 #[cfg(test)]
-pub(in crate::world) use eta::{ETA_TTL, PLAN_LOT_WALK};
+pub(in crate::world) use eta::ETA_TTL;
 mod jam;
 
 /// A parked car this close to where a trip starts is walked to and driven.
@@ -88,8 +90,6 @@ pub(super) const RETIRE_RETRY_SECONDS: f32 = 300.0;
 const KERB_PITCH: f32 = 6.5;
 /// How far from the destination a driver will park at a kerb.
 const KERB_WALK: f32 = 170.0;
-/// And at a parking business.
-const LOT_WALK: f32 = 180.0;
 /// [parking] A hunting driver sees a lot's gate this far ahead (m).
 const LOT_SPOT_AHEAD: f32 = 70.0;
 /// Streets a driver circles through looking for a space.
@@ -131,6 +131,46 @@ pub(super) struct KerbSlot {
 
 impl World {
     // ── keeping things straight ─────────────────────────────────────────
+
+    /// Building `bid` has `cap` spaces from now on; cars in it beyond them
+    /// go to the street nearby.
+    pub(in crate::world) fn set_spaces(&mut self, bid: BuildingId, cap: u16) {
+        self.buildings[bid].parking_capacity = cap;
+        let inside: Vec<VehicleId> = self.vehicles.cars.iter().filter(|(_, c)| c.spot().is_some_and(|s| s.kind.uses_building() && s.building == Some(bid))).map(|(id, _)| id).collect();
+        for &vid in inside.iter().skip(cap as usize) {
+            // (Off the building's count first: nothing recounts it later.)
+            let pos = self.unpark(vid).map(|s| s.pos).unwrap_or_default();
+            self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
+            let spot = self.place_near(pos, None).unwrap_or_else(|| self.squeezed_spot(pos));
+            self.park_at(vid, spot);
+        }
+    }
+
+    /// [r38-traffic] (refactor Step 8.5, audit item 74) Migration 24: malls
+    /// counted a number of spaces by their plots or their seed; they are the
+    /// bays drawn now (`parking_layout::mall_site`).
+    pub(in crate::world) fn migrate_mall_bays(&mut self) {
+        self.refresh_no_kerb();
+        self.vehicles.reindex_kerbs();
+        self.recount_malls(true);
+    }
+
+    /// [r38-traffic] Count every mall's bays on its site as it is now; one
+    /// whose count changed (`all`: every one) has that many spaces from now
+    /// on. Run when the roads are rebuilt too: the works may take a plot
+    /// of a mall that stays open (`refresh_kerbs`).
+    pub(in crate::world) fn recount_malls(&mut self, all: bool) {
+        let malls: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.plot.form.is_some_and(|f| f.is_mall())).map(|(id, _)| id).collect();
+        for bid in malls {
+            let before = self.buildings[bid].mall_bays;
+            self.count_mall_bays(bid);
+            let b = &self.buildings[bid];
+            let opened = b.construction.is_none() && self.lots.get(b.lot).is_some_and(|l| l.car_access());
+            if opened && (all || b.mall_bays != before) {
+                self.set_spaces(bid, b.mall_bays.saturating_add(b.back_spaces));
+            }
+        }
+    }
 
     /// After a load: give saves from before persistent cars a car for every
     /// owner (parked at home, or with them on the road), make the building
@@ -186,27 +226,13 @@ impl World {
             self.vehicles.reindex_kerbs();
         }
         for (bid, cap) in surface {
-            self.buildings[bid].parking_capacity = cap;
-            let inside: Vec<VehicleId> = self.vehicles.cars.iter().filter(|(_, c)| c.spot().is_some_and(|s| s.kind.uses_building() && s.building == Some(bid))).map(|(id, _)| id).collect();
-            for &vid in inside.iter().skip(cap as usize) {
-                let pos = self.vehicles.cars[vid].spot().map(|s| s.pos).unwrap_or_default();
-                self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
-                let spot = self.place_near(pos, None).unwrap_or_else(|| self.squeezed_spot(pos));
-                self.park_at(vid, spot);
-            }
+            self.set_spaces(bid, cap);
         }
         // [r7-citizen-story] Parks from older saves had a few spaces no one
         // could see: none now, and cars parked in them go to the street.
         let parks: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Park && b.parking_capacity > 0).map(|(id, _)| id).collect();
         for bid in parks {
-            self.buildings[bid].parking_capacity = 0;
-            let inside: Vec<VehicleId> = self.vehicles.cars.iter().filter(|(_, c)| c.spot().is_some_and(|s| s.kind.uses_building() && s.building == Some(bid))).map(|(id, _)| id).collect();
-            for vid in inside {
-                let pos = self.vehicles.cars[vid].spot().map(|s| s.pos).unwrap_or_default();
-                self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
-                let spot = self.place_near(pos, None).unwrap_or_else(|| self.squeezed_spot(pos));
-                self.park_at(vid, spot);
-            }
+            self.set_spaces(bid, 0);
         }
         // Building counts follow the cars in them.
         for b in self.buildings.values_mut() {

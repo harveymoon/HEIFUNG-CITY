@@ -8,7 +8,7 @@
 //! (`set_all_crossings`). Paths themselves: `traffic/paths.rs`.
 
 use super::*;
-use crate::junctions::{CrossingUpgrade, JunctionRule};
+use crate::junctions::CrossingUpgrade;
 use crate::traffic::{path_verb, turn_bit, LanePath, LEFT};
 use crate::walk::CrossingKind;
 
@@ -74,10 +74,7 @@ impl World {
         if let (true, Some(inter)) = (lefts, self.traffic.net.intersections.get(k)) {
             let at = self.roads.node(inter.node).pos;
             let dir = crate::traffic::exit_dir(&self.roads, segment, node);
-            if let Some(r) = self.traffic.junction_rules.iter_mut().find(|r| r.at.distance(at) < 3.0) {
-                r.set_left_forbidden(dir, false);
-            }
-            self.traffic.junction_rules.retain(|r| !r.is_default());
+            self.traffic.lift_left_ban(at, dir);
         }
         net_exits_full(&mut self.traffic.net, ai);
         let after = self.traffic.net.current_paths(ai);
@@ -163,29 +160,39 @@ impl World {
         self.apply_lane_paths(ai, node, paths)
     }
 
-    /// [r26-lanepaths] After a junction rule changed: an approach set by
-    /// paths loses its left paths (and U-turns) when lefts are banned from
-    /// it, and gets its leftmost left back on its left lane when the ban is
-    /// lifted.
-    pub(super) fn fit_paths_to_left_bans(&mut self, k: usize, before: &JunctionRule, rule: &JunctionRule) {
-        let Some(node) = self.traffic.net.intersections.get(k).map(|i| i.node) else { return };
-        let aps: Vec<usize> = (0..self.traffic.net.approaches.len()).filter(|&ai| self.traffic.net.approaches[ai].node == node && self.traffic.net.approaches[ai].paths.is_some()).collect();
-        for ai in aps {
+    /// [r38-traffic] The approaches of junction `k` set by paths that could
+    /// turn left: their street's direction, whether their paths close the
+    /// left, and which approach.
+    pub(super) fn path_lefts(&self, k: usize) -> Vec<(Vec2, bool, usize)> {
+        let net = &self.traffic.net;
+        let Some(node) = net.intersections.get(k).map(|i| i.node) else { return Vec::new() };
+        let dirs = net.approach_dirs(&self.roads, k);
+        net.approaches
+            .iter()
+            .enumerate()
+            .filter(|(ai, a)| a.node == node && a.paths.is_some() && net.left_possible(*ai))
+            .filter_map(|(ai, a)| Some((dirs.iter().find(|(s, _)| *s == a.segment)?.1, net.lefts_closed(ai), ai)))
+            .collect()
+    }
+
+    /// [r26-lanepaths] The player's left ban on approaches set by paths
+    /// (`true`: closed): they lose their left paths (and U-turns), or get
+    /// their leftmost left back on their left lane.
+    pub(super) fn close_or_open_lefts(&mut self, change: &[(usize, bool)]) {
+        for &(ai, close) in change {
             let net = &self.traffic.net;
-            let segment = net.approaches[ai].segment;
-            let dir = crate::traffic::exit_dir(&self.roads, segment, node);
-            let (was, now) = (before.left_forbidden(dir), rule.left_forbidden(dir));
+            let (segment, node) = (net.approaches[ai].segment, net.approaches[ai].node);
             let mut paths = net.current_paths(ai);
-            let lefts: Vec<SegmentId> = net.approach_exits(ai).into_iter().filter(|e| e.2 < 0).map(|e| e.0).collect();
-            if now {
+            if close {
+                let lefts: Vec<SegmentId> = net.approach_exits(ai).into_iter().filter(|e| e.2 < 0).map(|e| e.0).collect();
                 for p in &mut paths {
                     p.retain(|s| !lefts.contains(s));
                 }
                 if paths.iter().any(|p| p.is_empty()) {
-                    let _ = self.traffic.set_lane_use(segment, node, None);
+                    let _ = self.traffic.set_lane_use(&self.roads, segment, node, None);
                     continue;
                 }
-            } else if was {
+            } else {
                 let first = net.lane_paths(ai, 0).into_iter().find(|p| p.turn < 0 && !p.uturn).map(|p| p.exit);
                 match first {
                     Some(s) if !paths[0].contains(&s) => paths[0].push(s),
@@ -194,8 +201,6 @@ impl World {
                 if net.paths_cross(ai, &paths).is_some() {
                     continue;
                 }
-            } else {
-                continue;
             }
             let _ = self.traffic.set_lane_paths(&self.roads, segment, node, Some(paths));
             net_exits_full(&mut self.traffic.net, ai);

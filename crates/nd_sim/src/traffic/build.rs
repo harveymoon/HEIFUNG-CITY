@@ -91,7 +91,7 @@ pub struct Approach {
     /// Movements this junction offers from here.
     pub exits: u8,
     pub arrows: Vec<u8>,
-    /// Set by the player (`Traffic::lane_use`): not revised from demand.
+    /// Set by the player (`JunctionSettings::lanes`): not revised from demand.
     pub fixed: bool,
     /// Recent left, straight and right turns, decaying.
     pub counts: [f32; 3],

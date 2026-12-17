@@ -7,7 +7,7 @@
 //! lane and a straight-and-right lane, wider ones a left lane (two when left
 //! demand is high), straight lanes and a straight-and-right lane; a quiet
 //! left becomes a shared left-and-straight lane. The defaults follow the
-//! turning counts and can be overridden per approach (`Traffic::lane_use`).
+//! turning counts and can be overridden per approach (`Traffic::junctions`).
 //! Connectors exist for every movement and are `permitted` by the arrows,
 //! so arrows change without renumbering lanes. Routes include lane changes as steps between parallel lanes
 //! of a segment, so a car moves to the lane its next turn needs as early as
@@ -343,11 +343,10 @@ pub struct Traffic {
     pub gone: Vec<Gone>,
     #[serde(skip)]
     pub drive_ins: Vec<DriveIn>,
-    /// Lane arrows set by the player, per approach; reapplied whenever the
-    /// lane network is rebuilt (a rule whose lane count no longer matches is
-    /// ignored).
-    #[serde(default)]
-    pub lane_use: Vec<LaneUseRule>,
+    /// [r38-traffic] The lane rules of a save from before `junctions` held
+    /// them (migration 25).
+    #[serde(default, rename = "lane_use", skip_serializing)]
+    pub(crate) legacy_lane_use: Vec<junction::LegacyLaneUse>,
     /// The most recent left turns' waits, seconds.
     #[serde(skip)]
     pub left_waits: VecDeque<f32>,
@@ -383,10 +382,12 @@ pub struct Traffic {
     #[serde(skip)]
     pub segment_entries: Vec<u32>,
     /// [tools] The player's junction settings (signals, phase greens, the
-    /// left arrow, banned left turns), reapplied on every rebuild by
-    /// position (`traffic/junction.rs`).
-    #[serde(default)]
-    pub junction_rules: Vec<crate::junctions::JunctionRule>,
+    /// left arrow, banned left turns, the lanes of each approach), the one
+    /// store of them, reapplied on every rebuild by position
+    /// (`traffic/junction.rs`). Saves before version 25 call it
+    /// `junction_rules`.
+    #[serde(default, alias = "junction_rules")]
+    pub junctions: Vec<crate::junctions::JunctionSettings>,
     /// [scene] What stands at the roadside this tick for traffic to slow
     /// for and steer round (fire engines at a fire), set by the world
     /// before every step (`traffic/scene.rs`).
@@ -443,10 +444,6 @@ impl Traffic {
     /// `rebuild`, with the lanes `laid` from these roads already.
     fn rebuild_with(&mut self, roads: &RoadNetwork, laid: Option<LaneNetwork>) {
         crate::prof!("tr.net", self.net.renew(roads, laid));
-        // [r2-traffic] Lane ids are new: what cars meant to avoid is gone.
-        for c in self.cars.values_mut() {
-            c.avoided.clear();
-        }
         // [tools] The player's junction settings first: a banned left
         // takes the movement away before the arrows are fitted.
         // [r23-roads] (GAP-6) Main roads by class, before the player's rules.
@@ -454,7 +451,10 @@ impl Traffic {
         crate::prof!("tr.apply_junction_rules", self.apply_junction_rules(roads));
         // Player arrows go back on their approaches by geometry
         // (`traffic/remap.rs`): ids are renumbered by every rebuild.
-        crate::prof!("tr.resolve_lane_use", self.resolve_lane_use(roads));
+        crate::prof!("tr.apply_lanes", self.apply_lanes(roads));
+        // [r38-traffic] The lights of junctions whose signals the player
+        // switched on or off.
+        self.net.apply_signals();
         // [r2-traffic] U-turns follow the signals and arrows just set.
         self.net.refresh_uturns();
     }
@@ -472,6 +472,11 @@ impl Traffic {
         let dropped: Vec<(CarId, Car)> = invalid.into_iter().filter_map(|id| self.cars.remove(id).map(|c| (id, c))).collect();
         for lane in &mut self.net.lanes {
             lane.cars.clear();
+        }
+        // [r2-traffic] What cars meant to avoid was on the lanes as they
+        // were; `carry_from` renumbers it, this does not.
+        for c in self.cars.values_mut() {
+            c.avoided.clear();
         }
         let ids: Vec<CarId> = self.cars.keys().filter(|&id| !self.cars[id].entering && !self.cars[id].in_stunt()).collect();
         for id in ids {
@@ -605,10 +610,6 @@ impl Traffic {
             }
             crate::prof!("tr_step_signals", self.net.step_signals(dt, Some(&demand)));
             crate::prof!("tr_update_walk", self.update_walk(&demand));
-            for lane in self.net.lanes.iter_mut().filter(|l| l.is_connector()) {
-                lane.red_for = if lane.green { 0.0 } else { lane.red_for + dt };
-            }
-
             let claims = crate::prof!("tr_kerb_claims", self.kerb_claims());
             // [emergency] Sirens and fugitives plan their way round.
             crate::prof!("tr_plan_offlaw", self.plan_offlaw(dt));

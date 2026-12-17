@@ -81,7 +81,7 @@ Citizens are rendered from their simulated positions every frame.
   are a left-only lane plus straight-and-right (a shared left-and-straight lane while
   under 30% turn left), three or more get a left lane, straight lanes and a
   straight-and-right lane, with a second left lane when over 40% turn left. The player
-  can set arrows per approach (`lane_use`); highway ramps keep every lane open. Arrows
+  can set arrows per approach (`JunctionSettings::lanes`); highway ramps keep every lane open. Arrows
   are painted in every arriving lane before the stop line (`street::lane_arrows`): one arrow
   per lane, 8 m back (a second 25 m further on long approaches), 5.4 m long with 0.4 m shafts
   and filled heads for each allowed movement, so a left-only lane reads apart from a
@@ -1400,7 +1400,7 @@ Citizens are rendered from their simulated positions every frame.
   with only a one-way check: the Paris guide's exclusions (bus stops and lanes, tram track, close
   exits, a bike lane across car lanes) are not built (todo). [r29-cycling fix 2] A junction can
   carry a sign against it (Intersection editor "Bikes: right turn on red", remote `junction`
-  `no_bike_turn_on_red`, `JunctionRule::no_bike_turn_on_red`), and a district can take
+  `no_bike_turn_on_red`, `JunctionSettings::no_bike_turn_on_red`), and a district can take
   Montreal's rule for all its junctions (`Policies::no_bike_turn_on_red`: District panel "no
   right on red for bikes", remote `district`); there the bold turn right on red anyway, as an
   offence (half their boldness per roll, against 2% going straight). The right hook (StVO 9(3)):
@@ -2919,10 +2919,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   beside it: signals (auto / signals / none), each phase's green (5..90 s), the protected left
   (when needed / always / never, 3..30 s), left turns allowed or forbidden for the whole junction
   or per street, lane permissions per lane (L, S, R toggles: the player's lane arrows, checked as
-  `set_lane_use` checks them), and per crosswalk an upgrade. The junction's settings are a
-  `junctions::JunctionRule` kept by the traffic (`Traffic::junction_rules`, anchored by the
-  junction's position and the directions its streets leave it, applied on every lane rebuild
-  before the player's arrows: a forced signal, the greens on `Intersection::greens`, the arrow mode
+  `set_lane_use` checks them), and per crosswalk an upgrade. The junction's settings, lanes
+  included, are one `junctions::JunctionSettings` kept by the traffic (`Traffic::junctions`,
+  anchored by the junction's position and the directions its streets leave it, applied on every
+  lane rebuild; an approach set lane path by lane path has its arrows and its left ban read off
+  the paths, `LaneNetwork::lefts_closed`): a forced signal, the greens on `Intersection::greens`, the arrow mode
   and length, and banned lefts taken out of the approach's offered movements). Crosswalk upgrades
   are `junctions::CrossingRule`s on the world (`World::crosswalks`), applied to the walk graph after
   every build (`WalkGraph::apply_upgrades`):

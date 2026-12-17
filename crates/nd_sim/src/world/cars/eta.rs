@@ -23,14 +23,8 @@ use crate::vehicle::EtaKey;
 const ETA_CELL: f32 = 100.0;
 /// How long a worked-out ETA stands, clock minutes (ticks).
 pub(in crate::world) const ETA_TTL: u64 = 10;
-/// The furthest walk from a car park a driver plans on, metres: about
-/// five minutes on foot.
-pub(in crate::world) const PLAN_LOT_WALK: f32 = 400.0;
 /// Clock minutes to pull out, pull in and get out of the car.
 const PARK_MINUTES: f32 = 4.0;
-/// Clock minutes to make for a free kerb slot seen by the door (it may
-/// be taken by the time they get there).
-const KERB_FIND: f32 = 3.0;
 /// The most minutes one parking adds to what parking is learned to cost
 /// at a place, and the most a driver plans on losing to it: a hunt that
 /// ran for hours is an accident, not what parking there costs.
@@ -73,9 +67,9 @@ fn eta_cell(p: Vec2) -> (i32, i32) {
 impl World {
     /// [r26-traffic] Where `driver` going to `target` (its door `door`)
     /// will park, as planned before setting off: the building's own space
-    /// (or the car park it keeps), else whichever costs them less of a car
-    /// park with room within `PLAN_LOT_WALK` (the walk and the fee) and a
-    /// free kerb slot within `KERB_WALK` of the door; with neither, the
+    /// (or the car park it keeps), else whichever costs them less
+    /// (`ParkOption::decide`, the cost and reach used on arrival) of a car park with room within
+    /// `LOT_WALK` and a free kerb slot within `KERB_WALK` of the door; with neither, the
     /// destination's stop and the hunt there. `lots`: false keeps to the
     /// destination's stop (a school run's stop on the way, a car to a bus
     /// stop). `None` when the destination has no street to drive to.
@@ -84,36 +78,23 @@ impl World {
     pub(in crate::world) fn plan_parking(&self, driver: CitizenId, target: BuildingId, door: Vec2, lots: bool, leaving: Option<BuildingId>) -> Option<ParkPlan> {
         let lot = self.building_lot(target)?;
         let stop = (lot.car_segment?, lot.car_point);
-        let walk = self.config.walk_speed.max(0.1);
-        let on_foot = |p: Vec2| p.distance(door) * 1.25 / walk;
-        // The building's own space, or its car park (as `private_arrived`).
-        let own = self.park_car_park_for(target).unwrap_or(target);
-        if let Some(at) = self.own_space_at(own) {
+        if let Some(at) = self.own_space_for(target) {
             let from = if at == target { door } else { self.building_lot(at).map_or(door, |l| l.center) };
-            return Some(ParkPlan { stop, lot: None, minutes: PARK_MINUTES + on_foot(from), fee: 0.0 });
+            return Some(ParkPlan { stop, lot: None, minutes: PARK_MINUTES + self.park_walk(from, door), fee: 0.0 });
         }
-        let money_w = self.money_weight(driver);
-        let kerb = self.free_kerb_near(door, KERB_WALK).map(|k| KERB_FIND + PARK_MINUTES + on_foot(k.pos));
-        let best_lot = if lots {
-            self.buildings
-                .iter()
-                // (Only a building with spaces can be either: `lot_open`,
-                // `spaces_to_let`.)
-                .filter(|(_, b)| b.parking_capacity > 0)
-                .filter_map(|(id, b)| {
-                    let c = self.lots.get(b.lot)?.center;
-                    (Some(id) != leaving && c.distance(door) <= PLAN_LOT_WALK && (self.lot_open(id) || self.spaces_to_let(id) > 0)).then(|| (id, PARK_MINUTES + on_foot(c), self.parking_fee_at(id)))
-                })
-                .min_by(|a, b| (a.1 + a.2 * money_w).total_cmp(&(b.1 + b.2 * money_w)))
-                .and_then(|(id, minutes, fee)| Some(ParkPlan { stop: self.truck_stop(id)?, lot: Some(id), minutes, fee }))
-        } else {
-            None
-        };
-        Some(match (kerb, best_lot) {
-            (Some(k), Some(l)) if l.minutes + l.fee * money_w < k => l,
-            (Some(k), _) => ParkPlan { stop, lot: None, minutes: k, fee: 0.0 },
-            (None, Some(l)) => l,
-            (None, None) => {
+        // The kerb first: it wins a tie. (The drive to each is the rest of
+        // the trip's ETA, planned to the one picked.)
+        let kerb = self.free_kerb_near(door, KERB_WALK).map(|k| self.kerb_option(k, door, false));
+        let car_parks = lots.then(|| self.lots_near(door, leaving)).into_iter().flatten();
+        Some(match ParkOption::decide(kerb.into_iter().chain(car_parks).map(|o| (o, 0.0, ())), self.money_weight(driver)) {
+            Some((o, ())) => {
+                let (stop, lot) = match o.place {
+                    ParkPlace::Kerb(_) => (stop, None),
+                    ParkPlace::Lot(b, gate) => (gate, Some(b)),
+                };
+                ParkPlan { stop, lot, minutes: PARK_MINUTES + o.walk + o.risk, fee: o.fee }
+            }
+            None => {
                 let own = self.citizens.get(driver).map_or(2.0, |c| 2.0 + c.commute.parking_pain * 10.0);
                 ParkPlan { stop, lot: None, minutes: PARK_MINUTES + self.expected_parking(door, own), fee: 0.0 }
             }
@@ -184,12 +165,20 @@ impl World {
     /// this network's as they are. Run when the lanes are built on a load
     /// and before each tick's timing (`clock_lanes`).
     pub(in crate::world) fn follow_lanes(&mut self) {
+        use crate::traffic::{LaneWay, RoadLaneWay};
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
         if cache.ways.version() == Some(net.version) {
             return;
         }
-        let new_ways = net.lane_ways(&self.roads);
+        // [r38-traffic] A turn ends where the street after it begins: what
+        // the junction at that street's far end looks like is no part of it
+        // (a change there made the turn's learned time start afresh).
+        let turn = |w: LaneWay| match w {
+            LaneWay::Turn(a, b) => LaneWay::Turn(a, RoadLaneWay { end: Default::default(), ..b }),
+            w => w,
+        };
+        let new_ways: Vec<LaneWay> = net.lane_ways(&self.roads).into_iter().map(turn).collect();
         let new_id = crate::traffic::new_index(&new_ways);
         let mut old_ways = Vec::new();
         cache.ways.rebind(net, |old| {

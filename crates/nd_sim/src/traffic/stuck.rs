@@ -73,10 +73,9 @@ pub enum StuckRole {
 
 impl StuckRole {
     pub fn of(car: &Car) -> StuckRole {
-        if car.bus.is_some() {
-            StuckRole::Bus
-        } else {
-            StuckRole::Vehicle
+        match car.own_role() {
+            crate::vehicle::VehicleRole::Bus => StuckRole::Bus,
+            _ => StuckRole::Vehicle,
         }
     }
 }

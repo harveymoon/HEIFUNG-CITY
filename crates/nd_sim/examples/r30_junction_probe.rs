@@ -77,18 +77,18 @@ fn main() {
                 }
             }
         }
-        for rule in &w.traffic.lane_use {
-            if rule.node == nid || rule.at.is_some_and(|a| a.distance(n.pos) < 5.0) {
-                println!("  LANE RULE {:?}", rule);
-            }
-        }
-        for rule in &w.traffic.junction_rules {
+        for rule in &w.traffic.junctions {
             if rule.at.distance(n.pos) < 5.0 {
                 println!("  JUNCTION RULE {:?}", rule);
             }
         }
     }
-    println!("lane rules in the city: {}", w.traffic.lane_use.len());
+    println!("junction settings in the city: {}, approaches with lanes set: {}", w.traffic.junctions.len(), w.traffic.lanes_set());
+    if std::env::var("RULES").is_ok() {
+        for r in &w.traffic.junctions {
+            println!("  {r:?}");
+        }
+    }
     for (id, c) in w.traffic.cars.iter() {
         if c.pos.distance(p) > r * 0.6 {
             continue;

@@ -267,7 +267,7 @@ fn a_junction_on_short_pieces_turns_without_loops() {
         t.net.approaches.iter().find(|a| a.node == node && roads.away_dir(t.net.arm_at(&roads, a.segment, node), node).dot(Vec2::X) > 0.9).expect("the east approach").exits
     };
     assert_ne!(east(&t) & LEFT, 0, "a left from the east before the ban");
-    t.set_junction_rule(&roads, crate::junctions::JunctionRule { no_left: vec![Vec2::X], ..crate::junctions::JunctionRule::new(Vec2::ZERO) });
+    t.set_junction_rule(&roads, crate::junctions::JunctionSettings { no_left: vec![Vec2::X], ..crate::junctions::JunctionSettings::new(Vec2::ZERO) });
     assert_eq!(east(&t) & LEFT, 0, "no left from the east once banned");
     // A car may still be sent to a lot on a piece taken into the junction.
     let piece = *t.net.swallowed.keys().next().unwrap();

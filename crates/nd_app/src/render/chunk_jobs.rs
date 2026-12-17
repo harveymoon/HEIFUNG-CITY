@@ -40,8 +40,8 @@ pub(super) const MAX_JOBS: usize = 4;
 
 /// A building whose drawing changes as the city runs, often: a building
 /// site (the frame and scaffolds rise with its progress, every tenth), a
-/// demolition (likewise), a car park (the cars drawn are the cars parked:
-/// `parking_band`, up to ~37 steps), a truck lot or cargo hub (its parked
+/// demolition (likewise), a car park or a mall with one (the cars drawn
+/// are the cars parked: `parking_band`, up to ~37 steps; a mall by quarters), a truck lot or cargo hub (its parked
 /// lorries), a grid battery (its status lights) and a landfill (its
 /// mound, in twentieths).
 pub(crate) fn is_live(b: &nd_sim::Building) -> bool {

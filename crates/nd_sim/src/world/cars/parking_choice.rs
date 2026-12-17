@@ -1,0 +1,134 @@
+//! [r38-traffic] (refactor Step 8.5, #36) Where a driver parks: the same
+//! cost formula and the same reach for the trip being weighed
+//! (`plan_parking`, the ETA) and for the car looking for a space
+//! (`look_for_space`, `hunters_turn_in`).
+//!
+//! A building's own space (or the car park it keeps) comes first, wherever
+//! it is free (`World::own_space_for`). With none, every place in reach is a
+//! `ParkOption` with what it costs the driver: the drive there, the walk
+//! back, the fee as they see money, and the trouble it may bring; the
+//! cheapest wins (`ParkOption::decide`). The two can still pick different
+//! places: the ETA leaves out the drive to each and weighs one kerb slot,
+//! the driver at the door adds the real drive and weighs up to five slots
+//! and three car parks. Before this the ETA sent drivers to car parks 400 m
+//! off with the walk counted at 1.25 of the crow distance, while the driver
+//! at the door looked at car parks within 180 m only, nearest first
+//! whatever they charged, with the walk counted as the crow flies.
+
+use super::*;
+
+/// The furthest walk from a car park a driver settles for, metres: about
+/// five minutes on foot.
+pub(in crate::world) const LOT_WALK: f32 = 400.0;
+/// A walk over the pavements against the crow distance.
+const WALK_DETOUR: f32 = 1.25;
+/// Clock minutes to make for a free kerb slot seen by the door when setting
+/// off (it may be taken by the time they get there).
+const KERB_FIND: f32 = 3.0;
+/// What parking where it is banned counts as (a fine, maybe the tow truck),
+/// clock minutes.
+const BANNED_RISK: f32 = 12.0;
+
+/// A place to leave the car.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) enum ParkPlace {
+    /// A free slot at the kerb.
+    Kerb(KerbSlot),
+    /// A space in a car park or let by a building, and the stop by its gate.
+    Lot(BuildingId, (SegmentId, Vec2)),
+}
+
+/// A place a driver could park at, and what it costs them.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct ParkOption {
+    pub place: ParkPlace,
+    /// Clock minutes on foot from there to the door.
+    pub walk: f32,
+    /// The fee there.
+    pub fee: f32,
+    /// Trouble it may bring, as clock minutes: a slot taken meanwhile, a fine.
+    pub risk: f32,
+}
+
+impl ParkOption {
+    /// What it costs a driver who weighs money at `money_w` minutes a unit
+    /// and drives `drive` clock minutes more to get there.
+    pub fn cost(&self, money_w: f32, drive: f32) -> f32 {
+        drive + self.walk + self.risk + self.fee * money_w
+    }
+
+    /// The one to take: the cheapest of `options`, each with the drive to it
+    /// (and the route, or whatever the caller drives by); the first on a tie.
+    pub fn decide<R>(options: impl IntoIterator<Item = (ParkOption, f32, R)>, money_w: f32) -> Option<(ParkOption, R)> {
+        options.into_iter().min_by(|a, b| a.0.cost(money_w, a.1).total_cmp(&b.0.cost(money_w, b.1))).map(|(o, _, r)| (o, r))
+    }
+}
+
+impl World {
+    /// Where a driver going to `target` parks without a hunt: a space of
+    /// the building's own, or of the car park it keeps ([r8-parks] a park's
+    /// visitors: the park's car park). The building whose space it is.
+    pub(in crate::world) fn own_space_for(&self, target: BuildingId) -> Option<BuildingId> {
+        self.own_space_at(self.park_car_park_for(target).unwrap_or(target))
+    }
+
+    /// Clock minutes on foot between two points `a` and `b` of the streets.
+    pub(in crate::world) fn park_walk(&self, a: Vec2, b: Vec2) -> f32 {
+        a.distance(b) * WALK_DETOUR / self.config.walk_speed.max(0.1)
+    }
+
+    /// Is `b` open to a driver not going there: a parking business with
+    /// room, or a building letting spaces it does not use?
+    pub(in crate::world) fn lot_takes(&self, b: BuildingId) -> bool {
+        self.lot_open(b) || self.spaces_to_let(b) > 0
+    }
+
+    /// Parking at car park (or letting building) `b`, for `door`.
+    pub(in crate::world) fn lot_option(&self, b: BuildingId, door: Vec2) -> Option<ParkOption> {
+        let center = self.building_lot(b)?.center;
+        Some(ParkOption { place: ParkPlace::Lot(b, self.truck_stop(b)?), walk: self.park_walk(center, door), fee: self.parking_fee_at(b), risk: 0.0 })
+    }
+
+    /// Car parks with room within `LOT_WALK` of `door`, except `leaving`
+    /// (the one the car stands in).
+    pub(in crate::world) fn lots_near(&self, door: Vec2, leaving: Option<BuildingId>) -> impl Iterator<Item = ParkOption> + '_ {
+        self.buildings
+            .iter()
+            // (Only a building with spaces can be either kind: `lot_takes`.)
+            .filter(|(_, b)| b.parking_capacity > 0)
+            .filter(move |(id, b)| Some(*id) != leaving && self.lots.get(b.lot).is_some_and(|l| l.center.distance(door) <= LOT_WALK) && self.lot_takes(*id))
+            .filter_map(move |(id, _)| self.lot_option(id, door))
+    }
+
+    /// A free kerb slot `k` for `door`. `there`: the driver is looking at it
+    /// now, not planning on it from home.
+    pub(in crate::world) fn kerb_option(&self, k: KerbSlot, door: Vec2, there: bool) -> ParkOption {
+        let risk = if !self.kerb_allowed(k.segment) {
+            BANNED_RISK
+        } else if there {
+            0.0
+        } else {
+            KERB_FIND
+        };
+        ParkOption { place: ParkPlace::Kerb(k), walk: self.park_walk(k.pos, door), fee: 0.0, risk }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cheapest by drive, walk, fee and risk together, the first on a tie.
+    #[test]
+    fn the_cheapest_place_wins_whatever_kind_it_is() {
+        let kerb = |walk, risk| ParkOption { place: ParkPlace::Kerb(KerbSlot { segment: SegmentId(0), side: 0, slot: 0, pos: Vec2::ZERO, heading: 0.0 }), walk, fee: 0.0, risk };
+        let lot = |walk, fee| ParkOption { place: ParkPlace::Lot(BuildingId::default(), (SegmentId(0), Vec2::ZERO)), walk, fee, risk: 0.0 };
+        let pick = |o: &[(ParkOption, f32)], money_w| ParkOption::decide(o.iter().enumerate().map(|(i, (p, d))| (*p, *d, i)), money_w).map(|(_, i)| i);
+        let places = [(kerb(6.0, 3.0), 0.0), (lot(2.0, 5.0), 0.0), (lot(8.0, 0.5), 0.0)];
+        assert_eq!(pick(&places, 1.0), Some(1), "7 minutes against 9 and 8.5");
+        assert_eq!(pick(&places, 6.0), Some(0), "who counts every coin takes the kerb");
+        assert_eq!(pick(&[(kerb(6.0, 0.0), 4.0), (lot(2.0, 5.0), 0.0)], 1.0), Some(1), "the drive there counts");
+        assert_eq!(pick(&[(kerb(7.0, 0.0), 0.0), (lot(2.0, 5.0), 0.0)], 1.0), Some(0), "the first on a tie");
+        assert_eq!(pick(&[], 1.0), None);
+    }
+}

@@ -155,7 +155,7 @@ fn over_a_short_link_the_lane_the_next_turn_needs_is_reached_straight_on() {
     // The player's own arrows stand as they are set.
     let mut t2 = Traffic::default();
     t2.rebuild(&roads);
-    t2.set_lane_use(ap.segment, ap.node, Some(vec![LEFT, STRAIGHT])).expect("the player's arrows");
+    t2.set_lane_use(&roads, ap.segment, ap.node, Some(vec![LEFT, STRAIGHT])).expect("the player's arrows");
     assert_eq!(westbound_at_zero(&t2).arrows, vec![LEFT, STRAIGHT]);
 }
 

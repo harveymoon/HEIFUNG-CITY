@@ -86,12 +86,9 @@ impl World {
         // First arrival: the destination's own spaces.
         if matches!(errand, Errand::Trip | Errand::Deliver) {
             if let Some(b) = dest {
-                // [r8-parks] A park's visitors leave the car in its car park.
-                let b = self.park_car_park_for(b).unwrap_or(b);
-                // [r18-parking] Or the car park it keeps on the plot behind.
-                if let Some(at) = self.own_space_at(b) {
+                if let Some(at) = self.own_space_for(b) {
                     let kind = if Some(b) == home { ParkKind::Home } else { ParkKind::Building };
-                    let spot = if at == b { self.building_spot(kind, b) } else { self.car_park_spot(kind, at) };
+                    let spot = if self.vehicles.market.is_private(at) { self.car_park_spot(kind, at) } else { self.building_spot(kind, at) };
                     if let Some(spot) = spot {
                         self.finish_park(car_id, vid, spot, 0);
                         return;
@@ -105,7 +102,7 @@ impl World {
             _ => 0,
         };
         if let Errand::ToLot(b) = errand {
-            if self.lot_open(b) || self.spaces_to_let(b) > 0 {
+            if self.lot_takes(b) {
                 if let Some(spot) = self.building_spot(ParkKind::Lot, b) {
                     self.pay_lot(driver, b);
                     self.finish_park(car_id, vid, spot, tries);
@@ -182,7 +179,6 @@ impl World {
     /// [parking] The hunters passing an open gate (of `all`, the gate map)
     /// ahead of them turn in there.
     fn hunters_turn_in(&mut self, all: &std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>>) {
-        let is_open = |w: &World, b: BuildingId| w.lot_open(b) || w.spaces_to_let(b) > 0;
         // Only the lanes the hunters are on are asked which gates are open.
         let mut gates: std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>> = std::collections::HashMap::new();
         for c in self.traffic.cars.values() {
@@ -194,7 +190,7 @@ impl World {
                 continue;
             }
             if let Some(list) = all.get(&lane) {
-                let open: Vec<(BuildingId, f32, Vec2)> = list.iter().filter(|(b, _, _)| is_open(self, *b)).copied().collect();
+                let open: Vec<(BuildingId, f32, Vec2)> = list.iter().filter(|(b, _, _)| self.lot_takes(*b)).copied().collect();
                 if !open.is_empty() {
                     gates.insert(lane, open);
                 }
@@ -203,7 +199,7 @@ impl World {
         if gates.is_empty() {
             return;
         }
-        let hunting: Vec<(CarId, LaneId, f32, Errand, CitizenId, Vec2)> = self
+        let hunting: Vec<(CarId, LaneId, f32, Errand, CitizenId, Vec2, f32)> = self
             .traffic
             .cars
             .iter()
@@ -212,27 +208,29 @@ impl World {
             .map(|(id, c)| {
                 let last = *c.route.last().expect("route[idx] is there");
                 let end = self.traffic.net.lanes[last as usize].point_at(c.s_end).0;
-                (id, c.route[c.idx], c.s, c.errand, c.citizen, end)
+                let left = self.traffic.net.route_metres(&c.route[c.idx..], c.s, c.s_end, crate::traffic::LANE_CHANGE_COST);
+                (id, c.route[c.idx], c.s, c.errand, c.citizen, end, left)
             })
             .collect();
-        for (id, lane, s, errand, driver, end) in hunting {
+        for (id, lane, s, errand, driver, end, left) in hunting {
             let target = match self.citizens.get(driver).map(|c| &c.activity) {
                 Some(Activity::Driving { to: Some(b), .. }) => self.building_entrance(*b),
                 // [r26-movebugs] (PT31-17) A delivery: the owner's home.
                 _ => self.delivery_home(id).and_then(|b| self.building_entrance(b)),
             };
             let Some(target) = target else { continue };
-            let reach = LOT_WALK * 2.0;
+            // Ahead within sight and near enough the destination; the
+            // cheapest of them (`ParkOption::decide`). A driver making for
+            // a free kerb slot turns in only where that beats the slot.
             let money_w = self.money_weight(driver);
-            let pick = gates[&lane].iter().filter(|(b, gate_s, center)| {
-                let ahead = *gate_s - s;
-                let fee = self.parking_fee_at(*b) * money_w;
-                // Ahead within sight, near enough the destination, and (for
-                // a driver making for a free kerb) no further from it than
-                // that slot or not dear for this driver.
-                (3.0..LOT_SPOT_AHEAD).contains(&ahead) && center.distance(target) <= reach && (matches!(errand, Errand::Search { .. }) || center.distance(target) <= end.distance(target) + 40.0 || fee < 15.0)
-            }).min_by(|a, b| a.1.total_cmp(&b.1)).copied();
-            let Some((b, gate_s, _)) = pick else { continue };
+            let drive = 9.0 * self.config.traffic_seconds_per_tick;
+            let ahead = gates[&lane].iter().filter(|(_, gate_s, center)| (3.0..LOT_SPOT_AHEAD).contains(&(gate_s - s)) && center.distance(target) <= LOT_WALK);
+            let options: Vec<(ParkOption, f32, f32)> = ahead.filter_map(|&(b, gate_s, _)| Some((self.lot_option(b, target)?, (gate_s - s) / drive, gate_s))).collect();
+            let Some((o, gate_s)) = ParkOption::decide(options, money_w) else { continue };
+            let ParkPlace::Lot(b, _) = o.place else { continue };
+            if errand == Errand::ToKerb && o.cost(money_w, (gate_s - s) / drive) > self.park_walk(end, target) + left / drive {
+                continue;
+            }
             if self.traffic.follow(id, vec![lane], gate_s) {
                 self.traffic.cars[id].errand = Errand::ToLot(b);
             }
@@ -309,14 +307,15 @@ impl World {
                 }
             }
         }
-        // Candidates: the nearest free kerb slots and parking businesses,
-        // each costed as the driver sees it: the drive there (by the route
-        // it would really take, round the block if need be), the walk back
-        // and the fee.
-        let walk = self.config.walk_speed.max(0.1);
+        // Candidates: free kerb slots and car parks, each costed as the
+        // driver sees it (`ParkOption::cost`, as the ETA weighed them): the
+        // drive there (by the route it would really take, round the block if
+        // need be), the walk back and the fee.
         let drive = 9.0 * self.config.traffic_seconds_per_tick;
         let money_w = self.money_weight(driver);
-        let mut options: Vec<(f32, Vec<LaneId>, f32, Errand, Option<KerbSlot>)> = Vec::new();
+        // The place, the minutes' drive there, and the way (`None`: right here).
+        type Way = Option<(Vec<LaneId>, f32)>;
+        let mut options: Vec<(ParkOption, f32, Way)> = Vec::new();
         // [parking] How long this driver has been at it. A driver sent to a
         // kerb slot or a lot that was taken on arrival starts that leg at
         // one try again, so only the clock tells how long the hunt has run.
@@ -337,57 +336,52 @@ impl World {
         // driver stops looking and leaves the car wherever it can.
         let worn_out = hunted > HUNT_GIVE_UP;
         let reach = if desperate { KERB_WALK * 2.0 } else { KERB_WALK };
-        let mut slots: Vec<(KerbSlot, f32)> = if worn_out { Vec::new() } else { self.free_kerbs_near(target, reach, 5).into_iter().map(|k| (k, 0.0)).collect() };
-        if desperate && !worn_out {
-            slots.extend(self.free_illegal_slots_near(target, KERB_WALK, 3).into_iter().map(|k| (k, 12.0)));
-        }
-        for (k, risk) in slots {
-            let walk_min = k.pos.distance(target) / walk + risk;
-            if k.pos.distance(pos) < 14.0 {
-                // Right here: pull in.
-                options.push((walk_min, Vec::new(), 0.0, Errand::ToKerb, Some(k)));
-                continue;
-            }
-            let Some((goal, s_end, _)) = self.traffic.net.nearest_lane_on(k.segment, k.pos) else { continue };
-            let Some(route) = self.traffic.route_from_here(car_id, goal, s_end) else { continue };
-            let m = self.traffic.route_metres(car_id, &route, s_end);
-            options.push((walk_min + m / drive, route, s_end, Errand::ToKerb, None));
-        }
-        let mut lots: Vec<(f32, BuildingId, f32)> = self
-            .buildings
-            .iter()
-            // [r18-parking] And the spaces buildings let.
-            .filter(|(id, _)| self.lot_open(*id) || self.spaces_to_let(*id) > 0)
-            .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(target), id, self.parking_fee_at(id))))
-            // [parking] A driver who has been at it a while walks further
-            // from a lot, and a lot still beats leaving the car anywhere.
-            .filter(|(d, _, _)| *d <= if desperate { LOT_WALK * 2.0 } else { LOT_WALK })
-            .collect();
-        lots.sort_by(|a, b| a.0.total_cmp(&b.0));
         // [bridge-riders] Worn out, a driver no longer sets off for a lot
         // across town: that sent hunters who had given up (stuck in a
         // queue) off on another long drive, into the next queue, for hours.
-        if worn_out {
-            lots.clear();
+        if !worn_out {
+            let mut slots = self.free_kerbs_near(target, reach, 5);
+            if desperate {
+                slots.extend(self.free_illegal_slots_near(target, KERB_WALK, 3));
+            }
+            for k in slots {
+                let o = self.kerb_option(k, target, true);
+                if k.pos.distance(pos) < 14.0 {
+                    // Right here: pull in.
+                    options.push((o, 0.0, None));
+                    continue;
+                }
+                if let Some((way, m)) = self.way_to_park(car_id, (k.segment, k.pos)) {
+                    options.push((o, m / drive, Some(way)));
+                }
+            }
+            // [r18-parking] And the spaces buildings let. The cheapest three
+            // before the drive are worth a route.
+            let mut lots: Vec<ParkOption> = self.lots_near(target, None).collect();
+            lots.sort_by(|a, b| a.cost(money_w, 0.0).total_cmp(&b.cost(money_w, 0.0)));
+            for o in lots.into_iter().take(3) {
+                let ParkPlace::Lot(_, gate) = o.place else { continue };
+                if let Some((way, m)) = self.way_to_park(car_id, gate) {
+                    options.push((o, m / drive, Some(way)));
+                }
+            }
         }
-        for (d, b, fee) in lots.into_iter().take(3) {
-            let Some((seg, pt)) = self.truck_stop(b) else { continue };
-            let Some((goal, s_end, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { continue };
-            let Some(route) = self.traffic.route_from_here(car_id, goal, s_end) else { continue };
-            let m = self.traffic.route_metres(car_id, &route, s_end);
-            options.push((d / walk + m / drive + fee * money_w, route, s_end, Errand::ToLot(b), None));
-        }
-        let best = options.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, route, s_end, errand, here)) = best {
-            if let Some(k) = here {
+        match ParkOption::decide(options, money_w) {
+            Some((ParkOption { place: ParkPlace::Kerb(k), .. }, None)) => {
                 let spot = self.kerb_spot(k);
                 self.finish_park(car_id, vid, spot, tries);
                 return;
             }
-            if self.traffic.follow(car_id, route, s_end) {
-                self.traffic.cars[car_id].errand = errand;
-                return;
+            Some((o, Some((route, s_end)))) => {
+                if self.traffic.follow(car_id, route, s_end) {
+                    self.traffic.cars[car_id].errand = match o.place {
+                        ParkPlace::Kerb(_) => Errand::ToKerb,
+                        ParkPlace::Lot(b, _) => Errand::ToLot(b),
+                    };
+                    return;
+                }
             }
+            _ => {}
         }
         // Nothing free in sight (or no way to it from here: lanes never
         // lead back onto the one the car is on): drive round the block
@@ -462,6 +456,16 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The way car `car_id` would take from where it is to a place to park
+    /// beside street `to.0` (the route, where it ends on its last lane), and
+    /// the metres it is.
+    fn way_to_park(&self, car_id: CarId, to: (SegmentId, Vec2)) -> Option<((Vec<LaneId>, f32), f32)> {
+        let (goal, s_end, _) = self.traffic.net.nearest_lane_on(to.0, to.1)?;
+        let route = self.traffic.route_from_here(car_id, goal, s_end)?;
+        let m = self.traffic.route_metres(car_id, &route, s_end);
+        Some(((route, s_end), m))
     }
 
     /// [parking] Drive round the block towards some street near `target`.

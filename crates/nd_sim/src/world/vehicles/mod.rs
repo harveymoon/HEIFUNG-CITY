@@ -25,14 +25,9 @@ impl World {
         if let Some(r) = self.assigned_role(id) {
             return r;
         }
-        if c.bus.is_some() {
-            return VehicleRole::Bus;
-        }
-        if c.cargo.is_some() {
-            return VehicleRole::Lorry;
-        }
-        if !c.role.is_unset() {
-            return c.role;
+        let own = c.own_role();
+        if !own.is_unset() {
+            return own;
         }
         match c.errand {
             Errand::Haul { .. } | Errand::Return(_) => VehicleRole::Van,

@@ -1276,7 +1276,7 @@ Reply: `intersection` {`at`, `junction` (false for a lone crosswalk), `node`, `r
 set_by_player, `set_by_paths` [r26-lanepaths], left_forbidden, [r23-roads] `priority` (the player's setting: auto, priority, give_way, stop), `control` (what applies: open, major, giveway, stop), left_possible, queued, lane_ends [{end, dir, moves [{move (L, S, R or U), allowed, exit (approach index), exit_street, uturn, path_on}]}]}], `phases` [{index, approaches, green_s,
 running}], `crossings` [{index, mid, ends, upgrade, signalised, kind, button_light, footbridge
 {walkway, stair_feet, width}, crosswalk_kept, crosswalk_removed, ramp, shut, belongs_to}], `footbridges` (in the city), `button_presses_total`}, `done` (what
-was changed) and `editor_open`. Everything is saved with the city (`Traffic::junction_rules`,
+was changed) and `editor_open`. Everything is saved with the city (`Traffic::junctions`,
 `World::crosswalks`, serde defaults) and found again by position after the roads are rebuilt.
 [r4-edge-bridges] A crossing upgrade at a junction (footbridge, push button, removed crosswalk)
 belongs to that junction: `belongs_to` {`junction` [x,y], `streets` (the names meeting there),

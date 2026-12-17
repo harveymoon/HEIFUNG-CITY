@@ -11,8 +11,8 @@
 //! connector's exit street is on (a U-turn also needs the junction's
 //! signals, as before). The painted arrows follow from the paths that are
 //! on. An exit no lane has a path to is banned from that approach; it is
-//! never handed to another lane. Paths are saved with the player's lane
-//! rule (`LaneUseRule::paths`, by the direction each exit street leaves
+//! never handed to another lane. Paths are saved with the junction's
+//! settings (`LaneMoves::Paths`, by the direction each exit street leaves
 //! the junction) and found again after a rebuild; saves from before keep
 //! their arrows exactly as they were.
 //!
@@ -23,6 +23,7 @@
 //! same order (`arrows_cross`).
 
 use super::*;
+use crate::junctions::LaneMoves;
 
 /// One path out of a lane arriving at a junction: into one exit street.
 #[derive(Clone, Debug)]
@@ -146,6 +147,20 @@ impl LaneNetwork {
         (0..n).map(|k| self.lane_paths(ai, k).into_iter().filter(|p| p.on).map(|p| p.exit).collect()).collect()
     }
 
+    /// [r38-traffic] The junction's shape offers a left into another street
+    /// from approach `ai` at all (permitted or not). A U-turn alone is no
+    /// left: where there is no street to the left, nothing can be banned.
+    pub fn left_possible(&self, ai: usize) -> bool {
+        self.approach_exits(ai).iter().any(|&(_, uturn, turn)| !uturn && turn < 0)
+    }
+
+    /// [r38-traffic] No one may turn left from approach `ai`, though the
+    /// junction offers it: no lane has a left path on (U-turns aside). The one
+    /// answer, whether a ban, arrows or paths closed it.
+    pub fn lefts_closed(&self, ai: usize) -> bool {
+        self.left_possible(ai) && (0..self.approaches[ai].lanes.len()).all(|k| self.lane_paths(ai, k).iter().all(|p| !p.on || p.uturn || p.turn >= 0))
+    }
+
     /// The first two lanes (left one first) of approach `ai` whose `paths`
     /// would cross.
     pub fn paths_cross(&self, ai: usize, paths: &[Vec<SegmentId>]) -> Option<(usize, usize)> {
@@ -225,7 +240,7 @@ impl Traffic {
             return Err("a roundabout's lanes follow the ring".into());
         }
         let Some(paths) = paths else {
-            return self.set_lane_use(segment, node, None);
+            return self.set_lane_use(roads, segment, node, None);
         };
         let n = self.net.approaches[ai].lanes.len();
         if paths.len() != n {
@@ -248,15 +263,12 @@ impl Traffic {
             p.sort();
             p.dedup();
         }
-        self.lane_use.retain(|r| !(r.segment == segment && r.node == node));
         let dirs: Vec<Vec<Vec2>> = paths.iter().map(|p| p.iter().map(|&s| exit_dir(roads, s, node)).collect()).collect();
         let exits: Vec<Vec2> = self.net.approach_exits(ai).into_iter().map(|(s, ..)| exit_dir(roads, s, node)).collect();
         self.net.approaches[ai].fixed = true;
         self.net.approaches[ai].paths = Some(paths);
         self.net.apply_paths(ai);
-        let arrows = self.net.approaches[ai].arrows.clone();
-        let (at, away) = (roads.node(node).pos, exit_dir(roads, segment, node));
-        self.lane_use.push(LaneUseRule { segment, node, arrows, at: Some(at), away: Some(away), paths: Some(dirs), exits: Some(exits) });
+        self.store_lanes(roads, ai, Some(LaneMoves::Paths { paths: dirs, exits: Some(exits) }));
         self.replan_forbidden_turns();
         Ok(())
     }

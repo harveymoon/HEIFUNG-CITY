@@ -188,6 +188,168 @@ pub fn clip_half_plane(poly: &[Vec2], at: Vec2, keep: Vec2) -> Vec<Vec2> {
     out
 }
 
+// ── fitting shapes on a lot ([r38-traffic] from nd_procgen's parts) ────────
+
+/// Keep a lot-local polygon inside the parcel. A polygon whose center is off
+/// the lot (odd lots are triangles and slivers, and generators lay things out
+/// in the lot's bounding box) is first moved onto it, then the polygon is
+/// scaled about its center until every vertex, and three points along every
+/// edge, is inside. The edge points matter on concave lots, where an edge
+/// between two inside vertices can still cut across a notch.
+pub fn fit_inside(lot: &[Vec2], poly: &[Vec2]) -> Vec<Vec2> {
+    let mut p = poly.to_vec();
+    if p.len() < 3 {
+        return p;
+    }
+    let anchor = interior_anchor(lot);
+    let center = polygon_centroid(&p);
+    if !point_in_polygon(center, lot) {
+        p = shift_poly(&p, anchor - center);
+    }
+    for _ in 0..30 {
+        if poly_inside(lot, &p) {
+            break;
+        }
+        // Shrink, and edge towards the deep interior: a polygon centered a
+        // hand's breadth inside a slanted edge never fits by shrinking alone.
+        p = scale_poly(&p, 0.9);
+        let d = anchor - polygon_centroid(&p);
+        p = shift_poly(&p, d * 0.15);
+    }
+    p
+}
+
+/// Whether a lot-local polygon lies on the parcel: its vertices and points
+/// every metre and a half along each edge, close enough that a diagonal lot
+/// edge cannot slip between two samples by more than a few centimetres.
+pub fn poly_inside(lot: &[Vec2], poly: &[Vec2]) -> bool {
+    let n = poly.len();
+    (0..n).all(|i| {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let steps = (a.distance(b) / 1.5).ceil().max(1.0) as i32;
+        (0..steps).all(|k| point_in_polygon(a.lerp(b, k as f32 / steps as f32), lot))
+    })
+}
+
+/// Drop consecutive vertices closer than `eps`. Lot outlines from the
+/// zoner sometimes repeat a vertex, which gives offset_poly a zero-length
+/// edge and a mitre pointing nowhere.
+pub fn clean_poly(poly: &[Vec2], eps: f32) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = Vec::with_capacity(poly.len());
+    for p in poly {
+        if out.last().is_none_or(|q| q.distance(*p) > eps) {
+            out.push(*p);
+        }
+    }
+    while out.len() > 1 && out[0].distance(out[out.len() - 1]) <= eps {
+        out.pop();
+    }
+    out
+}
+
+/// A point well inside a polygon: the centroid when it is inside, else the
+/// deepest point among samples between the centroid and the edge midpoints.
+pub fn interior_anchor(poly: &[Vec2]) -> Vec2 {
+    let c = polygon_centroid(poly);
+    if point_in_polygon(c, poly) {
+        return c;
+    }
+    let n = poly.len();
+    let mut best = (f32::MIN, c);
+    for i in 0..n {
+        let m = (poly[i] + poly[(i + 1) % n]) * 0.5;
+        for k in 1..8 {
+            let t = k as f32 / 8.0;
+            let p = m.lerp(c, t);
+            if point_in_polygon(p, poly) {
+                let d = distance_to_outline(p, poly);
+                if d > best.0 {
+                    best = (d, p);
+                }
+            }
+        }
+    }
+    best.1
+}
+
+/// `poly` scaled by `k` about its centroid.
+fn scale_poly(poly: &[Vec2], k: f32) -> Vec<Vec2> {
+    let c = polygon_centroid(poly);
+    poly.iter().map(|p| c + (*p - c) * k).collect()
+}
+
+fn shift_poly(poly: &[Vec2], d: Vec2) -> Vec<Vec2> {
+    poly.iter().map(|p| *p + d).collect()
+}
+
+/// The corners of the box `(lo, hi)`, counter-clockwise.
+pub fn box_poly((lo, hi): (Vec2, Vec2)) -> Vec<Vec2> {
+    vec![lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
+}
+
+/// The largest version of a wanted box `(lo, hi)` that stands on the
+/// outline `lot`: shrunk about its center and nudged inward (see
+/// [`fit_inside`]); `None` when less than `min` across is left.
+pub fn fit_rect(lot: &[Vec2], r: (Vec2, Vec2), min: f32) -> Option<(Vec2, Vec2)> {
+    let small = |(lo, hi): (Vec2, Vec2)| hi.x - lo.x < min || hi.y - lo.y < min;
+    if small(r) {
+        return None;
+    }
+    if poly_inside(lot, &box_poly(r)) {
+        return Some(r);
+    }
+    // Lots are cut by slanted streets: first trim the sides to the span the
+    // parcel has across the rectangle's whole depth, then the ends to its
+    // span along the width, keeping as much as possible.
+    let mut t = r;
+    if let Some((lo, hi)) = common_span(lot, t.0.y, t.1.y, false) {
+        (t.0.x, t.1.x) = (t.0.x.max(lo + 0.05), t.1.x.min(hi - 0.05));
+    }
+    if t.1.x > t.0.x {
+        if let Some((lo, hi)) = common_span(lot, t.0.x, t.1.x, true) {
+            (t.0.y, t.1.y) = (t.0.y.max(lo + 0.05), t.1.y.min(hi - 0.05));
+        }
+    }
+    if !small(t) && poly_inside(lot, &box_poly(t)) {
+        return Some(t);
+    }
+    let p = fit_inside(lot, &box_poly(r));
+    let out = bounds(&p);
+    (poly_inside(lot, &p) && !small(out)).then_some(out)
+}
+
+/// The interval of `u` a polygon covers on every line `v = x` for `x`
+/// between `a` and `b` (with `vertical`, the interval of `v` on every line
+/// `u = x`): the intersection of the spans of lines sampled a meter apart.
+/// Treats the polygon as convex along each line (outermost crossings).
+pub fn common_span(poly: &[Vec2], a: f32, b: f32, vertical: bool) -> Option<(f32, f32)> {
+    let n = poly.len();
+    let steps = ((b - a) / 1.0).ceil().max(1.0) as i32;
+    let (mut lo, mut hi) = (f32::MIN, f32::MAX);
+    for k in 0..=steps {
+        let x = a + (b - a) * k as f32 / steps as f32;
+        let (mut s0, mut s1) = (f32::MAX, f32::MIN);
+        for i in 0..n {
+            let (p, q) = (poly[i], poly[(i + 1) % n]);
+            // Line `y = x` (or `u = x` when vertical) against the edge.
+            let (pa, qa, pb, qb) = if vertical { (p.x, q.x, p.y, q.y) } else { (p.y, q.y, p.x, q.x) };
+            if (pa - x) * (qa - x) > 0.0 || (pa - qa).abs() < 1e-6 {
+                continue;
+            }
+            let t = (x - pa) / (qa - pa);
+            let c = pb + (qb - pb) * t;
+            s0 = s0.min(c);
+            s1 = s1.max(c);
+        }
+        if s0 > s1 {
+            return None;
+        }
+        lo = lo.max(s0);
+        hi = hi.min(s1);
+    }
+    (hi > lo).then_some((lo, hi))
+}
+
 /// Axis-aligned bounds `(lo, hi)` of a point set. An empty set gives an
 /// inverted box (`lo` is `MAX`, `hi` is `MIN`), which overlaps nothing.
 pub fn bounds(pts: &[Vec2]) -> (Vec2, Vec2) {

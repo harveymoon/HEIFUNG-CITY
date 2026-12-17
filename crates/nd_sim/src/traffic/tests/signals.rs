@@ -65,16 +65,16 @@ fn lane_arrows_default_from_demand_and_can_be_set() {
     assert_eq!(&route[..2], &[inner, outer]);
 
     // The player makes it left-and-straight plus right only.
-    assert!(t.set_lane_use(west, node, Some(vec![LEFT, LEFT])).is_err(), "nothing would go straight or right");
-    assert!(t.set_lane_use(west, node, Some(vec![LEFT])).is_err(), "two lanes need two arrows");
-    t.set_lane_use(west, node, Some(vec![LEFT | STRAIGHT, RIGHT])).unwrap();
+    assert!(t.set_lane_use(&roads, west, node, Some(vec![LEFT, LEFT])).is_err(), "nothing would go straight or right");
+    assert!(t.set_lane_use(&roads, west, node, Some(vec![LEFT])).is_err(), "two lanes need two arrows");
+    t.set_lane_use(&roads, west, node, Some(vec![LEFT | STRAIGHT, RIGHT])).unwrap();
     let permitted = |l: LaneId| t.net.lanes[l as usize].next.iter().filter(|&&c| t.net.lanes[c as usize].permitted).map(|&c| t.net.lanes[c as usize].turn).collect::<Vec<i8>>();
     assert_eq!(permitted(outer), vec![1]);
     assert!(permitted(inner).contains(&0) && permitted(inner).contains(&-1));
     // It survives a rebuild of the network and can be cleared.
     t.rebuild(&roads);
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT | STRAIGHT);
-    t.set_lane_use(west, node, None).unwrap();
+    t.set_lane_use(&roads, west, node, None).unwrap();
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT);
 
     // Demand: a quiet left shares its lane with straight traffic, a

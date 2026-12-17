@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::world::test_util::TestCity;
-use crate::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode};
+use crate::junctions::{CrossingUpgrade, JunctionSettings, LeftArrow, SignalMode};
 use crate::pillars::PILLAR_RADIUS;
 use crate::traffic::{LaneKind, LEFT, RIGHT, STRAIGHT};
 use crate::world::test_util::{rect as square, run};
@@ -231,7 +231,7 @@ fn pillars_and_intersection_settings_survive_save_and_load() {
     let text = w.to_ron().unwrap();
     let w2 = World::from_ron(&text).unwrap();
     assert_eq!(w2.pillars, pillars);
-    assert_eq!(w2.traffic.junction_rules, vec![rule]);
+    assert_eq!(w2.traffic.junctions, vec![rule]);
     assert_eq!(w2.crosswalks.rules.len(), 1);
     assert_eq!(w2.walk.footbridges.len(), 1, "the footbridge is back on the walk graph");
     let k2 = w2.junction_at(Vec2::ZERO, 2.0).unwrap();
@@ -395,9 +395,9 @@ fn signal_timing_edits_change_the_phases() {
     assert!(!w.traffic.net.intersections[k].signalized);
     assert!(w.traffic.net.lanes.iter().all(|l| l.green), "every light green (none) at an unsignalised junction");
     // Back to auto.
-    w.set_junction_rule(JunctionRule::new(rule.at)).unwrap();
+    w.set_junction_rule(JunctionSettings::new(rule.at)).unwrap();
     assert!(w.traffic.net.intersections[k].signalized);
-    assert!(w.traffic.junction_rules.is_empty());
+    assert!(w.traffic.junctions.is_empty());
 }
 
 /// A long street with a mid-block zebra and lots to walk between.
@@ -573,12 +573,12 @@ fn a_save_from_before_the_tools_loads() {
         out
     }
     let mut old = text.clone();
-    for key in ["pillars", "junction_rules", "crosswalks", "button_presses_total", "button_reds_total"] {
+    for key in ["pillars", "junctions", "crosswalks", "button_presses_total", "button_reds_total"] {
         old = drop_field(&old, key);
     }
-    assert!(!old.contains("junction_rules") && !old.contains("crosswalks"), "the fields were dropped");
+    assert!(!old.contains("junctions") && !old.contains("crosswalks"), "the fields were dropped");
     let w2 = World::from_ron(&old).expect("an old save loads");
-    assert!(w2.pillars.is_empty() && w2.traffic.junction_rules.is_empty() && w2.crosswalks.rules.is_empty());
+    assert!(w2.pillars.is_empty() && w2.traffic.junctions.is_empty() && w2.crosswalks.rules.is_empty());
     assert_eq!(w2.roads.alive_segments().count(), w.roads.alive_segments().count());
 }
 
@@ -898,4 +898,37 @@ fn walkers_hold_back_for_a_driver_the_zebra_itself_holds() {
     let walker = crate::pedestrians::Walker { caution: 0.5, ..Default::default() };
     let since = w.clock.tick - crate::crossing_rule::JAM_WALK_THROUGH_TICKS;
     assert_eq!(w.may_cross(id, &walker, cr, since, false), None, "the zebra holds the driver: the walkers coming up let it go");
+}
+
+/// [r38-traffic] The lights are stepped only at junctions with signals, so
+/// one whose signals the player took off shows green everywhere, at once and
+/// after the roads are laid again; the others' red clocks run.
+#[test]
+fn a_junction_without_signals_is_green_after_a_rebuild() {
+    let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(600.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    w.add_road(&[Vec2::new(300.0, -300.0), Vec2::new(300.0, 300.0)], 1, 1);
+    // (connectors red, red with no clock) at the junction at `at`.
+    let red = |w: &World, at: Vec2| {
+        let k = w.junction_at(at, 2.0).expect("a junction");
+        let inter = &w.traffic.net.intersections[k];
+        let on: Vec<_> = inter.connectors.iter().map(|&(l, _)| &w.traffic.net.lanes[l as usize]).filter(|l| !l.green).collect();
+        (on.len(), on.iter().filter(|l| l.red_for <= 0.0).count())
+    };
+    let (off, lit) = (Vec2::ZERO, Vec2::new(300.0, 0.0));
+    w.tick(&mut crate::mind::IdleMind);
+    assert!(red(&w, off).0 > 0 && red(&w, lit).0 > 0, "both have signals");
+    let mut rule = w.junction_view(w.junction_at(off, 2.0).unwrap()).rule;
+    rule.signal = crate::junctions::SignalMode::Unsignalised;
+    w.set_junction_rule(rule).unwrap();
+    assert_eq!(red(&w, off), (0, 0));
+    w.add_road(&[Vec2::new(150.0, 0.0), Vec2::new(150.0, 250.0)], 1, 1);
+    assert_eq!(red(&w, off), (0, 0), "laid again");
+    for _ in 0..3 {
+        w.tick(&mut crate::mind::IdleMind);
+        assert_eq!(red(&w, off), (0, 0));
+        let (n, no_clock) = red(&w, lit);
+        assert!(n > 0 && no_clock == 0, "{n} red, {no_clock} without a clock");
+    }
 }

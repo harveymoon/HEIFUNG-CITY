@@ -253,7 +253,7 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nd_sim::junctions::{JunctionRule, SignalMode};
+    use nd_sim::junctions::{JunctionSettings, SignalMode};
     use nd_sim::traffic::Traffic;
 
     /// A 2+2 avenue crossing a 1+1 street, without signals: the street's
@@ -266,7 +266,7 @@ mod tests {
         roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
         let mut t = Traffic::default();
         t.rebuild(&roads);
-        t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) });
+        t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, ..JunctionSettings::new(Vec2::ZERO) });
         let signs = priority_signs(&roads, &t.net);
         assert_eq!(signs.len(), 2, "{signs:?}");
         for s in &signs {
@@ -277,7 +277,7 @@ mod tests {
             assert!((s.pole - s.line_mid).dot(right) > roads.segment(s.seg).half_width() - LANE_WIDTH);
             assert!(s.pole.length() < 20.0 && s.cross_dir.x.abs() > 0.9);
         }
-        t.set_junction_rule(&roads, JunctionRule { signal: SignalMode::Unsignalised, all_way_stop: true, ..JunctionRule::new(Vec2::ZERO) });
+        t.set_junction_rule(&roads, JunctionSettings { signal: SignalMode::Unsignalised, all_way_stop: true, ..JunctionSettings::new(Vec2::ZERO) });
         let signs = priority_signs(&roads, &t.net);
         assert_eq!(signs.len(), 4);
         assert!(signs.iter().all(|s| s.control == Control::Stop));
