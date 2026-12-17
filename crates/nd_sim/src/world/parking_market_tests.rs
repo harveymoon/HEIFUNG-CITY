@@ -317,3 +317,50 @@ fn an_alley_tried_off_the_tick_is_cut_as_if_tried_at_once() {
         assert!(moved.vehicles.market.missed_at.contains_key(&shop));
     }
 }
+
+/// A shop of the town with a lot of its own (`spaces`, `used` of them
+/// taken), cut into a strip mall's units, one let to a bakery: the host and
+/// the bakery.
+fn host_and_tenant(w: &mut World, spaces: u16, used: u16) -> (BuildingId, BuildingId) {
+    let host = w.buildings.iter().filter(|(_, b)| b.business().is_some() && !b.is_parking() && !b.is_special() && !b.is_tenant() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).next().expect("a shop");
+    let b = &mut w.buildings[host];
+    b.units = super::malls::mall_layout(crate::estate::Form::StripMall, 1, 40.0, 500.0);
+    b.plot.form = Some(crate::estate::Form::StripMall);
+    super::tenants::assign_main(b, false, 0);
+    b.parking_capacity = spaces;
+    b.parking_used = used;
+    let i = b.units.iter().position(|u| u.vacant()).expect("a unit to let");
+    let shop = w.open_tenant(host, i, crate::Business::new(crate::BusinessKind::Bakery, 3), None).expect("opens");
+    (host, shop)
+}
+
+/// [r39-cars] A business renting a unit has no spaces on its own books: its
+/// shoppers and staff park in its building's lot free, as the main shop's
+/// do, and the plan before setting off says the same as the door. On
+/// Harvey's big city 16 of the 221 who drove to a mall's rented shop stood
+/// in its lot, the rest at curbs and in paid lots around it.
+#[test]
+fn a_tenants_people_park_in_the_buildings_own_lot() {
+    let mut w = town();
+    let (host, shop) = host_and_tenant(&mut w, 6, 0);
+    let id = w.citizens.iter().filter(|(_, c)| c.can_work() && c.home.is_some()).map(|(id, _)| id).next().expect("a driver");
+    let door = w.building_entrance(shop).unwrap();
+    let plan = w.plan_parking(id, shop, door, true, None).expect("a plan");
+    let hosts = w.plan_parking(id, host, w.building_entrance(host).unwrap(), true, None).unwrap();
+    assert!(plan.lot.is_none() && plan.fee == 0.0, "planned in the building's own lot, free");
+    assert_eq!(plan.minutes, hosts.minutes, "as long as for the main shop");
+    // At the door.
+    if let Some(v) = w.citizens[id].car {
+        w.drop_car(v, crate::vehicle::CarEvent::Sold);
+    }
+    let vid = w.give_car_parked(id, Vec2::new(-200.0, 0.0));
+    let car = w.drive_from_spot(vid, plan.stop.0, plan.stop.1, id, crate::vehicle::Errand::Trip).expect("on the road");
+    w.citizens[id].activity = Activity::Driving { car, to: Some(shop), purpose: Purpose::Work };
+    assert!(w.errand_arrived(car));
+    let spot = w.vehicles.cars[vid].spot().expect("parked");
+    assert_eq!((spot.kind, spot.building), (crate::vehicle::ParkKind::Building, Some(host)));
+    // Full: no space there, for the tenant's people or the main shop's.
+    w.buildings[host].parking_used = w.buildings[host].parking_capacity;
+    assert_eq!(w.own_space_at(shop), None);
+    assert_eq!(w.own_space_at(host), None);
+}

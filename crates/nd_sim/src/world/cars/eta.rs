@@ -79,7 +79,7 @@ impl World {
         let lot = self.building_lot(target)?;
         let stop = (lot.car_segment?, lot.car_point);
         if let Some(at) = self.own_space_for(target) {
-            let from = if at == target { door } else { self.building_lot(at).map_or(door, |l| l.center) };
+            let from = if at == self.host_of(target) { door } else { self.building_lot(at).map_or(door, |l| l.center) };
             return Some(ParkPlan { stop, lot: None, minutes: PARK_MINUTES + self.park_walk(from, door), fee: 0.0 });
         }
         // The kerb first: it wins a tie. (The drive to each is the rest of
