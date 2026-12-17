@@ -22,7 +22,7 @@ impl Traffic {
         let lane = route[0];
         let (pos, dir) = self.net.lanes[lane as usize].point_at(s_start);
         let heading = dir.y.atan2(dir.x);
-        let id = self.cars.insert(Car { citizen, cargo, route, idx: 0, s: s_start, s_end, v: 0.0, pos, heading, prev_pos: pos, prev_heading: heading, color, age: 0.0, bus: None, hold: 0.0, lateral: 0.0, stalled: 0.0, wait: Wait::Free, reason: StopReason::Moving, cooldown: 0.0, entering: false, blocked_by: None, replans: 0, avoided: Vec::new(), passing: false, turn_wait: 0.0, yielded: 0.0, siren: false, model: Default::default(), owned: None, role, errand: Default::default(), drive: DriveState::default(), toll_booth: 0, toll_paid: false, occupants: Vec::new(), glide_from: 0.0, glide_len: 0.0, glide_done: 0.0, stranded: false, bay: false });
+        let id = self.cars.insert(Car { citizen, cargo, route, idx: 0, s: s_start, s_end, v: 0.0, pos, heading, prev_pos: pos, prev_heading: heading, color, age: 0.0, bus: None, hold: 0.0, lateral: 0.0, stalled: 0.0, wait: Wait::Free, reason: StopReason::Moving, cooldown: 0.0, entering: false, blocked_by: None, replans: 0, avoided: Vec::new(), passing: false, turn_wait: 0.0, yielded: 0.0, siren: false, model: Default::default(), owned: None, role, errand: Default::default(), drive: DriveState::default(), toll_booth: 0, toll_paid: false, occupants: Vec::new(), glide_from: 0.0, glide_len: 0.0, glide_done: 0.0, stranded: false, bay: false, unit: None });
         // [r15-freight] (photo 2026-11-20 F2) Setting off from the kerb
         // where others already wait to pull out (lorries sent off from one
         // depot's gate, cars from one door): behind them, never on top of
@@ -237,13 +237,13 @@ impl Traffic {
     /// where it is (a lane too short for all of them).
     pub(super) fn kerb_room(&self, lane: LaneId, id: CarId) -> f32 {
         const GAP: f32 = 1.0;
-        let (s, len) = (self.cars[id].s, self.cars[id].kerb_length());
+        let (s, len) = (self.cars[id].s, self.cars[id].length());
         let lane_len = self.net.lanes[lane as usize].length;
         let mut taken: Vec<(f32, f32)> = self
             .cars
             .iter()
             .filter(|&(o, c)| o != id && c.entering && !c.bay && c.route.get(c.idx) == Some(&lane))
-            .map(|(_, c)| (c.s - c.kerb_length(), c.s))
+            .map(|(_, c)| (c.s - c.length(), c.s))
             .collect();
         if taken.is_empty() {
             return s;

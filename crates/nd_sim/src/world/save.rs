@@ -347,6 +347,11 @@ impl World {
         // [services] Which car is which unit's is not saved: without it the
         // first unit car to arrive after a load went unclaimed.
         self.services.by_car = self.services.units.iter().filter_map(|(id, u)| u.car.map(|c| (c, id))).collect();
+        for u in self.services.units.values() {
+            if let Some(c) = u.car.and_then(|c| self.traffic.cars.get_mut(c)) {
+                c.unit = Some(u.kind);
+            }
+        }
         crate::prof!("al_refresh_legs", self.transit.refresh_legs(&self.traffic.net));
         // Trains are not saved: their riders are set down.
         let on_trains: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::OnTrain { .. })).map(|(id, _)| id).collect();

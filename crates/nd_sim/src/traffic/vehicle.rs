@@ -138,6 +138,10 @@ pub struct Car {
     /// bay; it takes no room at the kerb).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bay: bool,
+    /// [r39-cars] The emergency unit this car is, for its length. Not
+    /// saved: the unit knows its car (`World::unit_on_road`).
+    #[serde(skip)]
+    pub unit: Option<crate::services::UnitKind>,
     /// [passengers] Everyone riding along besides the driver (`citizen`),
     /// kept by `World::step_passengers`.
     #[serde(default)]
@@ -323,25 +327,18 @@ impl Car {
         t
     }
 
+    /// The room it takes on the road and at the curb, bumper to bumper, as
+    /// long as it is drawn: a unit of the emergency services by its kind
+    /// (`UnitKind::length`), a bus or any other by its body
+    /// (`vehicle::road_length`).
     pub fn length(&self) -> f32 {
-        if self.bus.is_some() {
-            // [sc-vehicles] An articulated bus is 18 m, not a 12 m one's.
-            if self.model.body.is_bus() { crate::vehicle::road_length(self.model.body, 0).unwrap_or(BUS_LENGTH) } else { BUS_LENGTH }
-        } else {
-            // [r15-freight] A lorry takes its own length on the road (a
-            // private van keeps a car's: it parks in a car's space).
-            if self.owned.is_some() { CAR_LENGTH } else { crate::vehicle::road_length(self.model.body, self.model.boxed).unwrap_or(CAR_LENGTH) }
+        if let Some(k) = self.unit {
+            return k.length();
         }
-    }
-
-    /// [r8] The room it takes standing at the kerb in a queue: a container
-    /// rig as long as it is drawn (a forty-foot chassis is long), else its
-    /// length on the road.
-    pub fn kerb_length(&self) -> f32 {
-        match self.model.body {
-            crate::vehicle::BodyType::Semi => crate::vehicle::semi_length(self.model.boxed),
-            _ => self.length(),
+        if self.bus.is_some() && !self.model.body.is_bus() {
+            return BUS_LENGTH;
         }
+        crate::vehicle::road_length(self.model.body, self.model.boxed)
     }
 
     /// Desired speed on a lane with this limit.

@@ -521,12 +521,27 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
 
 // ── units as things to click ───────────────────────────────────────────────
 
-/// Where a unit is drawn this frame: on the road (its car), or standing
-/// (on scene, on a beat). `None` while it is in its station.
+/// [r39-cars] How far ahead of its body's middle a unit's mesh has its origin
+/// (m): the meshes are built round the cab's wheels, not their middle
+/// (`render::emergency::make_assets`).
+fn mesh_origin(k: UnitKind) -> f32 {
+    match k {
+        UnitKind::FireEngine => 1.1,
+        UnitKind::PoliceCar => 0.0,
+        UnitKind::Ambulance => 0.55,
+    }
+}
+
+/// Where a unit is drawn this frame: on the road (its car, its bumpers where
+/// the traffic has them), or standing (on scene, on a beat). `None` while it
+/// is in its station.
 pub fn unit_pose(w: &World, uid: UnitId, frac: f32) -> Option<(SVec2, f32)> {
     let u = w.services.units.get(uid)?;
     match u.car.and_then(|c| w.traffic.cars.get(c)) {
-        Some(car) => Some(car.body_pose_at(frac)),
+        Some(car) => {
+            let (p, h) = car.body_pose_at(frac);
+            Some((p + SVec2::new(h.cos(), h.sin()) * mesh_origin(u.kind), h))
+        }
         None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos, u.heading)),
         None => None,
     }
@@ -534,11 +549,12 @@ pub fn unit_pose(w: &World, uid: UnitId, frac: f32) -> Option<(SVec2, f32)> {
 
 /// Half length and half width of a unit's body.
 fn half_size(k: UnitKind) -> (f32, f32) {
-    match k {
-        UnitKind::FireEngine => (4.0, 1.4),
-        UnitKind::PoliceCar => (2.3, 1.0),
-        UnitKind::Ambulance => (2.9, 1.2),
-    }
+    let width = match k {
+        UnitKind::FireEngine => 1.4,
+        UnitKind::PoliceCar => 1.0,
+        UnitKind::Ambulance => 1.2,
+    };
+    (k.length() * 0.5, width)
 }
 
 /// The unit standing (not driving) under `p`, by its body's outline plus a
@@ -551,8 +567,8 @@ pub fn pick_standing(w: &World, p: SVec2) -> Option<(f32, UnitId)> {
         .filter(|(_, u)| u.car.is_none() && matches!(u.state, UnitState::OnScene | UnitState::Patrol))
         .filter_map(|(id, u)| {
             let (hl, hw) = half_size(u.kind);
-            let d = p - u.pos;
             let fwd = SVec2::new(u.heading.cos(), u.heading.sin());
+            let d = p - (u.pos - fwd * mesh_origin(u.kind));
             let (a, b) = (d.dot(fwd).abs(), d.perp_dot(fwd).abs());
             (a < hl + 1.0 && b < hw + 1.0).then_some((d.length(), id))
         })

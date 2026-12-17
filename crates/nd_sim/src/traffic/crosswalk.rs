@@ -294,7 +294,7 @@ impl Traffic {
                 for &cid in &l.cars {
                     // [r5-fixes] A stale id is skipped, never a panic.
                     let Some(c) = self.cars.get(cid) else { continue };
-                    if c.s > h.s + 0.3 && c.s < h.s + h.depth + CAR_LENGTH * 0.5 && c.v > CONFLICT_SPEED && !c.crashed() {
+                    if c.s > h.s + 0.3 && c.s < h.s + h.depth + c.length() * 0.5 && c.v > CONFLICT_SPEED && !c.crashed() {
                         found.push((cid, h.crossing, c.v));
                     }
                 }
@@ -353,7 +353,7 @@ impl Traffic {
         let Some(l) = self.net.lanes.get(lane as usize) else { return best };
         for &cid in &l.cars {
             let Some(c) = self.cars.get(cid) else { continue };
-            if c.v < min_v || c.s > s + depth + CAR_LENGTH {
+            if c.v < min_v || c.s > s + depth + c.length() {
                 continue;
             }
             let t = if c.s >= s - 0.3 { 0.0 } else { (s - c.s) / c.v };

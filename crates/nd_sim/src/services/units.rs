@@ -31,6 +31,17 @@ impl UnitKind {
         }
     }
 
+    /// [r39-cars] Bumper to bumper, as it is drawn: a ladder truck 10 m, a
+    /// patrol car 4.8 m, a box ambulance 6.7 m. A line of them kept a car's
+    /// 4.5 m and was drawn one inside the next.
+    pub fn length(self) -> f32 {
+        match self {
+            UnitKind::FireEngine => 10.0,
+            UnitKind::PoliceCar => 4.8,
+            UnitKind::Ambulance => 6.7,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             UnitKind::FireEngine => "fire engine",

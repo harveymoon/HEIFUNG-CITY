@@ -227,8 +227,7 @@ impl World {
                 self.services.units[uid].car = None;
                 match self.route_out_from(pos) {
                     Some((lanes, s0, s1)) => {
-                        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
-                        self.services.by_car.insert(car, uid);
+                        let car = self.unit_on_road(uid, lanes, s0, s1, false);
                         self.services.units[uid].car = Some(car);
                     }
                     None if was_idle => {
@@ -510,9 +509,7 @@ impl World {
         if let Some((_, _, _, x, y)) = ferry {
             self.unit_to_ramp(uid, x, y, to, siren);
         }
-        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
-        self.traffic.cars[car].siren = siren;
-        self.services.by_car.insert(car, uid);
+        let car = self.unit_on_road(uid, lanes, s0, s1, siren);
         self.services.units[uid].car = Some(car);
         true
     }

@@ -376,10 +376,7 @@ pub(super) fn sync_emergency(
         // surface by `lift_movers`; and in the tunnel layer when it is in
         // one. Lifted when selected, like a selected car.
         let car = u.car.and_then(|c| w.traffic.cars.get(c));
-        let (pos, heading) = match car {
-            Some(car) => car.body_pose_at(f),
-            None => (u.pos, u.heading),
-        };
+        let (pos, heading) = crate::fire_scene::unit_pose(w, *uid, f).unwrap_or((u.pos, u.heading));
         let (ground, tunnel) = match car {
             Some(car) => (w.car_height_at(car, pos), w.car_in_tunnel(car)),
             None => (nd_procgen::drawn_ground::lie(w, pos), false),

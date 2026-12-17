@@ -584,3 +584,19 @@ required-features = ["probes"]
 [[example]]
 name = "r38_traffic_probe"
 required-features = ["probes"]
+
+[[example]]
+name = "r39_mall_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r39_truck_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r39_hunt_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r39_spot_probe"
+required-features = ["probes"]

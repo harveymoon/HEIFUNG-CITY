@@ -290,7 +290,7 @@ fn lorries_setting_off_from_one_kerb_point_line_up() {
             for &b in &ids[i + 1..] {
                 let (ca, cb) = (&t.cars[a], &t.cars[b]);
                 if ca.entering && cb.entering {
-                    assert!((ca.s - cb.s).abs() >= ca.kerb_length().min(cb.kerb_length()) - 0.01, "two lorries on one spot at the kerb: {:.1} and {:.1}", ca.s, cb.s);
+                    assert!((ca.s - cb.s).abs() >= ca.length().min(cb.length()) - 0.01, "two lorries on one spot at the kerb: {:.1} and {:.1}", ca.s, cb.s);
                 }
             }
         }
@@ -334,6 +334,53 @@ fn a_queue_of_lorries_keeps_their_own_lengths() {
     s.sort_by(|a, b| b.total_cmp(a));
     for p in s.windows(2) {
         assert!(p[0] - p[1] >= semi, "semis {:.1} m apart, each {semi:.1} m long", p[0] - p[1]);
+    }
+}
+
+/// [r39-cars] (PT31-15, and the fire engines of the sc-vehicles note) So do
+/// the rest: rigid trucks, garbage trucks, vans, tow trucks and the units of
+/// the emergency services stand in a line as long as they are drawn. With a
+/// car's 4.5 m each, a mixer stood 1.5 m into the one ahead.
+#[test]
+fn every_truck_and_unit_in_a_line_keeps_its_own_length() {
+    use crate::services::UnitKind;
+    use crate::vehicle::{body_length, BodyType as B};
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let seg = roads.nearest_street(Vec2::ZERO).unwrap().0;
+    let lane = lane_of(&t, seg, Vec2::X, 0);
+    let len = t.net.lanes[lane as usize].length;
+    let stop = t.spawn_car(CitizenId::default(), None, vec![lane], len - 20.0, len - 1.0, 0);
+    t.cars[stop].hold = 1.0e6;
+    let line: [(B, Option<UnitKind>, f32); 8] = [
+        (B::Mixer, None, body_length(B::Mixer)),
+        (B::GarbageTruck, None, body_length(B::GarbageTruck)),
+        (B::PanelTruck, None, body_length(B::PanelTruck)),
+        (B::Tipper, None, body_length(B::Tipper)),
+        (B::HeavyTow, None, body_length(B::HeavyTow)),
+        (B::BoxVan, None, body_length(B::BoxVan)),
+        (B::Sedan, Some(UnitKind::FireEngine), 10.0),
+        (B::Sedan, Some(UnitKind::Ambulance), 6.7),
+    ];
+    let mut ids = vec![stop];
+    for (k, &(body, unit, _)) in line.iter().enumerate() {
+        let id = t.spawn_car(CitizenId::default(), None, vec![lane], 20.0 + k as f32 * 2.0, len - 1.0, 0);
+        t.cars[id].model.body = body;
+        t.cars[id].unit = unit;
+        ids.push(id);
+        for _ in 0..40 {
+            t.step(1.0, 4);
+        }
+    }
+    for _ in 0..200 {
+        t.step(1.0, 4);
+    }
+    for (k, p) in ids.windows(2).enumerate().skip(1) {
+        let (body, unit, long) = line[k - 1];
+        let gap = t.cars[p[0]].s - long - t.cars[p[1]].s;
+        assert!((0.5..8.0).contains(&gap), "{gap:.1} m clear behind {body:?} {unit:?}, {long} m long");
     }
 }
 
