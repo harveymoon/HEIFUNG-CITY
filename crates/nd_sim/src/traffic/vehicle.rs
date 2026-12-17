@@ -270,13 +270,17 @@ impl Car {
     }
 
     /// The reason a car standing at the kerb on purpose gives: a bus at
-    /// its stop, a private car pulled over, a lorry unloading, or one with
-    /// nowhere it can drive.
+    /// its stop, a private car pulled over, a lorry unloading, in a depot's
+    /// bay or in line at its gate, or one with nowhere it can drive.
     pub(super) fn dwell_reason(&self) -> StopReason {
         if self.stranded {
             StopReason::Stranded
         } else if self.bus.is_some() {
             StopReason::BusStop
+        } else if self.bay {
+            StopReason::InBay
+        } else if self.hold > OPEN_HOLD * 0.5 {
+            StopReason::AtGate
         } else if self.cargo.is_none() && self.owned.is_some() {
             StopReason::PulledOver
         } else {

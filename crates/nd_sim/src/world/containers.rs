@@ -818,7 +818,7 @@ impl World {
 
     /// [K34] A box bought or sent for scrap reaching `to`: onto the home
     /// site, the finished home, the scrap pile, else into storage.
-    fn box_lands(&mut self, id: BoxId, to: BuildingId) {
+    pub(super) fn box_lands(&mut self, id: BoxId, to: BuildingId) {
         let tick = self.clock.tick;
         let c = &mut self.containers;
         if let Some(h) = c.homes.get_mut(&to) {

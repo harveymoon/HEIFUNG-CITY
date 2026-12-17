@@ -780,6 +780,35 @@ fn a_lorry_with_a_box_for_a_building_gone_leaves_its_bay() {
     assert!(w.lorry_bay(car).is_none(), "it left its bay: {:?}", w.lorry_status(car));
 }
 
+/// [r39-cars] A truck sent for two forty-foot boxes takes the one its
+/// chassis holds and goes; the other follows on another truck. It stood in
+/// its bay eight hours "waiting for its box", and the trucks behind it in
+/// line at the gate, out on the street (Harvey's DC2, every bay of three
+/// depots at 05:00).
+#[test]
+fn a_full_truck_leaves_its_bay_without_the_box_that_does_not_fit() {
+    let (mut w, yard, buyer) = town();
+    let car = lorry_in_bay(&mut w, yard);
+    tick(&mut w, 1);
+    assert_eq!(w.traffic.stop_reason(car), crate::traffic::StopReason::InBay, "not \"unloading\"");
+    let ids = [young_box(&mut w, yard, true, None), young_box(&mut w, yard, true, None)];
+    assert!(w.haul_boxes(yard, buyer, &ids));
+    assert_eq!(w.containers.lorries[&car].take.len(), 2, "the truck in the bay is sent for both");
+    let start = w.clock.tick;
+    while w.lorry_bay(car).is_some() && w.clock.tick < start + 120 {
+        tick(&mut w, 1);
+    }
+    assert!(w.lorry_bay(car).is_none(), "gone after {} min: {:?}", w.clock.tick - start, w.lorry_status(car));
+    assert_eq!(w.boxes_on_truck(car).len(), 1);
+    for _ in 0..240 {
+        tick(&mut w, 1);
+        if ids.iter().all(|id| w.containers.boxes.get(*id).is_none_or(|r| !matches!(r.at, Where::Stored(d) | Where::Lifting(d) if d == yard))) {
+            return;
+        }
+    }
+    panic!("the other box is still at the yard: {:?}", ids.map(|id| w.containers.boxes.get(id).map(|r| r.at)));
+}
+
 /// [r19-qa] A forwarder's lorry whose next firm on the round is gone drops
 /// that stop instead of standing in its bay for good (41 h at Iron Freight
 /// on Harvey's save): the carrier sets its box down and it goes home.

@@ -100,6 +100,10 @@ new_key_type! {
 pub type LaneId = u32;
 
 pub const CAR_LENGTH: f32 = 4.5;
+/// [r39-cars] Seconds a vehicle put to stand until the world sends it on
+/// holds (a truck in a depot's bay, or in line at its gate): no end of its
+/// own, so its reason says where it stands, not that it is unloading.
+pub const OPEN_HOLD: f32 = 1.0e7;
 pub const BUS_LENGTH: f32 = 12.0;
 const ROAD_SPEED: f32 = 13.0;
 /// Highway carriageways (one-way, three lanes or more).
