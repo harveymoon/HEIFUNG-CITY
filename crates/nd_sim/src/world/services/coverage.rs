@@ -32,6 +32,14 @@ impl World {
         h.finish()
     }
 
+    /// [`Self::refresh_coverage`] if the roads, the lots or the stations
+    /// have changed since it was last worked out.
+    pub(in crate::world) fn coverage_in_step(&mut self) {
+        if self.services.coverage_key != Some(self.coverage_signature()) {
+            self.refresh_coverage();
+        }
+    }
+
     /// Coverage of every lot by every covering service: the best road
     /// budget left (a station's radius minus the road distance) over all
     /// stations of the kind, faded over the last `COVERAGE_FADE` metres.

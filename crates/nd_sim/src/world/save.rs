@@ -263,6 +263,8 @@ impl World {
         crate::prof!("al_repair_households", self.repair_households());
         // [r23-life] Newcomers since midnight have no birth day yet (the
         // midnight pass gives them one): from their age, children linked
+        // [r39-crash] The lots as they settled.
+        crate::prof!("al_coverage_settled", self.coverage_in_step());
         // to their parents.
         crate::prof!("al_fill_birth_days", self.fill_birth_days());
         // [r19-staff] Job titles in step with who works where (the hourly
@@ -414,6 +416,10 @@ impl World {
                     s.alive = false;
                     s.a = crate::roads::NodeId(0);
                     s.b = crate::roads::NodeId(0);
+        // [r39-crash] What the stations cover (not saved): every home read as
+        // outside every service until the first pass, up to ten ticks on (an
+        // hour struck before it rolled fires and illness as if uncovered).
+        crate::prof!("al_coverage", self.refresh_coverage());
                 }
             }
         }
