@@ -42,6 +42,9 @@ fn spaces(w: &World) {
     for (k, (n, cap, used)) in by {
         println!("  spaces {k}: {n} buildings, {cap} spaces, {used} used");
     }
+    for (id, b) in w.buildings.iter().filter(|(_, b)| b.plot.form.is_some_and(|f| f.is_mall())) {
+        println!("  mall {id:?} {:?} at {:?}: open {}, {} spaces, {} used", b.plot.form, w.lots.get(b.lot).map(|l| l.center), b.operating(), b.parking_capacity, b.parking_used);
+    }
 }
 
 fn main() {
