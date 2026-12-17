@@ -75,6 +75,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     // [r38-traffic]
     Migration { version: 24, name: "malls count the bays drawn", stage: Stage::Settled, run: World::migrate_mall_bays },
     Migration { version: 25, name: "one store of junction settings", stage: Stage::Data, run: World::migrate_junction_settings },
+    // [r39-hunt]
+    Migration { version: 26, name: "visitors counted again", stage: Stage::Data, run: World::migrate_visitor_counts },
+    Migration { version: 27, name: "staff lists name who works there", stage: Stage::Data, run: World::migrate_staff_lists },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -346,6 +349,32 @@ impl World {
         }
     }
 
+    /// [r39-hunt] (BH-1) Lunch guests were counted in and never out, so a
+    /// cafe filled up with nobody in it and turned everyone away: who is
+    /// there is counted again from the people themselves.
+    fn migrate_visitor_counts(&mut self) {
+        for b in self.buildings.values_mut() {
+            b.clear_visitors();
+        }
+        for c in self.citizens.values() {
+            if let Activity::Visiting(at) | Activity::Sitting { park: at, .. } = c.activity {
+                if let Some(b) = self.buildings.get_mut(at) {
+                    b.enter_visit();
+                }
+            }
+        }
+    }
+
+    /// [r39-hunt] (BH-5) Job moves of before r33 left people on the staff
+    /// list of the place they had left (52 places in Harvey's island city):
+    /// it counted as a filled post for good.
+    fn migrate_staff_lists(&mut self) {
+        let citizens = &self.citizens;
+        for (id, b) in self.buildings.iter_mut() {
+            b.workers.retain(|c| citizens.get(*c).is_some_and(|x| x.work == Some(id)));
+        }
+    }
+
     /// [r37-merge] A unit on a call saved before vehicles carried their role
     /// (r33) has its siren on and no role: it is the emergency services'
     /// (`VehicleRole::Emergency`, as `World::vehicle_role` reads it), so it
@@ -536,6 +565,37 @@ mod tests {
         let c = &w.traffic.cars[id];
         assert_eq!(c.role, VehicleRole::Emergency);
         assert!(c.offroad());
+    }
+
+    /// [r39-hunt] (BH-1) A shop an older save left full of nobody opens its
+    /// doors again; who really is there still counts.
+    #[test]
+    fn visitors_are_counted_again_from_the_people() {
+        let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("loads");
+        let b = w.buildings.keys().next().expect("a building");
+        let c = w.citizens.keys().next().expect("a citizen");
+        w.citizens[c].activity = Activity::Visiting(b);
+        w.citizens[c].inside = Some(b);
+        for _ in 0..40 {
+            w.buildings[b].enter_visit();
+        }
+        w.version = 25;
+        let back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+        assert_eq!(back.buildings[b].visitors, 1);
+    }
+
+    /// [r39-hunt] (BH-5) Someone an older save lists at a place they left
+    /// is off its list; who works there stays.
+    #[test]
+    fn staff_lists_name_only_who_works_there() {
+        let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("loads");
+        let (c, at) = w.citizens.iter().find_map(|(id, c)| c.work.map(|b| (id, b))).expect("someone works");
+        let other = w.buildings.keys().find(|b| *b != at).expect("another building");
+        w.buildings[other].workers.push(c);
+        w.version = 25;
+        let back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+        assert!(!back.buildings[other].workers.contains(&c));
+        assert!(back.buildings[at].workers.contains(&c));
     }
 
     /// Versions rise row by row from 2, so `SAVE_VERSION` is the last.
