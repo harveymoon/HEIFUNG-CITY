@@ -15,7 +15,7 @@ mod decide;
 #[cfg(test)]
 pub(in crate::world) use decide::{TRIP_STARTS_PER_TICK, WANDER_REACH};
 mod arrive;
-mod travel;
+pub(in crate::world) mod travel;
 #[cfg(test)]
 pub(in crate::world) use travel::{WALK_FAR, WALK_RULED_OUT};
 

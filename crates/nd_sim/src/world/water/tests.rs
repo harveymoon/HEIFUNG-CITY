@@ -444,8 +444,8 @@ fn ships_going_opposite_ways_pass_apart() {
     let route: Vec<Vec2> = r.points[lo..=hi].to_vec();
     assert!(crate::geom::path_length(&route) > 400.0);
     let back: Vec<Vec2> = route.iter().rev().copied().collect();
-    let out = w.keep_to_starboard(&route, 22.0);
-    let ret = w.keep_to_starboard(&back, 22.0);
+    let out = w.keep_to_starboard(&route, 22.0, ShipKind::Ferry.hull());
+    let ret = w.keep_to_starboard(&back, 22.0, ShipKind::Ferry.hull());
     let mid = |path: &[Vec2]| crate::geom::point_along(path, crate::geom::path_length(path) * 0.5).0;
     let gap = mid(&out).distance(mid(&ret));
     assert_eq!((out[0], *out.last().unwrap()), (route[0], *route.last().unwrap()), "still leaves from and comes in to the berths");

@@ -473,7 +473,7 @@ fn a_rider_crossing_ignores_a_closed_twin_crosswalk() {
     let mut r = crate::pedestrians::Rider::default();
     let pos = a - dir * 1.5;
     let mut feet = w.feet_begin();
-    let stop = w.rider_stop(id, &mut r, pos, dir, 10.0, false, (pos - dir * 20.0, b + dir * 20.0), &[], &mut feet).map(|s| s.cr);
+    let stop = w.rider_stop(id, &mut r, pos, dir, 10.0, false, &[pos - dir * 20.0, b + dir * 20.0], 1, &mut feet).map(|s| s.cr);
     assert_ne!(stop, Some(twin_cr), "no stop for the closed twin (the open one's light may stop it)");
 }
 

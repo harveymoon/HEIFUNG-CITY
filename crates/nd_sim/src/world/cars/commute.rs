@@ -22,7 +22,9 @@ impl World {
         let vid = c.car?;
         let spot = self.vehicles.cars.get(vid)?.spot()?;
         // [boot] A clamped car goes nowhere.
-        (!matches!(spot.kind, ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound) && !spot.booted && spot.pos.distance(near) <= reach).then_some((vid, spot.pos))
+        // [r39-people] (PT31-7) Nor one no walkway leads to: from the next
+        // island its owner rode to it in a straight line, over the water.
+        (!matches!(spot.kind, ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound) && !spot.booted && spot.pos.distance(near) <= reach && self.walk.linked(near, spot.pos)).then_some((vid, spot.pos))
     }
 
     /// Get in and drive to `target`. False when the car cannot get there

@@ -604,6 +604,20 @@ impl ShipKind {
         }
     }
 
+    /// [r39-people] (PT31-14) The water it keeps to under way: its draft
+    /// laden and a margin under the keel (a coaster, a harbor ferry, a
+    /// trawler, a yacht), and its beam.
+    pub fn hull(self) -> crate::world::HullNeeds {
+        let depth = match self {
+            ShipKind::Freighter => 4.2,
+            ShipKind::CarFerry => 3.6,
+            ShipKind::Ferry | ShipKind::FishingBoat => 3.0,
+            ShipKind::Yacht => 2.6,
+            ShipKind::Sailboat => 2.4,
+        };
+        crate::world::HullNeeds { depth, beam: Ship::beam_of(self) }
+    }
+
     /// [r4-flags-sim] A ferry or a freighter: the ships that queue for a
     /// berth and keep to the right on a route (not marina or fishing boats).
     pub fn is_big(self) -> bool {

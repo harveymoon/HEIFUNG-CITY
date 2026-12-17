@@ -35,7 +35,25 @@ impl World {
                 k = fish::hash(k, key64(*b) ^ 0x7E77 ^ (j.berth.x.to_bits() as u64) << 20 ^ j.berth.y.to_bits() as u64);
             }
         }
+        // [r39-people] and the beaches they keep off.
+        for b in self.shore.beaches.keys() {
+            k = fish::hash(k, key64(*b) ^ 0xBEAC);
+        }
         k
+    }
+
+    /// [r39-people] (PT31-14) Grounds where nobody swims (all of them, if
+    /// there are no others), the way out to each around the beaches.
+    fn grounds_off_beaches(&self, mut grounds: Vec<fish::FishingGround>) -> Vec<fish::FishingGround> {
+        let fairways = self.fairways();
+        let free = |g: &fish::FishingGround| !fairways.swimmers(g.center, g.radius + 10.0);
+        if grounds.iter().any(free) {
+            grounds.retain(free);
+        }
+        for g in &mut grounds {
+            g.route = fairways.keep(&g.route, crate::ports::ShipKind::FishingBoat.hull());
+        }
+        grounds
     }
 
     /// [sweep-visual] A fishing company (a fishery) with its own jetty
@@ -87,7 +105,7 @@ impl World {
             let moorings = fish::quay_moorings(&port, land);
             let offing = fish::offing(&port, land);
             let docks: Vec<Vec2> = self.ports.ports.values().filter(|p| p.building != Some(b)).map(|p| p.berth).collect();
-            let grounds = fish::find_grounds(land, &grid, offing, &lanes, &docks);
+            let grounds = self.grounds_off_beaches(fish::find_grounds(land, &grid, offing, &lanes, &docks));
             let fleet = self.fishing.fleets.entry(b).or_default();
             let n = moorings.len().max(1);
             if fleet.kind != Some(port.kind) {
@@ -109,7 +127,7 @@ impl World {
             let land = &self.landscape;
             let offing = fish::jetty_offing(&j, land);
             let docks: Vec<Vec2> = self.ports.ports.values().map(|p| p.berth).chain(self.shore.jetties.iter().filter(|(x, _)| **x != b).map(|(_, o)| o.berth)).collect();
-            let grounds = if offing.distance(j.berth) < 1.0 { Vec::new() } else { fish::find_grounds(land, &grid, offing, &lanes, &docks) };
+            let grounds = if offing.distance(j.berth) < 1.0 { Vec::new() } else { self.grounds_off_beaches(fish::find_grounds(land, &grid, offing, &lanes, &docks)) };
             let fleet = self.fishing.fleets.entry(b).or_default();
             if fleet.kind.is_some() || !fleet.jetty {
                 fleet.boats.clear();

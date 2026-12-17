@@ -17,6 +17,9 @@ mod dock_access;
 mod docks;
 mod ships;
 pub mod hulls;
+pub mod fairway;
+#[cfg(test)]
+mod fairway_tests;
 #[cfg(test)]
 mod tests;
 

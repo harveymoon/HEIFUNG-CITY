@@ -8,7 +8,7 @@ const SHORT_PIECE: f32 = 12.0;
 const SHORT_RUN: f32 = 30.0;
 /// [r18-bikes] Where cars park at the kerb, the bike line runs this far
 /// inside the lane's outer edge (clear of the parked cars), metres.
-const KERB_BIKE_INSET: f32 = 0.5;
+pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
 
 impl World {
     pub(in crate::world) fn leave_building(&mut self, id: CitizenId) -> Option<Vec2> {
@@ -109,6 +109,7 @@ impl World {
         if fresh && matches!(purpose, Purpose::Visit(_) | Purpose::Shop(_) | Purpose::Sit) && self.buildings.get(target).is_some_and(|b| !b.operating()) && self.citizens[id].home != Some(target) {
             return;
         }
+        self.keep_level(id);
         let origin = self.citizens[id].inside;
         // [r7-citizen-story] Where the travel history says they set off
         // from: at home counts even when not inside.
@@ -312,8 +313,8 @@ impl World {
             streets = nodes;
         }
         let exit_pos = self.leave_building(id);
-        let mut path = match walk {
-            Some((pts, walk_nodes)) => {
+        let path = match walk {
+            Some((mut pts, walk_nodes)) => {
                 if fresh {
                     self.note_footfall(id, &walk_nodes);
                 } else {
@@ -321,18 +322,13 @@ impl World {
                     // shops too (it used to count for nothing).
                     self.add_footfall(id, &walk_nodes);
                 }
+                pts.push(entrance);
                 pts
             }
             None => {
-                let mut p = self.route_path(&streets, mode);
-                Self::trim_route_ends(&mut p, exit_pos.unwrap_or(walk_from), entrance);
-                p
+                self.street_path(&streets, mode, exit_pos.unwrap_or(walk_from), entrance)
             }
         };
-        path.push(entrance);
-        if mode == TravelMode::Bike {
-            self.bike_over_footbridges(&mut path);
-        }
         let c = &mut self.citizens[id];
         if let Some(p) = exit_pos {
             c.pos = p;
@@ -780,6 +776,46 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The ride (or the walk along the streets) from where they are, `from`,
+    /// by the street nodes `nodes`, to the door or the stop at `to`.
+    pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Vec<Vec2> {
+        let mut path = self.route_path(nodes, mode);
+        Self::trim_route_ends(&mut path, from, to);
+        if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
+            path.splice(0..0, self.round_the_water(from, first));
+            path.extend(self.round_the_water(last, to));
+        }
+        path.push(to);
+        if mode == TravelMode::Bike {
+            self.bike_over_footbridges(&mut path);
+        }
+        path
+    }
+
+    /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over
+    /// the water! no way!") A route along the streets starts at a street,
+    /// and the leg to it from where someone is was the straight line: off a
+    /// bench out on a pier, over the water. The way by the walkways from `a`
+    /// to `b` where the straight one is wet; nothing where it is dry.
+    pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Vec<Vec2> {
+        if !self.wet_between(a, b) {
+            return Vec::new();
+        }
+        self.walk.route(a, b).map(|r| r.0).unwrap_or_default()
+    }
+
+    /// Is there open water on the straight line from `a` to `b`?
+    fn wet_between(&self, a: Vec2, b: Vec2) -> bool {
+        if self.landscape.is_flat() {
+            return false;
+        }
+        let n = (a.distance(b) / 4.0).ceil() as usize;
+        (1..n).any(|i| {
+            let p = a.lerp(b, i as f32 / n as f32);
+            self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL
+        })
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle

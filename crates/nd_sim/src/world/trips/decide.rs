@@ -383,6 +383,9 @@ impl World {
                 let Some(nodes) = self.roads.foot_path(start, end) else { return };
                 self.leave_building(id);
                 let mut pts = self.route_path(&nodes, mode);
+                if let Some(&first) = pts.first() {
+                    pts.splice(0..0, self.round_the_water(here, first));
+                }
                 // [r19-fix3] (flags 21-22) Off at the kerb, not in the junction.
                 let seed = self.citizens[id].seed;
                 if let Some(kerb) = self.wander_kerb_end(&nodes, seed) {

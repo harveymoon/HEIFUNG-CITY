@@ -153,13 +153,16 @@ pub fn gap_needed(caution: f32, late: bool) -> f32 {
 /// May this person step onto the crossing now? `waited_ticks`: how long
 /// they have stood at its kerb; `siren`: lights and sirens coming.
 pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, siren: bool, t: &impl Traffic) -> Decision {
-    if siren {
-        return Decision::Wait;
-    }
     // [r4-hunger] A driver standing at a crossing with no lights for a few
     // ticks is stuck in a jam (the gap still counts every moving vehicle),
     // unless the crossing itself is what holds it.
     let jammed = || waited_ticks >= JAM_WALK_THROUGH_TICKS && !t.driver_held_by_it(GREEN_WAIT_S);
+    // [r39-people] Lights and sirens go first, but one standing in a jam is
+    // going nowhere: 500 riders waited three hours for an ambulance stuck in
+    // a queue at a crossing.
+    if siren && !jammed() {
+        return Decision::Wait;
+    }
     let go = |ok: bool| if ok { Decision::Go } else { Decision::Wait };
     match control {
         // [r27-crossings] Harvey: "pedestrians need the crossing signal at
@@ -315,6 +318,19 @@ mod tests {
     fn sirens_keep_everyone_on_the_kerb() {
         for c in [Control::Signal { walk: true }, Control::Zebra, Control::Unmarked { across_m: 7.0 }, Control::Jay { lanes: 2 }] {
             assert_eq!(crossing_decision(c, &person(), 0, true, &CLEAR), Decision::Wait, "{c:?}");
+        }
+    }
+
+    /// [r39-people] One stuck in a jam beyond the crossing stops nobody for
+    /// good; one still rolling, or held by the people crossing, does.
+    #[test]
+    fn a_siren_stuck_in_a_jam_is_walked_past() {
+        let jam = Seen { gap: 99.0, standing: 60.0, held: 0.0 };
+        for c in [Control::Signal { walk: true }, Control::Zebra, Control::Unmarked { across_m: 7.0 }] {
+            assert_eq!(crossing_decision(c, &person(), 0, true, &jam), Decision::Wait, "{c:?}");
+            assert_eq!(crossing_decision(c, &person(), JAM_WALK_THROUGH_TICKS, true, &jam), Decision::Go, "{c:?}");
+            assert_eq!(crossing_decision(c, &person(), JAM_WALK_THROUGH_TICKS, true, &Seen { gap: 0.5, ..jam }), Decision::Wait, "{c:?}");
+            assert_eq!(crossing_decision(c, &person(), JAM_WALK_THROUGH_TICKS, true, &Seen { held: 60.0, ..jam }), Decision::Wait, "{c:?}");
         }
     }
 

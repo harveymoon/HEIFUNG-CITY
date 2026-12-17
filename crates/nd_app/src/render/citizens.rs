@@ -5,10 +5,6 @@
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
-/// [K36] A walker whose way runs this far under the ground there (an
-/// open cut's floor is its ground) is in a tunnel: drawn only in the Underground view.
-const UNDERGROUND_WALK: f32 = -1.5;
-
 /// [r19-polish] (PH5) The straight flights of the footbridges' stairs,
 /// binned by `FLIGHT_BIN` metre cell: a walker at grade whose way runs
 /// along the pavement under a flight's low end (the walk graph's pavement
@@ -98,13 +94,6 @@ impl StairFlights {
     }
 }
 
-/// The ground at `p`, or the water's surface over it (an open cut's
-/// floor is its ground; a bridge deck above does not count).
-fn under_floor(w: &nd_sim::World, p: SVec2) -> f32 {
-    let g = w.ground_height(p);
-    if w.landscape.is_water(p) { g.max(nd_sim::landscape::WATER_LEVEL) } else { g }
-}
-
 /// [r6-perf] What [`sync_citizens`] worked out for a figure: the heights
 /// and the tunnel test (world queries over the roads near it, the bulk of
 /// the system's time), kept while their inputs ([`height_key`]) stay the
@@ -181,6 +170,12 @@ fn height_key(c: &nd_sim::Citizen, pos: SVec2, stamp: u64) -> HeightKey {
         if let Some(&t) = path.get(*idx) {
             flags |= 4;
             to = t;
+        }
+    } else {
+        // How high they stopped (`Citizen::up`).
+        from.x = c.up;
+        if matches!(c.activity, nd_sim::Activity::Sitting { .. }) {
+            flags |= 64;
         }
     }
     if c.inside.is_some() {
@@ -472,9 +467,11 @@ pub(super) fn sync_citizens(
         let (below, way_h, raised) = cached.or(plain_leg.then(|| (c.on_platform(), None, 0.0))).unwrap_or_else(|| {
             // [walk-networks] Down in a pedestrian tunnel too: shown in the
             // underground view with the platforms' people.
-            // [K36] Or anyone whose way runs below ground (a street tunnel
-            // under a river), however their leg was found.
-            let below = below_known.unwrap_or_else(|| c.on_platform() || w.citizen_in_tunnel(c) || w.walker_way_height(c, c.pos).is_some_and(|z| z < under_floor(w, c.pos) + UNDERGROUND_WALK));
+            // [r39-people] (PT31-16) Nobody else: whoever stood well under
+            // the 4 m ground raster (the sidewalk of a tunnel's approach, a
+            // street beside one) was taken for underground and not drawn,
+            // and the traffic waited for someone nobody could see.
+            let below = below_known.unwrap_or_else(|| c.on_platform() || w.citizen_in_tunnel(c));
             below_found = true;
             // [tools] Up the stairs and over a footbridge (a raised
             // walkway); [footbridge] on an elevated path, a viaduct or a
@@ -535,7 +532,7 @@ pub(super) fn sync_citizens(
         // [r34-builders] Up in a cab: its floor, over the ground the lift
         // stands it on.
         if let Some((cab, _)) = cabs.get(&id) {
-            t.translation.y = cab.y - w.surface_height(pos);
+            t.translation.y = cab.y - super::lift::lie_height(w, pos);
         }
         if c.on_platform() {
             t.translation.y = 0.16 - nd_sim::subway::DEPTH;

@@ -308,7 +308,8 @@ impl World {
         if way.last().is_none_or(|q| q.distance(b) > 1.0) {
             way.push(b);
         }
-        let mut path = self.taut(&way);
+        // [r39-people] (PT31-14) Around the beaches and piers on the way.
+        let mut path = self.fairways().keep(&self.taut(&way), crate::boats::BoatKind::WorksBarge.hull());
         path.dedup_by(|x, y| x.distance(*y) < 0.5);
         let metres = crate::geom::path_length(&path);
         (path.len() >= 2 && metres <= SAIL_MAX).then_some(path)

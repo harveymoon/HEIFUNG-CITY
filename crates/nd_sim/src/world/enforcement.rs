@@ -795,7 +795,7 @@ impl World {
             }
             let Some(door) = self.building_entrance(home) else { continue };
             let d = spot.pos.distance(door);
-            if d <= super::cars::CAR_REACH || d > FETCH_MAX {
+            if d <= super::cars::CAR_REACH || d > FETCH_MAX || !self.walk.linked(door, spot.pos) {
                 continue;
             }
             let key = slotmap::Key::data(&id).as_ffi();

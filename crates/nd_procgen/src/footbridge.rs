@@ -24,7 +24,10 @@ const RAIL: f32 = 1.1;
 pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
     let mut g = Geometry::default();
     let concrete = mul(palette.concrete(0), 0.9);
-    let ground = |p: Vec2| world.surface_height(p);
+    // [r39-people] What a top or a foot stands on (`World::node_base`, as the
+    // walkers on it): a bridge under a viaduct was built up on the viaduct.
+    let ground = |p: Vec2| world.node_base(p);
+    let below = |q: Vec2, node: Vec2| world.surface_height_near(q, ground(node));
     // [walk-crossings] The walkways: each run of decks joined end to end
     // (footbridges round a junction and the corner decks between them) is
     // one walkway, drawn along its line with mitred corners, so the ring
@@ -73,7 +76,7 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
                     flight(&mut g, top + along * head, z, foot, gz, w, DECK_DEPTH, palette);
                     // A column under the stair head, on the pavement.
                     let col = top + along * 0.6;
-                    let cz = ground(col);
+                    let cz = below(col, top);
                     g.part(Surface::Concrete).boxed(Vec3::new(col.x, (z - DECK_DEPTH + cz) * 0.5, col.y), Vec3::new(0.7, z - DECK_DEPTH - cz, 0.7), yaw, rgba(mul(concrete, 0.8)));
                 }
             }
@@ -86,7 +89,7 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
         let z = ground(p0).max(ground(p1)) + level;
         let across = (p1 - p0).normalize_or_zero();
         let mid = (p0 + p1) * 0.5;
-        let cz = ground(mid);
+        let cz = below(mid, p0);
         g.part(Surface::Concrete).boxed(Vec3::new(mid.x, (z - DECK_DEPTH + cz) * 0.5, mid.y), Vec3::new(0.7, z - DECK_DEPTH - cz, 0.7), across.y.atan2(across.x), rgba(mul(concrete, 0.8)));
     }
     g

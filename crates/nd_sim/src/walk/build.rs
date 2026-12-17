@@ -34,7 +34,7 @@ pub(super) type End = (u32, SegmentId, i8);
 
 impl WalkGraph {
     pub(crate) fn add_node(&mut self, pos: Vec2, lot: Option<LotId>) -> u32 {
-        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false });
+        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false, on: None });
         self.adj.push(Vec::new());
         (self.nodes.len() - 1) as u32
     }
@@ -359,6 +359,11 @@ impl WalkGraph {
             // beside it (a metro platform under Harvey's Kessler Drive
             // viaduct) is not snapped up onto it.
             let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
+            if !seg.tunnel {
+                for n in &mut g.nodes[first_node..] {
+                    n.on = Some((sid, geom::project_on_segment(n.pos, a, b).0));
+                }
+            }
             if !seg.tunnel && (seg.bridge || seg.viaduct || la.abs() > 0.3 || lb.abs() > 0.3) {
                 for n in &mut g.nodes[first_node..] {
                     n.lifted = true;
@@ -476,6 +481,12 @@ impl WalkGraph {
             if underground {
                 for n in &mut g.nodes[from..to] {
                     n.level = rn.level.min(-0.5);
+                }
+            }
+            if !underground {
+                let way = rn.segments.iter().map(|&s| (s, roads.segment(s))).find(|(_, s)| s.alive && s.walkable() && !s.tunnel);
+                for n in &mut g.nodes[from..to] {
+                    n.on = way.map(|(s, sg)| (s, if sg.a.0 as usize == ni { 0.0 } else { 1.0 }));
                 }
             }
             // [r4-metroloop] A junction up on a viaduct: its corners too.
@@ -863,14 +874,19 @@ impl WalkGraph {
     /// (standing as `u` does: its level, on a deck or not).
     fn split_pavement(&mut self, u: u32, v: u32, at: Vec2) -> u32 {
         let n = self.add_node(at, None);
-        let (level, deck, lifted) = {
-            let x = &self.nodes[u as usize];
-            (x.level, x.deck, x.lifted)
+        let (level, deck, lifted, on) = {
+            let (x, y) = (&self.nodes[u as usize], &self.nodes[v as usize]);
+            let on = match (x.on, y.on) {
+                (Some((s, t)), Some((r, q))) if s == r => Some((s, t + (q - t) * geom::project_on_segment(at, x.pos, y.pos).0)),
+                _ => x.on,
+            };
+            (x.level, x.deck, x.lifted, on)
         };
         let m = &mut self.nodes[n as usize];
         m.level = level;
         m.deck = deck;
         m.lifted = lifted;
+        m.on = on;
         self.adj[u as usize].retain(|e| !(e.to == v && e.cross == NO_CROSSING));
         self.adj[v as usize].retain(|e| !(e.to == u && e.cross == NO_CROSSING));
         self.link(u, n, false);
@@ -950,7 +966,7 @@ impl WalkGraph {
             self.cross_at.insert(pos_key(pb, pa), k as u32);
         }
         self.raised_at = self.nodes.iter().filter(|n| n.level != 0.0).map(|n| ((n.pos.x.to_bits(), n.pos.y.to_bits()), n.level)).collect();
-        self.on_deck_at = self.nodes.iter().map(|n| ((n.pos.x.to_bits(), n.pos.y.to_bits()), (n.deck, n.lifted))).collect();
+        self.on_deck_at = self.nodes.iter().map(|n| ((n.pos.x.to_bits(), n.pos.y.to_bits()), (n.deck, n.lifted, n.on))).collect();
     }
 
     /// [tools] Put the Intersection editor's crosswalk upgrades on the

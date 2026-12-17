@@ -354,7 +354,11 @@ impl World {
         if !self.relief || self.landscape.is_flat() {
             return None;
         }
-        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height().max(self.ground_height(p)))
+        if let Some(port) = self.ports.ports.values().find(|port| !port.site && port.on_pier(p)) {
+            return Some(port.deck_height().max(self.ground_height(p)));
+        }
+        // [r39-people] A pleasure pier's boards (a deck of the built ground).
+        self.attractions.piers.values().find(|d| d.contains(p)).map(|_| self.ground.decks_at(p).into_iter().fold(self.ground_height(p), f32::max))
     }
 
     /// [r25-flags] Does the leg `from`..`to` pass within `reach` of a pier
@@ -364,8 +368,7 @@ impl World {
             return false;
         }
         let (lo, hi) = (from.min(to) - Vec2::splat(reach), from.max(to) + Vec2::splat(reach));
-        self.ports.ports.values().any(|port| {
-            let [a, b] = port.pier;
+        self.ports.ports.values().map(|port| port.pier).chain(self.attractions.piers.values().map(|d| [d.root, d.tip])).any(|[a, b]| {
             let (plo, phi) = (a.min(b), a.max(b));
             plo.x <= hi.x && phi.x >= lo.x && plo.y <= hi.y && phi.y >= lo.y
         })

@@ -273,6 +273,9 @@ pub use people_danger::StreetDanger;
 mod crossing_anchor_tests;
 pub use crossing_anchors::MIGRATE_REACH;
 mod junctions;
+pub mod person_level;
+#[cfg(test)]
+mod person_level_tests;
 mod lane_paths;
 #[cfg(test)]
 mod lane_paths_tests;
@@ -355,6 +358,7 @@ mod concerns_tests;
 pub mod connectivity;
 pub mod islands;
 pub use islands::{FerryPlan, IslandInfo};
+pub use water::fairway::{Fairways, HullNeeds};
 #[cfg(test)]
 mod islands_tests;
 /// [r18-ferries] The car ferry's queues: residents' cars and emergency units across.

@@ -559,6 +559,10 @@ impl TrailStops {
     }
 }
 
+fn on_the_ground(up: &f32) -> bool {
+    *up == 0.0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Citizen {
     pub name: String,
@@ -589,6 +593,11 @@ pub struct Citizen {
     #[serde(default)]
     pub transit: Option<crate::transit::TransitTrip>,
     pub activity: Activity,
+    /// [r39-people] How far over the ground what they stand on is, when they
+    /// are outdoors and not on their way anywhere (stopped up on a viaduct):
+    /// set as a walk or ride ends (`World::keep_level`), 0 on the ground.
+    #[serde(default, skip_serializing_if = "on_the_ground")]
+    pub up: f32,
     pub memories: Vec<Memory>,
     /// [places] The venues, shops and parks this citizen knows, how each
     /// went, and the people met at their regular haunts.
@@ -826,7 +835,7 @@ impl Citizen {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle,
+            activity: Activity::Idle, up: 0.0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),
@@ -1032,7 +1041,7 @@ mod tests {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle,
+            activity: Activity::Idle, up: 0.0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),

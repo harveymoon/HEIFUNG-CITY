@@ -255,6 +255,11 @@ impl World {
             }
         }
         self.landscape.params.seed.hash(&mut h);
+        // [r39-people] The beaches and piers they go around.
+        for b in self.shore.beaches.keys().chain(self.shore.jetties.keys()) {
+            b.hash(&mut h);
+        }
+        self.attractions.piers.len().hash(&mut h);
         // [r24-tiles] Land bought moves where the lines go out of sight.
         self.landscape.tiles.hash(&mut h);
         h.finish()
@@ -279,7 +284,22 @@ impl World {
             pairs.push((p.berth, None));
         }
         let outs: Vec<Vec2> = terminals.iter().filter(|p| !p.remote.is_empty()).map(|p| p.berth).collect();
-        let (routes, routes_out) = self.landscape.water_routes_batch(&pairs, &outs);
+        let (mut routes, mut routes_out) = self.landscape.water_routes_batch(&pairs, &outs);
+        // [r39-people] The way the boats take (`dispatch_ships`).
+        let fairways = self.fairways();
+        for (k, r) in routes.iter_mut().enumerate() {
+            let kind = match pair_ends.get(k) {
+                None => ShipKind::Freighter,
+                Some(&(i, j)) if terminals[i].kind.car_deck() > 0 && terminals[j].kind.car_deck() > 0 => ShipKind::CarFerry,
+                Some(_) => ShipKind::Ferry,
+            };
+            if let Some(r) = r {
+                *r = fairways.keep(r, kind.hull());
+            }
+        }
+        for (_, r) in routes_out.iter_mut().flatten() {
+            *r = fairways.keep(r, ShipKind::Ferry.hull());
+        }
         let mut lines = Vec::new();
         let sight = sight_of(&self.landscape);
         for (k, &(i, j)) in pair_ends.iter().enumerate() {
