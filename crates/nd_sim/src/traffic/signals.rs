@@ -218,7 +218,7 @@ impl Traffic {
                         let head_can_turn = lane.cars.last().is_some_and(|&h| {
                             let car = &self.cars[h];
                             self.next_turn(car) == Some(-1) && match (car.route.get(car.idx + 1), car.route.get(car.idx + 2)) {
-                                (Some(&conn), Some(&exit)) => !self.exit_blocked(&self.net.lanes[conn as usize], exit, true),
+                                (Some(&conn), Some(&exit)) => !self.exit_blocked(&self.net.lanes[conn as usize], exit, true, car),
                                 _ => false,
                             }
                         });

@@ -325,54 +325,9 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
     })
 }
 
-/// [r37-app] (audit 48) A vehicle's drawn length as the sim sizes it on
-/// the road: a semi by its trailer (`vehicle::road_length`: 11.4 m bare,
-/// 16.8 m with a box, 16.5 m otherwise), every other body by `body_length`.
-pub fn model_length(m: &nd_sim::VehicleModel) -> f32 {
-    nd_sim::vehicle::road_length(m.body, m.boxed).unwrap_or_else(|| body_length(m.body))
-}
-
-/// Bumper-to-bumper length of a body, for parking and spacing.
-pub fn body_length(b: BodyType) -> f32 {
-    match b {
-        BodyType::Hatchback => 3.9,
-        BodyType::Sedan => 4.6,
-        BodyType::Coupe => 4.6,
-        BodyType::Suv => 4.8,
-        BodyType::Pickup => 5.3,
-        BodyType::CyberTruck => 5.7,
-        BodyType::BoxVan => 6.4,
-        BodyType::DeliveryVan => 5.4,
-        BodyType::PanelTruck => 7.6,
-        // [sc-vehicles] An articulated lorry with its own trailer: the EU's
-        // 16.5 m (it was 9.6 m, a tractor with a stub of a trailer).
-        BodyType::Semi => nd_sim::vehicle::ARTIC_LORRY_LENGTH,
-        BodyType::GarbageTruck => 8.0,
-        // [sc-vehicles] A 12 m class city bus and an 18 m articulated one
-        // (Citaro 12.1 m, Citaro G 18.13 m; the artic was 13.6 m).
-        BodyType::BubbleBus => nd_sim::vehicle::BUS_LENGTH_12,
-        BodyType::ArticulatedBus => nd_sim::vehicle::ARTIC_BUS_LENGTH,
-        BodyType::Motorcycle => 2.1,
-        BodyType::AkiraBike => 2.9,
-        // [sc-vehicles] A 125 cc scooter: Vespa Primavera 1.85 m, Honda
-        // Vision 1.87 m, PCX 1.94 m (it was 1.7 m).
-        BodyType::Scooter => 1.85,
-        BodyType::DeliveryBot => 0.8,
-        BodyType::AirTaxi => 6.8,
-        // [sc-vehicles] An H135 with its rotor turning: 12.2 m.
-        BodyType::Helicopter => 12.2,
-        BodyType::TowTruck => 6.4,
-        BodyType::HeavyTow => 9.8,
-        BodyType::Flatbed => 8.6,
-        BodyType::Mixer => 8.0,
-        BodyType::Tipper => 7.4,
-        BodyType::Curtainsider => 8.4,
-        BodyType::FoodTruck => 6.2,
-        BodyType::DrinksTruck => 8.0,
-        BodyType::CementTanker => 8.6,
-        BodyType::FlaskCarrier => 11.0,
-    }
-}
+/// Bumper-to-bumper length of a body, and of a model with its trailer:
+/// the sim's own (`nd_sim::vehicle`), which queues them by it.
+pub use nd_sim::vehicle::{body_length, model_length};
 
 /// The variant a model is drawn as. Everything that changes the mesh is in
 /// the key; the renderer caches by it.

@@ -78,9 +78,20 @@ impl World {
     }
 
     /// Is `b` open to a driver not going there: a parking business with
-    /// room, or a building letting spaces it does not use?
-    pub(in crate::world) fn lot_takes(&self, b: BuildingId) -> bool {
-        self.lot_open(b) || self.spaces_to_let(b) > 0
+    /// room, or a building letting spaces it does not use? [r39-cars] A mall
+    /// lets none to someone parking for home (`for_home`): a neighbor's car
+    /// stood there for days (on Harvey's DC2 60 of the 158 cars in the malls'
+    /// lots at night, 107 hours each) in the shoppers' way.
+    pub(in crate::world) fn lot_takes(&self, b: BuildingId, for_home: bool) -> bool {
+        let mall = || self.buildings.get(b).is_some_and(|x| x.plot.form.is_some_and(|f| f.is_mall()));
+        self.lot_open(b) || (self.spaces_to_let(b) > 0 && !(for_home && mall()))
+    }
+
+    /// [r39-cars] Is this car on the road being parked for its owner's
+    /// home: the driver on the way there, or the car delivered there?
+    pub(in crate::world) fn parking_for_home(&self, car_id: CarId) -> bool {
+        self.delivery_home(car_id).is_some()
+            || self.traffic.cars.get(car_id).and_then(|c| self.citizens.get(c.citizen)).is_some_and(|d| matches!(d.activity, Activity::Driving { to: Some(b), .. } if d.home == Some(b)))
     }
 
     /// Parking at car park (or letting building) `b`, for `door`.
@@ -89,14 +100,25 @@ impl World {
         Some(ParkOption { place: ParkPlace::Lot(b, self.truck_stop(b)?), walk: self.park_walk(center, door), fee: self.parking_fee_at(b), risk: 0.0 })
     }
 
-    /// Car parks with room within `LOT_WALK` of `door`, except `leaving`
-    /// (the one the car stands in).
-    pub(in crate::world) fn lots_near(&self, door: Vec2, leaving: Option<BuildingId>) -> impl Iterator<Item = ParkOption> + '_ {
+    /// [r39-cars] Will `b` still take a car that sets off for it now: more
+    /// spaces free than cars already on their way there? With one space left
+    /// every driver around picked the same car park, one got it, and the rest
+    /// drove on to the next one and the next (on the big city a hunt took up
+    /// to nine hours that way).
+    fn lot_has_room_for_one_more(&self, b: BuildingId, for_home: bool) -> bool {
+        let free = if self.lot_open(b) { self.buildings[b].parking_free() } else { self.spaces_to_let(b) } as usize;
+        self.lot_takes(b, for_home) && self.traffic.cars.values().filter(|c| c.errand == Errand::ToLot(b)).take(free).count() < free
+    }
+
+    /// Car parks with room within `LOT_WALK` of `door` for a car that sets
+    /// off there now, except `leaving` (the one the car stands in).
+    /// `for_home`: see `lot_takes`.
+    pub(in crate::world) fn lots_near(&self, door: Vec2, leaving: Option<BuildingId>, for_home: bool) -> impl Iterator<Item = ParkOption> + '_ {
         self.buildings
             .iter()
             // (Only a building with spaces can be either kind: `lot_takes`.)
             .filter(|(_, b)| b.parking_capacity > 0)
-            .filter(move |(id, b)| Some(*id) != leaving && self.lots.get(b.lot).is_some_and(|l| l.center.distance(door) <= LOT_WALK) && self.lot_takes(*id))
+            .filter(move |(id, b)| Some(*id) != leaving && self.lots.get(b.lot).is_some_and(|l| l.center.distance(door) <= LOT_WALK) && self.lot_has_room_for_one_more(*id, for_home))
             .filter_map(move |(id, _)| self.lot_option(id, door))
     }
 

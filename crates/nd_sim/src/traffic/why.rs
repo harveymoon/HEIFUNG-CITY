@@ -48,6 +48,11 @@ pub enum StopReason {
     BusStop,
     /// A lorry or van standing at the kerb on a job (unloading).
     Unloading,
+    /// [r39-cars] In a depot's truck bay, off the street, until its next
+    /// load.
+    InBay,
+    /// [r39-cars] In line at a depot's gate, waiting for a bay.
+    AtGate,
     /// [r5-fixes] Standing at the kerb with nowhere it can drive (a pocket
     /// with no way out, no road anywhere): waiting for a way or the airlift.
     Stranded,
@@ -107,6 +112,8 @@ impl StopReason {
             StopReason::AtKerb { .. } => "at_kerb",
             StopReason::BusStop => "bus_stop",
             StopReason::Unloading => "unloading",
+            StopReason::InBay => "in_bay",
+            StopReason::AtGate => "at_gate",
             StopReason::Stranded => "stranded",
             StopReason::PulledOver => "pulled_over",
             StopReason::Arriving => "arriving",
@@ -138,6 +145,8 @@ impl StopReason {
             StopReason::AtKerb { waiting_for } => or(waiting_for, "at the kerb, waiting to pull out past", "at the kerb, waiting to pull out"),
             StopReason::BusStop => "at a bus stop".into(),
             StopReason::Unloading => "stopped at the kerb on a job (unloading)".into(),
+            StopReason::InBay => "in a depot's truck bay, off the street".into(),
+            StopReason::AtGate => "in line at a depot's gate, waiting for a bay".into(),
             StopReason::Stranded => "stranded at the kerb: no road out from here (the city's airlift will lift it out)".into(),
             StopReason::PulledOver => "pulled over at the kerb".into(),
             StopReason::Arriving => "pulling up at its destination".into(),
@@ -245,7 +254,7 @@ impl Traffic {
             // for two hours at a junction whose every exit was a queue).
             // Named for the full exit, so the chain goes on to its head.
             Wait::Signal => match (c.route.get(c.idx + 1), c.route.get(c.idx + 2)) {
-                (Some(&conn), Some(&exit)) if self.net.lanes[conn as usize].is_connector() && self.exit_blocked(&self.net.lanes[conn as usize], exit, true) => StopReason::ExitFull { tail: self.net.lanes[exit as usize].cars.first().copied() },
+                (Some(&conn), Some(&exit)) if self.net.lanes[conn as usize].is_connector() && self.exit_blocked(&self.net.lanes[conn as usize], exit, true, c) => StopReason::ExitFull { tail: self.tail_on(exit, c) },
                 _ => StopReason::RedLight,
             },
             Wait::Yield => StopReason::GiveWay { to: None },
@@ -272,7 +281,7 @@ impl Traffic {
             if self.net.lanes[prev as usize].is_beside(next) {
                 return None;
             }
-            if let Some(&first) = self.net.lanes[next as usize].cars.first() {
+            if let Some(first) = self.tail_on(next, c) {
                 return Some(first);
             }
             prev = next;

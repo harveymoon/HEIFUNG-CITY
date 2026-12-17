@@ -74,13 +74,18 @@ impl World {
 
     /// [r18-parking] Where a driver going to `b` parks without a hunt: a
     /// space of the building's own, else of the car park it keeps on the
-    /// plot behind. The building whose space it is.
+    /// plot behind. The building whose space it is. [r39-cars] A business
+    /// renting a unit (a mall's shop, an office in a tower, a terminal's
+    /// cafe) has none of its own: its customers and staff park where the
+    /// rest of the building's do, at its host's, else in a car park the
+    /// business bought itself.
     pub(in crate::world) fn own_space_at(&self, b: BuildingId) -> Option<BuildingId> {
-        if self.buildings.get(b).is_some_and(|x| !x.is_parking() && x.parking_free() > 0) {
-            return Some(b);
+        let host = self.host_of(b);
+        if self.buildings.get(host).is_some_and(|x| !x.is_parking() && x.parking_free() > 0) {
+            return Some(host);
         }
-        let p = self.vehicles.market.car_park_of(b)?;
-        self.buildings.get(p).is_some_and(|x| x.operating() && x.parking_free() > 0).then_some(p)
+        let room = |of: BuildingId| self.vehicles.market.car_park_of(of).filter(|p| self.buildings.get(*p).is_some_and(|x| x.operating() && x.parking_free() > 0));
+        room(b).or_else(|| if host != b { room(host) } else { None })
     }
 
     /// [r18-parking] A space in a building's own car park: on its plot (the

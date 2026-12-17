@@ -317,3 +317,133 @@ fn an_alley_tried_off_the_tick_is_cut_as_if_tried_at_once() {
         assert!(moved.vehicles.market.missed_at.contains_key(&shop));
     }
 }
+
+/// A shop of the town with a lot of its own (`spaces`, `used` of them
+/// taken), cut into a strip mall's units, one let to a bakery: the host and
+/// the bakery.
+fn host_and_tenant(w: &mut World, spaces: u16, used: u16) -> (BuildingId, BuildingId) {
+    let host = w.buildings.iter().filter(|(_, b)| b.business().is_some() && !b.is_parking() && !b.is_special() && !b.is_tenant() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).next().expect("a shop");
+    let b = &mut w.buildings[host];
+    b.units = super::malls::mall_layout(crate::estate::Form::StripMall, 1, 40.0, 500.0);
+    b.plot.form = Some(crate::estate::Form::StripMall);
+    super::tenants::assign_main(b, false, 0);
+    b.parking_capacity = spaces;
+    b.parking_used = used;
+    let i = b.units.iter().position(|u| u.vacant()).expect("a unit to let");
+    let shop = w.open_tenant(host, i, crate::Business::new(crate::BusinessKind::Bakery, 3), None).expect("opens");
+    (host, shop)
+}
+
+/// [r39-cars] A business renting a unit has no spaces on its own books: its
+/// shoppers and staff park in its building's lot free, as the main shop's
+/// do, and the plan before setting off says the same as the door. On
+/// Harvey's big city 16 of the 221 who drove to a mall's rented shop stood
+/// in its lot, the rest at curbs and in paid lots around it.
+#[test]
+fn a_tenants_people_park_in_the_buildings_own_lot() {
+    let mut w = town();
+    let (host, shop) = host_and_tenant(&mut w, 6, 0);
+    let id = w.citizens.iter().filter(|(_, c)| c.can_work() && c.home.is_some()).map(|(id, _)| id).next().expect("a driver");
+    let door = w.building_entrance(shop).unwrap();
+    let plan = w.plan_parking(id, shop, door, true, None).expect("a plan");
+    let hosts = w.plan_parking(id, host, w.building_entrance(host).unwrap(), true, None).unwrap();
+    assert!(plan.lot.is_none() && plan.fee == 0.0, "planned in the building's own lot, free");
+    assert_eq!(plan.minutes, hosts.minutes, "as long as for the main shop");
+    // At the door.
+    if let Some(v) = w.citizens[id].car {
+        w.drop_car(v, crate::vehicle::CarEvent::Sold);
+    }
+    let vid = w.give_car_parked(id, Vec2::new(-200.0, 0.0));
+    let car = w.drive_from_spot(vid, plan.stop.0, plan.stop.1, id, crate::vehicle::Errand::Trip).expect("on the road");
+    w.citizens[id].activity = Activity::Driving { car, to: Some(shop), purpose: Purpose::Work };
+    assert!(w.errand_arrived(car));
+    let spot = w.vehicles.cars[vid].spot().expect("parked");
+    assert_eq!((spot.kind, spot.building), (crate::vehicle::ParkKind::Building, Some(host)));
+    // Full: no space there, for the tenant's people or the main shop's.
+    w.buildings[host].parking_used = w.buildings[host].parking_capacity;
+    assert_eq!(w.own_space_at(shop), None);
+    assert_eq!(w.own_space_at(host), None);
+}
+
+/// [r39-cars] A mall lets its spare spaces to people going somewhere near,
+/// not to a neighbor parking for home: that car stood there for days.
+#[test]
+fn a_mall_lets_no_space_to_a_car_parked_for_home() {
+    let mut w = town();
+    let (host, _) = host_and_tenant(&mut w, 24, 0);
+    let b = &mut w.buildings[host];
+    if let Some(z) = b.business_mut() {
+        z.closed = false;
+    }
+    assert!(w.spaces_to_let(host) > 0, "it has spaces to let");
+    assert!(w.lot_takes(host, false));
+    assert!(!w.lot_takes(host, true));
+    let door = w.building_entrance(host).unwrap();
+    let offered = |w: &World, home| w.lots_near(door, None, home).any(|o| matches!(o.place, super::cars::ParkPlace::Lot(b, _) if b == host));
+    assert!(offered(&w, false) && !offered(&w, true));
+    w.buildings[host].plot.form = None;
+    assert!(w.lot_takes(host, true), "any other building lets to whoever comes");
+}
+
+/// [r39-cars] Sold cars nobody fetched leave town oldest first, the more
+/// an hour the more of them wait. It was 12 an hour whatever waited, in no
+/// order: 2,228 stood parked around Harvey's DC2, some for 62 days.
+#[test]
+fn sold_cars_do_not_pile_up_in_the_parking() {
+    let mut w = town();
+    let id = w.citizens.iter().filter(|(_, c)| c.home.is_some()).map(|(id, _)| id).next().unwrap();
+    while w.clock.hour() != 0 {
+        run(&mut w, 1);
+    }
+    run(&mut w, 5 * 1440);
+    let tick = w.clock.tick;
+    let spot = *{
+        let v = w.give_car_parked(id, Vec2::new(-200.0, 0.0));
+        w.vehicles.cars[v].spot().unwrap()
+    };
+    let cars: Vec<crate::VehicleId> = (0..600u64)
+        .map(|k| {
+            let model = crate::vehicle::VehicleModel::default();
+            let v = w.new_car(CitizenId::default(), model, crate::vehicle::CarPlace::Driving(CarId::default()), crate::vehicle::CarEvent::Bought);
+            let c = &mut w.vehicles.cars[v];
+            c.place = crate::vehicle::CarPlace::Parked(crate::vehicle::ParkSpot { kind: crate::vehicle::ParkKind::Overflow, ..spot });
+            c.dealer = Some(BuildingId::default());
+            // The last in the list sold first.
+            c.since = tick - 2 * 1440 - k;
+            v
+        })
+        .collect();
+    let waits = |w: &World, v: crate::VehicleId| w.vehicles.cars.get(v).is_some_and(|c| c.dealer.is_some() && c.spot().is_some());
+    for h in 8..19 {
+        w.clock.tick = tick + h * 60;
+        w.hourly_dealers();
+    }
+    let left = cars.iter().filter(|v| waits(&w, **v)).count();
+    assert!(left < 420, "{left} of 600 still parked after a working day (12 an hour left 468)");
+    let old = cars[500..].iter().filter(|v| waits(&w, **v)).count();
+    let new = cars[..100].iter().filter(|v| waits(&w, **v)).count();
+    assert!(old < 10 && new > 80, "the ones sold first went first: {old} of the oldest 100 left, {new} of the newest");
+}
+
+/// [r39-cars] A lot's last spaces go to the cars already on their way: the
+/// next driver picks another. Everyone around picked the same one, one got
+/// in, and the rest went from full lot to full lot for hours.
+#[test]
+fn nobody_sets_off_for_spaces_others_are_driving_to() {
+    let mut w = town();
+    let (host, _) = host_and_tenant(&mut w, 24, 0);
+    w.buildings[host].business_mut().unwrap().closed = false;
+    let free = w.spaces_to_let(host);
+    assert!(free > 1);
+    let door = w.building_entrance(host).unwrap();
+    let offered = |w: &World| w.lots_near(door, None, false).any(|o| matches!(o.place, super::cars::ParkPlace::Lot(b, _) if b == host));
+    let (seg, _, pt) = w.roads.nearest_street(Vec2::new(-100.0, 0.0)).unwrap();
+    let (lane, s0, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+    for _ in 0..free {
+        assert!(offered(&w));
+        let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s0, s0, 0);
+        w.traffic.cars[car].errand = crate::vehicle::Errand::ToLot(host);
+    }
+    assert!(!offered(&w), "{free} spaces, {free} cars on their way");
+    assert!(w.lot_takes(host, false), "and it still takes whoever is at its gate");
+}

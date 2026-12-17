@@ -79,13 +79,13 @@ impl World {
         let lot = self.building_lot(target)?;
         let stop = (lot.car_segment?, lot.car_point);
         if let Some(at) = self.own_space_for(target) {
-            let from = if at == target { door } else { self.building_lot(at).map_or(door, |l| l.center) };
+            let from = if at == self.host_of(target) { door } else { self.building_lot(at).map_or(door, |l| l.center) };
             return Some(ParkPlan { stop, lot: None, minutes: PARK_MINUTES + self.park_walk(from, door), fee: 0.0 });
         }
         // The kerb first: it wins a tie. (The drive to each is the rest of
         // the trip's ETA, planned to the one picked.)
         let kerb = self.free_kerb_near(door, KERB_WALK).map(|k| self.kerb_option(k, door, false));
-        let car_parks = lots.then(|| self.lots_near(door, leaving)).into_iter().flatten();
+        let car_parks = lots.then(|| self.lots_near(door, leaving, self.citizens.get(driver).is_some_and(|c| c.home == Some(target)))).into_iter().flatten();
         Some(match ParkOption::decide(kerb.into_iter().chain(car_parks).map(|o| (o, 0.0, ())), self.money_weight(driver)) {
             Some((o, ())) => {
                 let (stop, lot) = match o.place {

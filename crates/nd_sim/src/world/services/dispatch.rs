@@ -338,10 +338,19 @@ impl World {
         if let Some((x, y)) = crossing {
             self.unit_to_ramp(uid, x, y, to, true);
         }
-        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
-        self.traffic.cars[car].siren = true;
-        self.services.by_car.insert(car, uid);
+        let car = self.unit_on_road(uid, lanes, s0, s1, true);
         Some((car, crossing.is_some()))
+    }
+
+    /// [r39-cars] Put unit `uid` on the road along `lanes`: a vehicle of the
+    /// emergency services, known to be the unit's and as long as it is.
+    pub(super) fn unit_on_road(&mut self, uid: UnitId, lanes: Vec<crate::traffic::LaneId>, s0: f32, s1: f32, siren: bool) -> CarId {
+        let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Emergency, CitizenId::default(), None, lanes, s0, s1, 0);
+        let c = &mut self.traffic.cars[car];
+        c.siren = siren;
+        c.unit = self.services.units.get(uid).map(|u| u.kind);
+        self.services.by_car.insert(car, uid);
+        car
     }
 
     /// Help from the next town: billed, and there in `travel` minutes.

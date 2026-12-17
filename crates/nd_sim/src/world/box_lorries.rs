@@ -25,7 +25,7 @@ use slotmap::Key;
 
 /// Seconds a lorry stays parked in a bay at most between looks (the
 /// yard releases it sooner): long enough that it never pulls out itself.
-const BAY_HOLD: f32 = 1.0e7;
+const BAY_HOLD: f32 = crate::traffic::OPEN_HOLD;
 /// Seconds a lorry takes pulling out of a bay once released.
 const PULL_OUT: f32 = 12.0;
 /// Minutes a box stands in the stack before the carrier takes it on.
@@ -618,14 +618,26 @@ impl World {
             return;
         }
         if !j.take.is_empty() {
-            // Its boxes went elsewhere meanwhile: on with what it has.
-            let gone = j.take.iter().all(|id| self.containers.boxes.get(*id).is_none_or(|r| !matches!(r.at, Where::Stored(x) | Where::Lifting(x) if x == d)));
-            if gone || waited >= cx::BOX_WAIT_MINUTES {
-                if let Some(jj) = self.containers.lorries.get_mut(&c) {
-                    jj.take.clear();
-                }
-            } else {
+            let here = |id: &BoxId| self.containers.boxes.get(*id).is_some_and(|r| matches!(r.at, Where::Stored(x) | Where::Lifting(x) if x == d));
+            let left: Vec<BoxId> = j.take.iter().copied().filter(here).collect();
+            // [r39-cars] Loaded, and no room for the rest (it was sent for
+            // two forty-foot boxes and a chassis takes one).
+            let full = aboard > 0 && !left.iter().any(|id| self.box_fits(c, *id));
+            if !left.is_empty() && !full && waited < cx::BOX_WAIT_MINUTES {
                 return;
+            }
+            // Its boxes went elsewhere meanwhile: on with what it has.
+            if let Some(jj) = self.containers.lorries.get_mut(&c) {
+                jj.take.clear();
+            }
+            // What the chassis could not take follows on another lorry (a
+            // box bound out of town is sent again with the day's).
+            if let Some(to) = j.take_to.filter(|b| full && self.buildings.contains_key(*b)) {
+                if !left.is_empty() && !self.haul_boxes(d, to, &left) {
+                    for id in left {
+                        self.box_lands(id, to);
+                    }
+                }
             }
         }
         if let Some(r) = j.round.as_ref() {
@@ -742,8 +754,11 @@ impl World {
         let car = &mut self.traffic.cars[c];
         car.cargo = Some(cargo.unwrap_or_else(|| return_cargo(home, to.unwrap_or_default())));
         car.bay = false;
-        car.hold = PULL_OUT;
+        car.hold = 0.0;
         car.stranded = false;
+        // [r39-cars] Behind (or ahead of) whoever still waits to pull out
+        // there, never on top of them.
+        self.traffic.pull_in_queued(c, PULL_OUT);
         self.begin_leg(c);
         self.car_departs_from(c, d);
         let bays_there = to.filter(|b| self.bay_depot(*b).is_some());

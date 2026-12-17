@@ -421,23 +421,17 @@ pub fn chassis_of(boxed: u8) -> Option<bool> {
     }
 }
 
-/// [r8] Bumper to bumper, a semi: the tractor and its chassis (or its own
-/// trailer). Kept here so the sim queues them as long as they are drawn.
-/// [r15-freight] (photo 2026-11-20 F2: lorries drawn inside one another)
-/// The room a semi takes on the road, bumper to bumper, as it is drawn
-/// (`semi_length`); None for the rest, which keep `CAR_LENGTH`. Every
-/// vehicle used to follow the next with a car's 4.5 m, so a queue of
-/// semis 11-17 m long was drawn trailer through cab. (Vans and box
-/// lorries, 6-8 m, still queue as cars: given their own lengths they took
-/// the kerb by homes and a resident's car parked 158 m off.)
-/// [sc-vehicles] Buses too: a standard city bus 12 m, an articulated one
-/// 18.1 m, as drawn.
-pub fn road_length(body: BodyType, boxed: u8) -> Option<f32> {
+/// The room a vehicle takes on the road and in a line at the curb, bumper to
+/// bumper. [r39-cars] (PT31-15) A truck, bus or van takes the length it is
+/// drawn (`semi_length`, `body_length`); only semis and buses did, so a line
+/// of mixers, garbage trucks and panel trucks 6-10 m long was drawn one
+/// inside the next. A car or a bike takes a car's `CAR_LENGTH`, the space
+/// cars park in (`body_length` within a meter of it).
+pub fn road_length(body: BodyType, boxed: u8) -> f32 {
     match body {
-        BodyType::Semi => Some(semi_length(boxed)),
-        BodyType::BubbleBus => Some(BUS_LENGTH_12),
-        BodyType::ArticulatedBus => Some(ARTIC_BUS_LENGTH),
-        _ => None,
+        BodyType::Semi => semi_length(boxed),
+        b if b.is_truck() || b.is_bus() || b == BodyType::FoodTruck => body_length(b),
+        _ => crate::traffic::CAR_LENGTH,
     }
 }
 
@@ -459,6 +453,55 @@ pub fn semi_length(boxed: u8) -> f32 {
         Some(true) => 16.8,
         Some(false) => 11.4,
         None => ARTIC_LORRY_LENGTH,
+    }
+}
+
+/// [r37-app] (audit 48) A vehicle's length as it is drawn: a semi by its
+/// trailer (`semi_length`), every other body by `body_length`.
+pub fn model_length(m: &VehicleModel) -> f32 {
+    if m.body == BodyType::Semi { semi_length(m.boxed) } else { body_length(m.body) }
+}
+
+/// Bumper-to-bumper length of a body, as it is drawn (`nd_procgen::vehicles`)
+/// and as it stands in a line.
+pub fn body_length(b: BodyType) -> f32 {
+    match b {
+        BodyType::Hatchback => 3.9,
+        BodyType::Sedan => 4.6,
+        BodyType::Coupe => 4.6,
+        BodyType::Suv => 4.8,
+        BodyType::Pickup => 5.3,
+        BodyType::CyberTruck => 5.7,
+        BodyType::BoxVan => 6.4,
+        BodyType::DeliveryVan => 5.4,
+        BodyType::PanelTruck => 7.6,
+        // [sc-vehicles] An articulated lorry with its own trailer: the EU's
+        // 16.5 m (it was 9.6 m, a tractor with a stub of a trailer).
+        BodyType::Semi => ARTIC_LORRY_LENGTH,
+        BodyType::GarbageTruck => 8.0,
+        // [sc-vehicles] A 12 m class city bus and an 18 m articulated one
+        // (Citaro 12.1 m, Citaro G 18.13 m; the artic was 13.6 m).
+        BodyType::BubbleBus => BUS_LENGTH_12,
+        BodyType::ArticulatedBus => ARTIC_BUS_LENGTH,
+        BodyType::Motorcycle => 2.1,
+        BodyType::AkiraBike => 2.9,
+        // [sc-vehicles] A 125 cc scooter: Vespa Primavera 1.85 m, Honda
+        // Vision 1.87 m, PCX 1.94 m (it was 1.7 m).
+        BodyType::Scooter => 1.85,
+        BodyType::DeliveryBot => 0.8,
+        BodyType::AirTaxi => 6.8,
+        // [sc-vehicles] An H135 with its rotor turning: 12.2 m.
+        BodyType::Helicopter => 12.2,
+        BodyType::TowTruck => 6.4,
+        BodyType::HeavyTow => 9.8,
+        BodyType::Flatbed => 8.6,
+        BodyType::Mixer => 8.0,
+        BodyType::Tipper => 7.4,
+        BodyType::Curtainsider => 8.4,
+        BodyType::FoodTruck => 6.2,
+        BodyType::DrinksTruck => 8.0,
+        BodyType::CementTanker => 8.6,
+        BodyType::FlaskCarrier => 11.0,
     }
 }
 

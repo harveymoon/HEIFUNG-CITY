@@ -11,8 +11,7 @@ const FORECOURT_PITCH: f32 = 3.2;
 const STOCK_DAYS: u64 = 3;
 const DEALER_HOURS: (u64, u64) = (8, 19);
 const FETCH_PER_HOUR: u32 = 3;
-/// [carlife] Cars a dealer delivers an hour, and sold cars the trade out of
-/// town fetches an hour across the city when dealers cannot keep up.
+/// [carlife] Cars a dealer delivers an hour.
 const DELIVER_PER_HOUR: u32 = 4;
 /// [r26-movebugs] (PT31-24) The hours cars ordered from out of town are
 /// driven in, the most an hour to one part of town (a square this many
@@ -21,7 +20,14 @@ const ORDER_HOURS: (u64, u64) = (8, 20);
 const ORDERS_PER_AREA: u32 = 4;
 const ORDER_AREA: f32 = 400.0;
 const ORDERS_PER_HOUR_MIN: usize = 4;
-const TRADE_PER_HOUR: u32 = 12;
+/// [carlife] Sold cars the trade out of town fetches when dealers cannot
+/// keep up: an hour, one in `TRADE_SHARE` of those waiting (about 4 in 10
+/// over a day), and at least `TRADE_PER_HOUR_MIN` across the city. [r39-cars]
+/// It was 12 an hour whatever waited, and Harvey's DC2 sells 430 cars a day:
+/// 2,228 sold cars stood in its lots, home spaces and curbs, up to 62 days,
+/// and drivers hunted around them (1,343 on the big city).
+const TRADE_SHARE: usize = 22;
+const TRADE_PER_HOUR_MIN: usize = 12;
 
 /// [r19-fix3] What a dealer pays for a used car: half its price, at most
 /// 400 (as `World::sell_car` always paid).
@@ -434,9 +440,14 @@ impl World {
             self.deliver_car(vid);
         }
         let mut fetched: std::collections::HashMap<BuildingId, u32> = std::collections::HashMap::new();
-        let mut traded = 0u32;
-        let jobs: Vec<(VehicleId, BuildingId, ParkSpot)> = self.vehicles.cars.iter().filter_map(|(id, c)| Some((id, c.dealer?, *c.spot()?))).collect();
-        for (vid, d, spot) in jobs {
+        // [r39-cars] The ones sold first go first (in the order of their
+        // ids the last of them waited for good).
+        let mut jobs: Vec<(u64, VehicleId, BuildingId, ParkSpot)> = self.vehicles.cars.iter().filter_map(|(id, c)| Some((c.since, id, c.dealer?, *c.spot()?))).collect();
+        jobs.sort_by_key(|&(since, id, ..)| (since, id));
+        let late = |since: u64| tick.saturating_sub(since) > 1440;
+        let mut traded = 0usize;
+        let trade_cap = jobs.iter().filter(|(since, _, _, s)| late(*since) && s.kind != ParkKind::Dealer).count().div_ceil(TRADE_SHARE).max(TRADE_PER_HOUR_MIN);
+        for (since, vid, d, spot) in jobs {
             // [r19-fix3] A car bought out of a pound in town is fetched from
             // the yard (the fee is paid); one on a tow truck is not.
             if spot.kind == ParkKind::Hooked || (spot.kind == ParkKind::Pound && spot.building.is_none()) || spot.booted {
@@ -460,10 +471,10 @@ impl World {
             }
             // Sold a day ago and still not fetched (more sold than the
             // dealer's drivers fetch, or it could not get through): the
-            // trade out of town takes it, a few an hour across the city,
+            // trade out of town takes it, so many an hour across the city,
             // each off the map by its nearest road out.
-            if tick.saturating_sub(self.vehicles.cars[vid].since) > 1440 {
-                if traded < TRADE_PER_HOUR {
+            if late(since) {
+                if traded < trade_cap {
                     traded += 1;
                     if self.drive_out_of_town(vid, Errand::Sale(BuildingId::default())).is_none() {
                         self.drop_car(vid, CarEvent::Scrapped);
