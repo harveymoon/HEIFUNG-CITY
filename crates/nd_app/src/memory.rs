@@ -36,9 +36,9 @@ pub fn process_memory() -> (usize, usize, usize) {
     (0, 0, 0)
 }
 
-/// [r39-crash] How much more memory this process may commit, in bytes: the
-/// machine's commit limit less what every program has taken (the least of
-/// the machine's and the process's own). None where it is not known.
+/// [r39-crash] How much more memory can be committed, in bytes: the
+/// machine's commit limit less what every program has taken. None where it
+/// is not known.
 #[cfg(windows)]
 pub fn commit_left() -> Option<u64> {
     #[repr(C)]
