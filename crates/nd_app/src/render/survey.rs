@@ -168,9 +168,9 @@ pub(super) fn sync_land_layer(
             _ => {
                 let (tx, rx) = channel();
                 let land = w.landscape.clone();
-                std::thread::spawn(move || {
+                std::thread::spawn(nd_sim::par::survivable(move || {
                     let _ = tx.send(LandSurvey::square(&land, half));
-                });
+                }));
                 st.pending = Some((params.clone(), half, rx));
                 None
             }

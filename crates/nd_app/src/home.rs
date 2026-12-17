@@ -302,7 +302,7 @@ pub fn migrate_with(old: &Path, new: &Path, background: bool) -> Result<Option<S
     COPY_DONE.store(0, Ordering::Relaxed);
     COPYING.store(true, Ordering::SeqCst);
     let spawned = std::thread::Builder::new().name("nd-home-copy".into()).spawn(move || {
-        crate::crash::survivable_thread();
+        nd_sim::par::set_caught(true);
         let s = finish(log);
         eprintln!("home folder: {s}");
         COPYING.store(false, Ordering::SeqCst);

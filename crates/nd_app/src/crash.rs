@@ -210,8 +210,10 @@ pub fn install() {
             return;
         }
         // [r23-saves] A background writer the game outlives (its JoinHandle
-        // reports the failure): logged, but not a crash, so no rescue save.
-        if SURVIVABLE.with(|s| s.get()) {
+        // reports the failure), [r39-crash] or a helper thread whose caller
+        // handles it (`nd_sim::par::caught`): logged, but not a crash, so no
+        // rescue save.
+        if !crash_here() {
             write_log(&format!("survived (a background thread; the game carried on)
 {}", panic_text(info)));
             default(info);
@@ -230,20 +232,10 @@ const QUIET: u8 = 1;
 const LOGGED: u8 = 2;
 
 thread_local! {
-    /// [r23-saves] This thread's panics are survivable ([`survivable_thread`]).
-    static SURVIVABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set while `contain` or `contain_logged` runs `f` on this thread.
     static CONTAINING: std::cell::Cell<u8> = const { std::cell::Cell::new(NOT) };
     /// What `contain_logged` was running, for its log.
     static WHAT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
-}
-
-/// [r23-saves] Mark the calling thread as one the game survives (the
-/// autosave and quick save writers, the home copy): a panic on it is
-/// logged but does not count as the game crashing ([`crashed`]), so a
-/// later ordinary quit writes no rescue save.
-pub fn survivable_thread() {
-    SURVIVABLE.with(|s| s.set(true));
 }
 
 /// [r15-polish] Run `f`, catching a panic in it instead of letting it
@@ -309,7 +301,7 @@ impl Plugin for CrashPlugin {
                 app.add_systems(Update, move || {
                     if std::time::Instant::now() >= at && !fired.swap(true, Ordering::SeqCst) {
                         let _ = std::thread::Builder::new().name("nd-test-writer".into()).spawn(|| {
-                            survivable_thread();
+                            nd_sim::par::set_caught(true);
                             panic!("ND_TEST_PANIC: a test writer panic");
                         });
                     }
@@ -327,6 +319,12 @@ impl Plugin for CrashPlugin {
 
 #[cfg(test)]
 mod tests {
+/// [r39-crash] A panic on this thread takes the game down: nothing here
+/// contains it, and no thread that waits for this one does without it.
+fn crash_here() -> bool {
+    CONTAINING.with(|c| c.get()) == NOT && !nd_sim::par::caught()
+}
+
     use super::*;
 
     #[test]
@@ -367,3 +365,17 @@ mod tests {
         assert!(c.contains("day 3 01:01"), "{c}");
     }
 }
+    // [r39-crash] Threads `f` starts to help it are contained with it.
+    let was_caught = nd_sim::par::set_caught(true);
+    nd_sim::par::set_caught(was_caught);
+    /// [r39-crash] Helper threads whose panic somebody handles are not the
+    /// game crashing: the alley trial (a panic is a no), and the threads a
+    /// contained tick, load or command starts.
+    #[test]
+    fn a_helper_thread_is_contained_with_what_it_helps() {
+        assert!(crash_here());
+        assert!(nd_sim::parking_market::Verdict::ask(|| !crash_here()).wait(), "the alley trial");
+        assert_eq!(contain_logged("a test", || nd_sim::par::beside(|| !crash_here(), || !crash_here())), Ok((true, true)));
+        assert!(crash_here() && nd_sim::par::beside(crash_here, || ()).0, "and no longer after");
+    }
+

@@ -225,11 +225,11 @@ impl Landmarks {
             let chunk = jobs.len().div_ceil(threads);
             for (js, os) in jobs.chunks(chunk).zip(out.chunks_mut(chunk)) {
                 let (fwd, bwd) = (&fwd, &bwd);
-                s.spawn(move || {
+                s.spawn(crate::par::helper(move || {
                     for (&(l, forward), o) in js.iter().zip(os.iter_mut()) {
                         *o = if forward { fwd.costs_from(l, n) } else { bwd.costs_from(l, n) };
                     }
-                });
+                }));
             }
         });
         let mut table = vec![f32::INFINITY; n * 2 * k];

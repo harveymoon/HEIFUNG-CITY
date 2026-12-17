@@ -1040,11 +1040,11 @@ impl Ground {
         // the graded raster) are found on a thread beside the grading.
         let (wall_pads, wall_steps) = (pads.clone(), steps.clone());
         std::thread::scope(|sc| {
-        let walls = std::thread::Builder::new().name("nd-walls".into()).stack_size(16 << 20).spawn_scoped(sc, move || {
+        let walls = std::thread::Builder::new().name("nd-walls".into()).stack_size(16 << 20).spawn_scoped(sc, crate::par::survivable(move || {
             let mut w = Ground { pads: wall_pads, steps: wall_steps, ..Default::default() };
             w.find_retaining(roads, node_z, inner, lots);
             (w.retaining, w.terraces, w.terrace_index)
-        });
+        }));
         let natural: std::sync::Arc<Vec<f32>> = match before {
             Some(st) => std::sync::Arc::clone(&st.natural),
             None => std::sync::Arc::new(crate::prof!("gb.natural", (0..n * n).map(|k| land.height(at(k % n, k / n))).collect())),
