@@ -384,3 +384,43 @@ fn a_mall_lets_no_space_to_a_car_parked_for_home() {
     w.buildings[host].plot.form = None;
     assert!(w.lot_takes(host, true), "any other building lets to whoever comes");
 }
+
+/// [r39-cars] Sold cars nobody fetched leave town oldest first, the more
+/// an hour the more of them wait. It was 12 an hour whatever waited, in no
+/// order: 2,228 stood parked around Harvey's DC2, some for 62 days.
+#[test]
+fn sold_cars_do_not_pile_up_in_the_parking() {
+    let mut w = town();
+    let id = w.citizens.iter().filter(|(_, c)| c.home.is_some()).map(|(id, _)| id).next().unwrap();
+    while w.clock.hour() != 0 {
+        run(&mut w, 1);
+    }
+    run(&mut w, 5 * 1440);
+    let tick = w.clock.tick;
+    let spot = *{
+        let v = w.give_car_parked(id, Vec2::new(-200.0, 0.0));
+        w.vehicles.cars[v].spot().unwrap()
+    };
+    let cars: Vec<crate::VehicleId> = (0..600u64)
+        .map(|k| {
+            let model = crate::vehicle::VehicleModel::default();
+            let v = w.new_car(CitizenId::default(), model, crate::vehicle::CarPlace::Driving(CarId::default()), crate::vehicle::CarEvent::Bought);
+            let c = &mut w.vehicles.cars[v];
+            c.place = crate::vehicle::CarPlace::Parked(crate::vehicle::ParkSpot { kind: crate::vehicle::ParkKind::Overflow, ..spot });
+            c.dealer = Some(BuildingId::default());
+            // The last in the list sold first.
+            c.since = tick - 2 * 1440 - k;
+            v
+        })
+        .collect();
+    let waits = |w: &World, v: crate::VehicleId| w.vehicles.cars.get(v).is_some_and(|c| c.dealer.is_some() && c.spot().is_some());
+    for h in 8..19 {
+        w.clock.tick = tick + h * 60;
+        w.hourly_dealers();
+    }
+    let left = cars.iter().filter(|v| waits(&w, **v)).count();
+    assert!(left < 420, "{left} of 600 still parked after a working day (12 an hour left 468)");
+    let old = cars[500..].iter().filter(|v| waits(&w, **v)).count();
+    let new = cars[..100].iter().filter(|v| waits(&w, **v)).count();
+    assert!(old < 10 && new > 80, "the ones sold first went first: {old} of the oldest 100 left, {new} of the newest");
+}
