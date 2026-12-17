@@ -22,8 +22,10 @@ pub(super) struct Lifted {
 
 /// [footbridge] The height of the raised way (elevated path, viaduct,
 /// bridge) a walker or rider is going along this frame, if any
-/// (`World::walker_way_height`): `lift_movers` puts them on it rather than
-/// on whatever surface is nearest their last height.
+/// (`World::walker_way_height`): `lift_movers` puts them on it, and with
+/// none on the ground. ([r39-people] Not on whatever surface is nearest
+/// their last height, as a vehicle: a figure is used again for someone
+/// else, so people on benches came out on the viaduct over them.)
 #[derive(Component, Default)]
 pub struct WayHeight(pub Option<f32>);
 
@@ -152,11 +154,12 @@ pub(super) fn lift_movers(
         };
         // Keep to the level it was on: under a viaduct or on it.
         let at = SVec2::new(tf.translation.x, tf.translation.z);
-        let lift = match (way.and_then(|h| h.0), &lifted) {
-            // [footbridge] On a raised way: its deck, whatever was nearest.
-            (Some(h), _) => h,
+        let lift = match (way, &lifted) {
+            // [footbridge] A person: on the raised way they are on, else on
+            // the ground.
+            (Some(h), _) if h.0.is_some() => h.0.unwrap_or_default(),
             (None, Some(l)) => drawn.as_ref().map_or_else(|| w.surface_height_near(at, l.lift), |d| d.near(w, at, l.lift)),
-            (None, None) => drawn.as_ref().map_or_else(|| w.surface_height_near(at, w.ground_height(at)), |d| d.lie(w, at)),
+            _ => drawn.as_ref().map_or_else(|| w.surface_height_near(at, w.ground_height(at)), |d| d.lie(w, at)),
         };
         tf.translation.y = base + lift;
         let after = tf.translation.y;

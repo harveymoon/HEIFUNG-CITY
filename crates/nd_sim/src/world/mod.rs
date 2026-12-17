@@ -273,6 +273,9 @@ pub use people_danger::StreetDanger;
 mod crossing_anchor_tests;
 pub use crossing_anchors::MIGRATE_REACH;
 mod junctions;
+pub mod person_level;
+#[cfg(test)]
+mod person_level_tests;
 mod lane_paths;
 #[cfg(test)]
 mod lane_paths_tests;

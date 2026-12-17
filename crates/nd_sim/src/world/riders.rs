@@ -715,14 +715,16 @@ impl World {
     /// lawfully as a walker would are claimed in `feet` so drivers stop.
     ///
     /// [bridge-riders] Only the crossings of streets at the rider's own
-    /// level (`leg`, the leg ridden, says how high that is): riding an
+    /// level (`path_height` on leg `idx` of their `path`): riding an
     /// elevated path or a viaduct over a street, its crossings are nothing
     /// to the rider, nor the rider anything to its drivers.
     #[allow(clippy::too_many_arguments)]
     ///
-    /// `rest`: the ride on from here (the path from the leg's end), for
-    /// the room past a junction (`room_past_junction`).
-    fn rider_stop(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, late: bool, leg: (Vec2, Vec2), rest: &[Vec2], feet: &mut Feet) -> Option<Stop> {
+    /// The rest of the path is for the room past a junction
+    /// (`room_past_junction`).
+    fn rider_stop(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, late: bool, path: &[Vec2], idx: usize, feet: &mut Feet) -> Option<Stop> {
+        let leg = (idx.checked_sub(1).map_or(pos, |k| path[k]), path[idx]);
+        let rest = &path[idx..];
         let end = pos + dir * reach;
         // A crossing's box spans the street between its kerbs, so a ray that
         // meets it (riding along) or runs down it (riding across) comes
@@ -730,7 +732,7 @@ impl World {
         let pad = Vec2::splat(3.5);
         let mut near = self.peds.cross_grid.in_box(pos.min(end) - pad, pos.max(end) + pad);
         if !near.is_empty() {
-            if let Some(z) = self.leg_way_height(leg.0, leg.1, pos) {
+            if let Some(z) = self.path_height(crate::citizens::TravelMode::Bike, path, idx, pos) {
                 near.retain(|&cr| !self.crossing_apart_from(cr, z));
             }
         }
@@ -2420,7 +2422,7 @@ impl World {
                 let off_street = below || self.leg_raised(from, target);
                 if rules && !off_street {
                     let reach = d.min(budget + LOOK_AHEAD);
-                    if let Some(s) = crate::prof!("sr_stop", self.rider_stop(id, &mut r, pos, dir, reach, late, (from, target), &path[*idx..], feet)) {
+                    if let Some(s) = crate::prof!("sr_stop", self.rider_stop(id, &mut r, pos, dir, reach, late, path, *idx, feet)) {
                         if s.at <= budget {
                             // [r27-crossings] A place in the bike box is
                             // beside the bike line, toward the road's middle.
@@ -2528,6 +2530,6 @@ impl World {
     /// [r25-roadfix] `rider_stop` for the tests in `world/r25_roadfix_tests.rs`:
     /// whether the rider stops, and the claims go to `feet`.
     pub(super) fn rider_stop_for_tests(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, leg: (Vec2, Vec2), feet: &mut Feet) -> bool {
-        self.rider_stop(id, r, pos, dir, reach, false, leg, &[], feet).is_some()
+        self.rider_stop(id, r, pos, dir, reach, false, &[leg.0, leg.1], 1, feet).is_some()
     }
 }

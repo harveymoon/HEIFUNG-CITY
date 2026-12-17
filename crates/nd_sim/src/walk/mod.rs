@@ -177,6 +177,11 @@ pub struct WalkNode {
     /// embankment or cutting: what `World::way_height_on_leg` lifts a
     /// walker onto). A leg between nodes that are not is at grade.
     pub lifted: bool,
+    /// [r39-people] The way it is laid along (a sidewalk's street, a path;
+    /// a corner's is one of its junction's) and how far along it: what it
+    /// stands on when that is not the ground (`World::node_base`). None for
+    /// a lot's own walks and in a tunnel.
+    pub on: Option<(SegmentId, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -330,7 +335,7 @@ pub struct WalkGraph {
     /// the deck; anywhere else it is on the ground.
     pub(super) decks: Vec<(Vec2, Vec2, f32, f32, f32)>,
     /// [r4-metroloop] Every node by its exact position: (`deck`, `lifted`).
-    on_deck_at: HashMap<(u32, u32), (bool, bool)>,
+    on_deck_at: HashMap<(u32, u32), (bool, bool, Option<(SegmentId, f32)>)>,
     /// [park-paths] Where a player path may join the walkways of a park or
     /// other public grounds (`add_grounds`): the Path tool's snap points,
     /// and the ones a path is joined to.

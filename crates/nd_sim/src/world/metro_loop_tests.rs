@@ -10,7 +10,7 @@ use crate::world::test_util::TestCity;
 /// A street along the ground at y = 0 and a raised street 8 m up running
 /// beside it at `y` (down to the ground well beyond both ends), each with
 /// a vertex every 40 m so their pavements have nodes all along.
-fn street_and_viaduct(y: f32) -> World {
+pub(super) fn street_and_viaduct(y: f32) -> World {
     let mut w = TestCity::flat().quiet().build();
     let ground: Vec<Vec2> = (-8..=8).map(|k| Vec2::new(k as f32 * 40.0, 0.0)).collect();
     w.add_road(&ground, 1, 1);

@@ -8,7 +8,7 @@ const SHORT_PIECE: f32 = 12.0;
 const SHORT_RUN: f32 = 30.0;
 /// [r18-bikes] Where cars park at the kerb, the bike line runs this far
 /// inside the lane's outer edge (clear of the parked cars), metres.
-const KERB_BIKE_INSET: f32 = 0.5;
+pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
 
 impl World {
     pub(in crate::world) fn leave_building(&mut self, id: CitizenId) -> Option<Vec2> {
@@ -107,6 +107,7 @@ impl World {
         if fresh && matches!(purpose, Purpose::Visit(_) | Purpose::Shop(_) | Purpose::Sit) && self.buildings.get(target).is_some_and(|b| !b.operating()) && self.citizens[id].home != Some(target) {
             return;
         }
+        self.keep_level(id);
         let origin = self.citizens[id].inside;
         // [r7-citizen-story] Where the travel history says they set off
         // from: at home counts even when not inside.

@@ -354,6 +354,10 @@ impl WalkGraph {
             let top = plan_tops[i];
             let t = self.add_node(top, None);
             self.nodes[t as usize].level = FOOTBRIDGE_LEVEL;
+            // [r39-people] Over a street up on a viaduct or down in a cut,
+            // the bridge stands on that street's sidewalk.
+            let (lifted, on) = (self.nodes[end as usize].lifted, self.nodes[end as usize].on);
+            (self.nodes[t as usize].lifted, self.nodes[t as usize].on) = (lifted, on);
             if let Some((_, r, n)) = path_join.filter(|j| j.0 == i) {
                 // The deck goes on to the path's deck; the path's ramp down
                 // to the street is not walked (nor drawn) any more.
@@ -402,6 +406,7 @@ impl WalkGraph {
             for &(q, level) in &stair.path[1..] {
                 let m = self.add_node(q, None);
                 self.nodes[m as usize].level = level;
+                (self.nodes[m as usize].lifted, self.nodes[m as usize].on) = (lifted, on);
                 self.link_raised(prev, m);
                 prev = m;
             }
@@ -518,6 +523,13 @@ impl WalkGraph {
     /// the ground (`WalkNode::lifted`)? None when no node stands there.
     pub fn lifted_at_node(&self, p: Vec2) -> Option<bool> {
         self.on_deck_at.get(&(p.x.to_bits(), p.y.to_bits())).map(|x| x.1)
+    }
+
+    /// [r39-people] What the walk node at exactly `p` stands on: whether it
+    /// is laid along a way off the ground (`WalkNode::lifted`), and the way
+    /// (`WalkNode::on`). None when no node stands there.
+    pub fn stands_on(&self, p: Vec2) -> Option<(bool, Option<(SegmentId, f32)>)> {
+        self.on_deck_at.get(&(p.x.to_bits(), p.y.to_bits())).map(|x| (x.1, x.2))
     }
 
     /// [tools] Height above the ground of a walk node at exactly `p` (a

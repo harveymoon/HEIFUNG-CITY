@@ -10,6 +10,7 @@ impl World {
             Activity::Traveling { to, purpose, .. } | Activity::Driving { to, purpose, .. } => (*to, *purpose),
             _ => return,
         };
+        self.keep_level(id);
         // [carlife] Reached the parked car: drive on from here. If it
         // cannot get there after all, go on some other way.
         // [parking] Only where the car is (a pound trip may pass a bus stop).
