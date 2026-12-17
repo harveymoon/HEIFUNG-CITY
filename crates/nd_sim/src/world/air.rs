@@ -117,8 +117,13 @@ impl World {
             let lost_dest = self.air.drones[id].dest.is_some_and(|b| self.air.pad(b).is_none());
             if lost_slot || lost_dest {
                 let d = &mut self.air.drones[id];
-                d.at = None;
-                if d.phase.airborne() || lost_dest {
+                if lost_slot {
+                    d.at = None;
+                }
+                // [r39-hunt] (BH-3) The pad it was flying to is gone: anyone
+                // aboard is set down first, or they "fly" for good.
+                if lost_dest {
+                    self.let_go(id);
                     self.air_go_home(id);
                 }
             }
@@ -127,7 +132,14 @@ impl World {
 
     /// Take an aircraft out of service: a passenger is set down where it is.
     fn scrap_drone(&mut self, id: DroneId) {
-        let Some(d) = self.air.drones.remove(id) else { return };
+        self.let_go(id);
+        self.air.drones.remove(id);
+    }
+
+    /// An aircraft whose base or destination went away lets go of its job:
+    /// anyone aboard is put on the ground below, a patient back in the queue.
+    fn let_go(&mut self, id: DroneId) {
+        let Some(d) = self.air.drones.get(id).cloned() else { return };
         if let Some(c) = d.aboard() {
             self.strand_flyer(c, d.pos);
         }
@@ -1636,6 +1648,7 @@ mod tests {
         w.citizens[rich].activity = Activity::Flying { drone: taxi };
         w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: 0, bike: false });
         let mut stuck = w.clone();
+        let mut lost = w.clone();
         let mut minds = IdleMind;
         for _ in 0..60 {
             w.tick(&mut minds);
@@ -1646,6 +1659,15 @@ mod tests {
         stuck.air.drones[taxi].job = Job::Home;
         let back = World::from_ron(&stuck.to_ron().unwrap()).unwrap();
         assert!(!matches!(back.citizens[rich].activity, Activity::Flying { .. }), "nobody flies in a drone that does not carry them");
+
+        // The pad it is flying to goes away on the flight (a tower loses its
+        // rooftop pad): set down, not forgotten in the air.
+        lost.air.rooftops.retain(|b| *b != office);
+        lost.buildings[office].service = None;
+        lost.refresh_pads();
+        assert!(lost.air.pad(office).is_none(), "the pad is gone");
+        assert_eq!(lost.air.drones[taxi].job, Job::Home);
+        assert!(!matches!(lost.citizens[rich].activity, Activity::Flying { .. }), "set down when the pad went away");
     }
 
     /// [r4] (K28) Flights are given their landing slot before they leave:
