@@ -341,6 +341,8 @@ impl Saves {
 pub fn start_load(path: &Path, revert: bool, sim: &Sim, saves: &mut Saves, flags: &mut UiFlags) -> Result<(), String> {
     let started = if saves.loading.is_some() {
         Err("a save is being loaded already".to_string())
+    } else if let Err(e) = crate::memory::room_for("this city", crate::memory::need_of_save(path)) {
+        Err(format!("load failed: {e}"))
     } else {
         saves.load_result = None;
         let revert = revert.then(|| revert_day(path, sim));
@@ -852,8 +854,6 @@ mod tests {
         let bad = dir.join("bad.ron");
         let bytes = std::fs::read(&good).unwrap();
         std::fs::write(&bad, &bytes[..bytes.len() / 2]).unwrap();
-        let load = |app: &mut App, path: &Path| {
-            app.world_mut().resource_scope(|w, mut saves: Mut<Saves>| {
         // [r39-crash] An empty one, a newer game's, and one that reads but
         // panics as it is put on screen (`settle_in`).
         let (empty, newer, panics) = (dir.join("empty.ron"), dir.join("newer.ron"), dir.join("panics.ron"));
@@ -861,6 +861,8 @@ mod tests {
         let text = nd_sim::world::save_text(&bytes).unwrap();
         std::fs::write(&newer, text.replacen("version: ", "version: 9", 1)).unwrap();
         std::fs::write(&panics, &bytes).unwrap();
+        let load = |app: &mut App, path: &Path| {
+            app.world_mut().resource_scope(|w, mut saves: Mut<Saves>| {
                 w.resource_scope(|w, mut flags: Mut<UiFlags>| {
                     start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).unwrap();
                     assert!(start_load(path, false, w.resource::<Sim>(), &mut saves, &mut flags).is_err(), "one at a time");

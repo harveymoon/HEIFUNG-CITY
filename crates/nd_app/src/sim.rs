@@ -300,6 +300,7 @@ impl Sim {
 
     /// [r25-site] Throw the city away and start again on a real site.
     pub fn new_game_on_site(&mut self, bytes: &[u8], start: &nd_sim::landscape::SiteStart) -> Result<(), String> {
+        crate::memory::room_for("a new city on this place", crate::memory::NEW_PLACE)?;
         let world = Self::fresh_site_world(bytes, start)?;
         self.world.replace(world);
         nd_sim::MindProvider::reset(&mut self.minds);
