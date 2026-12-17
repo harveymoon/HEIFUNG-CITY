@@ -397,8 +397,14 @@ const UNION_GROUP: usize = 16;
 /// [r38-edit] The union of many overlapping outlines (in an order where
 /// those near each other come together): joined by groups on a few threads,
 /// then the groups' unions in the same way, so each step has few edges
-/// left to cross. A corner can lie a millionth of a meter off where one
-/// union of them all puts it. The groups are the same on any machine.
+/// left to cross. The groups are the same on any machine.
+///
+/// A corner can lie a millionth of a meter off where one union of them all
+/// puts it, and the cut that follows can turn on that: a sliver falls on
+/// the other side of a size limit, a chunk splits at another place. So
+/// single parcels near the works can come out differently than with one
+/// union (measured over edits: up to 300 m2 of 2 km2 on big82, 3 to 105 m2
+/// and once a parcel fewer on DC2; the lots and buildings within 2).
 pub(super) fn union_many(polys: &[Polygon<f64>]) -> MultiPolygon<f64> {
     if polys.len() <= 2 * UNION_GROUP {
         return geo::unary_union(polys);

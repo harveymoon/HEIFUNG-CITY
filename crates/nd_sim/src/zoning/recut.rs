@@ -350,6 +350,10 @@ pub fn recut_parcels(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork
     use std::sync::{Arc, Mutex};
     const KEEP: usize = 3;
     static RECENT: Mutex<Vec<(Vec<u64>, Arc<Recut>)>> = Mutex::new(Vec::new());
+    // (A test's whole rebuild must not be answered by what it checks.)
+    if crate::roads::full_rebuild() {
+        return recut_now(prev, prev_basis, roads, water, clip, shore_reach, locked, built);
+    }
     let mut key = parcel_inputs(roads, water, clip, shore_reach);
     let f = |x: f32| x.to_bits() as u64;
     key.push(prev_basis.valid as u64);
@@ -357,7 +361,7 @@ pub fn recut_parcels(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork
     for p in prev {
         key.push(p.polygon.len() as u64);
         key.extend(p.polygon.iter().flat_map(|v| [f(v.x), f(v.y)]));
-        key.push(p.rough as u64);
+        key.push(p.rough as u64 | (p.track_only as u64) << 1);
     }
     key.push(prev_basis.pieces.len() as u64);
     for c in &prev_basis.pieces {
@@ -425,12 +429,16 @@ fn recut_window(squares: &[Vec<Vec2>]) -> ((Vec2, Vec2), (Vec2, Vec2)) {
 fn recut_region(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, window: (Vec2, Vec2)) -> MultiPolygon<f64> {
     use std::sync::{Arc, Mutex};
     static LAST: Mutex<Option<(Vec<u64>, Arc<MultiPolygon<f64>>)>> = Mutex::new(None);
+    let cut = || cut_region(roads, water, clip, shore_reach, Some(window)).unwrap_or(MultiPolygon(vec![]));
+    if crate::roads::full_rebuild() {
+        return cut();
+    }
     let mut key = parcel_inputs(roads, water, clip, shore_reach);
     key.extend([window.0.x, window.0.y, window.1.x, window.1.y].map(|v| v.to_bits() as u64));
     if let Some((_, hit)) = LAST.lock().ok().as_ref().and_then(|l| l.as_ref()).filter(|(k, _)| *k == key) {
         return (**hit).clone();
     }
-    let out = cut_region(roads, water, clip, shore_reach, Some(window)).unwrap_or(MultiPolygon(vec![]));
+    let out = cut();
     if let Ok(mut last) = LAST.lock() {
         *last = Some((key, Arc::new(out.clone())));
     }

@@ -467,3 +467,27 @@ fn a_squat_piece_on_the_shore_is_halved_road_to_water_and_a_deep_strip_is_not() 
     cap_parcel(rect(0.0, 0.0, 62.0, 60.0), &WaterMask::default(), 0, &mut out);
     assert_eq!(out.len(), 2);
 }
+
+/// [r38-edit] (Review) The recuts kept (`recut_parcels`, `recut_region`) are
+/// found by `parcel_inputs`: a road's use and its surface are in it, as they
+/// decide whether it fronts lots and how wide it is. (Tested on the key: the
+/// kept recuts are the whole process's, and other tests replace them.)
+#[test]
+fn the_parcels_inputs_tell_a_roads_use_and_surface() {
+    let roads = |car_only, surface| {
+        let mut r = RoadNetwork::default();
+        r.add_polyline(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 1, 1);
+        for s in &mut r.segments {
+            s.car_only = car_only;
+            s.surface = surface;
+        }
+        parcel_inputs(&r, &WaterMask::default(), None, None)
+    };
+    use crate::roads::WaySurface::{Dirt, Gravel, Paved};
+    let all: Vec<Vec<u64>> = [(None, Paved), (Some(true), Paved), (Some(false), Paved), (None, Gravel), (None, Dirt)].into_iter().map(|(c, s)| roads(c, s)).collect();
+    for i in 0..all.len() {
+        for j in 0..i {
+            assert_ne!(all[i], all[j], "{i} and {j}");
+        }
+    }
+}
