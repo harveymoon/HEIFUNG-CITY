@@ -207,9 +207,28 @@ pub struct JunctionSettings {
     /// `Traffic::set_lane_use` and `set_lane_paths`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lanes: Vec<ApproachLanes>,
+    /// [r39-crash] The directions the junction's streets leave it in today
+    /// (set by every rebuild): what tells a street turned a little from the
+    /// one beside it ([`Self::names`]).
+    #[serde(skip)]
+    pub arms: Vec<Vec2>,
 }
 
+/// How nearly a setting's direction must point along a street to be that
+/// street's: the cosine of about 11 degrees (a street may be turned a little
+/// and keep its settings).
+pub const ARM_REACH: f32 = 0.98;
+
 impl JunctionSettings {
+    /// [r39-crash] A setting kept at direction `kept` is for the approach
+    /// leaving in `dir`: they point the same way, within [`ARM_REACH`], and no
+    /// other street of the junction is nearer to it. (Streets closer together
+    /// than that shared their settings: one's replaced the other's.)
+    pub fn names(&self, kept: Vec2, dir: Vec2) -> bool {
+        let near = kept.dot(dir);
+        near > ARM_REACH && self.arms.iter().all(|a| kept.dot(*a) <= near + 1e-6)
+    }
+
     pub fn new(at: Vec2) -> Self {
         Self { at, ..Default::default() }
     }
@@ -221,11 +240,12 @@ impl JunctionSettings {
 
     /// [r23-roads] The priority set for the approach leaving in `dir`.
     pub fn priority_for(&self, dir: Vec2) -> ApproachPriority {
-        self.priority.iter().find(|(d, _)| d.dot(dir) > 0.98).map_or(ApproachPriority::Auto, |(_, p)| *p)
+        self.priority.iter().find(|(d, _)| self.names(*d, dir)).map_or(ApproachPriority::Auto, |(_, p)| *p)
     }
 
     pub fn set_priority(&mut self, dir: Vec2, p: ApproachPriority) {
-        self.priority.retain(|(d, _)| d.dot(dir) <= 0.98);
+        let kept = std::mem::take(&mut self.priority);
+        self.priority = kept.into_iter().filter(|(d, _)| !self.names(*d, dir)).collect();
         if p != ApproachPriority::Auto {
             self.priority.push((dir, p));
         }
@@ -233,24 +253,36 @@ impl JunctionSettings {
 
     /// The green set for an approach leaving in `dir`, if any.
     pub fn green_for(&self, dir: Vec2) -> Option<f32> {
-        self.greens.iter().find(|(d, _)| d.dot(dir) > 0.98).map(|(_, s)| *s)
+        self.greens.iter().find(|(d, _)| self.names(*d, dir)).map(|(_, s)| *s)
     }
 
     pub fn set_green(&mut self, dir: Vec2, seconds: Option<f32>) {
-        self.greens.retain(|(d, _)| d.dot(dir) <= 0.98);
+        let kept = std::mem::take(&mut self.greens);
+        self.greens = kept.into_iter().filter(|(d, _)| !self.names(*d, dir)).collect();
         if let Some(s) = seconds {
             self.greens.push((dir, s.clamp(GREEN_MIN, GREEN_MAX)));
         }
     }
 
     pub fn left_forbidden(&self, dir: Vec2) -> bool {
-        self.no_left.iter().any(|d| d.dot(dir) > 0.98)
+        self.no_left.iter().any(|d| self.names(*d, dir))
     }
 
     pub fn set_left_forbidden(&mut self, dir: Vec2, forbidden: bool) {
-        self.no_left.retain(|d| d.dot(dir) <= 0.98);
+        let kept = std::mem::take(&mut self.no_left);
+        self.no_left = kept.into_iter().filter(|d| !self.names(*d, dir)).collect();
         if forbidden {
             self.no_left.push(dir);
+        }
+    }
+
+    /// The lanes set for the approach leaving in `dir` (with `None`,
+    /// automatic again).
+    pub fn set_lanes(&mut self, dir: Vec2, moves: Option<LaneMoves>) {
+        let kept = std::mem::take(&mut self.lanes);
+        self.lanes = kept.into_iter().filter(|l| !self.names(l.away, dir)).collect();
+        if let Some(moves) = moves {
+            self.lanes.push(ApproachLanes { away: dir, moves });
         }
     }
 }

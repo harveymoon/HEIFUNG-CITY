@@ -15,7 +15,7 @@
 //!   (`JunctionSettings::lanes`): after the rest, where they still fit.
 
 use super::*;
-use crate::junctions::{ApproachLanes, JunctionSettings, LaneMoves, SignalMode};
+use crate::junctions::{JunctionSettings, LaneMoves, SignalMode, ARM_REACH};
 
 /// How far a rule's anchor may be from its junction and still apply.
 pub const RULE_REACH: f32 = 1.5;
@@ -131,7 +131,9 @@ impl Traffic {
         if !rule.is_default() {
             self.junctions.push(rule.clone());
         }
+        self.refresh_arms(roads);
         if let Some(k) = self.net.intersection_at(roads, rule.at) {
+            rule.arms = arms_of(roads, self.net.intersections[k].node);
             let was = self.net.intersections[k].signalized;
             let node = self.net.intersections[k].node;
             let controls = |net: &LaneNetwork| net.approaches.iter().filter(|a| a.node == node).map(|a| a.control).collect::<Vec<_>>();
@@ -306,10 +308,20 @@ impl Traffic {
         if self.junctions.is_empty() {
             return;
         }
+        self.refresh_arms(roads);
         let rules = self.junctions.clone();
         for r in &rules {
             if let Some(k) = self.net.intersection_at(roads, r.at) {
                 self.apply_rule(roads, k, r);
+            }
+        }
+    }
+
+    /// [r39-crash] Every junction's settings know the streets it has now.
+    fn refresh_arms(&mut self, roads: &RoadNetwork) {
+        for r in &mut self.junctions {
+            if let Some(k) = self.net.intersection_at(roads, r.at) {
+                r.arms = arms_of(roads, self.net.intersections[k].node);
             }
         }
     }
@@ -326,23 +338,24 @@ impl Traffic {
     pub(super) fn store_lanes(&mut self, roads: &RoadNetwork, ai: usize, moves: Option<LaneMoves>) {
         let a = &self.net.approaches[ai];
         let (at, away) = self.approach_at(roads, ai).unwrap_or_else(|| (roads.node(a.node).pos, exit_dir(roads, a.segment, a.node)));
-        self.keep_lanes(at, away, moves);
+        let arms = arms_of(roads, a.node);
+        self.keep_lanes(at, away, arms, moves);
     }
 
     /// [`Self::store_lanes`] by place: the approach whose street leaves the
-    /// junction at `at` along `away`.
-    fn keep_lanes(&mut self, at: Vec2, away: Vec2, moves: Option<LaneMoves>) {
+    /// junction at `at` along `away`, one of the junction's streets `arms`.
+    fn keep_lanes(&mut self, at: Vec2, away: Vec2, arms: Vec<Vec2>, moves: Option<LaneMoves>) {
         let k = self.junctions.iter().position(|r| r.at.distance(at) < RULE_REACH);
         let Some(k) = k.or_else(|| moves.is_some().then(|| {
             self.junctions.push(JunctionSettings::new(at));
             self.junctions.len() - 1
         })) else { return };
         let r = &mut self.junctions[k];
-        r.lanes.retain(|l| l.away.dot(away) <= 0.98);
-        if let Some(moves) = moves {
+        r.arms = arms;
+        if moves.is_some() {
             r.at = at;
-            r.lanes.push(ApproachLanes { away, moves });
         }
+        r.set_lanes(away, moves);
         if r.is_default() {
             self.junctions.remove(k);
         }
@@ -379,13 +392,27 @@ impl Traffic {
         let mut taken: Vec<usize> = Vec::new();
         for r in &mut rules {
             let at = r.at;
-            for mut l in std::mem::take(&mut r.lanes) {
-                let found = places
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(ai, g)| g.filter(|(p, d)| p.distance(at) < RULE_REACH && d.dot(l.away) > 0.98).map(|g| (ai, g)))
-                    .min_by(|a, b| a.1 .0.distance(at).total_cmp(&b.1 .0.distance(at)));
-                let Some((ai, (p, away))) = found.filter(|f| !taken.contains(&f.0)) else { continue };
+            let lanes = std::mem::take(&mut r.lanes);
+            // [r39-crash] Each approach's lanes go to the street nearest
+            // their direction, the nearest pair first: of two streets leaving
+            // side by side each keeps its own.
+            let mut pairs: Vec<(f32, f32, usize, usize)> = Vec::new();
+            for (li, l) in lanes.iter().enumerate() {
+                pairs.extend(places.iter().enumerate().filter_map(|(ai, g)| {
+                    let (p, d) = (*g)?;
+                    let (far, near) = (p.distance(at), d.dot(l.away));
+                    (far < RULE_REACH && near > ARM_REACH).then_some((far, near, li, ai))
+                }));
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)));
+            let mut goes: Vec<Option<usize>> = vec![None; lanes.len()];
+            for (_, _, li, ai) in pairs {
+                if goes[li].is_none() && !goes.contains(&Some(ai)) && !taken.contains(&ai) {
+                    goes[li] = Some(ai);
+                }
+            }
+            for (mut l, ai) in lanes.into_iter().zip(goes) {
+                let Some((ai, (p, away))) = ai.and_then(|ai| Some((ai, places[ai]?))) else { continue };
                 match &l.moves {
                     LaneMoves::Paths { paths, exits } => {
                         if let Err(why) = self.resolve_paths(roads, ai, paths, exits.as_deref()) {
@@ -418,10 +445,12 @@ impl Traffic {
     }
 
     /// [r38-traffic] (refactor Step 8.6) Migration 25: the lane rules kept
-    /// apart from the junctions' settings (`lane_use`) join them. Every one
-    /// is kept; a rule set just before the save, with no place noted yet,
-    /// is placed by the ids it was made on.
-    pub(crate) fn take_legacy_lanes(&mut self, roads: &RoadNetwork) {
+    /// apart from the junctions' settings (`lane_use`) join them. A rule set
+    /// just before the save, with no place noted yet, is placed by the ids it
+    /// was made on. Returns how many name a street that is not there (they
+    /// held nothing any more).
+    pub(crate) fn take_legacy_lanes(&mut self, roads: &RoadNetwork) -> usize {
+        let mut lost = 0;
         let mut net: Option<LaneNetwork> = None;
         for l in std::mem::take(&mut self.legacy_lane_use) {
             let place = l.at.zip(l.away).or_else(|| super::remap::approach_geometry(roads, l.segment, l.node)).or_else(|| {
@@ -433,14 +462,26 @@ impl Traffic {
                 });
                 super::remap::approach_geometry(roads, net.arm_at(roads, l.segment, l.node), l.node)
             });
-            let Some((at, away)) = place else { continue };
+            let Some((at, away)) = place else {
+                lost += 1;
+                continue;
+            };
             let moves = match l.paths {
                 Some(paths) => LaneMoves::Paths { paths, exits: l.exits },
                 None => LaneMoves::Arrows(l.arrows),
             };
-            self.keep_lanes(at, away, Some(moves));
+            // (The lanes are not built yet: its junction by place.)
+            let node = roads.nodes.iter().enumerate().map(|(i, n)| (NodeId(i as u32), n.pos.distance(at))).filter(|&(n, d)| d < RULE_REACH && roads.streets_at(n).next().is_some()).min_by(|a, b| a.1.total_cmp(&b.1));
+            let arms = node.map(|(n, _)| arms_of(roads, n)).unwrap_or_default();
+            self.keep_lanes(at, away, arms, Some(moves));
         }
+        lost
     }
+}
+
+/// The unit directions the streets at `node` leave it in.
+fn arms_of(roads: &RoadNetwork, node: NodeId) -> Vec<Vec2> {
+    roads.streets_at(node).map(|s| roads.away_dir(s, node)).collect()
 }
 
 /// [r38-traffic] A lane rule as saves before version 25 kept it, apart from

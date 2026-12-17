@@ -245,6 +245,7 @@ impl World {
         let at = self.roads.node(inter.node).pos;
         let mut rule = self.traffic.junction_rule(at).cloned().unwrap_or_else(|| JunctionSettings::new(at));
         let dirs = net.approach_dirs(&self.roads, k);
+        rule.arms = dirs.iter().map(|d| d.1).collect();
         // [r38-traffic] Where the lanes are set by paths, they say whether
         // lefts are closed.
         for (dir, closed, _) in self.path_lefts(k) {
