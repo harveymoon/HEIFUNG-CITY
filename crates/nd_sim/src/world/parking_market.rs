@@ -261,8 +261,13 @@ impl World {
                 // misses kept).
                 AlleyBudget::Tonight(0) => return None,
                 AlleyBudget::Tonight(n) => {
+                    let Some((way, line)) = self.alley_line(bid, lot_id) else {
+                        // No way to lay one: as an alley that does not fit,
+                        // and the night's trial is left for the next buyer.
+                        self.vehicles.market.missed_at.remove(&bid);
+                        return None;
+                    };
                     *n -= 1;
-                    let (way, line) = self.alley_line(bid, lot_id)?;
                     let copy = crate::prof!("alley.keep", self.exact_copy());
                     let tried = line.clone();
                     let fits = Verdict::ask(move || copy.alley_fits(bid, lot_id, way, &tried));
