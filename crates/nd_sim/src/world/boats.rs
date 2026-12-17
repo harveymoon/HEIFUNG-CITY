@@ -174,7 +174,9 @@ impl World {
                 p += sea * 5.0;
                 d += 5.0;
             }
-            let at = p + sea * 35.0;
+            // [r39-people] (PT31-14) Outside the swimming area.
+            let edge = crate::geom::extents(&lot.polygon, sea).1.max(p.dot(sea));
+            let at = p + sea * (edge - p.dot(sea) + water::fairway::SWIM_OUT + 35.0);
             if land.is_water(p) && land.is_water(at) && land.is_water(at + sea * 10.0) {
                 let name = self.buildings.get(*b).map_or_else(|| "the beach".to_string(), |x| x.name.clone());
                 spots.push(Spot { purpose: Purpose::Swim, at, name: format!("off {name}"), building: Some(*b) });
@@ -708,6 +710,7 @@ impl World {
         };
         let centre = port.map_or(b.berth, |p| p.center);
         let land = &self.landscape;
+        let fairways = self.fairways();
         if !exit.iter().all(|p| land.is_water(*p)) {
             return None;
         }
@@ -743,7 +746,7 @@ impl World {
                         let a = ((b.seed >> 9) % 628) as f32 / 100.0;
                         let r = 6.0 + ((b.seed >> 19) % 14) as f32;
                         let q = spot.at + Vec2::new(a.cos(), a.sin()) * r;
-                        if land.is_water(q) {
+                        if fairways.clear(q, kind.hull(), &[spot.at]) {
                             path.push(q);
                         }
                     }
@@ -755,7 +758,7 @@ impl World {
         }
         if to.is_empty() {
             let far = (lo + ((h >> 30) % 1000) as f32 / 1000.0 * (hi - lo)) * if purpose == Purpose::JoyRide { 0.6 } else { 1.0 };
-            let mut legs = self.boat_loop(from, seaward, h, far, purpose)?;
+            let mut legs = self.boat_loop(from, seaward, h, far, purpose, kind.hull())?;
             path.append(&mut legs);
             let mid = path[path.len() / 2..].iter().fold(Vec2::ZERO, |a, p| a + *p) / (path.len() - path.len() / 2) as f32;
             let name = match b.mooring {
@@ -771,6 +774,8 @@ impl World {
         if path.len() < 2 {
             return None;
         }
+        // [r39-people] (PT31-14) Clear of beaches, piers and shallows.
+        let path = fairways.keep(&path, kind.hull());
         // [sc-cross] A boat stays where its air draft clears the bridges: a
         // sailing yacht's 11 m mast does not go under a 5.6 m road bridge
         // (`BRIDGE_CLEARANCE` less the deck). It sailed through the deck.
@@ -800,11 +805,12 @@ impl World {
     /// tried along a few headings round `seaward`, keeping clear of the
     /// banks, with a dog-leg to one side; a sailing boat tacks, a jet ski
     /// weaves. None when the water is too cramped.
-    fn boat_loop(&self, start: Vec2, seaward: Vec2, h: u64, far: f32, purpose: Purpose) -> Option<Vec<Vec2>> {
+    fn boat_loop(&self, start: Vec2, seaward: Vec2, h: u64, far: f32, purpose: Purpose, hull: HullNeeds) -> Option<Vec<Vec2>> {
         let land = &self.landscape;
+        let fairways = self.fairways();
         let wet = |p: Vec2, dir: Vec2| {
             let side = Vec2::new(-dir.y, dir.x) * 4.0;
-            land.is_water(p) && land.is_water(p + side) && land.is_water(p - side)
+            fairways.clear(p, hull, &[start]) && land.is_water(p + side) && land.is_water(p - side)
         };
         let flip = if (h >> 11) % 2 == 0 { 1.0 } else { -1.0 };
         let headings = [0.0, 0.5 * flip, -0.5 * flip, 1.0 * flip, -1.0 * flip, 1.4 * flip, -1.4 * flip];

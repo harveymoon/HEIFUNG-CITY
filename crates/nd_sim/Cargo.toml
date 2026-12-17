@@ -143,6 +143,10 @@ name = "r37_merge_probe"
 required-features = ["probes"]
 
 [[example]]
+name = "r39_people_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "r37_people_probe"
 required-features = ["probes"]
 

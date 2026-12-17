@@ -271,11 +271,13 @@ impl World {
                     // before (its low bridges are listed in `docs/scale/cross.md`).
                     let air = ShipKind::Freighter.air_draft();
                     let out = if self.low_bridge_on(&out, air).is_some() { self.landscape.water_routes_out(port.berth).into_iter().map(|(_, r)| r).find(|r| self.low_bridge_on(r, air).is_none()).unwrap_or(out) } else { out };
+                    let hull = ShipKind::Freighter.hull();
+                    let out = self.fairways().keep(&out, hull);
                     // In from elsewhere, to the berth, and back out.
                     let inbound: Vec<Vec2> = out.iter().rev().copied().collect();
-                    let mut path = self.keep_to_starboard(&inbound, STARBOARD_FREIGHTER);
+                    let mut path = self.keep_to_starboard(&inbound, STARBOARD_FREIGHTER, hull);
                     let berth_s = crate::geom::path_length(&path);
-                    path.extend(self.keep_to_starboard(&out, STARBOARD_FREIGHTER).into_iter().skip(1));
+                    path.extend(self.keep_to_starboard(&out, STARBOARD_FREIGHTER, hull).into_iter().skip(1));
                     // [r19-port] (F12) As many of the port's loads as its
                     // deck takes (`SHIP_BOXES`), oldest first; the rest wait
                     // for the next freighter.
@@ -374,10 +376,14 @@ impl World {
                     let Some((to, remote, route)) = chosen else { continue };
                     // [r4-flags-sim] Out and back each on its own right
                     // hand side, so boats meeting on a route pass apart.
-                    let mut path = self.keep_to_starboard(&route, STARBOARD_FERRY);
+                    // [r39-people] (PT31-14) Clear of the beaches, the
+                    // piers and the shallows (`Fairways`).
+                    let hull = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry }.hull();
+                    let route = self.fairways().keep(&route, hull);
+                    let mut path = self.keep_to_starboard(&route, STARBOARD_FERRY, hull);
                     let berth_s = crate::geom::path_length(&path);
                     let back: Vec<Vec2> = route.iter().rev().copied().collect();
-                    path.extend(self.keep_to_starboard(&back, STARBOARD_FERRY).into_iter().skip(1));
+                    path.extend(self.keep_to_starboard(&back, STARBOARD_FERRY, hull).into_iter().skip(1));
                     let speed = self.config.metres_per_tick(ports::FERRY_SPEED);
                     // Locals hopping across town, and on a run off the map
                     // whoever is waiting at the pier to leave.
@@ -473,7 +479,7 @@ impl World {
     /// water there with room for the hull (half as far, or on the line
     /// itself, where the channel is narrower). Ships on the same water
     /// going opposite ways then pass each other instead of through.
-    pub(super) fn keep_to_starboard(&self, route: &[Vec2], side: f32) -> Vec<Vec2> {
+    pub(super) fn keep_to_starboard(&self, route: &[Vec2], side: f32, hull: HullNeeds) -> Vec<Vec2> {
         if route.len() < 2 {
             return route.to_vec();
         }
@@ -488,6 +494,8 @@ impl World {
         let total = crate::geom::path_length(&pts);
         let edge = self.landscape.land_half() - 40.0;
         let wet = |p: Vec2| p.x.abs().max(p.y.abs()) > edge || self.landscape.is_water(p);
+        let fairways = self.fairways();
+        let ends = [route[0], route[route.len() - 1]];
         let mut along = 0.0;
         let last = pts.len() - 1;
         let mut out = Vec::with_capacity(pts.len());
@@ -504,7 +512,7 @@ impl World {
             }
             let d = (pts[i + 1] - pts[i - 1]).normalize_or_zero();
             let right = Vec2::new(d.y, -d.x);
-            let q = [1.0, 0.5].into_iter().map(|f| side * f * ease).find(|&o| wet(p + right * o) && wet(p + right * (o + STARBOARD_BEAM))).map_or(p, |o| p + right * o);
+            let q = [1.0, 0.5].into_iter().map(|f| side * f * ease).find(|&o| wet(p + right * o) && wet(p + right * (o + STARBOARD_BEAM)) && !fairways.foul(p + right * o, hull, &ends)).map_or(p, |o| p + right * o);
             out.push(q);
         }
         out

@@ -204,6 +204,19 @@ impl BoatKind {
         }
     }
 
+    /// [r39-people] (PT31-14) The water it keeps to under way: the depth
+    /// its draft and a margin take, and its beam.
+    pub fn hull(self) -> crate::world::HullNeeds {
+        let depth = match self {
+            BoatKind::JetSki => 1.3,
+            BoatKind::Runabout | BoatKind::FishingBoat => 1.5,
+            BoatKind::PoliceBoat | BoatKind::WaterAmbulance => 1.8,
+            BoatKind::Sailboat => 2.4,
+            BoatKind::Fireboat | BoatKind::Yacht | BoatKind::WorksBarge => 2.6,
+        };
+        crate::world::HullNeeds { depth, beam: self.size().1 }
+    }
+
     /// How far out a trip goes, metres (shortest, longest).
     pub fn range(self) -> (f32, f32) {
         match self {

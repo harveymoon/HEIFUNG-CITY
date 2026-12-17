@@ -358,6 +358,7 @@ mod concerns_tests;
 pub mod connectivity;
 pub mod islands;
 pub use islands::{FerryPlan, IslandInfo};
+pub use water::fairway::{Fairways, HullNeeds};
 #[cfg(test)]
 mod islands_tests;
 /// [r18-ferries] The car ferry's queues: residents' cars and emergency units across.
