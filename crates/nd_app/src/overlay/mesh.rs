@@ -19,6 +19,7 @@ use crate::sim::Sim;
 
 /// On every mesh an overlay spawns.
 #[derive(Component, Default)]
+#[require(crate::render::depth::Shown = crate::render::depth::both())]
 pub struct OverlayPiece;
 
 /// What an overlay wants shown this frame.

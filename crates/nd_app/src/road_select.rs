@@ -39,8 +39,7 @@ pub fn pick(w: &World, p: SVec2, depth: Depth) -> Option<SegmentId> {
                 return None;
             }
             let h = w.road_height(sid, t);
-            let below = s.tunnel || h < crate::render::UNDERGROUND_BELOW;
-            if below != under {
+            if s.tunnel != under {
                 return None;
             }
             Some((h, d, sid))

@@ -155,11 +155,11 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
             // The same mesh again, see-through, for the underground view.
             // [pt-ux] Only the street itself: trees, lamps, poles and
             // street furniture stood over the tunnels as ghosts too.
-            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.ghost_road.clone()), Transform::IDENTITY, holo::GhostRoadTag, Visibility::Hidden, NotShadowCaster, NotShadowReceiver));
+            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.ghost_road.clone()), Transform::IDENTITY, holo::GhostRoadTag, NotShadowCaster, NotShadowReceiver));
         }
     }
     for (s, mesh) in built.tunnels {
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, Visibility::Hidden, NotShadowCaster));
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, NotShadowCaster));
     }
 }
 

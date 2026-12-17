@@ -47,6 +47,7 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     let power_rows = report::power_json(w, false);
     // [r36-ground] The near ground detail.
     let ground_detail = json!({ "holders": ctx.stats.ground_detail[0], "built": ctx.stats.ground_detail[1], "triangles": ctx.stats.ground_detail[2], "building": ctx.stats.ground_detail[3] });
+    let underground = ctx.stats.underground.as_ref().map(|s| json!({ "seen": s.kinds, "surface_seen": s.on_surface }));
     let mut v = json!({
         "clock": clock(sim), "paused": sim.paused, "speed_index": sim.speed_index, "speed": sim.speed(), "speed_label": SPEEDS[sim.speed_index].0,
         "effective_speed": round(sim.effective_speed), "ticks_last_frame": sim.ticks_last_frame,
@@ -78,6 +79,9 @@ pub(super) fn status(ctx: &Ctx) -> Value {
         "message": ctx.flags.message, "tool_status": ctx.tools.status, "event_seq": ctx.log.seq,
         "favourites": ctx.tools.favorites.iter().map(|&f| key_str(f)).collect::<Vec<_>>(),
     });
+    if let Some(seen) = underground {
+        v["render"]["underground"] = seen;
+    }
     // [r23-life] Births, deaths and new households: yesterday's and all time, and the age pyramid by decade.
     v["life"] = life_json(w);
     // [r16-crash] The last tick that failed and paused the game, if any.

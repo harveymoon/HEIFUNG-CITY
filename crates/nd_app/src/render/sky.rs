@@ -400,6 +400,7 @@ pub(super) fn lum3(c: [f32; 3]) -> f32 {
 }
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct SkyDome;
 
 /// Colour of the dome in direction `d` (unit vector, y up). Also paints

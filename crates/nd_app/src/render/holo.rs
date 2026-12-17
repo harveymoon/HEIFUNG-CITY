@@ -7,10 +7,9 @@
 //! legs too steep for the road are red, and so are the lots with buildings
 //! the road would take. Regenerated only when what is drawn changes.
 //!
-//! The depth view (`ToolState::depth`) hides the surface in Underground:
-//! terrain, water, buildings, lots, ground roads and walkers go, ground
-//! roads stay as faint outlines, and the tunnels (drawn apart from the
-//! surface roads) and their traffic show.
+//! The Underground view's streets: the tunnels (drawn apart from the
+//! surface roads) and the surface streets as faint outlines over them.
+//! Which things each depth view shows is `depth`'s rule.
 
 use super::*;
 use crate::tools::{Depth, Tool, ToolState};
@@ -19,19 +18,23 @@ use nd_sim::roads::RoadKind;
 
 /// The tunnel layer of the streets (only shown underground).
 #[derive(Component, Clone)]
+#[require(depth::Shown = depth::below())]
 pub struct TunnelTag;
 
 /// The surface streets drawn see-through, shown only in the underground
 /// view so the tunnels can be read against the streets above them.
 #[derive(Component)]
+#[require(depth::Shown = depth::below())]
 pub struct GhostRoadTag;
 
 /// The Road tool's road being drawn.
 #[derive(Component, Clone)]
+#[require(depth::Shown = depth::both())]
 pub struct DrawHoloTag;
 
 /// Pending projects' roads.
 #[derive(Component, Clone)]
+#[require(depth::Shown = depth::both())]
 pub struct PlanHoloTag;
 
 const WARN_TINT: [f32; 3] = [1.6, 0.25, 0.2];
@@ -512,6 +515,7 @@ pub(crate) fn topology_way(tools: &ToolState) -> Option<&nd_sim::HillRoute> {
 
 /// [r19-hills] The way up the hill offered for the road being drawn.
 #[derive(Component, Clone)]
+#[require(depth::Shown = depth::both())]
 pub struct HillHoloTag;
 
 /// [r19-hills] When the road being drawn has legs too steep for its kind,
@@ -648,166 +652,21 @@ pub fn sync_plan_holograms(
     }
 }
 
-/// Marks an entity the depth view hid, so leaving Underground shows again
-/// only what the depth view itself hid.
-#[derive(Component)]
-pub struct DepthHidden;
-
-/// Show the layer the view is set to. Underground hides the surface
-/// (terrain, water, buildings, lots, ground roads, walkers, cars above the
-/// ground) and draws the ground roads as faint outlines over the tunnels.
-///
-/// Many surface entities have their own owner deciding whether they show:
-/// a citizen indoors is hidden by `sync_citizens` (its entity keeps the
-/// plain stand-in figure at the last place it was seen), the generic car
-/// under an emergency unit by `sync_emergency`, a faded smog puff by
-/// `sync_haze`. This system runs after all of them, so it must never
-/// *show* anything it did not hide itself: it used to set every surface
-/// entity to `Inherited` each frame above ground, which brought every
-/// citizen indoors back as a frozen, white, unclickable old-style figure.
-/// So it hides (and marks) what it must underground, and above ground
-/// only restores what it marked. The waterworks (decks, viaducts, tunnel
-/// portals and vent heads) are surface works too: a vent head used to
-/// float in the middle of the bore in the underground view.
-#[allow(clippy::type_complexity)]
-pub fn apply_depth(
-    mut commands: Commands,
-    tools: Res<ToolState>,
-    sim: Res<Sim>,
-    mut gizmos: Gizmos,
-    mut surface: Query<
-        (Entity, &mut Visibility, Has<DepthHidden>, Has<CitizenTag>, Has<super::PlatformTag>),
-        (
-            Or<(
-                Or<(With<TerrainTag>, With<BuildingTag>, With<LotsTag>, With<ScatterTag>, With<ParkTag>, With<VacantTag>, With<RoadsTag>, With<WaterTag>, With<WaterworksTag>, With<LaneArrowsTag>, With<PathsTag>, With<SignalTag>, With<CitizenTag>)>,
-                // Kerbside life: parked cars, trash and camps, stops, tolls, pavement bots.
-                Or<(With<ParkedTag>, With<super::society::SocietyTag>, With<TransitTag>, With<TollTag>, With<BotTag>)>,
-            )>,
-            Without<TunnelTag>,
-            Without<GhostRoadTag>,
-            Without<CarTag>,
-            Without<super::focus::UnitTag>,
-        ),
-    >,
-    mut tunnels: Query<&mut Visibility, (Or<(With<TunnelTag>, With<GhostRoadTag>)>, Without<CarTag>, Without<super::focus::UnitTag>)>,
-    // [fix/review-app] Emergency units (body and light bar) go by their lane like any car.
-    mut cars: Query<(Entity, &Transform, &mut Visibility, Has<DepthHidden>, Option<&InTunnel>), (Or<(With<CarTag>, With<super::focus::UnitTag>)>, Without<TunnelTag>, Without<GhostRoadTag>)>,
-) {
-    let under = tools.depth == Depth::Underground;
-    // Hide (and mark) or restore (only if marked); `restore` false leaves
-    // the entity to its owner, which sets it every frame anyway.
-    let mut apply = |e: Entity, v: &mut Visibility, marked: bool, on: bool, restore: bool| {
-        if !on {
-            if *v != Visibility::Hidden {
-                *v = Visibility::Hidden;
-                if !marked {
-                    commands.entity(e).try_insert(DepthHidden);
-                }
-            }
-        } else if marked {
-            if restore {
-                *v = Visibility::Inherited;
-            }
-            commands.entity(e).try_remove::<DepthHidden>();
-        }
-    };
-    for (e, mut v, marked, citizen, platform) in &mut surface {
-        // Citizens: `sync_citizens` sets every one, every frame. ([pt-transit]
-        // Those on a metro platform are underground: shown there.) [K36]
-        // And only there: a walker down a road tunnel under a river stood at
-        // the bore's depth, seen through the water as a figure walking on it.
-        let on = if citizen && platform { under } else { !under || platform };
-        apply(e, &mut v, marked, on, !citizen);
+/// The centre lines over the see-through streets (`GhostRoadTag`) in the
+/// Underground view. What that view shows at all is `depth`'s rule.
+pub fn ghost_centre_lines(tools: Res<ToolState>, sim: Res<Sim>, mut gizmos: Gizmos) {
+    if tools.depth != Depth::Underground {
+        return;
     }
-    for mut v in &mut tunnels {
-        let want = if under { Visibility::Inherited } else { Visibility::Hidden };
-        if *v != want {
-            *v = want;
+    let w = &sim.world;
+    let faint = Color::linear_rgba(0.55, 0.7, 0.95, 0.35);
+    let z = |n: nd_sim::NodeId| w.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
+    for (sid, s) in w.roads.alive_segments() {
+        if s.tunnel || s.is_rail() {
+            continue;
         }
-    }
-    for (e, tf, mut v, marked, tunnel) in &mut cars {
-        // A car on the road is in the tunnel layer by the lane it is on,
-        // not by its height (a tunnel near its portal runs barely below
-        // the graded ground); anything else by its height.
-        let on = match tunnel {
-            Some(t) if under => t.0 || tf.translation.y < UNDERGROUND_BELOW,
-            Some(t) => !t.0,
-            None => !under || tf.translation.y < UNDERGROUND_BELOW,
-        };
-        apply(e, &mut v, marked, on, true);
-    }
-    if under {
-        let w = &sim.world;
-        // Centre lines over the see-through streets (`GhostRoadTag`).
-        let faint = Color::linear_rgba(0.55, 0.7, 0.95, 0.35);
-        let z = |n: nd_sim::NodeId| w.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
-        for (sid, s) in w.roads.alive_segments() {
-            if s.tunnel || s.is_rail() {
-                continue;
-            }
-            let (a, b) = w.roads.segment_points(sid);
-            gizmos.line(Vec3::new(a.x, z(s.a) + 0.3, a.y), Vec3::new(b.x, z(s.b) + 0.3, b.y), faint);
-        }
-    }
-}
-
-/// [pt-ux] Hidden by [`hide_surface_extras`], shown again when the view
-/// comes back up.
-#[derive(Component)]
-pub struct UnderHidden;
-
-/// [pt-ux] The rest of the surface in the Underground view: ships and
-/// trawlers, jetties and coasters, fire scenes, convoys, crossings, solar
-/// fields and turbines, cab ranks, retaining walls, footbridges, cracks,
-/// raves, murals, stains and smoke, the far skyline, the zoning plan's
-/// tinted plots. `apply_depth` hides the
-/// city's big layers; these all used to stay drawn at full strength over
-/// the tunnels. Trains and aircraft are not hidden: they go see-through
-/// (`swap::Ghost::Underground`).
-///
-/// Runs in `PostUpdate`, after every owner that sets these each frame (a
-/// trawler at sea, a fire hose spraying), so the view always has the last
-/// word; leaving it restores only what it hid (the owners set the rest
-/// again on their next pass).
-#[allow(clippy::type_complexity)]
-pub fn hide_surface_extras(
-    mut commands: Commands,
-    tools: Res<ToolState>,
-    mut was_under: Local<bool>,
-    mut q: Query<
-        (Entity, &mut Visibility, Has<UnderHidden>),
-        (
-            Or<(
-                Or<(With<super::cleanup::CleanupTag>, With<super::convoys::ConvoyTag>, With<super::crossings::CrossingPart>, With<super::crossings::CrossingLamp>, With<super::crossings::CrossingArm>, With<super::fire_scene::FireSceneTag>, With<super::fishing::TrawlerTag>, With<super::landscape::ShipTag>)>,
-                Or<(With<super::grime::StainTag>, With<super::grime::DirtyPuff>, With<super::haze::Puff>, With<super::shore::JettyTag>, With<super::shore::CoasterTag>, With<super::social::SocialTag>, With<super::social::MuralNightTag>, With<super::solar::SolarPanel>)>,
-                Or<(With<super::turbines::TurbineRotor>, With<super::taxis::ParkedCabTag>, With<super::taxis::TaxiSignTag>, With<super::retaining::RetainingTag>, With<super::junction_view::FootbridgeTag>, With<super::nights::CrackTag>, With<super::nights::RaveTag>, With<super::far::FarTag>)>,
-                Or<(With<super::districts::TouristTag>, With<super::emergency::EmergencyTag>, With<PreviewTag>)>,
-            )>,
-            Without<TunnelTag>,
-            Without<CarTag>,
-            Without<super::focus::UnitTag>,
-        ),
-    >,
-) {
-    let under = tools.depth == Depth::Underground;
-    if under {
-        *was_under = true;
-        for (e, mut v, marked) in &mut q {
-            if *v != Visibility::Hidden {
-                *v = Visibility::Hidden;
-                if !marked {
-                    commands.entity(e).try_insert(UnderHidden);
-                }
-            }
-        }
-    } else if *was_under {
-        *was_under = false;
-        for (e, mut v, marked) in &mut q {
-            if marked {
-                *v = Visibility::Inherited;
-                commands.entity(e).try_remove::<UnderHidden>();
-            }
-        }
+        let (a, b) = w.roads.segment_points(sid);
+        gizmos.line(Vec3::new(a.x, z(s.a) + 0.3, a.y), Vec3::new(b.x, z(s.b) + 0.3, b.y), faint);
     }
 }
 

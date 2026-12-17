@@ -18,12 +18,16 @@ use super::{despawn_all, to_mesh, Grounded, Materials, Overlays};
 use crate::sim::Sim;
 
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct TrafficLayerTag;
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct PeopleLayerTag;
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct PollutionLayerTag;
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct CrimeLayerTag;
 
 /// Lines drawn over everything (depth bias -1): cars in tunnels in the
@@ -32,6 +36,7 @@ pub(super) struct CrimeLayerTag;
 pub(super) struct XrayGizmos;
 /// A coloured disc under one vehicle, for the traffic types layer.
 #[derive(Component)]
+#[require(super::depth::Shown = super::depth::both())]
 pub(super) struct VehicleMarker(nd_sim::CarId);
 
 /// The vehicle-type discs: one shared mesh per class (sized to the

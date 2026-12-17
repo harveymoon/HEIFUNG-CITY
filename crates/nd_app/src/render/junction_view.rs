@@ -1,16 +1,10 @@
-//! [tools] Footbridges in the world. [r1-roads] (K20) The Intersection
-//! editor used to film the roads on their own layer from a top-down camera
-//! here; it now edits on the map itself (`ui::junction::on_map`). The
-//! roads keep the layer.
+//! [tools] Footbridges in the world. (The Intersection editor edits on the
+//! map itself: `ui::junction::on_map`.)
 
-use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use std::hash::{Hash, Hasher};
 
 use super::*;
-
-/// The editor's render layer.
-pub const JUNCTION_LAYER: usize = 6;
 
 /// Footbridge meshes.
 #[derive(Component, Clone)]
@@ -32,16 +26,5 @@ pub(super) fn sync_footbridges(mut commands: Commands, mut meshes: ResMut<Assets
         return;
     }
     let geo = nd_procgen::footbridge::footbridges(w, &assets.palette);
-    for e in spawn_geometry(&mut commands, &mut meshes, &mats, &geo, FootbridgeTag) {
-        commands.entity(e).insert(RenderLayers::from_layers(&[0, JUNCTION_LAYER]));
-    }
-}
-
-/// Put the roads (and what the editor shows with them) on the editor's
-/// layer too.
-#[allow(clippy::type_complexity)]
-pub(super) fn tag_road_layers(mut commands: Commands, q: Query<Entity, (Or<(With<RoadsTag>, With<LaneArrowsTag>, With<PathsTag>, With<FootbridgeTag>)>, Without<RenderLayers>)>) {
-    for e in &q {
-        commands.entity(e).insert(RenderLayers::from_layers(&[0, JUNCTION_LAYER]));
-    }
+    spawn_geometry(&mut commands, &mut meshes, &mats, &geo, FootbridgeTag);
 }
