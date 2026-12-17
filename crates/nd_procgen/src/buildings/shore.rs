@@ -535,7 +535,7 @@ pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<Sho
         for i in 0..if cold_climate(c) { 0 } else { 5 } {
             let p = Vec2::new(roof.u1 + 1.0, r.v0 + i as f32 * 0.5);
             if on_lot(c, p, 0.3) {
-                f.bx_yaw(g, Paint, p.x, 1.1, p.y, Vec3::new(0.55, 2.1, 0.08), BRIGHT[(i + 2) % BRIGHT.len()], FRAC_PI_2);
+                f.bx_yaw(g, Matte, p.x, 1.1, p.y, Vec3::new(0.55, 2.1, 0.08), BRIGHT[(i + 2) % BRIGHT.len()], FRAC_PI_2);
             }
         }
     }
@@ -614,7 +614,7 @@ pub fn boat_rental(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<S
     let accent = neon_color(rng);
     let k = fit(c, R::new(area.c().x - 3.0, area.c().x + 3.0, area.v0 + 3.0, area.v0 + 7.0), 2.5);
     if let Some(r) = k {
-        block(g, c, Paint, &r, 0.0, 3.0, pick(rng, &pal.metal_paint));
+        block(g, c, Matte, &r, 0.0, 3.0, pick(rng, &pal.metal_paint));
         f.bx(g, Metal, r.c().x, 3.15, r.c().y, Vec3::new(r.w() + 0.6, 0.3, r.d() + 0.6), WHITE);
         let fr = r.front();
         fr.glaze(g, c, 0.0, 1.6, 0.05, r.w() * 0.6, 1.0, Pane::Dark);
@@ -639,7 +639,7 @@ pub fn boat_rental(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<S
             if i % 2 == 0 {
                 // A rack of three kayaks.
                 for lvl in 0..3 {
-                    f.bx(g, Paint, p.x, 0.5 + lvl as f32 * 0.5, p.y, Vec3::new(0.6, 0.3, 3.6), BRIGHT[(i as usize + lvl) % BRIGHT.len()]);
+                    f.bx(g, Matte, p.x, 0.5 + lvl as f32 * 0.5, p.y, Vec3::new(0.6, 0.3, 3.6), BRIGHT[(i as usize + lvl) % BRIGHT.len()]);
                 }
                 f.bx(g, Metal, p.x, 0.85, p.y - 1.2, Vec3::new(0.9, 1.7, 0.08), [0.3, 0.3, 0.32]);
                 f.bx(g, Metal, p.x, 0.85, p.y + 1.2, Vec3::new(0.9, 1.7, 0.08), [0.3, 0.3, 0.32]);
@@ -649,9 +649,9 @@ pub fn boat_rental(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<S
                 if !on_lot(c, q, 1.8) {
                     continue;
                 }
-                f.bx(g, Paint, q.x, 0.35, q.y, Vec3::new(1.6, 0.5, 2.6), BRIGHT[(i as usize * 3) % BRIGHT.len()]);
+                f.bx(g, Matte, q.x, 0.35, q.y, Vec3::new(1.6, 0.5, 2.6), BRIGHT[(i as usize * 3) % BRIGHT.len()]);
                 f.bx(g, Matte, q.x, 0.75, q.y - 0.3, Vec3::new(1.2, 0.3, 0.6), WHITE);
-                f.bx_yaw(g, Paint, q.x, 1.0, q.y + 0.9, Vec3::new(0.5, 0.06, 1.6), [0.95, 0.85, 0.2], 0.0);
+                f.bx_yaw(g, Matte, q.x, 1.0, q.y + 0.9, Vec3::new(0.5, 0.06, 1.6), [0.95, 0.85, 0.2], 0.0);
             }
         }
         // Lifebuoys on posts.
@@ -659,7 +659,7 @@ pub fn boat_rental(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<S
             let p = Vec2::new(s.u0 + 1.0 + i as f32 * (s.w() - 2.0), s.v1 - 1.0);
             if on_lot(c, p, 0.3) {
                 f.bx(g, Wood, p.x, 0.9, p.y, Vec3::new(0.12, 1.8, 0.12), pal.wood);
-                g.part(Paint).cylinder(f.to_world(p.x, p.y), 0.45, 0.45, 1.3, 1.45, 10, rgba([0.95, 0.4, 0.15]));
+                g.part(Matte).cylinder(f.to_world(p.x, p.y), 0.45, 0.45, 1.3, 1.45, 10, rgba([0.95, 0.4, 0.15]));
             }
         }
     }
@@ -778,7 +778,7 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool
                 // An umbrella over a towel.
                 g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.4, 1.1, p.y - along.y * 0.4), Vec3::new(0.05, 2.2, 0.05), 0.0, rgba(WHITE));
                 g.part(Tarp).cylinder(*p - along * 0.4, 1.3, 0.08, 1.95, 2.35, 8, rgba(BRIGHT[((h >> 8) % BRIGHT.len() as u64) as usize]));
-                g.part(Paint).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
+                g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
             2 => {
                 // A lounger.
@@ -786,7 +786,7 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool
                 g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.75, 0.5, p.y - along.y * 0.75), Vec3::new(0.65, 0.06, 0.45), towel_yaw, rgba(WHITE));
             }
             _ => {
-                g.part(Paint).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
+                g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
         }
     }
@@ -853,7 +853,7 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
                 let a0 = k as f32 / 8.0 * std::f32::consts::TAU;
                 let a1 = (k + 1) as f32 / 8.0 * std::f32::consts::TAU;
                 let (q0, q1) = (p + Vec2::from_angle(a0) * r, p + Vec2::from_angle(a1) * r);
-                g.part(Paint).tube_capped(Vec3::new(q0.x, y + 0.04, q0.y), Vec3::new(q1.x, y + 0.04, q1.y), 0.09, 3, false, false, col);
+                g.part(Matte).tube_capped(Vec3::new(q0.x, y + 0.04, q0.y), Vec3::new(q1.x, y + 0.04, q1.y), 0.09, 3, false, false, col);
             }
         }
     }
@@ -861,7 +861,7 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
     let buoys = if shore { ((u1 - u0) / 9.0).floor() as i32 } else { -1 };
     for i in 0..=buoys {
         let p = across * (u0 + i as f32 * (u1 - u0) / buoys.max(1) as f32) + sea * (v1 + 30.0);
-        g.part(Paint).cylinder(p, 0.3, 0.3, -drop - 0.1, -drop + 0.35, 8, rgba([0.95, 0.75, 0.1]));
+        g.part(Matte).cylinder(p, 0.3, 0.3, -drop - 0.1, -drop + 0.35, 8, rgba([0.95, 0.75, 0.1]));
         if state.night {
             g.part(Glow).boxed(Vec3::new(p.x, -drop + 0.45, p.y), Vec3::splat(0.12), 0.0, rgba([1.6, 1.0, 0.2]));
         }
@@ -879,8 +879,8 @@ fn lifeguard_tower(g: &mut Geometry, pal: &crate::palette::Palette, state: &Beac
             g.part(Wood).boxed(Vec3::new(q.x, 1.2, q.y), Vec3::new(0.14, 2.4, 0.14), yaw, rgba(WHITE));
         }
         g.part(Wood).boxed(Vec3::new(tower.x, 2.45, tower.y), Vec3::new(2.4, 0.15, 2.4), yaw, rgba(WHITE));
-        g.part(Paint).boxed(Vec3::new(tower.x, 3.25, tower.y), Vec3::new(2.0, 1.5, 2.0), yaw, rgba([0.9, 0.2, 0.15]));
-        g.part(Paint).boxed(Vec3::new(tower.x, 4.15, tower.y), Vec3::new(2.5, 0.25, 2.5), yaw, rgba(WHITE));
+        g.part(Matte).boxed(Vec3::new(tower.x, 3.25, tower.y), Vec3::new(2.0, 1.5, 2.0), yaw, rgba([0.9, 0.2, 0.15]));
+        g.part(Matte).boxed(Vec3::new(tower.x, 4.15, tower.y), Vec3::new(2.5, 0.25, 2.5), yaw, rgba(WHITE));
         let slat = tower + sea * 1.01;
         g.part(Glass).boxed(Vec3::new(slat.x, 3.4, slat.y), Vec3::new(1.6, 0.6, 0.04), yaw, rgba(pal.glass_dark));
         g.part(Matte).boxed(Vec3::new(tower.x + across.x * 1.1, 5.0, tower.y + across.y * 1.1), Vec3::new(0.05, 1.6, 0.05), 0.0, rgba(WHITE));
@@ -901,7 +901,7 @@ fn beach_closed(g: &mut Geometry, paths: &[Vec<Vec2>], entrances: &[Vec2], lot: 
     let post = entry + across * 1.8;
     g.part(Metal).boxed(Vec3::new(post.x, 1.2, post.y), Vec3::new(0.12, 2.4, 0.12), 0.0, rgba([0.3, 0.3, 0.32]));
     let yaw = across.y.atan2(across.x);
-    g.part(Paint).boxed(Vec3::new(post.x, 2.3, post.y), Vec3::new(1.6, 1.0, 0.06), yaw, rgba([0.92, 0.9, 0.85]));
+    g.part(Matte).boxed(Vec3::new(post.x, 2.3, post.y), Vec3::new(1.6, 1.0, 0.06), yaw, rgba([0.92, 0.9, 0.85]));
     g.part(Glow).boxed(Vec3::new(post.x - sea.x * 0.05, 2.45, post.y - sea.y * 0.05), Vec3::new(1.4, 0.3, 0.07), yaw, rgba([1.8, 0.15, 0.1]));
     g.part(Glow).boxed(Vec3::new(post.x - sea.x * 0.05, 2.05, post.y - sea.y * 0.05), Vec3::new(1.0, 0.12, 0.07), yaw, rgba([1.8, 0.15, 0.1]));
     // Tape between posts across the boardwalk.
@@ -915,7 +915,7 @@ fn beach_closed(g: &mut Geometry, paths: &[Vec<Vec2>], entrances: &[Vec2], lot: 
         let t0 = i as f32 / n as f32;
         let q = a.lerp(b, t0 + 0.5 / n as f32);
         let col = if i % 2 == 0 { [0.95, 0.15, 0.1] } else { [0.95, 0.92, 0.88] };
-        g.part(Paint).boxed(Vec3::new(q.x, 0.9, q.y), Vec3::new(a.distance(b) / n as f32, 0.08, 0.02), yaw, rgba(col));
+        g.part(Matte).boxed(Vec3::new(q.x, 0.9, q.y), Vec3::new(a.distance(b) / n as f32, 0.08, 0.02), yaw, rgba(col));
     }
 }
 
@@ -975,7 +975,7 @@ pub fn jetty(j: &Jetty, deck: f32, water: f32, night: bool, seed: u64, boat_alon
             }
             let crate_at = a + d * (len * 0.45) - side * 0.6;
             for k in 0..3 {
-                g.part(Paint).boxed(Vec3::new(crate_at.x + d.x * k as f32 * 0.7, top + 0.2 + (k % 2) as f32 * 0.4, crate_at.y + d.y * k as f32 * 0.7), Vec3::new(0.6, 0.38, 0.45), yaw, rgba([0.2, 0.45, 0.75]));
+                g.part(Matte).boxed(Vec3::new(crate_at.x + d.x * k as f32 * 0.7, top + 0.2 + (k % 2) as f32 * 0.4, crate_at.y + d.y * k as f32 * 0.7), Vec3::new(0.6, 0.38, 0.45), yaw, rgba([0.2, 0.45, 0.75]));
             }
             if boat_alongside {
                 boat(&mut g, j.berth, d, water, 14.0, 4.4, [0.75, 0.2, 0.15], true, night);
@@ -1076,12 +1076,12 @@ fn world_table(g: &mut Geometry, p: Vec2, y: f32, wood: [f32; 3], umbrella: Opti
 #[allow(clippy::too_many_arguments)]
 fn boat(g: &mut Geometry, at: Vec2, dir: Vec2, water: f32, len: f32, beam: f32, hull: [f32; 3], wheelhouse: bool, night: bool) {
     let yaw = dir.y.atan2(dir.x);
-    g.part(Paint).boxed(Vec3::new(at.x, water + 0.4, at.y), Vec3::new(len, 1.3, beam), yaw, rgba(hull));
-    g.part(Paint).boxed(Vec3::new(at.x + dir.x * len * 0.52, water + 0.5, at.y + dir.y * len * 0.52), Vec3::new(len * 0.08, 1.1, beam * 0.6), yaw, rgba(hull));
+    g.part(Matte).boxed(Vec3::new(at.x, water + 0.4, at.y), Vec3::new(len, 1.3, beam), yaw, rgba(hull));
+    g.part(Matte).boxed(Vec3::new(at.x + dir.x * len * 0.52, water + 0.5, at.y + dir.y * len * 0.52), Vec3::new(len * 0.08, 1.1, beam * 0.6), yaw, rgba(hull));
     g.part(Matte).boxed(Vec3::new(at.x, water + 1.08, at.y), Vec3::new(len * 0.95, 0.06, beam * 0.92), yaw, rgba([0.85, 0.84, 0.8]));
     if wheelhouse {
         let wh = at - dir * len * 0.15;
-        g.part(Paint).boxed(Vec3::new(wh.x, water + 2.2, wh.y), Vec3::new(len * 0.28, 2.2, beam * 0.7), yaw, rgba([0.92, 0.92, 0.9]));
+        g.part(Matte).boxed(Vec3::new(wh.x, water + 2.2, wh.y), Vec3::new(len * 0.28, 2.2, beam * 0.7), yaw, rgba([0.92, 0.92, 0.9]));
         g.part(Glass).boxed(Vec3::new(wh.x + dir.x * len * 0.141, water + 2.6, wh.y + dir.y * len * 0.141), Vec3::new(0.05, 0.7, beam * 0.6), yaw, rgba([0.2, 0.28, 0.33]));
         let mast = at + dir * len * 0.2;
         g.part(Metal).cylinder(mast, 0.1, 0.08, water + 1.1, water + 7.5, 6, rgba([0.3, 0.3, 0.32]));

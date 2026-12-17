@@ -561,7 +561,7 @@ pub fn student_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras)
         for i in 0..3 {
             let p = Vec2::new(b.u0 + 1.0 + i as f32 * 1.0, b.v1 + 1.4 + if gallery { 1.6 } else { 0.0 });
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.6 {
-                g.lod(Lod::Mid, |g| f.bx(g, Paint, p.x, 0.6, p.y, Vec3::new(0.8, 1.2, 0.8), mul(HIRE[(i + c.seed as usize) % HIRE.len()], 0.35)));
+                g.lod(Lod::Mid, |g| f.bx(g, Matte, p.x, 0.6, p.y, Vec3::new(0.8, 1.2, 0.8), mul(HIRE[(i + c.seed as usize) % HIRE.len()], 0.35)));
             }
         }
     }
@@ -722,7 +722,7 @@ pub fn glass_lab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
         g.lod(Lod::Near, |g| {
             for i in 0..4 {
                 let w = f.to_world(cage.x - 0.6 + i as f32 * 0.4, cage.y);
-                g.part(Paint).cylinder_capped(w, 0.13, 0.13, 0.0, 1.5, 6, false, true, rgba([[0.2, 0.4, 0.2], [0.8, 0.8, 0.8], [0.15, 0.2, 0.5], [0.7, 0.2, 0.1]][i]));
+                g.part(Matte).cylinder_capped(w, 0.13, 0.13, 0.0, 1.5, 6, false, true, rgba([[0.2, 0.4, 0.2], [0.8, 0.8, 0.8], [0.15, 0.2, 0.5], [0.7, 0.2, 0.1]][i]));
             }
         });
     }

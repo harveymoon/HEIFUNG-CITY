@@ -1669,7 +1669,7 @@ fn drop_tower(g: &mut Geometry, at: Vec2, y0: f32, h: f32) {
         y += 3.0;
     }
     let seats = y0 + h * 0.62;
-    g.part(Paint).cylinder_capped(at, 2.6, 2.6, seats, seats + 1.1, 16, true, true, rgba([0.95, 0.3, 0.2]));
+    g.part(Matte).cylinder_capped(at, 2.6, 2.6, seats, seats + 1.1, 16, true, true, rgba([0.95, 0.3, 0.2]));
     g.part(Glow).cylinder(at, 2.65, 2.65, seats + 1.1, seats + 1.25, 16, rgba(NEON_AMBER));
     g.part(Matte).cylinder_capped(at, 1.6, 1.0, y0 + h, y0 + h + 1.6, 8, false, true, rgba(DARK));
     g.part(Glow).cylinder(at, 1.65, 1.65, y0 + h + 0.6, y0 + h + 0.9, 12, rgba(NEON_PINK));
@@ -1685,7 +1685,7 @@ fn swing_ride(g: &mut Geometry, pal: &Palette, at: Vec2, y0: f32, r: f32) {
         let top = at + Vec2::from_angle(a) * r * 0.5;
         let seat = at + Vec2::from_angle(a) * r;
         g.part(Metal).tube(Vec3::new(top.x, y0 + 8.5, top.y), Vec3::new(seat.x, y0 + 4.2, seat.y), 0.04, 3, rgba(SILVER));
-        g.part(Paint).boxed(Vec3::new(seat.x, y0 + 4.0, seat.y), Vec3::new(0.6, 0.3, 0.6), a, rgba(pal.awning(k)));
+        g.part(Matte).boxed(Vec3::new(seat.x, y0 + 4.0, seat.y), Vec3::new(0.6, 0.3, 0.6), a, rgba(pal.awning(k)));
     }
     let ring: Vec<Vec3> = (0..20).map(|k| { let p = at + Vec2::from_angle(k as f32 / 20.0 * TAU) * r * 0.55; Vec3::new(p.x, y0 + 8.5, p.y) }).collect();
     for k in 0..20 {

@@ -211,3 +211,30 @@ fn an_edit_recalls_a_job_instead_of_copying_the_city() {
     }
     assert_eq!(core.leases_out(), 0);
 }
+
+/// [r39-roads] (PT31-13) Only the glow, whose UVs `tag_windows` codes, wears
+/// the window lights; marking paint wears its own material. In the window
+/// lights its UVs (metres) read as some building's windows, and faces of
+/// whatever was painted went missing.
+#[test]
+fn marking_paint_does_not_wear_the_window_lights() {
+    use super::super::lights::WindowMaterial;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<Image>();
+    let surfaces: Vec<_> = Surface::ALL.iter().map(|_| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default())).collect();
+    let mats = Materials { surfaces, ..Materials::for_test(default(), default()) };
+    let mut geo = Geometry::default();
+    for s in [Surface::Glow, Surface::Paint] {
+        geo.part(s).boxed(Vec3::Y, Vec3::ONE, 0.0, [1.0; 4]);
+    }
+    let layer = LayerGeo { key: ((0, 0), Layer::Settled), geo, cells: Vec::new(), drawn: Vec::new(), sites: Default::default() };
+    let mut r = ready(layer, 0.0);
+    let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, 0, None, None);
+    app.world_mut().flush();
+    let w = app.world_mut();
+    assert_eq!(w.query::<&MeshMaterial3d<WindowMaterial>>().iter(w).count(), 1, "the glow alone");
+    let paint = mats.surface(Surface::Paint);
+    assert_eq!(w.query::<&MeshMaterial3d<StandardMaterial>>().iter(w).filter(|m| m.0 == paint).count(), 1, "the paint in its own");
+}
