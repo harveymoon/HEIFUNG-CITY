@@ -196,21 +196,100 @@ pub fn raised_path_down_to(roads: &RoadNetwork, n: NodeId) -> Option<(NodeId, Se
 /// corner) are joined by a corner deck.
 pub const CORNER_JOIN: f32 = 9.0;
 
+/// [r39-roads] How much further out along its street than its crossing a
+/// footbridge may stand, to be clear of the lanes (m).
+const BRIDGE_REACH: f32 = 40.0;
+
+/// [r39-roads] Whether `p` is over the lanes of a street at grade.
+fn over_lanes(roads: &RoadNetwork, p: Vec2) -> bool {
+    roads.segments_near(p, 16.0).into_iter().any(|sid| {
+        let s = roads.segment(sid);
+        if !s.is_street() || s.tunnel {
+            return false;
+        }
+        let (a, b) = roads.segment_points(sid);
+        let (t, q) = geom::project_on_segment(p, a, b);
+        q.distance(p) < s.half_width() && roads.segment_level(sid, t).abs() < crate::roads::GRADE_SEPARATION
+    })
+}
+
+/// [r39-roads] The place `out` metres on from `p` along street `sid`
+/// (heading `along`), as far from its middle as `p` is, with the way and
+/// the piece there: on over joints into the next piece; none past a
+/// junction, a dead end, or where the street leaves the ground.
+fn further_along(roads: &RoadNetwork, sid: SegmentId, along: Vec2, p: Vec2, out: f32) -> Option<(Vec2, Vec2, SegmentId)> {
+    if out <= 0.0 {
+        return Some((p, along, sid));
+    }
+    let (mut seg, mut dir, mut at, mut left) = (sid, along, p, out);
+    for _ in 0..16 {
+        let sg = roads.segment(seg);
+        let (pa, pb) = roads.segment_points(seg);
+        let (far, fp) = if (pb - pa).dot(dir) >= 0.0 { (sg.b, pb) } else { (sg.a, pa) };
+        let ahead = (fp - at).dot(dir);
+        if ahead >= left {
+            return Some((at + dir * left, dir, seg));
+        }
+        left -= ahead.max(0.0);
+        let side = (at - fp).dot(Vec2::new(-dir.y, dir.x));
+        let mut on = roads.streets_at(far).filter(|&s| s != seg);
+        let next = on.next().filter(|_| on.next().is_none())?;
+        let n = roads.segment(next);
+        let way = roads.away_dir(next, far);
+        if way.dot(dir) < 0.7 || n.tunnel || n.viaduct || n.bridge {
+            return None;
+        }
+        (seg, dir) = (next, way);
+        at = fp + Vec2::new(-way.y, way.x) * side;
+    }
+    None
+}
+
 impl WalkGraph {
     /// [tools] Where a footbridge over crossing `k` would stand: its
     /// walkway's ends and the stairs at each (`add_footbridge`).
+    ///
+    /// [r39-roads] (PT31-5) Both its ends and all of its stairs stand off
+    /// the streets' lanes. At a junction whose arm is cut in short pieces,
+    /// or beside another arm at a sharp angle, the crossing itself ends on
+    /// asphalt: the bridge then stands further out along its street, at the
+    /// first place with pavement under both ends (a smaller kind of stairs
+    /// before a step further out).
     pub fn footbridge_plan(&self, k: u32, roads: &RoadNetwork) -> Option<([Vec2; 2], [Stair; 2])> {
         use crate::junctions::{FOOTBRIDGE_LEVEL, FOOTBRIDGE_WIDTH};
         let c = self.crossings.get(k as usize)?;
         roads.try_segment(c.segment)?;
         let ways = self.stair_ways(c, roads);
-        let top = [self.nodes[c.a as usize].pos + ways[0].0 * (FOOTBRIDGE_WIDTH + 0.5), self.nodes[c.b as usize].pos + ways[1].0 * (FOOTBRIDGE_WIDTH + 0.5)];
-        let plan = |i: usize| {
-            let (along, sid) = ways[i];
-            let out = self.away_from_road(top[i], along, sid, roads);
-            Stair::plan(top[i], along, out, self.stair_room(k, top[i], along, sid, roads), FOOTBRIDGE_LEVEL)
+        let usual = [self.nodes[c.a as usize].pos + ways[0].0 * (FOOTBRIDGE_WIDTH + 0.5), self.nodes[c.b as usize].pos + ways[1].0 * (FOOTBRIDGE_WIDTH + 0.5)];
+        // One end, `out` metres further along, with the biggest stairs that
+        // stand clear (the biggest there is room for when none do).
+        let end = |i: usize, out: f32| -> Option<(Vec2, Stair, bool)> {
+            let (top, along, sid) = further_along(roads, ways[i].1, ways[i].0, usual[i], out)?;
+            let side = self.away_from_road(top, along, sid, roads);
+            let room = self.stair_room(k, top, along, sid, roads);
+            let stairs = [room, room.min(SWITCHBACK_NEEDS), room.min(SPIRAL_NEEDS)].map(|r| Stair::plan(top, along, side, r, FOOTBRIDGE_LEVEL));
+            let clear = stairs.iter().position(|s| s.path.iter().all(|p| !over_lanes(roads, p.0)));
+            let [first, ..] = &stairs;
+            Some((top, clear.map_or_else(|| first.clone(), |n| stairs[n].clone()), clear.is_some()))
         };
-        Some((top, [plan(0), plan(1)]))
+        // Over a street both ends go together, square across it; over a
+        // slip road's mouth each stands on its own street.
+        let together = ways[0] == ways[1];
+        let steps = || (0..=BRIDGE_REACH as usize).map(|m| m as f32);
+        let found = if together {
+            steps().find_map(|out| {
+                let (a, b) = (end(0, out)?, end(1, out)?);
+                (a.2 && b.2).then_some([a, b])
+            })
+        } else {
+            let one = |i: usize| steps().find_map(|out| end(i, out).filter(|e| e.2));
+            one(0).zip(one(1)).map(|(a, b)| [a, b])
+        };
+        let [a, b] = match found {
+            Some(f) => f,
+            None => [end(0, 0.0)?, end(1, 0.0)?],
+        };
+        Some(([a.0, b.0], [a.1, b.1]))
     }
 
     /// [r5-stairs] Across the pavement at `p` away from street `sid`'s
@@ -350,8 +429,12 @@ impl WalkGraph {
         }
         for (i, &end) in ends.iter().enumerate() {
             let along = along[i];
-            let p = self.nodes[end as usize].pos;
             let top = plan_tops[i];
+            // [r39-roads] The pavement's node the bridge's foot goes back
+            // to: the crossing's end, or where the bridge stands further
+            // out along the street, the last one before it.
+            let end = self.pavement_before(end, top, along);
+            let p = self.nodes[end as usize].pos;
             let t = self.add_node(top, None);
             self.nodes[t as usize].level = FOOTBRIDGE_LEVEL;
             if let Some((_, r, n)) = path_join.filter(|j| j.0 == i) {
@@ -429,6 +512,30 @@ impl WalkGraph {
         self.link_raised(nodes[1], nodes[3]);
         self.crossings[k as usize].bridged = true;
         self.footbridges.push(Footbridge { crossing: k, top: tops, foot: feet, level: FOOTBRIDGE_LEVEL, width: FOOTBRIDGE_WIDTH, nodes: [nodes[0], nodes[2], nodes[1], nodes[3]], joined, path_join, stairs });
+    }
+
+    /// [r39-roads] From pavement node `n` on along `along`, the last node
+    /// before a footbridge's end at `top` that stands further out than
+    /// right beside `n`.
+    fn pavement_before(&self, mut n: u32, top: Vec2, along: Vec2) -> u32 {
+        let start = self.nodes[n as usize].pos;
+        if (top - start).length() < crate::junctions::FOOTBRIDGE_WIDTH + 1.0 {
+            return n;
+        }
+        for _ in 0..64 {
+            let here = self.nodes[n as usize].pos;
+            let next = self.adj[n as usize]
+                .iter()
+                .filter(|e| e.cross == NO_CROSSING && !e.raised && !e.interior && !e.park)
+                .map(|e| (e.to, self.nodes[e.to as usize].pos))
+                .filter(|&(_, q)| (q - here).dot(top - here) > 0.0 && (top - q).dot(along) > 0.0 && q.distance(top) < here.distance(top))
+                .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)).then(a.0.cmp(&b.0)));
+            match next {
+                Some((m, _)) => n = m,
+                None => break,
+            }
+        }
+        n
     }
 
     /// [footbridge] Take crossing `k`'s at-grade edge out of the walk graph

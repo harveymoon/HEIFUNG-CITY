@@ -2939,6 +2939,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
     route search, so walkers take the bridge when it costs them only a little more. Walkers are
     drawn at their level on the leg they walk (`World::walker_level`); the bridge itself is
     `nd_procgen::footbridge` (deck on columns, glass balustrades, steel rails, neon strips, stairs).
+    [r39-roads] Its ends and stairs stand off every street's lanes (`WalkGraph::footbridge_plan`):
+    where the crossing itself ends on asphalt (an arm cut in short pieces, a sharp corner), the
+    bridge stands at the first clear place further out along the street.
   The remote API's `intersection` command reads and sets all of it.
 - **Depth view** (Underground / Ground / Sky, U cycles, top bar): one rule (`render/depth.rs`,
   [r39-roads]): everything drawn is on the surface unless it carries a marker, and the Underground

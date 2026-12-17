@@ -100,6 +100,33 @@ fn stairs_fit_the_pavement_they_have() {
     }
 }
 
+/// [r39-roads] (PT31-5) A junction as Harvey's at Cinder Circus was left by
+/// his edits: an arm leaving a wide street at a sharp angle, its first
+/// piece only ten metres long. The crossing over it ends on the asphalt;
+/// the footbridge stands further out, every point of it off the lanes.
+#[test]
+fn a_footbridge_stands_clear_of_the_lanes_at_a_cut_up_junction() {
+    let mut w = flat();
+    w.add_road(&[v(-200.0, 0.0), v(0.0, 0.0), v(200.0, 0.0)], 2, 2);
+    let arm = Vec2::from_angle(40f32.to_radians());
+    w.add_road(&[v(0.0, 0.0), arm * 10.0, arm * 120.0], 2, 2);
+    let k = crossing_towards(&w, Vec2::ZERO, arm * 10.0);
+    let c = w.walk.crossings[k as usize].clone();
+    assert!(w.roads.segment(c.segment).alive && c.mid.length() < 14.0, "the crossing is on the short piece: {:?}", c.mid);
+    w.set_crossing_upgrade(k, CrossingUpgrade::Footbridge).unwrap();
+    let f = &w.walk.footbridges[0];
+    let in_lanes = |p: Vec2| {
+        w.roads.alive_segments().any(|(sid, s)| {
+            let (a, b) = w.roads.segment_points(sid);
+            crate::geom::project_on_segment(p, a, b).1.distance(p) < s.half_width()
+        })
+    };
+    for q in f.top.iter().copied().chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|p| p.0))) {
+        assert!(!in_lanes(q), "{q} stands in the lanes");
+    }
+    stairs_walk_their_line(&w);
+}
+
 /// A spiral's walk is longer than a straight flight (round and round),
 /// a switchback's a little longer for its landing; both take far less of
 /// the pavement.
