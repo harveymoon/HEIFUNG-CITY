@@ -13,6 +13,7 @@
 //! are the ones a player sees).
 
 use super::*;
+use crate::par::survivable;
 use serde::Deserialize;
 use slotmap::Key;
 
@@ -197,13 +198,13 @@ fn parse_slots<T: for<'de> Deserialize<'de> + Send>(list: &str, threads: usize) 
             .iter()
             .map(|&(a, z)| {
                 let body = &list[items[a].0..items[z].1];
-                s.spawn(move || {
+                s.spawn(survivable(move || {
                     let mut chunk = String::with_capacity(body.len() + 2);
                     chunk.push('[');
                     chunk.push_str(body);
                     chunk.push(']');
                     piece(ron::from_str::<Vec<SlotMirror<T>>>(&chunk), "a run of slots")
-                })
+                }))
             })
             .collect();
         handles.into_iter().map(|h| h.join().ok().flatten()).collect()
@@ -309,14 +310,14 @@ fn parse_world_from(text: &str, min_bytes: usize) -> Option<World> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
     let get = |name: &str| side.iter().find(|f| f.name == name).map(|f| f.value);
     std::thread::scope(|s| {
-        let cit = s.spawn(|| why(parse_slots::<crate::citizens::Citizen>(citizens.value, threads), "citizens' slots").and_then(|v| why(slotmap_from_slots::<CitizenId, _>(v), "citizens' slot map")));
-        let social = get("social").map(|v| s.spawn(move || piece(ron::from_str::<crate::social::Social>(v), "social")));
-        let insight = get("insight").map(|v| s.spawn(move || piece(ron::from_str::<crate::insight::Insight>(v), "insight")));
-        let households = get("households").map(|v| s.spawn(move || piece(ron::from_str::<SlotMap<HouseholdId, Household>>(v), "households")));
-        let vehicles = get("vehicles").map(|v| s.spawn(move || piece(ron::from_str::<crate::vehicle::Vehicles>(v), "vehicles")));
-        let travel = get("travel").map(|v| s.spawn(move || piece(ron::from_str::<crate::travel_log::TravelBook>(v), "travel")));
-        let peds = get("peds").map(|v| s.spawn(move || piece(ron::from_str::<crate::pedestrians::Pedestrians>(v), "peds")));
-        let road_log = get("road_log").map(|v| s.spawn(move || piece(ron::from_str::<crate::road_traffic::RoadLog>(v), "road_log")));
+        let cit = s.spawn(survivable(|| why(parse_slots::<crate::citizens::Citizen>(citizens.value, threads), "citizens' slots").and_then(|v| why(slotmap_from_slots::<CitizenId, _>(v), "citizens' slot map"))));
+        let social = get("social").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::social::Social>(v), "social"))));
+        let insight = get("insight").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::insight::Insight>(v), "insight"))));
+        let households = get("households").map(|v| s.spawn(survivable(move || piece(ron::from_str::<SlotMap<HouseholdId, Household>>(v), "households"))));
+        let vehicles = get("vehicles").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::vehicle::Vehicles>(v), "vehicles"))));
+        let travel = get("travel").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::travel_log::TravelBook>(v), "travel"))));
+        let peds = get("peds").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::pedestrians::Pedestrians>(v), "peds"))));
+        let road_log = get("road_log").map(|v| s.spawn(survivable(move || piece(ron::from_str::<crate::road_traffic::RoadLog>(v), "road_log"))));
         let w: Option<World> = piece(ron::from_str::<World>(&rest), "the rest");
         // Every thread joined before deciding (none left running on a failure).
         let cit = cit.join().ok().flatten();

@@ -550,10 +550,7 @@ impl Drop for SimCore {
         // [r23-saves] The game is going down after a crash (a panic, a lost
         // GPU device): the city on screen goes to a rescue save first.
         if crate::crash::installed() && (std::thread::panicking() || crate::crash::crashed()) {
-            match crate::saves::write_rescue(&self.world) {
-                Some(p) => eprintln!("rescue save written to {}", p.display()),
-                None => eprintln!("no rescue save (an empty city, or it could not be written)"),
-            }
+            crate::crash::rescue(&self.world);
         }
         // Closing the channel ends the thread after its current message.
         self.link = None;

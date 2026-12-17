@@ -481,6 +481,16 @@ fn students_bring_trade_to_pizza_places_and_bars_by_campus() {
     run(&mut w, 1);
     assert_eq!(w.clock.minute_of_day(), NIGHT_OUT_MINUTE);
     assert!(w.corps.stats.students_out_today > 0, "some went out");
+    {
+        // [r39-crash] The next day counts from nothing.
+        let mut next = w.clone();
+        let s = &mut next.corps.stats;
+        (s.students_out_today, s.students_to_class_today, s.student_trade_today) = (9000, 9000, 1e6);
+        next.clock = crate::clock::SimClock::starting_at(4, 23, 59);
+        run(&mut next, 2);
+        let s = &next.corps.stats;
+        assert!(s.students_out_today < 9000 && s.students_to_class_today < 9000 && s.student_trade_today < 1e5, "{s:?}");
+    }
     let going: Vec<BuildingId> = real
         .iter()
         .filter_map(|c| match &w.citizens[*c].activity {

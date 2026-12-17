@@ -211,7 +211,9 @@ autosaves every few real minutes (Settings, SAVES; 5 by default; paused too) whe
 since the last autosave and has unsaved work; the older autosaves step down to `autosave.1.ron`,
 `autosave.2.ron` (3 kept by default; `list_saves` shows them as kind `autosave`). A crash (a
 panic, a lost GPU device) writes the city on screen to `saves/rescue-<unix ms>-day<N>.ron` (kind
-`rescue`; never over a save; the newest 3 kept). The title screen renames and deletes a save or a
+`rescue`; never over a save; the newest 3 kept), and the next start says on the title screen and in
+the message line why the game closed and which save to go on from (`saves/crash_note.txt`, read
+once). The title screen renames and deletes a save or a
 whole city (every save and history entry of the game), after a confirmation; a renamed city's
 sidecars carry the new name, which the city takes when one of them is loaded.
 

@@ -254,7 +254,7 @@ pub(in crate::world) fn walk_changes(old: &crate::walk::WalkGraph, new: &crate::
     };
     // [r33-edit] The two graphs summed side by side.
     let (a, b) = std::thread::scope(|s| {
-        let a = s.spawn(|| sums(old));
+        let a = s.spawn(crate::par::survivable(|| sums(old)));
         let b = sums(new);
         (a.join().unwrap_or_else(|_| sums(old)), b)
     });

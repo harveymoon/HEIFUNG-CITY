@@ -74,6 +74,13 @@ fn lane_arrows_default_from_demand_and_can_be_set() {
     // It survives a rebuild of the network and can be cleared.
     t.rebuild(&roads);
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT | STRAIGHT);
+    // [r39-crash] A refused change leaves the setting as it was, after a
+    // rebuild too (the stored one was dropped before the new was checked).
+    for bad in [vec![LEFT, LEFT], vec![LEFT], vec![STRAIGHT | RIGHT, LEFT]] {
+        assert!(t.set_lane_use(&roads, west, node, Some(bad)).is_err());
+        t.rebuild(&roads);
+        assert_eq!((t.lanes_set(), t.net.lanes[inner as usize].arrows), (1, LEFT | STRAIGHT));
+    }
     t.set_lane_use(&roads, west, node, None).unwrap();
     assert_eq!(t.net.lanes[inner as usize].arrows, LEFT);
 
@@ -272,4 +279,58 @@ fn a_bike_queue_holds_and_stretches_its_green() {
     assert!(queue >= bike_green(40) + CLEARANCE_SECONDS - 1.0 && queue > few + 10.0, "a queue of 40 keeps its green until it has left ({queue} s)");
     let huge = first_green(500);
     assert!(huge <= MAX_GREEN + CLEARANCE_SECONDS + 1.0, "never past the longest green ({huge} s)");
+}
+
+/// [r39-crash] Two streets leaving a junction 8 degrees apart each keep their
+/// own settings: the lanes, the green, the priority and the left ban (one's
+/// replaced the other's, or a rebuild gave both to the same street).
+#[test]
+fn streets_side_by_side_keep_their_own_settings() {
+    let build = |turn: f32| {
+        let mut roads = RoadNetwork::default();
+        let out = |deg: f32| Vec2::from_angle((deg + turn).to_radians()) * 400.0;
+        for (deg, lanes) in [(180.0, 2), (4.0, 2), (-4.0, 2), (90.0, 1), (-90.0, 1)] {
+            roads.add_polyline(&[Vec2::ZERO, out(deg)], lanes, lanes);
+        }
+        roads
+    };
+    let roads = build(0.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let arm = |t: &Traffic, roads: &RoadNetwork, deg: f32| {
+        let want = Vec2::from_angle(deg.to_radians());
+        let a = t.net.approaches.iter().filter(|a| roads.node(a.node).pos.length() < 1.0).max_by(|a, b| exit_dir(roads, a.segment, a.node).dot(want).total_cmp(&exit_dir(roads, b.segment, b.node).dot(want))).unwrap();
+        (a.segment, a.node, a.arrows.clone())
+    };
+    let (upper, lower) = (vec![LEFT | STRAIGHT, STRAIGHT | RIGHT], vec![LEFT | STRAIGHT, RIGHT]);
+    for (deg, arrows) in [(4.0, &upper), (-4.0, &lower)] {
+        let (s, n, _) = arm(&t, &roads, deg);
+        t.set_lane_use(&roads, s, n, Some(arrows.clone())).unwrap();
+    }
+    assert_eq!(t.lanes_set(), 2);
+    let mut rule = t.junction_rule(Vec2::ZERO).unwrap().clone();
+    let dir = |deg: f32| Vec2::from_angle(deg.to_radians());
+    rule.set_green(dir(4.0), Some(20.0));
+    rule.set_green(dir(-4.0), Some(50.0));
+    rule.set_priority(dir(4.0), crate::junctions::ApproachPriority::Stop);
+    rule.set_left_forbidden(dir(-4.0), true);
+    t.set_junction_rule(&roads, rule);
+    let check = |t: &Traffic, roads: &RoadNetwork, turn: f32| {
+        let r = t.junction_rule(Vec2::ZERO).unwrap();
+        let (a, b) = (dir(4.0 + turn), dir(-4.0 + turn));
+        assert_eq!((r.green_for(a), r.green_for(b)), (Some(20.0), Some(50.0)), "turned {turn}");
+        assert_eq!((r.priority_for(a), r.priority_for(b)), (crate::junctions::ApproachPriority::Stop, crate::junctions::ApproachPriority::Auto));
+        assert_eq!((r.left_forbidden(a), r.left_forbidden(b)), (false, true));
+        assert_eq!(t.lanes_set(), 2);
+        assert_eq!(arm(t, roads, 4.0 + turn).2, upper);
+        // (Its left is banned: off the arrows.)
+        assert!(arm(t, roads, -4.0 + turn).2.iter().all(|x| x & LEFT == 0));
+    };
+    check(&t, &roads, 0.0);
+    t.rebuild(&roads);
+    check(&t, &roads, 0.0);
+    // The whole junction turned a little: still each its own.
+    let roads = build(3.0);
+    t.rebuild(&roads);
+    check(&t, &roads, 3.0);
 }

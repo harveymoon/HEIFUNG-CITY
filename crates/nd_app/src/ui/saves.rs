@@ -294,7 +294,7 @@ pub fn save_now_in_background(sim: &mut Sim, saves: &mut Saves, flags: &mut UiFl
     let meta = serde_json::to_string_pretty(&meta_of(sim, "")).ok();
     let slot = format!("{DIR}/city-{:012}-day{}.ron", now_unix(), sim.world.clock.day() + 1);
     let job = std::thread::Builder::new().name("nd-quicksave".into()).spawn(move || {
-        crate::crash::survivable_thread();
+        nd_sim::par::set_caught(true);
         crate::sim::save_world(&world, Path::new(LATEST))?;
         drop(world);
         if let Some(text) = &meta {
@@ -341,13 +341,15 @@ impl Saves {
 pub fn start_load(path: &Path, revert: bool, sim: &Sim, saves: &mut Saves, flags: &mut UiFlags) -> Result<(), String> {
     let started = if saves.loading.is_some() {
         Err("a save is being loaded already".to_string())
+    } else if let Err(e) = crate::memory::room_for("this city", crate::memory::need_of_save(path)) {
+        Err(format!("load failed: {e}"))
     } else {
         saves.load_result = None;
         let revert = revert.then(|| revert_day(path, sim));
         let p = path.to_path_buf();
         // (A deep stack: the parser goes down the save's nesting.)
         let job = std::thread::Builder::new().name("nd-load".into()).stack_size(64 << 20).spawn(move || {
-            crate::crash::survivable_thread();
+            nd_sim::par::set_caught(true);
             crate::sim::read_city(&p)
         });
         job.map(|job| saves.loading = Some(Loading { path: path.to_path_buf(), revert, job })).map_err(|e| format!("load failed: {e}"))
@@ -385,7 +387,9 @@ fn revert_day(path: &Path, sim: &Sim) -> Option<u64> {
 /// [identity] `revert`: back to a moment of the game's history, of the day
 /// given.
 fn take_in(path: &Path, read: Result<nd_sim::World, String>, revert: Option<Option<u64>>, sim: &mut Sim, flags: &mut UiFlags) -> Result<String, String> {
-    let result = read.map(|w| crate::saves::take_in(path, w, sim)).map_err(|e| format!("load failed: {e}"));
+    // [r39-crash] A panic here is this load failing, not the game (off the
+    // remote API's own containment since loads wait for a thread).
+    let result = read.and_then(|w| crate::crash::contain_logged("putting a loaded city on screen", || crate::saves::take_in(path, w, sim)).map_err(|m| format!("the city could not be put on screen ({m}); details in saves/crash.log"))).map_err(|e| format!("load failed: {e}"));
     // [r30-roads] (PT31-29) Each road kept as built across rings goes in
     // the Alerts window with its place (the message lists the first few);
     // the toast's Zoom to goes to the first.
@@ -646,7 +650,7 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
     if timed {
         // [r23-saves] Straight to the autosave: the history keeps days.
         let job = std::thread::Builder::new().name("nd-autosave".into()).spawn(move || {
-            crate::crash::survivable_thread();
+            nd_sim::par::set_caught(true);
             let t = std::time::Instant::now();
             // [r25-site2] The place's data is kept once, not in every autosave.
             crate::sim::save_world_apart(&world, Path::new(AUTOSAVE), &Path::new(DIR).join(SITE_STORE))?;
@@ -668,7 +672,7 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
     let entry = super::history::entry_path(Path::new(DIR), &world.identity.game_id, day, now_unix_ms());
     let entry_bg = entry.clone();
     let job = std::thread::Builder::new().name("nd-autosave".into()).spawn(move || {
-        crate::crash::survivable_thread();
+        nd_sim::par::set_caught(true);
         let t = std::time::Instant::now();
         // [memory] Streamed to the history entry, then copied: never the
         // whole save as one string (over 128 MiB for a big city).
@@ -850,6 +854,13 @@ mod tests {
         let bad = dir.join("bad.ron");
         let bytes = std::fs::read(&good).unwrap();
         std::fs::write(&bad, &bytes[..bytes.len() / 2]).unwrap();
+        // [r39-crash] An empty one, a newer game's, and one that reads but
+        // panics as it is put on screen (`settle_in`).
+        let (empty, newer, panics) = (dir.join("empty.ron"), dir.join("newer.ron"), dir.join("panics.ron"));
+        std::fs::write(&empty, b"").unwrap();
+        let text = nd_sim::world::save_text(&bytes).unwrap();
+        std::fs::write(&newer, text.replacen("version: ", "version: 9", 1)).unwrap();
+        std::fs::write(&panics, &bytes).unwrap();
         let load = |app: &mut App, path: &Path| {
             app.world_mut().resource_scope(|w, mut saves: Mut<Saves>| {
                 w.resource_scope(|w, mut flags: Mut<UiFlags>| {
@@ -863,10 +874,10 @@ mod tests {
             }
             app.world_mut().resource_mut::<Saves>().load_result.take().expect("ended")
         };
-        for path in [&bad, &dir.join("none.ron")] {
+        for (path, why) in [(&bad, "cut off"), (&dir.join("none.ron"), "no such file"), (&empty, "is empty"), (&newer, "newer version"), (&panics, "a test panic")] {
             let (generation, tick) = (app.world().resource::<Sim>().generation, app.world().resource::<Sim>().world.clock.tick);
             let e = load(&mut app, path).unwrap_err();
-            assert!(e.starts_with("load failed"), "{e}");
+            assert!(e.starts_with("load failed") && e.contains(why), "{e}");
             let sim = app.world().resource::<Sim>();
             assert_eq!((sim.generation, sim.world.clock.tick), (generation, tick), "the city stays");
             assert!(app.world().resource::<Saves>().title, "the title screen stays");

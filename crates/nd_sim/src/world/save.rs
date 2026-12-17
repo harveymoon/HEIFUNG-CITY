@@ -41,6 +41,39 @@ pub fn max_save_text(packed: usize) -> usize {
     packed.saturating_mul(200).clamp(64 << 20, 2 << 30)
 }
 
+/// [r39-crash] A save's RON text, or why it cannot be a city, in words for
+/// the player: an empty file, a damaged or cut-off one, a save of a newer
+/// game. (A newer save used to load with all this game does not know
+/// silently left out, and the next save wrote it back without.)
+fn readable_text(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("the file is empty".into());
+    }
+    let text = save_text(bytes).map_err(|e| damaged(&e))?;
+    match save_version(&text) {
+        Some(v) if v > SAVE_VERSION => Err(format!("it was saved by a newer version of the game (save version {v}; this one reads up to {SAVE_VERSION}): update the game to play it")),
+        _ => Ok(text),
+    }
+}
+
+/// The version a save says it was written as: the first field of its RON (a
+/// save from before versions has none).
+fn save_version(text: &str) -> Option<u32> {
+    let rest = text.trim_start().strip_prefix('(')?.trim_start().strip_prefix("version:")?;
+    rest.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// Why a file is no save, with what the reader said (cut short: it can quote
+/// the whole file).
+fn damaged(e: &dyn std::fmt::Display) -> String {
+    let mut why = e.to_string();
+    if let Some((at, _)) = why.char_indices().nth(120) {
+        why.truncate(at);
+        why.push_str("...");
+    }
+    format!("the file is damaged, cut off or not a save ({why})")
+}
+
 thread_local! {
     /// [r25-site2] Where the load running on this thread looks for a site
     /// file kept apart from its save (`World::read_save`).
@@ -133,18 +166,21 @@ impl World {
     /// [saves] A world from a save file's bytes: gzip-compressed RON
     /// ([`World::write_ron_gz`]) or plain RON (every older save).
     pub fn from_save_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let text = save_text(bytes).map_err(|e| e.to_string())?;
-        Self::from_ron(&text).map_err(|e| e.to_string())
+        Self::from_save_bytes_with(bytes, &[])
     }
 
     /// [r25-site2] [`World::from_save_bytes`] of a save that may keep its
     /// site file apart: looked for in the folders `stores`.
     pub fn from_save_bytes_with(bytes: &[u8], stores: &[std::path::PathBuf]) -> Result<Self, String> {
-        let text = save_text(bytes).map_err(|e| e.to_string())?;
+        Self::from_save_text(&readable_text(bytes)?, stores)
+    }
+
+    /// The world of a save's RON, its site file looked for in `stores`.
+    fn from_save_text(text: &str, stores: &[std::path::PathBuf]) -> Result<Self, String> {
         SITE_STORES.with(|s| *s.borrow_mut() = stores.to_vec());
-        let w = Self::from_ron(&text).map_err(|e| e.to_string());
+        let w = Self::from_ron(text);
         SITE_STORES.with(|s| s.borrow_mut().clear());
-        w
+        w.map_err(|e| damaged(&e))
     }
 
     /// [saves] [`World::from_save_bytes`] of a file. The compressed bytes
@@ -152,8 +188,8 @@ impl World {
     /// the world, as for a plain save.
     pub fn read_save(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let text = {
-            let bytes = std::fs::read(path.as_ref()).map_err(|e| e.to_string())?;
-            save_text(&bytes).map_err(|e| e.to_string())?
+            let bytes = std::fs::read(path.as_ref()).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "there is no such file".to_string() } else { e.to_string() })?;
+            readable_text(&bytes)?
         };
         // [r25-site2] An autosave or snapshot of a city on a real place
         // keeps the site file apart: in `sites/` beside the save or up to
@@ -165,10 +201,7 @@ impl World {
             stores.push(d.join(crate::landscape::site::SITE_STORE));
             dir = d.parent();
         }
-        SITE_STORES.with(|s| *s.borrow_mut() = stores);
-        let w = Self::from_ron(&text).map_err(|e| e.to_string());
-        SITE_STORES.with(|s| s.borrow_mut().clear());
-        w
+        Self::from_save_text(&text, &stores)
     }
 
     pub fn from_ron(text: &str) -> Result<Self, ron::error::SpannedError> {
@@ -230,6 +263,8 @@ impl World {
         // [r19-fix4] (NR9) The car-light map (not saved) now, not at the
         // next hour: mode choice and car buying read it from the first tick.
         crate::prof!("al_refresh_car_light", self.refresh_car_light());
+        // [r39-crash] The lots as they settled.
+        crate::prof!("al_coverage_settled", self.coverage_in_step());
         // Why each vehicle stands (not saved), for the inspector at once.
         self.traffic.refresh_reasons();
         self.parcel_cut.loading = false;
@@ -381,6 +416,10 @@ impl World {
         crate::prof!("al_refresh_ferry_links", self.refresh_ferry_links());
         crate::prof!("al_ferries_after_load", self.ferries_after_load());
         crate::prof!("al_seats_after_load", self.seats_after_load());
+        // [r39-crash] What the stations cover (not saved): every home read as
+        // outside every service until the first pass, up to ten ticks on (an
+        // hour struck before it rolled fires and illness as if uncovered).
+        crate::prof!("al_coverage", self.refresh_coverage());
         // [dirty-industry] The dirty plants read off the buildings when the
         // list is empty or stale.
         if self.dirty.is_empty() || self.dirty.iter().any(|d| !self.buildings.contains_key(d.building)) {
@@ -571,6 +610,32 @@ mod save_format_tests {
         let plain = World::from_save_bytes(w.to_ron().unwrap().as_bytes()).expect("plain loads");
         assert_eq!(plain.to_save_ron().unwrap(), back.to_save_ron().unwrap());
         assert!(World::from_save_bytes(&buf[..buf.len() / 2]).is_err());
+    }
+
+    /// [r39-crash] What is no city says why in words: an empty file, a cut or
+    /// damaged one (however long the part the reader quotes), a newer game's
+    /// save (which used to load with what this game does not know left out).
+    #[test]
+    fn a_file_that_is_no_city_says_why() {
+        let w = World::new(WorldConfig::default());
+        let text = w.to_save_ron().unwrap();
+        assert_eq!(save_version(&text), Some(SAVE_VERSION));
+        assert_eq!((save_version("(\n config: ("), save_version("junk")), (None, None));
+        let mut gz = Vec::new();
+        w.write_ron_gz(&mut gz).unwrap();
+        let mut bent = gz.clone();
+        let mid = bent.len() / 2;
+        bent[mid..mid + 40].iter_mut().for_each(|b| *b ^= 0xff);
+        let half = text[..text.len() / 2].as_bytes();
+        for (what, bytes) in [("cut", &gz[..mid]), ("its end missing", &gz[..gz.len() - 4]), ("bent", &bent[..]), ("plain, cut", half), ("noise", &[b'D'; 9000][..]), ("not text", &[0xff; 400][..])] {
+            let e = World::from_save_bytes(bytes).unwrap_err();
+            assert!(e.starts_with("the file is damaged") && e.len() < 250, "{what}: {e}");
+        }
+        assert_eq!(World::from_save_bytes(b"").unwrap_err(), "the file is empty");
+        let newer = text.replacen(&format!("version: {SAVE_VERSION}"), &format!("version: {}", SAVE_VERSION + 1), 1);
+        let e = World::from_save_bytes(newer.as_bytes()).unwrap_err();
+        assert!(e.contains("newer version of the game"), "{e}");
+        assert!(World::from_save_bytes(text.as_bytes()).is_ok());
     }
 
     /// [r13-leftovers] A save whose land-value grid cannot be read (`n: 0`,

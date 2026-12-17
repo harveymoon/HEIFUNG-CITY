@@ -132,7 +132,9 @@ impl Verdict {
         let (out, f) = (v.clone(), std::sync::Arc::new(std::sync::Mutex::new(Some(f))));
         let run = move || {
             let Some(f) = f.lock().ok().and_then(|mut f| f.take()) else { return };
+            let was = crate::par::set_caught(true);
             let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(false);
+            crate::par::set_caught(was);
             let _ = out.0.set(yes);
         };
         // (A city's rebuild is deep: the stack the game gives its own thread.)

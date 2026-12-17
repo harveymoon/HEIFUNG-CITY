@@ -781,35 +781,46 @@ pub fn write(sim: &mut Sim, path: &Path, name: &str) -> Result<(), String> {
 /// Returns the message to show (the load's report when it laid the roads
 /// again). The tools, the selection and the plan cache refer to the old
 /// city's ids: `city_reset` clears them for the new `Sim::generation`.
-pub fn take_in(path: &Path, world: nd_sim::World, sim: &mut Sim) -> String {
-    let shown = path.display().to_string();
+///
+/// [r39-crash] The running city goes last, once there is nothing left that
+/// could fail.
+pub fn take_in(path: &Path, mut world: nd_sim::World, sim: &mut Sim) -> String {
+    let message = settle_in(path, &mut world);
     sim.take_city(world, path);
     sim.paused = true;
-    if let Some(example) = starter_of(&sim.world) {
+    message
+}
+
+/// The name and the game a city read from `path` goes on under, and what to
+/// say of the load.
+fn settle_in(path: &Path, world: &mut nd_sim::World) -> String {
+    #[cfg(test)]
+    assert!(!path.ends_with("panics.ron"), "a test panic");
+    let shown = path.display().to_string();
+    if let Some(example) = starter_of(world) {
         // [identity] An example city at its first day (the bundled
         // Perfect AI City): a new game of its own, under a new name,
         // so its saves never pass for the example's.
-        sim.world.identity = nd_sim::CityIdentity { name: String::new(), game_id: new_game_id() };
-        let name = rename_city(&mut sim.world, &crate::ui::newgame::suggest_name());
+        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: new_game_id() };
+        let name = rename_city(world, &crate::ui::newgame::suggest_name());
         return format!("new game {name} started from the example {example} (paused); rename it in the City or Saves window");
     }
     // [identity] A named save from before city names: the name it was
     // saved under becomes the city's.
-    if sim.world.identity.name.trim().is_empty() {
+    if world.identity.name.trim().is_empty() {
         if let Some(name) = legacy_city_name(path) {
-            rename_city(&mut sim.world, &name);
+            rename_city(world, &name);
         }
     }
     // [r23-saves] A city renamed on the title screen: its sidecar has the
     // new name.
-    if let Some(meta) = read_meta(path).filter(|m| !m.city.trim().is_empty() && m.game_id == sim.world.identity.game_id && m.city != sim.world.identity.name) {
-        rename_city(&mut sim.world, &meta.city);
-        sim.mark_saved();
+    if let Some(meta) = read_meta(path).filter(|m| !m.city.trim().is_empty() && m.game_id == world.identity.game_id && m.city != world.identity.name) {
+        rename_city(world, &meta.city);
     }
     // [r28-saves] Roads laid again because the laying rules are newer
     // than the save's: said, with what came down.
-    let relaid = sim.world.load_report.as_ref().and_then(|r| r.relay.as_ref()).filter(|r| r.relaid).map(|r| format!("; {}", r.line())).unwrap_or_default();
-    let kept = sim.world.load_report.as_ref().map(|r| ring_kept_text(&r.ring_kept)).unwrap_or_default();
+    let relaid = world.load_report.as_ref().and_then(|r| r.relay.as_ref()).filter(|r| r.relaid).map(|r| format!("; {}", r.line())).unwrap_or_default();
+    let kept = world.load_report.as_ref().map(|r| ring_kept_text(&r.ring_kept)).unwrap_or_default();
     format!("loaded {shown} (paused){relaid}{kept}")
 }
 

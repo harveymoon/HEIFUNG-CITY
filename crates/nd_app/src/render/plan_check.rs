@@ -169,11 +169,11 @@ impl PlanCheck {
             return;
         }
         let base: Arc<World> = core.share();
-        let spawned = std::thread::Builder::new().name("nd-plan-check".into()).stack_size(256 << 20).spawn(move || {
+        let spawned = std::thread::Builder::new().name("nd-plan-check".into()).stack_size(256 << 20).spawn(nd_sim::par::survivable(move || {
             let trial = base.active_trial()?;
             let impact = base.plan_impact(&trial.check);
             Some((trial, impact))
-        });
+        }));
         if let Ok(handle) = spawned {
             self.stats.background += 1;
             self.job = Some(Job { plan: key, changes: core.changes(), started: now, handle });

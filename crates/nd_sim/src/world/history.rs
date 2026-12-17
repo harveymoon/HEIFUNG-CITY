@@ -49,6 +49,7 @@ impl World {
     pub(super) fn roll_day_counts(&mut self) {
         self.economy.market.roll_day();
         self.places.roll_day();
+        self.corps.stats.roll_day();
         for b in self.buildings.values_mut() {
             if let Some(m) = b.plot.megablock.as_mut() {
                 m.roll_day();

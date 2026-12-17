@@ -1507,10 +1507,10 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     let homes: Vec<(BuildingId, &Building)> = w.buildings.iter().filter(|(_, b)| b.homes > 0 && b.construction.is_none()).collect();
     if homes.len() >= 10 {
         for (k, (kind, sev, hint)) in [
-            ("no_police_coverage", 2u8, "place a police station (Build > Services) near these homes; crime falls and arrests come quicker"),
-            ("no_fire_coverage", 2, "place a fire station (Build > Services); fires nobody fights spread and burn buildings down"),
-            ("no_health_coverage", 1, "place a clinic or hospital (Build > Services); without one the sick wait, or with a dispatcher the next town's ambulance comes and bills $2,400 a call"),
-            ("no_school_coverage", 1, "place a school (Build > Services); workers near one earn more"),
+            ("no_police_coverage", 2u8, "place a police station (Build > Services) near these homes, or one of a higher class, which reaches further; crime falls and arrests come quicker"),
+            ("no_fire_coverage", 2, "place a fire station (Build > Services), or one of a higher class, which reaches further; fires nobody fights spread and burn buildings down"),
+            ("no_health_coverage", 1, "place a clinic or hospital (Build > Services), or one of a higher class, which reaches further; without one the sick wait, or with a dispatcher the next town's ambulance comes and bills $2,400 a call"),
+            ("no_school_coverage", 1, "place a school (Build > Services), or one of a higher class, which reaches further; workers near one earn more"),
         ]
         .into_iter()
         .enumerate()

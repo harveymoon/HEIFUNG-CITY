@@ -302,7 +302,10 @@ impl World {
     /// [r38-traffic] (refactor Step 8.6) The player's lane rules into the
     /// junctions' settings (`Traffic::junctions`).
     fn migrate_junction_settings(&mut self) {
-        self.traffic.take_legacy_lanes(&self.roads);
+        let lost = self.traffic.take_legacy_lanes(&self.roads);
+        if lost > 0 {
+            eprintln!("load: {lost} lane setting(s) name a street that is not there any more: dropped");
+        }
     }
 
     /// [r37-wild] (item 57) The National Parks' and campgrounds' books from

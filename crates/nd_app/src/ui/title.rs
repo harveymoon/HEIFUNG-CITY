@@ -115,6 +115,10 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
             if p.flags.message.starts_with("load failed") {
                 ui.label(egui::RichText::new(&p.flags.message).color(crate::ui::WARN));
             }
+            // [r39-crash] The last game crashed: why, and where its city is.
+            if let Some(n) = crate::crash::last_time() {
+                ui.label(egui::RichText::new(n).color(crate::ui::WARN));
+            }
             // [r23-saves] The one-time copy of the old home's history, under way.
             if let Some((done, total)) = crate::home::copy_progress() {
                 let f = if total > 0 { done as f32 / total as f32 } else { 0.0 };

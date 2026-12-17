@@ -172,9 +172,7 @@ impl World {
             if self.config.emergency_boats || self.boats.station_key != 0 {
                 self.sync_station_boats();
             }
-            if self.services.coverage_key != Some(self.coverage_signature()) {
-                self.refresh_coverage();
-            }
+            self.coverage_in_step();
         }
         // [emergency] Car chases before lost units are looked for.
         self.step_chases();

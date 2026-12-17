@@ -621,6 +621,17 @@ pub struct CorpStats {
     pub refused_credit_today: u32,
 }
 
+impl CorpStats {
+    /// [r39-crash] The students' day starts again (these counted for all
+    /// time). The other counts of the day are the corporations' daily pass's
+    /// own (`World::daily_corps`).
+    pub fn roll_day(&mut self) {
+        self.students_out_today = 0;
+        self.students_to_class_today = 0;
+        self.student_trade_today = 0.0;
+    }
+}
+
 /// Everything about corps and campuses (`World::corps`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

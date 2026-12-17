@@ -147,6 +147,11 @@ fn a_service_under_construction_covers_nothing_and_runs_no_units() {
     w.finish_construction(station);
     run(&mut w, 20);
     assert!(w.services.coverage_of(home, ServiceKind::Fire) > 0.0, "covered again once it opens");
+    // [r39-crash] And from the moment it is loaded, the same for every lot (it
+    // is not saved: every home read as uncovered for up to ten ticks).
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(back.services.coverage, w.services.coverage);
+    assert_eq!(back.services.stats.coverage, w.services.stats.coverage);
 }
 
 #[test]
