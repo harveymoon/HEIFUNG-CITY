@@ -219,7 +219,7 @@ fn shop_units(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t0: f3
         }
         // [r41-shops] The bay's frame: pilasters, shutter box, riser, door,
         // glazing bars, displays and stickers (it was a flat frame).
-        super::shopfronts::bay_dress(g, c, face, t, w * 0.96, sh + 0.15, if shut { super::shopfronts::Bay::Shut } else { super::shopfronts::Bay::Open });
+        super::shopfronts::bay_dress(g, c, face, t, w * 0.96, sh + 0.15, if shut { super::shopfronts::Bay::Shut } else { super::shopfronts::Bay::Open }, None);
         sign_board(g, c, rng, face, t, sh + 0.55, (w * 0.72).min(3.6), 0.42);
         // Awnings only where both their front corners stand over the lot.
         if coin(rng, 0.45) && c.inside_local(face.at(t - w * 0.45, 1.5)) && c.inside_local(face.at(t + w * 0.45, 1.5)) {
@@ -270,7 +270,9 @@ fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i
             shop_units(g, c, rng, &front, -front.len * 0.5 + 0.3, a - 0.3, fh);
             shop_units(g, c, rng, &front, b + 0.3, front.len * 0.5 - 0.3, fh);
             let stone = mix(STONES[(c.seed % STONES.len() as u64) as usize], DIRT, 0.2 * c.wear);
-            super::tower_kit::tower_lobby(g, c, &front, t, lw, fh - 0.55, stone, true);
+            // At least 3 m tall: on residential towers (a 3.5 m podium
+            // storey) the lobby was 2.95 m and never drawn.
+            super::tower_kit::tower_lobby(g, c, &front, t, lw, (fh - 0.55).max(3.0), stone, true);
         }
         None => shop_units(g, c, rng, &front, -front.len * 0.5 + 0.3, front.len * 0.5 - 0.3, fh),
     }
@@ -335,7 +337,15 @@ fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i
     let kerb = (c.reach_out(&front) - 0.2).min(2.4);
     if kerb > 1.6 {
         let n = rng.random_range(2..7);
-        let p = front.at(front.len * 0.1, kerb * 0.6);
+        // [r41-shops] Parked clear of the tower's lobby door.
+        let run = n as f32 * 0.85;
+        let mut t0 = front.len * 0.1;
+        if let Some((_, a, b)) = span {
+            if t0 < b + 0.5 && t0 + run > a - 0.5 {
+                t0 = if b + 0.5 + run < front.len * 0.5 { b + 0.5 } else { a - 0.5 - run };
+            }
+        }
+        let p = front.at(t0, kerb * 0.6);
         mopeds(g, c, rng, p, front.tangent, n);
     }
     parapet(g, c, &r.poly(), h, 0.6, 0.18, Concrete, mul(wall, 0.85));
@@ -1024,11 +1034,24 @@ pub fn boutique_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) 
         fr.glaze(g, c, 0.0, 0.2 + wh * 0.5, 0.05, ww, wh, Pane::Dark);
         let lit = mul(pick(rng, &c.style.window_colors), rng.random_range(0.6..0.9));
         fr.glaze(g, c, 0.0, 0.2 + wh * 0.5, 0.07, ww - 0.3, wh - 0.3, Pane::Lit(lit));
-        g.lod(Lod::Mid, |g| fr.window_frame(g, c, 0.0, 0.2 + wh * 0.5, ww, wh, 0.25, mul(BRASS, 1.0 - 0.3 * c.wear)));
-        // [r41-shops] Its shopfront's frame: pilasters, the shutter box, a
-        // stone riser, the door and its transom, glazing bars, the display
-        // (flat brass strips before).
-        super::shopfronts::bay_dress(g, c, &fr, 0.0, ww + 0.44, 0.2 + wh, super::shopfronts::Bay::Open);
+        // [r41-shops] Its shopfront's frame in brass: pilasters, the
+        // shutter box, a stone riser, the door and its transom, glazing
+        // bars, the display; over the transom the bars run on up the
+        // double-height glass (mid), in line with those below.
+        let brass = mul(BRASS, 1.0 - 0.3 * c.wear);
+        super::shopfronts::bay_dress(g, c, &fr, 0.0, ww + 0.44, 0.2 + wh, super::shopfronts::Bay::Open, Some(brass));
+        let head = 2.35f32.min(wh - 0.1);
+        let top = 0.2 + wh - 0.34;
+        if top - head > 0.5 {
+            g.lod(Lod::Mid, |g| {
+                // The same count and spacing as `bay_dress`'s lower bars.
+                let bars = ((ww - 0.76) / 1.6).floor().max(0.0) as i32;
+                for j in 1..=bars {
+                    let x = -ww * 0.5 + j as f32 * ww / (bars + 1) as f32;
+                    fr.bx(g, f, Metal, x, (head + top) * 0.5, 0.07, Vec3::new(0.06, top - head, 0.1), brass);
+                }
+            });
+        }
         // Its sign over the window, its canopy, a neon line under the cornice.
         let sy = 0.2 + wh + 0.55;
         if sy + 0.5 < h {

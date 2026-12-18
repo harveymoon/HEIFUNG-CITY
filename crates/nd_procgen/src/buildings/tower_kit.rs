@@ -183,7 +183,8 @@ pub(crate) fn bmu(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, col: [f32; 3
 /// head beam standing proud (base), double-height glass lit warm, a
 /// revolving door's drum between two swing doors (mid), a thin canopy with
 /// downlights over the door (base, never past the lot), the house number
-/// on the head, planters either side and a mat at the door (near).
+/// on the head, planters either side of the door inside the opening and a
+/// mat at the door (near).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tower_lobby(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32, stone: [f32; 3], lit: bool) {
     let f = &c.frame;
@@ -203,11 +204,13 @@ pub(crate) fn tower_lobby(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
     // The canopy: as deep as the forecourt allows.
     let depth = 2.6f32.min(c.reach_out(face) - 0.3);
     if depth > 0.8 {
-        face.bx(g, f, Metal, t, h - 0.4, depth * 0.5 + 0.2, Vec3::new(w + 0.4, 0.18, depth), mul(stone, 0.5));
+        // Clear of the revolving door's drum (2.6 m) on a low lobby.
+        let cy = (h - 0.4).max(2.8);
+        face.bx(g, f, Metal, t, cy, depth * 0.5 + 0.2, Vec3::new(w + 0.4, 0.18, depth), mul(stone, 0.5));
         let from = g.part(Glow).positions.len();
         for k in 0..3 {
             let tt = t + (k as f32 - 1.0) * w * 0.3;
-            face.bx(g, f, Glow, tt, h - 0.5, depth * 0.6 + 0.2, Vec3::new(0.3, 0.03, 0.3), mul(c.palette.lamp, 0.9));
+            face.bx(g, f, Glow, tt, cy - 0.1, depth * 0.6 + 0.2, Vec3::new(0.3, 0.03, 0.3), mul(c.palette.lamp, 0.9));
         }
         mark_glow(g, from, crate::buildings::NIGHT_MARK);
     }
@@ -231,11 +234,13 @@ pub(crate) fn tower_lobby(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
         let no = 1 + (nd_sim::hash::mix(c.seed, 0x1088) % 98) as i32;
         super::eatout::face_words(g, c, face, t, h + 0.35, 0.42, 1.2, 0.42, &no.to_string(), Metal, [0.78, 0.66, 0.36], 0.16, 0.0);
         face.bx(g, f, Matte, t, 0.02, 1.2f32.min(c.reach_out(face) - 0.2).max(0.3) * 0.5, Vec3::new(2.4, 0.03, 1.2f32.min(c.reach_out(face) - 0.2).max(0.3)), [0.08, 0.08, 0.08]);
-        if c.reach_out(face) > 1.4 {
+        // The planters stand inside the opening, between the drum and the
+        // piers, so they never block the shop bays either side.
+        if c.reach_out(face) > 1.4 && w > 3.9 {
             for s in [-1.0f32, 1.0] {
-                let tt = t + s * (w * 0.5 + pier + 0.7);
-                face.bx(g, f, Stone, tt, 0.4, 0.6, Vec3::new(1.0, 0.8, 0.9), mul(stone, 0.8));
-                face.bx(g, f, Foliage, tt, 1.05, 0.6, Vec3::new(0.8, 0.6, 0.7), mul(c.palette.foliage, 0.8 - 0.3 * c.wear));
+                let tt = t + s * (w * 0.5 - 0.4);
+                face.bx(g, f, Stone, tt, 0.4, 0.6, Vec3::new(0.7, 0.8, 0.9), mul(stone, 0.8));
+                face.bx(g, f, Foliage, tt, 1.05, 0.6, Vec3::new(0.55, 0.6, 0.7), mul(c.palette.foliage, 0.8 - 0.3 * c.wear));
             }
         }
     });
