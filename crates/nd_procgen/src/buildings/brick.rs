@@ -117,6 +117,8 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
         face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(pt.brick, 0.78));
         super::hk::wall_box(g, c, Stone, face, t, y - h * 0.5 - 0.12, 0.0, Vec3::new(w + 0.3, 0.12, 0.14), pt.trim);
     });
+    // [r41-districts] Soot and rain down from the sill's ends.
+    sill_streaks(g, c, face, t, y - h * 0.5 - 0.18, w + 0.3, h * 0.6, nd_sim::hash::mix(face_key(c, face), (t * 10.0) as i64 as u64 ^ ((y * 10.0) as u64) << 24));
     g.lod(Lod::Near, |g| {
         face.reveal(g, c, t, y, w, h, 0.08, REVEAL, pt.steel);
         for i in 1..nu {

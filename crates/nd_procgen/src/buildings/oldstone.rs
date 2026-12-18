@@ -143,6 +143,8 @@ pub(super) fn window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
             face.decal(g, f, Stone, t, y + h * 0.5 + 0.22, HEAD, w + 0.6, 0.3, mul(pt.trim, 0.9));
         }
     });
+    // [r41-districts] Centuries of rain off the sill.
+    sill_streaks(g, c, face, t, y - h * 0.5 - 0.23, w + 0.4, h * 0.6, hash.rotate_left(13) ^ (y * 10.0) as u64);
     g.lod(Lod::Near, |g| {
         face.reveal(g, c, t, y, w, h, 0.13, 0.107, col);
         let n = if w > 1.0 { 1 + (hash % 2) as i32 } else { 1 };
@@ -178,7 +180,60 @@ pub(super) fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &
             let hh = hash2_salted(key, ((k as u64) << 16) | i as u64, PANE_SALT);
             let pane = light(c, rng, 0.0);
             window(g, c, face, t, y, w, h, pane, pt, set, hh);
+            // Shutters only clear of the doors and gates kept out.
+            let room = !keep.iter().any(|(kt, kw, all)| (*all || k == 0) && (t - kt).abs() < kw + w * 1.2 + 0.5);
+            dress_window(g, c, face, t, y, w, h, if room { step } else { 0.0 }, hh);
         }
+    }
+}
+
+/// [r41-districts] Shutter paints, faded: sage, blue-grey, oxblood, ochre,
+/// grey.
+const SHUTTERS: [[f32; 3]; 5] = [[0.36, 0.44, 0.34], [0.34, 0.40, 0.46], [0.40, 0.14, 0.12], [0.62, 0.48, 0.22], [0.42, 0.42, 0.40]];
+
+/// [r41-districts] What an old town's window has round it, from its hash:
+/// a pair of slatted timber shutters folded back where the bay is wide
+/// enough (mid; one face's shutters share a paint, one in five repainted
+/// or missing one leaf), and on an upper floor now and then a window box of
+/// geraniums on the sill (near).
+#[allow(clippy::too_many_arguments)]
+fn dress_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, step: f32, hh: u64) {
+    let f = &c.frame;
+    let paint_k = (face_key(c, face) >> 5) as usize % SHUTTERS.len();
+    let shuttered = (face_key(c, face) >> 11) % 3 != 0;
+    if shuttered && step - w > w + 0.45 && c.reach_out(face) > -0.3 {
+        let odd = (hh >> 40) % 5 == 0;
+        let paint = mul(SHUTTERS[if odd { (paint_k + 1 + (hh >> 44) as usize % 4) % SHUTTERS.len() } else { paint_k }], 1.0 - 0.35 * c.wear);
+        let lost = odd && (hh >> 48) & 1 == 1;
+        let sw = w * 0.5;
+        g.lod(Lod::Mid, |g| {
+            for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                if lost && i == 0 {
+                    continue;
+                }
+                let st = t + side * (w * 0.5 + 0.16 + sw * 0.5);
+                // Its face 6.4 cm out: off the glazing's and doors' planes.
+                face.bx(g, f, Wood, st, y, 0.049, Vec3::new(sw, h + 0.1, 0.03), paint);
+                g.lod(Lod::Near, |g| {
+                    for k in 1..6 {
+                        face.decal(g, f, Matte, st, y - h * 0.5 + h * k as f32 / 6.0, 0.068, sw - 0.08, 0.025, mul(paint, 0.62));
+                    }
+                });
+            }
+        });
+    }
+    if y > 3.0 && (hh >> 52) % 5 == 0 && c.reach_out(face) > -0.1 {
+        let ys = y - h * 0.5 - 0.17 + 0.06 + 0.1;
+        g.lod(Lod::Near, |g| {
+            face.bx(g, f, Wood, t, ys, 0.14, Vec3::new(w + 0.1, 0.2, 0.22), mul([0.36, 0.24, 0.16], 1.0 - 0.3 * c.wear));
+            face.bx(g, f, Foliage, t, ys + 0.16, 0.14, Vec3::new(w, 0.14, 0.2), [0.18, 0.34, 0.12]);
+            let n = ((w / 0.18) as i32).max(2);
+            for k in 0..n {
+                let tt = t - w * 0.45 + (k as f32 + 0.5) * w * 0.9 / n as f32;
+                let col = [[0.75, 0.08, 0.08], [0.85, 0.3, 0.45], [0.9, 0.85, 0.8]][((hh >> (k as u64 % 16)) % 3) as usize];
+                face.bx(g, f, Matte, tt, ys + 0.26, 0.14 + 0.06 * ((k % 2) as f32 - 0.5), Vec3::splat(0.08), col);
+            }
+        });
     }
 }
 
