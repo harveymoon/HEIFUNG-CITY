@@ -244,7 +244,9 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let doors = ((face.len - 2.0) / 9.0).floor().clamp(1.0, 3.0) as i32;
             for k in 0..doors {
                 let tt = -face.len * 0.5 + (k as f32 + 0.5) * face.len / doors as f32;
-                roller_door(g, c, face, tt, 3.6f32.min(face.len * 0.3), (h - 1.6).min(4.5), mul(pick(rng, &STEELS), 1.6));
+                // [r41-industry] Slats, guide channels, coil box, bollards
+                // and the worn apron in front.
+                dock_door(g, c, face, tt, 3.6f32.min(face.len * 0.3), (h - 1.6).min(4.5), mul(pick(rng, &STEELS), 1.6), Dock { apron: 5.0, ..Dock::DRIVE_IN }, 231 + k as u64);
             }
             sign_board(g, c, rng, face, 0.0, h - 0.7, (face.len * 0.5).min(12.0), 0.8);
             wall_lamp(g, c, face, -face.len * 0.45, h - 1.6);
@@ -260,6 +262,18 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             });
         }
         grime(g, c, rng, face, 0.0, h, 2.0 + 2.0 * c.wear);
+        // [r41-industry] Soot runs under the eaves; a fire exit and the
+        // meters and conduit on the side and back walls.
+        streaks(g, c, face, h - 0.3, (face.len / 4.0) as i32 + 1, Brick, pt.brick, false, 235 + i as u64);
+        if i != 0 && face.len > 8.0 {
+            // Mid-bay, between the pilasters (one every `face.len / n`).
+            let n = ((face.len / 4.4).floor() as i32).max(1);
+            let bay = |k: i32| -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
+            service_door(g, c, face, bay((n * 2) / 3), mul(STEELS[(h01(c, 238, i as u64) * STEELS.len() as f32) as usize % STEELS.len()], 1.2), 239 + i as u64);
+            if i == 2 && n > 1 {
+                wall_services(g, c, face, bay(n / 4), h - 1.0, 243);
+            }
+        }
     }
     saw_teeth(g, c, rng, &hall, h, [6.0f32, 7.0, 8.0][t], &pt, 0.65);
     // The office at the front corner.
@@ -278,21 +292,27 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // A lorry at the dock, pallets, the lamps.
     let fr = hall.front();
-    let lp = fr.at(fr.len * 0.25, -front_room * 0.45);
+    // [r41-industry] Out in the front yard (`d` > 0 is the street side; these
+    // three stood inside the hall before).
+    let lp = fr.at(fr.len * 0.25, front_room * 0.45);
     if vehicle_fits(c, lp, FRAC_PI_2, Vehicle::Lorry) {
         let col = pick(rng, &pal.car_colors);
         vehicle(g, f, pal, rng, lp, 0.03, FRAC_PI_2, Vehicle::Lorry, col);
     }
     g.lod(Lod::Mid, |g| {
         for k in 0..4 {
-            let p = fr.at(-fr.len * 0.3 + k as f32 * 1.4, -1.4);
+            let p = fr.at(-fr.len * 0.3 + k as f32 * 1.4, 1.4);
             if c.inside_local(p) {
                 f.bx(g, Wood, p.x, 0.5, p.y, Vec3::new(1.1, 1.0, 1.1), mul(pal.wood, 0.75));
             }
         }
     });
-    for p in [fr.at(-fr.len * 0.5, -front_room * 0.6), fr.at(fr.len * 0.5, -front_room * 0.6)] {
+    for p in [fr.at(-fr.len * 0.5, front_room * 0.6), fr.at(fr.len * 0.5, front_room * 0.6)] {
         yard_lamp(g, c, p, 7.0);
+    }
+    for k in 0..4u64 {
+        let p = fr.at(fr.len * (h01(c, 244, k) - 0.5) * 0.8, front_room * (0.25 + 0.5 * h01(c, 245, k)));
+        oil_stain(g, c, p, 0.7 + 1.2 * h01(c, 246, k), 0.035 + 0.0013 * k as f32, 247 + k);
     }
     let _ = lot;
 }
@@ -341,6 +361,18 @@ pub fn foundry_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         face.decal(g, f, Glow, 0.0, h - 1.4, 0.06, face.len * 0.8, 0.9, mul(FURNACE, 0.4));
         mark_glow(g, from, NIGHT_MARK);
         grime(g, c, rng, &face, 0.0, h, 3.0);
+    }
+    // [r41-industry] The black sheet: laps and patched sheets, rust runs
+    // down onto the brick base; crew doors on the sides.
+    for (i, face) in shed.faces().iter().enumerate() {
+        if face.len < 3.0 {
+            continue;
+        }
+        cladding(g, c, face, 3.4, h - 1.9, Metal, sheet, 251 + i as u64);
+        streaks(g, c, face, h - 2.0, (face.len / 3.0) as i32 + 2, Metal, sheet, true, 255 + i as u64);
+        if i % 2 == 1 && face.len > 6.0 {
+            service_door(g, c, face, -face.len * 0.25, mul(sheet, 1.3), 259 + i as u64);
+        }
     }
     // The great doors, glowing with the pour.
     let fr = shed.front();
