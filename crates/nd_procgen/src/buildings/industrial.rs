@@ -107,7 +107,7 @@ pub fn junkyard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     drum_fire(g, f, pal, front.at(-front.len * 0.1, -3.0));
     // [r41-industry] Oil and fluids soaked in where the wrecks were drained,
-    // tyre stacks along the fence, and rust run down the hoardings.
+    // tire stacks along the fence, and rust run down the hoardings.
     for k in 0..7u64 {
         let p = Vec2::new(c.fw * (h01(c, 141, k) - 0.5) * 0.8, c.fd * (h01(c, 142, k) - 0.5) * 0.8);
         oil_stain(g, c, p, 0.9 + 1.8 * h01(c, 143, k), 0.04 + 0.0017 * k as f32, 144 + k);
@@ -843,7 +843,7 @@ fn barn_dress(g: &mut Geometry, c: &Ctx, barn: &[Vec2], h: f32, red: [f32; 3]) {
         streaks(g, c, &face, h, (face.len / 2.5) as i32 + 1, Wood, red, false, 111);
     }
     g.lod(crate::surface::Lod::Mid, |g| {
-        // The door track and the trim boards round the doors.
+        // The door track and the trim boards around the doors.
         front.bx(g, f, Matte, 0.0, (h - 0.6).min(4.0) + 0.12, 0.12, Vec3::new(dw * 2.0 + 0.4, 0.12, 0.1), CHARCOAL);
         for s in [-1.0f32, 1.0] {
             front.decal(g, f, Matte, s * dw * 0.5, (h - 0.6).min(4.0) * 0.5, 0.071, 0.14, (h - 0.6).min(4.0), white);
@@ -1445,7 +1445,7 @@ pub fn truck_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         f.bx(g, Matte, fuel.x, 4.2, fuel.y, Vec3::new(6.0, 0.3, 3.0), mul(pal.steel, 0.9));
         // [r41-industry] The canopy's fascia stripe and downlights, crash
-        // bollards round the pumps, a spill kit bin.
+        // bollards around the pumps, a spill kit bin.
         for s in [-1.0f32, 1.0] {
             let fa = Face::new(fuel + Vec2::new(-3.0, s * 1.5), fuel + Vec2::new(3.0, s * 1.5), Vec2::new(0.0, s));
             fa.decal(g, f, Glow, 0.0, 4.2, 0.012, 5.8, 0.12, mul(pal.hi_vis, 0.8));

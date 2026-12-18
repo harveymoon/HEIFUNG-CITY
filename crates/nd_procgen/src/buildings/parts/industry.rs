@@ -36,11 +36,11 @@ pub struct Dock {
     /// The sill height: 0 for a drive-in door, ~1.2 m for a dock door
     /// over a raised platform.
     pub sill: f32,
-    /// A black brush shelter round the opening (a dock door).
+    /// A black brush shelter around the opening (a dock door).
     pub shelter: bool,
     /// Yellow bollards guarding the jambs (a drive-in door).
     pub bollards: bool,
-    /// Painted guide lines and an oil stain on the apron, `apron` metres
+    /// Painted guide lines and an oil stain on the apron, `apron` meters
     /// out (0: none).
     pub apron: f32,
 }
@@ -66,7 +66,7 @@ pub fn dock_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32,
     // The lamp over the door (glow, always).
     face.bx(g, f, Glow, t, y0 + h + 0.62, 0.25, Vec3::new(0.5, 0.16, 0.3), c.palette.street_lamp);
     if dock.shelter {
-        // A brush shelter: a padded head and two side pads round the opening.
+        // A brush shelter: a padded head and two side pads around the opening.
         g.lod(Lod::Mid, |g| {
             face.bx(g, f, Matte, t, y0 + h + 0.33, 0.323, Vec3::new(w + 1.0, 0.66, 0.6), RUBBER);
             for s in [-1.0f32, 1.0] {
@@ -273,8 +273,8 @@ pub fn streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, n: i32, s: Su
         // Close to the wall (2.1 / 2.9 mm), under the laps (3.9 / 4.7 mm),
         // sheets, bands, sills and plates the styles put farther out.
         let p = face.at(t, 0.0021 + 0.0008 * (i % 2) as f32);
-        let centre = f.at2(p, y_top - len * 0.5);
-        super::plant::streak_decal(g.part(s), centre, along, w, len, out, head, color);
+        let center = f.at2(p, y_top - len * 0.5);
+        super::plant::streak_decal(g.part(s), center, along, w, len, out, head, color);
     }
 }
 
@@ -301,21 +301,21 @@ pub fn gable_roof_kit(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, rise: f3
     }
     let f = &c.frame;
     let side = Vec2::new(-axis.y, axis.x);
-    let centre = poly_center(poly);
-    let span = |d: Vec2| poly.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min((*p - centre).dot(d)), hi.max((*p - centre).dot(d))));
+    let center = poly_center(poly);
+    let span = |d: Vec2| poly.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min((*p - center).dot(d)), hi.max((*p - center).dot(d))));
     let (s0, s1) = span(side);
     let (a0, a1) = span(axis);
     let half = (a1 - a0) * 0.5;
     let eave = half + 0.4;
     let ridge_at = 0.04 * half;
-    // Height of the roof at `a` along the axis from the centre line.
+    // Height of the roof at `a` along the axis from the center line.
     let roof_y = |a: f32| y + rise * ((eave - a.abs()) / (eave - ridge_at)).clamp(0.0, 1.0);
     let len = s1 - s0;
     if len < 4.0 {
         return;
     }
-    let at = |s: f32, a: f32, lift: f32| f.at2(centre + side * s + axis * a, roof_y(a) + lift);
-    let over = |s: f32, a: f32| point_in_polygon(centre + side * s + axis * a, poly);
+    let at = |s: f32, a: f32, lift: f32| f.at2(center + side * s + axis * a, roof_y(a) + lift);
+    let over = |s: f32, a: f32| point_in_polygon(center + side * s + axis * a, poly);
     // The ridge's own ends over the footprint (an odd hall is narrower
     // along its ridge than across its corners).
     let (mut s0, mut s1) = (s0, s1);
@@ -374,7 +374,7 @@ pub fn gable_roof_kit(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, rise: f3
 
 /// Flat-roof kit for a shed or hall `poly` at `y`: rows of roof-light
 /// domes or strips, extract fans, a roof hatch (Mid), and a safety rail
-/// round the hatch (Near).
+/// around the hatch (Near).
 pub fn flat_roof_kit(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
     let f = &c.frame;
     let inner = offset_poly(poly, 2.0);
@@ -431,7 +431,7 @@ pub fn flat_roof_kit(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64
 
 /// A vertical ladder up the side of a round tank at lot-local `p` (radius
 /// `r`, from `y0` to `y1`), on the side facing `dir`, with a safety cage
-/// above 2.4 m and a hand rail round the top. Stiles and the top rail
+/// above 2.4 m and a hand rail around the top. Stiles and the top rail
 /// Mid; rungs and cage hoops Near.
 #[allow(clippy::too_many_arguments)]
 pub fn tank_ladder(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y0: f32, y1: f32, dir: Vec2, color: [f32; 3]) {
@@ -454,7 +454,7 @@ pub fn tank_ladder(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y0: f32, y1: f32,
         for k in [-0.23f32, 0.23] {
             g.part(s).beam(w(foot + side * k, y0), w(foot + side * k, y1 + 1.0), 0.05, rgba(color));
         }
-        // The hand rail and knee rail round the top, on posts.
+        // The hand rail and knee rail around the top, on posts.
         for (yy, th) in [(y1 + 1.05, 0.05f32), (y1 + 0.55, 0.035)] {
             g.part(Matte).cylinder_capped(wc, r + 0.02, r + 0.02, yy - th, yy, 14, false, false, rgba(color));
         }
@@ -539,7 +539,7 @@ pub fn pipe_rack(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, y: f32, pipes: &[(
 }
 
 /// A gatehouse at lot-local `p`, its window toward `face` (the road), with
-/// a barrier arm across `arm` metres of the drive beside it: a block on a
+/// a barrier arm across `arm` meters of the drive beside it: a block on a
 /// plinth, a glazed band lit at night, a flat roof with an overhang, a
 /// door; the arm striped red and white on its pedestal (Mid).
 pub fn gatehouse(g: &mut Geometry, c: &Ctx, face: &Face, p: Vec2, arm: f32, wall: [f32; 3]) {
@@ -591,14 +591,14 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32,
     let k = (t * 10.0).round() as i64 as u64;
     face.bx(g, f, Glow, t + 0.9, (y_top - 0.6).min(4.2), 0.1, Vec3::new(0.26, 0.14, 0.12), c.palette.street_lamp);
     g.lod(Lod::Near, |g| {
-        let grey = mul(GALVANIZED, 0.75 + 0.2 * h01(c, salt, k));
-        face.bx(g, f, Metal, t, 1.2, 0.15, Vec3::new(0.7, 0.9, 0.3), grey);
-        face.decal(g, f, Matte, t, 1.2, 0.302, 0.62, 0.02, mul(grey, 0.5));
+        let gray = mul(GALVANIZED, 0.75 + 0.2 * h01(c, salt, k));
+        face.bx(g, f, Metal, t, 1.2, 0.15, Vec3::new(0.7, 0.9, 0.3), gray);
+        face.decal(g, f, Matte, t, 1.2, 0.302, 0.62, 0.02, mul(gray, 0.5));
         let top = (y_top - 0.8).max(2.4);
         let a = f.at2(face.at(t + 0.2, 0.06), 1.65);
         let b = f.at2(face.at(t + 0.2, 0.06), top);
         g.part(Matte).beam(a, b, 0.05, rgba(mul(GALVANIZED, 0.7)));
-        face.bx(g, f, Metal, t + 0.2, top + 0.12, 0.08, Vec3::new(0.24, 0.24, 0.12), grey);
+        face.bx(g, f, Metal, t + 0.2, top + 0.12, 0.08, Vec3::new(0.24, 0.24, 0.12), gray);
     });
 }
 
@@ -606,7 +606,7 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32,
 /// lot-local `p`, radius `r`, `h` tall: a ring foundation, shell course
 /// seams (Near), a wind girder under the top (Mid), rust and rain runs
 /// down the shell (base), and the way up: a spiral stair round a big tank
-/// (Mid) or a caged ladder on a small one, a hand rail round the roof, a
+/// (Mid) or a caged ladder on a small one, a hand rail around the roof, a
 /// valve and pipe stub at the foot (Near). `facing` is the side the way up
 /// starts (toward the yard's road).
 #[allow(clippy::too_many_arguments)]
@@ -654,7 +654,7 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
 /// A stair winding up the outside of a round tank from the ground to its
 /// roof, starting at angle `a0` (lot-local, radians) and climbing at about
 /// 40 degrees: stringer and treads as one sloped slab a segment, an outer
-/// hand rail on posts (Mid), and a rail round the roof (Mid).
+/// hand rail on posts (Mid), and a rail around the roof (Mid).
 pub fn spiral_stair(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, a0: f32, color: [f32; 3]) {
     let f = &c.frame;
     let run = h / 0.84; // tan 40 degrees
@@ -707,8 +707,8 @@ pub fn tank_dress_runs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Su
         let along = f.dir3(Vec2::new(-d.y, d.x));
         let len = (h * (0.25 + 0.5 * h01(c, salt, k + 20 + i as u64))).min(h - 0.2);
         let q = p + d * (r + 0.012 + 0.002 * (i % 5) as f32);
-        let centre = f.at2(q, h - len * 0.5);
+        let center = f.at2(q, h - len * 0.5);
         let head = mix(c.palette.rust_stain, mul(color, 0.55), if s == Rust { 0.5 } else { 0.2 });
-        super::plant::streak_decal(g.part(s), centre, along, 0.22 + 0.25 * h01(c, salt, k + 40 + i as u64), len, dw, head, color);
+        super::plant::streak_decal(g.part(s), center, along, 0.22 + 0.25 * h01(c, salt, k + 40 + i as u64), len, dw, head, color);
     }
 }

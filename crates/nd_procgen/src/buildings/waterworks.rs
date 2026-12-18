@@ -296,7 +296,7 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Metal, p.x, 1.0, p.y, Vec3::new(1.4, 2.0, 1.4), mul(pal.steel, 0.8));
         f.bx(g, Metal, p.x, 2.3, p.y, Vec3::new(0.5, 0.6, 0.5), mul(pal.metal_paint(4), 0.9));
         pipe_run(g, f, &[Vec3::new(p.x, 2.0, p.y), Vec3::new(p.x, 2.6, pc.y - 4.0), Vec3::new(pc.x, 2.6, pc.y - 4.0)], 0.35, mul(pal.steel, 0.9));
-        // [r41-industry] The line's pipe stands every few metres, a fenced
+        // [r41-industry] The line's pipe stands every few meters, a fenced
         // wellhead with its valve wheel and a pressure gauge.
         g.lod(crate::surface::Lod::Mid, |g| {
             let legs = [(p, Vec2::new(p.x, pc.y - 4.0)), (Vec2::new(p.x, pc.y - 4.0), Vec2::new(pc.x, pc.y - 4.0))];

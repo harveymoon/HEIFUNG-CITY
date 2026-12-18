@@ -1114,3 +1114,39 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## Industry, ports and rail: the fixture kit, round 41 [r41-industry]
+
+One library for the fixtures every working building shares:
+`crates/nd_procgen/src/buildings/parts/industry.rs` (in `parts`, so every style can use it).
+Looks are parameters; picks come from `h01(c, salt, k)` hashes, never from a style's random
+stream, so adding a fixture moves nothing else on the lot.
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards; apron lines and stains |
+| `loading_dock(face, t0, t1, depth, height, doors, concrete)` | platform | nosing, steps, handrail | bumpers, leveler plates |
+| `service_door(face, t, color, salt)` | frame, leaf, lamp, half with a lit exit sign | hood, step | handle, kick plate |
+| `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | | laps every ~1.05 m, sheet rails |
+| `streaks(face, y_top, n, s, color, rusty, salt)` | rain or rust runs, 2.1 / 2.9 mm out | | |
+| `oil_stain(p, r, y, salt)` | dark ragged stain on the ground | | |
+| `gable_roof_kit` / `flat_roof_kit` | | rooflight sheets or domes, ridge cap, turbine vents, extract fans | |
+| `tank_dress(p, r, h, ...)` | ring foundation, runs | wind girder; spiral stair (r >= 3 m) or caged ladder | course seams, valve on a stub |
+| `tank_ladder`, `spiral_stair` | | stiles, top rails | rungs, cage hoops from 2.4 m, straps |
+| `pipe_rack(a, b, y, pipes, steel)` | | portal frames and the lines, only where the frames stand on the lot | |
+| `gatehouse(face, p, arm, wall)` | hut, roof, window as a night glow (not a window light: yard styles count no storeys) | mullions, barrier arm | |
+| `wall_services(face, t, y_top, salt)` | | meters, conduit | |
+
+Rules learned: rings on a tank are open (`cylinder_capped(.., false, false, ..)`); a capped ring
+paints a disk over the roof. Streaks sit under cladding laps (3.9 / 4.7 mm) and the brick styles'
+bands. Every piece checks the lot (`inside_local`) and shortens or drops itself rather than poke
+past the fence. `industry_tests::industry_triangle_table` (ignored) prints each kind's triangles
+per band.
+
+Dressed with it: rusted warehouse, factory, container depot, workshops, flatted factory, tank farm,
+refinery, container yard, truck lot, farm (barn doors, cupola, silo ladders, bales, track, wire
+fence), oil field, datacenter, fab plant, fish processing, junkyard, car repair doors, sawtooth
+factory, foundry, coal plant (boiler galleries, conveyor roofs, transformer radiators), battery
+modules, solar string boxes, geothermal plant, station hall, freight yard, trash depot, recycling
+plant, transfer station, fish market hall. Triangles per kind and band, frame times and the contact
+sheets: todo.md, Round 41, r41-industry.

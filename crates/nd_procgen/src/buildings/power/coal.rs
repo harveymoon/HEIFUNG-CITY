@@ -257,7 +257,7 @@ pub(super) fn boiler_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec
             face.decal(g, f, Glow, 0.0, 4.2, 0.28, face.len * 0.7, 0.5, mul(EMBER, 0.45));
         }
         grime(g, c, rng, &face, 0.0, bh, 3.0);
-        // [r41-industry] Walkway galleries round the boiler every 8 m, with
+        // [r41-industry] Walkway galleries around the boiler every 8 m, with
         // a hand rail and the open grating seen from below.
         g.lod(crate::surface::Lod::Mid, |g| {
             let mut y = 11.0;
