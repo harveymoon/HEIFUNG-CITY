@@ -80,6 +80,22 @@ pub const LANDING_CHARGE: f32 = 0.01;
 /// grounded in the street (the recovery van's charger).
 pub const AWAY_CHARGE_PER_TICK: f32 = 0.01;
 pub const RECOVERY_CHARGE_PER_TICK: f32 = 0.004;
+/// [r40-people] How far a taxi forced down short of a pad looks for a
+/// sidewalk to come down on (it glides there on what is left), metres.
+pub const SET_DOWN_REACH: f32 = 3000.0;
+/// [r40-people] Ticks a taxi with a rider aboard circles a full pad before
+/// it lands on another one near it instead (the rider walks on from there).
+/// Over a one-slot rooftop pad ten drones circled up to three hours, until
+/// their batteries were flat: 33 forced landings with a rider a day on
+/// big82.
+pub const MAX_HOLD: u64 = 12;
+/// [r40-people] A drone is sent for a rider once it would reach the pad no
+/// more than this many ticks before them.
+pub const PICKUP_SLACK: f32 = 2.0;
+/// [r40-people] How far from the pad it was making for another pad may be
+/// for a taxi that gave up circling to land there.
+pub const DIVERT_NEAR: f32 = 2.0 * REACH;
+
 /// [r4] (K28) Ticks a taxi waits on the pad for its landing slot at the far
 /// end before it takes off anyway (and, rarely, holds there).
 pub const GROUND_HOLD: u64 = 60;

@@ -155,10 +155,10 @@ impl World {
     }
 
     /// Someone in the air when their aircraft went away: on the ground
-    /// where it was, free to decide again.
+    /// below it, free to decide again.
     fn strand_flyer(&mut self, c: CitizenId, at: Vec2) {
         let tick = self.clock.tick;
-        let at = self.kerbside(at);
+        let at = self.set_down_spot(at);
         if let Some(c) = self.citizens.get_mut(c) {
             c.activity = Activity::Idle;
             c.transit = None;
@@ -167,6 +167,15 @@ impl World {
             c.prev_pos = at;
             c.next_decision_tick = tick + 1;
         }
+    }
+
+    /// [r40-people] Where an aircraft that has to come down short of a pad
+    /// (or whoever it carried) is set down: the nearest sidewalk, never the
+    /// water under it or a highway's lanes. A rider forced down over the
+    /// river was put in it (`kerbside` only looked for highways).
+    fn set_down_spot(&self, p: Vec2) -> Vec2 {
+        let on_foot = |i: u32| !self.stranded_on_motorway(self.walk.nodes[i as usize].pos);
+        self.walk.nearest_matching(p, air::SET_DOWN_REACH, on_foot).map_or_else(|| self.kerbside(p), |i| self.walk.nodes[i as usize].pos)
     }
 
     /// Towers of the high tier on very dear land get a rooftop pad; they
@@ -420,7 +429,13 @@ impl World {
                 .filter(|(id, d)| (d.at == Some(from) && !d.phase.airborne()) || self.air.bookable_slot(from, *id).is_some())
                 .map(|(id, d)| (d.pos.distance(a.pos), id))
                 .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            // [r40-people] Not yet when the drone would be there well before
+            // the rider: waiting on the pad for them it holds the slot (the
+            // only one of a rooftop pad) while the drones bringing others
+            // there circle overhead, for hours on big82.
+            let early = best.is_some_and(|(_, d)| self.ticks_to_pad(c) > self.pickup_ticks(d, a) + air::PICKUP_SLACK);
             match best {
+                Some(_) if early => keep.push(c),
                 Some((_, d)) => {
                     self.air.drones[d].job = Job::Taxi { rider: c, from, to, aboard: false };
                     self.air_retarget(d, from);
@@ -439,6 +454,29 @@ impl World {
         // Riders who set off while this ran keep their place in the queue.
         keep.append(&mut self.air.pending);
         self.air.pending = keep;
+    }
+
+    /// [r40-people] Ticks until rider `c` reaches the pad they are walking
+    /// (or riding) to; 0 once there.
+    fn ticks_to_pad(&self, c: CitizenId) -> f32 {
+        let Some(x) = self.citizens.get(c) else { return 0.0 };
+        let Activity::Traveling { path, idx, .. } = &x.activity else { return 0.0 };
+        let (mut left, mut at) = (0.0, x.pos);
+        for &p in path.iter().skip(*idx) {
+            left += at.distance(p);
+            at = p;
+        }
+        let speed = if x.mode == crate::citizens::TravelMode::Bike { self.config.bike_speed } else { self.config.walk_speed };
+        left / speed.max(0.1)
+    }
+
+    /// [r40-people] Ticks drone `d` takes from where it is to land on `pad`.
+    fn pickup_ticks(&self, d: DroneId, pad: crate::air::Pad) -> f32 {
+        let x = &self.air.drones[d];
+        if x.at == Some(pad.building) && !x.phase.airborne() {
+            return 0.0;
+        }
+        air::flight_ticks(x.pos.distance(pad.pos), x.alt, pad.height, air::TAXI_ALT, air::TAXI_MPS, self.config.traffic_seconds_per_tick)
     }
 
     fn give_up_air(&mut self, c: CitizenId, thought: &str) {
@@ -712,6 +750,13 @@ impl World {
                     }
                 }
                 self.request_landing(id);
+                // [r40-people] A rider aboard is not circled for hours over
+                // a full pad: after `MAX_HOLD` it lands on a pad near it.
+                let d = &self.air.drones[id];
+                if d.phase == Phase::Holding && d.aboard().is_some() && d.craft == Craft::Taxi && tick.saturating_sub(d.hold_since) >= air::MAX_HOLD {
+                    let goal = d.goal;
+                    self.divert_taxi(id, Some((goal, air::DIVERT_NEAR)));
+                }
             }
             Phase::Orbiting => {
                 {
@@ -817,8 +862,8 @@ impl World {
     /// pad and land (with [`air::DIVERT_MARGIN`] to spare) diverts to the
     /// nearest pad it can reach that has a slot for it, a passenger aboard
     /// getting off there; with no such pad, or with the battery all but
-    /// flat, it comes straight down in the street below and waits there for
-    /// the recovery van's charge. It never flies on at 0.
+    /// flat, it comes straight down on the nearest sidewalk and waits there
+    /// for the recovery van's charge. It never flies on at 0.
     fn check_charge(&mut self, id: DroneId) {
         let per_m = air::BATTERY_PER_KM / 1000.0;
         let (pos, goal, battery, here, phase) = {
@@ -834,67 +879,84 @@ impl World {
         if !flat && battery >= need(goal) && here.is_some() {
             if phase == Phase::Holding {
                 self.request_landing(id);
+                // [r40-people] Still no slot for it there: not round and
+                // round on what is left until it is flat (it was then put
+                // down in the street, or the river), but on another pad.
+                if self.air.drones[id].phase == Phase::Holding {
+                    self.divert_taxi(id, None);
+                }
             }
             return;
         }
-        let divert = if flat {
-            None
-        } else {
-            self.air
-                .pads
-                .iter()
-                .filter(|p| p.kind.for_taxis() && Some(p.building) != here && battery >= need(p.pos))
-                .filter(|p| self.air.bookable_slot(p.building, id).is_some())
-                .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)).then(a.building.cmp(&b.building)))
-                .copied()
-        };
-        match divert {
-            Some(p) => {
-                let job = self.air.drones[id].job;
-                let job = match job {
-                    // A rider aboard gets off at this pad and walks.
-                    Job::Taxi { rider, from, aboard: true, .. } => Job::Taxi { rider, from, to: p.building, aboard: true },
-                    // A pickup is left for another drone.
-                    Job::Taxi { rider, aboard: false, .. } => {
-                        if !self.air.pending.contains(&rider) {
-                            self.air.pending.push(rider);
-                        }
-                        Job::Home
-                    }
-                    other => other,
-                };
-                let d = &mut self.air.drones[id];
-                d.job = job;
-                if d.phase == Phase::Holding {
-                    d.phase = Phase::Cruising;
-                }
-                d.dest = Some(p.building);
-                d.goal = p.pos;
-                d.goal_alt = p.height;
-                d.booked = None;
-                self.book_landing(id);
-            }
-            None => {
-                // Down in the street where it is.
-                let spot = self.kerbside(pos);
-                let d = &mut self.air.drones[id];
-                if let Job::Taxi { rider, aboard: false, .. } = d.job {
-                    d.job = Job::Home;
-                    if !self.air.pending.contains(&rider) {
-                        self.air.pending.push(rider);
-                    }
-                }
-                let d = &mut self.air.drones[id];
-                d.at = None;
-                d.booked = None;
-                d.dest = None;
-                d.goal = spot;
-                d.goal_alt = 0.0;
-                d.grounded = true;
-                d.phase = Phase::Descending;
-                self.air.stats.forced_landings_today += 1;
+        if !flat && self.divert_taxi(id, None) {
+            return;
+        }
+        // Down on the nearest sidewalk.
+        let spot = self.set_down_spot(pos);
+        let d = &mut self.air.drones[id];
+        if let Job::Taxi { rider, aboard: false, .. } = d.job {
+            d.job = Job::Home;
+            if !self.air.pending.contains(&rider) {
+                self.air.pending.push(rider);
             }
         }
+        let d = &mut self.air.drones[id];
+        d.at = None;
+        d.booked = None;
+        d.dest = None;
+        d.goal = spot;
+        d.goal_alt = 0.0;
+        d.grounded = true;
+        d.phase = Phase::Descending;
+        self.air.stats.forced_landings_today += 1;
+    }
+
+    /// [r4] (K28) Send taxi `id` to the nearest pad other than the one it
+    /// is making for that it has the charge to reach and a slot to land on
+    /// ([r40-people] and, with `near`, within that far of that point). A
+    /// passenger aboard gets off there and walks; a pickup is left for
+    /// another drone. False when there is no such pad.
+    fn divert_taxi(&mut self, id: DroneId, near: Option<(Vec2, f32)>) -> bool {
+        let per_m = air::BATTERY_PER_KM / 1000.0;
+        let (pos, battery, here) = {
+            let d = &self.air.drones[id];
+            (d.pos, d.battery, d.dest)
+        };
+        let Some(p) = self
+            .air
+            .pads
+            .iter()
+            .filter(|p| p.kind.for_taxis() && Some(p.building) != here && battery >= pos.distance(p.pos) * per_m + air::LANDING_CHARGE)
+            .filter(|p| near.is_none_or(|(at, r)| p.pos.distance(at) <= r))
+            .filter(|p| self.air.bookable_slot(p.building, id).is_some())
+            .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)).then(a.building.cmp(&b.building)))
+            .copied()
+        else {
+            return false;
+        };
+        let job = match self.air.drones[id].job {
+            // A rider aboard gets off at this pad and walks.
+            Job::Taxi { rider, from, aboard: true, .. } => Job::Taxi { rider, from, to: p.building, aboard: true },
+            // A pickup is left for another drone.
+            Job::Taxi { rider, aboard: false, .. } => {
+                if !self.air.pending.contains(&rider) {
+                    self.air.pending.push(rider);
+                }
+                Job::Home
+            }
+            other => other,
+        };
+        let d = &mut self.air.drones[id];
+        d.job = job;
+        if d.phase == Phase::Holding {
+            d.phase = Phase::Cruising;
+        }
+        d.dest = Some(p.building);
+        d.goal = p.pos;
+        d.goal_alt = p.height;
+        d.booked = None;
+        self.book_landing(id);
+        true
     }
 
     /// Wheels down.
@@ -1728,5 +1790,128 @@ mod tests {
         assert!(w.air.stats.ground_holds_today >= 1);
         assert_eq!(landed, vec![a, b], "A then B, in their slots");
         assert_eq!(w.air.stats.holds_today, 0, "no holding in the air");
+    }
+
+    /// A taxi with `rider` aboard, cruising in to the office's rooftop pad.
+    fn flying_in(w: &mut World, rich: CitizenId, home: BuildingId, office: BuildingId, from: Vec2, battery: f32) -> DroneId {
+        let taxi = w.air.drones.iter().find(|(_, d)| d.craft == Craft::Taxi).map(|(id, _)| id).unwrap();
+        let pad = *w.air.pad(office).unwrap();
+        {
+            let d = &mut w.air.drones[taxi];
+            d.at = None;
+            d.phase = Phase::Cruising;
+            d.alt = air::TAXI_ALT;
+            d.pos = from;
+            d.dest = Some(office);
+            d.goal = pad.pos;
+            d.goal_alt = pad.height;
+            d.job = Job::Taxi { rider: rich, from: home, to: office, aboard: true };
+            d.battery = battery;
+        }
+        w.leave_building(rich);
+        w.citizens[rich].activity = Activity::Flying { drone: taxi };
+        w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: 0, bike: false });
+        taxi
+    }
+
+    /// [r40-people] A taxi forced down short of its pad comes down on the
+    /// nearest sidewalk, not wherever it was (one put its rider down in
+    /// the river on big82).
+    #[test]
+    fn a_forced_landing_comes_down_on_the_sidewalk() {
+        let (mut w, rich, home, office) = tower_town(11);
+        let pad = *w.air.pad(office).unwrap();
+        // Out over open ground south of the homes, far from any street.
+        let taxi = flying_in(&mut w, rich, home, office, pad.pos + Vec2::new(-1300.0, -400.0), 0.03);
+        let mut minds = IdleMind;
+        for _ in 0..60 {
+            w.tick(&mut minds);
+            if w.air.drones[taxi].grounded && !w.air.drones[taxi].phase.airborne() {
+                break;
+            }
+        }
+        assert_eq!(w.air.stats.forced_landings_today, 1);
+        let at = w.air.drones[taxi].pos;
+        let near = w.walk.nearest(at, 5.0).map(|n| w.walk.nodes[n as usize].pos);
+        assert!(near.is_some_and(|n| n.distance(at) < 0.01), "down on the sidewalk: at {at}, nearest node {near:?}");
+        assert!(!matches!(w.citizens[rich].activity, Activity::Flying { .. }), "and the rider got out");
+    }
+
+    /// [r40-people] Over a full one-slot rooftop pad (its slot held by a
+    /// drone waiting for a rider still on their way) a taxi with a rider
+    /// aboard does not circle until its battery is flat: after `MAX_HOLD`
+    /// it lands on a pad near it, and the rider walks on.
+    #[test]
+    fn a_taxi_does_not_circle_a_full_pad_until_it_is_flat() {
+        let (mut w, rich, home, office) = tower_town(12);
+        let near = vertiport(&mut w, 600.0, Tier::Low);
+        let pad = *w.air.pad(office).unwrap();
+        assert!(w.air.pad(near).unwrap().pos.distance(pad.pos) <= air::DIVERT_NEAR, "a vertiport near the office");
+        // The office pad's one slot: a drone waiting on it for someone who
+        // is still walking up.
+        let other = w.citizens.keys().find(|&c| c != rich && w.citizens[c].home == Some(office)).unwrap();
+        w.citizens[other].transit = Some(crate::transit::TransitTrip { target: home, purpose: Purpose::Visit(LandUse::Residential), leg: crate::transit::TransitLeg::Air { from: office, to: home }, since: 0, bike: false });
+        let mut ids = w.air.drones.keys();
+        let (taxi_id, blocker) = (ids.next().unwrap(), ids.nth(0).unwrap());
+        {
+            let d = &mut w.air.drones[blocker];
+            d.at = Some(office);
+            d.slot = 0;
+            d.phase = Phase::Parked;
+            d.alt = pad.height;
+            d.pos = pad.pos;
+            d.dest = Some(office);
+            d.job = Job::Taxi { rider: other, from: office, to: home, aboard: false };
+        }
+        let taxi = flying_in(&mut w, rich, home, office, pad.pos + Vec2::new(-300.0, 0.0), 1.0);
+        assert_eq!(taxi, taxi_id);
+        let mut minds = IdleMind;
+        let mut circled = 0;
+        for _ in 0..120 {
+            w.tick(&mut minds);
+            circled += (w.air.drones[taxi].phase == Phase::Holding) as u32;
+            if !matches!(w.citizens[rich].activity, Activity::Flying { .. }) {
+                break;
+            }
+        }
+        assert!(!matches!(w.citizens[rich].activity, Activity::Flying { .. }), "set down, not circling: {:?} battery {:.2}", w.air.drones[taxi].phase, w.air.drones[taxi].battery);
+        assert_eq!(w.air.stats.forced_landings_today, 0, "on a pad, not forced down");
+        assert_eq!(w.air.drones[taxi].at, Some(near), "on the vertiport near the office");
+        assert!(circled as u64 <= air::MAX_HOLD + 2, "circled {circled} ticks");
+    }
+
+    /// [r40-people] No drone is sent for a rider while they are still a
+    /// long walk from the pad: it would stand on the pad's slot waiting for
+    /// them. Once they are there, one comes.
+    #[test]
+    fn a_drone_is_sent_when_it_would_meet_the_rider_not_long_before() {
+        let (mut w, rich, home, office) = tower_town(14);
+        let pad = *w.air.pad(home).unwrap();
+        let start = pad.pos + Vec2::new(0.0, -150.0);
+        w.leave_building(rich);
+        w.citizens[rich].pos = start;
+        w.citizens[rich].mode = crate::citizens::TravelMode::Walk;
+        w.citizens[rich].activity = Activity::Traveling { to: Some(home), purpose: Purpose::ToStop, path: vec![pad.pos], idx: 0 };
+        w.citizens[rich].transit = Some(crate::transit::TransitTrip { target: office, purpose: Purpose::Work, leg: crate::transit::TransitLeg::Air { from: home, to: office }, since: w.clock.tick, bike: false });
+        // A drone already standing on the pickup pad: there at once.
+        let taxi = w.air.drones.keys().next().unwrap();
+        {
+            let d = &mut w.air.drones[taxi];
+            d.at = Some(home);
+            d.slot = 0;
+            d.phase = Phase::Parked;
+            d.alt = pad.height;
+            d.pos = pad.pos;
+            d.job = Job::Idle;
+        }
+        assert!(w.ticks_to_pad(rich) > w.pickup_ticks(taxi, pad) + air::PICKUP_SLACK, "a long walk from the pad");
+        w.air.pending = vec![rich];
+        w.dispatch_taxis();
+        assert_eq!(w.air.drone_for(rich), None, "not sent while they walk");
+        assert_eq!(w.air.pending, vec![rich], "still waiting for a drone");
+        w.citizens[rich].pos = pad.pos;
+        w.citizens[rich].activity = Activity::Waiting { at: pad.pos };
+        w.dispatch_taxis();
+        assert!(w.air.drone_for(rich).is_some(), "sent once they are at the pad");
     }
 }
