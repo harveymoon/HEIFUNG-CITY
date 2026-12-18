@@ -618,9 +618,18 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // (mid), and shops in the rest of the street front: the bays' glass,
     // lit at night, framed as real shopfronts ([`bay_dress`]); the lobby
     // floor was a blank stone wall either side of the door.
+    // The portal is a frame round the opening (jambs and a head, in two
+    // steps), so the bronze doors, their lit glass and the transom sign
+    // inside it (to 2.0 m either side, 4.9 m up) stay in view.
     let granite = [0.16, 0.15, 0.15];
-    for (k, w) in [(0, 5.2f32), (1, 4.6)] {
-        front.bx(g, f, Stone, 0.0, 2.75 + 0.25 * k as f32, 0.1 + 0.08 * k as f32, Vec3::new(w, 5.5 - 0.4 * k as f32, 0.16), mul(granite, 1.0 + 0.15 * k as f32));
+    for (k, (x0, x1, top, depth)) in [(2.3f32, 2.6f32, 5.5f32, 0.28f32), (2.0, 2.3, 5.2, 0.16)].into_iter().enumerate() {
+        // One finish for both steps: their touching faces share planes.
+        let col = granite;
+        for s in [-1.0f32, 1.0] {
+            front.bx(g, f, Stone, s * (x0 + x1) * 0.5, top * 0.5, depth * 0.5 + 0.01, Vec3::new(x1 - x0, top, depth), col);
+        }
+        let head0 = if k == 0 { 5.0 } else { 4.95 };
+        front.bx(g, f, Stone, 0.0, (head0 + top) * 0.5, depth * 0.5 + 0.01, Vec3::new(2.0 * x0, top - head0, depth), col);
     }
     // The flags lean out only as far as the lot runs in front.
     let reach = (c.reach_out(&front) - 0.3).min(2.3);
@@ -644,7 +653,7 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let t = a + (k as f32 + 0.5) * w;
             front.glaze(g, c, t, shop_h * 0.5, PANE, w - 0.3, shop_h, Pane::Dark);
             front.glaze(g, c, t, shop_h * 0.5, PANE + 0.01, w - 0.5, shop_h - 0.4, light(c, rng));
-            super::shopfronts::bay_dress(g, c, &front, t, w - 0.1, shop_h, super::shopfronts::Bay::Open);
+            super::shopfronts::bay_dress(g, c, &front, t, w - 0.1, shop_h, super::shopfronts::Bay::Open, None);
         }
     }
 }
