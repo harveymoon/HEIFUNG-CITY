@@ -110,6 +110,7 @@ fn door_dirs() -> [Vec2; 4] {
 fn door(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, pod_r: f32, pt: &Paint) -> Option<((f32, f32), Vec2)> {
     for d in door_dirs() {
         if let Some(end) = entry_pod(g, c, rng, p, r, d, pod_r, pt.wall, pt.accent) {
+            door_life(g, c, p, r, pod_r, end, pt);
             return Some(((d.y.atan2(d.x), (pod_r + 0.7) / r.max(1.0)), end));
         }
     }
@@ -147,6 +148,417 @@ fn drum_grit(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, pt: &Paint) {
     });
 }
 
+// ── [r41-homes] the capsule homes' lived-in layer ───────────────────────────
+//
+// What a real white shell gathers once people live in it: a gutter at the
+// springing and downpipes to drains, rain streaks off the springing and
+// under the portholes, the door's lamp, number, mat and bins, a mailbox at
+// the path's end, AC units under a tower's windows, rings and a cab on a
+// glass lift. Every choice is a hash of the seed and the spot (`spot01`),
+// never a draw from the style's stream, so the rest of the building is
+// drawn as before.
+
+/// A point on the faceted drum round lot-local `p` (radius `r`, turned with
+/// `sides_for(r)` sides from lot +u) at angle `a`: the point on the flat
+/// there, the flat's outward normal and level tangent, and how far the
+/// flat runs on either side of the point (room for something flat on it).
+#[derive(Clone, Copy)]
+struct OnDrum {
+    at: Vec2,
+    out: Vec2,
+    along: Vec2,
+    room: f32,
+}
+
+fn on_drum(p: Vec2, r: f32, a: f32) -> OnDrum {
+    let step = TAU / sides_for(r) as f32;
+    let ac = ((a / step).floor() + 0.5) * step;
+    let out = Vec2::from_angle(ac);
+    let inr = r * (step * 0.5).cos();
+    let off = inr * (a - ac).tan();
+    OnDrum { at: p + out * inr + out.perp() * off, out, along: out.perp(), room: r * (step * 0.5).sin() - off.abs() }
+}
+
+/// Whether `a` is within `gap` radians of any of `angles` or of a `skip`.
+fn near_angle(a: f32, angles: &[f32], gap: f32, skip: &[(f32, f32)]) -> bool {
+    let d = |x: f32| {
+        let d = (a - x).rem_euclid(TAU);
+        d.min(TAU - d)
+    };
+    angles.iter().any(|x| d(*x) < gap) || skip.iter().any(|&(s, w)| d(s) < w)
+}
+
+/// Rain streaks down a drum from `y_top` (under the springing's stripe),
+/// longer on a worn shell, never below `y_low`, in band `lod` (`Near` on a
+/// house, `Mid` on a tower, where they read from blocks away); not over a
+/// door or a tube (`skip`).
+#[allow(clippy::too_many_arguments)]
+fn drum_streaks(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y_top: f32, y_low: f32, wall: [f32; 3], skip: &[(f32, f32)], lod: Lod) {
+    let span = y_top - y_low;
+    if span < 1.0 {
+        return;
+    }
+    let f = &c.frame;
+    let n = ((TAU * r / 3.2) * (0.3 + 0.6 * c.wear)).round().clamp(2.0, 16.0) as u64;
+    let (dark, fade) = streak_colors(c, wall, 1.0);
+    g.lod(lod, |g| {
+        for i in 0..n {
+            let a = spot01(c, 0xC5A1, p, i) * TAU;
+            if near_angle(a, &[], 0.0, skip) {
+                continue;
+            }
+            let od = on_drum(p, r, a);
+            let w = (0.18 + 0.45 * spot01(c, 0xC5A2, p, i)).min(od.room * 2.0 - 0.06);
+            if w < 0.12 {
+                continue;
+            }
+            let h = ((0.8 + span * 0.5 * spot01(c, 0xC5A3, p, i)) * (0.5 + 0.5 * c.wear)).min(span);
+            gradient3(g, Matte, f.at2(od.at + od.out * STREAK_D, y_top), f.dir3(od.along), f.dir3(od.out), w, h, dark, fade);
+        }
+    });
+}
+
+/// Streaks under the windows of a porthole row at `y` (laid out as
+/// [`porthole_row`] lays them, half-size `win`): on some of a clean
+/// shell's and most of a worn one's (`Lod::Near`).
+#[allow(clippy::too_many_arguments)]
+fn porthole_streaks(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, win: Vec2, spacing: f32, skip: &[(f32, f32)], wall: [f32; 3]) {
+    let f = &c.frame;
+    let (dark, fade) = streak_colors(c, wall, 0.8);
+    let y_top = y - win.y - 0.1;
+    if y_top < 0.9 {
+        return;
+    }
+    g.lod(Lod::Near, |g| {
+        for (i, a) in porthole_angles(r, y, win, spacing, skip).into_iter().enumerate() {
+            if spot01(c, 0xC5B1, p, i as u64 + (y * 10.0) as u64 * 64) > 0.15 + 0.6 * c.wear {
+                continue;
+            }
+            let od = on_drum(p, r, a);
+            let w = (win.x * 1.3).min(od.room * 2.0 - 0.06);
+            if w < 0.15 {
+                continue;
+            }
+            let h = (0.35 + 1.2 * spot01(c, 0xC5B2, p, i as u64) * (0.4 + 0.6 * c.wear)).min(y_top - 0.3);
+            gradient3(g, Matte, f.at2(od.at + od.out * (STREAK_D + 0.0011), y_top), f.dir3(od.along), f.dir3(od.out), w, h, dark, fade);
+        }
+    });
+}
+
+/// An angle round a drum clear of every window in `rows` (each row's
+/// angles), of `skip`, by `gap` radians: the first of 36 tries in an order
+/// the hash `salt` picks. Where a downpipe or a riser can run.
+fn clear_angle(c: &Ctx, p: Vec2, rows: &[Vec<f32>], gap: f32, skip: &[(f32, f32)], salt: u64) -> Option<f32> {
+    let start = spot01(c, salt, p, 0) * TAU;
+    (0..36).map(|k| start + k as f32 * TAU / 36.0).find(|a| rows.iter().all(|row| !near_angle(*a, row, gap, &[])) && !near_angle(*a, &[], 0.0, skip))
+}
+
+/// The rainwater of a ground drum (lot-local `p`, radius `r`, springing at
+/// `top`): a gutter ring under the dome's edge and one or two downpipes
+/// down flats clear of the windows (`rows`) and doors (`skip`), each with
+/// its shoe and a drain at the foot (`Lod::Mid`; the pipe clips
+/// `Lod::Near`).
+#[allow(clippy::too_many_arguments)]
+fn drum_gutter(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, top: f32, wall: [f32; 3], rows: &[Vec<f32>], win_x: f32, skip: &[(f32, f32)]) {
+    let f = &c.frame;
+    let metal = mix(mix(wall, RIM, 0.55), [0.35, 0.34, 0.32], 0.3 * c.wear);
+    g.lod(Lod::Mid, |g| {
+        // Its inner edge sunk into the shell; its lip 13 cm out.
+        turn(g, f, Metal, p, &[(r - 0.04, top - 0.03), (r + 0.13, top - 0.03), (r + 0.13, top + 0.08)], sides_for(r), metal);
+    });
+    let pipes = if r > 5.0 { 2 } else { 1 };
+    let gap = (win_x + 0.3) / r.max(1.0);
+    let mut used: Vec<f32> = Vec::new();
+    for k in 0..pipes {
+        let mut skip2: Vec<(f32, f32)> = skip.to_vec();
+        skip2.extend(used.iter().map(|a| (*a, 1.4)));
+        let Some(a) = clear_angle(c, p, rows, gap, &skip2, 0xC6D0 + k) else { break };
+        used.push(a);
+        let od = on_drum(p, r, a);
+        if od.room < 0.12 {
+            continue;
+        }
+        let at = od.at + od.out * 0.075;
+        let yaw = od.along.y.atan2(od.along.x);
+        let shoe = at + od.out * 0.12;
+        if !c.inside_local(shoe + od.out * 0.3) {
+            continue;
+        }
+        g.lod(Lod::Mid, |g| {
+            f.bx_yaw(g, Metal, at.x, (top - 0.03 + 0.2) * 0.5, at.y, Vec3::new(0.09, top - 0.23, 0.09), metal, yaw);
+            // The shoe kicking out over the drain.
+            f.bx_yaw(g, Metal, shoe.x, 0.17, shoe.y, Vec3::new(0.09, 0.1, 0.25), metal, yaw);
+            let d = at + od.out * 0.2;
+            f.bx_yaw(g, Metal, d.x, 0.03, d.y, Vec3::new(0.34, 0.06, 0.34), [0.12, 0.12, 0.12], yaw);
+        });
+        g.lod(Lod::Near, |g| {
+            let mut y = 0.9;
+            while y < top - 0.4 {
+                let q = od.at + od.out * 0.04;
+                f.bx_yaw(g, Metal, q.x, y, q.y, Vec3::new(0.13, 0.05, 0.08), mul(metal, 0.8), yaw);
+                y += 1.8;
+            }
+        });
+    }
+}
+
+/// What a home's front door on a drum gathers (the door at lot-local
+/// `end`, out of the drum round `p` of radius `r`, the pod `pod_r` round):
+/// a lamp on the drum beside the pod, lit at night, and its number
+/// (`Lod::Mid` and `Near`), a mat on the step, and the household's two
+/// wheelie bins against the drum on the other side.
+fn door_life(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, pod_r: f32, end: Vec2, pt: &Paint) {
+    let f = &c.frame;
+    let dir = (end - p).normalize_or(Vec2::NEG_Y);
+    let a0 = dir.y.atan2(dir.x);
+    let side = if spot01(c, 0xD001, p, 0) < 0.5 { 1.0 } else { -1.0 };
+    let lamp_a = a0 + side * (pod_r + 0.45) / r.max(1.0);
+    let ol = on_drum(p, r, lamp_a);
+    let ly = (pod_r * 2.0 + 0.35).max(2.2);
+    if ol.room > 0.15 {
+        let yaw = ol.along.y.atan2(ol.along.x);
+        let q = ol.at + ol.out * 0.07;
+        g.lod(Lod::Mid, |g| {
+            f.bx_yaw(g, Metal, q.x, ly, q.y, Vec3::new(0.16, 0.22, 0.14), RIM, yaw);
+            let from = g.get(Glow).colors.len();
+            let gq = ol.at + ol.out * 0.145;
+            f.bx_yaw(g, Glow, gq.x, ly - 0.02, gq.y, Vec3::new(0.12, 0.14, 0.012), mul(c.palette.street_lamp, 0.8), yaw);
+            mark_glow(g, from, NIGHT_MARK);
+        });
+        g.lod(Lod::Near, |g| {
+            // The number under the lamp.
+            let nq = ol.at + ol.out * 0.022;
+            m_plate(g, c, nq, ol, ly - 0.45, pt.accent);
+        });
+    }
+    if c.land_use != LandUse::Residential {
+        return;
+    }
+    // The mat on the round step.
+    let step = end + dir * 0.55;
+    g.lod(Lod::Near, |g| {
+        f.flat(g, Matte, step.x, 0.165, step.y, 0.75, 0.48, dir.y.atan2(dir.x) + FRAC_PI_2, [0.16, 0.12, 0.08]);
+    });
+    // The bins against the drum, on the side away from the lamp.
+    let cols = [[0.08, 0.2, 0.1], [0.12, 0.12, 0.13], [0.1, 0.16, 0.35]];
+    for k in 0..2 {
+        let a = a0 - side * (pod_r + 0.75 + 0.68 * k as f32) / r.max(1.0);
+        let d = Vec2::from_angle(a);
+        let q = p + d * (r + 0.45);
+        if !c.inside_local(q + d * 0.5) {
+            continue;
+        }
+        let w = f.to_world(q.x, q.y);
+        crate::props::wheelie_bin(g, w, f.yaw() + d.perp().y.atan2(d.perp().x), cols[(k + (spot01(c, 0xD002, p, 0) * 3.0) as usize) % 3], c.wear);
+    }
+}
+
+/// A house number: a small plate in `accent` with a dark number on it,
+/// on the flat `od` at height `y`, from lot-local `q`.
+fn m_plate(g: &mut Geometry, c: &Ctx, q: Vec2, od: OnDrum, y: f32, accent: [f32; 3]) {
+    let f = &c.frame;
+    g.part(Matte).decal(f.at2(q, y), f.dir3(od.along), Vec3::Y, 0.26, 0.18, f.dir3(od.out), rgba(mix(accent, WHITES[1], 0.5)));
+    g.part(Matte).decal(f.at2(q + od.out * 0.004, y), f.dir3(od.along), Vec3::Y, 0.12, 0.11, f.dir3(od.out), rgba([0.1, 0.1, 0.11]));
+}
+
+/// A glass lift's frame and cab (the tube round lot-local `q`, radius
+/// `lr`, from `y0` to `y1`): a ring at every floor-ish (`Lod::Mid`), and the
+/// cab parked at a height the hash picks.
+fn lift_frame(g: &mut Geometry, c: &Ctx, q: Vec2, lr: f32, y0: f32, y1: f32) {
+    let f = &c.frame;
+    if y1 < y0 + 2.0 {
+        return;
+    }
+    let steel = mix(RIM, [0.3, 0.3, 0.3], 0.3 * c.wear);
+    g.lod(Lod::Mid, |g| {
+        let n = ((y1 - y0) / 3.2).floor() as i32;
+        for k in 0..=n {
+            let y = (y0 + k as f32 * 3.2).min(y1 - 0.1);
+            turn(g, f, Metal, q, &[(lr + 0.05, y - 0.07), (lr + 0.05, y + 0.07)], 10, steel);
+        }
+        let cab = y0 + 0.2 + (y1 - y0 - 2.8).max(0.0) * spot01(c, 0x11F7, q, 0);
+        turn(g, f, Matte, q, &[(0.0, cab), (lr * 0.8, cab), (lr * 0.8, cab + 2.4), (0.0, cab + 2.4)], 10, mul(WHITES[0], 0.9));
+    });
+}
+
+/// AC condensers hung under some windows of a tower's porthole row at `y`
+/// (as [`porthole_row`] lays them, `win` half-size): a box on two
+/// brackets, its drip stain down the shell; more on a worn tower
+/// (`Lod::Near`).
+#[allow(clippy::too_many_arguments)]
+fn porthole_ac(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, win: Vec2, spacing: f32, wall: [f32; 3], chance: f32) {
+    let f = &c.frame;
+    let unit = mix([0.82, 0.82, 0.8], [0.45, 0.43, 0.4], 0.5 * c.wear);
+    let (dark, fade) = streak_colors(c, wall, 0.7);
+    g.lod(Lod::Near, |g| {
+        for (i, a) in porthole_angles(r, y, win, spacing, &[]).into_iter().enumerate() {
+            if spot01(c, 0xACAC, p, i as u64 + (y * 10.0) as u64 * 64) > chance {
+                continue;
+            }
+            let od = on_drum(p, r, a);
+            if od.room < 0.4 {
+                continue;
+            }
+            let yaw = od.along.y.atan2(od.along.x);
+            let yb = y - win.y - 0.45;
+            let q = od.at + od.out * 0.22;
+            f.bx_yaw(g, Metal, q.x, yb, q.y, Vec3::new(0.72, 0.5, 0.36), unit, yaw);
+            f.bx_yaw(g, Matte, (od.at + od.out * 0.405).x, yb, (od.at + od.out * 0.405).y, Vec3::new(0.4, 0.4, 0.01), mul(unit, 0.4), yaw);
+            for s in [-0.28f32, 0.28] {
+                let b = od.at + od.along * s + od.out * 0.2;
+                f.bx_yaw(g, Metal, b.x, yb - 0.28, b.y, Vec3::new(0.04, 0.04, 0.4), [0.3, 0.3, 0.3], yaw);
+            }
+            gradient3(g, Matte, f.at2(od.at + od.out * (STREAK_D + 0.002), yb - 0.25), f.dir3(od.along), f.dir3(od.out), 0.2, 0.9 + 1.4 * c.wear, dark, fade);
+        }
+    });
+}
+
+/// A ring of rail on a deck at height `y`, `rr` round lot-local `p`: a
+/// glass balustrade with a steel top rail and posts (`Lod::Near`) that
+/// reads as a guard line from a few blocks (the top rail `Lod::Mid`).
+fn deck_rail(g: &mut Geometry, c: &Ctx, p: Vec2, rr: f32, y: f32) {
+    let f = &c.frame;
+    let steel = mix(RIM, [0.35, 0.35, 0.35], 0.25 * c.wear);
+    let s = sides_for(rr);
+    g.lod(Lod::Mid, |g| {
+        turn(g, f, Metal, p, &[(rr - 0.03, y + 1.02), (rr + 0.04, y + 1.02), (rr + 0.04, y + 1.08), (rr - 0.03, y + 1.08)], s, steel);
+    });
+    g.lod(Lod::Near, |g| {
+        turn(g, f, Glass, p, &[(rr, y + 0.06), (rr, y + 1.0)], s, GLASS);
+        for k in 0..s {
+            let q = p + Vec2::from_angle(k as f32 / s as f32 * TAU) * rr;
+            f.bx(g, Metal, q.x, y + 0.53, q.y, Vec3::new(0.05, 1.04, 0.05), steel);
+        }
+    });
+}
+
+/// Steel ribs round a glass link tube from `a` to `b` (lot-local, axis at
+/// `y`, `r` round) every 1.6 m, and a pair of short legs under its middle
+/// to the ground (`Lod::Mid`).
+fn tube_ribs(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, y: f32, r: f32) {
+    let len = a.distance(b);
+    if len < 2.0 {
+        return;
+    }
+    let ax = Axis::level(&c.frame, a, b, y);
+    let steel = mix(RIM, WHITES[1], 0.4);
+    let sides = sides_for(r).min(14);
+    let n = (len / 1.6).floor() as i32;
+    g.lod(Lod::Mid, |g| {
+        for k in 1..n {
+            let m = len * k as f32 / n as f32;
+            revolve(g.part(Metal), &ax, &[(r + 0.035, m - 0.05), (r + 0.035, m + 0.05)], sides, None, rgba(steel));
+        }
+        if y - r > 0.25 {
+            let mid = (a + b) * 0.5;
+            let side = (b - a).normalize_or(Vec2::X).perp() * (r * 0.55);
+            for s in [side, -side] {
+                let q = mid + s;
+                c.frame.bx(g, Metal, q.x, (y - r * 0.8) * 0.5, q.y, Vec3::new(0.12, y - r * 0.8, 0.12), steel);
+            }
+        }
+    });
+}
+
+/// Lights under an overhang (a saucer's or a pod's underside) at height
+/// `y`, `n` of them on a ring `rr` round lot-local `p`, lit after dark
+/// (`Lod::Mid`).
+fn downlights(g: &mut Geometry, c: &Ctx, p: Vec2, rr: f32, y: f32, n: usize) {
+    let f = &c.frame;
+    g.lod(Lod::Mid, |g| {
+        let from = g.get(Glow).colors.len();
+        for k in 0..n {
+            let a = (k as f32 + 0.5) / n as f32 * TAU;
+            let q = p + Vec2::from_angle(a) * rr;
+            g.part(Glow).decal(f.at2(q, y), f.dir3(Vec2::from_angle(a)), f.dir3(Vec2::from_angle(a).perp()), 0.22, 0.22, Vec3::NEG_Y, rgba(mul(c.palette.street_lamp, 0.85)));
+        }
+        mark_glow(g, from, NIGHT_MARK);
+    });
+}
+
+/// The walk round a tower's crown at its springing `y` (the shaft `r`
+/// round lot-local `p`): a concrete ring 0.9 m wide the window cleaners'
+/// cradle runs from (`Lod::Mid`), and its rail.
+fn crown_walk(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32) {
+    let f = &c.frame;
+    let conc = mix(WHITES[2], [0.5, 0.5, 0.49], 0.25 + 0.3 * c.wear);
+    g.lod(Lod::Mid, |g| {
+        turn(g, f, Concrete, p, &[(r - 0.05, y - 0.12), (r + 0.92, y - 0.12), (r + 0.92, y + 0.06), (r - 0.05, y + 0.06)], sides_for(r + 0.9), conc);
+    });
+    deck_rail(g, c, p, r + 0.86, y + 0.06);
+}
+
+/// What stands by a block's lobby (lot-local `p`, the lobby `rl` round,
+/// its door at `door`): the bin store's wheelie bins and a row of bikes,
+/// round the lobby from the door (homes only).
+fn lobby_life(g: &mut Geometry, c: &Ctx, p: Vec2, rl: f32, door: Option<Vec2>) {
+    if c.land_use != LandUse::Residential {
+        return;
+    }
+    let f = &c.frame;
+    let Some(d) = door else { return };
+    let a0 = (d - p).y.atan2((d - p).x);
+    let side = if spot01(c, 0x10B1, p, 0) < 0.5 { 1.0 } else { -1.0 };
+    let cols = [[0.08, 0.2, 0.1], [0.12, 0.12, 0.13], [0.1, 0.16, 0.35], [0.12, 0.12, 0.13]];
+    for k in 0..4 {
+        let a = a0 + side * (2.4 + 0.68 * k as f32) / rl.max(1.0);
+        let dir = Vec2::from_angle(a);
+        let q = p + dir * (rl + 0.5);
+        if c.inside_local(q + dir * 0.6) {
+            crate::props::wheelie_bin(g, f.to_world(q.x, q.y), f.yaw() + dir.perp().y.atan2(dir.perp().x), cols[k % 4], c.wear);
+        }
+    }
+    let bikes = 2 + (spot01(c, 0x10B2, p, 0) * 4.0) as usize;
+    let frames = [[0.1, 0.1, 0.11], [0.55, 0.1, 0.08], [0.15, 0.3, 0.55], [0.7, 0.7, 0.68], [0.2, 0.4, 0.2]];
+    for k in 0..bikes {
+        let a = a0 - side * (2.2 + 0.75 * k as f32) / rl.max(1.0);
+        let dir = Vec2::from_angle(a);
+        let q = p + dir * (rl + 1.0);
+        if !c.inside_local(q + dir * 1.0) {
+            continue;
+        }
+        let w = f.to_world(q.x, q.y);
+        crate::props::bicycle(g, crate::props::Pose::along(Vec3::new(w.x, 0.0, w.y), f.to_world(dir.x, dir.y) - f.to_world(0.0, 0.0)), crate::props::Bike::plain(frames[(k + (spot01(c, 0x10B3, p, 0) * 5.0) as usize) % 5]));
+    }
+}
+
+/// A garage on a drum (lot-local `q`, radius `r`) at angle `a`: a squared
+/// portal standing out of the shell with a roller door and its slats, a
+/// light over it (`Lod::Mid`, the slats `Lod::Near`). Returns the door's
+/// foot for the drive, or `None` when the lot has no room in front.
+fn garage_portal(g: &mut Geometry, c: &Ctx, q: Vec2, r: f32, a: f32, pt: &Paint) -> Option<Vec2> {
+    let f = &c.frame;
+    let dir = Vec2::from_angle(a);
+    let front = q + dir * (r + 0.75);
+    if !(c.inside_local(front + dir * 1.5) && c.inside_local(front + dir.perp() * 1.6) && c.inside_local(front - dir.perp() * 1.6)) {
+        return None;
+    }
+    let yaw = dir.perp().y.atan2(dir.perp().x);
+    let m = q + dir * (r + 0.3);
+    let door_col = mix([0.72, 0.72, 0.7], [0.45, 0.44, 0.42], 0.6 * c.wear);
+    let n = f.dir3(dir);
+    let along = f.dir3(dir.perp());
+    f.bx_yaw(g, Matte, m.x, 1.2, m.y, Vec3::new(3.0, 2.4, 0.9), pt.wall, yaw);
+    f.bx_yaw(g, Matte, m.x, 2.32, m.y, Vec3::new(3.06, 0.18, 0.96), pt.accent2, yaw);
+    g.lod(Lod::Mid, |g| {
+        g.part(Metal).decal(f.at2(front + dir * 0.006, 1.06), along, Vec3::Y, 2.5, 2.04, n, rgba(door_col));
+        let from = g.get(Glow).colors.len();
+        g.part(Glow).decal(f.at2(front + dir * 0.008, 2.15), along, Vec3::Y, 0.5, 0.08, n, rgba(mul(c.palette.street_lamp, 0.8)));
+        mark_glow(g, from, NIGHT_MARK);
+    });
+    g.lod(Lod::Near, |g| {
+        let mut y = 0.2;
+        while y < 2.0 {
+            g.part(Matte).decal(f.at2(front + dir * 0.011, y), along, Vec3::Y, 2.48, 0.025, n, rgba(mul(door_col, 0.7)));
+            y += 0.16;
+        }
+        // Oil and tyre dirt on the drive in front.
+        let o = front + dir * 1.1;
+        f.flat(g, Matte, o.x, 0.062, o.y, 1.1, 0.7, yaw, [0.12, 0.12, 0.11]);
+    });
+    Some(front)
+}
+
 /// A drum of radius `r` at lot-local `p`, `wall` high from `y0` (a raised
 /// drum gets an underside), under a dome `dome_h` high: porthole rows on
 /// the drum one a floor, a stripe at the springing with a line of light
@@ -170,16 +582,27 @@ fn drum_dome(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y0:
     let spacing = porthole_spacing(r);
     let top = y0 + wall;
     let mut k = 0;
+    let mut rows: Vec<Vec<f32>> = Vec::new();
     loop {
         let y = y0 + k as f32 * fh + fh.min(3.4) * 0.55;
         if y + pr * 1.3 > top - 0.55 {
             break;
         }
-        porthole_row(g, c, rng, p, r, y, win(pt, pr), spacing, if k == 0 { skip } else { &[] }, RIM);
+        let sk = if k == 0 { skip } else { &[] };
+        porthole_row(g, c, rng, p, r, y, win(pt, pr), spacing, sk, RIM);
+        porthole_streaks(g, c, p, r, y, win(pt, pr), spacing, sk, pt.wall);
+        rows.push(porthole_angles(r, y, win(pt, pr), spacing, sk));
         k += 1;
         if k > 400 {
             break;
         }
+    }
+    // [r41-homes] Rain: the gutter and its downpipes (clear of the door's
+    // lamp and bins), streaks off the springing.
+    if y0 < 0.05 && r > 2.0 {
+        let wide: Vec<(f32, f32)> = skip.iter().map(|&(a, w)| (a, w + 2.3 / r)).collect();
+        drum_gutter(g, c, p, r, top, pt.wall, &rows, win(pt, pr).x, &wide);
+        drum_streaks(g, c, p, r, top - 0.5, 0.4, pt.wall, skip, Lod::Near);
     }
     drum_stripe(g, f, Matte, p, r, top - 0.36, 0.3, pt.accent);
     night_ring(g, f, p, r, top - 0.47, 0.08, mul(pt.accent, 1.2));
@@ -299,6 +722,15 @@ fn grounds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, keep: &[(Vec2, f32)], 
             }
         }
     }
+    // [r41-homes] A home's mailbox at the street end of its path.
+    if c.land_use == LandUse::Residential {
+        if let Some(&(_, b)) = paths.first() {
+            let q = Vec2::new(b.x + 1.35, b.y + 0.45);
+            if c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 0.15 {
+                crate::props::mailbox(g, f.to_world(q.x, q.y), f.yaw(), mix(pt.accent, WHITES[1], 0.25));
+            }
+        }
+    }
     let near_path = |q: Vec2, r: f32| paths.iter().any(|(a, b)| (q.x - a.x).abs() < r + 1.2 && q.y < a.y + r && q.y > b.y - r);
     let mut placed: Vec<(Vec2, f32)> = Vec::new();
     let mut tries = 0;
@@ -383,12 +815,18 @@ pub fn dome_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         antenna(g, c, p + Vec2::new(r * 0.15, 0.0), crown - 0.3, 2.4, pt.accent);
     }
     let mut keep = vec![(p, r + 1.0)];
+    let mut garage = None;
     if let Some(&(q, rq)) = pk.get(1) {
         if coin(rng, 0.55) && rq >= 3.5 {
             // A garage dome with its own stripe.
             let rr = rq.min(4.5);
             let pt2 = Paint { accent: pt.accent2, ..pt };
-            drum_dome(g, c, rng, q, rr, 0.0, 2.6, rr * 0.75, &pt2, &[]);
+            // [r41-homes] Its door to the street, and a drive to it.
+            let ga = -FRAC_PI_2;
+            let gate = garage_portal(g, c, q, rr, ga, &pt2);
+            let gskip: Vec<(f32, f32)> = gate.iter().map(|_| (ga, 1.75 / rr)).collect();
+            drum_dome(g, c, rng, q, rr, 0.0, 2.6, rr * 0.75, &pt2, &gskip);
+            garage = gate;
             keep.push((q, rr + 0.5));
         } else if rq >= 3.0 {
             let rr = rq.min(5.0);
@@ -399,7 +837,8 @@ pub fn dome_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             keep.push((q, rr + 0.3));
         }
     }
-    grounds(g, c, rng, &keep, &d.iter().map(|(_, e)| *e).collect::<Vec<_>>(), &pt, 6);
+    let doors: Vec<Vec2> = d.iter().map(|(_, e)| *e).chain(garage).collect();
+    grounds(g, c, rng, &keep, &doors, &pt, 6);
 }
 
 // ── saucer house ─────────────────────────────────────────────────────────────
@@ -429,20 +868,37 @@ pub fn saucer_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             break;
         }
         porthole_row(g, c, rng, p, rs, y, win(pt, pr), porthole_spacing(rs), &[], RIM);
+        porthole_streaks(g, c, p, rs, y, win(pt, pr), porthole_spacing(rs), &[], pt.wall);
     }
     drum_stripe(g, f, Matte, p, rs, y2 - 0.36, 0.3, pt.accent);
     night_ring(g, f, p, rs, y1 + 0.02, 0.09, mul(pt.accent, 1.2));
+    // [r41-homes] Streaks down the rim, lights under the saucer, gravel
+    // where the rain drips off the rim, and the services up the core.
+    drum_streaks(g, c, p, rs, y2 - 0.5, y1 + 0.1, pt.wall, &[], Lod::Near);
+    downlights(g, c, p, rs * 0.62, hl + 0.75 * (0.62 - 0.38) / 0.52 - 0.04, 6);
+    if c.inside_local(p + Vec2::new(rs + 0.6, 0.0)) && c.inside_local(p - Vec2::new(rs + 0.6, 0.0)) && c.inside_local(p + Vec2::new(0.0, rs + 0.6)) && c.inside_local(p - Vec2::new(0.0, rs + 0.6)) {
+        g.lod(Lod::Mid, |g| turn(g, f, Gravel, p, &[(rs + 0.55, 0.04), (rs - 0.3, 0.04)], sides_for(rs), mix(c.palette.paving, [0.45, 0.43, 0.4], 0.5)));
+    }
     // Four legs from the underside to the lawn.
     for k in 0..4 {
         let a = k as f32 * FRAC_PI_2 + PI / 4.0;
         let top = f.at2(p + Vec2::from_angle(a) * rs * 0.7, hl + 0.55);
         let foot = f.at2(p + Vec2::from_angle(a) * rs * 0.82, 0.0);
         g.part(Matte).tube(foot, top, 0.16, 6, rgba(mix(pt.wall, RIM, 0.4)));
+        // [r41-homes] Its footing, and a collar where it meets the saucer.
+        let fq = p + Vec2::from_angle(a) * rs * 0.82;
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Concrete, fq.x, 0.07, fq.y, Vec3::new(0.6, 0.14, 0.6), mix(c.palette.paving, [0.4, 0.38, 0.35], 0.3 + 0.3 * c.wear));
+        });
+        g.lod(Lod::Near, |g| {
+            g.part(Metal).tube(foot + (top - foot) * 0.04, foot + (top - foot) * 0.1, 0.22, 6, rgba(mul(RIM, 0.8)));
+        });
     }
     // The door pod under the saucer.
     let mut doors = Vec::new();
     for d in door_dirs() {
         if let Some(end) = entry_pod(g, c, rng, p, core, d, 1.05, pt.wall, pt.accent2) {
+            door_life(g, c, p, core, 1.05, end, &pt);
             doors.push(end);
             break;
         }
@@ -521,7 +977,20 @@ fn lolly(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32,
     let ly1 = cy - ry * 0.75;
     if ly1 > ly0 + 1.0 {
         turn(g, f, Glass, lift, &[(0.55, ly0), (0.55, ly1)], 10, GLASS);
+        lift_frame(g, c, lift, 0.55, ly0, ly1);
     }
+    // [r41-homes] Rain off the ball runs down the stilt; a service hatch
+    // and vents on the ball's top.
+    drum_streaks(g, c, p, rc, cy - ry * 0.98, 5.0, pt.wall, &[(0.0, 0.9 / rc)], Lod::Mid);
+    g.lod(Lod::Mid, |g| {
+        turn(g, f, Metal, p, &[(0.0, cy + ry + 0.25), (0.75, cy + ry + 0.25), (0.75, cy + ry - 0.2)], 10, mul(RIM, 0.9));
+    });
+    g.lod(Lod::Near, |g| {
+        for k in 0..2 {
+            let q = p + Vec2::from_angle(0.8 + k as f32 * 2.4) * (rs * 0.22);
+            g.part(Matte).cylinder_capped(f.to_world(q.x, q.y), 0.09, 0.09, cy + ry * (1.0 - 0.03) - 0.25, cy + ry + 0.45, 8, false, true, rgba([0.3, 0.31, 0.33]));
+        }
+    });
     // The lobby: a low dome round the stilt's foot.
     let rl = (rc + 2.4).min(r - 0.3);
     let mut out = None;
@@ -576,6 +1045,7 @@ pub fn twin_domes(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let gap = p0.distance(q) - r0 - rq;
         if gap < 14.0 {
             link_tube(g, c, p0 + d * (r0 - 0.4), q - d * (rq - 0.4), link_y, 0.95, GLASS, WHITES[1]);
+            tube_ribs(g, c, p0 + d * r0, q - d * rq, link_y, 0.95);
         }
     }
     if trades(c) {
@@ -631,8 +1101,11 @@ pub fn dome_pods(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let pti = Paint { accent: if i % 2 == 0 { pt.accent2 } else { pt.accent }, ..pt };
         let dir = (q - p).normalize_or(Vec2::X);
         let back = (-dir.y).atan2(-dir.x);
-        drum_dome(g, c, rng, q, rr, 0.0, 2.6, rr * 0.85, &pti, &[(back, 1.1 / rr)]);
+        let pc = drum_dome(g, c, rng, q, rr, 0.0, 2.6, rr * 0.85, &pti, &[(back, 1.1 / rr)]);
         link_tube(g, c, p + dir * (r - 0.35), q - dir * (rr - 0.35), 1.35, 0.75, GLASS, WHITES[1]);
+        tube_ribs(g, c, p + dir * r, q - dir * rr, 1.35, 0.75);
+        // [r41-homes] A pod's vent through its crown.
+        soil_vent(g, c, q, pc - 0.02);
         keep.push((q, rr + 0.5));
     }
     grounds(g, c, rng, &keep, &d.iter().map(|(_, e)| *e).collect::<Vec<_>>(), &pt, 5);
@@ -698,12 +1171,18 @@ fn pill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32, 
     let spacing = porthole_spacing(rt);
     let y0 = lobby + 0.4;
     let mut k = 0usize;
+    let ac = if c.land_use == LandUse::Residential { 0.06 + 0.16 * c.wear } else { 0.02 };
     loop {
         let y = y0 + k as f32 * fh + fh.min(3.6) * 0.55;
         if y + pr * 1.3 > wall_top - 0.5 || k > 400 {
             break;
         }
         porthole_row(g, c, rng, p, rt, y, win(pt, pr), spacing, &[], RIM);
+        // [r41-homes] Streaks under the windows, AC units hung under some.
+        porthole_streaks(g, c, p, rt, y, win(pt, pr), spacing, &[], pt.wall);
+        if k > 0 {
+            porthole_ac(g, c, p, rt, y, win(pt, pr), spacing, pt.wall, ac);
+        }
         // A stripe at every fifth floor line.
         if k % 5 == 4 {
             let yl = y0 + (k + 1) as f32 * fh;
@@ -717,6 +1196,12 @@ fn pill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32, 
     night_ring(g, f, p, rt, wall_top - 0.5, 0.08, mul(pt.accent, 1.2));
     if cap > 4.0 {
         porthole_row_ball(g, c, rng, p, rt, cap, wall_top, 0.4, win(pt, pr), spacing * 1.1, &[], RIM);
+    }
+    // [r41-homes] Long streaks down the shaft from the crown; the cleaners'
+    // walk round the springing.
+    drum_streaks(g, c, p, rt, wall_top - 0.55, lobby + 0.6, pt.wall, &[], Lod::Mid);
+    if wall_top > 20.0 {
+        crown_walk(g, c, p, rt, wall_top);
     }
     let top = wall_top + cap;
     let radar = crown && c.tier == nd_sim::Tier::High && rt > 5.0;
@@ -737,6 +1222,7 @@ fn pill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32, 
             break;
         }
     }
+    lobby_life(g, c, p, r, door_at);
     // [r21-detail] The tenant's name on the lobby's canopy ring over the door.
     if let Some(d) = door_at.filter(|_| trades(c)) {
         let a = (d - p).y.atan2((d - p).x);
@@ -758,6 +1244,7 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
     let fh = c.fh();
     let n = floors(c);
     let rc = (r * 0.28).clamp(2.0, 4.5);
+    let ac = if c.land_use == LandUse::Residential { 0.06 + 0.16 * c.wear } else { 0.02 };
     let pitch = 2.0 * fh;
     let decks = n.div_ceil(2).max(1);
     let base = fh * 1.3;
@@ -777,6 +1264,29 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
         porthole_row(g, c, rng, p, rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), &[], RIM);
         drum_stripe(g, f, Matte, p, rs, y2 - 0.28, 0.22, if k % 2 == 0 { pt.accent } else { pt.accent2 });
         night_ring(g, f, p, rs, y1 + 0.02, 0.09, mul(pt.accent, 1.2));
+        // [r41-homes] The deck on each saucer's top: its rail, a few pots
+        // and condensers; streaks and AC units on its rim, lights under it.
+        porthole_streaks(g, c, p, rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), &[], pt.wall);
+        porthole_ac(g, c, p, rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), pt.wall, ac * 0.6);
+        drum_streaks(g, c, p, rs, y2 - 0.3, y1 + 0.1, pt.wall, &[], Lod::Near);
+        downlights(g, c, p, rs * 0.75, y + 0.7 * (0.75 - rc / rs) / (0.9 - rc / rs) - 0.04, 8);
+        let deck_y = |rr: f32| y2 + 0.35 + 0.55 * ((rs * 0.93 - rr) / (rs * 0.93 - rc)).clamp(0.0, 1.0);
+        let rr = rs * 0.88;
+        deck_rail(g, c, p, rr, deck_y(rr));
+        g.lod(Lod::Near, |g| {
+            let a0 = spot01(c, 0x5A5C, p, k as u64) * TAU;
+            for j in 0..3u64 {
+                let a = a0 + j as f32 * TAU / 3.0;
+                let rq = rs * 0.7;
+                let q = p + Vec2::from_angle(a) * rq;
+                let yq = deck_y(rq);
+                if j == 0 {
+                    f.bx_yaw(g, Metal, q.x, yq + 0.33, q.y, Vec3::new(0.86, 0.72, 0.34), mul(c.palette.steel, 0.95 - 0.25 * c.wear), a + FRAC_PI_2);
+                } else {
+                    crate::props::planter(g, f.to_world(q.x, q.y), yq - 0.03, crate::props::Planter::Tub, 0.38, mul(WHITES[2], 0.8), pt.leaf);
+                }
+            }
+        });
         top = y2 + 0.9;
     }
     let core_top = top + 1.2;
@@ -800,6 +1310,7 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
             break;
         }
     }
+    lobby_life(g, c, p, rl + 0.25, doors.first().copied());
     // [r21-detail] The tenant's name round the lobby roof's edge over the door.
     if let Some(&d) = doors.first().filter(|_| trades(c)) {
         collar_sign(g, c, p, rl + 0.25, base - 0.15, (d - p).y.atan2((d - p).x), 0.24, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
@@ -838,13 +1349,22 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
     prof.extend(dome_profile(rp, yb + 2.0 + wall, dome_h, 8).into_iter().skip(1));
     shell(g, c, p, &prof, 4, sides_for(rp), &pt);
     let pr = (0.42 + rp * 0.01).min(0.55);
+    let ac = if c.land_use == LandUse::Residential { 0.06 + 0.16 * c.wear } else { 0.02 };
     for k in 0..pf {
         let y = yb + 2.0 + k as f32 * fh + fh.min(3.6) * 0.55;
         if y + pr * 1.3 > yb + 2.0 + wall - 0.5 {
             break;
         }
         porthole_row(g, c, rng, p, rp, y, win(pt, pr), porthole_spacing(rp), &[], RIM);
+        porthole_streaks(g, c, p, rp, y, win(pt, pr), porthole_spacing(rp), &[], pt.wall);
+        porthole_ac(g, c, p, rp, y, win(pt, pr), porthole_spacing(rp), pt.wall, ac);
     }
+    // [r41-homes] The pod: streaks down its drum, lights under it, the
+    // cleaners' walk round its springing; rain off it down the stilt.
+    drum_streaks(g, c, p, rp, yb + 2.0 + wall - 0.55, yb + 2.1, pt.wall, &[], Lod::Mid);
+    downlights(g, c, p, rp * 0.6, yb + 1.2 * ((rp * 0.6 - rc) / (rp * 0.85 - rc)).clamp(0.0, 1.0) - 0.04, 10);
+    crown_walk(g, c, p, rp, yb + 2.0 + wall);
+    drum_streaks(g, c, p, rc, yb - 0.1, 4.0, pt.wall, &[(0.0, 0.9 / rc), (PI, 0.9 / rc)], Lod::Mid);
     drum_stripe(g, f, Matte, p, rp, yb + 2.0 + wall - 0.38, 0.3, pt.accent);
     night_ring(g, f, p, rp, yb + 2.02, 0.09, mul(pt.accent, 1.2));
     porthole_row_ball(g, c, rng, p, rp, dome_h, yb + 2.0 + wall, 0.45, win(pt, pr * 0.9), porthole_spacing(rp) * 1.2, &[], RIM);
@@ -857,11 +1377,15 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
         porthole_row(g, c, rng, p, rs, ys + 1.0 + rim * 0.5, win(&pt, (rim * 0.24).min(0.5)), porthole_spacing(rs), &[], RIM);
         drum_stripe(g, f, Matte, p, rs, ys + 1.0 + rim - 0.28, 0.22, pt.accent2);
         night_ring(g, f, p, rs, ys + 1.02, 0.09, mul(pt.accent2, 1.2));
+        // [r41-homes] Its deck's rail.
+        let rr = rs * 0.86;
+        deck_rail(g, c, p, rr, ys + 1.35 + rim + (rs * 0.92 - rr) / (rs * 0.92 - rc) * 0.55);
     }
     // Glass lifts up the stilt.
     for s in [1.0f32, -1.0] {
         let q = p + Vec2::new(s * (rc + 0.65), 0.0);
         turn(g, f, Glass, q, &[(0.5, 3.0), (0.5, yb + 0.6)], 10, GLASS);
+        lift_frame(g, c, q, 0.5, 3.0, yb + 0.6);
     }
     let crown = yb + 2.0 + wall + dome_h;
     if pad {
