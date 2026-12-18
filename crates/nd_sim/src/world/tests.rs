@@ -1440,6 +1440,49 @@ fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
     assert_eq!(back.rail.orders_for(yard), (1, 7.0), "migrated to wait out of town for the next train");
 }
 
+/// [r40-people] (review) With the passenger trains running both ways on
+/// the one track, the extra freight trains wait their turn behind them
+/// (up to 526 ticks on DC2): an overflow of orders is still all carried in
+/// (by train, or by road once an order has waited `ORDER_GIVE_UP`), and no
+/// order waits longer than that.
+#[test]
+fn an_overflow_of_freight_still_comes_in_between_the_passenger_trains() {
+    use crate::rail::{TrainKind, MAX_WAGONS, ORDER_GIVE_UP, WAGON_CAPACITY};
+    let (mut w, _, _, _, yard) = rail_city();
+    let mut minds = IdleMind;
+    while w.clock.minute_of_day() != 7 * 60 {
+        w.tick(&mut minds);
+    }
+    let shop_lot = lot_near(&w, Vec2::new(815.0, 40.0), LandUse::Commercial);
+    w.build_on_as(shop_lot, Some(BusinessKind::Grocery));
+    let shop = w.lots[shop_lot].building.unwrap();
+    w.finish_construction(shop);
+    for _ in 0..16 {
+        w.import(shop, Resource::Parts, 100.0, 500.0);
+    }
+    let ordered = w.rail.orders_for(yard).1;
+    assert!(ordered > MAX_WAGONS as f32 * WAGON_CAPACITY * 2.0, "{ordered} units, more than two trains hold");
+    let start = w.clock.tick;
+    let (mut freight, mut passenger) = (Vec::new(), Vec::new());
+    for _ in 0..ORDER_GIVE_UP + 120 {
+        w.tick(&mut minds);
+        for (id, t) in w.rail.trains.iter() {
+            let seen = if t.kind == TrainKind::Freight { &mut freight } else { &mut passenger };
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        let tick = w.clock.tick;
+        assert!(w.rail.orders.iter().all(|o| tick.saturating_sub(o.since) <= ORDER_GIVE_UP + 60), "an order waited past its give-up time");
+        if w.rail.orders_for(yard).0 == 0 && w.rail.aboard_for(yard) == 0.0 {
+            break;
+        }
+    }
+    assert!(passenger.len() >= 2, "the passenger trains ran meanwhile: {}", passenger.len());
+    assert!(!freight.is_empty(), "a freight train came");
+    assert_eq!((w.rail.orders_for(yard).0, w.rail.aboard_for(yard)), (0, 0.0), "all of it came in within {} minutes", w.clock.tick - start);
+}
+
 #[test]
 fn a_short_commute_at_eight_arrives_before_nine() {
     let mut w = World::new(WorldConfig::test_town());
