@@ -197,11 +197,30 @@ impl ParkingMarket {
         self.demand.get(&cell_of(p)).copied().unwrap_or(0.0)
     }
 
-    /// The cells with at least `min` misses a day, worst first (ties by key).
+    /// [r40-parking] How hard parking presses at cell `k`: its misses a day
+    /// as smoothed, or today's so far when today is already worse (a street
+    /// newly short of spaces shows the same day, not after midnight).
+    pub fn pressure(&self, k: (i32, i32)) -> f32 {
+        let smoothed = self.demand.get(&k).copied().unwrap_or(0.0);
+        smoothed.max(self.today.get(&k).copied().unwrap_or(0.0))
+    }
+
+    /// The cells pressed by at least `min` misses a day (`pressure`), worst
+    /// first (ties by key).
     pub fn hot_cells(&self, min: f32) -> Vec<((i32, i32), f32)> {
-        let mut v: Vec<((i32, i32), f32)> = self.demand.iter().filter(|(_, d)| **d >= min).map(|(k, d)| (*k, *d)).collect();
+        let keys: std::collections::BTreeSet<(i32, i32)> = self.demand.keys().chain(self.today.keys()).copied().collect();
+        let mut v: Vec<((i32, i32), f32)> = keys.into_iter().map(|k| (k, self.pressure(k))).filter(|(_, d)| *d >= min).collect();
         v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         v
+    }
+
+    /// [r40-parking] A parking business opened at `p`: the misses round it
+    /// (its cell and the eight about it), smoothed and today's, are met.
+    pub fn met_near(&mut self, p: Vec2) {
+        let at = cell_of(p);
+        let far = |k: &(i32, i32)| (k.0 - at.0).abs() > 1 || (k.1 - at.1).abs() > 1;
+        self.demand.retain(|k, _| far(k));
+        self.today.retain(|k, _| far(k));
     }
 
     /// The car park a building keeps for itself, if it has one.
