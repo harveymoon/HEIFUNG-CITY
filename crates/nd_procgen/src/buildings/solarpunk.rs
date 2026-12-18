@@ -123,6 +123,11 @@ fn box_room(c: &Ctx, p: Vec2, hu: f32, hv: f32) -> bool {
 
 // ── shared pieces ─────────────────────────────────────────────────────────────
 
+/// [r41-districts] A warm window light from a hash.
+fn pick_warm(h: u64, k: i32) -> [f32; 3] {
+    [[1.0, 0.78, 0.5], [1.0, 0.7, 0.42], [0.95, 0.85, 0.62]][(nd_sim::hash::mix(h, k as u64) % 3) as usize]
+}
+
 /// A window: lit or dark glass, its frame and sill (mid), a glazing bar
 /// (near), and now and then a window box of herbs and flowers (mid).
 #[allow(clippy::too_many_arguments)]
@@ -556,6 +561,43 @@ pub fn timber_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         creepers(g, c, rng, &front, 0.4, h, 0.15 + 0.4 * c.wear);
         creepers(g, c, rng, &back, 0.4, h, 0.3 + 0.4 * c.wear);
         grime(g, c, rng, &front, 0.0, h, 0.2 + 1.2 * c.wear);
+        // [r41-districts] The row's end walls: a timber trellis up them with
+        // a climber on it, a small window a floor, and the house's
+        // downpipe with a rain chain's hopper (from a hash: the stream runs on).
+        if i == 0 || i == n - 1 {
+            let end = if i == 0 { hr.left() } else { hr.right() };
+            if c.reach_out(&end) > 0.4 && end.len > 4.0 {
+                let hs = nd_sim::hash::mix(c.seed, 0x41_5E + i as u64);
+                let tw = (end.len * 0.45).min(4.0);
+                let tt = -end.len * 0.18;
+                g.lod(Lod::Mid, |g| {
+                    let slat = mul(pal.wood, 0.7);
+                    for k in 0..=((tw / 0.6) as i32) {
+                        end.decal(g, f, Wood, tt - tw * 0.5 + k as f32 * 0.6, h * 0.45, 0.05, 0.05, h * 0.82, slat);
+                    }
+                    for k in 0..=((h * 0.82 / 0.6) as i32) {
+                        end.decal(g, f, Wood, tt, h * 0.04 + k as f32 * 0.6, 0.06, tw, 0.05, slat);
+                    }
+                    // The climber, up to where it has got.
+                    let up = h * (0.35 + 0.5 * nd_sim::hash::mix01(hs, 1));
+                    end.decal(g, f, Foliage, tt, up * 0.5, 0.07, tw * 0.9, up, leaf(c, 0.75));
+                    end.decal(g, f, Foliage, tt + tw * 0.2, up + 0.4, 0.071, tw * 0.5, 0.8, leaf(c, 0.85));
+                });
+                for k in 1..fl {
+                    let pane = if nd_sim::hash::mix01(hs, 10 + k as u64) < c.lit_chance() { Pane::Lit(mul(pick_warm(hs, k), 0.7)) } else { Pane::Dark };
+                    let wt = end.len * 0.25;
+                    end.glaze(g, c, wt, k as f32 * fh + fh * 0.55, PANE, 0.7, 0.9, pane);
+                    g.lod(Lod::Near, |g| end.reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, REVEAL, fc));
+                }
+                g.lod(Lod::Mid, |g| {
+                    let dt = end.len * 0.5 - 0.25;
+                    end.bx(g, f, Metal, dt, h * 0.5, 0.1, Vec3::new(0.1, h, 0.1), mul(pal.steel, 0.55));
+                    end.bx(g, f, Metal, dt, h - 0.2, 0.14, Vec3::new(0.22, 0.25, 0.22), mul(pal.steel, 0.5));
+                    // Green run down the wall where the gutter overflows.
+                    end.decal(g, f, Matte, dt - 0.3, h - 1.2, 0.03, 0.35, 2.0, mul(leaf(c, 0.4), 0.8));
+                });
+            }
+        }
         // The fin between this house and the next.
         if i > 0 {
             front.bx(g, f, Plaster, -hw * 0.5, h * 0.5 + 0.15, 0.2, Vec3::new(0.3, h + 0.3, 0.4), fin);
