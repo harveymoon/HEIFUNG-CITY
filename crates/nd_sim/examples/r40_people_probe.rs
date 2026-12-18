@@ -2,7 +2,10 @@
 //! riders and walkers up in the air beside a viaduct at the start of a
 //! trip, walkers out over open water, people jumping a level, train
 //! riders, drone taxi flights and forced landings with a rider (and where
-//! they were set down), and the city numbers and fingerprint.
+//! they were set down), and the city numbers and fingerprint. (Fix pass)
+//! People standing out in open water every 6 h, new "No way through" and
+//! "cut off by water" thoughts (where, and what they remembered last), air
+//! taxi give-ups, and riders let off a train at the east end of DC2's line.
 //!
 //! ```text
 //! cargo run --profile fast -p nd_sim --features probes --example r40_people_probe -- [--hours N] <save.ron>...
@@ -120,9 +123,38 @@ fn main() {
         // What each person was doing before they set off on the trip they are on.
         let mut before: HashMap<CitizenId, (String, Vec2)> = HashMap::new();
         let mut doing: HashMap<CitizenId, (&'static str, Vec2, Option<Vec2>)> = HashMap::new();
-        for _ in 0..hours * 60 {
+        let mut before_leg: HashMap<CitizenId, Option<nd_sim::BuildingId>> = HashMap::new();
+        // Each rider's train when last seen aboard: (train, in its passenger list, its stops left, its way).
+        let mut riding: HashMap<CitizenId, (nd_sim::rail::TrainId, bool, Vec<nd_sim::BuildingId>, bool, Option<nd_sim::BuildingId>)> = HashMap::new();
+        // (review) People standing out in open water every 6 h, new "No way
+        // through" and "cut off by water" thoughts, air taxi give-ups.
+        let mut adrift = Vec::new();
+        let (mut no_way, mut cut_off) = (0u64, 0u64);
+        let mut thought_was: HashMap<CitizenId, String> = w.citizens.iter().map(|(id, c)| (id, c.thought.clone())).collect();
+        let (mut gave_up, mut gave_up0) = (0u32, w.air.stats.gave_up_today);
+        for k in 0..hours * 60 {
+            if k % 360 == 0 {
+                let out: Vec<_> = w.citizens.iter().filter(|(_, c)| c.inside.is_none() && matches!(c.activity, Activity::Idle | Activity::Waiting { .. } | Activity::Traveling { .. }) && wet(&w, c.pos)).collect();
+                adrift.push(out.len());
+                for (id, c) in out {
+                    add(&mut t, format!("STANDING IN OPEN WATER at {:02}h", k / 60), id, c.pos, format!("({:.0},{:.0}) {} | {}", c.pos.x, c.pos.y, c.activity.label(), c.thought));
+                }
+            }
+            // Riders aboard each train, to see who is carried off the end of the line.
+            let aboard: Vec<(nd_sim::rail::TrainId, Vec<CitizenId>, Vec<nd_sim::BuildingId>, bool)> = w.rail.trains.iter().map(|(id, t)| (id, t.passengers.clone(), t.stops.iter().map(|s| s.0).collect(), t.westbound)).collect();
             let t0 = Instant::now();
             w.tick(&mut *minds);
+            for (tid, ps, stops, west) in &aboard {
+                if w.rail.trains.contains_key(*tid) || ps.is_empty() {
+                    continue;
+                }
+                for p in ps {
+                    let Some(c) = w.citizens.get(*p) else { continue };
+                    let alight = before_leg.get(p).copied().flatten();
+                    let off_at = alight.and_then(|a| stops.iter().position(|s| *s == a));
+                    add(&mut t, format!("CARRIED OFF THE END OF THE LINE ({})", if *west { "westbound" } else { "eastbound" }), *p, c.pos, format!("{} ({:.0},{:.0}) alight {alight:?} at stop {off_at:?} of {} | {}", w.clock.format_hhmm(), c.pos.x, c.pos.y, stops.len(), c.thought));
+                }
+            }
             times.push(t0.elapsed().as_secs_f64() * 1e3);
             w.drain_events();
             let tick = w.clock.tick;
@@ -188,9 +220,21 @@ fn main() {
                     set_down.push((rid, tick));
                 }
             }
+            gave_up += w.air.stats.gave_up_today.saturating_sub(gave_up0);
+            gave_up0 = w.air.stats.gave_up_today;
             let mut now_still = HashMap::new();
             let mut on_train = HashSet::new();
             for (id, c) in w.citizens.iter() {
+                if thought_was.get(&id) != Some(&c.thought) {
+                    if c.thought.starts_with("No way through") {
+                        no_way += 1;
+                        add(&mut t, "NO WAY THROUGH (new)".to_string(), id, c.pos, format!("{} ({:.0},{:.0}) open water {} home {:?} doing {:?}", w.clock.format_hhmm(), c.pos.x, c.pos.y, wet(&w, c.pos), c.home.and_then(|h| w.building_entrance(h)).map(|e| (e.x as i32, e.y as i32)), doing.get(&id).map(|d| d.0)) + &format!(" | {:?}", c.memories.iter().rev().take(3).map(|m| m.text.to_string()).collect::<Vec<_>>()));
+                    } else if c.thought == "No way across the water from here." {
+                        cut_off += 1;
+                        add(&mut t, "CUT OFF BY WATER".to_string(), id, c.pos, format!("{} ({:.0},{:.0}) {:?}", w.clock.format_hhmm(), c.pos.x, c.pos.y, c.activity.label()));
+                    }
+                    thought_was.insert(id, c.thought.clone());
+                }
                 let first = if let Activity::Traveling { path, .. } = &c.activity { path.first().copied() } else { None };
                 let now = (c.activity.label(), c.pos, first);
                 if let Some(was) = doing.get(&id) {
@@ -199,7 +243,17 @@ fn main() {
                     }
                 }
                 doing.insert(id, now);
+                if let Activity::OnTrain { train } = c.activity {
+                    let alight = match c.transit.map(|t| t.leg) { Some(nd_sim::transit::TransitLeg::Rail { alight, .. }) => Some(alight), _ => None };
+                    let x = w.rail.trains.get(train).map(|t| (t.passengers.contains(&id), t.stops[t.next_stop.min(t.stops.len())..].iter().map(|s| s.0).collect::<Vec<_>>(), t.westbound)).unwrap_or((false, Vec::new(), false));
+                    riding.insert(id, (train, x.0, x.1, x.2, alight));
+                } else if let Some((train, listed, left, west, alight)) = riding.remove(&id) {
+                    if c.pos.distance(Vec2::new(4600.0, -2900.0)) < 700.0 {
+                        add(&mut t, "OFF A TRAIN AT THE EAST END".to_string(), id, c.pos, format!("{} ({:.0},{:.0}) train alive {} listed {listed} westbound {west} alight {alight:?} in stops left {:?} ({} left) now {} | {}", w.clock.format_hhmm(), c.pos.x, c.pos.y, w.rail.trains.contains_key(train), alight.map(|a| left.contains(&a)), left.len(), c.activity.label(), alight.and_then(|a| w.buildings.get(a)).map_or(String::new(), |b| b.name.clone())));
+                    }
+                }
                 if matches!(c.activity, Activity::OnTrain { .. }) {
+                    before_leg.insert(id, match c.transit.map(|t| t.leg) { Some(nd_sim::transit::TransitLeg::Rail { alight, .. }) => Some(alight), _ => None });
                     on_train.insert(id);
                     train_riders.insert(id);
                     if !on_train_before.contains(&id) {
@@ -285,7 +339,8 @@ fn main() {
             let t = &w.rail.trains[*tid];
             println!("    still on the line: {} {} since {} ticks, s {:.0}/{:.0} held {} state {:?}", if *fr { "freight" } else { "passenger" }, if *west { "westbound" } else { "eastbound" }, w.clock.tick - t0, t.s, t.total(), t.held, w.rail.state(*tid));
         }
-        println!("  DRONES flights {flights}, forced landings {forced} (with a rider {forced_rider}, set down on water {forced_wet}), ticks holding with a rider {held_rider} ");
+        println!("  STANDING IN OPEN WATER every 6 h {adrift:?}; new \"No way through\" {no_way}; cut off by water {cut_off}");
+        println!("  DRONES gave up waiting {gave_up}; flights {flights}, forced landings {forced} (with a rider {forced_rider}, set down on water {forced_wet}), ticks holding with a rider {held_rider} ");
         for f in &forced_at {
             println!("      {f}");
         }
