@@ -33,6 +33,17 @@ pub(super) fn fill_bays(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bays: &[(
             f.flat(g, paint, q.x, y + 0.012, q.y, BAY_D * 0.9, 0.1, *yaw, line);
         }
     }
+    // [r41-civic] A precast wheel stop at the head of each bay and the
+    // oil dripped where cars stand (near).
+    for (i, (p, yaw)) in bays.iter().enumerate() {
+        let head = *p + Vec2::from_angle(*yaw) * (BAY_D * 0.5 - 0.55);
+        let (wh, wd) = (f.to_world(head.x, head.y), f.to_world(head.x - yaw.sin(), head.y + yaw.cos()));
+        crate::props::wheel_stop(g, wh, y, (wd.y - wh.y).atan2(wd.x - wh.x), c.wear);
+        if super::civic_kit::h01(c, 0x0115 ^ i as u64) < 0.25 + 0.4 * c.wear {
+            let q = *p + Vec2::from_angle(*yaw) * 0.6;
+            g.lod(crate::surface::Lod::Near, |g| f.flat(g, Matte, q.x, y + 0.008, q.y, 0.9, 0.6, *yaw, [0.03, 0.03, 0.035]));
+        }
+    }
     let n = ((bays.len() as f32) * occupancy.clamp(0.0, 1.0)).round() as usize;
     let mut order: Vec<usize> = (0..bays.len()).collect();
     let mut pick_rng = rng_for(c.seed, 77);
@@ -60,6 +71,38 @@ fn gate(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, front: &Face, y: f32) {
     front.bx(g, f, Matte, front.len * 0.35, y + 3.2, -0.6, Vec3::new(0.15, 3.6, 0.15), c.palette.steel);
     front.bx(g, f, Glow, front.len * 0.35, y + 4.6, -0.6, Vec3::new(1.2, 1.2, 0.1), c.palette.parking_sign);
     front.decal(g, f, Matte, front.len * 0.35, y + 4.6, -0.54, 0.5, 0.8, c.palette.chalk);
+    // [r41-civic] The pay station by the barrier and the ticket post the
+    // arm hangs from, the arm's red and white bands (near).
+    let ps = front.at(t - 3.6, -2.2);
+    if c.inside_local(ps) && distance_to_boundary(ps, &c.lot_poly) > 0.6 {
+        let w = f.to_world(ps.x, ps.y);
+        let o = f.dir3(front.out);
+        let yaw = o.z.atan2(o.x);
+        crate::props::pay_station(g, w, yaw, mul(c.palette.steel, 0.9));
+    }
+    g.lod(crate::surface::Lod::Near, |g| {
+        for k in 0..4 {
+            front.bx(g, f, Matte, t + 0.5 + k as f32 * 1.0, y + 1.0, -1.0 + 0.065, Vec3::new(0.45, 0.07, 0.01), [0.6, 0.06, 0.05]);
+        }
+        front.bx(g, f, Metal, t - 0.5, y + 0.6, -1.0, Vec3::new(0.35, 1.2, 0.3), mul(c.palette.steel, 0.8));
+    });
+}
+
+/// [r41-civic] Two accessible bays nearest the gate painted blue with the
+/// white wheelchair sign (near): every public lot has them by the way in.
+fn accessible_bays(g: &mut Geometry, c: &Ctx, bays: &[(Vec2, f32)], y: f32, front: &Face) {
+    let f = &c.frame;
+    let gate = front.at(-front.len * 0.3, -3.0);
+    let mut near: Vec<&(Vec2, f32)> = bays.iter().collect();
+    near.sort_by(|a, b| a.0.distance(gate).total_cmp(&b.0.distance(gate)));
+    g.lod(crate::surface::Lod::Near, |g| {
+        for (p, yaw) in near.into_iter().take(2) {
+            f.flat(g, Matte, p.x, y + 0.009, p.y, BAY_D * 0.85, BAY_W * 0.85, *yaw, [0.05, 0.16, 0.5]);
+            let q = *p + Vec2::from_angle(*yaw) * 0.4;
+            f.flat(g, Matte, q.x, y + 0.0105, q.y, 0.9, 0.9, *yaw, [0.75, 0.75, 0.75]);
+            f.flat(g, Matte, q.x, y + 0.012, q.y, 0.55, 0.55, *yaw + 0.785, [0.05, 0.16, 0.5]);
+        }
+    });
 }
 
 /// Surface lot: asphalt, painted bays, a booth, a barrier, lamps and a fence.
@@ -72,7 +115,25 @@ pub fn parking_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // (`nd_sim::parking_layout`), so the cars drawn are the cars parked.
     let b = nd_sim::parking_layout::bays_local(&c.lot_poly);
     fill_bays(g, c, rng, &b, 0.045, occupancy, (Glow, mul(pal.lane_marker, 0.6)));
+    accessible_bays(g, c, &b, 0.045, &front);
     gate(g, c, rng, &front, 0.0);
+    // [r41-civic] A curb round the lot's edge (mid) and its tired asphalt:
+    // patched squares a shade off the rest (near).
+    for face in c.faces(&yard) {
+        if !face.is_front {
+            g.lod(crate::surface::Lod::Mid, |g| face.bx(g, &c.frame, Concrete, 0.0, 0.1, -0.12, Vec3::new(face.len - 0.3, 0.14, 0.22), mul(pal.concrete(0), 1.0 - 0.3 * c.wear)));
+        }
+    }
+    let (lo, hi) = bounds(&yard);
+    g.lod(crate::surface::Lod::Near, |g| {
+        for k in 0..(3.0 + 8.0 * c.wear) as u64 {
+            let p = Vec2::new(lo.x + (hi.x - lo.x) * super::civic_kit::h01(c, 0x9A7 ^ k << 4), lo.y + (hi.y - lo.y) * super::civic_kit::h01(c, 0x9A8 ^ k << 4));
+            if nd_sim::zoning::point_in_polygon(p, &yard) && distance_to_boundary(p, &yard) > 1.5 {
+                let s = 1.2 + 2.0 * super::civic_kit::h01(c, 0x9A9 ^ k << 4);
+                c.frame.flat(g, Asphalt, p.x, 0.04 + 0.0004 * (k % 4) as f32, p.y, s, s * 0.7, 0.0, mul(pal.asphalt, 0.85 + 0.4 * super::civic_kit::h01(c, 0x9AA ^ k << 4)));
+            }
+        }
+    });
     for (i, face) in c.faces(&yard).iter().enumerate() {
         if face.is_front {
             continue;
@@ -158,12 +219,91 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Concrete, &core, 0.0, top + 3.0, mul(concrete, 0.85));
     extrude(g, f, Glow, &offset_poly(&core, 0.2), top + 2.2, top + 2.7, mul(pal.window_cold, 0.6));
     gate(g, c, rng, &front, 0.0);
-    front.decal(g, f, Glow, 0.0, fh * 0.5 + 0.4, 0.05, (front.len * 0.5).min(10.0), 0.8, pal.parking_sign);
-    // Level markers glow on each deck edge.
+    // [r41-civic] PUBLIC PARKING in lit letters on a dark board (a blank
+    // lit panel before), and each deck's level in lit letters by the
+    // stair end (they were warm squares).
+    let sw = (front.len * 0.5).min(10.0);
+    front.decal(g, f, Matte, 0.0, fh * 0.5 + 0.4, 0.05, sw, 0.8, mul(pal.parking_sign, 0.06));
+    super::civic_kit::lettering(g, c, &front, 0.0, fh * 0.5 + 0.4, 0.071, sw - 0.4, 0.55, "PUBLIC PARKING", pal.parking_sign, true);
     for k in 1..floors {
-        front.decal(g, f, Glow, -front.len * 0.4, k as f32 * fh + 0.6, 0.05, 0.6, 0.6, mul(pal.window_warm, 0.8));
+        front.decal(g, f, Matte, -front.len * 0.4, k as f32 * fh + 0.6, 0.05, 1.3, 0.6, DARK);
+        super::civic_kit::lettering(g, c, &front, -front.len * 0.4, k as f32 * fh + 0.6, 0.071, 1.2, 0.45, &format!("P{}", k + 1), mul(pal.window_warm, 0.8), true);
     }
     grime(g, c, rng, &front, 0.0, top, 2.0);
+    // [r41-civic] The decks' grain: a steel guard rail on the parapets (mid),
+    // the joints of the precast spandrels and the rust run down from them
+    // (near), the lights under every deck (glow), the sprinkler main along
+    // the soffits and the oil on the decks (near), the height bar over the
+    // way in and the stair core's door and lit landings.
+    let steel = mul(pal.steel, 0.7);
+    for (i, face) in c.faces(poly).into_iter().enumerate() {
+        if face.len < 4.0 {
+            continue;
+        }
+        let along = f.dir3(face.tangent).normalize_or_zero();
+        for k in 0..floors {
+            let y = k as f32 * fh;
+            g.lod(crate::surface::Lod::Mid, |g| {
+                face.bx(g, f, Metal, 0.0, y + 1.1 + 0.18, -0.12, Vec3::new(face.len - 0.4, 0.07, 0.07), steel);
+            });
+            g.lod(crate::surface::Lod::Near, |g| {
+                let n = (face.len / 3.0).floor().max(1.0) as i32;
+                for j in 1..n {
+                    let t = -face.len * 0.5 + j as f32 * face.len / n as f32;
+                    face.decal(g, f, Matte, t, y + 0.55, 0.004, 0.03, 1.06, mul(concrete, 0.55));
+                    face.bx(g, f, Metal, t, y + 1.1 + 0.09, -0.12, Vec3::new(0.06, 0.18, 0.06), steel);
+                    if super::civic_kit::h01(c, 0xCA9 ^ (i as u64) << 8 ^ (k as u64) << 16 ^ j as u64) < 0.2 + 0.5 * c.wear {
+                        face.decal(g, f, Rust, t + 0.12, y + 0.8, 0.003, 0.18, 0.5, mul(pal.rust_stain, 0.6));
+                    }
+                }
+                if k > 0 {
+                    face.bx(g, f, Metal, 0.0, y - 0.55, -1.6, Vec3::new(face.len - 2.0, 0.1, 0.1), [0.55, 0.12, 0.1]);
+                }
+            });
+            if k > 0 {
+                // Strip lights under the deck above: one every 7.5 m, 2 m in.
+                let n = (face.len / 7.5).floor().max(1.0) as i32;
+                for j in 0..n {
+                    let p = face.at(-face.len * 0.5 + (j as f32 + 0.5) * face.len / n as f32, -2.0);
+                    g.part(Glow).decal(f.at2(p, y - 0.41), along, f.dir3(face.out), 1.2, 0.12, -Vec3::Y, rgba(mul(pal.window_cold, 0.7)));
+                }
+            }
+        }
+    }
+    for k in 0..=floors {
+        let deck = offset_poly(poly, 1.0);
+        super::civic_kit::oil_stains(g, c, &deck, if k == 0 { 0.04 } else { k as f32 * fh - 0.003 }, 8, 0xCAA ^ (k as u64) << 8);
+    }
+    // Height bar over the way in: yellow and black, on two posts (mid).
+    let t = -front.len * 0.3;
+    if c.inside_local(front.at(t - 2.2, -1.6)) && c.inside_local(front.at(t + 2.2, -1.6)) {
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                front.bx(g, f, Metal, t + s * 2.0, 1.25, -1.6, Vec3::new(0.12, 2.5, 0.12), steel);
+            }
+            for k in 0..8 {
+                let col = if k % 2 == 0 { [0.85, 0.66, 0.08] } else { [0.04, 0.04, 0.04] };
+                front.bx(g, f, Metal, t - 1.75 + k as f32 * 0.5, 2.35, -1.6, Vec3::new(0.5, 0.2, 0.12), col);
+            }
+        });
+        g.lod(crate::surface::Lod::Mid, |g| front.bx(g, f, Matte, t, 2.62, -1.6, Vec3::new(1.6, 0.3, 0.12), [0.78, 0.78, 0.76]));
+        super::civic_kit::lettering(g, c, &front, t, 2.62, -1.535, 1.4, 0.2, "MAX 2.1 M", [0.04, 0.04, 0.05], false);
+    }
+    let cf = c.front_face(&core);
+    if cf.len > 1.5 {
+        cf.decal(g, f, Matte, -0.8, 1.05, 0.03, 1.0, 2.1, mul(pal.steel, 0.5));
+        for k in 0..floors {
+            let y = k as f32 * fh + fh * 0.6;
+            // Plain glow, not a window light: a car park's card counts no
+            // storeys (`storeys_tests`).
+            cf.decal(g, f, Glow, 0.8, y, 0.03, 0.5, 1.2, mul(pal.window_cold, 0.55));
+        }
+        g.lod(crate::surface::Lod::Near, |g| {
+            let w = f.to_world(cf.at(1.1, 0.4).x, cf.at(1.1, 0.4).y);
+            let o = f.dir3(cf.out);
+            crate::props::pay_station(g, w, o.z.atan2(o.x), mul(pal.steel, 0.9));
+        });
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +345,36 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
     let front = c.front_face(&yard);
     lamp_post_in(g, c, front.at(front.len * 0.08, -1.0), 5.0, pal.street_lamp);
     lamp_post_in(g, c, front.at(front.len * 0.92, -1.0), 5.0, pal.street_lamp);
+    // [r41-civic] A BIKE PARKING sign on a post by the way in (mid), a
+    // repair stand with its pump and a bin (near), worn slabs (near).
+    let sp = front.at(-front.len * 0.3, -0.7);
+    if c.inside_local(sp) && distance_to_boundary(sp, &c.lot_poly) > 0.3 {
+        let plate = Face::new(sp + front.tangent * 0.6, sp - front.tangent * 0.6, front.out);
+        g.lod(crate::surface::Lod::Mid, |g| {
+            f.bx(g, Metal, sp.x, 1.2, sp.y, Vec3::new(0.08, 2.4, 0.08), mul(pal.steel, 0.7));
+            plate.bx(g, f, Matte, 0.0, 2.2, -0.0, Vec3::new(1.2, 0.4, 0.04), [0.08, 0.32, 0.18]);
+        });
+        super::civic_kit::lettering(g, c, &plate, 0.0, 2.2, 0.025, 1.1, 0.22, "BIKE PARKING", [0.8, 0.8, 0.78], false);
+    }
+    let rp = front.at(front.len * 0.3, -1.2);
+    if c.inside_local(rp) && distance_to_boundary(rp, &c.lot_poly) > 0.6 {
+        let w = f.to_world(rp.x, rp.y);
+        g.lod(crate::surface::Lod::Near, |g| {
+            g.part(Metal).cylinder(w, 0.06, 0.06, 0.0, 1.45, 8, rgba([0.1, 0.4, 0.22]));
+            g.part(Metal).boxed(Vec3::new(w.x, 1.45, w.y), Vec3::new(0.5, 0.06, 0.06), f.yaw(), rgba(mul(pal.steel, 0.8)));
+            g.part(Metal).cylinder(w + Vec2::new(0.45, 0.0), 0.05, 0.05, 0.0, 0.9, 6, rgba([0.1, 0.4, 0.22]));
+        });
+        crate::props::bin(g, w + Vec2::new(-0.9, 0.0), mul(pal.steel, 0.5));
+    }
+    let (ylo, yhi) = bounds(&yard);
+    g.lod(crate::surface::Lod::Near, |g| {
+        for k in 0..(3.0 + 6.0 * c.wear) as u64 {
+            let q = Vec2::new(ylo.x + (yhi.x - ylo.x) * super::civic_kit::h01(c, 0xB1C ^ k << 4), ylo.y + (yhi.y - ylo.y) * super::civic_kit::h01(c, 0xB1D ^ k << 4));
+            if nd_sim::zoning::point_in_polygon(q, &yard) && distance_to_boundary(q, &yard) > 0.6 {
+                f.flat(g, Paving, q.x, 0.035 + 0.0004 * (k % 4) as f32, q.y, 0.6, 0.6, 0.0, mul(pal.asphalt, 1.5 + 0.6 * super::civic_kit::h01(c, 0xB1E ^ k << 4)));
+            }
+        }
+    });
     if !fits {
         // An odd plot the block does not fit: paving and lamps only.
         return;

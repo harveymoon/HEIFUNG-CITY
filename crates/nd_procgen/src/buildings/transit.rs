@@ -2,10 +2,11 @@
 //! yard of parked buses, a fuel island, a wash and an office. Stops are a
 //! pole with a sign and, on busier ground, the shelter.
 
+use super::civic_kit as kit;
 use super::parts::*;
 use super::Ctx;
 use crate::palette::Palette;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -30,13 +31,42 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         roller_door(g, c, &front, t, 4.0, 5.0, mul(pal.metal_paint(0), 0.9));
     }
     sign_board(g, c, rng, &front, 0.0, h - 1.2, (front.len * 0.5).min(10.0), 0.9);
-    for face in c.faces(&shed) {
+    for (i, face) in c.faces(&shed).into_iter().enumerate() {
         if !face.is_front && face.len > 6.0 {
             band_windows(g, c, rng, &face, h * 0.55, 1, 3.5);
             grime(g, c, rng, &face, 0.0, h, 2.0);
+            // [r41-civic] Pipes, cabinets and dirt on the shed's walls.
+            kit::wall_services(g, c, &face, h - 0.4, h * 0.55 - 0.15, panel, 0xB05 ^ (i as u64) << 4);
         }
     }
     roof_gear(g, c, rng, &shed, h, 0.3);
+    // [r41-civic] The shed's front: each door's number in white over it
+    // (mid), yellow guard posts at the jambs (near); rooflight strips down
+    // the roof (mid).
+    let yellow = mul([0.85, 0.66, 0.08], 1.0 - 0.4 * c.wear);
+    for k in 0..doors {
+        let t = -front.len * 0.5 + (k as f32 + 0.5) * front.len / doors as f32;
+        kit::lettering(g, c, &front, t + 1.4, 5.6, 0.04, 0.7, 0.35, &format!("{}", k + 1), [0.8, 0.8, 0.78], false);
+        g.lod(Lod::Near, |g| {
+            for s in [-1.0f32, 1.0] {
+                let p = front.at(t + s * 2.3, 0.4);
+                if c.inside_local(p) {
+                    g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.11, 0.11, 0.0, 1.1, 8, rgba(yellow));
+                }
+            }
+        });
+    }
+    let (slo, shi) = bounds(&shed);
+    g.lod(Lod::Mid, |g| {
+        let n = ((shi.x - slo.x) / 6.0).floor() as i32;
+        for k in 0..n {
+            let u = slo.x + (k as f32 + 0.5) * (shi.x - slo.x) / n as f32;
+            let p = Vec2::new(u, (slo.y + shi.y) * 0.5);
+            if nd_sim::zoning::point_in_polygon(p, &shed) {
+                f.flat(g, Glass, u, h + 0.015, p.y, 1.2, (shi.y - slo.y) * 0.7, 0.0, mul(pal.glass_dark, 1.6));
+            }
+        }
+    });
     // Bus bays in the front half, nose-in, a few empty.
     let bay_w = 3.6;
     let n = ((w * 0.9) / bay_w).floor() as i32;
@@ -87,6 +117,8 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     fence_lot(g, c, &yard, 2.2, false);
     floodlight(g, c, gate.at(-gate.len * 0.4, -1.5), 9.0);
     barrier(g, c, &gate, -gate.len * 0.1, -1.0, 3.5);
+    // [r41-civic] The yard's oil, where the buses stand and idle.
+    kit::oil_stains(g, c, &yard, 0.03, 18, 0xB06);
 }
 
 /// Stops for the renderer: (kerb point, travel direction, outward normal).

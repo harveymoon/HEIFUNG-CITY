@@ -15,7 +15,7 @@
 
 use super::parts::*;
 use super::{Ctx, Face, Frame};
-use crate::surface::{Geometry, Surface, Surface::*};
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 use std::f32::consts::PI;
@@ -80,6 +80,12 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let tries = [(at, turn, len), (at, turn, 4.0), (at, turn + PI * 0.5, 4.0), (anchor, turn, 4.0), (anchor, turn + PI * 0.5, 4.0), (anchor, turn, 3.0)];
     if let Some(&(p, t, l)) = tries.iter().find(|(p, t, l)| kiosk_fits(c, *p, *t, *l)) {
         kiosk(g, f, p, t, l, pal);
+        // [r41-civic] Yellow tactile paving across the head of the stairs
+        // (near).
+        let (sin, cos) = t.sin_cos();
+        let h = p + Vec2::new(0.45 * sin, -0.45 * cos);
+        g.lod(Lod::Near, |g| f.flat(g, Matte, h.x, 0.047, h.y, 2.9, 0.4, t, [0.7, 0.55, 0.08]));
+        let _ = l;
     }
     // The pylon by the kerb: the M that says "metro" from down the street.
     let pylon = clamp_into(&c.poly, Vec2::new(lo.x + w * 0.2, lo.y + 1.2));
@@ -104,6 +110,41 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [bike-parking] The bike racks are the city's (`render/bike_racks.rs`,
     // live, with the bikes the sim parks there), not drawn into the mesh.
     lamp_post(g, f, clamp_into(&c.poly, Vec2::new(hi.x - 1.0, lo.y + 1.0)), 5.0, pal.lamp);
+    // [r41-civic] The street grain: a lit network map on its stand beside
+    // the pylon (its frame mid), a bin by each bench, bollards along the
+    // curb, worn and patched paving slabs (near).
+    let map = clamp_into(&c.poly, pylon + Vec2::new(1.6, 0.3));
+    if c.inside_local(map) && map.distance(at) > 2.2 {
+        f.bx(g, Metal, map.x, 1.15, map.y, Vec3::new(1.3, 2.3, 0.14), mul(CHARCOAL, 1.4));
+        for side in [-1.0f32, 1.0] {
+            f.bx(g, Glow, map.x, 1.3, map.y + side * 0.081, Vec3::new(1.1, 1.5, 0.01), mul([0.75, 0.78, 0.8], 0.55));
+        }
+        f.bx(g, Glow, map.x, 2.18, map.y - 0.081, Vec3::new(1.1, 0.14, 0.01), METRO_CYAN);
+    }
+    for s in [-1.0f32, 1.0] {
+        let p = clamp_into(&c.poly, at + Vec2::new(s * (w * 0.32).max(2.5) + s * 1.3, 0.5));
+        if c.inside_local(p) && p.distance(at) > 2.4 {
+            crate::props::bin(g, f.to_world(p.x, p.y), mul(CHARCOAL, 1.5));
+        }
+    }
+    let curb = c.front_face(&offset_poly(&c.lot_poly, 0.3));
+    let n = ((curb.len - 3.0) / 1.8).floor().max(0.0) as i32;
+    g.lod(Lod::Near, |g| {
+        for k in 0..n {
+            let p = curb.at(-curb.len * 0.5 + 1.5 + k as f32 * 1.8, -0.5);
+            if c.inside_local(p) && p.distance(pylon) > 1.2 && p.distance(at) > 2.4 {
+                g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.1, 0.09, 0.04, 0.95, 8, rgba(mul(pal.steel, 0.6)));
+            }
+        }
+        let wear = 0.3 + c.wear;
+        for k in 0..(4.0 + 10.0 * wear) as u64 {
+            let q = Vec2::new(lo.x + w * nd_sim::hash::mix01(c.seed, 0x3E7 ^ k << 4), lo.y + d * nd_sim::hash::mix01(c.seed, 0x3E8 ^ k << 4));
+            if c.inside_local(q) && q.distance(at) > 2.5 && distance_to_boundary(q, &c.lot_poly) > 0.8 {
+                let col = mul(pal.paving, 0.8 + 0.5 * nd_sim::hash::mix01(c.seed, 0x3E9 ^ k << 4));
+                f.flat(g, Paving, q.x, 0.043 + 0.0004 * (k % 4) as f32, q.y, 0.6, 0.6, 0.0, col);
+            }
+        }
+    });
 }
 
 /// The stairwell down to the platform: a dark slot with steps, glass
