@@ -315,7 +315,8 @@ impl World {
             notes.push(format!("connections: highway routed over the ground, {:.1} km, longest bridge {:.0} m", crate::geom::path_length(&hw.points) / 1000.0, water));
         }
         if let Some(r) = &rail {
-            self.add_gesture(Gesture::Road { points: r.points.clone(), lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+            // [r41-rail] A main line: double track, one track each way.
+            self.add_gesture(Gesture::Road { points: r.points.clone(), lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
             self.implement();
             laid.1 = true;
             notes.push(format!("connections: railway routed over the ground, {:.1} km, longest bridge {:.0} m", crate::geom::path_length(&r.points) / 1000.0, Search::longest_water(&land, &r.points)));

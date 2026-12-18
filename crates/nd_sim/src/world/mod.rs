@@ -250,6 +250,8 @@ mod level_crossing_tests;
 #[cfg(test)]
 mod r4_rail_tests;
 #[cfg(test)]
+mod r41_rail_tests;
+#[cfg(test)]
 mod walk_crossings_tests;
 #[cfg(test)]
 mod bridge_riders_tests;
@@ -1500,7 +1502,8 @@ impl World {
             // [r25-site] Both routed over the real ground.
             w.lay_site_ways();
         } else {
-            w.add_rail(&[Vec2::new(-edge, TRUNK_Y), Vec2::new(edge, TRUNK_Y)]);
+            // [r41-rail] A main line: double track, one track each way.
+            w.add_rail_tracks(&[Vec2::new(-edge, TRUNK_Y), Vec2::new(edge, TRUNK_Y)], 2);
             if w.config.landscape.highway {
                 w.lay_highway();
             }

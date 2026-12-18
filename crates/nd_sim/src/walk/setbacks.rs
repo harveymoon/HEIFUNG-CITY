@@ -53,7 +53,7 @@ pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk
 /// across `seg` may lie, where the piece's far end is a level crossing: its
 /// nearest corner half a metre clear of the band walkers keep off while
-/// the crossing is shut (`level_crossing::WALK_BAND`). A junction just past
+/// the crossing is shut (`level_crossing::walk_band`). A junction just past
 /// a crossing on the island city (the street meeting the track at an angle,
 /// the crosswalk set out past the acute corner) laid it with one end on the
 /// track: a walker stopped there by the closed crossing stood in a lorry's
@@ -71,7 +71,7 @@ fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f
     let across = s.half_width() + SIDEWALK * 0.55;
     let side = Vec2::new(-d.y, d.x);
     let dn = d.dot(n).abs().max(0.2);
-    Some(len - (crate::level_crossing::WALK_BAND + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
+    Some(len - (crate::level_crossing::walk_band(roads, far) + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
 }
 
 /// [review] Where `seg` makes a sharp corner (under about 80 degrees) with

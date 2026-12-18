@@ -110,6 +110,16 @@ pub struct RailLink {
     /// enough for a passenger station (people walk in), not for a yard.
     #[serde(default)]
     pub walk_connected: bool,
+    /// [r41-rail] The track beside it is a double-track line: the platform
+    /// is along the near track.
+    #[serde(default)]
+    pub double: bool,
+    /// [r41-rail] A station on a double-track line with room for a second
+    /// platform along the far track (across the line, over a footbridge):
+    /// trains each way call at their own platform. Without one, trains
+    /// from the far track cross over to the near one to call.
+    #[serde(default)]
+    pub far_platform: bool,
 }
 
 impl RailLink {
@@ -283,7 +293,9 @@ impl RailLink {
         // short piece of it.
         let (lo, hi) = straight_run(roads, segment);
         let t = (center - a).dot(d);
-        let off = right * side * (RAIL_HALF_WIDTH + 1.4);
+        // [r41-rail] Along the near track of a double line.
+        let double = roads.segment(segment).tracks() == 2;
+        let off = right * side * (RAIL_HALF_WIDTH + 1.4 + if double { super::TRACK_OFFSET } else { 0.0 });
         let station = kind == RailFacility::Station;
         let (lo, hi) = if station { station_room(roads, polygon, others, a, d, off, (lo, hi)) } else { (lo, hi) };
         let half = (length * 0.5).min((hi - lo) * if station { 0.5 } else { 0.45 });
@@ -292,7 +304,21 @@ impl RailLink {
         // The piece of track beside the platform's middle, which is what
         // trains route to and turn at (`plan_train_route`).
         let segment = roads.nearest_rail(mid).filter(|(_, _, q)| q.distance(mid) < 1.0).map_or(segment, |(sid, _, _)| sid);
-        Some(RailLink { kind, segment, platform: [mid - d * half + off, mid + d * half + off], side, rail_connected: false, road_connected: false, walk_connected: false })
+        let far_platform = double && kind.is_passenger() && far_room(roads, others, mid, d, -right * side, half);
+        Some(RailLink { kind, segment, platform: [mid - d * half + off, mid + d * half + off], side, rail_connected: false, road_connected: false, walk_connected: false, double, far_platform })
+    }
+
+    /// [r41-rail] The far platform's line (as `platform` is the near one's),
+    /// when it has one.
+    pub fn far_line(&self) -> Option<[Vec2; 2]> {
+        if !self.far_platform {
+            return None;
+        }
+        let along = self.along();
+        let out = Vec2::new(-along.y, along.x) * self.side;
+        // From the near platform's line across both tracks to the far one's.
+        let across = 2.0 * (RAIL_HALF_WIDTH + 1.4 + super::TRACK_OFFSET);
+        Some([self.platform[0] - out * across, self.platform[1] - out * across])
     }
 
     pub fn centre(&self) -> Vec2 {
@@ -313,6 +339,37 @@ impl RailLink {
     pub fn along(&self) -> Vec2 {
         (self.platform[1] - self.platform[0]).normalize_or_zero()
     }
+}
+
+/// [r41-rail] Half the width of the far platform's strip, about its middle
+/// line, and how far that middle lies off the line's centre: its edge 1.65
+/// m off the far track, 2.6 m wide.
+pub const FAR_PLATFORM_HALF: f32 = 1.3;
+pub const FAR_PLATFORM_MID: f32 = super::TRACK_OFFSET + 1.65 + FAR_PLATFORM_HALF;
+
+/// [r41-rail] Whether a far platform of half-length `half` about `mid`
+/// (on the line's centre, running `d`) has room on side `away`: its strip
+/// clear of the lots round it and of other ways.
+fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: Vec2, half: f32) -> bool {
+    let steps = (half / 3.0).ceil().max(1.0) as i32;
+    (-steps..=steps).all(|k| {
+        let along = d * (half * k as f32 / steps as f32);
+        [-FAR_PLATFORM_HALF, 0.0, FAR_PLATFORM_HALF].into_iter().all(|w| {
+            let p = mid + along + away * (FAR_PLATFORM_MID + w);
+            if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
+                return false;
+            }
+            let pad = Vec2::splat(16.0);
+            !roads.segments_in_box(p - pad, p + pad).any(|sid| {
+                let s = roads.segment(sid);
+                if !s.alive || s.is_rail() || s.tunnel {
+                    return false;
+                }
+                let (p0, p1) = roads.segment_points(sid);
+                project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + 1.0
+            })
+        })
+    })
 }
 
 /// [sc-street] The stretch along the track (metres from `a` along `d`,

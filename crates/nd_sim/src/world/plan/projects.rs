@@ -11,8 +11,15 @@ const PIECE_SLACK: f32 = 3.0;
 impl World {
     /// Convenience for scripts and tests: lay track right away.
     pub fn add_rail(&mut self, points: &[Vec2]) -> GestureId {
+        self.add_rail_tracks(points, 1)
+    }
+
+    /// [r41-rail] A railway of one track or two (a double-track line, one
+    /// track each way: its lanes are its tracks).
+    pub fn add_rail_tracks(&mut self, points: &[Vec2], tracks: u8) -> GestureId {
+        let n = u8::from(tracks >= 2);
         let had_project = self.project.take();
-        let id = self.add_gesture(Gesture::Road { points: points.to_vec(), lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+        let id = self.add_gesture(Gesture::Road { points: points.to_vec(), lanes_fwd: n, lanes_bwd: n, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
         self.implement();
         self.project = had_project;
         id

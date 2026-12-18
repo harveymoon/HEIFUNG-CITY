@@ -6,7 +6,7 @@
 //! next step would take them onto a closed one (`rail_stop`).
 
 use super::*;
-use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S, WALK_BAND};
+use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S};
 use crate::rail::{project_on_poly, Train, TrainId};
 use crate::traffic::Wait;
 
@@ -63,7 +63,7 @@ impl World {
                         continue;
                     }
                     let rear = side(lane.point_at((lane.length - back).max(0.0)).0);
-                    if rear.abs() <= WALK_BAND || rear.signum() != far.signum() {
+                    if rear.abs() <= c.band || rear.signum() != far.signum() {
                         out.push(id);
                     }
                 }

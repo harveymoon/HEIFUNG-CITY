@@ -1159,6 +1159,10 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     let alive: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).collect();
     let paths_here = node.segments.iter().filter(|&&s| roads.segment(s).alive && roads.segment(s).kind == RoadKind::Path).count();
     let rails_here: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_rail()).collect();
+    // [r41-rail] A branch's switch off a double line: its crossover.
+    if rails_here.len() >= 3 {
+        switch_crossover(g, pal, roads, nid);
+    }
     if !alive.is_empty() && !rails_here.is_empty() {
         level_crossing(g, pal, roads, nid, node.pos, &alive, &rails_here);
         return;

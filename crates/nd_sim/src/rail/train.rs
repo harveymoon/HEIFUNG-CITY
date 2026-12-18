@@ -57,6 +57,10 @@ pub struct Train {
     /// changes direction.
     #[serde(default)]
     pub turn: Turn,
+    /// [r41-rail] Running through town from the east end of the line to
+    /// the west (on its own track of a double line: the other one).
+    #[serde(default)]
+    pub westbound: bool,
 }
 
 /// [r23-trains] A train reversing. Where its route doubles back (a dead
@@ -102,12 +106,19 @@ pub struct Turn {
 /// [r23-trains] A shunt past a switch: the train runs on along the line it
 /// joins until it is clear of the switch, stands and reverses. `from`..`to`
 /// is that stretch of the route (arcs), `a` the switch and `b` the far end.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// [r41-rail] Any stretch of its route a train must hold alone before it
+/// goes is one: a shunt, a crossover from one track of a double line to the
+/// other (or a run along the far track past a yard), and joining a double
+/// line from a branch. `track` is the track it holds (the route's own
+/// points over `from`..`to`); `a` and `b` its ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shunt {
     pub from: f32,
     pub to: f32,
     pub a: Vec2,
     pub b: Vec2,
+    #[serde(default)]
+    pub track: Vec<Vec2>,
     /// [r23-trains] Where the train waits for the shunt's track (arc): the
     /// last point before the switch at least [`SHUNT_FOUL`] off its track,
     /// so a train passing on it is never fouled by the one waiting.
@@ -128,6 +139,35 @@ pub const TURN_SECONDS: f32 = 16.0;
 /// [r23-trains] How far a shunt runs past the switch: the longest train
 /// and a margin, so any train clears the switch.
 pub const SHUNT_CLEAR: f32 = LOCO_LEN + MAX_WAGONS as f32 * (WAGON_LEN + COUPLING) + 15.0;
+
+impl Shunt {
+    /// [r41-rail] The stretch of `poly` from `from` to `to` held as one.
+    pub fn along(poly: &[Vec2], from: f32, to: f32) -> Shunt {
+        let track = sub_path(poly, from, to);
+        let (a, b) = (track[0], *track.last().expect("a path has ends"));
+        Shunt { from, to, a, b, track, wait: from - 2.0 }
+    }
+
+    /// [r41-rail] How far `p` is from the track it holds.
+    pub fn distance_to(&self, p: Vec2) -> f32 {
+        if self.track.len() < 2 {
+            return crate::geom::project_on_segment(p, self.a, self.b).1.distance(p);
+        }
+        self.track.windows(2).map(|w| crate::geom::project_on_segment(p, w[0], w[1]).1.distance(p)).fold(f32::INFINITY, f32::min)
+    }
+
+    /// [r41-rail] Points along the track it holds, no more than `step`
+    /// apart.
+    pub fn points(&self, step: f32) -> Vec<Vec2> {
+        let track: Vec<Vec2> = if self.track.len() >= 2 { self.track.clone() } else { vec![self.a, self.b] };
+        let mut out = vec![track[0]];
+        for w in track.windows(2) {
+            let k = (w[0].distance(w[1]) / step).ceil().max(1.0) as usize;
+            out.extend((1..=k).map(|j| w[0].lerp(w[1], j as f32 / k as f32)));
+        }
+        out
+    }
+}
 
 impl Train {
     pub fn car_len(&self) -> f32 {

@@ -65,7 +65,11 @@ pub const ROAD_GAP: f32 = 7.6;
 /// Connector stubs reach this far past the footprint at each end.
 pub const STUB_LEAD: f32 = 24.0;
 /// At most this many trains out at once.
-pub const MAX_TRAINS: usize = 6;
+/// [r41-rail] Twelve: with double track the passenger service runs both
+/// ways at its full headway (twice the trains out) and freight trains pass
+/// it (the freight plan's F1 step: 6 to about 12-16, the tick time measured
+/// before going further).
+pub const MAX_TRAINS: usize = 12;
 /// How close to the track a lot must come to host a station or yard.
 pub const STATION_REACH: f32 = 24.0;
 pub const STATION_COST: f32 = 25_000.0;
@@ -339,10 +343,10 @@ impl Rail {
     }
 }
 
-/// [r23-trains] Whether two shunts share track: an end of one lies on the other.
+/// [r23-trains] Whether two shunts share track: [r41-rail] a point of one
+/// lies on the other.
 fn shunts_overlap(x: &Shunt, y: &Shunt) -> bool {
-    let on = |p: Vec2, a: Vec2, b: Vec2| project_on_segment(p, a, b).1.distance(p) < 3.0;
-    on(x.a, y.a, y.b) || on(x.b, y.a, y.b) || on(y.a, x.a, x.b) || on(y.b, x.a, x.b)
+    x.points(3.0).into_iter().any(|p| y.distance_to(p) < 3.0) || y.points(3.0).into_iter().any(|p| x.distance_to(p) < 3.0)
 }
 
 /// [r23-trains] The closest point to `p` on the part of polyline `pts`
@@ -379,7 +383,7 @@ impl Rail {
     /// [r23-trains] The shunts reserved now: the train holding each and the
     /// track it holds. Other trains are held short of these.
     pub fn active_shunts(&self) -> Vec<(TrainId, Shunt)> {
-        self.trains.iter().filter_map(|(id, t)| t.turn.reserved.and_then(|i| t.turn.shunts.get(i as usize)).map(|sh| (id, *sh))).collect()
+        self.trains.iter().filter_map(|(id, t)| t.turn.reserved.and_then(|i| t.turn.shunts.get(i as usize)).map(|sh| (id, sh.clone()))).collect()
     }
 
     /// [r23-trains] The block reservation of shunts, once a tick before the
@@ -404,14 +408,14 @@ impl Rail {
             }
             let t = &self.trains[id];
             let Some(i) = next.filter(|_| t.turn.reserved.is_none()) else { continue };
-            let sh = t.turn.shunts[i];
+            let sh = t.turn.shunts[i].clone();
             // Already into it (it could not stop short): it has it.
             let into = t.s >= sh.from - 1.0;
             let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
             if !into && (!asking || waiting) {
                 continue;
             }
-            let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, sh.a, sh.b));
+            let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, &sh));
             let free = !self.trains.iter().any(|(o, ot)| o != id && ot.turn.reserved.and_then(|j| ot.turn.shunts.get(j as usize)).is_some_and(|x| shunts_overlap(x, &sh)));
             if into || clear && free {
                 self.trains[id].turn.reserved = Some(i as u8);
@@ -427,11 +431,11 @@ impl Rail {
     /// held there: the shunt was reserved with it clear, so it is leaving).
     pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
         let me = self.trains.get(id)?;
-        if self.train_on_track(id, sh.a, sh.b) || self.leads_on_approach(id, by, sh) {
+        if self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
             return None;
         }
         let (lo, hi) = (me.s, me.s + 2000.0);
-        let near = [sh.a, sh.b].into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
+        let near = sh.points(4.0).into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
         if me.s >= near - 1.0 {
             return None;
         }
@@ -466,13 +470,13 @@ impl Rail {
     }
 
     /// [r23-trains] Whether any part of train `id` stands on the track
-    /// between `a` and `b` (within 3 m of it).
-    pub fn train_on_track(&self, id: TrainId, a: Vec2, b: Vec2) -> bool {
+    /// `sh` holds (within 3 m of it).
+    pub fn train_on_track(&self, id: TrainId, sh: &Shunt) -> bool {
         let Some(t) = self.trains.get(id) else { return false };
-        let n = (t.length() / 8.0).ceil() as usize + 1;
+        let n = (t.length() / 4.0).ceil() as usize + 1;
         (0..=n).any(|k| {
             let p = point_along(&t.poly, t.s - t.length() * k as f32 / n as f32).0;
-            crate::geom::project_on_segment(p, a, b).1.distance(p) < 3.0
+            sh.distance_to(p) < 3.0
         })
     }
 }

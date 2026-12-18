@@ -47,8 +47,22 @@ pub const STOP_BACK: f32 = 3.2;
 /// From the stop line towards the track to the barrier's pivot, metres.
 pub const BARRIER_IN: f32 = 1.2;
 /// Half the width of the band walkers and riders keep off while the
-/// crossing is closed, across the track.
-pub const WALK_BAND: f32 = RAIL_HALF_WIDTH + 0.8;
+/// crossing is closed, across a single track. [r41-rail] Across any line
+/// it is the track's half width and `BAND_MARGIN` (`walk_band`).
+pub const WALK_BAND: f32 = RAIL_HALF_WIDTH + BAND_MARGIN;
+/// [r41-rail] From the track's edge to the edge of the walkers' band.
+pub const BAND_MARGIN: f32 = 0.8;
+
+/// [r41-rail] Half the width of the track at `node`: the widest rail
+/// piece there (a double-track line's both tracks).
+pub fn rail_half_at(roads: &RoadNetwork, node: NodeId) -> f32 {
+    roads.node(node).segments.iter().map(|&s| roads.segment(s)).filter(|s| s.alive && s.is_rail()).map(|s| s.half_width()).fold(RAIL_HALF_WIDTH, f32::max)
+}
+
+/// [r41-rail] The band walkers keep off at the crossing at `node`.
+pub fn walk_band(roads: &RoadNetwork, node: NodeId) -> f32 {
+    rail_half_at(roads, node) + BAND_MARGIN
+}
 /// A train held at a block signal is assumed to stand this much longer
 /// (seconds): a held train near a crossing does not keep it shut.
 pub const HELD_EXTRA: f32 = 20.0;
@@ -178,6 +192,9 @@ pub struct LevelCrossing {
     /// Half the length of the box along the track: how far either side of
     /// the centre the crossing reaches (the streets and their pavements).
     pub reach: f32,
+    /// [r41-rail] Half the width of the band walkers keep off across the
+    /// track (`walk_band`): both tracks of a double line.
+    pub band: f32,
     pub phase: CrossingPhase,
     /// Seconds into the phase (Warning), or since the last train cleared
     /// (Closed).
@@ -243,6 +260,7 @@ impl Default for LevelCrossing {
             arms: Vec::new(),
             lanes: 0,
             reach: 0.0,
+            band: WALK_BAND,
             phase: CrossingPhase::Open,
             timer: 0.0,
             arm: 0.0,
@@ -426,14 +444,15 @@ impl LevelCrossing {
         let to = |p: Vec2| ((p - self.pos).dot(self.rail_dir), (p - self.pos).dot(n));
         let (au, av) = to(a);
         let (bu, bv) = to(b);
-        let inside = |u: f32, v: f32| u.abs() <= self.reach && v.abs() <= WALK_BAND;
+        let band = self.band;
+        let inside = |u: f32, v: f32| u.abs() <= self.reach && v.abs() <= band;
         if inside(au, av) {
             return None;
         }
         // Clip against the box (Liang-Barsky).
         let (du, dv) = (bu - au, bv - av);
         let (mut t0, mut t1) = (0.0f32, 1.0f32);
-        for (p, q) in [(-du, au + self.reach), (du, self.reach - au), (-dv, av + WALK_BAND), (dv, WALK_BAND - av)] {
+        for (p, q) in [(-du, au + self.reach), (du, self.reach - au), (-dv, av + band), (dv, band - av)] {
             if p.abs() < 1e-6 {
                 if q < 0.0 {
                     return None;
@@ -479,9 +498,9 @@ impl LevelCrossings {
         let mut list = find(roads);
         for c in &mut list {
             if let Some(o) = old.iter().filter(|o| o.pos.distance(c.pos) < 3.0).min_by(|a, b| a.pos.distance(c.pos).total_cmp(&b.pos.distance(c.pos))) {
-                let geo = (c.node, c.pos, c.rail_dir, c.guard, std::mem::take(&mut c.arms), c.lanes, c.reach);
+                let geo = (c.node, c.pos, c.rail_dir, c.guard, std::mem::take(&mut c.arms), c.lanes, c.reach, c.band);
                 *c = o.clone();
-                (c.node, c.pos, c.rail_dir, c.guard, c.arms, c.lanes, c.reach) = geo;
+                (c.node, c.pos, c.rail_dir, c.guard, c.arms, c.lanes, c.reach, c.band) = geo;
             }
         }
         self.list = list;
@@ -509,10 +528,10 @@ pub(crate) fn rail_dir_at(roads: &RoadNetwork, node: NodeId) -> Option<Vec2> {
 
 /// Distance from the centre of a crossing along an arm leaving it at
 /// `away` (half-width `hw`) to its stop line, with the track along `rail`.
-fn stop_distance(away: Vec2, rail: Vec2, hw: f32) -> f32 {
+fn stop_distance(away: Vec2, rail: Vec2, hw: f32, rail_half: f32) -> f32 {
     let sin = away.perp_dot(rail).abs().max(0.35);
     let cos = away.dot(rail).abs();
-    (RAIL_HALF_WIDTH + STOP_BACK + hw * cos) / sin
+    (rail_half + STOP_BACK + hw * cos) / sin
 }
 
 /// How far from a level crossing's centre the lanes of its streets end
@@ -523,7 +542,7 @@ pub fn stop_radius(roads: &RoadNetwork, node: NodeId) -> Option<f32> {
     let rail = rail_dir_at(roads, node)?;
     roads
         .streets_at(node)
-        .map(|s| stop_distance(away_from(roads, node, s), rail, roads.segment(s).half_width()))
+        .map(|s| stop_distance(away_from(roads, node, s), rail, roads.segment(s).half_width(), rail_half_at(roads, node)))
         .reduce(f32::max)
 }
 
@@ -547,6 +566,7 @@ pub fn at(roads: &RoadNetwork, node: NodeId) -> Option<LevelCrossing> {
     }
     let rail = rail_dir_at(roads, node)?;
     let streets = ways.iter().any(|&s| roads.segment(s).is_street());
+    let (rail_half, band) = (rail_half_at(roads, node), walk_band(roads, node));
     let mut arms = Vec::new();
     let mut lanes = 0u8;
     let mut reach = 0.0f32;
@@ -562,9 +582,9 @@ pub fn at(roads: &RoadNetwork, node: NodeId) -> Option<LevelCrossing> {
         let (lanes_in, lanes_out) = if path { (0, 0) } else if s.b == node { (s.lanes_fwd, s.lanes_bwd) } else { (s.lanes_bwd, s.lanes_fwd) };
         lanes = lanes.max(s.lanes());
         let sin = away.perp_dot(rail).abs().max(0.35);
-        let stop = if path { (WALK_BAND + 1.2 + hw * away.dot(rail).abs()) / sin } else { stop_distance(away, rail, hw) };
+        let stop = if path { (band + 1.2 + hw * away.dot(rail).abs()) / sin } else { stop_distance(away, rail, hw, rail_half) };
         let side = if path { hw + 1.5 } else { hw + SIDEWALK + 0.5 };
-        reach = reach.max(side / sin + WALK_BAND * away.dot(rail).abs() / sin);
+        reach = reach.max(side / sin + band * away.dot(rail).abs() / sin);
         arms.push(CrossingArm { segment: sid.0, away, lanes_in, lanes_out, half_width: hw, stop, path });
     }
     if arms.is_empty() {
@@ -577,7 +597,7 @@ pub fn at(roads: &RoadNetwork, node: NodeId) -> Option<LevelCrossing> {
     } else {
         CrossingGuard::Lights
     };
-    Some(LevelCrossing { node, pos: n.pos, rail_dir: rail, guard, arms, lanes, reach: reach.max(PATH_HALF_WIDTH + 1.5), ..Default::default() })
+    Some(LevelCrossing { node, pos: n.pos, rail_dir: rail, guard, arms, lanes, reach: reach.max(PATH_HALF_WIDTH + 1.5), band, ..Default::default() })
 }
 
 #[cfg(test)]

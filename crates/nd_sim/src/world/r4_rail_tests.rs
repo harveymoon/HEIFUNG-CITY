@@ -9,7 +9,7 @@ use crate::rail::{Lift, Train, TrainKind, TRUNK_Y};
 use crate::world::test_util::tick;
 
 fn train(kind: TrainKind, cars: u8, poly: Vec<Vec2>, s: f32, speed: f32) -> Train {
-    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
+    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default(), westbound: false }
 }
 
 /// (K50) A passenger train running up behind a freight train standing on
@@ -182,6 +182,19 @@ fn spur_yard_town(east: bool) -> (World, BuildingId) {
     (w, yard)
 }
 
+/// Every train's state, for a failing assertion's message.
+pub(super) fn dump_trains(w: &World) -> String {
+    w.rail
+        .trains
+        .iter()
+        .map(|(i, o)| {
+            let sh: Vec<String> = o.turn.shunts.iter().map(|x| format!("{:.0}..{:.0} wait {:.0}", x.from, x.to, x.wait)).collect();
+            format!("{i:?} {:?} west {} s {:.0}/{:.0} head {:.0?} v {:.1} held {} state {:?} hold {:?} branch {:?} reserved {:?} next {:?} claims_branch {} busy {} shunts [{}] stops {:?} next_stop {}", o.kind, o.westbound, o.s, o.total(), o.head(), o.v, o.held, w.rail.state(i), o.hold_point(), o.branch, o.turn.reserved, o.next_shunt(), o.claims_branch(), w.rail.branch_busy_for(i), sh.join(", "), o.stops.iter().map(|x| x.1.round()).collect::<Vec<_>>(), o.next_stop)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// [r23-trains] Vehicles of a train that are not neighbours yet stand
 /// within a few metres of each other: the train running through itself.
 /// Vehicles still off the start of the route (entering) are left out.
@@ -215,7 +228,7 @@ fn vehicle_span(t: &Train, k: usize) -> Option<(Vec2, Vec2)> {
 /// [r23-trains] (second review) Two trains run into each other: a vehicle
 /// of one within 1.5 m of the centre line of a vehicle of the other.
 /// Returns the vehicles and how close they came.
-fn trains_overlap(a: &Train, b: &Train) -> Option<(usize, usize, f32)> {
+pub(super) fn trains_overlap(a: &Train, b: &Train) -> Option<(usize, usize, f32)> {
     let va: Vec<_> = (0..=a.cars as usize).filter_map(|k| vehicle_span(a, k).map(|v| (k, v))).collect();
     let vb: Vec<_> = (0..=b.cars as usize).filter_map(|k| vehicle_span(b, k).map(|v| (k, v))).collect();
     let mut worst: Option<(usize, usize, f32)> = None;
@@ -297,7 +310,7 @@ fn a_train_on_the_shunt_track_when_a_shunt_comes_up_is_never_deadlocked() {
             w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 300.0, price: 10.0 }, since: 0 });
             assert!(w.spawn_train(TrainKind::Freight, &[yard]));
             let fid = w.rail.trains.keys().next().unwrap();
-            let sh = w.rail.trains[fid].turn.shunts[0];
+            let sh = w.rail.trains[fid].turn.shunts[0].clone();
             let mut pid = None;
             for _ in 0..6000 {
                 if pid.is_none() {
@@ -322,7 +335,7 @@ fn a_train_on_the_shunt_track_when_a_shunt_comes_up_is_never_deadlocked() {
                     }
                 }
             }
-            let p = pid.expect("the shunt came up");
+            let p = pid.unwrap_or_else(|| panic!("east {east} from_b {from_b}: the shunt came up; shunt {:.0}..{:.0} wait {:.0}\n{}", sh.from, sh.to, sh.wait, dump_trains(&w)));
             let state = |id| w.rail.trains.get(id).map(|t: &Train| (t.s, t.held, t.v, t.turn.made, t.turn.reserved));
             assert!(!w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p), "east {east} from_b {from_b}: both trains left town: freight {:?} passenger {:?}", state(fid), state(p));
         }
@@ -380,7 +393,7 @@ fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
             if let Some(p) = pid {
                 assert!(!w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p), "east {east} extra {extra}: both trains left town");
             } else {
-                assert!(east, "west: the repro's set-up (a leader on the freight's approach) happens");
+                assert!(east, "west extra {extra}: the repro's set-up (a leader on the freight's approach) happens\n{}", dump_trains(&w));
             }
         }
     }
@@ -405,10 +418,12 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
             if w.rail.trains.len() < rail::MAX_TRAINS {
                 if minute % 110 == 0 {
                     w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 100.0 + (minute % 7) as f32 * 30.0, price: 10.0 }, since: minute as u64 });
-                    freights += w.spawn_train(TrainKind::Freight, &[yard]) as u32;
+                    // [r41-rail] Both ways in turn: a westbound train
+                    // crosses over from the far track to the branch.
+                    freights += w.spawn_train_way(TrainKind::Freight, &[yard], freights % 2 == 1) as u32;
                 } else if minute % 45 == 0 {
                     let to = if minute % 90 == 0 { halt } else { station };
-                    passengers += w.spawn_train(TrainKind::Passenger, &[to]) as u32;
+                    passengers += w.spawn_train_way(TrainKind::Passenger, &[to], (minute / 45) % 4 >= 2) as u32;
                 }
             }
             tick(&mut w, 1);
@@ -429,7 +444,7 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                 if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 {
                     let n = stood.entry(id).or_insert(0);
                     *n += 1;
-                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains {:?}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), w.rail.trains.iter().map(|(i, o)| (i, o.kind, o.s.round(), o.v, o.held)).collect::<Vec<_>>());
+                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), dump_trains(&w));
                 } else {
                     stood.remove(&id);
                 }

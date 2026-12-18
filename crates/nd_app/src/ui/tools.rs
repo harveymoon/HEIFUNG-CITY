@@ -269,6 +269,18 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
     if tools.kind != RoadKind::Rail {
         hint(ui, help::ROAD_HILLS);
     }
+    // [r41-rail] Double track by default; single track for a quiet branch.
+    if tools.kind == RoadKind::Rail {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Tracks").small().strong());
+            if ui.selectable_label(!tools.single_track, "Double track").on_hover_text("Two tracks 4 m apart, one each way: trains both ways pass without waiting (main lines)").clicked() {
+                tools.single_track = false;
+            }
+            if ui.selectable_label(tools.single_track, "Single track").on_hover_text("One track for both ways: a quiet branch line, trains to and from it taking turns").clicked() {
+                tools.single_track = true;
+            }
+        });
+    }
     match tools.kind {
         RoadKind::Path => hint(ui, help::ROAD_PATH),
         RoadKind::Rail => hint(ui, help::ROAD_RAIL),

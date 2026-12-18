@@ -1,0 +1,158 @@
+//! [r41-rail] Double track: the main line has a track each way, trains run
+//! both ways on it at once, riders go back the way they came, level
+//! crossings span both tracks, and an older save's single track is doubled
+//! in place when it loads.
+
+use super::r4_rail_tests::{dump_trains, trains_overlap};
+use super::*;
+use crate::rail::{TrainKind, TRUNK_Y};
+use crate::world::test_util::tick;
+
+/// The test town's trunk with a station at each end of the town, by it.
+fn trunk_town() -> (World, BuildingId, BuildingId) {
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 1_000_000.0;
+    let a = w.place_rail_facility(RailFacility::Station, Vec2::new(-400.0, TRUNK_Y + 18.0)).expect("a station by the trunk");
+    let b = w.place_rail_facility(RailFacility::Station, Vec2::new(500.0, TRUNK_Y + 18.0)).expect("another station by the trunk");
+    tick(&mut w, 2);
+    (w, a, b)
+}
+
+/// The trunk's pieces, and how many tracks each has.
+fn trunk_tracks(w: &World) -> Vec<u8> {
+    w.roads.segments.iter().filter(|s| s.alive && s.is_rail()).filter(|s| w.on_trunk(w.roads.node(s.a).pos) && w.on_trunk(w.roads.node(s.b).pos)).map(|s| s.tracks()).collect()
+}
+
+/// A new city's main line is double, and a train each way runs on its own
+/// track: 2 m off the line's centre, on opposite sides (4 m apart), with
+/// the westbound train's stops in the order it reaches them.
+#[test]
+fn the_main_line_is_double_and_each_way_has_its_own_track() {
+    let (mut w, a, b) = trunk_town();
+    let tracks = trunk_tracks(&w);
+    assert!(!tracks.is_empty() && tracks.iter().all(|&t| t == 2), "every trunk piece is double: {tracks:?}");
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], false));
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], true));
+    let ids: Vec<_> = w.rail.trains.keys().collect();
+    let side = |id| {
+        let t = &w.rail.trains[id];
+        // Away from the stations (a station without a far platform takes
+        // its trains onto the near track).
+        let ys: Vec<f32> = (0..(t.total() / 10.0) as usize).map(|k| rail::point_along(&t.poly, k as f32 * 10.0).0).filter(|p| p.x > 0.0 && p.x < 200.0).map(|p| p.y - TRUNK_Y).collect();
+        assert!(!ys.is_empty());
+        for y in &ys {
+            assert!((y.abs() - rail::TRACK_OFFSET).abs() < 0.3, "{:?} train {id:?} runs {y:.2} m off the centre", t.westbound);
+        }
+        ys[0].signum()
+    };
+    let (e, wb) = if w.rail.trains[ids[0]].westbound { (ids[1], ids[0]) } else { (ids[0], ids[1]) };
+    assert_ne!(side(e), side(wb), "the two ways run on opposite tracks");
+    let west = &w.rail.trains[wb];
+    assert_eq!(west.stops.iter().map(|s| s.0).collect::<Vec<_>>(), vec![b, a], "westbound: the east station first");
+    assert!(west.stops.windows(2).all(|p| p[0].1 < p[1].1));
+    // Both run through town and leave without meeting.
+    for _ in 0..400 {
+        tick(&mut w, 1);
+        if let (Some(x), Some(y)) = (w.rail.trains.get(e), w.rail.trains.get(wb)) {
+            assert!(trains_overlap(x, y).is_none(), "the two trains meet\n{}", dump_trains(&w));
+        }
+        if w.rail.trains.is_empty() {
+            break;
+        }
+    }
+    assert!(w.rail.trains.is_empty(), "both left town\n{}", dump_trains(&w));
+}
+
+/// [r41-rail] (plan F1) Up to twelve trains at once (six before: a train
+/// each way per departure needs twice the room), and the timetable fills
+/// it with trains both ways.
+#[test]
+fn more_than_six_trains_run_at_once_both_ways() {
+    assert_eq!(rail::MAX_TRAINS, 12);
+    let (mut w, a, b) = trunk_town();
+    let mut added = 0;
+    for k in 0..10 {
+        added += w.spawn_train_way(TrainKind::Passenger, &[a, b], k % 2 == 1) as usize;
+        tick(&mut w, 2);
+    }
+    assert_eq!(added, 10);
+    assert!(w.rail.trains.len() > 6, "{} trains out at once", w.rail.trains.len());
+    // The timetable: a day's departures run both ways, never more than
+    // MAX_TRAINS at once.
+    w.rail.trains.clear();
+    let (mut east, mut west, mut most) = (0usize, 0usize, 0usize);
+    let mut seen: Vec<rail::TrainId> = Vec::new();
+    for _ in 0..1440 {
+        tick(&mut w, 1);
+        most = most.max(w.rail.trains.len());
+        assert!(w.rail.trains.len() <= rail::MAX_TRAINS);
+        for (id, t) in &w.rail.trains {
+            if !seen.contains(&id) {
+                seen.push(id);
+                if t.westbound { west += 1 } else { east += 1 }
+            }
+        }
+        let all: Vec<_> = w.rail.trains.iter().collect();
+        for (i, (x, tx)) in all.iter().enumerate() {
+            for (y, ty) in &all[i + 1..] {
+                assert!(trains_overlap(tx, ty).is_none(), "trains {x:?} and {y:?} meet\n{}", dump_trains(&w));
+            }
+        }
+    }
+    assert!(east >= 5 && west >= 5 && east.abs_diff(west) <= 1, "a day's passenger trains each way: east {east} west {west}");
+    eprintln!("a day: {east} east, {west} west, at most {most} out at once");
+}
+
+/// [r41-rail] A level crossing over the double line closes across both
+/// tracks: its band (walkers and the stop lines kept off) is a track's
+/// spacing wider than over a single track.
+#[test]
+fn a_level_crossing_over_the_double_line_spans_both_tracks() {
+    let (mut w, _, _) = trunk_town();
+    w.add_road(&[Vec2::new(150.0, TRUNK_Y - 120.0), Vec2::new(150.0, TRUNK_Y + 120.0)], 1, 1);
+    w.add_rail(&[Vec2::new(-600.0, TRUNK_Y + 300.0), Vec2::new(-200.0, TRUNK_Y + 300.0)]);
+    w.add_road(&[Vec2::new(-400.0, TRUNK_Y + 200.0), Vec2::new(-400.0, TRUNK_Y + 400.0)], 1, 1);
+    let band = |w: &World, p: Vec2| {
+        let n = w.roads.node_near(p, 3.0).expect("a crossing node");
+        crate::level_crossing::at(&w.roads, n).expect("a level crossing").band
+    };
+    let (double, single) = (band(&w, Vec2::new(150.0, TRUNK_Y)), band(&w, Vec2::new(-400.0, TRUNK_Y + 300.0)));
+    assert!((single - crate::level_crossing::WALK_BAND).abs() < 0.01, "single track: {single}");
+    assert!(double >= single + 0.9, "double track {double} against single {single}");
+}
+
+/// [r41-rail] An older save's single-track main line is doubled in place
+/// when it loads (migration 29): the same buildings and lots, its stations
+/// still on the railway, and trains both ways on it after.
+#[test]
+fn an_old_saves_single_main_line_is_doubled_in_place_on_load() {
+    let (mut w, a, b) = trunk_town();
+    w.add_road(&[Vec2::new(150.0, TRUNK_Y - 120.0), Vec2::new(150.0, TRUNK_Y + 120.0)], 1, 1);
+    let ids: Vec<GestureId> = w.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Rail, .. })).map(|(id, _)| *id).collect();
+    for id in &ids {
+        if let Some(Gesture::Road { lanes_fwd, lanes_bwd, .. }) = w.master.gestures.get_mut(id) {
+            (*lanes_fwd, *lanes_bwd) = (0, 0);
+        }
+    }
+    w.relay_roads_after_load();
+    w.refresh_rail_links();
+    tick(&mut w, 2);
+    assert!(trunk_tracks(&w).iter().all(|&t| t == 1), "the old single track");
+    let (buildings, lots) = (w.buildings.len(), w.lots.values().filter(|l| l.usable()).count());
+    let ron = w.to_ron().unwrap();
+    let mut lines: Vec<String> = ron.lines().map(String::from).collect();
+    let ver = lines.iter().position(|l| l.trim_start().starts_with("version: ")).unwrap();
+    lines[ver] = "    version: 28,".into();
+    let mut old = World::from_ron(&lines.join("\n")).expect("a round-40 save loads");
+    assert!(old.load_report.as_ref().unwrap().migrations.contains(&"main line doubled in place"), "{:?}", old.load_report);
+    let tracks = trunk_tracks(&old);
+    assert!(!tracks.is_empty() && tracks.iter().all(|&t| t == 2), "doubled: {tracks:?}");
+    assert_eq!(old.buildings.len(), buildings, "no building lost");
+    assert_eq!(old.lots.values().filter(|l| l.usable()).count(), lots, "no lot lost");
+    for s in [a, b] {
+        let l = old.buildings[s].rail.as_ref().unwrap();
+        assert!(l.works() && l.double, "station still on the (double) railway: {l:?}");
+    }
+    assert!(old.level_crossings.list.is_empty() || old.level_crossings.list.iter().all(|c| c.band > crate::level_crossing::WALK_BAND + 0.9));
+    assert!(old.spawn_train_way(TrainKind::Passenger, &[a, b], true), "a westbound train runs on it");
+}

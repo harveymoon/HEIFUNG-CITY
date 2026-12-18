@@ -1,0 +1,121 @@
+//! [r41-rail] One game day of a city's railway, before and after double
+//! track: passenger runs and freight trains each way, train riders, rail
+//! imports against rail orders sent by road, level crossing closures (the
+//! longest), trains held (the longest), population, treasury and tick time.
+//! Written so it builds on main too (no fields only this branch has).
+//!
+//! cargo run --profile fast -p nd_sim --features probes --example r41_rail_day -- [--hours N] <save.ron>...
+
+use nd_minds::{HybridMind, MockBackend};
+use nd_sim::rail::{TrainId, TrainKind};
+use nd_sim::{MindProvider, World};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+fn main() {
+    let mut hours: u64 = 24;
+    let mut layout = false;
+    let mut cities: Vec<String> = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--layout" => layout = true,
+            "--hours" => hours = args.next().and_then(|v| v.parse().ok()).expect("--hours N"),
+            _ => cities.push(a),
+        }
+    }
+    for city in &cities {
+        let mut minds: Box<dyn MindProvider> = Box::new(HybridMind::new(Box::new(MockBackend::default())));
+        let mut w = World::read_save(city).unwrap_or_else(|e| panic!("{city}: {e}"));
+        let tracks = w.roads.segments.iter().filter(|s| s.alive && s.is_rail()).fold(BTreeMap::new(), |mut m, s| {
+            *m.entry(s.lanes_fwd + s.lanes_bwd).or_insert(0u32) += 1;
+            m
+        });
+        if layout {
+            for (_, b) in w.buildings.iter() {
+                let Some(l) = &b.rail else { continue };
+                let seg = w.roads.try_segment(l.segment);
+                let trunk = seg.is_some_and(|s| w.on_trunk(w.roads.node(s.a).pos) && w.on_trunk(w.roads.node(s.b).pos));
+                println!("  facility {:?} {:?} centre ({:.0},{:.0}) on trunk {} works {}", l.kind, b.name, l.centre().x, l.centre().y, trunk, l.works());
+            }
+            for c in &w.level_crossings.list {
+                println!("  crossing ({:.0},{:.0}) on trunk {} guard {:?}", c.pos.x, c.pos.y, w.on_trunk(c.pos), c.guard);
+            }
+            let (mut trunk_m, mut other_m) = (0.0f32, 0.0f32);
+            for s in w.roads.segments.iter().filter(|s| s.alive && s.is_rail()) {
+                let (a, b) = (w.roads.node(s.a).pos, w.roads.node(s.b).pos);
+                if w.on_trunk(a) && w.on_trunk(b) { trunk_m += a.distance(b) } else { other_m += a.distance(b) }
+            }
+            println!("  rail metres: trunk {trunk_m:.0} other {other_m:.0}, bridges {}", w.roads.segments.iter().filter(|s| s.alive && s.is_rail() && s.bridge).count());
+        }
+        let pop0 = w.citizens.len();
+        let treasury0 = w.economy.treasury;
+        let mut seen: BTreeSet<TrainId> = w.rail.trains.keys().collect();
+        // (kind, east) -> count
+        let mut runs: BTreeMap<(&str, &str), u32> = BTreeMap::new();
+        let (mut riders, mut last_riders) = (0u32, w.rail.stats.riders_today);
+        let (mut rail_in, mut last_in) = (0.0f32, w.rail.stats.freight_in_today);
+        let mut ordered = 0.0f32;
+        let mut by_road = 0.0f32;
+        let closures0: u32 = w.level_crossings.list.iter().map(|c| c.closures).sum();
+        let held0: u32 = w.level_crossings.list.iter().map(|c| c.trains_held).sum();
+        let mut longest_closure = 0.0f32;
+        let mut held_for: BTreeMap<TrainId, u32> = BTreeMap::new();
+        let mut longest_held = 0u32;
+        let mut most_trains = 0usize;
+        let mut times: Vec<f64> = Vec::new();
+        let key = |o: &nd_sim::rail::RailOrder| (o.since, o.cargo.amount.to_bits(), o.cargo.to);
+        for _ in 0..hours * 60 {
+            let before: BTreeMap<_, f32> = w.rail.orders.iter().map(|o| (key(o), o.cargo.amount)).collect();
+            let t = Instant::now();
+            w.tick(&mut *minds);
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+            w.drain_events();
+            let after: BTreeSet<_> = w.rail.orders.iter().map(key).collect();
+            ordered += w.rail.orders.iter().filter(|o| !before.contains_key(&key(o))).map(|o| o.cargo.amount).sum::<f32>();
+            let mut loaded = 0.0f32;
+            for (id, t) in &w.rail.trains {
+                if seen.insert(id) {
+                    let east = t.poly.first().map(|p| p.x).unwrap_or(0.0) <= t.poly.last().map(|p| p.x).unwrap_or(0.0);
+                    let kind = if t.kind == TrainKind::Passenger { "passenger" } else { "freight" };
+                    *runs.entry((kind, if east { "east" } else { "west" })).or_insert(0) += 1;
+                    loaded += t.cargo.iter().map(|c| c.amount).sum::<f32>();
+                }
+            }
+            let gone: f32 = before.iter().filter(|(k, _)| !after.contains(k)).map(|(_, a)| *a).sum();
+            by_road += (gone - loaded).max(0.0);
+            let r = w.rail.stats.riders_today;
+            riders += if r >= last_riders { r - last_riders } else { r };
+            last_riders = r;
+            let f = w.rail.stats.freight_in_today;
+            rail_in += if f >= last_in { f - last_in } else { f };
+            last_in = f;
+            for c in &w.level_crossings.list {
+                longest_closure = longest_closure.max(c.closure_seconds);
+            }
+            most_trains = most_trains.max(w.rail.trains.len());
+            for (id, t) in &w.rail.trains {
+                let h = held_for.entry(id).or_insert(0);
+                if t.held {
+                    *h += 1;
+                    longest_held = longest_held.max(*h);
+                } else {
+                    *h = 0;
+                }
+            }
+        }
+        let closures: u32 = w.level_crossings.list.iter().map(|c| c.closures).sum::<u32>() - closures0;
+        let held: u32 = w.level_crossings.list.iter().map(|c| c.trains_held).sum::<u32>() - held0;
+        let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
+        let mut s = times.clone();
+        s.sort_by(f64::total_cmp);
+        let p95 = s.get((s.len().max(1) - 1) * 95 / 100).copied().unwrap_or(0.0);
+        let get = |k: &str, d: &str| runs.get(&(k, d)).copied().unwrap_or(0);
+        println!("{city}: rail pieces by tracks {tracks:?}, crossings {}", w.level_crossings.list.len());
+        println!(
+            "  passenger runs east {} west {} | freight east {} west {} | riders {} | rail imports in {:.0} u, ordered {:.0} u, rail orders sent by road {:.0} u | crossing closures {} longest {:.0} s, trains held at crossings {} | longest held train {} min | most trains out {} | routes refused {}",
+            get("passenger", "east"), get("passenger", "west"), get("freight", "east"), get("freight", "west"), riders, rail_in, ordered, by_road, closures, longest_closure, held, longest_held, most_trains, w.rail.stats.routes_refused
+        );
+        println!("  pop {} -> {} | treasury {:.0} -> {:.0} | tick mean {mean:.2} ms p95 {p95:.1}", pop0, w.citizens.len(), treasury0, w.economy.treasury);
+    }
+}
