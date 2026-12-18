@@ -171,6 +171,20 @@ fn main() {
             let secs = (t - since) as f32 * 60.0;
             if secs > LIMIT_S && max_train <= LIMIT_S {
                 long_holds += 1;
+                // What holds it: the crossings near its head.
+                if let Some((tid, tr)) = w.rail.trains.iter().find(|(x, _)| format!("{x:?}") == id) {
+                    let head = tr.head();
+                    println!(
+                        "day {} {} train {tid:?} {:?} held {secs:.0} s at ({:.0},{:.0}) s {:.0} v {:.1} held-flag {} dwell {:.0} next_stop {} of {} length {:.0}",
+                        w.clock.day() + 1, w.clock.format_hhmm(), tr.kind, head.x, head.y, tr.s, tr.v, tr.held, tr.dwell, tr.next_stop, tr.stops.len(), tr.length()
+                    );
+                    for (k, c) in w.level_crossings().iter().enumerate() {
+                        if c.pos.distance(head) < 60.0 {
+                            println!("    crossing {k} phase {} eta {:?} occupied {} closure {:.0}", c.phase.label(), c.eta, c.occupied, c.closure_seconds);
+                            dump(&w, k);
+                        }
+                    }
+                }
             }
             max_train = max_train.max(secs);
         }
