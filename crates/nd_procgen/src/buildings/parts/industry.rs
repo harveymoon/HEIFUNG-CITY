@@ -68,9 +68,9 @@ pub fn dock_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32,
     if dock.shelter {
         // A brush shelter: a padded head and two side pads round the opening.
         g.lod(Lod::Mid, |g| {
-            face.bx(g, f, Matte, t, y0 + h + 0.33, 0.31, Vec3::new(w + 1.0, 0.66, 0.62), RUBBER);
+            face.bx(g, f, Matte, t, y0 + h + 0.33, 0.323, Vec3::new(w + 1.0, 0.66, 0.6), RUBBER);
             for s in [-1.0f32, 1.0] {
-                face.bx(g, f, Matte, t + s * (w * 0.5 + 0.26), y0 + h * 0.5, 0.29, Vec3::new(0.48, h, 0.58), mul(RUBBER, 1.3));
+                face.bx(g, f, Matte, t + s * (w * 0.5 + 0.26), y0 + h * 0.5, 0.301, Vec3::new(0.48, h, 0.56), mul(RUBBER, 1.3));
             }
             // A yellow-and-black hazard strip down the pads' faces.
             for s in [-1.0f32, 1.0] {
@@ -270,7 +270,9 @@ pub fn streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, n: i32, s: Su
         let t = (a - 0.5) * (face.len - 0.8);
         let w = 0.18 + 0.9 * b;
         let len = (1.2 + 3.5 * h01(c, salt, k0 + 3 * i as u64 + 2)).min(y_top - 0.3);
-        let p = face.at(t, 0.0089 + 0.0009 * (i % 9) as f32);
+        // Close to the wall (2.1 / 2.9 mm), under the laps (3.9 / 4.7 mm),
+        // sheets, bands, sills and plates the styles put farther out.
+        let p = face.at(t, 0.0021 + 0.0008 * (i % 2) as f32);
         let centre = f.at2(p, y_top - len * 0.5);
         super::plant::streak_decal(g.part(s), centre, along, w, len, out, head, color);
     }
@@ -454,7 +456,7 @@ pub fn tank_ladder(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y0: f32, y1: f32,
         }
         // The hand rail and knee rail round the top, on posts.
         for (yy, th) in [(y1 + 1.05, 0.05f32), (y1 + 0.55, 0.035)] {
-            g.part(Matte).cylinder(wc, r + 0.02, r + 0.02, yy - th, yy, 14, rgba(color));
+            g.part(Matte).cylinder_capped(wc, r + 0.02, r + 0.02, yy - th, yy, 14, false, false, rgba(color));
         }
         for i in 0..7 {
             let a = i as f32 * std::f32::consts::TAU / 7.0;
@@ -551,7 +553,11 @@ pub fn gatehouse(g: &mut Geometry, c: &Ctx, face: &Face, p: Vec2, arm: f32, wall
     extrude(g, f, Metal, &offset_poly(&house, -0.3), 2.9, 3.1, mul(wall, 0.7));
     // The window band toward the road and down one side, lit inside.
     let hf = c.front_face(&house);
-    window_light(g, c, |g| hf.decal(g, f, Glow, 0.0, 1.85, 0.021, 2.4, 1.0, [1.3, 1.15, 0.85]));
+    // A night glow, not a window light: a yard's hut is no storey of the
+    // building (the yard styles count none).
+    let from = g.get(Glow).colors.len();
+    hf.decal(g, f, Glow, 0.0, 1.85, 0.021, 2.4, 1.0, [1.3, 1.15, 0.85]);
+    mark_glow(g, from, NIGHT_MARK);
     g.lod(Lod::Mid, |g| {
         hf.decal(g, f, Matte, 0.0, 1.85, 0.034, 2.6, 0.08, CHARCOAL);
         hf.decal(g, f, Matte, 0.0, 1.3, 0.047, 2.7, 0.1, mul(wall, 0.6));
@@ -613,13 +619,13 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
     tank_dress_runs(g, c, p, r, h, s, color, salt ^ k);
     g.lod(Lod::Mid, |g| {
         // The wind girder under the top.
-        g.part(Matte).cylinder(w, r + 0.14, r + 0.14, h - 0.9, h - 0.76, 14, rgba(mul(color, 0.7)));
+        g.part(Matte).cylinder_capped(w, r + 0.14, r + 0.14, h - 0.9, h - 0.76, 14, false, false, rgba(mul(color, 0.7)));
     });
     g.lod(Lod::Near, |g| {
         // Shell course seams every ~2.4 m.
         let mut y = 2.4;
         while y < h - 1.0 {
-            g.part(Matte).cylinder(w, r + 0.006, r + 0.006, y - 0.02, y + 0.02, 14, rgba(mul(color, 0.75)));
+            g.part(Matte).cylinder_capped(w, r + 0.006, r + 0.006, y - 0.02, y + 0.02, 14, false, false, rgba(mul(color, 0.75)));
             y += 2.4;
         }
         // A valve on a pipe stub at the foot, on the yard side.
@@ -636,7 +642,8 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
             }
         }
     });
-    let steel = mix(SAFETY_YELLOW, CHARCOAL, 0.35);
+    // Galvanized steel, gone dull: the safety yellow is for the cages only.
+    let steel = mix(GALVANIZED, CHARCOAL, 0.3);
     if r >= 3.0 && h >= 5.0 {
         spiral_stair(g, c, p, r, h, facing.y.atan2(facing.x) - 0.6, steel);
     } else {
@@ -675,8 +682,8 @@ pub fn spiral_stair(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, a0: f32,
         }
         let (top, _) = at(segs, 0.85);
         g.part(Matte).beam(f.at2(top, h), f.at2(top, h + 1.0), 0.045, rgba(color));
-        // The roof rail.
-        g.part(Matte).cylinder(wc, r - 0.05, r - 0.05, h + 1.0, h + 1.05, 14, rgba(color));
+        // The roof rail: an open ring (a capped one would paint the roof).
+        g.part(Matte).cylinder_capped(wc, r - 0.05, r - 0.05, h + 1.0, h + 1.05, 14, false, false, rgba(color));
         for i in 0..7 {
             let a = i as f32 * std::f32::consts::TAU / 7.0;
             let q = p + Vec2::new(a.cos(), a.sin()) * (r - 0.05);
