@@ -538,19 +538,90 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let board = Face::new(Vec2::new(au0, mouth - 0.07), Vec2::new(au1, mouth - 0.07), Vec2::new(0.0, -1.0));
         let n = ((aw / 0.55).floor() as i32).clamp(2, 6);
         let off = (Vec2::new(mid, mouth) - board.mid()).dot(board.tangent);
+        // [r41-districts] Characters on a lit panel, not lit squares.
+        board.decal(g, f, Glow, off, y, 0.012, aw * 0.82, 0.56, mul(mix(ink, [1.0, 0.95, 0.85], 0.7), 0.8));
         for i in 0..n {
             let t = off - aw * 0.4 + (i as f32 + 0.5) * aw * 0.8 / n as f32;
-            board.decal(g, f, Glow, t, y, 0.012, aw * 0.8 / n as f32 * 0.7, 0.46, ink);
+            hk::glyph(g, c, Matte, &board, t, y, 0.016, (aw * 0.8 / n as f32 * 0.8).min(0.46), nd_sim::hash::mix(c.seed, 0x41A1 + i as u64), [0.4, 0.04, 0.04]);
         }
         for side in [-1.0f32, 1.0] {
             lantern(g, c, p3(mid + side * (aw * 0.5 - 0.35), y - 0.4, mouth + 0.3), 0.45, paper(rng), !coin(rng, 0.3 * c.wear));
         }
     }
+    alley_grit(g, c, &lane, au0, au1, va, vb, low);
     // A kitchen at the far end of a deep lot.
     if hi.y - v1 > 4.5 {
         let back = clip_box(&site, lo.x + 1.0, hi.x - 1.0, v1 + 0.8, (v1 + 4.5).min(hi.y - 0.3));
         kitchen_shed(g, c, rng, &back);
     }
+}
+
+/// [r41-districts] The alley's own grit, from its own stream: a drain
+/// channel down the middle with a grating now and then, cable bundles
+/// slung wall to wall over the lanterns, and against the walls the clutter
+/// of a working lane (wheelie bins, stacked crates and polystyrene boxes,
+/// gas bottles). Channel mid; cables, bins and crates near.
+#[allow(clippy::too_many_arguments)]
+fn alley_grit(g: &mut Geometry, c: &Ctx, lane: &[Vec2], au0: f32, au1: f32, va: f32, vb: f32, low: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let mut r = nd_sim::rng_for(c.seed, 0x41_A11E);
+    let mid = (au0 + au1) * 0.5;
+    if vb - va < 3.0 {
+        return;
+    }
+    g.lod(Lod::Mid, |g| {
+        f.flat(g, Concrete, mid, 0.05, (va + vb) * 0.5, 0.35, vb - va, 0.0, mul(pal.paving, 0.35));
+        let n = ((vb - va) / 4.0) as i32;
+        for k in 0..n {
+            f.flat(g, Metal, mid, 0.055, va + 2.0 + k as f32 * 4.0, 0.45, 0.6, 0.0, mul(pal.steel, 0.35));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        // Cables: three to five, wall to wall, at different heights.
+        for _ in 0..r.random_range(3..6) {
+            let y = r.random_range(3.2..(low - 0.5).max(3.5));
+            let (v0, v1) = (r.random_range(va..vb), r.random_range(va..vb));
+            let (a, b) = (f.at(au0 + 0.02, y, v0), f.at(au1 - 0.02, y + r.random_range(-0.4..0.4), v1));
+            g.part(Matte).wire(a, b, r.random_range(0.2..0.6), 0.03, rgba(DARK));
+        }
+        // Clutter along each wall.
+        for side in [-1.0f32, 1.0] {
+            let u = if side < 0.0 { au0 + 0.35 } else { au1 - 0.35 };
+            let mut v = va + r.random_range(0.5..2.0);
+            while v < vb - 0.6 {
+                let q = Vec2::new(u, v);
+                if !point_in_polygon(q, lane) {
+                    v += 1.5;
+                    continue;
+                }
+                match r.random_range(0..4) {
+                    0 => {
+                        // A wheelie bin, lid and all.
+                        let col = mul([[0.12, 0.3, 0.16], [0.2, 0.2, 0.22], [0.5, 0.35, 0.08]][r.random_range(0..3)], 1.0 - 0.3 * c.wear);
+                        f.bx(g, Panel, q.x, 0.5, q.y, Vec3::new(0.55, 1.0, 0.6), col);
+                        f.bx(g, Panel, q.x, 1.03, q.y, Vec3::new(0.6, 0.06, 0.66), mul(col, 0.8));
+                    }
+                    1 => {
+                        // Crates or polystyrene boxes, stacked.
+                        let foam = coin(&mut r, 0.5);
+                        let col = if foam { [0.86, 0.86, 0.84] } else { mul(pick(&mut r, &[[0.6, 0.2, 0.15], [0.2, 0.35, 0.55], [0.55, 0.45, 0.2]]), 0.9) };
+                        for k in 0..r.random_range(1..4) {
+                            f.bx(g, if foam { Plaster } else { Panel }, q.x + r.random_range(-0.05..0.05), 0.16 + k as f32 * 0.32, q.y, Vec3::new(0.55, 0.3, 0.4), col);
+                        }
+                    }
+                    2 => {
+                        // Gas bottles.
+                        for k in 0..2 {
+                            g.part(Metal).cylinder_capped(f.to_world(q.x, q.y + k as f32 * 0.36), 0.15, 0.15, 0.0, 0.9, 8, false, true, rgba([0.62, 0.12, 0.1]));
+                        }
+                    }
+                    _ => {}
+                }
+                v += r.random_range(1.2..3.0);
+            }
+        }
+    });
 }
 
 // ── stall rows ───────────────────────────────────────────────────────────────
