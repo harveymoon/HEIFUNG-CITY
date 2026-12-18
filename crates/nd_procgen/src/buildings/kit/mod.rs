@@ -140,27 +140,19 @@ pub fn dense_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
 /// faces, never reaching past the lot edge by more than a little.
 #[allow(clippy::too_many_arguments)]
 pub fn hanging_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, reach: f32, h: f32) {
-    let f = &c.frame;
     let reach = reach.min(c.reach_out(face) + 0.6);
     if reach < 0.8 {
         return;
     }
     let sc = pick(rng, &c.palette.sign_colors);
     let k = 1.0 - 0.5 * c.wear * rng.random::<f32>();
-    // Backing board perpendicular to the wall, an arm above it.
-    let side = Face::from_edge(face.at(t, 0.0), face.at(t, reach));
-    side.bx(g, f, Matte, 0.0, y, 0.0, Vec3::new(reach, h, 0.14), DARK);
-    side.bx(g, f, Matte, 0.0, y + h * 0.5 + 0.12, 0.0, Vec3::new(reach + 0.2, 0.08, 0.08), CHARCOAL);
+    // [r41-districts] Drawn as `hk::street_sign` (a lettered lightbox or neon
+    // board on a steel frame); the old cells' draws are kept, so the stream
+    // after runs as before, and they say which characters are out.
     let cells = ((reach / 0.7).floor() as i32).max(1);
-    for sf in [side, side.reversed()] {
-        for i in 0..cells {
-            if coin(rng, 0.1 + 0.3 * c.wear) {
-                continue;
-            }
-            let tt = -reach * 0.5 + (i as f32 + 0.5) * reach / cells as f32;
-            sf.decal(g, f, Glow, tt, y, 0.09, reach / cells as f32 * 0.8, h * 0.72, mul(sc, k));
-        }
-    }
+    let dead: Vec<bool> = (0..cells * 2).map(|_| coin(rng, 0.1 + 0.3 * c.wear)).collect();
+    let salt = nd_sim::hash::mix(c.seed, (t.to_bits() as u64) << 32 | y.to_bits() as u64);
+    super::hk::street_sign(g, c, face, t, y, 0.12, reach, h, sc, k, &dead, salt);
 }
 
 /// A forest of antennas, dishes, tanks and shacks on a roof: the skyline

@@ -749,3 +749,33 @@ pub fn ac_unit(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32) {
     face.bx(g, f, Metal, t, y, d, Vec3::new(0.8, 0.6, 0.35), mul(c.palette.steel, 0.9));
     face.decal(g, f, Matte, t, y, d + 0.18, 0.5, 0.5, DARK);
 }
+
+/// [r41-districts] Depth of the weathering streaks under sills: over the
+/// grime (0.02) and an AC unit's drip (0.0215), under the graffiti (0.024).
+pub const SILL_STREAK: f32 = 0.0228;
+
+/// [r41-districts] Dirt washed off a sill down the wall from its two ends,
+/// the streaks that make a facade read as old: under a sill `w` wide whose
+/// underside is at `y`, `len` long (clipped by the caller to clear the
+/// window below), on a share of the windows that grows with wear (`hash`
+/// decides, so the building's streams are untouched). Mid detail: it reads
+/// from a few blocks off. The one place for sill weathering: every style
+/// with sills calls this.
+#[allow(clippy::too_many_arguments)]
+pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, len: f32, hash: u64) {
+    let unit = |s: u32| ((hash >> s) & 0xFFFF) as f32 / 65_536.0;
+    if len < 0.25 || unit(0) > 0.15 + 0.6 * c.wear + 0.2 * c.style.grime || c.reach_out(face) < -0.3 {
+        return;
+    }
+    let len = (len * (0.45 + 0.55 * unit(16))).min(y - 0.15);
+    if len < 0.2 {
+        return;
+    }
+    let col = mul(mix(c.palette.rust_stain, [0.24, 0.25, 0.23], 0.7), 0.72);
+    g.lod(Lod::Mid, |g| {
+        for (k, side) in [(32u32, -0.5f32), (40, 0.5)] {
+            let l = len * (0.6 + 0.4 * unit(k));
+            face.decal(g, &c.frame, Matte, t + side * (w - 0.06), y - l * 0.5, SILL_STREAK, 0.1 + 0.12 * unit(k + 8), l, col);
+        }
+    });
+}
