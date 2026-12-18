@@ -975,6 +975,7 @@ impl WalkGraph {
     pub fn apply_upgrades(&mut self, rules: &[crate::junctions::CrossingRule], roads: &RoadNetwork) {
         self.forget_routes();
         use crate::junctions::CrossingUpgrade;
+        self.unbuilt_footbridges.clear();
         if rules.is_empty() {
             return;
         }
@@ -1005,13 +1006,19 @@ impl WalkGraph {
                     }
                 }
                 CrossingUpgrade::Footbridge => {
-                    self.add_footbridge(k as u32, roads);
                     // [footbridge] The bridge replaces the crosswalk under
                     // it: everyone crossing here climbs over, and nobody
                     // waits in the road. [2026-12-03] Always (Harvey: no
                     // option to keep the crosswalk under a footbridge; a
                     // kept one in an older save is closed too).
-                    self.close_crossing(k as u32);
+                    // [r40-junction] Where an edit left no room for it, the
+                    // crosswalk stays (the player's upgrade is kept, and the
+                    // bridge comes back when the streets give it room).
+                    if self.add_footbridge(k as u32, roads) {
+                        self.close_crossing(k as u32);
+                    } else {
+                        self.unbuilt_footbridges.push(self.crossings[k].mid);
+                    }
                 }
                 // [walk-crossings] No crossing here: walkers go round.
                 CrossingUpgrade::Removed => {

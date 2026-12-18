@@ -188,6 +188,9 @@ impl World {
         // [bike-parking] Street racks stand clear of what else is on the
         // pavement: footbridge stairs (and their landings) and bus stops.
         // One that would stand in the way slides along the kerb, or goes.
+        // [r40-junction] (PT31-5) Nor on a street's asphalt (a junction
+        // edit paved the corner they stood on): one there moves out to the
+        // new curb first.
         let mut blocks: Vec<(Vec2, Vec2, f32, bool)> = Vec::new();
         for fb in &self.walk.footbridges {
             for i in 0..2 {
@@ -200,31 +203,41 @@ impl World {
                 blocks.push((st.pos, st.pos, 3.5, true));
             }
         }
-        if !blocks.is_empty() {
-            // A bus stop's own rack stands behind its stop: only the stairs count.
-            let clear = |pos: Vec2, along: Vec2, cap: u16, stop_rack: bool| {
-                let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
-                let out = Vec2::new(-along.y, along.x);
-                (-2..=2).all(|i| {
+        let roads = &self.roads;
+        // A bus stop's own rack stands behind its stop: only the stairs count.
+        // Asphalt counts only under the rack's center line (`rack_line`):
+        // a shop's loops stand 0.9 m from the curb by design.
+        let clear = |pos: Vec2, along: Vec2, cap: u16, stop_rack: bool| {
+            let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
+            let out = Vec2::new(-along.y, along.x);
+            crate::bike_parking::rack_line(pos, along, cap).iter().all(|&q| !roads.on_asphalt(q))
+                && (-2..=2).all(|i| {
                     (-1..=1).all(|j| {
                         let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
                         blocks.iter().filter(|x| !(stop_rack && x.3)).all(|(a, b, r, _)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
                     })
                 })
-            };
-            let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
-            for k in keys {
-                let r = racks[&k];
-                let sr = r.kind == RackKind::BusStop;
-                if clear(r.pos, r.along, r.capacity, sr) {
-                    continue;
-                }
-                let moved = [2.5f32, -2.5, 5.0, -5.0, 7.5, -7.5].iter().map(|d| r.pos + r.along * *d).find(|p| clear(*p, r.along, r.capacity, sr));
-                match moved {
-                    Some(p) => racks.get_mut(&k).unwrap().pos = p,
-                    None => {
-                        racks.remove(&k);
-                    }
+        };
+        // Out of the asphalt to the curb: on the pavement of the street
+        // whose asphalt it is on, square out from its middle.
+        let to_curb = |pos: Vec2| -> Vec2 {
+            let Some(sid) = roads.asphalt_at(pos, -1.0, |_| false) else { return pos };
+            let (a, b) = roads.segment_points(sid);
+            let q = crate::geom::project_on_segment(pos, a, b).1;
+            q + (pos - q).normalize_or(Vec2::new(-(b - a).y, (b - a).x).normalize_or_zero()) * (roads.segment(sid).half_width() + crate::zoning::SIDEWALK * 0.55)
+        };
+        let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
+        for k in keys {
+            let r = racks[&k];
+            let sr = r.kind == RackKind::BusStop;
+            if clear(r.pos, r.along, r.capacity, sr) {
+                continue;
+            }
+            let moved = [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| p + r.along * d)).find(|p| clear(*p, r.along, r.capacity, sr));
+            match moved {
+                Some(p) => racks.get_mut(&k).unwrap().pos = p,
+                None => {
+                    racks.remove(&k);
                 }
             }
         }

@@ -75,17 +75,32 @@ pub(crate) const POINT_PICK_RADIUS: f32 = nd_sim::roads::END_SNAP_RADIUS;
 
 /// [park-paths] A path cut back because the park (or other grounds) it was
 /// joined to went: say so.
-fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>, mut generation: Local<Option<u64>>) {
+fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>, mut generation: Local<Option<u64>>, mut unbuilt: Local<usize>) {
     // [r27-crossings] Once, on loading a city from before: the automatic
     // mid-block crosswalks are gone (the load's events do not reach the
     // frame, so the world keeps the note for the city just loaded).
-    if *generation != Some(sim.generation) {
+    let loaded = *generation != Some(sim.generation);
+    if loaded {
         *generation = Some(sim.generation);
+        *unbuilt = 0;
         if let Some((removed, kept)) = sim.world.crosswalks.removed_on_load {
             let kept = if kept > 0 { format!(" The {kept} you had set up (push buttons, footbridges, removed ones) stay.") } else { String::new() };
             flags.message = format!("Streets no longer get automatic mid-block crosswalks: {removed} were taken away.{kept} Place your own with the Crosswalk tool (Build, Roads, Special).");
         }
     }
+    // [r40-junction] Footbridges the player built that have no pavement for
+    // their stairs now (the streets changed under them): said on load and
+    // whenever an edit leaves more of them. The rule is kept, so each comes
+    // back when the streets give it room.
+    let waiting = &sim.world.walk.unbuilt_footbridges;
+    if waiting.len() > *unbuilt {
+        let n = waiting.len();
+        let what = if n == 1 { "A footbridge you built has".to_string() } else { format!("{n} footbridges you built have") };
+        let note = format!("{what} no pavement beside the street for its stairs since the streets changed: the crosswalk is open there, and the bridge comes back when the streets leave room.");
+        flags.message = if loaded && sim.world.crosswalks.removed_on_load.is_some() { format!("{} {note}", flags.message) } else { note };
+        flags.message_at = waiting.first().map(|p| bevy::math::Vec2::new(p.x, p.y));
+    }
+    *unbuilt = waiting.len();
     for e in &sim.events {
         if let nd_sim::SimEvent::PathTrimmed { removed, grounds, .. } = e {
             flags.message = if *removed {

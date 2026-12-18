@@ -9,6 +9,9 @@ use super::*;
 use crate::junctions::{CrossingUpgrade, JunctionSettings};
 use crate::walk::CrossingKind;
 
+/// [r40-junction] Why a footbridge is refused where it would stand in the road.
+pub(super) const FOOTBRIDGE_NO_ROOM: &str = "no room for a footbridge here: no pavement beside the street for its stairs";
+
 /// One street arriving at the junction.
 #[derive(Clone, Debug)]
 pub struct ApproachView {
@@ -356,10 +359,8 @@ impl World {
         // new bridge's end without stairs there: only what stands clear
         // of such a corner must keep its distance.
         if upgrade == CrossingUpgrade::Footbridge {
-            if let Some((top, stairs)) = self.walk.footbridge_plan(k, &self.roads) {
-                if let Some(e) = self.footbridge_clash(k, top, &stairs) {
-                    return Err(e);
-                }
+            if let Some(e) = self.footbridge_refusal(k) {
+                return Err(e);
             }
         }
         let cost = upgrade.cost();
@@ -375,6 +376,18 @@ impl World {
         self.refresh_crossings_now();
         self.events.push(SimEvent::RoadsChanged);
         Ok(())
+    }
+
+    /// [r40-junction] Why a footbridge over crossing `k` cannot be built,
+    /// if it cannot: no pavement beside the street for its stairs (it
+    /// would stand in the road: `footbridge_plan`), or it would stand in
+    /// the way of another (`footbridge_clash`). The one check every tool
+    /// that builds footbridges asks.
+    pub(super) fn footbridge_refusal(&self, k: u32) -> Option<String> {
+        match self.walk.footbridge_plan(k, &self.roads) {
+            Some((top, stairs)) => self.footbridge_clash(k, top, &stairs),
+            None => Some(FOOTBRIDGE_NO_ROOM.to_string()),
+        }
     }
 
     /// [pt-walk] Would a footbridge with walkway `top` and `stairs` (their

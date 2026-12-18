@@ -600,3 +600,7 @@ required-features = ["probes"]
 [[example]]
 name = "r40_crossing_probe"
 required-features = ["probes"]
+
+[[example]]
+name = "r40_junction_probe"
+required-features = ["probes"]

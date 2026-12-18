@@ -200,19 +200,6 @@ pub const CORNER_JOIN: f32 = 9.0;
 /// footbridge may stand, to be clear of the lanes (m).
 const BRIDGE_REACH: f32 = 40.0;
 
-/// [r39-roads] Whether `p` is over the lanes of a street at grade.
-fn over_lanes(roads: &RoadNetwork, p: Vec2) -> bool {
-    roads.segments_near(p, 16.0).into_iter().any(|sid| {
-        let s = roads.segment(sid);
-        if !s.is_street() || s.tunnel {
-            return false;
-        }
-        let (a, b) = roads.segment_points(sid);
-        let (t, q) = geom::project_on_segment(p, a, b);
-        q.distance(p) < s.half_width() && roads.segment_level(sid, t).abs() < crate::roads::GRADE_SEPARATION
-    })
-}
-
 /// [r39-roads] The place `out` meters on from `p` along street `sid`
 /// (heading `along`), as far from its middle as `p` is, with the way and
 /// the piece there: on over joints into the next piece; none past a
@@ -247,7 +234,8 @@ fn further_along(roads: &RoadNetwork, sid: SegmentId, along: Vec2, p: Vec2, out:
 
 impl WalkGraph {
     /// [tools] Where a footbridge over crossing `k` would stand: its
-    /// walkway's ends and the stairs at each (`add_footbridge`).
+    /// walkway's ends and the stairs at each (`add_footbridge`); none where
+    /// no place has pavement under both.
     ///
     /// [r39-roads] (PT31-5) Both its ends and all of its stairs stand off
     /// the streets' lanes. At a junction whose arm is cut in short pieces,
@@ -268,7 +256,7 @@ impl WalkGraph {
             let side = self.away_from_road(top, along, sid, roads);
             let room = self.stair_room(k, top, along, sid, roads);
             let stairs = [room, room.min(SWITCHBACK_NEEDS), room.min(SPIRAL_NEEDS)].map(|r| Stair::plan(top, along, side, r, FOOTBRIDGE_LEVEL));
-            let clear = stairs.iter().position(|s| s.path.iter().all(|p| !over_lanes(roads, p.0)));
+            let clear = stairs.iter().position(|s| s.path.iter().all(|p| !roads.on_asphalt(p.0)));
             let [first, ..] = &stairs;
             Some((top, clear.map_or_else(|| first.clone(), |n| stairs[n].clone()), clear.is_some()))
         };
@@ -285,10 +273,11 @@ impl WalkGraph {
             let one = |i: usize| steps().find_map(|out| end(i, out).filter(|e| e.2));
             one(0).zip(one(1)).map(|(a, b)| [a, b])
         };
-        let [a, b] = match found {
-            Some(f) => f,
-            None => [end(0, 0.0)?, end(1, 0.0)?],
-        };
+        // [r40-junction] (PT31-5) Nowhere with pavement under both ends (a
+        // junction edit left the street too short between two junctions,
+        // say): no bridge. It used to stand where its crossing was, with
+        // stairs and columns on the asphalt.
+        let [a, b] = found?;
         Some(([a.0, b.0], [a.1, b.1]))
     }
 
@@ -404,10 +393,11 @@ impl WalkGraph {
     /// A footbridge over crossing `k`: the walkway a little to one side of
     /// the crosswalk at `FOOTBRIDGE_LEVEL`, stairs from each end along the
     /// pavement (`along`), and the feet joined to the pavement both ways.
-    pub(super) fn add_footbridge(&mut self, k: u32, roads: &RoadNetwork) {
+    /// Whether it was built (`footbridge_plan`).
+    pub(super) fn add_footbridge(&mut self, k: u32, roads: &RoadNetwork) -> bool {
         self.forget_routes();
         use crate::junctions::{FOOTBRIDGE_LEVEL, FOOTBRIDGE_WIDTH};
-        let Some((plan_tops, plans)) = self.footbridge_plan(k, roads) else { return };
+        let Some((plan_tops, plans)) = self.footbridge_plan(k, roads) else { return false };
         let along = [plans[0].along, plans[1].along];
         let mut stairs: [Stair; 2] = Default::default();
         let c = self.crossings[k as usize].clone();
@@ -462,13 +452,14 @@ impl WalkGraph {
                 continue;
             }
             // [pt-walk] Another footbridge's end at this corner: a corner
-            // deck over to it, and no stairs of our own here.
+            // deck over to it, and no stairs of our own here. [r40-junction]
+            // Not where the column in its middle would stand in the road.
             let near = self
                 .footbridges
                 .iter()
                 .flat_map(|f| [(f.top[0], f.nodes[2]), (f.top[1], f.nodes[3])])
                 .map(|(q, n)| (q.distance(top), q, n))
-                .filter(|(d, _, _)| *d < CORNER_JOIN)
+                .filter(|(d, q, _)| *d < CORNER_JOIN && !roads.on_asphalt((*q + top) * 0.5))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, q, n)) = near {
                 self.link_raised(t, n);
@@ -517,6 +508,7 @@ impl WalkGraph {
         self.link_raised(nodes[1], nodes[3]);
         self.crossings[k as usize].bridged = true;
         self.footbridges.push(Footbridge { crossing: k, top: tops, foot: feet, level: FOOTBRIDGE_LEVEL, width: FOOTBRIDGE_WIDTH, nodes: [nodes[0], nodes[2], nodes[1], nodes[3]], joined, path_join, stairs });
+        true
     }
 
     /// [r39-roads] From pavement node `n` on along `along`, the last node

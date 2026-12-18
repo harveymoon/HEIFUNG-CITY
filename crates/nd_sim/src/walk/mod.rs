@@ -327,6 +327,11 @@ pub struct WalkGraph {
     pub footbridges: Vec<Footbridge>,
     /// [pt-walk] Corner decks joining two footbridges' ends (their tops).
     pub footbridge_links: Vec<[Vec2; 2]>,
+    /// [r40-junction] The crossings (their middles) whose footbridge the
+    /// player built but which has no room now (`footbridge_plan`: the
+    /// streets changed and left no pavement for its stairs). The rule is
+    /// kept and the crosswalk is open; the app tells the player.
+    pub unbuilt_footbridges: Vec<Vec2>,
     /// [tools] Level of each raised node by its exact position.
     raised_at: HashMap<(u32, u32), f32>,
     /// [r4-metroloop] The footprint of every deck (`WalkNode::deck`): the

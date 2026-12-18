@@ -22,6 +22,10 @@ const EAT_MINUTES: u64 = 8;
 /// Driving speed assumed when timing the drive out (m/s).
 const PLAN_SPEED: f32 = 6.0;
 
+/// [r40-junction] Free kerb places looked at round a crowd for one clear
+/// of the asphalt (`World::find_pitch`).
+const PITCH_CHOICES: usize = 6;
+
 impl World {
     // ── the crowds ─────────────────────────────────────────────────────────
 
@@ -418,25 +422,72 @@ impl World {
 
     /// A free pitch near `at`: a legal kerb slot, else a trading pitch on
     /// a street whose kerb is for loading (shops, bars), never a clearway.
-    pub(super) fn find_pitch(&self, at: Vec2) -> Option<Pitch> {
+    /// [r40-junction] Only one clear of the streets' asphalt (`pitch_clear`).
+    pub(super) fn find_pitch(&self, at: Vec2, cart: bool) -> Option<Pitch> {
+        let pitch = |k: &crate::world::cars::KerbSlot, legal: bool| Pitch { segment: k.segment, side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, legal };
         for r in [120.0, PARK_REACH, PARK_REACH * 1.6] {
-            if let Some(k) = self.free_kerbs_near(at, r, 1).into_iter().next() {
-                return Some(Pitch { segment: k.segment, side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, legal: true });
+            if let Some(p) = self.free_kerbs_near(at, r, PITCH_CHOICES).iter().map(|k| pitch(k, true)).find(|p| self.pitch_clear(p, cart)) {
+                return Some(p);
             }
         }
         for r in [120.0, PARK_REACH, PARK_REACH * 1.6] {
-            let k = self.free_illegal_slots_near(at, r, 6).into_iter().find(|k| self.roads.try_segment(k.segment).is_some_and(|s| s.lanes_fwd < 2 && s.lanes_bwd < 2));
-            if let Some(k) = k {
-                return Some(Pitch { segment: k.segment, side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, legal: false });
+            let k = self.free_illegal_slots_near(at, r, PITCH_CHOICES).into_iter().filter(|k| self.roads.try_segment(k.segment).is_some_and(|s| s.lanes_fwd < 2 && s.lanes_bwd < 2)).map(|k| pitch(&k, false)).find(|p| self.pitch_clear(p, cart));
+            if k.is_some() {
+                return k;
             }
         }
         // A corner place at the end of a street, clear of the junction.
         for r in [120.0, PARK_REACH, PARK_REACH * 1.6] {
-            if let Some(k) = self.free_squeeze_near(at, r).filter(|k| !self.food_trucks.holds(k.segment, k.side, k.slot)) {
-                return Some(Pitch { segment: k.segment, side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, legal: false });
+            if let Some(p) = self.free_squeeze_near(at, r).filter(|k| !self.food_trucks.holds(k.segment, k.side, k.slot)).map(|k| pitch(&k, false)).filter(|p| self.pitch_clear(p, cart)) {
+                return Some(p);
             }
         }
         None
+    }
+
+    /// [r40-junction] (PT31-5) A pitch a truck may stand at: still its
+    /// kerb place as the streets are now, the truck on no other street's
+    /// asphalt and its queue (and a cart's vendor) on the pavement (Harvey's
+    /// rebuilt junction on the island paved over a truck's pitch, and the
+    /// truck and its queue stood in the new lanes).
+    pub(super) fn pitch_clear(&self, p: &Pitch, cart: bool) -> bool {
+        let kerb = crate::vehicle::ParkSpot { kind: crate::vehicle::ParkKind::Kerb, segment: Some(p.segment), side: p.side, slot: p.slot, pos: p.pos, heading: p.heading, ..Default::default() };
+        self.street_spot_valid(&kerb)
+            && [p.pos + p.fwd() * 2.5, p.pos, p.pos - p.fwd() * 2.5].iter().all(|&q| self.roads.asphalt_at(q, 0.0, |s| self.same_street(p.segment, s)).is_none())
+            && cart.then(|| p.vendor_spot(cart)).into_iter().chain((0..QUEUE_MAX).map(|k| p.queue_spot(k, cart))).all(|q| !self.roads.on_asphalt(q))
+    }
+
+    /// [r40-junction] (PT31-5) After the streets changed (or on a load):
+    /// a truck whose pitch the works took (or paved) moves to the nearest
+    /// clear pitch, its crew to the hatch; with none near, it goes home.
+    pub(in crate::world) fn resettle_food_trucks(&mut self) {
+        let ids: Vec<TruckId> = self.food_trucks.trucks.iter().filter(|(_, t)| t.place.pitch().is_some_and(|p| !self.pitch_clear(p, t.kind.cart()))).map(|(id, _)| id).collect();
+        for id in ids {
+            let (place, cart, crew) = {
+                let t = &self.food_trucks.trucks[id];
+                (t.place, t.kind.cart(), t.crew)
+            };
+            let TruckPlace::Pitch { pitch, open } = place else { continue };
+            // (Its own place is free to take again.)
+            self.food_trucks.trucks[id].place = TruckPlace::Base;
+            let Some(new) = self.find_pitch(pitch.pos, cart) else {
+                self.food_trucks.trucks[id].place = place;
+                self.truck_home_now(id);
+                continue;
+            };
+            let t = &mut self.food_trucks.trucks[id];
+            t.place = TruckPlace::Pitch { pitch: new, open };
+            t.last_pos = new.pos;
+            if let Some(v) = t.visits.last_mut().filter(|v| v.closed.is_none()) {
+                v.at = new.pos;
+            }
+            if let Some(c) = crew.and_then(|c| self.citizens.get_mut(c)).filter(|c| matches!(c.activity, Activity::Idle) && c.pos.distance(pitch.pos) < 6.0) {
+                let v = new.vendor_spot(cart);
+                (c.pos, c.prev_pos) = (v, v);
+                c.heading = new.out().y.atan2(new.out().x);
+                c.prev_heading = c.heading;
+            }
+        }
     }
 
     /// Off to stint `i`: from home (buying the day's ingredients first)
@@ -463,7 +514,7 @@ impl World {
             }
             return;
         };
-        let Some(pitch) = self.find_pitch(at) else {
+        let Some(pitch) = self.find_pitch(at, kind.cart()) else {
             if give_up {
                 self.skip_stint(id, i, "nowhere to park near the crowd");
             }
@@ -612,10 +663,12 @@ impl World {
                 // [r14-foodtrucks] A route ends on the lane beside the slot;
                 // one that ended far off (re-planned roads) parks where it
                 // stopped, at the kerb.
-                let pitch = if pos.distance(pitch.pos) < 60.0 {
+                // [r40-junction] As one the works paved over since it set off.
+                let cart = self.food_trucks.trucks[id].kind.cart();
+                let pitch = if pos.distance(pitch.pos) < 60.0 && self.pitch_clear(&pitch, cart) {
                     pitch
                 } else {
-                    match self.find_pitch(pos) {
+                    match self.find_pitch(pos, cart) {
                         Some(p) => p,
                         None => {
                             self.truck_home_now(id);
@@ -623,7 +676,6 @@ impl World {
                         }
                     }
                 };
-                let cart = self.food_trucks.trucks[id].kind.cart();
                 let t = &mut self.food_trucks.trucks[id];
                 t.place = TruckPlace::Pitch { pitch, open: false };
                 t.job = TruckJob::Idle;
@@ -1257,6 +1309,9 @@ impl World {
                 }
             }
         }
+        // [r40-junction] One left on the asphalt of a junction rebuilt
+        // before this rule moves now.
+        self.resettle_food_trucks();
     }
 
     /// Parked trucks to draw: id, pose, model, open, type.

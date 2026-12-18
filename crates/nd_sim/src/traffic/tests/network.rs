@@ -409,6 +409,55 @@ fn streets_side_by_side_keep_their_lanes() {
     assert!(between.iter().all(|&l| l > 20.0), "{between:?}");
 }
 
+/// [r40-junction] (PT31-5) A street meeting a ring at a sharp angle against
+/// its direction through a short piece behind a joint, as at Harvey's
+/// rebuilt junction at (-781,574) on the island (its nodes): the arm's
+/// lanes could slide no further back than the joint, and the turn from
+/// the curb lane onto the ring went right round. And a one-way slip road
+/// of short pieces whose right turn doubles back alongside it, as in the
+/// big city. The lanes slide on past the joint where the street runs
+/// straight on; the next piece keeps room for a car to wait on.
+#[test]
+fn a_short_piece_behind_a_joint_turns_without_loops() {
+    let mut roads = RoadNetwork::default();
+    let centre = Vec2::new(-838.5, 563.0);
+    let on_ring = |deg: f32| centre + Vec2::from_angle(deg.to_radians()) * 62.6;
+    let mut ring = vec![on_ring(76.0), on_ring(62.0)];
+    ring.extend([(-797.7, 610.5), (-790.6, 603.3), (-784.7, 595.0), (-780.3, 585.9), (-777.3, 576.2), (-776.0, 566.2)].map(|(x, y)| Vec2::new(x, y)));
+    ring.extend([on_ring(-6.0), on_ring(-15.0)]);
+    roads.add_polyline(&ring, 2, 0);
+    for s in roads.segments.iter_mut() {
+        s.ring = true;
+    }
+    roads.rings.push(crate::roads::Ring { center: centre, radius: 62.6, lanes: 2, level: 0.0 });
+    let far = Vec2::new(-749.8, 563.0);
+    roads.add_polyline(&[Vec2::new(-780.3, 585.9), Vec2::new(-772.6, 580.1), far], 2, 2);
+    roads.add_polyline(&[Vec2::new(-731.7, 549.4), far], 2, 2);
+    roads.add_polyline(&[Vec2::new(-756.8, 628.0), far], 1, 0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    assert!(t.net.intersections.iter().any(|i| i.approaches == 3 && roads.node(i.node).pos.distance(Vec2::new(-780.3, 585.9)) < 0.1), "the arm meets the ring");
+    assert_eq!(turning_back(&t.net), Vec::<String>::new());
+    assert_eq!(uneven(&t.net), Vec::<String>::new());
+    let long = t.net.lanes.iter().filter(|l| matches!(l.kind, LaneKind::Road { segment, .. } if { let (a, b) = roads.segment_points(segment); a.distance(b) > 25.0 && a.distance(b) < 30.0 })).map(|l| l.length).collect::<Vec<_>>();
+    assert_eq!(long.len(), 4);
+    assert!(long.iter().all(|&l| l > 5.0), "the piece behind the joint keeps room to wait on: {long:?}");
+
+    let mut roads = RoadNetwork::default();
+    let at = Vec2::new(922.4, 498.7);
+    let slip: Vec<Vec2> = [60.0f32, 45.0, 37.5, 29.7, 22.5, 15.1, 7.3, 0.0].iter().map(|&x| at + Vec2::new(x, 0.0)).collect();
+    roads.add_polyline(&slip, 1, 0);
+    roads.add_polyline(&[at + Vec2::new(-131.9, 2.0), at, at + Vec2::new(-57.2, 189.1)], 2, 2);
+    roads.add_polyline(&[at, at + Vec2::new(94.4, -38.6)], 2, 2);
+    for s in roads.segments.iter_mut().filter(|s| s.lanes_bwd == 0) {
+        s.ramp = true;
+    }
+    t.rebuild(&roads);
+    assert!(t.net.intersections.iter().any(|i| i.approaches >= 3), "the slip road meets the junction");
+    assert_eq!(turning_back(&t.net), Vec::<String>::new());
+    assert_eq!(uneven(&t.net), Vec::<String>::new());
+}
+
 /// [r39-roads] A car changing lanes moves across the street and not along
 /// it, also where the lanes were drawn back from a sharp corner (they were
 /// drawn back one by one at first, and cars jumped up to 17 m).

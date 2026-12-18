@@ -109,10 +109,7 @@ impl World {
         self.crosswalks.set(at, dir, kind);
         self.crosswalks_changed();
         if kind == CrossingUpgrade::Footbridge {
-            let clash = self.crosswalk_at(at, 2.5).and_then(|k| {
-                let (top, stairs) = self.walk.footbridge_plan(k, &self.roads)?;
-                self.footbridge_clash(k, top, &stairs)
-            });
+            let clash = self.crosswalk_at(at, 2.5).and_then(|k| self.footbridge_refusal(k));
             if let Some(e) = clash {
                 self.take_up_crosswalk(at, dir);
                 return Err(e);

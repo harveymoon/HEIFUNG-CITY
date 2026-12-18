@@ -1671,3 +1671,7 @@ mod night_tests;
 pub mod military;
 #[cfg(test)]
 mod military_tests;
+/// [r40-junction] Nothing placed beside a street stands on its asphalt.
+mod placed_check;
+#[cfg(test)]
+mod placed_check_tests;
