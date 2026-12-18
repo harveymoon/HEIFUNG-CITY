@@ -3,11 +3,11 @@
 //! glass castle lives in `towers`).
 
 use crate::trees::Species;
-use super::kit::{block_weather, entry_dress, spot01};
+use super::kit::{block_weather, entry_dress, spot01, table};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::seq::IndexedRandom;
 use rand::Rng;
@@ -361,8 +361,10 @@ fn balcony_life(g: &mut Geometry, c: &Ctx, face: &Face, floors: i32, fh: f32, n:
             let t = -face.len * 0.5 + (i as f32 + 0.5) * step;
             g.lod(Lod::Near, |g| {
                 face.bx(g, f, Metal, t, y + 1.235, depth - 0.04, Vec3::new(w, 0.05, 0.06), mul(rail, 0.85));
+                // [r41-homes] The posts' four sides only (their ends are
+                // in the slab and under the rail): 8 triangles, not 12.
                 for s in [-1.0f32, 1.0] {
-                    face.bx(g, f, Metal, t + s * (w * 0.5 - 0.03), y + 0.68, depth - 0.04, Vec3::new(0.05, 1.1, 0.05), mul(rail, 0.85));
+                    post_sides(g, c, face, t + s * (w * 0.5 - 0.03), y + 0.13, y + 1.23, depth - 0.04, 0.05, mul(rail, 0.85));
                 }
                 let r = spot01(c, 0xBA1C, face.at(t, 0.0), k as u64);
                 if r < 0.22 {
@@ -373,6 +375,22 @@ fn balcony_life(g: &mut Geometry, c: &Ctx, face: &Face, floors: i32, fh: f32, n:
                 }
             });
         }
+    }
+}
+
+/// [r41-homes] A square post `w` thick from `y0` to `y1`, `t` along `face`
+/// and `d` out, drawn as its four sides (its ends sit in what it joins).
+#[allow(clippy::too_many_arguments)]
+fn post_sides(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, y1: f32, d: f32, w: f32, color: [f32; 3]) {
+    let f = &c.frame;
+    let (a, o) = (f.dir3(face.tangent) * (w * 0.5), f.dir3(face.out) * (w * 0.5));
+    let base = f.at2(face.at(t, d), y0);
+    let up = Vec3::Y * (y1 - y0);
+    let col = rgba(color);
+    let pm = g.part(Metal);
+    for (side, along) in [(o, a), (-o, -a), (a, -o), (-a, o)] {
+        let c0 = base + side;
+        pm.quad_facing([c0 - along, c0 + along, c0 + along + up, c0 - along + up], side, col);
     }
 }
 
@@ -555,6 +573,7 @@ pub fn crystal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let shards = rng.random_range(1..=3);
     let max_r = (inradius(&c.poly) * 0.95).max(3.0);
     let mut shard_centers: Vec<(Vec2, Vec2, f32)> = Vec::new();
+    let mut shard_radii: Vec<f32> = Vec::new();
 
     let podium_h = fh * 1.2;
     extrude(g, f, Stone, &c.poly, 0.0, podium_h, mul(pal.stone, 1.4));
@@ -579,7 +598,9 @@ pub fn crystal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let top = MeshData::ngon(top_center, r * taper, sides, rot + rng.random_range(-0.4..0.4), podium_h + h);
         let glass = pick(rng, &pal.glass);
         g.part(Glass).frustum(&bottom, &top, rgba(mul(glass, 1.0 - 0.3 * c.wear)));
+        shard_grain(g, c, &bottom, &top, center, top_center, h, fh);
         shard_centers.push((center, top_center, h));
+        shard_radii.push(r);
         let floors_here = (h / fh) as i32;
         for k in 1..floors_here {
             if !coin(rng, lit_chance) {
@@ -631,6 +652,92 @@ pub fn crystal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.bx(g, f, Glow, t, 0.45, -0.8, Vec3::new(0.25, 0.9, 0.25), mul(pal.lamp, 0.7));
     }
     entrance(g, c, rng, &front, 0.0, 3.0, podium_h * 0.8);
+    crystal_podium(g, c, podium_h, &shard_centers.iter().zip(&shard_radii).map(|((b, _, _), r)| (*b, *r)).collect::<Vec<_>>());
+}
+
+/// [r41-homes] A glass shard's grain (from its `bottom` ring to its `top`,
+/// axis from `center` to `top_center`, `h` tall in floors of `fh`): the
+/// slab edge at every floor as a dark band round the glass (`Lod::Mid`, it
+/// reads as floors from blocks away) and the vertical mullions on every
+/// facet about 1.6 m apart, heavier at the corners (`Lod::Near`).
+#[allow(clippy::too_many_arguments)]
+fn shard_grain(g: &mut Geometry, c: &Ctx, bottom: &[Vec3], top: &[Vec3], center: Vec2, top_center: Vec2, h: f32, fh: f32) {
+    let n = bottom.len();
+    if n < 3 || h < fh * 2.0 {
+        return;
+    }
+    let frame = mul(c.palette.steel, 0.55);
+    let axis = |t: f32| Vec3::new(center.x, 0.0, center.y).lerp(Vec3::new(top_center.x, 0.0, top_center.y), t);
+    // A point of the shard at height fraction `t` on the ring between
+    // corner `i` and the next at `s`, pushed `off` of its distance out.
+    let at = |i: usize, s: f32, t: f32, off: f32| -> Vec3 {
+        let j = (i + 1) % n;
+        let p = bottom[i].lerp(bottom[j], s).lerp(top[i].lerp(top[j], s), t);
+        let cc = axis(t);
+        p + Vec3::new(p.x - cc.x, 0.0, p.z - cc.z) * off
+    };
+    let floors = (h / fh) as i32;
+    g.lod(Lod::Mid, |g| {
+        let m = g.part(Metal);
+        for k in 1..floors {
+            let t0 = (k as f32 * fh - 0.32) / h;
+            let t1 = (k as f32 * fh + 0.08) / h;
+            let lo: Vec<Vec3> = (0..n).map(|i| at(i, 0.0, t0, 0.026)).collect();
+            let hi: Vec<Vec3> = (0..n).map(|i| at(i, 0.0, t1, 0.026)).collect();
+            m.frustum(&lo, &hi, rgba(frame));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Metal);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let len = bottom[i].distance(bottom[j]);
+            let cols = (len / 1.6).floor().max(1.0) as i32;
+            for k in 0..cols {
+                let s = k as f32 / cols as f32;
+                let w = if k == 0 { 0.16 } else { 0.07 };
+                let (b, t) = (at(i, s, 0.0, 0.024), at(i, s, 1.0, 0.024));
+                let along = (bottom[j] - bottom[i]).normalize_or_zero() * (w * 0.5);
+                let along_t = (top[j] - top[i]).normalize_or_zero() * (w * 0.5);
+                let out = (b - axis(0.0)).with_y(0.0).normalize_or_zero();
+                m.quad_facing([b - along, b + along, t + along_t, t - along_t], out, rgba(frame));
+            }
+        }
+    });
+}
+
+/// [r41-homes] The crystal tower's podium: a coping and dirt at its foot,
+/// streaks down its stone, the door's intercom, letter boxes and bin store,
+/// and plant on its roof clear of the shards (`shards`: each one's foot and
+/// radius, world).
+fn crystal_podium(g: &mut Geometry, c: &Ctx, podium_h: f32, shards: &[(Vec2, f32)]) {
+    let f = &c.frame;
+    let stone = mul(c.palette.stone, 1.4);
+    for face in c.faces(&c.poly) {
+        block_weather(g, c, &face, Stone, stone, podium_h, None);
+        g.lod(Lod::Mid, |g| face.bx(g, f, Concrete, 0.0, podium_h + 0.04, 0.03, Vec3::new(face.len + 0.12, 0.14, 0.24), mix(stone, SILL_STONE, 0.5)));
+    }
+    let front = c.front_face(&c.poly);
+    if c.land_use == nd_sim::LandUse::Residential {
+        entry_dress(g, c, &front, 0.0, 0.0, 3.6, true, true);
+    }
+    // Chillers on the podium roof, where no shard stands.
+    let (lo, hi) = bounds(&c.poly);
+    let clear = |q: Vec2, r: f32| {
+        let w = f.to_world(q.x, q.y);
+        c.inside_local(q) && distance_to_boundary(q, &c.poly) > r + 0.6 && shards.iter().all(|(b, sr)| w.distance(*b) > sr + r + 1.0)
+    };
+    let mut placed = 0;
+    for k in 0..12u64 {
+        let q = Vec2::new(lo.x + (hi.x - lo.x) * spot01(c, 0xC7A1, Vec2::ZERO, k), lo.y + (hi.y - lo.y) * spot01(c, 0xC7A2, Vec2::ZERO, k));
+        if clear(q, 2.4) {
+            g.lod(Lod::Mid, |g| chiller(g, c, q, podium_h, 3.2, 1.8, 0.0, mix(c.palette.steel, [0.5, 0.5, 0.48], 0.3)));
+            placed += 1;
+            if placed == 2 {
+                break;
+            }
+        }
+    }
 }
 
 // ── garden tower ─────────────────────────────────────────────────────────────
@@ -665,6 +772,7 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let glass_poly = offset_poly(&plate, 1.6);
         extrude(g, f, Glass, &glass_poly, y0 + 0.35, y0 + fh, pick(rng, &pal.glass));
         curtain_lights(g, c, rng, &glass_poly, y0 + 0.35, 1, fh - 0.35);
+        terrace_life(g, c, &plate, &glass_poly, y0, fh, k, k + 1 == floors);
         // terrace planting along the slab edge
         for face in c.faces(&plate) {
             if face.len < 3.0 {
@@ -693,7 +801,13 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // terrace, tree or mast standing up off it.
     let low = floors < 4;
     if roof.len() >= 3 && inradius(&roof) > 3.0 && !low {
-        pool(g, c, poly_center(&roof).x, poly_center(&roof).y, inradius(&roof) * 0.8, inradius(&roof) * 0.5);
+        // [r41-homes] The pool on the roof (`pool` lays one on the ground:
+        // it was drawn inside the tower's foot), its coping, the water lit.
+        let (pc, ir) = (poly_center(&roof), inradius(&roof));
+        let (pw, pd) = (ir * 0.8, ir * 0.5);
+        f.bx(g, Paving, pc.x, top + 0.35 + 0.12, pc.y, Vec3::new(pw + 1.6, 0.24, pd + 1.6), mul(pal.paving, 1.2));
+        f.bx(g, Glow, pc.x, top + 0.35 + 0.2, pc.y, Vec3::new(pw, 0.1, pd), mul(pal.water, 0.7));
+        roof_edge(g, c, &prev, top + 0.35);
         // [sc-nature] [tree-size] A planter tree beside the pool (it stood
         // in it), PLANTER_TREE_H, its crown inside the roof's edge.
         let ir = inradius(&roof);
@@ -709,6 +823,89 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     entrance(g, c, rng, &front, 0.0, 3.2, 3.4);
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 3.0, pal.lamp);
+    }
+    // [r41-homes] The door's intercom, letter boxes and bin store.
+    if c.land_use == nd_sim::LandUse::Residential && front.len > 8.0 {
+        entry_dress(g, c, &front, 0.0, 0.0, 3.2, true, true);
+    }
+}
+
+/// [r41-homes] A garden tower's terrace on floor `k` (slab `plate` at `y0`,
+/// the glass set back to `glass`, floors `fh`): the glass's mullions
+/// (`Lod::Near`), a steel handrail on the balustrade, planter troughs under
+/// the planting, privacy fins between flats and lights under the slab over
+/// it (`Lod::Mid`), and an AC condenser and a table on some (`Lod::Near`).
+/// By hashes of the spot: the tower keeps its draws.
+#[allow(clippy::too_many_arguments)]
+fn terrace_life(g: &mut Geometry, c: &Ctx, plate: &[Vec2], glass: &[Vec2], y0: f32, fh: f32, k: i32, last: bool) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let steel = mix(pal.steel, [0.3, 0.3, 0.3], 0.3 * c.wear);
+    let conc = mul(pal.concrete.first().copied().unwrap_or(pal.paving), 0.9);
+    let wall_h = fh - 0.35;
+    g.lod(Lod::Near, |g| {
+        for face in c.faces(glass).into_iter().filter(|f| f.len > 0.3) {
+            let n = (face.len / 1.5).floor() as i32;
+            for j in 0..=n {
+                let t = -face.len * 0.5 + face.len * j as f32 / n.max(1) as f32;
+                face.decal(g, f, Metal, t.clamp(-face.len * 0.5 + 0.04, face.len * 0.5 - 0.04), y0 + 0.35 + wall_h * 0.5, 0.062, if j == 0 || j == n { 0.08 } else { 0.05 }, wall_h, steel);
+            }
+            face.decal(g, f, Metal, 0.0, y0 + 0.35 + 0.05, 0.063, face.len - 0.08, 0.1, steel);
+        }
+    });
+    for face in c.faces(plate) {
+        if face.len < 3.0 {
+            continue;
+        }
+        let h = |salt: u64, i: u64| spot01(c, salt, face.mid(), i + k as u64 * 32);
+        g.lod(Lod::Near, |g| {
+            face.bx(g, f, Metal, 0.0, y0 + 1.47, -0.1, Vec3::new(face.len * 0.96, 0.06, 0.07), steel);
+        });
+        g.lod(Lod::Mid, |g| {
+            // The trough the planting stands in.
+            face.bx(g, f, Concrete, 0.0, y0 + 0.36 + 0.22, -0.6, Vec3::new(face.len * 0.82, 0.44, 0.86), conc);
+            // Fins between the flats' terraces, and a light in each bay.
+            let bays = (face.len / 7.0).floor().max(1.0) as i32;
+            let from = g.get(Glow).colors.len();
+            for b in 0..bays {
+                let tb = -face.len * 0.5 + face.len * (b as f32 + 0.5) / bays as f32;
+                if !last {
+                    g.part(Glow).decal(f.at2(face.at(tb, -1.0), y0 + fh - 0.012), f.dir3(face.tangent), f.dir3(face.out), 0.3, 0.3, Vec3::NEG_Y, rgba(mul(pal.lamp, 0.6)));
+                }
+                if b > 0 {
+                    let tf = -face.len * 0.5 + face.len * b as f32 / bays as f32;
+                    face.bx(g, f, Glass, tf, y0 + 0.35 + wall_h * 0.5, -0.82, Vec3::new(0.06, wall_h - 0.02, 1.48), mix(pal.glass_dark, [0.7, 0.72, 0.72], 0.5));
+                }
+            }
+            mark_glow(g, from, NIGHT_MARK);
+        });
+        // A condenser by the glass, a table and chairs on some.
+        g.lod(Lod::Near, |g| {
+            if h(0x7E01, 0) < 0.45 {
+                let t = (h(0x7E02, 0) - 0.5) * (face.len - 2.0);
+                face.bx(g, f, Metal, t, y0 + 0.35 + 0.36, -1.32, Vec3::new(0.86, 0.72, 0.34), mul(pal.steel, 0.95 - 0.25 * c.wear));
+                face.decal(g, f, Matte, t - 0.08, y0 + 0.35 + 0.4, -1.149, 0.5, 0.5, mul(pal.steel, 0.35));
+            }
+            if h(0x7E03, 0) < 0.35 && face.len > 6.0 {
+                let t = (h(0x7E04, 0) - 0.5) * (face.len - 4.0);
+                let p = face.at(t, -1.05);
+                table(g, f, p, y0 + 0.35, pal.wood, None);
+            }
+        });
+    }
+}
+
+/// [r41-homes] A roof terrace's edge (the roof `poly` at `y`): a glass
+/// balustrade on a low upstand with a steel top rail.
+fn roof_edge(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32) {
+    let f = &c.frame;
+    let steel = mix(c.palette.steel, [0.3, 0.3, 0.3], 0.3 * c.wear);
+    for face in c.faces(poly) {
+        g.lod(Lod::Mid, |g| {
+            face.bx(g, f, Concrete, 0.0, y + 0.12, -0.12, Vec3::new(face.len - 0.02, 0.24, 0.2), mul(c.palette.concrete.first().copied().unwrap_or(c.palette.paving), 0.95));
+            face.bx(g, f, Metal, 0.0, y + 1.1, -0.12, Vec3::new(face.len - 0.02, 0.06, 0.08), steel);
+        });
+        g.lod(Lod::Near, |g| face.bx(g, f, Glass, 0.0, y + 0.66, -0.12, Vec3::new(face.len - 0.1, 0.86, 0.025), mix(c.palette.glass_dark, [0.7, 0.72, 0.72], 0.5)));
     }
 }
 
