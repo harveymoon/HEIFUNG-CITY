@@ -100,7 +100,8 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         roof_board(g, c, &mut d, &front, h, &mut words);
         parapet_bare(g, c, &cell, h, 0.6, 0.18, Panel, mul(wall, 0.8));
         hk::roof_clutter(g, c, &mut d, &cell, h, 0.6);
-        venue_dress(g, c, &cell, &front, floors, fh, i as u64);
+        venue_dress(g, c, &cell, &front, floors, fh, i as u64, (i > 0, i + 1 < n));
+        hk::roof_huts(g, c, &cell, h);
         let _ = rng;
     }
 }
@@ -110,7 +111,11 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
 /// condensers stacked up the side walls on brackets with their pipes, a few
 /// small side windows with grilles, a steel fire stair down the back, and
 /// grime. From the tower's own stream (the signs' `d` runs as before).
-fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i32, fh: f32, i: u64) {
+///
+/// `next` says whether another tower of the row stands on the -u and the +u
+/// side: 0.3 m off, so nothing hangs on a side wall that faces it.
+#[allow(clippy::too_many_arguments)]
+fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i32, fh: f32, i: u64, next: (bool, bool)) {
     let f = &c.frame;
     let mut r = nd_sim::rng_for(c.seed ^ (i + 1).wrapping_mul(0x9E37), 0x41_A6);
     let slab = mul([0.32, 0.3, 0.29], 1.0 - 0.3 * c.wear);
@@ -138,6 +143,9 @@ fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i
                 fire_escape(g, c, &mut r, &side, side.len * 0.2, 0.0, floors, fh);
             }
             hk::pipe_run(g, c, &mut r, &side, -side.len * 0.35, 0.0, floors as f32 * fh, fh, 2);
+        } else if (if side.out.x < 0.0 { next.0 } else { next.1 }) || c.reach_out(&side) <= 0.6 {
+            // (fix) A side wall 0.3 m from the next tower's, or on the lot
+            // line: no room for condensers or windows.
         } else {
             // Condensers stacked up the side, one or two a floor.
             let tt = side.len * r.random_range(-0.3..0.3);
@@ -345,7 +353,10 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 front.bx(g, f, Metal, e * (front.len * 0.5 - 0.15), h * 0.5, 0.08, Vec3::new(0.12, h, 0.12), [0.18, 0.16, 0.15]);
             }
         });
-        if let Some(side) = c.faces(&cell).into_iter().find(|s| !s.is_front && s.len > 3.0 && s.out.y.abs() < 0.5 && c.reach_out(s) > 0.6) {
+        // (fix) Not on a side wall facing the other building of the pair,
+        // 0.2 m off.
+        let open = |s: &Face| if s.out.x < 0.0 { i == 0 } else { i + 1 == n };
+        if let Some(side) = c.faces(&cell).into_iter().find(|s| !s.is_front && s.len > 3.0 && s.out.y.abs() < 0.5 && open(s) && c.reach_out(s) > 0.6) {
             let t = side.len * r.random_range(-0.2..0.3);
             g.lod(Lod::Mid, |g| {
                 side.bx(g, f, Metal, t, (h + 1.2) * 0.5 + 0.6, 0.3, Vec3::new(0.45, h + 0.6, 0.45), mul(c.palette.steel, 0.75 - 0.2 * c.wear));
@@ -354,5 +365,6 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &front, fh, fl - 1, fh, 0.15));
         parapet_bare(g, c, &cell, h, 0.7, 0.2, s, mul(col, 0.85));
         hk::roof_clutter(g, c, &mut d, &cell, h, 0.7);
+        hk::roof_huts(g, c, &cell, h);
     }
 }

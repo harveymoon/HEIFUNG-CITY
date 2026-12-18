@@ -99,6 +99,8 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         parapet_bare(g, c, cell, h, 0.7, 0.2, s, mul(col, 0.9));
         g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.7);
+        // [r41-districts] Last on the roof: a hut and a tank where it is free.
+        hk::roof_huts(g, c, cell, h);
     }
     // Pipes and cable bundles strung across the front.
     let front = c.front_face(poly);

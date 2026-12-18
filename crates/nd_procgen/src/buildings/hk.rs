@@ -232,12 +232,30 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             });
         }
     }
-    bamboo_scaffold(g, c, face, y0, floors, fh);
     // [r41-districts] The signs hung out over the street from the lower
-    // flats of a street face (only where the wall stands behind them).
-    if (face.is_front || room > 3.5) && y0 < 12.0 {
-        sign_forest(g, c, face, y0, y0 + floors as f32 * fh, fh);
+    // flats, and a scaffold now and then: only on a street front, whose lot
+    // edge is near so the street lies past it (`street_front`). A face
+    // inside the lot (an alley, a court, the gap to the next cell) has the
+    // building's other walls in front of it, not a street.
+    if street_front(c, face) {
+        bamboo_scaffold(g, c, face, y0, floors, fh);
+        if y0 < 12.0 {
+            sign_forest(g, c, face, y0, y0 + floors as f32 * fh, fh);
+        }
     }
+}
+
+/// [r41-districts] How far a street front may stand back from its lot edge:
+/// further back, what lies in front of the wall is the lot's own ground
+/// (a forecourt, an alley, another cell of the block), not the street.
+const STREET_ROOM: f32 = 2.4;
+
+/// [r41-districts] Whether `face` looks onto the street: it faces the road
+/// (-v) and its lot edge is within [`STREET_ROOM`]. A face across an alley
+/// or a court inside the lot never is: the lot edge lies past the cell
+/// opposite, at least an alley and a cell (over 5 m) away.
+pub fn street_front(c: &Ctx, face: &Face) -> bool {
+    face.is_front && c.reach_out(face) <= STREET_ROOM
 }
 
 /// A steel cage over a window: a floor and a tin roof on the wall, a post
@@ -582,7 +600,6 @@ pub fn roof_clutter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, roof: &[Vec2]
             g.lod(Lod::Mid, |g| dish(g, f, p, y, r, pal.steel));
         }
     }
-    roof_huts(g, c, roof, y);
 }
 
 /// A vertical neon sign on the corner of a face near `end` (+1 the face's
@@ -616,6 +633,9 @@ const NETS: [[f32; 3]; 3] = [[0.16, 0.38, 0.22], [0.14, 0.26, 0.44], [0.62, 0.32
 /// How far a bamboo scaffold stands off the wall: clear of the cages
 /// (0.7 m) and AC units.
 const SCAFFOLD_D: f32 = 1.0;
+/// How far past the lot edge a sign or a scaffold hung over the street may
+/// reach (over the pavement, from the first floor up).
+const OVER_STREET: f32 = 0.6;
 
 /// A per-face stream: the face's identity, the building's seed and a salt,
 /// so a new kind of detail never moves what the building's streams draw.
@@ -686,6 +706,11 @@ pub fn street_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, gap: 
     // other never share a face's plane.
     let thick = 0.24 + 0.06 * ((salt >> 24) & 0xFF) as f32 / 255.0;
     side.bx(g, f, Matte, 0.0, y, 0.0, Vec3::new(len, h, thick), mul(DARK, 1.2));
+    // [r41-districts] (fix) A stub of the bracket in the base mesh, from the
+    // wall into the board's top edge, so past the mid band (where the steel
+    // frame goes) the board does not float off the wall.
+    let stub = Face::from_edge(face.at(t, 0.0), face.at(t, gap + 0.06));
+    stub.bx(g, f, Matte, 0.0, y + h * 0.5 - 0.06, 0.0, Vec3::new(gap + 0.06, 0.08, 0.08), mul(c.palette.steel, 0.45));
     let look = salt % 3;
     let tall = h > len * 1.15;
     let (long, short) = if tall { (h, len) } else { (len, h) };
@@ -761,7 +786,7 @@ pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh
         let t = -face.len * 0.43 + (i as f32 + r.random_range(0.25..0.75)) * slot;
         let tall = coin(&mut r, 0.45);
         let (h, reach): (f32, f32) = if tall { (r.random_range(fh * 1.2..fh * 2.6), r.random_range(1.4..2.2)) } else { (r.random_range(0.9..1.6), r.random_range(2.0..3.6)) };
-        let reach = reach.min(room + 0.6);
+        let reach = reach.min(room + OVER_STREET);
         // Clear of the cages (0.7 m) and AC units on the wall behind it.
         let gap = 0.8;
         if reach - gap < 0.7 {
@@ -787,9 +812,11 @@ pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh
 /// nets over some of its bays. From the face's own stream; on about one face
 /// in twelve, more on a worn block. Poles near, nets and the fan mid.
 pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32) {
-    // A metre of scaffold and its catch fan need the room off the wall.
+    // A metre of scaffold and its catch fan, hung over the pavement from
+    // the first floor up as a real one is, reach at most `OVER_STREET` past
+    // the lot edge (as the signs). Only on a street front (`street_front`).
     let room = c.reach_out(face);
-    if face.len < 6.0 || floors < 3 || room < 2.0 {
+    if face.len < 6.0 || floors < 3 || room + OVER_STREET < SCAFFOLD_D + 0.4 {
         return;
     }
     let mut r = face_stream(c, face, SCAFFOLD_SALT);
@@ -800,10 +827,11 @@ pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: 
     let span = (face.len * r.random_range(0.35..0.7)).min(18.0);
     let t0 = r.random_range(-face.len * 0.5 + 0.4..face.len * 0.5 - 0.4 - span);
     let lifts = r.random_range(3..=floors.min(9));
-    let out = (room - SCAFFOLD_D - 0.4).clamp(0.3, 1.6);
-    // Its outer corners and its fan's on the lot, at both ends.
+    let out = (room + OVER_STREET - SCAFFOLD_D - 0.1).clamp(0.3, 1.6);
+    // Its outer corners and its fan's no further past the lot edge than
+    // that, at both ends (a face near a corner of the lot).
     let reach = SCAFFOLD_D + out + 0.1;
-    if ![t0 - 0.25, t0 + span + 0.25].iter().all(|&t| c.inside_local(face.at(t, reach)) && distance_to_boundary(face.at(t, reach), &c.lot_poly) > 0.05) {
+    if ![t0 - 0.25, t0 + span + 0.25].iter().all(|&t| c.inside_local(face.at(t, reach)) || distance_to_boundary(face.at(t, reach), &c.lot_poly) < OVER_STREET + 0.05) {
         return;
     }
     let (yb, yt) = (y0, y0 + lifts as f32 * fh + 1.0);
@@ -863,6 +891,13 @@ pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: 
 /// own stream, so the railings and aerials stand where they did. The hut and
 /// tank are [`Lod::Mid`] (they shape the skyline from a few blocks); the
 /// pots, ladder and door furniture are [`Lod::Near`].
+///
+/// (fix) Called by the style after everything else it puts on this roof:
+/// a hut or tank only goes where nothing drawn so far stands
+/// ([`RoofTaken`]: stair huts, billboards and their legs, tanks, plant,
+/// aerials), trying a few spots. The roof's stream takes in where the roof
+/// is, so two equal cells of one building do not put their huts in the
+/// same place.
 pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
     let area = nd_sim::zoning::polygon_area(roof).abs();
     if area < 30.0 {
@@ -870,8 +905,14 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
     }
     let f = &c.frame;
     let pal = c.palette;
-    let mut r = nd_sim::rng_for(c.seed ^ (area * 10.0) as u64, ROOF_SALT);
+    let mid = poly_center(roof);
+    let cell = crate::hash::hash2_salted((mid.x * 10.0).round() as i64 as u64, (mid.y * 10.0).round() as i64 as u64, ROOF_SALT);
+    let mut r = nd_sim::rng_for(c.seed ^ (area * 10.0) as u64 ^ cell, ROOF_SALT);
     let inner = offset_poly(roof, 1.3);
+    let taken = RoofTaken::new(g, f, roof, y, 3.0);
+    let spot = |r: &mut nd_sim::SimRng, taken: &RoofTaken, hw: f32, hd: f32, margin: f32| -> Option<Vec2> {
+        (0..6).find_map(|_| random_in_poly(r, &inner, hw + margin).filter(|p| taken.free(*p, hw + 0.3, hd + 0.3)))
+    };
     // The hut: more on a cheap, worn block.
     let hut_chance = match c.tier {
         nd_sim::Tier::Low => 0.75,
@@ -880,7 +921,8 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
     } + 0.2 * c.wear;
     if coin(&mut r, hut_chance) {
         let (w, dpt) = (r.random_range(2.4..4.2), r.random_range(2.0..3.0));
-        if let Some(p) = random_in_poly(&mut r, &inner, w * 0.5) {
+        // Its boxes of greens stand 0.9 m out from its front.
+        if let Some(p) = spot(&mut r, &taken, w * 0.5, dpt * 0.5 + 0.5, 0.0).map(|p| p + Vec2::new(0.0, 0.5)) {
             let fp = rect(p.x, p.y, w * 0.5, dpt * 0.5);
             if super::kit::poly_inside_poly(&fp, roof) {
                 let sheet = coin(&mut r, 0.55);
@@ -924,10 +966,11 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
             }
         }
     }
-    // The block's water tank on its plinth.
+    // The block's water tank on its plinth (clear of the hut, too).
     if area > 60.0 && coin(&mut r, 0.7) {
         let (w, dpt, th) = (r.random_range(2.0..3.6), r.random_range(1.6..2.6), r.random_range(1.2..1.8));
-        if let Some(p) = random_in_poly(&mut r, &inner, w * 0.5 + 0.3) {
+        let taken = RoofTaken::new(g, f, roof, y, 3.0);
+        if let Some(p) = spot(&mut r, &taken, w * 0.5 + 0.3, dpt * 0.5 + 0.3, 0.0) {
             let fp = rect(p.x, p.y, w * 0.5, dpt * 0.5);
             if super::kit::poly_inside_poly(&rect(p.x, p.y, w * 0.5 + 0.3, dpt * 0.5 + 0.3), roof) {
                 let conc = mul(pick(&mut r, &pal.concrete), 0.85 - 0.2 * c.wear);
@@ -954,5 +997,64 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
                 });
             }
         }
+    }
+}
+
+/// [r41-districts] (fix) What already stands on a roof at `y`: the
+/// triangles drawn so far (base and every detail layer) that rise into the
+/// `h` metres over it and lie over the roof's outline, in lot coordinates.
+/// [`RoofTaken::free`] says whether a rectangle on the roof is clear of
+/// them, so a hut or a tank is not put into a stair hut, a billboard's legs
+/// or a tank the style drew there.
+pub struct RoofTaken {
+    tris: Vec<[Vec2; 3]>,
+}
+
+impl RoofTaken {
+    pub fn new(g: &Geometry, f: &super::Frame, roof: &[Vec2], y: f32, h: f32) -> Self {
+        let (lo, hi) = bounds(roof);
+        let mut tris = Vec::new();
+        let layers = std::iter::once(g.parts.as_slice()).chain(g.detail.iter().map(|l| l.as_slice()));
+        for m in layers.flat_map(|l| l.iter()) {
+            for t in m.indices.chunks_exact(3) {
+                let ps = [m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]];
+                let (ymin, ymax) = ps.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+                // On the roof's own plane or under it (the roof, its walls
+                // and the parapet's foot), or over the height asked about.
+                if ymax < y + 0.08 || ymin > y + h {
+                    continue;
+                }
+                let q = ps.map(|p| f.to_local(Vec2::new(p[0], p[2])));
+                if q.iter().all(|p| p.x < lo.x) || q.iter().all(|p| p.x > hi.x) || q.iter().all(|p| p.y < lo.y) || q.iter().all(|p| p.y > hi.y) {
+                    continue;
+                }
+                tris.push(q);
+            }
+        }
+        Self { tris }
+    }
+
+    /// Whether the rectangle `hw` by `hd` (half sizes) round `p` is clear of
+    /// everything found: a separating axis test of each triangle (or wall,
+    /// seen from above as a line) against the rectangle.
+    pub fn free(&self, p: Vec2, hw: f32, hd: f32) -> bool {
+        let (lo, hi) = (p - Vec2::new(hw, hd), p + Vec2::new(hw, hd));
+        let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+        !self.tris.iter().any(|t| {
+            if t.iter().all(|q| q.x <= lo.x) || t.iter().all(|q| q.x >= hi.x) || t.iter().all(|q| q.y <= lo.y) || t.iter().all(|q| q.y >= hi.y) {
+                return false;
+            }
+            // The triangle's edge normals.
+            (0..3).all(|i| {
+                let e = t[(i + 1) % 3] - t[i];
+                let n = Vec2::new(-e.y, e.x);
+                if n.length_squared() < 1e-10 {
+                    return true;
+                }
+                let (a0, a1) = t.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(n.dot(*q)), b.max(n.dot(*q))));
+                let (b0, b1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(n.dot(*q)), b.max(n.dot(*q))));
+                a1 > b0 && b1 > a0
+            })
+        })
     }
 }

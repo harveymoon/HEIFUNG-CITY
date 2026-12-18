@@ -129,6 +129,8 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
                 water_tank(g, f, p, h, 0.7, 1.4, Surface::Metal, [0.22, 0.3, 0.42]);
             }
         }
+        // [r41-districts] Last on the roof: a hut and a tank where it is free.
+        hk::roof_huts(g, c, cell, h);
     }
     // Walkways over the alley: at the lower roof of each pair, and a bridge
     // half way up.

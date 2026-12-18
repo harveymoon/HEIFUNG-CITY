@@ -157,6 +157,8 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         hk::side_core(g, c, &mut d, &tower, podium_h, y0 + shaft as f32 * fh, fh, core_col);
     }
     hk::roof_clutter(g, c, &mut d, &roof, top, rail_y);
+    // [r41-districts] Last on the roof: a hut and a tank where it is free.
+    hk::roof_huts(g, c, &roof, top);
     let side = faces.iter().filter(|fc| !fc.is_front && fc.len > 3.0 && fc.out.y.abs() < 0.5).max_by(|a, b| c.reach_out(a).total_cmp(&c.reach_out(b)));
     if let Some(side) = side.filter(|_| shaft > 3 && coin(&mut d, 0.6)) {
         hk::corner_neon(g, c, &mut d, side, hk::street_end(side), y0 + 0.6, (shaft as f32 * fh * 0.4).clamp(fh * 2.0, fh * 6.0));

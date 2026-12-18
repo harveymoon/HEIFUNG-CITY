@@ -391,6 +391,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 g.lod(Lod::Mid, |g| f.bx_yaw(g, Metal, sp.x, h + 1.1, sp.y, Vec3::new((t1 - t0) * 0.5, 2.2, 2.0), mul(pick(rng, &pal.metal_paint), 0.65), front.yaw()));
             }
             hk::roof_clutter(g, c, rng, &roof, h, 0.9);
+            hk::roof_huts(g, c, &roof, h);
         }
         // A kitchen out the back where the lot runs on.
         if d < deep * 0.95 || !all_in(&site, &[front.at(t0 + 0.4, -d - 3.2), front.at(t1 - 0.4, -d - 3.2)]) || c.fd < d + 6.0 {
@@ -487,6 +488,7 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = poly_center(b);
         let tank = mul(pal.steel, 0.7);
         g.lod(Lod::Mid, |g| water_tank(g, f, q, h, 0.8, 1.6, Metal, tank));
+        hk::roof_huts(g, c, b, h);
     }
     // The alley: its paving, lanterns at every floor, washing, the board
     // over its mouth.
