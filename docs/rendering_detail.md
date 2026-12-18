@@ -1114,3 +1114,40 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## Shops, downtown and towers [r41-shops]
+
+Round 41 detailing of the shop, office, tower and eat-and-go-out family. The kits, their bands and
+who uses them:
+
+- `buildings/tower_kit.rs`. `curtain_grid(face, y0, floors, fh, module, col)`: the frame of a curtain
+  wall. **Mid** has mullions 14 cm proud every `module` m, a transom at each slab edge and a corner post
+  wrapping each corner. All frames are set 1 cm into the wall, so no face lies in the wall's plane.
+  **Near** has blinds per floor (one tenant: one kind, much the same drop, drawn as tinted glass, not a
+  textured panel), a replacement pane of another tint now and then, and dirt runs. Used by
+  glasscampus `curtain_face` (every glass campus and skyline tower), the slab tower and the podium
+  office.
+- `bmu(poly, y, col)`: the window-cleaning gantry on its roof track (**Mid**: rails, carriage, mast,
+  jib; **Near**: sleepers, hazard stripes). Small roofs get davit posts (**Near**). It is only placed
+  where the whole track fits on the roof. Skyline towers with plant on the roof (not the pool or
+  helipad decks), the slab tower, and podium offices of 8+ floors.
+- `tower_lobby(face, t, w, h, stone, lit)`: base mesh for the stone surround, the double-height glass
+  and the canopy with night downlights; **Mid** for the mullions, transom and revolving door; **Near**
+  for the house number, mat and planters. Used in the skyline `street_podium` when the front is 15 m or
+  more.
+- `shopfronts::bay_dress(face, t, w, h, Bay::{Open, Shut})`: one shop bay's frame. **Mid** has
+  pilasters, the shutter box, a stall riser split round the door, a transom and glazing bars. **Near**
+  has shutter guide rails, the door frame, glass, push bar and threshold, shelf lines and stock, a
+  sticker, and riser dirt (split round the door). `shop_row` replaces `parts::storefront` in this
+  lane's styles (same bay layout). `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
+  a roller box and folding arms.
+- `eatout::vestibule` (diner entry box) and `eatout::dress_block` (the back and sides of a small place).
+  **Mid** has downpipes, coping, the back door, its canopy and night lamp, and the kitchen duct.
+  **Near** has bins, the meter cabinet, a vent, splash dirt and grease stains.
+- Props, `crate::props`, both **Near**: `gas_bottle(w, y, r, color)` and `crate_stack(w, y, yaw, n,
+  color, seed)`. The night market uses them.
+
+Every new pick is a hash of the seed and the place (never the style's rng stream), so a building
+keeps everything else it drew. Triangle counts per kind before and after are in
+Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_before.txt and tris_after.txt (probe
+`--example r41_shops_tris`, 3 seeds x Mid/High tiers).
