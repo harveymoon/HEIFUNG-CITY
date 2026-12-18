@@ -77,26 +77,6 @@ pub(super) fn shared_mesh(data: &MeshData, tangents: bool) -> Mesh {
 }
 
 pub(super) fn mesh_with_usage(data: &MeshData, tangents: bool, usage: RenderAssetUsages) -> Mesh {
-    // Bevy's mesh allocator skips allocating a mesh with no vertices but
-    // still copies its (empty) data, which logs "Use-after-free: attempted
-    // to copy element data for an unallocated key" every time such a mesh
-    // is extracted. An empty mesh becomes one zero-area triangle instead.
-    let placeholder;
-    let data = if data.positions.is_empty() || data.indices.is_empty() {
-        let mut m = MeshData::default();
-        for _ in 0..3 {
-            m.positions.push([0.0, 0.0, 0.0]);
-            m.normals.push([0.0, 1.0, 0.0]);
-            m.colors.push([0.0, 0.0, 0.0, 1.0]);
-            m.uvs.push([0.0, 0.0]);
-            m.tangents.push([1.0, 0.0, 0.0, 1.0]);
-        }
-        m.indices.extend_from_slice(&[0, 1, 2]);
-        placeholder = m;
-        &placeholder
-    } else {
-        data
-    };
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone())
@@ -107,13 +87,51 @@ pub(super) fn mesh_with_usage(data: &MeshData, tangents: bool, usage: RenderAsse
     if !data.aux.is_empty() {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, data.aux_full());
     }
-    if tangents && !data.indices.is_empty() {
+    if tangents {
         if data.tangents.len() == data.positions.len() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, data.tangents.clone());
-        } else {
+        } else if !data.indices.is_empty() {
             let _ = mesh.generate_tangents();
         }
     }
+    non_empty(mesh)
+}
+
+/// A mesh with something to upload: an empty one becomes one zero-area
+/// triangle at the origin with the same attributes (so the same pipeline).
+///
+/// Bevy's mesh allocator (0.19) skips allocating a mesh with no vertices
+/// but still copies its (empty) data, logging "Use-after-free: attempted to
+/// copy element data for an unallocated key" for its vertices and again for
+/// its indices every time such a mesh is extracted. Harmless (nothing is
+/// freed), but it hid the real cause of BH-18 for a round. Every mesh the
+/// renderer builds from data that may come out empty goes through here.
+pub(super) fn non_empty(mut mesh: Mesh) -> Mesh {
+    use bevy::mesh::VertexAttributeValues as V;
+    if mesh.count_vertices() > 0 && mesh.indices().is_none_or(|i| !i.is_empty()) {
+        return mesh;
+    }
+    let attrs: Vec<_> = mesh.attributes().map(|(a, v)| (a.clone(), v.clone())).collect();
+    for (a, v) in attrs {
+        let three = match v {
+            V::Float32(_) => V::Float32(vec![0.0; 3]),
+            V::Float32x2(_) => V::Float32x2(vec![[0.0; 2]; 3]),
+            V::Float32x3(_) => V::Float32x3(vec![[0.0; 3]; 3]),
+            V::Float32x4(_) => V::Float32x4(vec![[0.0; 4]; 3]),
+            V::Uint32(_) => V::Uint32(vec![0; 3]),
+            V::Uint16x4(_) => V::Uint16x4(vec![[0; 4]; 3]),
+            V::Unorm8x4(_) => V::Unorm8x4(vec![[0; 4]; 3]),
+            other => {
+                // A format the renderer does not use: drop the attribute
+                // rather than leave a mesh with mismatched lengths.
+                debug_assert!(false, "non_empty: unexpected attribute format {:?}", other.len());
+                mesh.remove_attribute(a.id);
+                continue;
+            }
+        };
+        mesh.insert_attribute(a, three);
+    }
+    mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
     mesh
 }
 
@@ -252,4 +270,30 @@ pub(super) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 pub(super) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r40-view] An empty mesh (Bevy logs a "Use-after-free" for each) is
+    /// one zero-area triangle with the same attributes, whatever builder
+    /// made it; a real mesh is left as it is.
+    #[test]
+    fn empty_meshes_upload_a_degenerate_triangle() {
+        let ids = |m: &Mesh| m.attributes().map(|(a, _)| a.id).collect::<Vec<_>>();
+        let full = to_mesh(&MeshData { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], normals: vec![[0.0, 1.0, 0.0]; 3], colors: vec![[1.0; 4]; 3], uvs: vec![[0.0; 2]; 3], indices: vec![0, 1, 2], ..default() }, true);
+        let empty = to_mesh(&MeshData::default(), true);
+        assert_eq!(ids(&empty), ids(&full), "the same vertex layout, so the same pipeline");
+        for m in [&full, &empty] {
+            assert_eq!(m.count_vertices(), 3);
+            assert_eq!(m.indices().map(|i| i.len()), Some(3));
+        }
+        let mut bare = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        bare.insert_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new());
+        bare.insert_attribute(Mesh::ATTRIBUTE_UV_1, Vec::<[f32; 2]>::new());
+        bare.insert_indices(Indices::U32(vec![]));
+        let bare = non_empty(bare);
+        assert_eq!((bare.count_vertices(), bare.get_vertex_buffer_size() > 0, bare.get_index_buffer_bytes().map(|b| b.len())), (3, true, Some(12)));
+    }
 }

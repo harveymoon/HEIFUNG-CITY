@@ -25,7 +25,7 @@ use bevy::asset::uuid_handle;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::{Shader, ShaderRef};
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use nd_procgen::ground_detail::{self as gd, Sites};
 use std::sync::Arc;
 
@@ -266,7 +266,7 @@ pub(super) fn detail_mesh(m: &MeshData) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, m.uvs.clone())
         .with_inserted_indices(Indices::U32(m.indices.clone()));
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, m.aux_full());
-    mesh
+    super::mesh_util::non_empty(mesh)
 }
 
 #[derive(Default)]
@@ -387,7 +387,7 @@ pub(super) fn sync_ground_detail(
         return;
     }
     want.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let pool = AsyncComputeTaskPool::get();
+    let pool = super::first_build::pool();
     for (_, e) in want.into_iter().take(STARTS_PER_FRAME.min(MAX_JOBS.saturating_sub(jobs))) {
         if let Ok((_, mut h, _)) = holders.get_mut(e) {
             let sites = h.sites.clone();

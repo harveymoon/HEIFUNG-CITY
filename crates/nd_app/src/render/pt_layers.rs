@@ -372,18 +372,12 @@ fn trail_mesh(trails: &HashMap<u64, Trail>) -> Mesh {
         }
     }
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
-    if pos.is_empty() {
-        // An empty mesh logs a warning in Bevy's allocator: one degenerate quad.
-        pos = vec![[0.0, -500.0, 0.0]; 3];
-        col = vec![[0.0; 4]; 3];
-        idx = vec![0, 1, 2];
-    }
     let n = pos.len();
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n]);
     m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     m.insert_indices(Indices::U32(idx));
-    m
+    super::mesh_util::non_empty(m)
 }
 
 /// The Trails layer: sample, rebuild the ribbons, show them; all gone when
