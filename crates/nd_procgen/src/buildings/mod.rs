@@ -172,6 +172,8 @@ mod crane;
 mod room_light;
 mod rules;
 mod style;
+/// [r41-shops] The downtown kit: curtain-wall frames, window-cleaning gear, tower lobbies.
+mod tower_kit;
 pub use choose::*;
 pub use context::*;
 pub use frame::*;

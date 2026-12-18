@@ -179,7 +179,7 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Lobby at the street, a vertical sign up the core.
     let front = c.front_face(poly);
     extrude(g, f, Glass, &offset_poly(poly, 0.3), 0.0, pod, pal.glass(0));
-    storefront(g, c, rng, &front, 0.0, pod);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, pod);
     let cf = c.front_face(&cores[0]);
     vertical_sign(g, c, rng, &cf, 0.0, pod * 1.5, (h - pod * 2.0).max(3.0));
     extrude(g, f, Concrete, &offset_poly(poly, 0.2), pod, pod + 0.3, core_col);
@@ -451,7 +451,7 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let dark = mul(pick(rng, &pal.panel), 0.45);
     extrude(g, f, Panel, &body, 0.0, h, dark);
     let front = c.front_face(&body);
-    storefront(g, c, rng, &front, 0.0, fh);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, fh);
     // The front is signs from the first floor up: stacked boards of
     // different widths, a screen, and vertical blades on the corners.
     let mut y = fh + 0.6;
@@ -507,4 +507,21 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     roof_gear(g, c, rng, &body, h, 0.5);
+    // [r41-shops] Behind the signs the front has its storeys' windows (it
+    // was a blank wall between the boards), the boards' steel brackets and
+    // the cable runs feeding them (near), and the window bands of the
+    // floors over the shops on a hash, so the stream above is as before.
+    let mut wr = <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(nd_sim::hash::mix(c.seed, 0x4E0F));
+    band_windows(g, c, &mut wr, &front, fh, floors - 1, fh);
+    g.lod(Lod::Near, |g| {
+        let n = ((front.len - 2.0) / 3.5).floor().max(1.0) as i32;
+        for i in 0..=n {
+            let t = -(front.len - 2.0) * 0.5 + i as f32 * (front.len - 2.0) / n as f32;
+            front.bx(g, f, Metal, t, (fh + h) * 0.5, 0.09, Vec3::new(0.08, h - fh - 0.4, 0.14), mul(pal.steel, 0.45));
+        }
+        for k in 0..3 {
+            let t = -front.len * 0.5 + 0.35 + k as f32 * 0.09;
+            front.bx(g, f, Matte, t, (fh + h) * 0.5, 0.04, Vec3::new(0.035, h - fh, 0.035), DARK);
+        }
+    });
 }

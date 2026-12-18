@@ -45,6 +45,8 @@ const SMEAR: [f32; 3] = [0.30, 0.29, 0.27];
 const SPANDRELS: [[f32; 3]; 3] = [[0.15, 0.15, 0.16], [0.30, 0.25, 0.18], [0.06, 0.06, 0.07]];
 /// Brass and bronze trim for the money.
 const BRASS: [f32; 3] = [0.60, 0.46, 0.22];
+/// [r41-shops] Lobby surrounds: honed granite, travertine, black basalt.
+const STONES: [[f32; 3]; 3] = [[0.32, 0.30, 0.29], [0.66, 0.60, 0.50], [0.12, 0.12, 0.13]];
 /// Street-level dirt.
 const DIRT: [f32; 3] = [0.07, 0.065, 0.06];
 /// Mopeds and delivery scooters: red, cream, black, mint, yellow.
@@ -195,7 +197,8 @@ fn shop_units(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t0: f3
     let sh = (fh - 1.1).clamp(2.2, 3.2);
     for i in 0..n {
         let t = t0 + (i as f32 + 0.5) * w;
-        if coin(rng, 0.12 + 0.35 * c.wear) {
+        let shut = coin(rng, 0.12 + 0.35 * c.wear);
+        if shut {
             // A shutter, down or half down, stickered.
             let down = rng.random_range(0.5..1.0);
             face.glaze(g, c, t, 0.15 + sh * 0.5, 0.04, w * 0.86, sh, Pane::Dark);
@@ -213,12 +216,14 @@ fn shop_units(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t0: f3
                 let col = mul(pick(rng, &c.palette.glow_colors), rng.random_range(0.5..0.8));
                 face.glaze(g, c, t, 0.15 + sh * 0.5, 0.06, w * 0.8, sh * 0.85, Pane::Lit(col));
             }
-            g.lod(Lod::Near, |g| face.window_frame(g, c, t, 0.15 + sh * 0.5, w * 0.86, sh, 0.12, CHARCOAL));
         }
+        // [r41-shops] The bay's frame: pilasters, shutter box, riser, door,
+        // glazing bars, displays and stickers (it was a flat frame).
+        super::shopfronts::bay_dress(g, c, face, t, w * 0.96, sh + 0.15, if shut { super::shopfronts::Bay::Shut } else { super::shopfronts::Bay::Open });
         sign_board(g, c, rng, face, t, sh + 0.55, (w * 0.72).min(3.6), 0.42);
         // Awnings only where both their front corners stand over the lot.
         if coin(rng, 0.45) && c.inside_local(face.at(t - w * 0.45, 1.5)) && c.inside_local(face.at(t + w * 0.45, 1.5)) {
-            g.lod(Lod::Mid, |g| awning(g, c, rng, face, t, sh + 0.05, w * 0.8));
+            g.lod(Lod::Mid, |g| super::shopfronts::shop_awning(g, c, face, t, sh + 0.05, w * 0.86, nd_sim::hash::mix(c.seed, (t * 8.0) as i32 as u64)));
         }
     }
     // Vending machines between two units, out by the door.
@@ -238,7 +243,11 @@ fn shop_units(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t0: f3
 /// a sign hung out over the pavement, a screen or billboard on an upper
 /// storey; AC units and pipes up the sides (near), plant on its roof;
 /// mopeds parked along the kerb. Returns its top.
-fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32, fh: f32) -> f32 {
+/// [r41-shops] `lobby`: the lot-local `u` of the tower over it, where the
+/// residents' lobby takes the middle of the shop row (on a front long
+/// enough for shops either side of it).
+#[allow(clippy::too_many_arguments)]
+fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32, fh: f32, lobby: Option<f32>) -> f32 {
     let f = &c.frame;
     let h = floors as f32 * fh;
     let wall = podium_wall(c, rng);
@@ -249,7 +258,22 @@ fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i
         face.decal(g, f, Matte, 0.0, 0.5, 0.011, face.len - 0.05, 1.0, mix(wall, DIRT, 0.7));
         grime(g, c, rng, &face, 0.0, h, 0.8 + 2.0 * c.wear);
     }
-    shop_units(g, c, rng, &front, -front.len * 0.5 + 0.3, front.len * 0.5 - 0.3, fh);
+    // The lobby's span along the front (its glass and its stone piers).
+    let lw = 4.2;
+    let span = lobby.filter(|_| front.len >= 15.0).map(|u| {
+        let half = lw * 0.5 + 0.55;
+        let t = (u - r.c().x).clamp(-front.len * 0.5 + half + 3.0, front.len * 0.5 - half - 3.0);
+        (t, t - half, t + half)
+    });
+    match span {
+        Some((t, a, b)) => {
+            shop_units(g, c, rng, &front, -front.len * 0.5 + 0.3, a - 0.3, fh);
+            shop_units(g, c, rng, &front, b + 0.3, front.len * 0.5 - 0.3, fh);
+            let stone = mix(STONES[(c.seed % STONES.len() as u64) as usize], DIRT, 0.2 * c.wear);
+            super::tower_kit::tower_lobby(g, c, &front, t, lw, fh - 0.55, stone, true);
+        }
+        None => shop_units(g, c, rng, &front, -front.len * 0.5 + 0.3, front.len * 0.5 - 0.3, fh),
+    }
     // A side open to the street (a corner lot's) gets shops too; else AC
     // boxes and a downpipe.
     let side = if c.seed % 2 == 0 { r.left() } else { r.right() };
@@ -273,12 +297,25 @@ fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i
     let reach = (c.reach_out(&front) - 0.2).clamp(0.0, 2.2);
     if reach > 0.7 {
         let sy = fh - 0.15;
-        front.bx(g, f, Concrete, 0.0, sy, reach * 0.5 - 0.1, Vec3::new(front.len - 0.1, 0.36, reach + 0.2), mul(wall, 0.8));
+        // [r41-shops] Over the shops only: the lobby has its own canopy.
+        let runs: Vec<(f32, f32)> = match span {
+            Some((_, a, b)) => vec![(-front.len * 0.5 + 0.05, a - 0.05), (b + 0.05, front.len * 0.5 - 0.05)],
+            None => vec![(-front.len * 0.5 + 0.05, front.len * 0.5 - 0.05)],
+        };
+        for (a, b) in &runs {
+            if b - a > 0.5 {
+                front.bx(g, f, Concrete, (a + b) * 0.5, sy, reach * 0.5 - 0.1, Vec3::new(b - a, 0.36, reach + 0.2), mul(wall, 0.8));
+                // The soffit's fascia: a drip edge and a dark shadow gap.
+                g.lod(Lod::Mid, |g| front.bx(g, f, Metal, (a + b) * 0.5, sy + 0.12, reach + 0.03, Vec3::new(b - a, 0.14, 0.06), mul(wall, 0.55)));
+            }
+        }
         let n = ((front.len / 3.0).floor() as i32).clamp(1, 12);
         let from = g.part(Glow).positions.len();
         for i in 0..n {
             let t = -front.len * 0.5 + (i as f32 + 0.5) * front.len / n as f32;
-            front.bx(g, f, Glow, t, sy - 0.2, reach * 0.55, Vec3::new(1.4, 0.05, 0.14), mul(SOFFIT, 0.8 - 0.3 * c.wear));
+            if runs.iter().any(|(a, b)| t - 0.7 > *a && t + 0.7 < *b) {
+                front.bx(g, f, Glow, t, sy - 0.2, reach * 0.55, Vec3::new(1.4, 0.05, 0.14), mul(SOFFIT, 0.8 - 0.3 * c.wear));
+            }
         }
         mark_glow(g, from, NIGHT_MARK);
     }
@@ -388,6 +425,12 @@ fn crown(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, top: f32, plant: 
         roof_plant(g, c, rng, &r.inset(0.2), top);
     } else {
         rails(g, c, &r.inset(0.25), top, mul(c.palette.steel, 0.7));
+    }
+    // [r41-shops] A tower this tall is cleaned from its roof: the gantry on
+    // its track (davits on a small roof). Not on a pool or helipad roof
+    // (no plant): those decks take the whole top.
+    if plant && top > 30.0 {
+        super::tower_kit::bmu(g, c, &r.poly(), top, mix([0.86, 0.85, 0.80], c.palette.rust, 0.25 * c.wear));
     }
     if top > 30.0 {
         let m = Vec2::new(r.u0 + 0.6, r.v1 - 0.6);
@@ -575,8 +618,8 @@ pub fn luxe_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
     let Some(pod) = podium_rect(c, 7.0) else { return kiosk(g, c, rng) };
     let floors = (c.floors as i32).clamp(2, 80);
     let pf = podium_floors(floors);
-    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4);
     let tr = tower_rect(c, &pod, 0.55);
+    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4, Some(tr.c().x));
     slim_tower(g, c, rng, &tr, ph, floors - pf, fh, true);
     podium_terrace(g, c, rng, &pod, &tr, ph);
 }
@@ -625,7 +668,7 @@ pub fn twin_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         return luxe_tower(g, c, rng, e);
     }
     let pf = podium_floors(floors);
-    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4);
+    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4, Some(pod.c().x));
     let gap = (pod.w() * 0.24).clamp(4.5, 12.0);
     let tw = ((pod.w() - gap - 1.6) * 0.5).min(16.0);
     let td = (pod.d() * 0.62).clamp(6.5, 16.0).min(pod.d() - 1.5);
@@ -692,8 +735,8 @@ pub fn pool_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
     let Some(pod) = podium_rect(c, 7.0) else { return kiosk(g, c, rng) };
     let floors = (c.floors as i32).clamp(2, 80);
     let pf = podium_floors(floors);
-    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4);
     let tr = tower_rect(c, &pod, 0.62);
+    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4, Some(tr.c().x));
     let top = slim_tower(g, c, rng, &tr, ph, floors - pf, fh, false);
     roof_pool(g, c, rng, &tr.inset(0.25), top);
     podium_terrace(g, c, rng, &pod, &tr, ph);
@@ -793,8 +836,8 @@ pub fn helipad_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras)
     let Some(pod) = fit(c, podium_want(c, 26.0), 7.0) else { return luxe_tower(g, c, rng, _e) };
     let floors = (c.floors as i32).clamp(2, 80);
     let pf = podium_floors(floors);
-    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4);
     let tr = tower_rect(c, &pod, 0.68);
+    let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4, Some(tr.c().x));
     let top = slim_tower(g, c, rng, &tr, ph, floors - pf, fh, false);
     helideck(g, c, &tr, top);
     podium_terrace(g, c, rng, &pod, &tr, ph);
@@ -872,6 +915,29 @@ pub fn mall_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         if coin(rng, c.lit_chance()) {
             let col = mul(pick(rng, &c.palette.glow_colors), rng.random_range(0.5..0.8));
             lf.glaze(g, c, 0.0, y + fh * 0.42, 0.06, lf.len - 1.4, fh * 0.42, Pane::Lit(col));
+        }
+        // [r41-shops] The band's frame (mullions, its sill and head),
+        // the slab edge, and under a level pushed out over the street its
+        // soffit's downlights.
+        g.lod(Lod::Mid, |g| {
+            let m = ((lf.len - 1.0) / 1.5).round().max(1.0) as i32;
+            for j in 1..m {
+                let t = -(lf.len - 1.0) * 0.5 + j as f32 * (lf.len - 1.0) / m as f32;
+                lf.bx(g, f, Metal, t, y + fh * 0.42, 0.06, Vec3::new(0.07, fh * 0.5, 0.12), DARK);
+            }
+            for yy in [y + fh * 0.17 - 0.04, y + fh * 0.67 + 0.04] {
+                lf.bx(g, f, Metal, 0.0, yy, 0.07, Vec3::new(lf.len - 0.9, 0.08, 0.14), DARK);
+            }
+            lf.bx(g, f, Concrete, 0.0, y + 0.12, 0.05, Vec3::new(lf.len + 0.02, 0.24, 0.1), mul(col, 0.8));
+        });
+        if out > 0.6 {
+            let from = g.part(Glow).positions.len();
+            let m = ((lf.len / 3.0).floor() as i32).clamp(1, 10);
+            for j in 0..m {
+                let t = -lf.len * 0.5 + (j as f32 + 0.5) * lf.len / m as f32;
+                lf.bx(g, f, Glow, t, y - 0.02, -out * 0.5, Vec3::new(0.25, 0.03, 0.25), mul(SOFFIT, 0.7));
+            }
+            mark_glow(g, from, NIGHT_MARK);
         }
         let n = ((lf.len / 5.0).floor() as i32).clamp(1, 8);
         for i in 0..n {
@@ -958,15 +1024,11 @@ pub fn boutique_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) 
         fr.glaze(g, c, 0.0, 0.2 + wh * 0.5, 0.05, ww, wh, Pane::Dark);
         let lit = mul(pick(rng, &c.style.window_colors), rng.random_range(0.6..0.9));
         fr.glaze(g, c, 0.0, 0.2 + wh * 0.5, 0.07, ww - 0.3, wh - 0.3, Pane::Lit(lit));
-        g.lod(Lod::Mid, |g| {
-            fr.window_frame(g, c, 0.0, 0.2 + wh * 0.5, ww, wh, 0.25, mul(BRASS, 1.0 - 0.3 * c.wear));
-            // Brass glazing bars and a transom over the door.
-            let k = ((ww / 1.6).floor() as i32).max(1);
-            for j in 1..k {
-                fr.decal(g, f, Matte, -ww * 0.5 + j as f32 * ww / k as f32, 0.2 + wh * 0.5, 0.095, 0.07, wh, mul(BRASS, 0.9));
-            }
-            fr.decal(g, f, Matte, 0.0, 0.2 + wh * 0.72, 0.096, ww, 0.07, mul(BRASS, 0.9));
-        });
+        g.lod(Lod::Mid, |g| fr.window_frame(g, c, 0.0, 0.2 + wh * 0.5, ww, wh, 0.25, mul(BRASS, 1.0 - 0.3 * c.wear)));
+        // [r41-shops] Its shopfront's frame: pilasters, the shutter box, a
+        // stone riser, the door and its transom, glazing bars, the display
+        // (flat brass strips before).
+        super::shopfronts::bay_dress(g, c, &fr, 0.0, ww + 0.44, 0.2 + wh, super::shopfronts::Bay::Open);
         // Its sign over the window, its canopy, a neon line under the cornice.
         let sy = 0.2 + wh + 0.55;
         if sy + 0.5 < h {

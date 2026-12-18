@@ -4,7 +4,7 @@
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -40,7 +40,7 @@ pub fn shophouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         front.bx(g, f, s, t, (fh + h) * 0.5, -d * 0.5, Vec3::new(uw - 0.1, h - fh, d), col);
         let sub = Face::from_edge(front.at(t - uw * 0.5, 0.0), front.at(t + uw * 0.5, 0.0));
-        storefront(g, c, rng, &sub, 0.0, fh);
+        super::shopfronts::shop_row(g, c, rng, &sub, 0.0, fh);
         let mut spec = WindowSpec::from_ctx(c);
         spec.w = 1.2;
         spec.h = 1.6;
@@ -116,6 +116,63 @@ pub fn market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Metal, &ridge, h + 0.35, h + 2.0, mul(steel, 0.9));
         extrude(g, f, Glow, &offset_poly(&ridge, -0.05), h + 0.8, h + 1.5, mul(pal.window_warm, 0.5));
     }
+    // [r41-shops] What a real market shed has over its stalls: standing
+    // seams down the roof deck and two roof-light strips (the seams mid,
+    // the glass base), lattice trusses under the deck seen through the open
+    // front, a gutter along each eave with a downpipe at every other post
+    // (mid), and the pigeon spikes and the stains under the gutters (near).
+    let deck = offset_poly(poly, -0.4);
+    let (dlo, dhi) = bounds(&deck);
+    let roof_top = h + 0.35;
+    let inside_deck = |p: Vec2| nd_sim::zoning::point_in_polygon(p, &deck) && distance_to_boundary(p, &deck) > 0.3;
+    for k in [0.3f32, 0.7] {
+        let u = dlo.x + (dhi.x - dlo.x) * k;
+        let (a, b) = (Vec2::new(u, dlo.y + 1.5), Vec2::new(u, dhi.y - 1.5));
+        if inside_deck(a) && inside_deck(b) && (ridge.len() < 3 || !(nd_sim::zoning::point_in_polygon(a, &ridge) || nd_sim::zoning::point_in_polygon(b, &ridge))) {
+            f.bx(g, Glass, u, roof_top + 0.06, (a.y + b.y) * 0.5, Vec3::new(1.4, 0.12, b.y - a.y), mul(pal.glass_dark, 1.3));
+        }
+    }
+    g.lod(Lod::Mid, |g| {
+        let n = ((dhi.x - dlo.x) / 0.9).floor() as i32;
+        for i in 1..n {
+            let u = dlo.x + i as f32 * (dhi.x - dlo.x) / n as f32;
+            let (a, b) = (Vec2::new(u, dlo.y + 0.2), Vec2::new(u, dhi.y - 0.2));
+            if inside_deck(Vec2::new(u, (a.y + b.y) * 0.5)) && c.inside_local(a) && c.inside_local(b) {
+                f.bx(g, Metal, u, roof_top + 0.02, (a.y + b.y) * 0.5, Vec3::new(0.05, 0.05, b.y - a.y), mul(steel, 0.8));
+            }
+        }
+        // Trusses front to back every five metres under the deck.
+        let cols = ((dhi.x - dlo.x) / 5.0).floor() as i32;
+        for i in 1..cols {
+            let u = dlo.x + i as f32 * (dhi.x - dlo.x) / cols as f32;
+            let (v0, v1) = (dlo.y + 0.6, dhi.y - 0.6);
+            if !(inside_deck(Vec2::new(u, v0)) && inside_deck(Vec2::new(u, v1))) {
+                continue;
+            }
+            let (y0, y1) = (h - 1.1, h - 0.1);
+            g.part(Metal).beam(f.at(u, y0, v0), f.at(u, y0, v1), 0.12, rgba(steel));
+            let bays = ((v1 - v0) / 2.5).floor().max(1.0) as i32;
+            for b in 0..bays {
+                let (va, vb) = (v0 + b as f32 * (v1 - v0) / bays as f32, v0 + (b + 1) as f32 * (v1 - v0) / bays as f32);
+                let (ya, yb) = if b % 2 == 0 { (y0, y1) } else { (y1, y0) };
+                g.part(Metal).beam(f.at(u, ya, va), f.at(u, yb, vb), 0.07, rgba(steel));
+            }
+        }
+        // Gutters on the eaves and downpipes down the posts.
+        for face in c.faces(&deck) {
+            if face.len < 3.0 || c.reach_out(&face) < 0.3 {
+                continue;
+            }
+            face.bx(g, f, Metal, 0.0, h + 0.15, 0.1, Vec3::new(face.len, 0.16, 0.2), mul(steel, 0.7));
+            // A downpipe at each end, by the corner post, off the gutter
+            // by a swan neck.
+            for s in [-1.0f32, 1.0] {
+                let t = s * (face.len * 0.5 - 1.25);
+                face.bx(g, f, Metal, t, (h - 0.4) * 0.5, -0.6, Vec3::new(0.1, h - 0.4, 0.1), mul(steel, 0.7));
+                g.part(Metal).beam(f.at2(face.at(t, 0.1), h + 0.1), f.at2(face.at(t, -0.6), h - 0.45), 0.1, rgba(mul(steel, 0.7)));
+            }
+        }
+    });
     // Low wall around three sides, open front.
     for face in c.faces(poly) {
         if face.is_front {
@@ -177,10 +234,10 @@ pub fn retail_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     super::residential::brutalist_block(g, c, rng, false, true);
     let fh = c.fh();
     let front = c.front_face(&c.poly);
-    storefront(g, c, rng, &front, 0.0, fh);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, fh);
     for face in c.faces(&c.poly) {
         if !face.is_front && face.len > 10.0 && rng.random_bool(0.5) {
-            storefront(g, c, rng, &face, 0.0, fh);
+            super::shopfronts::shop_row(g, c, rng, &face, 0.0, fh);
         }
     }
     if rng.random_bool(0.6) {
@@ -207,6 +264,8 @@ pub fn podium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let t = -face.len * 0.5 + k as f32 * (face.len / n.max(1) as f32);
             face.bx(g, f, Matte, t, podium_h * 0.5, 0.06, Vec3::new(0.12, podium_h, 0.12), c.style.trim_color);
         }
+        // [r41-shops] Its transoms, blinds and odd panes (mullions between).
+        super::tower_kit::curtain_grid(g, c, &face, 0.0, 2, fh, 1.25, mul(c.style.trim_color, 0.8));
     }
     // Tower set back on the podium.
     let floors = (c.floors as i32 - 2).max(4);
@@ -214,9 +273,26 @@ pub fn podium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let th = floors as f32 * fh;
     let panel = pick(rng, &pal.panel);
     extrude(g, f, Panel, &tower, podium_h + 0.6, podium_h + 0.6 + th, panel);
+    // [r41-shops] Sun shades over the bands on the sunny side of one in
+    // two (a hash, so the stream is as before): a slatted blade on
+    // brackets over each floor's glass (mid).
+    let shades = nd_sim::hash::mix(c.seed, 0x5AD) % 2 == 0;
     for face in c.faces(&tower) {
         if face.len > 3.0 {
             band_windows(g, c, rng, &face, podium_h + 0.6, floors, fh);
+            if shades && face.out.y < 0.3 && c.reach_out(&face) > 0.9 {
+                g.lod(Lod::Mid, |g| {
+                    for k in 0..floors {
+                        let yy = podium_h + 0.6 + k as f32 * fh + fh * 0.55 + fh * 0.23 + 0.12;
+                        face.bx(g, f, Metal, 0.0, yy, 0.45, Vec3::new(face.len * 0.92, 0.05, 0.7), mul(pal.steel, 0.9));
+                        let nb = ((face.len * 0.92) / 3.0).floor() as i32;
+                        for b in 0..=nb {
+                            let t = -face.len * 0.46 + b as f32 * face.len * 0.92 / nb.max(1) as f32;
+                            face.bx(g, f, Metal, t, yy - 0.08, 0.4, Vec3::new(0.05, 0.12, 0.8), mul(pal.steel, 0.7));
+                        }
+                    }
+                });
+            }
         }
     }
     cornice(g, c, &tower, podium_h + 0.6 + th - 0.5, 1.0, 0.4, Panel, mul(panel, 0.8));
@@ -227,6 +303,9 @@ pub fn podium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         solar_roof(g, c, &tower, podium_h + 0.6 + th);
     } else {
         roof_gear(g, c, rng, &tower, podium_h + 0.6 + th, 0.7);
+        if floors >= 8 {
+            super::tower_kit::bmu(g, c, &tower, podium_h + 0.6 + th, mix([0.86, 0.85, 0.80], pal.rust, 0.25 * c.wear));
+        }
     }
     let tf = c.front_face(&tower);
     sign_board(g, c, rng, &tf, 0.0, podium_h + 0.6 + th - 2.2, (tf.len * 0.5).min(10.0), 1.4);
@@ -270,6 +349,11 @@ pub fn slab_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Matte, t, y + h * 0.5, 0.1, Vec3::new(0.2, h, 0.25), c.style.trim_color);
             }
         }
+        // [r41-shops] The curtain wall's frame between the fins: mullions,
+        // a transom at every slab, blinds and odd panes behind the glass.
+        for face in c.faces(&poly) {
+            super::tower_kit::curtain_grid(g, c, &face, y, fl, fh, 1.5, mul(c.style.trim_color, 0.85));
+        }
         extrude(g, f, Panel, &offset_poly(&poly, -0.3), y + h, y + h + 0.5, mul(pick(rng, &pal.panel), 0.9));
         y += h + 0.5;
         if s < steps - 1 {
@@ -283,7 +367,24 @@ pub fn slab_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Crown: plant screen and aviation lights.
     let crown = offset_poly(&poly, 1.0);
-    extrude(g, f, Panel, &crown, y, y + 2.5, mul(pick(rng, &pal.panel), 0.7));
+    let screen = mul(pick(rng, &pal.panel), 0.7);
+    extrude(g, f, Panel, &crown, y, y + 2.5, screen);
+    // [r41-shops] The plant screen is louvred (mid), a door into it, and
+    // the roof round it carries the window-cleaning davits (near).
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(&crown) {
+            if face.len > 2.0 {
+                for k in 0..((2.5f32 - 0.4) / 0.14).floor() as i32 {
+                    face.decal(g, f, Matte, 0.0, y + 0.3 + k as f32 * 0.14, 0.012, face.len - 0.6, 0.05, mul(screen, 0.55));
+                }
+            }
+        }
+        let cf = c.front_face(&crown);
+        if cf.len > 3.0 {
+            cf.decal(g, f, Metal, cf.len * 0.3, y + 1.05, 0.02, 0.9, 2.05, mul(screen, 0.8));
+        }
+    });
+    super::tower_kit::bmu(g, c, &poly, y, mix([0.86, 0.85, 0.80], pal.rust, 0.25 * c.wear));
     for p in &poly {
         aviation_light(g, pal, f.at2(*p, y + 0.3), 0.4);
     }
@@ -427,7 +528,7 @@ pub fn cantilever_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     roof_gear(g, c, rng, &below, y, 0.6);
     let front = c.front_face(&c.poly);
     led_screen(g, c, rng, &front, 0.0, fh * 1.4 + 3.0, (front.len * 0.6).min(18.0), (front.len * 0.3).min(8.0));
-    storefront(g, c, rng, &front, 0.0, fh * 1.4);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, fh * 1.4);
     // Escalator tube up the front, inside the forecourt.
     let td = (1.0f32).min(c.reach_out(&front) - 1.4);
     let a = f.at2(front.at(-front.len * 0.3, td), 1.0);

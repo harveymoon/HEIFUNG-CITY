@@ -115,14 +115,10 @@ pub(super) fn curtain_face(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
         }
     }
     let h = floors as f32 * fh;
-    let mullion = mul(SPANDRELS[0], 0.8);
-    g.lod(Lod::Mid, |g| {
-        let n = (face.len / 1.6).floor() as i32;
-        for i in 1..n {
-            let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
-            face.decal(g, f, Matte, t, y0 + h * 0.5, 0.065, 0.09, h - 0.1, mullion);
-        }
-    });
+    // [r41-shops] The frame with depth: mullions and slab-edge transoms
+    // standing proud, a corner post, blinds and odd panes behind the glass
+    // (they were flat decal strips).
+    super::tower_kit::curtain_grid(g, c, face, y0, floors, fh, 1.6, mul(SPANDRELS[0], 0.8));
     // Smears and streaks, each at its own depth on the glass.
     let n = ((0.6 + 3.0 * c.wear) * face.len / 14.0).ceil() as i32;
     g.lod(Lod::Near, |g| {
@@ -146,6 +142,8 @@ pub(super) fn curtain_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R
         curtain_face(g, c, rng, &face, y0, floors, fh, span_col);
     }
     block(g, c, Concrete, &r.inset(-0.12), h, h + 0.4, mul(span_col, 0.9));
+    // [r41-shops] The coping's metal flashing, lapped over its edge.
+    g.lod(Lod::Mid, |g| block(g, c, Metal, &r.inset(-0.16), h + 0.4, h + 0.47, mul(span_col, 0.7)));
     h + 0.4
 }
 
