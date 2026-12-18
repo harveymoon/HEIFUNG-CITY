@@ -208,7 +208,7 @@ fn a_ride_from_the_end_of_a_pier_comes_in_along_it() {
     assert!(over_the_sea(head, &[streets.first().map(|n| w.roads.node(*n).pos).unwrap()]).is_some(), "the straight line is over the sea");
     let back: Vec<_> = streets.iter().rev().copied().collect();
     for (from, nodes, to) in [(head, &streets, door), (door, &back, head)] {
-        let path = w.street_path(nodes, TravelMode::Bike, from, to);
+        let path = w.street_path(nodes, TravelMode::Bike, from, to).expect("a way round the water");
         assert_eq!(over_the_sea(from, &path), None, "over the sea from {from} to {to}: {path:?}");
     }
 }
@@ -536,4 +536,28 @@ fn old_saves_keep_their_kinds_in_order() {
     assert_eq!(ServiceKind::LANDMARKS[13], ServiceKind::CasinoResort);
     let a = AttractionKind::ALL.iter().position(|x| *x == AttractionKind::CasinoResort).unwrap();
     assert_eq!(a, 20);
+}
+
+/// [r40-people] A walk on from a car, a stop or a drop-off with no walkway
+/// to the door was the straight line, wherever it went: over the sea (16
+/// people a day walked over 15 m out on island_d108, to homes across a
+/// channel). Over open water it is refused, and they stay this side.
+#[test]
+fn nobody_walks_on_over_open_water() {
+    let (mut w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.landscape.is_water(out_at_sea), "out at sea");
+    let dry = mid + along * 100.0;
+    assert!(w.walk_path(mid, dry).is_some(), "a walk along the dry shore is fine");
+    assert_eq!(w.walk_path(mid, out_at_sea), None, "no walk out over the sea");
+    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, mid, 0);
+    c.activity = Activity::Idle;
+    let id = w.citizens.insert(c);
+    let target = w.buildings.keys().next();
+    let leg = crate::transit::TransitLeg::Air { from: BuildingId::default(), to: BuildingId::default() };
+    w.walk_to_transit(id, out_at_sea, leg, target.unwrap_or_default(), crate::citizens::Purpose::Work, true);
+    let c = &w.citizens[id];
+    assert!(!matches!(c.activity, Activity::Traveling { .. }), "not walking out to sea: {:?}", c.activity);
+    assert!(c.transit.is_none());
+    assert_eq!(c.pos, mid, "still on the shore");
 }

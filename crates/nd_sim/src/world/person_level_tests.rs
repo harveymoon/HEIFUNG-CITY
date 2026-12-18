@@ -82,7 +82,7 @@ fn a_ride_from_beside_a_viaduct_starts_on_the_ground() {
     assert!(!s.viaduct && w.roads.node(node).level.abs() < 0.3, "from the street, not the viaduct: {:?} {:?}", s.kind, w.roads.node(node).pos);
     let end = w.roads.nearest_where(Vec2::new(300.0, 0.0), |s| s.is_street() && !s.viaduct).map(|(s, _, _)| w.roads.segment(s).b).unwrap();
     let nodes = w.bike_route(node, end).expect("a ride along the street");
-    let path = w.street_path(&nodes, TravelMode::Bike, at, Vec2::new(300.0, -8.0));
+    let path = w.street_path(&nodes, TravelMode::Bike, at, Vec2::new(300.0, -8.0)).unwrap();
     w.citizens[id].activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: path.clone(), idx: 0 };
     let c = &w.citizens[id];
     assert!(drawn_height(&w, c, at) < 1.0, "drawn on the ground where they stood: {}", drawn_height(&w, c, at));

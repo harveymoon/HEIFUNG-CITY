@@ -102,11 +102,11 @@ impl World {
         let bike_to_hand = self.bike_to_hand_for_car(id, from);
         let exit = self.leave_building(id);
         let start = exit.unwrap_or(from);
-        let mut path = match self.walk.route(start, at) {
-            Some((pts, _)) => pts,
-            None => vec![start],
+        // [r40-people] Not straight over open water to the car.
+        let Some((path, _)) = self.walk_path(start, at) else {
+            self.cut_off_by_water(id, start);
+            return;
         };
-        path.push(at);
         let c = &mut self.citizens[id];
         c.pos = start;
         c.prev_pos = start;

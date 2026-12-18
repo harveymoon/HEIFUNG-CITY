@@ -384,7 +384,9 @@ impl World {
                 self.leave_building(id);
                 let mut pts = self.route_path(&nodes, mode);
                 if let Some(&first) = pts.first() {
-                    pts.splice(0..0, self.round_the_water(here, first));
+                    // [r40-people] Not across open water to the first street.
+                    let Some(round) = self.round_the_water(here, first) else { return };
+                    pts.splice(0..0, round);
                 }
                 // [r19-fix3] (flags 21-22) Off at the kerb, not in the junction.
                 let seed = self.citizens[id].seed;

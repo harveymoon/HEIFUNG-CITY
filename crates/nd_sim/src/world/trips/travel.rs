@@ -10,6 +10,11 @@ const SHORT_RUN: f32 = 30.0;
 /// inside the lane's outer edge (clear of the parked cars), metres.
 pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
 
+
+/// [r40-people] Ticks before someone cut off by water (`cut_off_by_water`)
+/// thinks again: as long as when the last boat has gone.
+const CUT_OFF_RETHINK: u64 = 20;
+
 impl World {
     pub(in crate::world) fn leave_building(&mut self, id: CitizenId) -> Option<Vec2> {
         self.up_from_platform(id);
@@ -330,9 +335,19 @@ impl World {
                 pts.push(entrance);
                 pts
             }
-            None => {
-                self.street_path(&streets, mode, exit_pos.unwrap_or(walk_from), entrance)
-            }
+            // [r40-people] None: the way to the first street (or from the
+            // last) is over open water, with no walkway round it.
+            None => match self.street_path(&streets, mode, exit_pos.unwrap_or(walk_from), entrance) {
+                Some(path) => path,
+                None => {
+                    if let Some(p) = exit_pos {
+                        let c = &mut self.citizens[id];
+                        c.pos = p;
+                        c.prev_pos = p;
+                    }
+                    return false;
+                }
+            },
         };
         let c = &mut self.citizens[id];
         if let Some(p) = exit_pos {
@@ -724,14 +739,12 @@ impl World {
     /// pavement's footfall counted as on any leg of a trip
     /// (`add_footfall`). The one last stretch on foot.
     pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
-        let mut path = match self.walk.route(at, entrance) {
-            Some((pts, nodes)) if at.distance(entrance) > 3.0 => {
-                self.add_footfall(id, &nodes);
-                pts
-            }
-            _ => Vec::new(),
+        let path = if at.distance(entrance) > 3.0 { self.walk_path(at, entrance) } else { Some((vec![entrance], Vec::new())) };
+        let Some((path, nodes)) = path else {
+            self.cut_off_by_water(id, at);
+            return;
         };
-        path.push(entrance);
+        self.add_footfall(id, &nodes);
         let Some(x) = self.citizens.get_mut(id) else { return };
         x.pos = at;
         x.prev_pos = at;
@@ -785,18 +798,21 @@ impl World {
 
     /// The ride (or the walk along the streets) from where they are, `from`,
     /// by the street nodes `nodes`, to the door or the stop at `to`.
-    pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Vec<Vec2> {
+    /// [r40-people] None when the way from `from` to the first street (or
+    /// from the last to `to`) is over open water and no walkway goes round:
+    /// it kept the straight line, and people walked across the sea.
+    pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
         let mut path = self.route_path(nodes, mode);
         Self::trim_route_ends(&mut path, from, to);
         if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
-            path.splice(0..0, self.round_the_water(from, first));
-            path.extend(self.round_the_water(last, to));
+            path.splice(0..0, self.round_the_water(from, first)?);
+            path.extend(self.round_the_water(last, to)?);
         }
         path.push(to);
         if mode == TravelMode::Bike {
             self.bike_over_footbridges(&mut path);
         }
-        path
+        Some(path)
     }
 
     /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over
@@ -804,11 +820,43 @@ impl World {
     /// and the leg to it from where someone is was the straight line: off a
     /// bench out on a pier, over the water. The way by the walkways from `a`
     /// to `b` where the straight one is wet; nothing where it is dry.
-    pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Vec<Vec2> {
+    /// [r40-people] None where it is wet and no walkway goes round.
+    pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         if !self.wet_between(a, b) {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        self.walk.route(a, b).map(|r| r.0).unwrap_or_default()
+        self.walk.route(a, b).map(|r| r.0)
+    }
+
+    /// [r40-people] Someone whose walk on from `at` would be over open water
+    /// with no walkway round: they stay this side, at `at`, and think again
+    /// in a while (by ferry, another way, or not at all).
+    pub(in crate::world) fn cut_off_by_water(&mut self, id: CitizenId, at: Vec2) {
+        let tick = self.clock.tick;
+        let Some(x) = self.citizens.get_mut(id) else { return };
+        x.pos = at;
+        x.prev_pos = at;
+        x.inside = None;
+        x.mode = TravelMode::Walk;
+        x.to_car = None;
+        x.transit = None;
+        x.activity = Activity::Idle;
+        x.thought = "No way across the water from here.".to_string();
+        x.next_decision_tick = tick + CUT_OFF_RETHINK;
+    }
+
+    /// [r40-people] The walk from `from` to `to`: along the walkways where
+    /// they lead there (the points, ending at `to`, and the walk nodes),
+    /// else the straight line where it is dry. None where that line is over
+    /// open water: nobody walks across the sea.
+    pub(in crate::world) fn walk_path(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
+        match self.walk.route(from, to) {
+            Some((mut pts, nodes)) => {
+                pts.push(to);
+                Some((pts, nodes))
+            }
+            None => (!self.wet_between(from, to)).then(|| (vec![to], Vec::new())),
+        }
     }
 
     /// Is there open water on the straight line from `a` to `b`?

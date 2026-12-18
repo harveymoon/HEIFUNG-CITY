@@ -368,18 +368,16 @@ impl World {
         crate::prof_scope!("walk_to_transit");
         let exit_pos = self.leave_building(id);
         let start = exit_pos.unwrap_or(self.citizens[id].pos);
-        let mut path = match self.walk.route(start, stop) {
-            Some((pts, nodes)) => {
-                if count {
-                    self.note_footfall(id, &nodes);
-                } else {
-                    self.add_footfall(id, &nodes);
-                }
-                pts
-            }
-            None => vec![start],
+        // [r40-people] Not straight over open water to the stop.
+        let Some((path, nodes)) = self.walk_path(start, stop) else {
+            self.cut_off_by_water(id, start);
+            return;
         };
-        path.push(stop);
+        if count {
+            self.note_footfall(id, &nodes);
+        } else {
+            self.add_footfall(id, &nodes);
+        }
         let tick = self.clock.tick;
         let c = &mut self.citizens[id];
         if let Some(p) = exit_pos {
@@ -405,7 +403,7 @@ impl World {
             t.bike = true;
         }
         let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
-        let path = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop);
+        let Some(path) = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop) else { return };
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };

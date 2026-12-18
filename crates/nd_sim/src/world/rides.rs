@@ -186,15 +186,17 @@ impl World {
             return;
         };
         let near = at.distance(entrance) < GET_OUT;
-        let mut path = if near {
-            Vec::new()
+        let path = if near {
+            vec![entrance]
         } else {
-            match self.walk.route(at, entrance) {
-                Some((pts, _)) => pts,
-                None => vec![at],
-            }
+            // [r40-people] Not straight over open water from the car.
+            let Some((path, _)) = self.walk_path(at, entrance) else {
+                self.citizens[p].commute.mode = None;
+                self.cut_off_by_water(p, at);
+                return;
+            };
+            path
         };
-        path.push(entrance);
         let c = &mut self.citizens[p];
         c.pos = at;
         c.prev_pos = at;
