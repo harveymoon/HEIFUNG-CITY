@@ -82,7 +82,8 @@ pub const AWAY_CHARGE_PER_TICK: f32 = 0.01;
 pub const RECOVERY_CHARGE_PER_TICK: f32 = 0.004;
 /// [r40-people] How far a taxi forced down short of a pad looks for a
 /// sidewalk to come down on (it glides there on what is left), metres.
-pub const SET_DOWN_REACH: f32 = 3000.0;
+/// Past it, the ground under it, unless that is water.
+pub const SET_DOWN_REACH: f32 = 300.0;
 /// [r40-people] Ticks a taxi with a rider aboard circles a full pad before
 /// it lands on another one near it instead (the rider walks on from there).
 /// Over a one-slot rooftop pad ten drones circled up to three hours, until

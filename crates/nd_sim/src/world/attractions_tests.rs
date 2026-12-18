@@ -584,3 +584,21 @@ fn someone_out_in_the_sea_wades_ashore() {
     w.cut_off_by_water(id, out_at_sea);
     assert!(matches!(&w.citizens[id].activity, Activity::Traveling { path: to, .. } if to.len() == 1 && to[0] == path[0]), "wading ashore: {:?}", w.citizens[id].activity);
 }
+
+/// [r40-people] (review) A taxi forced down over the sea comes down on the
+/// nearest sidewalk at any distance; over dry ground within
+/// `SET_DOWN_REACH` of one, on it, and past that on the ground under it
+/// (it glided up to 3 km, and its rider was moved as far at once).
+#[test]
+fn a_taxi_forced_down_comes_down_near_where_it_was_and_never_in_the_sea() {
+    let (w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.open_water_at(out_at_sea), "out at sea");
+    let down = w.set_down_spot(out_at_sea);
+    assert!(w.walk.nearest(down, 0.5).is_some() && !w.open_water_at(down), "over the sea: the nearest sidewalk, {down}");
+    let near_street = mid + inland * 100.0;
+    assert!(w.walk.nearest(w.set_down_spot(near_street), 0.5).is_some(), "near a street: on its sidewalk");
+    let far_inland = p + inland * 500.0;
+    assert!(w.walk.nearest(far_inland, crate::air::SET_DOWN_REACH).is_none() && !w.open_water_at(far_inland));
+    assert_eq!(w.set_down_spot(far_inland), far_inland, "far from any street, on dry ground: where it is");
+}

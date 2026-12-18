@@ -173,9 +173,20 @@ impl World {
     /// (or whoever it carried) is set down: the nearest sidewalk, never the
     /// water under it or a highway's lanes. A rider forced down over the
     /// river was put in it (`kerbside` only looked for highways).
-    fn set_down_spot(&self, p: Vec2) -> Vec2 {
+    /// (review) Within `SET_DOWN_REACH`, else the ground below it off any
+    /// highway (`kerbside`); only over open water the nearest sidewalk at
+    /// any distance (a rider was moved 3 km at once).
+    pub(in crate::world) fn set_down_spot(&self, p: Vec2) -> Vec2 {
         let on_foot = |i: u32| !self.stranded_on_motorway(self.walk.nodes[i as usize].pos);
-        self.walk.nearest_matching(p, air::SET_DOWN_REACH, on_foot).map_or_else(|| self.kerbside(p), |i| self.walk.nodes[i as usize].pos)
+        let node = |i: u32| self.walk.nodes[i as usize].pos;
+        if let Some(i) = self.walk.nearest_matching_within(p, air::SET_DOWN_REACH, on_foot) {
+            return node(i);
+        }
+        let below = self.kerbside(p);
+        if !self.open_water_at(below) {
+            return below;
+        }
+        self.walk.nearest_matching(p, f32::INFINITY, on_foot).map_or(below, node)
     }
 
     /// Towers of the high tier on very dear land get a rooftop pad; they
@@ -1820,7 +1831,9 @@ mod tests {
 
     /// [r40-people] A taxi forced down short of its pad comes down on the
     /// nearest sidewalk, not wherever it was (one put its rider down in
-    /// the river on big82).
+    /// the river on big82). (review) Only within `SET_DOWN_REACH`: past it,
+    /// on the dry ground under it (it glided 3 km, and the rider was moved
+    /// as far at once).
     #[test]
     fn a_forced_landing_comes_down_on_the_sidewalk() {
         let (mut w, rich, home, office) = tower_town(11);
@@ -1836,8 +1849,9 @@ mod tests {
         }
         assert_eq!(w.air.stats.forced_landings_today, 1);
         let at = w.air.drones[taxi].pos;
-        let near = w.walk.nearest(at, 5.0).map(|n| w.walk.nodes[n as usize].pos);
-        assert!(near.is_some_and(|n| n.distance(at) < 0.01), "down on the sidewalk: at {at}, nearest node {near:?}");
+        let near = w.walk.nearest(at, air::SET_DOWN_REACH).map(|n| w.walk.nodes[n as usize].pos);
+        assert!(near.is_none_or(|n| n.distance(at) < 0.01), "down on the sidewalk in reach: at {at}, nearest node {near:?}");
+        assert!(!w.open_water_at(at));
         assert!(!matches!(w.citizens[rich].activity, Activity::Flying { .. }), "and the rider got out");
     }
 
