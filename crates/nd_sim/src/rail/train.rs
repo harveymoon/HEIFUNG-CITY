@@ -61,6 +61,10 @@ pub struct Train {
     /// the west (on its own track of a double line: the other one).
     #[serde(default)]
     pub westbound: bool,
+    /// [r41-rail] Traffic seconds it has stood at its branch's hold point
+    /// so far (0 elsewhere): the longest waiting goes onto the branch first.
+    #[serde(default)]
+    pub queued: f32,
 }
 
 /// [r23-trains] A train reversing. Where its route doubles back (a dead

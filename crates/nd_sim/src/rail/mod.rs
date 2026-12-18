@@ -377,7 +377,16 @@ impl Rail {
         let Some(me) = self.trains.get(id) else { return false };
         // A train behind this one on its way cannot reach the branch first.
         let behind = |o: &Train| project_on_poly_within(&me.poly, o.head(), me.s - 800.0, me.s - 0.5).is_some_and(|(s, d)| d < 3.0 && s < me.s - 0.5);
-        self.trains.iter().any(|(oid, o)| oid != id && o.claims_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))) && !behind(o))
+        let shared = |o: &Train| me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n));
+        // [r41-rail] Trains come to a branch from both ends of the line now:
+        // one already standing at its hold point goes first, the one that
+        // has stood longest when both stand (the one listed first when
+        // they came at once), so no train waits there for ever behind
+        // trains that keep coming the other way.
+        let standing = |t: &Train| t.v < 0.1 && t.hold_point().is_some_and(|h| (t.s - h).abs() <= 0.5);
+        let short = me.hold_point().is_some_and(|h| me.s <= h + 0.5);
+        let first = |oid: TrainId, o: &Train| !standing(me) || o.queued > me.queued || (o.queued == me.queued && oid < id);
+        self.trains.iter().any(|(oid, o)| oid != id && shared(o) && ((o.claims_branch() && !behind(o)) || (short && standing(o) && first(oid, o))))
     }
 
     /// [r23-trains] The shunts reserved now: the train holding each and the

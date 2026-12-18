@@ -502,9 +502,16 @@ impl World {
                 (*lanes_fwd, *lanes_bwd) = (1, 1);
             }
         }
+        // A save laid by older rules is laid again after the migrations
+        // (`relay_if_rules_changed`), the second track with it.
+        if self.laid_by < LAYING_RULES {
+            eprintln!("load: main line doubled in place: {} drawing(s), laid with the save's roads", ids.len());
+            return;
+        }
         let had_project = self.project.take();
         let relaid = self.relay_roads_after_load();
         self.project = had_project;
+        self.sync_park_bays();
         self.refresh_rail_links();
         let r = self.relay_report(before, relaid);
         let km: f32 = ids.iter().filter_map(|id| self.master.gestures.get(id)).map(|g| crate::geom::path_length(&g.road_polyline())).sum::<f32>() / 1000.0;
@@ -537,6 +544,9 @@ impl World {
         let before = self.relay_counts();
         crate::prof!("al_keep_built_road_use_after_load", self.keep_built_road_use_after_load());
         let relaid = crate::prof!("al_relay_roads_after_load", self.relay_roads_after_load());
+        // [r41-rail] A park's car park laid again with the roads: its bays
+        // as the next load counts them.
+        self.sync_park_bays();
         let report = self.relay_report(before, relaid);
         if let Some(r) = self.load_report.as_mut() {
             r.relay = Some(report);
@@ -689,7 +699,9 @@ mod tests {
             fnv(&ron::to_string(&judged).expect("ron"))
         };
         let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
-        let want: [u64; 6] = [0x9d37b093329296a3, 0x13d61ac4cb222e9e, 0x22ab5aaa4b265997, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
+        // [r41-rail] The demo's main line is double, and the legacy town's is
+        // doubled on load (migration 29): new plans, the same laying rules.
+        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x9127cc0e0340a2e3, 0xeb7323d524b8c6ad, 0x0a1ecb86ada21625];
         assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
@@ -713,7 +725,15 @@ mod tests {
         // `plan_version` and cache versions, and the day's ledger tallies,
         // where every load books the opening balances again: filed.)
         let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
-        assert!(city(&first) == city(&second), "a second load changed the city");
+        // [r41-rail] Which part, and where it first differs.
+        let parts = |w: &World| [("roads", ron::to_string(&*w.roads).unwrap()), ("lots", ron::to_string(&*w.lots).unwrap()), ("buildings", ron::to_string(&*w.buildings).unwrap()), ("citizens", ron::to_string(&w.citizens).unwrap()), ("households", ron::to_string(&w.households).unwrap()), ("master", ron::to_string(&w.master).unwrap()), ("legacy_ways", ron::to_string(&w.legacy_ways).unwrap())];
+        let diff: Vec<String> = parts(&first).into_iter().zip(parts(&second)).filter(|(a, b)| a.1 != b.1).map(|(a, b)| {
+            let at = a.1.bytes().zip(b.1.bytes()).position(|(x, y)| x != y).unwrap_or(0);
+            let lo = at.saturating_sub(120);
+            format!("{}: ...{}... vs ...{}...", a.0, &a.1[lo..(at + 120).min(a.1.len())], &b.1[lo..(at + 120).min(b.1.len())])
+        }).collect();
+        let cap: Vec<String> = first.buildings.iter().filter(|(id, b)| second.buildings.get(*id).is_some_and(|c| c.parking_capacity != b.parking_capacity)).map(|(id, b)| format!("{id:?} {} {:?} tier {:?} back {} {} mall {} lot {:?}", b.name, b.land_use, b.tier, b.back_spaces, second.buildings[id].back_spaces, b.mall_bays, first.lots.get(b.lot).map(|l| (l.center, l.area(), l.land_use)))).collect();
+        assert!(city(&first) == city(&second), "a second load changed the city: {diff:?} {cap:?}");
     }
 
     /// [r28-saves] States play still makes are repaired on every load, a

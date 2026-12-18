@@ -696,7 +696,7 @@ impl World {
         // joining of a train coming out of the branch it waits for.
         let hold = if branch.is_some() && centre.windows(2).any(|w| rail::leg_is_double(&self.roads, w[0], w[1])) { hold.max(rail::TRACK_BLEND + 70.0) } else { hold };
         let turn = rail::Turn { folds, shunts, branch_nodes, hold, ..Default::default() };
-        let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound };
+        let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound, queued: 0.0 };
         self.pull_into_calls(&mut t);
         self.rail.trains.insert(t);
         true
@@ -1026,6 +1026,8 @@ impl World {
                 }
                 t.s += step;
                 t.held = held && step < 0.5;
+                // [r41-rail] How long it has stood waiting for its branch.
+                t.queued = if t.held && t.hold_point().is_some_and(|h| (t.s - h).abs() <= 0.5) { t.queued + seconds } else { 0.0 };
                 if let Some(k) = at_crossing.filter(|_| step < 0.01 || t.s >= crossing.map_or(f32::MAX, |c| c.0) - 0.01) {
                     self.level_crossings.trains_waiting.push(id);
                     if !waited.contains(&id) {
