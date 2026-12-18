@@ -146,6 +146,15 @@ pub(super) fn solar_inverter(g: &mut Geometry, c: &Ctx, front: &crate::buildings
     if face.len > 1.5 {
         decal(g, f, Glow, &face, 0.0, 2.2, 0.03, face.len * 0.8, 0.08, mul(PANEL_RIM, 0.7));
         decal(g, f, Matte, &face, -face.len * 0.25, 1.05, 0.02, 0.9, 2.0, MATTE_BLACK);
+        // [r41-industry] The inverter's louvres, a split AC unit and the
+        // hazard plate.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for k in 0..6 {
+                decal(g, f, Matte, &face, face.len * 0.2, 0.6 + k as f32 * 0.16, 0.025, 1.4, 0.05, mul(GUNMETAL, 0.8));
+            }
+            face.bx(g, f, Metal, face.len * 0.36, 1.9, 0.25, Vec3::new(0.8, 0.55, 0.4), [0.82, 0.83, 0.82]);
+            decal(g, f, Matte, &face, -face.len * 0.25, 2.25, 0.031, 0.25, 0.25, crate::buildings::parts::SAFETY_YELLOW);
+        });
     }
     let tx = cab + Vec2::new(4.2, 0.0);
     if c.inside_local(tx) && distance_to_boundary(tx, &c.lot_poly) > 1.0 {
@@ -164,9 +173,18 @@ pub fn solar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
     let yard = yard(g, c, 0.5, Dirt, mul(pal.gravel, 0.55));
-    for p in solar_sites(&c.lot_poly) {
+    let sites = solar_sites(&c.lot_poly);
+    for p in &sites {
         solar_tracker(g, f.to_world(p.x, p.y), f.yaw(), c.animated_rotors);
     }
+    // [r41-industry] Each tracker's string box on its post and the cable
+    // into the ground; a gravel service track along the front.
+    g.lod(crate::surface::Lod::Near, |g| {
+        for p in &sites {
+            f.bx(g, Panel, p.x, 1.15, p.y - 0.2, Vec3::new(0.36, 0.44, 0.14), [0.72, 0.73, 0.72]);
+            f.bx(g, Matte, p.x, 0.5, p.y - 0.2, Vec3::new(0.05, 0.9, 0.05), MATTE_BLACK);
+        }
+    });
     let front = c.front_face(&yard);
     solar_inverter(g, c, &front, 3.0);
     fence_lot(g, c, &yard, 2.0, false);

@@ -89,6 +89,7 @@ pub fn battery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         decal(g, f, s, side, 1.7 + k as f32 * 0.24, 1.9, 0.03, 0.16, 0.16, col);
                     }
                 }
+                module_dress(g, c, &face);
                 placed += 1;
                 row_end = Some(u + half.x);
             }
@@ -123,4 +124,39 @@ pub fn battery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     fence_lot(g, c, &yard, 2.2, false);
     sign_board(g, c, rng, &front, -front.len * 0.3, 2.6, (front.len * 0.3).min(6.0), 0.6);
+}
+
+/// [r41-industry] What a battery module carries on its door side: the
+/// cabinet door joints and handles, a hazard plate, the fire-suppression
+/// release box (Mid); the earth strap, hinges and a cable trench cover
+/// along its foot (Near).
+fn module_dress(g: &mut Geometry, c: &Ctx, face: &crate::buildings::Face) {
+    let f = &c.frame;
+    let y0 = 0.3;
+    g.lod(crate::surface::Lod::Mid, |g| {
+        for t in [-2.25f32, -0.75, 0.75, 2.25] {
+            // A handle at each door's free edge.
+            decal(g, f, Metal, face, t + 0.55, y0 + 1.25, 0.045, 0.05, 0.32, [0.55, 0.56, 0.58]);
+        }
+        // The hazard plate and the red suppression release.
+        decal(g, f, Matte, face, -2.6, y0 + 1.95, 0.031, 0.3, 0.3, crate::buildings::parts::SAFETY_YELLOW);
+        decal(g, f, Matte, face, -2.6, y0 + 1.95, 0.037, 0.14, 0.12, [0.06, 0.06, 0.06]);
+        face.bx(g, f, Matte, 2.75, y0 + 1.3, 0.09, Vec3::new(0.22, 0.3, 0.12), [0.62, 0.1, 0.08]);
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        // Hinges on each door's hinge edge.
+        for t in [-2.25f32, -0.75, 0.75, 2.25] {
+            for y in [0.5f32, 2.1] {
+                decal(g, f, Metal, face, t - 0.68, y0 + y, 0.041, 0.06, 0.14, [0.4, 0.41, 0.43]);
+            }
+        }
+        // The cable trench cover in front of the plinth and the earth strap.
+        let a = face.at(-MODULE.x * 0.5, 0.55);
+        let b = face.at(MODULE.x * 0.5, 0.55);
+        if c.inside_local(a) && c.inside_local(b) {
+            g.part(Concrete).slab(f.at2(a, 0.0), f.at2(b, 0.0), 0.6, 0.06, rgba([0.46, 0.46, 0.45]));
+        }
+        let e = face.at(MODULE.x * 0.5 - 0.3, 0.05);
+        g.part(Matte).beam(f.at2(e, 0.06), f.at2(e, y0 + 0.2), 0.02, rgba([0.55, 0.42, 0.18]));
+    });
 }
