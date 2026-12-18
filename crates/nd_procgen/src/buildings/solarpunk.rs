@@ -1154,6 +1154,23 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for j in 0..3 {
                     face.decal(g, f, Matte, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24, PANE + 0.012, face.len - 0.9, 0.05, CHARCOAL);
                 }
+                // [r41-districts] Mullions every metre and a half.
+                let m = ((face.len - 0.8) / 1.5).floor() as i32;
+                for j in 1..m {
+                    face.decal(g, f, Matte, -(face.len - 0.8) * 0.5 + j as f32 * (face.len - 0.8) / m as f32, y, PANE + 0.014, 0.07, fh * 0.62, mul(panel, 0.5));
+                }
+            });
+            // [r41-districts] The crop on the racks behind the glass, a row of
+            // green over each shelf (mid: it is what says "farm" from the
+            // street), and the floor's slab edge outside.
+            g.lod(Lod::Mid, |g| {
+                for j in 0..3 {
+                    let leaf = mul([0.20, 0.42, 0.16], 0.8 + 0.35 * nd_sim::hash::mix01(c.seed, (k * 8 + j) as u64));
+                    face.decal(g, f, Foliage, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24 + 0.12, PANE + 0.009, face.len - 1.0, 0.2, leaf);
+                }
+                if k + 1 < floors {
+                    face.bx(g, f, Concrete, 0.0, k as f32 * fh + fh - 0.06, 0.06, Vec3::new(face.len - 0.02, 0.16, 0.12), mul(panel, 0.75));
+                }
             });
         }
         grime(g, c, rng, &face, 0.0, h, 0.4 + 1.5 * c.wear);

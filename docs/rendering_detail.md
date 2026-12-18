@@ -1114,3 +1114,45 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## District styles' street grain (r41-districts, 2026-12-18)
+
+Round 41's detail pass on the district styles and the shared parts. Everything new draws from a
+hash or a stream of its own (`hk::face_stream`, the roof's and the alley's own streams), so the
+building's main and detail streams run as before and the same seed draws the same building.
+
+- **Hong Kong street signs** (`buildings/hk.rs`): `street_sign` is the one sign hung out at right
+  angles from a wall: a lettered lightbox (pale lit panel, dark red or black characters), a neon
+  board (lit strokes and a lit border) or a painted enamel board with neon letters; characters
+  (`hk::glyph`, three to six strokes from a hash; not words) stack down a tall sign or run along a
+  wide one; worn signs have characters out. The box and letters are base (signs read from across
+  the city); the steel arm, tie rod and hangers are `Mid`. `kit::hanging_sign` draws through it
+  (its old draws kept). `sign_forest` hangs one every five or six metres from the lower flats of a
+  street face (`hk::flat_windows`, only below the wall's top, clear of cages and AC units).
+- **Bamboo scaffolds** (`hk::bamboo_scaffold`, from `flat_windows`): on about one street face in
+  twelve (more when worn) with two metres of room off the wall: poles, ledgers, putlogs and braces
+  `Near`; the nylon nets over some bays and the catch fan `Mid`.
+- **Roof huts** (`hk::roof_huts`, from `hk::roof_clutter`): a squatter hut of sheet or painted
+  block with a lean-to roof and door `Mid` (its window's bulb is base night glow, `NIGHT_MARK`,
+  never a flat's window light), the block's concrete water tank on its plinth `Mid`, its ladder,
+  pipes and lid, the hut's AC box and polystyrene boxes of greens `Near`.
+- **AC units** (`flat_windows`): two steel brackets (arm and strut) under each unit on the floors
+  the street sees (`REVEAL_UP_TO`), a condensate hose on some; `Near`.
+- **Sill weathering** (`parts/facades.rs sill_streaks`, depth `SILL_STREAK` 0.0228): the one
+  place for dirt washed down a wall from a sill's two ends, `Mid`, on a share of windows that grows
+  with wear. Used by the Hong Kong windows, the brick styles' steel windows and old stone windows.
+- **Old stone windows** (`oldstone::dress_window`): slatted shutters folded back where the bay is
+  wide enough (`Mid`, slats `Near`; one paint a face, one in five odd or missing a leaf), window
+  boxes of geraniums on some upper sills (`Near`).
+- **Lantern alleys** (`lantern::alley_grit`): a drain channel and gratings `Mid`; cable bundles,
+  wheelie bins, crates, polystyrene boxes and gas bottles `Near`; the alley's name board lettered.
+- **Afterglow**: zakkyo towers get slab edges (`Mid`), mullions (`Near`), condensers stacked up
+  the side walls with their pipe trunk (`Near`), grilled side windows, a fire stair and pipes on
+  the back; flats over bars get set-in windows with sills, balusters and returns on the balconies,
+  downpipes and the bar's extract duct (`Mid`).
+- **Patchwork**: corrugation ribs on every lean-to roof (`Near`), a rust run along its low edge,
+  dirt splashed up the walls' feet and rust runs from the eaves (`Mid`).
+- **Vertical farm** (solarpunk): crop rows on the racks behind the glass and slab edges (`Mid`),
+  mullions (`Near`).
+- **Budgets**: `geometry_stays_near_its_lot` gives the detail and close layers four times the
+  base budget (it was two and a half) for the Hong Kong blocks' added grain (mostly the AC brackets on the walled blocks).
