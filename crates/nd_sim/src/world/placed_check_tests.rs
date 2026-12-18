@@ -10,6 +10,18 @@ fn street(points: Vec<Vec2>) -> Gesture {
     Gesture::Road { points, lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None }
 }
 
+/// The demo district, built and moved into (food trucks need households).
+fn demo() -> World {
+    let mut w = World::new(WorldConfig::default());
+    w.drain_events();
+    crate::scenarios::demo_district(&mut w);
+    crate::world::test_util::run(&mut w, 200);
+    crate::world::test_util::finish_all(&mut w);
+    crate::world::test_util::run(&mut w, 10 * 60);
+    assert!(w.households.len() >= 3, "people moved in: {}", w.households.len());
+    w
+}
+
 /// Harvey rebuilt a junction on the island and its footbridges' stairs, a
 /// food truck with its queue and the bike racks on the corner were left
 /// in the new lanes. On the demo district: footbridges round three
@@ -21,10 +33,7 @@ fn street(points: Vec<Vec2>) -> Gesture {
 /// built and their crosswalks stay open).
 #[test]
 fn junction_edits_leave_nothing_on_the_asphalt() {
-    let mut w = World::new(WorldConfig::default());
-    w.drain_events();
-    crate::scenarios::demo_district(&mut w);
-    crate::world::test_util::run(&mut w, 200);
+    let mut w = demo();
     let junctions = [Vec2::new(0.0, -140.0), Vec2::new(0.0, 0.0), Vec2::new(-140.0, 0.0)];
     let mut refused = Vec::new();
     for &j in &junctions {
@@ -45,6 +54,7 @@ fn junction_edits_leave_nothing_on_the_asphalt() {
         let pitch = w.find_pitch(j + Vec2::new(12.0, 12.0), false).expect("a pitch by the junction");
         w.food_trucks.trucks[id].place = TruckPlace::Pitch { pitch, open: true };
     }
+    assert_eq!(w.food_trucks.trucks.len(), 3, "a truck by each junction");
     w.refresh_bike_racks();
     let racks = w.vehicles.bikes.racks.len();
     assert_eq!(w.placed_on_asphalt(), Vec::new(), "before the edits");
@@ -87,4 +97,30 @@ fn junction_edits_leave_nothing_on_the_asphalt() {
         crate::world::test_util::run(&mut w, 30);
     }
     assert!(w.vehicles.bikes.racks.len() + 4 >= racks, "the racks moved to the curb, not taken away: {} of {racks}", w.vehicles.bikes.racks.len());
+}
+
+/// A street laid across the curb where a food truck trades paves its
+/// pitch: the truck moves to a clear pitch (or goes home), and neither it
+/// nor its queue is left on the new street's asphalt
+/// (`resettle_food_trucks`).
+#[test]
+fn a_truck_whose_pitch_is_paved_moves() {
+    let mut w = demo();
+    let hh = w.households.keys().next().expect("a household");
+    let id = w.found_food_truck(TruckKind::Taco, Some(hh)).expect("a truck");
+    let pitch = w.find_pitch(Vec2::new(0.0, -70.0), false).expect("a pitch mid-block");
+    w.food_trucks.trucks[id].place = TruckPlace::Pitch { pitch, open: true };
+    assert!(w.pitch_clear(&pitch, false), "a clear pitch to begin with");
+    let out = pitch.out();
+    w.add_gesture(street(vec![pitch.pos - out * 60.0, pitch.pos + out * 60.0]));
+    w.try_implement().expect("the street across the pitch");
+    let trucks: Vec<_> = w.placed_on_asphalt().into_iter().filter(|(what, ..)| what.starts_with("food truck")).collect();
+    assert_eq!(trucks, Vec::new(), "the truck and its queue off the new street");
+    match w.food_trucks.trucks[id].place {
+        TruckPlace::Pitch { pitch: now, .. } => {
+            assert!(w.pitch_clear(&now, false), "at a clear pitch");
+            assert!(now.pos.distance(pitch.pos) > 1.0, "moved from the paved one");
+        }
+        _ => {}
+    }
 }
