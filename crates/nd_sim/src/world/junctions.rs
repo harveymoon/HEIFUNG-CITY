@@ -356,10 +356,10 @@ impl World {
         // new bridge's end without stairs there: only what stands clear
         // of such a corner must keep its distance.
         if upgrade == CrossingUpgrade::Footbridge {
-            if let Some((top, stairs)) = self.walk.footbridge_plan(k, &self.roads) {
-                if let Some(e) = self.footbridge_clash(k, top, &stairs) {
-                    return Err(e);
-                }
+            // [r40-junction] Nor stand in the road.
+            let (top, stairs) = self.walk.footbridge_plan(k, &self.roads).ok_or("no room for a footbridge here: no pavement beside the street for its stairs")?;
+            if let Some(e) = self.footbridge_clash(k, top, &stairs) {
+                return Err(e);
             }
         }
         let cost = upgrade.cost();

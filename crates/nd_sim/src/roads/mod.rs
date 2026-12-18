@@ -458,6 +458,28 @@ impl RoadNetwork {
         self.grid().in_box(p - Vec2::splat(r), p + Vec2::splat(r)).into_iter().filter(|&i| self.segments[i as usize].alive).map(SegmentId).collect()
     }
 
+    /// [r40-junction] (PT31-5) The street at grade whose asphalt (its
+    /// carriageway, `inset` in from the curb) is under `p`, if any, other
+    /// than the pieces `skip` names. One rule for all that stands beside a
+    /// street (footbridge stairs and columns, food trucks and their queues,
+    /// bike racks, stops): it never stands there.
+    pub fn asphalt_at(&self, p: Vec2, inset: f32, skip: impl Fn(SegmentId) -> bool) -> Option<SegmentId> {
+        self.segments_near(p, 16.0).into_iter().find(|&sid| {
+            let s = self.segment(sid);
+            if !s.is_street() || s.tunnel || skip(sid) {
+                return false;
+            }
+            let (a, b) = self.segment_points(sid);
+            let (t, q) = crate::geom::project_on_segment(p, a, b);
+            q.distance(p) < s.half_width() - inset && self.segment_level(sid, t).abs() < GRADE_SEPARATION
+        })
+    }
+
+    /// [r40-junction] Whether `p` is on any street's asphalt (`asphalt_at`).
+    pub fn on_asphalt(&self, p: Vec2) -> bool {
+        self.asphalt_at(p, 0.0, |_| false).is_some()
+    }
+
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.0 as usize]
     }
