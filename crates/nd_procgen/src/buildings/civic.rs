@@ -1,10 +1,11 @@
 //! Civic buildings: bunker-like precincts, brutalist ministries, libraries,
 //! courthouses and monuments.
 
+use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::seq::IndexedRandom;
 use rand::Rng;
@@ -29,15 +30,21 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.ac = 0.1;
     spec.frame = CHARCOAL;
     let front = c.front_face(poly);
-    for face in c.faces(poly) {
+    for (i, face) in c.faces(poly).into_iter().enumerate() {
         if face.len > 3.0 {
             windows(g, c, rng, &face, 0.0, floors, fh, &spec);
             grime(g, c, rng, &face, 0.0, h, 1.0);
+            // [r41-civic] Mullions, streaks, pipes, cabinets, dirt.
+            kit::window_grain(g, c, &face, 0.0, floors, fh, &spec, 0x93C ^ (i as u64) << 4);
+            if !face.is_front {
+                kit::wall_services(g, c, &face, h, spec.sill - 0.15, concrete, 0x93C ^ (i as u64) << 4);
+            }
         }
     }
     // Sally port, barriers, blue lamps and a cold sign.
     roller_door(g, c, &front, front.len * 0.3, 3.6, 3.4, mul(pal.steel, 0.55));
     entrance(g, c, rng, &front, -front.len * 0.2, 2.0, 2.8);
+    kit::door_fittings(g, c, &front, -front.len * 0.2, 2.0, 2.8, 0x93D);
     front.bx(g, f, Glow, -front.len * 0.2 - 1.6, 3.4, 0.3, Vec3::new(0.3, 0.3, 0.3), pal.police_light);
     front.bx(g, f, Glow, -front.len * 0.2 + 1.6, 3.4, 0.3, Vec3::new(0.3, 0.3, 0.3), pal.police_light);
     for k in 0..((front.len / 4.0) as i32).max(1) {
@@ -45,7 +52,10 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         barrier(g, c, &front, t, 3.5, 3.0);
     }
     front.bx(g, f, Matte, 0.0, h + 0.4, 0.2, Vec3::new((front.len * 0.5).min(10.0), 1.0, 0.15), DARK);
-    front.decal(g, f, Glow, 0.0, h + 0.4, 0.28, (front.len * 0.45).min(9.0), 0.6, mul([0.5, 0.9, 2.2], 0.7));
+    // [r41-civic] The precinct's number in cold lit letters (a lit strip).
+    let n = 1 + (kit::h01(c, 0x93E) * 40.0) as u32;
+    kit::lettering(g, c, &front, 0.0, h + 0.4, 0.297, (front.len * 0.45).min(9.0), 0.6, &format!("PRECINCT {n}"), mul([0.5, 0.9, 2.2], 0.7), true);
+    kit::roof_plant(g, c, poly, h, 0x93F);
     // Mast, cameras, floodlights, yard with vans behind a barbed fence.
     antenna_mast(g, c, poly_center(poly) + Vec2::new(c.fw * 0.25, 0.0), h + 1.2, 14.0);
     for p in &c.poly {
@@ -70,15 +80,23 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
     let front = c.front_face(&c.poly);
-    // Flagpoles, an inscription band and a forecourt.
+    // Flagpoles, an inscription band and a forecourt. [r41-civic] Real
+    // flagpoles with their flags (bare 12 m poles before) and the
+    // ministry's name in lit letters (a lit strip).
+    let reach = c.reach_out(&front);
     for k in 0..3 {
-        let p = front.at((k as f32 - 1.0) * 3.0, -3.0);
+        let p = front.at((k as f32 - 1.0) * 3.0, (reach * 0.6).min(3.0));
         if c.inside_local(p) {
-            f.bx(g, Matte, p.x, 6.0, p.y, Vec3::new(0.12, 12.0, 0.12), pal.steel);
             f.bx(g, Glow, p.x, 0.3, p.y, Vec3::new(0.4, 0.1, 0.4), mul(pal.lamp, 0.8));
         }
     }
-    front.decal(g, f, Glow, 0.0, c.fh() * 1.6 + 1.0, 0.3, (front.len * 0.6).min(16.0), 0.5, mul([1.2, 1.2, 1.15], 0.6));
+    kit::flags(g, c, &front, 0.0, (reach * 0.6).min(3.0), 3, 3.0, 12.0);
+    const DEPTS: [&str; 6] = ["MINISTRY OF ORDER", "MINISTRY OF LABOR", "MINISTRY OF HOUSING", "MINISTRY OF TRANSPORT", "MINISTRY OF PLENTY", "MINISTRY OF RECORDS"];
+    let dept = DEPTS[(kit::h01(c, 0x3A1) * DEPTS.len() as f32) as usize % DEPTS.len()];
+    kit::lettering(g, c, &front, 0.0, c.fh() * 1.6 + 1.0, 0.3, (front.len * 0.6).min(16.0), 0.5, dept, mul([1.2, 1.2, 1.15], 0.6), true);
+    if reach > 2.0 {
+        g.lod(Lod::Near, |g| bollards(g, c, &front, ((front.len / 2.5) as i32).clamp(4, 10), (reach - 0.6).min(4.2)));
+    }
     let fore = [front.at(-front.len * 0.5, 0.0), front.at(front.len * 0.5, 0.0), front.at(front.len * 0.5, -3.5), front.at(-front.len * 0.5, -3.5)];
     ground(g, f, Paving, &fore, 0.06, mul(pal.paving, 1.15));
     for k in 0..2 {
@@ -106,9 +124,14 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.boarded = 0.0;
     spec.ac = 0.0;
     spec.lit = c.lit_chance() * 1.2;
-    for face in c.faces(poly) {
+    for (i, face) in c.faces(poly).into_iter().enumerate() {
         if face.len > 4.0 {
             windows(g, c, rng, &face, 0.0, 1, base_h, &spec);
+            // [r41-civic] Mullions and streaks, the back's pipes.
+            kit::window_grain(g, c, &face, 0.0, 1, base_h, &spec, 0x11B ^ (i as u64) << 4);
+            if !face.is_front {
+                kit::wall_services(g, c, &face, base_h, spec.sill - 0.15, stone, 0x11B ^ (i as u64) << 4);
+            }
         }
     }
     // Reading room: a glass box cantilevered off the base, on slim columns.
@@ -139,6 +162,10 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     entrance(g, c, rng, &front, 0.0, 3.5, base_h * 0.7);
     canopy(g, c, &front, 0.0, base_h * 0.72, 7.0, 3.0, mul(pal.steel, 0.9));
     sign_board(g, c, rng, &front, -front.len * 0.3, base_h - 1.0, (front.len * 0.3).min(8.0), 0.8);
+    // [r41-civic] PUBLIC LIBRARY in bronze letters on the parapet, the
+    // door's lamps and plaque.
+    kit::lettering(g, c, &front, 0.0, base_h + 0.3, 0.025, (front.len * 0.5).min(9.0), 0.38, "PUBLIC LIBRARY", c.palette.bronze, false);
+    kit::door_fittings(g, c, &front, 0.0, 3.5, base_h * 0.7, 0x11C);
     for k in 0..2 {
         let p = front.at((k as f32 - 0.5) * front.len * 0.7, -2.5);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.9 {
@@ -168,9 +195,12 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.boarded = 0.0;
     spec.ac = 0.0;
     spec.frame = mul(pal.steel, 0.8);
-    for face in c.faces(&body) {
+    for (i, face) in c.faces(&body).into_iter().enumerate() {
         if face.len > 4.0 && !face.is_front {
             windows(g, c, rng, &face, 1.0, floors, fh, &spec);
+            // [r41-civic] Mullions, streaks, pipes and cabinets.
+            kit::window_grain(g, c, &face, 1.0, floors, fh, &spec, 0xC0 ^ (i as u64) << 4);
+            kit::wall_services(g, c, &face, 1.0 + h, 1.0 + spec.sill - 0.15, stone, 0xC0 ^ (i as u64) << 4);
         }
     }
     // Colonnade across the front, pediment above.
@@ -190,8 +220,10 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     front.bx(g, f, Stone, 0.0, 1.0 + h - 0.3, porch * 0.5 - 0.1, Vec3::new(front.len, 1.2, porch), mul(stone, 1.1));
     front.bx(g, f, Stone, 0.0, 1.0 + h + 1.2, porch * 0.5 - 0.1, Vec3::new(front.len * 0.7, 1.8, porch - 0.4), mul(stone, 1.05));
-    front.decal(g, f, Glow, 0.0, 1.0 + h + 1.2, porch - 0.28, front.len * 0.5, 0.6, mul([1.2, 1.2, 1.1], 0.5));
+    // [r41-civic] The inscription in lit letters on the frieze (a strip).
+    kit::lettering(g, c, &front, 0.0, 1.0 + h + 1.2, porch - 0.278, front.len * 0.5, 0.6, "HALL OF JUSTICE", mul([1.2, 1.2, 1.1], 0.5), true);
     windows(g, c, rng, &front, 1.0, floors, fh, &spec);
+    kit::window_grain(g, c, &front, 1.0, floors, fh, &spec, 0xC1);
     entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.4);
     // Dome.
     let dc = poly_center(&body);
@@ -209,10 +241,13 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let t = -pf.len * 0.45 + k as f32 * pf.len * 0.3;
         lamp_post_in(g, c, pf.at(t, -1.0), 4.0, pal.lamp);
     }
-    for s in [-1.0f32, 1.0] {
-        let p = pf.at(s * pf.len * 0.3, -3.0);
-        if c.inside_local(p) {
-            f.bx(g, Matte, p.x, 7.0, p.y, Vec3::new(0.12, 14.0, 0.12), pal.steel);
+    // [r41-civic] Flagpoles with their flags, on the forecourt in front
+    // of the steps (bare poles before, standing half a metre into the
+    // walls behind the colonnade).
+    let reach = c.reach_out(&pf);
+    if reach > 4.0 {
+        for s in [-1.0f32, 1.0] {
+            kit::flags(g, c, &pf, s * pf.len * 0.3, (reach - 0.6).min(5.0), 1, 0.0, 14.0);
         }
     }
     let sp = pf.at(0.0, -3.2);
@@ -292,7 +327,7 @@ fn searchlight(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32) {
 }
 
 /// A camera on a bracket off a face.
-fn camera(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32) {
+pub(super) fn camera(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32) {
     let f = &c.frame;
     face.bx(g, f, Matte, t, y, 0.25, Vec3::new(0.08, 0.08, 0.5), CHARCOAL);
     face.bx(g, f, Metal, t, y - 0.12, 0.5, Vec3::new(0.22, 0.2, 0.4), mul(c.palette.steel, 0.7));
