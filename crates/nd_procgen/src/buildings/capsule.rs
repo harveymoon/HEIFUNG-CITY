@@ -19,7 +19,7 @@ use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::LandUse;
 use rand::Rng;
@@ -116,6 +116,37 @@ fn door(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, pod_r: f
     None
 }
 
+/// [r41-homes] What a ground drum gathers: rain-splashed dirt round its
+/// foot (a band just outside the shell, `Lod::Mid`), and round the back
+/// the services: a meter cabinet with its conduit up the drum and an AC
+/// condenser on a pad (`Lod::Near` and `Lod::Mid`), turned to face out.
+fn drum_grit(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, pt: &Paint) {
+    let f = &c.frame;
+    let w = f.to_world(p.x, p.y);
+    let rb = r * 1.02 + 0.02;
+    g.lod(Lod::Mid, |g| {
+        g.part(Plaster).cylinder(w, rb, rb, 0.0, 0.28 + 0.25 * c.wear, sides_for(r), rgba(mix(pt.wall, [0.32, 0.29, 0.25], 0.35 + 0.3 * c.wear)));
+    });
+    // Round the back, away from the street (-v), by a hash.
+    let a = 0.6 + 1.9 * spot01(c, 0xD0E5, p, 0);
+    let dir = Vec2::new(a.cos(), a.sin());
+    let yaw = dir.y.atan2(dir.x) + FRAC_PI_2;
+    let at = |d: f32| p + dir * (r + d);
+    let pad = at(0.8);
+    if !c.inside_local(pad + dir * 0.6) {
+        return;
+    }
+    g.lod(Lod::Near, |g| {
+        let m = p + dir * (r * 0.99 + 0.1);
+        f.bx_yaw(g, Metal, m.x, 1.3, m.y, Vec3::new(0.4, 0.55, 0.2), [0.82, 0.82, 0.8], yaw);
+        f.bx_yaw(g, Metal, m.x, 2.0, m.y, Vec3::new(0.05, 0.9, 0.05), [0.78, 0.78, 0.76], yaw);
+    });
+    g.lod(Lod::Mid, |g| {
+        f.bx_yaw(g, Concrete, pad.x, 0.04, pad.y, Vec3::new(1.05, 0.08, 0.6), [0.62, 0.62, 0.6], yaw);
+        f.bx_yaw(g, Metal, pad.x, 0.44, pad.y, Vec3::new(0.86, 0.72, 0.34), [0.85, 0.85, 0.83], yaw);
+    });
+}
+
 /// A drum of radius `r` at lot-local `p`, `wall` high from `y0` (a raised
 /// drum gets an underside), under a dome `dome_h` high: porthole rows on
 /// the drum one a floor, a stripe at the springing with a line of light
@@ -132,6 +163,9 @@ fn drum_dome(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y0:
     prof.push((r, y0));
     prof.extend(dome_profile(r, y0 + wall, dome_h, 9));
     shell(g, c, p, &prof, 5, sides_for(r), pt);
+    if y0 < 0.05 && r > 2.0 {
+        drum_grit(g, c, p, r, pt);
+    }
     let pr = (0.4 + r * 0.015).min(0.58);
     let spacing = porthole_spacing(r);
     let top = y0 + wall;
