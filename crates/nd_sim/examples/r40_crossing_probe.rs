@@ -137,11 +137,19 @@ fn main() {
     let mut long_holds = 0u32;
     let held0: u32 = w.level_crossings().iter().map(|c| c.trains_held).sum();
     let mut tick_ms: Vec<f32> = Vec::new();
+    let mut stand_downs = 0u32;
     while w.clock.tick < end {
         let t0 = std::time::Instant::now();
         w.tick(&mut minds);
         tick_ms.push(t0.elapsed().as_secs_f32() * 1000.0);
-        w.drain_events();
+        // (By name: the safety net's event is not on main.)
+        for e in w.drain_events() {
+            let d = format!("{e:?}");
+            if d.starts_with("CrossingCleared") {
+                stand_downs += 1;
+                println!("day {} {} {}", w.clock.day() + 1, w.clock.format_hhmm(), &d[..d.len().min(400)]);
+            }
+        }
         let t = w.clock.tick;
         for (k, c) in w.level_crossings().iter().enumerate() {
             let s = if c.shut() { c.closure_seconds } else { 0.0 };
@@ -173,7 +181,7 @@ fn main() {
     tick_ms.sort_by(|a, b| a.total_cmp(b));
     let mean = tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32;
     println!(
-        "end day {} {} pop {} treasury {:.0} | trains held at a crossing {} times, longest {:.0} s, past limit {} | crossings shut past limit {} | worst closures {:?} | tick ms mean {:.1} p95 {:.1} max {:.1}",
+        "end day {} {} pop {} treasury {:.0} | trains held at a crossing {} times, longest {:.0} s, past limit {} | crossings shut past limit {} | worst closures {:?} | safety net {} | tick ms mean {:.1} p95 {:.1} max {:.1}",
         w.clock.day() + 1,
         w.clock.format_hhmm(),
         w.citizens.len(),
@@ -183,6 +191,7 @@ fn main() {
         long_holds,
         long_closures,
         worst.iter().take(4).map(|(k, s)| (*k, s.round())).collect::<Vec<_>>(),
+        stand_downs,
         mean,
         tick_ms.get(tick_ms.len() * 95 / 100).copied().unwrap_or(0.0),
         tick_ms.last().copied().unwrap_or(0.0)
