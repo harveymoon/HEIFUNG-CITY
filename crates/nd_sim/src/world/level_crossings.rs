@@ -6,7 +6,7 @@
 //! next step would take them onto a closed one (`rail_stop`).
 
 use super::*;
-use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S};
+use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S, WALK_BAND};
 use crate::rail::{project_on_poly, Train, TrainId};
 use crate::traffic::Wait;
 
@@ -33,24 +33,43 @@ impl World {
     }
 
     /// No vehicle in the crossing's box: on its connector lanes, or with its
-    /// body still back over it from the lane past it ([r40-crossing]: a
-    /// vehicle is listed on the lane its nose is on, and a lorry with 2 m
+    /// body still back over the track from the lane past it ([r40-crossing]:
+    /// a vehicle is listed on the lane its nose is on, and a lorry with 2 m
     /// of it past the crossing counted as off it).
     pub(super) fn crossing_box_clear(&self, c: &LevelCrossing) -> bool {
-        self.in_crossing_box(c.node).next().is_none()
+        self.in_crossing_box(c).is_empty()
     }
 
-    /// The vehicles in the box of the crossing at `node` (see
-    /// `crossing_box_clear`).
-    fn in_crossing_box(&self, node: crate::roads::NodeId) -> impl Iterator<Item = CarId> + '_ {
+    /// The vehicles in the crossing's box (see `crossing_box_clear`). A
+    /// body hanging back from the lane past it counts while its rear is
+    /// still over the track's band or short of it (the connector runs on
+    /// to the stop line metres past the band: a rear there is clear).
+    fn in_crossing_box(&self, c: &LevelCrossing) -> Vec<CarId> {
         let net = &self.traffic.net;
         let cars = &self.traffic.cars;
-        let conns = net.node_intersection.get(node.0 as usize).and_then(|&i| net.intersections.get(i)).map_or(&[][..], |i| &i.connectors[..]);
-        conns.iter().flat_map(move |&(l, _)| {
+        let Some(inter) = net.node_intersection.get(c.node.0 as usize).and_then(|&i| net.intersections.get(i)) else { return Vec::new() };
+        let n = Vec2::new(-c.rail_dir.y, c.rail_dir.x);
+        let side = |p: Vec2| (p - c.pos).dot(n);
+        let mut out = Vec::new();
+        for &(l, _) in &inter.connectors {
             let lane = &net.lanes[l as usize];
-            let past = lane.next.iter().flat_map(move |&n| net.lanes[n as usize].cars.iter().copied().filter(move |&id| cars.get(id).is_some_and(|x| x.s < x.length())));
-            lane.cars.iter().copied().chain(past)
-        })
+            out.extend(lane.cars.iter().copied());
+            let far = side(lane.end());
+            for &next in &lane.next {
+                for &id in &net.lanes[next as usize].cars {
+                    let Some(x) = cars.get(id) else { continue };
+                    let back = x.length() - x.s;
+                    if back <= 0.0 {
+                        continue;
+                    }
+                    let rear = side(lane.point_at((lane.length - back).max(0.0)).0);
+                    if rear.abs() <= WALK_BAND || rear.signum() != far.signum() {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// [r40-crossing] (BH40-1) The last safety net: nothing holds a level
@@ -63,8 +82,8 @@ impl World {
     /// Fixes 2 to 4 of BH40-1 keep it from being needed; on the island
     /// city a lorry, a walker and a train waited on each other for days.
     fn clear_stuck_crossing(&mut self, k: usize) {
-        let (pos, node) = (self.level_crossings.list[k].pos, self.level_crossings.list[k].node);
-        let here: Vec<CarId> = self.in_crossing_box(node).collect();
+        let pos = self.level_crossings.list[k].pos;
+        let here = self.in_crossing_box(&self.level_crossings.list[k]);
         let before = std::mem::take(&mut self.level_crossings.list[k].stood);
         let mut what: Vec<String> = Vec::new();
         let mut lifted = 0;

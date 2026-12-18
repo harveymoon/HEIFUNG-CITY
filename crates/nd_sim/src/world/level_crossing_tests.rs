@@ -299,6 +299,11 @@ fn a_body_hanging_back_over_the_track_is_in_the_box() {
     x.s = 2.0;
     x.v = 0.0;
     assert!(!w.crossing_box_clear(&c), "a 7.6 m lorry 2 m past the crossing is still on it");
+    // Its rear past the band, on the end of the connector short of the
+    // lane past it: clear of the track.
+    let band_out = w.traffic.net.lanes[conn as usize].length * 0.5 + crate::level_crossing::WALK_BAND + 0.5;
+    w.traffic.cars[car].s = 7.6 - (w.traffic.net.lanes[conn as usize].length - band_out);
+    assert!(w.crossing_box_clear(&c), "its rear clear of the track's band: clear");
     w.traffic.cars[car].s = 9.0;
     assert!(w.crossing_box_clear(&c), "all of it past: clear");
 }
