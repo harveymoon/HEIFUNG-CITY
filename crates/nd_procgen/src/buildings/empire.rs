@@ -556,6 +556,14 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for &t in &ts {
                     face.decal(g, f, Matte, t, y + th * 0.5, FRAME * 0.6, 1.25, th - 0.6, spandrel);
                 }
+                // [r41-shops] The piers stand proud between the strips and
+                // run up through the cornice line (they were the wall).
+                let y0 = if i == 0 { y + fh } else { y };
+                for w in ts.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let pw = (b - a - 1.45).max(0.15);
+                    face.bx(g, f, Stone, (a + b) * 0.5, (y0 + y + th - 0.25) * 0.5, 0.14, Vec3::new(pw, y + th - 0.25 - y0, 0.28), mul(col, 1.04));
+                }
             });
         }
         y += th;
@@ -564,6 +572,21 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if next.w() < 6.0 || next.d() < 6.0 {
             break;
         }
+        // [r41-shops] The setback is a roof: a parapet with its coping
+        // round the tier's edge, a timber water tank on its legs on one
+        // terrace and the tier's plant (mid).
+        parapet(g, c, &poly, y, 0.9, 0.25, Stone, mul(col, 0.95));
+        g.lod(Lod::Mid, |g| {
+            let corner = Vec2::new(r.u0 + (next.u0 - r.u0) * 0.5, r.v1 - (r.v1 - next.v1) * 0.5 - 1.5);
+            if i == 0 && next.u0 - r.u0 > 2.6 && c.inside_local(corner) {
+                water_tank(g, f, corner, y, 1.0, 2.2, Wood, mul([0.42, 0.30, 0.20], 1.0 - 0.3 * c.wear));
+            }
+            let ac = Vec2::new(r.u1 - (r.u1 - next.u1) * 0.5, next.c().y);
+            if r.u1 - next.u1 > 2.2 {
+                f.bx(g, Metal, ac.x, y + 0.6, ac.y, Vec3::new(1.2, 1.2, 2.0), mul(c.palette.steel, 0.85));
+                louvres(g, f, ac, y, 2.0, 1.2, 1.2, std::f32::consts::FRAC_PI_2, mul(c.palette.steel, 0.5));
+            }
+        });
         r = next;
     }
     // The crown: stepped fins lit at night, and a short mast.
@@ -591,6 +614,39 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.glaze(g, c, 0.0, 1.5, PANE, 3.2, 2.8, Pane::Lit([1.4, 1.1, 0.6]));
     front.bx(g, f, Glow, 0.0, 4.6, 0.06, Vec3::new(3.6, 0.6, 0.06), [2.4, 1.9, 1.0]);
     mark_glow(g, from, NIGHT_MARK);
+    // [r41-shops] A stepped granite portal round it, flagpoles over it
+    // (mid), and shops in the rest of the street front: the bays' glass,
+    // lit at night, framed as real shopfronts ([`bay_dress`]); the lobby
+    // floor was a blank stone wall either side of the door.
+    let granite = [0.16, 0.15, 0.15];
+    for (k, w) in [(0, 5.2f32), (1, 4.6)] {
+        front.bx(g, f, Stone, 0.0, 2.75 + 0.25 * k as f32, 0.1 + 0.08 * k as f32, Vec3::new(w, 5.5 - 0.4 * k as f32, 0.16), mul(granite, 1.0 + 0.15 * k as f32));
+    }
+    // The flags lean out only as far as the lot runs in front.
+    let reach = (c.reach_out(&front) - 0.3).min(2.3);
+    g.lod(Lod::Mid, |g| {
+        if reach < 1.2 {
+            return;
+        }
+        for s in [-1.0f32, 1.0] {
+            let a = f.at2(front.at(s * 1.6, 0.3), 5.6);
+            let b = f.at2(front.at(s * 1.6, reach), 5.6 + 0.5 * reach);
+            g.part(Metal).beam(a, b, 0.06, rgba([0.6, 0.58, 0.5]));
+            front.bx(g, f, Tarp, s * 1.6, 5.3 + 0.4 * reach, reach - 0.2, Vec3::new(0.02, 0.9, (reach - 1.0).max(0.4)), if s < 0.0 { [0.55, 0.12, 0.12] } else { [0.15, 0.2, 0.45] });
+        }
+    });
+    let shop_h = (fh - 0.4).min(4.0);
+    for side in [-1.0f32, 1.0] {
+        let (a, b) = (if side < 0.0 { -front.len * 0.5 + 0.8 } else { 3.2 }, if side < 0.0 { -3.2 } else { front.len * 0.5 - 0.8 });
+        let n = ((b - a) / 5.0).floor() as i32;
+        for k in 0..n {
+            let w = (b - a) / n as f32;
+            let t = a + (k as f32 + 0.5) * w;
+            front.glaze(g, c, t, shop_h * 0.5, PANE, w - 0.3, shop_h, Pane::Dark);
+            front.glaze(g, c, t, shop_h * 0.5, PANE + 0.01, w - 0.5, shop_h - 0.4, light(c, rng));
+            super::shopfronts::bay_dress(g, c, &front, t, w - 0.1, shop_h, super::shopfronts::Bay::Open);
+        }
+    }
 }
 
 /// A rectangle with its corners cut off by `k`.
