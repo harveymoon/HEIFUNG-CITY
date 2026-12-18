@@ -975,6 +975,7 @@ impl WalkGraph {
     pub fn apply_upgrades(&mut self, rules: &[crate::junctions::CrossingRule], roads: &RoadNetwork) {
         self.forget_routes();
         use crate::junctions::CrossingUpgrade;
+        self.unbuilt_footbridges.clear();
         if rules.is_empty() {
             return;
         }
@@ -1015,6 +1016,8 @@ impl WalkGraph {
                     // bridge comes back when the streets give it room).
                     if self.add_footbridge(k as u32, roads) {
                         self.close_crossing(k as u32);
+                    } else {
+                        self.unbuilt_footbridges.push(self.crossings[k].mid);
                     }
                 }
                 // [walk-crossings] No crossing here: walkers go round.
