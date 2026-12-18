@@ -49,6 +49,40 @@ impl Traffic {
         blocked || (tail_near && !conn.cars.is_empty())
     }
 
+    /// [r40-crossing] (BH40-1) Metres of road on `car`'s route past the
+    /// connector at route index `k` (a level crossing's) before the first
+    /// place it may have to stop there: the tail of a vehicle ahead, or the
+    /// stop line of a junction not open to it now (red, closed by a
+    /// takeover or a crossing). A junction it may enter now is counted
+    /// through, with the road beyond. Its journey ending on the way is room
+    /// enough (it leaves the road there).
+    pub(super) fn room_past(&self, car: &Car, k: usize) -> f32 {
+        let need = car.length() + IDM_MIN_GAP;
+        let mut room = 0.0;
+        let mut prev = car.route[k];
+        for &l in car.route.iter().skip(k + 1) {
+            let lane = &self.net.lanes[l as usize];
+            if self.net.lanes[prev as usize].is_beside(l) {
+                // A lane change: the lane beside runs alongside.
+                prev = l;
+                continue;
+            }
+            if lane.is_connector() && (!lane.green || lane.blocked || lane.rail_closed) {
+                return room;
+            }
+            if let Some(t) = self.tail_on(l, car) {
+                let t = &self.cars[t];
+                return room + (t.s - t.length()).max(0.0);
+            }
+            room += lane.length;
+            if room >= need {
+                return room;
+            }
+            prev = l;
+        }
+        need
+    }
+
     /// A connector inside a junction of three or more streets (not a bend).
     pub(super) fn at_junction(&self, conn: &Lane) -> bool {
         let LaneKind::Connector { node, .. } = conn.kind else { return false };
@@ -144,7 +178,15 @@ impl Traffic {
                         }
                     }
                 }
-                if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go) {
+                // [r40-crossing] (BH40-1) Onto a level crossing only with
+                // room past it for the whole vehicle ("keep the box clear"):
+                // a lorry drove onto one with 2 m of road before a red
+                // light, stood on the track and held a train for days.
+                if nl.rail_box {
+                    if self.room_past(car, k) < car.length() + IDM_MIN_GAP {
+                        return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
+                    }
+                } else if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go) {
                     if self.exit_blocked(nl, exit, self.at_junction(nl), car) {
                         return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
                     }

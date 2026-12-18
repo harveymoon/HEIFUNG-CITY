@@ -32,11 +32,18 @@ impl World {
             .collect()
     }
 
-    /// No vehicle in the crossing's box (on its connector lanes).
-    fn crossing_box_clear(&self, c: &LevelCrossing) -> bool {
+    /// No vehicle in the crossing's box: on its connector lanes, or with its
+    /// body still back over it from the lane past it ([r40-crossing]: a
+    /// vehicle is listed on the lane its nose is on, and a lorry with 2 m
+    /// of it past the crossing counted as off it).
+    pub(super) fn crossing_box_clear(&self, c: &LevelCrossing) -> bool {
         let net = &self.traffic.net;
+        let cars = &self.traffic.cars;
         let Some(inter) = net.node_intersection.get(c.node.0 as usize).and_then(|&i| net.intersections.get(i)) else { return true };
-        inter.connectors.iter().all(|&(l, _)| net.lanes[l as usize].cars.is_empty())
+        inter.connectors.iter().all(|&(l, _)| {
+            let lane = &net.lanes[l as usize];
+            lane.cars.is_empty() && lane.next.iter().all(|&n| net.lanes[n as usize].cars.iter().all(|&id| cars.get(id).is_none_or(|x| x.s >= x.length())))
+        })
     }
 
     /// Run every crossing's cycle for this tick and close (or open) its
@@ -136,6 +143,7 @@ impl World {
             lanes_shut |= shut && !conns.is_empty();
             for l in conns {
                 net.lanes[l as usize].rail_closed = shut;
+                net.lanes[l as usize].rail_box = true;
             }
         }
         net.rail_closed_any = lanes_shut;
