@@ -99,6 +99,18 @@ fn the_days_record_holds_all_the_trade_booked_in_it() {
         let m = &w.economy.market;
         [m.imports_today as f64, m.exports_today as f64, m.deals_today as f64, m.food.today.made as f64]
     };
+    // [r40-people] (review) Bare shelves at 23:59, so the hour's market at
+    // midnight imports for certain: the trade booked on the day boundary
+    // itself is tested, however the day before left the stocks.
+    let bare_shelves = |w: &mut World| {
+        for b in w.buildings.values_mut() {
+            if let Some(bz) = b.business_mut() {
+                bz.stock.clear();
+                bz.inbound.clear();
+            }
+        }
+    };
+    bare_shelves(&mut w);
     w.tick(&mut IdleMind);
     for day in 0..2 {
         let mut last = count(&w);
@@ -114,6 +126,7 @@ fn the_days_record_holds_all_the_trade_booked_in_it() {
             last = now;
         }
         assert!(early[0] + early[1] > 0.0 && booked[0] > early[0], "trade at midnight and by day: {early:?} of {booked:?}");
+        bare_shelves(&mut w);
         w.tick(&mut IdleMind);
         let d = w.economy.history.days.back().expect("a day closed");
         for (said, b, what) in [(d.imports as f64, booked[0], "imports"), (d.exports as f64, booked[1], "exports"), (d.deals as f64, booked[2], "deals"), (w.economy.market.food.yesterday.made as f64, booked[3], "groceries made")] {

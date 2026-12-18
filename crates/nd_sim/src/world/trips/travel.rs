@@ -10,6 +10,17 @@ const SHORT_RUN: f32 = 30.0;
 /// inside the lane's outer edge (clear of the parked cars), metres.
 pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
 
+
+/// [r40-people] Ticks before someone cut off by water (`cut_off_by_water`)
+/// thinks again: as long as when the last boat has gone.
+const CUT_OFF_RETHINK: u64 = 20;
+/// [r40-people] Within this of a walk node someone in the water is on the
+/// walkway there (a pier's boards, a quay's edge), not out in it, metres.
+const ON_A_WALKWAY: f32 = 4.0;
+/// [r40-people] Further than this from any walk node someone is off the
+/// walk grid (a walk is snapped onto it from as far: `Walk::snap_end`).
+const OFF_THE_GRID: f32 = 60.0;
+
 impl World {
     pub(in crate::world) fn leave_building(&mut self, id: CitizenId) -> Option<Vec2> {
         self.up_from_platform(id);
@@ -76,6 +87,11 @@ impl World {
         // or ramp (no foot path starts there; standing beside one, every
         // trip used to fail with "No way through").
         let (sid, t, q) = self.roads.nearest_where(c.pos, |s| !s.is_rail() && !s.fronts_nothing()).or_else(|| self.roads.nearest_on_network(c.pos))?;
+        // [r40-people] And from a way at the level they stand at: someone on
+        // the ground beside (or under) a viaduct or an elevated path set off
+        // from its deck, put up there in mid-air at once (a hundred riders
+        // half a day on Harvey's island city).
+        let (sid, t, q) = self.way_at_their_level(c, (sid, t, q));
         // Nor from an end out on a carriageway (a footpath dropped onto a
         // ramp): a cyclist set off by riding out to the ramp and back.
         let near = self.roads.nearest_endpoint(sid, t);
@@ -154,9 +170,12 @@ impl World {
         // ground modes below. Drone trips keep their own statistics.
         if allow_bus {
             if let Some(plan) = crate::prof!("tt_consider_air", self.consider_air(id, target, purpose, walk_from, entrance)) {
-                self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
-                self.start_air_trip(id, plan, target, purpose, fresh);
-                return;
+                // [r40-people] (review) Unless the pad is over the water
+                // from here: then by the ground.
+                if self.start_air_trip(id, plan, target, purpose, fresh) {
+                    self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
+                    return;
+                }
             }
         }
         // [bike-parking] Off a bench to a bike left at the park gate: ridden
@@ -199,9 +218,10 @@ impl World {
         for (k, opt) in ranked.into_iter().enumerate() {
             match opt.plan {
                 ModePlan::Car { car, at } => {
-                    if at.distance(walk_from) > 25.0 {
-                        self.walk_to_car(id, car, at, target, purpose, walk_from);
-                    } else if !self.start_drive(id, car, target, purpose) {
+                    // [r40-people] (review) Cut off from the car by water:
+                    // the next way, as for no route to drive.
+                    let set_off = if at.distance(walk_from) > 25.0 { self.walk_to_car(id, car, at, target, purpose, walk_from) } else { self.start_drive(id, car, target, purpose) };
+                    if !set_off {
                         continue;
                     }
                     self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
@@ -219,14 +239,44 @@ impl World {
                         continue;
                     }
                 }
-                ModePlan::Train { board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Rail { board, alight }, target, purpose, fresh),
-                ModePlan::Bus { route, board, alight, stop, bike: false } => self.walk_to_transit(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh),
-                ModePlan::Bus { route, board, alight, stop, bike: true } => self.ride_to_bus_stop(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh),
-                ModePlan::Subway { line, board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Subway { line, board, alight }, target, purpose, fresh),
+                // [r40-people] (review) A stop over the water from here:
+                // the next way (the ferry, or "no way through").
+                ModePlan::Train { board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Rail { board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Bus { route, board, alight, stop, bike: false } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Bus { route, board, alight, stop, bike: true } => {
+                    if !self.ride_to_bus_stop(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Subway { line, board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Subway { line, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
                 // [bike-parking] Ride to the stop, lock up, ride on.
-                ModePlan::ParkRide { stop, leg } => self.bike_and_ride(id, stop, leg, target, purpose, fresh),
-                ModePlan::Cable { line, board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Cable { line, board, alight }, target, purpose, fresh),
-                ModePlan::Taxi { segment, at, wait_at } => self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh),
+                ModePlan::ParkRide { stop, leg } => {
+                    if !self.bike_and_ride(id, stop, leg, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Cable { line, board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Cable { line, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Taxi { segment, at, wait_at } => {
+                    if !self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh) {
+                        continue;
+                    }
+                }
                 // [ferry-islands] To the pier, to wait for the boat.
                 ModePlan::Ferry { board, alight, stop } => self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh),
                 // [r18-ferries] The car to the ramp, and across on the car ferry.
@@ -295,6 +345,7 @@ impl World {
         c.activity = Activity::Idle;
         let tick = self.clock.tick;
         self.concerns.said(tick, id, &self.citizens[id], crate::concerns::Concern::Commute, 0.5, &thought);
+        self.wade_ashore(id, Some(entrance));
     }
 
     /// On foot or by bike along the streets (walkers through the blocks).
@@ -325,9 +376,19 @@ impl World {
                 pts.push(entrance);
                 pts
             }
-            None => {
-                self.street_path(&streets, mode, exit_pos.unwrap_or(walk_from), entrance)
-            }
+            // [r40-people] None: the way to the first street (or from the
+            // last) is over open water, with no walkway round it.
+            None => match self.street_path(&streets, mode, exit_pos.unwrap_or(walk_from), entrance) {
+                Some(path) => path,
+                None => {
+                    if let Some(p) = exit_pos {
+                        let c = &mut self.citizens[id];
+                        c.pos = p;
+                        c.prev_pos = p;
+                    }
+                    return false;
+                }
+            },
         };
         let c = &mut self.citizens[id];
         if let Some(p) = exit_pos {
@@ -719,14 +780,12 @@ impl World {
     /// pavement's footfall counted as on any leg of a trip
     /// (`add_footfall`). The one last stretch on foot.
     pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
-        let mut path = match self.walk.route(at, entrance) {
-            Some((pts, nodes)) if at.distance(entrance) > 3.0 => {
-                self.add_footfall(id, &nodes);
-                pts
-            }
-            _ => Vec::new(),
+        let path = if at.distance(entrance) > 3.0 { self.walk_path(at, entrance) } else { Some((vec![entrance], Vec::new())) };
+        let Some((path, nodes)) = path else {
+            self.cut_off_by_water(id, at);
+            return;
         };
-        path.push(entrance);
+        self.add_footfall(id, &nodes);
         let Some(x) = self.citizens.get_mut(id) else { return };
         x.pos = at;
         x.prev_pos = at;
@@ -780,18 +839,21 @@ impl World {
 
     /// The ride (or the walk along the streets) from where they are, `from`,
     /// by the street nodes `nodes`, to the door or the stop at `to`.
-    pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Vec<Vec2> {
+    /// [r40-people] None when the way from `from` to the first street (or
+    /// from the last to `to`) is over open water and no walkway goes round:
+    /// it kept the straight line, and people walked across the sea.
+    pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
         let mut path = self.route_path(nodes, mode);
         Self::trim_route_ends(&mut path, from, to);
         if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
-            path.splice(0..0, self.round_the_water(from, first));
-            path.extend(self.round_the_water(last, to));
+            path.splice(0..0, self.round_the_water(from, first)?);
+            path.extend(self.round_the_water(last, to)?);
         }
         path.push(to);
         if mode == TravelMode::Bike {
             self.bike_over_footbridges(&mut path);
         }
-        path
+        Some(path)
     }
 
     /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over
@@ -799,11 +861,69 @@ impl World {
     /// and the leg to it from where someone is was the straight line: off a
     /// bench out on a pier, over the water. The way by the walkways from `a`
     /// to `b` where the straight one is wet; nothing where it is dry.
-    pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Vec<Vec2> {
+    /// [r40-people] None where it is wet and no walkway goes round.
+    /// Someone stranded (`ashore_from`) makes for the walkways first.
+    pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         if !self.wet_between(a, b) {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        self.walk.route(a, b).map(|r| r.0).unwrap_or_default()
+        if let Some((pts, _)) = self.walk.route(a, b) {
+            return Some(pts);
+        }
+        let shore = self.ashore_from(a, Some(b))?;
+        let mut pts = vec![shore];
+        pts.extend(self.round_the_water(shore, b)?);
+        Some(pts)
+    }
+
+    /// [r40-people] Someone whose walk on from `at` would be over open water
+    /// with no walkway round: they stay this side, at `at`, and think again
+    /// in a while (by ferry, another way, or not at all).
+    pub(in crate::world) fn cut_off_by_water(&mut self, id: CitizenId, at: Vec2) {
+        let tick = self.clock.tick;
+        let Some(x) = self.citizens.get_mut(id) else { return };
+        x.pos = at;
+        x.prev_pos = at;
+        x.inside = None;
+        x.mode = TravelMode::Walk;
+        x.to_car = None;
+        x.transit = None;
+        x.activity = Activity::Idle;
+        x.thought = "No way across the water from here.".to_string();
+        x.next_decision_tick = tick + CUT_OFF_RETHINK;
+        let home = x.home.and_then(|h| self.building_entrance(h));
+        self.wade_ashore(id, home);
+    }
+
+    /// [r40-people] (review) Someone out in open water with nowhere to go
+    /// from there (`ashore_from`): they wade to the nearest walkway, and
+    /// think again there.
+    fn wade_ashore(&mut self, id: CitizenId, toward: Option<Vec2>) {
+        let Some(c) = self.citizens.get(id).filter(|c| c.inside.is_none()) else { return };
+        let Some(shore) = self.ashore_from(c.pos, toward) else { return };
+        let c = &mut self.citizens[id];
+        c.mode = TravelMode::Walk;
+        c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![shore], idx: 0 };
+    }
+
+    /// [r40-people] The walk from `from` to `to`: along the walkways where
+    /// they lead there (the points, ending at `to`, and the walk nodes),
+    /// else the straight line where it is dry. None where that line is over
+    /// open water: nobody walks across the sea.
+    /// Someone stranded (`ashore_from`) makes for the walkways first, and
+    /// walks on from there.
+    pub(in crate::world) fn walk_path(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
+        if let Some((mut pts, nodes)) = self.walk.route(from, to) {
+            pts.push(to);
+            return Some((pts, nodes));
+        }
+        if !self.wet_between(from, to) {
+            return Some((vec![to], Vec::new()));
+        }
+        let shore = self.ashore_from(from, Some(to))?;
+        let (mut pts, nodes) = self.walk_path(shore, to)?;
+        pts.insert(0, shore);
+        Some((pts, nodes))
     }
 
     /// Is there open water on the straight line from `a` to `b`?
@@ -812,10 +932,31 @@ impl World {
             return false;
         }
         let n = (a.distance(b) / 4.0).ceil() as usize;
-        (1..n).any(|i| {
-            let p = a.lerp(b, i as f32 / n as f32);
-            self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL
-        })
+        (1..n).any(|i| self.open_water_at(a.lerp(b, i as f32 / n as f32)))
+    }
+
+    /// [r40-people] Is `p` open water (below the water line)?
+    pub(in crate::world) fn open_water_at(&self, p: Vec2) -> bool {
+        !self.landscape.is_flat() && self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL
+    }
+
+    /// [r40-people] (review) Someone stranded where no walkway reaches:
+    /// out in open water on no walkway, deck or pier, or off the walk grid
+    /// altogether (DC2 at day 68: ten people in the sea and a dozen on the
+    /// bank beyond the east end of the line, all left there by round 39's
+    /// trains running off the map). The rule against walking over the
+    /// water kept them there all day ("No way through"). Where they make
+    /// for, the straight way: the nearest walk node from which the walkways
+    /// lead on to `toward` (any, if none does). None for anyone else.
+    pub(in crate::world) fn ashore_from(&self, p: Vec2, toward: Option<Vec2>) -> Option<Vec2> {
+        let adrift = self.open_water_at(p) && self.walk.nearest(p, ON_A_WALKWAY).is_none() && self.ground.decks_at(p).is_empty() && self.pier_deck_at(p).is_none();
+        if !adrift && self.walk.nearest(p, OFF_THE_GRID).is_some() {
+            return None;
+        }
+        let comp = toward.and_then(|q| self.walk_comp_at(q));
+        let joined = |i: u32| comp.is_none_or(|k| self.walk.component(i) == Some(k));
+        let node = self.walk.nearest_matching(p, f32::INFINITY, joined).or_else(|| self.walk.nearest_matching(p, f32::INFINITY, |_| true))?;
+        Some(self.walk.nodes[node as usize].pos)
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle

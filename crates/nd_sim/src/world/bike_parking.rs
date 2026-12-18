@@ -546,21 +546,25 @@ impl World {
     /// [bike-parking] Bike and ride: ride to the stop or station, lock the
     /// bike at its rack (`step_bikes`, on arrival), wait for the ride. The
     /// bike stays for the way back (`bike_waiting_here`).
-    pub(in crate::world) fn bike_and_ride(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
+    /// [r40-people] False when the stop is over open water from here.
+    pub(in crate::world) fn bike_and_ride(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) -> bool {
         let from_node = self.origin_for(id).map(|o| o.2);
         let to_node = self.roads.nearest_where(stop, |s| s.is_street() && !s.fronts_nothing()).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t));
         let streets = from_node.zip(to_node).and_then(|(a, b)| self.bike_route(a, b).or_else(|| self.roads.foot_path(a, b)));
-        self.walk_to_transit(id, stop, leg, target, purpose, count);
-        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
-        if !matches!(self.citizens[id].activity, Activity::Traveling { purpose: Purpose::ToStop, .. }) {
-            return;
+        if !self.walk_to_transit(id, stop, leg, target, purpose, count) {
+            return false;
         }
-        let path = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop);
+        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return true };
+        if !matches!(self.citizens[id].activity, Activity::Traveling { purpose: Purpose::ToStop, .. }) {
+            return true;
+        }
+        let Some(path) = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop) else { return true };
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         if let Activity::Traveling { path: p, idx, .. } = &mut c.activity {
             *p = path;
             *idx = 0;
         }
+        true
     }
 }

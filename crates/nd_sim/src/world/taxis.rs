@@ -377,15 +377,19 @@ impl World {
 
     /// Walk to the kerb and wait; the dispatcher sends a cab.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn hail_taxi(&mut self, id: CitizenId, segment: SegmentId, at: Vec2, wait_at: Vec2, target: BuildingId, purpose: Purpose, fresh: bool) {
+    /// [r40-people] False when the curb is over open water from here.
+    pub(super) fn hail_taxi(&mut self, id: CitizenId, segment: SegmentId, at: Vec2, wait_at: Vec2, target: BuildingId, purpose: Purpose, fresh: bool) -> bool {
         crate::prof_scope!("hail_taxi");
-        self.walk_to_transit(id, wait_at, TransitLeg::Taxi, target, purpose, fresh);
+        if !self.walk_to_transit(id, wait_at, TransitLeg::Taxi, target, purpose, fresh) {
+            return false;
+        }
         let tick = self.clock.tick;
         // Booked: no second thoughts until the cab comes or they give up.
         let c = &mut self.citizens[id];
         c.next_decision_tick = c.next_decision_tick.max(tick + taxi::WAIT_ON_WAY + 10);
         self.taxis.requests.retain(|r| r.rider != id);
         self.taxis.requests.push(TaxiRequest { rider: id, segment, at, since: tick, cab: None });
+        true
     }
 
     fn on_taxi_leg(&self, c: CitizenId) -> bool {

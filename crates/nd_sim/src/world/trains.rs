@@ -356,34 +356,29 @@ impl World {
         if a == b || da + db + 200.0 > from.distance(to) {
             return None;
         }
-        // [r39-people] Trains run through the town one way, from the west
-        // (`plan_train_route`): none goes back to a station behind this one.
-        let x = |s: BuildingId| self.buildings[s].rail.as_ref().map(|l| l.centre().x);
-        if x(a) >= x(b) {
-            return None;
-        }
+        // ([r40-people] Trains run both ways (`step_rail`): one back to a
+        // station behind this one comes too.)
         Some((a, b, pa))
     }
 
     /// Walk to a stop or station and wait there for the ride. `count` says
     /// whether this is the start of a journey (its footfall is noted) or
-    /// the continuation of one.
-    pub(super) fn walk_to_transit(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
+    /// the continuation of one. [r40-people] False when the stop is over
+    /// open water from here (`walk_path`): the trip takes the next way.
+    pub(super) fn walk_to_transit(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) -> bool {
         crate::prof_scope!("walk_to_transit");
         let exit_pos = self.leave_building(id);
         let start = exit_pos.unwrap_or(self.citizens[id].pos);
-        let mut path = match self.walk.route(start, stop) {
-            Some((pts, nodes)) => {
-                if count {
-                    self.note_footfall(id, &nodes);
-                } else {
-                    self.add_footfall(id, &nodes);
-                }
-                pts
-            }
-            None => vec![start],
+        // [r40-people] Not straight over open water to the stop.
+        let Some((path, nodes)) = self.walk_path(start, stop) else {
+            self.cut_off_by_water(id, start);
+            return false;
         };
-        path.push(stop);
+        if count {
+            self.note_footfall(id, &nodes);
+        } else {
+            self.add_footfall(id, &nodes);
+        }
         let tick = self.clock.tick;
         let c = &mut self.citizens[id];
         if let Some(p) = exit_pos {
@@ -393,27 +388,32 @@ impl World {
         c.mode = TravelMode::Walk;
         c.transit = Some(TransitTrip { leg, target, purpose, since: tick, bike: false });
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };
+        true
     }
 
     /// [bike-racks] A cyclist taking the bus with their bike: ride to the
     /// stop along the streets (or wheel it along the pavement when there is
     /// no way by road), and wait there for a bus with a free place on its
     /// rack.
-    pub(super) fn ride_to_bus_stop(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
+    /// [r40-people] False when the stop is over open water from here.
+    pub(super) fn ride_to_bus_stop(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) -> bool {
         let from_node = self.origin_for(id).map(|o| o.2);
         let to_node = self.roads.nearest_where(stop, |s| s.is_street() && !s.fronts_nothing()).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t));
         let streets = from_node.zip(to_node).and_then(|(a, b)| self.roads.foot_path(a, b));
-        self.walk_to_transit(id, stop, leg, target, purpose, count);
+        if !self.walk_to_transit(id, stop, leg, target, purpose, count) {
+            return false;
+        }
         let tick = self.clock.tick;
         if let Some(t) = self.citizens[id].transit.as_mut() {
             t.bike = true;
         }
-        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
-        let path = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop);
+        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return true };
+        let Some(path) = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop) else { return true };
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };
         c.transit = Some(TransitTrip { leg, target, purpose, since: tick, bike: true });
+        true
     }
 
     /// [train-inspect] What a freight train carries: the imports loaded
@@ -452,14 +452,18 @@ impl World {
         Some(m)
     }
 
-    /// The route a train takes from the west end of the line to the east,
-    /// calling at each facility in turn, and where along it each one lies.
-    pub(super) fn plan_train_route(&self, facilities: &[BuildingId]) -> Option<(Vec<NodeId>, Vec<Vec2>, Vec<(BuildingId, f32)>)> {
+    /// The route a train takes from the west end of the line to the east
+    /// (`westbound`: from the east end to the west), calling at each
+    /// facility in turn, and where along it each one lies.
+    pub(super) fn plan_train_route(&self, facilities: &[BuildingId], westbound: bool) -> Option<(Vec<NodeId>, Vec<Vec2>, Vec<(BuildingId, f32)>)> {
+        // [r40-people] West to east, or the mirror: the line's ends and its
+        // calls in the order of a train running that way.
+        let x = |p: Vec2| if westbound { -p.x } else { p.x };
         let leaves = self.roads.rail_leaf_nodes();
-        let entry = leaves.iter().copied().min_by(|a, b| self.roads.node(*a).pos.x.total_cmp(&self.roads.node(*b).pos.x))?;
-        let exit = leaves.iter().copied().max_by(|a, b| self.roads.node(*a).pos.x.total_cmp(&self.roads.node(*b).pos.x)).unwrap_or(entry);
+        let entry = leaves.iter().copied().min_by(|a, b| x(self.roads.node(*a).pos).total_cmp(&x(self.roads.node(*b).pos)))?;
+        let exit = leaves.iter().copied().max_by(|a, b| x(self.roads.node(*a).pos).total_cmp(&x(self.roads.node(*b).pos))).unwrap_or(entry);
         let mut order: Vec<(BuildingId, SegmentId, Vec2)> = facilities.iter().filter_map(|&f| self.buildings.get(f)?.rail.as_ref().map(|l| (f, l.segment, l.centre()))).filter(|(_, s, _)| self.roads.try_segment(*s).is_some_and(|s| s.alive && s.is_rail())).collect();
-        order.sort_by(|a, b| a.2.x.total_cmp(&b.2.x));
+        order.sort_by(|a, b| x(a.2).total_cmp(&x(b.2)));
         // Points the train drives through: node positions, plus the platform
         // of the last call, where a train on a dead-end spur turns round
         // instead of running on to the end of the track.
@@ -515,12 +519,21 @@ impl World {
         if poly.len() < 2 {
             return None;
         }
+        // [r40-people] Each call where the train passes it after the one
+        // before: on a line that ends in a spur the route runs out and back
+        // over the same track, and a call on the way back was put where the
+        // train passed it on the way out.
         let mut stops: Vec<(BuildingId, f32)> = Vec::new();
+        let total = crate::geom::path_length(&poly);
+        let mut after = 0.0;
+        // (One the route reaches out of that order: where it passes nearest.)
         for (f, _, c) in &order {
-            if let Some((s, d)) = rail::project_on_poly(&poly, *c) {
-                if d < 8.0 {
+            match rail::project_on_poly_within(&poly, *c, after, total) {
+                Some((s, d)) if d < 8.0 => {
                     stops.push((*f, s));
+                    after = s;
                 }
+                _ => stops.extend(rail::project_on_poly(&poly, *c).filter(|&(_, d)| d < 8.0).map(|(s, _)| (*f, s))),
             }
         }
         stops.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -528,7 +541,13 @@ impl World {
     }
 
     pub(super) fn spawn_train(&mut self, kind: TrainKind, facilities: &[BuildingId]) -> bool {
-        let Some((nodes, poly, stops)) = self.plan_train_route(facilities) else { return false };
+        self.spawn_train_way(kind, facilities, false)
+    }
+
+    /// [r40-people] A train into town from the west end of the line, or
+    /// from the east (`westbound`).
+    pub(super) fn spawn_train_way(&mut self, kind: TrainKind, facilities: &[BuildingId], westbound: bool) -> bool {
+        let Some((nodes, poly, stops)) = self.plan_train_route(facilities, westbound) else { return false };
         if stops.is_empty() {
             return false;
         }
@@ -619,7 +638,7 @@ impl World {
         // only from the switch.
         let hold = if shunts.is_empty() { 0.0 } else { rail::SHUNT_CLEAR + 20.0 };
         let turn = rail::Turn { folds, shunts, branch_nodes, hold, ..Default::default() };
-        let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn };
+        let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound };
         self.pull_into_calls(&mut t);
         self.rail.trains.insert(t);
         true
@@ -798,25 +817,67 @@ impl World {
         let minute = self.clock.minute_of_day() as u32;
         let seconds = self.config.traffic_seconds_per_tick;
         let queued = self.rail.trains.values().any(|t| t.held && t.hold_point().is_some_and(|h| t.s <= h + 0.5));
-        let room = self.rail.trains.len() < rail::MAX_TRAINS && !queued;
+        let room = |r: &rail::Rail| r.trains.len() < rail::MAX_TRAINS && !queued;
         // [dock-access] Trains call at stations not yet on the roads too
         // (rail to rail); nobody gets on or off there.
         // [r4-timetable] On the passenger timetable: its hours, and the
         // headway of the part of the day it is in.
-        if room && self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !(self.stations.is_empty() && self.halts.is_empty()) {
-            let stations: Vec<BuildingId> = self.stations.iter().chain(self.halts.iter()).copied().collect();
+        // [r40-people] (Harvey: the trains only ran west to east, so nobody
+        // could take one back.) Each passenger departure runs both ways: from
+        // the west end on the timetable, and back from the east end once no
+        // train running east is left on the line, which is one track. A
+        // freight train (in from either edge) follows the trains running
+        // the way the line is used, unless a train the other way fell due
+        // before it: then it waits for the line to turn (and its orders
+        // go by road if that is too long, `drain_stranded_rail_imports`).
+        // One track both ways runs fewer trains each way on a long line
+        // than one way did (todo.md: passing loops).
+        let freight_due = !self.yards.is_empty() && self.freight_due();
+        if freight_due && self.rail.freight_waiting.is_none() {
+            self.rail.freight_waiting = Some(tick);
+        } else if !freight_due {
+            self.rail.freight_waiting = None;
+        }
+        let stations: Vec<BuildingId> = self.stations.iter().chain(self.halts.iter()).copied().collect();
+        let east_clear = |r: &rail::Rail| r.west_owed.is_none() && !r.running(true);
+        if room(&self.rail) && east_clear(&self.rail) && self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !stations.is_empty() {
             if self.spawn_train(TrainKind::Passenger, &stations) {
                 self.rail.stats.passenger_trains_today += 1;
                 self.rail.timeline.run(minute / 60, 1);
+                self.rail.west_owed = Some(tick);
             }
             self.rail.last_passenger_tick = tick;
         }
-        if room && !self.yards.is_empty() && self.freight_due() {
-            let yards = self.yards.clone();
-            if self.spawn_train(TrainKind::Freight, &yards) {
-                self.rail.stats.freight_trains_today += 1;
+        if self.rail.west_owed.is_some() {
+            if room(&self.rail) && !self.rail.running(false) {
+                self.rail.west_owed = None;
+                if self.spawn_train_way(TrainKind::Passenger, &stations, true) {
+                    self.rail.stats.passenger_trains_today += 1;
+                }
             }
-            self.rail.last_freight_tick = tick;
+        }
+        let east_due = self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !stations.is_empty();
+        let freight_way = |r: &rail::Rail| -> Option<bool> {
+            let since = r.freight_waiting.unwrap_or(tick);
+            match (r.running(false), r.running(true)) {
+                // East with the trains running east, if nothing owed back west was due first.
+                (true, false) => r.west_owed.is_none_or(|w| since <= w).then_some(false),
+                // West with the trains running west, until the next is due from the west.
+                (false, true) => (!east_due).then_some(true),
+                // An empty line: back west if owed, else east.
+                (false, false) => Some(r.west_owed.is_some()),
+                (true, true) => None,
+            }
+        };
+        if room(&self.rail) && freight_due {
+            if let Some(west) = freight_way(&self.rail) {
+                self.rail.freight_waiting = None;
+                let yards = self.yards.clone();
+                if self.spawn_train_way(TrainKind::Freight, &yards, west) {
+                    self.rail.stats.freight_trains_today += 1;
+                }
+                self.rail.last_freight_tick = tick;
+            }
         }
         let ids: Vec<TrainId> = self.rail.trains.keys().collect();
         let waited = std::mem::take(&mut self.level_crossings.trains_waiting);

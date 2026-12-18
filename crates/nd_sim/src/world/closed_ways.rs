@@ -656,6 +656,6 @@ impl World {
         let a = self.roads.nearest_where(from, open).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t))?;
         let b = self.roads.nearest_where(to, open).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t))?;
         let nodes = self.roads.bike_path(a, b)?;
-        Some(self.street_path(&nodes, TravelMode::Bike, from, to))
+        self.street_path(&nodes, TravelMode::Bike, from, to)
     }
 }

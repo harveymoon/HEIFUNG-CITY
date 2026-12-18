@@ -496,6 +496,11 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     while !(7 * 60..=14 * 60).contains(&(w.clock.minute_of_day() as u32)) {
         w.tick(&mut minds);
     }
+    // [r40-people] Trains run both ways on the one track: set off once the
+    // line is clear, so the next train east is the next to come.
+    while w.rail.trains.values().any(|t| t.kind == TrainKind::Passenger) || w.rail.west_owed.is_some() {
+        w.tick(&mut minds);
+    }
     let c = w.citizens.keys().next().expect("someone arrived");
     {
         let cz = &mut w.citizens[c];
@@ -542,12 +547,16 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     // one already loaded at the edge is on its way in (with an earlier
     // order of the shop's aboard), which would read as this one "left
     // waiting".
-    for _ in 0..600 {
-        if !w.rail.trains.values().any(|t| t.kind == TrainKind::Freight) {
+    // [r40-people] Trains run both ways on the one track: the order goes
+    // out once the line is clear, with the next freight train due, so it
+    // is not left waiting for a train running the other way.
+    for _ in 0..1200 {
+        if w.rail.trains.is_empty() && w.rail.west_owed.is_none() {
             break;
         }
         w.tick(&mut minds);
     }
+    w.rail.last_freight_tick = w.clock.tick.saturating_sub(crate::rail::FREIGHT_HEADWAY);
     let money0 = w.buildings[buyer].business().unwrap().money;
     let queued0 = w.rail.orders_for(yard).0;
     let placed = w.clock.tick;
@@ -1216,32 +1225,47 @@ fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     (w, branch, a, b, yard)
 }
 
-/// [r39-people] Trains run through one way: nobody plans a ride to, or
-/// boards for, a station the train has already left behind (110 people a
-/// day on DC2 were carried off the map and walked home over the water).
+/// [r39-people] Nobody boards a train for a station it has already left
+/// behind (110 people a day on DC2 were carried off the map and walked
+/// home over the water). [r40-people] And trains run both ways (they ran
+/// only west to east, so nobody could take one back: DC2's riders halved):
+/// the ride back west is planned, the rider boards the train back and gets
+/// off where they meant to. The line is one track: never a train each way
+/// on it at once.
 #[test]
-fn nobody_boards_a_train_that_does_not_go_there() {
+fn a_train_goes_back_the_other_way_and_nobody_boards_the_wrong_one() {
     let (mut w, _, station_a, station_b, _) = rail_city();
     let (a, b) = (w.building_entrance(station_a).unwrap(), w.building_entrance(station_b).unwrap());
     assert!(w.buildings[station_a].rail.as_ref().unwrap().centre().x < w.buildings[station_b].rail.as_ref().unwrap().centre().x);
-    assert!(w.plan_rail_trip(b, a).is_none(), "no train goes back");
+    assert!(w.plan_rail_trip(b, a).is_some_and(|(on, off, _)| on == station_b && off == station_a), "the ride back west is planned");
     let rider = w.citizens.insert(Citizen::newcomer("Someone".into(), 7, 30, None, None, b, 0));
     let mut minds = IdleMind;
-    let mut called = false;
-    for _ in 0..1500 {
-        let tick = w.clock.tick;
-        let c = &mut w.citizens[rider];
-        c.pos = b;
-        c.activity = Activity::Waiting { at: b };
-        c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
+    let (mut aboard, mut off_at) = (None, None);
+    for _ in 0..3000 {
+        if aboard.is_none() {
+            let tick = w.clock.tick;
+            let c = &mut w.citizens[rider];
+            c.pos = b;
+            c.activity = Activity::Waiting { at: b };
+            c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
+        }
         w.tick(&mut minds);
-        assert!(!matches!(w.citizens[rider].activity, Activity::OnTrain { .. }), "aboard a train that has left their station behind");
-        called |= w.rail.trains.values().any(|t| t.kind == crate::rail::TrainKind::Passenger && t.dwell > 0.0 && t.stops.get(t.next_stop).is_some_and(|s| s.0 == station_b));
-        if called && w.rail.trains.is_empty() {
-            break;
+        assert!(!(w.rail.running(true) && w.rail.running(false)), "a train each way on one track");
+        match (aboard, &w.citizens[rider].activity) {
+            (None, Activity::OnTrain { train }) => {
+                let t = &w.rail.trains[*train];
+                assert!(t.westbound && t.stops[t.next_stop..].iter().any(|s| s.0 == station_a), "aboard a train that goes there");
+                aboard = Some(*train);
+            }
+            (Some(_), Activity::OnTrain { .. }) | (None, _) => {}
+            (Some(_), _) => {
+                off_at = Some(w.citizens[rider].pos);
+                break;
+            }
         }
     }
-    assert!(called, "a train called there");
+    assert!(aboard.is_some(), "boarded the train back west");
+    assert!(off_at.is_some_and(|p| p.distance(a) < 30.0), "got off at the station they meant: {off_at:?} (it is at {a})");
 }
 
 #[test]
@@ -1363,6 +1387,9 @@ fn imports_stranded_at_a_disconnected_yard_go_by_truck_and_sites_never_wait() {
 fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
     use crate::rail::{TrainKind, MAX_WAGONS, WAGON_CAPACITY};
     let (mut w, _, _, _, yard) = rail_city();
+    // [r40-people] No passenger service: trains back west would take the
+    // one track in turn with these (`step_rail`).
+    w.rail.timetable = Some(crate::timetable::Timetable { start: 0, end: 0, am: (0, 0), pm: (0, 0), night: false, values: [0; 5] });
     let shop_lot = lot_near(&w, Vec2::new(815.0, 40.0), LandUse::Commercial);
     // [r17-goods] A grocer (open 7-22): the market's pick could now be a
     // clothes shop that opens at ten, after the rider gets there.
@@ -1411,6 +1438,49 @@ fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
     let back = World::from_ron(&text).unwrap();
     assert!(back.buildings[yard].rail_inbound.is_empty());
     assert_eq!(back.rail.orders_for(yard), (1, 7.0), "migrated to wait out of town for the next train");
+}
+
+/// [r40-people] (review) With the passenger trains running both ways on
+/// the one track, the extra freight trains wait their turn behind them
+/// (up to 526 ticks on DC2): an overflow of orders is still all carried in
+/// (by train, or by road once an order has waited `ORDER_GIVE_UP`), and no
+/// order waits longer than that.
+#[test]
+fn an_overflow_of_freight_still_comes_in_between_the_passenger_trains() {
+    use crate::rail::{TrainKind, MAX_WAGONS, ORDER_GIVE_UP, WAGON_CAPACITY};
+    let (mut w, _, _, _, yard) = rail_city();
+    let mut minds = IdleMind;
+    while w.clock.minute_of_day() != 7 * 60 {
+        w.tick(&mut minds);
+    }
+    let shop_lot = lot_near(&w, Vec2::new(815.0, 40.0), LandUse::Commercial);
+    w.build_on_as(shop_lot, Some(BusinessKind::Grocery));
+    let shop = w.lots[shop_lot].building.unwrap();
+    w.finish_construction(shop);
+    for _ in 0..16 {
+        w.import(shop, Resource::Parts, 100.0, 500.0);
+    }
+    let ordered = w.rail.orders_for(yard).1;
+    assert!(ordered > MAX_WAGONS as f32 * WAGON_CAPACITY * 2.0, "{ordered} units, more than two trains hold");
+    let start = w.clock.tick;
+    let (mut freight, mut passenger) = (Vec::new(), Vec::new());
+    for _ in 0..ORDER_GIVE_UP + 120 {
+        w.tick(&mut minds);
+        for (id, t) in w.rail.trains.iter() {
+            let seen = if t.kind == TrainKind::Freight { &mut freight } else { &mut passenger };
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        let tick = w.clock.tick;
+        assert!(w.rail.orders.iter().all(|o| tick.saturating_sub(o.since) <= ORDER_GIVE_UP + 60), "an order waited past its give-up time");
+        if w.rail.orders_for(yard).0 == 0 && w.rail.aboard_for(yard) == 0.0 {
+            break;
+        }
+    }
+    assert!(passenger.len() >= 2, "the passenger trains ran meanwhile: {}", passenger.len());
+    assert!(!freight.is_empty(), "a freight train came");
+    assert_eq!((w.rail.orders_for(yard).0, w.rail.aboard_for(yard)), (0, 0.0), "all of it came in within {} minutes", w.clock.tick - start);
 }
 
 #[test]

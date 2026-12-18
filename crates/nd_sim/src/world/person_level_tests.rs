@@ -64,3 +64,31 @@ fn who_sits_under_a_viaduct_is_not_drawn_on_it() {
     idle.up = w.citizens[id].up;
     assert!(drawn_height(&w, &idle, at) > 7.0, "on the deck they came along: {}", drawn_height(&w, &idle, at));
 }
+
+/// [r40-people] Someone standing on the ground beside a viaduct sets off
+/// from the street at their level: the viaduct's deck was the nearest way,
+/// so the ride began up there and the rider was put 8 m up in mid-air at
+/// once (about a hundred a half day on Harvey's island city).
+#[test]
+fn a_ride_from_beside_a_viaduct_starts_on_the_ground() {
+    let mut w = street_and_viaduct(24.0);
+    // A step out from under the deck's pavement: the viaduct is the nearest way.
+    let edge = w.roads.nearest_where(Vec2::new(10.0, 24.0), |s| s.viaduct).map(|(s, _, _)| w.roads.segment(s).half_width()).unwrap() + crate::zoning::SIDEWALK;
+    let at = Vec2::new(10.0, 24.0 + edge + 2.0);
+    assert!(w.ground.decks_at(at).is_empty() && w.surface_height(at) < 1.0, "on the ground, out from under the deck");
+    let id = w.citizens.insert(person(TravelMode::Bike, at, Activity::Idle));
+    let (sid, _, node) = w.origin_for(id).expect("somewhere to set off from");
+    let s = w.roads.segment(sid);
+    assert!(!s.viaduct && w.roads.node(node).level.abs() < 0.3, "from the street, not the viaduct: {:?} {:?}", s.kind, w.roads.node(node).pos);
+    let end = w.roads.nearest_where(Vec2::new(300.0, 0.0), |s| s.is_street() && !s.viaduct).map(|(s, _, _)| w.roads.segment(s).b).unwrap();
+    let nodes = w.bike_route(node, end).expect("a ride along the street");
+    let path = w.street_path(&nodes, TravelMode::Bike, at, Vec2::new(300.0, -8.0)).unwrap();
+    w.citizens[id].activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: path.clone(), idx: 0 };
+    let c = &w.citizens[id];
+    assert!(drawn_height(&w, c, at) < 1.0, "drawn on the ground where they stood: {}", drawn_height(&w, c, at));
+    assert!(w.path_height(TravelMode::Bike, &path, 0, at).is_some_and(|z| z < 1.0), "and the sim has them there");
+    for k in 1..path.len() {
+        let mid = (path[k - 1] + path[k]) * 0.5;
+        assert!(w.path_height(TravelMode::Bike, &path, k, mid).is_some_and(|z| z < 1.0), "never up on the deck: leg {k} {:?}", &path[k - 1..=k]);
+    }
+}

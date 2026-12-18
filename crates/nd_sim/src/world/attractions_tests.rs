@@ -208,7 +208,7 @@ fn a_ride_from_the_end_of_a_pier_comes_in_along_it() {
     assert!(over_the_sea(head, &[streets.first().map(|n| w.roads.node(*n).pos).unwrap()]).is_some(), "the straight line is over the sea");
     let back: Vec<_> = streets.iter().rev().copied().collect();
     for (from, nodes, to) in [(head, &streets, door), (door, &back, head)] {
-        let path = w.street_path(nodes, TravelMode::Bike, from, to);
+        let path = w.street_path(nodes, TravelMode::Bike, from, to).expect("a way round the water");
         assert_eq!(over_the_sea(from, &path), None, "over the sea from {from} to {to}: {path:?}");
     }
 }
@@ -536,4 +536,69 @@ fn old_saves_keep_their_kinds_in_order() {
     assert_eq!(ServiceKind::LANDMARKS[13], ServiceKind::CasinoResort);
     let a = AttractionKind::ALL.iter().position(|x| *x == AttractionKind::CasinoResort).unwrap();
     assert_eq!(a, 20);
+}
+
+/// [r40-people] A walk on from a car, a stop or a drop-off with no walkway
+/// to the door was the straight line, wherever it went: over the sea (16
+/// people a day walked over 15 m out on island_d108, to homes across a
+/// channel). Over open water it is refused, and they stay this side.
+#[test]
+fn nobody_walks_on_over_open_water() {
+    let (mut w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.landscape.is_water(out_at_sea), "out at sea");
+    let dry = mid + along * 100.0;
+    assert!(w.walk_path(mid, dry).is_some(), "a walk along the dry shore is fine");
+    assert_eq!(w.walk_path(mid, out_at_sea), None, "no walk out over the sea");
+    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, mid, 0);
+    c.activity = Activity::Idle;
+    let id = w.citizens.insert(c);
+    let target = w.buildings.keys().next();
+    let leg = crate::transit::TransitLeg::Air { from: BuildingId::default(), to: BuildingId::default() };
+    w.walk_to_transit(id, out_at_sea, leg, target.unwrap_or_default(), crate::citizens::Purpose::Work, true);
+    let c = &w.citizens[id];
+    assert!(!matches!(c.activity, Activity::Traveling { .. }), "not walking out to sea: {:?}", c.activity);
+    assert!(c.transit.is_none());
+    assert_eq!(c.pos, mid, "still on the shore");
+}
+
+/// [r40-people] (review) Someone standing out in the sea, on no walkway
+/// (ten people on DC2 at day 68, left there by round 39's trains), is not
+/// kept there by the rule above: they wade to the nearest walkway and walk
+/// on from it.
+#[test]
+fn someone_out_in_the_sea_wades_ashore() {
+    let (mut w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.open_water_at(out_at_sea), "out at sea");
+    let dry = mid + along * 100.0;
+    let (path, _) = w.walk_path(out_at_sea, dry).expect("a walk ashore and on");
+    assert!(w.walk.nearest(path[0], 0.5).is_some() && !w.open_water_at(path[0]), "first to the walkway on the shore: {:?}", path[0]);
+    assert!(path.iter().all(|q| !w.open_water_at(*q)), "and on along the shore");
+    assert!(w.round_the_water(out_at_sea, dry).is_some_and(|r| r.first() == Some(&path[0])), "a ride from there starts ashore too");
+    assert_eq!(w.ashore_from(mid, Some(dry)), None, "nobody on the shore wades anywhere");
+    // Cut off on the way somewhere, out there: ashore all the same.
+    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, out_at_sea, 0);
+    c.activity = Activity::Idle;
+    let id = w.citizens.insert(c);
+    w.cut_off_by_water(id, out_at_sea);
+    assert!(matches!(&w.citizens[id].activity, Activity::Traveling { path: to, .. } if to.len() == 1 && to[0] == path[0]), "wading ashore: {:?}", w.citizens[id].activity);
+}
+
+/// [r40-people] (review) A taxi forced down over the sea comes down on the
+/// nearest sidewalk at any distance; over dry ground within
+/// `SET_DOWN_REACH` of one, on it, and past that on the ground under it
+/// (it glided up to 3 km, and its rider was moved as far at once).
+#[test]
+fn a_taxi_forced_down_comes_down_near_where_it_was_and_never_in_the_sea() {
+    let (w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.open_water_at(out_at_sea), "out at sea");
+    let down = w.set_down_spot(out_at_sea);
+    assert!(w.walk.nearest(down, 0.5).is_some() && !w.open_water_at(down), "over the sea: the nearest sidewalk, {down}");
+    let near_street = mid + inland * 100.0;
+    assert!(w.walk.nearest(w.set_down_spot(near_street), 0.5).is_some(), "near a street: on its sidewalk");
+    let far_inland = p + inland * 500.0;
+    assert!(w.walk.nearest(far_inland, crate::air::SET_DOWN_REACH).is_none() && !w.open_water_at(far_inland));
+    assert_eq!(w.set_down_spot(far_inland), far_inland, "far from any street, on dry ground: where it is");
 }

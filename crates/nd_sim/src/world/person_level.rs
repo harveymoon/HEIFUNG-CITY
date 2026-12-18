@@ -48,6 +48,12 @@ const STILL_ON: f32 = 12.0;
 /// approach passing under it): who walks along it is on its deck.
 const SPANS: f32 = 1.0;
 
+/// [r40-people] A way within this of the height someone stands at is at
+/// their level (a street's grade and its kerb on a slope); and how far a
+/// way at their level is looked for to set off along, meters.
+const LEVEL_STEP: f32 = 3.0;
+const SET_OFF_REACH: f32 = 80.0;
+
 /// How far a rider's leg may be off a way's bike line (meters, and twenty
 /// for its whole turn away) for it to be the way ridden.
 const ON_LINE: f32 = 0.6;
@@ -98,6 +104,39 @@ impl World {
             _ => 0.0,
         };
         self.citizens[id].up = up;
+    }
+
+    /// [r40-people] The way someone outdoors sets off along: `nearest` (the
+    /// nearest way they could walk or ride, as segment, `t` and the point
+    /// on it) when it is at the level they stand at, else the nearest one
+    /// within [`SET_OFF_REACH`] that is. Standing on the ground beside (or
+    /// under) a viaduct or an elevated path, its deck was often the
+    /// nearest, and the trip began up there: the rider was put up in mid-air
+    /// at once. With no way at their level in reach, `nearest` as before.
+    pub(super) fn way_at_their_level(&self, c: &Citizen, nearest: (SegmentId, f32, Vec2)) -> (SegmentId, f32, Vec2) {
+        if !self.relief {
+            return nearest;
+        }
+        let pos = c.pos;
+        let stand = self.person_level(c, pos).height().unwrap_or_else(|| self.surface_height_near(pos, self.ground_height(pos)));
+        let at_level = |sid: SegmentId, t: f32| (self.road_height(sid, t) - stand).abs() <= LEVEL_STEP;
+        if at_level(nearest.0, nearest.1) {
+            return nearest;
+        }
+        let mut best: Option<(f32, (SegmentId, f32, Vec2))> = None;
+        for sid in self.roads.segments_near(pos, SET_OFF_REACH) {
+            let s = self.roads.segment(sid);
+            if !s.alive || s.is_rail() || s.fronts_nothing() {
+                continue;
+            }
+            let (a, b) = self.roads.segment_points(sid);
+            let (t, q) = crate::geom::project_on_segment(pos, a, b);
+            let d = q.distance(pos);
+            if d <= SET_OFF_REACH && at_level(sid, t) && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, (sid, t, q)));
+            }
+        }
+        best.map_or(nearest, |(_, w)| w)
     }
 
     /// The level someone traveling in `mode` is at at `pos` on leg `idx`

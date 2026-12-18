@@ -615,11 +615,11 @@ impl World {
             self.arrive(id);
             return;
         }
-        let mut path = match self.walk.route(from, entrance) {
-            Some((pts, _)) => pts,
-            None => vec![from],
+        // [r40-people] Not straight over open water from the car.
+        let Some((path, _)) = self.walk_path(from, entrance) else {
+            self.cut_off_by_water(id, from);
+            return;
         };
-        path.push(entrance);
         let c = &mut self.citizens[id];
         c.pos = from;
         c.mode = TravelMode::Walk;
