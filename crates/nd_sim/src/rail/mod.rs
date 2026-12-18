@@ -192,6 +192,18 @@ pub struct Rail {
     pub timetable: Option<Timetable>,
     /// [r4-timetable] The passenger service's day hour by hour.
     pub timeline: Timeline,
+    /// [r40-people] The passenger train back the other way (from the east
+    /// end) that the last departure owes, and the tick it was owed from: it
+    /// sets off once no train running west to east is on the line (one
+    /// track). Not saved, like the trains.
+    pub west_owed: Option<u64>,
+    /// [r40-people] The tick a freight train fell due and has waited out of
+    /// town since (the line busy the other way).
+    pub freight_waiting: Option<u64>,
+    /// [r40-people] A freight train is due and waits only for the trains
+    /// running the other way to clear the line: not a stuck dispatcher
+    /// (`drain_stranded_rail_imports`), its orders wait.
+    pub freight_for_line: bool,
 }
 
 /// [freight] What a save keeps of the railway. Trains are not saved, but
@@ -215,7 +227,7 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline }
+        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, west_owed: None, freight_waiting: None, freight_for_line: false }
     }
 }
 
@@ -232,6 +244,12 @@ impl From<Rail> for RailSave {
 }
 
 impl Rail {
+    /// [r40-people] Is a train running `westbound` (or, false, west to
+    /// east) on the line? Trains the other way wait out of town for it.
+    pub fn running(&self, westbound: bool) -> bool {
+        self.trains.values().any(|t| t.westbound == westbound)
+    }
+
     pub fn in_service(minute_of_day: u32) -> bool {
         (SERVICE_START..SERVICE_END).contains(&minute_of_day)
     }
