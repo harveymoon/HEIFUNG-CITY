@@ -592,3 +592,7 @@ required-features = ["probes"]
 [[example]]
 name = "r40_open_diag"
 required-features = ["probes"]
+
+[[example]]
+name = "r40_site_diag"
+required-features = ["probes"]

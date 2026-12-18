@@ -519,7 +519,7 @@ fn a_hard_pressed_street_gets_a_garage_on_a_small_or_cheap_plot() {
         .filter(|(id, l)| {
             let tier = Tier::for_land_value(w.land_value.at(l.center));
             let big_mid = (tier == Tier::Mid && l.area() > 500.0) || (tier == Tier::High && l.area() > 300.0);
-            l.area() >= super::parking::PRESSING_GARAGE_AREA && !big_mid && crate::parking_layout::surface_capacity(l) < super::parking::PRESSING_SURFACE && w.deck_cap(*id).is_none()
+            l.area() >= super::parking::PRESSING_GARAGE_AREA && !big_mid && crate::parking_layout::surface_capacity(l) < 20 && w.deck_cap(*id).is_none()
         })
         .map(|(id, _)| id)
         .next()
@@ -557,4 +557,58 @@ fn residents_keep_their_share_of_a_shop_buildings_spaces() {
     w.buildings[host].parking_used = 7;
     assert_eq!(w.kept_for_residents(host), 0);
     assert_eq!(w.own_space_at(shop, false), Some(host));
+}
+
+/// [r40-parking] Where it presses hard, every lot near is full and the free
+/// ground is all backland or parks (big82 round (375,675): five surface
+/// lots of 9 to 18 spaces full all day, 33 misses a day), a full surface
+/// lot is raised into a garage: its cars stay, its spaces at least double.
+#[test]
+fn a_full_surface_lot_where_it_presses_hard_is_raised_into_a_garage() {
+    let mut w = town();
+    let target = Vec2::new(100.0, 40.0);
+    let plot = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Commercial && l.car_segment.is_some() && l.area() >= 300.0).min_by(|a, b| a.1.center.distance(target).total_cmp(&b.1.center.distance(target))).map(|(id, _)| id).expect("a plot");
+    if let Some(b) = w.lots[plot].building {
+        w.buildings.remove(b);
+        w.lots[plot].building = None;
+    }
+    let lot = w.build_parking(plot).expect("a parking lot");
+    // A surface lot, opened long ago, full all day.
+    let b = &mut w.buildings[lot];
+    b.floors = 0;
+    b.parking_capacity = 6;
+    b.parking_used = 6;
+    b.parking_peak = 6;
+    b.built_tick = 0;
+    for b in w.buildings.values_mut().filter(|b| b.is_parking()) {
+        b.parking_peak = b.parking_capacity;
+    }
+    let at = w.lots[plot].center;
+    w.clock.tick += 3 * 1440;
+    let k = w.config.development_interval;
+    w.clock.tick = (w.clock.tick / (3 * k) + 1) * 3 * k;
+    w.concerns = Default::default();
+    w.economy.parking_shortage_at = None;
+    // Mild trouble: nothing is raised.
+    for _ in 0..4 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    assert!(!w.maybe_open_parking(&[]), "not pressed hard: no garage");
+    assert_eq!(w.buildings[lot].floors, 0);
+    for _ in 0..10 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    assert!(w.maybe_open_parking(&[]), "pressed hard, no free plot: the full lot is raised");
+    let b = &w.buildings[lot];
+    assert!(b.floors >= 2, "decks: {}", b.floors);
+    assert!(b.parking_capacity >= 12, "spaces at least doubled: {}", b.parking_capacity);
+    assert_eq!(b.parking_used, 6, "the cars in it stay");
+    assert!(b.tier >= Tier::Mid, "a garage is a building, drawn as one");
+    assert_eq!(w.vehicles.market.stats.garages_raised_total, 1);
+    // Not again next to it for two days.
+    for _ in 0..10 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    w.clock.tick += 3 * k;
+    assert!(!w.maybe_open_parking(&[]), "one at a time near one spot");
 }

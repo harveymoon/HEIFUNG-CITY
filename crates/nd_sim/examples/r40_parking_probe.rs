@@ -55,6 +55,7 @@ fn main() {
     let (r, o, n, cap) = residents_at_home(&w);
     println!("  start: apartment buildings with shops {n} ({cap} spaces): residents parked at home {r}, others {o}");
     let mut known: BTreeSet<BuildingId> = w.buildings.iter().filter(|(_, b)| b.is_parking()).map(|(id, _)| id).collect();
+    let mut floors: HashMap<BuildingId, u8> = w.buildings.iter().filter(|(_, b)| b.is_parking()).map(|(id, b)| (id, b.floors)).collect();
     let mut on: HashMap<CarId, Hunt> = HashMap::new();
     let mut all_times = Vec::new();
     let mut totals = [0f64; 8];
@@ -133,7 +134,12 @@ fn main() {
             let p = w.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center);
             println!("  opened {id:?} {} at ({:.0},{:.0}){}: {} floors, {} spaces, land {:.2}", b.name, p.x, p.y, if inside(p) { " IN THE AREA" } else { "" }, b.floors, b.parking_capacity, b.land_value);
         }
+        for (id, b) in w.buildings.iter().filter(|(id, b)| b.is_parking() && known.contains(id) && b.floors > 0 && floors.get(id).is_some_and(|f| *f == 0)) {
+            let p = w.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center);
+            println!("  raised {id:?} {} at ({:.0},{:.0}){}: {} floors, {} spaces, land {:.2}", b.name, p.x, p.y, if inside(p) { " IN THE AREA" } else { "" }, b.floors, b.parking_capacity, b.land_value);
+        }
         known = w.buildings.iter().filter(|(_, b)| b.is_parking()).map(|(id, _)| id).collect();
+        floors = w.buildings.iter().filter(|(_, b)| b.is_parking()).map(|(id, b)| (id, b.floors)).collect();
         totals[0] += hunt_min;
         totals[1] += circled as f64;
         totals[2] += fallback as f64;
@@ -145,8 +151,8 @@ fn main() {
     }
     let st = &w.vehicles.market.stats;
     println!(
-        "TOTAL {days} days: hunt {:.2} min/parked car (mean of days); circled {}; hunts {}; fallback {} (over 300 m {}); area hunts {} fallback {}; residents at home at midnight (sum) {}; lots opened {} garages opened {}; tick mean {:.2} p95 {:.1} max {:.1}; people {} treasury {:.0}",
-        totals[0] / days as f64, totals[1], totals[3], totals[2], totals[5], totals[7], totals[6], totals[4], st.lots_opened_total, st.garages_opened_total,
+        "TOTAL {days} days: hunt {:.2} min/parked car (mean of days); circled {}; hunts {}; fallback {} (over 300 m {}); area hunts {} fallback {}; residents at home at midnight (sum) {}; lots opened {} garages opened {} raised {}; tick mean {:.2} p95 {:.1} max {:.1}; people {} treasury {:.0}",
+        totals[0] / days as f64, totals[1], totals[3], totals[2], totals[5], totals[7], totals[6], totals[4], st.lots_opened_total, st.garages_opened_total, st.garages_raised_total,
         all_times.iter().sum::<f32>() / all_times.len().max(1) as f32, q(&mut all_times.clone(), 0.95), q(&mut all_times.clone(), 1.0), w.citizens.len(), w.economy.treasury
     );
 }

@@ -50,6 +50,8 @@ pub struct ParkingStats {
     /// Parking businesses opened on the demand (surface lots and garages).
     pub lots_opened_total: u32,
     pub garages_opened_total: u32,
+    /// [r40-parking] Surface lots raised into garages where it pressed hard.
+    pub garages_raised_total: u32,
     /// Plots businesses and landlords bought for a car park of their own,
     /// and alleys cut to reach one.
     pub back_lots_total: u32,

@@ -147,10 +147,10 @@ impl World {
     /// than [`PARKING_MIN_SPACES`] fit. The one rule for the kind of parking:
     /// a garage on dear ground ([r18-parking] downtown, a tall one) or on a
     /// big plot of middling ground; and where drivers circle hard
-    /// (`pressing`), on any ground, a garage wherever a surface lot would
-    /// hold fewer than [`PRESSING_SURFACE`] spaces, so a small plot near
-    /// the trouble still gives spaces worth having. [r4-decks] Under a
-    /// raised road it has the decks that fit.
+    /// (`pressing`), a garage of a few decks on any plot of at least
+    /// [`PRESSING_GARAGE_AREA`], cheap ground too, so a small plot near the
+    /// trouble still gives spaces worth having. [r4-decks] Under a raised
+    /// road it has the decks that fit.
     pub fn parking_plan(&self, lot_id: LotId, pressing: bool) -> Option<std::ops::RangeInclusive<u8>> {
         let lot = self.lots.get(lot_id)?;
         let area = lot.area();
@@ -159,7 +159,7 @@ impl World {
         let decks: (u8, u8) = match tier {
             Tier::High if area > 300.0 => (4, 7),
             Tier::Mid if area > 500.0 => (3, 5),
-            _ if pressing && area >= PRESSING_GARAGE_AREA && surface < PRESSING_SURFACE => match tier {
+            _ if pressing && area >= PRESSING_GARAGE_AREA => match tier {
                 Tier::Low => (2, 3),
                 _ => (3, 4),
             },
@@ -195,12 +195,79 @@ impl World {
         let mut bz = Business::new(BusinessKind::Parking, jobs);
         bz.money = 80.0;
         Some(self.place_special(lot_id, name, jobs, capacity, |b| {
-            // A surface lot is no building at all; a ParkHaus is a cheap one.
-            b.tier = tier;
+            // A surface lot is no building at all; a ParkHaus is a cheap one
+            // ([r40-parking] but a building: a bottom-tier one is drawn as
+            // a surface lot).
+            b.tier = if floors > 0 { tier.max(Tier::Mid) } else { tier };
             b.floors = floors;
             b.put_business(Some(bz));
             b.parking_price = Self::parking_base_price(tier, value);
         }))
+    }
+
+    /// [r40-parking] A surface lot near `at` to raise into a garage where it
+    /// presses hard: a parking business's (not the city's, nor one a
+    /// building keeps for itself), open, full at its busiest today, not
+    /// opened or raised these two days, whose plot takes a garage
+    /// (`parking_plan`) of at least twice its spaces; the nearest, and none
+    /// while a lot near the spot opened or was raised these two days.
+    pub(super) fn parking_to_raise_near(&self, at: Vec2) -> Option<BuildingId> {
+        let tick = self.clock.tick;
+        let fresh = |b: &Building| tick.saturating_sub(b.built_tick) < 2 * 1440;
+        let paid = |id: BuildingId, b: &Building| b.is_parking() && !self.vehicles.market.is_private(id) && !self.vehicles.city_lots.contains_key(&id);
+        let near = |b: &Building, r: f32| self.lots.get(b.lot).is_some_and(|l| l.center.distance(at) <= r);
+        if self.buildings.iter().any(|(id, b)| paid(id, b) && fresh(b) && near(b, PARKING_SPACING)) {
+            return None;
+        }
+        self.buildings
+            .iter()
+            .filter(|(id, b)| paid(*id, b) && b.floors == 0 && b.operating() && b.construction.is_none() && !fresh(b) && near(b, 220.0))
+            .filter(|(_, b)| b.business().is_some_and(|z| !z.closed) && b.parking_capacity > 0 && b.parking_peak.max(b.parking_used) as f32 >= b.parking_capacity as f32 * PARKING_FULL)
+            .filter(|(_, b)| self.parking_plan(b.lot, true).is_some_and(|d| *d.start() > 0 && Self::garage_spaces(self.lots[b.lot].area(), *d.start()) >= b.parking_capacity * 2))
+            .map(|(id, b)| (self.lots[b.lot].center.distance(at), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
+    }
+
+    /// [r40-parking] Raise surface lot `bid` into a garage of the decks its
+    /// plot takes where it presses hard (`parking_plan`): the cars in it
+    /// stay, the spaces and staff grow, and it counts as new for the
+    /// spacing of new lots. The business pays the building work from its
+    /// money; what it lacks an investor from out of town puts in.
+    /// (Harvey: "can businesses build multi story lots also?")
+    pub(super) fn raise_parking(&mut self, bid: BuildingId, circling: u32) -> bool {
+        let Some(lot_id) = self.buildings.get(bid).map(|b| b.lot) else { return false };
+        let Some(plan) = self.parking_plan(lot_id, true).filter(|d| *d.start() > 0) else { return false };
+        let floors: u8 = if plan.start() == plan.end() { *plan.start() } else { self.rng.random_range(plan) };
+        let area = self.lots[lot_id].area();
+        let cost = PARKING_CAR_PARK_COST;
+        if self.business_account(bid).is_some() {
+            let has = self.buildings[bid].business().map_or(0.0, |z| z.money).max(0.0);
+            if has < cost {
+                self.transfer(Account::Outside, Account::Business(bid), cost - has, Kind::Investment);
+            }
+            self.transfer(Account::Business(bid), Account::Outside, cost, Kind::Building);
+        }
+        let tick = self.clock.tick;
+        let b = &mut self.buildings[bid];
+        b.floors = floors;
+        // A garage is a building, however cheap the ground (a bottom-tier
+        // one is drawn as a surface lot).
+        b.tier = b.tier.max(Tier::Mid);
+        b.parking_capacity = Self::garage_spaces(area, floors);
+        b.jobs = b.jobs.max(4);
+        b.built_tick = tick;
+        b.seed = b.seed.wrapping_add(1);
+        if let Some(z) = b.business_mut() {
+            z.origin = Some(format!("Raised from a surface lot into a garage where drivers were circling for a space ({circling} today)."));
+        }
+        let (name, pos) = (b.name.clone(), self.lots[lot_id].center);
+        self.social.push_news(tick, format!("🅿 {name} is building decks where drivers circle for a space."), pos, None);
+        self.events.push(SimEvent::BuildingChanged(bid));
+        self.economy.parking_opened_total += 1;
+        self.vehicles.market.met_near(pos);
+        self.vehicles.market.stats.garages_raised_total += 1;
+        true
     }
 
     /// [parking-market] The fee a parking business starts at on its land:
@@ -388,11 +455,21 @@ impl World {
         // [r40-parking] Drivers circle hard there: a garage even on a small
         // or cheap plot (`parking_plan`).
         let pressing = |w: &Self, at: Vec2| w.vehicles.market.pressure(crate::parking_market::cell_of(at)) >= PARKING_DEMAND_CELL * PRESSING_TIMES;
-        let Some((lot_id, pressed)) = spots.iter().find_map(|&at| {
+        // The first spot with a plot to build on, or ([r40-parking] where
+        // it presses hard and the free ground is all backland or parks, as
+        // round big82's (375,675)) a full surface lot to raise into a garage.
+        let pick = spots.iter().find_map(|&at| {
             let p = pressing(self, at);
-            self.parking_site_near(at, vacant, p).map(|l| (l, p))
-        }) else {
-            return false;
+            match self.parking_site_near(at, vacant, p) {
+                Some(l) => Some(Ok((l, p))),
+                None if p => self.parking_to_raise_near(at).map(Err),
+                None => None,
+            }
+        });
+        let (lot_id, pressed) = match pick {
+            Some(Ok(site)) => site,
+            Some(Err(lot)) => return self.raise_parking(lot, circling),
+            None => return false,
         };
         let lot_pos = self.lots[lot_id].center;
         let car_park = self.parking_plan(lot_id, pressed).is_some_and(|d| *d.start() > 0);
@@ -469,10 +546,8 @@ pub const PARKING_MIN_SPACES: u16 = 4;
 /// [r40-parking] A street pressed this many times [`PARKING_DEMAND_CELL`]
 /// (misses a day) presses hard: a garage even on a small or cheap plot.
 pub const PRESSING_TIMES: f32 = 3.0;
-/// [r40-parking] Where it presses hard, a plot whose surface lot would hold
-/// fewer than this gets a garage instead, if it has at least
-/// [`PRESSING_GARAGE_AREA`] m².
-pub const PRESSING_SURFACE: u16 = 20;
+/// [r40-parking] Where it presses hard, a plot of at least this many m²
+/// gets a garage (`parking_plan`).
 pub const PRESSING_GARAGE_AREA: f32 = 150.0;
 /// No new lot this near any other parking business, m.
 pub const PARKING_NEIGHBOUR: f32 = 70.0;
