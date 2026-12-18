@@ -139,18 +139,6 @@ required-features = ["probes"]
 name = "fingerprint"
 
 [[example]]
-name = "r40_damage_probe"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_watch_probe"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_hunt_probe"
-required-features = ["probes"]
-
-[[example]]
 name = "r37_merge_probe"
 required-features = ["probes"]
 
@@ -597,26 +585,3 @@ required-features = ["probes"]
 name = "r38_traffic_probe"
 required-features = ["probes"]
 
-[[example]]
-name = "r40_crossing_probe"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_junction_probe"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_parking_probe"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_open_diag"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_site_diag"
-required-features = ["probes"]
-
-[[example]]
-name = "r40_people_probe"
-required-features = ["probes"]
