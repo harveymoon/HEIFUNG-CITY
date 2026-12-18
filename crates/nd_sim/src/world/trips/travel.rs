@@ -76,6 +76,11 @@ impl World {
         // or ramp (no foot path starts there; standing beside one, every
         // trip used to fail with "No way through").
         let (sid, t, q) = self.roads.nearest_where(c.pos, |s| !s.is_rail() && !s.fronts_nothing()).or_else(|| self.roads.nearest_on_network(c.pos))?;
+        // [r40-people] And from a way at the level they stand at: someone on
+        // the ground beside (or under) a viaduct or an elevated path set off
+        // from its deck, put up there in mid-air at once (a hundred riders
+        // half a day on Harvey's island city).
+        let (sid, t, q) = self.way_at_their_level(c, (sid, t, q));
         // Nor from an end out on a carriageway (a footpath dropped onto a
         // ramp): a cyclist set off by riding out to the ramp and back.
         let near = self.roads.nearest_endpoint(sid, t);
