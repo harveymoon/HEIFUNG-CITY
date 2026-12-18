@@ -13,8 +13,8 @@ impl World {
         let Some(c) = self.services.units.get_mut(uid).and_then(|u| u.car.take()) else { return };
         if let Some(car) = self.traffic.remove_car(c) {
             let u = &mut self.services.units[uid];
-            u.pos = car.pos;
-            u.heading = car.heading;
+            // [r40-parking] Where its body stood, not its nose.
+            (u.pos, u.heading) = car.body_pose_at(1.0);
         }
         self.services.by_car.remove(&c);
     }
@@ -352,8 +352,10 @@ impl World {
         let Some(car) = self.traffic.remove_car(car_id) else { return };
         let Some(u) = self.services.units.get_mut(uid) else { return };
         u.car = None;
-        u.pos = car.pos;
-        u.heading = car.heading;
+        // [r40-parking] A standing unit's place is the middle of its body,
+        // where its car's body was (`body_pose_at`): it was the car's nose,
+        // and the engine was drawn 3.9 m further on as it stopped.
+        (u.pos, u.heading) = car.body_pose_at(1.0);
         let state = u.state;
         match state {
             UnitState::Responding => {
@@ -483,7 +485,9 @@ impl World {
 
     /// Drive a car for `uid` from where it stands to `to`. False if no road.
     pub(in crate::world) fn drive_unit(&mut self, uid: UnitId, to: (SegmentId, Vec2), siren: bool) -> bool {
-        let Some(from) = self.services.units.get(uid).map(|u| u.pos) else { return false };
+        // [r40-parking] Off from where its nose is: a standing unit's place
+        // is its body's middle (`unit_car_arrived`).
+        let Some(from) = self.services.units.get(uid).map(|u| if u.state == UnitState::Idle { u.pos } else { u.pos + Vec2::from_angle(u.heading) * (u.kind.length() * 0.5) }) else { return false };
         let Some((seg, _, q)) = self.roads.nearest_street(from) else { return false };
         // A goal just behind on the same street has no route (lanes are one
         // way): set off from the nearer end of the street instead.

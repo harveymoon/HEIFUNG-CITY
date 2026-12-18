@@ -1105,3 +1105,43 @@ fn a_fire_knows_where_it_burns() {
     assert_eq!(w.services.incident(id).unwrap().fire_site(), Some(crate::services::FireSite::Brush));
     assert!(!w.services.is_burning(target));
 }
+
+/// [r40-parking] A unit that arrives stands where its body was, not where
+/// its nose was: its place on scene is its body's middle, as its car's
+/// (drawn there with its mesh's origin, `unit_pose`). An ambulance jumped
+/// 2.8 m forward as it stopped, a fire engine 3.9 m (round 39 review; an
+/// engine at a fire then pulls in to the kerb from there, `park_engine`).
+#[test]
+fn a_unit_that_stops_stands_where_its_body_was() {
+    let mut w = town();
+    let folk = people(&mut w, 6);
+    let hospital = w.build_service(civic_lot(&w, -450.0), ServiceKind::Health, Tier::Mid).unwrap();
+    staff(&mut w, hospital, &folk[..4], false);
+    let patient = folk[5];
+    let home = w.citizens[patient].home.unwrap();
+    {
+        let e = w.building_entrance(home).unwrap();
+        let c = &mut w.citizens[patient];
+        c.activity = Activity::AtHome;
+        c.inside = Some(home);
+        c.pos = e;
+    }
+    let id = w.fall_ill(patient).unwrap();
+    let mut minds = IdleMind;
+    for _ in 0..900 {
+        w.tick(&mut minds);
+        w.drain_events();
+        let Some(uid) = w.services.incident(id).filter(|i| i.stage == Stage::Dispatched).and_then(|i| i.unit) else { continue };
+        let Some(car) = w.services.units[uid].car.filter(|c| w.traffic.cars.get(*c).is_some_and(|c| c.v > 1.0)) else { continue };
+        // It gets there now, wherever it is on its way.
+        let (middle, heading) = w.traffic.cars[car].body_pose_at(1.0);
+        let nose = w.traffic.cars[car].pos;
+        w.unit_car_arrived(car);
+        let u = &w.services.units[uid];
+        assert_eq!(u.state, UnitState::OnScene);
+        assert!(u.pos.distance(middle) < 0.01, "stands where its body was ({:.1} m off; its nose {:.1} m)", u.pos.distance(middle), u.pos.distance(nose));
+        assert!((u.heading - heading).abs() < 1e-4);
+        return;
+    }
+    panic!("the ambulance never got there");
+}
