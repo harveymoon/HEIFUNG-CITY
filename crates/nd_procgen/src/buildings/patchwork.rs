@@ -120,6 +120,28 @@ fn lean_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, over:
     };
     // A centimetre up: the slab's underside clears the walls' tops.
     g.part(s).slab(f.at(a.x, a.y + 0.07, a.z), f.at(b.x, b.y + 0.07, b.z), w, 0.06, rgba(col));
+    // [r41-districts] The sheet's corrugations: ribs down the slope every
+    // 20 cm or so, a shade darker (near), and a rust run along the low
+    // edge where the water sits (mid).
+    {
+        let (wa, wb) = (f.at(a.x, a.y + 0.07, a.z), f.at(b.x, b.y + 0.07, b.z));
+        let down = (wb - wa).normalize_or_zero();
+        let flat = Vec3::new(down.x, 0.0, down.z).normalize_or_zero();
+        let across = flat.cross(Vec3::Y).normalize_or_zero();
+        let n = across.cross(down);
+        let n = if n.y < 0.0 { -n } else { n };
+        let len = wa.distance(wb);
+        let ribs = ((w / 0.22) as i32).clamp(2, 40);
+        g.lod(Lod::Near, |g| {
+            for k in 0..ribs {
+                let o = -w * 0.5 + (k as f32 + 0.5) * w / ribs as f32;
+                g.part(s).decal((wa + wb) * 0.5 + across * o + n * 0.006, across, down, 0.035, len - 0.04, n, rgba(mul(col, 0.72)));
+            }
+        });
+        if c.wear > 0.25 {
+            g.lod(Lod::Mid, |g| g.part(Rust).decal(wb - down * 0.25 + n * 0.008, across, down, w - 0.05, 0.45, n, rgba(mul(c.palette.rust_stain, 0.9))));
+        }
+    }
     g.lod(Lod::Near, |g| {
         for _ in 0..rng.random_range(1..4) {
             let t: f32 = rng.random_range(0.2..0.8);
@@ -206,6 +228,22 @@ fn room(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y0: f32, h: f32, d
     block(g, c, s, r, y0, y0 + h, col);
     for (i, face) in r.faces().iter().enumerate() {
         patches(g, c, rng, face, y0, y0 + h);
+        // [r41-districts] Dirt splashed up the foot of the wall, and rust run
+        // down from the roof's edge (mid; from a hash, so the stream runs on).
+        let hsh = nd_sim::hash::mix(c.seed, ((face.mid().x * 10.0) as i64 as u64) << 20 ^ (face.mid().y * 10.0) as i64 as u64 ^ (y0 * 10.0) as u64);
+        if face.len > 0.8 {
+            g.lod(Lod::Mid, |g| {
+                if y0 < 0.5 {
+                    face.decal(g, &c.frame, Dirt, 0.0, y0 + 0.2, 0.029, face.len - 0.04, 0.4, mul(dirt(c), 0.75));
+                }
+                for k in 0..(hsh % 3) {
+                    let t = ((hsh >> (8 + 8 * k)) & 0xFF) as f32 / 255.0 - 0.5;
+                    // Short of the windows (their heads 1.75 m up).
+                    let sh = (0.25 + 0.4 * ((hsh >> (32 + 4 * k)) & 0xF) as f32 / 15.0).min((h - 1.8).max(0.2));
+                    face.decal(g, &c.frame, Rust, t * (face.len - 0.4), y0 + h - sh * 0.5, 0.031, 0.18, sh, mul(c.palette.rust_stain, 0.85));
+                }
+            });
+        }
         if door == Some(i) && face.len > 1.4 {
             let t = rng.random_range(-0.25..0.25) * (face.len - 1.0);
             doorway(g, c, rng, face, t, y0);
