@@ -48,15 +48,55 @@ fn gradient(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y_top: f
         return;
     }
     let f = &c.frame;
-    let yc = y_top - h * 0.5;
+    gradient3(g, s, f.at2(face.at(t, d), y_top), f.dir3(face.tangent), f.dir3(face.out), w, h, top, bottom);
+}
+
+/// [`gradient`] at a world point: a quad hanging from `top_mid` (the middle
+/// of its top edge), `w` along `along` and `h` down, facing `out`, its top
+/// edge `top` and its bottom `bottom`. For walls that are not a [`Face`]
+/// (a drum's facet, a pod's flank).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gradient3(g: &mut Geometry, s: Surface, top_mid: Vec3, along: Vec3, out: Vec3, w: f32, h: f32, top: [f32; 3], bottom: [f32; 3]) {
+    if w <= 0.02 || h <= 0.02 {
+        return;
+    }
+    let centre = top_mid - Vec3::Y * (h * 0.5);
     let m = g.part(s);
     let n0 = m.positions.len();
-    m.decal(f.at2(face.at(t, d), yc), f.dir3(face.tangent), Vec3::Y, w, h, f.dir3(face.out), rgba(top));
+    m.decal(centre, along, Vec3::Y, w, h, out, rgba(top));
     for i in n0..m.positions.len() {
-        if m.positions[i][1] < f.at2(face.at(t, d), yc).y {
+        if m.positions[i][1] < centre.y {
             m.colors[i] = rgba(bottom);
         }
     }
+}
+
+/// A run of rust or rain narrowing as it runs down: `w` wide at its top
+/// (`top_mid`, color `top`) to 3 cm at its foot `h` below (color
+/// `bottom`), along `along`, facing `out`. For streaks on a wall whose
+/// own color is not known exactly (a container's jittered paint): the
+/// foot ends in a point, not an edge.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn taper_streak(g: &mut Geometry, s: Surface, top_mid: Vec3, along: Vec3, out: Vec3, w: f32, h: f32, top: [f32; 3], bottom: [f32; 3]) {
+    if w <= 0.04 || h <= 0.05 {
+        return;
+    }
+    let a = along.normalize_or_zero();
+    let foot = top_mid - Vec3::Y * h;
+    let m = g.part(s);
+    let n0 = m.positions.len();
+    m.quad_facing([foot - a * 0.015, foot + a * 0.015, top_mid + a * (w * 0.5), top_mid - a * (w * 0.5)], out, rgba(top));
+    for i in n0..m.positions.len() {
+        if m.positions[i][1] < top_mid.y - h * 0.5 {
+            m.colors[i] = rgba(bottom);
+        }
+    }
+}
+
+/// A streak's colors on a wall of `wall`: its dark top (darker with `wear`)
+/// and the wall it fades into.
+pub(crate) fn streak_colors(c: &Ctx, wall: [f32; 3], strength: f32) -> ([f32; 3], [f32; 3]) {
+    (mix(wall, GRIME_DARK, (0.15 + 0.3 * dirt(c)) * strength), wall)
 }
 
 /// How dirty a home is: its wear, and a little for every building.
@@ -309,6 +349,9 @@ fn window_slots(face: &Face, spec: &WindowSpec) -> Vec<(f32, f32)> {
     (0..count).map(|i| (-usable * 0.5 + (i as f32 + 0.5) * step, w)).collect()
 }
 
+/// How far a wall dish reaches along the wall from its post.
+const DISH_R: f32 = 0.33;
+
 /// The weather on a block of flats' face (walls `s` in `wall`, from the
 /// ground to `top`): dirt up its foot, streaks down from its coping, and,
 /// where its windows are [`windows`]' (`spec`, `floors` from `y0` every
@@ -331,8 +374,12 @@ pub(crate) fn block_weather(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, 
             // A dish on a bracket beside the window, its face turned a
             // little up and toward the sky.
             if k > 0 && spot01(c, 0xD15A, face.at(t, 0.0), k as u64) < 0.04 + 0.08 * c.wear && c.reach_out(face) > 0.6 {
-                let side = if spot01(c, 0xD15B, face.at(t, 0.0), k as u64) < 0.5 { -1.0 } else { 1.0 };
-                let td = t + side * (w * 0.5 + 0.45);
+                // On the side the hash picks, else the other: the dish (0.32
+                // m round its post) clear of every window's span and of the
+                // face's ends, so it never covers a lit pane.
+                let first = if spot01(c, 0xD15B, face.at(t, 0.0), k as u64) < 0.5 { -1.0 } else { 1.0 };
+                let clear = |td: f32| td.abs() + DISH_R < face.len * 0.5 - 0.1 && slots.iter().all(|&(ts, ws)| (td - ts).abs() > ws * 0.5 + DISH_R + 0.08);
+                let Some(td) = [first, -first].into_iter().map(|side| t + side * (w * 0.5 + 0.45)).find(|td| clear(*td)) else { continue };
                 let yd = y + spec.h * 0.2;
                 g.lod(Lod::Near, |g| {
                     face.bx(g, f, Metal, td, yd, 0.2, Vec3::new(0.05, 0.05, 0.4), [0.4, 0.4, 0.4]);

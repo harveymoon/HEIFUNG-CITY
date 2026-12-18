@@ -295,7 +295,7 @@ fn a_kit_house_front_takes_a_mural() {
 }
 
 /// [r41-homes] Every kind of home: (style, floors) it is surveyed at.
-pub(super) const HOME_KINDS: [(Style, u8); 24] = [
+pub(super) const HOME_KINDS: [(Style, u8); 30] = [
     (Style::Suburb, 2),
     (Style::GardenHouse, 2),
     (Style::Bungalow, 1),
@@ -318,6 +318,12 @@ pub(super) const HOME_KINDS: [(Style, u8); 24] = [
     (Style::DomeHouse, 2),
     (Style::CapsuleTower, 14),
     (Style::StiltTower, 16),
+    (Style::SaucerHouse, 2),
+    (Style::PopsicleDome, 8),
+    (Style::TwinDomes, 2),
+    (Style::DomePods, 2),
+    (Style::SaucerStack, 12),
+    (Style::CowFarm, 1),
     (Style::MegaBlock, 40),
     (Style::Campground, 1),
 ];
@@ -332,7 +338,11 @@ fn home_triangles() {
     let pal = Palette::default();
     let lots = [lot_of(&rect(22.0, 32.0), 0.3, Vec2::new(10.0, 20.0)), lot_of(&rect(46.0, 40.0), 0.0, Vec2::ZERO)];
     for (style, floors) in HOME_KINDS {
-        let lu = if style == Style::Campground { LandUse::Park } else { LandUse::Residential };
+        let lu = match style {
+            Style::Campground => LandUse::Park,
+            Style::CowFarm => LandUse::Industrial,
+            _ => LandUse::Residential,
+        };
         let mut s = [0usize; 4];
         let mut n = 0;
         for lot in &lots {

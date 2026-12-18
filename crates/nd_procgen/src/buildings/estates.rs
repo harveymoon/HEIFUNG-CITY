@@ -730,9 +730,12 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
         }
-        // A mailbox by the path.
-        if c.inside_local(Vec2::new(hu + 1.2, -d * 0.5 + 1.0)) {
-            f.bx(g, Metal, hu + 1.2, 0.6, -d * 0.5 + 1.0, Vec3::new(0.3, 1.2, 0.3), mul(pick(rng, &pal.metal_paint), 0.8));
+        // A mailbox by the path, its door to the street ([r41-homes] the
+        // library's: was a 1.2 m box).
+        let mb = Vec2::new(hu + 1.2, -d * 0.5 + 1.0);
+        if c.inside_local(mb) {
+            let col = mul(pick(rng, &pal.metal_paint), 0.8);
+            crate::props::mailbox(g, f.to_world(mb.x, mb.y), f.yaw(), col);
         }
     }
 }
