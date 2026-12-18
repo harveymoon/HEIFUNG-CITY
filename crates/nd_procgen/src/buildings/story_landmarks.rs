@@ -10,6 +10,7 @@
 //! - Eco Village: a timber tower under planted terraces;
 //! - The Promenade: a lighthouse hotel.
 
+use super::civic_kit as ck;
 use super::kit::*;
 use super::parts::*;
 use super::Ctx;
@@ -91,6 +92,31 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     g.lod(Lod::Mid, |g| g.part(Matte).cylinder(w, 0.05, 0.05, shaft + 4.2 + tw * 2.2, shaft + 6.0 + tw * 2.2, 4, rgba([0.1, 0.1, 0.1])));
     let front = tr.front();
     front.decal(g, f, Wood, 0.0, 1.8, FRAME, 2.2, 3.4, [0.3, 0.16, 0.08]);
+    // [r41-civic] TOWN HALL over the door in bronze letters, its lamps and
+    // plaque, two steps up to it, the flags in front, the weather on the
+    // stone (streaks under the cornices, pipes and dirt on the hall), the
+    // square's furniture.
+    ck::lettering(g, c, &front, 0.0, 4.25, FRAME + 0.04, (tw - 1.0).min(5.5), 0.5, "TOWN HALL", c.palette.bronze, false);
+    ck::door_fittings(g, c, &front, 0.0, 2.2, 3.4, 0x5B0);
+    ck::plaque(g, c, &front, 1.9, 1.7, 0.5);
+    g.lod(Lod::Mid, |g| {
+        front.bx(g, f, Stone, 0.0, 0.08, 0.6, Vec3::new(3.6, 0.16, 1.2), mul(stone, 0.92));
+        front.bx(g, f, Stone, 0.0, 0.24, 0.3, Vec3::new(3.2, 0.16, 0.6), mul(stone, 0.95));
+    });
+    let lf = c.front_face(&c.lot_poly);
+    ck::flags(g, c, &lf, 0.0, -1.4, 3, 2.6, 10.0);
+    for (i, face) in hall.faces().iter().enumerate() {
+        ck::coping_streaks(g, c, face, h, 0.9, 0x5B1 ^ (i as u64) << 8);
+        if !face.is_front && face.len > 7.0 {
+            ck::wall_services(g, c, face, h, 1.0, stone, 0x5B2 ^ (i as u64) << 8);
+        }
+    }
+    for (i, face) in tr.faces().iter().enumerate() {
+        for k in 1..5 {
+            ck::coping_streaks(g, c, face, k as f32 * 6.8 - 0.3, 1.2, 0x5B3 ^ (i as u64) << 8 ^ k);
+        }
+    }
+    ck::forecourt_furniture(g, c, 2.4, Some(front.at(0.0, 3.0)), 0x5B4);
 }
 
 /// Quiet Acres: a park glasshouse: a long glass house with a tall central
@@ -148,6 +174,41 @@ pub fn glasshouse(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng) {
         let p = c0 + Vec2::new((k as f32 - 1.5) * dr * 0.3, (((k * 7) % 3) as f32 - 1.0) * dr * 0.2);
         tree(g, f, p, 6.0 + k as f32, 3.0, [0.35, 0.26, 0.16], [0.16, 0.36, 0.12]);
     }
+    // [r41-civic] Beds of planting along the long sides (mid), the
+    // gardeners' labels and green algae on the plinth (near), the roof
+    // vents propped open, the path's furniture and the notice board.
+    for (i, face) in wing.faces().iter().enumerate() {
+        if face.len < 6.0 || distance_to_boundary(face.at(0.0, 1.6), &c.lot_poly) < 1.0 || !c.inside_local(face.at(0.0, 1.6)) {
+            continue;
+        }
+        let n = ((face.len - 2.0) / 2.2) as i32;
+        g.lod(Lod::Mid, |g| {
+            for k in 0..n {
+                let t = -face.len * 0.5 + 1.0 + (k as f32 + 0.5) * (face.len - 2.0) / n as f32;
+                let hh = 0.4 + 0.5 * ck::h01(c, 0x5C0 ^ (i as u64) << 8 ^ k as u64);
+                face.bx(g, f, Foliage, t, hh * 0.5, 1.4, Vec3::new(2.0, hh, 1.6), mul([0.2, 0.34, 0.14], 0.8 + 0.3 * ck::h01(c, 0x5C1 ^ k as u64)));
+            }
+        });
+        g.lod(Lod::Near, |g| {
+            for k in 0..((face.len / 1.3) as i32) {
+                let t = -face.len * 0.5 + 0.65 + k as f32 * 1.3;
+                face.decal(g, f, Rust, t, 0.45, 0.048, 0.5 + 0.4 * ck::h01(c, 0x5C2 ^ k as u64), 0.5, [0.16, 0.24, 0.12]);
+            }
+        });
+    }
+    g.lod(Lod::Near, |g| {
+        let long_u = long;
+        for k in 0..((len / 3.0) as i32) {
+            let s = -len * 0.5 + 1.5 + k as f32 * 3.0;
+            let p = if long_u { Vec2::new(c0.x + s, c0.y + wid * 0.16) } else { Vec2::new(c0.x + wid * 0.16, c0.y + s) };
+            if p.distance(c0) < dr + 0.5 {
+                continue;
+            }
+            let size = if long_u { Vec3::new(1.1, 0.06, 0.8) } else { Vec3::new(0.8, 0.06, 1.1) };
+            f.bx(g, Glass, p.x, 5.5 + wid * 0.32 * 0.68 + 0.25, p.y, size, glass);
+        }
+    });
+    ck::forecourt_furniture(g, c, 2.0, Some(wing.front().at(0.0, 3.0)), 0x5C3);
 }
 
 /// Riverbank Shantytown: the market hall under its water tower: a broad
@@ -203,6 +264,57 @@ pub fn water_tower_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let from = g.get(Glow).colors.len();
     g.part(Glow).cylinder_capped(w, 0.35, 0.35, legs + 7.5, legs + 8.1, 8, true, true, rgba([2.6, 1.9, 0.8]));
     mark_glow(g, from, NIGHT_MARK);
+    // [r41-civic] Produce and crates on the stalls, sacks and handcarts,
+    // rubbish bags by the posts (near), a ladder up a leg of the tower and
+    // rust run down its tank (mid / near).
+    g.lod(Lod::Near, |g| {
+        let fruit = [[0.75, 0.2, 0.1], [0.85, 0.6, 0.1], [0.3, 0.5, 0.15], [0.55, 0.15, 0.35], [0.9, 0.85, 0.5]];
+        for k in 0..nst {
+            let u = hall.u0 + 1.5 + k as f32 * 3.0;
+            for (j, v) in [hall.v0 + 2.0, hall.v1 - 2.0].iter().enumerate() {
+                for m in 0..4u64 {
+                    let key = 0x5D0 ^ (k as u64) << 8 ^ (j as u64) << 4 ^ m;
+                    let col = fruit[(ck::h01(c, key) * 5.0) as usize % 5];
+                    f.bx(g, Matte, u - 0.8 + m as f32 * 0.53, 1.07, *v, Vec3::new(0.45, 0.12, 0.9), col);
+                }
+                if ck::h01(c, 0x5D1 ^ (k as u64) << 4 ^ j as u64) < 0.5 {
+                    f.bx(g, Wood, u + 1.3, 0.2, *v + if j == 0 { -0.9 } else { 0.9 }, Vec3::new(0.5, 0.4, 0.4), [0.5, 0.38, 0.22]);
+                    f.bx(g, Wood, u + 1.3, 0.6, *v + if j == 0 { -0.9 } else { 0.9 }, Vec3::new(0.5, 0.4, 0.4), [0.46, 0.35, 0.2]);
+                }
+            }
+        }
+    });
+    for (i, (u, v)) in [(hall.u0, hall.v0), (hall.u1, hall.v1)].iter().enumerate() {
+        let q = Vec2::new(u + (hall.c().x - u).signum() * 0.9, v + (hall.c().y - v).signum() * 0.9);
+        if c.inside_local(q) {
+            crate::props::bin_bags(g, f.to_world(q.x, q.y), 3, c.seed ^ 0x5D2 ^ i as u64);
+        }
+    }
+    let lp = Vec2::new(p.x - k, p.y - k);
+    if c.inside_local(lp) {
+        g.lod(Lod::Mid, |g| {
+            for s in [-0.2f32, 0.2] {
+                g.part(Metal).beam(f.at(lp.x + s, 0.0, lp.y - 0.35), f.at(lp.x + s, legs, lp.y - 0.35), 0.04, rgba(steel));
+            }
+        });
+        g.lod(Lod::Near, |g| {
+            let mut y = 0.3;
+            while y < legs {
+                g.part(Metal).beam(f.at(lp.x - 0.2, y, lp.y - 0.35), f.at(lp.x + 0.2, y, lp.y - 0.35), 0.03, rgba(steel));
+                y += 0.3;
+            }
+        });
+    }
+    g.lod(Lod::Near, |g| {
+        for i in 0..10u64 {
+            let a = ck::h01(c, 0x5D3 ^ i) * std::f32::consts::TAU;
+            let len = 1.0 + 3.5 * ck::h01(c, 0x5D4 ^ i);
+            let d = Vec2::new(a.cos(), a.sin());
+            let at = f.at2(p + d * (tr + 0.03), legs + 5.5 - len * 0.5);
+            let along = f.dir3(d.perp());
+            g.part(Rust).decal(at, along, Vec3::Y, 0.25 + 0.3 * ck::h01(c, 0x5D5 ^ i), len, f.dir3(d), rgba(mul(c.palette.rust_stain, 0.8)));
+        }
+    });
 }
 
 /// Eco Village: a timber tower: a square tower of exposed timber floors
@@ -250,6 +362,35 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let a = i as f32 / 3.0 * std::f32::consts::TAU;
         g.part(Metal).beam(f.at(p.x, top + 9.0, p.y), f.at(p.x + a.cos() * 3.5, top + 9.0 + a.sin() * 3.5, p.y + 0.3), 0.25, rgba([0.9, 0.9, 0.88]));
     }
+    // [r41-civic] Its foot: bike hoops full of bikes (an eco village rides),
+    // a water butt and planters at the door, gray weathering on the timber
+    // edges low down, the forecourt's furniture.
+    let lf = c.front_face(&c.lot_poly);
+    let along = f.dir3(lf.tangent);
+    for s in [-1.0f32, 1.0] {
+        let bp = lf.at(s * (lf.len * 0.3), -1.6);
+        if c.inside_local(bp) && distance_to_boundary(bp, &c.lot_poly) > 1.0 {
+            crate::props::bike_hoops(g, f.to_world(bp.x, bp.y), Vec2::new(along.x, along.z), 6, 0.75, c.palette.steel, c.seed ^ s.to_bits() as u64);
+        }
+    }
+    let cf = core.front();
+    g.lod(Lod::Near, |g| {
+        let wb = cf.at(cf.len * 0.5 - 0.9, 1.1);
+        g.part(Matte).cylinder(f.to_world(wb.x, wb.y), 0.45, 0.45, 0.0, 1.1, 10, rgba([0.12, 0.25, 0.15]));
+        for (i, face) in core.faces().iter().enumerate() {
+            for k in 0..((face.len / 2.4) as i32) {
+                let t = -face.len * 0.5 + (k as f32 + 0.5) * 2.4;
+                face.decal(g, f, Rust, t, 0.9, 0.15, 0.3, 1.6, mix(timber, [0.45, 0.45, 0.43], 0.6 + 0.2 * ck::h01(c, 0x5E0 ^ (i as u64) << 6 ^ k as u64)));
+            }
+        }
+    });
+    for s in [-1.0f32, 1.0] {
+        let pp = cf.at(s * 2.4, 1.0);
+        if c.inside_local(pp) {
+            crate::props::planter(g, f.to_world(pp.x, pp.y), 0.0, crate::props::Planter::Tub, 0.45, timber, leaf);
+        }
+    }
+    ck::forecourt_furniture(g, c, 2.2, Some(cf.at(0.0, 3.0)), 0x5E1);
 }
 
 /// The Promenade: the lighthouse hotel: a round white-and-red banded tower
@@ -306,4 +447,16 @@ pub fn lighthouse_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Tarp, u + 0.6, h + 5.0, wing.c().y, Vec3::new(1.2, 0.7, 0.03), pick(rng, &[[0.1, 0.25, 0.55], [0.7, 0.1, 0.1], [0.9, 0.75, 0.1]]));
         }
     });
+    // [r41-civic] Its name lit along the parapet over the street, the
+    // canopy over the door with its lamps, the weather down the white
+    // render, the promenade's furniture.
+    let name = "LIGHTHOUSE HOTEL";
+    ck::lettering(g, c, &front, 0.0, h + 0.45, 0.32, (front.len * 0.6).min(name.len() as f32 * 0.75), 0.7, name, [2.2, 1.8, 1.0], true);
+    let door_t = 0.0;
+    canopy(g, c, &front, door_t, fh - 0.3, 4.0, 2.2, [0.1, 0.25, 0.5]);
+    ck::door_fittings(g, c, &front, door_t, 2.0, fh - 0.5, 0x5F0);
+    for (i, face) in wing.faces().iter().enumerate() {
+        ck::coping_streaks(g, c, face, h, fh * 0.5, 0x5F1 ^ (i as u64) << 8);
+    }
+    ck::forecourt_furniture(g, c, 2.0, Some(front.at(door_t, 3.0)), 0x5F2);
 }

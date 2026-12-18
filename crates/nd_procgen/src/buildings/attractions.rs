@@ -12,6 +12,7 @@
 //! (`nd_sim::attractions::plan_grounds`) in `Ctx::park`.
 
 use crate::trees::Species;
+use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::palette::Palette;
@@ -499,6 +500,13 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let clear = |p: Vec2| distance_to_boundary(p, &hall) > 3.0 && !point_in_polygon_local(&hall, p) && p.distance(dc) > 14.0;
     edge_trees(g, c, rng, 9.0, &clear);
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the halls' weather and
+    // plant, banners down the side, a queue at the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: true }), Some(front.at(0.0, 3.0)), "ART MUSEUM", NEON_PINK, 0xA70);
+    if let Some(side) = c.faces(&hall).into_iter().filter(|fc| !fc.is_front && fc.len > 10.0).min_by(|a, b| a.out.y.total_cmp(&b.out.y)) {
+        kit::banners(g, c, &side, 0.0, h - 1.6, (h * 0.45).min(7.0), 3, 2.4, &[[0.55, 0.06, 0.12], [0.05, 0.12, 0.3], [0.85, 0.75, 0.2]], 0xA71);
+    }
+    queue_lines(g, c, &front, -5.5, 2.4, 5.0, [0.55, 0.06, 0.12]);
 }
 
 fn point_in_polygon_local(poly: &[Vec2], p: Vec2) -> bool {
@@ -629,6 +637,25 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(at, 1.6, 0.6, 0.0, 0.8, 12, rgba(NEON_AMBER));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the hall's weather (the
+    // vault keeps its roof clear), a rope round the skeleton and its
+    // plaque, a queue at the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "SCIENCE MUSEUM", NEON_GREEN, 0xA72);
+    if fits(c, sk, 7.0, 0.5) {
+        let along = c.frame.dir3(Vec2::X);
+        let (a2, s2) = (Vec2::new(along.x, along.z), Vec2::new(-along.z, along.x));
+        let at = wv(c, sk);
+        let corners = [at - a2 * 8.0 - s2 * 2.6, at + a2 * 8.0 - s2 * 2.6, at + a2 * 8.0 + s2 * 2.6, at - a2 * 8.0 + s2 * 2.6];
+        for k in 0..4 {
+            crate::props::stanchions(g, corners[k], corners[(k + 1) % 4], [0.5, 0.05, 0.05]);
+        }
+        let lp = at - s2 * 3.6;
+        g.lod(crate::surface::Lod::Near, |g| {
+            g.part(Stone).boxed(Vec3::new(lp.x, 0.5, lp.y), Vec3::new(0.5, 1.0, 0.5), 0.0, rgba(mul(pal.stone, 1.2)));
+            g.part(Metal).boxed(Vec3::new(lp.x, 1.05, lp.y), Vec3::new(0.62, 0.04, 0.42), 0.0, rgba(pal.bronze));
+        });
+    }
+    queue_lines(g, c, &front, -6.0, 2.4, 5.0, [0.1, 0.35, 0.2]);
 }
 
 /// The city history and design museum: a colonnade under a pediment on a
@@ -735,6 +762,11 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let clear = |p: Vec2| !point_in_polygon_local(&body, p) && distance_to_boundary(p, &body) > 4.0 && p.distance(tc) > 6.0 && p.distance(tram) > 8.0;
     edge_trees(g, c, rng, 10.0, &clear);
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the weather on the
+    // stone (streaks under the cornice, pipes on the sides), the plant on
+    // the flat roof behind the pediment, banners between the columns.
+    visitor_grain(g, c, Some(Hall { poly: &body, top: base + h, flat: false }), Some(front.at(0.0, 4.0)), "CITY MUSEUM", NEON_AMBER, 0xA74);
+    kit::banners(g, c, &front, 0.0, base + col_h - 0.6, (col_h * 0.5).min(6.0), 2, front.len * 0.5, &[[0.6, 0.1, 0.08], [0.08, 0.2, 0.4]], 0xA75);
 }
 
 // ── the pleasure pier ───────────────────────────────────────────────────────
@@ -768,6 +800,17 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     front_lamps(g, c, 5);
     let _ = rng.random::<u32>();
+    // [r41-civic] The pier's name stone and the furniture at the gate, a
+    // queue at each ticket booth.
+    visitor_grain(g, c, None, Some(gate.at(0.0, -3.0)), "PLEASURE PIER", NEON_PINK, 0xA76);
+    for s in [-1.0f32, 1.0] {
+        let p = gate.at(s * 9.0, -6.0);
+        if fits(c, p, 1.6, 0.3) {
+            let a = gate.at(s * 9.0 - 2.0, -8.6);
+            let b = gate.at(s * 9.0 + 2.0, -8.6);
+            crate::props::stanchions(g, wv(c, a), wv(c, b), [0.6, 0.1, 0.3]);
+        }
+    }
 }
 
 /// The deck on piles, its rails and lamps, the stands and the rides.
@@ -954,6 +997,9 @@ pub fn grand_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(w, 1.65, 1.65, 0.8, 0.95, 16, rgba(NEON_GREEN));
         taken.push((p, 2.5));
     }
+    // [r41-civic] Its name stone at the gate, the furniture along the
+    // street and the gates' boards (the park's own grain is `park::grain`).
+    visitor_grain(g, c, None, None, "CITY PARK", NEON_GREEN, 0xA78);
 }
 
 /// A zoo: enclosures of savanna, rock and pools with their animals round
@@ -1026,6 +1072,22 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Trees in the corners left.
     for p in free_spots(c, plan, 2.5, &taken, 14) {
         tree_in(g, f, pal, p, rng.random_range(5.0..8.0), rng.random_range(1.8..2.6), mul(pal.foliage, rng.random_range(0.85..1.1)));
+    }
+    // [r41-civic] Its name stone, the street furniture, bins and boards
+    // on the loop, and a board at the rail of each enclosure naming who
+    // lives there.
+    visitor_grain(g, c, None, None, "CITY ZOO", NEON_AMBER, 0xA7A);
+    let mut clear = kit::Clearance::of(g);
+    for (p, r) in &taken {
+        let w = wv(c, *p);
+        let to_path = plan.and_then(|pl| pl.paths.iter().flat_map(|path| path.windows(2)).map(|s| nd_sim::geom::project_on_segment(w, s[0], s[1]).1).min_by(|a, b| a.distance(w).total_cmp(&b.distance(w))));
+        let Some(q) = to_path else { continue };
+        let dir = (q - w).normalize_or_zero();
+        let bp = w + dir * (r + 1.0);
+        if c.inside_local(c.frame.to_local(bp)) && clear.free(bp, 0.9) {
+            crate::props::info_board(g, bp, dir.perp().to_angle(), [0.25, 0.18, 0.1], false, c.seed ^ (r.to_bits() as u64));
+            clear.take(bp, 0.9);
+        }
     }
 }
 
@@ -1276,6 +1338,9 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     front_lamps(g, c, 3);
+    // [r41-civic] Its name stone, the front furniture, the weather on the
+    // white walls and the plant behind the domes.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "OBSERVATORY", NEON_VIOLET, 0xA7C);
 }
 
 /// [r25-viewdeck] Coin-op viewers along the observatory's parapet: up to
@@ -1465,6 +1530,10 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(w, 1.6, 1.6, 0.02, 0.12, 14, rgba(NEON_CYAN));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, the front furniture and a queue along the
+    // glass at the doors.
+    visitor_grain(g, c, None, Some(front.at(0.0, 3.0)), "AQUARIUM", NEON_CYAN, 0xA7E);
+    queue_lines(g, c, &front, -(front.len * 0.25).min(8.0), 2.6, 6.0, [0.05, 0.25, 0.45]);
 }
 
 /// A botanical garden: the gardens (the sim's plan: beds, pools, a
@@ -1534,6 +1603,9 @@ pub fn botanical_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).boxed(w3(c, end, 0.4), Vec3::new(1.5, 0.2, 1.5), 0.0, rgba(WARM));
         }
     }
+    // [r41-civic] Its name stone and the street furniture; the garden's
+    // grain is the park's.
+    visitor_grain(g, c, None, None, "BOTANIC GARDEN", NEON_GREEN, 0xA80);
 }
 
 /// An opera and concert hall: a podium of steps, a glass foyer, and white
@@ -1595,6 +1667,19 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     front_lamps(g, c, 5);
+    // [r41-civic] Its name stone, the front furniture, the podium's weather,
+    // poster stands for the season and a queue at the box office.
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false }), Some(pfront.at(0.0, 3.0)), "OPERA HOUSE", NEON_AMBER, 0xA82);
+    let clear = kit::Clearance::of(g);
+    for k in [-1.0f32, 1.0] {
+        let p = pfront.at(k * (pfront.len * 0.18 + 2.0), 4.2);
+        let w = wv(c, p);
+        if fits(c, p, 0.8, 0.4) && clear.free(w, 0.9) {
+            let along = c.frame.dir3(pfront.tangent);
+            crate::props::info_board(g, w, along.z.atan2(along.x), [0.08, 0.08, 0.09], false, c.seed ^ k.to_bits() as u64);
+        }
+    }
+    queue_lines(g, c, &pfront, -pfront.len * 0.22, 2.2, 5.0, [0.5, 0.05, 0.08]);
 }
 
 /// One sail of the opera house: a curved shell from two corners on the
@@ -1771,6 +1856,9 @@ pub fn amusement_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for p in free_spots(c, plan, 2.5, &taken, 10) {
         tree_in(g, f, pal, p, rng.random_range(5.0..7.0), rng.random_range(1.6..2.2), mul(pal.foliage, rng.random_range(0.9..1.1)));
     }
+    // [r41-civic] Its name stone, the furniture at the gate, bins and
+    // boards on the midway.
+    visitor_grain(g, c, None, None, "FUN PARK", NEON_PINK, 0xA84);
 }
 
 /// A convention centre: a long hall under a shallow barrel roof on steel
@@ -1849,6 +1937,19 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Tarp).boxed(Vec3::new(w.x, 8.2, w.y) + f.dir3(Vec2::X) * 0.8, Vec3::new(1.5, 1.0, 0.03), f.yaw(), rgba(mul(flags[k], 0.35)));
     }
     front_lamps(g, c, 5);
+    // [r41-civic] Its name stone, the front furniture, the hall's weather
+    // and plant, banners for the show on the sides, a taxi rank plate and
+    // the queue for the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "CONVENTION CENTER", NEON_CYAN, 0xA86);
+    for (i, side) in c.faces(&hall).iter().filter(|fc| !fc.is_front && fc.out.y.abs() < 0.5 && fc.len > 12.0).enumerate() {
+        kit::banners(g, c, side, 0.0, h - 1.5, (h * 0.4).min(8.0), 4, 3.0, &[[0.08, 0.25, 0.5], [0.85, 0.5, 0.08], [0.9, 0.9, 0.88]], 0xA87 ^ i as u64);
+    }
+    queue_lines(g, c, &front, front.len * 0.28, canopy_d * 0.5 + 0.6, 6.0, [0.08, 0.25, 0.5]);
+    let tp = front.at(-front.len * 0.42, canopy_d + 1.6);
+    if fits(c, tp, 0.5, 0.3) {
+        let along = c.frame.dir3(front.tangent);
+        crate::props::sign_post(g, wv(c, tp), along.z.atan2(along.x), 2.6, 0.9, 0.45, [0.9, 0.75, 0.1], [0.2, 0.2, 0.22]);
+    }
 }
 
 /// A cathedral: a stone nave with buttresses down its sides, twin west
@@ -1961,6 +2062,19 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let _ = bhi;
     front_lamps(g, c, 4);
+    // [r41-civic] The weather on its stone (streaks down from the eaves,
+    // pipes and dirt on the aisles), the front furniture, and the notice
+    // board of services by the west door.
+    visitor_grain(g, c, Some(Hall { poly: &nave, top: wall_h, flat: false }), Some(west.at(0.0, 3.0)), "", NEON_VIOLET, 0xA88);
+    let bp = west.at(((hi.x - lo.x) * 0.4).min(5.0) * 0.5 + 2.6, 2.2);
+    if fits(c, bp, 0.9, 0.3) {
+        let clear = kit::Clearance::of(g);
+        let w = wv(c, bp);
+        if clear.free(w, 0.9) {
+            let along = c.frame.dir3(west.tangent);
+            crate::props::info_board(g, w, along.z.atan2(along.x), [0.12, 0.08, 0.06], false, c.seed ^ 0xA89);
+        }
+    }
 }
 
 /// A casino resort: a curved hotel tower of glass over a podium of neon,
@@ -2059,4 +2173,131 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).boxed(Vec3::new(w.x, 16.6, w.y), Vec3::new(1.4, 1.4, 1.4), PI / 4.0, rgba(NEON_AMBER));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] The podium's weather and plant behind the pool, the front
+    // furniture, the valet stand and red ropes at the doors, flags of the
+    // house, a taxi rank plate.
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false }), Some(pc), "", NEON_AMBER, 0xA8A);
+    queue_lines(g, c, &front, -front.len * 0.15 + pw * 0.5 + 3.0, 2.0, 4.0, [0.6, 0.04, 0.06]);
+    let vp = front.at(-front.len * 0.15 - pw * 0.5 - 1.2, 5.0);
+    if fits(c, vp, 0.6, 0.3) {
+        let w = wv(c, vp);
+        g.lod(crate::surface::Lod::Near, |g| {
+            g.part(Wood).boxed(Vec3::new(w.x, 0.55, w.y), Vec3::new(0.7, 1.1, 0.5), f.yaw(), rgba([0.35, 0.12, 0.08]));
+            g.part(Metal).boxed(Vec3::new(w.x, 1.12, w.y), Vec3::new(0.8, 0.04, 0.6), f.yaw(), rgba([0.75, 0.6, 0.25]));
+        });
+    }
+    kit::flags(g, c, &front, front.len * 0.25, 6.5, 3, 3.0, 10.0);
+    let tp = front.at(front.len * 0.42, 6.0);
+    if fits(c, tp, 0.5, 0.3) {
+        let along = c.frame.dir3(front.tangent);
+        crate::props::sign_post(g, wv(c, tp), along.z.atan2(along.x), 2.6, 0.9, 0.45, [0.9, 0.75, 0.1], [0.2, 0.2, 0.22]);
+    }
+}
+
+// ── [r41-civic] the visitors' grain ─────────────────────────────────────────
+
+/// The main building of an attraction as the grain sees it: its outline
+/// (lot-local), the height of its walls and whether its roof is flat
+/// enough for plant.
+struct Hall<'a> {
+    poly: &'a [Vec2],
+    top: f32,
+    flat: bool,
+}
+
+/// [r41-civic] What a landmark that crowds come to wears, on top of its
+/// own design: its name on a stone at the street corner (lit letters, read
+/// at night across the square), the street furniture along its front
+/// (`civic_kit::forecourt_furniture`: benches, bins, bike hoops with bikes,
+/// a map board), the main building's weather (streaks down from the
+/// coping, rainwater pipes, meter cabinets, dirt at the foot) and the plant
+/// on a flat roof; on grounds from a plan, a bin by every other bench, the
+/// map board at the gates and litter on cheap land. All hashed from the
+/// seed, in the shared bands.
+fn visitor_grain(g: &mut Geometry, c: &Ctx, hall: Option<Hall>, door: Option<Vec2>, name: &str, neon: [f32; 3], salt: u64) {
+    let f = &c.frame;
+    let pal = c.palette;
+    if let Some(h) = &hall {
+        for (i, face) in c.faces(h.poly).iter().enumerate() {
+            if face.len < 4.0 {
+                continue;
+            }
+            let k = salt ^ (i as u64) << 8;
+            kit::coping_streaks(g, c, face, h.top, (h.top * 0.18).clamp(0.6, 1.6), k);
+            if !face.is_front && face.len > 7.0 {
+                kit::wall_services(g, c, face, h.top, 0.9, pal.stone, k ^ 0x40);
+            }
+        }
+        if h.flat {
+            kit::roof_plant(g, c, h.poly, h.top, salt ^ 0x41);
+        }
+    }
+    // The name stone at a front corner, where nothing stands.
+    let front = c.front_face(&c.lot_poly);
+    if front.len > 16.0 && !name.is_empty() {
+        let clear = kit::Clearance::of(g);
+        let w = (name.len() as f32 * 0.42 + 1.0).min(front.len * 0.3);
+        let first = if kit::h01(c, salt ^ 0x42) < 0.5 { -1.0f32 } else { 1.0 };
+        for s in [first, -first] {
+            let t = s * (front.len * 0.5 - w * 0.5 - 1.6);
+            let p = front.at(t, -2.0);
+            let ok = [-0.5f32, 0.0, 0.5].iter().all(|k| {
+                let q = p + front.tangent * w * *k;
+                c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.0 && clear.free(f.to_world(q.x, q.y), 0.7)
+            });
+            if !ok {
+                continue;
+            }
+            let stone = mul(pal.stone, 0.55);
+            let slab = Face::new(p - front.tangent * (w * 0.5), p + front.tangent * (w * 0.5), front.out);
+            g.lod(crate::surface::Lod::Mid, |g| {
+                slab.bx(g, f, Stone, 0.0, 0.6, 0.0, Vec3::new(w, 1.2, 0.5), stone);
+                slab.bx(g, f, Stone, 0.0, 0.06, 0.0, Vec3::new(w + 0.3, 0.12, 0.8), mul(stone, 0.8));
+            });
+            kit::lettering(g, c, &slab, 0.0, 0.72, 0.27, w - 0.5, 0.42, name, neon, true);
+            break;
+        }
+    }
+    kit::forecourt_furniture(g, c, 2.6, door, salt ^ 0x43);
+    // The grounds of a plan: bins by the benches, the gates' map boards.
+    if let Some(plan) = c.park.as_ref() {
+        let mut clear = kit::Clearance::of(g);
+        for (i, (b, facing)) in plan.benches.iter().enumerate() {
+            if i % 2 == 1 {
+                continue;
+            }
+            let side = Vec2::from_angle(*facing).perp();
+            let p = *b + side * 1.4;
+            if c.inside_local(f.to_local(p)) && clear.free(p, 0.35) {
+                crate::props::bin(g, p, mul(pal.steel, 0.5));
+                clear.take(p, 0.35);
+                if c.tier == nd_sim::Tier::Low {
+                    crate::props::litter(g, p, 1.2, 4, c.seed ^ salt ^ i as u64);
+                }
+            }
+        }
+        for (i, e) in plan.entrances.iter().enumerate() {
+            let Some(path) = plan.paths.iter().find(|p| p.first().is_some_and(|q| q.distance(*e) < 3.0) && p.len() >= 2) else { continue };
+            let dir = (path[1] - path[0]).normalize_or_zero();
+            let p = *e + dir * 3.0 + dir.perp() * 3.2;
+            if c.inside_local(f.to_local(p)) && distance_to_boundary(f.to_local(p), &c.lot_poly) > 1.0 && clear.free(p, 0.9) {
+                crate::props::info_board(g, p, dir.perp().to_angle(), [0.1, 0.14, 0.13], true, c.seed ^ i as u64);
+                clear.take(p, 0.9);
+            }
+        }
+    }
+}
+
+/// A queue of posts and belts along a face, `d` out from it, `len` long
+/// either side of `t`: two lanes, the way the crowds wait at a ticket hall.
+fn queue_lines(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, d: f32, len: f32, belt: [f32; 3]) {
+    let f = &c.frame;
+    let clear = kit::Clearance::of(g);
+    for lane in [0.0f32, 1.1] {
+        let (a, b) = (face.at(t - len * 0.5, d + lane), face.at(t + len * 0.5, d + lane));
+        let (wa, wb) = (f.to_world(a.x, a.y), f.to_world(b.x, b.y));
+        if c.inside_local(a) && c.inside_local(b) && clear.free(wa, 0.25) && clear.free(wb, 0.25) && clear.free(wa.lerp(wb, 0.5), 0.25) {
+            crate::props::stanchions(g, wa, wb, belt);
+        }
+    }
 }
