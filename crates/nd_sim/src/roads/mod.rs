@@ -462,7 +462,10 @@ impl RoadNetwork {
     /// carriageway, `inset` in from the curb) is under `p`, if any, other
     /// than the pieces `skip` names. One rule for all that stands beside a
     /// street (footbridge stairs and columns, food trucks and their queues,
-    /// bike racks, stops): it never stands there.
+    /// bike racks, stops): it never stands there. Its limit: only the
+    /// street pieces' own strips (which reach their nodes' middles) count,
+    /// not the paved corner fillets between two arms of a junction, nor
+    /// highways and ramps; the drawn junction shapes live in `nd_procgen`.
     pub fn asphalt_at(&self, p: Vec2, inset: f32, skip: impl Fn(SegmentId) -> bool) -> Option<SegmentId> {
         self.segments_near(p, 16.0).into_iter().find(|&sid| {
             let s = self.segment(sid);
