@@ -1114,3 +1114,39 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## Homes: the lived-in layer [r41-homes]
+
+One module, `buildings/kit/dress.rs`, holds the weather and the services every
+home kind draws; the kinds call it instead of drawing their own. Every piece is
+placed by a hash of the lot seed and its spot (`spot01`), so no random draws
+were added and the same seed draws the same home.
+
+| Helper | What it draws | Band |
+|---|---|---|
+| `dirt_band` | splash dirt up the foot of a wall (fades up, darker with `wear`) | Mid |
+| `coping_streaks` | rain streaks under a coping, cornice or slab edge | Near |
+| `sill_streak` | a streak under one window sill | Near |
+| `wall_services` | meter cabinet and glass, conduit, gas meter with a yellow riser, tap | Near |
+|  | AC condenser on a pad (lot-checked), its grille and line set | Mid / Near |
+| `entry_dress` | intercom, house number, letter boxes; a bin store of wheelie bins | Near / Mid |
+| `soil_vent` | a soil-stack vent through a roof slope | Near |
+| `roof_solar` | solar panels on a planar slope (Mid), module joints (Near) | Mid / Near |
+| `block_weather` | flats: dirt band, streaks off the top and every sill, wall dishes | Mid / Near |
+
+Decal depths: `DIRT_D` 0.0183 and `STREAK_D` 0.0217 sit between `depth::GRIME`
+(0.02) and `depth::FRAME` (0.03) so they never clash with grime or frames.
+
+New library props (`props.rs`): `wheelie_bin(g, w, yaw, color, wear)` and
+`mailbox(g, w, yaw, color)`, both `Lod::Near`.
+
+Kinds using it: the house kit (`detached_house`: suburbs, McMansion, mansion,
+farmhouse, brick and harbor houses), the garden suburb houses, villas, walk-ups,
+the courtyard block, the brutalist block of flats (only as homes: civic and
+commercial callers are unchanged), the balcony slab (also rails, posts, pots
+and storage boxes on every balcony, Near), the trailer park, huts and shacks
+(their own `*_dress`), and the capsule domes (`drum_grit`: dirt band Mid,
+meter Near, condenser Mid).
+
+Triangles per kind and band: the ignored test `home_triangles` in
+`house_kit_tests.rs` (`cargo test -p nd_procgen --lib home_triangles -- --ignored --nocapture`).
