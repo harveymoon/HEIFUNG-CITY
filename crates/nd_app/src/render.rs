@@ -180,6 +180,8 @@ mod far_lod;
 mod cell_jobs;
 /// [r38-load] A new city's first drawing, spread over frames.
 pub(crate) mod first_build;
+// [r40-view] BH-18: a camera's new look waits for its pipelines.
+mod pipeline_hold;
 mod materials;
 mod daylight;
 mod ground;
@@ -604,6 +606,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins(thumbs::ThumbsPlugin);
         app.add_plugins(depth::DepthPlugin);
         app.add_plugins(turntable::TurntablePlugin);
+        app.add_plugins(pipeline_hold::PipelineHoldPlugin);
         app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Overlays>().init_resource::<Lighting>().init_resource::<RenderStats>().add_plugins(MaterialPlugin::<lights::WindowMaterial>::default()).add_plugins(MaterialPlugin::<street_look::PoolMaterial>::default()).add_plugins(MaterialPlugin::<cutaway::CutMaterial>::default()).add_plugins(MaterialPlugin::<weathering::WeatherMaterial>::default()).add_plugins(MaterialPlugin::<water_look::WaterMaterial>::default()).init_resource::<water_look::WaterLook>().add_systems(Startup, water_look::add_water_shader).add_systems(Startup, weathering::add_shader).init_resource::<cutaway::CutState>().add_systems(Startup, cutaway::add_shader).init_resource::<sky::SkyLook>().add_systems(Startup, (lights::add_shader, street_look::add_pool_shader, setup)).add_systems(
             Update,
             (sync_terrain, sync_scatter.run_if(turn(Turn::Scatter)), sync_roads, sync_signals, sync_preview, sync_lots.run_if(turn(Turn::Lots)), sync_parks.run_if(turn(Turn::Parks)), sync_vacant.run_if(turn(Turn::Vacant)), sync_overlay, sync_paths, sync_walk_networks, sync_transit, sync_buildings, sync_citizens, sync_cars.run_if(turn(Turn::Cars)), sync_bots, sync_trains, update_daylight)

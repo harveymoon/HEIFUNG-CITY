@@ -143,13 +143,25 @@ pub(super) fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// The pool renderer jobs run on: Bevy's async pool in play (a few threads,
-/// beside the sim's), a pool of most of the cores while a new city is drawn
-/// for the first time.
+/// The pool renderer jobs run on: a few threads in play (as many as Bevy's
+/// async pool has, beside the sim's), a pool of most of the cores while a
+/// new city is drawn for the first time.
+///
+/// [r40-view] BH-18: never Bevy's own async pool. Bevy compiles its render
+/// pipelines there, and a pipeline that is not compiled yet is simply not
+/// drawn: after a camera jump the chunk, far-cell and ground-detail jobs
+/// filled that pool, and a graphics tier change in the same moment (the
+/// auto throttle steps down after the long frames of a jump) left every
+/// wall, road and the ground out of the picture for seconds, their shadows
+/// still drawn.
 pub(super) fn pool() -> &'static bevy::tasks::TaskPool {
     static POOL: std::sync::OnceLock<bevy::tasks::TaskPool> = std::sync::OnceLock::new();
+    static PLAY: std::sync::OnceLock<bevy::tasks::TaskPool> = std::sync::OnceLock::new();
     if !active() {
-        return bevy::tasks::AsyncComputeTaskPool::get();
+        return PLAY.get_or_init(|| {
+            let threads = bevy::tasks::AsyncComputeTaskPool::try_get().map_or(2, |p| p.thread_num()).max(1);
+            bevy::tasks::TaskPoolBuilder::new().num_threads(threads).thread_name("City jobs".into()).build()
+        });
     }
     POOL.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, |t| t.get());
@@ -276,5 +288,45 @@ pub(super) fn meter_meshes(mut fb: ResMut<FirstBuild>, mut events: MessageReader
         if meshes.insert(id, mesh).is_ok() {
             fb.released.insert(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// [r40-view] BH-18: the renderer's jobs leave Bevy's async pool free,
+    /// where Bevy compiles its pipelines (an uncompiled one is not drawn).
+    /// With every thread of `pool` busy, a task on Bevy's pool still runs.
+    #[test]
+    fn city_jobs_leave_bevys_async_pool_free() {
+        let bevy_pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        assert!(!active());
+        let jobs = pool();
+        let release = Arc::new(AtomicBool::new(false));
+        let busy: Vec<_> = (0..jobs.thread_num().max(bevy_pool.thread_num()))
+            .map(|_| {
+                let r = release.clone();
+                jobs.spawn(async move {
+                    while !r.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(50));
+        let compiled = bevy_pool.spawn(async { 1 });
+        let t0 = Instant::now();
+        while !compiled.is_finished() && t0.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ran = compiled.is_finished();
+        release.store(true, Ordering::Relaxed);
+        for b in busy {
+            bevy::tasks::block_on(b);
+        }
+        assert!(ran, "a task on Bevy's async pool waited behind the city's jobs");
     }
 }

@@ -467,7 +467,7 @@ impl SkyTables {
         if self.built.contains_key(&key) || self.pending.iter().any(|(k, _)| *k == key) || self.pending.len() >= 4 {
             return;
         }
-        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { sky::SkyTable::build(key.0 as f32 / ELEV_STEPS, haze, SUN_TOP / 1000.0 * SKY_GAIN) });
+        let task = super::first_build::pool().spawn(async move { sky::SkyTable::build(key.0 as f32 / ELEV_STEPS, haze, SUN_TOP / 1000.0 * SKY_GAIN) });
         self.pending.push((key, task));
     }
 
