@@ -14,6 +14,12 @@ pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
 /// [r40-people] Ticks before someone cut off by water (`cut_off_by_water`)
 /// thinks again: as long as when the last boat has gone.
 const CUT_OFF_RETHINK: u64 = 20;
+/// [r40-people] Within this of a walk node someone in the water is on the
+/// walkway there (a pier's boards, a quay's edge), not out in it, metres.
+const ON_A_WALKWAY: f32 = 4.0;
+/// [r40-people] Further than this from any walk node someone is off the
+/// walk grid (a walk is snapped onto it from as far: `Walk::snap_end`).
+const OFF_THE_GRID: f32 = 60.0;
 
 impl World {
     pub(in crate::world) fn leave_building(&mut self, id: CitizenId) -> Option<Vec2> {
@@ -305,6 +311,7 @@ impl World {
         c.activity = Activity::Idle;
         let tick = self.clock.tick;
         self.concerns.said(tick, id, &self.citizens[id], crate::concerns::Concern::Commute, 0.5, &thought);
+        self.wade_ashore(id, Some(entrance));
     }
 
     /// On foot or by bike along the streets (walkers through the blocks).
@@ -821,11 +828,18 @@ impl World {
     /// bench out on a pier, over the water. The way by the walkways from `a`
     /// to `b` where the straight one is wet; nothing where it is dry.
     /// [r40-people] None where it is wet and no walkway goes round.
+    /// Someone stranded (`ashore_from`) makes for the walkways first.
     pub(in crate::world) fn round_the_water(&self, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         if !self.wet_between(a, b) {
             return Some(Vec::new());
         }
-        self.walk.route(a, b).map(|r| r.0)
+        if let Some((pts, _)) = self.walk.route(a, b) {
+            return Some(pts);
+        }
+        let shore = self.ashore_from(a, Some(b))?;
+        let mut pts = vec![shore];
+        pts.extend(self.round_the_water(shore, b)?);
+        Some(pts)
     }
 
     /// [r40-people] Someone whose walk on from `at` would be over open water
@@ -843,20 +857,39 @@ impl World {
         x.activity = Activity::Idle;
         x.thought = "No way across the water from here.".to_string();
         x.next_decision_tick = tick + CUT_OFF_RETHINK;
+        let home = x.home.and_then(|h| self.building_entrance(h));
+        self.wade_ashore(id, home);
+    }
+
+    /// [r40-people] (review) Someone out in open water with nowhere to go
+    /// from there (`ashore_from`): they wade to the nearest walkway, and
+    /// think again there.
+    fn wade_ashore(&mut self, id: CitizenId, toward: Option<Vec2>) {
+        let Some(c) = self.citizens.get(id).filter(|c| c.inside.is_none()) else { return };
+        let Some(shore) = self.ashore_from(c.pos, toward) else { return };
+        let c = &mut self.citizens[id];
+        c.mode = TravelMode::Walk;
+        c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![shore], idx: 0 };
     }
 
     /// [r40-people] The walk from `from` to `to`: along the walkways where
     /// they lead there (the points, ending at `to`, and the walk nodes),
     /// else the straight line where it is dry. None where that line is over
     /// open water: nobody walks across the sea.
+    /// Someone stranded (`ashore_from`) makes for the walkways first, and
+    /// walks on from there.
     pub(in crate::world) fn walk_path(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
-        match self.walk.route(from, to) {
-            Some((mut pts, nodes)) => {
-                pts.push(to);
-                Some((pts, nodes))
-            }
-            None => (!self.wet_between(from, to)).then(|| (vec![to], Vec::new())),
+        if let Some((mut pts, nodes)) = self.walk.route(from, to) {
+            pts.push(to);
+            return Some((pts, nodes));
         }
+        if !self.wet_between(from, to) {
+            return Some((vec![to], Vec::new()));
+        }
+        let shore = self.ashore_from(from, Some(to))?;
+        let (mut pts, nodes) = self.walk_path(shore, to)?;
+        pts.insert(0, shore);
+        Some((pts, nodes))
     }
 
     /// Is there open water on the straight line from `a` to `b`?
@@ -865,10 +898,31 @@ impl World {
             return false;
         }
         let n = (a.distance(b) / 4.0).ceil() as usize;
-        (1..n).any(|i| {
-            let p = a.lerp(b, i as f32 / n as f32);
-            self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL
-        })
+        (1..n).any(|i| self.open_water_at(a.lerp(b, i as f32 / n as f32)))
+    }
+
+    /// [r40-people] Is `p` open water (below the water line)?
+    pub(in crate::world) fn open_water_at(&self, p: Vec2) -> bool {
+        !self.landscape.is_flat() && self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL
+    }
+
+    /// [r40-people] (review) Someone stranded where no walkway reaches:
+    /// out in open water on no walkway, deck or pier, or off the walk grid
+    /// altogether (DC2 at day 68: ten people in the sea and a dozen on the
+    /// bank beyond the east end of the line, all left there by round 39's
+    /// trains running off the map). The rule against walking over the
+    /// water kept them there all day ("No way through"). Where they make
+    /// for, the straight way: the nearest walk node from which the walkways
+    /// lead on to `toward` (any, if none does). None for anyone else.
+    pub(in crate::world) fn ashore_from(&self, p: Vec2, toward: Option<Vec2>) -> Option<Vec2> {
+        let adrift = self.open_water_at(p) && self.walk.nearest(p, ON_A_WALKWAY).is_none() && self.ground.decks_at(p).is_empty() && self.pier_deck_at(p).is_none();
+        if !adrift && self.walk.nearest(p, OFF_THE_GRID).is_some() {
+            return None;
+        }
+        let comp = toward.and_then(|q| self.walk_comp_at(q));
+        let joined = |i: u32| comp.is_none_or(|k| self.walk.component(i) == Some(k));
+        let node = self.walk.nearest_matching(p, f32::INFINITY, joined).or_else(|| self.walk.nearest_matching(p, f32::INFINITY, |_| true))?;
+        Some(self.walk.nodes[node as usize].pos)
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle

@@ -561,3 +561,26 @@ fn nobody_walks_on_over_open_water() {
     assert!(c.transit.is_none());
     assert_eq!(c.pos, mid, "still on the shore");
 }
+
+/// [r40-people] (review) Someone standing out in the sea, on no walkway
+/// (ten people on DC2 at day 68, left there by round 39's trains), is not
+/// kept there by the rule above: they wade to the nearest walkway and walk
+/// on from it.
+#[test]
+fn someone_out_in_the_sea_wades_ashore() {
+    let (mut w, p, inland, along, mid) = shore_street();
+    let out_at_sea = p - inland * 300.0 + along * 40.0;
+    assert!(w.open_water_at(out_at_sea), "out at sea");
+    let dry = mid + along * 100.0;
+    let (path, _) = w.walk_path(out_at_sea, dry).expect("a walk ashore and on");
+    assert!(w.walk.nearest(path[0], 0.5).is_some() && !w.open_water_at(path[0]), "first to the walkway on the shore: {:?}", path[0]);
+    assert!(path.iter().all(|q| !w.open_water_at(*q)), "and on along the shore");
+    assert!(w.round_the_water(out_at_sea, dry).is_some_and(|r| r.first() == Some(&path[0])), "a ride from there starts ashore too");
+    assert_eq!(w.ashore_from(mid, Some(dry)), None, "nobody on the shore wades anywhere");
+    // Cut off on the way somewhere, out there: ashore all the same.
+    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, out_at_sea, 0);
+    c.activity = Activity::Idle;
+    let id = w.citizens.insert(c);
+    w.cut_off_by_water(id, out_at_sea);
+    assert!(matches!(&w.citizens[id].activity, Activity::Traveling { path: to, .. } if to.len() == 1 && to[0] == path[0]), "wading ashore: {:?}", w.citizens[id].activity);
+}
