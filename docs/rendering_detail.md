@@ -1126,13 +1126,22 @@ building's main and detail streams run as before and the same seed draws the sam
   board (lit strokes and a lit border) or a painted enamel board with neon letters; characters
   (`hk::glyph`, three to six strokes from a hash; not words) stack down a tall sign or run along a
   wide one; worn signs have characters out. The box and letters are base (signs read from across
-  the city); the steel arm, tie rod and hangers are `Mid`. `kit::hanging_sign` draws through it
-  (its old draws kept). `sign_forest` hangs one every five or six metres from the lower flats of a
-  street face (`hk::flat_windows`, only below the wall's top, clear of cages and AC units).
-- **Bamboo scaffolds** (`hk::bamboo_scaffold`, from `flat_windows`): on about one street face in
-  twelve (more when worn) with two metres of room off the wall: poles, ledgers, putlogs and braces
+  the city); a stub of the bracket is base too (so the board never floats off the wall past the
+  mid band); the steel arm, tie rod and hangers are `Mid`. (`kit::hanging_sign`, the other
+  families' board, is main's; its owners may move it onto `street_sign`.) `sign_forest` hangs one
+  every five or six meters from the lower flats of a street front (`hk::flat_windows`, only below
+  the wall's top, clear of cages and AC units). A street front is `hk::street_front`: it faces the
+  road and its lot edge is within 2.4 m, so the street lies past it; signs and scaffolds reach at
+  most 0.6 m past the lot edge. Never on a face inside the lot (an alley, a court, the gap to the
+  next cell): test `street_signs_and_scaffolds_never_reach_into_another_cell`.
+- **Bamboo scaffolds** (`hk::bamboo_scaffold`, from `flat_windows`): on about one street front in
+  twelve (more when worn), hung from the first floor over the pavement: poles, ledgers, putlogs and braces
   `Near`; the nylon nets over some bays and the catch fan `Mid`.
-- **Roof huts** (`hk::roof_huts`, from `hk::roof_clutter`): a squatter hut of sheet or painted
+- **Roof huts** (`hk::roof_huts`, called by the style last on each roof: the walled blocks, pencil
+  towers, fused blocks, lantern and Afterglow roofs): only where nothing drawn so far stands
+  (`hk::RoofTaken`, a check against the roof's triangles: stair huts, billboards and their legs,
+  tanks, plant, aerials; six spots tried), the roof's stream keyed by its position so equal cells
+  differ. A squatter hut of sheet or painted
   block with a lean-to roof and door `Mid` (its window's bulb is base night glow, `NIGHT_MARK`,
   never a flat's window light), the block's concrete water tank on its plinth `Mid`, its ladder,
   pipes and lid, the hut's AC box and polystyrene boxes of greens `Near`.
