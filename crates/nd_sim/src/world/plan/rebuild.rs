@@ -373,6 +373,14 @@ impl World {
         if roads_changed && self.reanchor_crossing_rules() {
             self.build_walk_graph();
         }
+        // [r40-junction] (PT31-5) What stands beside the streets keeps off
+        // the asphalt the works laid: food trucks to a clear pitch, the
+        // pavement's bike racks out to the new curb (after the footbridges,
+        // which they keep clear of).
+        if roads_changed {
+            crate::prof!("rb.trucks", self.resettle_food_trucks());
+            crate::prof!("rb.racks", self.refresh_bike_racks());
+        }
         // [fix/buildings-ui] Camps the works paved over move on now (G16).
         crate::prof!("rb.camps", self.move_camps_on(false));
         // Coverage is per lot key: the old map names other lots now.
