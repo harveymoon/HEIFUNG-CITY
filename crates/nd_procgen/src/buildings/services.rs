@@ -1020,12 +1020,15 @@ fn stadium_grain(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f
             let j = (i + 1) % n;
             let (a, b) = (outer[i], outer[j]);
             let out = ((a + b) * 0.5 - center).normalize_or_zero();
-            for m in 0..2u64 {
-                let key = 0xD20 ^ (i as u64) << 4 ^ m;
-                let t = 0.15 + 0.7 * kit::h01(c, key);
+            // Gray rain dirt, not rust, on some panels only (two rust-brown
+            // runs on every panel read as a fence of bars round the rim).
+            let key = 0xD20 ^ (i as u64) << 4;
+            if kit::h01(c, key) < 0.55 {
+                let t = 0.15 + 0.7 * kit::h01(c, key ^ 0x3);
                 let q = a.lerp(b, t) + out * 0.1;
-                let len = 1.0 + 3.0 * kit::h01(c, key ^ 0x9);
-                g.part(Rust).decal(f.at2(q, h + 0.8 - len * 0.5), f.dir3((b - a).normalize_or_zero()), Vec3::Y, 0.4, len, f.dir3(out), rgba(mul(pal.rust_stain, 0.5)));
+                let len = 1.0 + 2.5 * kit::h01(c, key ^ 0x9);
+                let wd = 0.5 + 1.2 * kit::h01(c, key ^ 0x5);
+                g.part(Rust).decal(f.at2(q, h + 0.8 - len * 0.5), f.dir3((b - a).normalize_or_zero()), Vec3::Y, wd, len, f.dir3(out), rgba([0.42, 0.42, 0.41]));
             }
         }
     });

@@ -1135,3 +1135,47 @@ New props in `nd_procgen::props`: `flagpole` (pole and flag Mid, footing and
 cleat Near), `pay_station`, `hydrant`, `wheel_stop` (Near). The kit's stains
 stand 4.8 cm off their wall (`civic_kit::STAIN`): two of the coplanar check's
 2 cm steps from the wall and one from `grime` and the graffiti layers.
+
+### The second pass: parks, monuments, attractions, stations [r41-civic]
+
+The kit grew placement helpers, so furniture lands on free ground and not in a
+tree, a ride or a wall:
+
+| helper | draws | band |
+|---|---|---|
+| `Clearance` | not drawn: the boxes of everything already drawn (base and detail) that rises from near the ground; `free(w, r)` asks whether a spot is clear, `take` claims one | - |
+| `forecourt_furniture` | along the lot's front: benches facing the street, bins, litter, bike hoops with bikes, a map board, each on clear ground | Near |
+| `banners` | vertical fabric banners on poles off a wall | Mid |
+| `coping_streaks` | rain streaks down from a coping or cornice | Near |
+| `plaque` | a bronze plaque on its wall | Near |
+| `patina` | green-black runs on bronze and stone | Near |
+| `paving_joints` | slab joints on the paving's own material (darker), cracked and relaid slabs | Near |
+| `memorial_grain` | an octagon of posts and chain round a monument, open on the road side, uplights, wreaths, flowers, a lectern plaque | glow base; the rest Near |
+
+New library props (`nd_procgen::props`, all Near unless said): `picnic_table`,
+`drinking_fountain`, `info_board` (a map or a notice), `sign_post`, `litter`,
+`bin_bags`, `post_and_chain`, `uplight` (its lens glow in the base), `wreath`,
+`stanchions` (queue posts and belt), `life_ring`, `bike_hoops` (hoops with
+`props::bicycle`s in some).
+
+Where it went:
+- parks (`park::grain`, on the sim's plan): path joints and wear, puddles,
+  bench wear, litter, map boards at the gates, drinking fountains, picnic
+  tables (Mid tier up), shrub borders (High), and each feature's grain (court
+  ball-stop fences and paint, playground benches, pond life rings and ducks,
+  pitch goalmouths, corner flags and dugouts, kiosk menus, toilet vents...);
+  its ground marks lie on a Near copy of the ground cut 6 m so they follow
+  the slope. Grounds (`grounds::draw`): bins, litter, path edging, lamps.
+- attractions (`attractions::visitor_grain`): the name stone at a front
+  corner (lit letters), the street furniture, the hall's streaks, pipes and
+  roof plant, bins and gate boards on grounds; plus queue lines, banners,
+  ropes and valet stands per kind.
+- story landmarks, monuments, the panopticon, the civic tower and bunker, the
+  Central Station (canopy ties and glazing bars, departure board, hanging
+  clocks, the taxi rank's sign, rail and bay lines, way-finding pylons), the
+  cable station, the stadium (gate letters, turnstiles, barriers, booths,
+  pitch lines, goals) and bus stops (end panel, gutter, timetable, bin, BUS
+  mark).
+- bike parks draw their bikes where the city does not stand live ones
+  (`Geometry::live_parked` false: the viewer, thumbnails), and always one
+  abandoned rusty bike.

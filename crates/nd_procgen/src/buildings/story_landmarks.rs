@@ -111,10 +111,10 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             ck::wall_services(g, c, face, h, 1.0, stone, 0x5B2 ^ (i as u64) << 8);
         }
     }
+    // Under the shaft's top only: a row under every band read as
+    // slit windows up the shaft.
     for (i, face) in tr.faces().iter().enumerate() {
-        for k in 1..5 {
-            ck::coping_streaks(g, c, face, k as f32 * 6.8 - 0.3, 1.2, 0x5B3 ^ (i as u64) << 8 ^ k);
-        }
+        ck::coping_streaks(g, c, face, shaft, 1.6, 0x5B3 ^ (i as u64) << 8);
     }
     ck::forecourt_furniture(g, c, 2.4, Some(front.at(0.0, 3.0)), 0x5B4);
 }

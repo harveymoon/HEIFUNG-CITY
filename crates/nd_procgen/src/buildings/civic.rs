@@ -451,17 +451,23 @@ fn bunker_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, 
                 }
             }
         });
-        // Air intake grilles low in the body, over the batter.
-        if !face.is_front && face.len > 8.0 {
+        // Air intake grilles low in the body, over the batter, between the
+        // floors' slot windows (one stood over a lit slot, cutting it).
+        let fh = c.fh();
+        let mut yc = batter_h + 0.9;
+        while (0..8).any(|k| (yc - (k as f32 * fh + fh * 0.55)).abs() < 0.75) && yc < h - 1.5 {
+            yc += 0.1;
+        }
+        if !face.is_front && face.len > 8.0 && yc < h - 1.5 {
             g.lod(Lod::Mid, |g| {
                 for s in [-0.25f32, 0.25] {
-                    face.bx(g, f, Metal, s * face.len, batter_h + 0.9, 0.06, Vec3::new(1.4, 0.9, 0.12), mul(pal.steel, 0.45));
+                    face.bx(g, f, Metal, s * face.len, yc, 0.06, Vec3::new(1.4, 0.9, 0.12), mul(pal.steel, 0.45));
                 }
             });
             g.lod(Lod::Near, |g| {
                 for s in [-0.25f32, 0.25] {
                     for k in 0..5 {
-                        face.decal(g, f, Matte, s * face.len, batter_h + 0.55 + k as f32 * 0.17, 0.125, 1.3, 0.05, DARK);
+                        face.decal(g, f, Matte, s * face.len, yc - 0.35 + k as f32 * 0.17, 0.125, 1.3, 0.05, DARK);
                     }
                 }
             });

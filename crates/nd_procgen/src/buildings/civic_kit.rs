@@ -440,16 +440,18 @@ pub fn coping_streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len_ma
     let f = &c.frame;
     let n = (face.len / 2.6) as i32;
     let dirty = dirt(c);
-    let col = mul(mix(c.palette.rust_stain, [0.16, 0.15, 0.14], 0.6), 0.65);
+    // Gray rain dirt with a little rust in it, wide and uneven: narrow
+    // dark brown runs in a row read as bars across a cornice.
+    let col = mix(c.palette.rust_stain, [0.36, 0.35, 0.34], 0.8);
     g.lod(Lod::Near, |g| {
         for i in 0..n {
             let k = salt ^ 0x5E00 ^ (i as u64) << 6;
             if h01(c, k) > 0.25 + 0.6 * dirty {
                 continue;
             }
-            let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32 + (h01(c, k ^ 1) - 0.5) * 1.2;
+            let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32 + (h01(c, k ^ 1) - 0.5) * 2.0;
             let len = (0.6 + 2.2 * h01(c, k ^ 2) * (0.4 + dirty)).min(len_max);
-            let w = 0.18 + 0.5 * h01(c, k ^ 3);
+            let w = 0.35 + 1.0 * h01(c, k ^ 3);
             if t.abs() > face.len * 0.5 - w {
                 continue;
             }
@@ -498,7 +500,9 @@ pub fn paving_joints(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, step: f32
     }
     let f = &c.frame;
     let (lo, hi) = bounds(poly);
-    let joint = mul(c.palette.paving, 0.55);
+    // On the paving's own material and dark: a lighter, smoother Matte
+    // line read as a bright grid at night under the lamps.
+    let joint = mul(c.palette.paving, 0.38);
     let yy = y + 0.006;
     g.lod(Lod::Near, |g| {
         // Lines along the frame's u, then along v, in runs inside the outline.
@@ -516,7 +520,7 @@ pub fn paving_joints(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, step: f32
                             let (m, l) = ((s + a - 0.5) * 0.5, a - 0.5 - s);
                             if l > 0.4 {
                                 let (u, v, w, d) = if along_u { (m, b, l, 0.025) } else { (b, m, 0.025, l) };
-                                f.flat(g, Matte, u, yy, v, w, d, 0.0, joint);
+                                f.flat(g, Paving, u, yy, v, w, d, 0.0, joint);
                             }
                             run = None;
                         }
