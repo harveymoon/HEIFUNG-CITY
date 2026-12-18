@@ -312,6 +312,13 @@ pub fn monument(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 4.5, pal.lamp);
     }
+    // [r41-civic] Its flags' joints, wreaths and the plaque on the road
+    // side, the weather down the stepped base.
+    kit::paving_joints(g, c, &plaza, 0.03, 1.5, 0x30E);
+    kit::memorial_grain(g, c, center, front.out, r * 2.2, 0x30F);
+    for (i, face) in c.faces(&ngon(center.x, center.y, r * 1.2, sides, 0.0)).iter().enumerate() {
+        kit::patina(g, c, face, 3.6, 1.0, 0x310 ^ i as u64);
+    }
 }
 
 // ── [pt-visual] brutalist civic buildings ───────────────────────────────────
@@ -397,6 +404,7 @@ pub fn bunker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     antenna_mast(g, c, bc, h, rng.random_range(10.0..18.0));
     // [r41-civic] Its plant on the roof; the yard's stains.
     kit::roof_plant(g, c, &body, h, 0xB0C);
+    bunker_grain(g, c, &body, &front, h, batter_h, concrete);
     let yard = offset_poly(&c.lot_poly, 0.4);
     fence_lot(g, c, &yard, 3.0, true);
     kit::oil_stains(g, c, &yard, 0.03, 6, 0xB0D);
@@ -404,6 +412,109 @@ pub fn bunker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let t = -front.len * 0.45 + k as f32 * 4.0 + 1.5;
         barrier(g, c, &front, t, 3.0, 3.0);
     }
+}
+
+/// [r41-civic] A civil defence bunker's grain: the tie holes and lift
+/// lines of its formwork and patched spalls on the walls (near), streaks
+/// run down from the parapet (near), mushroom vents and filter housings
+/// for the air plant on the roof (mid), intake grilles low on the walls,
+/// a hazard-striped frame and the stenciled SHELTER and its number round
+/// the blast doors (mid), the fallout shelter sign by them, and its
+/// warning plates on the fence (near).
+fn bunker_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, batter_h: f32, concrete: [f32; 3]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    for (i, face) in c.faces(body).iter().enumerate() {
+        if face.len < 4.0 {
+            continue;
+        }
+        let salt = 0xB40 ^ (i as u64) << 8;
+        kit::coping_streaks(g, c, face, h, (h - batter_h - 0.6).min(2.4), salt);
+        g.lod(Lod::Near, |g| {
+            // Form tie holes in rows, a lift line every 1.2 m.
+            let mut y = batter_h + 0.6;
+            while y < h - 0.8 {
+                face.decal(g, f, Matte, 0.0, y + 0.6, 0.031, face.len * 0.96, 0.03, mul(concrete, 0.78));
+                let n = (face.len / 0.9) as i32;
+                for k in 0..n {
+                    let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
+                    face.decal(g, f, Matte, t, y, 0.032, 0.05, 0.05, mul(concrete, 0.55));
+                }
+                y += 1.2;
+            }
+            // A spall or two, patched in a paler mortar.
+            for k in 0..2u64 {
+                if kit::h01(c, salt ^ 0x10 ^ k) < 0.3 + 0.5 * kit::dirt(c) {
+                    let t = (kit::h01(c, salt ^ 0x11 ^ k) - 0.5) * face.len * 0.7;
+                    let y = batter_h + 0.8 + kit::h01(c, salt ^ 0x12 ^ k) * (h - batter_h - 2.0).max(0.1);
+                    face.decal(g, f, Concrete, t, y, 0.033, 0.6 + 0.6 * kit::h01(c, salt ^ 0x13 ^ k), 0.4 + 0.4 * kit::h01(c, salt ^ 0x14 ^ k), mul(concrete, 1.18));
+                }
+            }
+        });
+        // Air intake grilles low in the body, over the batter.
+        if !face.is_front && face.len > 8.0 {
+            g.lod(Lod::Mid, |g| {
+                for s in [-0.25f32, 0.25] {
+                    face.bx(g, f, Metal, s * face.len, batter_h + 0.9, 0.06, Vec3::new(1.4, 0.9, 0.12), mul(pal.steel, 0.45));
+                }
+            });
+            g.lod(Lod::Near, |g| {
+                for s in [-0.25f32, 0.25] {
+                    for k in 0..5 {
+                        face.decal(g, f, Matte, s * face.len, batter_h + 0.55 + k as f32 * 0.17, 0.125, 1.3, 0.05, DARK);
+                    }
+                }
+            });
+        }
+    }
+    // The air plant on the roof: mushroom vents and filter housings.
+    let bc = poly_center(body);
+    let (lo, hi) = bounds(body);
+    g.lod(Lod::Mid, |g| {
+        for k in 0..3u64 {
+            let p = Vec2::new(lo.x + (hi.x - lo.x) * (0.2 + 0.6 * kit::h01(c, 0xB50 ^ k)), lo.y + (hi.y - lo.y) * (0.6 + 0.25 * kit::h01(c, 0xB51 ^ k)));
+            if !nd_sim::zoning::point_in_polygon(p, body) || distance_to_boundary(p, body) < 1.2 || p.distance(bc) < 1.5 {
+                continue;
+            }
+            let w = f.to_world(p.x, p.y);
+            g.part(Concrete).cylinder(w, 0.45, 0.45, h, h + 1.4, 10, rgba(mul(concrete, 1.1)));
+            g.part(Concrete).cylinder_capped(w, 0.85, 0.55, h + 1.6, h + 1.95, 10, true, true, rgba(mul(concrete, 1.05)));
+            g.part(Metal).cylinder(w, 0.5, 0.5, h + 1.4, h + 1.6, 10, rgba(mul(pal.steel, 0.4)));
+        }
+    });
+    // The blast doors: a hazard-striped frame, SHELTER stenciled over them
+    // with its number, the fallout sign beside.
+    if front.len > 6.0 {
+        let dh = (batter_h * 0.85).min(3.6);
+        g.lod(Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                let n = 6;
+                for k in 0..n {
+                    let col = if k % 2 == 0 { [0.75, 0.6, 0.05] } else { [0.05, 0.05, 0.05] };
+                    front.decal(g, f, Matte, s * 2.45, (k as f32 + 0.5) * dh / n as f32, 0.07, 0.3, dh / n as f32, col);
+                }
+            }
+        });
+        let num = format!("SHELTER {}", 1 + (kit::h01(c, 0xB60) * 48.0) as u32);
+        kit::lettering(g, c, front, 0.0, dh + 0.7, 0.06, (front.len * 0.5).min(5.0), 0.45, &num, [0.72, 0.7, 0.62], false);
+        if c.inside_local(front.at(3.4, 0.4)) {
+            g.lod(Lod::Near, |g| {
+                front.bx(g, f, Matte, 3.4, 2.0, 0.04, Vec3::new(0.6, 0.6, 0.03), [0.85, 0.72, 0.05]);
+                front.decal(g, f, Matte, 3.4, 2.0, 0.056, 0.3, 0.3, [0.04, 0.04, 0.04]);
+            });
+        }
+    }
+    // Warning plates on the fence: red on white, every 12 m of the front.
+    let yard = offset_poly(&c.lot_poly, 0.4);
+    let lf = c.front_face(&yard);
+    g.lod(Lod::Near, |g| {
+        let n = (lf.len / 12.0) as i32;
+        for k in 0..n {
+            let t = -lf.len * 0.5 + (k as f32 + 0.5) * lf.len / n as f32;
+            lf.bx(g, f, Matte, t, 1.6, 0.06, Vec3::new(0.6, 0.4, 0.02), [0.85, 0.85, 0.82]);
+            lf.decal(g, f, Matte, t, 1.66, 0.072, 0.5, 0.12, [0.65, 0.05, 0.05]);
+        }
+    });
 }
 
 /// Ministry tower: an inverted ziggurat, every floor reaching further out
@@ -467,16 +578,38 @@ pub fn civic_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let top = y + crown_h;
     antenna_mast(g, c, poly_center(&last), top, rng.random_range(6.0..14.0));
     roof_gear(g, c, rng, &last, top, 0.5);
-    entrance(g, c, rng, &c.front_face(&lobby), 0.0, 3.0, lobby_h * 0.8);
-    // Flag masts in the forecourt.
+    let lf = c.front_face(&lobby);
+    entrance(g, c, rng, &lf, 0.0, 3.0, lobby_h * 0.8);
+    // [r41-civic] The door's fittings, the ministry's name in metal over
+    // the lobby, a security booth and barrier by the way in, the plant on
+    // the roof and the streaks under the crown's parapet; flags from the
+    // shared flagpole (the forecourt's own masts were flat boards).
+    kit::door_fittings(g, c, &lf, 0.0, 3.0, lobby_h * 0.8, 0x7A0);
+    let names = ["MINISTRY OF ORDER", "MINISTRY OF LABOR", "MINISTRY OF WORKS", "MINISTRY OF PLENTY", "STATE PLANNING OFFICE"];
+    let name = names[(kit::h01(c, 0x7A1) * names.len() as f32) as usize % names.len()];
     let pf = c.front_face(poly);
-    for k in 0..4 {
-        let p = pf.at((k as f32 - 1.5) * 3.2, -1.6);
-        if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.2 {
-            f.bx(g, Matte, p.x, 7.0, p.y, Vec3::new(0.12, 14.0, 0.12), pal.steel);
-            f.bx(g, Matte, p.x + 0.9, 12.8, p.y, Vec3::new(1.6, 1.0, 0.03), [0.35, 0.03, 0.03]);
-        }
+    kit::lettering(g, c, &pf, 0.0, lobby_h + 0.9, 0.75, (pf.len * 0.6).min(name.len() as f32 * 0.7), 0.6, name, [0.75, 0.72, 0.62], false);
+    kit::flags(g, c, &pf, 0.0, -1.6, 4, 3.2, 12.0);
+    kit::roof_plant(g, c, &last, top, 0x7A2);
+    for (i, face) in c.faces(&last).iter().enumerate() {
+        kit::coping_streaks(g, c, face, top, crown_h - 0.3, 0x7A3 ^ (i as u64) << 8);
     }
+    let bp = pf.at(pf.len * 0.38, -2.4);
+    if c.inside_local(bp) && distance_to_boundary(bp, &c.lot_poly) > 1.4 {
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Panel, bp.x, 1.25, bp.y, Vec3::new(1.6, 2.5, 1.6), mul(concrete, 0.8));
+            f.bx(g, Concrete, bp.x, 2.6, bp.y, Vec3::new(2.0, 0.2, 2.0), mul(concrete, 0.7));
+        });
+        f.bx(g, Glow, bp.x, 1.55, bp.y - 0.81, Vec3::new(1.1, 0.7, 0.02), mul(pal.window_cold, 0.6));
+        g.lod(Lod::Near, |g| {
+            let arm = pf.at(pf.len * 0.38 - 0.9 - 2.0, -2.4);
+            f.bx(g, Matte, arm.x, 1.0, arm.y, Vec3::new(4.0, 0.08, 0.08), [0.85, 0.85, 0.82]);
+            for k in 0..4 {
+                f.bx(g, Matte, arm.x - 1.5 + k as f32 * 1.0, 1.0, arm.y, Vec3::new(0.4, 0.085, 0.085), [0.75, 0.08, 0.06]);
+            }
+        });
+    }
+    kit::forecourt_furniture(g, c, 3.6, Some(lf.at(0.0, 2.0)), 0x7A4);
 }
 
 /// Surveillance bureau: a near windowless monolith of dark concrete, thin
@@ -531,6 +664,65 @@ pub fn panopticon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let p = pf.at(s * pf.len * 0.38, -1.2);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.0 {
             searchlight(g, c, p, 0.0);
+        }
+    }
+    panopticon_grain(g, c, &body, &front, h, fh, concrete);
+}
+
+/// [r41-civic] The surveillance bureau's grain: its name in raised steel
+/// over the door, streaks run down from the parapet above the slits
+/// (near), panel joints scored across the monolith (near), the plant on
+/// the roof, a guard post with its lit window and a barrier arm at the
+/// plinth's foot (mid / near), NO PHOTOGRAPHY plates on posts and a
+/// card reader by the door (near).
+fn panopticon_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, fh: f32, concrete: [f32; 3]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let names = ["CITY SECURITY BUREAU", "DEPARTMENT OF PUBLIC SAFETY", "OFFICE OF CIVIC INFORMATION"];
+    let name = names[(kit::h01(c, 0x9A0) * 3.0) as usize % 3];
+    kit::lettering(g, c, front, 0.0, 0.75 + fh * 1.42 + 0.9, 0.08, (front.len * 0.7).min(name.len() as f32 * 0.5), 0.42, name, [0.55, 0.56, 0.58], false);
+    for (i, face) in c.faces(body).iter().enumerate() {
+        if face.len < 5.0 {
+            continue;
+        }
+        kit::coping_streaks(g, c, face, h, (fh * 2.0 - 1.4).max(0.5), 0x9A1 ^ (i as u64) << 8);
+        g.lod(Lod::Near, |g| {
+            // Horizontal joints between its precast bands, every 3 m.
+            let mut y = 0.75 + 3.0;
+            while y < h - 0.5 {
+                face.decal(g, f, Matte, 0.0, y, 0.026, face.len * 0.98, 0.03, mul(concrete, 0.6));
+                y += 3.0;
+            }
+        });
+    }
+    kit::roof_plant(g, c, body, h, 0x9A2);
+    // The card reader and an intercom by the door.
+    g.lod(Lod::Near, |g| {
+        front.bx(g, f, Metal, 2.1, 1.25, 0.06, Vec3::new(0.16, 0.24, 0.08), mul(pal.steel, 0.7));
+        front.bx(g, f, Matte, 2.1, 1.25, 0.105, Vec3::new(0.1, 0.06, 0.01), [0.05, 0.05, 0.06]);
+    });
+    // The guard post and the barrier at the foot of the plinth.
+    let pf = c.front_face(&c.poly);
+    let gp = pf.at(-pf.len * 0.3, -2.8);
+    if c.inside_local(gp) && distance_to_boundary(gp, &c.lot_poly) > 1.6 {
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Concrete, gp.x, 1.35, gp.y, Vec3::new(1.8, 2.7, 1.8), mul(concrete, 1.3));
+            f.bx(g, Concrete, gp.x, 2.85, gp.y, Vec3::new(2.3, 0.3, 2.3), mul(concrete, 1.1));
+        });
+        f.bx(g, Glow, gp.x, 1.7, gp.y - 0.91, Vec3::new(1.2, 0.6, 0.02), mul(pal.window_cold, 0.55));
+        g.lod(Lod::Near, |g| {
+            let arm = pf.at(-pf.len * 0.3 + 3.2, -2.8);
+            f.bx(g, Matte, arm.x, 1.0, arm.y, Vec3::new(4.2, 0.08, 0.08), [0.85, 0.85, 0.82]);
+            for k in 0..4 {
+                f.bx(g, Matte, arm.x - 1.6 + k as f32 * 1.05, 1.0, arm.y, Vec3::new(0.4, 0.085, 0.085), [0.75, 0.08, 0.06]);
+            }
+        });
+    }
+    for s in [-1.0f32, 1.0] {
+        let p = pf.at(s * pf.len * 0.2, -0.8);
+        if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.4 {
+            let w = f.to_world(p.x, p.y);
+            crate::props::sign_post(g, w, pf.yaw() + c.frame.yaw(), 2.3, 0.55, 0.4, [0.88, 0.88, 0.85], mul(pal.steel, 0.6));
         }
     }
 }

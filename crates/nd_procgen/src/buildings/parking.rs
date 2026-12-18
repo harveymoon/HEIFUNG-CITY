@@ -397,6 +397,40 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
             f.bx(g, Matte, m.x, 0.21, m.y, Vec3::new(len, 0.04, 0.04), rail);
         }
     });
+    // [r41-civic] Its bikes. In the city the renderer stands the bikes the
+    // sim parks here (`Geometry::live_parked`); the building viewer and
+    // the previews, which have none, get a day's worth from the seed. A
+    // long-abandoned one (rusted, flat tyres) stays at the end of a row
+    // either way: the sim does not count it.
+    const FRAMES: [[f32; 3]; 6] = [[0.08, 0.08, 0.09], [0.55, 0.08, 0.07], [0.1, 0.22, 0.45], [0.7, 0.7, 0.68], [0.12, 0.3, 0.16], [0.6, 0.45, 0.1]];
+    let out = f.dir3(Vec2::Y);
+    let across = Vec2::new(out.x, out.z);
+    if !g.live_parked {
+        let fill = 0.45 + 0.35 * super::civic_kit::h01(c, 0xB1F);
+        for i in 0..cap {
+            if super::civic_kit::h01(c, 0xB20 ^ (i as u64) << 4) > fill {
+                continue;
+            }
+            let p = rack.slot(i);
+            if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 0.4 {
+                continue;
+            }
+            let w = f.to_world(p.x, p.y);
+            let skew = (super::civic_kit::h01(c, 0xB21 ^ (i as u64) << 4) - 0.5) * 0.25;
+            let dir = Vec2::from_angle(across.to_angle() + skew);
+            let col = FRAMES[(nd_sim::hash::mix(c.seed, i as u64) % 6) as usize];
+            crate::props::bicycle(g, crate::props::Pose::along(Vec3::new(w.x, 0.0, w.y), dir), crate::props::Bike::plain(col));
+        }
+    }
+    let end = rack.slot((row.min(cap)).saturating_sub(1)) + Vec2::X * (SLOT + 0.2);
+    if c.inside_local(end) && distance_to_boundary(end, &c.lot_poly) > 0.6 {
+        let w = f.to_world(end.x, end.y);
+        let rust = mix(mul(c.palette.rust, 0.8), [0.2, 0.15, 0.12], 0.3);
+        let tilt = glam::Mat3::from_rotation_y(-(across.to_angle() - std::f32::consts::FRAC_PI_2)) * glam::Mat3::from_rotation_z(0.16);
+        let mut b = Geometry::default();
+        crate::props::bicycle_local(&mut b, crate::props::Bike::plain(rust));
+        g.lod(crate::surface::Lod::Near, |g| crate::props::Pose { at: Vec3::new(w.x, 0.0, w.y), rot: tilt }.place(g, &b));
+    }
     let w = len + 1.0;
     let d = n_rows as f32 * ROW + 0.6;
     let roof_in = [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].iter().all(|(u, v)| {
