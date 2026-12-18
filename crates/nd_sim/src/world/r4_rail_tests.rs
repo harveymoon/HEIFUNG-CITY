@@ -9,7 +9,7 @@ use crate::rail::{Lift, Train, TrainKind, TRUNK_Y};
 use crate::world::test_util::tick;
 
 fn train(kind: TrainKind, cars: u8, poly: Vec<Vec2>, s: f32, speed: f32) -> Train {
-    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default(), westbound: false }
+    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
 }
 
 /// (K50) A passenger train running up behind a freight train standing on

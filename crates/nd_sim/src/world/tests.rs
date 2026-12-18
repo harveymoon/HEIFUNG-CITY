@@ -496,11 +496,6 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     while !(7 * 60..=14 * 60).contains(&(w.clock.minute_of_day() as u32)) {
         w.tick(&mut minds);
     }
-    // [r40-people] Trains run both ways on the one track: set off once the
-    // line is clear, so the next train east is the next to come.
-    while w.rail.trains.values().any(|t| t.kind == TrainKind::Passenger) || w.rail.west_owed.is_some() {
-        w.tick(&mut minds);
-    }
     let c = w.citizens.keys().next().expect("someone arrived");
     {
         let cz = &mut w.citizens[c];
@@ -1221,47 +1216,32 @@ fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     (w, branch, a, b, yard)
 }
 
-/// [r39-people] Nobody boards a train for a station it has already left
-/// behind (110 people a day on DC2 were carried off the map and walked
-/// home over the water). [r40-people] And trains run both ways (they ran
-/// only west to east, so nobody could take one back: DC2's riders halved):
-/// the ride back west is planned, the rider boards the train back and gets
-/// off where they meant to. The line is one track: never a train each way
-/// on it at once.
+/// [r39-people] Trains run through one way: nobody plans a ride to, or
+/// boards for, a station the train has already left behind (110 people a
+/// day on DC2 were carried off the map and walked home over the water).
 #[test]
-fn a_train_goes_back_the_other_way_and_nobody_boards_the_wrong_one() {
+fn nobody_boards_a_train_that_does_not_go_there() {
     let (mut w, _, station_a, station_b, _) = rail_city();
     let (a, b) = (w.building_entrance(station_a).unwrap(), w.building_entrance(station_b).unwrap());
     assert!(w.buildings[station_a].rail.as_ref().unwrap().centre().x < w.buildings[station_b].rail.as_ref().unwrap().centre().x);
-    assert!(w.plan_rail_trip(b, a).is_some_and(|(on, off, _)| on == station_b && off == station_a), "the ride back west is planned");
+    assert!(w.plan_rail_trip(b, a).is_none(), "no train goes back");
     let rider = w.citizens.insert(Citizen::newcomer("Someone".into(), 7, 30, None, None, b, 0));
     let mut minds = IdleMind;
-    let (mut aboard, mut off_at) = (None, None);
-    for _ in 0..3000 {
-        if aboard.is_none() {
-            let tick = w.clock.tick;
-            let c = &mut w.citizens[rider];
-            c.pos = b;
-            c.activity = Activity::Waiting { at: b };
-            c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
-        }
+    let mut called = false;
+    for _ in 0..1500 {
+        let tick = w.clock.tick;
+        let c = &mut w.citizens[rider];
+        c.pos = b;
+        c.activity = Activity::Waiting { at: b };
+        c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
         w.tick(&mut minds);
-        assert!(!(w.rail.running(true) && w.rail.running(false)), "a train each way on one track");
-        match (aboard, &w.citizens[rider].activity) {
-            (None, Activity::OnTrain { train }) => {
-                let t = &w.rail.trains[*train];
-                assert!(t.westbound && t.stops[t.next_stop..].iter().any(|s| s.0 == station_a), "aboard a train that goes there");
-                aboard = Some(*train);
-            }
-            (Some(_), Activity::OnTrain { .. }) | (None, _) => {}
-            (Some(_), _) => {
-                off_at = Some(w.citizens[rider].pos);
-                break;
-            }
+        assert!(!matches!(w.citizens[rider].activity, Activity::OnTrain { .. }), "aboard a train that has left their station behind");
+        called |= w.rail.trains.values().any(|t| t.kind == crate::rail::TrainKind::Passenger && t.dwell > 0.0 && t.stops.get(t.next_stop).is_some_and(|s| s.0 == station_b));
+        if called && w.rail.trains.is_empty() {
+            break;
         }
     }
-    assert!(aboard.is_some(), "boarded the train back west");
-    assert!(off_at.is_some_and(|p| p.distance(a) < 30.0), "got off at the station they meant: {off_at:?} (it is at {a})");
+    assert!(called, "a train called there");
 }
 
 #[test]

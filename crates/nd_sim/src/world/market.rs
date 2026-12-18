@@ -920,8 +920,7 @@ impl World {
     /// stuck, say at `MAX_TRAINS`), or the order has waited far too long.
     pub(super) fn drain_stranded_rail_imports(&mut self) {
         let tick = self.clock.tick;
-        // [r40-people] Not while it waits for the line to clear the other way.
-        let stuck = tick.saturating_sub(self.rail.last_freight_tick) >= rail::FREIGHT_HEADWAY * 2 && !self.rail.freight_for_line;
+        let stuck = tick.saturating_sub(self.rail.last_freight_tick) >= rail::FREIGHT_HEADWAY * 2;
         let works = |w: &World, y: BuildingId| w.buildings.get(y).is_some_and(|b| b.rail.as_ref().is_some_and(|l| l.works()) && !b.is_derelict());
         let orders = std::mem::take(&mut self.rail.orders);
         let (stranded, keep): (Vec<rail::RailOrder>, Vec<rail::RailOrder>) = orders.into_iter().partition(|o| stuck || !works(self, o.cargo.from) || tick.saturating_sub(o.since) >= rail::ORDER_GIVE_UP);

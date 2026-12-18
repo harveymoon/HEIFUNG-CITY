@@ -57,11 +57,6 @@ pub struct Train {
     /// changes direction.
     #[serde(default)]
     pub turn: Turn,
-    /// [r40-people] Running from the east end of the line to the west (the
-    /// passenger service runs both ways; freight from the west only). One
-    /// track: trains the other way wait out of town until it is clear.
-    #[serde(default)]
-    pub westbound: bool,
 }
 
 /// [r23-trains] A train reversing. Where its route doubles back (a dead
