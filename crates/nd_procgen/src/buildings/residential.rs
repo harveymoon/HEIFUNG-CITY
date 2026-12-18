@@ -3,6 +3,7 @@
 //! glass castle lives in `towers`).
 
 use crate::trees::Species;
+use super::kit::{block_weather, entry_dress, spot01};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
@@ -49,6 +50,8 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             continue;
         }
         windows(g, c, rng, face, 0.0, floors, fh, &spec);
+        // [r41-homes] Dirt at the foot, streaks off the cornice and the sills.
+        block_weather(g, c, face, Brick, brick, h - 0.65, Some((&spec, 0.0, floors, fh)));
         grime(g, c, rng, face, 0.0, h, 2.5);
         graffiti(g, c, rng, face, 0.0, fh, 1.3);
         downpipes(g, c, rng, face, h);
@@ -64,10 +67,14 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fe = faces.iter().filter(|x| !x.is_front && x.len > 6.0).max_by(|a, b| a.len.total_cmp(&b.len)).copied().unwrap_or(front);
     fire_escape(g, c, rng, &fe, 0.0, 0.0, floors, fh);
     // Ground floor shop on big frontages.
-    if front.len > 12.0 && rng.random_bool(0.6) {
+    let shop = front.len > 12.0 && rng.random_bool(0.6);
+    if shop {
         let sub = Face::from_edge(front.at(0.0, 0.0), front.at(front.len * 0.5, 0.0));
         storefront(g, c, rng, &sub, 0.0, fh);
     }
+    // [r41-homes] The intercom and number by the door; the bin store
+    // along the front where no shop has it.
+    entry_dress(g, c, &front, -front.len * 0.25, 0.0, 1.6, false, !shop && front.len * 0.25 > 5.5);
     roof_gear(g, c, rng, poly, h, 1.0 + c.style.clutter);
     // Laundry lines on the roof.
     let (lo, hi) = bounds(&offset_poly(poly, 1.5));
@@ -180,12 +187,19 @@ fn plinth_steps(g: &mut Geometry, c: &Ctx, face: &Face, t: f32) {
 
 pub fn brutalist(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let advert = rng.random_bool(0.45);
-    brutalist_block(g, c, rng, false, advert);
+    brutalist_block_with(g, c, rng, false, advert, true);
 }
 
 /// Stacked concrete slabs with alternating overhangs, recessed window bands,
 /// fins and optional LED adverts. `monumental` floats the mass on pilotis.
 pub fn brutalist_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumental: bool, advert: bool) {
+    brutalist_block_with(g, c, rng, monumental, advert, false);
+}
+
+/// [`brutalist_block`]; `homes`: [r41-homes] a block of flats' weather and
+/// door (concrete streaks under every slab's edge, dirt at the foot, the
+/// intercom, letter boxes and bin store by the entrance).
+fn brutalist_block_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumental: bool, advert: bool, homes: bool) {
     let f = &c.frame;
     let pal = c.palette;
     let fh = c.fh();
@@ -239,6 +253,9 @@ pub fn brutalist_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumental
                 }
             }
             grime(g, c, rng, &face, y0, y0 + h, 1.5);
+            if homes {
+                block_weather(g, c, &face, Concrete, concrete, y0 + h - 0.06, None);
+            }
         }
     }
     let top = y;
@@ -266,6 +283,9 @@ pub fn brutalist_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumental
     let front = c.front_face(&slabs[0].0);
     if !monumental {
         entrance(g, c, rng, &front, 0.0, 2.6, 3.0);
+        if homes {
+            entry_dress(g, c, &front, 0.0, 0.0, 3.2, true, true);
+        }
     }
 }
 
@@ -310,6 +330,8 @@ pub fn balcony_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let mut spec = WindowSpec::from_ctx(c);
         spec.spacing = 3.0;
         windows(g, c, rng, &face, 0.0, 1, fh, &spec);
+        block_weather(g, c, &face, Plaster, wall, h - 0.02, Some((&spec, 0.0, 1, fh)));
+        balcony_life(g, c, &face, floors, fh, n, step, rail);
         grime(g, c, rng, &face, 0.0, h, 1.2);
     }
     parapet(g, c, poly, h, 1.0, 0.25, Plaster, wall);
@@ -319,7 +341,39 @@ pub fn balcony_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     roof_gear(g, c, rng, poly, h, 0.6 + c.style.clutter * 0.5);
     let front = c.front_face(poly);
     entrance(g, c, rng, &front, 0.0, 2.4, 2.8);
+    entry_dress(g, c, &front, 0.0, 0.0, 2.4 + 0.6, true, true);
     bollards(g, c, &front, 4, 2.0);
+}
+
+/// [r41-homes] What a balcony slab's balconies hold beyond their slab and
+/// panel: a steel top rail and corner posts on each, and on some a pot of
+/// plants, a satellite dish clamped to the rail or a storage box (hashed
+/// by the balcony's place; the household layer brings the washing).
+#[allow(clippy::too_many_arguments)]
+fn balcony_life(g: &mut Geometry, c: &Ctx, face: &Face, floors: i32, fh: f32, n: i32, step: f32, rail: [f32; 3]) {
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let w = step * 0.86;
+    let depth = 1.5;
+    for k in 1..floors {
+        let y = k as f32 * fh;
+        for i in 0..n {
+            let t = -face.len * 0.5 + (i as f32 + 0.5) * step;
+            g.lod(Lod::Near, |g| {
+                face.bx(g, f, Metal, t, y + 1.235, depth - 0.04, Vec3::new(w, 0.05, 0.06), mul(rail, 0.85));
+                for s in [-1.0f32, 1.0] {
+                    face.bx(g, f, Metal, t + s * (w * 0.5 - 0.03), y + 0.68, depth - 0.04, Vec3::new(0.05, 1.1, 0.05), mul(rail, 0.85));
+                }
+                let r = spot01(c, 0xBA1C, face.at(t, 0.0), k as u64);
+                if r < 0.22 {
+                    let q = face.at(t + w * 0.32, depth - 0.35);
+                    crate::props::planter(g, f.to_world(q.x, q.y), y + 0.11, crate::props::Planter::Pot { seed: (r * 1.0e6) as u64 }, 0.2, [0.5, 0.3, 0.2], mul(c.palette.foliage, 0.9));
+                } else if r < 0.3 {
+                    face.bx(g, f, Matte, t - w * 0.3, y + 0.4, depth - 0.5, Vec3::new(0.8, 0.6, 0.5), [0.55, 0.55, 0.5]);
+                }
+            });
+        }
+    }
 }
 
 // ── courtyard block ──────────────────────────────────────────────────────────
@@ -387,6 +441,8 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
             continue;
         }
         windows(g, c, rng, &face, 0.0, floors, fh, &spec);
+        // [r41-homes] Dirt at the foot, streaks off the cornice and sills.
+        block_weather(g, c, &face, skin, wall, h - 0.65, Some((&spec, 0.0, floors, fh)));
         grime(g, c, rng, &face, 0.0, h, 1.2);
     }
     // Inner faces look onto the courtyard.
@@ -396,6 +452,7 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
             continue;
         }
         windows(g, c, rng, &inward_face, 0.0, floors, fh, &spec);
+        block_weather(g, c, &inward_face, skin, wall, h - 0.05, Some((&spec, 0.0, floors, fh)));
         for k in 1..floors {
             balcony(g, c, &inward_face, 0.0, k as f32 * fh, (inward_face.len * 0.9).min(6.0), 1.2, mul(pick(rng, &pal.concrete), 1.1), c.style.trim_color);
         }
@@ -433,6 +490,8 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
     // Arched gateway on the front.
     let front = c.front_face(poly);
     front.bx(g, f, Matte, 0.0, 2.2, -depth * 0.5, Vec3::new(3.4, 4.4, depth + 0.3), DARK);
+    // [r41-homes] Its intercom, number and letter boxes.
+    entry_dress(g, c, &front, 0.0, 0.0, 3.4, true, false);
     front.bx(g, f, Glow, 0.0, 4.0, -depth * 0.5, Vec3::new(2.0, 0.1, 1.0), mul(pal.lamp, 0.8));
     // Roof gear on the wings' roofs, not over the courtyard: the two
     // longest wings carry it.
@@ -653,6 +712,127 @@ pub fn garden_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
 }
 
+/// [r41-homes] A modern villa's grain: slim aluminum mullions and a
+/// transom in its big windows, a timber-clad panel behind one face's
+/// windows, a glass balustrade round the lower roof's terrace where an
+/// upper storey steps back, downpipes at two corners, a wall light and the
+/// number by the door, the meters and the AC condenser on a side wall, a
+/// drip line of streaks under each slab edge, dirt at the foot, and a
+/// skylight and a condenser on the top roof. By hashes of the villa's
+/// place (the cluster keeps its draws).
+fn villa_dress(g: &mut Geometry, c: &Ctx, house: &[Vec2], upper: Option<&[Vec2]>, h1: f32, wall: [f32; 3], spec: &WindowSpec) {
+    use super::kit::{coping_streaks, dirt_band, wall_services};
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let pal = c.palette;
+    let cen = poly_center(house);
+    let k = |n: u64| spot01(c, 0x71A0 + n, cen, 0);
+    let alu = mix([0.16, 0.16, 0.17], [0.7, 0.7, 0.68], if k(1) < 0.6 { 0.0 } else { 1.0 });
+    let cedar = [0.42, 0.27, 0.16];
+    let clad = (k(2) * 8.0) as usize;
+    let storeys: Vec<(Vec<Face>, f32)> = std::iter::once((c.faces(house), 0.0)).chain(upper.map(|u| (c.faces(u), h1 + 0.3))).collect();
+    let top_y = if upper.is_some() { h1 * 2.0 + 0.3 } else { h1 };
+    for (si, (faces, y0)) in storeys.iter().enumerate() {
+        for (fi, face) in faces.iter().enumerate() {
+            if face.len < 1.0 {
+                continue;
+            }
+            // The windows' mullions and transom, where `windows` put them.
+            let usable = face.len - 1.4;
+            let count = (usable / spec.spacing).floor() as i32;
+            if count >= 1 {
+                let step = usable / count as f32;
+                let w = spec.w.min(step * 0.8);
+                let y = y0 + spec.sill + spec.h * 0.5;
+                g.lod(Lod::Near, |g| {
+                    for i in 0..count {
+                        let t = -usable * 0.5 + (i as f32 + 0.5) * step;
+                        face.decal(g, f, Metal, t, y, 0.0615, 0.05, spec.h, alu);
+                        face.decal(g, f, Metal, t, y + spec.h * 0.28, 0.0623, w, 0.045, alu);
+                    }
+                });
+            }
+            // One face of the villa clad in cedar boards behind its glass.
+            if si == storeys.len() - 1 && fi == clad % faces.len() && face.len > 3.0 {
+                let hh = if si == 0 { h1 } else { h1 };
+                g.lod(Lod::Mid, |g| face.decal(g, f, Wood, 0.0, y0 + hh * 0.5, 0.0127, face.len - 0.3, hh - 0.1, mix(cedar, [0.45, 0.43, 0.4], 0.6 * c.wear)));
+                g.lod(Lod::Near, |g| {
+                    let n = (face.len / 0.18) as i32;
+                    for i in 1..n {
+                        let t = -face.len * 0.5 + 0.15 + i as f32 * (face.len - 0.3) / n as f32;
+                        face.decal(g, f, Wood, t, y0 + hh * 0.5, 0.0139, 0.015, hh - 0.1, mul(cedar, 0.6));
+                    }
+                });
+            }
+            let slab = y0 + h1;
+            coping_streaks(g, c, face, Plaster, if si == 0 { wall } else { mul(wall, 0.95) }, slab - 0.01, y0 + 0.3);
+            if si == 0 {
+                dirt_band(g, c, face, Plaster, wall, 0.0, 0.0, 0.6);
+            }
+        }
+    }
+    // The lower roof's terrace: a glass balustrade along its edge, in
+    // runs a panel long, left out where the upper storey stands.
+    let fs = c.faces(house);
+    if let Some(u) = upper {
+        let keep_out = offset_poly(u, -0.45);
+        let y = h1 + 0.3;
+        for face in &fs {
+            let n = (face.len / 1.2).floor() as i32;
+            for i in 0..n {
+                let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32;
+                let w = face.len / n as f32;
+                if [-0.5f32, 0.0, 0.5].iter().any(|s| nd_sim::zoning::point_in_polygon(face.at(t + s * w, 0.12), &keep_out)) {
+                    continue;
+                }
+                g.lod(Lod::Mid, |g| face.decal(g, f, Glass, t, y + 0.55, 0.12, w - 0.06, 0.95, mix(pal.glass_dark, [0.5, 0.6, 0.62], 0.4)));
+                g.lod(Lod::Near, |g| {
+                    face.bx(g, f, Metal, t, y + 1.06, 0.12, Vec3::new(w, 0.05, 0.06), alu);
+                    face.bx(g, f, Metal, t - w * 0.5 + 0.03, y + 0.53, 0.12, Vec3::new(0.05, 1.06, 0.05), alu);
+                });
+            }
+        }
+    }
+    // Downpipes at two corners, from the slab to the ground.
+    for (n, face) in fs.iter().enumerate().filter(|(n, x)| x.len > 3.0 && (*n as u64 + (k(3) * 4.0) as u64) % 2 == 0).take(2) {
+        let _ = n;
+        g.lod(Lod::Mid, |g| face.bx(g, f, Metal, face.len * 0.5 - 0.25, h1 * 0.5 + 0.1, 0.07, Vec3::new(0.09, h1 + 0.2, 0.09), mul(alu, 0.9)));
+    }
+    // The door's wall light and the number.
+    let front = c.front_face(house);
+    face_light(g, c, &front, -1.25, 2.1);
+    g.lod(Lod::Near, |g| {
+        front.decal(g, f, Metal, 1.2, 1.7, 0.0247, 0.34, 0.16, mul(alu, 1.1));
+    });
+    // Meters and the condenser on the side most out of the way.
+    if let Some(side) = fs.iter().filter(|x| x.out.dot(front.out).abs() < 0.5 && x.len > 3.0).max_by(|a, b| a.len.total_cmp(&b.len)) {
+        wall_services(g, c, side, 0.0, h1, 0.95);
+    }
+    // The top roof: a skylight and a condenser on rails.
+    let roof = upper.unwrap_or(house);
+    let rc = poly_center(roof);
+    let ry = top_y + 0.3;
+    let r = super::kit::R::of(roof);
+    let along = if r.w() > r.d() { Vec2::X } else { Vec2::Y };
+    let span = r.w().max(r.d());
+    let sk = rc - along * span * 0.25;
+    let ac = rc + along * span * 0.3 + along.perp() * 0.6;
+    if [sk, ac].iter().all(|p| nd_sim::zoning::point_in_polygon(*p, &offset_poly(roof, 0.8))) {
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Glass, sk.x, ry + 0.2, sk.y, Vec3::new(1.2, 0.4, 0.9), pal.glass_dark);
+            f.bx(g, Metal, ac.x, ry + 0.5, ac.y, Vec3::new(0.9, 0.7, 0.4), mul(pal.steel, 0.95));
+        });
+    }
+}
+
+/// [r41-homes] A wall light on `face` at `t`, `y`: a lamp box (lit,
+/// base mesh: it reads at night from afar) on a small back plate.
+fn face_light(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32) {
+    let f = &c.frame;
+    face.bx(g, f, Metal, t, y, 0.04, Vec3::new(0.14, 0.26, 0.08), CHARCOAL);
+    face.bx(g, f, Glow, t, y - 0.02, 0.1, Vec3::new(0.1, 0.16, 0.04), mul(c.palette.lamp, 0.8));
+}
+
 // ── villa cluster ────────────────────────────────────────────────────────────
 
 pub fn villas(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -710,6 +890,7 @@ pub fn villas(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for face in c.faces(&house) {
             windows(g, c, rng, &face, 0.0, 1, h1, &spec);
         }
+        let mut upper_poly = None;
         if two {
             let upper = fit_inside(c, &shift_poly(&scale_poly(&house, 0.7), Vec2::new(rng.random_range(-1.5..1.5), rng.random_range(-1.0..1.0))));
             extrude(g, f, Plaster, &upper, h1 + 0.3, h1 + 0.3 + h1, mul(wall, 0.95));
@@ -718,7 +899,9 @@ pub fn villas(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 windows(g, c, rng, &face, h1 + 0.3, 1, h1, &spec);
             }
             solar_array(g, f, poly_center(&upper), h1 * 2.0 + 0.6, 3.0, 2.0, yaw, pal.glass_dark);
+            upper_poly = Some(upper);
         }
+        villa_dress(g, c, &house, upper_poly.as_deref(), h1, wall, &spec);
         let hf = c.front_face(&house);
         // The porch canopy stands out from the door: only where there is lot.
         if [-1.6f32, 0.0, 1.6].iter().all(|t| c.inside_local(hf.at(*t, 1.6))) {
