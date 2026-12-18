@@ -304,6 +304,10 @@ fn nobody_with_the_money_means_no_lot_unless_the_trouble_is_bad() {
     w.clock.tick = (w.clock.tick / (3 * k) + 1) * 3 * k;
     w.economy.parking_street_today = 5;
     w.economy.parking_shortage_at = Some(at);
+    // [r40-parking] Mild: no street pressed by misses either (today's
+    // count now as they come; the town's run noted some).
+    w.vehicles.market.today.clear();
+    w.vehicles.market.demand.clear();
     let vacant = lots_of(&w, LandUse::Commercial);
     assert!(!w.maybe_open_parking(&vacant), "no founder, mild trouble");
     w.economy.parking_street_today = 40;
