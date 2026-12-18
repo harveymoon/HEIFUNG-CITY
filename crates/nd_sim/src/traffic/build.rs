@@ -256,6 +256,10 @@ const CARRY_PIECES: usize = 4;
 const JOINT_GAP: f32 = 0.6;
 const STRAIGHT_ON: f32 = 0.9976;
 
+/// What each street's lanes of one direction still have to give at their
+/// start and their end (`clear_turn_backs`, `shift_ends`).
+type CutBudget = std::collections::BTreeMap<(SegmentId, bool), [f32; 2]>;
+
 
 /// [r39-roads] Whether the way `pts` from a lane heading `d_in` into one
 /// heading `d_out` turns back on itself (more than 60 degrees past the
@@ -917,7 +921,7 @@ impl LaneNetwork {
         }
         // What each lane has left to give at its start and its end.
         let limit = |l: &Lane| if l.length <= QUEUE_LANE { LONGEST_CUT } else { (l.length - QUEUE_LANE).clamp(SHORT_CUT, LONGEST_CUT) };
-        let mut left: std::collections::BTreeMap<(SegmentId, bool), [f32; 2]> = Default::default();
+        let mut left: CutBudget = Default::default();
         for l in &self.lanes {
             if let LaneKind::Road { segment, forward, .. } = l.kind {
                 left.insert((segment, forward), [limit(l); 2]);
@@ -953,7 +957,7 @@ impl LaneNetwork {
             for ((segment, forward), [start, end]) in cuts {
                 let l = left.get_mut(&(segment, forward)).expect("a street's lanes");
                 *l = [l[0] - start, l[1] - end];
-                moved.extend(self.shift_ends(roads, segment, forward, start, end));
+                moved.extend(self.shift_ends(roads, &mut left, segment, forward, start, end, 0));
             }
             for k in 0..self.lanes.len() {
                 let LaneKind::Connector { node, .. } = self.lanes[k].kind else { continue };
@@ -966,17 +970,6 @@ impl LaneNetwork {
                 self.lanes[k].set_points(pts);
             }
         }
-    }
-
-    /// Move the start of a street's lanes of one direction on by `start`
-    /// and their end back by `end`, keeping `SHORTEST_LANE` of them: where
-    /// there is less, the other end gives way, if that is a joint between
-    /// two pieces (up to the joint itself, or where the street runs
-    /// straight on past it, on into the next piece, whose lanes then give
-    /// way in turn: `straight_on`), and what still does not fit is left.
-    /// The lanes moved.
-    fn shift_ends(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32) -> Vec<LaneId> {
-        self.shift_ends_in(roads, segment, forward, start, end, 0)
     }
 
     /// [r40-junction] (PT31-5) The piece of street that runs straight on
@@ -1017,7 +1010,18 @@ impl LaneNetwork {
         Some(((l.start() - p).dot(d), (l.end() - p).dot(d)))
     }
 
-    fn shift_ends_in(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32, depth: usize) -> Vec<LaneId> {
+    /// Move the start of a street's lanes of one direction on by `start`
+    /// and their end back by `end`, keeping `SHORTEST_LANE` of them: where
+    /// there is less, the other end gives way, if that is a joint between
+    /// two pieces (up to the joint itself, or where the street runs
+    /// straight on past it, on into the next piece, whose lanes then give
+    /// way in turn: `straight_on`), and what still does not fit is left.
+    /// The lanes moved. A cut carried into the next piece is charged to
+    /// that piece's budget in `left` (what `clear_turn_backs` lets each
+    /// end give), and never takes more than is left of it. `depth` counts
+    /// the pieces carried through.
+    #[allow(clippy::too_many_arguments)]
+    fn shift_ends(&mut self, roads: &RoadNetwork, left: &mut CutBudget, segment: SegmentId, forward: bool, start: f32, end: f32, depth: usize) -> Vec<LaneId> {
         let same_way = |l: &LaneId| matches!(self.lanes[*l as usize].kind, LaneKind::Road { forward: f, .. } if f == forward);
         let lanes: Vec<LaneId> = self.segment_lanes.get(&segment).into_iter().flatten().copied().filter(same_way).collect();
         // (They are laid level, so any one of them speaks for all.)
@@ -1041,8 +1045,12 @@ impl LaneNetwork {
                 if from + SHORTEST_LANE > most && depth < CARRY_PIECES {
                     if let Some((next, nfwd)) = self.straight_on(roads, segment, forward, last) {
                         let begins = |net: &Self| net.lanes_along(next, nfwd, p, d).map_or(f32::MAX, |(b, _)| b);
-                        let push = (from + SHORTEST_LANE + JOINT_GAP - begins(self)).max(0.0);
-                        carried = self.shift_ends_in(roads, next, nfwd, push, 0.0, depth + 1);
+                        let budget = left.get(&(next, nfwd)).map_or(0.0, |b| b[0].max(0.0));
+                        let push = (from + SHORTEST_LANE + JOINT_GAP - begins(self)).clamp(0.0, budget);
+                        if let Some(b) = left.get_mut(&(next, nfwd)) {
+                            b[0] -= push;
+                        }
+                        carried = self.shift_ends(roads, left, next, nfwd, push, 0.0, depth + 1);
                         most = most.max(begins(self) - JOINT_GAP);
                     }
                 }
@@ -1053,8 +1061,12 @@ impl LaneNetwork {
                 if to - SHORTEST_LANE < least && depth < CARRY_PIECES {
                     if let Some((prev, pfwd)) = self.straight_on(roads, segment, forward, first) {
                         let ends = |net: &Self| net.lanes_along(prev, pfwd, p, d).map_or(f32::MIN, |(_, e)| e);
-                        let cut = (ends(self) - (to - SHORTEST_LANE - JOINT_GAP)).max(0.0);
-                        carried = self.shift_ends_in(roads, prev, pfwd, 0.0, cut, depth + 1);
+                        let budget = left.get(&(prev, pfwd)).map_or(0.0, |b| b[1].max(0.0));
+                        let cut = (ends(self) - (to - SHORTEST_LANE - JOINT_GAP)).clamp(0.0, budget);
+                        if let Some(b) = left.get_mut(&(prev, pfwd)) {
+                            b[1] -= cut;
+                        }
+                        carried = self.shift_ends(roads, left, prev, pfwd, 0.0, cut, depth + 1);
                         least = least.min(ends(self) + JOINT_GAP);
                     }
                 }
