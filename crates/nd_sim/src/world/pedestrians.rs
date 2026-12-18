@@ -151,6 +151,13 @@ impl rule::Traffic for AtCrossing<'_> {
     fn driver_held_by_it(&self, secs: f32) -> bool {
         self.w.driver_held_by_crossing_for(self.cr, secs)
     }
+    fn onto_shut_track(&self) -> bool {
+        // [r40-crossing] Its line, either way over, entering a shut
+        // crossing's band (`World::rail_stop`).
+        let Some(c) = self.w.walk.crossings.get(self.cr as usize) else { return false };
+        let (Some(a), Some(b)) = (self.w.walk.nodes.get(c.a as usize), self.w.walk.nodes.get(c.b as usize)) else { return false };
+        self.w.rail_stop(a.pos, b.pos).is_some() || self.w.rail_stop(b.pos, a.pos).is_some()
+    }
 }
 
 fn cell(p: Vec2) -> (i32, i32) {
