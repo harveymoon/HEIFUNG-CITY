@@ -850,6 +850,29 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         face.bx(g, f, Concrete, 0.0, wh * 0.5, -0.3, Vec3::new(face.len, wh, 0.5), grey);
         face.bx(g, f, Glow, 0.0, wh + 0.05, -0.3, Vec3::new(face.len * 0.98, 0.08, 0.1), mul(pal.street_lamp, 0.6));
+        // [r41-civic] Razor wire in coils along the top on angled brackets
+        // (mid); the precast panels' joints and the rust run down from
+        // their fixings on the street side (near).
+        let (a, b) = (f.at2(face.at(-face.len * 0.49, -0.1), wh + 0.45), f.at2(face.at(face.len * 0.49, -0.1), wh + 0.45));
+        g.lod(Lod::Mid, |g| {
+            g.part(Rust).tube(a, b, 0.22, 6, rgba(mul(pal.rust, 0.8)));
+            let n = (face.len / 3.0).floor().max(1.0) as i32;
+            for k in 0..=n {
+                let t = -face.len * 0.49 + k as f32 * face.len * 0.98 / n as f32;
+                let (p0, p1) = (f.at2(face.at(t, -0.3), wh), f.at2(face.at(t, -0.05), wh + 0.6));
+                g.part(Matte).beam(p0, p1, 0.05, rgba(mul(pal.steel, 0.5)));
+            }
+        });
+        g.lod(Lod::Near, |g| {
+            let n = (face.len / 3.0).floor().max(1.0) as i32;
+            for k in 1..n {
+                let t = -face.len * 0.5 + k as f32 * face.len / n as f32;
+                face.decal(g, f, Matte, t, wh * 0.5, -0.05 + 0.021, 0.03, wh, mul(grey, 0.6));
+                if kit::h01(c, 0x7A1 ^ (k as u64) << 4 ^ face.len.to_bits() as u64) < 0.3 + 0.5 * c.wear {
+                    face.decal(g, f, Rust, t + 0.2, wh * 0.62, -0.05 + 0.048, 0.25, wh * 0.6, mul(pal.rust_stain, 0.55));
+                }
+            }
+        });
     }
     // Cell blocks: one, two or three slabs side by side.
     let blocks = tier_pick(c, [1, 2, 3]);
@@ -865,6 +888,14 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = floors as f32 * c.fh();
         extrude(g, f, Concrete, &b, 0.0, h, mul(grey, 1.15));
         parapet(g, c, &b, h, 0.8, 0.3, Concrete, grey);
+        // [r41-civic] Roof plant, the walls' pipes and dirt.
+        kit::roof_plant(g, c, &b, h, 0x7A2 ^ k as u64);
+        for (i, face) in c.faces(&b).into_iter().enumerate() {
+            // Not where the block stands against the perimeter wall.
+            if !face.is_front && c.reach_out(&face) > 2.5 {
+                kit::wall_services(g, c, &face, h, c.fh() * 0.6 - 0.6, mul(grey, 1.15), 0x7A3 ^ (k as u64) << 8 ^ i as u64);
+            }
+        }
         for face in c.faces(&b) {
             if face.len > 3.0 {
                 // Slit windows, barred.
@@ -872,7 +903,15 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for i in 0..n.max(1) {
                     let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n.max(1) as f32;
                     for fl in 0..floors {
-                        face.decal(g, f, Glow, t, fl as f32 * c.fh() + c.fh() * 0.6, 0.05, 0.25, 0.9, mul(pal.window_cold, 0.25 + 0.3 * c.lit_chance()));
+                        let y = fl as f32 * c.fh() + c.fh() * 0.6;
+                        face.decal(g, f, Glow, t, y, 0.05, 0.25, 0.9, mul(pal.window_cold, 0.25 + 0.3 * c.lit_chance()));
+                        // [r41-civic] Its bars and a concrete hood (near).
+                        g.lod(Lod::Near, |g| {
+                            for bx in [-0.07f32, 0.0, 0.07] {
+                                face.decal(g, f, Matte, t + bx, y, 0.071, 0.025, 0.9, CHARCOAL);
+                            }
+                            face.bx(g, f, Concrete, t, y + 0.52, 0.09, Vec3::new(0.45, 0.08, 0.18), mul(grey, 1.05));
+                        });
                     }
                 }
             }
@@ -889,9 +928,17 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Glass, inset.x, th + 0.8, inset.y, Vec3::new(2.0, 1.6, 2.0), pal.glass_dark);
         f.bx(g, Metal, inset.x, th + 1.7, inset.y, Vec3::new(2.4, 0.2, 2.4), mul(pal.steel, 0.7));
         f.bx(g, Glow, inset.x, th + 0.9, inset.y, Vec3::new(2.05, 0.15, 2.05), mul(pal.street_lamp, 1.2));
+        // [r41-civic] A ladder up the tower's side and a searchlight (near).
+        g.lod(Lod::Near, |g| {
+            for r in 0..((th / 0.3) as i32) {
+                f.bx(g, Matte, inset.x + 0.86, 0.2 + r as f32 * 0.3, inset.y, Vec3::new(0.04, 0.04, 0.45), CHARCOAL);
+            }
+            f.bx(g, Metal, inset.x, th + 1.95, inset.y, Vec3::new(0.5, 0.3, 0.5), mul(pal.steel, 0.6));
+        });
     }
     let front = c.front_face(&wall);
     f.bx(g, Metal, front.at(0.0, -0.3).x, 2.0, front.at(0.0, -0.3).y, Vec3::new(4.0, 4.0, 0.6), mul(pal.steel, 0.5));
     sign(g, c, &front, wh + 1.0, 6.0, mul(pal.window_cold, 0.6), "CITY JAIL");
+    kit::oil_stains(g, c, &wall, 0.03, 8, 0x7A4);
     floodlight(g, c, poly_center(&c.poly) + Vec2::new(0.0, d * 0.3), wh + 3.0);
 }

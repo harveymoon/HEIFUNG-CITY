@@ -395,8 +395,11 @@ pub fn bunker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         searchlight(g, c, toward(*p, bc, 1.0), h);
     }
     antenna_mast(g, c, bc, h, rng.random_range(10.0..18.0));
+    // [r41-civic] Its plant on the roof; the yard's stains.
+    kit::roof_plant(g, c, &body, h, 0xB0C);
     let yard = offset_poly(&c.lot_poly, 0.4);
     fence_lot(g, c, &yard, 3.0, true);
+    kit::oil_stains(g, c, &yard, 0.03, 6, 0xB0D);
     for k in 0..((front.len / 4.0) as i32).max(1) {
         let t = -front.len * 0.45 + k as f32 * 4.0 + 1.5;
         barrier(g, c, &front, t, 3.0, 3.0);
@@ -437,6 +440,8 @@ pub fn civic_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 continue;
             }
             windows(g, c, rng, &face, y, 1, fh, &spec);
+            // [r41-civic] Mullions and the streaks under the sills.
+            kit::window_grain(g, c, &face, y, 1, fh, &spec, 0x70E ^ (k as u64) << 8 ^ face.len.to_bits() as u64);
             // Fins every couple of windows.
             let fins = ((face.len / 4.8) as i32).max(1);
             for i in 0..=fins {
