@@ -100,7 +100,83 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         roof_board(g, c, &mut d, &front, h, &mut words);
         parapet_bare(g, c, &cell, h, 0.6, 0.18, Panel, mul(wall, 0.8));
         hk::roof_clutter(g, c, &mut d, &cell, h, 0.6);
+        venue_dress(g, c, &cell, &front, floors, fh, i as u64);
         let _ = rng;
+    }
+}
+
+/// [r41-districts] What a real zakkyo building has round its signs: a slab
+/// edge at every floor and mullions in the glass (the front), AC
+/// condensers stacked up the side walls on brackets with their pipes, a few
+/// small side windows with grilles, a steel fire stair down the back, and
+/// grime. From the tower's own stream (the signs' `d` runs as before).
+fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i32, fh: f32, i: u64) {
+    let f = &c.frame;
+    let mut r = nd_sim::rng_for(c.seed ^ (i + 1).wrapping_mul(0x9E37), 0x41_A6);
+    let slab = mul([0.32, 0.3, 0.29], 1.0 - 0.3 * c.wear);
+    g.lod(Lod::Mid, |g| {
+        for k in 1..=floors {
+            front.bx(g, f, Concrete, 0.0, k as f32 * fh - 0.09, 0.07, Vec3::new(front.len - 0.02, 0.18, 0.14), slab);
+        }
+    });
+    let gw = front.len - 0.6;
+    let n = (gw / 1.3).floor() as i32;
+    g.lod(Lod::Near, |g| {
+        for k in 0..floors {
+            let y = k as f32 * fh + fh * 0.42;
+            for j in 1..n {
+                let t = -gw * 0.5 + j as f32 * gw / n as f32;
+                front.decal(g, f, Matte, t, y, 0.052, 0.06, fh * 0.5, [0.08, 0.07, 0.07]);
+            }
+            front.decal(g, f, Matte, 0.0, y + fh * 0.25 - 0.03, 0.052, gw, 0.06, [0.08, 0.07, 0.07]);
+        }
+    });
+    for side in c.faces(cell).into_iter().filter(|s| !s.is_front && s.len > 3.0) {
+        let back = side.out.y > 0.5;
+        if back {
+            if floors > 2 && c.reach_out(&side) > 1.6 && [-2.3f32, 2.3].iter().all(|&dt| c.inside_local(side.at(side.len * 0.2 + dt, 1.3))) {
+                fire_escape(g, c, &mut r, &side, side.len * 0.2, 0.0, floors, fh);
+            }
+            hk::pipe_run(g, c, &mut r, &side, -side.len * 0.35, 0.0, floors as f32 * fh, fh, 2);
+        } else {
+            // Condensers stacked up the side, one or two a floor.
+            let tt = side.len * r.random_range(-0.3..0.3);
+            g.lod(Lod::Near, |g| {
+                for k in 1..floors {
+                    if !coin(&mut r, 0.7) {
+                        continue;
+                    }
+                    let y = k as f32 * fh + 0.5;
+                    let col = mul([0.78, 0.77, 0.72], 1.0 - 0.35 * c.wear);
+                    hk::wall_box(g, c, Metal, &side, tt, y, 0.05, Vec3::new(0.8, 0.55, 0.32), col);
+                    side.decal(g, f, Matte, tt + 0.1, y, 0.385, 0.42, 0.4, DARK);
+                    for s in [-0.3f32, 0.3] {
+                        side.bx(g, f, Matte, tt + s, y - 0.3, 0.2, Vec3::new(0.035, 0.035, 0.4), mul(c.palette.steel, 0.4));
+                    }
+                }
+                // Their pipes in one trunk down to the street.
+                side.bx(g, f, Metal, tt - 0.55, floors as f32 * fh * 0.5, 0.08, Vec3::new(0.16, floors as f32 * fh, 0.12), [0.7, 0.7, 0.68]);
+            });
+            // A small window a floor with a grille, some lit.
+            for k in 1..floors {
+                if !coin(&mut r, 0.45) {
+                    continue;
+                }
+                let t = side.len * r.random_range(-0.35..0.35);
+                if (t - tt).abs() < 1.3 {
+                    continue;
+                }
+                let y = k as f32 * fh + fh * 0.55;
+                let pane = if coin(&mut r, c.lit_chance()) { Pane::Lit(mul(WARM[r.random_range(0..WARM.len())], 0.55)) } else { Pane::Dark };
+                side.glaze(g, c, t, y, 0.04, 0.7, 0.8, pane);
+                g.lod(Lod::Near, |g| {
+                    for b in [-0.2f32, 0.0, 0.2] {
+                        side.bx(g, f, Matte, t + b, y, 0.08, Vec3::new(0.025, 0.85, 0.025), CHARCOAL);
+                    }
+                });
+            }
+        }
+        grime(g, c, &mut r, &side, 0.0, floors as f32 * fh, 1.5);
     }
 }
 
@@ -226,10 +302,28 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let lit = d.random_bool(c.lit_chance() as f64);
                 let pane = if lit { Pane::Lit(mul([1.0, 0.62, 0.3], d.random_range(0.5..0.9))) } else { Pane::Dark };
                 front.glaze(g, c, t, y, 0.04, 1.1, 1.3, pane);
+                // [r41-districts] Set into the wall with a sill, the frames
+                // a different paint flat by flat.
+                let fc = [[0.82, 0.8, 0.74], [0.2, 0.16, 0.14], [0.45, 0.12, 0.1]][(nd_sim::hash::mix(c.seed, (k * 16 + j) as u64) % 3) as usize];
+                set_in(g, c, &front, t, y, 1.1, 1.3, 0.08, fc, mul(col, 1.15));
                 if d.random_bool(0.4) {
                     g.lod(Lod::Mid, |g| {
                         front.bx(g, f, Concrete, t, y - 0.75, 0.45, Vec3::new(1.6, 0.12, 0.9), mul(col, 0.8));
-                        front.bx(g, f, Metal, t, y - 0.25, 0.88, Vec3::new(1.6, 0.9, 0.04), [0.12, 0.1, 0.1]);
+                        // [r41-districts] A railing of bars, not a sheet: a top
+                        // rail, posts and balusters.
+                        let rail = [0.12, 0.1, 0.1];
+                        front.bx(g, f, Metal, t, y + 0.25, 0.86, Vec3::new(1.6, 0.05, 0.05), rail);
+                        front.bx(g, f, Metal, t, y - 0.6, 0.86, Vec3::new(1.6, 0.04, 0.04), rail);
+                        for b in 0..7 {
+                            front.bx(g, f, Metal, t - 0.75 + b as f32 * 0.25, y - 0.17, 0.86, Vec3::new(0.025, 0.85, 0.025), rail);
+                        }
+                        // The returns to the wall: a top rail and two balusters a side.
+                        for e in [-0.78f32, 0.78] {
+                            front.bx(g, f, Metal, t + e, y + 0.25, 0.45, Vec3::new(0.03, 0.03, 0.84), rail);
+                            for dd in [0.2f32, 0.5] {
+                                front.bx(g, f, Metal, t + e, y - 0.17, dd, Vec3::new(0.025, 0.85, 0.025), rail);
+                            }
+                        }
                     });
                 }
             }
@@ -242,6 +336,20 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         for side in c.faces(&cell).into_iter().filter(|s| !s.is_front && s.len > 3.0) {
             grime(g, c, rng, &side, 0.0, h, 1.0);
+        }
+        // [r41-districts] A downpipe at each front corner, a rust run where
+        // it leaks, and the bar's extract duct up the side.
+        let mut r = nd_sim::rng_for(c.seed ^ (i as u64 + 1), 0x41_BF);
+        g.lod(Lod::Mid, |g| {
+            for e in [-1.0f32, 1.0] {
+                front.bx(g, f, Metal, e * (front.len * 0.5 - 0.15), h * 0.5, 0.08, Vec3::new(0.12, h, 0.12), [0.18, 0.16, 0.15]);
+            }
+        });
+        if let Some(side) = c.faces(&cell).into_iter().find(|s| !s.is_front && s.len > 3.0 && s.out.y.abs() < 0.5 && c.reach_out(s) > 0.6) {
+            let t = side.len * r.random_range(-0.2..0.3);
+            g.lod(Lod::Mid, |g| {
+                side.bx(g, f, Metal, t, (h + 1.2) * 0.5 + 0.6, 0.3, Vec3::new(0.45, h + 0.6, 0.45), mul(c.palette.steel, 0.75 - 0.2 * c.wear));
+            });
         }
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &front, fh, fl - 1, fh, 0.15));
         parapet_bare(g, c, &cell, h, 0.7, 0.2, s, mul(col, 0.85));
