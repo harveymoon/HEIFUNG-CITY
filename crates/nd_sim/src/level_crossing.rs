@@ -472,7 +472,7 @@ fn away_from(roads: &RoadNetwork, node: NodeId, sid: SegmentId) -> Vec2 {
 }
 
 /// The track's direction at `node` (an alive rail piece there), if any.
-fn rail_dir_at(roads: &RoadNetwork, node: NodeId) -> Option<Vec2> {
+pub(crate) fn rail_dir_at(roads: &RoadNetwork, node: NodeId) -> Option<Vec2> {
     let n = roads.node(node);
     let rail = n.segments.iter().copied().find(|&s| roads.segment(s).alive && roads.segment(s).is_rail())?;
     let (a, b) = roads.segment_points(rail);

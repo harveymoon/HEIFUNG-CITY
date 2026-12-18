@@ -42,7 +42,36 @@ pub fn is_junction(roads: &RoadNetwork, n: NodeId) -> bool {
 pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
     let w = widest(roads, node);
     let usual = if roads.ring_of_node(node).is_some() && roads.ring_of_segment(seg).is_none() { w + RING_CROSSWALK_BACK } else { w + CROSSWALK_BACK };
-    usual.max(acute_setback(roads, node, seg))
+    let set = usual.max(acute_setback(roads, node, seg));
+    // [r40-crossing] Never out on a level crossing's track.
+    match clear_of_track(roads, node, seg) {
+        Some(most) => set.min(most).max(w),
+        None => set,
+    }
+}
+
+/// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk
+/// across `seg` may lie, where the piece's far end is a level crossing: its
+/// nearest corner half a metre clear of the band walkers keep off while
+/// the crossing is shut (`level_crossing::WALK_BAND`). A junction just past
+/// a crossing on the island city (the street meeting the track at an angle,
+/// the crosswalk set out past the acute corner) laid it with one end on the
+/// track: a walker stopped there by the closed crossing stood in a lorry's
+/// lane, and the lorry, the crossing and a train waited on each other for
+/// days. `None` where the far end is no level crossing.
+fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f32> {
+    let s = roads.segment(seg);
+    let far = if s.a == node { s.b } else { s.a };
+    let rail = crate::level_crossing::rail_dir_at(roads, far)?;
+    let (here, there) = (roads.node(node).pos, roads.node(far).pos);
+    let len = here.distance(there);
+    let d = (there - here) / len.max(1e-3);
+    let n = Vec2::new(-rail.y, rail.x);
+    // Its ends are on the pavements (`walk::build`), its width along the street.
+    let across = s.half_width() + SIDEWALK * 0.55;
+    let side = Vec2::new(-d.y, d.x);
+    let dn = d.dot(n).abs().max(0.2);
+    Some(len - (crate::level_crossing::WALK_BAND + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
 }
 
 /// [review] Where `seg` makes a sharp corner (under about 80 degrees) with

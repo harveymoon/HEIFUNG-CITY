@@ -302,3 +302,32 @@ fn a_body_hanging_back_over_the_track_is_in_the_box() {
     w.traffic.cars[car].s = 9.0;
     assert!(w.crossing_box_clear(&c), "all of it past: clear");
 }
+
+/// [r40-crossing] (BH40-1) No junction lays its crosswalk on the track of a
+/// level crossing just past it: every crosswalk stays out of the band
+/// walkers keep off while the crossing is shut (a walker stopped there
+/// stood in a lorry's lane). The cross street at 10 to 16 m from the track.
+#[test]
+fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
+    use crate::level_crossing::WALK_BAND;
+    for north in [10.0, 12.0, 14.0, 16.0] {
+        let (w, k, _) = town_with_junction(north);
+        let c = &w.level_crossings()[k];
+        let n = Vec2::new(-c.rail_dir.y, c.rail_dir.x);
+        let mut seen = 0;
+        for x in w.walk.crossings.iter().filter(|x| x.kind == crate::walk::CrossingKind::Junction) {
+            let (a, b) = (w.walk.nodes[x.a as usize].pos, w.walk.nodes[x.b as usize].pos);
+            if a.distance(c.pos) > 30.0 {
+                continue;
+            }
+            seen += 1;
+            // Its corners (the line, half its width either side) clear of the band.
+            let u = (b - a).normalize_or_zero();
+            let side = Vec2::new(-u.y, u.x) * crate::walk::CROSSWALK_HALF;
+            let near = [a + side, a - side, b + side, b - side].map(|p| (p - c.pos).dot(n).abs()).into_iter().fold(f32::MAX, f32::min);
+            assert!(near >= WALK_BAND, "cross street {north} m off: the crosswalk {a:?}-{b:?} is {near:.1} m from the track, inside the band ({WALK_BAND} m)");
+            assert!(c.entry(a, b).is_none() && c.entry(b, a).is_none(), "cross street {north} m off: the crosswalk crosses the band");
+        }
+        assert!(seen > 0, "the junction's crosswalk across the arm to the crossing");
+    }
+}
