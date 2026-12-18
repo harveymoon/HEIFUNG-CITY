@@ -110,12 +110,39 @@ fn main() {
         let mut trip: HashMap<nd_sim::air::DroneId, (f32, u64, u32, f32)> = HashMap::new();
         let mut drone_was: HashMap<nd_sim::air::DroneId, (bool, Job, u32)> = w.air.drones.iter().map(|(id, d)| (id, (d.grounded, d.job, d.flights_total))).collect();
         let mut times = Vec::new();
+        // Trains: when each was first seen, its kind and way; how long each ran; the longest a freight train waited out of town.
+        let mut seen_trains: HashMap<nd_sim::rail::TrainId, (u64, bool, bool)> = HashMap::new();
+        let mut ran: Vec<(bool, bool, u64)> = Vec::new();
+        let mut freight_wait_max = 0u64;
+        let (mut p0, mut f0) = (w.rail.stats.passenger_trains_today, w.rail.stats.freight_trains_today);
+        let (mut ptrains, mut ftrains) = (0u32, 0u32);
         let mut set_down: Vec<(CitizenId, u64)> = Vec::new();
+        // What each person was doing before they set off on the trip they are on.
+        let mut before: HashMap<CitizenId, (String, Vec2)> = HashMap::new();
+        let mut doing: HashMap<CitizenId, (&'static str, Vec2, Option<Vec2>)> = HashMap::new();
         for _ in 0..hours * 60 {
             let t0 = Instant::now();
             w.tick(&mut *minds);
             times.push(t0.elapsed().as_secs_f64() * 1e3);
             w.drain_events();
+            let tick = w.clock.tick;
+            for (tid, t) in w.rail.trains.iter() {
+                seen_trains.entry(tid).or_insert((tick, t.kind == nd_sim::rail::TrainKind::Freight, t.westbound));
+            }
+            seen_trains.retain(|tid, (t0, fr, west)| {
+                let alive = w.rail.trains.contains_key(*tid);
+                if !alive {
+                    ran.push((*fr, *west, tick - *t0));
+                }
+                alive
+            });
+            if let Some(f) = w.rail.freight_waiting {
+                freight_wait_max = freight_wait_max.max(tick - f);
+            }
+            let (p1, f1) = (w.rail.stats.passenger_trains_today, w.rail.stats.freight_trains_today);
+            ptrains += p1.saturating_sub(p0);
+            ftrains += f1.saturating_sub(f0);
+            (p0, f0) = (p1, f1);
             for (id, d) in w.air.drones.iter() {
                 let (g, job, ft) = drone_was.get(&id).copied().unwrap_or((d.grounded, d.job, d.flights_total));
                 flights += d.flights_total.saturating_sub(ft) as u64;
@@ -164,6 +191,14 @@ fn main() {
             let mut now_still = HashMap::new();
             let mut on_train = HashSet::new();
             for (id, c) in w.citizens.iter() {
+                let first = if let Activity::Traveling { path, .. } = &c.activity { path.first().copied() } else { None };
+                let now = (c.activity.label(), c.pos, first);
+                if let Some(was) = doing.get(&id) {
+                    if was.2 != now.2 {
+                        before.insert(id, (format!("{} to_car {}", was.0, c.to_car.is_some()), was.1));
+                    }
+                }
+                doing.insert(id, now);
                 if matches!(c.activity, Activity::OnTrain { .. }) {
                     on_train.insert(id);
                     train_riders.insert(id);
@@ -193,7 +228,7 @@ fn main() {
                     let was = if loaded.get(&id) == Some(path) { "trip from before the save" } else { "new trip" };
                     let off = -w.landscape.water_distance(p);
                     let far = if off > 15.0 { "over 15 m out" } else { "near the bank" };
-                    add(&mut t, format!("WATER {k} {was} {far}"), id, p, format!("{} ({:.0},{:.0}) {off:.0} m out, {purpose:?} leg {idx}/{} to {:?} path {:?} mode {:?}", w.clock.format_hhmm(), p.x, p.y, path.len(), path.get(*idx), path.iter().take(4).map(|q| (q.x as i32, q.y as i32)).collect::<Vec<_>>(), c.mode));
+                    add(&mut t, format!("WATER {k} {was} {far}"), id, p, format!("{} ({:.0},{:.0}) {off:.0} m out, {purpose:?} leg {idx}/{} to {:?} path {:?} mode {:?} before {:?}", w.clock.format_hhmm(), p.x, p.y, path.len(), path.get(*idx), path.iter().take(4).map(|q| (q.x as i32, q.y as i32)).collect::<Vec<_>>(), c.mode, before.get(&id)));
                 }
                 let g = w.ground_height(p);
                 let Some(zw) = w.walker_way_height(c, p) else { continue };
@@ -239,7 +274,17 @@ fn main() {
             times[(n - 1) * 95 / 100],
             times[n - 1]
         );
-        println!("  TRAIN riders {} people, {boardings} boardings", train_riders.len());
+        println!("  TRAIN riders {} people, {boardings} boardings; trains run: passenger {ptrains}, freight {ftrains}; longest a freight train waited {freight_wait_max} ticks; fares {:.0}", train_riders.len(), w.rail.stats.fares_today);
+        for (fr, west) in [(false, false), (false, true), (true, false)] {
+            let v: Vec<u64> = ran.iter().filter(|r| r.0 == fr && r.1 == west).map(|r| r.2).collect();
+            if !v.is_empty() {
+                println!("    {} {}: {} finished, ticks on the line mean {:.0} max {}", if fr { "freight" } else { "passenger" }, if west { "westbound" } else { "eastbound" }, v.len(), v.iter().sum::<u64>() as f64 / v.len() as f64, v.iter().max().unwrap());
+            }
+        }
+        for (tid, (t0, fr, west)) in &seen_trains {
+            let t = &w.rail.trains[*tid];
+            println!("    still on the line: {} {} since {} ticks, s {:.0}/{:.0} held {} state {:?}", if *fr { "freight" } else { "passenger" }, if *west { "westbound" } else { "eastbound" }, w.clock.tick - t0, t.s, t.total(), t.held, w.rail.state(*tid));
+        }
         println!("  DRONES flights {flights}, forced landings {forced} (with a rider {forced_rider}, set down on water {forced_wet}), ticks holding with a rider {held_rider} ");
         for f in &forced_at {
             println!("      {f}");
