@@ -1150,3 +1150,32 @@ meter Near, condenser Mid).
 
 Triangles per kind and band: the ignored test `home_triangles` in
 `house_kit_tests.rs` (`cargo test -p nd_procgen --lib home_triangles -- --ignored --nocapture`).
+
+### Second pass [r41-homes]
+
+More helpers in `kit/dress.rs`: `gradient3` (a fading quad from any top
+point, along any wall), `taper_streak` (a streak narrowing to 3 cm at its
+foot: rust off a container door, rain off a porthole) and `streak_colors`
+(dark and wall tones for a streak at a strength). `block_weather` now keeps
+its wall dishes clear of every window (both sides of a face are tried).
+`kit/domes.rs` exposes `porthole_angles` so other code can find the porthole
+columns a drum skips.
+
+| Kind | What it draws | Band |
+|---|---|---|
+| capsule homes (`capsule.rs`) | gutter ring and downpipes on ground drums, streaks under portholes and rims | Mid / Near |
+|  | door lamp (glows at night), number plate, mat, bins; mailbox at the street | Mid / Near |
+|  | garage portal with roller door, light and oil stain (dome house) | Mid / Near |
+|  | lift frames, tube ribs, deck rails (top rail Mid, glass and posts Near), downlights under rims | Mid / Near |
+|  | crown walk round tall pills, porthole AC units, lobby bins and bikes, deck planters | Mid / Near |
+| Crystal (`residential.rs`) | floor slab bands (Mid) and mullions (Near) on every shard; podium weather, coping, chillers | Mid / Near |
+| GardenTower | terrace mullions, rails, troughs, glass fins, soffit lights, condensers, tables; roof pool on the roof | Mid / Near |
+| Stacks (`stacks.rs`) | rust streaks and feet, dirt bands, door bulbs, meters, pallet steps, gas bottles, roof tanks or solar | Mid / Near |
+| FusedBlock (`walled.rs`) | dirt, streaks and patches on outer walls; roof huts with tin roofs, lit doors, tires | Mid / Near |
+| MegaBlock (`megablock.rs`) | streaks under tower sections; a podium park walk, benches (`props::bench_on`) and lamps | Mid / Near |
+| Campground (`camping.rs`) | hut door, frame, step, firewood, notice board; sign roof and letters; washroom doors, tap, sink, vent, downpipe; gate bins | Mid / Near |
+| cattle farm (`rural.rs`) | farmhouse mailbox at the road, propane tank, woodpile lean-to | Mid / Near |
+
+New library prop: `props::bench_on(g, w, y, yaw, wood, metal, broken)`, a
+bench standing on a deck `y` up (Near). The balcony slab's posts are drawn
+as four sides only (`post_sides`), 8 triangles instead of 12.
