@@ -634,7 +634,13 @@ impl World {
             // box bound out of town is sent again with the day's).
             if let Some(to) = j.take_to.filter(|b| full && self.buildings.contains_key(*b)) {
                 if !left.is_empty() && !self.haul_boxes(d, to, &left) {
-                    for id in left {
+                    // [r40-parking] No truck to be had: a box with goods
+                    // still goes on to its buyer (`haul_from_depot`, as the
+                    // rest of a load does); it went back to storage full and
+                    // the buyer never got it. An empty one lands as before.
+                    let (loaded, empty): (Vec<BoxId>, Vec<BoxId>) = left.into_iter().partition(|id| self.containers.boxes.get(*id).is_some_and(|r| r.goods.is_some()));
+                    self.haul_from_depot(d, to, loaded);
+                    for id in empty {
                         self.box_lands(id, to);
                     }
                 }
