@@ -11,7 +11,7 @@
 use super::kit::*;
 use super::parts::*;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::zoning::point_in_polygon;
 use nd_sim::Tier;
@@ -197,12 +197,15 @@ pub fn shacks(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             extrude(g, f, roof.0, &lid, h, h + 0.12, roof.1);
             let front = c.front_face(&p);
             front.decal(g, f, Matte, 0.0, 0.95, 0.03, 0.85, 1.85, CHARCOAL);
-            if rng.random_bool(0.6) {
+            let win = rng.random_bool(0.6);
+            if win {
                 front.glaze(g, c, front.len * 0.28, 1.4, 0.03, 0.6, 0.5, Pane::Dark);
             }
-            if rng.random_bool(0.3) {
+            let tarp = rng.random_bool(0.3);
+            if tarp {
                 f.bx(g, Tarp, poly_center(&p).x, h + 0.2, poly_center(&p).y, Vec3::new(1.2, 0.05, 1.0), pick(rng, &pal.tarp_colors));
             }
+            shack_dress(g, c, &p, h, (s, col), roof, !tarp, win);
             spots.push(poly_center(&p));
         }
     }
@@ -220,6 +223,97 @@ pub fn shacks(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         scrap_pile(g, c, rng, p, 1.6, 1.2);
     }
     weeds(g, c, rng, &yard_poly, 6);
+}
+
+/// [r41-homes] A shack's grain: a door leaf of ply or tin over the dark
+/// opening with a hasp, bars and a frame on the window, the tin roof's
+/// ribs, stones and a tire holding it down, a patch of other sheet nailed
+/// over a wall, dirt up the walls, and a bucket, a gas bottle or a plastic
+/// chair by the door. By a hash of the shack's place (the layout keeps
+/// its draws). `lid_free`: no tarp over the roof's middle.
+#[allow(clippy::too_many_arguments)]
+fn shack_dress(g: &mut Geometry, c: &Ctx, p: &[Vec2], h: f32, wall: (crate::surface::Surface, [f32; 3]), roof: (crate::surface::Surface, [f32; 3]), lid_free: bool, win: bool) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let cen = poly_center(p);
+    let k = |n: u64| spot01(c, 0x5AC0 + n, cen, 0);
+    let front = c.front_face(p);
+    for face in c.faces(p) {
+        dirt_band(g, c, &face, wall.0, wall.1, 0.0, 0.0, 0.9);
+    }
+    // The door leaf, a hand smaller than the opening, and its hasp.
+    let leaf = if k(1) < 0.5 { (Wood, mul(pal.plywood, 0.8)) } else { (Rust, mul(pal.rust, 0.9)) };
+    g.lod(Lod::Mid, |g| front.decal(g, f, leaf.0, 0.05, 0.93, 0.0335, 0.74, 1.78, leaf.1));
+    g.lod(Lod::Near, |g| {
+        front.bx(g, f, Metal, 0.34, 1.0, 0.05, Vec3::new(0.1, 0.05, 0.04), CHARCOAL);
+        if win {
+            // Bars over the window and a timber frame round it.
+            let t = front.len * 0.28;
+            front.decal(g, f, Wood, t, 1.4, 0.0227, 0.72, 0.62, mul(pal.wood, 0.7));
+            for i in 0..4 {
+                front.bx(g, f, Metal, t - 0.24 + i as f32 * 0.16, 1.4, 0.06, Vec3::new(0.025, 0.56, 0.025), CHARCOAL);
+            }
+        }
+    });
+    // A patch of other sheet nailed over one side.
+    if let Some(side) = c.faces(p).into_iter().find(|x| !x.is_front && x.len > 2.0) {
+        let (ps, pc) = if wall.0 == Rust { (Wood, mul(pal.plywood, 0.7)) } else { (Rust, mul(pal.rust, 1.05)) };
+        let t = (k(2) - 0.5) * (side.len - 1.4);
+        g.lod(Lod::Mid, |g| side.decal(g, f, ps, t, 0.4 + 0.9 * k(3), 0.0241, 1.0, 0.8 + 0.5 * k(4), pc));
+    }
+    // The roof: ribs across the tin, and what holds it down.
+    let lid = offset_poly(p, -0.3);
+    if lid.len() != 4 {
+        return;
+    }
+    let top = h + 0.12;
+    // A point on the lid by its two fractions (along its first edge, across).
+    let on = |s: f32, t: f32| lid[0].lerp(lid[1], s).lerp(lid[3].lerp(lid[2], s), t);
+    if roof.0 == Rust {
+        g.lod(Lod::Near, |g| {
+            let n = (lid[0].distance(lid[1]) / 0.3) as i32;
+            let m = g.part(Rust);
+            for i in 1..n {
+                let s = i as f32 / n as f32;
+                let (a, b) = (on(s, 0.01), on(s, 0.99));
+                m.beam(f.at2(a, top + 0.018), f.at2(b, top + 0.018), 0.04, rgba(mul(roof.1, 0.75)));
+            }
+        });
+    }
+    g.lod(Lod::Near, |g| {
+        for i in 0..3u64 {
+            let q = on(0.2 + 0.6 * spot01(c, 0x5AD0, cen, i), 0.2 + 0.6 * spot01(c, 0x5AD1, cen, i));
+            if !lid_free && q.distance(cen) < 0.8 {
+                continue;
+            }
+            if i == 0 && k(5) < 0.5 {
+                // An old tire.
+                g.part(Matte).cylinder_capped(f.to_world(q.x, q.y), 0.33, 0.33, top, top + 0.2, 10, false, true, rgba(DARK));
+            } else {
+                rock_world(g, &mut nd_sim::rng_for(c.seed ^ (spot01(c, 0x5AD4, cen, i) * 1.0e6) as u64, 0x5AD2), f.to_world(q.x, q.y), top, 0.16 + 0.08 * spot01(c, 0x5AD3, cen, i), mul(pal.stone, 0.8));
+            }
+        }
+    });
+    // By the door: a bucket, a gas bottle or a plastic chair.
+    let q = front.at(-0.9, 0.5);
+    if c.inside_local(q) {
+        let w = f.to_world(q.x, q.y);
+        g.lod(Lod::Near, |g| match (k(6) * 3.0) as i32 {
+            0 => g.part(Matte).cylinder_capped(w, 0.14, 0.17, 0.0, 0.32, 8, false, true, rgba([0.16, 0.3, 0.5])),
+            1 => {
+                g.part(Metal).cylinder_capped(w, 0.16, 0.16, 0.0, 0.58, 8, false, true, rgba([0.62, 0.22, 0.12]));
+                g.part(Metal).cylinder_capped(w, 0.05, 0.05, 0.58, 0.68, 6, false, true, rgba([0.5, 0.5, 0.5]));
+            }
+            _ => {
+                let col = [[0.75, 0.74, 0.7], [0.18, 0.3, 0.2], [0.55, 0.2, 0.12]][(k(7) * 3.0) as usize % 3];
+                front.bx(g, f, Matte, -0.9, 0.44, 0.5, Vec3::new(0.46, 0.04, 0.44), col);
+                front.bx(g, f, Matte, -0.9, 0.7, 0.71, Vec3::new(0.46, 0.5, 0.04), col);
+                for (dt, dd) in [(-0.2f32, 0.3f32), (0.2, 0.3), (-0.2, 0.7), (0.2, 0.7)] {
+                    front.bx(g, f, Matte, -0.9 + dt, 0.21, dd, Vec3::new(0.035, 0.42, 0.035), col);
+                }
+            }
+        });
+    }
 }
 
 // ── trailer park ─────────────────────────────────────────────────────────────
@@ -251,16 +345,21 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
             let col = pastel[rng.random_range(0..pastel.len())];
             let col = mul(col, 1.0 - 0.3 * c.wear);
-            extrude(g, f, Metal, &body, 0.5, 0.75, mul(col, 0.5));
+            // [r41-homes] The skirting closes the gap under the floor down
+            // to the ground (it stood on air from 0.5 m).
+            let skirt_col = if spot01(c, 0x7A11, Vec2::new(cu, cv), 0) < 0.5 { mul(col, 0.5) } else { mix(mul(WHITE, 0.75), GRAVEL, 0.3 * c.wear) };
+            extrude(g, f, Panel, &offset_poly(&body, 0.06), 0.0, 0.74, skirt_col);
             extrude(g, f, Panel, &body, 0.75, 3.1, col);
             extrude(g, f, Metal, &offset_poly(&body, -0.08), 3.1, 3.25, mul(WHITE, 0.8));
             let center = poly_center(&body);
-            // Porch deck on the lane side.
+            // Porch deck on the lane side, a step under the door.
             let porch_u = center.x - side * (body[0].distance(body[1]) * 0.5 + 1.2);
             let porch = rect(porch_u, center.y, 1.1, 1.0);
-            if poly_inside(c, &porch) {
-                extrude(g, f, Wood, &porch, 0.0, 0.45, pal.wood);
+            let deck = poly_inside(c, &porch);
+            if deck {
+                extrude(g, f, Wood, &porch, 0.0, 0.58, pal.wood);
             }
+            trailer_dress(g, c, &body, side, col, skirt_col, deck);
             for face in c.faces(&body) {
                 if face.len > 4.0 {
                     let n = (face.len / 2.6) as i32;
@@ -293,6 +392,184 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
 }
 
+/// [r41-homes] A mobile home's grain: the trim stripe and the ribs of
+/// its metal siding, framed windows with awnings over some, a window AC
+/// on a few, the door on the lane end over its deck (rails and a step),
+/// roof vents and on some a rooftop AC, the utility post and its cable,
+/// a bin by the lane, dirt up the skirting and rust run off the roof's
+/// edge. By hashes of the body's place: the park's layout keeps its draws.
+fn trailer_dress(g: &mut Geometry, c: &Ctx, body: &[Vec2], side: f32, col: [f32; 3], skirt: [f32; 3], deck: bool) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let cen = poly_center(body);
+    let h = |k: u64| spot01(c, 0x7A00 + k, cen, 0);
+    let accent = [[0.36, 0.20, 0.14], [0.16, 0.24, 0.34], [0.22, 0.30, 0.20], [0.40, 0.36, 0.30]][(h(1) * 4.0) as usize % 4];
+    let alu = mix([0.72, 0.73, 0.74], [0.45, 0.44, 0.42], c.wear);
+    for face in c.faces(body) {
+        dirt_band(g, c, &face, Panel, skirt, 0.0, -0.06, 0.72);
+        if face.len > 4.0 {
+            // The long sides: the stripe, the ribs, framed windows.
+            g.lod(Lod::Mid, |g| face.decal(g, f, Matte, 0.0, 2.62, 0.0123, face.len - 0.1, 0.16, mul(accent, 1.0 - 0.3 * c.wear)));
+            g.lod(Lod::Near, |g| {
+                let n = (face.len / 0.6) as i32;
+                for i in 1..n {
+                    let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                    face.decal(g, f, Panel, t, 1.88, 0.0071, 0.03, 2.2, mul(col, 0.86));
+                }
+            });
+            coping_streaks(g, c, &face, Panel, col, 3.08, 0.8);
+            let n = (face.len / 2.6) as i32;
+            for i in 0..n {
+                let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32;
+                g.lod(Lod::Near, |g| face.decal(g, f, Metal, t, 1.9, 0.0251, 1.02, 0.82, alu));
+                let r = spot01(c, 0x7A20, face.at(t, 0.0), 0);
+                if r < 0.35 {
+                    // An aluminum awning over the window.
+                    g.lod(Lod::Mid, |g| {
+                        face.bx(g, f, Metal, t, 2.42, 0.3, Vec3::new(1.2, 0.05, 0.56), mix(WHITE, accent, 0.3));
+                        face.bx(g, f, Metal, t, 2.32, 0.57, Vec3::new(1.2, 0.18, 0.03), mix(WHITE, accent, 0.5));
+                    });
+                } else if r > 0.82 {
+                    ac_unit(g, c, &face, t, 1.2, 0.2);
+                }
+            }
+        } else if face.out.x * side < -0.5 {
+            // The lane end: the door over the deck and its light.
+            let y0 = 0.75;
+            g.lod(Lod::Mid, |g| {
+                face.decal(g, f, Panel, 0.0, y0 + 0.98, 0.0285, 0.95, 2.0, mul(WHITE, 0.72));
+                face.decal(g, f, Panel, 0.0, y0 + 0.97, 0.0335, 0.82, 1.9, mix(WHITE, accent, 0.25));
+            });
+            g.lod(Lod::Near, |g| {
+                face.decal(g, f, Glass, 0.0, y0 + 1.5, 0.0352, 0.5, 0.45, pal.glass_dark);
+                face.bx(g, f, Metal, 0.3, y0 + 0.95, 0.06, Vec3::new(0.05, 0.05, 0.06), [0.7, 0.62, 0.36]);
+            });
+            face.bx(g, f, Glow, 0.7, y0 + 2.05, 0.06, Vec3::new(0.14, 0.18, 0.08), mul(pal.lamp, 0.7));
+            if deck {
+                g.lod(Lod::Near, |g| {
+                    // Rails along the deck's two sides, and a step off it.
+                    for s in [-1.0f32, 1.0] {
+                        let e = super::Face::from_edge(face.at(s * 1.0, 0.1), face.at(s * 1.0, 2.25));
+                        e.bx(g, f, Wood, 0.0, 1.05, 0.0, Vec3::new(e.len, 0.06, 0.06), mul(pal.wood, 0.9));
+                        for k in 0..3 {
+                            e.bx(g, f, Wood, -e.len * 0.5 + 0.05 + k as f32 * (e.len - 0.1) * 0.5, 0.82, 0.0, Vec3::new(0.07, 0.48, 0.07), mul(pal.wood, 0.85));
+                        }
+                    }
+                    face.bx(g, f, Wood, 0.0, 0.14, 2.45, Vec3::new(0.9, 0.28, 0.4), mul(pal.wood, 0.8));
+                });
+            }
+            // The utility post off the corner, its meter and the cable in.
+            let pp = face.at(-1.7, 0.6);
+            if c.inside_local(pp) {
+                g.lod(Lod::Near, |g| {
+                    f.bx(g, Wood, pp.x, 0.75, pp.y, Vec3::new(0.12, 1.5, 0.12), mul(pal.wood, 0.7));
+                    f.bx(g, Metal, pp.x, 1.2, pp.y, Vec3::new(0.26, 0.36, 0.16), mul(alu, 0.9));
+                    let a = f.at2(pp, 1.45);
+                    let b = f.at2(face.at(-1.2, 0.0), 0.7);
+                    g.part(Matte).wire(a, b, 0.15, 0.02, rgba(DARK));
+                });
+            }
+            let bp = face.at(1.6, 0.9);
+            if c.inside_local(bp) && h(3) < 0.7 {
+                let bw = f.to_world(bp.x, bp.y);
+                crate::props::wheelie_bin(g, bw, f.yaw() + face.yaw(), [[0.1, 0.2, 0.12], [0.13, 0.13, 0.14], [0.1, 0.16, 0.34]][(h(4) * 3.0) as usize % 3], c.wear);
+            }
+        }
+    }
+    // The roof: vents, and on some an air conditioner.
+    let r = R::of(body);
+    let along = if r.w() > r.d() { Vec2::X } else { Vec2::Y };
+    let half = r.w().max(r.d()) * 0.5;
+    g.lod(Lod::Near, |g| {
+        for k in [-0.55f32, 0.3] {
+            let p = cen + along * half * k;
+            g.part(Metal).cylinder_capped(f.to_world(p.x, p.y), 0.07, 0.07, 3.2, 3.45, 8, false, true, rgba(alu));
+        }
+    });
+    if h(5) < 0.35 {
+        let p = cen + along * half * 0.05;
+        g.lod(Lod::Mid, |g| f.bx(g, Metal, p.x, 3.25 + 0.17, p.y, Vec3::new(0.9, 0.34, 0.75), mul(WHITE, 0.72 - 0.2 * c.wear)));
+    }
+}
+
+/// [r41-homes] The flat of a ten-sided hut wall (`ngon(.., 10, 0.0)`)
+/// round `p` nearest the direction `dir`, as a face `half` either side of
+/// its middle.
+fn hut_flat(p: Vec2, r: f32, dir: Vec2, half: f32) -> super::Face {
+    let step = std::f32::consts::TAU / 10.0;
+    let a = ((dir.y.atan2(dir.x) - step * 0.5) / step).round() * step + step * 0.5;
+    let n = Vec2::new(a.cos(), a.sin());
+    let q = p + n * r * (step * 0.5).cos();
+    super::Face::new(q - n.perp() * half, q + n.perp() * half, n)
+}
+
+/// [r41-homes] A round hut's grain: a mud plinth round its foot, dirt up
+/// the wall, the thatch's ragged eave and the binding at its peak, a
+/// timber door frame and a plank door ajar, two small window holes, a
+/// stack of firewood against the back wall and a water pot by the door.
+/// By a hash of the hut's place (the village keeps its draws).
+fn hut_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, door: &super::Face, wall: (crate::surface::Surface, [f32; 3]), thatch: [f32; 3]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let h = |k: u64| spot01(c, 0x4A70 + k, p, 0);
+    let mud = mix(wall.1, [0.30, 0.24, 0.17], 0.55);
+    // The plinth: a low ring of packed mud a hand proud of the wall.
+    extrude(g, f, Dirt, &ngon(p.x, p.y, r + 0.12, 10, 0.0), 0.0, 0.32, mul(mud, 0.9));
+    g.lod(Lod::Mid, |g| {
+        // The thatch's eave: a ragged, darker fringe under the cone's foot,
+        // and the binding knot at the peak.
+        loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.56, 10, 0.17), &ngon(p.x, p.y, r + 0.36, 10, 0.17), 1.86, 2.04, mul(thatch, 0.72));
+        g.part(Tarp).cylinder_capped(f.to_world(p.x, p.y), 0.22, 0.05, 3.62, 4.15, 6, false, true, rgba(mul(thatch, 0.6)));
+    });
+    // Dirt up the wall, round the ring's ten flats.
+    let ring = ngon(p.x, p.y, r, 10, 0.0);
+    for k in 0..ring.len() {
+        let e = super::Face::from_edge(ring[k], ring[(k + 1) % ring.len()]);
+        let e = if (e.mid() - p).dot(e.out) < 0.0 { e.reversed() } else { e };
+        dirt_band(g, c, &e, wall.0, wall.1, 0.32, 0.0, 0.7);
+    }
+    let wood = mul(pal.wood, 0.75);
+    g.lod(Lod::Near, |g| {
+        // The door's frame and its leaf ajar.
+        for s in [-1.0f32, 1.0] {
+            door.bx(g, f, Wood, s * 0.46, 0.95, 0.04, Vec3::new(0.09, 1.9, 0.1), wood);
+        }
+        door.bx(g, f, Wood, 0.0, 1.86, 0.05, Vec3::new(1.0, 0.1, 0.12), wood);
+        let hinge = door.at(-0.42, 0.08);
+        let open = 0.6 + 0.6 * h(1);
+        let dir = (door.tangent * open.cos() + door.out * open.sin()).normalize_or_zero();
+        let mid = hinge + dir * 0.4;
+        f.bx_yaw(g, Wood, mid.x, 0.92, mid.y, Vec3::new(0.8, 1.7, 0.05), mul(pal.wood, 0.9), dir.y.atan2(dir.x));
+        // Two small window holes round the wall from the door.
+        for s in [-1.0f32, 1.0] {
+            let a = s * 1.26;
+            let wf = hut_flat(p, r, door.out * a.cos() + door.tangent * a.sin(), 0.3);
+            wf.decal(g, f, Matte, 0.0, 1.35, 0.012, 0.42, 0.34, DARK);
+            wf.decal(g, f, Wood, 0.0, 1.13, 0.016, 0.55, 0.06, wood);
+        }
+        // Firewood against the back wall: split logs in a stack.
+        let back = -door.out;
+        let fw = p + back * (r + 0.3);
+        if c.inside_local(fw + back * 0.4) {
+            let along = back.perp();
+            for row in 0..3 {
+                for k in 0..(4 - row) {
+                    let q = fw + along * ((k as f32 - (3 - row) as f32 * 0.5) * 0.2);
+                    let w = f.to_world(q.x, q.y);
+                    let y = 0.1 + row as f32 * 0.17;
+                    let (a, b) = (Vec3::new(w.x, y, w.y) - f.dir3(along) * 0.35, Vec3::new(w.x, y, w.y) + f.dir3(along) * 0.35);
+                    g.part(Bark).beam(a, b, 0.16, rgba(mul(pal.wood, 0.6 + 0.08 * ((k + row) % 2) as f32)));
+                }
+            }
+        }
+        // A clay water pot by the door.
+        let pot = door.at(0.9 + 0.2 * h(2), 0.45);
+        if c.inside_local(pot) {
+            g.part(Dirt).cylinder_capped(f.to_world(pot.x, pot.y), 0.2, 0.26, 0.0, 0.55, 8, false, true, rgba([0.46, 0.27, 0.16]));
+        }
+    });
+}
+
 // ── huts ─────────────────────────────────────────────────────────────────────
 
 /// Round huts with thatched cones round a fire pit, vegetable rows and
@@ -319,10 +596,11 @@ pub fn huts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wall = if rng.random_bool(0.5) { (Stucco, mul(pick(rng, &pal.plaster), 0.75)) } else { (Siding, mul(pal.wood, 0.85)) };
         extrude(g, f, wall.0, &ring, 0.0, 2.0, wall.1);
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.5, 10, 0.0), &ngon(p.x, p.y, 0.15, 10, 0.0), 2.0, 3.8, thatch);
-        // The door faces the fire.
-        let face = super::Face::new(p + (centre - p).normalize_or_zero().perp() * 0.6, p - (centre - p).normalize_or_zero().perp() * 0.6, (centre - p).normalize_or_zero());
-        let door = super::Face::new(face.a + face.out * (r - 0.6), face.b + face.out * (r - 0.6), face.out);
-        door.decal(g, f, Matte, 0.0, 0.9, 0.6, 0.8, 1.7, DARK);
+        // The door faces the fire. [r41-homes] On the wall's flat nearest
+        // the fire (it stood on the circle, up to 12 cm off the wall).
+        let door = hut_flat(p, r, (centre - p).normalize_or_zero(), 0.6);
+        door.decal(g, f, Matte, 0.0, 0.9, 0.012, 0.8, 1.7, DARK);
+        hut_dress(g, c, p, r, &door, wall, thatch);
     }
     // Vegetable rows along the back.
     for k in 0..4 {
