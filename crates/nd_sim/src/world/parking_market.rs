@@ -78,14 +78,33 @@ impl World {
     /// renting a unit (a mall's shop, an office in a tower, a terminal's
     /// cafe) has none of its own: its customers and staff park where the
     /// rest of the building's do, at its host's, else in a car park the
-    /// business bought itself.
-    pub(in crate::world) fn own_space_at(&self, b: BuildingId) -> Option<BuildingId> {
+    /// business bought itself. [r40-parking] `for_home`: the driver lives
+    /// there; anyone else leaves the residents their share
+    /// (`kept_for_residents`).
+    pub(in crate::world) fn own_space_at(&self, b: BuildingId, for_home: bool) -> Option<BuildingId> {
         let host = self.host_of(b);
-        if self.buildings.get(host).is_some_and(|x| !x.is_parking() && x.parking_free() > 0) {
+        let keep = if for_home { 0 } else { self.kept_for_residents(host) };
+        if self.buildings.get(host).is_some_and(|x| !x.is_parking() && x.parking_free() > keep) {
             return Some(host);
         }
         let room = |of: BuildingId| self.vehicles.market.car_park_of(of).filter(|p| self.buildings.get(*p).is_some_and(|x| x.operating() && x.parking_free() > 0));
         room(b).or_else(|| if host != b { room(host) } else { None })
+    }
+
+    /// [r40-parking] The spaces of an apartment building with shops or
+    /// offices that its residents keep: the homes' share of its spaces (its
+    /// spaces come from its homes and its jobs, `recompute_capacity`), held
+    /// free of shoppers and staff, the main business's and the tenants'
+    /// alike. In round 39 shoppers took them (big82: 192 -> 170 residents
+    /// parked at home at midnight). 0 in a building with no homes.
+    pub(in crate::world) fn kept_for_residents(&self, host: BuildingId) -> u16 {
+        let Some(x) = self.buildings.get(host) else { return 0 };
+        if x.homes == 0 {
+            return 0;
+        }
+        // (`jobs` counts every floor's, the rented units' too.)
+        let all = x.homes as u32 + x.jobs as u32;
+        ((x.parking_capacity as u32 * x.homes as u32).div_ceil(all)) as u16
     }
 
     /// [r18-parking] A space in a building's own car park: on its plot (the

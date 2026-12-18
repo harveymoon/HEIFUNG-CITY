@@ -86,7 +86,7 @@ impl World {
         // First arrival: the destination's own spaces.
         if matches!(errand, Errand::Trip | Errand::Deliver) {
             if let Some(b) = dest {
-                if let Some(at) = self.own_space_for(b) {
+                if let Some(at) = self.own_space_for(b, Some(b) == home) {
                     let kind = if Some(b) == home { ParkKind::Home } else { ParkKind::Building };
                     let spot = if self.vehicles.market.is_private(at) { self.car_park_spot(kind, at) } else { self.building_spot(kind, at) };
                     if let Some(spot) = spot {

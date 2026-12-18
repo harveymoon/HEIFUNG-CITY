@@ -58,7 +58,7 @@ fn a_shop_whose_people_cannot_park_buys_the_plot_beside_it_for_a_car_park() {
     assert!(w.buildings[park].is_parking() && w.buildings[park].parking_capacity >= 4);
     assert_eq!(w.buildings[park].parking_price, 0.0, "its own people park free");
     assert!(!w.lot_open(park), "not a lot for anyone");
-    assert_eq!(w.own_space_at(shop), Some(park), "its visitors park there");
+    assert_eq!(w.own_space_at(shop, false), Some(park), "its visitors park there");
     assert_eq!(w.vehicles.market.stats.back_lots_total, 1);
     // Only one.
     w.vehicles.market.missed_at.insert(shop, 5.0);
@@ -361,8 +361,8 @@ fn a_tenants_people_park_in_the_buildings_own_lot() {
     assert_eq!((spot.kind, spot.building), (crate::vehicle::ParkKind::Building, Some(host)));
     // Full: no space there, for the tenant's people or the main shop's.
     w.buildings[host].parking_used = w.buildings[host].parking_capacity;
-    assert_eq!(w.own_space_at(shop), None);
-    assert_eq!(w.own_space_at(host), None);
+    assert_eq!(w.own_space_at(shop, false), None);
+    assert_eq!(w.own_space_at(host, false), None);
 }
 
 /// [r39-cars] A mall lets its spare spaces to people going somewhere near,
@@ -446,4 +446,169 @@ fn nobody_sets_off_for_spaces_others_are_driving_to() {
     }
     assert!(!offered(&w), "{free} spaces, {free} cars on their way");
     assert!(w.lot_takes(host, false), "and it still takes whoever is at its gate");
+}
+
+/// [r40-parking] A street short of spaces opens a parking business near it
+/// the same day, even when the town as a whole has more paid spaces than
+/// cars: on big82 (day 82) nothing opened on the east side where drivers
+/// circled, as the town's spaces were counted against all its cars, only
+/// yesterday's misses counted, and only the six worst streets were tried.
+#[test]
+fn a_short_street_opens_parking_there_whatever_the_rest_of_town_has() {
+    let mut w = town();
+    let target = Vec2::new(100.0, 40.0);
+    // A plot free near the trouble.
+    let near = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Commercial && l.car_segment.is_some() && l.area() >= 300.0).min_by(|a, b| a.1.center.distance(target).total_cmp(&b.1.center.distance(target))).map(|(id, _)| id).expect("a plot");
+    if let Some(b) = w.lots[near].building {
+        w.buildings.remove(b);
+        w.lots[near].building = None;
+    }
+    // Plenty of paid spaces far off (more than the town has cars).
+    let far = w.lots.iter().filter(|(id, l)| *id != near && l.building.is_none() && l.center.distance(target) > 300.0 && l.car_segment.is_some()).map(|(id, _)| id).next();
+    let far = match far {
+        Some(f) => f,
+        None => {
+            let f = w.lots.iter().filter(|(_, l)| l.center.distance(target) > 300.0 && l.car_segment.is_some() && l.land_use == LandUse::Commercial).map(|(id, _)| id).next().expect("a far plot");
+            if let Some(b) = w.lots[f].building {
+                w.buildings.remove(b);
+                w.lots[f].building = None;
+            }
+            f
+        }
+    };
+    let big = w.build_parking(far).expect("a lot far off");
+    w.buildings[big].parking_capacity = (w.vehicles.cars.len() as u16).max(100) + 100;
+    for b in w.buildings.values_mut().filter(|b| b.is_parking()) {
+        b.parking_peak = b.parking_capacity;
+    }
+    w.buildings[big].parking_peak = 0;
+    // Drivers missed near the target today (nothing rolled yet), and none
+    // counted as circling.
+    for _ in 0..10 {
+        w.vehicles.market.note_miss(target, None, 1.0);
+    }
+    w.economy.parking_street_today = 0;
+    w.concerns = Default::default();
+    w.economy.parking_shortage_at = None;
+    let rich = w.citizens.iter().find(|(_, c)| c.can_work()).map(|(id, _)| id).unwrap();
+    match w.citizens[rich].household {
+        Some(h) => w.households[h].money = 50_000.0,
+        None => w.citizens[rich].savings = 50_000.0,
+    }
+    let k = w.config.development_interval;
+    w.clock.tick = (w.clock.tick / (3 * k) + 1) * 3 * k;
+    let before: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.is_parking()).map(|(id, _)| id).collect();
+    let vacant: Vec<LotId> = w.lots.iter().filter(|(id, l)| l.building.is_none() && w.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
+    assert!(w.maybe_open_parking(&vacant), "today's misses on one street open parking there");
+    let new: Vec<BuildingId> = w.buildings.iter().filter(|(id, b)| b.is_parking() && !before.contains(id)).map(|(id, _)| id).collect();
+    assert_eq!(new.len(), 1);
+    let d = w.lots[w.buildings[new[0]].lot].center.distance(target);
+    assert!(d <= 220.0, "near the trouble: {d}");
+    assert_eq!(w.vehicles.market.pressure(crate::parking_market::cell_of(target)), 0.0, "today's misses there are met too");
+}
+
+/// [r40-parking] Where drivers circle hard, a plot too small (or too cheap)
+/// for more than a few surface bays gets a garage of a few decks; where
+/// they do not, the same plot is a surface lot as before.
+#[test]
+fn a_hard_pressed_street_gets_a_garage_on_a_small_or_cheap_plot() {
+    let w = town();
+    let small = w
+        .lots
+        .iter()
+        .filter(|(id, l)| {
+            let tier = Tier::for_land_value(w.land_value.at(l.center));
+            let big_mid = (tier == Tier::Mid && l.area() > 500.0) || (tier == Tier::High && l.area() > 300.0);
+            l.area() >= super::parking::PRESSING_GARAGE_AREA && !big_mid && crate::parking_layout::surface_capacity(l) < 20 && w.deck_cap(*id).is_none()
+        })
+        .map(|(id, _)| id)
+        .next()
+        .expect("a small plot");
+    let calm = w.parking_plan(small, false);
+    assert!(calm.clone().is_none_or(|d| d == (0..=0)), "not pressed: a surface lot (or nothing): {calm:?}");
+    let pressed = w.parking_plan(small, true).expect("pressed: a garage fits");
+    assert!(*pressed.start() >= 2, "pressed: decks {pressed:?}");
+    let area = w.lots[small].area();
+    assert!(((area / 32.0) as u16) * *pressed.start() as u16 > crate::parking_layout::surface_capacity(&w.lots[small]), "more spaces than the surface lot");
+}
+
+/// [r40-parking] An apartment building that rents out shops keeps its
+/// residents' share of its spaces: shoppers and staff (the main shop's and
+/// the tenants' alike) park there only while more than that share is free,
+/// and a resident coming home finds one. In round 39 shoppers took them
+/// (big82: 192 -> 170 residents parked at home at midnight).
+#[test]
+fn residents_keep_their_share_of_a_shop_buildings_spaces() {
+    let mut w = town();
+    let (host, shop) = host_and_tenant(&mut w, 8, 0);
+    let b = &mut w.buildings[host];
+    b.homes = 6;
+    b.jobs = 6;
+    assert_eq!(w.kept_for_residents(host), 4, "the homes' half of 8 spaces");
+    assert_eq!(w.own_space_at(shop, false), Some(host), "room to spare: shoppers park there");
+    w.buildings[host].parking_used = 4;
+    assert_eq!(w.own_space_at(shop, false), None, "the tenant's shoppers leave the residents' share");
+    assert_eq!(w.own_space_at(host, false), None, "and so do the main shop's");
+    assert_eq!(w.own_space_at(host, true), Some(host), "a resident parks at home");
+    w.buildings[host].parking_used = 8;
+    assert_eq!(w.own_space_at(host, true), None, "full is full");
+    // No homes, nothing kept.
+    w.buildings[host].homes = 0;
+    w.buildings[host].parking_used = 7;
+    assert_eq!(w.kept_for_residents(host), 0);
+    assert_eq!(w.own_space_at(shop, false), Some(host));
+}
+
+/// [r40-parking] Where it presses hard, every lot near is full and the free
+/// ground is all backland or parks (big82 round (375,675): five surface
+/// lots of 9 to 18 spaces full all day, 33 misses a day), a full surface
+/// lot is raised into a garage: its cars stay, its spaces at least double.
+#[test]
+fn a_full_surface_lot_where_it_presses_hard_is_raised_into_a_garage() {
+    let mut w = town();
+    let target = Vec2::new(100.0, 40.0);
+    let plot = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Commercial && l.car_segment.is_some() && l.area() >= 300.0).min_by(|a, b| a.1.center.distance(target).total_cmp(&b.1.center.distance(target))).map(|(id, _)| id).expect("a plot");
+    if let Some(b) = w.lots[plot].building {
+        w.buildings.remove(b);
+        w.lots[plot].building = None;
+    }
+    let lot = w.build_parking(plot).expect("a parking lot");
+    // A surface lot, opened long ago, full all day.
+    let b = &mut w.buildings[lot];
+    b.floors = 0;
+    b.parking_capacity = 6;
+    b.parking_used = 6;
+    b.parking_peak = 6;
+    b.built_tick = 0;
+    for b in w.buildings.values_mut().filter(|b| b.is_parking()) {
+        b.parking_peak = b.parking_capacity;
+    }
+    let at = w.lots[plot].center;
+    w.clock.tick += 3 * 1440;
+    let k = w.config.development_interval;
+    w.clock.tick = (w.clock.tick / (3 * k) + 1) * 3 * k;
+    w.concerns = Default::default();
+    w.economy.parking_shortage_at = None;
+    // Mild trouble: nothing is raised.
+    for _ in 0..4 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    assert!(!w.maybe_open_parking(&[]), "not pressed hard: no garage");
+    assert_eq!(w.buildings[lot].floors, 0);
+    for _ in 0..10 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    assert!(w.maybe_open_parking(&[]), "pressed hard, no free plot: the full lot is raised");
+    let b = &w.buildings[lot];
+    assert!(b.floors >= 2, "decks: {}", b.floors);
+    assert!(b.parking_capacity >= 12, "spaces at least doubled: {}", b.parking_capacity);
+    assert_eq!(b.parking_used, 6, "the cars in it stay");
+    assert!(b.tier >= Tier::Mid, "a garage is a building, drawn as one");
+    assert_eq!(w.vehicles.market.stats.garages_raised_total, 1);
+    // Not again next to it for two days.
+    for _ in 0..10 {
+        w.vehicles.market.note_miss(at, None, 1.0);
+    }
+    w.clock.tick += 3 * k;
+    assert!(!w.maybe_open_parking(&[]), "one at a time near one spot");
 }

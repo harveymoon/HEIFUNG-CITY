@@ -247,8 +247,9 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let secs = ((tick.saturating_sub(arrived)) as f32 + frac) * spt;
     let packing = u.packing() || !inc.active();
     let pack = if packing { ((tick.saturating_sub(inc.resolved.unwrap_or(tick))) as f32 + frac) * spt } else { 0.0 };
-    let (p, h) = (u.pos, u.heading);
-    let fwd = SVec2::new(h.cos(), h.sin());
+    let (h, fwd) = (u.heading, SVec2::new(u.heading.cos(), u.heading.sin()));
+    // The engine's own frame: where its mesh is drawn (`unit_pose`).
+    let p = u.pos + fwd * mesh_origin(u.kind);
     let left = SVec2::new(-h.sin(), h.cos());
     let ground = ground_at(w, p);
     let building = Some(inc.building).filter(|b| w.buildings.contains_key(*b));
@@ -542,7 +543,9 @@ pub fn unit_pose(w: &World, uid: UnitId, frac: f32) -> Option<(SVec2, f32)> {
             let (p, h) = car.body_pose_at(frac);
             Some((p + SVec2::new(h.cos(), h.sin()) * mesh_origin(u.kind), h))
         }
-        None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos, u.heading)),
+        // [r40-parking] Standing: its place is its body's middle, as the
+        // car's was (it was drawn as if its nose, jumping ahead as it stopped).
+        None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos + SVec2::new(u.heading.cos(), u.heading.sin()) * mesh_origin(u.kind), u.heading)),
         None => None,
     }
 }
@@ -568,7 +571,7 @@ pub fn pick_standing(w: &World, p: SVec2) -> Option<(f32, UnitId)> {
         .filter_map(|(id, u)| {
             let (hl, hw) = half_size(u.kind);
             let fwd = SVec2::new(u.heading.cos(), u.heading.sin());
-            let d = p - (u.pos - fwd * mesh_origin(u.kind));
+            let d = p - u.pos;
             let (a, b) = (d.dot(fwd).abs(), d.perp_dot(fwd).abs());
             (a < hl + 1.0 && b < hw + 1.0).then_some((d.length(), id))
         })

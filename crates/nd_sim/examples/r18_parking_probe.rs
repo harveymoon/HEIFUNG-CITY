@@ -323,7 +323,7 @@ fn extra(w: &World) {
         let at = nd_sim::parking_market::cell_center(*k);
         if w.parking_fill_near(at, 220.0).is_some_and(|f| f < 0.85) {
             roomy += 1;
-        } else if w.parking_site_near(at, &vacant).is_none() {
+        } else if w.parking_site_near(at, &vacant, false).is_none() {
             no_site += 1;
         } else {
             site += 1;

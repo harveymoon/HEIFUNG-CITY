@@ -930,3 +930,37 @@ fn depot_bays_survive_a_save() {
     let old: cx::DepotYard = ron::from_str("(bays: [None, None, None], queue: [], moves: 4)").unwrap();
     assert!(old.parks.is_empty());
 }
+
+/// [r40-parking] A truck sent for two full forty-foot boxes takes the one
+/// its chassis holds; with every truck in town on the road (the cap) the
+/// other still goes on to its buyer. It went back to the yard's stack
+/// still full, and the buyer never got it (round 39 review).
+#[test]
+fn a_full_box_that_did_not_fit_is_still_sent_to_its_buyer_at_the_truck_cap() {
+    let (mut w, yard, buyer) = town();
+    let car = lorry_in_bay(&mut w, yard);
+    tick(&mut w, 1);
+    let goods = Some(cx::Goods { resource: Resource::Parts, buyer, amount: 10.0 });
+    let ids = [young_box(&mut w, yard, true, goods), young_box(&mut w, yard, true, goods)];
+    assert!(w.haul_boxes(yard, buyer, &ids));
+    // Every truck the town may have on the road, standing still.
+    let (a_seg, a_pt) = w.truck_stop(buyer).unwrap();
+    let (b_seg, b_pt) = w.truck_stop(yard).unwrap();
+    let (lanes, s0, s1) = w.traffic.net.find_route(a_seg, a_pt, b_seg, b_pt).expect("a road");
+    while w.truck_count() < w.truck_cap() {
+        let c = w.traffic.spawn_car(CitizenId::default(), Some(Cargo { from: buyer, to: yard, resource: Resource::Parts, amount: 1.0, price: 0.0 }), lanes.clone(), s0, s1, 7);
+        w.traffic.cars[c].hold = 1.0e9;
+    }
+    let start = w.clock.tick;
+    while w.lorry_bay(car).is_some() && w.clock.tick < start + 120 {
+        tick(&mut w, 1);
+    }
+    assert!(w.lorry_bay(car).is_none(), "the truck left its bay");
+    assert_eq!(w.boxes_on_truck(car).len(), 1);
+    let left: Vec<cx::BoxId> = ids.iter().copied().filter(|id| !w.boxes_on_truck(car).contains(id)).collect();
+    assert_eq!(left.len(), 1);
+    let id = left[0];
+    // Sent on: another truck is told to take it, or it is handed over.
+    let sent = |w: &World| w.containers.lorries.values().any(|j| j.take.contains(&id)) || w.containers.boxes.get(id).is_none_or(|r| r.goods.is_none() || matches!(r.at, Where::Truck(_)));
+    assert!(sent(&w), "the box that did not fit is sent on, not stacked full: {:?}", w.containers.boxes.get(id).map(|r| (r.at, r.goods.is_some())));
+}
