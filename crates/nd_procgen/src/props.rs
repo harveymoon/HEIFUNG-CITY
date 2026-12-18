@@ -426,3 +426,41 @@ mod tests {
         }
     }
 }
+
+// ── [r41-homes] at the door ─────────────────────────────────────────────────
+
+/// A two-wheeled 240 l wheelie bin at a world point, its front (the lid's
+/// lip) facing `yaw` + 90 degrees off its local -z, as `MeshData::boxed`
+/// turns: 0.58 m wide, 0.74 deep and 1.07 m to the lid (makers' sheets for
+/// EN 840 bins). `wear` scuffs it toward gray. Near detail, as a bin.
+pub fn wheelie_bin(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3], wear: f32) {
+    let col = crate::color::mix(color, [0.2, 0.2, 0.19], 0.35 * wear.clamp(0.0, 1.0));
+    let (s, c) = yaw.sin_cos();
+    let at = |x: f32, y: f32, z: f32| Vec3::new(w.x + x * c - z * s, y, w.y + x * s + z * c);
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Matte);
+        m.boxed(at(0.0, 0.52, 0.0), Vec3::new(0.56, 0.96, 0.68), yaw, rgba(col));
+        // The lid, a little wider, with its lip over the front.
+        m.boxed(at(0.0, 1.03, -0.02), Vec3::new(0.6, 0.06, 0.76), yaw, rgba(mul(col, 0.85)));
+        // The handle bar and the wheels at the back.
+        m.boxed(at(0.0, 0.98, 0.38), Vec3::new(0.5, 0.05, 0.05), yaw, rgba(mul(col, 0.7)));
+        for side in [-1.0f32, 1.0] {
+            m.boxed(at(side * 0.24, 0.1, 0.3), Vec3::new(0.07, 0.2, 0.2), yaw, rgba(DARK));
+        }
+    });
+}
+
+/// A letter box on a post at a world point (a rural or suburban curbside
+/// box): a 1.05 m timber post and a rounded steel box along `yaw`'s local
+/// -z (toward the street) with its flag. Near detail.
+pub fn mailbox(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3]) {
+    let (s, c) = yaw.sin_cos();
+    let at = |x: f32, y: f32, z: f32| Vec3::new(w.x + x * c - z * s, y, w.y + x * s + z * c);
+    g.lod(Lod::Near, |g| {
+        g.part(Wood).boxed(at(0.0, 0.52, 0.0), Vec3::new(0.09, 1.04, 0.09), yaw, rgba([0.33, 0.25, 0.17]));
+        let m = g.part(Metal);
+        m.boxed(at(0.0, 1.16, -0.05), Vec3::new(0.2, 0.2, 0.48), yaw, rgba(color));
+        m.boxed(at(0.0, 1.27, -0.05), Vec3::new(0.15, 0.05, 0.46), yaw, rgba(color));
+        g.part(Matte).boxed(at(0.115, 1.25, 0.05), Vec3::new(0.02, 0.2, 0.05), yaw, rgba([0.6, 0.1, 0.08]));
+    });
+}

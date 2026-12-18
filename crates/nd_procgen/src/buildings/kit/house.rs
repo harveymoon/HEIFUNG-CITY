@@ -21,6 +21,7 @@
 
 use super::super::parts::*;
 use super::super::{Ctx, Face, Frame};
+use super::dress::{dirt_band, roof_solar, sill_streak, soil_vent, spot01, wall_services};
 use crate::surface::{Geometry, Gutter, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
@@ -143,6 +144,11 @@ pub(crate) struct HostRoof {
 }
 
 impl HostRoof {
+    /// [r41-homes] The span as drawn (a hip turned to run along its longer side).
+    pub fn span(&self) -> RoofSpan {
+        self.span
+    }
+
     /// The ridge's height.
     pub fn ridge(&self) -> f32 {
         self.ridge
@@ -1088,8 +1094,27 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
                     continue;
                 }
                 house_window(g, c, rng, &face, t, y, w, WINDOW_H, &look.gl);
+                // [r41-homes] Rain off the sill streaks the wall under it.
+                sill_streak(g, c, &face, look.wall.0, look.wall.1, t, y - WINDOW_H * 0.5 - 0.143, w);
             }
         }
+        // [r41-homes] Splashed dirt up the wall's foot and on the plinth.
+        dirt_band(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, 0.0, 1.0);
+        dirt_band(g, c, &face, Concrete, [0.58, 0.57, 0.54], 0.0, 0.05, HOUSE_PLINTH - 0.01);
+    }
+    // [r41-homes] The meters, the tap and the AC condenser on a side wall
+    // (the back where the house has no side long enough).
+    let faces = c.faces(&p);
+    let sides: Vec<&Face> = faces.iter().filter(|x| x.out.dot(front.out).abs() < 0.5 && x.len >= 3.0).collect();
+    let pick_side = if spot01(c, 0x5E00, front.mid(), 0) < 0.5 { sides.first() } else { sides.last() };
+    let back = faces.iter().find(|x| x.out.dot(front.out) < -0.5);
+    if let Some(face) = pick_side.copied().or(back) {
+        let ac = match c.tier {
+            nd_sim::Tier::Low => 0.35,
+            nd_sim::Tier::Mid => 0.6,
+            nd_sim::Tier::High => 0.85,
+        };
+        wall_services(g, c, face, HOUSE_PLINTH, top, ac);
     }
     // A chimney on the ridge near one end.
     let end = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
@@ -1099,5 +1124,25 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     if l > 2.5 {
         let at = span.cen + ax * end * along;
         house_chimney(g, c, at, ax, ridge - 1.5, ridge + 0.85, host.cover_at(at).unwrap_or(ridge), 0.85, 0.6, c.palette.brick(0));
+    }
+    // [r41-homes] A soil vent through the back slope, toward the other end
+    // from the chimney, and on some houses solar panels on a slope.
+    let hs = host.span();
+    let back_b = if (hs.at(0.0, 1.0) - hs.cen).dot(front.out) > 0.0 { -1.0 } else { 1.0 };
+    let vp = hs.at(-end * hs.l * 0.82, back_b * hs.s * 0.45);
+    if let Some(y) = host.cover_at(vp) {
+        soil_vent(g, c, vp, y);
+    }
+    let solar = match c.tier {
+        nd_sim::Tier::Low => 0.12,
+        nd_sim::Tier::Mid => 0.3,
+        nd_sim::Tier::High => 0.4,
+    };
+    if spot01(c, 0x501A, hs.cen, 0) < solar && hs.l > 3.0 {
+        let side_b = if spot01(c, 0x501B, hs.cen, 0) < 0.6 { -back_b } else { back_b };
+        let nu = ((hs.l * 1.2) / 1.04).floor().clamp(2.0, 6.0) as i32;
+        let nv = if hs.s > 3.6 { 2 } else { 1 };
+        let at = hs.at(-end * hs.l * 0.1, side_b * hs.s * 0.5);
+        roof_solar(g, c, &|q| host.cover_at(q), at, hs.ax, nu, nv);
     }
 }
