@@ -113,7 +113,9 @@ fn the_days_record_holds_all_the_trade_booked_in_it() {
             }
             last = now;
         }
-        assert!(early[0] + early[1] > 0.0 && booked[0] > early[0], "trade at midnight and by day: {early:?} of {booked:?}");
+        // [r40-people] Something booked at midnight, of any of the four (the
+        // groceries made, on day 0 since the town's walks and trains changed).
+        assert!(early.iter().sum::<f64>() > 0.0 && booked[0] > early[0], "trade at midnight and by day: {early:?} of {booked:?}");
         w.tick(&mut IdleMind);
         let d = w.economy.history.days.back().expect("a day closed");
         for (said, b, what) in [(d.imports as f64, booked[0], "imports"), (d.exports as f64, booked[1], "exports"), (d.deals as f64, booked[2], "deals"), (w.economy.market.food.yesterday.made as f64, booked[3], "groceries made")] {
