@@ -929,6 +929,140 @@ fn dress_unit(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &StackPlan, i: u
             place(g, Metal, win_u, yc - 0.6, lv, Vec3::new(0.8, 0.5, 0.6), if rng.random_bool(0.4) { c.palette.rust } else { [0.5, 0.5, 0.5] });
         }
     }
+    unit_life(g, c, p, i, door, col);
+}
+
+/// [r41-homes] How a lived-in box weathers and what its people add, by
+/// hashes of its place (the pile keeps its draws): rust running down both
+/// long walls from the top rail and eating the foot of a ground box, mud
+/// splashed up it (`Lod::Mid`); at its door a bare bulb (`Lod::Mid`, lit
+/// at night), the meter and its cable, and at a ground door a pallet step
+/// and a gas bottle (`Lod::Near`); on an open roof a black water tank or
+/// a salvaged solar panel (`Lod::Mid`) and potted plants (`Lod::Near`).
+#[allow(clippy::too_many_arguments)]
+fn unit_life(g: &mut Geometry, c: &Ctx, p: &StackPlan, i: usize, door: Option<Door>, col: [f32; 3]) {
+    use super::kit::{dirt_band, spot01, taper_streak};
+    use crate::surface::Lod;
+    let unit = &p.units[i];
+    let f = &c.frame;
+    let pal = c.palette;
+    let at0 = Vec2::new(unit.u, unit.v);
+    let h = |salt: u64, k: u64| spot01(c, salt, at0, k);
+    let open = |lu: f32, s: f32, out: f32, lo: f32, hi: f32| {
+        let q = unit.local_to_lot(lu, s * (unit.wid * 0.5 + out));
+        c.inside_local(q) && !p.solid(q, lo, hi, 0.05) && !p.taken(q, lo, hi)
+    };
+    let along = f.dir3(unit.along());
+    let rust = mix(pal.rust, [0.2, 0.1, 0.05], 0.3);
+    let top_rail = unit.top() - 0.14f32.min(unit.h * 0.1);
+    // Rust runs down both long walls, more on a worn pile.
+    g.lod(Lod::Near, |g| {
+        for s in [-1.0f32, 1.0] {
+            let out = f.dir3(unit.across()) * s;
+            let n = (unit.len / 2.2 * (0.35 + 0.65 * c.wear)).round() as u64;
+            for k in 0..n {
+                let lu = (h(0x5711 + (s > 0.0) as u64, k) - 0.5) * (unit.len - 0.6);
+                let w = 0.12 + 0.35 * h(0x5713, k);
+                let len = (0.4 + 1.6 * h(0x5714, k) * (0.4 + 0.6 * c.wear)).min(unit.h - 0.5);
+                let q = unit.local_to_lot(lu, s * (unit.wid * 0.5 + 0.012));
+                taper_streak(g, Container, f.at2(q, top_rail), along, out, w, len, rust, mix(col, rust, 0.35));
+            }
+            // The foot of a ground box rusting through.
+            if unit.level == 0 && h(0x5715, s as u64 + 1) < 0.3 + 0.5 * c.wear {
+                let lu = (h(0x5716, s as u64 + 1) - 0.5) * (unit.len - 2.0);
+                let q = unit.local_to_lot(lu, s * (unit.wid * 0.5 + 0.016));
+                g.part(Container).decal(f.at2(q, unit.y0 + 0.36), along, Vec3::Y, 0.8 + 1.4 * h(0x5717, 0), 0.42, out, rgba(mix(rust, [0.1, 0.06, 0.04], 0.3)));
+            }
+        }
+    });
+    if unit.level == 0 {
+        for s in [-1.0f32, 1.0] {
+            let a = unit.local_to_lot(-s * unit.len * 0.5, s * unit.wid * 0.5);
+            let b = unit.local_to_lot(s * unit.len * 0.5, s * unit.wid * 0.5);
+            dirt_band(g, c, &Face::new(a, b, unit.across() * s), Container, col, unit.y0, 0.0, 0.6);
+        }
+    }
+    if let Some(d) = door {
+        let dh = (unit.h - 0.6).min(2.0);
+        let wall = |lu: f32, out: f32| unit.local_to_lot(lu, d.side * (unit.wid * 0.5 + out));
+        // A bare bulb over the door.
+        g.lod(Lod::Mid, |g| {
+            f.bx_yaw(g, Matte, wall(d.lu, 0.08).x, unit.y0 + 0.16 + dh + 0.22, wall(d.lu, 0.08).y, Vec3::new(0.08, 0.08, 0.16), DARK, unit.yaw);
+            let from = g.get(Glow).colors.len();
+            f.bx_yaw(g, Glow, wall(d.lu, 0.16).x, unit.y0 + 0.16 + dh + 0.14, wall(d.lu, 0.16).y, Vec3::new(0.09, 0.11, 0.09), mul(pal.street_lamp, 0.9), unit.yaw);
+            mark_glow(g, from, NIGHT_MARK);
+        });
+        g.lod(Lod::Near, |g| {
+            // The meter beside it, its cable up to the roof.
+            let mu = d.lu + 0.85 * if d.lu > 0.0 { -1.0 } else { 1.0 };
+            if open(mu, d.side, 0.15, unit.y0 + 1.0, unit.y0 + 1.8) {
+                let q = wall(mu, 0.09);
+                f.bx_yaw(g, Metal, q.x, unit.y0 + 1.45, q.y, Vec3::new(0.3, 0.4, 0.14), mul(pal.steel, 0.7), unit.yaw);
+                let cq = wall(mu, 0.04);
+                f.bx_yaw(g, Matte, cq.x, (unit.y0 + 1.65 + unit.top()) * 0.5, cq.y, Vec3::new(0.025, unit.top() - unit.y0 - 1.65, 0.025), DARK, unit.yaw);
+            }
+            if unit.y0 < 0.05 && open(d.lu, d.side, 0.5, 0.0, 0.3) {
+                // A pallet for a step.
+                let q = wall(d.lu, 0.55);
+                f.bx_yaw(g, Wood, q.x, 0.07, q.y, Vec3::new(1.2, 0.14, 0.8), mul(pal.wood, 0.75), unit.yaw);
+                for k in 0..4 {
+                    let sq = wall(d.lu - 0.45 + 0.3 * k as f32, 0.55);
+                    f.bx_yaw(g, Wood, sq.x, 0.15, sq.y, Vec3::new(0.2, 0.025, 0.8), mul(pal.wood, 0.9), unit.yaw);
+                }
+                // A gas bottle on the other side of the door from the meter.
+                let gu = d.lu - (mu - d.lu);
+                if open(gu, d.side, 0.35, 0.0, 1.0) {
+                    let gq = wall(gu, 0.3);
+                    let w = f.to_world(gq.x, gq.y);
+                    let bottle = [[0.62, 0.1, 0.08], [0.15, 0.3, 0.55], [0.75, 0.62, 0.15]][(h(0x6A5, 0) * 3.0) as usize % 3];
+                    g.part(Metal).cylinder_capped(w, 0.16, 0.16, 0.0, 0.62, 10, false, true, rgba(bottle));
+                    g.part(Metal).cylinder_capped(w, 0.05, 0.05, 0.62, 0.72, 6, false, true, rgba([0.6, 0.55, 0.3]));
+                }
+            }
+        });
+    }
+    // On an open roof: a water tank or a solar panel, and pots.
+    if unit.walk_roof() {
+        let top = unit.top();
+        let roof_open = |pts: &[(f32, f32)], hi: f32| {
+            pts.iter().all(|&(lu, lv)| {
+                let q = unit.local_to_lot(lu, lv);
+                !p.units.iter().any(|o| o.y0 > top - 0.05 && o.y0 < top + hi && o.contains_m(q, 0.1)) && !p.taken(q, top, top + hi)
+            })
+        };
+        let lu = (h(0x7A1, 0) - 0.5) * (unit.len - 1.8);
+        let r = h(0x7A2, 0);
+        if r < 0.3 && roof_open(&[(lu, 0.0), (lu - 0.7, 0.0), (lu + 0.7, 0.0), (lu, 0.7), (lu, -0.7)], 1.4) {
+            let q = unit.local_to_lot(lu, 0.0);
+            g.lod(Lod::Mid, |g| {
+                g.part(Matte).cylinder_capped(f.to_world(q.x, q.y), 0.58, 0.55, top + 0.02, top + 1.15, 12, false, true, rgba([0.07, 0.07, 0.08]));
+                g.part(Matte).cylinder_capped(f.to_world(q.x, q.y), 0.22, 0.22, top + 1.15, top + 1.25, 8, false, true, rgba([0.1, 0.1, 0.1]));
+            });
+        } else if r < 0.5 && roof_open(&[(lu - 0.8, -0.6), (lu + 0.8, -0.6), (lu - 0.8, 0.6), (lu + 0.8, 0.6)], 1.0) {
+            // A salvaged panel on a frame, tilted to the sky.
+            let q = unit.local_to_lot(lu, 0.0);
+            g.lod(Lod::Mid, |g| {
+                let c0 = f.at2(q, top + 0.55);
+                let tilt = (Vec3::Y * 0.85 + f.dir3(unit.across()) * 0.5).normalize();
+                let up = tilt.cross(along).normalize_or_zero();
+                g.part(Glass).decal(c0, along, up, 1.6, 1.0, tilt, rgba([0.05, 0.07, 0.13]));
+                let back = unit.local_to_lot(lu, -0.35);
+                f.bx_yaw(g, Metal, back.x, top + 0.38, back.y, Vec3::new(1.4, 0.76, 0.05), mul(pal.steel, 0.6), unit.yaw);
+            });
+        }
+        g.lod(Lod::Near, |g| {
+            for k in 0..2u64 {
+                if h(0x7A3, k) > 0.35 {
+                    continue;
+                }
+                let (pu, pv) = ((h(0x7A4, k) - 0.5) * (unit.len - 0.8), (h(0x7A5, k) - 0.5) * (unit.wid - 0.6));
+                if roof_open(&[(pu, pv)], 0.9) && (pu - lu).abs() > 1.2 {
+                    let q = unit.local_to_lot(pu, pv);
+                    crate::props::planter(g, f.to_world(q.x, q.y), top, crate::props::Planter::Tub, 0.28, [0.45, 0.25, 0.15], pal.foliage);
+                }
+            }
+        });
+    }
 }
 
 /// Rusted I-beam props (and cribbing) under the upper units' unsupported

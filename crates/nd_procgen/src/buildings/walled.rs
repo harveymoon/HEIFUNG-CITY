@@ -111,6 +111,7 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
+                wall_patches(g, c, &face, s, col, h, fh);
                 if face.is_front {
                     g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.35));
                 }
@@ -128,6 +129,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             if c.inside_local(p) {
                 water_tank(g, f, p, h, 0.7, 1.4, Surface::Metal, [0.22, 0.3, 0.42]);
             }
+        }
+        if !trade {
+            roof_hut(g, c, cell, h, col);
         }
     }
     // Walkways over the alley: at the lower roof of each pair, and a bridge
@@ -273,5 +277,70 @@ fn cable_bundles(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face,
             let b = f.at2(face.at(face.len * 0.42, 0.2), y + d.random_range(-0.4..0.4));
             g.part(Matte).wire(a, b, d.random_range(0.3..0.9), 0.035, rgba([0.03, 0.03, 0.03]));
         }
+    });
+}
+
+/// [r41-homes] A fused block's face as years left it: the dirt up its foot
+/// (`Lod::Mid`), streaks down from the parapet, and patches where it was
+/// mended in other concrete and plaster, newer and paler or darker than the
+/// wall round them (`Lod::Near`). By hashes of the face.
+fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3], h: f32, fh: f32) {
+    if face.len < 3.0 {
+        return;
+    }
+    let f = &c.frame;
+    dirt_band(g, c, face, s, col, 0.0, 0.0, 1.0);
+    coping_streaks(g, c, face, s, col, h, h - fh * 2.5);
+    let n = (face.len / 6.0 * (0.6 + c.wear)).round() as u64;
+    g.lod(Lod::Near, |g| {
+        for k in 0..n {
+            let hh = |salt: u64| spot01(c, salt, face.mid(), k);
+            let (w, ph) = (0.6 + 1.4 * hh(0xFA01), 0.5 + 1.1 * hh(0xFA02));
+            let t = (hh(0xFA03) - 0.5) * (face.len - w - 0.4);
+            let y = fh * 0.6 + (h - fh * 1.2 - ph) * hh(0xFA04);
+            let mend = if hh(0xFA05) < 0.5 { mix(col, [0.6, 0.59, 0.55], 0.45) } else { mix(col, [0.16, 0.15, 0.13], 0.3) };
+            face.decal(g, f, s, t, y + ph * 0.5, 0.011, w, ph, mend);
+        }
+    });
+}
+
+/// [r41-homes] A hut built on a fused block's roof (the cell `cell` at
+/// `y`), as the Walled City's roofs held them: block walls, a door, a
+/// sloping tin roof weighed down with a tyre, a bulb by the door
+/// (`Lod::Mid`). In a corner clear of the water tanks; on about half the
+/// roofs.
+fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    let (lo, hi) = bounds(cell);
+    if hi.x - lo.x < 6.0 || hi.y - lo.y < 6.0 {
+        return;
+    }
+    let pick = |salt: u64| spot01(c, salt, lo, 0);
+    if pick(0xA710) > 0.55 {
+        return;
+    }
+    let (w, d, wh) = (2.6, 2.2, 2.2);
+    let cu = if pick(0xA711) < 0.5 { lo.x + 0.4 + w * 0.5 } else { hi.x - 0.4 - w * 0.5 };
+    let cv = if pick(0xA712) < 0.5 { lo.y + 0.4 + d * 0.5 } else { hi.y - 0.4 - d * 0.5 };
+    let corners = [Vec2::new(cu - w * 0.5, cv - d * 0.5), Vec2::new(cu + w * 0.5, cv + d * 0.5), Vec2::new(cu - w * 0.5, cv + d * 0.5), Vec2::new(cu + w * 0.5, cv - d * 0.5)];
+    if !corners.iter().all(|q| c.inside_local(*q) && nd_sim::zoning::point_in_polygon(*q, cell)) {
+        return;
+    }
+    let tin = mix(c.palette.rust, [0.4, 0.4, 0.4], 0.3);
+    let door_v = if cv < (lo.y + hi.y) * 0.5 { 1.0 } else { -1.0 };
+    g.lod(Lod::Mid, |g| {
+        f.bx(g, WornPlaster, cu, y + wh * 0.5, cv, Vec3::new(w, wh, d), mix(col, [0.55, 0.52, 0.46], 0.4));
+        // The roof, falling to the back, 15 cm over the walls.
+        let a = f.at(cu, y + wh + 0.14, cv + door_v * (d * 0.5 + 0.15));
+        let b = f.at(cu, y + wh - 0.06, cv - door_v * (d * 0.5 + 0.15));
+        g.part(Rust).slab(a, b, w + 0.3, 0.05, rgba(tin));
+        g.part(Matte).decal(f.at(cu - w * 0.2, y + 0.95, cv + door_v * (d * 0.5 + 0.012)), f.dir3(Vec2::X), Vec3::Y, 0.8, 1.9, f.dir3(Vec2::new(0.0, door_v)), rgba([0.18, 0.13, 0.1]));
+        let from = g.get(Glow).colors.len();
+        f.bx(g, Glow, cu + w * 0.2, y + 2.0, cv + door_v * (d * 0.5 + 0.06), Vec3::new(0.08, 0.1, 0.08), mul(c.palette.street_lamp, 0.85));
+        mark_glow(g, from, NIGHT_MARK);
+    });
+    g.lod(Lod::Near, |g| {
+        let q = f.to_world(cu + w * 0.15, cv);
+        g.part(Matte).cylinder_capped(q, 0.33, 0.33, y + wh + 0.05, y + wh + 0.21, 10, false, true, rgba([0.06, 0.06, 0.06]));
     });
 }
