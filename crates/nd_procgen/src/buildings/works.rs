@@ -277,6 +277,15 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Panel, &main, 0.0, h1, white);
     glow_outline(g, c, &offset_poly(&main, -0.05), h1 - 0.6, 0.18, mul(pick(rng, &pal.led_colors), 0.9));
     for face in c.faces(&main) {
+        // [r41-industry] Panel joints, rain runs, exits and meters.
+        if face.len > 6.0 {
+            cladding(g, c, &face, 0.0, h1, Panel, white, 191);
+            streaks(g, c, &face, h1 - 0.7, (face.len / 8.0) as i32 + 1, Panel, white, false, 192);
+            if !face.is_front && face.len > 12.0 {
+                service_door(g, c, &face, face.len * 0.3, [0.7, 0.72, 0.74], 193);
+                wall_services(g, c, &face, -face.len * 0.3, 4.5, 194);
+            }
+        }
         if face.len > 6.0 {
             // Thin window slot at the office level only: cleanrooms are blind.
             face.glaze(g, c, 0.0, 3.2, 0.03, face.len * 0.85, 0.9, Pane::Dark);
@@ -313,10 +322,11 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Panel, &support, 0.0, 5.0, mul(white, 0.9));
         let a = poly_center(&support);
         let b = Vec2::new(a.x + (hi.x - lo.x) * 0.3, mlo.y + 0.5);
-        for k in 0..3 {
-            let y = 4.0 + k as f32 * 0.5;
-            pipe_run(g, f, &[Vec3::new(a.x, y, a.y), Vec3::new(a.x, y, b.y), Vec3::new(b.x, y, b.y)], 0.18, *[mul(pal.steel, 1.0), [0.2, 0.45, 0.8], [0.85, 0.75, 0.2]].get(k).unwrap());
-        }
+        // [r41-industry] The utility lines on a pipe rack of portal frames
+        // (process water, nitrogen, gas), up from the support building.
+        let lines = [(0.18, mul(pal.steel, 1.0)), (0.18, [0.2, 0.45, 0.8]), (0.18, [0.85, 0.75, 0.2]), (0.1, [0.7, 0.7, 0.72])];
+        pipe_rack(g, c, Vec2::new(a.x, a.y), Vec2::new(a.x, b.y), 4.0, &lines, mul(pal.steel, 0.85));
+        pipe_rack(g, c, Vec2::new(a.x, b.y), Vec2::new(b.x, b.y), 4.0, &lines, mul(pal.steel, 0.85));
     }
     // Security: a fence, a gatehouse, floodlights.
     fence_lot(g, c, &yard, 2.6, true);

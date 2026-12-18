@@ -486,6 +486,14 @@ pub fn datacenter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         face.decal(g, f, Glow, 0.0, h - 0.9, 0.05, face.len * 0.96, 0.08, mul([0.5, 1.3, 2.2], 0.6));
         // Louvre bands low down.
         face.decal(g, f, Matte, 0.0, 2.2, 0.06, face.len * 0.9, 1.0, mul(panel, 0.5));
+        // [r41-industry] Panel joints and a replaced panel, rain runs from
+        // the cornice, a fire exit and the meters on the blind sides.
+        cladding(g, c, &face, 1.0, h - 0.4, Panel, panel, 161);
+        streaks(g, c, &face, h - 0.8, (face.len / 7.0) as i32 + 1, Panel, panel, false, 162);
+        if !face.is_front && face.len > 10.0 {
+            service_door(g, c, &face, face.len * 0.2, mul(panel, 0.75), 163);
+            wall_services(g, c, &face, -face.len * 0.2, 4.5, 164);
+        }
     }
     // Roof plant: rows of chillers. [pt-visual] A high-end data centre
     // keeps one row of chillers along the front and covers the rest of the
@@ -974,6 +982,8 @@ pub fn oil_field(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let p = front.at(front.len * (0.25 + 0.15 * k as f32), -4.5);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.0 {
             tank_vertical(g, f, p, 2.2, 0.0, 5.0, Rust, pal.rust);
+            // [r41-industry] A caged ladder, seams, the valve and runs.
+            tank_dress(g, c, p, 2.2, 5.0, Rust, pal.rust, front.out, 171 + k as u64);
         }
     }
     let flare = front.at(-front.len * 0.38, -3.0);
@@ -1324,6 +1334,16 @@ pub fn fish_processing(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let sf = c.front_face(&shed_poly);
         sign_board(g, c, rng, &sf, sf.len * 0.25, h - 1.0, (sf.len * 0.3).min(7.0), 0.9);
         band_windows(g, c, rng, &sf, 0.5, 1, 2.6);
+        // [r41-industry] Sheet laps, salt-rust runs, a service door and
+        // the wet yard where the crates are hosed down.
+        for face in c.faces(&shed_poly) {
+            cladding(g, c, &face, 0.0, h, Metal, paint, 181);
+            streaks(g, c, &face, h, (face.len / 3.0) as i32 + 1, Metal, paint, true, 182);
+            if !face.is_front && face.len > 7.0 {
+                service_door(g, c, &face, face.len * 0.25, mul(paint, 0.7), 183);
+            }
+        }
+        gable_roof_kit(g, c, &shed_poly, h, (inradius(&shed_poly) * 0.45).clamp(1.0, 3.5), mul(paint, 0.7), 184);
     }
     // Ice plant: a white block with cooling fans on the roof.
     let ice = fit_inside(c, &rect(lo.x + 4.0, lo.y + depth * 0.25, 3.0, (depth * 0.15).clamp(2.0, 3.5)));
