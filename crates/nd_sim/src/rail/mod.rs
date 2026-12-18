@@ -200,6 +200,10 @@ pub struct Rail {
     /// [r40-people] The tick a freight train fell due and has waited out of
     /// town since (the line busy the other way).
     pub freight_waiting: Option<u64>,
+    /// [r40-people] A freight train is due and waits only for the trains
+    /// running the other way to clear the line: not a stuck dispatcher
+    /// (`drain_stranded_rail_imports`), its orders wait.
+    pub freight_for_line: bool,
 }
 
 /// [freight] What a save keeps of the railway. Trains are not saved, but
@@ -223,7 +227,7 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, west_owed: None, freight_waiting: None }
+        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, west_owed: None, freight_waiting: None, freight_for_line: false }
     }
 }
 

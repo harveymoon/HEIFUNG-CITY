@@ -828,10 +828,9 @@ impl World {
         // train running east is left on the line, which is one track. A
         // freight train (in from either edge) follows the trains running
         // the way the line is used, unless a train the other way fell due
-        // before it: then it waits for the line to turn (and its orders
-        // go by road if that is too long, `drain_stranded_rail_imports`).
-        // One track both ways runs fewer trains each way on a long line
-        // than one way did (todo.md: passing loops).
+        // before its oldest load was ordered: then it waits for the line to
+        // turn. One track both ways runs fewer trains each way on a long
+        // line than one way did (todo.md: passing loops).
         let freight_due = !self.yards.is_empty() && self.freight_due();
         if freight_due && self.rail.freight_waiting.is_none() {
             self.rail.freight_waiting = Some(tick);
@@ -857,8 +856,12 @@ impl World {
             }
         }
         let east_due = self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !stations.is_empty();
+        // A freight train is due from when the oldest load it takes was
+        // ordered (or from when it fell due, for exports).
+        let ordered = self.rail.orders.iter().filter(|o| self.yards.contains(&o.cargo.from)).map(|o| o.since).min();
+        let freight_since = self.rail.freight_waiting.unwrap_or(tick).min(ordered.unwrap_or(u64::MAX));
         let freight_way = |r: &rail::Rail| -> Option<bool> {
-            let since = r.freight_waiting.unwrap_or(tick);
+            let since = freight_since;
             match (r.running(false), r.running(true)) {
                 // East with the trains running east, if nothing owed back west was due first.
                 (true, false) => r.west_owed.is_none_or(|w| since <= w).then_some(false),
@@ -869,14 +872,18 @@ impl World {
                 (true, true) => None,
             }
         };
+        self.rail.freight_for_line = false;
         if room(&self.rail) && freight_due {
-            if let Some(west) = freight_way(&self.rail) {
-                self.rail.freight_waiting = None;
-                let yards = self.yards.clone();
-                if self.spawn_train_way(TrainKind::Freight, &yards, west) {
-                    self.rail.stats.freight_trains_today += 1;
+            match freight_way(&self.rail) {
+                Some(west) => {
+                    self.rail.freight_waiting = None;
+                    let yards = self.yards.clone();
+                    if self.spawn_train_way(TrainKind::Freight, &yards, west) {
+                        self.rail.stats.freight_trains_today += 1;
+                    }
+                    self.rail.last_freight_tick = tick;
                 }
-                self.rail.last_freight_tick = tick;
+                None => self.rail.freight_for_line = true,
             }
         }
         let ids: Vec<TrainId> = self.rail.trains.keys().collect();
