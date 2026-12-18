@@ -1126,7 +1126,7 @@ the style's random stream, so a style's layout stays what it was):
 | `lettering` | a name in letters (`logo::sign_line`): lit letters on signs (POLICE, FIRE STATION n, EMERGENCY, 911 DISPATCH, PRECINCT n, PUBLIC PARKING, P2..), or raised metal ones (PUBLIC LIBRARY, school names, door numbers) | lit: base (glow); metal: Mid |
 | `window_grain` | mullion and transom in front of each pane laid by `windows` (a replaced window's in white uPVC), streaks down the wall under some sills | Near |
 | `wall_services` | a rainwater pipe from a hopper head (its brackets, shoe and leak stain), a meter cabinet and conduit, dirt splashed up the wall's foot (kept under the lowest window) | pipe Mid; the rest Near |
-| `roof_plant` | an air handler on bearers (cabinet, fan housing, duct; its louvres Near), a roof hatch, the drains | Mid / Near |
+| `roof_plant` | an air handler on bearers (cabinet, fan housing, duct; its louvers Near), a roof hatch, the drains | Mid / Near |
 | `door_fittings` | wall lamps either side of a door (glow base, brackets Near), a bronze plaque, the street number | Near / Mid |
 | `flags` | a row of `props::flagpole` | Mid / Near |
 | `oil_stains` | dark patches on yards and decks | Near |

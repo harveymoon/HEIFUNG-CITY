@@ -83,7 +83,7 @@ pub fn append_xf(dst: &mut Geometry, src: &Geometry, rot: Mat3, off: Vec3) {
 
 // ── the bicycle ─────────────────────────────────────────────────────────────
 
-/// How a bicycle looks: its frame colour, its size (1 a grown-up's, ~0.6 a
+/// How a bicycle looks: its frame color, its size (1 a grown-up's, ~0.6 a
 /// child's), how fine (the household layer's, seen from a few metres, or a
 /// rack's of many), and a cargo box in front.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -447,11 +447,11 @@ pub fn flagpole(g: &mut Geometry, w: Vec2, h: f32, yaw: f32, bands: [[f32; 3]; 3
             let cy = top - bh * (k as f32 + 0.5);
             // Rippled: the fly end a touch lower and turned, so the flag is
             // not a board.
-            let centre = Vec3::new(w.x, cy, w.y) + along * (0.06 + fly * 0.5);
+            let center = Vec3::new(w.x, cy, w.y) + along * (0.06 + fly * 0.5);
             let side = Vec3::new(-along.z, 0.0, along.x);
             let m = g.part(Matte);
-            m.decal(centre, along + side * 0.12, Vec3::Y, fly, bh, side, rgba(*col));
-            m.decal(centre, along + side * 0.12, Vec3::Y, fly, bh, -side, rgba(mul(*col, 0.85)));
+            m.decal(center, along + side * 0.12, Vec3::Y, fly, bh, side, rgba(*col));
+            m.decal(center, along + side * 0.12, Vec3::Y, fly, bh, -side, rgba(mul(*col, 0.85)));
         }
     });
     g.lod(Lod::Near, |g| {
@@ -499,7 +499,7 @@ pub fn hydrant(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3]) {
 /// (near detail; a lot has dozens).
 pub fn wheel_stop(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, wear: f32) {
     g.lod(Lod::Near, |g| {
-        let col = [0.5 - 0.15 * wear, 0.49 - 0.15 * wear, 0.46 - 0.14 * wear];
+        let col = [0.33 - 0.1 * wear, 0.32 - 0.1 * wear, 0.3 - 0.09 * wear];
         g.part(Surface::Concrete).boxed_open(Vec3::new(w.x, y + 0.065, w.y), Vec3::new(1.8, 0.13, 0.2), yaw, rgba(col));
     });
 }

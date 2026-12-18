@@ -343,7 +343,7 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     floodlight(g, c, front.at(front.len * 0.5 + 0.8, -1.0), 7.0);
     // [r41-civic] A hydrant at the apron's corner, a flagpole by the
-    // side door, the apron's tyre-dark stains.
+    // side door, the apron's tire-dark stains.
     let hp = front.at(-front.len * 0.5 - 0.6, 1.2);
     if c.inside_local(hp) && distance_to_boundary(hp, &c.lot_poly) > 0.4 {
         crate::props::hydrant(g, f.to_world(hp.x, hp.y), f.yaw(), [0.7, 0.1, 0.06]);
@@ -855,7 +855,7 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // their fixings on the street side (near).
         let (a, b) = (f.at2(face.at(-face.len * 0.49, -0.1), wh + 0.45), f.at2(face.at(face.len * 0.49, -0.1), wh + 0.45));
         g.lod(Lod::Mid, |g| {
-            g.part(Rust).tube(a, b, 0.22, 6, rgba(mul(pal.rust, 0.8)));
+            g.part(Metal).tube(a, b, 0.22, 6, rgba(mul(pal.steel, 0.55)));
             let n = (face.len / 3.0).floor().max(1.0) as i32;
             for k in 0..=n {
                 let t = -face.len * 0.49 + k as f32 * face.len * 0.98 / n as f32;

@@ -46,17 +46,17 @@ pub fn lettering(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32,
     let f = &c.frame;
     let out = f.dir3(face.out).normalize_or_zero();
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    let centre = f.at2(face.at(t, d), y);
+    let center = f.at2(face.at(t, d), y);
     let paint = Paint { brand: color, deep: mul(color, 0.5), accent: color, light: color, dark: DARK };
     if lit {
-        sign_line(g.part(Glow), centre, read, out, w, h, None, text, &paint, Ink::Brand);
+        sign_line(g.part(Glow), center, read, out, w, h, None, text, &paint, Ink::Brand);
     } else {
-        g.lod(Lod::Mid, |g| sign_line(g.part(Metal), centre, read, out, w, h, None, text, &paint, Ink::Brand));
+        g.lod(Lod::Mid, |g| sign_line(g.part(Metal), center, read, out, w, h, None, text, &paint, Ink::Brand));
     }
 }
 
 /// The window grid [`windows`] lays on a face (same arithmetic): the
-/// centres `(t, y)` and the pane size.
+/// centers `(t, y)` and the pane size.
 pub fn window_grid(face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) -> (Vec<(f32, f32)>, f32) {
     let usable = face.len - 1.4;
     let count = (usable / spec.spacing).floor() as i32;
@@ -77,7 +77,7 @@ pub fn window_grid(face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec
 
 /// The grain of punched windows laid by [`windows`]: a mullion and a
 /// transom in front of each pane (near; a replaced window's in white
-/// uPVC, the rest in the frame colour), and a dirty streak running down
+/// uPVC, the rest in the frame color), and a dirty streak running down
 /// the wall from under some sills (near; more on a dirtier building).
 #[allow(clippy::too_many_arguments)]
 pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, salt: u64) {
@@ -105,8 +105,8 @@ pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32
                 let len = 0.5 + 1.1 * h01(c, k ^ 0x53);
                 let top = y - spec.h * 0.5 - border - 0.05;
                 let len = len.min(top - 1.05).min((fh - spec.h) * 0.55);
-                if len > 0.25 {
-                    face.decal(g, f, Rust, t + (h01(c, k ^ 0x54) - 0.5) * w * 0.3, top - len * 0.5, STAIN, w * (0.35 + 0.3 * h01(c, k ^ 0x55)), len, mul(c.palette.rust_stain, 0.55));
+                if len > 0.4 {
+                    face.decal(g, f, Rust, t + (h01(c, k ^ 0x54) - 0.5) * w * 0.3, top - len * 0.5, STAIN, w * (0.12 + 0.12 * h01(c, k ^ 0x55)), len, mul(mix(c.palette.rust_stain, [0.2, 0.19, 0.17], 0.55), 0.6));
                 }
             }
         }
@@ -118,7 +118,7 @@ pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32
 /// electric meter cabinet with its conduit at the other end (near), dirt
 /// splashed up from the ground (near) and a patch or two of newer render
 /// (near), up to `clear_below` (the bottom of the lowest window frame).
-/// `wall` is the wall's colour; the pipe and cabinet stand in the 0.7 m at
+/// `wall` is the wall's color; the pipe and cabinet stand in the 0.7 m at
 /// each end that [`windows`] leaves bare.
 pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_below: f32, wall: [f32; 3], salt: u64) {
     if face.len < 3.0 || c.reach_out(face) < 0.3 {
@@ -132,7 +132,7 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
     });
     let y_pipe = y_top - 0.45;
     g.lod(Lod::Near, |g| {
-        // Hopper head, shoe, brackets every two metres.
+        // Hopper head, shoe, brackets every two meters.
         face.bx(g, f, Matte, tp, y_pipe, 0.11, Vec3::new(0.26, 0.24, 0.2), pipe);
         face.bx(g, f, Matte, tp, 0.2, 0.15, Vec3::new(0.12, 0.12, 0.2), pipe);
         let mut y = 1.6;
@@ -178,7 +178,7 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
 }
 
 /// Roof plant for a flat civic roof inside `poly` at height `y`: an air
-/// handler (mid: a long cabinet with its louvred intake, the fan housing
+/// handler (mid: a long cabinet with its louvered intake, the fan housing
 /// and a duct down into the roof), a roof hatch and drains (near). Left
 /// out where the roof is too small. Placed at a hashed end of the roof,
 /// clear of the middle (where a style puts its mast or helipad).
@@ -200,7 +200,7 @@ pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
     let corners = [Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5)];
     if corners.iter().all(|k| point_in_polygon(p + Vec2::new(k.x * size.x, k.y * size.z), &inner)) {
         g.lod(Lod::Mid, |g| {
-            // On two steel bearers, a centimetre off the roof.
+            // On two steel bearers, a centimeter off the roof.
             f.bx(g, Metal, p.x, y + 0.25 + 0.8, p.y, size, steel);
             f.bx(g, Matte, p.x, y + 0.13, p.y, Vec3::new(size.x * 0.9, 0.24, size.z * 0.9), CHARCOAL);
             // The fan housing at one end, the duct down at the other.
@@ -209,7 +209,7 @@ pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
             f.bx(g, Metal, p.x + de.x, y + 0.6, p.y + de.y, Vec3::new(0.7, 1.2, 0.7), mul(steel, 0.75));
         });
         g.lod(Lod::Near, |g| {
-            // Louvres down the long sides.
+            // Louvers down the long sides.
             let n = (len / 0.5) as i32;
             for side in [-1.0f32, 1.0] {
                 for k in 0..n {
@@ -222,7 +222,7 @@ pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
         });
     }
     g.lod(Lod::Near, |g| {
-        // A roof hatch with its kerb, and the drains in the corners.
+        // A roof hatch with its curb, and the drains in the corners.
         let q = Vec2::new(lo.x + w * (1.0 - end * 0.9), hi.y - d * 0.2);
         if point_in_polygon(q, &inner) {
             f.bx(g, Concrete, q.x, y + 0.2, q.y, Vec3::new(1.0, 0.4, 1.0), mul(c.palette.concrete(0), 0.9));
@@ -281,7 +281,7 @@ pub fn flags(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, d: f32, n: i32, gap
     }
 }
 
-/// Oil stains and tyre-dark patches on a yard or deck at `y` (near):
+/// Oil stains and tire-dark patches on a yard or deck at `y` (near):
 /// `n` of them at hashed spots inside `poly`.
 pub fn oil_stains(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, n: usize, salt: u64) {
     let (lo, hi) = bounds(poly);

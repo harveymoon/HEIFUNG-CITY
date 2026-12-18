@@ -164,7 +164,7 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign_board(g, c, rng, &front, -front.len * 0.3, base_h - 1.0, (front.len * 0.3).min(8.0), 0.8);
     // [r41-civic] PUBLIC LIBRARY in bronze letters on the parapet, the
     // door's lamps and plaque.
-    kit::lettering(g, c, &front, 0.0, base_h + 0.3, 0.025, (front.len * 0.5).min(9.0), 0.38, "PUBLIC LIBRARY", c.palette.bronze, false);
+    kit::lettering(g, c, &front, 0.0, base_h + 0.3, 0.025, (front.len * 0.5).min(9.0), 0.38, "PUBLIC LIBRARY", mul(c.palette.bronze, 0.4), false);
     kit::door_fittings(g, c, &front, 0.0, 3.5, base_h * 0.7, 0x11C);
     for k in 0..2 {
         let p = front.at((k as f32 - 0.5) * front.len * 0.7, -2.5);
@@ -221,7 +221,7 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.bx(g, f, Stone, 0.0, 1.0 + h - 0.3, porch * 0.5 - 0.1, Vec3::new(front.len, 1.2, porch), mul(stone, 1.1));
     front.bx(g, f, Stone, 0.0, 1.0 + h + 1.2, porch * 0.5 - 0.1, Vec3::new(front.len * 0.7, 1.8, porch - 0.4), mul(stone, 1.05));
     // [r41-civic] The inscription in lit letters on the frieze (a strip).
-    kit::lettering(g, c, &front, 0.0, 1.0 + h + 1.2, porch - 0.278, front.len * 0.5, 0.6, "HALL OF JUSTICE", mul([1.2, 1.2, 1.1], 0.5), true);
+    kit::lettering(g, c, &front, 0.0, 1.0 + h + 1.2, porch - 0.278, front.len * 0.6, 1.1, "HALL OF JUSTICE", mul([1.2, 1.15, 1.0], 0.8), true);
     windows(g, c, rng, &front, 1.0, floors, fh, &spec);
     kit::window_grain(g, c, &front, 1.0, floors, fh, &spec, 0xC1);
     entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.4);
@@ -242,7 +242,7 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         lamp_post_in(g, c, pf.at(t, -1.0), 4.0, pal.lamp);
     }
     // [r41-civic] Flagpoles with their flags, on the forecourt in front
-    // of the steps (bare poles before, standing half a metre into the
+    // of the steps (bare poles before, standing half a meter into the
     // walls behind the colonnade).
     let reach = c.reach_out(&pf);
     if reach > 4.0 {

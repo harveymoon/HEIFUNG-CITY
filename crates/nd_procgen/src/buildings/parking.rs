@@ -295,7 +295,7 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for k in 0..floors {
             let y = k as f32 * fh + fh * 0.6;
             // Plain glow, not a window light: a car park's card counts no
-            // storeys (`storeys_tests`).
+            // floors (`storeys_tests`).
             cf.decal(g, f, Glow, 0.8, y, 0.03, 0.5, 1.2, mul(pal.window_cold, 0.55));
         }
         g.lod(crate::surface::Lod::Near, |g| {
