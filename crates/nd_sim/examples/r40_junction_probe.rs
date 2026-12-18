@@ -18,11 +18,51 @@ fn main() {
     if args[1] == "testgeo" {
         return testgeo();
     }
-    let w = World::read_save(&args[2]).expect("load");
+    let mut w = World::read_save(&args[2]).expect("load");
     match args[1].as_str() {
         "bridges" => bridges(&w, &args[3..]),
         "turns" => turns(&w),
-        "placed" => placed(&w, &args[3..]),
+        "cars" => {
+            let (c, r) = (Vec2::new(args[3].parse().unwrap(), args[4].parse().unwrap()), args[5].parse::<f32>().unwrap());
+            for (id, car) in w.traffic.cars.iter().filter(|(_, x)| x.pos.distance(c) < r) {
+                println!("car {id:?} at ({:.1},{:.1}) v {:.1} hold {:.0} errand {:?} lane {:?} cargo {:?}", car.pos.x, car.pos.y, car.v, car.hold, car.errand, car.route.get(car.idx).map(|l| &w.traffic.net.lanes[*l as usize].kind), car.cargo.is_some());
+            }
+        }
+        "time" => {
+            // The cost the edit pays for moving racks off the asphalt.
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                w.refresh_bike_racks();
+            }
+            println!("refresh_bike_racks: {:.1} ms", t.elapsed().as_secs_f64() * 200.0);
+            let t = std::time::Instant::now();
+            let n = w.placed_on_asphalt().len();
+            println!("placed_on_asphalt (all checks, the racks' is part): {:.2} ms, {n}", t.elapsed().as_secs_f64() * 1000.0);
+        }
+        "trucks" => {
+            let (c, r) = (Vec2::new(args[3].parse().unwrap(), args[4].parse().unwrap()), args[5].parse::<f32>().unwrap());
+            for (id, t) in w.food_trucks.trucks.iter() {
+                if t.last_pos.distance(c) > r && t.place.pitch().is_none_or(|p| p.pos.distance(c) > r) {
+                    continue;
+                }
+                println!("truck {id:?} {:?} {:?} place {:?} last {:?}", t.kind, t.name, t.place, t.last_pos);
+                if let Some(p) = t.place.pitch() {
+                    let under = w.roads.asphalt_at(p.pos, 0.0, |_| false);
+                    println!("  asphalt under {:?} (own {}), same street {:?}", under.map(|s| s.0), p.segment.0, under.map(|s| w.same_street(p.segment, s)));
+                    for k in 0..8 {
+                        let q = p.queue_spot(k, t.kind.cart());
+                        println!("  queue {k} ({:.1},{:.1}) asphalt {:?}", q.x, q.y, w.roads.asphalt_at(q, 0.0, |_| false).map(|s| s.0));
+                    }
+                }
+            }
+        }
+        "placed" => {
+            placed(&w, &args[3..]);
+            // As after the hourly refresh of the racks.
+            w.refresh_bike_racks();
+            println!("after the racks' refresh:");
+            placed(&w, &args[3..]);
+        }
         "node" => {
             for a in &args[3..] {
                 node(&w, nd_sim::roads::NodeId(a.parse().unwrap()));

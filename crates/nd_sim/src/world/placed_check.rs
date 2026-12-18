@@ -23,6 +23,22 @@ impl World {
         [a.a, a.b].into_iter().filter(|&n| n == b.a || n == b.b).any(|n| self.roads.away_dir(own, n).dot(self.roads.away_dir(other, n)) < -0.94)
     }
 
+    /// The middle and both ends of every rack on the pavement (a loop, a
+    /// corner's or a bus stop's).
+    fn street_rack_points(&self) -> impl Iterator<Item = Vec2> + '_ {
+        self.vehicles.bikes.racks.values().filter(|r| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).flat_map(|r| {
+            let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5;
+            [-1.0f32, 0.0, 1.0].map(|k| r.pos + r.along * half * k)
+        })
+    }
+
+    /// Whether a rack on the pavement stands on a street's asphalt: road
+    /// works only work the racks out again then (`refresh_bike_racks`
+    /// costs 10-20 ms on a big city).
+    pub(in crate::world) fn racks_on_asphalt(&self) -> bool {
+        self.street_rack_points().any(|p| self.roads.on_asphalt(p))
+    }
+
     /// Everything placed beside a street that stands on a street's asphalt:
     /// (what, where, the street under it).
     pub fn placed_on_asphalt(&self) -> Vec<(&'static str, Vec2, SegmentId)> {
@@ -69,13 +85,8 @@ impl World {
                 check("food truck queue", pitch.queue_spot(k, cart), None);
             }
         }
-        for r in self.vehicles.bikes.racks.values() {
-            if matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop) {
-                let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5;
-                for k in [-1.0f32, 0.0, 1.0] {
-                    check("bike rack", r.pos + r.along * half * k, None);
-                }
-            }
+        for p in self.street_rack_points() {
+            check("bike rack", p, None);
         }
         for r in self.transit.routes.values() {
             for s in &r.stops {

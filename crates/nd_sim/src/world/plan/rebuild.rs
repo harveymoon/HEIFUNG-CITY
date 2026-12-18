@@ -379,7 +379,9 @@ impl World {
         // which they keep clear of).
         if roads_changed {
             crate::prof!("rb.trucks", self.resettle_food_trucks());
-            crate::prof!("rb.racks", self.refresh_bike_racks());
+            if crate::prof!("rb.racks", self.racks_on_asphalt()) {
+                self.refresh_bike_racks();
+            }
         }
         // [fix/buildings-ui] Camps the works paved over move on now (G16).
         crate::prof!("rb.camps", self.move_camps_on(false));
