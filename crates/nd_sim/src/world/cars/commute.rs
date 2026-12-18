@@ -97,7 +97,9 @@ impl World {
     }
 
     /// Walk to the parked car first, then drive (`arrive` picks it up).
-    pub(in crate::world) fn walk_to_car(&mut self, id: CitizenId, vid: VehicleId, at: Vec2, target: BuildingId, purpose: Purpose, from: Vec2) {
+    /// [r40-people] False when the car is over open water from here
+    /// (`walk_path`): the trip takes the next way, or none.
+    pub(in crate::world) fn walk_to_car(&mut self, id: CitizenId, vid: VehicleId, at: Vec2, target: BuildingId, purpose: Purpose, from: Vec2) -> bool {
         crate::prof_scope!("walk_to_car");
         let bike_to_hand = self.bike_to_hand_for_car(id, from);
         let exit = self.leave_building(id);
@@ -105,7 +107,7 @@ impl World {
         // [r40-people] Not straight over open water to the car.
         let Some((path, _)) = self.walk_path(start, at) else {
             self.cut_off_by_water(id, start);
-            return;
+            return false;
         };
         let c = &mut self.citizens[id];
         c.pos = start;
@@ -116,6 +118,7 @@ impl World {
         c.mode = if bike_to_hand && start.distance(at) > RIDE_TO_CAR_OVER { TravelMode::Bike } else { TravelMode::Walk };
         c.to_car = Some(ToCar { car: vid, to: target, purpose });
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
+        true
     }
 
     /// [r19-follow] Whether a bike owner setting off from `from` to fetch the

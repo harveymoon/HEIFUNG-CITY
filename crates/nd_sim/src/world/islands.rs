@@ -544,17 +544,24 @@ impl World {
     /// where that network meets it.
     #[allow(clippy::too_many_arguments)]
     fn walk_to_pier(&mut self, id: CitizenId, from: Vec2, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, fresh: bool) {
-        let TransitLeg::Ferry { board, .. } = leg else { return self.walk_to_transit(id, stop, leg, target, purpose, fresh) };
+        let TransitLeg::Ferry { board, .. } = leg else {
+            self.walk_to_transit(id, stop, leg, target, purpose, fresh);
+            return;
+        };
         let here = self.walk_comp_at(from);
         let via = here.filter(|c| self.walk_comp_at(stop) != Some(*c)).and_then(|c| self.gate_on(board, c));
         match via {
             Some(v) => {
-                self.walk_to_transit(id, v, leg, target, purpose, fresh);
+                if !self.walk_to_transit(id, v, leg, target, purpose, fresh) {
+                    return;
+                }
                 if let Some(Activity::Traveling { path, .. }) = self.citizens.get_mut(id).map(|c| &mut c.activity) {
                     path.push(stop);
                 }
             }
-            None => self.walk_to_transit(id, stop, leg, target, purpose, fresh),
+            None => {
+                self.walk_to_transit(id, stop, leg, target, purpose, fresh);
+            }
         }
     }
 

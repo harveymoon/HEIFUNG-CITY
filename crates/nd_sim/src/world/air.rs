@@ -287,11 +287,15 @@ impl World {
     }
 
     /// Set off for the pad; the dispatcher sends a drone to meet them.
-    pub(super) fn start_air_trip(&mut self, id: CitizenId, plan: AirPlan, target: BuildingId, purpose: Purpose, fresh: bool) {
-        self.walk_to_transit(id, plan.from_pos, TransitLeg::Air { from: plan.from, to: plan.to }, target, purpose, fresh);
+    /// False when the pad is over open water from here (`walk_to_transit`).
+    pub(super) fn start_air_trip(&mut self, id: CitizenId, plan: AirPlan, target: BuildingId, purpose: Purpose, fresh: bool) -> bool {
+        if !self.walk_to_transit(id, plan.from_pos, TransitLeg::Air { from: plan.from, to: plan.to }, target, purpose, fresh) {
+            return false;
+        }
         if !self.air.pending.contains(&id) {
             self.air.pending.push(id);
         }
+        true
     }
 
     /// The rider's air leg, if they are on one.

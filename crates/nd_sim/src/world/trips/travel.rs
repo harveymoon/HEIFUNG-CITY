@@ -170,9 +170,12 @@ impl World {
         // ground modes below. Drone trips keep their own statistics.
         if allow_bus {
             if let Some(plan) = crate::prof!("tt_consider_air", self.consider_air(id, target, purpose, walk_from, entrance)) {
-                self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
-                self.start_air_trip(id, plan, target, purpose, fresh);
-                return;
+                // [r40-people] (review) Unless the pad is over the water
+                // from here: then by the ground.
+                if self.start_air_trip(id, plan, target, purpose, fresh) {
+                    self.record_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh, None);
+                    return;
+                }
             }
         }
         // [bike-parking] Off a bench to a bike left at the park gate: ridden
@@ -215,9 +218,10 @@ impl World {
         for (k, opt) in ranked.into_iter().enumerate() {
             match opt.plan {
                 ModePlan::Car { car, at } => {
-                    if at.distance(walk_from) > 25.0 {
-                        self.walk_to_car(id, car, at, target, purpose, walk_from);
-                    } else if !self.start_drive(id, car, target, purpose) {
+                    // [r40-people] (review) Cut off from the car by water:
+                    // the next way, as for no route to drive.
+                    let set_off = if at.distance(walk_from) > 25.0 { self.walk_to_car(id, car, at, target, purpose, walk_from) } else { self.start_drive(id, car, target, purpose) };
+                    if !set_off {
                         continue;
                     }
                     self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
@@ -235,14 +239,44 @@ impl World {
                         continue;
                     }
                 }
-                ModePlan::Train { board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Rail { board, alight }, target, purpose, fresh),
-                ModePlan::Bus { route, board, alight, stop, bike: false } => self.walk_to_transit(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh),
-                ModePlan::Bus { route, board, alight, stop, bike: true } => self.ride_to_bus_stop(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh),
-                ModePlan::Subway { line, board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Subway { line, board, alight }, target, purpose, fresh),
+                // [r40-people] (review) A stop over the water from here:
+                // the next way (the ferry, or "no way through").
+                ModePlan::Train { board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Rail { board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Bus { route, board, alight, stop, bike: false } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Bus { route, board, alight, stop, bike: true } => {
+                    if !self.ride_to_bus_stop(id, stop, TransitLeg::Bus { route, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Subway { line, board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Subway { line, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
                 // [bike-parking] Ride to the stop, lock up, ride on.
-                ModePlan::ParkRide { stop, leg } => self.bike_and_ride(id, stop, leg, target, purpose, fresh),
-                ModePlan::Cable { line, board, alight, stop } => self.walk_to_transit(id, stop, TransitLeg::Cable { line, board, alight }, target, purpose, fresh),
-                ModePlan::Taxi { segment, at, wait_at } => self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh),
+                ModePlan::ParkRide { stop, leg } => {
+                    if !self.bike_and_ride(id, stop, leg, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Cable { line, board, alight, stop } => {
+                    if !self.walk_to_transit(id, stop, TransitLeg::Cable { line, board, alight }, target, purpose, fresh) {
+                        continue;
+                    }
+                }
+                ModePlan::Taxi { segment, at, wait_at } => {
+                    if !self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh) {
+                        continue;
+                    }
+                }
                 // [ferry-islands] To the pier, to wait for the boat.
                 ModePlan::Ferry { board, alight, stop } => self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh),
                 // [r18-ferries] The car to the ramp, and across on the car ferry.

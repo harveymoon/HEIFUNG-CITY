@@ -363,15 +363,16 @@ impl World {
 
     /// Walk to a stop or station and wait there for the ride. `count` says
     /// whether this is the start of a journey (its footfall is noted) or
-    /// the continuation of one.
-    pub(super) fn walk_to_transit(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
+    /// the continuation of one. [r40-people] False when the stop is over
+    /// open water from here (`walk_path`): the trip takes the next way.
+    pub(super) fn walk_to_transit(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) -> bool {
         crate::prof_scope!("walk_to_transit");
         let exit_pos = self.leave_building(id);
         let start = exit_pos.unwrap_or(self.citizens[id].pos);
         // [r40-people] Not straight over open water to the stop.
         let Some((path, nodes)) = self.walk_path(start, stop) else {
             self.cut_off_by_water(id, start);
-            return;
+            return false;
         };
         if count {
             self.note_footfall(id, &nodes);
@@ -387,27 +388,32 @@ impl World {
         c.mode = TravelMode::Walk;
         c.transit = Some(TransitTrip { leg, target, purpose, since: tick, bike: false });
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };
+        true
     }
 
     /// [bike-racks] A cyclist taking the bus with their bike: ride to the
     /// stop along the streets (or wheel it along the pavement when there is
     /// no way by road), and wait there for a bus with a free place on its
     /// rack.
-    pub(super) fn ride_to_bus_stop(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
+    /// [r40-people] False when the stop is over open water from here.
+    pub(super) fn ride_to_bus_stop(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) -> bool {
         let from_node = self.origin_for(id).map(|o| o.2);
         let to_node = self.roads.nearest_where(stop, |s| s.is_street() && !s.fronts_nothing()).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t));
         let streets = from_node.zip(to_node).and_then(|(a, b)| self.roads.foot_path(a, b));
-        self.walk_to_transit(id, stop, leg, target, purpose, count);
+        if !self.walk_to_transit(id, stop, leg, target, purpose, count) {
+            return false;
+        }
         let tick = self.clock.tick;
         if let Some(t) = self.citizens[id].transit.as_mut() {
             t.bike = true;
         }
-        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
-        let Some(path) = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop) else { return };
+        let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return true };
+        let Some(path) = self.street_path(&nodes, TravelMode::Bike, self.citizens[id].pos, stop) else { return true };
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Bike;
         c.activity = Activity::Traveling { to: Some(target), purpose: Purpose::ToStop, path, idx: 0 };
         c.transit = Some(TransitTrip { leg, target, purpose, since: tick, bike: true });
+        true
     }
 
     /// [train-inspect] What a freight train carries: the imports loaded
