@@ -547,12 +547,16 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     // one already loaded at the edge is on its way in (with an earlier
     // order of the shop's aboard), which would read as this one "left
     // waiting".
-    for _ in 0..600 {
-        if !w.rail.trains.values().any(|t| t.kind == TrainKind::Freight) {
+    // [r40-people] Trains run both ways on the one track: the order goes
+    // out once the line is clear, with the next freight train due, so it
+    // is not left waiting for a train running the other way.
+    for _ in 0..1200 {
+        if w.rail.trains.is_empty() && w.rail.west_owed.is_none() {
             break;
         }
         w.tick(&mut minds);
     }
+    w.rail.last_freight_tick = w.clock.tick.saturating_sub(crate::rail::FREIGHT_HEADWAY);
     let money0 = w.buildings[buyer].business().unwrap().money;
     let queued0 = w.rail.orders_for(yard).0;
     let placed = w.clock.tick;
@@ -1383,6 +1387,9 @@ fn imports_stranded_at_a_disconnected_yard_go_by_truck_and_sites_never_wait() {
 fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
     use crate::rail::{TrainKind, MAX_WAGONS, WAGON_CAPACITY};
     let (mut w, _, _, _, yard) = rail_city();
+    // [r40-people] No passenger service: trains back west would take the
+    // one track in turn with these (`step_rail`).
+    w.rail.timetable = Some(crate::timetable::Timetable { start: 0, end: 0, am: (0, 0), pm: (0, 0), night: false, values: [0; 5] });
     let shop_lot = lot_near(&w, Vec2::new(815.0, 40.0), LandUse::Commercial);
     // [r17-goods] A grocer (open 7-22): the market's pick could now be a
     // clothes shop that opens at ten, after the rider gets there.
