@@ -234,13 +234,7 @@ impl World {
             // The walk graph's index of this crossing now (it is laid again after each).
             let Some(k) = self.crosswalk_at(c.mid, 2.5) else { continue };
             if upgrade == CrossingUpgrade::Footbridge {
-                // [r40-junction] No room for one (`footbridge_plan`) is a
-                // reason to skip it too.
-                let why = match self.walk.footbridge_plan(k, &self.roads) {
-                    Some((top, stairs)) => self.footbridge_clash(k, top, &stairs),
-                    None => Some("no room for a footbridge here: no pavement beside the street for its stairs".to_string()),
-                };
-                if let Some(e) = why {
+                if let Some(e) = self.footbridge_refusal(k) {
                     let street = self.roads.nearest_where(c.mid, |s| s.is_street()).and_then(|(sid, ..)| self.streets.of(sid).map(|s| s.name.clone())).unwrap_or_else(|| "a street".into());
                     skipped.push(format!("across {street}: {e}"));
                     continue;
