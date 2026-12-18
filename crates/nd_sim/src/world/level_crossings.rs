@@ -6,7 +6,7 @@
 //! next step would take them onto a closed one (`rail_stop`).
 
 use super::*;
-use crate::level_crossing::{LevelCrossing, HELD_EXTRA, PASS_WINDOW};
+use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S};
 use crate::rail::{project_on_poly, Train, TrainId};
 use crate::traffic::Wait;
 
@@ -37,13 +37,59 @@ impl World {
     /// vehicle is listed on the lane its nose is on, and a lorry with 2 m
     /// of it past the crossing counted as off it).
     pub(super) fn crossing_box_clear(&self, c: &LevelCrossing) -> bool {
+        self.in_crossing_box(c.node).next().is_none()
+    }
+
+    /// The vehicles in the box of the crossing at `node` (see
+    /// `crossing_box_clear`).
+    fn in_crossing_box(&self, node: crate::roads::NodeId) -> impl Iterator<Item = CarId> + '_ {
         let net = &self.traffic.net;
         let cars = &self.traffic.cars;
-        let Some(inter) = net.node_intersection.get(c.node.0 as usize).and_then(|&i| net.intersections.get(i)) else { return true };
-        inter.connectors.iter().all(|&(l, _)| {
+        let conns = net.node_intersection.get(node.0 as usize).and_then(|&i| net.intersections.get(i)).map_or(&[][..], |i| &i.connectors[..]);
+        conns.iter().flat_map(move |&(l, _)| {
             let lane = &net.lanes[l as usize];
-            lane.cars.is_empty() && lane.next.iter().all(|&n| net.lanes[n as usize].cars.iter().all(|&id| cars.get(id).is_none_or(|x| x.s >= x.length())))
+            let past = lane.next.iter().flat_map(move |&n| net.lanes[n as usize].cars.iter().copied().filter(move |&id| cars.get(id).is_some_and(|x| x.s < x.length())));
+            lane.cars.iter().copied().chain(past)
         })
+    }
+
+    /// [r40-crossing] (BH40-1) The last safety net: nothing holds a level
+    /// crossing for good. Its arms have been down `BOX_STUCK_S` with a
+    /// vehicle in the box and a train waiting for it: the crossing stands
+    /// down for `STAND_DOWN_S` (what it holds can move and the box clear),
+    /// and a vehicle still standing there since the last stand-down is
+    /// lifted off by the city's free airlift (not a bus: its riders). It is
+    /// said in the log what stood there and why (`SimEvent::CrossingCleared`).
+    /// Fixes 2 to 4 of BH40-1 keep it from being needed; on the island
+    /// city a lorry, a walker and a train waited on each other for days.
+    fn clear_stuck_crossing(&mut self, k: usize) {
+        let (pos, node) = (self.level_crossings.list[k].pos, self.level_crossings.list[k].node);
+        let here: Vec<CarId> = self.in_crossing_box(node).collect();
+        let before = std::mem::take(&mut self.level_crossings.list[k].stood);
+        let mut what: Vec<String> = Vec::new();
+        let mut lifted = 0;
+        for &id in &here {
+            let car = &self.traffic.cars[id];
+            let role = format!("{:?}", self.vehicle_role(id)).to_lowercase();
+            let why = car.reason.text(|_| "another vehicle".into());
+            // Standing there since the last stand-down: lifted off.
+            if before.contains(&id) && car.bus.is_none() && !car.siren {
+                self.lift_off_crossing(id);
+                lifted += 1;
+                what.push(format!("a {role} ({why}), the airlift is on its way for it"));
+            } else {
+                what.push(format!("a {role} ({why})"));
+            }
+        }
+        let street = self.street_name_near(pos);
+        let c = &mut self.level_crossings.list[k];
+        c.stand_downs += 1;
+        c.lifted += lifted;
+        c.stand_down = STAND_DOWN_S;
+        c.box_stuck = 0.0;
+        c.stood = here;
+        let text = format!("Level crossing on {street}: a train waited {:.0} min for its box to clear ({}); the lights went out for a minute to let it clear.", BOX_STUCK_S / 60.0, what.join("; "));
+        self.events.push(SimEvent::CrossingCleared { at: pos, text });
     }
 
     /// Run every crossing's cycle for this tick and close (or open) its
@@ -118,6 +164,16 @@ impl World {
                 eta[r.k] = Some(eta[r.k].map_or(e, |x| x.min(e)));
             }
         }
+        // [r40-crossing] Arms down, no train over it, a vehicle in the box:
+        // a train is waiting for it (the safety net, `clear_stuck_crossing`).
+        let stuck: Vec<bool> = (0..n).map(|k| self.level_crossings.list[k].down() && over[k].is_empty() && !self.crossing_box_clear(&self.level_crossings.list[k])).collect();
+        for k in 0..n {
+            let c = &mut self.level_crossings.list[k];
+            c.box_stuck = if stuck[k] { c.box_stuck + dt } else { 0.0 };
+            if c.box_stuck >= BOX_STUCK_S {
+                self.clear_stuck_crossing(k);
+            }
+        }
         let mut any = false;
         for (k, c) in self.level_crossings.list.iter_mut().enumerate() {
             for &id in &over[k] {
@@ -128,7 +184,10 @@ impl World {
                 }
             }
             c.passes.retain(|&p| tick.saturating_sub(p) < PASS_WINDOW);
-            c.step(dt, eta[k], !over[k].is_empty());
+            // Standing down: no train coming as far as it is concerned.
+            let coming = if c.stand_down > 0.0 { None } else { eta[k] };
+            c.stand_down = (c.stand_down - dt).max(0.0);
+            c.step(dt, coming, !over[k].is_empty());
             c.people_waiting = 0;
             any |= c.shut();
         }

@@ -331,3 +331,52 @@ fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
         assert!(seen > 0, "the junction's crosswalk across the arm to the crossing");
     }
 }
+
+/// [r40-crossing] (BH40-1) The last safety net: a lorry dead on a crossing
+/// (it never moves again) with a train waiting. The crossing stands down
+/// after `BOX_STUCK_S` and says what stood there; at the next one the lorry,
+/// still there, is lifted off; the train goes over and the crossing opens.
+/// Before, the train and the closed crossing waited for good.
+#[test]
+fn a_crossing_whose_box_will_not_clear_is_cleared_in_the_end() {
+    use crate::level_crossing::{BOX_STUCK_S, STAND_DOWN_S};
+    let (mut w, k) = town(1, 1);
+    let car = send_car(&mut w, 150.0);
+    w.traffic.cars[car].model = crate::vehicle::VehicleModel::new(crate::vehicle::VehicleClass::Cheap, crate::vehicle::BodyType::PanelTruck);
+    // Onto the middle of the crossing's northbound connector, and dead there.
+    let node = w.level_crossings()[k].node;
+    let net = &w.traffic.net;
+    let conn = net.lanes.iter().position(|l| matches!(l.kind, LaneKind::Connector { node: n, .. } if n == node) && l.end().y > l.points[0].y).unwrap() as u32;
+    let exit = net.lanes[conn as usize].next[0];
+    let half = net.lanes[conn as usize].length * 0.5;
+    let from = w.traffic.cars[car].route[w.traffic.cars[car].idx];
+    w.traffic.net.lanes[from as usize].cars.retain(|&x| x != car);
+    w.traffic.net.lanes[conn as usize].cars.push(car);
+    let x = &mut w.traffic.cars[car];
+    (x.route, x.idx, x.s, x.v, x.hold) = (vec![conn, exit], 0, half, 0.0, f32::MAX);
+    let train = send_train(&mut w, k, 600.0);
+    let dt = w.config.traffic_seconds_per_tick;
+    let mut said: Vec<String> = Vec::new();
+    let (mut went_over, mut open_after) = (false, false);
+    let mut longest = 0.0f32;
+    for _ in 0..((4.0 * (BOX_STUCK_S + STAND_DOWN_S) / dt) as u32 + 200) {
+        tick(&mut w, 1);
+        said.extend(w.drain_events().into_iter().filter_map(|e| match e {
+            SimEvent::CrossingCleared { text, .. } => Some(text),
+            _ => None,
+        }));
+        let c = &w.level_crossings()[k];
+        longest = longest.max(if c.shut() { c.closure_seconds } else { 0.0 });
+        went_over |= train_at(&w, train, k).is_some_and(|(i, o)| i && !o);
+        if went_over && c.phase == CrossingPhase::Open {
+            open_after = true;
+            break;
+        }
+    }
+    let c = &w.level_crossings()[k];
+    assert!(went_over && open_after, "the train went over and the crossing opened: {said:?}, stand-downs {}, lifted {}", c.stand_downs, c.lifted);
+    assert!(c.stand_downs >= 2 && c.lifted == 1, "stood down, then the lorry was lifted off: {said:?}");
+    assert!(w.traffic.cars.get(car).is_none(), "the lorry is off the road");
+    assert!(said.first().is_some_and(|t| t.contains("level crossing") || t.contains("Level crossing")), "said what stood there: {said:?}");
+    assert!(longest <= BOX_STUCK_S + 2.0 * dt, "never shut longer than the safety net allows ({longest:.0} s)");
+}

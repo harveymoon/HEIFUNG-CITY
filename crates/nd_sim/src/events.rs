@@ -65,6 +65,10 @@ pub enum SimEvent {
     /// [r5-fixes] The city sent a free airlift (a vehicle trapped in a
     /// pocket with no way out, or stranded): where, and why in words.
     Airlift { at: glam::Vec2, text: String },
+    /// [r40-crossing] A level crossing's box would not clear with a train
+    /// waiting (`World::step_level_crossings`): where, and what stood there
+    /// and what the city did, in words.
+    CrossingCleared { at: glam::Vec2, text: String },
     /// [r26-lanepaths] The lane paths set on a street at a junction were
     /// dropped (its lanes are automatic again) because the junction
     /// changed under them: where, the street's name, why in words.

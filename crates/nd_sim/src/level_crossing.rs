@@ -54,6 +54,15 @@ pub const WALK_BAND: f32 = RAIL_HALF_WIDTH + 0.8;
 pub const HELD_EXTRA: f32 = 20.0;
 /// Passes remembered for the trains-per-hour count (sim minutes).
 pub const PASS_WINDOW: u64 = 24 * 60;
+/// [r40-crossing] Seconds the arms may stay down with a vehicle in the box
+/// and no train over it (a train waiting for the box) before the city
+/// steps in (`World::step_level_crossings`).
+pub const BOX_STUCK_S: f32 = 300.0;
+/// [r40-crossing] Seconds a crossing whose box would not clear stands down
+/// (lights out, arms up) so what it holds (people at its band, drivers at
+/// its lines) can move and the box clear; then it closes again for the
+/// train.
+pub const STAND_DOWN_S: f32 = 60.0;
 
 /// Where a crossing is in its cycle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +217,20 @@ pub struct LevelCrossing {
     /// The trains seen over it in the current closure.
     #[serde(skip)]
     pub seen: Vec<crate::rail::TrainId>,
+    /// [r40-crossing] Seconds the arms have been down with a vehicle in the
+    /// box and no train over it (see [`BOX_STUCK_S`]).
+    #[serde(skip)]
+    pub box_stuck: f32,
+    /// [r40-crossing] Seconds left of a stand-down ([`STAND_DOWN_S`]).
+    #[serde(skip)]
+    pub stand_down: f32,
+    /// [r40-crossing] The vehicles in its box at the last stand-down.
+    #[serde(skip)]
+    pub stood: Vec<crate::traffic::CarId>,
+    /// [r40-crossing] Times it stood down because its box would not clear,
+    /// and the vehicles the city lifted off it.
+    pub stand_downs: u32,
+    pub lifted: u32,
 }
 
 impl Default for LevelCrossing {
@@ -238,6 +261,11 @@ impl Default for LevelCrossing {
             trains_held: 0,
             waiting: Vec::new(),
             seen: Vec::new(),
+            box_stuck: 0.0,
+            stand_down: 0.0,
+            stood: Vec::new(),
+            stand_downs: 0,
+            lifted: 0,
         }
     }
 }
