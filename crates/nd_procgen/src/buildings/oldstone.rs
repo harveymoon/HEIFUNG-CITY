@@ -187,8 +187,8 @@ pub(super) fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &
     }
 }
 
-/// [r41-districts] Shutter paints, faded: sage, blue-grey, oxblood, ochre,
-/// grey.
+/// [r41-districts] Shutter paints, faded: sage, blue-gray, oxblood, ochre,
+/// gray.
 const SHUTTERS: [[f32; 3]; 5] = [[0.36, 0.44, 0.34], [0.34, 0.40, 0.46], [0.40, 0.14, 0.12], [0.62, 0.48, 0.22], [0.42, 0.42, 0.40]];
 
 /// [r41-districts] What an old town's window has round it, from its hash:

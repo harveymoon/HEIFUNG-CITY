@@ -1196,7 +1196,7 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for j in 0..3 {
                     face.decal(g, f, Matte, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24, PANE + 0.012, face.len - 0.9, 0.05, CHARCOAL);
                 }
-                // [r41-districts] Mullions every metre and a half.
+                // [r41-districts] Mullions every meter and a half.
                 let m = ((face.len - 0.8) / 1.5).floor() as i32;
                 for j in 1..m {
                     face.decal(g, f, Matte, -(face.len - 0.8) * 0.5 + j as f32 * (face.len - 0.8) / m as f32, y, PANE + 0.014, 0.07, fh * 0.62, mul(panel, 0.5));

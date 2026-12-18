@@ -238,9 +238,9 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
     // inside the lot (an alley, a court, the gap to the next cell) has the
     // building's other walls in front of it, not a street.
     if street_front(c, face) {
-        bamboo_scaffold(g, c, face, y0, floors, fh);
+        let scaffold = bamboo_scaffold(g, c, face, y0, floors, fh);
         if y0 < 12.0 {
-            sign_forest(g, c, face, y0, y0 + floors as f32 * fh, fh);
+            sign_forest(g, c, face, y0, y0 + floors as f32 * fh, fh, scaffold);
         }
     }
 }
@@ -625,7 +625,7 @@ const SIGN_SALT: u64 = 0x41_5167;
 const SCAFFOLD_SALT: u64 = 0x41_5CAF;
 /// Salt of the roof's own stream (huts, tanks, pots).
 const ROOF_SALT: u64 = 0x41_2007;
-/// Bamboo: a dry straw yellow, greyer with age.
+/// Bamboo: a dry straw yellow, grayer with age.
 const BAMBOO: [f32; 3] = [0.62, 0.55, 0.34];
 /// Scaffold nets: the green, blue and orange nylon of Hong Kong sites.
 const NETS: [[f32; 3]; 3] = [[0.16, 0.38, 0.22], [0.14, 0.26, 0.44], [0.62, 0.32, 0.12]];
@@ -643,7 +643,7 @@ fn face_stream(c: &Ctx, face: &Face, salt: u64) -> nd_sim::SimRng {
     nd_sim::rng_for(c.seed ^ face_key(face), salt)
 }
 
-/// [r41-districts] A Chinese-looking character in a cell `s` square centred
+/// [r41-districts] A Chinese-looking character in a cell `s` square centered
 /// at `(t, y)` on `face`, `d` proud: three to six strokes (bars across, posts
 /// up, a box on one side) from the bits of `h`. Not a word: from across the
 /// street it reads as a sign's lettering, as a real one does to most.
@@ -661,7 +661,7 @@ pub(crate) fn glyph(g: &mut Geometry, c: &Ctx, s: Surface, face: &Face, t: f32, 
             n += 1;
         }
     }
-    // Posts up: left, centre, right, full height or hanging from the top.
+    // Posts up: left, center, right, full height or hanging from the top.
     for (k, dt) in [(6u32, -0.75f32), (7, 0.0), (8, 0.75)] {
         if h >> k & 1 == 1 || (k == 7 && n < 3) {
             let len = if (h >> (k + 3)) & 1 == 1 { half * 2.0 } else { half * 1.1 };
@@ -687,7 +687,7 @@ pub(crate) fn glyph(g: &mut Geometry, c: &Ctx, s: Surface, face: &Face, t: f32, 
 
 /// [r41-districts] A Hong Kong street sign hung out from the wall at right
 /// angles on a steel frame: a box `reach` out from `gap` off the wall and
-/// `h` high, centred `t` along `face` at height `y`, lit on both faces, and
+/// `h` high, centered `t` along `face` at height `y`, lit on both faces, and
 /// lettered in characters stacked down it (a tall sign) or along it. Its
 /// look, from `salt`: a lightbox (a pale lit panel, dark red or black
 /// characters), neon (lit strokes and a lit border on a dark board) or a
@@ -758,18 +758,20 @@ pub fn street_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, gap: 
     });
 }
 
-/// A board colour for a painted sign: red, green, blue or yellow enamel.
+/// A board color for a painted sign: red, green, blue or yellow enamel.
 fn pick_tone(salt: u64) -> [f32; 3] {
     [[0.55, 0.08, 0.07], [0.07, 0.32, 0.18], [0.08, 0.16, 0.42], [0.70, 0.55, 0.08]][(salt >> 16) as usize % 4]
 }
 
 /// [r41-districts] The forest of signs over a Hong Kong street: on a street
 /// face's flats (from `y0`, over the ledge, up to the wall's `top`) one sign every five
-/// or six metres or so, hung out at right angles on steel frames, at
+/// or six meters or so, hung out at right angles on steel frames, at
 /// different heights and reaches, a few tall ones running down two or three
 /// floors. Drawn from the face's own stream; none where the street is too
-/// close for a sign to hang over it.
-pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh: f32) {
+/// close for a sign to hang over it. None in front of a scaffold (`skip`,
+/// its run along the face, from [`bamboo_scaffold`]); the others stay put.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh: f32, skip: Option<(f32, f32)>) {
     let room = c.reach_out(face);
     if face.len < 5.0 || room < 0.6 {
         return;
@@ -801,27 +803,31 @@ pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh
         let k = 1.0 - 0.5 * c.wear * r.random::<f32>();
         let dead: Vec<bool> = (0..8).map(|_| coin(&mut r, 0.05 + 0.3 * c.wear)).collect();
         let salt = r.random::<u64>();
+        if skip.is_some_and(|(a, b)| t > a - 0.6 && t < b + 0.6) {
+            continue;
+        }
         street_sign(g, c, face, t, y, gap, reach, h, sc, k, &dead, salt);
     }
 }
 
 /// [r41-districts] A bamboo scaffold up part of a face, as a Hong Kong
-/// block under repair stands in it: a grid of bamboo poles a metre off the
-/// wall (posts every 1.2 m, ledgers every metre, a brace across each lift),
+/// block under repair stands in it: a grid of bamboo poles a meter off the
+/// wall (posts every 1.2 m, ledgers every meter, a brace across each lift),
 /// putlogs back to the wall, a catch fan sloping out at its foot and nylon
 /// nets over some of its bays. From the face's own stream; on about one face
 /// in twelve, more on a worn block. Poles near, nets and the fan mid.
-pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32) {
-    // A metre of scaffold and its catch fan, hung over the pavement from
+/// Returns its run along the face (`t` from, to), if one was put up.
+pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32) -> Option<(f32, f32)> {
+    // A meter of scaffold and its catch fan, hung over the pavement from
     // the first floor up as a real one is, reach at most `OVER_STREET` past
     // the lot edge (as the signs). Only on a street front (`street_front`).
     let room = c.reach_out(face);
     if face.len < 6.0 || floors < 3 || room + OVER_STREET < SCAFFOLD_D + 0.4 {
-        return;
+        return None;
     }
     let mut r = face_stream(c, face, SCAFFOLD_SALT);
     if !coin(&mut r, 0.06 + 0.12 * c.wear) {
-        return;
+        return None;
     }
     let f = &c.frame;
     let span = (face.len * r.random_range(0.35..0.7)).min(18.0);
@@ -832,7 +838,7 @@ pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: 
     // that, at both ends (a face near a corner of the lot).
     let reach = SCAFFOLD_D + out + 0.1;
     if ![t0 - 0.25, t0 + span + 0.25].iter().all(|&t| c.inside_local(face.at(t, reach)) || distance_to_boundary(face.at(t, reach), &c.lot_poly) < OVER_STREET + 0.05) {
-        return;
+        return None;
     }
     let (yb, yt) = (y0, y0 + lifts as f32 * fh + 1.0);
     let d = SCAFFOLD_D;
@@ -882,6 +888,7 @@ pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: 
         let b = f.at2(face.at(t0 + span * 0.5, d + out), yb + 0.4 + out * 0.55);
         g.part(Metal).slab(a, b, span, 0.04, rgba(mul(c.palette.steel, 0.55)));
     });
+    Some((t0 - 0.25, t0 + span + 0.25))
 }
 
 /// [r41-districts] What really stands on a Hong Kong roof besides the
@@ -942,7 +949,7 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
                 g.lod(Lod::Mid, |g| front.decal(g, f, Wood, -w * 0.25, y + 1.0, 0.012, 0.85, 2.0, door));
                 // Its window: dark glass, a bulb's light behind it after dark
                 // (night glow, not a flat's window light: the hut is no
-                // storey). Glow is never detail.
+                // story). Glow is never detail.
                 front.glaze(g, c, w * 0.2, y + 1.45, 0.012, 0.8, 0.6, Pane::Dark);
                 if lit {
                     let from = g.part(Glow).positions.len();
@@ -1002,7 +1009,7 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
 
 /// [r41-districts] (fix) What already stands on a roof at `y`: the
 /// triangles drawn so far (base and every detail layer) that rise into the
-/// `h` metres over it and lie over the roof's outline, in lot coordinates.
+/// `h` meters over it and lie over the roof's outline, in lot coordinates.
 /// [`RoofTaken::free`] says whether a rectangle on the roof is clear of
 /// them, so a hut or a tank is not put into a stair hut, a billboard's legs
 /// or a tank the style drew there.
