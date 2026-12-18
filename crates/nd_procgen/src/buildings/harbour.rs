@@ -1189,7 +1189,8 @@ pub fn fish_market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extra
             front.glaze(g, c, t, 1.7, PANE, dw, 3.4, Pane::Lit(mul([1.2, 1.25, 1.2], 0.6)));
             front.bx(g, f, Matte, t, 3.55, 0.08, Vec3::new(dw + 0.4, 0.3, 0.14), CHARCOAL);
         } else {
-            roller_door(g, c, &front, t, dw, 3.4, mul(pick(rng, &pal.metal_paint), 0.75));
+            // [r41-industry] Slats, channels, the coil box, bollards.
+            dock_door(g, c, &front, t, dw, 3.4, mul(pick(rng, &pal.metal_paint), 0.75), Dock { apron: 0.0, ..Dock::DRIVE_IN }, 281 + i as u64);
         }
     }
     // The name and the fish over the middle door.
@@ -1200,6 +1201,18 @@ pub fn fish_market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extra
     for face in [r.left(), r.right(), r.back()] {
         pane_row(g, c, rng, &face, 2.6, 1, 3.0, 4.0, 2.4, 1.2, false);
         grime(g, c, rng, &face, 0.0, h, 0.6 + 1.6 * c.wear);
+    }
+    // [r41-industry] Salt and rust runs from the eaves on the painted iron;
+    // the porters' door at the back; the wet patches the hoses leave.
+    for (i, face) in [r.left(), r.right(), r.back(), r.front()].iter().enumerate() {
+        streaks(g, c, face, h - 0.3, (face.len / 3.0) as i32 + 1, Panel, iron, true, 286 + i as u64);
+    }
+    if r.back().len > 8.0 {
+        service_door(g, c, &r.back(), -r.back().len * 0.3, mul(iron, 0.8), 291);
+    }
+    for k in 0..5u64 {
+        let p = front.at((h01(c, 292, k) - 0.5) * front.len * 0.8, 0.8 + (apron - 1.6).max(0.2) * h01(c, 293, k));
+        oil_stain(g, c, p, 0.6 + 0.9 * h01(c, 294, k), 0.033 + 0.0013 * k as f32, 295 + k);
     }
     grime(g, c, rng, &front, 0.0, h, 0.6 + 1.6 * c.wear);
     // Bulbs along the street eave.

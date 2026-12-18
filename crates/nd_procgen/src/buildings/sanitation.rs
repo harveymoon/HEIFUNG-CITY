@@ -594,6 +594,13 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, (hh - 1.6) * 0.5, 0.05, Vec3::new(0.08, hh - 1.6, 0.1), mul(wall, 0.85));
             }
             grime(g, c, rng, &face, 0.0, hh, 0.8);
+            // [r41-industry] Rust runs from the band, a crew door and the
+            // meters on the blind sides.
+            streaks(g, c, &face, hh - 1.7, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 261);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 262);
+                wall_services(g, c, &face, -face.len * 0.25, 4.0, 263);
+            }
         }
         let front = c.front_face(&shed);
         // The open side: belts lit inside, mixed waste riding on them.
@@ -660,6 +667,11 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     site_fence(g, c, lo.y, None, 2.4, false);
     floodlight(g, c, Vec2::new(lo.x + 2.0, lo.y + d * 0.5), 8.0);
+    // [r41-industry] Leachate and diesel soaked into the yard slab.
+    for k in 0..6u64 {
+        let p = Vec2::new(lo.x + w * (0.15 + 0.7 * h01(c, 264, k)), lo.y + d * (0.1 + 0.4 * h01(c, 265, k)));
+        oil_stain(g, c, p, 1.0 + 1.6 * h01(c, 266, k), 0.033 + 0.0013 * k as f32, 267 + k);
+    }
 }
 
 /// [r5-trash] A transfer station: a tall tipping shed over the compactor
@@ -689,6 +701,20 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, hh * 0.5, 0.05, Vec3::new(0.08, hh * 0.98, 0.1), mul(wall, 0.8));
             }
             grime(g, c, rng, &face, 0.0, hh, 1.0);
+            // [r41-industry] Runs under the parapet; crew door and meters.
+            streaks(g, c, &face, hh - 0.5, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 271);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 272);
+                wall_services(g, c, &face, -face.len * 0.25, 4.0, 273);
+            }
+        }
+        // The tipping floor's apron: stains where the trucks back in.
+        {
+            let fr = c.front_face(&shed);
+            for k in 0..5u64 {
+                let p = fr.at((h01(c, 274, k) - 0.5) * fr.len * 0.8, 2.0 + 6.0 * h01(c, 275, k));
+                oil_stain(g, c, p, 0.9 + 1.4 * h01(c, 276, k), 0.031 + 0.0013 * k as f32, 277 + k);
+            }
         }
         let front = c.front_face(&shed);
         front.bx(g, f, Matte, 0.0, 3.4, 0.06, Vec3::new((front.len - 2.0).clamp(1.0, 12.0), 6.8, 0.08), DARK);

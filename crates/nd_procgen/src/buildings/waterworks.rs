@@ -248,8 +248,33 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let (lo, hi) = bounds(&c.poly);
     let (w, d) = (hi.x - lo.x, hi.y - lo.y);
     let plant = fit_inside(c, &rect((lo.x + hi.x) * 0.5, lo.y + d * 0.62, w * 0.22, d * 0.14));
-    extrude(g, f, Metal, &plant, 0.0, 10.0, mul(pick(rng, &pal.metal_paint), 0.85));
+    let hall_paint = mul(pick(rng, &pal.metal_paint), 0.85);
+    extrude(g, f, Metal, &plant, 0.0, 10.0, hall_paint);
     let pc = poly_center(&plant);
+    // [r41-industry] The turbine hall: sheet laps, mineral and rust runs,
+    // a roof of lights and fans, a drive-in door for the turbine crews, a
+    // service door; two steam separators on saddles beside it.
+    if plant.len() >= 3 {
+        for face in c.faces(&plant) {
+            if face.len < 3.0 {
+                continue;
+            }
+            cladding(g, c, &face, 0.0, 10.0, Metal, hall_paint, 201);
+            streaks(g, c, &face, 10.0, (face.len / 3.0) as i32 + 2, Metal, hall_paint, true, 202);
+            if face.is_front {
+                dock_door(g, c, &face, -face.len * 0.2, 4.0, 5.0, mul(pal.steel, 0.6), Dock::DRIVE_IN, 203);
+                service_door(g, c, &face, face.len * 0.25, mul(pal.steel, 0.65), 204);
+            }
+        }
+        flat_roof_kit(g, c, &plant, 10.0, 205);
+        let (plo, phi) = bounds(&plant);
+        for k in 0..2 {
+            let p = Vec2::new(phi.x + 3.0, plo.y + 1.5 + k as f32 * 3.0);
+            if c.inside_local(p + Vec2::new(4.0, 0.0)) && c.inside_local(p - Vec2::new(0.5, 0.0)) && distance_to_boundary(p, &c.lot_poly) > 1.6 {
+                tank_horizontal(g, f, p + Vec2::new(1.8, 0.0), 0.0, 4.0, 1.0, 1.6, mul(pal.steel, 1.05));
+            }
+        }
+    }
     // A squat cooling tower with steam.
     let tower = Vec2::new(lo.x + w * 0.78, lo.y + d * 0.7);
     if c.inside_local(tower) && distance_to_boundary(tower, &c.lot_poly) > 9.0 {
@@ -271,12 +296,42 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Metal, p.x, 1.0, p.y, Vec3::new(1.4, 2.0, 1.4), mul(pal.steel, 0.8));
         f.bx(g, Metal, p.x, 2.3, p.y, Vec3::new(0.5, 0.6, 0.5), mul(pal.metal_paint(4), 0.9));
         pipe_run(g, f, &[Vec3::new(p.x, 2.0, p.y), Vec3::new(p.x, 2.6, pc.y - 4.0), Vec3::new(pc.x, 2.6, pc.y - 4.0)], 0.35, mul(pal.steel, 0.9));
+        // [r41-industry] The line's pipe stands every few metres, a fenced
+        // wellhead with its valve wheel and a pressure gauge.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            let legs = [(p, Vec2::new(p.x, pc.y - 4.0)), (Vec2::new(p.x, pc.y - 4.0), Vec2::new(pc.x, pc.y - 4.0))];
+            for (a, b) in legs {
+                let n = (a.distance(b) / 5.0) as i32;
+                for i in 1..n {
+                    let q = a.lerp(b, i as f32 / n as f32);
+                    if c.inside_local(q) {
+                        f.bx(g, Concrete, q.x, 0.15, q.y, Vec3::new(0.6, 0.3, 0.6), pal.concrete(0));
+                        f.bx(g, Metal, q.x, 1.2, q.y, Vec3::new(0.14, 1.8, 0.14), mul(pal.steel, 0.6));
+                        f.bx(g, Metal, q.x, 2.18, q.y, Vec3::new(0.9, 0.12, 0.2), mul(pal.steel, 0.6));
+                    }
+                }
+            }
+        });
+        g.lod(crate::surface::Lod::Near, |g| {
+            let wp = f.to_world(p.x, p.y);
+            g.part(Matte).cylinder(Vec2::new(wp.x + 0.35, wp.y), 0.32, 0.32, 2.65, 2.7, 10, rgba([0.62, 0.1, 0.08]));
+            g.part(Matte).cylinder(Vec2::new(wp.x - 0.4, wp.y), 0.1, 0.1, 2.0, 2.3, 8, rgba([0.9, 0.9, 0.88]));
+            let pen = rect(p.x, p.y, 1.8, 1.8);
+            if poly_inside(c, &pen) {
+                for i in 0..4 {
+                    let (a, b) = (pen[i], pen[(i + 1) % 4]);
+                    g.part(Matte).beam(f.at2(a, 1.0), f.at2(b, 1.0), 0.04, rgba(SAFETY_YELLOW));
+                    g.part(Matte).beam(f.at2(a, 0.0), f.at2(a, 1.0), 0.05, rgba(SAFETY_YELLOW));
+                }
+            }
+        });
         // A wisp of steam from the bleed valve.
         let wp = f.to_world(p.x, p.y);
         g.part(Matte).cylinder(wp, 0.4, 0.9, 2.6, 5.0, 6, rgba([0.85, 0.86, 0.87]));
     }
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.2, true);
+    gatehouse(g, c, &front, front.at(-front.len * 0.38, -2.4), 4.0, [0.78, 0.8, 0.8]);
     floodlight(g, c, front.at(front.len * 0.4, -1.5), 9.0);
     sign_board(g, c, rng, &front, 0.0, 2.6, (front.len * 0.3).min(8.0), 0.8);
 }
