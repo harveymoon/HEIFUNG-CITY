@@ -253,6 +253,14 @@ pub fn bench(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3
     g.lod(Lod::Near, |g| bench_in(g, w, yaw, wood, metal, broken));
 }
 
+/// [r41-homes] A [`bench`] standing on a deck `y` up (a podium park, a
+/// roof garden) instead of the ground. Near detail, as a bench.
+pub fn bench_on(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, wood: [f32; 3], metal: [f32; 3], broken: bool) {
+    let mut b = Geometry::default();
+    bench_in(&mut b, Vec2::ZERO, yaw, wood, metal, broken);
+    g.lod(Lod::Near, |g| append_xf(g, &b, Mat3::IDENTITY, Vec3::new(w.x, y, w.y)));
+}
+
 fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3], broken: bool) {
     let (s, c) = yaw.sin_cos();
     if broken {

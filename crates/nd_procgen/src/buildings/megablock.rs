@@ -298,6 +298,48 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
             }
             v += step;
         }
+        podium_park(g, c, &roof, h);
+    }
+}
+
+/// [r41-homes] What the people of the towers use their podium park for:
+/// a paved walk round it inside the parapet (`Lod::Mid`), benches along it
+/// facing in (`Lod::Near`, the library's) and lamps between them, lit at
+/// night. Clear of the park's trees, which stand 2.5 m in from the edge.
+fn podium_park(g: &mut Geometry, c: &Ctx, roof: &[Vec2], h: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let walk = offset_poly(roof, 1.1);
+    if walk.len() < 3 {
+        return;
+    }
+    let pave = mul(pal.paving, 0.95);
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(&walk) {
+            if face.len < 1.0 {
+                continue;
+            }
+            let m = face.mid();
+            f.flat(g, Paving, m.x, h + 0.07, m.y, face.len + 1.2, 1.2, face.yaw(), pave);
+        }
+    });
+    for face in c.faces(&walk) {
+        let n = (face.len / 11.0).floor() as i32;
+        for k in 0..n {
+            let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
+            let q = face.at(t, 0.15);
+            let w = f.to_world(q.x, q.y);
+            if k % 2 == 0 {
+                crate::props::bench_on(g, w, h + 0.07, f.yaw() + face.yaw(), pal.wood, mul(pal.steel, 0.6), c.wear > 0.8 && spot01(c, 0xBE7C, q, 0) < 0.3);
+            } else {
+                g.lod(Lod::Mid, |g| {
+                    g.part(Matte).cylinder(w, 0.06, 0.05, h + 0.07, h + 3.4, 6, rgba(mul(pal.steel, 0.6)));
+                    let from = g.get(Glow).colors.len();
+                    g.part(Glow).cylinder_capped(w, 0.17, 0.17, h + 3.4, h + 3.7, 8, true, true, rgba(mul(pal.street_lamp, 0.9)));
+                    mark_glow(g, from, NIGHT_MARK);
+                });
+            }
+        }
     }
 }
 
@@ -333,6 +375,9 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
             }
             hk::flat_windows(g, c, &mut detail, &face, y, run, fh, 1.9, ac, 0.12, hk::FlatDress { more_ac: 0.15, ledge_below: false, deep: true });
             hk::tile_bands(g, c, &face, y, run, fh, mul(wall, 1.12));
+            // [r41-homes] Rain off the slab edge or parapet over the
+            // section streaks its top floors.
+            coping_streaks(g, c, &face, surf, wall, y + h, (y + h - fh * 3.0).max(y));
             if (section + i) % 3 == 0 {
                 g.lod(Lod::Mid, |g| laundry_poles(g, c, &mut detail, &face, y, run.min(6), fh, 0.25));
             }
