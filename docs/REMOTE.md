@@ -1371,7 +1371,12 @@ crossing, the arms start down 3 s later (5 s to come down), stay down while a tr
 2 s after the last one clears, then rise (5 s). While the lights are on, vehicles stop at the stop
 line (one too close to stop goes on and clears it), walkers and cyclists at the edge of the track;
 a train never runs onto a crossing that is not closed with its box clear of vehicles (it waits; the
-count is `trains_held`).
+count is `trains_held`). [r40-crossing] A vehicle drives onto a crossing only with room past it
+for its whole length, and nobody on foot starts over a street towards one whose lights are on. The
+last safety net: arms down 5 min with a vehicle in the box and a train waiting, the crossing stands
+down for a minute (lights out, arms up) and says what stood there (event `CrossingCleared`); a
+vehicle still there at the next stand-down is lifted off by the free airlift (`stand_downs`,
+`lifted`).
 
 `level_crossings` lists every crossing; `{at: [x, y], radius?}` (default 60 m) or `{index}` returns
 the one as `crossing`. Each: `index`, `node`, `at`, `rail_dir`, `guard` (barriers | lights |
@@ -1381,7 +1386,7 @@ the track), `phase` (open | warning | lowering | closed | raising), `lights_flas
 `trains_coming` [{train, seconds}], `vehicles_waiting`, `people_waiting` (this tick),
 `trains_last_hour`, `trains_per_hour` (over the last day), `trains_total`, `closures`, `closure_s`
 (the current or last closure), `average_closure_s`, `vehicles_held`, `average_wait_s` (per held
-vehicle), `trains_held`, `arms` [{segment, away (the way the arm leaves the crossing), lanes_in,
+vehicle), `trains_held`, `stand_downs`, `lifted`, `arms` [{segment, away (the way the arm leaves the crossing), lanes_in,
 lanes_out, path, stop_line_m (from the centre), barrier, barrier_length_m}]. Aliases `crossings`,
 `level_crossing`, `rail_crossings`. The cycle and counts are saved (serde defaults); the geometry is
 taken from the roads again on load. A vehicle stopped at one shows `why` `level_crossing`.

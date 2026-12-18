@@ -33,7 +33,7 @@ pub fn crossing_json(w: &World, k: usize, c: &LevelCrossing) -> Value {
         "vehicles_waiting": c.vehicles_waiting, "people_waiting": c.people_waiting,
         "trains_last_hour": c.trains_last_hour(now), "trains_per_hour": round(c.trains_per_hour(now)), "trains_total": c.trains_total,
         "closures": c.closures, "closure_s": round(c.closure_seconds), "average_closure_s": round(c.average_closure()),
-        "vehicles_held": c.vehicles_held, "average_wait_s": round(c.average_wait()), "trains_held": c.trains_held,
+        "vehicles_held": c.vehicles_held, "average_wait_s": round(c.average_wait()), "trains_held": c.trains_held, "stand_downs": c.stand_downs, "lifted": c.lifted,
         "arms": arms,
     })
 }
