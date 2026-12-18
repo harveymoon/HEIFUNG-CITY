@@ -226,7 +226,42 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
             if point_in_polygon(p, &site) && distance_to_boundary(p, &site) > 1.0 {
                 let yaw = (dir.perp() * -side).y.atan2((dir.perp() * -side).x) - std::f32::consts::FRAC_PI_2;
                 g.lod(Lod::Near, |g| bench_world(g, p, yaw, wood, steel));
+                // [r41-civic] A bin at every other bench, litter by it.
+                let b = p + dir * 1.4;
+                if k % 2 == 0 && point_in_polygon(b, &site) && distance_to_boundary(b, &site) > 0.6 {
+                    crate::props::bin(g, b, mul(pal.steel, 0.5));
+                    if wear > 0.4 {
+                        crate::props::litter(g, b, 1.0, 3, seed ^ 0x6A0 ^ k as u64);
+                    }
+                }
             }
+        }
+        // [r41-civic] The walk's concrete edging and slab joints (near),
+        // a lamp every 14 m on the side away from the benches.
+        let (a, b) = (path[0], path[1]);
+        let (d3, n3) = (Vec3::new(dir.x, 0.0, dir.y), Vec3::new(-dir.y, 0.0, dir.x));
+        g.lod(Lod::Near, |g| {
+            for sd in [-1.0f32, 1.0] {
+                g.part(Concrete).path_box(&path, sd * (path_w * 0.5 + 0.06), 0.12, 0.015, 0.085, rgba(mul(pal.curb, 1.0 - 0.2 * wear)));
+            }
+            let mut t = 0.6;
+            let joint = mul(paving, 0.55);
+            while t < len - 0.6 {
+                let p = a + dir * t;
+                g.part(Matte).decal(Vec3::new(p.x, 0.041, p.y), n3, d3, path_w * 0.95, 0.02, Vec3::Y, rgba(joint));
+                t += 1.2;
+            }
+        });
+        let mut t = 9.0;
+        let mut k = 0u64;
+        while t < len - 2.0 {
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let p = a + (b - a).normalize_or_zero() * t + dir.perp() * side * (path_w * 0.5 + 0.7);
+            if point_in_polygon(p, &site) && distance_to_boundary(p, &site) > 0.8 && !near_front(p, 1.0) {
+                lamp_post_world(g, p, 4.0, pal.lamp);
+            }
+            t += 14.0;
+            k += 1;
         }
     }
     // On the water: a promenade along every edge facing it, with a rail,

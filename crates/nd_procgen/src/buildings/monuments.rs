@@ -6,6 +6,7 @@
 //! wall of names and a field of stelae, and an upright halo ring round a
 //! floating core. The tier sets the scale and the menu; the seed picks one.
 
+use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::surface::{Geometry, Surface, Surface::*};
@@ -53,7 +54,7 @@ fn ccw(mut p: Vec<Vec2>) -> Vec<Vec2> {
 
 pub fn landmark(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
-    let _plaza = yard(g, c, 0.4, Stone, mul(pal.paving, 1.25));
+    let plaza = yard(g, c, 0.4, Stone, mul(pal.paving, 1.25));
     let center = interior_anchor(&c.poly);
     // The room the monument has: the clear distance to the lot's edge.
     let room = distance_to_boundary(center, &c.poly).max(2.0);
@@ -99,6 +100,10 @@ pub fn landmark(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
+    // [r41-civic] The plaza's flags, the chain ring, uplights, wreaths and
+    // the plaque, and the weather on the monument itself.
+    kit::paving_joints(g, c, &plaza, 0.03, 1.2, 0x30A);
+    kit::memorial_grain(g, c, center, front.out, keep, 0x30B);
 }
 
 /// Stepped square plinth up to `top`; returns its half width.
@@ -159,6 +164,10 @@ fn statue_on_plinth(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32
     fc.decal(g, f, Glow, 0.0, top * 0.45, half * 0.82 + 0.06, half * 1.0, 0.25, mul(neon, 0.8));
     let metal = if c.tier == Tier::High { mul(pal.steel, 0.6) } else { pal.bronze };
     figure(g, c, fc, 0.0, 0.0, top, h, metal, neon);
+    // [r41-civic] Patina and bird lime down the top step from the figure.
+    for (i, face) in c.faces(&rect_on(fc, 0.0, 0.0, half * 0.64, half * 0.64)).iter().enumerate() {
+        kit::patina(g, c, face, top, top * 0.3, 0x30C ^ i as u64);
+    }
     half
 }
 
@@ -224,6 +233,10 @@ fn obelisk(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32, stone: 
         neon_ring(g, c, fc, hw - 0.06, hw - 0.06, y0 + h * 0.9 * t, mul(neon, 0.8));
     }
     aviation_light(g, pal, f.at2(fc.mid(), y0 + h + 0.3), 0.3);
+    // [r41-civic] Rain streaks down the foot of the shaft.
+    for (i, face) in c.faces(&rect_on(fc, 0.0, 0.0, w * 0.5, w * 0.5)).iter().enumerate() {
+        kit::patina(g, c, face, y0 + 3.5, 3.0, 0x30D ^ i as u64);
+    }
     // Uplights at the plinth's corners.
     for (su, sd) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         fc.bx(g, f, Glow, su * base * 0.8, 1.65, sd * base * 0.8, Vec3::new(0.3, 0.1, 0.3), mul(pal.lamp, 0.9));

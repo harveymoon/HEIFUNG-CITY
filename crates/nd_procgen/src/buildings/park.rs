@@ -189,6 +189,9 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // ── trees ────────────────────────────────────────────────────────────
     trees(g, rng, &park, pal);
     park_edges(g, c, rng, &park, &inner);
+    // [r41-civic] The grain of a park in use (hashed: no draws from the
+    // park's stream, so its layout is what it was).
+    grain(g, c, &park);
     // [parks] (D5) A park let go: its litter and its dealers.
     if let Some(look) = c.park_look {
         let_go(g, c, rng, &park, look);
@@ -202,6 +205,13 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for s in [Foliage, Lawn, Dirt, Paving, Stone, Asphalt] {
         g.part(s).subdivide_flat(6.0, 0.2);
     }
+    // [r41-civic] So do the grain's marks on the ground (worn strips,
+    // puddles, joints and paint in the near layer).
+    g.lod(crate::surface::Lod::Near, |g| {
+        for s in [Dirt, Matte] {
+            g.part(s).subdivide_flat(6.0, 0.2);
+        }
+    });
 }
 
 /// [parks] (D5) Litter over a neglected park's ground (paper, cans,
@@ -1886,4 +1896,511 @@ fn car_park(g: &mut Geometry, park: &Park, y: &ParkCarPark, pal: &Palette) {
     let ar = y.entry + inward * 3.0;
     let (i3, a3) = (Vec3::new(inward.x, 0.0, inward.y), Vec3::new(along.x, 0.0, along.y));
     g.part(Matte).decal(Vec3::new(ar.x, 0.068, ar.y), i3, a3, 1.8, 0.25, Vec3::Y, rgba(line));
+}
+
+// ── [r41-civic] the grain of a park in use ──────────────────────────────────
+
+/// A hashed 0..1 for this park lot, a world point and `salt`.
+fn hp(c: &Ctx, w: Vec2, salt: u64) -> f32 {
+    let k = ((w.x * 8.0).round() as i64 as u64) ^ ((w.y * 8.0).round() as i64 as u64).rotate_left(29);
+    nd_sim::hash::mix01(c.seed ^ salt, k)
+}
+
+/// The world heading of a world direction (as `boxed` turns things).
+fn heading(d: Vec2) -> f32 {
+    d.y.atan2(d.x)
+}
+
+/// What a park in use shows close up, on top of its plan (all hashed from
+/// the lot's seed and the spot, so the same park draws the same):
+/// the joints of paved walks, the trodden middle and puddles of dirt ones;
+/// grass worn bare in front of benches; litter by the bins; a map board
+/// and a rules plate at the street gates, a drinking fountain by the main
+/// walk, picnic tables on the open lawn, a border of shrubs at the gate;
+/// and each feature's own: fences, worn goalmouths and corner flags,
+/// benches for the parents, a life ring by the water, a menu board at the
+/// kiosk, the dog bin at the dog run. Street grain is near detail; the
+/// court fences and dugouts read from a few blocks (mid).
+fn grain(g: &mut Geometry, c: &Ctx, park: &Park) {
+    let pal = c.palette;
+    let (layout, tier) = (park.layout, park.tier);
+    let mut clear = super::civic_kit::Clearance::of(g);
+    let paved = tier != Tier::Low;
+    // Walks: slab joints across paved ones, a trodden middle and puddles
+    // on dirt ones.
+    g.lod(crate::surface::Lod::Near, |g| {
+        for path in &layout.paths {
+            let y = 0.066;
+            for seg in path.windows(2) {
+                let (a, b) = (seg[0], seg[1]);
+                let len = a.distance(b);
+                if len < 0.5 {
+                    continue;
+                }
+                let d = (b - a) / len;
+                let n = d.perp();
+                let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
+                if paved {
+                    let step = if tier == Tier::High { 0.9 } else { 1.2 };
+                    let mut t = step * 0.5;
+                    while t < len {
+                        let p = a + d * t;
+                        if park.inside_world(p, 0.2) && park.yard.is_none_or(|yd| yd.distance(p) > 0.6) {
+                            g.part(Matte).decal(Vec3::new(p.x, y + 0.002, p.y), n3, d3, park.path_width * 0.96, 0.02, Vec3::Y, rgba(mul(pal.paving, 0.55)));
+                        }
+                        t += step;
+                    }
+                    // A long joint down the middle of a wide walk.
+                    if park.path_width > 2.2 {
+                        let m = a.lerp(b, 0.5);
+                        g.part(Matte).decal(Vec3::new(m.x, y + 0.002, m.y), d3, n3, len, 0.02, Vec3::Y, rgba(mul(pal.paving, 0.6)));
+                    }
+                } else {
+                    let m = a.lerp(b, 0.5);
+                    g.part(Dirt).decal(Vec3::new(m.x, 0.054, m.y), d3, n3, len, park.path_width * 0.45, Vec3::Y, rgba(mul(pal.dirt, 0.58)));
+                    if hp(c, m, 0x501) < 0.45 {
+                        let q = m + n * (hp(c, m, 0x502) - 0.5) * park.path_width * 0.5;
+                        let water = mul(crate::color::mix(pal.water, [0.12, 0.11, 0.1], 0.6), 0.35);
+                        g.part(Matte).decal(Vec3::new(q.x, 0.057, q.y), d3, n3, 0.8 + 1.2 * hp(c, m, 0x503), 0.5 + 0.5 * hp(c, m, 0x504), Vec3::Y, rgba(water));
+                    }
+                }
+            }
+        }
+        // Grass worn bare where feet rest in front of the benches.
+        if tier != Tier::High {
+            for (w, facing) in &layout.benches {
+                let f = Vec2::from_angle(*facing);
+                let p = *w + f * 0.7;
+                if park.path_distance(p) < park.path_width * 0.5 + 0.4 {
+                    continue;
+                }
+                g.part(Dirt).decal(Vec3::new(p.x, 0.036, p.y), Vec3::new(-f.y, 0.0, f.x), Vec3::new(f.x, 0.0, f.y), 1.9, 0.8, Vec3::Y, rgba(mul(pal.dirt, 0.85)));
+            }
+        }
+    });
+    // Litter by the benches: a little in a kept park, more where it is
+    // let go.
+    let mess = match tier {
+        Tier::Low => 5,
+        Tier::Mid => 2,
+        Tier::High => 0,
+    };
+    if mess > 0 {
+        for (i, (w, facing)) in layout.benches.iter().enumerate() {
+            if hp(c, *w, 0x510) < 0.6 {
+                let p = *w + Vec2::from_angle(*facing) * 0.9;
+                crate::props::litter(g, p, 1.3, mess + (i % 2), c.seed ^ 0x511 ^ i as u64);
+            }
+        }
+    }
+    // At each street gate: a map board and a rules plate (kept parks), a
+    // border of shrubs either side of the way in (dearer parks).
+    for (i, e) in layout.entrances.iter().enumerate() {
+        let on_street = park.open_edges.iter().any(|(a, b)| e.distance(project(*e, *a, *b)) < 2.5);
+        if !on_street || tier == Tier::Low {
+            continue;
+        }
+        let Some(dir) = layout.paths.iter().filter_map(|p| {
+            let (s, t) = (p.first()?, p.last()?);
+            if s.distance(*e) < 3.0 { p.get(1).map(|q| (*q - *s).normalize_or_zero()) } else if t.distance(*e) < 3.0 { p.get(p.len().wrapping_sub(2)).map(|q| (*q - *t).normalize_or_zero()) } else { None }
+        }).next() else { continue };
+        let side = dir.perp();
+        let bp = *e + dir * 3.2 + side * (park.path_width * 0.5 + 1.4);
+        if park.inside_world(bp, 1.0) && clear.free(bp, 0.9) {
+            crate::props::info_board(g, bp, heading(dir.perp()), [0.1, 0.16, 0.12], true, c.seed ^ i as u64);
+            clear.take(bp, 0.9);
+        }
+        let sp = *e + dir * 2.2 - side * (park.path_width * 0.5 + 0.6);
+        if park.inside_world(sp, 0.5) && clear.free(sp, 0.4) {
+            crate::props::sign_post(g, sp, heading(side), 2.0, 0.5, 0.65, [0.88, 0.88, 0.84], [0.1, 0.16, 0.12]);
+            clear.take(sp, 0.4);
+        }
+        if tier == Tier::High {
+            g.lod(crate::surface::Lod::Mid, |g| {
+                for sd in [-1.0f32, 1.0] {
+                    for k in 0..4 {
+                        let p = *e + dir * (4.5 + k as f32 * 1.1) + side * sd * (park.path_width * 0.5 + 0.7);
+                        if park.inside_world(p, 0.6) && clear.free(p, 0.5) && park.clear_of_features(p, 0.5) {
+                            let h = 0.5 + 0.3 * hp(c, p, 0x520);
+                            g.part(Foliage).boxed(Vec3::new(p.x, h * 0.5, p.y), Vec3::new(1.0, h, 0.9), heading(dir), rgba(mul(pal.foliage, 0.62 + 0.15 * hp(c, p, 0x521))));
+                        }
+                    }
+                }
+            });
+        }
+    }
+    // A drinking fountain on the main walk, picnic tables on the open lawn.
+    if tier != Tier::Low {
+        if let Some(path) = layout.paths.iter().max_by(|a, b| path_len(a).total_cmp(&path_len(b))) {
+            if let Some(seg) = path.windows(2).nth(path.len().saturating_sub(1) / 2) {
+                let d = (seg[1] - seg[0]).normalize_or_zero();
+                let p = seg[0].lerp(seg[1], 0.5) + d.perp() * (park.path_width * 0.5 + 0.6);
+                if park.inside_world(p, 0.6) && clear.free(p, 0.5) && park.clear_of_benches(p, 1.0) {
+                    crate::props::drinking_fountain(g, p, heading(-d.perp()), mul(pal.steel, 0.55));
+                    clear.take(p, 0.5);
+                }
+            }
+        }
+    }
+    if tier == Tier::Mid {
+        let area = nd_sim::zoning::polygon_area(&park.lot).abs();
+        let want = (area / 900.0) as usize;
+        let mut put = 0;
+        'paths: for path in &layout.paths {
+            for seg in path.windows(2) {
+                if put >= want {
+                    break 'paths;
+                }
+                let d = (seg[1] - seg[0]).normalize_or_zero();
+                for side in [1.0f32, -1.0] {
+                    let p = seg[0].lerp(seg[1], 0.35 + 0.3 * hp(c, seg[0], 0x530)) + d.perp() * side * (park.path_width * 0.5 + 4.0);
+                    if put < want && hp(c, p, 0x531) < 0.6 && park.inside_world(p, 2.0) && park.clear_of_features(p, 2.0) && park.clear_of_benches(p, 2.0) && park.path_distance(p) > park.path_width * 0.5 + 1.6 && !park.covered(p, 1.0) && clear.free(p, 1.4) {
+                        crate::props::picnic_table(g, p, heading(d), mul(pal.wood, 0.85), CHARCOAL);
+                        clear.take(p, 1.4);
+                        // A bin beside it.
+                        let b = p + d * 1.8;
+                        if park.inside_world(b, 0.5) && clear.free(b, 0.35) {
+                            bin_world(g, b, mul(pal.steel, 0.5));
+                            clear.take(b, 0.35);
+                        }
+                        put += 1;
+                    }
+                }
+            }
+        }
+    }
+    for slot in &layout.features {
+        if slot.kind.tall() && park.covered(slot.pos, slot.radius) {
+            continue;
+        }
+        feature_grain(g, c, park, slot, &mut clear);
+    }
+}
+
+/// Put a thing down at `p` (radius `rr`) only on the lot and where
+/// nothing stands; count it taken.
+fn spot(park: &Park, clear: &mut super::civic_kit::Clearance, p: Vec2, rr: f32) -> bool {
+    if park.inside_world(p, rr + 0.2) && clear.free(p, rr) {
+        clear.take(p, rr);
+        true
+    } else {
+        false
+    }
+}
+
+fn path_len(p: &[Vec2]) -> f32 {
+    p.windows(2).map(|s| s[0].distance(s[1])).sum()
+}
+
+/// A feature's own grain (see [`grain`]).
+fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, clear: &mut super::civic_kit::Clearance) {
+    let pal = c.palette;
+    let (w, r, yaw) = (s.pos, s.radius, s.heading);
+    let d = Vec2::from_angle(yaw);
+    let n = d.perp();
+    let low = park.tier == Tier::Low;
+    let wood = if low { pal.plywood } else { pal.wood };
+    match s.kind {
+        ParkFeature::Court => {
+            let (hw, hd) = (r * 0.92, r * 0.55);
+            // Ball-stop fences behind the hoops (mid), the key painted in
+            // front of each and a bench at the side (near).
+            for sg in [-1.0f32, 1.0] {
+                let c0 = w + d * (hw + 0.5) * sg;
+                let (a, b) = (c0 - n * (hd * 0.8), c0 + n * (hd * 0.8));
+                if park.inside_world(a, 0.3) && park.inside_world(b, 0.3) && clear.free(c0, 0.3) {
+                    g.lod(crate::surface::Lod::Mid, |g| {
+                        let posts = ((hd * 1.6) / 2.5).ceil().max(1.0) as i32;
+                        for k in 0..=posts {
+                            let p = a.lerp(b, k as f32 / posts as f32);
+                            g.part(Metal).cylinder(p, 0.045, 0.045, 0.0, 3.2, 5, rgba(mul(pal.steel, 0.45)));
+                        }
+                        g.part(Metal).boxed(Vec3::new(c0.x, 1.6, c0.y), Vec3::new(0.03, 3.1, hd * 1.6), yaw, rgba(mul(pal.fence_mesh, 0.85)));
+                        rail(g, a, b, 3.2, 0.05, mul(pal.steel, 0.45));
+                    });
+                }
+                g.lod(crate::surface::Lod::Near, |g| {
+                    let line = mul(pal.lane_marker, if low { 0.65 } else { 0.8 });
+                    let k0 = w + d * (hw - 2.9) * sg;
+                    let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
+                    g.part(Matte).decal(Vec3::new(k0.x, 0.072, k0.y), n3, d3, 3.6, 0.08, Vec3::Y, rgba(line));
+                    for k in [-1.0f32, 1.0] {
+                        let e = w + d * (hw - 1.45) * sg + n * 1.8 * k;
+                        g.part(Matte).decal(Vec3::new(e.x, 0.072, e.y), d3, n3, 2.9, 0.08, Vec3::Y, rgba(line));
+                    }
+                    // Paint on the key, worn through where feet land.
+                    g.part(Matte).decal(Vec3::new(k0.x, 0.071, k0.y) + d3 * (1.45 * sg), d3, n3, 2.8, 3.5, Vec3::Y, rgba(mul(pal.asphalt, if low { 1.2 } else { 1.05 })));
+                });
+            }
+            let bp = w + n * (hd + 1.4);
+            if spot(park, clear, bp, 1.0) {
+                crate::props::bench(g, bp, yaw, wood, CHARCOAL, low);
+            }
+        }
+        ParkFeature::Playground => {
+            // A bench for the parents outside the fence, a bin, the worn
+            // dips under the swings.
+            let bp = w - n * (r + 1.1);
+            if spot(park, clear, bp, 1.0) {
+                crate::props::bench(g, bp, yaw + PI, wood, CHARCOAL, false);
+                let b = bp + d * 1.5;
+                if spot(park, clear, b, 0.35) {
+                    bin_world(g, b, mul(pal.steel, 0.5));
+                }
+            }
+            g.lod(crate::surface::Lod::Near, |g| {
+                let sc = w - d * (r * 0.45);
+                for k in [-0.9f32, 0.9] {
+                    let p = sc + n * k;
+                    g.part(Dirt).decal(Vec3::new(p.x, 0.064, p.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), 1.6, 0.6, Vec3::Y, rgba(mul(pal.dirt, 0.6)));
+                }
+                let foot = w + d * (r * 0.4) + n * (r * 0.25) + d * 3.0;
+                g.part(Dirt).decal(Vec3::new(foot.x, 0.064, foot.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), 1.2, 0.9, Vec3::Y, rgba(mul(pal.dirt, 0.6)));
+            });
+            let sp = w + Vec2::from_angle(yaw) * (r + 0.6) + n * 1.6;
+            if spot(park, clear, sp, 0.3) {
+                crate::props::sign_post(g, sp, heading(n), 1.8, 0.6, 0.45, [0.95, 0.85, 0.2], mul(pal.steel, 0.6));
+            }
+        }
+        ParkFeature::Skatepark => {
+            // Wax and scuffs on the box and the ledges, a tag or two, the
+            // board marks across the deck.
+            g.lod(crate::surface::Lod::Near, |g| {
+                for k in 0..6u64 {
+                    let p = w + d * ((hp(c, w, 0x540 ^ k) - 0.5) * r * 1.4) + n * ((hp(c, w, 0x541 ^ k) - 0.5) * r * 0.9);
+                    let a = hp(c, w, 0x542 ^ k) * TAU;
+                    g.part(Matte).decal(Vec3::new(p.x, 0.104, p.y), Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin(), 0.0, a.cos()), 1.2 + hp(c, w, 0x543 ^ k) * 2.0, 0.05, Vec3::Y, rgba([0.1, 0.1, 0.1]));
+                }
+                let tag = pal.led_colors.first().copied().unwrap_or([0.8, 0.2, 0.6]);
+                g.part(Matte).decal(Vec3::new(w.x, 0.4, w.y) + Vec3::new(n.x, 0.0, n.y) * 0.62, Vec3::new(d.x, 0.0, d.y), Vec3::Y, 2.2, 0.45, Vec3::new(n.x, 0.0, n.y), rgba(mul(tag, 0.8)));
+            });
+            let bp = w + n * (r * 0.6 + 1.6);
+            if spot(park, clear, bp, 1.0) {
+                crate::props::bench(g, bp, yaw, wood, CHARCOAL, low);
+                crate::props::litter(g, bp, 1.4, 4, c.seed ^ 0x544);
+            }
+        }
+        ParkFeature::Pond | ParkFeature::Lake => {
+            // A life ring and a NO SWIMMING plate on the bank.
+            let a = hp(c, w, 0x550) * TAU;
+            let p = w + Vec2::from_angle(a) * (r + 0.9);
+            if !low && spot(park, clear, p, 0.4) {
+                crate::props::life_ring(g, p, a + PI);
+            }
+            let q = w + Vec2::from_angle(a + 1.3) * (r + 0.8);
+            if spot(park, clear, q, 0.3) {
+                crate::props::sign_post(g, q, a + 1.3 + FRAC_PI_2, 1.6, 0.5, 0.35, [0.88, 0.88, 0.85], mul(pal.steel, 0.6));
+            }
+            // Ducks on the water (near).
+            g.lod(crate::surface::Lod::Near, |g| {
+                for k in 0..(3 + (hp(c, w, 0x551) * 4.0) as u64) {
+                    let p = w + Vec2::from_angle(hp(c, w, 0x552 ^ k) * TAU) * r * (0.2 + 0.5 * hp(c, w, 0x553 ^ k));
+                    let yw = hp(c, w, 0x554 ^ k) * TAU;
+                    let head = p + Vec2::from_angle(yw) * 0.18;
+                    g.part(Matte).boxed(Vec3::new(p.x, 0.16, p.y), Vec3::new(0.32, 0.12, 0.16), yw, rgba([0.35, 0.3, 0.24]));
+                    g.part(Matte).boxed(Vec3::new(head.x, 0.27, head.y), Vec3::new(0.09, 0.1, 0.08), yw, rgba(if k % 2 == 0 { [0.08, 0.3, 0.15] } else { [0.35, 0.3, 0.24] }));
+                }
+            });
+        }
+        ParkFeature::Fountain => {
+            // The splash darkening the apron round the basin, coins glint
+            // in the water (near).
+            g.lod(crate::surface::Lod::Near, |g| {
+                g.part(Matte).ground_polygon(&circle(w, r + 0.7, 20, 0.0), 0.049, rgba(mul(pal.paving, 0.72)));
+                g.part(Matte).ground_polygon(&circle(w, r + 0.05, 20, 0.0), 0.0495, rgba(mul(pal.paving, 0.6)));
+            });
+        }
+        ParkFeature::Bandstand => {
+            // Handrails up the steps, the deck's boards (near).
+            let step = w + d * (r + 0.4);
+            g.lod(crate::surface::Lod::Near, |g| {
+                for sd in [-1.2f32, 1.2] {
+                    let a = step + n * sd + d * 0.6;
+                    let b = step + n * sd - d * 0.7;
+                    g.part(Metal).beam(Vec3::new(a.x, 0.9, a.y), Vec3::new(b.x, 1.6, b.y), 0.04, rgba([0.15, 0.15, 0.16]));
+                    g.part(Metal).beam(Vec3::new(a.x, 0.0, a.y), Vec3::new(a.x, 0.9, a.y), 0.04, rgba([0.15, 0.15, 0.16]));
+                }
+                let k = (r * 2.0 / 0.25) as i32;
+                for i in 0..k {
+                    let o = -r + (i as f32 + 0.5) * r * 2.0 / k as f32;
+                    let half = (r * r - o * o).max(0.0).sqrt() * 0.9;
+                    if half < 0.3 {
+                        continue;
+                    }
+                    let p = w + n * o;
+                    g.part(Matte).decal(Vec3::new(p.x, 0.805, p.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), half * 2.0, 0.015, Vec3::Y, rgba(mul(pal.stone, 0.7)));
+                }
+            });
+        }
+        ParkFeature::Kiosk | ParkFeature::Cafe => {
+            // A chalk menu board out front, a bin, bags out the back.
+            let k = w + d * (r * 0.15) - n * (r * 0.75);
+            if spot(park, clear, k, 0.5) {
+                g.lod(crate::surface::Lod::Near, |g| {
+                    let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
+                    for sd in [-1.0f32, 1.0] {
+                        let base = Vec3::new(k.x, 0.0, k.y) + d3 * (0.28 * sd);
+                        g.part(Wood).slab(base, Vec3::new(k.x, 1.05, k.y) + d3 * (0.04 * sd), 0.62, 0.04, rgba(mul(pal.wood, 0.7)));
+                        g.part(Matte).decal(Vec3::new(k.x, 0.6, k.y) + d3 * (0.2 * sd + 0.022 * sd), n3, Vec3::new(-0.24 * sd * d.x, 1.0, -0.24 * sd * d.y), 0.5, 0.7, d3 * sd, rgba([0.08, 0.09, 0.08]));
+                    }
+                });
+            }
+            let b = w + d * (r * 0.3) + n * (r * 0.9);
+            if spot(park, clear, b, 0.35) {
+                bin_world(g, b, mul(pal.steel, 0.5));
+            }
+            let bags = w - d * (r * 0.95) + n * (r * 0.4);
+            if spot(park, clear, bags, 0.5) {
+                crate::props::bin_bags(g, bags, 2 + (hp(c, w, 0x560) * 3.0) as usize, c.seed ^ 0x561);
+            }
+        }
+        ParkFeature::Toilets => {
+            // A TOILETS plate on a post at the path, vent cowls on the
+            // roof, a downpipe at the back corner (near), bags by the door.
+            let depth = (r * 0.9).min(2.4);
+            let width = (r * 1.3).min(3.4);
+            let sp = w + d * (depth * 0.5 + 1.8) + n * (width * 0.5 + 0.4);
+            if spot(park, clear, sp, 0.3) {
+                crate::props::sign_post(g, sp, heading(n), 2.2, 0.8, 0.3, [0.1, 0.25, 0.5], mul(pal.steel, 0.6));
+            }
+            g.lod(crate::surface::Lod::Near, |g| {
+                for k in [-0.25f32, 0.25] {
+                    let p = w + n * (width * k) - d * (depth * 0.2);
+                    g.part(Metal).cylinder(p, 0.08, 0.08, 2.9, 3.4, 6, rgba(mul(pal.steel, 0.6)));
+                    g.part(Metal).cylinder(p, 0.14, 0.14, 3.4, 3.5, 6, rgba(mul(pal.steel, 0.5)));
+                }
+                let dp = w - d * (depth * 0.5 + 0.08) + n * (width * 0.45);
+                g.part(Matte).cylinder(dp, 0.05, 0.05, 0.0, 2.75, 6, rgba(mul(pal.steel, 0.4)));
+            });
+        }
+        ParkFeature::Statue => {
+            // The plaque, patina and bird lime, flowers left at its foot.
+            g.lod(crate::surface::Lod::Near, |g| {
+                let fwd = Vec2::from_angle(yaw);
+                let p = w + fwd * 0.81;
+                let (f3, s3) = (Vec3::new(fwd.x, 0.0, fwd.y), Vec3::new(-fwd.y, 0.0, fwd.x));
+                g.part(Metal).decal(Vec3::new(p.x, 0.9, p.y), s3, Vec3::Y, 0.7, 0.42, f3, rgba(pal.bronze));
+                for k in 0..3 {
+                    g.part(Matte).decal(Vec3::new(p.x, 1.0 - k as f32 * 0.1, p.y) + f3 * 0.003, s3, Vec3::Y, 0.5, 0.03, f3, rgba(mul(pal.bronze, 0.45)));
+                }
+                for (k, side) in [fwd, fwd.perp(), -fwd, -fwd.perp()].iter().enumerate() {
+                    let q = w + *side * 0.805;
+                    let (o3, a3) = (Vec3::new(side.x, 0.0, side.y), Vec3::new(-side.y, 0.0, side.x));
+                    let t = (hp(c, w, 0x570 ^ k as u64) - 0.5) * 0.8;
+                    g.part(Rust).decal(Vec3::new(q.x, 1.15, q.y) + a3 * t + o3 * 0.006, a3, Vec3::Y, 0.12, 0.5, o3, rgba([0.18, 0.3, 0.25]));
+                }
+            });
+            let fl = w + Vec2::from_angle(yaw) * 1.05;
+            if !low && park.inside_world(fl, 0.3) {
+                crate::props::wreath(g, fl, yaw, mul(pal.foliage, 0.7));
+            }
+        }
+        ParkFeature::DogRun => {
+            // The dog bin and its plate by the gate, ground worn bare along
+            // the fence, a bench inside.
+            let gate = w + n * (r * 0.6 + 0.6);
+            let b = gate + d * 1.2;
+            if spot(park, clear, b, 0.35) {
+                g.lod(crate::surface::Lod::Near, |g| {
+                    g.part(Metal).cylinder(b, 0.04, 0.04, 0.0, 0.7, 5, rgba(mul(pal.steel, 0.5)));
+                    g.part(Metal).boxed(Vec3::new(b.x, 0.85, b.y), Vec3::new(0.35, 0.4, 0.3), yaw, rgba([0.65, 0.08, 0.08]));
+                    g.part(Matte).boxed(Vec3::new(b.x, 1.25, b.y), Vec3::new(0.3, 0.3, 0.02), yaw, rgba([0.9, 0.9, 0.88]));
+                });
+            }
+            g.lod(crate::surface::Lod::Near, |g| {
+                let corners = rect_world(w, r * 0.9, r * 0.6, yaw);
+                for i in 0..4 {
+                    let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                    let m = a.lerp(b, 0.5);
+                    let dd = (b - a).normalize_or_zero();
+                    let inn = (w - m).normalize_or_zero();
+                    let p = m + inn * 0.6;
+                    g.part(Dirt).decal(Vec3::new(p.x, 0.046, p.y), Vec3::new(dd.x, 0.0, dd.y), Vec3::new(inn.x, 0.0, inn.y), a.distance(b) * 0.85, 0.9, Vec3::Y, rgba(mul(pal.dirt, 0.75)));
+                }
+            });
+        }
+        ParkFeature::SportsPitch => {
+            // Worn goalmouths, corner flags, a bench each side.
+            let yaw = yaw + FRAC_PI_2;
+            let (hw, hd) = (r * 0.84, r * 0.52);
+            let d = Vec2::from_angle(yaw);
+            let n = d.perp();
+            g.lod(crate::surface::Lod::Near, |g| {
+                for sg in [-1.0f32, 1.0] {
+                    let p = w + d * (hw - 1.4) * sg;
+                    g.part(Dirt).decal(Vec3::new(p.x, 0.056, p.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), 2.6, (hd * 0.7).min(5.0), Vec3::Y, rgba(mul(pal.dirt, if low { 0.7 } else { 0.95 })));
+                    for k in [-1.0f32, 1.0] {
+                        let cf = w + d * hw * sg + n * hd * k;
+                        g.part(Metal).cylinder(cf, 0.02, 0.02, 0.0, 1.5, 4, rgba([0.9, 0.9, 0.85]));
+                        g.part(Matte).boxed(Vec3::new(cf.x, 1.35, cf.y) + Vec3::new(d.x, 0.0, d.y) * 0.18, Vec3::new(0.35, 0.25, 0.01), yaw, rgba([0.9, 0.5, 0.05]));
+                    }
+                }
+                // The centre circle trodden thin.
+                g.part(Dirt).decal(Vec3::new(w.x, 0.055, w.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), 2.4, 1.4, Vec3::Y, rgba(mul(pal.dirt, 0.95)));
+            });
+            if !low {
+                for k in [-1.0f32, 1.0] {
+                    let p = w + n * (hd + 2.2) * k;
+                    if park.inside_world(p, 1.2) && clear.free(p, 1.2) {
+                        clear.take(p, 1.2);
+                        // A dugout: a bench under a lean-to roof (mid).
+                        g.lod(crate::surface::Lod::Mid, |g| {
+                            let back = p + n * 0.5 * k;
+                            g.part(Panel).boxed(Vec3::new(back.x, 1.1, back.y), Vec3::new(3.4, 2.2, 0.06), yaw, rgba(mul(pal.panel(0), 0.8)));
+                            g.part(Panel).boxed(Vec3::new(p.x, 2.25, p.y), Vec3::new(3.6, 0.06, 1.2), yaw, rgba(mul(pal.steel, 0.7)));
+                            for e in [-1.7f32, 1.7] {
+                                let q = p + d * e;
+                                g.part(Panel).boxed(Vec3::new(q.x, 1.1, q.y), Vec3::new(0.06, 2.2, 1.0), yaw, rgba(mul(pal.panel(0), 0.75)));
+                            }
+                        });
+                        crate::props::bench(g, p, yaw + if k > 0.0 { PI } else { 0.0 }, wood, CHARCOAL, false);
+                    }
+                }
+            }
+        }
+        ParkFeature::Allotments => {
+            // A wheelbarrow and a stack of pots by the shed (near).
+            let (hw, hd) = (r * 0.8, r * 0.55);
+            let p = w + d * (hw - 3.2) - n * (hd - 1.0);
+            g.lod(crate::surface::Lod::Near, |g| {
+                g.part(Metal).frustum(&MeshData::ngon(p, 0.3, 4, yaw + PI / 4.0, 0.3), &MeshData::ngon(p, 0.45, 4, yaw + PI / 4.0, 0.6), rgba([0.2, 0.4, 0.25]));
+                let wh = p + d * 0.6;
+                g.part(Matte).cylinder(wh, 0.18, 0.18, 0.0, 0.36, 8, rgba(DARK));
+                for k in 0..3 {
+                    let q = p - n * 0.9 + d * (k as f32 * 0.3);
+                    g.part(Matte).cylinder(q, 0.12, 0.15, 0.0, 0.22 + 0.12 * k as f32, 7, rgba([0.65, 0.33, 0.2]));
+                }
+            });
+        }
+        ParkFeature::CommunityCentre => {
+            // Wheelie bins and bags at its side, a downpipe either end.
+            let (depth, width) = (r * 0.85, r * 1.25);
+            let b = w - d * (depth * 0.2) + n * (width * 0.5 + 0.8);
+            if spot(park, clear, b, 0.9) {
+                g.lod(crate::surface::Lod::Near, |g| {
+                    for k in 0..2 {
+                        let q = b + d * (k as f32 * 0.8 - 0.4);
+                        g.part(Matte).boxed(Vec3::new(q.x, 0.55, q.y), Vec3::new(0.6, 1.1, 0.7), yaw, rgba(if k == 0 { [0.15, 0.3, 0.18] } else { [0.12, 0.12, 0.13] }));
+                    }
+                });
+                crate::props::bin_bags(g, b - d * 1.2, 2, c.seed ^ 0x580);
+            }
+            g.lod(crate::surface::Lod::Mid, |g| {
+                for e in [-1.0f32, 1.0] {
+                    let p = w + d * (depth * 0.5 + 0.08) + n * (width * 0.5 - 0.25) * e;
+                    g.part(Matte).cylinder(p, 0.05, 0.05, 0.0, 4.4, 6, rgba(mul(pal.steel, 0.4)));
+                }
+            });
+        }
+        ParkFeature::Carousel | ParkFeature::FerrisWheel => {
+            // A queue line at the way on.
+            let a = w + d * (r + 1.0) + n * 1.2;
+            let b = a + d * 4.0;
+            if park.inside_world(b, 0.3) && clear.free(a.lerp(b, 0.5), 0.4) && clear.free(b, 0.3) {
+                crate::props::stanchions(g, a, b, [0.55, 0.06, 0.08]);
+                crate::props::stanchions(g, a + n * 1.0, b + n * 1.0, [0.55, 0.06, 0.08]);
+            }
+        }
+        _ => {}
+    }
 }
