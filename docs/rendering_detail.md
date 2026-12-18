@@ -1114,3 +1114,24 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## The civic family's street grain [r41-civic]
+
+Civic and service buildings, transit buildings and car parks share one kit,
+`nd_procgen::buildings::civic_kit` (drawn from hashes of the building seed, not
+the style's random stream, so a style's layout stays what it was):
+
+| helper | draws | band |
+|---|---|---|
+| `lettering` | a name in letters (`logo::sign_line`): lit letters on signs (POLICE, FIRE STATION n, EMERGENCY, 911 DISPATCH, PRECINCT n, PUBLIC PARKING, P2..), or raised metal ones (PUBLIC LIBRARY, school names, door numbers) | lit: base (glow); metal: Mid |
+| `window_grain` | mullion and transom in front of each pane laid by `windows` (a replaced window's in white uPVC), streaks down the wall under some sills | Near |
+| `wall_services` | a rainwater pipe from a hopper head (its brackets, shoe and leak stain), a meter cabinet and conduit, dirt splashed up the wall's foot (kept under the lowest window) | pipe Mid; the rest Near |
+| `roof_plant` | an air handler on bearers (cabinet, fan housing, duct; its louvres Near), a roof hatch, the drains | Mid / Near |
+| `door_fittings` | wall lamps either side of a door (glow base, brackets Near), a bronze plaque, the street number | Near / Mid |
+| `flags` | a row of `props::flagpole` | Mid / Near |
+| `oil_stains` | dark patches on yards and decks | Near |
+
+New props in `nd_procgen::props`: `flagpole` (pole and flag Mid, footing and
+cleat Near), `pay_station`, `hydrant`, `wheel_stop` (Near). The kit's stains
+stand 4.8 cm off their wall (`civic_kit::STAIN`): two of the coplanar check's
+2 cm steps from the wall and one from `grime` and the graffiti layers.

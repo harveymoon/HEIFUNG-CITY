@@ -430,3 +430,7 @@ mod storeys_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod civic_tests;
+mod civic_kit;

@@ -426,3 +426,80 @@ mod tests {
         }
     }
 }
+
+// ── [r41-civic] civic street furniture ──────────────────────────────────────
+
+/// [r41-civic] A flagpole at a world point: a tapered pole `h` tall with a
+/// gilt ball on top (mid detail: it reads from a few blocks), a flag of
+/// three bands `bands` (top to bottom) flying along `yaw`, both sides drawn
+/// (mid), and a concrete footing with a cleat (near). A 9-12 m pole flies a
+/// 1.5-1.8 m flag.
+pub fn flagpole(g: &mut Geometry, w: Vec2, h: f32, yaw: f32, bands: [[f32; 3]; 3], metal: [f32; 3]) {
+    let fly = h * 0.16;
+    let hoist = fly * 0.62;
+    let along = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    g.lod(Lod::Mid, |g| {
+        g.part(Metal).cylinder(w, 0.075, 0.045, 0.0, h, 6, rgba(metal));
+        g.part(Metal).boxed(Vec3::new(w.x, h + 0.08, w.y), Vec3::splat(0.16), yaw, rgba([0.62, 0.48, 0.18]));
+        let top = h - 0.25;
+        for (k, col) in bands.iter().enumerate() {
+            let bh = hoist / 3.0;
+            let cy = top - bh * (k as f32 + 0.5);
+            // Rippled: the fly end a touch lower and turned, so the flag is
+            // not a board.
+            let centre = Vec3::new(w.x, cy, w.y) + along * (0.06 + fly * 0.5);
+            let side = Vec3::new(-along.z, 0.0, along.x);
+            let m = g.part(Matte);
+            m.decal(centre, along + side * 0.12, Vec3::Y, fly, bh, side, rgba(*col));
+            m.decal(centre, along + side * 0.12, Vec3::Y, fly, bh, -side, rgba(mul(*col, 0.85)));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        g.part(Matte).cylinder(w, 0.28, 0.3, 0.0, 0.22, 8, rgba([0.42, 0.41, 0.39]));
+        let cleat = Vec3::new(w.x, 1.3, w.y) + along * 0.07;
+        g.part(Metal).boxed(cleat, Vec3::new(0.05, 0.2, 0.05), yaw, rgba(metal));
+    });
+}
+
+/// [r41-civic] A pay station on a car park or at a curb: a steel cabinet on
+/// a plinth facing along `yaw` (its screen and slot side), a dark screen, a
+/// lit card slot, a blue "P" plate on top. Near detail (street grain).
+pub fn pay_station(g: &mut Geometry, w: Vec2, yaw: f32, body: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let face = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+        let side = Vec3::new(-face.z, 0.0, face.x);
+        g.part(Matte).boxed(Vec3::new(w.x, 0.05, w.y), Vec3::new(0.42, 0.1, 0.52), yaw, rgba([0.4, 0.4, 0.39]));
+        g.part(Metal).boxed(Vec3::new(w.x, 0.8, w.y), Vec3::new(0.32, 1.4, 0.42), yaw, rgba(body));
+        let front = Vec3::new(w.x, 0.0, w.y) + face * 0.162;
+        let m = g.part(Matte);
+        m.decal(front + Vec3::Y * 1.18, side, Vec3::Y, 0.24, 0.17, face, rgba(DARK));
+        m.decal(front + Vec3::Y * 0.9, side, Vec3::Y, 0.16, 0.05, face, rgba([0.08, 0.08, 0.09]));
+        m.decal(front + Vec3::Y * 0.62, side, Vec3::Y, 0.2, 0.12, face, rgba([0.06, 0.06, 0.07]));
+        g.part(Matte).boxed(Vec3::new(w.x, 1.66, w.y), Vec3::new(0.06, 0.12, 0.3), yaw, rgba([0.08, 0.2, 0.62]));
+    });
+}
+
+/// [r41-civic] A fire hydrant at a world point: barrel, bonnet and two
+/// hose outlets, painted `color` (near detail, street grain).
+pub fn hydrant(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Metal);
+        m.cylinder(w, 0.13, 0.13, 0.0, 0.08, 8, rgba(mul(color, 0.8)));
+        m.cylinder(w, 0.1, 0.1, 0.08, 0.62, 8, rgba(color));
+        m.cylinder(w, 0.12, 0.05, 0.62, 0.76, 8, rgba(color));
+        for s in [-1.0f32, 1.0] {
+            let d = Vec3::new(yaw.cos(), 0.0, yaw.sin()) * (0.12 * s);
+            m.boxed(Vec3::new(w.x, 0.45, w.y) + d, Vec3::new(0.1, 0.08, 0.08), yaw, rgba(mul(color, 0.9)));
+        }
+    });
+}
+
+/// [r41-civic] A precast wheel stop at the head of a parking bay: 1.8 m
+/// long, 15 cm high, across the bay along `yaw`, faded paint by `wear`
+/// (near detail; a lot has dozens).
+pub fn wheel_stop(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, wear: f32) {
+    g.lod(Lod::Near, |g| {
+        let col = [0.5 - 0.15 * wear, 0.49 - 0.15 * wear, 0.46 - 0.14 * wear];
+        g.part(Surface::Concrete).boxed_open(Vec3::new(w.x, y + 0.065, w.y), Vec3::new(1.8, 0.13, 0.2), yaw, rgba(col));
+    });
+}
