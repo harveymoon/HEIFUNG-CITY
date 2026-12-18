@@ -299,6 +299,34 @@ pub fn bin(g: &mut Geometry, w: Vec2, color: [f32; 3]) {
     });
 }
 
+/// [r41-shops] A gas bottle (LPG) standing at `w` on `y`: a steel drum
+/// `r` round, its shoulder, collar and valve; `color` is the paint (worn
+/// blue, red, gray). Near band: street grain behind a stall or kitchen.
+pub fn gas_bottle(g: &mut Geometry, w: Vec2, y: f32, r: f32, color: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let h = r * 4.0;
+        g.part(Metal).cylinder(w, r, r, y, y + h, 10, rgba(color));
+        g.part(Metal).cylinder(w, r, r * 0.45, y + h, y + h + r * 0.5, 10, rgba(color));
+        g.part(Metal).cylinder(w, r * 0.32, r * 0.32, y + h + r * 0.5, y + h + r * 0.9, 8, rgba(mul(color, 0.6)));
+        g.part(Metal).cylinder(w, r * 0.08, r * 0.08, y + h + r * 0.9, y + h + r * 1.2, 6, rgba([0.55, 0.45, 0.2]));
+    });
+}
+
+/// [r41-shops] A stack of `n` plastic market crates at world `w` on `y`,
+/// turned `yaw`, `color` their plastic: each 0.55 x 0.3 x 0.38 m with a
+/// rim, the top one a little askew by `seed`. Near band.
+pub fn crate_stack(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, n: u32, color: [f32; 3], seed: u64) {
+    g.lod(Lod::Near, |g| {
+        for k in 0..n {
+            let skew = if k + 1 == n { (h01(seed, 7) - 0.5) * 0.5 } else { 0.0 };
+            let yy = y + k as f32 * 0.3;
+            let col = mul(color, 0.95 - 0.1 * k as f32);
+            g.part(Matte).boxed(Vec3::new(w.x, yy + 0.145, w.y), Vec3::new(0.55, 0.28, 0.38), yaw + skew, rgba(col));
+            g.part(Matte).boxed(Vec3::new(w.x, yy + 0.26, w.y), Vec3::new(0.57, 0.03, 0.4), yaw + skew, rgba(mul(col, 0.7)));
+        }
+    });
+}
+
 // ── washing ─────────────────────────────────────────────────────────────────
 
 /// Washing as it is: greyed whites, faded denim, black, a worn red or
