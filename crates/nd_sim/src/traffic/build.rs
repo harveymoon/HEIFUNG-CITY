@@ -249,6 +249,13 @@ const SHORT_CUT: f32 = 10.0;
 const LONGEST_CUT: f32 = 25.0;
 const QUEUE_LANE: f32 = 20.0;
 
+/// [r40-junction] How many pieces on past their joints `shift_ends` slides
+/// a short piece's lanes, the gap it keeps at a joint between two pieces'
+/// lanes, and how straight on (the cosine) the street must run there.
+const CARRY_PIECES: usize = 4;
+const JOINT_GAP: f32 = 0.6;
+const STRAIGHT_ON: f32 = 0.9976;
+
 
 /// [r39-roads] Whether the way `pts` from a lane heading `d_in` into one
 /// heading `d_out` turns back on itself (more than 60 degrees past the
@@ -964,9 +971,53 @@ impl LaneNetwork {
     /// Move the start of a street's lanes of one direction on by `start`
     /// and their end back by `end`, keeping `SHORTEST_LANE` of them: where
     /// there is less, the other end gives way, if that is a joint between
-    /// two pieces (up to the joint itself), and what still does not fit is
-    /// left. The lanes moved.
+    /// two pieces (up to the joint itself, or where the street runs
+    /// straight on past it, on into the next piece, whose lanes then give
+    /// way in turn: `straight_on`), and what still does not fit is left.
+    /// The lanes moved.
     fn shift_ends(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32) -> Vec<LaneId> {
+        self.shift_ends_in(roads, segment, forward, start, end, 0)
+    }
+
+    /// [r40-junction] (PT31-5) The piece of street that runs straight on
+    /// from `segment` through the joint `node`, with the same number of
+    /// lanes in the direction `forward` travels on `segment`: the piece and
+    /// which of its directions that is. A short piece's lanes may slide on
+    /// into it (`shift_ends`): Harvey's arm onto the ring at (-781,574) is
+    /// a 10 m piece behind a joint, too short for the room its sharp turn
+    /// needs, and the slip road onto a junction in the big city two such
+    /// pieces; their turns looped round.
+    fn straight_on(&self, roads: &RoadNetwork, segment: SegmentId, forward: bool, node: NodeId) -> Option<(SegmentId, bool)> {
+        let mut streets = roads.streets_at(node);
+        let (s1, s2) = (streets.next()?, streets.next()?);
+        if streets.next().is_some() || crate::level_crossing::stop_radius(roads, node).is_some() {
+            return None;
+        }
+        let next = if s1 == segment { s2 } else { s1 };
+        if next == segment || !self.segment_lanes.contains_key(&next) {
+            return None;
+        }
+        let (seg, nseg) = (roads.segment(segment), roads.segment(next));
+        // Travel goes on away from the node past the far end of this
+        // piece, and comes in towards it past the near end.
+        let onward = node == if forward { seg.b } else { seg.a };
+        let nfwd = (nseg.a == node) == onward;
+        let lanes = |s: &crate::roads::Segment, f: bool| if f { s.lanes_fwd } else { s.lanes_bwd };
+        if lanes(seg, forward) != lanes(nseg, nfwd) {
+            return None;
+        }
+        // Straight on: the two pieces leave the joint in opposite directions.
+        (roads.away_dir(segment, node).dot(roads.away_dir(next, node)) < -STRAIGHT_ON).then_some((next, nfwd))
+    }
+
+    /// Where the lanes of `segment` in direction `forward` begin and end,
+    /// along `d` from `p`.
+    fn lanes_along(&self, segment: SegmentId, forward: bool, p: Vec2, d: Vec2) -> Option<(f32, f32)> {
+        let l = self.segment_lanes.get(&segment)?.iter().map(|&l| &self.lanes[l as usize]).find(|l| matches!(l.kind, LaneKind::Road { forward: f, .. } if f == forward))?;
+        Some(((l.start() - p).dot(d), (l.end() - p).dot(d)))
+    }
+
+    fn shift_ends_in(&mut self, roads: &RoadNetwork, segment: SegmentId, forward: bool, start: f32, end: f32, depth: usize) -> Vec<LaneId> {
         let same_way = |l: &LaneId| matches!(self.lanes[*l as usize].kind, LaneKind::Road { forward: f, .. } if f == forward);
         let lanes: Vec<LaneId> = self.segment_lanes.get(&segment).into_iter().flatten().copied().filter(same_way).collect();
         // (They are laid level, so any one of them speaks for all.)
@@ -981,12 +1032,33 @@ impl LaneNetwork {
         let (slack_first, slack_last) = (room(first, p, -1.0), room(last, q, 1.0));
         let spare = (len - SHORTEST_LANE).max(0.0);
         let (mut from, mut to) = (start, len - end);
+        let mut carried = Vec::new();
         if start + end > spare {
             if end <= 0.0 && joint(last) {
-                to = (from + SHORTEST_LANE).min(len + slack_last).max(len);
+                // On past the joint, if the street runs straight on and the
+                // next piece's lanes give way.
+                let mut most = len + slack_last;
+                if from + SHORTEST_LANE > most && depth < CARRY_PIECES {
+                    if let Some((next, nfwd)) = self.straight_on(roads, segment, forward, last) {
+                        let begins = |net: &Self| net.lanes_along(next, nfwd, p, d).map_or(f32::MAX, |(b, _)| b);
+                        let push = (from + SHORTEST_LANE + JOINT_GAP - begins(self)).max(0.0);
+                        carried = self.shift_ends_in(roads, next, nfwd, push, 0.0, depth + 1);
+                        most = most.max(begins(self) - JOINT_GAP);
+                    }
+                }
+                to = (from + SHORTEST_LANE).min(most).max(len);
                 from = from.min(to - SHORTEST_LANE.min(len));
             } else if start <= 0.0 && joint(first) {
-                from = (to - SHORTEST_LANE).max(-slack_first).min(0.0);
+                let mut least = -slack_first;
+                if to - SHORTEST_LANE < least && depth < CARRY_PIECES {
+                    if let Some((prev, pfwd)) = self.straight_on(roads, segment, forward, first) {
+                        let ends = |net: &Self| net.lanes_along(prev, pfwd, p, d).map_or(f32::MIN, |(_, e)| e);
+                        let cut = (ends(self) - (to - SHORTEST_LANE - JOINT_GAP)).max(0.0);
+                        carried = self.shift_ends_in(roads, prev, pfwd, 0.0, cut, depth + 1);
+                        least = least.min(ends(self) + JOINT_GAP);
+                    }
+                }
+                from = (to - SHORTEST_LANE).max(least).min(0.0);
                 to = to.max(from + SHORTEST_LANE.min(len));
             } else {
                 let k = spare / (start + end);
@@ -994,13 +1066,14 @@ impl LaneNetwork {
             }
         }
         if from.abs() < 0.05 && (to - len).abs() < 0.05 {
-            return Vec::new();
+            return carried;
         }
         for &id in &lanes {
             let p = self.lanes[id as usize].start();
             self.lanes[id as usize].set_points(vec![p + d * from, p + d * to]);
         }
-        lanes
+        carried.extend(lanes);
+        carried
     }
 
     /// [r30-junctions] The piece of an approach's arm that touches `node`:
