@@ -189,12 +189,12 @@ pub const TRACK_SHOULDER: f32 = 0.5;
 
 /// Half the corridor of a single track: ballast shoulder to ballast shoulder.
 pub const RAIL_HALF_WIDTH: f32 = 2.4;
-/// [r41-rail] Between the centres of the two tracks of a double-track
-/// line (one track each way), metres: the "six-foot" of standard-gauge
+/// [r41-rail] Between the centers of the two tracks of a double-track
+/// line (one track each way), meters: the "six-foot" of standard-gauge
 /// lines (4.0 m on UK and most EU main lines).
 pub const TRACK_SPACING: f32 = 4.0;
 /// [r41-rail] Half the land a railway takes, one track or two: the second
-/// track takes the single track's metre of verge, so doubling a line in
+/// track takes the single track's meter of verge, so doubling a line in
 /// place moves no lot, building or road (two tracks 4 m apart with their
 /// 2.6 m sleepers are 6.6 m over the sleeper ends).
 pub const RAIL_CORRIDOR: f32 = RAIL_HALF_WIDTH + 1.0;

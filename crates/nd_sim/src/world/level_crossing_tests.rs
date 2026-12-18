@@ -314,7 +314,7 @@ fn a_body_hanging_back_over_the_track_is_in_the_box() {
 /// stood in a lorry's lane). The cross street at 10 to 16 m from the track.
 #[test]
 fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
-    // [r41-rail] The town's main line is double: its band is a metre wider
+    // [r41-rail] The town's main line is double: its band is a meter wider
     // than a single track's, and so is each case.
     let wider = crate::roads::RAIL_CORRIDOR - crate::roads::RAIL_HALF_WIDTH;
     for north in [10.0, 12.0, 14.0, 16.0].map(|d| d + wider) {

@@ -42,7 +42,7 @@ pub(super) fn switch_crossover(g: &mut Geometry, pal: &Palette, roads: &RoadNetw
     }
 }
 
-/// [r41-rail] The track centres across a level crossing: one, or both of
+/// [r41-rail] The track centers across a level crossing: one, or both of
 /// a double line's.
 fn track_offsets(roads: &RoadNetwork, rail: SegmentId) -> Vec<f32> {
     if roads.segment(rail).tracks() == 2 {

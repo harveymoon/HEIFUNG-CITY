@@ -1119,7 +1119,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
 
 - **Main line** (`street/rail_path.rs` `railway`): a rail piece with a track each way (its lanes are
   its tracks, `Segment::tracks`) is drawn by `parts::railway_double_track`: one ballast bed the
-  carriageway's width (6.8 m) and two tracks 4.0 m apart centre to centre (`roads::TRACK_SPACING`),
+  carriageway's width (6.8 m) and two tracks 4.0 m apart center to center (`roads::TRACK_SPACING`),
   each on its own 3.2 m ballast top with sleepers and rails (`parts::railway_rails`, the same
   sleepers and rails as `railway_track`, without the bed). Single track is drawn as before.
 - **Switches**: a single-track branch leaving a double line starts at the near track and eases onto

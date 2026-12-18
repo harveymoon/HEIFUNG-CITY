@@ -46,7 +46,7 @@ fn main() {
                 let (a, b) = (w.roads.node(s.a).pos, w.roads.node(s.b).pos);
                 if w.on_trunk(a) && w.on_trunk(b) { trunk_m += a.distance(b) } else { other_m += a.distance(b) }
             }
-            println!("  rail metres: trunk {trunk_m:.0} other {other_m:.0}, bridges {}", w.roads.segments.iter().filter(|s| s.alive && s.is_rail() && s.bridge).count());
+            println!("  rail meters: trunk {trunk_m:.0} other {other_m:.0}, bridges {}", w.roads.segments.iter().filter(|s| s.alive && s.is_rail() && s.bridge).count());
         }
         let pop0 = w.citizens.len();
         let treasury0 = w.economy.treasury;

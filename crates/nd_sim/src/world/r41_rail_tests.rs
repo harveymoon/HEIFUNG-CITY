@@ -24,7 +24,7 @@ fn trunk_tracks(w: &World) -> Vec<u8> {
 }
 
 /// A new city's main line is double, and a train each way runs on its own
-/// track: 2 m off the line's centre, on opposite sides (4 m apart), with
+/// track: 2 m off the line's center, on opposite sides (4 m apart), with
 /// the westbound train's stops in the order it reaches them.
 #[test]
 fn the_main_line_is_double_and_each_way_has_its_own_track() {

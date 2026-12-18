@@ -97,19 +97,19 @@ pub const TRACK_BLEND: f32 = 40.0;
 /// track for its turnout (`SWITCH_LEAD`) and more.
 pub const FOUL_REACH: f32 = SWITCH_LEAD + 30.0;
 
-/// [r41-rail] How far a train's track lies off a double line's centre:
+/// [r41-rail] How far a train's track lies off a double line's center:
 /// half the space between the tracks.
 pub const TRACK_OFFSET: f32 = crate::roads::TRACK_SPACING * 0.5;
 
-/// [r41-rail] A train's route on the tracks it runs on: its line's centre
+/// [r41-rail] A train's route on the tracks it runs on: its line's center
 /// moved onto the train's own track wherever the line is double (the right
 /// of its way through town, one track each way), onto the near track at a
 /// branch's switch, with the crossovers between. `map`
-/// turns an arc of the centre route into one of `poly`.
+/// turns an arc of the center route into one of `poly`.
 #[derive(Clone, Debug, Default)]
 pub struct RunningLine {
     pub poly: Vec<Vec2>,
-    /// (arc of the centre route, arc of `poly`) at every point of `poly`.
+    /// (arc of the center route, arc of `poly`) at every point of `poly`.
     pub map: Vec<(f32, f32)>,
     /// Arc ranges of `poly` where the train is off its own running track
     /// on a double line (crossing over, or along the far track), and where
@@ -119,7 +119,7 @@ pub struct RunningLine {
 }
 
 impl RunningLine {
-    /// The arc of `poly` for arc `s` of the centre route.
+    /// The arc of `poly` for arc `s` of the center route.
     pub fn remap(&self, s: f32) -> f32 {
         let m = &self.map;
         if m.is_empty() {
@@ -150,7 +150,7 @@ pub fn leg_is_double(roads: &RoadNetwork, p: Vec2, q: Vec2) -> bool {
 }
 
 /// [r41-rail] A train's running line (see [`RunningLine`]). `centre` is
-/// its route along the lines' centres (nodes, platform ends, shunts),
+/// its route along the lines' centers (nodes, platform ends, shunts),
 /// `east` whether it runs through town the way `through` points (west to
 /// east), so its own track is the right of `through` (the left running
 /// the other way), the same before and after it reverses.
@@ -206,12 +206,12 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
             joins.push(v);
         }
     }
-    // Arcs of the centre route at its points.
+    // Arcs of the center route at its points.
     let mut arc = vec![0.0f32; n];
     for i in 1..n {
         arc[i] = arc[i - 1] + centre[i - 1].distance(centre[i]);
     }
-    // The offset at arc `s` on leg i (local t in metres).
+    // The offset at arc `s` on leg i (local t in meters).
     let base = |i: usize, t: f32| -> Vec2 {
         let len = arc[i + 1] - arc[i];
         let b = TRACK_BLEND.min(len * 0.5).max(1e-3);

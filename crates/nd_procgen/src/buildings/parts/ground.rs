@@ -137,7 +137,7 @@ pub fn railway_rails(g: &mut Geometry, pal: &Palette, pts: &[Vec2]) {
 }
 
 /// [r41-rail] A double-track line: one ballast bed `bed_w` wide under two
-/// tracks `spacing` apart (centre to centre), each on its own ballast top.
+/// tracks `spacing` apart (center to center), each on its own ballast top.
 pub fn railway_double_track(g: &mut Geometry, pal: &Palette, pts: &[Vec2], bed_w: f32, spacing: f32) {
     if pts.len() < 2 {
         return;

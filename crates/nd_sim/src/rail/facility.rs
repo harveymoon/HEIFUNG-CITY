@@ -342,13 +342,13 @@ impl RailLink {
 }
 
 /// [r41-rail] Half the width of the far platform's strip, about its middle
-/// line, and how far that middle lies off the line's centre: its edge 1.65
+/// line, and how far that middle lies off the line's center: its edge 1.65
 /// m off the far track, 2.6 m wide.
 pub const FAR_PLATFORM_HALF: f32 = 1.3;
 pub const FAR_PLATFORM_MID: f32 = super::TRACK_OFFSET + 1.65 + FAR_PLATFORM_HALF;
 
 /// [r41-rail] Whether a far platform of half-length `half` about `mid`
-/// (on the line's centre, running `d`) has room on side `away`: its strip
+/// (on the line's center, running `d`) has room on side `away`: its strip
 /// clear of the lots round it and of other ways.
 fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: Vec2, half: f32) -> bool {
     let steps = (half / 3.0).ceil().max(1.0) as i32;

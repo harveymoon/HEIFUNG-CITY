@@ -644,7 +644,7 @@ impl World {
         // [r41-rail] Onto the tracks it runs on: its own track of a double
         // line (a freight train at a yard and a passenger train at a
         // station stand on it too), the near one at a switch, and the
-        // crossovers between; every arc found on the line's centre is moved
+        // crossovers between; every arc found on the line's center is moved
         // onto them.
         let lines = self.double_lines();
         let fallback = self.line_through();
