@@ -63,6 +63,7 @@ fn main() {
         let mut held_for: BTreeMap<TrainId, u32> = BTreeMap::new();
         let mut longest_held = 0u32;
         let mut most_trains = 0usize;
+        let mut dump = true;
         let mut times: Vec<f64> = Vec::new();
         let key = |o: &nd_sim::rail::RailOrder| (o.since, o.cargo.amount.to_bits(), o.cargo.to);
         for _ in 0..hours * 60 {
@@ -99,6 +100,14 @@ fn main() {
                 if t.held {
                     *h += 1;
                     longest_held = longest_held.max(*h);
+                    if *h == 30 && dump {
+                        dump = false;
+                        eprintln!("held 30 min at minute {}: {id:?}", w.clock.tick);
+                        for (oid, o) in &w.rail.trains {
+                            let sh: Vec<String> = o.turn.shunts.iter().map(|x| format!("{:.0}..{:.0}", x.from, x.to)).collect();
+                            eprintln!("  {oid:?} {:?} s {:.0}/{:.0} head ({:.0},{:.0}) v {:.1} held {} state {:?} hold {:?} branch {:?} reserved {:?} next {:?} claims [{}] stops {:?} next_stop {}", o.kind, o.s, o.total(), o.head().x, o.head().y, o.v, o.held, w.rail.state(oid), o.hold_point(), o.branch, o.turn.reserved, o.next_shunt(), sh.join(" "), o.stops.iter().map(|x| x.1.round()).collect::<Vec<_>>(), o.next_stop);
+                        }
+                    }
                 } else {
                     *h = 0;
                 }

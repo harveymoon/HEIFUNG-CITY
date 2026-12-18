@@ -411,7 +411,7 @@ impl Rail {
             // Kept until its tail is clear; given back while it has not
             // started it and must wait for its branch (a train on the branch
             // may be coming out onto the shunt's track).
-            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0 && t.hold_point().is_none_or(|h| t.turn.shunts[i].to >= h)) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
             if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) || waiting {
                 self.trains[id].turn.reserved = None;
             }
@@ -420,7 +420,10 @@ impl Rail {
             let sh = t.turn.shunts[i].clone();
             // Already into it (it could not stop short): it has it.
             let into = t.s >= sh.from - 1.0;
-            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
+            // [r41-rail] A claim short of its branch's hold point (a
+            // crossover on the double line on the way there) is asked for
+            // without waiting for the branch.
+            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5 || sh.to < h);
             if !into && (!asking || waiting) {
                 continue;
             }

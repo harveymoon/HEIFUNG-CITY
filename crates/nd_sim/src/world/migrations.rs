@@ -496,26 +496,45 @@ impl World {
         if ids.is_empty() {
             return;
         }
-        let before = self.relay_counts();
         for id in &ids {
             if let Some(Gesture::Road { lanes_fwd, lanes_bwd, .. }) = self.master.gestures.get_mut(id) {
                 (*lanes_fwd, *lanes_bwd) = (1, 1);
             }
         }
-        // A save laid by older rules is laid again after the migrations
-        // (`relay_if_rules_changed`), the second track with it.
-        if self.laid_by < LAYING_RULES {
-            eprintln!("load: main line doubled in place: {} drawing(s), laid with the save's roads", ids.len());
-            return;
+        // The built pieces doubled where they lie: the second track fits
+        // the corridor the single one had (`roads::RAIL_CORRIDOR`), so no
+        // lot, building or road moves and nothing is laid again (laying a
+        // city again can take buildings: DC2's camp save lost 348).
+        let pieces: Vec<usize> = (0..self.roads.segments.len())
+            .filter(|&i| {
+                let s = &self.roads.segments[i];
+                s.alive && s.is_rail() && s.lanes_fwd == 0 && self.on_trunk(self.roads.node(s.a).pos) && self.on_trunk(self.roads.node(s.b).pos)
+            })
+            .collect();
+        let roads = &mut *self.roads;
+        for &i in &pieces {
+            (roads.segments[i].lanes_fwd, roads.segments[i].lanes_bwd) = (1, 1);
         }
-        let had_project = self.project.take();
-        let relaid = self.relay_roads_after_load();
-        self.project = had_project;
-        self.sync_park_bays();
+        // A short run of single track in the line itself (drawn on its own,
+        // off the main line's drawing: DC2 has 31 m) is doubled with it, so
+        // trains each way never meet on it: a chain of single pieces through
+        // plain joints (two rail pieces) with the double line at both ends.
+        let inline = double_inline_single_runs(roads);
+        roads.version += 1;
+        let inline_pts: Vec<Vec2> = inline.iter().flat_map(|&i| [roads.node(roads.segments[i].a).pos, roads.node(roads.segments[i].b).pos]).collect();
+        if !inline.is_empty() {
+            let near_inline = |p: Vec2| inline_pts.iter().any(|q| q.distance(p) < 1.0);
+            let more: Vec<GestureId> = self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Rail, lanes_fwd: 0, .. }) && g.road_polyline().iter().all(|p| near_inline(*p) || self.on_trunk(*p))).map(|(id, _)| *id).collect();
+            for id in &more {
+                if let Some(Gesture::Road { lanes_fwd, lanes_bwd, .. }) = self.master.gestures.get_mut(id) {
+                    (*lanes_fwd, *lanes_bwd) = (1, 1);
+                }
+            }
+            eprintln!("load: {} piece(s) of single track in the main line doubled with it ({} drawing(s))", inline.len(), more.len());
+        }
         self.refresh_rail_links();
-        let r = self.relay_report(before, relaid);
         let km: f32 = ids.iter().filter_map(|id| self.master.gestures.get(id)).map(|g| crate::geom::path_length(&g.road_polyline())).sum::<f32>() / 1000.0;
-        eprintln!("load: main line doubled in place: {} drawing(s), {km:.1} km; pieces {} -> {}, lots {} -> {}, buildings {} -> {}{}", ids.len(), r.pieces.0, r.pieces.1, r.lots.0, r.lots.1, r.buildings.0, r.buildings.1, if r.demolished.is_empty() { String::new() } else { format!(", gone: {:?}", r.demolished) });
+        eprintln!("load: main line doubled in place: {} drawing(s), {km:.1} km, {} piece(s); no lot, building or road moved", ids.len(), pieces.len());
     }
 
     /// [r28-saves] A save laid by older rules than [`LAYING_RULES`]: its
@@ -544,9 +563,6 @@ impl World {
         let before = self.relay_counts();
         crate::prof!("al_keep_built_road_use_after_load", self.keep_built_road_use_after_load());
         let relaid = crate::prof!("al_relay_roads_after_load", self.relay_roads_after_load());
-        // [r41-rail] A park's car park laid again with the roads: its bays
-        // as the next load counts them.
-        self.sync_park_bays();
         let report = self.relay_report(before, relaid);
         if let Some(r) = self.load_report.as_mut() {
             r.relay = Some(report);
@@ -700,8 +716,9 @@ mod tests {
         };
         let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
         // [r41-rail] The demo's main line is double, and the legacy town's is
-        // doubled on load (migration 29): new plans, the same laying rules.
-        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x9127cc0e0340a2e3, 0xeb7323d524b8c6ad, 0x0a1ecb86ada21625];
+        // doubled on load (migration 29): new plans, the same laying rules
+        // (the lots as before).
+        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
         assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
@@ -796,4 +813,48 @@ mod tests {
         assert_eq!(dry, done);
         assert!(!dry.relaid && dry.demolished.is_empty(), "the demo district lays as it was laid: {}", dry.line());
     }
+}
+
+/// [r41-rail] Doubles every chain of single-track pieces lying in a double
+/// line: through joints of exactly two rail pieces, with a double piece at
+/// both ends. Returns the pieces doubled.
+fn double_inline_single_runs(roads: &mut crate::roads::RoadNetwork) -> Vec<usize> {
+    let rail_at = |roads: &crate::roads::RoadNetwork, n: crate::roads::NodeId| -> Vec<usize> { roads.node(n).segments.iter().map(|s| s.0 as usize).filter(|&i| roads.segments[i].alive && roads.segments[i].is_rail()).collect() };
+    let single = |roads: &crate::roads::RoadNetwork, i: usize| roads.segments[i].alive && roads.segments[i].is_rail() && roads.segments[i].tracks() == 1;
+    let mut seen = vec![false; roads.segments.len()];
+    let mut out = Vec::new();
+    for start in 0..roads.segments.len() {
+        if seen[start] || !single(roads, start) {
+            continue;
+        }
+        // The chain through plain joints, and whether both its ends meet
+        // the double line there.
+        let mut chain = vec![start];
+        seen[start] = true;
+        let mut ends_double = 0;
+        let mut stack = vec![(start, roads.segments[start].a), (start, roads.segments[start].b)];
+        while let Some((from, n)) = stack.pop() {
+            let here = rail_at(roads, n);
+            if here.len() != 2 {
+                continue;
+            }
+            let other = if here[0] == from { here[1] } else { here[0] };
+            if !single(roads, other) {
+                ends_double += 1;
+            } else if !seen[other] {
+                seen[other] = true;
+                chain.push(other);
+                let s = &roads.segments[other];
+                let next = if s.a == n { s.b } else { s.a };
+                stack.push((other, next));
+            }
+        }
+        if ends_double == 2 && chain.len() <= 64 {
+            for &i in &chain {
+                (roads.segments[i].lanes_fwd, roads.segments[i].lanes_bwd) = (1, 1);
+            }
+            out.extend(chain);
+        }
+    }
+    out
 }

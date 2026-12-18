@@ -3,7 +3,7 @@
 //! crossings span both tracks, and an older save's single track is doubled
 //! in place when it loads.
 
-use super::r4_rail_tests::{dump_trains, trains_overlap};
+use super::r4_rail_tests::{dump_trains, spur_yard_town, through_itself, trains_overlap, trunk_station};
 use super::*;
 use crate::rail::{TrainKind, TRUNK_Y};
 use crate::world::test_util::tick;
@@ -156,4 +156,45 @@ fn an_old_saves_single_main_line_is_doubled_in_place_on_load() {
     }
     assert!(old.level_crossings.list.is_empty() || old.level_crossings.list.iter().all(|c| c.band > crate::level_crossing::WALK_BAND + 0.9));
     assert!(old.spawn_train_way(TrainKind::Passenger, &[a, b], true), "a westbound train runs on it");
+}
+
+/// [r41-rail] Freight trains from the east to a yard on a spur off the
+/// near side of the double line, the spur facing either way: they cross
+/// over from their own (far) track to the switch and back, holding the
+/// crossover alone, while passenger trains run past both ways. Nobody runs
+/// into anybody or through itself, the freight calls at the yard, and
+/// every freight train leaves town.
+#[test]
+fn westbound_freight_crosses_over_to_a_spur_yard_and_back() {
+    for east in [true, false] {
+        let (mut w, yard) = spur_yard_town(east);
+        let station = trunk_station(&mut w);
+        let mut freight = Vec::new();
+        let mut called = false;
+        for minute in 0..720u32 {
+            if minute % 120 == 0 && minute < 480 {
+                w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 200.0, price: 10.0 }, since: minute as u64 });
+                assert!(w.spawn_train_way(TrainKind::Freight, &[yard], true), "east {east}: a westbound freight train");
+                freight.extend(w.rail.trains.iter().filter(|(_, t)| t.kind == TrainKind::Freight).map(|(id, _)| id).filter(|id| !freight.contains(id)).collect::<Vec<_>>());
+            } else if minute % 30 == 0 && minute < 480 {
+                w.spawn_train_way(TrainKind::Passenger, &[station], minute % 60 == 0);
+            }
+            tick(&mut w, 1);
+            called |= freight.iter().any(|id| w.rail.trains.get(*id).is_some_and(|t| t.dwelling_at() == Some(yard)));
+            let all: Vec<_> = w.rail.trains.iter().collect();
+            for (i, (a, ta)) in all.iter().enumerate() {
+                if let Some(pair) = through_itself(ta) {
+                    panic!("east {east}: {a:?} runs through itself {pair:?} at minute {minute}");
+                }
+                for (b, tb) in &all[i + 1..] {
+                    if let Some(hit) = trains_overlap(ta, tb) {
+                        panic!("east {east}: {a:?} and {b:?} run into each other {hit:?} at minute {minute}\n{}", dump_trains(&w));
+                    }
+                }
+            }
+        }
+        assert!(freight.len() >= 4 && called, "east {east}: {} freight trains, called at the yard {called}", freight.len());
+        // (The timetable's own trains keep coming.)
+        assert!(freight.iter().all(|id| !w.rail.trains.contains_key(*id)), "east {east}: every freight train left town\n{}", dump_trains(&w));
+    }
 }

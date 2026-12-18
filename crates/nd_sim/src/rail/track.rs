@@ -166,18 +166,17 @@ pub fn leg_is_double(roads: &RoadNetwork, p: Vec2, q: Vec2) -> bool {
 /// east), so its own track is the right of `through` (the left running
 /// the other way), the same before and after it reverses; `near` the
 /// stretches it must take the track on a yard's side.
-pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: Vec2, near: &[NearTrack]) -> RunningLine {
+pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &dyn Fn(Vec2) -> Vec2, near: &[NearTrack]) -> RunningLine {
     let n = centre.len();
     if n < 2 {
         return RunningLine { poly: centre.to_vec(), map: (0..n).map(|_| (0.0, 0.0)).collect(), fouls: Vec::new() };
     }
-    let through = through.try_normalize().unwrap_or(Vec2::X);
     let double: Vec<bool> = centre.windows(2).map(|w| leg_is_double(roads, w[0], w[1])).collect();
     let sign = if east { 1.0 } else { -1.0 };
     // The right of the line's way through town on leg i (a unit normal).
     let normal = |i: usize| {
         let d = (centre[i + 1] - centre[i]).normalize_or_zero();
-        let d = if d.dot(through) >= 0.0 { d } else { -d };
+        let d = if d.dot(through((centre[i] + centre[i + 1]) * 0.5)) >= 0.0 { d } else { -d };
         Vec2::new(-d.y, d.x)
     };
     let own = |i: usize| if double[i] { normal(i) * sign * TRACK_OFFSET } else { Vec2::ZERO };
@@ -387,4 +386,20 @@ pub fn onto_near_track(roads: &RoadNetwork, node: NodeId, pts: &[Vec2], leg: f32
         out.push(w[1] + shift * k);
     }
     out
+}
+
+/// [r41-rail] The way along the drawn line nearest `p` (within 40 m): the
+/// direction of its leg there, in the order the line was drawn.
+pub fn way_along(lines: &[Vec<Vec2>], p: Vec2) -> Option<Vec2> {
+    let mut best: Option<(f32, Vec2)> = None;
+    for l in lines {
+        for w in l.windows(2) {
+            let (_, q) = crate::roads::project_on_segment(p, w[0], w[1]);
+            let d = q.distance(p);
+            if d < 40.0 && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, (w[1] - w[0]).normalize_or_zero()));
+            }
+        }
+    }
+    best.map(|(_, v)| v)
 }

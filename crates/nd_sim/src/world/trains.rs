@@ -541,6 +541,19 @@ impl World {
         Some((nodes, poly, stops))
     }
 
+    /// [r41-rail] The double-track lines as drawn (each drawing's points
+    /// in the order laid): the way along them is the same for every train,
+    /// so the two ways keep to their own tracks however the line winds.
+    pub(super) fn double_lines(&self) -> Vec<Vec<Vec2>> {
+        self.master.gestures.values().filter(|g| matches!(g, Gesture::Road { kind: RoadKind::Rail, lanes_fwd: 1.., lanes_bwd: 1.., .. })).map(|g| g.road_polyline()).collect()
+    }
+
+    /// [r41-rail] On the main line: the trunk, or double track laid off
+    /// its own line (trains each way pass there; it is no branch).
+    pub(super) fn on_main_line(&self, p: Vec2) -> bool {
+        self.on_trunk(p) || self.roads.nearest_rail(p).is_some_and(|(sid, _, q)| q.distance(p) < 1.0 && self.roads.segment(sid).tracks() == 2)
+    }
+
     /// [r41-rail] The way through town west to east: from the line's
     /// westernmost end to its easternmost. A train's own track on a double
     /// line is the right of this way (eastbound) or the left.
@@ -630,7 +643,7 @@ impl World {
             // counts as part of the branch, and the switch hold is a shunt's
             // length short of the switch, so a train waiting there is clear
             // of a shunt out of the branch.
-            let on_trunk = self.on_trunk(*p) && !shunt_pts.contains(&i);
+            let on_trunk = self.on_main_line(*p) && !shunt_pts.contains(&i);
             if !on_trunk && !off {
                 off = true;
                 branch = Some(match branch {
@@ -654,7 +667,10 @@ impl World {
         // crossovers between; every arc found on the line's centre is moved
         // onto them.
         let near = self.near_tracks(&centre, &stops, length);
-        let line = rail::running_line(&self.roads, &centre, !westbound, self.line_through(), &near);
+        let lines = self.double_lines();
+        let fallback = self.line_through();
+        let way = |p: Vec2| rail::way_along(&lines, p).unwrap_or(fallback);
+        let line = rail::running_line(&self.roads, &centre, !westbound, &way, &near);
         let poly = line.poly.clone();
         let stops: Vec<(BuildingId, f32)> = stops.into_iter().map(|(b, s)| (b, line.remap(s))).collect();
         let branch = branch.map(|(a, b)| (line.remap(a), line.remap(b)));
@@ -675,7 +691,7 @@ impl World {
         let mut boxes = if kind == TrainKind::Freight { rail::box_cargo(&cargo, cars, crate::hash::mix(self.clock.tick, self.rail.stats.freight_trains_today as u64) as u32) } else { Vec::new() };
         // [K34] Each box its own record.
         self.boxes_board_train(&mut boxes);
-        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| !self.on_trunk(self.roads.node(*n).pos)).collect();
+        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| !self.on_main_line(self.roads.node(*n).pos)).collect();
         let folds = rail::fold_points(&poly);
         // [r23-trains] Where it waits for each shunt's track: its head clear
         // of that track, after the reversal before it.
