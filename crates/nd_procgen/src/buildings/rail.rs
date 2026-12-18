@@ -4,7 +4,7 @@
 //! the road, an apron and a gantry crane along the rails.
 
 use super::parts::*;
-use super::{BuildingRules, Ctx, Frame};
+use super::{BuildingRules, Ctx, Face, Frame};
 use crate::palette::Palette;
 use nd_sim::{rng_for, LandUse, Tier};
 use crate::surface::{Geometry, Surface::*};
@@ -40,7 +40,36 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !face.is_front && face.len > 5.0 {
             band_windows(g, c, rng, &face, h * 0.55, 1, 3.0);
         }
+        // [r41-industry] Brick piers, a stone string course and plinth, rain
+        // runs under the cornice.
+        station_dress(g, c, &face, h, brick);
     }
+    // [r41-industry] The glass front's mullions and transoms, doors at its
+    // foot, a clock face with hands.
+    let gw = (front.len * 0.7).max(3.0);
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let n = ((gw / 1.6) as i32).max(2);
+        for i in 0..=n {
+            let t = -gw * 0.5 + gw * i as f32 / n as f32;
+            front.bx(g, f, Metal, t, h * 0.5, 0.15, Vec3::new(0.09, h * 0.7, 0.09), mul(pal.steel, 0.45));
+        }
+        for y in [h * 0.15 + 2.6, h * 0.5 + 0.6, h * 0.75] {
+            front.bx(g, f, Metal, 0.0, y, 0.15, Vec3::new(gw, 0.08, 0.09), mul(pal.steel, 0.45));
+        }
+    });
+    for k in [-1.0f32, 0.0, 1.0] {
+        front.decal(g, f, Matte, k * 1.5, 1.25 + h * 0.15, 0.13, 1.3, 2.4, mul(pal.steel, 0.3));
+    }
+    g.lod(crate::surface::Lod::Near, |g| {
+        let at = |a: f32, r: f32| front.at(r * a.cos(), -0.27).extend(h + 1.0 + r * a.sin());
+        for (a, r) in [(1.2f32, 0.42f32), (0.2, 0.3)] {
+            let c0 = at(0.0, 0.0);
+            let e = at(a, r);
+            let pa = f.at2(c0.truncate(), c0.z);
+            let pb = f.at2(e.truncate(), e.z);
+            flat_bar(g.part(Matte), pa, pb, 0.06, f.dir3(front.out), CHARCOAL);
+        }
+    });
     platform(g, c, rng, poly_center(&hall));
     // Forecourt: taxi rank, bins, bollards, a lamp.
     let gate = c.front_face(&offset_poly(&c.lot_poly, 0.3));
@@ -55,6 +84,31 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // live, with the bikes the sim parks there), not drawn into the mesh.
     bollards(g, c, &gate, 6, -1.0);
     lamp_post(g, f, gate.at(gate.len * 0.42, -1.6), 5.0, pal.lamp);
+}
+
+/// [r41-industry] A station hall's wall: brick piers every ~4 m, a stone
+/// string course and plinth (Mid), rain runs under the cornice (base).
+fn station_dress(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 3]) {
+    let f = &c.frame;
+    if face.len < 3.0 {
+        return;
+    }
+    streaks(g, c, face, h - 0.6, (face.len / 4.0) as i32 + 1, Brick, brick, false, 125);
+    let stone = mul(c.palette.stone, 1.25);
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let n = ((face.len / 4.0) as i32).max(1);
+        for i in 0..=n {
+            let t = -face.len * 0.5 + 0.3 + (face.len - 0.6) * i as f32 / n as f32;
+            if face.is_front && t.abs() < (face.len * 0.36).max(1.6) {
+                continue;
+            }
+            face.bx(g, f, Brick, t, (h - 0.6) * 0.5, 0.123, Vec3::new(0.6, h - 0.6, 0.246), mul(brick, 0.92));
+        }
+        face.bx(g, f, Stone, 0.0, 0.3, 0.083, Vec3::new(face.len, 0.6, 0.166), stone);
+        if !face.is_front {
+            face.bx(g, f, Stone, 0.0, h * 0.5, 0.143, Vec3::new(face.len, 0.22, 0.286), stone);
+        }
+    });
 }
 
 /// [sc-street] The platform edge's offset from the track's centre line.
@@ -180,12 +234,16 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let doors = ((face.len / 6.0).floor() as i32).clamp(1, 4);
         for k in 0..doors {
             let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / doors as f32;
-            roller_door(g, c, &face, t, 4.0, 4.5, mul(pal.metal_paint(0), 0.9));
+            // [r41-industry] Drive-in doors with slats, channels and bollards.
+            dock_door(g, c, &face, t, 4.0, 4.5, mul(pal.metal_paint(0), 0.9), Dock { apron: 5.0, ..Dock::DRIVE_IN }, 121);
         }
         grime(g, c, rng, &face, 0.0, h, 2.5);
+        cladding(g, c, &face, 0.0, h - 0.8, Panel, panel, 122);
+        streaks(g, c, &face, h - 0.8, (face.len / 6.0) as i32 + 1, Panel, panel, c.wear > 0.5, 123);
     }
     sign_board(g, c, rng, &c.front_face(&shed), 0.0, h - 1.3, 8.0, 0.9);
     roof_gear(g, c, rng, &shed, h, 0.2);
+    flat_roof_kit(g, c, &shed, h, 124);
     // [r8] Lorry bays on the forecourt before the shed, else beside it.
     if c.real_boxes {
         let (slo, _) = bounds(&shed);

@@ -41,6 +41,17 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, hh * 0.5, 0.05, Vec3::new(0.08, hh * 0.98, 0.1), mul(wall, 0.85));
             }
             grime(g, c, rng, &face, 0.0, hh, 0.8);
+            // [r41-industry] Rust running from the parapet; leachate and
+            // oil soaked into the yard in front of the bays.
+            streaks(g, c, &face, hh, (face.len / 3.0) as i32 + 2, WornMetal, wall, true, 132);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(pal.steel, 0.6), 133);
+            }
+        }
+        for k in 0..6u64 {
+            let fr = c.front_face(&hall);
+            let p = fr.at((h01(c, 134, k) - 0.5) * fr.len, 2.0 + 7.0 * h01(c, 135, k));
+            oil_stain(g, c, p, 0.8 + 1.4 * h01(c, 136, k), 0.04 + 0.0015 * k as f32, 137 + k);
         }
         // The yard side: bays, half shut, the tipping floor dark inside.
         let front = c.front_face(&hall);
@@ -52,7 +63,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 front.bx(g, f, Matte, tt, 2.3, 0.06, Vec3::new(bw - 0.8, 4.4, 0.08), DARK);
                 front.bx(g, f, Metal, tt, 4.0, 0.12, Vec3::new(bw - 0.8, 1.2, 0.1), mul(pal.steel, 0.6));
             } else {
-                roller_door(g, c, &front, tt, bw - 0.8, 4.4, mul(pal.steel, 0.55));
+                dock_door(g, c, &front, tt, bw - 0.8, 4.4, mul(pal.steel, 0.55), Dock { apron: 6.0, ..Dock::DRIVE_IN }, 131);
             }
             // Hazard stripes on the bay posts.
             front.bx(g, f, Matte, tt - bw * 0.5 + 0.25, 1.0, 0.15, Vec3::new(0.3, 2.0, 0.3), HAZARD);

@@ -91,7 +91,8 @@ pub fn mechanic(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         vehicle(g, f, pal, rng, Vec2::new(uc, r.c().y), 1.6, FRAC_PI_2, Vehicle::Car, car);
                     }
                 }
-                1 => roller_door(g, c, &front, tt, bw - 0.6, h - 1.0, mul(pal.steel, [0.5, 0.7, 0.85][t])),
+                // [r41-industry] Slats, channels, a coil box and bollards.
+                1 => dock_door(g, c, &front, tt, bw - 0.6, h - 1.0, mul(pal.steel, [0.5, 0.7, 0.85][t]), Dock { apron: 0.0, ..Dock::DRIVE_IN }, 151),
                 _ => {
                     // Door half up, a car in for a service.
                     front.decal(g, f, Metal, tt, h - 1.4, 0.05, bw - 0.6, 0.8, mul(pal.steel, 0.7));

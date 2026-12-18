@@ -219,6 +219,8 @@ mod boxes;
 mod props;
 mod graffiti;
 mod ground;
+// [r41-industry] industrial fixtures (docks, doors, roof kit, ladders, racks)
+mod industry;
 
 pub use polygons::*;
 pub use solids::*;
@@ -230,3 +232,4 @@ pub use boxes::*;
 pub use props::*;
 pub use graffiti::*;
 pub use ground::*;
+pub use industry::*;

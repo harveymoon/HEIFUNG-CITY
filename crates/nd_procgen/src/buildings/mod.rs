@@ -430,3 +430,6 @@ mod storeys_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod industry_tests;
