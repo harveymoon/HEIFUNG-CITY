@@ -717,6 +717,7 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
+    stadium_grain(g, c, center, r, ax, ay, h, &oval(r));
 }
 
 /// [games] A stadium's game-day dressing, kept out of its mesh: the crowd
@@ -918,8 +919,11 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     // Watchtowers at the corners of the wall and floodlights on the yard.
-    for p in wall.iter() {
-        let inset = toward(*p, poly_center(&wall), 1.6);
+    // [r41-civic] Each stands in the corner just inside the wall (its
+    // inner face 0.55 m in, the tower 0.8 m either side of its centre):
+    // pulled 1.6 m along the diagonal it stood half in the wall, its
+    // corner beads and base course buried in the wall's face.
+    for inset in offset_poly(&wall, 1.4) {
         if !c.inside_local(inset) || distance_to_boundary(inset, &c.lot_poly) < 1.0 {
             continue;
         }
@@ -941,4 +945,126 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign(g, c, &front, wh + 1.0, 6.0, mul(pal.window_cold, 0.6), "CITY JAIL");
     kit::oil_stains(g, c, &wall, 0.03, 8, 0x7A4);
     floodlight(g, c, poly_center(&c.poly) + Vec2::new(0.0, d * 0.3), wh + 3.0);
+}
+
+/// [r41-civic] A stadium's street grain, round the bowl:
+/// - at each of the three gates, a lettered GATE sign over it, turnstile
+///   blocks (mid) and crowd barriers in front (near);
+/// - ticket booths and a merchandise kiosk on the plaza (mid), bins and
+///   litter by them, flyers blown against the wall (near);
+/// - the wall's weather: streaks down from the rim (near);
+/// - the pitch: penalty boxes and the touchline painted (near), goals at
+///   the ends (mid).
+#[allow(clippy::too_many_arguments)]
+fn stadium_grain(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h: f32, outer: &[Vec2]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let front = c.front_face(&c.poly);
+    let toward = (front.mid() - center).normalize_or_zero();
+    let reach = r * if ax > ay { 1.0 } else { 1.35 } * 0.98;
+    let mut clear = kit::Clearance::of(g);
+    for k in 0..3 {
+        let p = center + toward * reach + front.tangent * ((k as f32 - 1.0) * r * 0.3);
+        let out = (p - center).normalize_or_zero();
+        let side = out.perp();
+        let face = Face::new(p - side * 1.6 + out * 0.15, p + side * 1.6 + out * 0.15, out);
+        let name = ["GATE A", "GATE B", "GATE C"][k];
+        kit::lettering(g, c, &face, 0.0, 4.2, 0.05, 2.4, 0.5, name, mul(pal.lamp, 1.1), true);
+        g.lod(Lod::Mid, |g| {
+            for j in 0..3 {
+                let q = face.at(-1.1 + j as f32 * 1.1, 0.9);
+                if c.inside_local(q) {
+                    f.bx(g, Metal, q.x, 0.55, q.y, Vec3::new(0.5, 1.1, 0.8), mul(pal.steel, 0.7));
+                }
+            }
+        });
+        let (a, b) = (face.at(-2.2, 3.0), face.at(2.2, 3.0));
+        if c.inside_local(a) && c.inside_local(b) {
+            g.lod(Lod::Near, |g| {
+                for (u, v) in [(a, a.lerp(b, 0.45)), (a.lerp(b, 0.55), b)] {
+                    g.part(Metal).beam(f.at(u.x, 1.0, u.y), f.at(v.x, 1.0, v.y), 0.03, rgba(mul(pal.steel, 0.9)));
+                    g.part(Metal).beam(f.at(u.x, 0.2, u.y), f.at(v.x, 0.2, v.y), 0.03, rgba(mul(pal.steel, 0.9)));
+                    for q in [u, v] {
+                        g.part(Metal).beam(f.at(q.x, 0.0, q.y), f.at(q.x, 1.0, q.y), 0.03, rgba(mul(pal.steel, 0.9)));
+                    }
+                }
+            });
+        }
+        clear.take(f.to_world(p.x, p.y), 3.5);
+    }
+    // Booths and the kiosk on the plaza between the gates and the street.
+    for (k, s) in [-1.0f32, 1.0, 0.0].iter().enumerate() {
+        let p = center + toward * (reach + 6.0) + front.tangent * (s * r * 0.55);
+        let w = f.to_world(p.x, p.y);
+        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 2.0 || !clear.free(w, 1.8) {
+            continue;
+        }
+        clear.take(w, 1.8);
+        let col = if k == 2 { [0.6, 0.08, 0.1] } else { [0.85, 0.85, 0.82] };
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Panel, p.x, 1.25, p.y, Vec3::new(2.4, 2.5, 1.8), col);
+            f.bx(g, Panel, p.x, 2.6, p.y, Vec3::new(2.8, 0.2, 2.2), mul(col, 0.7));
+        });
+        let fq = p + toward * 0.92;
+        g.part(Glow).decal(f.at2(fq, 1.5), f.dir3(toward.perp()), Vec3::Y, 1.4, 0.6, f.dir3(toward), rgba(mul(pal.window_warm, 0.6)));
+        let b = p + toward * 2.0 + front.tangent * 1.8;
+        if c.inside_local(b) {
+            crate::props::bin(g, f.to_world(b.x, b.y), mul(pal.steel, 0.5));
+            crate::props::litter(g, f.to_world(b.x, b.y), 2.0, 6, c.seed ^ 0xD10 ^ k as u64);
+        }
+    }
+    // The wall's weather, from the rim down.
+    let n = outer.len();
+    g.lod(Lod::Near, |g| {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b) = (outer[i], outer[j]);
+            let out = ((a + b) * 0.5 - center).normalize_or_zero();
+            for m in 0..2u64 {
+                let key = 0xD20 ^ (i as u64) << 4 ^ m;
+                let t = 0.15 + 0.7 * kit::h01(c, key);
+                let q = a.lerp(b, t) + out * 0.1;
+                let len = 1.0 + 3.0 * kit::h01(c, key ^ 0x9);
+                g.part(Rust).decal(f.at2(q, h + 0.8 - len * 0.5), f.dir3((b - a).normalize_or_zero()), Vec3::Y, 0.4, len, f.dir3(out), rgba(mul(pal.rust_stain, 0.5)));
+            }
+        }
+    });
+    // The pitch: boxes and touchline (near), goals (mid).
+    let along = if ax > ay { Vec2::X } else { Vec2::Y };
+    let across = along.perp();
+    let (pl, pw) = (r * 0.62 * ax.max(ay) * 0.85, r * 0.62 * ax.min(ay) * 0.8);
+    let white = rgba([0.9, 0.9, 0.9]);
+    let line = |g: &mut Geometry, a: Vec2, b: Vec2| {
+        let d = (b - a).normalize_or_zero();
+        g.part(Matte).decal(f.at2((a + b) * 0.5, 0.09), f.dir3(d), f.dir3(d.perp()), a.distance(b), 0.1, Vec3::Y, white);
+    };
+    g.lod(Lod::Near, |g| {
+        let cn = [center - along * pl - across * pw, center + along * pl - across * pw, center + along * pl + across * pw, center - along * pl + across * pw];
+        for k in 0..4 {
+            line(g, cn[k], cn[(k + 1) % 4]);
+        }
+        for s in [-1.0f32, 1.0] {
+            let e = center + along * pl * s;
+            let bd = pl * 0.16;
+            let bw = pw * 0.6;
+            let a = e - across * bw;
+            let b = e - along * s * bd - across * bw;
+            let cc = e - along * s * bd + across * bw;
+            let d = e + across * bw;
+            line(g, a, b);
+            line(g, b, cc);
+            line(g, cc, d);
+        }
+    });
+    g.lod(Lod::Mid, |g| {
+        for s in [-1.0f32, 1.0] {
+            let e = center + along * (pl * s);
+            for t in [-1.0f32, 1.0] {
+                let q = e + across * 3.6 * t;
+                g.part(Metal).cylinder(f.to_world(q.x, q.y), 0.06, 0.06, 0.0, 2.4, 6, white);
+            }
+            let (a, b) = (e - across * 3.6, e + across * 3.6);
+            g.part(Metal).beam(f.at(a.x, 2.4, a.y), f.at(b.x, 2.4, b.y), 0.06, white);
+        }
+    });
 }

@@ -13,6 +13,7 @@
 //! long canopied platforms along the track (the railway station's own,
 //! `rail::platform`).
 
+use super::civic_kit as ck;
 use super::parts::*;
 use super::{Ctx, Face, Frame};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
@@ -57,6 +58,37 @@ pub fn cable_plaza(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             } else {
                 tree_in(g, f, pal, p, 4.5 + rng.random_range(0.0..2.0), 1.6, pal.foliage);
             }
+        }
+    }
+    // [r41-civic] A plaza people wait on: a ticket machine and a route map
+    // by the front corner lamp, bins and bike hoops along the front, gum
+    // and litter, the paving's joints (near), and the forecourt furniture
+    // where it fits clear of the hall in the middle.
+    ck::paving_joints(g, c, &offset_poly(&c.lot_poly, 0.3), 0.045, 1.5, 0xC10);
+    let yaw = f.dir3(face.tangent);
+    let yaw = yaw.z.atan2(yaw.x);
+    for (k, s) in [-1.0f32, 1.0].iter().enumerate() {
+        let p = face.at(*s * (face.len * 0.5 - 3.2), -2.4);
+        if !c.inside_local(p) || d < 12.0 {
+            continue;
+        }
+        let w = f.to_world(p.x, p.y);
+        if k == 0 {
+            g.lod(Lod::Mid, |g| {
+                g.part(Metal).boxed(Vec3::new(w.x, 0.85, w.y), Vec3::new(0.8, 1.7, 0.45), yaw, rgba(mul(pal.steel, 0.8)));
+            });
+            g.part(Glow).decal(f.at2(p + face.out * 0.24, 1.25), f.dir3(face.tangent), Vec3::Y, 0.5, 0.35, f.dir3(face.out), rgba(mul(METRO_CYAN, 0.5)));
+        } else {
+            crate::props::info_board(g, w, yaw, [0.1, 0.12, 0.14], true, c.seed ^ 0xC11);
+        }
+        let b = p + face.tangent * -*s * 1.6;
+        crate::props::bin(g, f.to_world(b.x, b.y), mul(pal.steel, 0.5));
+        crate::props::litter(g, f.to_world(b.x, b.y), 1.4, 4, c.seed ^ 0xC12 ^ k as u64);
+    }
+    if face.len > 14.0 {
+        let p = face.at(0.0, -2.2);
+        if c.inside_local(p) {
+            crate::props::bike_hoops(g, f.to_world(p.x, p.y), Vec2::new(f.dir3(face.tangent).x, f.dir3(face.tangent).z), 4, 0.5, pal.steel, c.seed ^ 0xC13);
         }
     }
 }
@@ -420,6 +452,7 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Platforms along the track, as at any station.
     super::rail::platform(g, c, rng, poly_center(&hall));
+    station_grain(g, c, &hall, wall, &pf, pav_h, &gate);
 }
 
 /// The Central Station's vault: ribs every 7 m along the hall, glass
@@ -535,4 +568,102 @@ fn bus_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lo: Vec2, hi: Vec
         let sign = Face::new(Vec2::new(b0, bv0 - 0.2), Vec2::new(b1, bv0 - 0.2), Vec2::new(0.0, -1.0));
         neon_text(g, f, &sign, "BUS", 0.0, 8.6, 1.2, 0.0, NEON_AMBER);
     }
+}
+
+/// [r41-civic] The Central Station's street grain: what a traveler sees
+/// from the forecourt.
+/// - The front canopy hung from the wall on tie rods, its glazing bars
+///   (mid); a departure board under it (lit), two hanging clocks
+///   ([`clock`]) over the side doors.
+/// - The taxi rank: a lit TAXI sign on a post, the bay box painted yellow,
+///   a queue rail for the fares (mid / near).
+/// - The way in: way-finding pylons, bins, bike hoops full of bikes, the
+///   paving's joints, gum and litter (near).
+/// - The building's weather: streaks under the cornices and the stone's
+///   rainwater pipes (near).
+fn station_grain(g: &mut Geometry, c: &Ctx, hall: &[Vec2], wall: f32, pf: &Face, pav_h: f32, gate: &Face) {
+    let (f, pal) = (&c.frame, c.palette);
+    let steel = mul(pal.steel, 0.75);
+    // The canopy's tie rods and glazing bars.
+    let cd = 3.5f32.min(c.reach_out(pf) - 0.2);
+    if cd >= 0.5 {
+        let w = pf.len * 0.9;
+        g.lod(Lod::Mid, |g| {
+            for k in 0..5 {
+                let t = (k as f32 / 4.0 - 0.5) * w * 0.9;
+                let a = pf.at(t, 0.05);
+                let b = pf.at(t, cd - 0.2);
+                g.part(Metal).beam(f.at(a.x, 7.4, a.y), f.at(b.x, 4.35, b.y), 0.05, rgba(steel));
+            }
+            let bars = ((w / 1.2) as i32).max(2);
+            for k in 0..=bars {
+                let t = -w * 0.5 + w * k as f32 / bars as f32;
+                pf.bx(g, f, Metal, t, 4.36, cd * 0.5, Vec3::new(0.06, 0.05, cd), steel);
+            }
+        });
+        // The departure board under the canopy, at the middle door.
+        pf.bx(g, f, Matte, 0.0, 3.55, cd * 0.35, Vec3::new(3.2, 0.9, 0.12), DARK);
+        let board = f.at2(pf.at(0.0, cd * 0.35 + 0.07), 3.55);
+        g.part(Glow).decal(board, f.dir3(pf.tangent), Vec3::Y, 3.0, 0.75, f.dir3(pf.out), rgba(mul(NEON_AMBER, 0.6)));
+        g.lod(Lod::Near, |g| {
+            for s in [-1.4f32, 1.4] {
+                let a = pf.at(s, cd * 0.35);
+                g.part(Metal).beam(f.at(a.x, 4.0, a.y), f.at(a.x, 4.22, a.y), 0.03, rgba(steel));
+            }
+        });
+        for s in [-1.0f32, 1.0] {
+            clock(g, f, pf, s * pf.len * 0.28, 3.3, 0.45, cd * 0.7, pal);
+        }
+    }
+    // The weather on the stone.
+    for (i, face) in c.faces(hall).iter().enumerate() {
+        ck::coping_streaks(g, c, face, wall * 0.45, 1.2, 0xC20 ^ (i as u64) << 8);
+        if !face.is_front && face.len > 8.0 {
+            ck::wall_services(g, c, face, wall * 0.45, 0.8, mul(pal.stone, 1.25), 0xC21 ^ (i as u64) << 8);
+        }
+    }
+    for (i, face) in [pf].iter().enumerate() {
+        ck::coping_streaks(g, c, face, pav_h - 0.6, 1.8, 0xC22 ^ i as u64);
+    }
+    // The taxi rank: its sign, the bay box and a queue rail.
+    let along = f.dir3(gate.tangent);
+    let yaw = along.z.atan2(along.x);
+    let t0 = -gate.len * 0.12;
+    let sp = gate.at(t0 - 3.2, -2.0);
+    if c.inside_local(sp) {
+        let w = f.to_world(sp.x, sp.y);
+        crate::props::sign_post(g, w, yaw, 3.0, 1.0, 0.45, [0.95, 0.8, 0.1], [0.2, 0.2, 0.22]);
+        g.part(Glow).decal(f.at2(sp - gate.out * 0.03, 2.78), along, Vec3::Y, 0.8, 0.25, -f.dir3(gate.out), rgba(mul([1.9, 1.5, 0.3], 0.6)));
+        g.lod(Lod::Near, |g| {
+            let a = gate.at(t0 - 2.6, -2.3);
+            let b = gate.at(t0 + 12.4, -2.3);
+            g.part(Metal).beam(f.at(a.x, 0.95, a.y), f.at(b.x, 0.95, b.y), 0.03, rgba(steel));
+            for k in 0..6 {
+                let q = a.lerp(b, k as f32 / 5.0);
+                g.part(Metal).cylinder(f.to_world(q.x, q.y), 0.025, 0.025, 0.0, 0.95, 4, rgba(steel));
+            }
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        let (a, b) = (gate.at(t0 - 2.5, -4.0), gate.at(t0 + 12.5, -4.0));
+        for (q, l, wd) in [(a.lerp(b, 0.5) - gate.out * 1.1, 15.0, 0.12), (a.lerp(b, 0.5) + gate.out * 1.1, 15.0, 0.12)] {
+            if c.inside_local(q) {
+                g.part(Matte).decal(f.at2(q, 0.06), along, f.dir3(gate.out), l, wd, Vec3::Y, rgba([0.85, 0.7, 0.1]));
+            }
+        }
+    });
+    // Way-finding pylons and the forecourt's furniture.
+    for (k, s) in [-0.42f32, 0.38].iter().enumerate() {
+        let p = gate.at(gate.len * s, -3.0);
+        if !c.inside_local(p) {
+            continue;
+        }
+        let w = f.to_world(p.x, p.y);
+        g.lod(Lod::Mid, |g| {
+            g.part(Panel).boxed(Vec3::new(w.x, 1.3, w.y), Vec3::new(0.9, 2.6, 0.3), yaw, rgba([0.12, 0.14, 0.18]));
+        });
+        g.part(Glow).decal(f.at2(p - gate.out * 0.16, 2.2), along, Vec3::Y, 0.7, 0.5, -f.dir3(gate.out), rgba(mul(METRO_CYAN, 0.45)));
+        ck::paving_joints(g, c, &rect(p.x, p.y, 3.0, 2.0), 0.045, 1.5, 0xC23 ^ k as u64);
+    }
+    ck::forecourt_furniture(g, c, 2.4, Some(pf.at(0.0, cd.max(0.5) + 2.0)), 0xC24);
 }

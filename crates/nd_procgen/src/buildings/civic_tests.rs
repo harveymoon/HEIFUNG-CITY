@@ -8,7 +8,7 @@ use super::*;
 use crate::surface::Lod;
 
 /// The kinds this pass dressed, with the land use they are drawn on.
-pub(super) const DRESSED: [(Style, LandUse); 18] = [
+pub(super) const DRESSED: [(Style, LandUse); 43] = [
     (Style::PoliceStation, LandUse::Civic),
     (Style::FireStation, LandUse::Civic),
     (Style::Hospital, LandUse::Civic),
@@ -27,10 +27,47 @@ pub(super) const DRESSED: [(Style, LandUse); 18] = [
     (Style::MetroEntrance, LandUse::Civic),
     (Style::BikePark, LandUse::Civic),
     (Style::BikeShelter, LandUse::Civic),
+    // The second pass: monuments, attractions, story landmarks, stations.
+    (Style::Monument, LandUse::Civic),
+    (Style::Landmark, LandUse::Civic),
+    (Style::Panopticon, LandUse::Civic),
+    (Style::CentralStation, LandUse::Civic),
+    (Style::CableStation, LandUse::Civic),
+    (Style::Stadium, LandUse::Civic),
+    (Style::ArtMuseum, LandUse::Civic),
+    (Style::ScienceMuseum, LandUse::Civic),
+    (Style::HistoryMuseum, LandUse::Civic),
+    (Style::PleasurePier, LandUse::Civic),
+    (Style::Zoo, LandUse::Civic),
+    (Style::Observatory, LandUse::Civic),
+    (Style::Aquarium, LandUse::Civic),
+    (Style::BotanicalGarden, LandUse::Civic),
+    (Style::ConcertHall, LandUse::Civic),
+    (Style::AmusementPark, LandUse::Civic),
+    (Style::ConventionCentre, LandUse::Civic),
+    (Style::Cathedral, LandUse::Civic),
+    (Style::CasinoResort, LandUse::Civic),
+    (Style::GrandPark, LandUse::Civic),
+    (Style::TownHallClock, LandUse::Civic),
+    (Style::Glasshouse, LandUse::Civic),
+    (Style::WaterTowerMarket, LandUse::Civic),
+    (Style::TimberTower, LandUse::Civic),
+    (Style::LighthouseHotel, LandUse::Civic),
 ];
 
 fn draw(lot: &Lot, style: Style, lu: LandUse, floors: u8, tier: Tier, condition: f32, seed: u64) -> Geometry {
-    let extras = Extras { dynamic_lights: true, ..Extras::default() };
+    // The kinds with grounds walk the plan the sim lays out for them (made
+    // here as for a preview), as in the city.
+    use nd_sim::ServiceKind as K;
+    let service = match style {
+        Style::GrandPark => Some(K::GrandPark),
+        Style::Zoo => Some(K::Zoo),
+        Style::BotanicalGarden => Some(K::BotanicalGarden),
+        Style::PleasurePier => Some(K::Pier),
+        Style::AmusementPark => Some(K::AmusementPark),
+        _ => None,
+    };
+    let extras = Extras { dynamic_lights: true, service, ..Extras::default() };
     generate_styled_extras(lot, lu, floors, tier, condition, seed, style, &BuildingRules::default(), &Palette::default(), &extras)
 }
 
@@ -103,12 +140,6 @@ fn civic_kinds_vary_by_seed() {
 fn civic_detail_adds_no_wall_clashes() {
     let mut bad = Vec::new();
     for (style, lu) in DRESSED {
-        // The jail's detail had two clashes on its perimeter wall before
-        // round 41 (two Matte strips from 0.55 m to the watchtowers' top,
-        // filed in todo.md); its own new detail adds none.
-        if style == Style::Prison {
-            continue;
-        }
         let lot = mid_lot(lu);
         for tier in [Tier::Low, Tier::High] {
             let g = draw(&lot, style, lu, 3, tier, 0.5, 42);

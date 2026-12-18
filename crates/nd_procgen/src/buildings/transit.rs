@@ -135,8 +135,35 @@ pub fn bus_stops(stops: &[(Vec2, Vec2, Vec2)], pal: &Palette) -> Geometry {
         let mark = p + out * 0.1;
         g.part(Matte).decal(Vec3::new(mark.x, 0.058, mark.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(-d.y, 0.0, d.x), 12.0, 0.12, Vec3::Y, rgba(mul(pal.lane_marker, 0.9)));
         shelter(&mut g, pal, p + out * 2.4 - d * 1.5, d, out);
+        stop_grain(&mut g, pal, p, d, out);
     }
     g
+}
+
+/// [r41-civic] A stop's street grain, hashed from where it stands (a stop
+/// has no seed of its own): the shelter's end panel and roof gutter
+/// (mid); the timetable case on the pole, a bin by the shelter, BUS
+/// painted on the road, gum, litter and a cigarette end or two (near).
+fn stop_grain(g: &mut Geometry, pal: &Palette, p: Vec2, d: Vec2, out: Vec2) {
+    let key = nd_sim::hash::mix(p.x.to_bits() as u64, p.y.to_bits() as u64);
+    let yaw = d.y.atan2(d.x);
+    let sp = p + out * 2.4 - d * 1.5;
+    g.lod(Lod::Mid, |g| {
+        let end = sp + d * 1.75 + out * 0.4;
+        g.part(Glass).boxed(Vec3::new(end.x, 1.4, end.y), Vec3::new(0.05, 2.2, 0.8), yaw, rgba(pal.glass_dark));
+        let gut = sp - out * 0.9;
+        g.part(Metal).boxed(Vec3::new(gut.x, 2.66, gut.y), Vec3::new(3.8, 0.1, 0.1), yaw, rgba(mul(pal.steel, 0.6)));
+    });
+    g.lod(Lod::Near, |g| {
+        let pole = p + out * 0.9;
+        let tc = pole + out * 0.06;
+        g.part(Matte).boxed(Vec3::new(tc.x, 1.55, tc.y), Vec3::new(0.32, 0.45, 0.06), yaw, rgba([0.92, 0.92, 0.88]));
+        let bin = sp + d * 2.3 + out * 0.2;
+        crate::props::bin(g, bin, mul(pal.steel, 0.5));
+        let mark = p - out * 1.3 - d * 1.5;
+        g.part(Matte).decal(Vec3::new(mark.x, 0.058, mark.y), Vec3::new(-out.x, 0.0, -out.y), Vec3::new(d.x, 0.0, d.y), 1.6, 0.9, Vec3::Y, rgba(mul(pal.lane_marker, 0.85)));
+    });
+    crate::props::litter(g, sp - out * 0.2, 1.6, 3 + (key % 3) as usize, key);
 }
 
 /// Bus shelter: two posts, a roof, a back panel and a lit advert.
