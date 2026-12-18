@@ -139,6 +139,18 @@ required-features = ["probes"]
 name = "fingerprint"
 
 [[example]]
+name = "r40_damage_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r40_watch_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r40_hunt_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "r37_merge_probe"
 required-features = ["probes"]
 
