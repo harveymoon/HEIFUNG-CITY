@@ -153,6 +153,74 @@ fn upper_floors(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y0: f32, n
     }
 }
 
+/// [r41-shops] The back and sides of a small place to eat or go out on
+/// `r`, `h` tall, its wall `wall`: what every real one has and the street
+/// front does not show. A downpipe off a scupper at each back corner and
+/// the coping on the parapet line (mid); the back door with its little
+/// canopy and a lamp lit after dark, two wheelie bins by it (the site kit's
+/// bins, near band); and up close the meter cabinet and its conduit, a
+/// vent grille, dirt splashed up the foot of the walls. With `kitchen`, the
+/// extract duct up the back wall to a cowl over the roof (mid) and its
+/// grease stain down the wall (near). Hash picks only.
+pub(crate) fn dress_block(g: &mut Geometry, c: &Ctx, r: &R, h: f32, wall: [f32; 3], kitchen: bool) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let back = r.back();
+    let pipe = mix(mul(wall, 0.6), pal.rust, 0.3 * c.wear);
+    g.lod(Lod::Mid, |g| {
+        for face in [r.left(), r.right()] {
+            if face.len < 3.0 || c.reach_out(&face) < 0.3 {
+                continue;
+            }
+            // The face runs front to back: its back end is the one nearer v1.
+            let t = if face.at(face.len * 0.5, 0.0).y > face.at(-face.len * 0.5, 0.0).y { face.len * 0.5 - 0.3 } else { -face.len * 0.5 + 0.3 };
+            face.bx(g, f, Metal, t, h * 0.5, 0.08, Vec3::new(0.1, h, 0.1), pipe);
+            face.bx(g, f, Metal, t, h - 0.15, 0.12, Vec3::new(0.3, 0.3, 0.2), pipe);
+        }
+        for face in r.faces() {
+            face.bx(g, f, Concrete, 0.0, h + 0.05, 0.02, Vec3::new(face.len + 0.12, 0.1, 0.14), mix(wall, SILL_STONE, 0.5));
+        }
+        if back.len > 3.0 && c.reach_out(&back) > 1.0 {
+            back.decal(g, f, Metal, 0.0, 1.05, 0.03, 1.0, 2.1, mul(wall, 0.5));
+            back.bx(g, f, Metal, 0.0, 2.45, 0.4, Vec3::new(1.6, 0.08, 0.8), mul(pal.steel, 0.7));
+            let from = g.part(Glow).positions.len();
+            back.bx(g, f, Glow, 0.0, 2.3, 0.08, Vec3::new(0.25, 0.18, 0.12), mul(pal.lamp, 0.9));
+            mark_glow(g, from, crate::buildings::NIGHT_MARK);
+        }
+        if kitchen && back.len > 4.0 && c.reach_out(&back) > 0.6 {
+            let t = back.len * 0.3;
+            back.bx(g, f, Metal, t, (h + 1.4) * 0.5 + 0.6, 0.3, Vec3::new(0.45, h + 0.2, 0.45), mul(pal.steel, 0.9));
+            let p = back.at(t, 0.3);
+            let w = f.to_world(p.x, p.y);
+            g.part(Metal).cylinder_capped(w, 0.35, 0.35, h + 1.5, h + 1.9, 8, false, true, rgba(mul(pal.steel, 0.8)));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        if back.len > 3.0 && c.reach_out(&back) > 1.4 {
+            for s in [-1.0f32, 1.0] {
+                let p = back.at(s * 1.4 - 0.2, 0.6);
+                if c.inside_local(p) {
+                    let w = f.to_world(p.x, p.y);
+                    let col = if s < 0.0 { [0.12, 0.3, 0.16] } else { [0.15, 0.15, 0.16] };
+                    super::parts::bin_world(g, w, col);
+                }
+            }
+        }
+        for (k, face) in r.faces().into_iter().enumerate() {
+            face.decal(g, f, Matte, 0.0, 0.25, 0.013, face.len - 0.1, 0.5, mix(wall, [0.07, 0.065, 0.06], 0.55 + 0.3 * c.wear));
+            if k == 1 && face.len > 3.0 {
+                let t = -face.len * 0.25;
+                face.bx(g, f, Metal, t, 1.2, 0.1, Vec3::new(0.6, 0.8, 0.2), [0.55, 0.56, 0.55]);
+                face.bx(g, f, Metal, t, (1.6 + h) * 0.5, 0.05, Vec3::new(0.05, h - 1.6, 0.05), [0.3, 0.3, 0.3]);
+                face.decal(g, f, Matte, face.len * 0.15, 2.4, 0.03, 0.5, 0.35, mul(wall, 0.45));
+            }
+        }
+        if kitchen && back.len > 4.0 && c.reach_out(&back) > 0.6 {
+            back.decal(g, f, Matte, back.len * 0.3, h * 0.45, 0.012, 1.0, h * 0.7, mix(wall, [0.2, 0.15, 0.08], 0.5));
+        }
+    });
+}
+
 const NEON_RED: [f32; 3] = [1.6, 0.25, 0.25];
 const NEON_PINK: [f32; 3] = [1.5, 0.35, 1.0];
 const NEON_TEAL: [f32; 3] = [0.3, 1.4, 1.3];
@@ -221,6 +289,80 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if c.wear > 0.4 {
         grime(g, c, rng, &fr, 0.0, h, 1.0);
     }
+    // [r41-shops] A roadside diner as built: a glazed vestibule round the
+    // door with its own little canopy, a parapet with a metal coping, the
+    // kitchen's extract fan and its grease stain on the roof, fluted
+    // stainless down the band (near), wheel stops in the bays and a
+    // dumpster pen out back (mid).
+    let door_t = -fr.len * 0.5 + 1.5 + ((n / 2) as f32 + 0.5) * (fr.len - 3.0) / n as f32;
+    vestibule(g, c, &fr, door_t, 2.4, 1.8, 3.0, [0.88, 0.88, 0.9]);
+    g.lod(Lod::Mid, |g| {
+        for face in r.faces() {
+            face.bx(g, f, Metal, 0.0, h + 0.3, -0.1, Vec3::new(face.len + 0.04, 0.6, 0.2), mul([0.82, 0.83, 0.85], 0.95 - 0.3 * c.wear));
+            face.bx(g, f, Metal, 0.0, h + 0.62, -0.08, Vec3::new(face.len + 0.1, 0.05, 0.3), [0.6, 0.6, 0.62]);
+        }
+        let fan = Vec2::new(r.u0 + 2.0, r.v1 - 2.0);
+        let w = f.to_world(fan.x, fan.y);
+        g.part(Metal).cylinder_capped(w, 0.45, 0.35, h, h + 0.9, 10, false, true, rgba(pal.steel));
+        f.bx(g, Matte, fan.x, h + 0.012, fan.y + 0.9, Vec3::new(1.6, 0.01, 2.4), mix(pal.steel, [0.12, 0.1, 0.08], 0.7));
+        if let Some(pen) = fit(c, R::new(r.u1 - 3.4, r.u1 - 0.4, r.v1 + 0.6, r.v1 + 2.6), 1.6) {
+            for face in [pen.left(), pen.right(), pen.back()] {
+                face.bx(g, f, Concrete, 0.0, 0.9, -0.1, Vec3::new(face.len, 1.8, 0.2), mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.8));
+            }
+            let m = pen.c();
+            f.bx(g, Metal, m.x, 0.65, m.y + 0.2, Vec3::new((pen.w() - 0.8).max(1.0), 1.2, 1.0), [0.15, 0.32, 0.2]);
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        for face in r.faces() {
+            let k = ((face.len - 0.4) / 0.25).floor() as i32;
+            for j in 0..k {
+                let t = -face.len * 0.5 + 0.2 + (j as f32 + 0.5) * 0.25;
+                face.decal(g, f, Matte, t, 0.5, 0.104, 0.03, 0.86, mul(stripe, 0.6));
+            }
+        }
+        for k in 0..cars.min(5) {
+            let p = Vec2::new(area.u0 + 3.0 + k as f32 * 3.0, lot_v - 2.0);
+            if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.8 {
+                f.bx(g, Concrete, p.x, 0.07, p.y, Vec3::new(1.6, 0.14, 0.22), [0.65, 0.63, 0.58]);
+            }
+        }
+    });
+}
+
+/// [r41-shops] A glazed vestibule (a draught lobby) built out round a door
+/// on `face` at `t`: `w` wide, `d` out from the wall, `h` tall; its glass
+/// on three sides over a low kick panel, the door in its front with a
+/// push bar, a flat roof with a lip and a downlight under it; only as far
+/// out as the lot allows.
+pub(crate) fn vestibule(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, d: f32, h: f32, trim: [f32; 3]) {
+    let f = &c.frame;
+    let d = d.min(c.reach_out(face) - 0.4);
+    if d < 0.9 || w < 1.4 {
+        return;
+    }
+    let glass = mul(c.palette.glass_dark, 1.2);
+    // The box: glass with a frame on the edges, a roof slab over it.
+    face.bx(g, f, Glass, t, h * 0.5, d * 0.5, Vec3::new(w, h, d), glass);
+    face.bx(g, f, Metal, t, h + 0.12, d * 0.5 + 0.05, Vec3::new(w + 0.3, 0.24, d + 0.1), trim);
+    let front = Face::new(face.at(t - w * 0.5, d), face.at(t + w * 0.5, d), face.out);
+    front.glaze(g, c, 0.0, 1.1, 0.01, 1.0, 2.1, Pane::Dark);
+    let from = g.part(Glow).positions.len();
+    face.bx(g, f, Glow, t, h - 0.02, d * 0.6, Vec3::new(0.4, 0.03, 0.4), mul(c.palette.lamp, 0.9));
+    mark_glow(g, from, crate::buildings::NIGHT_MARK);
+    g.lod(Lod::Mid, |g| {
+        // Corner posts and the kick panels.
+        for s in [-1.0f32, 1.0] {
+            face.bx(g, f, Metal, t + s * (w * 0.5 - 0.04), h * 0.5, d - 0.04, Vec3::new(0.08, h, 0.08), trim);
+        }
+        front.bx(g, f, Metal, 0.0, 0.2, 0.01, Vec3::new(w + 0.02, 0.4, 0.04), mul(trim, 0.85));
+        front.bx(g, f, Metal, 0.0, 2.2, 0.01, Vec3::new(w + 0.02, 0.08, 0.05), trim);
+    });
+    g.lod(Lod::Near, |g| {
+        front.decal(g, f, Matte, 0.0, 1.1, 0.03, 1.08, 2.18, mul(trim, 0.7));
+        front.bx(g, f, Metal, 0.0, 1.05, 0.06, Vec3::new(0.75, 0.04, 0.04), trim);
+        front.decal(g, f, Glow, 0.38, 1.75, 0.035, 0.3, 0.12, [1.6, 0.3, 0.25]);
+    });
 }
 
 // ── noodle bar ───────────────────────────────────────────────────────────────
@@ -238,6 +380,8 @@ pub fn noodle_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = n as f32 * fh;
     let wall = mix(pick(rng, &pal.plaster), [0.35, 0.3, 0.28], 0.4);
     block(g, c, Plaster, &r, 0.0, h, mul(wall, 1.0 - 0.25 * c.wear));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(wall, 1.0 - 0.25 * c.wear), true);
     let fr = r.front();
     // The shopfront: dark wood, a lit counter window and the noren.
     fr.decal(g, f, Wood, 0.0, 1.5, 0.05, fr.len * 0.94, 3.0, mul(pal.wood, 0.45));
@@ -295,6 +439,8 @@ pub fn pizza_place(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = 3.6;
     let h = n as f32 * fh;
     block(g, c, Brick, &r, 0.0, h, mul(pick(rng, &pal.brick), 1.0 - 0.2 * c.wear));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.brick.first().copied().unwrap_or(pal.stone), 0.9), true);
     let fr = r.front();
     // The oven window: fire behind glass.
     fr.glaze(g, c, -fr.len * 0.22, 1.6, 0.06, fr.len * 0.36, 1.8, Pane::Lit([1.6, 0.6, 0.2]));
@@ -350,6 +496,8 @@ pub fn fast_food(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = 4.6;
     let brand = house(c, 0xFF, &[[0.8, 0.15, 0.1], [0.95, 0.7, 0.1], [0.15, 0.45, 0.2], [0.2, 0.25, 0.6]]);
     block(g, c, Panel, &r, 0.0, h, mul([0.85, 0.82, 0.78], 1.0 - 0.3 * c.wear));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, [0.85, 0.82, 0.78], true);
     // A wedge of the house colour along the roofline.
     parapet(g, c, &r.poly(), h, 1.0, 0.25, Panel, brand);
     let fr = r.front();
@@ -426,6 +574,8 @@ pub fn food_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = if floors(c, 1, 2) > 1 { 8.0 } else { 6.0 };
     let wall = if c.tier == nd_sim::Tier::Low { mul(pick(rng, &pal.brick), 0.9) } else { mix(pick(rng, &pal.panel), [0.3, 0.3, 0.32], 0.4) };
     block(g, c, if c.tier == nd_sim::Tier::Low { Brick } else { Panel }, &r, 0.0, h, wall);
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, wall, true);
     gable_roof(g, c, &r.poly(), h, (r.w().min(r.d()) * 0.18).clamp(1.2, 3.5), mul(pal.steel, 0.7));
     let fr = r.front();
     fr.glaze(g, c, 0.0, h * 0.42, 0.05, fr.len * 0.88, h * 0.7, Pane::Dark);
@@ -542,6 +692,8 @@ pub fn fine_dining(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = n as f32 * fh;
     let stone = c.tier != nd_sim::Tier::High;
     block(g, c, if stone { Stone } else { Glass }, &r, 0.0, h, if stone { mul(pal.stone, 0.45) } else { pal.glass_dark });
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.stone, 0.45), true);
     let fr = r.front();
     let brass = [1.3, 1.0, 0.5];
     let k = ((fr.len - 2.0) / 2.4) as i32;
@@ -612,8 +764,12 @@ pub fn bubble_tea(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = if floors(c, 1, 2) > 1 { 6.4 } else { 3.6 };
     let pastel = house(c, 0xB0, &[[0.95, 0.7, 0.75], [0.6, 0.85, 0.8], [0.95, 0.88, 0.6], [0.75, 0.7, 0.95]]);
     block(g, c, Panel, &r, 0.0, h, mul(pastel, 1.0 - 0.35 * c.wear));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pastel, 1.0 - 0.35 * c.wear), true);
     let fr = r.front();
     fr.glaze(g, c, 0.0, 1.6, 0.06, fr.len * 0.7, 1.6, Pane::Lit([1.3, 1.25, 1.2]));
+    // [r41-shops] The serving hatch framed as a real shopfront.
+    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.72, 2.45, super::shopfronts::Bay::Open);
     fr.bx(g, f, Panel, 0.0, 0.95, 0.35, Vec3::new(fr.len * 0.72, 0.1, 0.6), mul(pastel, 0.8));
     // Stools at the counter.
     for k in 0..3 {
@@ -655,6 +811,8 @@ pub fn bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = n as f32 * fh;
     let low = c.tier == nd_sim::Tier::Low;
     block(g, c, if low { Brick } else { Plaster }, &r, 0.0, h, if low { mul(pick(rng, &pal.brick), 0.75) } else { [0.18, 0.2, 0.22] });
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, [0.3, 0.22, 0.2], false);
     let fr = r.front();
     fr.decal(g, f, Wood, 0.0, 1.5, 0.05, fr.len * 0.96, 3.0, if low { mul(pal.wood, 0.5) } else { [0.08, 0.2, 0.15] });
     let k = ((fr.len - 2.0) / 2.0) as i32;
@@ -704,6 +862,8 @@ pub fn karaoke(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = 3.2;
     let h = n as f32 * fh;
     block(g, c, Concrete, &r, 0.0, h, mul(pick(rng, &pal.concrete), 0.6));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.6), false);
     let colours = [NEON_PINK, NEON_VIOLET, NEON_TEAL, NEON_AMBER, NEON_BLUE, NEON_RED];
     for fl in 0..n {
         let col = colours[(nd_sim::hash::mix(c.seed, fl as u64) % colours.len() as u64) as usize];
@@ -965,6 +1125,8 @@ pub fn bowling_alley(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = if floors(c, 1, 2) > 1 { 7.0 } else { 5.5 };
     let paint = house(c, 0xB1, &[[0.15, 0.25, 0.45], [0.55, 0.15, 0.15], [0.2, 0.2, 0.22], [0.15, 0.4, 0.35]]);
     block(g, c, Panel, &r, 0.0, h, mul(paint, 1.0 - 0.3 * c.wear));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(paint, 1.0 - 0.3 * c.wear), false);
     let fr = r.front();
     for face in r.faces() {
         face.decal(g, f, Glow, 0.0, h - 0.3, 0.05, face.len * 0.98, 0.12, NEON_TEAL);
@@ -1012,8 +1174,12 @@ pub fn arcade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = 3.8;
     let h = n as f32 * fh;
     block(g, c, Concrete, &r, 0.0, h, mul(pick(rng, &pal.concrete), 0.45));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.45), false);
     let fr = r.front();
     fr.glaze(g, c, 0.0, 1.6, 0.06, fr.len * 0.8, 2.4, Pane::Lit([0.6, 0.4, 1.2]));
+    // [r41-shops] Its glass in a real shopfront's frame.
+    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.82, 2.85, super::shopfronts::Bay::Open);
     // The cabinets inside: a row of coloured screens behind the glass.
     let cabs = (fr.len * 0.75 / 1.0) as i32;
     for k in 0..cabs.min(14) {
@@ -1058,6 +1224,8 @@ pub fn gym(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = 4.0;
     let h = n as f32 * fh;
     block(g, c, Panel, &r, 0.0, h, mul(pick(rng, &pal.panel), 0.35));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.panel.first().copied().unwrap_or(pal.stone), 0.35), false);
     for fl in 0..n {
         for face in r.faces() {
             if face.len < 4.0 {
@@ -1108,6 +1276,8 @@ pub fn comedy_club(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = 3.4;
     let h = n as f32 * fh;
     block(g, c, Brick, &r, 0.0, h, mul(pick(rng, &pal.brick), 0.65));
+    // [r41-shops] Its back and sides: downpipes, back door, bins, meters, grit.
+    dress_block(g, c, &r, h, mul(pal.brick.first().copied().unwrap_or(pal.stone), 0.65), false);
     let fr = r.front();
     // The way down: a dark well in front of the door, railings, a lamp.
     let well = R::new(r.c().x - 1.2, r.c().x + 1.2, r.v0 - 1.4, r.v0);
