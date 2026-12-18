@@ -552,6 +552,9 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // different widths, a screen, and vertical blades on the corners.
     let mut y = fh + 0.6;
     let mut screen = false;
+    // [r41-shops] Each board's place (centre, middle height, width and
+    // height), for its brackets below.
+    let mut boards: Vec<(f32, f32, f32, f32)> = Vec::new();
     while y < h - 1.5 {
         let bh = rng.random_range(1.0f32..2.2).min(h - y - 0.5);
         if !screen && bh > 1.6 && rng.random_bool(0.35) && front.len > 6.0 {
@@ -565,6 +568,7 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r23-fix] Boards the sign plan has no business, to-let or ad for
         // are plain neon (since r22-signs they were left bare and the
         // style lost its look).
+        boards.push((t, y + bh * 0.5, w, bh));
         if c.signs.has_board() {
             sign_board(g, c, rng, &front, t, y + bh * 0.5, w, bh);
         } else {
@@ -604,16 +608,18 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     roof_gear(g, c, rng, &body, h, 0.5);
     // [r41-shops] Behind the signs the front has its storeys' windows (it
-    // was a blank wall between the boards), the boards' steel brackets and
+    // was a blank wall between the boards), the boards' steel straps and
     // the cable runs feeding them (near), and the window bands of the
     // floors over the shops on a hash, so the stream above is as before.
     let mut wr = <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(nd_sim::hash::mix(c.seed, 0x4E0F));
     band_windows(g, c, &mut wr, &front, fh, floors - 1, fh);
     g.lod(Lod::Near, |g| {
-        let n = ((front.len - 2.0) / 3.5).floor().max(1.0) as i32;
-        for i in 0..=n {
-            let t = -(front.len - 2.0) * 0.5 + i as f32 * (front.len - 2.0) / n as f32;
-            front.bx(g, f, Metal, t, (fh + h) * 0.5, 0.09, Vec3::new(0.08, h - fh - 0.4, 0.14), mul(pal.steel, 0.45));
+        // Two steel straps behind each board, between it and the wall,
+        // showing a hand's width above and below it.
+        for (t, yc, w, bh) in &boards {
+            for s in [-1.0f32, 1.0] {
+                front.bx(g, f, Metal, t + s * w * 0.35, *yc, 0.055, Vec3::new(0.08, bh + 0.6, 0.08), mul(pal.steel, 0.45));
+            }
         }
         for k in 0..3 {
             let t = -front.len * 0.5 + 0.35 + k as f32 * 0.09;

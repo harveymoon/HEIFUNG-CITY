@@ -304,7 +304,9 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let fan = Vec2::new(r.u0 + 2.0, r.v1 - 2.0);
         let w = f.to_world(fan.x, fan.y);
         g.part(Metal).cylinder_capped(w, 0.45, 0.35, h, h + 0.9, 10, false, true, rgba(pal.steel));
-        f.bx(g, Matte, fan.x, h + 0.012, fan.y + 0.9, Vec3::new(1.6, 0.01, 2.4), mix(pal.steel, [0.12, 0.1, 0.08], 0.7));
+        // The stain runs off downwind but stops 0.3 m short of the roof
+        // edge (inside the parapet).
+        f.bx(g, Matte, fan.x, h + 0.012, fan.y + 0.5, Vec3::new(1.6, 0.01, 2.4), mix(pal.steel, [0.12, 0.1, 0.08], 0.7));
         if let Some(pen) = fit(c, R::new(r.u1 - 3.4, r.u1 - 0.4, r.v1 + 0.6, r.v1 + 2.6), 1.6) {
             for face in [pen.left(), pen.right(), pen.back()] {
                 face.bx(g, f, Concrete, 0.0, 0.9, -0.1, Vec3::new(face.len, 1.8, 0.2), mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.8));
@@ -769,7 +771,7 @@ pub fn bubble_tea(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fr = r.front();
     fr.glaze(g, c, 0.0, 1.6, 0.06, fr.len * 0.7, 1.6, Pane::Lit([1.3, 1.25, 1.2]));
     // [r41-shops] The serving hatch framed as a real shopfront.
-    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.72, 2.45, super::shopfronts::Bay::Open);
+    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.72, 2.45, super::shopfronts::Bay::Open, None);
     fr.bx(g, f, Panel, 0.0, 0.95, 0.35, Vec3::new(fr.len * 0.72, 0.1, 0.6), mul(pastel, 0.8));
     // Stools at the counter.
     for k in 0..3 {
@@ -1179,7 +1181,7 @@ pub fn arcade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fr = r.front();
     fr.glaze(g, c, 0.0, 1.6, 0.06, fr.len * 0.8, 2.4, Pane::Lit([0.6, 0.4, 1.2]));
     // [r41-shops] Its glass in a real shopfront's frame.
-    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.82, 2.85, super::shopfronts::Bay::Open);
+    super::shopfronts::bay_dress(g, c, &fr, 0.0, fr.len * 0.82, 2.85, super::shopfronts::Bay::Open, None);
     // The cabinets inside: a row of coloured screens behind the glass.
     let cabs = (fr.len * 0.75 / 1.0) as i32;
     for k in 0..cabs.min(14) {

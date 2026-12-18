@@ -257,14 +257,10 @@ pub fn podium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Glass, poly, 0.0, podium_h, glass);
     curtain_lights(g, c, rng, poly, 0.0, 2, fh);
     extrude(g, f, Concrete, &offset_poly(poly, -0.4), podium_h, podium_h + 0.6, mul(pick(rng, &pal.concrete), 1.1));
-    // Mullions on the podium.
+    // [r41-shops] The podium's curtain wall: one grid of mullions,
+    // transoms, blinds and odd panes (it had a second, unaligned set of
+    // mullion boxes at 2.5 m under this one).
     for face in c.faces(poly) {
-        let n = (face.len / 2.5).floor() as i32;
-        for k in 0..=n {
-            let t = -face.len * 0.5 + k as f32 * (face.len / n.max(1) as f32);
-            face.bx(g, f, Matte, t, podium_h * 0.5, 0.06, Vec3::new(0.12, podium_h, 0.12), c.style.trim_color);
-        }
-        // [r41-shops] Its transoms, blinds and odd panes (mullions between).
         super::tower_kit::curtain_grid(g, c, &face, 0.0, 2, fh, 1.25, mul(c.style.trim_color, 0.8));
     }
     // Tower set back on the podium.
@@ -369,8 +365,7 @@ pub fn slab_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let crown = offset_poly(&poly, 1.0);
     let screen = mul(pick(rng, &pal.panel), 0.7);
     extrude(g, f, Panel, &crown, y, y + 2.5, screen);
-    // [r41-shops] The plant screen is louvred (mid), a door into it, and
-    // the roof round it carries the window-cleaning davits (near).
+    // [r41-shops] The plant screen is louvred (mid), with a door into it.
     g.lod(Lod::Mid, |g| {
         for face in c.faces(&crown) {
             if face.len > 2.0 {
@@ -384,7 +379,6 @@ pub fn slab_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             cf.decal(g, f, Metal, cf.len * 0.3, y + 1.05, 0.02, 0.9, 2.05, mul(screen, 0.8));
         }
     });
-    super::tower_kit::bmu(g, c, &poly, y, mix([0.86, 0.85, 0.80], pal.rust, 0.25 * c.wear));
     for p in &poly {
         aviation_light(g, pal, f.at2(*p, y + 0.3), 0.4);
     }
@@ -395,6 +389,10 @@ pub fn slab_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     antenna_mast(g, c, mast, y + 2.5, 9.0);
     if pad {
         helipad(g, c, poly_center(&poly), y + 2.5, (inradius(&poly) * 0.6).clamp(2.0, 6.0));
+    } else {
+        // [r41-shops] The window-cleaning gantry runs on the crown's lid
+        // (the screen fills the roof below it); not beside a helipad.
+        super::tower_kit::bmu(g, c, &crown, y + 2.5, mix([0.86, 0.85, 0.80], pal.rust, 0.25 * c.wear));
     }
     let front = c.front_face(&base);
     entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.5);

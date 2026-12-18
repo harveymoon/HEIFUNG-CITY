@@ -158,8 +158,10 @@ pub(crate) enum Bay {
 /// glass panel, a push bar and a threshold), a shelf line or two of the
 /// display, a poster or a sticker on the glass, dirt splashed up the riser
 /// (near). Every pick is a hash of the seed and the bay: the caller's
-/// stream is left as it was.
-pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32, state: Bay) {
+/// stream is left as it was. `frame` is the frame's finish (brass on a
+/// luxury front); `None` picks a dark metal or the style's trim.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32, state: Bay, frame: Option<[f32; 3]>) {
     let f = &c.frame;
     if w < 1.6 || h < 2.2 || c.reach_out(face) < -0.25 {
         return;
@@ -167,7 +169,7 @@ pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, 
     let salt = nd_sim::hash::mix(c.seed, (t * 16.0) as i32 as u32 as u64 ^ ((face.mid().x * 4.0) as i32 as u32 as u64) << 24 ^ ((face.mid().y * 4.0) as i32 as u32 as u64) << 44);
     let pick = |k: u64| nd_sim::hash::mix2_01(salt, k);
     let riser = mix(RISERS[(nd_sim::hash::mix(salt, 1) % RISERS.len() as u64) as usize], [0.2, 0.19, 0.17], 0.3 * c.wear);
-    let frame = if pick(2) < 0.5 { mul(c.style.trim_color, 0.6) } else { [0.12, 0.12, 0.13] };
+    let frame = frame.unwrap_or(if pick(2) < 0.5 { mul(c.style.trim_color, 0.6) } else { [0.12, 0.12, 0.13] });
     let rh = 0.38 + 0.2 * pick(3);
     let door_t = t + if pick(4) < 0.5 { -1.0 } else { 1.0 } * (w * 0.5 - 0.75).max(0.0);
     let head = (2.35f32).min(h - 0.3);
@@ -213,6 +215,8 @@ pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, 
                 }
                 let m = (x0 + x1) * 0.5;
                 for (k, y) in [rh + 0.55, rh + 1.2].into_iter().enumerate() {
+                    // Decal layers 5 mm apart (shelf, goods, poster), all
+                    // behind the glazing bars' faces.
                     if pick(10 + k as u64) < 0.7 {
                         face.decal(g, f, Matte, m, y, 0.066, x1 - x0, 0.04, [0.08, 0.08, 0.08]);
                         let items = ((x1 - x0) / 0.35).floor() as i32;
@@ -220,14 +224,15 @@ pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, 
                             let r = pick(20 + (k as u64) * 32 + j as u64);
                             if r < 0.55 {
                                 let col = STICKERS[(r * 40.0) as usize % STICKERS.len()];
-                                face.decal(g, f, Matte, x0 + (j as f32 + 0.5) * 0.35, y + 0.14, 0.0665, 0.22, 0.24 + 0.1 * r, mul(col, 0.55));
+                                face.decal(g, f, Matte, x0 + (j as f32 + 0.5) * 0.35, y + 0.14, 0.071, 0.22, 0.24 + 0.1 * r, mul(col, 0.55));
                             }
                         }
                     }
                 }
                 if pick(5) < 0.45 + 0.4 * c.wear {
                     let col = STICKERS[(pick(6) * 4.0) as usize % STICKERS.len()];
-                    face.decal(g, f, Matte, x0 + (x1 - x0) * pick(7), rh + 1.6 + 0.3 * pick(8), 0.068, 0.42, 0.58, col);
+                    // Kept inside the display, off the door's frame decal.
+                    face.decal(g, f, Matte, x0 + 0.21 + (x1 - x0 - 0.42) * pick(7), rh + 1.6 + 0.3 * pick(8), 0.076, 0.42, 0.58, col);
                 }
             }
         }
@@ -275,7 +280,7 @@ pub(crate) fn shop_row(g: &mut Geometry, c: &Ctx, rng: &mut impl rand::Rng, face
             let wc = pick(rng, &c.palette.glow_colors);
             face.glaze(g, c, t, y0 + gh * 0.5, 0.06, unit * 0.86, gh * 0.9, Pane::Lit(mul(wc, 0.6)));
         }
-        bay_dress(g, c, face, t, unit * 0.96, gh, if shuttered { Bay::Shut } else { Bay::Open });
+        bay_dress(g, c, face, t, unit * 0.96, gh, if shuttered { Bay::Shut } else { Bay::Open }, None);
         face.bx(g, f, Matte, t, y0 + h * 0.93, 0.12, Vec3::new(unit * 0.98, h * 0.14, 0.2), mul(c.style.trim_color, 0.8));
         g.lod(Lod::Mid, |g| face.bx(g, f, Concrete, t, y0 + h + 0.03, 0.16, Vec3::new(unit, 0.08, 0.28), mul(c.style.trim_color, 0.95)));
         if coin(rng, c.rules.sign_chance) {
