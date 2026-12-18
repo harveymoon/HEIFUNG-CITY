@@ -68,8 +68,9 @@ impl World {
     /// Where a driver going to `target` parks without a hunt: a space of
     /// the building's own, or of the car park it keeps ([r8-parks] a park's
     /// visitors: the park's car park). The building whose space it is.
-    pub(in crate::world) fn own_space_for(&self, target: BuildingId) -> Option<BuildingId> {
-        self.own_space_at(self.park_car_park_for(target).unwrap_or(target))
+    /// `for_home`: the driver lives there (`own_space_at`).
+    pub(in crate::world) fn own_space_for(&self, target: BuildingId, for_home: bool) -> Option<BuildingId> {
+        self.own_space_at(self.park_car_park_for(target).unwrap_or(target), for_home)
     }
 
     /// Clock minutes on foot between two points `a` and `b` of the streets.

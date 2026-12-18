@@ -58,7 +58,7 @@ fn a_shop_whose_people_cannot_park_buys_the_plot_beside_it_for_a_car_park() {
     assert!(w.buildings[park].is_parking() && w.buildings[park].parking_capacity >= 4);
     assert_eq!(w.buildings[park].parking_price, 0.0, "its own people park free");
     assert!(!w.lot_open(park), "not a lot for anyone");
-    assert_eq!(w.own_space_at(shop), Some(park), "its visitors park there");
+    assert_eq!(w.own_space_at(shop, false), Some(park), "its visitors park there");
     assert_eq!(w.vehicles.market.stats.back_lots_total, 1);
     // Only one.
     w.vehicles.market.missed_at.insert(shop, 5.0);
@@ -361,8 +361,8 @@ fn a_tenants_people_park_in_the_buildings_own_lot() {
     assert_eq!((spot.kind, spot.building), (crate::vehicle::ParkKind::Building, Some(host)));
     // Full: no space there, for the tenant's people or the main shop's.
     w.buildings[host].parking_used = w.buildings[host].parking_capacity;
-    assert_eq!(w.own_space_at(shop), None);
-    assert_eq!(w.own_space_at(host), None);
+    assert_eq!(w.own_space_at(shop, false), None);
+    assert_eq!(w.own_space_at(host, false), None);
 }
 
 /// [r39-cars] A mall lets its spare spaces to people going somewhere near,
@@ -530,4 +530,31 @@ fn a_hard_pressed_street_gets_a_garage_on_a_small_or_cheap_plot() {
     assert!(*pressed.start() >= 2, "pressed: decks {pressed:?}");
     let area = w.lots[small].area();
     assert!(((area / 32.0) as u16) * *pressed.start() as u16 > crate::parking_layout::surface_capacity(&w.lots[small]), "more spaces than the surface lot");
+}
+
+/// [r40-parking] An apartment building that rents out shops keeps its
+/// residents' share of its spaces: shoppers and staff (the main shop's and
+/// the tenants' alike) park there only while more than that share is free,
+/// and a resident coming home finds one. In round 39 shoppers took them
+/// (big82: 192 -> 170 residents parked at home at midnight).
+#[test]
+fn residents_keep_their_share_of_a_shop_buildings_spaces() {
+    let mut w = town();
+    let (host, shop) = host_and_tenant(&mut w, 8, 0);
+    let b = &mut w.buildings[host];
+    b.homes = 6;
+    b.jobs = 6;
+    assert_eq!(w.kept_for_residents(host), 4, "the homes' half of 8 spaces");
+    assert_eq!(w.own_space_at(shop, false), Some(host), "room to spare: shoppers park there");
+    w.buildings[host].parking_used = 4;
+    assert_eq!(w.own_space_at(shop, false), None, "the tenant's shoppers leave the residents' share");
+    assert_eq!(w.own_space_at(host, false), None, "and so do the main shop's");
+    assert_eq!(w.own_space_at(host, true), Some(host), "a resident parks at home");
+    w.buildings[host].parking_used = 8;
+    assert_eq!(w.own_space_at(host, true), None, "full is full");
+    // No homes, nothing kept.
+    w.buildings[host].homes = 0;
+    w.buildings[host].parking_used = 7;
+    assert_eq!(w.kept_for_residents(host), 0);
+    assert_eq!(w.own_space_at(shop, false), Some(host));
 }
