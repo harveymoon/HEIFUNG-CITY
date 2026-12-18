@@ -121,6 +121,9 @@ pub trait Traffic {
     /// A driver has stood `secs` held by the crossing itself (people on
     /// it), not by a jam beyond it.
     fn driver_held_by_it(&self, secs: f32) -> bool;
+    /// [r40-crossing] The way over runs onto the track of a level crossing
+    /// that is shut now (its lights on).
+    fn onto_shut_track(&self) -> bool;
 }
 
 /// The decision at the kerb.
@@ -153,6 +156,14 @@ pub fn gap_needed(caution: f32, late: bool) -> f32 {
 /// May this person step onto the crossing now? `waited_ticks`: how long
 /// they have stood at its kerb; `siren`: lights and sirens coming.
 pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, siren: bool, t: &impl Traffic) -> Decision {
+    // [r40-crossing] (BH40-1) Nobody starts over a street whose far side
+    // is a shut level crossing's track: stopped at the edge of its band in
+    // the middle of the street, a walker held a lorry on the crossing, the
+    // train waited for the lorry and the lorry for the walker, for days.
+    // They wait at the kerb for the train, as the drivers do at the line.
+    if t.onto_shut_track() {
+        return Decision::Wait;
+    }
     // [r4-hunger] A driver standing at a crossing with no lights for a few
     // ticks is stuck in a jam (the gap still counts every moving vehicle),
     // unless the crossing itself is what holds it.
@@ -284,6 +295,8 @@ mod tests {
         gap: f32,
         standing: f32,
         held: f32,
+        /// The far side is a shut level crossing's track.
+        track: bool,
     }
 
     impl Traffic for Seen {
@@ -296,12 +309,29 @@ mod tests {
         fn driver_held_by_it(&self, secs: f32) -> bool {
             self.held >= secs
         }
+        fn onto_shut_track(&self) -> bool {
+            self.track
+        }
     }
 
-    const CLEAR: Seen = Seen { gap: 99.0, standing: 0.0, held: 0.0 };
+    const CLEAR: Seen = Seen { gap: 99.0, standing: 0.0, held: 0.0, track: false };
 
     fn person() -> Crosser {
         Crosser { caution: 0.3, late: false, gap_seen: 1.0, speed_mps: 1.4 }
+    }
+
+    /// [r40-crossing] (BH40-1) Whatever the crossing, the gap, the wait or
+    /// a siren, nobody steps out towards a shut level crossing's track.
+    #[test]
+    fn nobody_starts_over_towards_a_shut_level_crossing() {
+        let shut = Seen { track: true, ..CLEAR };
+        for c in [Control::Signal { walk: true }, Control::Button { walk: true }, Control::Zebra, Control::Unmarked { across_m: 7.0 }, Control::Jay { lanes: 1 }] {
+            for waited in [0, JAM_WALK_THROUGH_TICKS, WALK_STUCK_SIGNAL_TICKS * 10] {
+                assert_eq!(crossing_decision(c, &person(), waited, false, &shut), Decision::Wait, "{c:?} after {waited} ticks");
+                assert_eq!(crossing_decision(c, &Crosser { speed_mps: 5.0, ..person() }, waited, false, &shut), Decision::Wait, "a rider, {c:?}");
+            }
+            assert_ne!(crossing_decision(c, &person(), WALK_STUCK_SIGNAL_TICKS, false, &CLEAR), Decision::Wait, "{c:?}: open again, they go");
+        }
     }
 
     #[test]
@@ -325,7 +355,7 @@ mod tests {
     /// good; one still rolling, or held by the people crossing, does.
     #[test]
     fn a_siren_stuck_in_a_jam_is_walked_past() {
-        let jam = Seen { gap: 99.0, standing: 60.0, held: 0.0 };
+        let jam = Seen { gap: 99.0, standing: 60.0, held: 0.0, track: false };
         for c in [Control::Signal { walk: true }, Control::Zebra, Control::Unmarked { across_m: 7.0 }] {
             assert_eq!(crossing_decision(c, &person(), 0, true, &jam), Decision::Wait, "{c:?}");
             assert_eq!(crossing_decision(c, &person(), JAM_WALK_THROUGH_TICKS, true, &jam), Decision::Go, "{c:?}");
@@ -337,15 +367,15 @@ mod tests {
     #[test]
     fn the_walk_light_is_walked_through_stopped_cars_but_not_a_moving_one() {
         // Every car over the crosswalk is stopped: go at once, between them.
-        let stopped = Seen { gap: 99.0, standing: 0.0, held: 0.0 };
+        let stopped = Seen { gap: 99.0, standing: 0.0, held: 0.0, track: false };
         for c in [Control::Signal { walk: true }, Control::Button { walk: true }] {
             assert_eq!(crossing_decision(c, &person(), 0, false, &stopped), Decision::Go, "{c:?}");
         }
         // A car still rolling (crawling or just pulling off): wait for it,
         // however long they waited for the light.
-        let rolling = Seen { gap: 0.8, standing: 30.0, held: 0.0 };
+        let rolling = Seen { gap: 0.8, standing: 30.0, held: 0.0, track: false };
         assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 40, false, &rolling), Decision::Wait);
-        let car = Seen { gap: 0.5, standing: 0.0, held: 0.0 };
+        let car = Seen { gap: 0.5, standing: 0.0, held: 0.0, track: false };
         assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &car), Decision::Wait);
         // A turning driver the crosswalk has held half a minute gets a gap.
         let turner = Seen { held: TURN_GAP_WAIT_S, ..CLEAR };

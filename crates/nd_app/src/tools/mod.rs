@@ -112,8 +112,9 @@ fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>, mut generation: L
             flags.message = format!("The lane paths set for {from} at a junction were dropped ({why}): its lanes are automatic again.");
             flags.message_at = Some(bevy::math::Vec2::new(at.x, at.y));
         }
-        // [r5-fixes] Why a free airlift is in the air.
-        if let nd_sim::SimEvent::Airlift { text, at } = e {
+        // [r5-fixes] Why a free airlift is in the air. [r40-crossing] Why
+        // a level crossing's lights went out with a train waiting.
+        if let nd_sim::SimEvent::Airlift { text, at } | nd_sim::SimEvent::CrossingCleared { text, at } = e {
             flags.message = text.clone();
             // [r19-notify] Where it lands: the toast's "Zoom to".
             flags.message_at = Some(bevy::math::Vec2::new(at.x, at.y));

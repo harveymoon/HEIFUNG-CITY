@@ -989,7 +989,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "level_crossings", aliases: &["level_crossing", "crossings", "rail_crossings"], effect: Read, run: |cmd, ctx| crossings::command(cmd, &ctx.sim.world), help: &[
         ("at", "[x,y]: the nearest level crossing (within radius, default 60 m)"),
         ("index", "int: that crossing"),
-        ("returns", "count, shut_now, crossings: index, node, at, guard (barriers|lights|footpath gates: barriers on streets of 3+ lanes), phase (open|warning|lowering|closed|raising), lights_flashing, closed_to_traffic, barrier_down (0 up..1 down), train_over, eta_s, trains_coming [{train, seconds}], vehicles_waiting, people_waiting, trains_last_hour, trains_per_hour, trains_total, closures, closure_s, average_closure_s, vehicles_held, average_wait_s, trains_held, arms [{segment, away, lanes_in, lanes_out, stop_line_m, barrier, barrier_length_m}]"),
+        ("returns", "count, shut_now, crossings: index, node, at, guard (barriers|lights|footpath gates: barriers on streets of 3+ lanes), phase (open|warning|lowering|closed|raising), lights_flashing, closed_to_traffic, barrier_down (0 up..1 down), train_over, eta_s, trains_coming [{train, seconds}], vehicles_waiting, people_waiting, trains_last_hour, trains_per_hour, trains_total, closures, closure_s, average_closure_s, vehicles_held, average_wait_s, trains_held, stand_downs, lifted, arms [{segment, away, lanes_in, lanes_out, stop_line_m, barrier, barrier_length_m}]"),
     ] },
     Cmd { name: "tow_car", aliases: &["tow", "boot"], effect: Game, run: city::tow_car, help: &[
         ("car", "a car id on the road (it pulls over first)"),

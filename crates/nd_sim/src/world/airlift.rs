@@ -203,6 +203,17 @@ impl World {
         true
     }
 
+    /// [r40-crossing] The free airlift for a vehicle standing on a level
+    /// crossing a train has waited at for good (`World::clear_stuck_crossing`).
+    pub(in crate::world) fn lift_off_crossing(&mut self, car: CarId) {
+        if !self.airlifts.iter().any(|a| a.car == Some(car)) {
+            self.send_airlift(car);
+            if let Some(a) = self.airlifts.last_mut() {
+                a.reason = "a vehicle standing on a level crossing".into();
+            }
+        }
+    }
+
     /// [r5-fixes] Why a free airlift was sent for `car`, in words: "a
     /// lorry stuck in a dead-end pocket off Cinder Street (one-way streets
     /// lead in, none lead out)".

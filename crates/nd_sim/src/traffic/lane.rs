@@ -52,6 +52,10 @@ pub struct Lane {
     /// [rail-crossing] Connectors over a level crossing that is warning or
     /// closed (set by the world every tick): drivers stop at the stop line.
     pub rail_closed: bool,
+    /// [r40-crossing] Connectors over a level crossing (set by the world
+    /// every tick with `rail_closed`): nobody drives onto one without room
+    /// past it for their whole length (`Traffic::room_past`).
+    pub rail_box: bool,
     /// [tolls] A toll booth across this lane, set by the world after every
     /// rebuild (`World::apply_tolls`).
     pub toll: Option<LaneToll>,
@@ -112,7 +116,7 @@ fn along(points: &[Vec2]) -> (Vec<f32>, f32) {
 impl Lane {
     pub(super) fn new(points: Vec<Vec2>, kind: LaneKind, end_node: NodeId, speed_limit: f32) -> Self {
         let (cum, length) = along(&points);
-        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false }
+        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, rail_box: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false }
     }
 
     /// Lay the lane along `points` instead.

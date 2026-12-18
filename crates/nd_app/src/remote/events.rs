@@ -89,6 +89,7 @@ pub(super) fn log_events(sim: Res<Sim>, flags: Res<UiFlags>, tools: Res<ToolStat
             SimEvent::AutoCrosswalksRemoved { removed, kept } => json!({ "kind": "AutoCrosswalksRemoved", "removed": removed, "kept": kept }),
             SimEvent::CrossingRuleRemoved { at, upgrade, street } => json!({ "kind": "CrossingRuleRemoved", "junction": [at.x, at.y], "upgrade": upgrade.label(), "street": street }),
             SimEvent::Airlift { at, text } => json!({ "kind": "Airlift", "at": [at.x, at.y], "text": text }),
+            SimEvent::CrossingCleared { at, text } => json!({ "kind": "CrossingCleared", "at": [at.x, at.y], "text": text }),
             SimEvent::LanePathsDropped { at, street, why } => json!({ "kind": "LanePathsDropped", "junction": [at.x, at.y], "street": street, "why": why }),
             SimEvent::StadiumEvent(b) => json!({ "kind": "StadiumEvent", "building": key_str(*b), "name": building_name(w, Some(*b)) }),
             SimEvent::NewThought(c) => {

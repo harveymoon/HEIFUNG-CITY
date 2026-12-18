@@ -213,3 +213,175 @@ fn the_crossing_state_round_trips_and_old_saves_load() {
     let c = &back.level_crossings()[k];
     assert_eq!(c.phase, CrossingPhase::Open, "no train after a load: open again ({:?})", c.phase);
 }
+
+/// [r40-crossing] (BH40-1) A town with a street of 1+1 lanes over the trunk
+/// line at x = 0 and a cross street `north` metres north of the track, so
+/// the lane past the crossing is short; the crossing and the junction's node.
+fn town_with_junction(north: f32) -> (World, usize, crate::roads::NodeId) {
+    let (mut w, k) = town(1, 1);
+    w.add_road(&[Vec2::new(-200.0, TRUNK_Y + north), Vec2::new(200.0, TRUNK_Y + north)], 1, 1);
+    tick(&mut w, 1);
+    let k = w.level_crossings().iter().position(|c| c.pos.distance(Vec2::new(0.0, TRUNK_Y)) < 8.0).unwrap_or(k);
+    let j = (0..w.roads.nodes.len()).map(|i| crate::roads::NodeId(i as u32)).find(|&n| w.roads.street_degree(n) >= 3 && w.roads.node(n).pos.distance(Vec2::new(0.0, TRUNK_Y + north)) < 3.0).expect("the junction north of the crossing");
+    (w, k, j)
+}
+
+/// The lane past the crossing for traffic heading north: its length.
+fn exit_past(w: &World, k: usize) -> f32 {
+    let node = w.level_crossings()[k].node;
+    let net = &w.traffic.net;
+    let conn = net.lanes.iter().find(|l| matches!(l.kind, LaneKind::Connector { node: n, .. } if n == node) && l.end().y > l.points[0].y).expect("a northbound connector");
+    net.lanes[conn.next[0] as usize].length
+}
+
+/// [r40-crossing] (BH40-1) A long vehicle never stands on the track: with a
+/// short lane past the crossing and the junction beyond it closed, a lorry
+/// waits short of the crossing, not on it; once the junction opens it goes
+/// on over. Before, it drove on (the exit lane was empty), stopped with its
+/// nose at the junction and its body over the track.
+#[test]
+fn a_lorry_waits_short_of_a_crossing_with_no_room_past_it() {
+    // The lorry of BH40-1: a 7.6 m panel truck.
+    let len = crate::vehicle::road_length(crate::vehicle::BodyType::PanelTruck, 0);
+    // The cross street as close as leaves a lane past the crossing shorter
+    // than the lorry.
+    let (mut w, k, j) = [12.0, 14.0, 16.0, 18.0, 20.0, 22.0]
+        .into_iter()
+        .map(town_with_junction)
+        .find(|(w, k, _)| (0.5..len - 1.0).contains(&exit_past(w, *k)))
+        .expect("a lane past the crossing shorter than the lorry");
+    let exit = exit_past(&w, k);
+    let car = send_car(&mut w, 150.0);
+    w.traffic.cars[car].model = crate::vehicle::VehicleModel::new(crate::vehicle::VehicleClass::Cheap, crate::vehicle::BodyType::PanelTruck);
+    assert_eq!(w.traffic.cars[car].length(), len, "lane past the crossing {exit:.1} m");
+    w.traffic.set_blocked(j, true);
+    let band = crate::roads::RAIL_HALF_WIDTH;
+    let mut log = Vec::new();
+    // (It starts on the far lane: down to the dead end, round and back.)
+    for _ in 0..30 {
+        tick(&mut w, 1);
+        let c = &w.traffic.cars[car];
+        let rear = c.pos - Vec2::from_angle(c.heading) * len;
+        log.push((c.pos, c.v, c.wait));
+        assert!(rear.y > TRUNK_Y + band || c.pos.y < TRUNK_Y - band, "the lorry stands on the track: nose {:?} rear {rear:?} ({log:?})", c.pos);
+    }
+    let c = &w.traffic.cars[car];
+    assert!(c.v < 0.5 && c.pos.y < TRUNK_Y - band && c.wait == Wait::ExitFull, "waits short of the crossing: {log:?}");
+    w.traffic.set_blocked(j, false);
+    let moved = (0..6).any(|_| {
+        tick(&mut w, 1);
+        w.traffic.cars.get(car).is_none_or(|c| c.pos.y > TRUNK_Y + 26.0)
+    });
+    assert!(moved, "went on over once the junction opened (lane past the crossing {exit:.1} m): {log:?}");
+}
+
+/// [r40-crossing] (BH40-1) A vehicle whose nose is just past the crossing
+/// with its body back over the track keeps the box from being clear: a
+/// train waits for it (it was listed only on the lane its nose is on).
+#[test]
+fn a_body_hanging_back_over_the_track_is_in_the_box() {
+    let (mut w, k) = town(1, 1);
+    let car = send_car(&mut w, 150.0);
+    w.traffic.cars[car].model = crate::vehicle::VehicleModel::new(crate::vehicle::VehicleClass::Cheap, crate::vehicle::BodyType::PanelTruck);
+    let c = w.level_crossings()[k].clone();
+    assert!(w.crossing_box_clear(&c), "nothing near the crossing yet");
+    // Its nose 2 m into the lane past the crossing.
+    let node = c.node;
+    let net = &w.traffic.net;
+    let conn = net.lanes.iter().position(|l| matches!(l.kind, LaneKind::Connector { node: n, .. } if n == node)).unwrap() as u32;
+    let exit = net.lanes[conn as usize].next[0];
+    let from = w.traffic.cars[car].route[w.traffic.cars[car].idx];
+    w.traffic.net.lanes[from as usize].cars.retain(|&x| x != car);
+    w.traffic.net.lanes[exit as usize].cars.push(car);
+    let x = &mut w.traffic.cars[car];
+    x.route = vec![conn, exit];
+    x.idx = 1;
+    x.s = 2.0;
+    x.v = 0.0;
+    assert!(!w.crossing_box_clear(&c), "a 7.6 m lorry 2 m past the crossing is still on it");
+    // Its rear past the band, on the end of the connector short of the
+    // lane past it: clear of the track.
+    let band_out = w.traffic.net.lanes[conn as usize].length * 0.5 + crate::level_crossing::WALK_BAND + 0.5;
+    w.traffic.cars[car].s = 7.6 - (w.traffic.net.lanes[conn as usize].length - band_out);
+    assert!(w.crossing_box_clear(&c), "its rear clear of the track's band: clear");
+    w.traffic.cars[car].s = 9.0;
+    assert!(w.crossing_box_clear(&c), "all of it past: clear");
+}
+
+/// [r40-crossing] (BH40-1) No junction lays its crosswalk on the track of a
+/// level crossing just past it: every crosswalk stays out of the band
+/// walkers keep off while the crossing is shut (a walker stopped there
+/// stood in a lorry's lane). The cross street at 10 to 16 m from the track.
+#[test]
+fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
+    use crate::level_crossing::WALK_BAND;
+    for north in [10.0, 12.0, 14.0, 16.0] {
+        let (w, k, _) = town_with_junction(north);
+        let c = &w.level_crossings()[k];
+        let n = Vec2::new(-c.rail_dir.y, c.rail_dir.x);
+        let mut seen = 0;
+        for x in w.walk.crossings.iter().filter(|x| x.kind == crate::walk::CrossingKind::Junction) {
+            let (a, b) = (w.walk.nodes[x.a as usize].pos, w.walk.nodes[x.b as usize].pos);
+            if a.distance(c.pos) > 30.0 {
+                continue;
+            }
+            seen += 1;
+            // Its corners (the line, half its width either side) clear of the band.
+            let u = (b - a).normalize_or_zero();
+            let side = Vec2::new(-u.y, u.x) * crate::walk::CROSSWALK_HALF;
+            let near = [a + side, a - side, b + side, b - side].map(|p| (p - c.pos).dot(n).abs()).into_iter().fold(f32::MAX, f32::min);
+            assert!(near >= WALK_BAND, "cross street {north} m off: the crosswalk {a:?}-{b:?} is {near:.1} m from the track, inside the band ({WALK_BAND} m)");
+            assert!(c.entry(a, b).is_none() && c.entry(b, a).is_none(), "cross street {north} m off: the crosswalk crosses the band");
+        }
+        assert!(seen > 0, "the junction's crosswalk across the arm to the crossing");
+    }
+}
+
+/// [r40-crossing] (BH40-1) The last safety net: a lorry dead on a crossing
+/// (it never moves again) with a train waiting. The crossing stands down
+/// after `BOX_STUCK_S` and says what stood there; at the next one the lorry,
+/// still there, is lifted off; the train goes over and the crossing opens.
+/// Before, the train and the closed crossing waited for good.
+#[test]
+fn a_crossing_whose_box_will_not_clear_is_cleared_in_the_end() {
+    use crate::level_crossing::{BOX_STUCK_S, STAND_DOWN_S};
+    let (mut w, k) = town(1, 1);
+    let car = send_car(&mut w, 150.0);
+    w.traffic.cars[car].model = crate::vehicle::VehicleModel::new(crate::vehicle::VehicleClass::Cheap, crate::vehicle::BodyType::PanelTruck);
+    // Onto the middle of the crossing's northbound connector, and dead there.
+    let node = w.level_crossings()[k].node;
+    let net = &w.traffic.net;
+    let conn = net.lanes.iter().position(|l| matches!(l.kind, LaneKind::Connector { node: n, .. } if n == node) && l.end().y > l.points[0].y).unwrap() as u32;
+    let exit = net.lanes[conn as usize].next[0];
+    let half = net.lanes[conn as usize].length * 0.5;
+    let from = w.traffic.cars[car].route[w.traffic.cars[car].idx];
+    w.traffic.net.lanes[from as usize].cars.retain(|&x| x != car);
+    w.traffic.net.lanes[conn as usize].cars.push(car);
+    let x = &mut w.traffic.cars[car];
+    (x.route, x.idx, x.s, x.v, x.hold) = (vec![conn, exit], 0, half, 0.0, f32::MAX);
+    let train = send_train(&mut w, k, 600.0);
+    let dt = w.config.traffic_seconds_per_tick;
+    let mut said: Vec<String> = Vec::new();
+    let (mut went_over, mut open_after) = (false, false);
+    let mut longest = 0.0f32;
+    for _ in 0..((4.0 * (BOX_STUCK_S + STAND_DOWN_S) / dt) as u32 + 200) {
+        tick(&mut w, 1);
+        said.extend(w.drain_events().into_iter().filter_map(|e| match e {
+            SimEvent::CrossingCleared { text, .. } => Some(text),
+            _ => None,
+        }));
+        let c = &w.level_crossings()[k];
+        longest = longest.max(if c.shut() { c.closure_seconds } else { 0.0 });
+        went_over |= train_at(&w, train, k).is_some_and(|(i, o)| i && !o);
+        if went_over && c.phase == CrossingPhase::Open {
+            open_after = true;
+            break;
+        }
+    }
+    let c = &w.level_crossings()[k];
+    assert!(went_over && open_after, "the train went over and the crossing opened: {said:?}, stand-downs {}, lifted {}", c.stand_downs, c.lifted);
+    assert!(c.stand_downs >= 2 && c.lifted == 1, "stood down, then the lorry was lifted off: {said:?}");
+    assert!(w.traffic.cars.get(car).is_none(), "the lorry is off the road");
+    assert!(said.first().is_some_and(|t| t.contains("level crossing") || t.contains("Level crossing")), "said what stood there: {said:?}");
+    assert!(longest <= BOX_STUCK_S + 2.0 * dt, "never shut longer than the safety net allows ({longest:.0} s)");
+}
