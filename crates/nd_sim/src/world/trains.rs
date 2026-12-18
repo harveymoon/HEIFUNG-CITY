@@ -568,27 +568,6 @@ impl World {
         }
     }
 
-    /// [r41-rail] The stretches of a route along a double line where a
-    /// train calling at `stops` must take the track on the facility's side:
-    /// a freight yard's (its cranes work that track), and a station's with
-    /// no platform on the far track.
-    fn near_tracks(&self, centre: &[Vec2], stops: &[(BuildingId, f32)], length: f32) -> Vec<rail::NearTrack> {
-        let mut out = Vec::new();
-        for &(b, s) in stops {
-            let Some(l) = self.buildings.get(b).and_then(|x| x.rail.as_ref()) else { continue };
-            if !l.double || (l.kind.is_passenger() && l.far_platform) {
-                continue;
-            }
-            let (p, _) = rail::point_along(centre, s);
-            if !rail::leg_is_double(&self.roads, rail::point_along(centre, s - 1.0).0, rail::point_along(centre, s + 1.0).0) {
-                continue;
-            }
-            let half = l.stand_length() * 0.5;
-            out.push(rail::NearTrack { from: s - half - length - 20.0, to: s + half + length + 20.0, toward: l.centre() + (l.centre() - p).normalize_or_zero() });
-        }
-        out
-    }
-
     /// An eastbound train (the tests' way in).
     #[cfg(test)]
     pub(super) fn spawn_train(&mut self, kind: TrainKind, facilities: &[BuildingId]) -> bool {
@@ -663,14 +642,14 @@ impl World {
             prev_acc = acc;
         }
         // [r41-rail] Onto the tracks it runs on: its own track of a double
-        // line, the near one along a yard and at a switch, and the
+        // line (a freight train at a yard and a passenger train at a
+        // station stand on it too), the near one at a switch, and the
         // crossovers between; every arc found on the line's centre is moved
         // onto them.
-        let near = self.near_tracks(&centre, &stops, length);
         let lines = self.double_lines();
         let fallback = self.line_through();
         let way = |p: Vec2| rail::way_along(&lines, p).unwrap_or(fallback);
-        let line = rail::running_line(&self.roads, &centre, !westbound, &way, &near);
+        let line = rail::running_line(&self.roads, &centre, !westbound, &way);
         let poly = line.poly.clone();
         let stops: Vec<(BuildingId, f32)> = stops.into_iter().map(|(b, s)| (b, line.remap(s))).collect();
         let branch = branch.map(|(a, b)| (line.remap(a), line.remap(b)));

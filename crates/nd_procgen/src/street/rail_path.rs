@@ -17,7 +17,7 @@ pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run:
     let (t0, t1) = (crossing_reach(roads, run.start_node, points, true, half), crossing_reach(roads, run.end_node, points, false, half));
     let pts = if t0 == 0.0 && t1 == 0.0 { points.to_vec() } else { trim(points, t0, t1) };
     if roads.segment(run.first).tracks() == 2 {
-        railway_double_track(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING);
+        crate::buildings::parts::railway_double_track(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING);
         return;
     }
     let mut pts = pts;
@@ -38,7 +38,7 @@ pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run:
 /// bed (`nd_sim::rail::double_switch`, where trains cross).
 pub(super) fn switch_crossover(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, node: NodeId) {
     if let Some(([far, near], _)) = nd_sim::rail::double_switch(roads, node) {
-        railway_rails(g, pal, &[far, near]);
+        crate::buildings::parts::railway_rails(g, pal, &[far, near]);
     }
 }
 
