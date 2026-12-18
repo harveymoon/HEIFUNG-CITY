@@ -205,15 +205,18 @@ impl World {
         }
         let roads = &self.roads;
         // A bus stop's own rack stands behind its stop: only the stairs count.
+        // Asphalt counts only under the rack's center line (`rack_line`):
+        // a shop's loops stand 0.9 m from the curb by design.
         let clear = |pos: Vec2, along: Vec2, cap: u16, stop_rack: bool| {
             let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
             let out = Vec2::new(-along.y, along.x);
-            (-2..=2).all(|i| {
-                (-1..=1).all(|j| {
-                    let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
-                    !roads.on_asphalt(q) && blocks.iter().filter(|x| !(stop_rack && x.3)).all(|(a, b, r, _)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
+            crate::bike_parking::rack_line(pos, along, cap).iter().all(|&q| !roads.on_asphalt(q))
+                && (-2..=2).all(|i| {
+                    (-1..=1).all(|j| {
+                        let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
+                        blocks.iter().filter(|x| !(stop_rack && x.3)).all(|(a, b, r, _)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
+                    })
                 })
-            })
         };
         // Out of the asphalt to the curb: on the pavement of the street
         // whose asphalt it is on, square out from its middle.

@@ -200,8 +200,7 @@ fn placed(w: &World, at: &[String]) {
     println!("on asphalt: {} {:?}", found.len(), counts);
     let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
     for r in w.vehicles.bikes.racks.values() {
-        let half = r.capacity as f32 * nd_sim::bike_parking::SLOT * 0.5;
-        if [-1.0f32, 0.0, 1.0].iter().any(|k| w.roads.on_asphalt(r.pos + r.along * half * k)) {
+        if nd_sim::bike_parking::rack_line(r.pos, r.along, r.capacity).iter().any(|&q| w.roads.on_asphalt(q)) {
             *kinds.entry(format!("{:?}", r.kind)).or_default() += 1;
         }
     }

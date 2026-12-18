@@ -26,10 +26,7 @@ impl World {
     /// The middle and both ends of every rack on the pavement (a loop, a
     /// corner's or a bus stop's).
     fn street_rack_points(&self) -> impl Iterator<Item = Vec2> + '_ {
-        self.vehicles.bikes.racks.values().filter(|r| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).flat_map(|r| {
-            let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5;
-            [-1.0f32, 0.0, 1.0].map(|k| r.pos + r.along * half * k)
-        })
+        self.vehicles.bikes.racks.values().filter(|r| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).flat_map(|r| crate::bike_parking::rack_line(r.pos, r.along, r.capacity))
     }
 
     /// Whether a rack on the pavement stands on a street's asphalt: road

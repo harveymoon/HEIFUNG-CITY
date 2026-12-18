@@ -34,6 +34,14 @@ pub const SLOT: f32 = 0.75;
 /// aisle), metres.
 pub const ROW: f32 = 2.2;
 
+/// [r40-junction] The points along a rack's center line (its two ends and
+/// its middle) that must not stand on a street's asphalt: the one rule the
+/// rack refresh and the asphalt check (`World::placed_on_asphalt`) share.
+pub fn rack_line(pos: Vec2, along: Vec2, capacity: u16) -> [Vec2; 3] {
+    let half = capacity as f32 * SLOT * 0.5;
+    [-1.0f32, 0.0, 1.0].map(|k| pos + along * half * k)
+}
+
 /// What a rack is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RackKind {
