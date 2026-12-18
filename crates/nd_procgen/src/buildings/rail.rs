@@ -44,21 +44,29 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // runs under the cornice.
         station_dress(g, c, &face, h, brick);
     }
-    // [r41-industry] The glass front's mullions and transoms, doors at its
-    // foot, a clock face with hands.
+    // [r41-industry] The glass front's mullions and transoms, three doors
+    // at its foot on the forecourt (0..2.4 m, the plinth cut back for
+    // them), a clock face with hands. Mullions that would cross a door
+    // start at the door head's transom.
     let gw = (front.len * 0.7).max(3.0);
+    let door_head = STATION_DOOR_H + 0.1;
     g.lod(crate::surface::Lod::Mid, |g| {
         let n = ((gw / 1.6) as i32).max(2);
+        let top = h * 0.85;
         for i in 0..=n {
             let t = -gw * 0.5 + gw * i as f32 / n as f32;
-            front.bx(g, f, Metal, t, h * 0.5, 0.15, Vec3::new(0.09, h * 0.7, 0.09), mul(pal.steel, 0.45));
+            let y0 = if t.abs() < STATION_DOORS_HALF + 0.1 { door_head } else { h * 0.15 };
+            front.bx(g, f, Metal, t, (y0 + top) * 0.5, 0.15, Vec3::new(0.09, top - y0, 0.09), mul(pal.steel, 0.45));
         }
-        for y in [h * 0.15 + 2.6, h * 0.5 + 0.6, h * 0.75] {
+        for y in [door_head + 0.04, h * 0.5 + 0.6, h * 0.75] {
             front.bx(g, f, Metal, 0.0, y, 0.15, Vec3::new(gw, 0.08, 0.09), mul(pal.steel, 0.45));
         }
     });
     for k in [-1.0f32, 0.0, 1.0] {
-        front.decal(g, f, Matte, k * 1.5, 1.25 + h * 0.15, 0.13, 1.3, 2.4, mul(pal.steel, 0.3));
+        // A dark frame, the door leaf on it, and a threshold plate.
+        front.decal(g, f, Matte, k * 1.5, STATION_DOOR_H * 0.5 + 0.02, 0.12, 1.42, STATION_DOOR_H + 0.04, CHARCOAL);
+        front.decal(g, f, Matte, k * 1.5, STATION_DOOR_H * 0.5, 0.13, 1.3, STATION_DOOR_H, mul(pal.steel, 0.3));
+        front.bx(g, f, Stone, k * 1.5, 0.055, 0.2, Vec3::new(1.4, 0.03, 0.4), mul(pal.stone, 1.1));
     }
     g.lod(crate::surface::Lod::Near, |g| {
         let at = |a: f32, r: f32| front.at(r * a.cos(), -0.27).extend(h + 1.0 + r * a.sin());
@@ -86,6 +94,11 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     lamp_post(g, f, gate.at(gate.len * 0.42, -1.6), 5.0, pal.lamp);
 }
 
+/// [r41-industry] The station's front doors: three 1.3 m leaves 1.5 m
+/// apart, standing on the forecourt.
+const STATION_DOOR_H: f32 = 2.4;
+const STATION_DOORS_HALF: f32 = 1.5 + 0.71;
+
 /// [r41-industry] A station hall's wall: brick piers every ~4 m, a stone
 /// string course and plinth (Mid), rain runs under the cornice (base).
 fn station_dress(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 3]) {
@@ -104,7 +117,18 @@ fn station_dress(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 3]
             }
             face.bx(g, f, Brick, t, (h - 0.6) * 0.5, 0.123, Vec3::new(0.6, h - 0.6, 0.246), mul(brick, 0.92));
         }
-        face.bx(g, f, Stone, 0.0, 0.3, 0.083, Vec3::new(face.len, 0.6, 0.166), stone);
+        // The plinth, cut back to the ground at the front's doors.
+        if face.is_front {
+            let gap = STATION_DOORS_HALF + 0.05;
+            let side = face.len * 0.5 - gap;
+            if side > 0.2 {
+                for s in [-1.0f32, 1.0] {
+                    face.bx(g, f, Stone, s * (gap + side * 0.5), 0.3, 0.083, Vec3::new(side, 0.6, 0.166), stone);
+                }
+            }
+        } else {
+            face.bx(g, f, Stone, 0.0, 0.3, 0.083, Vec3::new(face.len, 0.6, 0.166), stone);
+        }
         if !face.is_front {
             face.bx(g, f, Stone, 0.0, h * 0.5, 0.143, Vec3::new(face.len, 0.22, 0.286), stone);
         }

@@ -238,7 +238,7 @@ pub fn fishing_port_small(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wall = mix([0.5, 0.2, 0.15], pick(rng, &pal.metal_paint), 0.4);
         super::industrial::shed(g, c, rng, &r.poly(), h, wall, if t == 0 { WornMetal } else { Metal });
         let back = r.back();
-        super::parts::roller_door(g, c, &back, 0.0, (back.len * 0.4).min(4.0), 3.5, mul(pal.steel, 0.6));
+        super::parts::dock_door(g, c, &back, 0.0, (back.len * 0.4).min(4.0), 3.5, mul(pal.steel, 0.6), super::parts::Dock::PLAIN, 191);
         pane(g, c, rng, &r.front(), r.w() * 0.25, 1.6, 1.2, 1.0, true);
         super::parts::sign_board(g, c, rng, &r.front(), -r.w() * 0.15, h - 0.6, (r.w() * 0.4).min(5.0), 0.45);
     }
@@ -276,7 +276,7 @@ pub fn fishing_port_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         super::industrial::shed(g, c, rng, &r.poly(), h, wall, if t == 0 { WornMetal } else { Metal });
         let back = r.back();
         for k in 0..2 {
-            super::parts::roller_door(g, c, &back, -back.len * 0.25 + k as f32 * back.len * 0.5, 4.0, 4.0, mul(pal.steel, 0.6));
+            super::parts::dock_door(g, c, &back, -back.len * 0.25 + k as f32 * back.len * 0.5, 4.0, 4.0, mul(pal.steel, 0.6), super::parts::Dock::PLAIN, 193);
         }
         band_windows(g, c, rng, &r.front(), 0.5, 1, 3.0);
         super::parts::sign_board(g, c, rng, &r.front(), 0.0, h - 0.8, (r.w() * 0.4).min(10.0), 0.7);

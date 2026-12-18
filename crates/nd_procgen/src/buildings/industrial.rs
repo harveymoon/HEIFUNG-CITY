@@ -288,7 +288,9 @@ pub fn factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     for face in c.faces(poly) {
         if face.len > 5.0 {
-            band_windows(g, c, rng, &face, 1.5, 1, 4.0);
+            // On the front the band runs over the dock doors' heads and
+            // shelters (up to ~5.1 m), not through them.
+            band_windows(g, c, rng, &face, if face.is_front { 4.1 } else { 1.5 }, 1, 4.0);
             grime(g, c, rng, &face, 1.5, h, 2.5);
             // [r41-industry] Panel joints, patched panels, rain streaks from
             // the roof edge, a service door and the meters on the sides.
@@ -428,7 +430,7 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let house = fit_inside(c, &rect(ph.x, ph.y, 3.0, 2.5));
         extrude(g, f, Metal, &house, 0.0, 3.5, pick(rng, &pal.metal_paint));
         let hf = c.front_face(&house);
-        roller_door(g, c, &hf, 0.0, 2.6, 2.8, mul(pal.steel, 0.6));
+        dock_door(g, c, &hf, 0.0, 2.6, 2.8, mul(pal.steel, 0.6), Dock::PLAIN, 67);
         vent_stack(g, f, ph, 3.5, 0.3, 1.5, mul(pal.steel, 0.7));
     }
     if let Some((p, rr)) = tanks.last() {
@@ -445,7 +447,9 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let p = front.at((h01(c, 62, k) - 0.5) * front.len * 0.7, -3.0 - 6.0 * h01(c, 63, k));
         oil_stain(g, c, p, 0.8 + 1.6 * h01(c, 64, k), 0.04 + 0.0017 * k as f32, 65 + k);
     }
-    gatehouse(g, c, &front, front.at(-front.len * 0.42 + 1.6, -2.2), 4.0, mul(pick(rng, &pal.panel), 0.95));
+    // The hut stands 3 m along from the gate's floodlight (its 3 m wide
+    // footprint 1.5 m clear of the pole); its paint is a hash pick.
+    gatehouse(g, c, front.at(-front.len * 0.4 + 3.0, -2.2), 4.0, mul(hpick(c, 66, &pal.panel), 0.95));
     // Fence, floodlights, hazard signs.
     fence_lot(g, c, &yard, 2.4, true);
     for p in [front.at(-front.len * 0.4, -1.5), front.at(front.len * 0.4, -1.5)] {
@@ -606,7 +610,7 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         if raised {
-            loading_dock(g, c, &dock, -dock.len * 0.46, dock.len * 0.46, dock_d, 1.2, &bays, mul(pick(rng, &pal.concrete), 0.85));
+            loading_dock(g, c, &dock, -dock.len * 0.46, dock.len * 0.46, dock_d, 1.2, &bays, mul(hpick(c, 37, &pal.concrete), 0.85));
         }
         canopy(g, c, &dock, 0.0, 5.0, dock.len * 0.95, 3.0, mul(panel, 0.85));
         sign_board(g, c, rng, &dock, 0.0, h - 1.2, (dock.len * 0.4).min(12.0), 1.3);
@@ -745,7 +749,7 @@ pub(super) fn shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2],
     gable_roof(g, c, poly, h, (inradius(poly) * 0.45).clamp(1.0, 3.5), mul(wall, 0.7));
     let front = c.front_face(poly);
     if front.len > 4.0 {
-        roller_door(g, c, &front, 0.0, (front.len * 0.35).min(4.0), (h - 0.6).min(4.0), mul(c.palette.steel, 0.6));
+        dock_door(g, c, &front, 0.0, (front.len * 0.35).min(4.0), (h - 0.6).min(4.0), mul(c.palette.steel, 0.6), Dock::PLAIN, 113);
     }
     let _ = rng;
 }
@@ -849,12 +853,31 @@ fn barn_dress(g: &mut Geometry, c: &Ctx, barn: &[Vec2], h: f32, red: [f32; 3]) {
             front.decal(g, f, Matte, s * dw * 0.5, (h - 0.6).min(4.0) * 0.5, 0.071, 0.14, (h - 0.6).min(4.0), white);
             front.decal(g, f, Matte, s * (front.len * 0.5 - 0.08), h * 0.5, 0.012, 0.16, h, white);
         }
-        // The hayloft door in the gable.
-        front.decal(g, f, Wood, 0.0, h + 0.9, 0.06, 1.3, 1.2, mul(red, 0.8));
-        front.decal(g, f, Matte, 0.0, h + 0.9, 0.052, 1.5, 1.4, white);
+        // The hayloft door up each gable end (the short faces under the
+        // ridge's ends; the front is an eave): a framed door standing
+        // proud of the gable, which leans in from the 0.4 m overhang at
+        // the eave to the wall line at the ridge (`kit::gable_roof`).
+        let rise = (inradius(barn) * 0.45).clamp(1.0, 3.5);
+        if super::kit::rectangular_enough(barn, front.out) {
+            for face in c.faces(barn) {
+                if face.out.dot(front.out).abs() > 0.5 || face.len < 3.0 {
+                    continue;
+                }
+                let dh = (rise * 0.5).min(1.4);
+                let yb = h + 0.15;
+                let half_top = (face.len * 0.5 + 0.4) * (1.0 - (yb + dh - h) / rise);
+                let dw = (half_top * 2.0 - 0.4).min(1.3);
+                if dw < 0.6 {
+                    continue;
+                }
+                let proud = 0.4 * (1.0 - 0.15 / rise) + 0.06;
+                face.bx(g, f, Matte, 0.0, yb + dh * 0.5, proud * 0.5, Vec3::new(dw + 0.2, dh + 0.2, proud), white);
+                face.bx(g, f, Wood, 0.0, yb + dh * 0.5, proud * 0.5 + 0.02, Vec3::new(dw, dh, proud), mul(red, 0.8));
+            }
+        }
         // The cupola on the ridge.
         let ctr = poly_center(barn);
-        let ridge = h + (inradius(barn) * 0.45).clamp(1.0, 3.5);
+        let ridge = h + rise;
         f.bx(g, Wood, ctr.x, ridge + 0.35, ctr.y, Vec3::new(1.1, 0.9, 1.1), white);
         let w = f.to_world(ctr.x, ctr.y);
         g.part(Metal).cylinder(w, 0.85, 0.05, ridge + 0.8, ridge + 1.5, 4, rgba(mul(red, 0.6)));
@@ -1128,7 +1151,7 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let front = c.front_face(&lot);
     sign_board(g, c, rng, &front, front.len * 0.1, 2.4, (front.len * 0.3).min(8.0), 0.8);
-    gatehouse(g, c, &front, front.at(-front.len * 0.3, -2.4), 4.0, [0.82, 0.82, 0.8]);
+    gatehouse(g, c, front.at(-front.len * 0.3, -2.4), 4.0, [0.82, 0.82, 0.8]);
     for p in [front.at(-front.len * 0.45, -1.5), front.at(front.len * 0.45, -1.5)] {
         floodlight(g, c, p, 10.0);
     }
@@ -1260,10 +1283,10 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Gatehouse and lights.
     let gate = front.at(front.len * 0.42, -2.5);
-    let gate_paint = pick(rng, &pal.panel);
+    let gate_paint = hpick(c, 85, &pal.panel);
     // [r41-industry] The gatehouse with its window to the road and a
     // barrier arm; oil where the lorries wait on the loading lane.
-    gatehouse(g, c, &front, gate, 0.0, gate_paint);
+    gatehouse(g, c, gate, 0.0, gate_paint);
     for k in 0..5u64 {
         let p = Vec2::new(lo.x + 4.0 + (hi.x - lo.x - 8.0) * h01(c, 81, k), lane_v + 0.6 * (h01(c, 82, k) - 0.5));
         oil_stain(g, c, p, 0.7 + 1.0 * h01(c, 83, k), 0.04 + 0.0017 * k as f32, 84 + k);
@@ -1480,7 +1503,7 @@ pub fn truck_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             of.bx(g, f, Metal, 1.8, 1.9, 0.25, Vec3::new(0.8, 0.55, 0.45), [0.85, 0.85, 0.82]);
         });
     }
-    gatehouse(g, c, &front, front.at(front.len * 0.05, -2.2), 4.0, mul(pick(rng, &pal.panel), 0.9));
+    gatehouse(g, c, front.at(front.len * 0.05, -2.2), 4.0, mul(hpick(c, 147, &pal.panel), 0.9));
     for p in [front.at(-front.len * 0.46, -1.0), front.at(front.len * 0.46, -1.0), Vec2::new(lo.x + 1.0, hi.y - 1.0), Vec2::new(hi.x - 1.0, hi.y - 1.0)] {
         floodlight(g, c, p, 9.0);
     }

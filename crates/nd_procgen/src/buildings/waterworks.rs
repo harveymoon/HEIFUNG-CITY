@@ -331,7 +331,7 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.2, true);
-    gatehouse(g, c, &front, front.at(-front.len * 0.38, -2.4), 4.0, [0.78, 0.8, 0.8]);
+    gatehouse(g, c, front.at(-front.len * 0.38, -2.4), 4.0, [0.78, 0.8, 0.8]);
     floodlight(g, c, front.at(front.len * 0.4, -1.5), 9.0);
     sign_board(g, c, rng, &front, 0.0, 2.6, (front.len * 0.3).min(8.0), 0.8);
 }
@@ -370,7 +370,7 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Metal, &shed, 0.0, shed_h, mul(pick(rng, &pal.metal_paint), 0.8));
     for face in c.faces(&shed) {
         if face.len > 8.0 && face.out.y < -0.5 {
-            roller_door(g, c, &face, 0.0, 5.0, 5.0, mul(pal.steel, 0.7));
+            dock_door(g, c, &face, 0.0, 5.0, 5.0, mul(pal.steel, 0.7), Dock::PLAIN, 211);
         }
     }
     // Container stacks in rows.

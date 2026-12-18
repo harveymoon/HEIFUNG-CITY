@@ -826,7 +826,7 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // A mural on the street face too, beside the door.
         let fr = r.front();
         let door_t = -fr.len * 0.3;
-        roller_door(g, c, &fr, door_t, 4.0, 3.6, mul(MURAL[rng.random_range(0..MURAL.len())], 0.8));
+        dock_door(g, c, &fr, door_t, 4.0, 3.6, mul(MURAL[rng.random_range(0..MURAL.len())], 0.8), Dock::PLAIN, 171);
         sign_board(g, c, rng, &fr, fr.len * 0.15, fh - 0.3, (fr.len * 0.3).min(6.0), 0.5);
         if t == 0 {
             graffiti(g, c, rng, &fr, 0.1, 2.8, 1.8);

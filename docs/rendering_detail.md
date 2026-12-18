@@ -1119,12 +1119,19 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
 
 One library for the fixtures every working building shares:
 `crates/nd_procgen/src/buildings/parts/industry.rs` (in `parts`, so every style can use it).
-Looks are parameters; picks come from `h01(c, salt, k)` hashes, never from a style's random
-stream, so adding a fixture moves nothing else on the lot.
+Looks are parameters; picks come from `h01(c, salt, k)` hashes (a color from a list:
+`hpick(c, salt, options)`), never from a style's random stream, so adding a fixture moves nothing
+else on the lot. The kit's roller door is `dock_door(.., Dock::PLAIN, salt)`; the older
+`facades::roller_door` (about 30 callers in other families) is to fold into it (todo.md).
+
+Weathering is a base-band choice, on purpose: rain and rust runs, oil stains, apron lines and
+replaced sheets are flat decals (two triangles each) that read from afar as a building's grime
+does, so they sit in the base mesh beside the mass, silhouette, lit windows and signs. Relief
+(shelters, channels, rails, frames) is `Mid`; small grain (slats, rungs, bumpers, meters) `Near`.
 
 | piece | base | `Mid` | `Near` |
 |---|---|---|---|
-| `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards; apron lines and stains |
+| `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized; apron lines and stain | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards |
 | `loading_dock(face, t0, t1, depth, height, doors, concrete)` | platform | nosing, steps, handrail | bumpers, leveler plates |
 | `service_door(face, t, color, salt)` | frame, leaf, lamp, half with a lit exit sign | hood, step | handle, kick plate |
 | `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | | laps every ~1.05 m, sheet rails |
@@ -1133,9 +1140,9 @@ stream, so adding a fixture moves nothing else on the lot.
 | `gable_roof_kit` / `flat_roof_kit` | | rooflight sheets or domes, ridge cap, turbine vents, extract fans | |
 | `tank_dress(p, r, h, ...)` | ring foundation, runs | wind girder; spiral stair (r >= 3 m) or caged ladder | course seams, valve on a stub |
 | `tank_ladder`, `spiral_stair` | | stiles, top rails | rungs, cage hoops from 2.4 m, straps |
-| `pipe_rack(a, b, y, pipes, steel)` | | portal frames and the lines, only where the frames stand on the lot | |
-| `gatehouse(face, p, arm, wall)` | hut, roof, window as a night glow (not a window light: yard styles count no storeys) | mullions, barrier arm | |
-| `wall_services(face, t, y_top, salt)` | | meters, conduit | |
+| `pipe_rack(a, b, y, pipes, steel)` | the lines (between the end frames; the whole run when no frame stands) | portal frames | |
+| `gatehouse(p, arm, wall)` | hut, roof, window as a night glow (not a window light: yard styles count no storeys) | mullions, barrier arm | |
+| `wall_services(face, t, y_top, salt)` | lamp (glow) | | meters, conduit, junction box |
 
 Rules learned: rings on a tank are open (`cylinder_capped(.., false, false, ..)`); a capped ring
 paints a disk over the roof. Streaks sit under cladding laps (3.9 / 4.7 mm) and the brick styles'

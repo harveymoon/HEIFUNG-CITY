@@ -7,7 +7,8 @@
 //!
 //! Bands (`docs/rendering_detail.md`): door leaves, lamps, glow, stains and
 //! streaks in the base mesh (they read from afar, as weathering does);
-//! shelters, guide channels, roof lights, ventilators, rails and racks in
+//! pipe lines on racks in the base too; shelters, guide channels, roof
+//! lights, ventilators, rails and rack frames in
 //! `Lod::Mid`; slats, bumpers, bollards, rungs, cages, meters and conduit in
 //! `Lod::Near`. Picks are hashes of the building seed and a salt (no draws
 //! from the style's stream), so a building keeps the look it had up to the
@@ -28,6 +29,15 @@ pub const GALVANIZED: [f32; 3] = [0.6, 0.62, 0.63];
 /// 0..1 from the building seed and a salt.
 pub fn h01(c: &Ctx, salt: u64, k: u64) -> f32 {
     (hash2_salted(c.seed, k, salt) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// One of `options`, picked by the building seed and a salt (no draw from
+/// the style's random stream).
+pub fn hpick(c: &Ctx, salt: u64, options: &[[f32; 3]]) -> [f32; 3] {
+    if options.is_empty() {
+        return GALVANIZED;
+    }
+    options[((h01(c, salt, 0) * options.len() as f32) as usize).min(options.len() - 1)]
 }
 
 /// How a door meets its loading bay.
@@ -490,8 +500,10 @@ pub fn tank_ladder(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y0: f32, y1: f32,
     });
 }
 
-/// A pipe rack from lot-local `a` to `b`: steel portal frames every ~6 m
-/// carrying `pipes` lines at `y` (Mid), shoes under each pipe (Near).
+/// A pipe rack from lot-local `a` to `b`: the `pipes` lines at `y` in the
+/// base mesh (a plant's process lines read from afar), the steel portal
+/// frames every ~6 m that carry them (Mid). With no room for a frame the
+/// lines still run over the part of `a`..`b` on the lot.
 #[allow(clippy::too_many_arguments)]
 pub fn pipe_rack(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, y: f32, pipes: &[(f32, [f32; 3])], steel: [f32; 3]) {
     let f = &c.frame;
@@ -507,13 +519,43 @@ pub fn pipe_rack(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, y: f32, pipes: &[(
         let p = a + dir * (len * i as f32 / frames as f32);
         c.inside_local(p - side * (width * 0.5 + 0.1)) && c.inside_local(p + side * (width * 0.5 + 0.1))
     };
-    let Some(first) = (0..=frames).find(|i| stands(*i)) else { return };
-    let last = (0..=frames).rev().find(|i| stands(*i)).unwrap_or(first);
+    let lines = |g: &mut Geometry, a: Vec2, b: Vec2| {
+        let mut off = -width * 0.5;
+        for (r, col) in pipes {
+            let o = off + r + 0.125;
+            off += r * 2.0 + 0.25;
+            g.part(Metal).tube(f.at2(a + side * o, y + r), f.at2(b + side * o, y + r), *r, 8, rgba(*col));
+        }
+    };
+    // With no room for two frames, the lines alone over the stretch of
+    // `a`..`b` that lies on the lot.
+    let bare = |g: &mut Geometry| {
+        let on = |t: f32| {
+            let p = a + dir * t;
+            c.inside_local(p - side * (width * 0.5)) && c.inside_local(p + side * (width * 0.5))
+        };
+        let steps = (len / 0.5) as i32;
+        let t0 = (0..=steps).map(|i| i as f32 * 0.5).find(|t| on(*t));
+        let t1 = (0..=steps).rev().map(|i| i as f32 * 0.5).find(|t| on(*t));
+        if let (Some(t0), Some(t1)) = (t0, t1) {
+            if t1 - t0 > 1.0 {
+                lines(g, a + dir * t0, a + dir * t1);
+            }
+        }
+    };
+    let first = (0..=frames).find(|i| stands(*i));
+    let last = (0..=frames).rev().find(|i| stands(*i));
+    let (Some(first), Some(last)) = (first, last) else {
+        bare(g);
+        return;
+    };
     if last == first {
+        bare(g);
         return;
     }
     let (a, b) = (a + dir * (len * first as f32 / frames as f32), a + dir * (len * last as f32 / frames as f32));
     let (len, frames) = (a.distance(b), last - first);
+    lines(g, a, b);
     g.lod(Lod::Mid, |g| {
         for i in 0..=frames {
             let p = a + dir * (len * i as f32 / frames as f32);
@@ -527,22 +569,14 @@ pub fn pipe_rack(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, y: f32, pipes: &[(
             }
             g.part(Metal).beam(f.at2(l, y - 0.12), f.at2(r, y - 0.12), 0.24, rgba(steel));
         }
-        let mut off = -width * 0.5;
-        for (r, col) in pipes {
-            let o = off + r + 0.125;
-            off += r * 2.0 + 0.25;
-            let pa = a + side * o;
-            let pb = b + side * o;
-            g.part(Metal).tube(f.at2(pa, y + r), f.at2(pb, y + r), *r, 8, rgba(*col));
-        }
     });
 }
 
-/// A gatehouse at lot-local `p`, its window toward `face` (the road), with
+/// A gatehouse at lot-local `p`, its window toward the road, with
 /// a barrier arm across `arm` meters of the drive beside it: a block on a
 /// plinth, a glazed band lit at night, a flat roof with an overhang, a
 /// door; the arm striped red and white on its pedestal (Mid).
-pub fn gatehouse(g: &mut Geometry, c: &Ctx, face: &Face, p: Vec2, arm: f32, wall: [f32; 3]) {
+pub fn gatehouse(g: &mut Geometry, c: &Ctx, p: Vec2, arm: f32, wall: [f32; 3]) {
     let f = &c.frame;
     let house = rect(p.x, p.y, 1.5, 1.2);
     if !poly_inside(c, &house) {
@@ -581,7 +615,6 @@ pub fn gatehouse(g: &mut Geometry, c: &Ctx, face: &Face, p: Vec2, arm: f32, wall
             }
         });
     }
-    let _ = face;
 }
 
 /// Wall services on a face at `t`: a meter cabinet, a conduit run up to a
