@@ -89,11 +89,21 @@ pub(crate) fn fish_crates(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2
 
 /// A café table with two chairs, and an umbrella when `umbrella`.
 pub(crate) fn table(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, wood: [f32; 3], umbrella: Option<[f32; 3]>) {
-    f.bx(g, Wood, p.x, y + 0.72, p.y, Vec3::new(0.8, 0.06, 0.8), wood);
+    table_along(g, f, p, y, wood, umbrella, Vec2::X);
+}
+
+/// [r41-homes] [`table`] with its chairs along `along` (a lot-local
+/// direction): a table on a narrow terrace keeps its chairs along the
+/// glass instead of through it.
+pub(crate) fn table_along(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, wood: [f32; 3], umbrella: Option<[f32; 3]>, along: Vec2) {
+    let along = along.try_normalize().unwrap_or(Vec2::X);
+    let yaw = along.y.atan2(along.x);
+    f.bx_yaw(g, Wood, p.x, y + 0.72, p.y, Vec3::new(0.8, 0.06, 0.8), wood, yaw);
     f.bx(g, Matte, p.x, y + 0.36, p.y, Vec3::new(0.08, 0.72, 0.08), CHARCOAL);
     for s in [-0.7f32, 0.7] {
-        f.bx(g, Wood, p.x + s, y + 0.45, p.y, Vec3::new(0.42, 0.06, 0.42), mul(wood, 0.85));
-        f.bx(g, Wood, p.x + s * 1.2, y + 0.7, p.y, Vec3::new(0.05, 0.5, 0.42), mul(wood, 0.8));
+        let (q, r) = (p + along * s, p + along * (s * 1.2));
+        f.bx_yaw(g, Wood, q.x, y + 0.45, q.y, Vec3::new(0.42, 0.06, 0.42), mul(wood, 0.85), yaw);
+        f.bx_yaw(g, Wood, r.x, y + 0.7, r.y, Vec3::new(0.05, 0.5, 0.42), mul(wood, 0.8), yaw);
     }
     if let Some(col) = umbrella {
         f.bx(g, Matte, p.x, y + 1.3, p.y, Vec3::new(0.05, 1.2, 0.05), [0.8, 0.8, 0.78]);
