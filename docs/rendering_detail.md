@@ -1229,3 +1229,39 @@ building's main and detail streams run as before and the same seed draws the sam
   balustrade, split units (`parts::ac_unit`), tiled dado and gatehouse.
 - **Budget**: the detail allowance in `geometry_stays_near_its_lot` is seven times the base (the reveal's
   cast shadow took the fused blocks just past six).
+
+### Third pass (r41-districts, from a few blocks off)
+
+- **Streaks without fangs**: `sill_streaks` with no wall given (`None`) draws a wide, low-contrast wash
+  in the look's mean wall tone (`Plaster`, 1.9x wide, square-ended), not a dark point. The Hong Kong
+  and lantern flats pass their wall: `hk::flat_windows_on(.., wall)` (`flat_windows` is it with `None`).
+- **Arches under the eaves**: `parts::arch_top(w, y, h, border)` is the top of a `Head::Arch` (the arch
+  rise and its brick band); `brick::steel_window_under(.., top)` draws the arch only where that clears
+  `top` (the wall's top less 5 cm) and a soldier-course lintel where it does not.
+- **Closed deep reveals**: `Face::deep_reveal(.., finish: (Surface, colour))` draws the surround in the
+  given surface (the wall's own: `Brick`, `Stone`, `Plaster`, `Wood`; `Matte` for a cased frame) and
+  closes its four outer edges back to the wall (8 triangles; 6 mm inside the surround's edge, so a
+  window at a corner keeps them out of the next wall's plane).
+- **Roofs that are not one colour**: `parts::roofs::slope_patch(g, c, host, span, side, a0, a1, b0, b1,
+  lift, s, top, low)` lays a patch on a `HostRoof` slope (from `cover_at`), graded `low` at the eave
+  to `top` at the ridge: the brick terraces' per-house re-roofs and moss (`brick::row_roofs`). Old
+  stone roofs (`oldstone::roof`) are strips of their own shade along the ridge, darker and greener at
+  the eaves (the same two triangles a strip). Shanty roofs (`patchwork::lean_roof`): painted sheet on
+  about one in six, a tarp over about three in ten (base mesh), from a hash of the roof's place.
+- **Brick terraces** (`brick_row`, base and mid): each row its own house width, box bays (none, one or
+  two storeys), door surrounds (stone hood on brackets, or pilasters and entablature), share of
+  painted or yellow-stock fronts (`brick::wall_finish`), uPVC replacement windows, loft dormers on
+  the back slope; party-wall chimneys of their own heights. All from the row's look hash
+  (`brick::look`), so the stream runs as before. Loft blocks (`loft_roof`): a raised parapet crown,
+  a glass penthouse on two in five, chillers and vent stacks (not on `LoftEstate`, which has its own).
+- **Old stone**: about one range in four limewashed (`oldstone::limewash`: white, cream, ochre, a faded
+  pink, a gray-green), chimneys of their own heights.
+- **Patchwork kinds told apart**: stilt houses painted (about half), the kiosk's brand board on its
+  roof, the shebeen's roof in the brand colour with its banner and bunting, the lean-to workshop's
+  painted walls and drum fence, the scrap yard's container office. From `patchwork::look` hashes.
+- **Chemical works**: cell-house length, tank count, spacing, size and height, and the scrubber
+  column's place and size vary by seed (the stack stays where its smoke is, `chemical_vents`).
+- **Venue towers**: a side wall the signs' stream left blank stays blank (no condensers or windows),
+  so `flank::dress` still paints its sign there.
+- **Budget**: `geometry_stays_near_its_lot` allows 3.5x the base for the detail and close layers; the
+  styles with `Style::finished_walls` get 7x detail and 4x close.
