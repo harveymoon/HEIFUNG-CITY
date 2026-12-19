@@ -1268,6 +1268,29 @@ pub fn sky_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
             tree(g, f, p, rng.random_range(5.0..8.0), 2.2, pal.bark, mul(pal.foliage, 1.0 - 0.2 * c.wear));
         }
     }
+    // [r41-shops] (second pass) The stone reads as cut stone at mid: a
+    // coping on the garden wall and caps on its gate piers, a shadow reveal
+    // where the block meets its plinth, the stone's courses on the plinth
+    // and the penthouse slab's dark fascia line. No rng draws.
+    g.lod(Lod::Mid, |g| {
+        for (u0, u1) in [(site.u0, gu - gw * 0.5), (gu + gw * 0.5, site.u1)] {
+            if u1 - u0 > 0.8 {
+                f.bx(g, Stone, (u0 + u1) * 0.5, 2.25, wall_v, Vec3::new(u1 - u0 + 0.1, 0.1, 0.6), mul(stone, 1.02));
+            }
+        }
+        for s in [-1.0f32, 1.0] {
+            f.bx(g, Stone, gu + s * (gw * 0.5 + 0.25), 2.84, wall_v, Vec3::new(0.72, 0.08, 0.72), mul(stone, 0.95));
+        }
+        for face in base.faces() {
+            face.decal(g, f, Matte, 0.0, 0.66, 0.012, face.len, 0.12, mul(DARK, 1.2));
+        }
+        for face in proof.faces() {
+            face.decal(g, f, Matte, 0.0, py + fh + 0.06, 0.006, face.len, 0.06, DARK);
+        }
+    });
+    for face in base.faces() {
+        super::facade_kit::wall_grain(g, c, &face, 0.0, 0.6, mul(stone, 0.9), super::facade_kit::Grain::Courses(0.3));
+    }
 }
 
 /// [r4-skyline] The style a trade builds in a Skyline Luxe district where

@@ -1088,6 +1088,54 @@ pub fn food_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         flat_top(g, c, &poly, h, pt.brick);
     }
     grime(g, c, rng, &front, 0.0, h, 0.6 + 1.2 * c.wear);
+    food_market_dress(g, c, &r, &clere, h, &ts, step, pt.brick);
+}
+
+/// [r41-shops] (second pass) The food market's brick reads at mid
+/// distance: piers between the bays and stone heads over them, a coping on
+/// the parapet, brick grain above the canopy and on the sides, glazing bars
+/// in the clerestory, downpipes. No rng draws: the market is the same
+/// building as before for the same seed.
+#[allow(clippy::too_many_arguments)]
+fn food_market_dress(g: &mut Geometry, c: &Ctx, r: &R, clere: &R, h: f32, ts: &[f32], step: f32, brick: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let front = r.front();
+    let stone = [0.62, 0.58, 0.52];
+    let w = (step * 0.72).min(3.4);
+    g.lod(Lod::Mid, |g| {
+        // Piers at the ends and halfway between the bays, up to the canopy
+        // (above it the name runs along the brick).
+        let mut piers: Vec<f32> = ts.windows(2).map(|p| (p[0] + p[1]) * 0.5).collect();
+        piers.push(-front.len * 0.5 + 0.35);
+        piers.push(front.len * 0.5 - 0.35);
+        for t in piers {
+            front.bx(g, f, Brick, t, 2.2, 0.09, Vec3::new(0.6, 4.4, 0.18), mul(brick, 0.92));
+        }
+        // A stone head over each bay.
+        for &t in ts {
+            front.bx(g, f, Concrete, t, 3.45, 0.07, Vec3::new(w + 0.4, 0.3, 0.14), stone);
+        }
+        // The clerestory's glazing bars.
+        if clere.d() > 3.0 {
+            for face in [clere.left(), clere.right()] {
+                let n = (face.len / 1.5).floor() as i32;
+                for i in 1..n {
+                    let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                    face.decal(g, f, Metal, t, h + 0.92, FRAME + 0.01, 0.07, 1.72, [0.2, 0.2, 0.2]);
+                }
+            }
+        }
+    });
+    // A stone coping on the parapet.
+    cornice(g, c, &r.poly(), h - 0.05, 0.3, 0.12, Concrete, stone);
+    fk::wall_grain(g, c, &front, 4.5, h - 1.5, brick, fk::Grain::Brick);
+    for face in [r.right(), r.left()] {
+        if face.len > 3.0 {
+            fk::wall_grain(g, c, &face, 3.8, h, brick, fk::Grain::Brick);
+        }
+    }
+    fk::roof_drains(g, c, &r.poly(), h, mul(IRON, 2.0));
 }
 
 /// A studio block: a tall windowless sound stage painted pale, its stage
