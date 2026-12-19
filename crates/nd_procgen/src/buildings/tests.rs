@@ -536,8 +536,11 @@ fn geometry_stays_near_its_lot() {
                     // [r41-districts] The detail and close layers get four times it
                     // (they had two and a half): the Hong Kong blocks' AC brackets
                     // (most of it on the walled blocks), sill weathering, scaffolds and
-                    // roof huts (docs/rendering_detail.md).
-                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail > 4 * budget(floors, lot) || close > 4 * budget(floors, lot) {
+                    // roof huts (docs/rendering_detail.md). [r41-districts pass 2] Six
+                    // times for the detail layers: the wall finish (`flank::finish`:
+                    // patches, joints, stains, each material's grain) on the walled and
+                    // fused blocks' many walls.
+                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail > 6 * budget(floors, lot) || close > 4 * budget(floors, lot) {
                         let frame = Frame::from_lot(lot);
                         let (plo, phi) = parts::bounds(&frame_poly(&frame, lot));
                         worst.push((over.max(-low).max((tris as f32 - budget(floors, lot) as f32) / 1000.0), format!("{style:?} {lu:?} lot {li} ({} verts, span {span:.0}, local {:.0}..{:.0} x {:.0}..{:.0}) overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {tris} tris (+{detail} detail, +{close} close) of {}, floors {floors}: {culprit}", lot.polygon.len(), plo.x, phi.x, plo.y, phi.y, budget(floors, lot))));

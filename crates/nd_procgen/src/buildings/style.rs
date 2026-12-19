@@ -840,6 +840,27 @@ impl Style {
         )
     }
 
+    /// [r41-districts] The styles whose every wall wears its material's
+    /// finish (`flank::finish`: patches, joints, stains, ashlar, ribs,
+    /// cracks, damp), so a wall reads as brick, stone, render, panels or
+    /// cladding from a few blocks off. The district looks first; another
+    /// family takes it by joining this list (and showing its pictures).
+    pub fn finished_walls(self) -> bool {
+        Style::LANTERN.contains(&self)
+            || Style::OLD_STONE.contains(&self)
+            || Style::SOLARPUNK.contains(&self)
+            || Style::PATCHWORK.contains(&self)
+            || Style::WALLED.contains(&self)
+            || Style::AFTERGLOW.contains(&self)
+            || matches!(
+                self,
+                Style::BrickRow | Style::WarehouseLoft | Style::MillLofts | Style::BrickWorkshop | Style::CornerPub | Style::UnionHall | Style::LoftEstate
+                    | Style::WalledCity | Style::PencilTower
+                    | Style::LedgeHouse | Style::PrairieHall | Style::HillChapel | Style::SkySlab | Style::FanLibrary | Style::CultureHouse
+                    | Style::Smelter | Style::Feedlot | Style::ChemicalWorks
+            )
+    }
+
     /// The style a placed service or attraction is drawn in.
     pub fn for_service(kind: nd_sim::services::ServiceKind) -> Style {
         use nd_sim::services::ServiceKind as K;

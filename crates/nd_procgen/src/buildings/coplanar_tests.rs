@@ -84,6 +84,8 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
         /// [r17-logos] An ad frame: frames of one screen are never shown
         /// together (the shader shows one at a time).
         frame: Option<u32>,
+        /// Twice its area (the larger of two has the truer normal).
+        size: f32,
     }
     let mut tris: Vec<Tri> = Vec::new();
     // [r4-style] The detail layers are drawn over the base near the camera.
@@ -99,7 +101,7 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
             let col = m.colors[t[0] as usize];
             let q = |v: f32| (v * 50.0).round() as i32;
             let frame = crate::ads::ad_code(col[3]).map(|c| c & 3);
-            tris.push(Tri { n, p, key: (s as u8, [q(col[0]), q(col[1]), q(col[2])]), s, what: format!("{s:?} {:.2},{:.2},{:.2}", col[0], col[1], col[2]), frame });
+            tris.push(Tri { n, p, key: (s as u8, [q(col[0]), q(col[1]), q(col[2])]), s, what: format!("{s:?} {:.2},{:.2},{:.2}", col[0], col[1], col[2]), frame, size: len });
         }
     }
     // Bucket by plane: the normal to a few degrees and the offset to 2 mm,
@@ -126,7 +128,11 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
                     if a.frame.is_some() && b.frame.is_some() && a.frame != b.frame {
                         continue;
                     }
-                    if (dot(a.n, a.p[0]) - dot(a.n, b.p[0])).abs() > 0.0005 {
+                    // [r41-districts] Measured with the larger triangle's normal
+                    // at a corner of the smaller: a small triangle's f32 normal,
+                    // carried to the far corner of a 70 m wall, was millimetres off.
+                    let (big, small) = if a.size >= b.size { (a, b) } else { (b, a) };
+                    if (dot(big.n, big.p[0]) - dot(big.n, small.p[0])).abs() > 0.0005 {
                         continue;
                     }
                     // Into the plane's 2D basis.
