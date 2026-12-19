@@ -17,7 +17,7 @@ pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run:
     let (t0, t1) = (crossing_reach(roads, run.start_node, points, true, half), crossing_reach(roads, run.end_node, points, false, half));
     let pts = if t0 == 0.0 && t1 == 0.0 { points.to_vec() } else { trim(points, t0, t1) };
     if roads.segment(run.first).tracks() == 2 {
-        crate::buildings::parts::railway_double_track(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING);
+        crate::buildings::parts::railway_double_track_bent(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING, &roads.rail_bends);
         return;
     }
     let mut pts = pts;

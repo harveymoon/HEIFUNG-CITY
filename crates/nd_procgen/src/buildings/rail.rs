@@ -79,28 +79,35 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
     // standard gauge), its top 0.95 m over the ground, 0.57 m over the rail
     // (TSI's 550 mm). The edge stood 2.5 m off the centre line: a metre's
     // gap to the side of a 2.86 m coach. Its back stays where it was.
-    let edge_in = nd_sim::roads::RAIL_HALF_WIDTH + 1.4 - PLATFORM_EDGE;
-    let edge_a = pa - out * edge_in;
-    let edge_b = pb - out * edge_in;
-    let width = edge_in + 2.7;
-    g.part(Concrete).path_box(&[edge_a + out * width * 0.5, edge_b + out * width * 0.5], 0.0, width, 0.0, 0.95, rgba(concrete));
-    g.part(Glow).path_strip(&[edge_a + out * 0.5, edge_b + out * 0.5], 0.0, 0.15, 0.96, rgba(pal.platform_line));
-    let posts = ((length / 7.0).floor() as i32).max(2);
-    for k in 0..=posts {
-        let p = pa.lerp(pb, k as f32 / posts as f32) + out * 2.4;
-        g.part(Matte).boxed(Vec3::new(p.x, 2.7, p.y), Vec3::new(0.18, 3.5, 0.18), 0.0, rgba(mul(pal.steel, 0.7)));
-        if k % 2 == 0 && k < posts {
-            let b = pa.lerp(pb, (k as f32 + 0.5) / posts as f32) + out * 1.6;
-            bench_world(g, b, along.y.atan2(along.x), pal.wood, CHARCOAL);
+    // [r41-rail] (second pass) With no room across a double line, an
+    // island platform between the tracks instead (the near track bent out
+    // round it), reached over a footbridge.
+    if link.island() {
+        island_platform(g, pal, rng, link, out, along);
+    } else {
+        let edge_in = nd_sim::roads::RAIL_HALF_WIDTH + 1.4 - PLATFORM_EDGE;
+        let edge_a = pa - out * edge_in;
+        let edge_b = pb - out * edge_in;
+        let width = edge_in + 2.7;
+        g.part(Concrete).path_box(&[edge_a + out * width * 0.5, edge_b + out * width * 0.5], 0.0, width, 0.0, 0.95, rgba(concrete));
+        g.part(Glow).path_strip(&[edge_a + out * 0.5, edge_b + out * 0.5], 0.0, 0.15, 0.96, rgba(pal.platform_line));
+        let posts = ((length / 7.0).floor() as i32).max(2);
+        for k in 0..=posts {
+            let p = pa.lerp(pb, k as f32 / posts as f32) + out * 2.4;
+            g.part(Matte).boxed(Vec3::new(p.x, 2.7, p.y), Vec3::new(0.18, 3.5, 0.18), 0.0, rgba(mul(pal.steel, 0.7)));
+            if k % 2 == 0 && k < posts {
+                let b = pa.lerp(pb, (k as f32 + 0.5) / posts as f32) + out * 1.6;
+                bench_world(g, b, along.y.atan2(along.x), pal.wood, CHARCOAL);
+            }
         }
-    }
-    g.part(Panel).path_box(&[pa + out * 2.4, pb + out * 2.4], 0.0, 4.4, 4.4, 4.7, rgba(mul(pick(rng, &pal.metal_paint), 0.9)));
-    g.part(Glow).path_box(&[pa + out * 2.4, pb + out * 2.4], 0.0, 0.3, 4.3, 4.4, rgba(mul(pal.lamp, 0.7)));
-    for t in [0.3f32, 0.7] {
-        let p = pa.lerp(pb, t) + out * 1.2;
-        g.part(Matte).boxed(Vec3::new(p.x, 2.0, p.y), Vec3::new(0.1, 2.2, 0.1), 0.0, rgba(mul(pal.steel, 0.6)));
-        g.part(Panel).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.4, 0.5, 0.06), along.y.atan2(along.x), rgba([0.1, 0.2, 0.5]));
-        g.part(Glow).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.2, 0.3, 0.07), along.y.atan2(along.x), rgba([1.3, 1.3, 1.2]));
+        g.part(Panel).path_box(&[pa + out * 2.4, pb + out * 2.4], 0.0, 4.4, 4.4, 4.7, rgba(mul(pick(rng, &pal.metal_paint), 0.9)));
+        g.part(Glow).path_box(&[pa + out * 2.4, pb + out * 2.4], 0.0, 0.3, 4.3, 4.4, rgba(mul(pal.lamp, 0.7)));
+        for t in [0.3f32, 0.7] {
+            let p = pa.lerp(pb, t) + out * 1.2;
+            g.part(Matte).boxed(Vec3::new(p.x, 2.0, p.y), Vec3::new(0.1, 2.2, 0.1), 0.0, rgba(mul(pal.steel, 0.6)));
+            g.part(Panel).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.4, 0.5, 0.06), along.y.atan2(along.x), rgba([0.1, 0.2, 0.5]));
+            g.part(Glow).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.2, 0.3, 0.07), along.y.atan2(along.x), rgba([1.3, 1.3, 1.2]));
+        }
     }
     // [r41-rail] On a double line with room across it: a platform along
     // the far track too, reached over a footbridge from this one.
@@ -112,13 +119,66 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
     // might cut across a neighbour.
     let hc = from;
     let hw = f.to_world(hc.x, hc.y);
-    let pc = link.centre() + out * 2.8;
+    let pc = if link.island() { pa.lerp(pb, ISLAND_BRIDGE_AT) + out * 2.8 } else { link.centre() + out * 2.8 };
     let exit_l = clamp_into(&c.lot_poly, f.to_local(pc));
     // Step in from the edge so the 3 m path does not spill sideways.
     let exit_l = exit_l + (hc - exit_l).normalize_or_zero() * 1.6;
     let exit = f.to_world(exit_l.x, exit_l.y);
     g.part(Paving).path_strip(&[hw, exit, pc], 0.0, 3.0, 0.05, rgba(mul(pal.paving, 1.2)));
     g.part(Concrete).slab(Vec3::new(exit.x, 0.05, exit.y), Vec3::new(pc.x, 0.95, pc.y), 3.0, 0.15, rgba(concrete));
+}
+
+/// [r41-rail] (second pass) Where along an island station its footbridge
+/// crosses (0 to 1 from the platform's first end).
+const ISLAND_BRIDGE_AT: f32 = 0.85;
+
+/// [r41-rail] (second pass) An island platform between the two tracks of a
+/// double line (`RailLink::island_line`), 3.3 m wide with an edge 1.65 m
+/// off each track: a canopy on posts down its middle, benches, name
+/// boards, yellow lines along both edges, and the footbridge from the
+/// station's side over the near track to it (a stair tower at each end,
+/// a covered deck 5.8 m up).
+fn island_platform(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, link: &nd_sim::RailLink, out: Vec2, along: Vec2) {
+    let Some([ia, ib]) = link.island_line() else { return };
+    let concrete = mul(pal.concrete(0), 1.2);
+    let half = nd_sim::rail::ISLAND_HALF;
+    g.part(Concrete).path_box(&[ia, ib], 0.0, 2.0 * half, 0.0, 0.95, rgba(concrete));
+    for side in [-1.0f32, 1.0] {
+        let o = out * side * (half - 0.5);
+        g.part(Glow).path_strip(&[ia + o, ib + o], 0.0, 0.15, 0.96, rgba(pal.platform_line));
+    }
+    let length = ia.distance(ib);
+    let yaw = along.y.atan2(along.x);
+    let posts = ((length / 7.0).floor() as i32).max(2);
+    for k in 0..=posts {
+        let p = ia.lerp(ib, k as f32 / posts as f32);
+        g.part(Matte).boxed(Vec3::new(p.x, 2.7, p.y), Vec3::new(0.18, 3.5, 0.18), 0.0, rgba(mul(pal.steel, 0.7)));
+        if k % 2 == 0 && k < posts {
+            let b = ia.lerp(ib, (k as f32 + 0.5) / posts as f32);
+            for side in [-1.0f32, 1.0] {
+                bench_world(g, b + out * side * 0.5, yaw + if side > 0.0 { 0.0 } else { std::f32::consts::PI }, pal.wood, CHARCOAL);
+            }
+        }
+    }
+    g.part(Panel).path_box(&[ia, ib], 0.0, 2.0 * half + 0.4, 4.4, 4.7, rgba(mul(pick(rng, &pal.metal_paint), 0.9)));
+    g.part(Glow).path_box(&[ia, ib], 0.0, 0.3, 4.3, 4.4, rgba(mul(pal.lamp, 0.7)));
+    for t in [0.3f32, 0.6] {
+        let p = ia.lerp(ib, t);
+        g.part(Panel).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.4, 0.5, 0.06), yaw, rgba([0.1, 0.2, 0.5]));
+        g.part(Glow).boxed(Vec3::new(p.x, 3.2, p.y), Vec3::new(2.2, 0.3, 0.07), yaw, rgba([1.3, 1.3, 1.2]));
+    }
+    // The footbridge: from the station's side (beyond the bent near
+    // track's ballast) to the island's far quarter.
+    let [pa, pb] = link.platform;
+    let lot_end = pa.lerp(pb, ISLAND_BRIDGE_AT) + out * 2.8;
+    let isl_end = ia.lerp(ib, ISLAND_BRIDGE_AT);
+    let steel = mul(pal.steel, 0.8);
+    g.part(Concrete).boxed(Vec3::new(lot_end.x, 3.3, lot_end.y), Vec3::new(2.6, 6.6, 2.6), yaw, rgba(mul(concrete, 0.9)));
+    g.part(Concrete).boxed(Vec3::new(isl_end.x, 3.3, isl_end.y), Vec3::new(4.0, 6.6, 2.2), yaw, rgba(mul(concrete, 0.9)));
+    g.part(Concrete).path_box(&[lot_end, isl_end], 0.0, 2.4, 5.8, 6.1, rgba(concrete));
+    g.part(Glass).path_box(&[lot_end, isl_end], 1.15, 0.08, 6.1, 7.2, rgba(pick(rng, &pal.glass)));
+    g.part(Glass).path_box(&[lot_end, isl_end], -1.15, 0.08, 6.1, 7.2, rgba(pick(rng, &pal.glass)));
+    g.part(Metal).path_box(&[lot_end, isl_end], 0.0, 2.7, 7.2, 7.4, rgba(steel));
 }
 
 /// [r41-rail] The platform along the far track of a double line (`far`:
@@ -206,9 +266,13 @@ pub fn yard_layout(link: &nd_sim::RailLink, lot: &[Vec2]) -> YardLayout {
     // across the track, measured from the platform line.
     let lot_across = lot.iter().map(|p| (*p - pa).dot(out)).fold(f32::MIN, f32::max);
     let apron_w = (lot_across - 0.6 - apron_in).clamp(3.0, 9.0);
-    // [r41-rail] On a double line the far runway stands in the space
-    // between the two tracks (the far track's trains pass beyond it).
-    let far_off = if link.double { main - nd_sim::roads::TRACK_SPACING * 0.5 } else { main - 3.0 };
+    // [r41-rail] (second pass) On a double line freight trains stand on
+    // the yard's own loading track (siding 1, `RailLink::loading_track`),
+    // off the running lines: the far runway stands between it and the near
+    // main track, so the crane spans the sidings and the apron and the
+    // main line runs outside it. (It stood between the two main tracks,
+    // and the far track's trains stood beyond the crane's reach.)
+    let far_off = if link.double { main + nd_sim::rail::YARD_SIDING_SPACING * 0.5 } else { main - 3.0 };
     YardLayout { main, sidings, apron_in, apron_w, near_off: apron_in + apron_w - 0.6, far_off }
 }
 
@@ -255,24 +319,13 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let length = pa.distance(pb);
     let lot_world: Vec<Vec2> = c.lot_poly.iter().map(|p| f.to_world(p.x, p.y)).collect();
     let lay = yard_layout(link, &lot_world);
-    let main = lay.main;
     let sidings = lay.sidings;
-    // The points where a siding rejoins the main line are clamped to the
-    // lot's own extent along the track, so a yard does not lay rail through
-    // its neighbours: a short lot gets short, steep turnouts.
-    let (lot_lo, lot_hi) = c.lot_poly.iter().map(|p| (f.to_world(p.x, p.y) - pa).dot(along)).fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
-    let (lot_lo, lot_hi) = (lot_lo.min(-2.0), lot_hi.max(length + 2.0));
+    // [r41-rail] (second pass) Laid by the sim's own rule
+    // (`RailLink::yard_siding`: its turnouts kept to the lot's length, so a
+    // yard does not lay rail through its neighbours), which freight trains
+    // run through on a double line.
     for k in 1..=sidings {
-        let off = main + 4.6 * k as f32;
-        let reach = 26.0 + 8.0 * k as f32;
-        let s0 = (-reach).max(lot_lo);
-        let s1 = (length + reach).min(lot_hi);
-        let a0 = pa + along * s0 + out * main;
-        let a1 = pa + along * (s0 * 0.25) + out * (main + (off - main) * 0.55);
-        let b1 = pa + along * (length + (s1 - length) * 0.75) + out * (main + (off - main) * 0.55);
-        let b0 = pa + along * s1 + out * main;
-        let ctrl = [a0, a1, pa + out * off, pb + out * off, b1, b0];
-        let pts = nd_sim::plan::sample_curve(&ctrl);
+        let pts = link.yard_siding(k, &lot_world);
         railway_track(g, pal, &pts, 4.4);
     }
     let (apron_in, apron_w) = (lay.apron_in, lay.apron_w);

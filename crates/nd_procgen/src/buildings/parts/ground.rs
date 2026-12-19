@@ -131,12 +131,38 @@ pub fn railway_rails(g: &mut Geometry, pal: &Palette, pts: &[Vec2]) {
 /// [r41-rail] A double-track line: one ballast bed `bed_w` wide under two
 /// tracks `spacing` apart (center to center), each on its own ballast top.
 pub fn railway_double_track(g: &mut Geometry, pal: &Palette, pts: &[Vec2], bed_w: f32, spacing: f32) {
+    railway_double_track_bent(g, pal, pts, bed_w, spacing, &[]);
+}
+
+/// [r41-rail] (second pass) The same with tracks bent out round island
+/// platforms (`bends`, as the trains run them: `nd_sim::rail::bend_shift`),
+/// each on its own ballast top.
+pub fn railway_double_track_bent(g: &mut Geometry, pal: &Palette, pts: &[Vec2], bed_w: f32, spacing: f32, bends: &[nd_sim::rail::TrackBend]) {
     if pts.len() < 2 {
         return;
     }
-    g.part(Dirt).path_strip(pts, 0.0, bed_w, 0.04, rgba(mul(pal.gravel, 0.85)));
+    // Through a bend, points every few meters so the track eases round it.
+    let pts: Vec<Vec2> = if bends.is_empty() {
+        pts.to_vec()
+    } else {
+        let mut out = vec![pts[0]];
+        for w in pts.windows(2) {
+            let k = (w[0].distance(w[1]) / 3.0).ceil().max(1.0) as usize;
+            out.extend((1..=k).map(|j| w[0].lerp(w[1], j as f32 / k as f32)));
+        }
+        out
+    };
+    g.part(Dirt).path_strip(&pts, 0.0, bed_w, 0.04, rgba(mul(pal.gravel, 0.85)));
     for side in [-0.5f32, 0.5] {
-        let line = nd_sim::geom::offset_polyline(pts, side * spacing);
+        let plain = nd_sim::geom::offset_polyline(&pts, side * spacing);
+        let line: Vec<Vec2> = if bends.is_empty() {
+            plain
+        } else {
+            pts.iter().zip(&plain).map(|(c, p)| {
+                let out = (*p - *c).normalize_or_zero();
+                *p + out * nd_sim::rail::bend_shift(bends, *c, out)
+            }).collect()
+        };
         g.part(Dirt).path_strip(&line, 0.0, BALLAST_TOP, 0.1, rgba(pal.gravel));
         railway_rails(g, pal, &line);
     }
