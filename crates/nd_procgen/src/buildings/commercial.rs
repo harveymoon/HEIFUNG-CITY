@@ -4,7 +4,7 @@
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Lod, Surface::*};
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -49,11 +49,13 @@ pub fn shophouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         spec.boarded = 0.1 + 0.5 * c.wear;
         windows(g, c, rng, &sub, fh, floors - 1, fh, &spec);
         // Parapet detail varies per unit.
-        match rng.random_range(0..3) {
+        let top_kind = rng.random_range(0..3);
+        match top_kind {
             0 => sub.bx(g, f, Concrete, 0.0, h + 0.3, -0.2, Vec3::new(uw - 0.1, 0.6, 0.5), mul(col, 1.15)),
             1 => sub.bx(g, f, s, 0.0, h + 0.5, -0.3, Vec3::new(uw * 0.5, 1.0, 0.6), col),
             _ => cornice_face(g, c, &sub, h - 0.2, 0.4, 0.3, mul(col, 1.2)),
         }
+        shophouse_front(g, c, &sub, fh, h, floors, s, col, top_kind, &spec);
         if coin(rng, c.rules.vertical_sign_chance + 0.25) {
             vertical_sign(g, c, rng, &sub, uw * 0.4, fh + 0.5, (h - fh - 1.0).max(2.0));
         }
@@ -86,6 +88,7 @@ pub fn shophouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let mut spec = WindowSpec::from_ctx(c);
         spec.boarded = 0.3 + 0.4 * c.wear;
         windows(g, c, rng, &face, 0.0, 1, fh, &spec);
+        super::facade_kit::windows_depth(g, c, &face, 0.0, 1, fh, &spec, Some((Concrete, SILL_STONE)));
         grime(g, c, rng, &face, 0.0, fh, 2.0);
         downpipes(g, c, rng, &face, fh);
     }
@@ -93,6 +96,46 @@ pub fn shophouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if rng.random_bool(0.5) {
         stall(g, c, rng, &front, -front.len * 0.3, -2.5);
     }
+}
+
+/// [r41-shops] A shophouse unit's front over its shop, second pass: the
+/// openings set in (lintels on brick and render, the shadow in each), a
+/// string course over the shop, a sill course under the second floor's
+/// windows, the wall's grain and streaks, and brackets under the cornice
+/// where the top is a cornice (or a coping with a drip on a plain
+/// parapet). Hash picks only.
+#[allow(clippy::too_many_arguments)]
+fn shophouse_front(g: &mut Geometry, c: &Ctx, sub: &Face, fh: f32, h: f32, floors: i32, s: Surface, col: [f32; 3], top_kind: u32, spec: &WindowSpec) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let trim = mix(col, SILL_STONE, 0.6);
+    let lintel = match s {
+        Brick => Some((Stone, mix(col, SILL_STONE, 0.75))),
+        Plaster => Some((Plaster, mul(col, 1.1))),
+        _ => None,
+    };
+    fk::windows_depth(g, c, sub, fh, floors - 1, fh, spec, lintel);
+    let grain = match s {
+        Brick => fk::Grain::Brick,
+        Panel => fk::Grain::Panels(1.2, 0.9),
+        _ => fk::Grain::Render,
+    };
+    fk::wall_grain(g, c, sub, fh, h, col, grain);
+    g.lod(Lod::Mid, |g| {
+        sub.bx(g, f, Concrete, 0.0, fh + 0.12, 0.09, Vec3::new(sub.len - 0.12, 0.24, 0.2), trim);
+        if floors > 2 {
+            sub.bx(g, f, Concrete, 0.0, fh * 2.0 + 0.1, 0.05, Vec3::new(sub.len - 0.12, 0.14, 0.12), mul(trim, 0.95));
+        }
+        if top_kind == 2 && c.reach_out(sub) > 0.4 {
+            let n = ((sub.len - 0.6) / 0.8).floor().max(2.0) as i32;
+            for i in 0..=n {
+                let t = -sub.len * 0.5 + 0.3 + i as f32 * (sub.len - 0.6) / n as f32;
+                sub.bx(g, f, Concrete, t, h - 0.62, 0.13, Vec3::new(0.16, 0.44, 0.26), mul(col, 1.1));
+            }
+        } else if top_kind == 0 {
+            sub.bx(g, f, Concrete, 0.0, h + 0.64, -0.2, Vec3::new(sub.len - 0.02, 0.08, 0.62), mul(trim, 1.05));
+        }
+    });
 }
 
 fn cornice_face(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, h: f32, proud: f32, color: [f32; 3]) {
@@ -242,6 +285,37 @@ pub fn retail_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     if rng.random_bool(0.6) {
         vertical_sign(g, c, rng, &front, front.len * 0.42, fh + 1.0, (c.height() * 0.5).clamp(3.0, 12.0));
+    }
+    retail_dress(g, c, fh);
+}
+
+/// [r41-shops] The retail block, second pass: a fascia band with its
+/// cornice over the shops on every face, the concrete's panel joints and
+/// streaks, and on a four-sided block's top slab a crowning cornice on
+/// modillions with the roof drained down the back.
+fn retail_dress(g: &mut Geometry, c: &Ctx, fh: f32) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let stone = mul(c.palette.stone, 1.15 - 0.25 * c.wear);
+    let concrete = mul(c.palette.concrete.first().copied().unwrap_or(c.palette.stone), 1.0 - 0.3 * c.wear);
+    for face in c.faces(&c.poly).into_iter().filter(|x| x.len > 4.0) {
+        g.lod(Lod::Mid, |g| {
+            face.bx(g, f, Stone, 0.0, fh - 0.05, 0.16, Vec3::new(face.len + 0.2, 0.3, 0.32), stone);
+            face.bx(g, f, Stone, 0.0, fh + 0.16, 0.2, Vec3::new(face.len + 0.28, 0.12, 0.4), mul(stone, 0.92));
+        });
+        fk::wall_grain(g, c, &face, fh, (c.floors as f32 * fh).min(fh * 3.0), concrete, fk::Grain::Panels(3.2, fh));
+    }
+    // The top slab: its extent under the roof's edge (the fins on the
+    // front stand 0.6 m out of it).
+    let top = c.floors as f32 * fh;
+    if c.poly.len() == 4 && c.floors >= 2 {
+        if let Some((lo, hi)) = super::brand::extent(g, c, top - fh * 0.75, top - fh * 0.6) {
+            let r = [Vec2::new(lo.x, lo.y + 0.6), Vec2::new(hi.x, lo.y + 0.6), Vec2::new(hi.x, hi.y), Vec2::new(lo.x, hi.y)];
+            if c.all_inside(&r) && hi.x - lo.x > 6.0 && hi.y - lo.y > 6.0 {
+                fk::crown(g, c, &r, top + 0.5, 0.45, Concrete, mul(concrete, 1.08));
+                fk::roof_drains(g, c, &r, top, mul(c.palette.steel, 0.55));
+            }
+        }
     }
 }
 
@@ -414,6 +488,8 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let base = fit_inside(c, &scale_poly(&c.poly, 0.8));
     let total_twist = rng.random_range(0.6..1.6) * if rng.random_bool(0.5) { 1.0 } else { -1.0 };
     let taper = rng.random_range(0.55..0.85);
+    // [r41-shops] Dark bronze or silver mullions, by the seed.
+    let mullion = if nd_sim::hash::mix(c.seed, 0x7715) % 2 == 0 { [0.16, 0.14, 0.12] } else { [0.62, 0.64, 0.66] };
     let mut prev = base.clone();
     let mut y = podium_h;
     for k in 0..floors {
@@ -430,6 +506,8 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // twist) it slanted out of the glass at the corners (the gallery's
         // twist tower; the glass ledges the twist leaves are todo.md's).
         band(g, f, Panel, &offset_poly(&plate, -0.12), &offset_poly(&plate, -0.12), y + fh - 0.25, y + fh, mul(pick(rng, &pal.panel), 0.8));
+        // [r41-shops] The curtain wall's mullions on the twisted glass.
+        super::facade_kit::loft_grid(g, c, &prev, &plate, y, fh, 0, 1.5, mullion);
         if k % 2 == 0 {
             // Lit at mid-floor, on the facade where the glass is there.
             // [r21-detail] Laid on the twisted glass itself (gallery check:
@@ -450,14 +528,76 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     aviation_light(g, pal, f.at2(poly_center(&prev), top + 0.3), 0.4);
     band(g, f, Glow, &offset_poly(&prev, -0.05), &offset_poly(&prev, -0.05), y - 0.6, y, mul(c.style.window_color(0), 0.9));
     let front = c.front_face(&c.poly);
-    entrance(g, c, rng, &front, 0.0, 3.5, podium_h * 0.8);
+    // [r41-shops] The lobby takes the plain entrance's place (drawn into
+    // nothing, so the stream runs on as before).
+    entrance(&mut Geometry::default(), c, rng, &front, 0.0, 3.5, podium_h * 0.8);
     bollards(g, c, &front, 5, 1.6);
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 3.5, pal.lamp);
     }
+    twist_base(g, c, &front, podium_h);
+}
+
+/// [r41-shops] The twist tower's stone podium as built: a lobby in the
+/// middle of the front (a stone frame, double-height glass, revolving
+/// door, canopy), the stone in courses with a dark base and a cornice
+/// over it, shop glazing either side of the lobby, the podium roof's edge
+/// coped and drained; at the back a service door and its lamp.
+fn twist_base(g: &mut Geometry, c: &Ctx, front: &Face, podium_h: f32) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let stone = mul(c.palette.stone, 1.3);
+    let w = (front.len * 0.3).clamp(4.0, 9.0);
+    super::tower_kit::tower_lobby(g, c, front, 0.0, w, (podium_h - 1.0).max(3.2), mul(stone, 0.85), true);
+    for face in c.faces(&c.poly) {
+        fk::wall_grain(g, c, &face, 0.0, podium_h, stone, fk::Grain::Courses(0.6));
+    }
+    fk::crown(g, c, &c.poly, podium_h + 0.3, 0.35, Stone, mul(stone, 1.05));
+    fk::roof_drains(g, c, &c.poly, podium_h, mul(c.palette.steel, 0.6));
+    // The shops' glass either side of the lobby, framed in bronze.
+    let room = (front.len - w) * 0.5 - 1.6;
+    if room > 2.5 {
+        for s in [-1.0f32, 1.0] {
+            let t = s * (w * 0.5 + 0.9 + room * 0.5);
+            front.glaze(g, c, t, 1.75, crate::depth::PANE, room, 2.7, Pane::Lit(mul(c.palette.window_warm, 0.55)));
+            g.lod(Lod::Mid, |g| {
+                let n = (room / 1.8).round().max(1.0) as i32;
+                for k in 0..=n {
+                    let tt = t - room * 0.5 + k as f32 * room / n as f32;
+                    front.bx(g, f, Metal, tt, 1.75, 0.06, Vec3::new(0.09, 2.8, 0.12), [0.2, 0.16, 0.12]);
+                }
+                front.bx(g, f, Metal, t, 3.15, 0.06, Vec3::new(room + 0.1, 0.1, 0.12), [0.2, 0.16, 0.12]);
+            });
+        }
+    }
+    if let Some(back) = c.faces(&c.poly).into_iter().filter(|x| !x.is_front && x.len > 4.0).max_by(|a, b| a.len.total_cmp(&b.len)) {
+        g.lod(Lod::Mid, |g| back.decal(g, f, Metal, 0.0, 1.1, 0.03, 1.1, 2.2, mul(stone, 0.4)));
+        fk::wall_lamp(g, c, &back, 0.0, 2.6);
+    }
 }
 
 // ── cantilever mall ──────────────────────────────────────────────────────────
+
+/// [r41-shops] One of the cantilever mall's boxes as built: a glass box
+/// framed (mullions, transoms, corner posts), a panel box in its panels
+/// with the joints and streaks; each with a metal coping and a base band
+/// (the boxes' edges read from a few blocks).
+fn cantilever_box(g: &mut Geometry, c: &Ctx, plate: &[Vec2], y: f32, h: f32, s: Surface, col: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let frame = mul(c.palette.steel, 0.5);
+    for face in c.faces(plate) {
+        if s == Glass {
+            super::tower_kit::curtain_grid(g, c, &face, y, 1, h, 1.6, frame);
+        } else {
+            fk::wall_grain(g, c, &face, y, y + h, col, fk::Grain::Panels(1.5, (h / 3.0).max(1.2)));
+        }
+        g.lod(Lod::Mid, |g| {
+            face.bx(g, f, Metal, 0.0, y + h + 0.05, 0.06, Vec3::new(face.len + 0.14, 0.14, 0.14), mul(frame, 1.2));
+            face.bx(g, f, Metal, 0.0, y + 0.12, 0.04, Vec3::new(face.len + 0.1, 0.24, 0.1), frame);
+        });
+    }
+}
 
 pub fn cantilever_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
@@ -501,6 +641,7 @@ pub fn cantilever_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let col = pick(rng, &pal.panel);
         let s = if i % 2 == 0 { Panel } else { Glass };
         extrude(g, f, s, &plate, y, y + h, if s == Glass { pick(rng, &pal.glass) } else { col });
+        cantilever_box(g, c, &plate, y, h, s, col);
         if s == Glass {
             curtain_lights(g, c, rng, &plate, y, 1, h);
         } else {
