@@ -1650,6 +1650,11 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Panel).quad_facing(ba, -out, rgba(wall));
         let roof = [w3(c, Vec2::new(x0, lo.y), t0), w3(c, Vec2::new(x1, lo.y), t1), w3(c, Vec2::new(x1, hi.y), t1), w3(c, Vec2::new(x0, hi.y), t0)];
         g.part(Panel).quad_facing(roof, Vec3::Y, rgba(mul(wall, 0.95)));
+        // [r41-civic] Standing seams following the wave front to back
+        // (mid): the roof read as one white sheet from a few blocks.
+        let up = (roof[1] - roof[0]).cross(roof[3] - roof[0]).normalize_or_zero();
+        let up = if up.y < 0.0 { -up } else { up };
+        kit::roof_seams(g, c, [roof[0], roof[3], roof[2], roof[1]], up, 1.4, 0.09, mul(wall, 0.78), 0xA0A);
         // Tanks glowing behind the glass.
         let mid = Vec2::new((x0 + x1) * 0.5, lo.y - 0.08);
         if i % 2 == 0 && i > 0 && i + 1 < n {
