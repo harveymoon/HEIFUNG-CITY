@@ -113,14 +113,18 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
     let f = &c.frame;
     face.decal(g, f, Matte, t, y, FRAME, w + 0.16, h + 0.16, pt.steel);
     face.glaze(g, c, t, y, PANE, w, h, pane);
-    g.lod(Lod::Mid, |g| {
-        face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(pt.brick, 0.78));
-        super::hk::wall_box(g, c, Stone, face, t, y - h * 0.5 - 0.12, 0.0, Vec3::new(w + 0.3, 0.12, 0.14), pt.trim);
-    });
+    // [r41-districts] Set deep into the wall (a reveal that reads from a
+    // few blocks off) on a stone sill, under its soldier-course lintel.
+    // A gauged brick arch over the narrower openings, a soldier course over
+    // the wide ones.
+    let head = if w < 2.4 { Head::Arch(Brick, mul(pt.brick, 0.78)) } else { Head::None };
+    deep_window(g, c, face, t, y, w, h, 0.08, pt.steel, Some(pt.trim), head);
+    if w >= 2.4 {
+        g.lod(Lod::Mid, |g| face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(pt.brick, 0.78)));
+    }
     // [r41-districts] Soot and rain down from the sill's ends.
     sill_streaks(g, c, face, t, y - h * 0.5 - 0.18, w + 0.3, h * 0.6, nd_sim::hash::mix(face_key(c, face), (t * 10.0) as i64 as u64 ^ ((y * 10.0) as u64) << 24));
     g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.08, REVEAL, pt.steel);
         for i in 1..nu {
             let bt = t - w * 0.5 + w * i as f32 / nu as f32;
             face.decal(g, f, Matte, bt, y, BAR, 0.06, h, pt.steel);
@@ -434,6 +438,34 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             wall_lamp(g, c, &front, -dt * 0.2, 2.9);
         }
         grime(g, c, rng, &front, 0.0, h, 1.0 + 2.0 * c.wear);
+        // [r41-districts] A band of brick a shade darker at each floor
+        // (mid): the terrace's horizontal lines.
+        g.lod(Lod::Mid, |g| {
+            for k in 1..floors {
+                front.bx(g, f, Brick, 0.0, k as f32 * fh - 0.06, 0.03, Vec3::new(hw - 0.02, 0.16, 0.06), mul(tone, 0.72));
+            }
+        });
+        // [r41-districts] The back outrigger: a narrow wing a floor lower
+        // than the house, gabled to the yard, on the half away from the
+        // back window, with its own window each floor (a Victorian
+        // terrace's scullery and back bedroom).
+        let back_room = area.v1 - row.v1;
+        if back_room > 6.0 && hw > 4.0 {
+            let od = (back_room * 0.38).min(3.4);
+            let ow = (hw * 0.42).min(2.6);
+            let win_u = back.at(side * hw * 0.2, 0.0).x;
+            let at_u1 = win_u < hr.c().x;
+            let or = if at_u1 { R::new(hr.u1 - ow, hr.u1 - 0.02, row.v1, row.v1 + od) } else { R::new(hr.u0 + 0.02, hr.u0 + ow, row.v1, row.v1 + od) };
+            if poly_inside(c, &or.poly()) {
+                let oh = ((floors - 1).max(1)) as f32 * fh;
+                block(g, c, Brick, &or, 0.0, oh, mul(tone, 0.96));
+                pitched(g, c, &or, oh, (ow * 0.4).min(1.0), false, 0.15, pt.roof, mul(tone, 0.96));
+                let yard = if at_u1 { or.left() } else { or.right() };
+                for k in 0..(oh / fh).round() as i32 {
+                    steel_window(g, c, &yard, 0.0, k as f32 * fh + fh * 0.52, 0.8, fh * 0.42, 1, 2, light(c, rng), &pt);
+                }
+            }
+        }
     }
     cornice(g, c, &row.poly(), 0.3, 0.6, 0.05, Brick, pt.dark);
     pitched(g, c, &row, h, rise, true, 0.3, pt.roof, pt.brick);
