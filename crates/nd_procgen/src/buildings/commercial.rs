@@ -158,6 +158,23 @@ pub fn market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if ridge.len() >= 3 {
         extrude(g, f, Metal, &ridge, h + 0.35, h + 2.0, mul(steel, 0.9));
         extrude(g, f, Glow, &offset_poly(&ridge, -0.05), h + 0.8, h + 1.5, mul(pal.window_warm, 0.5));
+        // [r41-shops] (second pass) The clerestory's glazing bars and a
+        // sill and head rail (mid): a lantern of windows, not a lit strip;
+        // a fascia board round the deck's edge.
+        g.lod(Lod::Mid, |g| {
+            for face in c.faces(&ridge) {
+                let n = (face.len / 1.2).floor().max(1.0) as i32;
+                for i in 0..=n {
+                    face.bx(g, f, Metal, -face.len * 0.5 + i as f32 * face.len / n as f32, h + 1.15, 0.09, Vec3::new(0.08, 0.72, 0.1), mul(steel, 0.75));
+                }
+                for y in [h + 0.78, h + 1.52] {
+                    face.bx(g, f, Metal, 0.0, y, 0.1, Vec3::new(face.len, 0.08, 0.14), mul(steel, 0.75));
+                }
+            }
+            for face in c.faces(&offset_poly(poly, -0.4)) {
+                face.bx(g, f, Metal, 0.0, h + 0.2, 0.04, Vec3::new(face.len + 0.1, 0.42, 0.08), mul(steel, 0.85));
+            }
+        });
     }
     // [r41-shops] What a real market shed has over its stalls: standing
     // seams down the roof deck and two roof-light strips (the seams mid,
@@ -350,6 +367,9 @@ pub fn podium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for face in c.faces(&tower) {
         if face.len > 3.0 {
             band_windows(g, c, rng, &face, podium_h + 0.6, floors, fh);
+            // [r41-shops] (second pass) Mullions in the bands and their
+            // heads' shadow, the spandrels' panels (mid).
+            super::facade_kit::band_depth(g, c, &face, podium_h + 0.6, floors, fh, 1.5, mul(c.palette.steel, 0.5), Some(mul(c.palette.concrete.first().copied().unwrap_or(c.palette.stone), 0.9)));
             if shades && face.out.y < 0.3 && c.reach_out(&face) > 0.9 {
                 g.lod(Lod::Mid, |g| {
                     for k in 0..floors {

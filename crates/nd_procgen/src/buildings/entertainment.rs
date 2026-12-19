@@ -481,4 +481,49 @@ pub fn arena(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     bollards(g, c, &front, 8, -1.2);
+    arena_dress(g, c, &bowl, h, panel);
+}
+
+/// [r41-shops] The arena, second pass: the concourse's glass round the
+/// foot of the shell (lit after dark), its mullions, a joint up every
+/// facet's middle and a horizontal one at each panel course, the panels
+/// in two tones (mid), a canopy over each gate.
+fn arena_dress(g: &mut Geometry, c: &Ctx, bowl: &[Vec2], h: f32, panel: [f32; 3]) {
+    use crate::buildings::parts::LoftFacet;
+    let f = &c.frame;
+    let pal = c.palette;
+    let top = scale_poly(bowl, 1.12);
+    let sh = h * 0.7;
+    let glass_v = (4.2 / sh).min(0.3);
+    let from = g.part(Glow).positions.len();
+    for fi in 0..bowl.len() {
+        let facet = LoftFacet::new(bowl, &top, fi, 0.0, sh);
+        facet.pane(g.part(Glass), f, 0.02, 0.98, 0.0, glass_v, 0.03, rgba(mul(pal.glass_dark, 1.1)));
+        facet.pane(g.part(Glow), f, 0.06, 0.94, 0.02, glass_v - 0.03, 0.04, rgba(mul(pal.window_warm, 0.55)));
+    }
+    mark_glow(g, from, crate::buildings::NIGHT_MARK);
+    g.lod(Lod::Mid, |g| {
+        for fi in 0..bowl.len() {
+            let facet = LoftFacet::new(bowl, &top, fi, 0.0, sh);
+            if fi % 2 == 0 {
+                facet.pane(g.part(Panel), f, 0.03, 0.97, glass_v + 0.02, 0.48, 0.02, rgba(mul(panel, 0.9)));
+            }
+            g.part(Metal).beam(facet.at(f, 0.5, glass_v, 0.06), facet.at(f, 0.5, 1.0, 0.06), 0.12, rgba(mul(panel, 0.7)));
+            for v in [0.5f32, 0.75] {
+                g.part(Metal).beam(facet.at(f, 0.0, v, 0.05), facet.at(f, 1.0, v, 0.05), 0.1, rgba(mul(panel, 0.75)));
+            }
+            for u in [0.25f32, 0.5, 0.75] {
+                g.part(Metal).beam(facet.at(f, u, 0.0, 0.07), facet.at(f, u, glass_v, 0.07), 0.08, rgba(mul(pal.steel, 0.5)));
+            }
+            g.part(Metal).beam(facet.at(f, 0.0, glass_v, 0.08), facet.at(f, 1.0, glass_v, 0.08), 0.14, rgba(mul(pal.steel, 0.55)));
+        }
+    });
+    let center = poly_center(bowl);
+    let r = bowl[0].distance(center);
+    let gate = super::Face::new(center + Vec2::new(-r * 0.4, -r), center + Vec2::new(r * 0.4, -r), Vec2::new(0.0, -1.0));
+    g.lod(Lod::Mid, |g| {
+        for k in 0..3 {
+            gate.bx(g, f, Metal, (k as f32 - 1.0) * r * 0.25, 4.25, 0.9, Vec3::new(3.0, 0.16, 1.8), mul(pal.steel, 0.6));
+        }
+    });
 }

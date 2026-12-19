@@ -329,6 +329,8 @@ fn street_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i
             led_screen(g, c, rng, &front, t, y, (front.len * 0.35).min(9.0), (h - fh - 1.0).clamp(1.2, 4.0));
         }
         pane_row(g, c, rng, &front, fh, floors - 1, fh, 3.0, 1.4, fh * 0.45, false);
+        // [r41-shops] (second pass) Their heads' shadows and lintels (mid).
+        super::facade_kit::pane_row_depth(g, c, &front, fh, floors - 1, fh, 3.0, 1.4, fh * 0.45, Some((Concrete, mul(SPANDRELS[0], 1.2))));
         hanging_sign(g, c, rng, &front, -front.len * 0.42, fh + 1.6, 1.6, 2.4);
     } else {
         hanging_sign(g, c, rng, &front, -front.len * 0.42, fh + 0.4, 1.4, 0.8);
@@ -1068,6 +1070,17 @@ pub fn boutique_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) 
         let up = if fl >= 2 { 2 } else { 1 };
         if fl > up {
             pane_row(g, c, rng, &fr, up as f32 * fh, fl - up, fh, 2.4, 1.3, fh * 0.5, true);
+            // [r41-shops] (second pass) Set in, under stone lintels (mid);
+            // the render's grain over the shop.
+            let (lintel, grain) = match surf {
+                Stone => (Some((Stone, mul(col, 1.08))), Some(super::facade_kit::Grain::Courses(0.6))),
+                Panel => (None, Some(super::facade_kit::Grain::Panels(1.2, fh * 0.5))),
+                _ => (None, None),
+            };
+            super::facade_kit::pane_row_depth(g, c, &fr, up as f32 * fh, fl - up, fh, 2.4, 1.3, fh * 0.5, lintel);
+            if let Some(gr) = grain {
+                super::facade_kit::wall_grain(g, c, &fr, up as f32 * fh - 0.3, h - 0.2, col, gr);
+            }
         }
         cornice(g, c, &ur.poly(), h - 0.1, 0.22, 0.14, Concrete, mul(SPANDRELS[0], 1.2));
         g.lod(Lod::Mid, |g| roof_gear(g, c, rng, &ur.inset(0.6).poly(), h, 0.6));

@@ -163,6 +163,13 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         continue;
                     }
                     face.bx(g, f, Panel, t, y, depth * 0.5, Vec3::new(pod - 0.12, pod - 0.12, depth), col);
+                    // [r41-shops] (second pass) A hood over the porthole and
+                    // the pod's frame lip (mid): each pod reads as a box
+                    // with a window in it, not a tile.
+                    g.lod(Lod::Mid, |g| {
+                        face.bx(g, f, Panel, t, y + 0.78, depth + 0.12, Vec3::new(1.5, 0.1, 0.26), mul(col, 0.82));
+                        face.bx(g, f, Panel, t, y - pod * 0.5 + 0.1, depth + 0.03, Vec3::new(pod - 0.1, 0.1, 0.08), mul(col, 0.7));
+                    });
                     // The round window: a dark ring and a lit or dark pane.
                     face.decal(g, f, Matte, t, y, depth + 0.02, 1.3, 1.3, DARK);
                     if coin(rng, c.lit_chance()) {
@@ -613,6 +620,15 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // floors over the shops on a hash, so the stream above is as before.
     let mut wr = <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(nd_sim::hash::mix(c.seed, 0x4E0F));
     band_windows(g, c, &mut wr, &front, fh, floors - 1, fh);
+    // [r41-shops] (second pass) Every face's bands with their mullions and
+    // head shadows (mid), the render's grain.
+    for face in c.faces(&body) {
+        if face.len < 3.0 {
+            continue;
+        }
+        super::facade_kit::band_depth(g, c, &face, fh, floors - 1, fh, 1.5, CHARCOAL, None);
+        super::facade_kit::wall_grain(g, c, &face, 0.0, h, mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.7), super::facade_kit::Grain::Render);
+    }
     g.lod(Lod::Near, |g| {
         // Two steel straps behind each board, between it and the wall,
         // showing a hand's width above and below it.
