@@ -1162,6 +1162,17 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
   - `opening(face, t, y, w, h, border, lintel)`: one punched window. **Mid** has the head's shadow
     across the top of the glass, the shadow down one jamb (the same side all over a building), and
     an optional lintel standing 13 cm proud. **Near** has a rain streak under the sill now and then.
+    [fix pass 3] Openings 0.7 m and up both ways also get real geometry at **Mid** (`inset_frame`,
+    8 triangles): a dark head rail across the top of the glass and a jamb down the shaded side, each
+    a front quad plus the one return the street sees, standing 3 cm out from the glass inside the
+    reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
+    still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
+    of the glass at **Mid** (front and underside, 4 triangles a floor).
+  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
+    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
+    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
+    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
+    changes its spacing, margins or sizes.
   - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
     (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
     `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
