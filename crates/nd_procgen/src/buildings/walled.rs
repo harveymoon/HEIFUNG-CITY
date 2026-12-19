@@ -117,7 +117,7 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
-                wall_patches(g, c, &face, s, col, h, fh);
+                wall_patches(g, c, &face, s, col, h, fh, *floors, if alley_face { 2.2 } else { 1.6 });
                 if face.is_front {
                     g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.35));
                 }
@@ -299,8 +299,12 @@ fn cable_bundles(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face,
 /// [r41-homes] A fused block's face as years left it: the dirt up its foot
 /// (`Lod::Mid`), streaks down from the parapet, and patches where it was
 /// mended in other concrete and plaster, newer and paler or darker than the
-/// wall round them (`Lod::Near`). By hashes of the face.
-fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3], h: f32, fh: f32) {
+/// wall round them (`Lod::Near`). By hashes of the face. `floors` and
+/// `spacing` are the face's flats' windows (`hk::flat_windows` over the
+/// ground storey): the mends and the grain keep off their glass, and on
+/// the front the shop storey is left to the shops.
+#[allow(clippy::too_many_arguments)]
+fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3], h: f32, fh: f32, floors: i32, spacing: f32) {
     if face.len < 3.0 {
         return;
     }
@@ -310,6 +314,7 @@ fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3
     // [r41-homes] (third pass) The mends read from the street and a few
     // blocks off (mid detail, bigger, paler or darker by more): the pass
     // before left the block looking as it was.
+    let (slots, rows) = flat_grid(face, fh, floors - 1, fh, spacing);
     let n = (face.len / 4.0 * (0.8 + c.wear)).round() as u64;
     g.lod(Lod::Mid, |g| {
         for k in 0..n {
@@ -324,12 +329,17 @@ fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3
                 1 => mix(col, [0.12, 0.11, 0.1], 0.5),
                 _ => mix(col, [0.55, 0.42, 0.3], 0.4),
             };
-            face.decal(g, f, s, t, y + ph * 0.5, 0.011, w, ph, mend);
+            // [r41-homes] (fifth pass) Round the windows, never over the
+            // glass.
+            for (tt, yy, ww, hh2) in clear_of_windows(t - w * 0.5, t + w * 0.5, y, y + ph, &slots, &rows, 0.1) {
+                face.decal(g, f, s, tt, yy, 0.011, ww, hh2, mend);
+            }
         }
     });
     // The wall's own grain: render repairs and fade, or the panels.
     let grain = if s.base() == Plaster { Grain::Render } else { Grain::Panels { w: 3.0 } };
-    wall_grain(g, c, face, s, col, 0.0, h, fh, grain, &[], &[]);
+    let y0 = if face.is_front { fh } else { 0.0 };
+    wall_grain(g, c, face, s, col, y0, h, fh, grain, &slots, &rows);
 }
 
 /// [r41-homes] (fourth pass) The lot-local spots (one per 0.5 m cell) of

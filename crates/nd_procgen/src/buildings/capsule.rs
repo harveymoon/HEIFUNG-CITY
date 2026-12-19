@@ -1622,20 +1622,28 @@ fn core_doors(g: &mut Geometry, c: &Ctx, p: Vec2, rc: f32, y0: f32, y1: f32, sal
     let a0 = spot01(c, 0xC0DE, p, salt) * TAU;
     let frame = mul(RIM, 0.7);
     let lit = c.lit_chance();
-    g.lod(Lod::Mid, |g| {
-        for i in 0..n {
+    // [r41-homes] (fifth pass) The doors' spots, then the lit panes in the
+    // base mesh (a lit opening shows from any distance) and the dark glass
+    // and frames in `Lod::Mid`.
+    let doors: Vec<(super::Face, f32, bool)> = (0..n)
+        .filter_map(|i| {
             let od = on_drum(p, rc, a0 + i as f32 / n as f32 * TAU);
             let w = (od.room * 2.0 - 0.12).min(1.4);
-            if w < 0.7 {
-                continue;
-            }
-            let face = super::Face::new(od.at - od.along * (w * 0.5), od.at + od.along * (w * 0.5), od.out);
-            let pane = if spot01(c, 0xC0DF, od.at, salt) < lit * 0.6 { mul(c.palette.window_warm, 0.8) } else { c.palette.glass_dark };
-            let sf = if pane == c.palette.glass_dark { Glass } else { Glow };
+            (w >= 0.7).then(|| (super::Face::new(od.at - od.along * (w * 0.5), od.at + od.along * (w * 0.5), od.out), w, spot01(c, 0xC0DF, od.at, salt) < lit * 0.6))
+        })
+        .collect();
+    for (face, w, on) in &doors {
+        if *on {
             let from = g.get(Glow).colors.len();
-            face.decal(g, f, sf, 0.0, y0 + h * 0.5, 0.012, w - 0.1, h - 0.1, pane);
-            if sf == Glow {
-                mark_glow(g, from, NIGHT_MARK);
+            face.decal(g, f, Glow, 0.0, y0 + h * 0.5, 0.012, w - 0.1, h - 0.1, mul(c.palette.window_warm, 0.8));
+            mark_glow(g, from, NIGHT_MARK);
+        }
+    }
+    g.lod(Lod::Mid, |g| {
+        for (face, w, on) in &doors {
+            let w = *w;
+            if !on {
+                face.decal(g, f, Glass, 0.0, y0 + h * 0.5, 0.012, w - 0.1, h - 0.1, c.palette.glass_dark);
             }
             face.decal(g, f, Matte, 0.0, y0 + h - 0.04, 0.016, w, 0.08, frame);
             face.decal(g, f, Matte, -w * 0.5 + 0.04, y0 + h * 0.5, 0.016, 0.08, h, frame);

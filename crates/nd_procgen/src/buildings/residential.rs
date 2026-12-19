@@ -264,7 +264,10 @@ fn brutalist_block_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumenta
                 // [r41-homes] (third pass) The strips' mullions and head
                 // shadow, the precast panels' joints and tones.
                 band_dress(g, c, &face, y0 + start, fl, fh, mul(c.style.trim_color, 0.7));
-                wall_grain(g, c, &face, Concrete, concrete, y0 + start, y0 + h, fh, Grain::Panels { w: 3.6 }, &[], &[]);
+                // [r41-homes] (fifth pass) The panels between the strips,
+                // never over their glass (`band_windows`' strips).
+                let strips: Vec<(f32, f32)> = (0..fl).map(|k| y0 + start + k as f32 * fh + fh * 0.55).map(|y| (y - fh * 0.23, y + fh * 0.23)).collect();
+                wall_grain(g, c, &face, Concrete, concrete, y0 + start, y0 + h, fh, Grain::Panels { w: 3.6 }, &[(0.0, face.len * 0.92)], &strips);
             }
         }
     }

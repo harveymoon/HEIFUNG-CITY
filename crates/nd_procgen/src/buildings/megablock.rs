@@ -380,7 +380,9 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
             // wall's grain (render or panels), from a few blocks off.
             flat_depth(g, c, &face, y, run, fh, 1.9, wall);
             let grain = if surf == WornPlaster { Grain::Render } else { Grain::Panels { w: 3.3 } };
-            wall_grain(g, c, &face, surf, wall, y, y + h, fh, grain, &[], &[]);
+            // [r41-homes] (fifth pass) Off the glass: the flats' windows.
+            let (slots, rows) = flat_grid(&face, y, run, fh, 1.9);
+            wall_grain(g, c, &face, surf, wall, y, y + h, fh, grain, &slots, &rows);
             // [r41-homes] Rain off the slab edge or parapet over the
             // section streaks its top floors.
             coping_streaks(g, c, &face, surf, wall, y + h, (y + h - fh * 3.0).max(y));
