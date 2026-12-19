@@ -110,6 +110,9 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // lot's deep middle; on a scrap of a lot only the pylon shows.
     let anchor = interior_anchor(&c.lot_poly);
     let tries = [(at, turn, len), (at, turn, 4.0), (at, turn + PI * 0.5, 4.0), (anchor, turn, 4.0), (anchor, turn + PI * 0.5, 4.0), (anchor, turn, 3.0)];
+    let mut taken: Vec<Vec2> = Vec::new();
+    let pylon = clamp_into(&c.poly, Vec2::new(lo.x + w * 0.2, lo.y + 1.2));
+    let lamp = clamp_into(&c.poly, Vec2::new(hi.x - 1.0, lo.y + 1.0));
     if let Some(&(p, t, l)) = tries.iter().find(|(p, t, l)| kiosk_fits(c, *p, *t, *l)) {
         kiosk(g, f, p, t, l, pal);
         // [r41-civic] Yellow tactile paving across the head of the stairs
@@ -117,15 +120,14 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (sin, cos) = t.sin_cos();
         let h = p + Vec2::new(0.45 * sin, -0.45 * cos);
         g.lod(Lod::Near, |g| f.flat(g, Matte, h.x, 0.047, h.y, 2.9, 0.4, t, [0.7, 0.55, 0.08]));
-        let _ = l;
+        taken = entrance_works(g, c, p, t, l, &[pylon, lamp, pylon + Vec2::new(1.6, 0.3)]);
     }
     // The pylon by the kerb: the M that says "metro" from down the street.
-    let pylon = clamp_into(&c.poly, Vec2::new(lo.x + w * 0.2, lo.y + 1.2));
     metro_pylon(g, f, pylon, 5.6, pal);
     // Benches, a bin and trees where there is room.
     for s in [-1.0f32, 1.0] {
         let p = clamp_into(&c.poly, at + Vec2::new(s * (w * 0.32).max(2.5), 0.5));
-        if c.inside_local(p) && p.distance(at) > 2.4 {
+        if c.inside_local(p) && p.distance(at) > 2.4 && taken.iter().all(|q| q.distance(p) > 2.6) {
             let wp = f.to_world(p.x, p.y);
             bench_world(g, wp, f.yaw() + PI * 0.5, pal.wood, CHARCOAL);
         }
@@ -134,19 +136,19 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if d > 12.0 && c.inside_local(back) {
         for k in 0..3 {
             let p = back + Vec2::new((k as f32 - 1.0) * (w * 0.3), 0.0);
-            if c.inside_local(p) && p.distance(at) > 4.0 {
+            if c.inside_local(p) && p.distance(at) > 4.0 && taken.iter().all(|q| q.distance(p) > 3.0) {
                 tree_in(g, f, pal, p, 5.0 + rng.random_range(0.0..2.0), 1.8, pal.foliage);
             }
         }
     }
     // [bike-parking] The bike racks are the city's (`render/bike_racks.rs`,
     // live, with the bikes the sim parks there), not drawn into the mesh.
-    lamp_post(g, f, clamp_into(&c.poly, Vec2::new(hi.x - 1.0, lo.y + 1.0)), 5.0, pal.lamp);
+    lamp_post(g, f, lamp, 5.0, pal.lamp);
     // [r41-civic] The street grain: a lit network map on its stand beside
     // the pylon (its frame mid), a bin by each bench, bollards along the
     // curb, worn and patched paving slabs (near).
     let map = clamp_into(&c.poly, pylon + Vec2::new(1.6, 0.3));
-    if c.inside_local(map) && map.distance(at) > 2.2 {
+    if c.inside_local(map) && map.distance(at) > 2.2 && taken.iter().all(|q| q.distance(map) > 2.4) {
         f.bx(g, Metal, map.x, 1.15, map.y, Vec3::new(1.3, 2.3, 0.14), mul(CHARCOAL, 1.4));
         for side in [-1.0f32, 1.0] {
             f.bx(g, Glow, map.x, 1.3, map.y + side * 0.081, Vec3::new(1.1, 1.5, 0.01), mul([0.75, 0.78, 0.8], 0.55));
@@ -155,7 +157,7 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     for s in [-1.0f32, 1.0] {
         let p = clamp_into(&c.poly, at + Vec2::new(s * (w * 0.32).max(2.5) + s * 1.3, 0.5));
-        if c.inside_local(p) && p.distance(at) > 2.4 {
+        if c.inside_local(p) && p.distance(at) > 2.4 && taken.iter().all(|q| q.distance(p) > 2.2) {
             crate::props::bin(g, f.to_world(p.x, p.y), mul(CHARCOAL, 1.5));
         }
     }
@@ -177,6 +179,101 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     });
+}
+
+/// [r41-civic] What a real metro entrance has round its stairwell, so it
+/// reads as built from a few blocks (it was a glass canopy on a flat
+/// plaza): granite cheek walls under the balustrades with their copings
+/// (mid), a dark granite border round the well's head (mid), deep steel
+/// fascias along the canopy (mid), the station's name lit on a panel under
+/// the canopy's front, and beside the stairs a glass lift with its steel
+/// frame or a vent shaft with its louvers (hashed: both where they fit,
+/// one where one does), so two entrances are not alike.
+/// Returns where the lift and the vent stand (lot-local; 2.2 m clear round
+/// each), so the benches and bins keep out of them.
+fn entrance_works(g: &mut Geometry, c: &Ctx, at: Vec2, turn: f32, len: f32, avoid: &[Vec2]) -> Vec<Vec2> {
+    let mut taken = Vec::new();
+    let f = &c.frame;
+    let pal = c.palette;
+    let (sin, cos) = turn.sin_cos();
+    let rot = |u: f32, v: f32| at + Vec2::new(u * cos - v * sin, u * sin + v * cos);
+    let granite = mix(pal.stone, [0.33, 0.33, 0.35], 0.6);
+    let coping = mul(granite, 1.3);
+    g.lod(Lod::Mid, |g| {
+        // Cheek walls outside the glass, the back wall across the end.
+        for s in [-1.0f32, 1.0] {
+            let m = rot(s * 1.72, len * 0.5);
+            f.bx_yaw(g, Stone, m.x, 0.4, m.y, Vec3::new(0.36, 0.8, len + 0.08), granite, turn);
+            f.bx_yaw(g, Stone, m.x, 0.84, m.y, Vec3::new(0.46, 0.08, len + 0.18), coping, turn);
+        }
+        let b = rot(0.0, len + 0.22);
+        f.bx_yaw(g, Stone, b.x, 0.4, b.y, Vec3::new(3.8, 0.8, 0.36), granite, turn);
+        f.bx_yaw(g, Stone, b.x, 0.84, b.y, Vec3::new(3.9, 0.08, 0.46), coping, turn);
+        // The well head's border, a step of dark granite slabs.
+        let hd = rot(0.0, -0.55);
+        f.flat(g, Stone, hd.x, 0.052, hd.y, 4.4, 0.7, turn, mul(granite, 0.85));
+        // The canopy's fascias, 30 cm deep under the arch's springing.
+        for s in [-1.0f32, 1.0] {
+            let m = rot(s * 1.85, len * 0.5);
+            f.bx_yaw(g, Metal, m.x, 2.45, m.y, Vec3::new(0.12, 0.3, len), mul(pal.steel, 0.55), turn);
+        }
+    });
+    // The station's name under the canopy's front, lit.
+    const NAMES: [&str; 8] = ["CENTRAL", "MARKET ST", "HARBOR", "CIVIC CTR", "UNION SQ", "5TH AVE", "RIVERSIDE", "CANAL ST"];
+    let name = NAMES[(ck::h01(c, 0x3E0) * NAMES.len() as f32) as usize % NAMES.len()];
+    let front = Face::new(rot(-1.85, -0.1), rot(1.85, -0.1), Vec2::new(sin, -cos));
+    front.bx(g, f, Metal, 0.0, 2.42, -0.05, Vec3::new(3.7, 0.36, 0.1), DARK);
+    ck::lettering(g, c, &front, 0.0, 2.42, 0.01, (name.len() as f32 * 0.3).min(3.3), 0.24, name, [1.6, 1.6, 1.55], true);
+    // Beside the stairs: a lift and a vent shaft, on either side.
+    let lift_side = if ck::h01(c, 0x3E1) < 0.5 { -1.0f32 } else { 1.0 };
+    let want_vent = ck::h01(c, 0x3E2) < 0.65;
+    let free = |p: Vec2, r: f32| c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > r && avoid.iter().all(|q| q.distance(p) > r + 0.8);
+    let lift = rot(lift_side * 3.4, len * 0.45);
+    let mut built = false;
+    if free(lift, 1.8) {
+        built = true;
+        taken.push(lift);
+        let glass = mul(pick_glass(pal), 1.15);
+        f.bx_yaw(g, Glass, lift.x, 1.7, lift.y, Vec3::new(2.0, 3.4, 2.0), glass, turn);
+        f.bx_yaw(g, Metal, lift.x, 3.5, lift.y, Vec3::new(2.3, 0.24, 2.3), mul(pal.steel, 0.6), turn);
+        g.lod(Lod::Mid, |g| {
+            for (u, v) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let q = rot(lift_side * 3.4 + u * 1.0, len * 0.45 + v * 1.0);
+                f.bx_yaw(g, Metal, q.x, 1.7, q.y, Vec3::new(0.14, 3.4, 0.14), mul(pal.steel, 0.7), turn);
+            }
+            for y in [0.12f32, 1.15] {
+                f.bx_yaw(g, Metal, lift.x, y, lift.y, Vec3::new(2.06, 0.08, 2.06), mul(pal.steel, 0.7), turn);
+            }
+        });
+        // The lift's doors face the street; its call light.
+        let lf = Face::new(rot(lift_side * 3.4 - 0.6, len * 0.45 - 1.0), rot(lift_side * 3.4 + 0.6, len * 0.45 - 1.0), Vec2::new(sin, -cos));
+        lf.decal(g, f, Metal, 0.0, 1.1, 0.02, 1.0, 2.1, mul(pal.steel, 0.9));
+        lf.decal(g, f, Glow, 0.75, 1.2, 0.03, 0.12, 0.2, mul(METRO_CYAN, 0.6));
+    }
+    let vent = rot(-lift_side * 3.6, len * 0.55);
+    if (want_vent || !built) && free(vent, 1.4) {
+        let conc = mul(pal.concrete(0), 0.9);
+        taken.push(vent);
+        f.bx_yaw(g, Concrete, vent.x, 0.7, vent.y, Vec3::new(1.6, 1.4, 3.2), conc, turn);
+        f.bx_yaw(g, Concrete, vent.x, 1.45, vent.y, Vec3::new(1.75, 0.1, 3.35), mul(conc, 1.1), turn);
+        g.lod(Lod::Mid, |g| {
+            // Grilles on both long sides, rust under them (near).
+            for s in [-1.0f32, 1.0] {
+                let q = rot(-lift_side * 3.6 + s * 0.81, len * 0.55);
+                f.bx_yaw(g, Metal, q.x, 0.8, q.y, Vec3::new(0.04, 0.9, 2.7), mul(CHARCOAL, 1.3), turn);
+            }
+        });
+        g.lod(Lod::Near, |g| {
+            for s in [-1.0f32, 1.0] {
+                let vf = Face::new(rot(-lift_side * 3.6 + s * 0.8, len * 0.55 - 1.6), rot(-lift_side * 3.6 + s * 0.8, len * 0.55 + 1.6), rot_dir(turn) * s);
+                for k in 0..7 {
+                    vf.decal(g, f, Metal, 0.0, 0.42 + k as f32 * 0.12, 0.03, 2.6, 0.035, mul(pal.steel, 0.45));
+                }
+                ck::soft_streak(g, f, &vf, Concrete, 0.0, 0.34, 0.3, 2.4, 0.012, mix(conc, [0.4, 0.24, 0.14], 0.5), conc);
+            }
+        });
+    }
+    taken
 }
 
 /// The stairwell down to the platform: a dark slot with steps, glass

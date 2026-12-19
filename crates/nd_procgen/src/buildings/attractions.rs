@@ -335,6 +335,18 @@ fn gate_arch(g: &mut Geometry, at: Vec2, along: Vec2, span: f32, h: f32, pillar:
         let p = at + side * (span * 0.5) * s;
         g.part(Stone).boxed(Vec3::new(p.x, h * 0.5, p.y), Vec3::new(1.1, h, 1.1), side.to_angle(), rgba(pillar));
         g.part(Glow).boxed(Vec3::new(p.x, h + 0.25, p.y), Vec3::new(1.2, 0.2, 1.2), side.to_angle(), rgba(neon));
+        // [r41-civic] The pylon in stone courses over a plinth, under a
+        // capping (mid): it read as a painted post.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            g.part(Stone).boxed(Vec3::new(p.x, 0.4, p.y), Vec3::new(1.45, 0.8, 1.45), side.to_angle(), rgba(mul(pillar, 0.88)));
+            g.part(Stone).boxed(Vec3::new(p.x, 0.86, p.y), Vec3::new(1.38, 0.12, 1.38), side.to_angle(), rgba(mul(pillar, 1.05)));
+            g.part(Stone).boxed(Vec3::new(p.x, h + 0.08, p.y), Vec3::new(1.32, 0.16, 1.32), side.to_angle(), rgba(mul(pillar, 1.06)));
+            let mut y = 1.5;
+            while y < h - 0.4 {
+                g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(1.126, 0.04, 1.126), side.to_angle(), rgba(mul(pillar, 0.6)));
+                y += 0.65;
+            }
+        });
     }
     let yaw = side.to_angle();
     g.part(Matte).boxed(Vec3::new(at.x, h - 0.6, at.y), Vec3::new(span + 1.2, 1.4, 0.5), yaw, rgba(DARK));
@@ -790,7 +802,6 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// string lights along it, and on the head a ferris wheel, a coaster, a
 /// carousel and an arcade, all neon after dark.
 pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
-    let f = &c.frame;
     let pal = c.palette;
     forecourt(g, c, mul(pal.paving, 1.0));
     // The way down to the deck: boards from the street to the shore.
@@ -808,8 +819,7 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for s in [-1.0f32, 1.0] {
         let p = gate.at(s * 9.0, -6.0);
         if fits(c, p, 1.6, 0.3) {
-            f.bx(g, Panel, p.x, 1.3, p.y, Vec3::new(2.4, 2.6, 2.0), pal.awning(if s < 0.0 { 0 } else { 2 }));
-            f.bx(g, Glow, p.x, 2.9, p.y, Vec3::new(2.6, 0.4, 2.2), NEON_CYAN);
+            ticket_booth(g, c, &gate, p, pal.awning(if s < 0.0 { 0 } else { 2 }));
         }
     }
     front_lamps(g, c, 5);
@@ -824,6 +834,35 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             crate::props::stanchions(g, wv(c, a), wv(c, b), [0.6, 0.1, 0.3]);
         }
     }
+}
+
+/// [r41-civic] A seaside ticket booth at `p` facing the street (`gate`'s
+/// way out): boarded walls in its color with the boards' lines (mid), the
+/// ticket window set deep in a white surround over a counter shelf, a
+/// cornice and the lit band on top, a ticket price board by the window.
+fn ticket_booth(g: &mut Geometry, c: &Ctx, gate: &Face, p: Vec2, color: [f32; 3]) {
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let bf = Face::new(p - gate.tangent * 1.2 + gate.out * 1.0, p + gate.tangent * 1.2 + gate.out * 1.0, gate.out);
+    bf.bx(g, f, Wood, 0.0, 1.3, -1.0, Vec3::new(2.4, 2.6, 2.0), color);
+    bf.bx(g, f, Wood, 0.0, 2.72, -1.0, Vec3::new(2.7, 0.24, 2.3), [0.9, 0.9, 0.86]);
+    bf.bx(g, f, Glow, 0.0, 2.98, -1.0, Vec3::new(2.6, 0.28, 2.2), NEON_CYAN);
+    let white = [0.9, 0.9, 0.86];
+    bf.glaze(g, c, 0.0, 1.55, crate::depth::PANE, 1.4, 0.9, Pane::Lit(mul(WARM, 0.5)));
+    kit::deep_opening(g, c, &bf, 0.0, 1.55, 1.4, 0.9, 0.14, white, kit::Wall::new(Plaster, white), false);
+    g.lod(Lod::Mid, |g| {
+        // The boards: dark lines every 15 cm on the front and its plinth.
+        let mut y = 0.25;
+        while y < 2.55 {
+            if !(0.95..2.15).contains(&y) {
+                bf.decal(g, f, Matte, 0.0, y, 0.012, 2.36, 0.025, mul(color, 0.6));
+            }
+            y += 0.15;
+        }
+        bf.bx(g, f, Wood, 0.0, 0.12, -1.0, Vec3::new(2.5, 0.24, 2.1), mul(color, 0.55));
+        // The price board by the window.
+        bf.bx(g, f, Wood, 0.95, 1.6, 0.03, Vec3::new(0.36, 0.6, 0.04), [0.08, 0.08, 0.09]);
+    });
 }
 
 /// The deck on piles, its rails and lamps, the stands and the rides.
@@ -910,6 +949,32 @@ fn pier_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, deck: &nd_sim::attra
     g.part(Panel).boxed(Vec3::new(arc_c.x, y + 3.2, arc_c.y), Vec3::new(deck.head * 0.42, 6.4, 7.0), yaw, rgba(mul(pal.panel(2), 0.8)));
     g.part(Glow).boxed(Vec3::new(arc_c.x, y + 1.6, arc_c.y) - Vec3::new(sea.x, 0.0, sea.y) * 3.52, Vec3::new(deck.head * 0.36, 2.4, 0.04), yaw, rgba(mul(WARM, 0.7)));
     g.part(Glow).boxed(Vec3::new(arc_c.x, y + 5.1, arc_c.y) - Vec3::new(sea.x, 0.0, sea.y) * 3.55, Vec3::new(deck.head * 0.32, 1.2, 0.05), yaw, rgba(NEON_PINK));
+    // [r41-civic] The arcade's front as a seaside hall's: pilasters
+    // standing proud either side of the lit doors, the doors' deep head and
+    // jambs, a cornice, the boards' lines on its sides (mid).
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let fr = arc_c - sea * 3.5;
+        let wall = mul(pal.panel(2), 0.8);
+        let trim = [0.88, 0.88, 0.84];
+        let open = deck.head * 0.18;
+        for sgn in [-1.0f32, 1.0] {
+            for k in [0.0f32, 1.0] {
+                let q = fr + side * sgn * (open + 0.25 + k * (deck.head * 0.21 - open - 0.4)) - sea * 0.12;
+                g.part(Wood).boxed(Vec3::new(q.x, y + 3.2, q.y), Vec3::new(0.5, 6.4, 0.3), yaw, rgba(trim));
+            }
+        }
+        let head = fr - sea * 0.15;
+        g.part(Wood).boxed(Vec3::new(head.x, y + 2.95, head.y), Vec3::new(open * 2.0 + 0.4, 0.3, 0.36), yaw, rgba(trim));
+        g.part(Wood).boxed(Vec3::new(head.x, y + 6.1, head.y), Vec3::new(deck.head * 0.43 + 0.3, 0.35, 0.5), yaw, rgba(trim));
+        for sgn in [-1.0f32, 1.0] {
+            let sd = arc_c + side * sgn * (deck.head * 0.21 + 0.012);
+            let mut yy = y + 0.3;
+            while yy < y + 6.0 {
+                g.part(Matte).boxed(Vec3::new(sd.x, yy, sd.y), Vec3::new(0.01, 0.03, 6.9), yaw, rgba(mul(wall, 0.6)));
+                yy += 0.3;
+            }
+        }
+    });
     // A lit cornice round the arcade's roof.
     for s in [-1.0f32, 1.0] {
         let e = arc_c + sea * 3.55 * s;
@@ -1488,6 +1553,7 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Panel).quad_facing(q, c.frame.dir3(Vec2::X * sgn), rgba(wall));
     }
     let front = Face::from_edge(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, lo.y));
+    aquarium_walls(g, c, &front, lo, hi, n, &top, &x, wall);
     entrance(g, c, rng, &front, 0.0, (6.0f32).min(front.len * 0.5), 4.0);
     marquee(g, c, rng, &front, 0.0, 5.2, ((hi.x - lo.x) * 0.35).min(14.0), 1.0, NEON_CYAN);
     // A shark over the door.
@@ -1547,6 +1613,85 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // glass at the doors.
     visitor_grain(g, c, None, Some(front.at(0.0, 3.0)), "AQUARIUM", NEON_CYAN, 0xA7E);
     queue_lines(g, c, &front, -(front.len * 0.25).min(8.0), 2.6, 6.0, [0.05, 0.25, 0.45]);
+}
+
+/// [r41-civic] The aquarium's walls as built (a glass sheet and flat white
+/// boards before): the curtain wall's mullions and transoms standing proud
+/// of the glass (stopped round the tanks), each tank's window set in a
+/// deep cast concrete surround with its sill, a cast plinth along the
+/// glass; the back and end walls in cladding panels with their seams over
+/// a concrete base course, a coping along the wave's back edge (all mid).
+#[allow(clippy::too_many_arguments)]
+fn aquarium_walls(g: &mut Geometry, c: &Ctx, front: &Face, lo: Vec2, hi: Vec2, n: usize, top: &dyn Fn(usize) -> f32, x: &dyn Fn(usize) -> f32, wall: [f32; 3]) {
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let pal = c.palette;
+    let conc = mul(pal.concrete(0), 1.05);
+    let cx = (lo.x + hi.x) * 0.5;
+    let tank = |i: usize| i % 2 == 0 && i > 0 && i + 1 < n;
+    let steel = mul(pal.steel, 0.75);
+    // The tanks' surrounds (the glow is 8 cm out of the glass).
+    for i in 0..n {
+        if !tank(i) {
+            continue;
+        }
+        let (x0, x1) = (x(i), x(i + 1));
+        let tmin = top(i).min(top(i + 1));
+        let (w, h) = ((x1 - x0) * 1.6, tmin * 0.6);
+        kit::deep_opening(g, c, front, (x0 + x1) * 0.5 - cx, tmin * 0.42, w, h, 0.4, conc, kit::Wall::new(Concrete, conc), false);
+    }
+    g.lod(Lod::Mid, |g| {
+        // Mullions at each bay, clear of the tanks' surrounds.
+        for k in 0..=n {
+            let xt = x(k) - cx;
+            let tk = top(k);
+            let by_tank = (k >= 1 && tank(k - 1)) || tank(k);
+            let y0 = if by_tank { let i = if tank(k) { k } else { k - 1 }; top(i).min(top(i + 1)) * 0.72 + 0.6 } else { 0.6 };
+            if tk - y0 > 0.5 {
+                front.bx(g, f, Metal, xt, (y0 + tk) * 0.5, 0.08, Vec3::new(0.16, tk - y0, 0.16), steel);
+            }
+        }
+        // Transoms every 3.2 m where the bay is not a tank's.
+        for i in 0..n {
+            let (x0, x1) = (x(i), x(i + 1));
+            let tmin = top(i).min(top(i + 1));
+            let mut y = 3.2;
+            while y < tmin - 0.4 {
+                let blocked = (tank(i) || (i >= 1 && tank(i - 1)) || tank(i + 1)) && y < tmin * 0.75 + 0.5;
+                if !blocked {
+                    front.bx(g, f, Metal, (x0 + x1) * 0.5 - cx, y, 0.07, Vec3::new(x1 - x0, 0.1, 0.14), steel);
+                }
+                y += 3.2;
+            }
+        }
+        // The cast plinth along the glass.
+        front.bx(g, f, Concrete, 0.0, 0.3, 0.12, Vec3::new(front.len + 0.2, 0.6, 0.3), mul(conc, 0.95));
+    });
+    // The back and the ends: cladding panels over a base course.
+    let back = Face::new(Vec2::new(lo.x, hi.y), Vec2::new(hi.x, hi.y), Vec2::new(0.0, 1.0));
+    let ymin = (0..=n).map(top).fold(f32::MAX, f32::min);
+    let clad = kit::Wall::new(Panel, wall);
+    kit::wall_finish(g, c, &back, 0.0, ymin, 4.0, clad, 0xA71);
+    for (k, (xe, sgn)) in [(lo.x, -1.0f32), (hi.x, 1.0)].into_iter().enumerate() {
+        let end = Face::new(Vec2::new(xe, lo.y), Vec2::new(xe, hi.y), Vec2::new(sgn, 0.0));
+        let i = if sgn < 0.0 { 0 } else { n };
+        kit::wall_finish(g, c, &end, 0.0, top(i), 4.0, clad, 0xA72 ^ k as u64);
+        g.lod(Lod::Mid, |g| end.bx(g, f, Concrete, 0.0, 0.45, 0.06, Vec3::new(end.len + 0.1, 0.9, 0.14), conc));
+    }
+    g.lod(Lod::Mid, |g| {
+        back.bx(g, f, Concrete, 0.0, 0.45, 0.06, Vec3::new(back.len + 0.1, 0.9, 0.14), conc);
+        // The coping along the back's wavy top.
+        for i in 0..n {
+            let (a, b) = (w3(c, Vec2::new(x(i), hi.y + 0.05), top(i) + 0.08), w3(c, Vec2::new(x(i + 1), hi.y + 0.05), top(i + 1) + 0.08));
+            g.part(Metal).beam(a, b, 0.2, rgba(mul(wall, 0.7)));
+        }
+        // Service doors and louvers on the back (the tanks' plant).
+        for k in 0..2 {
+            let t = (k as f32 - 0.5) * back.len * 0.5;
+            back.bx(g, f, Metal, t, 1.5, 0.04, Vec3::new(2.6, 3.0, 0.08), mul(steel, 0.9));
+            back.bx(g, f, Metal, t + 3.2, ymin * 0.6, 0.04, Vec3::new(2.0, 1.4, 0.1), mul(DARK, 1.5));
+        }
+    });
 }
 
 /// A botanical garden: the gardens (the sim's plan: beds, pools, a

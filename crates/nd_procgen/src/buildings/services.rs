@@ -787,6 +787,7 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // Lip joining wall and stands.
         g.part(Panel).quad_facing([od, oc, cc + Vec3::Y * 0.8, d + Vec3::Y * 0.8], Vec3::Y, rgba(mul(panel, 0.8)));
     }
+    stadium_facade(g, c, rng, center, &outer, h, panel);
     // Centre circle and halfway line.
     let ring = |k: f32| -> Vec<Vec2> { (0..n).map(|i| { let a = i as f32 / n as f32 * TAU; center + Vec2::new(a.cos(), a.sin()) * r * 0.12 * k }).collect() };
     let (c0, c1) = (ring(1.0), ring(0.85));
@@ -842,6 +843,90 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     stadium_grain(g, c, center, r, ax, ay, h, &oval(r));
+}
+
+/// [r41-civic] The bowl's outside as a real stadium shows it from a few
+/// blocks (it was one smooth panel wall): a concrete frame of piers at each
+/// bay standing proud of the skin and past the rim, the concourse floors'
+/// slab edges, the ground concourse's openings set deep between the piers,
+/// the open concourses above as dark ribbons in reveals (lit after dark),
+/// the cladding's panels and seams, and four ramp towers with their landings
+/// round the bowl's diagonals (all mid; the base keeps the skin).
+#[allow(clippy::too_many_arguments)]
+fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, outer: &[Vec2], h: f32, panel: [f32; 3]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let n = outer.len();
+    let top = h + 0.8;
+    let frame_col = mul(pal.concrete(0), 0.92);
+    let skin = kit::Wall::new(Panel, mul(panel, 0.9));
+    let conc = kit::Wall::new(Concrete, frame_col);
+    let led_lo = h * 0.55;
+    let led_hi = h * 0.62;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (a, b) = (outer[i], outer[j]);
+        let out = ((a + b) * 0.5 - center).normalize_or_zero();
+        let face = Face::new(a, b, out);
+        if face.len < 3.0 {
+            continue;
+        }
+        let bay = face.len - 1.4;
+        // The panels' seams and the floors' joints over the whole skin.
+        kit::wall_finish(g, c, &face, 0.0, top, 4.4, skin, 0x57A ^ (i as u64) << 6);
+        g.lod(Lod::Mid, |g| {
+            // The pier at the bay's start, proud of the skin and 1.2 m past the rim.
+            let pa = a + out * 0.0;
+            let pf = Face::new(pa - face.tangent * 0.6, pa + face.tangent * 0.6, out);
+            pf.bx(g, f, Concrete, 0.0, (top + 1.2) * 0.5, 0.3, Vec3::new(1.2, top + 1.2, 0.8), frame_col);
+            pf.bx(g, f, Concrete, 0.0, top + 1.25, 0.3, Vec3::new(1.4, 0.1, 1.0), mul(frame_col, 1.08));
+            // The concourse floor's slab edge over the ground concourse.
+            if h >= 6.0 {
+                face.bx(g, f, Concrete, 0.0, 4.4, 0.12, Vec3::new(face.len, 0.4, 0.36), frame_col);
+            }
+        });
+        // The ground concourse's openings, two per bay, deep in the frame.
+        if h >= 6.0 {
+            for k in [-0.25f32, 0.25] {
+                let w = (bay * 0.38).min(6.0);
+                face.glaze(g, c, k * bay, 1.8, crate::depth::PANE, w, 3.2, Pane::Dark);
+                kit::deep_opening(g, c, &face, k * bay, 1.8, w, 3.2, 0.18, frame_col, conc, true);
+            }
+        }
+        // The open concourses above: below the LED band and over it.
+        let lo_band = (5.0, led_lo - 0.5);
+        let hi_band = (led_hi + 0.6, top - 1.3);
+        for (y0, y1) in [lo_band, hi_band] {
+            if y1 - y0 >= 1.8 {
+                let bh = (y1 - y0).min(3.2);
+                kit::deep_band(g, c, rng, &face, (y0 + y1) * 0.5, bay, bh, skin);
+            }
+        }
+    }
+    // Ramp towers at the diagonals, outside the wall.
+    let (lo, hi) = bounds(outer);
+    let ext = (hi - lo) * 0.5;
+    for k in 0..4 {
+        let ang = (k as f32 + 0.5) / 4.0 * TAU;
+        let dir = Vec2::new(ang.cos() * ext.x, ang.sin() * ext.y);
+        let rad = (h * 0.16).clamp(2.5, 5.0);
+        let p = center + dir + dir.normalize_or_zero() * (rad - 0.6);
+        let w = f.to_world(p.x, p.y);
+        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < rad + 0.5 {
+            continue;
+        }
+        let th = top - 0.6;
+        g.lod(Lod::Mid, |g| {
+            g.part(Concrete).cylinder_capped(w, rad, rad, 0.0, th, 16, false, true, rgba(frame_col));
+            let mut y = 3.2;
+            while y < th - 0.8 {
+                g.part(Concrete).cylinder_capped(w, rad + 0.25, rad + 0.25, y - 0.35, y, 16, true, true, rgba(mul(frame_col, 1.08)));
+                g.part(Matte).cylinder(w, rad + 0.02, rad + 0.02, y + 0.6, y + 1.8, 16, rgba(mul(pal.glass_dark, 0.8)));
+                y += 3.2;
+            }
+            g.part(Metal).cylinder_capped(w, rad + 0.3, rad + 0.3, th, th + 0.25, 16, false, true, rgba(mul(pal.steel, 0.7)));
+        });
+    }
 }
 
 /// [games] A stadium's game-day dressing, kept out of its mesh: the crowd

@@ -232,6 +232,36 @@ fn station(g: &mut Geometry, st: &CableStation, dir: SVec2, spec: &Spec, end: Op
         g.part(Surface::WornConcrete).boxed(v3(st.pos, (base_top + lo) * 0.5), Vec3::new(half * 1.7, base_top - lo, wide * 1.6), yaw, col(CONCRETE, 0.85));
         // A lit entrance door at the front.
         g.part(Surface::Glow).boxed(v3(st.pos, st.ground + 1.3) - across * (wide * 0.8 + 0.02), Vec3::new(3.0, 2.4, 0.06), yaw, [1.4, 1.2, 0.9, 1.0]);
+        // [r41-civic] The ticket hall as cast concrete with its windows set
+        // in deep surrounds along both sides, the door under a canopy slab
+        // (it was a blank box): what reads from a few blocks.
+        let seen = base_top - st.ground;
+        let face_d = wide * 0.8;
+        g.part(Surface::Concrete).boxed(v3(st.pos, st.ground + 2.9) - across * (face_d + 0.75), Vec3::new(4.6, 0.22, 1.5), yaw, col(CONCRETE, 0.95));
+        let run = half * 1.7;
+        let n = ((run - 2.0) / 3.6).floor().max(0.0) as i32;
+        g.lod(nd_procgen::Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                // Panel joints and a drip course under the deck.
+                for k in 0..=n {
+                    let x = -run * 0.5 + 1.0 + k as f32 * (run - 2.0) / n.max(1) as f32;
+                    g.part(Surface::Matte).boxed(v3(st.pos, st.ground + seen * 0.5) + along * x + across * (s * (face_d + 0.012)), Vec3::new(0.04, seen, 0.02), yaw, col(CONCRETE, 0.45));
+                }
+                g.part(Surface::Concrete).boxed(v3(st.pos, base_top - 0.25) + across * (s * (face_d + 0.08)), Vec3::new(run + 0.1, 0.2, 0.16), yaw, col(CONCRETE, 1.1));
+            }
+        });
+        if seen > 3.2 {
+            for s in [-1.0f32, 1.0] {
+                for k in 0..n {
+                    let x = -run * 0.5 + 1.0 + (k as f32 + 0.5) * (run - 2.0) / n.max(1) as f32;
+                    if s < 0.0 && x.abs() < 2.6 {
+                        continue;
+                    }
+                    let p = v3(st.pos, st.ground + 1.0 + (seen - 1.6).min(2.4) * 0.5) + along * x + across * (s * face_d);
+                    opening(g, p, along, across * s, yaw, 1.8, (seen - 1.6).min(2.4), true, col(CONCRETE, 0.95));
+                }
+            }
+        }
     } else if st.roof {
         // The lift tower and stair the riders come up by.
         let t = c - along * (half * 0.6) - across * (wide + 1.6);
@@ -248,6 +278,20 @@ fn station(g: &mut Geometry, st: &CableStation, dir: SVec2, spec: &Spec, end: Op
         }
         let glass = c + across * (s * wide) + Vec3::Y * 1.5;
         g.part(Surface::Glass).boxed(glass, Vec3::new(half * 2.0, 2.6, 0.1), yaw, [0.45, 0.55, 0.6, 1.0]);
+        // [r41-civic] A concrete upstand under the glass with its coping,
+        // the glazing's transoms and head (mid).
+        g.part(Surface::Concrete).boxed(c + across * (s * wide) + Vec3::Y * 0.45, Vec3::new(half * 2.0, 0.9, 0.32), yaw, col(CONCRETE, 0.92));
+        g.part(Surface::Concrete).boxed(c + across * (s * wide) + Vec3::Y * 0.93, Vec3::new(half * 2.0 + 0.1, 0.07, 0.42), yaw, col(CONCRETE, 1.1));
+        g.lod(nd_procgen::Lod::Mid, |g| {
+            for y in [1.9f32, 2.85] {
+                g.part(Surface::Metal).boxed(c + across * (s * wide) + Vec3::Y * y, Vec3::new(half * 2.0, 0.1, 0.18), yaw, col(STEEL, 0.9));
+            }
+            let mut x = -half + 1.0;
+            while x < half - 0.5 {
+                g.part(Surface::Metal).boxed(c + along * x + across * (s * wide) + Vec3::Y * 1.9, Vec3::new(0.06, 1.9, 0.14), yaw, col(STEEL, 0.9));
+                x += 1.0;
+            }
+        });
         // The neon band in the line's colour under the eaves.
         g.part(Surface::Glow).boxed(c + across * (s * (wide + 0.1)) + Vec3::Y * (roof_y - st.floor - 0.35), Vec3::new(half * 2.0, 0.22, 0.06), yaw, col(colour, 2.2));
         // The platform edge lights and the rail the cabins run on inside.
@@ -275,6 +319,28 @@ fn station(g: &mut Geometry, st: &CableStation, dir: SVec2, spec: &Spec, end: Op
         let wheel = c + along * (back * spec.station_half * 0.45) + Vec3::Y * spec.hanger;
         let house = c + along * (back * (half + 3.2)) + Vec3::Y * (roof_y - st.floor - 1.0);
         g.part(Surface::Panel).boxed(house, Vec3::new(6.0, 5.0, wide * 2.0 - 1.0), yaw, col([0.33, 0.34, 0.37], 1.0));
+        // [r41-civic] Its cladding's ribs, a coping, a louvered intake and
+        // the drive room's windows in their surrounds on the outer end.
+        g.part(Surface::Metal).boxed(house + Vec3::Y * 2.55, Vec3::new(6.2, 0.14, wide * 2.0 - 0.8), yaw, col(STEEL, 0.8));
+        let end_face = house + along * (back * 3.0);
+        opening(g, end_face + Vec3::Y * 0.6 + across * (wide * 0.35), across, along * back, yaw, 2.4, 1.2, false, col([0.33, 0.34, 0.37], 1.0));
+        opening(g, end_face + Vec3::Y * 0.6 - across * (wide * 0.35), across, along * back, yaw, 2.4, 1.2, false, col([0.33, 0.34, 0.37], 1.0));
+        g.lod(nd_procgen::Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                for k in 0..7 {
+                    let x = -2.7 + k as f32 * 0.9;
+                    g.part(Surface::Metal).boxed(house + along * x + across * (s * (wide - 0.5 + 0.04)), Vec3::new(0.08, 5.0, 0.08), yaw, col([0.33, 0.34, 0.37], 0.8));
+                }
+                g.part(Surface::Metal).boxed(house + across * (s * (wide - 0.5 + 0.03)) - Vec3::Y * 1.2, Vec3::new(2.0, 1.2, 0.06), yaw, col(DARK, 1.6));
+            }
+        });
+        g.lod(nd_procgen::Lod::Near, |g| {
+            for s in [-1.0f32, 1.0] {
+                for k in 0..6 {
+                    g.part(Surface::Metal).boxed(house + across * (s * (wide - 0.5 + 0.07)) - Vec3::Y * (1.7 - k as f32 * 0.2), Vec3::new(1.9, 0.04, 0.05), yaw, col(STEEL, 0.6));
+                }
+            }
+        });
         g.part(Surface::Glow).boxed(house + across * (wide - 0.45) + Vec3::Y * 1.2, Vec3::new(3.6, 0.6, 0.06), yaw, col(colour, 2.4));
         // The counterweight shaft (tensioning) behind it, on a gondola.
         if !tram {
@@ -282,6 +348,28 @@ fn station(g: &mut Geometry, st: &CableStation, dir: SVec2, spec: &Spec, end: Op
             g.part(Surface::Metal).boxed(v3(SVec2::new(tower.x, tower.z), (st.floor + roof_y) * 0.5), Vec3::new(1.6, roof_y - st.floor, 1.6), yaw, col(STEEL, 0.9));
         }
     }
+}
+
+/// [r41-civic] A window set into a station's wall: the dark glass at the
+/// wall (in the base mesh), its jambs and head standing 20 cm proud as a
+/// deep surround and a sill under it 30 cm proud (mid). `p` is the
+/// opening's middle on the wall, `tan` along the wall, `out` off it; `x`
+/// says the wall runs along the box's local x (else its z).
+#[allow(clippy::too_many_arguments)]
+fn opening(g: &mut Geometry, p: Vec3, tan: Vec3, out: Vec3, yaw: f32, w: f32, h: f32, x: bool, wall: [f32; 4]) {
+    let size = |a: f32, b: f32, d: f32| if x { Vec3::new(a, b, d) } else { Vec3::new(d, b, a) };
+    g.part(Surface::Glass).boxed(p + out * 0.01, size(w, h, 0.04), yaw, col(DARK, 1.5));
+    let wall3 = [wall[0], wall[1], wall[2]];
+    g.lod(nd_procgen::Lod::Mid, |g| {
+        let surround = col(wall3, 1.08);
+        for s in [-1.0f32, 1.0] {
+            g.part(Surface::Concrete).boxed(p + tan * (s * (w * 0.5 + 0.09)) + out * 0.1, size(0.18, h + 0.36, 0.2), yaw, surround);
+        }
+        g.part(Surface::Concrete).boxed(p + Vec3::Y * (h * 0.5 + 0.09) + out * 0.1, size(w + 0.36, 0.18, 0.2), yaw, surround);
+        g.part(Surface::Concrete).boxed(p - Vec3::Y * (h * 0.5 + 0.05) + out * 0.15, size(w + 0.5, 0.1, 0.3), yaw, col(wall3, 1.2));
+        // The surround's shadow on the glass under the head.
+        g.part(Surface::Matte).boxed(p + Vec3::Y * (h * 0.5 - h * 0.1) + out * 0.035, size(w, h * 0.2, 0.01), yaw, col(DARK, 0.8));
+    });
 }
 
 /// The ropes of a line: one per side, sampled every few metres along the
