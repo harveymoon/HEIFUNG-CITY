@@ -1237,3 +1237,11 @@ roof balustrade. The hospital's green band runs round the parapet with the
 name in white lit letters on it, and its crosses stand on roof signs. The
 lit attic dormers and the tower lancets are plain glow or dark, so the cards'
 storey counts hold (`storeys_tests`).
+
+Late in the fourth pass: glow that stood in for glass by day is marked
+`NIGHT_MARK` (left out by day) with the day's material under it: the town
+hall's clock dials (an enameled dial, a bronze bezel and hour marks, Mid),
+the Central Station vault's end fans (glass, with steel fan mullions and
+two arched transoms in the base mesh) and the cathedral's belfries (dark,
+with louvers in Mid). The viewer's `eye_height` gives the sheets a
+pedestrian's camera (docs/REMOTE.md).
