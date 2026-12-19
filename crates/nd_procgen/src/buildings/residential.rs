@@ -273,6 +273,21 @@ fn brutalist_block_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, monumenta
     }
     let top = y;
     let (tpoly, _, _) = slabs.last().unwrap().clone();
+    if homes {
+        // [r41-homes] (sixth pass) A block of flats' roofs from a few
+        // blocks: the top slab behind an upstand with its coping, each
+        // slab's roof in bitumen felt (the bare concrete read as one pale
+        // lid on every slab), the lower slabs' terraces flush to their
+        // edge with no parapet.
+        parapet(g, c, &tpoly, top, 0.6, 0.25, Concrete, mul(concrete, 0.95));
+        for (si, (poly, y0, h)) in slabs.iter().enumerate() {
+            if si + 1 == slabs.len() {
+                felt_roof(g, c, poly, top, 0.25);
+            } else {
+                felt_roof_edges(g, c, poly, y0 + h, &vec![0.0; poly.len()]);
+            }
+        }
+    }
     roof_gear(g, c, rng, &tpoly, top, 0.8 + c.style.clutter);
     if coin(rng, c.rules.roof_antenna_chance) {
         antenna_mast(g, c, poly_center(&tpoly), top, rng.random_range(4.0..10.0));
@@ -355,6 +370,9 @@ pub fn balcony_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         grime(g, c, rng, &face, 0.0, h, 1.2);
     }
     parapet(g, c, poly, h, 1.0, 0.25, Plaster, wall);
+    // [r41-homes] (sixth pass) The roof in felt inside the parapet (it was
+    // the bare pale slab from a few blocks).
+    felt_roof(g, c, poly, h, 0.25);
     // lift and stair core rising above the roof
     let core = fit_inside(c, &shift_poly(&scale_poly(poly, 0.22), Vec2::new(c.fw * 0.2, 0.0)));
     extrude(g, f, Concrete, &core, h, h + 3.5, mul(slab, 0.9));

@@ -413,6 +413,9 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
     let roof = offset_poly(&base, 0.2);
     let roof = if roof.len() >= 3 { roof } else { base.clone() };
     parapet(g, c, &roof, y, 1.0, 0.2, WornConcrete, mul(tone(m, i, 7), 0.8));
+    // [r41-homes] (sixth pass) The tower's roof in felt inside its parapet
+    // (the bare pale deck read alike on every tower from a few blocks).
+    felt_roof(g, c, &roof, y, 0.2);
     antenna_forest(g, c, &mut detail, &offset_poly(&roof, 0.8), y, 0.7);
     hk::roof_clutter(g, c, &mut detail, &roof, y, 1.0);
     water_tank(g, f, t.p + Vec2::new(t.hw * 0.35, t.hd * 0.3), y, (t.hw * 0.18).clamp(0.8, 2.4), 3.2, Metal, mul(pal.steel, 0.7));

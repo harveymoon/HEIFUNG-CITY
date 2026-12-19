@@ -349,13 +349,29 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 continue;
             }
             let col = pastel[rng.random_range(0..pastel.len())];
+            // [r41-homes] (sixth pass) Each home its own from a few blocks
+            // (a park of them read as one white row): about half repainted
+            // in a stronger coat, the roof's own coating, and on some an
+            // owner-built pitched roof over the flat one. By a hash of the
+            // spot: the park's draws stay as they were.
+            let spot = Vec2::new(cu, cv);
+            let hk = |salt: u64| spot01(c, salt, spot, 0);
+            let col = if hk(0x7A30) < 0.5 { mix(col, TRAILER_PAINTS[(hk(0x7A31) * TRAILER_PAINTS.len() as f32) as usize % TRAILER_PAINTS.len()], 0.65) } else { col };
             let col = mul(col, 1.0 - 0.3 * c.wear);
+            let roof_col = mul(TRAILER_ROOFS[(hk(0x7A32) * TRAILER_ROOFS.len() as f32) as usize % TRAILER_ROOFS.len()], 1.0 - 0.25 * c.wear);
+            let roof_over = hk(0x7A33) < 0.3;
             // [r41-homes] The skirting closes the gap under the floor down
             // to the ground (it stood on air from 0.5 m).
             let skirt_col = if spot01(c, 0x7A11, Vec2::new(cu, cv), 0) < 0.5 { mul(col, 0.5) } else { mix(mul(WHITE, 0.75), GRAVEL, 0.3 * c.wear) };
             extrude(g, f, Panel, &offset_poly(&body, 0.06), 0.0, 0.74, skirt_col);
             extrude(g, f, Panel, &body, 0.75, 3.1, col);
-            extrude(g, f, Metal, &offset_poly(&body, -0.08), 3.1, 3.25, mul(WHITE, 0.8));
+            if roof_over {
+                let r = R::of(&body);
+                let shingle = if hk(0x7A34) < 0.5 { [0.2, 0.19, 0.19] } else { [0.31, 0.24, 0.19] };
+                gable_on(g, c, &r, 3.1, 0.75 + 0.2 * hk(0x7A35), r.w() > r.d(), mul(shingle, 1.0 - 0.15 * c.wear));
+            } else {
+                extrude(g, f, Metal, &offset_poly(&body, -0.08), 3.1, 3.25, roof_col);
+            }
             let center = poly_center(&body);
             // Porch deck on the lane side, a step under the door.
             let porch_u = center.x - side * (body[0].distance(body[1]) * 0.5 + 1.2);
@@ -364,7 +380,7 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if deck {
                 extrude(g, f, Wood, &porch, 0.0, 0.58, pal.wood);
             }
-            trailer_dress(g, c, &body, side, col, skirt_col, deck);
+            trailer_dress(g, c, &body, side, col, skirt_col, deck, !roof_over);
             for face in c.faces(&body) {
                 if face.len > 4.0 {
                     let n = (face.len / 2.6) as i32;
@@ -397,13 +413,21 @@ pub fn trailer_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
 }
 
+/// [r41-homes] (sixth pass) Mobile home coats a park is repainted in:
+/// tan, sage, faded blue, brown, cream, gray, yellow (linear).
+const TRAILER_PAINTS: [[f32; 3]; 7] = [[0.66, 0.56, 0.42], [0.5, 0.58, 0.46], [0.5, 0.6, 0.7], [0.42, 0.32, 0.24], [0.86, 0.8, 0.64], [0.55, 0.56, 0.56], [0.82, 0.72, 0.42]];
+/// [r41-homes] (sixth pass) Their flat roofs' coatings: galvanized, white
+/// elastomeric, rust-red primer, gray tar.
+const TRAILER_ROOFS: [[f32; 3]; 4] = [[0.58, 0.6, 0.6], [0.8, 0.8, 0.78], [0.4, 0.24, 0.16], [0.28, 0.28, 0.27]];
+
 /// [r41-homes] A mobile home's grain: the trim stripe and the ribs of
 /// its metal siding, framed windows with awnings over some, a window AC
 /// on a few, the door on the lane end over its deck (rails and a step),
 /// roof vents and on some a rooftop AC, the utility post and its cable,
 /// a bin by the lane, dirt up the skirting and rust run off the roof's
 /// edge. By hashes of the body's place: the park's layout keeps its draws.
-fn trailer_dress(g: &mut Geometry, c: &Ctx, body: &[Vec2], side: f32, col: [f32; 3], skirt: [f32; 3], deck: bool) {
+#[allow(clippy::too_many_arguments)]
+fn trailer_dress(g: &mut Geometry, c: &Ctx, body: &[Vec2], side: f32, col: [f32; 3], skirt: [f32; 3], deck: bool, flat_roof: bool) {
     let f = &c.frame;
     let pal = c.palette;
     let cen = poly_center(body);
@@ -486,7 +510,11 @@ fn trailer_dress(g: &mut Geometry, c: &Ctx, body: &[Vec2], side: f32, col: [f32;
             }
         }
     }
-    // The roof: vents, and on some an air conditioner.
+    // The roof: vents, and on some an air conditioner (none under a
+    // pitched roof built over it).
+    if !flat_roof {
+        return;
+    }
     let r = R::of(body);
     let along = if r.w() > r.d() { Vec2::X } else { Vec2::Y };
     let half = r.w().max(r.d()) * 0.5;

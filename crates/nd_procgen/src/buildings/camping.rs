@@ -26,8 +26,12 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let side = if (crate::hash::hash2_salted(c.seed, 0xCA01, 0x5_1DE) >> 17) & 1 == 0 { 1.0 } else { -1.0 };
     let stains = [[0.36, 0.25, 0.16], [0.25, 0.27, 0.18], [0.45, 0.17, 0.12], [0.42, 0.4, 0.36]];
     let timber = mix(pal.bark, stains[(h(0xCA02) * 4.0) as usize % 4], 0.6);
-    let metals = [[0.17, 0.3, 0.2], [0.42, 0.14, 0.11], [0.55, 0.56, 0.56], [0.24, 0.2, 0.17]];
-    let roof = mix(mul(pick(rng, &pal.concrete), 0.55), metals[(h(0xCA03) * 4.0) as usize % 4], 0.75);
+    // [r41-homes] (sixth pass) Six metals, and the hut and the washroom
+    // each their own (two seeds' campgrounds came out in the same green).
+    let metals = [[0.17, 0.3, 0.2], [0.42, 0.14, 0.11], [0.55, 0.56, 0.56], [0.24, 0.2, 0.17], [0.13, 0.13, 0.14], [0.5, 0.42, 0.3]];
+    let base = mul(pick(rng, &pal.concrete), 0.55);
+    let roof = mix(base, metals[(h(0xCA03) * 6.0) as usize % 6], 0.75);
+    let hut_roof = mix(base, metals[(h(0xCA0A) * 6.0) as usize % 6], 0.75);
     let half = front.len * 0.5;
     // A box `w` along the face and `d` deep, centred `t` along and `at`
     // out from it: all four corners well inside the lot.
@@ -47,7 +51,7 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.bx(g, f, Wood, hut_t, 1.3, -6.0, Vec3::new(4.2, 2.6, 3.4), timber);
         let gable = h(0xCA04) < 0.6;
         let rise = if gable { 1.1 } else { 0.7 };
-        camp_roof(g, c, &front, hut_t, -6.0, 4.2, 3.4, 2.6, rise, 0.95, roof, gable, (Wood, timber));
+        camp_roof(g, c, &front, hut_t, -6.0, 4.2, 3.4, 2.6, rise, 0.95, hut_roof, gable, (Wood, timber));
         // Under the roof's front slope at the porch's posts (2.45 m out
         // from the hut's middle, the wall at 1.7).
         let post_top = if gable { 2.6 - rise * (2.45 - 1.7) / 1.7 } else { 2.6 + rise + (2.45 - 1.7) * rise / 3.4 } - 0.04;
