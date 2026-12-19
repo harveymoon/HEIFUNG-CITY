@@ -395,13 +395,14 @@ pub fn band_frame(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, 
 
 /// [r41-industry] A ribbon window `len` x `h` centered at `y` set into the
 /// wall at mid distance: a deep head and a sill standing proud of the
-/// wall, mullions every 1.5 m and a jamb at each end (Mid).
+/// wall, a mullion every 3 m (where `band_windows` splits its lit
+/// segments) and a jamb at each end (Mid).
 pub fn ribbon_frame(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, len: f32, h: f32, color: [f32; 3]) {
     if c.reach_out(face) < 0.3 {
         return;
     }
     let f = &c.frame;
-    let n = ((len / 1.5).round() as i32).max(1);
+    let n = ((len / 3.0).floor() as i32).max(1);
     g.lod(Lod::Mid, |g| {
         face.bx(g, f, Matte, 0.0, y + h * 0.5 + 0.11, 0.11, Vec3::new(len + 0.3, 0.22, 0.22), mul(color, 0.9));
         face.bx(g, f, Matte, 0.0, y - h * 0.5 - 0.06, 0.13, Vec3::new(len + 0.2, 0.18, 0.26), color);

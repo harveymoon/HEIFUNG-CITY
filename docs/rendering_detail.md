@@ -1170,7 +1170,7 @@ its wall, and a wall shows what it is built of. The kit is
 | `deep_window(face, t, y, w, h, &WinLook, pane, k)` | frame, pane | reveal `look.depth` deep, lintel, projecting sill, the head's shadow on the glass | glazing bars; one in eight a white uPVC replacement without them |
 | `window_grid(face, y0, floors, fh, spacing, w, h, sill_up, &look, boarded, salt)` | rows of `deep_window`, lit by hash (`WinLook::unlit()` for styles that count no storeys) | | |
 | `deep_pane` / `deep_pane_row` | the same draws from the style's stream as `kit::pane` / `pane_row`, drawn deep | | |
-| `ribbon_frame(face, y, len, h, color)` / `band_frame(face, y0, floors, fh, color)` | | a ribbon window's head and sill standing out, mullions every 1.5 m, end jambs (`band_frame` matches `band_windows`) | |
+| `ribbon_frame(face, y, len, h, color)` / `band_frame(face, y0, floors, fh, color)` | | a ribbon window's head and sill standing out, a mullion every 3 m (at `band_windows` lit-segment joints), end jambs (`band_frame` matches `band_windows`) | |
 | `wall_dress(face, y0, y1, fh, WallMat, color, salt)` | repaired patches (each 0.7 mm apart), render's damp foot, precast panels' tones | brick string courses, render floor band, panel joints, stone courses, clapboard laps, vertical boards | render cracks |
 | `dress_block(poly, ..)` | `wall_dress` on every face over 2 m, rain runs on a worn wall | | |
 | `corbel_cornice(poly, y, s, color)` | | two stepped courses under the eaves | |
