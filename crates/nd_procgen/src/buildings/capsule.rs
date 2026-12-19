@@ -160,6 +160,42 @@ fn shell_seam(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, limit: f32, pt
     g.lod(Lod::Mid, |g| drum_stripe(g, &c.frame, Matte, p, r, y - 0.025, 0.05, col));
 }
 
+/// [r41-homes] (third pass) The vertical joints of a drum's shell panels
+/// (lot-local `p`, radius `r`, from `y_lo` to `y_hi`): a rib midway between
+/// each two of a porthole row's windows (`angles`), none over a door or
+/// tube (`skip`), in [`shell_seam`]'s color (`Lod::Mid`, 2 triangles each):
+/// a moulded shell is bolted up from panels, and the joints are what make
+/// it read as built from a few blocks.
+#[allow(clippy::too_many_arguments)]
+fn shell_ribs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y_lo: f32, y_hi: f32, angles: &[f32], skip: &[(f32, f32)], pt: &Paint) {
+    if y_hi - y_lo < 1.0 || angles.len() < 2 || r < 1.5 {
+        return;
+    }
+    let f = &c.frame;
+    let col = rgba(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear));
+    let mut a: Vec<f32> = angles.iter().map(|x| x.rem_euclid(TAU)).collect();
+    a.sort_by(|x, y| x.total_cmp(y));
+    // The joints fall halfway round from one window to the next.
+    let gap = TAU / a.len() as f32;
+    g.lod(Lod::Mid, |g| {
+        let m = g.part(Matte);
+        for (i, &x) in a.iter().enumerate() {
+            let next = if i + 1 < a.len() { a[i + 1] } else { a[0] + TAU };
+            if next - x > gap * 1.6 {
+                continue;
+            }
+            let mid = (x + next) * 0.5;
+            if near_angle(mid, &[], 0.0, skip) {
+                continue;
+            }
+            let d = Vec2::from_angle(mid);
+            let along = Vec2::new(-d.y, d.x) * 0.03;
+            let q = p + d * (r + 0.052);
+            m.quad_facing([f.at2(q - along, y_lo), f.at2(q + along, y_lo), f.at2(q + along, y_hi), f.at2(q - along, y_hi)], f.dir3(d), col);
+        }
+    });
+}
+
 // ── [r41-homes] the capsule homes' lived-in layer ───────────────────────────
 //
 // What a real white shell gathers once people live in it: a gutter at the
@@ -611,6 +647,11 @@ fn drum_dome(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y0:
         if k > 400 {
             break;
         }
+    }
+    // [r41-homes] (third pass) The shell's vertical panel joints, between
+    // the portholes.
+    if let Some(row) = rows.first() {
+        shell_ribs(g, c, p, r, y0 + 0.45, top - 0.55, row, skip, pt);
     }
     // [r41-homes] Rain: the gutter and its downpipes (clear of the door's
     // lamp and bins), streaks off the springing.
