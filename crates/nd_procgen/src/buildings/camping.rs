@@ -39,7 +39,10 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     };
     // The camp host's hut beside the gate, its roof overhanging: board
     // and batten under a gabled or a lean-to roof, a porch on posts.
-    let hut_t = -side * half * 0.45;
+    // [r41-homes] (sixth pass) And how far along it (the viewer's top-down
+    // shots of two seeds read alike: the spot hash already mixes the seed,
+    // but the layout was one shape).
+    let hut_t = -side * half * (0.3 + 0.25 * h(0xCA09));
     if fits(hut_t, -6.0, 6.2, 5.4) {
         front.bx(g, f, Wood, hut_t, 1.3, -6.0, Vec3::new(4.2, 2.6, 3.4), timber);
         let gable = h(0xCA04) < 0.6;
@@ -253,4 +256,42 @@ fn washroom_life(g: &mut Geometry, c: &Ctx, front: &Face, t: f32, at: f32, timbe
         let v = face.at(1.0, -1.6);
         f.bx(g, Matte, v.x, 3.6, v.y, Vec3::new(0.12, 1.4, 0.12), [0.2, 0.2, 0.2]);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use crate::{Extras, Palette};
+    use nd_sim::{LandUse, Tier};
+
+    /// [r41-homes] (sixth pass) Every one of the viewer's campgrounds is its
+    /// own (two catalogue neighbors came out alike): the same lot, four of
+    /// the viewer's seeds, four different drawings.
+    #[test]
+    fn campgrounds_differ_by_seed() {
+        let lots = super::super::coplanar_tests::test_lots(LandUse::Civic);
+        let (rules, pal) = (BuildingRules::default(), Palette::default());
+        let key = |seed: u64| {
+            let g = generate_styled_extras(&lots[0], LandUse::Civic, 2, Tier::Low, 0.9, seed, Style::Campground, &rules, &pal, &Extras::default());
+            let mut sum = 0.0f64;
+            let mut n = 0usize;
+            for (_, m) in g.iter() {
+                for p in &m.positions {
+                    sum += (p[0] as f64) * 1.3 + (p[1] as f64) * 7.1 + (p[2] as f64) * 0.7;
+                }
+                for c in &m.colors {
+                    sum += (c[0] as f64) * 11.0 + (c[1] as f64) * 13.0;
+                }
+                n += m.positions.len();
+            }
+            (n, (sum * 100.0).round() as i64)
+        };
+        let base = 0x5EED_0000_0000u64 ^ ((Style::Campground.index() as u64) << 20) ^ (2u64 << 8);
+        let keys: Vec<_> = [base, base ^ 1, base ^ 2, base ^ (1 << 16)].iter().map(|&s| key(s)).collect();
+        for i in 0..keys.len() {
+            for j in i + 1..keys.len() {
+                assert_ne!(keys[i], keys[j], "campground variants {i} and {j} draw the same");
+            }
+        }
+    }
 }

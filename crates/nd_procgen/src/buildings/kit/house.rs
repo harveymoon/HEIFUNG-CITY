@@ -944,6 +944,19 @@ pub(crate) fn foundation(g: &mut Geometry, f: &Frame, poly: &[Vec2], h: f32, pro
     extrude(g, f, s, &offset_poly(poly, -proud), 0.0, h, col);
 }
 
+/// [r41-homes] (sixth pass) The detached house's window layout on `face`
+/// (at least one window, about 2.6 m apart over the face less 0.4 m each
+/// end; `storeys` rows): each window's middle and width, each row's sill
+/// and head. The windows and the wall's grain both read it.
+fn house_grid(face: &Face, storeys: u8) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
+    let step = (face.len - 0.8) / n as f32;
+    let w = (step * 0.5).clamp(0.7, 1.25);
+    let slots = (0..n).map(|i| (-(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+    let rows = (0..storeys.max(1) as i32).map(|k| HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y).map(|y| (y - WINDOW_H * 0.5, y + WINDOW_H * 0.5)).collect();
+    (slots, rows)
+}
+
 /// Painted corner boards up every outside corner of a clapboard mass
 /// `poly` (counter-clockwise or not) from `y0` to `y1`: mid detail, each
 /// two boards 12 cm wide, 2.6 cm proud.
@@ -1079,14 +1092,14 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
             continue;
         }
         let is_front = face.mid().distance(front.mid()) < 0.1;
-        let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
-        let step = (face.len - 0.8) / n as f32;
-        let w = (step * 0.5).clamp(0.7, 1.25);
+        // [r41-homes] (sixth pass) One layout for the windows and the
+        // wall's grain that keeps off them.
+        let (slots, rows) = house_grid(&face, storeys);
+        let w = slots[0].1;
         let keep = door_keep_out(w, &look.gl);
-        for k in 0..storeys.max(1) as i32 {
-            let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y;
-            for i in 0..n {
-                let t = -(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step;
+        for (k, &(yb, yt)) in rows.iter().enumerate() {
+            let (k, y) = (k as i32, (yb + yt) * 0.5);
+            for &(t, _) in &slots {
                 if is_front && k == 0 && (t - door_t).abs() < keep {
                     continue;
                 }
@@ -1101,8 +1114,6 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
         // [r41-homes] (third pass) The wall's material, readable from a few
         // blocks: brick patches, render repairs and cracks.
         if let Some(grain) = house_grain(look.wall.0) {
-            let slots: Vec<(f32, f32)> = (0..n).map(|i| (-(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
-            let rows: Vec<(f32, f32)> = (0..storeys.max(1) as i32).map(|k| HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y).map(|y| (y - WINDOW_H * 0.5, y + WINDOW_H * 0.5)).collect();
             super::wall_grain(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, top, HOUSE_STOREY, grain, &slots, &rows);
             if grain == super::Grain::Boards {
                 super::frieze_board(g, c, &face, top, look.trim);

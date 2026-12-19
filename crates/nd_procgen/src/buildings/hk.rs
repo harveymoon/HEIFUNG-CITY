@@ -96,15 +96,48 @@ pub struct FlatDress {
 /// per-flat hash a frame (and mullion, transom or sill) that changes from
 /// flat to flat, more AC units, a damp streak under some. Cages and AC units
 /// are detail ([`Lod::Mid`], [`Lod::Near`]); the glazing is the base mesh.
+/// [r41-homes] (sixth pass) The one layout of a block of flats' crammed
+/// windows on a face, for [`flat_windows`] and everything that keeps to
+/// its glass (the depth from a few blocks, the wall's grain): `count`
+/// windows `w` by `h`, `step` apart across the face less 0.4 m each end.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatGrid {
+    pub usable: f32,
+    pub count: i32,
+    pub step: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl FlatGrid {
+    /// The windows on `face`, about `spacing` apart, storeys `fh` high;
+    /// `None` where not one fits.
+    pub(crate) fn of(face: &Face, fh: f32, spacing: f32) -> Option<FlatGrid> {
+        let usable = face.len - 0.8;
+        let count = (usable / spacing).floor() as i32;
+        if count < 1 {
+            return None;
+        }
+        let step = usable / count as f32;
+        Some(FlatGrid { usable, count, step, w: (step * 0.62).min(1.3), h: (fh * 0.45).min(1.5) })
+    }
+    /// Window `i`'s middle along the face.
+    pub(crate) fn t(&self, i: i32) -> f32 {
+        -self.usable * 0.5 + (i as f32 + 0.5) * self.step
+    }
+    /// Storey `k`'s window middle, the rows starting from `y0`.
+    pub(crate) fn row(y0: f32, k: i32, fh: f32) -> f32 {
+        y0 + k as f32 * fh + fh * 0.52
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, ac: f32, cages: f32, dress: FlatDress) {
-    let usable = face.len - 0.8;
-    let count = (usable / spacing).floor() as i32;
-    if count < 1 || floors < 1 {
+    let Some(grid) = FlatGrid::of(face, fh, spacing) else { return };
+    if floors < 1 {
         return;
     }
-    let step = usable / count as f32;
-    let (w, h) = ((step * 0.62).min(1.3), (fh * 0.45).min(1.5));
+    let (count, w, h) = (grid.count, grid.w, grid.h);
     let lit = c.lit_chance();
     let room = c.reach_out(face);
     let key = face_key(face) ^ c.seed;
@@ -116,9 +149,9 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
     // Two windows to a flat, more on a long face.
     let per_flat = if count > 6 { 3 } else { 2 };
     for k in 0..floors {
-        let y = y0 + k as f32 * fh + fh * 0.52;
+        let y = FlatGrid::row(y0, k, fh);
         for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
+            let t = grid.t(i);
             // The glazing and the cage and AC draws, exactly as
             // `dense_windows` makes them.
             let r: f32 = rng.random();

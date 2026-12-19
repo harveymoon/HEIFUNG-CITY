@@ -15,9 +15,11 @@
 //! seed draws the same home. See `docs/rendering_detail.md`.
 
 use super::super::parts::*;
+use super::super::hk::FlatGrid;
 use super::super::{Ctx, Face};
 use super::{spot01, Muntins};
 use crate::depth::PANE;
+use nd_sim::zoning::polygon_area;
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::Vec3;
 use rand::Rng;
@@ -580,21 +582,44 @@ pub(crate) fn frieze_board(g: &mut Geometry, c: &Ctx, face: &Face, y1: f32, trim
 /// [r41-homes] (fifth pass) A house's own coat: painted walls (siding,
 /// boards, render) a shade lighter or darker and a touch warmer or cooler
 /// than the next house of the same color, and the trim, by `key` (the
-/// house's hash), white on about half the houses, else cream, charcoal,
-/// forest, oxblood, navy or stone. Brick and stone walls keep their color.
+/// house's hash). Brick and stone walls keep their color.
 /// So a street of houses reads as different houses from a few blocks.
+///
+/// [r41-homes] (sixth pass) The fifth pass's range barely read at the mid
+/// camera (pale walls stayed pale and alike): the shade now runs 0.76 to
+/// 1.16, about half the painted houses are repainted toward a real house
+/// paint ([`HOUSE_PAINTS`]: sage, butter, sky, slate, tan, olive, rose,
+/// blue-gray, barn red, cream), and seven houses in ten get a colored trim
+/// (corner boards, frieze, window frames), so the outline differs too.
 pub(crate) fn house_coat(key: u64, wall: (Surface, [f32; 3]), trim: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    const TRIMS: [[f32; 3]; 6] = [[0.84, 0.8, 0.68], [0.17, 0.17, 0.18], [0.13, 0.23, 0.15], [0.34, 0.12, 0.1], [0.12, 0.15, 0.25], [0.55, 0.55, 0.52]];
+    const TRIMS: [[f32; 3]; 7] = [[0.84, 0.8, 0.68], [0.17, 0.17, 0.18], [0.13, 0.23, 0.15], [0.34, 0.12, 0.1], [0.12, 0.15, 0.25], [0.55, 0.55, 0.52], [0.4, 0.3, 0.2]];
     let u = |shift: u32| ((key >> shift) & 0xFF) as f32 / 256.0;
     if !matches!(wall.0.base(), Siding | Wood | Plaster | Stucco | Concrete) {
         return (wall.1, trim);
     }
-    let shade = mul(wall.1, 0.86 + 0.26 * u(3));
+    let base = if u(43) < 0.5 { mix(wall.1, HOUSE_PAINTS[(key >> 51) as usize % HOUSE_PAINTS.len()], 0.65) } else { wall.1 };
+    let shade = mul(base, 0.76 + 0.4 * u(3));
     let tint = if u(11) < 0.5 { [0.92, 0.84, 0.7] } else { [0.7, 0.78, 0.86] };
-    let wall_c = mix(shade, mul(tint, shade[0].max(shade[1]).max(shade[2])), 0.12 + 0.1 * u(19));
-    let trim = if u(27) < 0.5 { trim } else { mul(TRIMS[(key >> 35) as usize % TRIMS.len()], (trim[0] + trim[1] + trim[2]) / 3.0 / 0.84 * 0.25 + 0.75) };
+    let wall_c = mix(shade, mul(tint, shade[0].max(shade[1]).max(shade[2])), 0.12 + 0.12 * u(19)).map(|v| v.min(0.93));
+    let trim = if u(27) < 0.3 { trim } else { mul(TRIMS[(key >> 35) as usize % TRIMS.len()], (trim[0] + trim[1] + trim[2]) / 3.0 / 0.84 * 0.25 + 0.75) };
     (wall_c, trim)
 }
+
+/// [r41-homes] (sixth pass) House paints seen on real streets (linear
+/// colors): sage, butter yellow, sky blue, slate gray, tan, olive, dusty
+/// rose, blue-gray, barn red, cream. [`house_coat`] mixes a wall toward one.
+const HOUSE_PAINTS: [[f32; 3]; 10] = [
+    [0.42, 0.5, 0.38],
+    [0.8, 0.68, 0.36],
+    [0.46, 0.6, 0.72],
+    [0.36, 0.38, 0.4],
+    [0.62, 0.5, 0.36],
+    [0.44, 0.44, 0.28],
+    [0.72, 0.5, 0.46],
+    [0.3, 0.38, 0.48],
+    [0.44, 0.16, 0.12],
+    [0.86, 0.8, 0.64],
+];
 
 /// Where patch `k` of `n` goes along a face `len` long: in its own slot
 /// (patches at one depth must not overlap: they would z-fight), `want`
@@ -659,15 +684,13 @@ pub(crate) fn window_grid(face: &Face, spec: &WindowSpec, y0: f32, floors: i32, 
 /// heights (frame included). For [`wall_grain`] on the walled blocks and
 /// megablock towers, so their repaint bands and panels keep off the glass.
 pub(crate) fn flat_grid(face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
-    let usable = face.len - 0.8;
-    let count = (usable / spacing).floor() as i32;
-    if count < 1 || floors < 1 {
+    let Some(grid) = FlatGrid::of(face, fh, spacing).filter(|_| floors >= 1) else {
         return (Vec::new(), Vec::new());
-    }
-    let step = usable / count as f32;
-    let (w, h) = ((step * 0.62).min(1.3) + 0.16, (fh * 0.45).min(1.5) + 0.16);
-    let slots = (0..count).map(|i| (-usable * 0.5 + (i as f32 + 0.5) * step, w)).collect();
-    let rows = (0..floors).map(|k| y0 + k as f32 * fh + fh * 0.52).map(|y| (y - h * 0.5, y + h * 0.5)).collect();
+    };
+    // The frame round the glass, 8 cm each side.
+    let (w, h) = (grid.w + 0.16, grid.h + 0.16);
+    let slots = (0..grid.count).map(|i| (grid.t(i), w)).collect();
+    let rows = (0..floors).map(|k| FlatGrid::row(y0, k, fh)).map(|y| (y - h * 0.5, y + h * 0.5)).collect();
     (slots, rows)
 }
 
@@ -677,14 +700,52 @@ pub(crate) fn flat_grid(face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32
 /// the roof is what the far camera sees.
 pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, inset: f32) {
     let roof = offset_poly(poly, inset);
+    // Every edge of a roof inset all round stands under a parapet.
+    let walls = vec![inset > 0.0; roof.len()];
+    felt_cover(g, c, &roof, &walls, y);
+}
+
+/// [r41-homes] (sixth pass) [`felt_roof`] with an inset per edge of `poly`
+/// (`insets[i]` for the edge from vertex `i`; a counter-clockwise outline,
+/// as lots are): an edge inset more than nothing stands under a parapet
+/// and gets the dirt and moss along its foot, an edge left where it is
+/// runs on into the next roof (a courtyard block's wings meet on their
+/// diagonal joins, with no parapet there).
+pub(crate) fn felt_roof_edges(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, insets: &[f32]) {
+    if insets.len() != poly.len() {
+        return;
+    }
+    let roof = inset_edges(poly, insets);
+    let walls: Vec<bool> = insets.iter().map(|&i| i > 0.0).collect();
+    felt_cover(g, c, &roof, &walls, y);
+}
+
+/// [`offset_edges`] inward whichever way `poly` winds (edge `i` of the
+/// result is edge `i` of `poly`, moved in by `insets[i]`).
+fn inset_edges(poly: &[glam::Vec2], insets: &[f32]) -> Vec<glam::Vec2> {
+    let n = poly.len();
+    if polygon_area(poly) >= 0.0 || n < 3 {
+        return offset_edges(poly, insets);
+    }
+    // Reversed, edge `j` runs from vertex `n - 1 - j` to `n - 2 - j`: the
+    // original edge `n - 2 - j`.
+    let rev: Vec<glam::Vec2> = poly.iter().rev().copied().collect();
+    let irev: Vec<f32> = (0..n).map(|j| insets[(2 * n - 2 - j) % n]).collect();
+    let mut out = offset_edges(&rev, &irev);
+    out.reverse();
+    out
+}
+
+/// The felt itself over `roof` (its edges `walls[i]` under a parapet).
+fn felt_cover(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], walls: &[bool], y: f32) {
     if roof.len() < 3 {
         return;
     }
     // [r41-homes] (fifth pass) Near black when new, sun-grayed when old
     // (it read as a clean light gray from a few blocks).
-    let col = mix([0.035, 0.034, 0.033], [0.15, 0.147, 0.14], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(&roof), 0)).min(1.0));
-    ground(g, &c.frame, RoofFelt, &roof, y + 0.031, col);
-    felt_dress(g, c, &roof, y + 0.031, col);
+    let col = mix([0.035, 0.034, 0.033], [0.15, 0.147, 0.14], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(roof), 0)).min(1.0));
+    ground(g, &c.frame, RoofFelt, roof, y + 0.031, col);
+    felt_dress(g, c, roof, walls, y + 0.031, col);
 }
 
 /// [r41-homes] (fourth pass) What a felt roof shows from above, in
@@ -692,8 +753,13 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
 /// its long side about every metre, strips patched in newer black felt or
 /// gone silver, ponding stains where water stands, and a drain or two
 /// toward the low corners, each in a darker stain. `roof` is the felt's
-/// outline at `y`, `col` its color. By hashes of the spot.
-fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32; 3]) {
+/// outline at `y` (`walls[i]`: edge `i` stands under a parapet), `col` its
+/// color. By hashes of the spot.
+///
+/// [r41-homes] (sixth pass) The layers sit at least 1.5 mm apart (patches,
+/// seams, stains, the parapet strip, ponds, moss, the drain): 0.2 mm apart
+/// they could fight on a lot far from the origin.
+fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], walls: &[bool], y: f32, col: [f32; 3]) {
     use glam::Vec2;
     use nd_sim::zoning::point_in_polygon;
     let f = &c.frame;
@@ -748,14 +814,14 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
                 let len = (s1 - s0) * (0.3 + 0.6 * h(0xFE02, r as u64));
                 let a = s0 + (s1 - s0 - len) * h(0xFE03, r as u64);
                 let tone = if h(0xFE04, r as u64) < 0.55 { mul(col, 0.45) } else { mix(col, [0.3, 0.3, 0.29], 0.25) };
-                ground(g, f, RoofFelt, &quad(v, a, a + len, pitch * 0.5 - 0.04), y + 0.004, tone);
+                ground(g, f, RoofFelt, &quad(v, a, a + len, pitch * 0.5 - 0.04), y + 0.003, tone);
             }
         }
         // The seams between the rolls.
         for r in 1..rolls {
             let v = lo + r as f32 * pitch;
             for (s0, s1) in spans(v) {
-                ground(g, f, RoofFelt, &quad(v, s0, s1, 0.035), y + 0.008, seam);
+                ground(g, f, RoofFelt, &quad(v, s0, s1, 0.035), y + 0.0055, seam);
             }
         }
         // A drain or two toward the corners, each in a ponding stain, and
@@ -779,39 +845,47 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
                 continue;
             }
             let rot = 6.0 * h(0xFE06, k as u64);
-            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, rot), y + 0.012, mix(mul(col, 0.9), [0.2, 0.18, 0.13], 0.4));
-            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r * 0.72, rot + 1.3), y + 0.0135, mul(col, 0.35));
-            ground(g, f, Metal, &ngon(p.x, p.y, 0.3, 8, 0.0), y + 0.016, [0.05, 0.05, 0.05]);
-            ground(g, f, Metal, &ngon(p.x, p.y, 0.2, 8, 0.0), y + 0.02, [0.24, 0.24, 0.22]);
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, rot), y + 0.014, mix(mul(col, 0.9), [0.2, 0.18, 0.13], 0.4));
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r * 0.72, rot + 1.3), y + 0.0155, mul(col, 0.35));
+            ground(g, f, Metal, &ngon(p.x, p.y, 0.3, 8, 0.0), y + 0.0185, [0.05, 0.05, 0.05]);
+            ground(g, f, Metal, &ngon(p.x, p.y, 0.2, 8, 0.0), y + 0.0215, [0.24, 0.24, 0.22]);
         }
         for k in 0..3u64 {
             let p = cen + ax * (best * 0.35 * (h(0xFE07, k) - 0.5)) + ay * ((hi - lo) * 0.6 * (h(0xFE08, k) - 0.5));
             if h(0xFE09, k) < 0.75 && point_in_polygon(p, roof) && distance_to_boundary(p, roof) > 1.8 {
                 let r = (1.0 + 1.1 * h(0xFE0A, k)).min(distance_to_boundary(p, roof) - 0.3);
-                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE0B, k)), y + 0.010 + 0.0006 * k as f32, mix(mul(col, 0.7), [0.16, 0.14, 0.1], 0.3));
+                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE0B, k)), y + 0.008 + 0.0015 * k as f32, mix(mul(col, 0.7), [0.16, 0.14, 0.1], 0.3));
             }
         }
         // [r41-homes] (fifth pass) Dirt and moss along the parapet's foot,
         // where the wind leaves grit and the water stands last: a dark
         // strip round the edge, greener in the corners the sun misses.
+        // [r41-homes] (sixth pass) Only along the edges under a parapet (a
+        // courtyard's wings showed dark diagonals where they meet), inward
+        // by the outline's winding (the centroid is wrong on a concave
+        // roof), and mitred at the corners by one inset outline (the
+        // strips overlapped there, 0.2 mm apart); the moss well inside the
+        // felt (it poked out through the parapet and the wall).
+        let ccw = polygon_area(roof) >= 0.0;
+        let widths: Vec<f32> = (0..n).map(|i| if walls.get(i).copied().unwrap_or(false) { 0.35 + 0.3 * h(0xFE0C, i as u64) } else { 0.0 }).collect();
+        let inner = inset_edges(roof, &widths);
         let foot = mix(mul(col, 0.6), [0.06, 0.055, 0.03], 0.5);
         for i in 0..n {
             let (a, b) = (roof[i], roof[(i + 1) % n]);
             let e = b - a;
-            if e.length() < 1.0 {
+            if widths[i] <= 0.0 || e.length() < 1.0 {
                 continue;
             }
-            let mut inward = e.perp().normalize_or_zero();
-            if (cen - (a + b) * 0.5).dot(inward) < 0.0 {
-                inward = -inward;
-            }
-            let wd = 0.35 + 0.3 * h(0xFE0C, i as u64);
-            let strip = [a, b, b + inward * wd, a + inward * wd];
-            ground(g, f, RoofFelt, &strip, y + 0.0105 + 0.0002 * (i % 4) as f32, foot);
+            let inward = if ccw { e.perp() } else { -e.perp() }.normalize_or_zero();
+            ground(g, f, RoofFelt, &[a, b, inner[(i + 1) % n], inner[i]], y + 0.0125, foot);
             if h(0xFE0D, i as u64) < 0.35 + 0.4 * c.wear {
-                let q = a + e * (0.15 + 0.7 * h(0xFE0E, i as u64)) + inward * 0.25;
+                let r0 = 0.5 + 0.6 * h(0xFE0F, i as u64);
+                let q = a + e * (0.15 + 0.7 * h(0xFE0E, i as u64)) + inward * (r0 + 0.05);
                 if point_in_polygon(q, roof) {
-                    ground(g, f, RoofFelt, &ragged_blob(q.x, q.y, 0.5 + 0.6 * h(0xFE0F, i as u64), 6.0 * h(0xFE10, i as u64)), y + 0.0145, mix(col, [0.07, 0.12, 0.03], 0.75));
+                    let r = r0.min(distance_to_boundary(q, roof) - 0.05);
+                    if r >= 0.25 {
+                        ground(g, f, RoofFelt, &ragged_blob(q.x, q.y, r, 6.0 * h(0xFE10, i as u64)), y + 0.017, mix(col, [0.07, 0.12, 0.03], 0.75));
+                    }
                 }
             }
         }
@@ -879,19 +953,17 @@ pub(crate) fn band_dress(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors
 /// towers. 18 triangles a window.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn flat_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, wall: [f32; 3]) {
-    let usable = face.len - 0.8;
-    let count = (usable / spacing).floor() as i32;
-    if count < 1 || floors < 1 || c.reach_out(face) < -0.25 {
+    let Some(grid) = FlatGrid::of(face, fh, spacing) else { return };
+    if floors < 1 || c.reach_out(face) < -0.25 {
         return;
     }
-    let step = usable / count as f32;
-    let (w, h) = ((step * 0.62).min(1.3), (fh * 0.45).min(1.5));
+    let (w, h) = (grid.w, grid.h);
     let f = &c.frame;
     g.lod(Lod::Mid, |g| {
         for k in 0..floors {
-            let y = y0 + k as f32 * fh + fh * 0.52;
-            for i in 0..count {
-                let t = -usable * 0.5 + (i as f32 + 0.5) * step;
+            let y = FlatGrid::row(y0, k, fh);
+            for i in 0..grid.count {
+                let t = grid.t(i);
                 returns(g, c, face, t, y, w - 0.02, h - 0.02, 0.131, mul(wall, 0.8));
                 let top = f.at2(face.at(t, SHADOW_D), y + h * 0.5 - 0.01);
                 super::gradient3(g, Glass, top, f.dir3(face.tangent), f.dir3(face.out), w - 0.03, (h * 0.2).min(0.25), [0.02, 0.02, 0.025], mul(c.palette.glass_dark, 0.85));

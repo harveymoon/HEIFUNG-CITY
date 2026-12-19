@@ -3,7 +3,7 @@
 //! glass castle lives in `towers`).
 
 use crate::trees::Species;
-use super::kit::{band_dress, block_weather, cornice_brackets, glass_dress, replaced_frame, Lintel, Muntins, entry_dress, felt_roof, home_windows, spot01, table_along, wall_grain, window_grid, Grain, SetIn};
+use super::kit::{band_dress, block_weather, cornice_brackets, glass_dress, replaced_frame, Lintel, Muntins, entry_dress, felt_roof, felt_roof_edges, home_windows, spot01, table_along, wall_grain, window_grid, Grain, SetIn};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
@@ -550,8 +550,12 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
         roof_gear(g, c, rng, &wings[i], h, 0.8);
     }
     // [r41-homes] Felt on the wings' roofs (they were the wall's brick).
+    // [r41-homes] (sixth pass) Inside the outer and the courtyard's
+    // parapets (0.3 m thick; the felt ran under them and the moss out
+    // through the wall), and on across the diagonal joins between wings,
+    // where there is no parapet and no dirt strip.
     for wing in &wings {
-        felt_roof(g, c, wing, h, 0.0);
+        felt_roof_edges(g, c, wing, h, &[0.3, 0.0, 0.3, 0.0]);
     }
 }
 

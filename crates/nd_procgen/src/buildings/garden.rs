@@ -286,32 +286,41 @@ fn casement(trim: [f32; 3]) -> Glazing {
     Glazing { trim, muntins: Muntins::Cross, shutters: None, head: false, boarded: 0.0 }
 }
 
+/// [r41-homes] (sixth pass) The one layout of [`window_rows`]' windows on
+/// `face`: each window's middle along the face and its width (about 2.7
+/// m apart over the face less 0.5 m each end).
+fn row_slots(face: &Face) -> Vec<(f32, f32)> {
+    let n = ((face.len - 1.0) / 2.7).floor() as i32;
+    if n < 1 {
+        return Vec::new();
+    }
+    let step = (face.len - 1.0) / n as f32;
+    let w = (step * 0.55).clamp(0.6, 1.3);
+    (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect()
+}
+
+/// Storey `k`'s window middle in [`window_rows`] (rows from `y0`); its
+/// windows are 1.25 m high.
+fn row_y(y0: f32, k: i32) -> f32 {
+    y0 + k as f32 * FH + FH * 0.55
+}
+
 /// [r41-homes] (fifth pass) The openings [`window_rows`] lays out on
 /// `face` (`storeys` rows from `y0`): each window's `t` and width, each
 /// row's sill-to-head heights. For [`wall_grain`].
 fn row_grid(face: &Face, storeys: u8, y0: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
-    let n = ((face.len - 1.0) / 2.7).floor().max(0.0) as i32;
-    let step = (face.len - 1.0) / n.max(1) as f32;
-    let w = (step * 0.55).clamp(0.6, 1.3);
-    let slots = (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
-    let rows = (0..storeys as i32).map(|k| y0 + k as f32 * FH + FH * 0.55).map(|y| (y - 0.625, y + 0.625)).collect();
-    (slots, rows)
+    let rows = (0..storeys as i32).map(|k| row_y(y0, k)).map(|y| (y - 0.625, y + 0.625)).collect();
+    (row_slots(face), rows)
 }
 
 /// Windows along a face, `storeys` rows, leaving out `skip` (a span along
 /// the face) on the ground floor.
 #[allow(clippy::too_many_arguments)]
 fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, storeys: u8, y0: f32, skip: Option<(f32, f32)>, gl: &Glazing, wall: Option<(Surface, [f32; 3])>) {
-    let n = ((face.len - 1.0) / 2.7).floor() as i32;
-    if n < 1 {
-        return;
-    }
-    let step = (face.len - 1.0) / n as f32;
-    let w = (step * 0.55).clamp(0.6, 1.3);
+    let slots = row_slots(face);
     for k in 0..storeys as i32 {
-        let y = y0 + k as f32 * FH + FH * 0.55;
-        for i in 0..n {
-            let t = -(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step;
+        let y = row_y(y0, k);
+        for &(t, w) in &slots {
             if k == 0 && skip.is_some_and(|(a, b)| t > a - w * 0.5 - 0.3 && t < b + w * 0.5 + 0.3) {
                 continue;
             }
