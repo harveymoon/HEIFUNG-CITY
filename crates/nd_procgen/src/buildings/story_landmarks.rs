@@ -134,6 +134,21 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         face.decal(g, f, Matte, 0.0, shaft + 2.2, 0.02, tw * 0.45, 2.6, [0.06, 0.06, 0.07]);
     }
     mark_glow(g, from, NIGHT_MARK);
+    // [r41-civic] The dials by day (the lit disc is left out until dark,
+    // and the hands stood on bare stone): an enameled dial behind the
+    // glow, a dark bronze bezel round it and the hour marks on it.
+    for face in tr.faces() {
+        let at = |d: f32| Axis { origin: f.at2(face.at(0.0, d), shaft - 2.8), dir: f.dir3(face.out), b1: Vec3::Y, b2: f.dir3(face.tangent) };
+        revolve(g.part(Matte), &at(0.06), &[(tw * 0.36, 0.0), (0.0, 0.005)], 20, None, rgba([0.86, 0.85, 0.8]));
+        revolve(g.part(Metal), &at(0.04), &[(tw * 0.4, 0.0), (tw * 0.4, 0.07), (tw * 0.355, 0.07)], 20, None, rgba([0.1, 0.085, 0.06]));
+        g.lod(Lod::Mid, |g| {
+            for k in 0..12 {
+                let a = k as f32 * std::f32::consts::TAU / 12.0;
+                let s = if k % 3 == 0 { 0.2 } else { 0.11 };
+                face.bx(g, f, Matte, a.sin() * tw * 0.28, shaft - 2.8 + a.cos() * tw * 0.28, 0.1, Vec3::new(s, s, 0.02), [0.06, 0.06, 0.06]);
+            }
+        });
+    }
     block(g, c, Stone, &tr.inset(0.3), shaft, shaft + 4.0, stone);
     cornice(g, c, &tr.poly(), shaft + 4.0, 0.4, 0.2, Stone, mul(stone, 0.9));
     // The copper spire (a slender top over the limit) and its vane.

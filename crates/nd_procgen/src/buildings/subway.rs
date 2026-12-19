@@ -510,18 +510,38 @@ fn station_vault(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, hall: &[Vec2], w
     for s in [-1.0f32, 1.0] {
         g.part(Glow).beam(at(s * span, wall + 0.1, hlo.x), at(s * span, wall + 0.1, hhi.x), 0.12, rgba(METRO_CYAN));
     }
-    // Glass fans close the vault's ends.
+    // Glass fans close the vault's ends. [r41-civic] By day glass (the warm
+    // light filled them flat tan), lit only after dark, behind a fan of
+    // steel mullions and two arched transoms that read from blocks away.
+    let glass = rgba(mul(pal.glass.get((c.seed % pal.glass.len().max(1) as u64) as usize).copied().unwrap_or(pal.glass_dark), 0.9));
+    let steel = rgba(mul(pal.steel, 0.55));
     for u in [hlo.x, hhi.x] {
-        let centre = at(0.0, wall, u);
+        let sign = if u == hlo.x { -1.0 } else { 1.0 };
+        let out = Vec3::new(f.along.x, 0.0, f.along.y) * sign;
         let tint = rgba(mul(pal.window_warm, 0.45));
+        let arc = |r: f32, t: f32, d: f32| at(-span * r * t.cos(), wall + rise * r * t.sin(), u + sign * d);
+        let from = g.get(Glow).colors.len();
         for k in 0..segs {
             let t0 = PI * k as f32 / segs as f32;
             let t1 = PI * (k + 1) as f32 / segs as f32;
-            let a = at(-span * t0.cos(), wall + rise * t0.sin(), u);
-            let b = at(-span * t1.cos(), wall + rise * t1.sin(), u);
-            let out = Vec3::new(f.along.x, 0.0, f.along.y) * if u == hlo.x { -1.0 } else { 1.0 };
-            g.part(Glow).tri_facing(centre, a, b, out, tint);
-            g.part(Glow).tri_facing(centre, a, b, -out, tint);
+            for (part, d, col) in [(Glow, 0.0f32, tint), (Glass, -0.15, glass)] {
+                let centre = at(0.0, wall, u + sign * d);
+                let (a, b) = (arc(1.0, t0, d), arc(1.0, t1, d));
+                g.part(part).tri_facing(centre, a, b, out, col);
+                g.part(part).tri_facing(centre, a, b, -out, col);
+            }
+        }
+        mark_glow(g, from, NIGHT_MARK);
+        let hub = at(0.0, wall, u + sign * 0.12);
+        for k in 1..segs {
+            let t = PI * k as f32 / segs as f32;
+            g.part(Metal).beam(hub, arc(1.0, t, 0.12), 0.16, steel);
+        }
+        for r in [0.45f32, 0.78] {
+            for k in 0..segs * 2 {
+                let (t0, t1) = (PI * k as f32 / (segs * 2) as f32, PI * (k + 1) as f32 / (segs * 2) as f32);
+                g.part(Metal).beam(arc(r, t0, 0.12), arc(r, t1, 0.12), 0.14, steel);
+            }
         }
     }
     rise
