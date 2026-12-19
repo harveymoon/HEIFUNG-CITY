@@ -1220,3 +1220,48 @@ Cost: a set-in home window is about 40 triangles in `Lod::Mid`, a flat's
 returns 8. The detail layers' allowance in `geometry_stays_near_its_lot` went
 from two and a half budgets to three (Courtyard on a 9-storey lot was the
 worst); see `runs/r41-homes/tris_after3.txt` for each kind.
+
+### Fourth pass: what the third pass's review left [r41-homes]
+
+- `glass_dress`: a sash keeps its meeting rail and middle bar in `Lod::Mid`
+  and gets its own bars back in `Lod::Near` (a bar across each sash and, on a
+  window 1 m wide or more, two more uprights); an upper light's other two
+  uprights are `Lod::Near` too. Nothing the old near band drew is lost.
+- `wall_grain` has two more grains: `Boards` (painted boards or siding: the
+  sun-faded upper wall, the eaves' shadow, a ground storey or a bay
+  repainted, the worn foot in `Lod::Mid`; a shadow line under every third
+  course and peeling paint in `Lod::Near`) and `Stone` (blocks a shade apart
+  and damp up the foot in `Lod::Mid`, the bed joints in `Lod::Near`).
+  `house_grain` uses them for siding, wood and stone houses (they had none).
+  `Render` gets the eaves' shadow and a repainted storey or bay too, and its
+  patches stop at the windows. `clear_of_windows` cuts a wall rectangle
+  round the openings: `Panels` uses it so panel tones and joints never lie
+  over the set-back glass.
+- `felt_roof` draws `felt_dress` in `Lod::Mid`: roll seams along the long
+  side about every meter, patched strips in fresh or silvered felt, ponding
+  stains and a drain or two in a dark stain (Tenement, Courtyard, and now
+  the FusedBlock's roofs).
+- Capsule shells: `ball_panels` (staggered joints between a ball's or a
+  dome's porthole rows, seam rings between the rows, meridians over a
+  crown) and `cone_joints` (wedge panels on a saucer's sloping top and
+  underside), both `Lod::Mid`; `porthole_angles_ball` is the one porthole
+  layout they share with `porthole_row_ball`. SaucerHouse gets a hatch and
+  stair (`hatch_stair`), SaucerStack glazed doors round its core onto each
+  deck (`core_doors`), StiltTower four raking legs braced to the stilt
+  (`stilt_legs`, base mesh: they are the silhouette) and seams up its stilt.
+- Huts: limewash with a painted dado, mud daub or dry stone walls; thatch in
+  courses; door and windows in thick surrounds with shutters (`Lod::Mid`).
+  Campground: the hut side, washroom setback, timber stain, roof metal and
+  shape (`camp_roof`: gable or lean-to, its ribs and fascia `Lod::Mid`) and
+  the sign's board vary by a hash of the lot.
+- Suburb: each house its own width, depth, setback and storeys (by a hash of
+  the house), a carport by some small houses, a family-room addition under a
+  lean-to (`lean_to_roof`, the kit's porch roof made shared) behind some
+  two-storey ones.
+- Viewer: `eye_height`, `distance` and `focus` (docs/REMOTE.md) give a
+  pedestrian camera across the street and a close framing of a corner of a
+  big lot.
+
+The detail layers' allowance in `geometry_stays_near_its_lot` is three and a
+half budgets (FusedBlock on a commercial lot and Courtyard on a park lot
+went over three with the felt roofs); see `runs/r41-homes/tris_after4.txt`.
