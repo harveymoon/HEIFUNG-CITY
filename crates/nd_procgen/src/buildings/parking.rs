@@ -217,6 +217,12 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Stair and lift core, P sign, barrier at the entrance.
     let core = fit_inside(c, &rect(c.fw * 0.35, -c.fd * 0.2, 2.5, 3.0));
     extrude(g, f, Concrete, &core, 0.0, top + 3.0, mul(concrete, 0.85));
+    // [r41-civic] The core in cast panels with their joints, a coping on
+    // its top (mid).
+    for (i, face) in c.faces(&core).iter().enumerate() {
+        super::civic_kit::wall_finish(g, c, face, 0.0, top + 2.1, fh, super::civic_kit::Wall::new(Concrete, mul(concrete, 0.85)), 0xCAB ^ (i as u64) << 4);
+    }
+    g.lod(crate::surface::Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&core, -0.08), top + 3.0, top + 3.12, mix(mul(concrete, 0.95), SILL_STONE, 0.4)));
     extrude(g, f, Glow, &offset_poly(&core, 0.2), top + 2.2, top + 2.7, mul(pal.window_cold, 0.6));
     gate(g, c, rng, &front, 0.0);
     // [r41-civic] PUBLIC PARKING in lit letters on a dark board (a blank
@@ -293,10 +299,12 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if cf.len > 1.5 {
         cf.decal(g, f, Matte, -0.8, 1.05, 0.03, 1.0, 2.1, mul(pal.steel, 0.5));
         for k in 0..floors {
-            let y = k as f32 * fh + fh * 0.6;
+            let y = k as f32 * fh + fh * 0.5;
             // Plain glow, not a window light: a car park's card counts no
-            // floors (`storeys_tests`).
-            cf.decal(g, f, Glow, 0.8, y, 0.03, 0.5, 1.2, mul(pal.window_cold, 0.55));
+            // floors (`storeys_tests`). [r41-civic] Set deep in the core's
+            // concrete under a precast head.
+            cf.decal(g, f, Glow, 0.8, y, crate::depth::PANE, 0.5, 1.2, mul(pal.window_cold, 0.55));
+            super::civic_kit::deep_opening(g, c, &cf, 0.8, y, 0.5, 1.2, 0.1, mul(concrete, 0.8), super::civic_kit::Wall::new(Concrete, mul(concrete, 0.85)), false);
         }
         g.lod(crate::surface::Lod::Near, |g| {
             let w = f.to_world(cf.at(1.1, 0.4).x, cf.at(1.1, 0.4).y);

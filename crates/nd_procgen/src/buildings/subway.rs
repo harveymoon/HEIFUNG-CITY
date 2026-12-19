@@ -399,9 +399,25 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let t = -face.len * 0.5 + face.len * k as f32 / mullions as f32;
             face.bx(g, f, Metal, t, wall * 0.72, 0.0, Vec3::new(0.18, wall * 0.54, 0.3), mul(pal.steel, 0.75));
         }
-        if face.len > 8.0 {
-            band_windows(g, c, rng, &face, 1.2, 1, 3.0);
+    }
+    // [r41-civic] The stone base's windows punched deep under lintels and
+    // keystones (a ribbon of glass on the wall before), the stone in
+    // courses, rusticated low down.
+    let base_h = wall * 0.45;
+    let skin = ck::Wall::new(Stone, stone);
+    let mut spec = WindowSpec::from_ctx(c);
+    spec.w = 1.5;
+    spec.h = (base_h - 1.5).clamp(1.2, 2.8);
+    spec.spacing = 3.6;
+    spec.sill = (base_h - spec.h) * 0.45;
+    spec.boarded = 0.0;
+    spec.ac = 0.0;
+    spec.frame = mul(pal.steel, 0.6);
+    for (i, face) in c.faces(&hall).iter().enumerate() {
+        if face.len > 8.0 && !face.is_front {
+            ck::deep_windows(g, c, rng, face, 0.0, 1, base_h, &spec, skin, 0xC30 ^ (i as u64) << 8);
         }
+        ck::wall_finish(g, c, face, 0.0, base_h - 0.1, base_h, skin, 0xC31 ^ (i as u64) << 8);
     }
     cornice(g, c, &hall, wall - 0.4, 0.8, 0.5, Stone, mul(stone, 0.9));
     let rise = station_vault(g, c, rng, &hall, wall);
@@ -412,6 +428,22 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pav = fit_inside(c, &rect(front.mid().x, front.mid().y - 1.5, pav_w * 0.5, 4.0));
     extrude(g, f, Stone, &pav, 0.0, pav_h, stone);
     cornice(g, c, &pav, pav_h - 0.6, 1.0, 0.6, Stone, mul(stone, 0.85));
+    // [r41-civic] A balustrade on the pavilion's cornice, its stone in
+    // courses, the sides' tall windows deep in the wall.
+    parapet(g, c, &pav, pav_h, 1.1, 0.35, Stone, mul(stone, 0.95));
+    for (i, face) in c.faces(&pav).iter().enumerate() {
+        ck::wall_finish(g, c, face, 0.0, pav_h - 0.7, pav_h, skin, 0xC32 ^ (i as u64) << 8);
+        if !face.is_front && face.len > 5.0 && face.out.y > -0.5 && face.out.y < 0.5 {
+            let n = ((face.len - 2.0) / 3.0).floor().max(1.0) as i32;
+            for k in 0..n {
+                let t = -(face.len - 2.0) * 0.5 + (k as f32 + 0.5) * (face.len - 2.0) / n as f32;
+                let y = (wall * 0.5).max(3.0);
+                let hh = (wall * 0.55).min(pav_h - 3.0).max(2.0);
+                face.glaze(g, c, t, y, crate::depth::PANE, 1.3, hh, Pane::Lit(mul(pal.window_warm, 0.6)));
+                ck::deep_opening(g, c, face, t, y, 1.3, hh, 0.2, mul(stone, 0.85), skin, false);
+            }
+        }
+    }
     let pf = c.front_face(&pav);
     // Three tall arched doorways, lit from inside.
     for k in [-1.0f32, 0.0, 1.0] {
@@ -507,10 +539,30 @@ fn clock_tower(g: &mut Geometry, c: &Ctx, hall: &[Vec2], pav_h: f32) {
     let tower_h = (pav_h * 1.8).clamp(18.0, 42.0);
     extrude(g, f, Stone, &tower, 0.0, tower_h, mul(stone, 0.95));
     cornice(g, c, &tower, tower_h - 0.6, 0.8, 0.4, Stone, mul(stone, 0.8));
-    for face in c.faces(&tower) {
+    let skin = ck::Wall::new(Stone, mul(stone, 0.95));
+    for (i, face) in c.faces(&tower).iter().enumerate() {
         if face.len > 2.0 {
-            clock(g, f, &face, 0.0, tower_h - tower_s * 0.55, tower_s * 0.32, 0.1, pal);
+            clock(g, f, face, 0.0, tower_h - tower_s * 0.55, tower_s * 0.32, 0.1, pal);
             face.bx(g, f, Glow, 0.0, tower_h * 0.5, 0.04, Vec3::new(0.25, tower_h * 0.55, 0.08), NEON_AMBER);
+            // [r41-civic] Its stone in courses and a pair of slit windows
+            // deep in it every 6 m up, either side of the neon.
+            ck::wall_finish(g, c, face, 0.0, tower_h - 0.8, tower_h, skin, 0xC33 ^ (i as u64) << 8);
+            let mut y = 5.0;
+            // Not where the face stands against the hall (the back and the
+            // side toward it, up to the vault's top).
+            let inward = face.out.y > 0.5 || face.out.x > 0.5;
+            while y < tower_h - tower_s * 0.55 - tower_s * 0.32 - 2.4 {
+                if inward && y < pav_h + 1.5 {
+                    y += 6.0;
+                    continue;
+                }
+                for s in [-1.0f32, 1.0] {
+                    let t = s * face.len * 0.27;
+                    face.glaze(g, c, t, y, crate::depth::PANE, 0.55, 2.0, Pane::Dark);
+                    ck::deep_opening(g, c, face, t, y, 0.55, 2.0, 0.15, mul(stone, 0.8), skin, true);
+                }
+                y += 6.0;
+            }
         }
     }
     let tcen = poly_center(&tower);

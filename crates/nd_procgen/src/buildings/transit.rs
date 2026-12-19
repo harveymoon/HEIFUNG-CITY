@@ -3,6 +3,7 @@
 //! pole with a sign and, on busier ground, the shelter.
 
 use super::civic_kit as kit;
+use super::kit::R;
 use super::parts::*;
 use super::Ctx;
 use crate::palette::Palette;
@@ -31,15 +32,39 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         roller_door(g, c, &front, t, 4.0, 5.0, mul(pal.metal_paint(0), 0.9));
     }
     sign_board(g, c, rng, &front, 0.0, h - 1.2, (front.len * 0.5).min(10.0), 0.9);
+    let skin = kit::Wall::new(Panel, panel);
     for (i, face) in c.faces(&shed).into_iter().enumerate() {
+        // [r41-civic] The cladding's panels and seams on every face.
+        kit::wall_finish(g, c, &face, 0.0, h - 0.7, h, skin, 0xB07 ^ (i as u64) << 4);
         if !face.is_front && face.len > 6.0 {
-            band_windows(g, c, rng, &face, h * 0.55, 1, 3.5);
+            // The side lights set deep in the cladding, under the cornice
+            // (the band ran into it).
+            kit::deep_band(g, c, rng, &face, h * 0.55 + 1.6, face.len * 0.92, 1.5, skin);
             grime(g, c, rng, &face, 0.0, h, 2.0);
             // [r41-civic] Pipes, cabinets and dirt on the shed's walls.
             kit::wall_services(g, c, &face, h - 0.4, h * 0.55 - 0.15, kit::Wall::new(Panel, panel), 0xB05 ^ (i as u64) << 4);
         }
     }
-    roof_gear(g, c, rng, &shed, h, 0.3);
+    // [r41-civic] A long monitor down the roof's middle, glazed both sides
+    // (the exhaust and the daylight of a bus garage; flat rooflights
+    // before), and the vents on the roof in front of it.
+    let (slo, shi) = bounds(&shed);
+    let vc = (slo.y + shi.y) * 0.5;
+    let mon = R::new(slo.x + 2.0, shi.x - 2.0, vc - 1.3, vc + 1.3);
+    if mon.w() > 4.0 && shi.y - slo.y > 6.0 {
+        extrude(g, f, Panel, &mon.poly(), h, h + 1.5, mul(panel, 0.92));
+        extrude(g, f, Metal, &mon.inset(-0.12).poly(), h + 1.5, h + 1.62, mul(pal.steel, 0.7));
+        for face in [mon.front(), mon.back()] {
+            face.glaze(g, c, 0.0, h + 0.85, crate::depth::FRAME, face.len - 0.6, 0.8, Pane::Dark);
+            g.lod(Lod::Near, |g| {
+                let n = ((face.len - 0.6) / 1.2) as i32;
+                for k in 1..n {
+                    face.decal(g, f, Matte, -(face.len - 0.6) * 0.5 + k as f32 * (face.len - 0.6) / n as f32, h + 0.85, 0.05, 0.06, 0.8, mul(pal.steel, 0.5));
+                }
+            });
+        }
+    }
+    roof_gear(g, c, rng, &nd_sim::geom::clip_half_plane(&shed, Vec2::new(0.0, vc - 1.8), Vec2::Y), h, 0.3);
     // [r41-civic] The shed's front: each door's number in white over it
     // (mid), yellow guard posts at the jambs (near); rooflight strips down
     // the roof (mid).
@@ -56,17 +81,6 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         });
     }
-    let (slo, shi) = bounds(&shed);
-    g.lod(Lod::Mid, |g| {
-        let n = ((shi.x - slo.x) / 6.0).floor() as i32;
-        for k in 0..n {
-            let u = slo.x + (k as f32 + 0.5) * (shi.x - slo.x) / n as f32;
-            let p = Vec2::new(u, (slo.y + shi.y) * 0.5);
-            if nd_sim::zoning::point_in_polygon(p, &shed) {
-                f.flat(g, Glass, u, h + 0.015, p.y, 1.2, (shi.y - slo.y) * 0.7, 0.0, mul(pal.glass_dark, 1.6));
-            }
-        }
-    });
     // Bus bays in the front half, nose-in, a few empty.
     let bay_w = 3.6;
     let n = ((w * 0.9) / bay_w).floor() as i32;
@@ -109,10 +123,39 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let gate = c.front_face(&yard);
     let office = gate.at(gate.len * 0.3, -4.0);
     if c.inside_local(office) {
+        // [r41-civic] The depot office: a rendered block with its windows
+        // set deep in the wall under hoods, a parapet with its coping, the
+        // render patched and cracked (a panel box with lit strips before).
         let ob = fit_inside(c, &rect(office.x, office.y, 3.0, 2.2));
-        extrude(g, f, Panel, &ob, 0.0, 3.2, mul(panel, 0.95));
-        curtain_lights(g, c, rng, &ob, 1.0, 1, 1.8);
-        extrude(g, f, Panel, &offset_poly(&ob, -0.2), 3.2, 3.5, mul(pal.steel, 0.9));
+        let render = mul(pick(rng, &[[0.78, 0.74, 0.66], [0.7, 0.72, 0.7], [0.8, 0.76, 0.7]]), 1.0 - 0.2 * c.wear);
+        let oh = 3.4;
+        extrude(g, f, Plaster, &ob, 0.0, oh, render);
+        parapet(g, c, &ob, oh, 0.5, 0.2, Plaster, mul(render, 0.92));
+        let oskin = kit::Wall::new(Plaster, render);
+        let mut spec = WindowSpec::from_ctx(c);
+        spec.w = 1.3;
+        spec.h = 1.2;
+        spec.spacing = 2.4;
+        spec.sill = 1.0;
+        spec.boarded = 0.0;
+        spec.ac = 0.3;
+        spec.frame = mul(pal.steel, 0.7);
+        for (i, face) in c.faces(&ob).iter().enumerate() {
+            if face.is_front && face.len > 4.5 {
+                // The door in the middle, a window either side of it.
+                face.decal(g, f, Metal, 0.0, 1.05, 0.03, 1.0, 2.1, mul(pal.steel, 0.5));
+                kit::door_fittings(g, c, face, 0.0, 1.0, 2.1, 0xB0A);
+                for s in [-1.0f32, 1.0] {
+                    let t = s * (face.len * 0.5 - 1.2);
+                    let lit = kit::h01(c, 0xB0B ^ (i as u64) << 2 ^ (s > 0.0) as u64) < c.lit_chance();
+                    face.glaze(g, c, t, 1.6, crate::depth::PANE, 1.3, 1.2, if lit { Pane::Lit(mul(pal.window_cold, 0.8)) } else { Pane::Dark });
+                    kit::deep_opening(g, c, face, t, 1.6, 1.3, 1.2, 0.12, spec.frame, oskin, !lit);
+                }
+            } else if face.len > 3.0 {
+                kit::deep_windows(g, c, rng, face, 0.0, 1, oh, &spec, oskin, 0xB08 ^ (i as u64) << 4);
+            }
+            kit::wall_finish(g, c, face, 0.0, oh - 0.1, oh, oskin, 0xB09 ^ (i as u64) << 4);
+        }
     }
     fence_lot(g, c, &yard, 2.2, false);
     floodlight(g, c, gate.at(-gate.len * 0.4, -1.5), 9.0);
