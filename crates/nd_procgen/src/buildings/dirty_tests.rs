@@ -87,3 +87,31 @@ fn dirty_plants_have_vents_inside_their_lot() {
         assert!(dirty_vents(&lot, B::GrainFarm).is_empty());
     }
 }
+
+/// [r41-districts] The chemical works' bund walls on a shallow lot: each
+/// row's wall keeps clear of the pipe rack's portals in front of the first
+/// row and of the next row's tanks (2.4 m round at most), or is left out;
+/// it never runs through them (it did on lots under about 33 m deep).
+#[test]
+fn chemical_bunds_keep_clear_on_shallow_lots() {
+    use super::dirty::bund_span;
+    for depth in [18.0f32, 22.0, 26.0, 30.0, 33.0, 40.0, 60.0] {
+        let v0 = 0.0;
+        let rack_v = v0 + depth * 0.5;
+        let row_v = |row: usize| v0 + depth * (0.58 + 0.18 * row as f32);
+        let mut prev_hi = rack_v + 1.25 + 0.45;
+        for row in 0..2usize {
+            let (v, m, rmax) = (row_v(row), 3.5 + 0.13 * row as f32, 2.4);
+            let hi = if row == 0 { row_v(1) - 2.4 - 0.6 } else { f32::INFINITY };
+            if let Some((a, b)) = bund_span(v, m, rmax, prev_hi + 0.3 * row as f32, hi) {
+                assert!(a > rack_v + 1.25 + 0.11, "depth {depth}: row {row}'s bund {a:.2} runs into the rack");
+                if row == 0 {
+                    assert!(b < row_v(1) - 2.4, "depth {depth}: row 0's bund {b:.2} runs through row 1's tanks");
+                }
+                assert!(a < v - rmax && b > v + rmax, "depth {depth}: the bund does not hold its own tanks");
+                prev_hi = b;
+            }
+            prev_hi = prev_hi.max(v + rmax + 0.4);
+        }
+    }
+}

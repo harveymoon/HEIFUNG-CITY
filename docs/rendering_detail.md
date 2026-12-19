@@ -1201,3 +1201,31 @@ building's main and detail streams run as before and the same seed draws the sam
   in at `Mid` (were `Near`), stilt piles a weed line; the vertical farm timber fins and `Mid` mullions.
 - **Budget**: `geometry_stays_near_its_lot` allows the detail layers six times the base budget (four
   before this pass), for the finish on the walled and fused blocks.
+
+### Fix pass (r41-districts, after review)
+
+- **Reveals read as recesses**: `Face::deep_reveal` also lays the shadow its head and one jamb cast on
+  the glass (`REVEAL_SHADOW`, just over the panes, under the glazing bars), and shades its returns darker
+  (head 0.3, jambs 0.48). From a few blocks off the returns are slivers and that shadow is what tells a
+  hole from a square on the wall. Callers whose reveal is the wall's thickness pass the wall's colour
+  (brick does: its surround is the brick, its steel frame and small-pane grid are drawn at `Mid`).
+  Brick arches are rubbed brick, lighter than the wall, dark and light voussoirs by turns.
+- **One fading streak**: `parts::wash_streak` (a quad dark at its source fading to the wall's colour
+  by vertex colour, in the wall's own surface) is the one streak; `sill_streaks` (now given the wall's
+  surface and colour, or a damp tone narrowing to a point where it is not known, as in the Hong Kong
+  flats), the landmarks' rain and copper run-off and the compound's dirt splash all draw with it.
+- **Old stone heads**: a stone window has a lintel, or a hood mould on one face in three; an oak window
+  in a timber frame has none (its rail is its head). `oldstone::range_dormers` is the one test for a
+  range's dormers; `stone_house` adds its own only where the range has none.
+- **Wall finish cost**: `flank::near_faces` tests a face only against the walls within two 2-degree
+  bearing bins of its own, and `claim` only against pieces in the wall's planes.
+- **Architects' landmarks** (`architects.rs`, their own detail stream): ledgestone courses on the
+  hearths (`ledgestone`, `Mid`), standing seams and a gutter on the prairie roofs (`hip_roof`, `Mid`),
+  the copper fan roofs' radial seams, rain and copper run-off (`run_off`), the chapel in sprayed render
+  (`Stucco`) with deep splayed slots, formwork lines on its shell, a cross and a bell frame; the slab's
+  board marks and lift room; the library's conical skylights (base: the roof line).
+- **Patchwork**: patched tarps (`Mid`, from a hash of the stall), hung goods (`props::garment`), the
+  market board; crushed car stacks and an A-frame hoist in the scrap yard; the compound's roof
+  balustrade, split units (`parts::ac_unit`), tiled dado and gatehouse.
+- **Budget**: the detail allowance in `geometry_stays_near_its_lot` is seven times the base (the reveal's
+  cast shadow took the fused blocks just past six).

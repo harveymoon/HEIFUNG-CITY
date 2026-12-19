@@ -723,12 +723,12 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if let (Some(a), Some(b)) = (placed.first(), placed.last()) {
             // Each row its own size and height: two rows' walls never share a plane.
             let (m, bh) = (3.5 + 0.13 * row as f32, 0.9 + 0.07 * row as f32);
-            let lo_v = (v - m).max(prev_hi + 0.3 * row as f32);
-            let hi_v = if row + 1 < rows { (v + m).min(row_v(row + 1) - 2.4 - 0.6) } else { v + m };
+            let hi = if row + 1 < rows { row_v(row + 1) - 2.4 - 0.6 } else { f32::INFINITY };
+            let span = bund_span(v, m, rmax, prev_hi + 0.3 * row as f32, hi);
             let hi_u = (b.0.x + m).min(area.u0 + area.w() * 0.66 - 0.4);
-            let room = lo_v <= v - rmax - 0.4 && hi_v >= v + rmax + 0.4 && hi_u >= b.0.x + rmax + 0.4;
-            let bund = R::new(a.0.x - m, hi_u, lo_v, hi_v).poly();
-            if room && poly_inside(c, &bund) {
+            let bund = span.filter(|_| hi_u >= b.0.x + rmax + 0.4).map(|(lo_v, hi_v)| R::new(a.0.x - m, hi_u, lo_v, hi_v).poly());
+            if let Some(bund) = bund.filter(|p| poly_inside(c, p)) {
+                let hi_v = span.map_or(v + m, |s| s.1);
                 for face in c.faces(&bund) {
                     face.bx(g, f, Concrete, 0.0, bh * 0.5, -0.1, Vec3::new(face.len + 0.2, bh, 0.2), mix(pal.concrete(0), SOOT, 0.3));
                 }
@@ -785,4 +785,14 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for p in [front.at(-front.len * 0.45, -1.5), front.at(front.len * 0.45, -1.5)] {
         floodlight(g, c, p, 10.0);
     }
+}
+
+/// [r41-districts] The span across the lot (`v`) of a tank row's bund wall:
+/// `m` either side of the row's line `v`, clipped to `lo..hi` (clear of the
+/// pipe rack and the bund before, and of the next row's tanks), or none
+/// where what is left no longer holds the row's tanks (`rmax` round) with
+/// 0.4 m to spare.
+pub(super) fn bund_span(v: f32, m: f32, rmax: f32, lo: f32, hi: f32) -> Option<(f32, f32)> {
+    let (a, b) = ((v - m).max(lo), (v + m).min(hi));
+    (a <= v - rmax - 0.4 && b >= v + rmax + 0.4).then_some((a, b))
 }
