@@ -1174,9 +1174,12 @@ its wall, and a wall shows what it is built of. The kit is
 | `wall_dress(face, y0, y1, fh, WallMat, color, salt)` | repaired patches (each 0.7 mm apart), render's damp foot, precast panels' tones | brick string courses, render floor band, panel joints, stone courses, clapboard laps, vertical boards | render cracks |
 | `dress_block(poly, ..)` | `wall_dress` on every face over 2 m, rain runs on a worn wall | | |
 | `corbel_cornice(poly, y, s, color)` | | two stepped courses under the eaves | |
-| `eaves_gutter(face, y, color)` (industry.rs) | | gutter and downpipes to a shoe | brackets |
+| `eaves_gutter(face, y, color)` (industry.rs) | | the kit's gutter (`kit::gutter_box`, recorded in `Geometry::gutters`; `footing`'s downpipes draw the pipes) | hangers |
 | `transformer(p, color, salt)` (industry.rs) | tank, bushing post, oil stain | radiator banks, conservator | porcelain sheds |
 | `drums(p, n, salt)` (industry.rs) | | | 200 l drums |
+| `works_hut(poly, floors, fh, WallMat, color, &WinLook, salt)` (industry.rs) [fix pass] | the walls in their material (`dress_block`), a parapet, rows of `deep_window`s, a steel door with its hood toward the road, meters on the end beside it | coping, reveals, sills | (via the pieces) |
+| `shed_skirt(face, i, y_light, gaps, frame, salt)` (industry.rs) [fix pass] | a precast push wall 2.5 m high, 14 cm proud of a clad shed's sheet, broken at `gaps` (doors, meters), its panels | the push wall's joints; a band of milky roof-light sheets under the eaves in a `ribbon_frame` | |
+| `windsock(p, y, h, len, mast)` (industry.rs) [fix pass] | the mast and its red obstruction light (a light never hangs off a culled pole) | the sock | |
 
 `WinLook::brick / render / works / plain` give the four looks (border, reveal depth, sill,
 lintel, bars). Rules learned: bands and courses stop 3 cm short of a corner, and faces looking
@@ -1185,3 +1188,11 @@ plane at a corner or back to back on a party wall; a tall decal that reaches the
 drawn in parts under 2.2 m, or `footing` takes it for a wall and gives it a base course of
 its own; a crack's last step stops 10 cm over the foot. Cladding's sheet ends and rails moved
 to `Mid`, so every cladded kind reads ribbed from a few blocks.
+
+[r41-industry fix pass] A light drawn in the base mesh stands on something drawn in the base mesh
+(a tower, a pole); a `Mid` mast with a base lamp left the lamp hanging in the air past 700 m.
+Tank roofs (`tank_dress`) are base: a low cone in the shell's paint on most, an open floating
+roof with a product band painted under the rim on the rest, so a tank farm reads as tanks and
+not posts from a few blocks. Hash keys built from a signed position (`as i64 as u64`) are
+combined with `wrapping_add` / `wrapping_mul` only: a plain `+` overflows (and panics in a debug
+build) when the position is negative.
