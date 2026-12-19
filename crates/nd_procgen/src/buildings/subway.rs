@@ -74,10 +74,10 @@ pub fn cable_plaza(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let w = f.to_world(p.x, p.y);
         if k == 0 {
-            g.lod(Lod::Mid, |g| {
-                g.part(Metal).boxed(Vec3::new(w.x, 0.85, w.y), Vec3::new(0.8, 1.7, 0.45), yaw, rgba(mul(pal.steel, 0.8)));
-            });
-            g.part(Glow).decal(f.at2(p + face.out * 0.24, 1.25), f.dir3(face.tangent), Vec3::Y, 0.5, 0.35, f.dir3(face.out), rgba(mul(METRO_CYAN, 0.5)));
+            // The machine in the base mesh with its lit screen (the body in
+            // the mid band left the screen floating past 700 m).
+            face.bx(g, f, Metal, *s * (face.len * 0.5 - 3.2), 0.85, -2.4, Vec3::new(0.8, 1.7, 0.45), mul(pal.steel, 0.8));
+            face.decal(g, f, Glow, *s * (face.len * 0.5 - 3.2), 1.25, -2.4 + 0.237, 0.5, 0.35, mul(METRO_CYAN, 0.5));
         } else {
             crate::props::info_board(g, w, yaw, [0.1, 0.12, 0.14], true, c.seed ^ 0xC11);
         }
@@ -617,13 +617,14 @@ fn station_grain(g: &mut Geometry, c: &Ctx, hall: &[Vec2], wall: f32, pf: &Face,
     }
     // The weather on the stone.
     for (i, face) in c.faces(hall).iter().enumerate() {
-        ck::coping_streaks(g, c, face, wall * 0.45, 1.2, 0xC20 ^ (i as u64) << 8);
+        let skin = ck::Wall::new(Stone, mul(pal.stone, 1.25));
+        ck::coping_streaks(g, c, face, wall * 0.45, 1.2, skin, 0xC20 ^ (i as u64) << 8);
         if !face.is_front && face.len > 8.0 {
-            ck::wall_services(g, c, face, wall * 0.45, 0.8, mul(pal.stone, 1.25), 0xC21 ^ (i as u64) << 8);
+            ck::wall_services(g, c, face, wall * 0.45, 0.8, skin, 0xC21 ^ (i as u64) << 8);
         }
     }
     for (i, face) in [pf].iter().enumerate() {
-        ck::coping_streaks(g, c, face, pav_h - 0.6, 1.8, 0xC22 ^ i as u64);
+        ck::coping_streaks(g, c, face, pav_h - 0.6, 1.8, ck::Wall::new(Stone, mul(pal.stone, 1.25)), 0xC22 ^ i as u64);
     }
     // The taxi rank: its sign, the bay box and a queue rail.
     let along = f.dir3(gate.tangent);

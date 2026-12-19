@@ -12,10 +12,12 @@
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::logo::{sign_line, Ink, Paint};
-use crate::surface::{Geometry, Lod, Surface::*};
+use crate::depth::PANE;
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::hash::mix01;
 use nd_sim::zoning::point_in_polygon;
+use rand::Rng;
 
 /// How far the kit's stains stand off their wall: two of the coplanar
 /// check's 2 cm steps clear of the wall, a step clear of `grime` (2 cm) and
@@ -75,12 +77,14 @@ pub fn window_grid(face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec
     (out, w)
 }
 
-/// The grain of punched windows laid by [`windows`]: a mullion and a
-/// transom in front of each pane (near; a replaced window's in white
-/// uPVC, the rest in the frame color), and a dirty streak running down
-/// the wall from under some sills (near; more on a dirtier building).
+/// The grain of punched windows laid by [`windows`] or [`deep_windows`]:
+/// a mullion and a transom in front of each pane (near; a replaced
+/// window's in white uPVC, the rest in the frame color), and a soft dirty
+/// streak running down the wall from under some sills (near; more on a
+/// dirtier building), on the wall's own material and fading into it,
+/// stopped above the head of the window below.
 #[allow(clippy::too_many_arguments)]
-pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, salt: u64) {
+pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, wall: Wall, salt: u64) {
     if c.reach_out(face) < -0.25 {
         return;
     }
@@ -100,13 +104,15 @@ pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32
             }
             face.decal(g, f, Matte, t, y + spec.h * 0.22, 0.072, w * 0.98, 0.05, col);
             if h01(c, k ^ 0x52) < streaks {
-                // Never down onto the window below nor into the dirt
-                // splashed up the wall's foot (`wall_services`).
-                let len = 0.5 + 1.1 * h01(c, k ^ 0x53);
-                let top = y - spec.h * 0.5 - border - 0.05;
-                let len = len.min(top - 1.05).min((fh - spec.h) * 0.55);
+                // From under the sill, never onto the head of the window
+                // below (its lintel or hood) nor into the dirt splashed up
+                // the wall's foot (`wall_services`).
+                let top = y - spec.h * 0.5 - border - 0.12;
+                let below = if y - fh > y0 { y - fh + spec.h * 0.5 + border + 0.45 } else { 1.05 };
+                let len = (0.6 + 1.2 * h01(c, k ^ 0x53)).min(top - below);
                 if len > 0.4 {
-                    face.decal(g, f, Rust, t + (h01(c, k ^ 0x54) - 0.5) * w * 0.3, top - len * 0.5, STAIN, w * (0.12 + 0.12 * h01(c, k ^ 0x55)), len, mul(mix(c.palette.rust_stain, [0.2, 0.19, 0.17], 0.55), 0.6));
+                    let head = mix(wall.color, [0.1, 0.095, 0.085], 0.3 + 0.25 * dirt(c));
+                    soft_streak(g, f, face, wall.s, t + (h01(c, k ^ 0x54) - 0.5) * w * 0.3, top, len, w * (0.3 + 0.25 * h01(c, k ^ 0x55)), STAIN, head, wall.color);
                 }
             }
         }
@@ -120,7 +126,7 @@ pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32
 /// (near), up to `clear_below` (the bottom of the lowest window frame).
 /// `wall` is the wall's color; the pipe and cabinet stand in the 0.7 m at
 /// each end that [`windows`] leaves bare.
-pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_below: f32, wall: [f32; 3], salt: u64) {
+pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_below: f32, wall: Wall, salt: u64) {
     if face.len < 3.0 || c.reach_out(face) < 0.3 {
         return;
     }
@@ -143,7 +149,9 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
         if h01(c, salt ^ 0x11) < 0.3 + 0.6 * dirt(c) {
             let lo = 1.05f32;
             if y_pipe - lo > 1.0 {
-                face.decal(g, f, Rust, tp, (y_pipe + lo) * 0.5, STAIN, 0.45, y_pipe - lo, mul(c.palette.rust_stain, 0.5));
+                // A leak's stain down from the hopper, fading out.
+                let head = mix(wall.color, mul(c.palette.rust_stain, 0.6), 0.45);
+                soft_streak(g, f, face, wall.s, tp, y_pipe - 0.1, (y_pipe - lo).min(4.0), 0.5, STAIN, head, wall.color);
             }
         }
         // Meter cabinet and conduit at the other end.
@@ -154,7 +162,8 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
             face.decal(g, f, Matte, tm, 1.32, 0.201, 0.1, 0.08, [0.85, 0.7, 0.1]);
             face.bx(g, f, Matte, tm + 0.12, (1.56 + 3.2) * 0.5, 0.04, Vec3::new(0.04, 3.2 - 1.56, 0.04), mul(pipe, 0.9));
         }
-        // Dirt splashed up the foot of the wall: a few overlapping smears.
+        // Dirt splashed up the foot of the wall: a few overlapping smears,
+        // darkest at the ground and fading up into the wall.
         let n = (face.len / 3.5).ceil() as i32;
         let dirty = dirt(c);
         for i in 0..n {
@@ -172,7 +181,8 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
             // Smears side by side at one depth; where two overlap the
             // later one is lifted a stain's step clear.
             let d = if i % 2 == 0 { STAIN } else { STAIN + 0.021 };
-            face.decal(g, f, Rust, t, hgt * 0.5, d, wd, hgt, mix(mul(wall, 0.45), [0.12, 0.1, 0.08], 0.5));
+            let foot = mix(mul(wall.color, 0.55), [0.12, 0.1, 0.08], 0.4);
+            soft_rise(g, f, face, wall.s, t, 0.0, hgt, wd, d, foot, wall.color);
         }
     });
 }
@@ -434,17 +444,18 @@ pub fn banners(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32, h: f3
 
 /// Weathering streaks run down a plain stretch of wall from its coping:
 /// darker, longer and more of them on a dirtier building (near), within
-/// `len_max` of `y_top` (keep them off windows below).
-pub fn coping_streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len_max: f32, salt: u64) {
+/// `len_max` of `y_top` (callers stop them above the next ledge, cornice or
+/// window head), on the wall's own material, fading into it (a solid
+/// decal read as a tan or brown board on the wall).
+pub fn coping_streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len_max: f32, wall: Wall, salt: u64) {
     if face.len < 3.0 || len_max < 0.4 || c.reach_out(face) < -0.25 {
         return;
     }
     let f = &c.frame;
     let n = (face.len / 2.6) as i32;
     let dirty = dirt(c);
-    // Gray rain dirt with a little rust in it, wide and uneven: narrow
-    // dark brown runs in a row read as bars across a cornice.
-    let col = mix(c.palette.rust_stain, [0.36, 0.35, 0.34], 0.8);
+    // Gray rain dirt with a little rust in it, wide and uneven.
+    let head = mix(wall.color, mix(c.palette.rust_stain, [0.2, 0.2, 0.19], 0.75), 0.35 + 0.25 * dirty);
     g.lod(Lod::Near, |g| {
         for i in 0..n {
             let k = salt ^ 0x5E00 ^ (i as u64) << 6;
@@ -453,13 +464,13 @@ pub fn coping_streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len_ma
             }
             let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32 + (h01(c, k ^ 1) - 0.5) * 2.0;
             let len = (0.6 + 2.2 * h01(c, k ^ 2) * (0.4 + dirty)).min(len_max);
-            let w = 0.35 + 1.0 * h01(c, k ^ 3);
+            let w = 0.45 + 1.0 * h01(c, k ^ 3);
             if t.abs() > face.len * 0.5 - w {
                 continue;
             }
             // 6 mm off the kit's stain plane (a pipe's leak stain lies on
             // it), clear of the coplanar check's 2 cm steps.
-            face.decal(g, f, Rust, t, y_top - len * 0.5, STAIN + 0.006 + 0.021 * (i % 2) as f32, w, len, col);
+            soft_streak(g, f, face, wall.s, t, y_top - 0.05, len, w, STAIN + 0.006 + 0.021 * (i % 2) as f32, head, wall.color);
         }
     });
 }
@@ -473,23 +484,27 @@ pub fn plaque(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32) {
         for k in 0..4 {
             let ly = y + w * 0.2 - k as f32 * w * 0.12;
             let lw = w * if k == 0 { 0.7 } else { 0.82 - 0.1 * (k % 2) as f32 };
-            face.decal(g, f, Matte, t, ly, 0.032, lw, w * 0.045, mul(c.palette.bronze, 0.45));
+            face.decal(g, f, Matte, t, ly, 0.045, lw, w * 0.045, mul(c.palette.bronze, 0.45));
         }
     });
 }
 
-/// Green-black patina and bird lime run down from a bronze or stone top
-/// at `y_top` over a face (near): the streaks every public statue wears.
-pub fn patina(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len: f32, salt: u64) {
+/// Patina and bird lime run down from a bronze or stone top at `y_top`
+/// over a face (near): the streaks every public statue wears. A few wide
+/// runs in a dark, dull green-gray (bright teal slits read as lit slots),
+/// fading into the stone below, now and then a paler run of lime.
+pub fn patina(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len: f32, wall: Wall, salt: u64) {
     let f = &c.frame;
     g.lod(Lod::Near, |g| {
-        let n = ((face.len / 0.5) as i32).clamp(1, 5);
+        let n = ((face.len / 1.6) as i32).clamp(1, 3);
         for i in 0..n {
             let k = salt ^ 0xA7 ^ (i as u64) << 5;
-            let t = (h01(c, k) - 0.5) * face.len * 0.8;
-            let l = len * (0.4 + 0.6 * h01(c, k ^ 1));
-            let col = if i % 3 == 2 { [0.62, 0.62, 0.58] } else { [0.16, 0.26, 0.22] };
-            face.decal(g, f, Rust, t, y_top - l * 0.5, STAIN, 0.06 + 0.12 * h01(c, k ^ 2), l, col);
+            let t = (h01(c, k) - 0.5) * face.len * 0.6;
+            let l = len * (0.5 + 0.5 * h01(c, k ^ 1));
+            let tint = if i % 3 == 2 { [0.55, 0.55, 0.52] } else { [0.17, 0.21, 0.19] };
+            let head = mix(wall.color, tint, 0.55);
+            let w = (0.3 + 0.35 * h01(c, k ^ 2)).min(face.len * 0.45);
+            soft_streak(g, f, face, wall.s, t, y_top - 0.03, l, w, STAIN + 0.021 * (i % 2) as f32, head, wall.color);
         }
     });
 }
@@ -620,4 +635,355 @@ pub fn memorial_grain(g: &mut Geometry, c: &Ctx, center: Vec2, toward_road: Vec2
             g.part(Metal).slab(Vec3::new(w.x, 1.02, w.y) - d3 * 0.22, Vec3::new(w.x, 1.12, w.y) + d3 * 0.18, 0.62, 0.03, rgba(pal.bronze));
         });
     }
+}
+
+// ── [r41-civic] third pass: depth and materials. Harvey on the first
+// pass's sheets: up close the change is real, but from a few blocks the
+// buildings looked as before, because the walls were one flat color, the
+// windows flat squares and the shapes barely changed. What follows reads at
+// the mid camera: windows set back in deep reveals under a head, the wall's
+// material in courses, panels and joints, string courses at the floors.
+
+/// A wall's surface and color: what the grain drawn on it matches, so a
+/// stain fades into the wall instead of standing on it as a board.
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    pub s: Surface,
+    pub color: [f32; 3],
+}
+
+impl Wall {
+    pub fn new(s: Surface, color: [f32; 3]) -> Self {
+        Wall { s, color }
+    }
+}
+
+/// How far the wall's material grain stands off the wall: the tone of a
+/// course or a panel ([`SKIN`]) and the joints over it ([`JOINT`]), both
+/// behind the grime (2 cm) and the window frames (3 cm).
+pub const SKIN: f32 = 0.0087;
+pub const JOINT: f32 = 0.0136;
+/// The depth of a civic window's reveal: 19 cm, twice the generic one, so
+/// the opening's returns and the shadow under its head read from a few
+/// blocks (it is drawn in `Lod::Mid`).
+pub const DEEP_REVEAL: f32 = 0.193;
+
+/// A run of dirt down a wall: a quad on the wall's own surface, `w` wide at
+/// its head (at `y_top`) and narrowing to half that at its foot `len` below,
+/// in `head` at the top fading to the wall's own color at the foot, so it
+/// melts into the wall instead of ending in an edge.
+#[allow(clippy::too_many_arguments)]
+pub fn soft_streak(g: &mut Geometry, f: &super::Frame, face: &Face, s: Surface, t: f32, y_top: f32, len: f32, w: f32, d: f32, head: [f32; 3], wall: [f32; 3]) {
+    if len <= 0.05 || w <= 0.02 {
+        return;
+    }
+    let along = f.dir3(face.tangent);
+    let out = f.dir3(face.out);
+    let top = f.at2(face.at(t, d), y_top);
+    let bot = f.at2(face.at(t, d), y_top - len);
+    let (a, b) = (along * (w * 0.5), along * (w * 0.26));
+    let m = g.part(s);
+    let n0 = m.positions.len();
+    m.quad_facing([bot - b, bot + b, top + a, top - a], out, rgba(head));
+    for i in n0..m.positions.len() {
+        if m.positions[i][1] < y_top - len * 0.5 {
+            m.colors[i] = rgba(wall);
+        }
+    }
+}
+
+/// Dirt rising up a wall from `y0` to `y0 + h`: darkest (`foot`) at the
+/// bottom, the wall's own color at the top, `w` wide.
+#[allow(clippy::too_many_arguments)]
+pub fn soft_rise(g: &mut Geometry, f: &super::Frame, face: &Face, s: Surface, t: f32, y0: f32, h: f32, w: f32, d: f32, foot: [f32; 3], wall: [f32; 3]) {
+    if h <= 0.05 || w <= 0.02 {
+        return;
+    }
+    let along = f.dir3(face.tangent) * (w * 0.5);
+    let out = f.dir3(face.out);
+    let lo = f.at2(face.at(t, d), y0);
+    let hi = f.at2(face.at(t, d), y0 + h);
+    let m = g.part(s);
+    let n0 = m.positions.len();
+    m.quad_facing([lo - along, lo + along, hi + along * 0.8, hi - along * 0.8], out, rgba(wall));
+    for i in n0..m.positions.len() {
+        if m.positions[i][1] < y0 + h * 0.5 {
+            m.colors[i] = rgba(foot);
+        }
+    }
+}
+
+/// A hairline crack in a render or concrete wall: a few thin kinked
+/// strokes from `(t, y)` (near).
+#[allow(clippy::too_many_arguments)]
+pub fn crack(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, len: f32, d: f32, col: [f32; 3], salt: u64) {
+    let f = &c.frame;
+    let out = f.dir3(face.out);
+    let mut p = Vec2::new(t, y);
+    let mut ang = -1.2 - 0.7 * h01(c, salt);
+    let n = 3 + (h01(c, salt ^ 1) * 3.0) as u64;
+    let seg = len / n as f32;
+    for k in 0..n {
+        ang += (h01(c, salt ^ 0x10 ^ k) - 0.5) * 0.9;
+        let q = p + Vec2::from_angle(ang) * seg;
+        if q.x.abs() > face.len * 0.5 - 0.1 || q.y < 0.3 {
+            break;
+        }
+        let (a, b) = (f.at2(face.at(p.x, d), p.y), f.at2(face.at(q.x, d), q.y));
+        let dir = (b - a).normalize_or_zero();
+        let side = out.cross(dir).normalize_or_zero() * (0.012 + 0.008 * h01(c, salt ^ 0x20 ^ k));
+        g.part(Matte).quad_facing([a - side, b - side, b + side, a + side], out, rgba(col));
+        p = q;
+    }
+}
+
+/// Punched windows set back into the wall: [`windows`]'s openings, panes,
+/// lights and AC units (the same random draws, so the style's stream after
+/// them is as it was), but with the reveal 19 cm deep in the wall's own
+/// color and drawn in `Lod::Mid` (it reads from a few blocks; the generic
+/// one is 9 cm and near only), a projecting sill under it (mid), a head
+/// over it as the wall's material has it (mid: a soldier course over
+/// brick, a lintel with a keystone over stone, a hood over render, a
+/// precast head over concrete; none on panels and glass), the shadow the
+/// head throws on the dark panes (mid), and [`window_grain`] (near).
+#[allow(clippy::too_many_arguments)]
+pub fn deep_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, wall: Wall, salt: u64) {
+    let usable = face.len - 1.4;
+    let count = (usable / spec.spacing).floor() as i32;
+    if count < 1 || floors < 1 {
+        return;
+    }
+    let f = &c.frame;
+    let step = usable / count as f32;
+    let w = spec.w.min(step * 0.8);
+    let border = 0.15f32.min((step - w) * 0.38).max(0.05);
+    let masonry = matches!(wall.s, Brick | WornBrick | Stone | Plaster | WornPlaster | Stucco | Concrete | WornConcrete);
+    let surround = if masonry { mul(wall.color, 0.97) } else { mix(spec.frame, wall.color, 0.4) };
+    let reach = c.reach_out(face) > -0.25;
+    let hh = spec.h * 0.5;
+    for k in 0..floors {
+        let y = y0 + k as f32 * fh + spec.sill + hh;
+        for i in 0..count {
+            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
+            face.window_frame(g, c, t, y, w, spec.h, 0.24, spec.frame);
+            let r: f32 = rng.random();
+            let dark = if r < spec.boarded {
+                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Boarded);
+                false
+            } else if coin(rng, spec.lit) {
+                let wc = pick(rng, &c.style.window_colors);
+                let col = mul(wc, rng.random_range(0.55..1.0));
+                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Lit(col));
+                false
+            } else {
+                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Dark);
+                true
+            };
+            if coin(rng, spec.ac) {
+                ac_unit(g, c, face, t + w * 0.25, y - hh - 0.35, 0.32);
+            }
+            if !reach {
+                continue;
+            }
+            let (ow, oh) = (w * 0.5 + border, hh + border);
+            g.lod(Lod::Mid, |g| {
+                face.reveal(g, c, t, y, w, spec.h, border, DEEP_REVEAL, surround);
+                // The sill: under the surround, wider than it, 27 cm proud.
+                face.bx(g, f, Concrete, t, y - oh - 0.042, 0.133, Vec3::new(ow * 2.0 + 0.12, 0.08, 0.272), mix(surround, SILL_STONE, 0.6));
+                // Each head's back sunk into the wall at its own depth (a back
+                // face in the wall's plane met another's there).
+                match wall.s {
+                    Brick | WornBrick => head(g, f, face, wall.s, t, y + oh + 0.12, 0.062, 0.011, Vec3::new(ow * 2.0 + 0.16, 0.24, 0.0), mul(wall.color, 0.82)),
+                    Stone => {
+                        head(g, f, face, Stone, t, y + oh + 0.16, 0.092, 0.017, Vec3::new(ow * 2.0 + 0.3, 0.32, 0.0), mix(wall.color, SILL_STONE, 0.35));
+                        head(g, f, face, Stone, t, y + oh + 0.2, 0.142, 0.023, Vec3::new(0.3, 0.42, 0.0), mix(wall.color, SILL_STONE, 0.5));
+                    }
+                    Plaster | WornPlaster | Stucco => head(g, f, face, wall.s, t, y + oh + 0.06, 0.236, 0.029, Vec3::new(ow * 2.0 + 0.2, 0.12, 0.0), mul(wall.color, 1.05)),
+                    Concrete | WornConcrete => head(g, f, face, Concrete, t, y + oh + 0.1, 0.044, 0.035, Vec3::new(ow * 2.0 + 0.1, 0.2, 0.0), mul(wall.color, 1.08)),
+                    _ => {}
+                }
+                if dark {
+                    // The head's shadow on the glass, 6 mm in front of it.
+                    face.decal(g, f, Matte, t, y + hh - spec.h * 0.11, PANE + 0.0063, w * 0.995, spec.h * 0.22, mul(c.palette.glass_dark, 0.45));
+                }
+            });
+        }
+    }
+    window_grain(g, c, face, y0, floors, fh, spec, wall, salt);
+}
+
+/// A box on a wall standing `front` proud, its back `sunk` into the wall
+/// (each kind of head and course at its own depth, so no two back faces
+/// share a plane inside the wall); `size.z` is ignored.
+#[allow(clippy::too_many_arguments)]
+fn head(g: &mut Geometry, f: &super::Frame, face: &Face, s: Surface, t: f32, y: f32, front: f32, sunk: f32, size: Vec3, color: [f32; 3]) {
+    face.bx(g, f, s, t, y, (front - sunk) * 0.5, Vec3::new(size.x, size.y, front + sunk), color);
+}
+
+/// The material of a wall between `y0` and `y1` (`fh` a floor), drawn so it
+/// reads from a few blocks (mid) where a flat color read as paint: brick in
+/// lifts of a slightly different burn with a projecting course at each
+/// floor; stone in courses of alternating tone with a string course over
+/// the ground floor and its joints rusticated below it; concrete in cast
+/// panels, each its own gray, with their joints; render in patches of
+/// fresher and older paint with a cracked skin (near); cladding in panels
+/// with their seams. Behind the windows' frames and the grime.
+#[allow(clippy::too_many_arguments)]
+pub fn wall_finish(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f32, fh: f32, wall: Wall, salt: u64) {
+    if face.len < 2.5 || y1 - y0 < 1.0 || c.reach_out(face) < -0.25 {
+        return;
+    }
+    let f = &c.frame;
+    let len = face.len - 0.04;
+    let tone = |k: u64, amp: f32| mul(wall.color, 1.0 + (h01(c, salt ^ k) - 0.5) * 2.0 * amp);
+    let floors = (((y1 - y0) / fh).round() as i32).max(1);
+    match wall.s {
+        Brick | WornBrick => g.lod(Lod::Mid, |g| {
+            // Lifts of a different burn, then a projecting course at each floor.
+            for k in 0..floors {
+                let a = y0 + k as f32 * fh;
+                let b = (a + fh).min(y1);
+                face.decal(g, f, wall.s, 0.0, (a + b) * 0.5, SKIN, len, b - a, tone(0xB00 ^ k as u64, 0.06));
+                if k > 0 {
+                    head(g, f, face, wall.s, 0.0, a + 0.05, 0.07, 0.047, Vec3::new(len, 0.17, 0.0), mul(wall.color, 0.78));
+                }
+            }
+            // Patches of replaced brick in a mismatched color.
+            for k in 0..2u64 {
+                if h01(c, salt ^ 0xB10 ^ k) < 0.35 + 0.5 * dirt(c) {
+                    let pw = 0.8 + 1.6 * h01(c, salt ^ 0xB11 ^ k);
+                    let ph = 0.6 + 1.2 * h01(c, salt ^ 0xB12 ^ k);
+                    let t = (h01(c, salt ^ 0xB13 ^ k) - 0.5) * (len - pw);
+                    let y = y0 + 0.8 + ph * 0.5 + h01(c, salt ^ 0xB14 ^ k) * (y1 - y0 - ph - 1.2).max(0.0);
+                    face.decal(g, f, wall.s, t, y, JOINT, pw, ph, mix(wall.color, [0.62, 0.3, 0.2], 0.35));
+                }
+            }
+        }),
+        Stone => g.lod(Lod::Mid, |g| {
+            let course = 0.62;
+            let n = ((y1 - y0) / course) as i32;
+            for k in 0..n {
+                let y = y0 + (k as f32 + 0.5) * course;
+                face.decal(g, f, Stone, 0.0, y, SKIN, len, course, tone(0x5A0 ^ k as u64, 0.05));
+            }
+            if y1 - y0 > fh + 1.0 {
+                // The string course over the ground floor; the ground
+                // floor's joints cut deep (rusticated) under it.
+                head(g, f, face, Stone, 0.0, y0 + fh + 0.04, 0.14, 0.041, Vec3::new(len, 0.26, 0.0), mix(wall.color, SILL_STONE, 0.3));
+                let mut y = y0 + 0.9;
+                while y < y0 + fh - 0.2 {
+                    face.decal(g, f, Matte, 0.0, y, JOINT, len, 0.045, mul(wall.color, 0.45));
+                    y += 0.5;
+                }
+            }
+        }),
+        Concrete | WornConcrete => g.lod(Lod::Mid, |g| {
+            // Cast panels, a hashed width per building, each its own gray;
+            // a few stained darker.
+            let pw = 2.6 + 1.6 * h01(c, salt ^ 0xC0);
+            let cols = ((len / pw).round() as i32).max(1);
+            let pw = len / cols as f32;
+            for k in 0..floors {
+                let a = y0 + k as f32 * fh;
+                let b = (a + fh).min(y1);
+                for j in 0..cols {
+                    let key = 0xC10 ^ (k as u64) << 8 ^ j as u64;
+                    let stained = h01(c, salt ^ key ^ 0x5) < 0.12 + 0.25 * dirt(c);
+                    let col = if stained { mul(wall.color, 0.86) } else { tone(key, 0.05) };
+                    face.decal(g, f, wall.s, -len * 0.5 + (j as f32 + 0.5) * pw, (a + b) * 0.5, SKIN, pw, b - a, col);
+                }
+                if k > 0 {
+                    face.decal(g, f, Matte, 0.0, a, JOINT, len, 0.035, mul(wall.color, 0.5));
+                }
+            }
+            for j in 1..cols {
+                face.decal(g, f, Matte, -len * 0.5 + j as f32 * pw, (y0 + y1) * 0.5, JOINT, 0.035, y1 - y0, mul(wall.color, 0.5));
+            }
+        }),
+        Plaster | WornPlaster | Stucco => {
+            g.lod(Lod::Mid, |g| {
+                // Patches of fresher and older paint: a repair painted in,
+                // a stretch never repainted.
+                // Each in its own slot along the wall, so none overlaps.
+                let n = ((len / 6.0) as u64).clamp(1, 4);
+                let slot = len / n as f32;
+                for k in 0..n {
+                    if h01(c, salt ^ 0x9A4 ^ k) > 0.7 {
+                        continue;
+                    }
+                    let pw = slot * (0.45 + 0.5 * h01(c, salt ^ 0x9A0 ^ k));
+                    let ph = (1.4 + 3.0 * h01(c, salt ^ 0x9A1 ^ k)).min(y1 - y0 - 0.2);
+                    let t = -len * 0.5 + (k as f32 + 0.5) * slot + (h01(c, salt ^ 0x9A2 ^ k) - 0.5) * (slot - pw);
+                    let y = y0 + ph * 0.5 + h01(c, salt ^ 0x9A3 ^ k) * (y1 - y0 - ph);
+                    let fresh = h01(c, salt ^ 0x9A5 ^ k) < 0.5;
+                    face.decal(g, f, wall.s, t, y, SKIN, pw, ph, mul(wall.color, if fresh { 1.07 } else { 0.9 }));
+                }
+            });
+            g.lod(Lod::Near, |g| {
+                let n = 1 + (h01(c, salt ^ 0x9B0) * (1.0 + 4.0 * dirt(c))) as u64;
+                for k in 0..n {
+                    let t = (h01(c, salt ^ 0x9B1 ^ k) - 0.5) * (len - 1.0);
+                    let y = y0 + 1.0 + h01(c, salt ^ 0x9B2 ^ k) * (y1 - y0 - 1.5).max(0.1);
+                    crack(g, c, face, t, y, 0.8 + 1.4 * h01(c, salt ^ 0x9B3 ^ k), JOINT + 0.002, mul(wall.color, 0.42), salt ^ 0x9B4 ^ k);
+                }
+            });
+        }
+        Panel | WornPanel => g.lod(Lod::Mid, |g| {
+            // Cladding panels with their seams; a few faded or replaced.
+            let pw = 1.2 + 0.4 * h01(c, salt ^ 0xD0);
+            let cols = ((len / pw).round() as i32).max(1);
+            let pw = len / cols as f32;
+            for j in 0..cols {
+                let key = 0xD10 ^ j as u64;
+                if h01(c, salt ^ key) < 0.18 + 0.3 * c.wear {
+                    let faded = mix(wall.color, [0.55, 0.55, 0.53], 0.25);
+                    face.decal(g, f, wall.s, -len * 0.5 + (j as f32 + 0.5) * pw, (y0 + y1) * 0.5, SKIN, pw, y1 - y0, faded);
+                }
+                if j > 0 {
+                    face.decal(g, f, Matte, -len * 0.5 + j as f32 * pw, (y0 + y1) * 0.5, JOINT, 0.03, y1 - y0, mul(wall.color, 0.55));
+                }
+            }
+            for k in 1..floors {
+                face.decal(g, f, Matte, 0.0, y0 + k as f32 * fh, JOINT, len, 0.04, mul(wall.color, 0.55));
+            }
+        }),
+        _ => {}
+    }
+}
+
+/// The stair and lift overrun a flat civic roof carries at a back corner
+/// (base mesh: it is the roofline's shape from across town): a box in the
+/// wall's material with its own parapet coping (mid), a steel door on its
+/// side and a vent on its roof (near). Left out where the roof is too
+/// small for it.
+pub fn roof_core(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, wall: Wall, salt: u64) {
+    let inner = offset_poly(poly, 1.0);
+    if inner.len() < 3 || inradius(&inner) < 3.0 {
+        return;
+    }
+    let f = &c.frame;
+    let (lo, hi) = bounds(&inner);
+    let (w, d) = (2.6 + 0.8 * h01(c, salt), 3.0 + 0.8 * h01(c, salt ^ 1));
+    let left = h01(c, salt ^ 2) < 0.5;
+    let p = Vec2::new(if left { lo.x + w * 0.5 + 0.4 } else { hi.x - w * 0.5 - 0.4 }, hi.y - d * 0.5 - 0.4);
+    let corners = [Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5)];
+    if !corners.iter().all(|k| point_in_polygon(p + Vec2::new(k.x * w, k.y * d), &inner)) {
+        return;
+    }
+    let ch = 2.9 + 0.5 * h01(c, salt ^ 3);
+    f.bx(g, wall.s, p.x, y + ch * 0.5, p.y, Vec3::new(w, ch, d), mul(wall.color, 0.93));
+    g.lod(Lod::Mid, |g| {
+        f.bx(g, Concrete, p.x, y + ch + 0.05, p.y, Vec3::new(w + 0.12, 0.1, d + 0.12), mix(wall.color, SILL_STONE, 0.5));
+    });
+    g.lod(Lod::Near, |g| {
+        // The door on the side toward the roof's middle, a vent cowl.
+        let side = if left { 1.0 } else { -1.0 };
+        let face = Face::new(Vec2::new(p.x + side * w * 0.5, p.y - d * 0.5), Vec2::new(p.x + side * w * 0.5, p.y + d * 0.5), Vec2::new(side, 0.0));
+        face.decal(g, f, Metal, 0.0, y + 1.05, 0.02, 0.95, 2.1, mul(c.palette.steel, 0.55));
+        g.part(Metal).cylinder(f.to_world(p.x - side * w * 0.2, p.y), 0.18, 0.18, y + ch + 0.1, y + ch + 0.7, 8, rgba(mul(c.palette.steel, 0.7)));
+    });
+    // The lamp over its door (glow stays in the base mesh).
+    let side = if left { 1.0 } else { -1.0 };
+    let face = Face::new(Vec2::new(p.x + side * w * 0.5, p.y - d * 0.5), Vec2::new(p.x + side * w * 0.5, p.y + d * 0.5), Vec2::new(side, 0.0));
+    face.bx(g, f, Glow, 0.0, y + 2.35, 0.1, Vec3::new(0.25, 0.12, 0.12), mul(c.palette.lamp, 0.8));
 }

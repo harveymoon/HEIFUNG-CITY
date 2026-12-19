@@ -531,9 +531,15 @@ fn geometry_stays_near_its_lot() {
                     let close = g.detail_triangle_count(crate::surface::Lod::Close);
                     let detail = g.triangle_count() - tris - close;
                     let allow = 1.0;
+                    // [r41-civic] The detail layers get three times the base
+                    // budget (two and a half before): the civic family's
+                    // third detail pass sets its windows in deep reveals
+                    // under their heads and draws the walls' courses and
+                    // panels in the mid band (a nine-floor ministry tower
+                    // came to 2.53 times).
                     // [p2-look] A strip mine's pit is dug down by design.
                     let low = if style.digs() { 0.0 } else { low };
-                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail * 2 > 5 * budget(floors, lot) || close * 2 > 5 * budget(floors, lot) {
+                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail > 3 * budget(floors, lot) || close * 2 > 5 * budget(floors, lot) {
                         let frame = Frame::from_lot(lot);
                         let (plo, phi) = parts::bounds(&frame_poly(&frame, lot));
                         worst.push((over.max(-low).max((tris as f32 - budget(floors, lot) as f32) / 1000.0), format!("{style:?} {lu:?} lot {li} ({} verts, span {span:.0}, local {:.0}..{:.0} x {:.0}..{:.0}) overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {tris} tris (+{detail} detail, +{close} close) of {}, floors {floors}: {culprit}", lot.polygon.len(), plo.x, phi.x, plo.y, phi.y, budget(floors, lot))));

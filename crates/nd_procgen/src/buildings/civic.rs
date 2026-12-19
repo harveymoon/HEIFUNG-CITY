@@ -30,14 +30,16 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.ac = 0.1;
     spec.frame = CHARCOAL;
     let front = c.front_face(poly);
+    let wall = kit::Wall::new(Concrete, concrete);
     for (i, face) in c.faces(poly).into_iter().enumerate() {
         if face.len > 3.0 {
-            windows(g, c, rng, &face, 0.0, floors, fh, &spec);
+            // [r41-civic] Windows deep in the wall, its cast panels;
+            // mullions, streaks, pipes, cabinets, dirt.
+            kit::deep_windows(g, c, rng, &face, 0.0, floors, fh, &spec, wall, 0x93C ^ (i as u64) << 4);
             grime(g, c, rng, &face, 0.0, h, 1.0);
-            // [r41-civic] Mullions, streaks, pipes, cabinets, dirt.
-            kit::window_grain(g, c, &face, 0.0, floors, fh, &spec, 0x93C ^ (i as u64) << 4);
+            kit::wall_finish(g, c, &face, 0.0, h - 0.4, fh, wall, 0x93C ^ (i as u64) << 4);
             if !face.is_front {
-                kit::wall_services(g, c, &face, h, spec.sill - 0.15, concrete, 0x93C ^ (i as u64) << 4);
+                kit::wall_services(g, c, &face, h, spec.sill - 0.15, wall, 0x93C ^ (i as u64) << 4);
             }
         }
     }
@@ -56,6 +58,7 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let n = 1 + (kit::h01(c, 0x93E) * 40.0) as u32;
     kit::lettering(g, c, &front, 0.0, h + 0.4, 0.297, (front.len * 0.45).min(9.0), 0.6, &format!("PRECINCT {n}"), mul([0.5, 0.9, 2.2], 0.7), true);
     kit::roof_plant(g, c, poly, h, 0x93F);
+    kit::roof_core(g, c, poly, h + 1.2, kit::Wall::new(Concrete, concrete), 0x940);
     // Mast, cameras, floodlights, yard with vans behind a barbed fence.
     antenna_mast(g, c, poly_center(poly) + Vec2::new(c.fw * 0.25, 0.0), h + 1.2, 14.0);
     for p in &c.poly {
@@ -97,6 +100,23 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if reach > 2.0 {
         g.lod(Lod::Near, |g| bollards(g, c, &front, ((front.len / 2.5) as i32).clamp(4, 10), (reach - 0.6).min(4.2)));
     }
+    // [r41-civic] A heavy concrete porte-cochere over the way in, on two
+    // blank piers: the ministry's front from down the avenue (a flat
+    // brutalist slab before), lit underneath.
+    // Two meters deep, short of the flags and lamps (at 2.8 m or more out).
+    let reach_pc = 2.0;
+    if reach > 4.6 && front.len > 14.0 {
+        let concrete = mul(pal.concrete(0), 0.95);
+        let wpc = (front.len * 0.45).clamp(8.0, 15.0);
+        for s in [-1.0f32, 1.0] {
+            front.bx(g, f, Concrete, s * (wpc * 0.5 - 0.6), 2.4, reach_pc - 0.7, Vec3::new(1.2, 4.8, 1.2), concrete);
+        }
+        front.bx(g, f, Concrete, 0.0, 5.25, reach_pc * 0.5 - 0.05, Vec3::new(wpc, 0.9, reach_pc + 0.1), mul(concrete, 0.9));
+        front.bx(g, f, Glow, 0.0, 4.77, reach_pc * 0.5, Vec3::new(wpc * 0.7, 0.05, 0.3), mul(pal.lamp, 0.7));
+        let wall = kit::Wall::new(Concrete, mul(concrete, 0.9));
+        let edge = Face::new(front.at(-wpc * 0.5, reach_pc + 0.05), front.at(wpc * 0.5, reach_pc + 0.05), front.out);
+        kit::coping_streaks(g, c, &edge, 5.7, 0.6, wall, 0x3A2);
+    }
     let fore = [front.at(-front.len * 0.5, 0.0), front.at(front.len * 0.5, 0.0), front.at(front.len * 0.5, -3.5), front.at(-front.len * 0.5, -3.5)];
     ground(g, f, Paving, &fore, 0.06, mul(pal.paving, 1.15));
     for k in 0..2 {
@@ -124,13 +144,15 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.boarded = 0.0;
     spec.ac = 0.0;
     spec.lit = c.lit_chance() * 1.2;
+    let wall = kit::Wall::new(Stone, stone);
     for (i, face) in c.faces(poly).into_iter().enumerate() {
         if face.len > 4.0 {
-            windows(g, c, rng, &face, 0.0, 1, base_h, &spec);
-            // [r41-civic] Mullions and streaks, the back's pipes.
-            kit::window_grain(g, c, &face, 0.0, 1, base_h, &spec, 0x11B ^ (i as u64) << 4);
+            // [r41-civic] Tall windows deep in the stone under their
+            // lintels, the stone in courses; mullions, streaks, pipes.
+            kit::deep_windows(g, c, rng, &face, 0.0, 1, base_h, &spec, wall, 0x11B ^ (i as u64) << 4);
+            kit::wall_finish(g, c, &face, 0.0, base_h, base_h, wall, 0x11B ^ (i as u64) << 4);
             if !face.is_front {
-                kit::wall_services(g, c, &face, base_h, spec.sill - 0.15, stone, 0x11B ^ (i as u64) << 4);
+                kit::wall_services(g, c, &face, base_h, spec.sill - 0.15, wall, 0x11B ^ (i as u64) << 4);
             }
         }
     }
@@ -158,6 +180,8 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     parapet(g, c, poly, base_h, 0.6, 0.3, Stone, stone);
+    // [r41-civic] A stone cornice round the base under its parapet.
+    cornice(g, c, poly, base_h - 0.25, 0.32, 0.3, Stone, mul(stone, 1.08));
     let front = c.front_face(poly);
     entrance(g, c, rng, &front, 0.0, 3.5, base_h * 0.7);
     canopy(g, c, &front, 0.0, base_h * 0.72, 7.0, 3.0, mul(pal.steel, 0.9));
@@ -195,12 +219,16 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.boarded = 0.0;
     spec.ac = 0.0;
     spec.frame = mul(pal.steel, 0.8);
+    let wall = kit::Wall::new(Stone, stone);
     for (i, face) in c.faces(&body).into_iter().enumerate() {
+        if face.len > 4.0 {
+            // [r41-civic] The stone in courses, rusticated under the string
+            // course; the windows deep under their lintels.
+            kit::wall_finish(g, c, &face, 1.0, 1.0 + h - 0.6, fh, wall, 0xC0 ^ (i as u64) << 4);
+        }
         if face.len > 4.0 && !face.is_front {
-            windows(g, c, rng, &face, 1.0, floors, fh, &spec);
-            // [r41-civic] Mullions, streaks, pipes and cabinets.
-            kit::window_grain(g, c, &face, 1.0, floors, fh, &spec, 0xC0 ^ (i as u64) << 4);
-            kit::wall_services(g, c, &face, 1.0 + h, 1.0 + spec.sill - 0.15, stone, 0xC0 ^ (i as u64) << 4);
+            kit::deep_windows(g, c, rng, &face, 1.0, floors, fh, &spec, wall, 0xC0 ^ (i as u64) << 4);
+            kit::wall_services(g, c, &face, 1.0 + h, 1.0 + spec.sill - 0.15, wall, 0xC0 ^ (i as u64) << 4);
         }
     }
     // Colonnade across the front, pediment above.
@@ -222,8 +250,7 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.bx(g, f, Stone, 0.0, 1.0 + h + 1.2, porch * 0.5 - 0.1, Vec3::new(front.len * 0.7, 1.8, porch - 0.4), mul(stone, 1.05));
     // [r41-civic] The inscription in lit letters on the frieze (a strip).
     kit::lettering(g, c, &front, 0.0, 1.0 + h + 1.2, porch - 0.278, front.len * 0.6, 1.1, "HALL OF JUSTICE", mul([1.2, 1.15, 1.0], 0.8), true);
-    windows(g, c, rng, &front, 1.0, floors, fh, &spec);
-    kit::window_grain(g, c, &front, 1.0, floors, fh, &spec, 0xC1);
+    kit::deep_windows(g, c, rng, &front, 1.0, floors, fh, &spec, wall, 0xC1);
     entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.4);
     // Dome.
     let dc = poly_center(&body);
@@ -317,7 +344,7 @@ pub fn monument(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     kit::paving_joints(g, c, &plaza, 0.03, 1.5, 0x30E);
     kit::memorial_grain(g, c, center, front.out, r * 2.2, 0x30F);
     for (i, face) in c.faces(&ngon(center.x, center.y, r * 1.2, sides, 0.0)).iter().enumerate() {
-        kit::patina(g, c, face, 3.6, 1.0, 0x310 ^ i as u64);
+        kit::patina(g, c, face, 3.6, 1.0, kit::Wall::new(Stone, mul(stone, 1.05)), 0x310 ^ i as u64);
     }
 }
 
@@ -384,6 +411,14 @@ pub fn bunker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if coin(rng, c.lit_chance()) {
                 face.decal(g, f, Glow, 0.0, y, 0.05, face.len * 0.78, 0.08, mul(pal.window_cold, 0.55));
             }
+            // [r41-civic] The slot cut deep in the wall under a heavy
+            // concrete hood (mid): it read as a painted line.
+            if c.reach_out(&face) > -0.25 {
+                g.lod(Lod::Mid, |g| {
+                    face.reveal(g, c, 0.0, y, face.len * 0.8, 0.45, 0.22, 0.32, mul(concrete, 1.02));
+                    face.bx(g, f, Concrete, 0.0, y + 0.225 + 0.22 + 0.12, 0.25, Vec3::new(face.len * 0.8 + 0.6, 0.24, 0.52), mul(concrete, 0.95));
+                });
+            }
         }
         grime(g, c, rng, &face, 0.0, h, 1.4);
     }
@@ -429,7 +464,8 @@ fn bunker_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, 
             continue;
         }
         let salt = 0xB40 ^ (i as u64) << 8;
-        kit::coping_streaks(g, c, face, h, (h - batter_h - 0.6).min(2.4), salt);
+        let wall = kit::Wall::new(Concrete, mul(concrete, 1.05));
+        kit::coping_streaks(g, c, face, h, (h - batter_h - 0.6).min(2.4), wall, salt);
         g.lod(Lod::Near, |g| {
             // Form tie holes in rows, a lift line every 1.2 m.
             let mut y = batter_h + 0.6;
@@ -556,9 +592,12 @@ pub fn civic_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if face.len < 4.0 {
                 continue;
             }
-            windows(g, c, rng, &face, y, 1, fh, &spec);
-            // [r41-civic] Mullions and the streaks under the sills.
-            kit::window_grain(g, c, &face, y, 1, fh, &spec, 0x70E ^ (k as u64) << 8 ^ face.len.to_bits() as u64);
+            // [r41-civic] Windows deep in the plate, its cast panels;
+            // mullions and the streaks under the sills.
+            let wall = kit::Wall::new(Concrete, mul(concrete, 1.0 + 0.02 * (k % 2) as f32));
+            let salt = 0x70E ^ (k as u64) << 8 ^ face.len.to_bits() as u64;
+            kit::deep_windows(g, c, rng, &face, y, 1, fh, &spec, wall, salt);
+            kit::wall_finish(g, c, &face, y, y + fh - 0.55, fh, wall, salt);
             // Fins every couple of windows.
             let fins = ((face.len / 4.8) as i32).max(1);
             for i in 0..=fins {
@@ -598,15 +637,17 @@ pub fn civic_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     kit::flags(g, c, &pf, 0.0, -1.6, 4, 3.2, 12.0);
     kit::roof_plant(g, c, &last, top, 0x7A2);
     for (i, face) in c.faces(&last).iter().enumerate() {
-        kit::coping_streaks(g, c, face, top, crown_h - 0.3, 0x7A3 ^ (i as u64) << 8);
+        kit::coping_streaks(g, c, face, top, crown_h - 0.5, kit::Wall::new(Concrete, mul(concrete, 0.9)), 0x7A3 ^ (i as u64) << 8);
     }
     let bp = pf.at(pf.len * 0.38, -2.4);
     if c.inside_local(bp) && distance_to_boundary(bp, &c.lot_poly) > 1.4 {
-        g.lod(Lod::Mid, |g| {
-            f.bx(g, Panel, bp.x, 1.25, bp.y, Vec3::new(1.6, 2.5, 1.6), mul(concrete, 0.8));
-            f.bx(g, Concrete, bp.x, 2.6, bp.y, Vec3::new(2.0, 0.2, 2.0), mul(concrete, 0.7));
-        });
-        f.bx(g, Glow, bp.x, 1.55, bp.y - 0.81, Vec3::new(1.1, 0.7, 0.02), mul(pal.window_cold, 0.6));
+        // The booth in the base mesh with its lit window (the body in the
+        // mid band left the glow floating past 700 m), square to the
+        // front, the window on its street side.
+        let tb = pf.len * 0.38;
+        pf.bx(g, f, Panel, tb, 1.25, -2.4, Vec3::new(1.6, 2.5, 1.6), mul(concrete, 0.8));
+        pf.bx(g, f, Concrete, tb, 2.6, -2.4, Vec3::new(2.0, 0.2, 2.0), mul(concrete, 0.7));
+        pf.decal(g, f, Glow, tb, 1.55, -2.4 + 0.8 + 0.012, 1.1, 0.7, mul(pal.window_cold, 0.6));
         g.lod(Lod::Near, |g| {
             let arm = pf.at(pf.len * 0.38 - 0.9 - 2.0, -2.4);
             f.bx(g, Matte, arm.x, 1.0, arm.y, Vec3::new(4.0, 0.08, 0.08), [0.85, 0.85, 0.82]);
@@ -642,6 +683,11 @@ pub fn panopticon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.decal(g, f, Matte, t, h * 0.5 + 1.0, 0.03, 0.3, h - fh * 2.0, DARK);
             if coin(rng, 0.6) {
                 face.decal(g, f, Glow, t, h * 0.5 + 1.0, 0.05, 0.08, h - fh * 2.2, mul(pal.window_cold, 0.5));
+            }
+            // [r41-civic] Each slit deep in the monolith (mid): flat dark
+            // stripes before.
+            if c.reach_out(&face) > -0.25 {
+                g.lod(Lod::Mid, |g| face.reveal(g, c, t, h * 0.5 + 1.0, 0.3, h - fh * 2.0, 0.16, 0.36, mul(concrete, 1.05)));
             }
         }
         grime(g, c, rng, &face, 0.75, h, 1.0);
@@ -691,7 +737,7 @@ fn panopticon_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f
         if face.len < 5.0 {
             continue;
         }
-        kit::coping_streaks(g, c, face, h, (fh * 2.0 - 1.4).max(0.5), 0x9A1 ^ (i as u64) << 8);
+        kit::coping_streaks(g, c, face, h, (fh * 2.0 - 1.4).max(0.5), kit::Wall::new(Concrete, concrete), 0x9A1 ^ (i as u64) << 8);
         g.lod(Lod::Near, |g| {
             // Horizontal joints between its precast bands, every 3 m.
             let mut y = 0.75 + 3.0;
@@ -711,11 +757,12 @@ fn panopticon_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f
     let pf = c.front_face(&c.poly);
     let gp = pf.at(-pf.len * 0.3, -2.8);
     if c.inside_local(gp) && distance_to_boundary(gp, &c.lot_poly) > 1.6 {
-        g.lod(Lod::Mid, |g| {
-            f.bx(g, Concrete, gp.x, 1.35, gp.y, Vec3::new(1.8, 2.7, 1.8), mul(concrete, 1.3));
-            f.bx(g, Concrete, gp.x, 2.85, gp.y, Vec3::new(2.3, 0.3, 2.3), mul(concrete, 1.1));
-        });
-        f.bx(g, Glow, gp.x, 1.7, gp.y - 0.91, Vec3::new(1.2, 0.6, 0.02), mul(pal.window_cold, 0.55));
+        // In the base mesh with its lit window on the street side (see
+        // the civic tower's booth).
+        let tg = -pf.len * 0.3;
+        pf.bx(g, f, Concrete, tg, 1.35, -2.8, Vec3::new(1.8, 2.7, 1.8), mul(concrete, 1.3));
+        pf.bx(g, f, Concrete, tg, 2.85, -2.8, Vec3::new(2.3, 0.3, 2.3), mul(concrete, 1.1));
+        pf.decal(g, f, Glow, tg, 1.7, -2.8 + 0.9 + 0.012, 1.2, 0.6, mul(pal.window_cold, 0.55));
         g.lod(Lod::Near, |g| {
             let arm = pf.at(-pf.len * 0.3 + 3.2, -2.8);
             f.bx(g, Matte, arm.x, 1.0, arm.y, Vec3::new(4.2, 0.08, 0.08), [0.85, 0.85, 0.82]);

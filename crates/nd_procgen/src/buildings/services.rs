@@ -1,7 +1,7 @@
 //! City services and attractions, each in three tiers: police posts to
 //! headquarters with a helipad, fire stations with apparatus bays and a hose
-//! tower, clinics to medical centres with an emergency entrance, schools
-//! with a yard and a court, 911 dispatch centres under a radio mast,
+//! tower, clinics to medical centers with an emergency entrance, schools
+//! with a yard and a court, 911 dispatch centers under a radio mast,
 //! memorials to landmark spires, and stadium bowls with floodlit pitches.
 //! The tier comes from `Ctx::tier` (the one the player picked); floors are
 //! the generator's own, so a service never grows into a tower by accident.
@@ -35,27 +35,34 @@ fn main_block(c: &Ctx, front: f32, share_w: f32, share_d: f32) -> Vec<Vec2> {
 }
 
 /// Walls, punched windows, parapet and grime for a plain civic block.
-/// [r41-civic] With the windows' mullions and the streaks under their
-/// sills, and on a block standing on the ground the side and back walls'
-/// rainwater pipes, meter cabinets, splashed dirt and patched render
-/// (`civic_kit`).
+/// [r41-civic] With the windows set deep in the wall under their heads, the
+/// wall's material (courses, panels, joints), the windows' mullions and the
+/// streaks under their sills, and on a block standing on the ground the
+/// side and back walls' rainwater pipes, meter cabinets, splashed dirt and
+/// patched render (`civic_kit`).
 #[allow(clippy::too_many_arguments)]
 fn block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y0: f32, floors: i32, s: Surface, wall: [f32; 3]) -> f32 {
     let fh = c.fh();
     let h = y0 + floors as f32 * fh;
     extrude(g, &c.frame, s, poly, y0, h, wall);
     parapet(g, c, poly, h, 0.9, 0.3, s, mul(wall, 0.85));
+    // [r41-civic] A cornice under the parapet: the roofline's shadow line
+    // (glass walls keep a plain edge).
+    if s != Glass {
+        cornice(g, c, poly, h - 0.22, 0.26, 0.24, s, mul(wall, 0.9));
+    }
     let mut spec = WindowSpec::from_ctx(c);
     spec.boarded = 0.0;
     spec.ac = 0.05;
+    let skin = kit::Wall::new(s, wall);
     for (i, face) in c.faces(poly).into_iter().enumerate() {
         if face.len > 4.0 {
-            windows(g, c, rng, &face, y0, floors, fh, &spec);
-            grime(g, c, rng, &face, y0, h, 0.6);
             let salt = 0xB10C ^ (i as u64) << 4 ^ (y0 as u64) << 12;
-            kit::window_grain(g, c, &face, y0, floors, fh, &spec, salt);
+            kit::deep_windows(g, c, rng, &face, y0, floors, fh, &spec, skin, salt);
+            grime(g, c, rng, &face, y0, h, 0.6);
+            kit::wall_finish(g, c, &face, y0, h, fh, skin, salt);
             if y0 < 0.1 && !face.is_front {
-                kit::wall_services(g, c, &face, h, y0 + spec.sill - 0.15, wall, salt);
+                kit::wall_services(g, c, &face, h, y0 + spec.sill - 0.15, skin, salt);
             }
         }
     }
@@ -202,6 +209,7 @@ pub fn police_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     } else {
         antenna_mast(g, c, interior_anchor(&main) + Vec2::new(1.5, 0.0), h, 6.0 + 4.0 * floors as f32);
         kit::roof_plant(g, c, &main, h, 0x9012);
+        kit::roof_core(g, c, &main, h, kit::Wall::new(s, wall), 0x9014);
     }
     // [r41-civic] The forecourt: the flags by the door, bollards against
     // ramming, cameras on the corners, the yard's oil-stained asphalt.
@@ -235,6 +243,18 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, s, &main, 0.0, h, brick);
     parapet(g, c, &main, h, 1.0, 0.35, s, mul(brick, 0.8));
     let front = c.front_face(&main);
+    // [r41-civic] The firehouse front's stepped parapet over the bays: a
+    // raised center with its coping and a date stone (the front ended in
+    // the same flat parapet as the back).
+    if front.len > 8.0 {
+        let gw = (front.len * 0.42).min(11.0);
+        // Two steps, each on the one below, each with its coping.
+        for (wk, y0, y1) in [(gw, h + 1.0, h + 2.0), (gw * 0.55, h + 2.0, h + 2.9)] {
+            front.bx(g, f, s, 0.0, (y0 + y1) * 0.5, -0.175, Vec3::new(wk, y1 - y0, 0.35), mul(brick, 0.8));
+            g.lod(Lod::Mid, |g| front.bx(g, f, Concrete, 0.0, y1 + 0.047, -0.175, Vec3::new(wk + 0.094, 0.093, 0.444), mix(mul(brick, 1.1), SILL_STONE, 0.45)));
+        }
+        g.lod(Lod::Mid, |g| front.bx(g, f, Stone, 0.0, h + 2.48, 0.02, Vec3::new(1.4, 0.6, 0.08), mix(brick, SILL_STONE, 0.7)));
+    }
     // Apparatus bays: tall red doors across the front, lit when open.
     let bays = tier_pick(c, [2, 3, 4]).min(((front.len - 2.0) / 4.4).floor().max(1.0) as i32);
     let bay_w = ((front.len - 1.0) / bays as f32).min(4.6);
@@ -250,16 +270,17 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign(g, c, &front, (h - 0.6).max(4.8), 10.0, mul(EMERGENCY_RED, 0.8), &format!("FIRE STATION {company}"));
     let mut spec = WindowSpec::from_ctx(c);
     spec.boarded = 0.0;
+    let skin = kit::Wall::new(s, brick);
     for (i, face) in c.faces(&main).into_iter().enumerate() {
         let salt = 0xF1E0 ^ (i as u64) << 4;
         if !face.is_front && face.len > 4.0 {
-            windows(g, c, rng, &face, 0.0, floors, fh, &spec);
-            kit::window_grain(g, c, &face, 0.0, floors, fh, &spec, salt);
-            kit::wall_services(g, c, &face, h, spec.sill - 0.15, brick, salt);
+            kit::deep_windows(g, c, rng, &face, 0.0, floors, fh, &spec, skin, salt);
+            kit::wall_finish(g, c, &face, 0.0, h, fh, skin, salt);
+            kit::wall_services(g, c, &face, h, spec.sill - 0.15, skin, salt);
         }
         if face.is_front && floors > 1 {
-            windows(g, c, rng, &face, fh, floors - 1, fh, &spec);
-            kit::window_grain(g, c, &face, fh, floors - 1, fh, &spec, salt);
+            kit::deep_windows(g, c, rng, &face, fh, floors - 1, fh, &spec, skin, salt);
+            kit::wall_finish(g, c, &face, fh + 0.3, h, fh, skin, salt);
         }
     }
     // [r41-civic] The apparatus floor's front: piers between the bays and
@@ -340,6 +361,7 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     } else {
         roof_gear(g, c, rng, &main, h, 0.25);
         kit::roof_plant(g, c, &main, h, 0xF1E1);
+        kit::roof_core(g, c, &main, h, kit::Wall::new(s, brick), 0xF1E3);
     }
     floodlight(g, c, front.at(front.len * 0.5 + 0.8, -1.0), 7.0);
     // [r41-civic] A hydrant at the apron's corner, a flagpole by the
@@ -360,13 +382,14 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     let _lot = yard(g, c, 0.4, Paving, mul(pal.paving, 1.15));
     let white = [0.82, 0.84, 0.86];
-    // Podium for every tier; the medical centre adds a ward tower.
+    // Podium for every tier; the medical center adds a ward tower.
     let podium = main_block(c, 0.18, 0.78, 0.55);
     let pf = tier_pick(c, [1, 2, 3]);
     let ph = block(g, c, rng, &podium, 0.0, pf, Plaster, white);
     let front = c.front_face(&podium);
-    // Coloured band and the green cross.
-    extrude(g, f, Panel, &offset_poly(&podium, -0.06), ph - 1.0, ph - 0.6, mul(MEDIC_GREEN, 0.25));
+    // Colored band and the green cross. [r41-civic] The band stands 0.27 m
+    // proud, past the window heads (at 6 cm they broke it into dashes).
+    extrude(g, f, Panel, &offset_poly(&podium, -0.27), ph - 1.0, ph - 0.6, mul(MEDIC_GREEN, 0.25));
     cross(g, c, &front, front.len * 0.32, ph - 1.6, 1.8, MEDIC_GREEN);
     entrance(g, c, rng, &front, -front.len * 0.15, 3.0, 3.0);
     // Emergency entrance: a deep canopy over the ambulance bay with a red sign.
@@ -384,7 +407,8 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.decal(g, f, Matte, t, 4.4, 0.24, 5.2, 0.75, mul(EMERGENCY_RED, 0.06));
     kit::lettering(g, c, &front, t, 4.4, 0.262, 5.0, 0.6, "EMERGENCY", EMERGENCY_RED, true);
     let name = tier_pick(c, ["CLINIC", "COMMUNITY HOSPITAL", "MEDICAL CENTER"]);
-    kit::lettering(g, c, &front, -front.len * 0.15, ph - 0.45, 0.2, (front.len * 0.5).min(14.0), 0.55, name, mul(MEDIC_GREEN, 0.7), true);
+    // On the band (the cornice under the parapet now hides where it was).
+    kit::lettering(g, c, &front, -front.len * 0.15, ph - 0.8, 0.292, (front.len * 0.5).min(14.0), 0.3, name, mul(MEDIC_GREEN, 0.9), true);
     if depth > 2.5 {
         let yellow = mul([0.85, 0.66, 0.08], 1.0 - 0.4 * c.wear);
         g.lod(Lod::Near, |g| {
@@ -418,6 +442,7 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let top = if c.tier == Tier::Low {
         roof_gear(g, c, rng, &podium, ph, 0.3);
         kit::roof_plant(g, c, &podium, ph, 0x4E6);
+        kit::roof_core(g, c, &podium, ph, kit::Wall::new(Plaster, white), 0x4E8);
         ph
     } else {
         // Ward block on the podium, slimmer, with a lit cross high up.
@@ -427,7 +452,23 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wfront = c.front_face(&wards);
         cross(g, c, &wfront, 0.0, wh - 2.0, 2.6, MEDIC_GREEN);
         if c.tier == Tier::Mid {
-            kit::roof_plant(g, c, &wards, wh, 0x4E7);
+            // [r41-civic] The plant penthouse every ward block carries: a
+            // louvered steel box set back on the roof (the loose air handler
+            // where the roof is too small for one).
+            let pent = offset_poly(&wards, (inradius(&wards) * 0.35).max(1.5));
+            if pent.len() < 3 || inradius(&pent) <= 1.5 {
+                kit::roof_plant(g, c, &wards, wh, 0x4E7);
+            } else {
+                extrude(g, f, Metal, &pent, wh, wh + 3.2, mul(c.palette.steel, 0.75));
+                parapet(g, c, &pent, wh + 3.2, 0.3, 0.15, Metal, mul(c.palette.steel, 0.6));
+                g.lod(Lod::Near, |g| {
+                    for face in c.faces(&pent) {
+                        for k in 0..6 {
+                            face.decal(g, f, Matte, 0.0, wh + 1.0 + k as f32 * 0.28, 0.021, face.len * 0.8, 0.06, mul(c.palette.steel, 0.35));
+                        }
+                    }
+                });
+            }
         }
         wh
     };
@@ -473,6 +514,27 @@ pub fn school(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let s = if c.tier == Tier::High { Glass } else { Plaster };
     let h = block(g, c, rng, &wing, 0.0, floors, s, wall);
     let front = c.front_face(&wing);
+    // [r41-civic] The gym hall at one end of the wing, a storey and a half
+    // over the classrooms, its clerestory band under the roof: the school's
+    // shape from down the street (one long flat box before).
+    if c.tier != Tier::High {
+        let (wlo, whi) = bounds(&wing);
+        let gw = ((whi.x - wlo.x) * 0.28).clamp(8.0, 18.0);
+        let east = kit::h01(c, 0x5C5) < 0.5;
+        let (u0, u1) = if east { (whi.x - gw, whi.x - 0.3) } else { (wlo.x + 0.3, wlo.x + gw) };
+        let gym = fit_inside(c, &rect((u0 + u1) * 0.5, (wlo.y + whi.y) * 0.5, (u1 - u0) * 0.5, (whi.y - wlo.y) * 0.5 - 0.3));
+        if gym.len() >= 3 && inradius(&gym) > 2.5 {
+            let gh = h + 1.2 + c.fh() * 0.6;
+            extrude(g, f, s, &gym, h, gh, mul(wall, 0.96));
+            parapet(g, c, &gym, gh, 0.6, 0.25, s, mul(wall, 0.85));
+            for face in c.faces(&gym) {
+                if face.len > 4.0 && c.reach_out(&face) > -0.25 {
+                    face.decal(g, f, Glass, 0.0, gh - 1.0, 0.05, face.len - 1.2, 1.1, pal.glass_dark);
+                    g.lod(Lod::Mid, |g| face.reveal(g, c, 0.0, gh - 1.0, face.len - 1.2, 1.1, 0.12, kit::DEEP_REVEAL, mul(wall, 0.9)));
+                }
+            }
+        }
+    }
     entrance(g, c, rng, &front, 0.0, 3.0, 3.0);
     front.bx(g, f, Panel, 0.0, h + 0.5, 0.2, Vec3::new((front.len * 0.5).min(10.0), 1.0, 0.2), SCHOOL_YELLOW);
     // [r41-civic] The school's name on its board (a lit strip before), a
@@ -571,7 +633,7 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
             if !face.is_front {
-                kit::wall_services(g, c, &face, h, fh * 0.55 - fh * 0.175 - 0.15, wall, 0xD15 ^ (i as u64) << 4);
+                kit::wall_services(g, c, &face, h, fh * 0.55 - fh * 0.175 - 0.15, kit::Wall::new(Panel, wall), 0xD15 ^ (i as u64) << 4);
             }
         }
         g.lod(Lod::Near, |g| super::civic::camera(g, c, &face, face.len * 0.5 - 0.5, h - 0.6));
@@ -609,6 +671,7 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     aviation_light(g, pal, f.at2(a, h + mast + 0.3), 0.5);
     kit::roof_plant(g, c, &main, h, 0xD18);
+    kit::roof_core(g, c, &main, h, kit::Wall::new(Panel, wall), 0xD19);
     secure_yard(g, c, &main, 2.4, true);
     floodlight(g, c, front.at(front.len * 0.4, -1.2), 6.0);
 }
@@ -645,19 +708,19 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // outer wall: quads, not solids, so nothing caps the bowl.
     ground(g, f, Foliage, &inner, 0.06, [0.15, 0.42, 0.18]);
     let rim = oval(r * 0.96);
-    let centre3 = f.at2(center, 0.0);
+    let center3 = f.at2(center, 0.0);
     for i in 0..n {
         let j = (i + 1) % n;
         let (a, b) = (f.at2(inner[i], 0.6), f.at2(inner[j], 0.6));
         let (cc, d) = (f.at2(rim[j], h), f.at2(rim[i], h));
-        g.part(Concrete).quad_facing([a, b, cc, d], (centre3 - (a + b) * 0.5).normalize_or_zero() + Vec3::Y, rgba(mul(pal.concrete(0), 0.9)));
+        g.part(Concrete).quad_facing([a, b, cc, d], (center3 - (a + b) * 0.5).normalize_or_zero() + Vec3::Y, rgba(mul(pal.concrete(0), 0.9)));
         // Seats: a coloured band halfway up.
         let (sa, sb) = (a.lerp(d, 0.45), b.lerp(cc, 0.45));
         let (sc, sd) = (b.lerp(cc, 0.55), a.lerp(d, 0.55));
         g.part(Matte).quad_facing([sa + Vec3::Y * 0.05, sb + Vec3::Y * 0.05, sc + Vec3::Y * 0.05, sd + Vec3::Y * 0.05], Vec3::Y, rgba(if i % 2 == 0 { [0.55, 0.1, 0.12] } else { [0.12, 0.2, 0.5] }));
         let (oa, ob) = (f.at2(outer[i], 0.0), f.at2(outer[j], 0.0));
         let (oc, od) = (f.at2(outer[j], h + 0.8), f.at2(outer[i], h + 0.8));
-        let out = ((oa + ob) * 0.5 - centre3).normalize_or_zero();
+        let out = ((oa + ob) * 0.5 - center3).normalize_or_zero();
         g.part(Panel).quad_facing([oa, ob, oc, od], out, rgba(mul(panel, 0.9)));
         g.part(Panel).quad_facing([oa, ob, oc, od], -out, rgba(mul(panel, 0.6)));
         // Lip joining wall and stands.
@@ -730,7 +793,7 @@ pub struct GameRig {
     pub stands: Geometry,
     pub pitch: Geometry,
     pub outside: Geometry,
-    /// Car bays on the plaza, nearest the gates first: centre (world, at
+    /// Car bays on the plaza, nearest the gates first: center (world, at
     /// the ground) and heading.
     pub slots: Vec<(Vec3, f32)>,
 }
@@ -870,7 +933,8 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let t = -face.len * 0.5 + k as f32 * face.len / n as f32;
                 face.decal(g, f, Matte, t, wh * 0.5, -0.05 + 0.021, 0.03, wh, mul(grey, 0.6));
                 if kit::h01(c, 0x7A1 ^ (k as u64) << 4 ^ face.len.to_bits() as u64) < 0.3 + 0.5 * c.wear {
-                    face.decal(g, f, Rust, t + 0.2, wh * 0.62, -0.05 + 0.048, 0.25, wh * 0.6, mul(pal.rust_stain, 0.55));
+                    // A soft run fading into the concrete (a hard rust bar before).
+                    kit::soft_streak(g, f, &face, Concrete, t + 0.2, wh * 0.92, wh * 0.6, 0.35, -0.05 + 0.048, mix(grey, mul(pal.rust_stain, 0.55), 0.55), grey);
                 }
             }
         });
@@ -892,9 +956,11 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r41-civic] Roof plant, the walls' pipes and dirt.
         kit::roof_plant(g, c, &b, h, 0x7A2 ^ k as u64);
         for (i, face) in c.faces(&b).into_iter().enumerate() {
+            // [r41-civic] Its cast panels and joints.
+            kit::wall_finish(g, c, &face, 0.0, h, c.fh(), kit::Wall::new(Concrete, mul(grey, 1.15)), 0x7A5 ^ (k as u64) << 8 ^ i as u64);
             // Not where the block stands against the perimeter wall.
             if !face.is_front && c.reach_out(&face) > 2.5 {
-                kit::wall_services(g, c, &face, h, c.fh() * 0.6 - 0.6, mul(grey, 1.15), 0x7A3 ^ (k as u64) << 8 ^ i as u64);
+                kit::wall_services(g, c, &face, h, c.fh() * 0.6 - 0.6, kit::Wall::new(Concrete, mul(grey, 1.15)), 0x7A3 ^ (k as u64) << 8 ^ i as u64);
             }
         }
         for face in c.faces(&b) {
@@ -920,7 +986,7 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Watchtowers at the corners of the wall and floodlights on the yard.
     // [r41-civic] Each stands in the corner just inside the wall (its
-    // inner face 0.55 m in, the tower 0.8 m either side of its centre):
+    // inner face 0.55 m in, the tower 0.8 m either side of its center):
     // pulled 1.6 m along the diagonal it stood half in the wall, its
     // corner beads and base course buried in the wall's face.
     for inset in offset_poly(&wall, 1.4) {
@@ -1001,12 +1067,12 @@ fn stadium_grain(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f
         }
         clear.take(w, 1.8);
         let col = if k == 2 { [0.6, 0.08, 0.1] } else { [0.85, 0.85, 0.82] };
-        g.lod(Lod::Mid, |g| {
-            f.bx(g, Panel, p.x, 1.25, p.y, Vec3::new(2.4, 2.5, 1.8), col);
-            f.bx(g, Panel, p.x, 2.6, p.y, Vec3::new(2.8, 0.2, 2.2), mul(col, 0.7));
-        });
-        let fq = p + toward * 0.92;
-        g.part(Glow).decal(f.at2(fq, 1.5), f.dir3(toward.perp()), Vec3::Y, 1.4, 0.6, f.dir3(toward), rgba(mul(pal.window_warm, 0.6)));
+        // In the base mesh (its lit window floated past 700 m with the body
+        // in the mid band), square to the way out, the window on that side.
+        let bf = Face::new(p - toward.perp() * 1.2, p + toward.perp() * 1.2, toward);
+        bf.bx(g, f, Panel, 0.0, 1.25, -0.9, Vec3::new(2.4, 2.5, 1.8), col);
+        bf.bx(g, f, Panel, 0.0, 2.6, -0.9, Vec3::new(2.8, 0.2, 2.2), mul(col, 0.7));
+        bf.decal(g, f, Glow, 0.0, 1.5, 0.012, 1.4, 0.6, mul(pal.window_warm, 0.6));
         let b = p + toward * 2.0 + front.tangent * 1.8;
         if c.inside_local(b) && distance_to_boundary(b, &c.lot_poly) > 2.2 {
             crate::props::bin(g, f.to_world(b.x, b.y), mul(pal.steel, 0.5));

@@ -202,13 +202,20 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
     }
     let paving = mul(pal.paving, 0.95 - 0.25 * wear);
     let path_w = if rough { 0.0 } else { 2.4 };
+    // [r41-civic] Some gardens' walks are raked gravel held by a steel edge,
+    // the rest slabs with a concrete curb (every walk was slabs).
+    let gravel = nd_sim::hash::mix01(seed, 0x6A5) < 0.4;
     let path: Vec<Vec2> = if len > 6.0 && path_w > 0.0 {
         let a = back_mid - dir * 0.5;
         let b = back_mid + dir * (len - 0.5);
         let s = dir.perp() * (path_w * 0.5);
         let quad = vec![a - s, a + s, b + s, b - s];
         let quad = if polygon_area(&quad) < 0.0 { quad.into_iter().rev().collect() } else { quad };
-        ground(g, &w, Paving, &quad, 0.035, paving);
+        if gravel {
+            ground(g, &w, Gravel, &quad, 0.035, mix(pal.gravel, [0.62, 0.58, 0.5], 0.4));
+        } else {
+            ground(g, &w, Paving, &quad, 0.035, paving);
+        }
         vec![a, b]
     } else {
         Vec::new()
@@ -241,6 +248,15 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
         let (a, b) = (path[0], path[1]);
         let (d3, n3) = (Vec3::new(dir.x, 0.0, dir.y), Vec3::new(-dir.y, 0.0, dir.x));
         g.lod(Lod::Near, |g| {
+            if gravel {
+                for sd in [-1.0f32, 1.0] {
+                    g.part(Metal).path_box(&path, sd * (path_w * 0.5 + 0.01), 0.02, 0.01, 0.06, rgba(mul(pal.steel, 0.45)));
+                }
+                // The packed line feet wear down the middle.
+                let m = a.lerp(b, 0.5);
+                g.part(Matte).decal(Vec3::new(m.x, 0.041, m.y), d3, n3, len * 0.9, path_w * 0.35, Vec3::Y, rgba(mul(pal.gravel, 0.8)));
+                return;
+            }
             for sd in [-1.0f32, 1.0] {
                 g.part(Concrete).path_box(&path, sd * (path_w * 0.5 + 0.06), 0.12, 0.015, 0.085, rgba(mul(pal.curb, 1.0 - 0.2 * wear)));
             }
@@ -289,6 +305,9 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
             let out = Vec2::new(d.y, -d.x);
             let l = a.distance(*b);
             let (ra, rb) = (*a + d * 0.3 - out * 0.15, *b - d * 0.3 - out * 0.15);
+            // [r41-civic] A granite curb along the water's edge under the
+            // rail (the paving ended in a bare edge).
+            g.lod(Lod::Mid, |g| g.part(Stone).path_box(&[*a + d * 0.05, *b - d * 0.05], 0.18, 0.36, 0.0, 0.2, rgba(mul(pal.stone, 1.25))));
             g.lod(Lod::Mid, |g| {
                 g.part(Metal).beam(Vec3::new(ra.x, 1.0, ra.y), Vec3::new(rb.x, 1.0, rb.y), 0.04, rgba(steel));
                 let posts = (l / 2.5).floor() as i32;

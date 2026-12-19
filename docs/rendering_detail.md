@@ -1179,3 +1179,36 @@ Where it went:
 - bike parks draw their bikes where the city does not stand live ones
   (`Geometry::live_parked` false: the viewer, thumbnails), and always one
   abandoned rusty bike.
+
+### The third pass: walls and windows that read at mid distance [r41-civic]
+
+Windows on the civic family's walls are set in the wall, not painted on it,
+and the walls show what they are made of from 300-700 m:
+
+| helper (`civic_kit`) | draws | band |
+|---|---|---|
+| `Wall` | not drawn: a wall's surface and color, passed to every helper below so its stains fade into that wall | - |
+| `deep_windows` | the frame and glass (base), then a reveal 19 cm deep in the wall's own color, a stone sill 27 cm out, and a head per material: brick soldier course, stone lintel with a keystone or a hood, a concrete head; a shadow under the head on dark panes | frame/glass base; the rest Mid |
+| `wall_finish` | brick: per-floor tone, a projecting course at each floor, patched bricks; stone: course bands, a string course and rusticated joints over the ground floor; concrete: cast panels with joints, per-panel tone and stains; plaster: patches and cracks; panel: faded panels and seams | Mid (cracks Near) |
+| `soft_streak`, `soft_rise` | rain streaks and foot dirt as one tapering quad on the wall's own surface, the color going from the stain to the wall (no hard rectangles) | Near |
+| `crack` | kinked thin strokes on plaster and concrete | Near |
+| `roof_core` | the stair and lift overrun on a flat roof, with coping, door and vent | base; coping Mid, door Near |
+| `park::chain_link` | a see-through wire grid (two-sided thin quads) for ball-stop fences | Near (posts and rails Mid) |
+
+Every Mid box the heads add is sunk into the wall to a depth of its own
+(soldier 11 mm, lintel 17, keystone 23, hood 29, concrete head 35, string
+course 41, floor course 47), so their back faces never share a plane with
+each other's or with canopies and buttresses (the coplanar clash test).
+Distances out from the wall: `SKIN` 8.7 mm (tone decals), `JOINT` 13.6 mm
+(joints), `DEEP_REVEAL` 19.3 cm. The detail allowance in
+`geometry_stays_near_its_lot` went from 2.5x to 3x the base budget for this.
+
+Silhouettes: a cornice under every service block's parapet, a stair/lift core
+on flat civic roofs, a stepped parapet over the fire station's bays, the
+school's gym hall raised at one end of the wing, a plant penthouse on the
+hospital's ward block, deep slots under hoods on the bunker and panopticon.
+Grounds and parks: walks of asphalt, pavers, flags, gravel (steel edging) or
+earth hashed per park; brick or concrete low walls with coping; capped gate
+piers; a granite curb along a promenade's water edge. Lit booth windows
+(civic tower, panopticon guard post, stadium kiosks, cable station ticket
+machine) sit in the base mesh with their booths, 12 mm out along the face.

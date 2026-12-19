@@ -36,7 +36,7 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             band_windows(g, c, rng, &face, h * 0.55, 1, 3.5);
             grime(g, c, rng, &face, 0.0, h, 2.0);
             // [r41-civic] Pipes, cabinets and dirt on the shed's walls.
-            kit::wall_services(g, c, &face, h - 0.4, h * 0.55 - 0.15, panel, 0xB05 ^ (i as u64) << 4);
+            kit::wall_services(g, c, &face, h - 0.4, h * 0.55 - 0.15, kit::Wall::new(Panel, panel), 0xB05 ^ (i as u64) << 4);
         }
     }
     roof_gear(g, c, rng, &shed, h, 0.3);

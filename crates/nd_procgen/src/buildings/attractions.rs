@@ -502,7 +502,7 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front_lamps(g, c, 4);
     // [r41-civic] Its name stone, front furniture, the halls' weather and
     // plant, banners down the side, a queue at the doors.
-    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: true }), Some(front.at(0.0, 3.0)), "ART MUSEUM", NEON_PINK, 0xA70);
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: true, y0: 0.0, wall: kit::Wall::new(Stone, WHITE_STONE) }), Some(front.at(0.0, 3.0)), "ART MUSEUM", NEON_PINK, 0xA70);
     if let Some(side) = c.faces(&hall).into_iter().filter(|fc| !fc.is_front && fc.len > 10.0).min_by(|a, b| a.out.y.total_cmp(&b.out.y)) {
         kit::banners(g, c, &side, 0.0, h - 1.6, (h * 0.45).min(7.0), 3, 2.4, &[[0.55, 0.06, 0.12], [0.05, 0.12, 0.3], [0.85, 0.75, 0.2]], 0xA71);
     }
@@ -640,7 +640,7 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] Its name stone, front furniture, the hall's weather (the
     // vault keeps its roof clear), a rope round the skeleton and its
     // plaque, a queue at the doors.
-    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "SCIENCE MUSEUM", NEON_GREEN, 0xA72);
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, panel) }), Some(front.at(0.0, 3.0)), "SCIENCE MUSEUM", NEON_GREEN, 0xA72);
     if fits(c, sk, 7.0, 0.5) {
         let along = c.frame.dir3(Vec2::X);
         let (a2, s2) = (Vec2::new(along.x, along.z), Vec2::new(-along.z, along.x));
@@ -765,7 +765,7 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] Its name stone, front furniture, the weather on the
     // stone (streaks under the cornice, pipes on the sides), the plant on
     // the flat roof behind the pediment, banners between the columns.
-    visitor_grain(g, c, Some(Hall { poly: &body, top: base + h, flat: false }), Some(front.at(0.0, 4.0)), "CITY MUSEUM", NEON_AMBER, 0xA74);
+    visitor_grain(g, c, Some(Hall { poly: &body, top: base + h, flat: false, y0: base, wall: kit::Wall::new(Stone, stone) }), Some(front.at(0.0, 4.0)), "CITY MUSEUM", NEON_AMBER, 0xA74);
     kit::banners(g, c, &front, 0.0, base + col_h - 0.6, (col_h * 0.5).min(6.0), 2, front.len * 0.5, &[[0.6, 0.1, 0.08], [0.08, 0.2, 0.4]], 0xA75);
 }
 
@@ -1339,7 +1339,7 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front_lamps(g, c, 3);
     // [r41-civic] Its name stone, the front furniture, the weather on the
     // white walls and the plant behind the domes.
-    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "OBSERVATORY", NEON_VIOLET, 0xA7C);
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Plaster, white) }), Some(front.at(0.0, 3.0)), "OBSERVATORY", NEON_VIOLET, 0xA7C);
 }
 
 /// [r25-viewdeck] Coin-op viewers along the observatory's parapet: up to
@@ -1668,7 +1668,7 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front_lamps(g, c, 5);
     // [r41-civic] Its name stone, the front furniture, the podium's weather,
     // poster stands for the season and a queue at the box office.
-    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false }), Some(pfront.at(0.0, 3.0)), "OPERA HOUSE", NEON_AMBER, 0xA82);
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false, y0: 0.0, wall: kit::Wall::new(Stone, mul(pal.stone, 1.15)) }), Some(pfront.at(0.0, 3.0)), "OPERA HOUSE", NEON_AMBER, 0xA82);
     let clear = kit::Clearance::of(g);
     for k in [-1.0f32, 1.0] {
         let p = pfront.at(k * (pfront.len * 0.18 + 2.0), 4.2);
@@ -1939,7 +1939,7 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] Its name stone, the front furniture, the hall's weather
     // and plant, banners for the show on the sides, a taxi rank plate and
     // the queue for the doors.
-    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false }), Some(front.at(0.0, 3.0)), "CONVENTION CENTER", NEON_CYAN, 0xA86);
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, wall) }), Some(front.at(0.0, 3.0)), "CONVENTION CENTER", NEON_CYAN, 0xA86);
     for (i, side) in c.faces(&hall).iter().filter(|fc| !fc.is_front && fc.out.y.abs() < 0.5 && fc.len > 12.0).enumerate() {
         kit::banners(g, c, side, 0.0, h - 1.5, (h * 0.4).min(8.0), 4, 3.0, &[[0.08, 0.25, 0.5], [0.85, 0.5, 0.08], [0.9, 0.9, 0.88]], 0xA87 ^ i as u64);
     }
@@ -2064,7 +2064,7 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] The weather on its stone (streaks down from the eaves,
     // pipes and dirt on the aisles), the front furniture, and the notice
     // board of services by the west door.
-    visitor_grain(g, c, Some(Hall { poly: &nave, top: wall_h, flat: false }), Some(west.at(0.0, 3.0)), "", NEON_VIOLET, 0xA88);
+    visitor_grain(g, c, Some(Hall { poly: &nave, top: wall_h, flat: false, y0: 0.0, wall: kit::Wall::new(Stone, stone) }), Some(west.at(0.0, 3.0)), "", NEON_VIOLET, 0xA88);
     let bp = west.at(((hi.x - lo.x) * 0.4).min(5.0) * 0.5 + 2.6, 2.2);
     if fits(c, bp, 0.9, 0.3) {
         let clear = kit::Clearance::of(g);
@@ -2175,7 +2175,7 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] The podium's weather and plant behind the pool, the front
     // furniture, the valet stand and red ropes at the doors, flags of the
     // house, a taxi rank plate.
-    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false }), Some(pc), "", NEON_AMBER, 0xA8A);
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, [0.16, 0.12, 0.2]) }), Some(pc), "", NEON_AMBER, 0xA8A);
     queue_lines(g, c, &front, -front.len * 0.15 + pw * 0.5 + 3.0, 2.0, 4.0, [0.6, 0.04, 0.06]);
     let vp = front.at(-front.len * 0.15 - pw * 0.5 - 1.2, 5.0);
     if fits(c, vp, 0.6, 0.3) {
@@ -2193,6 +2193,25 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
 }
 
+impl super::Style {
+    /// [r41-civic] The service whose grounds plan a style walks (its paths,
+    /// gates and beds come from the plan the sim lays out for the service):
+    /// what a preview, the building viewer and the tests pass as
+    /// `Extras::service` to draw it as the city does. `None` for a style
+    /// without grounds.
+    pub fn grounds_service(self) -> Option<nd_sim::ServiceKind> {
+        use nd_sim::ServiceKind as K;
+        match self {
+            super::Style::GrandPark => Some(K::GrandPark),
+            super::Style::Zoo => Some(K::Zoo),
+            super::Style::BotanicalGarden => Some(K::BotanicalGarden),
+            super::Style::PleasurePier => Some(K::Pier),
+            super::Style::AmusementPark => Some(K::AmusementPark),
+            _ => None,
+        }
+    }
+}
+
 // ── [r41-civic] the visitors' grain ─────────────────────────────────────────
 
 /// The main building of an attraction as the grain sees it: its outline
@@ -2202,6 +2221,10 @@ struct Hall<'a> {
     poly: &'a [Vec2],
     top: f32,
     flat: bool,
+    /// [r41-civic] Its walls' foot and material, for the courses, panels
+    /// and joints drawn on them and the stains that fade into them.
+    y0: f32,
+    wall: kit::Wall,
 }
 
 /// [r41-civic] What a landmark that crowds come to wears, on top of its
@@ -2222,9 +2245,10 @@ fn visitor_grain(g: &mut Geometry, c: &Ctx, hall: Option<Hall>, door: Option<Vec
                 continue;
             }
             let k = salt ^ (i as u64) << 8;
-            kit::coping_streaks(g, c, face, h.top, (h.top * 0.18).clamp(0.6, 1.6), k);
+            kit::wall_finish(g, c, face, h.y0, h.top - 0.2, 4.5, h.wall, k ^ 0x42);
+            kit::coping_streaks(g, c, face, h.top, (h.top * 0.18).clamp(0.6, 1.6), h.wall, k);
             if !face.is_front && face.len > 7.0 {
-                kit::wall_services(g, c, face, h.top, 0.9, pal.stone, k ^ 0x40);
+                kit::wall_services(g, c, face, h.top, 0.9, h.wall, k ^ 0x40);
             }
         }
         if h.flat {
