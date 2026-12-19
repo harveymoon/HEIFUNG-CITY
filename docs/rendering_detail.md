@@ -1265,3 +1265,37 @@ worst); see `runs/r41-homes/tris_after3.txt` for each kind.
 The detail layers' allowance in `geometry_stays_near_its_lot` is three and a
 half budgets (FusedBlock on a commercial lot and Courtyard on a park lot
 went over three with the felt roofs); see `runs/r41-homes/tris_after4.txt`.
+
+### Fifth pass: what the fourth pass's review left [r41-homes]
+
+- `wall_grain` keeps off the glass everywhere: `flat_grid` gives the
+  openings `hk::flat_windows` and `flat_depth` lay out, so the FusedBlock's
+  mends and grain (above its shop storey on the front) and the MegaBlock
+  towers' render and panels stop at the windows; the Brutalist panels stop
+  at the strip windows; GardenManor passes its front's own layout (bays and
+  door as openings) and `row_grid` (`window_rows`' layout) on its other
+  walls. Render patches keep off a repainted band (decided first); the
+  layers sit 0.7 mm apart or more (0.6 mm clashed on a turned lot far from
+  the origin, where a narrow piece's normal is a little off).
+- Houses read apart from a few blocks: `house_coat` gives each painted house
+  (siding, boards, render) its own shade and a warm or cool cast, and half of
+  them a colored trim (cream, charcoal, forest, oxblood, navy, stone) on its
+  corner boards, frieze, window casings and door (Suburb and the garden
+  homes); `frieze_board` (`Lod::Mid`) under a sided house's eaves; the
+  `Boards` grain's shadow line under every third course moved to `Lod::Mid`
+  (darker, 3.8 cm) and its repainted band is stronger (a brighter coat, or a
+  greener or warmer near match). Garden homes can be fieldstone
+  (`Grain::Stone`).
+- `felt_roof`: near black when new, sun-grayed when old (colors are linear:
+  the old 0.34 read as a light gray), ponds with a silt ring and a drain
+  dome bigger and darker, darker seams, three stains out on the roof, and a
+  dirt strip along the parapet's foot with moss in some corners (all
+  `Lod::Mid`).
+- SaucerStack `core_doors`: lit panes in the base mesh, dark glass and frames
+  `Lod::Mid`. Campground: the hut side by the seed's own hash. Family rooms:
+  the side window by the house's hash.
+- Viewer: a street camera (`eye_height`) stands at least 10 m, or 1.2 times
+  the building's height, past its bounds along the view: never inside a
+  podium or a close-up of one wall.
+
+Triangles: `runs/r41-homes/tris_table5.txt` (main, pass 4, pass 5 per band).
