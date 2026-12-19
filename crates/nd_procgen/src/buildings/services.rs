@@ -140,10 +140,18 @@ fn secure_yard(g: &mut Geometry, c: &Ctx, main: &[Vec2], h: f32, barbed: bool) {
 }
 
 /// A cross on a face: two glowing bars.
-fn cross(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, size: f32, color: [f32; 3]) {
+/// [r41-civic] The lit cross on a white sign standing on the roof at
+/// `y_roof`, `t` along `face` and 0.6 m in behind its parapet, on two steel
+/// legs (on the wall it lay over the top floor's windows).
+fn cross(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_roof: f32, size: f32, color: [f32; 3]) {
     let f = &c.frame;
-    face.decal(g, f, Glow, t, y, 0.3, size, size * 0.33, color);
-    face.decal(g, f, Glow, t, y, 0.31, size * 0.33, size, color);
+    let y = y_roof + 1.3 + size * 0.55;
+    face.bx(g, f, Metal, t, y, -0.6, Vec3::new(size * 1.1, size * 1.1, 0.12), [0.86, 0.87, 0.87]);
+    for s in [-1.0f32, 1.0] {
+        face.bx(g, f, Metal, t + s * size * 0.3, y_roof + 0.65 + 0.1, -0.72, Vec3::new(0.1, 1.5, 0.1), mul(c.palette.steel, 0.6));
+    }
+    face.decal(g, f, Glow, t, y, -0.52, size, size * 0.33, color);
+    face.decal(g, f, Glow, t, y, -0.51, size * 0.33, size, color);
 }
 
 /// Light bar on a parked emergency vehicle (police and ambulances).
@@ -207,9 +215,15 @@ pub fn police_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             helipad(g, c, interior_anchor(&main), h + 0.2, r);
         }
     } else {
-        antenna_mast(g, c, interior_anchor(&main) + Vec2::new(1.5, 0.0), h, 6.0 + 4.0 * floors as f32);
-        kit::roof_plant(g, c, &main, h, 0x9012);
-        kit::roof_core(g, c, &main, h, kit::Wall::new(s, wall), 0x9014);
+        // [r41-civic] The stair core first; the mast and the plant keep
+        // clear of it and of the way to its door.
+        let keep = kit::roof_core(g, c, &main, h, kit::Wall::new(s, wall), 0x9014);
+        let a = interior_anchor(&main) + Vec2::new(1.5, 0.0);
+        let a = keep.map_or(a, |k| k.clear(a, 0.8));
+        if nd_sim::zoning::point_in_polygon(a, &offset_poly(&main, 0.6)) {
+            antenna_mast(g, c, a, h, 6.0 + 4.0 * floors as f32);
+        }
+        kit::roof_plant_around(g, c, &main, h, keep, 0x9012);
     }
     // [r41-civic] The forecourt: the flags by the door, bollards against
     // ramming, cameras on the corners, the yard's oil-stained asphalt.
@@ -359,9 +373,9 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             helipad(g, c, interior_anchor(&main), h + 0.2, r);
         }
     } else {
-        roof_gear(g, c, rng, &main, h, 0.25);
-        kit::roof_plant(g, c, &main, h, 0xF1E1);
-        kit::roof_core(g, c, &main, h, kit::Wall::new(s, brick), 0xF1E3);
+        let keep = kit::roof_core(g, c, &main, h, kit::Wall::new(s, brick), 0xF1E3);
+        roof_gear(g, c, rng, &keep.map_or(main.clone(), |k| k.rest(&main)), h, 0.25);
+        kit::roof_plant_around(g, c, &main, h, keep, 0xF1E1);
     }
     floodlight(g, c, front.at(front.len * 0.5 + 0.8, -1.0), 7.0);
     // [r41-civic] A hydrant at the apron's corner, a flagpole by the
@@ -387,10 +401,12 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pf = tier_pick(c, [1, 2, 3]);
     let ph = block(g, c, rng, &podium, 0.0, pf, Plaster, white);
     let front = c.front_face(&podium);
-    // Colored band and the green cross. [r41-civic] The band stands 0.27 m
-    // proud, past the window heads (at 6 cm they broke it into dashes).
-    extrude(g, f, Panel, &offset_poly(&podium, -0.27), ph - 1.0, ph - 0.6, mul(MEDIC_GREEN, 0.25));
-    cross(g, c, &front, front.len * 0.32, ph - 1.6, 1.8, MEDIC_GREEN);
+    // Colored band and the green cross. [r41-civic] The band, 0.27 m proud,
+    // runs round the parapet over the cornice, clear of the top floor's
+    // window heads (on the wall it lay on them); the cross stands on the
+    // roof over the front (it covered a window).
+    extrude(g, f, Panel, &offset_poly(&podium, -0.27), ph + 0.05, ph + 0.75, mul(MEDIC_GREEN, 0.25));
+    cross(g, c, &front, front.len * 0.32, ph, 1.8, MEDIC_GREEN);
     entrance(g, c, rng, &front, -front.len * 0.15, 3.0, 3.0);
     // Emergency entrance: a deep canopy over the ambulance bay with a red sign.
     let t = front.len * 0.3;
@@ -407,8 +423,9 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.decal(g, f, Matte, t, 4.4, 0.24, 5.2, 0.75, mul(EMERGENCY_RED, 0.06));
     kit::lettering(g, c, &front, t, 4.4, 0.262, 5.0, 0.6, "EMERGENCY", EMERGENCY_RED, true);
     let name = tier_pick(c, ["CLINIC", "COMMUNITY HOSPITAL", "MEDICAL CENTER"]);
-    // On the band (the cornice under the parapet now hides where it was).
-    kit::lettering(g, c, &front, -front.len * 0.15, ph - 0.8, 0.292, (front.len * 0.5).min(14.0), 0.3, name, mul(MEDIC_GREEN, 0.9), true);
+    // On the band in lit white letters (dark green on green could not be
+    // read by day), as tall as the band takes.
+    kit::lettering(g, c, &front, -front.len * 0.15, ph + 0.4, 0.292, (front.len * 0.5).min(name.len() as f32 * 0.5), 0.48, name, [1.7, 1.75, 1.7], true);
     if depth > 2.5 {
         let yellow = mul([0.85, 0.66, 0.08], 1.0 - 0.4 * c.wear);
         g.lod(Lod::Near, |g| {
@@ -440,9 +457,9 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         light_bar(g, c, bay, 2.3, EMERGENCY_RED, mul(pal.lamp, 1.2));
     }
     let top = if c.tier == Tier::Low {
-        roof_gear(g, c, rng, &podium, ph, 0.3);
-        kit::roof_plant(g, c, &podium, ph, 0x4E6);
-        kit::roof_core(g, c, &podium, ph, kit::Wall::new(Plaster, white), 0x4E8);
+        let keep = kit::roof_core(g, c, &podium, ph, kit::Wall::new(Plaster, white), 0x4E8);
+        roof_gear(g, c, rng, &keep.map_or(podium.clone(), |k| k.rest(&podium)), ph, 0.3);
+        kit::roof_plant_around(g, c, &podium, ph, keep, 0x4E6);
         ph
     } else {
         // Ward block on the podium, slimmer, with a lit cross high up.
@@ -450,7 +467,7 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wf = tier_pick(c, [0, 2, 5]);
         let wh = block(g, c, rng, &wards, ph, wf, Panel, mul(white, 0.95));
         let wfront = c.front_face(&wards);
-        cross(g, c, &wfront, 0.0, wh - 2.0, 2.6, MEDIC_GREEN);
+        cross(g, c, &wfront, 0.0, wh, 2.6, MEDIC_GREEN);
         if c.tier == Tier::Mid {
             // [r41-civic] The plant penthouse every ward block carries: a
             // louvered steel box set back on the roof (the loose air handler
@@ -660,18 +677,19 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         kit::oil_stains(g, c, &[gen + Vec2::new(-4.0, -2.2), gen + Vec2::new(4.0, -2.2), gen + Vec2::new(4.0, 2.2), gen + Vec2::new(-4.0, 2.2)], 0.03, 4, 0xD17);
     }
     // Radio mast and dishes; a taller mast with aviation lights at the top tier.
+    let keep = kit::roof_core(g, c, &main, h, kit::Wall::new(Panel, wall), 0xD19);
     let a = interior_anchor(&main);
+    let a = keep.map_or(a, |k| k.clear(a, 0.8));
     let mast = tier_pick(c, [10.0, 16.0, 26.0]);
     antenna_mast(g, c, a, h, mast);
     for (k, d) in [Vec2::new(2.5, 1.5), Vec2::new(-2.5, -1.0)].iter().enumerate() {
         let p = a + *d;
-        if nd_sim::zoning::point_in_polygon(p, &main) && k < tier_pick(c, [1, 2, 2]) {
+        if nd_sim::zoning::point_in_polygon(p, &main) && keep.is_none_or(|kp| !kp.overlaps(p, Vec2::splat(1.4))) && k < tier_pick(c, [1, 2, 2]) {
             dish(g, f, p, h, 1.0 + k as f32 * 0.4, [0.85, 0.85, 0.85]);
         }
     }
     aviation_light(g, pal, f.at2(a, h + mast + 0.3), 0.5);
-    kit::roof_plant(g, c, &main, h, 0xD18);
-    kit::roof_core(g, c, &main, h, kit::Wall::new(Panel, wall), 0xD19);
+    kit::roof_plant_around(g, c, &main, h, keep, 0xD18);
     secure_yard(g, c, &main, 2.4, true);
     floodlight(g, c, front.at(front.len * 0.4, -1.2), 6.0);
 }

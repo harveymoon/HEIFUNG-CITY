@@ -758,3 +758,36 @@ pub fn bike_hoops(g: &mut Geometry, w: Vec2, along: Vec2, n: usize, fill: f32, s
         }
     }
 }
+
+/// [r41-civic] The mesh of a chain-link fence from `a` to `b` (world), from
+/// `y0` to `y0 + h`: a grid of 1.6 cm wires both ways every 0.3 m, each a
+/// quad facing either side, so what stands behind shows through. Only in
+/// `Lod::Close` (in the near band its fine wires shimmered); the caller's
+/// posts and rails carry the fence from farther off. One for every
+/// chain-link (the park courts' ball-stops, the undercroft's fences).
+pub fn chain_link_mesh(g: &mut Geometry, a: Vec2, b: Vec2, y0: f32, h: f32, col: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.5 || h < 0.3 {
+        return;
+    }
+    let along = (b - a) / len;
+    let (a3, n3) = (Vec3::new(along.x, 0.0, along.y), Vec3::new(-along.y, 0.0, along.x));
+    let wire = 0.016;
+    g.lod(Lod::Close, |g| {
+        let m = g.part(Matte);
+        let cols = (len / 0.3).ceil() as i32;
+        for k in 1..cols {
+            let p = a + along * (len * k as f32 / cols as f32);
+            for side in [n3, -n3] {
+                m.decal(Vec3::new(p.x, y0 + h * 0.5, p.y), a3, Vec3::Y, wire, h, side, rgba(col));
+            }
+        }
+        let rows = (h / 0.3).ceil() as i32;
+        let mid = (a + b) * 0.5;
+        for k in 1..rows {
+            for side in [n3, -n3] {
+                m.decal(Vec3::new(mid.x, y0 + h * k as f32 / rows as f32, mid.y), a3, Vec3::Y, len, wire, side, rgba(col));
+            }
+        }
+    });
+}

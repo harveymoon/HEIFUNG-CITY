@@ -193,6 +193,13 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, clear_b
 /// out where the roof is too small. Placed at a hashed end of the roof,
 /// clear of the middle (where a style puts its mast or helipad).
 pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
+    roof_plant_around(g, c, poly, y, None, salt);
+}
+
+/// [`roof_plant`] on a roof with a stair core on it: the air handler at
+/// whichever end of the roof leaves the core and the way to its door clear
+/// (left out if neither does), the hatch likewise.
+pub fn roof_plant_around(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, keep: Option<RoofKeep>, salt: u64) {
     let inner = offset_poly(poly, 1.6);
     if inner.len() < 3 || inradius(&inner) < 2.2 {
         return;
@@ -204,11 +211,16 @@ pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
     let along_u = w >= d;
     let len = (if along_u { w } else { d } * 0.3).clamp(2.6, 6.0);
     let wid = 1.5;
-    let end = if h01(c, salt) < 0.5 { 0.27f32 } else { 0.73 };
-    let p = if along_u { Vec2::new(lo.x + w * end, lo.y + d * 0.25) } else { Vec2::new(lo.x + w * 0.25, lo.y + d * end) };
     let size = if along_u { Vec3::new(len, 1.6, wid) } else { Vec3::new(wid, 1.6, len) };
+    let at = |end: f32| if along_u { Vec2::new(lo.x + w * end, lo.y + d * 0.25) } else { Vec2::new(lo.x + w * 0.25, lo.y + d * end) };
+    let first = if h01(c, salt) < 0.5 { 0.27f32 } else { 0.73 };
+    // The other end where the first would stand in the core's way.
+    let clear_of_core = |e: f32| keep.is_none_or(|k| !k.overlaps(at(e), Vec2::new(size.x, size.z) * 0.5 + 0.3));
+    let end = if clear_of_core(first) { Some(first) } else if clear_of_core(1.0 - first) { Some(1.0 - first) } else { None };
+    let p = at(end.unwrap_or(first));
+    let end = end.unwrap_or(first);
     let corners = [Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5)];
-    if corners.iter().all(|k| point_in_polygon(p + Vec2::new(k.x * size.x, k.y * size.z), &inner)) {
+    if clear_of_core(end) && corners.iter().all(|k| point_in_polygon(p + Vec2::new(k.x * size.x, k.y * size.z), &inner)) {
         g.lod(Lod::Mid, |g| {
             // On two steel bearers, a centimeter off the roof.
             f.bx(g, Metal, p.x, y + 0.25 + 0.8, p.y, size, steel);
@@ -234,7 +246,7 @@ pub fn roof_plant(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, salt: u64) {
     g.lod(Lod::Near, |g| {
         // A roof hatch with its curb, and the drains in the corners.
         let q = Vec2::new(lo.x + w * (1.0 - end * 0.9), hi.y - d * 0.2);
-        if point_in_polygon(q, &inner) {
+        if point_in_polygon(q, &inner) && keep.is_none_or(|k| !k.overlaps(q, Vec2::splat(0.8))) {
             f.bx(g, Concrete, q.x, y + 0.2, q.y, Vec3::new(1.0, 0.4, 1.0), mul(c.palette.concrete(0), 0.9));
             f.bx(g, Metal, q.x, y + 0.43, q.y, Vec3::new(0.9, 0.06, 0.9), mul(steel, 0.85));
         }
@@ -753,12 +765,9 @@ pub fn deep_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
     if count < 1 || floors < 1 {
         return;
     }
-    let f = &c.frame;
     let step = usable / count as f32;
     let w = spec.w.min(step * 0.8);
     let border = 0.15f32.min((step - w) * 0.38).max(0.05);
-    let masonry = matches!(wall.s, Brick | WornBrick | Stone | Plaster | WornPlaster | Stucco | Concrete | WornConcrete);
-    let surround = if masonry { mul(wall.color, 0.97) } else { mix(spec.frame, wall.color, 0.4) };
     let reach = c.reach_out(face) > -0.25;
     let hh = spec.h * 0.5;
     for k in 0..floors {
@@ -782,34 +791,88 @@ pub fn deep_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             if coin(rng, spec.ac) {
                 ac_unit(g, c, face, t + w * 0.25, y - hh - 0.35, 0.32);
             }
-            if !reach {
-                continue;
+            if reach {
+                deep_opening(g, c, face, t, y, w, spec.h, border, spec.frame, wall, dark);
             }
-            let (ow, oh) = (w * 0.5 + border, hh + border);
-            g.lod(Lod::Mid, |g| {
-                face.reveal(g, c, t, y, w, spec.h, border, DEEP_REVEAL, surround);
-                // The sill: under the surround, wider than it, 27 cm proud.
-                face.bx(g, f, Concrete, t, y - oh - 0.042, 0.133, Vec3::new(ow * 2.0 + 0.12, 0.08, 0.272), mix(surround, SILL_STONE, 0.6));
-                // Each head's back sunk into the wall at its own depth (a back
-                // face in the wall's plane met another's there).
-                match wall.s {
-                    Brick | WornBrick => head(g, f, face, wall.s, t, y + oh + 0.12, 0.062, 0.011, Vec3::new(ow * 2.0 + 0.16, 0.24, 0.0), mul(wall.color, 0.82)),
-                    Stone => {
-                        head(g, f, face, Stone, t, y + oh + 0.16, 0.092, 0.017, Vec3::new(ow * 2.0 + 0.3, 0.32, 0.0), mix(wall.color, SILL_STONE, 0.35));
-                        head(g, f, face, Stone, t, y + oh + 0.2, 0.142, 0.023, Vec3::new(0.3, 0.42, 0.0), mix(wall.color, SILL_STONE, 0.5));
-                    }
-                    Plaster | WornPlaster | Stucco => head(g, f, face, wall.s, t, y + oh + 0.06, 0.236, 0.029, Vec3::new(ow * 2.0 + 0.2, 0.12, 0.0), mul(wall.color, 1.05)),
-                    Concrete | WornConcrete => head(g, f, face, Concrete, t, y + oh + 0.1, 0.044, 0.035, Vec3::new(ow * 2.0 + 0.1, 0.2, 0.0), mul(wall.color, 1.08)),
-                    _ => {}
-                }
-                if dark {
-                    // The head's shadow on the glass, 6 mm in front of it.
-                    face.decal(g, f, Matte, t, y + hh - spec.h * 0.11, PANE + 0.0063, w * 0.995, spec.h * 0.22, mul(c.palette.glass_dark, 0.45));
-                }
-            });
         }
     }
     window_grain(g, c, face, y0, floors, fh, spec, wall, salt);
+}
+
+/// [r41-civic] One opening of [`deep_windows`] set into the wall, for the
+/// styles that lay their own windows (tall arched hall windows, ribbons,
+/// lancets, a stair's landing lights): `w` by `h` at `(t, y)` on `face`,
+/// its glass (or light) already drawn at [`PANE`]. The reveal 19 cm deep
+/// in the wall's own color (in `frame` mixed with the wall's on cladding
+/// and glass), a projecting sill 27 cm proud, the head the wall's material
+/// has (a soldier course over brick; a lintel over stone, with a keystone
+/// over an opening up to 3 m wide; a hood over render; a precast head over
+/// concrete; none on panels) and, over dark glass, the head's shadow on
+/// it. All in `Lod::Mid`: it reads from a few blocks.
+#[allow(clippy::too_many_arguments)]
+pub fn deep_opening(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, border: f32, frame: [f32; 3], wall: Wall, dark: bool) {
+    if c.reach_out(face) < -0.25 || w <= 0.05 || h <= 0.05 {
+        return;
+    }
+    let f = &c.frame;
+    let masonry = matches!(wall.s, Brick | WornBrick | Stone | Plaster | WornPlaster | Stucco | Concrete | WornConcrete);
+    let surround = if masonry { mul(wall.color, 0.97) } else { mix(frame, wall.color, 0.4) };
+    let hh = h * 0.5;
+    let (ow, oh) = (w * 0.5 + border, hh + border);
+    g.lod(Lod::Mid, |g| {
+        face.reveal(g, c, t, y, w, h, border, DEEP_REVEAL, surround);
+        // The sill: under the surround, wider than it, 27 cm proud.
+        face.bx(g, f, Concrete, t, y - oh - 0.042, 0.133, Vec3::new(ow * 2.0 + 0.12, 0.08, 0.272), mix(surround, SILL_STONE, 0.6));
+        // Each head's back sunk into the wall at its own depth (a back
+        // face in the wall's plane met another's there).
+        match wall.s {
+            Brick | WornBrick => head(g, f, face, wall.s, t, y + oh + 0.12, 0.062, 0.011, Vec3::new(ow * 2.0 + 0.16, 0.24, 0.0), mul(wall.color, 0.82)),
+            Stone => {
+                head(g, f, face, Stone, t, y + oh + 0.16, 0.092, 0.017, Vec3::new(ow * 2.0 + 0.3, 0.32, 0.0), mix(wall.color, SILL_STONE, 0.35));
+                if w <= 3.0 {
+                    head(g, f, face, Stone, t, y + oh + 0.2, 0.142, 0.023, Vec3::new(0.3, 0.42, 0.0), mix(wall.color, SILL_STONE, 0.5));
+                }
+            }
+            Plaster | WornPlaster | Stucco => head(g, f, face, wall.s, t, y + oh + 0.06, 0.236, 0.029, Vec3::new(ow * 2.0 + 0.2, 0.12, 0.0), mul(wall.color, 1.05)),
+            Concrete | WornConcrete => head(g, f, face, Concrete, t, y + oh + 0.1, 0.044, 0.035, Vec3::new(ow * 2.0 + 0.1, 0.2, 0.0), mul(wall.color, 1.08)),
+            _ => {}
+        }
+        if dark {
+            // The head's shadow on the glass, 6 mm in front of it.
+            face.decal(g, f, Matte, t, y + hh - h * 0.11, PANE + 0.0063, w * 0.995, h * 0.22, mul(c.palette.glass_dark, 0.45));
+        }
+    });
+}
+
+/// [r41-civic] A ribbon of glass along a face, set deep into the wall (a
+/// depot's or a hall's side lights): the dark band `len` by `h` at `y`, lit
+/// stretches in it as [`band_windows`] lights them, its mullions every
+/// 1.5 m (near) and the band's reveal, sill and head ([`deep_opening`]).
+#[allow(clippy::too_many_arguments)]
+pub fn deep_band(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y: f32, len: f32, h: f32, wall: Wall) {
+    let f = &c.frame;
+    // The dark band at the frame's depth, the lit stretches at the pane's
+    // (2 cm apart, as `band_windows` has them).
+    face.glaze(g, c, 0.0, y, crate::depth::FRAME, len, h, Pane::Dark);
+    let lit = c.lit_chance();
+    let segs = (len / 3.0).floor().max(1.0) as i32;
+    let seg = len / segs as f32;
+    for i in 0..segs {
+        if !coin(rng, lit) {
+            continue;
+        }
+        let t = -len * 0.5 + (i as f32 + 0.5) * seg;
+        let wc = pick(rng, &c.style.window_colors);
+        let col = mul(wc, rng.random_range(0.5..0.95));
+        face.glaze(g, c, t, y, PANE, seg * 0.9, h * 0.85, Pane::Lit(col));
+    }
+    deep_opening(g, c, face, 0.0, y, len, h, 0.1, c.style.trim_color, wall, true);
+    g.lod(Lod::Near, |g| {
+        let n = ((len / 1.5) as i32).max(1);
+        for k in 1..n {
+            face.decal(g, f, Matte, -len * 0.5 + k as f32 * len / n as f32, y, 0.071, 0.06, h * 0.98, mul(c.style.trim_color, 0.8));
+        }
+    });
 }
 
 /// A box on a wall standing `front` proud, its back `sunk` into the wall
@@ -951,15 +1014,55 @@ pub fn wall_finish(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f32, fh:
     }
 }
 
+/// [r41-civic] The roof a stair core ([`roof_core`]) takes: its footprint
+/// with 0.6 m round it and the 1.8 m approach to its door, lot-local; the
+/// plant, masts and gear put on the roof after it keep out of it.
+#[derive(Clone, Copy, Debug)]
+pub struct RoofKeep {
+    pub lo: Vec2,
+    pub hi: Vec2,
+    /// The core stands at the roof's low-u end (its door faces +u).
+    pub left: bool,
+}
+
+impl RoofKeep {
+    /// A box of half size `half` at `p` reaches into the keep.
+    pub fn overlaps(&self, p: Vec2, half: Vec2) -> bool {
+        p.x + half.x > self.lo.x && p.x - half.x < self.hi.x && p.y + half.y > self.lo.y && p.y - half.y < self.hi.y
+    }
+
+    /// `p` (a thing of radius `r`) moved along u past the keep's far side
+    /// if it stood in it; else `p`.
+    pub fn clear(&self, p: Vec2, r: f32) -> Vec2 {
+        if !self.overlaps(p, Vec2::splat(r)) {
+            p
+        } else if self.left {
+            Vec2::new(self.hi.x + r, p.y)
+        } else {
+            Vec2::new(self.lo.x - r, p.y)
+        }
+    }
+
+    /// The part of the roof `poly` beside the keep (for scattered gear).
+    pub fn rest(&self, poly: &[Vec2]) -> Vec<Vec2> {
+        if self.left {
+            nd_sim::geom::clip_half_plane(poly, Vec2::new(self.hi.x, 0.0), Vec2::new(-1.0, 0.0))
+        } else {
+            nd_sim::geom::clip_half_plane(poly, Vec2::new(self.lo.x, 0.0), Vec2::new(1.0, 0.0))
+        }
+    }
+}
+
 /// The stair and lift overrun a flat civic roof carries at a back corner
 /// (base mesh: it is the roofline's shape from across town): a box in the
 /// wall's material with its own parapet coping (mid), a steel door on its
 /// side and a vent on its roof (near). Left out where the roof is too
-/// small for it.
-pub fn roof_core(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, wall: Wall, salt: u64) {
+/// small for it. Drawn before the rest of the roof's plant, which keeps out
+/// of the [`RoofKeep`] it returns.
+pub fn roof_core(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, wall: Wall, salt: u64) -> Option<RoofKeep> {
     let inner = offset_poly(poly, 1.0);
     if inner.len() < 3 || inradius(&inner) < 3.0 {
-        return;
+        return None;
     }
     let f = &c.frame;
     let (lo, hi) = bounds(&inner);
@@ -968,22 +1071,22 @@ pub fn roof_core(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, wall: Wall, s
     let p = Vec2::new(if left { lo.x + w * 0.5 + 0.4 } else { hi.x - w * 0.5 - 0.4 }, hi.y - d * 0.5 - 0.4);
     let corners = [Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5)];
     if !corners.iter().all(|k| point_in_polygon(p + Vec2::new(k.x * w, k.y * d), &inner)) {
-        return;
+        return None;
     }
     let ch = 2.9 + 0.5 * h01(c, salt ^ 3);
     f.bx(g, wall.s, p.x, y + ch * 0.5, p.y, Vec3::new(w, ch, d), mul(wall.color, 0.93));
     g.lod(Lod::Mid, |g| {
         f.bx(g, Concrete, p.x, y + ch + 0.05, p.y, Vec3::new(w + 0.12, 0.1, d + 0.12), mix(wall.color, SILL_STONE, 0.5));
     });
+    let side = if left { 1.0 } else { -1.0 };
+    let face = Face::new(Vec2::new(p.x + side * w * 0.5, p.y - d * 0.5), Vec2::new(p.x + side * w * 0.5, p.y + d * 0.5), Vec2::new(side, 0.0));
     g.lod(Lod::Near, |g| {
         // The door on the side toward the roof's middle, a vent cowl.
-        let side = if left { 1.0 } else { -1.0 };
-        let face = Face::new(Vec2::new(p.x + side * w * 0.5, p.y - d * 0.5), Vec2::new(p.x + side * w * 0.5, p.y + d * 0.5), Vec2::new(side, 0.0));
         face.decal(g, f, Metal, 0.0, y + 1.05, 0.02, 0.95, 2.1, mul(c.palette.steel, 0.55));
         g.part(Metal).cylinder(f.to_world(p.x - side * w * 0.2, p.y), 0.18, 0.18, y + ch + 0.1, y + ch + 0.7, 8, rgba(mul(c.palette.steel, 0.7)));
     });
     // The lamp over its door (glow stays in the base mesh).
-    let side = if left { 1.0 } else { -1.0 };
-    let face = Face::new(Vec2::new(p.x + side * w * 0.5, p.y - d * 0.5), Vec2::new(p.x + side * w * 0.5, p.y + d * 0.5), Vec2::new(side, 0.0));
     face.bx(g, f, Glow, 0.0, y + 2.35, 0.1, Vec3::new(0.25, 0.12, 0.12), mul(c.palette.lamp, 0.8));
+    let (a, b) = (p - Vec2::new(w, d) * 0.5 - 0.6, p + Vec2::new(w, d) * 0.5 + 0.6);
+    Some(if left { RoofKeep { lo: a, hi: Vec2::new(b.x + 1.8, b.y), left } } else { RoofKeep { lo: Vec2::new(a.x - 1.8, a.y), hi: b, left } })
 }

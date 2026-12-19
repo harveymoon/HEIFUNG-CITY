@@ -2197,7 +2197,7 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
                         rail(g, a, b, 3.2, 0.05, mul(pal.steel, 0.45));
                         rail(g, a, b, 1.6, 0.035, mul(pal.steel, 0.45));
                     });
-                    g.lod(crate::surface::Lod::Near, |g| chain_link(g, a, b, 3.1, mul(pal.fence_mesh, 0.8)));
+                    crate::props::chain_link_mesh(g, a, b, 0.0, 3.1, mul(pal.fence_mesh, 0.8));
                 }
                 g.lod(crate::surface::Lod::Near, |g| {
                     let line = mul(pal.lane_marker, if low { 0.65 } else { 0.8 });
@@ -2494,35 +2494,5 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
             }
         }
         _ => {}
-    }
-}
-
-/// [r41-civic] A chain-link panel from `a` to `b` (world), `h` high: a
-/// grid of thin wires both ways, each a quad facing either side, so the
-/// court behind it shows through (a solid panel read as a wall). Drawn in
-/// the caller's layer (near: the grid only reads close up; the posts and
-/// rails carry it from afar).
-fn chain_link(g: &mut Geometry, a: Vec2, b: Vec2, h: f32, col: [f32; 3]) {
-    let len = a.distance(b);
-    if len < 0.5 {
-        return;
-    }
-    let along = (b - a) / len;
-    let (a3, n3) = (Vec3::new(along.x, 0.0, along.y), Vec3::new(-along.y, 0.0, along.x));
-    let m = g.part(Matte);
-    let wire = 0.016;
-    let cols = (len / 0.3).ceil() as i32;
-    for k in 1..cols {
-        let p = a + along * (len * k as f32 / cols as f32);
-        for side in [n3, -n3] {
-            m.decal(Vec3::new(p.x, h * 0.5, p.y), a3, Vec3::Y, wire, h, side, rgba(col));
-        }
-    }
-    let rows = (h / 0.3).ceil() as i32;
-    let mid = (a + b) * 0.5;
-    for k in 1..rows {
-        for side in [n3, -n3] {
-            m.decal(Vec3::new(mid.x, h * k as f32 / rows as f32, mid.y), a3, Vec3::Y, len, wire, side, rgba(col));
-        }
     }
 }

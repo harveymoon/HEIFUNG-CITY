@@ -57,10 +57,17 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-civic] The precinct's number in cold lit letters (a lit strip).
     let n = 1 + (kit::h01(c, 0x93E) * 40.0) as u32;
     kit::lettering(g, c, &front, 0.0, h + 0.4, 0.297, (front.len * 0.45).min(9.0), 0.6, &format!("PRECINCT {n}"), mul([0.5, 0.9, 2.2], 0.7), true);
-    kit::roof_plant(g, c, poly, h, 0x93F);
-    kit::roof_core(g, c, poly, h + 1.2, kit::Wall::new(Concrete, concrete), 0x940);
+    // [r41-civic] The stair core on the roof deck (it stood on the
+    // parapet's top, 1.2 m over the roof), drawn first: the plant and the
+    // mast keep clear of it and of the way to its door.
+    let keep = kit::roof_core(g, c, poly, h, kit::Wall::new(Concrete, concrete), 0x940);
+    kit::roof_plant_around(g, c, poly, h, keep, 0x93F);
     // Mast, cameras, floodlights, yard with vans behind a barbed fence.
-    antenna_mast(g, c, poly_center(poly) + Vec2::new(c.fw * 0.25, 0.0), h + 1.2, 14.0);
+    let mp = poly_center(poly) + Vec2::new(c.fw * 0.25, 0.0);
+    let mp = keep.map_or(mp, |k| k.clear(mp, 0.8));
+    if nd_sim::zoning::point_in_polygon(mp, &offset_poly(poly, 0.6)) {
+        antenna_mast(g, c, mp, h, 14.0);
+    }
     for p in &c.poly {
         let inset = toward(*p, poly_center(poly), 0.6);
         f.bx(g, Matte, inset.x, h + 1.0, inset.y, Vec3::new(0.08, 0.6, 0.08), CHARCOAL);

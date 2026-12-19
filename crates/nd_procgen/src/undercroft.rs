@@ -542,16 +542,16 @@ fn court(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, b: &BayLook, head: f32, 
     // Fences along the long sides, under the deck's edges.
     let fh = (head - 0.5).min(3.0);
     for s in [-1.0f32, 1.0] {
-        chain_link(g, f, -hl, hl, s * (hw - 0.15), fh, pal);
+        fence_run(g, f, -hl, hl, s * (hw - 0.15), fh, pal);
     }
     let _ = b;
 }
 
 /// A run of chain-link from `u0` to `u1` at `v`, `h` tall: posts, a top
-/// and a bottom rail, and the mesh as a few thin wires (a sheet read as a
-/// solid wall from under the deck).
+/// and a bottom rail, and the mesh (`props::chain_link_mesh`; a sheet read
+/// as a solid wall from under the deck).
 #[allow(clippy::too_many_arguments)]
-fn chain_link(g: &mut Geometry, f: &Frame, u0: f32, u1: f32, v: f32, h: f32, pal: &Palette) {
+fn fence_run(g: &mut Geometry, f: &Frame, u0: f32, u1: f32, v: f32, h: f32, pal: &Palette) {
     let steel = rgba(mul(pal.steel, 0.55));
     let posts = ((u1 - u0) / 2.5).ceil().max(1.0) as usize;
     for k in 0..=posts {
@@ -561,14 +561,9 @@ fn chain_link(g: &mut Geometry, f: &Frame, u0: f32, u1: f32, v: f32, h: f32, pal
     for y in [0.15, h - 0.05] {
         g.part(Metal).beam(f.v3(u0, v, y), f.v3(u1, v, y), 0.045, steel);
     }
-    g.lod(Lod::Mid, |g| {
-        let wire = rgba(mul(pal.fence_mesh, 0.9));
-        let n = (h / 0.35) as usize;
-        for k in 1..n {
-            let y = 0.15 + (h - 0.2) * k as f32 / n as f32;
-            g.part(Matte).beam(f.v3(u0, v, y), f.v3(u1, v, y), 0.012, wire);
-        }
-    });
+    // [r41-civic] The mesh: the shared chain-link (close only; its
+    // horizontal wires in the mid band shimmered).
+    crate::props::chain_link_mesh(g, f.at(u0, v), f.at(u1, v), 0.15, h - 0.2, mul(pal.fence_mesh, 0.9));
 }
 
 /// Bare ground: gravel, dumped things, a run of fence.
@@ -596,7 +591,7 @@ fn bare(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, pal: &Palette, rng: &mut 
     if rng.random_bool(0.6) {
         let s = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
         let (u0, u1) = (-hl * rng.random_range(0.3..0.9), hl * rng.random_range(0.3..0.9));
-        chain_link(g, f, u0, u1, s * (hw - 0.2), 2.2, pal);
+        fence_run(g, f, u0, u1, s * (hw - 0.2), 2.2, pal);
     }
 }
 
