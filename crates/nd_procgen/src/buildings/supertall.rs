@@ -22,7 +22,7 @@
 use super::kit::*;
 use super::parts::*;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::towers::{Tower, TowerDesign, TOWER_FLOOR_M};
 use nd_sim::zoning::point_in_polygon;
@@ -211,6 +211,17 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, site: &[Vec2], h: f32) 
             bollards(g, c, face, 6, 1.2);
         }
     }
+    // [r41-shops] The lobby's glass framed, the podium's windows set in its
+    // stone, the stone in courses.
+    for face in faces.iter() {
+        if face.len < 4.0 {
+            continue;
+        }
+        let lf = super::Face::new(face.at(-face.len * 0.5 + 1.2, -1.2), face.at(face.len * 0.5 - 1.2, -1.2), face.out);
+        super::tower_kit::curtain_grid(g, c, &lf, 0.0, 1, lobby_h, 2.4, mul(pal.steel, 0.5));
+        super::facade_kit::band_depth(g, c, face, lobby_h + 0.6, ((h - lobby_h - 1.0) / 4.2).floor().max(1.0) as i32, 4.2, 1.6, mul(stone, 0.7), None);
+        super::facade_kit::wall_grain(g, c, face, lobby_h, h, stone, super::facade_kit::Grain::Courses(0.9));
+    }
     // [sweep-visual] A setback tier: glass between stone bands, stepped in
     // from the edge, with a planted terrace on the ledge round it.
     let upper = offset_poly(site, SETBACK_IN);
@@ -317,6 +328,75 @@ fn shaft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y0: f32, 
     let edge = offset_poly(poly, -0.15);
     super::parts::band(g, f, Panel, &edge, &edge, y1 - 0.5, y1, band);
     lights(g, c, rng, poly, y0, y1, hidden);
+    if s == Glass {
+        glass_grid(g, c, poly, y0, y1, band, hidden);
+    } else {
+        solid_grain(g, c, poly, y0, y1, wall, super::facade_kit::Grain::Panels(3.2, FH * 2.0));
+    }
+}
+
+/// [r41-shops] A prism shaft's curtain wall as it reads from a few blocks
+/// (`Lod::Mid`): a mullion up every bay line the lights keep (3.2 m),
+/// running the section's height, and a spandrel at every floor's edge (at
+/// every other floor above 200 m, where the lights go two floors to a
+/// band). Faces inside `hidden` get none.
+fn glass_grid(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, col: [f32; 3], hidden: Option<&[Vec2]>) {
+    let f = &c.frame;
+    if y1 - y0 < FH {
+        return;
+    }
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(poly) {
+            if hidden.is_some_and(|h| buried(h, face.at(-face.len * 0.45, 0.0), face.at(face.len * 0.45, 0.0))) {
+                continue;
+            }
+            let segs = (face.len / 3.2).floor().max(1.0) as i32;
+            let seg = face.len / segs as f32;
+            for i in 1..segs {
+                face.bx(g, f, Metal, -face.len * 0.5 + i as f32 * seg, (y0 + y1) * 0.5, 0.05, Vec3::new(0.12, y1 - y0, 0.12), col);
+            }
+            let mut y = y0 + FH;
+            while y < y1 - 0.6 {
+                face.bx(g, f, Metal, 0.0, y - 0.05, 0.04, Vec3::new(face.len - 0.04, 0.32, 0.09), mul(col, 0.85));
+                y += if y < 200.0 { FH } else { FH * 2.0 };
+            }
+        }
+    });
+}
+
+/// [r41-shops] A solid shaft's material from a few blocks: `grain` on every
+/// face (its streaks, odd panels, joints close to).
+fn solid_grain(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, wall: [f32; 3], grain: super::facade_kit::Grain) {
+    for face in c.faces(poly) {
+        super::facade_kit::wall_grain(g, c, &face, y0, y1, wall, grain);
+    }
+}
+
+/// [r41-shops] Stone piers standing proud up a solid shaft's faces
+/// (`Lod::Mid`), one every `module` metres and one at each corner; with
+/// a ledge at every `every`-th floor.
+#[allow(clippy::too_many_arguments)]
+fn piers(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, module: f32, every: i32, s: crate::surface::Surface, col: [f32; 3]) {
+    let f = &c.frame;
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(poly) {
+            // A `module` of 0 draws the ledges alone.
+            if module > 0.0 {
+                let n = ((face.len / module) as i32).max(2);
+                let step = face.len / n as f32;
+                for j in 0..=n {
+                    face.bx(g, f, s, -face.len * 0.5 + j as f32 * step, (y0 + y1) * 0.5, 0.1, Vec3::new(0.5, y1 - y0, 0.24), col);
+                }
+            }
+            if every > 0 {
+                let mut y = y0 + FH * every as f32;
+                while y < y1 - 1.0 {
+                    face.bx(g, f, s, 0.0, y, 0.08, Vec3::new(face.len, 0.3, 0.18), mul(col, 0.95));
+                    y += FH * every as f32;
+                }
+            }
+        }
+    });
 }
 
 /// [r25-art] The rows a lofted shaft (the twisting and the needle tower)
@@ -372,6 +452,9 @@ fn lofted_row_trim(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], y: f
             let facet = LoftFacet::new(prev, next, fi, y, h);
             let (s0, s1) = (1.0 - 0.45 / h, 1.0);
             facet.pane(g.part(Panel), f, 0.0, 1.0, s0, s1, 0.035, col);
+            // [r41-shops] The corner's fin reads from a few blocks (the
+            // silhouette's ribs up a lofted tower): mid, not near.
+            g.part(Metal).beam(facet.at(f, 0.0, 0.0, 0.09), facet.at(f, 0.0, 1.0, 0.09), 0.22, col);
         }
     });
     g.lod(crate::surface::Lod::Near, |g| {
@@ -379,8 +462,7 @@ fn lofted_row_trim(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], y: f
         for fi in 0..n {
             let facet = LoftFacet::new(prev, next, fi, y, h);
             let segs = (facet.len / 3.2).floor().max(1.0) as i32;
-            // The corner's fin, then the mullions between the bays.
-            g.part(Metal).beam(facet.at(f, 0.0, 0.0, 0.09), facet.at(f, 0.0, 1.0, 0.09), 0.22, col);
+            // The mullions between the bays.
             for i in 1..segs {
                 let u = i as f32 / segs as f32;
                 g.part(Metal).beam(facet.at(f, u, 0.0, 0.07), facet.at(f, u, 1.0, 0.07), 0.09, dark);
@@ -517,6 +599,10 @@ fn deco_spire(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower, seat: Ve
             }
         }
         lights(g, c, rng, &plan, y0, y1, None);
+        // [r41-shops] The stone's courses and streaks, a spandrel ledge every
+        // three floors between the piers.
+        solid_grain(g, c, &plan, y0, y1, stone, super::facade_kit::Grain::Courses(1.2));
+        piers(g, c, &plan, y0, y1, 0.0, 3, Stone, mul(stone, 0.96));
         // [sweep-visual] The floors under each setback stay lit.
         if y1 - y0 > 4.0 * FH {
             lit_band(g, c, &plan, y1 - 3.0 * FH, 2, landmark_light(c, gold));

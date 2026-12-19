@@ -81,6 +81,10 @@ pub(super) fn slab_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &To
         let k = 1.0 - 0.14 * i as f32;
         plan = rect(seat.x, seat.y, hw * k, hd * (1.0 - 0.03 * i as f32));
         extrude(g, f, Stone, &plan, y0, y1, stone);
+        // [r41-shops] Piers between the window strips, a ledge every four
+        // floors, the stone's courses.
+        piers(g, c, &plan, y0, y1, 3.0, 4, Stone, mul(stone, 1.05));
+        solid_grain(g, c, &plan, y0, y1, stone, crate::buildings::facade_kit::Grain::Courses(1.2));
         for face in c.faces(&plan) {
             let n = ((face.len / 3.0) as i32).max(2);
             let step = face.len / n as f32;
@@ -133,6 +137,10 @@ pub(super) fn pencil(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower, s
         k += 1;
     }
     let _ = k;
+    // [r41-shops] The white frame's grid standing proud over the glass:
+    // its piers and a beam at every floor.
+    piers(g, c, &plan, base, top, 4.5, 1, Concrete, mul(white, 1.03));
+    solid_grain(g, c, &plan, base, top, white, crate::buildings::facade_kit::Grain::Panels(4.5, FH));
     lit_band(g, c, &plan, top - 4.0 * FH, 2, landmark_light(c, neon));
     aviation_up(g, c, |_| plan.clone(), base, top);
     aviation(g, c, &plan, top + 0.6);
@@ -382,6 +390,7 @@ pub(super) fn pod_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower
     let core = circle(seat, core_r, 12, 0.0);
     extrude(g, f, Concrete, &core, base, top, white);
     lights(g, c, rng, &core, base, top, None);
+    solid_grain(g, c, &core, base, top, white, crate::buildings::facade_kit::Grain::Panels(3.0, FH * 2.0));
     let pod = (core_r * 0.55).clamp(2.6, 5.0);
     let mut y = base + 2.0;
     let mut row = 0;
@@ -498,6 +507,9 @@ pub(super) fn megastack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower
         let grey = mul([0.5, 0.49, 0.46], 0.8 + 0.25 * nd_sim::towers::unit(nd_sim::hash::mix(t.seed, i + 300)));
         extrude(g, f, Concrete, &plan, y, y + h, grey);
         lights(g, c, rng, &plan, y, y + h, None);
+        // [r41-shops] Grime and patched panels, a slab ledge every 3 floors.
+        solid_grain(g, c, &plan, y, y + h, grey, crate::buildings::facade_kit::Grain::Panels(2.4, FH));
+        piers(g, c, &plan, y, y + h, 0.0, 3, Concrete, mul(grey, 0.92));
         antenna_forest(g, c, rng, &offset_poly(&plan, 1.0), y + h, 0.4);
         y += h;
         hw = (hw * 0.9).max(7.0);
@@ -534,6 +546,8 @@ pub(super) fn spine_cluster(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &T
         let top = if i == 0 { h - 25.0 } else { *h };
         extrude(g, f, Concrete, &plan, base, top, grey);
         lights(g, c, rng, &plan, base, top, None);
+        solid_grain(g, c, &plan, base, top, grey, crate::buildings::facade_kit::Grain::Panels(3.0, FH * 2.0));
+        piers(g, c, &plan, base, top, 0.0, 4, Concrete, mul(grey, 0.94));
         antenna_forest(g, c, rng, &plan, top, 0.6);
         aviation(g, c, &plan, top + 0.5);
         if i == 0 {
@@ -562,6 +576,10 @@ pub(super) fn fortress(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower,
     let plan = rect(seat.x, seat.y, hw, hw);
     let grey = [0.42, 0.41, 0.39];
     extrude(g, f, Concrete, &plan, base, top, grey);
+    // [r41-shops] Buttress ribs between the slits' columns, a ledge every
+    // ten metres (their rows), the concrete's lifts and streaks.
+    solid_grain(g, c, &plan, base, top, grey, crate::buildings::facade_kit::Grain::Panels(4.4, 2.5));
+    piers(g, c, &plan, base, top, 4.4, 0, Concrete, mul(grey, 1.06));
     // Slit windows: thin vertical lit strips.
     for face in c.faces(&plan) {
         let n = ((face.len / 2.2) as i32).max(3);
