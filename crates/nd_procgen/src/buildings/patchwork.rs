@@ -132,7 +132,9 @@ fn lean_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, over:
         let n = if n.y < 0.0 { -n } else { n };
         let len = wa.distance(wb);
         let ribs = ((w / 0.22) as i32).clamp(2, 40);
-        g.lod(Lod::Near, |g| {
+        // [r41-districts] Mid (were near): from a few blocks off and from
+        // above, a shanty's roofs read as corrugated iron, not flat lids.
+        g.lod(Lod::Mid, |g| {
             for k in 0..ribs {
                 let o = -w * 0.5 + (k as f32 + 0.5) * w / ribs as f32;
                 g.part(s).decal((wa + wb) * 0.5 + across * o + n * 0.006, across, down, 0.035, len - 0.04, n, rgba(mul(col, 0.72)));
@@ -140,6 +142,22 @@ fn lean_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, over:
         });
         if c.wear > 0.25 {
             g.lod(Lod::Mid, |g| g.part(Rust).decal(wb - down * 0.25 + n * 0.008, across, down, w - 0.05, 0.45, n, rgba(mul(c.palette.rust_stain, 0.9))));
+        }
+        // [r41-districts] Rain caught off the low edge: on about half the
+        // roofs a gutter of sheet bent into a trough, wired on (mid), and on
+        // a ground-floor room its downspout of pipe to the ground (mid).
+        // From a hash of the roof's place (the stream runs on as before).
+        let hsh = nd_sim::hash::mix(c.seed, ((wb.x * 10.0) as i64 as u64) << 24 ^ ((wb.z * 10.0) as i64 as u64) ^ 0x6077);
+        if hsh % 2 == 0 && w > 1.2 {
+            let gc = if hsh & 4 == 0 { mul(c.palette.rust, 0.9) } else { [0.62, 0.64, 0.64] };
+            let lip = wb + flat * 0.1 - Vec3::Y * 0.07;
+            g.lod(Lod::Mid, |g| {
+                g.part(Metal).boxed(lip, Vec3::new(w * 0.92, 0.12, 0.16), across.z.atan2(across.x), rgba(gc));
+                if y < 3.2 {
+                    let end = lip + across * (w * 0.42 * if hsh & 8 == 0 { 1.0 } else { -1.0 });
+                    g.part(Matte).beam(end, Vec3::new(end.x, 0.25, end.z), 0.09, rgba(mul(gc, 0.85)));
+                }
+            });
         }
     }
     g.lod(Lod::Near, |g| {
@@ -173,7 +191,9 @@ fn hole_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f3
     }
     g.lod(Lod::Mid, |g| {
         face.window_frame(g, c, t, y, w, h, 0.12, mul(c.palette.wood, 0.6));
-        g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.06, 0.087, mul(c.palette.wood, 0.6)));
+        // [r41-districts] A boxed timber frame cut into the wall, deep
+        // enough to read from up the street.
+        face.deep_reveal(g, c, t, y, w, h, 0.06, mul(c.palette.wood, 0.6));
         if coin(rng, 0.4) {
             face.decal(g, f, Tarp, t - w * 0.3, y + h * 0.05, PANE + 0.024, w * 0.35, h * 0.85, any(rng, &CLOTHES));
         }
@@ -668,6 +688,8 @@ pub fn stilt_houses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for b in 0..=nv {
                     let p = Vec2::new(r.u0 + 0.2 + (r.w() - 0.4) * a as f32 / nu as f32, r.v0 + 0.2 + (r.d() - 0.4) * b as f32 / nv as f32);
                     g.part(Wood).cylinder(f.to_world(p.x, p.y), 0.12, 0.11, 0.0, lift - 0.15, 6, rgba(mul(pal.wood, 0.4)));
+                    // [r41-districts] Slime and weed where the tide laps the pile (mid).
+                    g.lod(Lod::Mid, |g| g.part(Wood).cylinder(f.to_world(p.x, p.y), 0.135, 0.13, 0.0, 0.55, 6, rgba([0.1, 0.14, 0.08])));
                 }
             }
             g.lod(Lod::Mid, |g| {

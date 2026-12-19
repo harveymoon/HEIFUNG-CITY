@@ -401,6 +401,16 @@ fn ribbon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, h
         }
         face.bx(g, f, Matte, 0.0, y0 + 0.04, 0.12, Vec3::new(w, 0.08, 0.2), mullion);
     });
+    // [r41-districts] The band set into the wall: a deep reveal round it
+    // (its head in shadow over the glass) and a sill under it, both mid, so
+    // the ribbon reads as cut into the mass from a few blocks off.
+    if face.len > 1.5 && c.reach_out(face) > -0.25 {
+        let rc = mix(mullion, [0.62, 0.6, 0.56], 0.6);
+        g.lod(Lod::Mid, |g| {
+            face.deep_reveal(g, c, 0.0, y0 + h * 0.5, w, h, 0.07, rc);
+            face.bx(g, f, Concrete, 0.0, y0 - 0.115, 0.119, Vec3::new(w + 0.26, 0.09, 0.262), mul(rc, 1.05));
+        });
+    }
 }
 
 /// Fan of triangles from `apex` to each pair of `ring` points (3D),

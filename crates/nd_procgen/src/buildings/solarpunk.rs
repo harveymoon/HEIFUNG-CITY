@@ -123,6 +123,13 @@ fn box_room(c: &Ctx, p: Vec2, hu: f32, hv: f32) -> bool {
 
 // ── shared pieces ─────────────────────────────────────────────────────────────
 
+/// [r41-districts] A face's own hash: its middle to the decimetre and the
+/// building's seed.
+fn face_hash(c: &Ctx, face: &Face) -> u64 {
+    let m = face.mid();
+    nd_sim::hash::mix(c.seed ^ 0x501A, ((m.x * 10.0).round() as i64 as u64) << 24 ^ (m.y * 10.0).round() as i64 as u64)
+}
+
 /// [r41-districts] A warm window light from a hash.
 fn pick_warm(h: u64, k: i32) -> [f32; 3] {
     [[1.0, 0.78, 0.5], [1.0, 0.7, 0.42], [0.95, 0.85, 0.62]][(nd_sim::hash::mix(h, k as u64) % 3) as usize]
@@ -141,8 +148,15 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     }
     g.lod(Lod::Mid, |g| face.window_frame(g, c, t, y, w, h, 0.16, fc));
     g.lod(Lod::Near, |g| face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, fc));
-    g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.08, REVEAL, fc));
-    if coin(rng, boxes) {
+    // [r41-districts] Deep in the timber wall on an oak sill (none where a
+    // window box sits on it).
+    let boxed = coin(rng, boxes);
+    // About half the windows (a face's own hash) carry the box of an
+    // external blind over the head, as the low-energy houses do.
+    let blinds = (face_hash(c, face) >> 7) % 2 == 0;
+    let head = if blinds { Head::Lintel(mul([0.42, 0.44, 0.44], 1.0 - 0.2 * c.wear)) } else { Head::None };
+    deep_window(g, c, face, t, y, w, h, 0.08, fc, (!boxed).then(|| mul(c.palette.wood, 0.75)), head);
+    if boxed {
         window_box(g, c, rng, face, t, y - h * 0.5 - 0.16, w + 0.1);
     }
 }
@@ -587,7 +601,7 @@ pub fn timber_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     let pane = if nd_sim::hash::mix01(hs, 10 + k as u64) < c.lit_chance() { Pane::Lit(mul(pick_warm(hs, k), 0.7)) } else { Pane::Dark };
                     let wt = end.len * 0.25;
                     end.glaze(g, c, wt, k as f32 * fh + fh * 0.55, PANE, 0.7, 0.9, pane);
-                    g.lod(Lod::Near, |g| end.reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, REVEAL, fc));
+                    g.lod(Lod::Mid, |g| end.deep_reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, fc));
                 }
                 g.lod(Lod::Mid, |g| {
                     let dt = end.len * 0.5 - 0.25;
@@ -1196,7 +1210,10 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for j in 0..3 {
                     face.decal(g, f, Matte, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24, PANE + 0.012, face.len - 0.9, 0.05, CHARCOAL);
                 }
-                // [r41-districts] Mullions every meter and a half.
+            });
+            // [r41-districts] Mullions every meter and a half (mid: the
+            // glazing's grid is what reads from a few blocks).
+            g.lod(Lod::Mid, |g| {
                 let m = ((face.len - 0.8) / 1.5).floor() as i32;
                 for j in 1..m {
                     face.decal(g, f, Matte, -(face.len - 0.8) * 0.5 + j as f32 * (face.len - 0.8) / m as f32, y, PANE + 0.014, 0.07, fh * 0.62, mul(panel, 0.5));
@@ -1233,6 +1250,22 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     });
     parapet(g, c, &b.poly(), h, 0.8, 0.2, Panel, mul(panel, 0.9));
+    // [r41-districts] Shading fins on the sunny faces: timber blades every
+    // three meters standing 0.45 m out, from the first floor to the parapet
+    // (mid; they give the box its vertical grain from a few blocks off).
+    g.lod(Lod::Mid, |g| {
+        let blade = mul(timber(c, &mut <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(c.seed ^ 0xF1A5)), 0.9);
+        for face in [b.front(), b.right()] {
+            if c.reach_out(&face) < 0.5 {
+                continue;
+            }
+            let n = (face.len / 3.0).floor() as i32;
+            for j in 1..n {
+                let t = -face.len * 0.5 + j as f32 * face.len / n as f32;
+                face.bx(g, f, Wood, t, (fh + h + 0.8) * 0.5, 0.25, Vec3::new(0.08, h + 0.8 - fh, 0.45), blade);
+            }
+        }
+    });
     // The roof.
     let roof = b.inset(0.8);
     let tanks = ((roof.w() / 3.0).floor() as i32).clamp(1, 3);
