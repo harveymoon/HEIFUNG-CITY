@@ -156,7 +156,7 @@ fn shell_seam(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, limit: f32, pt
     if y + 0.05 > limit {
         return;
     }
-    let col = mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear);
+    let col = mul(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear), 0.86);
     g.lod(Lod::Mid, |g| drum_stripe(g, &c.frame, Matte, p, r, y - 0.025, 0.05, col));
 }
 
@@ -172,7 +172,7 @@ fn shell_ribs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y_lo: f32, y_hi: f32, 
         return;
     }
     let f = &c.frame;
-    let col = rgba(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear));
+    let col = rgba(mul(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear), 0.86));
     let mut a: Vec<f32> = angles.iter().map(|x| x.rem_euclid(TAU)).collect();
     a.sort_by(|x, y| x.total_cmp(y));
     // The joints fall halfway round from one window to the next.
@@ -212,7 +212,7 @@ fn ball_panels(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, ry: f32, cy: f32, kno
         return;
     }
     let f = &c.frame;
-    let col = mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear);
+    let col = mul(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear), 0.86);
     let off = 0.022;
     let sides = sides_for(r);
     let step = TAU / sides as f32;
@@ -303,7 +303,7 @@ fn dome_knots(segs: usize) -> Vec<f32> {
 #[allow(clippy::too_many_arguments)]
 fn cone_joints(g: &mut Geometry, c: &Ctx, p: Vec2, r0: f32, y0: f32, r1: f32, y1: f32, n: usize, up: bool, pt: &Paint) {
     let f = &c.frame;
-    let col = rgba(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear));
+    let col = rgba(mul(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear), 0.86));
     // The ring's normal in the (radius, height) plane, facing out of the
     // shell: up on a top (`up`), down on an underside.
     let (dr, dy) = (r1 - r0, y1 - y0);

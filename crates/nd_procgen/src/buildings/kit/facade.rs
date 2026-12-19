@@ -362,7 +362,30 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                     }
                     let y = y0 + 0.8 + (y1 - y0 - ph - 1.0).max(0.0) * h(0x6B14, k);
                     let tone = if h(0x6B15, k) < 0.6 { mix(wall, [0.88, 0.87, 0.82], 0.42) } else { mix(wall, [0.55, 0.5, 0.4], 0.35) };
-                    face.decal(g, f, s, t, y + ph * 0.5, PATCH_D + 0.0012, pw, ph, tone);
+                    // [r41-homes] (fourth pass) Round the windows, never
+                    // over the set-back glass.
+                    for (tt, yy, ww, hh) in clear_of_windows(t - pw * 0.5, t + pw * 0.5, y, y + ph, openings, rows, 0.12) {
+                        face.decal(g, f, s, tt, yy, PATCH_D + 0.0012, ww, hh, tone);
+                    }
+                }
+                // [r41-homes] (fourth pass) What tells one rendered house
+                // from the next from a few blocks: the eaves' shadow and
+                // the damp under the gutter across the wall's head, and on
+                // about half the walls the ground storey (or a bay)
+                // repainted in a fresher or a near-match coat.
+                super::gradient3(g, s, f.at2(face.at(0.0, JOINT_D), y1 - 0.01), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, 0.55, mix(mul(wall, 0.55), [0.3, 0.32, 0.26], 0.15), mul(wall, 0.94));
+                if h(0x6B1A, 0) < 0.4 + 0.3 * c.wear {
+                    let fresh = if h(0x6B1B, 0) < 0.5 { mix(wall, [0.95, 0.94, 0.9], 0.3) } else { mix(wall, [0.78, 0.7, 0.58], 0.2) };
+                    let (t0, t1, yb, yt) = if h(0x6B1C, 0) < 0.5 || face.len < 5.0 {
+                        (-half, half, y0 + 0.66, (y0 + fh).min(y1 - 0.4))
+                    } else {
+                        let bw = (2.0 + 2.5 * h(0x6B1D, 0)).min(face.len * 0.45);
+                        let t = -half + bw * 0.5 + (face.len - 0.2 - bw) * h(0x6B1E, 0);
+                        (t - bw * 0.5, t + bw * 0.5, y0 + 0.66, y1 - 0.5)
+                    };
+                    for (t, y, w, ph) in clear_of_windows(t0, t1, yb, yt, openings, rows, 0.14) {
+                        face.decal(g, f, s, t, y, PATCH_D + 0.0006, w, ph, fresh);
+                    }
                 }
             });
             // Cracks: off a window's corners on the diagonal, as render
