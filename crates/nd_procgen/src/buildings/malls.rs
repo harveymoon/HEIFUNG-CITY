@@ -12,7 +12,7 @@
 use super::kit::R;
 use super::parts::*;
 use super::{Ctx, Extras, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::buildings::{Unit, UnitRole};
 use nd_sim::estate::Form;
@@ -304,6 +304,77 @@ pub fn strip_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     if c.wear > 0.4 {
         weeds(g, c, rng, &c.lot_poly, 5);
     }
+    strip_dress(g, c, &br, &units, height, ground_h, fh, floors, walk, stucco);
+}
+
+/// [r41-shops] The strip mall as one is built: a corner tower at the end
+/// of the walk with a clay-tile hip roof over a deep foam cornice (the LA
+/// strip mall's one flourish), a cornice along the front's parapet, each
+/// shop's glass in an aluminium frame on a riser, the upstairs bands'
+/// mullions and the stucco's grain and streaks, scuppers and downpipes
+/// down the back.
+#[allow(clippy::too_many_arguments)]
+fn strip_dress(g: &mut Geometry, c: &Ctx, br: &R, units: &[ShopUnit], height: f32, ground_h: f32, fh: f32, floors: i32, walk: f32, stucco: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let front = br.front();
+    let alu = [0.62, 0.63, 0.64];
+    let n = units.len().max(1);
+    let seg = front.len / n as f32;
+    g.lod(Lod::Mid, |g| {
+        for (i, u) in units.iter().enumerate() {
+            if !u.lit {
+                continue;
+            }
+            let t = -front.len * 0.5 + seg * (i as f32 + 0.5);
+            let w = seg * 0.78;
+            let m = (w / 1.6).round().max(2.0) as i32;
+            for k in 0..=m {
+                let tt = t - w * 0.5 + k as f32 * w / m as f32;
+                // Clear of the door (`t + seg * 0.28`).
+                if (tt - (t + seg * 0.28)).abs() < 0.6 {
+                    continue;
+                }
+                front.bx(g, f, Metal, tt, 1.6, 0.07, Vec3::new(0.07, 2.62, 0.1), alu);
+            }
+            front.bx(g, f, Metal, t, 2.55, 0.07, Vec3::new(w, 0.07, 0.1), alu);
+        }
+    });
+    for (i, u) in units.iter().enumerate() {
+        if u.lit {
+            let t = -front.len * 0.5 + seg * (i as f32 + 0.5);
+            super::eatout::riser(g, c, &front, t - seg * 0.12, seg * 0.5, 0.42, Panel, mul(stucco, 0.7));
+        }
+    }
+    for k in 1..floors {
+        fk::band_depth(g, c, &front, ground_h + (k - 1) as f32 * fh, 1, fh, 1.5, alu, None);
+    }
+    for face in c.faces(&br.poly()) {
+        fk::wall_grain(g, c, &face, if face.is_front { ground_h } else { 0.0 }, height, stucco, fk::Grain::Render);
+    }
+    fk::crown(g, c, &br.poly(), height + 0.9, 0.3, Concrete, mul(stucco, 1.08));
+    fk::roof_drains(g, c, &br.poly(), height, mul(stucco, 0.6));
+    // The corner tower at the walk's far end.
+    let tw = 4.2f32.min(front.len * 0.2);
+    let td = (br.d() * 0.5).min(6.0);
+    if front.len > 16.0 && td > 3.0 && walk > 1.0 {
+        let t = -front.len * 0.5 + tw * 0.5;
+        let a = front.at(t - tw * 0.5, 0.25);
+        let b = front.at(t + tw * 0.5, -td);
+        let tower = vec![Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)), Vec2::new(a.x.min(b.x), a.y.max(b.y))];
+        if c.all_inside(&tower) {
+            let top = height + 3.2;
+            extrude(g, f, Concrete, &tower, height - 0.5, top, mul(stucco, 1.04));
+            fk::crown(g, c, &tower, top, 0.4, Concrete, mul(stucco, 1.12));
+            super::kit::ridge_roof(g, c, &tower, top, 2.0, Vec2::new(1.0, 0.0), 0.0, 0.45, ClayTile, [0.55, 0.25, 0.16]);
+            for face in c.faces(&tower) {
+                if face.len > 2.5 {
+                    face.glaze(g, c, 0.0, height + 1.4, crate::depth::PANE, 1.2, 1.6, Pane::Dark);
+                    fk::deep_window(g, c, &face, 0.0, height + 1.4, 1.2, 1.6, alu, None);
+                }
+            }
+        }
+    }
 }
 
 // ── malls and mega-malls ─────────────────────────────────────────────────────
@@ -398,6 +469,32 @@ fn anchor_store(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, h: f32, lit
         grime(g, c, rng, &face, 0.0, h, 1.5);
     }
     roof_plant(g, c, rng, &poly, h);
+    // [r41-shops] Its cladding's grain (brick, panels or stucco) and its
+    // drains; a deep canopy band on posts the width of the store's doors.
+    use super::facade_kit as fk;
+    let grain = match surface {
+        Brick => fk::Grain::Brick,
+        Panel => fk::Grain::Panels(1.2, h / 4.0),
+        _ => fk::Grain::Render,
+    };
+    for face in r.faces() {
+        fk::wall_grain(g, c, &face, 0.0, h, tone, grain);
+    }
+    fk::roof_drains(g, c, &poly, h, mul(tone, 0.55));
+    let d = (c.reach_out(&front) - 0.4).clamp(0.0, 3.0);
+    if d > 1.5 {
+        let f = &c.frame;
+        let w = dw + 3.0;
+        g.lod(Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                let p = front.at(s * w * 0.5, d - 0.3);
+                if c.inside_local(p) {
+                    f.bx(g, Metal, p.x, 2.25, p.y, Vec3::new(0.3, 4.5, 0.3), mul(tone, 0.6));
+                }
+            }
+            front.bx(g, f, Panel, 0.0, 4.6, d * 0.5, Vec3::new(w + 0.6, 0.5, d), mul(tone, 0.8));
+        });
+    }
 }
 
 /// [p2-look] The entrance atrium: a glass box proud of the halls' front,
@@ -423,6 +520,11 @@ fn atrium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, h: f32) {
         front.bx(g, f, Metal, 0.0, k as f32 * h / 3.0, 0.06, Vec3::new(front.len, 0.2, 0.2), mul(pal.steel, 0.6));
     }
     extrude(g, f, Metal, &offset_poly(&poly, -0.3), h, h + 0.6, mul(pal.steel, 0.55));
+    // [r41-shops] Its sides framed as its front (the front's own mullions
+    // stand already).
+    for face in [r.left(), r.right()] {
+        super::tower_kit::curtain_grid(g, c, &face, 0.0, 3, h / 3.0, 2.5, mul(pal.steel, 0.6));
+    }
     entrance(g, c, rng, &front, 0.0, (r.w() * 0.5).min(8.0), 3.4);
     sign_board(g, c, rng, &front, 0.0, h - 1.2, r.w() * 0.75, 1.3);
 }
@@ -444,6 +546,10 @@ fn food_court(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, y0: f32, h: f
     pilotis(g, c, &poly, 0.0, y0 - 0.4, 6.0, 0.45, Concrete, mul(pick(rng, &pal.concrete), 0.85));
     let front = r.front();
     front.glaze(g, c, 0.0, y0 + h * 0.5, 0.04, front.len * 0.95, h * 0.85, Pane::Lit(mul(pal.window_warm, 0.75)));
+    // [r41-shops] The pavilion's glass framed.
+    for face in r.faces() {
+        super::tower_kit::curtain_grid(g, c, &face, y0, 1, h, 2.0, mul(pal.steel, 0.55));
+    }
     // The counters' signs behind the glass, a row along the back wall.
     let n = counters.len().max(1);
     for (i, (lit, col)) in counters.iter().enumerate() {
@@ -498,6 +604,34 @@ fn parking_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, r: R,
     // Cars on every level: the decks below seen through their open sides.
     for level in 0..=decks {
         car_bays(g, c, e, bays, level as f32 * dh + 0.01);
+    }
+    // [r41-shops] The spandrels' joints, the rust run off their ties and
+    // the streaks under each deck's edge (near and mid).
+    {
+        use super::tower_kit::pick01;
+        let f = &c.frame;
+        for face in c.faces(&deck) {
+            g.lod(Lod::Mid, |g| {
+                for k in 1..=decks {
+                    let y = k as f32 * dh;
+                    let n = (face.len / 3.0).floor() as i32;
+                    for j in 0..n.min(14) {
+                        let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / n as f32;
+                        if pick01(c, 0xDEC + k as u64, j as u64) < 0.3 + 0.4 * c.wear {
+                            face.decal(g, f, Matte, t, y - 0.1, 0.128, 0.35, 0.7, mul(pal.rust_stain, 0.9));
+                        }
+                    }
+                }
+            });
+            g.lod(Lod::Near, |g| {
+                for k in 1..=decks {
+                    let n = (face.len / 3.0).floor() as i32;
+                    for j in 1..n {
+                        face.decal(g, f, Matte, -face.len * 0.5 + j as f32 * face.len / n as f32, k as f32 * dh + 0.5, 0.127, 0.03, 0.98, mul(concrete, 0.6));
+                    }
+                }
+            });
+        }
     }
     // Lamps on the open top deck.
     for (u, v) in [(dr.u0 + dr.w() * 0.33, dr.c().y), (dr.u0 + dr.w() * 0.67, dr.c().y)] {
@@ -558,6 +692,26 @@ fn halls(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: R, height: f32, level
     if plant.d() > 4.0 {
         roof_plant(g, c, rng, &plant.poly(), height);
     }
+    mall_walls(g, c, &r, height, panel, true);
+}
+
+/// [r41-shops] A mall block's walls as cast: tilt-up concrete panels with
+/// their joints and streaks, a reveal line at each level's floor, a coping
+/// cornice under the parapet's top, the roof drained down the back and
+/// sides (the parapet itself is the block's). `front` false leaves the
+/// front's sign bands alone.
+fn mall_walls(g: &mut Geometry, c: &Ctx, r: &R, height: f32, tone: [f32; 3], front: bool) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    for face in r.faces() {
+        if face.is_front && !front {
+            continue;
+        }
+        fk::wall_grain(g, c, &face, 0.0, height, tone, fk::Grain::Panels(4.0, height));
+        g.lod(Lod::Mid, |g| face.decal(g, f, Matte, 0.0, height * 0.5, 0.0145, face.len - 0.2, 0.06, mul(tone, 0.6)));
+    }
+    fk::crown(g, c, &r.poly(), height + 0.8, 0.25, Concrete, mul(tone, 1.06));
+    fk::roof_drains(g, c, &r.poly(), height, mul(tone, 0.55));
 }
 
 /// The car park in front of a mall: bays in rows, lamps down the middle,
