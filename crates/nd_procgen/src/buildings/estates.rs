@@ -244,8 +244,9 @@ fn shack_dress(g: &mut Geometry, c: &Ctx, p: &[Vec2], h: f32, wall: (crate::surf
     // The door leaf, a hand smaller than the opening, and its hasp.
     let leaf = if k(1) < 0.5 { (Wood, mul(pal.plywood, 0.8)) } else { (Rust, mul(pal.rust, 0.9)) };
     g.lod(Lod::Mid, |g| front.decal(g, f, leaf.0, 0.05, 0.93, 0.0335, 0.74, 1.78, leaf.1));
-    g.lod(Lod::Near, |g| {
-        front.bx(g, f, Metal, 0.34, 1.0, 0.05, Vec3::new(0.1, 0.05, 0.04), CHARCOAL);
+    g.lod(Lod::Near, |g| front.bx(g, f, Metal, 0.34, 1.0, 0.05, Vec3::new(0.1, 0.05, 0.04), CHARCOAL));
+    // [r41-homes] (third pass) The barred window reads from afar (mid).
+    g.lod(Lod::Mid, |g| {
         if win {
             // Bars over the window and a timber frame round it.
             let t = front.len * 0.28;
@@ -421,7 +422,12 @@ fn trailer_dress(g: &mut Geometry, c: &Ctx, body: &[Vec2], side: f32, col: [f32;
             let n = (face.len / 2.6) as i32;
             for i in 0..n {
                 let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32;
-                g.lod(Lod::Near, |g| face.decal(g, f, Metal, t, 1.9, 0.0251, 1.02, 0.82, alu));
+                // [r41-homes] (third pass) The window's aluminum surround,
+                // its frame and the head's shadow on the glass: mid.
+                g.lod(Lod::Mid, |g| {
+                    face.decal(g, f, Metal, t, 1.9, 0.0251, 1.02, 0.82, alu);
+                    glass_dress(g, c, &face, t, 1.9, 0.9, 0.7, alu, Muntins::None);
+                });
                 let r = spot01(c, 0x7A20, face.at(t, 0.0), 0);
                 if r < 0.35 {
                     // An aluminum awning over the window.

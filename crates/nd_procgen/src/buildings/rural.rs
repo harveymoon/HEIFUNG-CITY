@@ -876,10 +876,14 @@ fn farm_yard_life(g: &mut Geometry, c: &Ctx, r: &R, silos: &[Vec2]) {
     // The propane tank: a white capsule on two saddles, at the house's
     // side clear of the silos.
     let clear = |q: Vec2, rad: f32| c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > rad && silos.iter().all(|s| s.distance(q) > 1.6 + rad + 0.4);
+    // The tank's footprint (lot-local box, min and max), for the woodpile.
+    let mut tank: Option<(Vec2, Vec2)> = None;
     for (q, along) in [(Vec2::new(r.u0 - 1.0, r.c().y + 0.6), Vec2::Y), (Vec2::new(r.c().x, r.v1 + 1.1), Vec2::X)] {
         if !(clear(q + along * 1.0, 0.7) && clear(q - along * 1.0, 0.7)) {
             continue;
         }
+        let half = along.abs() * 1.3 + (Vec2::ONE - along.abs()) * 0.5;
+        tank = Some((q - half, q + half));
         let white = mix([0.86, 0.86, 0.84], [0.55, 0.53, 0.5], 0.4 * c.wear);
         g.lod(Lod::Mid, |g| {
             let (a, b) = (f.at2(q - along * 0.8, 0.75), f.at2(q + along * 0.8, 0.75));
@@ -895,9 +899,18 @@ fn farm_yard_life(g: &mut Geometry, c: &Ctx, r: &R, silos: &[Vec2]) {
         });
         break;
     }
-    // A woodpile under a little lean-to against the house's side.
-    let wq = Vec2::new(r.u0 - 0.55, r.c().y - 0.8);
-    if clear(wq, 0.6) && spot01(c, 0xFA12, wq, 0) < 0.75 {
+    // A woodpile under a little lean-to against the house's side: the
+    // west gable, else the east one when the tank stands there (the
+    // lean-to's posts went through the tank).
+    let off_tank = |q: Vec2| {
+        tank.is_none_or(|(lo, hi)| {
+            let (a, b) = (q - Vec2::new(0.55, 1.05), q + Vec2::new(0.55, 1.05));
+            a.x > hi.x + 0.15 || b.x < lo.x - 0.15 || a.y > hi.y + 0.15 || b.y < lo.y - 0.15
+        })
+    };
+    let spots = [Vec2::new(r.u0 - 0.55, r.c().y - 0.8), Vec2::new(r.u1 + 0.55, r.c().y - 0.8)];
+    let Some(wq) = spots.into_iter().find(|&q| clear(q, 0.6) && off_tank(q)) else { return };
+    if spot01(c, 0xFA12, spots[0], 0) < 0.75 {
         let wood = mix(pal.wood, [0.42, 0.3, 0.2], 0.5);
         g.lod(Lod::Near, |g| {
             for k in 0..3 {

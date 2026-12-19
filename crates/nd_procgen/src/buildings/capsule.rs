@@ -148,6 +148,18 @@ fn drum_grit(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, pt: &Paint) {
     });
 }
 
+/// [r41-homes] (third pass) The joint between two storeys' shell panels on
+/// a drum (lot-local `p`, radius `r`) at `y`, below `limit`: a thin rib a
+/// shade darker than the shell (`Lod::Mid`), so a white drum reads as
+/// built of panels from a few blocks, not as one smooth color.
+fn shell_seam(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, limit: f32, pt: &Paint) {
+    if y + 0.05 > limit {
+        return;
+    }
+    let col = mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear);
+    g.lod(Lod::Mid, |g| drum_stripe(g, &c.frame, Matte, p, r, y - 0.025, 0.05, col));
+}
+
 // ── [r41-homes] the capsule homes' lived-in layer ───────────────────────────
 //
 // What a real white shell gathers once people live in it: a gutter at the
@@ -592,6 +604,9 @@ fn drum_dome(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y0:
         porthole_row(g, c, rng, p, r, y, win(pt, pr), spacing, sk, RIM);
         porthole_streaks(g, c, p, r, y, win(pt, pr), spacing, sk, pt.wall);
         rows.push(porthole_angles(r, y, win(pt, pr), spacing, sk));
+        if k > 0 {
+            shell_seam(g, c, p, r, y0 + k as f32 * fh, top - 0.6, pt);
+        }
         k += 1;
         if k > 400 {
             break;
@@ -1189,6 +1204,8 @@ fn pill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32, 
             if yl + 0.35 < wall_top - 0.4 {
                 drum_stripe(g, f, Matte, p, rt, yl + 0.02, 0.26, if (k / 5) % 2 == 0 { pt.accent } else { pt.accent2 });
             }
+        } else {
+            shell_seam(g, c, p, rt, y0 + (k + 1) as f32 * fh, wall_top - 0.5, pt);
         }
         k += 1;
     }
