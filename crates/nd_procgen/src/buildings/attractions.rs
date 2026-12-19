@@ -848,7 +848,7 @@ fn ticket_booth(g: &mut Geometry, c: &Ctx, gate: &Face, p: Vec2, color: [f32; 3]
     bf.bx(g, f, Wood, 0.0, 2.72, -1.0, Vec3::new(2.7, 0.24, 2.3), [0.9, 0.9, 0.86]);
     bf.bx(g, f, Glow, 0.0, 2.98, -1.0, Vec3::new(2.6, 0.28, 2.2), NEON_CYAN);
     let white = [0.9, 0.9, 0.86];
-    bf.glaze(g, c, 0.0, 1.55, crate::depth::PANE, 1.4, 0.9, Pane::Lit(mul(WARM, 0.5)));
+    kit::night_pane(g, c, &bf, 0.0, 1.55, 1.4, 0.9, mul(WARM, 0.5), true);
     kit::deep_opening(g, c, &bf, 0.0, 1.55, 1.4, 0.9, 0.14, white, kit::Wall::new(Plaster, white), false);
     g.lod(Lod::Mid, |g| {
         // The boards: dark lines every 15 cm on the front and its plinth.
@@ -1349,15 +1349,14 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.decal(g, f, Glow, 0.0, 3.0, 0.06, 0.2, 5.0, mul(NEON_VIOLET, 0.7));
         }
     }
-    // [r41-civic] The hall's render with its patches and cracks over a
-    // stone base course, and tall windows set deep under hoods either side
-    // of each face's middle (the walls were blank white).
+    // [r41-civic] A stone base course and tall windows set deep under
+    // hoods either side of each face's middle (the walls were blank white;
+    // the render's patches are `visitor_grain`'s).
     let render = kit::Wall::new(Plaster, white);
-    for (i, face) in c.faces(&hall).into_iter().enumerate() {
+    for face in c.faces(&hall) {
         if face.len < 6.0 {
             continue;
         }
-        kit::wall_finish(g, c, &face, 1.1, h - 0.6, 4.0, render, 0xA90 ^ i as u64);
         g.lod(crate::surface::Lod::Mid, |g| face.bx(g, f, Stone, 0.0, 0.55, 0.05, Vec3::new(face.len + 0.1, 1.1, 0.2), mul(pal.stone, 1.1)));
         let n = ((face.len - 4.0) / 4.5).floor().clamp(0.0, 6.0) as i32;
         for k in 0..n {
@@ -1706,11 +1705,16 @@ fn aquarium_walls(g: &mut Geometry, c: &Ctx, front: &Face, lo: Vec2, hi: Vec2, n
             let (a, b) = (w3(c, Vec2::new(x(i), hi.y + 0.05), top(i) + 0.08), w3(c, Vec2::new(x(i + 1), hi.y + 0.05), top(i + 1) + 0.08));
             g.part(Metal).beam(a, b, 0.2, rgba(mul(wall, 0.7)));
         }
-        // Service doors and louvers on the back (the tanks' plant).
+        // Service doors and louvers on the back (the tanks' plant), where
+        // the back is long enough for them.
         for k in 0..2 {
             let t = (k as f32 - 0.5) * back.len * 0.5;
-            back.bx(g, f, Metal, t, 1.5, 0.04, Vec3::new(2.6, 3.0, 0.08), mul(steel, 0.9));
-            back.bx(g, f, Metal, t + 3.2, ymin * 0.6, 0.04, Vec3::new(2.0, 1.4, 0.1), mul(DARK, 1.5));
+            if t.abs() + 1.5 < back.len * 0.5 {
+                back.bx(g, f, Metal, t, 1.5, 0.04, Vec3::new(2.6, 3.0, 0.08), mul(steel, 0.9));
+            }
+            if (t + 3.2).abs() + 1.2 < back.len * 0.5 && ymin * 0.6 + 0.8 < ymin {
+                back.bx(g, f, Metal, t + 3.2, ymin * 0.6, 0.04, Vec3::new(2.0, 1.4, 0.1), mul(DARK, 1.5));
+            }
         }
     });
 }
@@ -2405,8 +2409,12 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if tower.len() >= 3 {
         extrude(g, f, Glass, &tower, ph, ph + th, glass);
         ground(g, f, Panel, &tower, ph + th, [0.2, 0.18, 0.24]);
+        // [r41-civic] The crescent is laid clockwise, so its edges' `out`
+        // looked in: the lit floors lay inside the glass. Faced out now.
+        let area2: f32 = (0..tower.len()).map(|i| { let (a, b) = (tower[i], tower[(i + 1) % tower.len()]); a.x * b.y - b.x * a.y }).sum();
+        let out_faces: Vec<Face> = c.faces(&tower).into_iter().map(|fc| if area2 < 0.0 { fc.reversed() } else { fc }).collect();
         // Floors lit warm, a crown of light.
-        for face in c.faces(&tower) {
+        for face in out_faces.iter() {
             if face.len > 1.5 {
                 let mut y = ph + 3.0;
                 while y < ph + th - 2.0 {
@@ -2425,7 +2433,7 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // crescent's outer face (the screen in the base: it is the outline).
         let bronze = [0.42, 0.33, 0.2];
         let n_arc = arc.len() - 1;
-        for (i, face) in c.faces(&tower).into_iter().enumerate() {
+        for (i, face) in out_faces.iter().enumerate() {
             if face.len <= 1.5 {
                 continue;
             }
@@ -2441,7 +2449,7 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let k = (face.len / 1.6).round().max(1.0) as i32;
                 for j in 0..k {
                     let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / k as f32;
-                    face.bx(g, f, Metal, t, ph + th * 0.5, 0.16, Vec3::new(0.1, th, 0.32), bronze);
+                    face.bx(g, f, Metal, t, ph + th * 0.5, 0.13, Vec3::new(0.1, th, 0.32), bronze);
                 }
             });
         }

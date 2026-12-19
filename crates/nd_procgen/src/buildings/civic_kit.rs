@@ -844,6 +844,22 @@ pub fn deep_opening(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f
     });
 }
 
+/// [r41-civic] A pane for a kind whose card counts no storeys (a stadium's
+/// concourse, a jail's cell slit, a booth's window): dark glass by day and,
+/// when `lit`, a light only after dark ([`super::parts::NIGHT_MARK`]), never
+/// a window light (those count storeys, `storeys_tests`, and a lit pane on
+/// every cell read as flat squares by day).
+#[allow(clippy::too_many_arguments)]
+pub fn night_pane(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, col: [f32; 3], lit: bool) {
+    let f = &c.frame;
+    face.decal(g, f, Glass, t, y, PANE, w, h, c.palette.glass_dark);
+    if lit {
+        let from = g.get(Glow).positions.len();
+        face.decal(g, f, Glow, t, y, PANE + 0.004, w * 0.96, h * 0.96, col);
+        super::parts::mark_glow(g, from, super::parts::NIGHT_MARK);
+    }
+}
+
 /// [r41-civic] A ribbon of glass along a face, set deep into the wall (a
 /// depot's or a hall's side lights): the dark band `len` by `h` at `y`, lit
 /// stretches in it as [`band_windows`] lights them, its mullions every

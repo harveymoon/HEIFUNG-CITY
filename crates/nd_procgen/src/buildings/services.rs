@@ -708,7 +708,9 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     });
     let side = if kit::h01(c, 0xD1B) < 0.5 { -1.0f32 } else { 1.0 };
     let tw = 3.2f32;
-    let tc = front.at(side * (front.len * 0.5 + tw * 0.5 - 0.6), -tw * 0.5 + 1.0);
+    // 0.45 m into the block's end (at 0.6 m its side lay in the plane of
+    // the front ribbon's jamb).
+    let tc = front.at(side * (front.len * 0.5 + tw * 0.5 - 0.45), -tw * 0.5 + 1.0);
     let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
     if floors >= 2 && corners.iter().all(|o| { let q = tc + front.tangent * o.x * tw * 0.5 + front.out * o.y * tw * 0.5; c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 0.5 }) {
         let th = h + 2.4;
@@ -925,7 +927,7 @@ fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, o
         if h >= 6.0 {
             for k in [-0.25f32, 0.25] {
                 let w = (bay * 0.38).min(6.0);
-                face.glaze(g, c, k * bay, 1.8, crate::depth::PANE, w, 3.2, Pane::Dark);
+                kit::night_pane(g, c, &face, k * bay, 1.8, w, 3.2, mul(pal.window_warm, 0.6), true);
                 kit::deep_opening(g, c, &face, k * bay, 1.8, w, 3.2, 0.18, frame_col, conc, true);
             }
         }
@@ -934,8 +936,18 @@ fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, o
         let hi_band = (led_hi + 0.6, top - 1.3);
         for (y0, y1) in [lo_band, hi_band] {
             if y1 - y0 >= 1.8 {
+                // Dark by day, the concourse lights after dark (a stadium's
+                // card counts no storeys: no window lights).
                 let bh = (y1 - y0).min(3.2);
-                kit::deep_band(g, c, rng, &face, (y0 + y1) * 0.5, bay, bh, skin);
+                let y = (y0 + y1) * 0.5;
+                kit::night_pane(g, c, &face, 0.0, y, bay, bh, mul(pal.window_cold, 0.5), rng.random_bool(0.6));
+                kit::deep_opening(g, c, &face, 0.0, y, bay, bh, 0.1, c.style.trim_color, skin, true);
+                g.lod(Lod::Near, |g| {
+                    let n = ((bay / 1.5) as i32).max(1);
+                    for k in 1..n {
+                        face.decal(g, f, Matte, -bay * 0.5 + k as f32 * bay / n as f32, y, 0.071, 0.06, bh * 0.98, mul(c.style.trim_color, 0.8));
+                    }
+                });
             }
         }
     }
@@ -1140,12 +1152,17 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // from a few blocks).
         let (blo, bhi) = bounds(&b);
         let east = kit::h01(c, 0x7A7 ^ k as u64) < 0.5;
-        let sx = if east { bhi.x - 1.6 } else { blo.x + 1.6 };
-        let stair = fit_inside(c, &rect(sx, (blo.y + bhi.y) * 0.5, 1.6, ((bhi.y - blo.y) * 0.5 + 0.4).min(3.2)));
+        // Standing 0.4 m out past the block's end and its long sides, so no
+        // face of it lies in a face of the block.
+        let sx = if east { bhi.x - 1.2 } else { blo.x + 1.2 };
+        let sy = (blo.y + bhi.y) * 0.5;
+        let hy = (bhi.y - blo.y) * 0.5;
+        let stair = fit_inside(c, &rect(sx, sy, 1.6, if hy > 3.6 { 2.4 } else { hy + 0.4 }));
         if stair.len() >= 3 && inradius(&stair) > 0.8 {
             extrude(g, f, Concrete, &stair, 0.0, h + 1.6, mul(grey, 1.05));
             g.lod(Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&stair, -0.08), h + 1.6, h + 1.72, mul(grey, 1.2)));
-            let sf = c.front_face(&stair);
+            let dir = if east { 1.0 } else { -1.0 };
+            let sf = c.faces(&stair).into_iter().max_by(|a, b| (a.out.x * dir).total_cmp(&(b.out.x * dir))).unwrap_or_else(|| c.front_face(&stair));
             sf.glaze(g, c, 0.0, (h + 1.6) * 0.5, crate::depth::PANE, 0.5, h - 0.6, Pane::Dark);
             kit::deep_opening(g, c, &sf, 0.0, (h + 1.6) * 0.5, 0.5, h - 0.6, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.05)), true);
         }
@@ -1173,7 +1190,7 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         // head (mid), barred (near).
                         let key = 0x7A6 ^ (k as u64) << 12 ^ (i as u64) << 4 ^ fl as u64 ^ face.len.to_bits() as u64;
                         let lit = kit::h01(c, key) < c.lit_chance() * 0.6;
-                        face.glaze(g, c, t, y, crate::depth::PANE, 0.25, 0.9, if lit { Pane::Lit(mul(pal.window_cold, 0.7)) } else { Pane::Dark });
+                        kit::night_pane(g, c, &face, t, y, 0.25, 0.9, mul(pal.window_cold, 0.6), lit);
                         kit::deep_opening(g, c, &face, t, y, 0.25, 0.9, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.15)), !lit);
                         g.lod(Lod::Near, |g| {
                             for bx in [-0.07f32, 0.0, 0.07] {
