@@ -337,9 +337,11 @@ fn shaft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y0: f32, 
 
 /// [r41-shops] A prism shaft's curtain wall as it reads from a few blocks
 /// (`Lod::Mid`): a mullion up every bay line the lights keep (3.2 m),
-/// running the section's height, and a spandrel at every floor's edge (at
-/// every other floor above 200 m, where the lights go two floors to a
-/// band). Faces inside `hidden` get none.
+/// running the section's height, 26 cm wide and 31 cm proud (fix pass: the
+/// 12 cm mullions and 32 cm spandrels of pass 2 did not show from 300 m),
+/// and a spandrel 0.7 m tall at every floor's edge (at every other floor
+/// above 200 m, where the lights go two floors to a band). Faces inside
+/// `hidden` get none.
 fn glass_grid(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, col: [f32; 3], hidden: Option<&[Vec2]>) {
     let f = &c.frame;
     if y1 - y0 < FH {
@@ -353,11 +355,11 @@ fn glass_grid(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, col: [
             let segs = (face.len / 3.2).floor().max(1.0) as i32;
             let seg = face.len / segs as f32;
             for i in 1..segs {
-                face.bx(g, f, Metal, -face.len * 0.5 + i as f32 * seg, (y0 + y1) * 0.5, 0.05, Vec3::new(0.12, y1 - y0, 0.12), col);
+                face.bx(g, f, Metal, -face.len * 0.5 + i as f32 * seg, (y0 + y1) * 0.5, 0.15, Vec3::new(0.26, y1 - y0, 0.32), col);
             }
             let mut y = y0 + FH;
             while y < y1 - 0.6 {
-                face.bx(g, f, Metal, 0.0, y - 0.05, 0.04, Vec3::new(face.len - 0.04, 0.32, 0.09), mul(col, 0.85));
+                face.bx(g, f, Metal, 0.0, y - 0.15, 0.06, Vec3::new(face.len - 0.04, 0.7, 0.13), mul(col, 0.85));
                 y += if y < 200.0 { FH } else { FH * 2.0 };
             }
         }
@@ -373,8 +375,9 @@ fn solid_grain(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, wall:
 }
 
 /// [r41-shops] Stone piers standing proud up a solid shaft's faces
-/// (`Lod::Mid`), one every `module` metres and one at each corner; with
-/// a ledge at every `every`-th floor.
+/// (`Lod::Mid`), 0.6 m wide and 35 cm proud, one every `module` metres and
+/// one at each corner; with a ledge 45 cm tall and 29 cm proud at every
+/// `every`-th floor (fix pass: made deeper to read from 300 to 600 m).
 #[allow(clippy::too_many_arguments)]
 fn piers(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, module: f32, every: i32, s: crate::surface::Surface, col: [f32; 3]) {
     let f = &c.frame;
@@ -385,13 +388,13 @@ fn piers(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, module: f32
                 let n = ((face.len / module) as i32).max(2);
                 let step = face.len / n as f32;
                 for j in 0..=n {
-                    face.bx(g, f, s, -face.len * 0.5 + j as f32 * step, (y0 + y1) * 0.5, 0.1, Vec3::new(0.5, y1 - y0, 0.24), col);
+                    face.bx(g, f, s, -face.len * 0.5 + j as f32 * step, (y0 + y1) * 0.5, 0.17, Vec3::new(0.6, y1 - y0, 0.36), col);
                 }
             }
             if every > 0 {
                 let mut y = y0 + FH * every as f32;
                 while y < y1 - 1.0 {
-                    face.bx(g, f, s, 0.0, y, 0.08, Vec3::new(face.len, 0.3, 0.18), mul(col, 0.95));
+                    face.bx(g, f, s, 0.0, y, 0.14, Vec3::new(face.len, 0.45, 0.3), mul(col, 0.95));
                     y += FH * every as f32;
                 }
             }
@@ -454,7 +457,8 @@ fn lofted_row_trim(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], y: f
             facet.pane(g.part(Panel), f, 0.0, 1.0, s0, s1, 0.035, col);
             // [r41-shops] The corner's fin reads from a few blocks (the
             // silhouette's ribs up a lofted tower): mid, not near.
-            g.part(Metal).beam(facet.at(f, 0.0, 0.0, 0.09), facet.at(f, 0.0, 1.0, 0.09), 0.22, col);
+            // (Fix pass: 36 cm, out to 35 cm, so the ribs show from 300 m.)
+            g.part(Metal).beam(facet.at(f, 0.0, 0.0, 0.17), facet.at(f, 0.0, 1.0, 0.17), 0.36, col);
         }
     });
     g.lod(crate::surface::Lod::Near, |g| {

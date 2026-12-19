@@ -1372,8 +1372,11 @@ fn karaoke_front(g: &mut Geometry, c: &Ctx, r: &R, n: i32, fh: f32) {
     for face in r.faces() {
         let rooms = (face.len / 2.6) as i32;
         g.lod(Lod::Mid, |g| {
+            // The slab edge sits just above each floor's neon band (drawn by
+            // karaoke() at fl * fh - 0.15, 0.06 out), so the band reads as a
+            // strip under the slab at night instead of being buried behind it.
             for fl in 1..n {
-                face.bx(g, f, Concrete, 0.0, fl as f32 * fh - 0.05, 0.1, Vec3::new(face.len + 0.2, 0.22, 0.24), mul(wall, 1.15));
+                face.bx(g, f, Concrete, 0.0, fl as f32 * fh + 0.08, 0.1, Vec3::new(face.len + 0.2, 0.22, 0.24), mul(wall, 1.15));
             }
             for k in 1..rooms.max(1) {
                 let t = -face.len * 0.5 + k as f32 * face.len / rooms.max(1) as f32;
@@ -1923,10 +1926,13 @@ pub fn gym(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
             let y = fl as f32 * fh + fh * 0.5;
             face.glaze(g, c, 0.0, y, 0.05, face.len * 0.85, fh * 0.65, Pane::Lit([1.0, 1.15, 1.25]));
-            // The machines: dark blocks against the light.
+            // The machines: dark blocks against the light, standing on the
+            // glazed band's sill (0.1 m above its bottom rail) so none shows
+            // on the wall below the glass.
             let m = (face.len * 0.8 / 1.4) as i32;
+            let machine_y = y - fh * 0.325 + 0.1 + 0.55;
             for k in 0..m.min(12) {
-                face.decal(g, f, Matte, -face.len * 0.4 + (k as f32 + 0.5) * face.len * 0.8 / m.max(1) as f32, fl as f32 * fh + 0.9, 0.08, 0.7, 1.1, CHARCOAL);
+                face.decal(g, f, Matte, -face.len * 0.4 + (k as f32 + 0.5) * face.len * 0.8 / m.max(1) as f32, machine_y, 0.08, 0.7, 1.1, CHARCOAL);
             }
         }
     }

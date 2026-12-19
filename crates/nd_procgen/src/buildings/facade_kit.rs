@@ -72,6 +72,9 @@ pub(crate) fn opening(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w:
         face.decal(g, f, Matte, t, y + hh - sh * 0.5, SHADE_D, w, sh, SHADE);
         let sw = (w * 0.1).min(0.16);
         face.decal(g, f, Matte, t + side * (w - sw) * 0.5, y - sh * 0.5, SHADE_D, sw, h - sh, mul(SHADE, 1.4));
+        if w >= INSET_MIN && h >= INSET_MIN {
+            inset_frame(g, c, face, t, y, w, h, side);
+        }
         if let Some((s, col)) = lintel {
             face.bx(g, f, s, t, y + hh + border + 0.1, 0.06, Vec3::new(w + 2.0 * border + 0.16, 0.2, 0.14), col);
         }
@@ -88,24 +91,139 @@ pub(crate) fn opening(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w:
     }
 }
 
-/// The openings of the windows [`windows`] lays on `face` with `spec`
-/// (the same layout, worked out again: no draw from any stream).
+/// Openings this size and up (both ways, metres) get the real inset frame
+/// at `Lod::Mid` ([`inset_frame`]); smaller ones only the painted shadow.
+pub(crate) const INSET_MIN: f32 = 0.7;
+/// The inset frame's depth range: its back 8 mm in front of the punched
+/// windows' glass ([`PANE`]), its front 6 mm behind the reveal's face
+/// ([`REVEAL`]), so it sits inside the reveal up close and stands on the
+/// glass from a few blocks.
+const INSET_BACK: f32 = PANE + 0.008;
+const INSET_FRONT: f32 = REVEAL - 0.006;
+/// The inset frame's paint: a dark bronze, the tone of a shaded opening.
+const INSET_COL: [f32; 3] = [0.075, 0.072, 0.07];
+/// A window band's head soffit ([`band_depth`]): from 4 mm in front of the
+/// painted shadow to 1.2 cm behind the band's reveal (11.7 cm, near).
+const BAND_HEAD_BACK: f32 = SHADE_D + 0.004;
+const BAND_HEAD_FRONT: f32 = 0.105;
+
+/// The real depth of an opening from a few blocks (`Lod::Mid`, 8
+/// triangles): the frame set back in it, its head rail across the top of
+/// the glass and its jamb down the shaded side (`side`), each a front and
+/// the one return the street sees (the head's underside, the jamb's inner
+/// side), standing 3 cm out from the glass inside the opening's edges (4 to
+/// 12 mm clear of the reveal's returns, so no face shares a plane with
+/// them). The painted shadow ([`opening`]) carries on below the head and
+/// beside the jamb: the depth from a few blocks is this frame plus that
+/// paint.
+#[allow(clippy::too_many_arguments)]
+fn inset_frame(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, side: f32) {
+    let (hw, hh) = (w * 0.5, h * 0.5);
+    let hd = (h * 0.08).clamp(0.07, 0.12);
+    let (top, bot) = (hh - 0.004, hh - 0.004 - hd);
+    let x = hw - 0.012;
+    let col = INSET_COL;
+    soffit(g, c, face, t, y, (-x, x), (bot, top), (INSET_BACK, INSET_FRONT), col);
+    // The jamb: under the head rail (a gap, no shared plane), clear of a
+    // sill that rises up to 2.5 cm over the opening's bottom, 3 mm
+    // shallower than the head.
+    let jw = (w * 0.06).clamp(0.05, 0.09);
+    let (lo, hi) = (-hh + 0.03, bot - 0.006);
+    if hi - lo > 0.2 {
+        let (x_out, x_in) = (side * (hw - 0.004), side * (hw - 0.004 - jw));
+        let fr = INSET_FRONT - 0.003;
+        let f = &c.frame;
+        let p = |u: f32, v: f32, d: f32| f.at2(face.at(t + u, d), y + v);
+        let m = g.part(Matte);
+        let jc = rgba(mul(col, 1.2));
+        let (a, b) = if side > 0.0 { (x_in, x_out) } else { (x_out, x_in) };
+        m.quad_facing([p(a, lo, fr), p(b, lo, fr), p(b, hi, fr), p(a, hi, fr)], f.dir3(face.out), jc);
+        let inward = f.dir3(face.tangent) * -side;
+        m.quad_facing([p(x_in, lo, INSET_BACK), p(x_in, hi, INSET_BACK), p(x_in, hi, fr), p(x_in, lo, fr)], inward, rgba(mul(col, 0.8)));
+    }
+}
+
+/// A head across an opening on `face` centred at (`t`, `y`): its front at
+/// depth `d.1` from `u.0` to `u.1` along and `v.0` to `v.1` up (relative to
+/// the centre), and its underside back to depth `d.0` (4 triangles).
+#[allow(clippy::too_many_arguments)]
+fn soffit(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, u: (f32, f32), v: (f32, f32), d: (f32, f32), col: [f32; 3]) {
+    let f = &c.frame;
+    let p = |a: f32, b: f32, dd: f32| f.at2(face.at(t + a, dd), y + b);
+    let m = g.part(Matte);
+    m.quad_facing([p(u.0, v.0, d.1), p(u.1, v.0, d.1), p(u.1, v.1, d.1), p(u.0, v.1, d.1)], f.dir3(face.out), rgba(col));
+    m.quad_facing([p(u.0, v.0, d.0), p(u.1, v.0, d.0), p(u.1, v.0, d.1), p(u.0, v.0, d.1)], -Vec3::Y, rgba(mul(col, 0.7)));
+}
+
+/// One opening in a window layout: its centre (`t` along the face, `y`
+/// up), its size and the border of its reveal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Slot {
+    pub t: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub border: f32,
+}
+
+/// `count` openings spread evenly over a face `len` long less `margin`,
+/// about `spacing` apart: (the usable length, the count, the step); `None`
+/// when not one fits. The rule every punched row below shares.
+fn row(len: f32, margin: f32, spacing: f32) -> Option<(f32, i32, f32)> {
+    let usable = len - margin;
+    let count = (usable / spacing).floor() as i32;
+    (count >= 1).then(|| (usable, count, usable / count as f32))
+}
+
+/// Every opening of `floors` rows on a face `len` long, floor `k`'s centred
+/// at `y(k)`, sized from the step by `size(step)` (w, h, border).
+fn grid(len: f32, margin: f32, spacing: f32, floors: i32, y: impl Fn(i32) -> f32, size: impl Fn(f32) -> (f32, f32, f32)) -> Vec<Slot> {
+    let Some((usable, count, step)) = row(len, margin, spacing) else { return Vec::new() };
+    let (w, h, border) = size(step);
+    let mut v = Vec::with_capacity((count * floors.max(0)) as usize);
+    for k in 0..floors {
+        for i in 0..count {
+            v.push(Slot { t: -usable * 0.5 + (i as f32 + 0.5) * step, y: y(k), w, h, border });
+        }
+    }
+    v
+}
+
+/// The openings [`windows`] (parts) glazes on a face `len` long with
+/// `spec`. Its layout is worked out here again (it draws from the style's
+/// stream, so it cannot be run for the layout alone); the test
+/// `kit_openings_sit_on_the_glass` holds the two together.
+pub(crate) fn punched_slots(len: f32, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) -> Vec<Slot> {
+    grid(len, 1.4, spec.spacing, floors, |k| y0 + k as f32 * fh + spec.sill + spec.h * 0.5, |step| {
+        let w = spec.w.min(step * 0.8);
+        (w, spec.h, (0.12f32).min((step - w) * 0.35).max(0.04))
+    })
+}
+
+/// The openings `hk::flat_windows` glazes on a face `len` long (`spacing`
+/// apart); held to it by the same test.
+pub(crate) fn flat_slots(len: f32, y0: f32, floors: i32, fh: f32, spacing: f32) -> Vec<Slot> {
+    grid(len, 0.8, spacing, floors, |k| y0 + k as f32 * fh + fh * 0.52, |step| ((step * 0.62).min(1.3), (fh * 0.45).min(1.5), 0.08))
+}
+
+/// The panes `kit::pane_row` glazes on a face `len` long; held to it by the
+/// same test.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pane_row_slots(len: f32, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32) -> Vec<Slot> {
+    grid(len, 1.0, spacing, floors, |k| y0 + k as f32 * fh + fh * 0.55, |step| (w.min(step * 0.8), h, 0.1))
+}
+
+/// The band [`band_windows`] (parts) glazes on floor `k` of a face `len`
+/// long; held to it by the same test.
+pub(crate) fn band_slot(len: f32, y0: f32, k: i32, fh: f32) -> Slot {
+    Slot { t: 0.0, y: y0 + k as f32 * fh + fh * 0.55, w: len * 0.92, h: fh * 0.46, border: 0.06 }
+}
+
+/// The openings of the windows [`windows`] lays on `face` with `spec`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn windows_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, lintel: Option<(Surface, [f32; 3])>) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return;
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    let border = (0.12f32).min((step - w) * 0.35).max(0.04);
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;
-        for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-            opening(g, c, face, t, y, w, spec.h, border, lintel);
-        }
+    for s in punched_slots(face.len, y0, floors, fh, spec) {
+        opening(g, c, face, s.t, s.y, s.w, s.h, s.border, lintel);
     }
 }
 
@@ -120,15 +238,21 @@ pub(crate) fn band_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors
         return;
     }
     let f = &c.frame;
-    let len = face.len * 0.92;
-    let bh = fh * 0.46;
+    let band = band_slot(face.len, y0, 0, fh);
+    let (len, bh) = (band.w, band.h);
     let n = ((len / module).round() as i32).max(1);
     let m = len / n as f32;
     let s0 = salt(face, y0);
     g.lod(Lod::Mid, |g| {
         for k in 0..floors {
-            let y = y0 + k as f32 * fh + fh * 0.55;
+            let y = band_slot(face.len, y0, k, fh).y;
             face.decal(g, f, Matte, 0.0, y + bh * 0.5 - bh * 0.09, SHADE_D, len, bh * 0.18, SHADE);
+            // The real depth: the band's head, a soffit 14 cm tall standing
+            // 5 cm out from the shadow, along the top of the glass (its front
+            // and underside a floor), 12 mm in from the ends and 4 mm under the head of the
+            // reveal (near) so no face shares a plane with it.
+            let top = bh * 0.5 - 0.004;
+            soffit(g, c, face, 0.0, y, (-len * 0.5 + 0.012, len * 0.5 - 0.012), (top - 0.14, top), (BAND_HEAD_BACK, BAND_HEAD_FRONT), INSET_COL);
             // Mullions as lines on the glass (a box each cost 12 triangles a
             // bay a floor: 45k on a twin slab); the head's shadow carries
             // the depth.
@@ -151,7 +275,7 @@ pub(crate) fn band_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors
         g.lod(Lod::Near, |g| {
             let joints = ((len / (module * 2.0)).round() as i32).max(1);
             for k in 0..floors.saturating_sub(1) {
-                let y = y0 + k as f32 * fh + fh * 0.55;
+                let y = band_slot(face.len, y0, k, fh).y;
                 let (lo, hi) = (y + bh * 0.5 + 0.08, y + fh - bh * 0.5 - 0.08);
                 if hi - lo <= 0.3 {
                     continue;
@@ -367,19 +491,8 @@ pub(crate) fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32
 /// windows sit in the tile or render with none).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn flat_openings(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32) {
-    let usable = face.len - 0.8;
-    let count = (usable / spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return;
-    }
-    let step = usable / count as f32;
-    let (w, h) = ((step * 0.62).min(1.3), (fh * 0.45).min(1.5));
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + fh * 0.52;
-        for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-            opening(g, c, face, t, y, w, h, 0.08, None);
-        }
+    for s in flat_slots(face.len, y0, floors, fh, spacing) {
+        opening(g, c, face, s.t, s.y, s.w, s.h, s.border, None);
     }
 }
 
@@ -475,15 +588,97 @@ pub(crate) fn posters(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w:
 /// `spacing`, `w` by `h` from `y0`, `floors` of `fh`), with `lintel`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pane_row_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32, lintel: Option<(Surface, [f32; 3])>) {
-    let n = ((face.len - 1.0) / spacing).floor() as i32;
-    if n < 1 {
-        return;
+    for s in pane_row_slots(face.len, y0, floors, fh, spacing, w, h) {
+        opening(g, c, face, s.t, s.y, s.w, s.h, s.border, lintel);
     }
-    let step = (face.len - 1.0) / n as f32;
-    for k in 0..floors {
-        for i in 0..n {
-            let t = -(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step;
-            opening(g, c, face, t, y0 + k as f32 * fh + fh * 0.55, w.min(step * 0.8), h, 0.1, lintel);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buildings::sweep_tests::{lot_of, rect};
+    use crate::buildings::{BuildingRules, Extras, Finish, LandUse, Palette, Style, Tier};
+    use rand::SeedableRng;
+
+    /// The panes (glass, lit or boarded quads) a helper drew: centre and
+    /// size along `face` and up.
+    fn panes(g: &Geometry, c: &Ctx, face: &Face) -> Vec<(Vec3, f32, f32)> {
+        let along = c.frame.dir3(face.tangent);
+        let mut v = Vec::new();
+        for s in [Glass, Glow, Wood] {
+            for q in g.get(s).positions.chunks(4) {
+                let p: Vec<Vec3> = q.iter().map(|a| Vec3::from(*a)).collect();
+                let mid = p.iter().copied().sum::<Vec3>() / p.len() as f32;
+                let (mut a0, mut a1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+                for x in &p {
+                    let a = (*x - mid).dot(along);
+                    (a0, a1, y0, y1) = (a0.min(a), a1.max(a), y0.min(x.y), y1.max(x.y));
+                }
+                v.push((mid, a1 - a0, y1 - y0));
+            }
         }
+        v
+    }
+
+    /// Every slot is the centre and size of a pane the helper drew (1 cm),
+    /// and there are as many slots as panes.
+    fn check(what: &str, g: &Geometry, c: &Ctx, face: &Face, slots: &[Slot], depth: f32, bad: &mut Vec<String>) {
+        let ps = panes(g, c, face);
+        if ps.len() != slots.len() {
+            bad.push(format!("{what}: {} panes drawn, {} slots", ps.len(), slots.len()));
+            return;
+        }
+        for s in slots {
+            let want = c.frame.at2(face.at(s.t, depth), s.y);
+            let hit = ps.iter().any(|(p, w, h)| p.distance(want) < 0.01 && (w - s.w).abs() < 0.01 && (h - s.h).abs() < 0.01);
+            if !hit {
+                bad.push(format!("{what}: no pane at t {:.2} y {:.2} ({:.2} by {:.2})", s.t, s.y, s.w, s.h));
+            }
+        }
+    }
+
+    /// [r41-shops] The kit's opening layouts (`punched_slots`, `flat_slots`,
+    /// `pane_row_slots`, `band_slot`) are copies of the layouts of the
+    /// helpers that glaze those windows (`parts::windows`,
+    /// `hk::flat_windows`, `kit::pane_row`, `parts::band_windows`), which
+    /// draw from a style's stream and so cannot be run for the layout alone.
+    /// If one of those changes its spacing, margins or sizes, the shadows,
+    /// inset frames and lintels would sit off the glass: this fails first.
+    #[test]
+    fn kit_openings_sit_on_the_glass() {
+        let rules = BuildingRules::default();
+        let pal = Palette::default();
+        let lot = lot_of(&rect(60.0, 60.0), 0.0, Vec2::ZERO);
+        let finish = Finish { rules: rules.for_land_use(LandUse::Commercial), style: rules.style(Tier::Mid), palette: &pal };
+        let c = Ctx::new(&lot, Style::Tenement, LandUse::Commercial, 4, Tier::Mid, 0.5, 11, finish, &Extras::default());
+        let mut bad = Vec::new();
+        for len in [2.5f32, 4.0, 7.3, 12.0, 23.7] {
+            let face = Face::from_edge(Vec2::new(-len * 0.5, -10.0), Vec2::new(len * 0.5, -10.0));
+            for (y0, floors, fh) in [(0.0f32, 1, 3.2f32), (3.6, 4, 3.4)] {
+                let mut spec = WindowSpec::from_ctx(&c);
+                spec.boarded = 0.3;
+                spec.ac = 0.0;
+                for spacing in [1.6f32, 2.4, 3.1] {
+                    spec.spacing = spacing;
+                    let mut g = Geometry::default();
+                    windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, &spec);
+                    check(&format!("windows len {len} sp {spacing}"), &g, &c, &face, &punched_slots(len, y0, floors, fh, &spec), PANE, &mut bad);
+                    let mut g = Geometry::default();
+                    let dress = super::super::hk::FlatDress { more_ac: 0.0, ledge_below: false, deep: true };
+                    super::super::hk::flat_windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, spacing, 0.0, 0.0, dress);
+                    check(&format!("flat_windows len {len} sp {spacing}"), &g, &c, &face, &flat_slots(len, y0, floors, fh, spacing), 0.04, &mut bad);
+                    let mut g = Geometry::default();
+                    super::super::kit::pane_row(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, spacing, 1.3, 1.5, false);
+                    check(&format!("pane_row len {len} sp {spacing}"), &g, &c, &face, &pane_row_slots(len, y0, floors, fh, spacing, 1.3, 1.5), PANE, &mut bad);
+                }
+                // The band: its dark glass (the lit segments are Glow).
+                let mut g = Geometry::default();
+                band_windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh);
+                g.part(Glow).positions.clear();
+                let slots: Vec<Slot> = (0..floors).map(|k| band_slot(len, y0, k, fh)).collect();
+                check(&format!("band_windows len {len}"), &g, &c, &face, &slots, crate::depth::FRAME, &mut bad);
+            }
+        }
+        assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
     }
 }

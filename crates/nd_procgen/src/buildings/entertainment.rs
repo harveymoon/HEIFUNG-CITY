@@ -352,8 +352,16 @@ pub fn casino(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let tower = fit_inside(c, &shift_poly(&scale_poly(poly, 0.62), Vec2::new(0.0, c.fd * 0.1)));
     let th = floors as f32 * fh;
     let glass = pick(rng, &pal.glass);
-    loft(g, f, Glass, &tower, &scale_poly(&tower, 0.9), podium_h, podium_h + th, glass);
-    curtain_lights(g, c, rng, &tower, podium_h, floors, fh);
+    let tower_top = scale_poly(&tower, 0.9);
+    loft(g, f, Glass, &tower, &tower_top, podium_h, podium_h + th, glass);
+    // [r41-shops] The lit panes lie on the leaning glass, floor by floor
+    // (vertical panes on the base outline stood out of the taper by up to
+    // a metre at the top).
+    let at = |s: f32| -> Vec<Vec2> { tower.iter().zip(tower_top.iter()).map(|(a, b)| a.lerp(*b, s)).collect() };
+    for k in 0..floors {
+        let (s0, s1) = (k as f32 / floors as f32, (k + 1) as f32 / floors as f32);
+        lofted_curtain_lights(g, c, rng, &at(s0), &at(s1), podium_h + k as f32 * fh, fh);
+    }
     let crown = scale_poly(&tower, 0.95);
     extrude(g, f, Glow, &offset_poly(&crown, -0.3), podium_h + th, podium_h + th + 1.6, mul(pick(rng, &pal.led_colors), 0.8));
     extrude(g, f, Panel, &scale_poly(&tower, 0.86), podium_h + th + 1.6, podium_h + th + 2.4, dark);
