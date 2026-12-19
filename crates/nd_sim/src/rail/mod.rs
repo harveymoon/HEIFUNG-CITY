@@ -196,6 +196,11 @@ pub struct Rail {
     pub timetable: Option<Timetable>,
     /// [r4-timetable] The passenger service's day hour by hour.
     pub timeline: Timeline,
+    /// [r41-rail] (second pass) The stations the passenger service calls
+    /// at each way, in order (from the west end, from the east end): the
+    /// rides riders may plan (`Rail::serves`). Worked out with the station
+    /// list (`World::refresh_facility_cache`); not saved.
+    pub runs: [Vec<BuildingId>; 2],
 }
 
 /// [freight] What a save keeps of the railway. Trains are not saved, but
@@ -219,7 +224,7 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline }
+        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
     }
 }
 
@@ -236,6 +241,13 @@ impl From<Rail> for RailSave {
 }
 
 impl Rail {
+    /// [r41-rail] (second pass) Whether a passenger train runs from
+    /// station `board` to `alight`: one way's train calls at both, `board`
+    /// first.
+    pub fn serves(&self, board: BuildingId, alight: BuildingId) -> bool {
+        self.runs.iter().any(|run| run.iter().position(|&b| b == board).is_some_and(|i| run[i + 1..].contains(&alight)))
+    }
+
     pub fn in_service(minute_of_day: u32) -> bool {
         (SERVICE_START..SERVICE_END).contains(&minute_of_day)
     }
@@ -288,7 +300,9 @@ impl Rail {
         let me = self.trains.get(id)?;
         let mut best: Option<(f32, TrainId)> = None;
         for (oid, other) in &self.trains {
-            if oid == id || skip.contains(&oid) {
+            // [r41-rail] (second pass) One still waiting to come on at the
+            // start of its route is in nobody's way.
+            if oid == id || skip.contains(&oid) || other.entering() {
                 continue;
             }
             let head = other.head();
@@ -334,7 +348,7 @@ impl Rail {
             if let Some(by) = self.blocked_by(id) {
                 return Some(TrainState::HeldBlock { by: Some(by) });
             }
-            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) {
+            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) || t.waiting_single() {
                 return Some(TrainState::HeldBranch);
             }
             return Some(TrainState::HeldBlock { by: None });
@@ -391,6 +405,38 @@ impl Rail {
         let short = me.hold_point().is_some_and(|h| me.s <= h + 0.5);
         let first = |oid: TrainId, o: &Train| !standing(me) || o.queued > me.queued || (o.queued == me.queued && oid < id);
         self.trains.iter().any(|(oid, o)| oid != id && shared(o) && ((o.claims_branch() && !behind(o)) || (short && standing(o) && first(oid, o))))
+    }
+    /// [r41-rail] (second pass) The single stretches of the main line,
+    /// once a tick before the trains move: a train coming up to one (within
+    /// [`SHUNT_ASK`] of its hold point) gets it for its way unless a train
+    /// the other way holds an overlapping stretch, or stands waiting for one
+    /// and has waited longer (then trains its own way stop coming, the
+    /// stretch empties and the other way goes). A train already past its
+    /// hold point has it (it could not stop). Same-way trains follow each
+    /// other over it on the block (`clear_ahead`).
+    pub fn grant_singles(&mut self) {
+        let ids: Vec<TrainId> = self.trains.keys().collect();
+        for id in ids {
+            let t = &self.trains[id];
+            let Some(k) = t.next_single() else { continue };
+            let sg = &t.turn.singles[k];
+            if sg.granted || t.s < sg.hold - SHUNT_ASK {
+                continue;
+            }
+            let past = t.s > sg.hold + 0.5;
+            let standing = |o: &Train| o.v < 0.1 && o.waiting_single() && o.next_single().is_some_and(|j| (o.s - o.turn.singles[j].hold).abs() <= 0.5);
+            let me_standing = standing(t);
+            let blocked = self.trains.iter().any(|(oid, o)| {
+                oid != id
+                    && o.next_single().is_some_and(|j| {
+                        let x = &o.turn.singles[j];
+                        x.dir.dot(sg.dir) < 0.0 && shunts_overlap(&x.claim, &sg.claim) && (x.granted || (standing(o) && (!me_standing || o.turn.single_wait > t.turn.single_wait || (o.turn.single_wait == t.turn.single_wait && oid < id))))
+                    })
+            });
+            if past || !blocked {
+                self.trains[id].turn.singles[k].granted = true;
+            }
+        }
     }
 
     /// [r23-trains] The shunts reserved now: the train holding each and the

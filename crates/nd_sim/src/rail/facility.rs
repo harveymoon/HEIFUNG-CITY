@@ -325,6 +325,80 @@ impl RailLink {
         (self.platform[0] + self.platform[1]) * 0.5
     }
 
+    /// [r41-rail] (second pass) A station on a double line with no room
+    /// across it for a far platform (dc2's Clinic Station: lots right up to
+    /// the line): an island platform between the two tracks instead of the
+    /// near one, the near track bent out round it (`island_bend`), reached
+    /// over a footbridge from the station. Trains each way call at it from
+    /// their own track, and nobody walks over a running track.
+    pub fn island(&self) -> bool {
+        self.double && self.kind.is_passenger() && !self.far_platform
+    }
+
+    /// [r41-rail] (second pass) Unit way from the track to the building
+    /// (from the line's center to the near track on a double line).
+    pub fn out(&self) -> Vec2 {
+        let along = self.along();
+        Vec2::new(-along.y, along.x) * self.side
+    }
+
+    /// [r41-rail] (second pass) The line's center beside the platform's
+    /// ends (on a double line; the track's centre on a single one).
+    pub fn line_ends(&self) -> [Vec2; 2] {
+        let back = RAIL_HALF_WIDTH + 1.4 + if self.double { super::TRACK_OFFSET } else { 0.0 };
+        let out = self.out();
+        [self.platform[0] - out * back, self.platform[1] - out * back]
+    }
+
+    /// [r41-rail] (second pass) An island station's near track, bent out
+    /// by [`ISLAND_SHIFT`] along the platform (`RoadNetwork::rail_bends`).
+    pub fn island_bend(&self) -> Option<super::TrackBend> {
+        let [a, b] = self.line_ends();
+        self.island().then(|| super::TrackBend { a, b, side: self.out(), shift: ISLAND_SHIFT })
+    }
+
+    /// [r41-rail] (second pass) The island platform's middle line (`out`
+    /// from the line's center by `ISLAND_MID`), when it has one.
+    pub fn island_line(&self) -> Option<[Vec2; 2]> {
+        let [a, b] = self.line_ends();
+        let out = self.out();
+        self.island().then(|| [a + out * ISLAND_MID, b + out * ISLAND_MID])
+    }
+
+    /// [r41-rail] (second pass) A freight yard's siding `k` (1 nearest the
+    /// line), as the yard is laid: off the track beside it (the near track
+    /// of a double line) at each end of the yard, `YARD_SIDING_SPACING`
+    /// apart, its turnouts kept to the lot's length along the track (`lot`:
+    /// its outline). The yard draws its sidings from this
+    /// (`nd_procgen::buildings::rail`), and on a double line freight trains
+    /// calling there run through siding 1 (`loading_track`).
+    pub fn yard_siding(&self, k: usize, lot: &[Vec2]) -> Vec<Vec2> {
+        let [pa, pb] = self.platform;
+        let along = self.along();
+        let out = self.out();
+        let length = pa.distance(pb);
+        let main = -(RAIL_HALF_WIDTH + 1.4);
+        let (lot_lo, lot_hi) = lot.iter().map(|p| (*p - pa).dot(along)).fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
+        let (lot_lo, lot_hi) = (lot_lo.min(-2.0), lot_hi.max(length + 2.0));
+        let off = main + YARD_SIDING_SPACING * k as f32;
+        let reach = 26.0 + 8.0 * k as f32;
+        let s0 = (-reach).max(lot_lo);
+        let s1 = (length + reach).min(lot_hi);
+        let a0 = pa + along * s0 + out * main;
+        let a1 = pa + along * (s0 * 0.25) + out * (main + (off - main) * 0.55);
+        let b1 = pa + along * (length + (s1 - length) * 0.75) + out * (main + (off - main) * 0.55);
+        let b0 = pa + along * s1 + out * main;
+        crate::plan::sample_curve(&[a0, a1, pa + out * off, pb + out * off, b1, b0])
+    }
+
+    /// [r41-rail] (second pass) Where freight trains calling at a yard on a
+    /// double line stand: its siding 1, under the crane, off the running
+    /// lines (`running_line`). `None` for other facilities and for yards
+    /// on single track (trains stand on the line there, under the crane).
+    pub fn loading_track(&self, lot: &[Vec2]) -> Option<Vec<Vec2>> {
+        (self.kind == RailFacility::FreightYard && self.double).then(|| self.yard_siding(1, lot))
+    }
+
     /// [sc-street] The length a train calling here stands along: a
     /// station's platform as laid (`beside` keeps it to the room there
     /// is), the other facilities' as before (their full length).
@@ -340,6 +414,18 @@ impl RailLink {
         (self.platform[1] - self.platform[0]).normalize_or_zero()
     }
 }
+
+/// [r41-rail] (second pass) How much further out an island station's near
+/// track runs (making room for the island between the tracks): its edges
+/// 1.65 m off each track (`PLATFORM_EDGE` in the station drawing) leave a
+/// 3.3 m island, in the meter of verge and the near platform's ground.
+pub const ISLAND_SHIFT: f32 = 2.6;
+/// [r41-rail] (second pass) The island's middle and half width, from the
+/// line's center towards the station.
+pub const ISLAND_MID: f32 = ISLAND_SHIFT * 0.5;
+pub const ISLAND_HALF: f32 = (2.0 * super::TRACK_OFFSET + ISLAND_SHIFT - 2.0 * 1.65) * 0.5;
+/// [r41-rail] (second pass) Between a freight yard's sidings, meters.
+pub const YARD_SIDING_SPACING: f32 = 4.6;
 
 /// [r41-rail] Half the width of the far platform's strip, about its middle
 /// line, and how far that middle lies off the line's center: its edge 1.65

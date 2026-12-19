@@ -328,6 +328,10 @@ impl WayProfile {
         // A street drawn with no lanes still has a two-lane deck.
         let deck_carriageway = if self.is_street() && self.spec.lanes() == 0 { lanes_half(2) + shoulder } else { carriageway };
         let deck = deck_carriageway + if paved { crate::zoning::SIDEWALK } else { 0.6 };
+        // [r41-rail] (second pass) A railway's bridge deck stays inside its
+        // corridor: a double line's (its bed and 0.6 m) came out 0.6 m wider
+        // each side than the land the line takes, over the lots beside it.
+        let deck = if self.spec.kind == RoadKind::Rail { deck.min(corridor) } else { deck };
         Widths { lanes, carriageway, pavement, corridor, deck }
     }
 }

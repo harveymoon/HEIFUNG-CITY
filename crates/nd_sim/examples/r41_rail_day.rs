@@ -63,6 +63,7 @@ fn main() {
         let mut longest_at = nd_sim::Vec2::ZERO;
         let mut last_dump = 0.0f32;
         let mut held_for: BTreeMap<TrainId, u32> = BTreeMap::new();
+        let mut holds: BTreeMap<TrainId, (u32, String)> = BTreeMap::new();
         let mut longest_held = 0u32;
         let mut most_trains = 0usize;
         let mut dump = true;
@@ -114,6 +115,11 @@ fn main() {
                 let h = held_for.entry(id).or_insert(0);
                 if t.held {
                     *h += 1;
+                    // [second pass] Why: the state, and the claim it waits for.
+                    let why = format!("{:?} {} west {} at ({:.0},{:.0}) s {:.0}/{:.0} next claim {:?} reserved {:?} state {:?}", t.kind, if t.turn.reserved.is_none() && t.next_shunt().is_some() { "claim" } else { "-" }, t.westbound, t.head().x, t.head().y, t.s, t.total(), t.next_shunt().map(|i| (t.turn.shunts[i].from.round(), t.turn.shunts[i].to.round(), t.turn.shunts[i].wait.round())), t.turn.reserved, w.rail.state(id));
+                    if *h > 3 && holds.get(&id).is_none_or(|x| x.0 < *h) {
+                        holds.insert(id, (*h, why));
+                    }
                     longest_held = longest_held.max(*h);
                     if *h == 30 && dump {
                         dump = false;
@@ -141,6 +147,11 @@ fn main() {
             get("passenger", "east"), get("passenger", "west"), get("freight", "east"), get("freight", "west"), riders, rail_in, ordered, by_road, closures, longest_closure, held, longest_held, most_trains, w.rail.stats.routes_refused
         );
         println!("  longest closure at ({:.0},{:.0})", longest_at.x, longest_at.y);
+        let mut hs: Vec<_> = holds.values().cloned().collect();
+        hs.sort_by(|a, b| b.0.cmp(&a.0));
+        for (n, why) in hs.iter().take(6) {
+            println!("  held {n} min: {why}");
+        }
         println!("  pop {} -> {} | treasury {:.0} -> {:.0} | tick mean {mean:.2} ms p95 {p95:.1}", pop0, w.citizens.len(), treasury0, w.economy.treasury);
     }
 }

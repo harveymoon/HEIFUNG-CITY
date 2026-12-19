@@ -215,24 +215,140 @@ fn single_trunk_town() -> (World, BuildingId, BuildingId) {
     (w, a, b)
 }
 
-/// [r41-rail] (review blocker) A main line that is single track runs its
-/// trains one way only: a westbound train is not sent onto it (it would
-/// meet an eastbound one head on and both would stand for good: the
-/// reviewer's repro froze 12 trains), and a day of the timetable's trains
-/// all get through town and leave.
+/// [r41-rail] (review blocker) A main line that is single track all the
+/// way (an old save's one track, or the tool's Single laid over it): the
+/// reviewer's repro froze 12 trains coming both ways. [r41-rail] (second
+/// pass) Worked both ways now: a train holds the whole single stretch for
+/// its way (a westbound one waits at the end of the line, off the map,
+/// while an eastbound one holds it), nobody meets head on, both ways run
+/// and every train leaves town.
 #[test]
 fn a_single_track_main_line_never_freezes_trains_coming_both_ways() {
     let (mut w, a, b) = single_trunk_town();
-    assert!(!w.spawn_train_way(TrainKind::Passenger, &[a, b], true), "no westbound train onto the single main line");
-    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], false), "eastbound trains still run");
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], true), "a westbound train onto the single main line");
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], false), "and an eastbound one");
     w.rail.trains.clear();
+    let (seen, east, west) = run_a_day_checked(&mut w, 900);
+    assert!(east >= 4 && west >= 4, "both ways ran: east {east} west {west}");
+    // Every train but the last couple to set off has left town.
+    let out = seen.iter().filter(|id| w.rail.trains.contains_key(**id)).count();
+    assert!(out <= 3, "{out} trains still out\n{}", dump_trains(&w));
+}
+
+/// `minutes` of the timetable: no two trains meet, no train stands an
+/// hour away from a call. The trains seen, and how many ran each way.
+fn run_a_day_checked(w: &mut World, minutes: u32) -> (Vec<rail::TrainId>, usize, usize) {
     let mut seen: Vec<rail::TrainId> = Vec::new();
-    for minute in 0..900u32 {
-        tick(&mut w, 1);
+    let (mut east, mut west) = (0, 0);
+    let mut stood: std::collections::HashMap<rail::TrainId, u32> = Default::default();
+    for minute in 0..minutes {
+        tick(w, 1);
         for (id, t) in &w.rail.trains {
-            assert!(!t.westbound, "a westbound train on the single main line");
             if !seen.contains(&id) {
                 seen.push(id);
+                if t.westbound { west += 1 } else { east += 1 }
+            }
+            if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 && !t.entering() {
+                *stood.entry(id).or_insert(0) += 1;
+                assert!(stood[&id] <= 60, "{id:?} stood an hour away from a call at minute {minute}\n{}", dump_trains(w));
+            } else {
+                stood.remove(&id);
+            }
+        }
+        let all: Vec<_> = w.rail.trains.iter().collect();
+        for (i, (x, tx)) in all.iter().enumerate() {
+            for (y, ty) in &all[i + 1..] {
+                assert!(trains_overlap(tx, ty).is_none(), "trains {x:?} and {y:?} meet at minute {minute}\n{}", dump_trains(w));
+            }
+        }
+    }
+    (seen, east, west)
+}
+
+/// The test town with its trunk laid as `parts` instead: (points, tracks)
+/// drawings, in the order and direction given.
+fn town_with_trunk(parts: &[(&[Vec2], u8)]) -> World {
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 1_000_000.0;
+    let ids: Vec<GestureId> = w.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Rail, .. })).map(|(id, _)| *id).collect();
+    for id in ids {
+        w.master.gestures.remove(&id);
+    }
+    w.relay_roads_after_load();
+    for (pts, tracks) in parts {
+        w.add_rail_tracks(pts, *tracks);
+    }
+    w
+}
+
+/// [r41-rail] (second pass) A main line double at both ends with a single
+/// stretch 1.2 km long in the middle (a passing loop at each end of it),
+/// and stations on the double track at both ends and on the single stretch.
+/// (The stretch is made single where it lies, as an older line's track
+/// would be: a single drawing in line with the double one would leave and
+/// rejoin it through turnouts, a branch beside it.)
+fn single_stretch_town() -> (World, [BuildingId; 3]) {
+    let y = TRUNK_Y;
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 1_000_000.0;
+    let s = [-1100.0f32, 0.0, 1100.0].map(|x| w.place_rail_facility(RailFacility::Station, Vec2::new(x, y + 18.0)).expect("a station by the line"));
+    // Paths over the line at both ends of the stretch: nodes there.
+    for x in [-600.0f32, 600.0] {
+        w.add_path(&[Vec2::new(x, y - 60.0), Vec2::new(x, y + 60.0)]);
+    }
+    let roads = &mut *w.roads;
+    let mut n = 0;
+    for i in 0..roads.segments.len() {
+        let sg = &roads.segments[i];
+        let (a, b) = (roads.node(sg.a).pos, roads.node(sg.b).pos);
+        if sg.alive && sg.is_rail() && a.x.max(b.x) <= 600.5 && a.x.min(b.x) >= -600.5 {
+            (roads.segments[i].lanes_fwd, roads.segments[i].lanes_bwd) = (0, 0);
+            n += 1;
+        }
+    }
+    assert!(n > 0);
+    roads.version += 1;
+    w.refresh_rail_links();
+    tick(&mut w, 2);
+    let tracks = trunk_tracks(&w);
+    assert!(tracks.contains(&1) && tracks.contains(&2), "single and double stretches: {tracks:?}");
+    (w, s)
+}
+
+/// [r41-rail] (second pass) A single stretch between two double sections,
+/// a day of the timetable (a train each way every departure, meeting about
+/// the single stretch): no train meets another head on or freezes, both
+/// ways run and call at every station, and every train leaves town.
+#[test]
+fn a_single_stretch_between_double_sections_is_worked_both_ways() {
+    let (mut w, s) = single_stretch_town();
+    w.rail.trains.clear();
+    assert!(w.spawn_train_way(TrainKind::Passenger, &s, true), "a westbound train runs over the single stretch");
+    let t = w.rail.trains.values().next().unwrap();
+    assert_eq!(t.turn.singles.len(), 1, "one single stretch on its way: {:?}", t.turn.singles);
+    assert_eq!(t.stops.iter().map(|x| x.0).collect::<Vec<_>>(), vec![s[2], s[1], s[0]], "westbound: every station, east first");
+    w.rail.trains.clear();
+    // Calls each way at the station on the single stretch.
+    let (mut met_at_loop, mut calls) = (0u32, [0u32; 2]);
+    let mut seen: Vec<(rail::TrainId, u32)> = Vec::new();
+    let mut stood: std::collections::HashMap<rail::TrainId, u32> = Default::default();
+    for minute in 0..1440u32 {
+        tick(&mut w, 1);
+        for (id, t) in &w.rail.trains {
+            if !seen.iter().any(|x| x.0 == id) {
+                seen.push((id, minute));
+            }
+            if t.dwelling_at() == Some(s[1]) && t.dwell >= t.dwell_total - w.config.traffic_seconds_per_tick {
+                calls[t.westbound as usize] += 1;
+            }
+            if t.waiting_single() && t.v < 0.1 && t.s > 1.0 {
+                met_at_loop += 1;
+            }
+            if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 && !t.entering() {
+                *stood.entry(id).or_insert(0) += 1;
+                assert!(stood[&id] <= 60, "{id:?} stood an hour away from a call at minute {minute}\n{}", dump_trains(&w));
+            } else {
+                stood.remove(&id);
             }
         }
         let all: Vec<_> = w.rail.trains.iter().collect();
@@ -242,10 +358,193 @@ fn a_single_track_main_line_never_freezes_trains_coming_both_ways() {
             }
         }
     }
-    assert!(seen.len() >= 5, "{} trains ran", seen.len());
-    // Every train but the last couple to set off has left town.
-    let out = seen.iter().filter(|id| w.rail.trains.contains_key(**id)).count();
-    assert!(out <= 2, "{out} trains still out\n{}", dump_trains(&w));
+    assert!(calls[0] >= 5 && calls[1] >= 5, "calls at the single stretch's station: east {} west {}", calls[0], calls[1]);
+    assert!(met_at_loop > 0, "trains each way met: one waited at a passing loop");
+    // Every train that set off more than three hours before the end has
+    // left town.
+    let out: Vec<_> = seen.iter().filter(|(id, m)| *m < 1440 - 180 && w.rail.trains.contains_key(*id)).collect();
+    assert!(out.is_empty(), "{out:?} still out\n{}", dump_trains(&w));
+}
+
+/// [r41-rail] (second pass) Riders plan only a ride a train runs: a ride
+/// back west is planned while the westbound trains run (`Rail::runs`), and
+/// not once none would (it was planned anyway and the rider waited for a
+/// train that never came, on a single main line).
+#[test]
+fn riders_plan_only_rides_a_train_runs() {
+    let (mut w, _, a, b, _) = super::tests::rail_city();
+    let (pa, pb) = (w.building_entrance(a).unwrap(), w.building_entrance(b).unwrap());
+    let ab = |w: &World| w.plan_rail_trip(pa, pb).map(|x| (x.0, x.1));
+    let ba = |w: &World| w.plan_rail_trip(pb, pa).map(|x| (x.0, x.1));
+    assert!(w.rail.serves(a, b) && w.rail.serves(b, a), "trains run both ways: {:?}", w.rail.runs);
+    assert_eq!((ab(&w), ba(&w)), (Some((a, b)), Some((b, a))));
+    // No westbound train: the ride east is planned, the ride west is not.
+    w.rail.runs[1].clear();
+    assert_eq!((ab(&w), ba(&w)), (Some((a, b)), None));
+    // Worked out again with the station list.
+    w.refresh_facility_cache();
+    assert_eq!(ba(&w), Some((b, a)));
+}
+
+/// [r41-rail] (second pass) Two double-track drawings that meet head to
+/// head (the line extended by drawing towards it): each way keeps its own
+/// track across the joint (the side came from each drawing's direction,
+/// and a train jumped tracks there with nothing held), on opposite
+/// tracks, and both run through town without meeting.
+#[test]
+fn two_drawings_meeting_head_to_head_keep_each_way_on_its_own_track() {
+    let e = crate::landscape::MAP_EDGE;
+    let y = TRUNK_Y;
+    let mut w = town_with_trunk(&[(&[Vec2::new(-e, y), Vec2::new(0.0, y)], 2), (&[Vec2::new(e, y), Vec2::new(0.0, y)], 2)]);
+    let a = w.place_rail_facility(RailFacility::Station, Vec2::new(-700.0, y + 18.0)).expect("a station");
+    let b = w.place_rail_facility(RailFacility::Station, Vec2::new(700.0, y + 18.0)).expect("a station");
+    tick(&mut w, 2);
+    assert!(trunk_tracks(&w).iter().all(|&t| t == 2));
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], false));
+    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], true));
+    // (Where the second drawing meets the first, the line eases through
+    // the joint's turnout lead: measured from the line itself.)
+    let mut sides = Vec::new();
+    for t in w.rail.trains.values() {
+        let offs: Vec<(f32, f32)> = (0..(t.total() / 5.0) as usize)
+            .map(|k| rail::point_along(&t.poly, k as f32 * 5.0).0)
+            .filter(|p| p.x.abs() < 1500.0)
+            .filter_map(|p| w.roads.nearest_rail(p).map(|(_, _, q)| (p.x, (p - q).y.signum() * p.distance(q))))
+            .collect();
+        assert!(offs.len() > 100);
+        let side = offs[0].1.signum();
+        for (x, v) in &offs {
+            assert!((v - side * rail::TRACK_OFFSET).abs() < 0.35, "westbound {}: at x {x:.0} {v:.2} m off the line, on the {side} side before", t.westbound);
+        }
+        sides.push(side);
+    }
+    assert_ne!(sides[0], sides[1], "the two ways on opposite tracks");
+    let (_, east, west) = run_a_day_checked(&mut w, 300);
+    assert!(east >= 1 && west >= 1);
+}
+
+/// [r41-rail] (second pass) A station with lots right across the double
+/// line (dc2's Clinic Station): no far platform, an island platform
+/// between the tracks instead, the near track bent out round it. Trains
+/// each way call at it from their own track, each 1.65 m from an edge of
+/// it, the island between them: nobody crosses a running track to board.
+#[test]
+fn a_station_with_no_room_across_the_line_gets_an_island_platform() {
+    let (mut w, a, _) = trunk_town();
+    // A lot right across the line from it.
+    let lot = w.buildings[a].lot;
+    let mut across = w.lots[lot].clone();
+    let shift = Vec2::new(0.0, -2.0 * (w.lots[lot].center.y - TRUNK_Y));
+    for p in across.polygon.iter_mut().chain(across.corners.iter_mut()) {
+        *p += shift;
+    }
+    across.center += shift;
+    across.building = None;
+    w.lots.insert(across);
+    w.refresh_rail_links();
+    let l = w.buildings[a].rail.clone().unwrap();
+    assert!(l.island() && !l.far_platform, "{l:?}");
+    assert_eq!(w.roads.rail_bends.len(), 1, "its near track is bent: {:?}", w.roads.rail_bends);
+    let [ia, ib] = l.island_line().unwrap();
+    let out = l.out();
+    let mid = (ia + ib) * 0.5;
+    let line_mid = (l.line_ends()[0] + l.line_ends()[1]) * 0.5;
+    // Both ways call there; where each stands, how far across the line.
+    let mut across_at: Vec<f32> = Vec::new();
+    for west in [false, true] {
+        w.rail.trains.clear();
+        assert!(w.spawn_train_way(TrainKind::Passenger, &[a], west));
+        let t = w.rail.trains.values().next().unwrap();
+        let (s, _) = rail::project_on_poly(&t.poly, mid).unwrap();
+        let p = rail::point_along(&t.poly, s).0;
+        across_at.push((p - line_mid).dot(out));
+    }
+    let island = (mid - line_mid).dot(out);
+    across_at.sort_by(f32::total_cmp);
+    let (far, near) = (across_at[0], across_at[1]);
+    assert!((far + rail::TRACK_OFFSET).abs() < 0.2, "the far track where it was: {far:.2}");
+    assert!((near - rail::TRACK_OFFSET - rail::ISLAND_SHIFT).abs() < 0.2, "the near track bent out: {near:.2}");
+    assert!(far < island && island < near, "the island between the trains: {far:.2} {island:.2} {near:.2}");
+    for edge in [island - rail::ISLAND_HALF, island + rail::ISLAND_HALF] {
+        let gap = (edge - far).abs().min((edge - near).abs());
+        assert!((gap - 1.65).abs() < 0.2, "a platform edge 1.65 m from its track: {gap:.2}");
+    }
+    // The line's corridor holds it: the bent track stays on the station's
+    // side, the far one where it was.
+    assert!(near + crate::roads::RAIL_HALF_WIDTH <= (w.lots[lot].center - line_mid).dot(out) + 1.0);
+}
+
+/// [r41-rail] (second pass) A yard beside the double main line: freight
+/// trains from both ends stand on the yard's own loading track under the
+/// crane (`RailLink::loading_track`: 4.6 m beyond the near track), not on
+/// the running lines, and get there over the crossover; passenger trains
+/// run past both ways meanwhile, nobody meets, and every freight train
+/// calls and leaves.
+#[test]
+fn freight_both_ways_stand_on_the_yards_loading_track() {
+    let (mut w, yard) = super::r4_rail_tests::yard_town(None);
+    let station = trunk_station(&mut w);
+    let l = w.buildings[yard].rail.clone().unwrap();
+    assert!(l.double);
+    let lot = w.lots[w.buildings[yard].lot].polygon.clone();
+    let track = l.loading_track(&lot).expect("a loading track");
+    let line_mid = (l.line_ends()[0] + l.line_ends()[1]) * 0.5;
+    let want = rail::TRACK_OFFSET + rail::YARD_SIDING_SPACING;
+    let mid_track = track[track.len() / 2];
+    let across = (mid_track - line_mid).dot(l.out());
+    assert!(across >= want - 0.3, "the loading track {across:.2} m across, {want:.1} m wanted");
+    let mut freight: Vec<(rail::TrainId, bool)> = Vec::new();
+    let mut stood_at: std::collections::HashMap<rail::TrainId, f32> = Default::default();
+    let mut held_passenger = 0u32;
+    for minute in 0..720u32 {
+        if minute % 90 == 0 && minute < 540 {
+            w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 200.0, price: 10.0 }, since: minute as u64 });
+            let west = (minute / 90) % 2 == 1;
+            assert!(w.spawn_train_way(TrainKind::Freight, &[yard], west), "a freight train west {west}");
+            freight.extend(w.rail.trains.iter().filter(|(_, t)| t.kind == TrainKind::Freight).map(|(id, t)| (id, t.westbound)).filter(|x| !freight.contains(x)).collect::<Vec<_>>());
+        } else if minute % 20 == 0 && minute < 540 {
+            w.spawn_train_way(TrainKind::Passenger, &[station], minute % 40 == 0);
+        }
+        tick(&mut w, 1);
+        for (id, t) in &w.rail.trains {
+            if t.dwelling_at() == Some(yard) {
+                stood_at.insert(id, (t.head() - line_mid).dot(l.out()));
+            }
+            if t.kind == TrainKind::Passenger && t.held {
+                held_passenger += 1;
+            }
+        }
+        let all: Vec<_> = w.rail.trains.iter().collect();
+        for (i, (a, ta)) in all.iter().enumerate() {
+            assert!(through_itself(ta).is_none(), "{a:?} runs through itself at minute {minute}");
+            for (b, tb) in &all[i + 1..] {
+                assert!(trains_overlap(ta, tb).is_none(), "{a:?} and {b:?} meet at minute {minute}\n{}", dump_trains(&w));
+            }
+        }
+    }
+    for (id, west) in &freight {
+        let at = stood_at.get(id).copied();
+        // On the loading track, clear of the near track by more than a
+        // wagon's width.
+        assert!(at.is_some_and(|a| a >= want - 0.5 && a <= across + 0.5), "freight train {id:?} (west {west}) stood on the loading track: {at:?} m across (it runs {want:.1}..{across:.1})");
+        assert!(!w.rail.trains.contains_key(*id), "freight train {id:?} left town\n{}", dump_trains(&w));
+    }
+    assert!(freight.iter().any(|f| f.1) && freight.iter().any(|f| !f.1));
+    eprintln!("passenger train-minutes held: {held_passenger}");
+}
+
+/// [r41-rail] (second pass) A double line's bridge deck stays inside the
+/// land the line takes (it was 0.6 m wider each side, over the lots beside
+/// it), and still covers both tracks' sleepers.
+#[test]
+fn a_double_track_bridge_deck_stays_inside_the_rail_corridor() {
+    for tracks in [1u8, 2] {
+        let n = u8::from(tracks == 2);
+        let w = crate::roads::WaySpec::new(RoadKind::Rail, n, n, None).widths();
+        let sleepers = if tracks == 2 { rail::TRACK_OFFSET } else { 0.0 } + 1.3;
+        assert!(w.deck <= w.corridor + 1e-4, "{tracks} track(s): deck {} corridor {}", w.deck, w.corridor);
+        assert!(w.deck >= sleepers, "{tracks} track(s): the deck {} covers the sleepers ({sleepers})", w.deck);
+    }
 }
 
 /// [r41-rail] (review) MAX_TRAINS is a cap: a passenger departure (a train

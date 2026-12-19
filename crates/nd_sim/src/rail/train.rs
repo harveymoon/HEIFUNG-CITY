@@ -110,7 +110,42 @@ pub struct Turn {
     /// way hold it one at a time (`Rail::branch_busy_for`).
     #[serde(default)]
     pub double_branch: bool,
+    /// [r41-rail] (second pass) The single-track stretches of the main line
+    /// on its route, in order (`Single`).
+    #[serde(default)]
+    pub singles: Vec<Single>,
+    /// [r41-rail] (second pass) Traffic seconds it has stood at a single
+    /// stretch's hold point so far: the longest waiting goes first.
+    #[serde(default)]
+    pub single_wait: f32,
 }
+
+/// [r41-rail] (second pass) A single-track stretch of the main line on a
+/// train's route (between double stretches: the passing loops), worked
+/// both ways. Before it goes on, a train holds the whole stretch for its
+/// way (`granted`, `Rail::grant_singles`): trains the same way follow each
+/// other over it, a train the other way waits at `hold` on the double
+/// track before it until the stretch is clear. So two trains never meet
+/// head on there, and both ways are served.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Single {
+    /// The stretch (arcs of the route) and the track it holds.
+    pub claim: Shunt,
+    /// Where the train stands while the stretch is held the other way.
+    pub hold: f32,
+    /// The way it runs over the stretch (from its start to its end).
+    pub dir: Vec2,
+    #[serde(default)]
+    pub granted: bool,
+}
+
+/// [r41-rail] (second pass) Single stretches with less double track than
+/// this between them are held as one (a train waiting between them would
+/// stand with its tail still on the first).
+pub const SINGLE_JOIN: f32 = SHUNT_CLEAR + 60.0;
+/// [r41-rail] (second pass) How far short of a single stretch a train
+/// waits for it: on its own track, clear of the one coming off it.
+pub const SINGLE_HOLD_GAP: f32 = 10.0;
 
 /// [r23-trains] A shunt past a switch: the train runs on along the line it
 /// joins until it is clear of the switch, stands and reverses. `from`..`to`
@@ -239,6 +274,26 @@ impl Train {
     /// On a branch right now.
     pub fn on_branch(&self) -> bool {
         self.branch.is_some_and(|(a, b)| self.s > a && self.s - self.length() < b)
+    }
+
+    /// [r41-rail] (second pass) The next single stretch it has still to
+    /// run or clear (its tail not yet past its end).
+    pub fn next_single(&self) -> Option<usize> {
+        let tail = self.s - self.length();
+        self.turn.singles.iter().position(|x| tail < x.claim.to + 1.0)
+    }
+
+    /// [r41-rail] (second pass) Standing (or about to stand) at a single
+    /// stretch's hold point: the stretch is not yet its own.
+    pub fn waiting_single(&self) -> bool {
+        self.next_single().is_some_and(|k| !self.turn.singles[k].granted && self.s <= self.turn.singles[k].hold + 0.5)
+    }
+
+    /// [r41-rail] (second pass) Still at the very start of its route,
+    /// waiting there for a single stretch it starts on: not on the map
+    /// yet, so in nobody's way (a train leaving town runs off past it).
+    pub fn entering(&self) -> bool {
+        self.s < 0.5 && self.waiting_single()
     }
 
     /// The train has run its route to the end.

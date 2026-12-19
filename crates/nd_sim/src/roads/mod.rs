@@ -398,6 +398,13 @@ pub struct RoadNetwork {
     /// [r34-offroad] `has_tracks`, worked out once per count of pieces.
     #[serde(skip)]
     tracks_seen: TrackCount,
+    /// [r41-rail] (second pass) Near tracks bent out round the stations'
+    /// island platforms (`rail::TrackBend`): set by the world from its
+    /// stations (`World::refresh_rail_links`), read by the trains
+    /// (`rail::running_line`) and the street mesh, so both follow the
+    /// same track. Not saved: worked out again on load.
+    #[serde(skip)]
+    pub rail_bends: Vec<crate::rail::TrackBend>,
 }
 
 /// [r34-offroad] The answer of `RoadNetwork::has_tracks` and the count of

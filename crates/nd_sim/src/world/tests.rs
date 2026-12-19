@@ -1195,7 +1195,7 @@ fn a_freight_yard_can_be_bulldozed_and_placed_again() {
 /// The rail scenario of `trains_call_at_stations_and_yards_bring_freight`
 /// up to the point where trains run: branch, street, zones, two
 /// connected stations and a connected yard.
-fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
+pub(super) fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     use crate::rail::RailFacility;
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 200_000.0;

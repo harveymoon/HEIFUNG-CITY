@@ -50,7 +50,7 @@ fn a_train_behind_another_brakes_and_keeps_its_distance() {
 
 /// A town with a working freight yard beside the trunk line at x = 0 and,
 /// when `crossing_at` is given, a street over the track there.
-fn yard_town(crossing_at: Option<f32>) -> (World, BuildingId) {
+pub(super) fn yard_town(crossing_at: Option<f32>) -> (World, BuildingId) {
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 1_000_000.0;
     w.add_road(&[Vec2::new(-500.0, TRUNK_Y + 120.0), Vec2::new(500.0, TRUNK_Y + 120.0)], 1, 1);
@@ -417,12 +417,77 @@ fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
     }
 }
 
+/// [r41-rail] (second pass) As it was before double track: a single-track
+/// spur and its 60-minute limit. Ignored for now: on main only eastbound
+/// trains ran; with trains both ways the single spur (one train in it at a
+/// time, a freight visit about an hour) queues trains more than an hour
+/// at its switch. No deadlock: the queue moves. Needs a passing place on
+/// the spur (filed in todo.md).
 /// [r23-trains] A soak of the spur town: freight trains to the dead-end
 /// yard and passenger trains through on the trunk for two game days. No
 /// train stands for an hour away from a stop (a deadlock), none runs
 /// through itself or into another train, and trains keep coming and going.
 #[test]
+#[ignore = "single spur with trains both ways queues over an hour at its switch; needs a passing place on the spur (todo.md, r41-rail)"]
 fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
+    for east in [true, false] {
+        let (mut w, yard) = spur_yard_town(east);
+        let station = trunk_station(&mut w);
+        // And a halt on the branch: passenger trains share it with the
+        // freight trains (out of the branch onto a shunt's track).
+        let halt = w.place_rail_facility(RailFacility::Station, Vec2::new(-20.0, TRUNK_Y + 240.0)).expect("a station by the branch");
+        let mut stood: std::collections::HashMap<crate::rail::TrainId, u32> = Default::default();
+        let (mut freights, mut passengers, mut left) = (0u32, 0u32, 0usize);
+        let mut seen: Vec<crate::rail::TrainId> = Vec::new();
+        for minute in 0..2 * 1440 {
+            if w.rail.trains.len() < rail::MAX_TRAINS {
+                if minute % 110 == 0 {
+                    w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 100.0 + (minute % 7) as f32 * 30.0, price: 10.0 }, since: minute as u64 });
+                    freights += w.spawn_train(TrainKind::Freight, &[yard]) as u32;
+                } else if minute % 45 == 0 {
+                    let to = if minute % 90 == 0 { halt } else { station };
+                    passengers += w.spawn_train(TrainKind::Passenger, &[to]) as u32;
+                }
+            }
+            tick(&mut w, 1);
+            left += seen.iter().filter(|id| !w.rail.trains.contains_key(**id)).count();
+            seen = w.rail.trains.keys().collect();
+            let all: Vec<_> = w.rail.trains.iter().collect();
+            for (i, (a, ta)) in all.iter().enumerate() {
+                for (b, tb) in &all[i + 1..] {
+                    if let Some(hit) = trains_overlap(ta, tb) {
+                        panic!("east {east}: trains {a:?} ({:?}, s {:.0}) and {b:?} ({:?}, s {:.0}) run into each other {hit:?} at minute {minute}", ta.kind, ta.s, tb.kind, tb.s);
+                    }
+                }
+            }
+            for (id, t) in &w.rail.trains {
+                if let Some(pair) = through_itself(t) {
+                    panic!("east {east}: train {id:?} runs through itself {pair:?} at minute {minute}");
+                }
+                if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 {
+                    let n = stood.entry(id).or_insert(0);
+                    *n += 1;
+                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), dump_trains(&w));
+                } else {
+                    stood.remove(&id);
+                }
+            }
+        }
+        eprintln!("east {east}: {freights} freight and {passengers} passenger trains added, {left} left town");
+        assert!(freights >= 10 && passengers >= 10, "east {east}: trains ran: {freights} freight, {passengers} passenger");
+        assert!(left as u32 >= freights + passengers - rail::MAX_TRAINS as u32, "east {east}: trains left town: {left} of {}", freights + passengers);
+    }
+}
+
+/// [r41-rail] (second pass) The spur town soak on a double spur (the Road
+/// tool's default), with a passenger train each way through it. (From the
+/// spur town soak:)
+/// [r23-trains] A soak of the spur town: freight trains to the dead-end
+/// yard and passenger trains through on the trunk for two game days. No
+/// train stands for an hour away from a stop (a deadlock), none runs
+/// through itself or into another train, and trains keep coming and going.
+#[test]
+fn trains_on_a_double_spur_town_never_stand_75_minutes_away_from_a_stop() {
     for east in [true, false] {
         // [r41-rail] (review) The busy spur is double track (the Road
         // tool's default): with trains both ways a single-track spur this

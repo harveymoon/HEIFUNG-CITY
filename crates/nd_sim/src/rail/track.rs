@@ -97,6 +97,10 @@ pub const TRACK_BLEND: f32 = 40.0;
 /// track for its turnout (`SWITCH_LEAD`) and more.
 pub const FOUL_REACH: f32 = SWITCH_LEAD + 30.0;
 
+/// [r41-rail] (second pass) How far past where it is back on its own
+/// track a train coming out of a yard's loading track holds the line.
+pub const YARD_EXIT_REACH: f32 = 20.0;
+
 /// [r41-rail] How far a train's track lies off a double line's center:
 /// half the space between the tracks.
 pub const TRACK_OFFSET: f32 = crate::roads::TRACK_SPACING * 0.5;
@@ -116,6 +120,10 @@ pub struct RunningLine {
     /// it joins a double line from a branch: what it must hold before it
     /// goes (`RunningLine::claims`).
     pub fouls: Vec<(f32, f32)>,
+    /// [r41-rail] (second pass) Each yard's loading track it runs through:
+    /// the arcs of `poly` between its turnouts (where it stands), and the
+    /// track's points (no other train may be on them when it goes in).
+    pub yards: Vec<(f32, f32, Vec<Vec2>)>,
 }
 
 impl RunningLine {
@@ -149,25 +157,102 @@ pub fn leg_is_double(roads: &RoadNetwork, p: Vec2, q: Vec2) -> bool {
     roads.nearest_rail((p + q) * 0.5).is_some_and(|(sid, _, at)| at.distance((p + q) * 0.5) < 0.75 && roads.segment(sid).tracks() == 2)
 }
 
+/// [r41-rail] (second pass) Where a station's near track is bent out to
+/// make room for an island platform between the two tracks
+/// (`RailLink::island`): `a`..`b` along the line's center (the platform's
+/// length), `side` the unit way from the center to the bent track, which
+/// lies `shift` further out than its usual place there and eases back over
+/// [`TRACK_BLEND`] beyond each end. Trains on that track follow it
+/// (`running_line`) and the street mesh draws it (`RoadNetwork::rail_bends`,
+/// set by the world from the stations: one list for both).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrackBend {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub side: Vec2,
+    pub shift: f32,
+}
+
+/// [r41-rail] (second pass) How far the track `side` of a double line's
+/// center (a unit vector across the line) lies further out than its usual
+/// place at center point `p`: the bends there (`TrackBend`), 0 elsewhere.
+pub fn bend_shift(bends: &[TrackBend], p: Vec2, side: Vec2) -> f32 {
+    let mut out = 0.0f32;
+    for b in bends {
+        if b.side.dot(side) < 0.5 {
+            continue;
+        }
+        let len = b.a.distance(b.b);
+        if len < 0.01 {
+            continue;
+        }
+        let d = (b.b - b.a) / len;
+        let t = (p - b.a).dot(d);
+        let across = (p - b.a - d * t).length();
+        if across > 1.0 || t < -TRACK_BLEND || t > len + TRACK_BLEND {
+            continue;
+        }
+        let w = if t < 0.0 {
+            crate::geom::smoothstep(-TRACK_BLEND, 0.0, t)
+        } else if t > len {
+            1.0 - crate::geom::smoothstep(len, len + TRACK_BLEND, t)
+        } else {
+            1.0
+        };
+        out = out.max(b.shift * w);
+    }
+    out
+}
+
+/// [r41-rail] (second pass) A freight yard's own loading track beside a
+/// double line, for a train calling there (`RailLink::yard_siding`): its
+/// points from one end on the near track to the other. The train leaves
+/// the line onto it (crossing over first from the far track), stands under
+/// the crane on it, and comes back out: it holds the line only for the
+/// turnouts, and the loading track while it goes in (`RunningLine::yards`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct YardTrack {
+    pub points: Vec<Vec2>,
+    /// The center route's arc of the call (where the train stops).
+    pub at: f32,
+}
+
 /// [r41-rail] A train's running line (see [`RunningLine`]). `centre` is
-/// its route along the lines' centers (nodes, platform ends, shunts),
-/// `east` whether it runs through town the way `through` points (west to
-/// east), so its own track is the right of `through` (the left running
-/// the other way), the same before and after it reverses.
-pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &dyn Fn(Vec2) -> Vec2) -> RunningLine {
+/// its route along the lines' centers (nodes, platform ends, shunts). It
+/// keeps to the left-hand track of a double line for the way it runs, and
+/// to the same track when it reverses (left of the way it set off): every
+/// train each way has its own track, the same on every drawing of the line
+/// however it was drawn, so no train changes tracks where two drawings
+/// meet. (Before the second pass the side came from the drawing's own
+/// direction, and a train jumped tracks where two drawings met head to
+/// head.) Near tracks bent round an island platform (`roads.rail_bends`)
+/// are followed, and at a yard in `yards` the train runs through its
+/// loading track.
+pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], yards: &[YardTrack]) -> RunningLine {
     let n = centre.len();
     if n < 2 {
-        return RunningLine { poly: centre.to_vec(), map: (0..n).map(|_| (0.0, 0.0)).collect(), fouls: Vec::new() };
+        return RunningLine { poly: centre.to_vec(), map: (0..n).map(|_| (0.0, 0.0)).collect(), fouls: Vec::new(), yards: Vec::new() };
     }
     let double: Vec<bool> = centre.windows(2).map(|w| leg_is_double(roads, w[0], w[1])).collect();
-    let sign = if east { 1.0 } else { -1.0 };
-    // The right of the line's way through town on leg i (a unit normal).
-    let normal = |i: usize| {
-        let d = (centre[i + 1] - centre[i]).normalize_or_zero();
-        let d = if d.dot(through((centre[i] + centre[i + 1]) * 0.5)) >= 0.0 { d } else { -d };
-        Vec2::new(-d.y, d.x)
-    };
-    let own = |i: usize| if double[i] { normal(i) * sign * TRACK_OFFSET } else { Vec2::ZERO };
+    // The way each leg is run, and which side of it the train keeps: the
+    // left, swapped at every reversal (it stands on the same track).
+    let dir: Vec<Vec2> = centre.windows(2).map(|w| (w[1] - w[0]).normalize_or_zero()).collect();
+    let mut sign = vec![1.0f32; n - 1];
+    {
+        let (mut s, mut last) = (1.0f32, None::<Vec2>);
+        for i in 0..n - 1 {
+            if dir[i] != Vec2::ZERO {
+                if last.is_some_and(|d| d.dot(dir[i]) < -0.5) {
+                    s = -s;
+                }
+                last = Some(dir[i]);
+            }
+            sign[i] = s;
+        }
+    }
+    // The left of leg i's way (a unit normal).
+    let normal = |i: usize| Vec2::new(-dir[i].y, dir[i].x);
+    let own = |i: usize| if double[i] { normal(i) * sign[i] * TRACK_OFFSET } else { Vec2::ZERO };
     // A point of a double leg next to a single one (a branch's switch):
     // the near track, on the branch's side.
     let switch_side = |v: usize, dbl: usize, single_far: Vec2| {
@@ -178,6 +263,43 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
         } else {
             nrm * side.signum() * TRACK_OFFSET
         }
+    };
+    // Arcs of the center route at its points.
+    let mut arc = vec![0.0f32; n];
+    for i in 1..n {
+        arc[i] = arc[i - 1] + centre[i - 1].distance(centre[i]);
+    }
+    // [r41-rail] (second pass) Yards the train runs through: where the
+    // route passes the ends of each loading track (on the near track), in
+    // order along a double stretch with no reversal between. The train
+    // keeps to the near track from `TRACK_BLEND` before the first end to
+    // as far past the second (crossing over from the far track).
+    let folds = super::fold_points(centre);
+    let mut detours: Vec<(f32, f32, Vec<Vec2>, Vec2)> = Vec::new();
+    for y in yards {
+        if y.points.len() < 2 {
+            continue;
+        }
+        let (e0, e1) = (y.points[0], *y.points.last().expect("two points"));
+        let find = |e: Vec2| super::project_on_poly_within(centre, e, y.at - 400.0, y.at + 400.0).filter(|&(_, d)| d < TRACK_OFFSET + 1.0);
+        let (Some((c0, _)), Some((c1, _))) = (find(e0), find(e1)) else { continue };
+        let (c0, c1, pts) = if c0 <= c1 { (c0, c1, y.points.clone()) } else { (c1, c0, y.points.iter().rev().copied().collect()) };
+        let leg_at = |s: f32| (0..n - 1).find(|&i| arc[i + 1] >= s).unwrap_or(n - 2);
+        let ok = c1 - c0 > 5.0 && !folds.iter().any(|&f| f > c0 - TRACK_BLEND && f < c1 + TRACK_BLEND) && (leg_at(c0 - TRACK_BLEND)..=leg_at(c1 + TRACK_BLEND)).all(|i| double[i] || arc[i + 1] - arc[i] < 0.01);
+        if !ok {
+            continue;
+        }
+        // The side of the line the loading track is on.
+        let i0 = leg_at(c0);
+        let p0 = crate::geom::point_along(centre, c0).0;
+        let near = normal(i0) * normal(i0).dot(pts[0] - p0).signum();
+        detours.push((c0, c1, pts, near));
+    }
+    let near_weight = |s: f32| -> Option<(f32, Vec2)> {
+        detours.iter().find(|(c0, c1, _, _)| s > c0 - TRACK_BLEND && s < c1 + TRACK_BLEND).map(|(c0, c1, _, near)| {
+            let w = if s < *c0 { crate::geom::smoothstep(c0 - TRACK_BLEND, *c0, s) } else if s > *c1 { 1.0 - crate::geom::smoothstep(*c1, c1 + TRACK_BLEND, s) } else { 1.0 };
+            (w, *near)
+        })
     };
     // The offset at each end of each leg: (start, end).
     let mut ends: Vec<(Vec2, Vec2)> = Vec::with_capacity(n - 1);
@@ -206,27 +328,41 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
             joins.push(v);
         }
     }
-    // Arcs of the center route at its points.
-    let mut arc = vec![0.0f32; n];
-    for i in 1..n {
-        arc[i] = arc[i - 1] + centre[i - 1].distance(centre[i]);
-    }
-    // The offset at arc `s` on leg i (local t in meters).
-    let base = |i: usize, t: f32| -> Vec2 {
+    // The offset at arc `s` on leg i (local t in meters): its track, eased
+    // at the ends of the leg, bent out round an island platform, and on
+    // the near track by a yard it runs through.
+    let offset = |i: usize, t: f32| -> Vec2 {
         let len = arc[i + 1] - arc[i];
         let b = TRACK_BLEND.min(len * 0.5).max(1e-3);
         let m = own(i);
         let (a, e) = ends[i];
-        if t < b {
+        let mut o = if t < b {
             a.lerp(m, t / b)
         } else if t > len - b {
             m.lerp(e, (t - (len - b)) / b)
         } else {
             m
+        };
+        if let Some((w, near)) = near_weight(arc[i] + t).filter(|_| double[i]) {
+            o = o.lerp(near * TRACK_OFFSET, w);
         }
+        if double[i] && !roads.rail_bends.is_empty() && o.length() > 0.5 {
+            let p = centre[i].lerp(centre[i + 1], t / len.max(1e-6));
+            let side = o.normalize();
+            o += side * bend_shift(&roads.rail_bends, p, side);
+        }
+        o
     };
-    let offset = |i: usize, t: f32| -> Vec2 { base(i, t) };
-    // Sample each leg at every place its offset bends.
+    let bent = |i: usize| -> bool {
+        let (p, q) = (centre[i], centre[i + 1]);
+        let pad = TRACK_BLEND + 2.0;
+        roads.rail_bends.iter().any(|b| {
+            let (lo, hi) = (b.a.min(b.b) - Vec2::splat(pad), b.a.max(b.b) + Vec2::splat(pad));
+            p.max(q).cmpge(lo).all() && p.min(q).cmple(hi).all()
+        })
+    };
+    // Sample each leg at every place its offset bends (every few meters
+    // through a bend or by a yard).
     let mut out: Vec<(f32, Vec2, bool)> = Vec::new();
     for i in 0..n - 1 {
         let len = arc[i + 1] - arc[i];
@@ -235,11 +371,17 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
         }
         let b = TRACK_BLEND.min(len * 0.5);
         let mut ts = vec![0.0, b, len - b, len];
+        let dense = double[i] && (bent(i) || detours.iter().any(|(c0, c1, _, _)| arc[i + 1] > c0 - TRACK_BLEND && arc[i] < c1 + TRACK_BLEND));
+        if dense {
+            let k = (len / 4.0).ceil() as usize;
+            ts.extend((1..k).map(|j| len * j as f32 / k as f32));
+        }
         ts.sort_by(f32::total_cmp);
         ts.dedup_by(|a, b| (*a - *b).abs() < 0.05);
         for t in ts {
-            let p = centre[i].lerp(centre[i + 1], t / len) + offset(i, t);
-            let off_own = double[i] && offset(i, t).distance(own(i)) > 0.5;
+            let o = offset(i, t);
+            let p = centre[i].lerp(centre[i + 1], t / len) + o;
+            let off_own = double[i] && o.normalize_or_zero().dot(own(i).normalize_or_zero()) < 0.5;
             out.push((arc[i] + t, p, off_own));
         }
     }
@@ -247,7 +389,12 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
     let mut map: Vec<(f32, f32)> = Vec::with_capacity(out.len());
     let mut flags: Vec<bool> = Vec::with_capacity(out.len());
     let mut acc = 0.0f32;
-    for (s, p, f) in out {
+    // [r41-rail] (second pass) Through a yard's loading track instead of
+    // along the near track between its ends: the center arcs there map
+    // onto the loading track in proportion.
+    let mut yards_out: Vec<(f32, f32, Vec<Vec2>, f32, f32)> = Vec::new();
+    let mut k = 0;
+    let push = |poly: &mut Vec<Vec2>, map: &mut Vec<(f32, f32)>, flags: &mut Vec<bool>, acc: &mut f32, s: f32, p: Vec2, f: bool| {
         if let Some(&q) = poly.last() {
             let d = q.distance(p);
             if d < 0.02 {
@@ -255,16 +402,62 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
                 if let Some(last) = flags.last_mut() {
                     *last |= f;
                 }
-                continue;
+                return;
             }
-            acc += d;
+            *acc += d;
         }
         poly.push(p);
-        map.push((s, acc));
+        map.push((s, *acc));
         flags.push(f);
+    };
+    let mut done = vec![false; detours.len()];
+    while k < out.len() {
+        let (s, p, f) = out[k];
+        if let Some(j) = detours.iter().enumerate().position(|(j, (c0, c1, _, _))| !done[j] && s >= *c0 - 0.01 && s <= *c1 + 0.01) {
+            let (c0, c1, pts, _) = &detours[j];
+            done[j] = true;
+            push(&mut poly, &mut map, &mut flags, &mut acc, *c0, pts[0], false);
+            let start = acc;
+            let total = crate::geom::path_length(pts).max(1e-3);
+            let mut a2 = start;
+            for w in pts.windows(2) {
+                a2 += w[0].distance(w[1]);
+                push(&mut poly, &mut map, &mut flags, &mut acc, c0 + (c1 - c0) * ((a2 - start) / total), w[1], false);
+            }
+            let a2 = acc;
+            yards_out.push((start, a2, pts.clone(), *c0, *c1));
+            while k < out.len() && out[k].0 <= *c1 + 0.01 {
+                k += 1;
+            }
+            continue;
+        }
+        push(&mut poly, &mut map, &mut flags, &mut acc, s, p, f);
+        k += 1;
+    }
+    // [r41-rail] (second pass) A yard's loading track is the calling
+    // train's own while it stands there: what it holds is going in (the
+    // crossover and the turnout, and the loading track clear) and coming
+    // out, each on its own, not the line for the whole of its call. Its
+    // way out is held only a little past where it is back on its own track
+    // (a train waiting to go in from the other end stands clear of that).
+    let tmp = RunningLine { poly: Vec::new(), map: map.clone(), fouls: Vec::new(), yards: Vec::new() };
+    let mut yard_claims: Vec<(f32, f32)> = Vec::new();
+    let mut yards: Vec<(f32, f32, Vec<Vec2>)> = Vec::new();
+    for (start, end, pts, c0, c1) in yards_out {
+        let (zone_lo, zone_hi) = (tmp.remap(c0 - TRACK_BLEND), tmp.remap(c1 + TRACK_BLEND));
+        for (f, m) in flags.iter_mut().zip(&map) {
+            if m.1 >= zone_lo - 0.5 && m.1 <= zone_hi + 0.5 {
+                *f = false;
+            }
+        }
+        let turn = turnout_length(&pts);
+        let (inner_lo, inner_hi) = (start + turn, (end - turn).max(start + turn));
+        yard_claims.push((zone_lo - FOUL_REACH, inner_lo));
+        yard_claims.push((inner_hi, zone_hi + YARD_EXIT_REACH));
+        yards.push((inner_lo, inner_hi, pts));
     }
     // The stretches off its own track, a point either side.
-    let mut fouls: Vec<(f32, f32)> = Vec::new();
+    let mut fouls: Vec<(f32, f32)> = yard_claims;
     let mut i = 0;
     while i < flags.len() {
         if !flags[i] {
@@ -279,12 +472,32 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], east: bool, through: &
         let hi = map[i.min(flags.len() - 1)].1;
         fouls.push((lo - FOUL_REACH, hi + FOUL_REACH));
     }
-    let rl = RunningLine { poly, map, fouls: Vec::new() };
+    let rl = RunningLine { poly, map, fouls: Vec::new(), yards: Vec::new() };
     for v in joins {
         let s = rl.remap(arc[v]);
         fouls.push((s - FOUL_REACH, s + TRACK_BLEND + 10.0));
     }
-    RunningLine { fouls, ..rl }
+    RunningLine { fouls, yards, ..rl }
+}
+
+/// [r41-rail] (second pass) How far along a yard's loading track from each
+/// end it is still within a train's width of the line (its turnout).
+pub fn turnout_length(pts: &[Vec2]) -> f32 {
+    if pts.len() < 2 {
+        return 0.0;
+    }
+    let (a, b) = (pts[0], *pts.last().expect("two points"));
+    let d = (b - a).normalize_or_zero();
+    let mut s = 0.0f32;
+    for w in pts.windows(2) {
+        let p = w[1];
+        let across = ((p - a) - d * (p - a).dot(d)).length();
+        s += w[0].distance(w[1]);
+        if across > 3.5 {
+            return s;
+        }
+    }
+    s * 0.5
 }
 
 /// [r41-rail] Arc ranges merged where they overlap or nearly meet (within
@@ -351,20 +564,4 @@ pub fn onto_near_track(roads: &RoadNetwork, node: NodeId, pts: &[Vec2], leg: f32
         out.push(w[1] + shift * k);
     }
     out
-}
-
-/// [r41-rail] The way along the drawn line nearest `p` (within 40 m): the
-/// direction of its leg there, in the order the line was drawn.
-pub fn way_along(lines: &[Vec<Vec2>], p: Vec2) -> Option<Vec2> {
-    let mut best: Option<(f32, Vec2)> = None;
-    for l in lines {
-        for w in l.windows(2) {
-            let (_, q) = crate::roads::project_on_segment(p, w[0], w[1]);
-            let d = q.distance(p);
-            if d < 40.0 && best.is_none_or(|(b, _)| d < b) {
-                best = Some((d, (w[1] - w[0]).normalize_or_zero()));
-            }
-        }
-    }
-    best.map(|(_, v)| v)
 }
