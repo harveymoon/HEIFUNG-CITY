@@ -261,8 +261,27 @@ fn arch(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32, stone: [f3
         fc.bx(g, f, Stone, u, open_h * 0.5, 0.0, Vec3::new(pier, open_h, depth), stone);
         // Neon down the inner face of each pier.
         fc.bx(g, f, Glow, u - s * (pier * 0.5 + 0.04), open_h * 0.5, 0.0, Vec3::new(0.08, open_h, depth * 0.5), neon);
-        // A relief panel on each pier's road face.
-        fc.decal(g, f, Glow, u, open_h * 0.55, depth * 0.5 + 0.06, pier * 0.4, open_h * 0.4, mul(pal.lamp, 0.35));
+        // A relief panel on each pier's road face. [r41-civic] In bronze by
+        // day, framed and in a few raised figures (mid), washed in lamp light
+        // only after dark: it was a lit brown board all day.
+        let (pw, ph) = (pier * 0.4, open_h * 0.4);
+        fc.decal(g, f, Metal, u, open_h * 0.55, depth * 0.5 + 0.05, pw, ph, mul(pal.bronze, 0.75));
+        let from = g.get(Glow).colors.len();
+        fc.decal(g, f, Glow, u, open_h * 0.55, depth * 0.5 + 0.06, pw, ph, mul(pal.lamp, 0.35));
+        mark_glow(g, from, NIGHT_MARK);
+        g.lod(Lod::Mid, |g| {
+            for (dy, hh) in [(ph * 0.5, 0.18), (-ph * 0.5, 0.18)] {
+                fc.bx(g, f, Metal, u, open_h * 0.55 + dy, depth * 0.5 + 0.08, Vec3::new(pw + 0.3, hh, 0.12), mul(pal.bronze, 0.9));
+            }
+            for dx in [-0.5f32, 0.5] {
+                fc.bx(g, f, Metal, u + dx * pw, open_h * 0.55, depth * 0.5 + 0.08, Vec3::new(0.15, ph, 0.12), mul(pal.bronze, 0.9));
+            }
+            for k in 0..3 {
+                let x = u + (k as f32 - 1.0) * pw * 0.28;
+                let fh = ph * (0.45 + 0.1 * k as f32);
+                fc.bx(g, f, Metal, x, open_h * 0.55 - ph * 0.5 + 0.2 + fh * 0.5, depth * 0.5 + 0.1, Vec3::new(pw * 0.14, fh, 0.1), mul(pal.bronze, 1.05));
+            }
+        });
     }
     // The attic over the opening, its soffit lit, an inscription across it.
     fc.bx(g, f, Stone, 0.0, (open_h + h) * 0.5, 0.0, Vec3::new(w, h - open_h, depth), mul(stone, 1.05));

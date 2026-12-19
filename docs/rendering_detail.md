@@ -1318,3 +1318,10 @@ dark; never a window light). No new library prop.
   beams every 3 m with king posts, a ridge beam and purlins. The aquarium's
   wave roof is in standing seams and the observatory's flat roof round the
   drums in membrane sheets.
+- The dispatch center's ops-room ribbons light bay by bay (screens brighter
+  or dimmer by hash; one even blue band read as a painted stripe), with
+  steel mullions and a transom from a few blocks (they were near only). The
+  Central Station's three doorways are glass in steel frames and transoms
+  by day, the hall's warm light behind them only after dark (they were tan
+  boards). The landmark arch's relief panels are framed bronze with raised
+  figures (mid), washed in lamp light only after dark.

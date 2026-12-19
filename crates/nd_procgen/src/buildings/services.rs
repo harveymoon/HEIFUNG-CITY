@@ -670,16 +670,27 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for k in 0..floors {
                 let y = k as f32 * fh + fh * 0.55;
                 let (w, bh) = (face.len - 1.2, fh * 0.35);
-                face.decal(g, f, Glow, 0.0, y, 0.06, w, bh, mul([0.3, 0.9, 1.6], 0.35 + 0.3 * c.lit_chance()));
+                // [r41-civic] Lit bay by bay, the screens behind each pane
+                // brighter or dimmer by hash (one even blue band read as a
+                // painted stripe), the bays' steel mullions from a few
+                // blocks (they were near only, and thin).
+                let n = (w / 1.5).round().max(1.0) as i32;
+                let base = 0.35 + 0.3 * c.lit_chance();
+                for j in 0..n {
+                    let t = -w * 0.5 + (j as f32 + 0.5) * w / n as f32;
+                    let v = 0.55 + kit::h01(c, 0xD3A ^ ((i as u64) << 12) ^ ((k as u64) << 6) ^ j as u64) * 0.75;
+                    let tint = mix([0.3, 0.9, 1.6], [0.5, 0.75, 1.3], kit::h01(c, 0xD3B ^ ((i as u64) << 12) ^ ((k as u64) << 6) ^ j as u64));
+                    face.decal(g, f, Glow, t, y, 0.06, w / n as f32, bh, mul(tint, base * v));
+                }
                 if c.reach_out(&face) > -0.25 {
                     // [r41-civic] The ribbon's reveal 19 cm deep, from a few
                     // blocks (it was near only).
                     g.lod(Lod::Mid, |g| face.reveal(g, c, 0.0, y, w, bh, 0.1, kit::DEEP_REVEAL, mul(wall, 0.85)));
-                    g.lod(Lod::Near, |g| {
-                        let n = (w / 1.5).round().max(1.0) as i32;
+                    g.lod(Lod::Mid, |g| {
                         for j in 1..n {
-                            face.decal(g, f, Matte, -w * 0.5 + j as f32 * w / n as f32, y, 0.081, 0.06, bh, mul(c.palette.steel, 0.35));
+                            face.bx(g, f, Metal, -w * 0.5 + j as f32 * w / n as f32, y, 0.09, Vec3::new(0.1, bh, 0.06), mul(c.palette.steel, 0.35));
                         }
+                        face.bx(g, f, Metal, 0.0, y + bh * 0.18, 0.09, Vec3::new(w, 0.06, 0.05), mul(c.palette.steel, 0.35));
                     });
                     g.lod(Lod::Mid, |g| face.bx(g, f, Concrete, 0.0, y - bh * 0.5 - 0.08 + 0.03, 0.079, Vec3::new(w + 0.254, 0.07, 0.182), mix(wall, SILL_STONE, 0.5)));
                 }

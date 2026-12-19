@@ -543,10 +543,27 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let pf = c.front_face(&pav);
     // Three tall arched doorways, lit from inside.
+    // [r41-civic] Glazed by day in steel frames and transoms (mid), the
+    // hall's light behind them only after dark: by day they were three tan
+    // boards under the name.
     for k in [-1.0f32, 0.0, 1.0] {
         let t = k * pf.len * 0.28;
-        pf.bx(g, f, Glow, t, wall * 0.42, 0.05, Vec3::new(pf.len * 0.18, wall * 0.8, 0.1), mul(pal.window_warm, 0.75));
+        let (dw, dh) = (pf.len * 0.18, wall * 0.8);
+        pf.bx(g, f, Glass, t, wall * 0.42, 0.03, Vec3::new(dw, dh, 0.06), pal.glass_dark);
+        let from = g.get(Glow).colors.len();
+        pf.bx(g, f, Glow, t, wall * 0.42, 0.05, Vec3::new(dw, dh, 0.1), mul(pal.window_warm, 0.75));
+        mark_glow(g, from, NIGHT_MARK);
         pf.bx(g, f, Stone, t, wall * 0.84, 0.15, Vec3::new(pf.len * 0.2, 0.6, 0.3), mul(stone, 0.8));
+        g.lod(Lod::Mid, |g| {
+            let steel = mul(pal.steel, 0.5);
+            let n = (dw / 1.2).round().max(2.0) as i32;
+            for j in 0..=n {
+                pf.bx(g, f, Metal, t - dw * 0.5 + dw * j as f32 / n as f32, wall * 0.42, 0.12, Vec3::new(0.12, dh, 0.08), steel);
+            }
+            for y in [wall * 0.02 + 2.6, wall * 0.02 + 2.65 + (dh - 2.6) * 0.5] {
+                pf.bx(g, f, Metal, t, y, 0.12, Vec3::new(dw, 0.1, 0.08), steel);
+            }
+        });
     }
     canopy(g, c, &pf, 0.0, 4.2, pf.len * 0.9, 3.5, mul(pal.steel, 0.9));
     let clock_r = (pav_w * 0.16).clamp(1.2, 3.4);
