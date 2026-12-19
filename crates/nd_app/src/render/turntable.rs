@@ -62,8 +62,9 @@ pub struct Turntable {
     /// Distance as a share of the framing distance (1 frames it).
     pub zoom: f32,
     /// [r41-civic] A pedestrian's eye: the camera this high over the floor
-    /// (meters) at the orbit's distance and yaw, looking up at the
-    /// building's middle (pitch unused); `None` orbits as usual.
+    /// (meters) at the orbit's distance and yaw, tilted up as far as the
+    /// building's near foot stays in the picture (pitch unused); `None`
+    /// orbits as usual.
     pub eye_height: Option<f32>,
     pub auto_rotate: bool,
     /// Night lighting (moonlight, glow at full); day otherwise.
@@ -283,11 +284,20 @@ fn run_turntable(
     let dist = frame * tt.zoom;
     let dir = Vec3::new(tt.yaw.sin() * tt.pitch.cos(), tt.pitch.sin(), tt.yaw.cos() * tt.pitch.cos());
     let mut eye = stage.centre + dir * dist;
+    let mut look = stage.centre;
     if let Some(h) = tt.eye_height {
+        // Standing on the floor at the orbit's distance, tilted up just so
+        // far that the building's near foot stays in the bottom of the
+        // picture (no higher than its middle): close up the ground floor
+        // fills the frame, from across the street the whole front shows.
         let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
         eye = Vec3::new(stage.centre.x, STAGE.y + h, stage.centre.z) + flat * dist;
+        let foot = (dist - stage.half_flat * 0.7).max(1.0);
+        let tilt = (FOV * 0.5 * 0.85 - (h / foot).atan()).max(0.0);
+        let rise = (dist * tilt.tan()).min((stage.centre.y - eye.y).max(0.0));
+        look = Vec3::new(stage.centre.x, eye.y + rise, stage.centre.z);
     }
-    commands.entity(stage.camera).insert(Transform::from_translation(eye).looking_at(stage.centre, Vec3::Y));
+    commands.entity(stage.camera).insert(Transform::from_translation(eye).looking_at(look, Vec3::Y));
     // The lights turn with the camera: the key from the front left and
     // above, a soft fill from the right, a rim from behind.
     let rot = Quat::from_rotation_y(tt.yaw);
