@@ -14,12 +14,12 @@ use glam::{Vec2, Vec3};
 use rand::Rng;
 
 /// [freight] Width of one turbine bay along a hydro hall or tidal house,
-/// metres: a bigger station is more bays side by side, never a stretched
+/// meter: a bigger station is more bays side by side, never a stretched
 /// hall (`PowerPlantKind::turbine_bays`).
 pub const HYDRO_BAY: f32 = 8.0;
 pub const TIDAL_BAY: f32 = 7.0;
 
-/// [freight] Gap between two rows of bays, metres.
+/// [freight] Gap between two rows of bays, meter.
 pub const ROW_GAP: f32 = 3.0;
 
 /// [freight] A station's turbine bays in rows, from the water's edge
@@ -479,7 +479,7 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // the seaward rail stays 3 m in from the quay edge, under the boom's
     // hinge (`nd_sim::ports::CRANE_HINGE`), and the landside rail moves
     // back. They were 12 m apart. The gauge is the narrowest in that range
-    // (in quarter metres) whose landside legs stand clear of the stacks.
+    // (in quarter meters) whose landside legs stand clear of the stacks.
     let cu = lo.x + w * 0.62;
     let sea_rail = hi.y - 3.0;
     let leg_clear = |y: f32| stacks.iter().all(|s| [cu - 8.0, cu + 8.0].iter().all(|x| (s.x - x).abs() > 6.4 + 0.8 || (s.y - y).abs() > 1.4 + 0.8));
@@ -598,7 +598,7 @@ pub fn quay_road(c: &Ctx, lo: Vec2, hi: Vec2) -> [Vec2; 5] {
     [Vec2::new(x_in, lo.y + 0.5), Vec2::new(x_in, y_q), Vec2::new(lo.x + w * 0.62, y_q), Vec2::new(x_out, y_q), Vec2::new(x_out, lo.y + 0.5)]
 }
 
-/// [r19-port2] Paint the truck road (edge lines, a dashed centre on the
+/// [r19-port2] Paint the truck road (edge lines, a dashed center on the
 /// quay, arrows the way it runs) and hand its points to the renderer as
 /// marker slots of tier [`QUAY_TIER`], in order, so the lorries drive it.
 fn paint_quay_road(g: &mut Geometry, c: &Ctx, path: &[Vec2; 5]) {
@@ -649,7 +649,7 @@ fn paint_quay_road(g: &mut Geometry, c: &Ctx, path: &[Vec2; 5]) {
 /// [r25-flags] The ferry hall's vaulted roof: panels along its arc, how far
 /// the arc rises over its springing, the springing over the walls' heads
 /// (the ring beam's depth), the shell's thickness and its eave past the
-/// walls, metres.
+/// walls, meter.
 pub const FERRY_ROOF_PANELS: usize = 12;
 pub const FERRY_ROOF_RISE: f32 = 1.6;
 pub const FERRY_ROOF_SPRING: f32 = 0.45;
@@ -679,7 +679,7 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // A shallow vaulted roof.
     // [r25-flags] (PT30-4, Harvey: "floating panes on the roof of this
     // building") It was six flat strips, each at its own height on the
-    // arc with up to a metre of air between one and the next and nothing
+    // arc with up to a meter of air between one and the next and nothing
     // under them. Now one shell: sloped panels edge to edge along the arc
     // with an eave past the walls, a ring beam on the walls' heads under
     // it, and the two gable ends glazed up to the arc.

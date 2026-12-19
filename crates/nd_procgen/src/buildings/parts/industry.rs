@@ -71,7 +71,7 @@ pub fn dock_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32,
     let k = (t * 10.0).round() as i64 as u64;
     // A replaced leaf: galvanized, or a different paint, faded.
     let odd = h01(c, salt, k) < 0.15;
-    let leaf = if odd { mix(GALVANIZED, color, 0.25) } else { mul(color, 0.92 + 0.16 * h01(c, salt, k + 1)) };
+    let leaf = if odd { mix(GALVANIZED, color, 0.25) } else { mul(color, 0.92 + 0.16 * h01(c, salt, k.wrapping_add(1))) };
     face.decal(g, f, Metal, t, y0 + h * 0.5, 0.05, w, h, leaf);
     // The lamp over the door (glow, always).
     face.bx(g, f, Glow, t, y0 + h + 0.62, 0.25, Vec3::new(0.5, 0.16, 0.3), c.palette.street_lamp);
@@ -128,8 +128,8 @@ pub fn dock_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32,
                 let p = face.at(t + s * (w * 0.5 + 0.15), reach * 0.5 + 0.3);
                 f.flat(g, Matte, p.x, 0.047, p.y, 0.12, reach, face.yaw(), SAFETY_YELLOW);
             }
-            let p = face.at(t + (h01(c, salt, k + 2) - 0.5) * w * 0.5, reach * 0.62);
-            oil_stain(g, c, p, 0.7 + 0.9 * h01(c, salt, k + 3), 0.041, salt ^ k);
+            let p = face.at(t + (h01(c, salt, k.wrapping_add(2)) - 0.5) * w * 0.5, reach * 0.62);
+            oil_stain(g, c, p, 0.7 + 0.9 * h01(c, salt, k.wrapping_add(3)), 0.041, salt ^ k);
         }
     }
 }
@@ -236,10 +236,10 @@ pub fn cladding(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f32, s: Sur
     // paint, from the foot up part of the height.
     let n = 1 + (h01(c, salt, k0) * 2.99 * (0.4 + c.wear)) as i32;
     for i in 0..n {
-        let r = h01(c, salt, k0 + 10 + i as u64);
-        let sw = 1.05 * (1.0 + (h01(c, salt, k0 + 20 + i as u64) * 2.5).floor());
+        let r = h01(c, salt, k0.wrapping_add(10 + i as u64));
+        let sw = 1.05 * (1.0 + (h01(c, salt, k0.wrapping_add(20 + i as u64)) * 2.5).floor());
         let t = (r - 0.5) * (face.len - sw - 0.4);
-        let sh = h * (0.35 + 0.6 * h01(c, salt, k0 + 30 + i as u64));
+        let sh = h * (0.35 + 0.6 * h01(c, salt, k0.wrapping_add(30 + i as u64)));
         let col = match i % 3 {
             0 => mix(GALVANIZED, color, 0.3),
             1 => mul(color, 1.18),
@@ -287,11 +287,11 @@ pub fn streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, n: i32, s: Su
     let along = f.dir3(face.tangent);
     let head = if rusty { mix(c.palette.rust_stain, mul(color, 0.5), 0.35) } else { mul(color, 0.6) };
     for i in 0..n.min(24) {
-        let a = h01(c, salt, k0 + 3 * i as u64);
-        let b = h01(c, salt, k0 + 3 * i as u64 + 1);
+        let a = h01(c, salt, k0.wrapping_add(3 * i as u64));
+        let b = h01(c, salt, k0.wrapping_add(3 * i as u64 + 1));
         let t = (a - 0.5) * (face.len - 0.8);
         let w = 0.18 + 0.9 * b;
-        let len = (1.2 + 3.5 * h01(c, salt, k0 + 3 * i as u64 + 2)).min(y_top - 0.3);
+        let len = (1.2 + 3.5 * h01(c, salt, k0.wrapping_add(3 * i as u64 + 2))).min(y_top - 0.3);
         // Close to the wall (2.1 / 2.9 mm), under the laps (3.9 / 4.7 mm),
         // sheets, bands, sills and plates the styles put farther out.
         let p = face.at(t, 0.0021 + 0.0008 * (i % 2) as f32);
@@ -662,6 +662,21 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
     // The ring foundation, a hand's width proud of the shell.
     g.part(Concrete).cylinder_capped(w, r + 0.35, r + 0.35, 0.0, 0.22, 14, false, true, rgba(c.palette.concrete(0)));
     tank_dress_runs(g, c, p, r, h, s, color, salt ^ k);
+    // [r41-industry] The roof, which tells a tank from a few blocks: most
+    // carry a low cone roof in the shell's paint over the dark rim (base,
+    // silhouette); the rest are floating-roof tanks, open at the top, with
+    // a product band painted around the shell under the rim (base).
+    if h01(c, salt ^ k, 7) < 0.6 {
+        let a = MeshData::ngon(w, r * 0.99, 14, 0.0, h + 0.95);
+        let b = MeshData::ngon(w, r * 0.1, 14, 0.0, h + 1.0 + r * 0.2);
+        g.part(s).frustum_capped(&a, &b, false, true, rgba(mul(color, 0.93)));
+        // The roof's center vent.
+        g.part(Metal).cylinder_capped(w, r * 0.1, r * 0.1, h + 1.0 + r * 0.2, h + 1.5 + r * 0.2, 8, false, true, rgba(mul(color, 0.7)));
+    } else {
+        let band = [[0.12, 0.32, 0.2], [0.62, 0.12, 0.08], [0.1, 0.22, 0.45], [0.78, 0.6, 0.08]];
+        let col = band[((h01(c, salt ^ k, 8) * 4.0) as usize).min(3)];
+        g.part(Matte).cylinder_capped(w, r + 0.03, r + 0.03, h - 2.3, h - 1.3, 14, false, false, rgba(mix(col, color, 0.15 * c.wear)));
+    }
     g.lod(Lod::Mid, |g| {
         // The wind girder under the top.
         g.part(Matte).cylinder_capped(w, r + 0.14, r + 0.14, h - 0.9, h - 0.76, 14, false, false, rgba(mul(color, 0.7)));
@@ -746,15 +761,15 @@ pub fn tank_dress_runs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Su
     let k = 0u64;
     let runs = 3 + (h01(c, salt, k) * 5.0) as i32;
     for i in 0..runs {
-        let a = h01(c, salt, k + 1 + i as u64) * std::f32::consts::TAU;
+        let a = h01(c, salt, k.wrapping_add(1 + i as u64)) * std::f32::consts::TAU;
         let d = Vec2::new(a.cos(), a.sin());
         let dw = f.dir3(d);
         let along = f.dir3(Vec2::new(-d.y, d.x));
-        let len = (h * (0.25 + 0.5 * h01(c, salt, k + 20 + i as u64))).min(h - 0.2);
+        let len = (h * (0.25 + 0.5 * h01(c, salt, k.wrapping_add(20 + i as u64)))).min(h - 0.2);
         let q = p + d * (r + 0.012 + 0.002 * (i % 5) as f32);
         let center = f.at2(q, h - len * 0.5);
         let head = mix(c.palette.rust_stain, mul(color, 0.55), if s == Rust { 0.5 } else { 0.2 });
-        super::plant::streak_decal(g.part(s), center, along, 0.22 + 0.25 * h01(c, salt, k + 40 + i as u64), len, dw, head, color);
+        super::plant::streak_decal(g.part(s), center, along, 0.22 + 0.25 * h01(c, salt, k.wrapping_add(40 + i as u64)), len, dw, head, color);
     }
 }
 
@@ -784,20 +799,19 @@ pub fn drums(g: &mut Geometry, c: &Ctx, p: Vec2, n: i32, salt: u64) {
 }
 
 /// [r41-industry] An eaves gutter along `face` at height `y` (the roof
-/// edge), a downpipe at each end to the ground with a shoe (Mid), the
-/// brackets (Near). The gutter stands just off the wall.
+/// edge): the kit's gutter (`kit::gutter_box`, Mid), recorded in
+/// `Geometry::gutters` so `footing`'s downpipes plan the pipes down the
+/// wall under it (swan necks, brackets and shoes, as every family's); the
+/// hangers (Near). The gutter stands just off the wall.
 pub fn eaves_gutter(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, color: [f32; 3]) {
     if face.len < 2.0 || y < 1.5 || c.reach_out(face) < 0.15 {
         return;
     }
     let f = &c.frame;
+    let o3 = f.dir3(face.out);
     g.lod(Lod::Mid, |g| {
-        face.bx(g, f, Metal, 0.0, y - 0.07, 0.11, Vec3::new(face.len, 0.13, 0.15), color);
-        for s in [-1.0f32, 1.0] {
-            let t = s * (face.len * 0.5 - 0.25);
-            face.bx(g, f, Metal, t, (y - 0.1) * 0.5, 0.09, Vec3::new(0.09, y - 0.1, 0.09), color);
-            face.bx(g, f, Metal, t, 0.12, 0.17, Vec3::new(0.11, 0.1, 0.2), color);
-        }
+        let p = |u: f32, yy: f32, d: f32| f.at2(face.a + face.tangent * u + face.out * d, yy);
+        crate::buildings::kit::gutter_box(g, &p, o3, 0.0, face.len, 0.03, 0.18, y - 0.14, y - 0.01, color);
     });
     g.lod(Lod::Near, |g| {
         let n = ((face.len / 1.2) as i32).min(40);
@@ -833,4 +847,71 @@ pub fn transformer(g: &mut Geometry, c: &Ctx, p: Vec2, color: [f32; 3], salt: u6
             g.part(Matte).cylinder_capped(w, 0.2, 0.2, y, y + 0.06, 8, true, true, rgba([0.52, 0.32, 0.2]));
         }
     });
+}
+
+/// Windsock orange.
+pub const WINDSOCK: [f32; 3] = [0.95, 0.35, 0.05];
+
+/// A windsock on a mast at lot-local `p`, standing on `y`, `h` tall, the
+/// sock `len` long streaming toward +u: the mast and its red obstruction
+/// light at the top in the base mesh (the light must never hang in the
+/// air), the sock in `Lod::Mid`.
+#[allow(clippy::too_many_arguments)]
+pub fn windsock(g: &mut Geometry, f: &Frame, pal: &Palette, p: Vec2, y: f32, h: f32, len: f32, mast: [f32; 3]) {
+    f.bx(g, Metal, p.x, y + h * 0.5, p.y, Vec3::new(0.08, h, 0.08), mast);
+    aviation_light_local(g, f, pal, p.x, y + h + 0.1, p.y, 0.14);
+    g.lod(Lod::Mid, |g| {
+        f.bx(g, Tarp, p.x + len * 0.5 + 0.05, y + h - 0.25, p.y, Vec3::new(len, 0.3, 0.3), WINDSOCK);
+    });
+}
+
+/// [r41-industry] A works building that reads as built, not as a box,
+/// from a few blocks: `poly` raised `floors` storeys of `fh` in `wall`
+/// (its course lines, panels or boards and patches, `wall_dress`), a
+/// parapet with its coping, rows of deep windows (`window_grid`, Mid
+/// reveals and sills) on the long faces, a steel door on the face that
+/// looks at the road, wall services on the end beside it, rain runs (on a
+/// worn wall) and the roof kit on a big enough roof. The
+/// pump houses, control rooms, site offices, inverter and switch houses of
+/// the yards and plants. Returns the roof height. `salt` keys its picks.
+#[allow(clippy::too_many_arguments)]
+pub fn works_hut(g: &mut Geometry, c: &Ctx, poly: &[Vec2], floors: i32, fh: f32, wall: WallMat, color: [f32; 3], look: &WinLook, salt: u64) -> f32 {
+    let f = &c.frame;
+    let floors = floors.max(1);
+    let h = floors as f32 * fh + 0.4;
+    if poly.len() < 3 {
+        return 0.0;
+    }
+    extrude(g, f, wall.surface(), poly, 0.0, h, color);
+    parapet(g, c, poly, h, 0.45, 0.18, wall.surface(), mul(color, 0.9));
+    dress_block(g, c, poly, 0.0, h, fh, wall, color, salt);
+    let faces = c.faces(poly);
+    let fi = c.front_face_index(poly).unwrap_or(0);
+    let front = faces[fi];
+    // The door: on the front's right end when it is long enough, else the
+    // middle of the front and no windows there.
+    let door_t = if front.len > 6.0 { front.len * 0.5 - 1.4 } else { 0.0 };
+    for (i, face) in faces.iter().enumerate() {
+        if face.len < 2.6 {
+            continue;
+        }
+        if i == fi {
+            // Windows on the part of the front the door leaves free.
+            let free = if front.len > 6.0 { front.len - 2.8 } else { 0.0 };
+            if free > 2.4 {
+                let sub = Face::new(face.a, face.a + face.tangent * free, face.out);
+                window_grid(g, c, &sub, 0.0, floors, fh, 2.6, 1.3, 1.35, 0.95, look, 0.0, salt ^ 0x51);
+            }
+        } else if face.len > 4.0 && (i + fi) % 2 == 0 {
+            window_grid(g, c, face, 0.0, floors, fh, 3.0, 1.3, 1.35, 0.95, look, 0.04 * c.wear, salt ^ (0x52 + i as u64));
+        }
+    }
+    service_door(g, c, &front, door_t, mul(color, 0.6), salt ^ 0x53);
+    // The meter cabinet and conduit on the windowless end next to the front.
+    let end = faces[(fi + 1) % faces.len()];
+    if end.len > 2.6 {
+        wall_services(g, c, &end, 0.0, h - 0.3, salt ^ 0x54);
+    }
+    flat_roof_kit(g, c, poly, h, salt ^ 0x56);
+    h
 }

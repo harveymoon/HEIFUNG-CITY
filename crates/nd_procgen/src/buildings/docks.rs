@@ -22,7 +22,7 @@ fn boat_on_land(g: &mut Geometry, c: &Ctx, kind: ShipKind, p: Vec2, y: f32, yaw:
     let f = &c.frame;
     let mesh = boat_mesh(kind, c.palette);
     let w = f.to_world(p.x, p.y);
-    // The keel sits about a metre under the waterline.
+    // The keel sits about a meter under the waterline.
     g.part(Panel).append_transformed(&mesh, Vec3::new(w.x, y + 1.0, w.y), f.yaw() + yaw);
 }
 

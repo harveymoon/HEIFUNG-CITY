@@ -11,7 +11,7 @@
 //!   block with its anchor stools, or on a steel grillage where it stands
 //!   on a structure (a core, a slab);
 //! - **ties** to the building where the mast is taller than it may stand
-//!   free: a collar round the mast and struts to the frame;
+//!   free: a collar around the mast and struts to the frame;
 //! - the **climbing frame** under the head, with its platform: the mast
 //!   gains a section as the building gains floors (the callers give the
 //!   mast's height from the height built);
@@ -62,7 +62,7 @@ pub enum CraneLoad {
     Skip,
 }
 
-/// A tower crane's sizes and colours.
+/// A tower crane's sizes and colors.
 #[derive(Clone, Debug)]
 pub struct TowerCrane {
     /// Height of the mast's foot (0 on the ground; a crane riding a core
@@ -236,7 +236,7 @@ impl TowerCrane {
                 g.part(Metal).boxed(Vec3::new(-0.2, y, 0.0), Vec3::new(MAST_W - 0.75, 0.05, MAST_W - 0.2), 0.0, steel);
             }
         });
-        // Ties: a collar round the mast and three struts to the frame.
+        // Ties: a collar around the mast and three struts to the frame.
         for (y, to) in &self.ties {
             let len = to.length();
             if len < 0.5 || *y <= foot + 1.0 || *y >= y1 - 3.0 {
@@ -257,7 +257,7 @@ impl TowerCrane {
             g.part(Metal).boxed(v3(wall - d * 0.06, *y), Vec3::new(0.12, 0.5, 3.6), d.y.atan2(d.x), steel);
         }
         // The climbing frame under the head: a cage a section and a half
-        // tall round the mast, its working platform with a guard rail.
+        // tall around the mast, its working platform with a guard rail.
         let (c0, c1) = ((y1 - MAST_SECTION * 1.5).max(foot + 0.5), y1 - 0.25);
         let cw = hw + 0.42;
         let cage = [Vec2::new(-cw, -cw), Vec2::new(cw, -cw), Vec2::new(cw, cw), Vec2::new(-cw, cw)];

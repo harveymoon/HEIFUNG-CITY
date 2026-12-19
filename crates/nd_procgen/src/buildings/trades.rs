@@ -22,7 +22,7 @@ use std::f32::consts::FRAC_PI_2;
 
 /// Garage bays with roll-up doors along the back of a concrete apron, one
 /// with a car up on a lift, an office with the sign, tyre stacks, cars
-/// waiting. Cheap ones are brick with wrecks about; dear ones clad and
+/// waiting. Cheap ones are brick with wrecks about; expensive ones clad and
 /// tidy with a pylon sign.
 pub fn mechanic(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
@@ -78,7 +78,7 @@ pub fn mechanic(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             streaks(g, c, face, h, 3 + t as i32, wall_s, wall, t == 0, 0x3EC8 + i as u64);
         }
         eaves_gutter(g, c, &bays.front(), h, mul(pal.steel, 0.6));
-        // A stripe of the shop's colour along the fascia.
+        // A stripe of the shop's color along the fascia.
         let front = bays.front();
         front.decal(g, f, Matte, 0.0, h - 0.6, 0.02, bays.w(), 0.18, mul(accent, 0.5));
         let inner_back = Face::new(Vec2::new(bays.u0, r.v1 - 0.31), Vec2::new(bays.u1, r.v1 - 0.31), Vec2::new(0.0, -1.0));
@@ -173,7 +173,7 @@ pub fn mechanic(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     } else {
-        // Pylon sign at the kerb.
+        // Pylon sign at the curb.
         let p = front.at(-front.len * 0.42, -0.8);
         if c.inside_local(p) {
             let ph = [0.0, 4.5, 7.0][t];
@@ -201,9 +201,9 @@ const NEW_CAR_PAINT: [[f32; 3]; 9] = [
 ];
 
 /// A forecourt full of rows of the same new car in the same paint (one
-/// model and colour per dealer, from the seed), a glass showroom behind,
+/// model and color per dealer, from the seed), a glass showroom behind,
 /// flags and bunting. Cheap dealers trade from a cabin under strings of
-/// pennants; dear ones have a tall glass hall, flagpoles and a turntable.
+/// pennants; expensive ones have a tall glass hall, flagpoles and a turntable.
 pub fn car_dealer(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -263,7 +263,9 @@ pub fn car_dealer(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // [r41-industry] The brand portal: a tall clad blade at the
             // entrance end, panel joints on the solid back and flanks, a
             // reception canopy, the roof's coping.
-            let portal = R::new(r.u1 - 2.6, r.u1, r.v0 - 0.4, r.v0 + 2.2);
+            // Proud of the glass box's end (and of the roof plate's 0.3 m lip) so
+            // no face is shared with the glass.
+            let portal = R::new(r.u1 - 2.6, r.u1 + 0.32, r.v0 - 0.4, r.v0 + 2.2);
             if poly_inside(c, &portal.poly()) {
                 let ph = sh + 1.6;
                 let pcol = mix(brand, [0.12, 0.13, 0.15], 0.35);
@@ -417,7 +419,7 @@ pub fn bike_shop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             fr.decal(g, f, Matte, -r.w() * 0.5 + 1.6 + k as f32 * 1.2, 2.0, 0.08, 0.6, 0.6, DARK);
         }
         fr.decal(g, f, Matte, r.w() * 0.5 - 0.7, 1.1, 0.05, 1.0, 2.2, mul(accent, 0.5));
-        // Fascia in the shop's colour with the name, an awning.
+        // Fascia in the shop's color with the name, an awning.
         fr.bx(g, f, Matte, 0.0, 3.0, 0.12, Vec3::new(r.w(), 0.6, 0.2), mul(accent, 0.7 - 0.3 * c.wear));
         sign_board(g, c, rng, &fr, 0.0, 3.0, (r.w() * 0.6).min(6.0), 0.4);
         if t > 0 {
@@ -499,7 +501,7 @@ pub fn bike_shop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
 /// An open-sided hall over rows of stalls with awnings, ice trays of fish,
 /// crates stacked about, lamps hung from the roof. Tarps over poles when
-/// cheap, a steel shed roof in the middle, a glazed vault when dear.
+/// cheap, a steel shed roof in the middle, a glazed vault when expensive.
 pub fn fish_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -516,7 +518,7 @@ pub fn fish_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         return;
     };
-    // Columns round the edge.
+    // Columns around the edge.
     let col = if t == 0 { mul(pal.wood, 0.8) } else { mul(pal.steel, 0.9) };
     let nu = ((r.w() / 5.0).ceil() as i32).max(1);
     let nv = ((r.d() / 5.0).ceil() as i32).max(1);
@@ -630,7 +632,7 @@ pub fn fish_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// A restaurant with a timber deck out front: tables under umbrellas,
 /// string lights between posts, warm windows and a glowing fish sign. A
 /// weathered clapboard shack when cheap, white render in the middle, glass
-/// and a rooftop terrace when dear.
+/// and a rooftop terrace when expensive.
 pub fn seafood_restaurant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -658,7 +660,7 @@ pub fn seafood_restaurant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let fr = r.front();
         // [r41-industry] Weatherboard on the shack, render on the middle
-        // one, panels on the dear one; windows set in, a recessed door
+        // one, panels on the expensive one; windows set in, a recessed door
         // with its step, gutters, the kitchen's extract duct up the back.
         let (mat, look) = match t {
             0 => (WallMat::Clapboard, WinLook::render([0.9, 0.9, 0.86], wall)),
@@ -817,7 +819,7 @@ pub fn golf_range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         f.bx(g, Metal, r.c().x, h + 0.15, r.c().y, Vec3::new(r.w() + 0.4, 0.3, r.d() + 0.6), mul(pal.steel, 0.6));
         g.lod(Lod::Mid, |g| {
-            // A fascia band round the roof plate's edge, a shade darker.
+            // A fascia band around the roof plate's edge, a shade darker.
             f.bx(g, Metal, r.c().x, h + 0.42, r.v0 - 0.27, Vec3::new(r.w() + 0.44, 0.24, 0.1), mul(pal.steel, 0.45));
         });
         if t == 2 {
@@ -873,7 +875,7 @@ pub fn golf_range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             yards += 50;
             v += 22.0;
         }
-        // Net poles round the sides and the back, nets strung between.
+        // Net poles around the sides and the back, nets strung between.
         let ph = [12.0, 18.0, 24.0][t];
         let corners = [Vec2::new(field.u0 + 0.6, field.v0 + 0.5), Vec2::new(field.u0 + 0.6, field.v1 - 0.6), Vec2::new(field.u1 - 0.6, field.v1 - 0.6), Vec2::new(field.u1 - 0.6, field.v0 + 0.5)];
         let net = [0.12, 0.16, 0.13];
@@ -928,9 +930,9 @@ fn kit_glow_band(g: &mut Geometry, c: &Ctx, face: &Face, y: f32) {
 // ── artists' studios ─────────────────────────────────────────────────────────
 
 /// A converted brick warehouse: big multi-pane industrial windows, murals
-/// in bright colours down its walls, a roller door open on a studio,
+/// in bright colors down its walls, a roller door open on a studio,
 /// sculptures in the yard. Rough and tagged when cheap, polished with
-/// planters and a sawtooth of rooflights when dear.
+/// planters and a sawtooth of rooflights when expensive.
 pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -962,6 +964,10 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         } else {
             super::kit::gable_roof(g, c, &r.poly(), h, (r.d() * 0.15).clamp(1.0, 3.5), mul(pal.steel, 0.55));
         }
+        // The roller door and the loft doors over it take one column of the
+        // street face on every floor; no window there.
+        let door_t = -r.front().len * 0.3;
+        let (door_w, door_margin) = (4.0, 0.35);
         // Big steel-framed windows: panes in a grid, some lit.
         for (fi, face) in r.faces().iter().enumerate() {
             let side = fi % 2 == 1;
@@ -986,6 +992,11 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                             pane = Pane::Lit(mul(pal.window_warm, rng.random_range(0.55..0.9)));
                         }
                     }
+                    // The door column (draws kept, so the rest of the
+                    // building is unchanged).
+                    if fi == 0 && (tt - door_t).abs() < (w + door_w) * 0.5 + door_margin {
+                        continue;
+                    }
                     let look = WinLook { bars: (6, 4), ..WinLook::works(mul(DARK, 1.4)) };
                     deep_window(g, c, face, tt, y, w, wh, &WinLook { lintel: Some(mul(brick, 0.75)), ..look }, pane, (fi * 1000 + fl as usize * 100 + i as usize) as u64);
                 }
@@ -1001,8 +1012,7 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         corbel_cornice(g, c, &r.poly(), h, Brick, mul(brick, 0.9));
         // A mural on the street face too, beside the door.
         let fr = r.front();
-        let door_t = -fr.len * 0.3;
-        dock_door(g, c, &fr, door_t, 4.0, 3.6, mul(MURAL[rng.random_range(0..MURAL.len())], 0.8), Dock::PLAIN, 171);
+        dock_door(g, c, &fr, door_t, door_w, 3.6, mul(MURAL[rng.random_range(0..MURAL.len())], 0.8), Dock::PLAIN, 171);
         let loft = mul(pal.wood, 0.55);
         for fl in 1..floors {
             let y = fl as f32 * fh + 1.25;
@@ -1057,7 +1067,7 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// A white cube with a full-height glass front lit warm inside, a tall
 /// banner down the facade, a sculpture on the forecourt and uplights. A
 /// shopfront gallery when cheap; a larger cube with a cantilevered upper
-/// box when dear.
+/// box when expensive.
 pub fn gallery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -1106,7 +1116,7 @@ pub fn gallery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         // [r41-industry] The white cube's skin and frame: a deep portal
-        // round the glass, a coping on the parapet, a stone step along the
+        // around the glass, a coping on the parapet, a stone step along the
         // door, smooth render with its few marks, a slot window high on
         // the flank, downpipes.
         dress_block(g, c, &r.poly(), 0.0, h, h, WallMat::Render, white, 0x6A20);

@@ -16,7 +16,7 @@ pub const BATTERY_LIGHTS: usize = 5;
 
 /// What a battery's status lights show: lit lights for the share of charge
 /// (one per fifth, rounded up, so a sliver of charge still shows one) and
-/// their colour for what it is doing.
+/// their color for what it is doing.
 pub fn battery_lights(level: f32, flow_mw: f32) -> (usize, [f32; 3]) {
     let lit = ((level.clamp(0.0, 1.0) * BATTERY_LIGHTS as f32) - 1e-3).ceil().max(0.0) as usize;
     let col = if flow_mw < -0.05 {
@@ -78,7 +78,7 @@ pub fn battery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     decal(g, f, Matte, &face, t - 0.75, 1.5, 0.02, 0.04, 2.3, [0.3, 0.32, 0.34]);
                 }
                 decal(g, f, Matte, &face, 0.0, 0.3 + MODULE.y - 0.25, 0.02, MODULE.x - 0.3, 0.22, [0.12, 0.13, 0.15]);
-                // A thin light line under the louvres, in the status colour,
+                // A thin light line under the louvres, in the status color,
                 // and the status lights near the right-hand end, on both
                 // long faces so the yard reads from either side.
                 let back = crate::buildings::Face::new(Vec2::new(p.x - MODULE.x * 0.5, p.y + MODULE.z * 0.5), Vec2::new(p.x + MODULE.x * 0.5, p.y + MODULE.z * 0.5), Vec2::new(0.0, 1.0));
@@ -100,7 +100,7 @@ pub fn battery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         v += MODULE_ROW;
     }
-    // An inverter skid at the end of each row where it fits: a grey box
+    // An inverter skid at the end of each row where it fits: a gray box
     // with radiator fins.
     for (e, v) in rows {
         let p = Vec2::new(e + 1.4, v);

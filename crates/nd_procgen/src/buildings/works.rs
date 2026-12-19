@@ -279,7 +279,7 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let poly = offset_poly(&yard, 2.5);
     let poly = if poly.len() >= 3 && inradius(&poly) > 3.0 { poly } else { c.poly.clone() };
     let white = [0.86, 0.87, 0.88];
-    let form = Form::of(c.floors * 3);
+    let form = Form::of(c.floors.saturating_mul(3));
     // The cleanroom: a big white box; tall sites stack a second, smaller one.
     let h1 = match form {
         Form::Low => 9.0,

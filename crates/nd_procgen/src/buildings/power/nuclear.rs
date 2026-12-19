@@ -9,9 +9,9 @@ use crate::surface::Lod;
 /// the lot rather than stretched across it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NuclearLayout {
-    /// Containments: centre, radius.
+    /// Containments: center, radius.
     pub reactors: Vec<(Vec2, f32)>,
-    /// Service and turbine halls: centre, half size, height.
+    /// Service and turbine halls: center, half size, height.
     pub halls: Vec<(Vec2, Vec2, f32)>,
     /// Cooling towers: base, radius at the foot.
     pub towers: Vec<(Vec2, f32)>,
@@ -124,25 +124,29 @@ pub fn nuclear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Cooling towers: hyperboloids from stacked frustums, with a steam plume.
     for &(p, rb) in &lay.towers {
         let w = f.to_world(p.x, p.y);
-        let profile = [(0.0f32, 1.0f32), (0.3, 0.78), (0.6, 0.62), (0.8, 0.6), (1.0, 0.68)];
+        // [r41-industry] The shell starts over the legs, at 6.5 % of the height.
+        let profile = [(0.065f32, 0.97f32), (0.3, 0.78), (0.6, 0.62), (0.8, 0.6), (1.0, 0.68)];
         let th = rb * 3.6;
         let last = profile.len() - 2;
         for (k, seg) in profile.windows(2).enumerate() {
             let a = MeshData::ngon(w, rb * seg[0].1, 18, 0.0, th * seg[0].0);
             let b = MeshData::ngon(w, rb * seg[1].1, 18, 0.0, th * seg[1].0);
-            g.part(Concrete).frustum_capped(&a, &b, k == 0, k == last, rgba(mul(concrete, 0.95)));
+            // Darker up the shell: the plume's rain stains the top most.
+            let stain = [0.95, 0.92, 0.84, 0.72][k.min(3)];
+            g.part(Concrete).frustum_capped(&a, &b, k == 0, k == last, rgba(mul(concrete, stain)));
         }
         // [r41-industry] The tower stands on its ring of raking legs over
-        // the dark air inlet; a ring beam round the lip; weather bands
-        // down the shell (Mid).
-        g.part(Matte).cylinder(w, rb * 0.97, rb * 0.95, 0.0, th * 0.06, 18, rgba([0.06, 0.06, 0.065]));
+        // the dark air inlet (the inlet in the base mesh, so the shell
+        // never floats; the legs in Mid); a ring beam around the lip;
+        // weather bands down the shell (Mid).
+        g.part(Matte).cylinder(w, rb * 0.95, rb * 0.95, 0.0, th * 0.065, 18, rgba([0.06, 0.06, 0.065]));
         g.lod(Lod::Mid, |g| {
             let n = 24;
             for k in 0..n {
                 let a0 = k as f32 / n as f32 * std::f32::consts::TAU;
                 let a1 = a0 + std::f32::consts::TAU / n as f32;
                 let foot = w + Vec2::new(a0.cos(), a0.sin()) * (rb * 1.0 + 0.1);
-                let head = w + Vec2::new(a1.cos(), a1.sin()) * (rb * 0.99 + 0.1);
+                let head = w + Vec2::new(a1.cos(), a1.sin()) * (rb * 0.97);
                 g.part(Concrete).beam(Vec3::new(foot.x, 0.0, foot.y), Vec3::new(head.x, th * 0.065, head.y), 0.35, rgba(mul(concrete, 0.9)));
             }
             g.part(Concrete).cylinder(w, rb * 0.69, rb * 0.69, th - 0.6, th, 18, rgba(mul(concrete, 0.85)));

@@ -118,7 +118,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).boxed(f.at2(interior_anchor(&tower), th + 0.5), Vec3::new(1.2, 0.3, 1.2), 0.0, rgba(mul([0.4, 2.0, 0.6], 0.8)));
         }
     }
-    // Weighbridge hut and plate at the gate, a fence round the rest.
+    // Weighbridge hut and plate at the gate, a fence around the rest.
     let gate = Vec2::new(lo.x + w * 0.8, lo.y + 2.0);
     if c.inside_local(gate) && distance_to_boundary(gate, &c.lot_poly) > 1.2 {
         f.bx(g, Panel, gate.x, 1.3, gate.y, Vec3::new(2.4, 2.6, 2.0), mul(pal.panel(0), 0.9));
@@ -150,7 +150,7 @@ const LEACHATE: [f32; 3] = [0.06, 0.08, 0.03];
 const FURNACE: [f32; 3] = [2.4, 0.9, 0.2];
 const SOOT: [f32; 3] = [0.13, 0.13, 0.14];
 
-/// A rough ring of `n` points round `centre` (half sizes `h`), its radii
+/// A rough ring of `n` points round `center` (half sizes `h`), its radii
 /// jittered, pulled in until every point lies inside the lot.
 fn blob(c: &Ctx, rng: &mut impl Rng, centre: Vec2, h: Vec2, n: usize, jitter: f32) -> Vec<Vec2> {
     (0..n)
@@ -194,7 +194,7 @@ fn junk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y: f32, n:
 }
 
 /// The fence round a site, its front left open at `gate` (lot-local u) for
-/// `half` metres either side (or all of the front when `half` is None).
+/// `half` meters either side (or all of the front when `half` is None).
 fn site_fence(g: &mut Geometry, c: &Ctx, lo_v: f32, gate: Option<(f32, f32)>, h: f32, barbed: bool) {
     let edge = offset_poly(&c.lot_poly, 0.6);
     let n = edge.len();
@@ -344,7 +344,7 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             heads.push(p);
         }
         // [r41-industry] The gas wells' wellhead valves and the collection
-        // main run round the capped lifts between them, yellow HDPE (Mid).
+        // main run around the capped lifts between them, yellow HDPE (Mid).
         g.lod(Lod::Mid, |g| {
             for (i, p) in heads.iter().enumerate() {
                 f.bx(g, Metal, p.x, vy + 0.9, p.y, Vec3::new(0.5, 0.25, 0.5), [0.6, 0.12, 0.08]);
@@ -413,9 +413,10 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for dv in [-3.8f32, 3.8] {
                     f.bx(g, Concrete, plate.x, 0.06, plate.y + dv, Vec3::new(3.4, 0.12, 0.6), pal.concrete(1));
                 }
-                f.bx(g, Matte, plate.x + 2.0, 1.3, plate.y - 3.0, Vec3::new(0.12, 2.6, 0.12), CHARCOAL);
-                f.bx(g, Matte, plate.x + 2.0, 2.5, plate.y - 3.0, Vec3::new(0.3, 0.6, 0.25), CHARCOAL);
             });
+            // The traffic light's pole and head stay with its lamp (base).
+            f.bx(g, Matte, plate.x + 2.0, 1.3, plate.y - 3.0, Vec3::new(0.12, 2.6, 0.12), CHARCOAL);
+            f.bx(g, Matte, plate.x + 2.0, 2.5, plate.y - 3.0, Vec3::new(0.3, 0.6, 0.25), CHARCOAL);
             let from = g.part(Glow).positions.len();
             f.bx(g, Glow, plate.x + 2.0, 2.62, plate.y - 3.13, Vec3::new(0.16, 0.16, 0.02), [0.2, 1.5, 0.3]);
             mark_glow(g, from, NIGHT_MARK);
@@ -516,14 +517,13 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // [r41-industry] Rust and soot running down from the parapet.
             streaks(g, c, &face, boiler_h, (face.len / 3.0) as i32 + 2, WornMetal, SOOT, true, 0x1E00 + (face.len * 10.0) as u64);
         }
-        // An escape stair tower clad up one end (Mid), its slit lights.
+        // An escape stair tower clad up one end (base: it is silhouette,
+        // and its slit lights hang on it), its slit lights.
         let bf = c.faces(&boiler);
         if let Some(end) = bf.iter().filter(|fc| fc.len >= 5.0 && !fc.is_front).min_by(|a, b| a.out.x.total_cmp(&b.out.x)) {
             let t = end.len * 0.3;
             if [end.at(t - 1.6, 0.0), end.at(t + 1.6, 0.0), end.at(t - 1.6, 3.2), end.at(t + 1.6, 3.2)].iter().all(|p| c.inside_local(*p) && distance_to_boundary(*p, &c.lot_poly) > 0.3) {
-                g.lod(Lod::Mid, |g| {
-                    end.bx(g, f, Metal, end.len * 0.3, boiler_h * 0.5, 1.6, Vec3::new(3.0, boiler_h, 3.0), mul(SOOT, 1.6));
-                });
+                end.bx(g, f, Metal, end.len * 0.3, boiler_h * 0.5, 1.6, Vec3::new(3.0, boiler_h, 3.0), mul(SOOT, 1.6));
                 for k in 0..((boiler_h / 3.5) as i32) {
                     end.decal(g, f, Glow, end.len * 0.3, 2.0 + k as f32 * 3.5, 3.12, 0.25, 1.2, mul(c.palette.street_lamp, 0.6));
                 }
@@ -597,7 +597,7 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let acc = Vec2::new(lo.x + w * 0.14, lo.y + d * 0.62);
     let acc_h = boiler_h * 0.5;
     if c.all_inside(&[acc + Vec2::new(-5.0, -7.0), acc + Vec2::new(5.0, 7.0), acc + Vec2::new(-5.0, 7.0), acc + Vec2::new(5.0, -7.0)]) {
-        // [r41-industry] The windwall's louvres round the fan deck (Mid).
+        // [r41-industry] The windwall's louvres around the fan deck (Mid).
         g.lod(Lod::Mid, |g| {
             for dv in [-7.05f32, 7.05] {
                 f.bx(g, Metal, acc.x, acc_h + 3.3, acc.y + dv, Vec3::new(10.0, 2.6, 0.08), mul(pal.steel, 0.55));
@@ -678,7 +678,7 @@ fn bales(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec2, cols: usize, r
 /// [r5-trash] A recycling plant: a long sorting shed with a green band and
 /// a row of roof lights, its belts showing through the open side, belts up
 /// to hoppers and a baler tower, a mountain of mixed recyclables at the
-/// front where the trucks tip, blocks of bales in every colour, glass
+/// front where the trucks tip, blocks of bales in every color, glass
 /// bunkers in three, a front loader and skips.
 pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
@@ -704,7 +704,7 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if face.len < 4.0 {
                 continue;
             }
-            // A green band round the shed, ribs, grime.
+            // A green band around the shed, ribs, grime.
             face.bx(g, f, Panel, 0.0, hh - 1.0, 0.1, Vec3::new(face.len, 1.2, 0.1), [0.12, 0.45, 0.22]);
             let ribs = (face.len / 1.4) as i32;
             for k in 0..ribs {

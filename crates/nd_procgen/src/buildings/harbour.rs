@@ -100,12 +100,6 @@ pub(super) fn water_behind(c: &Ctx) -> bool {
 
 // ── shared pieces ─────────────────────────────────────────────────────────────
 
-/// A face's key for per-window hashes: its middle to the decimeter.
-fn hash_face(face: &Face) -> u64 {
-    let m = face.mid();
-    ((m.x * 10.0).round() as i64 as u64).wrapping_mul(0x9E37) ^ (m.y * 10.0).round() as i64 as u64
-}
-
 /// [r41-industry] The front's sash look for rows of windows (`deep_pane_row`).
 fn row_look(c: &Ctx) -> WinLook {
     WinLook::render(trim(c), SALT)
@@ -126,7 +120,7 @@ fn sash(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f
     // [r41-industry] Set into the wall at a depth that reads from a few
     // blocks (the reveal and the head's shadow on the glass in Mid, not
     // Near); one in eight a white replacement without its bars.
-    let replaced = h01(c, 0x5A5B, (t * 10.0).round() as i64 as u64 ^ ((y * 10.0).round() as i64 as u64) << 8 ^ hash_face(face)) < 0.125;
+    let replaced = h01(c, 0x5A5B, (t * 10.0).round() as i64 as u64 ^ ((y * 10.0).round() as i64 as u64) << 8 ^ fkey(face)) < 0.125;
     let tr = if replaced { UPVC } else { tr };
     g.lod(Lod::Mid, |g| {
         face.window_frame(g, c, t, y, w, h, 0.18, tr);
@@ -252,7 +246,7 @@ fn small_pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, from: O
     }
     let root = start + sea * d;
     let across = sea.perp();
-    // [r14-photofix] Out over the bank to the water, and a few metres on;
+    // [r14-photofix] Out over the bank to the water, and a few meters on;
     // no pier where the water is farther off than that.
     if look.bank > super::shore::MAX_BANK {
         return;
@@ -335,7 +329,7 @@ fn hut(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
 // ── homes ─────────────────────────────────────────────────────────────────────
 
-/// A terrace of narrow pastel houses on the front: each its own colour and
+/// A terrace of narrow pastel houses on the front: each its own color and
 /// height, gables to the street or one long roof along it, a fanlit door,
 /// a bay window on the wider ones, sash windows with shutters, a balcony
 /// here and there, chimneys, salt streaks; bulbs strung along the front;
@@ -447,7 +441,7 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
 /// high with a coping across the end of the paved yards (at `wall_v`), low
 /// walls between the houses' yards, and past the end wall, where the lot
 /// runs on (to `v_end`), worn grass with a beaten path down the middle and
-/// a bare patch by the gate. Was the lot's plain gravel floor, metres deep
+/// a bare patch by the gate. Was the lot's plain gravel floor, meters deep
 /// behind every terrace. All from the lot's seed by hash (the style's random
 /// stream is left as it was).
 fn back_land(g: &mut Geometry, c: &Ctx, row: &R, n: i32, hw: f32, wall_v: f32, v_end: f32) {
@@ -510,7 +504,7 @@ fn boathouse_shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: 
     // [r41-industry] Clapboard on every wall (its laps Mid; was the
     // street gable's only, Near), grayed and repainted boards.
     let front = r.front();
-    dress_block(g, c, &r.poly(), 0.0, h, fh, WallMat::Clapboard, col, 0xB0A7 + (r.u0 * 10.0) as i64 as u64);
+    dress_block(g, c, &r.poly(), 0.0, h, fh, WallMat::Clapboard, col, 0xB0A7u64.wrapping_add((r.u0 * 10.0) as i64 as u64));
     for (face, end) in [(front, 0), (r.back(), 1)] {
         // The old boat door, glazed now, under a lintel beam.
         let dw = (face.len * 0.5).clamp(1.6, 4.2);
@@ -1380,7 +1374,7 @@ pub fn net_sheds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
 /// veranda with a balcony over it, shuttered windows all round, a
 /// lighthouse belvedere on an estate; a white wall and gate to the street;
 /// a terrace, a lawn and a pool behind, palms; a boathouse at the back
-/// with a pier off it on the water; bulbs round the terrace.
+/// with a pier off it on the water; bulbs around the terrace.
 pub fn pastel_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let f = &c.frame;
     let pal = c.palette;
@@ -1459,7 +1453,7 @@ pub fn pastel_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         lamp_post(g, c, Vec2::new(u, wall_v + 0.6), 2.4);
     }
     ground(g, f, Paving, &R::new(site.c().x - gw * 0.5 + 0.4, site.c().x + gw * 0.5 - 0.4, wall_v + 0.2, house.v0 - 2.7).poly(), 0.05, mul(pal.paving, 1.1));
-    // Behind: the terrace, the pool, palms, bulbs round the terrace.
+    // Behind: the terrace, the pool, palms, bulbs around the terrace.
     let back = R::new(house.u0, house.u1, house.v1, (house.v1 + 6.0).min(site.v1));
     if back.d() > 2.0 {
         ground(g, f, Paving, &back.poly(), 0.06, mul(pal.paving, 1.15));

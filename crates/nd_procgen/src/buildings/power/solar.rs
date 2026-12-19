@@ -7,12 +7,12 @@ use super::*;
 /// Circumradius of a tracker's hexagonal panel.
 pub const SOLAR_PANEL_R: f32 = 2.2;
 /// Spacing of the trackers on their triangular grid. With the panel's flat
-/// sides facing its neighbours, flat (stowed) panels tile the field as a
+/// sides facing its neighbors, flat (stowed) panels tile the field as a
 /// honeycomb with a 0.4 m seam; tilted ones never touch, since every panel
 /// turns the same way about its own pivot.
 pub const SOLAR_PITCH: f32 = 4.2;
 /// Height of the pivot the panel turns about: a panel tilted as far as it
-/// goes still clears the ground by half a metre.
+/// goes still clears the ground by half a meter.
 pub const SOLAR_HUB: f32 = 2.6;
 /// Furthest a tracker tilts from flat, radians: the sun lower than this is
 /// followed only in azimuth.
@@ -77,7 +77,7 @@ pub fn solar_trackers(lot: &nd_sim::Lot, field: Option<&PlantField>) -> Vec<Sola
 }
 
 /// The hexagon's corners about `c` at height `y`, flat sides towards the
-/// grid's neighbours along x (corners at 30 + 60k degrees).
+/// grid's neighbors along x (corners at 30 + 60k degrees).
 pub(super) fn hex(c: Vec2, r: f32, y: f32) -> Vec<Vec3> {
     MeshData::ngon(c, r, 6, std::f32::consts::FRAC_PI_6, y)
 }
@@ -91,7 +91,7 @@ pub fn solar_head() -> Geometry {
     let r = SOLAR_PANEL_R;
     // Backing tray: a shallow hexagonal prism under the cells.
     g.part(Matte).frustum(&hex(Vec2::ZERO, r * 0.97, -0.16), &hex(Vec2::ZERO, r, -0.02), rgba(PANEL_BACK));
-    // Six cells, each a triangle shrunk towards its own centre so the tray
+    // Six cells, each a triangle shrunk towards its own center so the tray
     // shows between them as a dark seam.
     let corners = hex(Vec2::ZERO, r * 0.985, 0.0);
     for i in 0..6 {
@@ -104,7 +104,7 @@ pub fn solar_head() -> Geometry {
         // the panels read pale; these should read deep blue.
         g.part(Matte).tri_facing(s(o), s(a), s(b), Vec3::Y, rgba(shade));
     }
-    // Rim light: a thin glowing band round the edge, seen from above.
+    // Rim light: a thin glowing band around the edge, seen from above.
     let outer = hex(Vec2::ZERO, r, 0.015);
     let inner = hex(Vec2::ZERO, r - 0.07, 0.015);
     for i in 0..6 {

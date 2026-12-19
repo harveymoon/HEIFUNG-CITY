@@ -184,9 +184,14 @@ pub fn wind(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if c.field.is_none() && rect(hl.x, hl.y, 2.5, 3.5).iter().all(|q| c.inside_local(*q)) {
                 g.part(Dirt).boxed(Vec3::new(hs.x, 0.04, hs.z), Vec3::new(5.0, 0.06, 7.0), f.yaw(), rgba(pal.gravel));
             }
+            // The transformer and its plinth only where they stand clear of
+            // the lot's edge (fence, sidewalk), as the hardstand.
             let tp = Vec3::new(w.x, 0.0, w.y) - side * 3.2;
-            g.part(Metal).boxed(Vec3::new(tp.x, 0.9, tp.z), Vec3::new(1.6, 1.8, 1.4), f.yaw(), rgba([0.36, 0.42, 0.36]));
-            g.part(Concrete).boxed(Vec3::new(tp.x, 0.08, tp.z), Vec3::new(2.2, 0.16, 2.0), f.yaw(), rgba(mul(pal.concrete(0), 0.85)));
+            let tl = f.to_local(Vec2::new(tp.x, tp.z));
+            if rect(tl.x, tl.y, 1.1, 1.0).iter().all(|q| c.inside_local(*q)) && distance_to_boundary(tl, &c.lot_poly) > 1.6 {
+                g.part(Metal).boxed(Vec3::new(tp.x, 0.9, tp.z), Vec3::new(1.6, 1.8, 1.4), f.yaw(), rgba([0.36, 0.42, 0.36]));
+                g.part(Concrete).boxed(Vec3::new(tp.x, 0.08, tp.z), Vec3::new(2.2, 0.16, 2.0), f.yaw(), rgba(mul(pal.concrete(0), 0.85)));
+            }
         });
         if !c.animated_rotors {
             let rotor = wind_rotor(phase);

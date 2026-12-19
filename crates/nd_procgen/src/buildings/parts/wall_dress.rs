@@ -54,7 +54,7 @@ impl WallMat {
 /// How a family of windows looks.
 #[derive(Clone, Copy, Debug)]
 pub struct WinLook {
-    /// The surround round the opening, and how far it stands out (the
+    /// The surround around the opening, and how far it stands out (the
     /// reveal's depth back to the glass).
     pub border: f32,
     pub depth: f32,
@@ -99,7 +99,7 @@ impl WinLook {
 pub const UPVC: [f32; 3] = [0.86, 0.86, 0.84];
 
 /// A face's key for the per-window hashes: its middle to the decimeter.
-fn fkey(face: &Face) -> u64 {
+pub fn fkey(face: &Face) -> u64 {
     let m = face.mid();
     ((m.x * 10.0).round() as i64 as u64).wrapping_mul(0x9E37_79B9) ^ ((m.y * 10.0).round() as i64 as u64)
 }
