@@ -100,6 +100,17 @@ pub(super) fn water_behind(c: &Ctx) -> bool {
 
 // ── shared pieces ─────────────────────────────────────────────────────────────
 
+/// A face's key for per-window hashes: its middle to the decimeter.
+fn hash_face(face: &Face) -> u64 {
+    let m = face.mid();
+    ((m.x * 10.0).round() as i64 as u64).wrapping_mul(0x9E37) ^ (m.y * 10.0).round() as i64 as u64
+}
+
+/// [r41-industry] The front's sash look for rows of windows (`deep_pane_row`).
+fn row_look(c: &Ctx) -> WinLook {
+    WinLook::render(trim(c), SALT)
+}
+
 /// A window on a face: dark or lit glass, a white frame and a sill (mid
 /// detail), a glazing bar (near), and painted shutters either side.
 #[allow(clippy::too_many_arguments)]
@@ -112,15 +123,25 @@ fn sash(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f
     } else {
         face.glaze(g, c, t, y, PANE, w, h, Pane::Dark);
     }
+    // [r41-industry] Set into the wall at a depth that reads from a few
+    // blocks (the reveal and the head's shadow on the glass in Mid, not
+    // Near); one in eight a white replacement without its bars.
+    let replaced = h01(c, 0x5A5B, (t * 10.0).round() as i64 as u64 ^ ((y * 10.0).round() as i64 as u64) << 8 ^ hash_face(face)) < 0.125;
+    let tr = if replaced { UPVC } else { tr };
     g.lod(Lod::Mid, |g| {
         face.window_frame(g, c, t, y, w, h, 0.18, tr);
-        face.bx(g, f, Concrete, t, y - h * 0.5 - 0.13, 0.08, Vec3::new(w + 0.3, 0.08, 0.16), tr);
+        if c.reach_out(face) > -0.25 {
+            face.reveal(g, c, t, y, w, h, 0.09, 0.15, tr);
+            face.bx(g, f, Concrete, t, y - h * 0.5 - 0.13, 0.11, Vec3::new(w + 0.34, 0.08, 0.22), tr);
+        }
+        face.decal(g, f, Matte, t, y + h * 0.41, PANE + 0.0043, w, h * 0.18, [0.035, 0.037, 0.04]);
     });
-    g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.09, REVEAL, tr);
-        face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, tr);
-        face.decal(g, f, Matte, t, y + h * 0.12, PANE + 0.008, w, 0.05, tr);
-    });
+    if !replaced {
+        g.lod(Lod::Near, |g| {
+            face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, tr);
+            face.decal(g, f, Matte, t, y + h * 0.12, PANE + 0.008, w, 0.05, tr);
+        });
+    }
     if let Some(sc) = shut {
         let sw = w * 0.5;
         if face.len > w + 2.0 * sw + 0.6 && (t.abs() + w * 0.5 + sw + 0.2) < face.len * 0.5 {
@@ -141,6 +162,8 @@ fn door(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, col:
     face.glaze(g, c, t, 2.5, PANE, 0.9, 0.35, fan);
     g.lod(Lod::Mid, |g| {
         face.window_frame(g, c, t, 1.5, 1.0, 2.9, 0.16, trim(c));
+        // [r41-industry] The door set back in its opening.
+        face.reveal(g, c, t, 1.5, 1.0, 2.9, 0.1, 0.16, trim(c));
         // Its back 3 cm off the wall: a plinth or a deck may meet the wall there.
         face.bx(g, f, Concrete, t, 0.08, 0.32, Vec3::new(1.4, 0.16, 0.58), mul(pick(rng, &c.palette.concrete), 1.05));
     });
@@ -303,6 +326,7 @@ fn hut(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let Some(r) = fit(c, R::new(a.c().x - 1.4, a.c().x + 1.4, a.v0 + 0.5, a.v0 + 3.0), 1.2) else { return };
     let col = pastel(c, rng);
     block(g, c, Wood, &r, 0.0, 2.4, col);
+    dress_block(g, c, &r.poly(), 0.0, 2.4, 2.4, WallMat::Clapboard, col, 0x4A70);
     gabled(g, c, &r, 2.4, 0.8, false, 0.2, Metal, roof_col(c, rng), Wood, col);
     let fr = r.front();
     let st = STRIPES[rng.random_range(0..STRIPES.len())];
@@ -337,6 +361,9 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
         top = top.max(h);
         let col = pastel(c, rng);
         block(g, c, Plaster, &hr, 0.0, h, col);
+        // [r41-industry] Render that reads: repainted patches, a damp
+        // foot, a band at the first floor, cracks.
+        dress_block(g, c, &hr.poly(), 0.0, h, fh, WallMat::Render, col, 0x7E40 + i as u64 * 13);
         let front = hr.front();
         // Its back a centimetre off the wall, clear of a bay window's.
         front.bx(g, f, Concrete, 0.0, 0.3, 0.045, Vec3::new(hr.w(), 0.6, 0.07), plinth);
@@ -368,7 +395,7 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
             }
         }
         let back = hr.back();
-        pane_row(g, c, rng, &back, 0.0, floors, fh, 2.6, 0.9, fh * 0.45, true);
+        deep_pane_row(g, c, rng, &back, 0.0, floors, fh, 2.6, 0.9, fh * 0.45, true, &row_look(c));
         grime(g, c, rng, &front, 0.0, h, 0.4 + 1.6 * c.wear);
         if gables {
             let rise = (hw * 0.45).clamp(1.4, 3.0);
@@ -480,15 +507,10 @@ fn boathouse_shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: 
     block(g, c, Wood, r, 0.0, h, col);
     let rise = (r.w() * 0.42).clamp(1.5, 4.0);
     gabled(g, c, r, h, rise, false, 0.35, Metal, roof_col(c, rng), Wood, col);
-    // Clapboard lines on the street gable.
+    // [r41-industry] Clapboard on every wall (its laps Mid; was the
+    // street gable's only, Near), grayed and repainted boards.
     let front = r.front();
-    g.lod(Lod::Near, |g| {
-        let mut y = 0.6;
-        while y < h - 0.2 {
-            front.decal(g, f, Matte, 0.0, y, 0.012, front.len - 0.1, 0.035, mul(col, 0.78));
-            y += 0.55;
-        }
-    });
+    dress_block(g, c, &r.poly(), 0.0, h, fh, WallMat::Clapboard, col, 0xB0A7 + (r.u0 * 10.0) as i64 as u64);
     for (face, end) in [(front, 0), (r.back(), 1)] {
         // The old boat door, glazed now, under a lintel beam.
         let dw = (face.len * 0.5).clamp(1.6, 4.2);
@@ -517,7 +539,7 @@ fn boathouse_shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: 
         }
     }
     for face in [r.left(), r.right()] {
-        pane_row(g, c, rng, &face, 0.0, floors, fh, 3.2, 1.0, 1.1, true);
+        deep_pane_row(g, c, rng, &face, 0.0, floors, fh, 3.2, 1.0, 1.1, true, &row_look(c));
         // A lifebuoy on the wall.
         if coin(rng, 0.5) && face.len > 4.0 {
             let p = face.at(-face.len * 0.3, 0.12);
@@ -650,6 +672,7 @@ pub fn lighthouse_corner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extr
     let col = pastel(c, rng);
     let tr = trim(c);
     block(g, c, Plaster, &b, 0.0, h, col);
+    dress_block(g, c, &b.poly(), 0.0, h, fh, WallMat::Render, col, 0x1C40);
     let shut = coin(rng, 0.7).then(|| shutter(c, rng));
     let front = b.front();
     // The street floor: a café or shops under striped awnings, a door.
@@ -717,7 +740,17 @@ fn face_shop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32,
     } else {
         face.decal(g, f, Metal, t, gh * 0.5 + 0.35, 0.04, gw, gh, mul(pick(rng, &c.palette.metal_paint), 0.7));
     }
-    g.lod(Lod::Mid, |g| face.window_frame(g, c, t, gh * 0.5 + 0.35, gw, gh, 0.2, trim(c)));
+    g.lod(Lod::Mid, |g| {
+        face.window_frame(g, c, t, gh * 0.5 + 0.35, gw, gh, 0.2, trim(c));
+        // [r41-industry] The shopfront's joinery: a stall riser under the
+        // glass and pilasters either side, standing out of the wall.
+        if c.reach_out(face) > -0.25 {
+            face.bx(g, f, Plaster, t, 0.17, 0.07, Vec3::new(gw + 0.2, 0.34, 0.14), mul(trim(c), 0.8));
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, Plaster, t + s * (gw * 0.5 + 0.2), gh * 0.5 + 0.2, 0.09, Vec3::new(0.26, gh + 0.4, 0.18), trim(c));
+            }
+        }
+    });
     sign_board(g, c, rng, face, t, fh - 0.25, (gw * 0.8).min(4.0), 0.36);
     // Out over the lot only, at both its ends (a slanted street cuts in).
     let mut reach = (c.reach_out(face) - 0.2).min(1.6);
@@ -753,6 +786,7 @@ pub fn boardwalk_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     let col = pastel(c, rng);
     let tr = trim(c);
     block(g, c, Plaster, &b, 0.0, h, col);
+    dress_block(g, c, &b.poly(), 0.0, h, fh, WallMat::Render, col, 0xBC40);
     let wood = mul(pal.wood, 0.95 - 0.3 * c.wear);
     // The deck.
     let deck = R::new(b.u0, b.u1, area.v0 + 0.2, b.v0);
@@ -817,10 +851,10 @@ pub fn boardwalk_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     g.lod(Lod::Mid, |g| hk::awning(g, c, &front, 0.0, fh - 0.35, front.len - 0.4, reach, mul([0.92, 0.9, 0.84], 1.0 - 0.3 * c.wear), Some(mul(st, 1.0 - 0.3 * c.wear))));
     sign_board(g, c, rng, &front, 0.0, fh + 0.35, (front.len * 0.5).min(6.0), 0.5);
     if floors > 1 {
-        pane_row(g, c, rng, &front, fh, floors - 1, fh, 2.4, 1.0, fh * 0.45, true);
+        deep_pane_row(g, c, rng, &front, fh, floors - 1, fh, 2.4, 1.0, fh * 0.45, true, &row_look(c));
     }
     for face in [b.left(), b.right(), b.back()] {
-        pane_row(g, c, rng, &face, 0.0, floors, fh, 3.0, 1.0, fh * 0.42, true);
+        deep_pane_row(g, c, rng, &face, 0.0, floors, fh, 3.0, 1.0, fh * 0.42, true, &row_look(c));
         grime(g, c, rng, &face, 0.0, h, 0.3 + 1.5 * c.wear);
     }
     if coin(rng, 0.5) {
@@ -890,6 +924,7 @@ pub fn seafood_shack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     let col = if tarred { mul(TAR, 1.2) } else { pastel(c, rng) };
     let h = 2.9;
     block(g, c, Wood, &r, 0.0, h, col);
+    dress_block(g, c, &r.poly(), 0.0, h, h, if tarred { WallMat::Timber } else { WallMat::Clapboard }, col, 0x5AC4);
     // A tin roof falling to the back.
     let tin = if c.wear > 0.45 { (Rust, pal.rust) } else { (Metal, roof_col(c, rng)) };
     let roof = R::new(r.u0 - 0.4, r.u1 + 0.4, r.v0 - 0.6, r.v1 + 0.4);
@@ -991,6 +1026,7 @@ pub fn awning_arcade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     let ad = if b.d() > 8.0 { 2.6 } else { 0.0 };
     block(g, c, Plaster, &R::new(b.u0, b.u1, b.v0 + ad, b.v1), 0.0, fh, mul(col, 0.95));
     block(g, c, Plaster, &R::new(b.u0, b.u1, b.v0, b.v1), fh, h, col);
+    dress_block(g, c, &b.poly(), fh, h, fh, WallMat::Render, col, 0xA4C0);
     let upper = b.front();
     let shopf = R::new(b.u0, b.u1, b.v0 + ad, b.v1).front();
     let bays = ((upper.len / 3.8).floor() as i32).max(1);
@@ -1030,7 +1066,7 @@ pub fn awning_arcade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
         }
     }
     for face in [b.left(), b.right(), b.back()] {
-        pane_row(g, c, rng, &face, fh, floors - 1, fh, 3.0, 1.0, fh * 0.45, true);
+        deep_pane_row(g, c, rng, &face, fh, floors - 1, fh, 3.0, 1.0, fh * 0.45, true, &row_look(c));
         grime(g, c, rng, &face, 0.0, h, 0.3 + 1.5 * c.wear);
     }
     grime(g, c, rng, &upper, fh, h, 0.3 + 1.5 * c.wear);
@@ -1062,7 +1098,28 @@ pub fn boutique_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     let col = pastel(c, rng);
     let tr = trim(c);
     block(g, c, Plaster, &b, 0.0, h, col);
+    dress_block(g, c, &b.poly(), 0.0, h, fh, WallMat::Render, col, 0xB070);
     let front = b.front();
+    // [r41-industry] A rusticated ground floor: stone-colored, its courses
+    // cut in (Mid), a band over it.
+    let stone = mix(col, SILL_STONE, 0.55);
+    for fc in c.faces(&b.poly()) {
+        if fc.len < 2.0 {
+            continue;
+        }
+        // In two halves, each lower than a wall the footing would give a
+        // base course of its own.
+        let sh = (fh - 0.2) * 0.5;
+        for half in 0..2 {
+            fc.decal(g, f, Stone, 0.0, sh * (half as f32 + 0.5), 0.0102, fc.len - 0.02, sh, stone);
+        }
+        g.lod(Lod::Mid, |g| {
+            for j in 1..5 {
+                fc.decal(g, f, Stone, 0.0, j as f32 * (fh - 0.2) / 5.0, 0.0122, fc.len - 0.02, 0.05, mul(stone, 0.55));
+            }
+            fc.bx(g, f, Stone, 0.0, fh - 0.1, 0.065, Vec3::new(fc.len - 0.08, 0.2, 0.1), mul(stone, 1.05));
+        });
+    }
     // The lobby: glazed, the portico in the middle.
     let n = ((front.len / 3.0).floor() as i32).max(1);
     let step = front.len / n as f32;
@@ -1199,7 +1256,7 @@ pub fn fish_market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extra
     // Standing on the eave.
     fish_sign(g, c, &front, 0.0, h + 0.38, 0.4, 1.1, sign);
     for face in [r.left(), r.right(), r.back()] {
-        pane_row(g, c, rng, &face, 2.6, 1, 3.0, 4.0, 2.4, 1.2, false);
+        deep_pane_row(g, c, rng, &face, 2.6, 1, 3.0, 4.0, 2.4, 1.2, false, &row_look(c));
         grime(g, c, rng, &face, 0.0, h, 0.6 + 1.6 * c.wear);
     }
     // [r41-industry] Salt and rust runs from the eaves on the painted iron;
@@ -1283,13 +1340,9 @@ pub fn net_sheds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         block(g, c, Wood, &r, 0.0, h, col);
         gabled(g, c, &r, h, (r.w() * 0.55).clamp(1.4, 2.4), false, 0.25, Wood, mul(col, 0.85), Wood, col);
         let front = r.front();
-        // Boards, the door with its bulb, the loft door.
-        g.lod(Lod::Near, |g| {
-            let k = (front.len / 0.3).floor() as i32;
-            for j in 1..k {
-                front.decal(g, f, Matte, -front.len * 0.5 + j as f32 * 0.3, h * 0.5, 0.012, 0.03, h - 0.1, mul(col, 0.6));
-            }
-        });
+        // The door with its bulb, the loft door. [r41-industry] Tarred
+        // boards on every wall (lines Mid; were the front's only, Near).
+        dress_block(g, c, &r.poly(), 0.0, h, 2.6, WallMat::Timber, col, 0x4E70 + i as u64 * 5);
         let dc = mul(SHUTTERS[rng.random_range(0..SHUTTERS.len())], 0.8 - 0.3 * c.wear);
         front.decal(g, f, Wood, 0.0, 1.05, 0.04, 1.1, 2.1, dc);
         front.decal(g, f, Wood, 0.0, h - 1.0, 0.04, 0.9, 1.2, dc);
@@ -1349,6 +1402,8 @@ pub fn pastel_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         return pastel_terrace(g, c, rng, e);
     }
     block(g, c, Plaster, &house, 0.0, h, col);
+    // (One storey to the dressing: the villa's own cornices band its floors.)
+    dress_block(g, c, &house.poly(), 0.0, h, h, WallMat::Render, col, 0x7A11);
     cornice(g, c, &house.poly(), h - 0.35, 0.35, 0.1, Concrete, tr);
     for k in 1..storeys {
         cornice(g, c, &house.poly(), k as f32 * fh - 0.1, 0.2, 0.06, Concrete, tr);

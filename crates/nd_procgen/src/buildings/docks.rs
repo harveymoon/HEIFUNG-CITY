@@ -7,9 +7,9 @@
 //! The lot's street side is `v0`; the water lies past `v1`.
 
 use super::parts::*;
-use super::kit::{block, fish_crates, fish_sign, fit, flagpole, pane, pane_row, table, R};
+use super::kit::{block, fish_crates, fish_sign, fit, flagpole, table, R};
 use super::{Ctx, Frame};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use crate::terrain::boat_mesh;
 use glam::{Vec2, Vec3};
 use nd_sim::ShipKind;
@@ -59,6 +59,30 @@ fn parking_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, share: f32,
 /// A run of bollards along the quay edge at the back of the lot.
 fn quay_edge(g: &mut Geometry, c: &Ctx, area: &R, color: [f32; 3]) {
     let f = &c.frame;
+    // [r41-industry] The quay's granite coping with its painted safety
+    // edge (Mid), a lifebuoy post and a ladder head now and then (Near).
+    let cope = R::new(area.u0 + 0.3, area.u1 - 0.3, area.v1 - 1.0, area.v1 - 0.2);
+    if let Some(cope) = fit(c, cope, 0.5) {
+        g.lod(Lod::Mid, |g| {
+            ground(g, f, Stone, &cope.poly(), 0.07, mul(c.palette.concrete(1), 0.85));
+            ground(g, f, Paint, &R::new(cope.u0, cope.u1, cope.v1 - 0.2, cope.v1).poly(), 0.075, SAFETY_YELLOW);
+        });
+        g.lod(Lod::Near, |g| {
+            let n = (cope.w() / 14.0) as i32;
+            for k in 0..n {
+                let u = cope.u0 + (k as f32 + 0.5) * cope.w() / n as f32 + 3.0;
+                if u > cope.u1 - 0.5 {
+                    continue;
+                }
+                f.bx(g, Matte, u, 0.75, cope.c().y - 0.3, Vec3::new(0.1, 1.5, 0.1), [0.85, 0.2, 0.1]);
+                let w = f.at(u, 1.2, cope.c().y - 0.22);
+                g.part(Matte).tube(w - f.dir3(Vec2::Y) * 0.05, w + f.dir3(Vec2::Y) * 0.05, 0.34, 10, rgba([0.92, 0.36, 0.14]));
+                for s in [-0.22f32, 0.22] {
+                    f.bx(g, Metal, u + 1.2 + s, 0.55, cope.v1 - 0.1, Vec3::new(0.05, 0.9, 0.05), GALVANIZED);
+                }
+            }
+        });
+    }
     let n = (area.w() / 6.0) as i32;
     for k in 0..=n {
         let p = Vec2::new(area.u0 + 0.5 + k as f32 * (area.w() - 1.0) / n.max(1) as f32, area.v1 - 0.6);
@@ -99,7 +123,25 @@ pub fn marina_small(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let back = r.back();
         back.decal(g, f, Wood, 0.0, 1.8, 0.05, (back.len * 0.6).min(5.0), 3.6, mul(pal.wood, 0.7));
         let fr = r.front();
-        pane_row(g, c, rng, &fr, 0.0, 1, 3.2, 2.4, 1.4, 1.1, true);
+        // [r41-industry] Weatherboard, windows set in, gutters, the boat
+        // door's frame and the slip winch.
+        dress_block(g, c, &r.poly(), 0.0, h, h, WallMat::Clapboard, wall, 0x3A50);
+        deep_pane_row(g, c, rng, &fr, 0.0, 1, 3.2, 2.4, 1.4, 1.1, true, &WinLook::render([0.92, 0.92, 0.9], wall));
+        for face in [r.front(), r.back()] {
+            eaves_gutter(g, c, &face, h, [0.85, 0.85, 0.83]);
+        }
+        g.lod(Lod::Mid, |g| back.reveal(g, c, 0.0, 1.8, (back.len * 0.6).min(5.0), 3.6, 0.15, 0.2, mul(wall, 0.8)));
+        let wp = Vec2::new(r.u1 + 1.2, r.v0 + 0.6);
+        if c.inside_local(wp) && distance_to_boundary(wp, &c.lot_poly) > 0.6 {
+            g.lod(Lod::Mid, |g| {
+                f.bx(g, Concrete, wp.x, 0.2, wp.y, Vec3::new(1.0, 0.4, 0.8), pal.concrete(1));
+                f.bx(g, Metal, wp.x, 0.75, wp.y, Vec3::new(0.7, 0.7, 0.6), [0.2, 0.35, 0.55]);
+            });
+            g.lod(Lod::Near, |g| {
+                let w = f.to_world(wp.x, wp.y);
+                g.part(Metal).cylinder(w, 0.22, 0.22, 1.1, 1.3, 10, rgba(GALVANIZED));
+            });
+        }
         super::parts::sign_board(g, c, rng, &fr, 0.0, h - 0.5, (fr.len * 0.6).min(6.0), 0.5);
         // The slipway down to the water beside it.
         let slip = fit(c, R::new(r.u1 + 0.5, (r.u1 + 4.5).min(area.u1), r.v0 + 1.0, area.v1 + 0.3), 2.0);
@@ -155,7 +197,21 @@ pub fn marina_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
         }
-        pane_row(g, c, rng, &r.front(), 0.0, 1, fh, 2.8, 1.6, 1.6, true);
+        // [r41-industry] White render with its marks, deep windows, the
+        // lounge's mullions and roof fascia, a canopy at the door.
+        dress_block(g, c, &r.poly(), 0.0, fh, fh, WallMat::Render, white, 0x3A60);
+        deep_pane_row(g, c, rng, &r.front(), 0.0, 1, fh, 2.8, 1.6, 1.6, true, &WinLook::render([0.2, 0.25, 0.35], white));
+        g.lod(Lod::Mid, |g| {
+            for face in [up.front(), up.back(), up.left(), up.right()] {
+                let n = ((face.len / 1.5) as i32).max(1);
+                for k in 0..=n {
+                    face.bx(g, f, Metal, -face.len * 0.5 + k as f32 * face.len / n as f32, fh * 1.5, 0.04, Vec3::new(0.08, fh, 0.08), [0.82, 0.83, 0.85]);
+                }
+                face.bx(g, f, Metal, 0.0, fh + 0.06, 0.05, Vec3::new(face.len, 0.12, 0.1), [0.82, 0.83, 0.85]);
+            }
+            f.bx(g, Panel, r.c().x, fh * 2.0 + 0.48, r.v0 + 0.62, Vec3::new(r.w() + 0.04, 0.16, 0.06), mul(white, 0.8));
+        });
+        canopy(g, c, &r.front(), 0.0, 2.9, 3.4, 1.6, [0.2, 0.25, 0.35]);
         super::parts::entrance(g, c, rng, &r.front(), 0.0, 2.4, 2.8);
         super::parts::sign_board(g, c, rng, &r.front(), r.w() * 0.25, fh - 0.4, (r.w() * 0.3).min(7.0), 0.5);
         // The terrace on the water side: deck, rail, tables, lights.
@@ -239,8 +295,25 @@ pub fn fishing_port_small(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         super::industrial::shed(g, c, rng, &r.poly(), h, wall, if t == 0 { WornMetal } else { Metal });
         let back = r.back();
         super::parts::dock_door(g, c, &back, 0.0, (back.len * 0.4).min(4.0), 3.5, mul(pal.steel, 0.6), super::parts::Dock::PLAIN, 191);
-        pane(g, c, rng, &r.front(), r.w() * 0.25, 1.6, 1.2, 1.0, true);
+        deep_pane(g, c, rng, &r.front(), r.w() * 0.25, 1.6, 1.2, 1.0, true, &WinLook::plain(mul(wall, 0.5)));
         super::parts::sign_board(g, c, rng, &r.front(), -r.w() * 0.15, h - 0.6, (r.w() * 0.4).min(5.0), 0.45);
+        // [r41-industry] A fuel tank in its bund by the shed, an ice box,
+        // drums of oil and a service door.
+        let tp = Vec2::new(r.u1 + 2.2, r.v1 - 1.6);
+        if c.inside_local(tp) && distance_to_boundary(tp, &c.lot_poly) > 1.6 {
+            ground(g, f, Concrete, &rect(tp.x, tp.y, 1.4, 0.9), 0.05, pal.concrete(1));
+            g.lod(Lod::Mid, |g| {
+                for fc in c.faces(&rect(tp.x, tp.y, 1.4, 0.9)) {
+                    fc.bx(g, f, Concrete, 0.0, 0.25, -0.07, Vec3::new(fc.len, 0.5, 0.14), pal.concrete(1));
+                }
+            });
+            tank_horizontal(g, f, tp, 0.0, 2.2, 0.55, 0.9, [0.2, 0.4, 0.25]);
+        }
+        let side = r.right();
+        if side.len > 3.0 {
+            service_door(g, c, &side, -side.len * 0.2, mul(wall, 0.7), 0xF5A0);
+        }
+        drums(g, c, Vec2::new(r.u1 + 1.2, r.v0 + 1.0), 4, 0xF5A1);
     }
     for k in 0..[2, 3, 4][t] {
         nets(g, c, rng, Vec2::new(area.u1 - 3.0 - k as f32 * 4.5, area.v1 - 4.0));
@@ -279,6 +352,7 @@ pub fn fishing_port_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             super::parts::dock_door(g, c, &back, -back.len * 0.25 + k as f32 * back.len * 0.5, 4.0, 4.0, mul(pal.steel, 0.6), super::parts::Dock::PLAIN, 193);
         }
         band_windows(g, c, rng, &r.front(), 0.5, 1, 3.0);
+        drums(g, c, Vec2::new(r.u0 + 1.0, r.v1 + 1.2), 5, 0xF1B0);
         super::parts::sign_board(g, c, rng, &r.front(), 0.0, h - 0.8, (r.w() * 0.4).min(10.0), 0.7);
         fish_sign(g, c, &r.front(), r.w() * 0.35, h - 0.9, 0.3, 1.5, [0.3, 0.9, 1.4]);
     }
@@ -287,6 +361,11 @@ pub fn fishing_port_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if let Some(r) = fit(c, R::new(area.u1 - iw, area.u1, area.v0 + 4.0, area.v1 - 5.0), 4.0) {
         let h = [7.0, 8.0, 10.0][t];
         block(g, c, Panel, &r, 0.0, h, [0.88, 0.9, 0.92]);
+        // [r41-industry] Insulated panels with their joints, rain marks,
+        // a cold store door with its strip curtain, a stair up the side.
+        dress_block(g, c, &r.poly(), 0.0, h, 2.5, WallMat::Concrete, [0.88, 0.9, 0.92], 0xF1A0);
+        dock_door(g, c, &r.front(), 0.0, 2.8, 3.2, [0.85, 0.86, 0.88], Dock::PLAIN, 0xF1A1);
+        flat_roof_kit(g, c, &r.poly(), h, 0xF1A2);
         for k in 0..2 {
             chiller(g, c, Vec2::new(r.c().x, r.v0 + (k as f32 + 0.5) * r.d() / 2.0), h, (r.w() * 0.6).min(3.0), 1.5, 0.0, mul(pal.steel, 0.9));
         }
@@ -305,6 +384,23 @@ pub fn fishing_port_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Concrete, cp.x, 0.4, cp.y, Vec3::new(2.4, 0.8, 2.4), mul(pal.concrete(0), 0.9));
         f.bx(g, Metal, cp.x, ch * 0.5, cp.y, Vec3::new(0.8, ch, 0.8), paint);
         f.bx(g, Metal, cp.x, ch - 0.5, cp.y - 0.4, Vec3::new(1.6, 1.4, 2.2), mul(paint, 0.9));
+        // [r41-industry] The cab's glass, a counterweight, a ladder up the
+        // mast, a slewing ring.
+        g.lod(Lod::Mid, |g| {
+            f.bx(g, Glass, cp.x, ch - 0.35, cp.y - 1.52, Vec3::new(1.3, 0.8, 0.02), pal.glass_dark);
+            f.bx(g, Concrete, cp.x - 1.4, ch + 0.2, cp.y, Vec3::new(1.2, 1.0, 1.0), mul(pal.concrete(0), 0.7));
+            let w = f.to_world(cp.x, cp.y);
+            g.part(Metal).cylinder(w, 0.7, 0.7, ch - 1.3, ch - 1.15, 12, rgba(mul(paint, 0.7)));
+        });
+        g.lod(Lod::Near, |g| {
+            for s in [-0.25f32, 0.25] {
+                f.bx(g, Metal, cp.x + s, ch * 0.5, cp.y + 0.48, Vec3::new(0.04, ch - 1.5, 0.04), CHARCOAL);
+            }
+            let n = ((ch - 1.5) / 0.3) as i32;
+            for k in 0..n {
+                f.bx(g, Metal, cp.x, 0.6 + k as f32 * 0.3, cp.y + 0.48, Vec3::new(0.5, 0.03, 0.03), CHARCOAL);
+            }
+        });
         let a = f.at(cp.x, ch, cp.y);
         // The jib swung along the quay (over the water when working).
         let reach = (area.u1 - cp.x - 1.0).clamp(3.0, 12.0);
