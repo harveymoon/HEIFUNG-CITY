@@ -119,9 +119,12 @@ pub(crate) fn band_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors
         for k in 0..floors {
             let y = y0 + k as f32 * fh + fh * 0.55;
             face.decal(g, f, Matte, 0.0, y + bh * 0.5 - bh * 0.09, SHADE_D, len, bh * 0.18, SHADE);
+            // Mullions as lines on the glass (a box each cost 12 triangles a
+            // bay a floor: 45k on a twin slab); the head's shadow carries
+            // the depth.
             for i in 1..n {
                 let t = -len * 0.5 + i as f32 * m;
-                face.bx(g, f, Metal, t, y, 0.055, Vec3::new(0.07, bh - 0.03, 0.11), mullion);
+                face.decal(g, f, Matte, t, y, SHADE_D + 0.0015, 0.08, bh - 0.03, mullion);
             }
             if let Some(col) = spandrel {
                 // From over this band's reveal to under the next one's.
@@ -280,7 +283,7 @@ pub(crate) fn crown(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, proud: f32
             if face.len < 1.5 || c.reach_out(&face) < proud {
                 continue;
             }
-            let n = (face.len / 0.7).floor() as i32;
+            let n = (face.len / 1.1).floor() as i32;
             for i in 0..n {
                 let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n as f32;
                 face.bx(g, f, s, t, y - 0.52, (proud - 0.04) * 0.5, Vec3::new(0.14, 0.24, proud - 0.04), mul(col, 0.9));

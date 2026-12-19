@@ -92,6 +92,8 @@ fn family() -> Vec<(Style, LandUse, u8, f32, f32)> {
         (DecoSetback, Commercial, 30, (60.0, 60.0)),
         (Bodega, Commercial, 3, street),
         (ChromeDiner, Commercial, 1, street),
+        (Arena, Entertainment, 4, huge),
+        (CapsuleHotel, Commercial, 6, street),
     ] {
         v.push((s, lu, fl, w, d));
     }

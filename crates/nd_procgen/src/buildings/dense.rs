@@ -163,12 +163,11 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         continue;
                     }
                     face.bx(g, f, Panel, t, y, depth * 0.5, Vec3::new(pod - 0.12, pod - 0.12, depth), col);
-                    // [r41-shops] (second pass) A hood over the porthole and
-                    // the pod's frame lip (mid): each pod reads as a box
-                    // with a window in it, not a tile.
+                    // [r41-shops] (second pass) A hood over the porthole (mid):
+                    // each pod reads as a box with a window in it, not
+                    // a tile.
                     g.lod(Lod::Mid, |g| {
                         face.bx(g, f, Panel, t, y + 0.78, depth + 0.12, Vec3::new(1.5, 0.1, 0.26), mul(col, 0.82));
-                        face.bx(g, f, Panel, t, y - pod * 0.5 + 0.1, depth + 0.03, Vec3::new(pod - 0.1, 0.1, 0.08), mul(col, 0.7));
                     });
                     // The round window: a dark ring and a lit or dark pane.
                     face.decal(g, f, Matte, t, y, depth + 0.02, 1.3, 1.3, DARK);
@@ -306,6 +305,13 @@ pub fn night_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for face in c.faces(&block) {
             if face.len > 3.0 {
                 dense_windows(g, c, rng, &face, roof_y, fl, fh, 2.0, 0.2, 0.02);
+                // [r41-shops] (second pass) The patchwork's grain.
+                let grain = match s {
+                    Brick => super::facade_kit::Grain::Brick,
+                    Panel | Metal => super::facade_kit::Grain::Panels(1.2, fh * 0.5),
+                    _ => super::facade_kit::Grain::Render,
+                };
+                super::facade_kit::wall_grain(g, c, &face, roof_y, roof_y + fl as f32 * fh, col, grain);
             }
             if face.is_front {
                 for k in 0..fl.min(3) {

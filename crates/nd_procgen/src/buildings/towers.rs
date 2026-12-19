@@ -297,7 +297,7 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     // standing on the slab's edge, the slab's drip edge (mid).
                     let rail = mul(pal.steel, 0.42);
                     g.lod(Lod::Mid, |g| {
-                        let posts = ((face.len * 0.9) / 1.5).round().max(1.0) as i32;
+                        let posts = ((face.len * 0.9) / 3.0).round().max(1.0) as i32;
                         for k in 1..fl {
                             let y = k as f32 * fh;
                             face.bx(g, f, Metal, 0.0, y + 1.05, room - 0.04, Vec3::new(face.len * 0.9, 0.06, 0.07), rail);
@@ -389,8 +389,18 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for face in c.faces(&p) {
                 if face.len > 3.0 {
                     band_windows(g, c, rng, &face, y, per, fh);
+                    // [r41-shops] (second pass, the low and mid forms)
+                    // Mullions and head shadows in the bands, the cast
+                    // panels' grain, a coping at each terrace's edge.
+                    super::facade_kit::band_depth(g, c, &face, y, per, fh, 1.5, mul(dark, 0.6), None);
+                    super::facade_kit::wall_grain(g, c, &face, y, y + h, mul(dark, 1.0 + 0.08 * t as f32), super::facade_kit::Grain::Panels(3.0, fh));
                 }
             }
+            g.lod(Lod::Mid, |g| {
+                for face in c.faces(&p) {
+                    face.bx(g, f, Concrete, 0.0, y + h + 0.35, -0.12, Vec3::new(face.len, 0.7, 0.3), mul(dark, 1.15));
+                }
+            });
             glow_outline(g, c, &offset_poly(&p, -0.05), y + h - 0.3, 0.18, accent);
             y += h;
             let next = offset_poly(&p, step);
@@ -408,6 +418,17 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).frustum(&MeshData::ngon(cw, r + 0.05, 14, 0.0, yy), &MeshData::ngon(cw, r + 0.05, 14, 0.0, yy + 0.3), rgba(mul(c.style.window_color(k), 0.9)));
         }
         g.part(Panel).frustum(&MeshData::ngon(cw, r + 0.6, 14, 0.0, y + dh), &MeshData::ngon(cw, r * 0.8, 14, 0.0, y + dh + 1.0), rgba(mul(pal.steel, 0.6)));
+        // The drum's ribs between its light rings (mid), the risers up the
+        // back to the plant on the first terrace, a mast on the drum.
+        g.lod(Lod::Mid, |g| {
+            let c0 = poly_center(&p);
+            for k in 0..14 {
+                let a = (k as f32 + 0.5) / 14.0 * std::f32::consts::TAU;
+                let q = c0 + Vec2::new(a.cos(), a.sin()) * (r + 0.12);
+                f.bx(g, Concrete, q.x, y + dh * 0.5, q.y, Vec3::new(0.3, dh, 0.3), mul(dark, 1.3));
+            }
+        });
+        mega_risers(g, c, poly, per as f32 * fh, &[(poly_center(&p), y + dh + 1.0)]);
         let front = c.front_face(poly);
         entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.2);
         led_screen(g, c, rng, &front, front.len * 0.25, fh * 2.0, (front.len * 0.3).min(8.0), 3.0);

@@ -921,6 +921,11 @@ pub fn mall_podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         let Some(lr) = fit(c, lr, 6.0) else { break };
         let col = if k % 2 == 1 { mul(SPANDRELS[0], 1.2) } else { mul(wall, 1.05) };
         block(g, c, Panel, &lr, y, y + fh, col);
+        // [r41-shops] (second pass) The cladding's panels, odd tones and
+        // streaks (mid), joints (near).
+        for face in lr.faces() {
+            super::facade_kit::wall_grain(g, c, &face, y, y + fh, col, super::facade_kit::Grain::Panels(2.4, fh * 0.5));
+        }
         let lf = lr.front();
         // A lit glass band (one light per level) and the tenants' signs over it.
         lf.glaze(g, c, 0.0, y + fh * 0.42, 0.04, lf.len - 1.0, fh * 0.5, Pane::Dark);

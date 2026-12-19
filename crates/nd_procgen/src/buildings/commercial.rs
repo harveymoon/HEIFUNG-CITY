@@ -527,7 +527,7 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // twist tower; the glass ledges the twist leaves are todo.md's).
         band(g, f, Panel, &offset_poly(&plate, -0.12), &offset_poly(&plate, -0.12), y + fh - 0.25, y + fh, mul(pick(rng, &pal.panel), 0.8));
         // [r41-shops] The curtain wall's mullions on the twisted glass.
-        super::facade_kit::loft_grid(g, c, &prev, &plate, y, fh, 0, 1.5, mullion);
+        super::facade_kit::loft_grid(g, c, &prev, &plate, y, fh, 0, 3.0, mullion);
         if k % 2 == 0 {
             // Lit at mid-floor, on the facade where the glass is there.
             // [r21-detail] Laid on the twisted glass itself (gallery check:
