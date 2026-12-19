@@ -237,14 +237,12 @@ fn furnace_plant(g: &mut Geometry, c: &Ctx, bf: Vec2, r: f32, bh: f32) {
             ring_walk(g, w, at_y(y), y, 1.1, 14, deck, rail);
         }
     });
-    g.lod(Lod::Near, |g| {
-        let mut y0 = 0.0;
-        for &y in &platforms {
-            let rr = at_y(y0).max(at_y(y)) + 0.06;
-            caged_ladder(g.part(Matte), Vec3::new(w.x, y0, w.y) + out * rr, Vec3::new(w.x, y, w.y) + out * rr, out, steel);
-            y0 = y;
-        }
-    });
+    let mut y0 = 0.0;
+    for &y in &platforms {
+        let rr = at_y(y0).max(at_y(y)) + 0.06;
+        caged_ladder(g, Vec3::new(w.x, y0, w.y) + out * rr, Vec3::new(w.x, y, w.y) + out * rr, out, steel);
+        y0 = y;
+    }
     // The bustle main (base: a pipe nearly a metre round) and the tuyere
     // legs (mid).
     let yb = bh * 0.3;
@@ -284,7 +282,7 @@ fn furnace_plant(g: &mut Geometry, c: &Ctx, bf: Vec2, r: f32, bh: f32) {
             }
             ring_walk(g, sw, sr, sh - 0.4, 0.9, 14, deck, rail);
         });
-        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(sw.x, 0.0, sw.y) + out * (sr + 0.06), Vec3::new(sw.x, sh - 0.4, sw.y) + out * (sr + 0.06), out, steel));
+        caged_ladder(g, Vec3::new(sw.x, 0.0, sw.y) + out * (sr + 0.06), Vec3::new(sw.x, sh - 0.4, sw.y) + out * (sr + 0.06), out, steel);
     }
     // The hot-blast main along the stoves and across to the bustle main.
     if row.len() >= 2 {
@@ -384,7 +382,7 @@ pub fn smelter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let rail = mul(pal.warning_light, 0.35);
         g.lod(Lod::Mid, |g| ring_walk(g, w, 1.6 + (1.1 - 1.6) * 0.8, sh * 0.8, 0.9, 12, mul(pal.steel, 0.4), rail));
         let out = c.frame.dir3(Vec2::Y);
-        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 1.62, Vec3::new(w.x, sh * 0.8, w.y) + out * 1.2, out, mul(pal.steel, 0.5)));
+        caged_ladder(g, Vec3::new(w.x, 0.0, w.y) + out * 1.62, Vec3::new(w.x, sh * 0.8, w.y) + out * 1.2, out, mul(pal.steel, 0.5));
     }
     // Ore heap by the gate, slag heaps at the back.
     let ore = front.at(front.len * 0.28, -(area.d() * 0.14).clamp(5.0, 9.0));
@@ -482,7 +480,7 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             });
             let out = f.dir3(Vec2::NEG_Y);
-            g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 1.32, Vec3::new(w.x, 8.6, w.y) + out * 1.32, out, mul(pal.steel, 0.8)));
+            caged_ladder(g, Vec3::new(w.x, 0.0, w.y) + out * 1.32, Vec3::new(w.x, 8.6, w.y) + out * 1.32, out, mul(pal.steel, 0.8));
         }
     }
     // The feedlot: bare mud in pens, packed.
@@ -671,7 +669,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 pipe_run(g, f, &[Vec3::new(sc.x, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, h + 0.3, sc.y)], 0.25, mul(pal.steel, 0.7));
             });
             let out = f.dir3(Vec2::NEG_X);
-            g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(sw.x, 0.0, sw.y) + out * 1.12, Vec3::new(sw.x, sh - 0.3, sw.y) + out * 1.12, out, mul(pal.steel, 0.6)));
+            caged_ladder(g, Vec3::new(sw.x, 0.0, sw.y) + out * 1.12, Vec3::new(sw.x, sh - 0.3, sw.y) + out * 1.12, out, mul(pal.steel, 0.6));
         }
     }
     // Tanks in rows behind, banded yellow and black.
@@ -696,7 +694,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // (near; the rail mid), and a bund wall round the tank
                 // (base: the tank farm's low walls read from afar).
                 let out = f.dir3(Vec2::NEG_Y);
-                g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * (r + 0.04), Vec3::new(w.x, th, w.y) + out * (r + 0.04), out, mul(pal.steel, 0.7)));
+                caged_ladder(g, Vec3::new(w.x, 0.0, w.y) + out * (r + 0.04), Vec3::new(w.x, th, w.y) + out * (r + 0.04), out, mul(pal.steel, 0.7));
                 g.lod(Lod::Mid, |g| {
                     let m = g.part(Matte);
                     for k in 0..12 {
@@ -756,7 +754,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r41-districts] Its sampling platform and caged ladder.
         g.lod(Lod::Mid, |g| ring_walk(g, w, 0.9, sh * 0.7, 0.8, 10, mul(pal.steel, 0.5), [0.9, 0.72, 0.08]));
         let out = f.dir3(Vec2::Y);
-        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 0.93, Vec3::new(w.x, sh * 0.7, w.y) + out * 0.93, out, mul(pal.steel, 0.6)));
+        caged_ladder(g, Vec3::new(w.x, 0.0, w.y) + out * 0.93, Vec3::new(w.x, sh * 0.7, w.y) + out * 0.93, out, mul(pal.steel, 0.6));
     }
     // The settling pond: a lurid green-yellow with a dark rim.
     let pond_want = R::new(area.u0 + area.w() * 0.66, area.u1 - 2.0, area.v0 + 4.0, area.v0 + area.d() * 0.55);

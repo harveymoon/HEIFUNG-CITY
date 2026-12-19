@@ -467,10 +467,11 @@ pub fn ring_walk(g: &mut Geometry, centre: Vec2, r: f32, y: f32, width: f32, seg
 }
 
 /// [r41-districts] A caged ladder up a wall or a tower: two stiles from
-/// `foot` to `top` (world), rungs every 0.3 m and, from 2.4 m over the
-/// foot, safety hoops every 0.9 m standing `out` (unit, horizontal) off the
-/// wall. Into `m`; callers draw it `Near`.
-pub fn caged_ladder(m: &mut MeshData, foot: Vec3, top: Vec3, out: Vec3, color: [f32; 3]) {
+/// `foot` to `top` (world) and, from 2.4 m over the foot, safety hoops every
+/// 0.9 m standing `out` (unit, horizontal) off the wall with three straps
+/// (`Near`), and its rungs every 0.3 m (`Close`: from further off they are
+/// a hatch no one sees, and on a forty-metre stack they are most of it).
+pub fn caged_ladder(g: &mut Geometry, foot: Vec3, top: Vec3, out: Vec3, color: [f32; 3]) {
     let h = top.y - foot.y;
     if h < 0.6 {
         return;
@@ -478,27 +479,33 @@ pub fn caged_ladder(m: &mut MeshData, foot: Vec3, top: Vec3, out: Vec3, color: [
     let col = rgba(color);
     let side = Vec3::Y.cross(out).normalize_or_zero() * 0.22;
     let off = out * 0.18;
-    for s in [side, -side] {
-        m.beam(foot + s + off, top + s + off, 0.05, col);
-    }
-    let rungs = (h / 0.3) as i32;
-    for k in 1..rungs {
-        let p = foot.lerp(top, k as f32 / rungs as f32) + off;
-        m.beam(p - side, p + side, 0.03, col);
-    }
-    if h > 3.0 {
-        let hoops = ((h - 2.4) / 0.9) as i32;
-        for k in 0..=hoops {
-            let p = foot + Vec3::Y * (2.4 + k as f32 * 0.9).min(h) + off;
-            let (a, b, c2, d) = (p - side * 1.6, p - side * 1.6 + out * 0.62, p + side * 1.6 + out * 0.62, p + side * 1.6);
-            m.beam(a, b, 0.04, col);
-            m.beam(b, c2, 0.04, col);
-            m.beam(c2, d, 0.04, col);
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Matte);
+        for s in [side, -side] {
+            m.beam(foot + s + off, top + s + off, 0.05, col);
         }
-        // Three straps up the cage.
-        for s in [-1.6f32, 0.0, 1.6] {
-            let o = side * s + out * if s == 0.0 { 0.62 } else { 0.31 };
-            m.beam(foot + Vec3::Y * 2.4 + off + o, top + off + o, 0.03, col);
+        if h > 3.0 {
+            let hoops = ((h - 2.4) / 0.9) as i32;
+            for k in 0..=hoops {
+                let p = foot + Vec3::Y * (2.4 + k as f32 * 0.9).min(h) + off;
+                let (a, b, c2, d) = (p - side * 1.6, p - side * 1.6 + out * 0.62, p + side * 1.6 + out * 0.62, p + side * 1.6);
+                m.beam(a, b, 0.04, col);
+                m.beam(b, c2, 0.04, col);
+                m.beam(c2, d, 0.04, col);
+            }
+            // Three straps up the cage.
+            for s in [-1.6f32, 0.0, 1.6] {
+                let o = side * s + out * if s == 0.0 { 0.62 } else { 0.31 };
+                m.beam(foot + Vec3::Y * 2.4 + off + o, top + off + o, 0.03, col);
+            }
         }
-    }
+    });
+    g.lod(Lod::Close, |g| {
+        let m = g.part(Matte);
+        let rungs = (h / 0.3) as i32;
+        for k in 1..rungs {
+            let p = foot.lerp(top, k as f32 / rungs as f32) + off;
+            m.beam(p - side, p + side, 0.03, col);
+        }
+    });
 }
