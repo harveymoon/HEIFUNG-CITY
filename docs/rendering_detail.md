@@ -1192,8 +1192,10 @@ and the walls show what they are made of from 300-700 m:
 | `wall_finish` | brick: per-floor tone, a projecting course at each floor, patched bricks; stone: course bands, a string course and rusticated joints over the ground floor; concrete: cast panels with joints, per-panel tone and stains; plaster: patches and cracks; panel: faded panels and seams | Mid (cracks Near) |
 | `soft_streak`, `soft_rise` | rain streaks and foot dirt as one tapering quad on the wall's own surface, the color going from the stain to the wall (no hard rectangles) | Near |
 | `crack` | kinked thin strokes on plaster and concrete | Near |
-| `roof_core` | the stair and lift overrun on a flat roof, with coping, door and vent | base; coping Mid, door Near |
-| `park::chain_link` | a see-through wire grid (two-sided thin quads) for ball-stop fences | Near (posts and rails Mid) |
+| `deep_opening` | [fourth pass] one opening of `deep_windows` for styles that lay their own windows (tall hall windows, lancets, ribbons, landing lights): the reveal, sill, head (no keystone over 3 m) and head shadow round glass already drawn | Mid |
+| `deep_band` | [fourth pass] a ribbon of glass with lit stretches as `band_windows` lights them, set in the wall with `deep_opening`, mullions every 1.5 m | glass base; reveal Mid; mullions Near |
+| `roof_core` | the stair and lift overrun on a flat roof, with coping, door and vent; drawn first, it returns a `RoofKeep` (its footprint, 0.6 m round it and 1.8 m before its door) that `roof_plant_around`, the masts (`RoofKeep::clear`) and `roof_gear` (on `RoofKeep::rest`) keep out of | base; coping Mid, door Near |
+| `props::chain_link_mesh` | [fourth pass; was `park::chain_link` and a second private one in `undercroft.rs`] the see-through wire grid of a chain-link fence (two-sided 1.6 cm quads every 0.3 m), for park ball-stops and the undercroft's fences | Close only (it shimmered in Near); posts and rails are the caller's |
 
 Every Mid box the heads add is sunk into the wall to a depth of its own
 (soldier 11 mm, lintel 17, keystone 23, hood 29, concrete head 35, string
@@ -1201,7 +1203,8 @@ course 41, floor course 47), so their back faces never share a plane with
 each other's or with canopies and buttresses (the coplanar clash test).
 Distances out from the wall: `SKIN` 8.7 mm (tone decals), `JOINT` 13.6 mm
 (joints), `DEEP_REVEAL` 19.3 cm. The detail allowance in
-`geometry_stays_near_its_lot` went from 2.5x to 3x the base budget for this.
+`geometry_stays_near_its_lot` went from 2.5x to 3x the base budget for this
+(for every family, not only the civic one).
 
 Silhouettes: a cornice under every service block's parapet, a stair/lift core
 on flat civic roofs, a stepped parapet over the fire station's bays, the
@@ -1212,3 +1215,25 @@ earth hashed per park; brick or concrete low walls with coping; capped gate
 piers; a granite curb along a promenade's water edge. Lit booth windows
 (civic tower, panopticon guard post, stadium kiosks, cable station ticket
 machine) sit in the base mesh with their booths, 12 mm out along the face.
+
+### The fourth pass: the rest of the family set into its walls [r41-civic]
+
+The kinds that lay their own windows now set them with `deep_opening` /
+`deep_band`: the town hall's tall hall windows (stone lintels and keystones,
+courses, a string course, rusticated ground floor), its dormers and tower
+lancets; the lighthouse hotel's wing (hoods over every window, lobby
+windows, side and back windows, render patches, a cornice); the Central
+Station's stone base (punched windows in place of a glass ribbon), its
+pavilion (balustrade, deep side windows) and clock tower (slit windows,
+courses); the bus depot's side lights (a deep band), cladding seams, a
+glazed roof monitor and a rendered office with deep windows and a door; the
+car park's stair core (cast panels, deep landing lights, a coping); the art
+and history museums', the cathedral's (its buttresses now between the bays)
+and belfries' windows; the concert hall podium's side windows; deep glass
+ribbons on the casino and the science museum. The water tower market got a
+louvered ridge lantern and a catwalk round its tank; the timber tower its
+storeys' own timber shades, drip flashing at each slab, mullions and a glass
+roof balustrade. The hospital's green band runs round the parapet with the
+name in white lit letters on it, and its crosses stand on roof signs. The
+lit attic dormers and the tower lancets are plain glow or dark, so the cards'
+storey counts hold (`storeys_tests`).
