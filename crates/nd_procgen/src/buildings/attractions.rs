@@ -2378,6 +2378,33 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.decal(g, f, Glow, 0.0, ph + th - 0.6, 0.05, face.len, 0.4, NEON_AMBER);
             }
         }
+        // [r41-civic] The tower's skin as a curtain wall reads from a few
+        // blocks (a glass sheet with lit stripes before): the floors' slab
+        // edges standing proud between the lit bands, bronze mullion fins
+        // every 1.6 m, and a crown screen 3 m over the roof on the
+        // crescent's outer face (the screen in the base: it is the outline).
+        let bronze = [0.42, 0.33, 0.2];
+        let n_arc = arc.len() - 1;
+        for (i, face) in c.faces(&tower).into_iter().enumerate() {
+            if face.len <= 1.5 {
+                continue;
+            }
+            if i < n_arc {
+                face.bx(g, f, Metal, 0.0, ph + th + 1.5, -0.1, Vec3::new(face.len + 0.05, 3.0, 0.2), mul(glass, 0.7));
+            }
+            g.lod(crate::surface::Lod::Mid, |g| {
+                let mut y = ph + 4.7;
+                while y < ph + th - 1.0 {
+                    face.bx(g, f, Panel, 0.0, y, 0.06, Vec3::new(face.len + 0.04, 0.4, 0.24), [0.2, 0.18, 0.24]);
+                    y += 3.4;
+                }
+                let k = (face.len / 1.6).round().max(1.0) as i32;
+                for j in 0..k {
+                    let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / k as f32;
+                    face.bx(g, f, Metal, t, ph + th * 0.5, 0.16, Vec3::new(0.1, th, 0.32), bronze);
+                }
+            });
+        }
     }
     // The pool deck on the podium's roof, palms round it.
     let pool = fit_inside(c, &rect(pu, lo.y + (hi.y - lo.y) * 0.22, (hi.x - lo.x) * 0.25, (hi.y - lo.y) * 0.1));

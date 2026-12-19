@@ -670,8 +670,10 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let (w, bh) = (face.len - 1.2, fh * 0.35);
                 face.decal(g, f, Glow, 0.0, y, 0.06, w, bh, mul([0.3, 0.9, 1.6], 0.35 + 0.3 * c.lit_chance()));
                 if c.reach_out(&face) > -0.25 {
+                    // [r41-civic] The ribbon's reveal 19 cm deep, from a few
+                    // blocks (it was near only).
+                    g.lod(Lod::Mid, |g| face.reveal(g, c, 0.0, y, w, bh, 0.1, kit::DEEP_REVEAL, mul(wall, 0.85)));
                     g.lod(Lod::Near, |g| {
-                        face.reveal(g, c, 0.0, y, w, bh, 0.08, 0.117, mul(wall, 0.8));
                         let n = (w / 1.5).round().max(1.0) as i32;
                         for j in 1..n {
                             face.decal(g, f, Matte, -w * 0.5 + j as f32 * w / n as f32, y, 0.081, 0.06, bh, mul(c.palette.steel, 0.35));
@@ -683,10 +685,44 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if !face.is_front {
                 kit::wall_services(g, c, &face, h, fh * 0.55 - fh * 0.175 - 0.15, kit::Wall::new(Panel, wall), 0xD15 ^ (i as u64) << 4);
             }
+            // [r41-civic] The cladding's panels and seams.
+            kit::wall_finish(g, c, &face, 0.0, h, fh, kit::Wall::new(Panel, wall), 0xD1A ^ (i as u64) << 4);
         }
         g.lod(Lod::Near, |g| super::civic::camera(g, c, &face, face.len * 0.5 - 0.5, h - 0.6));
     }
     let front = c.front_face(&main);
+    // [r41-civic] Deep concrete sun fins across the front every 3 m, from
+    // the ground to the parapet (the box read flat from a few blocks), and
+    // a stair tower standing out at one front corner, taller than the roof,
+    // with its slit windows.
+    let fin_col = mul(pal.concrete(0), 0.9);
+    g.lod(Lod::Mid, |g| {
+        let n = ((front.len - 2.0) / 3.0).floor().max(1.0) as i32;
+        for k in 0..=n {
+            let t = -front.len * 0.5 + 1.0 + k as f32 * (front.len - 2.0) / n as f32;
+            if t.abs() < 1.6 {
+                continue;
+            }
+            front.bx(g, f, Concrete, t, (h + 0.8) * 0.5, 0.4, Vec3::new(0.2, h + 0.8, 0.8), fin_col);
+        }
+    });
+    let side = if kit::h01(c, 0xD1B) < 0.5 { -1.0f32 } else { 1.0 };
+    let tw = 3.2f32;
+    let tc = front.at(side * (front.len * 0.5 + tw * 0.5 - 0.6), -tw * 0.5 + 1.0);
+    let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
+    if floors >= 2 && corners.iter().all(|o| { let q = tc + front.tangent * o.x * tw * 0.5 + front.out * o.y * tw * 0.5; c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 0.5 }) {
+        let th = h + 2.4;
+        let tf = Face::new(tc - front.tangent * tw * 0.5 + front.out * tw * 0.5, tc + front.tangent * tw * 0.5 + front.out * tw * 0.5, front.out);
+        tf.bx(g, f, Concrete, 0.0, th * 0.5, -tw * 0.5, Vec3::new(tw, th, tw), fin_col);
+        tf.bx(g, f, Concrete, 0.0, th + 0.1, -tw * 0.5, Vec3::new(tw + 0.2, 0.2, tw + 0.2), mul(fin_col, 1.1));
+        let mut y = fh * 0.75;
+        while y < th - 1.0 {
+            tf.glaze(g, c, 0.0, y, crate::depth::PANE, 0.5, 1.6, Pane::Dark);
+            kit::deep_opening(g, c, &tf, 0.0, y, 0.5, 1.6, 0.1, fin_col, kit::Wall::new(Concrete, fin_col), true);
+            y += fh;
+        }
+        kit::wall_finish(g, c, &tf, 0.0, th, fh, kit::Wall::new(Concrete, fin_col), 0xD1C);
+    }
     sign(g, c, &front, h + 0.6, 8.0, mul(EMERGENCY_RED, 0.7), "911 DISPATCH");
     entrance(g, c, rng, &front, 0.0, 2.0, 2.8);
     kit::door_fittings(g, c, &front, 0.0, 2.0, 2.8, 0xD16);
