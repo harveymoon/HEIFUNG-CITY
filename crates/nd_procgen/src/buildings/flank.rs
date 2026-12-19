@@ -202,7 +202,10 @@ pub(super) fn finish(g: &mut Geometry, walls: &[Wall], dressed: &[Flank], seed: 
             continue;
         }
         let done = dressed.iter().any(|d| d.w.a.distance(f.w.a) < 0.03 && d.w.b.distance(f.w.b) < 0.03 && (d.w.y - f.w.y).abs() < 0.05);
-        let occ: RefCell<Vec<Occ>> = RefCell::new(near[i].iter().chain(drawn.borrow().iter().filter(|o| o.run != i)).copied().collect());
+        // Only what lies in this wall's planes can clash with its pieces:
+        // the other runs' pieces facing its way within 2 cm of it.
+        let in_plane = |o: &&Occ| o.run != i && o.out.dot(f.w.out) > 0.999 && (o.pt - f.w.a).dot(f.w.out).abs() < 0.02;
+        let occ: RefCell<Vec<Occ>> = RefCell::new(near[i].iter().chain(drawn.borrow().iter().filter(in_plane)).copied().collect());
         let p = Paint { d: [F_PATCH, F_JOINT, F_STAIN], occ: Some((&occ, i)), ..Paint::new(f, seed ^ 0x41D1_5747, i + 101) };
         let s = f.w.surface;
         g.lod(Lod::Mid, |g| {
@@ -264,6 +267,15 @@ fn near_faces(g: &Geometry, runs: &[Flank]) -> Vec<Vec<Occ>> {
     if runs.is_empty() {
         return out;
     }
+    // The runs by bearing in 2-degree bins: a face is only tested against
+    // the runs within two bins of its own (cos 0.999 is 2.6 degrees), so
+    // the cost grows with the triangles, not triangles times walls.
+    const BINS: i32 = 180;
+    let bin = |o: Vec2| ((o.y.atan2(o.x).to_degrees() / 2.0).floor() as i32).rem_euclid(BINS);
+    let mut by_bin: Vec<Vec<usize>> = vec![Vec::new(); BINS as usize];
+    for (k, f) in runs.iter().enumerate() {
+        by_bin[bin(f.w.out) as usize].push(k);
+    }
     let meshes: Vec<&crate::mesh::MeshData> = Surface::ALL.iter().map(|s| g.get(*s)).chain([Lod::Mid, Lod::Near, Lod::Close].into_iter().flat_map(|l| g.detail_iter(l).map(|(_, m)| m))).collect();
     for m in meshes {
         for tri in m.indices.chunks_exact(3) {
@@ -274,7 +286,9 @@ fn near_faces(g: &Geometry, runs: &[Flank]) -> Vec<Vec<Occ>> {
                 continue;
             }
             let o = Vec2::new(n.x, n.z).normalize_or_zero();
-            for (k, f) in runs.iter().enumerate() {
+            let b = bin(o);
+            for k in (-2..=2).flat_map(|d| by_bin[(b + d).rem_euclid(BINS) as usize].iter().copied()) {
+                let f = &runs[k];
                 let cos = o.dot(f.w.out);
                 if cos < 0.999 {
                     continue;

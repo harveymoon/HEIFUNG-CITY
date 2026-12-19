@@ -533,13 +533,13 @@ fn geometry_stays_near_its_lot() {
                     let allow = 1.0;
                     // [p2-look] A strip mine's pit is dug down by design.
                     let low = if style.digs() { 0.0 } else { low };
-                    // [r41-districts] The detail and close layers get four times it
-                    // (they had two and a half): the Hong Kong blocks' AC brackets
-                    // (most of it on the walled blocks), sill weathering, scaffolds and
-                    // roof huts (docs/rendering_detail.md). [r41-districts pass 2] Six
-                    // times for the detail layers: the wall finish (`flank::finish`:
-                    // patches, joints, stains, each material's grain) on the walled and
-                    // fused blocks' many walls.
+                    // [r41-districts] The detail layers (mid and near together) get six
+                    // times it and the close layer four (both had two and a half before
+                    // round 41): the Hong Kong blocks' AC brackets (most of it on the
+                    // walled blocks), sill weathering, scaffolds and roof huts, then in
+                    // pass 2 the wall finish (`flank::finish`: patches, joints, stains,
+                    // each material's grain) on the walled and fused blocks' many walls
+                    // (docs/rendering_detail.md).
                     if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail > 6 * budget(floors, lot) || close > 4 * budget(floors, lot) {
                         let frame = Frame::from_lot(lot);
                         let (plo, phi) = parts::bounds(&frame_poly(&frame, lot));

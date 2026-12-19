@@ -177,7 +177,7 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             // [r41-districts] Dirt washed off the sill down the wall (the
             // shared weathering), clear of the window below.
             if room > -0.3 {
-                sill_streaks(g, c, face, t, y - h * 0.5 - 0.12, w + 0.1, fh - h - 0.3, win ^ flat.rotate_left(7));
+                sill_streaks(g, c, face, t, y - h * 0.5 - 0.12, w + 0.1, fh - h - 0.3, None, win ^ flat.rotate_left(7));
             }
             if caged {
                 g.lod(Lod::Mid, |g| cage(g, c, face, t, y, w, h, cage_s, cage_c));

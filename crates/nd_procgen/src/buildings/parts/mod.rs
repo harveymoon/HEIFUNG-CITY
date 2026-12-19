@@ -111,12 +111,30 @@ impl Face {
 
     /// [r41-districts] A window's reveal deep enough to read from a few
     /// blocks off ([`DEEP_REVEAL`], 18.7 cm): the same surround and returns
-    /// as [`Face::reveal`], the head's return in shadow, the jambs half
-    /// lit, the sill board catching the sky. Callers draw it in `Lod::Mid`
-    /// (through [`deep_window`] or on its own).
+    /// as [`Face::reveal`], the head's return in deep shadow, the jambs half
+    /// lit, the sill board catching the sky, and the shadow the head and
+    /// one jamb cast on the glass (a dark band across the top of the pane
+    /// and down its side, [`REVEAL_SHADOW`]): from a few blocks off the
+    /// returns are slivers and that shadow is what tells a hole in the wall
+    /// from a square stuck on it. Callers draw it in `Lod::Mid` (through
+    /// [`deep_window`] or on its own); pass the wall's own colour as
+    /// `color` where the reveal is the wall's thickness (brick, render,
+    /// stone) and the frame's where it is a cased surround.
     #[allow(clippy::too_many_arguments)]
     pub fn deep_reveal(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, border: f32, color: [f32; 3]) {
-        self.reveal_shaded(g, c, t, y, w, h, border, DEEP_REVEAL, color, [0.4, 0.56, 0.8]);
+        if w <= 0.05 || h <= 0.05 || c.reach_out(self) < -0.25 {
+            return;
+        }
+        self.reveal_shaded(g, c, t, y, w, h, border, DEEP_REVEAL, color, [0.3, 0.48, 0.85]);
+        // The cast shadow: as deep as the reveal under a high sun (about
+        // 0.2 m, a fifth of a small pane at most) across the head, a third
+        // of that down the jamb, which side from the face's bearing.
+        let f = &c.frame;
+        let (sh, sw) = ((DEEP_REVEAL + 0.03).min(h * 0.2), (DEEP_REVEAL * 0.45).min(w * 0.12));
+        let side = if self.out.x + self.out.y >= 0.0 { -1.0 } else { 1.0 };
+        let shade = mul(c.palette.glass_dark, 0.45);
+        self.decal(g, f, Matte, t, y + h * 0.5 - sh * 0.5, REVEAL_SHADOW, w, sh, shade);
+        self.decal(g, f, Matte, t + side * (w - sw) * 0.5, y - sh * 0.5, REVEAL_SHADOW, sw, h - sh, shade);
     }
 
     /// A reveal with its returns shaded `shade` of the surround: head,

@@ -171,6 +171,36 @@ fn overlap_area_of_unit_squares() {
     assert_eq!(overlap_area(&a, &c), 0.0);
 }
 
+/// [r41-districts] The larger triangle's normal (see `clash_list`) still
+/// catches a real clash: a small decal of another colour lying in a 70 m
+/// wall's plane far down the wall is reported, and the same decal 1 cm
+/// proud (its own depth, as every decal must have) is not.
+#[test]
+fn a_decal_in_a_long_walls_plane_still_clashes() {
+    use glam::Vec3;
+    // A wall along a slight skew (so its f32 normal is not exact) 70 m long.
+    let dir = Vec3::new(1.0, 0.0, 0.013).normalize();
+    let out = Vec3::new(-dir.z, 0.0, dir.x);
+    let wall = |g: &mut Geometry| {
+        let a = Vec3::new(3.0, 0.0, 5.0);
+        let b = a + dir * 70.0;
+        g.part(Surface::Brick).quad_facing([a, b, b + Vec3::Y * 12.0, a + Vec3::Y * 12.0], out, [0.5, 0.3, 0.2, 1.0]);
+    };
+    let decal = |g: &mut Geometry, d: f32| {
+        let c = Vec3::new(3.0, 0.0, 5.0) + dir * 64.0 + out * d;
+        let (a, b) = (c - dir * 0.6, c + dir * 0.6);
+        g.part(Surface::Matte).quad_facing([a + Vec3::Y * 4.0, b + Vec3::Y * 4.0, b + Vec3::Y * 5.0, a + Vec3::Y * 5.0], out, [0.1, 0.1, 0.1, 1.0]);
+    };
+    let mut g = Geometry::default();
+    wall(&mut g);
+    decal(&mut g, 0.0);
+    assert!(coplanar_clashes(&g).0 > 0, "a decal in the wall's plane must clash");
+    let mut g = Geometry::default();
+    wall(&mut g);
+    decal(&mut g, 0.01);
+    assert_eq!(coplanar_clashes(&g).0, 0, "a decal 1 cm proud must not clash");
+}
+
 pub(super) fn test_lots(lu: LandUse) -> Vec<Lot> {
     use nd_sim::roads::RoadNetwork;
     use nd_sim::zoning::{generate_lots, Zone, ZoneId};

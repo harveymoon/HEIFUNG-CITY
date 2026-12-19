@@ -138,14 +138,18 @@ pub(super) fn window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
     face.decal(g, f, s, t, y, FRAME, w + 0.26, h + 0.26, col);
     face.glaze(g, c, t, y, PANE, w, h, pane);
     // [r41-districts] Set deep in the wall on a sill; a stone window under
-    // a lintel, an oak one under a hood mould against the rain.
-    let head = match set {
-        Set::Stone => Head::Lintel(mul(pt.trim, 0.9)),
-        Set::Oak => Head::Hood(mul(pt.trim, 0.85)),
+    // a lintel or a hood mould, an oak one under nothing more (the timber frame's own rail
+    // is its head: a hood mould there sank behind the beam and left its
+    // label stops floating at the corners).
+    let (head, wall) = match set {
+        // Hood moulds over the windows of one stone face in three.
+        Set::Stone if face_key(c, face) % 3 == 0 => (Head::Hood(mul(pt.trim, 0.85)), (Stone, pt.stone)),
+        Set::Stone => (Head::Lintel(mul(pt.trim, 0.9)), (Stone, pt.stone)),
+        Set::Oak => (Head::None, (Plaster, pt.render)),
     };
     deep_window(g, c, face, t, y, w, h, 0.13, col, Some(col), head);
     // [r41-districts] Centuries of rain off the sill.
-    sill_streaks(g, c, face, t, y - h * 0.5 - 0.23, w + 0.4, h * 0.6, hash.rotate_left(13) ^ (y * 10.0) as u64);
+    sill_streaks(g, c, face, t, y - h * 0.5 - 0.23, w + 0.4, h * 0.6, Some(wall), hash.rotate_left(13) ^ (y * 10.0) as u64);
     g.lod(Lod::Near, |g| {
         let n = if w > 1.0 { 1 + (hash % 2) as i32 } else { 1 };
         for i in 1..=n {
@@ -489,9 +493,6 @@ pub(super) fn roof_cover(col: [f32; 3]) -> Surface {
 #[allow(clippy::too_many_arguments)]
 fn dormers(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, bay: f32, pt: &Paint, keep: &[Keep], gable: (Surface, [f32; 3])) {
     let half = r.d() * 0.5;
-    if rise < 4.0 || r.w() < 4.5 || half < 2.5 {
-        return;
-    }
     let f = &c.frame;
     let bm = r.c().y;
     let bf = bm - half * 0.62;
@@ -722,10 +723,18 @@ pub(super) fn range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, rg: &Range, p
     let gable = if timber { (Plaster, pt.render) } else { (Stone, pt.stone) };
     roof(g, c, &upper, h, rg.rise, rg.along_u, rg.eave, pt.roof, gable);
     // [r41-districts] Dormers in the front slope of about two ranges in three.
-    if rg.along_u && face_key(c, &r.front()) % 3 != 0 {
+    if range_dormers(c, rg) {
         dormers(g, c, &upper, h, rg.rise, rg.bay, pt, keep, gable);
     }
     h
+}
+
+/// [r41-districts] Whether [`range`] puts its dormers in the front slope of
+/// `rg`: about two ranges in three, where the roof is steep and big enough.
+/// The one test, so a caller with its own dormer never stacks a second.
+pub(super) fn range_dormers(c: &Ctx, rg: &Range) -> bool {
+    let half = rg.r.d() * 0.5 + rg.jetty * 0.5;
+    rg.along_u && rg.rise >= 4.0 && rg.r.w() >= 4.5 && half >= 2.5 && face_key(c, &rg.r.front()) % 3 != 0
 }
 
 /// A steep pitch for a range `span` across: about fifty degrees.
@@ -787,8 +796,8 @@ pub fn stone_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = range(g, c, rng, &rg, &pt, &[Keep::door(dt, 0.6)]);
         door(g, c, &front, dt, 1.0, 2.2, &pt, light(c, rng, 0.0));
         wall_lantern(g, c, &front, dt + side * -1.0, 2.5);
-        // A dormer on the front slope.
-        if coin(rng, 0.55) && hw > 5.0 {
+        // A dormer on the front slope, where range() put none.
+        if coin(rng, 0.55) && hw > 5.0 && !range_dormers(c, &rg) {
             let half = hr.d() * 0.5 + jetty * 0.5;
             let v0 = hr.v0 - jetty + 0.5;
             let dh = 1.7f32.min(rise * 0.6);

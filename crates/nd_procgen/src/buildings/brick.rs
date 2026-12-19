@@ -117,21 +117,32 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
     // few blocks off) on a stone sill, under its soldier-course lintel.
     // A gauged brick arch over the narrower openings, a soldier course over
     // the wide ones.
-    let head = if w < 2.4 { Head::Arch(Brick, mul(pt.brick, 0.78)) } else { Head::None };
-    deep_window(g, c, face, t, y, w, h, 0.08, pt.steel, Some(pt.trim), head);
+    // The reveal is the brick wall's own thickness (its surround in the
+    // wall's brick, its returns in shadow): a hole in the wall, not a frame
+    // stuck on it. The gauged arch in rubbed brick, a shade lighter and
+    // finer than the wall, so it reads from across the street.
+    let rubbed = mul(mix(pt.brick, [0.78, 0.52, 0.38], 0.5), 1.08);
+    let head = if w < 2.4 { Head::Arch(Brick, rubbed) } else { Head::None };
+    deep_window(g, c, face, t, y, w, h, 0.08, mul(pt.brick, 0.94), Some(pt.trim), head);
     if w >= 2.4 {
-        g.lod(Lod::Mid, |g| face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(pt.brick, 0.78)));
+        g.lod(Lod::Mid, |g| face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(rubbed, 0.86)));
     }
     // [r41-districts] Soot and rain down from the sill's ends.
-    sill_streaks(g, c, face, t, y - h * 0.5 - 0.18, w + 0.3, h * 0.6, nd_sim::hash::mix(face_key(c, face), (t * 10.0) as i64 as u64 ^ ((y * 10.0) as u64) << 24));
-    g.lod(Lod::Near, |g| {
+    sill_streaks(g, c, face, t, y - h * 0.5 - 0.18, w + 0.3, h * 0.6, Some((Brick, pt.brick)), nd_sim::hash::mix(face_key(c, face), (t * 10.0) as i64 as u64 ^ ((y * 10.0) as u64) << 24));
+    // [r41-districts] The steel frame round the glass and the small-pane
+    // grid read from a few blocks off: an industrial window is its grid.
+    g.lod(Lod::Mid, |g| {
+        for s in [-1.0f32, 1.0] {
+            face.decal(g, f, Matte, t + s * (w * 0.5 - 0.035), y, BAR, 0.07, h, pt.steel);
+            face.decal(g, f, Matte, t, y + s * (h * 0.5 - 0.035), BAR + 0.002, w - 0.14, 0.07, pt.steel);
+        }
         for i in 1..nu {
             let bt = t - w * 0.5 + w * i as f32 / nu as f32;
-            face.decal(g, f, Matte, bt, y, BAR, 0.06, h, pt.steel);
+            face.decal(g, f, Matte, bt, y, BAR, 0.06, h - 0.14, pt.steel);
         }
         for j in 1..nv {
             let by = y - h * 0.5 + h * j as f32 / nv as f32;
-            face.decal(g, f, Matte, t, by, BAR + 0.002, w, 0.06, pt.steel);
+            face.decal(g, f, Matte, t, by, BAR + 0.002, w - 0.14, 0.06, pt.steel);
         }
     });
 }

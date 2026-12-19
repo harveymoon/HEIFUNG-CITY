@@ -675,6 +675,13 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Tanks in rows behind, banded yellow and black.
     let (lo, _) = bounds(&offset_poly(&lot, 3.0));
     let rows = [1, 2, 2][t];
+    // [r41-districts] Where each row's bund may run across the lot: clear
+    // of the pipe rack's portals in front of the first row, of the next
+    // row's tanks (at most 2.4 m round) behind it and of the bund before
+    // it, and short of the settling pond's side of the lot.
+    let rack_v = area.v0 + area.d() * 0.5;
+    let row_v = |row: usize| area.v0 + area.d() * (0.58 + 0.18 * row as f32);
+    let mut prev_hi = rack_v + 1.25 + 0.45;
     for row in 0..rows {
         let v = area.v0 + area.d() * (0.58 + 0.18 * row as f32);
         let mut u = lo.x + 3.0;
@@ -710,19 +717,29 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         // [r41-districts] The row's bund wall (base: the tank farm's low
         // walls read from afar), where it fits the lot.
+        // The wall is clipped to the space the row has (see `prev_hi`) and
+        // left out where that space no longer holds the tanks with room.
+        let rmax = placed.iter().map(|p| p.1).fold(0.0f32, f32::max);
         if let (Some(a), Some(b)) = (placed.first(), placed.last()) {
             // Each row its own size and height: two rows' walls never share a plane.
             let (m, bh) = (3.5 + 0.13 * row as f32, 0.9 + 0.07 * row as f32);
-            let bund = R::new(a.0.x - m, b.0.x + m, v - m, v + m).poly();
-            if poly_inside(c, &bund) {
+            let lo_v = (v - m).max(prev_hi + 0.3 * row as f32);
+            let hi_v = if row + 1 < rows { (v + m).min(row_v(row + 1) - 2.4 - 0.6) } else { v + m };
+            let hi_u = (b.0.x + m).min(area.u0 + area.w() * 0.66 - 0.4);
+            let room = lo_v <= v - rmax - 0.4 && hi_v >= v + rmax + 0.4 && hi_u >= b.0.x + rmax + 0.4;
+            let bund = R::new(a.0.x - m, hi_u, lo_v, hi_v).poly();
+            if room && poly_inside(c, &bund) {
                 for face in c.faces(&bund) {
                     face.bx(g, f, Concrete, 0.0, bh * 0.5, -0.1, Vec3::new(face.len + 0.2, bh, 0.2), mix(pal.concrete(0), SOOT, 0.3));
                 }
+                prev_hi = hi_v;
             }
+        }
+        if !placed.is_empty() {
+            prev_hi = prev_hi.max(v + rmax + 0.4);
         }
     }
     // Pipe rack from the tanks to the cell houses.
-    let rack_v = area.v0 + area.d() * 0.5;
     if let Some(rack) = fit(c, R::new(lo.x + 2.0, area.u0 + area.w() * 0.6, rack_v - 1.5, rack_v + 2.3), 3.0) {
         let (u0, u1) = (rack.u0 + 0.6, rack.u1 - 0.6);
         pipe_run(g, f, &[Vec3::new(u0, 5.0, rack_v), Vec3::new(u1, 5.0, rack_v)], 0.3, mul(pal.steel, 0.75));

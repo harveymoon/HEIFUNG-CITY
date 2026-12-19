@@ -106,6 +106,10 @@ pub fn set_in(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h:
 /// a real reveal's depth, enough for its shaded returns to read from a few
 /// blocks off (the r20 [`REVEAL`] only reads from across the street).
 pub const DEEP_REVEAL: f32 = 0.187;
+/// [r41-districts] Depth of the shadow a deep reveal casts on its glass:
+/// over the panes and lights ([`PANE`], and the HK glazing at 0.04), under
+/// the glazing bars (`PANE + 0.008`), off the centimetre grid.
+pub const REVEAL_SHADOW: f32 = PANE + 0.0064;
 
 /// [r41-districts] What spans the head of a [`deep_window`].
 #[derive(Clone, Copy, Debug)]
@@ -147,7 +151,7 @@ pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f3
             Head::Lintel(col) => face.bx(g, f, Concrete, t, y + hh + border + 0.11, 0.1005, Vec3::new(ow + 0.24, 0.22, 0.225), col),
             Head::Arch(s, col) => {
                 // Seven voussoir courses on a shallow arc springing from the
-                // surround's top corners, the band 0.26 m deep, 2.6 cm proud.
+                // surround's top corners, the band 0.34 m deep, 2.6 cm proud.
                 let (y0, half) = (y + hh + border, ow * 0.5 + 0.04);
                 let rise = ow * 0.13;
                 let rad = (half * half + rise * rise) / (2.0 * rise);
@@ -159,8 +163,9 @@ pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f3
                 let n = 7;
                 for k in 0..n {
                     let (aa, ab) = (-a0 + 2.0 * a0 * k as f32 / n as f32, -a0 + 2.0 * a0 * (k + 1) as f32 / n as f32);
-                    let tone = if k % 2 == 0 { col } else { mul(col, 0.9) };
-                    m.quad_facing([at(aa, rad), at(ab, rad), at(ab, rad + 0.26), at(aa, rad + 0.26)], out, rgba(tone));
+                    // Rubbed and dark voussoirs by turns, the key light.
+                    let tone = if k % 2 == 0 || k == n / 2 { col } else { mul(col, 0.74) };
+                    m.quad_facing([at(aa, rad), at(ab, rad), at(ab, rad + 0.34), at(aa, rad + 0.34)], out, rgba(tone));
                 }
             }
             Head::Hood(col) => {
@@ -830,11 +835,15 @@ pub const SILL_STREAK: f32 = 0.0228;
 /// the streaks that make a facade read as old: under a sill `w` wide whose
 /// underside is at `y`, `len` long (clipped by the caller to clear the
 /// window below), on a share of the windows that grows with wear (`hash`
-/// decides, so the building's streams are untouched). Mid detail: it reads
-/// from a few blocks off. The one place for sill weathering: every style
-/// with sills calls this.
+/// decides, so the building's streams are untouched). Each streak fades
+/// down the wall (vertex colours, as the flank's rain stains): with the
+/// `wall` known it is drawn in the wall's own surface, dark under the sill
+/// and the wall's colour at its foot, so it has no edge to read as a post;
+/// without it (a generic facade) it is a damp tone narrowing to a point.
+/// Mid detail: it reads from a few blocks off. The one place for sill
+/// weathering: every style with sills calls this.
 #[allow(clippy::too_many_arguments)]
-pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, len: f32, hash: u64) {
+pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, len: f32, wall: Option<(Surface, [f32; 3])>, hash: u64) {
     let unit = |s: u32| ((hash >> s) & 0xFFFF) as f32 / 65_536.0;
     if len < 0.25 || unit(0) > 0.15 + 0.6 * c.wear + 0.2 * c.style.grime || c.reach_out(face) < -0.3 {
         return;
@@ -843,11 +852,28 @@ pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f
     if len < 0.2 {
         return;
     }
-    let col = mul(mix(c.palette.rust_stain, [0.24, 0.25, 0.23], 0.7), 0.72);
+    let damp = mix(c.palette.rust_stain, [0.24, 0.25, 0.23], 0.7);
+    let (s, top, foot, taper) = match wall {
+        Some((s, col)) => (s, mul(mix(col, damp, 0.25), 0.6), col, 0.7),
+        None => (Matte, mul(damp, 0.72), mul(damp, 1.15), 0.2),
+    };
+    let f = &c.frame;
+    let out = f.dir3(face.out);
     g.lod(Lod::Mid, |g| {
         for (k, side) in [(32u32, -0.5f32), (40, 0.5)] {
             let l = len * (0.6 + 0.4 * unit(k));
-            face.decal(g, &c.frame, Matte, t + side * (w - 0.06), y - l * 0.5, SILL_STREAK, 0.1 + 0.12 * unit(k + 8), l, col);
+            let sw = 0.12 + 0.14 * unit(k + 8);
+            let tc = t + side * (w - 0.06);
+            let p = |u: f32, yy: f32| f.at2(face.at(tc + u, SILL_STREAK), yy);
+            let m = g.part(s);
+            let first = m.positions.len();
+            m.quad_facing([p(-sw * taper * 0.5, y - l), p(sw * taper * 0.5, y - l), p(sw * 0.5, y), p(-sw * 0.5, y)], out, rgba(top));
+            // Dark under the sill, `foot` where it fades out.
+            let (yb, yt) = (p(0.0, y - l).y, p(0.0, y).y);
+            for v in first..m.positions.len() {
+                let a = ((m.positions[v][1] - yb) / (yt - yb).max(1e-3)).clamp(0.0, 1.0);
+                m.colors[v] = rgba(mix(foot, top, a));
+            }
         }
     });
 }
