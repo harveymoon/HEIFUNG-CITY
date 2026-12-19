@@ -137,16 +137,16 @@ pub(super) fn window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
     };
     face.decal(g, f, s, t, y, FRAME, w + 0.26, h + 0.26, col);
     face.glaze(g, c, t, y, PANE, w, h, pane);
-    g.lod(Lod::Mid, |g| {
-        super::hk::wall_box(g, c, s, face, t, y - h * 0.5 - 0.17, 0.0, Vec3::new(w + 0.4, 0.12, 0.16), col);
-        if matches!(set, Set::Stone) {
-            face.decal(g, f, Stone, t, y + h * 0.5 + 0.22, HEAD, w + 0.6, 0.3, mul(pt.trim, 0.9));
-        }
-    });
+    // [r41-districts] Set deep in the wall on a sill; a stone window under
+    // a lintel, an oak one under a hood mould against the rain.
+    let head = match set {
+        Set::Stone => Head::Lintel(mul(pt.trim, 0.9)),
+        Set::Oak => Head::Hood(mul(pt.trim, 0.85)),
+    };
+    deep_window(g, c, face, t, y, w, h, 0.13, col, Some(col), head);
     // [r41-districts] Centuries of rain off the sill.
     sill_streaks(g, c, face, t, y - h * 0.5 - 0.23, w + 0.4, h * 0.6, hash.rotate_left(13) ^ (y * 10.0) as u64);
     g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.13, 0.107, col);
         let n = if w > 1.0 { 1 + (hash % 2) as i32 } else { 1 };
         for i in 1..=n {
             let bt = t - w * 0.5 + w * i as f32 / (n + 1) as f32;
@@ -223,7 +223,8 @@ fn dress_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, 
         });
     }
     if y > 3.0 && (hh >> 52) % 5 == 0 && c.reach_out(face) > -0.1 {
-        let ys = y - h * 0.5 - 0.17 + 0.06 + 0.1;
+        // On the sill (`deep_window`'s, its top 0.12 m under the glass).
+        let ys = y - h * 0.5 - 0.02;
         g.lod(Lod::Near, |g| {
             face.bx(g, f, Wood, t, ys, 0.14, Vec3::new(w + 0.1, 0.2, 0.22), mul([0.36, 0.24, 0.16], 1.0 - 0.3 * c.wear));
             face.bx(g, f, Foliage, t, ys + 0.16, 0.14, Vec3::new(w, 0.14, 0.2), [0.18, 0.34, 0.12]);
@@ -442,10 +443,14 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
     }
     let bm = (b0 + b1) * 0.5;
     let ye = y - rise * eave / half;
+    // [r41-districts] Clay tiles on the red roofs, slates on the gray and
+    // black (it was one flat panel): the covering reads as tiles or slates
+    // from a few blocks off.
+    let cover = roof_cover(col);
     for s in [-1.0f32, 1.0] {
         let be = bm + s * (half + eave);
         let n = (d(0.0, s) * rise + Vec3::Y * half).normalize();
-        g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, rgba(col));
+        g.part(cover).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, rgba(col));
         // [r20-arch] Barge boards on render and timber gables (masonry
         // gables keep their own copings and crow steps).
         if !matches!(gable.0, Stone | Brick) {
@@ -463,11 +468,63 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
     g.lod(Lod::Mid, |g| {
         let (am, len) = ((a0 + a1) * 0.5, a1 - a0);
         if along_u {
-            f.bx(g, Panel, am, y + rise + 0.06, bm, Vec3::new(len, 0.16, 0.26), mul(col, 0.8));
+            f.bx(g, cover, am, y + rise + 0.06, bm, Vec3::new(len, 0.16, 0.26), mul(col, 0.8));
         } else {
-            f.bx(g, Panel, bm, y + rise + 0.06, am, Vec3::new(0.26, 0.16, len), mul(col, 0.8));
+            f.bx(g, cover, bm, y + rise + 0.06, am, Vec3::new(0.26, 0.16, len), mul(col, 0.8));
         }
     });
+}
+
+/// [r41-districts] What a roof of colour `col` is covered in: clay tiles
+/// when it is red or brown, slates when gray or black.
+pub(super) fn roof_cover(col: [f32; 3]) -> Surface {
+    if col[0] > col[2] * 1.35 { ClayTile } else { Shingles }
+}
+
+/// [r41-districts] Dormers on the front slope of a range's roof (eaves to
+/// the street, `along_u`): a gabled box standing out of the slope with a
+/// window set deep in its cheek-walled front, every two bays or so, clear
+/// of the spans kept for gates and loading doors. The roof's silhouette
+/// from up the street.
+#[allow(clippy::too_many_arguments)]
+fn dormers(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, bay: f32, pt: &Paint, keep: &[Keep], gable: (Surface, [f32; 3])) {
+    let half = r.d() * 0.5;
+    if rise < 4.0 || r.w() < 4.5 || half < 2.5 {
+        return;
+    }
+    let f = &c.frame;
+    let bm = r.c().y;
+    let bf = bm - half * 0.62;
+    let yf = y + rise * 0.38;
+    let dh = 1.55;
+    let back = (bf + dh * half / rise).min(bm - 0.3);
+    let span = (bay * 2.0).max(3.2);
+    let n = (((r.w() - 1.6) / span).floor() as i32).clamp(1, 6);
+    let step = (r.w() - 1.6) / n as f32;
+    let (dw, wall) = (1.35, if gable.0 == Plaster { (Plaster, pt.render) } else { (Stone, pt.stone) });
+    for i in 0..n {
+        let u = r.u0 + 0.8 + (i as f32 + 0.5) * step;
+        let t = u - r.c().x;
+        if keep.iter().any(|k| k.face == 0 && k.all && (t - k.t).abs() < k.half + dw) {
+            continue;
+        }
+        let dr = R::new(u - dw * 0.5, u + dw * 0.5, bf, back);
+        block(g, c, wall.0, &dr, yf - 0.6, yf + dh, wall.1);
+        roof(g, c, &R::new(u - dw * 0.5 - 0.12, u + dw * 0.5 + 0.12, bf - 0.15, back + 0.2), yf + dh, 0.75, false, 0.1, pt.roof, wall);
+        let front = dr.front();
+        let (ww, wh) = (dw - 0.55, dh - 0.55);
+        let wy = yf + 0.15 + wh * 0.5;
+        front.decal(g, f, Wood, 0.0, wy, FRAME, ww + 0.16, wh + 0.16, pt.timber);
+        // From a hash (the range's stream runs on as before).
+        let lit = crate::hash::rank01([u, yf, (c.seed % 10_007) as f32]) < c.lit_chance();
+        let pane = if lit { Pane::Lit(mul(WARM[(u * 7.0) as usize % WARM.len()], 0.8)) } else { Pane::Dark };
+        front.glaze(g, c, 0.0, wy, PANE, ww, wh, pane);
+        deep_window(g, c, &front, 0.0, wy, ww, wh, 0.07, pt.timber, None, Head::None);
+        g.lod(Lod::Near, |g| {
+            front.decal(g, f, Wood, 0.0, wy, BAR, 0.05, wh, pt.timber);
+            front.decal(g, f, Wood, 0.0, wy + wh * 0.15, BAR + 0.002, ww, 0.05, pt.timber);
+        });
+    }
 }
 
 /// Crow steps up the two raking edges of a gable on `face`: the wall `y`
@@ -664,6 +721,10 @@ pub(super) fn range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, rg: &Range, p
     });
     let gable = if timber { (Plaster, pt.render) } else { (Stone, pt.stone) };
     roof(g, c, &upper, h, rg.rise, rg.along_u, rg.eave, pt.roof, gable);
+    // [r41-districts] Dormers in the front slope of about two ranges in three.
+    if rg.along_u && face_key(c, &r.front()) % 3 != 0 {
+        dormers(g, c, &upper, h, rg.rise, rg.bay, pt, keep, gable);
+    }
     h
 }
 
