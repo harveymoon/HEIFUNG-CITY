@@ -46,7 +46,8 @@ pub fn turntable_aspect() -> f32 {
 /// Vertical field of view.
 const FOV: f32 = 0.5;
 /// [r41-homes] (fifth pass) How far past the building's bounds a street
-/// camera (`eye_height`) stands at the least: across a street from it.
+/// camera (`eye_height`) stands at the least: across a street from it
+/// (1.2 times the building's height when that is more).
 const STREET_GAP: f32 = 10.0;
 /// Frames a new building stands before a screenshot of it is taken (the
 /// first frames of a new material may still be compiling).
@@ -309,7 +310,9 @@ fn run_turntable(
             let half = Vec2::new(tt.size.x, tt.size.z) * 0.5;
             let exit = |p: f32, d: f32, hw: f32| if d.abs() < 1e-4 { f32::MAX } else { ((hw * d.signum()) - p) / d };
             let edge = exit(rel.x, flat.x, half.x).min(exit(rel.z, flat.z, half.y)).max(0.0);
-            let dist = dist.max(edge + STREET_GAP);
+            // (Further off from a tall one: the far pavement of a wider
+            // street, so a block of flats is a building, not a wall.)
+            let dist = dist.max(edge + STREET_GAP.max(tt.size.y * 1.2));
             (foot + flat * dist + Vec3::Y * h, Vec3::new(target.x, target.y.min(STAGE.y + h + dist * 0.45), target.z))
         }
         None => (target + dir * dist, target),

@@ -21,7 +21,9 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // hut stands, how far in the washroom sits, the stain on the timber,
     // the roofs' metal and shape, the sign's board.
     let h = |salt: u64| spot01(c, salt, front.mid(), 0);
-    let side = if h(0xCA01) < 0.5 { 1.0 } else { -1.0 };
+    // [r41-homes] (fifth pass) The side from the seed's own hash as well
+    // as the spot's (three catalogue variants in a row kept one side).
+    let side = if (crate::hash::hash2_salted(c.seed, 0xCA01, 0x5_1DE) >> 17) & 1 == 0 { 1.0 } else { -1.0 };
     let stains = [[0.36, 0.25, 0.16], [0.25, 0.27, 0.18], [0.45, 0.17, 0.12], [0.42, 0.4, 0.36]];
     let timber = mix(pal.bark, stains[(h(0xCA02) * 4.0) as usize % 4], 0.6);
     let metals = [[0.17, 0.3, 0.2], [0.42, 0.14, 0.11], [0.55, 0.56, 0.56], [0.24, 0.2, 0.17]];
@@ -117,7 +119,7 @@ pub fn campground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The washroom block, set back off the gate: concrete block under a
     // lean-to or a gable, its vents under the eaves.
     let wash_t = side * half * 0.4;
-    let wash_at = -12.0 - 2.5 * h(0xCA07);
+    let wash_at = -11.0 - 5.0 * h(0xCA07);
     if fits(wash_t, wash_at, 9.0, 5.6) {
         let block = mul(pick(rng, &pal.concrete), 0.85);
         front.bx(g, f, Concrete, wash_t, 1.4, wash_at, Vec3::new(8.0, 2.8, 4.5), block);

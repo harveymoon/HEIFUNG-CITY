@@ -682,7 +682,7 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
     }
     // [r41-homes] (fifth pass) Near black when new, sun-grayed when old
     // (it read as a clean light gray from a few blocks).
-    let col = mix([0.065, 0.063, 0.06], [0.27, 0.265, 0.25], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(&roof), 0)).min(1.0));
+    let col = mix([0.035, 0.034, 0.033], [0.15, 0.147, 0.14], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(&roof), 0)).min(1.0));
     ground(g, &c.frame, RoofFelt, &roof, y + 0.031, col);
     felt_dress(g, c, &roof, y + 0.031, col);
 }
@@ -747,7 +747,7 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
             for (s0, s1) in spans(v) {
                 let len = (s1 - s0) * (0.3 + 0.6 * h(0xFE02, r as u64));
                 let a = s0 + (s1 - s0 - len) * h(0xFE03, r as u64);
-                let tone = if h(0xFE04, r as u64) < 0.55 { mul(col, 0.5) } else { mix(col, [0.5, 0.5, 0.48], 0.3) };
+                let tone = if h(0xFE04, r as u64) < 0.55 { mul(col, 0.45) } else { mix(col, [0.3, 0.3, 0.29], 0.25) };
                 ground(g, f, RoofFelt, &quad(v, a, a + len, pitch * 0.5 - 0.04), y + 0.004, tone);
             }
         }
@@ -779,8 +779,8 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
                 continue;
             }
             let rot = 6.0 * h(0xFE06, k as u64);
-            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, rot), y + 0.012, mix(mul(col, 0.9), [0.32, 0.29, 0.22], 0.35));
-            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r * 0.72, rot + 1.3), y + 0.0135, mul(col, 0.45));
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, rot), y + 0.012, mix(mul(col, 0.9), [0.2, 0.18, 0.13], 0.4));
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r * 0.72, rot + 1.3), y + 0.0135, mul(col, 0.35));
             ground(g, f, Metal, &ngon(p.x, p.y, 0.3, 8, 0.0), y + 0.016, [0.05, 0.05, 0.05]);
             ground(g, f, Metal, &ngon(p.x, p.y, 0.2, 8, 0.0), y + 0.02, [0.24, 0.24, 0.22]);
         }
@@ -788,13 +788,13 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
             let p = cen + ax * (best * 0.35 * (h(0xFE07, k) - 0.5)) + ay * ((hi - lo) * 0.6 * (h(0xFE08, k) - 0.5));
             if h(0xFE09, k) < 0.75 && point_in_polygon(p, roof) && distance_to_boundary(p, roof) > 1.8 {
                 let r = (1.0 + 1.1 * h(0xFE0A, k)).min(distance_to_boundary(p, roof) - 0.3);
-                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE0B, k)), y + 0.010 + 0.0006 * k as f32, mix(mul(col, 0.8), [0.36, 0.33, 0.26], 0.3));
+                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE0B, k)), y + 0.010 + 0.0006 * k as f32, mix(mul(col, 0.7), [0.16, 0.14, 0.1], 0.3));
             }
         }
         // [r41-homes] (fifth pass) Dirt and moss along the parapet's foot,
         // where the wind leaves grit and the water stands last: a dark
         // strip round the edge, greener in the corners the sun misses.
-        let foot = mix(mul(col, 0.7), [0.2, 0.19, 0.12], 0.45);
+        let foot = mix(mul(col, 0.6), [0.06, 0.055, 0.03], 0.5);
         for i in 0..n {
             let (a, b) = (roof[i], roof[(i + 1) % n]);
             let e = b - a;
@@ -811,7 +811,7 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
             if h(0xFE0D, i as u64) < 0.35 + 0.4 * c.wear {
                 let q = a + e * (0.15 + 0.7 * h(0xFE0E, i as u64)) + inward * 0.25;
                 if point_in_polygon(q, roof) {
-                    ground(g, f, RoofFelt, &ragged_blob(q.x, q.y, 0.5 + 0.6 * h(0xFE0F, i as u64), 6.0 * h(0xFE10, i as u64)), y + 0.0145, mix(col, [0.2, 0.27, 0.12], 0.6));
+                    ground(g, f, RoofFelt, &ragged_blob(q.x, q.y, 0.5 + 0.6 * h(0xFE0F, i as u64), 6.0 * h(0xFE10, i as u64)), y + 0.0145, mix(col, [0.07, 0.12, 0.03], 0.75));
                 }
             }
         }
