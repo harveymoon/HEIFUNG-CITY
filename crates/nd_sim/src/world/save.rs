@@ -248,10 +248,6 @@ impl World {
         self.settle_after_load();
         self.relay_if_rules_changed();
         crate::prof!("al_plan_changed", self.plan_changed());
-        // [r41-rail] Parks' car park bays last (the recount in
-        // `settle_after_load` zeroes a park's spaces): every load ends with
-        // the same spaces, the first load of an old save too.
-        self.sync_park_bays();
         self.events.push(SimEvent::PlanChanged);
         // [r30-roads] (PT31-29) The load that brings in today's rules lists
         // the road ends the old ring rule built elsewhere than drawn.
