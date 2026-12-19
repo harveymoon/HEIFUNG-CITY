@@ -1245,3 +1245,27 @@ the Central Station vault's end fans (glass, with steel fan mullions and
 two arched transoms in the base mesh) and the cathedral's belfries (dark,
 with louvers in Mid). The viewer's `eye_height` gives the sheets a
 pedestrian's camera (docs/REMOTE.md).
+
+### The fifth pass: shapes that read from a few blocks [r41-civic]
+
+The kinds still flat from a few blocks got their structure, mostly in Mid:
+the stadium's outside is a concrete frame (a pier at every bay standing past
+the rim, the concourse slab edge, the ground concourse's openings deep
+between the piers, dark concourse ribbons with mullions near, panel seams,
+four ramp towers with landings); the metro entrance has granite cheek walls
+and copings round its well, steel fascias, a lit station name, and a glass
+lift or a louvered vent shaft beside the stairs (hashed); the cable station
+hall (`nd_app/src/render/cable.rs`) has a concrete upstand under the glass,
+transoms, the ticket hall's windows in deep surrounds and a door canopy, the
+drive house's ribs, louvers and windows; the aquarium's tank windows sit in
+deep cast surrounds with mullions and transoms on the curtain wall and
+cladding on the back and ends; the pier's booths are boarded with a deep
+ticket window, the gate pylons in stone courses; the dispatch center has
+sun fins across its front and a corner stair tower; the casino tower slab
+edges, bronze fins and a crown screen; the convention center's transoms;
+the landmark arch's stone courses, plinths and imposts; the car park core's
+head (lift motor room, slits, the roof door and EXIT sign); the jail's cell
+slits deep under heads and a stair tower per block; the observatory hall's
+tall windows. New kit helper: `civic_kit::night_pane`, a pane for a kind
+whose card counts no storeys (dark glass by day, a `NIGHT_MARK` light after
+dark; never a window light). No new library prop.
