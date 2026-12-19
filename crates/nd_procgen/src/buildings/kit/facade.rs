@@ -597,7 +597,7 @@ pub(crate) fn house_coat(key: u64, wall: (Surface, [f32; 3]), trim: [f32; 3]) ->
     if !matches!(wall.0.base(), Siding | Wood | Plaster | Stucco | Concrete) {
         return (wall.1, trim);
     }
-    let base = if u(43) < 0.65 { mix(wall.1, HOUSE_PAINTS[(key >> 51) as usize % HOUSE_PAINTS.len()], 0.72) } else { wall.1 };
+    let base = if u(43) < 0.65 { mix(wall.1, HOUSE_PAINTS[(key >> 51) as usize % HOUSE_PAINTS.len()], 0.85) } else { wall.1 };
     let shade = mul(base, 0.76 + 0.4 * u(3));
     let tint = if u(11) < 0.5 { [0.92, 0.84, 0.7] } else { [0.7, 0.78, 0.86] };
     let wall_c = mix(shade, mul(tint, shade[0].max(shade[1]).max(shade[2])), 0.12 + 0.12 * u(19)).map(|v| v.min(0.93));

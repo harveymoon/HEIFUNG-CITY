@@ -47,8 +47,10 @@ type Look = HouseLook;
 /// Siding colours (painted clapboard): white, pale grey, blue-grey, sage,
 /// butter, slate, cream.
 const SIDING: [[f32; 3]; 7] = [[0.84, 0.84, 0.81], [0.66, 0.67, 0.66], [0.50, 0.56, 0.62], [0.58, 0.63, 0.52], [0.84, 0.76, 0.50], [0.34, 0.37, 0.40], [0.80, 0.75, 0.62]];
-/// Asphalt shingles: grey, charcoal, brown, weathered, green-grey.
-const SHINGLES: [[f32; 3]; 5] = [[0.33, 0.33, 0.34], [0.19, 0.19, 0.20], [0.31, 0.24, 0.19], [0.40, 0.37, 0.33], [0.26, 0.30, 0.28]];
+/// Asphalt shingles: grey, charcoal, brown, weathered, green-grey;
+/// [r41-homes] (sixth pass) and a red-brown and a blue-gray (the roofs are
+/// most of what a street of houses shows from a few blocks).
+const SHINGLES: [[f32; 3]; 7] = [[0.33, 0.33, 0.34], [0.19, 0.19, 0.20], [0.31, 0.24, 0.19], [0.40, 0.37, 0.33], [0.26, 0.30, 0.28], [0.36, 0.2, 0.16], [0.24, 0.27, 0.33]];
 /// Shutters: black, forest, navy, charcoal, burgundy, slate blue.
 const SHUTTERS: [[f32; 3]; 6] = [[0.07, 0.07, 0.08], [0.09, 0.19, 0.12], [0.09, 0.12, 0.24], [0.20, 0.21, 0.22], [0.24, 0.07, 0.08], [0.20, 0.26, 0.32]];
 /// Front doors: red, teal, oak, black, white, mustard.
