@@ -426,3 +426,79 @@ mod tests {
         }
     }
 }
+
+// ── [r41-districts] plant access: rails, ring walks, caged ladders ──────────
+
+/// [r41-districts] A guard rail along `a`..`b` (world points at deck level):
+/// posts at most `1.6` m apart, a top rail at `h` and a knee rail at half
+/// height, `size` thick. Into `m` (the caller's band: plant rails are `Mid`
+/// on a tower, `Near` on a low shed).
+pub fn guard_rail(m: &mut MeshData, a: Vec3, b: Vec3, h: f32, size: f32, color: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.1 {
+        return;
+    }
+    let col = rgba(color);
+    let up = Vec3::Y * h;
+    m.beam(a + up, b + up, size, col);
+    m.beam(a + up * 0.5, b + up * 0.5, size * 0.8, col);
+    let n = (len / 1.6).ceil().max(1.0) as i32;
+    for k in 0..=n {
+        let p = a.lerp(b, k as f32 / n as f32);
+        m.beam(p, p + up, size, col);
+    }
+}
+
+/// [r41-districts] A ring walkway round a round tower (a furnace, a stack,
+/// a tank) at world `centre`, the tower's radius `r` there: a grating deck
+/// `width` wide at `y` and a guard rail round its outer edge (`segs` sides).
+#[allow(clippy::too_many_arguments)]
+pub fn ring_walk(g: &mut Geometry, centre: Vec2, r: f32, y: f32, width: f32, segs: usize, deck: [f32; 3], rail: [f32; 3]) {
+    let ro = r + width;
+    g.part(Metal).cylinder_capped(centre, ro, ro, y - 0.08, y, segs, true, true, rgba(deck));
+    let m = g.part(Matte);
+    let at = |k: usize| {
+        let a = TAU * k as f32 / segs as f32;
+        Vec3::new(centre.x + ro * a.cos(), y, centre.y + ro * a.sin())
+    };
+    for k in 0..segs {
+        guard_rail(m, at(k), at(k + 1), 1.05, 0.05, rail);
+    }
+}
+
+/// [r41-districts] A caged ladder up a wall or a tower: two stiles from
+/// `foot` to `top` (world), rungs every 0.3 m and, from 2.4 m over the
+/// foot, safety hoops every 0.9 m standing `out` (unit, horizontal) off the
+/// wall. Into `m`; callers draw it `Near`.
+pub fn caged_ladder(m: &mut MeshData, foot: Vec3, top: Vec3, out: Vec3, color: [f32; 3]) {
+    let h = top.y - foot.y;
+    if h < 0.6 {
+        return;
+    }
+    let col = rgba(color);
+    let side = Vec3::Y.cross(out).normalize_or_zero() * 0.22;
+    let off = out * 0.18;
+    for s in [side, -side] {
+        m.beam(foot + s + off, top + s + off, 0.05, col);
+    }
+    let rungs = (h / 0.3) as i32;
+    for k in 1..rungs {
+        let p = foot.lerp(top, k as f32 / rungs as f32) + off;
+        m.beam(p - side, p + side, 0.03, col);
+    }
+    if h > 3.0 {
+        let hoops = ((h - 2.4) / 0.9) as i32;
+        for k in 0..=hoops {
+            let p = foot + Vec3::Y * (2.4 + k as f32 * 0.9).min(h) + off;
+            let (a, b, c2, d) = (p - side * 1.6, p - side * 1.6 + out * 0.62, p + side * 1.6 + out * 0.62, p + side * 1.6);
+            m.beam(a, b, 0.04, col);
+            m.beam(b, c2, 0.04, col);
+            m.beam(c2, d, 0.04, col);
+        }
+        // Three straps up the cage.
+        for s in [-1.6f32, 0.0, 1.6] {
+            let o = side * s + out * if s == 0.0 { 0.62 } else { 0.31 };
+            m.beam(foot + Vec3::Y * 2.4 + off + o, top + off + o, 0.03, col);
+        }
+    }
+}

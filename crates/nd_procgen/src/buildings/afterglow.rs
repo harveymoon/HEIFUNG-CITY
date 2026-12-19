@@ -177,6 +177,8 @@ fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i
                 let y = k as f32 * fh + fh * 0.55;
                 let pane = if coin(&mut r, c.lit_chance()) { Pane::Lit(mul(WARM[r.random_range(0..WARM.len())], 0.55)) } else { Pane::Dark };
                 side.glaze(g, c, t, y, 0.04, 0.7, 0.8, pane);
+                // [r41-districts] Set deep in the side wall, on a cast sill.
+                deep_window(g, c, &side, t, y, 0.7, 0.8, 0.06, [0.5, 0.5, 0.48], Some([0.55, 0.54, 0.5]), Head::None);
                 g.lod(Lod::Near, |g| {
                     for b in [-0.2f32, 0.0, 0.2] {
                         side.bx(g, f, Matte, t + b, y, 0.08, Vec3::new(0.025, 0.85, 0.025), CHARCOAL);
@@ -313,7 +315,7 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // [r41-districts] Set into the wall with a sill, the frames
                 // a different paint flat by flat.
                 let fc = [[0.82, 0.8, 0.74], [0.2, 0.16, 0.14], [0.45, 0.12, 0.1]][(nd_sim::hash::mix(c.seed, (k * 16 + j) as u64) % 3) as usize];
-                set_in(g, c, &front, t, y, 1.1, 1.3, 0.08, fc, mul(col, 1.15));
+                deep_window(g, c, &front, t, y, 1.1, 1.3, 0.08, fc, Some(mul(col, 1.15)), Head::None);
                 if d.random_bool(0.4) {
                     g.lod(Lod::Mid, |g| {
                         front.bx(g, f, Concrete, t, y - 0.75, 0.45, Vec3::new(1.6, 0.12, 0.9), mul(col, 0.8));

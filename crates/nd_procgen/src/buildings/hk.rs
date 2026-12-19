@@ -149,11 +149,15 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             // reveal and sill come in within 140 m (`Lod::Close`, PD12): the
             // flat frame carries them from further off.
             let close = !deep && room > -0.25;
+            // [r41-districts] Every floor's windows set deep in the wall
+            // from a few blocks off (a tower of flat squares read as a
+            // printed wall): the deep reveal in `Lod::Mid` wherever the
+            // window has the room, the cast sill on a third of the flats.
             if deep || close {
-                g.lod(if deep { Lod::Near } else { Lod::Close }, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
+                g.lod(Lod::Mid, |g| face.deep_reveal(g, c, t, y, w, h, 0.08, fc));
             }
             if (deep || close) && kind != 4 && (flat >> 12) % 3 == 0 {
-                g.lod(if deep { Lod::Mid } else { Lod::Close }, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+                g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.115, 0.119, Vec3::new(w + 0.28, 0.08, 0.262), mix(fc, SILL_STONE, 0.6)));
             }
             g.lod(Lod::Near, |g| {
                 if !deep {

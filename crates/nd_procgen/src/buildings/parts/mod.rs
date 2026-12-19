@@ -106,6 +106,23 @@ impl Face {
     /// out there: the AC units and cages keep off it too).
     #[allow(clippy::too_many_arguments)]
     pub fn reveal(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, border: f32, depth: f32, color: [f32; 3]) {
+        self.reveal_shaded(g, c, t, y, w, h, border, depth, color, [0.72, 0.72, 0.864]);
+    }
+
+    /// [r41-districts] A window's reveal deep enough to read from a few
+    /// blocks off ([`DEEP_REVEAL`], 18.7 cm): the same surround and returns
+    /// as [`Face::reveal`], the head's return in shadow, the jambs half
+    /// lit, the sill board catching the sky. Callers draw it in `Lod::Mid`
+    /// (through [`deep_window`] or on its own).
+    #[allow(clippy::too_many_arguments)]
+    pub fn deep_reveal(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, border: f32, color: [f32; 3]) {
+        self.reveal_shaded(g, c, t, y, w, h, border, DEEP_REVEAL, color, [0.4, 0.56, 0.8]);
+    }
+
+    /// A reveal with its returns shaded `shade` of the surround: head,
+    /// jambs, sill board.
+    #[allow(clippy::too_many_arguments)]
+    fn reveal_shaded(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, border: f32, depth: f32, color: [f32; 3], shade: [f32; 3]) {
         if w <= 0.05 || h <= 0.05 || border <= 0.0 || depth <= PANE || c.reach_out(self) < -0.25 {
             return;
         }
@@ -116,7 +133,9 @@ impl Face {
         let (hw, hh) = (w * 0.5, h * 0.5);
         let (ow, oh) = (hw + border, hh + border);
         let face_col = rgba(color);
-        let inner = rgba(mul(color, 0.72));
+        let inner = rgba(mul(color, shade[0]));
+        let jamb = rgba(mul(color, shade[1]));
+        let board = rgba(mul(color, shade[2]));
         let back = PANE - 0.012;
         let m = g.part(Matte);
         // The surround's front: head, sill board, then the two jambs between.
@@ -126,14 +145,10 @@ impl Face {
         m.quad_facing([p(hw, -hh, depth), p(ow, -hh, depth), p(ow, hh, depth), p(hw, hh, depth)], out, face_col);
         // The returns into the opening, back to the glass.
         m.quad_facing([p(-hw, hh, back), p(hw, hh, back), p(hw, hh, depth), p(-hw, hh, depth)], -Vec3::Y, inner);
-        m.quad_facing([p(-hw, -hh, back), p(hw, -hh, back), p(hw, -hh, depth), p(-hw, -hh, depth)], Vec3::Y, mul4(inner, 1.2));
-        m.quad_facing([p(-hw, -hh, back), p(-hw, hh, back), p(-hw, hh, depth), p(-hw, -hh, depth)], along, inner);
-        m.quad_facing([p(hw, -hh, back), p(hw, hh, back), p(hw, hh, depth), p(hw, -hh, depth)], -along, inner);
+        m.quad_facing([p(-hw, -hh, back), p(hw, -hh, back), p(hw, -hh, depth), p(-hw, -hh, depth)], Vec3::Y, board);
+        m.quad_facing([p(-hw, -hh, back), p(-hw, hh, back), p(-hw, hh, depth), p(-hw, -hh, depth)], along, jamb);
+        m.quad_facing([p(hw, -hh, back), p(hw, hh, back), p(hw, hh, depth), p(hw, -hh, depth)], -along, jamb);
     }
-}
-
-fn mul4(c: [f32; 4], k: f32) -> [f32; 4] {
-    [(c[0] * k).min(1.0), (c[1] * k).min(1.0), (c[2] * k).min(1.0), c[3]]
 }
 
 /// Draw a window light with `emit` (which adds Glow). With

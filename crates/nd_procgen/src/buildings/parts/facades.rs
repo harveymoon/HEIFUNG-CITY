@@ -102,6 +102,78 @@ pub fn set_in(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h:
     }
 }
 
+/// [r41-districts] How far a deep reveal stands proud of its wall: 18.7 cm,
+/// a real reveal's depth, enough for its shaded returns to read from a few
+/// blocks off (the r20 [`REVEAL`] only reads from across the street).
+pub const DEEP_REVEAL: f32 = 0.187;
+
+/// [r41-districts] What spans the head of a [`deep_window`].
+#[derive(Clone, Copy, Debug)]
+pub enum Head {
+    /// Nothing over the surround (a steel or timber frame in a plain wall).
+    None,
+    /// A cast or stone lintel a little wider than the surround, standing
+    /// past it.
+    Lintel([f32; 3]),
+    /// A hood mould: a drip course over the head with short returns (label
+    /// stops) down each side.
+    Hood([f32; 3]),
+    /// A segmental arch of brick over the opening (a warehouse's or a
+    /// terrace's window), its band standing a little proud, in `Surface`.
+    Arch(Surface, [f32; 3]),
+}
+
+/// [r41-districts] A punched window that reads as set into its wall from a
+/// few blocks off, all in `Lod::Mid`: the [`Face::deep_reveal`] round the
+/// opening, a sill under it (when `sill` is given: a slab 26 cm proud, its
+/// back a centimetre into the wall) and what spans its head. The glazing
+/// and its flat frame stay the caller's (base mesh). Every district style's
+/// window goes through here; nothing is drawn on a face standing more than
+/// 0.25 m past its lot.
+#[allow(clippy::too_many_arguments)]
+pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, border: f32, frame: [f32; 3], sill: Option<[f32; 3]>, head: Head) {
+    if c.reach_out(face) < -0.25 {
+        return;
+    }
+    let (hh, f) = (h * 0.5, &c.frame);
+    let ow = w + 2.0 * border;
+    g.lod(Lod::Mid, |g| {
+        face.deep_reveal(g, c, t, y, w, h, border, frame);
+        if let Some(col) = sill {
+            face.bx(g, f, Concrete, t, y - hh - border - 0.035, 0.119, Vec3::new(ow + 0.12, 0.09, 0.262), col);
+        }
+        match head {
+            Head::None => {}
+            Head::Lintel(col) => face.bx(g, f, Concrete, t, y + hh + border + 0.11, 0.1005, Vec3::new(ow + 0.24, 0.22, 0.225), col),
+            Head::Arch(s, col) => {
+                // Seven voussoir courses on a shallow arc springing from the
+                // surround's top corners, the band 0.26 m deep, 2.6 cm proud.
+                let (y0, half) = (y + hh + border, ow * 0.5 + 0.04);
+                let rise = ow * 0.13;
+                let rad = (half * half + rise * rise) / (2.0 * rise);
+                let cy = y0 + rise - rad;
+                let a0 = (half / rad).asin();
+                let out = f.dir3(face.out);
+                let at = |a: f32, r: f32| f.at2(face.at(t + r * a.sin(), 0.026), cy + r * a.cos());
+                let m = g.part(s);
+                let n = 7;
+                for k in 0..n {
+                    let (aa, ab) = (-a0 + 2.0 * a0 * k as f32 / n as f32, -a0 + 2.0 * a0 * (k + 1) as f32 / n as f32);
+                    let tone = if k % 2 == 0 { col } else { mul(col, 0.9) };
+                    m.quad_facing([at(aa, rad), at(ab, rad), at(ab, rad + 0.26), at(aa, rad + 0.26)], out, rgba(tone));
+                }
+            }
+            Head::Hood(col) => {
+                let ya = y + hh + border + 0.07;
+                face.bx(g, f, Concrete, t, ya, 0.1245, Vec3::new(ow + 0.22, 0.12, 0.273), col);
+                for side in [-1.0f32, 1.0] {
+                    face.bx(g, f, Concrete, t + side * (ow * 0.5 + 0.06), ya - 0.22, 0.0855, Vec3::new(0.1, 0.32, 0.195), col);
+                }
+            }
+        }
+    });
+}
+
 /// Continuous recessed window band per floor with lit segments.
 pub fn band_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32) {
     let f = &c.frame;
