@@ -1165,3 +1165,39 @@ building's main and detail streams run as before and the same seed draws the sam
   mullions (`Near`).
 - **Budgets**: `geometry_stays_near_its_lot` gives the detail and close layers four times the
   base budget (it was two and a half) for the Hong Kong blocks' added grain (mostly the AC brackets on the walled blocks).
+
+### Second pass: wall finish, deep windows, silhouettes (r41-districts pass 2)
+
+- **Wall finish** (`flank::finish`, called by `footing::dress` for the styles where
+  `Style::finished_walls` is true: lantern, old stone (and its works), solarpunk, patchwork, walled,
+  Afterglow, the brick kinds but the brick works, WalledCity, PencilTower, the six architects' kinds and
+  the three dirty kinds). Every rectangular wall of 1.5 m or more (gables and sawtooth ends left out, so
+  nothing stands over a roof) gets, all `Mid`: patched repairs a shade off, render joints at the floor
+  lines, rain stains from the top, then its material's grain: ashlar stones a shade apart (Stone),
+  precast panels a shade apart with rust bleeding from joints (Concrete, Panel), cladding ribs with a
+  highlight and a shadow line (Metal, Rust), board joints (Wood), spalled render showing brick (worn
+  Plaster, Stucco), rising damp at the foot of walls on the ground; `Near`: cracks in render and concrete,
+  tie plates on tall brick. A wall `flank::dress` already dressed keeps that and gets only the grain.
+  Depths (`flank.rs`): 0.6 mm apart from 0.6 to 4.2 mm, under the round millimetres the styles use; and a
+  piece never goes where something already drawn (or another wall's finish) lies in its plane
+  (`Occ`, `near_faces`, `Paint::claim`). From a hash of the wall: no RNG, the same seed draws the same
+  wall.
+- **Deep windows** (`parts::deep_window`, `Face::deep_reveal`, `DEEP_REVEAL` 0.187 m): the one place for
+  a window set back in a reveal that reads at `Mid`: a shaded surround (head in shadow, jambs, a lit
+  sill board), an optional cast sill under it, and a head (`Head::None`, `Lintel`, `Hood` with label
+  stops, `Arch` of voussoirs in a band of brick). Used by brick (gauged arch over narrow openings),
+  old stone (lintel or hood), Afterglow, solarpunk (a blind box over half the windows), patchwork
+  (hole windows), the Hong Kong flats (`hk::flat_windows`: the reveal and a cast sill `Mid`, so lantern
+  and walled too), the architects' ribbon windows and the dirty kinds' offices. `Face::reveal` is
+  unchanged (`Near`, the older families).
+- **Props** (`nd_procgen::props`): `guard_rail`, `ring_walk` (a grating walkway round a stack or column
+  with its rail) and `caged_ladder` (ladder with hoops), used by the smelter, the chemical works and the
+  feedlot.
+- **Kinds**: terraces get a darker brick band at each floor and a back outrigger a floor lower; old stone
+  roofs are clay tile or slate (`oldstone::roof_cover`) with dormers on long slopes; the mill gets
+  millstones, a sluice and moss by the wheel; the tannery its pits' stains, drain and beams; the smelter
+  hot-blast stoves, a bustle main and walks round the furnace; the feedlot gutters, fans, troughs and a
+  mill leg; the chemical works bund walls per tank row, rack portals and walks; patchwork roofs' ribs come
+  in at `Mid` (were `Near`), stilt piles a weed line; the vertical farm timber fins and `Mid` mullions.
+- **Budget**: `geometry_stays_near_its_lot` allows the detail layers six times the base budget (four
+  before this pass), for the finish on the walled and fused blocks.
