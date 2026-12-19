@@ -2053,6 +2053,10 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // the doors.
     let tower_w = ((hi.x - lo.x) * 0.38).clamp(4.0, 9.0f32.max(wall_h * 0.45));
     let th = wall_h + 18.0f32.max(wall_h * 1.25);
+    // Where the towers stand once fitted to the lot (a tower pushed in off
+    // the lot's edge can meet the other, their fronts in one line): the
+    // second one's stone gets no courses if it meets the first.
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
     for s in [-1.0f32, 1.0] {
         let cu = mid_u + s * ((hi.x - lo.x) * 0.5 + tower_w * 0.35);
         let t = fit_inside(c, &rect(cu, lo.y + tower_w * 0.5, tower_w * 0.5, tower_w * 0.5));
@@ -2061,6 +2065,8 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         block(g, c, Stone, &t, 0.0, th, stone);
         let (tl, thi) = bounds(&t);
+        let meets = placed.iter().any(|(a, b)| tl.x < b.x + 0.1 && thi.x > a.x - 0.1 && tl.y < b.y + 0.1 && thi.y > a.y - 0.1);
+        placed.push((tl, thi));
         let tc = (tl + thi) * 0.5;
         let r = (thi.x - tl.x).min(thi.y - tl.y) * 0.45;
         g.part(Stone).cylinder_capped(wv(c, tc), r, 0.15, th, th + 16.0, 8, false, false, rgba(mul(stone, 0.95)));
@@ -2068,7 +2074,12 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // Belfry openings. [r41-civic] By day dark and louvered (they were
         // flat lit squares), lit only after dark; the towers' stone in
         // courses, and a lancet set deep in each stage below the belfry.
-        for face in c.faces(&t) {
+        let faces = c.faces(&t);
+        let n = faces.len();
+        for (i, face) in faces.iter().enumerate() {
+            // A tower clipped to the lot can have two edges in one line;
+            // their courses would overlap at the joint, so neither gets them.
+            let lined = n > 1 && [faces[(i + n - 1) % n].out, faces[(i + 1) % n].out].iter().any(|o| o.dot(face.out) > 0.999);
             if face.len > 2.0 {
                 let bw = face.len * 0.35;
                 face.decal(g, f, Matte, 0.0, th - 4.0, 0.04, bw, 3.5, [0.06, 0.06, 0.07]);
@@ -2080,13 +2091,23 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         face.bx(g, f, Metal, 0.0, th - 5.55 + k as f32 * 0.55, 0.1, Vec3::new(bw - 0.1, 0.07, 0.06), mul(stone, 0.55));
                     }
                 });
-                kit::deep_opening(g, c, &face, 0.0, th - 4.0, bw, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
-                kit::wall_finish(g, c, &face, 0.0, th - 6.5, 6.0, kit::Wall::new(Stone, stone), 0xA8A ^ (s > 0.0) as u64 ^ (face.len * 16.0) as u64);
-                if c.reach_out(&face) > -0.25 {
+                kit::deep_opening(g, c, face, 0.0, th - 4.0, bw, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
+                // A front's courses stop at the nave's west wall, which has
+                // its own (`visitor_grain`) in the same plane.
+                let course = if face.out.dot(Vec2::new(0.0, -1.0)) > 0.999 && (face.a.y - lo.y).abs() < 0.05 {
+                    let (x0, x1) = if s < 0.0 { (face.a.x.min(face.b.x), lo.x - 0.1) } else { (hi.x + 0.1, face.a.x.max(face.b.x)) };
+                    (x1 - x0 > 1.0).then(|| Face::new(Vec2::new(x0, lo.y), Vec2::new(x1, lo.y), face.out))
+                } else {
+                    Some(*face)
+                };
+                if let (Some(cf), false, false) = (course, lined, meets) {
+                    kit::wall_finish(g, c, &cf, 0.0, th - 6.5, 6.0, kit::Wall::new(Stone, stone), 0xA8A ^ (s > 0.0) as u64 ^ (cf.len * 16.0) as u64);
+                }
+                if c.reach_out(face) > -0.25 {
                     let mut y = 7.5;
                     while y + 2.0 < th - 7.0 {
                         face.glaze(g, c, 0.0, y, crate::depth::PANE, 0.8, 3.0, Pane::Dark);
-                        kit::deep_opening(g, c, &face, 0.0, y, 0.8, 3.0, 0.18, mul(stone, 0.85), kit::Wall::new(Stone, stone), true);
+                        kit::deep_opening(g, c, face, 0.0, y, 0.8, 3.0, 0.18, mul(stone, 0.85), kit::Wall::new(Stone, stone), true);
                         y += 9.0;
                     }
                 }
@@ -2113,8 +2134,6 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     entrance(g, c, rng, &west, 0.0, ((hi.x - lo.x) * 0.4).min(5.0), 6.0);
     west.decal(g, f, Glow, 0.0, 6.4, 0.1, ((hi.x - lo.x) * 0.42).min(5.4), 0.15, NEON_AMBER);
-    // [r41-civic] The west front's stone in courses too.
-    kit::wall_finish(g, c, &west, 0.0, wall_h, 6.0, kit::Wall::new(Stone, stone), 0xA8B);
     // The square: a fountain and lamps.
     let sq = Vec2::new(mid_u, (blo.y + lo.y) * 0.5);
     if let Some(r) = fit_radius(c, sq, 3.0, 1.5) {
