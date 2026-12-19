@@ -796,18 +796,22 @@ pub fn stone_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = range(g, c, rng, &rg, &pt, &[Keep::door(dt, 0.6)]);
         door(g, c, &front, dt, 1.0, 2.2, &pt, light(c, rng, 0.0));
         wall_lantern(g, c, &front, dt + side * -1.0, 2.5);
-        // A dormer on the front slope, where range() put none.
-        if coin(rng, 0.55) && hw > 5.0 && !range_dormers(c, &rg) {
+        // A dormer on the front slope, where range() put none (its light
+        // is drawn either way, so the houses after it stay as they were).
+        if coin(rng, 0.55) && hw > 5.0 {
             let half = hr.d() * 0.5 + jetty * 0.5;
             let v0 = hr.v0 - jetty + 0.5;
             let dh = 1.7f32.min(rise * 0.6);
             let back = v0 + dh * half / rise + 0.4;
             let dr = R::new(hr.c().x - 0.9, hr.c().x + 0.9, v0, back.min(hr.c().y));
             if dr.d() > 0.6 {
-                let col = if timber { pt.render } else { pt.stone };
-                block(g, c, if timber { Plaster } else { Stone }, &dr, h - 0.2, h + dh, col);
-                roof(g, c, &dr, h + dh, 0.7, false, 0.1, pt.roof, (if timber { Plaster } else { Stone }, col));
-                window(g, c, &dr.front(), 0.0, h + dh * 0.5, 0.9, dh * 0.55, light(c, rng, 0.0), &pt, Set::Oak, i as u64);
+                let lit = light(c, rng, 0.0);
+                if !range_dormers(c, &rg) {
+                    let col = if timber { pt.render } else { pt.stone };
+                    block(g, c, if timber { Plaster } else { Stone }, &dr, h - 0.2, h + dh, col);
+                    roof(g, c, &dr, h + dh, 0.7, false, 0.1, pt.roof, (if timber { Plaster } else { Stone }, col));
+                    window(g, c, &dr.front(), 0.0, h + dh * 0.5, 0.9, dh * 0.55, lit, &pt, Set::Oak, i as u64);
+                }
             }
         }
         // The chimney at the outer gable.
