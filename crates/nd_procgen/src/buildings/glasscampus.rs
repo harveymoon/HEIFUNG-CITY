@@ -1084,6 +1084,17 @@ pub fn research_lab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                 let lt = rng.random_range(-0.5..0.5) * (w - lw);
                 face.glaze(g, c, lt, y, PANE + 0.02, lw, 0.7, Pane::Lit(col));
             }
+            // [r41-shops] (second pass) The ribbon set into the concrete:
+            // the head's shadow, mullion lines, a precast sill (mid).
+            g.lod(Lod::Mid, |g| {
+                use super::facade_kit::SHADE_D;
+                face.decal(g, f, Matte, 0.0, y + 0.37, SHADE_D, w, 0.16, [0.035, 0.04, 0.047]);
+                let n = ((w / 1.5).round() as i32).max(1);
+                for i in 1..n {
+                    face.decal(g, f, Matte, -w * 0.5 + i as f32 * w / n as f32, y, SHADE_D + 0.0015, 0.07, 0.86, mul(conc, 0.5));
+                }
+                face.bx(g, f, Concrete, 0.0, y - 0.5, 0.06, Vec3::new(w + 0.2, 0.1, 0.12), mul(conc, 1.05));
+            });
         }
         // Panel seams (near) and grime.
         g.lod(Lod::Near, |g| {
@@ -1175,6 +1186,8 @@ pub fn server_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
         mark_glow(g, from, NIGHT_MARK);
         face.decal(g, f, Matte, 0.0, 2.3, 0.045, face.len * 0.85, 1.1, mul(panel, 0.45));
         grime(g, c, rng, &face, 0.0, h, 0.4 + 1.8 * c.wear);
+        // [r41-shops] (second pass) The cladding's panels and streaks.
+        super::facade_kit::wall_grain(g, c, &face, 3.0, h - 1.4, panel, super::facade_kit::Grain::Panels(2.5, (h - 4.4) * 0.5));
     }
     let front = b.front();
     // The loading door and the service door, within the front.
