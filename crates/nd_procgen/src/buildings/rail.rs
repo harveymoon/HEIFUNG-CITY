@@ -38,11 +38,26 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign_board(g, c, rng, &front, 0.0, h - 1.4, (front.len * 0.6).min(14.0), 1.0);
     for face in c.faces(&hall) {
         if !face.is_front && face.len > 5.0 {
-            band_windows(g, c, rng, &face, h * 0.55, 1, 3.0);
+            station_windows(g, c, &face, h, brick);
         }
         // [r41-industry] Brick piers, a stone string course and plinth, rain
         // runs under the cornice.
         station_dress(g, c, &face, h, brick);
+    }
+    // [r41-industry] Rebuilt patches in the brick (base), and a hipped
+    // slate roof over the hall (base: the station's silhouette), with the
+    // kit's fascia and gutters (recorded for the downpipes).
+    dress_block(g, c, &hall, 0.6, h - 0.6, h, WallMat::Brick, brick, 0x57A0);
+    if super::kit::rectangular_enough(&hall, front.out) {
+        let (lo2, hi2) = bounds(&hall);
+        let (cx, cy, hw, hd) = ((lo2.x + hi2.x) * 0.5, (lo2.y + hi2.y) * 0.5, (hi2.x - lo2.x) * 0.5 + 0.3, (hi2.y - lo2.y) * 0.5 + 0.3);
+        let rise = (hd * 0.55).clamp(1.5, 3.6);
+        let ridge_half = (hw - hd).max(0.3);
+        let bottom = rect(cx, cy, hw, hd);
+        let top = rect(cx, cy, ridge_half, 0.08);
+        let slate = mix([0.2, 0.22, 0.25], pal.rust_stain, 0.1 * c.wear);
+        loft(g, f, Shingles, &bottom, &top, h + 0.02, h + 0.02 + rise, slate);
+        super::kit::roof_trim(g, c, &bottom, &top, h + 0.02, h + 0.02 + rise, slate);
     }
     // [r41-industry] The glass front's mullions and transoms, three doors
     // at its foot on the forecourt (0..2.4 m, the plinth cut back for
@@ -92,6 +107,30 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // live, with the bikes the sim parks there), not drawn into the mesh.
     bollards(g, c, &gate, 6, -1.0);
     lamp_post(g, f, gate.at(gate.len * 0.42, -1.6), 5.0, pal.lamp);
+}
+
+/// [r41-industry] A station hall's side wall windows, one pair a bay
+/// between the piers (`station_dress`'s spacing): a tall window under the
+/// string course and a shorter clerestory light over it, set into the
+/// brick with a stone sill and a brick lintel (`deep_window`), lit warm by
+/// hash.
+fn station_windows(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 3]) {
+    let n = ((face.len / 4.0) as i32).max(1);
+    let bay = (face.len - 0.6) / n as f32;
+    let look = WinLook { bars: (2, 4), ..WinLook::brick(mul(c.palette.steel, 0.4), brick) };
+    let w = (bay * 0.42).min(1.7);
+    if w < 0.6 {
+        return;
+    }
+    let k0 = fkey(face);
+    for i in 0..n {
+        let t = -face.len * 0.5 + 0.3 + (i as f32 + 0.5) * bay;
+        for (j, (y, wh)) in [(1.2 + (h * 0.5 - 1.6) * 0.5, h * 0.5 - 1.6), (h * 0.5 + 0.55 + (h * 0.26) * 0.5, h * 0.26)].into_iter().enumerate() {
+            let k = k0.wrapping_add((i * 2 + j as i32) as u64);
+            let pane = if h01(c, 0x57A1, k) < c.lit_chance() { Pane::Lit(mul(c.palette.window_warm, 0.55 + 0.3 * h01(c, 0x57A2, k))) } else { Pane::Dark };
+            deep_window(g, c, face, t, y, w, wh, &look, pane, k);
+        }
+    }
 }
 
 /// [r41-industry] The station's front doors: three 1.3 m leaves 1.5 m
@@ -251,16 +290,21 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let panel = mul(pick(rng, &pal.panel), 0.85);
     extrude(g, f, Panel, &shed, 0.0, h, panel);
     cornice(g, c, &shed, h - 0.4, 0.8, 0.3, Panel, mul(panel, 0.8));
-    for face in c.faces(&shed) {
+    for (fi, face) in c.faces(&shed).into_iter().enumerate() {
         if face.len < 6.0 {
             continue;
         }
         let doors = ((face.len / 6.0).floor() as i32).clamp(1, 4);
+        let mut gaps = Vec::new();
         for k in 0..doors {
             let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / doors as f32;
             // [r41-industry] Drive-in doors with slats, channels and bollards.
             dock_door(g, c, &face, t, 4.0, 4.5, mul(pal.metal_paint(0), 0.9), Dock { apron: 5.0, ..Dock::DRIVE_IN }, 121);
+            gaps.push((t - 2.4, t + 2.4));
         }
+        // [r41-industry] The concrete push wall between the doors and the
+        // band of roof-light sheets under the cornice (`shed_skirt`).
+        shed_skirt(g, c, &face, fi, h - 1.8, &gaps, mul(panel, 0.6), 0x12A0 + fi as u64);
         grime(g, c, rng, &face, 0.0, h, 2.5);
         cladding(g, c, &face, 0.0, h - 0.8, Panel, panel, 122);
         streaks(g, c, &face, h - 0.8, (face.len / 6.0) as i32 + 1, Panel, panel, c.wear > 0.5, 123);

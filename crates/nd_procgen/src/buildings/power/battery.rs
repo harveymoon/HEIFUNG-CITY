@@ -114,12 +114,15 @@ pub fn battery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = c.front_face(&yard);
     let cab = front.at(front.len * 0.3, -3.0);
     if c.inside_local(cab) {
-        let cb = fit_inside(c, &rect(cab.x, cab.y, 2.0, 1.3));
-        extrude(g, f, Panel, &cb, 0.0, 2.7, mul(GUNMETAL, 1.6));
-        let (blo, bhi) = bounds(&cb);
-        let face = crate::buildings::Face::new(Vec2::new(blo.x, blo.y), Vec2::new(bhi.x, blo.y), Vec2::new(0.0, -1.0));
-        if face.len > 1.5 {
-            decal(g, f, Glow, &face, 0.0, 2.35, 0.03, face.len * 0.8, 0.07, mul(light, 0.6));
+        // [r41-industry] The control and switch house: rendered block,
+        // windows set in, a coping and its services (`works_hut`), the
+        // status light line under the parapet.
+        let cb = fit_inside(c, &rect(cab.x, cab.y + 0.6, 3.0, 2.0));
+        let wall = mix(mul(GUNMETAL, 1.6), [0.84, 0.84, 0.82], 0.6);
+        let h = works_hut(g, c, &cb, 1, 3.0, WallMat::Render, wall, &WinLook::render(UPVC, wall), 0xBA70);
+        let face = c.front_face(&cb);
+        if face.len > 1.5 && h > 0.0 {
+            decal(g, f, Glow, &face, 0.0, h - 0.28, 0.035, face.len * 0.8, 0.07, mul(light, 0.6));
         }
     }
     fence_lot(g, c, &yard, 2.2, false);

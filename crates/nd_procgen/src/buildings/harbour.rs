@@ -361,6 +361,14 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
         let front = hr.front();
         // Its back a centimetre off the wall, clear of a bay window's.
         front.bx(g, f, Concrete, 0.0, 0.3, 0.045, Vec3::new(hr.w(), 0.6, 0.07), plinth);
+        // [r41-industry] Painted pilaster strips at the party walls and a
+        // trim band under the eaves, so the row reads house by house from
+        // a few blocks (base: they are the terrace's rhythm). Each strip
+        // stands 3 cm off its own house's half of the party line.
+        for s in [-1.0f32, 1.0] {
+            front.bx(g, f, Plaster, s * (hr.w() * 0.5 - 0.16), (0.6 + h) * 0.5, 0.03 + 0.002 * (i % 2) as f32, Vec3::new(0.3, h - 0.6, 0.06), tr);
+        }
+        front.bx(g, f, Plaster, 0.0, h - 0.18, 0.05, Vec3::new(hr.w() - 0.7, 0.3, 0.1), mix(tr, col, 0.3));
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
         let dt = side * (hw * 0.5 - 0.95).max(0.0);
         let dc = shutter(c, rng);
@@ -393,6 +401,9 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
         grime(g, c, rng, &front, 0.0, h, 0.4 + 1.6 * c.wear);
         if gables {
             let rise = (hw * 0.45).clamp(1.4, 3.0);
+            // [r41-industry] Each house's roof re-done in its own time: a
+            // shade apart (base).
+            let roof = mul(roof, 0.82 + 0.36 * h01(c, 0x7E50, i as u64));
             gabled(g, c, &hr, h, rise, false, 0.3, Panel, roof, Plaster, col);
             // An attic window in the gable.
             sash(g, c, rng, &front, 0.0, h + rise * 0.35, 0.6, 0.7, None);
@@ -1260,6 +1271,26 @@ pub fn fish_market_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extra
     }
     if r.back().len > 8.0 {
         service_door(g, c, &r.back(), -r.back().len * 0.3, mul(iron, 0.8), 291);
+    }
+    // [r41-industry] What makes it read as a cast-iron market hall from a
+    // few blocks: iron pilasters between the bays (Mid), the sheeting's
+    // laps and replaced sheets (`cladding`), the brick plinth's patches.
+    let pil = mul(iron, 0.7);
+    for (i, face) in [r.left(), r.right(), r.back(), r.front()].iter().enumerate() {
+        cladding(g, c, face, 1.2, h - 0.2, Panel, iron, 0x4A40 + i as u64);
+        wall_dress(g, c, face, 0.0, 1.2, 1.2, WallMat::Brick, mul(pal.brick(0), 0.75), 0x4A48 + i as u64);
+        let ts: Vec<f32> = if i == 3 {
+            (1..doors).map(|k| -face.len * 0.5 + k as f32 * face.len / doors as f32).chain([-face.len * 0.5 + 0.15, face.len * 0.5 - 0.15]).collect()
+        } else {
+            let n = ((face.len - 1.0) / 4.0).floor() as i32;
+            if n < 1 { Vec::new() } else { (0..=n).map(|k| (-(face.len - 1.0) * 0.5 + k as f32 * (face.len - 1.0) / n as f32).clamp(-face.len * 0.5 + 0.15, face.len * 0.5 - 0.15)).collect() }
+        };
+        g.lod(Lod::Mid, |g| {
+            for t in &ts {
+                face.bx(g, f, Metal, *t, (1.2 + h - 0.3) * 0.5, 0.08, Vec3::new(0.28, h - 1.5, 0.16), pil);
+                face.bx(g, f, Metal, *t, 1.25, 0.1, Vec3::new(0.4, 0.14, 0.2), mul(pil, 0.9));
+            }
+        });
     }
     for k in 0..5u64 {
         let p = front.at((h01(c, 292, k) - 0.5) * front.len * 0.8, 0.8 + (apron - 1.6).max(0.2) * h01(c, 293, k));

@@ -142,6 +142,18 @@ pub(super) fn solar_inverter(g: &mut Geometry, c: &Ctx, front: &crate::buildings
     let cb = fit_inside(c, &rect(cab.x, cab.y, 2.6, 1.3));
     extrude(g, f, Panel, &cb, 0.0, 2.6, mul(GUNMETAL, 1.5));
     let (lo, hi) = bounds(&cb);
+    // [r41-industry] The skid's plinth and a roof overhanging all round
+    // (base: the cabin reads as a built enclosure from a few blocks), its
+    // ribbed sheet and the rain runs (`cladding`, `streaks`).
+    let roof = rect((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, (hi.x - lo.x) * 0.5 + 0.3, (hi.y - lo.y) * 0.5 + 0.3);
+    if poly_inside(c, &roof) {
+        extrude(g, f, Metal, &roof, 2.6, 2.82, mul(GUNMETAL, 1.25));
+    }
+    extrude(g, f, Concrete, &offset_poly(&cb, -0.12), 0.0, 0.25, mul(c.palette.concrete(0), 0.85));
+    for (i, fc) in c.faces(&cb).iter().enumerate() {
+        cladding(g, c, fc, 0.25, 2.6, Panel, mul(GUNMETAL, 1.5), 0x501A + i as u64);
+        streaks(g, c, fc, 2.55, 2, Panel, mul(GUNMETAL, 1.5), true, 0x5020 + i as u64);
+    }
     let face = crate::buildings::Face::new(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, lo.y), Vec2::new(0.0, -1.0));
     if face.len > 1.5 {
         decal(g, f, Glow, &face, 0.0, 2.2, 0.03, face.len * 0.8, 0.08, mul(PANEL_RIM, 0.7));

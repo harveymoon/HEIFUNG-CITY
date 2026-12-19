@@ -31,7 +31,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, WornMetal, &hall, 0.0, hh, wall);
         parapet(g, c, &hall, hh, 0.5, 0.2, Metal, mul(wall, 0.8));
         // Corrugation: ribs down every long face.
-        for face in c.faces(&hall) {
+        for (fi, face) in c.faces(&hall).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
@@ -46,6 +46,12 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             streaks(g, c, &face, hh, (face.len / 3.0) as i32 + 2, WornMetal, wall, true, 132);
             if !face.is_front && face.len > 8.0 {
                 service_door(g, c, &face, face.len * 0.3, mul(pal.steel, 0.6), 133);
+            }
+            // [r41-industry] The concrete push wall around the sides and
+            // back, a band of roof-light sheets under the parapet.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 1.2, &gaps, mul(wall, 0.7), 0x7D00 + fi as u64);
             }
         }
         for k in 0..6u64 {
@@ -700,7 +706,7 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Glass, u, hh + 0.8, (sl.y + sh.y) * 0.5, Vec3::new(0.15, 1.6, (sh.y - sl.y - 1.0).max(0.5)), pal.glass_dark);
             f.bx(g, Metal, u + 1.5, hh + 0.4, (sl.y + sh.y) * 0.5, Vec3::new(3.0, 0.8, (sh.y - sl.y - 1.0).max(0.5)), mul(wall, 0.8));
         }
-        for face in c.faces(&shed) {
+        for (fi, face) in c.faces(&shed).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
@@ -718,6 +724,11 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if !face.is_front && face.len > 8.0 {
                 service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 262);
                 wall_services(g, c, &face, -face.len * 0.25, 4.0, 263);
+            }
+            // [r41-industry] The push wall and the light band.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9), (-face.len * 0.25 - 0.6, -face.len * 0.25 + 1.2)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 2.4, &gaps, mul(wall, 0.7), 0x7E00 + fi as u64);
             }
         }
         let front = c.front_face(&shed);
@@ -809,7 +820,7 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if shed.len() >= 3 && inradius(&shed) > 2.0 {
         extrude(g, f, WornMetal, &shed, 0.0, hh, wall);
         parapet(g, c, &shed, hh, 0.5, 0.2, Metal, mul(wall, 0.8));
-        for face in c.faces(&shed) {
+        for (fi, face) in c.faces(&shed).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
@@ -824,6 +835,11 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if !face.is_front && face.len > 8.0 {
                 service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 272);
                 wall_services(g, c, &face, -face.len * 0.25, 4.0, 273);
+            }
+            // [r41-industry] The push wall and the light band.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9), (-face.len * 0.25 - 0.6, -face.len * 0.25 + 1.2)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 1.6, &gaps, mul(wall, 0.7), 0x7F00 + fi as u64);
             }
         }
         // The tipping floor's apron: stains where the trucks back in.

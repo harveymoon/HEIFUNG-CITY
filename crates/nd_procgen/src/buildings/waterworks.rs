@@ -295,19 +295,39 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // a roof of lights and fans, a drive-in door for the turbine crews, a
     // service door; two steam separators on saddles beside it.
     if plant.len() >= 3 {
-        for face in c.faces(&plant) {
+        for (fi, face) in c.faces(&plant).into_iter().enumerate() {
             if face.len < 3.0 {
                 continue;
             }
             cladding(g, c, &face, 0.0, 10.0, Metal, hall_paint, 201);
             streaks(g, c, &face, 10.0, (face.len / 3.0) as i32 + 2, Metal, hall_paint, true, 202);
-            if face.is_front {
+            let gaps = if face.is_front {
                 dock_door(g, c, &face, -face.len * 0.2, 4.0, 5.0, mul(pal.steel, 0.6), Dock::DRIVE_IN, 203);
                 service_door(g, c, &face, face.len * 0.25, mul(pal.steel, 0.65), 204);
-            }
+                vec![(-face.len * 0.2 - 2.4, -face.len * 0.2 + 2.4), (face.len * 0.25 - 0.9, face.len * 0.25 + 0.9)]
+            } else {
+                Vec::new()
+            };
+            // [r41-industry] The push wall and the light band.
+            shed_skirt(g, c, &face, fi, 8.4, &gaps, mul(hall_paint, 0.6), 0x6E00 + fi as u64);
         }
-        flat_roof_kit(g, c, &plant, 10.0, 205);
+        // [r41-industry] A low pitched roof over the turbine hall (base:
+        // silhouette) with its roof lights and ridge fans, where the hall is
+        // square enough; else the flat roof's kit.
+        if super::kit::rectangular_enough(&plant, c.front_face(&plant).out) {
+            super::kit::gable_roof(g, c, &plant, 10.0, 2.4, mul(hall_paint, 0.8));
+            gable_roof_kit(g, c, &plant, 10.0, 2.4, mul(hall_paint, 0.8), 205);
+        } else {
+            flat_roof_kit(g, c, &plant, 10.0, 205);
+        }
         let (plo, phi) = bounds(&plant);
+        // [r41-industry] The control building on the hall's other side:
+        // block walls, windows set in, a coping (`works_hut`).
+        let cr = Vec2::new(plo.x - 4.6, pc.y);
+        let cr_poly = rect(cr.x, cr.y, 3.2, 2.4);
+        if poly_inside(c, &cr_poly) && cr_poly.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 1.0) {
+            works_hut(g, c, &cr_poly, 1, 3.4, WallMat::Concrete, mul(pal.concrete(1), 1.0), &WinLook::plain(mul(DARK, 1.6)), 0x6E10);
+        }
         for k in 0..2 {
             let p = Vec2::new(phi.x + 3.0, plo.y + 1.5 + k as f32 * 3.0);
             if c.inside_local(p + Vec2::new(4.0, 0.0)) && c.inside_local(p - Vec2::new(0.5, 0.0)) && distance_to_boundary(p, &c.lot_poly) > 1.6 {

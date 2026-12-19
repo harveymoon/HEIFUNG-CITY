@@ -30,16 +30,16 @@ pub struct CoalVent {
 /// the mesh and the renderer's plumes agree.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CoalLayout {
-    /// Boiler houses: centre, half size, height.
+    /// Boiler houses: center, half size, height.
     pub boilers: Vec<(Vec2, Vec2, f32)>,
     /// Smokestacks: base, radius at the foot, height; the boiler it serves.
     pub stacks: Vec<(Vec2, f32, f32, Option<usize>)>,
-    /// Ash filters (precipitators) beside the boilers: centre, half size, height.
+    /// Ash filters (precipitators) beside the boilers: center, half size, height.
     pub filters: Vec<(Vec2, Vec2, f32)>,
     pub turbine: Option<(Vec2, Vec2, f32)>,
     /// Cooling towers: base, radius at the foot, height.
     pub towers: Vec<(Vec2, f32, f32)>,
-    /// Coal heaps: centre, half size, height.
+    /// Coal heaps: center, half size, height.
     pub heaps: Vec<(Vec2, Vec2, f32)>,
     pub transformer: Option<Vec2>,
 }
@@ -325,7 +325,7 @@ pub fn coal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     transformer_yard(g, c, &lay);
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.6, true);
-    // Sodium floodlights round the yard.
+    // Sodium floodlights around the yard.
     let (lo, hi) = bounds(&c.lot_poly);
     for p in [front.at(-front.len * 0.4, -1.5), front.at(front.len * 0.4, -1.5), Vec2::new(lo.x + 3.0, hi.y - 3.0), Vec2::new(hi.x - 3.0, hi.y - 3.0)] {
         floodlight(g, c, p, 11.0);
@@ -407,6 +407,18 @@ fn turbine_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lay: &CoalLayout)
             if face.len > 6.0 {
                 face.decal(g, f, Glow, 0.0, th * 0.62, 0.06, face.len * 0.8, 0.5, mul(EMBER, 0.3));
                 grime(g, c, rng, &face, 0.0, th, 2.0);
+                // [r41-industry] The strip window's frame set into the wall
+                // (Mid).
+                ribbon_frame(g, c, &face, th * 0.62, face.len * 0.8, 0.5, mul(BLACK_STEEL, 1.3));
+            }
+        }
+        // [r41-industry] Cast panels, a shade apart, with their joints
+        // (base / Mid); the monitor's sheeting and its glazing frame.
+        dress_block(g, c, &hall, 0.0, th - 0.8, (th / 3.0).max(4.0), WallMat::Concrete, mul(SOOT_CONCRETE, 1.1), 0xC0A1);
+        for (i, face) in c.faces(&monitor).iter().enumerate() {
+            if face.len > 4.0 {
+                cladding(g, c, face, th, th + 1.8, Metal, mul(BLACK_STEEL, 0.9), 0xC0A8 + i as u64);
+                ribbon_frame(g, c, face, th + 0.9, face.len * 0.9, 0.7, mul(BLACK_STEEL, 0.6));
             }
         }
         // [r41-industry] The hall's ground floor: the big door the turbine

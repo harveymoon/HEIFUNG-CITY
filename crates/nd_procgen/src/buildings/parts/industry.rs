@@ -915,3 +915,55 @@ pub fn works_hut(g: &mut Geometry, c: &Ctx, poly: &[Vec2], floors: i32, fh: f32,
     flat_roof_kit(g, c, poly, h, salt ^ 0x56);
     h
 }
+
+/// [r41-industry] The skirt and the light of a clad waste or works shed,
+/// on one face (not the open front): a precast concrete push wall 2.5 m
+/// high standing 14 cm proud of the sheet (base: the change of material
+/// reads from a few blocks), its panels and joints on its face
+/// (`wall_dress`), broken where `gaps` (spans of `t`: doors, meters) need
+/// the sheet; and a band of translucent sheets under the eaves at
+/// `y_light` in its frame (`ribbon_frame`, Mid). `i` is the face's index
+/// (it staggers the wall tops so two faces' never share a plane).
+#[allow(clippy::too_many_arguments)]
+pub fn shed_skirt(g: &mut Geometry, c: &Ctx, face: &Face, i: usize, y_light: f32, gaps: &[(f32, f32)], frame: [f32; 3], salt: u64) {
+    let f = &c.frame;
+    if face.len < 4.0 {
+        return;
+    }
+    let wh = 2.5 + 0.006 * (i % 2) as f32;
+    let col = mul(c.palette.concrete(1), 0.82);
+    // The spans of the wall: the face (with 14 cm past each corner) less
+    // the gaps.
+    let mut spans: Vec<(f32, f32)> = vec![(-face.len * 0.5 - 0.14, face.len * 0.5 + 0.14)];
+    for &(a, b) in gaps {
+        spans = spans
+            .into_iter()
+            .flat_map(|(s0, s1)| {
+                if b <= s0 || a >= s1 {
+                    vec![(s0, s1)]
+                } else {
+                    [(s0, a), (b, s1)].into_iter().filter(|(x, y)| y > x).collect()
+                }
+            })
+            .collect();
+    }
+    let skin = Face::new(face.a + face.out * 0.14, face.b + face.out * 0.14, face.out);
+    for (s0, s1) in spans {
+        let (t, w) = ((s0 + s1) * 0.5, s1 - s0);
+        if w < 0.4 {
+            continue;
+        }
+        face.bx(g, f, Concrete, t, wh * 0.5, 0.07, Vec3::new(w, wh, 0.14), col);
+        // A sub-face over this span for the panel dress.
+        let a = skin.at(s0.max(-face.len * 0.5), 0.0);
+        let b = skin.at(s1.min(face.len * 0.5), 0.0);
+        if a.distance(b) > 2.0 {
+            wall_dress(g, c, &Face::new(a, b, face.out), 0.0, wh, wh, WallMat::Concrete, col, salt ^ ((t * 10.0).round() as i64 as u64));
+        }
+    }
+    // The light band: milky sheets over the ribs, in a frame.
+    if y_light > wh + 1.0 {
+        face.decal(g, f, Panel, 0.0, y_light, 0.105, face.len * 0.9, 0.9, mul(ROOFLIGHT, 0.85));
+        ribbon_frame(g, c, face, y_light, face.len * 0.9, 0.9, frame);
+    }
+}
