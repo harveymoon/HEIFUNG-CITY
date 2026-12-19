@@ -1134,7 +1134,7 @@ does, so they sit in the base mesh beside the mass, silhouette, lit windows and 
 | `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized; apron lines and stain | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards |
 | `loading_dock(face, t0, t1, depth, height, doors, concrete)` | platform | nosing, steps, handrail | bumpers, leveler plates |
 | `service_door(face, t, color, salt)` | frame, leaf, lamp, half with a lit exit sign | hood, step | handle, kick plate |
-| `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | | laps every ~1.05 m, sheet rails |
+| `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | every fourth lap as a sheet end (6 cm, darker), sheet rails | the laps between |
 | `streaks(face, y_top, n, s, color, rusty, salt)` | rain or rust runs, 2.1 / 2.9 mm out | | |
 | `oil_stain(p, r, y, salt)` | dark ragged stain on the ground | | |
 | `gable_roof_kit` / `flat_roof_kit` | | rooflight sheets or domes, ridge cap, turbine vents, extract fans | |
@@ -1157,3 +1157,31 @@ factory, foundry, coal plant (boiler galleries, conveyor roofs, transformer radi
 modules, solar string boxes, geothermal plant, station hall, freight yard, trash depot, recycling
 plant, transfer station, fish market hall. Triangles per kind and band, frame times and the contact
 sheets: todo.md, Round 41, r41-industry.
+
+### Walls and windows that read from a few blocks (second pass)
+
+The first pass dressed walls in `Near`, so from a few blocks a works or a harbor row was a flat
+box with flat squares. The second pass puts the read in `Mid` (700 m): a window is set back in
+its wall, and a wall shows what it is built of. The kit is
+`crates/nd_procgen/src/buildings/parts/wall_dress.rs`:
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `deep_window(face, t, y, w, h, &WinLook, pane, k)` | frame, pane | reveal `look.depth` deep, lintel, projecting sill, the head's shadow on the glass | glazing bars; one in eight a white uPVC replacement without them |
+| `window_grid(face, y0, floors, fh, spacing, w, h, sill_up, &look, boarded, salt)` | rows of `deep_window`, lit by hash (`WinLook::unlit()` for styles that count no storeys) | | |
+| `deep_pane` / `deep_pane_row` | the same draws from the style's stream as `kit::pane` / `pane_row`, drawn deep | | |
+| `ribbon_frame(face, y, len, h, color)` / `band_frame(face, y0, floors, fh, color)` | | a ribbon window's head and sill standing out, mullions every 1.5 m, end jambs (`band_frame` matches `band_windows`) | |
+| `wall_dress(face, y0, y1, fh, WallMat, color, salt)` | repaired patches (each 0.7 mm apart), render's damp foot, precast panels' tones | brick string courses, render floor band, panel joints, stone courses, clapboard laps, vertical boards | render cracks |
+| `dress_block(poly, ..)` | `wall_dress` on every face over 2 m, rain runs on a worn wall | | |
+| `corbel_cornice(poly, y, s, color)` | | two stepped courses under the eaves | |
+| `eaves_gutter(face, y, color)` (industry.rs) | | gutter and downpipes to a shoe | brackets |
+| `transformer(p, color, salt)` (industry.rs) | tank, bushing post, oil stain | radiator banks, conservator | porcelain sheds |
+| `drums(p, n, salt)` (industry.rs) | | | 200 l drums |
+
+`WinLook::brick / render / works / plain` give the four looks (border, reveal depth, sill,
+lintel, bars). Rules learned: bands and courses stop 3 cm short of a corner, and faces looking
+one way draw them 6 mm taller than the other (`band_skew`), so two bands never share a top
+plane at a corner or back to back on a party wall; a tall decal that reaches the ground is
+drawn in parts under 2.2 m, or `footing` takes it for a wall and gives it a base course of
+its own; a crack's last step stops 10 cm over the foot. Cladding's sheet ends and rails moved
+to `Mid`, so every cladded kind reads ribbed from a few blocks.
