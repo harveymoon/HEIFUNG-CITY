@@ -737,6 +737,20 @@ fn shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y0: f32, h: f32, c
     let f = &c.frame;
     block(g, c, Metal, r, y0, y0 + h, col);
     block(g, c, Metal, &r.inset(-0.08), y0 + h, y0 + h + 0.12, mul(col, 0.7));
+    // [r41-shops] (second pass) The corrugated sheet's ribs and the dark
+    // gap over the blocks it stands on (mid). No rng draws.
+    g.lod(Lod::Mid, |g| {
+        for face in r.faces() {
+            let n = (face.len / 0.33).floor() as i32;
+            for i in 1..n {
+                let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                face.decal(g, f, Matte, t, y0 + h * 0.5 + 0.06, 0.012, 0.07, h - 0.12, mul(col, 0.78));
+            }
+            if y0 < 0.1 {
+                face.decal(g, f, Matte, 0.0, 0.06, 0.014, face.len, 0.12, DARK);
+            }
+        }
+    });
     let front = r.front();
     let gw = (front.len - 1.2).clamp(1.5, 4.0);
     if coin(rng, 0.75 - 0.3 * c.wear) {
