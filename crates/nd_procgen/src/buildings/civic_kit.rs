@@ -272,7 +272,9 @@ pub fn flags(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, d: f32, n: i32, gap
     for k in 0..n {
         let tt = t + (k as f32 - (n - 1) as f32 * 0.5) * gap;
         let p = face.at(tt, d);
-        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 0.5 {
+        // [r41-civic] The flag's tip too: it flies h * 0.16 along the face.
+        let tip = face.at(tt + h * 0.16 + 0.2, d);
+        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 0.5 || !c.inside_local(tip) {
             continue;
         }
         // The flags fly along the face, downwind the same way.
@@ -455,7 +457,9 @@ pub fn coping_streaks(g: &mut Geometry, c: &Ctx, face: &Face, y_top: f32, len_ma
             if t.abs() > face.len * 0.5 - w {
                 continue;
             }
-            face.decal(g, f, Rust, t, y_top - len * 0.5, STAIN + 0.021 * (i % 2) as f32, w, len, col);
+            // 6 mm off the kit's stain plane (a pipe's leak stain lies on
+            // it), clear of the coplanar check's 2 cm steps.
+            face.decal(g, f, Rust, t, y_top - len * 0.5, STAIN + 0.006 + 0.021 * (i % 2) as f32, w, len, col);
         }
     });
 }

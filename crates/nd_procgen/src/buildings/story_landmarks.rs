@@ -185,6 +185,10 @@ pub fn glasshouse(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng) {
         g.lod(Lod::Mid, |g| {
             for k in 0..n {
                 let t = -face.len * 0.5 + 1.0 + (k as f32 + 0.5) * (face.len - 2.0) / n as f32;
+                let (q0, q1) = (face.at(t - 1.0, 2.2), face.at(t + 1.0, 2.2));
+                if !c.inside_local(q0) || !c.inside_local(q1) || distance_to_boundary(q0, &c.lot_poly) < 0.3 || distance_to_boundary(q1, &c.lot_poly) < 0.3 {
+                    continue;
+                }
                 let hh = 0.4 + 0.5 * ck::h01(c, 0x5C0 ^ (i as u64) << 8 ^ k as u64);
                 face.bx(g, f, Foliage, t, hh * 0.5, 1.4, Vec3::new(2.0, hh, 1.6), mul([0.2, 0.34, 0.14], 0.8 + 0.3 * ck::h01(c, 0x5C1 ^ k as u64)));
             }
@@ -368,15 +372,18 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let lf = c.front_face(&c.lot_poly);
     let along = f.dir3(lf.tangent);
     for s in [-1.0f32, 1.0] {
-        let bp = lf.at(s * (lf.len * 0.3), -1.6);
-        if c.inside_local(bp) && distance_to_boundary(bp, &c.lot_poly) > 1.0 {
-            crate::props::bike_hoops(g, f.to_world(bp.x, bp.y), Vec2::new(along.x, along.z), 6, 0.75, c.palette.steel, c.seed ^ s.to_bits() as u64);
+        let bp = lf.at(s * (lf.len * 0.25), -1.8);
+        let ends = [lf.at(s * (lf.len * 0.25) - 2.4, -1.8), lf.at(s * (lf.len * 0.25) + 2.4, -1.8)];
+        if [bp, ends[0], ends[1]].iter().all(|q| c.inside_local(*q) && distance_to_boundary(*q, &c.lot_poly) > 1.0) {
+            crate::props::bike_hoops(g, f.to_world(bp.x, bp.y), Vec2::new(along.x, along.z), 4, 0.75, c.palette.steel, c.seed ^ s.to_bits() as u64);
         }
     }
     let cf = core.front();
     g.lod(Lod::Near, |g| {
         let wb = cf.at(cf.len * 0.5 - 0.9, 1.1);
-        g.part(Matte).cylinder(f.to_world(wb.x, wb.y), 0.45, 0.45, 0.0, 1.1, 10, rgba([0.12, 0.25, 0.15]));
+        if c.inside_local(wb) && distance_to_boundary(wb, &c.lot_poly) > 0.5 {
+            g.part(Matte).cylinder(f.to_world(wb.x, wb.y), 0.45, 0.45, 0.0, 1.1, 10, rgba([0.12, 0.25, 0.15]));
+        }
         for (i, face) in core.faces().iter().enumerate() {
             for k in 0..((face.len / 2.4) as i32) {
                 let t = -face.len * 0.5 + (k as f32 + 0.5) * 2.4;
@@ -387,6 +394,9 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for s in [-1.0f32, 1.0] {
         let pp = cf.at(s * 2.4, 1.0);
         if c.inside_local(pp) {
+            if distance_to_boundary(pp, &c.lot_poly) < 0.6 {
+                continue;
+            }
             crate::props::planter(g, f.to_world(pp.x, pp.y), 0.0, crate::props::Planter::Tub, 0.45, timber, leaf);
         }
     }

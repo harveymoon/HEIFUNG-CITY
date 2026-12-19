@@ -804,10 +804,9 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // queue at each ticket booth.
     visitor_grain(g, c, None, Some(gate.at(0.0, -3.0)), "PLEASURE PIER", NEON_PINK, 0xA76);
     for s in [-1.0f32, 1.0] {
-        let p = gate.at(s * 9.0, -6.0);
-        if fits(c, p, 1.6, 0.3) {
-            let a = gate.at(s * 9.0 - 2.0, -8.6);
-            let b = gate.at(s * 9.0 + 2.0, -8.6);
+        let a = gate.at(s * 9.0 - 2.0, -8.6);
+        let b = gate.at(s * 9.0 + 2.0, -8.6);
+        if fits(c, a, 0.4, 0.3) && fits(c, b, 0.4, 0.3) {
             crate::props::stanchions(g, wv(c, a), wv(c, b), [0.6, 0.1, 0.3]);
         }
     }
@@ -2254,7 +2253,10 @@ fn visitor_grain(g: &mut Geometry, c: &Ctx, hall: Option<Hall>, door: Option<Vec
                 slab.bx(g, f, Stone, 0.0, 0.6, 0.0, Vec3::new(w, 1.2, 0.5), stone);
                 slab.bx(g, f, Stone, 0.0, 0.06, 0.0, Vec3::new(w + 0.3, 0.12, 0.8), mul(stone, 0.8));
             });
-            kit::lettering(g, c, &slab, 0.0, 0.72, 0.27, w - 0.5, 0.42, name, neon, true);
+            // Grounds (a garden, a park, a zoo) carry bronze letters (Mid):
+            // lit ones in the base put a big garden over its triangle budget.
+            let lit = c.park.is_none();
+            kit::lettering(g, c, &slab, 0.0, 0.72, 0.27, w - 0.5, 0.42, name, if lit { neon } else { pal.bronze }, lit);
             break;
         }
     }

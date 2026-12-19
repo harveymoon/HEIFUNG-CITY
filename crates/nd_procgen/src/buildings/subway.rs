@@ -69,7 +69,7 @@ pub fn cable_plaza(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yaw = yaw.z.atan2(yaw.x);
     for (k, s) in [-1.0f32, 1.0].iter().enumerate() {
         let p = face.at(*s * (face.len * 0.5 - 3.2), -2.4);
-        if !c.inside_local(p) || d < 12.0 {
+        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 2.0 || d < 12.0 {
             continue;
         }
         let w = f.to_world(p.x, p.y);
@@ -634,9 +634,11 @@ fn station_grain(g: &mut Geometry, c: &Ctx, hall: &[Vec2], wall: f32, pf: &Face,
         let w = f.to_world(sp.x, sp.y);
         crate::props::sign_post(g, w, yaw, 3.0, 1.0, 0.45, [0.95, 0.8, 0.1], [0.2, 0.2, 0.22]);
         g.part(Glow).decal(f.at2(sp - gate.out * 0.03, 2.78), along, Vec3::Y, 0.8, 0.25, -f.dir3(gate.out), rgba(mul([1.9, 1.5, 0.3], 0.6)));
+        let (a, b) = (gate.at(t0 - 2.6, -2.3), gate.at(t0 + 12.4, -2.3));
         g.lod(Lod::Near, |g| {
-            let a = gate.at(t0 - 2.6, -2.3);
-            let b = gate.at(t0 + 12.4, -2.3);
+            if !c.inside_local(a) || !c.inside_local(b) {
+                return;
+            }
             g.part(Metal).beam(f.at(a.x, 0.95, a.y), f.at(b.x, 0.95, b.y), 0.03, rgba(steel));
             for k in 0..6 {
                 let q = a.lerp(b, k as f32 / 5.0);
@@ -647,7 +649,7 @@ fn station_grain(g: &mut Geometry, c: &Ctx, hall: &[Vec2], wall: f32, pf: &Face,
     g.lod(Lod::Mid, |g| {
         let (a, b) = (gate.at(t0 - 2.5, -4.0), gate.at(t0 + 12.5, -4.0));
         for (q, l, wd) in [(a.lerp(b, 0.5) - gate.out * 1.1, 15.0, 0.12), (a.lerp(b, 0.5) + gate.out * 1.1, 15.0, 0.12)] {
-            if c.inside_local(q) {
+            if c.inside_local(q - gate.tangent * 7.6) && c.inside_local(q + gate.tangent * 7.6) {
                 g.part(Matte).decal(f.at2(q, 0.06), along, f.dir3(gate.out), l, wd, Vec3::Y, rgba([0.85, 0.7, 0.1]));
             }
         }
@@ -655,7 +657,7 @@ fn station_grain(g: &mut Geometry, c: &Ctx, hall: &[Vec2], wall: f32, pf: &Face,
     // Way-finding pylons and the forecourt's furniture.
     for (k, s) in [-0.42f32, 0.38].iter().enumerate() {
         let p = gate.at(gate.len * s, -3.0);
-        if !c.inside_local(p) {
+        if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 3.2 {
             continue;
         }
         let w = f.to_world(p.x, p.y);

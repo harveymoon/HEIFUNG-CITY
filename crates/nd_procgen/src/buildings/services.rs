@@ -1008,7 +1008,7 @@ fn stadium_grain(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f
         let fq = p + toward * 0.92;
         g.part(Glow).decal(f.at2(fq, 1.5), f.dir3(toward.perp()), Vec3::Y, 1.4, 0.6, f.dir3(toward), rgba(mul(pal.window_warm, 0.6)));
         let b = p + toward * 2.0 + front.tangent * 1.8;
-        if c.inside_local(b) {
+        if c.inside_local(b) && distance_to_boundary(b, &c.lot_poly) > 2.2 {
             crate::props::bin(g, f.to_world(b.x, b.y), mul(pal.steel, 0.5));
             crate::props::litter(g, f.to_world(b.x, b.y), 2.0, 6, c.seed ^ 0xD10 ^ k as u64);
         }

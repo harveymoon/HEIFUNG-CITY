@@ -406,9 +406,13 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
     let out = f.dir3(Vec2::Y);
     let across = Vec2::new(out.x, out.z);
     if !g.live_parked {
+        // At most 36 bikes (a bike is ~250 triangles): a big park's racks
+        // filled to the day's share ran to 200 bikes and 50,000 triangles
+        // in the viewer, over the detail allowance; 36 read as a busy park.
         let fill = 0.45 + 0.35 * super::civic_kit::h01(c, 0xB1F);
+        let mut placed = 0;
         for i in 0..cap {
-            if super::civic_kit::h01(c, 0xB20 ^ (i as u64) << 4) > fill {
+            if super::civic_kit::h01(c, 0xB20 ^ (i as u64) << 4) > fill || placed >= 36 {
                 continue;
             }
             let p = rack.slot(i);
@@ -420,6 +424,7 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
             let dir = Vec2::from_angle(across.to_angle() + skew);
             let col = FRAMES[(nd_sim::hash::mix(c.seed, i as u64) % 6) as usize];
             crate::props::bicycle(g, crate::props::Pose::along(Vec3::new(w.x, 0.0, w.y), dir), crate::props::Bike::plain(col));
+            placed += 1;
         }
     }
     let end = rack.slot((row.min(cap)).saturating_sub(1)) + Vec2::X * (SLOT + 0.2);
