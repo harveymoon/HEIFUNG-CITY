@@ -196,6 +196,135 @@ fn shell_ribs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y_lo: f32, y_hi: f32, 
     });
 }
 
+/// [r41-homes] (fourth pass) The shell panels of a ball or dome (lot-local
+/// `p`, `r` round, `ry` half-height, centre height `cy`, turned through the
+/// latitudes `knots`, low to high, with `sides_for(r)` sides), `Lod::Mid`:
+/// a seam ring between each two porthole rows (`rows`: each row's latitude
+/// and its windows' angles, low to high) and, in the band each row holds
+/// (from `lo` up), the joints up the meridians halfway between its
+/// windows, so the panels lie staggered like courses and never cross a
+/// window. With `crown` more, meridians run on over the last row to
+/// latitude `top` (a dome's colored cap starts there). Everything lies 2.2
+/// cm off the shell's own facets. A seam is 2 triangles a side, a joint 4.
+#[allow(clippy::too_many_arguments)]
+fn ball_panels(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, ry: f32, cy: f32, knots: &[f32], rows: &[(f32, Vec<f32>)], lo: f32, top: f32, crown: usize, pt: &Paint) {
+    if r < 2.0 || knots.len() < 2 {
+        return;
+    }
+    let f = &c.frame;
+    let col = mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear);
+    let off = 0.022;
+    let sides = sides_for(r);
+    let step = TAU / sides as f32;
+    // A point on the faceted profile at latitude `phi` (on the chord
+    // between the knots round it), pushed `off` out along the chord's
+    // normal: (radius, height) at a facet's corner.
+    let on = |phi: f32| -> (f32, f32) {
+        let phi = phi.clamp(knots[0], knots[knots.len() - 1]);
+        let k = knots.windows(2).position(|w| phi <= w[1]).unwrap_or(knots.len() - 2);
+        let (a, b) = (ellipse_at(r, ry, cy, knots[k], 0.0), ellipse_at(r, ry, cy, knots[k + 1], 0.0));
+        let t = ((phi - knots[k]) / (knots[k + 1] - knots[k]).max(1e-4)).clamp(0.0, 1.0);
+        let n = Vec2::new(b.1 - a.1, -(b.0 - a.0)).normalize_or(Vec2::X);
+        (a.0 + (b.0 - a.0) * t + n.x * off, a.1 + (b.1 - a.1) * t + n.y * off)
+    };
+    // The facet's own radius scale at angle `a` (its corners lie on the
+    // circle, its middles inside it).
+    let fac = |a: f32| {
+        let ac = ((a / step).floor() + 0.5) * step;
+        (step * 0.5).cos() / (a - ac).cos()
+    };
+    let mut edges = vec![lo];
+    for w in rows.windows(2) {
+        edges.push((w[0].0 + w[1].0) * 0.5);
+    }
+    let last = match rows.last() {
+        Some((phi, _)) if crown > 0 => (phi + 0.22).min(top),
+        None if crown > 0 => lo,
+        _ => top,
+    };
+    edges.push(last);
+    let joint = |m: &mut crate::mesh::MeshData, a: f32, phi0: f32, phi1: f32| {
+        let d = Vec2::from_angle(a);
+        let side = d.perp() * 0.03;
+        let k = fac(a);
+        // The run, broken at every knot between (so it lies on the facets).
+        let mut ph: Vec<f32> = vec![phi0];
+        ph.extend(knots.iter().copied().filter(|x| *x > phi0 && *x < phi1));
+        ph.push(phi1);
+        for w in ph.windows(2) {
+            let ((r0, y0), (r1, y1)) = (on(w[0]), on(w[1]));
+            let (a0, a1) = (p + d * r0 * k, p + d * r1 * k);
+            let n = (f.dir3(d) * (y1 - y0) - Vec3::Y * (r1 - r0)).normalize_or_zero();
+            m.quad_facing([f.at2(a0 - side, y0), f.at2(a0 + side, y0), f.at2(a1 + side, y1), f.at2(a1 - side, y1)], n, rgba(col));
+        }
+    };
+    g.lod(Lod::Mid, |g| {
+        for (k, (_, angles)) in rows.iter().enumerate() {
+            let (phi0, phi1) = (edges[k], edges[k + 1]);
+            if angles.len() >= 2 && phi1 - phi0 > 0.03 {
+                let mut a: Vec<f32> = angles.iter().map(|x| x.rem_euclid(TAU)).collect();
+                a.sort_by(|x, y| x.total_cmp(y));
+                for (i, &x) in a.iter().enumerate() {
+                    let next = if i + 1 < a.len() { a[i + 1] } else { a[0] + TAU };
+                    joint(g.part(Matte), (x + next) * 0.5, phi0 + 0.01, phi1 - 0.01);
+                }
+            }
+        }
+        let crowned = crown > 0 && top - last > 0.05;
+        if crowned {
+            let a0 = spot01(c, 0xBA11, p, 0) * TAU;
+            for i in 0..crown {
+                joint(g.part(Matte), a0 + i as f32 / crown as f32 * TAU, last + 0.01, top - 0.01);
+            }
+        }
+        // The seams between the bands (and over the last, under a crown's
+        // joints): a thin ring on the facets.
+        let inner = if crowned { &edges[1..] } else { &edges[1..edges.len() - 1] };
+        for &e in inner {
+            let prof = [on(e - 0.006), on(e + 0.006)];
+            turn(g, f, Matte, p, &prof, sides, col);
+        }
+    });
+}
+
+/// The latitudes [`ball_profile`] turns a ball through with `segs`
+/// segments, and [`dome_profile`] a dome (the ball's upper quarter).
+fn ball_knots(segs: usize) -> Vec<f32> {
+    (0..=segs).map(|k| -FRAC_PI_2 + k as f32 / segs as f32 * PI).collect()
+}
+fn dome_knots(segs: usize) -> Vec<f32> {
+    (0..=segs).map(|k| k as f32 / segs as f32 * FRAC_PI_2).collect()
+}
+
+/// [r41-homes] (fourth pass) Radial joints across a turned ring of shell
+/// (lot-local `p`) from radius `r0` at `y0` out to `r1` at `y1`: a saucer's
+/// sloping top (`up`) or underside, laid as `n` wedge panels (`Lod::Mid`,
+/// 2 triangles each), a shade off the shell, 2.5 cm proud along its normal.
+#[allow(clippy::too_many_arguments)]
+fn cone_joints(g: &mut Geometry, c: &Ctx, p: Vec2, r0: f32, y0: f32, r1: f32, y1: f32, n: usize, up: bool, pt: &Paint) {
+    let f = &c.frame;
+    let col = rgba(mix(pt.wall, [0.45, 0.44, 0.42], 0.35 + 0.25 * c.wear));
+    // The ring's normal in the (radius, height) plane, facing out of the
+    // shell: up on a top (`up`), down on an underside.
+    let (dr, dy) = (r1 - r0, y1 - y0);
+    let mut nrm = Vec2::new(-dy, dr).normalize_or(Vec2::Y);
+    if (nrm.y < 0.0) == up {
+        nrm = -nrm;
+    }
+    let off = nrm * 0.025;
+    let a0 = spot01(c, 0xC0E1, p, 0) * TAU;
+    g.lod(Lod::Mid, |g| {
+        let m = g.part(Matte);
+        for i in 0..n {
+            let d = Vec2::from_angle(a0 + i as f32 / n as f32 * TAU);
+            let side = d.perp() * 0.03;
+            let (a, b) = (p + d * (r0 + off.x), p + d * (r1 + off.x));
+            let n3 = f.dir3(d) * nrm.x + Vec3::Y * nrm.y;
+            m.quad_facing([f.at2(a - side, y0 + off.y), f.at2(a + side, y0 + off.y), f.at2(b + side, y1 + off.y), f.at2(b - side, y1 + off.y)], n3, col);
+        }
+    });
+}
+
 // ── [r41-homes] the capsule homes' lived-in layer ───────────────────────────
 //
 // What a real white shell gathers once people live in it: a gutter at the
@@ -897,6 +1026,58 @@ pub fn dome_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     grounds(g, c, rng, &keep, &doors, &pt, 6);
 }
 
+/// [r41-homes] (fourth pass) A saucer's hatch and its stair (as a Futuro
+/// house's): a dark opening in the underside (lot-local `p`, the saucer
+/// `rs` round, its underside sloping from `0.38 rs` at `hl` to `0.9 rs`
+/// 0.75 m higher) toward lot +u, between the legs, and a stair from it to
+/// the lawn: its flight and two stringers (`Lod::Mid`, it reads from
+/// blocks off), the treads, the open hatch leaf and the handrails
+/// (`Lod::Near`). Returns the stair's foot, or `None` where it would leave
+/// the lot.
+fn hatch_stair(g: &mut Geometry, c: &Ctx, p: Vec2, rs: f32, hl: f32, pt: &Paint) -> Option<Vec2> {
+    let f = &c.frame;
+    let d = Vec2::X;
+    let rh = rs * 0.55;
+    let yh = hl + 0.75 * (rh - rs * 0.38) / (rs * 0.52);
+    let run = (yh * 1.15).max(2.5);
+    let (top, foot) = (p + d * rh, p + d * (rh + run));
+    let side = d.perp();
+    if ![foot + d * 0.8, foot + side * 0.8, foot - side * 0.8].iter().all(|q| c.inside_local(*q)) {
+        return None;
+    }
+    let (w, steel) = (1.0, mix(pt.wall, RIM, 0.5));
+    let a = |q: Vec2, y: f32| f.at2(q, y);
+    g.lod(Lod::Mid, |g| {
+        // The opening: dark, just under the underside's slope.
+        let (o0, o1) = (p + d * (rh - 0.75), p + d * (rh + 0.35));
+        let (y0, y1) = (hl + 0.75 * (rh - 0.75 - rs * 0.38) / (rs * 0.52) - 0.03, yh + 0.75 * 0.35 / (rs * 0.52) - 0.03);
+        g.part(Matte).quad_facing([a(o0 - side * 0.6, y0), a(o0 + side * 0.6, y0), a(o1 + side * 0.6, y1), a(o1 - side * 0.6, y1)], -Vec3::Y, rgba([0.05, 0.05, 0.06]));
+        // The flight: a slab from the hatch to the lawn, and its stringers.
+        g.part(Matte).slab(a(top, yh - 0.12), a(foot, 0.08), w, 0.1, rgba(mul(steel, 0.9)));
+        for s in [-1.0f32, 1.0] {
+            g.part(Metal).beam(a(top + side * s * (w * 0.5 + 0.04), yh - 0.1), a(foot + side * s * (w * 0.5 + 0.04), 0.1), 0.1, rgba(mul(steel, 0.75)));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let n = (yh / 0.19).round().max(3.0) as i32;
+        for k in 1..n {
+            let t = k as f32 / n as f32;
+            let q = top + d * (run * t);
+            let y = yh - yh * t;
+            f.bx(g, Metal, q.x, y + 0.01, q.y, Vec3::new(0.26, 0.04, w - 0.04), mul(RIM, 0.85));
+        }
+        for s in [-1.0f32, 1.0] {
+            let o = side * s * (w * 0.5 + 0.04);
+            g.part(Metal).beam(a(top + o, yh + 0.9), a(foot + o, 0.95), 0.04, rgba(RIM));
+            g.part(Metal).beam(a(foot + o, 0.0), a(foot + o, 0.95), 0.04, rgba(RIM));
+        }
+        // The hatch leaf hanging open from its inner hinge.
+        let h0 = p + d * (rh - 0.75);
+        g.part(Matte).quad_facing([a(h0 - side * 0.55, yh - 0.25), a(h0 + side * 0.55, yh - 0.25), a(h0 + side * 0.55 + d * 0.15, yh - 1.25), a(h0 - side * 0.55 + d * 0.15, yh - 1.25)], f.dir3(d), rgba(pt.wall));
+    });
+    Some(foot + d * 0.6)
+}
+
 // ── saucer house ─────────────────────────────────────────────────────────────
 
 /// A flattened saucer raised on a core and four slim legs, its rim ringed
@@ -918,6 +1099,7 @@ pub fn saucer_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     prof.extend(dome_profile(rs * 0.62, y2 + 0.6, (rs * 0.34).max(1.6), 7).into_iter().skip(1));
     shell(g, c, p, &prof, 8, sides_for(rs), &pt);
     let pr = (0.42 + rs * 0.012).min(0.55);
+    let mut first_row = None;
     for k in 0..n.min(200) {
         let y = y1 + k as f32 * fh + 1.15;
         if y + pr * 1.3 > y2 - 0.45 {
@@ -925,7 +1107,25 @@ pub fn saucer_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         porthole_row(g, c, rng, p, rs, y, win(pt, pr), porthole_spacing(rs), &[], RIM);
         porthole_streaks(g, c, p, rs, y, win(pt, pr), porthole_spacing(rs), &[], pt.wall);
+        first_row.get_or_insert_with(|| porthole_angles(rs, y, win(pt, pr), porthole_spacing(rs), &[]));
+        if k > 0 {
+            shell_seam(g, c, p, rs, y1 + k as f32 * fh, y2 - 0.6, &pt);
+        }
     }
+    // [r41-homes] (fourth pass) The shell bolted up from panels: joints up
+    // the rim between the portholes, wedges on the sloping top and
+    // underside, meridians up the dome; and the hatch with its stair.
+    if let Some(row) = &first_row {
+        shell_ribs(g, c, p, rs, y1 + 0.12, y2 - 0.42, row, &[], &pt);
+    }
+    let wedges = (sides_for(rs) / 2).max(8);
+    cone_joints(g, c, p, rs, y2, rs * 0.88, y2 + 0.45, wedges, true, &pt);
+    cone_joints(g, c, p, rs * 0.88, y2 + 0.45, rs * 0.62, y2 + 0.6, wedges, true, &pt);
+    cone_joints(g, c, p, rs * 0.38, hl, rs * 0.9, hl + 0.75, wedges, false, &pt);
+    cone_joints(g, c, p, rs * 0.9, hl + 0.75, rs, y1, wedges, false, &pt);
+    let cap = Paint { wall: pt.cap, ..pt };
+    ball_panels(g, c, p, rs * 0.62, (rs * 0.34).max(1.6), y2 + 0.6, &dome_knots(7), &[], 0.0, 1.2, 10, &cap);
+    let hatch = hatch_stair(g, c, p, rs, hl, &pt);
     drum_stripe(g, f, Matte, p, rs, y2 - 0.36, 0.3, pt.accent);
     night_ring(g, f, p, rs, y1 + 0.02, 0.09, mul(pt.accent, 1.2));
     // [r41-homes] Streaks down the rim, lights under the saucer, gravel
@@ -961,6 +1161,8 @@ pub fn saucer_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     antenna(g, c, p, y2 + 0.6 + (rs * 0.34).max(1.6) - 0.2, 2.0, pt.accent);
     let mut keep = vec![(p, rs + 0.6)];
+    keep.extend(hatch.map(|q| (q, 1.4)));
+    doors.extend(hatch);
     if let Some(&(q, rq)) = pk.get(1) {
         let rr = rq.min(4.0);
         landing_pad(g, c, q, rr, WHITES[1], pt.accent2);
@@ -1011,6 +1213,7 @@ fn lolly(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32,
     shell(g, c, p, &ball_profile(rs, ry, cy, 14), 4, sides_for(rs), pt);
     // Rows of portholes above and below the equator, a stripe on it.
     let pr = (0.4 + rs * 0.012).min(0.55);
+    let mut rows: Vec<(f32, Vec<f32>)> = Vec::new();
     for j in 0..40 {
         let dy = (j / 2) as f32 * fh + fh * 0.5;
         let y = if j % 2 == 0 { cy + dy } else { cy - dy };
@@ -1022,6 +1225,17 @@ fn lolly(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32,
             continue;
         }
         porthole_row_ball(g, c, rng, p, rs, ry, cy, s.asin(), win(pt, pr), porthole_spacing(rs), &[], RIM);
+        rows.push((s.asin(), porthole_angles_ball(rs, s.asin(), win(pt, pr), porthole_spacing(rs), &[])));
+    }
+    // [r41-homes] (fourth pass) The ball's shell panels, staggered round
+    // the porthole rows, and the joints over the crown; rings up the
+    // stilt where its precast sections meet.
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ball_panels(g, c, p, rs, ry, cy, &ball_knots(14), &rows, -1.25, 1.3, 12, pt);
+    let mut ys = 3.2;
+    while ys < cy - ry * 0.5 - 0.8 {
+        shell_seam(g, c, p, rc, ys, cy - ry * 0.5, pt);
+        ys += 3.2;
     }
     ellipse_band(g, f, Matte, p, rs, ry, cy, -0.035, 0.035, 0.05, pt.accent);
     let from = g.get(Glow).colors.len();
@@ -1327,6 +1541,17 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
         porthole_streaks(g, c, p, rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), &[], pt.wall);
         porthole_ac(g, c, p, rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), pt.wall, ac * 0.6);
         drum_streaks(g, c, p, rs, y2 - 0.3, y1 + 0.1, pt.wall, &[], Lod::Near);
+        // [r41-homes] (fourth pass) Its shell panels: joints up the rim
+        // between the windows, wedges over its top and under it.
+        let row = porthole_angles(rs, y1 + rim * 0.5, win(pt, pr), porthole_spacing(rs), &[]);
+        shell_ribs(g, c, p, rs, y1 + 0.1, y2 - 0.32, &row, &[], &pt);
+        let wedges = (sides_for(rs) / 2).max(8);
+        cone_joints(g, c, p, rs * 0.93, y2 + 0.35, rc, y2 + 0.9, wedges, true, &pt);
+        cone_joints(g, c, p, rc, y, rs * 0.9, y + 0.7, wedges, false, &pt);
+        // The doors out from the core onto the deck below the next saucer
+        // (or the core's own top): glazed leaves in frames round it.
+        let next = if k + 1 < decks.min(200) { base + (k + 1) as f32 * pitch } else { y2 + 0.9 + 2.6 };
+        core_doors(g, c, p, rc, y2 + 0.9, next, k as u64);
         downlights(g, c, p, rs * 0.75, y + 0.7 * (0.75 - rc / rs) / (0.9 - rc / rs) - 0.04, 8);
         let deck_y = |rr: f32| y2 + 0.35 + 0.55 * ((rs * 0.93 - rr) / (rs * 0.93 - rc)).clamp(0.0, 1.0);
         let rr = rs * 0.88;
@@ -1382,6 +1607,44 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
     grounds(g, c, rng, &keep, &doors, &pt, 6);
 }
 
+/// [r41-homes] (fourth pass) The way out onto a saucer's deck: glazed
+/// doors round a core (lot-local `p`, radius `rc`) standing on the deck at
+/// `y0` with `y1` clear over it (none under 2.4 m): about one every 2.4 m
+/// round, each on a flat of the core's facets, a dark or lit pane in a
+/// frame with its head and a mid rail (`Lod::Mid`, 12 triangles a door).
+fn core_doors(g: &mut Geometry, c: &Ctx, p: Vec2, rc: f32, y0: f32, y1: f32, salt: u64) {
+    let h = (y1 - y0 - 0.35).min(2.3);
+    if h < 2.0 || rc < 1.5 {
+        return;
+    }
+    let f = &c.frame;
+    let n = ((TAU * rc / 2.4).floor() as usize).clamp(3, 16);
+    let a0 = spot01(c, 0xC0DE, p, salt) * TAU;
+    let frame = mul(RIM, 0.7);
+    let lit = c.lit_chance();
+    g.lod(Lod::Mid, |g| {
+        for i in 0..n {
+            let od = on_drum(p, rc, a0 + i as f32 / n as f32 * TAU);
+            let w = (od.room * 2.0 - 0.12).min(1.4);
+            if w < 0.7 {
+                continue;
+            }
+            let face = super::Face::new(od.at - od.along * (w * 0.5), od.at + od.along * (w * 0.5), od.out);
+            let pane = if spot01(c, 0xC0DF, od.at, salt) < lit * 0.6 { mul(c.palette.window_warm, 0.8) } else { c.palette.glass_dark };
+            let sf = if pane == c.palette.glass_dark { Glass } else { Glow };
+            let from = g.get(Glow).colors.len();
+            face.decal(g, f, sf, 0.0, y0 + h * 0.5, 0.012, w - 0.1, h - 0.1, pane);
+            if sf == Glow {
+                mark_glow(g, from, NIGHT_MARK);
+            }
+            face.decal(g, f, Matte, 0.0, y0 + h - 0.04, 0.016, w, 0.08, frame);
+            face.decal(g, f, Matte, -w * 0.5 + 0.04, y0 + h * 0.5, 0.016, 0.08, h, frame);
+            face.decal(g, f, Matte, w * 0.5 - 0.04, y0 + h * 0.5, 0.016, 0.08, h, frame);
+            face.decal(g, f, Matte, 0.0, y0 + 1.0, 0.017, w - 0.1, 0.06, frame);
+        }
+    });
+}
+
 // ── stilt tower ──────────────────────────────────────────────────────────────
 
 /// A tall slender stilt with a big domed pod at the top holding the upper
@@ -1408,6 +1671,7 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
     shell(g, c, p, &prof, 4, sides_for(rp), &pt);
     let pr = (0.42 + rp * 0.01).min(0.55);
     let ac = if c.land_use == LandUse::Residential { 0.06 + 0.16 * c.wear } else { 0.02 };
+    let mut first_row = None;
     for k in 0..pf {
         let y = yb + 2.0 + k as f32 * fh + fh.min(3.6) * 0.55;
         if y + pr * 1.3 > yb + 2.0 + wall - 0.5 {
@@ -1416,7 +1680,30 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
         porthole_row(g, c, rng, p, rp, y, win(pt, pr), porthole_spacing(rp), &[], RIM);
         porthole_streaks(g, c, p, rp, y, win(pt, pr), porthole_spacing(rp), &[], pt.wall);
         porthole_ac(g, c, p, rp, y, win(pt, pr), porthole_spacing(rp), pt.wall, ac);
+        first_row.get_or_insert_with(|| porthole_angles(rp, y, win(pt, pr), porthole_spacing(rp), &[]));
+        if k > 0 {
+            shell_seam(g, c, p, rp, yb + 2.0 + k as f32 * fh, yb + 2.0 + wall - 0.6, &pt);
+        }
     }
+    // [r41-homes] (fourth pass) The pod bolted up from panels: joints up
+    // its drum between the windows, wedges under it, staggered panels over
+    // its dome round the porthole row and meridians to the crown; rings up
+    // the stilt where its sections meet; and the legs.
+    if let Some(row) = &first_row {
+        shell_ribs(g, c, p, rp, yb + 2.1, yb + 2.0 + wall - 0.45, row, &[], &pt);
+    }
+    cone_joints(g, c, p, rc, yb, rp * 0.85, yb + 1.2, (sides_for(rp) / 2).max(8), false, &pt);
+    let dome_win = win(&pt, pr * 0.9);
+    let dome_row = vec![(0.45, porthole_angles_ball(rp, 0.45, dome_win, porthole_spacing(rp) * 1.2, &[]))];
+    ball_panels(g, c, p, rp, dome_h, yb + 2.0 + wall, &dome_knots(8), &dome_row, 0.02, 1.25, 16, &pt);
+    let mut ys = 4.0;
+    while ys < yb - 0.8 {
+        shell_seam(g, c, p, rc, ys, yb, &pt);
+        ys += 3.6;
+    }
+    let rl_legs = (rc + 3.2).min(r - 0.3);
+    let mid_saucer = (yb > 40.0).then(|| ((yb * 0.55 / fh).floor() * fh, rp * 0.62));
+    let legs = stilt_legs(g, c, p, rc, rp, yb, mid_saucer, rl_legs.max(rc) + 1.1, &pt);
     // [r41-homes] The pod: streaks down its drum, lights under it, the
     // cleaners' walk round its springing; rain off it down the stilt.
     drum_streaks(g, c, p, rp, yb + 2.0 + wall - 0.55, yb + 2.1, pt.wall, &[], Lod::Mid);
@@ -1427,9 +1714,7 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
     night_ring(g, f, p, rp, yb + 2.02, 0.09, mul(pt.accent, 1.2));
     porthole_row_ball(g, c, rng, p, rp, dome_h, yb + 2.0 + wall, 0.45, win(pt, pr * 0.9), porthole_spacing(rp) * 1.2, &[], RIM);
     // A saucer half way up a tall one.
-    if yb > 40.0 {
-        let ys = (yb * 0.55 / fh).floor() * fh;
-        let rs = rp * 0.62;
+    if let Some((ys, rs)) = mid_saucer {
         let rim = (fh * 0.72).max(1.9);
         turn(g, f, Matte, p, &[(rc, ys), (rs * 0.9, ys + 0.7), (rs, ys + 1.0), (rs, ys + 1.0 + rim), (rs * 0.92, ys + 1.35 + rim), (rc, ys + 1.9 + rim)], sides_for(rs), pt.wall);
         porthole_row(g, c, rng, p, rs, ys + 1.0 + rim * 0.5, win(&pt, (rim * 0.24).min(0.5)), porthole_spacing(rs), &[], RIM);
@@ -1464,12 +1749,61 @@ pub fn stilt_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
         doors.extend(d.map(|(_, e)| e));
     }
     let mut keep = vec![(p, rl.max(rc) + 1.0)];
+    keep.extend(legs.iter().map(|q| (*q, 1.0)));
     if let Some(&(q, rq)) = pk.get(1) {
         landing_pad(g, c, q, rq.min(5.0), WHITES[1], pt.accent2);
         keep.push((q, rq.min(5.0) + 0.3));
     }
     emblem_maybe(g, c, rng, doors.first().copied());
     grounds(g, c, rng, &keep, &doors, &pt, 7);
+}
+
+/// [r41-homes] (fourth pass) A stilt tower's legs: four raking tubes from
+/// footings on the lawn `foot_r` out from the stilt (lot-local `p`, radius
+/// `rc`) up to the pod's underside (sloping from `rc` at `yb` to `0.85 rp`
+/// 1.2 m higher), or to a tall one's saucer half way up (`saucer`: its
+/// base height and radius; its underside slopes from `rc` to `0.9 rs` 0.7
+/// m up), half way between the lifts, braced to the stilt by a ring of
+/// ties a third of the way up. The tubes and footings are base mesh (they
+/// make the silhouette); the collars and ties `Lod::Mid`. None unless all
+/// four feet stand on the lot. Returns the feet.
+#[allow(clippy::too_many_arguments)]
+fn stilt_legs(g: &mut Geometry, c: &Ctx, p: Vec2, rc: f32, rp: f32, yb: f32, saucer: Option<(f32, f32)>, foot_r: f32, pt: &Paint) -> Vec<Vec2> {
+    let f = &c.frame;
+    let dirs: Vec<Vec2> = (0..4).map(|k| Vec2::from_angle(FRAC_PI_2 * k as f32 + PI / 4.0)).collect();
+    if yb < 12.0 || !dirs.iter().all(|d| c.inside_local(p + *d * (foot_r + 0.8))) {
+        return Vec::new();
+    }
+    let (rt, yt) = match saucer {
+        Some((ys, rs)) => {
+            let rt = (rs * 0.7).max(rc + 1.0);
+            (rt, ys + 0.7 * ((rt - rc) / (rs * 0.9 - rc).max(0.1)).clamp(0.0, 1.0))
+        }
+        None => {
+            let rt = (rp * 0.55).max(rc + 1.0).min(rp * 0.8);
+            (rt, yb + 1.2 * ((rt - rc) / (rp * 0.85 - rc).max(0.1)).clamp(0.0, 1.0))
+        }
+    };
+    let tr = (rp * 0.03).clamp(0.22, 0.4);
+    let col = mix(pt.wall, RIM, 0.35);
+    let yr = yt * 0.33;
+    let mut feet = Vec::new();
+    for d in &dirs {
+        let (fq, tq) = (p + *d * foot_r, p + *d * rt);
+        let (a, b) = (f.at2(fq, 0.0), f.at2(tq, yt + 0.2));
+        g.part(Matte).tube(a, b, tr, 8, rgba(col));
+        f.bx(g, Concrete, fq.x, 0.2, fq.y, Vec3::new(tr * 4.0, 0.4, tr * 4.0), mix(c.palette.paving, [0.4, 0.38, 0.35], 0.3 + 0.3 * c.wear));
+        let at = |y: f32| a + (b - a) * (y / (yt + 0.2));
+        g.lod(Lod::Mid, |g| {
+            // A collar at the foot and the head, and the tie to the stilt.
+            g.part(Metal).tube(at(0.35), at(0.95), tr * 1.25, 8, rgba(mul(RIM, 0.8)));
+            g.part(Metal).tube(at(yt - 0.6), at(yt + 0.1), tr * 1.2, 8, rgba(mul(RIM, 0.8)));
+            g.part(Metal).beam(at(yr), f.at2(p + *d * (rc + 0.02), yr), tr * 0.6, rgba(mul(col, 0.9)));
+        });
+        feet.push(fq);
+    }
+    g.lod(Lod::Mid, |g| drum_stripe(g, f, Matte, p, rc, yr - 0.3, 0.6, mul(pt.wall, 0.9)));
+    feet
 }
 
 // ── dome hall ────────────────────────────────────────────────────────────────
