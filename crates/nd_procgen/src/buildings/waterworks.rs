@@ -7,8 +7,9 @@
 
 use super::parts::*;
 use super::kit::clip_box;
+use nd_sim::zoning::point_in_polygon;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -56,11 +57,19 @@ pub fn hydro(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let hall = fit_inside(c, &rect((lo.x + hi.x) * 0.5, cv, bays as f32 * HYDRO_BAY * 0.5, hd));
         extrude(g, f, Concrete, &hall, 0.0, h, wall);
         cornice(g, c, &hall, h - 0.4, 0.8, 0.3, Concrete, mul(wall, 0.85));
-        for face in c.faces(&hall) {
+        for (i, face) in c.faces(&hall).iter().enumerate() {
             if face.len > 6.0 {
-                band_windows(g, c, rng, &face, 3.0, 2, 3.6);
-                grime(g, c, rng, &face, 0.0, h, 2.0);
+                band_windows(g, c, rng, face, 3.0, 2, 3.6);
+                grime(g, c, rng, face, 0.0, h, 2.0);
             }
+            // [r41-industry] Cast in lifts: board marks, pour joints, the
+            // tone of each lift, rain runs under the cornice.
+            wall_dress(g, c, face, 0.0, h - 0.8, 3.6, WallMat::Concrete, wall, 0x4D00 + (r * 8 + i) as u64);
+        }
+        // A turbine door on the hall's end, tall enough for a stator.
+        let end = c.faces(&hall).into_iter().filter(|fc| fc.len < 2.0 * hd + 1.0 && fc.len > 4.0).max_by(|a, b| a.out.x.total_cmp(&b.out.x));
+        if let Some(end) = end {
+            dock_door(g, c, &end, 0.0, (end.len * 0.5).min(5.0), 6.0, mul(pal.metal_paint(2), 0.8), Dock::PLAIN, 0x4D10 + r as u64);
         }
         let hc = poly_center(&hall);
         let (hlo, hhi) = bounds(&hall);
@@ -86,6 +95,21 @@ pub fn hydro(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let a = f.at(u, 1.6, hi.y - 0.8);
             let b = f.at(u, 1.6, hc.y);
             g.part(Metal).tube(a, b, 1.1, 10, rgba(mul(pal.steel, 0.7)));
+            // [r41-industry] Stiffener rings and concrete saddles under it
+            // (Mid), rust running down its belly.
+            let run = (hi.y - 0.8) - (hhi.y + 0.3);
+            if run > 1.5 {
+                g.lod(Lod::Mid, |g| {
+                    let n = ((run / 2.5) as i32).max(1);
+                    for j in 0..=n {
+                        let v = hhi.y + 0.3 + run * j as f32 / n as f32;
+                        g.part(Metal).tube(f.at(u, 1.6, v - 0.08), f.at(u, 1.6, v + 0.08), 1.22, 10, rgba(mul(pal.steel, 0.6)));
+                        if j % 2 == 0 {
+                            f.bx(g, Concrete, u, 0.3, v, Vec3::new(2.2, 0.6, 0.8), mul(pal.concrete(1), 0.8));
+                        }
+                    }
+                });
+            }
         }
         // Gantry crane over the hall roof for the turbines.
         f.bx(g, Metal, hc.x, h + 2.4, hc.y, Vec3::new(hhi.x - hlo.x, 0.6, 0.6), mul(pal.metal_paint(2), 0.9));
@@ -99,10 +123,9 @@ pub fn hydro(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if (w * 0.18).min(9.0) >= 5.5 && poly_inside(c, &pen) {
         ground(g, f, Dirt, &pen, 0.05, pal.gravel);
         fence_poly(g, c, &pen, 2.0, None, true);
-        for k in 0..3 {
+        for k in 0..3u64 {
             let p = sy + Vec2::new((k as f32 - 1.0) * 3.2, 0.0);
-            f.bx(g, Metal, p.x, 1.2, p.y, Vec3::new(1.6, 2.4, 1.2), mul(pal.metal_paint(1), 0.9));
-            f.bx(g, Matte, p.x, 3.4, p.y, Vec3::new(0.15, 2.0, 0.15), [0.6, 0.6, 0.55]);
+            transformer(g, c, p, mul(pal.metal_paint(1), 0.9), 0x4D20 + k);
         }
     }
     let front = c.front_face(&yard);
@@ -128,11 +151,15 @@ pub fn tidal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let cv = hi.y - hd - (d * 0.05).max(0.8) - r as f32 * (2.0 * hd + ROW_GAP);
         let house = fit_inside(c, &rect((lo.x + hi.x) * 0.5, cv, bays as f32 * TIDAL_BAY * 0.5, hd));
         extrude(g, f, Panel, &house, 0.0, h, wall);
-        for face in c.faces(&house) {
+        for (i, face) in c.faces(&house).iter().enumerate() {
             if face.len > 6.0 {
-                band_windows(g, c, rng, &face, 2.5, 1, 3.5);
+                band_windows(g, c, rng, face, 2.5, 1, 3.5);
             }
+            // [r41-industry] Sheet laps, salt rust running from the eaves.
+            cladding(g, c, face, 0.0, h, Panel, wall, 0x7D00 + (r * 8 + i) as u64);
+            streaks(g, c, face, h, (face.len / 5.0) as i32 + 1, Panel, wall, true, 0x7D40 + (r * 8 + i) as u64);
         }
+        flat_roof_kit(g, c, &house, h, 0x7D80 + r as u64);
         // Sluice gates along the back, one per turbine: tall frames with a
         // lifting gear each.
         let (hlo, hhi) = bounds(&house);
@@ -141,12 +168,25 @@ pub fn tidal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let v = hhi.y.min(hi.y - 0.6);
             f.bx(g, Metal, u, h + 2.0, v, Vec3::new((TIDAL_BAY * 0.64).min((hhi.x - hlo.x) / bays as f32 - 0.6), 4.0, 0.6), mul(pal.steel, 0.65));
             f.bx(g, Metal, u, h + 4.4, v, Vec3::new(1.4, 0.8, 1.2), mul(pal.metal_paint(3), 0.9));
+            // [r41-industry] The gate's guide columns and the hoist's
+            // screw spindles (Mid), a walkway rail (Near).
+            let gw = (TIDAL_BAY * 0.64).min((hhi.x - hlo.x) / bays as f32 - 0.6);
+            g.lod(Lod::Mid, |g| {
+                for s in [-1.0f32, 1.0] {
+                    f.bx(g, Concrete, u + s * (gw * 0.5 + 0.3), h + 2.4, v, Vec3::new(0.6, 4.8, 0.9), mul(pal.concrete(1), 0.8));
+                    f.bx(g, Metal, u + s * 0.4, h + 5.2, v, Vec3::new(0.12, 0.9, 0.12), GALVANIZED);
+                }
+            });
+            g.lod(Lod::Near, |g| {
+                f.bx(g, Metal, u, h + 4.0, v - 0.75, Vec3::new(gw, 0.05, 0.05), SAFETY_YELLOW);
+                f.bx(g, Metal, u, h + 3.5, v - 0.75, Vec3::new(gw, 0.05, 0.05), SAFETY_YELLOW);
+            });
         }
     }
     // Cable drum and a transformer out front.
     let p = Vec2::new(lo.x + w * 0.3, lo.y + d * 0.3);
     if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.0 {
-        f.bx(g, Metal, p.x, 1.3, p.y, Vec3::new(2.4, 2.6, 1.8), mul(pal.metal_paint(1), 0.9));
+        transformer(g, c, p, mul(pal.metal_paint(1), 0.9), 0x7DA0);
     }
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.2, false);
@@ -191,9 +231,7 @@ fn tidal_pad(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lo: Vec2, hi: Vec2, 
             let v = sc.y - sd * 0.5 + sd * (r as f32 + 0.5) / rows as f32;
             for k in 0..n {
                 let u = sc.x - sw * 0.5 + 2.0 + (sw - 4.0) * (k as f32 + 0.5) / n as f32;
-                f.bx(g, Metal, u, 1.3, v, Vec3::new(2.0, 2.6, 1.6), mul(pal.metal_paint(1), 0.85));
-                f.bx(g, Metal, u + 1.25, 1.4, v, Vec3::new(0.5, 2.2, 1.4), mul(pal.steel, 0.6));
-                f.bx(g, Matte, u, 3.6, v, Vec3::new(0.16, 2.0, 0.16), [0.62, 0.6, 0.55]);
+                transformer(g, c, Vec2::new(u, v), mul(pal.metal_paint(1), 0.85), 0x7DB0 + (r * 16 + k) as u64);
             }
             // Bus-bar gantry over the row.
             for u in [sc.x - sw * 0.5 + 1.0, sc.x + sw * 0.5 - 1.0] {
@@ -208,12 +246,14 @@ fn tidal_pad(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lo: Vec2, hi: Vec2, 
     let bc = Vec2::new(lo.x + 4.0 + bw * 0.5, v0 + 7.0);
     let block_r = rect(bc.x, bc.y, bw * 0.5, 4.5);
     if poly_inside(c, &block_r) && bc.x + bw * 0.5 < sc.x - sw * 0.5 - 3.0 {
-        extrude(g, f, Panel, &block_r, 0.0, 7.0, mix(wall, [0.82, 0.82, 0.8], 0.35));
+        let bcol = mix(wall, [0.82, 0.82, 0.8], 0.35);
+        extrude(g, f, Panel, &block_r, 0.0, 7.0, bcol);
         for face in c.faces(&block_r) {
             if face.len > 6.0 {
                 band_windows(g, c, rng, &face, 0.0, 2, 3.4);
             }
         }
+        dress_block(g, c, &block_r, 0.0, 7.0, 3.4, WallMat::Concrete, bcol, 0x7DC0);
         f.bx(g, Concrete, bc.x, 7.15, bc.y, Vec3::new(bw + 0.3, 0.3, 9.3), mul(pal.concrete(1), 0.85));
         // The car park in front of it: asphalt and painted bays.
         let park = clip_box(&c.poly, bc.x - bw * 0.5, bc.x + bw * 0.5, v0 - 1.5, bc.y - 5.5);
@@ -355,8 +395,15 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Concrete, &quay, 0.0, 0.5, mul(pal.concrete(0), 0.9));
         for k in 0..((w / 9.0) as i32) {
             let u = lo.x + 4.0 + k as f32 * 9.0;
-            f.bx(g, Metal, u, 0.8, hi.y - 1.0, Vec3::new(0.6, 0.6, 0.6), mul(pal.steel, 0.4));
+            // [r41-industry] A mushroom bollard (was a cube).
+            let wq = f.to_world(u, hi.y - 1.0);
+            g.part(Metal).cylinder(wq, 0.3, 0.24, 0.5, 1.05, 10, rgba(mul(pal.steel, 0.4)));
+            g.part(Metal).cylinder_capped(wq, 0.42, 0.42, 1.05, 1.18, 10, true, true, rgba(mul(pal.steel, 0.4)));
         }
+        // The quay's painted edge and its crane rails' drain covers (Mid).
+        g.lod(Lod::Mid, |g| {
+            ground(g, f, Paint, &rect((lo.x + hi.x) * 0.5, hi.y - 0.55, w * 0.49, 0.15), 0.51, SAFETY_YELLOW);
+        });
     }
     // [r19-port2] (Harvey F10/F11/F15) With real boxes the port is laid
     // out round a one-way truck road: in at the left gate, up the left side
@@ -367,11 +414,27 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Shed by the gate (a narrow office beside the in-lane with the road).
     let shed = if road.is_some() { fit_inside(c, &rect(lo.x + 9.0, lo.y + d * 0.2, 2.5, d * 0.13)) } else { fit_inside(c, &rect(lo.x + w * 0.2, lo.y + d * 0.2, w * 0.16, d * 0.13)) };
     let shed_h = 9.0;
-    extrude(g, f, Metal, &shed, 0.0, shed_h, mul(pick(rng, &pal.metal_paint), 0.8));
-    for face in c.faces(&shed) {
+    let shed_col = mul(pick(rng, &pal.metal_paint), 0.8);
+    extrude(g, f, Metal, &shed, 0.0, shed_h, shed_col);
+    for (i, face) in c.faces(&shed).iter().enumerate() {
         if face.len > 8.0 && face.out.y < -0.5 {
-            dock_door(g, c, &face, 0.0, 5.0, 5.0, mul(pal.steel, 0.7), Dock::PLAIN, 211);
+            dock_door(g, c, face, 0.0, 5.0, 5.0, mul(pal.steel, 0.7), Dock::PLAIN, 211);
         }
+        // [r41-industry] Sheet laps, salt rust, the office's window band
+        // set in, a door.
+        cladding(g, c, face, 0.0, shed_h, Metal, shed_col, 0x5B00 + i as u64);
+        streaks(g, c, face, shed_h, (face.len / 4.0) as i32 + 1, Metal, shed_col, true, 0x5B10 + i as u64);
+        if face.len > 4.0 && face.out.y > -0.5 {
+            window_grid(g, c, face, 3.0, 1, 3.0, 3.0, 1.8, 1.1, 0.7, &WinLook::plain(mul(shed_col, 0.6)).unlit(), 0.0, 0x5B20 + i as u64);
+        }
+    }
+    flat_roof_kit(g, c, &shed, shed_h, 0x5B30);
+    // The gatehouse at the in-gate with its barrier.
+    // Beside the truck road's in-lane (3.5 m in from the left edge), clear
+    // of the office.
+    let gp = Vec2::new(lo.x + 8.4, lo.y + 2.2);
+    if road.is_some() && rect(gp.x, gp.y, 1.8, 1.5).iter().all(|q| !point_in_polygon(*q, &shed)) {
+        gatehouse(g, c, gp, 3.0, [0.85, 0.86, 0.84]);
     }
     // Container stacks in rows.
     let colors = &pal.container_colors;
@@ -428,6 +491,42 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for p in legs {
             f.bx(g, Metal, p.x, 14.0, p.y, Vec3::new(1.0, 28.0, 1.0), crane);
         }
+        // [r41-industry] The crane's portal beams and sill beams, wheel
+        // bogies on its rails, the trolley and cab under the girder, the
+        // machinery house (Mid); the leg ladders (Near).
+        let mv = (sea_rail + land_rail) * 0.5;
+        g.lod(Lod::Mid, |g| {
+            for v in [sea_rail, land_rail] {
+                f.bx(g, Metal, cu, 12.5, v, Vec3::new(16.0, 1.0, 0.8), mul(crane, 0.92));
+                f.bx(g, Metal, cu, 2.2, v, Vec3::new(16.0, 0.8, 0.8), mul(crane, 0.9));
+                for u in [cu - 8.0, cu + 8.0] {
+                    f.bx(g, Metal, u, 0.55, v, Vec3::new(3.0, 1.1, 1.3), mul(pal.steel, 0.45));
+                }
+                // The rail as far either way as the lot runs.
+                let mut half = 14.0f32;
+                while half > 9.0 && !(c.inside_local(Vec2::new(cu - half, v)) && c.inside_local(Vec2::new(cu + half, v))) {
+                    half -= 0.5;
+                }
+                ground(g, f, Metal, &rect(cu, v, half, 0.12), 0.08, mul(pal.steel, 0.6));
+            }
+            for u in [cu - 8.0, cu + 8.0] {
+                f.bx(g, Metal, u, 12.5, mv, Vec3::new(0.8, 1.0, gauge), mul(crane, 0.92));
+            }
+            f.bx(g, Metal, cu, 27.2, hi.y - 6.0, Vec3::new(3.0, 1.2, 3.4), mul(pal.steel, 0.55));
+            f.bx(g, Metal, cu + 0.9, 25.9, hi.y - 6.0, Vec3::new(1.6, 1.5, 1.8), [0.85, 0.86, 0.84]);
+            f.bx(g, Glass, cu + 0.9, 25.9, hi.y - 6.92, Vec3::new(1.4, 1.1, 0.04), pal.glass_dark);
+            f.bx(g, Metal, cu, 30.6, land_rail + 1.0, Vec3::new(6.0, 3.2, 5.0), mul(crane, 0.85));
+        });
+        g.lod(Lod::Near, |g| {
+            for p in legs {
+                for s in [-0.2f32, 0.2] {
+                    f.bx(g, Metal, p.x + 0.7, 14.0, p.y + s, Vec3::new(0.04, 26.0, 0.04), CHARCOAL);
+                }
+                for k in 0..80 {
+                    f.bx(g, Metal, p.x + 0.7, 1.2 + k as f32 * 0.33, p.y, Vec3::new(0.03, 0.03, 0.4), CHARCOAL);
+                }
+            }
+        });
         f.bx(g, Metal, cu, 28.5, (sea_rail + land_rail) * 0.5, Vec3::new(18.0, 1.4, gauge + 2.0), crane);
         // The boom reaches back over the land only as far as the lot allows;
         // the seaward part is drawn with the pier.
@@ -466,6 +565,19 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if !c.real_boxes && vehicle_fits(c, lorry, 0.0, Vehicle::Truck) {
         let paint = pick(rng, &pal.metal_paint);
         vehicle(g, f, pal, rng, lorry, 0.0, 0.0, Vehicle::Truck, paint);
+    }
+    // [r41-industry] Painted slots under the stacks: where a box goes.
+    if !stacks.is_empty() {
+        g.lod(Lod::Mid, |g| {
+            for st in &stacks {
+                for (du, dv, hw, hd) in [(0.0, -1.35, 6.2, 0.06), (0.0, 1.35, 6.2, 0.06), (-6.15, 0.0, 0.06, 1.3), (6.15, 0.0, 0.06, 1.3)] {
+                    let r = rect(st.x + du, st.y + dv, hw, hd);
+                    if poly_inside(c, &r) {
+                        ground(g, f, Paint, &r, 0.036, [0.82, 0.8, 0.7]);
+                    }
+                }
+            }
+        });
     }
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.6, true);
@@ -604,6 +716,34 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             entrance(g, c, rng, &face, 0.0, 4.0, 3.2);
         }
     }
+    // [r41-industry] The curtain wall's frame: mullions every 1.5 m and two
+    // transoms standing out of the glass, a granite plinth (Mid); the
+    // shell's arched ribs over each bay (Mid).
+    g.lod(Lod::Mid, |g| {
+        let mull = mul(pal.steel, 0.55);
+        for face in c.faces(&hall) {
+            if face.len < 2.0 {
+                continue;
+            }
+            let n = ((face.len / 1.5) as i32).clamp(1, 80);
+            for k in 1..n {
+                face.bx(g, f, Metal, -face.len * 0.5 + face.len * k as f32 / n as f32, h * 0.5, 0.06, Vec3::new(0.09, h, 0.12), mull);
+            }
+            for y in [3.0f32, 5.2] {
+                face.bx(g, f, Metal, 0.0, y, 0.05, Vec3::new(face.len, 0.1, 0.1), mull);
+            }
+            face.bx(g, f, Stone, 0.0, 0.2, 0.08, Vec3::new(face.len + 0.16, 0.4, 0.16), [0.42, 0.42, 0.44]);
+        }
+        let ribs = ((hl / 6.0) as i32).max(1);
+        for k in 0..=ribs {
+            let u = hlo.x + hl * k as f32 / ribs as f32;
+            for j in 0..FERRY_ROOF_PANELS {
+                let v = |i: usize| hlo.y - FERRY_EAVE + (hd + 2.0 * FERRY_EAVE) * i as f32 / FERRY_ROOF_PANELS as f32;
+                let (v0, v1) = (v(j), v(j + 1));
+                g.part(Metal).beam(f.at(u, arc(v0) + FERRY_ROOF_THICK * 0.5 + 0.12, v0), f.at(u, arc(v1) + FERRY_ROOF_THICK * 0.5 + 0.12, v1), 0.22, rgba(mul(pal.steel, 0.7)));
+            }
+        }
+    });
     // [r25-viewdeck] (PT30-4) The ground floor's shops on the street side:
     // the ticket office, and the cafe and kiosk the terminal lets.
     shop_row(g, c, rng, &hall);
@@ -621,6 +761,24 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Timetable board and lamps on the forecourt.
     let front = c.front_face(&yard);
+    // [r41-industry] Bollards along the drop-off, a bike rack by the door.
+    g.lod(Lod::Near, |g| {
+        let n = ((front.len * 0.6) / 1.6) as i32;
+        for k in 0..n {
+            let p = front.at(-front.len * 0.3 + k as f32 * 1.6, -2.2);
+            if c.inside_local(p) && !point_in_polygon(p, &hall) {
+                let w = f.to_world(p.x, p.y);
+                g.part(Metal).cylinder_capped(w, 0.1, 0.1, 0.0, 0.95, 8, false, true, rgba([0.2, 0.21, 0.22]));
+            }
+        }
+    });
+    for k in 0..4 {
+        let p = front.at(front.len * 0.38 + k as f32 * 0.8, -1.2);
+        if c.inside_local(p) && !point_in_polygon(p, &hall) && distance_to_boundary(p, &c.lot_poly) > 0.8 {
+            let d = f.dir3(front.out);
+            g.lod(Lod::Near, |g| crate::props::bicycle(g, crate::props::Pose::along(f.at2(p, 0.0), Vec2::new(d.x, d.z)), crate::props::Bike::plain([0.2, 0.3, 0.5])));
+        }
+    }
     led_screen(g, c, rng, &front, front.len * 0.25, 2.2, 3.0, 1.4);
     for k in 0..3 {
         let p = Vec2::new(lo.x + w * (0.2 + 0.3 * k as f32), lo.y + d * 0.2);
