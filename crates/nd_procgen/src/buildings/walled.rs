@@ -108,6 +108,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             // Caged balconies on the street front (cages on the sides would
             // hang over the next lot), air-con on every face.
             hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, 0.35, if face.is_front { cages } else { 0.0 }, dress);
+            // [r41-homes] (third pass) The windows set into the wall from
+            // a few blocks off.
+            flat_depth(g, c, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, col);
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
@@ -124,14 +127,16 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
         hk::roof_clutter(g, c, &mut d, cell, h, 0.8);
         // Water tanks on the roof.
         let (clo, chi) = bounds(cell);
+        let mut tanks = Vec::new();
         for k in 0..d.random_range(1..=3) {
             let p = Vec2::new(clo.x + (chi.x - clo.x) * (0.25 + 0.25 * k as f32), clo.y + (chi.y - clo.y) * d.random_range(0.3..0.7));
             if c.inside_local(p) {
                 water_tank(g, f, p, h, 0.7, 1.4, Surface::Metal, [0.22, 0.3, 0.42]);
+                tanks.push(p);
             }
         }
         if !trade {
-            roof_hut(g, c, cell, h, col);
+            roof_hut(g, c, cell, h, col, &tanks);
         }
     }
     // Walkways over the alley: at the lower roof of each pair, and a bridge
@@ -291,25 +296,37 @@ fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3
     let f = &c.frame;
     dirt_band(g, c, face, s, col, 0.0, 0.0, 1.0);
     coping_streaks(g, c, face, s, col, h, h - fh * 2.5);
-    let n = (face.len / 6.0 * (0.6 + c.wear)).round() as u64;
-    g.lod(Lod::Near, |g| {
+    // [r41-homes] (third pass) The mends read from the street and a few
+    // blocks off (mid detail, bigger, paler or darker by more): the pass
+    // before left the block looking as it was.
+    let n = (face.len / 4.0 * (0.8 + c.wear)).round() as u64;
+    g.lod(Lod::Mid, |g| {
         for k in 0..n {
             let hh = |salt: u64| spot01(c, salt, face.mid(), k);
-            let (w, ph) = (0.6 + 1.4 * hh(0xFA01), 0.5 + 1.1 * hh(0xFA02));
-            let t = (hh(0xFA03) - 0.5) * (face.len - w - 0.4);
-            let y = fh * 0.6 + (h - fh * 1.2 - ph) * hh(0xFA04);
-            let mend = if hh(0xFA05) < 0.5 { mix(col, [0.6, 0.59, 0.55], 0.45) } else { mix(col, [0.16, 0.15, 0.13], 0.3) };
+            let (w, ph) = (0.9 + 2.6 * hh(0xFA01), 0.7 + 1.9 * hh(0xFA02));
+            let t = (hh(0xFA03) - 0.5) * (face.len - w - 0.4).max(0.0);
+            let y = fh * 0.6 + (h - fh * 1.2 - ph).max(0.0) * hh(0xFA04);
+            let mend = match (hh(0xFA05) * 3.0) as u32 {
+                0 => mix(col, [0.7, 0.69, 0.64], 0.6),
+                1 => mix(col, [0.12, 0.11, 0.1], 0.5),
+                _ => mix(col, [0.55, 0.42, 0.3], 0.4),
+            };
             face.decal(g, f, s, t, y + ph * 0.5, 0.011, w, ph, mend);
         }
     });
+    // The wall's own grain: render repairs and fade, or the panels.
+    let grain = if s.base() == Plaster { Grain::Render } else { Grain::Panels { w: 3.0 } };
+    wall_grain(g, c, face, s, col, 0.0, h, fh, grain, &[], &[]);
 }
 
 /// [r41-homes] A hut built on a fused block's roof (the cell `cell` at
 /// `y`), as the Walled City's roofs held them: block walls, a door, a
 /// sloping tin roof weighed down with a tyre, a bulb by the door
-/// (`Lod::Mid`). In a corner clear of the water tanks; on about half the
-/// roofs.
-fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3]) {
+/// (`Lod::Mid`). On about half the roofs, in the first corner (from one the
+/// hash picks) that keeps 1 m off every water tank's drum (`tanks`, 0.7 m
+/// round) and 0.75 m in from the cell's edge (the parapet is 0.2 m thick
+/// and the roof rail stands on it); none if no corner is clear.
+fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3], tanks: &[Vec2]) {
     let f = &c.frame;
     let (lo, hi) = bounds(cell);
     if hi.x - lo.x < 6.0 || hi.y - lo.y < 6.0 {
@@ -320,12 +337,20 @@ fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3]) {
         return;
     }
     let (w, d, wh) = (2.6, 2.2, 2.2);
-    let cu = if pick(0xA711) < 0.5 { lo.x + 0.4 + w * 0.5 } else { hi.x - 0.4 - w * 0.5 };
-    let cv = if pick(0xA712) < 0.5 { lo.y + 0.4 + d * 0.5 } else { hi.y - 0.4 - d * 0.5 };
-    let corners = [Vec2::new(cu - w * 0.5, cv - d * 0.5), Vec2::new(cu + w * 0.5, cv + d * 0.5), Vec2::new(cu - w * 0.5, cv + d * 0.5), Vec2::new(cu + w * 0.5, cv - d * 0.5)];
-    if !corners.iter().all(|q| c.inside_local(*q) && nd_sim::zoning::point_in_polygon(*q, cell)) {
-        return;
-    }
+    const IN: f32 = 0.75;
+    let (us, vs) = ([lo.x + IN + w * 0.5, hi.x - IN - w * 0.5], [lo.y + IN + d * 0.5, hi.y - IN - d * 0.5]);
+    let first = (pick(0xA711) < 0.5) as usize + 2 * (pick(0xA712) < 0.5) as usize;
+    let fits = |cu: f32, cv: f32| {
+        let corners = [Vec2::new(cu - w * 0.5, cv - d * 0.5), Vec2::new(cu + w * 0.5, cv + d * 0.5), Vec2::new(cu - w * 0.5, cv + d * 0.5), Vec2::new(cu + w * 0.5, cv - d * 0.5)];
+        let edge_ok = corners.iter().all(|q| c.inside_local(*q) && nd_sim::zoning::point_in_polygon(*q, cell) && distance_to_boundary(*q, cell) >= IN - 0.01);
+        // The nearest point of the hut's box to each tank's middle.
+        let tanks_ok = tanks.iter().all(|t| {
+            let near = Vec2::new(t.x.clamp(cu - w * 0.5, cu + w * 0.5), t.y.clamp(cv - d * 0.5, cv + d * 0.5));
+            near.distance(*t) > 0.7 + 0.3
+        });
+        edge_ok && tanks_ok
+    };
+    let Some((cu, cv)) = (0..4).map(|k| (first + k) % 4).map(|k| (us[k & 1], vs[k >> 1])).find(|&(cu, cv)| fits(cu, cv)) else { return };
     let tin = mix(c.palette.rust, [0.4, 0.4, 0.4], 0.3);
     let door_v = if cv < (lo.y + hi.y) * 0.5 { 1.0 } else { -1.0 };
     g.lod(Lod::Mid, |g| {

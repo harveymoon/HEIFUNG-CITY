@@ -228,6 +228,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
         let office_floors = pl.podium_floors.saturating_sub(3) as i32;
         if office_floors > 0 {
             band_windows(g, c, rng, face, podium_height(3), office_floors, OFFICE_FH);
+            band_dress(g, c, face, podium_height(3), office_floors, OFFICE_FH, mul(c.style.trim_color, 0.7));
         }
         grime(g, c, rng, face, halls_top, h, 1.4 + c.wear);
         // Blade signs down the podium, one per shop let (a pale board for
@@ -375,6 +376,11 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
             }
             hk::flat_windows(g, c, &mut detail, &face, y, run, fh, 1.9, ac, 0.12, hk::FlatDress { more_ac: 0.15, ledge_below: false, deep: true });
             hk::tile_bands(g, c, &face, y, run, fh, mul(wall, 1.12));
+            // [r41-homes] (third pass) Windows set into the wall and the
+            // wall's grain (render or panels), from a few blocks off.
+            flat_depth(g, c, &face, y, run, fh, 1.9, wall);
+            let grain = if surf == WornPlaster { Grain::Render } else { Grain::Panels { w: 3.3 } };
+            wall_grain(g, c, &face, surf, wall, y, y + h, fh, grain, &[], &[]);
             // [r41-homes] Rain off the slab edge or parapet over the
             // section streaks its top floors.
             coping_streaks(g, c, &face, surf, wall, y + h, (y + h - fh * 3.0).max(y));

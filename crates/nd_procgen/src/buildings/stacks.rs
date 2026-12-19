@@ -16,7 +16,7 @@
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::rail::BoxKind;
 use rand::seq::{IndexedRandom, SliceRandom};
@@ -864,6 +864,18 @@ fn dress_unit(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &StackPlan, i: u
         let wc = if rng.random_bool(0.3) { [0.5, 0.75, 1.1] } else { pick(rng, &c.style.window_colors) };
         opening(g, Matte, win_u, yc + 0.3, 0.05, 1.1, 0.9, DARK);
         window_light(g, c, |g| opening(g, Glow, win_u, yc + 0.3, 0.06, 0.9, 0.7, mul(wc, 0.9)));
+        // [r41-homes] (third pass) The cut-out's welded steel frame and a
+        // drip hood over it, so it reads as cut into the box from afar.
+        let steel = mix(mul(col, 0.6), pal.rust, 0.3 + 0.4 * c.wear);
+        g.lod(Lod::Mid, |g| {
+            for (dy, w, h) in [(0.4, 1.14, 0.08), (-0.4, 1.14, 0.08)] {
+                opening(g, Matte, win_u, yc + 0.3 + dy, 0.071, w, h, steel);
+            }
+            for du in [-0.53f32, 0.53] {
+                opening(g, Matte, win_u + du, yc + 0.3, 0.071, 0.08, 0.72, steel);
+            }
+            place(g, Metal, win_u, yc + 0.3 + 0.5, side * (unit.wid * 0.5 + 0.13), Vec3::new(1.3, 0.05, 0.24), steel);
+        });
     }
     if let Some(d) = door {
         let dh = (unit.h - 0.6).min(2.0);
@@ -942,7 +954,6 @@ fn dress_unit(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &StackPlan, i: u
 #[allow(clippy::too_many_arguments)]
 fn unit_life(g: &mut Geometry, c: &Ctx, p: &StackPlan, i: usize, door: Option<Door>, col: [f32; 3]) {
     use super::kit::{dirt_band, spot01, taper_streak};
-    use crate::surface::Lod;
     let unit = &p.units[i];
     let f = &c.frame;
     let pal = c.palette;
@@ -953,19 +964,22 @@ fn unit_life(g: &mut Geometry, c: &Ctx, p: &StackPlan, i: usize, door: Option<Do
         c.inside_local(q) && !p.solid(q, lo, hi, 0.05) && !p.taken(q, lo, hi)
     };
     let along = f.dir3(unit.along());
-    let rust = mix(pal.rust, [0.2, 0.1, 0.05], 0.3);
+    // [r41-homes] (third pass) Rust that reads from the street and a few
+    // blocks off (mid detail): a deep orange-brown, wider runs, more of
+    // them, the foot of each still half rust (they were lost in the paint).
+    let rust = mix(pal.rust, [0.34, 0.13, 0.04], 0.45);
     let top_rail = unit.top() - 0.14f32.min(unit.h * 0.1);
     // Rust runs down both long walls, more on a worn pile.
-    g.lod(Lod::Near, |g| {
+    g.lod(Lod::Mid, |g| {
         for s in [-1.0f32, 1.0] {
             let out = f.dir3(unit.across()) * s;
-            let n = (unit.len / 2.2 * (0.35 + 0.65 * c.wear)).round() as u64;
+            let n = (unit.len / 1.6 * (0.5 + 0.7 * c.wear)).round() as u64;
             for k in 0..n {
                 let lu = (h(0x5711 + (s > 0.0) as u64, k) - 0.5) * (unit.len - 0.6);
-                let w = 0.12 + 0.35 * h(0x5713, k);
-                let len = (0.4 + 1.6 * h(0x5714, k) * (0.4 + 0.6 * c.wear)).min(unit.h - 0.5);
+                let w = 0.2 + 0.55 * h(0x5713, k);
+                let len = (0.6 + 1.9 * h(0x5714, k) * (0.5 + 0.5 * c.wear)).min(unit.h - 0.4);
                 let q = unit.local_to_lot(lu, s * (unit.wid * 0.5 + 0.012));
-                taper_streak(g, Container, f.at2(q, top_rail), along, out, w, len, rust, mix(col, rust, 0.35));
+                taper_streak(g, Container, f.at2(q, top_rail), along, out, w, len, rust, mix(col, rust, 0.55));
             }
             // The foot of a ground box rusting through.
             if unit.level == 0 && h(0x5715, s as u64 + 1) < 0.3 + 0.5 * c.wear {
