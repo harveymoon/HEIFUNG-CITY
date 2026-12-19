@@ -109,14 +109,21 @@ pub(super) fn walls_min(g: &Geometry, min_h: f32) -> Vec<Wall> {
             continue;
         }
         let m = g.get(s);
-        // The heights of the corners standing over each spot (to the
-        // centimeter), to tell a rectangle from a gable or a sawtooth's
-        // sloped end.
-        let mut over: std::collections::HashMap<(i32, i32), Vec<f32>> = std::collections::HashMap::new();
-        for q in &m.positions {
-            over.entry(((q[0] * 50.0).round() as i32, (q[2] * 50.0).round() as i32)).or_default().push(q[1]);
+        // The edges of the mesh (corners to 2 cm), to tell a rectangle (an
+        // edge along its top) from a gable or a sawtooth's sloped end (whose
+        // next tooth's high corner may stand over its low end).
+        let key = |p: Vec3| ((p.x * 50.0).round() as i32, (p.y * 50.0).round() as i32, (p.z * 50.0).round() as i32);
+        let mut edges: std::collections::HashSet<((i32, i32, i32), (i32, i32, i32))> = std::collections::HashSet::new();
+        for t in m.indices.chunks_exact(3) {
+            let q = [v3(m.positions[t[0] as usize]), v3(m.positions[t[1] as usize]), v3(m.positions[t[2] as usize])].map(key);
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                edges.insert(if q[i] < q[j] { (q[i], q[j]) } else { (q[j], q[i]) });
+            }
         }
-        let has = |p: Vec2, y: f32| over.get(&((p.x * 50.0).round() as i32, (p.y * 50.0).round() as i32)).is_some_and(|ys| ys.iter().any(|&h| (h - y).abs() < 0.03));
+        let edge = |a: Vec3, b: Vec3| {
+            let (ka, kb) = (key(a), key(b));
+            edges.contains(&if ka < kb { (ka, kb) } else { (kb, ka) })
+        };
         for tri in m.indices.chunks_exact(3) {
             let p = [v3(m.positions[tri[0] as usize]), v3(m.positions[tri[1] as usize]), v3(m.positions[tri[2] as usize])];
             let n = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -142,7 +149,8 @@ pub(super) fn walls_min(g: &Geometry, min_h: f32) -> Vec<Wall> {
             let apex = Vec2::new(p[hi].x, p[hi].z);
             // A rectangle: the apex over one end and a corner as high over
             // the other.
-            let rect = (apex.distance(a) < 0.05 && has(b, top)) || (apex.distance(b) < 0.05 && has(a, top));
+            let (pa, pb) = (p[low[0]], p[low[1]]);
+            let rect = (apex.distance(a) < 0.05 && edge(p[hi], Vec3::new(pb.x, top, pb.z))) || (apex.distance(b) < 0.05 && edge(p[hi], Vec3::new(pa.x, top, pa.z)));
             // Facing: the winding (the side drawn, as back faces are
             // culled); a footprint wound either way is drawn outward.
             let o = Vec2::new(n.x, n.z).normalize_or_zero();
