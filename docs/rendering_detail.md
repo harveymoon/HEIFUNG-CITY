@@ -1269,3 +1269,25 @@ slits deep under heads and a stair tower per block; the observatory hall's
 tall windows. New kit helper: `civic_kit::night_pane`, a pane for a kind
 whose card counts no storeys (dark glass by day, a `NIGHT_MARK` light after
 dark; never a window light). No new library prop.
+
+### The sixth pass: review fixes, roofs and the cable station's front [r41-civic]
+
+- New library prop `props::deep_window` (base glass, Mid surround, sill and
+  head shadow): a window set deep in a wall drawn in world space where no
+  building `Face` is to hand. The cable station renderer
+  (`nd_app/src/render/cable.rs`, the one civic kind nd_app draws) uses it for
+  every opening; its private copy of `civic_kit::deep_opening` is gone.
+- The cable station's ticket hall stands out from under the platform on the
+  side toward the station's entrance (where people walk in), when the ground
+  before it has room (4 m short of the entrance): cast concrete, a glazed
+  front in deep surrounds, the door under a canopy, a fascia with the line's
+  name lit, roof plant (Mid). At a ground station the platform hid the old
+  hall under it.
+- New kit helper `civic_kit::roof_finish` (Mid): a flat roof's membrane in
+  sheets about 5 m square, each its own tone, darker repair patches and the
+  ponding round the drains, keeping clear of what a style lays on its roof
+  (a dome's foot). Every `roof_plant` roof gets it, and the courthouse.
+- `night_pane` lit after dark with `deep_opening(dark = true)` put the head's
+  shadow decal over the glow: a lit pane now passes `dark = false` (the
+  stadium's concourses); the convention center's hall light behind its glass
+  is a `NIGHT_MARK` glow (a tan sheet over the glass by day).

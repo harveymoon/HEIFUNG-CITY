@@ -253,7 +253,60 @@ pub fn roof_plant_around(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, keep:
         for k in poly.iter() {
             let dp = toward(*k, poly_center(poly), 0.9);
             if point_in_polygon(dp, poly) {
-                f.flat(g, Matte, dp.x, y + 0.012, dp.y, 0.35, 0.35, 0.0, DARK);
+                f.flat(g, Matte, dp.x, y + 0.03, dp.y, 0.35, 0.35, 0.0, DARK);
+            }
+        }
+    });
+    roof_finish(g, c, poly, y, &[], salt ^ 0x7F);
+}
+
+/// [r41-civic] A flat roof's membrane as laid (mid): bays about 5 m square,
+/// each sheet its own tone (sun-faded, fresher, dirtier), a few patched
+/// repairs in a darker bitumen and the dark ponding round the drains.
+/// From a few blocks up a civic roof was one flat gray. `keep` holds
+/// circles (center, radius) where something of the style's own lies on
+/// the roof (a dome's foot, a helipad): no sheet is drawn there.
+pub fn roof_finish(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, keep: &[(Vec2, f32)], salt: u64) {
+    let inner = offset_poly(poly, 0.45);
+    if inner.len() < 3 || inradius(&inner) < 2.0 {
+        return;
+    }
+    let f = &c.frame;
+    let (lo, hi) = bounds(&inner);
+    let base = mul(c.palette.concrete(0), 0.78);
+    let nu = (((hi.x - lo.x) / 5.0).round() as i32).clamp(1, 24);
+    let nv = (((hi.y - lo.y) / 5.0).round() as i32).clamp(1, 24);
+    let (bu, bv) = ((hi.x - lo.x) / nu as f32, (hi.y - lo.y) / nv as f32);
+    let free = |p: Vec2, r: f32| keep.iter().all(|(q, kr)| q.distance(p) > kr + r);
+    g.lod(Lod::Mid, |g| {
+        for i in 0..nu {
+            for j in 0..nv {
+                let p = Vec2::new(lo.x + (i as f32 + 0.5) * bu, lo.y + (j as f32 + 0.5) * bv);
+                let half = Vec2::new(bu, bv) * 0.5 - 0.06;
+                let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
+                if !corners.iter().all(|k| point_in_polygon(p + *k * half, &inner)) || !free(p, half.length()) {
+                    continue;
+                }
+                let k = salt ^ 0x900 ^ (i as u64) << 8 ^ j as u64;
+                let tone = mul(base, 0.92 + 0.16 * h01(c, k));
+                f.flat(g, Matte, p.x, y + 0.015, p.y, bu - 0.12, bv - 0.12, 0.0, tone);
+            }
+        }
+        // Repairs: a few patches of darker bitumen, larger on worn roofs.
+        let n = 2 + (3.0 * dirt(c)) as u64;
+        for k in 0..n {
+            let kk = salt ^ 0x940 ^ k;
+            let p = Vec2::new(lo.x + (hi.x - lo.x) * (0.1 + 0.8 * h01(c, kk)), lo.y + (hi.y - lo.y) * (0.1 + 0.8 * h01(c, kk ^ 1)));
+            let (pw, pd) = (1.2 + 2.6 * h01(c, kk ^ 2), 0.8 + 1.8 * h01(c, kk ^ 3));
+            if point_in_polygon(p, &inner) && distance_to_boundary(p, &inner) > pw.max(pd) * 0.6 && free(p, pw.max(pd)) {
+                f.flat(g, Matte, p.x, y + 0.022 + 0.0007 * k as f32, p.y, pw, pd, 0.0, mul(base, 0.55));
+            }
+        }
+        // The ponding stains round the drains at the corners.
+        for q in poly.iter() {
+            let dp = toward(*q, poly_center(poly), 1.3);
+            if point_in_polygon(dp, &inner) && free(dp, 1.2) {
+                f.flat(g, Matte, dp.x, y + 0.024, dp.y, 1.6, 1.6, 0.7, mul(base, 0.68));
             }
         }
     });

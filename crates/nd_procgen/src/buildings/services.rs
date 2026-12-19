@@ -695,12 +695,16 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // the ground to the parapet (the box read flat from a few blocks), and
     // a stair tower standing out at one front corner, taller than the roof,
     // with its slit windows.
+    const SIGN_W: f32 = 8.0;
     let fin_col = mul(pal.concrete(0), 0.9);
+    // The fins stop short of the '911 DISPATCH' board over the parapet (it
+    // sits at h + 0.6, 0.9 m tall: a fin through it hid the '9').
+    let sign_w = SIGN_W.min(front.len * 0.8);
     g.lod(Lod::Mid, |g| {
         let n = ((front.len - 2.0) / 3.0).floor().max(1.0) as i32;
         for k in 0..=n {
             let t = -front.len * 0.5 + 1.0 + k as f32 * (front.len - 2.0) / n as f32;
-            if t.abs() < 1.6 {
+            if t.abs() < (sign_w * 0.5 + 0.3).max(1.6) {
                 continue;
             }
             front.bx(g, f, Concrete, t, (h + 0.8) * 0.5, 0.4, Vec3::new(0.2, h + 0.8, 0.8), fin_col);
@@ -725,7 +729,7 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         kit::wall_finish(g, c, &tf, 0.0, th, fh, kit::Wall::new(Concrete, fin_col), 0xD1C);
     }
-    sign(g, c, &front, h + 0.6, 8.0, mul(EMERGENCY_RED, 0.7), "911 DISPATCH");
+    sign(g, c, &front, h + 0.6, SIGN_W, mul(EMERGENCY_RED, 0.7), "911 DISPATCH");
     entrance(g, c, rng, &front, 0.0, 2.0, 2.8);
     kit::door_fittings(g, c, &front, 0.0, 2.0, 2.8, 0xD16);
     // [r41-civic] The standby generator in its housing behind, its exhaust
@@ -924,11 +928,24 @@ fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, o
             }
         });
         // The ground concourse's openings, two per bay, deep in the frame.
+        // Lit after dark, so no head shadow on the glass (it lay over the
+        // top of the glow); each a little dimmer or warmer than the next
+        // (hashed), split by steel mullions and a transom (near).
         if h >= 6.0 {
-            for k in [-0.25f32, 0.25] {
+            for (q, k) in [-0.25f32, 0.25].into_iter().enumerate() {
                 let w = (bay * 0.38).min(6.0);
-                kit::night_pane(g, c, &face, k * bay, 1.8, w, 3.2, mul(pal.window_warm, 0.6), true);
-                kit::deep_opening(g, c, &face, k * bay, 1.8, w, 3.2, 0.18, frame_col, conc, true);
+                let key = 0x57B ^ (i as u64) << 6 ^ q as u64;
+                let warm = mix(pal.window_warm, [1.0, 0.55, 0.22], 0.4 + kit::h01(c, key) * 0.6);
+                let lit = kit::h01(c, key ^ 0x11) < 0.85;
+                kit::night_pane(g, c, &face, k * bay, 1.8, w, 3.2, mul(warm, 0.16 + 0.16 * kit::h01(c, key ^ 0x22)), lit);
+                kit::deep_opening(g, c, &face, k * bay, 1.8, w, 3.2, 0.18, frame_col, conc, !lit);
+                g.lod(Lod::Mid, |g| {
+                    let m = ((w / 1.4).round() as i32).max(2);
+                    for j in 1..m {
+                        face.decal(g, f, Matte, k * bay - w * 0.5 + j as f32 * w / m as f32, 1.8, 0.071, 0.07, 3.15, mul(c.palette.steel, 0.4));
+                    }
+                    face.decal(g, f, Matte, k * bay, 2.7, 0.0715, w * 0.99, 0.07, mul(c.palette.steel, 0.4));
+                });
             }
         }
         // The open concourses above: below the LED band and over it.
@@ -940,9 +957,11 @@ fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, o
                 // card counts no storeys: no window lights).
                 let bh = (y1 - y0).min(3.2);
                 let y = (y0 + y1) * 0.5;
-                kit::night_pane(g, c, &face, 0.0, y, bay, bh, mul(pal.window_cold, 0.5), rng.random_bool(0.6));
-                kit::deep_opening(g, c, &face, 0.0, y, bay, bh, 0.1, c.style.trim_color, skin, true);
-                g.lod(Lod::Near, |g| {
+                let lit = rng.random_bool(0.6);
+                let dim = 0.2 + 0.2 * kit::h01(c, 0x57C ^ (i as u64) << 6 ^ y.to_bits() as u64);
+                kit::night_pane(g, c, &face, 0.0, y, bay, bh, mul(mix(pal.window_cold, pal.window_warm, dim), dim), lit);
+                kit::deep_opening(g, c, &face, 0.0, y, bay, bh, 0.1, c.style.trim_color, skin, !lit);
+                g.lod(Lod::Mid, |g| {
                     let n = ((bay / 1.5) as i32).max(1);
                     for k in 1..n {
                         face.decal(g, f, Matte, -bay * 0.5 + k as f32 * bay / n as f32, y, 0.071, 0.06, bh * 0.98, mul(c.style.trim_color, 0.8));
@@ -1166,8 +1185,13 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             sf.glaze(g, c, 0.0, (h + 1.6) * 0.5, crate::depth::PANE, 0.5, h - 0.6, Pane::Dark);
             kit::deep_opening(g, c, &sf, 0.0, (h + 1.6) * 0.5, 0.5, h - 0.6, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.05)), true);
         }
-        // [r41-civic] Roof plant, the walls' pipes and dirt.
-        kit::roof_plant(g, c, &b, h, 0x7A2 ^ k as u64);
+        // [r41-civic] Roof plant, the walls' pipes and dirt; on every other
+        // block a caged recreation deck on the roof instead (a painted
+        // court in a steel cage: blocks in one jail differ from above).
+        let cage = if k % 2 == 1 { rec_cage(g, c, &b, h, east, 0x7A8 ^ k as u64) } else { false };
+        if !cage {
+            kit::roof_plant(g, c, &b, h, 0x7A2 ^ k as u64);
+        }
         for (i, face) in c.faces(&b).into_iter().enumerate() {
             // [r41-civic] Its cast panels and joints.
             kit::wall_finish(g, c, &face, 0.0, h, c.fh(), kit::Wall::new(Concrete, mul(grey, 1.15)), 0x7A5 ^ (k as u64) << 8 ^ i as u64);
@@ -1178,23 +1202,38 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         for face in c.faces(&b) {
             if face.len > 3.0 {
-                // Slit windows, barred.
+                // Slit windows, barred; [r41-civic] 1.5 m tall (they were
+                // lost from a few blocks), each column of cells between
+                // precast fins 0.3 m proud (mid) where the face looks out
+                // on the yard.
                 let n = (face.len / 2.2) as i32;
+                if c.reach_out(&face) > 2.5 && n >= 2 {
+                    g.lod(Lod::Mid, |g| {
+                        for i in 1..n {
+                            let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                            // Clear of the stair tower at the block's end.
+                            if t.abs() > face.len * 0.5 - 3.2 {
+                                continue;
+                            }
+                            face.bx(g, f, Concrete, t, h * 0.5, 0.15, Vec3::new(0.3, h, 0.3), mul(grey, 1.22));
+                        }
+                    });
+                }
                 for i in 0..n.max(1) {
                     let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n.max(1) as f32;
                     for fl in 0..floors {
-                        let y = fl as f32 * c.fh() + c.fh() * 0.6;
+                        let y = fl as f32 * c.fh() + c.fh() * 0.55;
                         // [r41-civic] Dark by day, lit as the city lights
                         // windows (a lit slit on every cell read as flat
                         // squares), set deep in the concrete under a precast
                         // head (mid), barred (near).
                         let key = 0x7A6 ^ (k as u64) << 12 ^ (i as u64) << 4 ^ fl as u64 ^ face.len.to_bits() as u64;
                         let lit = kit::h01(c, key) < c.lit_chance() * 0.6;
-                        kit::night_pane(g, c, &face, t, y, 0.25, 0.9, mul(pal.window_cold, 0.6), lit);
-                        kit::deep_opening(g, c, &face, t, y, 0.25, 0.9, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.15)), !lit);
+                        kit::night_pane(g, c, &face, t, y, 0.3, 1.5, mul(pal.window_cold, 0.6), lit);
+                        kit::deep_opening(g, c, &face, t, y, 0.3, 1.5, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.15)), !lit);
                         g.lod(Lod::Near, |g| {
-                            for bx in [-0.07f32, 0.0, 0.07] {
-                                face.decal(g, f, Matte, t + bx, y, 0.071, 0.025, 0.9, CHARCOAL);
+                            for bx in [-0.08f32, 0.0, 0.08] {
+                                face.decal(g, f, Matte, t + bx, y, 0.071, 0.025, 1.5, CHARCOAL);
                             }
                         });
                     }
@@ -1229,6 +1268,58 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign(g, c, &front, wh + 1.0, 6.0, mul(pal.window_cold, 0.6), "CITY JAIL");
     kit::oil_stains(g, c, &wall, 0.03, 8, 0x7A4);
     floodlight(g, c, poly_center(&c.poly) + Vec2::new(0.0, d * 0.3), wh + 3.0);
+}
+
+/// [r41-civic] A jail block's caged recreation deck on its roof: a painted
+/// court (two tones and its lines) inside a steel cage 3.6 m tall, posts
+/// every 3 m and a frame of top rails over it (mid), chain-link on every
+/// side (close), at the end of the roof away from the
+/// stair tower (`east` says where it stands). Left out on a roof too small
+/// for a 6 x 6 m cage; returns whether it was drawn.
+fn rec_cage(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32, east: bool, salt: u64) -> bool {
+    let f = &c.frame;
+    let (lo, hi) = bounds(&offset_poly(roof, 1.2));
+    let w = ((hi.x - lo.x) * 0.55).min(18.0);
+    let d = (hi.y - lo.y).min(14.0);
+    if w < 6.0 || d < 6.0 {
+        return false;
+    }
+    let cx = if east { lo.x + w * 0.5 } else { hi.x - w * 0.5 };
+    let cy = (lo.y + hi.y) * 0.5;
+    // The rest of the roof in its membrane.
+    kit::roof_finish(g, c, roof, y, &[(Vec2::new(cx, cy), Vec2::new(w, d).length() * 0.5 + 0.3)], salt ^ 0x5);
+    let court = [[0.22, 0.36, 0.3], [0.3, 0.32, 0.4], [0.42, 0.3, 0.26]][(kit::h01(c, salt) * 2.99) as usize];
+    g.lod(Lod::Mid, |g| {
+        f.flat(g, Matte, cx, y + 0.03, cy, w, d, 0.0, court);
+        f.flat(g, Matte, cx, y + 0.035, cy, w * 0.7, d * 0.7, 0.0, mul(court, 1.25));
+        f.flat(g, Matte, cx, y + 0.04, cy, 0.08, d * 0.7, 0.0, [0.8, 0.8, 0.76]);
+    });
+    let steel = mul(c.palette.steel, 0.65);
+    let ch = 3.6;
+    let corners = [Vec2::new(cx - w * 0.5, cy - d * 0.5), Vec2::new(cx + w * 0.5, cy - d * 0.5), Vec2::new(cx + w * 0.5, cy + d * 0.5), Vec2::new(cx - w * 0.5, cy + d * 0.5)];
+    g.lod(Lod::Mid, |g| {
+        for i in 0..4 {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let n = ((a.distance(b) / 3.0).ceil() as i32).max(1);
+            for k in 0..n {
+                let p = a.lerp(b, k as f32 / n as f32);
+                f.bx(g, Metal, p.x, y + ch * 0.5, p.y, Vec3::new(0.1, ch, 0.1), steel);
+            }
+            g.part(Metal).beam(f.at2(a, y + ch), f.at2(b, y + ch), 0.08, rgba(steel));
+            g.part(Metal).beam(f.at2(a, y + 1.2), f.at2(b, y + 1.2), 0.05, rgba(steel));
+        }
+        // The top's frame across the cage every 3 m.
+        let m = ((w / 3.0).ceil() as i32).max(1);
+        for k in 1..m {
+            let x = cx - w * 0.5 + w * k as f32 / m as f32;
+            g.part(Metal).beam(f.at2(Vec2::new(x, cy - d * 0.5), y + ch), f.at2(Vec2::new(x, cy + d * 0.5), y + ch), 0.06, rgba(steel));
+        }
+    });
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        crate::props::chain_link_mesh(g, f.to_world(a.x, a.y), f.to_world(b.x, b.y), y, ch, steel);
+    }
+    true
 }
 
 /// [r41-civic] A stadium's street grain, round the bowl:

@@ -65,6 +65,40 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     roof_gear(g, c, rng, &nd_sim::geom::clip_half_plane(&shed, Vec2::new(0.0, vc - 1.8), Vec2::Y), h, 0.3);
+    // [r41-civic] The roof's metal deck as laid: standing seams every
+    // 1.5 m front to back, a few sheets replaced in a fresher or a rustier
+    // tone (mid), a gutter along the front and downpipes between the doors
+    // (mid): from a few blocks the roof was one flat gray.
+    let (rlo, rhi) = bounds(&offset_poly(&shed, 0.45));
+    let roof_col = mul(panel, 0.85);
+    if rhi.x - rlo.x > 4.0 && rhi.y - rlo.y > 4.0 {
+        g.lod(Lod::Mid, |g| {
+            let n = ((rhi.x - rlo.x) / 1.5).floor() as i32;
+            for k in 1..n {
+                let u = rlo.x + (rhi.x - rlo.x) * k as f32 / n as f32;
+                f.flat(g, Matte, u, h + 0.025, (rlo.y + rhi.y) * 0.5, 0.07, rhi.y - rlo.y, 0.0, mul(roof_col, 0.72));
+                let key = 0xB08 ^ k as u64;
+                if kit::h01(c, key) < 0.12 + 0.2 * c.wear {
+                    let tone = if kit::h01(c, key ^ 1) < 0.5 { mul(roof_col, 1.15) } else { mix(roof_col, c.palette.rust_stain, 0.35) };
+                    let len = (rhi.y - rlo.y) * (0.3 + 0.5 * kit::h01(c, key ^ 2));
+                    let v = rlo.y + len * 0.5 + (rhi.y - rlo.y - len) * kit::h01(c, key ^ 3);
+                    f.flat(g, Matte, u - 0.75, h + 0.02, v, 1.42, len, 0.0, tone);
+                }
+            }
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        front.bx(g, f, Metal, 0.0, h - 0.95, 0.42, Vec3::new(front.len, 0.18, 0.2), mul(pal.steel, 0.6));
+        // Between the doors and at the ends, clear of the name board.
+        let board = (front.len * 0.5).min(10.0) * 0.5 + 0.3;
+        for k in 0..=doors {
+            let t = (-front.len * 0.5 + k as f32 * front.len / doors as f32).clamp(-front.len * 0.5 + 0.4, front.len * 0.5 - 0.4);
+            if t.abs() < board {
+                continue;
+            }
+            front.bx(g, f, Metal, t, (h - 0.95) * 0.5, 0.1, Vec3::new(0.12, h - 0.95, 0.12), mul(pal.steel, 0.55));
+        }
+    });
     // [r41-civic] The shed's front: each door's number in white over it
     // (mid), yellow guard posts at the jambs (near); rooflight strips down
     // the roof (mid).

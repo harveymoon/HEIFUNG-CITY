@@ -791,3 +791,26 @@ pub fn chain_link_mesh(g: &mut Geometry, a: Vec2, b: Vec2, y0: f32, h: f32, col:
         }
     });
 }
+
+/// [r41-civic] A window set deep in a wall drawn in world space, where no
+/// building `Face` is to hand (the app's cable stations): the dark glass at
+/// `p` (the opening's middle on the wall's surface), its jambs and head
+/// standing 20 cm proud as a deep surround, a sill 30 cm proud under it and
+/// the head's shadow on the glass (mid). `tan` runs along the wall, `out`
+/// off it (both unit, level). The same build as the building kit's
+/// `civic_kit::deep_opening`, which works on a `Face`.
+#[allow(clippy::too_many_arguments)]
+pub fn deep_window(g: &mut Geometry, p: Vec3, tan: Vec3, out: Vec3, w: f32, h: f32, wall: [f32; 3]) {
+    let yaw = tan.z.atan2(tan.x);
+    g.part(Surface::Glass).boxed(p + out * 0.01, Vec3::new(w, h, 0.04), yaw, rgba(mul(DARK, 1.5)));
+    g.lod(Lod::Mid, |g| {
+        let surround = rgba(mul(wall, 1.08));
+        for s in [-1.0f32, 1.0] {
+            g.part(Surface::Concrete).boxed(p + tan * (s * (w * 0.5 + 0.09)) + out * 0.1, Vec3::new(0.18, h + 0.36, 0.2), yaw, surround);
+        }
+        g.part(Surface::Concrete).boxed(p + Vec3::Y * (h * 0.5 + 0.09) + out * 0.1, Vec3::new(w + 0.36, 0.18, 0.2), yaw, surround);
+        g.part(Surface::Concrete).boxed(p - Vec3::Y * (h * 0.5 + 0.05) + out * 0.15, Vec3::new(w + 0.5, 0.1, 0.3), yaw, rgba(mul(wall, 1.2)));
+        // The surround's shadow on the glass under the head.
+        g.part(Matte).boxed(p + Vec3::Y * (h * 0.5 - h * 0.1) + out * 0.035, Vec3::new(w, h * 0.2, 0.01), yaw, rgba(mul(DARK, 0.8)));
+    });
+}

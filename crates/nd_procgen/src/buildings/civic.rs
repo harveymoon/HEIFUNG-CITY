@@ -281,6 +281,9 @@ pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     g.part(Glow).frustum(&MeshData::ngon(dw, dr * 0.99, 16, 0.0, 1.0 + h + 2.6), &MeshData::ngon(dw, dr * 0.9, 16, 0.0, 1.0 + h + 3.2), rgba(mul(pal.window_warm, 0.6)));
     g.part(Matte).cylinder(dw, 0.3, 0.1, 1.0 + h + 2.5 + dr * 0.95, 1.0 + h + 2.5 + dr * 0.95 + 3.0, 8, rgba(pal.steel));
     aviation_light(g, pal, Vec3::new(dw.x, 1.0 + h + 2.5 + dr * 0.95 + 3.2, dw.y), 0.4);
+    // [r41-civic] The roof round the dome in its membrane's sheets, patches
+    // and ponding (mid): a white sheet from a few blocks up before.
+    kit::roof_finish(g, c, &body, 1.0 + h, &[(dc, dr + 0.4)], 0xC2);
     // Forecourt: lamps, hedges, flag masts, a statue.
     let pf = c.front_face(poly);
     for k in 0..4 {
@@ -484,6 +487,9 @@ fn bunker_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, 
         }
         let salt = 0xB40 ^ (i as u64) << 8;
         let wall = kit::Wall::new(Concrete, mul(concrete, 1.05));
+        // [r41-civic] The body's cast panels, each pour its own gray, with
+        // their joints (mid): from a few blocks it read as one flat gray.
+        kit::wall_finish(g, c, face, batter_h, h, c.fh(), wall, salt ^ 0x20);
         kit::coping_streaks(g, c, face, h, (h - batter_h - 0.6).min(2.4), wall, salt);
         g.lod(Lod::Near, |g| {
             // Form tie holes in rows, a lift line every 1.2 m.
@@ -692,21 +698,32 @@ pub fn panopticon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let body = offset_poly(&c.poly, (inradius(&c.poly) * 0.25).clamp(1.5, 6.0));
     let body = if body.len() >= 3 { body } else { c.poly.clone() };
     extrude(g, f, Concrete, &body, 0.75, h, concrete);
+    // [r41-civic] The slits over the door start above the bureau's name
+    // (one ran through its letters) and its lit door frame.
+    let (_, name_w, name_y) = bureau_name(c, &c.front_face(&body), fh);
+    let front_mid = c.front_face(&body).mid();
     for face in c.faces(&body) {
         if face.len < 5.0 {
             continue;
         }
         let slits = ((face.len / 3.0) as i32).clamp(2, 12);
+        let is_front = face.mid().distance(front_mid) < 0.1;
         for i in 0..slits {
             let t = -face.len * 0.42 + i as f32 * face.len * 0.84 / (slits - 1).max(1) as f32;
-            face.decal(g, f, Matte, t, h * 0.5 + 1.0, 0.03, 0.3, h - fh * 2.0, DARK);
+            let (y0, y1) = (fh + 1.0, h - fh + 1.0);
+            let y0 = if is_front && t.abs() < name_w * 0.5 + 0.45 { name_y + 0.21 + 0.6 } else { y0 };
+            if y1 - y0 < 1.5 {
+                continue;
+            }
+            let (ym, sh) = ((y0 + y1) * 0.5, y1 - y0);
+            face.decal(g, f, Matte, t, ym, 0.03, 0.3, sh, DARK);
             if coin(rng, 0.6) {
-                face.decal(g, f, Glow, t, h * 0.5 + 1.0, 0.05, 0.08, h - fh * 2.2, mul(pal.window_cold, 0.5));
+                face.decal(g, f, Glow, t, ym, 0.05, 0.08, sh - fh * 0.2, mul(pal.window_cold, 0.5));
             }
             // [r41-civic] Each slit deep in the monolith (mid): flat dark
             // stripes before.
             if c.reach_out(&face) > -0.25 {
-                g.lod(Lod::Mid, |g| face.reveal(g, c, t, h * 0.5 + 1.0, 0.3, h - fh * 2.0, 0.16, 0.36, mul(concrete, 1.05)));
+                g.lod(Lod::Mid, |g| face.reveal(g, c, t, ym, 0.3, sh, 0.16, 0.36, mul(concrete, 1.05)));
             }
         }
         grime(g, c, rng, &face, 0.75, h, 1.0);
@@ -740,6 +757,15 @@ pub fn panopticon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     panopticon_grain(g, c, &body, &front, h, fh, concrete);
 }
 
+/// [r41-civic] The surveillance bureau's name over its door: the text, its
+/// width and the height of its middle (one place for the slits that keep
+/// clear of it and the letters).
+fn bureau_name(c: &Ctx, front: &Face, fh: f32) -> (&'static str, f32, f32) {
+    let names = ["CITY SECURITY BUREAU", "DEPARTMENT OF PUBLIC SAFETY", "OFFICE OF CIVIC INFORMATION"];
+    let name = names[(kit::h01(c, 0x9A0) * 3.0) as usize % 3];
+    (name, (front.len * 0.7).min(name.len() as f32 * 0.5), 0.75 + fh * 1.42 + 0.9)
+}
+
 /// [r41-civic] The surveillance bureau's grain: its name in raised steel
 /// over the door, streaks run down from the parapet above the slits
 /// (near), panel joints scored across the monolith (near), the plant on
@@ -749,9 +775,8 @@ pub fn panopticon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 fn panopticon_grain(g: &mut Geometry, c: &Ctx, body: &[Vec2], front: &Face, h: f32, fh: f32, concrete: [f32; 3]) {
     let f = &c.frame;
     let pal = c.palette;
-    let names = ["CITY SECURITY BUREAU", "DEPARTMENT OF PUBLIC SAFETY", "OFFICE OF CIVIC INFORMATION"];
-    let name = names[(kit::h01(c, 0x9A0) * 3.0) as usize % 3];
-    kit::lettering(g, c, front, 0.0, 0.75 + fh * 1.42 + 0.9, 0.08, (front.len * 0.7).min(name.len() as f32 * 0.5), 0.42, name, [0.55, 0.56, 0.58], false);
+    let (name, name_w, name_y) = bureau_name(c, front, fh);
+    kit::lettering(g, c, front, 0.0, name_y, 0.08, name_w, 0.42, name, [0.55, 0.56, 0.58], false);
     for (i, face) in c.faces(body).iter().enumerate() {
         if face.len < 5.0 {
             continue;

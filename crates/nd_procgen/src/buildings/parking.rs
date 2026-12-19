@@ -230,7 +230,13 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // stood there before, never seen).
     let core_wall = super::civic_kit::Wall::new(Concrete, mul(concrete, 0.85));
     let (klo, khi) = bounds(&core);
-    let motor = fit_inside(c, &rect(klo.x + (khi.x - klo.x) * 0.3, (klo.y + khi.y) * 0.5, ((khi.x - klo.x) * 0.3).min(1.2), ((khi.y - klo.y) * 0.5 - 0.3).max(0.6)));
+    // Fitted to the core, not only the lot: a core too small for a 1.2 m
+    // deep room gets none (it would overhang the core and float over the
+    // deck).
+    let motor = rect(klo.x + (khi.x - klo.x) * 0.3, (klo.y + khi.y) * 0.5, ((khi.x - klo.x) * 0.3).min(1.2), (khi.y - klo.y) * 0.5 - 0.3);
+    let on_core = offset_poly(&core, -0.01);
+    let motor_fits = (khi.y - klo.y) * 0.5 - 0.3 >= 0.6 && motor.iter().all(|p| nd_sim::zoning::point_in_polygon(*p, &on_core));
+    let motor = if motor_fits { fit_inside(c, &motor) } else { Vec::new() };
     if motor.len() >= 3 {
         extrude(g, f, Concrete, &motor, top + 3.0, top + 4.4, mul(concrete, 0.8));
         g.lod(crate::surface::Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&motor, -0.06), top + 4.4, top + 4.5, mix(mul(concrete, 0.95), SILL_STONE, 0.4)));
