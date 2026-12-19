@@ -33,6 +33,11 @@ const BARS_D: f32 = PANE + 0.0061;
 /// The lintel's shadow on the glass sits between the pane and the frame.
 const SHADOW_D: f32 = PANE + 0.0027;
 /// Wall-grain decals: under the dirt (`DIRT_D` 0.0183), streaks and grime.
+/// (Its layers sit 0.7 mm apart: the sun fade at `PATCH_D`, the plinth,
+/// and worn boards 0.7 mm over it, repainted bands 1.1 mm (the render
+/// patches keep off them) and 1.4 mm on boards, the patches 1.4 mm; 0.7 mm
+/// apart clashed on a turned lot far from the origin, where a narrow
+/// piece's normal is a little off.)
 const PATCH_D: f32 = 0.0071;
 const JOINT_D: f32 = 0.0093;
 const CRACK_D: f32 = 0.0112;
@@ -350,7 +355,23 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                 // The upper wall faded by the sun, the plinth painted darker.
                 let top = y1 - 0.05;
                 super::gradient3(g, s, f.at2(face.at(0.0, PATCH_D), top), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, (y1 - y0) * 0.45, mix(wall, [0.92, 0.9, 0.86], 0.22), wall);
-                face.decal(g, f, s, 0.0, y0 + 0.32, PATCH_D + 0.0006, face.len - 0.04, 0.64, mul(wall, 0.7));
+                face.decal(g, f, s, 0.0, y0 + 0.32, PATCH_D + 0.0007, face.len - 0.04, 0.64, mul(wall, 0.7));
+                // [r41-homes] (fourth pass) What tells one rendered house
+                // from the next from a few blocks: on about half the walls
+                // the ground storey (or a bay) repainted in a fresher or a
+                // near-match coat. (Decided first: the patch repairs keep
+                // off it, as the two at near depths clashed.)
+                let band = (h(0x6B1A, 0) < 0.4 + 0.3 * c.wear).then(|| {
+                    let fresh = if h(0x6B1B, 0) < 0.5 { mix(wall, [0.95, 0.94, 0.9], 0.3) } else { mix(wall, [0.78, 0.7, 0.58], 0.2) };
+                    let r = if h(0x6B1C, 0) < 0.5 || face.len < 5.0 {
+                        (-half, half, y0 + 0.66, (y0 + fh).min(y1 - 0.4))
+                    } else {
+                        let bw = (2.0 + 2.5 * h(0x6B1D, 0)).min(face.len * 0.45);
+                        let t = -half + bw * 0.5 + (face.len - 0.2 - bw) * h(0x6B1E, 0);
+                        (t - bw * 0.5, t + bw * 0.5, y0 + 0.66, y1 - 0.5)
+                    };
+                    (r, fresh)
+                });
                 // Patch repairs: newer render, cleaner and paler or a
                 // mismatched tint.
                 let n = ((face.len * (y1 - y0)) / 50.0 * (0.5 + c.wear)).ceil().min(9.0) as u64;
@@ -361,30 +382,22 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                         continue;
                     }
                     let y = y0 + 0.8 + (y1 - y0 - ph - 1.0).max(0.0) * h(0x6B14, k);
+                    if band.is_some_and(|((t0, t1, yb, yt), _)| t + pw * 0.5 > t0 && t - pw * 0.5 < t1 && y + ph > yb && y < yt) {
+                        continue;
+                    }
                     let tone = if h(0x6B15, k) < 0.6 { mix(wall, [0.88, 0.87, 0.82], 0.42) } else { mix(wall, [0.55, 0.5, 0.4], 0.35) };
                     // [r41-homes] (fourth pass) Round the windows, never
                     // over the set-back glass.
                     for (tt, yy, ww, hh) in clear_of_windows(t - pw * 0.5, t + pw * 0.5, y, y + ph, openings, rows, 0.12) {
-                        face.decal(g, f, s, tt, yy, PATCH_D + 0.0012, ww, hh, tone);
+                        face.decal(g, f, s, tt, yy, PATCH_D + 0.0014, ww, hh, tone);
                     }
                 }
-                // [r41-homes] (fourth pass) What tells one rendered house
-                // from the next from a few blocks: the eaves' shadow and
-                // the damp under the gutter across the wall's head, and on
-                // about half the walls the ground storey (or a bay)
-                // repainted in a fresher or a near-match coat.
+                // The eaves' shadow and the damp under the gutter across
+                // the wall's head.
                 super::gradient3(g, s, f.at2(face.at(0.0, JOINT_D), y1 - 0.01), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, 0.55, mix(mul(wall, 0.55), [0.3, 0.32, 0.26], 0.15), mul(wall, 0.94));
-                if h(0x6B1A, 0) < 0.4 + 0.3 * c.wear {
-                    let fresh = if h(0x6B1B, 0) < 0.5 { mix(wall, [0.95, 0.94, 0.9], 0.3) } else { mix(wall, [0.78, 0.7, 0.58], 0.2) };
-                    let (t0, t1, yb, yt) = if h(0x6B1C, 0) < 0.5 || face.len < 5.0 {
-                        (-half, half, y0 + 0.66, (y0 + fh).min(y1 - 0.4))
-                    } else {
-                        let bw = (2.0 + 2.5 * h(0x6B1D, 0)).min(face.len * 0.45);
-                        let t = -half + bw * 0.5 + (face.len - 0.2 - bw) * h(0x6B1E, 0);
-                        (t - bw * 0.5, t + bw * 0.5, y0 + 0.66, y1 - 0.5)
-                    };
+                if let Some(((t0, t1, yb, yt), fresh)) = band {
                     for (t, y, w, ph) in clear_of_windows(t0, t1, yb, yt, openings, rows, 0.14) {
-                        face.decal(g, f, s, t, y, PATCH_D + 0.0006, w, ph, fresh);
+                        face.decal(g, f, s, t, y, PATCH_D + 0.0011, w, ph, fresh);
                     }
                 }
             });
@@ -453,8 +466,15 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                 super::gradient3(g, s, f.at2(face.at(0.0, JOINT_D), y1 - 0.01), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, 0.45, mul(wall, 0.5), mul(wall, 0.92));
                 // A bay or the ground storey repainted: a fresher coat, or a
                 // near match a shade off, round the windows.
-                if h(0x6B31, 0) < 0.45 + 0.3 * c.wear {
-                    let fresh = if h(0x6B32, 0) < 0.5 { mix(mul(wall, 1.12), [0.9, 0.9, 0.88], 0.1) } else { mix(wall, [0.62, 0.66, 0.6], 0.18) };
+                // [r41-homes] (fifth pass) Stronger, so it reads from a few
+                // blocks: a fresh coat a good shade brighter, or a near
+                // match that is plainly off (greener, or warmer).
+                if h(0x6B31, 0) < 0.5 + 0.3 * c.wear {
+                    let fresh = match (h(0x6B32, 0) * 3.0) as u32 {
+                        0 => mix(mul(wall, 1.22), [0.92, 0.92, 0.9], 0.14),
+                        1 => mix(wall, [0.5, 0.58, 0.48], 0.3),
+                        _ => mix(wall, [0.78, 0.66, 0.5], 0.28),
+                    };
                     let (t0, t1, yb, yt) = if h(0x6B33, 0) < 0.5 || face.len < 5.0 {
                         (a, b, y0 + 0.05, (y0 + fh).min(y1 - 0.4))
                     } else {
@@ -463,23 +483,27 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                         (t - bw * 0.5, t + bw * 0.5, y0 + 0.05, y1 - 0.35)
                     };
                     for (t, y, w, ph) in clear_of_windows(t0, t1, yb, yt, openings, rows, 0.16) {
-                        face.decal(g, f, s, t, y, PATCH_D + 0.0012, w, ph, fresh);
+                        face.decal(g, f, s, t, y, PATCH_D + 0.0014, w, ph, fresh);
                     }
                 }
                 // The paint worn off the bottom boards by splash and mowers.
-                face.decal(g, f, s, 0.0, y0 + 0.22, PATCH_D + 0.0006, face.len - 0.04, 0.36, mix(wall, [0.5, 0.48, 0.44], 0.35));
+                face.decal(g, f, s, 0.0, y0 + 0.22, PATCH_D + 0.0007, face.len - 0.04, 0.36, mix(wall, [0.5, 0.48, 0.44], 0.35));
             });
-            g.lod(Lod::Near, |g| {
-                // The shadow line under every third course, round the
-                // windows (the texture draws the courses between).
-                let line = mul(wall, 0.6);
+            // [r41-homes] (fifth pass) The shadow line under every third
+            // course, round the windows (the texture draws the courses
+            // between), darker and in the mid band: from a few blocks the
+            // siding reads as boards, not a flat wall.
+            g.lod(Lod::Mid, |g| {
+                let line = mul(wall, 0.42);
                 let mut y = y0 + 0.4;
                 while y < y1 - 0.3 {
-                    for (t, yy, w, _) in clear_of_windows(a, b, y - 0.014, y + 0.014, openings, rows, 0.16) {
-                        face.decal(g, f, s, t, yy, CRACK_D, w, 0.028, line);
+                    for (t, yy, w, _) in clear_of_windows(a, b, y - 0.019, y + 0.019, openings, rows, 0.16) {
+                        face.decal(g, f, s, t, yy, CRACK_D, w, 0.038, line);
                     }
                     y += 0.42;
                 }
+            });
+            g.lod(Lod::Near, |g| {
                 // Peeling paint: bare gray wood showing in a few spots.
                 let m = (face.len / 4.0) as u64;
                 for k in 0..m {
@@ -541,6 +565,37 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
     }
 }
 
+/// [r41-homes] (fifth pass) The frieze board under a sided or boarded
+/// house's eaves on `face` (`Lod::Mid`), its top at `y1`, in the house's
+/// `trim`: with the corner boards (`corner_boards`) it outlines the house
+/// from a few blocks. 2 triangles a wall.
+pub(crate) fn frieze_board(g: &mut Geometry, c: &Ctx, face: &Face, y1: f32, trim: [f32; 3]) {
+    if face.len < 1.2 {
+        return;
+    }
+    let f = &c.frame;
+    g.lod(Lod::Mid, |g| face.decal(g, f, Matte, 0.0, y1 - 0.12, LINTEL_D, face.len - 0.2, 0.24, trim));
+}
+
+/// [r41-homes] (fifth pass) A house's own coat: painted walls (siding,
+/// boards, render) a shade lighter or darker and a touch warmer or cooler
+/// than the next house of the same color, and the trim, by `key` (the
+/// house's hash), white on about half the houses, else cream, charcoal,
+/// forest, oxblood, navy or stone. Brick and stone walls keep their color.
+/// So a street of houses reads as different houses from a few blocks.
+pub(crate) fn house_coat(key: u64, wall: (Surface, [f32; 3]), trim: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    const TRIMS: [[f32; 3]; 6] = [[0.84, 0.8, 0.68], [0.17, 0.17, 0.18], [0.13, 0.23, 0.15], [0.34, 0.12, 0.1], [0.12, 0.15, 0.25], [0.55, 0.55, 0.52]];
+    let u = |shift: u32| ((key >> shift) & 0xFF) as f32 / 256.0;
+    if !matches!(wall.0.base(), Siding | Wood | Plaster | Stucco | Concrete) {
+        return (wall.1, trim);
+    }
+    let shade = mul(wall.1, 0.86 + 0.26 * u(3));
+    let tint = if u(11) < 0.5 { [0.92, 0.84, 0.7] } else { [0.7, 0.78, 0.86] };
+    let wall_c = mix(shade, mul(tint, shade[0].max(shade[1]).max(shade[2])), 0.12 + 0.1 * u(19));
+    let trim = if u(27) < 0.5 { trim } else { mul(TRIMS[(key >> 35) as usize % TRIMS.len()], (trim[0] + trim[1] + trim[2]) / 3.0 / 0.84 * 0.25 + 0.75) };
+    (wall_c, trim)
+}
+
 /// Where patch `k` of `n` goes along a face `len` long: in its own slot
 /// (patches at one depth must not overlap: they would z-fight), `want`
 /// wide or the slot less 0.1 m, placed in it by `r` (0..1). Its middle
@@ -598,6 +653,24 @@ pub(crate) fn window_grid(face: &Face, spec: &WindowSpec, y0: f32, floors: i32, 
     (slots, rows.collect())
 }
 
+/// [r41-homes] (fifth pass) The openings `hk::flat_windows` and
+/// [`flat_depth`] lay out on `face` (`spacing` apart, `floors` from `y0`
+/// every `fh`): each window's `t` and width, each storey's sill-to-head
+/// heights (frame included). For [`wall_grain`] on the walled blocks and
+/// megablock towers, so their repaint bands and panels keep off the glass.
+pub(crate) fn flat_grid(face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let usable = face.len - 0.8;
+    let count = (usable / spacing).floor() as i32;
+    if count < 1 || floors < 1 {
+        return (Vec::new(), Vec::new());
+    }
+    let step = usable / count as f32;
+    let (w, h) = ((step * 0.62).min(1.3) + 0.16, (fh * 0.45).min(1.5) + 0.16);
+    let slots = (0..count).map(|i| (-usable * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+    let rows = (0..floors).map(|k| y0 + k as f32 * fh + fh * 0.52).map(|y| (y - h * 0.5, y + h * 0.5)).collect();
+    (slots, rows)
+}
+
 /// A flat roof's covering inside its parapet (`poly` inset by `inset`) at
 /// `y`: bitumen felt, grayer and patchier with wear (the roof was the
 /// wall's own brick or concrete, which reads wrong from above). Base mesh:
@@ -607,7 +680,9 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
     if roof.len() < 3 {
         return;
     }
-    let col = mix([0.15, 0.145, 0.14], [0.34, 0.33, 0.31], 0.25 + 0.5 * c.wear);
+    // [r41-homes] (fifth pass) Near black when new, sun-grayed when old
+    // (it read as a clean light gray from a few blocks).
+    let col = mix([0.065, 0.063, 0.06], [0.27, 0.265, 0.25], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(&roof), 0)).min(1.0));
     ground(g, &c.frame, RoofFelt, &roof, y + 0.031, col);
     felt_dress(g, c, &roof, y + 0.031, col);
 }
@@ -658,7 +733,7 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
         vec![o + ax * s0 - ay * half, o + ax * s1 - ay * half, o + ax * s1 + ay * half, o + ax * s0 + ay * half]
     };
     let h = |salt: u64, k: u64| spot01(c, salt, cen, k);
-    let seam = mul(col, 0.72);
+    let seam = mul(col, 0.55);
     g.lod(Lod::Mid, |g| {
         // Patched strips first (under the seams): a roll's width, part of
         // its run, in fresh black felt or sun-silvered.
@@ -672,7 +747,7 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
             for (s0, s1) in spans(v) {
                 let len = (s1 - s0) * (0.3 + 0.6 * h(0xFE02, r as u64));
                 let a = s0 + (s1 - s0 - len) * h(0xFE03, r as u64);
-                let tone = if h(0xFE04, r as u64) < 0.55 { mul(col, 0.62) } else { mix(col, [0.6, 0.6, 0.58], 0.4) };
+                let tone = if h(0xFE04, r as u64) < 0.55 { mul(col, 0.5) } else { mix(col, [0.5, 0.5, 0.48], 0.3) };
                 ground(g, f, RoofFelt, &quad(v, a, a + len, pitch * 0.5 - 0.04), y + 0.004, tone);
             }
         }
@@ -697,18 +772,47 @@ fn felt_dress(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], y: f32, col: [f32;
             if !point_in_polygon(p, roof) {
                 continue;
             }
-            let r = (0.9 + 0.9 * h(0xFE05, k as u64)).min(distance_to_boundary(p, roof) - 0.1);
-            if r < 0.4 {
+            // [r41-homes] (fifth pass) Bigger and darker: the silt ring
+            // round the pond, the pond, the drain's dome.
+            let r = (1.4 + 1.2 * h(0xFE05, k as u64)).min(distance_to_boundary(p, roof) - 0.1);
+            if r < 0.5 {
                 continue;
             }
-            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE06, k as u64)), y + 0.012, mul(col, 0.7));
-            ground(g, f, Metal, &ngon(p.x, p.y, 0.22, 8, 0.0), y + 0.016, [0.08, 0.08, 0.08]);
-            ground(g, f, Metal, &ngon(p.x, p.y, 0.14, 8, 0.0), y + 0.02, [0.2, 0.2, 0.19]);
+            let rot = 6.0 * h(0xFE06, k as u64);
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, rot), y + 0.012, mix(mul(col, 0.9), [0.32, 0.29, 0.22], 0.35));
+            ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r * 0.72, rot + 1.3), y + 0.0135, mul(col, 0.45));
+            ground(g, f, Metal, &ngon(p.x, p.y, 0.3, 8, 0.0), y + 0.016, [0.05, 0.05, 0.05]);
+            ground(g, f, Metal, &ngon(p.x, p.y, 0.2, 8, 0.0), y + 0.02, [0.24, 0.24, 0.22]);
         }
-        for k in 0..2u64 {
+        for k in 0..3u64 {
             let p = cen + ax * (best * 0.35 * (h(0xFE07, k) - 0.5)) + ay * ((hi - lo) * 0.6 * (h(0xFE08, k) - 0.5));
-            if h(0xFE09, k) < 0.6 && point_in_polygon(p, roof) && distance_to_boundary(p, roof) > 1.6 {
-                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, 0.7 + 0.8 * h(0xFE0A, k), 6.0 * h(0xFE0B, k)), y + 0.010 + 0.001 * k as f32, mix(mul(col, 0.78), [0.42, 0.4, 0.36], 0.2));
+            if h(0xFE09, k) < 0.75 && point_in_polygon(p, roof) && distance_to_boundary(p, roof) > 1.8 {
+                let r = (1.0 + 1.1 * h(0xFE0A, k)).min(distance_to_boundary(p, roof) - 0.3);
+                ground(g, f, RoofFelt, &ragged_blob(p.x, p.y, r, 6.0 * h(0xFE0B, k)), y + 0.010 + 0.0006 * k as f32, mix(mul(col, 0.8), [0.36, 0.33, 0.26], 0.3));
+            }
+        }
+        // [r41-homes] (fifth pass) Dirt and moss along the parapet's foot,
+        // where the wind leaves grit and the water stands last: a dark
+        // strip round the edge, greener in the corners the sun misses.
+        let foot = mix(mul(col, 0.7), [0.2, 0.19, 0.12], 0.45);
+        for i in 0..n {
+            let (a, b) = (roof[i], roof[(i + 1) % n]);
+            let e = b - a;
+            if e.length() < 1.0 {
+                continue;
+            }
+            let mut inward = e.perp().normalize_or_zero();
+            if (cen - (a + b) * 0.5).dot(inward) < 0.0 {
+                inward = -inward;
+            }
+            let wd = 0.35 + 0.3 * h(0xFE0C, i as u64);
+            let strip = [a, b, b + inward * wd, a + inward * wd];
+            ground(g, f, RoofFelt, &strip, y + 0.0105 + 0.0002 * (i % 4) as f32, foot);
+            if h(0xFE0D, i as u64) < 0.35 + 0.4 * c.wear {
+                let q = a + e * (0.15 + 0.7 * h(0xFE0E, i as u64)) + inward * 0.25;
+                if point_in_polygon(q, roof) {
+                    ground(g, f, RoofFelt, &ragged_blob(q.x, q.y, 0.5 + 0.6 * h(0xFE0F, i as u64), 6.0 * h(0xFE10, i as u64)), y + 0.0145, mix(col, [0.2, 0.27, 0.12], 0.6));
+                }
             }
         }
     });

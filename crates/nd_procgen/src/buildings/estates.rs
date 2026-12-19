@@ -70,6 +70,10 @@ fn suburb_look(c: &Ctx, h: u64) -> Look {
     };
     let roof = (Shingles, mul(pick_of(&SHINGLES, 11), 1.0 - 0.15 * c.wear));
     let trim = if wall.0 == Siding && wall.1[0] > 0.8 { mul(WHITE, 0.93) } else { fade(WHITE) };
+    // [r41-homes] (fifth pass) The house's own shade of its paint, and its
+    // own trim.
+    let (wall_c, trim) = house_coat(h.rotate_left(17) ^ 0xC0A7, wall, trim);
+    let wall = (wall.0, wall_c);
     let accent = fade(pick_of(&SHUTTERS, 13));
     let muntins = match c.tier {
         Tier::Low => if u(16) < 0.7 { Muntins::None } else { Muntins::Cross },
@@ -739,7 +743,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wall = look.wall;
         let Some(h) = house(g, c, hu, cv, hw, hd, storeys, &look, true) else { continue };
         if storeys >= 2 && u(60) < 0.5 {
-            family_room(g, c, &h, &look, u(8) < 0.5);
+            family_room(g, c, &h, &look, u(8) < 0.5, hv);
         }
         let hc = poly_center(&h);
         let right = h.iter().map(|p| p.x).fold(f32::MIN, f32::max);
@@ -845,8 +849,9 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// two-storey house (`h`, its wall outline): a box against the back wall
 /// toward one side (`left`), in the house's wall, under a lean-to roof
 /// from the house's wall, its glazed doors to the garden and a window on
-/// its side. None where it would leave the lot.
-fn family_room(g: &mut Geometry, c: &Ctx, h: &[Vec2], look: &Look, left: bool) {
+/// its side. None where it would leave the lot. `key` is the house's own
+/// hash: each family room on a lot gets its own side window.
+fn family_room(g: &mut Geometry, c: &Ctx, h: &[Vec2], look: &Look, left: bool, key: u64) {
     let f = &c.frame;
     let front = c.front_face(h);
     let Some(back) = c.faces(h).into_iter().find(|x| x.out.dot(front.out) < -0.5) else { return };
@@ -878,7 +883,7 @@ fn family_room(g: &mut Geometry, c: &Ctx, h: &[Vec2], look: &Look, left: bool) {
     let sd = if left { -1.0 } else { 1.0 };
     let side = super::Face::new(back.at(t + sd * w * 0.5, 0.0), back.at(t + sd * w * 0.5, depth), back.tangent * sd);
     let side = if (side.mid() - back.at(t, depth * 0.5)).dot(side.out) < 0.0 { side.reversed() } else { side };
-    house_window(g, c, &mut nd_sim::rng_for(crate::hash::hash2_salted(c.seed, 0xFA, 0x5_0B0D), 0x5_0B0D), &side, 0.0, y0 + WINDOW_Y, 1.0, WINDOW_H, &look.gl);
+    house_window(g, c, &mut nd_sim::rng_for(crate::hash::hash2_salted(c.seed, key, 0x5_0B0D), 0x5_0B0D), &side, 0.0, y0 + WINDOW_Y, 1.0, WINDOW_H, &look.gl);
     dirt_band(g, c, &garden, look.wall.0, look.wall.1, y0, 0.0, 0.8);
 }
 

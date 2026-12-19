@@ -1104,6 +1104,9 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
             let slots: Vec<(f32, f32)> = (0..n).map(|i| (-(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
             let rows: Vec<(f32, f32)> = (0..storeys.max(1) as i32).map(|k| HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y).map(|y| (y - WINDOW_H * 0.5, y + WINDOW_H * 0.5)).collect();
             super::wall_grain(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, top, HOUSE_STOREY, grain, &slots, &rows);
+            if grain == super::Grain::Boards {
+                super::frieze_board(g, c, &face, top, look.trim);
+            }
         }
         // [r41-homes] Splashed dirt up the wall's foot and on the plinth.
         dirt_band(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, 0.0, 1.0);

@@ -111,7 +111,11 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // [r36-tex] Render is stucco, boards are painted weatherboard, tiles
     // are clay tiles and slates asphalt shingles (real texture sets).
     let (wall, wall_c) = match rng.random_range(0..10) {
-        0..=3 => (Brick, brick),
+        0..=2 => (Brick, brick),
+        // [r41-homes] (fifth pass) Fieldstone, warmer or grayer by the
+        // brick drawn (no draw of its own): a wall material that reads
+        // as stone from a few blocks.
+        3 => (Stone, mix(brick, [0.62, 0.6, 0.55], 0.78)),
         4..=6 => (Stucco, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
         7..=8 => (Siding, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
         // Pebbledash.
@@ -126,6 +130,9 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // colours drawn (no draws of its own: the layout keeps its stream).
     let h = crate::hash::hash2_salted(wall_c[0].to_bits() as u64 ^ ((door[1].to_bits() as u64) << 20), c.seed, 0x36_A0_5E);
     let roll = |shift: u32| unit(h, shift);
+    // [r41-homes] (fifth pass) The house's own shade of its paint, and on
+    // half the houses a colored trim.
+    let (wall_c, trim) = house_coat(h.rotate_left(23) ^ 0xC0A7, (wall, wall_c), trim);
     let muntins = match wall {
         Wood => if roll(0) < 0.65 { Muntins::Sash } else { Muntins::Cross },
         Brick => if roll(0) < 0.45 { Muntins::Cross } else if roll(0) < 0.75 { Muntins::Sash } else { Muntins::None },
@@ -277,6 +284,18 @@ fn home_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f3
 /// Casement windows with a cross of glazing bars, in `trim`.
 fn casement(trim: [f32; 3]) -> Glazing {
     Glazing { trim, muntins: Muntins::Cross, shutters: None, head: false, boarded: 0.0 }
+}
+
+/// [r41-homes] (fifth pass) The openings [`window_rows`] lays out on
+/// `face` (`storeys` rows from `y0`): each window's `t` and width, each
+/// row's sill-to-head heights. For [`wall_grain`].
+fn row_grid(face: &Face, storeys: u8, y0: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let n = ((face.len - 1.0) / 2.7).floor().max(0.0) as i32;
+    let step = (face.len - 1.0) / n.max(1) as f32;
+    let w = (step * 0.55).clamp(0.6, 1.3);
+    let slots = (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+    let rows = (0..storeys as i32).map(|k| y0 + k as f32 * FH + FH * 0.55).map(|y| (y - 0.625, y + 0.625)).collect();
+    (slots, rows)
 }
 
 /// Windows along a face, `storeys` rows, leaving out `skip` (a span along
@@ -441,12 +460,11 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
             // patches, render repairs and cracks off the windows' corners
             // (`window_rows`' layout).
             if let Some(grain) = house_grain(p.wall) {
-                let n = ((face.len - 1.0) / 2.7).floor().max(0.0) as i32;
-                let step = (face.len - 1.0) / n.max(1) as f32;
-                let w = (step * 0.55).clamp(0.6, 1.3);
-                let slots: Vec<(f32, f32)> = (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
-                let rows: Vec<(f32, f32)> = (0..storeys as i32).map(|k| PLINTH + k as f32 * FH + FH * 0.55).map(|y| (y - 0.625, y + 0.625)).collect();
+                let (slots, rows) = row_grid(&face, storeys, PLINTH);
                 wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &slots, &rows);
+                if grain == Grain::Boards {
+                    frieze_board(g, c, &face, top, p.trim);
+                }
             }
             dirt_band(g, c, &face, p.wall, p.wall_c, PLINTH, 0.0, 0.9);
             dirt_band(g, c, &face, Brick, mul(p.brick, 0.85), 0.0, 0.05, PLINTH - 0.01);
@@ -1708,8 +1726,17 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     // [r41-homes] (third pass) The manor's walls read as brick or render
     // from afar: patches, repairs, the fade.
     if let Some(grain) = house_grain(p.wall) {
+        // [r41-homes] (fifth pass) Round the windows: the front's own
+        // layout (the bays and the door as openings too), the other walls
+        // `window_rows`'.
+        let nf = ((front.len - 2.0) / 2.6).floor().max(0.0) as i32;
+        let mut fslots: Vec<(f32, f32)> = (0..nf).map(|i| (-(front.len - 2.0) * 0.5 + (i as f32 + 0.5) * (front.len - 2.0) / nf as f32, 1.2)).collect();
+        fslots.extend([(-bay_t, 3.2), (bay_t, 3.2), (0.0, 1.6)]);
+        let frows: Vec<(f32, f32)> = (0..storeys as i32).map(|k| k as f32 * FH + FH * 0.55 + 0.3).map(|y| (y - 0.75, y + 0.75)).collect();
         for face in c.faces(&body.poly()) {
-            wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &[], &[]);
+            let is_front = face.mid().distance(front.mid()) < 0.1;
+            let (slots, rows) = if is_front { (fslots.clone(), frows.clone()) } else { row_grid(&face, storeys, 0.3) };
+            wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &slots, &rows);
         }
     }
     // Dormers and chimneys on the main roof.
