@@ -94,35 +94,44 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // flagpoles with their flags (bare 12 m poles before) and the
     // ministry's name in lit letters (a lit strip).
     let reach = c.reach_out(&front);
+    // [r41-civic] A heavy concrete porte-cochere over the way in, on two
+    // blank piers: the ministry's front from down the avenue (a flat
+    // brutalist slab before), lit underneath. It reaches as far out as
+    // the civic setback lets it, 0.8 m short of the lot line (it was drawn
+    // only past 4.6 m, which no civic lot has: never drawn); the flags
+    // stand beside it then.
+    let reach_pc = (reach - 0.8).min(2.0);
+    let wpc = (front.len * 0.45).clamp(8.0, 15.0);
+    let porch = reach_pc >= 1.6 && front.len > 14.0;
+    let (flag_t, flag_d) = if porch { (wpc * 0.5 + 1.2 + 2.4, (reach * 0.6).min(1.8)) } else { (0.0, (reach * 0.6).min(3.0)) };
+    let gap = if porch { 2.4 } else { 3.0 };
     for k in 0..3 {
-        let p = front.at((k as f32 - 1.0) * 3.0, (reach * 0.6).min(3.0));
+        let p = front.at(flag_t + (k as f32 - 1.0) * gap, flag_d);
         if c.inside_local(p) {
             f.bx(g, Glow, p.x, 0.3, p.y, Vec3::new(0.4, 0.1, 0.4), mul(pal.lamp, 0.8));
         }
     }
-    kit::flags(g, c, &front, 0.0, (reach * 0.6).min(3.0), 3, 3.0, 12.0);
+    kit::flags(g, c, &front, flag_t, flag_d, 3, gap, 12.0);
     const DEPTS: [&str; 6] = ["MINISTRY OF ORDER", "MINISTRY OF LABOR", "MINISTRY OF HOUSING", "MINISTRY OF TRANSPORT", "MINISTRY OF PLENTY", "MINISTRY OF RECORDS"];
     let dept = DEPTS[(kit::h01(c, 0x3A1) * DEPTS.len() as f32) as usize % DEPTS.len()];
     kit::lettering(g, c, &front, 0.0, c.fh() * 1.6 + 1.0, 0.3, (front.len * 0.6).min(16.0), 0.5, dept, mul([1.2, 1.2, 1.15], 0.6), true);
     if reach > 2.0 {
         g.lod(Lod::Near, |g| bollards(g, c, &front, ((front.len / 2.5) as i32).clamp(4, 10), (reach - 0.6).min(4.2)));
     }
-    // [r41-civic] A heavy concrete porte-cochere over the way in, on two
-    // blank piers: the ministry's front from down the avenue (a flat
-    // brutalist slab before), lit underneath.
-    // Two meters deep, short of the flags and lamps (at 2.8 m or more out).
-    let reach_pc = 2.0;
-    if reach > 4.6 && front.len > 14.0 {
+    if porch {
         let concrete = mul(pal.concrete(0), 0.95);
-        let wpc = (front.len * 0.45).clamp(8.0, 15.0);
+        // The piers stand into the plinth's steps; the slab runs out from
+        // the wall's line under the first floor; the department's name in
+        // metal letters on its edge.
         for s in [-1.0f32, 1.0] {
-            front.bx(g, f, Concrete, s * (wpc * 0.5 - 0.6), 2.4, reach_pc - 0.7, Vec3::new(1.2, 4.8, 1.2), concrete);
+            front.bx(g, f, Concrete, s * (wpc * 0.5 - 0.6), 2.4, reach_pc - 0.5, Vec3::new(1.0, 4.8, 0.9), concrete);
         }
-        front.bx(g, f, Concrete, 0.0, 5.25, reach_pc * 0.5 - 0.05, Vec3::new(wpc, 0.9, reach_pc + 0.1), mul(concrete, 0.9));
+        front.bx(g, f, Concrete, 0.0, 5.25, reach_pc * 0.5 + 0.05, Vec3::new(wpc, 0.9, reach_pc + 0.1), mul(concrete, 0.9));
         front.bx(g, f, Glow, 0.0, 4.77, reach_pc * 0.5, Vec3::new(wpc * 0.7, 0.05, 0.3), mul(pal.lamp, 0.7));
         let wall = kit::Wall::new(Concrete, mul(concrete, 0.9));
-        let edge = Face::new(front.at(-wpc * 0.5, reach_pc + 0.05), front.at(wpc * 0.5, reach_pc + 0.05), front.out);
-        kit::coping_streaks(g, c, &edge, 5.7, 0.6, wall, 0x3A2);
+        let edge = Face::new(front.at(-wpc * 0.5, reach_pc + 0.1), front.at(wpc * 0.5, reach_pc + 0.1), front.out);
+        kit::coping_streaks(g, c, &edge, 5.7, 0.25, wall, 0x3A2);
+        kit::lettering(g, c, &edge, 0.0, 5.25, 0.02, (wpc - 1.0).min(dept.len() as f32 * 0.42), 0.42, dept, c.palette.bronze, false);
     }
     let fore = [front.at(-front.len * 0.5, 0.0), front.at(front.len * 0.5, 0.0), front.at(front.len * 0.5, -3.5), front.at(-front.len * 0.5, -3.5)];
     ground(g, f, Paving, &fore, 0.06, mul(pal.paving, 1.15));

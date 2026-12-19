@@ -71,10 +71,40 @@ fn draw(lot: &Lot, style: Style, lu: LandUse, floors: u8, tier: Tier, condition:
 /// A middling lot of the test street (about 30 x 40 m), where the viewer's
 /// civic buildings are drawn at their usual size.
 fn mid_lot(lu: LandUse) -> Lot {
+    nth_mid_lot(lu, 0)
+}
+
+/// The `n`-th lot of the test street nearest 1,200 m2.
+fn nth_mid_lot(lu: LandUse, n: usize) -> Lot {
     let lots = test_lots(lu);
     let mut by_area: Vec<&Lot> = lots.iter().collect();
     by_area.sort_by(|a, b| (nd_sim::geom::polygon_area(&a.polygon).abs() - 1200.0).abs().total_cmp(&(nd_sim::geom::polygon_area(&b.polygon).abs() - 1200.0).abs()));
-    by_area[0].clone()
+    by_area[n.min(by_area.len() - 1)].clone()
+}
+
+/// [r41-civic] The tiers the city draws a kind at: the park kinds each at
+/// their own (`rules.rs`: a scrub lot is a poor park, a garden a middling
+/// one, a plaza a dear one; the park's plan follows the tier), the rest at
+/// every tier.
+fn city_tiers(style: Style) -> &'static [Tier] {
+    match style {
+        Style::ScrubLot => &[Tier::Low],
+        Style::Garden => &[Tier::Mid],
+        Style::Plaza => &[Tier::High],
+        _ => &[Tier::Low, Tier::Mid, Tier::High],
+    }
+}
+
+/// [r41-civic] The lot a kind is drawn on in these tests: the park kinds
+/// each on a lot of their own (on one lot at one tier they drew the same
+/// park), the rest on the middling lot.
+fn lot_for(style: Style, lu: LandUse) -> Lot {
+    match style {
+        Style::ScrubLot => nth_mid_lot(lu, 0),
+        Style::Garden => nth_mid_lot(lu, 1),
+        Style::Plaza => nth_mid_lot(lu, 2),
+        _ => mid_lot(lu),
+    }
 }
 
 /// Not a check: the triangles of each dressed kind per band (base, mid,
@@ -84,8 +114,8 @@ fn mid_lot(lu: LandUse) -> Lot {
 #[ignore]
 fn civic_triangle_table() {
     for (style, lu) in DRESSED {
-        let lot = mid_lot(lu);
-        for tier in [Tier::Low, Tier::Mid, Tier::High] {
+        let lot = lot_for(style, lu);
+        for &tier in city_tiers(style) {
             let g = draw(&lot, style, lu, 3, tier, 0.6, 11);
             println!(
                 "TRI {:?} {:?} area {:.0} base {} mid {} near {} close {}",
@@ -106,8 +136,8 @@ fn civic_triangle_table() {
 #[test]
 fn civic_detail_is_banded_and_deterministic() {
     for (style, lu) in DRESSED {
-        let lot = mid_lot(lu);
-        for tier in [Tier::Low, Tier::Mid, Tier::High] {
+        let lot = lot_for(style, lu);
+        for &tier in city_tiers(style) {
             let g = draw(&lot, style, lu, 3, tier, 0.6, 19);
             assert!(g == draw(&lot, style, lu, 3, tier, 0.6, 19), "{style:?} {tier:?}: not the same twice");
             assert!(g.detail_triangle_count(Lod::Near) > 0, "{style:?} {tier:?}: no near detail");
@@ -124,9 +154,10 @@ fn civic_detail_is_banded_and_deterministic() {
 #[test]
 fn civic_kinds_vary_by_seed() {
     for (style, lu) in DRESSED {
-        let lot = mid_lot(lu);
-        let a = draw(&lot, style, lu, 3, Tier::Mid, 0.6, 3);
-        let b = draw(&lot, style, lu, 3, Tier::Mid, 0.6, 4);
+        let lot = lot_for(style, lu);
+        let tier = city_tiers(style)[city_tiers(style).len() / 2];
+        let a = draw(&lot, style, lu, 3, tier, 0.6, 3);
+        let b = draw(&lot, style, lu, 3, tier, 0.6, 4);
         assert!(a != b, "{style:?}: seeds 3 and 4 draw the same building");
     }
 }
@@ -137,8 +168,9 @@ fn civic_kinds_vary_by_seed() {
 fn civic_detail_adds_no_wall_clashes() {
     let mut bad = Vec::new();
     for (style, lu) in DRESSED {
-        let lot = mid_lot(lu);
-        for tier in [Tier::Low, Tier::High] {
+        let lot = lot_for(style, lu);
+        let tiers: Vec<Tier> = city_tiers(style).iter().copied().filter(|t| *t != Tier::Mid || city_tiers(style).len() == 1).collect();
+        for tier in tiers {
             let g = draw(&lot, style, lu, 3, tier, 0.5, 42);
             let mut bare = g.clone();
             bare.detail = Default::default();
@@ -150,4 +182,24 @@ fn civic_detail_adds_no_wall_clashes() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// [r41-civic] The three park kinds, each on its own lot at its own tier,
+/// are three different parks.
+#[test]
+fn park_kinds_draw_their_own_parks() {
+    let tris: Vec<usize> = [Style::ScrubLot, Style::Garden, Style::Plaza].iter().map(|&s| draw(&lot_for(s, LandUse::Park), s, LandUse::Park, 3, city_tiers(s)[0], 0.6, 11).triangle_count()).collect();
+    assert!(tris[0] != tris[1] && tris[1] != tris[2] && tris[0] != tris[2], "scrub lot, garden and plaza draw alike: {tris:?}");
+}
+
+/// [r41-civic] The ministry draws its porte-cochere on a civic lot: a slab
+/// 4.8-5.7 m up out over the front (it never showed: it wanted more room
+/// than the civic setback gives).
+#[test]
+fn ministry_draws_its_porte_cochere() {
+    let lot = mid_lot(LandUse::Civic);
+    let g = draw(&lot, Style::Ministry, LandUse::Civic, 3, Tier::Mid, 0.6, 11);
+    let m = g.get(crate::surface::Surface::Concrete);
+    let slab = m.positions.iter().filter(|p| (p[1] - 5.7).abs() < 0.002).count();
+    assert!(slab >= 4, "no porte-cochere slab top at 5.7 m");
 }
