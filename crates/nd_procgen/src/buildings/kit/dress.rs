@@ -336,19 +336,6 @@ pub(crate) fn roof_solar(g: &mut Geometry, c: &Ctx, cover_at: &dyn Fn(Vec2) -> O
     });
 }
 
-/// The openings [`windows`] lays out on `face` for `spec` (the one layout:
-/// a mirror of it): each window's place along the face and its width.
-fn window_slots(face: &Face, spec: &WindowSpec) -> Vec<(f32, f32)> {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 {
-        return Vec::new();
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    (0..count).map(|i| (-usable * 0.5 + (i as f32 + 0.5) * step, w)).collect()
-}
-
 /// How far a wall dish reaches along the wall from its post.
 const DISH_R: f32 = 0.33;
 
@@ -365,7 +352,7 @@ pub(crate) fn block_weather(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, 
     dirt_band(g, c, face, s, wall, 0.0, 0.0, 1.0);
     coping_streaks(g, c, face, s, wall, top, top * 0.45);
     let Some((spec, y0, floors, fh)) = windows else { return };
-    let slots = window_slots(face, spec);
+    let slots = super::window_grid(face, spec, 0.0, 0, 0.0).0;
     let f = &c.frame;
     for k in 0..floors {
         let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;

@@ -5,6 +5,7 @@
 
 mod domes;
 mod dress;
+mod facade;
 mod fences;
 mod house;
 mod layout;
@@ -12,6 +13,7 @@ mod props;
 mod roofs;
 pub(crate) use domes::*;
 pub(crate) use dress::*;
+pub(crate) use facade::*;
 pub(crate) use fences::*;
 pub(crate) use house::*;
 pub(crate) use layout::*;

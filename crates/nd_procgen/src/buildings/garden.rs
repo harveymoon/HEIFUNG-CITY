@@ -437,6 +437,17 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     // and, on some houses, solar panels on a slope (all by hashes).
     for poly in std::iter::once(body.poly()).chain(wing.map(|w| w.poly())) {
         for face in c.faces(&poly) {
+            // [r41-homes] (third pass) The wall's material from afar: brick
+            // patches, render repairs and cracks off the windows' corners
+            // (`window_rows`' layout).
+            if let Some(grain) = house_grain(p.wall) {
+                let n = ((face.len - 1.0) / 2.7).floor().max(0.0) as i32;
+                let step = (face.len - 1.0) / n.max(1) as f32;
+                let w = (step * 0.55).clamp(0.6, 1.3);
+                let slots: Vec<(f32, f32)> = (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+                let rows: Vec<(f32, f32)> = (0..storeys as i32).map(|k| PLINTH + k as f32 * FH + FH * 0.55).map(|y| (y - 0.625, y + 0.625)).collect();
+                wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &slots, &rows);
+            }
             dirt_band(g, c, &face, p.wall, p.wall_c, PLINTH, 0.0, 0.9);
             dirt_band(g, c, &face, Brick, mul(p.brick, 0.85), 0.0, 0.05, PLINTH - 0.01);
         }
@@ -1693,6 +1704,13 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     }
     for k in 1..4 {
         window_rows(g, c, rng, &plot.face_of(&body, k), storeys, 0.3, None, &p.gl, Some((p.wall, p.wall_c)));
+    }
+    // [r41-homes] (third pass) The manor's walls read as brick or render
+    // from afar: patches, repairs, the fade.
+    if let Some(grain) = house_grain(p.wall) {
+        for face in c.faces(&body.poly()) {
+            wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &[], &[]);
+        }
     }
     // Dormers and chimneys on the main roof.
     let nd = ((s1 - s0) / 5.0).floor().clamp(1.0, 5.0) as i32;

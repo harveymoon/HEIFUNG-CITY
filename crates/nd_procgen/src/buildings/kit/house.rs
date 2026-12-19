@@ -36,8 +36,6 @@ const LEAD: [f32; 3] = [0.30, 0.31, 0.33];
 const ROOF_T: f32 = 0.16;
 /// A fascia board's depth below the roof's edge.
 const FASCIA: f32 = 0.2;
-/// Glazing bars, just proud of the panes (see `crate::depth`).
-const BAR_D: f32 = 0.064;
 /// Shutters stand between the frame (0.03) and the pane (0.05).
 const SHUTTER_D: f32 = 0.0415;
 
@@ -449,45 +447,29 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
     let f = &c.frame;
     face.window_frame(g, c, t, y, w, h, 0.14, gl.trim);
     let (hw, hh) = (w * 0.5, h * 0.5);
+    // [r41-homes] (third pass) The window set into its casing reads from a
+    // few blocks: the reveal (deeper, 12 cm), the frame, the glazing bars
+    // and the head's shadow on the glass are mid detail now (they were
+    // near). A share of the sashes are later replacements (white plastic or
+    // bronze, one pane), more on a worn street.
+    let (frame, bars) = super::replaced_frame(c, face, t, y, 0.06 + 0.3 * c.wear, gl.trim, gl.muntins);
     g.lod(Lod::Mid, |g| {
         // The sill: a board 15 cm proud with its nose, under the surround.
         face.bx(g, f, Concrete, t, y - hh - 0.115, 0.083, Vec3::new(w + 0.26, 0.055, 0.146), mul(gl.trim, 0.93));
         if gl.head {
-            face.bx(g, f, TRIM_S, t, y + hh + 0.15, 0.057, Vec3::new(w + 0.3, 0.09, 0.094), gl.trim);
+            face.bx(g, f, TRIM_S, t, y + hh + 0.15, 0.077, Vec3::new(w + 0.3, 0.09, 0.134), gl.trim);
         }
         if let Some(sc) = gl.shutters {
             for s in [-1.0f32, 1.0] {
                 face.decal(g, f, TRIM_S, t + s * (hw + 0.12 + hw * 0.28), y, SHUTTER_D, hw * 0.56, h + 0.08, sc);
             }
         }
+        face.reveal(g, c, t, y, w, h, 0.075, HOUSE_SET_IN, gl.trim);
+        if !boarded {
+            super::glass_dress(g, c, face, t, y, w, h, frame, bars);
+        }
     });
     g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.075, REVEAL, gl.trim);
-        let bar = |g: &mut Geometry, dt: f32, dy: f32, bw: f32, bh: f32| face.decal(g, f, Matte, t + dt, y + dy, BAR_D, bw, bh, gl.trim);
-        match gl.muntins {
-            _ if boarded => {}
-            Muntins::None => {}
-            Muntins::Cross => {
-                bar(g, 0.0, 0.0, 0.05, h);
-                face.decal(g, f, Matte, t, y + h * 0.12, BAR_D + 0.004, w, 0.05, gl.trim);
-            }
-            Muntins::Sash => {
-                // The meeting rail, then three by two lights in each sash.
-                face.decal(g, f, Matte, t, y, BAR_D + 0.004, w, 0.07, gl.trim);
-                for k in [-1.0f32, 1.0] {
-                    bar(g, k * w / 6.0, 0.0, 0.035, h);
-                }
-                for k in [-1.0f32, 1.0] {
-                    face.decal(g, f, Matte, t, y + k * hh * 0.5, BAR_D + 0.004, w, 0.035, gl.trim);
-                }
-            }
-            Muntins::Upper => {
-                face.decal(g, f, Matte, t, y + h * 0.08, BAR_D + 0.004, w, 0.06, gl.trim);
-                for k in [-1.0f32, 1.0] {
-                    face.decal(g, f, Matte, t + k * w / 6.0, y + h * 0.08 + (hh - h * 0.08) * 0.5, BAR_D, 0.035, hh - h * 0.08, gl.trim);
-                }
-            }
-        }
         if let Some(sc) = gl.shutters {
             // Louvre bands on each shutter.
             for s in [-1.0f32, 1.0] {
@@ -500,6 +482,20 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
         }
     });
 }
+
+/// [r41-homes] The grain a house wall of `s` shows ([`super::wall_grain`]):
+/// brick and render; boards and stone carry their own in the texture.
+pub(crate) fn house_grain(s: Surface) -> Option<super::Grain> {
+    match s.base() {
+        Brick => Some(super::Grain::Brick),
+        Plaster | Stucco => Some(super::Grain::Render),
+        _ => None,
+    }
+}
+
+/// [r41-homes] How far a house window's casing stands proud of its wall
+/// (the glass at `depth::PANE`): 12 cm of reveal round the glass.
+const HOUSE_SET_IN: f32 = 0.123;
 
 /// A front door.
 #[derive(Clone, Copy, Debug)]
@@ -1097,6 +1093,13 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
                 // [r41-homes] Rain off the sill streaks the wall under it.
                 sill_streak(g, c, &face, look.wall.0, look.wall.1, t, y - WINDOW_H * 0.5 - 0.143, w);
             }
+        }
+        // [r41-homes] (third pass) The wall's material, readable from a few
+        // blocks: brick patches, render repairs and cracks.
+        if let Some(grain) = house_grain(look.wall.0) {
+            let slots: Vec<(f32, f32)> = (0..n).map(|i| (-(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+            let rows: Vec<(f32, f32)> = (0..storeys.max(1) as i32).map(|k| HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y).map(|y| (y - WINDOW_H * 0.5, y + WINDOW_H * 0.5)).collect();
+            super::wall_grain(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, top, HOUSE_STOREY, grain, &slots, &rows);
         }
         // [r41-homes] Splashed dirt up the wall's foot and on the plinth.
         dirt_band(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, 0.0, 1.0);
