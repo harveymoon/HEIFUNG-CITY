@@ -508,7 +508,10 @@ fn freight_both_ways_stand_on_the_yards_loading_track() {
         tick(&mut w, 1);
         for (id, t) in &w.rail.trains {
             if t.dwelling_at() == Some(yard) {
-                stood_at.insert(id, (t.head() - line_mid).dot(l.out()));
+                // (The middle of the train: its ends may stand where the
+                // loading track starts to curve back, still clear.)
+                let mid = rail::point_along(&t.poly, t.s - t.length() * 0.5).0;
+                stood_at.insert(id, (mid - line_mid).dot(l.out()));
             }
             if t.kind == TrainKind::Passenger && t.held {
                 held_passenger += 1;

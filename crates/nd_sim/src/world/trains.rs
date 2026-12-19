@@ -732,7 +732,7 @@ impl World {
         // also holds the loading track: not granted while another train
         // stands there (one train each way calling at the same yard).
         for (inner_lo, inner_hi, _) in &line.yards {
-            if let Some(sh) = shunts.iter_mut().find(|sh| ((sh.to - inner_lo).abs() < 1.0 || (sh.from <= *inner_lo && sh.to >= *inner_lo))) {
+            if let Some(sh) = shunts.iter_mut().find(|sh| (sh.to - inner_lo).abs() < 1.0 || (sh.from <= *inner_lo && sh.to >= *inner_lo)) {
                 let more = rail::sub_path(&poly, sh.to, *inner_hi);
                 sh.track.extend(more.into_iter().skip(1));
             }
