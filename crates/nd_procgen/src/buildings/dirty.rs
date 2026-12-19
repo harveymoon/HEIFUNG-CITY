@@ -612,8 +612,19 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let lu = |s: u32| ((lk >> s) & 0xFFFF) as f32 / 65_536.0;
     // Cell houses along the front half.
     let wall = mix(pick(rng, &pal.panel), [0.55, 0.58, 0.5], 0.4);
-    let want = R::new(area.u0 + 2.0, area.u0 + area.w() * (0.42 + 0.13 * lu(0)), area.v0 + 4.0, area.v0 + area.d() * (0.38 + 0.07 * lu(8)));
-    let h = [6.0, 7.5, 9.0][t];
+    // [r41-districts fix pass] Wider: on about half the works the cell
+    // house stands at the other end of the front and the settling pond
+    // swaps with it (the control room and the scrubber go with the
+    // house); the house's height and the tank farm's rows, count, size,
+    // height and paint differ clearly from works to works.
+    let mirrored = (lk >> 4) & 1 == 1;
+    let hall_w = area.w() * (0.3 + 0.25 * lu(0));
+    let want = if mirrored {
+        R::new(area.u1 - 2.0 - hall_w, area.u1 - 2.0, area.v0 + 4.0, area.v0 + area.d() * (0.36 + 0.09 * lu(8)))
+    } else {
+        R::new(area.u0 + 2.0, area.u0 + 2.0 + hall_w, area.v0 + 4.0, area.v0 + area.d() * (0.36 + 0.09 * lu(8)))
+    };
+    let h = [6.0, 7.5, 9.0][t] * (0.8 + 0.5 * lu(60));
     if let Some(r) = fit(c, want, 6.0) {
         block(g, c, WornPanel, &r, 0.0, h, wall);
         let mon = R::new(r.u0 + 1.0, r.u1 - 1.0, r.c().y - 1.0, r.c().y + 1.0);
@@ -650,7 +661,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
         });
-        let cr = R::new(r.u1 - 0.2, r.u1 + 5.0, r.v0 + 0.5, r.v0 + 4.5);
+        let cr = if mirrored { R::new(r.u0 - 5.0, r.u0 + 0.2, r.v0 + 0.5, r.v0 + 4.5) } else { R::new(r.u1 - 0.2, r.u1 + 5.0, r.v0 + 0.5, r.v0 + 4.5) };
         if poly_inside(c, &cr.poly()) {
             block(g, c, Concrete, &cr, 0.0, 3.6, mix(pal.concrete(0), [0.8, 0.8, 0.74], 0.3));
             ground(g, f, RoofFelt, &cr.inset(0.15).poly(), 3.62, mul(SOOT, 2.0));
@@ -666,7 +677,9 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.lod(Lod::Mid, |g| chiller(g, c, cr.c(), 3.62, 1.6, 1.0, 0.0, [0.7, 0.72, 0.7]));
         }
         let cr_r = 0.9 + 0.35 * lu(16);
-        let sc = Vec2::new(r.u0 - 1.1 - cr_r, r.v0 + r.d() * (0.3 + 0.4 * lu(24)));
+        // The scrubber at the house's outer end; mirrored, past the
+        // control room at its inner end.
+        let sc = if mirrored { Vec2::new(cr.u0 - 1.1 - cr_r, r.v0 + r.d() * (0.3 + 0.4 * lu(24))) } else { Vec2::new(r.u0 - 1.1 - cr_r, r.v0 + r.d() * (0.3 + 0.4 * lu(24))) };
         if c.inside_local(sc) && distance_to_boundary(sc, &c.lot_poly) > cr_r + 0.9 {
             let sw = f.to_world(sc.x, sc.y);
             let sh = h + 5.0 + 4.0 * lu(32);
@@ -683,8 +696,13 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Tanks in rows behind, banded yellow and black.
     let (lo, _) = bounds(&offset_poly(&lot, 3.0));
-    let rows = if t > 0 && lk >> 40 & 3 == 0 { 1 } else { [1, 2, 2][t] };
-    let (kmax, step, r0) = (3 + (lk >> 44) as usize % 3, 5.6 + 1.6 * lu(48), 1.8 + 0.3 * lu(52));
+    let rows = 1 + (lk >> 40 & 1) as usize;
+    let (kmax, step, r0) = (2 + (lk >> 44) as usize % 5, 5.0 + 2.4 * lu(48), 1.4 + 0.9 * lu(52));
+    // The tanks' paint and height: white, silver, a dark green, an oxide
+    // red, a pale blue or black; squat or tall.
+    const TANK_PAINT: [[f32; 3]; 6] = [[0.85, 0.85, 0.8], [0.62, 0.64, 0.64], [0.2, 0.32, 0.24], [0.46, 0.2, 0.14], [0.52, 0.66, 0.74], [0.14, 0.14, 0.15]];
+    let tank_col = mix(pal.steel, TANK_PAINT[(lk >> 36) as usize % TANK_PAINT.len()], 0.75);
+    let tank_h = 3.2 + 5.0 * lu(20);
     // [r41-districts] Where each row's bund may run across the lot: clear
     // of the pipe rack's portals in front of the first row, of the next
     // row's tanks (at most 2.4 m round) behind it and of the bund before
@@ -701,8 +719,8 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let p = Vec2::new(u, v);
             let r = (r0 + 0.4 * ((k + row) % 2) as f32).min(step * 0.5 - 0.6).min(2.4);
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > r + 1.0 {
-                let th = 4.5 + ((k * 3 + row + (lk >> 56) as usize) % 4) as f32;
-                tank_vertical(g, f, p, r, 0.0, th, Metal, mix(pal.steel, [0.85, 0.85, 0.8], 0.4));
+                let th = tank_h + ((k * 3 + row + (lk >> 56) as usize) % 4) as f32 * 0.6;
+                tank_vertical(g, f, p, r, 0.0, th, Metal, tank_col);
                 let w = f.to_world(p.x, p.y);
                 g.part(Matte).cylinder(w, r * 1.02, r * 1.02, th * 0.55, th * 0.55 + 0.5, 14, rgba([0.95, 0.75, 0.05]));
                 // A rust bleed from the valve.
@@ -784,7 +802,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         caged_ladder(g, Vec3::new(w.x, 0.0, w.y) + out * 0.93, Vec3::new(w.x, sh * 0.7, w.y) + out * 0.93, out, mul(pal.steel, 0.6));
     }
     // The settling pond: a lurid green-yellow with a dark rim.
-    let pond_want = R::new(area.u0 + area.w() * 0.66, area.u1 - 2.0, area.v0 + 4.0, area.v0 + area.d() * 0.55);
+    let pond_want = if mirrored { R::new(area.u0 + 2.0, area.u0 + area.w() * 0.34, area.v0 + 4.0, rack_v - 1.8) } else { R::new(area.u0 + area.w() * 0.66, area.u1 - 2.0, area.v0 + 4.0, area.v0 + area.d() * 0.55) };
     if let Some(l) = fit(c, pond_want, 5.0) {
         let pond = ngon(l.c().x, l.c().y, 1.0, 9, 0.2).into_iter().map(|q| l.c() + (q - l.c()) * Vec2::new(l.w() * 0.45, l.d() * 0.42)).collect::<Vec<_>>();
         extrude(g, f, Concrete, &scale_poly(&pond, 1.1), 0.0, 0.6, mix(pal.concrete(0), SOOT, 0.4));
