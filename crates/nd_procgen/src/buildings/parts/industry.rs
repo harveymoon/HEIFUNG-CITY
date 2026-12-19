@@ -247,16 +247,28 @@ pub fn cladding(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f32, s: Sur
         };
         face.decal(g, f, s, t, y0 + sh * 0.5, 0.0072 + 0.0011 * i as f32, sw, sh, col);
     }
-    g.lod(Lod::Near, |g| {
-        let laps = ((face.len / 1.05) as i32).min(90);
-        for i in 1..laps {
+    // [r41-industry] Every fourth lap is a sheet end, darker and wider,
+    // and the sheeting rails' fixing lines: both read from a few blocks
+    // (Mid); the laps between them only close up (Near).
+    let laps = ((face.len / 1.05) as i32).min(90);
+    g.lod(Lod::Mid, |g| {
+        for i in (4..laps).step_by(4) {
             let t = -face.len * 0.5 + face.len * i as f32 / laps as f32;
-            face.decal(g, f, s, t, y0 + h * 0.5, 0.0047, 0.035, h, mul(color, 0.72));
+            face.decal(g, f, s, t, y0 + h * 0.5, 0.0043, 0.06, h, mul(color, 0.6));
         }
         let rails = ((h / 1.8) as i32).clamp(1, 8);
         for i in 1..=rails {
             let y = y0 + h * i as f32 / (rails as f32 + 1.0);
-            face.decal(g, f, s, 0.0, y, 0.0039, face.len, 0.03, mul(color, 0.8));
+            face.decal(g, f, s, 0.0, y, 0.0039, face.len, 0.04, mul(color, 0.76));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        for i in 1..laps {
+            if i % 4 == 0 {
+                continue;
+            }
+            let t = -face.len * 0.5 + face.len * i as f32 / laps as f32;
+            face.decal(g, f, s, t, y0 + h * 0.5, 0.0047, 0.035, h, mul(color, 0.72));
         }
     });
 }
@@ -744,4 +756,81 @@ pub fn tank_dress_runs(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Su
         let head = mix(c.palette.rust_stain, mul(color, 0.55), if s == Rust { 0.5 } else { 0.2 });
         super::plant::streak_decal(g.part(s), center, along, 0.22 + 0.25 * h01(c, salt, k + 40 + i as u64), len, dw, head, color);
     }
+}
+
+/// [r41-industry] A cluster of `n` 200-liter drums at lot-local `p` (oil,
+/// solvent, waste), each a hashed paint with a rusty rim, one in four on
+/// its side (Near: they are street grain).
+pub fn drums(g: &mut Geometry, c: &Ctx, p: Vec2, n: i32, salt: u64) {
+    const PAINT: [[f32; 3]; 5] = [[0.12, 0.22, 0.45], [0.55, 0.1, 0.08], [0.1, 0.3, 0.14], [0.6, 0.45, 0.08], [0.18, 0.18, 0.2]];
+    let f = &c.frame;
+    g.lod(Lod::Near, |g| {
+        for i in 0..n.min(8) {
+            let a = i as f32 * 2.4;
+            let q = p + Vec2::new(a.cos(), a.sin()) * if i == 0 { 0.0 } else { 0.62 };
+            if !c.inside_local(q) {
+                continue;
+            }
+            let col = mix(PAINT[((h01(c, salt, i as u64) * 5.0) as usize).min(4)], c.palette.rust, 0.25 * c.wear);
+            let w = f.to_world(q.x, q.y);
+            if h01(c, salt, 20 + i as u64) < 0.25 && i > 0 {
+                g.part(Metal).boxed(Vec3::new(w.x, 0.3, w.y), Vec3::new(0.88, 0.58, 0.58), f.yaw() + a, rgba(col));
+            } else {
+                g.part(Metal).cylinder_capped(w, 0.29, 0.29, 0.0, 0.88, 10, false, true, rgba(col));
+                g.part(Rust).cylinder(w, 0.3, 0.3, 0.84, 0.9, 10, rgba(mul(c.palette.rust, 0.8)));
+            }
+        }
+    });
+}
+
+/// [r41-industry] An eaves gutter along `face` at height `y` (the roof
+/// edge), a downpipe at each end to the ground with a shoe (Mid), the
+/// brackets (Near). The gutter stands just off the wall.
+pub fn eaves_gutter(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, color: [f32; 3]) {
+    if face.len < 2.0 || y < 1.5 || c.reach_out(face) < 0.15 {
+        return;
+    }
+    let f = &c.frame;
+    g.lod(Lod::Mid, |g| {
+        face.bx(g, f, Metal, 0.0, y - 0.07, 0.11, Vec3::new(face.len, 0.13, 0.15), color);
+        for s in [-1.0f32, 1.0] {
+            let t = s * (face.len * 0.5 - 0.25);
+            face.bx(g, f, Metal, t, (y - 0.1) * 0.5, 0.09, Vec3::new(0.09, y - 0.1, 0.09), color);
+            face.bx(g, f, Metal, t, 0.12, 0.17, Vec3::new(0.11, 0.1, 0.2), color);
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let n = ((face.len / 1.2) as i32).min(40);
+        for i in 0..=n {
+            let t = -face.len * 0.5 + face.len * i as f32 / n.max(1) as f32;
+            face.bx(g, f, Matte, t, y - 0.16, 0.06, Vec3::new(0.03, 0.03, 0.12), CHARCOAL);
+        }
+    });
+}
+
+/// [r41-industry] A power transformer at lot-local `p` (the long side
+/// along u): its tank and bushing post (base), the radiator banks down one
+/// side and the conservator drum on top (Mid), porcelain sheds up the
+/// bushing and an oil stain under it (Near / base). `color` is the paint.
+pub fn transformer(g: &mut Geometry, c: &Ctx, p: Vec2, color: [f32; 3], salt: u64) {
+    let f = &c.frame;
+    f.bx(g, Metal, p.x, 1.2, p.y, Vec3::new(1.6, 2.4, 1.2), color);
+    f.bx(g, Matte, p.x, 3.3, p.y, Vec3::new(0.15, 1.8, 0.15), [0.45, 0.45, 0.42]);
+    oil_stain(g, c, p + Vec2::new(0.0, -0.9), 0.8, 0.07 + 0.0013 * (salt % 3) as f32, salt);
+    g.lod(Lod::Mid, |g| {
+        for i in 0..5 {
+            f.bx(g, Metal, p.x - 0.6 + i as f32 * 0.3, 1.2, p.y + 0.82, Vec3::new(0.06, 1.9, 0.45), mul(color, 0.9));
+        }
+        let a = f.to_world(p.x - 0.75, p.y - 0.2);
+        let b = f.to_world(p.x + 0.05, p.y - 0.2);
+        g.part(Metal).tube(Vec3::new(a.x, 2.75, a.y), Vec3::new(b.x, 2.75, b.y), 0.26, 10, rgba(color));
+        f.bx(g, Metal, p.x - 0.35, 2.5, p.y - 0.2, Vec3::new(0.08, 0.25, 0.08), mul(color, 0.8));
+    });
+    g.lod(Lod::Near, |g| {
+        let w = f.to_world(p.x, p.y);
+        for i in 0..5 {
+            let y = 2.65 + i as f32 * 0.3;
+            g.part(Matte).cylinder_capped(w, 0.2, 0.2, y, y + 0.06, 8, true, true, rgba([0.52, 0.32, 0.2]));
+        }
+    });
 }

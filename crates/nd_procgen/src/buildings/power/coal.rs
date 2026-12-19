@@ -488,35 +488,10 @@ fn transformer_yard(g: &mut Geometry, c: &Ctx, lay: &CoalLayout) {
         let pen = rect(ty.x, ty.y, 5.0, 4.0);
         ground(g, f, Dirt, &pen, 0.05, pal.gravel);
         fence_poly(g, c, &pen, 2.0, None, true);
-        for k in 0..3 {
+        for k in 0..3u64 {
             let p = ty + Vec2::new((k as f32 - 1.0) * 3.0, 0.0);
-            f.bx(g, Metal, p.x, 1.2, p.y, Vec3::new(1.6, 2.4, 1.2), mul(pal.metal_paint(1), 0.5));
-            f.bx(g, Matte, p.x, 3.3, p.y, Vec3::new(0.15, 1.8, 0.15), [0.45, 0.45, 0.42]);
+            transformer(g, c, p, mul(pal.metal_paint(1), 0.5), 221 + k);
         }
         f.bx(g, Matte, ty.x, 4.3, ty.y, Vec3::new(8.0, 0.08, 0.08), [0.4, 0.4, 0.4]);
-        // [r41-industry] Radiator banks on each transformer, the porcelain
-        // sheds up the bushings, the oil pit gravel's stains.
-        g.lod(crate::surface::Lod::Mid, |g| {
-            for k in 0..3 {
-                let p = ty + Vec2::new((k as f32 - 1.0) * 3.0, 0.0);
-                for i in 0..5 {
-                    f.bx(g, Metal, p.x - 0.6 + i as f32 * 0.3, 1.2, p.y + 0.82, Vec3::new(0.06, 1.9, 0.45), mul(pal.metal_paint(1), 0.45));
-                }
-            }
-        });
-        g.lod(crate::surface::Lod::Near, |g| {
-            for k in 0..3 {
-                let p = ty + Vec2::new((k as f32 - 1.0) * 3.0, 0.0);
-                let w = f.to_world(p.x, p.y);
-                for i in 0..5 {
-                    let y = 2.65 + i as f32 * 0.3;
-                    g.part(Matte).cylinder_capped(w, 0.2, 0.2, y, y + 0.06, 8, true, true, rgba([0.52, 0.32, 0.2]));
-                }
-            }
-        });
-        for k in 0..3u64 {
-            let p = ty + Vec2::new((k as f32 - 1.0) * 3.0, -0.9);
-            oil_stain(g, c, p, 0.8, 0.07 + 0.0013 * k as f32, 221 + k);
-        }
     }
 }
