@@ -107,6 +107,14 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
     if let Some([fa, fb]) = link.far_line() {
         far_platform(g, pal, rng, link, [fa, fb], out, along);
     }
+    // [r41-rail] (review) With no room across the line for one: the
+    // crossovers either side of the station that bring trains from the far
+    // track to this platform and back (`RailLink::crossovers`).
+    if let Some((_, _, xs)) = link.crossovers() {
+        for x in xs {
+            crate::buildings::parts::railway_rails(g, pal, &x);
+        }
+    }
     // Path from the hall to the platform, ramped up. It leaves the lot at
     // the lot's point nearest the platform, not in a straight line that
     // might cut across a neighbour.

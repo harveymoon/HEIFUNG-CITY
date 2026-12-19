@@ -105,6 +105,11 @@ pub struct Turn {
     /// short of a reserved shunt; a train never starts one it has not got.
     #[serde(default)]
     pub reserved: Option<u8>,
+    /// [r41-rail] Its branch is double track all along: a train each way
+    /// keeps to its own track in and out of it, so only trains the same
+    /// way hold it one at a time (`Rail::branch_busy_for`).
+    #[serde(default)]
+    pub double_branch: bool,
 }
 
 /// [r23-trains] A shunt past a switch: the train runs on along the line it

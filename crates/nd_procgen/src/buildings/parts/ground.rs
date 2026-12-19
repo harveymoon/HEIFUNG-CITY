@@ -106,20 +106,12 @@ pub fn railway_track(g: &mut Geometry, pal: &Palette, pts: &[Vec2], ballast_w: f
     }
     g.part(Dirt).path_strip(pts, 0.0, ballast_w, 0.04, rgba(mul(pal.gravel, 0.85)));
     g.part(Dirt).path_strip(pts, 0.0, BALLAST_TOP, 0.1, rgba(pal.gravel));
-    let len = crate::mesh::path_length(pts);
-    let mut s = SLEEPER.2 * 0.5;
-    while s < len {
-        let (p, d) = crate::mesh::point_along(pts, s);
-        g.part(Wood).boxed(Vec3::new(p.x, 0.17, p.y), Vec3::new(SLEEPER.1, 0.14, SLEEPER.0), d.y.atan2(d.x), rgba(mul(pal.wood, 0.55)));
-        s += SLEEPER.2;
-    }
-    for side in [-1.0f32, 1.0] {
-        g.part(Metal).path_box(pts, side * RAIL_OFFSET, RAIL_HEAD, 0.24, 0.38, rgba(mul(pal.steel, 0.75)));
-    }
+    railway_rails(g, pal, pts);
 }
 
-/// [r41-rail] Sleepers and rails without ballast: a crossover between the
-/// two tracks of a double line, laid on the line's own bed.
+/// [r41-rail] Sleepers and rails without ballast: every track's (on its
+/// bed in `railway_track`), and a crossover between the two tracks of a
+/// double line, laid on the line's own bed.
 pub fn railway_rails(g: &mut Geometry, pal: &Palette, pts: &[Vec2]) {
     if pts.len() < 2 {
         return;

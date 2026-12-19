@@ -168,10 +168,16 @@ fn freight_boxes_come_off_at_their_yard_and_exports_go_on() {
 /// [r23-trains] A town with a freight yard at the dead end of a branch off
 /// the trunk: the branch leaves the trunk heading east (`east`) or west.
 pub(super) fn spur_yard_town(east: bool) -> (World, BuildingId) {
+    spur_yard_town_tracks(east, 1)
+}
+
+/// [r41-rail] The same with the spur laid with `tracks` tracks (the Road
+/// tool lays double track by default).
+pub(super) fn spur_yard_town_tracks(east: bool, tracks: u8) -> (World, BuildingId) {
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 1_000_000.0;
     let sx = if east { -300.0 } else { 300.0 };
-    w.add_rail(&[Vec2::new(sx, TRUNK_Y), Vec2::new(0.0, TRUNK_Y + 160.0), Vec2::new(0.0, TRUNK_Y + 520.0)]);
+    w.add_rail_tracks(&[Vec2::new(sx, TRUNK_Y), Vec2::new(0.0, TRUNK_Y + 160.0), Vec2::new(0.0, TRUNK_Y + 520.0)], tracks);
     w.add_road(&[Vec2::new(120.0, TRUNK_Y + 120.0), Vec2::new(120.0, TRUNK_Y + 700.0)], 1, 1);
     let yard = w.place_rail_facility(RailFacility::FreightYard, Vec2::new(36.0, TRUNK_Y + 400.0)).expect("a yard by the branch");
     let end = w.facilities.values().find(|f| f.building == Some(yard)).unwrap().road_line()[1];
@@ -264,7 +270,9 @@ fn a_freight_train_reverses_at_a_dead_end_yard_and_never_runs_through_itself() {
         assert_eq!(t0.turn.folds.len(), 2, "east {east}: reverses at the yard and once past the switch: folds {:?}", t0.turn.folds);
         // [r41-rail] Its shunt onto the trunk, and on the double main line
         // the crossovers it holds alone (`Shunt` claims).
-        assert!(!t0.turn.shunts.is_empty(), "east {east}: a shunt onto the trunk: folds {:?}", t0.turn.folds);
+        // [r41-rail] With the spur facing west, a second claim of its own
+        // where it comes back onto the double line.
+        assert_eq!(t0.turn.shunts.len(), if east { 1 } else { 2 }, "east {east}: one shunt onto the trunk (with its crossover): {:?} folds {:?}", t0.turn.shunts, t0.turn.folds);
         let mut called = false;
         let mut propelled = 0;
         let mut last = None;
@@ -416,7 +424,10 @@ fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
 #[test]
 fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
     for east in [true, false] {
-        let (mut w, yard) = spur_yard_town(east);
+        // [r41-rail] (review) The busy spur is double track (the Road
+        // tool's default): with trains both ways a single-track spur this
+        // busy kept a train an hour at its switch (todo: passing loops).
+        let (mut w, yard) = spur_yard_town_tracks(east, 2);
         let station = trunk_station(&mut w);
         // And a halt on the branch: passenger trains share it with the
         // freight trains (out of the branch onto a shunt's track).
@@ -424,6 +435,7 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
         let mut stood: std::collections::HashMap<crate::rail::TrainId, u32> = Default::default();
         let (mut freights, mut passengers, mut left) = (0u32, 0u32, 0usize);
         let mut seen: Vec<crate::rail::TrainId> = Vec::new();
+        let mut log: std::collections::VecDeque<String> = Default::default();
         for minute in 0..2 * 1440 {
             if w.rail.trains.len() < rail::MAX_TRAINS {
                 if minute % 110 == 0 {
@@ -452,6 +464,11 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                     }
                 }
             }
+            let line: Vec<String> = w.rail.trains.iter().filter(|(_, t)| t.branch.is_some()).map(|(i, t)| format!("{i:?}{}{} s{:.0} {:?} cb{} r{:?} n{:?}", if t.kind == TrainKind::Freight { "F" } else { "P" }, if t.westbound { "w" } else { "e" }, t.s, w.rail.state(i), t.claims_branch() as u8, t.turn.reserved, t.next_shunt())).collect();
+            log.push_back(format!("{minute}: {}", line.join(" | ")));
+            if log.len() > 70 {
+                log.pop_front();
+            }
             for (id, t) in &w.rail.trains {
                 if let Some(pair) = through_itself(t) {
                     panic!("east {east}: train {id:?} runs through itself {pair:?} at minute {minute}");
@@ -459,13 +476,15 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                 if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 {
                     *stood.entry(id).or_insert(0) += 1;
                     let n = stood[&id];
-                    // [r41-rail] The timetable's trains now come both
-                    // ways, to the spur's halt too: on its one track a
-                    // train may queue at the switch behind a freight in
-                    // the yard and a train the other way (filed in
-                    // todo.md: a passing loop on such a spur; a train
-                    // stood 91 min in the last run, so the limit is 2 h).
-                    assert!(n <= 120, "east {east}: {:?} train {id:?} stood two hours away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), format!("{}\nstood (minutes): {stood:?}", dump_trains(&w)));
+                    // [r41-rail] The timetable's trains come both ways now,
+                    // to the spur's halt too. A freight train's visit to the
+                    // dead-end yard holds the spur for its way about an hour
+                    // (4 traffic seconds a tick: in, the call, the reversals
+                    // and the junction claims), so a train the same way that
+                    // comes just after it waits that long: 61 min at most
+                    // here (todo: passing loops). It was 91 min on the
+                    // single spur.
+                    assert!(n <= 75, "east {east}: {:?} train {id:?} stood 75 min away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), format!("{}\nstood (minutes): {stood:?}\n{}", dump_trains(&w), log.iter().cloned().collect::<Vec<_>>().join("\n")));
                 } else {
                     stood.remove(&id);
                 }

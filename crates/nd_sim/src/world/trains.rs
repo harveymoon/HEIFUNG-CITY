@@ -554,6 +554,12 @@ impl World {
         self.on_trunk(p) || self.roads.nearest_rail(p).is_some_and(|(sid, _, q)| q.distance(p) < 1.0 && self.roads.segment(sid).tracks() == 2)
     }
 
+    /// [r41-rail] Whether route `centre` runs over a single-track stretch
+    /// of the main line (the trunk laid or relaid with one track).
+    pub(super) fn single_main_line_on(&self, centre: &[Vec2]) -> bool {
+        centre.windows(2).any(|w| w[0].distance(w[1]) > 1.0 && self.on_trunk((w[0] + w[1]) * 0.5) && !rail::leg_is_double(&self.roads, w[0], w[1]))
+    }
+
     /// [r41-rail] The way through town west to east: from the line's
     /// westernmost end to its easternmost. A train's own track on a double
     /// line is the right of this way (eastbound) or the left.
@@ -566,6 +572,21 @@ impl World {
             (Some(w), Some(e)) => (e - w).try_normalize().unwrap_or(Vec2::X),
             _ => Vec2::X,
         }
+    }
+
+    /// [r41-rail] (review) The stretches of a route along a double line
+    /// where a train calling at `stops` takes the station's side: a
+    /// station with one platform (`RailLink::crossovers`). A train already
+    /// on that track runs on as it was; one from the far track crosses
+    /// over, holding the crossovers and the near track alone (a claim).
+    pub(super) fn near_tracks(&self, centre: &[Vec2], stops: &[(BuildingId, f32)]) -> Vec<rail::NearTrack> {
+        let mut out = Vec::new();
+        for &(b, s) in stops {
+            let Some(l) = self.buildings.get(b).and_then(|x| x.rail.as_ref()) else { continue };
+            let Some((_, reach, _)) = l.crossovers() else { continue };
+            out.push(rail::NearTrack { from: s - reach, to: s + reach, toward: (l.platform[0] + l.platform[1]) * 0.5 });
+        }
+        out
     }
 
     /// An eastbound train (the tests' way in).
@@ -606,10 +627,31 @@ impl World {
             self.rail.stats.routes_refused += 1;
             return false;
         }
+        // [r41-rail] (review) A westbound train runs only where the main
+        // line is double all along its way: on a single stretch of it a
+        // train each way would meet head on and both stand for good (no
+        // claim covers plain line). Eastbound trains still run there, as
+        // they did on the one track; single track with trains both ways is
+        // for branches, which a train holds alone (`branch_busy_for`).
+        if westbound && self.single_main_line_on(&centre) {
+            return false;
+        }
         // Where the route leaves the trunk and where it is back on it.
         // The hold point is the last trunk point before the track leaves
         // the trunk (the switch); the branch is clear again once the train
         // is back on a trunk point.
+        // [r41-rail] (review) Double track off the main line that this
+        // route runs twice, in and back out (a double spur to a dead-end
+        // yard, the tool's default), is a branch too: a train comes back
+        // out on the track it went in on, so another must not be on it.
+        let mut visits: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+        for (i, p) in centre.iter().enumerate() {
+            if !shunt_pts.contains(&i) && (i == 0 || centre[i - 1] != *p) {
+                *visits.entry((p.x.to_bits(), p.y.to_bits())).or_insert(0) += 1;
+            }
+        }
+        let twice = |p: Vec2| visits.get(&(p.x.to_bits(), p.y.to_bits())).is_some_and(|&n| n >= 2);
+        let main_line = |p: Vec2| self.on_trunk(p) || (self.on_main_line(p) && !twice(p));
         let mut branch: Option<(f32, f32)> = None;
         let mut acc = 0.0;
         let mut prev_acc = 0.0;
@@ -622,7 +664,7 @@ impl World {
             // counts as part of the branch, and the switch hold is a shunt's
             // length short of the switch, so a train waiting there is clear
             // of a shunt out of the branch.
-            let on_trunk = self.on_main_line(*p) && !shunt_pts.contains(&i);
+            let on_trunk = main_line(*p) && !shunt_pts.contains(&i);
             if !on_trunk && !off {
                 off = true;
                 branch = Some(match branch {
@@ -641,6 +683,8 @@ impl World {
             }
             prev_acc = acc;
         }
+        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| !main_line(self.roads.node(*n).pos)).collect();
+        let double_branch = branch.is_some() && centre.windows(2).filter(|w| !main_line(w[0]) || !main_line(w[1])).all(|w| w[0].distance(w[1]) < 1.0 || rail::leg_is_double(&self.roads, w[0], w[1]));
         // [r41-rail] Onto the tracks it runs on: its own track of a double
         // line (a freight train at a yard and a passenger train at a
         // station stand on it too), the near one at a switch, and the
@@ -649,7 +693,8 @@ impl World {
         let lines = self.double_lines();
         let fallback = self.line_through();
         let way = |p: Vec2| rail::way_along(&lines, p).unwrap_or(fallback);
-        let line = rail::running_line(&self.roads, &centre, !westbound, &way);
+        let near = self.near_tracks(&centre, &stops);
+        let line = rail::running_line(&self.roads, &centre, !westbound, &way, &near);
         let poly = line.poly.clone();
         let stops: Vec<(BuildingId, f32)> = stops.into_iter().map(|(b, s)| (b, line.remap(s))).collect();
         let branch = branch.map(|(a, b)| (line.remap(a), line.remap(b)));
@@ -659,6 +704,18 @@ impl World {
         let mut ranges: Vec<(f32, f32)> = shunts.iter().map(|sh| (line.remap(sh.from), line.remap(sh.to))).collect();
         let shunt_count = ranges.len();
         ranges.extend(line.fouls.iter().copied());
+        // [r41-rail] (review) Where the route leaves the trunk onto double
+        // track off it, or comes back: the two lines' tracks cross there
+        // (a flat junction), so it holds the junction alone.
+        let mut at = 0.0f32;
+        for i in 1..centre.len().saturating_sub(1) {
+            at += centre[i - 1].distance(centre[i]);
+            let (l0, l1) = ((centre[i - 1] + centre[i]) * 0.5, (centre[i] + centre[i + 1]) * 0.5);
+            if self.on_trunk(l0) != self.on_trunk(l1) && rail::leg_is_double(&self.roads, centre[i - 1], centre[i]) && rail::leg_is_double(&self.roads, centre[i], centre[i + 1]) {
+                let s = line.remap(at);
+                ranges.push((s - rail::FOUL_REACH, s + rail::FOUL_REACH));
+            }
+        }
         let total = rail::path_length(&poly);
         let mut shunts: Vec<rail::Shunt> = rail::merge_ranges(ranges, 5.0).into_iter().map(|(a, b)| rail::Shunt::along(&poly, a.max(0.0), b.min(total))).filter(|sh| sh.to - sh.from > 0.5).collect();
         if kind == TrainKind::Freight {
@@ -670,7 +727,6 @@ impl World {
         let mut boxes = if kind == TrainKind::Freight { rail::box_cargo(&cargo, cars, crate::hash::mix(self.clock.tick, self.rail.stats.freight_trains_today as u64) as u32) } else { Vec::new() };
         // [K34] Each box its own record.
         self.boxes_board_train(&mut boxes);
-        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| !self.on_main_line(self.roads.node(*n).pos)).collect();
         let folds = rail::fold_points(&poly);
         // [r23-trains] Where it waits for each shunt's track: its head clear
         // of that track, after the reversal before it.
@@ -690,9 +746,19 @@ impl World {
         // [r41-rail] Off a double line, clear of the crossover and the
         // joining of a train coming out of the branch it waits for.
         let hold = if branch.is_some() && centre.windows(2).any(|w| rail::leg_is_double(&self.roads, w[0], w[1])) { hold.max(rail::TRACK_BLEND + 70.0) } else { hold };
-        let turn = rail::Turn { folds, shunts, branch_nodes, hold, ..Default::default() };
+        let turn = rail::Turn { folds, shunts, branch_nodes, hold, double_branch, ..Default::default() };
         let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound, queued: 0.0 };
         self.pull_into_calls(&mut t);
+        // [r41-rail] (review) Standing at its branch's hold point the whole
+        // train is clear of level crossings: a freight train held there
+        // across one kept island_d108's crossing shut 339 s. Its head waits
+        // short of the crossing instead.
+        let crossings = self.crossings_on(&t);
+        for _ in 0..8 {
+            let Some(h) = t.hold_point() else { break };
+            let Some(r) = crossings.iter().find(|r| r.s_out + 1.0 > h - t.length() && r.s_in - 1.0 < h) else { break };
+            t.turn.hold += h - (r.s_in - 5.0).max(0.0);
+        }
         self.rail.trains.insert(t);
         true
     }
@@ -870,7 +936,10 @@ impl World {
         let minute = self.clock.minute_of_day() as u32;
         let seconds = self.config.traffic_seconds_per_tick;
         let queued = self.rail.trains.values().any(|t| t.held && t.hold_point().is_some_and(|h| t.s <= h + 0.5));
-        let room = self.rail.trains.len() < rail::MAX_TRAINS && !queued;
+        // [r41-rail] (review) Room is checked before every train that sets
+        // off: a departure each way and a freight train in the same tick
+        // took the railway past MAX_TRAINS (13 out on dc2).
+        let room = |w: &World| w.rail.trains.len() < rail::MAX_TRAINS && !queued;
         // [dock-access] Trains call at stations not yet on the roads too
         // (rail to rail); nobody gets on or off there.
         // [r4-timetable] On the passenger timetable: its hours, and the
@@ -878,23 +947,27 @@ impl World {
         // [r41-rail] (Harvey: "most trains have dual tracks for 2
         // directions") Each departure runs both ways, one from each end of
         // the line at once, on its own track; freight trains come in from
-        // the west and the east in turn. A line with single track only
-        // (a city that never got its second track) runs them the same way:
-        // the trains each way take turns at its switches (`Shunt`).
-        if room && self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !(self.stations.is_empty() && self.halts.is_empty()) {
+        // the west and the east in turn. Where the main line is not double
+        // all the way (a city that never got its second track, or a stretch
+        // laid single), trains run west to east only (`spawn_train_way`
+        // refuses the westbound route), as they did on the one track.
+        if room(self) && self.rail.headway_at(minute).is_some_and(|h| tick.saturating_sub(self.rail.last_passenger_tick) >= h) && !(self.stations.is_empty() && self.halts.is_empty()) {
             let stations: Vec<BuildingId> = self.stations.iter().chain(self.halts.iter()).copied().collect();
             for west in [false, true] {
-                if self.spawn_train_way(TrainKind::Passenger, &stations, west) {
+                if room(self) && self.spawn_train_way(TrainKind::Passenger, &stations, west) {
                     self.rail.stats.passenger_trains_today += 1;
                     self.rail.timeline.run(minute / 60, 1);
                 }
             }
             self.rail.last_passenger_tick = tick;
         }
-        if room && !self.yards.is_empty() && self.freight_due() {
+        if room(self) && !self.yards.is_empty() && self.freight_due() {
             let yards = self.yards.clone();
+            // [r41-rail] (review) West and east in turn; when the way due
+            // cannot be run (a westbound route refused), the other way goes,
+            // so one refused way never stalls the freight service.
             let west = self.rail.stats.freight_trains_today % 2 == 1;
-            if self.spawn_train_way(TrainKind::Freight, &yards, west) {
+            if self.spawn_train_way(TrainKind::Freight, &yards, west) || self.spawn_train_way(TrainKind::Freight, &yards, !west) {
                 self.rail.stats.freight_trains_today += 1;
             }
             self.rail.last_freight_tick = tick;

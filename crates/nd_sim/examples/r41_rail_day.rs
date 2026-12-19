@@ -60,6 +60,8 @@ fn main() {
         let closures0: u32 = w.level_crossings.list.iter().map(|c| c.closures).sum();
         let held0: u32 = w.level_crossings.list.iter().map(|c| c.trains_held).sum();
         let mut longest_closure = 0.0f32;
+        let mut longest_at = nd_sim::Vec2::ZERO;
+        let mut last_dump = 0.0f32;
         let mut held_for: BTreeMap<TrainId, u32> = BTreeMap::new();
         let mut longest_held = 0u32;
         let mut most_trains = 0usize;
@@ -92,7 +94,20 @@ fn main() {
             rail_in += if f >= last_in { f - last_in } else { f };
             last_in = f;
             for c in &w.level_crossings.list {
-                longest_closure = longest_closure.max(c.closure_seconds);
+                if c.closure_seconds > longest_closure {
+                    longest_closure = c.closure_seconds;
+                    longest_at = c.pos;
+                    if c.closure_seconds > 150.0 && c.closure_seconds - last_dump > 60.0 {
+                        last_dump = c.closure_seconds;
+                        eprintln!("crossing ({:.0},{:.0}) closed {:.0} s at minute {}:", c.pos.x, c.pos.y, c.closure_seconds, w.clock.tick);
+                        for (oid, o) in &w.rail.trains {
+                            let near = (0..=20).any(|k| nd_sim::rail::point_along(&o.poly, o.s - o.length() * k as f32 / 20.0).0.distance(c.pos) < 400.0);
+                            if near {
+                                eprintln!("  {oid:?} {:?} west {} s {:.0} head ({:.0},{:.0}) v {:.1} held {} state {:?} hold {:?} branch {:?} reserved {:?} stops {:?} next_stop {}", o.kind, o.westbound, o.s, o.head().x, o.head().y, o.v, o.held, w.rail.state(oid), o.hold_point(), o.branch, o.turn.reserved, o.stops.iter().map(|x| x.1.round()).collect::<Vec<_>>(), o.next_stop);
+                            }
+                        }
+                    }
+                }
             }
             most_trains = most_trains.max(w.rail.trains.len());
             for (id, t) in &w.rail.trains {
@@ -125,6 +140,7 @@ fn main() {
             "  passenger runs east {} west {} | freight east {} west {} | riders {} | rail imports in {:.0} u, ordered {:.0} u, rail orders sent by road {:.0} u | crossing closures {} longest {:.0} s, trains held at crossings {} | longest held train {} min | most trains out {} | routes refused {}",
             get("passenger", "east"), get("passenger", "west"), get("freight", "east"), get("freight", "west"), riders, rail_in, ordered, by_road, closures, longest_closure, held, longest_held, most_trains, w.rail.stats.routes_refused
         );
+        println!("  longest closure at ({:.0},{:.0})", longest_at.x, longest_at.y);
         println!("  pop {} -> {} | treasury {:.0} -> {:.0} | tick mean {mean:.2} ms p95 {p95:.1}", pop0, w.citizens.len(), treasury0, w.economy.treasury);
     }
 }

@@ -521,16 +521,31 @@ impl World {
         // plain joints (two rail pieces) with the double line at both ends.
         let inline = double_inline_single_runs(roads);
         roads.version += 1;
-        let inline_pts: Vec<Vec2> = inline.iter().flat_map(|&i| [roads.node(roads.segments[i].a).pos, roads.node(roads.segments[i].b).pos]).collect();
         if !inline.is_empty() {
-            let near_inline = |p: Vec2| inline_pts.iter().any(|q| q.distance(p) < 1.0);
-            let more: Vec<GestureId> = self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Rail, lanes_fwd: 0, .. }) && g.road_polyline().iter().all(|p| near_inline(*p) || self.on_trunk(*p))).map(|(id, _)| *id).collect();
+            // Their drawings too, so a relay from the plan lays them double
+            // again: every single rail way whose pieces all lie in the
+            // doubled line (the trunk's, or these). (A way that ran on
+            // past them is logged and left single.)
+            let doubled: std::collections::BTreeSet<usize> = pieces.iter().chain(inline.iter()).copied().collect();
+            let ways: std::collections::BTreeSet<u64> = inline.iter().filter_map(|&i| roads.segments[i].way).collect();
+            let mut more = Vec::new();
+            for way in ways {
+                let mine: Vec<usize> = (0..roads.segments.len()).filter(|&i| roads.segments[i].alive && roads.segments[i].way == Some(way)).collect();
+                let all_in = mine.iter().all(|i| doubled.contains(i));
+                let id = GestureId(way);
+                let single = matches!(self.master.gestures.get(&id), Some(Gesture::Road { kind: RoadKind::Rail, lanes_fwd: 0, .. }));
+                if all_in && single {
+                    more.push(id);
+                }
+            }
             for id in &more {
                 if let Some(Gesture::Road { lanes_fwd, lanes_bwd, .. }) = self.master.gestures.get_mut(id) {
                     (*lanes_fwd, *lanes_bwd) = (1, 1);
                 }
             }
-            eprintln!("load: {} piece(s) of single track in the main line doubled with it ({} drawing(s))", inline.len(), more.len());
+            // (On DC2 the 4 pieces, 31 m, are the main line's own drawing's,
+            // just off the site's trunk line: that drawing is double above.)
+            eprintln!("load: {} piece(s) of single track in the main line doubled with it ({} more drawing(s) doubled)", inline.len(), more.len());
         }
         self.refresh_rail_links();
         let km: f32 = ids.iter().filter_map(|id| self.master.gestures.get(id)).map(|g| crate::geom::path_length(&g.road_polyline())).sum::<f32>() / 1000.0;

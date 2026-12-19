@@ -65,11 +65,11 @@ pub const ROAD_GAP: f32 = 7.6;
 /// Connector stubs reach this far past the footprint at each end.
 pub const STUB_LEAD: f32 = 24.0;
 /// At most this many trains out at once.
-/// [r41-rail] Twelve: with double track the passenger service runs both
+/// [r41-rail] Sixteen: with double track the passenger service runs both
 /// ways at its full headway (twice the trains out) and freight trains pass
-/// it (the freight plan's F1 step: 6 to about 12-16, the tick time measured
-/// before going further).
-pub const MAX_TRAINS: usize = 12;
+/// it (the freight plan's F1 step: 6 to about 12-16). At 12, once it was
+/// a real cap, dc2_d68 lost 3 of its 10 westbound passenger runs a day.
+pub const MAX_TRAINS: usize = 16;
 /// How close to the track a lot must come to host a station or yard.
 pub const STATION_REACH: f32 = 24.0;
 pub const STATION_COST: f32 = 25_000.0;
@@ -377,7 +377,11 @@ impl Rail {
         let Some(me) = self.trains.get(id) else { return false };
         // A train behind this one on its way cannot reach the branch first.
         let behind = |o: &Train| project_on_poly_within(&me.poly, o.head(), me.s - 800.0, me.s - 0.5).is_some_and(|(s, d)| d < 3.0 && s < me.s - 0.5);
-        let shared = |o: &Train| me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n));
+        // [r41-rail] On a double branch a train each way has its own track
+        // (in, and back out after reversing): only trains the same way
+        // share it.
+        let other_track = |o: &Train| me.turn.double_branch && o.turn.double_branch && me.westbound != o.westbound;
+        let shared = |o: &Train| !other_track(o) && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n)));
         // [r41-rail] Trains come to a branch from both ends of the line now:
         // one already standing at its hold point goes first, the one that
         // has stood longest when both stand (the one listed first when
