@@ -45,8 +45,15 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let hall = R::new(r.u0, r.u1, r.v0 + (r.d() * 0.2).min(5.0), r.v1);
     block(g, c, Stone, &hall, 0.0, h, stone);
     cornice(g, c, &hall.poly(), h, 0.6, 0.25, Stone, mul(stone, 0.9));
-    super::brick::pitched(g, c, &hall, h, (hall.d().min(hall.w()) * 0.45).min(7.0), hall.w() >= hall.d(), 0.4, slate, stone);
-    for face in hall.faces() {
+    let rise = (hall.d().min(hall.w()) * 0.45).min(7.0);
+    let along_u = hall.w() >= hall.d();
+    super::brick::pitched(g, c, &hall, h, rise, along_u, 0.4, slate, stone);
+    // [r41-civic] The tall hall windows set deep in the stone under their
+    // lintels and keystones (a flat surround before), the stone in courses
+    // with a string course between the storeys and the ground floor
+    // rusticated.
+    let skin = ck::Wall::new(Stone, stone);
+    for (i, face) in hall.faces().iter().enumerate() {
         if face.len < 4.0 {
             continue;
         }
@@ -55,22 +62,66 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for k in 0..n {
             let t = -(face.len - 2.0) * 0.5 + (k as f32 + 0.5) * step;
             for (y, hh) in [(3.0f32, 3.6f32), (8.4, 3.8)] {
-                face.decal(g, f, Stone, t, y + 0.2, FRAME * 0.5, 1.9, hh + 0.6, mul(stone, 0.85));
-                let lit = if coin(rng, 0.7) { Pane::Lit([1.4, 1.05, 0.6]) } else { Pane::Dark };
-                face.glaze(g, c, t, y, PANE, 1.4, hh, lit);
+                let lit = coin(rng, 0.7);
+                face.glaze(g, c, t, y, PANE, 1.4, hh, if lit { Pane::Lit([1.4, 1.05, 0.6]) } else { Pane::Dark });
+                ck::deep_opening(g, c, face, t, y, 1.4, hh, 0.22, mul(stone, 0.85), skin, !lit);
             }
         }
+        ck::wall_finish(g, c, face, 0.0, h, 5.7, skin, 0x5B5 ^ (i as u64) << 8);
     }
-    // The clock tower on the front, centred.
+    // Dormers in the slate over the street, either side of the tower: a
+    // stone cheek and front with a small window under a slate gable.
+    let tw = (r.w().min(r.d()) * 0.3).clamp(5.5, 8.5);
+    if along_u && hall.d() > 8.0 {
+        let slope = rise / (hall.d() * 0.5);
+        let vf = hall.v0 + 1.1;
+        let yf = h + slope * 1.1;
+        let deep = 2.2;
+        let top = yf + 1.75f32.min(slope * deep - 0.15);
+        let n = ((hall.w() - 3.0) / 4.2).floor() as i32;
+        for k in 0..n.max(0) {
+            let u = hall.u0 + 1.5 + (k as f32 + 0.5) * (hall.w() - 3.0) / n as f32;
+            if (u - r.c().x).abs() < tw * 0.5 + 1.6 || top - yf < 1.0 {
+                continue;
+            }
+            let dr = R::new(u - 0.85, u + 0.85, vf, vf + deep);
+            block(g, c, Stone, &dr, yf - 0.4, top, mul(stone, 0.95));
+            super::brick::pitched(g, c, &dr, top, 0.7, false, 0.12, slate, stone);
+            let df = dr.front();
+            // A lit attic as plain glow, not a window light: the hall's
+            // card counts its three storeys (`storeys_tests`).
+            let (y, hh) = ((yf + top) * 0.5 + 0.05, (top - yf) * 0.6);
+            if coin(rng, 0.5) {
+                df.decal(g, f, Glow, 0.0, y, PANE, 0.8, hh, [0.9, 0.68, 0.4]);
+            } else {
+                df.glaze(g, c, 0.0, y, PANE, 0.8, hh, Pane::Dark);
+            }
+            df.window_frame(g, c, 0.0, (yf + top) * 0.5 + 0.05, 0.8, (top - yf) * 0.6, 0.16, mul(stone, 0.7));
+        }
+    }
+    // The clock tower on the front, centered.
     // [r25-stories fix] A tower that reads over the whole 24 m town: a
     // 34 m shaft, the belfry and a tall copper spire (about 55 m in all).
-    let tw = (r.w().min(r.d()) * 0.3).clamp(5.5, 8.5);
     let tc = Vec2::new(r.c().x, r.v0 + tw * 0.5 + 0.2);
     let tr = R::new(tc.x - tw * 0.5, tc.x + tw * 0.5, tc.y - tw * 0.5, tc.y + tw * 0.5);
     let shaft = 34.0;
     block(g, c, Stone, &tr, 0.0, shaft, mul(stone, 1.03));
     for k in 1..5 {
         cornice(g, c, &tr.poly(), k as f32 * 6.8, 0.3, 0.12, Stone, mul(stone, 0.9));
+    }
+    // [r41-civic] The shaft's stone in courses, and a lancet set deep in
+    // each stage between its bands (on the sides and back only over the
+    // hall's roof).
+    for (i, face) in tr.faces().iter().enumerate() {
+        ck::wall_finish(g, c, face, 0.0, shaft, shaft, ck::Wall::new(Stone, mul(stone, 1.03)), 0x5B6 ^ (i as u64) << 8);
+        for y in [10.2f32, 17.0, 23.8].iter() {
+            if !face.is_front && *y - 1.4 < h + rise + 0.5 {
+                continue;
+            }
+            // Dark (a stair's lights would count as storeys on the card).
+            face.glaze(g, c, 0.0, *y, PANE, 0.7, 2.6, Pane::Dark);
+            ck::deep_opening(g, c, face, 0.0, *y, 0.7, 2.6, 0.18, mul(stone, 0.85), ck::Wall::new(Stone, mul(stone, 1.03)), true);
+        }
     }
     let from = g.get(Glow).colors.len();
     for face in tr.faces() {
@@ -229,7 +280,31 @@ pub fn water_tower_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for (u, v) in [(hall.u0, hall.v0), (hall.u1, hall.v0), (hall.u0, hall.v1), (hall.u1, hall.v1), (hall.c().x, hall.v0), (hall.c().x, hall.v1)] {
         f.bx(g, Wood, u + (hall.c().x - u).signum() * 0.2, ph * 0.5, v + (hall.c().y - v).signum() * 0.2, Vec3::new(0.3, ph, 0.3), [0.3, 0.22, 0.14]);
     }
-    super::brick::pitched(g, c, &hall, ph, (hall.d().min(hall.w()) * 0.18).min(2.0), hall.w() >= hall.d(), 0.6, if coin(rng, 0.5) { tin } else { rust }, tin);
+    let roof = if coin(rng, 0.5) { tin } else { rust };
+    let rise = (hall.d().min(hall.w()) * 0.18).min(2.0);
+    let along_u = hall.w() >= hall.d();
+    super::brick::pitched(g, c, &hall, ph, rise, along_u, 0.6, roof, tin);
+    // [r41-civic] A louvered lantern along the ridge, the smoke and heat of
+    // the stalls let out under its own little roof (the market's roofline
+    // from across the river); its slats near.
+    let lan = if along_u { R::new(hall.u0 + 1.5, hall.u1 - 1.5, hall.c().y - 0.9, hall.c().y + 0.9) } else { R::new(hall.c().x - 0.9, hall.c().x + 0.9, hall.v0 + 1.5, hall.v1 - 1.5) };
+    if lan.w().max(lan.d()) > 3.0 {
+        let y0 = ph + rise - 0.25;
+        for (u, v) in [(lan.u0, lan.v0), (lan.u1, lan.v0), (lan.u1, lan.v1), (lan.u0, lan.v1)] {
+            f.bx(g, Wood, u + (lan.c().x - u).signum() * 0.08, y0 + 0.5, v + (lan.c().y - v).signum() * 0.08, Vec3::new(0.14, 1.0, 0.14), [0.3, 0.22, 0.14]);
+        }
+        super::brick::pitched(g, c, &lan.inset(-0.3), y0 + 1.0, 0.45, along_u, 0.2, mul(roof, 0.9), tin);
+        g.lod(Lod::Near, |g| {
+            for face in lan.faces() {
+                if face.len < 2.0 {
+                    continue;
+                }
+                for k in 0..3 {
+                    face.decal(g, f, Wood, 0.0, y0 + 0.3 + k as f32 * 0.25, 0.0, face.len - 0.3, 0.1, [0.28, 0.2, 0.13]);
+                }
+            }
+        });
+    }
     let nst = ((hall.w() - 2.0) / 3.0).floor().max(1.0) as i32;
     for k in 0..nst {
         let u = hall.u0 + 1.5 + k as f32 * 3.0;
@@ -263,6 +338,22 @@ pub fn water_tower_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     });
     let w = f.to_world(p.x, p.y);
+    // [r41-civic] The catwalk round the tank's foot with its railing (mid),
+    // the tank's riveted hoops (near).
+    g.lod(Lod::Mid, |g| {
+        g.part(Metal).cylinder_capped(w, tr + 0.9, tr + 0.9, legs - 0.12, legs - 0.02, 16, true, true, rgba(mul(steel, 0.8)));
+        g.part(Metal).cylinder(w, tr + 0.86, tr + 0.86, legs + 1.0, legs + 1.06, 16, rgba(steel));
+        for k in 0..16 {
+            let a = Vec2::from_angle(k as f32 / 16.0 * std::f32::consts::TAU) * (tr + 0.86);
+            let d = f.dir3(a);
+            g.part(Metal).cylinder(w + Vec2::new(d.x, d.z), 0.025, 0.025, legs - 0.02, legs + 1.04, 4, rgba(steel));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        for k in 1..4 {
+            g.part(Metal).cylinder(w, tr + 0.02, tr + 0.02, legs + k as f32 * 1.37, legs + k as f32 * 1.37 + 0.06, 16, rgba([0.5, 0.48, 0.44]));
+        }
+    });
     g.part(Metal).cylinder_capped(w, tr, tr, legs, legs + 5.5, 16, true, false, rgba([0.62, 0.6, 0.56]));
     g.part(Metal).cylinder(w, tr + 0.1, 0.2, legs + 5.5, legs + 7.5, 16, rgba(rust));
     let from = g.get(Glow).colors.len();
@@ -340,11 +431,30 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let out = if k % 2 == 0 { 0.0 } else { 1.2 };
         let fr = R::new(core.u0 - out, core.u1 - out * 0.3, core.v0 + out * 0.3, core.v1 + out);
         let fr = fit(c, fr, 4.0).unwrap_or(core);
+        // [r41-civic] Each storey's timber its own shade, silvered more
+        // low down where the weather reaches it.
+        let timber = mix(mul(timber, 0.88 + 0.22 * ck::h01(c, 0x5E2 ^ k as u64)), [0.5, 0.49, 0.46], (0.35 - 0.04 * k as f32).max(0.0) * (0.5 + c.wear));
         block(g, c, Glass, &fr.inset(0.25), y0, y0 + fh - 0.35, mul(c.palette.glass_dark, 1.2));
         block(g, c, Wood, &fr, y0 + fh - 0.35, y0 + fh, timber);
         for face in fr.faces() {
             let n = (face.len / 2.4).floor().max(1.0) as i32;
             let bay = face.len / n as f32;
+            // The slab edge's dark drip flashing (mid); a mullion down the
+            // middle of each glass bay and its transom, set in front of the
+            // glass between the posts (mid / near).
+            g.lod(Lod::Mid, |g| {
+                face.bx(g, f, Metal, 0.0, y0 + fh - 0.37, 0.02, Vec3::new(face.len + 0.04, 0.05, 0.05), [0.12, 0.12, 0.12]);
+                for j in 0..n - 1 {
+                    let t = -face.len * 0.5 + (j as f32 + 1.0) * bay;
+                    face.bx(g, f, Metal, t, y0 + (fh - 0.35) * 0.5, -0.2, Vec3::new(0.06, fh - 0.35, 0.04), [0.16, 0.15, 0.14]);
+                }
+            });
+            g.lod(Lod::Near, |g| {
+                for j in 0..n {
+                    let t = -face.len * 0.5 + (j as f32 + 0.5) * bay;
+                    face.bx(g, f, Metal, t, y0 + 2.1, -0.2, Vec3::new(bay - 0.3, 0.05, 0.04), [0.16, 0.15, 0.14]);
+                }
+            });
             for j in 0..n {
                 let t = -face.len * 0.5 + (j as f32 + 0.5) * bay;
                 face.bx(g, f, Wood, t, y0 + fh * 0.5, 0.0, Vec3::new(0.28, fh - 0.35, 0.28), timber);
@@ -367,6 +477,14 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let top = floors as f32 * fh;
     green_roof(g, c, &core.inset(0.5).poly(), top + 0.05);
+    // [r41-civic] A glass balustrade round the roof garden on timber posts
+    // (mid): the roofline's edge.
+    g.lod(Lod::Mid, |g| {
+        for face in core.faces() {
+            face.bx(g, f, Glass, 0.0, top + 0.6, -0.15, Vec3::new(face.len - 0.3, 1.0, 0.03), mul(c.palette.glass_dark, 1.6));
+            face.bx(g, f, Wood, 0.0, top + 1.12, -0.15, Vec3::new(face.len - 0.2, 0.06, 0.12), timber);
+        }
+    });
     let p = core.c();
     let w = f.to_world(p.x, p.y);
     g.part(Metal).cylinder(w, 0.25, 0.2, top, top + 9.0, 6, rgba([0.85, 0.85, 0.84]));
@@ -427,18 +545,47 @@ pub fn lighthouse_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let render = mul(pick(rng, &[[0.86, 0.78, 0.66], [0.76, 0.86, 0.88], [0.9, 0.8, 0.8]]), 1.0);
     block(g, c, Plaster, &wing, 0.0, h, render);
     let front = wing.front();
+    // [r41-civic] Every window set deep in the render under its hood (they
+    // were panes on the wall), the lobby's tall windows either side of the
+    // door, windows down the sides and the back (blank before), the render
+    // in patches with its cracks, a cornice under the parapet.
+    let skin = ck::Wall::new(Plaster, render);
     let n = (front.len / 3.4).floor().max(1.0) as i32;
     for k in 1..floors {
         let y = k as f32 * fh;
         for j in 0..n {
             let t = -front.len * 0.5 + (j as f32 + 0.5) * front.len / n as f32;
-            let lit = if coin(rng, 0.6) { Pane::Lit([1.3, 1.05, 0.7]) } else { Pane::Dark };
-            front.glaze(g, c, t, y + fh * 0.5, PANE, 1.6, fh * 0.6, lit);
+            let lit = coin(rng, 0.6);
+            front.glaze(g, c, t, y + fh * 0.5, PANE, 1.6, fh * 0.6, if lit { Pane::Lit([1.3, 1.05, 0.7]) } else { Pane::Dark });
+            ck::deep_opening(g, c, &front, t, y + fh * 0.5, 1.6, fh * 0.6, 0.12, white, skin, !lit);
             if c.reach_out(&front) > 1.4 {
                 g.lod(Lod::Mid, |g| balcony(g, c, &front, t, y, 2.4, 1.1, white, [0.5, 0.6, 0.65]));
             }
         }
     }
+    for j in 0..n {
+        let t = -front.len * 0.5 + (j as f32 + 0.5) * front.len / n as f32;
+        if t.abs() < 3.4 {
+            continue;
+        }
+        front.glaze(g, c, t, 1.45, PANE, 2.2, 2.1, Pane::Lit([1.2, 0.95, 0.65]));
+        ck::deep_opening(g, c, &front, t, 1.45, 2.2, 2.1, 0.12, white, skin, false);
+    }
+    let mut spec = WindowSpec::from_ctx(c);
+    spec.w = 1.3;
+    spec.h = 1.6;
+    spec.spacing = 3.2;
+    spec.sill = 0.9;
+    spec.boarded = 0.0;
+    spec.ac = 0.08;
+    spec.frame = white;
+    for (i, face) in wing.faces().iter().enumerate() {
+        if !face.is_front && face.len > 4.0 {
+            ck::deep_windows(g, c, rng, face, 0.0, floors, fh, &spec, skin, 0x5F3 ^ (i as u64) << 8);
+        }
+        ck::wall_finish(g, c, face, 0.0, h - 0.3, fh, skin, 0x5F4 ^ (i as u64) << 8);
+    }
+    cornice(g, c, &wing.poly(), h - 0.2, 0.3, 0.26, Plaster, mul(white, 0.95));
     parapet(g, c, &wing.poly(), h, 0.9, 0.3, Plaster, white);
     // The lighthouse at the corner furthest from the street.
     let rr = (r.w().min(r.d()) * 0.16).clamp(3.0, 5.0);
