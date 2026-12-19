@@ -945,7 +945,7 @@ fn atrium_office_dress(g: &mut Geometry, c: &Ctx, b: &R, ground_r: &R, fh: f32, 
         if aw >= 2.0 && h >= 2.0 && reach >= 0.5 {
             let m = ((aw / 1.8).floor() as i32).max(1);
             for i in 0..=m {
-                let tt = at - aw * 0.5 + 0.05 + i as f32 * (aw - 0.1) / m as f32;
+                let tt = at - aw * 0.5 + 0.08 + i as f32 * (aw - 0.16) / m as f32;
                 front.bx(g, f, Metal, tt, h * 0.5, reach + 0.1, Vec3::new(0.1, h, 0.22), mul(SPANDRELS[0], 0.7));
             }
             let floors = ((h / fh).floor() as i32).max(1);
@@ -1107,7 +1107,8 @@ pub fn research_lab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                 for i in 1..n {
                     face.decal(g, f, Matte, -w * 0.5 + i as f32 * w / n as f32, y, SHADE_D + 0.0015, 0.07, 0.86, mul(conc, 0.5));
                 }
-                face.bx(g, f, Concrete, 0.0, y - 0.5, 0.06, Vec3::new(w + 0.2, 0.1, 0.12), mul(conc, 1.05));
+                // Its back 1 cm off the wall (clear of the entrance box's buried face).
+                face.bx(g, f, Concrete, 0.0, y - 0.5, 0.07, Vec3::new(w + 0.2, 0.1, 0.12), mul(conc, 1.05));
             });
         }
         // Panel seams (near) and grime.

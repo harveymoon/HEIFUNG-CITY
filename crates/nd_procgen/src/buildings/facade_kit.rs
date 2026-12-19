@@ -36,10 +36,16 @@ pub(crate) const SHADE_D: f32 = PANE + 0.0042;
 /// The shadow in an opening: near black with a little sky in it.
 const SHADE: [f32; 3] = [0.035, 0.04, 0.047];
 /// Wall decals of this kit, between the wall and the grime (2 cm): patch
-/// repairs, spandrels, streaks and joints, each on its own layer.
-const PATCH_D: f32 = 0.0115;
-const STREAK_D: f32 = 0.0135;
-const JOINT_D: f32 = 0.0155;
+/// repairs, spandrels, streaks and joints, each on its own layer at least
+/// 0.6 mm apart and clear of the styles' own wall layers (1.2 to 1.6 cm:
+/// lintels, frames, signs; 1.8 cm: the Deco spandrels; 2 cm: the grime)
+/// by at least 0.6 mm.
+const PATCH_D: f32 = 0.0167;
+const STREAK_D: f32 = 0.0173;
+/// The short streak under a window's sill (its own layer: it crosses the
+/// wall's long streaks in another tone).
+const SILL_STREAK_D: f32 = 0.0188;
+const JOINT_D: f32 = 0.0194;
 
 /// A salt for a face from its middle and a height.
 fn salt(face: &Face, y: f32) -> u64 {
@@ -72,9 +78,13 @@ pub(crate) fn opening(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w:
     });
     let k = salt(face, y) ^ ((t * 16.0) as i32 as u64);
     if pick01(c, k, 0x57) < 0.25 + 0.5 * c.wear {
-        let len = 0.4 + 1.4 * pick01(c, k, 0x58);
+        // The streak stops 5 cm above the ground (a low opening's is short or none).
+        let top = y - hh - border - 0.1;
+        let len = (0.4 + 1.4 * pick01(c, k, 0x58)).min(top - 0.05);
         let at = t + (pick01(c, k, 0x59) - 0.5) * w;
-        g.lod(Lod::Near, |g| face.decal(g, f, Matte, at, y - hh - border - 0.1 - len * 0.5, STREAK_D, 0.09, len, [0.16, 0.15, 0.14]));
+        if len > 0.2 {
+            g.lod(Lod::Near, |g| face.decal(g, f, Matte, at, top - len * 0.5, SILL_STREAK_D, 0.09, len, [0.16, 0.15, 0.14]));
+        }
     }
 }
 
@@ -196,6 +206,8 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f3
             Grain::Render | Grain::Brick => ((face.len * h) / 40.0 * (0.5 + c.wear)).ceil() as i32,
             Grain::Panels(..) | Grain::Courses(_) => ((face.len * h) / 30.0).ceil() as i32,
         };
+        // Patches never overlap (two at one depth would z-fight).
+        let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new();
         for p in 0..n.min(10) {
             let (pw, ph, tone) = match grain {
                 Grain::Render => (0.8 + 2.2 * pick01(c, s0, 0x300 + p as u64), 0.6 + 1.6 * pick01(c, s0, 0x400 + p as u64), 1.12),
@@ -222,6 +234,10 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, y1: f3
                 }
                 _ => ((pick01(c, s0, 0x500 + p as u64) - 0.5) * (face.len - pw - 0.3), y0 + ph * 0.5 + 0.1 + pick01(c, s0, 0x600 + p as u64) * (h - ph - 0.2)),
             };
+            if placed.iter().any(|&(pt, py, qw, qh)| (pt - t).abs() * 2.0 < pw + qw + 0.02 && (py - y).abs() * 2.0 < ph + qh + 0.02) {
+                continue;
+            }
+            placed.push((t, y, pw, ph));
             face.decal(g, f, Matte, t, y, PATCH_D, pw, ph, mul(wall, tone * (0.97 + 0.06 * pick01(c, s0, 0x700 + p as u64))));
         }
     });

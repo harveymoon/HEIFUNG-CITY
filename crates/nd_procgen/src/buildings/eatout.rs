@@ -237,8 +237,9 @@ pub(crate) fn pilaster(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h
     let f = &c.frame;
     g.lod(Lod::Mid, |g| {
         face.bx(g, f, s, t, h * 0.5, 0.04, Vec3::new(w, h, 0.12), col);
-        face.bx(g, f, s, t, 0.3, 0.06, Vec3::new(w + 0.1, 0.6, 0.16), mul(col, 0.85));
-        face.bx(g, f, s, t, h - 0.3, 0.12, Vec3::new(w + 0.06, 0.6, 0.28), mul(col, 1.08));
+        // Back faces staggered inside the wall (buried, but never coplanar).
+        face.bx(g, f, s, t, 0.3, 0.07, Vec3::new(w + 0.1, 0.6, 0.16), mul(col, 0.85));
+        face.bx(g, f, s, t, h - 0.3, 0.125, Vec3::new(w + 0.06, 0.6, 0.28), mul(col, 1.08));
     });
 }
 
@@ -249,7 +250,7 @@ pub(crate) fn ledge(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, y: f
     let f = &c.frame;
     g.lod(Lod::Mid, |g| {
         face.bx(g, f, s, t, y, 0.12, Vec3::new(w, 0.16, 0.26), col);
-        face.bx(g, f, s, t, y - 0.13, 0.06, Vec3::new(w - 0.1, 0.1, 0.14), mul(col, 0.9));
+        face.bx(g, f, s, t, y - 0.13, 0.065, Vec3::new(w - 0.1, 0.1, 0.14), mul(col, 0.9));
     });
 }
 
@@ -262,7 +263,7 @@ pub(crate) fn riser(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, top:
         return;
     }
     g.lod(Lod::Mid, |g| {
-        face.bx(g, f, s, t, (top - 0.04) * 0.5 + 0.02, 0.025, Vec3::new(w, top - 0.04, 0.07), col);
+        face.bx(g, f, s, t, (top - 0.04) * 0.5 + 0.02, 0.03, Vec3::new(w, top - 0.04, 0.07), col);
         face.bx(g, f, Concrete, t, top, 0.06, Vec3::new(w + 0.08, 0.06, 0.14), mix(col, SILL_STONE, 0.6));
     });
 }
@@ -441,15 +442,16 @@ pub(crate) fn vestibule(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, 
     face.bx(g, f, Glow, t, h - 0.02, d * 0.6, Vec3::new(0.4, 0.03, 0.4), mul(c.palette.lamp, 0.9));
     mark_glow(g, from, crate::buildings::NIGHT_MARK);
     g.lod(Lod::Mid, |g| {
-        // Corner posts and the kick panels.
+        // Corner posts and the kick panels (the posts 5 mm proud of the
+        // glass on both its faces).
         for s in [-1.0f32, 1.0] {
-            face.bx(g, f, Metal, t + s * (w * 0.5 - 0.04), h * 0.5, d - 0.04, Vec3::new(0.08, h, 0.08), trim);
+            face.bx(g, f, Metal, t + s * (w * 0.5 - 0.04), h * 0.5, d - 0.04, Vec3::new(0.09, h, 0.09), trim);
         }
         front.bx(g, f, Metal, 0.0, 0.2, 0.01, Vec3::new(w + 0.02, 0.4, 0.04), mul(trim, 0.85));
         front.bx(g, f, Metal, 0.0, 2.2, 0.01, Vec3::new(w + 0.02, 0.08, 0.05), trim);
     });
     g.lod(Lod::Near, |g| {
-        front.decal(g, f, Matte, 0.0, 1.1, 0.03, 1.08, 2.18, mul(trim, 0.7));
+        front.decal(g, f, Matte, 0.0, 1.1, 0.0335, 1.08, 2.18, mul(trim, 0.7));
         front.bx(g, f, Metal, 0.0, 1.05, 0.06, Vec3::new(0.75, 0.04, 0.04), trim);
         front.decal(g, f, Glow, 0.38, 1.75, 0.035, 0.3, 0.12, [1.6, 0.3, 0.25]);
     });

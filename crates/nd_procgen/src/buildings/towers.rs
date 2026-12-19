@@ -181,7 +181,9 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     fk::roof_drains(g, c, &tower, y0 + shaft as f32 * fh, mul(pal.steel, 0.55));
     if form != Form::Low {
-        g.lod(Lod::Mid, |g| parapet(g, c, poly, podium_h, 1.0, 0.2, Concrete, mul(podium_col, 0.95)));
+        // 5 cm in from the podium's face (its coping 3 mm inside): where the tower stands on that
+        // face the parapet is inside its wall, not in its plane.
+        g.lod(Lod::Mid, |g| parapet(g, c, &offset_poly(poly, 0.05), podium_h, 1.0, 0.2, Concrete, mul(podium_col, 0.95)));
     }
     if let Some(p) = fk::roof_spot(&roof, 1.2).filter(|_| inradius(&roof) > 2.6) {
         let side = if nd_sim::hash::mix(c.seed, 0x9E7) % 2 == 0 { -1.0 } else { 1.0 };

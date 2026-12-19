@@ -872,17 +872,19 @@ fn chrome_dress(g: &mut Geometry, c: &Ctx, r: &R, h: f32, stripe: [f32; 3]) {
             let w = face.len - 1.0;
             let m = (w / 0.95).round().max(2.0) as i32;
             for k in 0..=m {
-                face.bx(g, f, Metal, -w * 0.5 + k as f32 * w / m as f32, 2.1, 0.035, Vec3::new(0.07, 1.3, 0.07), mul(CHROME, 1.1));
+                face.bx(g, f, Metal, -w * 0.5 + k as f32 * w / m as f32, 2.1, 0.04, Vec3::new(0.07, 1.3, 0.07), mul(CHROME, 1.1));
             }
             face.bx(g, f, Metal, 0.0, 1.43, 0.06, Vec3::new(w + 0.1, 0.07, 0.14), mul(CHROME, 1.12));
-            face.bx(g, f, Metal, 0.0, 2.78, 0.04, Vec3::new(w + 0.1, 0.06, 0.08), mul(CHROME, 1.12));
+            face.bx(g, f, Metal, 0.0, 2.78, 0.047, Vec3::new(w + 0.1, 0.06, 0.08), mul(CHROME, 1.12));
         });
     }
     g.lod(Lod::Mid, |g| {
         for p in r.poly() {
             g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.18, 0.18, 0.0, h, 10, rgba(mul(CHROME, 0.95)));
         }
-        let hood = Vec2::new(r.u1 - 1.4, r.v1 - 1.0);
+        // Clear of the barrel roof's steps' faces (1.0 in from the back put its
+        // face in the plane of the top step's).
+        let hood = Vec2::new(r.u1 - 1.4, r.v1 - 1.05);
         f.bx(g, Metal, hood.x, h + 0.9, hood.y, Vec3::new(1.0, 0.7, 0.8), mul(CHROME, 0.7));
         let unit = Vec2::new(r.u0 + 1.6, r.c().y);
         f.bx(g, Metal, unit.x, h + 1.0, unit.y, Vec3::new(1.4, 0.8, 1.0), [0.55, 0.56, 0.55]);
