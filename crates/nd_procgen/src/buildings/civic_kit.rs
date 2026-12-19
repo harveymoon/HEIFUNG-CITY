@@ -288,7 +288,9 @@ pub fn roof_finish(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, keep: &[(Ve
                     continue;
                 }
                 let k = salt ^ 0x900 ^ (i as u64) << 8 ^ j as u64;
-                let tone = mul(base, 0.92 + 0.16 * h01(c, k));
+                // Wide enough a spread to read in full sun from a few blocks
+                // (0.92-1.08 washed out on a white roof).
+                let tone = mul(base, 0.84 + 0.3 * h01(c, k));
                 f.flat(g, Matte, p.x, y + 0.015, p.y, bu - 0.12, bv - 0.12, 0.0, tone);
             }
         }
