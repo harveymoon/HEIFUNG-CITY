@@ -857,23 +857,36 @@ pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f
         Some((s, col)) => (s, mul(mix(col, damp, 0.25), 0.6), col, 0.7),
         None => (Matte, mul(damp, 0.72), mul(damp, 1.15), 0.2),
     };
-    let f = &c.frame;
-    let out = f.dir3(face.out);
     g.lod(Lod::Mid, |g| {
         for (k, side) in [(32u32, -0.5f32), (40, 0.5)] {
             let l = len * (0.6 + 0.4 * unit(k));
             let sw = 0.12 + 0.14 * unit(k + 8);
-            let tc = t + side * (w - 0.06);
-            let p = |u: f32, yy: f32| f.at2(face.at(tc + u, SILL_STREAK), yy);
-            let m = g.part(s);
-            let first = m.positions.len();
-            m.quad_facing([p(-sw * taper * 0.5, y - l), p(sw * taper * 0.5, y - l), p(sw * 0.5, y), p(-sw * 0.5, y)], out, rgba(top));
-            // Dark under the sill, `foot` where it fades out.
-            let (yb, yt) = (p(0.0, y - l).y, p(0.0, y).y);
-            for v in first..m.positions.len() {
-                let a = ((m.positions[v][1] - yb) / (yt - yb).max(1e-3)).clamp(0.0, 1.0);
-                m.colors[v] = rgba(mix(foot, top, a));
-            }
+            wash_streak(g, c, face, t + side * (w - 0.06), y, sw, l, SILL_STREAK, s, top, foot, taper);
         }
     });
+}
+
+/// [r41-districts] One streak of dirt washed down a wall: `sw` wide at
+/// `y` (narrowing to `taper` of that at its foot), `len` long, `d` proud of
+/// `face`, in surface `s`, `top` under its source fading to `foot` (the
+/// wall's own colour where it is known, so it has no lower edge). Drawn in
+/// the caller's band. The one fading streak: [`sill_streaks`] and the
+/// landmarks' rain and copper run-off draw with it.
+#[allow(clippy::too_many_arguments)]
+pub fn wash_streak(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, sw: f32, len: f32, d: f32, s: Surface, top: [f32; 3], foot: [f32; 3], taper: f32) {
+    if len < 0.1 || sw < 0.02 {
+        return;
+    }
+    let f = &c.frame;
+    let out = f.dir3(face.out);
+    let p = |u: f32, yy: f32| f.at2(face.at(t + u, d), yy);
+    let m = g.part(s);
+    let first = m.positions.len();
+    m.quad_facing([p(-sw * taper * 0.5, y - len), p(sw * taper * 0.5, y - len), p(sw * 0.5, y), p(-sw * 0.5, y)], out, rgba(top));
+    // Dark under its source, `foot` where it fades out.
+    let (yb, yt) = (p(0.0, y - len).y, p(0.0, y).y);
+    for v in first..m.positions.len() {
+        let a = ((m.positions[v][1] - yb) / (yt - yb).max(1e-3)).clamp(0.0, 1.0);
+        m.colors[v] = rgba(mix(foot, top, a));
+    }
 }
