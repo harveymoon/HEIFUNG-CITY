@@ -338,67 +338,6 @@ fn freight_both_ways_on_a_double_branch_to_a_dead_end_yard_all_leave() {
     }
 }
 
-/// [r41-rail] (review) A station on the double line with no room for a
-/// platform across it: trains from the far track cross over to its one
-/// platform and back (the crossovers drawn either side,
-/// `RailLink::crossovers`), so riders board either way at a platform.
-/// Trains each way run all day and never meet, and all leave town.
-#[test]
-fn trains_from_the_far_track_cross_over_to_a_one_platform_station() {
-    let (mut w, a, b) = trunk_town();
-    let link = w.buildings.get_mut(a).unwrap().rail.as_mut().unwrap();
-    link.far_platform = false;
-    let (mid, reach, xs) = link.crossovers().expect("crossovers at a one-platform station");
-    let platform = (link.platform[0] + link.platform[1]) * 0.5;
-    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], true));
-    assert!(w.spawn_train_way(TrainKind::Passenger, &[a, b], false));
-    for (_, t) in &w.rail.trains {
-        // Along the platform it runs on the near track (the platform's side).
-        let (s, _) = rail::project_on_poly(&t.poly, mid).unwrap();
-        for k in -5..=5 {
-            let p = rail::point_along(&t.poly, s + k as f32 * 10.0).0;
-            let near = (p - mid).dot((platform - mid).normalize());
-            assert!((near - rail::TRACK_OFFSET).abs() < 0.3, "westbound {}: {near:.2} m toward the platform", t.westbound);
-        }
-        // And on its own track again beyond the crossovers.
-        let p = rail::point_along(&t.poly, s - reach - rail::TRACK_BLEND - 30.0).0;
-        let own = (p - mid).dot((platform - mid).normalize());
-        assert!((own.abs() - rail::TRACK_OFFSET).abs() < 0.3);
-        // The westbound train runs over the drawn crossovers.
-        if t.westbound {
-            for x in xs {
-                for q in [x[0], x[1], x[0].lerp(x[1], 0.5)] {
-                    assert!(rail::project_on_poly(&t.poly, q).is_some_and(|(_, d)| d < 0.5), "the train runs over the crossover at {q:?}");
-                }
-            }
-        }
-    }
-    w.rail.trains.clear();
-    let mut called = [false, false];
-    let mut seen: Vec<rail::TrainId> = Vec::new();
-    for minute in 0..1000u32 {
-        tick(&mut w, 1);
-        for (id, t) in &w.rail.trains {
-            if !seen.contains(&id) {
-                seen.push(id);
-            }
-            if t.dwelling_at() == Some(a) {
-                called[t.westbound as usize] = true;
-            }
-        }
-        let all: Vec<_> = w.rail.trains.iter().collect();
-        for (i, (x, tx)) in all.iter().enumerate() {
-            assert!(through_itself(tx).is_none());
-            for (y, ty) in &all[i + 1..] {
-                assert!(trains_overlap(tx, ty).is_none(), "trains {x:?} and {y:?} meet at minute {minute}\n{}", dump_trains(&w));
-            }
-        }
-    }
-    assert!(called[0] && called[1], "trains each way called: {called:?}");
-    let out = seen.iter().filter(|id| w.rail.trains.contains_key(**id)).count();
-    assert!(seen.len() >= 10 && out <= 2, "{} trains, {out} still out\n{}", seen.len(), dump_trains(&w));
-}
-
 /// [r41-rail] (review) A train waiting at its branch's hold point stands
 /// clear of a level crossing: on island_d108 a freight train held there
 /// across one kept it shut 339 s.

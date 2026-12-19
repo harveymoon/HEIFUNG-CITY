@@ -308,27 +308,6 @@ impl RailLink {
         Some(RailLink { kind, segment, platform: [mid - d * half + off, mid + d * half + off], side, rail_connected: false, road_connected: false, walk_connected: false, double, far_platform })
     }
 
-    /// [r41-rail] (review) A passenger station on a double line with no
-    /// room for a platform on the far track: trains from the far track cross
-    /// over to the near one to call at its platform and back after it. The
-    /// stretch of the line's center they run on the near track (`reach`
-    /// either side of the platform's middle, `mid`), and the two crossovers
-    /// as drawn: each from its point on the far track to the near one.
-    pub fn crossovers(&self) -> Option<(Vec2, f32, [[Vec2; 2]; 2])> {
-        if !self.double || self.far_platform || !self.kind.is_passenger() {
-            return None;
-        }
-        let along = self.along();
-        let out = Vec2::new(-along.y, along.x) * self.side;
-        let mid = (self.platform[0] + self.platform[1]) * 0.5 - out * (RAIL_HALF_WIDTH + 1.4 + super::TRACK_OFFSET);
-        // The whole of a passenger train on the near track standing at the
-        // platform's either end, and a margin.
-        let reach = self.stand_length() * 0.5 + super::LOCO_LEN + 4.0 * (super::COACH_LEN + super::COUPLING) + 20.0;
-        let (near, far) = (out * super::TRACK_OFFSET, -out * super::TRACK_OFFSET);
-        let x = |d: f32| [mid + along * (d + d.signum() * super::TRACK_BLEND) + far, mid + along * d + near];
-        Some((mid, reach, [x(-reach), x(reach)]))
-    }
-
     /// [r41-rail] The far platform's line (as `platform` is the near one's),
     /// when it has one.
     pub fn far_line(&self) -> Option<[Vec2; 2]> {

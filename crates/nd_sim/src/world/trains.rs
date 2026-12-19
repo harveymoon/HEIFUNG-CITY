@@ -574,21 +574,6 @@ impl World {
         }
     }
 
-    /// [r41-rail] (review) The stretches of a route along a double line
-    /// where a train calling at `stops` takes the station's side: a
-    /// station with one platform (`RailLink::crossovers`). A train already
-    /// on that track runs on as it was; one from the far track crosses
-    /// over, holding the crossovers and the near track alone (a claim).
-    pub(super) fn near_tracks(&self, centre: &[Vec2], stops: &[(BuildingId, f32)]) -> Vec<rail::NearTrack> {
-        let mut out = Vec::new();
-        for &(b, s) in stops {
-            let Some(l) = self.buildings.get(b).and_then(|x| x.rail.as_ref()) else { continue };
-            let Some((_, reach, _)) = l.crossovers() else { continue };
-            out.push(rail::NearTrack { from: s - reach, to: s + reach, toward: (l.platform[0] + l.platform[1]) * 0.5 });
-        }
-        out
-    }
-
     /// An eastbound train (the tests' way in).
     #[cfg(test)]
     pub(super) fn spawn_train(&mut self, kind: TrainKind, facilities: &[BuildingId]) -> bool {
@@ -693,8 +678,7 @@ impl World {
         let lines = self.double_lines();
         let fallback = self.line_through();
         let way = |p: Vec2| rail::way_along(&lines, p).unwrap_or(fallback);
-        let near = self.near_tracks(&centre, &stops);
-        let line = rail::running_line(&self.roads, &centre, !westbound, &way, &near);
+        let line = rail::running_line(&self.roads, &centre, !westbound, &way);
         let poly = line.poly.clone();
         let stops: Vec<(BuildingId, f32)> = stops.into_iter().map(|(b, s)| (b, line.remap(s))).collect();
         let branch = branch.map(|(a, b)| (line.remap(a), line.remap(b)));
