@@ -61,6 +61,10 @@ pub struct Turntable {
     pub pitch: f32,
     /// Distance as a share of the framing distance (1 frames it).
     pub zoom: f32,
+    /// [r41-civic] A pedestrian's eye: the camera this high over the floor
+    /// (meters) at the orbit's distance and yaw, looking up at the
+    /// building's middle (pitch unused); `None` orbits as usual.
+    pub eye_height: Option<f32>,
     pub auto_rotate: bool,
     /// Night lighting (moonlight, glow at full); day otherwise.
     pub night: bool,
@@ -82,7 +86,7 @@ pub struct Turntable {
 
 impl Default for Turntable {
     fn default() -> Self {
-        Self { active: false, yaw: 0.6, pitch: 0.32, zoom: 1.0, auto_rotate: true, night: false, lights: true, texture: None, key: None, size: Vec3::ZERO, shots: Vec::new(), written: Vec::new(), pending: None, stage: None }
+        Self { active: false, yaw: 0.6, pitch: 0.32, zoom: 1.0, eye_height: None, auto_rotate: true, night: false, lights: true, texture: None, key: None, size: Vec3::ZERO, shots: Vec::new(), written: Vec::new(), pending: None, stage: None }
     }
 }
 
@@ -106,6 +110,7 @@ impl Turntable {
         self.yaw = 0.6;
         self.pitch = 0.32;
         self.zoom = 1.0;
+        self.eye_height = None;
     }
 
     /// Frames the current building has stood (0 while none).
@@ -277,7 +282,11 @@ fn run_turntable(
     let frame = (stage.half_flat / (t * aspect)).max(up / t) * 1.12 + stage.half_flat * 0.5;
     let dist = frame * tt.zoom;
     let dir = Vec3::new(tt.yaw.sin() * tt.pitch.cos(), tt.pitch.sin(), tt.yaw.cos() * tt.pitch.cos());
-    let eye = stage.centre + dir * dist;
+    let mut eye = stage.centre + dir * dist;
+    if let Some(h) = tt.eye_height {
+        let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+        eye = Vec3::new(stage.centre.x, STAGE.y + h, stage.centre.z) + flat * dist;
+    }
     commands.entity(stage.camera).insert(Transform::from_translation(eye).looking_at(stage.centre, Vec3::Y));
     // The lights turn with the camera: the key from the front left and
     // above, a soft fill from the right, a rim from behind.

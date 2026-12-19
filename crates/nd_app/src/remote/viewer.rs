@@ -131,7 +131,7 @@ fn status(ctx: &Ctx) -> Value {
         "notes": target.as_ref().map(|t| ctx.notes.on(t).map(|n| n.json()).collect::<Vec<_>>()),
         "view": {
             "night": tt.night, "lights": tt.lights, "auto_rotate": tt.auto_rotate,
-            "yaw_deg": tt.yaw.to_degrees().round(), "pitch_deg": tt.pitch.to_degrees().round(), "zoom": (tt.zoom * 100.0).round() / 100.0,
+            "yaw_deg": tt.yaw.to_degrees().round(), "pitch_deg": tt.pitch.to_degrees().round(), "zoom": (tt.zoom * 100.0).round() / 100.0, "eye_height": tt.eye_height,
             "size_m": [tt.size.x.round(), tt.size.y.round(), tt.size.z.round()], "ready": tt.settled() > 0,
         },
         "inspiration": v.inspiration.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")),
@@ -234,6 +234,10 @@ pub(super) fn viewer(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     if let Some(z) = opt_f32(cmd, "zoom")? {
         ctx.turntable.zoom = z.clamp(0.25, 4.0);
+    }
+    // [r41-civic] A pedestrian's eye height (meters; 0 or less: orbit).
+    if let Some(h) = opt_f32(cmd, "eye_height")? {
+        ctx.turntable.eye_height = (h > 0.0).then(|| h.min(500.0));
     }
     if let Some(p) = opt_name(cmd, "inspiration")? {
         ctx.viewer.inspiration = if p == "none" {
