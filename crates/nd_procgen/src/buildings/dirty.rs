@@ -12,7 +12,8 @@
 use super::parts::*;
 use super::kit::{block, cow, fit, haul_truck, heap, rail_fence, R};
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::props::{caged_ladder, guard_rail, ring_walk};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -173,10 +174,39 @@ fn sooty_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, h: f32, wall
     // A roof monitor along the ridge, vented.
     let mon = R::new(r.u0 + r.w() * 0.15, r.u1 - r.w() * 0.15, r.c().y - 1.5, r.c().y + 1.5);
     block(g, c, Metal, &mon, h, h + 2.2, mul(wall, 0.7));
+    // [r41-districts] The monitor's sides are louvres (the heat goes out
+    // there): dark slats down its length (mid).
+    g.lod(Lod::Mid, |g| {
+        for side in [mon.front(), mon.back()] {
+            for k in 0..4 {
+                side.decal(g, f, Matte, 0.0, h + 0.45 + k as f32 * 0.42, 0.031, side.len * 0.94, 0.16, mul(SOOT, 1.6));
+            }
+        }
+    });
     for face in r.faces() {
         if face.len < 3.0 {
             continue;
         }
+        // [r41-districts] A band of patent glazing under the eaves, grimy
+        // (base: it reads from across the works), its glazing bars near;
+        // a gutter along the eaves and downpipes off it (mid).
+        if face.len > 8.0 && h > 6.0 {
+            let gl = face.len * 0.82;
+            face.glaze(g, c, 0.0, h - 1.9, 0.05, gl, 1.3, Pane::Dark);
+            face.decal(g, f, Matte, 0.0, h - 1.9, 0.03, gl + 0.2, 1.5, mul(wall, 0.55));
+            g.lod(Lod::Near, |g| {
+                let n = (gl / 1.1) as i32;
+                for k in 1..n {
+                    face.decal(g, f, Matte, -gl * 0.5 + k as f32 * gl / n as f32, h - 1.9, 0.058, 0.06, 1.3, mul(SOOT, 1.4));
+                }
+            });
+        }
+        g.lod(Lod::Mid, |g| {
+            face.bx(g, f, Metal, 0.0, h - 0.12, 0.16, Vec3::new(face.len + 0.2, 0.18, 0.2), mul(SOOT, 1.8));
+            for e in [-0.5f32, 0.5] {
+                face.bx(g, f, Metal, e * (face.len - 0.8), h * 0.5, 0.11, Vec3::new(0.13, h, 0.13), mul(SOOT, 1.8));
+            }
+        });
         grime(g, c, rng, &face, 0.0, h, 4.0);
         // Soot fanning up from the vents under the eaves.
         let runs = (face.len / 6.0) as i32;
@@ -184,6 +214,91 @@ fn sooty_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, h: f32, wall
             let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / runs.max(1) as f32;
             face.decal(g, f, Matte, t, h - 1.6, 0.03 + 0.004 * k as f32, 2.4, 3.0, SOOT);
         }
+    }
+}
+
+/// [r41-districts] A blast furnace's plant, as a real one stands at lot-local
+/// `bf` (radius `r` at the hearth, `bh` high): a ring walk with rails at
+/// each platform (mid), caged ladders between them (near), the bustle main
+/// round its waist with the tuyere legs down into the hearth, and behind it
+/// the hot-blast stoves (three tall domed drums: the blast furnace's
+/// silhouette) tied in by the hot-blast main, with walks and ladders.
+fn furnace_plant(g: &mut Geometry, c: &Ctx, bf: Vec2, r: f32, bh: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let w = f.to_world(bf.x, bf.y);
+    // The furnace's radius at a height (it narrows over its lower third).
+    let at_y = |y: f32| if y < bh * 0.35 { r * 1.15 - r * 0.15 * y / (bh * 0.35) } else { r - r * 0.3 * (y - bh * 0.35) / (bh * 0.65) };
+    let (deck, rail, steel) = (mul(pal.steel, 0.42), mul(pal.warning_light, 0.35), mul(pal.steel, 0.5));
+    let out = f.dir3(Vec2::X);
+    let platforms: Vec<f32> = (1..(bh / 6.0) as i32).map(|k| k as f32 * 6.0 + 0.2).collect();
+    g.lod(Lod::Mid, |g| {
+        for &y in &platforms {
+            ring_walk(g, w, at_y(y), y, 1.1, 14, deck, rail);
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        let mut y0 = 0.0;
+        for &y in &platforms {
+            let rr = at_y(y0).max(at_y(y)) + 0.06;
+            caged_ladder(g.part(Matte), Vec3::new(w.x, y0, w.y) + out * rr, Vec3::new(w.x, y, w.y) + out * rr, out, steel);
+            y0 = y;
+        }
+    });
+    // The bustle main (base: a pipe nearly a metre round) and the tuyere
+    // legs (mid).
+    let yb = bh * 0.3;
+    let rb = at_y(yb) + 1.6;
+    let ring = |k: usize, rr: f32, y: f32| {
+        let a = std::f32::consts::TAU * k as f32 / 14.0;
+        Vec3::new(w.x + rr * a.cos(), y, w.y + rr * a.sin())
+    };
+    for k in 0..14 {
+        g.part(Metal).beam(ring(k, rb, yb), ring(k + 1, rb, yb), 0.8, rgba(steel));
+    }
+    g.lod(Lod::Mid, |g| {
+        for k in (0..14).step_by(2) {
+            g.part(Metal).beam(ring(k, rb, yb - 0.3), ring(k, at_y(2.6) + 0.05, 2.6), 0.24, rgba(mul(steel, 0.8)));
+        }
+    });
+    // The stoves behind it, where the lot has room.
+    let sr = r * 0.75;
+    let sh = bh * 0.85;
+    let sv = bf.y + r * 1.15 + sr + 2.5;
+    let mut row: Vec<Vec2> = Vec::new();
+    for k in 0..3 {
+        let sp = Vec2::new(bf.x - r * 0.8 + (k as f32 - 1.0) * (sr * 2.0 + 1.2), sv);
+        if c.inside_local(sp) && distance_to_boundary(sp, &c.lot_poly) > sr + 1.2 {
+            row.push(sp);
+        }
+    }
+    for sp in &row {
+        let sw = f.to_world(sp.x, sp.y);
+        g.part(Metal).cylinder(sw, sr, sr, 0.0, sh, 14, rgba(mul(pal.steel, 0.48)));
+        g.part(Metal).cylinder_capped(sw, sr, sr * 0.22, sh, sh + sr * 0.85, 14, false, true, rgba(mul(pal.steel, 0.42)));
+        // Rust bands where the shell plates meet (mid).
+        g.lod(Lod::Mid, |g| {
+            for k in 1..4 {
+                let y = sh * k as f32 / 4.0;
+                g.part(Rust).cylinder(sw, sr + 0.02, sr + 0.02, y - 0.25, y + 0.25, 14, rgba(pal.rust_stain));
+            }
+            ring_walk(g, sw, sr, sh - 0.4, 0.9, 14, deck, rail);
+        });
+        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(sw.x, 0.0, sw.y) + out * (sr + 0.06), Vec3::new(sw.x, sh - 0.4, sw.y) + out * (sr + 0.06), out, steel));
+    }
+    // The hot-blast main along the stoves and across to the bustle main.
+    if row.len() >= 2 {
+        let y = yb;
+        let (a, b) = (row[0], row[row.len() - 1]);
+        let x = bf.x.clamp(a.x, b.x);
+        pipe_run(g, f, &[Vec3::new(a.x, y, sv - sr - 0.7), Vec3::new(b.x, y, sv - sr - 0.7)], 0.55, mul(pal.steel, 0.55));
+        pipe_run(g, f, &[Vec3::new(x, y, sv - sr - 0.7), Vec3::new(x, y, bf.y + rb * 0.97)], 0.55, mul(pal.steel, 0.55));
+        // A pipe bridge's legs under it (mid).
+        g.lod(Lod::Mid, |g| {
+            for p in [Vec2::new(a.x, sv - sr - 0.7), Vec2::new(b.x, sv - sr - 0.7), Vec2::new(x, (sv - sr - 0.7 + bf.y + rb) * 0.5)] {
+                f.bx(g, Matte, p.x, (y - 0.6) * 0.5, p.y, Vec3::new(0.3, y - 0.6, 0.3), mul(SOOT, 1.6));
+            }
+        });
     }
 }
 
@@ -253,6 +368,7 @@ pub fn smelter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).slab(a, b, 1.6, 0.6, rgba(mul(pal.steel, 0.6)));
         }
         aviation_light_local(g, f, pal, bf.x, bh + 0.6, bf.y, 0.35);
+        furnace_plant(g, c, bf, bf_r, bh);
     }
     // Stacks along the back: tall, soot-streaked, red lights at the top.
     for (p, sh) in smelter_stacks(&c.lot_poly) {
@@ -263,6 +379,12 @@ pub fn smelter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Matte).cylinder(w, 1.4, 1.35, y, y + 0.5, 12, rgba([0.75, 0.12, 0.08]));
         }
         aviation_light(g, pal, Vec3::new(w.x, sh + 0.4, w.y), 0.4);
+        // [r41-districts] A ring walk under the soot band and a caged ladder
+        // up to it, on the side away from the street.
+        let rail = mul(pal.warning_light, 0.35);
+        g.lod(Lod::Mid, |g| ring_walk(g, w, 1.6 + (1.1 - 1.6) * 0.8, sh * 0.8, 0.9, 12, mul(pal.steel, 0.4), rail));
+        let out = c.frame.dir3(Vec2::Y);
+        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 1.62, Vec3::new(w.x, sh * 0.8, w.y) + out * 1.2, out, mul(pal.steel, 0.5)));
     }
     // Ore heap by the gate, slag heaps at the back.
     let ore = front.at(front.len * 0.28, -(area.d() * 0.14).clamp(5.0, 9.0));
@@ -325,7 +447,26 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for face in [r.left(), r.right()] {
             face.decal(g, f, Matte, 0.0, 1.6, 0.04, face.len * 0.9, 0.6, mul(wall, 0.55));
             face.decal(g, f, Matte, 0.0, 0.5, 0.05, face.len * 0.9, 1.0, mix(mud, SOOT, 0.3));
+            // [r41-districts] A gutter along the eaves and a downpipe at
+            // each end (mid); the side curtains' winch rails (near).
+            g.lod(Lod::Mid, |g| {
+                face.bx(g, f, Metal, 0.0, h - 0.1, 0.13, Vec3::new(face.len, 0.14, 0.16), mul(pal.steel, 0.8));
+                for e in [-0.5f32, 0.5] {
+                    face.bx(g, f, Metal, e * (face.len - 0.5), h * 0.5, 0.09, Vec3::new(0.1, h, 0.1), mul(pal.steel, 0.8));
+                }
+            });
+            g.lod(Lod::Near, |g| face.bx(g, f, Matte, 0.0, 1.95, 0.08, Vec3::new(face.len * 0.9, 0.05, 0.05), DARK));
         }
+        // [r41-districts] The ridge vent along the top (mid), the fan
+        // hoods on the back end (mid), and the feed auger from the silo
+        // into the shed's head (mid).
+        g.lod(Lod::Mid, |g| {
+            let rv = R::new(r.c().x - 0.35, r.c().x + 0.35, r.v0 + 0.3, r.v1 - 0.3);
+            block(g, c, Metal, &rv, h + rise - 0.05, h + rise + 0.35, mul(pal.steel, 0.42));
+            for i in 0..(r.w() / 2.2).floor().max(1.0) as i32 {
+                back.bx(g, f, Metal, -r.w() * 0.5 + 1.1 + i as f32 * 2.2, 1.4, 0.3, Vec3::new(1.7, 1.7, 0.5), mul(pal.steel, 0.7));
+            }
+        });
         // A feed silo at its head.
         let p = Vec2::new(r.c().x, r.v0 - 2.0);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.8 {
@@ -333,6 +474,15 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).cylinder(w, 0.2, 1.3, 0.8, 2.4, 10, rgba(mul(pal.steel, 1.1)));
             g.part(Metal).cylinder(w, 1.3, 1.3, 2.4, 8.0, 10, rgba(mul(pal.steel, 1.1)));
             g.part(Metal).cylinder(w, 1.3, 0.2, 8.0, 8.8, 10, rgba(pal.steel));
+            g.lod(Lod::Mid, |g| {
+                pipe_run(g, f, &[Vec3::new(p.x, 1.0, p.y), Vec3::new(p.x, 2.6, r.v0 + 0.3), Vec3::new(p.x, 2.6, r.v0 + 1.2)], 0.13, mul(pal.steel, 0.9));
+                // Its legs.
+                for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    f.bx(g, Matte, p.x + du * 0.85, 1.0, p.y + dv * 0.85, Vec3::new(0.12, 2.0, 0.12), mul(pal.steel, 0.6));
+                }
+            });
+            let out = f.dir3(Vec2::NEG_Y);
+            g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 1.32, Vec3::new(w.x, 8.6, w.y) + out * 1.32, out, mul(pal.steel, 0.8)));
         }
     }
     // The feedlot: bare mud in pens, packed.
@@ -350,6 +500,24 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         // A feed trough along the front of the pens.
         f.bx(g, Concrete, p.c().x, 0.4, p.v0 + 0.8, Vec3::new(p.w() - 1.0, 0.8, 0.8), mul(pal.concrete(0), 0.7));
+        // [r41-districts] Water troughs along the cross fences and, over
+        // some pens, a shade cloth on posts (mid).
+        g.lod(Lod::Mid, |g| {
+            for k in 0..cols {
+                let u = p.u0 + (k as f32 + 0.5) * p.w() / cols as f32;
+                f.bx(g, Concrete, u, 0.35, p.v1 - 0.8, Vec3::new(2.2, 0.7, 0.7), mul(pal.concrete(0), 0.62));
+                f.bx(g, Glass, u, 0.705, p.v1 - 0.8, Vec3::new(2.0, 0.01, 0.5), [0.2, 0.22, 0.14]);
+                if (k as usize + t) % 2 == 0 && p.d() > 10.0 {
+                    let (cu, cv) = (u, p.v0 + p.d() * 0.55);
+                    let (hw, hd) = ((p.w() / cols as f32 * 0.32).min(4.0), (p.d() * 0.18).min(4.0));
+                    for (du, dv) in [(-hw, -hd), (hw, -hd), (-hw, hd), (hw, hd)] {
+                        f.bx(g, Matte, cu + du, 1.7, cv + dv, Vec3::new(0.1, 3.4, 0.1), mul(pal.steel, 0.55));
+                    }
+                    let (a, b) = (f.at(cu - hw, 3.3, cv), f.at(cu + hw, 3.5, cv));
+                    g.part(Tarp).slab(a, b, hd * 2.0, 0.03, rgba([0.18, 0.2, 0.16]));
+                }
+            }
+        });
         let herd = [10, 16, 24][t];
         let (lo, hi) = (Vec2::new(p.u0 + 1.2, p.v0 + 2.0), Vec2::new(p.u1 - 1.2, p.v1 - 1.2));
         if hi.x > lo.x && hi.y > lo.y {
@@ -369,14 +537,49 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Dirt, &berm, 0.0, 0.7, mix(mud, SOOT, 0.2));
         ground(g, f, Glass, &pond, 0.74, [0.2, 0.17, 0.06]);
         ground(g, f, Matte, &scale_poly(&pond, 0.55), 0.76, [0.26, 0.28, 0.07]);
+        // [r41-districts] The pump on the berm, its pipe over the bank into
+        // the slurry, and a scum crust in drifts (mid).
+        g.lod(Lod::Mid, |g| {
+            let e = berm[0];
+            let inw = l.c() + (e - l.c()) * 0.8;
+            f.bx(g, Metal, e.x, 1.1, e.y, Vec3::new(1.2, 0.8, 0.9), [0.32, 0.42, 0.3]);
+            pipe_run(g, f, &[Vec3::new(e.x, 1.2, e.y), Vec3::new(inw.x, 1.0, inw.y), Vec3::new(inw.x, 0.6, inw.y)], 0.14, mul(pal.steel, 0.6));
+            for k in 0..4 {
+                let q = l.c() + (pond[k * 2 + 1] - l.c()) * 0.7;
+                ground(g, f, Matte, &ngon(q.x, q.y, (l.w().min(l.d()) * 0.08).max(0.6), 7, k as f32), 0.772 + 0.002 * k as f32, [0.3, 0.27, 0.12]);
+            }
+        });
     }
     // The feed mill tower by the gate.
     let front = c.front_face(&lot);
     let mill = front.at(-front.len * 0.32, -4.5);
     if poly_inside(c, &rect(mill.x, mill.y, 2.2, 2.2)) {
         let r = R::new(mill.x - 2.0, mill.x + 2.0, mill.y - 2.0, mill.y + 2.0);
-        block(g, c, WornPanel, &r, 0.0, [12.0, 15.0, 18.0][t], mix([0.7, 0.68, 0.62], SOOT, 0.2));
+        let mh = [12.0, 15.0, 18.0][t];
+        block(g, c, WornPanel, &r, 0.0, mh, mix([0.7, 0.68, 0.62], SOOT, 0.2));
         r.front().decal(g, f, Glow, 0.0, 9.0, 0.05, 3.0, 0.5, [1.4, 0.9, 0.3]);
+        // [r41-districts] A real feed mill's outline: the head house on top
+        // and the bucket elevator's leg standing over it (base), spouts down
+        // to the shed bins and a stair of windows up the front (mid).
+        let hh = R::new(r.u0 + 0.4, r.u1 - 0.4, r.v0 + 0.4, r.v1 - 1.2);
+        block(g, c, Metal, &hh, mh, mh + 2.6, mul([0.62, 0.6, 0.55], 0.8));
+        let leg = R::new(r.u1 - 0.9, r.u1 - 0.1, r.v1 - 1.0, r.v1 - 0.2);
+        block(g, c, Metal, &leg, 0.0, mh + 5.0, mul(pal.steel, 0.75));
+        g.lod(Lod::Mid, |g| {
+            let fr = r.front();
+            for k in 0..((mh - 3.0) / 3.0) as i32 {
+                let y = 2.5 + k as f32 * 3.0;
+                fr.glaze(g, c, -0.9, y, 0.05, 0.7, 0.9, Pane::Dark);
+                deep_window(g, c, &fr, -0.9, y, 0.7, 0.9, 0.06, [0.4, 0.4, 0.38], None, Head::None);
+            }
+            let top = f.at(leg.c().x, mh + 4.2, leg.c().y);
+            for (du, dv) in [(-6.0f32, 2.0f32), (5.0, 3.0)] {
+                let q = Vec2::new(r.c().x + du, r.c().y + dv);
+                if c.inside_local(q) {
+                    g.part(Metal).beam(top, f.at(q.x, 4.0, q.y), 0.22, rgba(mul(pal.steel, 0.8)));
+                }
+            }
+        });
     }
     let lorry = front.at(front.len * 0.3, -3.0);
     if vehicle_fits(c, lorry, 0.0, Vehicle::Lorry) {
@@ -424,6 +627,52 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             fr.decal(g, f, Glow, tt + 1.9, 3.0, 0.06, 0.7, 0.7, [1.6, 1.2, 0.1]);
         }
         sign_board(g, c, rng, &fr, fr.len * 0.3, h - 1.0, (fr.len * 0.3).min(6.0), 0.6);
+        // [r41-districts] Louvres down the monitor (mid); the control room
+        // at the cell house's end, its windows set deep (base glass, mid
+        // reveals); a gutter and downpipes; the scrubber column by the
+        // house, with its walks and ladder.
+        g.lod(Lod::Mid, |g| {
+            for side in [mon.front(), mon.back()] {
+                for k in 0..3 {
+                    side.decal(g, f, Matte, 0.0, h + 0.3 + k as f32 * 0.4, 0.031, side.len * 0.94, 0.15, mul(wall, 0.35));
+                }
+            }
+            for face in r.faces() {
+                if face.len > 4.0 {
+                    face.bx(g, f, Metal, 0.0, h - 0.1, 0.13, Vec3::new(face.len, 0.14, 0.16), mul(wall, 0.6));
+                    face.bx(g, f, Metal, face.len * 0.5 - 0.4, h * 0.5, 0.09, Vec3::new(0.1, h, 0.1), mul(wall, 0.6));
+                }
+            }
+        });
+        let cr = R::new(r.u1 - 0.2, r.u1 + 5.0, r.v0 + 0.5, r.v0 + 4.5);
+        if poly_inside(c, &cr.poly()) {
+            block(g, c, Concrete, &cr, 0.0, 3.6, mix(pal.concrete(0), [0.8, 0.8, 0.74], 0.3));
+            ground(g, f, RoofFelt, &cr.inset(0.15).poly(), 3.62, mul(SOOT, 2.0));
+            let cf = cr.front();
+            for k in 0..2 {
+                let tt = -0.9 + k as f32 * 1.9;
+                // Manned round the clock: a cool light that is always on
+                // (not a home's window light, which the storey count reads).
+                cf.glaze(g, c, tt, 2.0, 0.05, 1.4, 1.0, Pane::Dark);
+                cf.decal(g, f, Glow, tt, 2.0, 0.057, 1.3, 0.9, [0.55, 0.6, 0.62]);
+                deep_window(g, c, &cf, tt, 2.0, 1.4, 1.0, 0.08, [0.6, 0.62, 0.6], Some([0.62, 0.6, 0.56]), Head::None);
+            }
+            g.lod(Lod::Mid, |g| chiller(g, c, cr.c(), 3.62, 1.6, 1.0, 0.0, [0.7, 0.72, 0.7]));
+        }
+        let sc = Vec2::new(r.u0 - 2.2, r.c().y);
+        if c.inside_local(sc) && distance_to_boundary(sc, &c.lot_poly) > 2.0 {
+            let sw = f.to_world(sc.x, sc.y);
+            let sh = h + 7.0;
+            g.part(Metal).cylinder_capped(sw, 1.1, 1.1, 0.0, sh, 12, false, true, rgba(mix(pal.steel, [0.8, 0.8, 0.75], 0.3)));
+            let rail = [0.9, 0.72, 0.08];
+            g.lod(Lod::Mid, |g| {
+                ring_walk(g, sw, 1.1, sh * 0.5, 0.8, 12, mul(pal.steel, 0.5), rail);
+                ring_walk(g, sw, 1.1, sh - 0.3, 0.8, 12, mul(pal.steel, 0.5), rail);
+                pipe_run(g, f, &[Vec3::new(sc.x, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, h + 0.3, sc.y)], 0.25, mul(pal.steel, 0.7));
+            });
+            let out = f.dir3(Vec2::NEG_X);
+            g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(sw.x, 0.0, sw.y) + out * 1.12, Vec3::new(sw.x, sh - 0.3, sw.y) + out * 1.12, out, mul(pal.steel, 0.6)));
+        }
     }
     // Tanks in rows behind, banded yellow and black.
     let (lo, _) = bounds(&offset_poly(&lot, 3.0));
@@ -432,6 +681,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let v = area.v0 + area.d() * (0.58 + 0.18 * row as f32);
         let mut u = lo.x + 3.0;
         let mut k = 0;
+        let mut placed: Vec<(Vec2, f32)> = Vec::new();
         while u < area.u0 + area.w() * 0.62 && k < 5 {
             let p = Vec2::new(u, v);
             let r = 2.0 + 0.4 * ((k + row) % 2) as f32;
@@ -442,9 +692,35 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 g.part(Matte).cylinder(w, r * 1.02, r * 1.02, th * 0.55, th * 0.55 + 0.5, 14, rgba([0.95, 0.75, 0.05]));
                 // A rust bleed from the valve.
                 g.part(Rust).cylinder(w, r * 1.015, r * 1.015, 0.0, 1.2, 14, rgba(pal.rust_stain));
+                // [r41-districts] A caged ladder to a rail round the top
+                // (near; the rail mid), and a bund wall round the tank
+                // (base: the tank farm's low walls read from afar).
+                let out = f.dir3(Vec2::NEG_Y);
+                g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * (r + 0.04), Vec3::new(w.x, th, w.y) + out * (r + 0.04), out, mul(pal.steel, 0.7)));
+                g.lod(Lod::Mid, |g| {
+                    let m = g.part(Matte);
+                    for k in 0..12 {
+                        let (a0, a1) = (std::f32::consts::TAU * k as f32 / 12.0, std::f32::consts::TAU * (k + 1) as f32 / 12.0);
+                        let rr = r * 0.97;
+                        guard_rail(m, Vec3::new(w.x + rr * a0.cos(), th, w.y + rr * a0.sin()), Vec3::new(w.x + rr * a1.cos(), th, w.y + rr * a1.sin()), 1.0, 0.045, [0.9, 0.72, 0.08]);
+                    }
+                });
+                placed.push((p, r));
             }
             u += 6.0;
             k += 1;
+        }
+        // [r41-districts] The row's bund wall (base: the tank farm's low
+        // walls read from afar), where it fits the lot.
+        if let (Some(a), Some(b)) = (placed.first(), placed.last()) {
+            // Each row its own size and height: two rows' walls never share a plane.
+            let (m, bh) = (3.5 + 0.13 * row as f32, 0.9 + 0.07 * row as f32);
+            let bund = R::new(a.0.x - m, b.0.x + m, v - m, v + m).poly();
+            if poly_inside(c, &bund) {
+                for face in c.faces(&bund) {
+                    face.bx(g, f, Concrete, 0.0, bh * 0.5, -0.1, Vec3::new(face.len + 0.2, bh, 0.2), mix(pal.concrete(0), SOOT, 0.3));
+                }
+            }
         }
     }
     // Pipe rack from the tanks to the cell houses.
@@ -453,12 +729,34 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (u0, u1) = (rack.u0 + 0.6, rack.u1 - 0.6);
         pipe_run(g, f, &[Vec3::new(u0, 5.0, rack_v), Vec3::new(u1, 5.0, rack_v)], 0.3, mul(pal.steel, 0.75));
         pipe_run(g, f, &[Vec3::new(u0, 4.0, rack_v + 0.8), Vec3::new(u1, 4.0, rack_v + 0.8)], 0.22, [0.7, 0.62, 0.15]);
+        // [r41-districts] The rack's portal frames (the pipes floated): two
+        // legs and two beams every 5 m (base: they carry the pipes from
+        // afar), a third pipe and cable tray (mid).
+        let n = ((u1 - u0) / 5.0).ceil().max(1.0) as i32;
+        let steel = mul(pal.steel, 0.55);
+        for k in 0..=n {
+            let u = u0 + (u1 - u0) * k as f32 / n as f32;
+            for v in [rack_v - 0.45, rack_v + 1.25] {
+                f.bx(g, Matte, u, 2.6, v, Vec3::new(0.22, 5.2, 0.22), steel);
+            }
+            for y in [3.72, 4.68] {
+                f.bx(g, Matte, u, y, rack_v + 0.4, Vec3::new(0.2, 0.18, 1.9), steel);
+            }
+        }
+        g.lod(Lod::Mid, |g| {
+            pipe_run(g, f, &[Vec3::new(u0, 4.98, rack_v + 0.9), Vec3::new(u1, 4.98, rack_v + 0.9)], 0.14, [0.75, 0.75, 0.72]);
+            f.bx(g, Matte, (u0 + u1) * 0.5, 3.88, rack_v - 0.1, Vec3::new(u1 - u0, 0.1, 0.5), mul(steel, 1.3));
+        });
     }
     // The stack, with a sickly light at the top.
     for (p, sh, _) in chemical_vents(&c.lot_poly) {
         chimney(g, f, p, 0.9, 0.0, sh, mix(pal.steel, SOOT, 0.4), TOXIC);
         let w = f.to_world(p.x, p.y);
         g.part(Matte).cylinder(w, 0.95, 0.9, sh * 0.85, sh * 0.85 + 0.6, 10, rgba([0.95, 0.75, 0.05]));
+        // [r41-districts] Its sampling platform and caged ladder.
+        g.lod(Lod::Mid, |g| ring_walk(g, w, 0.9, sh * 0.7, 0.8, 10, mul(pal.steel, 0.5), [0.9, 0.72, 0.08]));
+        let out = f.dir3(Vec2::Y);
+        g.lod(Lod::Near, |g| caged_ladder(g.part(Matte), Vec3::new(w.x, 0.0, w.y) + out * 0.93, Vec3::new(w.x, sh * 0.7, w.y) + out * 0.93, out, mul(pal.steel, 0.6)));
     }
     // The settling pond: a lurid green-yellow with a dark rim.
     let pond_want = R::new(area.u0 + area.w() * 0.66, area.u1 - 2.0, area.v0 + 4.0, area.v0 + area.d() * 0.55);
