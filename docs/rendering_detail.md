@@ -1291,3 +1291,22 @@ dark; never a window light). No new library prop.
   shadow decal over the glow: a lit pane now passes `dark = false` (the
   stadium's concourses); the convention center's hall light behind its glass
   is a `NIGHT_MARK` glow (a tan sheet over the glass by day).
+- New kit helper `civic_kit::roof_seams` (Mid): standing seams or lead rolls
+  up a pitched slope given as four world corners and its outward normal, a
+  few sheets weathered. The cathedral's nave (lead) and the history museum's
+  portico roof (copper going green) use it.
+- Kinds that still read flat from a few blocks (the mid camera audit), each
+  given its material: jail blocks (precast fins between the cell columns,
+  1.5 m slits with bars at Near, a caged rec deck on every other block's
+  roof), the art museum (glazed ground story, cornice, stone panel joints;
+  its banners start above the glass), the bunker (cast panels), the bus
+  depot (roof seams, replaced sheets, gutter, downpipes clear of its name),
+  the science museum (glazed upper front), the panopticon (slits clear of the
+  bureau's name), the school and the library (roof membranes).
+- Gate arches over a park kind's way in (`gate_arch_in`) stand at the plan's
+  entrance nearest the front and point straight in, stepping in until both
+  pylons are on the lot. The zoo's was never drawn: its first path is the
+  visitors' loop, which leaves the gate along the fence.
+- Dispatch center sun fins stop short of the 911 DISPATCH board; the casino
+  crown's screen faces are picked by where they face, not by index; the car
+  park's motor room is fitted to its stair core or left out.

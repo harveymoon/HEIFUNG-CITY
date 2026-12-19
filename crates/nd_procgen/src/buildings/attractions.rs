@@ -309,6 +309,20 @@ fn free_spots(c: &Ctx, plan: Option<&ParkLayout>, r: f32, taken: &[(Vec2, f32)],
     out
 }
 
+/// [r41-civic] Where the way in from the street is and the way it points:
+/// the start of the plan's path (each starts at an entrance: a gate on the
+/// street or a gap to the next park lot) nearest the lot's front, heading
+/// straight in from the front. The first path and its first leg were taken
+/// before: a zoo's first path is its loop, which leaves the gate along the
+/// fence, so the arch stood across the fence line and never found room.
+fn street_gate(c: &Ctx, plan: &ParkLayout) -> Option<(Vec2, Vec2)> {
+    let front = c.front_face(&c.lot_poly);
+    let off = |p: Vec2| (c.frame.to_local(p) - front.mid()).dot(front.out).abs() + 0.01 * (c.frame.to_local(p) - front.mid()).dot(front.tangent).abs();
+    let at = plan.paths.iter().filter_map(|p| p.first().copied()).min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+    let inward = c.frame.dir3(-front.out);
+    Some((at, Vec2::new(inward.x, inward.z).normalize_or_zero()))
+}
+
 /// [`gate_arch`] on the lot: narrowed until both pylons stand on it, left
 /// out when not even a narrow one fits.
 #[allow(clippy::too_many_arguments)]
@@ -800,7 +814,12 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for (a, b) in [(pa, qa), (pb, qb)] {
         let roof = [w3(c, a, ytop), w3(c, b, ytop), w3(c, apex_b, ytop + apex_h), w3(c, apex_f, ytop + apex_h)];
         let mid3 = (roof[0] + roof[1]) * 0.5;
-        g.part(Metal).quad_facing(roof, Vec3::Y + (mid3 - w3(c, (apex_f + apex_b) * 0.5, ytop)).normalize_or_zero(), rgba(COPPER));
+        let n = Vec3::Y + (mid3 - w3(c, (apex_f + apex_b) * 0.5, ytop)).normalize_or_zero();
+        g.part(Metal).quad_facing(roof, n, rgba(COPPER));
+        // [r41-civic] The copper's standing seams, some sheets gone green (mid).
+        let roof_n = (roof[1] - roof[0]).cross(roof[3] - roof[0]).normalize_or_zero();
+        let roof_n = if roof_n.dot(n) < 0.0 { -roof_n } else { roof_n };
+        kit::roof_seams(g, c, roof, roof_n, 0.9, 0.08, mix(COPPER, [0.3, 0.55, 0.45], 0.35), 0xA75 ^ (a.x.to_bits() as u64));
     }
     // Neon along the pediment's rake.
     g.part(Glow).tube(w3(c, pa, ytop + 0.1), w3(c, apex_f, ytop + apex_h + 0.1), 0.08, 4, rgba(NEON_AMBER));
@@ -1171,9 +1190,8 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 lamp_post_world(g, l, 4.2, pal.street_lamp);
             }
         }
-        if let Some(path) = plan.paths.iter().find(|p| p.len() >= 2) {
-            let along = (path[1] - path[0]).normalize_or_zero();
-            gate_arch_in(g, c, path[0] + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER);
+        if let Some((at, along)) = street_gate(c, plan) {
+            gate_arch_in(g, c, at + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER);
         }
     }
     // The perimeter fence, open at the gate and [K10] where the walks
@@ -2072,9 +2090,8 @@ pub fn amusement_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 lamp_post_world(g, *p + Vec2::from_angle(*yaw) * -1.2, 4.4, pal.street_lamp);
             }
         }
-        if let Some(path) = plan.paths.iter().find(|p| p.len() >= 2) {
-            let along = (path[1] - path[0]).normalize_or_zero();
-            gate_arch_in(g, c, path[0] + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK);
+        if let Some((at, along)) = street_gate(c, plan) {
+            gate_arch_in(g, c, at + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK);
         }
     }
     // A fence round it all, open at the ways in.
@@ -2273,6 +2290,8 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = [w3(c, Vec2::new(u0, lo.y), wall_h), w3(c, Vec2::new(u0, hi.y), wall_h), w3(c, Vec2::new(mid_u, hi.y), ridge), w3(c, Vec2::new(mid_u, lo.y), ridge)];
         let n = Vec3::new(f.dir3(Vec2::X).x * side, 0.8, f.dir3(Vec2::X).z * side).normalize();
         g.part(Metal).quad_facing(q, n, rgba([0.28, 0.32, 0.36]));
+        // [r41-civic] The lead in rolls up the slope (mid).
+        kit::roof_seams(g, c, q, n, 1.2, 0.1, [0.2, 0.23, 0.26], 0xA89 ^ (side > 0.0) as u64);
     }
     for v0 in [lo.y, hi.y] {
         let out = if v0 == lo.y { -1.0 } else { 1.0 };

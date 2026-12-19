@@ -611,6 +611,8 @@ pub fn school(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     } else {
         roof_gear(g, c, rng, &wing, h, 0.2);
     }
+    // [r41-civic] The wing's roof in its membrane's sheets and repairs (mid).
+    kit::roof_finish(g, c, &wing, h, &[], 0x5C9);
     // The yard: a court with lines and hoops, a fence, trees on the edge.
     let (_, hi) = bounds(&wing);
     let (llo, lhi) = bounds(&c.lot_poly);

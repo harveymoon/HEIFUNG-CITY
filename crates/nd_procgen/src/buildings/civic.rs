@@ -134,7 +134,9 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r41-civic] The street number on the slab's edge (the name is
         // already lit on the band above; twice was once too many).
         let number = format!("{}", 10 + 2 * (kit::h01(c, 0x3A3) * 140.0) as u32);
-        kit::lettering(g, c, &edge, 0.0, 5.25, 0.02, number.len() as f32 * 0.5, 0.55, &number, c.palette.bronze, false);
+        // 0.75 m figures, as big as the 0.9 m edge holds (0.55 m did not
+        // read from across the street).
+        kit::lettering(g, c, &edge, 0.0, 5.25, 0.02, number.len() as f32 * 0.68, 0.75, &number, mul(c.palette.bronze, 1.15), false);
     }
     let fore = [front.at(-front.len * 0.5, 0.0), front.at(front.len * 0.5, 0.0), front.at(front.len * 0.5, -3.5), front.at(-front.len * 0.5, -3.5)];
     ground(g, f, Paving, &fore, 0.06, mul(pal.paving, 1.15));
@@ -217,6 +219,9 @@ pub fn library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     roof_gear(g, c, rng, &upper, base_h + 1.0 + upper_h, 0.4);
+    // [r41-civic] Both roofs in their membrane's sheets and repairs (mid).
+    kit::roof_finish(g, c, poly, base_h, &[], 0x15A);
+    kit::roof_finish(g, c, &upper, base_h + 1.0 + upper_h, &[], 0x15B);
 }
 
 pub fn courthouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {

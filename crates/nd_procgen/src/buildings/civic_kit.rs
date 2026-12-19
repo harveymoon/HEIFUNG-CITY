@@ -1159,3 +1159,29 @@ pub fn roof_core(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, wall: Wall, s
     let (a, b) = (p - Vec2::new(w, d) * 0.5 - 0.6, p + Vec2::new(w, d) * 0.5 + 0.6);
     Some(if left { RoofKeep { lo: a, hi: Vec2::new(b.x + 1.8, b.y), left } } else { RoofKeep { lo: Vec2::new(a.x - 1.8, a.y), hi: b, left } })
 }
+
+/// [r41-civic] Standing seams or lead rolls up a pitched roof (mid): on the
+/// slope `q` (eave start, eave end, ridge end, ridge start; world), a strip
+/// `w` wide from the eave to the ridge every `every` meters along the eave,
+/// lifted 2 cm off the slope along `n` (its outward normal), a few sheets
+/// weathered lighter or darker by the hash. From a few blocks a pitched
+/// roof was one flat color.
+pub fn roof_seams(g: &mut Geometry, c: &Ctx, q: [Vec3; 4], n: Vec3, every: f32, w: f32, color: [f32; 3], salt: u64) {
+    let along = q[1] - q[0];
+    let len = along.length();
+    if len < every * 2.0 {
+        return;
+    }
+    let dir = along / len;
+    let lift = n.normalize_or_zero() * 0.02;
+    let k = (len / every).floor() as i32;
+    g.lod(Lod::Mid, |g| {
+        for i in 1..k {
+            let t = i as f32 / k as f32;
+            let a = q[0].lerp(q[1], t) + lift;
+            let b = q[3].lerp(q[2], t) + lift;
+            let tone = if h01(c, salt ^ i as u64) < 0.15 { mul(color, 1.25) } else { color };
+            g.part(Metal).quad_facing([a - dir * w * 0.5, a + dir * w * 0.5, b + dir * w * 0.5, b - dir * w * 0.5], n, rgba(tone));
+        }
+    });
+}
