@@ -1165,6 +1165,7 @@ pub fn studio_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     flat_top(g, c, &wing.poly(), oh, pt.brick);
     if stage.d() < 6.0 || stage.w() < 8.0 {
         roof_tank(g, c, rng, &wing, oh);
+        studio_dress(g, c, &wing, oh, None, pt.brick);
         return;
     }
     // The stage: tall, blank, painted; the number big on its street side.
@@ -1202,4 +1203,49 @@ pub fn studio_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     super::eatout::face_words(g, c, &up, 0.0, sh + 1.3, FRAME + 0.02, (up.len * 0.6).min(14.0), 1.3, name, Glow, [2.6, 2.4, 2.0], 0.18, 0.0);
     mark_glow(g, from, super::NEON_MARK);
     grime(g, c, rng, &up, 0.0, sh, 0.4 + 1.2 * c.wear);
+    studio_dress(g, c, &wing, oh, Some((&stage, sh, col)), pt.brick);
+}
+
+/// [r41-shops] (second pass) The studio block at mid distance: the office
+/// wing's brick grain, a stone cornice and downpipes; the stage's tilt-up
+/// panels with their joints, steel pilasters down its long sides (clear of
+/// the elephant door), a fire stair on the back and downpipes. No rng
+/// draws.
+fn studio_dress(g: &mut Geometry, c: &Ctx, wing: &R, oh: f32, stage: Option<(&R, f32, [f32; 3])>, brick: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    for face in wing.faces() {
+        if face.len > 2.0 {
+            fk::wall_grain(g, c, &face, 0.0, oh, brick, fk::Grain::Brick);
+        }
+    }
+    cornice(g, c, &wing.poly(), oh - 0.25, 0.3, 0.14, Concrete, [0.62, 0.58, 0.52]);
+    fk::roof_drains(g, c, &wing.poly(), oh, mul(IRON, 2.0));
+    let Some((st, sh, col)) = stage else { return };
+    let door_w = |len: f32| (len * 0.3).clamp(4.0, 7.0);
+    for face in st.faces() {
+        if face.len < 4.0 {
+            continue;
+        }
+        fk::wall_grain(g, c, &face, 0.0, sh, col, fk::Grain::Panels(3.0, sh));
+        if face.is_front {
+            continue;
+        }
+        let clear = if face.len > 8.0 { door_w(face.len) * 0.5 + 0.6 } else { 0.0 };
+        g.lod(Lod::Mid, |g| {
+            let n = (face.len / 6.0).floor() as i32;
+            for i in 1..n {
+                let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                if t.abs() < clear {
+                    continue;
+                }
+                face.bx(g, f, Metal, t, (sh - 0.6) * 0.5, 0.1, Vec3::new(0.3, sh - 0.6, 0.2), mul(col, 0.8));
+            }
+        });
+    }
+    let back = st.back();
+    if back.len > 6.0 {
+        fk::fire_exit(g, c, &back, back.len * 0.3, mul(IRON, 1.6));
+    }
+    fk::roof_drains(g, c, &st.poly(), sh, mul(col, 0.6));
 }

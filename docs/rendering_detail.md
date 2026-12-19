@@ -1196,6 +1196,13 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
   in courses.
 - The viewer's mid and close cameras frame a whole supertall, which puts them past the **Mid** band,
   so its new detail shows only from a nearer camera (the sheets' `base` shots).
+- Kinds found in the `choose.rs` check: the arena (concourse glass, shell panels and gate canopies),
+  the capsule hotel (pod hoods), the food market (piers, stone bay heads, coping, clerestory bars), the
+  sky villa (wall coping, pier caps, plinth courses) and the studio block (wing cornice, stage panels
+  and pilasters, back fire stair). The campus quad shares `curtain_block`, so it gets the same frames.
+- Cost control: `band_depth` draws its mullions as lines on the glass with the head's shadow giving the
+  depth (boxes cost 12 triangles a bay a floor: 45k on a twin slab), `crown` spaces its modillions
+  1.1 m apart, and the twin slab's railing posts stand 3 m apart.
 
 Triangles per kind and band for this pass: Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_p2.txt
 (after) against tris_fix.txt (start of the pass) and tris_before.txt (main).
