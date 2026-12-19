@@ -484,11 +484,15 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
 }
 
 /// [r41-homes] The grain a house wall of `s` shows ([`super::wall_grain`]):
-/// brick and render; boards and stone carry their own in the texture.
+/// brick, render (pebbledash is render too), boards and siding ([r41-homes]
+/// fourth pass: they had none, and a suburb of them read the same from a
+/// few blocks), stone.
 pub(crate) fn house_grain(s: Surface) -> Option<super::Grain> {
     match s.base() {
         Brick => Some(super::Grain::Brick),
-        Plaster | Stucco => Some(super::Grain::Render),
+        Plaster | Stucco | Concrete => Some(super::Grain::Render),
+        Siding | Wood => Some(super::Grain::Boards),
+        Stone => Some(super::Grain::Stone),
         _ => None,
     }
 }
