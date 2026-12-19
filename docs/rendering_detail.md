@@ -1265,3 +1265,22 @@ building's main and detail streams run as before and the same seed draws the sam
   so `flank::dress` still paints its sign there.
 - **Budget**: `geometry_stays_near_its_lot` allows 3.5x the base for the detail and close layers; the
   styles with `Style::finished_walls` get 7x detail and 4x close.
+
+### Fourth pass (r41-districts, color masses from a few blocks off)
+What reads at 300-700 m is the color and value of walls and roofs, so this pass works there, all in
+the base mesh, all from look hashes (the main streams are untouched):
+- **Patchwork**: close to half the shack rooms painted all over (`patchwork::wall_paint`), about a
+  third of the sheet roofs painted (`roof_paint`) and half the rest under big tarps; half the stilt
+  houses' roofs painted; the kiosk's roof in its livery (`lean_roof_in`); the shebeen's front and
+  end walls in strong paint; the lean-to workshop's roof and front in its brand. The scrap yard's
+  container office has a door, barred windows, an air-con box, a board and a bulb (`yard_office`).
+- **Paint over brick** (`brick::paint_coat`): a smooth Matte coat on the face at `COAT` (4.6 mm,
+  over the wall finish's layers, under the blank walls' patches), the brick showing where it peeled
+  (`brick::peeled`, Mid). The walls stay Brick, so the footing gives them no render corner beads.
+  `brick::painted_finish` picks the coat for a kind (terraces, pubs, warehouse lofts).
+- **Flat roofs of the lofts** (`brick::flat_cover`, `brick::roof_repairs`): black felt, silver,
+  white membrane, gravel or sedum per block, with strips of repairs (Mid).
+- **BrickWorkshop, CornerPub, UnionHall**: their own wall shade and roof covering; a parapet front
+  (`false_front_parapet`), flue and ridge cowls (`workshop_plant`); a coped gable over the pub's cut
+  corner and a kitchen duct (`pub_dress`); a crow-stepped or coped parapet gable and a ventilator
+  lantern on the hall (`hall_crown`).
