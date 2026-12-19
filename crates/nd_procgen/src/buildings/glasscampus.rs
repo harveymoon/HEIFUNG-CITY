@@ -897,6 +897,49 @@ pub fn atrium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     }
     lamp(g, c, Vec2::new(area.u0 + 0.9, area.v0 + 2.6), 4.5);
     lamp(g, c, Vec2::new(area.u1 - 0.9, area.v0 + 2.6), 4.5);
+    atrium_office_dress(g, c, &b, &ground_r, fh, span, at, aw, reach, ay1);
+}
+
+/// [r41-shops] The atrium office, second pass: the recessed ground floor's
+/// glass framed (mullions, a transom, a head), the slab's edge over it a
+/// deep fascia that casts its shadow on the glass, columns along the
+/// front between the corner ones; the atrium's frame standing out as
+/// fins and floor ledges (mid: the first pass drew them flat).
+#[allow(clippy::too_many_arguments)]
+fn atrium_office_dress(g: &mut Geometry, c: &Ctx, b: &R, ground_r: &R, fh: f32, span: [f32; 3], at: f32, aw: f32, reach: f32, ay1: f32) {
+    let f = &c.frame;
+    let frame = mul(c.palette.steel, 0.5);
+    for face in ground_r.faces() {
+        super::tower_kit::curtain_grid(g, c, &face, 0.0, 1, fh + 0.6, 1.8, frame);
+    }
+    g.lod(Lod::Mid, |g| {
+        for face in b.faces() {
+            face.bx(g, f, Concrete, 0.0, fh + 0.35, 0.06, Vec3::new(face.len + 0.12, 0.5, 0.14), mul(span, 1.05));
+            face.decal(g, f, Matte, 0.0, fh - 0.2, -0.82, face.len - 1.9, 0.6, [0.05, 0.05, 0.06]);
+        }
+        let front = b.front();
+        let n = ((front.len - 0.8) / 6.0).floor() as i32;
+        for i in 1..n {
+            let t = -front.len * 0.5 + 0.4 + i as f32 * (front.len - 0.8) / n as f32;
+            if (t - at).abs() < aw * 0.5 + 0.6 {
+                continue;
+            }
+            front.bx(g, f, Concrete, t, (fh + 0.6) * 0.5, -0.4, Vec3::new(0.45, fh + 0.6, 0.45), mul(span, 1.1));
+        }
+        // The atrium's fins and ledges.
+        let h = ay1;
+        if aw >= 2.0 && h >= 2.0 && reach >= 0.5 {
+            let m = ((aw / 1.8).floor() as i32).max(1);
+            for i in 0..=m {
+                let tt = at - aw * 0.5 + 0.05 + i as f32 * (aw - 0.1) / m as f32;
+                front.bx(g, f, Metal, tt, h * 0.5, reach + 0.1, Vec3::new(0.1, h, 0.22), mul(SPANDRELS[0], 0.7));
+            }
+            let floors = ((h / fh).floor() as i32).max(1);
+            for k in 1..floors {
+                front.bx(g, f, Metal, at, k as f32 * h / floors as f32, reach + 0.07, Vec3::new(aw, 0.16, 0.16), mul(SPANDRELS[0], 0.75));
+            }
+        }
+    });
 }
 
 /// A shared quad: low glass and concrete wings round a lawn (on three
