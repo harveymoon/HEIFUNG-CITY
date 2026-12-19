@@ -2063,6 +2063,25 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.bx(g, f, Metal, t, h * 0.5, 0.15, Vec3::new(0.25, h, 0.25), SILVER);
     }
     front.decal(g, f, Glow, 0.0, h * 0.42, 0.06, front.len * 0.94, h * 0.6, mul(WARM, 0.45));
+    // [r41-civic] The curtain wall's transoms every 4 m and its cast base
+    // (mid), the lighter mullions between the main ones (near): it read as
+    // one tinted sheet.
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let mut y = 4.0;
+        while y < h - 0.8 {
+            front.bx(g, f, Metal, 0.0, y, 0.1, Vec3::new(front.len, 0.16, 0.2), mul(SILVER, 0.9));
+            y += 4.0;
+        }
+        front.bx(g, f, Concrete, 0.0, 0.3, 0.12, Vec3::new(front.len + 0.1, 0.6, 0.3), mul(pal.concrete(0), 1.05));
+        front.bx(g, f, Metal, 0.0, h - 0.2, 0.14, Vec3::new(front.len + 0.1, 0.4, 0.3), mul(SILVER, 0.8));
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        let k = (front.len / 1.5) as i32;
+        for j in 1..k {
+            let t = -front.len * 0.5 + j as f32 * 1.5;
+            front.decal(g, f, Metal, t, h * 0.5, 0.075, 0.07, h - 0.8, mul(SILVER, 0.75));
+        }
+    });
     // A barrel roof over the hall: ribs across, sheeting between.
     let n = 10;
     let span = hi.y - lo.y;

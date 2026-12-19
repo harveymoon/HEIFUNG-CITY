@@ -9,7 +9,7 @@
 use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface, Surface::*};
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::Tier;
 use rand::Rng;
@@ -270,6 +270,27 @@ fn arch(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32, stone: [f3
     fc.bx(g, f, Glow, 0.0, open_h - 0.04, 0.0, Vec3::new(w - 2.0 * pier, 0.08, depth * 0.5), neon);
     fc.decal(g, f, Glow, 0.0, (open_h + h) * 0.5, depth * 0.5 + 0.06, w * 0.6, 0.4, mul(pal.window_cold, 0.9));
     fc.reversed().decal(g, f, Glow, 0.0, (open_h + h) * 0.5, depth * 0.5 + 0.06, w * 0.6, 0.4, mul(pal.window_cold, 0.9));
+    // [r41-civic] Stone in courses on the piers and the attic (it read as
+    // one cast slab from a few blocks), the piers on plinths, an impost
+    // molding where the opening springs, a cornice under the top course.
+    let wall = kit::Wall::new(Stone, stone);
+    let fh = (open_h / 3.0).max(3.0);
+    for s in [-1.0f32, 1.0] {
+        let u = s * (w * 0.5 - pier * 0.5);
+        for (k, dir) in [1.0f32, -1.0].into_iter().enumerate() {
+            let fa = Face::new(fc.at(u - pier * 0.5, dir * depth * 0.5), fc.at(u + pier * 0.5, dir * depth * 0.5), fc.out * dir);
+            kit::wall_finish(g, c, &fa, 1.2, open_h - 0.4, fh, wall, 0x30E ^ (k as u64) << 2 ^ (s > 0.0) as u64);
+        }
+        g.lod(Lod::Mid, |g| {
+            fc.bx(g, f, Stone, u, 0.6, 0.0, Vec3::new(pier + 0.5, 1.2, depth + 0.5), mul(stone, 0.92));
+            fc.bx(g, f, Stone, u, open_h - 0.2, 0.0, Vec3::new(pier + 0.3, 0.4, depth + 0.3), mul(stone, 1.08));
+        });
+    }
+    for (k, dir) in [1.0f32, -1.0].into_iter().enumerate() {
+        let fa = Face::new(fc.at(-w * 0.5, dir * depth * 0.5), fc.at(w * 0.5, dir * depth * 0.5), fc.out * dir);
+        kit::wall_finish(g, c, &fa, open_h, h - 0.5, fh, wall, 0x30F ^ k as u64);
+    }
+    g.lod(Lod::Mid, |g| fc.bx(g, f, Stone, 0.0, h - 0.25, 0.0, Vec3::new(w + 0.3, 0.3, depth + 0.3), mul(stone, 1.1)));
     // A figure on the attic.
     figure(g, c, fc, 0.0, 0.0, h + 0.6, (h * 0.45).min(11.0), pal.bronze, neon);
     w * 0.5
