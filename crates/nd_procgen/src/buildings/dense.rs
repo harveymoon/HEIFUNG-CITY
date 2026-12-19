@@ -2,16 +2,16 @@
 //! terraces, night market arcades and neon karaoke towers. Each changes
 //! form with its floors.
 
-use crate::trees::Species;
 use super::hk;
 use super::kit::*;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use nd_sim::Tier;
-use rand::seq::IndexedRandom;
 use rand::Rng;
+use rand::seq::IndexedRandom;
 
 /// A wall finish for a self-built block: surface and faded colour.
 fn patchwork(c: &Ctx, rng: &mut impl Rng) -> (Surface, [f32; 3]) {
@@ -75,7 +75,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if banded && floors > 3 {
                 hk::tile_bands(g, c, &face, fh, floors - 2, fh, tone);
             }
-            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), deep: false, ..dress });
+            hk::flat_windows_on(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), deep: false, ..dress }, None);
             grime(g, c, rng, &face, 0.0, h, 2.5);
             g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.2));
             graffiti(g, c, rng, &face, 0.0, fh * 1.2, 1.0 + c.wear);
@@ -258,7 +258,11 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let u = if stair_side > 0.0 { hi.x - 0.8 } else { lo.x + 0.8 };
             let rise = per as f32 * fh;
             let p0 = Vec2::new(u, v0 - depth * 0.5);
-            if c.inside_local(p0) && c.inside_local(Vec2::new(u, v0 - 0.2)) && c.inside_local(Vec2::new(u, v0 - depth * 0.85)) && distance_to_boundary(Vec2::new(u, v0 - depth * 0.85), &c.lot_poly) > 0.4 {
+            if c.inside_local(p0)
+                && c.inside_local(Vec2::new(u, v0 - 0.2))
+                && c.inside_local(Vec2::new(u, v0 - depth * 0.85))
+                && distance_to_boundary(Vec2::new(u, v0 - depth * 0.85), &c.lot_poly) > 0.4
+            {
                 let (s, col) = outdoor_steel(c, mul(pal.steel, 0.7));
                 let a = f.at(u, y0 - rise + 0.1, v0 - depth * 0.85);
                 let b = f.at(u, y0 + 0.1, v0 - 0.2);

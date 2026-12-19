@@ -73,6 +73,25 @@ fn pass_rng(c: &Ctx) -> nd_sim::SimRng {
 /// compound's walls: over the wall finish and the tiles, under frames.
 const SPLASH: f32 = 0.0158;
 
+/// [r41-districts] Salt of the roof looks (painted sheet, tarps), hashed
+/// from the roof's place.
+const ROOF_SALT: u64 = 0x7A49_0F5E;
+/// [r41-districts] Salt of the third pass's looks for the kinds (painted
+/// planks, the kiosk's board, the shebeen's banner, the drum fence).
+const LOOK_SALT: u64 = 0x5EB0_3A11;
+/// [r41-districts] Painted sheet roofs: red oxide, green, blue.
+const ROOF_PAINT: [[f32; 3]; 3] = [[0.46, 0.17, 0.11], [0.22, 0.38, 0.26], [0.22, 0.32, 0.48]];
+
+/// [r41-districts] Bits `s..s+16` of a hash as a number in 0..1.
+fn unit01(h: u64, s: u32) -> f32 {
+    ((h >> s) & 0xFFFF) as f32 / 65_536.0
+}
+
+/// [r41-districts] A kind's look hash, `salt`ed (no draw from its stream).
+fn look(c: &Ctx, salt: u64) -> u64 {
+    nd_sim::hash::mix(c.seed ^ LOOK_SALT, salt)
+}
+
 fn any<const N: usize>(rng: &mut impl Rng, list: &[[f32; 3]; N]) -> [f32; 3] {
     list[rng.random_range(0..N)]
 }
@@ -123,6 +142,10 @@ fn lean_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, over:
     let f = &c.frame;
     let rise = rng.random_range(0.2..0.45);
     let (s, col) = sheet(c, rng);
+    // [r41-districts] Some roofs painted (red oxide, green, blue, faded):
+    // from a hash of the roof's place, so the stream runs on.
+    let lk = nd_sim::hash::mix(c.seed ^ ROOF_SALT, ((r.c().x * 10.0) as i64 as u64) << 24 ^ ((r.c().y * 10.0) as i64 as u64) ^ ((y * 10.0) as u64) << 48);
+    let (s, col) = if unit01(lk, 0) < 0.16 { (Metal, mul(mix(ROOF_PAINT[(lk >> 16) as usize % ROOF_PAINT.len()], DUST, 0.2 + 0.3 * c.wear), 1.0 - 0.15 * c.wear)) } else { (s, col) };
     let col = mul(col, 0.9);
     let way = rng.random_range(0..4);
     let (a, b, w) = match way {
@@ -155,6 +178,18 @@ fn lean_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, over:
         });
         if c.wear > 0.25 {
             g.lod(Lod::Mid, |g| g.part(Rust).decal(wb - down * 0.25 + n * 0.008, across, down, w - 0.05, 0.45, n, rgba(mul(c.palette.rust_stain, 0.9))));
+        }
+        // [r41-districts] A tarp over a leaking roof on about three roofs
+        // in ten: bright blue, orange, green, red or a sun-bleached white,
+        // most of the slope, a little off square. The base mesh: what tells
+        // a shanty's roofs apart from a few blocks off is their colour.
+        if unit01(lk, 24) < 0.3 && w > 1.4 && len > 1.4 {
+            let tw = w * (0.5 + 0.42 * unit01(lk, 32));
+            let off = (w - tw) * (unit01(lk, 40) - 0.5);
+            let (t0, t1) = (0.04 + 0.2 * unit01(lk, 48), 0.92 + 0.06 * unit01(lk, 52));
+            let tc = mul(TARPS[(lk >> 56) as usize % TARPS.len()], 1.0 - 0.3 * c.wear);
+            let lift = n * 0.05;
+            g.part(Tarp).slab(wa + down * len * t0 + across * off + lift, wa + down * len * t1 + across * off + lift, tw, 0.02, rgba(tc));
         }
         // [r41-districts] Rain caught off the low edge: on about half the
         // roofs a gutter of sheet bent into a trough, wired on (mid), and on
@@ -206,7 +241,7 @@ fn hole_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f3
         face.window_frame(g, c, t, y, w, h, 0.12, mul(c.palette.wood, 0.6));
         // [r41-districts] A boxed timber frame cut into the wall, deep
         // enough to read from up the street.
-        face.deep_reveal(g, c, t, y, w, h, 0.06, mul(c.palette.wood, 0.6));
+        face.deep_reveal(g, c, t, y, w, h, 0.06, (Wood, mul(c.palette.wood, 0.6)));
         if coin(rng, 0.4) {
             face.decal(g, f, Tarp, t - w * 0.3, y + h * 0.05, PANE + 0.024, w * 0.35, h * 0.85, any(rng, &CLOTHES));
         }
@@ -440,6 +475,27 @@ fn painted_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f
             face.decal(g, f, Matte, tt, y - h * 0.12, d + 0.035, w * 0.8 / n as f32 * 0.6, h * 0.32, DARK);
         }
     });
+}
+
+/// [r41-districts] Bunting: small triangular flags in bright colours on a
+/// line from `a` to `b` (world), sagging a little. Mid detail.
+fn bunting(g: &mut Geometry, c: &Ctx, a: Vec3, b: Vec3, h: u64) {
+    let len = a.distance(b);
+    if len < 1.0 {
+        return;
+    }
+    let along = (b - a) / len;
+    let n = (len / 0.45) as i32;
+    let side = along.cross(Vec3::Y).normalize_or_zero();
+    let m = g.part(Tarp);
+    for j in 0..n {
+        let t = (j as f32 + 0.5) / n as f32;
+        let p = a.lerp(b, t) - Vec3::Y * (0.25 * 4.0 * t * (1.0 - t));
+        let col = mul(LOUD[((h >> (j % 8 * 4)) as usize + j as usize) % LOUD.len()], 1.0 - 0.3 * c.wear);
+        let (p0, p1, p2) = (p - along * 0.15, p + along * 0.15, p - Vec3::Y * 0.3);
+        m.tri_facing(p0, p1, p2, side, rgba(col));
+        m.tri_facing(p0, p2, p1, -side, rgba(col));
+    }
 }
 
 /// A plastic chair (near detail).
@@ -694,6 +750,11 @@ pub fn stilt_houses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let Some(r) = fit(c, R::new(u - hw * 0.5, u + hw * 0.5, v0, v0 + hd), 3.0) else { continue };
         let lift = if wet { rng.random_range(1.5..2.4) } else { rng.random_range(0.5..0.65) };
         let wood = mul(any(rng, &PLANKS), 1.0 - 0.25 * c.wear);
+        // [r41-districts] About half the houses painted (turquoise, pink,
+        // yellow, sky blue, white), the paint faded: a row of stilt houses
+        // reads as one from a few blocks off.
+        let lh = look(c, 0x5711 + i as u64);
+        let wood = if unit01(lh, 0) < 0.5 { mul(mix(LOUD[(lh >> 16) as usize % LOUD.len()], DUST, 0.25 + 0.3 * c.wear), 0.95 - 0.2 * c.wear) } else { wood };
         if wet {
             // Piles, braced.
             let (nu, nv) = (((r.w() / 2.4) as i32).max(1), ((r.d() / 2.4) as i32).max(1));
@@ -1099,7 +1160,12 @@ pub fn tarp_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let p = Vec2::new(d.random_range(area.u0 + 1.0..area.u1 - 1.0), area.v0 + d.random_range(0.8..2.0));
             let r = d.random_range(0.4..0.9);
             if spot(c, p, r + 0.3) && stalls.iter().all(|o| p.y + r < o.v0 - 0.1) {
-                let pool: Vec<Vec2> = (0..9).map(|i| { let a = i as f32 / 9.0 * std::f32::consts::TAU; p + Vec2::new(a.cos() * r * 1.5, a.sin() * r * 0.7) }).collect();
+                let pool: Vec<Vec2> = (0..9)
+                    .map(|i| {
+                        let a = i as f32 / 9.0 * std::f32::consts::TAU;
+                        p + Vec2::new(a.cos() * r * 1.5, a.sin() * r * 0.7)
+                    })
+                    .collect();
                 ground(g, f, Glass, &pool, 0.06, [0.14, 0.12, 0.10]);
             }
         }
@@ -1200,6 +1266,33 @@ pub fn corner_kiosk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     wire_up(g, c, rng, &rooms, &eaves);
     kiosk_dressing(g, c, &k, h, hw, livery, left);
+    kiosk_board(g, c, &k, h, livery);
+}
+
+/// [r41-districts] The drinks maker's board on the kiosk's roof: a big
+/// panel in its livery on two steel legs, a white band and dark lettering
+/// across it, turned to the street. A kiosk reads as a kiosk from a few
+/// blocks off (it was a small box among the shacks).
+fn kiosk_board(g: &mut Geometry, c: &Ctx, k: &R, h: f32, livery: [f32; 3]) {
+    let f = &c.frame;
+    let lh = look(c, 0xB0A2);
+    let fr = k.front();
+    let (bw, bh) = ((fr.len * 1.05).min(4.4), 1.5 + 0.5 * unit01(lh, 0));
+    let y0 = h + 1.25;
+    let d = -k.d() * 0.35;
+    for s in [-1.0f32, 1.0] {
+        fr.bx(g, f, Metal, s * bw * 0.38, (h + y0) * 0.5 + 0.2, d, Vec3::new(0.1, y0 - h + 0.4, 0.1), mul(c.palette.steel, 0.6));
+    }
+    fr.bx(g, f, Panel, 0.0, y0 + bh * 0.5, d, Vec3::new(bw, bh, 0.12), livery);
+    let white = mul([0.93, 0.92, 0.88], 1.0 - 0.25 * c.wear);
+    fr.decal(g, f, Panel, 0.0, y0 + bh * 0.3, d + 0.065, bw * 0.94, bh * 0.26, white);
+    g.lod(Lod::Mid, |g| {
+        let n = 6 + (lh >> 20) as i32 % 4;
+        for j in 0..n {
+            let t = -bw * 0.36 + bw * 0.72 * (j as f32 + 0.5) / n as f32;
+            fr.decal(g, f, Matte, t, y0 + bh * 0.68, d + 0.068, bw * 0.72 / n as f32 * 0.7, bh * 0.3, mul(DARK, 1.0));
+        }
+    });
 }
 
 /// [r21-detail] The corner kiosk's lived-in bits (it kept its r12 form): the
@@ -1295,8 +1388,21 @@ pub fn shebeen(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         tv(g, c, &fr, fr.len * 0.36, 1.7, 0.9, 0.7);
     }
     let (rs, rc) = sheet(c, rng);
+    // [r41-districts] The roof painted in the drinks maker's colour on
+    // most (a free paint job for the brand), the gable hung with its
+    // banner, bunting over the yard: the shebeen reads from a few blocks
+    // off.
+    let lh = look(c, 0x5EBE);
+    let brand = mul(mix(LOUD[(lh >> 8) as usize % LOUD.len()], [0.75, 0.15, 0.12], 0.3), 1.0 - 0.25 * c.wear);
+    let (rs, rc) = if unit01(lh, 0) < 0.65 { (Metal, brand) } else { (rs, rc) };
     let rise = (hall.d() * 0.18).clamp(0.6, 1.2);
     gabled(g, c, &hall, h, rise, true, 0.3, rs, rc, s, col);
+    for face in [hall.left(), hall.right()] {
+        if face.len > 2.4 && c.reach_out(&face) > 0.1 {
+            face.decal(g, f, Tarp, 0.0, h * 0.55, 0.03, (face.len * 0.6).min(3.2), h * 0.42, mul(brand, 0.95));
+            face.decal(g, f, Tarp, 0.0, h * 0.55, 0.036, (face.len * 0.6).min(3.2) * 0.9, h * 0.1, [0.92, 0.9, 0.84]);
+        }
+    }
     painted_sign(g, c, rng, &fr, 0.0, h + rise * 0.5 + 0.2, 0.36, (fr.len * 0.5).min(4.5), 0.8);
     // The lean-to over the tables.
     let lean = R::new(hall.u0 + 0.3, hall.u1 - 0.3, hall.v0 - 3.2, hall.v0);
@@ -1333,6 +1439,8 @@ pub fn shebeen(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if spot(c, q, 0.3) {
             f.bx(g, Wood, q.x, 1.4, q.y, Vec3::new(0.1, 2.8, 0.1), mul(pal.wood, 0.45));
             bulbs(g, c, rng, p3(p.x, 2.25, p.y), p3(q.x, 2.75, q.y), 0.3, 0.8);
+            // [r41-districts] Bunting along the same line, a little lower.
+            g.lod(Lod::Mid, |g| bunting(g, c, f.at(p.x, 2.15, p.y), f.at(q.x, 2.6, q.y), lh ^ k as u64));
             if k == 0 {
                 fire_barrel(g, c, q + Vec2::new(1.2, 1.0));
             }
@@ -1443,7 +1551,7 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let yaw = rng.random_range(-0.5..0.5);
             if vehicle_fits(c, p, yaw, Vehicle::Wreck) {
                 let paint = mul(pick(rng, &pal.car_colors), 0.6);
-            vehicle(g, f, pal, rng, p, 0.0, yaw, Vehicle::Wreck, paint);
+                vehicle(g, f, pal, rng, p, 0.0, yaw, Vehicle::Wreck, paint);
                 rooms.push(R::new(p.x - 2.6, p.x + 2.6, p.y - 2.6, p.y + 2.6));
             }
         }
@@ -1475,7 +1583,16 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let col = mul(pick(&mut d, &pal.car_colors), d.random_range(0.45..0.75) * (1.0 - 0.3 * c.wear));
             let s = if d.random_bool(0.4) { Rust } else { WornMetal };
             let col = if s == Rust { mix(col, pal.rust, 0.6) } else { col };
-            f.bx_yaw(g, s, p.x + d.random_range(-0.15..0.15), y + h * 0.5, p.y + d.random_range(-0.15..0.15), Vec3::new(d.random_range(3.6..4.2), h, d.random_range(1.6..1.8)), col, d.random_range(-0.12..0.12) + if k % 2 == 0 { 0.0 } else { 0.05 });
+            f.bx_yaw(
+                g,
+                s,
+                p.x + d.random_range(-0.15..0.15),
+                y + h * 0.5,
+                p.y + d.random_range(-0.15..0.15),
+                Vec3::new(d.random_range(3.6..4.2), h, d.random_range(1.6..1.8)),
+                col,
+                d.random_range(-0.12..0.12) + if k % 2 == 0 { 0.0 } else { 0.05 },
+            );
             y += h;
         }
         rooms.push(R::new(p.x - 2.6, p.x + 2.6, p.y - 2.6, p.y + 2.6));
@@ -1519,6 +1636,15 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             painted_sign(g, c, &mut d, &face, t, 1.5, 0.06, 2.2, 0.8);
         }
     }
+    // [r41-districts] The yard's office: an old shipping box in a loud
+    // colour (last from the pass's stream, so the rest stays put). From a
+    // few blocks off it is what tells the yard from the shacks.
+    if let Some(p) = clear_spot(c, &mut d, &rooms, 3.6) {
+        if spot(c, p, 3.6) {
+            let col = mul(LOUD[(look(c, 0x5C4A) >> 8) as usize % LOUD.len()], 0.85 - 0.25 * c.wear);
+            container_unit(g, c, &mut d, p.x, p.y, 0.0, 6.06, 2.44, 2.59, 0.0, col);
+        }
+    }
     weeds(g, c, rng, &yard_poly, 8);
 }
 
@@ -1550,6 +1676,7 @@ pub fn lean_to_workshop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     grime(g, c, rng, &fr, 0.0, h, 1.5);
     lean_roof(g, c, rng, &shed, h, 0.2);
     painted_sign(g, c, rng, &fr, 0.0, h - 0.35, 0.06, (fr.len * 0.55).min(4.0), 0.55);
+    workshop_paint(g, c, &shed, &area, h);
     // The lean-to.
     let lean = R::new(shed.u0, shed.u1, shed.v0 - (shed.v0 - area.v0 - 0.6).clamp(2.5, 5.0), shed.v0);
     let mut busy: Vec<R> = vec![shed];
@@ -1609,6 +1736,36 @@ pub fn lean_to_workshop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         fire_barrel(g, c, p);
     }
     weeds(g, c, rng, &yard_poly, 6);
+}
+
+/// [r41-districts] What tells the lean-to workshop from the shacks round
+/// it from a few blocks off: its side walls painted in a tyre or oil
+/// maker's colours, big, and a fence of oil drums painted in bands by the
+/// street with a gap for the cars. From the look hash.
+fn workshop_paint(g: &mut Geometry, c: &Ctx, shed: &R, area: &R, h: f32) {
+    let f = &c.frame;
+    let lh = look(c, 0x7EA7);
+    let brand = mul(LOUD[(lh >> 4) as usize % LOUD.len()], 1.0 - 0.3 * c.wear);
+    let band = if lh % 2 == 0 { mul([0.92, 0.9, 0.84], 1.0 - 0.25 * c.wear) } else { mul(DARK, 1.6) };
+    for face in [shed.left(), shed.right()] {
+        if face.len > 2.0 && c.reach_out(&face) > 0.1 {
+            face.decal(g, f, Panel, 0.0, h * 0.5, 0.03, face.len - 0.3, h - 0.5, brand);
+            face.decal(g, f, Panel, 0.0, h * 0.62, 0.034, face.len - 0.6, h * 0.22, band);
+        }
+    }
+    // The drum fence along the street, a gap in its middle.
+    let v = area.v0 + 0.36;
+    let n = ((area.w() - 1.0) / 0.7) as i32;
+    let cols = [brand, band, [0.86, 0.86, 0.82]];
+    for j in 0..n {
+        let u = area.u0 + 0.5 + (j as f32 + 0.5) * (area.w() - 1.0) / n as f32;
+        if (u - area.c().x).abs() < 2.4 || !spot(c, Vec2::new(u, v), 0.3) {
+            continue;
+        }
+        let w = f.to_world(u, v);
+        let col = cols[(j as usize + (lh >> 12) as usize) % cols.len()];
+        g.part(Metal).cylinder_capped(w, 0.27, 0.27, 0.0, 0.88, 8, false, true, rgba(col));
+    }
 }
 
 /// The trades with a look of their own in a Patchwork district: the

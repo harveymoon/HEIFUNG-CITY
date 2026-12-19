@@ -11,13 +11,13 @@
 //! them), a centimetre proud (behind grime, graffiti and frames), placed
 //! from a hash of the wall: no RNG draws, the same from every camera.
 
-use super::footing::{rgba, Wall};
+use super::footing::{Wall, rgba};
 use crate::color::{mix, mul};
 use crate::hash::rank01;
 use crate::surface::{Geometry, Lod, Surface};
+use Surface::*;
 use glam::{Vec2, Vec3};
 use std::cell::RefCell;
-use Surface::*;
 
 /// A wall must be this tall and this long to count.
 const MIN_H: f32 = 7.0;
@@ -189,14 +189,11 @@ pub(super) fn finish(g: &mut Geometry, walls: &[Wall], dressed: &[Flank], seed: 
         // the first run takes it (two finishes there would z-fight).
         let twin = runs[..i].iter().any(|e| {
             let ta = e.w.tangent();
-            e.w.out.dot(f.w.out) > 0.999
-                && (f.w.a - e.w.a).dot(e.w.out).abs() < 0.002
-                && f.w.y < e.y1 && e.w.y < f.y1
-                && {
-                    let (e0, e1) = (0.0f32, e.w.a.distance(e.w.b));
-                    let (f0, f1) = ((f.w.a - e.w.a).dot(ta), (f.w.b - e.w.a).dot(ta));
-                    f0.min(f1) < e1 && f0.max(f1) > e0
-                }
+            e.w.out.dot(f.w.out) > 0.999 && (f.w.a - e.w.a).dot(e.w.out).abs() < 0.002 && f.w.y < e.y1 && e.w.y < f.y1 && {
+                let (e0, e1) = (0.0f32, e.w.a.distance(e.w.b));
+                let (f0, f1) = ((f.w.a - e.w.a).dot(ta), (f.w.b - e.w.a).dot(ta));
+                f0.min(f1) < e1 && f0.max(f1) > e0
+            }
         });
         if twin {
             continue;
@@ -524,11 +521,12 @@ impl<'a> Paint<'a> {
         let Some((occ, run)) = self.occ else { return true };
         let out = self.w.out;
         let (pa, pb) = (self.w.a + self.t * u0 + out * d, self.w.a + self.t * u1 + out * d);
- let (sa, sb) = (along(out, pa), along(out, pb));
+        let (sa, sb) = (along(out, pa), along(out, pb));
         let me = Occ { out, pt: (pa + pb) * 0.5, s: (sa.min(sb), sa.max(sb)), y: (ya.min(yb), ya.max(yb)), run };
-        let hit = occ.borrow().iter().any(|o| {
-            o.out.dot(out) > 0.999 && (o.pt - me.pt).dot(out).abs() < 0.0006 && o.s.0 < me.s.1 && me.s.0 < o.s.1 && o.y.0 < me.y.1 && me.y.0 < o.y.1 && (o.run != run || o.run == usize::MAX)
-        });
+        let hit = occ
+            .borrow()
+            .iter()
+            .any(|o| o.out.dot(out) > 0.999 && (o.pt - me.pt).dot(out).abs() < 0.0006 && o.s.0 < me.s.1 && me.s.0 < o.s.1 && o.y.0 < me.y.1 && me.y.0 < o.y.1 && (o.run != run || o.run == usize::MAX));
         if !hit {
             occ.borrow_mut().push(me);
         }
@@ -678,11 +676,24 @@ fn scar_or_sign(g: &mut Geometry, p: &Paint, seed: u64, i: usize) {
     }
 }
 
-
 /// [r21-detail] Fictional trade names for the faded painted wall signs.
 const WALL_NAMES: [&str; 16] = [
-    "KWAN TONIC", "GOLDEN CARP SOAP", "MEI LING TEA", "HARBOUR ALES", "OKAFOR & SONS", "LUCKY STAR", "RED LANTERN RICE", "TAI FUNG RADIO",
-    "PEARL COLA", "DRAGON BISCUITS", "SAMPAN STOUT", "IRONSIDE PAINTS", "JADE MOTOR OIL", "BLUE CRANE CIGARS", "WING ON SILK", "NINE DRAGONS INK",
+    "KWAN TONIC",
+    "GOLDEN CARP SOAP",
+    "MEI LING TEA",
+    "HARBOUR ALES",
+    "OKAFOR & SONS",
+    "LUCKY STAR",
+    "RED LANTERN RICE",
+    "TAI FUNG RADIO",
+    "PEARL COLA",
+    "DRAGON BISCUITS",
+    "SAMPAN STOUT",
+    "IRONSIDE PAINTS",
+    "JADE MOTOR OIL",
+    "BLUE CRANE CIGARS",
+    "WING ON SILK",
+    "NINE DRAGONS INK",
 ];
 const WALL_LINES: [&str; 10] = ["SINCE 1931", "BEST IN TOWN", "ASK FOR IT", "FINEST QUALITY", "SOLD HERE", "EST. 1958", "DRINK IT COLD", "FOR HEALTH", "ALL DAY", "BY THE CASE"];
 
@@ -691,7 +702,7 @@ const WALL_LINES: [&str; 10] = ["SINCE 1931", "BEST IN TOWN", "ASK FOR IT", "FIN
 /// where the paint has flaked (`fade` of them, by `seed`).
 #[allow(clippy::too_many_arguments)]
 fn wall_words(m: &mut crate::mesh::MeshData, centre: Vec3, read: Vec2, out: Vec3, w: f32, h: f32, text: &str, color: [f32; 3], weight: f32, fade: f32, seed: u64) {
-    use crate::logo::{emit, text_prims, text_w, Ink, Paint, Place, Prim, Tess, Type};
+    use crate::logo::{Ink, Paint, Place, Prim, Tess, Type, emit, text_prims, text_w};
     let ty = Type { slant: 0.0, weight, underline: false };
     let th = (w / text_w(text, 1.0, ty).max(0.01)).min(h);
     if th < 0.1 {

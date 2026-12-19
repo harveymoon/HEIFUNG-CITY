@@ -4,16 +4,16 @@
 //! walk-up or pavilion version, middle ones a podium and slab, tall ones a
 //! tower with setbacks and a crown.
 
-use crate::trees::Species;
 use super::hk;
 use super::kit::*;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Lod, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
-use rand::seq::IndexedRandom;
 use rand::Rng;
+use rand::seq::IndexedRandom;
 
 // ── pencil tower ─────────────────────────────────────────────────────────────
 
@@ -100,7 +100,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if let Some(tone) = bands.filter(|_| shaft > 2) {
             hk::tile_bands(g, c, face, y0, shaft - 1, fh, tone);
         }
-        hk::flat_windows(g, c, rng, face, y0, shaft, fh, 1.9, 0.18 + 0.2 * c.style.clutter, cages, dress);
+        hk::flat_windows_on(g, c, rng, face, y0, shaft, fh, 1.9, 0.18 + 0.2 * c.style.clutter, cages, dress, None);
         if !face.is_front {
             g.lod(Lod::Near, |g| laundry_poles(g, c, rng, face, y0, shaft, fh, 0.12 + 0.3 * c.wear));
         }
@@ -128,7 +128,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, wall_s, &upper, top, top + set_floors as f32 * fh, mul(wall, 1.08));
         for face in c.faces(&upper) {
             if face.len > 2.5 {
-                hk::flat_windows(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
+                hk::flat_windows_on(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false, deep: true }, None);
             }
         }
         g.lod(Lod::Mid, |g| roof_gear(g, c, rng, &tower, top, 0.6));
@@ -634,7 +634,8 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let y = k as f32 * fh;
                 // On the facets at this height: the lofts turn and taper
                 // from one plan to the next, so the seam mixes the two.
-                let mix_plan = |a: &[Vec2], b: &[Vec2], t: f32| -> Vec<Vec2> { if a.len() == b.len() { a.iter().zip(b).map(|(p, q)| p.lerp(*q, t)).collect() } else { scale_poly(a, 1.0 - (1.0 - 0.95) * t) } };
+                let mix_plan =
+                    |a: &[Vec2], b: &[Vec2], t: f32| -> Vec<Vec2> { if a.len() == b.len() { a.iter().zip(b).map(|(p, q)| p.lerp(*q, t)).collect() } else { scale_poly(a, 1.0 - (1.0 - 0.95) * t) } };
                 let ring = if y < h * 0.55 { mix_plan(&base, &mid_poly, y / (h * 0.55)) } else { mix_plan(&mid_poly, &body_top, (y - h * 0.55) / (h * 0.45)) };
                 let ring = offset_poly(&ring, -0.04);
                 let col = mul(pick(rng, &c.style.window_colors), 0.75);

@@ -9,9 +9,9 @@
 //! The renderer puts smoke over them from [`dirty_vents`], which knows
 //! where each style's stacks stand without drawing it.
 
-use super::parts::*;
-use super::kit::{block, cow, fit, haul_truck, heap, rail_fence, R};
 use super::Ctx;
+use super::kit::{R, block, cow, fit, haul_truck, heap, rail_fence};
+use super::parts::*;
 use crate::props::{caged_ladder, guard_rail, ring_walk};
 use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
@@ -111,11 +111,7 @@ pub fn dirty_vents(lot: &nd_sim::Lot, kind: nd_sim::BusinessKind) -> Vec<Vent> {
         // The furnace stack of the cracking unit (`industrial::refinery`).
         B::Refinery => {
             let p = Vec2::new(lo.x + 7.5, lo.y + 7.5);
-            if ok_site(p, &poly, 2.0) {
-                vec![at(p, 22.0, VentKind::Soot)]
-            } else {
-                vec![at(mid, 22.0, VentKind::Soot)]
-            }
+            if ok_site(p, &poly, 2.0) { vec![at(p, 22.0, VentKind::Soot)] } else { vec![at(mid, 22.0, VentKind::Soot)] }
         }
         B::StripMine => vec![at(mid, 4.0, VentKind::Dust), at(Vec2::new(mid.x, lo.y + 6.0), 3.0, VentKind::Dust)],
         B::Feedlot => vec![at(Vec2::new(mid.x, hi.y - (hi.y - lo.y) * 0.2), 2.0, VentKind::Stench)],
@@ -137,7 +133,12 @@ pub(super) fn soot_stains(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, yard: &
     for k in 0..n {
         let Some(p) = random_in_poly(rng, yard, 2.0) else { continue };
         let r = rng.random_range(2.0..6.5) * (0.6 + 0.6 * amount);
-        let blob: Vec<Vec2> = ngon(p.x, p.y, r, 9, rng.random_range(0.0..1.0)).into_iter().enumerate().map(|(i, q)| p + (q - p) * (0.7 + 0.3 * ((i * 7 + k as usize) % 5) as f32 / 4.0)).map(|q| clamp_into(yard, q)).collect();
+        let blob: Vec<Vec2> = ngon(p.x, p.y, r, 9, rng.random_range(0.0..1.0))
+            .into_iter()
+            .enumerate()
+            .map(|(i, q)| p + (q - p) * (0.7 + 0.3 * ((i * 7 + k as usize) % 5) as f32 / 4.0))
+            .map(|q| clamp_into(yard, q))
+            .collect();
         let col = match k % 4 {
             0 => SOOT,
             1 => mix(pal.rust_stain, SOOT, 0.5),
@@ -568,7 +569,7 @@ pub fn feedlot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for k in 0..((mh - 3.0) / 3.0) as i32 {
                 let y = 2.5 + k as f32 * 3.0;
                 fr.glaze(g, c, -0.9, y, 0.05, 0.7, 0.9, Pane::Dark);
-                deep_window(g, c, &fr, -0.9, y, 0.7, 0.9, 0.06, [0.4, 0.4, 0.38], None, Head::None);
+                deep_window(g, c, &fr, -0.9, y, 0.7, 0.9, 0.06, (Matte, [0.4, 0.4, 0.38]), None, Head::None);
             }
             let top = f.at(leg.c().x, mh + 4.2, leg.c().y);
             for (du, dv) in [(-6.0f32, 2.0f32), (5.0, 3.0)] {
@@ -602,9 +603,16 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     soot_stains(g, c, rng, &lot, 1.0, true);
     fence_lot(g, c, &lot, 2.8, true);
     let area = R::of(&c.poly);
+    // [r41-districts third pass] Each works its own layout, from a hash of
+    // its seed (no draw from the stream): the cell house's length, how many
+    // tanks a row holds, how far apart and how big, how tall each is, the
+    // scrubber column's place and size. (The stack stays where the smoke
+    // comes from, `chemical_vents`, which knows only the lot.)
+    let lk = nd_sim::hash::mix(c.seed, 0xC4E3_1A55);
+    let lu = |s: u32| ((lk >> s) & 0xFFFF) as f32 / 65_536.0;
     // Cell houses along the front half.
     let wall = mix(pick(rng, &pal.panel), [0.55, 0.58, 0.5], 0.4);
-    let want = R::new(area.u0 + 2.0, area.u0 + area.w() * 0.55, area.v0 + 4.0, area.v0 + area.d() * 0.45);
+    let want = R::new(area.u0 + 2.0, area.u0 + area.w() * (0.42 + 0.13 * lu(0)), area.v0 + 4.0, area.v0 + area.d() * (0.38 + 0.07 * lu(8)));
     let h = [6.0, 7.5, 9.0][t];
     if let Some(r) = fit(c, want, 6.0) {
         block(g, c, WornPanel, &r, 0.0, h, wall);
@@ -653,28 +661,30 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // (not a home's window light, which the storey count reads).
                 cf.glaze(g, c, tt, 2.0, 0.05, 1.4, 1.0, Pane::Dark);
                 cf.decal(g, f, Glow, tt, 2.0, 0.057, 1.3, 0.9, [0.55, 0.6, 0.62]);
-                deep_window(g, c, &cf, tt, 2.0, 1.4, 1.0, 0.08, [0.6, 0.62, 0.6], Some([0.62, 0.6, 0.56]), Head::None);
+                deep_window(g, c, &cf, tt, 2.0, 1.4, 1.0, 0.08, (Matte, [0.6, 0.62, 0.6]), Some([0.62, 0.6, 0.56]), Head::None);
             }
             g.lod(Lod::Mid, |g| chiller(g, c, cr.c(), 3.62, 1.6, 1.0, 0.0, [0.7, 0.72, 0.7]));
         }
-        let sc = Vec2::new(r.u0 - 2.2, r.c().y);
-        if c.inside_local(sc) && distance_to_boundary(sc, &c.lot_poly) > 2.0 {
+        let cr_r = 0.9 + 0.35 * lu(16);
+        let sc = Vec2::new(r.u0 - 1.1 - cr_r, r.v0 + r.d() * (0.3 + 0.4 * lu(24)));
+        if c.inside_local(sc) && distance_to_boundary(sc, &c.lot_poly) > cr_r + 0.9 {
             let sw = f.to_world(sc.x, sc.y);
-            let sh = h + 7.0;
-            g.part(Metal).cylinder_capped(sw, 1.1, 1.1, 0.0, sh, 12, false, true, rgba(mix(pal.steel, [0.8, 0.8, 0.75], 0.3)));
+            let sh = h + 5.0 + 4.0 * lu(32);
+            g.part(Metal).cylinder_capped(sw, cr_r, cr_r, 0.0, sh, 12, false, true, rgba(mix(pal.steel, [0.8, 0.8, 0.75], 0.3)));
             let rail = [0.9, 0.72, 0.08];
             g.lod(Lod::Mid, |g| {
-                ring_walk(g, sw, 1.1, sh * 0.5, 0.8, 12, mul(pal.steel, 0.5), rail);
-                ring_walk(g, sw, 1.1, sh - 0.3, 0.8, 12, mul(pal.steel, 0.5), rail);
+                ring_walk(g, sw, cr_r, sh * 0.5, 0.8, 12, mul(pal.steel, 0.5), rail);
+                ring_walk(g, sw, cr_r, sh - 0.3, 0.8, 12, mul(pal.steel, 0.5), rail);
                 pipe_run(g, f, &[Vec3::new(sc.x, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, sh - 1.0, sc.y), Vec3::new(r.u0 + 0.5, h + 0.3, sc.y)], 0.25, mul(pal.steel, 0.7));
             });
             let out = f.dir3(Vec2::NEG_X);
-            caged_ladder(g, Vec3::new(sw.x, 0.0, sw.y) + out * 1.12, Vec3::new(sw.x, sh - 0.3, sw.y) + out * 1.12, out, mul(pal.steel, 0.6));
+            caged_ladder(g, Vec3::new(sw.x, 0.0, sw.y) + out * (cr_r + 0.02), Vec3::new(sw.x, sh - 0.3, sw.y) + out * (cr_r + 0.02), out, mul(pal.steel, 0.6));
         }
     }
     // Tanks in rows behind, banded yellow and black.
     let (lo, _) = bounds(&offset_poly(&lot, 3.0));
-    let rows = [1, 2, 2][t];
+    let rows = if t > 0 && lk >> 40 & 3 == 0 { 1 } else { [1, 2, 2][t] };
+    let (kmax, step, r0) = (3 + (lk >> 44) as usize % 3, 5.6 + 1.6 * lu(48), 1.8 + 0.3 * lu(52));
     // [r41-districts] Where each row's bund may run across the lot: clear
     // of the pipe rack's portals in front of the first row, of the next
     // row's tanks (at most 2.4 m round) behind it and of the bund before
@@ -687,11 +697,11 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let mut u = lo.x + 3.0;
         let mut k = 0;
         let mut placed: Vec<(Vec2, f32)> = Vec::new();
-        while u < area.u0 + area.w() * 0.62 && k < 5 {
+        while u < area.u0 + area.w() * 0.62 && k < kmax {
             let p = Vec2::new(u, v);
-            let r = 2.0 + 0.4 * ((k + row) % 2) as f32;
+            let r = (r0 + 0.4 * ((k + row) % 2) as f32).min(step * 0.5 - 0.6).min(2.4);
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > r + 1.0 {
-                let th = 5.0 + ((k * 3 + row) % 3) as f32;
+                let th = 4.5 + ((k * 3 + row + (lk >> 56) as usize) % 4) as f32;
                 tank_vertical(g, f, p, r, 0.0, th, Metal, mix(pal.steel, [0.85, 0.85, 0.8], 0.4));
                 let w = f.to_world(p.x, p.y);
                 g.part(Matte).cylinder(w, r * 1.02, r * 1.02, th * 0.55, th * 0.55 + 0.5, 14, rgba([0.95, 0.75, 0.05]));
@@ -712,7 +722,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 });
                 placed.push((p, r));
             }
-            u += 6.0;
+            u += step;
             k += 1;
         }
         // [r41-districts] The row's bund wall (base: the tank farm's low

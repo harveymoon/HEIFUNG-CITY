@@ -18,13 +18,13 @@
 //! from every camera. Sills, lintels, glazing bars, pots and braces go into
 //! the detail layers ([`Lod`]) the renderer drops with distance.
 
-use crate::trees::Species;
 use super::kit::*;
 use super::parts::*;
 use super::{Board, Ctx, Face};
 use crate::depth::{FRAME, PANE};
 use crate::hash::hash2_salted;
 use crate::surface::{Geometry, Lod, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -92,11 +92,7 @@ pub(super) fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
 
 /// A warm window light, or dark glass, by the building's lit chance.
 pub(super) fn light(c: &Ctx, rng: &mut impl Rng) -> Pane {
-    if coin(rng, c.lit_chance()) {
-        Pane::Lit(mul(pick(rng, &WARM), rng.random_range(0.6..1.0)))
-    } else {
-        Pane::Dark
-    }
+    if coin(rng, c.lit_chance()) { Pane::Lit(mul(pick(rng, &WARM), rng.random_range(0.6..1.0))) } else { Pane::Dark }
 }
 
 /// A face's identity for the per-window hash: its middle, to the decimetre.
@@ -105,11 +101,45 @@ fn face_key(c: &Ctx, face: &Face) -> u64 {
     hash2_salted((m.x * 10.0).round() as i64 as u64, (m.y * 10.0).round() as i64 as u64, PANE_SALT ^ c.seed)
 }
 
+/// A steel window as main draws it (frame, glass, a lintel and sill at
+/// `Mid`, a shallow reveal and glazing bars at `Near`): the Empire styles'
+/// (`empire.rs`). [r41-districts] The brick district styles draw
+/// [`steel_window_deep`] (set deep in the wall, a gauged arch or lintel).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, nu: u32, nv: u32, pane: Pane, pt: &Paint) {
+    let f = &c.frame;
+    face.decal(g, f, Matte, t, y, FRAME, w + 0.16, h + 0.16, pt.steel);
+    face.glaze(g, c, t, y, PANE, w, h, pane);
+    g.lod(Lod::Mid, |g| {
+        face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(pt.brick, 0.78));
+        super::hk::wall_box(g, c, Stone, face, t, y - h * 0.5 - 0.12, 0.0, Vec3::new(w + 0.3, 0.12, 0.14), pt.trim);
+    });
+    g.lod(Lod::Near, |g| {
+        face.reveal(g, c, t, y, w, h, 0.08, REVEAL, pt.steel);
+        for i in 1..nu {
+            let bt = t - w * 0.5 + w * i as f32 / nu as f32;
+            face.decal(g, f, Matte, bt, y, BAR, 0.06, h, pt.steel);
+        }
+        for j in 1..nv {
+            let by = y - h * 0.5 + h * j as f32 / nv as f32;
+            face.decal(g, f, Matte, t, by, BAR + 0.002, w, 0.06, pt.steel);
+        }
+    });
+}
+
 /// A steel window `w` by `h` centred `t` along a face at height `y`: a
 /// steel frame, the glazing, and (detail) a soldier-course lintel, a stone
 /// sill and glazing bars making `nu` by `nv` small panes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, nu: u32, nv: u32, pane: Pane, pt: &Paint) {
+fn steel_window_deep(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, nu: u32, nv: u32, pane: Pane, pt: &Paint) {
+    steel_window_under(g, c, face, t, y, w, h, nu, nv, pane, pt, f32::INFINITY);
+}
+
+/// [r41-districts] [`steel_window`] on a wall that ends at `top` (its
+/// eaves, gutter or coping): where the gauged arch would run up past it
+/// ([`arch_top`]) the head is a soldier course that fits, or none.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn steel_window_under(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, nu: u32, nv: u32, pane: Pane, pt: &Paint, top: f32) {
     let f = &c.frame;
     face.decal(g, f, Matte, t, y, FRAME, w + 0.16, h + 0.16, pt.steel);
     face.glaze(g, c, t, y, PANE, w, h, pane);
@@ -122,9 +152,12 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
     // stuck on it. The gauged arch in rubbed brick, a shade lighter and
     // finer than the wall, so it reads from across the street.
     let rubbed = mul(mix(pt.brick, [0.78, 0.52, 0.38], 0.5), 1.08);
-    let head = if w < 2.4 { Head::Arch(Brick, rubbed) } else { Head::None };
-    deep_window(g, c, face, t, y, w, h, 0.08, mul(pt.brick, 0.94), Some(pt.trim), head);
-    if w >= 2.4 {
+    let arch = w < 2.4 && arch_top(w, y, h, 0.08) <= top - 0.05;
+    let head = if arch { Head::Arch(Brick, rubbed) } else { Head::None };
+    deep_window(g, c, face, t, y, w, h, 0.08, (Brick, mul(pt.brick, 0.94)), Some(pt.trim), head);
+    // A soldier course over the wide openings, and over a narrow one
+    // whose arch would not fit under the wall's top.
+    if !arch && y + h * 0.5 + 0.39 <= top - 0.05 {
         g.lod(Lod::Mid, |g| face.decal(g, f, Brick, t, y + h * 0.5 + 0.24, LINTEL, w + 0.5, 0.3, mul(rubbed, 0.86)));
     }
     // [r41-districts] Soot and rain down from the sill's ends.
@@ -168,7 +201,7 @@ pub(super) fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &
             let nu = 2 + (hh % 3) as u32 * (w > 1.6) as u32;
             let nv = 3 + ((hh >> 8) % 2) as u32;
             let pane = light(c, rng);
-            steel_window(g, c, face, t, y, w, h, nu, nv, pane, pt);
+            steel_window_deep(g, c, face, t, y, w, h, nu, nv, pane, pt);
         }
     }
 }
@@ -201,12 +234,12 @@ pub(super) fn brick_body(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, floor
 /// brick gables at the ends (the kit's [`house_roof`]: fascia, soffit,
 /// barge boards, gutters and ridge tiles; dark painted trim).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, eave: f32, roof: [f32; 3], gable: [f32; 3]) {
+pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, eave: f32, roof: [f32; 3], gable: [f32; 3]) -> Option<HostRoof> {
     if r.w().min(r.d()) < 0.6 || rise < 0.1 {
-        return;
+        return None;
     }
     let look = RoofLook { cover: (Shingles, roof), wall: (Brick, gable), trim: mul(gable, 0.55), eave, verge: 0.08, gutters: eave > 0.05 };
-    house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look);
+    Some(house_roof(g, c, &RoofSpan::of(r, along_u), y, rise, HouseRoof::Gable, &look))
 }
 
 /// A house chimney stack at lot-local `p` standing from `y` (under the
@@ -343,7 +376,7 @@ fn shop_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, fh: f32,
     for k in 0..n {
         let t = -usable * 0.5 + (k as f32 + 0.5) * step;
         let shop = Paint { door: pick(rng, &DOORS), ..*pt };
-        steel_window(g, c, face, t - step * 0.12, fh * 0.4, step * 0.55, fh * 0.45, 4, 2, light(c, rng), &shop);
+        steel_window_deep(g, c, face, t - step * 0.12, fh * 0.4, step * 0.55, fh * 0.45, 4, 2, light(c, rng), &shop);
         door(g, c, face, t + step * 0.32, 0.9, 2.2, &shop, light(c, rng));
         let col = mul(pick(rng, &c.palette.sign_colors), 0.8);
         // [r18-detail] Each shop's name in lit letters (they were blocks).
@@ -393,17 +426,109 @@ fn small_shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pt: &Paint) {
     pitched(g, c, &r, h, (r.d().min(r.w()) * 0.25).min(1.6), r.w() >= r.d(), 0.0, pt.roof, pt.brick);
     let front = r.front();
     if front.len > 1.6 {
-        steel_window(g, c, &front, 0.0, h * 0.55, (front.len * 0.5).min(2.0), h * 0.4, 2, 3, light(c, rng), pt);
+        steel_window_deep(g, c, &front, 0.0, h * 0.55, (front.len * 0.5).min(2.0), h * 0.4, 2, 3, light(c, rng), pt);
     }
 }
 
 // ── worker rows ──────────────────────────────────────────────────────────────
+
+/// [r41-districts] Salt of the third pass's own looks for the brick kinds
+/// (row and house looks, roofs, dormers, paint): hashed from the seed, so
+/// the main stream and everything it placed stay as they were.
+const LOOK_SALT: u64 = 0xB41C_3A55;
+/// [r41-districts] Paint over brick: cream, white, sage, ochre, a pale
+/// blue and a dirty gray (a terrace's painted fronts).
+const PAINTED: [[f32; 3]; 6] = [[0.76, 0.72, 0.60], [0.80, 0.80, 0.76], [0.52, 0.58, 0.48], [0.70, 0.58, 0.36], [0.58, 0.64, 0.68], [0.46, 0.46, 0.44]];
+/// [r41-districts] Yellow London stock brick.
+const STOCK: [f32; 3] = [0.60, 0.50, 0.34];
+/// [r41-districts] Coverings a house in a row is re-roofed in: new dark
+/// slate, red concrete tiles, brown tiles, weathered gray slate.
+const REROOF: [[f32; 3]; 4] = [[0.10, 0.11, 0.13], [0.42, 0.22, 0.16], [0.32, 0.24, 0.20], [0.26, 0.27, 0.29]];
+/// [r41-districts] White uPVC: a replacement window's frame.
+const UPVC: [f32; 3] = [0.84, 0.84, 0.81];
+/// [r41-districts] Moss and soot that gather at a slope's eaves.
+const MOSS: [f32; 3] = [0.20, 0.23, 0.14];
+
+/// [r41-districts] A building's look hash, `salt`ed: one value per row,
+/// house or block, from the seed (no draw from its stream).
+pub(super) fn look(c: &Ctx, salt: u64) -> u64 {
+    nd_sim::hash::mix(c.seed ^ LOOK_SALT, salt)
+}
+
+/// [r41-districts] Bits `s..s+16` of a hash as a number in 0..1.
+pub(super) fn bits01(h: u64, s: u32) -> f32 {
+    ((h >> s) & 0xFFFF) as f32 / 65_536.0
+}
+
+/// [r41-districts] A house's wall finish in a brick row or block: its own
+/// shade of the building's brick, a yellow stock brick, or (on a share
+/// `painted` of them) brick painted over and faded. From the look hash `h`.
+pub(super) fn wall_finish(c: &Ctx, h: u64, brick: [f32; 3], painted: f32) -> [f32; 3] {
+    let u = bits01(h, 0);
+    if u < painted {
+        let p = PAINTED[(h >> 16) as usize % PAINTED.len()];
+        mul(mix(p, [0.5, 0.48, 0.44], 0.25 * c.wear), 1.0 - 0.15 * c.wear)
+    } else if u < painted + 0.14 {
+        mul(STOCK, 1.0 - 0.3 * c.wear)
+    } else {
+        mul(brick, 0.86 + 0.26 * bits01(h, 24))
+    }
+}
+
+/// [r41-districts] Re-roofed and mossy slopes over a row of houses: over
+/// house `u0..u1` of the gable roof `host` (on `span`), a share of the
+/// slopes in another covering, every slope a shade darker and greener at
+/// its eaves. The roofs of a terrace read house by house from a few blocks
+/// off.
+#[allow(clippy::too_many_arguments)]
+fn row_roofs(g: &mut Geometry, c: &Ctx, host: &HostRoof, span: &RoofSpan, eave: f32, u0: f32, u1: f32, roof: [f32; 3], h: u64) {
+    let (a0, a1) = (u0 - span.cen.x + 0.06, u1 - span.cen.x - 0.06);
+    for (k, side) in [(0u32, -1.0f32), (20, 1.0)] {
+        let u = bits01(h, k);
+        let col = if u < 0.42 { REROOF[(h >> (k + 16)) as usize % REROOF.len()] } else { mul(roof, 0.9 + 0.25 * bits01(h, k + 8)) };
+        let low = mix(col, MOSS, 0.25 + 0.35 * c.wear);
+        let s = if col[0] > col[2] * 1.35 { ClayTile } else { Shingles };
+        slope_patch(g, c, host, span, side, a0, a1, 0.14, span.s + eave - 0.04, 0.025, s, col, low);
+    }
+}
+
+/// [r41-districts] A door's surround on a terrace: a stone hood on two
+/// console brackets (`kind` 1) or painted pilasters under an entablature
+/// (2); 0 is the plain soldier-course opening. Mid detail.
+#[allow(clippy::too_many_arguments)]
+fn door_surround(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32, kind: u64, col: [f32; 3]) {
+    let f = &c.frame;
+    if c.reach_out(face) < 0.3 {
+        return;
+    }
+    let top = h + 0.72;
+    g.lod(Lod::Mid, |g| match kind {
+        1 => {
+            face.bx(g, f, Stone, t, top + 0.11, 0.15, Vec3::new(w + 0.66, 0.2, 0.32), col);
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, Stone, t + s * (w * 0.5 + 0.2), top - 0.17, 0.09, Vec3::new(0.14, 0.36, 0.2), mul(col, 0.92));
+            }
+        }
+        2 => {
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, Stone, t + s * (w * 0.5 + 0.23), top * 0.5, 0.065, Vec3::new(0.24, top, 0.11), col);
+            }
+            face.bx(g, f, Stone, t, top + 0.17, 0.07, Vec3::new(w + 0.86, 0.34, 0.16), col);
+        }
+        _ => {}
+    });
+}
 
 /// A terrace of red-brick worker houses along the street: one house every
 /// five metres or so, each its own shade of brick, a door with a fanlight
 /// and a step, steel sash windows, a slate roof over the row with a
 /// chimney stack on every party wall, and back yards behind walls with an
 /// outhouse and a washing line. Sodium lamps on a few fronts.
+/// [r41-districts] Each row its own: the width of its houses, box bays
+/// (one or two storeys) or none, its door surrounds, how many fronts are
+/// painted or in yellow stock brick, how many windows were replaced in
+/// white uPVC, loft conversions (box dormers) on the back slope, houses
+/// re-roofed in other slates or tiles, chimneys of their own heights.
 pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pt = paint(c, rng);
@@ -416,34 +541,91 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         small_shed(g, c, rng, &pt);
         return;
     };
-    let n = ((row.w() / 5.4).round() as i32).max(1);
+    let rh = look(c, 1);
+    let house_w = 4.7 + 1.5 * bits01(rh, 0);
+    let n = ((row.w() / house_w).round() as i32).max(1);
     let hw = row.w() / n as f32;
     let rise = (row.d() * 0.32).clamp(1.2, 3.0);
     let ridge = h + rise;
+    let bay_floors = [0, 1, 2, 0][(rh >> 16) as usize % 4].min(floors - 1);
+    let surround = (rh >> 20) % 3;
+    let painted = 0.12 + 0.3 * bits01(rh, 24);
+    let repaired = 0.08 + 0.42 * bits01(rh, 40);
+    let lofts = 0.15 + 0.45 * bits01(rh, 48);
+    let room_out = c.reach_out(&row.front());
+    let mut pass = nd_sim::rng_for(c.seed, LOOK_SALT);
+    let mut houses: Vec<(R, u64, [f32; 3])> = Vec::new();
     for i in 0..n {
         let hr = R::new(row.u0 + i as f32 * hw, row.u0 + (i + 1) as f32 * hw, row.v0, row.v1);
-        let tone = mul(pt.brick, rng.random_range(0.9..1.08));
+        let hh = look(c, 100 + i as u64);
+        let _ = rng.random_range(0.9..1.08f32);
+        let tone = wall_finish(c, hh, pt.brick, painted);
+        let hp = Paint { brick: tone, ..pt };
+        houses.push((hr, hh, tone));
         block(g, c, Brick, &hr, 0.0, h, tone);
         let front = hr.front();
         // The door to one side, the windows beside it and over it.
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
         let dt = side * hw * 0.27;
-        door(g, c, &front, dt, 0.95, 2.2, &Paint { door: pick(rng, &DOORS), ..pt }, light(c, rng));
+        door(g, c, &front, dt, 0.95, 2.2, &Paint { door: pick(rng, &DOORS), ..hp }, light(c, rng));
+        let trim = if surround == 2 && bits01(hh, 32) < 0.6 { mix(UPVC, pt.trim, 0.3) } else { pt.trim };
+        door_surround(g, c, &front, dt, 0.95, 2.2, surround, trim);
         let ww = (hw * 0.32).clamp(0.8, 1.4);
-        steel_window(g, c, &front, -dt, fh * 0.52, ww, fh * 0.5, 2, 2, light(c, rng), &pt);
+        // A white uPVC replacement for some of the steel sashes.
+        let win = |k: u64| {
+            let wh = nd_sim::hash::mix(hh, k);
+            if bits01(wh, 0) < repaired { (Paint { steel: UPVC, ..hp }, 1, 2) } else { (hp, 2, 2) }
+        };
+        // The bay: a box out of the front on the window's side, its own
+        // windows, a stone cornice and a lead top.
+        let bw = (ww + 0.8).min(hw * 0.5 - 0.15).min(hw * 0.46 - 0.5);
+        // (Its edge stays 0.25 m inside the party wall: two bays side by
+        // side across it never touch.)
+        let bay = bay_floors > 0 && room_out > 1.0 && bw > 1.4;
+        let bt = -dt;
+        if bay {
+            let bu = front.at(bt, 0.0).x;
+            let br = R::new(bu - bw * 0.5, bu + bw * 0.5, row.v0 - 0.75, row.v0 + 0.02);
+            let bh = bay_floors as f32 * fh - 0.08;
+            block(g, c, Brick, &br, 0.0, bh, tone);
+            g.lod(Lod::Mid, |g| block(g, c, Stone, &R::new(br.u0 - 0.08, br.u1 + 0.08, br.v0 - 0.08, br.v1), bh, bh + 0.18, pt.trim));
+            block(g, c, Metal, &R::new(br.u0 - 0.03, br.u1 + 0.03, br.v0 - 0.03, br.v1), bh + 0.17, bh + 0.27, mul(SLATE, 1.6));
+            for k in 0..bay_floors {
+                let y = k as f32 * fh + fh * 0.52;
+                let (wp, nu, nv) = win(10 + k as u64);
+                steel_window_under(g, c, &br.front(), 0.0, y, bw - 0.5, fh * 0.5, nu, nv, light(c, &mut pass), &wp, bh);
+                for sf in [br.left(), br.right()] {
+                    steel_window_under(g, c, &sf, 0.0, y, 0.34, fh * 0.5, 1, 2, light(c, &mut pass), &wp, bh);
+                }
+            }
+        } else {
+            let (wp, nu, nv) = win(0);
+            steel_window_under(g, c, &front, -dt, fh * 0.52, ww, fh * 0.5, nu, nv, light(c, rng), &wp, h - 0.3);
+        }
+        if bay {
+            let _ = light(c, rng);
+        }
         for k in 1..floors {
             let y = k as f32 * fh + fh * 0.52;
             let pairs: &[f32] = if hw > 6.2 { &[-0.25, 0.25] } else { &[0.0] };
-            for &tt in pairs {
-                steel_window(g, c, &front, tt * hw, y, ww, fh * 0.5, 2, 2, light(c, rng), &pt);
+            for (j, &tt) in pairs.iter().enumerate() {
+                let pane = light(c, rng);
+                if bay && k < bay_floors {
+                    continue;
+                }
+                let (wp, nu, nv) = win(20 + (k as u64) * 4 + j as u64);
+                steel_window_under(g, c, &front, tt * hw, y, ww, fh * 0.5, nu, nv, pane, &wp, h - 0.3);
             }
         }
         let back = hr.back();
         for k in 0..floors {
-            steel_window(g, c, &back, side * hw * 0.2, k as f32 * fh + fh * 0.52, ww, fh * 0.45, 2, 2, light(c, rng), &pt);
+            let (wp, nu, nv) = win(60 + k as u64);
+            steel_window_under(g, c, &back, side * hw * 0.2, k as f32 * fh + fh * 0.52, ww, fh * 0.45, nu, nv, light(c, rng), &wp, h - 0.3);
         }
         if i > 0 {
-            chimney_stack(g, c, Vec2::new(hr.u0, row.c().y), ridge - 0.6, ridge + 1.1, ridge, 1.0, &pt);
+            // Each stack its own height and width (rebuilt, cut down).
+            let sh = look(c, 300 + i as u64);
+            chimney_stack(g, c, Vec2::new(hr.u0, row.c().y), ridge - 0.6, ridge + 0.55 + 1.4 * bits01(sh, 0), ridge, 0.8 + 0.45 * bits01(sh, 16), &pt);
         }
         if i == n / 2 || coin(rng, 0.3) {
             wall_lamp(g, c, &front, -dt * 0.2, 2.9);
@@ -473,16 +655,44 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 pitched(g, c, &or, oh, (ow * 0.4).min(1.0), false, 0.15, pt.roof, mul(tone, 0.96));
                 let yard = if at_u1 { or.left() } else { or.right() };
                 for k in 0..(oh / fh).round() as i32 {
-                    steel_window(g, c, &yard, 0.0, k as f32 * fh + fh * 0.52, 0.8, fh * 0.42, 1, 2, light(c, rng), &pt);
+                    steel_window_under(g, c, &yard, 0.0, k as f32 * fh + fh * 0.52, 0.8, fh * 0.42, 1, 2, light(c, rng), &hp, oh - 0.3);
                 }
             }
         }
     }
     cornice(g, c, &row.poly(), 0.3, 0.6, 0.05, Brick, pt.dark);
-    pitched(g, c, &row, h, rise, true, 0.3, pt.roof, pt.brick);
+    let host = pitched(g, c, &row, h, rise, true, 0.3, pt.roof, pt.brick);
+    if let Some(host) = &host {
+        let span = RoofSpan::of(&row, true);
+        for (i, (hr, hh, tone)) in houses.iter().enumerate() {
+            row_roofs(g, c, host, &span, 0.3, hr.u0, hr.u1, pt.roof, nd_sim::hash::mix(*hh, 7));
+            // A loft conversion: a box dormer the house's width on the back
+            // slope, clad in slates, render or the house's brick, a wide
+            // window to the yard.
+            if bits01(*hh, 48) < lofts && hw > 3.6 && rise > 1.6 {
+                let (u0, u1) = (hr.u0 + if i > 0 { 0.75 } else { 0.35 }, hr.u1 - if i + 1 < n as usize { 0.75 } else { 0.35 });
+                let (v0, v1) = (row.c().y + 0.3, row.v1 - 0.55);
+                let top = ridge - 0.18;
+                let foot = host.cover_at(Vec2::new((u0 + u1) * 0.5, v1)).unwrap_or(h);
+                if u1 - u0 > 2.0 && v1 - v0 > 1.0 && top - foot > 1.3 {
+                    let dr = R::new(u0, u1, v0, v1);
+                    let (ds, dc) = match (hh >> 52) % 3 {
+                        0 => (Shingles, mul(pt.roof, 1.1)),
+                        1 => (Plaster, mul([0.80, 0.79, 0.74], 1.0 - 0.2 * c.wear)),
+                        _ => (Brick, *tone),
+                    };
+                    block(g, c, ds, &dr, foot - 0.4, top, dc);
+                    block(g, c, Metal, &R::new(u0 - 0.06, u1 + 0.06, v0, v1 + 0.08), top, top + 0.1, mul(ROOFING, 1.3));
+                    let ww = ((u1 - u0) * 0.55).min(2.6);
+                    steel_window_under(g, c, &dr.back(), 0.0, (foot + top) * 0.5 + 0.05, ww, (top - foot) * 0.55, 1, 2, light(c, &mut pass), &Paint { steel: UPVC, ..pt }, top);
+                }
+            }
+        }
+    }
     for (face, end) in [(row.left(), -1.0f32), (row.right(), 1.0)] {
         if face.len > 3.0 {
-            chimney_stack(g, c, Vec2::new(if end < 0.0 { row.u0 + 0.5 } else { row.u1 - 0.5 }, row.c().y), ridge - 0.8, ridge + 1.0, ridge, 0.9, &pt);
+            let sh = look(c, 290 + (end > 0.0) as u64);
+            chimney_stack(g, c, Vec2::new(if end < 0.0 { row.u0 + 0.5 } else { row.u1 - 0.5 }, row.c().y), ridge - 0.8, ridge + 0.5 + 1.2 * bits01(sh, 0), ridge, 0.75 + 0.35 * bits01(sh, 16), &pt);
             downpipes(g, c, rng, &face, h);
         }
     }
@@ -539,6 +749,10 @@ struct LoftDress {
     /// The blank party wall with its ghost sign.
     ghost: bool,
     water_tower: bool,
+    /// [r41-districts] The roof's crown, penthouse and plant
+    /// ([`loft_roof`]); not on the loft estate, which has its own
+    /// penthouse and terrace.
+    roof_plant: bool,
 }
 
 /// A brick warehouse block on `r`, `floors` high: brick piers between
@@ -588,7 +802,7 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
                     }
                     let hh = hash2_salted(key, ((k as u64) << 16) | b as u64, PANE_SALT);
                     let w = (step * 0.62).min(3.4);
-                    steel_window(g, c, face, t, y, w, (fh * 0.6).min(3.0), 3 + (hh % 2) as u32, 3 + ((hh >> 4) % 2) as u32, light(c, rng), pt);
+                    steel_window_deep(g, c, face, t, y, w, (fh * 0.6).min(3.0), 3 + (hh % 2) as u32, 3 + ((hh >> 4) % 2) as u32, light(c, rng), pt);
                 }
             }
             let ht = -(face.len - 1.2) * 0.5 + (mid as f32 + 0.5) * step;
@@ -656,22 +870,108 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
                 }
             }
         });
+        let mut tower_u = lo.x;
         if dress.water_tower && hi.x - lo.x > 7.0 {
             let r_t = ((hi.y - lo.y) * 0.16).clamp(1.3, 2.4);
             let p = Vec2::new(lo.x + r_t + 0.6, (lo.y + hi.y) * 0.5 + 1.0);
             if c.inside_local(p) {
                 water_tower(g, c, rng, p, h, r_t);
+                tower_u = p.x + r_t + 1.0;
             }
+        }
+        if dress.roof_plant {
+            loft_roof(g, c, r, h, floors, (lo, hi), tower_u, pt);
         }
     }
     h
+}
+
+/// [r41-districts] What a loft block's roof and skyline carry besides the
+/// bulkhead, skylights and tower, each by the block's look (hashed, so the
+/// main stream runs on as before): a raised parapet over the middle of the
+/// front with a stone panel (the warehouse's name and date), a penthouse
+/// set back behind a roof terrace (glass and dark steel, a loft
+/// conversion's), and plant (condensers and vents) behind it. They read in
+/// the silhouette from a few blocks off: blocks of one kind no longer
+/// share one flat roof line. `roof` is the roof's bounds inside the
+/// parapet, `tower_u` where the water tower leaves the roof free.
+#[allow(clippy::too_many_arguments)]
+fn loft_roof(g: &mut Geometry, c: &Ctx, r: &R, h: f32, floors: i32, roof: (Vec2, Vec2), tower_u: f32, pt: &Paint) {
+    let f = &c.frame;
+    let (lo, hi) = roof;
+    let lh = look(c, 0x10F7 ^ ((r.u0 * 10.0) as i64 as u64) << 8);
+    let front = r.front();
+    // The raised parapet: about half the blocks.
+    if bits01(lh, 0) < 0.5 && front.len > 9.0 {
+        let cw = (front.len * (0.22 + 0.16 * bits01(lh, 8))).min(9.0);
+        let ch = 1.0 + 0.8 * bits01(lh, 16);
+        let y0 = h + 0.86;
+        front.bx(g, f, Brick, 0.0, y0 + ch * 0.5, -0.165, Vec3::new(cw, ch, 0.37), pt.brick);
+        front.bx(g, f, Stone, 0.0, y0 + ch + 0.07, -0.165, Vec3::new(cw + 0.2, 0.14, 0.52), pt.trim);
+        if (lh >> 24) % 2 == 0 {
+            // Stepped shoulders either side.
+            for s in [-1.0f32, 1.0] {
+                front.bx(g, f, Brick, s * (cw * 0.5 + 0.6), y0 + ch * 0.25, -0.165, Vec3::new(1.2, ch * 0.5, 0.37), pt.brick);
+                front.bx(g, f, Stone, s * (cw * 0.5 + 0.6), y0 + ch * 0.5 + 0.07, -0.165, Vec3::new(1.3, 0.14, 0.52), pt.trim);
+            }
+        }
+        g.lod(Lod::Mid, |g| front.decal(g, f, Stone, 0.0, y0 + ch * 0.5, 0.03, cw * 0.55, (ch * 0.5).min(0.7), mul(pt.trim, 1.08)));
+    }
+    let mut free = (tower_u, lo.y + 3.4, hi.x - 4.2, hi.y - 3.6);
+    // The penthouse: on about two blocks in five of four floors and more.
+    let pw = free.2 - free.0;
+    if floors >= 4 && bits01(lh, 32) < 0.42 && pw > 5.0 && free.3 - free.1 > 3.4 {
+        let pr = R::new(free.0 + 0.2, free.2 - 0.2, free.1, free.3);
+        let ph = 3.0;
+        let steel = mul(STEELS[0], 1.2);
+        block(g, c, Glass, &pr, h, h + ph, mul(c.palette.glass_dark, 1.3));
+        block(g, c, Concrete, &R::new(pr.u0 - 0.4, pr.u1 + 0.4, pr.v0 - 0.6, pr.v1 + 0.2), h + ph, h + ph + 0.22, mul(steel, 1.4));
+        let fr = pr.front();
+        let bays = ((fr.len / 1.6) as i32).max(2);
+        let mut pass = nd_sim::rng_for(c.seed, LOOK_SALT ^ 0x7E47);
+        for k in 0..bays {
+            let t = -fr.len * 0.5 + (k as f32 + 0.5) * fr.len / bays as f32;
+            if coin(&mut pass, c.lit_chance()) {
+                fr.glaze(g, c, t, h + ph * 0.45, PANE, fr.len / bays as f32 - 0.2, ph * 0.7, Pane::Lit(mul(pick(&mut pass, &WARM), 0.8)));
+            }
+        }
+        g.lod(Lod::Mid, |g| {
+            for k in 0..=bays {
+                let t = -fr.len * 0.5 + k as f32 * fr.len / bays as f32;
+                fr.decal(g, f, Matte, t, h + ph * 0.5, PANE + 0.012, 0.09, ph, steel);
+            }
+        });
+        free = (free.0, pr.v1 + 0.6, free.2, hi.y - 0.6);
+    }
+    // Plant: a condenser or two and vents in what is left of the roof.
+    if free.2 - free.0 > 3.0 && free.3 - free.1 > 1.6 {
+        let n = 1 + (lh >> 40) as usize % 2;
+        for k in 0..n {
+            let u = free.0 + (free.2 - free.0) * (k as f32 + 0.5) / n as f32;
+            let p = Vec2::new(u, (free.1 + free.3) * 0.5);
+            let w = (free.2 - free.0) / n as f32 - 0.8;
+            if w > 1.6 && c.inside_local(p) {
+                chiller(g, c, p, h, w.min(3.6), ((free.3 - free.1) - 0.4).min(1.6), 0.0, mul(c.palette.steel, 0.85));
+            }
+        }
+    }
+    if hi.x - lo.x > 6.0 {
+        for k in 0..2 {
+            let p = Vec2::new(lo.x + 0.8 + k as f32 * 1.4, hi.y - 0.8);
+            vent_stack(g, f, p, h, 0.22, 1.1 + 0.9 * bits01(lh, 48 + k * 4), mul(c.palette.steel, 0.7));
+        }
+    }
 }
 
 /// A brick warehouse turned into lofts: four to ten storeys of steel
 /// windows over a loading dock or shops, a hoist beam, a fire escape, a
 /// ghost sign on its blank side and a water tower on the roof.
 pub fn warehouse_loft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
-    let pt = paint(c, rng);
+    let mut pt = paint(c, rng);
+    // [r41-districts] Some painted over (white, cream, a works green or
+    // gray), some in yellow stock brick: lofts of one kind side by side
+    // read apart from a few blocks off.
+    pt.brick = wall_finish(c, look(c, 2), pt.brick, 0.28);
     let fh = c.fh().clamp(3.4, 4.2);
     let floors = (c.floors as i32).clamp(3, 10);
     let area = R::of(&c.poly);
@@ -680,7 +980,7 @@ pub fn warehouse_loft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     };
     let shops = c.land_use != nd_sim::LandUse::Residential && coin(rng, 0.6);
-    let dress = LoftDress { shops, ghost: coin(rng, 0.7), water_tower: coin(rng, 0.85) };
+    let dress = LoftDress { shops, ghost: coin(rng, 0.7), water_tower: coin(rng, 0.85), roof_plant: true };
     loft_block(g, c, rng, &r, floors, fh, &pt, dress);
 }
 
@@ -702,7 +1002,7 @@ pub fn mill_lofts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         warehouse_loft(g, c, rng);
         return;
     };
-    let dress = LoftDress { shops: c.land_use != nd_sim::LandUse::Residential, ghost: false, water_tower: coin(rng, 0.7) };
+    let dress = LoftDress { shops: c.land_use != nd_sim::LandUse::Residential, ghost: false, water_tower: coin(rng, 0.7), roof_plant: true };
     let h = loft_block(g, c, rng, &body, floors, fh, &pt, dress);
     // The stair tower.
     if tw >= 4.0 {
@@ -718,7 +1018,7 @@ pub fn mill_lofts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for face in t.faces() {
                 // A tall stair window, then the clock face up top.
                 if face.out.y < 0.5 {
-                    steel_window(g, c, &face, 0.0, th * 0.5, (face.len * 0.25).min(1.2), th * 0.55, 2, 8, light(c, rng), &pt);
+                    steel_window_deep(g, c, &face, 0.0, th * 0.5, (face.len * 0.25).min(1.2), th * 0.55, 2, 8, light(c, rng), &pt);
                     let cy = th - 1.6;
                     face.decal(g, f, Stone, 0.0, cy, FRAME, 1.9, 1.9, pt.trim);
                     let from = g.get(Glow).colors.len();
@@ -875,7 +1175,7 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for k in 0..n {
                 let t = -(face.len - 1.0) * 0.5 + (k as f32 + 0.5) * step;
                 let pane = if coin(rng, (c.lit_chance() + 0.3).min(1.0)) { Pane::Lit(mul(WARM[(k as usize) % 2], 1.1)) } else { Pane::Dark };
-                steel_window(g, c, face, t, fh * 0.5, step * 0.7, fh * 0.55, 2, 3, pane, &Paint { steel: mul(tiles, 0.6), ..pt });
+                steel_window_deep(g, c, face, t, fh * 0.5, step * 0.7, fh * 0.55, 2, 3, pane, &Paint { steel: mul(tiles, 0.6), ..pt });
             }
             // The lettered fascia: gilt letters on the tile band. [r18-detail]
             // The pub's name (or a pub's words) in the logo font.
@@ -998,7 +1298,7 @@ pub fn union_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 continue;
             }
             let wh = (h - 2.4).min(fh * 1.6);
-            steel_window(g, c, face, t, 1.0 + wh * 0.5 + 0.4, (step * 0.5).min(1.8), wh, 2, 6, light(c, rng), &pt);
+            steel_window_deep(g, c, face, t, 1.0 + wh * 0.5 + 0.4, (step * 0.5).min(1.8), wh, 2, 6, light(c, rng), &pt);
             if i == 0 && k + 1 < n {
                 g.lod(Lod::Mid, |g| super::hk::wall_box(g, c, Brick, face, t + step * 0.5, h * 0.5, 0.0, Vec3::new(0.6, h - 0.4, 0.2), mul(pt.brick, 0.9)));
             }
@@ -1051,10 +1351,12 @@ fn face_disc_s(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, r: f32, d
     let centre = f.at2(face.at(t, d), y);
     let along = f.dir3(face.tangent);
     let out = f.dir3(face.out);
-    let ring: Vec<Vec3> = (0..16).map(|i| {
-        let a = i as f32 / 16.0 * std::f32::consts::TAU;
-        centre + along * a.cos() * r + Vec3::Y * a.sin() * r
-    }).collect();
+    let ring: Vec<Vec3> = (0..16)
+        .map(|i| {
+            let a = i as f32 / 16.0 * std::f32::consts::TAU;
+            centre + along * a.cos() * r + Vec3::Y * a.sin() * r
+        })
+        .collect();
     g.part(s).cap(&ring, out, rgba(col));
 }
 
@@ -1086,7 +1388,7 @@ pub fn loft_estate(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         warehouse_loft(g, c, rng);
         return;
     };
-    let dress = LoftDress { shops: false, ghost: coin(rng, 0.5), water_tower: false };
+    let dress = LoftDress { shops: false, ghost: coin(rng, 0.5), water_tower: false, roof_plant: false };
     let h = loft_block(g, c, rng, &house, floors, fh, &pt, dress);
     // The glass penthouse set back on the roof, its terrace planted.
     let ph = house.inset(2.2);

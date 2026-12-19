@@ -27,7 +27,24 @@ use rand::Rng;
 
 /// Made-up venue names.
 const VENUES: [&str; 18] = [
-    "VELVET 9", "NIGHTJAR", "AMBER ROOM", "KOI SAKE", "STAR KTV", "LUCKY 8", "CHERRY CLUB", "MIDNIGHT NOODLE", "ROSE BAR", "GOLDFISH", "SNACK MAMI", "LANTERN 3F", "HONEY", "RUBY LOUNGE", "MOTH", "PEACH KTV", "OWL BAR", "EMBER",
+    "VELVET 9",
+    "NIGHTJAR",
+    "AMBER ROOM",
+    "KOI SAKE",
+    "STAR KTV",
+    "LUCKY 8",
+    "CHERRY CLUB",
+    "MIDNIGHT NOODLE",
+    "ROSE BAR",
+    "GOLDFISH",
+    "SNACK MAMI",
+    "LANTERN 3F",
+    "HONEY",
+    "RUBY LOUNGE",
+    "MOTH",
+    "PEACH KTV",
+    "OWL BAR",
+    "EMBER",
 ];
 /// Warm lights: amber, red, magenta, rose, gold.
 pub const WARM: [[f32; 3]; 5] = [[1.0, 0.55, 0.15], [1.0, 0.16, 0.12], [0.95, 0.2, 0.7], [1.0, 0.35, 0.45], [1.0, 0.78, 0.3]];
@@ -70,6 +87,9 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         let wall = mul(WALLS[d.random_range(0..WALLS.len())], 1.0 - 0.2 * c.wear);
         extrude(g, f, Panel, &cell, 0.0, h, wall);
         let front = c.front_face(&cell);
+        // [r41-districts] How many warm windows each side wall (-u, +u)
+        // gets: a side left blank keeps its painted sign (`venue_dress`).
+        let mut side_lit = [0u32; 2];
         // Ground floor: an open bar front, warm glass and a board.
         face_band(g, c, &mut d, &front, 0.0, fh, true, &mut words);
         for k in 1..floors {
@@ -89,6 +109,7 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
             // Side faces: a few warm windows.
             for side in c.faces(&cell).into_iter().filter(|s| !s.is_front && s.len > 3.0 && s.out.y.abs() < 0.5) {
                 if d.random_bool(0.5) {
+                    side_lit[(side.out.x > 0.0) as usize] += 1;
                     side.glaze(g, c, side.len * d.random_range(-0.3..0.3), y + fh * 0.5, 0.04, 1.2, 1.1, Pane::Lit(mul(warm(&mut d), 0.6)));
                 }
             }
@@ -100,7 +121,7 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         roof_board(g, c, &mut d, &front, h, &mut words);
         parapet_bare(g, c, &cell, h, 0.6, 0.18, Panel, mul(wall, 0.8));
         hk::roof_clutter(g, c, &mut d, &cell, h, 0.6);
-        venue_dress(g, c, &cell, &front, floors, fh, i as u64, (i > 0, i + 1 < n));
+        venue_dress(g, c, &cell, &front, floors, fh, i as u64, (i > 0, i + 1 < n), side_lit);
         hk::roof_huts(g, c, &cell, h);
         let _ = rng;
     }
@@ -114,8 +135,9 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
 ///
 /// `next` says whether another tower of the row stands on the -u and the +u
 /// side: 0.3 m off, so nothing hangs on a side wall that faces it.
+/// `side_lit`: the warm windows the signs' stream put on each side wall.
 #[allow(clippy::too_many_arguments)]
-fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i32, fh: f32, i: u64, next: (bool, bool)) {
+fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i32, fh: f32, i: u64, next: (bool, bool), side_lit: [u32; 2]) {
     let f = &c.frame;
     let mut r = nd_sim::rng_for(c.seed ^ (i + 1).wrapping_mul(0x9E37), 0x41_A6);
     let slab = mul([0.32, 0.3, 0.29], 1.0 - 0.3 * c.wear);
@@ -146,6 +168,13 @@ fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i
         } else if (if side.out.x < 0.0 { next.0 } else { next.1 }) || c.reach_out(&side) <= 0.6 {
             // (fix) A side wall 0.3 m from the next tower's, or on the lot
             // line: no room for condensers or windows.
+        } else if (side_lit[(side.out.x > 0.0) as usize] as f32 * 1.32) < 0.02 * side.len * floors as f32 * fh {
+            // [r41-districts third pass] A side wall the signs' stream left
+            // blank (next to no windows) stays blank, as on main: a big
+            // blank wall gets its painted sign or scar (`flank::dress`),
+            // which the condensers and windows had covered (VenueTower v0's
+            // side wall sign).
+            continue;
         } else {
             // Condensers stacked up the side, one or two a floor.
             let tt = side.len * r.random_range(-0.3..0.3);
@@ -178,7 +207,7 @@ fn venue_dress(g: &mut Geometry, c: &Ctx, cell: &[Vec2], front: &Face, floors: i
                 let pane = if coin(&mut r, c.lit_chance()) { Pane::Lit(mul(WARM[r.random_range(0..WARM.len())], 0.55)) } else { Pane::Dark };
                 side.glaze(g, c, t, y, 0.04, 0.7, 0.8, pane);
                 // [r41-districts] Set deep in the side wall, on a cast sill.
-                deep_window(g, c, &side, t, y, 0.7, 0.8, 0.06, [0.5, 0.5, 0.48], Some([0.55, 0.54, 0.5]), Head::None);
+                deep_window(g, c, &side, t, y, 0.7, 0.8, 0.06, (Matte, [0.5, 0.5, 0.48]), Some([0.55, 0.54, 0.5]), Head::None);
                 g.lod(Lod::Near, |g| {
                     for b in [-0.2f32, 0.0, 0.2] {
                         side.bx(g, f, Matte, t + b, y, 0.08, Vec3::new(0.025, 0.85, 0.025), CHARCOAL);
@@ -315,7 +344,7 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // [r41-districts] Set into the wall with a sill, the frames
                 // a different paint flat by flat.
                 let fc = [[0.82, 0.8, 0.74], [0.2, 0.16, 0.14], [0.45, 0.12, 0.1]][(nd_sim::hash::mix(c.seed, (k * 16 + j) as u64) % 3) as usize];
-                deep_window(g, c, &front, t, y, 1.1, 1.3, 0.08, fc, Some(mul(col, 1.15)), Head::None);
+                deep_window(g, c, &front, t, y, 1.1, 1.3, 0.08, (Matte, fc), Some(mul(col, 1.15)), Head::None);
                 if d.random_bool(0.4) {
                     g.lod(Lod::Mid, |g| {
                         front.bx(g, f, Concrete, t, y - 0.75, 0.45, Vec3::new(1.6, 0.12, 0.9), mul(col, 0.8));

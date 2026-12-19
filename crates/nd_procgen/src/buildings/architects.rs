@@ -32,13 +32,13 @@
 //! LOD detail layers; the masses, the lit glazing and the neon stay in the
 //! base mesh so the night city reads the same from afar.
 
-use crate::props::{planter, Planter};
-use crate::trees::Species;
 use super::attractions::{fill_site, fits, front_lamps, neon_line, w3, wv};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
+use crate::props::{Planter, planter};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use nd_sim::services::ServiceKind;
 use nd_sim::zoning::{point_in_polygon, polygon_area};
@@ -448,7 +448,7 @@ fn ribbon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, h
     if face.len > 1.5 && c.reach_out(face) > -0.25 {
         let rc = mix(mullion, [0.62, 0.6, 0.56], 0.6);
         g.lod(Lod::Mid, |g| {
-            face.deep_reveal(g, c, 0.0, y0 + h * 0.5, w, h, 0.07, rc);
+            face.deep_reveal(g, c, 0.0, y0 + h * 0.5, w, h, 0.07, (Matte, rc));
             face.bx(g, f, Concrete, 0.0, y0 - 0.115, 0.119, Vec3::new(w + 0.26, 0.09, 0.262), mul(rc, 1.05));
         });
     }
@@ -766,7 +766,12 @@ pub fn ledge_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let pc = at(reach * 0.62, 0.0);
         let r = (4.5 * k).min(distance_to_boundary(pc, &c.lot_poly) - 1.0).min(reach * 0.5);
         if r > 2.0 && c.inside_local(pc) {
-            let blob: Vec<Vec2> = (0..12).map(|i| { let a = i as f32 / 12.0 * TAU; pc + (s * a.cos() * 1.2 + v * a.sin() * 0.8) * r * rng.random_range(0.8..1.0) }).collect();
+            let blob: Vec<Vec2> = (0..12)
+                .map(|i| {
+                    let a = i as f32 / 12.0 * TAU;
+                    pc + (s * a.cos() * 1.2 + v * a.sin() * 0.8) * r * rng.random_range(0.8..1.0)
+                })
+                .collect();
             let blob = ccw(blob);
             ground(g, f, Matte, &blob, 0.06, WATER);
             neon_line(g, c, &blob, 0.07, true, mul(CYAN_LINE, 0.45));
@@ -794,7 +799,12 @@ pub fn ledge_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let door = at(-3.6, 0.0) - v * 0.6;
     let gate = front_door_path(c, door, 1.0);
     walk(g, c, gate, door, 2.2, mul(CREAM_STONE, 0.9));
-    let path_poly = vec![gate - (door - gate).perp().normalize_or_zero() * 1.5, gate + (door - gate).perp().normalize_or_zero() * 1.5, door + (door - gate).perp().normalize_or_zero() * 1.5, door - (door - gate).perp().normalize_or_zero() * 1.5];
+    let path_poly = vec![
+        gate - (door - gate).perp().normalize_or_zero() * 1.5,
+        gate + (door - gate).perp().normalize_or_zero() * 1.5,
+        door + (door - gate).perp().normalize_or_zero() * 1.5,
+        door - (door - gate).perp().normalize_or_zero() * 1.5,
+    ];
     taken.push((ccw(path_poly), 1.0));
     let len = gate.distance(door);
     if len > 4.0 {
@@ -1152,10 +1162,12 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         *b *= rng.random_range(0.75..1.2) * k.min(1.2);
     }
     // The wall facing the street is the thick one with the slots.
-    let thick = (0..4).max_by(|&a, &b| {
-        let o = |i: usize| Face::from_edge(corners[i], corners[(i + 1) % 4]).out.dot(Vec2::NEG_Y);
-        o(a).total_cmp(&o(b))
-    }).unwrap_or(0);
+    let thick = (0..4)
+        .max_by(|&a, &b| {
+            let o = |i: usize| Face::from_edge(corners[i], corners[(i + 1) % 4]).out.dot(Vec2::NEG_Y);
+            o(a).total_cmp(&o(b))
+        })
+        .unwrap_or(0);
     let m = 8usize;
     // The bowed walls stay on the lot.
     let inside = offset_poly(&c.lot_poly, 0.8);
@@ -1216,7 +1228,7 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             seg.decal(g, f, Glow, t, y, 0.055, sw, shh, mul(col, 1.3));
             // [r41-districts] The splay as a real reveal: its returns in
             // shadow, the head's shadow on the glass (mid).
-            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, t, y, sw, shh, 0.28, mul(WHITE, 0.92)));
+            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, t, y, sw, shh, 0.28, (Plaster, mul(WHITE, 0.92))));
         }
     }
     // The other walls: a few small slots, a long one under the roof.
@@ -1232,7 +1244,7 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let y = rng.random_range(1.4..h - 1.0 - shh * 0.5);
             seg.decal(g, f, Plaster, 0.0, y, 0.03, sw + 0.5, shh + 0.5, mul(WHITE, 0.62));
             seg.decal(g, f, Glow, 0.0, y, 0.055, sw, shh, mul(col, 1.2));
-            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, 0.0, y, sw, shh, 0.24, mul(WHITE, 0.92)));
+            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, 0.0, y, sw, shh, 0.24, (Plaster, mul(WHITE, 0.92))));
         }
     }
     // The light under the roof: a warm line in the gap all round.
@@ -1280,15 +1292,23 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let face_ang = f.dir3(-pdir);
         let face2 = Vec2::new(face_ang.x, face_ang.z);
         let ring_lo: Vec<Vec3> = MeshData::ngon(tw, r * 0.97, 20, 0.0, h);
-        let ring_hi: Vec<Vec3> = ring_lo.iter().map(|q| {
-            let d = Vec2::new(q.x - tw.x, q.z - tw.y).normalize_or_zero();
-            Vec3::new(q.x, h + 0.3 + 3.2 * (0.5 - 0.5 * d.dot(face2)), q.z)
-        }).collect();
+        let ring_hi: Vec<Vec3> = ring_lo
+            .iter()
+            .map(|q| {
+                let d = Vec2::new(q.x - tw.x, q.z - tw.y).normalize_or_zero();
+                Vec3::new(q.x, h + 0.3 + 3.2 * (0.5 - 0.5 * d.dot(face2)), q.z)
+            })
+            .collect();
         g.part(Stucco).band(&ring_lo, &ring_hi, rgba(WHITE));
         // A rounded hood over the slanted crown, leaning to its back.
         let hood = Vec2::new(tw.x - face2.x * r * 0.25, tw.y - face2.y * r * 0.25);
         let top = ring_hi.iter().map(|q| q.y).fold(f32::MIN, f32::max);
-        let prof: Vec<(f32, f32)> = (0..=6).map(|j| { let a = j as f32 / 6.0 * FRAC_PI_2 * 0.92; (r * 0.86 * a.cos(), top - 1.2 + a.sin() * r * 0.9) }).collect();
+        let prof: Vec<(f32, f32)> = (0..=6)
+            .map(|j| {
+                let a = j as f32 / 6.0 * FRAC_PI_2 * 0.92;
+                (r * 0.86 * a.cos(), top - 1.2 + a.sin() * r * 0.9)
+            })
+            .collect();
         g.part(Matte).lathe(hood, &prof, 16, rgba(mul(WHITE, 0.96)));
         // The light falls in through the hood's mouth.
         let mouth = Vec3::new(tw.x + face2.x * (r * 0.98), h - 0.9, tw.y + face2.y * (r * 0.98));
@@ -1616,9 +1636,7 @@ pub fn sky_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let vault_half = vlen * 0.5 + 2.2;
     let stack_x = (stack_at - slab.c).dot(slab.ax);
     let vault_x = (vault - slab.c).dot(slab.ax);
-    let spot = (0..12)
-        .map(|i| lights_end + 1.8 + (hl * 0.95 - 3.6) * i as f32 / 11.0)
-        .find(|x| (x - stack_x).abs() > 2.4 + 2.2 && (x - vault_x).abs() > vault_half && *x < hl * 0.5 - 2.0);
+    let spot = (0..12).map(|i| lights_end + 1.8 + (hl * 0.95 - 3.6) * i as f32 / 11.0).find(|x| (x - stack_x).abs() > 2.4 + 2.2 && (x - vault_x).abs() > vault_half && *x < hl * 0.5 - 2.0);
     if let Some(x) = spot {
         let hb = (hw - 2.1).min(1.7);
         if hb > 0.8 {

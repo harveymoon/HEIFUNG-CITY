@@ -22,15 +22,15 @@
 //! [`crate::surface::WashLine`] where washing may hang and the household
 //! layer hangs it, by household and weather.
 
-use crate::buildings::kit::{dome_profile, revolve, sides_for, Axis};
 use crate::buildings::Frame;
-use crate::color::{mul, rgba, DARK};
+use crate::buildings::kit::{Axis, dome_profile, revolve, sides_for};
+use crate::color::{DARK, mul, rgba};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Lod, Surface};
+use Surface::{Foliage, Matte, Metal, Tarp, Wood};
 use glam::{Mat3, Vec2, Vec3};
 use nd_sim::hash::mix as hmix;
 use std::f32::consts::TAU;
-use Surface::{Foliage, Matte, Metal, Tarp, Wood};
 
 use nd_sim::hash::mix01 as h01;
 

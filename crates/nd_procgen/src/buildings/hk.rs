@@ -98,6 +98,52 @@ pub struct FlatDress {
 /// are detail ([`Lod::Mid`], [`Lod::Near`]); the glazing is the base mesh.
 #[allow(clippy::too_many_arguments)]
 pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, ac: f32, cages: f32, dress: FlatDress) {
+    flat_windows_at(g, c, rng, face, y0, floors, fh, spacing, ac, cages, dress, None, false);
+}
+
+/// [r41-districts] [`flat_windows`] on a wall whose surface and colour
+/// the caller knows (`wall`): the sill streaks are drawn in it and fade
+/// into it ([`sill_streaks`]). Without it they take the look's mean wall
+/// tone.
+#[allow(clippy::too_many_arguments)]
+pub fn flat_windows_on(
+    g: &mut Geometry,
+    c: &Ctx,
+    rng: &mut impl Rng,
+    face: &Face,
+    y0: f32,
+    floors: i32,
+    fh: f32,
+    spacing: f32,
+    ac: f32,
+    cages: f32,
+    dress: FlatDress,
+    wall: Option<(Surface, [f32; 3])>,
+) {
+    flat_windows_at(g, c, rng, face, y0, floors, fh, spacing, ac, cages, dress, wall, true);
+}
+
+/// The flats' windows. `mid`: the district styles' (r41-districts) deep
+/// reveal and cast sill on every floor from a few blocks off
+/// ([`flat_windows_on`]); without it the floors over `REVEAL_UP_TO` keep
+/// main's shallow reveal within 140 m (`Lod::Close`), as the mega-blocks'
+/// towers ([`flat_windows`]), whose hundreds of windows stay in budget.
+#[allow(clippy::too_many_arguments)]
+fn flat_windows_at(
+    g: &mut Geometry,
+    c: &Ctx,
+    rng: &mut impl Rng,
+    face: &Face,
+    y0: f32,
+    floors: i32,
+    fh: f32,
+    spacing: f32,
+    ac: f32,
+    cages: f32,
+    dress: FlatDress,
+    wall: Option<(Surface, [f32; 3])>,
+    mid: bool,
+) {
     let usable = face.len - 0.8;
     let count = (usable / spacing).floor() as i32;
     if count < 1 || floors < 1 {
@@ -153,11 +199,16 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             // from a few blocks off (a tower of flat squares read as a
             // printed wall): the deep reveal in `Lod::Mid` wherever the
             // window has the room, the cast sill on a third of the flats.
-            if deep || close {
-                g.lod(Lod::Mid, |g| face.deep_reveal(g, c, t, y, w, h, 0.08, fc));
-            }
-            if (deep || close) && kind != 4 && (flat >> 12) % 3 == 0 {
-                g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.115, 0.119, Vec3::new(w + 0.28, 0.08, 0.262), mix(fc, SILL_STONE, 0.6)));
+            if deep || (close && mid) {
+                g.lod(Lod::Mid, |g| face.deep_reveal(g, c, t, y, w, h, 0.08, (Matte, fc)));
+                if kind != 4 && (flat >> 12) % 3 == 0 {
+                    g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.115, 0.119, Vec3::new(w + 0.28, 0.08, 0.262), mix(fc, SILL_STONE, 0.6)));
+                }
+            } else if close {
+                g.lod(Lod::Close, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
+                if kind != 4 && (flat >> 12) % 3 == 0 {
+                    g.lod(Lod::Close, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+                }
             }
             g.lod(Lod::Near, |g| {
                 if !deep {
@@ -177,7 +228,7 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             // [r41-districts] Dirt washed off the sill down the wall (the
             // shared weathering), clear of the window below.
             if room > -0.3 {
-                sill_streaks(g, c, face, t, y - h * 0.5 - 0.12, w + 0.1, fh - h - 0.3, None, win ^ flat.rotate_left(7));
+                sill_streaks(g, c, face, t, y - h * 0.5 - 0.12, w + 0.1, fh - h - 0.3, wall, win ^ flat.rotate_left(7));
             }
             if caged {
                 g.lod(Lod::Mid, |g| cage(g, c, face, t, y, w, h, cage_s, cage_c));
@@ -408,7 +459,6 @@ pub(crate) fn awning(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
         g.part(Matte).slab(pa, pb, 0.04, 0.04, rgba(CHARCOAL));
     }
 }
-
 
 /// A billboard on the podium: a framed board on brackets, its face a
 /// poster in sign colours with lit lettering, and lamps on arms over it.
@@ -937,7 +987,11 @@ pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
             let fp = rect(p.x, p.y, w * 0.5, dpt * 0.5);
             if super::kit::poly_inside_poly(&fp, roof) {
                 let sheet = coin(&mut r, 0.55);
-                let (s, wall) = if sheet { (if c.wear > 0.5 { Rust } else { Metal }, mul(pick(&mut r, &pal.metal_paint), 0.75 - 0.2 * c.wear)) } else { (Plaster, mul(pick(&mut r, &pal.plaster), 0.85 - 0.2 * c.wear)) };
+                let (s, wall) = if sheet {
+                    (if c.wear > 0.5 { Rust } else { Metal }, mul(pick(&mut r, &pal.metal_paint), 0.75 - 0.2 * c.wear))
+                } else {
+                    (Plaster, mul(pick(&mut r, &pal.plaster), 0.85 - 0.2 * c.wear))
+                };
                 let hh = 2.3;
                 g.lod(Lod::Mid, |g| {
                     extrude(g, f, s, &fp, y, y + hh, wall);

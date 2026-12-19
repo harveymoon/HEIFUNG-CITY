@@ -6,7 +6,7 @@
 //! detail layers.
 
 use super::kit::*;
-use super::oldstone::{chimney, cobbles, cottage, gateway, lamp_post, paint, range, roof, steep, wall_lantern, window_rows, Keep, Paint, Range, Set, GAS, HEAD, IRON, TIMBER};
+use super::oldstone::{GAS, HEAD, IRON, Keep, Paint, Range, Set, TIMBER, chimney, cobbles, cottage, gateway, lamp_post, paint, range, roof, steep, wall_lantern, window_rows};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::depth::{FRAME, PANE};
@@ -103,7 +103,7 @@ pub fn water_mill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.decal(g, f, Wood, 0.0, y, PANE, 1.6, fh * 0.68, mul(pt.door, 0.8));
         // [r41-districts] Set in the wall under a lintel (mid), hung on
         // iron strap hinges with a board ledge (near).
-        deep_window(g, c, &front, 0.0, y, 1.6, fh * 0.68, 0.12, pt.trim, None, Head::Lintel(mul(pt.trim, 0.9)));
+        deep_window(g, c, &front, 0.0, y, 1.6, fh * 0.68, 0.12, (Stone, pt.trim), None, Head::Lintel(mul(pt.trim, 0.9)));
         g.lod(Lod::Near, |g| {
             for k in [-0.3f32, 0.3] {
                 front.decal(g, f, Matte, -0.25, y + k * fh * 0.68, PANE + 0.008, 1.0, 0.07, IRON);
@@ -364,11 +364,23 @@ pub fn cobbled_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // The side range's back butts on the back range.
         let blank = if k == 0 { [false, false, false, false] } else { [false, false, true, false] };
         let rg = Range { r, floors, fh: fh * 1.1, timber: floors > 1 && coin(rng, 0.4), jetty: 0.0, along_u, rise: steep(span).min(4.5), eave: 0.3, bay: 3.2, blank };
-        let inner = if k == 0 { r.front() } else if left { r.right() } else { r.left() };
+        let inner = if k == 0 {
+            r.front()
+        } else if left {
+            r.right()
+        } else {
+            r.left()
+        };
         let nd = ((inner.len - 1.0) / 4.0).floor().clamp(1.0, 4.0) as i32;
         let step = (inner.len - 1.0) / nd as f32;
         let doors: Vec<(f32, f32)> = (0..nd).map(|i| (-(inner.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, 1.4)).collect();
-        let fi = if k == 0 { 0 } else if left { 1 } else { 3 };
+        let fi = if k == 0 {
+            0
+        } else if left {
+            1
+        } else {
+            3
+        };
         let keep: Vec<Keep> = doors.iter().map(|(t, w)| Keep { face: fi, t: *t, half: *w, all: false }).collect();
         range(g, c, rng, &rg, &pt, &keep);
         for (t, _) in &doors {
@@ -385,7 +397,7 @@ pub fn cobbled_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // [r41-districts] The great door set in its wall under a lintel,
             // and the guard stones at its jambs that turn cart wheels off
             // the stone (mid).
-            deep_window(g, c, &inner, *t, 1.3, 2.4, 2.6, 0.2, pt.trim, None, Head::Lintel(mul(pt.trim, 0.92)));
+            deep_window(g, c, &inner, *t, 1.3, 2.4, 2.6, 0.2, (Stone, pt.trim), None, Head::Lintel(mul(pt.trim, 0.92)));
             g.lod(Lod::Mid, |g| {
                 for s in [-1.0f32, 1.0] {
                     let q = inner.at(*t + s * 1.5, 0.25);

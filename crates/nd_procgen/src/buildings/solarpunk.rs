@@ -20,13 +20,13 @@
 //! Planters, tanks' lids, wind trees' branches and blades, frames, rails
 //! and crates are mid detail; bikes, cables, seams and glazing bars near.
 
-use crate::trees::Species;
 use super::harbour::{bulbs, gabled};
 use super::kit::*;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::depth::{FRAME, PANE};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -88,11 +88,7 @@ fn render(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
 
 /// Copper: green unless the building is new.
 fn copper(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
-    if c.wear < 0.12 && coin(rng, 0.5) {
-        COPPER
-    } else {
-        mul(PATINA[rng.random_range(0..PATINA.len())], 1.0 - 0.2 * c.wear)
-    }
+    if c.wear < 0.12 && coin(rng, 0.5) { COPPER } else { mul(PATINA[rng.random_range(0..PATINA.len())], 1.0 - 0.2 * c.wear) }
 }
 
 fn frame_col(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
@@ -155,7 +151,7 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     // external blind over the head, as the low-energy houses do.
     let blinds = (face_hash(c, face) >> 7) % 2 == 0;
     let head = if blinds { Head::Lintel(mul([0.42, 0.44, 0.44], 1.0 - 0.2 * c.wear)) } else { Head::None };
-    deep_window(g, c, face, t, y, w, h, 0.08, fc, (!boxed).then(|| mul(c.palette.wood, 0.75)), head);
+    deep_window(g, c, face, t, y, w, h, 0.08, (Matte, fc), (!boxed).then(|| mul(c.palette.wood, 0.75)), head);
     if boxed {
         window_box(g, c, rng, face, t, y - h * 0.5 - 0.16, w + 0.1);
     }
@@ -601,7 +597,7 @@ pub fn timber_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     let pane = if nd_sim::hash::mix01(hs, 10 + k as u64) < c.lit_chance() { Pane::Lit(mul(pick_warm(hs, k), 0.7)) } else { Pane::Dark };
                     let wt = end.len * 0.25;
                     end.glaze(g, c, wt, k as f32 * fh + fh * 0.55, PANE, 0.7, 0.9, pane);
-                    g.lod(Lod::Mid, |g| end.deep_reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, fc));
+                    g.lod(Lod::Mid, |g| end.deep_reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, (Matte, fc)));
                 }
                 g.lod(Lod::Mid, |g| {
                     let dt = end.len * 0.5 - 0.25;
@@ -1095,7 +1091,9 @@ pub fn repair_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yard_d = (area.d() * 0.3).clamp(0.0, 7.0);
     let sw = (area.w() - 1.0).min(16.0);
     let sd = (area.d() - yard_d - 0.4).min(14.0);
-    let Some(s) = fit(c, R::new(area.c().x - sw * 0.5 + if area.w() > 20.0 { 2.5 } else { 0.0 }, area.c().x + sw * 0.5, area.v0 + yard_d, area.v0 + yard_d + sd), 3.5) else { return shed_home(g, c, rng) };
+    let Some(s) = fit(c, R::new(area.c().x - sw * 0.5 + if area.w() > 20.0 { 2.5 } else { 0.0 }, area.c().x + sw * 0.5, area.v0 + yard_d, area.v0 + yard_d + sd), 3.5) else {
+        return shed_home(g, c, rng);
+    };
     yard(g, c, 0.3, Paving, mul(pal.paving, 0.75));
     let h = (c.fh() * 1.6).clamp(4.2, 5.6);
     let corrugated = coin(rng, 0.55);
