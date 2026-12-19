@@ -27,22 +27,7 @@ use rand::Rng;
 
 /// Made-up names for the hand-painted boards.
 const BOARDS: [&str; 16] = [
-    "DR LAU CLINIC",
-    "WING ON DENTAL",
-    "KAM KEE TOOLS",
-    "HOP SHING RADIO",
-    "TAT FAT METAL",
-    "LUCKY KEY CUT",
-    "MAN YEE NOODLE",
-    "SUN KWONG TAILOR",
-    "CHEUNG BONE SETTER",
-    "FOOK LAM TV REPAIR",
-    "YAT SING PRESS",
-    "HING WO WELDING",
-    "KWAN HERBS",
-    "DR SO EYES",
-    "PO KEE PLASTICS",
-    "ON LEE LOCKS",
+    "DR LAU CLINIC", "WING ON DENTAL", "KAM KEE TOOLS", "HOP SHING RADIO", "TAT FAT METAL", "LUCKY KEY CUT", "MAN YEE NOODLE", "SUN KWONG TAILOR", "CHEUNG BONE SETTER", "FOOK LAM TV REPAIR", "YAT SING PRESS", "HING WO WELDING", "KWAN HERBS", "DR SO EYES", "PO KEE PLASTICS", "ON LEE LOCKS",
 ];
 
 /// Board colours: faded yellow, red, cream, green, blue; and the ink on each.
@@ -157,11 +142,7 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             let v = (l_lo.y + l_hi.y) * 0.5;
             let top = (left.1.min(right.1)) as f32 * fh;
             for y in [top, ((left.1.min(right.1) / 2).max(2)) as f32 * fh] {
-                if !(c.inside_local(Vec2::new(au - aw * 0.5 - 0.1, v - 0.7))
-                    && c.inside_local(Vec2::new(au + aw * 0.5 + 0.1, v + 0.7))
-                    && c.inside_local(Vec2::new(au - aw * 0.5, v + 0.7))
-                    && c.inside_local(Vec2::new(au + aw * 0.5, v - 0.7)))
-                {
+                if !(c.inside_local(Vec2::new(au - aw * 0.5 - 0.1, v - 0.7)) && c.inside_local(Vec2::new(au + aw * 0.5 + 0.1, v + 0.7)) && c.inside_local(Vec2::new(au - aw * 0.5, v + 0.7)) && c.inside_local(Vec2::new(au + aw * 0.5, v - 0.7))) {
                     continue;
                 }
                 let a = f.at(au - aw * 0.5 - 0.1, y + 0.1, v);

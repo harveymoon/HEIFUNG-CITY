@@ -4,16 +4,16 @@
 //! walk-up or pavilion version, middle ones a podium and slab, tall ones a
 //! tower with setbacks and a crown.
 
+use crate::trees::Species;
 use super::hk;
 use super::kit::*;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Lod, Surface::*};
-use crate::trees::Species;
 use glam::{Vec2, Vec3};
-use rand::Rng;
 use rand::seq::IndexedRandom;
+use rand::Rng;
 
 // ── pencil tower ─────────────────────────────────────────────────────────────
 
@@ -634,8 +634,7 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let y = k as f32 * fh;
                 // On the facets at this height: the lofts turn and taper
                 // from one plan to the next, so the seam mixes the two.
-                let mix_plan =
-                    |a: &[Vec2], b: &[Vec2], t: f32| -> Vec<Vec2> { if a.len() == b.len() { a.iter().zip(b).map(|(p, q)| p.lerp(*q, t)).collect() } else { scale_poly(a, 1.0 - (1.0 - 0.95) * t) } };
+                let mix_plan = |a: &[Vec2], b: &[Vec2], t: f32| -> Vec<Vec2> { if a.len() == b.len() { a.iter().zip(b).map(|(p, q)| p.lerp(*q, t)).collect() } else { scale_poly(a, 1.0 - (1.0 - 0.95) * t) } };
                 let ring = if y < h * 0.55 { mix_plan(&base, &mid_poly, y / (h * 0.55)) } else { mix_plan(&mid_poly, &body_top, (y - h * 0.55) / (h * 0.45)) };
                 let ring = offset_poly(&ring, -0.04);
                 let col = mul(pick(rng, &c.style.window_colors), 0.75);
