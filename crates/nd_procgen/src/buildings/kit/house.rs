@@ -661,7 +661,7 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
                 let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
                 house_roof(g, c, &m, e + 0.18, rise, HouseRoof::Gable, &roof_look(0.22));
             } else {
-                lean_to(g, f, face, t, w, depth, e + 0.18, rise, &roof_look(0.25));
+                lean_to_roof(g, f, face, t, w, depth, e + 0.18, rise, &roof_look(0.25));
             }
             // Rails along the sides and the front, a gap for the steps.
             let sw = 1.3f32.min(w - 0.6);
@@ -888,7 +888,7 @@ pub(crate) mod porch_check {
 /// A lean-to roof over a porch: from the wall at `y + rise` down to the
 /// posts at `y`, `depth` out, with fascia, soffit, barge ends and a gutter.
 #[allow(clippy::too_many_arguments)]
-fn lean_to(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, rise: f32, look: &RoofLook) {
+pub(crate) fn lean_to_roof(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, rise: f32, look: &RoofLook) {
     let p = |a: f32, yy: f32, b: f32| f.at2(face.at(t + a, b), yy);
     let (hw, dd) = (w * 0.5 + look.verge, depth + look.eave);
     let k = rise / depth.max(0.5);

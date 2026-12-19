@@ -721,14 +721,26 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r36-houses] Each house its own look (siding or brick, roof,
         // porch, windows), from a hash: a street of them is varied.
         let look = suburb_look(c, crate::hash::hash2_salted(c.seed, k as u64, 0x5_0B0B));
+        // [r41-homes] (fourth pass) Each house its own shape, so a street
+        // of them reads as different houses from a few blocks: its own
+        // width, depth and setback, a one-storey house among two-storey
+        // ones, a carport by a small one, a family-room addition behind a
+        // big one. By a hash of the house: the lot's draws are kept.
+        let hv = crate::hash::hash2_salted(c.seed, k as u64, 0x5_0B0C);
+        let u = |shift: u32| ((hv >> shift) & 0xFFFF) as f32 / 65_536.0;
         let cu = -w * 0.5 + (k as f32 + 0.5) * bay;
         let garage = c.tier != Tier::Low && bay > 14.0;
-        let hw = ((bay * 0.5) - if garage { 4.4 } else { 1.8 }).clamp(3.0, 7.5);
-        let hd = (d * 0.3).clamp(3.5, 5.5);
-        let cv = -d * 0.5 + 5.5 + hd;
-        let hu = cu - if garage { 1.6 } else { 0.0 };
+        let carport = !garage && bay > 12.5 && u(48) < 0.45;
+        let hw = (((bay * 0.5) - if garage { 4.4 } else if carport { 3.4 } else { 1.8 }) * (0.86 + 0.2 * u(0))).clamp(3.0, 7.5);
+        let hd = ((d * 0.3).clamp(3.5, 5.5) * (0.88 + 0.24 * u(16))).clamp(3.3, 6.2);
+        let cv = -d * 0.5 + 5.5 + hd + ((u(32) - 0.35) * 2.6).clamp(-0.6, (d * 0.5 - 6.0 - 2.0 * hd).max(-0.6));
+        let hu = cu - if garage { 1.6 } else if carport { 1.6 } else { 0.0 };
+        let storeys = if storeys == 2 && c.tier == Tier::Mid && u(56) < 0.35 { 1 } else { storeys };
         let wall = look.wall;
         let Some(h) = house(g, c, hu, cv, hw, hd, storeys, &look, true) else { continue };
+        if storeys >= 2 && u(60) < 0.5 {
+            family_room(g, c, &h, &look, u(8) < 0.5);
+        }
         let hc = poly_center(&h);
         let right = h.iter().map(|p| p.x).fold(f32::MIN, f32::max);
         if garage {
@@ -750,6 +762,14 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 ground(g, f, Pavers, &drive, 0.05, mul(pal.paving, 1.05));
                 car(g, c, rng, Vec2::new(gu, (front_v + gfront) * 0.5), std::f32::consts::FRAC_PI_2, None);
             }
+        } else if carport {
+            // A carport against the house's side, under its eaves, the car
+            // in it.
+            let cp = fit_inside(c, &rect(right + 1.75, cv - hd + 2.4, 1.6, 2.9));
+            if poly_inside(c, &cp) {
+                suburb_carport(g, c, &R::of(&cp), &look, u(4));
+                car(g, c, rng, Vec2::new(right + 1.75, cv - hd + 2.2), std::f32::consts::FRAC_PI_2, None);
+            }
         } else if c.tier != Tier::Low || rng.random_bool(0.4) {
             car(g, c, rng, Vec2::new(right + 1.6, cv - hd - 1.0), std::f32::consts::FRAC_PI_2, None);
         }
@@ -759,7 +779,7 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // The front boundary.
         let (a, b) = (Vec2::new(cu - bay * 0.5 + 0.4, -d * 0.5 + 0.5), Vec2::new(cu + bay * 0.5 - 0.4, -d * 0.5 + 0.5));
         let gap_l = Vec2::new(hu - 0.9, a.y);
-        let gap_r = Vec2::new(if garage { right + 3.6 } else { hu + 0.9 }, a.y);
+        let gap_r = Vec2::new(if garage || carport { right + 3.6 } else { hu + 0.9 }, a.y);
         // [r34-trees] (fix pass 2) Each run stopped either side of a kept
         // wild tree (`Ctx::kept_runs`: the whole run on a lot that keeps none).
         match c.tier {
@@ -819,6 +839,67 @@ pub fn suburb(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             crate::props::mailbox(g, f.to_world(mb.x, mb.y), f.yaw(), col);
         }
     }
+}
+
+/// [r41-homes] (fourth pass) A one-storey family room built on behind a
+/// two-storey house (`h`, its wall outline): a box against the back wall
+/// toward one side (`left`), in the house's wall, under a lean-to roof
+/// from the house's wall, its glazed doors to the garden and a window on
+/// its side. None where it would leave the lot.
+fn family_room(g: &mut Geometry, c: &Ctx, h: &[Vec2], look: &Look, left: bool) {
+    let f = &c.frame;
+    let front = c.front_face(h);
+    let Some(back) = c.faces(h).into_iter().find(|x| x.out.dot(front.out) < -0.5) else { return };
+    let w = (back.len * 0.5).clamp(3.0, 5.0);
+    let depth = 3.4;
+    let t = if left { -back.len * 0.5 + w * 0.5 + 0.3 } else { back.len * 0.5 - w * 0.5 - 0.3 };
+    let poly = vec![back.at(t - w * 0.5, 0.0), back.at(t + w * 0.5, 0.0), back.at(t + w * 0.5, depth), back.at(t - w * 0.5, depth)];
+    if !poly.iter().all(|p| c.inside_local(*p)) || !poly_inside(c, &poly) || poly.iter().any(|p| distance_to_boundary(*p, &c.lot_poly) < 0.8) {
+        return;
+    }
+    let (y0, y1) = (HOUSE_PLINTH, HOUSE_PLINTH + 2.75);
+    foundation(g, f, &poly, y0, 0.05, Concrete, [0.58, 0.57, 0.54]);
+    extrude(g, f, look.wall.0, &poly, y0, y1, look.wall.1);
+    lean_to_roof(g, f, &back, t, w, depth, y1, 0.55, &RoofLook { eave: 0.3, verge: 0.2, ..RoofLook::new(look.roof, look.wall, look.trim) });
+    // The side walls filled up under the slope.
+    for e in [-1.0f32, 1.0] {
+        let a = t + e * w * 0.5;
+        g.part(look.wall.0).tri_facing(f.at2(back.at(a, 0.0), y1), f.at2(back.at(a, depth), y1), f.at2(back.at(a, 0.0), y1 + 0.55), f.dir3(back.tangent * e), rgba(look.wall.1));
+    }
+    // Its garden face: glazed doors in a frame; the side: a window.
+    let garden = super::Face::new(back.at(t + w * 0.5, depth), back.at(t - w * 0.5, depth), back.out);
+    let dw = (w - 1.2).min(2.4);
+    garden.decal(g, f, Glass, 0.0, y0 + 1.05, 0.02, dw, 2.1, c.palette.glass_dark);
+    g.lod(Lod::Mid, |g| {
+        garden.reveal(g, c, 0.0, y0 + 1.05, dw, 2.1, 0.08, 0.1, look.trim);
+        garden.decal(g, f, Matte, 0.0, y0 + 1.05, 0.024, 0.07, 2.1, look.trim);
+        house_steps(g, c, &garden, 0.0, y0, dw + 0.4, 0.0, mul(c.palette.paving, 1.1));
+    });
+    let sd = if left { -1.0 } else { 1.0 };
+    let side = super::Face::new(back.at(t + sd * w * 0.5, 0.0), back.at(t + sd * w * 0.5, depth), back.tangent * sd);
+    let side = if (side.mid() - back.at(t, depth * 0.5)).dot(side.out) < 0.0 { side.reversed() } else { side };
+    house_window(g, c, &mut nd_sim::rng_for(crate::hash::hash2_salted(c.seed, 0xFA, 0x5_0B0D), 0x5_0B0D), &side, 0.0, y0 + WINDOW_Y, 1.0, WINDOW_H, &look.gl);
+    dirt_band(g, c, &garden, look.wall.0, look.wall.1, y0, 0.0, 0.8);
+}
+
+/// [r41-homes] (fourth pass) A suburb carport on `r` (lot-local): four
+/// posts in the house's trim and a flat roof, in sheet metal or roofed to
+/// match the house (`v` picks), with its fascia; the posts' feet and the
+/// slab are `Lod::Mid`.
+fn suburb_carport(g: &mut Geometry, c: &Ctx, r: &R, look: &Look, v: f32) {
+    let f = &c.frame;
+    let roof = if v < 0.5 { (Metal, [0.55, 0.56, 0.55]) } else { (look.roof.0, mul(look.roof.1, 0.95)) };
+    block(g, c, roof.0, &r.inset(-0.15), 2.5, 2.62, roof.1);
+    block(g, c, TRIM_S, &r.inset(-0.17), 2.42, 2.5, look.trim);
+    for q in r.inset(0.12).poly() {
+        f.bx(g, TRIM_S, q.x, 1.21, q.y, Vec3::new(0.13, 2.42, 0.13), look.trim);
+    }
+    g.lod(Lod::Mid, |g| {
+        ground(g, f, Concrete, &r.inset(0.05).poly(), 0.06, mul(c.palette.paving, 1.02));
+        for q in r.inset(0.12).poly() {
+            f.bx(g, Concrete, q.x, 0.08, q.y, Vec3::new(0.26, 0.16, 0.26), [0.6, 0.59, 0.56]);
+        }
+    });
 }
 
 // ── McMansion ────────────────────────────────────────────────────────────────
