@@ -1329,3 +1329,7 @@ dark; never a window light). No new library prop.
   panel joint and a coping along the top (mid), and on the front the sally
   port, a ribbed steel vehicle gate with hazard stripes between two concrete
   piers under a lintel (the wall was one blank slab at street level).
+- The hospital's podium roof round the ward block and the ward block's roof
+  carry the membrane too (clear of the block, the penthouse and the
+  helipad). The roof sheets' tones spread 0.84-1.14 (0.92-1.08 washed out
+  in full sun on a white roof).

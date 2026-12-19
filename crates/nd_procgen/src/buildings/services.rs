@@ -478,6 +478,14 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wf = tier_pick(c, [0, 2, 5]);
         let wh = block(g, c, rng, &wards, ph, wf, Panel, mul(white, 0.95));
         let wfront = c.front_face(&wards);
+        // [r41-civic] The podium's roof round the ward block and the ward
+        // block's own roof in membrane sheets (mid), clear of the block, the
+        // plant penthouse and the helipad.
+        let (wlo, whi) = bounds(&wards);
+        let wc = (wlo + whi) * 0.5;
+        kit::roof_finish(g, c, &podium, ph, &[(wc, (whi - wlo).length() * 0.5 + 0.4)], 0x4E9);
+        let ward_keep = (inradius(&wards) * 0.85).min(8.0) + 1.0;
+        kit::roof_finish(g, c, &wards, wh, &[(interior_anchor(&wards), if c.tier == Tier::High { ward_keep } else { inradius(&wards) * 0.75 + 0.5 })], 0x4EA);
         if c.tier == Tier::High {
             // [r41-civic] The helipad takes the ward roof: the cross stands
             // on the podium roof in front of the ward block, clear of the
