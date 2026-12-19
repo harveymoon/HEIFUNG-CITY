@@ -152,7 +152,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         f.bx(g, Matte, loo.x, 1.15, loo.y, Vec3::new(1.1, 2.3, 1.1), [0.12, 0.30, 0.55]);
     }
     // [r14-builders] The builder's van parked inside the gate in its
-    // colors, and a firm in town's own lorry with a load on the back.
+    // colors, and a firm in town's own truck with a load on the back.
     if let Some((paint, local)) = builder.filter(|_| progress < 0.99 && !water) {
         let yaw = front.yaw();
         let along = front.tangent;
@@ -861,7 +861,7 @@ pub(super) fn builder_van(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2
     f.bx_yaw(g, Metal, l.x, 2.52, l.y, Vec3::new(3.2, 0.08, 0.45), [0.75, 0.75, 0.7], yaw);
 }
 
-/// [r14-builders] A builder's own flatbed lorry in its colors, with a
+/// [r14-builders] A builder's own flatbed truck in its colors, with a
 /// headboard, pallets of blocks and bricks and a steel bundle on the deck.
 pub(super) fn builder_lorry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, paint: [f32; 3]) {
     let f = &c.frame;

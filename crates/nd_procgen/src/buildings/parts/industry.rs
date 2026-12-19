@@ -650,7 +650,7 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32,
 /// The dress of a vertical storage tank already drawn (`tank_vertical`) at
 /// lot-local `p`, radius `r`, `h` tall: a ring foundation, shell course
 /// seams (Near), a wind girder under the top (Mid), rust and rain runs
-/// down the shell (base), and the way up: a spiral stair round a big tank
+/// down the shell (base), and the way up: a spiral stair around a big tank
 /// (Mid) or a caged ladder on a small one, a hand rail around the roof, a
 /// valve and pipe stub at the foot (Near). `facing` is the side the way up
 /// starts (toward the yard's road). Returns the height of the roof's top.
