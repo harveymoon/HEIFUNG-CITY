@@ -565,6 +565,17 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     face.bx(g, f, Stone, (a + b) * 0.5, (y0 + y + th - 0.25) * 0.5, 0.14, Vec3::new(pw, y + th - 0.25 - y0, 0.28), mul(col, 1.04));
                 }
             });
+            // [r41-shops] (second pass) Each window's head shadow and jamb
+            // in its strip, the stone's courses and the rain's streaks.
+            for k in 0..fl {
+                if i == 0 && k == 0 {
+                    continue;
+                }
+                for &t in &ts {
+                    super::facade_kit::opening(g, c, &face, t, y + k as f32 * fh + fh * 0.55, 1.2, fh * 0.62, 0.04, None);
+                }
+            }
+            super::facade_kit::wall_grain(g, c, &face, y, y + th, col, super::facade_kit::Grain::Courses(0.75));
         }
         y += th;
         let inset = (r.w().min(r.d()) * 0.12).max(1.5);
@@ -740,11 +751,49 @@ pub fn bodega(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if floors >= 3 && front.len > 7.0 && c.reach_out(&front) > 1.3 {
         fire_escape(g, c, rng, &front, front.len * 0.15, fh, floors - 1, fh);
     }
-    bracket_cornice(g, c, &front, h - 0.25, mul(pick(rng, &IRON_PAINT), 0.6));
+    let cornice_col = mul(pick(rng, &IRON_PAINT), 0.6);
+    bracket_cornice(g, c, &front, h - 0.25, cornice_col);
     flat_top(g, c, &poly, h, pt.brick);
     if floors >= 4 {
         roof_tank(g, c, rng, &r, h);
     }
+    bodega_dress(g, c, &r, &side, h, fh, floors, &pt, cornice_col);
+}
+
+/// [r41-shops] The bodega as a New York corner shop is: cast-iron
+/// pilasters at the shop's corners and between its windows, a cornice
+/// over the shop under the first floor's sills, its riser under the glass,
+/// the roll-down shutters' boxes over the windows, the door framed; the
+/// side street's windows above (same sashes as the front, drawn from a
+/// stream of their own) and the brick's grain; drains off the back.
+#[allow(clippy::too_many_arguments)]
+fn bodega_dress(g: &mut Geometry, c: &Ctx, r: &R, side: &Face, h: f32, fh: f32, floors: i32, pt: &Paint, iron: [f32; 3]) {
+    use super::eatout::{door_frame, ledge, pilaster, riser};
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let front = r.front();
+    for face in [front, *side] {
+        if face.len < 3.0 {
+            continue;
+        }
+        let w = face.len - 1.0;
+        for k in [-0.5f32, 0.0, 0.5] {
+            if k == 0.0 && w < 6.0 {
+                continue;
+            }
+            pilaster(g, c, &face, k * (w + 0.4), 0.34, fh * 0.78, Metal, iron);
+        }
+        riser(g, c, &face, 0.0, w * 0.95, 0.55, Metal, mul(iron, 0.8));
+        ledge(g, c, &face, 0.0, face.len, fh - 0.12, Metal, iron);
+        g.lod(Lod::Mid, |g| face.bx(g, f, Metal, 0.0, fh * 0.8 + 0.42, 0.11, Vec3::new(w * 0.95, 0.3, 0.22), [0.36, 0.37, 0.38]));
+        fk::wall_grain(g, c, &face, fh, h, pt.brick, fk::Grain::Brick);
+    }
+    door_frame(g, c, &front, -front.len * 0.32, 1.0, 2.2, iron);
+    if side.len > 4.0 {
+        let mut sr = nd_sim::rng_for(c.seed, 0xB0DE);
+        sash_rows(g, c, &mut sr, side, fh, floors - 1, fh, &bays(side.len, 2.6, 0.8), 1.1, 0.58, pt);
+    }
+    fk::roof_drains(g, c, &r.poly(), h, mul(IRON, 2.0));
 }
 
 /// The chrome diner: a long low railcar of stainless steel with a band of
@@ -782,6 +831,7 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let front = r.front();
     front.decal(g, f, Matte, front.len * 0.3, 1.2, FRAME, 1.1, 2.3, [0.15, 0.15, 0.16]);
+    chrome_dress(g, c, &r, h, stripe);
     // The roof sign.
     let from = g.get(Glow).colors.len();
     let neon = pick(rng, &[[2.8, 0.35, 0.3], [0.4, 2.4, 2.6], [2.8, 1.6, 0.3]]);
@@ -801,6 +851,44 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Glow, pole.x, 6.8, pole.y, Vec3::new(2.6, 1.0, 0.25), neon);
         mark_glow(g, from, super::NEON_MARK);
     }
+}
+
+/// [r41-shops] The chrome diner as the Worcester and O'Mahony cars were
+/// built: fluted stainless on the skirt under the stripe, the windows'
+/// band of chrome mullions with a sill and head rail, rounded end caps at
+/// the corners, a glass vestibule at the door, the kitchen's hood and a
+/// rooftop unit on the barrel roof.
+fn chrome_dress(g: &mut Geometry, c: &Ctx, r: &R, h: f32, stripe: [f32; 3]) {
+    let f = &c.frame;
+    for face in r.faces() {
+        if face.len < 3.0 {
+            continue;
+        }
+        g.lod(Lod::Mid, |g| {
+            let n = ((face.len - 0.6) / 0.25).floor() as i32;
+            for k in 0..=n.min(80) {
+                face.bx(g, f, Metal, -face.len * 0.5 + 0.3 + k as f32 * (face.len - 0.6) / n.max(1) as f32, 0.45, 0.02, Vec3::new(0.06, 0.78, 0.05), mul(CHROME, 1.08));
+            }
+            let w = face.len - 1.0;
+            let m = (w / 0.95).round().max(2.0) as i32;
+            for k in 0..=m {
+                face.bx(g, f, Metal, -w * 0.5 + k as f32 * w / m as f32, 2.1, 0.035, Vec3::new(0.07, 1.3, 0.07), mul(CHROME, 1.1));
+            }
+            face.bx(g, f, Metal, 0.0, 1.43, 0.06, Vec3::new(w + 0.1, 0.07, 0.14), mul(CHROME, 1.12));
+            face.bx(g, f, Metal, 0.0, 2.78, 0.04, Vec3::new(w + 0.1, 0.06, 0.08), mul(CHROME, 1.12));
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        for p in r.poly() {
+            g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.18, 0.18, 0.0, h, 10, rgba(mul(CHROME, 0.95)));
+        }
+        let hood = Vec2::new(r.u1 - 1.4, r.v1 - 1.0);
+        f.bx(g, Metal, hood.x, h + 0.9, hood.y, Vec3::new(1.0, 0.7, 0.8), mul(CHROME, 0.7));
+        let unit = Vec2::new(r.u0 + 1.6, r.c().y);
+        f.bx(g, Metal, unit.x, h + 1.0, unit.y, Vec3::new(1.4, 0.8, 1.0), [0.55, 0.56, 0.55]);
+    });
+    let front = r.front();
+    super::eatout::vestibule(g, c, &front, front.len * 0.3, 2.0, 1.6, 2.7, mix(CHROME, stripe, 0.15));
 }
 
 // ── light industry ───────────────────────────────────────────────────────────
