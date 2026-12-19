@@ -126,8 +126,16 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             }
         }
         parapet_bare(g, c, cell, h, 0.8, 0.2, s, mul(col, 0.85));
+        // [r41-homes] (fourth pass) The roof sealed in bitumen felt, with
+        // its seams, patches, ponding and drains: from a few blocks off
+        // the roofs are most of what a block of these shows.
+        felt_roof(g, c, cell, h, 0.2);
+        // [r41-homes] (fourth pass) What the antennas and the roof clutter
+        // stand on: the hut keeps off it as off the tanks.
+        let marks = (g.parts.iter().map(|m| m.positions.len()).collect::<Vec<_>>(), g.detail_marks());
         g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.8);
+        let clutter = roof_points_since(g, c, &marks.0, &marks.1, h);
         // Water tanks on the roof.
         let (clo, chi) = bounds(cell);
         let mut tanks = Vec::new();
@@ -139,7 +147,7 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             }
         }
         if !trade {
-            roof_hut(g, c, cell, h, col, &tanks);
+            roof_hut(g, c, cell, h, col, &tanks, &clutter);
         }
     }
     // Walkways over the alley: at the lower roof of each pair, and a bridge
@@ -324,14 +332,42 @@ fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3
     wall_grain(g, c, face, s, col, 0.0, h, fh, grain, &[], &[]);
 }
 
+/// [r41-homes] (fourth pass) The lot-local spots (one per 0.5 m cell) of
+/// whatever `g` drew since the marks (`base`: each base part's vertex
+/// count; `detail`: [`Geometry::detail_marks`]) higher than 5 cm over the
+/// roof at `y`: what a roof hut must keep off.
+fn roof_points_since(g: &Geometry, c: &Ctx, base: &[usize], detail: &[Vec<(usize, usize)>; 3], y: f32) -> Vec<Vec2> {
+    let mut cells = std::collections::BTreeSet::new();
+    let mut take = |m: &crate::mesh::MeshData, from: usize| {
+        for p in &m.positions[from.min(m.positions.len())..] {
+            if p[1] > y + 0.05 {
+                let q = c.frame.to_local(Vec2::new(p[0], p[2]));
+                cells.insert(((q.x * 2.0).round() as i32, (q.y * 2.0).round() as i32));
+            }
+        }
+    };
+    for (k, m) in g.parts.iter().enumerate() {
+        take(m, base.get(k).copied().unwrap_or(0));
+    }
+    for (layer, marks) in g.detail.iter().zip(detail) {
+        for (k, m) in layer.iter().enumerate() {
+            take(m, marks.get(k).map_or(0, |x| x.0));
+        }
+    }
+    cells.into_iter().map(|(u, v)| Vec2::new(u as f32 * 0.5, v as f32 * 0.5)).collect()
+}
+
 /// [r41-homes] A hut built on a fused block's roof (the cell `cell` at
 /// `y`), as the Walled City's roofs held them: block walls, a door, a
-/// sloping tin roof weighed down with a tyre, a bulb by the door
+/// sloping tin roof weighed down with a tire, a bulb by the door
 /// (`Lod::Mid`). On about half the roofs, in the first corner (from one the
 /// hash picks) that keeps 1 m off every water tank's drum (`tanks`, 0.7 m
 /// round) and 0.75 m in from the cell's edge (the parapet is 0.2 m thick
-/// and the roof rail stands on it); none if no corner is clear.
-fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3], tanks: &[Vec2]) {
+/// and the roof rail stands on it); ([r41-homes] fourth pass) and 0.4 m off
+/// every spot in `clutter` (the antennas and roof clutter); none if no
+/// corner is clear.
+#[allow(clippy::too_many_arguments)]
+fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3], tanks: &[Vec2], clutter: &[Vec2]) {
     let f = &c.frame;
     let (lo, hi) = bounds(cell);
     if hi.x - lo.x < 6.0 || hi.y - lo.y < 6.0 {
@@ -353,7 +389,9 @@ fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3], tan
             let near = Vec2::new(t.x.clamp(cu - w * 0.5, cu + w * 0.5), t.y.clamp(cv - d * 0.5, cv + d * 0.5));
             near.distance(*t) > 0.7 + 0.3
         });
-        edge_ok && tanks_ok
+        // And 0.4 m off any antenna, AC box or vent drawn there.
+        let clutter_ok = clutter.iter().all(|p| (p.x - cu).abs() > w * 0.5 + 0.4 || (p.y - cv).abs() > d * 0.5 + 0.4);
+        edge_ok && tanks_ok && clutter_ok
     };
     let Some((cu, cv)) = (0..4).map(|k| (first + k) % 4).map(|k| (us[k & 1], vs[k >> 1])).find(|&(cu, cv)| fits(cu, cv)) else { return };
     let tin = mix(c.palette.rust, [0.4, 0.4, 0.4], 0.3);

@@ -987,6 +987,38 @@ fn unit_life(g: &mut Geometry, c: &Ctx, p: &StackPlan, i: usize, door: Option<Do
                 let q = unit.local_to_lot(lu, s * (unit.wid * 0.5 + 0.016));
                 g.part(Container).decal(f.at2(q, unit.y0 + 0.36), along, Vec3::Y, 0.8 + 1.4 * h(0x5717, 0), 0.42, out, rgba(mix(rust, [0.1, 0.06, 0.04], 0.3)));
             }
+            // [r41-homes] (fourth pass) The bottom rail and the corner
+            // posts rusted along their length (where a real box goes
+            // first), and a panel cut in or patched in red-oxide primer or
+            // another box's paint.
+            let wall_at = |lu: f32, d: f32| f.at2(unit.local_to_lot(lu, s * (unit.wid * 0.5 + d)), 0.0);
+            let rail = mix(rust, col, 0.25 - 0.2 * c.wear);
+            g.part(Container).decal(wall_at(0.0, 0.0105) + Vec3::Y * (unit.y0 + 0.13), along, Vec3::Y, unit.len - 0.05, 0.24, out, rgba(rail));
+            for e in [-1.0f32, 1.0] {
+                g.part(Container).decal(wall_at(e * (unit.len * 0.5 - 0.1), 0.0102) + Vec3::Y * (unit.y0 + unit.h * 0.5), along, Vec3::Y, 0.18, unit.h - 0.06, out, rgba(mix(rust, col, 0.45)));
+            }
+            if h(0x5718, s as u64 + 1) < 0.35 + 0.3 * c.wear && unit.len > 4.0 {
+                let pw = 1.0 + 1.6 * h(0x5719, s as u64 + 1);
+                let lu = (h(0x571A, s as u64 + 1) - 0.5) * (unit.len - pw - 1.0);
+                let primer = if h(0x571B, s as u64 + 1) < 0.5 { [0.42, 0.16, 0.1] } else { mix([0.55, 0.56, 0.55], col, 0.2) };
+                g.part(Container).decal(wall_at(lu, 0.0098) + Vec3::Y * (unit.y0 + unit.h * 0.5), along, Vec3::Y, pw, unit.h - 0.5, out, rgba(primer));
+            }
+        }
+        // Rust and standing-water stains on the roof (what a few blocks
+        // off, from above, sees most of a box).
+        let top = unit.top();
+        let nb = if unit.walk_roof() { 1 + (h(0x571C, 0) * (1.0 + 3.0 * c.wear)) as u64 } else { 0 };
+        for k in 0..nb {
+            let r = (0.35 + 0.55 * h(0x571D, k)).min(unit.wid * 0.5 - 0.2);
+            let lu = (h(0x571E, k) - 0.5) * (unit.len - 2.0 * r - 0.3);
+            let lv = (h(0x571F, k) - 0.5) * (unit.wid - 2.0 * r - 0.3);
+            let q = unit.local_to_lot(lu, lv);
+            // Not under a box stacked on this one.
+            if p.units.iter().any(|o| o.y0 > top - 0.05 && o.y0 < top + 0.3 && o.contains_m(q, r)) {
+                continue;
+            }
+            let tone = if k % 2 == 0 { mix(rust, [0.2, 0.1, 0.05], 0.2) } else { mix(col, [0.25, 0.24, 0.22], 0.5) };
+            ground(g, f, Rust, &ragged_blob(q.x, q.y, r, 6.0 * h(0x5720, k)), top + 0.012 + 0.0015 * k as f32, tone);
         }
     });
     if unit.level == 0 {
