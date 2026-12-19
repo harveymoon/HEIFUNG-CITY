@@ -1349,6 +1349,27 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.decal(g, f, Glow, 0.0, 3.0, 0.06, 0.2, 5.0, mul(NEON_VIOLET, 0.7));
         }
     }
+    // [r41-civic] The hall's render with its patches and cracks over a
+    // stone base course, and tall windows set deep under hoods either side
+    // of each face's middle (the walls were blank white).
+    let render = kit::Wall::new(Plaster, white);
+    for (i, face) in c.faces(&hall).into_iter().enumerate() {
+        if face.len < 6.0 {
+            continue;
+        }
+        kit::wall_finish(g, c, &face, 1.1, h - 0.6, 4.0, render, 0xA90 ^ i as u64);
+        g.lod(crate::surface::Lod::Mid, |g| face.bx(g, f, Stone, 0.0, 0.55, 0.05, Vec3::new(face.len + 0.1, 1.1, 0.2), mul(pal.stone, 1.1)));
+        let n = ((face.len - 4.0) / 4.5).floor().clamp(0.0, 6.0) as i32;
+        for k in 0..n {
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let t = side * (2.6 + (k / 2) as f32 * 4.5);
+            if t.abs() > face.len * 0.5 - 1.2 || (face.is_front && t.abs() < (4.0f32).min(face.len * 0.5) * 0.5 + 1.4) {
+                continue;
+            }
+            face.glaze(g, c, t, 4.6, crate::depth::PANE, 1.1, 2.8, Pane::Dark);
+            kit::deep_opening(g, c, &face, t, 4.6, 1.1, 2.8, 0.15, mul(white, 0.95), render, true);
+        }
+    }
     let (lo, hi) = bounds(&hall);
     let mid = (lo + hi) * 0.5;
     let wide = (hi.x - lo.x).max(hi.y - lo.y);

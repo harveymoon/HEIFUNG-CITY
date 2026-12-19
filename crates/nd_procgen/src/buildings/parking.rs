@@ -223,7 +223,32 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         super::civic_kit::wall_finish(g, c, face, 0.0, top + 2.1, fh, super::civic_kit::Wall::new(Concrete, mul(concrete, 0.85)), 0xCAB ^ (i as u64) << 4);
     }
     g.lod(crate::surface::Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&core, -0.08), top + 3.0, top + 3.12, mix(mul(concrete, 0.95), SILL_STONE, 0.4)));
-    extrude(g, f, Glow, &offset_poly(&core, 0.2), top + 2.2, top + 2.7, mul(pal.window_cold, 0.6));
+    // [r41-civic] The core's head over the roof deck as built: the lift's
+    // motor room standing over one end, slit windows on the stair set deep
+    // in the concrete, the roof door on the face toward the deck under a
+    // canopy and a lit EXIT sign (a lit band 0.2 m inside the concrete
+    // stood there before, never seen).
+    let core_wall = super::civic_kit::Wall::new(Concrete, mul(concrete, 0.85));
+    let (klo, khi) = bounds(&core);
+    let motor = fit_inside(c, &rect(klo.x + (khi.x - klo.x) * 0.3, (klo.y + khi.y) * 0.5, ((khi.x - klo.x) * 0.3).min(1.2), ((khi.y - klo.y) * 0.5 - 0.3).max(0.6)));
+    if motor.len() >= 3 {
+        extrude(g, f, Concrete, &motor, top + 3.0, top + 4.4, mul(concrete, 0.8));
+        g.lod(crate::surface::Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&motor, -0.06), top + 4.4, top + 4.5, mix(mul(concrete, 0.95), SILL_STONE, 0.4)));
+    }
+    let mid_deck = interior_anchor(poly);
+    let door_face = c.faces(&core).into_iter().filter(|fc| fc.len > 1.5).max_by(|a, b| a.out.dot((mid_deck - a.mid()).normalize_or_zero()).total_cmp(&b.out.dot((mid_deck - b.mid()).normalize_or_zero())));
+    for fc in c.faces(&core).into_iter().filter(|fc| fc.len > 1.5) {
+        let is_door = door_face.as_ref().is_some_and(|d| d.mid().distance(fc.mid()) < 0.01);
+        let t = if is_door { fc.len * 0.25 } else { 0.0 };
+        fc.glaze(g, c, t, top + 1.7, crate::depth::PANE, 0.45, 1.3, Pane::Dark);
+        super::civic_kit::deep_opening(g, c, &fc, t, top + 1.7, 0.45, 1.3, 0.1, mul(concrete, 0.8), core_wall, true);
+    }
+    if let Some(d) = door_face {
+        let t = -d.len * 0.2;
+        d.decal(g, f, Metal, t, top + 1.05, 0.03, 1.0, 2.1, mul(pal.steel, 0.55));
+        d.bx(g, f, Concrete, t, top + 2.3, 0.45, Vec3::new(1.6, 0.14, 0.9), mul(concrete, 0.95));
+        d.decal(g, f, Glow, t, top + 2.62, 0.03, 0.5, 0.18, [0.2, 1.6, 0.4]);
+    }
     gate(g, c, rng, &front, 0.0);
     // [r41-civic] PUBLIC PARKING in lit letters on a dark board (a blank
     // lit panel before), and each deck's level in lit letters by the

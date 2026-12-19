@@ -1135,6 +1135,20 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = floors as f32 * c.fh();
         extrude(g, f, Concrete, &b, 0.0, h, mul(grey, 1.15));
         parapet(g, c, &b, h, 0.8, 0.3, Concrete, grey);
+        // [r41-civic] The stair tower at the block's end, 1.6 m over its
+        // roof, with a glazed slit up its face (the blocks were plain boxes
+        // from a few blocks).
+        let (blo, bhi) = bounds(&b);
+        let east = kit::h01(c, 0x7A7 ^ k as u64) < 0.5;
+        let sx = if east { bhi.x - 1.6 } else { blo.x + 1.6 };
+        let stair = fit_inside(c, &rect(sx, (blo.y + bhi.y) * 0.5, 1.6, ((bhi.y - blo.y) * 0.5 + 0.4).min(3.2)));
+        if stair.len() >= 3 && inradius(&stair) > 0.8 {
+            extrude(g, f, Concrete, &stair, 0.0, h + 1.6, mul(grey, 1.05));
+            g.lod(Lod::Mid, |g| extrude(g, f, Concrete, &offset_poly(&stair, -0.08), h + 1.6, h + 1.72, mul(grey, 1.2)));
+            let sf = c.front_face(&stair);
+            sf.glaze(g, c, 0.0, (h + 1.6) * 0.5, crate::depth::PANE, 0.5, h - 0.6, Pane::Dark);
+            kit::deep_opening(g, c, &sf, 0.0, (h + 1.6) * 0.5, 0.5, h - 0.6, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.05)), true);
+        }
         // [r41-civic] Roof plant, the walls' pipes and dirt.
         kit::roof_plant(g, c, &b, h, 0x7A2 ^ k as u64);
         for (i, face) in c.faces(&b).into_iter().enumerate() {
@@ -1153,13 +1167,18 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     let t = -face.len * 0.5 + (i as f32 + 0.5) * face.len / n.max(1) as f32;
                     for fl in 0..floors {
                         let y = fl as f32 * c.fh() + c.fh() * 0.6;
-                        face.decal(g, f, Glow, t, y, 0.05, 0.25, 0.9, mul(pal.window_cold, 0.25 + 0.3 * c.lit_chance()));
-                        // [r41-civic] Its bars and a concrete hood (near).
+                        // [r41-civic] Dark by day, lit as the city lights
+                        // windows (a lit slit on every cell read as flat
+                        // squares), set deep in the concrete under a precast
+                        // head (mid), barred (near).
+                        let key = 0x7A6 ^ (k as u64) << 12 ^ (i as u64) << 4 ^ fl as u64 ^ face.len.to_bits() as u64;
+                        let lit = kit::h01(c, key) < c.lit_chance() * 0.6;
+                        face.glaze(g, c, t, y, crate::depth::PANE, 0.25, 0.9, if lit { Pane::Lit(mul(pal.window_cold, 0.7)) } else { Pane::Dark });
+                        kit::deep_opening(g, c, &face, t, y, 0.25, 0.9, 0.12, mul(grey, 1.05), kit::Wall::new(Concrete, mul(grey, 1.15)), !lit);
                         g.lod(Lod::Near, |g| {
                             for bx in [-0.07f32, 0.0, 0.07] {
                                 face.decal(g, f, Matte, t + bx, y, 0.071, 0.025, 0.9, CHARCOAL);
                             }
-                            face.bx(g, f, Concrete, t, y + 0.52, 0.09, Vec3::new(0.45, 0.08, 0.18), mul(grey, 1.05));
                         });
                     }
                 }
