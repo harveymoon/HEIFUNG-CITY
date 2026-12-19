@@ -425,12 +425,18 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = grand_h(c, 13.0, 0.4, 24.0);
     block(g, c, Stone, &hall, 0.0, h, WHITE_STONE);
     let glass = pick(rng, &pal.glass);
+    // [r41-civic] The galleries' band of glass set deep in the stone under
+    // its lintel (but where the LED wall hangs).
+    let led = c.faces(&hall).into_iter().filter(|fc| fc.out.x.abs() > 0.7 && fc.len > 8.0).max_by(|a, b| a.len.total_cmp(&b.len)).map(|fc| fc.mid());
     for face in c.faces(&hall) {
         if face.len < 4.0 {
             continue;
         }
         face.decal(g, f, Glass, 0.0, h * 0.55, 0.06, face.len * 0.88, 2.4, glass);
         face.decal(g, f, Glow, 0.0, h - 0.9, 0.07, face.len * 0.96, 0.22, NEON_PINK);
+        if led.is_none_or(|m| m.distance(face.mid()) > 0.1) {
+            kit::deep_opening(g, c, &face, 0.0, h * 0.55, face.len * 0.88, 2.4, 0.15, mul(WHITE_STONE, 0.9), kit::Wall::new(Stone, WHITE_STONE), false);
+        }
     }
     parapet(g, c, &hall, h, 0.9, 0.3, Stone, mul(WHITE_STONE, 0.95));
     // Roof lanterns: the galleries' daylight.
@@ -533,6 +539,12 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = grand_h(c, 9.0, 0.32, 20.0);
     let panel = mix(pick(rng, &pal.panel), [0.85, 0.83, 0.78], 0.6);
     extrude(g, f, Panel, &hall, 0.0, h, panel);
+    // [r41-civic] Ribbons of glass set deep in the cladding down the sides.
+    for face in c.faces(&hall) {
+        if !face.is_front && face.len > 8.0 {
+            kit::deep_band(g, c, rng, &face, h * 0.42, face.len * 0.8, (h * 0.22).clamp(1.8, 3.2), kit::Wall::new(Panel, panel));
+        }
+    }
     let (hlo, hhi) = bounds(&hall);
     // The vault along the hall's long side.
     let long_u = hhi.x - hlo.x >= hhi.y - hlo.y;
@@ -717,6 +729,8 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for k in 0..n {
             let t = (k as f32 + 0.5) / n as f32 - 0.5;
             face.glaze(g, c, t * face.len, base + h * 0.55, 0.06, 1.6, 3.8, Pane::Lit(mul(WARM, 0.5)));
+            // [r41-civic] Set deep in the stone under a lintel and keystone.
+            kit::deep_opening(g, c, &face, t * face.len, base + h * 0.55, 1.6, 3.8, 0.22, mul(stone, 0.9), kit::Wall::new(Stone, stone), false);
         }
     }
     // The clock tower at the back corner.
@@ -1622,6 +1636,22 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     block(g, c, Stone, &podium, 0.0, ph, mul(pal.stone, 1.15));
     let pfront = c.front_face(&podium);
     pfront.decal(g, f, Glow, 0.0, ph - 0.4, 0.05, pfront.len * 0.9, 0.12, NEON_AMBER);
+    // [r41-civic] The podium's side windows set deep in its stone.
+    let mut spec = WindowSpec::from_ctx(c);
+    spec.w = 1.4;
+    spec.h = (ph * 0.45).max(1.3);
+    spec.spacing = 4.2;
+    spec.sill = (ph - spec.h) * 0.45;
+    spec.boarded = 0.0;
+    spec.ac = 0.0;
+    // Dark: backstage, and the hall's card counts no storeys.
+    spec.lit = 0.0;
+    spec.frame = mul(pal.steel, 0.6);
+    for (i, face) in c.faces(&podium).iter().enumerate() {
+        if !face.is_front && face.len > 6.0 {
+            kit::deep_windows(g, c, rng, face, 0.0, 1, ph, &spec, kit::Wall::new(Stone, mul(pal.stone, 1.15)), 0xA8C ^ (i as u64) << 8);
+        }
+    }
     led_screen(g, c, rng, &pfront, pfront.len * 0.28, ph * 0.55, (pfront.len * 0.22).min(8.0), ph * 0.6);
     let (lo, hi) = bounds(&podium);
     let along_u = hi.x - lo.x >= hi.y - lo.y;
@@ -1995,16 +2025,28 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Metal).cylinder_capped(wv(c, crossing), lr * 0.94, 0.05, ridge + 6.0, ridge + 14.0, 8, false, false, rgba([0.3, 0.36, 0.4]));
     }
     // Buttresses down both sides, tall windows glowing between them.
+    // [r41-civic] The buttresses stand between the bays (they stood in
+    // front of the windows' middles), each window set deep in the stone
+    // under its head.
     let bays = ((hi.y - lo.y) / 6.0).floor().max(3.0) as i32;
-    for k in 0..bays {
-        let v = lo.y + (k as f32 + 0.5) * (hi.y - lo.y) / bays as f32;
+    let bay = (hi.y - lo.y) / bays as f32;
+    // (Not at the nave's ends: the west towers and the wall's own pipes
+    // and cabinets stand there.)
+    for k in 1..bays {
+        let v = lo.y + k as f32 * bay;
         for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
             let p = Vec2::new(u + s * 1.2, v);
             if fits(c, p, 0.6, 0.2) {
                 f.bx(g, Stone, p.x, wall_h * 0.4, p.y, Vec3::new(2.4, wall_h * 0.8, 1.0), mul(stone, 0.9));
             }
+        }
+    }
+    for k in 0..bays {
+        let v = lo.y + (k as f32 + 0.5) * bay;
+        for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
             let side = Face::new(Vec2::new(u, v - 2.0), Vec2::new(u, v + 2.0), Vec2::X * s);
             side.decal(g, f, Glow, 0.0, wall_h * 0.5, 0.06, 1.6, wall_h * 0.55, [0.6, 0.35, 1.1]);
+            kit::deep_opening(g, c, &side, 0.0, wall_h * 0.5, 1.6, wall_h * 0.55, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
         }
     }
     // The west front: twin towers and their spires, the rose window and
@@ -2027,6 +2069,7 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for face in c.faces(&t) {
             if face.len > 2.0 {
                 face.decal(g, f, Glow, 0.0, th - 4.0, 0.06, face.len * 0.35, 3.5, mul(WARM, 0.7));
+                kit::deep_opening(g, c, &face, 0.0, th - 4.0, face.len * 0.35, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
             }
         }
         g.part(Metal).cylinder(wv(c, tc), 0.08, 0.08, th + 16.0, th + 18.0, 4, rgba([0.85, 0.75, 0.4]));
@@ -2099,6 +2142,11 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for face in c.faces(&podium) {
         if face.len > 4.0 && !face.is_front {
             face.decal(g, f, Glow, 0.0, ph - 0.6, 0.05, face.len * 0.9, 0.18, NEON_PINK);
+            // [r41-civic] The gaming floor's smoked glass, a ribbon set deep
+            // in the cladding.
+            if face.len > 10.0 {
+                kit::deep_band(g, c, rng, &face, ph * 0.45, face.len * 0.7, 2.4, kit::Wall::new(Panel, [0.16, 0.12, 0.2]));
+            }
         }
     }
     entrance(g, c, rng, &front, -front.len * 0.15, (8.0f32).min(front.len * 0.3), 4.5);
