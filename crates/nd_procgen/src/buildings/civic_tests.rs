@@ -8,7 +8,7 @@ use super::*;
 use crate::surface::Lod;
 
 /// The kinds this pass dressed, with the land use they are drawn on.
-pub(super) const DRESSED: [(Style, LandUse); 43] = [
+pub(super) const DRESSED: [(Style, LandUse); 46] = [
     (Style::PoliceStation, LandUse::Civic),
     (Style::FireStation, LandUse::Civic),
     (Style::Hospital, LandUse::Civic),
@@ -53,20 +53,17 @@ pub(super) const DRESSED: [(Style, LandUse); 43] = [
     (Style::WaterTowerMarket, LandUse::Civic),
     (Style::TimberTower, LandUse::Civic),
     (Style::LighthouseHotel, LandUse::Civic),
+    // [r41-civic third pass] The park lots were dressed in the second pass
+    // but never checked.
+    (Style::Plaza, LandUse::Park),
+    (Style::Garden, LandUse::Park),
+    (Style::ScrubLot, LandUse::Park),
 ];
 
 fn draw(lot: &Lot, style: Style, lu: LandUse, floors: u8, tier: Tier, condition: f32, seed: u64) -> Geometry {
     // The kinds with grounds walk the plan the sim lays out for them (made
-    // here as for a preview), as in the city.
-    use nd_sim::ServiceKind as K;
-    let service = match style {
-        Style::GrandPark => Some(K::GrandPark),
-        Style::Zoo => Some(K::Zoo),
-        Style::BotanicalGarden => Some(K::BotanicalGarden),
-        Style::PleasurePier => Some(K::Pier),
-        Style::AmusementPark => Some(K::AmusementPark),
-        _ => None,
-    };
+    // here as for a preview), as in the city and the viewer.
+    let service = style.grounds_service();
     let extras = Extras { dynamic_lights: true, service, ..Extras::default() };
     generate_styled_extras(lot, lu, floors, tier, condition, seed, style, &BuildingRules::default(), &Palette::default(), &extras)
 }

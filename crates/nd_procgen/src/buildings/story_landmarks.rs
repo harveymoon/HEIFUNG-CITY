@@ -106,15 +106,15 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let lf = c.front_face(&c.lot_poly);
     ck::flags(g, c, &lf, 0.0, -1.4, 3, 2.6, 10.0);
     for (i, face) in hall.faces().iter().enumerate() {
-        ck::coping_streaks(g, c, face, h, 0.9, 0x5B1 ^ (i as u64) << 8);
+        ck::coping_streaks(g, c, face, h, 0.9, ck::Wall::new(Stone, stone), 0x5B1 ^ (i as u64) << 8);
         if !face.is_front && face.len > 7.0 {
-            ck::wall_services(g, c, face, h, 1.0, stone, 0x5B2 ^ (i as u64) << 8);
+            ck::wall_services(g, c, face, h, 1.0, ck::Wall::new(Stone, stone), 0x5B2 ^ (i as u64) << 8);
         }
     }
     // Under the shaft's top only: a row under every band read as
     // slit windows up the shaft.
     for (i, face) in tr.faces().iter().enumerate() {
-        ck::coping_streaks(g, c, face, shaft, 1.6, 0x5B3 ^ (i as u64) << 8);
+        ck::coping_streaks(g, c, face, shaft, 1.6, ck::Wall::new(Stone, mul(stone, 1.03)), 0x5B3 ^ (i as u64) << 8);
     }
     ck::forecourt_furniture(g, c, 2.4, Some(front.at(0.0, 3.0)), 0x5B4);
 }
@@ -344,12 +344,20 @@ pub fn timber_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         block(g, c, Wood, &fr, y0 + fh - 0.35, y0 + fh, timber);
         for face in fr.faces() {
             let n = (face.len / 2.4).floor().max(1.0) as i32;
+            let bay = face.len / n as f32;
             for j in 0..n {
-                let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / n as f32;
+                let t = -face.len * 0.5 + (j as f32 + 0.5) * bay;
                 face.bx(g, f, Wood, t, y0 + fh * 0.5, 0.0, Vec3::new(0.28, fh - 0.35, 0.28), timber);
                 if coin(rng, 0.55) {
+                    // [r41-civic] The room's light between this post and the
+                    // next, a few centimeters in front of the glass (the
+                    // glass stands 25 cm in): it stood 27 cm proud of the
+                    // posts and its last one ran out past the corner, a
+                    // flat tan panel by day.
                     let from = g.get(Glow).colors.len();
-                    face.decal(g, f, Glow, t + face.len / n as f32 * 0.5, y0 + fh * 0.45, 0.27, (face.len / n as f32 - 0.5).max(0.3), fh * 0.5, [1.3, 1.05, 0.65]);
+                    if j + 1 < n {
+                        face.decal(g, f, Glow, t + bay * 0.5, y0 + fh * 0.45, -0.25 + 0.031, (bay - 0.5).max(0.3), fh * 0.5, [1.3, 1.05, 0.65]);
+                    }
                     mark_glow(g, from, WINDOW_LIGHT_MARK);
                 }
             }
@@ -416,7 +424,8 @@ pub fn lighthouse_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let wing = R::new(r.u0, r.u1, r.v0 + 1.0, r.v0 + 1.0 + (r.d() * 0.5).clamp(8.0, 14.0));
     let floors = 6;
     let h = floors as f32 * fh;
-    block(g, c, Plaster, &wing, 0.0, h, mul(pick(rng, &[[0.86, 0.78, 0.66], [0.76, 0.86, 0.88], [0.9, 0.8, 0.8]]), 1.0));
+    let render = mul(pick(rng, &[[0.86, 0.78, 0.66], [0.76, 0.86, 0.88], [0.9, 0.8, 0.8]]), 1.0);
+    block(g, c, Plaster, &wing, 0.0, h, render);
     let front = wing.front();
     let n = (front.len / 3.4).floor().max(1.0) as i32;
     for k in 1..floors {
@@ -466,7 +475,7 @@ pub fn lighthouse_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     canopy(g, c, &front, door_t, fh - 0.3, 4.0, 2.2, [0.1, 0.25, 0.5]);
     ck::door_fittings(g, c, &front, door_t, 2.0, fh - 0.5, 0x5F0);
     for (i, face) in wing.faces().iter().enumerate() {
-        ck::coping_streaks(g, c, face, h, fh * 0.5, 0x5F1 ^ (i as u64) << 8);
+        ck::coping_streaks(g, c, face, h, fh * 0.5, ck::Wall::new(Plaster, render), 0x5F1 ^ (i as u64) << 8);
     }
     ck::forecourt_furniture(g, c, 2.0, Some(front.at(door_t, 3.0)), 0x5F2);
 }

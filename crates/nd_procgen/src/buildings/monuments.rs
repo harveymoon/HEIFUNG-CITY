@@ -166,7 +166,7 @@ fn statue_on_plinth(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32
     figure(g, c, fc, 0.0, 0.0, top, h, metal, neon);
     // [r41-civic] Patina and bird lime down the top step from the figure.
     for (i, face) in c.faces(&rect_on(fc, 0.0, 0.0, half * 0.64, half * 0.64)).iter().enumerate() {
-        kit::patina(g, c, face, top, top * 0.3, 0x30C ^ i as u64);
+        kit::patina(g, c, face, top, top * 0.3, kit::Wall::new(Stone, stone), 0x30C ^ i as u64);
     }
     half
 }
@@ -234,8 +234,11 @@ fn obelisk(g: &mut Geometry, c: &Ctx, fc: &Face, reach: f32, scale: f32, stone: 
     }
     aviation_light(g, pal, f.at2(fc.mid(), y0 + h + 0.3), 0.3);
     // [r41-civic] Rain streaks down the foot of the shaft.
-    for (i, face) in c.faces(&rect_on(fc, 0.0, 0.0, w * 0.5, w * 0.5)).iter().enumerate() {
-        kit::patina(g, c, face, y0 + 3.5, 3.0, 0x30D ^ i as u64);
+    // On the tapering shaft's faces where the runs start (lower down they
+    // fade into the stone behind its batter).
+    let hw = w * (0.5 - 0.18 * (3.5 / (shaft_top - y0)).min(1.0));
+    for (i, face) in c.faces(&rect_on(fc, 0.0, 0.0, hw, hw)).iter().enumerate() {
+        kit::patina(g, c, face, y0 + 3.5, 3.0, kit::Wall::new(Stone, mul(stone, 1.1)), 0x30D ^ i as u64);
     }
     // Uplights at the plinth's corners.
     for (su, sd) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {

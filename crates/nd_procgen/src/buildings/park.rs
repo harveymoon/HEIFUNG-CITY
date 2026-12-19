@@ -202,7 +202,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // lifted at its four corners stood half a metre proud of the slope (or
     // under it) mid-lot, and the people and cars on it, set on the ground
     // as drawn, sank into it or hovered.
-    for s in [Foliage, Lawn, Dirt, Paving, Stone, Asphalt] {
+    for s in [Foliage, Lawn, Dirt, Paving, Stone, Asphalt, Pavers, Gravel] {
         g.part(s).subdivide_flat(6.0, 0.2);
     }
     // [r41-civic] So do the grain's marks on the ground (worn strips,
@@ -614,13 +614,47 @@ fn lawn_colour(pal: &Palette, soil: f32, k: f32) -> [f32; 3] {
 
 /// The paths, and the lamps and bins along them (one lamp by the gate of
 /// a run-down park).
+/// [r41-civic] What a park's walks are laid in: one choice for the whole
+/// park (hashed from its cluster, which every lot of it shares, so a walk
+/// keeps its surface from lot to lot). A run-down park's are trodden earth;
+/// a kept one's asphalt or concrete pavers with a concrete curb; a fine
+/// one's stone flags with granite edging or raked gravel held by a steel
+/// edge. Every walk was one flat paving color.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Walk {
+    Earth,
+    Asphalt,
+    Pavers,
+    Flags,
+    Gravel,
+}
+
+impl Walk {
+    fn of(park: &Park) -> Walk {
+        let k = nd_sim::hash::mix01(park.layout.cluster_area.to_bits() as u64 ^ (park.layout.cluster_lots as u64) << 40, 0x3A1C);
+        match park.tier {
+            Tier::Low => Walk::Earth,
+            Tier::Mid => if k < 0.4 { Walk::Asphalt } else { Walk::Pavers },
+            Tier::High => if k < 0.35 { Walk::Gravel } else { Walk::Flags },
+        }
+    }
+
+    /// The surface, its color and the walk's height.
+    fn laid(self, pal: &Palette) -> (crate::surface::Surface, [f32; 3], f32) {
+        match self {
+            Walk::Earth => (Dirt, mul(pal.dirt, 0.72), 0.05),
+            Walk::Asphalt => (Asphalt, mul(pal.asphalt, 1.2), 0.06),
+            Walk::Pavers => (Pavers, mul(pal.paving, 0.98), 0.06),
+            Walk::Flags => (Paving, mul(pal.paving, 1.18), 0.06),
+            Walk::Gravel => (Gravel, mix(pal.gravel, [0.62, 0.58, 0.5], 0.4), 0.055),
+        }
+    }
+}
+
 fn park_paths(g: &mut Geometry, c: &Ctx, park: &Park) {
     let (pal, layout, tier) = (c.palette, park.layout, park.tier);
-    let (surface, color, y) = match tier {
-        Tier::Low => (Dirt, mul(pal.dirt, 0.72), 0.05),
-        Tier::Mid => (Paving, pal.paving, 0.06),
-        Tier::High => (Paving, mul(pal.paving, 1.18), 0.06),
-    };
+    let walk = Walk::of(park);
+    let (surface, color, y) = walk.laid(pal);
     // [r8-parks] A walk that meets the car park stops at its kerb: people
     // cross the yard itself on foot.
     let walks: Vec<Vec<Vec2>> = match park.yard {
@@ -632,9 +666,16 @@ fn park_paths(g: &mut Geometry, c: &Ctx, park: &Park) {
             continue;
         }
         g.part(surface).path_strip(path, 0.0, park.path_width, y, rgba(color));
-        if tier == Tier::High {
+        if walk == Walk::Gravel {
+            // A steel edge holding the gravel, a finger proud of the lawn.
             for side in [-1.0f32, 1.0] {
-                g.part(Stone).path_strip(path, side * (park.path_width * 0.5 + 0.1), 0.2, y + 0.04, rgba(mul(pal.stone, 1.3)));
+                g.part(Metal).path_box(path, side * (park.path_width * 0.5 + 0.01), 0.02, y - 0.03, y + 0.025, rgba(mul(pal.steel, 0.45)));
+            }
+        } else if tier == Tier::High {
+            // [r41-civic] Granite edging, a curb proud of the flags (a flat
+            // strip lay level with them).
+            for side in [-1.0f32, 1.0] {
+                g.part(Stone).path_box(path, side * (park.path_width * 0.5 + 0.1), 0.2, y - 0.02, y + 0.07, rgba(mul(pal.stone, 1.3)));
             }
         } else if tier == Tier::Mid {
             // [r19-photo] A low concrete edging each side: the paving lay
@@ -770,7 +811,12 @@ fn park_edges(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner:
                     if i % 2 == 0 {
                         fence(g, c, face.at(t0, 0.0), face.at(t0 + len * 0.8, 0.0), 1.8, false);
                     } else {
-                        face.bx(g, f, Concrete, mid, 0.9, -0.2, Vec3::new(len * 0.8, 1.8, 0.3), mul(pick(rng, &pal.concrete), 0.8));
+                        // [r41-civic] Old brick or concrete block under a
+                        // coping (a bare slab of one gray before).
+                        let brick = hp(c, f.to_world(mid, 0.0), 0x5B0) < 0.5;
+                        let (ws, wc) = if brick { (Brick, mul(pick(rng, &pal.brick), 0.85)) } else { (Concrete, mul(pick(rng, &pal.concrete), 0.8)) };
+                        face.bx(g, f, ws, mid, 0.9, -0.2, Vec3::new(len * 0.8, 1.8, 0.3), wc);
+                        g.lod(crate::surface::Lod::Mid, |g| face.bx(g, f, Concrete, mid, 1.845, -0.2, Vec3::new(len * 0.8 + 0.06, 0.09, 0.4), mix(wc, [0.6, 0.6, 0.58], 0.5)));
                         // Tagged on both sides: the inside faces the lot, the outside the neighbour.
                         let inner = Face::from_edge(face.at(mid + len * 0.4, -0.35), face.at(mid - len * 0.4, -0.35));
                         graffiti(g, c, rng, &inner, 0.1, 1.7, 2.5);
@@ -797,6 +843,8 @@ fn park_edges(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner:
                 let p = front.at(s * 1.9, -0.2);
                 if park.clear_of_features(f.to_world(p.x, p.y), 0.3) {
                     f.bx(g, Stone, p.x, 0.7, p.y, Vec3::new(0.5, 1.4, 0.5), mul(pal.stone, 1.2));
+                    // [r41-civic] The pier's cap.
+                    g.lod(crate::surface::Lod::Mid, |g| f.bx(g, Stone, p.x, 1.45, p.y, Vec3::new(0.66, 0.1, 0.66), mul(pal.stone, 1.35)));
                 }
             }
         }
@@ -816,6 +864,12 @@ fn park_edges(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner:
                         continue;
                     }
                     f.bx(g, Stone, p.x, 1.0, p.y, Vec3::new(0.7, 2.0, 0.7), mul(pal.stone, 1.5));
+                    // [r41-civic] A cap and a plinth course on the pier,
+                    // the lantern on the cap.
+                    g.lod(crate::surface::Lod::Mid, |g| {
+                        f.bx(g, Stone, p.x, 1.96, p.y, Vec3::new(0.86, 0.12, 0.86), mul(pal.stone, 1.6));
+                        f.bx(g, Stone, p.x, 0.2, p.y, Vec3::new(0.8, 0.4, 0.8), mul(pal.stone, 1.35));
+                    });
                     f.bx(g, Glow, p.x, 2.15, p.y, Vec3::new(0.3, 0.3, 0.3), mul(pal.lamp, 0.8));
                 }
                 // A sign with the park's name by the gate.
@@ -1925,9 +1979,11 @@ fn grain(g: &mut Geometry, c: &Ctx, park: &Park) {
     let pal = c.palette;
     let (layout, tier) = (park.layout, park.tier);
     let mut clear = super::civic_kit::Clearance::of(g);
+    let walk = Walk::of(park);
     let paved = tier != Tier::Low;
-    // Walks: slab joints across paved ones, a trodden middle and puddles
-    // on dirt ones.
+    // Walks: slab joints across flagged ones, patches and sealed cracks on
+    // asphalt, a relaid patch of pavers, a raked middle on gravel, a
+    // trodden middle and puddles on earth ones.
     g.lod(crate::surface::Lod::Near, |g| {
         for path in &layout.paths {
             let y = 0.066;
@@ -1940,7 +1996,28 @@ fn grain(g: &mut Geometry, c: &Ctx, park: &Park) {
                 let d = (b - a) / len;
                 let n = d.perp();
                 let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
-                if paved {
+                if walk == Walk::Asphalt || walk == Walk::Pavers || walk == Walk::Gravel {
+                    let m = a.lerp(b, 0.5);
+                    let k = hp(c, m, 0x5A0);
+                    let col = match walk {
+                        Walk::Asphalt => mul(pal.asphalt, 0.75),
+                        Walk::Pavers => mul(pal.paving, 0.85),
+                        _ => mul(pal.gravel, 0.8),
+                    };
+                    if walk == Walk::Gravel {
+                        // Feet wear a darker, packed line down the middle.
+                        g.part(Matte).decal(Vec3::new(m.x, y + 0.002, m.y), d3, n3, len * 0.9, park.path_width * 0.35, Vec3::Y, rgba(col));
+                    } else if k < 0.6 && len > 3.0 {
+                        // A patch of newer asphalt, relaid pavers.
+                        let q = a + d * (len * (0.2 + 0.6 * hp(c, m, 0x5A1)));
+                        g.part(Matte).decal(Vec3::new(q.x, y + 0.002, q.y), d3, n3, 1.0 + 1.5 * hp(c, m, 0x5A2), park.path_width * (0.5 + 0.4 * hp(c, m, 0x5A3)), Vec3::Y, rgba(col));
+                    }
+                    if walk == Walk::Asphalt && k > 0.3 {
+                        // A sealed crack across.
+                        let q = a + d * (len * hp(c, m, 0x5A4));
+                        g.part(Matte).decal(Vec3::new(q.x, y + 0.004, q.y), n3, d3, park.path_width * 0.8, 0.03, Vec3::Y, rgba([0.05, 0.05, 0.05]));
+                    }
+                } else if paved {
                     let step = if tier == Tier::High { 0.9 } else { 1.2 };
                     let mut t = step * 0.5;
                     while t < len {
@@ -1994,7 +2071,7 @@ fn grain(g: &mut Geometry, c: &Ctx, park: &Park) {
         }
     }
     // At each street gate: a map board and a rules plate (kept parks), a
-    // border of shrubs either side of the way in (dearer parks).
+    // border of shrubs either side of the way in (pricier parks).
     for (i, e) in layout.entrances.iter().enumerate() {
         let on_street = park.open_edges.iter().any(|(a, b)| e.distance(project(*e, *a, *b)) < 2.5);
         if !on_street || tier == Tier::Low {
@@ -2103,8 +2180,10 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
     match s.kind {
         ParkFeature::Court => {
             let (hw, hd) = (r * 0.92, r * 0.55);
-            // Ball-stop fences behind the hoops (mid), the key painted in
-            // front of each and a bench at the side (near).
+            // Ball-stop fences behind the hoops: posts and rails (mid), the
+            // chain-link a see-through grid of wires (near; a solid panel
+            // read as a rusty billboard wall), the key painted in front of
+            // each and a bench at the side (near).
             for sg in [-1.0f32, 1.0] {
                 let c0 = w + d * (hw + 0.5) * sg;
                 let (a, b) = (c0 - n * (hd * 0.8), c0 + n * (hd * 0.8));
@@ -2115,9 +2194,10 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
                             let p = a.lerp(b, k as f32 / posts as f32);
                             g.part(Metal).cylinder(p, 0.045, 0.045, 0.0, 3.2, 5, rgba(mul(pal.steel, 0.45)));
                         }
-                        g.part(Metal).boxed(Vec3::new(c0.x, 1.6, c0.y), Vec3::new(0.03, 3.1, hd * 1.6), yaw, rgba(mul(pal.fence_mesh, 0.85)));
                         rail(g, a, b, 3.2, 0.05, mul(pal.steel, 0.45));
+                        rail(g, a, b, 1.6, 0.035, mul(pal.steel, 0.45));
                     });
+                    g.lod(crate::surface::Lod::Near, |g| chain_link(g, a, b, 3.1, mul(pal.fence_mesh, 0.8)));
                 }
                 g.lod(crate::surface::Lod::Near, |g| {
                     let line = mul(pal.lane_marker, if low { 0.65 } else { 0.8 });
@@ -2206,8 +2286,9 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
             // The splash darkening the apron round the basin, coins glint
             // in the water (near).
             g.lod(crate::surface::Lod::Near, |g| {
+                // 1.4 cm apart (half a millimeter z-fought).
                 g.part(Matte).ground_polygon(&circle(w, r + 0.7, 20, 0.0), 0.049, rgba(mul(pal.paving, 0.72)));
-                g.part(Matte).ground_polygon(&circle(w, r + 0.05, 20, 0.0), 0.0495, rgba(mul(pal.paving, 0.6)));
+                g.part(Matte).ground_polygon(&circle(w, r + 0.05, 20, 0.0), 0.063, rgba(mul(pal.paving, 0.6)));
             });
         }
         ParkFeature::Bandstand => {
@@ -2280,14 +2361,25 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
                 let p = w + fwd * 0.81;
                 let (f3, s3) = (Vec3::new(fwd.x, 0.0, fwd.y), Vec3::new(-fwd.y, 0.0, fwd.x));
                 g.part(Metal).decal(Vec3::new(p.x, 0.9, p.y), s3, Vec3::Y, 0.7, 0.42, f3, rgba(pal.bronze));
+                // The letters 1.5 cm off the plate (3 mm z-fought).
                 for k in 0..3 {
-                    g.part(Matte).decal(Vec3::new(p.x, 1.0 - k as f32 * 0.1, p.y) + f3 * 0.003, s3, Vec3::Y, 0.5, 0.03, f3, rgba(mul(pal.bronze, 0.45)));
+                    g.part(Matte).decal(Vec3::new(p.x, 1.0 - k as f32 * 0.1, p.y) + f3 * 0.015, s3, Vec3::Y, 0.5, 0.03, f3, rgba(mul(pal.bronze, 0.45)));
                 }
-                for (k, side) in [fwd, fwd.perp(), -fwd, -fwd.perp()].iter().enumerate() {
+                // Patina down the plinth's sides and back, not the plaque's
+                // front: a wide, dull run fading out (bright narrow teal
+                // runs read as lit slots).
+                for (k, side) in [fwd.perp(), -fwd, -fwd.perp()].iter().enumerate() {
                     let q = w + *side * 0.805;
                     let (o3, a3) = (Vec3::new(side.x, 0.0, side.y), Vec3::new(-side.y, 0.0, side.x));
-                    let t = (hp(c, w, 0x570 ^ k as u64) - 0.5) * 0.8;
-                    g.part(Rust).decal(Vec3::new(q.x, 1.15, q.y) + a3 * t + o3 * 0.006, a3, Vec3::Y, 0.12, 0.5, o3, rgba([0.18, 0.3, 0.25]));
+                    let t = (hp(c, w, 0x570 ^ k as u64) - 0.5) * 0.5;
+                    let m = g.part(Stone);
+                    let n0 = m.positions.len();
+                    m.decal(Vec3::new(q.x, 1.15, q.y) + a3 * t + o3 * 0.02, a3, Vec3::Y, 0.3, 0.5, o3, rgba(mix(pal.stone, [0.17, 0.21, 0.19], 0.55)));
+                    for i in n0..m.positions.len() {
+                        if m.positions[i][1] < 1.1 {
+                            m.colors[i] = rgba(pal.stone);
+                        }
+                    }
                 }
             });
             let fl = w + Vec2::from_angle(yaw) * 1.05;
@@ -2402,5 +2494,35 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
             }
         }
         _ => {}
+    }
+}
+
+/// [r41-civic] A chain-link panel from `a` to `b` (world), `h` high: a
+/// grid of thin wires both ways, each a quad facing either side, so the
+/// court behind it shows through (a solid panel read as a wall). Drawn in
+/// the caller's layer (near: the grid only reads close up; the posts and
+/// rails carry it from afar).
+fn chain_link(g: &mut Geometry, a: Vec2, b: Vec2, h: f32, col: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.5 {
+        return;
+    }
+    let along = (b - a) / len;
+    let (a3, n3) = (Vec3::new(along.x, 0.0, along.y), Vec3::new(-along.y, 0.0, along.x));
+    let m = g.part(Matte);
+    let wire = 0.016;
+    let cols = (len / 0.3).ceil() as i32;
+    for k in 1..cols {
+        let p = a + along * (len * k as f32 / cols as f32);
+        for side in [n3, -n3] {
+            m.decal(Vec3::new(p.x, h * 0.5, p.y), a3, Vec3::Y, wire, h, side, rgba(col));
+        }
+    }
+    let rows = (h / 0.3).ceil() as i32;
+    let mid = (a + b) * 0.5;
+    for k in 1..rows {
+        for side in [n3, -n3] {
+            m.decal(Vec3::new(mid.x, h * k as f32 / rows as f32, mid.y), a3, Vec3::Y, len, wire, side, rgba(col));
+        }
     }
 }

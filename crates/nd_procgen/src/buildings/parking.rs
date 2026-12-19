@@ -331,7 +331,7 @@ mod tests {
 
 /// [bike-parking] A public bike park: paving, rows of rack rails laid out
 /// where the sim counts its places (`nd_sim::bike_parking::BikeRack::slot`,
-/// a block of rows centred on the plot), lamps, and over a covered one a
+/// a block of rows centered on the plot), lamps, and over a covered one a
 /// shelter roof on posts. The bikes are the city's to draw (live, at the
 /// places the sim fills).
 pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
@@ -400,7 +400,7 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
     // [r41-civic] Its bikes. In the city the renderer stands the bikes the
     // sim parks here (`Geometry::live_parked`); the building viewer and
     // the previews, which have none, get a day's worth from the seed. A
-    // long-abandoned one (rusted, flat tyres) stays at the end of a row
+    // long-abandoned one (rusted, flat tires) stays at the end of a row
     // either way: the sim does not count it.
     const FRAMES: [[f32; 3]; 6] = [[0.08, 0.08, 0.09], [0.55, 0.08, 0.07], [0.1, 0.22, 0.45], [0.7, 0.7, 0.68], [0.12, 0.3, 0.16], [0.6, 0.45, 0.1]];
     let out = f.dir3(Vec2::Y);
