@@ -405,7 +405,12 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // runs round the parapet over the cornice, clear of the top floor's
     // window heads (on the wall it lay on them); the cross stands on the
     // roof over the front (it covered a window).
-    extrude(g, f, Panel, &offset_poly(&podium, -0.27), ph + 0.05, ph + 0.75, mul(MEDIC_GREEN, 0.25));
+    // A deep green fascia (the bright green washed out the white name by
+    // day), tall enough for the name to read from across the street.
+    let ring = offset_poly(&podium, -0.27);
+    // A wall 25 cm thick round the parapet, capped (as a solid its top lay
+    // over the whole roof, green from above).
+    parapet(g, c, &ring, ph + 0.05, 0.9, 0.25, Panel, mul(MEDIC_GREEN, 0.075));
     cross(g, c, &front, front.len * 0.32, ph, 1.8, MEDIC_GREEN);
     entrance(g, c, rng, &front, -front.len * 0.15, 3.0, 3.0);
     // Emergency entrance: a deep canopy over the ambulance bay with a red sign.
@@ -425,7 +430,7 @@ pub fn hospital(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let name = tier_pick(c, ["CLINIC", "COMMUNITY HOSPITAL", "MEDICAL CENTER"]);
     // On the band in lit white letters (dark green on green could not be
     // read by day), as tall as the band takes.
-    kit::lettering(g, c, &front, -front.len * 0.15, ph + 0.4, 0.292, (front.len * 0.5).min(name.len() as f32 * 0.5), 0.48, name, [1.7, 1.75, 1.7], true);
+    kit::lettering(g, c, &front, -front.len * 0.15, ph + 0.5, 0.292, (front.len * 0.55).min(name.len() as f32 * 0.62), 0.64, name, [1.7, 1.75, 1.7], true);
     if depth > 2.5 {
         let yellow = mul([0.85, 0.66, 0.08], 1.0 - 0.4 * c.wear);
         g.lod(Lod::Near, |g| {
@@ -562,7 +567,9 @@ pub fn school(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     kit::door_fittings(g, c, &front, 0.0, 3.0, 3.0, 0x5C0);
     let reach = c.reach_out(&front);
     if reach > 1.8 {
-        kit::flags(g, c, &front, -3.2, (reach * 0.5).min(2.5), 1, 0.0, 9.0);
+        // The pole stands off the name board's end (in front of it the
+        // flag hid the name).
+        kit::flags(g, c, &front, -((front.len * 0.5).min(10.0) * 0.5 + 2.2), (reach * 0.5).min(2.5), 1, 0.0, 9.0);
         let n = (((reach - 0.6).min(3.0)) / 0.8) as i32;
         for k in 0..n.min(5) {
             let p = front.at(3.4 + k as f32 * 0.75, (reach * 0.5).min(1.6));
