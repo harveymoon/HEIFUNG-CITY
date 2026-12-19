@@ -2065,11 +2065,31 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let r = (thi.x - tl.x).min(thi.y - tl.y) * 0.45;
         g.part(Stone).cylinder_capped(wv(c, tc), r, 0.15, th, th + 16.0, 8, false, false, rgba(mul(stone, 0.95)));
         g.part(Glow).cylinder(wv(c, tc), r + 0.05, r + 0.05, th - 0.4, th - 0.1, 8, rgba(NEON_AMBER));
-        // Belfry openings.
+        // Belfry openings. [r41-civic] By day dark and louvered (they were
+        // flat lit squares), lit only after dark; the towers' stone in
+        // courses, and a lancet set deep in each stage below the belfry.
         for face in c.faces(&t) {
             if face.len > 2.0 {
-                face.decal(g, f, Glow, 0.0, th - 4.0, 0.06, face.len * 0.35, 3.5, mul(WARM, 0.7));
-                kit::deep_opening(g, c, &face, 0.0, th - 4.0, face.len * 0.35, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
+                let bw = face.len * 0.35;
+                face.decal(g, f, Matte, 0.0, th - 4.0, 0.04, bw, 3.5, [0.06, 0.06, 0.07]);
+                let from = g.get(Glow).colors.len();
+                face.decal(g, f, Glow, 0.0, th - 4.0, 0.06, bw, 3.5, mul(WARM, 0.7));
+                mark_glow(g, from, NIGHT_MARK);
+                g.lod(crate::surface::Lod::Mid, |g| {
+                    for k in 0..6 {
+                        face.bx(g, f, Metal, 0.0, th - 5.55 + k as f32 * 0.55, 0.1, Vec3::new(bw - 0.1, 0.07, 0.06), mul(stone, 0.55));
+                    }
+                });
+                kit::deep_opening(g, c, &face, 0.0, th - 4.0, bw, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
+                kit::wall_finish(g, c, &face, 0.0, th - 6.5, 6.0, kit::Wall::new(Stone, stone), 0xA8A ^ (s > 0.0) as u64 ^ (face.len * 16.0) as u64);
+                if c.reach_out(&face) > -0.25 {
+                    let mut y = 7.5;
+                    while y + 2.0 < th - 7.0 {
+                        face.glaze(g, c, 0.0, y, crate::depth::PANE, 0.8, 3.0, Pane::Dark);
+                        kit::deep_opening(g, c, &face, 0.0, y, 0.8, 3.0, 0.18, mul(stone, 0.85), kit::Wall::new(Stone, stone), true);
+                        y += 9.0;
+                    }
+                }
             }
         }
         g.part(Metal).cylinder(wv(c, tc), 0.08, 0.08, th + 16.0, th + 18.0, 4, rgba([0.85, 0.75, 0.4]));
@@ -2093,6 +2113,8 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     entrance(g, c, rng, &west, 0.0, ((hi.x - lo.x) * 0.4).min(5.0), 6.0);
     west.decal(g, f, Glow, 0.0, 6.4, 0.1, ((hi.x - lo.x) * 0.42).min(5.4), 0.15, NEON_AMBER);
+    // [r41-civic] The west front's stone in courses too.
+    kit::wall_finish(g, c, &west, 0.0, wall_h, 6.0, kit::Wall::new(Stone, stone), 0xA8B);
     // The square: a fountain and lamps.
     let sq = Vec2::new(mid_u, (blo.y + lo.y) * 0.5);
     if let Some(r) = fit_radius(c, sq, 3.0, 1.5) {
