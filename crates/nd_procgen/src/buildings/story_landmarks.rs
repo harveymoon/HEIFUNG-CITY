@@ -210,8 +210,18 @@ pub fn glasshouse(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng) {
                 face.bx(g, f, Metal, t.clamp(-face.len * 0.5 + 0.1, face.len * 0.5 - 0.1), 3.15, 0.05, Vec3::new(0.12, 4.7, 0.1), white);
             }
         });
+        // [r41-civic] Lit bay by bay after dark, dimmer and greener where
+        // the planting stands thick against the glass: one even tan band
+        // read as a lit wall, not a glasshouse.
         let from = g.get(Glow).colors.len();
-        face.decal(g, f, Glow, 0.0, 3.2, 0.03, face.len * 0.9, 3.4, [1.3, 1.1, 0.6]);
+        for k in 0..n {
+            let t = -face.len * 0.5 + face.len * (k as f32 + 0.5) / n as f32;
+            let key = (k as u64) ^ ((face.a.x.to_bits() as u64) << 8) ^ 0x6A5;
+            let leaf = ck::h01(c, key);
+            let lit = 0.35 + ck::h01(c, key ^ 0x51) * 0.4;
+            let col = mul(mix([1.3, 1.1, 0.6], [0.55, 0.95, 0.45], leaf * 0.7), lit);
+            face.decal(g, f, Glow, t, 3.2, 0.03, face.len / n as f32 - 0.16, 3.4, col);
+        }
         mark_glow(g, from, NIGHT_MARK);
     }
     // The dome in the middle: ribs and glass, a lantern on top.
@@ -299,6 +309,30 @@ pub fn water_tower_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let rise = (hall.d().min(hall.w()) * 0.18).min(2.0);
     let along_u = hall.w() >= hall.d();
     super::brick::pitched(g, c, &hall, ph, rise, along_u, 0.6, roof, tin);
+    // [r41-civic] The roof's timber seen from under it (mid): a tie beam
+    // across the hall every 3 m with a king post up to a ridge beam, and
+    // purlins along both slopes. From the street the roof's underside was
+    // one dark sheet.
+    g.lod(Lod::Mid, |g| {
+        let timber = [0.34, 0.25, 0.16];
+        let (len, span) = if along_u { (hall.w(), hall.d()) } else { (hall.d(), hall.w()) };
+        let at = |a: f32, b: f32| if along_u { (hall.u0 + a, hall.v0 + b) } else { (hall.u0 + b, hall.v0 + a) };
+        let size = |l: f32, h: f32, w: f32| if along_u { Vec3::new(w, h, l) } else { Vec3::new(l, h, w) };
+        let bays = (len / 3.0).round().max(2.0) as i32;
+        for i in 0..=bays {
+            let a = (0.2 + (len - 0.4) * i as f32 / bays as f32).clamp(0.2, len - 0.2);
+            let (u, v) = at(a, span * 0.5);
+            f.bx(g, Wood, u, ph - 0.12, v, size(span - 0.2, 0.22, 0.16), timber);
+            f.bx(g, Wood, u, ph + (rise - 0.2) * 0.5, v, size(0.14, rise - 0.2, 0.14), timber);
+        }
+        let (u, v) = at(len * 0.5, span * 0.5);
+        f.bx(g, Wood, u, ph + rise - 0.22, v, size(0.16, 0.2, len - 0.2), timber);
+        for frac in [0.25f32, 0.75] {
+            let (u, v) = at(len * 0.5, span * frac);
+            let y = ph + rise * (1.0 - (frac - 0.5).abs() * 2.0) - 0.2;
+            f.bx(g, Wood, u, y, v, size(0.12, 0.14, len - 0.2), mul(timber, 0.9));
+        }
+    });
     // [r41-civic] A louvered lantern along the ridge, the smoke and heat of
     // the stalls let out under its own little roof (the market's roofline
     // from across the river); its slats near.

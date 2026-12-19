@@ -1310,3 +1310,11 @@ dark; never a window light). No new library prop.
 - Dispatch center sun fins stop short of the 911 DISPATCH board; the casino
   crown's screen faces are picked by where they face, not by index; the car
   park's motor room is fitted to its stair core or left out.
+- Light behind glass that stood in front of it by day as a tan band is a
+  `NIGHT_MARK` glow now on the opera house's foyer (with bronze mullions and
+  a transom, mid) as on the convention center; the glasshouse's wings light
+  bay by bay after dark, dimmer and greener where the planting is thick.
+- The water tower market's roof shows its timber from under it (mid): tie
+  beams every 3 m with king posts, a ridge beam and purlins. The aquarium's
+  wave roof is in standing seams and the observatory's flat roof round the
+  drums in membrane sheets.

@@ -1465,6 +1465,9 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let wide = (hi.x - lo.x).max(hi.y - lo.y);
     let axis = if hi.x - lo.x >= hi.y - lo.y { Vec2::X } else { Vec2::Y };
     let domes = [(mid, (wide * 0.2).clamp(4.0, 9.0), true), (mid - axis * wide * 0.36, (wide * 0.1).clamp(2.5, 4.5), false), (mid + axis * wide * 0.36, (wide * 0.1).clamp(2.5, 4.5), false)];
+    // [r41-civic] The flat roof round the drums in its membrane (mid).
+    let keep: Vec<(Vec2, f32)> = domes.iter().map(|(p, r, _)| (*p, *r + 0.4)).collect();
+    kit::roof_finish(g, c, &hall, h, &keep, 0x0B5);
     for (k, (p, r, main)) in domes.iter().enumerate() {
         let Some(r) = fit_radius(c, *p, *r, 1.5) else { continue };
         let r = &r;
@@ -1931,7 +1934,21 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     ground(g, f, Stone, &foyer, ph + 4.0, mul(pal.stone, 1.1));
     for face in c.faces(&foyer) {
         if face.len > 3.0 {
+            // [r41-civic] The foyer's light only after dark (by day it lay
+            // over the glass as a tan band), and the glass in bronze
+            // mullions and a transom (mid).
+            let from = g.get(Glow).positions.len();
             face.decal(g, f, Glow, 0.0, ph + 1.6, 0.05, face.len * 0.9, 2.2, mul(WARM, 0.55));
+            mark_glow(g, from, NIGHT_MARK);
+            g.lod(crate::surface::Lod::Mid, |g| {
+                let k = (face.len / 1.8).round().max(2.0) as i32;
+                for i in 1..k {
+                    let t = -face.len * 0.5 + face.len * i as f32 / k as f32;
+                    face.bx(g, f, Metal, t, ph + 2.0, 0.06, Vec3::new(0.08, 4.0, 0.1), mul(pal.bronze, 0.8));
+                }
+                face.bx(g, f, Metal, 0.0, ph + 2.9, 0.06, Vec3::new(face.len, 0.08, 0.1), mul(pal.bronze, 0.8));
+                face.bx(g, f, Metal, 0.0, ph + 3.95, 0.08, Vec3::new(face.len + 0.1, 0.12, 0.16), mul(pal.bronze, 0.7));
+            });
         }
     }
     // The sails: shells like slices of a sphere standing on their corners,
