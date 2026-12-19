@@ -494,6 +494,21 @@ fn arena_dress(g: &mut Geometry, c: &Ctx, bowl: &[Vec2], h: f32, panel: [f32; 3]
     let pal = c.palette;
     let top = scale_poly(bowl, 1.12);
     let sh = h * 0.7;
+    // The roof's lantern: a glazed drum on the middle of the roof under a
+    // steel cap (it carries the arena's outline from afar), and the roof's
+    // trusses running out from it to the rim (mid).
+    let roof_y = h + 1.5;
+    extrude(g, f, Metal, &scale_poly(bowl, 0.4), roof_y, roof_y + 0.5, mul(panel, 0.75));
+    extrude(g, f, Glass, &scale_poly(bowl, 0.39), roof_y + 0.5, roof_y + 1.6, [0.14, 0.17, 0.2]);
+    extrude(g, f, Metal, &scale_poly(bowl, 0.43), roof_y + 1.6, roof_y + 1.9, mul(pal.steel, 0.85));
+    let mid = poly_center(bowl);
+    g.lod(Lod::Mid, |g| {
+        for p in bowl {
+            let a = f.at2(mid.lerp(*p, 0.41), roof_y + 0.2);
+            let b = f.at2(mid.lerp(*p, 0.97), roof_y + 0.2);
+            g.part(Metal).beam(a, b, 0.35, rgba(mul(pal.steel, 0.7)));
+        }
+    });
     let glass_v = (4.2 / sh).min(0.3);
     let from = g.part(Glow).positions.len();
     for fi in 0..bowl.len() {
