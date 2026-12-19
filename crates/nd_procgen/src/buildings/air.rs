@@ -219,14 +219,23 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r41-industry] Inside the yard (a positive offset stood the kiosk
         // and the windsock out past the fence, so they were never drawn).
         // A small terminal when the yard has room for one: rendered walls,
-        // windows set in, a coping and its neon name (`works_hut`); else
-        // the glass ticket kiosk.
-        let tp = front.at(front.len * 0.3, -2.8);
-        let term = rect(tp.x, tp.y, 2.6, 1.8);
+        // windows set in, a coping and its neon name (`works_hut`), at the
+        // back of the yard (the pads fill it from the front); else the
+        // glass ticket kiosk by the gate.
         let room = |p: Vec2, m: f32| spots.iter().all(|(q, qr)| q.distance(p) > qr + m);
+        let (llo, lhi) = bounds(&lot);
+        let mut term = Vec::new();
+        for (du, hw, hd) in [(0.0, 3.4, 2.2), (0.25, 3.4, 2.2), (-0.25, 3.4, 2.2), (0.0, 2.6, 1.8), (0.3, 2.6, 1.8), (-0.3, 2.6, 1.8)] {
+            let tp = Vec2::new((llo.x + lhi.x) * 0.5 + du * (lhi.x - llo.x), lhi.y - hd - 1.4);
+            let t = rect(tp.x, tp.y, hw, hd);
+            if poly_inside(c, &t) && t.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.6 && room(*q, 0.8)) && room(tp, hw + 0.8) {
+                term = t;
+                break;
+            }
+        }
         let k = front.at(front.len * 0.3, -2.2);
         let mut kiosk = false;
-        if poly_inside(c, &term) && term.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.6 && room(*q, 0.8)) && room(tp, 3.4) {
+        if !term.is_empty() {
             let wall = [0.9, 0.9, 0.88];
             let h = works_hut(g, c, &term, 1, 3.0, WallMat::Render, wall, &WinLook::plain([0.3, 0.32, 0.35]), 0xA170);
             let tf = c.front_face(&term);

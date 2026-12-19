@@ -516,9 +516,9 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r41-industry] Foundation ring, seams, wind girder, runs down
         // the shell, a spiral stair (a caged ladder on a small tank), the
         // roof rail, a valve at the foot.
-        tank_dress(g, c, p, rr, h, ts, tc, front.out, 61);
+        let top = tank_dress(g, c, p, rr, h, ts, tc, front.out, 61);
         let w = f.to_world(p.x, p.y);
-        aviation_light(g, pal, Vec3::new(w.x, h + 1.3, w.y), 0.3);
+        aviation_light(g, pal, Vec3::new(w.x, top + 0.3, w.y), 0.3);
         tanks.push((p, rr));
     }
     // Pipe runs linking tank tops and running to a manifold by the gate.

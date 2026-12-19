@@ -653,9 +653,9 @@ pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32,
 /// down the shell (base), and the way up: a spiral stair round a big tank
 /// (Mid) or a caged ladder on a small one, a hand rail around the roof, a
 /// valve and pipe stub at the foot (Near). `facing` is the side the way up
-/// starts (toward the yard's road).
+/// starts (toward the yard's road). Returns the height of the roof's top.
 #[allow(clippy::too_many_arguments)]
-pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface, color: [f32; 3], facing: Vec2, salt: u64) {
+pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface, color: [f32; 3], facing: Vec2, salt: u64) -> f32 {
     let f = &c.frame;
     let w = f.to_world(p.x, p.y);
     let k = ((p.x * 10.0).round() as i64 as u64).wrapping_mul(31) ^ (p.y * 10.0).round() as i64 as u64;
@@ -666,7 +666,8 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
     // carry a low cone roof in the shell's paint over the dark rim (base,
     // silhouette); the rest are floating-roof tanks, open at the top, with
     // a product band painted around the shell under the rim (base).
-    if h01(c, salt ^ k, 7) < 0.6 {
+    let cone = h01(c, salt ^ k, 7) < 0.6;
+    if cone {
         let a = MeshData::ngon(w, r * 0.99, 14, 0.0, h + 0.95);
         let b = MeshData::ngon(w, r * 0.1, 14, 0.0, h + 1.0 + r * 0.2);
         g.part(s).frustum_capped(&a, &b, false, true, rgba(mul(color, 0.93)));
@@ -709,6 +710,8 @@ pub fn tank_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, h: f32, s: Surface
     } else {
         tank_ladder(g, c, p, r, 0.0, h, facing, steel);
     }
+    // The top of what stands on the tank (for a light over it).
+    if cone { h + 1.5 + r * 0.2 } else { h + 1.0 }
 }
 
 /// A stair winding up the outside of a round tank from the ground to its
