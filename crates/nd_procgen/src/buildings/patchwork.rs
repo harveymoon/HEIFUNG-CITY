@@ -27,6 +27,7 @@ use super::parts::*;
 use super::shore::sea_local;
 use super::{Ctx, Face};
 use crate::depth::PANE;
+use crate::props::garment;
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
@@ -59,6 +60,18 @@ const TV: [f32; 3] = [0.5, 0.8, 1.7];
 const FIRE: [f32; 3] = [2.4, 1.0, 0.3];
 /// A drinks fridge lit inside.
 const FRIDGE: [f32; 3] = [1.4, 1.7, 1.9];
+
+/// [r41-districts] Salt of the fix pass's own stream for the market, the
+/// scrap yard and the compound: what it adds never moves what was there.
+const PASS_SALT: u64 = 0x9A7C_4B0D;
+
+fn pass_rng(c: &Ctx) -> nd_sim::SimRng {
+    nd_sim::rng_for(c.seed, PASS_SALT)
+}
+
+/// [r41-districts] Depth of the dirt splashed up and washed down the
+/// compound's walls: over the wall finish and the tiles, under frames.
+const SPLASH: f32 = 0.0158;
 
 fn any<const N: usize>(rng: &mut impl Rng, list: &[[f32; 3]; N]) -> [f32; 3] {
     list[rng.random_range(0..N)]
@@ -969,6 +982,18 @@ fn tarp(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, h: f32) {
         let q2 = q.map(|p| p - Vec3::Y * 0.02);
         g.part(Tarp).quad_facing([q2[0], q2[3], q2[2], q2[1]], -Vec3::Y, under);
     }
+    // [r41-districts] About one tarp in three patched: a piece of another
+    // colour laid over part of one slope (mid), from a hash of the stall.
+    let key = [r.u0 * 3.1, r.v0 * 1.7, (c.seed % 9973) as f32];
+    let h = |k: f32| crate::hash::rank01([key[0] + k, key[1] - k * 2.0, key[2]]);
+    if h(0.0) < 0.35 {
+        let pc = rgba(mul(TARPS[(h(1.0) * 5.0) as usize % 5], 0.9 - 0.3 * c.wear));
+        let (ua, ub, ya, yb) = if h(2.0) < 0.5 { (r.u0 - o, mid, y0, ym) } else { (mid, r.u1 + o, ym, y0) };
+        let (s0, s1) = (0.1 + 0.3 * h(3.0), 0.55 + 0.35 * h(4.0));
+        let (v0, v1) = (r.v0 - o + (r.d() + 2.0 * o) * (0.1 + 0.3 * h(5.0)), r.v0 - o + (r.d() + 2.0 * o) * (0.55 + 0.35 * h(6.0)));
+        let at = |s: f32, v: f32| f.at(ua + (ub - ua) * s, ya + (yb - ya) * s + 0.025, v);
+        g.lod(Lod::Mid, |g| g.part(Tarp).quad_facing([at(s0, v0), at(s1, v0), at(s1, v1), at(s0, v1)], Vec3::Y, pc));
+    }
 }
 
 /// A market of stalls under tarps: rows of them back to back down lanes
@@ -1044,6 +1069,50 @@ pub fn tarp_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     if let Some(q) = clear_spot(c, rng, &rooms, 0.8) {
         fire_barrel(g, c, q);
+    }
+    // [r41-districts] What makes it a market from down the street, from
+    // the pass's own stream: goods hung on a rail along each stall's lane
+    // side (bags, cloth and shirts, a wall of colour under the tarps;
+    // mid), a hand-painted board high on two poles over the street front
+    // (base: it stands over the tarps), puddles in the trodden lanes (mid).
+    let mut d = pass_rng(c);
+    let stalls = rooms.clone();
+    let goods = [[0.86, 0.30, 0.16], [0.20, 0.36, 0.66], [0.92, 0.76, 0.22], [0.26, 0.56, 0.36], [0.70, 0.40, 0.62], [0.85, 0.85, 0.82], [0.12, 0.12, 0.14]];
+    let along = f.dir3(Vec2::X);
+    g.lod(Lod::Mid, |g| {
+        for r in &stalls {
+            if !d.random_bool(0.6) {
+                continue;
+            }
+            // The lane is behind a stall that stands back to back with another.
+            let back_to_back = stalls.iter().any(|o| (o.v1 + 0.1 - r.v0).abs() < 0.05);
+            let v = if back_to_back { r.v1 + 0.12 } else { r.v0 - 0.12 };
+            f.bx(g, Wood, r.c().x, 1.86, v, Vec3::new(r.w() - 0.1, 0.04, 0.04), DARK);
+            let n = ((r.w() - 0.4) / 0.42) as i32;
+            for k in 0..n {
+                let u = r.u0 + 0.35 + k as f32 * 0.42;
+                let col = mul(goods[d.random_range(0..goods.len())], 1.0 - 0.3 * c.wear);
+                garment(g, f.at(u, 1.84, v), along, 0.34, d.random_range(0.45..0.7), col, d.random());
+            }
+        }
+        for _ in 0..3 {
+            let p = Vec2::new(d.random_range(area.u0 + 1.0..area.u1 - 1.0), area.v0 + d.random_range(0.8..2.0));
+            let r = d.random_range(0.4..0.9);
+            if spot(c, p, r + 0.3) && stalls.iter().all(|o| p.y + r < o.v0 - 0.1) {
+                let pool: Vec<Vec2> = (0..9).map(|i| { let a = i as f32 / 9.0 * std::f32::consts::TAU; p + Vec2::new(a.cos() * r * 1.5, a.sin() * r * 0.7) }).collect();
+                ground(g, f, Glass, &pool, 0.06, [0.14, 0.12, 0.10]);
+            }
+        }
+    });
+    let uc = (area.u0 + area.u1) * 0.5 + d.random_range(-0.2..0.2) * area.w();
+    let (pa, pb) = (Vec2::new(uc - 1.7, area.v0 + 0.25), Vec2::new(uc + 1.7, area.v0 + 0.25));
+    if spot(c, pa, 0.15) && spot(c, pb, 0.15) {
+        let wood = mul(c.palette.wood, 0.5);
+        for p in [pa, pb] {
+            f.bx(g, Wood, p.x, 2.2, p.y, Vec3::new(0.1, 4.4, 0.1), wood);
+        }
+        let board = Face::new(pa, pb, Vec2::new(0.0, -1.0));
+        painted_sign(g, c, &mut d, &board, 0.0, 3.85, 0.06, 3.6, 0.9);
     }
     let mut eaves = Vec::new();
     fill(g, c, rng, &R::new(area.u0, area.u1, v + 1.0, area.v1), &mut rooms, &mut eaves);
@@ -1309,12 +1378,14 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yard_poly = yard(g, c, 0.3, Dirt, mul(dirt(c), 0.8));
     let fence = offset_poly(&c.lot_poly, 0.5);
     let fi = c.front_face_index(&fence);
+    let mut gate_face: Option<Face> = None;
     for (i, face) in c.faces(&fence).iter().enumerate() {
         if Some(i) == fi && face.len > 8.0 {
             // A gate gap in the street side.
             let gap = 2.6;
             sheet_fence(g, c, rng, face.a, face.at(-gap, 0.0), 2.2);
             sheet_fence(g, c, rng, face.at(gap, 0.0), face.b, 2.2);
+            gate_face = Some(*face);
         } else {
             sheet_fence(g, c, rng, face.a, face.b, 2.2);
         }
@@ -1384,6 +1455,67 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     if let Some(p) = clear_spot(c, rng, &rooms, 1.0) {
         fire_barrel(g, c, p);
+    }
+    // [r41-districts] A working yard, from the pass's own stream: stacks
+    // of crushed car bodies (base: they stand over the fence), an A-frame
+    // hoist with its chain and hook over a clear patch (base legs, mid
+    // chain), the black scars where cable was burned off for the copper
+    // and oil soaked into the dirt (mid), and a painted board by the gate
+    // ("we buy scrap").
+    let mut d = pass_rng(c);
+    for _ in 0..2 {
+        let Some(p) = clear_spot(c, &mut d, &rooms, 2.6) else { continue };
+        if !spot(c, p, 2.6) {
+            continue;
+        }
+        let n = d.random_range(3..6);
+        let mut y = 0.0;
+        for k in 0..n {
+            let h = d.random_range(0.42..0.62);
+            let col = mul(pick(&mut d, &pal.car_colors), d.random_range(0.45..0.75) * (1.0 - 0.3 * c.wear));
+            let s = if d.random_bool(0.4) { Rust } else { WornMetal };
+            let col = if s == Rust { mix(col, pal.rust, 0.6) } else { col };
+            f.bx_yaw(g, s, p.x + d.random_range(-0.15..0.15), y + h * 0.5, p.y + d.random_range(-0.15..0.15), Vec3::new(d.random_range(3.6..4.2), h, d.random_range(1.6..1.8)), col, d.random_range(-0.12..0.12) + if k % 2 == 0 { 0.0 } else { 0.05 });
+            y += h;
+        }
+        rooms.push(R::new(p.x - 2.6, p.x + 2.6, p.y - 2.6, p.y + 2.6));
+    }
+    if let Some(p) = clear_spot(c, &mut d, &rooms, 2.0) {
+        if spot(c, p, 2.8) {
+            let (h, half) = (5.2, 2.2);
+            let steel = mul(pal.steel, 0.55);
+            for su in [-1.0f32, 1.0] {
+                let top = f.at(p.x + su * half, h, p.y);
+                for sv in [-1.0f32, 1.0] {
+                    g.part(Metal).beam(f.at(p.x + su * half, 0.0, p.y + sv * 1.3), top, 0.14, rgba(steel));
+                }
+            }
+            g.part(Metal).beam(f.at(p.x - half - 0.2, h, p.y), f.at(p.x + half + 0.2, h, p.y), 0.2, rgba(steel));
+            let hu = p.x + d.random_range(-1.0..1.0);
+            g.lod(Lod::Mid, |g| {
+                g.part(Matte).beam(f.at(hu, h - 0.1, p.y), f.at(hu, 2.0, p.y), 0.05, rgba(CHARCOAL));
+                f.bx(g, Metal, hu, 2.4, p.y, Vec3::new(0.3, 0.5, 0.25), [0.82, 0.62, 0.12]);
+                f.bx(g, Matte, hu, 1.9, p.y, Vec3::new(0.08, 0.22, 0.08), CHARCOAL);
+            });
+            rooms.push(R::new(p.x - 2.6, p.x + 2.6, p.y - 1.6, p.y + 1.6));
+        }
+    }
+    g.lod(Lod::Mid, |g| {
+        for k in 0..4 {
+            let Some(p) = clear_spot(c, &mut d, &rooms, 0.6) else { continue };
+            let r = d.random_range(0.6..1.6);
+            if spot(c, p, r + 0.2) {
+                let blob = ragged_blob(p.x, p.y, r, d.random_range(0.0..3.0));
+                let col = if k % 2 == 0 { [0.06, 0.06, 0.06] } else { [0.12, 0.10, 0.08] };
+                ground(g, f, Matte, &blob, 0.045 + 0.003 * k as f32, col);
+            }
+        }
+    });
+    if let Some(face) = gate_face {
+        let t = 2.6 + 1.6;
+        if t + 1.2 < face.len * 0.5 {
+            painted_sign(g, c, &mut d, &face, t, 1.5, 0.06, 2.2, 0.8);
+        }
     }
     weeds(g, c, rng, &yard_poly, 8);
 }
@@ -1674,4 +1806,78 @@ pub fn big_man_compound(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     let _ = rooms;
+    // [r41-districts] What such a house has, from the pass's own stream: a
+    // balustrade round the roof terrace (mid: it shapes the roof line from a
+    // few blocks off), split air-conditioners by the upper windows with
+    // their drip stains, a dado of glazed tiles along the ground floor,
+    // red dirt splashed up the walls and rain run down from the parapet
+    // (mid), and a gatehouse for the watchman inside the gate (base).
+    let mut d = pass_rng(c);
+    let dirt_col = mix(dirt(c), [0.52, 0.30, 0.18], 0.5);
+    let tile = mix(trim, [0.62, 0.66, 0.70], 0.5);
+    g.lod(Lod::Mid, |g| {
+        for face in house.faces() {
+            // Balusters every 0.3 m on the parapet, a rail on top.
+            let n = ((face.len - 0.4) / 0.3) as i32;
+            for k in 0..=n {
+                let t = -(face.len - 0.4) * 0.5 + k as f32 * (face.len - 0.4) / n.max(1) as f32;
+                face.bx(g, f, Plaster, t, top_y + 0.6 + 0.35, -0.12, Vec3::new(0.11, 0.7, 0.11), trim);
+            }
+            face.bx(g, f, Plaster, 0.0, top_y + 1.36, -0.12, Vec3::new(face.len - 0.2, 0.12, 0.22), trim);
+            // Rain from the parapet, red dirt up from the yard.
+            let m = (face.len / 2.2) as i32;
+            for k in 0..m {
+                let t = -face.len * 0.5 + (k as f32 + d.random_range(0.3..0.7)) * face.len / m as f32;
+                if d.random_bool(0.5) {
+                    wash_streak(g, c, &face, t, top_y - 0.05, d.random_range(0.3..0.8), d.random_range(0.8..2.4), SPLASH, Plaster, mul(paint, 0.62), paint, 0.6);
+                }
+                wash_streak(g, c, &face, t, d.random_range(0.5..1.0), d.random_range(1.2..2.4), 0.5, SPLASH + 0.0007, Plaster, paint, dirt_col, 1.0);
+            }
+        }
+        // The tiled dado and the split units on the floors above.
+        let fr = house.front();
+        fr.decal(g, f, Panel, 0.0, 0.5, 0.0092, fr.len - 0.3, 0.9, tile);
+        let nt = ((fr.len - 0.3) / 0.3) as i32;
+        for k in 1..nt {
+            fr.decal(g, f, Matte, -(fr.len - 0.3) * 0.5 + k as f32 * 0.3, 0.5, 0.0118, 0.02, 0.9, mul(tile, 0.7));
+        }
+        for y in [0.35f32, 0.65] {
+            fr.decal(g, f, Matte, 0.0, y, 0.0118 + 0.0006, fr.len - 0.3, 0.02, mul(tile, 0.7));
+        }
+        for k in 1..floors.min(2) {
+            let y0 = k as f32 * fh;
+            for face in house.faces() {
+                let n = ((face.len - 1.5) / 3.0).floor() as i32;
+                for j in 0..n.max(0) {
+                    if !d.random_bool(0.4) {
+                        continue;
+                    }
+                    let t = -(face.len - 1.5) * 0.5 + (j as f32 + 0.5) * (face.len - 1.5) / n as f32 + 1.15;
+                    ac_unit(g, c, &face, t, y0 + 1.0, 0.18);
+                    wash_streak(g, c, &face, t, y0 + 0.65, 0.2, d.random_range(0.8..1.8), SPLASH + 0.0014, Plaster, mul(paint, 0.55), paint, 0.4);
+                }
+            }
+        }
+    });
+    if let Some((face, gt)) = gate_at {
+        let car = R::new(cp.x - 1.4, cp.x + 1.4, cp.y - 2.6, cp.y + 2.6);
+        for sg in [1.0f32, -1.0] {
+            let tg = gt + sg * 3.4;
+            let q = face.at(tg, -1.7);
+            let box_r = R::new(q.x - 1.6, q.x + 1.6, q.y - 1.6, q.y + 1.6);
+            let hit = |o: &R| box_r.u0 < o.u1 && o.u0 < box_r.u1 && box_r.v0 < o.v1 && o.v0 < box_r.v1;
+            if tg.abs() + 1.3 > face.len * 0.5 || !spot(c, q, 1.3) || hit(&house) || hit(&car) || q.distance(gp) < 2.6 {
+                continue;
+            }
+            // Clear of the razor wire along the wall's top.
+            face.bx(g, f, Plaster, tg, 1.35, -1.7, Vec3::new(2.4, 2.7, 2.2), wall_col);
+            face.bx(g, f, Concrete, tg, 2.78, -1.7, Vec3::new(2.9, 0.16, 2.7), trim);
+            let side = Face::new(face.at(tg - sg * 1.2, -0.6), face.at(tg - sg * 1.2, -2.8), face.tangent * -sg);
+            side.glaze(g, c, 0.0, 1.55, PANE, 0.9, 0.7, if d.random_bool(c.lit_chance() as f64) { Pane::Lit(mul(c.palette.window_warm, 0.8)) } else { Pane::Dark });
+            g.lod(Lod::Mid, |g| side.window_frame(g, c, 0.0, 1.55, 0.9, 0.7, 0.12, trim));
+            let back = Face::new(face.at(tg - 1.2, -2.8), face.at(tg + 1.2, -2.8), -face.out);
+            back.decal(g, f, Wood, 0.0, 1.0, 0.03, 0.85, 2.0, mul(pal.wood, 0.5));
+            break;
+        }
+    }
 }
