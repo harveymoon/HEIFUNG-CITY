@@ -121,8 +121,8 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if porch {
         let concrete = mul(pal.concrete(0), 0.95);
         // The piers stand into the plinth's steps; the slab runs out from
-        // the wall's line under the first floor; the department's name in
-        // metal letters on its edge.
+        // the wall's line under the first floor; the street number in metal
+        // figures on its edge.
         for s in [-1.0f32, 1.0] {
             front.bx(g, f, Concrete, s * (wpc * 0.5 - 0.6), 2.4, reach_pc - 0.5, Vec3::new(1.0, 4.8, 0.9), concrete);
         }
@@ -131,7 +131,10 @@ pub fn ministry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let wall = kit::Wall::new(Concrete, mul(concrete, 0.9));
         let edge = Face::new(front.at(-wpc * 0.5, reach_pc + 0.1), front.at(wpc * 0.5, reach_pc + 0.1), front.out);
         kit::coping_streaks(g, c, &edge, 5.7, 0.25, wall, 0x3A2);
-        kit::lettering(g, c, &edge, 0.0, 5.25, 0.02, (wpc - 1.0).min(dept.len() as f32 * 0.42), 0.42, dept, c.palette.bronze, false);
+        // [r41-civic] The street number on the slab's edge (the name is
+        // already lit on the band above; twice was once too many).
+        let number = format!("{}", 10 + 2 * (kit::h01(c, 0x3A3) * 140.0) as u32);
+        kit::lettering(g, c, &edge, 0.0, 5.25, 0.02, number.len() as f32 * 0.5, 0.55, &number, c.palette.bronze, false);
     }
     let fore = [front.at(-front.len * 0.5, 0.0), front.at(front.len * 0.5, 0.0), front.at(front.len * 0.5, -3.5), front.at(-front.len * 0.5, -3.5)];
     ground(g, f, Paving, &fore, 0.06, mul(pal.paving, 1.15));
