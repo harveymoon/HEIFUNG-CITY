@@ -117,6 +117,12 @@ fn main() {
                     *h += 1;
                     // [second pass] Why: the state, and the claim it waits for.
                     let why = format!("{:?} {} west {} at ({:.0},{:.0}) s {:.0}/{:.0} next claim {:?} reserved {:?} state {:?}", t.kind, if t.turn.reserved.is_none() && t.next_shunt().is_some() { "claim" } else { "-" }, t.westbound, t.head().x, t.head().y, t.s, t.total(), t.next_shunt().map(|i| (t.turn.shunts[i].from.round(), t.turn.shunts[i].to.round(), t.turn.shunts[i].wait.round())), t.turn.reserved, w.rail.state(id));
+                    let by: Vec<String> = w.rail.trains.iter().filter(|(oid, _)| *oid != id).filter_map(|(oid, o)| {
+                        let i = o.turn.reserved?;
+                        let sh = &o.turn.shunts[i as usize];
+                        w.rail.shunt_hold(id, oid, sh).map(|at| format!("[{oid:?} {:?} west {} s {:.0} len {:.0} shunt {:.0}..{:.0} dwelling {} state {:?} hold at {at:.0}]", o.kind, o.westbound, o.s, o.length(), sh.from, sh.to, o.dwelling_at().is_some(), w.rail.state(oid)))
+                    }).collect();
+                    let why = format!("{why} by {}", by.join(" "));
                     if *h > 3 && holds.get(&id).is_none_or(|x| x.0 < *h) {
                         holds.insert(id, (*h, why));
                     }

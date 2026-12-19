@@ -732,7 +732,7 @@ impl World {
         // also holds the loading track: not granted while another train
         // stands there (one train each way calling at the same yard).
         for (inner_lo, inner_hi, _) in &line.yards {
-            if let Some(sh) = shunts.iter_mut().find(|sh| (sh.to - inner_lo).abs() < 1.0 || (sh.from <= *inner_lo && sh.to >= *inner_lo)) {
+            if let Some(sh) = shunts.iter_mut().find(|sh| ((sh.to - inner_lo).abs() < 1.0 || (sh.from <= *inner_lo && sh.to >= *inner_lo))) {
                 let more = rail::sub_path(&poly, sh.to, *inner_hi);
                 sh.track.extend(more.into_iter().skip(1));
             }
@@ -793,6 +793,15 @@ impl World {
         let turn = rail::Turn { folds, shunts, branch_nodes, hold, double_branch, singles, ..Default::default() };
         let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound, queued: 0.0 };
         self.pull_into_calls(&mut t);
+        // [r41-rail] (second pass) At a yard's loading track it stands with
+        // its tail clear of the way in (so it gives that claim back and the
+        // near track is free for the trains behind it while it loads), its
+        // head short of the way out where the track is long enough.
+        for (lo, hi, _) in &line.yards {
+            for stop in t.stops.iter_mut().filter(|st| st.1 > *lo - 1.0 && st.1 < hi + length) {
+                stop.1 = (lo + length + 2.0).min(*hi).max(stop.1.min(*hi));
+            }
+        }
         // [r41-rail] (review) Standing at its branch's hold point the whole
         // train is clear of level crossings: a freight train held there
         // across one kept island_d108's crossing shut 339 s. Its head waits
