@@ -764,8 +764,7 @@ mod tests {
             let lo = at.saturating_sub(120);
             format!("{}: ...{}... vs ...{}...", a.0, &a.1[lo..(at + 120).min(a.1.len())], &b.1[lo..(at + 120).min(b.1.len())])
         }).collect();
-        let cap: Vec<String> = first.buildings.iter().filter(|(id, b)| second.buildings.get(*id).is_some_and(|c| c.parking_capacity != b.parking_capacity)).map(|(id, b)| format!("{id:?} {} {:?} tier {:?} back {} {} mall {} lot {:?}", b.name, b.land_use, b.tier, b.back_spaces, second.buildings[id].back_spaces, b.mall_bays, first.lots.get(b.lot).map(|l| (l.center, l.area(), l.land_use)))).collect();
-        assert!(city(&first) == city(&second), "a second load changed the city: {diff:?} {cap:?}");
+        assert!(city(&first) == city(&second), "a second load changed the city: {diff:?}");
     }
 
     /// [r28-saves] States play still makes are repaired on every load, a
