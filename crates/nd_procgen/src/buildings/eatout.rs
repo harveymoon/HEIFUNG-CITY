@@ -1671,6 +1671,29 @@ fn music_front(g: &mut Geometry, c: &Ctx, r: &R, h: f32, low: bool) {
     }
     fk::wall_grain(g, c, &fr, 4.0, h, wall, if low { fk::Grain::Brick } else { fk::Grain::Panels(1.0, h) });
     fk::wall_grain(g, c, &r.left(), 0.0, h, wall, if low { fk::Grain::Brick } else { fk::Grain::Panels(1.0, h) });
+    // (second pass) The long sides: the hall's frame showing as piers
+    // every 5 m (clear of the loading door on the right) and the eaves'
+    // gutter (mid); the right side's grain over the door.
+    let right = r.right();
+    if right.len > 5.0 {
+        fk::wall_grain(g, c, &right, 3.8, h, wall, if low { fk::Grain::Brick } else { fk::Grain::Panels(1.0, h) });
+    }
+    g.lod(Lod::Mid, |g| {
+        for (face, door) in [(r.left(), None), (right, Some(right.len * 0.25))] {
+            if face.len < 5.0 {
+                continue;
+            }
+            let n = (face.len / 5.0).round().max(1.0) as i32;
+            for i in 1..n {
+                let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                if door.is_some_and(|d| (t - d).abs() < 2.2) {
+                    continue;
+                }
+                face.bx(g, f, if low { Brick } else { Metal }, t, (h - 0.3) * 0.5, 0.09, Vec3::new(0.34, h - 0.3, 0.18), mul(wall, 1.12));
+            }
+            face.bx(g, f, Metal, 0.0, h - 0.1, 0.12, Vec3::new(face.len, 0.2, 0.24), mul(c.palette.steel, 0.55));
+        }
+    });
 }
 
 /// [r21-detail] The hall's back (gallery check: a blank brick box): brick
