@@ -216,19 +216,34 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             charger(g, c, p + Vec2::new(r + 0.3, 0.0), 0.0);
         }
         let front = c.front_face(&lot);
-        let k = front.at(front.len * 0.3, 2.2);
-        if c.inside_local(k) && distance_to_boundary(k, &c.lot_poly) > 1.6 && spots.iter().all(|(p, _)| p.distance(k) > r + 1.8) {
+        // [r41-industry] Inside the yard (a positive offset stood the kiosk
+        // and the windsock out past the fence, so they were never drawn).
+        // A small terminal when the yard has room for one: rendered walls,
+        // windows set in, a coping and its neon name (`works_hut`); else
+        // the glass ticket kiosk.
+        let tp = front.at(front.len * 0.3, -2.8);
+        let term = rect(tp.x, tp.y, 2.6, 1.8);
+        let room = |p: Vec2, m: f32| spots.iter().all(|(q, qr)| q.distance(p) > qr + m);
+        let k = front.at(front.len * 0.3, -2.2);
+        let mut kiosk = false;
+        if poly_inside(c, &term) && term.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.6 && room(*q, 0.8)) && room(tp, 3.4) {
+            let wall = [0.9, 0.9, 0.88];
+            let h = works_hut(g, c, &term, 1, 3.0, WallMat::Render, wall, &WinLook::plain([0.3, 0.32, 0.35]), 0xA170);
+            let tf = c.front_face(&term);
+            tf.decal(g, f, Glow, -0.4, h - 0.3, 0.06, 2.4, 0.3, neon);
+        } else if c.inside_local(k) && distance_to_boundary(k, &c.lot_poly) > 1.6 && spots.iter().all(|(p, _)| p.distance(k) > r + 1.8) {
             f.bx(g, Glass, k.x, 1.3, k.y, Vec3::new(2.4, 2.6, 1.8), pal.glass_dark);
             f.bx(g, Panel, k.x, 2.7, k.y, Vec3::new(2.8, 0.25, 2.2), [0.85, 0.86, 0.88]);
             f.bx(g, Glow, k.x, 2.95, k.y - 0.95, Vec3::new(2.2, 0.35, 0.06), neon);
+            kiosk = true;
         }
         // [r41-industry] A windsock on its mast, a battery cabinet with its
         // vents, the kiosk's frame (Mid).
-        let ws = front.at(-front.len * 0.42, 2.0);
+        let ws = front.at(-front.len * 0.42, -2.0);
         if c.inside_local(ws) && spots.iter().all(|(p, r)| p.distance(ws) > r + 1.0) {
             windsock(g, f, pal, ws, 0.0, 5.0, 1.3, [0.85, 0.86, 0.88]);
         }
-        if c.inside_local(k) && distance_to_boundary(k, &c.lot_poly) > 1.6 && spots.iter().all(|(p, _)| p.distance(k) > r + 1.8) {
+        if kiosk {
             let kf = super::Face::new(k + Vec2::new(-1.2, -0.9), k + Vec2::new(1.2, -0.9), Vec2::new(0.0, -1.0));
             g.lod(Lod::Mid, |g| {
                 for t in [-1.15f32, 0.0, 1.15] {
@@ -246,7 +261,7 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         fence_lot(g, c, &lot, 2.2, false);
-        floodlight(g, c, front.at(-front.len * 0.4, 1.0), 6.0);
+        floodlight(g, c, front.at(-front.len * 0.4, -1.2), 6.0);
         return;
     }
     // The terminal: a glass box up to the deck, the deck on top.

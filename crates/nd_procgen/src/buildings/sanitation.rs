@@ -523,6 +523,20 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // [r41-industry] Rust and soot running down from the parapet.
             streaks(g, c, &face, boiler_h, (face.len / 3.0) as i32 + 2, WornMetal, SOOT, true, 0x1E00 + (face.len * 10.0) as u64);
         }
+        // [r41-industry] The boiler house reads as architecture from a few
+        // blocks: a band of the operator's color wrapped around it high up
+        // over the ribs (base), the concrete push wall at its foot on the
+        // sides and back (`shed_skirt`).
+        let band = mul(hpick(c, 0x1E30, &pal.sign_colors), 0.55);
+        for (fi, face) in c.faces(&boiler).into_iter().enumerate() {
+            if face.len < 5.0 {
+                continue;
+            }
+            face.bx(g, f, Panel, 0.0, boiler_h * 0.78 + 0.006 * (fi % 2) as f32, 0.115 + 0.004 * (fi % 2) as f32, Vec3::new(face.len + 0.23, 2.2, 0.23), band);
+            if !face.is_front {
+                shed_skirt(g, c, &face, fi, 0.0, &[], mul(SOOT, 1.6), 0x1E38 + fi as u64);
+            }
+        }
         // An escape stair tower clad up one end (base: it is silhouette,
         // and its slit lights hang on it), its slit lights.
         let bf = c.faces(&boiler);

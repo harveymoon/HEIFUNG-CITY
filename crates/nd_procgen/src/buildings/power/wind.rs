@@ -209,19 +209,15 @@ pub fn wind(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = c.front_face(&yard);
     let cab = front.at(front.len * 0.3, -3.0);
     if c.inside_local(cab) {
+        // [r41-industry] The farm's control and switch house: brick or
+        // block, windows set in, a coping, its door and services
+        // (`works_hut`); a fenced transformer beside it and the met mast's
+        // lattice.
         let cb = fit_inside(c, &rect(cab.x, cab.y, 2.0, 1.6));
-        let wall = mul(GUNMETAL, 1.4);
-        extrude(g, f, Panel, &cb, 0.0, 2.6, wall);
-        // [r41-industry] The substation cabin: sheet laps, a door with its
-        // lamp, a roof edge; a fenced transformer beside it and the met
-        // mast's lattice.
-        for (i, face) in c.faces(&cb).iter().enumerate() {
-            cladding(g, c, face, 0.0, 2.6, Panel, wall, 0x3100 + i as u64);
-            if face.is_front {
-                service_door(g, c, face, 0.0, mul(wall, 0.7), 0x3108);
-            }
-        }
-        g.lod(Lod::Mid, |g| parapet(g, c, &cb, 2.6, 0.15, 0.08, Metal, mul(wall, 0.8)));
+        let brick = h01(c, 0x3100, 0) < 0.5;
+        let (wall, col) = if brick { (WallMat::Brick, mul(hpick(c, 0x3101, &pal.brick), 0.9)) } else { (WallMat::Concrete, mul(pal.concrete(1), 0.95)) };
+        let look = if brick { WinLook::brick([0.85, 0.85, 0.82], col) } else { WinLook::plain(mul(GUNMETAL, 1.2)) };
+        works_hut(g, c, &cb, 1, 3.0, wall, col, &look, 0x3108);
         let tp = cab + Vec2::new(4.2, 0.0);
         let pen = rect(tp.x, tp.y, 1.8, 1.6);
         if poly_inside(c, &pen) {
