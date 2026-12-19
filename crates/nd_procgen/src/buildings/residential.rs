@@ -35,8 +35,6 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         cornice(g, c, poly, k as f32 * fh, 0.18, 0.08, Concrete, mul(c.style.trim_color, 1.2));
     }
     cornice(g, c, poly, h - 0.3, 0.6, 0.35, Concrete, mul(c.style.trim_color, 1.25));
-    // [r41-homes] The brackets under the cornice, the roof's felt.
-    cornice_brackets(g, c, poly, h - 0.6, 0.3, 0.9, Concrete, mul(c.style.trim_color, 1.1));
     parapet(g, c, poly, h, 0.8, 0.3, Brick, brick);
     felt_roof(g, c, poly, h, 0.3);
 
@@ -56,6 +54,8 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         home_windows(g, c, rng, face, 0.0, floors, fh, &spec, &look);
         let (slots, rows) = window_grid(face, &spec, 0.0, floors, fh);
         wall_grain(g, c, face, Brick, brick, 0.0, h, fh, Grain::Brick, &slots, &rows);
+        // [r41-homes] The brackets under the cornice, on the piers.
+        cornice_brackets(g, c, face, h - 0.6, 0.3, 0.9, Concrete, mul(c.style.trim_color, 1.1), &slots);
         // [r41-homes] Dirt at the foot, streaks off the cornice and the sills.
         block_weather(g, c, face, Brick, brick, h - 0.65, Some((&spec, 0.0, floors, fh)));
         grime(g, c, rng, face, 0.0, h, 2.5);
@@ -494,7 +494,9 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
     }
     cornice(g, c, poly, h - 0.3, 0.5, 0.3, Concrete, mul(c.style.trim_color, 1.2));
     if !luxe {
-        cornice_brackets(g, c, poly, h - 0.55, 0.25, 1.0, Concrete, mul(c.style.trim_color, 1.1));
+        for face in c.faces(poly).iter().filter(|x| x.len >= 4.0) {
+            cornice_brackets(g, c, face, h - 0.55, 0.25, 1.2, Concrete, mul(c.style.trim_color, 1.1), &window_grid(face, &spec, 0.0, floors, fh).0);
+        }
     }
     parapet(g, c, poly, h, 0.7, 0.3, skin, wall);
     // The courtyard's own parapet, the wall seen from inside.
@@ -726,7 +728,9 @@ fn shard_grain(g: &mut Geometry, c: &Ctx, bottom: &[Vec3], top: &[Vec3], center:
             m.frustum(&lo, &hi, rgba(frame));
         }
     });
-    g.lod(Lod::Near, |g| {
+    // [r41-homes] (third pass) The mullions read from a few blocks (mid;
+    // they were near): the glass reads as framed panes, not one sheet.
+    g.lod(Lod::Mid, |g| {
         let m = g.part(Metal);
         for i in 0..n {
             let j = (i + 1) % n;
@@ -891,7 +895,9 @@ fn terrace_life(g: &mut Geometry, c: &Ctx, plate: &[Vec2], glass: &[Vec2], y0: f
     let steel = mix(pal.steel, [0.3, 0.3, 0.3], 0.3 * c.wear);
     let conc = mul(pal.concrete.first().copied().unwrap_or(pal.paving), 0.9);
     let wall_h = fh - 0.35;
-    g.lod(Lod::Near, |g| {
+    // [r41-homes] (third pass) The glass's mullions in the mid band (they
+    // were near): framed glass from a few blocks.
+    g.lod(Lod::Mid, |g| {
         for face in c.faces(glass).into_iter().filter(|f| f.len > 0.3) {
             let n = (face.len / 1.5).floor() as i32;
             for j in 0..=n {

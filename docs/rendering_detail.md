@@ -1179,3 +1179,44 @@ columns a drum skips.
 New library prop: `props::bench_on(g, w, y, yaw, wood, metal, broken)`, a
 bench standing on a deck `y` up (Near). The balcony slab's posts are drawn
 as four sides only (`post_sides`), 8 triangles instead of 12.
+
+### Third pass: depth and materials that read from a few blocks [r41-homes]
+
+Harvey on the first pass's sheets: up close the change was real, but from a
+few blocks the homes looked as before, because their windows were flat
+squares and their walls one flat color. `buildings/kit/facade.rs` holds what
+the homes now share for that, all placed by hashes (`spot01`):
+
+| Helper | What it draws | Band |
+|---|---|---|
+| `set_in_window` | a reveal 17 cm deep (`SET_IN`) in the wall's color, the frame at the glass, glazing bars, the head's shadow on the glass, a soldier (brick) or stone lintel (its face only, a decal at `LINTEL_D` 0.0137: it is flush with the wall), a stone sill (`sill_ledge`: front, top and underside, 6 triangles); a share of frames are later white or bronze replacements with one pane (`replaced_frame`) | Mid |
+| `home_windows` | `parts::windows`' layout and draws with `set_in_window` instead of `set_in`'s thin near reveal (walk-ups, courtyard blocks, the balcony slab's ground floor, villas) | base + Mid |
+| `glass_dress` | the frame, bars and head shadow alone (house windows, balcony doors, trailer windows) | caller's (Mid) |
+| `band_dress` | strip windows' mullions, sill rail and head shadow (brutalist flats, megablock offices) | Mid |
+| `flat_depth` | `hk::flat_windows`' crammed windows: the returns (`returns`: two jambs and the sill's, 6 triangles where a full surround is 16) and the head shadow (FusedBlock street and side faces, not the alleys; MegaBlock towers) | Mid |
+| `wall_grain` | `Brick`: rebuilt and repointed patches (Mid), salt bloom (Near); `Render`: sun-faded upper wall, darker plinth, patch repairs (Mid), cracks off window corners (Near); `Panels`: each precast panel a shade apart and the joints (Mid) | Mid / Near |
+| `felt_roof` | felt on a flat roof inside its parapet (the roofs were the wall's brick) | base |
+| `cornice_brackets` | corbels under a walk-up's cornice, on the piers only (none over a window head), 8 triangles each | Mid |
+
+House windows (`kit/house.rs house_window`, every house kind) now draw their
+reveal (12 cm, `HOUSE_SET_IN`), frame, bars and head shadow in `Lod::Mid`
+(they were `Lod::Near`); the shutters' louvres stay near. Houses of brick or
+render get `wall_grain` (`house_grain`). Capsule drums and pill towers get a
+panel seam rib at every storey (`capsule.rs shell_seam`, Mid). Container
+homes (Stacks) get a welded frame and drip hood over the cut window and
+stronger rust runs (Mid). Decal depths: `PATCH_D` 0.0071, `JOINT_D` 0.0093
+and `CRACK_D` 0.0112 sit under the dirt and streaks; the frame (`PANE` +
+0.0043), bars (+0.0061) and head shadow (+0.0027) sit just over the pane.
+
+New shared helpers: `parts::pool_at` (a pool on a roof or deck, `pool` calls
+it at 0) and `kit::table_along` (a table with its chairs along a direction).
+
+Patches at one decal depth must not overlap (two colors in one plane
+z-fight, and `coplanar_tests` fails): `kit::slot` gives patch `k` of `n` its
+own stretch of the face (wall grain, FusedBlock mends). Render cracks stop
+inside the wall's height (one off a ground-floor sill ran into the ground).
+
+Cost: a set-in home window is about 40 triangles in `Lod::Mid`, a flat's
+returns 8. The detail layers' allowance in `geometry_stays_near_its_lot` went
+from two and a half budgets to three (Courtyard on a 9-storey lot was the
+worst); see `runs/r41-homes/tris_after3.txt` for each kind.

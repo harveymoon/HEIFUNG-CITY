@@ -109,8 +109,11 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             // hang over the next lot), air-con on every face.
             hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, 0.35, if face.is_front { cages } else { 0.0 }, dress);
             // [r41-homes] (third pass) The windows set into the wall from
-            // a few blocks off.
-            flat_depth(g, c, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, col);
+            // a few blocks off (not down the alley: nobody sees it from
+            // there, and the block's triangles go where they are seen).
+            if outer {
+                flat_depth(g, c, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, col);
+            }
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
@@ -303,8 +306,10 @@ fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3
     g.lod(Lod::Mid, |g| {
         for k in 0..n {
             let hh = |salt: u64| spot01(c, salt, face.mid(), k);
-            let (w, ph) = (0.9 + 2.6 * hh(0xFA01), 0.7 + 1.9 * hh(0xFA02));
-            let t = (hh(0xFA03) - 0.5) * (face.len - w - 0.4).max(0.0);
+            let ph = 0.7 + 1.9 * hh(0xFA02);
+            // Each mend in its own stretch of the face: two at one depth
+            // must not overlap (they would z-fight).
+            let Some((t, w)) = slot(face.len, n, k, 0.9 + 2.6 * hh(0xFA01), hh(0xFA03)) else { continue };
             let y = fh * 0.6 + (h - fh * 1.2 - ph).max(0.0) * hh(0xFA04);
             let mend = match (hh(0xFA05) * 3.0) as u32 {
                 0 => mix(col, [0.7, 0.69, 0.64], 0.6),

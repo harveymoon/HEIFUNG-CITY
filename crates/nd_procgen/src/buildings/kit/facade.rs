@@ -36,6 +36,9 @@ const SHADOW_D: f32 = PANE + 0.0027;
 const PATCH_D: f32 = 0.0071;
 const JOINT_D: f32 = 0.0093;
 const CRACK_D: f32 = 0.0112;
+/// A lintel's face over a set-in window: it is flush with the wall, so
+/// only its face shows (a decal, 2 triangles where a block was 12).
+const LINTEL_D: f32 = 0.0137;
 
 /// What spans the head of an opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,15 +116,16 @@ pub(crate) fn set_in_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f
         if !room {
             return;
         }
-        // The lintel over the reveal, flush with its front.
+        // The lintel over the reveal, flush with the wall: only its face
+        // shows.
         let lw = w + 2.0 * border + 0.22;
         match s.lintel {
             Lintel::None => {}
-            Lintel::Stone => face.bx(g, f, Stone, t, y + hh + border + 0.11, SET_IN * 0.5 + 0.004, Vec3::new(lw, 0.22, SET_IN + 0.008), mix(SILL_STONE, s.wall, 0.25)),
-            Lintel::Soldier => face.bx(g, f, Brick, t, y + hh + border + 0.12, SET_IN * 0.5 + 0.004, Vec3::new(lw, 0.24, SET_IN + 0.008), mul(s.wall, 0.72)),
+            Lintel::Stone => face.decal(g, f, Stone, t, y + hh + border + 0.11, LINTEL_D, lw, 0.22, mix(SILL_STONE, s.wall, 0.25)),
+            Lintel::Soldier => face.decal(g, f, Brick, t, y + hh + border + 0.12, LINTEL_D, lw, 0.24, mul(s.wall, 0.72)),
         }
         // The sill: 7 cm of stone, its nose 7 cm past the reveal.
-        face.bx(g, f, Concrete, t, y - hh - border - 0.033, (SET_IN + 0.07) * 0.5, Vec3::new(w + 2.0 * border + 0.12, 0.066, SET_IN + 0.07), mix(s.frame, SILL_STONE, 0.7));
+        sill_ledge(g, c, face, Concrete, t, y - hh - border, w + 2.0 * border + 0.12, SET_IN + 0.07, 0.066, mix(s.frame, SILL_STONE, 0.7));
     });
 }
 
@@ -162,8 +166,7 @@ pub(crate) fn glass_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32
         }
         Muntins::Sash => {
             bar(g, 0.0, 0.0, w - 2.0 * fw, 0.07);
-            bar(g, 0.0, hh * 0.5, 0.035, hh - fw);
-            bar(g, 0.0, -hh * 0.5, 0.035, hh - fw);
+            bar(g, 0.0, 0.0, 0.035, h - 2.0 * fw);
         }
         Muntins::Upper => {
             bar(g, 0.0, h * 0.1, w - 2.0 * fw, 0.06);
@@ -249,8 +252,13 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
             let n = ((face.len * (y1 - y0)) / 60.0 * (0.6 + c.wear)).ceil().min(10.0) as u64;
             g.lod(Lod::Mid, |g| {
                 for k in 0..n {
-                    let (pw, ph) = (1.4 + 3.5 * h(0x6B01, k), 1.0 + fh * 1.3 * h(0x6B02, k));
-                    let t = (h(0x6B03, k) - 0.5) * (face.len - pw - 0.2).max(0.0);
+                    // (No taller than the wall less 0.8 m: a one-storey
+                    // house's patch stood up past its eaves.)
+                    let (pw, ph) = (1.4 + 3.5 * h(0x6B01, k), (1.0 + fh * 1.3 * h(0x6B02, k)).min(y1 - y0 - 0.8));
+                    let Some((t, pw)) = slot(face.len, n, k, pw, h(0x6B03, k)) else { continue };
+                    if ph < 0.3 {
+                        continue;
+                    }
                     let y = y0 + 0.5 + (y1 - y0 - ph - 0.8).max(0.0) * h(0x6B04, k);
                     let tone = match (h(0x6B05, k) * 3.0) as u32 {
                         0 => mix(wall, [0.55, 0.22, 0.15], 0.22),
@@ -262,12 +270,12 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
             });
             // Salt bloom: white tide marks over the first course of the wall.
             g.lod(Lod::Near, |g| {
-                for k in 0..(face.len / 5.0) as u64 {
+                let m = (face.len / 5.0) as u64;
+                for k in 0..m {
                     if h(0x6B06, k) > 0.35 + 0.4 * c.wear {
                         continue;
                     }
-                    let pw = 0.8 + 1.6 * h(0x6B07, k);
-                    let t = (h(0x6B08, k) - 0.5) * (face.len - pw - 0.2).max(0.0);
+                    let Some((t, pw)) = slot(face.len, m, k, 0.8 + 1.6 * h(0x6B07, k), h(0x6B08, k)) else { continue };
                     super::gradient3(g, s, f.at2(face.at(t, PATCH_D + 0.001), y0 + 0.75 + 0.3 * h(0x6B09, k)), f.dir3(face.tangent), f.dir3(face.out), pw, 0.5, mix(wall, [0.85, 0.84, 0.8], 0.55), wall);
                 }
             });
@@ -276,16 +284,19 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
             g.lod(Lod::Mid, |g| {
                 // The upper wall faded by the sun, the plinth painted darker.
                 let top = y1 - 0.05;
-                super::gradient3(g, s, f.at2(face.at(0.0, PATCH_D), top), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, (y1 - y0) * 0.45, mix(wall, [0.92, 0.9, 0.86], 0.16), wall);
+                super::gradient3(g, s, f.at2(face.at(0.0, PATCH_D), top), f.dir3(face.tangent), f.dir3(face.out), face.len - 0.04, (y1 - y0) * 0.45, mix(wall, [0.92, 0.9, 0.86], 0.22), wall);
                 face.decal(g, f, s, 0.0, y0 + 0.32, PATCH_D + 0.0006, face.len - 0.04, 0.64, mul(wall, 0.7));
                 // Patch repairs: newer render, cleaner and paler or a
                 // mismatched tint.
                 let n = ((face.len * (y1 - y0)) / 50.0 * (0.5 + c.wear)).ceil().min(9.0) as u64;
                 for k in 0..n {
-                    let (pw, ph) = (0.7 + 2.2 * h(0x6B11, k), 0.5 + 1.6 * h(0x6B12, k));
-                    let t = (h(0x6B13, k) - 0.5) * (face.len - pw - 0.2).max(0.0);
+                    let (pw, ph) = (0.7 + 2.2 * h(0x6B11, k), (0.5 + 1.6 * h(0x6B12, k)).min(y1 - y0 - 1.0));
+                    let Some((t, pw)) = slot(face.len, n, k, pw, h(0x6B13, k)) else { continue };
+                    if ph < 0.3 {
+                        continue;
+                    }
                     let y = y0 + 0.8 + (y1 - y0 - ph - 1.0).max(0.0) * h(0x6B14, k);
-                    let tone = if h(0x6B15, k) < 0.6 { mix(wall, [0.86, 0.85, 0.8], 0.3) } else { mix(wall, [0.6, 0.55, 0.45], 0.25) };
+                    let tone = if h(0x6B15, k) < 0.6 { mix(wall, [0.88, 0.87, 0.82], 0.42) } else { mix(wall, [0.55, 0.5, 0.4], 0.35) };
                     face.decal(g, f, s, t, y + ph * 0.5, PATCH_D + 0.0012, pw, ph, tone);
                 }
             });
@@ -304,7 +315,7 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
                         let (sx, sy) = if h(0x6B18, k) < 0.5 { (tw + side * ww * 0.5, yt + 0.07) } else { (tw + side * ww * 0.5, yb - 0.07) };
                         let up = if sy > yb + 0.1 { 1.0 } else { -1.0 };
                         let len = 0.4 + 0.9 * h(0x6B19, k);
-                        crack_line(g, c, face, s, sx, sy, side, up, len, crack, k, half);
+                        crack_line(g, c, face, s, sx, sy, side, up, len, crack, k, half, (y0 + 0.15, y1 - 0.15));
                     }
                 }
             });
@@ -339,10 +350,23 @@ pub(crate) fn wall_grain(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, wal
     }
 }
 
-/// A hairline crack in render: from (`t`, `y`) out along the face by
+/// Where patch `k` of `n` goes along a face `len` long: in its own slot
+/// (patches at one depth must not overlap: they would z-fight), `want`
+/// wide or the slot less 0.1 m, placed in it by `r` (0..1). Its middle
+/// and width; `None` when the slot is under 0.4 m.
+pub(crate) fn slot(len: f32, n: u64, k: u64, want: f32, r: f32) -> Option<(f32, f32)> {
+    let sw = (len - 0.2) / n.max(1) as f32;
+    let pw = want.min(sw - 0.1);
+    if pw < 0.4 {
+        return None;
+    }
+    Some((-len * 0.5 + 0.1 + (k as f32 + 0.5) * sw + (r - 0.5) * (sw - pw - 0.1).max(0.0), pw))
+}
+
+/// A hairline crack in render (within `span`, the wall's bottom and top): from (`t`, `y`) out along the face by
 /// `side` and up or down by `up`, `len` long, in three kinked runs.
 #[allow(clippy::too_many_arguments)]
-fn crack_line(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y: f32, side: f32, up: f32, len: f32, col: [f32; 3], k: u64, half: f32) {
+fn crack_line(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y: f32, side: f32, up: f32, len: f32, col: [f32; 3], k: u64, half: f32, span: (f32, f32)) {
     let f = &c.frame;
     let (mut pt, mut py) = (t, y);
     let seg = len / 3.0;
@@ -350,7 +374,9 @@ fn crack_line(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y: f32
         let a = 0.6 + 0.5 * spot01(c, 0x6B1A, face.mid(), k * 4 + j);
         let (dt, dy) = (side * seg * a.cos(), up * seg * a.sin());
         let (nt, ny) = (pt + dt, py + dy);
-        if nt.abs() > half {
+        // It stops at the face's ends and within the wall's height (a
+        // crack off a ground-floor sill ran into the ground).
+        if nt.abs() > half || ny < span.0 || ny > span.1 {
             return;
         }
         let (a3, b3) = (f.at2(face.at(pt, CRACK_D), py), f.at2(face.at(nt, CRACK_D), ny));
@@ -394,21 +420,34 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
     ground(g, &c.frame, RoofFelt, &roof, y + 0.031, col);
 }
 
-/// Brackets under a cornice (`Lod::Mid`): the corbels or pressed-metal
-/// modillions that carry a walk-up's cornice, every `spacing` along each
-/// face of `poly`, hanging from `y` and standing `proud` out.
-pub(crate) fn cornice_brackets(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, proud: f32, spacing: f32, s: Surface, color: [f32; 3]) {
+/// Brackets under a cornice (`Lod::Mid`) on one `face`: the corbels or
+/// pressed-metal modillions that carry a walk-up's cornice, about every
+/// `spacing`, hanging 0.32 m from `y` and standing `proud` out, on the
+/// piers only: none within 0.2 m of a window in `openings` (each window's
+/// `t` and width; they crossed the top floor's window heads).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cornice_brackets(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, proud: f32, spacing: f32, s: Surface, color: [f32; 3], openings: &[(f32, f32)]) {
+    if face.len < 2.0 {
+        return;
+    }
     let f = &c.frame;
+    let n = (face.len / spacing).floor().max(1.0) as i32;
     g.lod(Lod::Mid, |g| {
-        for face in c.faces(poly) {
-            if face.len < 2.0 {
+        for i in 0..=n {
+            let t = -face.len * 0.5 + 0.15 + (face.len - 0.3) * i as f32 / n as f32;
+            if openings.iter().any(|&(tw, ww)| (t - tw).abs() < ww * 0.5 + 0.08 + 0.2) {
                 continue;
             }
-            let n = (face.len / spacing).floor().max(1.0) as i32;
-            for i in 0..=n {
-                let t = -face.len * 0.5 + 0.15 + (face.len - 0.3) * i as f32 / n as f32;
-                face.bx(g, f, s, t, y - 0.19, proud * 0.5 + 0.003, Vec3::new(0.16, 0.38, proud), color);
-            }
+            // Its front, underside and sides (8 triangles; the top is
+            // under the cornice, the back in the wall).
+            let p = |u: f32, v: f32, d: f32| f.at2(face.at(t + u, d), v);
+            let (a, b, d0, d1) = (y - 0.32, y, 0.003, proud + 0.003);
+            let along = f.dir3(face.tangent);
+            let m = g.part(s);
+            m.quad_facing([p(-0.08, a, d1), p(0.08, a, d1), p(0.08, b, d1), p(-0.08, b, d1)], f.dir3(face.out), rgba(color));
+            m.quad_facing([p(-0.08, a, d0), p(0.08, a, d0), p(0.08, a, d1), p(-0.08, a, d1)], -Vec3::Y, rgba(mul(color, 0.6)));
+            m.quad_facing([p(-0.08, a, d0), p(-0.08, b, d0), p(-0.08, b, d1), p(-0.08, a, d1)], -along, rgba(mul(color, 0.85)));
+            m.quad_facing([p(0.08, a, d0), p(0.08, b, d0), p(0.08, b, d1), p(0.08, a, d1)], along, rgba(mul(color, 0.85)));
         }
     });
 }
@@ -455,10 +494,48 @@ pub(crate) fn flat_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors
             let y = y0 + k as f32 * fh + fh * 0.52;
             for i in 0..count {
                 let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-                face.reveal(g, c, t, y, w - 0.02, h - 0.02, 0.09, 0.131, mul(wall, 0.8));
+                returns(g, c, face, t, y, w - 0.02, h - 0.02, 0.131, mul(wall, 0.8));
                 let top = f.at2(face.at(t, SHADOW_D), y + h * 0.5 - 0.01);
                 super::gradient3(g, Glass, top, f.dir3(face.tangent), f.dir3(face.out), w - 0.03, (h * 0.2).min(0.25), [0.02, 0.02, 0.025], mul(c.palette.glass_dark, 0.85));
             }
         }
     });
+}
+
+/// A sill or ledge on `face` at `t`, its top at `y_top`, `w` wide,
+/// standing `proud` out and `thick` deep: its front, top and underside
+/// (6 triangles; the ends are a few centimetres and a box's back is in the
+/// wall: a box was 12).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sill_ledge(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y_top: f32, w: f32, proud: f32, thick: f32, color: [f32; 3]) {
+    let f = &c.frame;
+    let p = |u: f32, v: f32, d: f32| f.at2(face.at(t + u, d), v);
+    let (hw, yb) = (w * 0.5, y_top - thick);
+    let out = f.dir3(face.out);
+    let m = g.part(s);
+    m.quad_facing([p(-hw, yb, proud), p(hw, yb, proud), p(hw, y_top, proud), p(-hw, y_top, proud)], out, rgba(color));
+    m.quad_facing([p(-hw, y_top, 0.0), p(hw, y_top, 0.0), p(hw, y_top, proud), p(-hw, y_top, proud)], Vec3::Y, rgba(mul(color, 1.08)));
+    m.quad_facing([p(-hw, yb, 0.0), p(hw, yb, 0.0), p(hw, yb, proud), p(-hw, yb, proud)], -Vec3::Y, rgba(mul(color, 0.7)));
+}
+
+/// The returns of an opening (`w` by `h` at `t`, `y` on `face`) from the
+/// glass out to `depth`: the two jambs and the sill's (6 triangles), the
+/// depth a block of flats' windows show from a few blocks off without a
+/// full surround (16), for the walls of hundreds of windows. The head's
+/// shadow on the glass is the caller's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn returns(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, depth: f32, color: [f32; 3]) {
+    if w <= 0.05 || h <= 0.05 || depth <= PANE {
+        return;
+    }
+    let f = &c.frame;
+    let along = f.dir3(face.tangent);
+    let p = |u: f32, v: f32, d: f32| f.at2(face.at(t + u, d), y + v);
+    let (hw, hh) = (w * 0.5, h * 0.5);
+    let back = PANE - 0.012;
+    let inner = rgba(mul(color, 0.72));
+    let m = g.part(Matte);
+    m.quad_facing([p(-hw, -hh, back), p(hw, -hh, back), p(hw, -hh, depth), p(-hw, -hh, depth)], Vec3::Y, rgba(mul(color, 0.86)));
+    m.quad_facing([p(-hw, -hh, back), p(-hw, hh, back), p(-hw, hh, depth), p(-hw, -hh, depth)], along, inner);
+    m.quad_facing([p(hw, -hh, back), p(hw, hh, back), p(hw, hh, depth), p(hw, -hh, depth)], -along, inner);
 }
