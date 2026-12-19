@@ -2354,6 +2354,36 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let tw = (hi.y - lo.y) * 0.1;
     let transept = fit_inside(c, &rect(mid_u, cross_v, (hi.x - lo.x) * 1.15, tw));
     block(g, c, Stone, &transept, 0.0, wall_h * 0.9, stone);
+    // [r41-civic] The transept's arms in stone courses with a tall lancet
+    // set deep in each end and each side, dark by day and lit after dark like the nave's: they were
+    // blank blocks, a dark box beside the front from the street. Only the
+    // pieces outside the nave, and only square faces (one clipped to the
+    // lot can run askew).
+    if transept.len() >= 3 {
+        let (tlo, thi) = bounds(&transept);
+        let tt = wall_h * 0.9;
+        let wall = kit::Wall::new(Stone, stone);
+        for face in c.faces(&transept) {
+            let segs: Vec<Face> = if face.out.x.abs() > 0.99 {
+                if face.len > 2.5 && (face.a.x < lo.x - 0.1 || face.a.x > hi.x + 0.1) { vec![face] } else { vec![] }
+            } else if face.out.y.abs() > 0.99 {
+                let y = face.a.y;
+                [(tlo.x, lo.x), (hi.x, thi.x)].iter().filter(|(x0, x1)| x1 - x0 > 2.5).map(|(x0, x1)| Face::new(Vec2::new(*x0, y), Vec2::new(*x1, y), face.out)).collect()
+            } else {
+                vec![]
+            };
+            for sf in segs {
+                kit::wall_finish(g, c, &sf, 0.0, tt - 0.5, 6.0, wall, 0xA8B ^ ((sf.mid().x * 8.0) as i64 as u64) ^ ((sf.mid().y * 8.0) as i64 as u64) << 12);
+                let ww = (sf.len * 0.3).clamp(1.0, 2.0);
+                let wh = (tt * 0.55).min(tt - 3.0);
+                sf.glaze(g, c, 0.0, tt * 0.5, crate::depth::PANE, ww, wh, Pane::Dark);
+                let from = g.get(Glow).colors.len();
+                sf.decal(g, f, Glow, 0.0, tt * 0.5, 0.06, ww, wh, [0.6, 0.35, 1.1]);
+                mark_glow(g, from, NIGHT_MARK);
+                kit::deep_opening(g, c, &sf, 0.0, tt * 0.5, ww, wh, 0.25, mul(stone, 0.85), wall, false);
+            }
+        }
+    }
     // The lantern over the crossing.
     let crossing = Vec2::new(mid_u, cross_v);
     if let Some(lr) = fit_radius(c, crossing, 3.2, 1.2) {
@@ -2382,7 +2412,12 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let v = lo.y + (k as f32 + 0.5) * bay;
         for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
             let side = Face::new(Vec2::new(u, v - 2.0), Vec2::new(u, v + 2.0), Vec2::X * s);
+            // [r41-civic] Dark leaded glass by day, the colored light only
+            // after dark (by day a violet bar).
+            side.glaze(g, c, 0.0, wall_h * 0.5, crate::depth::PANE, 1.6, wall_h * 0.55, Pane::Dark);
+            let from = g.get(Glow).colors.len();
             side.decal(g, f, Glow, 0.0, wall_h * 0.5, 0.06, 1.6, wall_h * 0.55, [0.6, 0.35, 1.1]);
+            mark_glow(g, from, NIGHT_MARK);
             kit::deep_opening(g, c, &side, 0.0, wall_h * 0.5, 1.6, wall_h * 0.55, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
         }
     }

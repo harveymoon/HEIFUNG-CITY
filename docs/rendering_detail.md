@@ -1337,3 +1337,7 @@ dark; never a window light). No new library prop.
   painted board, the neon's color on cream, in a thin neon tube outline; the
   whole face lights only after dark (`NIGHT_MARK`). The face was a glow box
   lit all day and read as a flat colored board from the street.
+- The cathedral's transept arms carry stone courses and a tall lancet set
+  deep in each end and side (they were blank blocks, a dark box beside the
+  west front from the street); its lancets and the nave's are dark leaded
+  glass by day, their colored light only after dark (by day violet bars).
