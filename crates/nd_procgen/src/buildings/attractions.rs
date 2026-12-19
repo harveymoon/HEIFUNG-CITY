@@ -2263,6 +2263,21 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = [w3(c, Vec2::new(lo.x, v0), y0), w3(c, Vec2::new(lo.x, v1), y1), w3(c, Vec2::new(hi.x, v1), y1), w3(c, Vec2::new(hi.x, v0), y0)];
         g.part(Metal).quad_facing(q, Vec3::Y, rgba(mul(SILVER, 0.9)));
     }
+    // [r41-civic] The barrel's ends closed: the walls stopped at the eaves
+    // and the sky showed between them and the roof (up to 5 m), and each
+    // carries a glazed lunette.
+    for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
+        let out = f.dir3(Vec2::X * s);
+        let base = |d: f32| w3(c, Vec2::new(u + s * d, (lo.y + hi.y) * 0.5), h);
+        for i in 0..n {
+            let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+            let p = |t: f32, d: f32| w3(c, Vec2::new(u + s * d, lo.y + span * t), arch(t));
+            g.part(Panel).tri_facing(base(0.0), p(t0, 0.0), p(t1, 0.0), out, rgba(wall));
+            // The lunette: the same fan drawn 70 % of the way up, in glass.
+            let q = |t: f32| base(0.05) + (p(t, 0.05) - base(0.05)) * 0.7;
+            g.part(Glass).tri_facing(base(0.05), q(t0), q(t1), out, rgba(glass));
+        }
+    }
     let ribs = ((hi.x - lo.x) / 8.0).ceil() as i32;
     for k in 0..=ribs {
         let u = lo.x + (hi.x - lo.x) * k as f32 / ribs as f32;

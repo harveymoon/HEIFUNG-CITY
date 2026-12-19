@@ -1341,3 +1341,7 @@ dark; never a window light). No new library prop.
   deep in each end and side (they were blank blocks, a dark box beside the
   west front from the street); its lancets and the nave's are dark leaded
   glass by day, their colored light only after dark (by day violet bars).
+- The convention center's barrel roof is closed at both ends: the end walls
+  stopped at the eaves and the sky showed between them and the roof (up to
+  5 m at the crown, a gap since the kind was drawn); each end now rises to
+  the roof in panels with a glazed lunette.
