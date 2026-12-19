@@ -519,6 +519,21 @@ pub(super) fn paint_coat(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f
     peeled(g, c, face, y0, top, h, brick);
 }
 
+/// [r41-districts] A building's finish when a share `painted` of its kind
+/// is painted over: (the surface for the boxes in the walls' finish (Matte
+/// paint or Brick), the walls' color for those boxes, the bare brick under
+/// the paint, the paint if painted). The walls themselves stay brick and
+/// take a [`paint_coat`] on each face.
+pub(super) fn painted_finish(c: &Ctx, h: u64, brick: [f32; 3], painted: f32) -> (crate::surface::Surface, [f32; 3], [f32; 3], Option<[f32; 3]>) {
+    let (ws, tone) = wall_finish_s(c, h, brick, painted);
+    if ws == Plaster {
+        let bare = mul(brick, 0.86 + 0.26 * bits01(h, 24));
+        (Matte, tone, bare, Some(tone))
+    } else {
+        (Brick, tone, tone, None)
+    }
+}
+
 /// [r41-districts] Flat roof coverings seen from a few blocks off: old
 /// black felt, silver-coated felt, a white membrane, gravel ballast, a
 /// sedum roof. Each block its own, from the look hash `h`.
@@ -845,8 +860,11 @@ struct LoftDress {
     /// ([`loft_roof`]); not on the loft estate, which has its own
     /// penthouse and terrace.
     roof_plant: bool,
-    /// [r41-districts] The walls' surface: Plaster where painted over.
+    /// [r41-districts] The surface of the boxes in the walls' finish
+    /// (piers, the raised parapet): Matte where painted over.
     wall: crate::surface::Surface,
+    /// [r41-districts] The paint over the brick walls, if painted.
+    coat: Option<[f32; 3]>,
 }
 
 /// A brick warehouse block on `r`, `floors` high: brick piers between
@@ -863,7 +881,14 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
     // side no longer share one black roof.
     let ch = look(c, 0xC0E5 ^ ((r.u0 * 10.0) as i64 as u64) << 12 ^ ((r.v0 * 10.0) as i64 as u64) << 32);
     let cover = flat_cover(c, ch);
-    brick_body_on(g, c, &poly, h, floors, fh, 2, 0.9, pt, dress.wall, cover);
+    brick_body_on(g, c, &poly, h, floors, fh, 2, 0.9, pt, Brick, cover);
+    // The color of what stands in the walls' finish: the paint or the brick.
+    let wc = dress.coat.unwrap_or(pt.brick);
+    if let Some(p) = dress.coat {
+        for face in r.faces() {
+            paint_coat(g, c, &face, 0.0, h + 0.9, nd_sim::hash::mix(ch, face.len.to_bits() as u64), p, pt.brick);
+        }
+    }
     roof_repairs(g, c, &r.inset(0.6), h + 0.03, ch, cover.1);
     let bay = 4.2;
     let faces = r.faces();
@@ -923,7 +948,7 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
             g.lod(Lod::Mid, |g| {
                 for b in 0..=n {
                     let t = -(face.len - 1.2) * 0.5 + b as f32 * step;
-                    super::hk::wall_box(g, c, dress.wall, face, t, h * 0.5 + 0.45, 0.0, Vec3::new(0.5, h - 0.9, 0.16), mul(pt.brick, 0.93));
+                    super::hk::wall_box(g, c, dress.wall, face, t, h * 0.5 + 0.45, 0.0, Vec3::new(0.5, h - 0.9, 0.16), mul(wc, 0.93));
                 }
             });
         }
@@ -980,7 +1005,7 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
             }
         }
         if dress.roof_plant {
-            loft_roof(g, c, r, h, floors, (lo, hi), tower_u, pt, dress.wall);
+            loft_roof(g, c, r, h, floors, (lo, hi), tower_u, pt, (dress.wall, wc));
         }
     }
     h
@@ -996,7 +1021,7 @@ fn loft_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, floors: i32,
 /// share one flat roof line. `roof` is the roof's bounds inside the
 /// parapet, `tower_u` where the water tower leaves the roof free.
 #[allow(clippy::too_many_arguments)]
-fn loft_roof(g: &mut Geometry, c: &Ctx, r: &R, h: f32, floors: i32, roof: (Vec2, Vec2), tower_u: f32, pt: &Paint, wall: crate::surface::Surface) {
+fn loft_roof(g: &mut Geometry, c: &Ctx, r: &R, h: f32, floors: i32, roof: (Vec2, Vec2), tower_u: f32, pt: &Paint, (wall, wc): (crate::surface::Surface, [f32; 3])) {
     let f = &c.frame;
     let (lo, hi) = roof;
     let lh = look(c, 0x10F7 ^ ((r.u0 * 10.0) as i64 as u64) << 8);
@@ -1006,16 +1031,16 @@ fn loft_roof(g: &mut Geometry, c: &Ctx, r: &R, h: f32, floors: i32, roof: (Vec2,
         let cw = (front.len * (0.22 + 0.16 * bits01(lh, 8))).min(9.0);
         let ch = 1.0 + 0.8 * bits01(lh, 16);
         let y0 = h + 0.86;
-        front.bx(g, f, wall, 0.0, y0 + ch * 0.5, -0.165, Vec3::new(cw, ch, 0.37), pt.brick);
+        front.bx(g, f, wall, 0.0, y0 + ch * 0.5, -0.165, Vec3::new(cw, ch, 0.39), wc);
         front.bx(g, f, Stone, 0.0, y0 + ch + 0.07, -0.165, Vec3::new(cw + 0.2, 0.14, 0.52), pt.trim);
         if (lh >> 24) % 2 == 0 {
             // Stepped shoulders either side.
             for s in [-1.0f32, 1.0] {
-                front.bx(g, f, wall, s * (cw * 0.5 + 0.6), y0 + ch * 0.25, -0.165, Vec3::new(1.2, ch * 0.5, 0.37), pt.brick);
+                front.bx(g, f, wall, s * (cw * 0.5 + 0.6), y0 + ch * 0.25, -0.165, Vec3::new(1.2, ch * 0.5, 0.39), wc);
                 front.bx(g, f, Stone, s * (cw * 0.5 + 0.6), y0 + ch * 0.5 + 0.07, -0.165, Vec3::new(1.3, 0.14, 0.52), pt.trim);
             }
         }
-        g.lod(Lod::Mid, |g| front.decal(g, f, Stone, 0.0, y0 + ch * 0.5, 0.03, cw * 0.55, (ch * 0.5).min(0.7), mul(pt.trim, 1.08)));
+        g.lod(Lod::Mid, |g| front.decal(g, f, Stone, 0.0, y0 + ch * 0.5, 0.045, cw * 0.55, (ch * 0.5).min(0.7), mul(pt.trim, 1.08)));
     }
     let mut free = (tower_u, lo.y + 3.4, hi.x - 4.2, hi.y - 3.6);
     // The penthouse: on about two blocks in five of four floors and more.
@@ -1071,8 +1096,8 @@ pub fn warehouse_loft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r41-districts] Some painted over (white, cream, a works green or
     // gray), some in yellow stock brick: lofts of one kind side by side
     // read apart from a few blocks off.
-    let (wall, tone) = wall_finish_s(c, look(c, 2), pt.brick, 0.28);
-    pt.brick = tone;
+    let (wall, _, bare, coat) = painted_finish(c, look(c, 2), pt.brick, 0.28);
+    pt.brick = bare;
     let fh = c.fh().clamp(3.4, 4.2);
     let floors = (c.floors as i32).clamp(3, 10);
     let area = R::of(&c.poly);
@@ -1081,7 +1106,7 @@ pub fn warehouse_loft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     };
     let shops = c.land_use != nd_sim::LandUse::Residential && coin(rng, 0.6);
-    let dress = LoftDress { shops, ghost: coin(rng, 0.7), water_tower: coin(rng, 0.85), roof_plant: true, wall };
+    let dress = LoftDress { shops, ghost: coin(rng, 0.7), water_tower: coin(rng, 0.85), roof_plant: true, wall, coat };
     loft_block(g, c, rng, &r, floors, fh, &pt, dress);
 }
 
@@ -1105,7 +1130,7 @@ pub fn mill_lofts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         warehouse_loft(g, c, rng);
         return;
     };
-    let dress = LoftDress { shops: c.land_use != nd_sim::LandUse::Residential, ghost: false, water_tower: coin(rng, 0.7), roof_plant: true, wall: Brick };
+    let dress = LoftDress { shops: c.land_use != nd_sim::LandUse::Residential, ghost: false, water_tower: coin(rng, 0.7), roof_plant: true, wall: Brick, coat: None };
     let h = loft_block(g, c, rng, &body, floors, fh, &pt, dress);
     // The stair tower.
     if tw >= 4.0 {
@@ -1158,11 +1183,11 @@ pub fn mill_lofts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 pub fn brick_workshop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let mut pt = paint(c, rng);
-    // [r41-districts] Its own walls (a shade of brick, stock brick, or
-    // painted over in a works cream, green or gray) and its own roof (the
-    // slates, or re-roofed in gray cement sheet, rusty tin or new tiles).
+    // [r41-districts] Its own walls (a shade of brick or stock brick: its
+    // gables are brick, so no paint) and its own roof (the slates, or
+    // re-roofed in gray cement sheet, rusty tin or new tiles).
     let lh = look(c, 0x3B07);
-    let (wall, tone) = wall_finish_s(c, lh, pt.brick, 0.4);
+    let (wall, tone) = (Brick, wall_finish(c, lh, pt.brick, 0.0));
     pt.brick = tone;
     pt.roof = workshop_roof(c, lh, pt.roof);
     let fh = c.fh().clamp(3.6, 4.4);
@@ -1175,11 +1200,8 @@ pub fn brick_workshop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     };
     let poly = r.poly();
-    brick_body_on(g, c, &poly, h, floors, fh, 0, 0.0, &pt, wall, (RoofFelt, ROOFING));
+    brick_body(g, c, &poly, h, floors, fh, 0, 0.0, &pt);
     let front = r.front();
-    if wall == Plaster {
-        peeled(g, c, &front, 0.0, h, lh, mul(BRICKS[(lh >> 44) as usize % BRICKS.len()], 0.95));
-    }
     // Big doors and a pedestrian door; a flat above on two storeys.
     let doors = ((front.len - 2.0) / 4.5).floor().clamp(1.0, 3.0) as i32;
     for k in 0..doors {
@@ -1332,7 +1354,7 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // stock brick, or painted (cream, white, a gray or sage) as many
     // pubs are; the roof in its own slate or tile.
     let lh = look(c, 0x9B0B);
-    let (wall, tone) = wall_finish_s(c, lh, pt.brick, 0.5);
+    let (wall, tone, bare, coat) = painted_finish(c, lh, pt.brick, 0.5);
     pt.brick = tone;
     pt.roof = if bits01(lh, 20) < 0.45 { REROOF[(lh >> 24) as usize % REROOF.len()] } else { mul(pt.roof, 0.85 + 0.35 * bits01(lh, 28)) };
     let fh = c.fh().clamp(3.4, 4.0);
@@ -1357,7 +1379,12 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let tiles = pick(rng, &[[0.10, 0.22, 0.16], [0.30, 0.07, 0.06], [0.10, 0.12, 0.18], [0.36, 0.26, 0.12]]);
     // Tiled ground floor, a fascia, brick above.
     extrude(g, f, Panel, &poly, 0.0, fh, tiles);
-    extrude(g, f, wall, &poly, fh, h, pt.brick);
+    extrude(g, f, Brick, &poly, fh, h, bare);
+    if let Some(p) = coat {
+        for face in c.faces(&poly) {
+            paint_coat(g, c, &face, fh, h, nd_sim::hash::mix(lh, face.len.to_bits() as u64), p, bare);
+        }
+    }
     cornice(g, c, &poly, fh + 0.05, 0.7, 0.18, Panel, mul(tiles, 0.8));
     cornice(g, c, &poly, h - 0.3, 0.5, 0.25, Stone, pt.trim);
     // A hipped slate roof over it all.
@@ -1423,7 +1450,7 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let top = ry + 0.5 + 1.4 * bits01(lh, 32 + 8 * k as u32);
         chimney_stack(g, c, Vec2::new(u, r.c().y), h - 0.5, top, y_roof, 1.2, &pt);
     }
-    pub_dress(g, c, &faces, &corner, &r, h, fh, lh, wall, &pt);
+    pub_dress(g, c, &corner, &r, h, lh, wall, &pt);
     // The beer garden behind under strings of warm bulbs, a barrel or two.
     let back = R::new(r.u0, r.u1, r.v1 + 0.4, (area.v1 - 0.3).min(r.v1 + 12.0));
     if back.d() > 4.0 {
@@ -1457,12 +1484,11 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
 /// [r41-districts] What makes a corner pub read from a few blocks off:
 /// over the cut corner a raised gable of the upper wall's finish with a
-/// stone coping and a name panel (the pub's crown in the skyline); paint
-/// peeled off a painted upper floor; and up the back wall the kitchen's
+/// stone coping and a name panel (the pub's crown in the skyline); and up the back wall the kitchen's
 /// steel extract duct to over the eaves with a condenser at its foot
 /// (mid). From the look hash `lh`.
 #[allow(clippy::too_many_arguments)]
-fn pub_dress(g: &mut Geometry, c: &Ctx, faces: &[Face], corner: &Face, r: &R, h: f32, fh: f32, lh: u64, wall: crate::surface::Surface, pt: &Paint) {
+fn pub_dress(g: &mut Geometry, c: &Ctx, corner: &Face, r: &R, h: f32, lh: u64, wall: crate::surface::Surface, pt: &Paint) {
     let f = &c.frame;
     let gw = corner.len + 0.04;
     let gh = 1.4 + 1.0 * bits01(lh, 40);
@@ -1476,11 +1502,6 @@ fn pub_dress(g: &mut Geometry, c: &Ctx, faces: &[Face], corner: &Face, r: &R, h:
         corner.bx(g, f, Stone, 0.0, h + gh + 0.32, d, Vec3::new(gw * 0.6, 0.36, th), pt.trim);
     }
     g.lod(Lod::Mid, |g| corner.decal(g, f, Stone, 0.0, h + gh * 0.5, 0.025, gw * 0.62, gh * 0.5, mul(pt.trim, 1.06)));
-    if wall == Plaster {
-        for face in faces.iter().filter(|fc| fc.len > 3.0 && fc.mid() != corner.mid()) {
-            peeled(g, c, face, fh, h, nd_sim::hash::mix(lh, face.len.to_bits() as u64), mul(BRICKS[0], 0.95));
-        }
-    }
     let back = r.back();
     if back.len > 4.0 && c.reach_out(&back) > 0.8 {
         let t = back.len * (0.25 - 0.5 * bits01(lh, 48));
@@ -1505,10 +1526,10 @@ fn pub_dress(g: &mut Geometry, c: &Ctx, faces: &[Face], corner: &Face, r: &R, h:
 pub fn union_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let mut pt = paint(c, rng);
-    // [r41-districts] Its own walls (a brick shade, stock, or rendered and
-    // painted) and its own slates.
+    // [r41-districts] Its own walls (a brick shade or stock brick: its
+    // gables are brick, so no paint) and its own slates.
     let lh = look(c, 0x0A11);
-    let (wall, tone) = wall_finish_s(c, lh, pt.brick, 0.25);
+    let (wall, tone) = (Brick, wall_finish(c, lh, pt.brick, 0.0));
     pt.brick = tone;
     pt.roof = if bits01(lh, 20) < 0.4 { REROOF[(lh >> 24) as usize % REROOF.len()] } else { mul(pt.roof, 0.85 + 0.35 * bits01(lh, 28)) };
     let fh = c.fh().clamp(3.6, 4.4);
@@ -1522,7 +1543,7 @@ pub fn union_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     };
     let poly = r.poly();
-    brick_body_on(g, c, &poly, h, floors, fh, 0, 0.0, &pt, wall, (RoofFelt, ROOFING));
+    brick_body(g, c, &poly, h, floors, fh, 0, 0.0, &pt);
     plinth(g, c, &poly, 2, 0.25, 0.35, Stone, pt.trim);
     cornice(g, c, &poly, h - 0.15, 0.4, 0.22, Stone, pt.trim);
     let rise = (r.w() * 0.3).clamp(1.5, 5.0);
@@ -1711,7 +1732,7 @@ pub fn loft_estate(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         warehouse_loft(g, c, rng);
         return;
     };
-    let dress = LoftDress { shops: false, ghost: coin(rng, 0.5), water_tower: false, roof_plant: false, wall: Brick };
+    let dress = LoftDress { shops: false, ghost: coin(rng, 0.5), water_tower: false, roof_plant: false, wall: Brick, coat: None };
     let h = loft_block(g, c, rng, &house, floors, fh, &pt, dress);
     // The glass penthouse set back on the roof, its terrace planted.
     let ph = house.inset(2.2);

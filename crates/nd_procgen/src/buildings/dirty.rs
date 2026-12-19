@@ -701,7 +701,7 @@ pub fn chemical_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The tanks' paint and height: white, silver, a dark green, an oxide
     // red, a pale blue or black; squat or tall.
     const TANK_PAINT: [[f32; 3]; 6] = [[0.85, 0.85, 0.8], [0.62, 0.64, 0.64], [0.2, 0.32, 0.24], [0.46, 0.2, 0.14], [0.52, 0.66, 0.74], [0.14, 0.14, 0.15]];
-    let tank_col = mix(pal.steel, TANK_PAINT[(lk >> 36) as usize % TANK_PAINT.len()], 0.75);
+    let tank_col = mix(pal.steel, TANK_PAINT[(lk >> 36) as usize % TANK_PAINT.len()], 0.92);
     let tank_h = 3.2 + 5.0 * lu(20);
     // [r41-districts] Where each row's bund may run across the lot: clear
     // of the pipe rack's portals in front of the first row, of the next
