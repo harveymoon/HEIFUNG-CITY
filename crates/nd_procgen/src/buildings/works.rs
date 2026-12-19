@@ -36,6 +36,12 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Corrugated lean-to roof.
     extrude(g, f, Metal, &offset_poly(&row, -0.3), h, h + 0.25, mul(pal.steel, 0.55));
+    // [r41-industry] Block courses on the ground floor's walls (Mid).
+    for (i, face) in c.faces(&row).iter().enumerate() {
+        if face.len > 3.0 && !face.is_front {
+            wall_dress(g, c, face, 0.0, fh, fh, WallMat::Stone, mul(pal.concrete(0), 0.8), 0x5600 + i as u64);
+        }
+    }
     let front = c.front_face(&row);
     let bays = ((front.len / 4.5).floor() as i32).clamp(1, 7);
     let bw = front.len / bays as f32;
@@ -72,6 +78,8 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         spec.spacing = 3.0;
         spec.boarded = 0.2 + 0.5 * c.wear;
         windows(g, c, rng, &front, fh, 1, 3.0, &spec);
+        // [r41-industry] A gutter along the lean-to roof's edge.
+        eaves_gutter(g, c, &front, h, mul(pal.steel, 0.5));
         let side = c.faces(&row).into_iter().filter(|x| !x.is_front && x.len > 4.0).max_by(|a, b| a.len.total_cmp(&b.len));
         if let Some(sf) = side {
             let room = c.reach_out(&sf);
@@ -171,7 +179,14 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: 
                     face.glaze(g, c, t, y + fh * 0.58, 0.05, span, fh * 0.34, Pane::Lit(mul([1.1, 1.15, 1.2], 0.75)));
                 }
                 face.decal(g, f, Panel, 0.0, y + fh * 0.18, 0.03, face.len, 0.3, mul(c.style.trim_color, 1.1));
+                // [r41-industry] The ribbon set into the slab edge (above
+                // the docks' floor).
+                if k > 0 {
+                    ribbon_frame(g, c, &face, y + fh * 0.58, face.len * 0.9, fh * 0.42, mul(wall, 0.85));
+                }
             }
+            // Cast panels between the ribbons: joints, tone, cracks.
+            wall_dress(g, c, &face, 0.0, h, fh, WallMat::Concrete, wall, 0x5500);
         }
         grime(g, c, rng, &face, 0.0, h, 2.0);
     }
@@ -289,6 +304,8 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if face.len > 6.0 {
             // Thin window slot at the office level only: cleanrooms are blind.
             face.glaze(g, c, 0.0, 3.2, 0.03, face.len * 0.85, 0.9, Pane::Dark);
+            // [r41-industry] The slot set into the panels (Mid).
+            ribbon_frame(g, c, &face, 3.2, face.len * 0.85, 0.9, [0.62, 0.64, 0.66]);
             if coin(rng, c.lit_chance() + 0.3) {
                 face.glaze(g, c, 0.0, 3.2, 0.05, face.len * 0.6, 0.6, Pane::Lit(mul([1.0, 1.1, 1.25], 0.8)));
             }

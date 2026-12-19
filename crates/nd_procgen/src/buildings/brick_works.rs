@@ -173,6 +173,20 @@ fn gas_holder(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h:
             let (q, q2) = (at(i), at((i + 1) % n));
             g.part(Matte).beam(f.at(q.x, h * 0.5, q.y), f.at(q2.x, h * 0.5, q2.y), 0.3, rgba(frame));
         }
+        // [r41-industry] The bell's lifts: a cup and grip ring at the top
+        // of each telescoped section, the tank's top course, the guide
+        // carriages on the crown ring.
+        let lifts = if top - 1.4 > 12.0 { 3 } else { 2 };
+        for k in 1..lifts {
+            let y = 1.4 + (top - 1.4) * k as f32 / lifts as f32;
+            g.part(Metal).cylinder(w, r + 0.22, r + 0.22, y - 0.35, y + 0.2, sides, rgba(mul(paint, 0.78)));
+        }
+        g.part(Concrete).cylinder(w, r + 0.75, r + 0.75, 1.25, 1.55, sides, rgba(mul(conc, 1.1)));
+        for i in 0..n {
+            let a = i as f32 / n as f32 * TAU;
+            let q = p + Vec2::new(a.cos(), a.sin()) * (r + 0.45);
+            f.bx_yaw(g, Metal, q.x, top - 0.3, q.y, Vec3::new(0.9, 0.5, 0.5), mul(frame, 0.8), a);
+        }
     });
     g.lod(Lod::Near, |g| {
         for i in 0..n {
@@ -482,6 +496,22 @@ pub fn gas_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             wall_lamp(g, c, face, face.len * 0.3, 3.4);
         }
         grime(g, c, rng, face, 0.0, hh, 2.5);
+    }
+    // [r41-industry] A corbelled brick cornice under the eaves, a blue
+    // brick plinth course, gutters on the long sides (Mid).
+    corbel_cornice(g, c, &house.poly(), hh, Brick, mul(pt.brick, 0.9));
+    for face in house.faces() {
+        if face.len < 3.0 {
+            continue;
+        }
+        g.lod(Lod::Mid, |g| {
+            if c.reach_out(&face) > -0.25 {
+                face.bx(g, f, Brick, 0.0, 0.62, 0.05, Vec3::new(face.len - 0.06, 0.08, 0.1), mul(pt.brick, 0.55));
+            }
+        });
+        if face.len > house.d() + 0.5 {
+            eaves_gutter(g, c, &face, hh, mul(pt.roof, 0.6));
+        }
     }
     let sp = Vec2::new(house.u1 - 2.4, house.v1 + 2.6);
     if c.inside_local(sp) && distance_to_boundary(sp, &c.lot_poly) > 2.2 {
