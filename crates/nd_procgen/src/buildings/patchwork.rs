@@ -1507,7 +1507,9 @@ pub fn scrap_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if spot(c, p, r + 0.2) {
                 let blob = ragged_blob(p.x, p.y, r, d.random_range(0.0..3.0));
                 let col = if k % 2 == 0 { [0.06, 0.06, 0.06] } else { [0.12, 0.10, 0.08] };
-                ground(g, f, Matte, &blob, 0.045 + 0.003 * k as f32, col);
+                // Laid as dirt, as the dirty kinds' stains are (a Matte
+                // patch on the yard floor came out white from above).
+                ground(g, f, Dirt, &blob, 0.045 + 0.003 * k as f32, col);
             }
         }
     });
