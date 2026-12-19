@@ -1333,3 +1333,7 @@ dark; never a window light). No new library prop.
   carry the membrane too (clear of the block, the penthouse and the
   helipad). The roof sheets' tones spread 0.84-1.14 (0.92-1.08 washed out
   in full sun on a white roof).
+- The gate arches' signs (zoo, amusement park, pleasure pier) by day are a
+  painted board, the neon's color on cream, in a thin neon tube outline; the
+  whole face lights only after dark (`NIGHT_MARK`). The face was a glow box
+  lit all day and read as a flat colored board from the street.

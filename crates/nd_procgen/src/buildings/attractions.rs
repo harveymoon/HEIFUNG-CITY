@@ -326,7 +326,7 @@ fn street_gate(c: &Ctx, plan: &ParkLayout) -> Option<(Vec2, Vec2)> {
 /// [`gate_arch`] on the lot: narrowed until both pylons stand on it, left
 /// out when not even a narrow one fits.
 #[allow(clippy::too_many_arguments)]
-fn gate_arch_in(g: &mut Geometry, c: &Ctx, at: Vec2, along: Vec2, span: f32, h: f32, pillar: [f32; 3], neon: [f32; 3]) {
+fn gate_arch_in(g: &mut Geometry, c: &Ctx, at: Vec2, along: Vec2, span: f32, h: f32, pillar: [f32; 3], neon: [f32; 3], name: &str) {
     let side = along.perp();
     // [r41-civic] Stepped in along the way in until it stands on the lot:
     // a park's path starts at the street, past the lot's edge, so the gate
@@ -341,6 +341,17 @@ fn gate_arch_in(g: &mut Geometry, c: &Ctx, at: Vec2, along: Vec2, span: f32, h: 
             }) && fits(c, c.frame.to_local(at), 0.6, 0.3);
             if ok {
                 gate_arch(g, at, along, s, h, pillar, neon);
+                // [r41-civic] The name in raised letters on the painted
+                // board, both ways (mid); after dark they stand dark on
+                // the lit face.
+                let l = |p: Vec2| c.frame.to_local(p);
+                let ink = mul(neon, 0.22 / neon.iter().cloned().fold(1.0, f32::max));
+                for k in [1.0f32, -1.0] {
+                    let o = along * 0.3 * k;
+                    let out = l(at + o + along * k) - l(at + o);
+                    let face = Face::new(l(at + o - side * s * 0.4), l(at + o + side * s * 0.4), out);
+                    kit::lettering(g, c, &face, 0.0, h - 0.6, 0.02, s * 0.6, 0.5, name, ink, false);
+                }
                 return;
             }
             s *= 0.8;
@@ -370,9 +381,28 @@ fn gate_arch(g: &mut Geometry, at: Vec2, along: Vec2, span: f32, h: f32, pillar:
     }
     let yaw = side.to_angle();
     g.part(Matte).boxed(Vec3::new(at.x, h - 0.6, at.y), Vec3::new(span + 1.2, 1.4, 0.5), yaw, rgba(DARK));
+    // [r41-civic] By day a painted board (the neon's color on cream) in a
+    // thin neon tube outline; the whole face lights only after dark. A Glow
+    // face lit all day read as a flat colored board from the street.
+    let board = mix(mul(neon, 1.0 / neon.iter().cloned().fold(1.0, f32::max)), [0.86, 0.82, 0.74], 0.5);
     for face in [1.0f32, -1.0] {
-        let o = along * 0.27 * face;
-        g.part(Glow).boxed(Vec3::new(at.x + o.x, h - 0.6, at.y + o.y), Vec3::new(span * 0.85, 0.8, 0.04), yaw, rgba(neon));
+        let o = along * 0.265 * face;
+        let c0 = Vec3::new(at.x + o.x, h - 0.6, at.y + o.y);
+        g.part(Matte).boxed(c0, Vec3::new(span * 0.85, 0.8, 0.02), yaw, rgba(board));
+        let o2 = along * 0.285 * face;
+        let tube = |g: &mut Geometry, dx: f32, dy: f32, sx: f32, sy: f32| {
+            let p = Vec3::new(at.x + o2.x, h - 0.6 + dy, at.y + o2.y) + Vec3::new(side.x, 0.0, side.y) * dx;
+            g.part(Glow).boxed(p, Vec3::new(sx, sy, 0.03), yaw, rgba(neon));
+        };
+        let (w, hh) = (span * 0.85, 0.8);
+        tube(g, 0.0, hh * 0.5 - 0.03, w, 0.05);
+        tube(g, 0.0, -hh * 0.5 + 0.03, w, 0.05);
+        tube(g, -w * 0.5 + 0.03, 0.0, 0.05, hh);
+        tube(g, w * 0.5 - 0.03, 0.0, 0.05, hh);
+        let from = g.get(Glow).positions.len();
+        let o3 = along * 0.29 * face;
+        g.part(Glow).boxed(Vec3::new(at.x + o3.x, h - 0.6, at.y + o3.y), Vec3::new(w - 0.12, hh - 0.12, 0.01), yaw, rgba(neon));
+        mark_glow(g, from, NIGHT_MARK);
     }
 }
 
@@ -906,7 +936,7 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // The gateway sign over the way in.
     let along = c.frame.dir3(-gate.out);
-    gate_arch_in(g, c, wv(c, gate_at), Vec2::new(along.x, along.z), 9.0, 7.0, mul(pal.concrete(0), 1.1), NEON_PINK);
+    gate_arch_in(g, c, wv(c, gate_at), Vec2::new(along.x, along.z), 9.0, 7.0, mul(pal.concrete(0), 1.1), NEON_PINK, "PLEASURE PIER");
     // Ticket booths and lamps either side.
     for s in [-1.0f32, 1.0] {
         let p = gate.at(s * 9.0, -6.0);
@@ -1124,7 +1154,7 @@ pub fn grand_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if let Some(path) = plan.and_then(|p| p.paths.iter().find(|p| p.len() >= 2)) {
         let along = (path[1] - path[0]).normalize_or_zero();
         let at = path[0] + along * 2.0;
-        gate_arch_in(g, c, at, along, 7.0, 6.0, mul(pal.stone, 1.1), NEON_GREEN);
+        gate_arch_in(g, c, at, along, 7.0, 6.0, mul(pal.stone, 1.1), NEON_GREEN, "CITY PARK");
     }
     // A glass pavilion: an octagon of glass under a dome.
     for p in free_spots(c, plan, 7.0, &taken, 1) {
@@ -1191,7 +1221,7 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         if let Some((at, along)) = street_gate(c, plan) {
-            gate_arch_in(g, c, at + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER);
+            gate_arch_in(g, c, at + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER, "CITY ZOO");
         }
     }
     // The perimeter fence, open at the gate and [K10] where the walks
@@ -2113,7 +2143,7 @@ pub fn amusement_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         if let Some((at, along)) = street_gate(c, plan) {
-            gate_arch_in(g, c, at + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK);
+            gate_arch_in(g, c, at + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK, "FUNLAND");
         }
     }
     // A fence round it all, open at the ways in.

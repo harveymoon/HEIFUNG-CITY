@@ -551,7 +551,9 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (dw, dh) = (pf.len * 0.18, wall * 0.8);
         pf.bx(g, f, Glass, t, wall * 0.42, 0.03, Vec3::new(dw, dh, 0.06), pal.glass_dark);
         let from = g.get(Glow).colors.len();
-        pf.bx(g, f, Glow, t, wall * 0.42, 0.05, Vec3::new(dw, dh, 0.1), mul(pal.window_warm, 0.75));
+        // Just in front of the glass, a little smaller (a glow the glass's
+        // size shared its planes).
+        pf.bx(g, f, Glow, t, wall * 0.42, 0.068, Vec3::new(dw - 0.04, dh - 0.04, 0.006), mul(pal.window_warm, 0.75));
         mark_glow(g, from, NIGHT_MARK);
         pf.bx(g, f, Stone, t, wall * 0.84, 0.15, Vec3::new(pf.len * 0.2, 0.6, 0.3), mul(stone, 0.8));
         g.lod(Lod::Mid, |g| {
