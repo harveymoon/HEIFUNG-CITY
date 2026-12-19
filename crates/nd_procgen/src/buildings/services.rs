@@ -1153,10 +1153,51 @@ pub fn prison(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 g.part(Matte).beam(p0, p1, 0.05, rgba(mul(pal.steel, 0.5)));
             }
         });
+        // [r41-civic] On the street side, a precast post at every third
+        // panel joint and a coping along the top (mid); on the front, the
+        // sally port: a steel vehicle gate between two concrete piers
+        // (the wall was one blank slab at street level).
+        let gate_w = if face.is_front && face.len > 14.0 { 5.0 } else { 0.0 };
+        g.lod(Lod::Mid, |g| {
+            let n = (face.len / 3.0).floor().max(1.0) as i32;
+            for k in (3..n).step_by(3) {
+                let t = -face.len * 0.5 + k as f32 * face.len / n as f32;
+                if gate_w > 0.0 && t.abs() < gate_w * 0.5 + 1.2 {
+                    continue;
+                }
+                face.bx(g, f, Concrete, t, wh * 0.5, -0.05 + 0.09, Vec3::new(0.45, wh, 0.18), mul(grey, 0.93));
+            }
+            face.bx(g, f, Concrete, 0.0, wh - 0.07, -0.3, Vec3::new(face.len, 0.12, 0.7), mul(grey, 1.08));
+        });
+        if gate_w > 0.0 {
+            let gh = wh - 0.5;
+            face.bx(g, f, Metal, 0.0, gh * 0.5, -0.05 + 0.04, Vec3::new(gate_w, gh, 0.08), mul(pal.steel, 0.42));
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, Concrete, s * (gate_w * 0.5 + 0.35), (wh + 0.6) * 0.5, -0.05 + 0.2, Vec3::new(0.7, wh + 0.6, 0.4), mul(grey, 0.88));
+            }
+            face.bx(g, f, Concrete, 0.0, wh - 0.2, -0.05 + 0.16, Vec3::new(gate_w + 0.1, 0.5, 0.32), mul(grey, 0.9));
+            g.lod(Lod::Mid, |g| {
+                // The gate's leaves, ribbed, a seam down the middle, hazard
+                // stripes along the foot.
+                let n = 8;
+                for k in 1..n {
+                    let t = -gate_w * 0.5 + gate_w * k as f32 / n as f32;
+                    face.bx(g, f, Metal, t, gh * 0.5, -0.05 + 0.1, Vec3::new(if k == n / 2 { 0.12 } else { 0.07 }, gh - 0.2, 0.06), mul(pal.steel, 0.32));
+                }
+                for k in 0..10 {
+                    let t = -gate_w * 0.5 + gate_w * (k as f32 + 0.5) / 10.0;
+                    let col = if k % 2 == 0 { [0.85, 0.68, 0.1] } else { CHARCOAL };
+                    face.decal(g, f, Matte, t, 0.25, -0.05 + 0.095, gate_w / 10.0, 0.3, col);
+                }
+            });
+        }
         g.lod(Lod::Near, |g| {
             let n = (face.len / 3.0).floor().max(1.0) as i32;
             for k in 1..n {
                 let t = -face.len * 0.5 + k as f32 * face.len / n as f32;
+                if gate_w > 0.0 && t.abs() < gate_w * 0.5 + 0.8 {
+                    continue;
+                }
                 face.decal(g, f, Matte, t, wh * 0.5, -0.05 + 0.021, 0.03, wh, mul(grey, 0.6));
                 if kit::h01(c, 0x7A1 ^ (k as u64) << 4 ^ face.len.to_bits() as u64) < 0.3 + 0.5 * c.wear {
                     // A soft run fading into the concrete (a hard rust bar before).

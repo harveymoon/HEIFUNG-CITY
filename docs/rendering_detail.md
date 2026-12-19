@@ -1325,3 +1325,7 @@ dark; never a window light). No new library prop.
   by day, the hall's warm light behind them only after dark (they were tan
   boards). The landmark arch's relief panels are framed bronze with raised
   figures (mid), washed in lamp light only after dark.
+- The jail's perimeter wall from the street: a precast post at every third
+  panel joint and a coping along the top (mid), and on the front the sally
+  port, a ribbed steel vehicle gate with hazard stripes between two concrete
+  piers under a lintel (the wall was one blank slab at street level).
