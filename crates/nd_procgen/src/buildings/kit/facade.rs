@@ -587,7 +587,7 @@ pub(crate) fn frieze_board(g: &mut Geometry, c: &Ctx, face: &Face, y1: f32, trim
 ///
 /// [r41-homes] (sixth pass) The fifth pass's range barely read at the mid
 /// camera (pale walls stayed pale and alike): the shade now runs 0.76 to
-/// 1.16, about half the painted houses are repainted toward a real house
+/// 1.16, about two in three painted houses are repainted toward a real house
 /// paint ([`HOUSE_PAINTS`]: sage, butter, sky, slate, tan, olive, rose,
 /// blue-gray, barn red, cream), and seven houses in ten get a colored trim
 /// (corner boards, frieze, window frames), so the outline differs too.
@@ -597,7 +597,7 @@ pub(crate) fn house_coat(key: u64, wall: (Surface, [f32; 3]), trim: [f32; 3]) ->
     if !matches!(wall.0.base(), Siding | Wood | Plaster | Stucco | Concrete) {
         return (wall.1, trim);
     }
-    let base = if u(43) < 0.5 { mix(wall.1, HOUSE_PAINTS[(key >> 51) as usize % HOUSE_PAINTS.len()], 0.65) } else { wall.1 };
+    let base = if u(43) < 0.65 { mix(wall.1, HOUSE_PAINTS[(key >> 51) as usize % HOUSE_PAINTS.len()], 0.72) } else { wall.1 };
     let shade = mul(base, 0.76 + 0.4 * u(3));
     let tint = if u(11) < 0.5 { [0.92, 0.84, 0.7] } else { [0.7, 0.78, 0.86] };
     let wall_c = mix(shade, mul(tint, shade[0].max(shade[1]).max(shade[2])), 0.12 + 0.12 * u(19)).map(|v| v.min(0.93));
@@ -702,7 +702,8 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
     let roof = offset_poly(poly, inset);
     // Every edge of a roof inset all round stands under a parapet.
     let walls = vec![inset > 0.0; roof.len()];
-    felt_cover(g, c, &roof, &walls, y);
+    let key = poly_center(&roof);
+    felt_cover(g, c, &roof, &walls, y, key);
 }
 
 /// [r41-homes] (sixth pass) [`felt_roof`] with an inset per edge of `poly`
@@ -710,14 +711,15 @@ pub(crate) fn felt_roof(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, 
 /// as lots are): an edge inset more than nothing stands under a parapet
 /// and gets the dirt and moss along its foot, an edge left where it is
 /// runs on into the next roof (a courtyard block's wings meet on their
-/// diagonal joins, with no parapet there).
+/// diagonal joins, with no parapet there). The pieces of one roof share
+/// one felt (its color keyed to the lot, not the piece).
 pub(crate) fn felt_roof_edges(g: &mut Geometry, c: &Ctx, poly: &[glam::Vec2], y: f32, insets: &[f32]) {
     if insets.len() != poly.len() {
         return;
     }
     let roof = inset_edges(poly, insets);
     let walls: Vec<bool> = insets.iter().map(|&i| i > 0.0).collect();
-    felt_cover(g, c, &roof, &walls, y);
+    felt_cover(g, c, &roof, &walls, y, glam::Vec2::ZERO);
 }
 
 /// [`offset_edges`] inward whichever way `poly` winds (edge `i` of the
@@ -736,14 +738,15 @@ fn inset_edges(poly: &[glam::Vec2], insets: &[f32]) -> Vec<glam::Vec2> {
     out
 }
 
-/// The felt itself over `roof` (its edges `walls[i]` under a parapet).
-fn felt_cover(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], walls: &[bool], y: f32) {
+/// The felt itself over `roof` (its edges `walls[i]` under a parapet),
+/// its color by the spot `key`.
+fn felt_cover(g: &mut Geometry, c: &Ctx, roof: &[glam::Vec2], walls: &[bool], y: f32, key: glam::Vec2) {
     if roof.len() < 3 {
         return;
     }
     // [r41-homes] (fifth pass) Near black when new, sun-grayed when old
     // (it read as a clean light gray from a few blocks).
-    let col = mix([0.035, 0.034, 0.033], [0.15, 0.147, 0.14], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, poly_center(roof), 0)).min(1.0));
+    let col = mix([0.035, 0.034, 0.033], [0.15, 0.147, 0.14], (0.1 + 0.65 * c.wear + 0.25 * spot01(c, 0xFE00, key, 0)).min(1.0));
     ground(g, &c.frame, RoofFelt, roof, y + 0.031, col);
     felt_dress(g, c, roof, walls, y + 0.031, col);
 }
