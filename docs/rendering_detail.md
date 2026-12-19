@@ -1299,3 +1299,31 @@ went over three with the felt roofs); see `runs/r41-homes/tris_after4.txt`.
   podium or a close-up of one wall.
 
 Triangles: `runs/r41-homes/tris_table5.txt` (main, pass 4, pass 5 per band).
+
+### Sixth pass: the fifth pass's review [r41-homes]
+
+- Felt roofs: `felt_roof_edges` takes an inset per edge; an edge inset more
+  than nothing stands under a parapet and only those get the dirt strip and
+  moss (the Courtyard's wings meet on diagonal joins with no parapet: they
+  showed four dark stripes from a few blocks). "Inward" comes from the
+  outline's winding, the strips are mitred by one inset outline (no overlap
+  at corners), the felt's layers sit 1.5 mm apart, and a moss blob is moved
+  in by its radius and capped by its distance to the felt's edge (it poked
+  through the parapet and out of the wall). The pieces of one roof share one
+  felt color. Felt now also covers the BalconySlab, the Brutalist flats'
+  slabs (the top one behind a coped 0.6 m upstand) and the MegaBlock towers.
+- One window layout per window kind: `hk::FlatGrid` (flats: `flat_windows`,
+  `flat_depth`, `flat_grid`), `garden::row_slots`/`row_y` (`window_rows`,
+  `row_grid`), `kit::house_grid` (the detached house's windows and grain).
+- `house_coat`: shade 0.76-1.16, two in three painted houses repainted toward
+  a real house paint (`HOUSE_PAINTS`), seven in ten with a colored trim; the
+  suburb's shingles add a red-brown and a blue-gray. Trailers: half
+  repainted (`TRAILER_PAINTS`), each roof its own coating (`TRAILER_ROOFS`),
+  three in ten under an owner-built pitched roof (`gable_on`). Campground:
+  six roof metals, hut and washroom each their own, the hut's place along
+  the gate by the seed.
+- Viewer: the street camera stands 12 m past the bounds; 1.2 times the
+  height only for buildings over 18 m. The sheets' "street" cell is that
+  camera (eye 1.7 m, from the street side).
+
+Triangles: `runs/r41-homes/tris_after6.txt`.
