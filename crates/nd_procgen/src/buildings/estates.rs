@@ -513,6 +513,10 @@ fn hut_flat(p: Vec2, r: f32, dir: Vec2, half: f32) -> super::Face {
 /// the wall, the thatch's ragged eave and the binding at its peak, a
 /// timber door frame and a plank door ajar, two small window holes, a
 /// stack of firewood against the back wall and a water pot by the door.
+/// [r41-homes] (fourth pass) The wall's finish (a limewashed hut's
+/// painted dado, a daub hut's mud smears, a stone hut's courses, the
+/// eave's drip stain), the thatch's courses, and the door and windows set
+/// in thick surrounds (`Lod::Mid`).
 /// By a hash of the hut's place (the village keeps its draws).
 fn hut_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, door: &super::Face, wall: (crate::surface::Surface, [f32; 3]), thatch: [f32; 3]) {
     let f = &c.frame;
@@ -527,31 +531,90 @@ fn hut_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, door: &super::Face, wal
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.56, 10, 0.17), &ngon(p.x, p.y, r + 0.36, 10, 0.17), 1.86, 2.04, mul(thatch, 0.72));
         g.part(Tarp).cylinder_capped(f.to_world(p.x, p.y), 0.22, 0.05, 3.62, 4.15, 6, false, true, rgba(mul(thatch, 0.6)));
     });
-    // Dirt up the wall, round the ring's ten flats.
+    // Dirt up the wall, round the ring's ten flats. [r41-homes] (fourth
+    // pass) And the wall's own finish there, from a few blocks: a
+    // limewashed hut's painted earth-red dado and its stripe, the mud
+    // showing through where the wash has worn; a daub hut's smears of
+    // newer mud; a stone one's coursing; the eave's drip stain round the
+    // top of every wall.
     let ring = ngon(p.x, p.y, r, 10, 0.0);
+    let dado = [[0.46, 0.22, 0.14], [0.52, 0.36, 0.16], [0.2, 0.2, 0.22]][(h(5) * 3.0) as usize % 3];
     for k in 0..ring.len() {
         let e = super::Face::from_edge(ring[k], ring[(k + 1) % ring.len()]);
         let e = if (e.mid() - p).dot(e.out) < 0.0 { e.reversed() } else { e };
         dirt_band(g, c, &e, wall.0, wall.1, 0.32, 0.0, 0.7);
+        let is_door = e.mid().distance(door.mid()) < 0.3;
+        let kk = k as u64;
+        g.lod(Lod::Mid, |g| {
+            let len = e.len - 0.02;
+            match wall.0 {
+                Stucco => {
+                    if !is_door {
+                        e.decal(g, f, Stucco, 0.0, 0.32 + 0.3, 0.006, len, 0.6, mul(dado, 0.9 + 0.2 * h(6)));
+                    }
+                    e.decal(g, f, Stucco, 0.0, 0.32 + 0.64, 0.007, len, 0.07, mul(dado, 0.6));
+                    if spot01(c, 0x4A71, e.mid(), kk) < 0.25 + 0.4 * c.wear {
+                        let (t, w) = ((spot01(c, 0x4A72, e.mid(), kk) - 0.5) * (len - 0.6), 0.3 + 0.4 * spot01(c, 0x4A73, e.mid(), kk));
+                        e.decal(g, f, Plaster, t, 1.3 + 0.4 * spot01(c, 0x4A74, e.mid(), kk), 0.008, w, 0.25 + 0.3 * spot01(c, 0x4A75, e.mid(), kk), mix(wall.1, [0.45, 0.33, 0.22], 0.7));
+                    }
+                }
+                Plaster => {
+                    let (t, w) = ((spot01(c, 0x4A76, e.mid(), kk) - 0.5) * (len - 0.5), 0.4 + 0.5 * spot01(c, 0x4A77, e.mid(), kk));
+                    e.decal(g, f, Plaster, t, 0.9 + 0.5 * spot01(c, 0x4A78, e.mid(), kk), 0.006, w.min(len), 0.5 + 0.6 * spot01(c, 0x4A79, e.mid(), kk), mul(wall.1, 0.82 + 0.3 * spot01(c, 0x4A7A, e.mid(), kk)));
+                }
+                _ => {}
+            }
+            // The drip stain under the eave.
+            super::kit::gradient3(g, wall.0, f.at2(e.at(0.0, 0.009), 1.99), f.dir3(e.tangent), f.dir3(e.out), len, 0.45, mul(wall.1, 0.55), wall.1);
+        });
+        if wall.0 == Stone {
+            g.lod(Lod::Near, |g| {
+                for j in 1..5 {
+                    e.decal(g, f, Stone, 0.0, 0.32 + j as f32 * 0.34, 0.01, e.len - 0.02, 0.025, mix(mul(wall.1, 0.6), [0.7, 0.68, 0.62], 0.2));
+                }
+            });
+        }
     }
+    // The thatch laid in courses: a step at each, a shade darker.
+    g.lod(Lod::Mid, |g| {
+        for y in [2.55f32, 3.1] {
+            let rr = |y: f32| (r + 0.5) - (r + 0.35) * (y - 2.0) / 1.8;
+            loft(g, f, Tarp, &ngon(p.x, p.y, rr(y) + 0.1, 10, 0.0), &ngon(p.x, p.y, rr(y + 0.12) - 0.005, 10, 0.0), y - 0.06, y + 0.12, mul(thatch, 0.8));
+        }
+    });
     let wood = mul(pal.wood, 0.75);
+    // [r41-homes] (fourth pass) The openings as openings, from a few
+    // blocks: the door in a thick surround with a timber lintel and a stone
+    // step, two windows set in deep reveals with a shutter each.
+    let surround = if wall.0 == Stucco { mix(wall.1, [0.95, 0.94, 0.9], 0.4) } else { mul(wall.1, 0.92) };
+    g.lod(Lod::Mid, |g| {
+        door.reveal(g, c, 0.0, 0.9, 0.8, 1.7, 0.12, 0.2, surround);
+        door.bx(g, f, Wood, 0.0, 1.84, 0.12, Vec3::new(1.2, 0.12, 0.24), wood);
+        door.bx(g, f, Stone, 0.0, 0.05, 0.3, Vec3::new(1.1, 0.1, 0.5), mul(pal.stone, 0.85));
+        for s in [-1.0f32, 1.0] {
+            let a = s * 1.26;
+            let wf = hut_flat(p, r, door.out * a.cos() + door.tangent * a.sin(), 0.3);
+            wf.decal(g, f, Matte, 0.0, 1.35, 0.012, 0.42, 0.34, DARK);
+            wf.reveal(g, c, 0.0, 1.35, 0.42, 0.34, 0.06, 0.16, surround);
+            // A shutter folded back on the wall.
+            wf.decal(g, f, Wood, s * 0.38, 1.35, 0.03, 0.26, 0.4, mul(pal.wood, 0.85 + 0.2 * h(7)));
+        }
+    });
     g.lod(Lod::Near, |g| {
         // The door's frame and its leaf ajar.
         for s in [-1.0f32, 1.0] {
             door.bx(g, f, Wood, s * 0.46, 0.95, 0.04, Vec3::new(0.09, 1.9, 0.1), wood);
         }
-        door.bx(g, f, Wood, 0.0, 1.86, 0.05, Vec3::new(1.0, 0.1, 0.12), wood);
         let hinge = door.at(-0.42, 0.08);
         let open = 0.6 + 0.6 * h(1);
         let dir = (door.tangent * open.cos() + door.out * open.sin()).normalize_or_zero();
         let mid = hinge + dir * 0.4;
         f.bx_yaw(g, Wood, mid.x, 0.92, mid.y, Vec3::new(0.8, 1.7, 0.05), mul(pal.wood, 0.9), dir.y.atan2(dir.x));
-        // Two small window holes round the wall from the door.
+        // The windows' sill boards.
         for s in [-1.0f32, 1.0] {
             let a = s * 1.26;
             let wf = hut_flat(p, r, door.out * a.cos() + door.tangent * a.sin(), 0.3);
-            wf.decal(g, f, Matte, 0.0, 1.35, 0.012, 0.42, 0.34, DARK);
-            wf.decal(g, f, Wood, 0.0, 1.13, 0.016, 0.55, 0.06, wood);
+            wf.bx(g, f, Wood, 0.0, 1.14, 0.1, Vec3::new(0.6, 0.05, 0.2), wood);
         }
         // Firewood against the back wall: split logs in a stack.
         let back = -door.out;
@@ -599,7 +662,19 @@ pub fn huts(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !poly_inside(c, &ring) {
             continue;
         }
-        let wall = if rng.random_bool(0.5) { (Stucco, mul(pick(rng, &pal.plaster), 0.75)) } else { (Siding, mul(pal.wood, 0.85)) };
+        // [r41-homes] (fourth pass) Limewashed plaster, or (by a hash: the
+        // village keeps its draws) bare mud daub or dry stone; boards were
+        // a shed's wall, not a hut's. Each roof's thatch its own age: new
+        // straw golden, old gone gray.
+        let limewash = rng.random_bool(0.5);
+        let wall = if limewash {
+            (Stucco, mul(pick(rng, &pal.plaster), 0.75))
+        } else if spot01(c, 0x4A61, p, 0) < 0.6 {
+            (Plaster, mix(pal.lot_vacant, [0.5, 0.36, 0.24], 0.6))
+        } else {
+            (Stone, mul(pal.stone, 0.9))
+        };
+        let thatch = mix(mul(thatch, 1.0 + 0.15 * spot01(c, 0x4A62, p, 0)), [0.36, 0.34, 0.3], 0.55 * spot01(c, 0x4A63, p, 0));
         extrude(g, f, wall.0, &ring, 0.0, 2.0, wall.1);
         loft(g, f, Tarp, &ngon(p.x, p.y, r + 0.5, 10, 0.0), &ngon(p.x, p.y, 0.15, 10, 0.0), 2.0, 3.8, thatch);
         // The door faces the fire. [r41-homes] On the wall's flat nearest
