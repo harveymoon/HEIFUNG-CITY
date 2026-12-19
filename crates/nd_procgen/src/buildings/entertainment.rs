@@ -4,7 +4,7 @@
 use crate::trees::Species;
 use super::parts::*;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -104,6 +104,54 @@ pub fn shack_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for face in faces.iter().filter(|x| !x.is_front) {
         fence(g, c, face.a, face.b, 2.0, false);
     }
+    shack_yard(g, c, &shacks);
+}
+
+/// [r41-shops] The shack bar's yard as one is: beer crates stacked by the
+/// main shack's back, gas bottles for the grill, picnic tables in front, a
+/// chalk menu board by the door, and old tyres holding the tarp roof down
+/// (the tables mid, the rest near).
+fn shack_yard(g: &mut Geometry, c: &Ctx, shacks: &[(Vec2, f32, f32, f32)]) {
+    use super::tower_kit::pick01;
+    let f = &c.frame;
+    let Some(&(p, w, d, h)) = shacks.first() else { return };
+    let crate_cols = [[0.12, 0.35, 0.15], [0.55, 0.1, 0.08], [0.85, 0.65, 0.1]];
+    for k in 0..3u64 {
+        let q = p + Vec2::new(-w * 0.5 + 0.6 + k as f32 * 0.7, d * 0.5 + 0.45);
+        if c.inside_local(q) {
+            let wq = f.to_world(q.x, q.y);
+            crate::props::crate_stack(g, wq, 0.0, f.yaw(), 2 + (pick01(c, 0xC4A7, k) * 3.0) as u32, crate_cols[k as usize % 3], nd_sim::hash::mix(c.seed, k));
+        }
+    }
+    let gas = p + Vec2::new(w * 0.5 + 0.45, d * 0.3);
+    if c.inside_local(gas) && c.inside_local(gas + Vec2::new(0.0, 0.5)) {
+        for k in 0..2 {
+            let q = gas + Vec2::new(0.0, k as f32 * 0.42);
+            crate::props::gas_bottle(g, f.to_world(q.x, q.y), 0.0, 0.16, if k == 0 { [0.2, 0.3, 0.55] } else { [0.6, 0.15, 0.12] });
+        }
+    }
+    for k in 0..2 {
+        let q = p + Vec2::new(-w * 0.25 + k as f32 * w * 0.5, -d * 0.5 - 1.6);
+        if c.all_inside(&rect(q.x, q.y, 1.1, 1.0)) {
+            g.lod(Lod::Mid, |g| {
+                f.bx(g, Wood, q.x, 0.74, q.y, Vec3::new(1.8, 0.06, 0.75), c.palette.wood);
+                for s in [-1.0f32, 1.0] {
+                    f.bx(g, Wood, q.x, 0.43, q.y + s * 0.62, Vec3::new(1.8, 0.05, 0.28), mul(c.palette.wood, 0.9));
+                    f.bx(g, Wood, q.x + s * 0.7, 0.37, q.y, Vec3::new(0.08, 0.74, 1.4), mul(c.palette.wood, 0.8));
+                }
+            });
+        }
+    }
+    let front = super::Face::new(p + Vec2::new(-w * 0.5, -d * 0.5), p + Vec2::new(w * 0.5, -d * 0.5), Vec2::new(0.0, -1.0));
+    g.lod(Lod::Near, |g| {
+        front.bx(g, f, Wood, -w * 0.42, 0.6, 0.5, Vec3::new(0.6, 1.2, 0.06), mul(c.palette.wood, 0.7));
+        front.decal(g, f, Matte, -w * 0.42, 0.7, 0.535, 0.5, 0.7, [0.05, 0.06, 0.05]);
+        for k in 0..3u64 {
+            let q = p + Vec2::new(-w * 0.3 + k as f32 * w * 0.3, (pick01(c, 0x71E, k) - 0.5) * d * 0.6);
+            let wq = f.to_world(q.x, q.y);
+            g.part(Matte).cylinder(wq, 0.32, 0.32, h + 0.16, h + 0.36, 10, rgba(DARK));
+        }
+    });
 }
 
 pub fn club(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -158,6 +206,43 @@ pub fn club(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     roof_gear(g, c, rng, poly, h, 0.5);
     bollards(g, c, &front, 5, 2.2);
+    club_dress(g, c, poly, h, dark);
+}
+
+/// [r41-shops] A club as one is: the painted render streaked and patched,
+/// fire exits with their lit signs down the sides, extract fans and their
+/// ducts up the side walls, the smokers' pen fenced off at a corner of the
+/// forecourt, fly posters along the street wall, the roof drained.
+fn club_dress(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, dark: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    for face in c.faces(poly) {
+        fk::wall_grain(g, c, &face, 0.0, h, dark, fk::Grain::Render);
+        if face.is_front {
+            if face.len > 8.0 {
+                fk::posters(g, c, &face, face.len * 0.2, 1.4, (face.len * 0.25).min(4.0));
+            }
+            continue;
+        }
+        if face.len > 6.0 {
+            fk::fire_exit(g, c, &face, -face.len * 0.25, mul(dark, 0.8));
+            fk::extract_fan(g, c, &face, face.len * 0.2, h - 2.2, h);
+        }
+    }
+    fk::roof_drains(g, c, poly, h, mul(c.palette.steel, 0.4));
+    let front = c.front_face(poly);
+    let d = (c.reach_out(&front) - 0.4).min(3.0);
+    if d > 1.6 {
+        let (a, b) = (front.len * 0.5 - 3.4, front.len * 0.5 - 0.3);
+        g.lod(Lod::Mid, |g| {
+            front.decal(g, f, Metal, (a + b) * 0.5, 0.55, d, b - a, 1.1, mul(c.palette.steel, 0.45));
+            for t in [a, b] {
+                front.bx(g, f, Metal, t, 0.6, d * 0.5, Vec3::new(0.06, 1.2, d), mul(c.palette.steel, 0.5));
+            }
+        });
+        let p = front.at((a + b) * 0.5, d * 0.5);
+        super::parts::bin_world(g, f.to_world(p.x, p.y), [0.2, 0.2, 0.22]);
+    }
 }
 
 pub fn cinema(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -209,6 +294,40 @@ pub fn cinema(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     bollards(g, c, &front, 5, 5.0);
+    cinema_dress(g, c, poly, &hall, lobby_h, hall_h, col);
+}
+
+/// [r41-shops] A cinema as built: the lobby's render in its grain with a
+/// cornice on modillions, fins over the marquee and a stepped parapet over
+/// the middle of the front (the old picture palace's), the auditorium a
+/// big box of panels with their joints, fire exits at street level, the
+/// hall's roof drained.
+fn cinema_dress(g: &mut Geometry, c: &Ctx, poly: &[Vec2], hall: &[Vec2], lobby_h: f32, hall_h: f32, col: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let panel = mul(c.palette.panel.first().copied().unwrap_or(col), 0.8);
+    for face in c.faces(poly) {
+        fk::wall_grain(g, c, &face, 0.0, lobby_h, col, fk::Grain::Render);
+        if !face.is_front && face.len > 6.0 {
+            fk::fire_exit(g, c, &face, face.len * 0.3, mul(col, 0.5));
+        }
+    }
+    for face in c.faces(hall) {
+        fk::wall_grain(g, c, &face, lobby_h, hall_h, panel, fk::Grain::Panels(2.4, 1.2));
+    }
+    fk::crown(g, c, poly, lobby_h + 0.35, 0.3, Plaster, mul(col, 1.08));
+    fk::roof_drains(g, c, hall, hall_h, mul(c.palette.steel, 0.5));
+    let front = c.front_face(poly);
+    if front.len > 10.0 {
+        // A stepped parapet over the middle of the front (the picture
+        // palace's frontispiece), flush with the wall, its steps coped.
+        front.bx(g, f, Plaster, 0.0, lobby_h + 1.0, -0.2, Vec3::new(front.len * 0.55, 2.0, 0.4), mul(col, 1.03));
+        front.bx(g, f, Plaster, 0.0, lobby_h + 2.3, -0.2, Vec3::new(front.len * 0.3, 0.6, 0.4), mul(col, 1.06));
+        g.lod(Lod::Mid, |g| {
+            front.bx(g, f, Plaster, 0.0, lobby_h + 2.05, -0.2, Vec3::new(front.len * 0.55 + 0.12, 0.12, 0.56), mul(col, 1.12));
+            front.bx(g, f, Plaster, 0.0, lobby_h + 2.65, -0.2, Vec3::new(front.len * 0.3 + 0.12, 0.12, 0.56), mul(col, 1.12));
+        });
+    }
 }
 
 pub fn casino(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -268,6 +387,38 @@ pub fn casino(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     bollards(g, c, &front, 8, (reach + 1.0).max(1.0));
+    casino_dress(g, c, poly, &tower, podium_h, th, floors, dark);
+}
+
+/// [r41-shops] The casino, second pass: the tower's glass framed (gold
+/// mullions and a transom at every floor on the tapering glass), gold fins
+/// on its corners; the podium's panels with their joints and a gilt
+/// cornice at its top; fire exits and a service door at the back; drains
+/// on the podium roof.
+#[allow(clippy::too_many_arguments)]
+fn casino_dress(g: &mut Geometry, c: &Ctx, poly: &[Vec2], tower: &[Vec2], podium_h: f32, th: f32, floors: i32, dark: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let gold = [0.78, 0.6, 0.28];
+    let top = scale_poly(tower, 0.9);
+    fk::loft_grid(g, c, tower, &top, podium_h, th, floors, 1.6, mul(gold, 0.8));
+    g.lod(Lod::Mid, |g| {
+        for (a, b) in tower.iter().zip(top.iter()) {
+            let (wa, wb) = (f.at2(*a, podium_h), f.at2(*b, podium_h + th));
+            g.part(Metal).beam(wa, wb, 0.35, rgba(gold));
+        }
+    });
+    for face in c.faces(poly) {
+        fk::wall_grain(g, c, &face, 0.0, podium_h, dark, fk::Grain::Panels(1.8, podium_h / 4.0));
+        if !face.is_front && face.len > 8.0 {
+            fk::fire_exit(g, c, &face, -face.len * 0.3, mul(dark, 0.8));
+        }
+    }
+    fk::crown(g, c, poly, podium_h + 0.3, 0.4, Metal, mul(gold, 0.85));
+    fk::roof_drains(g, c, poly, podium_h, mul(c.palette.steel, 0.5));
+    if let Some(back) = c.faces(poly).into_iter().filter(|x| !x.is_front && x.len > 10.0 && c.reach_out(x) > 3.0).max_by(|a, b| a.len.total_cmp(&b.len)) {
+        roller_door(g, c, &back, back.len * 0.2, 4.0, 4.2, mul(c.palette.steel, 0.6));
+    }
 }
 
 pub fn arena(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
