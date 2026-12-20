@@ -436,3 +436,5 @@ mod tests;
 
 #[cfg(test)]
 mod industry_tests;
+mod civic_tests;
+mod civic_kit;

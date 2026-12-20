@@ -1510,3 +1510,238 @@ roof with a product band painted under the rim on the rest, so a tank farm reads
 not posts from a few blocks. Hash keys built from a signed position (`as i64 as u64`) are
 combined with `wrapping_add` / `wrapping_mul` only: a plain `+` overflows (and panics in a debug
 build) when the position is negative.
+## The civic family's street grain [r41-civic]
+
+Civic and service buildings, transit buildings and car parks share one kit,
+`nd_procgen::buildings::civic_kit` (drawn from hashes of the building seed, not
+the style's random stream, so a style's layout stays what it was):
+
+| helper | draws | band |
+|---|---|---|
+| `lettering` | a name in letters (`logo::sign_line`): lit letters on signs (POLICE, FIRE STATION n, EMERGENCY, 911 DISPATCH, PRECINCT n, PUBLIC PARKING, P2..), or raised metal ones (PUBLIC LIBRARY, school names, door numbers) | lit: base (glow); metal: Mid |
+| `window_grain` | mullion and transom in front of each pane laid by `windows` (a replaced window's in white uPVC), streaks down the wall under some sills | Near |
+| `wall_services` | a rainwater pipe from a hopper head (its brackets, shoe and leak stain), a meter cabinet and conduit, dirt splashed up the wall's foot (kept under the lowest window) | pipe Mid; the rest Near |
+| `roof_plant` | an air handler on bearers (cabinet, fan housing, duct; its louvers Near), a roof hatch, the drains | Mid / Near |
+| `door_fittings` | wall lamps either side of a door (glow base, brackets Near), a bronze plaque, the street number | Near / Mid |
+| `flags` | a row of `props::flagpole` | Mid / Near |
+| `oil_stains` | dark patches on yards and decks | Near |
+
+New props in `nd_procgen::props`: `flagpole` (pole and flag Mid, footing and
+cleat Near), `pay_station`, `hydrant`, `wheel_stop` (Near). The kit's stains
+stand 4.8 cm off their wall (`civic_kit::STAIN`): two of the coplanar check's
+2 cm steps from the wall and one from `grime` and the graffiti layers.
+
+### The second pass: parks, monuments, attractions, stations [r41-civic]
+
+The kit grew placement helpers, so furniture lands on free ground and not in a
+tree, a ride or a wall:
+
+| helper | draws | band |
+|---|---|---|
+| `Clearance` | not drawn: the boxes of everything already drawn (base and detail) that rises from near the ground; `free(w, r)` asks whether a spot is clear, `take` claims one | - |
+| `forecourt_furniture` | along the lot's front: benches facing the street, bins, litter, bike hoops with bikes, a map board, each on clear ground | Near |
+| `banners` | vertical fabric banners on poles off a wall | Mid |
+| `coping_streaks` | rain streaks down from a coping or cornice | Near |
+| `plaque` | a bronze plaque on its wall | Near |
+| `patina` | green-black runs on bronze and stone | Near |
+| `paving_joints` | slab joints on the paving's own material (darker), cracked and relaid slabs | Near |
+| `memorial_grain` | an octagon of posts and chain round a monument, open on the road side, uplights, wreaths, flowers, a lectern plaque | glow base; the rest Near |
+
+New library props (`nd_procgen::props`, all Near unless said): `picnic_table`,
+`drinking_fountain`, `info_board` (a map or a notice), `sign_post`, `litter`,
+`bin_bags`, `post_and_chain`, `uplight` (its lens glow in the base), `wreath`,
+`stanchions` (queue posts and belt), `life_ring`, `bike_hoops` (hoops with
+`props::bicycle`s in some).
+
+Where it went:
+- parks (`park::grain`, on the sim's plan): path joints and wear, puddles,
+  bench wear, litter, map boards at the gates, drinking fountains, picnic
+  tables (Mid tier up), shrub borders (High), and each feature's grain (court
+  ball-stop fences and paint, playground benches, pond life rings and ducks,
+  pitch goalmouths, corner flags and dugouts, kiosk menus, toilet vents...);
+  its ground marks lie on a Near copy of the ground cut 6 m so they follow
+  the slope. Grounds (`grounds::draw`): bins, litter, path edging, lamps.
+- attractions (`attractions::visitor_grain`): the name stone at a front
+  corner (lit letters), the street furniture, the hall's streaks, pipes and
+  roof plant, bins and gate boards on grounds; plus queue lines, banners,
+  ropes and valet stands per kind.
+- story landmarks, monuments, the panopticon, the civic tower and bunker, the
+  Central Station (canopy ties and glazing bars, departure board, hanging
+  clocks, the taxi rank's sign, rail and bay lines, way-finding pylons), the
+  cable station, the stadium (gate letters, turnstiles, barriers, booths,
+  pitch lines, goals) and bus stops (end panel, gutter, timetable, bin, BUS
+  mark).
+- bike parks draw their bikes where the city does not stand live ones
+  (`Geometry::live_parked` false: the viewer, thumbnails), and always one
+  abandoned rusty bike.
+
+### The third pass: walls and windows that read at mid distance [r41-civic]
+
+Windows on the civic family's walls are set in the wall, not painted on it,
+and the walls show what they are made of from 300-700 m:
+
+| helper (`civic_kit`) | draws | band |
+|---|---|---|
+| `Wall` | not drawn: a wall's surface and color, passed to every helper below so its stains fade into that wall | - |
+| `deep_windows` | the frame and glass (base), then a reveal 19 cm deep in the wall's own color, a stone sill 27 cm out, and a head per material: brick soldier course, stone lintel with a keystone or a hood, a concrete head; a shadow under the head on dark panes | frame/glass base; the rest Mid |
+| `wall_finish` | brick: per-floor tone, a projecting course at each floor, patched bricks; stone: course bands, a string course and rusticated joints over the ground floor; concrete: cast panels with joints, per-panel tone and stains; plaster: patches and cracks; panel: faded panels and seams | Mid (cracks Near) |
+| `soft_streak`, `soft_rise` | rain streaks and foot dirt as one tapering quad on the wall's own surface, the color going from the stain to the wall (no hard rectangles) | Near |
+| `crack` | kinked thin strokes on plaster and concrete | Near |
+| `deep_opening` | [fourth pass] one opening of `deep_windows` for styles that lay their own windows (tall hall windows, lancets, ribbons, landing lights): the reveal, sill, head (no keystone over 3 m) and head shadow round glass already drawn | Mid |
+| `deep_band` | [fourth pass] a ribbon of glass with lit stretches as `band_windows` lights them, set in the wall with `deep_opening`, mullions every 1.5 m | glass base; reveal Mid; mullions Near |
+| `roof_core` | the stair and lift overrun on a flat roof, with coping, door and vent; drawn first, it returns a `RoofKeep` (its footprint, 0.6 m round it and 1.8 m before its door) that `roof_plant_around`, the masts (`RoofKeep::clear`) and `roof_gear` (on `RoofKeep::rest`) keep out of | base; coping Mid, door Near |
+| `props::chain_link_mesh` | [fourth pass; was `park::chain_link` and a second private one in `undercroft.rs`] the see-through wire grid of a chain-link fence (two-sided 1.6 cm quads every 0.3 m), for park ball-stops and the undercroft's fences | Close only (it shimmered in Near); posts and rails are the caller's |
+
+Every Mid box the heads add is sunk into the wall to a depth of its own
+(soldier 11 mm, lintel 17, keystone 23, hood 29, concrete head 35, string
+course 41, floor course 47), so their back faces never share a plane with
+each other's or with canopies and buttresses (the coplanar clash test).
+Distances out from the wall: `SKIN` 8.7 mm (tone decals), `JOINT` 13.6 mm
+(joints), `DEEP_REVEAL` 19.3 cm. The detail allowance in
+`geometry_stays_near_its_lot` went from 2.5x to 3x the base budget for this
+(for every family, not only the civic one).
+
+Silhouettes: a cornice under every service block's parapet, a stair/lift core
+on flat civic roofs, a stepped parapet over the fire station's bays, the
+school's gym hall raised at one end of the wing, a plant penthouse on the
+hospital's ward block, deep slots under hoods on the bunker and panopticon.
+Grounds and parks: walks of asphalt, pavers, flags, gravel (steel edging) or
+earth hashed per park; brick or concrete low walls with coping; capped gate
+piers; a granite curb along a promenade's water edge. Lit booth windows
+(civic tower, panopticon guard post, stadium kiosks, cable station ticket
+machine) sit in the base mesh with their booths, 12 mm out along the face.
+
+### The fourth pass: the rest of the family set into its walls [r41-civic]
+
+The kinds that lay their own windows now set them with `deep_opening` /
+`deep_band`: the town hall's tall hall windows (stone lintels and keystones,
+courses, a string course, rusticated ground floor), its dormers and tower
+lancets; the lighthouse hotel's wing (hoods over every window, lobby
+windows, side and back windows, render patches, a cornice); the Central
+Station's stone base (punched windows in place of a glass ribbon), its
+pavilion (balustrade, deep side windows) and clock tower (slit windows,
+courses); the bus depot's side lights (a deep band), cladding seams, a
+glazed roof monitor and a rendered office with deep windows and a door; the
+car park's stair core (cast panels, deep landing lights, a coping); the art
+and history museums', the cathedral's (its buttresses now between the bays)
+and belfries' windows; the concert hall podium's side windows; deep glass
+ribbons on the casino and the science museum. The water tower market got a
+louvered ridge lantern and a catwalk round its tank; the timber tower its
+storeys' own timber shades, drip flashing at each slab, mullions and a glass
+roof balustrade. The hospital's green band runs round the parapet with the
+name in white lit letters on it, and its crosses stand on roof signs. The
+lit attic dormers and the tower lancets are plain glow or dark, so the cards'
+storey counts hold (`storeys_tests`).
+
+Late in the fourth pass: glow that stood in for glass by day is marked
+`NIGHT_MARK` (left out by day) with the day's material under it: the town
+hall's clock dials (an enameled dial, a bronze bezel and hour marks, Mid),
+the Central Station vault's end fans (glass, with steel fan mullions and
+two arched transoms in the base mesh) and the cathedral's belfries (dark,
+with louvers in Mid). The viewer's `eye_height` gives the sheets a
+pedestrian's camera (docs/REMOTE.md).
+
+### The fifth pass: shapes that read from a few blocks [r41-civic]
+
+The kinds still flat from a few blocks got their structure, mostly in Mid:
+the stadium's outside is a concrete frame (a pier at every bay standing past
+the rim, the concourse slab edge, the ground concourse's openings deep
+between the piers, dark concourse ribbons with mullions near, panel seams,
+four ramp towers with landings); the metro entrance has granite cheek walls
+and copings round its well, steel fascias, a lit station name, and a glass
+lift or a louvered vent shaft beside the stairs (hashed); the cable station
+hall (`nd_app/src/render/cable.rs`) has a concrete upstand under the glass,
+transoms, the ticket hall's windows in deep surrounds and a door canopy, the
+drive house's ribs, louvers and windows; the aquarium's tank windows sit in
+deep cast surrounds with mullions and transoms on the curtain wall and
+cladding on the back and ends; the pier's booths are boarded with a deep
+ticket window, the gate pylons in stone courses; the dispatch center has
+sun fins across its front and a corner stair tower; the casino tower slab
+edges, bronze fins and a crown screen; the convention center's transoms;
+the landmark arch's stone courses, plinths and imposts; the car park core's
+head (lift motor room, slits, the roof door and EXIT sign); the jail's cell
+slits deep under heads and a stair tower per block; the observatory hall's
+tall windows. New kit helper: `civic_kit::night_pane`, a pane for a kind
+whose card counts no storeys (dark glass by day, a `NIGHT_MARK` light after
+dark; never a window light). No new library prop.
+
+### The sixth pass: review fixes, roofs and the cable station's front [r41-civic]
+
+- New library prop `props::deep_window` (base glass, Mid surround, sill and
+  head shadow): a window set deep in a wall drawn in world space where no
+  building `Face` is to hand. The cable station renderer
+  (`nd_app/src/render/cable.rs`, the one civic kind nd_app draws) uses it for
+  every opening; its private copy of `civic_kit::deep_opening` is gone.
+- The cable station's ticket hall stands out from under the platform on the
+  side toward the station's entrance (where people walk in), when the ground
+  before it has room (4 m short of the entrance): cast concrete, a glazed
+  front in deep surrounds, the door under a canopy, a fascia with the line's
+  name lit, roof plant (Mid). At a ground station the platform hid the old
+  hall under it.
+- New kit helper `civic_kit::roof_finish` (Mid): a flat roof's membrane in
+  sheets about 5 m square, each its own tone, darker repair patches and the
+  ponding round the drains, keeping clear of what a style lays on its roof
+  (a dome's foot). Every `roof_plant` roof gets it, and the courthouse.
+- `night_pane` lit after dark with `deep_opening(dark = true)` put the head's
+  shadow decal over the glow: a lit pane now passes `dark = false` (the
+  stadium's concourses); the convention center's hall light behind its glass
+  is a `NIGHT_MARK` glow (a tan sheet over the glass by day).
+- New kit helper `civic_kit::roof_seams` (Mid): standing seams or lead rolls
+  up a pitched slope given as four world corners and its outward normal, a
+  few sheets weathered. The cathedral's nave (lead) and the history museum's
+  portico roof (copper going green) use it.
+- Kinds that still read flat from a few blocks (the mid camera audit), each
+  given its material: jail blocks (precast fins between the cell columns,
+  1.5 m slits with bars at Near, a caged rec deck on every other block's
+  roof), the art museum (glazed ground story, cornice, stone panel joints;
+  its banners start above the glass), the bunker (cast panels), the bus
+  depot (roof seams, replaced sheets, gutter, downpipes clear of its name),
+  the science museum (glazed upper front), the panopticon (slits clear of the
+  bureau's name), the school and the library (roof membranes).
+- Gate arches over a park kind's way in (`gate_arch_in`) stand at the plan's
+  entrance nearest the front and point straight in, stepping in until both
+  pylons are on the lot. The zoo's was never drawn: its first path is the
+  visitors' loop, which leaves the gate along the fence.
+- Dispatch center sun fins stop short of the 911 DISPATCH board; the casino
+  crown's screen faces are picked by where they face, not by index; the car
+  park's motor room is fitted to its stair core or left out.
+- Light behind glass that stood in front of it by day as a tan band is a
+  `NIGHT_MARK` glow now on the opera house's foyer (with bronze mullions and
+  a transom, mid) as on the convention center; the glasshouse's wings light
+  bay by bay after dark, dimmer and greener where the planting is thick.
+- The water tower market's roof shows its timber from under it (mid): tie
+  beams every 3 m with king posts, a ridge beam and purlins. The aquarium's
+  wave roof is in standing seams and the observatory's flat roof round the
+  drums in membrane sheets.
+- The dispatch center's ops-room ribbons light bay by bay (screens brighter
+  or dimmer by hash; one even blue band read as a painted stripe), with
+  steel mullions and a transom from a few blocks (they were near only). The
+  Central Station's three doorways are glass in steel frames and transoms
+  by day, the hall's warm light behind them only after dark (they were tan
+  boards). The landmark arch's relief panels are framed bronze with raised
+  figures (mid), washed in lamp light only after dark.
+- The jail's perimeter wall from the street: a precast post at every third
+  panel joint and a coping along the top (mid), and on the front the sally
+  port, a ribbed steel vehicle gate with hazard stripes between two concrete
+  piers under a lintel (the wall was one blank slab at street level).
+- The hospital's podium roof round the ward block and the ward block's roof
+  carry the membrane too (clear of the block, the penthouse and the
+  helipad). The roof sheets' tones spread 0.84-1.14 (0.92-1.08 washed out
+  in full sun on a white roof).
+- The gate arches' signs (zoo, amusement park, pleasure pier) by day are a
+  painted board, the neon's color on cream, in a thin neon tube outline; the
+  whole face lights only after dark (`NIGHT_MARK`). The face was a glow box
+  lit all day and read as a flat colored board from the street.
+- The cathedral's transept arms carry stone courses and a tall lancet set
+  deep in each end and side (they were blank blocks, a dark box beside the
+  west front from the street); its lancets and the nave's are dark leaded
+  glass by day, their colored light only after dark (by day violet bars).
+- The convention center's barrel roof is closed at both ends: the end walls
+  stopped at the eaves and the sky showed between them and the roof (up to
+  5 m at the crown, a gap since the kind was drawn); each end now rises to
+  the roof in panels with a glazed lunette.
+- The science museum's glass vault is glazed at both ends with steel
+  mullions (mid): the hall's walls stopped at the springing and the sky
+  showed under the end ribs. The end glass takes the palette's first glass
+  rather than a draw from the kind's random stream, which would have changed
+  everything drawn after it.

@@ -83,7 +83,7 @@ pub fn append_xf(dst: &mut Geometry, src: &Geometry, rot: Mat3, off: Vec3) {
 
 // ── the bicycle ─────────────────────────────────────────────────────────────
 
-/// How a bicycle looks: its frame colour, its size (1 a grown-up's, ~0.6 a
+/// How a bicycle looks: its frame color, its size (1 a grown-up's, ~0.6 a
 /// child's), how fine (the household layer's, seen from a few metres, or a
 /// rack's of many), and a cargo box in front.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -498,5 +498,393 @@ pub fn mailbox(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3]) {
         m.boxed(at(0.0, 1.16, -0.05), Vec3::new(0.2, 0.2, 0.48), yaw, rgba(color));
         m.boxed(at(0.0, 1.27, -0.05), Vec3::new(0.15, 0.05, 0.46), yaw, rgba(color));
         g.part(Matte).boxed(at(0.115, 1.25, 0.05), Vec3::new(0.02, 0.2, 0.05), yaw, rgba([0.6, 0.1, 0.08]));
+    });
+}
+
+// ── [r41-civic] civic street furniture ──────────────────────────────────────
+
+/// [r41-civic] A flagpole at a world point: a tapered pole `h` tall with a
+/// gilt ball on top (mid detail: it reads from a few blocks), a flag of
+/// three bands `bands` (top to bottom) flying along `yaw`, both sides drawn
+/// (mid), and a concrete footing with a cleat (near). A 9-12 m pole flies a
+/// 1.5-1.8 m flag.
+pub fn flagpole(g: &mut Geometry, w: Vec2, h: f32, yaw: f32, bands: [[f32; 3]; 3], metal: [f32; 3]) {
+    let fly = h * 0.16;
+    let hoist = fly * 0.62;
+    let along = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    g.lod(Lod::Mid, |g| {
+        g.part(Metal).cylinder(w, 0.075, 0.045, 0.0, h, 6, rgba(metal));
+        g.part(Metal).boxed(Vec3::new(w.x, h + 0.08, w.y), Vec3::splat(0.16), yaw, rgba([0.62, 0.48, 0.18]));
+        let top = h - 0.25;
+        for (k, col) in bands.iter().enumerate() {
+            let bh = hoist / 3.0;
+            let cy = top - bh * (k as f32 + 0.5);
+            // Rippled: the fly end a touch lower and turned, so the flag is
+            // not a board.
+            let center = Vec3::new(w.x, cy, w.y) + along * (0.06 + fly * 0.5);
+            let side = Vec3::new(-along.z, 0.0, along.x);
+            let m = g.part(Matte);
+            m.decal(center, along + side * 0.12, Vec3::Y, fly, bh, side, rgba(*col));
+            m.decal(center, along + side * 0.12, Vec3::Y, fly, bh, -side, rgba(mul(*col, 0.85)));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        g.part(Matte).cylinder(w, 0.28, 0.3, 0.0, 0.22, 8, rgba([0.42, 0.41, 0.39]));
+        let cleat = Vec3::new(w.x, 1.3, w.y) + along * 0.07;
+        g.part(Metal).boxed(cleat, Vec3::new(0.05, 0.2, 0.05), yaw, rgba(metal));
+    });
+}
+
+/// [r41-civic] A pay station on a car park or at a curb: a steel cabinet on
+/// a plinth facing along `yaw` (its screen and slot side), a dark screen, a
+/// lit card slot, a blue "P" plate on top. Near detail (street grain).
+pub fn pay_station(g: &mut Geometry, w: Vec2, yaw: f32, body: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let face = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+        let side = Vec3::new(-face.z, 0.0, face.x);
+        g.part(Matte).boxed(Vec3::new(w.x, 0.05, w.y), Vec3::new(0.42, 0.1, 0.52), yaw, rgba([0.4, 0.4, 0.39]));
+        g.part(Metal).boxed(Vec3::new(w.x, 0.8, w.y), Vec3::new(0.32, 1.4, 0.42), yaw, rgba(body));
+        let front = Vec3::new(w.x, 0.0, w.y) + face * 0.162;
+        let m = g.part(Matte);
+        m.decal(front + Vec3::Y * 1.18, side, Vec3::Y, 0.24, 0.17, face, rgba(DARK));
+        m.decal(front + Vec3::Y * 0.9, side, Vec3::Y, 0.16, 0.05, face, rgba([0.08, 0.08, 0.09]));
+        m.decal(front + Vec3::Y * 0.62, side, Vec3::Y, 0.2, 0.12, face, rgba([0.06, 0.06, 0.07]));
+        g.part(Matte).boxed(Vec3::new(w.x, 1.66, w.y), Vec3::new(0.06, 0.12, 0.3), yaw, rgba([0.08, 0.2, 0.62]));
+    });
+}
+
+/// [r41-civic] A fire hydrant at a world point: barrel, bonnet and two
+/// hose outlets, painted `color` (near detail, street grain).
+pub fn hydrant(g: &mut Geometry, w: Vec2, yaw: f32, color: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Metal);
+        m.cylinder(w, 0.13, 0.13, 0.0, 0.08, 8, rgba(mul(color, 0.8)));
+        m.cylinder(w, 0.1, 0.1, 0.08, 0.62, 8, rgba(color));
+        m.cylinder(w, 0.12, 0.05, 0.62, 0.76, 8, rgba(color));
+        for s in [-1.0f32, 1.0] {
+            let d = Vec3::new(yaw.cos(), 0.0, yaw.sin()) * (0.12 * s);
+            m.boxed(Vec3::new(w.x, 0.45, w.y) + d, Vec3::new(0.1, 0.08, 0.08), yaw, rgba(mul(color, 0.9)));
+        }
+    });
+}
+
+/// [r41-civic] A precast wheel stop at the head of a parking bay: 1.8 m
+/// long, 15 cm high, across the bay along `yaw`, faded paint by `wear`
+/// (near detail; a lot has dozens).
+pub fn wheel_stop(g: &mut Geometry, w: Vec2, y: f32, yaw: f32, wear: f32) {
+    g.lod(Lod::Near, |g| {
+        let col = [0.33 - 0.1 * wear, 0.32 - 0.1 * wear, 0.3 - 0.09 * wear];
+        g.part(Surface::Concrete).boxed_open(Vec3::new(w.x, y + 0.065, w.y), Vec3::new(1.8, 0.13, 0.2), yaw, rgba(col));
+    });
+}
+
+// ── [r41-civic] park, plaza and forecourt furniture ─────────────────────────
+
+/// A unit vector along map heading `yaw`, and the one across it.
+fn axes(yaw: f32) -> (Vec3, Vec3) {
+    let d = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+    (d, Vec3::new(-d.z, 0.0, d.x))
+}
+
+/// [r41-civic] A picnic table with its two bench seats at a world point,
+/// its length along `yaw` (near). [sc-street] A six-seat park table is
+/// 1.8 m long, its top 0.75 m up and 0.7 m wide, its seats 0.45 m up and
+/// 0.55 m out each side, on two A-frames.
+pub fn picnic_table(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], frame: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let (d, n) = axes(yaw);
+        let at = |a: f32, y: f32, c: f32| Vec3::new(w.x, y, w.y) + d * a + n * c;
+        for k in 0..3 {
+            let c = -0.24 + 0.24 * k as f32;
+            g.part(Wood).boxed(at(0.0, 0.75, c), Vec3::new(1.8, 0.05, 0.22), yaw, rgba(mul(wood, 0.94 + 0.04 * k as f32)));
+        }
+        for s in [-1.0f32, 1.0] {
+            g.part(Wood).boxed(at(0.0, 0.45, s * 0.58), Vec3::new(1.8, 0.05, 0.26), yaw, rgba(mul(wood, 0.9)));
+            // The A-frame at each end: two splayed legs and the seat bearer.
+            let e = s * 0.62;
+            for c in [-1.0f32, 1.0] {
+                g.part(Matte).beam(at(e, 0.0, c * 0.7), at(e, 0.73, c * 0.12), 0.06, rgba(frame));
+            }
+            g.part(Matte).boxed(at(e, 0.41, 0.0), Vec3::new(0.06, 0.05, 1.45), yaw, rgba(frame));
+        }
+    });
+}
+
+/// [r41-civic] A drinking fountain at a world point facing `yaw`: a
+/// pedestal 0.95 m high, its bowl and spout, a grate and a wet patch at
+/// its foot (near).
+pub fn drinking_fountain(g: &mut Geometry, w: Vec2, yaw: f32, body: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let (d, n) = axes(yaw);
+        g.part(Metal).cylinder(w, 0.17, 0.14, 0.0, 0.88, 8, rgba(body));
+        g.part(Metal).cylinder(w + Vec2::new(d.x, d.z) * 0.08, 0.24, 0.2, 0.86, 0.96, 10, rgba(mul(body, 1.1)));
+        let spout = Vec3::new(w.x, 1.0, w.y) + d * 0.1;
+        g.part(Metal).boxed(spout, Vec3::new(0.06, 0.08, 0.04), yaw, rgba([0.7, 0.7, 0.68]));
+        let m = g.part(Matte);
+        m.decal(Vec3::new(w.x, 0.012, w.y) + d * 0.45, n, d, 0.5, 0.3, Vec3::Y, rgba([0.1, 0.1, 0.11]));
+        m.decal(Vec3::new(w.x, 0.009, w.y) + d * 0.5, n, d, 1.1, 0.8, Vec3::Y, rgba([0.16, 0.16, 0.15]));
+    });
+}
+
+/// [r41-civic] A notice board or map board on two posts at a world point,
+/// its face along `yaw` (both faces drawn): a 1.4 x 0.95 m panel 1.45 m up
+/// under a little roof; `map` paints the park's plan on it (blocks of
+/// green, paths and a "you are here" dot), else pinned notices (near).
+pub fn info_board(g: &mut Geometry, w: Vec2, yaw: f32, frame: [f32; 3], map: bool, salt: u64) {
+    g.lod(Lod::Near, |g| {
+        let (d, n) = axes(yaw);
+        let c = Vec3::new(w.x, 0.0, w.y);
+        for s in [-0.75f32, 0.75] {
+            g.part(Matte).boxed(c + d * s + Vec3::Y * 1.05, Vec3::new(0.09, 2.1, 0.09), yaw, rgba(frame));
+        }
+        g.part(Matte).boxed(c + Vec3::Y * 1.45, Vec3::new(1.5, 1.05, 0.08), yaw, rgba(frame));
+        g.part(Matte).boxed(c + Vec3::Y * 2.08, Vec3::new(1.7, 0.06, 0.34), yaw, rgba(mul(frame, 0.8)));
+        for side in [-1.0f32, 1.0] {
+            let face = c + Vec3::Y * 1.45 + n * (0.041 * side);
+            let m = g.part(Matte);
+            m.decal(face, d, Vec3::Y, 1.36, 0.92, n * side, rgba([0.82, 0.8, 0.74]));
+            let f2 = face + n * (0.004 * side);
+            if map {
+                m.decal(f2 + d * -0.25 + Vec3::Y * 0.12, d, Vec3::Y, 0.6, 0.45, n * side, rgba([0.36, 0.55, 0.3]));
+                m.decal(f2 + d * 0.32 - Vec3::Y * 0.18, d, Vec3::Y, 0.5, 0.3, n * side, rgba([0.3, 0.45, 0.62]));
+                m.decal(f2 + Vec3::Y * 0.02, d, Vec3::Y, 1.2, 0.05, n * side, rgba([0.9, 0.86, 0.7]));
+                m.decal(f2 + d * 0.05, Vec3::Y, d, 0.8, 0.05, n * side, rgba([0.9, 0.86, 0.7]));
+                m.decal(f2 + d * 0.1 - Vec3::Y * 0.05 + n * (0.002 * side), d, Vec3::Y, 0.07, 0.07, n * side, rgba([0.85, 0.12, 0.1]));
+                m.decal(f2 + Vec3::Y * 0.38, d, Vec3::Y, 1.2, 0.1, n * side, rgba([0.12, 0.25, 0.15]));
+            } else {
+                for k in 0..5u64 {
+                    let a = h01(salt, k * 4 + (side > 0.0) as u64 * 64);
+                    let x = -0.5 + 0.25 * k as f32 + (a - 0.5) * 0.08;
+                    let y = (h01(salt, k * 4 + 1) - 0.5) * 0.4;
+                    let col = [[0.95, 0.94, 0.9], [0.9, 0.85, 0.4], [0.75, 0.85, 0.95], [0.95, 0.7, 0.7]][(hmix(salt, k) % 4) as usize];
+                    m.decal(f2 + d * x + Vec3::Y * y, d, Vec3::Y, 0.2, 0.28, n * side, rgba(col));
+                }
+            }
+        }
+    });
+}
+
+/// [r41-civic] A sign plate on a post at a world point, the plate across
+/// `yaw` (both faces), `plate_w` x `plate_h` with its top at `h` (near).
+#[allow(clippy::too_many_arguments)]
+pub fn sign_post(g: &mut Geometry, w: Vec2, yaw: f32, h: f32, plate_w: f32, plate_h: f32, plate: [f32; 3], post: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        g.part(Metal).cylinder(w, 0.035, 0.035, 0.0, h, 6, rgba(post));
+        g.part(Matte).boxed(Vec3::new(w.x, h - plate_h * 0.5, w.y), Vec3::new(plate_w, plate_h, 0.03), yaw, rgba(plate));
+    });
+}
+
+/// [r41-civic] Litter round a world point: `n` cups, cans, wrappers and
+/// paper within `r`, flat on the ground (near). Hashed from `salt`: the
+/// same spot always has the same litter.
+pub fn litter(g: &mut Geometry, w: Vec2, r: f32, n: usize, salt: u64) {
+    const COL: [[f32; 3]; 6] = [[0.86, 0.85, 0.8], [0.75, 0.2, 0.18], [0.3, 0.55, 0.8], [0.62, 0.62, 0.6], [0.85, 0.75, 0.3], [0.2, 0.2, 0.22]];
+    g.lod(Lod::Near, |g| {
+        for i in 0..n as u64 {
+            let a = h01(salt, i * 5) * TAU;
+            let p = w + Vec2::from_angle(a) * r * h01(salt, i * 5 + 1).sqrt();
+            let col = COL[(hmix(salt, i * 5 + 2) % 6) as usize];
+            let yaw = h01(salt, i * 5 + 3) * TAU;
+            if h01(salt, i * 5 + 4) < 0.3 {
+                // A can or a cup on its side.
+                g.part(Metal).boxed(Vec3::new(p.x, 0.035, p.y), Vec3::new(0.12, 0.065, 0.065), yaw, rgba(col));
+            } else {
+                g.part(Matte).boxed(Vec3::new(p.x, 0.012, p.y), Vec3::new(0.22, 0.01, 0.16), yaw, rgba(col));
+            }
+        }
+    });
+}
+
+/// [r41-civic] Black rubbish bags heaped at a world point: `n` of them
+/// (near), hashed from `salt`.
+pub fn bin_bags(g: &mut Geometry, w: Vec2, n: usize, salt: u64) {
+    g.lod(Lod::Near, |g| {
+        for i in 0..n as u64 {
+            let p = w + Vec2::from_angle(h01(salt, i * 3) * TAU) * 0.35 * h01(salt, i * 3 + 1);
+            let s = 0.4 + 0.2 * h01(salt, i * 3 + 2);
+            let col = if i % 4 == 3 { [0.25, 0.3, 0.45] } else { [0.05, 0.05, 0.06] };
+            let m = g.part(Tarp);
+            m.cylinder(p, s * 0.55, s * 0.4, 0.0, s * 0.8, 7, rgba(col));
+            m.cylinder(p, s * 0.4, 0.05, s * 0.8, s * 1.05, 7, rgba(col));
+        }
+    });
+}
+
+/// [r41-civic] Posts and a sagging chain between world points `a` and `b`
+/// round a memorial or a lawn: cast posts 0.75 m high every 1.8 m, the
+/// chain hanging in two links between each pair (near).
+pub fn post_and_chain(g: &mut Geometry, a: Vec2, b: Vec2, post: [f32; 3], chain: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.5 {
+        return;
+    }
+    g.lod(Lod::Near, |g| {
+        let n = (len / 1.8).ceil().max(1.0) as usize;
+        let pts: Vec<Vec2> = (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).collect();
+        for p in &pts {
+            g.part(Metal).cylinder(*p, 0.06, 0.05, 0.0, 0.72, 6, rgba(post));
+            g.part(Metal).cylinder(*p, 0.075, 0.0, 0.72, 0.82, 6, rgba(post));
+        }
+        for s in pts.windows(2) {
+            let m = s[0].lerp(s[1], 0.5);
+            let (p0, p1, pm) = (Vec3::new(s[0].x, 0.62, s[0].y), Vec3::new(s[1].x, 0.62, s[1].y), Vec3::new(m.x, 0.45, m.y));
+            g.part(Metal).tube(p0, pm, 0.014, 3, rgba(chain));
+            g.part(Metal).tube(pm, p1, 0.014, 3, rgba(chain));
+        }
+    });
+}
+
+/// [r41-civic] A ground uplight at a world point aimed at a statue or a
+/// wall: the lens a small glow in the base mesh (lit at night from
+/// afar), its steel ring near.
+pub fn uplight(g: &mut Geometry, w: Vec2, color: [f32; 3]) {
+    g.part(Surface::Glow).cylinder_capped(w, 0.1, 0.1, 0.02, 0.045, 8, false, true, rgba(color));
+    g.lod(Lod::Near, |g| g.part(Metal).cylinder(w, 0.16, 0.16, 0.0, 0.04, 8, rgba([0.3, 0.3, 0.31])));
+}
+
+/// [r41-civic] A wreath laid against a plinth at a world point, facing
+/// `yaw`: a ring of leaves with a red ribbon, on a little stand (near).
+pub fn wreath(g: &mut Geometry, w: Vec2, yaw: f32, leaf: [f32; 3]) {
+    g.lod(Lod::Near, |g| {
+        let (d, n) = axes(yaw);
+        let c = Vec3::new(w.x, 0.55, w.y);
+        let k = 10;
+        for i in 0..k {
+            let a0 = i as f32 / k as f32 * TAU;
+            let a1 = (i + 1) as f32 / k as f32 * TAU;
+            let p = |a: f32| c + n * (a.cos() * 0.32) + Vec3::Y * (a.sin() * 0.32) - d * 0.0;
+            g.part(Foliage).tube(p(a0), p(a1), 0.07, 4, rgba(mul(leaf, 0.8 + 0.1 * (i % 2) as f32)));
+        }
+        g.part(Matte).boxed(c - Vec3::Y * 0.3 + d * 0.02, Vec3::new(0.04, 0.22, 0.12), yaw, rgba([0.65, 0.06, 0.08]));
+        g.part(Matte).beam(Vec3::new(w.x, 0.0, w.y) - d * 0.2, c - d * 0.05, 0.025, rgba([0.2, 0.18, 0.15]));
+    });
+}
+
+/// [r41-civic] Queue posts with a belt between world points `a` and `b`:
+/// chromed posts 0.95 m high on round bases every 2 m, a belt of `belt`
+/// between them (near).
+pub fn stanchions(g: &mut Geometry, a: Vec2, b: Vec2, belt: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.5 {
+        return;
+    }
+    g.lod(Lod::Near, |g| {
+        let n = (len / 2.0).ceil().max(1.0) as usize;
+        let pts: Vec<Vec2> = (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).collect();
+        for p in &pts {
+            g.part(Metal).cylinder(*p, 0.17, 0.17, 0.0, 0.03, 10, rgba([0.2, 0.2, 0.21]));
+            g.part(Metal).cylinder(*p, 0.03, 0.03, 0.03, 0.95, 6, rgba([0.72, 0.72, 0.74]));
+        }
+        let dir = (b - a).normalize_or_zero();
+        let side = Vec3::new(-dir.y, 0.0, dir.x);
+        for s in pts.windows(2) {
+            let m = s[0].lerp(s[1], 0.5);
+            let l = s[0].distance(s[1]);
+            let m3 = Vec3::new(m.x, 0.86, m.y);
+            g.part(Matte).decal(m3, Vec3::new(dir.x, 0.0, dir.y), Vec3::Y, l, 0.05, side, rgba(belt));
+            g.part(Matte).decal(m3, Vec3::new(dir.x, 0.0, dir.y), Vec3::Y, l, 0.05, -side, rgba(belt));
+        }
+    });
+}
+
+/// [r41-civic] A life ring on its post by a pond or a quay, facing `yaw`
+/// (near).
+pub fn life_ring(g: &mut Geometry, w: Vec2, yaw: f32) {
+    g.lod(Lod::Near, |g| {
+        let (d, n) = axes(yaw);
+        g.part(Wood).boxed(Vec3::new(w.x, 0.8, w.y), Vec3::new(0.1, 1.6, 0.1), yaw, rgba([0.45, 0.32, 0.2]));
+        g.part(Wood).boxed(Vec3::new(w.x, 1.55, w.y) + d * 0.05, Vec3::new(0.06, 0.5, 0.75), yaw, rgba([0.75, 0.72, 0.66]));
+        let c = Vec3::new(w.x, 1.2, w.y) + d * 0.12;
+        let k = 12;
+        for i in 0..k {
+            let a0 = i as f32 / k as f32 * TAU;
+            let a1 = (i + 1) as f32 / k as f32 * TAU;
+            let p = |a: f32| c + n * (a.cos() * 0.3) + Vec3::Y * (a.sin() * 0.3);
+            let col = if (i / 3) % 2 == 0 { [0.9, 0.35, 0.08] } else { [0.88, 0.88, 0.85] };
+            g.part(Matte).tube(p(a0), p(a1), 0.06, 4, rgba(col));
+        }
+    });
+}
+
+/// [r41-civic] A stand of `n` hoops for bikes along map direction `along`
+/// from a world point, 0.9 m apart, with bikes locked to some (`fill` of
+/// the places, hashed from `salt`): a forecourt's or a park's own rack,
+/// not one the sim counts (near).
+pub fn bike_hoops(g: &mut Geometry, w: Vec2, along: Vec2, n: usize, fill: f32, steel: [f32; 3], salt: u64) {
+    let along = along.normalize_or(Vec2::X);
+    let across = along.perp();
+    const FRAMES: [[f32; 3]; 6] = [[0.08, 0.08, 0.09], [0.55, 0.08, 0.07], [0.1, 0.22, 0.45], [0.7, 0.7, 0.68], [0.12, 0.3, 0.16], [0.6, 0.45, 0.1]];
+    for i in 0..n {
+        let p = w + along * (i as f32 - (n as f32 - 1.0) * 0.5) * 0.9;
+        g.lod(Lod::Near, |g| {
+            // An inverted U of tube, 0.8 m high and 0.7 m long, across the row.
+            let (a, b) = (p - across * 0.35, p + across * 0.35);
+            let m = g.part(Metal);
+            m.tube(Vec3::new(a.x, 0.0, a.y), Vec3::new(a.x, 0.7, a.y), 0.03, 6, rgba(steel));
+            m.tube(Vec3::new(b.x, 0.0, b.y), Vec3::new(b.x, 0.7, b.y), 0.03, 6, rgba(steel));
+            m.tube(Vec3::new(a.x, 0.7, a.y), Vec3::new(b.x, 0.7, b.y), 0.03, 6, rgba(steel));
+        });
+        if h01(salt, i as u64) < fill {
+            let side = if hmix(salt, i as u64 + 50) % 2 == 0 { 1.0 } else { -1.0 };
+            let q = p + along * (0.2 * side);
+            let col = FRAMES[(hmix(salt, i as u64 + 90) % 6) as usize];
+            bicycle(g, Pose::along(Vec3::new(q.x, 0.0, q.y), across * if hmix(salt, i as u64 + 7) % 2 == 0 { 1.0 } else { -1.0 }), Bike::plain(col));
+        }
+    }
+}
+
+/// [r41-civic] The mesh of a chain-link fence from `a` to `b` (world), from
+/// `y0` to `y0 + h`: a grid of 1.6 cm wires both ways every 0.3 m, each a
+/// quad facing either side, so what stands behind shows through. Only in
+/// `Lod::Close` (in the near band its fine wires shimmered); the caller's
+/// posts and rails carry the fence from farther off. One for every
+/// chain-link (the park courts' ball-stops, the undercroft's fences).
+pub fn chain_link_mesh(g: &mut Geometry, a: Vec2, b: Vec2, y0: f32, h: f32, col: [f32; 3]) {
+    let len = a.distance(b);
+    if len < 0.5 || h < 0.3 {
+        return;
+    }
+    let along = (b - a) / len;
+    let (a3, n3) = (Vec3::new(along.x, 0.0, along.y), Vec3::new(-along.y, 0.0, along.x));
+    let wire = 0.016;
+    g.lod(Lod::Close, |g| {
+        let m = g.part(Matte);
+        let cols = (len / 0.3).ceil() as i32;
+        for k in 1..cols {
+            let p = a + along * (len * k as f32 / cols as f32);
+            for side in [n3, -n3] {
+                m.decal(Vec3::new(p.x, y0 + h * 0.5, p.y), a3, Vec3::Y, wire, h, side, rgba(col));
+            }
+        }
+        let rows = (h / 0.3).ceil() as i32;
+        let mid = (a + b) * 0.5;
+        for k in 1..rows {
+            for side in [n3, -n3] {
+                m.decal(Vec3::new(mid.x, y0 + h * k as f32 / rows as f32, mid.y), a3, Vec3::Y, len, wire, side, rgba(col));
+            }
+        }
+    });
+}
+
+/// [r41-civic] A window set deep in a wall drawn in world space, where no
+/// building `Face` is to hand (the app's cable stations): the dark glass at
+/// `p` (the opening's middle on the wall's surface), its jambs and head
+/// standing 20 cm proud as a deep surround, a sill 30 cm proud under it and
+/// the head's shadow on the glass (mid). `tan` runs along the wall, `out`
+/// off it (both unit, level). The same build as the building kit's
+/// `civic_kit::deep_opening`, which works on a `Face`.
+#[allow(clippy::too_many_arguments)]
+pub fn deep_window(g: &mut Geometry, p: Vec3, tan: Vec3, out: Vec3, w: f32, h: f32, wall: [f32; 3]) {
+    let yaw = tan.z.atan2(tan.x);
+    g.part(Surface::Glass).boxed(p + out * 0.01, Vec3::new(w, h, 0.04), yaw, rgba(mul(DARK, 1.5)));
+    g.lod(Lod::Mid, |g| {
+        let surround = rgba(mul(wall, 1.08));
+        for s in [-1.0f32, 1.0] {
+            g.part(Surface::Concrete).boxed(p + tan * (s * (w * 0.5 + 0.09)) + out * 0.1, Vec3::new(0.18, h + 0.36, 0.2), yaw, surround);
+        }
+        g.part(Surface::Concrete).boxed(p + Vec3::Y * (h * 0.5 + 0.09) + out * 0.1, Vec3::new(w + 0.36, 0.18, 0.2), yaw, surround);
+        g.part(Surface::Concrete).boxed(p - Vec3::Y * (h * 0.5 + 0.05) + out * 0.15, Vec3::new(w + 0.5, 0.1, 0.3), yaw, rgba(mul(wall, 1.2)));
+        // The surround's shadow on the glass under the head.
+        g.part(Matte).boxed(p + Vec3::Y * (h * 0.5 - h * 0.1) + out * 0.035, Vec3::new(w, h * 0.2, 0.01), yaw, rgba(mul(DARK, 0.8)));
     });
 }
