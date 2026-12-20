@@ -75,7 +75,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if banded && floors > 3 {
                 hk::tile_bands(g, c, &face, fh, floors - 2, fh, tone);
             }
-            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), deep: false, ..dress });
+            hk::flat_windows_on(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), deep: false, ..dress }, None);
             grime(g, c, rng, &face, 0.0, h, 2.5);
             g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.2));
             graffiti(g, c, rng, &face, 0.0, fh * 1.2, 1.0 + c.wear);
@@ -99,6 +99,8 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         parapet_bare(g, c, cell, h, 0.7, 0.2, s, mul(col, 0.9));
         g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.7);
+        // [r41-districts] Last on the roof: a hut and a tank where it is free.
+        hk::roof_huts(g, c, cell, h);
     }
     // Pipes and cable bundles strung across the front.
     let front = c.front_face(poly);

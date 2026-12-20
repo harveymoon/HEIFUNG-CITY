@@ -6,7 +6,7 @@
 //! detail layers.
 
 use super::kit::*;
-use super::oldstone::{chimney, cobbles, cottage, gateway, lamp_post, paint, range, roof, steep, wall_lantern, window_rows, Keep, Paint, Range, Set, GAS, HEAD, IRON, TIMBER};
+use super::oldstone::{GAS, HEAD, IRON, Keep, Paint, Range, Set, TIMBER, chimney, cobbles, cottage, gateway, lamp_post, paint, range, roof, steep, wall_lantern, window_rows};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::depth::{FRAME, PANE};
@@ -101,7 +101,26 @@ pub fn water_mill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let y = k as f32 * fh + fh * 0.45;
         front.decal(g, f, Stone, 0.0, y, FRAME, 1.9, fh * 0.75, pt.trim);
         front.decal(g, f, Wood, 0.0, y, PANE, 1.6, fh * 0.68, mul(pt.door, 0.8));
+        // [r41-districts] Set in the wall under a lintel (mid), hung on
+        // iron strap hinges with a board ledge (near).
+        deep_window(g, c, &front, 0.0, y, 1.6, fh * 0.68, 0.12, (Stone, pt.trim), None, Head::Lintel(mul(pt.trim, 0.9)));
+        g.lod(Lod::Near, |g| {
+            for k in [-0.3f32, 0.3] {
+                front.decal(g, f, Matte, -0.25, y + k * fh * 0.68, PANE + 0.008, 1.0, 0.07, IRON);
+            }
+            front.decal(g, f, Wood, 0.0, y, PANE + 0.006, 0.06, fh * 0.66, mul(pt.door, 0.6));
+        });
     }
+    // [r41-districts] Two old millstones leant by the door (mid).
+    g.lod(Lod::Mid, |g| {
+        for (k, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let t = s * (1.5 + 0.2 * k as f32);
+            if c.reach_out(&front) > 0.6 {
+                let ax = Axis::level(f, front.at(t, 0.12), front.at(t, 0.38), 0.62);
+                revolve(g.part(Stone), &ax, &[(0.0, 0.0), (0.6, 0.0), (0.6, 0.26), (0.0, 0.26)], 14, None, rgba(mul(pt.trim, 0.85 + 0.1 * k as f32)));
+            }
+        }
+    });
     if c.reach_out(&front) > 1.6 {
         let lw = 2.6;
         front.bx(g, f, Wood, 0.0, h - fh * 0.5, 0.7, Vec3::new(lw, fh, 1.4), pt.timber);
@@ -150,6 +169,24 @@ pub fn water_mill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for off in [0.0, width] {
                     g.part(Wood).beam(pt_at(0, 0.0, off), pt_at(k, wr, off), 0.1, col);
                 }
+            }
+        });
+        // [r41-districts] The wall by the wheel: wet and green with moss to
+        // over the hub, a slime line where the race laps (mid); the sluice
+        // gate across the head race, its frame and rack (mid).
+        let side_t = hub.y - side.mid().y;
+        let side_t = if side.tangent.y < 0.0 { -side_t } else { side_t };
+        g.lod(Lod::Mid, |g| {
+            side.decal(g, f, Stone, side_t, (yc + 0.6) * 0.5, 0.0057, wr * 2.4, yc + 0.6, mix(pt.stone, [0.16, 0.22, 0.12], 0.55));
+            side.decal(g, f, Matte, side_t, 0.6, 0.0087, wr * 2.6, 0.35, [0.1, 0.14, 0.08]);
+            let sv = rr.v1 - 0.8;
+            if rr.w() > 1.6 {
+                for u in [rr.u0 + 0.45, rr.u1 - 0.45] {
+                    f.bx(g, Wood, u, 1.1, sv, Vec3::new(0.2, 2.2, 0.2), pt.timber);
+                }
+                f.bx(g, Wood, rr.c().x, 2.15, sv, Vec3::new(rr.w() - 0.7, 0.18, 0.2), pt.timber);
+                f.bx(g, Wood, rr.c().x, 0.75, sv, Vec3::new(rr.w() - 1.0, 1.1, 0.08), mul(pt.timber, 1.3));
+                f.bx(g, Matte, rr.c().x, 1.7, sv, Vec3::new(0.06, 0.9, 0.06), IRON);
             }
         });
         // The head race's trough coming in over the wheel.
@@ -256,6 +293,37 @@ pub fn tannery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         barrels(g, c, Vec2::new(yr.u0 + 0.8, yr.v0 + 0.8), 5, &pt);
+        // [r41-districts] Spilt liquor stains round the pits and a stone
+        // drain channel down the yard (mid); tanners' beams (a curved log on
+        // legs, a hide over one) by the loft door (mid).
+        g.lod(Lod::Mid, |g| {
+            if cols > 0 && rows > 0 {
+                let (pu0, pu1) = (yr.u0 + 0.5, yr.u0 + 2.7 + (cols - 1) as f32 * 2.4);
+                let (pv0, pv1) = (yr.v1 - 2.8 - (rows - 1) as f32 * 2.6, yr.v1 - 0.4);
+                let stain = clip_box(&c.poly, pu0, pu1, pv0, pv1);
+                if stain.len() >= 3 {
+                    ground(g, f, Dirt, &stain, 0.055, mix(LIQUORS[2], [0.2, 0.2, 0.18], 0.5));
+                }
+            }
+            let dv = yr.v0 + 0.55;
+            if c.spans_lot(Vec2::new(yr.u0 + 0.4, dv), Vec2::new(yr.u1 - 0.4, dv)) {
+                f.flat(g, Matte, yr.c().x, 0.056, dv, yr.w() - 0.8, 0.32, 0.0, mul(pt.dark, 0.5));
+            }
+            for k in 0..2 {
+                let p = Vec2::new(r.c().x - 3.0 + k as f32 * 2.2, r.v0 - 1.6);
+                if !poly_inside(c, &rect(p.x, p.y, 0.9, 0.5)) {
+                    continue;
+                }
+                let (a, b) = (f.at(p.x - 0.9, 0.55, p.y), f.at(p.x + 0.9, 1.05, p.y));
+                g.part(Wood).beam(a, b, 0.32, rgba(mul(pt.timber, 1.7)));
+                for du in [-0.7f32, 0.6] {
+                    f.bx(g, Wood, p.x + du, 0.3 + 0.2 * (du + 0.7), p.y, Vec3::new(0.1, 0.6 + 0.4 * (du + 0.7), 0.1), pt.timber);
+                }
+                if k == 0 {
+                    f.bx(g, Tarp, p.x + 0.4, 0.75, p.y, Vec3::new(0.8, 0.6, 0.36), HIDES[1]);
+                }
+            }
+        });
         g.lod(Lod::Mid, |g| {
             // The bark stack under a lean-to.
             let p = Vec2::new(yr.u1 - 1.6, yr.v0 + 1.2);
@@ -296,11 +364,23 @@ pub fn cobbled_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // The side range's back butts on the back range.
         let blank = if k == 0 { [false, false, false, false] } else { [false, false, true, false] };
         let rg = Range { r, floors, fh: fh * 1.1, timber: floors > 1 && coin(rng, 0.4), jetty: 0.0, along_u, rise: steep(span).min(4.5), eave: 0.3, bay: 3.2, blank };
-        let inner = if k == 0 { r.front() } else if left { r.right() } else { r.left() };
+        let inner = if k == 0 {
+            r.front()
+        } else if left {
+            r.right()
+        } else {
+            r.left()
+        };
         let nd = ((inner.len - 1.0) / 4.0).floor().clamp(1.0, 4.0) as i32;
         let step = (inner.len - 1.0) / nd as f32;
         let doors: Vec<(f32, f32)> = (0..nd).map(|i| (-(inner.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, 1.4)).collect();
-        let fi = if k == 0 { 0 } else if left { 1 } else { 3 };
+        let fi = if k == 0 {
+            0
+        } else if left {
+            1
+        } else {
+            3
+        };
         let keep: Vec<Keep> = doors.iter().map(|(t, w)| Keep { face: fi, t: *t, half: *w, all: false }).collect();
         range(g, c, rng, &rg, &pt, &keep);
         for (t, _) in &doors {
@@ -309,6 +389,22 @@ pub fn cobbled_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.lod(Lod::Near, |g| {
                 inner.decal(g, f, Wood, *t, 1.3, PANE + 0.008, 0.08, 2.6, pt.timber);
                 inner.decal(g, f, Wood, *t, 1.6, PANE + 0.012, 2.4, 0.1, pt.timber);
+                // [r41-districts] Strap hinges across both leaves.
+                for y in [0.5f32, 2.2] {
+                    inner.decal(g, f, Matte, *t, y, PANE + 0.016, 2.2, 0.07, IRON);
+                }
+            });
+            // [r41-districts] The great door set in its wall under a lintel,
+            // and the guard stones at its jambs that turn cart wheels off
+            // the stone (mid).
+            deep_window(g, c, &inner, *t, 1.3, 2.4, 2.6, 0.2, (Stone, pt.trim), None, Head::Lintel(mul(pt.trim, 0.92)));
+            g.lod(Lod::Mid, |g| {
+                for s in [-1.0f32, 1.0] {
+                    let q = inner.at(*t + s * 1.5, 0.25);
+                    if c.inside_local(q) {
+                        g.part(Stone).cylinder_capped(f.to_world(q.x, q.y), 0.22, 0.12, 0.0, 0.6, 7, false, true, rgba(mul(pt.trim, 0.8)));
+                    }
+                }
             });
         }
         wall_lantern(g, c, &inner, doors.first().map_or(0.0, |d| d.0) + 1.7, 2.8);
@@ -317,6 +413,14 @@ pub fn cobbled_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yr = R::new(if left { side.u1 } else { site.u0 }, if left { site.u1 } else { side.u0 }, site.v0, back.v0);
     let yp = clip_box(&c.poly, site.u0, site.u1, site.v0, back.v0);
     cobbles(g, c, &yp, 0.04, &pt);
+    // [r41-districts] A drain channel of flat setts down the middle of the
+    // yard, darker and wet (mid).
+    g.lod(Lod::Mid, |g| {
+        let (a, b) = (Vec2::new(yr.c().x, site.v0 + 0.8), Vec2::new(yr.c().x, back.v0 - 0.4));
+        if b.y - a.y > 2.0 && c.spans_lot(a, b) {
+            f.flat(g, Matte, a.x, 0.052, (a.y + b.y) * 0.5, 0.36, b.y - a.y, 0.0, mul(pt.dark, 0.45));
+        }
+    });
     let wall = Face::new(Vec2::new(site.u0, site.v0 + 0.3), Vec2::new(site.u1, site.v0 + 0.3), Vec2::new(0.0, -1.0));
     let gw = 3.4f32.min(wall.len * 0.3);
     let gt = yr.c().x - wall.mid().x;

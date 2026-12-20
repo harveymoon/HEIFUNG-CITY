@@ -1745,3 +1745,172 @@ dark; never a window light). No new library prop.
   showed under the end ribs. The end glass takes the palette's first glass
   rather than a draw from the kind's random stream, which would have changed
   everything drawn after it.
+## District styles' street grain (r41-districts, 2026-12-18)
+
+Round 41's detail pass on the district styles and the shared parts. Everything new draws from a
+hash or a stream of its own (`hk::face_stream`, the roof's and the alley's own streams), so the
+building's main and detail streams run as before and the same seed draws the same building.
+
+- **Hong Kong street signs** (`buildings/hk.rs`): `street_sign` is the one sign hung out at right
+  angles from a wall: a lettered lightbox (pale lit panel, dark red or black characters), a neon
+  board (lit strokes and a lit border) or a painted enamel board with neon letters; characters
+  (`hk::glyph`, three to six strokes from a hash; not words) stack down a tall sign or run along a
+  wide one; worn signs have characters out. The box and letters are base (signs read from across
+  the city); a stub of the bracket is base too (so the board never floats off the wall past the
+  mid band); the steel arm, tie rod and hangers are `Mid`. (`kit::hanging_sign`, the other
+  families' board, is main's; its owners may move it onto `street_sign`.) `sign_forest` hangs one
+  every five or six meters from the lower flats of a street front (`hk::flat_windows`, only below
+  the wall's top, clear of cages and AC units). A street front is `hk::street_front`: it faces the
+  road and its lot edge is within 2.4 m, so the street lies past it; signs and scaffolds reach at
+  most 0.6 m past the lot edge. Never on a face inside the lot (an alley, a court, the gap to the
+  next cell): test `street_signs_and_scaffolds_never_reach_into_another_cell`.
+- **Bamboo scaffolds** (`hk::bamboo_scaffold`, from `flat_windows`): on about one street front in
+  twelve (more when worn), hung from the first floor over the pavement: poles, ledgers, putlogs and braces
+  `Near`; the nylon nets over some bays and the catch fan `Mid`.
+- **Roof huts** (`hk::roof_huts`, called by the style last on each roof: the walled blocks, pencil
+  towers, fused blocks, lantern and Afterglow roofs): only where nothing drawn so far stands
+  (`hk::RoofTaken`, a check against the roof's triangles: stair huts, billboards and their legs,
+  tanks, plant, aerials; six spots tried), the roof's stream keyed by its position so equal cells
+  differ. A squatter hut of sheet or painted
+  block with a lean-to roof and door `Mid` (its window's bulb is base night glow, `NIGHT_MARK`,
+  never a flat's window light), the block's concrete water tank on its plinth `Mid`, its ladder,
+  pipes and lid, the hut's AC box and polystyrene boxes of greens `Near`.
+- **AC units** (`flat_windows`): two steel brackets (arm and strut) under each unit on the floors
+  the street sees (`REVEAL_UP_TO`), a condensate hose on some; `Near`.
+- **Sill weathering** (`parts/facades.rs sill_streaks`, depth `SILL_STREAK` 0.0228): the one
+  place for dirt washed down a wall from a sill's two ends, `Mid`, on a share of windows that grows
+  with wear. Used by the Hong Kong windows, the brick styles' steel windows and old stone windows.
+- **Old stone windows** (`oldstone::dress_window`): slatted shutters folded back where the bay is
+  wide enough (`Mid`, slats `Near`; one paint a face, one in five odd or missing a leaf), window
+  boxes of geraniums on some upper sills (`Near`).
+- **Lantern alleys** (`lantern::alley_grit`): a drain channel and gratings `Mid`; cable bundles,
+  wheelie bins, crates, polystyrene boxes and gas bottles `Near`; the alley's name board lettered.
+- **Afterglow**: zakkyo towers get slab edges (`Mid`), mullions (`Near`), condensers stacked up
+  the side walls with their pipe trunk (`Near`), grilled side windows, a fire stair and pipes on
+  the back; flats over bars get set-in windows with sills, balusters and returns on the balconies,
+  downpipes and the bar's extract duct (`Mid`).
+- **Patchwork**: corrugation ribs on every lean-to roof (`Near`), a rust run along its low edge,
+  dirt splashed up the walls' feet and rust runs from the eaves (`Mid`).
+- **Vertical farm** (solarpunk): crop rows on the racks behind the glass and slab edges (`Mid`),
+  mullions (`Near`).
+- **Budgets**: `geometry_stays_near_its_lot` gives the detail and close layers four times the
+  base budget (it was two and a half) for the Hong Kong blocks' added grain (mostly the AC brackets on the walled blocks).
+
+### Second pass: wall finish, deep windows, silhouettes (r41-districts pass 2)
+
+- **Wall finish** (`flank::finish`, called by `footing::dress` for the styles where
+  `Style::finished_walls` is true: lantern, old stone (and its works), solarpunk, patchwork, walled,
+  Afterglow, the brick kinds but the brick works, WalledCity, PencilTower, the six architects' kinds and
+  the three dirty kinds). Every rectangular wall of 1.5 m or more (gables and sawtooth ends left out, so
+  nothing stands over a roof) gets, all `Mid`: patched repairs a shade off, render joints at the floor
+  lines, rain stains from the top, then its material's grain: ashlar stones a shade apart (Stone),
+  precast panels a shade apart with rust bleeding from joints (Concrete, Panel), cladding ribs with a
+  highlight and a shadow line (Metal, Rust), board joints (Wood), spalled render showing brick (worn
+  Plaster, Stucco), rising damp at the foot of walls on the ground; `Near`: cracks in render and concrete,
+  tie plates on tall brick. A wall `flank::dress` already dressed keeps that and gets only the grain.
+  Depths (`flank.rs`): 0.6 mm apart from 0.6 to 4.2 mm, under the round millimetres the styles use; and a
+  piece never goes where something already drawn (or another wall's finish) lies in its plane
+  (`Occ`, `near_faces`, `Paint::claim`). From a hash of the wall: no RNG, the same seed draws the same
+  wall.
+- **Deep windows** (`parts::deep_window`, `Face::deep_reveal`, `DEEP_REVEAL` 0.187 m): the one place for
+  a window set back in a reveal that reads at `Mid`: a shaded surround (head in shadow, jambs, a lit
+  sill board), an optional cast sill under it, and a head (`Head::None`, `Lintel`, `Hood` with label
+  stops, `Arch` of voussoirs in a band of brick). Used by brick (gauged arch over narrow openings),
+  old stone (lintel or hood), Afterglow, solarpunk (a blind box over half the windows), patchwork
+  (hole windows), the Hong Kong flats (`hk::flat_windows`: the reveal and a cast sill `Mid`, so lantern
+  and walled too), the architects' ribbon windows and the dirty kinds' offices. `Face::reveal` is
+  unchanged (`Near`, the older families).
+- **Props** (`nd_procgen::props`): `guard_rail`, `ring_walk` (a grating walkway round a stack or column
+  with its rail) and `caged_ladder` (ladder with hoops), used by the smelter, the chemical works and the
+  feedlot.
+- **Kinds**: terraces get a darker brick band at each floor and a back outrigger a floor lower; old stone
+  roofs are clay tile or slate (`oldstone::roof_cover`) with dormers on long slopes; the mill gets
+  millstones, a sluice and moss by the wheel; the tannery its pits' stains, drain and beams; the smelter
+  hot-blast stoves, a bustle main and walks round the furnace; the feedlot gutters, fans, troughs and a
+  mill leg; the chemical works bund walls per tank row, rack portals and walks; patchwork roofs' ribs come
+  in at `Mid` (were `Near`), stilt piles a weed line; the vertical farm timber fins and `Mid` mullions.
+- **Budget**: `geometry_stays_near_its_lot` allows the detail layers six times the base budget (four
+  before this pass), for the finish on the walled and fused blocks.
+
+### Fix pass (r41-districts, after review)
+
+- **Reveals read as recesses**: `Face::deep_reveal` also lays the shadow its head and one jamb cast on
+  the glass (`REVEAL_SHADOW`, just over the panes, under the glazing bars), and shades its returns darker
+  (head 0.3, jambs 0.48). From a few blocks off the returns are slivers and that shadow is what tells a
+  hole from a square on the wall. Callers whose reveal is the wall's thickness pass the wall's colour
+  (brick does: its surround is the brick, its steel frame and small-pane grid are drawn at `Mid`).
+  Brick arches are rubbed brick, lighter than the wall, dark and light voussoirs by turns.
+- **One fading streak**: `parts::wash_streak` (a quad dark at its source fading to the wall's colour
+  by vertex colour, in the wall's own surface) is the one streak; `sill_streaks` (now given the wall's
+  surface and colour, or a damp tone narrowing to a point where it is not known, as in the Hong Kong
+  flats), the landmarks' rain and copper run-off and the compound's dirt splash all draw with it.
+- **Old stone heads**: a stone window has a lintel, or a hood mould on one face in three; an oak window
+  in a timber frame has none (its rail is its head). `oldstone::range_dormers` is the one test for a
+  range's dormers; `stone_house` adds its own only where the range has none.
+- **Wall finish cost**: `flank::near_faces` tests a face only against the walls within two 2-degree
+  bearing bins of its own, and `claim` only against pieces in the wall's planes.
+- **Architects' landmarks** (`architects.rs`, their own detail stream): ledgestone courses on the
+  hearths (`ledgestone`, `Mid`), standing seams and a gutter on the prairie roofs (`hip_roof`, `Mid`),
+  the copper fan roofs' radial seams, rain and copper run-off (`run_off`), the chapel in sprayed render
+  (`Stucco`) with deep splayed slots, formwork lines on its shell, a cross and a bell frame; the slab's
+  board marks and lift room; the library's conical skylights (base: the roof line).
+- **Patchwork**: patched tarps (`Mid`, from a hash of the stall), hung goods (`props::garment`), the
+  market board; crushed car stacks and an A-frame hoist in the scrap yard; the compound's roof
+  balustrade, split units (`parts::ac_unit`), tiled dado and gatehouse.
+- **Budget**: the detail allowance in `geometry_stays_near_its_lot` is seven times the base (the reveal's
+  cast shadow took the fused blocks just past six).
+
+### Third pass (r41-districts, from a few blocks off)
+
+- **Streaks without fangs**: `sill_streaks` with no wall given (`None`) draws a wide, low-contrast wash
+  in the look's mean wall tone (`Plaster`, 1.9x wide, square-ended), not a dark point. The Hong Kong
+  and lantern flats pass their wall: `hk::flat_windows_on(.., wall)` (`flat_windows` is it with `None`).
+- **Arches under the eaves**: `parts::arch_top(w, y, h, border)` is the top of a `Head::Arch` (the arch
+  rise and its brick band); `brick::steel_window_under(.., top)` draws the arch only where that clears
+  `top` (the wall's top less 5 cm) and a soldier-course lintel where it does not.
+- **Closed deep reveals**: `Face::deep_reveal(.., finish: (Surface, colour))` draws the surround in the
+  given surface (the wall's own: `Brick`, `Stone`, `Plaster`, `Wood`; `Matte` for a cased frame) and
+  closes its four outer edges back to the wall (8 triangles; 6 mm inside the surround's edge, so a
+  window at a corner keeps them out of the next wall's plane).
+- **Roofs that are not one colour**: `parts::roofs::slope_patch(g, c, host, span, side, a0, a1, b0, b1,
+  lift, s, top, low)` lays a patch on a `HostRoof` slope (from `cover_at`), graded `low` at the eave
+  to `top` at the ridge: the brick terraces' per-house re-roofs and moss (`brick::row_roofs`). Old
+  stone roofs (`oldstone::roof`) are strips of their own shade along the ridge, darker and greener at
+  the eaves (the same two triangles a strip). Shanty roofs (`patchwork::lean_roof`): painted sheet on
+  about one in six, a tarp over about three in ten (base mesh), from a hash of the roof's place.
+- **Brick terraces** (`brick_row`, base and mid): each row its own house width, box bays (none, one or
+  two storeys), door surrounds (stone hood on brackets, or pilasters and entablature), share of
+  painted or yellow-stock fronts (`brick::wall_finish`), uPVC replacement windows, loft dormers on
+  the back slope; party-wall chimneys of their own heights. All from the row's look hash
+  (`brick::look`), so the stream runs as before. Loft blocks (`loft_roof`): a raised parapet crown,
+  a glass penthouse on two in five, chillers and vent stacks (not on `LoftEstate`, which has its own).
+- **Old stone**: about one range in four limewashed (`oldstone::limewash`: white, cream, ochre, a faded
+  pink, a gray-green), chimneys of their own heights.
+- **Patchwork kinds told apart**: stilt houses painted (about half), the kiosk's brand board on its
+  roof, the shebeen's roof in the brand colour with its banner and bunting, the lean-to workshop's
+  painted walls and drum fence, the scrap yard's container office. From `patchwork::look` hashes.
+- **Chemical works**: cell-house length, tank count, spacing, size and height, and the scrubber
+  column's place and size vary by seed (the stack stays where its smoke is, `chemical_vents`).
+- **Venue towers**: a side wall the signs' stream left blank stays blank (no condensers or windows),
+  so `flank::dress` still paints its sign there.
+- **Budget**: `geometry_stays_near_its_lot` allows 3.5x the base for the detail and close layers; the
+  styles with `Style::finished_walls` get 7x detail and 4x close.
+
+### Fourth pass (r41-districts, color masses from a few blocks off)
+What reads at 300-700 m is the color and value of walls and roofs, so this pass works there, all in
+the base mesh, all from look hashes (the main streams are untouched):
+- **Patchwork**: close to half the shack rooms painted all over (`patchwork::wall_paint`), about a
+  third of the sheet roofs painted (`roof_paint`) and half the rest under big tarps; half the stilt
+  houses' roofs painted; the kiosk's roof in its livery (`lean_roof_in`); the shebeen's front and
+  end walls in strong paint; the lean-to workshop's roof and front in its brand. The scrap yard's
+  container office has a door, barred windows, an air-con box, a board and a bulb (`yard_office`).
+- **Paint over brick** (`brick::paint_coat`): a smooth Matte coat on the face at `COAT` (4.6 mm,
+  over the wall finish's layers, under the blank walls' patches), the brick showing where it peeled
+  (`brick::peeled`, Mid). The walls stay Brick, so the footing gives them no render corner beads.
+  `brick::painted_finish` picks the coat for a kind (terraces, pubs, warehouse lofts).
+- **Flat roofs of the lofts** (`brick::flat_cover`, `brick::roof_repairs`): black felt, silver,
+  white membrane, gravel or sedum per block, with strips of repairs (Mid).
+- **BrickWorkshop, CornerPub, UnionHall**: their own wall shade and roof covering; a parapet front
+  (`false_front_parapet`), flue and ridge cowls (`workshop_plant`); a coped gable over the pub's cut
+  corner and a kitchen duct (`pub_dress`); a crow-stepped or coped parapet gable and a ventilator
+  lantern on the hall (`hall_crown`).

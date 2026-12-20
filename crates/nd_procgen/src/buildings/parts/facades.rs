@@ -102,6 +102,99 @@ pub fn set_in(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h:
     }
 }
 
+/// [r41-districts] How far a deep reveal stands proud of its wall: 18.7 cm,
+/// a real reveal's depth, enough for its shaded returns to read from a few
+/// blocks off (the r20 [`REVEAL`] only reads from across the street).
+pub const DEEP_REVEAL: f32 = 0.187;
+/// [r41-districts] Depth of the shadow a deep reveal casts on its glass:
+/// over the panes and lights ([`PANE`], and the HK glazing at 0.04), under
+/// the glazing bars (`PANE + 0.008`), off the centimetre grid.
+pub const REVEAL_SHADOW: f32 = PANE + 0.0064;
+
+/// [r41-districts] What spans the head of a [`deep_window`].
+#[derive(Clone, Copy, Debug)]
+pub enum Head {
+    /// Nothing over the surround (a steel or timber frame in a plain wall).
+    None,
+    /// A cast or stone lintel a little wider than the surround, standing
+    /// past it.
+    Lintel([f32; 3]),
+    /// A hood mould: a drip course over the head with short returns (label
+    /// stops) down each side.
+    Hood([f32; 3]),
+    /// A segmental arch of brick over the opening (a warehouse's or a
+    /// terrace's window), its band standing a little proud, in `Surface`.
+    Arch(Surface, [f32; 3]),
+}
+
+/// [r41-districts] Rise of a [`Head::Arch`] over the width of the opening
+/// and its surround.
+const ARCH_RISE: f32 = 0.13;
+/// [r41-districts] Depth of a [`Head::Arch`]'s band of voussoirs.
+const ARCH_BAND: f32 = 0.34;
+
+/// [r41-districts] The top of the [`Head::Arch`] a [`deep_window`] `w` by
+/// `h` at `y` with a surround `border` wide would draw: callers whose wall
+/// ends close over a window (a top floor under the eaves, a gutter, a
+/// parapet's coping) compare it with the wall's top and take another
+/// head where it does not fit (the arches over BrickRow's top windows ran
+/// into the gutter).
+pub fn arch_top(w: f32, y: f32, h: f32, border: f32) -> f32 {
+    y + h * 0.5 + border + (w + 2.0 * border) * ARCH_RISE + ARCH_BAND
+}
+
+/// [r41-districts] A punched window that reads as set into its wall from a
+/// few blocks off, all in `Lod::Mid`: the [`Face::deep_reveal`] round the
+/// opening, a sill under it (when `sill` is given: a slab 26 cm proud, its
+/// back a centimetre into the wall) and what spans its head. The glazing
+/// and its flat frame stay the caller's (base mesh). Every district style's
+/// window goes through here; nothing is drawn on a face standing more than
+/// 0.25 m past its lot.
+#[allow(clippy::too_many_arguments)]
+pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, border: f32, frame: (Surface, [f32; 3]), sill: Option<[f32; 3]>, head: Head) {
+    if c.reach_out(face) < -0.25 {
+        return;
+    }
+    let (hh, f) = (h * 0.5, &c.frame);
+    let ow = w + 2.0 * border;
+    g.lod(Lod::Mid, |g| {
+        face.deep_reveal(g, c, t, y, w, h, border, frame);
+        if let Some(col) = sill {
+            face.bx(g, f, Concrete, t, y - hh - border - 0.035, 0.119, Vec3::new(ow + 0.12, 0.09, 0.262), col);
+        }
+        match head {
+            Head::None => {}
+            Head::Lintel(col) => face.bx(g, f, Concrete, t, y + hh + border + 0.11, 0.1005, Vec3::new(ow + 0.24, 0.22, 0.225), col),
+            Head::Arch(s, col) => {
+                // Seven voussoir courses on a shallow arc springing from the
+                // surround's top corners, the band 0.34 m deep, 2.6 cm proud.
+                let (y0, half) = (y + hh + border, ow * 0.5 + 0.04);
+                let rise = ow * ARCH_RISE;
+                let rad = (half * half + rise * rise) / (2.0 * rise);
+                let cy = y0 + rise - rad;
+                let a0 = (half / rad).asin();
+                let out = f.dir3(face.out);
+                let at = |a: f32, r: f32| f.at2(face.at(t + r * a.sin(), 0.026), cy + r * a.cos());
+                let m = g.part(s);
+                let n = 7;
+                for k in 0..n {
+                    let (aa, ab) = (-a0 + 2.0 * a0 * k as f32 / n as f32, -a0 + 2.0 * a0 * (k + 1) as f32 / n as f32);
+                    // Rubbed and dark voussoirs by turns, the key light.
+                    let tone = if k % 2 == 0 || k == n / 2 { col } else { mul(col, 0.74) };
+                    m.quad_facing([at(aa, rad), at(ab, rad), at(ab, rad + ARCH_BAND), at(aa, rad + ARCH_BAND)], out, rgba(tone));
+                }
+            }
+            Head::Hood(col) => {
+                let ya = y + hh + border + 0.07;
+                face.bx(g, f, Concrete, t, ya, 0.1245, Vec3::new(ow + 0.22, 0.12, 0.273), col);
+                for side in [-1.0f32, 1.0] {
+                    face.bx(g, f, Concrete, t + side * (ow * 0.5 + 0.06), ya - 0.22, 0.0855, Vec3::new(0.1, 0.32, 0.195), col);
+                }
+            }
+        }
+    });
+}
+
 /// Continuous recessed window band per floor with lit segments.
 pub fn band_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32) {
     let f = &c.frame;
@@ -271,10 +364,13 @@ impl LoftFacet {
             if ring.len() < 3 {
                 continue;
             }
-            let world: Vec<Vec3> = ring.iter().map(|p| {
-                let w = self.on_side(upper, p.x, p.y, depth);
-                f.at(w.x, w.y, w.z)
-            }).collect();
+            let world: Vec<Vec3> = ring
+                .iter()
+                .map(|p| {
+                    let w = self.on_side(upper, p.x, p.y, depth);
+                    f.at(w.x, w.y, w.z)
+                })
+                .collect();
             m.cap(&world, out, color);
         }
     }
@@ -473,7 +569,38 @@ pub const TO_LET_BOARD: [f32; 3] = [0.62, 0.60, 0.55];
 /// wide as it is tall. [r22-signs] Only ever an old sign painted over
 /// (`ghost_word`): no live board spells a trade nobody runs there.
 pub fn sign_word(c: &Ctx, salt: u64, aspect: f32) -> &'static str {
-    const SHOP: &[&str] = &["NOODLES", "RAMEN", "PHARMACY", "HOTEL", "KARAOKE", "BAR", "CAFE", "OPEN 24H", "LIQUOR", "PAWN", "TATTOO", "NAILS", "DINER", "MARKET", "ARCADE", "CYBER", "REPAIRS", "DUMPLINGS", "MAHJONG", "TAXI", "HOSTEL", "LOANS", "CHROME", "TEA", "SUSHI", "LOUNGE", "MOTEL", "PHONES", "BOBA", "CLINIC"];
+    const SHOP: &[&str] = &[
+        "NOODLES",
+        "RAMEN",
+        "PHARMACY",
+        "HOTEL",
+        "KARAOKE",
+        "BAR",
+        "CAFE",
+        "OPEN 24H",
+        "LIQUOR",
+        "PAWN",
+        "TATTOO",
+        "NAILS",
+        "DINER",
+        "MARKET",
+        "ARCADE",
+        "CYBER",
+        "REPAIRS",
+        "DUMPLINGS",
+        "MAHJONG",
+        "TAXI",
+        "HOSTEL",
+        "LOANS",
+        "CHROME",
+        "TEA",
+        "SUSHI",
+        "LOUNGE",
+        "MOTEL",
+        "PHONES",
+        "BOBA",
+        "CLINIC",
+    ];
     const WORKS: &[&str] = &["DEPOT", "PARTS", "TOOLS", "FREIGHT", "STEEL", "WELDING", "SCRAP", "DIESEL", "STORAGE", "MOTORS", "CARGO", "FUEL"];
     let set = if c.land_use == nd_sim::LandUse::Industrial { WORKS } else { SHOP };
     // Letters that fit: a letter is about 0.93 of its height wide.
@@ -748,4 +875,78 @@ pub fn ac_unit(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32) {
     let f = &c.frame;
     face.bx(g, f, Metal, t, y, d, Vec3::new(0.8, 0.6, 0.35), mul(c.palette.steel, 0.9));
     face.decal(g, f, Matte, t, y, d + 0.18, 0.5, 0.5, DARK);
+}
+
+/// [r41-districts] Depth of the weathering streaks under sills: over the
+/// grime (0.02) and an AC unit's drip (0.0215), under the graffiti (0.024).
+pub const SILL_STREAK: f32 = 0.0228;
+
+/// [r41-districts] Dirt washed off a sill down the wall from its two ends,
+/// the streaks that make a facade read as old: under a sill `w` wide whose
+/// underside is at `y`, `len` long (clipped by the caller to clear the
+/// window below), on a share of the windows that grows with wear (`hash`
+/// decides, so the building's streams are untouched). Each streak fades
+/// down the wall (vertex colours, as the flank's rain stains): with the
+/// `wall` known it is drawn in the wall's own surface, dark under the sill
+/// and the wall's colour at its foot, so it has no edge to read as a post;
+/// without it (a generic facade) it is a wide, soft shade in the look's
+/// mean wall tone spreading at its foot (no point).
+/// Mid detail: it reads from a few blocks off. The one place for sill
+/// weathering: every style with sills calls this.
+#[allow(clippy::too_many_arguments)]
+pub fn sill_streaks(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, len: f32, wall: Option<(Surface, [f32; 3])>, hash: u64) {
+    let unit = |s: u32| ((hash >> s) & 0xFFFF) as f32 / 65_536.0;
+    if len < 0.25 || unit(0) > 0.15 + 0.6 * c.wear + 0.2 * c.style.grime || c.reach_out(face) < -0.3 {
+        return;
+    }
+    let len = (len * (0.45 + 0.55 * unit(16))).min(y - 0.15);
+    if len < 0.2 {
+        return;
+    }
+    let damp = mix(c.palette.rust_stain, [0.24, 0.25, 0.23], 0.7);
+    // Without the wall's own colour (a generic flat front) the streak is
+    // laid in render in the look's mean wall tone, twice as wide and
+    // spreading at its foot, a soft shade darker under the sill: a dark narrow streak with a point read as fangs under every
+    // window (the second pass's review).
+    let (s, top, foot, taper, wide) = match wall {
+        Some((s, col)) => (s, mul(mix(col, damp, 0.25), 0.6), col, 0.7, 1.0),
+        None => {
+            let n = c.style.wall_colors.len().max(1) as f32;
+            let sum = c.style.wall_colors.iter().fold([0.0f32; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+            let base = if c.style.wall_colors.is_empty() { mix(damp, [0.5, 0.5, 0.48], 0.6) } else { mul([sum[0] / n, sum[1] / n, sum[2] / n], 1.0 - 0.25 * c.wear) };
+            (Plaster, mul(mix(base, damp, 0.2), 0.82), base, 1.3, 1.9)
+        }
+    };
+    g.lod(Lod::Mid, |g| {
+        for (k, side) in [(32u32, -0.5f32), (40, 0.5)] {
+            let l = len * (0.6 + 0.4 * unit(k));
+            let sw = (0.12 + 0.14 * unit(k + 8)) * wide;
+            wash_streak(g, c, face, t + side * (w - 0.06), y, sw, l, SILL_STREAK, s, top, foot, taper);
+        }
+    });
+}
+
+/// [r41-districts] One streak of dirt washed down a wall: `sw` wide at
+/// `y` (narrowing to `taper` of that at its foot), `len` long, `d` proud of
+/// `face`, in surface `s`, `top` under its source fading to `foot` (the
+/// wall's own colour where it is known, so it has no lower edge). Drawn in
+/// the caller's band. The one fading streak: [`sill_streaks`] and the
+/// landmarks' rain and copper run-off draw with it.
+#[allow(clippy::too_many_arguments)]
+pub fn wash_streak(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, sw: f32, len: f32, d: f32, s: Surface, top: [f32; 3], foot: [f32; 3], taper: f32) {
+    if len < 0.1 || sw < 0.02 {
+        return;
+    }
+    let f = &c.frame;
+    let out = f.dir3(face.out);
+    let p = |u: f32, yy: f32| f.at2(face.at(t + u, d), yy);
+    let m = g.part(s);
+    let first = m.positions.len();
+    m.quad_facing([p(-sw * taper * 0.5, y - len), p(sw * taper * 0.5, y - len), p(sw * 0.5, y), p(-sw * 0.5, y)], out, rgba(top));
+    // Dark under its source, `foot` where it fades out.
+    let (yb, yt) = (p(0.0, y - len).y, p(0.0, y).y);
+    for v in first..m.positions.len() {
+        let a = ((m.positions[v][1] - yb) / (yt - yb).max(1e-3)).clamp(0.0, 1.0);
+        m.colors[v] = rgba(mix(foot, top, a));
+    }
 }

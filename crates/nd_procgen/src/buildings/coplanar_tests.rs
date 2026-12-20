@@ -84,6 +84,8 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
         /// [r17-logos] An ad frame: frames of one screen are never shown
         /// together (the shader shows one at a time).
         frame: Option<u32>,
+        /// Twice its area (the larger of two has the truer normal).
+        size: f32,
     }
     let mut tris: Vec<Tri> = Vec::new();
     // [r4-style] The detail layers are drawn over the base near the camera.
@@ -99,7 +101,7 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
             let col = m.colors[t[0] as usize];
             let q = |v: f32| (v * 50.0).round() as i32;
             let frame = crate::ads::ad_code(col[3]).map(|c| c & 3);
-            tris.push(Tri { n, p, key: (s as u8, [q(col[0]), q(col[1]), q(col[2])]), s, what: format!("{s:?} {:.2},{:.2},{:.2}", col[0], col[1], col[2]), frame });
+            tris.push(Tri { n, p, key: (s as u8, [q(col[0]), q(col[1]), q(col[2])]), s, what: format!("{s:?} {:.2},{:.2},{:.2}", col[0], col[1], col[2]), frame, size: len });
         }
     }
     // Bucket by plane: the normal to a few degrees and the offset to 2 mm,
@@ -126,7 +128,11 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
                     if a.frame.is_some() && b.frame.is_some() && a.frame != b.frame {
                         continue;
                     }
-                    if (dot(a.n, a.p[0]) - dot(a.n, b.p[0])).abs() > 0.0005 {
+                    // [r41-districts] Measured with the larger triangle's normal
+                    // at a corner of the smaller: a small triangle's f32 normal,
+                    // carried to the far corner of a 70 m wall, was millimetres off.
+                    let (big, small) = if a.size >= b.size { (a, b) } else { (b, a) };
+                    if (dot(big.n, big.p[0]) - dot(big.n, small.p[0])).abs() > 0.0005 {
                         continue;
                     }
                     // Into the plane's 2D basis.
@@ -163,6 +169,36 @@ fn overlap_area_of_unit_squares() {
     assert!((overlap_area(&a, &b) - 0.25).abs() < 1e-5);
     let c = [[2.0, 0.0], [3.0, 0.0], [3.0, 1.0]];
     assert_eq!(overlap_area(&a, &c), 0.0);
+}
+
+/// [r41-districts] The larger triangle's normal (see `clash_list`) still
+/// catches a real clash: a small decal of another colour lying in a 70 m
+/// wall's plane far down the wall is reported, and the same decal 1 cm
+/// proud (its own depth, as every decal must have) is not.
+#[test]
+fn a_decal_in_a_long_walls_plane_still_clashes() {
+    use glam::Vec3;
+    // A wall along a slight skew (so its f32 normal is not exact) 70 m long.
+    let dir = Vec3::new(1.0, 0.0, 0.013).normalize();
+    let out = Vec3::new(-dir.z, 0.0, dir.x);
+    let wall = |g: &mut Geometry| {
+        let a = Vec3::new(3.0, 0.0, 5.0);
+        let b = a + dir * 70.0;
+        g.part(Surface::Brick).quad_facing([a, b, b + Vec3::Y * 12.0, a + Vec3::Y * 12.0], out, [0.5, 0.3, 0.2, 1.0]);
+    };
+    let decal = |g: &mut Geometry, d: f32| {
+        let c = Vec3::new(3.0, 0.0, 5.0) + dir * 64.0 + out * d;
+        let (a, b) = (c - dir * 0.6, c + dir * 0.6);
+        g.part(Surface::Matte).quad_facing([a + Vec3::Y * 4.0, b + Vec3::Y * 4.0, b + Vec3::Y * 5.0, a + Vec3::Y * 5.0], out, [0.1, 0.1, 0.1, 1.0]);
+    };
+    let mut g = Geometry::default();
+    wall(&mut g);
+    decal(&mut g, 0.0);
+    assert!(coplanar_clashes(&g).0 > 0, "a decal in the wall's plane must clash");
+    let mut g = Geometry::default();
+    wall(&mut g);
+    decal(&mut g, 0.01);
+    assert_eq!(coplanar_clashes(&g).0, 0, "a decal 1 cm proud must not clash");
 }
 
 pub(super) fn test_lots(lu: LandUse) -> Vec<Lot> {

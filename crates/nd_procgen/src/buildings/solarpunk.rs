@@ -20,13 +20,13 @@
 //! Planters, tanks' lids, wind trees' branches and blades, frames, rails
 //! and crates are mid detail; bikes, cables, seams and glazing bars near.
 
-use crate::trees::Species;
 use super::harbour::{bulbs, gabled};
 use super::kit::*;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::depth::{FRAME, PANE};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -88,11 +88,7 @@ fn render(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
 
 /// Copper: green unless the building is new.
 fn copper(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
-    if c.wear < 0.12 && coin(rng, 0.5) {
-        COPPER
-    } else {
-        mul(PATINA[rng.random_range(0..PATINA.len())], 1.0 - 0.2 * c.wear)
-    }
+    if c.wear < 0.12 && coin(rng, 0.5) { COPPER } else { mul(PATINA[rng.random_range(0..PATINA.len())], 1.0 - 0.2 * c.wear) }
 }
 
 fn frame_col(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
@@ -123,6 +119,18 @@ fn box_room(c: &Ctx, p: Vec2, hu: f32, hv: f32) -> bool {
 
 // ── shared pieces ─────────────────────────────────────────────────────────────
 
+/// [r41-districts] A face's own hash: its middle to the decimetre and the
+/// building's seed.
+fn face_hash(c: &Ctx, face: &Face) -> u64 {
+    let m = face.mid();
+    nd_sim::hash::mix(c.seed ^ 0x501A, ((m.x * 10.0).round() as i64 as u64) << 24 ^ (m.y * 10.0).round() as i64 as u64)
+}
+
+/// [r41-districts] A warm window light from a hash.
+fn pick_warm(h: u64, k: i32) -> [f32; 3] {
+    [[1.0, 0.78, 0.5], [1.0, 0.7, 0.42], [0.95, 0.85, 0.62]][(nd_sim::hash::mix(h, k as u64) % 3) as usize]
+}
+
 /// A window: lit or dark glass, its frame and sill (mid), a glazing bar
 /// (near), and now and then a window box of herbs and flowers (mid).
 #[allow(clippy::too_many_arguments)]
@@ -136,8 +144,15 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     }
     g.lod(Lod::Mid, |g| face.window_frame(g, c, t, y, w, h, 0.16, fc));
     g.lod(Lod::Near, |g| face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, fc));
-    g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.08, REVEAL, fc));
-    if coin(rng, boxes) {
+    // [r41-districts] Deep in the timber wall on an oak sill (none where a
+    // window box sits on it).
+    let boxed = coin(rng, boxes);
+    // About half the windows (a face's own hash) carry the box of an
+    // external blind over the head, as the low-energy houses do.
+    let blinds = (face_hash(c, face) >> 7) % 2 == 0;
+    let head = if blinds { Head::Lintel(mul([0.42, 0.44, 0.44], 1.0 - 0.2 * c.wear)) } else { Head::None };
+    deep_window(g, c, face, t, y, w, h, 0.08, (Matte, fc), (!boxed).then(|| mul(c.palette.wood, 0.75)), head);
+    if boxed {
         window_box(g, c, rng, face, t, y - h * 0.5 - 0.16, w + 0.1);
     }
 }
@@ -556,6 +571,43 @@ pub fn timber_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         creepers(g, c, rng, &front, 0.4, h, 0.15 + 0.4 * c.wear);
         creepers(g, c, rng, &back, 0.4, h, 0.3 + 0.4 * c.wear);
         grime(g, c, rng, &front, 0.0, h, 0.2 + 1.2 * c.wear);
+        // [r41-districts] The row's end walls: a timber trellis up them with
+        // a climber on it, a small window a floor, and the house's
+        // downpipe with a rain chain's hopper (from a hash: the stream runs on).
+        if i == 0 || i == n - 1 {
+            let end = if i == 0 { hr.left() } else { hr.right() };
+            if c.reach_out(&end) > 0.4 && end.len > 4.0 {
+                let hs = nd_sim::hash::mix(c.seed, 0x41_5E + i as u64);
+                let tw = (end.len * 0.45).min(4.0);
+                let tt = -end.len * 0.18;
+                g.lod(Lod::Mid, |g| {
+                    let slat = mul(pal.wood, 0.7);
+                    for k in 0..=((tw / 0.6) as i32) {
+                        end.decal(g, f, Wood, tt - tw * 0.5 + k as f32 * 0.6, h * 0.45, 0.05, 0.05, h * 0.82, slat);
+                    }
+                    for k in 0..=((h * 0.82 / 0.6) as i32) {
+                        end.decal(g, f, Wood, tt, h * 0.04 + k as f32 * 0.6, 0.06, tw, 0.05, slat);
+                    }
+                    // The climber, up to where it has got.
+                    let up = h * (0.35 + 0.5 * nd_sim::hash::mix01(hs, 1));
+                    end.decal(g, f, Foliage, tt, up * 0.5, 0.07, tw * 0.9, up, leaf(c, 0.75));
+                    end.decal(g, f, Foliage, tt + tw * 0.2, up + 0.4, 0.071, tw * 0.5, 0.8, leaf(c, 0.85));
+                });
+                for k in 1..fl {
+                    let pane = if nd_sim::hash::mix01(hs, 10 + k as u64) < c.lit_chance() { Pane::Lit(mul(pick_warm(hs, k), 0.7)) } else { Pane::Dark };
+                    let wt = end.len * 0.25;
+                    end.glaze(g, c, wt, k as f32 * fh + fh * 0.55, PANE, 0.7, 0.9, pane);
+                    g.lod(Lod::Mid, |g| end.deep_reveal(g, c, wt, k as f32 * fh + fh * 0.55, 0.7, 0.9, 0.08, (Matte, fc)));
+                }
+                g.lod(Lod::Mid, |g| {
+                    let dt = end.len * 0.5 - 0.25;
+                    end.bx(g, f, Metal, dt, h * 0.5, 0.1, Vec3::new(0.1, h, 0.1), mul(pal.steel, 0.55));
+                    end.bx(g, f, Metal, dt, h - 0.2, 0.14, Vec3::new(0.22, 0.25, 0.22), mul(pal.steel, 0.5));
+                    // Green run down the wall where the gutter overflows.
+                    end.decal(g, f, Matte, dt - 0.3, h - 1.2, 0.03, 0.35, 2.0, mul(leaf(c, 0.4), 0.8));
+                });
+            }
+        }
         // The fin between this house and the next.
         if i > 0 {
             front.bx(g, f, Plaster, -hw * 0.5, h * 0.5 + 0.15, 0.2, Vec3::new(0.3, h + 0.3, 0.4), fin);
@@ -1039,7 +1091,9 @@ pub fn repair_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yard_d = (area.d() * 0.3).clamp(0.0, 7.0);
     let sw = (area.w() - 1.0).min(16.0);
     let sd = (area.d() - yard_d - 0.4).min(14.0);
-    let Some(s) = fit(c, R::new(area.c().x - sw * 0.5 + if area.w() > 20.0 { 2.5 } else { 0.0 }, area.c().x + sw * 0.5, area.v0 + yard_d, area.v0 + yard_d + sd), 3.5) else { return shed_home(g, c, rng) };
+    let Some(s) = fit(c, R::new(area.c().x - sw * 0.5 + if area.w() > 20.0 { 2.5 } else { 0.0 }, area.c().x + sw * 0.5, area.v0 + yard_d, area.v0 + yard_d + sd), 3.5) else {
+        return shed_home(g, c, rng);
+    };
     yard(g, c, 0.3, Paving, mul(pal.paving, 0.75));
     let h = (c.fh() * 1.6).clamp(4.2, 5.6);
     let corrugated = coin(rng, 0.55);
@@ -1155,6 +1209,26 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     face.decal(g, f, Matte, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24, PANE + 0.012, face.len - 0.9, 0.05, CHARCOAL);
                 }
             });
+            // [r41-districts] Mullions every meter and a half (mid: the
+            // glazing's grid is what reads from a few blocks).
+            g.lod(Lod::Mid, |g| {
+                let m = ((face.len - 0.8) / 1.5).floor() as i32;
+                for j in 1..m {
+                    face.decal(g, f, Matte, -(face.len - 0.8) * 0.5 + j as f32 * (face.len - 0.8) / m as f32, y, PANE + 0.014, 0.07, fh * 0.62, mul(panel, 0.5));
+                }
+            });
+            // [r41-districts] The crop on the racks behind the glass, a row of
+            // green over each shelf (mid: it is what says "farm" from the
+            // street), and the floor's slab edge outside.
+            g.lod(Lod::Mid, |g| {
+                for j in 0..3 {
+                    let leaf = mul([0.20, 0.42, 0.16], 0.8 + 0.35 * nd_sim::hash::mix01(c.seed, (k * 8 + j) as u64));
+                    face.decal(g, f, Foliage, 0.0, y - fh * 0.24 + j as f32 * fh * 0.24 + 0.12, PANE + 0.009, face.len - 1.0, 0.2, leaf);
+                }
+                if k + 1 < floors {
+                    face.bx(g, f, Concrete, 0.0, k as f32 * fh + fh - 0.06, 0.06, Vec3::new(face.len - 0.02, 0.16, 0.12), mul(panel, 0.75));
+                }
+            });
         }
         grime(g, c, rng, &face, 0.0, h, 0.4 + 1.5 * c.wear);
     }
@@ -1174,6 +1248,22 @@ pub fn vertical_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     });
     parapet(g, c, &b.poly(), h, 0.8, 0.2, Panel, mul(panel, 0.9));
+    // [r41-districts] Shading fins on the sunny faces: timber blades every
+    // three meters standing 0.45 m out, from the first floor to the parapet
+    // (mid; they give the box its vertical grain from a few blocks off).
+    g.lod(Lod::Mid, |g| {
+        let blade = mul(timber(c, &mut <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(c.seed ^ 0xF1A5)), 0.9);
+        for face in [b.front(), b.right()] {
+            if c.reach_out(&face) < 0.5 {
+                continue;
+            }
+            let n = (face.len / 3.0).floor() as i32;
+            for j in 1..n {
+                let t = -face.len * 0.5 + j as f32 * face.len / n as f32;
+                face.bx(g, f, Wood, t, (fh + h + 0.8) * 0.5, 0.25, Vec3::new(0.08, h + 0.8 - fh, 0.45), blade);
+            }
+        }
+    });
     // The roof.
     let roof = b.inset(0.8);
     let tanks = ((roof.w() / 3.0).floor() as i32).clamp(1, 3);

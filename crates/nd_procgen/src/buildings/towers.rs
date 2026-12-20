@@ -100,7 +100,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if let Some(tone) = bands.filter(|_| shaft > 2) {
             hk::tile_bands(g, c, face, y0, shaft - 1, fh, tone);
         }
-        hk::flat_windows(g, c, rng, face, y0, shaft, fh, 1.9, 0.18 + 0.2 * c.style.clutter, cages, dress);
+        hk::flat_windows_on(g, c, rng, face, y0, shaft, fh, 1.9, 0.18 + 0.2 * c.style.clutter, cages, dress, None);
         if !face.is_front {
             g.lod(Lod::Near, |g| laundry_poles(g, c, rng, face, y0, shaft, fh, 0.12 + 0.3 * c.wear));
         }
@@ -128,7 +128,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, wall_s, &upper, top, top + set_floors as f32 * fh, mul(wall, 1.08));
         for face in c.faces(&upper) {
             if face.len > 2.5 {
-                hk::flat_windows(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
+                hk::flat_windows_on(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false, deep: true }, None);
             }
         }
         g.lod(Lod::Mid, |g| roof_gear(g, c, rng, &tower, top, 0.6));
@@ -157,6 +157,8 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         hk::side_core(g, c, &mut d, &tower, podium_h, y0 + shaft as f32 * fh, fh, core_col);
     }
     hk::roof_clutter(g, c, &mut d, &roof, top, rail_y);
+    // [r41-districts] Last on the roof: a hut and a tank where it is free.
+    hk::roof_huts(g, c, &roof, top);
     let side = faces.iter().filter(|fc| !fc.is_front && fc.len > 3.0 && fc.out.y.abs() < 0.5).max_by(|a, b| c.reach_out(a).total_cmp(&c.reach_out(b)));
     if let Some(side) = side.filter(|_| shaft > 3 && coin(&mut d, 0.6)) {
         hk::corner_neon(g, c, &mut d, side, hk::street_end(side), y0 + 0.6, (shaft as f32 * fh * 0.4).clamp(fh * 2.0, fh * 6.0));

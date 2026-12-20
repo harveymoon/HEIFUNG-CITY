@@ -133,6 +133,52 @@ impl FlatGrid {
 
 #[allow(clippy::too_many_arguments)]
 pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, ac: f32, cages: f32, dress: FlatDress) {
+    flat_windows_at(g, c, rng, face, y0, floors, fh, spacing, ac, cages, dress, None, false);
+}
+
+/// [r41-districts] [`flat_windows`] on a wall whose surface and colour
+/// the caller knows (`wall`): the sill streaks are drawn in it and fade
+/// into it ([`sill_streaks`]). Without it they take the look's mean wall
+/// tone.
+#[allow(clippy::too_many_arguments)]
+pub fn flat_windows_on(
+    g: &mut Geometry,
+    c: &Ctx,
+    rng: &mut impl Rng,
+    face: &Face,
+    y0: f32,
+    floors: i32,
+    fh: f32,
+    spacing: f32,
+    ac: f32,
+    cages: f32,
+    dress: FlatDress,
+    wall: Option<(Surface, [f32; 3])>,
+) {
+    flat_windows_at(g, c, rng, face, y0, floors, fh, spacing, ac, cages, dress, wall, true);
+}
+
+/// The flats' windows. `mid`: the district styles' (r41-districts) deep
+/// reveal and cast sill on every floor from a few blocks off
+/// ([`flat_windows_on`]); without it the floors over `REVEAL_UP_TO` keep
+/// main's shallow reveal within 140 m (`Lod::Close`), as the mega-blocks'
+/// towers ([`flat_windows`]), whose hundreds of windows stay in budget.
+#[allow(clippy::too_many_arguments)]
+fn flat_windows_at(
+    g: &mut Geometry,
+    c: &Ctx,
+    rng: &mut impl Rng,
+    face: &Face,
+    y0: f32,
+    floors: i32,
+    fh: f32,
+    spacing: f32,
+    ac: f32,
+    cages: f32,
+    dress: FlatDress,
+    wall: Option<(Surface, [f32; 3])>,
+    mid: bool,
+) {
     let Some(grid) = FlatGrid::of(face, fh, spacing) else { return };
     if floors < 1 {
         return;
@@ -182,11 +228,29 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             // reveal and sill come in within 140 m (`Lod::Close`, PD12): the
             // flat frame carries them from further off.
             let close = !deep && room > -0.25;
-            if deep || close {
-                g.lod(if deep { Lod::Near } else { Lod::Close }, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
-            }
-            if (deep || close) && kind != 4 && (flat >> 12) % 3 == 0 {
-                g.lod(if deep { Lod::Mid } else { Lod::Close }, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+            // [r41-districts] Every floor's windows set deep in the wall
+            // from a few blocks off (a tower of flat squares read as a
+            // printed wall): the deep reveal in `Lod::Mid` wherever the
+            // window has the room, the cast sill on a third of the flats.
+            if !mid {
+                // [r41 merge] Not a district style (the mega-blocks' towers):
+                // main's draws, as before this round.
+                if deep || close {
+                    g.lod(if deep { Lod::Near } else { Lod::Close }, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
+                }
+                if (deep || close) && kind != 4 && (flat >> 12) % 3 == 0 {
+                    g.lod(if deep { Lod::Mid } else { Lod::Close }, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+                }
+            } else if deep || close {
+                g.lod(Lod::Mid, |g| face.deep_reveal(g, c, t, y, w, h, 0.08, (Matte, fc)));
+                if kind != 4 && (flat >> 12) % 3 == 0 {
+                    g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.115, 0.119, Vec3::new(w + 0.28, 0.08, 0.262), mix(fc, SILL_STONE, 0.6)));
+                }
+            } else if close {
+                g.lod(Lod::Close, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
+                if kind != 4 && (flat >> 12) % 3 == 0 {
+                    g.lod(Lod::Close, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+                }
             }
             g.lod(Lod::Near, |g| {
                 if !deep {
@@ -203,6 +267,11 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
                     face.decal(g, &c.frame, Matte, t, y - h * 0.5 - 0.14, MULLION, w + 0.3, 0.1, mul(fc, 0.9));
                 }
             });
+            // [r41-districts] Dirt washed off the sill down the wall (the
+            // shared weathering), clear of the window below.
+            if mid && room > -0.3 {
+                sill_streaks(g, c, face, t, y - h * 0.5 - 0.12, w + 0.1, fh - h - 0.3, wall, win ^ flat.rotate_left(7));
+            }
             if caged {
                 g.lod(Lod::Mid, |g| cage(g, c, face, t, y, w, h, cage_s, cage_c));
                 continue;
@@ -222,6 +291,29 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             let ya = ya.min(y - h * 0.5 - size.y * 0.5 - 0.02);
             g.lod(Lod::Near, |g| {
                 wall_box(g, c, Metal, face, ty, ya, 0.03, size, col);
+                // [r41-districts] The two steel brackets it sits on, each an
+                // arm under it and a strut back to the wall, on the floors
+                // the street sees under them (`REVEAL_UP_TO`, as the
+                // reveals); higher up the unit's own shadow hides them.
+                let steel = mul(c.palette.steel, 0.45);
+                let yb = ya - size.y * 0.5 - 0.025;
+                if mid && ya < REVEAL_UP_TO {
+                    for side in [-0.32f32, 0.32] {
+                        let tb = ty + side * size.x;
+                        // The arm: an angle under the unit (open to the wall);
+                        // the strut: a flat bar, edge on to the street.
+                        wall_box(g, c, Matte, face, tb, yb, 0.0, Vec3::new(0.035, 0.035, 0.03 + size.z + 0.05), steel);
+                        flat_bar(g.part(Matte), c.frame.at2(face.at(tb, 0.0), yb - 0.32), c.frame.at2(face.at(tb, size.z * 0.8), yb), 0.035, c.frame.dir3(face.tangent), steel);
+                    }
+                }
+                // On some a condensate hose down to the next sill, or a tray.
+                if unit(win, 56) < 0.3 {
+                    let len = (0.5 + 0.9 * unit(win, 40)).min(ya - size.y * 0.5 - 0.15);
+                    if len > 0.2 {
+                        let hx = ty - size.x * 0.4;
+                        flat_bar(g.part(Matte), c.frame.at2(face.at(hx, 0.06), yb), c.frame.at2(face.at(hx, 0.06), yb - len), 0.025, c.frame.dir3(face.out), [0.85, 0.85, 0.82]);
+                    }
+                }
                 // The grille (a split unit's fan).
                 let gw = if split { 0.42 } else { 0.5 };
                 face.decal(g, &c.frame, Matte, ty + if split { 0.12 } else { 0.0 }, ya, 0.03 + size.z + 0.008, gw, size.y * 0.7, DARK);
@@ -237,6 +329,30 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             });
         }
     }
+    // [r41-districts] The signs hung out over the street from the lower
+    // flats, and a scaffold now and then: only on a street front, whose lot
+    // edge is near so the street lies past it (`street_front`). A face
+    // inside the lot (an alley, a court, the gap to the next cell) has the
+    // building's other walls in front of it, not a street.
+    if mid && street_front(c, face) {
+        let scaffold = bamboo_scaffold(g, c, face, y0, floors, fh);
+        if y0 < 12.0 {
+            sign_forest(g, c, face, y0, y0 + floors as f32 * fh, fh, scaffold);
+        }
+    }
+}
+
+/// [r41-districts] How far a street front may stand back from its lot edge:
+/// further back, what lies in front of the wall is the lot's own ground
+/// (a forecourt, an alley, another cell of the block), not the street.
+const STREET_ROOM: f32 = 2.4;
+
+/// [r41-districts] Whether `face` looks onto the street: it faces the road
+/// (-v) and its lot edge is within [`STREET_ROOM`]. A face across an alley
+/// or a court inside the lot never is: the lot edge lies past the cell
+/// opposite, at least an alley and a cell (over 5 m) away.
+pub fn street_front(c: &Ctx, face: &Face) -> bool {
+    face.is_front && c.reach_out(face) <= STREET_ROOM
 }
 
 /// A steel cage over a window: a floor and a tin roof on the wall, a post
@@ -385,7 +501,6 @@ pub(crate) fn awning(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
         g.part(Matte).slab(pa, pb, 0.04, 0.04, rgba(CHARCOAL));
     }
 }
-
 
 /// A billboard on the podium: a framed board on brackets, its face a
 /// poster in sign colours with lit lettering, and lamps on arms over it.
@@ -596,4 +711,457 @@ pub fn corner_neon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, e
 /// end, -1 its `a` end.
 pub fn street_end(face: &Face) -> f32 {
     if face.b.y < face.a.y { 1.0 } else { -1.0 }
+}
+
+// ── [r41-districts] the street's signs, scaffolds, brackets and roof huts ───
+
+/// Salt of the per-face stream for the signs over the street.
+const SIGN_SALT: u64 = 0x41_5167;
+/// Salt of the per-face stream for a bamboo scaffold.
+const SCAFFOLD_SALT: u64 = 0x41_5CAF;
+/// Salt of the roof's own stream (huts, tanks, pots).
+const ROOF_SALT: u64 = 0x41_2007;
+/// Bamboo: a dry straw yellow, grayer with age.
+const BAMBOO: [f32; 3] = [0.62, 0.55, 0.34];
+/// Scaffold nets: the green, blue and orange nylon of Hong Kong sites.
+const NETS: [[f32; 3]; 3] = [[0.16, 0.38, 0.22], [0.14, 0.26, 0.44], [0.62, 0.32, 0.12]];
+
+/// How far a bamboo scaffold stands off the wall: clear of the cages
+/// (0.7 m) and AC units.
+const SCAFFOLD_D: f32 = 1.0;
+/// How far past the lot edge a sign or a scaffold hung over the street may
+/// reach (over the pavement, from the first floor up).
+const OVER_STREET: f32 = 0.6;
+
+/// A per-face stream: the face's identity, the building's seed and a salt,
+/// so a new kind of detail never moves what the building's streams draw.
+fn face_stream(c: &Ctx, face: &Face, salt: u64) -> nd_sim::SimRng {
+    nd_sim::rng_for(c.seed ^ face_key(face), salt)
+}
+
+/// [r41-districts] A Chinese-looking character in a cell `s` square centered
+/// at `(t, y)` on `face`, `d` proud: three to six strokes (bars across, posts
+/// up, a box on one side) from the bits of `h`. Not a word: from across the
+/// street it reads as a sign's lettering, as a real one does to most.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn glyph(g: &mut Geometry, c: &Ctx, s: Surface, face: &Face, t: f32, y: f32, d: f32, cell: f32, h: u64, col: [f32; 3]) {
+    let f = &c.frame;
+    let w = cell * 0.12;
+    let half = cell * 0.42;
+    let mut n = 0;
+    // Bars across: top, middle, bottom, full width or short.
+    for (k, dy) in [(0u32, 0.8f32), (1, 0.0), (2, -0.8)] {
+        if (h >> k & 1 == 1) || (h >> (k + 16) & 1 == 1) || (k == 1 && n == 0) {
+            let len = if (h >> (k + 3)) & 1 == 1 { half * 2.0 } else { half * 1.3 };
+            face.decal(g, f, s, t, y + dy * half, d, len, w, col);
+            n += 1;
+        }
+    }
+    // Posts up: left, center, right, full height or hanging from the top.
+    for (k, dt) in [(6u32, -0.75f32), (7, 0.0), (8, 0.75)] {
+        if h >> k & 1 == 1 || (k == 7 && n < 3) {
+            let len = if (h >> (k + 3)) & 1 == 1 { half * 2.0 } else { half * 1.1 };
+            face.decal(g, f, s, t + dt * half, y + half - len * 0.5, d + 0.0005, w, len, col);
+            n += 1;
+        }
+    }
+    // Two short dots or ticks, as the strokes of many characters.
+    if h >> 20 & 1 == 1 {
+        for e in [-0.45f32, 0.45] {
+            face.decal(g, f, s, t + e * half, y - half * 0.55, d + 0.001, w * 1.4, half * 0.5, col);
+        }
+    }
+    // A small box (a "mouth" radical) on one side.
+    if h >> 12 & 3 == 0 {
+        let bt = t + if h >> 14 & 1 == 1 { -0.5 } else { 0.5 } * half;
+        let b = half * 0.6;
+        for (dt, dy, bw, bh) in [(0.0, b * 0.5, b, w), (0.0, -b * 0.5, b, w), (-b * 0.5, 0.0, w, b), (b * 0.5, 0.0, w, b)] {
+            face.decal(g, f, s, bt + dt, y - half * 0.35 + dy, d + 0.001, bw, bh, col);
+        }
+    }
+}
+
+/// [r41-districts] A Hong Kong street sign hung out from the wall at right
+/// angles on a steel frame: a box `reach` out from `gap` off the wall and
+/// `h` high, centered `t` along `face` at height `y`, lit on both faces, and
+/// lettered in characters stacked down it (a tall sign) or along it. Its
+/// look, from `salt`: a lightbox (a pale lit panel, dark red or black
+/// characters), neon (lit strokes and a lit border on a dark board) or a
+/// painted board with neon letters. `dead[i]` leaves character `i` dark (a
+/// worn sign's tubes out). The box and letters are the base mesh (signs read
+/// from across the city); the steel frame and tie rod are [`Lod::Mid`].
+#[allow(clippy::too_many_arguments)]
+pub fn street_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, gap: f32, reach: f32, h: f32, sc: [f32; 3], k: f32, dead: &[bool], salt: u64) {
+    let f = &c.frame;
+    let len = reach - gap;
+    if len < 0.5 || h < 0.4 {
+        return;
+    }
+    let side = Face::from_edge(face.at(t, gap), face.at(t, reach));
+    // A little thicker or thinner sign by sign, so two hung one over the
+    // other never share a face's plane.
+    let thick = 0.24 + 0.06 * ((salt >> 24) & 0xFF) as f32 / 255.0;
+    side.bx(g, f, Matte, 0.0, y, 0.0, Vec3::new(len, h, thick), mul(DARK, 1.2));
+    // [r41-districts] (fix) A stub of the bracket in the base mesh, from the
+    // wall into the board's top edge, so past the mid band (where the steel
+    // frame goes) the board does not float off the wall.
+    let stub = Face::from_edge(face.at(t, 0.0), face.at(t, gap + 0.06));
+    stub.bx(g, f, Matte, 0.0, y + h * 0.5 - 0.06, 0.0, Vec3::new(gap + 0.06, 0.08, 0.08), mul(c.palette.steel, 0.45));
+    let look = salt % 3;
+    let tall = h > len * 1.15;
+    let (long, short) = if tall { (h, len) } else { (len, h) };
+    let cell = (short * 0.72).min(long * 0.9);
+    let n = ((long * 0.9) / (cell * 1.08)).floor().max(1.0) as i32;
+    let pitch = long * 0.9 / n as f32;
+    let (panel, ink, ink_s) = match look {
+        0 => (mul(mix(sc, [1.0, 0.97, 0.9], 0.72), k), mix([0.42, 0.04, 0.04], DARK, (salt >> 8 & 1) as f32), Matte),
+        1 => (mul(mix(sc, DARK, 0.85), 1.0), mul(sc, k), Glow),
+        _ => (mul(mix(pick_tone(salt), DARK, 0.35), 1.0 - 0.3 * c.wear), mul(mix(sc, [1.0, 1.0, 1.0], 0.3), k), Glow),
+    };
+    for sf in [side, side.reversed()] {
+        let d = thick * 0.5 + 0.004;
+        sf.decal(g, f, if look == 0 { Glow } else { Matte }, 0.0, y, d, len - 0.08, h - 0.08, panel);
+        if look == 1 {
+            // A neon tube round the board's edge.
+            let e = 0.05;
+            for (dt, dy, w, hh) in [(0.0, h * 0.5 - 0.1, len - 0.2, e), (0.0, -h * 0.5 + 0.1, len - 0.2, e), (-len * 0.5 + 0.1, 0.0, e, h - 0.2), (len * 0.5 - 0.1, 0.0, e, h - 0.2)] {
+                sf.decal(g, f, Glow, dt, y + dy, d + 0.003, w, hh, ink);
+            }
+        }
+        for i in 0..n {
+            if dead.get(i as usize).copied().unwrap_or(false) {
+                continue;
+            }
+            let along = -long * 0.45 + (i as f32 + 0.5) * pitch;
+            // Read from the wall outward and from the top down.
+            let (ct, cy) = if tall { (0.0, y - along) } else { (along * if sf.a == side.a { 1.0 } else { -1.0 }, y) };
+            glyph(g, c, ink_s, &sf, ct, cy, d + 0.004, cell, nd_sim::hash::mix(salt, i as u64), ink);
+        }
+    }
+    // The steel: an arm over the box from the wall, a tie rod from higher up
+    // the wall to its tip, and a hanger at each end.
+    g.lod(Lod::Mid, |g| {
+        let steel = mul(c.palette.steel, 0.5 - 0.15 * c.wear);
+        let top = y + h * 0.5 + 0.12;
+        let a = f.at2(face.at(t, 0.0), top);
+        let b = f.at2(face.at(t, reach + 0.05), top);
+        g.part(Matte).beam(a, b, 0.07, rgba(steel));
+        g.part(Matte).beam(f.at2(face.at(t, 0.0), top + (reach * 0.45).clamp(0.6, 1.6)), b, 0.035, rgba(steel));
+        for e in [gap + 0.15, reach - 0.15] {
+            let p = face.at(t, e);
+            g.part(Matte).beam(f.at2(p, top), f.at2(p, y + h * 0.5), 0.03, rgba(steel));
+        }
+    });
+}
+
+/// A board color for a painted sign: red, green, blue or yellow enamel.
+fn pick_tone(salt: u64) -> [f32; 3] {
+    [[0.55, 0.08, 0.07], [0.07, 0.32, 0.18], [0.08, 0.16, 0.42], [0.70, 0.55, 0.08]][(salt >> 16) as usize % 4]
+}
+
+/// [r41-districts] The forest of signs over a Hong Kong street: on a street
+/// face's flats (from `y0`, over the ledge, up to the wall's `top`) one sign every five
+/// or six meters or so, hung out at right angles on steel frames, at
+/// different heights and reaches, a few tall ones running down two or three
+/// floors. Drawn from the face's own stream; none where the street is too
+/// close for a sign to hang over it. None in front of a scaffold (`skip`,
+/// its run along the face, from [`bamboo_scaffold`]); the others stay put.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_forest(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, top: f32, fh: f32, skip: Option<(f32, f32)>) {
+    let room = c.reach_out(face);
+    if face.len < 5.0 || room < 0.6 {
+        return;
+    }
+    let mut r = face_stream(c, face, SIGN_SALT);
+    let pal = c.palette;
+    let n = ((face.len / 5.5).floor() as i32).clamp(1, 6);
+    let slot = face.len * 0.86 / n as f32;
+    for i in 0..n {
+        let busy = 0.55 + 0.25 * c.style.clutter.min(1.0) + 0.15 * c.wear;
+        if !coin(&mut r, busy) {
+            continue;
+        }
+        let t = -face.len * 0.43 + (i as f32 + r.random_range(0.25..0.75)) * slot;
+        let tall = coin(&mut r, 0.45);
+        let (h, reach): (f32, f32) = if tall { (r.random_range(fh * 1.2..fh * 2.6), r.random_range(1.4..2.2)) } else { (r.random_range(0.9..1.6), r.random_range(2.0..3.6)) };
+        let reach = reach.min(room + OVER_STREET);
+        // Clear of the cages (0.7 m) and AC units on the wall behind it.
+        let gap = 0.8;
+        if reach - gap < 0.7 {
+            continue;
+        }
+        let y = y0 + 1.2 + h * 0.5 + r.random_range(0.0..fh * 1.5);
+        // Hung off the wall, never over its top.
+        if y + h * 0.5 + 0.4 > top {
+            continue;
+        }
+        let sc = pick(&mut r, &pal.sign_colors);
+        let k = 1.0 - 0.5 * c.wear * r.random::<f32>();
+        let dead: Vec<bool> = (0..8).map(|_| coin(&mut r, 0.05 + 0.3 * c.wear)).collect();
+        let salt = r.random::<u64>();
+        if skip.is_some_and(|(a, b)| t > a - 0.6 && t < b + 0.6) {
+            continue;
+        }
+        street_sign(g, c, face, t, y, gap, reach, h, sc, k, &dead, salt);
+    }
+}
+
+/// [r41-districts] A bamboo scaffold up part of a face, as a Hong Kong
+/// block under repair stands in it: a grid of bamboo poles a meter off the
+/// wall (posts every 1.2 m, ledgers every meter, a brace across each lift),
+/// putlogs back to the wall, a catch fan sloping out at its foot and nylon
+/// nets over some of its bays. From the face's own stream; on about one face
+/// in twelve, more on a worn block. Poles near, nets and the fan mid.
+/// Returns its run along the face (`t` from, to), if one was put up.
+pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32) -> Option<(f32, f32)> {
+    // A meter of scaffold and its catch fan, hung over the pavement from
+    // the first floor up as a real one is, reach at most `OVER_STREET` past
+    // the lot edge (as the signs). Only on a street front (`street_front`).
+    let room = c.reach_out(face);
+    if face.len < 6.0 || floors < 3 || room + OVER_STREET < SCAFFOLD_D + 0.4 {
+        return None;
+    }
+    let mut r = face_stream(c, face, SCAFFOLD_SALT);
+    if !coin(&mut r, 0.06 + 0.12 * c.wear) {
+        return None;
+    }
+    let f = &c.frame;
+    let span = (face.len * r.random_range(0.35..0.7)).min(18.0);
+    let t0 = r.random_range(-face.len * 0.5 + 0.4..face.len * 0.5 - 0.4 - span);
+    let lifts = r.random_range(3..=floors.min(9));
+    let out = (room + OVER_STREET - SCAFFOLD_D - 0.1).clamp(0.3, 1.6);
+    // Its outer corners and its fan's no further past the lot edge than
+    // that, at both ends (a face near a corner of the lot).
+    let reach = SCAFFOLD_D + out + 0.1;
+    if ![t0 - 0.25, t0 + span + 0.25].iter().all(|&t| c.inside_local(face.at(t, reach)) || distance_to_boundary(face.at(t, reach), &c.lot_poly) < OVER_STREET + 0.05) {
+        return None;
+    }
+    let (yb, yt) = (y0, y0 + lifts as f32 * fh + 1.0);
+    let d = SCAFFOLD_D;
+    let pole = mul(BAMBOO, 1.0 - 0.3 * c.wear * r.random::<f32>());
+    let posts = (span / 1.2).ceil() as i32;
+    let ledgers = ((yt - yb) / 1.0).floor() as i32;
+    g.lod(Lod::Near, |g| {
+        for i in 0..=posts {
+            let t = t0 + i as f32 * span / posts as f32;
+            let p = face.at(t, d);
+            g.part(Wood).beam(f.at2(p, yb), f.at2(p, yt), 0.07, rgba(mul(pole, 0.95 + 0.1 * (i % 2) as f32)));
+        }
+        for j in 0..=ledgers {
+            let y = yb + j as f32 * (yt - yb) / ledgers as f32;
+            g.part(Wood).beam(f.at2(face.at(t0 - 0.2, d + 0.06), y), f.at2(face.at(t0 + span + 0.2, d + 0.06), y), 0.06, rgba(pole));
+            // Putlogs back to the wall every other lift.
+            if j % 2 == 0 {
+                for i in (0..=posts).step_by(2) {
+                    let t = t0 + i as f32 * span / posts as f32;
+                    g.part(Wood).beam(f.at2(face.at(t, 0.02), y), f.at2(face.at(t, d), y), 0.05, rgba(mul(pole, 0.9)));
+                }
+            }
+        }
+        // A brace across the face, lift by lift.
+        let step = (yt - yb) / 3.0;
+        for k in 0..3 {
+            let (ya, yb2) = (yb + k as f32 * step, yb + (k + 1) as f32 * step);
+            let (ta, tb) = if k % 2 == 0 { (t0, t0 + span) } else { (t0 + span, t0) };
+            g.part(Wood).beam(f.at2(face.at(ta, d + 0.12), ya), f.at2(face.at(tb, d + 0.12), yb2), 0.05, rgba(pole));
+        }
+    });
+    g.lod(Lod::Mid, |g| {
+        let net = mul(NETS[r.random_range(0..NETS.len())], 1.0 - 0.3 * c.wear);
+        let bays = (span / 2.4).ceil() as i32;
+        let bw = span / bays as f32;
+        for i in 0..bays {
+            if !coin(&mut r, 0.55) {
+                continue;
+            }
+            let from = r.random_range(0..lifts.max(1));
+            let up = r.random_range(1..=(lifts - from).max(1));
+            let (ya, yb2) = (yb + from as f32 * fh, (yb + (from + up) as f32 * fh).min(yt));
+            face.decal(g, f, Tarp, t0 + (i as f32 + 0.5) * bw, (ya + yb2) * 0.5, d + 0.16, bw - 0.05, yb2 - ya, mul(net, 0.9 + 0.2 * r.random::<f32>()));
+        }
+        // The catch fan: sheet sloping out and up at the scaffold's foot.
+        let a = f.at2(face.at(t0 + span * 0.5, d + 0.1), yb + 0.4);
+        let b = f.at2(face.at(t0 + span * 0.5, d + out), yb + 0.4 + out * 0.55);
+        g.part(Metal).slab(a, b, span, 0.04, rgba(mul(c.palette.steel, 0.55)));
+    });
+    Some((t0 - 0.25, t0 + span + 0.25))
+}
+
+/// [r41-districts] What really stands on a Hong Kong roof besides the
+/// aerials: a squatter hut of sheet steel or painted block with a lean-to
+/// roof, a door and a lit window; the block's water tank on a plinth with a
+/// cat ladder; polystyrene boxes of greens and a few pots. From the roof's
+/// own stream, so the railings and aerials stand where they did. The hut and
+/// tank are [`Lod::Mid`] (they shape the skyline from a few blocks); the
+/// pots, ladder and door furniture are [`Lod::Near`].
+///
+/// (fix) Called by the style after everything else it puts on this roof:
+/// a hut or tank only goes where nothing drawn so far stands
+/// ([`RoofTaken`]: stair huts, billboards and their legs, tanks, plant,
+/// aerials), trying a few spots. The roof's stream takes in where the roof
+/// is, so two equal cells of one building do not put their huts in the
+/// same place.
+pub fn roof_huts(g: &mut Geometry, c: &Ctx, roof: &[Vec2], y: f32) {
+    let area = nd_sim::zoning::polygon_area(roof).abs();
+    if area < 30.0 {
+        return;
+    }
+    let f = &c.frame;
+    let pal = c.palette;
+    let mid = poly_center(roof);
+    let cell = crate::hash::hash2_salted((mid.x * 10.0).round() as i64 as u64, (mid.y * 10.0).round() as i64 as u64, ROOF_SALT);
+    let mut r = nd_sim::rng_for(c.seed ^ (area * 10.0) as u64 ^ cell, ROOF_SALT);
+    let inner = offset_poly(roof, 1.3);
+    let taken = RoofTaken::new(g, f, roof, y, 3.0);
+    let spot = |r: &mut nd_sim::SimRng, taken: &RoofTaken, hw: f32, hd: f32, margin: f32| -> Option<Vec2> {
+        (0..6).find_map(|_| random_in_poly(r, &inner, hw + margin).filter(|p| taken.free(*p, hw + 0.3, hd + 0.3)))
+    };
+    // The hut: more on a cheap, worn block.
+    let hut_chance = match c.tier {
+        nd_sim::Tier::Low => 0.75,
+        nd_sim::Tier::Mid => 0.5,
+        nd_sim::Tier::High => 0.2,
+    } + 0.2 * c.wear;
+    if coin(&mut r, hut_chance) {
+        let (w, dpt) = (r.random_range(2.4..4.2), r.random_range(2.0..3.0));
+        // Its boxes of greens stand 0.9 m out from its front.
+        if let Some(p) = spot(&mut r, &taken, w * 0.5, dpt * 0.5 + 0.5, 0.0).map(|p| p + Vec2::new(0.0, 0.5)) {
+            let fp = rect(p.x, p.y, w * 0.5, dpt * 0.5);
+            if super::kit::poly_inside_poly(&fp, roof) {
+                let sheet = coin(&mut r, 0.55);
+                let (s, wall) = if sheet {
+                    (if c.wear > 0.5 { Rust } else { Metal }, mul(pick(&mut r, &pal.metal_paint), 0.75 - 0.2 * c.wear))
+                } else {
+                    (Plaster, mul(pick(&mut r, &pal.plaster), 0.85 - 0.2 * c.wear))
+                };
+                let hh = 2.3;
+                g.lod(Lod::Mid, |g| {
+                    extrude(g, f, s, &fp, y, y + hh, wall);
+                    // A lean-to roof of corrugated sheet, over the walls all round.
+                    let a = f.at(p.x, y + hh + 0.22, p.y + dpt * 0.5 + 0.25);
+                    let b = f.at(p.x, y + hh + 0.06, p.y - dpt * 0.5 - 0.3);
+                    g.part(Metal).slab(a, b, w + 0.4, 0.05, rgba(mul(pal.steel, 0.62 - 0.2 * c.wear)));
+                });
+                // Door and window on its -v face (towards the street side).
+                let front = Face::from_edge(Vec2::new(p.x - w * 0.5, p.y - dpt * 0.5), Vec2::new(p.x + w * 0.5, p.y - dpt * 0.5));
+                let lit = coin(&mut r, c.lit_chance() * 0.8);
+                let door = mul(pick(&mut r, &pal.metal_paint), 0.6);
+                g.lod(Lod::Mid, |g| front.decal(g, f, Wood, -w * 0.25, y + 1.0, 0.012, 0.85, 2.0, door));
+                // Its window: dark glass, a bulb's light behind it after dark
+                // (night glow, not a flat's window light: the hut is no
+                // story). Glow is never detail.
+                front.glaze(g, c, w * 0.2, y + 1.45, 0.012, 0.8, 0.6, Pane::Dark);
+                if lit {
+                    let from = g.part(Glow).positions.len();
+                    front.decal(g, f, Glow, w * 0.2, y + 1.45, 0.016, 0.7, 0.5, mul(c.palette.window_warm, 0.7));
+                    mark_glow(g, from, NIGHT_MARK);
+                }
+                g.lod(Lod::Near, |g| {
+                    // A wall unit's AC box on its side wall and a hose bib.
+                    let sidef = Face::from_edge(Vec2::new(p.x + w * 0.5, p.y - dpt * 0.5), Vec2::new(p.x + w * 0.5, p.y + dpt * 0.5));
+                    wall_box(g, c, Metal, &sidef, 0.0, y + 1.7, 0.0, Vec3::new(0.62, 0.42, 0.38), mul([0.78, 0.77, 0.72], 1.0 - 0.3 * c.wear));
+                    // Polystyrene boxes of greens along the front.
+                    for i in 0..r.random_range(2..6) {
+                        let q = Vec2::new(p.x - w * 0.5 + 0.35 + i as f32 * 0.62, p.y - dpt * 0.5 - 0.45);
+                        if !super::kit::poly_inside_poly(&rect(q.x, q.y, 0.3, 0.22), roof) {
+                            continue;
+                        }
+                        f.bx(g, Plaster, q.x, y + 0.15, q.y, Vec3::new(0.58, 0.3, 0.4), [0.86, 0.86, 0.84]);
+                        f.bx(g, Foliage, q.x, y + 0.34, q.y, Vec3::new(0.5, 0.1, 0.32), mul([0.22, 0.42, 0.16], 0.8 + 0.3 * r.random::<f32>()));
+                    }
+                });
+            }
+        }
+    }
+    // The block's water tank on its plinth (clear of the hut, too).
+    if area > 60.0 && coin(&mut r, 0.7) {
+        let (w, dpt, th) = (r.random_range(2.0..3.6), r.random_range(1.6..2.6), r.random_range(1.2..1.8));
+        let taken = RoofTaken::new(g, f, roof, y, 3.0);
+        if let Some(p) = spot(&mut r, &taken, w * 0.5 + 0.3, dpt * 0.5 + 0.3, 0.0) {
+            let fp = rect(p.x, p.y, w * 0.5, dpt * 0.5);
+            if super::kit::poly_inside_poly(&rect(p.x, p.y, w * 0.5 + 0.3, dpt * 0.5 + 0.3), roof) {
+                let conc = mul(pick(&mut r, &pal.concrete), 0.85 - 0.2 * c.wear);
+                let plinth = 0.6;
+                g.lod(Lod::Mid, |g| {
+                    for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                        f.bx(g, Concrete, p.x + du * (w * 0.5 - 0.25), y + plinth * 0.5, p.y + dv * (dpt * 0.5 - 0.25), Vec3::new(0.4, plinth, 0.4), mul(conc, 0.9));
+                    }
+                    extrude(g, f, Concrete, &fp, y + plinth, y + plinth + th, conc);
+                    // A dark band of damp at the tank's foot.
+                    let tf = Face::from_edge(Vec2::new(p.x - w * 0.5, p.y - dpt * 0.5), Vec2::new(p.x + w * 0.5, p.y - dpt * 0.5));
+                    tf.decal(g, f, Plaster, 0.0, y + plinth + 0.25, 0.01, w - 0.02, 0.5, damp(c));
+                });
+                g.lod(Lod::Near, |g| {
+                    let tf = Face::from_edge(Vec2::new(p.x - w * 0.5, p.y - dpt * 0.5), Vec2::new(p.x + w * 0.5, p.y - dpt * 0.5));
+                    ladder(g, c, &tf, w * 0.3, y, y + plinth + th + 0.9, mul(pal.steel, 0.5));
+                    // The inlet and overflow pipes down to the roof.
+                    let pipe = mul(pal.steel, 0.6);
+                    for dt in [-w * 0.2, -w * 0.05] {
+                        tf.bx(g, f, Metal, dt, y + (plinth + th * 0.6) * 0.5, 0.08, Vec3::new(0.08, plinth + th * 0.6, 0.08), pipe);
+                    }
+                    // A manhole lid on top.
+                    f.bx(g, Metal, p.x, y + plinth + th + 0.03, p.y, Vec3::new(0.6, 0.06, 0.6), mul(pal.steel, 0.45));
+                });
+            }
+        }
+    }
+}
+
+/// [r41-districts] (fix) What already stands on a roof at `y`: the
+/// triangles drawn so far (base and every detail layer) that rise into the
+/// `h` meters over it and lie over the roof's outline, in lot coordinates.
+/// [`RoofTaken::free`] says whether a rectangle on the roof is clear of
+/// them, so a hut or a tank is not put into a stair hut, a billboard's legs
+/// or a tank the style drew there.
+pub struct RoofTaken {
+    tris: Vec<[Vec2; 3]>,
+}
+
+impl RoofTaken {
+    pub fn new(g: &Geometry, f: &super::Frame, roof: &[Vec2], y: f32, h: f32) -> Self {
+        let (lo, hi) = bounds(roof);
+        let mut tris = Vec::new();
+        let layers = std::iter::once(g.parts.as_slice()).chain(g.detail.iter().map(|l| l.as_slice()));
+        for m in layers.flat_map(|l| l.iter()) {
+            for t in m.indices.chunks_exact(3) {
+                let ps = [m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]];
+                let (ymin, ymax) = ps.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+                // On the roof's own plane or under it (the roof, its walls
+                // and the parapet's foot), or over the height asked about.
+                if ymax < y + 0.08 || ymin > y + h {
+                    continue;
+                }
+                let q = ps.map(|p| f.to_local(Vec2::new(p[0], p[2])));
+                if q.iter().all(|p| p.x < lo.x) || q.iter().all(|p| p.x > hi.x) || q.iter().all(|p| p.y < lo.y) || q.iter().all(|p| p.y > hi.y) {
+                    continue;
+                }
+                tris.push(q);
+            }
+        }
+        Self { tris }
+    }
+
+    /// Whether the rectangle `hw` by `hd` (half sizes) round `p` is clear of
+    /// everything found: a separating axis test of each triangle (or wall,
+    /// seen from above as a line) against the rectangle.
+    pub fn free(&self, p: Vec2, hw: f32, hd: f32) -> bool {
+        let (lo, hi) = (p - Vec2::new(hw, hd), p + Vec2::new(hw, hd));
+        let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+        !self.tris.iter().any(|t| {
+            if t.iter().all(|q| q.x <= lo.x) || t.iter().all(|q| q.x >= hi.x) || t.iter().all(|q| q.y <= lo.y) || t.iter().all(|q| q.y >= hi.y) {
+                return false;
+            }
+            // The triangle's edge normals.
+            (0..3).all(|i| {
+                let e = t[(i + 1) % 3] - t[i];
+                let n = Vec2::new(-e.y, e.x);
+                if n.length_squared() < 1e-10 {
+                    return true;
+                }
+                let (a0, a1) = t.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(n.dot(*q)), b.max(n.dot(*q))));
+                let (b0, b1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(n.dot(*q)), b.max(n.dot(*q))));
+                a1 > b0 && b1 > a0
+            })
+        })
+    }
 }
