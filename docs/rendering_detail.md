@@ -1134,6 +1134,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   glass shelter, and a covered footbridge over both tracks (stair towers at each end, deck at
   5.8 m). The near platform moves out by the track offset. Freight yards on a double line put the
   far crane runway between the two tracks.
+
 ## Homes: the lived-in layer [r41-homes]
 
 One module, `buildings/kit/dress.rs`, holds the weather and the services every
