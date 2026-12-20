@@ -112,7 +112,7 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// [r41-industry] A station hall's side wall windows, one pair a bay
 /// between the piers (`station_dress`'s spacing): a tall window under the
 /// string course and a shorter clerestory light over it, set into the
-/// brick with a stone sill and a brick lintel (`deep_window`), lit warm by
+/// brick with a stone sill and a brick lintel (`dressed_window`), lit warm by
 /// hash.
 fn station_windows(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 3]) {
     let n = ((face.len / 4.0) as i32).max(1);
@@ -128,7 +128,7 @@ fn station_windows(g: &mut Geometry, c: &Ctx, face: &Face, h: f32, brick: [f32; 
         for (j, (y, wh)) in [(1.2 + (h * 0.5 - 1.6) * 0.5, h * 0.5 - 1.6), (h * 0.5 + 0.55 + (h * 0.26) * 0.5, h * 0.26)].into_iter().enumerate() {
             let k = k0.wrapping_add((i * 2 + j as i32) as u64);
             let pane = if h01(c, 0x57A1, k) < c.lit_chance() { Pane::Lit(mul(c.palette.window_warm, 0.55 + 0.3 * h01(c, 0x57A2, k))) } else { Pane::Dark };
-            deep_window(g, c, face, t, y, w, wh, &look, pane, k);
+            dressed_window(g, c, face, t, y, w, wh, &look, pane, k);
         }
     }
 }

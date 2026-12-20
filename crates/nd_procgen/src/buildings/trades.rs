@@ -139,7 +139,7 @@ pub fn mechanic(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
             if side.len > 3.0 {
                 service_door(g, c, &side, 0.0, mul(pal.steel, 0.7), 0x3ED1);
-                wall_services(g, c, &side, side.len * 0.5 - 0.8, oh - 0.4, 0x3ED2);
+                fixture_services(g, c, &side, side.len * 0.5 - 0.8, oh - 0.4, 0x3ED2);
             }
             drums(g, c, Vec2::new(o.u1 - 1.0, o.v1 + 1.2), 3 + (h01(c, 0x3ED3, 0) * 3.0) as i32, 0x3ED3);
         }
@@ -437,7 +437,7 @@ pub fn bike_shop(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if floors > 1 {
             for (i, face) in r.faces().iter().enumerate() {
                 if face.is_front || coin(rng, 0.5) {
-                    window_grid(g, c, face, fh, floors - 1, fh, 2.4, 1.1, 1.6, 0.9, &look, c.wear * 0.4, 0xB1C1 + i as u64);
+                    dressed_window_grid(g, c, face, fh, floors - 1, fh, 2.4, 1.1, 1.6, 0.9, &look, c.wear * 0.4, 0xB1C1 + i as u64);
                 }
             }
         }
@@ -559,7 +559,7 @@ pub fn fish_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 // a stone coping along the top.
                 wall_dress(g, c, face, 0.0, h + 0.8, (h + 0.8) * 0.5, WallMat::Brick, brick, 0xF150 + i as u64);
                 let lw = (face.len * 0.45).min(8.0);
-                deep_window(g, c, face, 0.0, h * 0.55, lw, h * 0.45, &WinLook::works(mul(pal.steel, 0.5)), if h01(c, 0xF152, i as u64) < c.lit_chance() { Pane::Lit(mul(pal.window_warm, 0.7)) } else { Pane::Dark }, 0xF152 + i as u64);
+                dressed_window(g, c, face, 0.0, h * 0.55, lw, h * 0.45, &WinLook::works(mul(pal.steel, 0.5)), if h01(c, 0xF152, i as u64) < c.lit_chance() { Pane::Lit(mul(pal.window_warm, 0.7)) } else { Pane::Dark }, 0xF152 + i as u64);
                 g.lod(Lod::Mid, |g| face.bx(g, f, Stone, 0.0, h + 0.85, -0.2, Vec3::new(face.len + 0.1, 0.14, 0.5), SILL_STONE));
             }
         }
@@ -998,7 +998,7 @@ pub fn art_studio(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         continue;
                     }
                     let look = WinLook { bars: (6, 4), ..WinLook::works(mul(DARK, 1.4)) };
-                    deep_window(g, c, face, tt, y, w, wh, &WinLook { lintel: Some(mul(brick, 0.75)), ..look }, pane, (fi * 1000 + fl as usize * 100 + i as usize) as u64);
+                    dressed_window(g, c, face, tt, y, w, wh, &WinLook { lintel: Some(mul(brick, 0.75)), ..look }, pane, (fi * 1000 + fl as usize * 100 + i as usize) as u64);
                 }
             }
             if side {
@@ -1127,7 +1127,7 @@ pub fn gallery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         });
         let flank = r.left();
         if flank.len > 5.0 {
-            deep_window(g, c, &flank, 0.0, h - 1.4, flank.len * 0.6, 0.5, &WinLook::plain(CHARCOAL), Pane::Dark, 0x6A21);
+            dressed_window(g, c, &flank, 0.0, h - 1.4, flank.len * 0.6, 0.5, &WinLook::plain(CHARCOAL), Pane::Dark, 0x6A21);
         }
         for face in [r.back(), r.right()] {
             eaves_gutter(g, c, &face, h, [0.6, 0.61, 0.62]);

@@ -160,7 +160,7 @@ fn inside_box(p: Vec2, lo: Vec2, hi: Vec2, e: f32) -> bool {
 /// the street, never across a gap inside the lot: two blocks either side
 /// of a 2.6-3.4 m alley (as `AlleyWalkups` and the walled blocks draw them)
 /// and a block 1.5 m behind one of them (room for its cages and AC units), every face dressed by
-/// `flat_windows` on a worn, cheap block (the most signs and scaffolds):
+/// `flat_windows_on` (the district styles' dressing) on a worn, cheap block (the most signs and scaffolds):
 /// no vertex of one cell's dressing enters another cell. And the street
 /// fronts do get signs reaching out and, now and then, a scaffold.
 #[test]
@@ -188,7 +188,7 @@ fn street_signs_and_scaffolds_never_reach_into_another_cell() {
             for face in c.faces(&cell) {
                 let mut g = Geometry::default();
                 let mut rng = nd_sim::rng_for(seed, i as u64);
-                hk::flat_windows(&mut g, &c, &mut rng, &face, fh, 7, fh, 1.7, 0.4, 0.3, hk::FlatDress { more_ac: 0.3, ledge_below: false, deep: true });
+                hk::flat_windows_on(&mut g, &c, &mut rng, &face, fh, 7, fh, 1.7, 0.4, 0.3, hk::FlatDress { more_ac: 0.3, ledge_below: false, deep: true }, None);
                 for (p, y) in all_points(&g, &c.frame) {
                     for (j, (olo, ohi)) in boxes.iter().enumerate() {
                         assert!(j == i || y > 8.0 * fh || !inside_box(p, *olo, *ohi, 0.02), "seed {seed}: cell {i}'s face {:?} dressing reaches into cell {j} at {p} (y {y:.1})", face.out);

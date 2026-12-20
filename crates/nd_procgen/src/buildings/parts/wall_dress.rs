@@ -3,10 +3,10 @@
 //! close. The first detail pass put its depth in `Lod::Near`: from two
 //! blocks a building still looked like flat color with flat squares.
 //!
-//! - [`deep_window`]: a punched window in a deep reveal (Mid, 18 cm), a
+//! - [`dressed_window`]: a punched window in a deep reveal (Mid, 18 cm), a
 //!   lintel over it and a projecting sill under it (Mid), the shadow of the
 //!   head on the glass (Mid), glazing bars (Near). One window in eight is a
-//!   mismatched white replacement without bars. [`window_grid`] lays rows of
+//!   mismatched white replacement without bars. [`dressed_window_grid`] lays rows of
 //!   them; lit or dark and the light's color are hashed per window.
 //! - [`wall_dress`]: what a wall is made of, at a size that reads: brick
 //!   with rebuilt and repointed patches (base) and stone string courses at
@@ -108,7 +108,7 @@ pub fn fkey(face: &Face) -> u64 {
 /// the frame and `pane` (base), the reveal, lintel, sill and head shadow
 /// (Mid), the glazing bars (Near). `k` keys the window's own picks.
 #[allow(clippy::too_many_arguments)]
-pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, look: &WinLook, pane: Pane, k: u64) {
+pub fn dressed_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, look: &WinLook, pane: Pane, k: u64) {
     if w < 0.3 || h < 0.3 {
         return;
     }
@@ -148,12 +148,12 @@ pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f3
     }
 }
 
-/// Rows of [`deep_window`]s across a face: `floors` storeys from `y0`, one
+/// Rows of [`dressed_window`]s across a face: `floors` storeys from `y0`, one
 /// a bay of about `spacing`, each `w` by `h` with its middle `sill_up +
 /// h / 2` over the floor. Lit (by the building's lit chance) and the light's
 /// color are hashed per window; `boarded` of them are boarded up.
 #[allow(clippy::too_many_arguments)]
-pub fn window_grid(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32, sill_up: f32, look: &WinLook, boarded: f32, salt: u64) {
+pub fn dressed_window_grid(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32, sill_up: f32, look: &WinLook, boarded: f32, salt: u64) {
     let usable = face.len - 1.2;
     let n = (usable / spacing).floor() as i32;
     if n < 1 || floors < 1 {
@@ -178,7 +178,7 @@ pub fn window_grid(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32,
             } else {
                 Pane::Dark
             };
-            deep_window(g, c, face, t, y, w, h, look, pane, k);
+            dressed_window(g, c, face, t, y, w, h, look, pane, k);
         }
     }
 }
@@ -338,7 +338,7 @@ pub fn corbel_cornice(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, s: Surfa
     });
 }
 
-/// [`deep_window`] drawing from the style's stream exactly as
+/// [`dressed_window`] drawing from the style's stream exactly as
 /// `kit::pane` does (lit by its chance, a warm or a style color), so a
 /// style can swap its flat panes for deep ones and keep the rest of its
 /// layout.
@@ -351,7 +351,7 @@ pub fn deep_pane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: 
         Pane::Dark
     };
     let k = fkey(face).wrapping_add(((t * 10.0).round() as i64 as u64).wrapping_mul(31)).wrapping_add((y * 10.0).round() as i64 as u64);
-    deep_window(g, c, face, t, y, w, h, look, pane, k);
+    dressed_window(g, c, face, t, y, w, h, look, pane, k);
 }
 
 /// `kit::pane_row` with [`deep_pane`]s (the same draws from the stream).

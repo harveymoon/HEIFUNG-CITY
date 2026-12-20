@@ -445,7 +445,7 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         cladding(g, c, face, 0.0, shed_h, Metal, shed_col, 0x5B00 + i as u64);
         streaks(g, c, face, shed_h, (face.len / 4.0) as i32 + 1, Metal, shed_col, true, 0x5B10 + i as u64);
         if face.len > 4.0 && face.out.y > -0.5 {
-            window_grid(g, c, face, 3.0, 1, 3.0, 3.0, 1.8, 1.1, 0.7, &WinLook::plain(mul(shed_col, 0.6)).unlit(), 0.0, 0x5B20 + i as u64);
+            dressed_window_grid(g, c, face, 3.0, 1, 3.0, 3.0, 1.8, 1.1, 0.7, &WinLook::plain(mul(shed_col, 0.6)).unlit(), 0.0, 0x5B20 + i as u64);
         }
     }
     flat_roof_kit(g, c, &shed, shed_h, 0x5B30);

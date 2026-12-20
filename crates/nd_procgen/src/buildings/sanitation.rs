@@ -608,7 +608,7 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         parapet(g, c, &ob, 7.0, 0.6, 0.2, Concrete, mul(col, 0.9));
         dress_block(g, c, &ob, 0.0, 7.0, 3.5, WallMat::Concrete, col, 0x1E40);
         for (i, face) in c.faces(&ob).iter().enumerate() {
-            window_grid(g, c, face, 0.0, 2, 3.5, 2.6, 1.6, 1.4, 1.0, &WinLook::plain(CHARCOAL).unlit(), 0.0, 0x1E48 + i as u64);
+            dressed_window_grid(g, c, face, 0.0, 2, 3.5, 2.6, 1.6, 1.4, 1.0, &WinLook::plain(CHARCOAL).unlit(), 0.0, 0x1E48 + i as u64);
         }
         let fr = c.front_face(&ob);
         canopy(g, c, &fr, 0.0, 2.9, 3.0, 1.5, mul(SOOT, 1.5));
@@ -737,7 +737,7 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             streaks(g, c, &face, hh - 1.7, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 261);
             if !face.is_front && face.len > 8.0 {
                 service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 262);
-                wall_services(g, c, &face, -face.len * 0.25, 4.0, 263);
+                fixture_services(g, c, &face, -face.len * 0.25, 4.0, 263);
             }
             // [r41-industry] The push wall and the light band.
             if !face.is_front {
@@ -848,7 +848,7 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             streaks(g, c, &face, hh - 0.5, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 271);
             if !face.is_front && face.len > 8.0 {
                 service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 272);
-                wall_services(g, c, &face, -face.len * 0.25, 4.0, 273);
+                fixture_services(g, c, &face, -face.len * 0.25, 4.0, 273);
             }
             // [r41-industry] The push wall and the light band.
             if !face.is_front {

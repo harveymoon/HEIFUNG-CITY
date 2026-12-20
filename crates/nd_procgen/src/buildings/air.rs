@@ -368,7 +368,7 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             dress_block(g, c, &t, 0.0, top, 3.0, WallMat::Concrete, mul(pal.concrete(0), 0.9), 0xA1D0);
             let tf = c.front_face(&t);
             for k in 1..((top / 6.0) as i32) {
-                deep_window(g, c, &tf, 0.0, k as f32 * 6.0, 0.4, 1.6, &WinLook::plain(CHARCOAL), Pane::Dark, 0xA1D8 + k as u64);
+                dressed_window(g, c, &tf, 0.0, k as f32 * 6.0, 0.4, 1.6, &WinLook::plain(CHARCOAL), Pane::Dark, 0xA1D8 + k as u64);
             }
             let tcc = poly_center(&t);
             g.lod(Lod::Mid, |g| f.bx(g, Metal, tcc.x - 0.5, top + 5.2, tcc.y, Vec3::new(0.08, 3.6, 0.08), GALVANIZED));

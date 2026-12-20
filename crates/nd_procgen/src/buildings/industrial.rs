@@ -265,7 +265,7 @@ pub fn rusty_warehouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         streaks(g, c, &face, h, (face.len / 3.5) as i32 + 2, Metal, paint, true, 12);
         if !face.is_front && face.len > 8.0 {
             service_door(g, c, &face, -face.len * 0.3, mul(paint, 0.8), 13);
-            wall_services(g, c, &face, face.len * 0.32, h, 14);
+            fixture_services(g, c, &face, face.len * 0.32, h, 14);
         }
     }
     // [r41-industry] Block courses in the plinth (its faces stand 0.1 m
@@ -409,7 +409,7 @@ pub fn factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
             if !face.is_front && face.len > 10.0 {
                 service_door(g, c, &face, face.len * 0.35, mul(pal.steel, 0.75), 24);
-                wall_services(g, c, &face, -face.len * 0.36, h, 25);
+                fixture_services(g, c, &face, -face.len * 0.36, h, 25);
             }
         }
     }
@@ -625,7 +625,7 @@ pub fn datacenter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         streaks(g, c, &face, h - 0.8, (face.len / 7.0) as i32 + 1, Panel, panel, false, 162);
         if !face.is_front && face.len > 10.0 {
             service_door(g, c, &face, face.len * 0.2, mul(panel, 0.75), 163);
-            wall_services(g, c, &face, -face.len * 0.2, 4.5, 164);
+            fixture_services(g, c, &face, -face.len * 0.2, 4.5, 164);
         }
     }
     // [r41-industry] The plant screen: a louvred wall standing back from

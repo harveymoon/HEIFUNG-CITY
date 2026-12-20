@@ -102,7 +102,7 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         if !face.is_front && face.len > 7.0 {
             service_door(g, c, &face, face.len * 0.25, mul(pal.steel, 0.6), 48);
-            wall_services(g, c, &face, -face.len * 0.25, fh, 49);
+            fixture_services(g, c, &face, -face.len * 0.25, fh, 49);
         }
     }
     roof_gear(g, c, rng, &row, h + 0.25, 0.6 + c.style.clutter);
@@ -228,7 +228,7 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: 
         }
         if !face.is_front && face.len > 8.0 {
             service_door(g, c, &face, -face.len * 0.3, mul(pal.steel, 0.65), 53);
-            wall_services(g, c, &face, face.len * 0.3, fh, 54);
+            fixture_services(g, c, &face, face.len * 0.3, fh, 54);
         }
     }
     canopy(g, c, &front, 0.0, 4.6, front.len * 0.9, 3.0, mul(pal.steel, 0.7));
@@ -298,7 +298,7 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             streaks(g, c, &face, h1 - 0.7, (face.len / 8.0) as i32 + 1, Panel, white, false, 192);
             if !face.is_front && face.len > 12.0 {
                 service_door(g, c, &face, face.len * 0.3, [0.7, 0.72, 0.74], 193);
-                wall_services(g, c, &face, -face.len * 0.3, 4.5, 194);
+                fixture_services(g, c, &face, -face.len * 0.3, 4.5, 194);
             }
         }
         if face.len > 6.0 {

@@ -214,7 +214,7 @@ fn works_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) -> Vec<Vec2> {
 
 /// [r41-industry] Steel works windows across a face in the same layout as
 /// `brick::window_rows` (one a bay of about `spacing`, `wf` of the bay
-/// wide, `hf` of a storey high), drawn by the wall kit's `window_grid`:
+/// wide, `hf` of a storey high), drawn by the wall kit's `dressed_window_grid`:
 /// set into the brick in a reveal with a brick lintel and a stone sill at
 /// mid distance, many small panes up close. Lit by hash.
 #[allow(clippy::too_many_arguments)]
@@ -223,7 +223,7 @@ fn steel_rows(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: 
     let look = WinLook { bars: (4, 4), lintel: Some(mul(pt.brick, 0.78)), sill: Some(pt.trim), ..WinLook::works(pt.steel) };
     // The sill clear of the engineering-brick plinth (0.9 m).
     let sill_up = (fh * 0.52 - h * 0.5).max(1.15 - y0);
-    window_grid(g, c, face, y0, floors, fh, spacing, (spacing * wf).min(3.6), h, sill_up, &look, 0.03 * c.wear, salt);
+    dressed_window_grid(g, c, face, y0, floors, fh, spacing, (spacing * wf).min(3.6), h, sill_up, &look, 0.03 * c.wear, salt);
 }
 
 /// A two-storey brick office at the front of a works with the firm's
@@ -304,7 +304,7 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let bay = |k: i32| -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
             service_door(g, c, face, bay((n * 2) / 3), mul(STEELS[(h01(c, 238, i as u64) * STEELS.len() as f32) as usize % STEELS.len()], 1.2), 239 + i as u64);
             if i == 2 && n > 1 {
-                wall_services(g, c, face, bay(n / 4), h - 1.0, 243);
+                fixture_services(g, c, face, bay(n / 4), h - 1.0, 243);
             }
         }
     }

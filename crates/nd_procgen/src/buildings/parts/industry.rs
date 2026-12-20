@@ -631,7 +631,7 @@ pub fn gatehouse(g: &mut Geometry, c: &Ctx, p: Vec2, arm: f32, wall: [f32; 3]) {
 
 /// Wall services on a face at `t`: a meter cabinet, a conduit run up to a
 /// junction box and a bulkhead lamp (Near), the lamp's glow (base).
-pub fn wall_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32, salt: u64) {
+pub fn fixture_services(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y_top: f32, salt: u64) {
     let f = &c.frame;
     let k = (t * 10.0).round() as i64 as u64;
     face.bx(g, f, Glow, t + 0.9, (y_top - 0.6).min(4.2), 0.1, Vec3::new(0.26, 0.14, 0.12), c.palette.street_lamp);
@@ -871,7 +871,7 @@ pub fn windsock(g: &mut Geometry, f: &Frame, pal: &Palette, p: Vec2, y: f32, h: 
 /// [r41-industry] A works building that reads as built, not as a box,
 /// from a few blocks: `poly` raised `floors` storeys of `fh` in `wall`
 /// (its course lines, panels or boards and patches, `wall_dress`), a
-/// parapet with its coping, rows of deep windows (`window_grid`, Mid
+/// parapet with its coping, rows of deep windows (`dressed_window_grid`, Mid
 /// reveals and sills) on the long faces, a steel door on the face that
 /// looks at the road, wall services on the end beside it, rain runs (on a
 /// worn wall) and the roof kit on a big enough roof. The
@@ -903,17 +903,17 @@ pub fn works_hut(g: &mut Geometry, c: &Ctx, poly: &[Vec2], floors: i32, fh: f32,
             let free = if front.len > 6.0 { front.len - 2.8 } else { 0.0 };
             if free > 2.4 {
                 let sub = Face::new(face.a, face.a + face.tangent * free, face.out);
-                window_grid(g, c, &sub, 0.0, floors, fh, 2.6, 1.3, 1.35, 0.95, look, 0.0, salt ^ 0x51);
+                dressed_window_grid(g, c, &sub, 0.0, floors, fh, 2.6, 1.3, 1.35, 0.95, look, 0.0, salt ^ 0x51);
             }
         } else if face.len > 4.0 && (i + fi) % 2 == 0 {
-            window_grid(g, c, face, 0.0, floors, fh, 3.0, 1.3, 1.35, 0.95, look, 0.04 * c.wear, salt ^ (0x52 + i as u64));
+            dressed_window_grid(g, c, face, 0.0, floors, fh, 3.0, 1.3, 1.35, 0.95, look, 0.04 * c.wear, salt ^ (0x52 + i as u64));
         }
     }
     service_door(g, c, &front, door_t, mul(color, 0.6), salt ^ 0x53);
     // The meter cabinet and conduit on the windowless end next to the front.
     let end = faces[(fi + 1) % faces.len()];
     if end.len > 2.6 {
-        wall_services(g, c, &end, 0.0, h - 0.3, salt ^ 0x54);
+        fixture_services(g, c, &end, 0.0, h - 0.3, salt ^ 0x54);
     }
     flat_roof_kit(g, c, poly, h, salt ^ 0x56);
     h
