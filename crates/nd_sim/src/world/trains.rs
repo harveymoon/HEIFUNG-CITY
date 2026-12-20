@@ -292,7 +292,7 @@ impl World {
     }
 
     /// [sc-street] Outlines of the lots (other than `own`) within reach of
-    /// the platform of a `kind` centred near `center`: what a station's
+    /// the platform of a `kind` centered near `center`: what a station's
     /// platform must not run onto (`RailLink::beside`), and [r41-rail] (fix
     /// pass) a yard's loading track (`yard_room`: up to its full length,
     /// past either end of the lot).
@@ -583,7 +583,7 @@ impl World {
     }
 
     /// [r41-rail] (second pass) The single-track stretches of the main
-    /// line on route `centre` (the trunk laid or relaid with one track,
+    /// line on route `centre` (its center line) (the trunk laid or relaid with one track,
     /// between double stretches): their arcs along it. Stretches with less
     /// double track between them than the longest train and its margins
     /// are one (a train waiting between them would still hold the first).
@@ -784,6 +784,11 @@ impl World {
         // [K34] Each box its own record.
         self.boxes_board_train(&mut boxes);
         let folds = rail::fold_points(&poly);
+        // [r41-rail] (third pass) Every place it waits stands its whole body
+        // clear of level crossings (`rail::stand_clear_of`): a freight train
+        // waiting for Yard 21's way in on dc2_d68 stood over the crossing at
+        // (908,-57) up to 24 minutes.
+        let crossings: Vec<(f32, f32)> = self.crossings_along(&poly).iter().map(|r| (r.s_in, r.s_out)).collect();
         // [r23-trains] Where it waits for each shunt's track: its head clear
         // of that track, after the reversal before it.
         for sh in shunts.iter_mut() {
@@ -793,7 +798,8 @@ impl World {
             while at > floor && sh.distance_to(rail::point_along(&poly, at).0) < rail::SHUNT_FOUL {
                 at -= 2.0;
             }
-            sh.wait = at.max(floor.min(sh.from - 2.0));
+            let at = at.max(floor.min(sh.from - 2.0));
+            sh.wait = rail::stand_clear_of(&crossings, at, length, floor.min(at));
         }
         // A train for a branch with a shunt holds a shunt's length short of
         // the switch (clear of a train shunting out); it is on the branch
@@ -802,20 +808,8 @@ impl World {
         // [r41-rail] Off a double line, clear of the crossover and the
         // joining of a train coming out of the branch it waits for.
         let hold = if branch.is_some() && centre.windows(2).any(|w| rail::leg_is_double(&self.roads, w[0], w[1])) { hold.max(rail::TRACK_BLEND + 70.0) } else { hold };
-        // Its singles' hold points clear of level crossings too.
-        if !singles.is_empty() {
-            let probe = Train { kind, cars, nodes: Vec::new(), poly: poly.clone(), s: 0.0, prev_s: 0.0, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default(), westbound, queued: 0.0 };
-            let crossings = self.crossings_on(&probe);
-            for sg in singles.iter_mut() {
-                for _ in 0..8 {
-                    let h = sg.hold;
-                    let Some(r) = crossings.iter().find(|r| r.s_out + 1.0 > h - length && r.s_in - 1.0 < h) else { break };
-                    sg.hold = (r.s_in - 5.0).max(0.0);
-                    if sg.hold <= 0.0 {
-                        break;
-                    }
-                }
-            }
+        for sg in singles.iter_mut() {
+            sg.hold = rail::stand_clear_of(&crossings, sg.hold, length, 0.0);
         }
         let turn = rail::Turn { folds, shunts, branch_nodes, hold, double_branch, singles, yards: turn_yards, ..Default::default() };
         let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound, queued: 0.0 };
@@ -831,13 +825,9 @@ impl World {
         }
         // [r41-rail] (review) Standing at its branch's hold point the whole
         // train is clear of level crossings: a freight train held there
-        // across one kept island_d108's crossing shut 339 s. Its head waits
-        // short of the crossing instead.
-        let crossings = self.crossings_on(&t);
-        for _ in 0..8 {
-            let Some(h) = t.hold_point() else { break };
-            let Some(r) = crossings.iter().find(|r| r.s_out + 1.0 > h - t.length() && r.s_in - 1.0 < h) else { break };
-            t.turn.hold += h - (r.s_in - 5.0).max(0.0);
+        // across one kept island_d108's crossing shut 339 s.
+        if let Some(h) = t.hold_point() {
+            t.turn.hold += h - rail::stand_clear_of(&crossings, h, t.length(), 0.0);
         }
         self.rail.trains.insert(t);
         true
@@ -1088,7 +1078,9 @@ impl World {
             // [r4] (K50) The clear track ahead, up to the train in front.
             let ahead = self.rail.clear_ahead_except(id, &mine);
             // [rail-crossing] Short of a crossing not yet closed and clear.
-            let crossing = self.crossing_hold(id);
+            let on_route = self.crossings_on(&self.rail.trains[id]);
+            let crossing = self.crossing_hold(id, &on_route);
+            let crossings: Vec<(f32, f32)> = on_route.iter().map(|r| (r.s_in, r.s_out)).collect();
             let branch_busy = self.rail.branch_busy_for(id);
             let branch_taken = self.rail.branch_taken_for(id);
             // A stop whose station or yard was pulled down is passed.
@@ -1133,11 +1125,24 @@ impl World {
                 let calling = t.next_stop < t.stops.len();
                 let mut limit = if calling { target } else { f32::INFINITY };
                 let mut held = false;
+                // [r41-rail] (third pass) Held, it stands clear of level
+                // crossings (`rail::stand_clear_of`); where it is too close
+                // already, at once, or where it was bound if it stands over
+                // one now (it runs on clear).
+                let (s0, len) = (t.s, t.length());
+                let clear = |h: f32| {
+                    let c = rail::stand_clear_of(&crossings, h, len, s0);
+                    if c > s0 || rail::over_crossing(&crossings, s0, len).is_none() {
+                        c
+                    } else {
+                        h
+                    }
+                };
                 // [r23-trains] It comes to a stand where the route doubles back.
                 if let Some(f) = t.next_fold() {
                     limit = limit.min(f);
                 }
-                if let Some(at) = signal {
+                if let Some(at) = signal.map(clear) {
                     if at < limit {
                         limit = at;
                         held = true;
@@ -1150,7 +1155,7 @@ impl World {
                     } else if let Some((sw, _)) = t.branch.filter(|(sw, _)| t.s <= sw + 0.5 && branch_busy) {
                         // [r23-trains] Past its hold point behind another
                         // train that went first: at the switch.
-                        limit = limit.min(sw);
+                        limit = limit.min(clear(sw));
                         held = true;
                     }
                 }
@@ -1167,7 +1172,7 @@ impl World {
                     held = true;
                 }
                 if let Some((gap, _)) = ahead {
-                    let stand = t.s + (gap - rail::SAFE_GAP).max(0.0);
+                    let stand = clear(t.s + (gap - rail::SAFE_GAP).max(0.0));
                     if stand < limit {
                         limit = stand;
                         held |= gap < rail::BLOCK;

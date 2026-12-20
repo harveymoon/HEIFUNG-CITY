@@ -35,7 +35,7 @@ new_key_type! {
     pub struct FacilityId;
 }
 
-/// Where the trunk railway runs, in metres south of the centre.
+/// Where the trunk railway runs, in meters south of the center.
 pub const TRUNK_Y: f32 = -480.0;
 /// Tightest curve a train takes; sharper control-point corners are eased.
 pub const MIN_RADIUS: f32 = 120.0;
@@ -58,9 +58,9 @@ pub const ROAD_EDGE_FUSE: f32 = 14.0;
 pub fn fuses_to_street(roads: &RoadNetwork, probe: Vec2) -> bool {
     roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= ROAD_EDGE_FUSE)
 }
-/// From the footprint edge to the track centreline.
+/// From the footprint edge to the track centerline.
 pub const RAIL_GAP: f32 = 6.0;
-/// From the footprint edge to a 1+1 street's centreline (lane, shoulder, pavement).
+/// From the footprint edge to a 1+1 street's centerline (lane, shoulder, sidewalk).
 pub const ROAD_GAP: f32 = 7.6;
 /// Connector stubs reach this far past the footprint at each end.
 pub const STUB_LEAD: f32 = 24.0;
@@ -370,6 +370,32 @@ fn shares_branch(me: &Train, o: &Train) -> bool {
 /// lies on the other.
 fn shunts_overlap(x: &Shunt, y: &Shunt) -> bool {
     x.points(3.0).into_iter().any(|p| y.distance_to(p) < 3.0) || y.points(3.0).into_iter().any(|p| x.distance_to(p) < 3.0)
+}
+
+/// [r41-rail] (third pass) Whether a train `length` long with its head at
+/// `h` (arc) has any part over a level crossing: `crossings` are the arcs
+/// where each crossing on its route starts and ends.
+pub fn over_crossing(crossings: &[(f32, f32)], h: f32, length: f32) -> Option<(f32, f32)> {
+    crossings.iter().copied().find(|&(s_in, s_out)| s_out + 1.0 > h - length && s_in - 1.0 < h)
+}
+
+/// [r41-rail] (third pass) Where a train `length` long waits for anything
+/// (its branch, a single stretch, a claim, another train's claim, the
+/// train ahead) at `h` or short of it, with no part of it over a level
+/// crossing (the street would stay shut as long as it stands): its head
+/// 5 m short of the crossing instead. Never back beyond `floor` (where the
+/// train is now, or the reversal before it): there it stands at `floor`.
+/// One rule for every place a train is held.
+pub fn stand_clear_of(crossings: &[(f32, f32)], h: f32, length: f32, floor: f32) -> f32 {
+    let mut h = h;
+    for _ in 0..16 {
+        let Some((s_in, _)) = over_crossing(crossings, h, length) else { break };
+        h = s_in - 5.0;
+        if h <= floor {
+            return floor;
+        }
+    }
+    h
 }
 
 /// [r23-trains] The closest point to `p` on the part of polyline `pts`

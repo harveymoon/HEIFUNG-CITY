@@ -322,7 +322,7 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let sidings = lay.sidings;
     // [r41-rail] (second pass) Laid by the sim's own rule
     // (`RailLink::yard_siding`: its turnouts kept to the lot's length, so a
-    // yard does not lay rail through its neighbours), which freight trains
+    // yard does not lay rail through its neighbors), which freight trains
     // run through on a double line.
     for k in 1..=sidings {
         let pts = link.yard_siding(k, &lot_world);

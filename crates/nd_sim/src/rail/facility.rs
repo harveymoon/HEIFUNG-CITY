@@ -268,7 +268,7 @@ impl Facility {
 impl RailLink {
     /// The track beside a lot, if any comes within reach and runs along the
     /// lot's street frontage (track on one side, road on the other), with a
-    /// platform of `length` centred on the lot.
+    /// platform of `length` centered on the lot.
     /// [sc-street] A station's platform (105 m, longer than its 64 m lot)
     /// runs on past the lot only over clear ground beside the track: not
     /// into `others` (the lots round it), not over a way crossing or
@@ -362,7 +362,7 @@ impl RailLink {
     }
 
     /// [r41-rail] (second pass) The line's center beside the platform's
-    /// ends (on a double line; the track's centre on a single one).
+    /// ends (on a double line; the track's center on a single one).
     pub fn line_ends(&self) -> [Vec2; 2] {
         let back = RAIL_HALF_WIDTH + 1.4 + if self.double { super::TRACK_OFFSET } else { 0.0 };
         let out = self.out();
@@ -668,7 +668,7 @@ fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Ve
     }
     let (plo, phi) = (plo.max(run.0), phi.min(run.1));
     // The platform's half width about its line (it is drawn 1.65 m to
-    // about 4 m from the track's centre), with a little margin.
+    // about 4 m from the track's center), with a little margin.
     let reach = 2.4;
     let blocked = |s: f32| -> bool {
         let p = a + d * s + off;
@@ -740,7 +740,7 @@ pub(crate) fn straight_run(roads: &RoadNetwork, segment: SegmentId) -> (f32, f32
     (lo, hi)
 }
 
-/// [crash 2026-12-02] Where a platform of half-length `half` centres on a
+/// [crash 2026-12-02] Where a platform of half-length `half` centers on a
 /// straight from `lo` to `hi`, as near `t` as fits. When the platform
 /// fills the room exactly, `lo + half` can come out a hair above
 /// `hi - half` in floating point (Harvey's crash placing a passenger

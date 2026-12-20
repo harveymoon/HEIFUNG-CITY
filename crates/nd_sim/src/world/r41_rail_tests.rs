@@ -40,7 +40,7 @@ fn the_main_line_is_double_and_each_way_has_its_own_track() {
         let ys: Vec<f32> = (0..(t.total() / 10.0) as usize).map(|k| rail::point_along(&t.poly, k as f32 * 10.0).0).filter(|p| p.x > 0.0 && p.x < 200.0).map(|p| p.y - TRUNK_Y).collect();
         assert!(!ys.is_empty());
         for y in &ys {
-            assert!((y.abs() - rail::TRACK_OFFSET).abs() < 0.3, "{:?} train {id:?} runs {y:.2} m off the centre", t.westbound);
+            assert!((y.abs() - rail::TRACK_OFFSET).abs() < 0.3, "{:?} train {id:?} runs {y:.2} m off the center", t.westbound);
         }
         ys[0].signum()
     };
@@ -817,5 +817,59 @@ fn an_island_platform_on_a_curving_line_eases_its_track_without_a_jog() {
             s += 1.0;
         }
         assert!(worst < 0.5, "west {west}: the path steps {worst:.2} m sideways in a meter by the island");
+    }
+}
+
+/// [r41-rail] (third pass) No train stands held over a level crossing: a
+/// street crosses the line just short of a yard's way in, where a freight
+/// train waits for the way in while another loads in the yard (on dc2_d68
+/// the wait point for Yard 21's way in lay 7 m past the crossing at
+/// (908,-57), and freight trains stood on it 5 to 24 minutes, shutting
+/// the street up to 147 s at a time). The second train, and any held
+/// behind it, waits with its whole body short of the crossing or past it.
+#[test]
+fn no_held_train_stands_over_a_level_crossing_by_a_yards_way_in() {
+    for west in [false, true] {
+        let (mut w, yard) = super::r4_rail_tests::yard_town(None);
+        let order = |w: &mut World| w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 600.0, price: 10.0 }, since: 0 });
+        order(&mut w);
+        assert!(w.spawn_train_way(TrainKind::Freight, &[yard], west));
+        // The wait point for the way in: the claim that runs into the
+        // loading track.
+        let t = w.rail.trains.values().next().unwrap().clone();
+        let (lo, _, _) = t.turn.yards[0];
+        let sh = t.turn.shunts.iter().filter(|sh| sh.from < lo).last().expect("a claim into the loading track").clone();
+        // A street across the line under the middle of a train standing
+        // with its head at that wait point.
+        let p = rail::point_along(&t.poly, sh.wait - t.length() * 0.5).0;
+        w.rail.trains.clear();
+        w.add_road(&[Vec2::new(p.x, TRUNK_Y - 150.0), Vec2::new(p.x, TRUNK_Y + 100.0)], 1, 1);
+        tick(&mut w, 2);
+        assert!(!w.level_crossings.list.is_empty(), "west {west}: a level crossing at x {:.0}", p.x);
+        let mut over: Vec<String> = Vec::new();
+        let mut spawned = 0;
+        let mut held_any = false;
+        for minute in 0..360u32 {
+            if spawned < 3 && minute % 5 == 0 {
+                order(&mut w);
+                if w.spawn_train_way(TrainKind::Freight, &[yard], west) {
+                    spawned += 1;
+                }
+            }
+            tick(&mut w, 1);
+            for (id, t) in w.rail.trains.iter() {
+                if !t.held || t.dwelling_at().is_some() {
+                    continue;
+                }
+                held_any = true;
+                for r in w.crossings_on(t) {
+                    if t.s > r.s_in && t.s - t.length() < r.s_out {
+                        over.push(format!("minute {minute}: {id:?} s {:.0} ({:.0}..{:.0}) over {:.0}..{:.0}", t.s, t.s - t.length(), t.s, r.s_in, r.s_out));
+                    }
+                }
+            }
+        }
+        assert!(spawned >= 2 && held_any, "west {west}: {spawned} freight trains, one held behind another");
+        assert!(over.is_empty(), "west {west}: held trains over the crossing: {:?}\n{}", &over[..over.len().min(8)], dump_trains(&w));
     }
 }

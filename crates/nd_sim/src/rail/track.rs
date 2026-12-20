@@ -259,7 +259,7 @@ pub struct YardTrack {
     pub at: f32,
 }
 
-/// [r41-rail] A train's running line (see [`RunningLine`]). `centre` is
+/// [r41-rail] A train's running line (see [`RunningLine`]). `centre` (the center line) is
 /// its route along the lines' centers (nodes, platform ends, shunts). It
 /// keeps to the left-hand track of a double line for the way it runs, and
 /// to the same track when it reverses (left of the way it set off): every
