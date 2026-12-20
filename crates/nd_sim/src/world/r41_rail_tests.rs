@@ -882,14 +882,24 @@ fn no_held_train_stands_over_a_level_crossing_by_a_yards_way_in() {
 }
 
 /// [r41-rail] (third pass) An island station with a street crossing the
-/// line just past its platform's end: the bent near track eases back
+/// line 22 m past its platform's end: the bent near track eases back
 /// before the street, so trains cross the level crossing on the track in
 /// its place, where the crossing's rails and walk band are drawn. (The
 /// ease ran up to 40 m past the platform's end, through the crossing, up
 /// to 4.6 m off the line's center.)
 #[test]
 fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street() {
-    let (mut w, a, _) = trunk_town();
+    // Where the station's platform ends in the trunk town.
+    let (w0, a0, _) = trunk_town();
+    let x = w0.buildings[a0].rail.as_ref().unwrap().platform.iter().map(|p| p.x).fold(f32::MIN, f32::max) + 22.0;
+    // The same town with a street across the line 22 m past it (within
+    // the 40 m the ease takes where it has room).
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 1_000_000.0;
+    w.add_road(&[Vec2::new(x, TRUNK_Y - 150.0), Vec2::new(x, TRUNK_Y + 100.0)], 1, 1);
+    let a = w.place_rail_facility(RailFacility::Station, Vec2::new(-400.0, TRUNK_Y + 18.0)).expect("a station by the trunk");
+    tick(&mut w, 2);
+    // A lot right across the line from it.
     let lot = w.buildings[a].lot;
     let mut across = w.lots[lot].clone();
     let shift = Vec2::new(0.0, -2.0 * (w.lots[lot].center.y - TRUNK_Y));
@@ -900,13 +910,9 @@ fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street(
     across.building = None;
     w.lots.insert(across);
     w.refresh_rail_links();
-    assert!(w.buildings[a].rail.as_ref().unwrap().island(), "an island station to start with");
-    // A street across the line 8 m past the end of the station's lot.
-    let x = w.lots[lot].polygon.iter().map(|p| p.x).fold(f32::MIN, f32::max) + 8.0;
-    w.add_road(&[Vec2::new(x, TRUNK_Y - 150.0), Vec2::new(x, TRUNK_Y + 100.0)], 1, 1);
-    tick(&mut w, 2);
-    w.refresh_rail_links();
     let x = w.level_crossings.list.iter().map(|c| c.pos.x).find(|cx| (cx - x).abs() < 4.0).unwrap_or_else(|| panic!("a level crossing at x {x:.0}: {:?}", w.level_crossings.list.iter().map(|c| c.pos).collect::<Vec<_>>()));
+    // An island still, eased the other way.
+    assert!(w.buildings[a].rail.as_ref().unwrap().island(), "an island station: {:?}", w.buildings[a].rail);
     let l = w.buildings[a].rail.clone().unwrap();
     for west in [false, true] {
         w.rail.trains.clear();
