@@ -399,7 +399,7 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for i in 0..yard.len() {
         let (a, b) = (yard[i], yard[(i + 1) % yard.len()]);
         if gate_face == Some(i) {
-            gate(g, c, a, b, 2.4);
+            super::parts::gate(g, c, a, b, 2.4);
             continue;
         }
         let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;

@@ -910,7 +910,7 @@ fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street(
     across.building = None;
     w.lots.insert(across);
     w.refresh_rail_links();
-    let x = w.level_crossings.list.iter().map(|c| c.pos.x).find(|cx| (cx - x).abs() < 4.0).unwrap_or_else(|| panic!("a level crossing at x {x:.0}: {:?}", w.level_crossings.list.iter().map(|c| c.pos).collect::<Vec<_>>()));
+    let (x, reach) = w.level_crossings.list.iter().map(|c| (c.pos.x, c.reach)).find(|c| (c.0 - x).abs() < 4.0).unwrap_or_else(|| panic!("a level crossing at x {x:.0}: {:?}", w.level_crossings.list.iter().map(|c| c.pos).collect::<Vec<_>>()));
     // An island still, eased the other way.
     assert!(w.buildings[a].rail.as_ref().unwrap().island(), "an island station: {:?}", w.buildings[a].rail);
     let l = w.buildings[a].rail.clone().unwrap();
@@ -922,7 +922,8 @@ fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street(
         let mut s = 0.0;
         while s < t.total() {
             let p = rail::point_along(&t.poly, s).0;
-            if (p.x - x).abs() < 6.0 + crate::roads::RAIL_HALF_WIDTH {
+            // Over the crossing's box.
+            if (p.x - x).abs() < reach {
                 worst = worst.max(((p.y - TRUNK_Y).abs() - rail::TRACK_OFFSET).abs());
             }
             s += 0.5;
