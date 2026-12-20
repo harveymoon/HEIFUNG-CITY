@@ -186,7 +186,7 @@ fn gutters_get_downpipes_to_the_ground() {
 #[test]
 fn blank_wall_signs_have_lettering() {
     use super::footing::Wall;
-    let w = Wall { a: glam::Vec2::new(0.0, 0.0), b: glam::Vec2::new(12.0, 0.0), out: glam::Vec2::new(0.0, -1.0), y: 0.0, top: 16.0, col: [0.55, 0.3, 0.24], surface: Surface::Brick };
+    let w = Wall { a: glam::Vec2::new(0.0, 0.0), b: glam::Vec2::new(12.0, 0.0), out: glam::Vec2::new(0.0, -1.0), y: 0.0, top: 16.0, col: [0.55, 0.3, 0.24], surface: Surface::Brick, rect: true };
     let flank = flank::Flank { w, y1: 16.0 };
     let mut best = (0usize, 0u64);
     for seed in 0..64u64 {

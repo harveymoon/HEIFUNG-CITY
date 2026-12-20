@@ -21,6 +21,7 @@
 
 use super::super::parts::*;
 use super::super::{Ctx, Face, Frame};
+use super::dress::{dirt_band, roof_solar, sill_streak, soil_vent, spot01, wall_services};
 use crate::surface::{Geometry, Gutter, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
@@ -35,8 +36,6 @@ const LEAD: [f32; 3] = [0.30, 0.31, 0.33];
 const ROOF_T: f32 = 0.16;
 /// A fascia board's depth below the roof's edge.
 const FASCIA: f32 = 0.2;
-/// Glazing bars, just proud of the panes (see `crate::depth`).
-const BAR_D: f32 = 0.064;
 /// Shutters stand between the frame (0.03) and the pane (0.05).
 const SHUTTER_D: f32 = 0.0415;
 
@@ -143,6 +142,11 @@ pub(crate) struct HostRoof {
 }
 
 impl HostRoof {
+    /// [r41-homes] The span as drawn (a hip turned to run along its longer side).
+    pub fn span(&self) -> RoofSpan {
+        self.span
+    }
+
     /// The ridge's height.
     pub fn ridge(&self) -> f32 {
         self.ridge
@@ -443,45 +447,29 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
     let f = &c.frame;
     face.window_frame(g, c, t, y, w, h, 0.14, gl.trim);
     let (hw, hh) = (w * 0.5, h * 0.5);
+    // [r41-homes] (third pass) The window set into its casing reads from a
+    // few blocks: the reveal (deeper, 12 cm), the frame, the glazing bars
+    // and the head's shadow on the glass are mid detail now (they were
+    // near). A share of the sashes are later replacements (white plastic or
+    // bronze, one pane), more on a worn street.
+    let (frame, bars) = super::replaced_frame(c, face, t, y, 0.06 + 0.3 * c.wear, gl.trim, gl.muntins);
     g.lod(Lod::Mid, |g| {
         // The sill: a board 15 cm proud with its nose, under the surround.
         face.bx(g, f, Concrete, t, y - hh - 0.115, 0.083, Vec3::new(w + 0.26, 0.055, 0.146), mul(gl.trim, 0.93));
         if gl.head {
-            face.bx(g, f, TRIM_S, t, y + hh + 0.15, 0.057, Vec3::new(w + 0.3, 0.09, 0.094), gl.trim);
+            face.bx(g, f, TRIM_S, t, y + hh + 0.15, 0.077, Vec3::new(w + 0.3, 0.09, 0.134), gl.trim);
         }
         if let Some(sc) = gl.shutters {
             for s in [-1.0f32, 1.0] {
                 face.decal(g, f, TRIM_S, t + s * (hw + 0.12 + hw * 0.28), y, SHUTTER_D, hw * 0.56, h + 0.08, sc);
             }
         }
+        face.reveal(g, c, t, y, w, h, 0.075, HOUSE_SET_IN, gl.trim);
+        if !boarded {
+            super::glass_dress(g, c, face, t, y, w, h, frame, bars);
+        }
     });
     g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.075, REVEAL, gl.trim);
-        let bar = |g: &mut Geometry, dt: f32, dy: f32, bw: f32, bh: f32| face.decal(g, f, Matte, t + dt, y + dy, BAR_D, bw, bh, gl.trim);
-        match gl.muntins {
-            _ if boarded => {}
-            Muntins::None => {}
-            Muntins::Cross => {
-                bar(g, 0.0, 0.0, 0.05, h);
-                face.decal(g, f, Matte, t, y + h * 0.12, BAR_D + 0.004, w, 0.05, gl.trim);
-            }
-            Muntins::Sash => {
-                // The meeting rail, then three by two lights in each sash.
-                face.decal(g, f, Matte, t, y, BAR_D + 0.004, w, 0.07, gl.trim);
-                for k in [-1.0f32, 1.0] {
-                    bar(g, k * w / 6.0, 0.0, 0.035, h);
-                }
-                for k in [-1.0f32, 1.0] {
-                    face.decal(g, f, Matte, t, y + k * hh * 0.5, BAR_D + 0.004, w, 0.035, gl.trim);
-                }
-            }
-            Muntins::Upper => {
-                face.decal(g, f, Matte, t, y + h * 0.08, BAR_D + 0.004, w, 0.06, gl.trim);
-                for k in [-1.0f32, 1.0] {
-                    face.decal(g, f, Matte, t + k * w / 6.0, y + h * 0.08 + (hh - h * 0.08) * 0.5, BAR_D, 0.035, hh - h * 0.08, gl.trim);
-                }
-            }
-        }
         if let Some(sc) = gl.shutters {
             // Louvre bands on each shutter.
             for s in [-1.0f32, 1.0] {
@@ -494,6 +482,24 @@ pub(crate) fn house_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
         }
     });
 }
+
+/// [r41-homes] The grain a house wall of `s` shows ([`super::wall_grain`]):
+/// brick, render (pebbledash is render too), boards and siding ([r41-homes]
+/// fourth pass: they had none, and a suburb of them read the same from a
+/// few blocks), stone.
+pub(crate) fn house_grain(s: Surface) -> Option<super::Grain> {
+    match s.base() {
+        Brick => Some(super::Grain::Brick),
+        Plaster | Stucco | Concrete => Some(super::Grain::Render),
+        Siding | Wood => Some(super::Grain::Boards),
+        Stone => Some(super::Grain::Stone),
+        _ => None,
+    }
+}
+
+/// [r41-homes] How far a house window's casing stands proud of its wall
+/// (the glass at `depth::PANE`): 12 cm of reveal round the glass.
+const HOUSE_SET_IN: f32 = 0.123;
 
 /// A front door.
 #[derive(Clone, Copy, Debug)]
@@ -655,7 +661,7 @@ pub(crate) fn house_porch(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32
                 let m = RoofSpan { cen: face.at(t, depth * 0.5), ax: face.out, l: depth * 0.5, s: w * 0.5 };
                 house_roof(g, c, &m, e + 0.18, rise, HouseRoof::Gable, &roof_look(0.22));
             } else {
-                lean_to(g, f, face, t, w, depth, e + 0.18, rise, &roof_look(0.25));
+                lean_to_roof(g, f, face, t, w, depth, e + 0.18, rise, &roof_look(0.25));
             }
             // Rails along the sides and the front, a gap for the steps.
             let sw = 1.3f32.min(w - 0.6);
@@ -882,7 +888,7 @@ pub(crate) mod porch_check {
 /// A lean-to roof over a porch: from the wall at `y + rise` down to the
 /// posts at `y`, `depth` out, with fascia, soffit, barge ends and a gutter.
 #[allow(clippy::too_many_arguments)]
-fn lean_to(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, rise: f32, look: &RoofLook) {
+pub(crate) fn lean_to_roof(g: &mut Geometry, f: &Frame, face: &Face, t: f32, w: f32, depth: f32, y: f32, rise: f32, look: &RoofLook) {
     let p = |a: f32, yy: f32, b: f32| f.at2(face.at(t + a, b), yy);
     let (hw, dd) = (w * 0.5 + look.verge, depth + look.eave);
     let k = rise / depth.max(0.5);
@@ -936,6 +942,19 @@ fn porch_rail(g: &mut Geometry, f: &Frame, face: &Face, ta: f32, da: f32, tb: f3
 /// base course (`footing::dress`) leaves them alone.
 pub(crate) fn foundation(g: &mut Geometry, f: &Frame, poly: &[Vec2], h: f32, proud: f32, s: Surface, col: [f32; 3]) {
     extrude(g, f, s, &offset_poly(poly, -proud), 0.0, h, col);
+}
+
+/// [r41-homes] (sixth pass) The detached house's window layout on `face`
+/// (at least one window, about 2.6 m apart over the face less 0.4 m each
+/// end; `storeys` rows): each window's middle and width, each row's sill
+/// and head. The windows and the wall's grain both read it.
+fn house_grid(face: &Face, storeys: u8) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
+    let step = (face.len - 0.8) / n as f32;
+    let w = (step * 0.5).clamp(0.7, 1.25);
+    let slots = (0..n).map(|i| (-(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step, w)).collect();
+    let rows = (0..storeys.max(1) as i32).map(|k| HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y).map(|y| (y - WINDOW_H * 0.5, y + WINDOW_H * 0.5)).collect();
+    (slots, rows)
 }
 
 /// Painted corner boards up every outside corner of a clapboard mass
@@ -1073,14 +1092,14 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
             continue;
         }
         let is_front = face.mid().distance(front.mid()) < 0.1;
-        let n = ((face.len - 0.8) / 2.6).floor().max(1.0) as i32;
-        let step = (face.len - 0.8) / n as f32;
-        let w = (step * 0.5).clamp(0.7, 1.25);
+        // [r41-homes] (sixth pass) One layout for the windows and the
+        // wall's grain that keeps off them.
+        let (slots, rows) = house_grid(&face, storeys);
+        let w = slots[0].1;
         let keep = door_keep_out(w, &look.gl);
-        for k in 0..storeys.max(1) as i32 {
-            let y = HOUSE_PLINTH + k as f32 * HOUSE_STOREY + WINDOW_Y;
-            for i in 0..n {
-                let t = -(face.len - 0.8) * 0.5 + (i as f32 + 0.5) * step;
+        for (k, &(yb, yt)) in rows.iter().enumerate() {
+            let (k, y) = (k as i32, (yb + yt) * 0.5);
+            for &(t, _) in &slots {
                 if is_front && k == 0 && (t - door_t).abs() < keep {
                     continue;
                 }
@@ -1088,8 +1107,35 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
                     continue;
                 }
                 house_window(g, c, rng, &face, t, y, w, WINDOW_H, &look.gl);
+                // [r41-homes] Rain off the sill streaks the wall under it.
+                sill_streak(g, c, &face, look.wall.0, look.wall.1, t, y - WINDOW_H * 0.5 - 0.143, w);
             }
         }
+        // [r41-homes] (third pass) The wall's material, readable from a few
+        // blocks: brick patches, render repairs and cracks.
+        if let Some(grain) = house_grain(look.wall.0) {
+            super::wall_grain(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, top, HOUSE_STOREY, grain, &slots, &rows);
+            if grain == super::Grain::Boards {
+                super::frieze_board(g, c, &face, top, look.trim);
+            }
+        }
+        // [r41-homes] Splashed dirt up the wall's foot and on the plinth.
+        dirt_band(g, c, &face, look.wall.0, look.wall.1, HOUSE_PLINTH, 0.0, 1.0);
+        dirt_band(g, c, &face, Concrete, [0.58, 0.57, 0.54], 0.0, 0.05, HOUSE_PLINTH - 0.01);
+    }
+    // [r41-homes] The meters, the tap and the AC condenser on a side wall
+    // (the back where the house has no side long enough).
+    let faces = c.faces(&p);
+    let sides: Vec<&Face> = faces.iter().filter(|x| x.out.dot(front.out).abs() < 0.5 && x.len >= 3.0).collect();
+    let pick_side = if spot01(c, 0x5E00, front.mid(), 0) < 0.5 { sides.first() } else { sides.last() };
+    let back = faces.iter().find(|x| x.out.dot(front.out) < -0.5);
+    if let Some(face) = pick_side.copied().or(back) {
+        let ac = match c.tier {
+            nd_sim::Tier::Low => 0.35,
+            nd_sim::Tier::Mid => 0.6,
+            nd_sim::Tier::High => 0.85,
+        };
+        wall_services(g, c, face, HOUSE_PLINTH, top, ac);
     }
     // A chimney on the ridge near one end.
     let end = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
@@ -1099,5 +1145,25 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     if l > 2.5 {
         let at = span.cen + ax * end * along;
         house_chimney(g, c, at, ax, ridge - 1.5, ridge + 0.85, host.cover_at(at).unwrap_or(ridge), 0.85, 0.6, c.palette.brick(0));
+    }
+    // [r41-homes] A soil vent through the back slope, toward the other end
+    // from the chimney, and on some houses solar panels on a slope.
+    let hs = host.span();
+    let back_b = if (hs.at(0.0, 1.0) - hs.cen).dot(front.out) > 0.0 { -1.0 } else { 1.0 };
+    let vp = hs.at(-end * hs.l * 0.82, back_b * hs.s * 0.45);
+    if let Some(y) = host.cover_at(vp) {
+        soil_vent(g, c, vp, y);
+    }
+    let solar = match c.tier {
+        nd_sim::Tier::Low => 0.12,
+        nd_sim::Tier::Mid => 0.3,
+        nd_sim::Tier::High => 0.4,
+    };
+    if spot01(c, 0x501A, hs.cen, 0) < solar && hs.l > 3.0 {
+        let side_b = if spot01(c, 0x501B, hs.cen, 0) < 0.6 { -back_b } else { back_b };
+        let nu = ((hs.l * 1.2) / 1.04).floor().clamp(2.0, 6.0) as i32;
+        let nv = if hs.s > 3.6 { 2 } else { 1 };
+        let at = hs.at(-end * hs.l * 0.1, side_b * hs.s * 0.5);
+        roof_solar(g, c, &|q| host.cover_at(q), at, hs.ax, nu, nv);
     }
 }

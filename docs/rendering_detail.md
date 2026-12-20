@@ -1134,3 +1134,802 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   glass shelter, and a covered footbridge over both tracks (stair towers at each end, deck at
   5.8 m). The near platform moves out by the track offset. Freight yards on a double line put the
   far crane runway between the two tracks.
+## Homes: the lived-in layer [r41-homes]
+
+One module, `buildings/kit/dress.rs`, holds the weather and the services every
+home kind draws; the kinds call it instead of drawing their own. Every piece is
+placed by a hash of the lot seed and its spot (`spot01`), so no random draws
+were added and the same seed draws the same home.
+
+| Helper | What it draws | Band |
+|---|---|---|
+| `dirt_band` | splash dirt up the foot of a wall (fades up, darker with `wear`) | Mid |
+| `coping_streaks` | rain streaks under a coping, cornice or slab edge | Near |
+| `sill_streak` | a streak under one window sill | Near |
+| `wall_services` | meter cabinet and glass, conduit, gas meter with a yellow riser, tap | Near |
+|  | AC condenser on a pad (lot-checked), its grille and line set | Mid / Near |
+| `entry_dress` | intercom, house number, letter boxes; a bin store of wheelie bins | Near / Mid |
+| `soil_vent` | a soil-stack vent through a roof slope | Near |
+| `roof_solar` | solar panels on a planar slope (Mid), module joints (Near) | Mid / Near |
+| `block_weather` | flats: dirt band, streaks off the top and every sill, wall dishes | Mid / Near |
+
+Decal depths: `DIRT_D` 0.0183 and `STREAK_D` 0.0217 sit between `depth::GRIME`
+(0.02) and `depth::FRAME` (0.03) so they never clash with grime or frames.
+
+New library props (`props.rs`): `wheelie_bin(g, w, yaw, color, wear)` and
+`mailbox(g, w, yaw, color)`, both `Lod::Near`.
+
+Kinds using it: the house kit (`detached_house`: suburbs, McMansion, mansion,
+farmhouse, brick and harbor houses), the garden suburb houses, villas, walk-ups,
+the courtyard block, the brutalist block of flats (only as homes: civic and
+commercial callers are unchanged), the balcony slab (also rails, posts, pots
+and storage boxes on every balcony, Near), the trailer park, huts and shacks
+(their own `*_dress`), and the capsule domes (`drum_grit`: dirt band Mid,
+meter Near, condenser Mid).
+
+Triangles per kind and band: the ignored test `home_triangles` in
+`house_kit_tests.rs` (`cargo test -p nd_procgen --lib home_triangles -- --ignored --nocapture`).
+
+### Second pass [r41-homes]
+
+More helpers in `kit/dress.rs`: `gradient3` (a fading quad from any top
+point, along any wall), `taper_streak` (a streak narrowing to 3 cm at its
+foot: rust off a container door, rain off a porthole) and `streak_colors`
+(dark and wall tones for a streak at a strength). `block_weather` now keeps
+its wall dishes clear of every window (both sides of a face are tried).
+`kit/domes.rs` exposes `porthole_angles` so other code can find the porthole
+columns a drum skips.
+
+| Kind | What it draws | Band |
+|---|---|---|
+| capsule homes (`capsule.rs`) | gutter ring and downpipes on ground drums, streaks under portholes and rims | Mid / Near |
+|  | door lamp (glows at night), number plate, mat, bins; mailbox at the street | Mid / Near |
+|  | garage portal with roller door, light and oil stain (dome house) | Mid / Near |
+|  | lift frames, tube ribs, deck rails (top rail Mid, glass and posts Near), downlights under rims | Mid / Near |
+|  | crown walk round tall pills, porthole AC units, lobby bins and bikes, deck planters | Mid / Near |
+| Crystal (`residential.rs`) | floor slab bands (Mid) and mullions (Near) on every shard; podium weather, coping, chillers | Mid / Near |
+| GardenTower | terrace mullions, rails, troughs, glass fins, soffit lights, condensers, tables; roof pool on the roof | Mid / Near |
+| Stacks (`stacks.rs`) | rust streaks and feet, dirt bands, door bulbs, meters, pallet steps, gas bottles, roof tanks or solar | Mid / Near |
+| FusedBlock (`walled.rs`) | dirt, streaks and patches on outer walls; roof huts with tin roofs, lit doors, tires | Mid / Near |
+| MegaBlock (`megablock.rs`) | streaks under tower sections; a podium park walk, benches (`props::bench_on`) and lamps | Mid / Near |
+| Campground (`camping.rs`) | hut door, frame, step, firewood, notice board; sign roof and letters; washroom doors, tap, sink, vent, downpipe; gate bins | Mid / Near |
+| cattle farm (`rural.rs`) | farmhouse mailbox at the road, propane tank, woodpile lean-to | Mid / Near |
+
+New library prop: `props::bench_on(g, w, y, yaw, wood, metal, broken)`, a
+bench standing on a deck `y` up (Near). The balcony slab's posts are drawn
+as four sides only (`post_sides`), 8 triangles instead of 12.
+
+### Third pass: depth and materials that read from a few blocks [r41-homes]
+
+Harvey on the first pass's sheets: up close the change was real, but from a
+few blocks the homes looked as before, because their windows were flat
+squares and their walls one flat color. `buildings/kit/facade.rs` holds what
+the homes now share for that, all placed by hashes (`spot01`):
+
+| Helper | What it draws | Band |
+|---|---|---|
+| `set_in_window` | a reveal 17 cm deep (`SET_IN`) in the wall's color, the frame at the glass, glazing bars, the head's shadow on the glass, a soldier (brick) or stone lintel (its face only, a decal at `LINTEL_D` 0.0137: it is flush with the wall), a stone sill (`sill_ledge`: front, top and underside, 6 triangles); a share of frames are later white or bronze replacements with one pane (`replaced_frame`) | Mid |
+| `home_windows` | `parts::windows`' layout and draws with `set_in_window` instead of `set_in`'s thin near reveal (walk-ups, courtyard blocks, the balcony slab's ground floor, villas) | base + Mid |
+| `glass_dress` | the frame, bars and head shadow alone (house windows, balcony doors, trailer windows) | caller's (Mid) |
+| `band_dress` | strip windows' mullions, sill rail and head shadow (brutalist flats, megablock offices) | Mid |
+| `flat_depth` | `hk::flat_windows`' crammed windows: the returns (`returns`: two jambs and the sill's, 6 triangles where a full surround is 16) and the head shadow (FusedBlock street and side faces, not the alleys; MegaBlock towers) | Mid |
+| `wall_grain` | `Brick`: rebuilt and repointed patches (Mid), salt bloom (Near); `Render`: sun-faded upper wall, darker plinth, patch repairs (Mid), cracks off window corners (Near); `Panels`: each precast panel a shade apart and the joints (Mid) | Mid / Near |
+| `felt_roof` | felt on a flat roof inside its parapet (the roofs were the wall's brick) | base |
+| `cornice_brackets` | corbels under a walk-up's cornice, on the piers only (none over a window head), 8 triangles each | Mid |
+
+House windows (`kit/house.rs house_window`, every house kind) now draw their
+reveal (12 cm, `HOUSE_SET_IN`), frame, bars and head shadow in `Lod::Mid`
+(they were `Lod::Near`); the shutters' louvres stay near. Houses of brick or
+render get `wall_grain` (`house_grain`). Capsule drums and pill towers get a
+panel seam rib at every storey (`capsule.rs shell_seam`, Mid). Container
+homes (Stacks) get a welded frame and drip hood over the cut window and
+stronger rust runs (Mid). Decal depths: `PATCH_D` 0.0071, `JOINT_D` 0.0093
+and `CRACK_D` 0.0112 sit under the dirt and streaks; the frame (`PANE` +
+0.0043), bars (+0.0061) and head shadow (+0.0027) sit just over the pane.
+
+New shared helpers: `parts::pool_at` (a pool on a roof or deck, `pool` calls
+it at 0) and `kit::table_along` (a table with its chairs along a direction).
+
+Patches at one decal depth must not overlap (two colors in one plane
+z-fight, and `coplanar_tests` fails): `kit::slot` gives patch `k` of `n` its
+own stretch of the face (wall grain, FusedBlock mends). Render cracks stop
+inside the wall's height (one off a ground-floor sill ran into the ground).
+
+Cost: a set-in home window is about 40 triangles in `Lod::Mid`, a flat's
+returns 8. The detail layers' allowance in `geometry_stays_near_its_lot` went
+from two and a half budgets to three (Courtyard on a 9-storey lot was the
+worst); see `runs/r41-homes/tris_after3.txt` for each kind.
+
+### Fourth pass: what the third pass's review left [r41-homes]
+
+- `glass_dress`: a sash keeps its meeting rail and middle bar in `Lod::Mid`
+  and gets its own bars back in `Lod::Near` (a bar across each sash and, on a
+  window 1 m wide or more, two more uprights); an upper light's other two
+  uprights are `Lod::Near` too. Nothing the old near band drew is lost.
+- `wall_grain` has two more grains: `Boards` (painted boards or siding: the
+  sun-faded upper wall, the eaves' shadow, a ground storey or a bay
+  repainted, the worn foot in `Lod::Mid`; a shadow line under every third
+  course and peeling paint in `Lod::Near`) and `Stone` (blocks a shade apart
+  and damp up the foot in `Lod::Mid`, the bed joints in `Lod::Near`).
+  `house_grain` uses them for siding, wood and stone houses (they had none).
+  `Render` gets the eaves' shadow and a repainted storey or bay too, and its
+  patches stop at the windows. `clear_of_windows` cuts a wall rectangle
+  round the openings: `Panels` uses it so panel tones and joints never lie
+  over the set-back glass.
+- `felt_roof` draws `felt_dress` in `Lod::Mid`: roll seams along the long
+  side about every meter, patched strips in fresh or silvered felt, ponding
+  stains and a drain or two in a dark stain (Tenement, Courtyard, and now
+  the FusedBlock's roofs).
+- Capsule shells: `ball_panels` (staggered joints between a ball's or a
+  dome's porthole rows, seam rings between the rows, meridians over a
+  crown) and `cone_joints` (wedge panels on a saucer's sloping top and
+  underside), both `Lod::Mid`; `porthole_angles_ball` is the one porthole
+  layout they share with `porthole_row_ball`. SaucerHouse gets a hatch and
+  stair (`hatch_stair`), SaucerStack glazed doors round its core onto each
+  deck (`core_doors`), StiltTower four raking legs braced to the stilt
+  (`stilt_legs`, base mesh: they are the silhouette) and seams up its stilt.
+- Huts: limewash with a painted dado, mud daub or dry stone walls; thatch in
+  courses; door and windows in thick surrounds with shutters (`Lod::Mid`).
+  Campground: the hut side, washroom setback, timber stain, roof metal and
+  shape (`camp_roof`: gable or lean-to, its ribs and fascia `Lod::Mid`) and
+  the sign's board vary by a hash of the lot.
+- Suburb: each house its own width, depth, setback and storeys (by a hash of
+  the house), a carport by some small houses, a family-room addition under a
+  lean-to (`lean_to_roof`, the kit's porch roof made shared) behind some
+  two-storey ones.
+- Viewer: `eye_height`, `distance` and `focus` (docs/REMOTE.md) give a
+  pedestrian camera across the street and a close framing of a corner of a
+  big lot.
+
+The detail layers' allowance in `geometry_stays_near_its_lot` is three and a
+half budgets (FusedBlock on a commercial lot and Courtyard on a park lot
+went over three with the felt roofs); see `runs/r41-homes/tris_after4.txt`.
+
+### Fifth pass: what the fourth pass's review left [r41-homes]
+
+- `wall_grain` keeps off the glass everywhere: `flat_grid` gives the
+  openings `hk::flat_windows` and `flat_depth` lay out, so the FusedBlock's
+  mends and grain (above its shop storey on the front) and the MegaBlock
+  towers' render and panels stop at the windows; the Brutalist panels stop
+  at the strip windows; GardenManor passes its front's own layout (bays and
+  door as openings) and `row_grid` (`window_rows`' layout) on its other
+  walls. Render patches keep off a repainted band (decided first); the
+  layers sit 0.7 mm apart or more (0.6 mm clashed on a turned lot far from
+  the origin, where a narrow piece's normal is a little off).
+- Houses read apart from a few blocks: `house_coat` gives each painted house
+  (siding, boards, render) its own shade and a warm or cool cast, and half of
+  them a colored trim (cream, charcoal, forest, oxblood, navy, stone) on its
+  corner boards, frieze, window casings and door (Suburb and the garden
+  homes); `frieze_board` (`Lod::Mid`) under a sided house's eaves; the
+  `Boards` grain's shadow line under every third course moved to `Lod::Mid`
+  (darker, 3.8 cm) and its repainted band is stronger (a brighter coat, or a
+  greener or warmer near match). Garden homes can be fieldstone
+  (`Grain::Stone`).
+- `felt_roof`: near black when new, sun-grayed when old (colors are linear:
+  the old 0.34 read as a light gray), ponds with a silt ring and a drain
+  dome bigger and darker, darker seams, three stains out on the roof, and a
+  dirt strip along the parapet's foot with moss in some corners (all
+  `Lod::Mid`).
+- SaucerStack `core_doors`: lit panes in the base mesh, dark glass and frames
+  `Lod::Mid`. Campground: the hut side by the seed's own hash. Family rooms:
+  the side window by the house's hash.
+- Viewer: a street camera (`eye_height`) stands at least 10 m, or 1.2 times
+  the building's height, past its bounds along the view: never inside a
+  podium or a close-up of one wall.
+
+Triangles: `runs/r41-homes/tris_table5.txt` (main, pass 4, pass 5 per band).
+
+### Sixth pass: the fifth pass's review [r41-homes]
+
+- Felt roofs: `felt_roof_edges` takes an inset per edge; an edge inset more
+  than nothing stands under a parapet and only those get the dirt strip and
+  moss (the Courtyard's wings meet on diagonal joins with no parapet: they
+  showed four dark stripes from a few blocks). "Inward" comes from the
+  outline's winding, the strips are mitred by one inset outline (no overlap
+  at corners), the felt's layers sit 1.5 mm apart, and a moss blob is moved
+  in by its radius and capped by its distance to the felt's edge (it poked
+  through the parapet and out of the wall). The pieces of one roof share one
+  felt color. Felt now also covers the BalconySlab, the Brutalist flats'
+  slabs (the top one behind a coped 0.6 m upstand) and the MegaBlock towers.
+- One window layout per window kind: `hk::FlatGrid` (flats: `flat_windows`,
+  `flat_depth`, `flat_grid`), `garden::row_slots`/`row_y` (`window_rows`,
+  `row_grid`), `kit::house_grid` (the detached house's windows and grain).
+- `house_coat`: shade 0.76-1.16, two in three painted houses repainted toward
+  a real house paint (`HOUSE_PAINTS`), seven in ten with a colored trim; the
+  suburb's shingles add a red-brown and a blue-gray. Trailers: half
+  repainted (`TRAILER_PAINTS`), each roof its own coating (`TRAILER_ROOFS`),
+  three in ten under an owner-built pitched roof (`gable_on`). Campground:
+  six roof metals, hut and washroom each their own, the hut's place along
+  the gate by the seed.
+- Viewer: the street camera stands 12 m past the bounds; 1.2 times the
+  height only for buildings over 18 m. The sheets' "street" cell is that
+  camera (eye 1.7 m, from the street side).
+
+Triangles: `runs/r41-homes/tris_after6.txt`.
+## Shops, downtown and towers [r41-shops]
+
+Round 41 detailing of the shop, office, tower and eat-and-go-out family. The kits, their bands and
+who uses them:
+
+- `buildings/tower_kit.rs`. `curtain_grid(face, y0, floors, fh, module, col)`: the frame of a curtain
+  wall. **Mid** has mullions 14 cm proud every `module` m, a transom at each slab edge and a corner post
+  wrapping each corner. All frames are set 1 cm into the wall, so no face lies in the wall's plane.
+  **Near** has blinds per floor (one tenant: one kind, much the same drop, drawn as tinted glass, not a
+  textured panel), a replacement pane of another tint now and then, and dirt runs. Used by
+  glasscampus `curtain_face` (every glass campus and skyline tower), the slab tower and the podium
+  office.
+- `bmu(poly, y, col)`: the window-cleaning gantry on its roof track (**Mid**: rails, carriage, mast,
+  jib; **Near**: sleepers, hazard stripes). Small roofs get davit posts (**Near**). It is only placed
+  where the whole track fits on the roof. Skyline towers with plant on the roof (not the pool or
+  helipad decks), the slab tower, and podium offices of 8+ floors.
+- `tower_lobby(face, t, w, h, stone, lit)`: base mesh for the stone surround, the double-height glass
+  and the canopy with night downlights; **Mid** for the mullions, transom and revolving door; **Near**
+  for the house number, mat and planters. Used in the skyline `street_podium` when the front is 15 m or
+  more.
+- `shopfronts::bay_dress(face, t, w, h, Bay::{Open, Shut})`: one shop bay's frame. **Mid** has
+  pilasters, the shutter box, a stall riser split round the door, a transom and glazing bars. **Near**
+  has shutter guide rails, the door frame, glass, push bar and threshold, shelf lines and stock, a
+  sticker, and riser dirt (split round the door). `shop_row` replaces `parts::storefront` in this
+  lane's styles (same bay layout). `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
+  a roller box and folding arms.
+- `eatout::vestibule` (diner entry box) and `eatout::dress_block` (the back and sides of a small place).
+  **Mid** has downpipes, coping, the back door, its canopy and night lamp, and the kitchen duct.
+  **Near** has bins, the meter cabinet, a vent, splash dirt and grease stains.
+- Props, `crate::props`, both **Near**: `gas_bottle(w, y, r, color)` and `crate_stack(w, y, yaw, n,
+  color, seed)`. The night market uses them.
+
+Every new pick is a hash of the seed and the place (never the style's rng stream), so a building
+keeps everything else it drew. Triangle counts per kind before and after are in
+Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_before.txt and tris_after.txt (probe
+`--example r41_shops_tris`, 3 seeds x Mid/High tiers).
+
+### Second pass: depth at mid distance [r41-shops]
+
+The second pass gives every kind of the family windows set into the wall, walls that read as a
+material, and a firmer silhouette, all drawn so they show from the mid camera (700 m). New kit:
+
+- `buildings/facade_kit.rs`. Each piece copies the layout of the windows it dresses (no draw from any
+  stream, so a building keeps what it drew).
+  - `opening(face, t, y, w, h, border, lintel)`: one punched window. **Mid** has the head's shadow
+    across the top of the glass, the shadow down one jamb (the same side all over a building), and
+    an optional lintel standing 13 cm proud. **Near** has a rain streak under the sill now and then.
+    [fix pass 3] Openings 0.7 m and up both ways also get real geometry at **Mid** (`inset_frame`,
+    8 triangles): a dark head rail across the top of the glass and a jamb down the shaded side, each
+    a front quad plus the one return the street sees, standing 3 cm out from the glass inside the
+    reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
+    still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
+    of the glass at **Mid** (front and underside, 4 triangles a floor).
+  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
+    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
+    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
+    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
+    changes its spacing, margins or sizes.
+  - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
+    (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
+    `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
+    (mullions and transoms on lofted glass, **Mid**).
+  - `wall_grain(face, y0, y1, wall, Grain::{Render, Panels(w, h), Courses(h), Brick})`. **Mid** has
+    streaks down from the top, patched or odd-toned panels and stones, and soot. **Near** has joints
+    and hairline cracks. Counts are capped per face (8 streaks, 10 patches, 60 courses), so a 400 m
+    wall costs the same as a 20 m one.
+  - `crown` (fascia and cornice with modillions at **Mid**), `courses`, `roof_drains` (scupper,
+    downpipe and shoe at **Mid**), `wall_lamp` (night glow, bracket at **Near**), `fire_exit`,
+    `extract_fan`, `posters` (**Near**).
+- `eatout` shopfront kit: `pilaster`, `ledge`, `riser` and `door_frame` (all **Mid**), and `a_board`
+  (**Near**). Every eatery and venue builds its own front from these plus its signature pieces:
+  - the noodle bar's lattice and menu tags
+  - the pizza place's brick arches and tiled risers
+  - the drive-through's entrance tower
+  - the food hall's piers and steel canopy
+  - fine dining's bronze reveals and sconces
+  - the bubble-tea menu boxes and striped canopy
+  - the pub's baskets and lamps
+  - the karaoke block's slab edges and piers
+  - the bowling alley's 1960s canopy
+  - the gym's aluminum frames
+  - the comedy club's keystone door
+  - the theatre's column bases, capitals and entablature
+  - the music hall's canopy on chains
+  - the multiplex's framed lobby
+- Supertalls (`supertall.rs`). Prism shafts get a mullion every bay line and a spandrel at each floor
+  (every other floor above 200 m) at **Mid** (`glass_grid`). Solid shafts get `wall_grain`, plus
+  `piers` (pilasters and floor ledges standing proud, **Mid**). Lofted towers draw their corner fins
+  at **Mid** (they were **Near**). The podium has its lobby framed, its windows set in, and its stone
+  in courses.
+- The viewer's mid and close cameras frame a whole supertall, which puts them past the **Mid** band,
+  so its new detail shows only from a nearer camera (the sheets' `base` shots).
+- Kinds found in the `choose.rs` check: the arena (concourse glass, shell panels and gate canopies),
+  the capsule hotel (pod hoods), the food market (piers, stone bay heads, coping, clerestory bars), the
+  sky villa (wall coping, pier caps, plinth courses) and the studio block (wing cornice, stage panels
+  and pilasters, back fire stair). The campus quad shares `curtain_block`, so it gets the same frames.
+- Cost control: `band_depth` draws its mullions as lines on the glass with the head's shadow giving the
+  depth (boxes cost 12 triangles a bay a floor: 45k on a twin slab), `crown` spaces its modillions
+  1.1 m apart, and the twin slab's railing posts stand 3 m apart.
+
+Triangles per kind and band for this pass: Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_p2.txt
+(after) against tris_fix.txt (start of the pass) and tris_before.txt (main).
+## Industry, ports and rail: the fixture kit, round 41 [r41-industry]
+
+One library for the fixtures every working building shares:
+`crates/nd_procgen/src/buildings/parts/industry.rs` (in `parts`, so every style can use it).
+Looks are parameters; picks come from `h01(c, salt, k)` hashes (a color from a list:
+`hpick(c, salt, options)`), never from a style's random stream, so adding a fixture moves nothing
+else on the lot. The kit's roller door is `dock_door(.., Dock::PLAIN, salt)`; the older
+`facades::roller_door` (about 30 callers in other families) is to fold into it (todo.md).
+
+Weathering is a base-band choice, on purpose: rain and rust runs, oil stains, apron lines and
+replaced sheets are flat decals (two triangles each) that read from afar as a building's grime
+does, so they sit in the base mesh beside the mass, silhouette, lit windows and signs. Relief
+(shelters, channels, rails, frames) is `Mid`; small grain (slats, rungs, bumpers, meters) `Near`.
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized; apron lines and stain | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards |
+| `loading_dock(face, t0, t1, depth, height, doors, concrete)` | platform | nosing, steps, handrail | bumpers, leveler plates |
+| `service_door(face, t, color, salt)` | frame, leaf, lamp, half with a lit exit sign | hood, step | handle, kick plate |
+| `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | every fourth lap as a sheet end (6 cm, darker), sheet rails | the laps between |
+| `streaks(face, y_top, n, s, color, rusty, salt)` | rain or rust runs, 2.1 / 2.9 mm out | | |
+| `oil_stain(p, r, y, salt)` | dark ragged stain on the ground | | |
+| `gable_roof_kit` / `flat_roof_kit` | | rooflight sheets or domes, ridge cap, turbine vents, extract fans | |
+| `tank_dress(p, r, h, ...)` | ring foundation, runs | wind girder; spiral stair (r >= 3 m) or caged ladder | course seams, valve on a stub |
+| `tank_ladder`, `spiral_stair` | | stiles, top rails | rungs, cage hoops from 2.4 m, straps |
+| `pipe_rack(a, b, y, pipes, steel)` | the lines (between the end frames; the whole run when no frame stands) | portal frames | |
+| `gatehouse(p, arm, wall)` | hut, roof, window as a night glow (not a window light: yard styles count no storeys) | mullions, barrier arm | |
+| `wall_services(face, t, y_top, salt)` | lamp (glow) | | meters, conduit, junction box |
+
+Rules learned: rings on a tank are open (`cylinder_capped(.., false, false, ..)`); a capped ring
+paints a disk over the roof. Streaks sit under cladding laps (3.9 / 4.7 mm) and the brick styles'
+bands. Every piece checks the lot (`inside_local`) and shortens or drops itself rather than poke
+past the fence. `industry_tests::industry_triangle_table` (ignored) prints each kind's triangles
+per band.
+
+Dressed with it: rusted warehouse, factory, container depot, workshops, flatted factory, tank farm,
+refinery, container yard, truck lot, farm (barn doors, cupola, silo ladders, bales, track, wire
+fence), oil field, datacenter, fab plant, fish processing, junkyard, car repair doors, sawtooth
+factory, foundry, coal plant (boiler galleries, conveyor roofs, transformer radiators), battery
+modules, solar string boxes, geothermal plant, station hall, freight yard, trash depot, recycling
+plant, transfer station, fish market hall. Triangles per kind and band, frame times and the contact
+sheets: todo.md, Round 41, r41-industry.
+
+### Walls and windows that read from a few blocks (second pass)
+
+The first pass dressed walls in `Near`, so from a few blocks a works or a harbor row was a flat
+box with flat squares. The second pass puts the read in `Mid` (700 m): a window is set back in
+its wall, and a wall shows what it is built of. The kit is
+`crates/nd_procgen/src/buildings/parts/wall_dress.rs`:
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `deep_window(face, t, y, w, h, &WinLook, pane, k)` | frame, pane | reveal `look.depth` deep, lintel, projecting sill, the head's shadow on the glass | glazing bars; one in eight a white uPVC replacement without them |
+| `window_grid(face, y0, floors, fh, spacing, w, h, sill_up, &look, boarded, salt)` | rows of `deep_window`, lit by hash (`WinLook::unlit()` for styles that count no storeys) | | |
+| `deep_pane` / `deep_pane_row` | the same draws from the style's stream as `kit::pane` / `pane_row`, drawn deep | | |
+| `ribbon_frame(face, y, len, h, color)` / `band_frame(face, y0, floors, fh, color)` | | a ribbon window's head and sill standing out, a mullion every 3 m (at `band_windows` lit-segment joints), end jambs (`band_frame` matches `band_windows`) | |
+| `wall_dress(face, y0, y1, fh, WallMat, color, salt)` | repaired patches (each 0.7 mm apart), render's damp foot, precast panels' tones | brick string courses, render floor band, panel joints, stone courses, clapboard laps, vertical boards | render cracks |
+| `dress_block(poly, ..)` | `wall_dress` on every face over 2 m, rain runs on a worn wall | | |
+| `corbel_cornice(poly, y, s, color)` | | two stepped courses under the eaves | |
+| `eaves_gutter(face, y, color)` (industry.rs) | | the kit's gutter (`kit::gutter_box`, recorded in `Geometry::gutters`; `footing`'s downpipes draw the pipes) | hangers |
+| `transformer(p, color, salt)` (industry.rs) | tank, bushing post, oil stain | radiator banks, conservator | porcelain sheds |
+| `drums(p, n, salt)` (industry.rs) | | | 200 l drums |
+| `works_hut(poly, floors, fh, WallMat, color, &WinLook, salt)` (industry.rs) [fix pass] | the walls in their material (`dress_block`), a parapet, rows of `deep_window`s, a steel door with its hood toward the road, meters on the end beside it | coping, reveals, sills | (via the pieces) |
+| `shed_skirt(face, i, y_light, gaps, frame, salt)` (industry.rs) [fix pass] | a precast push wall 2.5 m high, 14 cm proud of a clad shed's sheet, broken at `gaps` (doors, meters), its panels | the push wall's joints; a band of milky roof-light sheets under the eaves in a `ribbon_frame` | |
+| `windsock(p, y, h, len, mast)` (industry.rs) [fix pass] | the mast and its red obstruction light (a light never hangs off a culled pole) | the sock | |
+
+`WinLook::brick / render / works / plain` give the four looks (border, reveal depth, sill,
+lintel, bars). Rules learned: bands and courses stop 3 cm short of a corner, and faces looking
+one way draw them 6 mm taller than the other (`band_skew`), so two bands never share a top
+plane at a corner or back to back on a party wall; a tall decal that reaches the ground is
+drawn in parts under 2.2 m, or `footing` takes it for a wall and gives it a base course of
+its own; a crack's last step stops 10 cm over the foot. Cladding's sheet ends and rails moved
+to `Mid`, so every cladded kind reads ribbed from a few blocks.
+
+[r41-industry fix pass] A light drawn in the base mesh stands on something drawn in the base mesh
+(a tower, a pole); a `Mid` mast with a base lamp left the lamp hanging in the air past 700 m.
+Tank roofs (`tank_dress`) are base: a low cone in the shell's paint on most, an open floating
+roof with a product band painted under the rim on the rest, so a tank farm reads as tanks and
+not posts from a few blocks. Hash keys built from a signed position (`as i64 as u64`) are
+combined with `wrapping_add` / `wrapping_mul` only: a plain `+` overflows (and panics in a debug
+build) when the position is negative.
+## The civic family's street grain [r41-civic]
+
+Civic and service buildings, transit buildings and car parks share one kit,
+`nd_procgen::buildings::civic_kit` (drawn from hashes of the building seed, not
+the style's random stream, so a style's layout stays what it was):
+
+| helper | draws | band |
+|---|---|---|
+| `lettering` | a name in letters (`logo::sign_line`): lit letters on signs (POLICE, FIRE STATION n, EMERGENCY, 911 DISPATCH, PRECINCT n, PUBLIC PARKING, P2..), or raised metal ones (PUBLIC LIBRARY, school names, door numbers) | lit: base (glow); metal: Mid |
+| `window_grain` | mullion and transom in front of each pane laid by `windows` (a replaced window's in white uPVC), streaks down the wall under some sills | Near |
+| `wall_services` | a rainwater pipe from a hopper head (its brackets, shoe and leak stain), a meter cabinet and conduit, dirt splashed up the wall's foot (kept under the lowest window) | pipe Mid; the rest Near |
+| `roof_plant` | an air handler on bearers (cabinet, fan housing, duct; its louvers Near), a roof hatch, the drains | Mid / Near |
+| `door_fittings` | wall lamps either side of a door (glow base, brackets Near), a bronze plaque, the street number | Near / Mid |
+| `flags` | a row of `props::flagpole` | Mid / Near |
+| `oil_stains` | dark patches on yards and decks | Near |
+
+New props in `nd_procgen::props`: `flagpole` (pole and flag Mid, footing and
+cleat Near), `pay_station`, `hydrant`, `wheel_stop` (Near). The kit's stains
+stand 4.8 cm off their wall (`civic_kit::STAIN`): two of the coplanar check's
+2 cm steps from the wall and one from `grime` and the graffiti layers.
+
+### The second pass: parks, monuments, attractions, stations [r41-civic]
+
+The kit grew placement helpers, so furniture lands on free ground and not in a
+tree, a ride or a wall:
+
+| helper | draws | band |
+|---|---|---|
+| `Clearance` | not drawn: the boxes of everything already drawn (base and detail) that rises from near the ground; `free(w, r)` asks whether a spot is clear, `take` claims one | - |
+| `forecourt_furniture` | along the lot's front: benches facing the street, bins, litter, bike hoops with bikes, a map board, each on clear ground | Near |
+| `banners` | vertical fabric banners on poles off a wall | Mid |
+| `coping_streaks` | rain streaks down from a coping or cornice | Near |
+| `plaque` | a bronze plaque on its wall | Near |
+| `patina` | green-black runs on bronze and stone | Near |
+| `paving_joints` | slab joints on the paving's own material (darker), cracked and relaid slabs | Near |
+| `memorial_grain` | an octagon of posts and chain round a monument, open on the road side, uplights, wreaths, flowers, a lectern plaque | glow base; the rest Near |
+
+New library props (`nd_procgen::props`, all Near unless said): `picnic_table`,
+`drinking_fountain`, `info_board` (a map or a notice), `sign_post`, `litter`,
+`bin_bags`, `post_and_chain`, `uplight` (its lens glow in the base), `wreath`,
+`stanchions` (queue posts and belt), `life_ring`, `bike_hoops` (hoops with
+`props::bicycle`s in some).
+
+Where it went:
+- parks (`park::grain`, on the sim's plan): path joints and wear, puddles,
+  bench wear, litter, map boards at the gates, drinking fountains, picnic
+  tables (Mid tier up), shrub borders (High), and each feature's grain (court
+  ball-stop fences and paint, playground benches, pond life rings and ducks,
+  pitch goalmouths, corner flags and dugouts, kiosk menus, toilet vents...);
+  its ground marks lie on a Near copy of the ground cut 6 m so they follow
+  the slope. Grounds (`grounds::draw`): bins, litter, path edging, lamps.
+- attractions (`attractions::visitor_grain`): the name stone at a front
+  corner (lit letters), the street furniture, the hall's streaks, pipes and
+  roof plant, bins and gate boards on grounds; plus queue lines, banners,
+  ropes and valet stands per kind.
+- story landmarks, monuments, the panopticon, the civic tower and bunker, the
+  Central Station (canopy ties and glazing bars, departure board, hanging
+  clocks, the taxi rank's sign, rail and bay lines, way-finding pylons), the
+  cable station, the stadium (gate letters, turnstiles, barriers, booths,
+  pitch lines, goals) and bus stops (end panel, gutter, timetable, bin, BUS
+  mark).
+- bike parks draw their bikes where the city does not stand live ones
+  (`Geometry::live_parked` false: the viewer, thumbnails), and always one
+  abandoned rusty bike.
+
+### The third pass: walls and windows that read at mid distance [r41-civic]
+
+Windows on the civic family's walls are set in the wall, not painted on it,
+and the walls show what they are made of from 300-700 m:
+
+| helper (`civic_kit`) | draws | band |
+|---|---|---|
+| `Wall` | not drawn: a wall's surface and color, passed to every helper below so its stains fade into that wall | - |
+| `deep_windows` | the frame and glass (base), then a reveal 19 cm deep in the wall's own color, a stone sill 27 cm out, and a head per material: brick soldier course, stone lintel with a keystone or a hood, a concrete head; a shadow under the head on dark panes | frame/glass base; the rest Mid |
+| `wall_finish` | brick: per-floor tone, a projecting course at each floor, patched bricks; stone: course bands, a string course and rusticated joints over the ground floor; concrete: cast panels with joints, per-panel tone and stains; plaster: patches and cracks; panel: faded panels and seams | Mid (cracks Near) |
+| `soft_streak`, `soft_rise` | rain streaks and foot dirt as one tapering quad on the wall's own surface, the color going from the stain to the wall (no hard rectangles) | Near |
+| `crack` | kinked thin strokes on plaster and concrete | Near |
+| `deep_opening` | [fourth pass] one opening of `deep_windows` for styles that lay their own windows (tall hall windows, lancets, ribbons, landing lights): the reveal, sill, head (no keystone over 3 m) and head shadow round glass already drawn | Mid |
+| `deep_band` | [fourth pass] a ribbon of glass with lit stretches as `band_windows` lights them, set in the wall with `deep_opening`, mullions every 1.5 m | glass base; reveal Mid; mullions Near |
+| `roof_core` | the stair and lift overrun on a flat roof, with coping, door and vent; drawn first, it returns a `RoofKeep` (its footprint, 0.6 m round it and 1.8 m before its door) that `roof_plant_around`, the masts (`RoofKeep::clear`) and `roof_gear` (on `RoofKeep::rest`) keep out of | base; coping Mid, door Near |
+| `props::chain_link_mesh` | [fourth pass; was `park::chain_link` and a second private one in `undercroft.rs`] the see-through wire grid of a chain-link fence (two-sided 1.6 cm quads every 0.3 m), for park ball-stops and the undercroft's fences | Close only (it shimmered in Near); posts and rails are the caller's |
+
+Every Mid box the heads add is sunk into the wall to a depth of its own
+(soldier 11 mm, lintel 17, keystone 23, hood 29, concrete head 35, string
+course 41, floor course 47), so their back faces never share a plane with
+each other's or with canopies and buttresses (the coplanar clash test).
+Distances out from the wall: `SKIN` 8.7 mm (tone decals), `JOINT` 13.6 mm
+(joints), `DEEP_REVEAL` 19.3 cm. The detail allowance in
+`geometry_stays_near_its_lot` went from 2.5x to 3x the base budget for this
+(for every family, not only the civic one).
+
+Silhouettes: a cornice under every service block's parapet, a stair/lift core
+on flat civic roofs, a stepped parapet over the fire station's bays, the
+school's gym hall raised at one end of the wing, a plant penthouse on the
+hospital's ward block, deep slots under hoods on the bunker and panopticon.
+Grounds and parks: walks of asphalt, pavers, flags, gravel (steel edging) or
+earth hashed per park; brick or concrete low walls with coping; capped gate
+piers; a granite curb along a promenade's water edge. Lit booth windows
+(civic tower, panopticon guard post, stadium kiosks, cable station ticket
+machine) sit in the base mesh with their booths, 12 mm out along the face.
+
+### The fourth pass: the rest of the family set into its walls [r41-civic]
+
+The kinds that lay their own windows now set them with `deep_opening` /
+`deep_band`: the town hall's tall hall windows (stone lintels and keystones,
+courses, a string course, rusticated ground floor), its dormers and tower
+lancets; the lighthouse hotel's wing (hoods over every window, lobby
+windows, side and back windows, render patches, a cornice); the Central
+Station's stone base (punched windows in place of a glass ribbon), its
+pavilion (balustrade, deep side windows) and clock tower (slit windows,
+courses); the bus depot's side lights (a deep band), cladding seams, a
+glazed roof monitor and a rendered office with deep windows and a door; the
+car park's stair core (cast panels, deep landing lights, a coping); the art
+and history museums', the cathedral's (its buttresses now between the bays)
+and belfries' windows; the concert hall podium's side windows; deep glass
+ribbons on the casino and the science museum. The water tower market got a
+louvered ridge lantern and a catwalk round its tank; the timber tower its
+storeys' own timber shades, drip flashing at each slab, mullions and a glass
+roof balustrade. The hospital's green band runs round the parapet with the
+name in white lit letters on it, and its crosses stand on roof signs. The
+lit attic dormers and the tower lancets are plain glow or dark, so the cards'
+storey counts hold (`storeys_tests`).
+
+Late in the fourth pass: glow that stood in for glass by day is marked
+`NIGHT_MARK` (left out by day) with the day's material under it: the town
+hall's clock dials (an enameled dial, a bronze bezel and hour marks, Mid),
+the Central Station vault's end fans (glass, with steel fan mullions and
+two arched transoms in the base mesh) and the cathedral's belfries (dark,
+with louvers in Mid). The viewer's `eye_height` gives the sheets a
+pedestrian's camera (docs/REMOTE.md).
+
+### The fifth pass: shapes that read from a few blocks [r41-civic]
+
+The kinds still flat from a few blocks got their structure, mostly in Mid:
+the stadium's outside is a concrete frame (a pier at every bay standing past
+the rim, the concourse slab edge, the ground concourse's openings deep
+between the piers, dark concourse ribbons with mullions near, panel seams,
+four ramp towers with landings); the metro entrance has granite cheek walls
+and copings round its well, steel fascias, a lit station name, and a glass
+lift or a louvered vent shaft beside the stairs (hashed); the cable station
+hall (`nd_app/src/render/cable.rs`) has a concrete upstand under the glass,
+transoms, the ticket hall's windows in deep surrounds and a door canopy, the
+drive house's ribs, louvers and windows; the aquarium's tank windows sit in
+deep cast surrounds with mullions and transoms on the curtain wall and
+cladding on the back and ends; the pier's booths are boarded with a deep
+ticket window, the gate pylons in stone courses; the dispatch center has
+sun fins across its front and a corner stair tower; the casino tower slab
+edges, bronze fins and a crown screen; the convention center's transoms;
+the landmark arch's stone courses, plinths and imposts; the car park core's
+head (lift motor room, slits, the roof door and EXIT sign); the jail's cell
+slits deep under heads and a stair tower per block; the observatory hall's
+tall windows. New kit helper: `civic_kit::night_pane`, a pane for a kind
+whose card counts no storeys (dark glass by day, a `NIGHT_MARK` light after
+dark; never a window light). No new library prop.
+
+### The sixth pass: review fixes, roofs and the cable station's front [r41-civic]
+
+- New library prop `props::deep_window` (base glass, Mid surround, sill and
+  head shadow): a window set deep in a wall drawn in world space where no
+  building `Face` is to hand. The cable station renderer
+  (`nd_app/src/render/cable.rs`, the one civic kind nd_app draws) uses it for
+  every opening; its private copy of `civic_kit::deep_opening` is gone.
+- The cable station's ticket hall stands out from under the platform on the
+  side toward the station's entrance (where people walk in), when the ground
+  before it has room (4 m short of the entrance): cast concrete, a glazed
+  front in deep surrounds, the door under a canopy, a fascia with the line's
+  name lit, roof plant (Mid). At a ground station the platform hid the old
+  hall under it.
+- New kit helper `civic_kit::roof_finish` (Mid): a flat roof's membrane in
+  sheets about 5 m square, each its own tone, darker repair patches and the
+  ponding round the drains, keeping clear of what a style lays on its roof
+  (a dome's foot). Every `roof_plant` roof gets it, and the courthouse.
+- `night_pane` lit after dark with `deep_opening(dark = true)` put the head's
+  shadow decal over the glow: a lit pane now passes `dark = false` (the
+  stadium's concourses); the convention center's hall light behind its glass
+  is a `NIGHT_MARK` glow (a tan sheet over the glass by day).
+- New kit helper `civic_kit::roof_seams` (Mid): standing seams or lead rolls
+  up a pitched slope given as four world corners and its outward normal, a
+  few sheets weathered. The cathedral's nave (lead) and the history museum's
+  portico roof (copper going green) use it.
+- Kinds that still read flat from a few blocks (the mid camera audit), each
+  given its material: jail blocks (precast fins between the cell columns,
+  1.5 m slits with bars at Near, a caged rec deck on every other block's
+  roof), the art museum (glazed ground story, cornice, stone panel joints;
+  its banners start above the glass), the bunker (cast panels), the bus
+  depot (roof seams, replaced sheets, gutter, downpipes clear of its name),
+  the science museum (glazed upper front), the panopticon (slits clear of the
+  bureau's name), the school and the library (roof membranes).
+- Gate arches over a park kind's way in (`gate_arch_in`) stand at the plan's
+  entrance nearest the front and point straight in, stepping in until both
+  pylons are on the lot. The zoo's was never drawn: its first path is the
+  visitors' loop, which leaves the gate along the fence.
+- Dispatch center sun fins stop short of the 911 DISPATCH board; the casino
+  crown's screen faces are picked by where they face, not by index; the car
+  park's motor room is fitted to its stair core or left out.
+- Light behind glass that stood in front of it by day as a tan band is a
+  `NIGHT_MARK` glow now on the opera house's foyer (with bronze mullions and
+  a transom, mid) as on the convention center; the glasshouse's wings light
+  bay by bay after dark, dimmer and greener where the planting is thick.
+- The water tower market's roof shows its timber from under it (mid): tie
+  beams every 3 m with king posts, a ridge beam and purlins. The aquarium's
+  wave roof is in standing seams and the observatory's flat roof round the
+  drums in membrane sheets.
+- The dispatch center's ops-room ribbons light bay by bay (screens brighter
+  or dimmer by hash; one even blue band read as a painted stripe), with
+  steel mullions and a transom from a few blocks (they were near only). The
+  Central Station's three doorways are glass in steel frames and transoms
+  by day, the hall's warm light behind them only after dark (they were tan
+  boards). The landmark arch's relief panels are framed bronze with raised
+  figures (mid), washed in lamp light only after dark.
+- The jail's perimeter wall from the street: a precast post at every third
+  panel joint and a coping along the top (mid), and on the front the sally
+  port, a ribbed steel vehicle gate with hazard stripes between two concrete
+  piers under a lintel (the wall was one blank slab at street level).
+- The hospital's podium roof round the ward block and the ward block's roof
+  carry the membrane too (clear of the block, the penthouse and the
+  helipad). The roof sheets' tones spread 0.84-1.14 (0.92-1.08 washed out
+  in full sun on a white roof).
+- The gate arches' signs (zoo, amusement park, pleasure pier) by day are a
+  painted board, the neon's color on cream, in a thin neon tube outline; the
+  whole face lights only after dark (`NIGHT_MARK`). The face was a glow box
+  lit all day and read as a flat colored board from the street.
+- The cathedral's transept arms carry stone courses and a tall lancet set
+  deep in each end and side (they were blank blocks, a dark box beside the
+  west front from the street); its lancets and the nave's are dark leaded
+  glass by day, their colored light only after dark (by day violet bars).
+- The convention center's barrel roof is closed at both ends: the end walls
+  stopped at the eaves and the sky showed between them and the roof (up to
+  5 m at the crown, a gap since the kind was drawn); each end now rises to
+  the roof in panels with a glazed lunette.
+- The science museum's glass vault is glazed at both ends with steel
+  mullions (mid): the hall's walls stopped at the springing and the sky
+  showed under the end ribs. The end glass takes the palette's first glass
+  rather than a draw from the kind's random stream, which would have changed
+  everything drawn after it.
+## District styles' street grain (r41-districts, 2026-12-18)
+
+Round 41's detail pass on the district styles and the shared parts. Everything new draws from a
+hash or a stream of its own (`hk::face_stream`, the roof's and the alley's own streams), so the
+building's main and detail streams run as before and the same seed draws the same building.
+
+- **Hong Kong street signs** (`buildings/hk.rs`): `street_sign` is the one sign hung out at right
+  angles from a wall: a lettered lightbox (pale lit panel, dark red or black characters), a neon
+  board (lit strokes and a lit border) or a painted enamel board with neon letters; characters
+  (`hk::glyph`, three to six strokes from a hash; not words) stack down a tall sign or run along a
+  wide one; worn signs have characters out. The box and letters are base (signs read from across
+  the city); a stub of the bracket is base too (so the board never floats off the wall past the
+  mid band); the steel arm, tie rod and hangers are `Mid`. (`kit::hanging_sign`, the other
+  families' board, is main's; its owners may move it onto `street_sign`.) `sign_forest` hangs one
+  every five or six meters from the lower flats of a street front (`hk::flat_windows`, only below
+  the wall's top, clear of cages and AC units). A street front is `hk::street_front`: it faces the
+  road and its lot edge is within 2.4 m, so the street lies past it; signs and scaffolds reach at
+  most 0.6 m past the lot edge. Never on a face inside the lot (an alley, a court, the gap to the
+  next cell): test `street_signs_and_scaffolds_never_reach_into_another_cell`.
+- **Bamboo scaffolds** (`hk::bamboo_scaffold`, from `flat_windows`): on about one street front in
+  twelve (more when worn), hung from the first floor over the pavement: poles, ledgers, putlogs and braces
+  `Near`; the nylon nets over some bays and the catch fan `Mid`.
+- **Roof huts** (`hk::roof_huts`, called by the style last on each roof: the walled blocks, pencil
+  towers, fused blocks, lantern and Afterglow roofs): only where nothing drawn so far stands
+  (`hk::RoofTaken`, a check against the roof's triangles: stair huts, billboards and their legs,
+  tanks, plant, aerials; six spots tried), the roof's stream keyed by its position so equal cells
+  differ. A squatter hut of sheet or painted
+  block with a lean-to roof and door `Mid` (its window's bulb is base night glow, `NIGHT_MARK`,
+  never a flat's window light), the block's concrete water tank on its plinth `Mid`, its ladder,
+  pipes and lid, the hut's AC box and polystyrene boxes of greens `Near`.
+- **AC units** (`flat_windows`): two steel brackets (arm and strut) under each unit on the floors
+  the street sees (`REVEAL_UP_TO`), a condensate hose on some; `Near`.
+- **Sill weathering** (`parts/facades.rs sill_streaks`, depth `SILL_STREAK` 0.0228): the one
+  place for dirt washed down a wall from a sill's two ends, `Mid`, on a share of windows that grows
+  with wear. Used by the Hong Kong windows, the brick styles' steel windows and old stone windows.
+- **Old stone windows** (`oldstone::dress_window`): slatted shutters folded back where the bay is
+  wide enough (`Mid`, slats `Near`; one paint a face, one in five odd or missing a leaf), window
+  boxes of geraniums on some upper sills (`Near`).
+- **Lantern alleys** (`lantern::alley_grit`): a drain channel and gratings `Mid`; cable bundles,
+  wheelie bins, crates, polystyrene boxes and gas bottles `Near`; the alley's name board lettered.
+- **Afterglow**: zakkyo towers get slab edges (`Mid`), mullions (`Near`), condensers stacked up
+  the side walls with their pipe trunk (`Near`), grilled side windows, a fire stair and pipes on
+  the back; flats over bars get set-in windows with sills, balusters and returns on the balconies,
+  downpipes and the bar's extract duct (`Mid`).
+- **Patchwork**: corrugation ribs on every lean-to roof (`Near`), a rust run along its low edge,
+  dirt splashed up the walls' feet and rust runs from the eaves (`Mid`).
+- **Vertical farm** (solarpunk): crop rows on the racks behind the glass and slab edges (`Mid`),
+  mullions (`Near`).
+- **Budgets**: `geometry_stays_near_its_lot` gives the detail and close layers four times the
+  base budget (it was two and a half) for the Hong Kong blocks' added grain (mostly the AC brackets on the walled blocks).
+
+### Second pass: wall finish, deep windows, silhouettes (r41-districts pass 2)
+
+- **Wall finish** (`flank::finish`, called by `footing::dress` for the styles where
+  `Style::finished_walls` is true: lantern, old stone (and its works), solarpunk, patchwork, walled,
+  Afterglow, the brick kinds but the brick works, WalledCity, PencilTower, the six architects' kinds and
+  the three dirty kinds). Every rectangular wall of 1.5 m or more (gables and sawtooth ends left out, so
+  nothing stands over a roof) gets, all `Mid`: patched repairs a shade off, render joints at the floor
+  lines, rain stains from the top, then its material's grain: ashlar stones a shade apart (Stone),
+  precast panels a shade apart with rust bleeding from joints (Concrete, Panel), cladding ribs with a
+  highlight and a shadow line (Metal, Rust), board joints (Wood), spalled render showing brick (worn
+  Plaster, Stucco), rising damp at the foot of walls on the ground; `Near`: cracks in render and concrete,
+  tie plates on tall brick. A wall `flank::dress` already dressed keeps that and gets only the grain.
+  Depths (`flank.rs`): 0.6 mm apart from 0.6 to 4.2 mm, under the round millimetres the styles use; and a
+  piece never goes where something already drawn (or another wall's finish) lies in its plane
+  (`Occ`, `near_faces`, `Paint::claim`). From a hash of the wall: no RNG, the same seed draws the same
+  wall.
+- **Deep windows** (`parts::deep_window`, `Face::deep_reveal`, `DEEP_REVEAL` 0.187 m): the one place for
+  a window set back in a reveal that reads at `Mid`: a shaded surround (head in shadow, jambs, a lit
+  sill board), an optional cast sill under it, and a head (`Head::None`, `Lintel`, `Hood` with label
+  stops, `Arch` of voussoirs in a band of brick). Used by brick (gauged arch over narrow openings),
+  old stone (lintel or hood), Afterglow, solarpunk (a blind box over half the windows), patchwork
+  (hole windows), the Hong Kong flats (`hk::flat_windows`: the reveal and a cast sill `Mid`, so lantern
+  and walled too), the architects' ribbon windows and the dirty kinds' offices. `Face::reveal` is
+  unchanged (`Near`, the older families).
+- **Props** (`nd_procgen::props`): `guard_rail`, `ring_walk` (a grating walkway round a stack or column
+  with its rail) and `caged_ladder` (ladder with hoops), used by the smelter, the chemical works and the
+  feedlot.
+- **Kinds**: terraces get a darker brick band at each floor and a back outrigger a floor lower; old stone
+  roofs are clay tile or slate (`oldstone::roof_cover`) with dormers on long slopes; the mill gets
+  millstones, a sluice and moss by the wheel; the tannery its pits' stains, drain and beams; the smelter
+  hot-blast stoves, a bustle main and walks round the furnace; the feedlot gutters, fans, troughs and a
+  mill leg; the chemical works bund walls per tank row, rack portals and walks; patchwork roofs' ribs come
+  in at `Mid` (were `Near`), stilt piles a weed line; the vertical farm timber fins and `Mid` mullions.
+- **Budget**: `geometry_stays_near_its_lot` allows the detail layers six times the base budget (four
+  before this pass), for the finish on the walled and fused blocks.
+
+### Fix pass (r41-districts, after review)
+
+- **Reveals read as recesses**: `Face::deep_reveal` also lays the shadow its head and one jamb cast on
+  the glass (`REVEAL_SHADOW`, just over the panes, under the glazing bars), and shades its returns darker
+  (head 0.3, jambs 0.48). From a few blocks off the returns are slivers and that shadow is what tells a
+  hole from a square on the wall. Callers whose reveal is the wall's thickness pass the wall's colour
+  (brick does: its surround is the brick, its steel frame and small-pane grid are drawn at `Mid`).
+  Brick arches are rubbed brick, lighter than the wall, dark and light voussoirs by turns.
+- **One fading streak**: `parts::wash_streak` (a quad dark at its source fading to the wall's colour
+  by vertex colour, in the wall's own surface) is the one streak; `sill_streaks` (now given the wall's
+  surface and colour, or a damp tone narrowing to a point where it is not known, as in the Hong Kong
+  flats), the landmarks' rain and copper run-off and the compound's dirt splash all draw with it.
+- **Old stone heads**: a stone window has a lintel, or a hood mould on one face in three; an oak window
+  in a timber frame has none (its rail is its head). `oldstone::range_dormers` is the one test for a
+  range's dormers; `stone_house` adds its own only where the range has none.
+- **Wall finish cost**: `flank::near_faces` tests a face only against the walls within two 2-degree
+  bearing bins of its own, and `claim` only against pieces in the wall's planes.
+- **Architects' landmarks** (`architects.rs`, their own detail stream): ledgestone courses on the
+  hearths (`ledgestone`, `Mid`), standing seams and a gutter on the prairie roofs (`hip_roof`, `Mid`),
+  the copper fan roofs' radial seams, rain and copper run-off (`run_off`), the chapel in sprayed render
+  (`Stucco`) with deep splayed slots, formwork lines on its shell, a cross and a bell frame; the slab's
+  board marks and lift room; the library's conical skylights (base: the roof line).
+- **Patchwork**: patched tarps (`Mid`, from a hash of the stall), hung goods (`props::garment`), the
+  market board; crushed car stacks and an A-frame hoist in the scrap yard; the compound's roof
+  balustrade, split units (`parts::ac_unit`), tiled dado and gatehouse.
+- **Budget**: the detail allowance in `geometry_stays_near_its_lot` is seven times the base (the reveal's
+  cast shadow took the fused blocks just past six).
+
+### Third pass (r41-districts, from a few blocks off)
+
+- **Streaks without fangs**: `sill_streaks` with no wall given (`None`) draws a wide, low-contrast wash
+  in the look's mean wall tone (`Plaster`, 1.9x wide, square-ended), not a dark point. The Hong Kong
+  and lantern flats pass their wall: `hk::flat_windows_on(.., wall)` (`flat_windows` is it with `None`).
+- **Arches under the eaves**: `parts::arch_top(w, y, h, border)` is the top of a `Head::Arch` (the arch
+  rise and its brick band); `brick::steel_window_under(.., top)` draws the arch only where that clears
+  `top` (the wall's top less 5 cm) and a soldier-course lintel where it does not.
+- **Closed deep reveals**: `Face::deep_reveal(.., finish: (Surface, colour))` draws the surround in the
+  given surface (the wall's own: `Brick`, `Stone`, `Plaster`, `Wood`; `Matte` for a cased frame) and
+  closes its four outer edges back to the wall (8 triangles; 6 mm inside the surround's edge, so a
+  window at a corner keeps them out of the next wall's plane).
+- **Roofs that are not one colour**: `parts::roofs::slope_patch(g, c, host, span, side, a0, a1, b0, b1,
+  lift, s, top, low)` lays a patch on a `HostRoof` slope (from `cover_at`), graded `low` at the eave
+  to `top` at the ridge: the brick terraces' per-house re-roofs and moss (`brick::row_roofs`). Old
+  stone roofs (`oldstone::roof`) are strips of their own shade along the ridge, darker and greener at
+  the eaves (the same two triangles a strip). Shanty roofs (`patchwork::lean_roof`): painted sheet on
+  about one in six, a tarp over about three in ten (base mesh), from a hash of the roof's place.
+- **Brick terraces** (`brick_row`, base and mid): each row its own house width, box bays (none, one or
+  two storeys), door surrounds (stone hood on brackets, or pilasters and entablature), share of
+  painted or yellow-stock fronts (`brick::wall_finish`), uPVC replacement windows, loft dormers on
+  the back slope; party-wall chimneys of their own heights. All from the row's look hash
+  (`brick::look`), so the stream runs as before. Loft blocks (`loft_roof`): a raised parapet crown,
+  a glass penthouse on two in five, chillers and vent stacks (not on `LoftEstate`, which has its own).
+- **Old stone**: about one range in four limewashed (`oldstone::limewash`: white, cream, ochre, a faded
+  pink, a gray-green), chimneys of their own heights.
+- **Patchwork kinds told apart**: stilt houses painted (about half), the kiosk's brand board on its
+  roof, the shebeen's roof in the brand colour with its banner and bunting, the lean-to workshop's
+  painted walls and drum fence, the scrap yard's container office. From `patchwork::look` hashes.
+- **Chemical works**: cell-house length, tank count, spacing, size and height, and the scrubber
+  column's place and size vary by seed (the stack stays where its smoke is, `chemical_vents`).
+- **Venue towers**: a side wall the signs' stream left blank stays blank (no condensers or windows),
+  so `flank::dress` still paints its sign there.
+- **Budget**: `geometry_stays_near_its_lot` allows 3.5x the base for the detail and close layers; the
+  styles with `Style::finished_walls` get 7x detail and 4x close.
+
+### Fourth pass (r41-districts, color masses from a few blocks off)
+What reads at 300-700 m is the color and value of walls and roofs, so this pass works there, all in
+the base mesh, all from look hashes (the main streams are untouched):
+- **Patchwork**: close to half the shack rooms painted all over (`patchwork::wall_paint`), about a
+  third of the sheet roofs painted (`roof_paint`) and half the rest under big tarps; half the stilt
+  houses' roofs painted; the kiosk's roof in its livery (`lean_roof_in`); the shebeen's front and
+  end walls in strong paint; the lean-to workshop's roof and front in its brand. The scrap yard's
+  container office has a door, barred windows, an air-con box, a board and a bulb (`yard_office`).
+- **Paint over brick** (`brick::paint_coat`): a smooth Matte coat on the face at `COAT` (4.6 mm,
+  over the wall finish's layers, under the blank walls' patches), the brick showing where it peeled
+  (`brick::peeled`, Mid). The walls stay Brick, so the footing gives them no render corner beads.
+  `brick::painted_finish` picks the coat for a kind (terraces, pubs, warehouse lofts).
+- **Flat roofs of the lofts** (`brick::flat_cover`, `brick::roof_repairs`): black felt, silver,
+  white membrane, gravel or sedum per block, with strips of repairs (Mid).
+- **BrickWorkshop, CornerPub, UnionHall**: their own wall shade and roof covering; a parapet front
+  (`false_front_parapet`), flue and ridge cowls (`workshop_plant`); a coped gable over the pub's cut
+  corner and a kitchen duct (`pub_dress`); a crow-stepped or coped parapet gable and a ventilator
+  lantern on the hall (`hall_crown`).

@@ -132,6 +132,7 @@ fn status(ctx: &Ctx) -> Value {
         "view": {
             "night": tt.night, "lights": tt.lights, "auto_rotate": tt.auto_rotate,
             "yaw_deg": tt.yaw.to_degrees().round(), "pitch_deg": tt.pitch.to_degrees().round(), "zoom": (tt.zoom * 100.0).round() / 100.0,
+            "eye_height": tt.eye_height, "distance": tt.distance, "focus": [tt.focus.x, tt.focus.y, tt.focus.z],
             "size_m": [tt.size.x.round(), tt.size.y.round(), tt.size.z.round()], "ready": tt.settled() > 0,
         },
         "inspiration": v.inspiration.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")),
@@ -234,6 +235,21 @@ pub(super) fn viewer(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     if let Some(z) = opt_f32(cmd, "zoom")? {
         ctx.turntable.zoom = z.clamp(0.25, 4.0);
+    }
+    // [r41-homes] (fourth pass) The street camera and a framing off the
+    // building's middle (0 or less clears a height or a distance).
+    if let Some(h) = opt_f32(cmd, "eye_height")? {
+        ctx.turntable.eye_height = (h > 0.0).then_some(h.min(500.0));
+    }
+    if let Some(d) = opt_f32(cmd, "distance")? {
+        ctx.turntable.distance = (d > 0.0).then_some(d.clamp(1.0, 5000.0));
+    }
+    if let Some(v) = field(cmd, "focus") {
+        let a: Vec<f32> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()).collect()).unwrap_or_default();
+        if a.len() != 3 {
+            return Err("focus is [x, y, z] in metres".into());
+        }
+        ctx.turntable.focus = bevy::math::Vec3::new(a[0], a[1], a[2]).clamp_length_max(2000.0);
     }
     if let Some(p) = opt_name(cmd, "inspiration")? {
         ctx.viewer.inspiration = if p == "none" {

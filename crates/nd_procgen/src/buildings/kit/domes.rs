@@ -402,25 +402,41 @@ pub fn porthole_spacing(r: f32) -> f32 {
     (TAU * r / 14.0).max(2.3)
 }
 
+/// [r41-homes] The angles (lot-local, radians) [`porthole_row`] puts its
+/// windows at for these inputs: the one layout, so what hangs under a
+/// window (a streak, an AC unit) finds it.
+pub fn porthole_angles(r: f32, y: f32, win: Vec2, spacing: f32, skip: &[(f32, f32)]) -> Vec<f32> {
+    // Slots sit close, in a band; portholes keep their spacing.
+    let spacing = if win.x > win.y * 1.2 { spacing.max(win.x * 2.0 + 0.45) } else { spacing.max(win.x * 2.6 + 0.6) };
+    let count = ((TAU * r / spacing).floor() as usize).clamp(3, 40);
+    let phase = (y * 0.37).fract() * TAU / count as f32 * 0.5;
+    (0..count).map(|i| phase + i as f32 / count as f32 * TAU).filter(|a| !skipped(*a, skip)).collect()
+}
+
 /// A row of portholes round an upright drum (lot-local centre `p`, radius
 /// `r`) at height `y`, about `spacing` apart, leaving out those within
 /// `gap` radians of any `(angle, gap)` in `skip` (a door, a link tube).
 #[allow(clippy::too_many_arguments)]
 pub fn porthole_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y: f32, win: Vec2, spacing: f32, skip: &[(f32, f32)], rim: [f32; 3]) {
-    // Slots sit close, in a band; portholes keep their spacing.
-    let spacing = if win.x > win.y * 1.2 { spacing.max(win.x * 2.0 + 0.45) } else { spacing.max(win.x * 2.6 + 0.6) };
-    let count = ((TAU * r / spacing).floor() as usize).clamp(3, 40);
     let lit = c.lit_chance();
-    let phase = (y * 0.37).fract() * TAU / count as f32 * 0.5;
-    for i in 0..count {
-        let a = phase + i as f32 / count as f32 * TAU;
-        if skipped(a, skip) {
-            continue;
-        }
+    for a in porthole_angles(r, y, win, spacing, skip) {
         let dir = Vec2::from_angle(a);
         let at = c.frame.at2(p + dir * r, y);
         porthole_on(g, c, rng, at, c.frame.dir3(dir), win, (r, f32::INFINITY), rim, lit);
     }
+}
+
+/// [r41-homes] (fourth pass) The angles [`porthole_row_ball`] puts its
+/// windows at on a ball `r` round at latitude `phi` (none past 1.05 rad):
+/// the one layout, so the shell's panel joints fall between them.
+pub fn porthole_angles_ball(r: f32, phi: f32, win: Vec2, spacing: f32, skip: &[(f32, f32)]) -> Vec<f32> {
+    if phi.abs() > 1.05 {
+        return Vec::new();
+    }
+    // Slots sit close, in a band; portholes keep their spacing.
+    let spacing = if win.x > win.y * 1.2 { spacing.max(win.x * 2.0 + 0.45) } else { spacing.max(win.x * 2.6 + 0.6) };
+    let count = ((TAU * r * phi.cos() / spacing).floor() as usize).clamp(3, 40);
+    (0..count).map(|i| (phi * 1.3).fract() + i as f32 / count as f32 * TAU).filter(|a| !skipped(*a, skip)).collect()
 }
 
 /// A row of portholes round an ellipsoid (a ball or a dome: lot-local
@@ -431,10 +447,7 @@ pub fn porthole_row_ball(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2,
     if phi.abs() > 1.05 {
         return;
     }
-    // Slots sit close, in a band; portholes keep their spacing.
-    let spacing = if win.x > win.y * 1.2 { spacing.max(win.x * 2.0 + 0.45) } else { spacing.max(win.x * 2.6 + 0.6) };
     let ring_r = r * phi.cos();
-    let count = ((TAU * ring_r / spacing).floor() as usize).clamp(3, 40);
     let lit = c.lit_chance();
     let n2 = Vec2::new(ry * phi.cos(), r * phi.sin()).normalize_or(Vec2::X);
     // The curvatures there: round the ring (level) and up the meridian.
@@ -445,11 +458,7 @@ pub fn porthole_row_ball(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2,
         ((sx * sx + sy * sy).powf(1.5) / (r * ry).max(1e-3)).max(0.5)
     };
     let y = cy + ry * phi.sin();
-    for i in 0..count {
-        let a = (phi * 1.3).fract() + i as f32 / count as f32 * TAU;
-        if skipped(a, skip) {
-            continue;
-        }
+    for a in porthole_angles_ball(r, phi, win, spacing, skip) {
         let dir = Vec2::from_angle(a);
         let at = c.frame.at2(p + dir * ring_r, y);
         let n = c.frame.dir3(dir) * n2.x + Vec3::Y * n2.y;

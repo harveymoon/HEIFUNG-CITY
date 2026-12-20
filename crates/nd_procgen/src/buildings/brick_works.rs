@@ -5,14 +5,14 @@
 //! guide frames beside a brick retort house. Brick chimneys everywhere,
 //! sodium lamps over the yards, the furnace glow in the doors.
 //!
-//! The shared colours and parts (brick paint, steel windows, works
+//! The shared colors and parts (brick paint, steel windows, works
 //! stacks, lamps) are in `brick.rs`.
 
 use super::brick::*;
 use super::brick::Paint;
 use super::kit::*;
 use super::parts::*;
-use super::Ctx;
+use super::{Ctx, Face};
 use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
@@ -23,7 +23,7 @@ const NORTH_GLASS: [f32; 3] = [0.16, 0.20, 0.22];
 /// Coal in a heap or a wagon.
 const COAL: [f32; 3] = [0.07, 0.07, 0.08];
 /// Paint of the gas holders and the gantries: works green, oxide red,
-/// battleship grey.
+/// battleship gray.
 const WORKS_PAINT: [[f32; 3]; 3] = [[0.20, 0.30, 0.24], [0.40, 0.15, 0.11], [0.30, 0.32, 0.34]];
 
 /// A saw-tooth roof on a rectangle at `y`: ridges running back from the
@@ -56,8 +56,9 @@ pub(super) fn saw_teeth(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y:
             );
             mark_glow(g, from, NIGHT_MARK);
         }
-        // Glazing bars down the lights.
-        g.lod(Lod::Near, |g| {
+        // Glazing bars down the lights ([r41-industry] Mid: the north
+        // lights read as glazed, not as a dark slot, from a few blocks).
+        g.lod(Lod::Mid, |g| {
             let bars = ((r.d() / 1.6) as i32).clamp(1, 40);
             for k in 1..bars {
                 let v = r.v0 + r.d() * k as f32 / bars as f32;
@@ -173,6 +174,20 @@ fn gas_holder(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h:
             let (q, q2) = (at(i), at((i + 1) % n));
             g.part(Matte).beam(f.at(q.x, h * 0.5, q.y), f.at(q2.x, h * 0.5, q2.y), 0.3, rgba(frame));
         }
+        // [r41-industry] The bell's lifts: a cup and grip ring at the top
+        // of each telescoped section, the tank's top course, the guide
+        // carriages on the crown ring.
+        let lifts = if top - 1.4 > 12.0 { 3 } else { 2 };
+        for k in 1..lifts {
+            let y = 1.4 + (top - 1.4) * k as f32 / lifts as f32;
+            g.part(Metal).cylinder(w, r + 0.22, r + 0.22, y - 0.35, y + 0.2, sides, rgba(mul(paint, 0.78)));
+        }
+        g.part(Concrete).cylinder(w, r + 0.75, r + 0.75, 1.25, 1.55, sides, rgba(mul(conc, 1.1)));
+        for i in 0..n {
+            let a = i as f32 / n as f32 * TAU;
+            let q = p + Vec2::new(a.cos(), a.sin()) * (r + 0.45);
+            f.bx_yaw(g, Metal, q.x, top - 0.3, q.y, Vec3::new(0.9, 0.5, 0.5), mul(frame, 0.8), a);
+        }
     });
     g.lod(Lod::Near, |g| {
         for i in 0..n {
@@ -188,13 +203,27 @@ fn gas_holder(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h:
     }
 }
 
-/// The works yard: the lot floored in soot-grey, a fence round it.
+/// The works yard: the lot floored in soot-gray, a fence round it.
 fn works_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) -> Vec<Vec2> {
     let lot = yard(g, c, 0.3, Dirt, mix(c.palette.dirt, SOOT, 0.45));
     g.lod(Lod::Near, |g| super::dirty::soot_stains(g, c, rng, &lot, 0.5 + 0.5 * c.wear, false));
     let barbed = coin(rng, 0.5);
     g.lod(Lod::Mid, |g| fence_lot(g, c, &lot, 2.4, barbed));
     lot
+}
+
+/// [r41-industry] Steel works windows across a face in the same layout as
+/// `brick::window_rows` (one a bay of about `spacing`, `wf` of the bay
+/// wide, `hf` of a storey high), drawn by the wall kit's `dressed_window_grid`:
+/// set into the brick in a reveal with a brick lintel and a stone sill at
+/// mid distance, many small panes up close. Lit by hash.
+#[allow(clippy::too_many_arguments)]
+fn steel_rows(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, wf: f32, hf: f32, pt: &Paint, salt: u64) {
+    let h = (fh * hf).min(3.2);
+    let look = WinLook { bars: (4, 4), lintel: Some(mul(pt.brick, 0.78)), sill: Some(pt.trim), ..WinLook::works(pt.steel) };
+    // The sill clear of the engineering-brick plinth (0.9 m).
+    let sill_up = (fh * 0.52 - h * 0.5).max(1.15 - y0);
+    dressed_window_grid(g, c, face, y0, floors, fh, spacing, (spacing * wf).min(3.6), h, sill_up, &look, 0.03 * c.wear, salt);
 }
 
 /// A two-storey brick office at the front of a works with the firm's
@@ -204,9 +233,11 @@ fn works_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, pt: &Paint
     let h = 2.0 * fh;
     let poly = r.poly();
     brick_body(g, c, &poly, h, 2, fh, 1, 0.6, pt);
-    for face in r.faces() {
+    // [r41-industry] The brick's patches and courses (Mid); windows set in.
+    dress_block(g, c, &poly, 0.9, h, h, WallMat::Brick, pt.brick, 0xB0F0);
+    for (i, face) in r.faces().iter().enumerate() {
         if face.len > 3.0 {
-            window_rows(g, c, rng, &face, 0.0, 2, fh, 2.8, 0.55, 0.5, pt);
+            steel_rows(g, c, face, 0.0, 2, fh, 2.8, 0.55, 0.5, pt, 0xB0F8 + i as u64);
         }
     }
     let front = r.front();
@@ -236,6 +267,8 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     };
     let poly = hall.poly();
     brick_body(g, c, &poly, h, 1, h, 0, 0.0, &pt);
+    // [r41-industry] Rebuilt and repointed patches in the brick (base).
+    dress_block(g, c, &poly, 0.9, h, h, WallMat::Brick, pt.brick, 0x5AF0);
     for (i, face) in hall.faces().iter().enumerate() {
         if face.len < 3.0 {
             continue;
@@ -244,13 +277,15 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let doors = ((face.len - 2.0) / 9.0).floor().clamp(1.0, 3.0) as i32;
             for k in 0..doors {
                 let tt = -face.len * 0.5 + (k as f32 + 0.5) * face.len / doors as f32;
-                roller_door(g, c, face, tt, 3.6f32.min(face.len * 0.3), (h - 1.6).min(4.5), mul(pick(rng, &STEELS), 1.6));
+                // [r41-industry] Slats, guide channels, coil box, bollards
+                // and the worn apron in front.
+                dock_door(g, c, face, tt, 3.6f32.min(face.len * 0.3), (h - 1.6).min(4.5), mul(pick(rng, &STEELS), 1.6), Dock { apron: 5.0, ..Dock::DRIVE_IN }, 231 + k as u64);
             }
             sign_board(g, c, rng, face, 0.0, h - 0.7, (face.len * 0.5).min(12.0), 0.8);
             wall_lamp(g, c, face, -face.len * 0.45, h - 1.6);
             wall_lamp(g, c, face, face.len * 0.45, h - 1.6);
         } else {
-            window_rows(g, c, rng, face, 0.6, 1, h - 1.2, 4.4, 0.55, 0.62, &pt);
+            steel_rows(g, c, face, 0.6, 1, h - 1.2, 4.4, 0.55, 0.62, &pt, 0x5A00 + i as u64);
             g.lod(Lod::Mid, |g| {
                 let n = (face.len / 4.4).floor() as i32;
                 for k in 0..=n {
@@ -260,8 +295,33 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             });
         }
         grime(g, c, rng, face, 0.0, h, 2.0 + 2.0 * c.wear);
+        // [r41-industry] Soot runs under the eaves; a fire exit and the
+        // meters and conduit on the side and back walls.
+        streaks(g, c, face, h - 0.3, (face.len / 4.0) as i32 + 1, Brick, pt.brick, false, 235 + i as u64);
+        if i != 0 && face.len > 8.0 {
+            // Mid-bay, between the pilasters (one every `face.len / n`).
+            let n = ((face.len / 4.4).floor() as i32).max(1);
+            let bay = |k: i32| -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
+            service_door(g, c, face, bay((n * 2) / 3), mul(STEELS[(h01(c, 238, i as u64) * STEELS.len() as f32) as usize % STEELS.len()], 1.2), 239 + i as u64);
+            if i == 2 && n > 1 {
+                fixture_services(g, c, face, bay(n / 4), h - 1.0, 243);
+            }
+        }
     }
     saw_teeth(g, c, rng, &hall, h, [6.0f32, 7.0, 8.0][t], &pt, 0.65);
+    // [r41-industry] The street front's brick parapet, hiding the feet of
+    // the teeth, with its stone coping (base: silhouette; the coping Mid).
+    // It stands 2 cm proud of the gable ends behind it.
+    {
+        let fr = hall.front();
+        let tooth = [6.0f32, 7.0, 8.0][t];
+        let tw = hall.w() / ((hall.w() / tooth).round().max(1.0));
+        let ph = ((tw * 0.42).clamp(1.0, 3.4) * 0.7).max(0.8);
+        fr.bx(g, f, Brick, 0.0, h + ph * 0.5, -0.155, Vec3::new(fr.len + 0.04, ph, 0.35), pt.brick);
+        g.lod(Lod::Mid, |g| {
+            fr.bx(g, f, Stone, 0.0, h + ph + 0.05, -0.155, Vec3::new(fr.len + 0.16, 0.1, 0.47), pt.trim);
+        });
+    }
     // The office at the front corner.
     if front_room > 7.0 && area.w() > 22.0 {
         let ow = (area.w() * 0.3).min(12.0);
@@ -278,21 +338,27 @@ pub fn sawtooth_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // A lorry at the dock, pallets, the lamps.
     let fr = hall.front();
-    let lp = fr.at(fr.len * 0.25, -front_room * 0.45);
+    // [r41-industry] Out in the front yard (`d` > 0 is the street side; these
+    // three stood inside the hall before).
+    let lp = fr.at(fr.len * 0.25, front_room * 0.45);
     if vehicle_fits(c, lp, FRAC_PI_2, Vehicle::Lorry) {
         let col = pick(rng, &pal.car_colors);
         vehicle(g, f, pal, rng, lp, 0.03, FRAC_PI_2, Vehicle::Lorry, col);
     }
     g.lod(Lod::Mid, |g| {
         for k in 0..4 {
-            let p = fr.at(-fr.len * 0.3 + k as f32 * 1.4, -1.4);
+            let p = fr.at(-fr.len * 0.3 + k as f32 * 1.4, 1.4);
             if c.inside_local(p) {
                 f.bx(g, Wood, p.x, 0.5, p.y, Vec3::new(1.1, 1.0, 1.1), mul(pal.wood, 0.75));
             }
         }
     });
-    for p in [fr.at(-fr.len * 0.5, -front_room * 0.6), fr.at(fr.len * 0.5, -front_room * 0.6)] {
+    for p in [fr.at(-fr.len * 0.5, front_room * 0.6), fr.at(fr.len * 0.5, front_room * 0.6)] {
         yard_lamp(g, c, p, 7.0);
+    }
+    for k in 0..4u64 {
+        let p = fr.at(fr.len * (h01(c, 244, k) - 0.5) * 0.8, front_room * (0.25 + 0.5 * h01(c, 245, k)));
+        oil_stain(g, c, p, 0.7 + 1.2 * h01(c, 246, k), 0.035 + 0.0013 * k as f32, 247 + k);
     }
     let _ = lot;
 }
@@ -327,6 +393,8 @@ pub fn foundry_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let poly = shed.poly();
     extrude(g, f, Brick, &poly, 0.0, 3.4, sooty);
     extrude(g, f, Metal, &poly, 3.4, h, sheet);
+    // [r41-industry] The sooty brick base's rebuilt patches.
+    dress_block(g, c, &poly, 0.5, 3.4, 3.0, WallMat::Brick, sooty, 0xF0D0);
     cornice(g, c, &poly, 3.45, 0.2, 0.08, Brick, pt.dark);
     pitched(g, c, &shed, h, (shed.d() * 0.18).clamp(1.2, 4.0), true, 0.4, mul(sheet, 0.8), sheet);
     let mon = R::new(shed.u0 + shed.w() * 0.12, shed.u1 - shed.w() * 0.12, shed.c().y - 1.4, shed.c().y + 1.4);
@@ -340,7 +408,21 @@ pub fn foundry_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let from = g.get(Glow).colors.len();
         face.decal(g, f, Glow, 0.0, h - 1.4, 0.06, face.len * 0.8, 0.9, mul(FURNACE, 0.4));
         mark_glow(g, from, NIGHT_MARK);
+        // [r41-industry] The strip's steel frame set into the sheet (Mid).
+        ribbon_frame(g, c, &face, h - 1.4, face.len * 0.8, 0.9, mul(pt.steel, 0.8));
         grime(g, c, rng, &face, 0.0, h, 3.0);
+    }
+    // [r41-industry] The black sheet: laps and patched sheets, rust runs
+    // down onto the brick base; crew doors on the sides.
+    for (i, face) in shed.faces().iter().enumerate() {
+        if face.len < 3.0 {
+            continue;
+        }
+        cladding(g, c, face, 3.4, h - 1.9, Metal, sheet, 251 + i as u64);
+        streaks(g, c, face, h - 2.0, (face.len / 3.0) as i32 + 2, Metal, sheet, true, 255 + i as u64);
+        if i % 2 == 1 && face.len > 6.0 {
+            service_door(g, c, face, -face.len * 0.25, mul(sheet, 1.3), 259 + i as u64);
+        }
     }
     // The great doors, glowing with the pour.
     let fr = shed.front();
@@ -450,6 +532,22 @@ pub fn gas_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             wall_lamp(g, c, face, face.len * 0.3, 3.4);
         }
         grime(g, c, rng, face, 0.0, hh, 2.5);
+    }
+    // [r41-industry] A corbelled brick cornice under the eaves, a blue
+    // brick plinth course, gutters on the long sides (Mid).
+    corbel_cornice(g, c, &house.poly(), hh, Brick, mul(pt.brick, 0.9));
+    for face in house.faces() {
+        if face.len < 3.0 {
+            continue;
+        }
+        g.lod(Lod::Mid, |g| {
+            if c.reach_out(&face) > -0.25 {
+                face.bx(g, f, Brick, 0.0, 0.62, 0.05, Vec3::new(face.len - 0.06, 0.08, 0.1), mul(pt.brick, 0.55));
+            }
+        });
+        if face.len > house.d() + 0.5 {
+            eaves_gutter(g, c, &face, hh, mul(pt.roof, 0.6));
+        }
     }
     let sp = Vec2::new(house.u1 - 2.4, house.v1 + 2.6);
     if c.inside_local(sp) && distance_to_boundary(sp, &c.lot_poly) > 2.2 {

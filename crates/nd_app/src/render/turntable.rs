@@ -45,6 +45,15 @@ pub fn turntable_aspect() -> f32 {
 }
 /// Vertical field of view.
 const FOV: f32 = 0.5;
+/// [r41-homes] (fifth pass) How far past the building's bounds a street
+/// camera (`eye_height`) stands at the least: across a street from it.
+/// [r41-homes] (sixth pass) 12 m for a low building (a house across the
+/// road, not a speck on a wide lot); 1.2 times the height only for one
+/// taller than [`STREET_TALL`].
+const STREET_GAP: f32 = 12.0;
+/// [r41-homes] (sixth pass) From this height (m) the street camera stands
+/// back 1.2 times the height, so a block of flats is a building, not a wall.
+const STREET_TALL: f32 = 18.0;
 /// Frames a new building stands before a screenshot of it is taken (the
 /// first frames of a new material may still be compiling).
 const SHOT_SETTLE: u32 = 12;
@@ -61,6 +70,16 @@ pub struct Turntable {
     pub pitch: f32,
     /// Distance as a share of the framing distance (1 frames it).
     pub zoom: f32,
+    /// [r41-homes] (fourth pass) A street camera: the eye this high over
+    /// the floor (metres), looking up at the building from `distance`
+    /// (level, from the orbit's middle); `None` orbits as `pitch` says.
+    pub eye_height: Option<f32>,
+    /// [r41-homes] The camera's distance in metres (from the orbit's
+    /// middle; level, with `eye_height`), in place of `zoom`.
+    pub distance: Option<f32>,
+    /// [r41-homes] The orbit's middle moved off the building's (metres,
+    /// stage axes): a corner of a big lot framed close.
+    pub focus: Vec3,
     pub auto_rotate: bool,
     /// Night lighting (moonlight, glow at full); day otherwise.
     pub night: bool,
@@ -82,7 +101,7 @@ pub struct Turntable {
 
 impl Default for Turntable {
     fn default() -> Self {
-        Self { active: false, yaw: 0.6, pitch: 0.32, zoom: 1.0, auto_rotate: true, night: false, lights: true, texture: None, key: None, size: Vec3::ZERO, shots: Vec::new(), written: Vec::new(), pending: None, stage: None }
+        Self { active: false, yaw: 0.6, pitch: 0.32, zoom: 1.0, eye_height: None, distance: None, focus: Vec3::ZERO, auto_rotate: true, night: false, lights: true, texture: None, key: None, size: Vec3::ZERO, shots: Vec::new(), written: Vec::new(), pending: None, stage: None }
     }
 }
 
@@ -106,6 +125,9 @@ impl Turntable {
         self.yaw = 0.6;
         self.pitch = 0.32;
         self.zoom = 1.0;
+        self.eye_height = None;
+        self.distance = None;
+        self.focus = Vec3::ZERO;
     }
 
     /// Frames the current building has stood (0 while none).
@@ -275,10 +297,33 @@ fn run_turntable(
     let aspect = IMAGE_W as f32 / IMAGE_H as f32;
     let up = stage.half_height * tt.pitch.cos() + stage.half_flat * tt.pitch.sin().abs();
     let frame = (stage.half_flat / (t * aspect)).max(up / t) * 1.12 + stage.half_flat * 0.5;
-    let dist = frame * tt.zoom;
+    let dist = tt.distance.unwrap_or(frame * tt.zoom);
     let dir = Vec3::new(tt.yaw.sin() * tt.pitch.cos(), tt.pitch.sin(), tt.yaw.cos() * tt.pitch.cos());
-    let eye = stage.centre + dir * dist;
-    commands.entity(stage.camera).insert(Transform::from_translation(eye).looking_at(stage.centre, Vec3::Y));
+    let target = stage.centre + tt.focus;
+    // [r41-homes] (fourth pass) A street camera stands on the floor at eye
+    // height and looks up at most about 24 degrees (the building's middle
+    // when lower): a person across the street, not a drone.
+    let (eye, look) = match tt.eye_height {
+        Some(h) => {
+            let flat = Vec3::new(tt.yaw.sin(), 0.0, tt.yaw.cos());
+            let foot = Vec3::new(target.x, STAGE.y, target.z);
+            // [r41-homes] (fifth pass) Never inside or under the building:
+            // the eye stands at least `STREET_GAP` past the edge of its
+            // bounds (a podium, a fence or hedge on the lot's edge, the
+            // whole campground) along the view, as across a street.
+            let rel = foot - STAGE;
+            let half = Vec2::new(tt.size.x, tt.size.z) * 0.5;
+            let exit = |p: f32, d: f32, hw: f32| if d.abs() < 1e-4 { f32::MAX } else { ((hw * d.signum()) - p) / d };
+            let edge = exit(rel.x, flat.x, half.x).min(exit(rel.z, flat.z, half.y)).max(0.0);
+            // (Further off from a tall one: the far pavement of a wider
+            // street, so a block of flats is a building, not a wall.)
+            let gap = if tt.size.y > STREET_TALL { STREET_GAP.max(tt.size.y * 1.2) } else { STREET_GAP };
+            let dist = dist.max(edge + gap);
+            (foot + flat * dist + Vec3::Y * h, Vec3::new(target.x, target.y.min(STAGE.y + h + dist * 0.45), target.z))
+        }
+        None => (target + dir * dist, target),
+    };
+    commands.entity(stage.camera).insert(Transform::from_translation(eye).looking_at(look, Vec3::Y));
     // The lights turn with the camera: the key from the front left and
     // above, a soft fill from the right, a rim from behind.
     let rot = Quat::from_rotation_y(tt.yaw);

@@ -32,12 +32,13 @@
 //! LOD detail layers; the masses, the lit glazing and the neon stay in the
 //! base mesh so the night city reads the same from afar.
 
-use crate::trees::Species;
 use super::attractions::{fill_site, fits, front_lamps, neon_line, w3, wv};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::mesh::MeshData;
+use crate::props::{Planter, planter};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
+use crate::trees::Species;
 use glam::{Vec2, Vec3};
 use nd_sim::services::ServiceKind;
 use nd_sim::zoning::{point_in_polygon, polygon_area};
@@ -373,6 +374,46 @@ fn hip_roof(g: &mut Geometry, c: &Ctx, s: Surface, p: Plan, y: f32, rise: f32, c
     }
     m.tri_facing(b, cc, r2, slope(ax3, p.hw), rgba(mul(col, 0.94)));
     m.tri_facing(d, a, r1, slope(-ax3, p.hw), rgba(mul(col, 0.94)));
+    // [r41-districts] Standing seams down every slope, one each 0.8 m from
+    // the eaves to the ridge or the hip, and a half-round gutter round the
+    // eaves: the roof reads as sheet copper from a few blocks off (mid).
+    g.lod(Lod::Mid, |g| {
+        let rib = rgba(mul(col, 0.72));
+        let seam = |m: &mut MeshData, a: Vec2, b: Vec2, ya: f32, yb: f32, side: Vec2, n: Vec3| {
+            let (lift, sd) = (n * 0.035, f.dir3(side) * 0.03);
+            let (pa, pb) = (w3(c, a, ya) + lift, w3(c, b, yb) + lift);
+            m.quad_facing([pa - sd, pa + sd, pb + sd, pb - sd], n, rib);
+        };
+        let m = g.part(s);
+        let n_long = (2.0 * p.hl / 0.8) as i32;
+        for k in 1..n_long {
+            let x = -p.hl + 2.0 * p.hl * k as f32 / n_long as f32;
+            let run = (p.hl - x.abs()).min(p.hw) - 0.06;
+            if run < 0.3 {
+                continue;
+            }
+            for sg in [-1.0f32, 1.0] {
+                seam(m, p.at(x, sg * p.hw), p.at(x, sg * (p.hw - run)), y, y + rise * run / p.hw, p.ax, slope(pe3 * sg, p.hw));
+            }
+        }
+        let n_end = (2.0 * p.hw / 0.8) as i32;
+        for k in 1..n_end {
+            let b = -p.hw + 2.0 * p.hw * k as f32 / n_end as f32;
+            let run = p.hw - b.abs() - 0.06;
+            if run < 0.3 {
+                continue;
+            }
+            for sg in [-1.0f32, 1.0] {
+                seam(m, p.at(sg * p.hl, b), p.at(sg * (p.hl - run), b), y, y + rise * run / p.hw, p.across(), slope(ax3 * sg, p.hw));
+            }
+        }
+        for i in 0..4 {
+            let (a, b) = (ring[i], ring[(i + 1) % 4]);
+            let e = (b - a).normalize_or_zero();
+            let n = if e.perp().dot((a + b) * 0.5 - p.c) >= 0.0 { e.perp() } else { -e.perp() };
+            g.part(Metal).tube(w3(c, a + n * 0.1 - e * 0.1, y - 0.1), w3(c, b + n * 0.1 + e * 0.1, y - 0.1), 0.08, 6, rgba(mul(col, 0.9)));
+        }
+    });
 }
 
 /// A band of glazing along a face from `y0`, `h` tall: dark glass, panes
@@ -401,6 +442,16 @@ fn ribbon(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, h
         }
         face.bx(g, f, Matte, 0.0, y0 + 0.04, 0.12, Vec3::new(w, 0.08, 0.2), mullion);
     });
+    // [r41-districts] The band set into the wall: a deep reveal round it
+    // (its head in shadow over the glass) and a sill under it, both mid, so
+    // the ribbon reads as cut into the mass from a few blocks off.
+    if face.len > 1.5 && c.reach_out(face) > -0.25 {
+        let rc = mix(mullion, [0.62, 0.6, 0.56], 0.6);
+        g.lod(Lod::Mid, |g| {
+            face.deep_reveal(g, c, 0.0, y0 + h * 0.5, w, h, 0.07, (Matte, rc));
+            face.bx(g, f, Concrete, 0.0, y0 - 0.115, 0.119, Vec3::new(w + 0.26, 0.09, 0.262), mul(rc, 1.05));
+        });
+    }
 }
 
 /// Fan of triangles from `apex` to each pair of `ring` points (3D),
@@ -499,6 +550,64 @@ fn front_door_path(c: &Ctx, p: Vec2, d: f32) -> Vec2 {
     let front = c.front_face(&c.lot_poly);
     let t = (p - front.mid()).dot(front.tangent).clamp(-front.len * 0.45, front.len * 0.45);
     front.at(t, -d)
+}
+
+// ── [r41-districts] the landmarks' grain ─────────────────────────────────────
+
+/// Salt of the landmarks' detail stream: what the r41 pass adds draws from
+/// its own stream, so the masses, glazing and trees stand where they did.
+const DETAIL_SALT: u64 = 0xA4C1_7EC7;
+
+fn detail_rng(c: &Ctx) -> nd_sim::SimRng {
+    nd_sim::rng_for(c.seed, DETAIL_SALT)
+}
+
+/// Depths of the pass's decals off a wall: a stone's own tone, a course
+/// line, rain run-off; over the wall finish (to 4.2 mm), off each other
+/// and the round centimetres, under the frames (3 cm).
+const STONE_TONE: f32 = 0.0084;
+const COURSE: f32 = 0.0122;
+const RUN_OFF: f32 = 0.0158;
+
+/// Rough ledgestone on `face` from `y0` to `y1` (after the hearths of the
+/// organic houses): a dark bed joint under every course (0.3-0.42 m tall),
+/// broken where one long stone ends and the next begins, and about one
+/// stone in four a shade lighter or darker. The hearth reads as stone laid
+/// in courses from a few blocks off. The caller's band (mid).
+#[allow(clippy::too_many_arguments)]
+fn ledgestone(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, y1: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    let half = face.len * 0.5;
+    let mut y = y0 + rng.random_range(0.3..0.42);
+    while y < y1 - 0.2 && half > 0.4 {
+        let next = y + rng.random_range(0.3..0.42);
+        let mut t = -half + 0.03;
+        while t < half - 0.25 {
+            let l = rng.random_range(0.6..1.8f32).min(half - 0.03 - t);
+            face.decal(g, f, Stone, t + l * 0.5, y, COURSE, (l - 0.07).max(0.1), 0.05, mul(col, 0.5));
+            if rng.random_bool(0.25) && next < y1 - 0.1 {
+                face.decal(g, f, Stone, t + l * 0.5, (y + next) * 0.5, STONE_TONE, (l - 0.12).max(0.1), next - y - 0.1, mul(col, rng.random_range(0.84..1.14)));
+            }
+            t += l;
+        }
+        y = next;
+    }
+}
+
+/// Rain run-off down `face` from its top at `y`: a slot every `every`
+/// metres, `share` of them streaked, each up to `max_len` long, dark under
+/// the coping and fading to the wall (`wall`, in its surface `s`). Concrete
+/// and render stain like this under every parapet. The caller's band.
+#[allow(clippy::too_many_arguments)]
+fn run_off(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y: f32, every: f32, share: f32, max_len: f32, s: Surface, wall: [f32; 3], top: [f32; 3]) {
+    let n = (face.len / every).floor() as i32;
+    for k in 0..n {
+        let t = -face.len * 0.5 + (k as f32 + rng.random_range(0.25..0.75)) * face.len / n as f32;
+        let (sw, len) = (rng.random_range(0.25..0.9f32), max_len * rng.random_range(0.35..1.0f32));
+        if rng.random::<f32>() < share && len > 0.3 {
+            wash_streak(g, c, face, t, y, sw, len, RUN_OFF, s, top, wall, 0.55);
+        }
+    }
 }
 
 // ── the ledge house (organic: after Wright) ──────────────────────────────────
@@ -657,7 +766,12 @@ pub fn ledge_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let pc = at(reach * 0.62, 0.0);
         let r = (4.5 * k).min(distance_to_boundary(pc, &c.lot_poly) - 1.0).min(reach * 0.5);
         if r > 2.0 && c.inside_local(pc) {
-            let blob: Vec<Vec2> = (0..12).map(|i| { let a = i as f32 / 12.0 * TAU; pc + (s * a.cos() * 1.2 + v * a.sin() * 0.8) * r * rng.random_range(0.8..1.0) }).collect();
+            let blob: Vec<Vec2> = (0..12)
+                .map(|i| {
+                    let a = i as f32 / 12.0 * TAU;
+                    pc + (s * a.cos() * 1.2 + v * a.sin() * 0.8) * r * rng.random_range(0.8..1.0)
+                })
+                .collect();
             let blob = ccw(blob);
             ground(g, f, Matte, &blob, 0.06, WATER);
             neon_line(g, c, &blob, 0.07, true, mul(CYAN_LINE, 0.45));
@@ -685,7 +799,12 @@ pub fn ledge_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let door = at(-3.6, 0.0) - v * 0.6;
     let gate = front_door_path(c, door, 1.0);
     walk(g, c, gate, door, 2.2, mul(CREAM_STONE, 0.9));
-    let path_poly = vec![gate - (door - gate).perp().normalize_or_zero() * 1.5, gate + (door - gate).perp().normalize_or_zero() * 1.5, door + (door - gate).perp().normalize_or_zero() * 1.5, door - (door - gate).perp().normalize_or_zero() * 1.5];
+    let path_poly = vec![
+        gate - (door - gate).perp().normalize_or_zero() * 1.5,
+        gate + (door - gate).perp().normalize_or_zero() * 1.5,
+        door + (door - gate).perp().normalize_or_zero() * 1.5,
+        door - (door - gate).perp().normalize_or_zero() * 1.5,
+    ];
     taken.push((ccw(path_poly), 1.0));
     let len = gate.distance(door);
     if len > 4.0 {
@@ -712,6 +831,77 @@ pub fn ledge_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             bollard_light(g, c, p);
         }
     }
+    // [r41-districts] The house's grain and its famous details, from its
+    // own stream: the hearth and the fin wall in coursed ledgestone, a
+    // chimney stack over the hearth with its flues, a shadow line under
+    // each tray's lip and mildew run down its parapet, the hanging stair
+    // from a hatch in the lowest tray down to the water, planters on the
+    // terraces.
+    let mut d = detail_rng(c);
+    if sits(c, &core_poly, 0.4) {
+        // The stack: stone up through the cap, two clay flues on it.
+        let st = rect(-2.9, -1.3, -0.9, 0.9);
+        extrude(g, f, Stone, &st, top + 4.6, top + 6.6, mul(SANDSTONE, 0.93));
+        extrude(g, f, Concrete, &offset_poly(&st, -0.12), top + 6.6, top + 6.8, TRAY);
+        g.lod(Lod::Mid, |g| {
+            for b in [-0.4f32, 0.4] {
+                g.part(Concrete).cylinder(wv(c, at(-2.1, b)), 0.2, 0.17, top + 6.8, top + 7.5, 8, rgba([0.52, 0.32, 0.24]));
+            }
+            for face in c.faces(&core_poly) {
+                ledgestone(g, c, &mut d, &face, 0.0, top + 4.5, SANDSTONE);
+            }
+            for face in c.faces(&st) {
+                ledgestone(g, c, &mut d, &face, top + 4.6, top + 6.55, SANDSTONE);
+            }
+            let fin = rect(-3.0, reach * 0.3, 2.6, 3.3);
+            if sits(c, &fin, 0.5) {
+                for face in c.faces(&fin) {
+                    ledgestone(g, c, &mut d, &face, 0.0, top - 0.65, mul(SANDSTONE, 0.95));
+                }
+            }
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        for (i, (poly, y, ..)) in trays.iter().enumerate() {
+            let col = mul(TRAY, 1.0 - 0.04 * i as f32);
+            for face in c.faces(poly) {
+                face.decal(g, f, Concrete, 0.0, y - 0.3, COURSE, face.len - 0.04, 0.06, mul(col, 0.55));
+                run_off(g, c, &mut d, &face, y + 0.86, 2.2, 0.45, 1.05, Concrete, col, mul(mix(col, [0.36, 0.38, 0.3], 0.35), 0.66));
+            }
+        }
+    });
+    let (ty, ta1, thb, tsh) = (trays[0].1, trays[0].2, trays[0].3, trays[0].4);
+    let a_h = (ta1 * 0.5).clamp(2.0, (ta1 - 3.0).max(2.0));
+    let b_h = tsh - thb + 0.95;
+    let steps = ((ty - 0.35) / 0.19).floor() as i32;
+    let run = steps as f32 * 0.27;
+    if steps >= 4 && ta1 - 3.0 > 2.0 && c.inside_local(at(a_h, b_h)) && fits(c, at(a_h + run, b_h), 0.8, 0.3) {
+        let yaw = f.yaw() + v.to_angle();
+        g.lod(Lod::Mid, |g| {
+            for i in 0..steps {
+                let q = at(a_h + (i as f32 + 0.5) * 0.27, b_h);
+                let yy = ty - 0.35 - (i as f32 + 1.0) * 0.19;
+                g.part(Concrete).boxed(w3(c, q, yy + 0.03), Vec3::new(0.29, 0.06, 1.0), yaw, rgba(TRAY));
+            }
+            for sb in [-0.53f32, 0.53] {
+                let (p0, p1) = (at(a_h, b_h + sb), at(a_h + run, b_h + sb));
+                g.part(Metal).beam(w3(c, p0, ty - 0.35), w3(c, p1, ty - 0.35 - steps as f32 * 0.19 + 0.9), 0.05, rgba(SASH_RED));
+            }
+            // The hatch's glass hood on the tray over the stair's head.
+            g.part(Glass).boxed(w3(c, at(a_h + 0.7, b_h), ty + 0.4), Vec3::new(1.6, 0.8, 1.2), yaw, rgba(pal.glass_dark));
+            g.part(Matte).boxed(w3(c, at(a_h + 0.7, b_h), ty + 0.82), Vec3::new(1.7, 0.06, 1.3), yaw, rgba(SASH_RED));
+        });
+    }
+    g.lod(Lod::Near, |g| {
+        for (i, (_, y, a1, hb, sh)) in trays.iter().enumerate() {
+            for b in [-1.0f32, 1.0] {
+                let q = at(*a1 - 1.3, sh + b * (hb - 0.95));
+                if c.inside_local(q) || i == 0 {
+                    planter(g, wv(c, q), *y + 0.02, Planter::Tub, 0.45, mul(TRAY, 0.9), mul(pal.foliage, 0.9));
+                }
+            }
+        }
+    });
     woods(g, c, rng, (28.0 * k * k) as usize, 0.45, false, &taken, 1.0 + 0.2 * (k - 1.0));
 }
 
@@ -872,6 +1062,39 @@ pub fn prairie_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = gate.lerp(door, 0.25 + 0.5 * j as f32) + (door - gate).perp().normalize_or_zero() * 2.0;
         bollard_light(g, c, q);
     }
+    // [r41-districts] The entrance between two of the ribbon's piers: oak
+    // doors and a leaded transom under a cantilevered stone lintel, low
+    // brick piers with stone caps and planted pots either side, three stone
+    // steps (the way in reads from the street); clay flues on the chimney.
+    let mut d = detail_rng(c);
+    let front = Face::new(main.at(-main.hl, front_b * main.hw), main.at(main.hl, front_b * main.hw), main.across() * front_b);
+    let gl = 2.0 * (main.hl - 0.12);
+    let n = (gl / 5.0).floor().max(1.0) as i32;
+    let sp = (gl - 0.7) / n as f32;
+    let td = if n % 2 == 0 { sp * 0.5 } else { 0.0 };
+    let dw = (sp - 1.6).min(2.0);
+    if dw > 1.1 && c.reach_out(&front) > 1.4 {
+        front.decal(g, f, Wood, td, 1.15, 0.205, dw, 2.3, DARK_TIMBER);
+        front.decal(g, f, Glass, td, 2.45, 0.205, dw, 0.25, pal.glass_dark);
+        front.bx(g, f, Stone, td, 2.74, 0.24, Vec3::new(dw + 1.1, 0.26, 0.48), CREAM_STONE);
+        for k in 0..3 {
+            let h = (3 - k) as f32 * 0.15;
+            front.bx(g, f, Stone, td, h * 0.5, 0.24 + 0.35 * k as f32 + 0.175, Vec3::new(dw + 0.9 - 0.1 * k as f32, h, 0.35), mul(CREAM_STONE, 0.95));
+        }
+        for sg in [-1.0f32, 1.0] {
+            let tp = td + sg * (dw * 0.5 + 0.85);
+            front.bx(g, f, Brick, tp, 0.55, 0.38, Vec3::new(0.7, 1.1, 0.7), mul(ROMAN_BRICK, 0.95));
+            front.bx(g, f, Stone, tp, 1.16, 0.38, Vec3::new(0.86, 0.12, 0.86), CREAM_STONE);
+            let pot = front.at(tp, 0.38);
+            g.lod(Lod::Mid, |g| planter(g, wv(c, pot), 1.22, Planter::Pot { seed: d.random() }, 0.3, [0.5, 0.33, 0.24], pal.foliage));
+        }
+    }
+    g.lod(Lod::Mid, |g| {
+        for k in 0..3 {
+            let q = ch.at(0.0, -1.6 + 1.6 * k as f32);
+            g.part(Concrete).cylinder(wv(c, q), 0.22, 0.18, ch_top + 0.35, ch_top + 1.0, 8, rgba([0.52, 0.32, 0.24]));
+        }
+    });
     woods(g, c, rng, (16.0 * k * k) as usize, 0.2, false, &solids, 1.0);
 }
 
@@ -939,10 +1162,12 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         *b *= rng.random_range(0.75..1.2) * k.min(1.2);
     }
     // The wall facing the street is the thick one with the slots.
-    let thick = (0..4).max_by(|&a, &b| {
-        let o = |i: usize| Face::from_edge(corners[i], corners[(i + 1) % 4]).out.dot(Vec2::NEG_Y);
-        o(a).total_cmp(&o(b))
-    }).unwrap_or(0);
+    let thick = (0..4)
+        .max_by(|&a, &b| {
+            let o = |i: usize| Face::from_edge(corners[i], corners[(i + 1) % 4]).out.dot(Vec2::NEG_Y);
+            o(a).total_cmp(&o(b))
+        })
+        .unwrap_or(0);
     let m = 8usize;
     // The bowed walls stay on the lot.
     let inside = offset_poly(&c.lot_poly, 0.8);
@@ -969,7 +1194,9 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let wall_h = |q: Vec2| 4.4 + 7.4 * lift(q) * k.min(1.25);
     let bottom: Vec<Vec3> = ring.iter().map(|q| w3(c, *q, 0.0)).collect();
     let top: Vec<Vec3> = ring.iter().map(|q| w3(c, *q, wall_h(*q))).collect();
-    g.part(Matte).band(&bottom, &top, rgba(WHITE));
+    // [r41-districts] Sprayed render (gunite) over rubble, not paint: the
+    // white has a grain.
+    g.part(Stucco).band(&bottom, &top, rgba(WHITE));
     // The thick wall's inner face and its top, splayed slots through it.
     let thick_pts: Vec<usize> = (0..ring.len()).filter(|&i| wall_of[i] == thick).collect();
     for &i in &thick_pts {
@@ -999,6 +1226,9 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             seg.decal(g, f, Plaster, t, y, 0.03, sw + 0.6, shh + 0.6, mul(WHITE, 0.62));
             let col = SLOT_GLASS[rng.random_range(0..SLOT_GLASS.len())];
             seg.decal(g, f, Glow, t, y, 0.055, sw, shh, mul(col, 1.3));
+            // [r41-districts] The splay as a real reveal: its returns in
+            // shadow, the head's shadow on the glass (mid).
+            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, t, y, sw, shh, 0.28, (Plaster, mul(WHITE, 0.92))));
         }
     }
     // The other walls: a few small slots, a long one under the roof.
@@ -1014,6 +1244,7 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let y = rng.random_range(1.4..h - 1.0 - shh * 0.5);
             seg.decal(g, f, Plaster, 0.0, y, 0.03, sw + 0.5, shh + 0.5, mul(WHITE, 0.62));
             seg.decal(g, f, Glow, 0.0, y, 0.055, sw, shh, mul(col, 1.2));
+            g.lod(Lod::Mid, |g| seg.deep_reveal(g, c, 0.0, y, sw, shh, 0.24, (Plaster, mul(WHITE, 0.92))));
         }
     }
     // The light under the roof: a warm line in the gap all round.
@@ -1056,20 +1287,28 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             continue;
         }
         let tw = wv(c, tp);
-        g.part(Matte).cylinder_capped(tw, r, r * 0.97, 0.0, h, 20, false, false, rgba(WHITE));
+        g.part(Stucco).cylinder_capped(tw, r, r * 0.97, 0.0, h, 20, false, false, rgba(WHITE));
         // The hood: the crown slants up toward its back.
         let face_ang = f.dir3(-pdir);
         let face2 = Vec2::new(face_ang.x, face_ang.z);
         let ring_lo: Vec<Vec3> = MeshData::ngon(tw, r * 0.97, 20, 0.0, h);
-        let ring_hi: Vec<Vec3> = ring_lo.iter().map(|q| {
-            let d = Vec2::new(q.x - tw.x, q.z - tw.y).normalize_or_zero();
-            Vec3::new(q.x, h + 0.3 + 3.2 * (0.5 - 0.5 * d.dot(face2)), q.z)
-        }).collect();
-        g.part(Matte).band(&ring_lo, &ring_hi, rgba(WHITE));
+        let ring_hi: Vec<Vec3> = ring_lo
+            .iter()
+            .map(|q| {
+                let d = Vec2::new(q.x - tw.x, q.z - tw.y).normalize_or_zero();
+                Vec3::new(q.x, h + 0.3 + 3.2 * (0.5 - 0.5 * d.dot(face2)), q.z)
+            })
+            .collect();
+        g.part(Stucco).band(&ring_lo, &ring_hi, rgba(WHITE));
         // A rounded hood over the slanted crown, leaning to its back.
         let hood = Vec2::new(tw.x - face2.x * r * 0.25, tw.y - face2.y * r * 0.25);
         let top = ring_hi.iter().map(|q| q.y).fold(f32::MIN, f32::max);
-        let prof: Vec<(f32, f32)> = (0..=6).map(|j| { let a = j as f32 / 6.0 * FRAC_PI_2 * 0.92; (r * 0.86 * a.cos(), top - 1.2 + a.sin() * r * 0.9) }).collect();
+        let prof: Vec<(f32, f32)> = (0..=6)
+            .map(|j| {
+                let a = j as f32 / 6.0 * FRAC_PI_2 * 0.92;
+                (r * 0.86 * a.cos(), top - 1.2 + a.sin() * r * 0.9)
+            })
+            .collect();
         g.part(Matte).lathe(hood, &prof, 16, rgba(mul(WHITE, 0.96)));
         // The light falls in through the hood's mouth.
         let mouth = Vec3::new(tw.x + face2.x * (r * 0.98), h - 0.9, tw.y + face2.y * (r * 0.98));
@@ -1125,6 +1364,58 @@ pub fn hill_chapel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let out = (*q - centre).normalize_or_zero();
             lamp_post_in(g, c, *q + out * 4.5, 4.5, pal.street_lamp);
         }
+    }
+    // [r41-districts] What the white collects and what stands round it,
+    // from the pass's own stream: dark rain run down the walls from under
+    // the roof's lip (mid), the board marks of the roof shell's formwork
+    // (mid), a gravel drain round the foot of the walls, a tall concrete
+    // cross by the outdoor altar and the bell frame on the meadow side.
+    let mut d = detail_rng(c);
+    g.lod(Lod::Mid, |g| {
+        for i in 0..ring.len() {
+            let j = (i + 1) % ring.len();
+            let seg = Face::from_edge(ring[i], ring[j]);
+            let h = wall_h(ring[i]).min(wall_h(ring[j]));
+            if seg.len > 0.8 && d.random_bool(0.4) {
+                let len = (h * d.random_range(0.25..0.6)).min(h - 0.4);
+                wash_streak(g, c, &seg, d.random_range(-0.25..0.25) * seg.len, h - 0.02, d.random_range(0.35..0.9), len, RUN_OFF, Stucco, mul(WHITE, 0.58), WHITE, 0.5);
+            }
+        }
+        for frac in [0.28f32, 0.56, 0.82] {
+            let at_f = |o: f32| -> Vec<Vec3> {
+                under
+                    .iter()
+                    .map(|(q, y)| {
+                        let out = (*q - centre).normalize_or_zero();
+                        w3(c, *q + out * 0.012, *y + thick_at(*q) * frac + o)
+                    })
+                    .collect()
+            };
+            g.part(Concrete).band(&at_f(0.0), &at_f(0.05), rgba(mul(BETON_DARK, 0.62)));
+        }
+    });
+    let mut drain: Vec<Vec2> = ring.iter().map(|q| wv(c, *q)).collect();
+    drain.push(drain[0]);
+    g.part(Gravel).ground_strip(&drain, 1.3, 0.04, rgba(mul(pal.gravel, 0.8)));
+    let cross_at = pul - (prow - centre).perp().normalize_or_zero() * 2.2;
+    if fits(c, cross_at, 1.2, 0.3) {
+        let yaw = f.yaw() + pdir.to_angle();
+        g.part(Concrete).boxed(w3(c, cross_at, 3.0), Vec3::new(0.34, 6.0, 0.34), yaw, rgba(BETON));
+        g.part(Concrete).boxed(w3(c, cross_at, 4.6), Vec3::new(0.3, 0.3, 1.9), yaw, rgba(BETON));
+    }
+    if let Some(q) = (0..6).map(|i| centre + Vec2::from_angle(pdir.to_angle() + 2.1 + i as f32 * 0.35) * (half + 4.5)).find(|q| fits(c, *q, 2.2, 0.4)) {
+        let along = (q - centre).perp().normalize_or_zero();
+        let (a, b) = (q - along * 1.6, q + along * 1.6);
+        g.lod(Lod::Mid, |g| {
+            for p in [a, b] {
+                g.part(Metal).beam(w3(c, p, 0.0), w3(c, p, 3.4), 0.12, rgba(mul(pal.steel, 0.55)));
+            }
+            g.part(Metal).beam(w3(c, a, 3.4), w3(c, b, 3.4), 0.12, rgba(mul(pal.steel, 0.55)));
+            for (k, r) in [0.42f32, 0.32, 0.24].into_iter().enumerate() {
+                let p = a.lerp(b, 0.22 + 0.28 * k as f32);
+                g.part(Metal).lathe(wv(c, p), &[(r * 0.45, 3.3), (r * 0.55, 3.3 - r * 0.9), (r, 3.3 - r * 1.8)], 10, rgba([0.38, 0.30, 0.16]));
+            }
+        });
     }
     woods(g, c, rng, (10.0 * k * k) as usize, 0.5, false, &taken, 1.0);
 }
@@ -1325,6 +1616,45 @@ pub fn sky_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let gate = front_door_path(c, door, 0.8);
     walk(g, c, gate, door, 3.0, mul(pal.paving, 1.05));
     let taken = vec![(slab.grown(2.0).poly(), 1.0), (ccw(vec![gate - Vec2::X * 2.0, gate + Vec2::X * 2.0, door + Vec2::X * 2.0, door - Vec2::X * 2.0]), 1.0)];
+    // [r41-districts] Beton brut, and what stands on the roof and at the
+    // door, from the pass's own stream: the board marks of the formwork
+    // across the blank ends, rain run down the ends
+    // from the roof (mid); the lift motor room, a sculpted box with its
+    // louvres (base: the roof's skyline); a canopy over the lobby's door.
+    let mut d = detail_rng(c);
+    g.lod(Lod::Mid, |g| {
+        for face in &ends {
+            let n = ((y_top - ph) / 0.6) as i32;
+            for j in 1..n {
+                let y = ph + j as f32 * 0.6;
+                face.decal(g, f, Concrete, 0.0, y, COURSE, face.len - 0.1, 0.035, mul(BETON, if j % 3 == 0 { 0.74 } else { 0.86 }));
+            }
+            run_off(g, c, &mut d, face, y_top - 0.05, 1.6, 0.6, (y_top - ph) * 0.45, Concrete, BETON, mul(BETON, 0.58));
+        }
+    });
+    let lights_end = -hl * 0.45;
+    let vault_half = vlen * 0.5 + 2.2;
+    let stack_x = (stack_at - slab.c).dot(slab.ax);
+    let vault_x = (vault - slab.c).dot(slab.ax);
+    let spot = (0..12).map(|i| lights_end + 1.8 + (hl * 0.95 - 3.6) * i as f32 / 11.0).find(|x| (x - stack_x).abs() > 2.4 + 2.2 && (x - vault_x).abs() > vault_half && *x < hl * 0.5 - 2.0);
+    if let Some(x) = spot {
+        let hb = (hw - 2.1).min(1.7);
+        if hb > 0.8 {
+            let room = slab.quad(x - 1.7, x + 1.7, -hb, hb);
+            extrude(g, f, Concrete, &room, y_top, y_top + 3.2, mul(BETON, 0.97));
+            let cap = slab.quad(x - 1.9, x + 1.9, -hb - 0.2, hb + 0.2);
+            extrude(g, f, Concrete, &cap, y_top + 3.2, y_top + 3.5, mul(BETON, 1.04));
+            g.lod(Lod::Mid, |g| {
+                let side = Face::new(slab.at(x - 1.7, -hb), slab.at(x + 1.7, -hb), -slab.across());
+                side.decal(g, f, Metal, 0.0, y_top + 1.1, 0.03, 0.9, 2.0, mul(pal.steel, 0.6));
+                louvres(g, f, slab.at(x, hb + 0.03), y_top + 1.9, 2.4, 1.0, 0.1, slab.ax.to_angle(), mul(BETON, 0.6));
+            });
+        }
+    }
+    let lf = c.faces(&lobby).into_iter().max_by(|a, b| a.out.dot(c.front_face(&c.lot_poly).out).total_cmp(&b.out.dot(c.front_face(&c.lot_poly).out)));
+    if let Some(lf) = lf {
+        canopy(g, c, &lf, 0.0, 3.9, (lf.len * 0.5).min(6.0), 2.6, mul(BETON, 0.95));
+    }
     woods(g, c, rng, (18.0 * k * k) as usize, 0.25, false, &taken, 1.2);
     front_lamps(g, c, 4);
 }
@@ -1350,7 +1680,9 @@ pub fn fan_library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let bpoly = block.poly();
     let bh = 8.6 + 1.6 * (k - 1.0).max(0.0);
     extrude(g, f, Stone, &block.grown(0.12).poly(), 0.0, 0.7, GRANITE);
-    band(g, f, Matte, &bpoly, &bpoly, 0.7, bh, WHITE);
+    // [r41-districts] White render (it takes joints, stains and cracks),
+    // not paint.
+    band(g, f, Plaster, &bpoly, &bpoly, 0.7, bh, WHITE);
     ground(g, f, Matte, &bpoly, bh, [0.2, 0.2, 0.21]);
     let cop = block.grown(0.15).poly();
     band(g, f, Metal, &cop, &cop, bh - 0.05, bh + 0.35, COPPER_DARK);
@@ -1379,7 +1711,7 @@ pub fn fan_library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h_at = |q: Vec2| 7.2 - 2.0 * (q.distance(apex) / r1).clamp(0.0, 1.0);
         let b3: Vec<Vec3> = fan.iter().map(|q| w3(c, *q, 0.0)).collect();
         let t3: Vec<Vec3> = fan.iter().map(|q| w3(c, *q, h_at(*q))).collect();
-        g.part(Matte).band(&b3, &t3, rgba(WHITE));
+        g.part(Plaster).band(&b3, &t3, rgba(WHITE));
         let arc: Vec<Vec3> = fan.iter().filter(|q| q.distance(apex) > 0.5).map(|q| w3(c, *q, h_at(*q) + 0.02)).collect();
         fan3(g, Metal, w3(c, apex, 7.22), &arc, false, true, COPPER_DARK);
         // The clerestory along the arc, timber battens below it.
@@ -1469,12 +1801,41 @@ pub fn fan_library(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let e = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
     let st = Plan { c: block.at(e * (blen - 2.0), 0.0) + back * (depth * 0.5 + 1.6), ax: block.ax, hl: 2.0, hw: 1.8 };
     if sits(c, &st.poly(), 0.5) {
-        extrude(g, f, Matte, &st.poly(), 0.0, bh + 3.2, WHITE);
+        extrude(g, f, Plaster, &st.poly(), 0.0, bh + 3.2, WHITE);
         band(g, f, Metal, &st.grown(0.12).poly(), &st.grown(0.12).poly(), bh + 3.0, bh + 3.4, COPPER_DARK);
         let fc = Face::new(st.at(-2.0, -1.8), st.at(2.0, -1.8), -st.across());
         fc.decal(g, f, Glow, 0.0, (bh + 3.0) * 0.5, 0.05, 0.5, bh + 1.0, mul(LAMP, 0.6));
         solids.push((st.grown(1.0).poly(), 1.0));
     }
+    // [r41-districts] The block's roof and its weather, from the pass's own
+    // stream: a row of the round conical skylights over the reading rooms
+    // (base: they make the roof line), copper downpipes at the corners and
+    // green run-off from the copper coping down the white (mid), benches
+    // past either end of the wave (mid).
+    let mut d = detail_rng(c);
+    let nl = ((2.0 * blen - 4.0) / 4.2).floor() as i32;
+    for i in 0..nl.max(0) {
+        let q = block.at(-blen + 2.0 + (i as f32 + 0.5) * (2.0 * blen - 4.0) / nl as f32, 0.0);
+        let qw = wv(c, q);
+        g.part(Plaster).lathe(qw, &[(1.0, bh), (1.0, bh + 0.4), (0.56, bh + 1.45)], 12, rgba(mul(WHITE, 0.96)));
+        g.part(Glass).cap(&MeshData::ngon(qw, 0.56, 12, 0.0, bh + 1.45), Vec3::Y, rgba(pal.glass_dark));
+        g.part(Glow).cap(&MeshData::ngon(qw, 0.4, 12, 0.0, bh + 1.47), Vec3::Y, rgba(mul(LAMP, 0.5)));
+    }
+    g.lod(Lod::Mid, |g| {
+        let copper = mix(COPPER_DARK, COPPER_GREEN, 0.7);
+        for q in block.grown(0.12).poly() {
+            g.part(Metal).cylinder(wv(c, q), 0.07, 0.07, 0.7, bh, 6, rgba(copper));
+        }
+        for face in c.faces(&bpoly) {
+            run_off(g, c, &mut d, &face, bh - 0.06, 1.8, 0.5, (bh - 0.7) * 0.5, Plaster, WHITE, mix(mul(WHITE, 0.7), COPPER_GREEN, 0.4));
+        }
+        for sg in [-1.0f32, 1.0] {
+            let q = front.at(sg * (wave_len * 0.5 + 1.6), 2.0);
+            if fits(c, q, 1.0, 0.2) {
+                bench_world(g, wv(c, q), f.yaw() + front.tangent.to_angle(), pal.wood, pal.steel);
+            }
+        }
+    });
     let gate = front_door_path(c, front.at(0.0, 0.5), 0.6);
     walk(g, c, gate, front.at(0.0, 0.5), 3.2, mul(CREAM_STONE, 0.9));
     woods(g, c, rng, (24.0 * k * k) as usize, 0.2, true, &solids, 1.0);
@@ -1494,6 +1855,10 @@ pub fn culture_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let site = Site::of(c, rng, 2800.0);
     let k = site.k;
     fill_site(g, c, Foliage, 0.03, mul(pal.foliage, 0.72));
+    // [r41-districts] The pass's own stream (copper seams and run-off,
+    // soldier courses, roof plant).
+    let mut dr = detail_rng(c);
+    let copper = mix(COPPER_DARK, COPPER_GREEN, 0.75);
     let Some(p) = best_plan(c, 2.0, 3.2) else { return };
     // The office wing along the street at one end of the site.
     let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
@@ -1520,8 +1885,23 @@ pub fn culture_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for fl in 0..floors {
                     ribbon(g, c, rng, &face, 1.4 + fl as f32 * 3.2, 1.5, 1.2, &[LAMP, LAMP_SOFT], [0.85, 0.84, 0.8]);
                 }
+                // [r41-districts] A soldier course under every ribbon, and
+                // green run-off from the copper coping (mid).
+                g.lod(Lod::Mid, |g| {
+                    for fl in 0..floors {
+                        face.decal(g, f, Brick, 0.0, 1.4 + fl as f32 * 3.2 - 0.45, COURSE, face.len - 0.1, 0.25, mul(RED_BRICK, 0.74));
+                    }
+                    run_off(g, c, &mut dr, &face, wh - 0.06, 2.0, 0.45, wh * 0.4, Brick, RED_BRICK, mix(mul(RED_BRICK, 0.6), COPPER_GREEN, 0.5));
+                });
             }
         }
+        // Plant on its roof: two condensers and a vent (mid).
+        g.lod(Lod::Mid, |g| {
+            for sg in [-1.0f32, 1.0] {
+                chiller(g, c, wing.at(sg * wlen * 0.45, 0.0), wh, 1.6, 1.0, ax.to_angle(), [0.7, 0.72, 0.7]);
+            }
+            vent_stack(g, f, wing.at(0.0, wing.hw * 0.4), wh, 0.3, 1.6, mul(pal.steel, 0.7));
+        });
         solids.push((wing.grown(1.0).poly(), 1.0));
         keep_out.push(wing.grown(0.6).poly());
     }
@@ -1600,6 +1980,17 @@ pub fn culture_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let y = y_of(i + 1);
             band(g, f, Brick, &sector, &sector, 0.0, y, RED_BRICK);
             ground(g, f, Metal, &sector, y, mul(COPPER_DARK, 1.0 + 0.05 * i as f32));
+            // [r41-districts] Standing seams radiating with the fan (mid):
+            // the roof reads as copper sheet.
+            g.lod(Lod::Mid, |g| {
+                let n = 24;
+                for j in 1..n {
+                    let u = Vec2::from_angle(dir.to_angle() - half + 2.0 * half * j as f32 / n as f32);
+                    let (q0, q1) = (w3(c, apex + u * (rad(i) + 0.12), y + 0.03), w3(c, apex + u * (rad(i + 1) - 0.12), y + 0.03));
+                    let sd = f.dir3(u.perp()) * 0.035;
+                    g.part(Metal).quad_facing([q0 - sd, q1 - sd, q1 + sd, q0 + sd], Vec3::Y, rgba(copper));
+                }
+            });
             // The riser above the step before: clerestory glass facing the
             // stage, its light at night.
             if i > 0 {
@@ -1645,12 +2036,21 @@ pub fn culture_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             });
             g.part(Metal).strip_box(wv(c, w[0]), wv(c, w[1]), 0.0, 0.7, ytop, ytop + 0.4, rgba(COPPER_DARK));
+            // [r41-districts] Green run-off from the coping down the brick
+            // between the ribs (mid).
+            g.lod(Lod::Mid, |g| run_off(g, c, &mut dr, &seg, ytop - 0.02, 1.3, 0.5, ytop * 0.45, Brick, RED_BRICK, mix(mul(RED_BRICK, 0.6), COPPER_GREEN, 0.5)));
         }
         // The stage house: a tall brick box at the narrow end.
         let sh = Plan { c: apex + dir * (r0 + 1.4), ax: dir.perp(), hl: (r0 + 1.4) * half.sin() + 2.2, hw: 2.6 };
         if sits(c, &sh.poly(), 0.5) {
             extrude(g, f, Brick, &sh.poly(), 0.0, ytop + 1.6, mul(RED_BRICK, 0.95));
             ground(g, f, Metal, &sh.grown(0.1).poly(), ytop + 1.62, COPPER_DARK);
+            // [r41-districts] The fly tower's smoke hatches, copper boxes on
+            // its roof (the stage house's skyline).
+            for sg in [-1.0f32, 1.0] {
+                let q = sh.at(sg * sh.hl * 0.45, 0.0);
+                g.part(Metal).boxed(w3(c, q, ytop + 1.62 + 0.4), Vec3::new(1.4, 0.8, 1.2), f.yaw() + sh.ax.to_angle(), rgba(copper));
+            }
         }
         solids.push((fan.clone(), 2.0));
         keep_out.push(fan.clone());

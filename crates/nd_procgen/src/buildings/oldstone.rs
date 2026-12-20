@@ -103,11 +103,7 @@ pub(super) fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
 /// A warm window light, or dark glass, by the building's lit chance
 /// (raised by `more` for an inn or a hall).
 pub(super) fn light(c: &Ctx, rng: &mut impl Rng, more: f32) -> Pane {
-    if coin(rng, (c.lit_chance() + more).min(1.0)) {
-        Pane::Lit(mul(pick(rng, &WARM), rng.random_range(0.6..1.0)))
-    } else {
-        Pane::Dark
-    }
+    if coin(rng, (c.lit_chance() + more).min(1.0)) { Pane::Lit(mul(pick(rng, &WARM), rng.random_range(0.6..1.0))) } else { Pane::Dark }
 }
 
 /// A face's identity for the per-window hash: its middle, to the decimetre.
@@ -137,14 +133,20 @@ pub(super) fn window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
     };
     face.decal(g, f, s, t, y, FRAME, w + 0.26, h + 0.26, col);
     face.glaze(g, c, t, y, PANE, w, h, pane);
-    g.lod(Lod::Mid, |g| {
-        super::hk::wall_box(g, c, s, face, t, y - h * 0.5 - 0.17, 0.0, Vec3::new(w + 0.4, 0.12, 0.16), col);
-        if matches!(set, Set::Stone) {
-            face.decal(g, f, Stone, t, y + h * 0.5 + 0.22, HEAD, w + 0.6, 0.3, mul(pt.trim, 0.9));
-        }
-    });
+    // [r41-districts] Set deep in the wall on a sill; a stone window under
+    // a lintel or a hood mould, an oak one under nothing more (the timber frame's own rail
+    // is its head: a hood mould there sank behind the beam and left its
+    // label stops floating at the corners).
+    let (head, wall) = match set {
+        // Hood moulds over the windows of one stone face in three.
+        Set::Stone if face_key(c, face) % 3 == 0 => (Head::Hood(mul(pt.trim, 0.85)), (Stone, pt.stone)),
+        Set::Stone => (Head::Lintel(mul(pt.trim, 0.9)), (Stone, pt.stone)),
+        Set::Oak => (Head::None, (Plaster, pt.render)),
+    };
+    deep_window(g, c, face, t, y, w, h, 0.13, (s, col), Some(col), head);
+    // [r41-districts] Centuries of rain off the sill.
+    sill_streaks(g, c, face, t, y - h * 0.5 - 0.23, w + 0.4, h * 0.6, Some(wall), hash.rotate_left(13) ^ (y * 10.0) as u64);
     g.lod(Lod::Near, |g| {
-        face.reveal(g, c, t, y, w, h, 0.13, 0.107, col);
         let n = if w > 1.0 { 1 + (hash % 2) as i32 } else { 1 };
         for i in 1..=n {
             let bt = t - w * 0.5 + w * i as f32 / (n + 1) as f32;
@@ -178,7 +180,61 @@ pub(super) fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &
             let hh = hash2_salted(key, ((k as u64) << 16) | i as u64, PANE_SALT);
             let pane = light(c, rng, 0.0);
             window(g, c, face, t, y, w, h, pane, pt, set, hh);
+            // Shutters only clear of the doors and gates kept out.
+            let room = !keep.iter().any(|(kt, kw, all)| (*all || k == 0) && (t - kt).abs() < kw + w * 1.2 + 0.5);
+            dress_window(g, c, face, t, y, w, h, if room { step } else { 0.0 }, hh);
         }
+    }
+}
+
+/// [r41-districts] Shutter paints, faded: sage, blue-gray, oxblood, ochre,
+/// gray.
+const SHUTTERS: [[f32; 3]; 5] = [[0.36, 0.44, 0.34], [0.34, 0.40, 0.46], [0.40, 0.14, 0.12], [0.62, 0.48, 0.22], [0.42, 0.42, 0.40]];
+
+/// [r41-districts] What an old town's window has round it, from its hash:
+/// a pair of slatted timber shutters folded back where the bay is wide
+/// enough (mid; one face's shutters share a paint, one in five repainted
+/// or missing one leaf), and on an upper floor now and then a window box of
+/// geraniums on the sill (near).
+#[allow(clippy::too_many_arguments)]
+fn dress_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, step: f32, hh: u64) {
+    let f = &c.frame;
+    let paint_k = (face_key(c, face) >> 5) as usize % SHUTTERS.len();
+    let shuttered = (face_key(c, face) >> 11) % 3 != 0;
+    if shuttered && step - w > w + 0.45 && c.reach_out(face) > -0.3 {
+        let odd = (hh >> 40) % 5 == 0;
+        let paint = mul(SHUTTERS[if odd { (paint_k + 1 + (hh >> 44) as usize % 4) % SHUTTERS.len() } else { paint_k }], 1.0 - 0.35 * c.wear);
+        let lost = odd && (hh >> 48) & 1 == 1;
+        let sw = w * 0.5;
+        g.lod(Lod::Mid, |g| {
+            for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                if lost && i == 0 {
+                    continue;
+                }
+                let st = t + side * (w * 0.5 + 0.16 + sw * 0.5);
+                // Its face 6.4 cm out: off the glazing's and doors' planes.
+                face.bx(g, f, Wood, st, y, 0.049, Vec3::new(sw, h + 0.1, 0.03), paint);
+                g.lod(Lod::Near, |g| {
+                    for k in 1..6 {
+                        face.decal(g, f, Matte, st, y - h * 0.5 + h * k as f32 / 6.0, 0.068, sw - 0.08, 0.025, mul(paint, 0.62));
+                    }
+                });
+            }
+        });
+    }
+    if y > 3.0 && (hh >> 52) % 5 == 0 && c.reach_out(face) > -0.1 {
+        // On the sill (`deep_window`'s, its top 0.12 m under the glass).
+        let ys = y - h * 0.5 - 0.02;
+        g.lod(Lod::Near, |g| {
+            face.bx(g, f, Wood, t, ys, 0.14, Vec3::new(w + 0.1, 0.2, 0.22), mul([0.36, 0.24, 0.16], 1.0 - 0.3 * c.wear));
+            face.bx(g, f, Foliage, t, ys + 0.16, 0.14, Vec3::new(w, 0.14, 0.2), [0.18, 0.34, 0.12]);
+            let n = ((w / 0.18) as i32).max(2);
+            for k in 0..n {
+                let tt = t - w * 0.45 + (k as f32 + 0.5) * w * 0.9 / n as f32;
+                let col = [[0.75, 0.08, 0.08], [0.85, 0.3, 0.45], [0.9, 0.85, 0.8]][((hh >> (k as u64 % 16)) % 3) as usize];
+                face.bx(g, f, Matte, tt, ys + 0.26, 0.14 + 0.06 * ((k % 2) as f32 - 0.5), Vec3::splat(0.08), col);
+            }
+        });
     }
 }
 
@@ -387,10 +443,35 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
     }
     let bm = (b0 + b1) * 0.5;
     let ye = y - rise * eave / half;
+    // [r41-districts] Clay tiles on the red roofs, slates on the gray and
+    // black (it was one flat panel): the covering reads as tiles or slates
+    // from a few blocks off.
+    let cover = roof_cover(col);
+    // [r41-districts] Each slope in strips of its own shade (a re-laid
+    // stretch, tiles of another batch), darker and greener at the eaves
+    // where moss and soot gather, lighter at the ridge: from a few blocks
+    // off an old roof is never one flat colour. Hashed from the roof's
+    // place; the same two triangles a strip as the one quad was a slope.
+    let rk = nd_sim::hash::mix(c.seed ^ ROOF_SALT, ((a0 * 10.0) as i64 as u64) << 32 ^ ((b0 * 10.0) as i64 as u64) << 8 ^ (y * 10.0) as u64);
+    let strips = (((a1 - a0) / 3.2).round() as usize).clamp(1, 6);
+    let moss = mix(col, MOSS, 0.35 + 0.3 * c.wear);
     for s in [-1.0f32, 1.0] {
         let be = bm + s * (half + eave);
         let n = (d(0.0, s) * rise + Vec3::Y * half).normalize();
-        g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, rgba(col));
+        let m = g.part(cover);
+        for k in 0..strips {
+            let (sa, sb) = (a0 + (a1 - a0) * k as f32 / strips as f32, a0 + (a1 - a0) * (k + 1) as f32 / strips as f32);
+            let hk = nd_sim::hash::mix(rk, (k as u64) << 1 | (s > 0.0) as u64);
+            let tone = 0.86 + 0.28 * ((hk & 0xFFFF) as f32 / 65_536.0);
+            let (top, low) = (mul(col, tone * 1.06), mul(moss, tone * 0.9));
+            let first = m.positions.len();
+            m.quad_facing([p(sa, ye, be), p(sb, ye, be), p(sb, y + rise, bm), p(sa, y + rise, bm)], n, rgba(top));
+            let (ya, yb) = (p(sa, ye, be).y, p(sa, y + rise, bm).y);
+            for v in first..m.positions.len() {
+                let t = ((m.positions[v][1] - ya) / (yb - ya).max(0.1)).clamp(0.0, 1.0);
+                m.colors[v] = rgba(mix(low, top, t));
+            }
+        }
         // [r20-arch] Barge boards on render and timber gables (masonry
         // gables keep their own copings and crow steps).
         if !matches!(gable.0, Stone | Brick) {
@@ -408,11 +489,69 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
     g.lod(Lod::Mid, |g| {
         let (am, len) = ((a0 + a1) * 0.5, a1 - a0);
         if along_u {
-            f.bx(g, Panel, am, y + rise + 0.06, bm, Vec3::new(len, 0.16, 0.26), mul(col, 0.8));
+            f.bx(g, cover, am, y + rise + 0.06, bm, Vec3::new(len, 0.16, 0.26), mul(col, 0.8));
         } else {
-            f.bx(g, Panel, bm, y + rise + 0.06, am, Vec3::new(0.26, 0.16, len), mul(col, 0.8));
+            f.bx(g, cover, bm, y + rise + 0.06, am, Vec3::new(0.26, 0.16, len), mul(col, 0.8));
         }
     });
+}
+
+/// [r41-districts] Salt of the roof shades and the limewash, hashed from
+/// a roof's or a range's place (no draw from the stream).
+const ROOF_SALT: u64 = 0x01D5_400F;
+/// [r41-districts] Moss and soot at an old roof's eaves.
+const MOSS: [f32; 3] = [0.18, 0.21, 0.12];
+/// [r41-districts] Limewash over stone: white, cream, ochre, a faded pink
+/// and a pale gray-green.
+const LIMEWASH: [[f32; 3]; 5] = [[0.80, 0.78, 0.72], [0.78, 0.72, 0.56], [0.74, 0.58, 0.36], [0.74, 0.56, 0.50], [0.62, 0.66, 0.58]];
+
+/// [r41-districts] What a roof of colour `col` is covered in: clay tiles
+/// when it is red or brown, slates when gray or black.
+pub(super) fn roof_cover(col: [f32; 3]) -> Surface {
+    if col[0] > col[2] * 1.35 { ClayTile } else { Shingles }
+}
+
+/// [r41-districts] Dormers on the front slope of a range's roof (eaves to
+/// the street, `along_u`): a gabled box standing out of the slope with a
+/// window set deep in its cheek-walled front, every two bays or so, clear
+/// of the spans kept for gates and loading doors. The roof's silhouette
+/// from up the street.
+#[allow(clippy::too_many_arguments)]
+fn dormers(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, bay: f32, pt: &Paint, keep: &[Keep], gable: (Surface, [f32; 3])) {
+    let half = r.d() * 0.5;
+    let f = &c.frame;
+    let bm = r.c().y;
+    let bf = bm - half * 0.62;
+    let yf = y + rise * 0.38;
+    let dh = 1.55;
+    let back = (bf + dh * half / rise).min(bm - 0.3);
+    let span = (bay * 2.0).max(3.2);
+    let n = (((r.w() - 1.6) / span).floor() as i32).clamp(1, 6);
+    let step = (r.w() - 1.6) / n as f32;
+    let (dw, wall) = (1.35, if gable.0 == Plaster { (Plaster, pt.render) } else { (Stone, pt.stone) });
+    for i in 0..n {
+        let u = r.u0 + 0.8 + (i as f32 + 0.5) * step;
+        let t = u - r.c().x;
+        if keep.iter().any(|k| k.face == 0 && k.all && (t - k.t).abs() < k.half + dw) {
+            continue;
+        }
+        let dr = R::new(u - dw * 0.5, u + dw * 0.5, bf, back);
+        block(g, c, wall.0, &dr, yf - 0.6, yf + dh, wall.1);
+        roof(g, c, &R::new(u - dw * 0.5 - 0.12, u + dw * 0.5 + 0.12, bf - 0.15, back + 0.2), yf + dh, 0.75, false, 0.1, pt.roof, wall);
+        let front = dr.front();
+        let (ww, wh) = (dw - 0.55, dh - 0.55);
+        let wy = yf + 0.15 + wh * 0.5;
+        front.decal(g, f, Wood, 0.0, wy, FRAME, ww + 0.16, wh + 0.16, pt.timber);
+        // From a hash (the range's stream runs on as before).
+        let lit = crate::hash::rank01([u, yf, (c.seed % 10_007) as f32]) < c.lit_chance();
+        let pane = if lit { Pane::Lit(mul(WARM[(u * 7.0) as usize % WARM.len()], 0.8)) } else { Pane::Dark };
+        front.glaze(g, c, 0.0, wy, PANE, ww, wh, pane);
+        deep_window(g, c, &front, 0.0, wy, ww, wh, 0.07, (Wood, pt.timber), None, Head::None);
+        g.lod(Lod::Near, |g| {
+            front.decal(g, f, Wood, 0.0, wy, BAR, 0.05, wh, pt.timber);
+            front.decal(g, f, Wood, 0.0, wy + wh * 0.15, BAR + 0.002, ww, 0.05, pt.timber);
+        });
+    }
 }
 
 /// Crow steps up the two raking edges of a gable on `face`: the wall `y`
@@ -435,6 +574,10 @@ pub(super) fn crow_steps(g: &mut Geometry, c: &Ctx, face: &Face, y: f32, rise: f
 /// A stone chimney stack at lot-local `p` from `y` to `top`, with pots.
 pub(super) fn chimney(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, top: f32, w: f32, pt: &Paint) {
     let f = &c.frame;
+    // [r41-districts] Each stack its own height, by a hash of its place:
+    // rebuilt taller to draw better.
+    let ch = nd_sim::hash::mix(c.seed ^ ROOF_SALT ^ 0xC4, ((p.x * 10.0) as i64 as u64) << 32 ^ (p.y * 10.0) as i64 as u64);
+    let top = top + 0.05 + 1.25 * ((ch & 0xFFFF) as f32 / 65_536.0);
     f.bx(g, Stone, p.x, (y + top) * 0.5, p.y, Vec3::new(w, top - y, 0.8), mul(pt.stone, 0.92));
     f.bx(g, Stone, p.x, top + 0.1, p.y, Vec3::new(w + 0.18, 0.2, 0.98), pt.trim);
     g.lod(Lod::Mid, |g| {
@@ -563,6 +706,13 @@ pub(super) fn range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, rg: &Range, p
         if rg.jetty > 0.0 {
             upper.front().bx(g, f, Wood, 0.0, fh + 0.1, 0.07, Vec3::new(upper.w() + 0.06, 0.26, 0.14), pt.timber);
         }
+    } else if limewashed(c, &r) {
+        // [r41-districts] Limewashed over the stone (about a range in four):
+        // white, cream, ochre or a faded pink, the quoins and surrounds left
+        // bare. Old town streets read house by house from a few blocks off.
+        // (In Stone: the wash over the stone's texture, and the trim's
+        // stone parts keep out of its plane.)
+        block(g, c, Stone, &r, 0.0, h, limewash(c, &r));
     } else {
         block(g, c, Stone, &r, 0.0, h, pt.stone);
     }
@@ -579,8 +729,10 @@ pub(super) fn range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, rg: &Range, p
             face.bx(g, f, Stone, 0.0, 0.25, 0.02, Vec3::new(face.len, 0.5, 0.08), pt.dark);
             let kp: Vec<(f32, f32, bool)> = keep.iter().filter(|k| k.face == i).map(|k| (k.t, k.half, k.all)).collect();
             let ka: Vec<(f32, f32, bool)> = kp.iter().copied().filter(|k| k.2).collect();
-            window_rows(g, c, rng, face, 0.0, 1, fh, rg.bay, 0.42, 0.48, pt, Set::Stone, &kp);
-            window_rows(g, c, rng, &up_face, fh, rg.floors - 1, fh, rg.bay, 0.42, 0.5, pt, set, &ka);
+            // On limewash the sills' streaks run down the wash.
+            let wp = if !timber && limewashed(c, &r) { Paint { stone: limewash(c, &r), ..*pt } } else { *pt };
+            window_rows(g, c, rng, face, 0.0, 1, fh, rg.bay, 0.42, 0.48, &wp, Set::Stone, &kp);
+            window_rows(g, c, rng, &up_face, fh, rg.floors - 1, fh, rg.bay, 0.42, 0.5, &wp, set, &ka);
         }
         if timber {
             for k in 1..rg.floors {
@@ -607,9 +759,43 @@ pub(super) fn range(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, rg: &Range, p
             }
         }
     });
-    let gable = if timber { (Plaster, pt.render) } else { (Stone, pt.stone) };
+    let gable = if timber {
+        (Plaster, pt.render)
+    } else if limewashed(c, &r) {
+        (Stone, limewash(c, &r))
+    } else {
+        (Stone, pt.stone)
+    };
     roof(g, c, &upper, h, rg.rise, rg.along_u, rg.eave, pt.roof, gable);
+    // [r41-districts] Dormers in the front slope of about two ranges in three.
+    if range_dormers(c, rg) {
+        dormers(g, c, &upper, h, rg.rise, rg.bay, pt, keep, gable);
+    }
     h
+}
+
+/// [r41-districts] A range's look hash, from its place.
+fn range_hash(c: &Ctx, r: &R) -> u64 {
+    nd_sim::hash::mix(c.seed ^ ROOF_SALT ^ 0x11E, ((r.u0 * 10.0) as i64 as u64) << 32 ^ ((r.v0 * 10.0) as i64 as u64))
+}
+
+/// [r41-districts] Whether a stone range is limewashed: about one in four.
+fn limewashed(c: &Ctx, r: &R) -> bool {
+    range_hash(c, r) % 4 == 0
+}
+
+/// [r41-districts] A limewashed range's colour, gone gray with wear.
+fn limewash(c: &Ctx, r: &R) -> [f32; 3] {
+    let h = range_hash(c, r);
+    mul(mix(LIMEWASH[(h >> 8) as usize % LIMEWASH.len()], [0.5, 0.5, 0.47], 0.3 * c.wear), 0.97 - 0.12 * c.wear)
+}
+
+/// [r41-districts] Whether [`range`] puts its dormers in the front slope of
+/// `rg`: about two ranges in three, where the roof is steep and big enough.
+/// The one test, so a caller with its own dormer never stacks a second.
+pub(super) fn range_dormers(c: &Ctx, rg: &Range) -> bool {
+    let half = rg.r.d() * 0.5 + rg.jetty * 0.5;
+    rg.along_u && rg.rise >= 4.0 && rg.r.w() >= 4.5 && half >= 2.5 && face_key(c, &rg.r.front()) % 3 != 0
 }
 
 /// A steep pitch for a range `span` across: about fifty degrees.
@@ -671,7 +857,8 @@ pub fn stone_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = range(g, c, rng, &rg, &pt, &[Keep::door(dt, 0.6)]);
         door(g, c, &front, dt, 1.0, 2.2, &pt, light(c, rng, 0.0));
         wall_lantern(g, c, &front, dt + side * -1.0, 2.5);
-        // A dormer on the front slope.
+        // A dormer on the front slope, where range() put none (its light
+        // is drawn either way, so the houses after it stay as they were).
         if coin(rng, 0.55) && hw > 5.0 {
             let half = hr.d() * 0.5 + jetty * 0.5;
             let v0 = hr.v0 - jetty + 0.5;
@@ -679,10 +866,13 @@ pub fn stone_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let back = v0 + dh * half / rise + 0.4;
             let dr = R::new(hr.c().x - 0.9, hr.c().x + 0.9, v0, back.min(hr.c().y));
             if dr.d() > 0.6 {
-                let col = if timber { pt.render } else { pt.stone };
-                block(g, c, if timber { Plaster } else { Stone }, &dr, h - 0.2, h + dh, col);
-                roof(g, c, &dr, h + dh, 0.7, false, 0.1, pt.roof, (if timber { Plaster } else { Stone }, col));
-                window(g, c, &dr.front(), 0.0, h + dh * 0.5, 0.9, dh * 0.55, light(c, rng, 0.0), &pt, Set::Oak, i as u64);
+                let lit = light(c, rng, 0.0);
+                if !range_dormers(c, &rg) {
+                    let col = if timber { pt.render } else { pt.stone };
+                    block(g, c, if timber { Plaster } else { Stone }, &dr, h - 0.2, h + dh, col);
+                    roof(g, c, &dr, h + dh, 0.7, false, 0.1, pt.roof, (if timber { Plaster } else { Stone }, col));
+                    window(g, c, &dr.front(), 0.0, h + dh * 0.5, 0.9, dh * 0.55, lit, &pt, Set::Oak, i as u64);
+                }
             }
         }
         // The chimney at the outer gable.
@@ -840,11 +1030,7 @@ pub fn courtyard_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = R::new(site.u0, site.u1, site.v0, site.v0 + rd);
     let back_ok = site.d() > 2.0 * rd + 5.0;
     let wing_v1 = if back_ok { site.v1 - rd } else { (site.v0 + rd + 9.0).min(site.v1) };
-    let ranges = [
-        (front, true),
-        (R::new(site.u0, site.u0 + rd, front.v1, wing_v1), false),
-        (R::new(site.u1 - rd, site.u1, front.v1, wing_v1), false),
-    ];
+    let ranges = [(front, true), (R::new(site.u0, site.u0 + rd, front.v1, wing_v1), false), (R::new(site.u1 - rd, site.u1, front.v1, wing_v1), false)];
     let gw = 3.2f32.min(front.w() * 0.25);
     let gt = if coin(rng, 0.5) { 0.0 } else { -front.w() * 0.25 };
     let mut eaves = 0.0f32;
@@ -855,7 +1041,18 @@ pub fn courtyard_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let span = if *along_u { r.d() } else { r.w() };
         // A wing's ends butt on the front and back ranges: no windows there.
         let blank = if k == 0 { [false; 4] } else { [true, false, back_ok, false] };
-        let rg = Range { r: *r, floors, fh, timber: timber && k == 0 || timber && coin(rng, 0.5), jetty: 0.0, along_u: *along_u, rise: steep(span), eave: if *along_u { 0.3 } else { 0.0 }, bay: 2.6, blank };
+        let rg = Range {
+            r: *r,
+            floors,
+            fh,
+            timber: timber && k == 0 || timber && coin(rng, 0.5),
+            jetty: 0.0,
+            along_u: *along_u,
+            rise: steep(span),
+            eave: if *along_u { 0.3 } else { 0.0 },
+            bay: 2.6,
+            blank,
+        };
         let keep: &[Keep] = if k == 0 { &[Keep { face: 0, t: gt, half: gw * 0.5 + 0.5, all: true }, Keep { face: 2, t: -gt, half: gw * 0.5 + 0.5, all: true }] } else { &[] };
         eaves = eaves.max(range(g, c, rng, &rg, &pt, keep));
     }
@@ -1426,7 +1623,8 @@ pub fn stone_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for s in [-1.0f32, 1.0] {
             let u0 = if s < 0.0 { hall.u0 } else { hall.u1 - ww };
             if let Some(wr) = fit(c, R::new(u0, u0 + ww, hall.v0 - wl, hall.v0), 4.0) {
-                let wrg = Range { r: wr, floors: (floors - 1).max(2), fh, timber: false, jetty: 0.0, along_u: false, rise: steep(ww).min(5.0), eave: 0.0, bay: 2.8, blank: [false, false, true, false] };
+                let wrg =
+                    Range { r: wr, floors: (floors - 1).max(2), fh, timber: false, jetty: 0.0, along_u: false, rise: steep(ww).min(5.0), eave: 0.0, bay: 2.8, blank: [false, false, true, false] };
                 let wh = range(g, c, rng, &wrg, &pt, &[]);
                 crow_steps(g, c, &wr.front(), wh, wrg.rise, 3, &pt);
                 chimney(g, c, Vec2::new(wr.c().x, wr.v0 + 1.0), wh + wrg.rise - 1.6, wh + wrg.rise + 0.6, 1.0, &pt);

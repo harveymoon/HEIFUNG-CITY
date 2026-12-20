@@ -62,13 +62,17 @@ pub(super) struct Wall {
     pub top: f32,
     pub col: [f32; 3],
     pub surface: Surface,
+    /// [r41-districts] The quad is a rectangle (its top corner stands over
+    /// an end of the bottom edge), not a gable's triangle: what is drawn
+    /// up to `top` along the whole wall stays on it.
+    pub rect: bool,
 }
 
 impl Wall {
     fn len(&self) -> f32 {
         self.a.distance(self.b)
     }
-    fn tangent(&self) -> Vec2 {
+    pub(super) fn tangent(&self) -> Vec2 {
         (self.b - self.a).normalize_or_zero()
     }
 }
@@ -93,12 +97,33 @@ fn v3(p: [f32; 3]) -> Vec3 {
 /// Every vertical wall quad's bottom edge in the base mesh's wall
 /// surfaces: the triangle of the quad that holds both bottom corners.
 fn walls(g: &Geometry) -> Vec<Wall> {
+    walls_min(g, MIN_WALL)
+}
+
+/// [r41-districts] The walls at least `min_h` tall, gables and all (the
+/// wall finish takes the rectangles of sheds and shacks too, from 1.5 m).
+pub(super) fn walls_min(g: &Geometry, min_h: f32) -> Vec<Wall> {
     let mut out = Vec::new();
     for s in Surface::ALL {
         if wall_kind(s).is_none() {
             continue;
         }
         let m = g.get(s);
+        // The edges of the mesh (corners to 2 cm), to tell a rectangle (an
+        // edge along its top) from a gable or a sawtooth's sloped end (whose
+        // next tooth's high corner may stand over its low end).
+        let key = |p: Vec3| ((p.x * 50.0).round() as i32, (p.y * 50.0).round() as i32, (p.z * 50.0).round() as i32);
+        let mut edges: std::collections::HashSet<((i32, i32, i32), (i32, i32, i32))> = std::collections::HashSet::new();
+        for t in m.indices.chunks_exact(3) {
+            let q = [v3(m.positions[t[0] as usize]), v3(m.positions[t[1] as usize]), v3(m.positions[t[2] as usize])].map(key);
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                edges.insert(if q[i] < q[j] { (q[i], q[j]) } else { (q[j], q[i]) });
+            }
+        }
+        let edge = |a: Vec3, b: Vec3| {
+            let (ka, kb) = (key(a), key(b));
+            edges.contains(&if ka < kb { (ka, kb) } else { (kb, ka) })
+        };
         for tri in m.indices.chunks_exact(3) {
             let p = [v3(m.positions[tri[0] as usize]), v3(m.positions[tri[1] as usize]), v3(m.positions[tri[2] as usize])];
             let n = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -114,13 +139,18 @@ fn walls(g: &Geometry) -> Vec<Wall> {
             }
             let hi = 3 - low[0] - low[1];
             let top = p[hi].y;
-            if top - ymin < MIN_WALL {
+            if top - ymin < min_h {
                 continue;
             }
             let (a, b) = (Vec2::new(p[low[0]].x, p[low[0]].z), Vec2::new(p[low[1]].x, p[low[1]].z));
             if a.distance(b) < 0.8 {
                 continue;
             }
+            let apex = Vec2::new(p[hi].x, p[hi].z);
+            // A rectangle: the apex over one end and a corner as high over
+            // the other.
+            let (pa, pb) = (p[low[0]], p[low[1]]);
+            let rect = (apex.distance(a) < 0.05 && edge(p[hi], Vec3::new(pb.x, top, pb.z))) || (apex.distance(b) < 0.05 && edge(p[hi], Vec3::new(pa.x, top, pa.z)));
             // Facing: the winding (the side drawn, as back faces are
             // culled); a footprint wound either way is drawn outward.
             let o = Vec2::new(n.x, n.z).normalize_or_zero();
@@ -131,7 +161,7 @@ fn walls(g: &Geometry) -> Vec<Wall> {
             // The quad's top over this edge: its highest corner (the other
             // triangle holds the rest at the same height for a box face).
             let c = m.colors[tri[0] as usize];
-            out.push(Wall { a, b, out: o, y: ymin, top, col: [c[0], c[1], c[2]], surface: s });
+            out.push(Wall { a, b, out: o, y: ymin, top, col: [c[0], c[1], c[2]], surface: s, rect });
         }
     }
     out
@@ -242,6 +272,11 @@ pub fn dress(g: &mut Geometry, c: &Ctx, style: super::Style) {
     // front of them.
     let flanks = super::flank::blank(g, &walls);
     super::flank::dress(g, &flanks, c.seed);
+    // [r41-districts] Every wall's own finish, for the styles that wear it.
+    if style.finished_walls() {
+        let all = walls_min(g, 1.5);
+        super::flank::finish(g, &all, &flanks, c.seed, c.wear, c.fh());
+    }
     // [PD7] Gear on bare tower roofs.
     super::rooftop::dress(g, c, style, &walls);
     // [r21-detail] Downpipes from the gutters, down the walls under them.

@@ -1,5 +1,5 @@
 //! A building site. Drawn in place of the finished style while the sim's
-//! `Construction` is in progress: hoarding round the lot with a gate, a
+//! `Construction` is in progress: hoarding around the lot with a gate, a
 //! concrete raft, the footprint rising floor by floor in bare concrete with
 //! scaffolding climbing beside it, a tower crane on the taller jobs, and the
 //! clutter of pallets, a site cabin, a mixer truck and the crew.
@@ -24,7 +24,7 @@ fn sub(c: &Ctx, salt: u64) -> nd_sim::SimRng {
 }
 
 /// Draw the site at `progress` in `0..1`. [r14-builders] With its builder's vehicles by the gate: the
-/// van in the builder's colours (`builder.0`), and for a firm in town
+/// van in the builder's colors (`builder.0`), and for a firm in town
 /// (`builder.1`) its own lorry with a load on the back.
 pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, builder: Option<([f32; 3], bool)>) {
     construction_site_of(g, c, rng, progress, None, builder);
@@ -152,7 +152,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         f.bx(g, Matte, loo.x, 1.15, loo.y, Vec3::new(1.1, 2.3, 1.1), [0.12, 0.30, 0.55]);
     }
     // [r14-builders] The builder's van parked inside the gate in its
-    // colours, and a firm in town's own lorry with a load on the back.
+    // colors, and a firm in town's own truck with a load on the back.
     if let Some((paint, local)) = builder.filter(|_| progress < 0.99 && !water) {
         let yaw = front.yaw();
         let along = front.tangent;
@@ -474,8 +474,8 @@ fn scaffolding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], top
 }
 
 /// [fix/buildings-ui] A demolition's siding: debris netting hung on a
-/// light scaffold (standards every few metres, a ledger every three lifts)
-/// round the footprint up to `top`, a side left open where the machine
+/// light scaffold (standards every few meters, a ledger every three lifts)
+/// around the footprint up to `top`, a side left open where the machine
 /// works (`open`, its index in `c.faces(poly)`) and any side whose scaffold
 /// would stand outside the fence. Far lighter than a building site's
 /// scaffold: a tall tower coming down is mostly sheeting.
@@ -512,8 +512,8 @@ fn siding(g: &mut Geometry, c: &Ctx, poly: &[Vec2], top: f32, steel: [f32; 3], o
 /// middle 5 cm proud of its edges, its rows bellying out between the tie
 /// rows every two lifts), and here and there a drop is torn or rolled up a
 /// row or two short of the top, showing the frame behind. The top lift is
-/// left open. Was one flat sheet of a single colour the height of the
-/// building (photographer's "flat single-colour sheets"). The picks are
+/// left open. Was one flat sheet of a single color the height of the
+/// building (photographer's "flat single-color sheets"). The picks are
 /// hashes of the site and the drop: no draws from the site's random stream.
 #[allow(clippy::too_many_arguments)]
 fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y1: f32, bay: f32, col: [f32; 3]) {
@@ -567,7 +567,7 @@ const CRANE_PAINTS: [[f32; 3]; 4] = [[0.95, 0.36, 0.05], [0.72, 0.07, 0.05], [0.
 /// Share of cranes carrying an LED billboard on the counter-jib.
 const CRANE_BILLBOARD_CHANCE: f64 = 0.45;
 /// Ad looks for the counter-jib billboards: background, lettering, logo.
-/// Glow colours, so above 1 for the bright parts.
+/// Glow colors, so above 1 for the bright parts.
 const CRANE_ADS: [([f32; 3], [f32; 3], [f32; 3]); 5] = [
     ([1.6, 0.10, 0.85], [2.2, 2.2, 2.2], [0.2, 1.6, 2.0]),
     ([0.10, 1.10, 1.70], [0.05, 0.05, 0.12], [2.2, 1.5, 0.2]),
@@ -636,7 +636,7 @@ pub fn crane_slew(seed: u64, work_minutes: u64) -> f32 {
 
 /// An LED billboard standing on the counter-jib by the ballast, lit on
 /// both faces: a bright ad (background, two lines of lettering and a logo)
-/// in a dark frame. `centre` and `along` are world (along the counter-jib).
+/// in a dark frame. `center` and `along` are world (along the counter-jib).
 fn crane_billboard(g: &mut Geometry, rng: &mut impl Rng, centre: Vec3, along: Vec3, w: f32, h: f32) {
     let across = Vec3::new(-along.z, 0.0, along.x);
     let (bg, ink, logo) = CRANE_ADS[rng.random_range(0..CRANE_ADS.len())];
@@ -666,15 +666,15 @@ fn crane_billboard(g: &mut Geometry, rng: &mut impl Rng, centre: Vec3, along: Ve
 /// [r25-quickfix] PT31-19: the standard tower crane models' jib lengths
 /// (m). A crane is hired in one of these and erected whole: its jib is
 /// never cut down to fit the lot (it slews over the street and lower
-/// neighbours, as real ones do). A tight site got a 3 m toy jib before.
+/// neighbors, as real ones do). A tight site got a 3 m toy jib before.
 pub const CRANE_JIBS: [f32; 3] = [30.0, 40.0, 50.0];
 /// [r25-quickfix] How far past the site's edge a tower crane's jib may
 /// swing (about the longest jib from a mast by the footprint): the
-/// neighbours within it set how high the jib must stand
+/// neighbors within it set how high the jib must stand
 /// ([`Ctx::crane_clear`]).
 pub const CRANE_SWEEP: f32 = 45.0;
 /// [r25-quickfix] Highest a tower crane's slewing ring is raised over the
-/// building's own top to clear a neighbour (m).
+/// building's own top to clear a neighbor (m).
 pub const CRANE_CLEAR_OVER: f32 = 30.0;
 /// [r25-quickfix] Below this height (m) a job with no room for a tower
 /// crane beside it, or one too small to need its reach, gets a mobile
@@ -697,7 +697,7 @@ pub fn crane_jib(need: f32, height: f32) -> f32 {
 /// tied to the frame once it is taller than it may stand free.
 /// [r25-quickfix] PT31-19: one of the standard models ([`crane_jib`]),
 /// its jib whole and its counter-jib in proportion, the jib raised over
-/// the tallest neighbour in its sweep. Returns false (and draws nothing)
+/// the tallest neighbor in its sweep. Returns false (and draws nothing)
 /// for a low job with no room beside it or too small to need a tower
 /// crane's reach: the caller brings a mobile crane instead.
 fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, height: f32) -> bool {
@@ -740,10 +740,10 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     };
     let jib_len = if c.animated_cranes { crane_jib(far, height) } else { reach(dir, far.min(40.0), 3.0) };
     // The jib clears whatever it may swing over: the building as built
-    // and the tallest neighbour in its sweep (a crane is erected above
+    // and the tallest neighbor in its sweep (a crane is erected above
     // the roofs round it).
     let mast_h = (built + 14.0).min(height + 16.0).max(18.0);
-    // A neighbour far above the job (a tower next to a mid-rise) is not
+    // A neighbor far above the job (a tower next to a mid-rise) is not
     // cleared: no crane is put up twice the building's height; one there
     // works with its slewing limited, as real ones by a tower do.
     let clear = if c.crane_clear > 0.0 && c.crane_clear + 3.0 <= height + CRANE_CLEAR_OVER { c.crane_clear + 3.0 } else { 0.0 };
@@ -849,7 +849,7 @@ fn site_cabin(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32) 
     f.bx_yaw(g, Glow, door.x, 2.5, door.y, Vec3::new(0.3, 0.1, 0.1), c.palette.street_lamp, yaw);
 }
 
-/// [r14-builders] A builder's van in its colours: a white stripe, a roof
+/// [r14-builders] A builder's van in its colors: a white stripe, a roof
 /// rack with a ladder.
 pub(super) fn builder_van(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, paint: [f32; 3]) {
     let f = &c.frame;
@@ -861,7 +861,7 @@ pub(super) fn builder_van(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2
     f.bx_yaw(g, Metal, l.x, 2.52, l.y, Vec3::new(3.2, 0.08, 0.45), [0.75, 0.75, 0.7], yaw);
 }
 
-/// [r14-builders] A builder's own flatbed lorry in its colours, with a
+/// [r14-builders] A builder's own flatbed truck in its colors, with a
 /// headboard, pallets of blocks and bricks and a steel bundle on the deck.
 pub(super) fn builder_lorry(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, paint: [f32; 3]) {
     let f = &c.frame;
@@ -1193,7 +1193,7 @@ const HIGH_REACH: f32 = 26.0;
 /// a tower crane for tall jobs), rubble heaps, a dump truck being loaded
 /// and the crew. After the structure is down the heaps are cleared until
 /// bare earth is left.
-/// A site's perimeter: plywood hoarding round the lot with a gate on the
+/// A site's perimeter: plywood hoarding around the lot with a gate on the
 /// street side, a sign board on it and floodlights on two corners. The
 /// street face, for what stands by the gate.
 fn site_perimeter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) -> Face {

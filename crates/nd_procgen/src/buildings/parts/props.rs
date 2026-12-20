@@ -105,9 +105,17 @@ pub fn ladder(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y0: f32, y1: f32, 
 }
 
 pub fn pool(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, w: f32, d: f32) {
+    pool_at(g, c, cu, cv, w, d, 0.0);
+}
+
+/// [r41-homes] [`pool`] standing on a deck or roof `y` up (a roof terrace's
+/// pool): its paved surround and the lit water. The surround reaches
+/// `(w + 1.6) / 2` and `(d + 1.6) / 2` from (`cu`, `cv`).
+#[allow(clippy::too_many_arguments)]
+pub fn pool_at(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, w: f32, d: f32, y: f32) {
     let f = &c.frame;
-    f.bx(g, Paving, cu, 0.12, cv, Vec3::new(w + 1.6, 0.24, d + 1.6), mul(c.palette.paving, 1.2));
-    f.bx(g, Glow, cu, 0.2, cv, Vec3::new(w, 0.1, d), mul(c.palette.water, 0.7));
+    f.bx(g, Paving, cu, y + 0.12, cv, Vec3::new(w + 1.6, 0.24, d + 1.6), mul(c.palette.paving, 1.2));
+    f.bx(g, Glow, cu, y + 0.2, cv, Vec3::new(w, 0.1, d), mul(c.palette.water, 0.7));
 }
 
 /// Concrete jersey barrier in front of a face.

@@ -143,3 +143,95 @@ fn detail_layers_follow_the_base() {
     // A low tier tower is drawn weathered: its detail too.
     assert!(g.detail_iter(Lod::Near).all(|(s, _)| s.worn().is_none()), "unweathered surface left in the near layer");
 }
+
+/// Every vertex of a geometry, base and detail layers, as (lot-local
+/// point, height).
+fn all_points(g: &Geometry, f: &Frame) -> Vec<(Vec2, f32)> {
+    let layers = std::iter::once(g.parts.as_slice()).chain(g.detail.iter().map(|l| l.as_slice()));
+    layers.flat_map(|l| l.iter()).flat_map(|m| m.positions.iter()).map(|p| (f.to_local(Vec2::new(p[0], p[2])), p[1])).collect()
+}
+
+/// Strictly inside an axis-aligned box `(lo, hi)`, `e` in from its sides.
+fn inside_box(p: Vec2, lo: Vec2, hi: Vec2, e: f32) -> bool {
+    p.x > lo.x + e && p.x < hi.x - e && p.y > lo.y + e && p.y < hi.y - e
+}
+
+/// [r41-districts] (fix) The signs and the bamboo scaffolds hang out over
+/// the street, never across a gap inside the lot: two blocks either side
+/// of a 2.6-3.4 m alley (as `AlleyWalkups` and the walled blocks draw them)
+/// and a block 1.5 m behind one of them (room for its cages and AC units), every face dressed by
+/// `flat_windows_on` (the district styles' dressing) on a worn, cheap block (the most signs and scaffolds):
+/// no vertex of one cell's dressing enters another cell. And the street
+/// fronts do get signs reaching out and, now and then, a scaffold.
+#[test]
+fn street_signs_and_scaffolds_never_reach_into_another_cell() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lots = test_lots(LandUse::Residential);
+    let lot = &lots[0];
+    let finish = Finish { rules: rules.for_land_use(LandUse::Residential), style: rules.style(Tier::Low), palette: &pal };
+    let (mut signs, mut scaffolds) = (0, 0);
+    for seed in 0..48u64 {
+        let c = Ctx::new(lot, Style::WalledCity, LandUse::Residential, 8, Tier::Low, 0.0, seed, Finish { ..finish }, &Extras::default());
+        let (lo, hi) = parts::bounds(&c.poly);
+        assert!(hi.x - lo.x > 16.0 && hi.y - lo.y > 21.0, "the test lot is too small");
+        let aw = 2.6 + 0.8 * (seed % 5) as f32 / 4.0;
+        let mid = (lo.x + hi.x) * 0.5;
+        let boxes = [
+            (Vec2::new(lo.x, lo.y), Vec2::new(mid - aw * 0.5, lo.y + 12.0)),
+            (Vec2::new(mid + aw * 0.5, lo.y), Vec2::new(hi.x, lo.y + 12.0)),
+            (Vec2::new(lo.x, lo.y + 13.5), Vec2::new(mid - aw * 0.5, lo.y + 21.0)),
+        ];
+        let fh = 3.0;
+        for (i, (blo, bhi)) in boxes.iter().enumerate() {
+            let cell = parts::rect((blo.x + bhi.x) * 0.5, (blo.y + bhi.y) * 0.5, (bhi.x - blo.x) * 0.5, (bhi.y - blo.y) * 0.5);
+            for face in c.faces(&cell) {
+                let mut g = Geometry::default();
+                let mut rng = nd_sim::rng_for(seed, i as u64);
+                hk::flat_windows_on(&mut g, &c, &mut rng, &face, fh, 7, fh, 1.7, 0.4, 0.3, hk::FlatDress { more_ac: 0.3, ledge_below: false, deep: true }, None);
+                for (p, y) in all_points(&g, &c.frame) {
+                    for (j, (olo, ohi)) in boxes.iter().enumerate() {
+                        assert!(j == i || y > 8.0 * fh || !inside_box(p, *olo, *ohi, 0.02), "seed {seed}: cell {i}'s face {:?} dressing reaches into cell {j} at {p} (y {y:.1})", face.out);
+                    }
+                }
+                if hk::street_front(&c, &face) {
+                    signs += all_points(&g, &c.frame).iter().filter(|(p, _)| (*p - face.a).dot(face.out) > 1.5).count().min(1);
+                    scaffolds += g.detail_iter(Lod::Near).filter(|(s, _)| *s == Surface::Wood).count();
+                }
+            }
+        }
+    }
+    assert!(signs > 10, "only {signs} street fronts with signs");
+    assert!(scaffolds > 0, "no scaffold on any street front");
+}
+
+/// [r41-districts] (fix) A roof hut and tank go where nothing stands yet:
+/// a stair hut drawn on a roof first is never built into.
+#[test]
+fn roof_huts_keep_clear_of_what_stands_on_the_roof() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lots = test_lots(LandUse::Residential);
+    let finish = Finish { rules: rules.for_land_use(LandUse::Residential), style: rules.style(Tier::Low), palette: &pal };
+    let mut huts = 0;
+    for seed in 0..40u64 {
+        let c = Ctx::new(&lots[0], Style::WalledCity, LandUse::Residential, 8, Tier::Low, 0.2, seed, Finish { ..finish }, &Extras::default());
+        let (lo, _) = parts::bounds(&c.poly);
+        let roof = parts::rect(lo.x + 7.0, lo.y + 7.0, 6.0, 6.0);
+        let y = 20.0;
+        // The stair hut: 3 m square, somewhere on the roof.
+        let at = Vec2::new(lo.x + 4.0 + (seed % 7) as f32, lo.y + 4.0 + (seed % 5) as f32 * 1.4);
+        let mut g = Geometry::default();
+        c.frame.bx(&mut g, Surface::Concrete, at.x, y + 1.3, at.y, Vec3::new(3.0, 2.6, 3.0), [0.5; 3]);
+        let before = all_points(&g, &c.frame).len();
+        hk::roof_huts(&mut g, &c, &roof, y);
+        let pts = all_points(&g, &c.frame);
+        huts += (pts.len() > before) as i32;
+        let (slo, shi) = (at - Vec2::splat(1.5), at + Vec2::splat(1.5));
+        let cut = |p: &Vec2, h: &f32| *h > y + 0.05 && *h < y + 2.55 && inside_box(*p, slo, shi, 0.01);
+        // The stair hut's own corners are not in it (strictly); anything
+        // else in it is the new hut's or tank's.
+        assert!(!pts.iter().any(|(p, h)| cut(p, h)), "seed {seed}: a hut or tank built into the stair hut");
+    }
+    assert!(huts > 10, "only {huts} roofs got a hut or tank");
+}

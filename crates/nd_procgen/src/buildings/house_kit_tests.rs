@@ -293,3 +293,68 @@ fn a_kit_house_front_takes_a_mural() {
     }
     assert!(painted * 10 >= tried * 9, "only {painted} of {tried} kit house fronts take a mural; not: {}", missed.join(", "));
 }
+
+/// [r41-homes] Every kind of home: (style, floors) it is surveyed at.
+pub(super) const HOME_KINDS: [(Style, u8); 30] = [
+    (Style::Suburb, 2),
+    (Style::GardenHouse, 2),
+    (Style::Bungalow, 1),
+    (Style::CulDeSac, 2),
+    (Style::McMansion, 2),
+    (Style::Mansion, 3),
+    (Style::GardenManor, 2),
+    (Style::Villas, 3),
+    (Style::Tenement, 5),
+    (Style::Courtyard, 6),
+    (Style::Brutalist, 12),
+    (Style::BalconySlab, 12),
+    (Style::GardenTower, 24),
+    (Style::Crystal, 30),
+    (Style::Stacks, 5),
+    (Style::FusedBlock, 6),
+    (Style::Shacks, 1),
+    (Style::TrailerPark, 1),
+    (Style::Huts, 1),
+    (Style::DomeHouse, 2),
+    (Style::CapsuleTower, 14),
+    (Style::StiltTower, 16),
+    (Style::SaucerHouse, 2),
+    (Style::PopsicleDome, 8),
+    (Style::TwinDomes, 2),
+    (Style::DomePods, 2),
+    (Style::SaucerStack, 12),
+    (Style::CowFarm, 1),
+    (Style::MegaBlock, 40),
+    (Style::Campground, 1),
+];
+
+/// Not a check: [r41-homes] triangles per home kind and band (base, mid,
+/// near, close), averaged over two lots and three seeds at the mid tier
+/// (`cargo test -p nd_procgen home_triangles -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn home_triangles() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lots = [lot_of(&rect(22.0, 32.0), 0.3, Vec2::new(10.0, 20.0)), lot_of(&rect(46.0, 40.0), 0.0, Vec2::ZERO)];
+    for (style, floors) in HOME_KINDS {
+        let lu = match style {
+            Style::Campground => LandUse::Park,
+            Style::CowFarm => LandUse::Industrial,
+            _ => LandUse::Residential,
+        };
+        let mut s = [0usize; 4];
+        let mut n = 0;
+        for lot in &lots {
+            for seed in [3u64, 11, 29] {
+                let g = generate_styled_extras(lot, lu, floors, Tier::Mid, 0.5, seed, style, &rules, &pal, &Extras { dynamic_lights: true, ..Extras::default() });
+                s[0] += g.base_triangle_count();
+                s[1] += g.detail_triangle_count(Lod::Mid);
+                s[2] += g.detail_triangle_count(Lod::Near);
+                s[3] += g.detail_triangle_count(Lod::Close);
+                n += 1;
+            }
+        }
+        println!("TRIS {style:?} {floors}f: base {} mid {} near {} close {} total {}", s[0] / n, s[1] / n, s[2] / n, s[3] / n, s.iter().sum::<usize>() / n);
+    }
+}

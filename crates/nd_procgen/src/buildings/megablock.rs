@@ -228,6 +228,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
         let office_floors = pl.podium_floors.saturating_sub(3) as i32;
         if office_floors > 0 {
             band_windows(g, c, rng, face, podium_height(3), office_floors, OFFICE_FH);
+            band_dress(g, c, face, podium_height(3), office_floors, OFFICE_FH, mul(c.style.trim_color, 0.7));
         }
         grime(g, c, rng, face, halls_top, h, 1.4 + c.wear);
         // Blade signs down the podium, one per shop let (a pale board for
@@ -298,6 +299,48 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
             }
             v += step;
         }
+        podium_park(g, c, &roof, h);
+    }
+}
+
+/// [r41-homes] What the people of the towers use their podium park for:
+/// a paved walk round it inside the parapet (`Lod::Mid`), benches along it
+/// facing in (`Lod::Near`, the library's) and lamps between them, lit at
+/// night. Clear of the park's trees, which stand 2.5 m in from the edge.
+fn podium_park(g: &mut Geometry, c: &Ctx, roof: &[Vec2], h: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let walk = offset_poly(roof, 1.1);
+    if walk.len() < 3 {
+        return;
+    }
+    let pave = mul(pal.paving, 0.95);
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(&walk) {
+            if face.len < 1.0 {
+                continue;
+            }
+            let m = face.mid();
+            f.flat(g, Paving, m.x, h + 0.07, m.y, face.len + 1.2, 1.2, face.yaw(), pave);
+        }
+    });
+    for face in c.faces(&walk) {
+        let n = (face.len / 11.0).floor() as i32;
+        for k in 0..n {
+            let t = -face.len * 0.5 + (k as f32 + 0.5) * face.len / n as f32;
+            let q = face.at(t, 0.15);
+            let w = f.to_world(q.x, q.y);
+            if k % 2 == 0 {
+                crate::props::bench_on(g, w, h + 0.07, f.yaw() + face.yaw(), pal.wood, mul(pal.steel, 0.6), c.wear > 0.8 && spot01(c, 0xBE7C, q, 0) < 0.3);
+            } else {
+                g.lod(Lod::Mid, |g| {
+                    g.part(Matte).cylinder(w, 0.06, 0.05, h + 0.07, h + 3.4, 6, rgba(mul(pal.steel, 0.6)));
+                    let from = g.get(Glow).colors.len();
+                    g.part(Glow).cylinder_capped(w, 0.17, 0.17, h + 3.4, h + 3.7, 8, true, true, rgba(mul(pal.street_lamp, 0.9)));
+                    mark_glow(g, from, NIGHT_MARK);
+                });
+            }
+        }
     }
 }
 
@@ -333,6 +376,16 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
             }
             hk::flat_windows(g, c, &mut detail, &face, y, run, fh, 1.9, ac, 0.12, hk::FlatDress { more_ac: 0.15, ledge_below: false, deep: true });
             hk::tile_bands(g, c, &face, y, run, fh, mul(wall, 1.12));
+            // [r41-homes] (third pass) Windows set into the wall and the
+            // wall's grain (render or panels), from a few blocks off.
+            flat_depth(g, c, &face, y, run, fh, 1.9, wall);
+            let grain = if surf == WornPlaster { Grain::Render } else { Grain::Panels { w: 3.3 } };
+            // [r41-homes] (fifth pass) Off the glass: the flats' windows.
+            let (slots, rows) = flat_grid(&face, y, run, fh, 1.9);
+            wall_grain(g, c, &face, surf, wall, y, y + h, fh, grain, &slots, &rows);
+            // [r41-homes] Rain off the slab edge or parapet over the
+            // section streaks its top floors.
+            coping_streaks(g, c, &face, surf, wall, y + h, (y + h - fh * 3.0).max(y));
             if (section + i) % 3 == 0 {
                 g.lod(Lod::Mid, |g| laundry_poles(g, c, &mut detail, &face, y, run.min(6), fh, 0.25));
             }
@@ -360,6 +413,9 @@ fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: 
     let roof = offset_poly(&base, 0.2);
     let roof = if roof.len() >= 3 { roof } else { base.clone() };
     parapet(g, c, &roof, y, 1.0, 0.2, WornConcrete, mul(tone(m, i, 7), 0.8));
+    // [r41-homes] (sixth pass) The tower's roof in felt inside its parapet
+    // (the bare pale deck read alike on every tower from a few blocks).
+    felt_roof(g, c, &roof, y, 0.2);
     antenna_forest(g, c, &mut detail, &offset_poly(&roof, 0.8), y, 0.7);
     hk::roof_clutter(g, c, &mut detail, &roof, y, 1.0);
     water_tank(g, f, t.p + Vec2::new(t.hw * 0.35, t.hd * 0.3), y, (t.hw * 0.18).clamp(0.8, 2.4), 3.2, Metal, mul(pal.steel, 0.7));

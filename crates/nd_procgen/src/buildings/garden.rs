@@ -111,7 +111,11 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // [r36-tex] Render is stucco, boards are painted weatherboard, tiles
     // are clay tiles and slates asphalt shingles (real texture sets).
     let (wall, wall_c) = match rng.random_range(0..10) {
-        0..=3 => (Brick, brick),
+        0..=2 => (Brick, brick),
+        // [r41-homes] (fifth pass) Fieldstone, warmer or grayer by the
+        // brick drawn (no draw of its own): a wall material that reads
+        // as stone from a few blocks.
+        3 => (Stone, mix(brick, [0.62, 0.6, 0.55], 0.78)),
         4..=6 => (Stucco, fade(RENDERS[rng.random_range(0..RENDERS.len())])),
         7..=8 => (Siding, fade(BOARDS[rng.random_range(0..BOARDS.len())])),
         // Pebbledash.
@@ -126,6 +130,9 @@ fn paint(c: &Ctx, rng: &mut impl Rng) -> Paint {
     // colours drawn (no draws of its own: the layout keeps its stream).
     let h = crate::hash::hash2_salted(wall_c[0].to_bits() as u64 ^ ((door[1].to_bits() as u64) << 20), c.seed, 0x36_A0_5E);
     let roll = |shift: u32| unit(h, shift);
+    // [r41-homes] (fifth pass) The house's own shade of its paint, and on
+    // half the houses a colored trim.
+    let (wall_c, trim) = house_coat(h.rotate_left(23) ^ 0xC0A7, (wall, wall_c), trim);
     let muntins = match wall {
         Wood => if roll(0) < 0.65 { Muntins::Sash } else { Muntins::Cross },
         Brick => if roll(0) < 0.45 { Muntins::Cross } else if roll(0) < 0.75 { Muntins::Sash } else { Muntins::None },
@@ -264,29 +271,60 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     house_window(g, c, rng, face, t, y, w, h, gl);
 }
 
+/// [r41-homes] A home's window: as [`window`], and the streak the rain
+/// carries off its sill down the wall `wall` (surface and color).
+#[allow(clippy::too_many_arguments)]
+fn home_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32, gl: &Glazing, wall: Option<(Surface, [f32; 3])>) {
+    house_window(g, c, rng, face, t, y, w, h, gl);
+    if let Some((s, col)) = wall {
+        sill_streak(g, c, face, s, col, t, y - h * 0.5 - 0.143, w);
+    }
+}
+
 /// Casement windows with a cross of glazing bars, in `trim`.
 fn casement(trim: [f32; 3]) -> Glazing {
     Glazing { trim, muntins: Muntins::Cross, shutters: None, head: false, boarded: 0.0 }
 }
 
-/// Windows along a face, `storeys` rows, leaving out `skip` (a span along
-/// the face) on the ground floor.
-#[allow(clippy::too_many_arguments)]
-fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, storeys: u8, y0: f32, skip: Option<(f32, f32)>, gl: &Glazing) {
+/// [r41-homes] (sixth pass) The one layout of [`window_rows`]' windows on
+/// `face`: each window's middle along the face and its width (about 2.7
+/// m apart over the face less 0.5 m each end).
+fn row_slots(face: &Face) -> Vec<(f32, f32)> {
     let n = ((face.len - 1.0) / 2.7).floor() as i32;
     if n < 1 {
-        return;
+        return Vec::new();
     }
     let step = (face.len - 1.0) / n as f32;
     let w = (step * 0.55).clamp(0.6, 1.3);
+    (0..n).map(|i| (-(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step, w)).collect()
+}
+
+/// Storey `k`'s window middle in [`window_rows`] (rows from `y0`); its
+/// windows are 1.25 m high.
+fn row_y(y0: f32, k: i32) -> f32 {
+    y0 + k as f32 * FH + FH * 0.55
+}
+
+/// [r41-homes] (fifth pass) The openings [`window_rows`] lays out on
+/// `face` (`storeys` rows from `y0`): each window's `t` and width, each
+/// row's sill-to-head heights. For [`wall_grain`].
+fn row_grid(face: &Face, storeys: u8, y0: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let rows = (0..storeys as i32).map(|k| row_y(y0, k)).map(|y| (y - 0.625, y + 0.625)).collect();
+    (row_slots(face), rows)
+}
+
+/// Windows along a face, `storeys` rows, leaving out `skip` (a span along
+/// the face) on the ground floor.
+#[allow(clippy::too_many_arguments)]
+fn window_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, storeys: u8, y0: f32, skip: Option<(f32, f32)>, gl: &Glazing, wall: Option<(Surface, [f32; 3])>) {
+    let slots = row_slots(face);
     for k in 0..storeys as i32 {
-        let y = y0 + k as f32 * FH + FH * 0.55;
-        for i in 0..n {
-            let t = -(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step;
+        let y = row_y(y0, k);
+        for &(t, w) in &slots {
             if k == 0 && skip.is_some_and(|(a, b)| t > a - w * 0.5 - 0.3 && t < b + w * 0.5 + 0.3) {
                 continue;
             }
-            window(g, c, rng, face, t, y, w, 1.25, gl);
+            home_window(g, c, rng, face, t, y, w, 1.25, gl, wall);
         }
     }
 }
@@ -363,12 +401,12 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
         }
         let wrise = ((ws1 - ws0) * 0.5 * 0.85).min(ridge - top - 0.3).max(0.8);
         hosts.push(pitched(g, c, &w, top, wrise, !along_front, false, wall, roof_m));
-        window_rows(g, c, rng, &plot.face_of(&w, 0), storeys, PLINTH, None, &p.gl);
+        window_rows(g, c, rng, &plot.face_of(&w, 0), storeys, PLINTH, None, &p.gl, Some((p.wall, p.wall_c)));
         for (k, ss) in [(1usize, ws1), (3, ws0)] {
             let side = plot.face_of(&w, k);
             if k0 - wk0 > 1.6 {
                 let t = face_t(&side, plot.at(ss, (wk0 + k0) * 0.5));
-                window(g, c, rng, &side, t, PLINTH + FH * 0.55, 0.6, 1.1, &p.gl);
+                home_window(g, c, rng, &side, t, PLINTH + FH * 0.55, 0.6, 1.1, &p.gl, Some((p.wall, p.wall_c)));
             }
         }
         let (ta, tb) = (face_t(&front, plot.at(ws0, k0)), face_t(&front, plot.at(ws1, k0)));
@@ -390,18 +428,18 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
                 if k == 0 && (t - door_t).abs() < w * 0.5 + 1.0 {
                     continue;
                 }
-                window(g, c, rng, &front, t, y, w, 1.25, &p.gl);
+                home_window(g, c, rng, &front, t, y, w, 1.25, &p.gl, Some((p.wall, p.wall_c)));
             }
         }
     }
     for k in 1..4 {
-        window_rows(g, c, rng, &plot.face_of(body, k), storeys, PLINTH, None, &p.gl);
+        window_rows(g, c, rng, &plot.face_of(body, k), storeys, PLINTH, None, &p.gl, Some((p.wall, p.wall_c)));
     }
     front_door(g, c, &front, door_t, PLINTH, p, Some(porch), &hosts);
     // Rooms in the roof: dormers on the front slope, or a gable window.
     if attic && rise > 2.0 {
         if roof == RoofKind::FrontGable {
-            window(g, c, rng, &front, 0.0, top + rise * 0.4, 0.8, 1.0, &p.gl);
+            home_window(g, c, rng, &front, 0.0, top + rise * 0.4, 0.8, 1.0, &p.gl, Some((p.wall, p.wall_c)));
         } else {
             let nd = if bw > 9.0 && wing.is_none() { 2 } else { 1 };
             for i in 0..nd {
@@ -422,6 +460,38 @@ fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, d: &mut impl Rng, plot: 
     // downpipes from them.)
     let ridge_ax = if ridge_along_u { Vec2::X } else { Vec2::Y };
     chimney(g, c, plot.at(cs, ck), ridge_ax, ridge - 1.6, ridge + 0.9, &main_roof, 0.9, p.brick);
+    // [r41-homes] Dirt up the walls' foot and the plinth, the meters, tap
+    // and AC condenser on a side wall, a soil vent through the back slope
+    // and, on some houses, solar panels on a slope (all by hashes).
+    for poly in std::iter::once(body.poly()).chain(wing.map(|w| w.poly())) {
+        for face in c.faces(&poly) {
+            // [r41-homes] (third pass) The wall's material from afar: brick
+            // patches, render repairs and cracks off the windows' corners
+            // (`window_rows`' layout).
+            if let Some(grain) = house_grain(p.wall) {
+                let (slots, rows) = row_grid(&face, storeys, PLINTH);
+                wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &slots, &rows);
+                if grain == Grain::Boards {
+                    frieze_board(g, c, &face, top, p.trim);
+                }
+            }
+            dirt_band(g, c, &face, p.wall, p.wall_c, PLINTH, 0.0, 0.9);
+            dirt_band(g, c, &face, Brick, mul(p.brick, 0.85), 0.0, 0.05, PLINTH - 0.01);
+        }
+    }
+    let side_k = if spot01(c, 0x6A51, plot.at(s0, k0), 0) < 0.5 { 1 } else { 3 };
+    wall_services(g, c, &plot.face_of(body, side_k), PLINTH, top, if c.tier == nd_sim::Tier::Low { 0.3 } else { 0.6 });
+    let hs = main_roof.span();
+    let back = plot.at((s0 + s1) * 0.5, k1);
+    let back_b = if (hs.at(0.0, 1.0) - hs.cen).dot(back - hs.cen) > 0.0 { 1.0 } else { -1.0 };
+    let vp = hs.at(hs.l * 0.6, back_b * hs.s * 0.4);
+    if let Some(y) = main_roof.cover_at(vp) {
+        soil_vent(g, c, vp, y);
+    }
+    if spot01(c, 0x6A52, plot.at(s0, k0), 0) < 0.25 && hs.l > 3.0 && !attic {
+        let nu = ((hs.l * 1.1) / 1.04).floor().clamp(2.0, 6.0) as i32;
+        roof_solar(g, c, &|q| main_roof.cover_at(q), hs.at(-hs.l * 0.15, -back_b * hs.s * 0.5), hs.ax, nu, if hs.s > 3.6 { 2 } else { 1 });
+    }
     // A TV aerial over the roof, or a dish on a side wall.
     let ap = plot.at((s0 + s1) * 0.5 - bw * 0.2, (k0 + k1) * 0.5);
     let aerial = d.random_bool(0.55);
@@ -451,7 +521,7 @@ fn dormer(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, plot: &Plot, s: f32, k0
     house_roof(g, c, &RoofSpan::of(&r, plot.side % 2 != 0), eave + h, 0.55, HouseRoof::Gable, &look);
     let face = plot.face_of(&r, 0);
     let wh = (h - 0.65).max(0.4);
-    window(g, c, rng, &face, 0.0, eave + h - 0.2 - wh * 0.5, 0.9, wh, &p.gl);
+    home_window(g, c, rng, &face, 0.0, eave + h - 0.2 - wh * 0.5, 0.9, wh, &p.gl, Some((p.wall, p.wall_c)));
 }
 
 /// The kinds of home.
@@ -1172,7 +1242,7 @@ pub fn shopping_parade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// Windows round a face from `y0`, `storeys` rows (the flats over shops).
 fn window_rows_from(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, storeys: u8, y0: f32, trim: [f32; 3]) {
     if storeys > 0 {
-        window_rows(g, c, rng, face, storeys, y0, None, &casement(trim));
+        window_rows(g, c, rng, face, storeys, y0, None, &casement(trim), None);
     }
 }
 
@@ -1463,7 +1533,7 @@ pub fn corner_cafe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.lod(Lod::Mid, |g| awning_striped(g, c, &face, 0.0, shop_h - 0.85, face.len - 1.0, col));
     }
     for face in [body.back(), if left { body.left() } else { body.right() }] {
-        window_rows(g, c, rng, &face, 1, 0.0, None, &p.gl);
+        window_rows(g, c, rng, &face, 1, 0.0, None, &p.gl, Some((p.wall, p.wall_c)));
     }
     if storeys > 1 {
         for face in body.faces() {
@@ -1619,7 +1689,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
             if (k == 1 && side < 0.0) || (k == 3 && side > 0.0) {
                 continue;
             }
-            window_rows(g, c, rng, &plot.face_of(&w, k), 2, PLINTH, None, &p.gl);
+            window_rows(g, c, rng, &plot.face_of(&w, k), 2, PLINTH, None, &p.gl, Some((p.wall, p.wall_c)));
         }
         let cp = plot.at((a + b) * 0.5, k1 - 1.2);
         let ytop = wtop + (ww * 0.45).min(rise) + 1.2;
@@ -1633,7 +1703,7 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
         f.bx_yaw(g, p.wall, q.x, (top - 0.4) * 0.5, q.y, Vec3::new(3.0, top - 0.4, 1.2), p.wall_c, front.yaw());
         let bay = Face::new(front.at(t - 1.5, 1.2), front.at(t + 1.5, 1.2), front.out);
         for k in 0..storeys as i32 {
-            window(g, c, rng, &bay, 0.0, k as f32 * FH + FH * 0.55 + 0.3, 1.6, 1.5, &p.gl);
+            home_window(g, c, rng, &bay, 0.0, k as f32 * FH + FH * 0.55 + 0.3, 1.6, 1.5, &p.gl, Some((p.wall, p.wall_c)));
         }
         f.bx_yaw(g, p.roof, q.x, top - 0.3, q.y, Vec3::new(3.3, 0.2, 1.5), p.roof_c, front.yaw());
     }
@@ -1656,11 +1726,27 @@ pub fn garden_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
             if (t.abs() - bay_t).abs() < 2.4 || (k == 0 && t.abs() < 1.6) || (k > 0 && porch.is_some_and(|pc| pc.covers(t, w, y - h * 0.5))) {
                 continue;
             }
-            window(g, c, rng, &front, t, y, w, h, &p.gl);
+            home_window(g, c, rng, &front, t, y, w, h, &p.gl, Some((p.wall, p.wall_c)));
         }
     }
     for k in 1..4 {
-        window_rows(g, c, rng, &plot.face_of(&body, k), storeys, 0.3, None, &p.gl);
+        window_rows(g, c, rng, &plot.face_of(&body, k), storeys, 0.3, None, &p.gl, Some((p.wall, p.wall_c)));
+    }
+    // [r41-homes] (third pass) The manor's walls read as brick or render
+    // from afar: patches, repairs, the fade.
+    if let Some(grain) = house_grain(p.wall) {
+        // [r41-homes] (fifth pass) Round the windows: the front's own
+        // layout (the bays and the door as openings too), the other walls
+        // `window_rows`'.
+        let nf = ((front.len - 2.0) / 2.6).floor().max(0.0) as i32;
+        let mut fslots: Vec<(f32, f32)> = (0..nf).map(|i| (-(front.len - 2.0) * 0.5 + (i as f32 + 0.5) * (front.len - 2.0) / nf as f32, 1.2)).collect();
+        fslots.extend([(-bay_t, 3.2), (bay_t, 3.2), (0.0, 1.6)]);
+        let frows: Vec<(f32, f32)> = (0..storeys as i32).map(|k| k as f32 * FH + FH * 0.55 + 0.3).map(|y| (y - 0.75, y + 0.75)).collect();
+        for face in c.faces(&body.poly()) {
+            let is_front = face.mid().distance(front.mid()) < 0.1;
+            let (slots, rows) = if is_front { (fslots.clone(), frows.clone()) } else { row_grid(&face, storeys, 0.3) };
+            wall_grain(g, c, &face, p.wall, p.wall_c, PLINTH, top, FH, grain, &slots, &rows);
+        }
     }
     // Dormers and chimneys on the main roof.
     let nd = ((s1 - s0) / 5.0).floor().clamp(1.0, 5.0) as i32;

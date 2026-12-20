@@ -115,14 +115,10 @@ pub(super) fn curtain_face(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: 
         }
     }
     let h = floors as f32 * fh;
-    let mullion = mul(SPANDRELS[0], 0.8);
-    g.lod(Lod::Mid, |g| {
-        let n = (face.len / 1.6).floor() as i32;
-        for i in 1..n {
-            let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
-            face.decal(g, f, Matte, t, y0 + h * 0.5, 0.065, 0.09, h - 0.1, mullion);
-        }
-    });
+    // [r41-shops] The frame with depth: mullions and slab-edge transoms
+    // standing proud, a corner post, blinds and odd panes behind the glass
+    // (they were flat decal strips).
+    super::tower_kit::curtain_grid(g, c, face, y0, floors, fh, 1.6, mul(SPANDRELS[0], 0.8));
     // Smears and streaks, each at its own depth on the glass.
     let n = ((0.6 + 3.0 * c.wear) * face.len / 14.0).ceil() as i32;
     g.lod(Lod::Near, |g| {
@@ -146,6 +142,8 @@ pub(super) fn curtain_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R
         curtain_face(g, c, rng, &face, y0, floors, fh, span_col);
     }
     block(g, c, Concrete, &r.inset(-0.12), h, h + 0.4, mul(span_col, 0.9));
+    // [r41-shops] The coping's metal flashing, lapped over its edge.
+    g.lod(Lod::Mid, |g| block(g, c, Metal, &r.inset(-0.16), h + 0.4, h + 0.47, mul(span_col, 0.7)));
     h + 0.4
 }
 
@@ -739,6 +737,20 @@ fn shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y0: f32, h: f32, c
     let f = &c.frame;
     block(g, c, Metal, r, y0, y0 + h, col);
     block(g, c, Metal, &r.inset(-0.08), y0 + h, y0 + h + 0.12, mul(col, 0.7));
+    // [r41-shops] (second pass) The corrugated sheet's ribs and the dark
+    // gap over the blocks it stands on (mid). No rng draws.
+    g.lod(Lod::Mid, |g| {
+        for face in r.faces() {
+            let n = (face.len / 0.33).floor() as i32;
+            for i in 1..n {
+                let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                face.decal(g, f, Matte, t, y0 + h * 0.5 + 0.06, 0.012, 0.07, h - 0.12, mul(col, 0.78));
+            }
+            if y0 < 0.1 {
+                face.decal(g, f, Matte, 0.0, 0.06, 0.014, face.len, 0.12, DARK);
+            }
+        }
+    });
     let front = r.front();
     let gw = (front.len - 1.2).clamp(1.5, 4.0);
     if coin(rng, 0.75 - 0.3 * c.wear) {
@@ -899,6 +911,49 @@ pub fn atrium_office(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) 
     }
     lamp(g, c, Vec2::new(area.u0 + 0.9, area.v0 + 2.6), 4.5);
     lamp(g, c, Vec2::new(area.u1 - 0.9, area.v0 + 2.6), 4.5);
+    atrium_office_dress(g, c, &b, &ground_r, fh, span, at, aw, reach, ay1);
+}
+
+/// [r41-shops] The atrium office, second pass: the recessed ground floor's
+/// glass framed (mullions, a transom, a head), the slab's edge over it a
+/// deep fascia that casts its shadow on the glass, columns along the
+/// front between the corner ones; the atrium's frame standing out as
+/// fins and floor ledges (mid: the first pass drew them flat).
+#[allow(clippy::too_many_arguments)]
+fn atrium_office_dress(g: &mut Geometry, c: &Ctx, b: &R, ground_r: &R, fh: f32, span: [f32; 3], at: f32, aw: f32, reach: f32, ay1: f32) {
+    let f = &c.frame;
+    let frame = mul(c.palette.steel, 0.5);
+    for face in ground_r.faces() {
+        super::tower_kit::curtain_grid(g, c, &face, 0.0, 1, fh + 0.6, 1.8, frame);
+    }
+    g.lod(Lod::Mid, |g| {
+        for face in b.faces() {
+            face.bx(g, f, Concrete, 0.0, fh + 0.35, 0.06, Vec3::new(face.len + 0.12, 0.5, 0.14), mul(span, 1.05));
+            face.decal(g, f, Matte, 0.0, fh - 0.2, -0.82, face.len - 1.9, 0.6, [0.05, 0.05, 0.06]);
+        }
+        let front = b.front();
+        let n = ((front.len - 0.8) / 6.0).floor() as i32;
+        for i in 1..n {
+            let t = -front.len * 0.5 + 0.4 + i as f32 * (front.len - 0.8) / n as f32;
+            if (t - at).abs() < aw * 0.5 + 0.6 {
+                continue;
+            }
+            front.bx(g, f, Concrete, t, (fh + 0.6) * 0.5, -0.4, Vec3::new(0.45, fh + 0.6, 0.45), mul(span, 1.1));
+        }
+        // The atrium's fins and ledges.
+        let h = ay1;
+        if aw >= 2.0 && h >= 2.0 && reach >= 0.5 {
+            let m = ((aw / 1.8).floor() as i32).max(1);
+            for i in 0..=m {
+                let tt = at - aw * 0.5 + 0.08 + i as f32 * (aw - 0.16) / m as f32;
+                front.bx(g, f, Metal, tt, h * 0.5, reach + 0.1, Vec3::new(0.1, h, 0.22), mul(SPANDRELS[0], 0.7));
+            }
+            let floors = ((h / fh).floor() as i32).max(1);
+            for k in 1..floors {
+                front.bx(g, f, Metal, at, k as f32 * h / floors as f32, reach + 0.07, Vec3::new(aw, 0.16, 0.16), mul(SPANDRELS[0], 0.75));
+            }
+        }
+    });
 }
 
 /// A shared quad: low glass and concrete wings round a lawn (on three
@@ -1043,6 +1098,18 @@ pub fn research_lab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                 let lt = rng.random_range(-0.5..0.5) * (w - lw);
                 face.glaze(g, c, lt, y, PANE + 0.02, lw, 0.7, Pane::Lit(col));
             }
+            // [r41-shops] (second pass) The ribbon set into the concrete:
+            // the head's shadow, mullion lines, a precast sill (mid).
+            g.lod(Lod::Mid, |g| {
+                use super::facade_kit::SHADE_D;
+                face.decal(g, f, Matte, 0.0, y + 0.37, SHADE_D, w, 0.16, [0.035, 0.04, 0.047]);
+                let n = ((w / 1.5).round() as i32).max(1);
+                for i in 1..n {
+                    face.decal(g, f, Matte, -w * 0.5 + i as f32 * w / n as f32, y, SHADE_D + 0.0015, 0.07, 0.86, mul(conc, 0.5));
+                }
+                // Its back 1 cm off the wall (clear of the entrance box's buried face).
+                face.bx(g, f, Concrete, 0.0, y - 0.5, 0.07, Vec3::new(w + 0.2, 0.1, 0.12), mul(conc, 1.05));
+            });
         }
         // Panel seams (near) and grime.
         g.lod(Lod::Near, |g| {
@@ -1134,6 +1201,8 @@ pub fn server_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
         mark_glow(g, from, NIGHT_MARK);
         face.decal(g, f, Matte, 0.0, 2.3, 0.045, face.len * 0.85, 1.1, mul(panel, 0.45));
         grime(g, c, rng, &face, 0.0, h, 0.4 + 1.8 * c.wear);
+        // [r41-shops] (second pass) The cladding's panels and streaks.
+        super::facade_kit::wall_grain(g, c, &face, 3.0, h - 1.4, panel, super::facade_kit::Grain::Panels(2.5, (h - 4.4) * 0.5));
     }
     let front = b.front();
     // The loading door and the service door, within the front.

@@ -12,6 +12,7 @@
 //! (`nd_sim::attractions::plan_grounds`) in `Ctx::park`.
 
 use crate::trees::Species;
+use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::palette::Palette;
@@ -308,22 +309,53 @@ fn free_spots(c: &Ctx, plan: Option<&ParkLayout>, r: f32, taken: &[(Vec2, f32)],
     out
 }
 
+/// [r41-civic] Where the way in from the street is and the way it points:
+/// the start of the plan's path (each starts at an entrance: a gate on the
+/// street or a gap to the next park lot) nearest the lot's front, heading
+/// straight in from the front. The first path and its first leg were taken
+/// before: a zoo's first path is its loop, which leaves the gate along the
+/// fence, so the arch stood across the fence line and never found room.
+fn street_gate(c: &Ctx, plan: &ParkLayout) -> Option<(Vec2, Vec2)> {
+    let front = c.front_face(&c.lot_poly);
+    let off = |p: Vec2| (c.frame.to_local(p) - front.mid()).dot(front.out).abs() + 0.01 * (c.frame.to_local(p) - front.mid()).dot(front.tangent).abs();
+    let at = plan.paths.iter().filter_map(|p| p.first().copied()).min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+    let inward = c.frame.dir3(-front.out);
+    Some((at, Vec2::new(inward.x, inward.z).normalize_or_zero()))
+}
+
 /// [`gate_arch`] on the lot: narrowed until both pylons stand on it, left
 /// out when not even a narrow one fits.
 #[allow(clippy::too_many_arguments)]
-fn gate_arch_in(g: &mut Geometry, c: &Ctx, at: Vec2, along: Vec2, span: f32, h: f32, pillar: [f32; 3], neon: [f32; 3]) {
+fn gate_arch_in(g: &mut Geometry, c: &Ctx, at: Vec2, along: Vec2, span: f32, h: f32, pillar: [f32; 3], neon: [f32; 3], name: &str) {
     let side = along.perp();
-    let mut s = span;
-    while s >= 3.0 {
-        let ok = [-1.0f32, 1.0].iter().all(|k| {
-            let p = c.frame.to_local(at + side * (s * 0.5 + 0.8) * *k);
-            fits(c, p, 0.8, 0.3)
-        }) && fits(c, c.frame.to_local(at), 0.6, 0.3);
-        if ok {
-            gate_arch(g, at, along, s, h, pillar, neon);
-            return;
+    // [r41-civic] Stepped in along the way in until it stands on the lot:
+    // a park's path starts at the street, past the lot's edge, so the gate
+    // 1.5 m along it found no room and was never drawn (the zoo's).
+    for step in 0..24 {
+        let at = at + along * (step as f32 * 0.5);
+        let mut s = span;
+        while s >= 3.0 {
+            let ok = [-1.0f32, 1.0].iter().all(|k| {
+                let p = c.frame.to_local(at + side * (s * 0.5 + 0.8) * *k);
+                fits(c, p, 0.8, 0.3)
+            }) && fits(c, c.frame.to_local(at), 0.6, 0.3);
+            if ok {
+                gate_arch(g, at, along, s, h, pillar, neon);
+                // [r41-civic] The name in raised letters on the painted
+                // board, both ways (mid); after dark they stand dark on
+                // the lit face.
+                let l = |p: Vec2| c.frame.to_local(p);
+                let ink = mul(neon, 0.22 / neon.iter().cloned().fold(1.0, f32::max));
+                for k in [1.0f32, -1.0] {
+                    let o = along * 0.3 * k;
+                    let out = l(at + o + along * k) - l(at + o);
+                    let face = Face::new(l(at + o - side * s * 0.4), l(at + o + side * s * 0.4), out);
+                    kit::lettering(g, c, &face, 0.0, h - 0.6, 0.02, s * 0.6, 0.5, name, ink, false);
+                }
+                return;
+            }
+            s *= 0.8;
         }
-        s *= 0.8;
     }
 }
 
@@ -334,12 +366,43 @@ fn gate_arch(g: &mut Geometry, at: Vec2, along: Vec2, span: f32, h: f32, pillar:
         let p = at + side * (span * 0.5) * s;
         g.part(Stone).boxed(Vec3::new(p.x, h * 0.5, p.y), Vec3::new(1.1, h, 1.1), side.to_angle(), rgba(pillar));
         g.part(Glow).boxed(Vec3::new(p.x, h + 0.25, p.y), Vec3::new(1.2, 0.2, 1.2), side.to_angle(), rgba(neon));
+        // [r41-civic] The pylon in stone courses over a plinth, under a
+        // capping (mid): it read as a painted post.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            g.part(Stone).boxed(Vec3::new(p.x, 0.4, p.y), Vec3::new(1.45, 0.8, 1.45), side.to_angle(), rgba(mul(pillar, 0.88)));
+            g.part(Stone).boxed(Vec3::new(p.x, 0.86, p.y), Vec3::new(1.38, 0.12, 1.38), side.to_angle(), rgba(mul(pillar, 1.05)));
+            g.part(Stone).boxed(Vec3::new(p.x, h + 0.08, p.y), Vec3::new(1.32, 0.16, 1.32), side.to_angle(), rgba(mul(pillar, 1.06)));
+            let mut y = 1.5;
+            while y < h - 0.4 {
+                g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(1.126, 0.04, 1.126), side.to_angle(), rgba(mul(pillar, 0.6)));
+                y += 0.65;
+            }
+        });
     }
     let yaw = side.to_angle();
     g.part(Matte).boxed(Vec3::new(at.x, h - 0.6, at.y), Vec3::new(span + 1.2, 1.4, 0.5), yaw, rgba(DARK));
+    // [r41-civic] By day a painted board (the neon's color on cream) in a
+    // thin neon tube outline; the whole face lights only after dark. A Glow
+    // face lit all day read as a flat colored board from the street.
+    let board = mix(mul(neon, 1.0 / neon.iter().cloned().fold(1.0, f32::max)), [0.86, 0.82, 0.74], 0.5);
     for face in [1.0f32, -1.0] {
-        let o = along * 0.27 * face;
-        g.part(Glow).boxed(Vec3::new(at.x + o.x, h - 0.6, at.y + o.y), Vec3::new(span * 0.85, 0.8, 0.04), yaw, rgba(neon));
+        let o = along * 0.265 * face;
+        let c0 = Vec3::new(at.x + o.x, h - 0.6, at.y + o.y);
+        g.part(Matte).boxed(c0, Vec3::new(span * 0.85, 0.8, 0.02), yaw, rgba(board));
+        let o2 = along * 0.285 * face;
+        let tube = |g: &mut Geometry, dx: f32, dy: f32, sx: f32, sy: f32| {
+            let p = Vec3::new(at.x + o2.x, h - 0.6 + dy, at.y + o2.y) + Vec3::new(side.x, 0.0, side.y) * dx;
+            g.part(Glow).boxed(p, Vec3::new(sx, sy, 0.03), yaw, rgba(neon));
+        };
+        let (w, hh) = (span * 0.85, 0.8);
+        tube(g, 0.0, hh * 0.5 - 0.03, w, 0.05);
+        tube(g, 0.0, -hh * 0.5 + 0.03, w, 0.05);
+        tube(g, -w * 0.5 + 0.03, 0.0, 0.05, hh);
+        tube(g, w * 0.5 - 0.03, 0.0, 0.05, hh);
+        let from = g.get(Glow).positions.len();
+        let o3 = along * 0.29 * face;
+        g.part(Glow).boxed(Vec3::new(at.x + o3.x, h - 0.6, at.y + o3.y), Vec3::new(w - 0.12, hh - 0.12, 0.01), yaw, rgba(neon));
+        mark_glow(g, from, NIGHT_MARK);
     }
 }
 
@@ -424,14 +487,63 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = grand_h(c, 13.0, 0.4, 24.0);
     block(g, c, Stone, &hall, 0.0, h, WHITE_STONE);
     let glass = pick(rng, &pal.glass);
+    // [r41-civic] The galleries' band of glass set deep in the stone under
+    // its lintel (but where the LED wall hangs).
+    let led = c.faces(&hall).into_iter().filter(|fc| fc.out.x.abs() > 0.7 && fc.len > 8.0).max_by(|a, b| a.len.total_cmp(&b.len)).map(|fc| fc.mid());
     for face in c.faces(&hall) {
         if face.len < 4.0 {
             continue;
         }
         face.decal(g, f, Glass, 0.0, h * 0.55, 0.06, face.len * 0.88, 2.4, glass);
         face.decal(g, f, Glow, 0.0, h - 0.9, 0.07, face.len * 0.96, 0.22, NEON_PINK);
+        if led.is_none_or(|m| m.distance(face.mid()) > 0.1) {
+            kit::deep_opening(g, c, &face, 0.0, h * 0.55, face.len * 0.88, 2.4, 0.15, mul(WHITE_STONE, 0.9), kit::Wall::new(Stone, WHITE_STONE), false);
+        }
     }
     parapet(g, c, &hall, h, 0.9, 0.3, Stone, mul(WHITE_STONE, 0.95));
+    // [r41-civic] What reads from a few blocks: the stone galleries float
+    // over a glazed ground storey (dark glass in bronze mullions every 2 m
+    // under a deep stone soffit band), and a cornice 45 cm proud under the
+    // parapet throws its shadow line; the stone is laid in big panels with
+    // their joints (mid). The doors' bay and the LED wall's face keep
+    // their stone.
+    let front_mid = c.front_face(&hall).mid();
+    let entry_w = (6.0f32).min(c.front_face(&hall).len * 0.5);
+    for face in c.faces(&hall) {
+        if face.len < 6.0 || c.reach_out(&face) < -0.25 {
+            continue;
+        }
+        let is_led = led.is_some_and(|m| m.distance(face.mid()) < 0.1);
+        g.lod(crate::surface::Lod::Mid, |g| {
+            face.bx(g, f, Stone, 0.0, h - 0.3, 0.2, Vec3::new(face.len + 0.9, 0.5, 0.45), mul(WHITE_STONE, 0.92));
+            if !is_led {
+                let gl = 3.6f32;
+                let skip = if face.mid().distance(front_mid) < 0.1 { entry_w * 0.5 + 0.6 } else { 0.0 };
+                for (a, b) in [(-face.len * 0.5 + 0.6, -skip), (skip, face.len * 0.5 - 0.6)] {
+                    let (a, b) = if skip == 0.0 { (-face.len * 0.5 + 0.6, face.len * 0.5 - 0.6) } else { (a, b) };
+                    if b - a < 2.0 {
+                        continue;
+                    }
+                    let mid_t = (a + b) * 0.5;
+                    face.decal(g, f, Glass, mid_t, 0.3 + gl * 0.5, 0.05, b - a, gl, mul(c.palette.glass_dark, 0.9));
+                    let n = ((b - a) / 2.0).round().max(1.0) as i32;
+                    for k in 0..=n {
+                        let t = a + (b - a) * k as f32 / n as f32;
+                        face.bx(g, f, Metal, t, 0.3 + gl * 0.5, 0.08, Vec3::new(0.1, gl, 0.12), [0.32, 0.26, 0.18]);
+                    }
+                    face.bx(g, f, Stone, mid_t, 0.3 + gl + 0.25, 0.15, Vec3::new(b - a + 0.2, 0.5, 0.3), mul(WHITE_STONE, 0.86));
+                    if skip == 0.0 {
+                        break;
+                    }
+                }
+                // The stone panels' joints over the glass: 3 m wide, 1.5 m tall.
+                let cols = ((face.len / 3.0).round() as i32).max(1);
+                for j in 1..cols {
+                    face.decal(g, f, Matte, -face.len * 0.5 + face.len * j as f32 / cols as f32, (4.4 + h - 0.6) * 0.5, kit::JOINT, 0.05, h - 0.6 - 4.4, mul(WHITE_STONE, 0.6));
+                }
+            }
+        });
+    }
     // Roof lanterns: the galleries' daylight.
     let ac = poly_center(&hall);
     for k in -1..=1 {
@@ -445,7 +557,10 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     entrance(g, c, rng, &front, 0.0, (6.0f32).min(front.len * 0.5), 5.0);
     if front.len > 16.0 {
         for (k, t) in [-0.34f32, 0.34].iter().enumerate() {
-            front.decal(g, f, Matte, t * front.len, h * 0.56, 0.09, 2.4, h * 0.62, pal.awning(k * 2 + 1));
+            // [r41-civic] Hung over the glazed ground storey (it ran down
+            // over the glass).
+            let (b0, b1) = (4.7f32, h * 0.87);
+            front.decal(g, f, Matte, t * front.len, (b0 + b1) * 0.5, 0.09, 2.4, b1 - b0, pal.awning(k * 2 + 1));
         }
         marquee(g, c, rng, &front, 0.0, 7.4, (front.len * 0.4).min(14.0), 1.2, NEON_PINK);
     }
@@ -499,6 +614,13 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let clear = |p: Vec2| distance_to_boundary(p, &hall) > 3.0 && !point_in_polygon_local(&hall, p) && p.distance(dc) > 14.0;
     edge_trees(g, c, rng, 9.0, &clear);
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the halls' weather and
+    // plant, banners down the side, a queue at the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: true, y0: 0.0, wall: kit::Wall::new(Stone, WHITE_STONE), glazed_front: false }), Some(front.at(0.0, 3.0)), "ART MUSEUM", NEON_PINK, 0xA70);
+    if let Some(side) = c.faces(&hall).into_iter().filter(|fc| !fc.is_front && fc.len > 10.0).min_by(|a, b| a.out.y.total_cmp(&b.out.y)) {
+        kit::banners(g, c, &side, 0.0, h - 1.6, (h * 0.45).min(7.0), 3, 2.4, &[[0.55, 0.06, 0.12], [0.05, 0.12, 0.3], [0.85, 0.75, 0.2]], 0xA71);
+    }
+    queue_lines(g, c, &front, -5.5, 2.4, 5.0, [0.55, 0.06, 0.12]);
 }
 
 fn point_in_polygon_local(poly: &[Vec2], p: Vec2) -> bool {
@@ -525,6 +647,12 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = grand_h(c, 9.0, 0.32, 20.0);
     let panel = mix(pick(rng, &pal.panel), [0.85, 0.83, 0.78], 0.6);
     extrude(g, f, Panel, &hall, 0.0, h, panel);
+    // [r41-civic] Ribbons of glass set deep in the cladding down the sides.
+    for face in c.faces(&hall) {
+        if !face.is_front && face.len > 8.0 {
+            kit::deep_band(g, c, rng, &face, h * 0.42, face.len * 0.8, (h * 0.22).clamp(1.8, 3.2), kit::Wall::new(Panel, panel));
+        }
+    }
     let (hlo, hhi) = bounds(&hall);
     // The vault along the hall's long side.
     let long_u = hhi.x - hlo.x >= hhi.y - hlo.y;
@@ -553,12 +681,52 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).tube(arc(t, a0), arc(t, a1), 0.12, 4, rgba(SILVER));
         }
     }
+    // [r41-civic] The vault's ends glazed, with steel mullions (mid): the
+    // walls stopped at the springing and the sky showed under the end ribs.
+    // (No draw from `rng` here: it would change everything drawn after.)
+    let end_glass = rgba(pal.glass.first().copied().unwrap_or(pal.glass_dark));
+    for (t, s) in [(0.0f32, -1.0f32), (1.0, 1.0)] {
+        let out = f.dir3(along * s);
+        let base = w3(c, mid + along * (t - 0.5) * len, h);
+        for j in 0..steps {
+            let (a0, a1) = (j as f32 / steps as f32 * PI, (j + 1) as f32 / steps as f32 * PI);
+            g.part(Glass).tri_facing(base, arc(t, a0), arc(t, a1), out, end_glass);
+        }
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for x in [-0.3f32, 0.0, 0.3] {
+                let top = span * 0.42 * (1.0 - 4.0 * x * x).max(0.0).sqrt();
+                let p = mid + along * ((t - 0.5) * len + s * 0.08) + across * (x * span);
+                g.part(Metal).tube(w3(c, p, h), w3(c, p, h + top - 0.1), 0.07, 4, rgba(SILVER));
+            }
+        });
+    }
     // Lit spine along the crown of the vault.
     g.part(Glow).tube(arc(0.0, FRAC_PI_2) + Vec3::Y * 0.15, arc(1.0, FRAC_PI_2) + Vec3::Y * 0.15, 0.1, 4, rgba(NEON_CYAN));
     let front = c.front_face(&hall);
     entrance(g, c, rng, &front, 0.0, (7.0f32).min(front.len * 0.5), 5.0);
     if front.len > 12.0 {
         marquee(g, c, rng, &front, 0.0, 6.8, (front.len * 0.55).min(18.0), 1.1, NEON_GREEN);
+    }
+    // [r41-civic] The front's upper wall glazed over the marquee in a grid
+    // of steel mullions and transoms, set deep between solid end bays with
+    // their panel seams (mid): from a few blocks the front was one white
+    // sheet under the vault.
+    let (y0, y1) = (8.0f32, h - 0.9);
+    if y1 - y0 >= 1.6 && front.len > 12.0 && c.reach_out(&front) > -0.25 {
+        let gw = front.len * 0.64;
+        front.glaze(g, c, 0.0, (y0 + y1) * 0.5, crate::depth::PANE, gw, y1 - y0, Pane::Dark);
+        kit::deep_opening(g, c, &front, 0.0, (y0 + y1) * 0.5, gw, y1 - y0, 0.2, SILVER, kit::Wall::new(Panel, panel), true);
+        g.lod(crate::surface::Lod::Mid, |g| {
+            let n = ((gw / 1.6).round() as i32).max(2);
+            for k in 1..n {
+                front.decal(g, f, Metal, -gw * 0.5 + gw * k as f32 / n as f32, (y0 + y1) * 0.5, 0.075, 0.09, y1 - y0, mul(SILVER, 0.7));
+            }
+            let mut y = y0 + 1.6;
+            while y < y1 - 0.4 {
+                front.decal(g, f, Metal, 0.0, y, 0.0755, gw, 0.09, mul(SILVER, 0.7));
+                y += 1.6;
+            }
+        });
     }
     // The planetarium.
     let pc = share_pt(c, 0.78, 0.42);
@@ -629,6 +797,25 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(at, 1.6, 0.6, 0.0, 0.8, 12, rgba(NEON_AMBER));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the hall's weather (the
+    // vault keeps its roof clear), a rope round the skeleton and its
+    // plaque, a queue at the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, panel), glazed_front: false }), Some(front.at(0.0, 3.0)), "SCIENCE MUSEUM", NEON_GREEN, 0xA72);
+    if fits(c, sk, 7.0, 0.5) {
+        let along = c.frame.dir3(Vec2::X);
+        let (a2, s2) = (Vec2::new(along.x, along.z), Vec2::new(-along.z, along.x));
+        let at = wv(c, sk);
+        let corners = [at - a2 * 8.0 - s2 * 2.6, at + a2 * 8.0 - s2 * 2.6, at + a2 * 8.0 + s2 * 2.6, at - a2 * 8.0 + s2 * 2.6];
+        for k in 0..4 {
+            crate::props::stanchions(g, corners[k], corners[(k + 1) % 4], [0.5, 0.05, 0.05]);
+        }
+        let lp = at - s2 * 3.6;
+        g.lod(crate::surface::Lod::Near, |g| {
+            g.part(Stone).boxed(Vec3::new(lp.x, 0.5, lp.y), Vec3::new(0.5, 1.0, 0.5), 0.0, rgba(mul(pal.stone, 1.2)));
+            g.part(Metal).boxed(Vec3::new(lp.x, 1.05, lp.y), Vec3::new(0.62, 0.04, 0.42), 0.0, rgba(pal.bronze));
+        });
+    }
+    queue_lines(g, c, &front, -6.0, 2.4, 5.0, [0.1, 0.35, 0.2]);
 }
 
 /// The city history and design museum: a colonnade under a pediment on a
@@ -676,7 +863,12 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for (a, b) in [(pa, qa), (pb, qb)] {
         let roof = [w3(c, a, ytop), w3(c, b, ytop), w3(c, apex_b, ytop + apex_h), w3(c, apex_f, ytop + apex_h)];
         let mid3 = (roof[0] + roof[1]) * 0.5;
-        g.part(Metal).quad_facing(roof, Vec3::Y + (mid3 - w3(c, (apex_f + apex_b) * 0.5, ytop)).normalize_or_zero(), rgba(COPPER));
+        let n = Vec3::Y + (mid3 - w3(c, (apex_f + apex_b) * 0.5, ytop)).normalize_or_zero();
+        g.part(Metal).quad_facing(roof, n, rgba(COPPER));
+        // [r41-civic] The copper's standing seams, some sheets gone green (mid).
+        let roof_n = (roof[1] - roof[0]).cross(roof[3] - roof[0]).normalize_or_zero();
+        let roof_n = if roof_n.dot(n) < 0.0 { -roof_n } else { roof_n };
+        kit::roof_seams(g, c, roof, roof_n, 0.9, 0.08, mix(COPPER, [0.3, 0.55, 0.45], 0.35), 0xA75 ^ (a.x.to_bits() as u64));
     }
     // Neon along the pediment's rake.
     g.part(Glow).tube(w3(c, pa, ytop + 0.1), w3(c, apex_f, ytop + apex_h + 0.1), 0.08, 4, rgba(NEON_AMBER));
@@ -690,6 +882,8 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for k in 0..n {
             let t = (k as f32 + 0.5) / n as f32 - 0.5;
             face.glaze(g, c, t * face.len, base + h * 0.55, 0.06, 1.6, 3.8, Pane::Lit(mul(WARM, 0.5)));
+            // [r41-civic] Set deep in the stone under a lintel and keystone.
+            kit::deep_opening(g, c, &face, t * face.len, base + h * 0.55, 1.6, 3.8, 0.22, mul(stone, 0.9), kit::Wall::new(Stone, stone), false);
         }
     }
     // The clock tower at the back corner.
@@ -735,6 +929,11 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let clear = |p: Vec2| !point_in_polygon_local(&body, p) && distance_to_boundary(p, &body) > 4.0 && p.distance(tc) > 6.0 && p.distance(tram) > 8.0;
     edge_trees(g, c, rng, 10.0, &clear);
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, front furniture, the weather on the
+    // stone (streaks under the cornice, pipes on the sides), the plant on
+    // the flat roof behind the pediment, banners between the columns.
+    visitor_grain(g, c, Some(Hall { poly: &body, top: base + h, flat: false, y0: base, wall: kit::Wall::new(Stone, stone), glazed_front: false }), Some(front.at(0.0, 4.0)), "CITY MUSEUM", NEON_AMBER, 0xA74);
+    kit::banners(g, c, &front, 0.0, base + col_h - 0.6, (col_h * 0.5).min(6.0), 2, front.len * 0.5, &[[0.6, 0.1, 0.08], [0.08, 0.2, 0.4]], 0xA75);
 }
 
 // ── the pleasure pier ───────────────────────────────────────────────────────
@@ -744,7 +943,6 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 /// string lights along it, and on the head a ferris wheel, a coaster, a
 /// carousel and an arcade, all neon after dark.
 pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
-    let f = &c.frame;
     let pal = c.palette;
     forecourt(g, c, mul(pal.paving, 1.0));
     // The way down to the deck: boards from the street to the shore.
@@ -757,17 +955,55 @@ pub fn pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // The gateway sign over the way in.
     let along = c.frame.dir3(-gate.out);
-    gate_arch_in(g, c, wv(c, gate_at), Vec2::new(along.x, along.z), 9.0, 7.0, mul(pal.concrete(0), 1.1), NEON_PINK);
+    gate_arch_in(g, c, wv(c, gate_at), Vec2::new(along.x, along.z), 9.0, 7.0, mul(pal.concrete(0), 1.1), NEON_PINK, "PLEASURE PIER");
     // Ticket booths and lamps either side.
     for s in [-1.0f32, 1.0] {
         let p = gate.at(s * 9.0, -6.0);
         if fits(c, p, 1.6, 0.3) {
-            f.bx(g, Panel, p.x, 1.3, p.y, Vec3::new(2.4, 2.6, 2.0), pal.awning(if s < 0.0 { 0 } else { 2 }));
-            f.bx(g, Glow, p.x, 2.9, p.y, Vec3::new(2.6, 0.4, 2.2), NEON_CYAN);
+            ticket_booth(g, c, &gate, p, pal.awning(if s < 0.0 { 0 } else { 2 }));
         }
     }
     front_lamps(g, c, 5);
     let _ = rng.random::<u32>();
+    // [r41-civic] The pier's name stone and the furniture at the gate, a
+    // queue at each ticket booth.
+    visitor_grain(g, c, None, Some(gate.at(0.0, -3.0)), "PLEASURE PIER", NEON_PINK, 0xA76);
+    for s in [-1.0f32, 1.0] {
+        let a = gate.at(s * 9.0 - 2.0, -8.6);
+        let b = gate.at(s * 9.0 + 2.0, -8.6);
+        if fits(c, a, 0.4, 0.3) && fits(c, b, 0.4, 0.3) {
+            crate::props::stanchions(g, wv(c, a), wv(c, b), [0.6, 0.1, 0.3]);
+        }
+    }
+}
+
+/// [r41-civic] A seaside ticket booth at `p` facing the street (`gate`'s
+/// way out): boarded walls in its color with the boards' lines (mid), the
+/// ticket window set deep in a white surround over a counter shelf, a
+/// cornice and the lit band on top, a ticket price board by the window.
+fn ticket_booth(g: &mut Geometry, c: &Ctx, gate: &Face, p: Vec2, color: [f32; 3]) {
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let bf = Face::new(p - gate.tangent * 1.2 + gate.out * 1.0, p + gate.tangent * 1.2 + gate.out * 1.0, gate.out);
+    bf.bx(g, f, Wood, 0.0, 1.3, -1.0, Vec3::new(2.4, 2.6, 2.0), color);
+    bf.bx(g, f, Wood, 0.0, 2.72, -1.0, Vec3::new(2.7, 0.24, 2.3), [0.9, 0.9, 0.86]);
+    bf.bx(g, f, Glow, 0.0, 2.98, -1.0, Vec3::new(2.6, 0.28, 2.2), NEON_CYAN);
+    let white = [0.9, 0.9, 0.86];
+    kit::night_pane(g, c, &bf, 0.0, 1.55, 1.4, 0.9, mul(WARM, 0.5), true);
+    kit::deep_opening(g, c, &bf, 0.0, 1.55, 1.4, 0.9, 0.14, white, kit::Wall::new(Plaster, white), false);
+    g.lod(Lod::Mid, |g| {
+        // The boards: dark lines every 15 cm on the front and its plinth.
+        let mut y = 0.25;
+        while y < 2.55 {
+            if !(0.95..2.15).contains(&y) {
+                bf.decal(g, f, Matte, 0.0, y, 0.012, 2.36, 0.025, mul(color, 0.6));
+            }
+            y += 0.15;
+        }
+        bf.bx(g, f, Wood, 0.0, 0.12, -1.0, Vec3::new(2.5, 0.24, 2.1), mul(color, 0.55));
+        // The price board by the window.
+        bf.bx(g, f, Wood, 0.95, 1.6, 0.03, Vec3::new(0.36, 0.6, 0.04), [0.08, 0.08, 0.09]);
+    });
 }
 
 /// The deck on piles, its rails and lamps, the stands and the rides.
@@ -854,6 +1090,32 @@ fn pier_deck(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, deck: &nd_sim::attra
     g.part(Panel).boxed(Vec3::new(arc_c.x, y + 3.2, arc_c.y), Vec3::new(deck.head * 0.42, 6.4, 7.0), yaw, rgba(mul(pal.panel(2), 0.8)));
     g.part(Glow).boxed(Vec3::new(arc_c.x, y + 1.6, arc_c.y) - Vec3::new(sea.x, 0.0, sea.y) * 3.52, Vec3::new(deck.head * 0.36, 2.4, 0.04), yaw, rgba(mul(WARM, 0.7)));
     g.part(Glow).boxed(Vec3::new(arc_c.x, y + 5.1, arc_c.y) - Vec3::new(sea.x, 0.0, sea.y) * 3.55, Vec3::new(deck.head * 0.32, 1.2, 0.05), yaw, rgba(NEON_PINK));
+    // [r41-civic] The arcade's front as a seaside hall's: pilasters
+    // standing proud either side of the lit doors, the doors' deep head and
+    // jambs, a cornice, the boards' lines on its sides (mid).
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let fr = arc_c - sea * 3.5;
+        let wall = mul(pal.panel(2), 0.8);
+        let trim = [0.88, 0.88, 0.84];
+        let open = deck.head * 0.18;
+        for sgn in [-1.0f32, 1.0] {
+            for k in [0.0f32, 1.0] {
+                let q = fr + side * sgn * (open + 0.25 + k * (deck.head * 0.21 - open - 0.4)) - sea * 0.12;
+                g.part(Wood).boxed(Vec3::new(q.x, y + 3.2, q.y), Vec3::new(0.5, 6.4, 0.3), yaw, rgba(trim));
+            }
+        }
+        let head = fr - sea * 0.15;
+        g.part(Wood).boxed(Vec3::new(head.x, y + 2.95, head.y), Vec3::new(open * 2.0 + 0.4, 0.3, 0.36), yaw, rgba(trim));
+        g.part(Wood).boxed(Vec3::new(head.x, y + 6.1, head.y), Vec3::new(deck.head * 0.43 + 0.3, 0.35, 0.5), yaw, rgba(trim));
+        for sgn in [-1.0f32, 1.0] {
+            let sd = arc_c + side * sgn * (deck.head * 0.21 + 0.012);
+            let mut yy = y + 0.3;
+            while yy < y + 6.0 {
+                g.part(Matte).boxed(Vec3::new(sd.x, yy, sd.y), Vec3::new(0.01, 0.03, 6.9), yaw, rgba(mul(wall, 0.6)));
+                yy += 0.3;
+            }
+        }
+    });
     // A lit cornice round the arcade's roof.
     for s in [-1.0f32, 1.0] {
         let e = arc_c + sea * 3.55 * s;
@@ -911,7 +1173,7 @@ pub fn grand_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if let Some(path) = plan.and_then(|p| p.paths.iter().find(|p| p.len() >= 2)) {
         let along = (path[1] - path[0]).normalize_or_zero();
         let at = path[0] + along * 2.0;
-        gate_arch_in(g, c, at, along, 7.0, 6.0, mul(pal.stone, 1.1), NEON_GREEN);
+        gate_arch_in(g, c, at, along, 7.0, 6.0, mul(pal.stone, 1.1), NEON_GREEN, "CITY PARK");
     }
     // A glass pavilion: an octagon of glass under a dome.
     for p in free_spots(c, plan, 7.0, &taken, 1) {
@@ -954,6 +1216,9 @@ pub fn grand_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(w, 1.65, 1.65, 0.8, 0.95, 16, rgba(NEON_GREEN));
         taken.push((p, 2.5));
     }
+    // [r41-civic] Its name stone at the gate, the furniture along the
+    // street and the gates' boards (the park's own grain is `park::grain`).
+    visitor_grain(g, c, None, None, "CITY PARK", NEON_GREEN, 0xA78);
 }
 
 /// A zoo: enclosures of savanna, rock and pools with their animals round
@@ -974,9 +1239,8 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 lamp_post_world(g, l, 4.2, pal.street_lamp);
             }
         }
-        if let Some(path) = plan.paths.iter().find(|p| p.len() >= 2) {
-            let along = (path[1] - path[0]).normalize_or_zero();
-            gate_arch_in(g, c, path[0] + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER);
+        if let Some((at, along)) = street_gate(c, plan) {
+            gate_arch_in(g, c, at + along * 1.5, along, 6.5, 6.0, mul(pal.wood, 0.8), NEON_AMBER, "CITY ZOO");
         }
     }
     // The perimeter fence, open at the gate and [K10] where the walks
@@ -1026,6 +1290,22 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Trees in the corners left.
     for p in free_spots(c, plan, 2.5, &taken, 14) {
         tree_in(g, f, pal, p, rng.random_range(5.0..8.0), rng.random_range(1.8..2.6), mul(pal.foliage, rng.random_range(0.85..1.1)));
+    }
+    // [r41-civic] Its name stone, the street furniture, bins and boards
+    // on the loop, and a board at the rail of each enclosure naming who
+    // lives there.
+    visitor_grain(g, c, None, None, "CITY ZOO", NEON_AMBER, 0xA7A);
+    let mut clear = kit::Clearance::of(g);
+    for (p, r) in &taken {
+        let w = wv(c, *p);
+        let to_path = plan.and_then(|pl| pl.paths.iter().flat_map(|path| path.windows(2)).map(|s| nd_sim::geom::project_on_segment(w, s[0], s[1]).1).min_by(|a, b| a.distance(w).total_cmp(&b.distance(w))));
+        let Some(q) = to_path else { continue };
+        let dir = (q - w).normalize_or_zero();
+        let bp = w + dir * (r + 1.0);
+        if c.inside_local(c.frame.to_local(bp)) && clear.free(bp, 0.9) {
+            crate::props::info_board(g, bp, dir.perp().to_angle(), [0.25, 0.18, 0.1], false, c.seed ^ (r.to_bits() as u64));
+            clear.take(bp, 0.9);
+        }
     }
 }
 
@@ -1209,11 +1489,34 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.decal(g, f, Glow, 0.0, 3.0, 0.06, 0.2, 5.0, mul(NEON_VIOLET, 0.7));
         }
     }
+    // [r41-civic] A stone base course and tall windows set deep under
+    // hoods either side of each face's middle (the walls were blank white;
+    // the render's patches are `visitor_grain`'s).
+    let render = kit::Wall::new(Plaster, white);
+    for face in c.faces(&hall) {
+        if face.len < 6.0 {
+            continue;
+        }
+        g.lod(crate::surface::Lod::Mid, |g| face.bx(g, f, Stone, 0.0, 0.55, 0.05, Vec3::new(face.len + 0.1, 1.1, 0.2), mul(pal.stone, 1.1)));
+        let n = ((face.len - 4.0) / 4.5).floor().clamp(0.0, 6.0) as i32;
+        for k in 0..n {
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let t = side * (2.6 + (k / 2) as f32 * 4.5);
+            if t.abs() > face.len * 0.5 - 1.2 || (face.is_front && t.abs() < (4.0f32).min(face.len * 0.5) * 0.5 + 1.4) {
+                continue;
+            }
+            face.glaze(g, c, t, 4.6, crate::depth::PANE, 1.1, 2.8, Pane::Dark);
+            kit::deep_opening(g, c, &face, t, 4.6, 1.1, 2.8, 0.15, mul(white, 0.95), render, true);
+        }
+    }
     let (lo, hi) = bounds(&hall);
     let mid = (lo + hi) * 0.5;
     let wide = (hi.x - lo.x).max(hi.y - lo.y);
     let axis = if hi.x - lo.x >= hi.y - lo.y { Vec2::X } else { Vec2::Y };
     let domes = [(mid, (wide * 0.2).clamp(4.0, 9.0), true), (mid - axis * wide * 0.36, (wide * 0.1).clamp(2.5, 4.5), false), (mid + axis * wide * 0.36, (wide * 0.1).clamp(2.5, 4.5), false)];
+    // [r41-civic] The flat roof round the drums in its membrane (mid).
+    let keep: Vec<(Vec2, f32)> = domes.iter().map(|(p, r, _)| (*p, *r + 0.4)).collect();
+    kit::roof_finish(g, c, &hall, h, &keep, 0x0B5);
     for (k, (p, r, main)) in domes.iter().enumerate() {
         let Some(r) = fit_radius(c, *p, *r, 1.5) else { continue };
         let r = &r;
@@ -1276,6 +1579,9 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     front_lamps(g, c, 3);
+    // [r41-civic] Its name stone, the front furniture, the weather on the
+    // white walls and the plant behind the domes.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Plaster, white), glazed_front: false }), Some(front.at(0.0, 3.0)), "OBSERVATORY", NEON_VIOLET, 0xA7C);
 }
 
 /// [r25-viewdeck] Coin-op viewers along the observatory's parapet: up to
@@ -1396,6 +1702,11 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Panel).quad_facing(ba, -out, rgba(wall));
         let roof = [w3(c, Vec2::new(x0, lo.y), t0), w3(c, Vec2::new(x1, lo.y), t1), w3(c, Vec2::new(x1, hi.y), t1), w3(c, Vec2::new(x0, hi.y), t0)];
         g.part(Panel).quad_facing(roof, Vec3::Y, rgba(mul(wall, 0.95)));
+        // [r41-civic] Standing seams following the wave front to back
+        // (mid): the roof read as one white sheet from a few blocks.
+        let up = (roof[1] - roof[0]).cross(roof[3] - roof[0]).normalize_or_zero();
+        let up = if up.y < 0.0 { -up } else { up };
+        kit::roof_seams(g, c, [roof[0], roof[3], roof[2], roof[1]], up, 1.4, 0.09, mul(wall, 0.78), 0xA0A);
         // Tanks glowing behind the glass.
         let mid = Vec2::new((x0 + x1) * 0.5, lo.y - 0.08);
         if i % 2 == 0 && i > 0 && i + 1 < n {
@@ -1410,6 +1721,7 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Panel).quad_facing(q, c.frame.dir3(Vec2::X * sgn), rgba(wall));
     }
     let front = Face::from_edge(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, lo.y));
+    aquarium_walls(g, c, &front, lo, hi, n, &top, &x, wall);
     entrance(g, c, rng, &front, 0.0, (6.0f32).min(front.len * 0.5), 4.0);
     marquee(g, c, rng, &front, 0.0, 5.2, ((hi.x - lo.x) * 0.35).min(14.0), 1.0, NEON_CYAN);
     // A shark over the door.
@@ -1465,6 +1777,94 @@ pub fn aquarium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).cylinder(w, 1.6, 1.6, 0.02, 0.12, 14, rgba(NEON_CYAN));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] Its name stone, the front furniture and a queue along the
+    // glass at the doors.
+    visitor_grain(g, c, None, Some(front.at(0.0, 3.0)), "AQUARIUM", NEON_CYAN, 0xA7E);
+    queue_lines(g, c, &front, -(front.len * 0.25).min(8.0), 2.6, 6.0, [0.05, 0.25, 0.45]);
+}
+
+/// [r41-civic] The aquarium's walls as built (a glass sheet and flat white
+/// boards before): the curtain wall's mullions and transoms standing proud
+/// of the glass (stopped round the tanks), each tank's window set in a
+/// deep cast concrete surround with its sill, a cast plinth along the
+/// glass; the back and end walls in cladding panels with their seams over
+/// a concrete base course, a coping along the wave's back edge (all mid).
+#[allow(clippy::too_many_arguments)]
+fn aquarium_walls(g: &mut Geometry, c: &Ctx, front: &Face, lo: Vec2, hi: Vec2, n: usize, top: &dyn Fn(usize) -> f32, x: &dyn Fn(usize) -> f32, wall: [f32; 3]) {
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let pal = c.palette;
+    let conc = mul(pal.concrete(0), 1.05);
+    let cx = (lo.x + hi.x) * 0.5;
+    let tank = |i: usize| i % 2 == 0 && i > 0 && i + 1 < n;
+    let steel = mul(pal.steel, 0.75);
+    // The tanks' surrounds (the glow is 8 cm out of the glass).
+    for i in 0..n {
+        if !tank(i) {
+            continue;
+        }
+        let (x0, x1) = (x(i), x(i + 1));
+        let tmin = top(i).min(top(i + 1));
+        let (w, h) = ((x1 - x0) * 1.6, tmin * 0.6);
+        kit::deep_opening(g, c, front, (x0 + x1) * 0.5 - cx, tmin * 0.42, w, h, 0.4, conc, kit::Wall::new(Concrete, conc), false);
+    }
+    g.lod(Lod::Mid, |g| {
+        // Mullions at each bay, clear of the tanks' surrounds.
+        for k in 0..=n {
+            let xt = x(k) - cx;
+            let tk = top(k);
+            let by_tank = (k >= 1 && tank(k - 1)) || tank(k);
+            let y0 = if by_tank { let i = if tank(k) { k } else { k - 1 }; top(i).min(top(i + 1)) * 0.72 + 0.6 } else { 0.6 };
+            if tk - y0 > 0.5 {
+                front.bx(g, f, Metal, xt, (y0 + tk) * 0.5, 0.08, Vec3::new(0.16, tk - y0, 0.16), steel);
+            }
+        }
+        // Transoms every 3.2 m where the bay is not a tank's.
+        for i in 0..n {
+            let (x0, x1) = (x(i), x(i + 1));
+            let tmin = top(i).min(top(i + 1));
+            let mut y = 3.2;
+            while y < tmin - 0.4 {
+                let blocked = (tank(i) || (i >= 1 && tank(i - 1)) || tank(i + 1)) && y < tmin * 0.75 + 0.5;
+                if !blocked {
+                    front.bx(g, f, Metal, (x0 + x1) * 0.5 - cx, y, 0.07, Vec3::new(x1 - x0, 0.1, 0.14), steel);
+                }
+                y += 3.2;
+            }
+        }
+        // The cast plinth along the glass.
+        front.bx(g, f, Concrete, 0.0, 0.3, 0.12, Vec3::new(front.len + 0.2, 0.6, 0.3), mul(conc, 0.95));
+    });
+    // The back and the ends: cladding panels over a base course.
+    let back = Face::new(Vec2::new(lo.x, hi.y), Vec2::new(hi.x, hi.y), Vec2::new(0.0, 1.0));
+    let ymin = (0..=n).map(top).fold(f32::MAX, f32::min);
+    let clad = kit::Wall::new(Panel, wall);
+    kit::wall_finish(g, c, &back, 0.0, ymin, 4.0, clad, 0xA71);
+    for (k, (xe, sgn)) in [(lo.x, -1.0f32), (hi.x, 1.0)].into_iter().enumerate() {
+        let end = Face::new(Vec2::new(xe, lo.y), Vec2::new(xe, hi.y), Vec2::new(sgn, 0.0));
+        let i = if sgn < 0.0 { 0 } else { n };
+        kit::wall_finish(g, c, &end, 0.0, top(i), 4.0, clad, 0xA72 ^ k as u64);
+        g.lod(Lod::Mid, |g| end.bx(g, f, Concrete, 0.0, 0.45, 0.06, Vec3::new(end.len + 0.1, 0.9, 0.14), conc));
+    }
+    g.lod(Lod::Mid, |g| {
+        back.bx(g, f, Concrete, 0.0, 0.45, 0.06, Vec3::new(back.len + 0.1, 0.9, 0.14), conc);
+        // The coping along the back's wavy top.
+        for i in 0..n {
+            let (a, b) = (w3(c, Vec2::new(x(i), hi.y + 0.05), top(i) + 0.08), w3(c, Vec2::new(x(i + 1), hi.y + 0.05), top(i + 1) + 0.08));
+            g.part(Metal).beam(a, b, 0.2, rgba(mul(wall, 0.7)));
+        }
+        // Service doors and louvers on the back (the tanks' plant), where
+        // the back is long enough for them.
+        for k in 0..2 {
+            let t = (k as f32 - 0.5) * back.len * 0.5;
+            if t.abs() + 1.5 < back.len * 0.5 {
+                back.bx(g, f, Metal, t, 1.5, 0.04, Vec3::new(2.6, 3.0, 0.08), mul(steel, 0.9));
+            }
+            if (t + 3.2).abs() + 1.2 < back.len * 0.5 && ymin * 0.6 + 0.8 < ymin {
+                back.bx(g, f, Metal, t + 3.2, ymin * 0.6, 0.04, Vec3::new(2.0, 1.4, 0.1), mul(DARK, 1.5));
+            }
+        }
+    });
 }
 
 /// A botanical garden: the gardens (the sim's plan: beds, pools, a
@@ -1534,6 +1934,9 @@ pub fn botanical_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).boxed(w3(c, end, 0.4), Vec3::new(1.5, 0.2, 1.5), 0.0, rgba(WARM));
         }
     }
+    // [r41-civic] Its name stone and the street furniture; the garden's
+    // grain is the park's.
+    visitor_grain(g, c, None, None, "BOTANIC GARDEN", NEON_GREEN, 0xA80);
 }
 
 /// An opera and concert hall: a podium of steps, a glass foyer, and white
@@ -1551,6 +1954,22 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     block(g, c, Stone, &podium, 0.0, ph, mul(pal.stone, 1.15));
     let pfront = c.front_face(&podium);
     pfront.decal(g, f, Glow, 0.0, ph - 0.4, 0.05, pfront.len * 0.9, 0.12, NEON_AMBER);
+    // [r41-civic] The podium's side windows set deep in its stone.
+    let mut spec = WindowSpec::from_ctx(c);
+    spec.w = 1.4;
+    spec.h = (ph * 0.45).max(1.3);
+    spec.spacing = 4.2;
+    spec.sill = (ph - spec.h) * 0.45;
+    spec.boarded = 0.0;
+    spec.ac = 0.0;
+    // Dark: backstage, and the hall's card counts no storeys.
+    spec.lit = 0.0;
+    spec.frame = mul(pal.steel, 0.6);
+    for (i, face) in c.faces(&podium).iter().enumerate() {
+        if !face.is_front && face.len > 6.0 {
+            kit::deep_windows(g, c, rng, face, 0.0, 1, ph, &spec, kit::Wall::new(Stone, mul(pal.stone, 1.15)), 0xA8C ^ (i as u64) << 8);
+        }
+    }
     led_screen(g, c, rng, &pfront, pfront.len * 0.28, ph * 0.55, (pfront.len * 0.22).min(8.0), ph * 0.6);
     let (lo, hi) = bounds(&podium);
     let along_u = hi.x - lo.x >= hi.y - lo.y;
@@ -1564,7 +1983,21 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     ground(g, f, Stone, &foyer, ph + 4.0, mul(pal.stone, 1.1));
     for face in c.faces(&foyer) {
         if face.len > 3.0 {
+            // [r41-civic] The foyer's light only after dark (by day it lay
+            // over the glass as a tan band), and the glass in bronze
+            // mullions and a transom (mid).
+            let from = g.get(Glow).positions.len();
             face.decal(g, f, Glow, 0.0, ph + 1.6, 0.05, face.len * 0.9, 2.2, mul(WARM, 0.55));
+            mark_glow(g, from, NIGHT_MARK);
+            g.lod(crate::surface::Lod::Mid, |g| {
+                let k = (face.len / 1.8).round().max(2.0) as i32;
+                for i in 1..k {
+                    let t = -face.len * 0.5 + face.len * i as f32 / k as f32;
+                    face.bx(g, f, Metal, t, ph + 2.0, 0.06, Vec3::new(0.08, 4.0, 0.1), mul(pal.bronze, 0.8));
+                }
+                face.bx(g, f, Metal, 0.0, ph + 2.9, 0.06, Vec3::new(face.len, 0.08, 0.1), mul(pal.bronze, 0.8));
+                face.bx(g, f, Metal, 0.0, ph + 3.95, 0.08, Vec3::new(face.len + 0.1, 0.12, 0.16), mul(pal.bronze, 0.7));
+            });
         }
     }
     // The sails: shells like slices of a sphere standing on their corners,
@@ -1595,6 +2028,19 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     front_lamps(g, c, 5);
+    // [r41-civic] Its name stone, the front furniture, the podium's weather,
+    // poster stands for the season and a queue at the box office.
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false, y0: 0.0, wall: kit::Wall::new(Stone, mul(pal.stone, 1.15)), glazed_front: false }), Some(pfront.at(0.0, 3.0)), "OPERA HOUSE", NEON_AMBER, 0xA82);
+    let clear = kit::Clearance::of(g);
+    for k in [-1.0f32, 1.0] {
+        let p = pfront.at(k * (pfront.len * 0.18 + 2.0), 4.2);
+        let w = wv(c, p);
+        if fits(c, p, 0.8, 0.4) && clear.free(w, 0.9) {
+            let along = c.frame.dir3(pfront.tangent);
+            crate::props::info_board(g, w, along.z.atan2(along.x), [0.08, 0.08, 0.09], false, c.seed ^ k.to_bits() as u64);
+        }
+    }
+    queue_lines(g, c, &pfront, -pfront.len * 0.22, 2.2, 5.0, [0.5, 0.05, 0.08]);
 }
 
 /// One sail of the opera house: a curved shell from two corners on the
@@ -1715,9 +2161,8 @@ pub fn amusement_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 lamp_post_world(g, *p + Vec2::from_angle(*yaw) * -1.2, 4.4, pal.street_lamp);
             }
         }
-        if let Some(path) = plan.paths.iter().find(|p| p.len() >= 2) {
-            let along = (path[1] - path[0]).normalize_or_zero();
-            gate_arch_in(g, c, path[0] + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK);
+        if let Some((at, along)) = street_gate(c, plan) {
+            gate_arch_in(g, c, at + along * 1.5, along, 8.0, 7.5, [0.95, 0.85, 0.3], NEON_PINK, "FUNLAND");
         }
     }
     // A fence round it all, open at the ways in.
@@ -1771,6 +2216,9 @@ pub fn amusement_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for p in free_spots(c, plan, 2.5, &taken, 10) {
         tree_in(g, f, pal, p, rng.random_range(5.0..7.0), rng.random_range(1.6..2.2), mul(pal.foliage, rng.random_range(0.9..1.1)));
     }
+    // [r41-civic] Its name stone, the furniture at the gate, bins and
+    // boards on the midway.
+    visitor_grain(g, c, None, None, "FUN PARK", NEON_PINK, 0xA84);
 }
 
 /// A convention centre: a long hall under a shallow barrel roof on steel
@@ -1800,7 +2248,30 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let t = -front.len * 0.5 + 3.0 + k as f32 * 6.0;
         front.bx(g, f, Metal, t, h * 0.5, 0.15, Vec3::new(0.25, h, 0.25), SILVER);
     }
+    // [r41-civic] The halls' light behind the glass only after dark (by day
+    // the lit sheet read as a flat tan band across the glass).
+    let from = g.get(Glow).positions.len();
     front.decal(g, f, Glow, 0.0, h * 0.42, 0.06, front.len * 0.94, h * 0.6, mul(WARM, 0.45));
+    mark_glow(g, from, NIGHT_MARK);
+    // [r41-civic] The curtain wall's transoms every 4 m and its cast base
+    // (mid), the lighter mullions between the main ones (near): it read as
+    // one tinted sheet.
+    g.lod(crate::surface::Lod::Mid, |g| {
+        let mut y = 4.0;
+        while y < h - 0.8 {
+            front.bx(g, f, Metal, 0.0, y, 0.1, Vec3::new(front.len, 0.16, 0.2), mul(SILVER, 0.9));
+            y += 4.0;
+        }
+        front.bx(g, f, Concrete, 0.0, 0.3, 0.12, Vec3::new(front.len + 0.1, 0.6, 0.3), mul(pal.concrete(0), 1.05));
+        front.bx(g, f, Metal, 0.0, h - 0.2, 0.14, Vec3::new(front.len + 0.1, 0.4, 0.3), mul(SILVER, 0.8));
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        let k = (front.len / 1.5) as i32;
+        for j in 1..k {
+            let t = -front.len * 0.5 + j as f32 * 1.5;
+            front.decal(g, f, Metal, t, h * 0.5, 0.075, 0.07, h - 0.8, mul(SILVER, 0.75));
+        }
+    });
     // A barrel roof over the hall: ribs across, sheeting between.
     let n = 10;
     let span = hi.y - lo.y;
@@ -1810,6 +2281,21 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (y0, y1) = (arch(i as f32 / n as f32), arch((i + 1) as f32 / n as f32));
         let q = [w3(c, Vec2::new(lo.x, v0), y0), w3(c, Vec2::new(lo.x, v1), y1), w3(c, Vec2::new(hi.x, v1), y1), w3(c, Vec2::new(hi.x, v0), y0)];
         g.part(Metal).quad_facing(q, Vec3::Y, rgba(mul(SILVER, 0.9)));
+    }
+    // [r41-civic] The barrel's ends closed: the walls stopped at the eaves
+    // and the sky showed between them and the roof (up to 5 m), and each
+    // carries a glazed lunette.
+    for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
+        let out = f.dir3(Vec2::X * s);
+        let base = |d: f32| w3(c, Vec2::new(u + s * d, (lo.y + hi.y) * 0.5), h);
+        for i in 0..n {
+            let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+            let p = |t: f32, d: f32| w3(c, Vec2::new(u + s * d, lo.y + span * t), arch(t));
+            g.part(Panel).tri_facing(base(0.0), p(t0, 0.0), p(t1, 0.0), out, rgba(wall));
+            // The lunette: the same fan drawn 70 % of the way up, in glass.
+            let q = |t: f32| base(0.05) + (p(t, 0.05) - base(0.05)) * 0.7;
+            g.part(Glass).tri_facing(base(0.05), q(t0), q(t1), out, rgba(glass));
+        }
     }
     let ribs = ((hi.x - lo.x) / 8.0).ceil() as i32;
     for k in 0..=ribs {
@@ -1849,6 +2335,19 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Tarp).boxed(Vec3::new(w.x, 8.2, w.y) + f.dir3(Vec2::X) * 0.8, Vec3::new(1.5, 1.0, 0.03), f.yaw(), rgba(mul(flags[k], 0.35)));
     }
     front_lamps(g, c, 5);
+    // [r41-civic] Its name stone, the front furniture, the hall's weather
+    // and plant, banners for the show on the sides, a taxi rank plate and
+    // the queue for the doors.
+    visitor_grain(g, c, Some(Hall { poly: &hall, top: h, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, wall), glazed_front: true }), Some(front.at(0.0, 3.0)), "CONVENTION CENTER", NEON_CYAN, 0xA86);
+    for (i, side) in c.faces(&hall).iter().filter(|fc| !fc.is_front && fc.out.y.abs() < 0.5 && fc.len > 12.0).enumerate() {
+        kit::banners(g, c, side, 0.0, h - 1.5, (h * 0.4).min(8.0), 4, 3.0, &[[0.08, 0.25, 0.5], [0.85, 0.5, 0.08], [0.9, 0.9, 0.88]], 0xA87 ^ i as u64);
+    }
+    queue_lines(g, c, &front, front.len * 0.28, canopy_d * 0.5 + 0.6, 6.0, [0.08, 0.25, 0.5]);
+    let tp = front.at(-front.len * 0.42, canopy_d + 1.6);
+    if fits(c, tp, 0.5, 0.3) {
+        let along = c.frame.dir3(front.tangent);
+        crate::props::sign_post(g, wv(c, tp), along.z.atan2(along.x), 2.6, 0.9, 0.45, [0.9, 0.75, 0.1], [0.2, 0.2, 0.22]);
+    }
 }
 
 /// A cathedral: a stone nave with buttresses down its sides, twin west
@@ -1877,6 +2376,8 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = [w3(c, Vec2::new(u0, lo.y), wall_h), w3(c, Vec2::new(u0, hi.y), wall_h), w3(c, Vec2::new(mid_u, hi.y), ridge), w3(c, Vec2::new(mid_u, lo.y), ridge)];
         let n = Vec3::new(f.dir3(Vec2::X).x * side, 0.8, f.dir3(Vec2::X).z * side).normalize();
         g.part(Metal).quad_facing(q, n, rgba([0.28, 0.32, 0.36]));
+        // [r41-civic] The lead in rolls up the slope (mid).
+        kit::roof_seams(g, c, q, n, 1.2, 0.1, [0.2, 0.23, 0.26], 0xA89 ^ (side > 0.0) as u64);
     }
     for v0 in [lo.y, hi.y] {
         let out = if v0 == lo.y { -1.0 } else { 1.0 };
@@ -1887,6 +2388,36 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let tw = (hi.y - lo.y) * 0.1;
     let transept = fit_inside(c, &rect(mid_u, cross_v, (hi.x - lo.x) * 1.15, tw));
     block(g, c, Stone, &transept, 0.0, wall_h * 0.9, stone);
+    // [r41-civic] The transept's arms in stone courses with a tall lancet
+    // set deep in each end and each side, dark by day and lit after dark like the nave's: they were
+    // blank blocks, a dark box beside the front from the street. Only the
+    // pieces outside the nave, and only square faces (one clipped to the
+    // lot can run askew).
+    if transept.len() >= 3 {
+        let (tlo, thi) = bounds(&transept);
+        let tt = wall_h * 0.9;
+        let wall = kit::Wall::new(Stone, stone);
+        for face in c.faces(&transept) {
+            let segs: Vec<Face> = if face.out.x.abs() > 0.99 {
+                if face.len > 2.5 && (face.a.x < lo.x - 0.1 || face.a.x > hi.x + 0.1) { vec![face] } else { vec![] }
+            } else if face.out.y.abs() > 0.99 {
+                let y = face.a.y;
+                [(tlo.x, lo.x), (hi.x, thi.x)].iter().filter(|(x0, x1)| x1 - x0 > 2.5).map(|(x0, x1)| Face::new(Vec2::new(*x0, y), Vec2::new(*x1, y), face.out)).collect()
+            } else {
+                vec![]
+            };
+            for sf in segs {
+                kit::wall_finish(g, c, &sf, 0.0, tt - 0.5, 6.0, wall, 0xA8B ^ ((sf.mid().x * 8.0) as i64 as u64) ^ ((sf.mid().y * 8.0) as i64 as u64) << 12);
+                let ww = (sf.len * 0.3).clamp(1.0, 2.0);
+                let wh = (tt * 0.55).min(tt - 3.0);
+                sf.glaze(g, c, 0.0, tt * 0.5, crate::depth::PANE, ww, wh, Pane::Dark);
+                let from = g.get(Glow).colors.len();
+                sf.decal(g, f, Glow, 0.0, tt * 0.5, 0.06, ww, wh, [0.6, 0.35, 1.1]);
+                mark_glow(g, from, NIGHT_MARK);
+                kit::deep_opening(g, c, &sf, 0.0, tt * 0.5, ww, wh, 0.25, mul(stone, 0.85), wall, false);
+            }
+        }
+    }
     // The lantern over the crossing.
     let crossing = Vec2::new(mid_u, cross_v);
     if let Some(lr) = fit_radius(c, crossing, 3.2, 1.2) {
@@ -1895,22 +2426,43 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Metal).cylinder_capped(wv(c, crossing), lr * 0.94, 0.05, ridge + 6.0, ridge + 14.0, 8, false, false, rgba([0.3, 0.36, 0.4]));
     }
     // Buttresses down both sides, tall windows glowing between them.
+    // [r41-civic] The buttresses stand between the bays (they stood in
+    // front of the windows' middles), each window set deep in the stone
+    // under its head.
     let bays = ((hi.y - lo.y) / 6.0).floor().max(3.0) as i32;
-    for k in 0..bays {
-        let v = lo.y + (k as f32 + 0.5) * (hi.y - lo.y) / bays as f32;
+    let bay = (hi.y - lo.y) / bays as f32;
+    // (Not at the nave's ends: the west towers and the wall's own pipes
+    // and cabinets stand there.)
+    for k in 1..bays {
+        let v = lo.y + k as f32 * bay;
         for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
             let p = Vec2::new(u + s * 1.2, v);
             if fits(c, p, 0.6, 0.2) {
                 f.bx(g, Stone, p.x, wall_h * 0.4, p.y, Vec3::new(2.4, wall_h * 0.8, 1.0), mul(stone, 0.9));
             }
+        }
+    }
+    for k in 0..bays {
+        let v = lo.y + (k as f32 + 0.5) * bay;
+        for (u, s) in [(lo.x, -1.0f32), (hi.x, 1.0)] {
             let side = Face::new(Vec2::new(u, v - 2.0), Vec2::new(u, v + 2.0), Vec2::X * s);
+            // [r41-civic] Dark leaded glass by day, the colored light only
+            // after dark (by day a violet bar).
+            side.glaze(g, c, 0.0, wall_h * 0.5, crate::depth::PANE, 1.6, wall_h * 0.55, Pane::Dark);
+            let from = g.get(Glow).colors.len();
             side.decal(g, f, Glow, 0.0, wall_h * 0.5, 0.06, 1.6, wall_h * 0.55, [0.6, 0.35, 1.1]);
+            mark_glow(g, from, NIGHT_MARK);
+            kit::deep_opening(g, c, &side, 0.0, wall_h * 0.5, 1.6, wall_h * 0.55, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
         }
     }
     // The west front: twin towers and their spires, the rose window and
     // the doors.
     let tower_w = ((hi.x - lo.x) * 0.38).clamp(4.0, 9.0f32.max(wall_h * 0.45));
     let th = wall_h + 18.0f32.max(wall_h * 1.25);
+    // Where the towers stand once fitted to the lot (a tower pushed in off
+    // the lot's edge can meet the other, their fronts in one line): the
+    // second one's stone gets no courses if it meets the first.
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
     for s in [-1.0f32, 1.0] {
         let cu = mid_u + s * ((hi.x - lo.x) * 0.5 + tower_w * 0.35);
         let t = fit_inside(c, &rect(cu, lo.y + tower_w * 0.5, tower_w * 0.5, tower_w * 0.5));
@@ -1919,14 +2471,52 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         block(g, c, Stone, &t, 0.0, th, stone);
         let (tl, thi) = bounds(&t);
+        let meets = placed.iter().any(|(a, b)| tl.x < b.x + 0.1 && thi.x > a.x - 0.1 && tl.y < b.y + 0.1 && thi.y > a.y - 0.1);
+        placed.push((tl, thi));
         let tc = (tl + thi) * 0.5;
         let r = (thi.x - tl.x).min(thi.y - tl.y) * 0.45;
         g.part(Stone).cylinder_capped(wv(c, tc), r, 0.15, th, th + 16.0, 8, false, false, rgba(mul(stone, 0.95)));
         g.part(Glow).cylinder(wv(c, tc), r + 0.05, r + 0.05, th - 0.4, th - 0.1, 8, rgba(NEON_AMBER));
-        // Belfry openings.
-        for face in c.faces(&t) {
+        // Belfry openings. [r41-civic] By day dark and louvered (they were
+        // flat lit squares), lit only after dark; the towers' stone in
+        // courses, and a lancet set deep in each stage below the belfry.
+        let faces = c.faces(&t);
+        let n = faces.len();
+        for (i, face) in faces.iter().enumerate() {
+            // A tower clipped to the lot can have two edges in one line;
+            // their courses would overlap at the joint, so neither gets them.
+            let lined = n > 1 && [faces[(i + n - 1) % n].out, faces[(i + 1) % n].out].iter().any(|o| o.dot(face.out) > 0.999);
             if face.len > 2.0 {
-                face.decal(g, f, Glow, 0.0, th - 4.0, 0.06, face.len * 0.35, 3.5, mul(WARM, 0.7));
+                let bw = face.len * 0.35;
+                face.decal(g, f, Matte, 0.0, th - 4.0, 0.04, bw, 3.5, [0.06, 0.06, 0.07]);
+                let from = g.get(Glow).colors.len();
+                face.decal(g, f, Glow, 0.0, th - 4.0, 0.06, bw, 3.5, mul(WARM, 0.7));
+                mark_glow(g, from, NIGHT_MARK);
+                g.lod(crate::surface::Lod::Mid, |g| {
+                    for k in 0..6 {
+                        face.bx(g, f, Metal, 0.0, th - 5.55 + k as f32 * 0.55, 0.1, Vec3::new(bw - 0.1, 0.07, 0.06), mul(stone, 0.55));
+                    }
+                });
+                kit::deep_opening(g, c, face, 0.0, th - 4.0, bw, 3.5, 0.25, mul(stone, 0.85), kit::Wall::new(Stone, stone), false);
+                // A front's courses stop at the nave's west wall, which has
+                // its own (`visitor_grain`) in the same plane.
+                let course = if face.out.dot(Vec2::new(0.0, -1.0)) > 0.999 && (face.a.y - lo.y).abs() < 0.05 {
+                    let (x0, x1) = if s < 0.0 { (face.a.x.min(face.b.x), lo.x - 0.1) } else { (hi.x + 0.1, face.a.x.max(face.b.x)) };
+                    (x1 - x0 > 1.0).then(|| Face::new(Vec2::new(x0, lo.y), Vec2::new(x1, lo.y), face.out))
+                } else {
+                    Some(*face)
+                };
+                if let (Some(cf), false, false) = (course, lined, meets) {
+                    kit::wall_finish(g, c, &cf, 0.0, th - 6.5, 6.0, kit::Wall::new(Stone, stone), 0xA8A ^ (s > 0.0) as u64 ^ (cf.len * 16.0) as u64);
+                }
+                if c.reach_out(face) > -0.25 {
+                    let mut y = 7.5;
+                    while y + 2.0 < th - 7.0 {
+                        face.glaze(g, c, 0.0, y, crate::depth::PANE, 0.8, 3.0, Pane::Dark);
+                        kit::deep_opening(g, c, face, 0.0, y, 0.8, 3.0, 0.18, mul(stone, 0.85), kit::Wall::new(Stone, stone), true);
+                        y += 9.0;
+                    }
+                }
             }
         }
         g.part(Metal).cylinder(wv(c, tc), 0.08, 0.08, th + 16.0, th + 18.0, 4, rgba([0.85, 0.75, 0.4]));
@@ -1961,6 +2551,19 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let _ = bhi;
     front_lamps(g, c, 4);
+    // [r41-civic] The weather on its stone (streaks down from the eaves,
+    // pipes and dirt on the aisles), the front furniture, and the notice
+    // board of services by the west door.
+    visitor_grain(g, c, Some(Hall { poly: &nave, top: wall_h, flat: false, y0: 0.0, wall: kit::Wall::new(Stone, stone), glazed_front: false }), Some(west.at(0.0, 3.0)), "", NEON_VIOLET, 0xA88);
+    let bp = west.at(((hi.x - lo.x) * 0.4).min(5.0) * 0.5 + 2.6, 2.2);
+    if fits(c, bp, 0.9, 0.3) {
+        let clear = kit::Clearance::of(g);
+        let w = wv(c, bp);
+        if clear.free(w, 0.9) {
+            let along = c.frame.dir3(west.tangent);
+            crate::props::info_board(g, w, along.z.atan2(along.x), [0.12, 0.08, 0.06], false, c.seed ^ 0xA89);
+        }
+    }
 }
 
 /// A casino resort: a curved hotel tower of glass over a podium of neon,
@@ -1986,6 +2589,11 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for face in c.faces(&podium) {
         if face.len > 4.0 && !face.is_front {
             face.decal(g, f, Glow, 0.0, ph - 0.6, 0.05, face.len * 0.9, 0.18, NEON_PINK);
+            // [r41-civic] The gaming floor's smoked glass, a ribbon set deep
+            // in the cladding.
+            if face.len > 10.0 {
+                kit::deep_band(g, c, rng, &face, ph * 0.45, face.len * 0.7, 2.4, kit::Wall::new(Panel, [0.16, 0.12, 0.2]));
+            }
         }
     }
     entrance(g, c, rng, &front, -front.len * 0.15, (8.0f32).min(front.len * 0.3), 4.5);
@@ -2018,8 +2626,12 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if tower.len() >= 3 {
         extrude(g, f, Glass, &tower, ph, ph + th, glass);
         ground(g, f, Panel, &tower, ph + th, [0.2, 0.18, 0.24]);
+        // [r41-civic] The crescent is laid clockwise, so its edges' `out`
+        // looked in: the lit floors lay inside the glass. Faced out now.
+        let area2: f32 = (0..tower.len()).map(|i| { let (a, b) = (tower[i], tower[(i + 1) % tower.len()]); a.x * b.y - b.x * a.y }).sum();
+        let out_faces: Vec<Face> = c.faces(&tower).into_iter().map(|fc| if area2 < 0.0 { fc.reversed() } else { fc }).collect();
         // Floors lit warm, a crown of light.
-        for face in c.faces(&tower) {
+        for face in out_faces.iter() {
             if face.len > 1.5 {
                 let mut y = ph + 3.0;
                 while y < ph + th - 2.0 {
@@ -2030,6 +2642,37 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
                 face.decal(g, f, Glow, 0.0, ph + th - 0.6, 0.05, face.len, 0.4, NEON_AMBER);
             }
+        }
+        // [r41-civic] The tower's skin as a curtain wall reads from a few
+        // blocks (a glass sheet with lit stripes before): the floors' slab
+        // edges standing proud between the lit bands, bronze mullion fins
+        // every 1.6 m, and a crown screen 3 m over the roof on the
+        // crescent's outer face (the screen in the base: it is the outline).
+        // The crescent's outer faces are picked by where they stand and
+        // face (not by index: `fit_inside` may clip the ring): past the
+        // arc's chord (v > pv) and facing away from its center.
+        let bronze = [0.42, 0.33, 0.2];
+        let hub = Vec2::new(pu, pv);
+        for face in out_faces.iter() {
+            if face.len <= 1.5 {
+                continue;
+            }
+            let mid = face.mid();
+            if mid.y > pv + 0.01 && face.out.dot(mid - hub) > 0.0 {
+                face.bx(g, f, Metal, 0.0, ph + th + 1.5, -0.1, Vec3::new(face.len + 0.05, 3.0, 0.2), mul(glass, 0.7));
+            }
+            g.lod(crate::surface::Lod::Mid, |g| {
+                let mut y = ph + 4.7;
+                while y < ph + th - 1.0 {
+                    face.bx(g, f, Panel, 0.0, y, 0.06, Vec3::new(face.len + 0.04, 0.4, 0.24), [0.2, 0.18, 0.24]);
+                    y += 3.4;
+                }
+                let k = (face.len / 1.6).round().max(1.0) as i32;
+                for j in 0..k {
+                    let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / k as f32;
+                    face.bx(g, f, Metal, t, ph + th * 0.5, 0.13, Vec3::new(0.1, th, 0.32), bronze);
+                }
+            });
         }
     }
     // The pool deck on the podium's roof, palms round it.
@@ -2059,4 +2702,165 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Glow).boxed(Vec3::new(w.x, 16.6, w.y), Vec3::new(1.4, 1.4, 1.4), PI / 4.0, rgba(NEON_AMBER));
     }
     front_lamps(g, c, 4);
+    // [r41-civic] The podium's weather and plant behind the pool, the front
+    // furniture, the valet stand and red ropes at the doors, flags of the
+    // house, a taxi rank plate.
+    visitor_grain(g, c, Some(Hall { poly: &podium, top: ph, flat: false, y0: 0.0, wall: kit::Wall::new(Panel, [0.16, 0.12, 0.2]), glazed_front: false }), Some(pc), "", NEON_AMBER, 0xA8A);
+    queue_lines(g, c, &front, -front.len * 0.15 + pw * 0.5 + 3.0, 2.0, 4.0, [0.6, 0.04, 0.06]);
+    let vp = front.at(-front.len * 0.15 - pw * 0.5 - 1.2, 5.0);
+    if fits(c, vp, 0.6, 0.3) {
+        let w = wv(c, vp);
+        g.lod(crate::surface::Lod::Near, |g| {
+            g.part(Wood).boxed(Vec3::new(w.x, 0.55, w.y), Vec3::new(0.7, 1.1, 0.5), f.yaw(), rgba([0.35, 0.12, 0.08]));
+            g.part(Metal).boxed(Vec3::new(w.x, 1.12, w.y), Vec3::new(0.8, 0.04, 0.6), f.yaw(), rgba([0.75, 0.6, 0.25]));
+        });
+    }
+    kit::flags(g, c, &front, front.len * 0.25, 6.5, 3, 3.0, 10.0);
+    let tp = front.at(front.len * 0.42, 6.0);
+    if fits(c, tp, 0.5, 0.3) {
+        let along = c.frame.dir3(front.tangent);
+        crate::props::sign_post(g, wv(c, tp), along.z.atan2(along.x), 2.6, 0.9, 0.45, [0.9, 0.75, 0.1], [0.2, 0.2, 0.22]);
+    }
+}
+
+impl super::Style {
+    /// [r41-civic] The service whose grounds plan a style walks (its paths,
+    /// gates and beds come from the plan the sim lays out for the service):
+    /// what a preview, the building viewer and the tests pass as
+    /// `Extras::service` to draw it as the city does. `None` for a style
+    /// without grounds.
+    pub fn grounds_service(self) -> Option<nd_sim::ServiceKind> {
+        use nd_sim::ServiceKind as K;
+        match self {
+            super::Style::GrandPark => Some(K::GrandPark),
+            super::Style::Zoo => Some(K::Zoo),
+            super::Style::BotanicalGarden => Some(K::BotanicalGarden),
+            super::Style::PleasurePier => Some(K::Pier),
+            super::Style::AmusementPark => Some(K::AmusementPark),
+            _ => None,
+        }
+    }
+}
+
+// ── [r41-civic] the visitors' grain ─────────────────────────────────────────
+
+/// The main building of an attraction as the grain sees it: its outline
+/// (lot-local), the height of its walls and whether its roof is flat
+/// enough for plant.
+struct Hall<'a> {
+    poly: &'a [Vec2],
+    top: f32,
+    flat: bool,
+    /// [r41-civic] Its walls' foot and material, for the courses, panels
+    /// and joints drawn on them and the stains that fade into them.
+    y0: f32,
+    wall: kit::Wall,
+    /// The front is a glass curtain wall (its own mullions and transoms):
+    /// no coping streaks or wall courses on it (light streaks over the dark
+    /// glass hung like icicles under the roof band).
+    glazed_front: bool,
+}
+
+/// [r41-civic] What a landmark that crowds come to wears, on top of its
+/// own design: its name on a stone at the street corner (lit letters, read
+/// at night across the square), the street furniture along its front
+/// (`civic_kit::forecourt_furniture`: benches, bins, bike hoops with bikes,
+/// a map board), the main building's weather (streaks down from the
+/// coping, rainwater pipes, meter cabinets, dirt at the foot) and the plant
+/// on a flat roof; on grounds from a plan, a bin by every other bench, the
+/// map board at the gates and litter on cheap land. All hashed from the
+/// seed, in the shared bands.
+fn visitor_grain(g: &mut Geometry, c: &Ctx, hall: Option<Hall>, door: Option<Vec2>, name: &str, neon: [f32; 3], salt: u64) {
+    let f = &c.frame;
+    let pal = c.palette;
+    if let Some(h) = &hall {
+        for (i, face) in c.faces(h.poly).iter().enumerate() {
+            if face.len < 4.0 {
+                continue;
+            }
+            let k = salt ^ (i as u64) << 8;
+            if h.glazed_front && face.is_front {
+                continue;
+            }
+            kit::wall_finish(g, c, face, h.y0, h.top - 0.2, 4.5, h.wall, k ^ 0x42);
+            kit::coping_streaks(g, c, face, h.top, (h.top * 0.18).clamp(0.6, 1.6), h.wall, k);
+            if !face.is_front && face.len > 7.0 {
+                kit::wall_services(g, c, face, h.top, 0.9, h.wall, k ^ 0x40);
+            }
+        }
+        if h.flat {
+            kit::roof_plant(g, c, h.poly, h.top, salt ^ 0x41);
+        }
+    }
+    // The name stone at a front corner, where nothing stands.
+    let front = c.front_face(&c.lot_poly);
+    if front.len > 16.0 && !name.is_empty() {
+        let clear = kit::Clearance::of(g);
+        let w = (name.len() as f32 * 0.42 + 1.0).min(front.len * 0.3);
+        let first = if kit::h01(c, salt ^ 0x42) < 0.5 { -1.0f32 } else { 1.0 };
+        for s in [first, -first] {
+            let t = s * (front.len * 0.5 - w * 0.5 - 1.6);
+            let p = front.at(t, -2.0);
+            let ok = [-0.5f32, 0.0, 0.5].iter().all(|k| {
+                let q = p + front.tangent * w * *k;
+                c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > 1.0 && clear.free(f.to_world(q.x, q.y), 0.7)
+            });
+            if !ok {
+                continue;
+            }
+            let stone = mul(pal.stone, 0.55);
+            let slab = Face::new(p - front.tangent * (w * 0.5), p + front.tangent * (w * 0.5), front.out);
+            g.lod(crate::surface::Lod::Mid, |g| {
+                slab.bx(g, f, Stone, 0.0, 0.6, 0.0, Vec3::new(w, 1.2, 0.5), stone);
+                slab.bx(g, f, Stone, 0.0, 0.06, 0.0, Vec3::new(w + 0.3, 0.12, 0.8), mul(stone, 0.8));
+            });
+            // Grounds (a garden, a park, a zoo) carry bronze letters (Mid):
+            // lit ones in the base put a big garden over its triangle budget.
+            let lit = c.park.is_none();
+            kit::lettering(g, c, &slab, 0.0, 0.72, 0.27, w - 0.5, 0.42, name, if lit { neon } else { pal.bronze }, lit);
+            break;
+        }
+    }
+    kit::forecourt_furniture(g, c, 2.6, door, salt ^ 0x43);
+    // The grounds of a plan: bins by the benches, the gates' map boards.
+    if let Some(plan) = c.park.as_ref() {
+        let mut clear = kit::Clearance::of(g);
+        for (i, (b, facing)) in plan.benches.iter().enumerate() {
+            if i % 2 == 1 {
+                continue;
+            }
+            let side = Vec2::from_angle(*facing).perp();
+            let p = *b + side * 1.4;
+            if c.inside_local(f.to_local(p)) && clear.free(p, 0.35) {
+                crate::props::bin(g, p, mul(pal.steel, 0.5));
+                clear.take(p, 0.35);
+                if c.tier == nd_sim::Tier::Low {
+                    crate::props::litter(g, p, 1.2, 4, c.seed ^ salt ^ i as u64);
+                }
+            }
+        }
+        for (i, e) in plan.entrances.iter().enumerate() {
+            let Some(path) = plan.paths.iter().find(|p| p.first().is_some_and(|q| q.distance(*e) < 3.0) && p.len() >= 2) else { continue };
+            let dir = (path[1] - path[0]).normalize_or_zero();
+            let p = *e + dir * 3.0 + dir.perp() * 3.2;
+            if c.inside_local(f.to_local(p)) && distance_to_boundary(f.to_local(p), &c.lot_poly) > 1.0 && clear.free(p, 0.9) {
+                crate::props::info_board(g, p, dir.perp().to_angle(), [0.1, 0.14, 0.13], true, c.seed ^ i as u64);
+                clear.take(p, 0.9);
+            }
+        }
+    }
+}
+
+/// A queue of posts and belts along a face, `d` out from it, `len` long
+/// either side of `t`: two lanes, the way the crowds wait at a ticket hall.
+fn queue_lines(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, d: f32, len: f32, belt: [f32; 3]) {
+    let f = &c.frame;
+    let clear = kit::Clearance::of(g);
+    for lane in [0.0f32, 1.1] {
+        let (a, b) = (face.at(t - len * 0.5, d + lane), face.at(t + len * 0.5, d + lane));
+        let (wa, wb) = (f.to_world(a.x, a.y), f.to_world(b.x, b.y));
+        if c.inside_local(a) && c.inside_local(b) && clear.free(wa, 0.25) && clear.free(wb, 0.25) && clear.free(wa.lerp(wb, 0.5), 0.25) {
+            crate::props::stanchions(g, wa, wb, belt);
+        }
+    }
 }

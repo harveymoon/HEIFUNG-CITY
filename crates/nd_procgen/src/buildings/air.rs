@@ -1,22 +1,21 @@
 //! Air transport buildings: the vertiport style (a fenced drone pad, a
 //! terminal with a landing deck on its roof, a skyport with a control
-//! tower) and the rooftop helideck a dear tower grows when the sim gives it
+//! tower) and the rooftop helideck an expensive tower grows when the sim gives it
 //! a pad (`nd_sim::air`). Every pad drawn is recorded in `Geometry::pads`
 //! so the renderer can land aircraft on the real deck.
 
 use super::parts::*;
 use super::Ctx;
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::Tier;
 use rand::Rng;
 
 const PAD_GREEN: [f32; 3] = [0.3, 2.4, 0.9];
 const PAD_AMBER: [f32; 3] = [2.6, 1.3, 0.15];
-const SOCK: [f32; 3] = [0.95, 0.35, 0.05];
 
 /// Where a helideck fits on top of a building: the highest roof with a
-/// clear, level disc of room. Returns the deck centre (world x, z), its
+/// clear, level disc of room. Returns the deck center (world x, z), its
 /// radius, the roof height under it and the deck height (on stilts clear of
 /// the roof plant). Works on a 1 m height map of everything drawn so far:
 /// flat, upward faces fill the cells they cover, everything else (walls,
@@ -77,7 +76,7 @@ pub fn roof_site(g: &Geometry, on_lot: impl Fn(Vec2) -> bool) -> Option<(Vec2, f
     }
     // Best disc per radius: a level roof under all of it (no overhang past
     // the edge), nothing much above it; the highest deck wins, a bigger
-    // one when they are within a couple of metres.
+    // one when they are within a couple of meters.
     let mut best: Option<(f32, f32, Vec2, f32, f32)> = None;
     // First a deck over the roof; failing that one cantilevered off the
     // top of a slim tower, over the lot.
@@ -141,23 +140,20 @@ pub fn rooftop_deck(g: &mut Geometry, c: &Ctx) -> bool {
     // Underside frame, then the pad itself.
     g.part(Metal).cylinder(centre, r * 0.75, r * 0.95, deck - 0.9, deck - 0.3, 12, rgba(steel));
     helipad(g, c, local, deck - 0.3, r);
-    // Edge lights round the rim, green and amber.
+    // Edge lights around the rim, green and amber.
     for k in 0..10 {
         let a = k as f32 * std::f32::consts::TAU / 10.0;
         let p = local + Vec2::new(a.cos(), a.sin()) * (r + 0.05);
         f.bx(g, Glow, p.x, deck + 0.12, p.y, Vec3::splat(0.22), if k % 2 == 0 { PAD_GREEN } else { PAD_AMBER });
     }
     // Windsock on a short pole at the rim.
-    let w = local + Vec2::new(r * 0.8, 0.0);
-    f.bx(g, Metal, w.x, deck + 1.2, w.y, Vec3::new(0.08, 2.4, 0.08), steel);
-    f.bx(g, Tarp, w.x + 0.45, deck + 2.25, w.y, Vec3::new(0.9, 0.3, 0.3), SOCK);
-    aviation_light_local(g, f, pal, w.x, deck + 2.5, w.y, 0.14);
+    windsock(g, f, pal, local + Vec2::new(r * 0.8, 0.0), deck, 2.4, 0.9, steel);
     true
 }
 
-/// Pad centres on a polygon (lot-local): as many as `want` fit on a grid
+/// Pad centers on a polygon (lot-local): as many as `want` fit on a grid
 /// with room for a deck of radius `r` each.
-/// Pad centres on `poly` with the radius each one fits: `r` on a grid, or
+/// Pad centers on `poly` with the radius each one fits: `r` on a grid, or
 /// one smaller pad on the deepest point.
 fn pad_spots(poly: &[Vec2], want: usize, r: f32) -> Vec<(Vec2, f32)> {
     let inner = offset_poly(poly, r + 0.4);
@@ -220,14 +216,61 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             charger(g, c, p + Vec2::new(r + 0.3, 0.0), 0.0);
         }
         let front = c.front_face(&lot);
-        let k = front.at(front.len * 0.3, 2.2);
-        if c.inside_local(k) && distance_to_boundary(k, &c.lot_poly) > 1.6 && spots.iter().all(|(p, _)| p.distance(k) > r + 1.8) {
+        // [r41-industry] Inside the yard (a positive offset stood the kiosk
+        // and the windsock out past the fence, so they were never drawn).
+        // A small terminal when the yard has room for one: rendered walls,
+        // windows set in, a coping and its neon name (`works_hut`), at the
+        // back of the yard (the pads fill it from the front); else the
+        // glass ticket kiosk by the gate.
+        let room = |p: Vec2, m: f32| spots.iter().all(|(q, qr)| q.distance(p) > qr + m);
+        let (llo, lhi) = bounds(&lot);
+        let mut term = Vec::new();
+        for (du, hw, hd) in [(0.0, 3.4, 2.2), (0.25, 3.4, 2.2), (-0.25, 3.4, 2.2), (0.0, 2.6, 1.8), (0.3, 2.6, 1.8), (-0.3, 2.6, 1.8)] {
+            let tp = Vec2::new((llo.x + lhi.x) * 0.5 + du * (lhi.x - llo.x), lhi.y - hd - 1.4);
+            let t = rect(tp.x, tp.y, hw, hd);
+            if poly_inside(c, &t) && t.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.6 && room(*q, 0.8)) && room(tp, hw + 0.8) {
+                term = t;
+                break;
+            }
+        }
+        let k = front.at(front.len * 0.3, -2.2);
+        let mut kiosk = false;
+        if !term.is_empty() {
+            let wall = [0.9, 0.9, 0.88];
+            let h = works_hut(g, c, &term, 1, 3.0, WallMat::Render, wall, &WinLook::plain([0.3, 0.32, 0.35]), 0xA170);
+            let tf = c.front_face(&term);
+            tf.decal(g, f, Glow, -0.4, h - 0.3, 0.06, 2.4, 0.3, neon);
+        } else if c.inside_local(k) && distance_to_boundary(k, &c.lot_poly) > 1.6 && spots.iter().all(|(p, _)| p.distance(k) > r + 1.8) {
             f.bx(g, Glass, k.x, 1.3, k.y, Vec3::new(2.4, 2.6, 1.8), pal.glass_dark);
             f.bx(g, Panel, k.x, 2.7, k.y, Vec3::new(2.8, 0.25, 2.2), [0.85, 0.86, 0.88]);
             f.bx(g, Glow, k.x, 2.95, k.y - 0.95, Vec3::new(2.2, 0.35, 0.06), neon);
+            kiosk = true;
+        }
+        // [r41-industry] A windsock on its mast, a battery cabinet with its
+        // vents, the kiosk's frame (Mid).
+        let ws = front.at(-front.len * 0.42, -2.0);
+        if c.inside_local(ws) && spots.iter().all(|(p, r)| p.distance(ws) > r + 1.0) {
+            windsock(g, f, pal, ws, 0.0, 5.0, 1.3, [0.85, 0.86, 0.88]);
+        }
+        if kiosk {
+            let kf = super::Face::new(k + Vec2::new(-1.2, -0.9), k + Vec2::new(1.2, -0.9), Vec2::new(0.0, -1.0));
+            g.lod(Lod::Mid, |g| {
+                for t in [-1.15f32, 0.0, 1.15] {
+                    kf.bx(g, f, Metal, t, 1.3, 0.03, Vec3::new(0.08, 2.6, 0.08), [0.85, 0.86, 0.88]);
+                }
+            });
+            let bp = k + Vec2::new(2.4, 0.0);
+            if c.inside_local(bp) && spots.iter().all(|(p, r)| p.distance(bp) > r + 1.0) {
+                f.bx(g, Metal, bp.x, 1.0, bp.y, Vec3::new(1.2, 2.0, 0.8), [0.82, 0.84, 0.86]);
+                g.lod(Lod::Near, |g| {
+                    for j in 0..5 {
+                        f.bx(g, Matte, bp.x, 0.5 + j as f32 * 0.25, bp.y - 0.41, Vec3::new(0.9, 0.05, 0.02), CHARCOAL);
+                    }
+                });
+            }
         }
         fence_lot(g, c, &lot, 2.2, false);
-        floodlight(g, c, front.at(-front.len * 0.4, 1.0), 6.0);
+        floodlight(g, c, front.at(-front.len * 0.4, -1.2), 6.0);
         return;
     }
     // The terminal: a glass box up to the deck, the deck on top.
@@ -253,10 +296,30 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.decal(g, f, Glow, 0.0, deck - 0.9, 0.06, face.len * 0.92, 0.12, mul(neon, 0.8));
         }
     }
+    // [r41-industry] The curtain wall's mullions (Mid), the deck's safety
+    // net slung out round its edge (Mid), its lit soffit (base).
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(&offset_poly(&main, 0.3)) {
+            if face.len < 2.0 {
+                continue;
+            }
+            let n = ((face.len / 1.6) as i32).clamp(1, 60);
+            for k in 1..n {
+                face.bx(g, f, Metal, -face.len * 0.5 + face.len * k as f32 / n as f32, (deck + 0.2) * 0.5, 0.05, Vec3::new(0.08, deck - 1.4, 0.1), [0.7, 0.72, 0.75]);
+            }
+        }
+        for face in c.faces(&main) {
+            if face.len < 2.0 || !c.all_inside(&[face.at(-face.len * 0.5, 1.6), face.at(face.len * 0.5, 1.6)]) {
+                continue;
+            }
+            face.bx(g, f, Matte, 0.0, deck - 0.5, 0.75, Vec3::new(face.len - 0.2, 0.05, 1.5), [0.15, 0.16, 0.17]);
+            face.bx(g, f, Metal, 0.0, deck - 0.45, 1.5, Vec3::new(face.len - 0.2, 0.1, 0.06), [0.55, 0.56, 0.58]);
+        }
+    });
     let front = c.front_face(&main);
     entrance(g, c, rng, &front, 0.0, 3.2, 2.8);
     sign(g, c, &front, deck - 2.0, neon);
-    // Pads on the deck, chargers beside them, a lit rail round the edge.
+    // Pads on the deck, chargers beside them, a lit rail around the edge.
     let r = if c.tier == Tier::High { 4.6 } else { 4.2 };
     let spots = {
         let s = pad_spots(&main, want, r);
@@ -267,6 +330,14 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = p + Vec2::new(0.0, r + 0.35);
         if nd_sim::zoning::point_in_polygon(q, &main) {
             charger(g, c, q, deck);
+        }
+        // [r41-industry] A foam monitor by each pad (Mid).
+        let m = p + Vec2::new(-(r + 0.5), r * 0.5);
+        if nd_sim::zoning::point_in_polygon(m, &main) && distance_to_boundary(m, &main) > 0.4 {
+            g.lod(Lod::Mid, |g| {
+                f.bx(g, Metal, m.x, deck + 0.5, m.y, Vec3::new(0.25, 1.0, 0.25), [0.75, 0.1, 0.08]);
+                f.bx(g, Metal, m.x + 0.25, deck + 1.05, m.y, Vec3::new(0.6, 0.14, 0.14), [0.75, 0.1, 0.08]);
+            });
         }
     }
     let rail = offset_poly(&main, 0.15);
@@ -281,6 +352,10 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if core.len() >= 3 && inradius(&core) > 0.8 && spots.iter().all(|(p, _)| p.distance(poly_center(&core)) > r + 1.8) {
         extrude(g, f, Panel, &core, 0.0, deck + 3.0, mul(base_col, 0.9));
         extrude(g, f, Glow, &offset_poly(&core, 0.02), deck + 2.6, deck + 2.8, mul(neon, 0.7));
+        dress_block(g, c, &core, 0.0, deck + 2.5, fh, WallMat::Concrete, mul(base_col, 0.9), 0xA1C0);
+        // A windsock on the core's roof.
+        let cc = poly_center(&core);
+        windsock(g, f, pal, cc, deck + 3.0, 3.0, 1.3, [0.85, 0.86, 0.88]);
     }
     if c.tier == Tier::High {
         // Control tower: a slim shaft with a glass cab and a beacon.
@@ -288,6 +363,15 @@ pub fn vertiport(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if t.len() >= 3 && inradius(&t) > 0.9 && spots.iter().all(|(p, _)| p.distance(poly_center(&t)) > r + 2.2) {
             let top = deck + 14.0;
             extrude(g, f, Concrete, &t, 0.0, top, mul(pal.concrete(0), 0.9));
+            // [r41-industry] The shaft cast in lifts, a slit window per
+            // landing, the cab's antenna mast.
+            dress_block(g, c, &t, 0.0, top, 3.0, WallMat::Concrete, mul(pal.concrete(0), 0.9), 0xA1D0);
+            let tf = c.front_face(&t);
+            for k in 1..((top / 6.0) as i32) {
+                dressed_window(g, c, &tf, 0.0, k as f32 * 6.0, 0.4, 1.6, &WinLook::plain(CHARCOAL), Pane::Dark, 0xA1D8 + k as u64);
+            }
+            let tcc = poly_center(&t);
+            g.lod(Lod::Mid, |g| f.bx(g, Metal, tcc.x - 0.5, top + 5.2, tcc.y, Vec3::new(0.08, 3.6, 0.08), GALVANIZED));
             let cab = fit_inside(c, &offset_poly(&t, -0.9));
             extrude(g, f, Glass, &cab, top, top + 3.0, [0.1, 0.16, 0.2]);
             extrude(g, f, Glow, &offset_poly(&cab, 0.02), top + 1.4, top + 1.6, PAD_GREEN);

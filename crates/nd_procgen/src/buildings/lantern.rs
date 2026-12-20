@@ -357,7 +357,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let (a, b) = (front.at(t0 + 0.3, 0.45), front.at(t1 - 0.3, 0.45));
             lantern_string(g, c, rng, p3(a.x, fh + 0.35, a.y), p3(b.x, fh + 0.35, b.y), 0.3, 1.0);
         }
-        hk::flat_windows(g, c, rng, &upper, fh, floors - 1, fh, 1.8, 0.3, 0.06 + 0.15 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
+        hk::flat_windows_on(g, c, rng, &upper, fh, floors - 1, fh, 1.8, 0.3, 0.06 + 0.15 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true }, Some((s, col)));
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &upper, fh, floors - 1, fh, 0.3));
         if floors >= 3 && coin(rng, 0.45) {
             let side = if coin(rng, 0.5) { 1.0 } else { -1.0 };
@@ -366,7 +366,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         grime(g, c, rng, &upper, fh, h, 1.0 + c.wear);
         // The back of the flats.
         let back = Face::from_edge(front.at(t1, -d), front.at(t0, -d));
-        hk::flat_windows(g, c, rng, &back, fh, floors - 1, fh, 2.2, 0.35, 0.05, FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
+        hk::flat_windows_on(g, c, rng, &back, fh, floors - 1, fh, 2.2, 0.35, 0.05, FlatDress { more_ac: 0.2, ledge_below: false, deep: true }, Some((s, col)));
         // An end wall: pipes and stains.
         for (end, edge) in [(i == 0, t0), (i == units - 1, t1)] {
             if !end {
@@ -391,6 +391,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 g.lod(Lod::Mid, |g| f.bx_yaw(g, Metal, sp.x, h + 1.1, sp.y, Vec3::new((t1 - t0) * 0.5, 2.2, 2.0), mul(pick(rng, &pal.metal_paint), 0.65), front.yaw()));
             }
             hk::roof_clutter(g, c, rng, &roof, h, 0.9);
+            hk::roof_huts(g, c, &roof, h);
         }
         // A kitchen out the back where the lot runs on.
         if d < deep * 0.95 || !all_in(&site, &[front.at(t0 + 0.4, -d - 3.2), front.at(t1 - 0.4, -d - 3.2)]) || c.fd < d + 6.0 {
@@ -459,14 +460,27 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     shop(g, c, rng, &sub, fh, false);
                 }
                 hk::ledge(g, c, &face, fh, 0.8, (0.0, 0.0), mul(col, 0.7));
-                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.9, 0.35, 0.1 + 0.2 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
+                hk::flat_windows_on(g, c, rng, &face, fh, floors - 1, fh, 1.9, 0.35, 0.1 + 0.2 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true }, Some((s, col)));
                 if coin(rng, 0.6) {
                     // On the block's outer corner.
                     let end = if face.mid().x < mid { -1.0 } else { 1.0 };
                     hk::corner_neon(g, c, rng, &face, end, fh + 0.8, h - fh - 1.4);
                 }
             } else {
-                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley { 1.7 } else { 2.2 }, 0.4, if alley { 0.12 + 0.2 * c.wear } else { 0.04 + 0.08 * c.wear }, FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
+                hk::flat_windows_on(
+                    g,
+                    c,
+                    rng,
+                    &face,
+                    fh,
+                    floors - 1,
+                    fh,
+                    if alley { 1.7 } else { 2.2 },
+                    0.4,
+                    if alley { 0.12 + 0.2 * c.wear } else { 0.04 + 0.08 * c.wear },
+                    FlatDress { more_ac: 0.2, ledge_below: false, deep: true },
+                    Some((s, col)),
+                );
                 if alley {
                     hk::pipe_run(g, c, rng, &face, face.len * 0.3, 0.2, h, fh, 3);
                     // Back doors onto the alley, a bulb over each.
@@ -487,6 +501,7 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let q = poly_center(b);
         let tank = mul(pal.steel, 0.7);
         g.lod(Lod::Mid, |g| water_tank(g, f, q, h, 0.8, 1.6, Metal, tank));
+        hk::roof_huts(g, c, b, h);
     }
     // The alley: its paving, lanterns at every floor, washing, the board
     // over its mouth.
@@ -538,19 +553,90 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let board = Face::new(Vec2::new(au0, mouth - 0.07), Vec2::new(au1, mouth - 0.07), Vec2::new(0.0, -1.0));
         let n = ((aw / 0.55).floor() as i32).clamp(2, 6);
         let off = (Vec2::new(mid, mouth) - board.mid()).dot(board.tangent);
+        // [r41-districts] Characters on a lit panel, not lit squares.
+        board.decal(g, f, Glow, off, y, 0.012, aw * 0.82, 0.56, mul(mix(ink, [1.0, 0.95, 0.85], 0.7), 0.8));
         for i in 0..n {
             let t = off - aw * 0.4 + (i as f32 + 0.5) * aw * 0.8 / n as f32;
-            board.decal(g, f, Glow, t, y, 0.012, aw * 0.8 / n as f32 * 0.7, 0.46, ink);
+            hk::glyph(g, c, Matte, &board, t, y, 0.016, (aw * 0.8 / n as f32 * 0.8).min(0.46), nd_sim::hash::mix(c.seed, 0x41A1 + i as u64), [0.4, 0.04, 0.04]);
         }
         for side in [-1.0f32, 1.0] {
             lantern(g, c, p3(mid + side * (aw * 0.5 - 0.35), y - 0.4, mouth + 0.3), 0.45, paper(rng), !coin(rng, 0.3 * c.wear));
         }
     }
+    alley_grit(g, c, &lane, au0, au1, va, vb, low);
     // A kitchen at the far end of a deep lot.
     if hi.y - v1 > 4.5 {
         let back = clip_box(&site, lo.x + 1.0, hi.x - 1.0, v1 + 0.8, (v1 + 4.5).min(hi.y - 0.3));
         kitchen_shed(g, c, rng, &back);
     }
+}
+
+/// [r41-districts] The alley's own grit, from its own stream: a drain
+/// channel down the middle with a grating now and then, cable bundles
+/// slung wall to wall over the lanterns, and against the walls the clutter
+/// of a working lane (wheelie bins, stacked crates and polystyrene boxes,
+/// gas bottles). Channel mid; cables, bins and crates near.
+#[allow(clippy::too_many_arguments)]
+fn alley_grit(g: &mut Geometry, c: &Ctx, lane: &[Vec2], au0: f32, au1: f32, va: f32, vb: f32, low: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let mut r = nd_sim::rng_for(c.seed, 0x41_A11E);
+    let mid = (au0 + au1) * 0.5;
+    if vb - va < 3.0 {
+        return;
+    }
+    g.lod(Lod::Mid, |g| {
+        f.flat(g, Concrete, mid, 0.05, (va + vb) * 0.5, 0.35, vb - va, 0.0, mul(pal.paving, 0.35));
+        let n = ((vb - va) / 4.0) as i32;
+        for k in 0..n {
+            f.flat(g, Metal, mid, 0.055, va + 2.0 + k as f32 * 4.0, 0.45, 0.6, 0.0, mul(pal.steel, 0.35));
+        }
+    });
+    g.lod(Lod::Near, |g| {
+        // Cables: three to five, wall to wall, at different heights.
+        for _ in 0..r.random_range(3..6) {
+            let y = r.random_range(3.2..(low - 0.5).max(3.5));
+            let (v0, v1) = (r.random_range(va..vb), r.random_range(va..vb));
+            let (a, b) = (f.at(au0 + 0.02, y, v0), f.at(au1 - 0.02, y + r.random_range(-0.4..0.4), v1));
+            g.part(Matte).wire(a, b, r.random_range(0.2..0.6), 0.03, rgba(DARK));
+        }
+        // Clutter along each wall.
+        for side in [-1.0f32, 1.0] {
+            let u = if side < 0.0 { au0 + 0.35 } else { au1 - 0.35 };
+            let mut v = va + r.random_range(0.5..2.0);
+            while v < vb - 0.6 {
+                let q = Vec2::new(u, v);
+                if !point_in_polygon(q, lane) {
+                    v += 1.5;
+                    continue;
+                }
+                match r.random_range(0..4) {
+                    0 => {
+                        // A wheelie bin, lid and all.
+                        let col = mul([[0.12, 0.3, 0.16], [0.2, 0.2, 0.22], [0.5, 0.35, 0.08]][r.random_range(0..3)], 1.0 - 0.3 * c.wear);
+                        f.bx(g, Panel, q.x, 0.5, q.y, Vec3::new(0.55, 1.0, 0.6), col);
+                        f.bx(g, Panel, q.x, 1.03, q.y, Vec3::new(0.6, 0.06, 0.66), mul(col, 0.8));
+                    }
+                    1 => {
+                        // Crates or polystyrene boxes, stacked.
+                        let foam = coin(&mut r, 0.5);
+                        let col = if foam { [0.86, 0.86, 0.84] } else { mul(pick(&mut r, &[[0.6, 0.2, 0.15], [0.2, 0.35, 0.55], [0.55, 0.45, 0.2]]), 0.9) };
+                        for k in 0..r.random_range(1..4) {
+                            f.bx(g, if foam { Plaster } else { Panel }, q.x + r.random_range(-0.05..0.05), 0.16 + k as f32 * 0.32, q.y, Vec3::new(0.55, 0.3, 0.4), col);
+                        }
+                    }
+                    2 => {
+                        // Gas bottles.
+                        for k in 0..2 {
+                            g.part(Metal).cylinder_capped(f.to_world(q.x, q.y + k as f32 * 0.36), 0.15, 0.15, 0.0, 0.9, 8, false, true, rgba([0.62, 0.12, 0.1]));
+                        }
+                    }
+                    _ => {}
+                }
+                v += r.random_range(1.2..3.0);
+            }
+        }
+    });
 }
 
 // ── stall rows ───────────────────────────────────────────────────────────────
@@ -1122,7 +1208,7 @@ pub fn back_kitchens(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         });
     }
     if two {
-        hk::flat_windows(g, c, rng, &kf, gh, 1, 3.0, 2.0, 0.4, 0.1, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
+        hk::flat_windows_on(g, c, rng, &kf, gh, 1, 3.0, 2.0, 0.4, 0.1, FlatDress { more_ac: 0.3, ledge_below: true, deep: true }, None);
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &kf, gh - 3.0, 2, 3.0, 0.6));
     }
     grime(g, c, rng, &kf, 0.0, h, 1.4 + c.wear);
@@ -1197,7 +1283,7 @@ pub fn compound(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let sub = Face::from_edge(front.at(t - w * 0.5 + 0.05, 0.0), front.at(t + w * 0.5 - 0.05, 0.0));
             shop(g, c, rng, &sub, fh, false);
         }
-        hk::flat_windows(g, c, rng, &front, fh, 1, fh, 2.0, 0.2, 0.0, FlatDress { more_ac: 0.1, ledge_below: true, deep: true });
+        hk::flat_windows_on(g, c, rng, &front, fh, 1, fh, 2.0, 0.2, 0.0, FlatDress { more_ac: 0.1, ledge_below: true, deep: true }, Some((Plaster, walls)));
         pane_row(g, c, rng, &b.back(), 0.0, 2, fh, 2.4, 1.2, 1.5, true);
         ridge_roof(g, c, &b.poly(), fh * 2.0, (rd * 0.22).clamp(1.0, 1.8), Vec2::Y, 0.96, 0.35, Brick, tile);
     }

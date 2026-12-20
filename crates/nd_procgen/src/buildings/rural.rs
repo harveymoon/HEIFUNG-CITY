@@ -154,6 +154,8 @@ pub fn cow_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             centred_door: false,
         };
         super::kit::detached_house(g, c, rng, &r, t as u8, &look, true);
+        let silo_at: Vec<Vec2> = barn.map_or(Vec::new(), |b| (0..silos).map(|k| Vec2::new(b.u1 + 2.2 + k as f32 * 3.8, b.c().y + 0.5)).collect());
+        farm_yard_life(g, c, &r, &silo_at);
     }
     // The pasture: fenced, cows on it, a trough.
     let pasture = super::kit::clip_box(&offset_poly(&c.lot_poly, 1.2), area.u0 - 3.0, area.u1 + 3.0, area.v0 + yard_d, area.v1 + 3.0);
@@ -851,5 +853,74 @@ pub fn fish_stick_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = c.front_face(&lot);
     for p in [front.at(-front.len * 0.45, -1.2), front.at(front.len * 0.45, -1.2)] {
         floodlight(g, c, p, 9.0);
+    }
+}
+
+/// [r41-homes] A farmhouse's own yard (the house on `r`, the silos at
+/// `silos`): its mailbox on a post at the road, the propane tank on its
+/// legs beside the house (`Lod::Mid`, the farm's heat and cooking off the
+/// grid) and a woodpile under a lean-to on the house's side (`Lod::Near`).
+/// By hashes of the farm: its draws are as they were.
+fn farm_yard_life(g: &mut Geometry, c: &Ctx, r: &R, silos: &[Vec2]) {
+    use super::kit::spot01;
+    use crate::surface::Lod;
+    let f = &c.frame;
+    let pal = c.palette;
+    // The mailbox where the drive meets the road.
+    let front = c.front_face(&c.lot_poly);
+    let mb = Vec2::new(r.u0 + 0.6, front.at(0.0, 0.0).y + 0.7);
+    if c.inside_local(mb) && distance_to_boundary(mb, &c.lot_poly) > 0.2 {
+        let col = [[0.25, 0.25, 0.27], [0.8, 0.8, 0.78], [0.2, 0.3, 0.2]][(spot01(c, 0xFA11, mb, 0) * 3.0) as usize % 3];
+        crate::props::mailbox(g, f.to_world(mb.x, mb.y), f.yaw(), col);
+    }
+    // The propane tank: a white capsule on two saddles, at the house's
+    // side clear of the silos.
+    let clear = |q: Vec2, rad: f32| c.inside_local(q) && distance_to_boundary(q, &c.lot_poly) > rad && silos.iter().all(|s| s.distance(q) > 1.6 + rad + 0.4);
+    // The tank's footprint (lot-local box, min and max), for the woodpile.
+    let mut tank: Option<(Vec2, Vec2)> = None;
+    for (q, along) in [(Vec2::new(r.u0 - 1.0, r.c().y + 0.6), Vec2::Y), (Vec2::new(r.c().x, r.v1 + 1.1), Vec2::X)] {
+        if !(clear(q + along * 1.0, 0.7) && clear(q - along * 1.0, 0.7)) {
+            continue;
+        }
+        let half = along.abs() * 1.3 + (Vec2::ONE - along.abs()) * 0.5;
+        tank = Some((q - half, q + half));
+        let white = mix([0.86, 0.86, 0.84], [0.55, 0.53, 0.5], 0.4 * c.wear);
+        g.lod(Lod::Mid, |g| {
+            let (a, b) = (f.at2(q - along * 0.8, 0.75), f.at2(q + along * 0.8, 0.75));
+            g.part(Metal).tube_capped(a, b, 0.48, 12, true, true, rgba(white));
+            for s in [-0.5f32, 0.5] {
+                let sq = q + along * s;
+                f.bx(g, Concrete, sq.x, 0.14, sq.y, Vec3::new(0.5, 0.28, 0.5), mul(pal.paving, 0.9));
+            }
+        });
+        g.lod(Lod::Near, |g| {
+            let top = q + along * 0.1;
+            f.bx(g, Metal, top.x, 1.27, top.y, Vec3::new(0.22, 0.12, 0.22), [0.5, 0.5, 0.48]);
+        });
+        break;
+    }
+    // A woodpile under a little lean-to against the house's side: the
+    // west gable, else the east one when the tank stands there (the
+    // lean-to's posts went through the tank).
+    let off_tank = |q: Vec2| {
+        tank.is_none_or(|(lo, hi)| {
+            let (a, b) = (q - Vec2::new(0.55, 1.05), q + Vec2::new(0.55, 1.05));
+            a.x > hi.x + 0.15 || b.x < lo.x - 0.15 || a.y > hi.y + 0.15 || b.y < lo.y - 0.15
+        })
+    };
+    let spots = [Vec2::new(r.u0 - 0.55, r.c().y - 0.8), Vec2::new(r.u1 + 0.55, r.c().y - 0.8)];
+    let Some(wq) = spots.into_iter().find(|&q| clear(q, 0.6) && off_tank(q)) else { return };
+    if spot01(c, 0xFA12, spots[0], 0) < 0.75 {
+        let wood = mix(pal.wood, [0.42, 0.3, 0.2], 0.5);
+        g.lod(Lod::Near, |g| {
+            for k in 0..3 {
+                f.bx(g, Wood, wq.x, 0.24 + k as f32 * 0.4, wq.y, Vec3::new(0.7, 0.4, 1.7), mix(wood, [0.3, 0.22, 0.15], 0.15 * k as f32));
+            }
+            // Four posts and the tin over them.
+            for (du, dv) in [(-0.42f32, -0.92f32), (0.42, -0.92), (-0.42, 0.92), (0.42, 0.92)] {
+                f.bx(g, Wood, wq.x + du, 0.76, wq.y + dv, Vec3::new(0.08, 1.52, 0.08), mul(wood, 0.8));
+            }
+            f.bx(g, Metal, wq.x, 1.53, wq.y, Vec3::new(1.05, 0.05, 2.05), mix(pal.rust, [0.45, 0.45, 0.45], 0.4));
+        });
     }
 }

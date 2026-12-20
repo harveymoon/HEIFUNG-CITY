@@ -1790,7 +1790,8 @@ screenshot; `source` city / catalogue / notes; `building` (id; switches to the c
 (key `PencilTower` or label "pencil tower"; switches to the catalogue), `variant` (0-based), `note`
 (id; shows what it is about), `step` (int, as the arrows), `filter` {...} (null or "" clears one),
 `clear_filters`, `go_to` (true: select the city building shown, fly the camera to it and close the viewer, as its "Go to it in the city" button); the look: `light` day / night (or `night` bool), `lights` (window lights and signs),
-`auto_rotate`, `yaw` / `pitch` (degrees), `zoom` (0.25..4, 1 frames the building), `reset_view`;
+`auto_rotate`, `yaw` / `pitch` (degrees), `zoom` (0.25..4, 1 frames the building), [r41-homes] `eye_height` (metres: a street camera standing on the floor that high, looking up at most about 24 degrees, and [r41-homes fifth pass] standing at least 10 m (or 1.2 times its height) past the building's bounds along the view, never inside or under it; 0 clears), `distance` (metres from the orbit's middle, in place of `zoom`; 0 clears), `focus` ([x, y, z] metres: the orbit's middle moved off the building's, to frame a corner of a big lot), `reset_view` (clears those too);
+`auto_rotate`, `yaw` / `pitch` (degrees), `zoom` (0.25..4, 1 frames the building), `eye_height` ([r41-civic] meters: a pedestrian's camera that high over the floor at the zoom's distance, tilted up as far as the building's near foot stays in the picture; 0 goes back to the orbit; `reset_view` clears it), `reset_view`;
 `inspiration` (a picture of the `Inspirations` folder, by the end of its path, shown beside the
 building, or `none`; the folder is `ND_INSPIRATIONS` or an `Inspirations` folder above the home
 folder, the exe or the source tree); `path` (with screenshot: a .png, default
@@ -1801,7 +1802,7 @@ folder, the exe or the source tree); `path` (with screenshot: a .png, default
 `group`, `family`, `land_use`, `tiers`, `on_zone_menu`, `variant`, `variants`, `tier`, `floors`,
 `seed`), `notes` (the notes on the subject: on the building, or on the style for every variant),
 `note` (the picked note in the notes list), `view` {night, lights, auto_rotate, yaw_deg, pitch_deg,
-zoom, size_m (the drawn bounding box), ready}, `inspiration`. `list` adds `total` and `rows`
+zoom, eye_height, distance, focus, size_m (the drawn bounding box), ready}, `inspiration`. `list` adds `total` and `rows`
 (`offset`, `limit`). `screenshot` films the turntable image alone (1280 x 800) once the building
 has stood a moment (about a second after a change; it opens the viewer); the ordinary `screenshot`
 shows the window with the viewer.

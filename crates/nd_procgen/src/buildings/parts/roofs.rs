@@ -48,7 +48,16 @@ pub fn roof_gear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y
                 // base keeps the casing and a dark fan well).
                 f.bx(g, Metal, p.x, y + 0.08 + s * 0.45, p.y, Vec3::new(s * 1.3, s * 0.9, s), mul(c.palette.steel, 0.85));
                 let top = y + 0.08 + s * 0.9;
-                g.part(Matte).quad_facing([f.at(p.x - s * 0.38, top + 0.012, p.y - s * 0.38), f.at(p.x + s * 0.38, top + 0.012, p.y - s * 0.38), f.at(p.x + s * 0.38, top + 0.012, p.y + s * 0.38), f.at(p.x - s * 0.38, top + 0.012, p.y + s * 0.38)], Vec3::Y, rgba(DARK));
+                g.part(Matte).quad_facing(
+                    [
+                        f.at(p.x - s * 0.38, top + 0.012, p.y - s * 0.38),
+                        f.at(p.x + s * 0.38, top + 0.012, p.y - s * 0.38),
+                        f.at(p.x + s * 0.38, top + 0.012, p.y + s * 0.38),
+                        f.at(p.x - s * 0.38, top + 0.012, p.y + s * 0.38),
+                    ],
+                    Vec3::Y,
+                    rgba(DARK),
+                );
                 g.lod(Lod::Near, |g| {
                     for dv in [-0.3f32, 0.3] {
                         f.bx(g, Matte, p.x, y + 0.04, p.y + dv * s, Vec3::new(s * 1.45, 0.08, 0.12), CHARCOAL);
@@ -312,5 +321,51 @@ pub fn solar_roof(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32) {
             }
         }
         v += pd + 0.55;
+    }
+}
+
+/// [r41-districts] A patch of other covering on one slope of a gable roof
+/// that `house_roof` drew (`host`, over `span`): from `a0` to `a1` along
+/// the ridge and from `b0` to `b1` out from it (metres, on the side `side`
+/// of the ridge, +1 or -1), `lift` over the covering, in surface `s`, its
+/// colour `top` at the ridge end and `low` at the eave end (vertex
+/// colours: moss and soot gather low). The base mesh, two triangles: a
+/// house in a terrace re-roofed in other slates or concrete tiles, a slope
+/// gone green, is what tells one roof from the next from a few blocks off
+/// (a row under one flat colour read as one long lid). Nothing is drawn
+/// where a corner is off the roof.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn slope_patch(
+    g: &mut Geometry,
+    c: &Ctx,
+    host: &super::super::kit::HostRoof,
+    span: &super::super::kit::RoofSpan,
+    side: f32,
+    a0: f32,
+    a1: f32,
+    b0: f32,
+    b1: f32,
+    lift: f32,
+    s: Surface,
+    top: [f32; 3],
+    low: [f32; 3],
+) {
+    let f = &c.frame;
+    let mut q = [Vec3::ZERO; 4];
+    for (k, (a, b)) in [(a0, b0), (a1, b0), (a1, b1), (a0, b1)].into_iter().enumerate() {
+        let p = span.at(a, side * b);
+        let Some(y) = host.cover_at(p) else { return };
+        q[k] = f.at2(p, y + lift);
+    }
+    let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
+    let n = if n.y < 0.0 { -n } else { n };
+    let m = g.part(s);
+    let first = m.positions.len();
+    m.quad_facing(q, n, rgba(top));
+    // Ridge end `top`, eave end `low`.
+    let (ya, yb) = (q[0].y.min(q[3].y), q[0].y.max(q[3].y));
+    for v in first..m.positions.len() {
+        let t = ((m.positions[v][1] - ya) / (yb - ya).max(1e-3)).clamp(0.0, 1.0);
+        m.colors[v] = rgba(mix(low, top, t));
     }
 }

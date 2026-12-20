@@ -405,7 +405,10 @@ pub fn geometry(e: &Entry, v: Variant, rules: &BuildingRules, palette: &Palette)
     let shore = (harbour || e.style == Style::StiltHouses).then(|| nd_procgen::buildings::ShoreLook { seaward: (lot.center - (lot.front_edge[0] + lot.front_edge[1]) * 0.5).normalize_or_zero(), drop: 1.2, bank: 0.0, beach: None, night: false });
     // [r5-trash] A landfill shown well filled (its mound grows with the fill).
     let waste_fill = if e.style == Style::Landfill { 0.7 } else { 0.0 };
-    let extras = Extras { powered: 1.0, dynamic_lights: true, tower, look, form, shore, waste_fill, ..Extras::default() };
+    // [r41-civic] A style with grounds walks its service's plan, as in the
+    // city (the grand park drew bare lawn without one).
+    let service = e.style.grounds_service();
+    let extras = Extras { powered: 1.0, dynamic_lights: true, tower, look, form, shore, waste_fill, service, ..Extras::default() };
     generate_styled_extras(&lot, e.land_use, v.floors, v.tier, 0.9, v.seed, e.style, rules, palette, &extras)
 }
 

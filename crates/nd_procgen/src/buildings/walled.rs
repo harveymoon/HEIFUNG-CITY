@@ -108,9 +108,16 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             // Caged balconies on the street front (cages on the sides would
             // hang over the next lot), air-con on every face.
             hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, 0.35, if face.is_front { cages } else { 0.0 }, dress);
+            // [r41-homes] (third pass) The windows set into the wall from
+            // a few blocks off (not down the alley: nobody sees it from
+            // there, and the block's triangles go where they are seen).
+            if outer {
+                flat_depth(g, c, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, col);
+            }
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
+                wall_patches(g, c, &face, s, col, h, fh, *floors, if alley_face { 2.2 } else { 1.6 });
                 if face.is_front {
                     g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.35));
                 }
@@ -119,15 +126,28 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             }
         }
         parapet_bare(g, c, cell, h, 0.8, 0.2, s, mul(col, 0.85));
+        // [r41-homes] (fourth pass) The roof sealed in bitumen felt, with
+        // its seams, patches, ponding and drains: from a few blocks off
+        // the roofs are most of what a block of these shows.
+        felt_roof(g, c, cell, h, 0.2);
+        // [r41-homes] (fourth pass) What the antennas and the roof clutter
+        // stand on: the hut keeps off it as off the tanks.
+        let marks = (g.parts.iter().map(|m| m.positions.len()).collect::<Vec<_>>(), g.detail_marks());
         g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.8);
+        let clutter = roof_points_since(g, c, &marks.0, &marks.1, h);
         // Water tanks on the roof.
         let (clo, chi) = bounds(cell);
+        let mut tanks = Vec::new();
         for k in 0..d.random_range(1..=3) {
             let p = Vec2::new(clo.x + (chi.x - clo.x) * (0.25 + 0.25 * k as f32), clo.y + (chi.y - clo.y) * d.random_range(0.3..0.7));
             if c.inside_local(p) {
                 water_tank(g, f, p, h, 0.7, 1.4, Surface::Metal, [0.22, 0.3, 0.42]);
+                tanks.push(p);
             }
+        }
+        if !trade {
+            roof_hut(g, c, cell, h, col, &tanks, &clutter);
         }
     }
     // Walkways over the alley: at the lower roof of each pair, and a bridge
@@ -273,5 +293,132 @@ fn cable_bundles(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face,
             let b = f.at2(face.at(face.len * 0.42, 0.2), y + d.random_range(-0.4..0.4));
             g.part(Matte).wire(a, b, d.random_range(0.3..0.9), 0.035, rgba([0.03, 0.03, 0.03]));
         }
+    });
+}
+
+/// [r41-homes] A fused block's face as years left it: the dirt up its foot
+/// (`Lod::Mid`), streaks down from the parapet, and patches where it was
+/// mended in other concrete and plaster, newer and paler or darker than the
+/// wall round them (`Lod::Near`). By hashes of the face. `floors` and
+/// `spacing` are the face's flats' windows (`hk::flat_windows` over the
+/// ground storey): the mends and the grain keep off their glass, and on
+/// the front the shop storey is left to the shops.
+#[allow(clippy::too_many_arguments)]
+fn wall_patches(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, col: [f32; 3], h: f32, fh: f32, floors: i32, spacing: f32) {
+    if face.len < 3.0 {
+        return;
+    }
+    let f = &c.frame;
+    dirt_band(g, c, face, s, col, 0.0, 0.0, 1.0);
+    coping_streaks(g, c, face, s, col, h, h - fh * 2.5);
+    // [r41-homes] (third pass) The mends read from the street and a few
+    // blocks off (mid detail, bigger, paler or darker by more): the pass
+    // before left the block looking as it was.
+    let (slots, rows) = flat_grid(face, fh, floors - 1, fh, spacing);
+    let n = (face.len / 4.0 * (0.8 + c.wear)).round() as u64;
+    g.lod(Lod::Mid, |g| {
+        for k in 0..n {
+            let hh = |salt: u64| spot01(c, salt, face.mid(), k);
+            let ph = 0.7 + 1.9 * hh(0xFA02);
+            // Each mend in its own stretch of the face: two at one depth
+            // must not overlap (they would z-fight).
+            let Some((t, w)) = slot(face.len, n, k, 0.9 + 2.6 * hh(0xFA01), hh(0xFA03)) else { continue };
+            let y = fh * 0.6 + (h - fh * 1.2 - ph).max(0.0) * hh(0xFA04);
+            let mend = match (hh(0xFA05) * 3.0) as u32 {
+                0 => mix(col, [0.7, 0.69, 0.64], 0.6),
+                1 => mix(col, [0.12, 0.11, 0.1], 0.5),
+                _ => mix(col, [0.55, 0.42, 0.3], 0.4),
+            };
+            // [r41-homes] (fifth pass) Round the windows, never over the
+            // glass.
+            for (tt, yy, ww, hh2) in clear_of_windows(t - w * 0.5, t + w * 0.5, y, y + ph, &slots, &rows, 0.1) {
+                face.decal(g, f, s, tt, yy, 0.011, ww, hh2, mend);
+            }
+        }
+    });
+    // The wall's own grain: render repairs and fade, or the panels.
+    let grain = if s.base() == Plaster { Grain::Render } else { Grain::Panels { w: 3.0 } };
+    let y0 = if face.is_front { fh } else { 0.0 };
+    wall_grain(g, c, face, s, col, y0, h, fh, grain, &slots, &rows);
+}
+
+/// [r41-homes] (fourth pass) The lot-local spots (one per 0.5 m cell) of
+/// whatever `g` drew since the marks (`base`: each base part's vertex
+/// count; `detail`: [`Geometry::detail_marks`]) higher than 5 cm over the
+/// roof at `y`: what a roof hut must keep off.
+fn roof_points_since(g: &Geometry, c: &Ctx, base: &[usize], detail: &[Vec<(usize, usize)>; 3], y: f32) -> Vec<Vec2> {
+    let mut cells = std::collections::BTreeSet::new();
+    let mut take = |m: &crate::mesh::MeshData, from: usize| {
+        for p in &m.positions[from.min(m.positions.len())..] {
+            if p[1] > y + 0.05 {
+                let q = c.frame.to_local(Vec2::new(p[0], p[2]));
+                cells.insert(((q.x * 2.0).round() as i32, (q.y * 2.0).round() as i32));
+            }
+        }
+    };
+    for (k, m) in g.parts.iter().enumerate() {
+        take(m, base.get(k).copied().unwrap_or(0));
+    }
+    for (layer, marks) in g.detail.iter().zip(detail) {
+        for (k, m) in layer.iter().enumerate() {
+            take(m, marks.get(k).map_or(0, |x| x.0));
+        }
+    }
+    cells.into_iter().map(|(u, v)| Vec2::new(u as f32 * 0.5, v as f32 * 0.5)).collect()
+}
+
+/// [r41-homes] A hut built on a fused block's roof (the cell `cell` at
+/// `y`), as the Walled City's roofs held them: block walls, a door, a
+/// sloping tin roof weighed down with a tire, a bulb by the door
+/// (`Lod::Mid`). On about half the roofs, in the first corner (from one the
+/// hash picks) that keeps 1 m off every water tank's drum (`tanks`, 0.7 m
+/// round) and 0.75 m in from the cell's edge (the parapet is 0.2 m thick
+/// and the roof rail stands on it); ([r41-homes] fourth pass) and 0.4 m off
+/// every spot in `clutter` (the antennas and roof clutter); none if no
+/// corner is clear.
+#[allow(clippy::too_many_arguments)]
+fn roof_hut(g: &mut Geometry, c: &Ctx, cell: &[Vec2], y: f32, col: [f32; 3], tanks: &[Vec2], clutter: &[Vec2]) {
+    let f = &c.frame;
+    let (lo, hi) = bounds(cell);
+    if hi.x - lo.x < 6.0 || hi.y - lo.y < 6.0 {
+        return;
+    }
+    let pick = |salt: u64| spot01(c, salt, lo, 0);
+    if pick(0xA710) > 0.55 {
+        return;
+    }
+    let (w, d, wh) = (2.6, 2.2, 2.2);
+    const IN: f32 = 0.75;
+    let (us, vs) = ([lo.x + IN + w * 0.5, hi.x - IN - w * 0.5], [lo.y + IN + d * 0.5, hi.y - IN - d * 0.5]);
+    let first = (pick(0xA711) < 0.5) as usize + 2 * (pick(0xA712) < 0.5) as usize;
+    let fits = |cu: f32, cv: f32| {
+        let corners = [Vec2::new(cu - w * 0.5, cv - d * 0.5), Vec2::new(cu + w * 0.5, cv + d * 0.5), Vec2::new(cu - w * 0.5, cv + d * 0.5), Vec2::new(cu + w * 0.5, cv - d * 0.5)];
+        let edge_ok = corners.iter().all(|q| c.inside_local(*q) && nd_sim::zoning::point_in_polygon(*q, cell) && distance_to_boundary(*q, cell) >= IN - 0.01);
+        // The nearest point of the hut's box to each tank's middle.
+        let tanks_ok = tanks.iter().all(|t| {
+            let near = Vec2::new(t.x.clamp(cu - w * 0.5, cu + w * 0.5), t.y.clamp(cv - d * 0.5, cv + d * 0.5));
+            near.distance(*t) > 0.7 + 0.3
+        });
+        // And 0.4 m off any antenna, AC box or vent drawn there.
+        let clutter_ok = clutter.iter().all(|p| (p.x - cu).abs() > w * 0.5 + 0.4 || (p.y - cv).abs() > d * 0.5 + 0.4);
+        edge_ok && tanks_ok && clutter_ok
+    };
+    let Some((cu, cv)) = (0..4).map(|k| (first + k) % 4).map(|k| (us[k & 1], vs[k >> 1])).find(|&(cu, cv)| fits(cu, cv)) else { return };
+    let tin = mix(c.palette.rust, [0.4, 0.4, 0.4], 0.3);
+    let door_v = if cv < (lo.y + hi.y) * 0.5 { 1.0 } else { -1.0 };
+    g.lod(Lod::Mid, |g| {
+        f.bx(g, WornPlaster, cu, y + wh * 0.5, cv, Vec3::new(w, wh, d), mix(col, [0.55, 0.52, 0.46], 0.4));
+        // The roof, falling to the back, 15 cm over the walls.
+        let a = f.at(cu, y + wh + 0.14, cv + door_v * (d * 0.5 + 0.15));
+        let b = f.at(cu, y + wh - 0.06, cv - door_v * (d * 0.5 + 0.15));
+        g.part(Rust).slab(a, b, w + 0.3, 0.05, rgba(tin));
+        g.part(Matte).decal(f.at(cu - w * 0.2, y + 0.95, cv + door_v * (d * 0.5 + 0.012)), f.dir3(Vec2::X), Vec3::Y, 0.8, 1.9, f.dir3(Vec2::new(0.0, door_v)), rgba([0.18, 0.13, 0.1]));
+        let from = g.get(Glow).colors.len();
+        f.bx(g, Glow, cu + w * 0.2, y + 2.0, cv + door_v * (d * 0.5 + 0.06), Vec3::new(0.08, 0.1, 0.08), mul(c.palette.street_lamp, 0.85));
+        mark_glow(g, from, NIGHT_MARK);
+    });
+    g.lod(Lod::Near, |g| {
+        let q = f.to_world(cu + w * 0.15, cv);
+        g.part(Matte).cylinder_capped(q, 0.33, 0.33, y + wh + 0.05, y + wh + 0.21, 10, false, true, rgba([0.06, 0.06, 0.06]));
     });
 }

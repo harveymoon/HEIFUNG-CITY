@@ -556,7 +556,26 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for &t in &ts {
                     face.decal(g, f, Matte, t, y + th * 0.5, FRAME * 0.6, 1.25, th - 0.6, spandrel);
                 }
+                // [r41-shops] The piers stand proud between the strips and
+                // run up through the cornice line (they were the wall).
+                let y0 = if i == 0 { y + fh } else { y };
+                for w in ts.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let pw = (b - a - 1.45).max(0.15);
+                    face.bx(g, f, Stone, (a + b) * 0.5, (y0 + y + th - 0.25) * 0.5, 0.14, Vec3::new(pw, y + th - 0.25 - y0, 0.28), mul(col, 1.04));
+                }
             });
+            // [r41-shops] (second pass) Each window's head shadow and jamb
+            // in its strip, the stone's courses and the rain's streaks.
+            for k in 0..fl {
+                if i == 0 && k == 0 {
+                    continue;
+                }
+                for &t in &ts {
+                    super::facade_kit::opening(g, c, &face, t, y + k as f32 * fh + fh * 0.55, 1.2, fh * 0.62, 0.04, None);
+                }
+            }
+            super::facade_kit::wall_grain(g, c, &face, y, y + th, col, super::facade_kit::Grain::Courses(0.75));
         }
         y += th;
         let inset = (r.w().min(r.d()) * 0.12).max(1.5);
@@ -564,6 +583,21 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if next.w() < 6.0 || next.d() < 6.0 {
             break;
         }
+        // [r41-shops] The setback is a roof: a parapet with its coping
+        // round the tier's edge, a timber water tank on its legs on one
+        // terrace and the tier's plant (mid).
+        parapet(g, c, &poly, y, 0.9, 0.25, Stone, mul(col, 0.95));
+        g.lod(Lod::Mid, |g| {
+            let corner = Vec2::new(r.u0 + (next.u0 - r.u0) * 0.5, r.v1 - (r.v1 - next.v1) * 0.5 - 1.5);
+            if i == 0 && next.u0 - r.u0 > 2.6 && c.inside_local(corner) {
+                water_tank(g, f, corner, y, 1.0, 2.2, Wood, mul([0.42, 0.30, 0.20], 1.0 - 0.3 * c.wear));
+            }
+            let ac = Vec2::new(r.u1 - (r.u1 - next.u1) * 0.5, next.c().y);
+            if r.u1 - next.u1 > 2.2 {
+                f.bx(g, Metal, ac.x, y + 0.6, ac.y, Vec3::new(1.2, 1.2, 2.0), mul(c.palette.steel, 0.85));
+                louvres(g, f, ac, y, 2.0, 1.2, 1.2, std::f32::consts::FRAC_PI_2, mul(c.palette.steel, 0.5));
+            }
+        });
         r = next;
     }
     // The crown: stepped fins lit at night, and a short mast.
@@ -591,6 +625,48 @@ pub fn deco_setback(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     front.glaze(g, c, 0.0, 1.5, PANE, 3.2, 2.8, Pane::Lit([1.4, 1.1, 0.6]));
     front.bx(g, f, Glow, 0.0, 4.6, 0.06, Vec3::new(3.6, 0.6, 0.06), [2.4, 1.9, 1.0]);
     mark_glow(g, from, NIGHT_MARK);
+    // [r41-shops] A stepped granite portal round it, flagpoles over it
+    // (mid), and shops in the rest of the street front: the bays' glass,
+    // lit at night, framed as real shopfronts ([`bay_dress`]); the lobby
+    // floor was a blank stone wall either side of the door.
+    // The portal is a frame round the opening (jambs and a head, in two
+    // steps), so the bronze doors, their lit glass and the transom sign
+    // inside it (to 2.0 m either side, 4.9 m up) stay in view.
+    let granite = [0.16, 0.15, 0.15];
+    for (k, (x0, x1, top, depth)) in [(2.3f32, 2.6f32, 5.5f32, 0.28f32), (2.0, 2.3, 5.2, 0.16)].into_iter().enumerate() {
+        // One finish for both steps: their touching faces share planes.
+        let col = granite;
+        for s in [-1.0f32, 1.0] {
+            front.bx(g, f, Stone, s * (x0 + x1) * 0.5, top * 0.5, depth * 0.5 + 0.01, Vec3::new(x1 - x0, top, depth), col);
+        }
+        let head0 = if k == 0 { 5.0 } else { 4.95 };
+        front.bx(g, f, Stone, 0.0, (head0 + top) * 0.5, depth * 0.5 + 0.01, Vec3::new(2.0 * x0, top - head0, depth), col);
+    }
+    // The flags lean out only as far as the lot runs in front.
+    let reach = (c.reach_out(&front) - 0.3).min(2.3);
+    g.lod(Lod::Mid, |g| {
+        if reach < 1.2 {
+            return;
+        }
+        for s in [-1.0f32, 1.0] {
+            let a = f.at2(front.at(s * 1.6, 0.3), 5.6);
+            let b = f.at2(front.at(s * 1.6, reach), 5.6 + 0.5 * reach);
+            g.part(Metal).beam(a, b, 0.06, rgba([0.6, 0.58, 0.5]));
+            front.bx(g, f, Tarp, s * 1.6, 5.3 + 0.4 * reach, reach - 0.2, Vec3::new(0.02, 0.9, (reach - 1.0).max(0.4)), if s < 0.0 { [0.55, 0.12, 0.12] } else { [0.15, 0.2, 0.45] });
+        }
+    });
+    let shop_h = (fh - 0.4).min(4.0);
+    for side in [-1.0f32, 1.0] {
+        let (a, b) = (if side < 0.0 { -front.len * 0.5 + 0.8 } else { 3.2 }, if side < 0.0 { -3.2 } else { front.len * 0.5 - 0.8 });
+        let n = ((b - a) / 5.0).floor() as i32;
+        for k in 0..n {
+            let w = (b - a) / n as f32;
+            let t = a + (k as f32 + 0.5) * w;
+            front.glaze(g, c, t, shop_h * 0.5, PANE, w - 0.3, shop_h, Pane::Dark);
+            front.glaze(g, c, t, shop_h * 0.5, PANE + 0.01, w - 0.5, shop_h - 0.4, light(c, rng));
+            super::shopfronts::bay_dress(g, c, &front, t, w - 0.1, shop_h, super::shopfronts::Bay::Open, None);
+        }
+    }
 }
 
 /// A rectangle with its corners cut off by `k`.
@@ -675,11 +751,49 @@ pub fn bodega(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if floors >= 3 && front.len > 7.0 && c.reach_out(&front) > 1.3 {
         fire_escape(g, c, rng, &front, front.len * 0.15, fh, floors - 1, fh);
     }
-    bracket_cornice(g, c, &front, h - 0.25, mul(pick(rng, &IRON_PAINT), 0.6));
+    let cornice_col = mul(pick(rng, &IRON_PAINT), 0.6);
+    bracket_cornice(g, c, &front, h - 0.25, cornice_col);
     flat_top(g, c, &poly, h, pt.brick);
     if floors >= 4 {
         roof_tank(g, c, rng, &r, h);
     }
+    bodega_dress(g, c, &r, &side, h, fh, floors, &pt, cornice_col);
+}
+
+/// [r41-shops] The bodega as a New York corner shop is: cast-iron
+/// pilasters at the shop's corners and between its windows, a cornice
+/// over the shop under the first floor's sills, its riser under the glass,
+/// the roll-down shutters' boxes over the windows, the door framed; the
+/// side street's windows above (same sashes as the front, drawn from a
+/// stream of their own) and the brick's grain; drains off the back.
+#[allow(clippy::too_many_arguments)]
+fn bodega_dress(g: &mut Geometry, c: &Ctx, r: &R, side: &Face, h: f32, fh: f32, floors: i32, pt: &Paint, iron: [f32; 3]) {
+    use super::eatout::{door_frame, ledge, pilaster, riser};
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let front = r.front();
+    for face in [front, *side] {
+        if face.len < 3.0 {
+            continue;
+        }
+        let w = face.len - 1.0;
+        for k in [-0.5f32, 0.0, 0.5] {
+            if k == 0.0 && w < 6.0 {
+                continue;
+            }
+            pilaster(g, c, &face, k * (w + 0.4), 0.34, fh * 0.78, Metal, iron);
+        }
+        riser(g, c, &face, 0.0, w * 0.95, 0.55, Metal, mul(iron, 0.8));
+        ledge(g, c, &face, 0.0, face.len, fh - 0.12, Metal, iron);
+        g.lod(Lod::Mid, |g| face.bx(g, f, Metal, 0.0, fh * 0.8 + 0.42, 0.11, Vec3::new(w * 0.95, 0.3, 0.22), [0.36, 0.37, 0.38]));
+        fk::wall_grain(g, c, &face, fh, h, pt.brick, fk::Grain::Brick);
+    }
+    door_frame(g, c, &front, -front.len * 0.32, 1.0, 2.2, iron);
+    if side.len > 4.0 {
+        let mut sr = nd_sim::rng_for(c.seed, 0xB0DE);
+        sash_rows(g, c, &mut sr, side, fh, floors - 1, fh, &bays(side.len, 2.6, 0.8), 1.1, 0.58, pt);
+    }
+    fk::roof_drains(g, c, &r.poly(), h, mul(IRON, 2.0));
 }
 
 /// The chrome diner: a long low railcar of stainless steel with a band of
@@ -717,6 +831,7 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let front = r.front();
     front.decal(g, f, Matte, front.len * 0.3, 1.2, FRAME, 1.1, 2.3, [0.15, 0.15, 0.16]);
+    chrome_dress(g, c, &r, h, stripe);
     // The roof sign.
     let from = g.get(Glow).colors.len();
     let neon = pick(rng, &[[2.8, 0.35, 0.3], [0.4, 2.4, 2.6], [2.8, 1.6, 0.3]]);
@@ -736,6 +851,46 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Glow, pole.x, 6.8, pole.y, Vec3::new(2.6, 1.0, 0.25), neon);
         mark_glow(g, from, super::NEON_MARK);
     }
+}
+
+/// [r41-shops] The chrome diner as the Worcester and O'Mahony cars were
+/// built: fluted stainless on the skirt under the stripe, the windows'
+/// band of chrome mullions with a sill and head rail, rounded end caps at
+/// the corners, a glass vestibule at the door, the kitchen's hood and a
+/// rooftop unit on the barrel roof.
+fn chrome_dress(g: &mut Geometry, c: &Ctx, r: &R, h: f32, stripe: [f32; 3]) {
+    let f = &c.frame;
+    for face in r.faces() {
+        if face.len < 3.0 {
+            continue;
+        }
+        g.lod(Lod::Mid, |g| {
+            let n = ((face.len - 0.6) / 0.25).floor() as i32;
+            for k in 0..=n.min(80) {
+                face.bx(g, f, Metal, -face.len * 0.5 + 0.3 + k as f32 * (face.len - 0.6) / n.max(1) as f32, 0.45, 0.02, Vec3::new(0.06, 0.78, 0.05), mul(CHROME, 1.08));
+            }
+            let w = face.len - 1.0;
+            let m = (w / 0.95).round().max(2.0) as i32;
+            for k in 0..=m {
+                face.bx(g, f, Metal, -w * 0.5 + k as f32 * w / m as f32, 2.1, 0.04, Vec3::new(0.07, 1.3, 0.07), mul(CHROME, 1.1));
+            }
+            face.bx(g, f, Metal, 0.0, 1.43, 0.06, Vec3::new(w + 0.1, 0.07, 0.14), mul(CHROME, 1.12));
+            face.bx(g, f, Metal, 0.0, 2.78, 0.047, Vec3::new(w + 0.1, 0.06, 0.08), mul(CHROME, 1.12));
+        });
+    }
+    g.lod(Lod::Mid, |g| {
+        for p in r.poly() {
+            g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.18, 0.18, 0.0, h, 10, rgba(mul(CHROME, 0.95)));
+        }
+        // Clear of the barrel roof's steps' faces (1.0 in from the back put its
+        // face in the plane of the top step's).
+        let hood = Vec2::new(r.u1 - 1.4, r.v1 - 1.05);
+        f.bx(g, Metal, hood.x, h + 0.9, hood.y, Vec3::new(1.0, 0.7, 0.8), mul(CHROME, 0.7));
+        let unit = Vec2::new(r.u0 + 1.6, r.c().y);
+        f.bx(g, Metal, unit.x, h + 1.0, unit.y, Vec3::new(1.4, 0.8, 1.0), [0.55, 0.56, 0.55]);
+    });
+    let front = r.front();
+    super::eatout::vestibule(g, c, &front, front.len * 0.3, 2.0, 1.6, 2.7, mix(CHROME, stripe, 0.15));
 }
 
 // ── light industry ───────────────────────────────────────────────────────────
@@ -935,6 +1090,54 @@ pub fn food_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         flat_top(g, c, &poly, h, pt.brick);
     }
     grime(g, c, rng, &front, 0.0, h, 0.6 + 1.2 * c.wear);
+    food_market_dress(g, c, &r, &clere, h, &ts, step, pt.brick);
+}
+
+/// [r41-shops] (second pass) The food market's brick reads at mid
+/// distance: piers between the bays and stone heads over them, a coping on
+/// the parapet, brick grain above the canopy and on the sides, glazing bars
+/// in the clerestory, downpipes. No rng draws: the market is the same
+/// building as before for the same seed.
+#[allow(clippy::too_many_arguments)]
+fn food_market_dress(g: &mut Geometry, c: &Ctx, r: &R, clere: &R, h: f32, ts: &[f32], step: f32, brick: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    let front = r.front();
+    let stone = [0.62, 0.58, 0.52];
+    let w = (step * 0.72).min(3.4);
+    g.lod(Lod::Mid, |g| {
+        // Piers at the ends and halfway between the bays, up to the canopy
+        // (above it the name runs along the brick).
+        let mut piers: Vec<f32> = ts.windows(2).map(|p| (p[0] + p[1]) * 0.5).collect();
+        piers.push(-front.len * 0.5 + 0.35);
+        piers.push(front.len * 0.5 - 0.35);
+        for t in piers {
+            front.bx(g, f, Brick, t, 2.2, 0.09, Vec3::new(0.6, 4.4, 0.18), mul(brick, 0.92));
+        }
+        // A stone head over each bay.
+        for &t in ts {
+            front.bx(g, f, Concrete, t, 3.45, 0.07, Vec3::new(w + 0.4, 0.3, 0.14), stone);
+        }
+        // The clerestory's glazing bars.
+        if clere.d() > 3.0 {
+            for face in [clere.left(), clere.right()] {
+                let n = (face.len / 1.5).floor() as i32;
+                for i in 1..n {
+                    let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                    face.decal(g, f, Metal, t, h + 0.92, FRAME + 0.01, 0.07, 1.72, [0.2, 0.2, 0.2]);
+                }
+            }
+        }
+    });
+    // A stone coping on the parapet.
+    cornice(g, c, &r.poly(), h - 0.05, 0.3, 0.12, Concrete, stone);
+    fk::wall_grain(g, c, &front, 4.5, h - 1.5, brick, fk::Grain::Brick);
+    for face in [r.right(), r.left()] {
+        if face.len > 3.0 {
+            fk::wall_grain(g, c, &face, 3.8, h, brick, fk::Grain::Brick);
+        }
+    }
+    fk::roof_drains(g, c, &r.poly(), h, mul(IRON, 2.0));
 }
 
 /// A studio block: a tall windowless sound stage painted pale, its stage
@@ -964,6 +1167,7 @@ pub fn studio_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     flat_top(g, c, &wing.poly(), oh, pt.brick);
     if stage.d() < 6.0 || stage.w() < 8.0 {
         roof_tank(g, c, rng, &wing, oh);
+        studio_dress(g, c, &wing, oh, None, pt.brick);
         return;
     }
     // The stage: tall, blank, painted; the number big on its street side.
@@ -1001,4 +1205,49 @@ pub fn studio_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     super::eatout::face_words(g, c, &up, 0.0, sh + 1.3, FRAME + 0.02, (up.len * 0.6).min(14.0), 1.3, name, Glow, [2.6, 2.4, 2.0], 0.18, 0.0);
     mark_glow(g, from, super::NEON_MARK);
     grime(g, c, rng, &up, 0.0, sh, 0.4 + 1.2 * c.wear);
+    studio_dress(g, c, &wing, oh, Some((&stage, sh, col)), pt.brick);
+}
+
+/// [r41-shops] (second pass) The studio block at mid distance: the office
+/// wing's brick grain, a stone cornice and downpipes; the stage's tilt-up
+/// panels with their joints, steel pilasters down its long sides (clear of
+/// the elephant door), a fire stair on the back and downpipes. No rng
+/// draws.
+fn studio_dress(g: &mut Geometry, c: &Ctx, wing: &R, oh: f32, stage: Option<(&R, f32, [f32; 3])>, brick: [f32; 3]) {
+    use super::facade_kit as fk;
+    let f = &c.frame;
+    for face in wing.faces() {
+        if face.len > 2.0 {
+            fk::wall_grain(g, c, &face, 0.0, oh, brick, fk::Grain::Brick);
+        }
+    }
+    cornice(g, c, &wing.poly(), oh - 0.25, 0.3, 0.14, Concrete, [0.62, 0.58, 0.52]);
+    fk::roof_drains(g, c, &wing.poly(), oh, mul(IRON, 2.0));
+    let Some((st, sh, col)) = stage else { return };
+    let door_w = |len: f32| (len * 0.3).clamp(4.0, 7.0);
+    for face in st.faces() {
+        if face.len < 4.0 {
+            continue;
+        }
+        fk::wall_grain(g, c, &face, 0.0, sh, col, fk::Grain::Panels(3.0, sh));
+        if face.is_front {
+            continue;
+        }
+        let clear = if face.len > 8.0 { door_w(face.len) * 0.5 + 0.6 } else { 0.0 };
+        g.lod(Lod::Mid, |g| {
+            let n = (face.len / 6.0).floor() as i32;
+            for i in 1..n {
+                let t = -face.len * 0.5 + i as f32 * face.len / n as f32;
+                if t.abs() < clear {
+                    continue;
+                }
+                face.bx(g, f, Metal, t, (sh - 0.6) * 0.5, 0.1, Vec3::new(0.3, sh - 0.6, 0.2), mul(col, 0.8));
+            }
+        });
+    }
+    let back = st.back();
+    if back.len > 6.0 {
+        fk::fire_exit(g, c, &back, back.len * 0.3, mul(IRON, 1.6));
+    }
+    fk::roof_drains(g, c, &st.poly(), sh, mul(col, 0.6));
 }

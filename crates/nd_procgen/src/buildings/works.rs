@@ -27,9 +27,21 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Concrete, &row, 0.0, fh, mul(pick(rng, &pal.concrete), 0.8));
     if upper {
         extrude(g, f, wall_s, &offset_poly(&row, 0.4), fh, h, wall);
+        // [r41-industry] Sheet laps and patched sheets on the upper floor.
+        for face in c.faces(&offset_poly(&row, 0.4)) {
+            if !face.is_front {
+                cladding(g, c, &face, fh, h, wall_s, wall, 47);
+            }
+        }
     }
     // Corrugated lean-to roof.
     extrude(g, f, Metal, &offset_poly(&row, -0.3), h, h + 0.25, mul(pal.steel, 0.55));
+    // [r41-industry] Block courses on the ground floor's walls (Mid).
+    for (i, face) in c.faces(&row).iter().enumerate() {
+        if face.len > 3.0 && !face.is_front {
+            wall_dress(g, c, face, 0.0, fh, fh, WallMat::Stone, mul(pal.concrete(0), 0.8), 0x5600 + i as u64);
+        }
+    }
     let front = c.front_face(&row);
     let bays = ((front.len / 4.5).floor() as i32).clamp(1, 7);
     let bw = front.len / bays as f32;
@@ -41,7 +53,13 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             front.decal(g, f, Matte, t, 1.7, 0.03, bw - 0.8, 3.4, DARK);
             front.decal(g, f, Glow, t, 3.2, 0.05, bw - 1.2, 0.15, mul(pal.lamp, 0.9));
         } else {
-            roller_door(g, c, &front, t, bw - 0.8, 3.4, mul(pick(rng, &pal.metal_paint), 0.8 - 0.3 * c.wear));
+            // [r41-industry] Slats, guide channels, a coil box; bollards.
+            dock_door(g, c, &front, t, bw - 0.8, 3.4, mul(pick(rng, &pal.metal_paint), 0.8 - 0.3 * c.wear), Dock { apron: 0.0, ..Dock::DRIVE_IN }, 41);
+        }
+        // Oil soaked into the apron in front of each bay.
+        let p = front.at(t + (h01(c, 42, i as u64) - 0.5) * bw * 0.4, 1.2 + 1.5 * h01(c, 43, i as u64));
+        if c.reach_out(&front) > 2.0 {
+            oil_stain(g, c, p, 0.6 + 0.7 * h01(c, 44, i as u64), 0.04 + 0.0013 * (i % 5) as f32, 45 + i as u64);
         }
         if rng.random_bool(0.6) {
             sign_board(g, c, rng, &front, t, 3.9, (bw - 1.0).min(3.5), 0.5);
@@ -60,6 +78,8 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         spec.spacing = 3.0;
         spec.boarded = 0.2 + 0.5 * c.wear;
         windows(g, c, rng, &front, fh, 1, 3.0, &spec);
+        // [r41-industry] A gutter along the lean-to roof's edge.
+        eaves_gutter(g, c, &front, h, mul(pal.steel, 0.5));
         let side = c.faces(&row).into_iter().filter(|x| !x.is_front && x.len > 4.0).max_by(|a, b| a.len.total_cmp(&b.len));
         if let Some(sf) = side {
             let room = c.reach_out(&sf);
@@ -74,6 +94,15 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !face.is_front && face.len > 3.0 {
             grime(g, c, rng, &face, 0.0, h, 2.0);
             downpipes(g, c, rng, &face, h);
+        }
+        // [r41-industry] Rain and rust down the block walls from the roof
+        // edge, sheet laps on the upper floor, meters and a back door.
+        if face.len > 3.0 {
+            streaks(g, c, &face, fh, (face.len / 4.0) as i32 + 1, Concrete, mul(pal.concrete(0), 0.8), c.wear > 0.3, 46);
+        }
+        if !face.is_front && face.len > 7.0 {
+            service_door(g, c, &face, face.len * 0.25, mul(pal.steel, 0.6), 48);
+            fixture_services(g, c, &face, -face.len * 0.25, fh, 49);
         }
     }
     roof_gear(g, c, rng, &row, h + 0.25, 0.6 + c.style.clutter);
@@ -150,7 +179,14 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: 
                     face.glaze(g, c, t, y + fh * 0.58, 0.05, span, fh * 0.34, Pane::Lit(mul([1.1, 1.15, 1.2], 0.75)));
                 }
                 face.decal(g, f, Panel, 0.0, y + fh * 0.18, 0.03, face.len, 0.3, mul(c.style.trim_color, 1.1));
+                // [r41-industry] The ribbon set into the slab edge (above
+                // the docks' floor).
+                if k > 0 {
+                    ribbon_frame(g, c, &face, y + fh * 0.58, face.len * 0.9, fh * 0.42, mul(wall, 0.85));
+                }
             }
+            // Cast panels between the ribbons: joints, tone, cracks.
+            wall_dress(g, c, &face, 0.0, h, fh, WallMat::Concrete, wall, 0x5500);
         }
         grime(g, c, rng, &face, 0.0, h, 2.0);
     }
@@ -165,13 +201,34 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: 
     // Loading docks at the street: levellers, roller doors, a lorry.
     let front = c.front_face(&body);
     let docks = ((front.len / 6.0).floor() as i32).clamp(1, 4);
+    // [r41-industry] A raised dock along the docks' span: dock doors with
+    // shelters over it (bumpers, levelers, steps at the end); drive-in
+    // doors where the forecourt has no room for one.
+    let room = c.reach_out(&front).min(1.8);
+    let raised = room > 0.8;
+    let mut bays: Vec<(f32, f32)> = Vec::new();
     for i in 0..docks {
         let t = -front.len * 0.5 + (i as f32 + 0.5) * front.len / docks as f32;
-        roller_door(g, c, &front, t, 3.6, 3.8, mul(pick(rng, &pal.metal_paint), 0.8));
-        let room = c.reach_out(&front).min(1.8);
-        if room > 0.6 {
-            front.bx(g, f, Concrete, t, 0.6, room * 0.5, Vec3::new(4.2, 1.2, room), mul(wall, 0.8));
-            front.bx(g, f, Matte, t, 1.25, room * 0.5, Vec3::new(4.0, 0.1, room), [0.7, 0.55, 0.1]);
+        let paint = mul(pick(rng, &pal.metal_paint), 0.8);
+        if raised {
+            dock_door(g, c, &front, t, 3.0, 2.9, paint, Dock { sill: 1.2, shelter: true, bollards: false, apron: 0.0 }, 51);
+        } else {
+            dock_door(g, c, &front, t, 3.6, 3.8, paint, Dock::DRIVE_IN, 51);
+        }
+        bays.push((t, 3.0));
+    }
+    if raised {
+        let span = front.len / docks as f32;
+        let (t0, t1) = (bays[0].0 - span * 0.45, bays[bays.len() - 1].0 + span * 0.45);
+        loading_dock(g, c, &front, t0, t1, room, 1.2, &bays, mul(wall, 0.8));
+    }
+    for face in c.faces(&body) {
+        if face.len > 4.0 {
+            streaks(g, c, &face, h, (face.len / 4.0) as i32 + 2, Concrete, wall, c.wear > 0.4, 52);
+        }
+        if !face.is_front && face.len > 8.0 {
+            service_door(g, c, &face, -face.len * 0.3, mul(pal.steel, 0.65), 53);
+            fixture_services(g, c, &face, face.len * 0.3, fh, 54);
         }
     }
     canopy(g, c, &front, 0.0, 4.6, front.len * 0.9, 3.0, mul(pal.steel, 0.7));
@@ -181,7 +238,9 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: 
         let loud = [[0.95, 0.2, 0.55], [0.15, 0.75, 0.9], [0.95, 0.8, 0.1], [0.6, 0.2, 0.9], [0.2, 0.85, 0.35]];
         for i in 0..docks {
             let t = -front.len * 0.5 + (i as f32 + 0.5) * front.len / docks as f32;
-            super::goods_detail::loading_bay(g, c, &front, t, 3.6, 3.8);
+            if !raised {
+                super::goods_detail::loading_bay(g, c, &front, t, 3.6, 3.8);
+            }
             let p = front.at(t + 2.8, 2.6);
             super::goods_detail::clothes_rail(g, c, p, front.yaw(), &loud[i as usize % 2..]);
         }
@@ -220,7 +279,7 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let poly = offset_poly(&yard, 2.5);
     let poly = if poly.len() >= 3 && inradius(&poly) > 3.0 { poly } else { c.poly.clone() };
     let white = [0.86, 0.87, 0.88];
-    let form = Form::of(c.floors * 3);
+    let form = Form::of(c.floors.saturating_mul(3));
     // The cleanroom: a big white box; tall sites stack a second, smaller one.
     let h1 = match form {
         Form::Low => 9.0,
@@ -233,9 +292,20 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Panel, &main, 0.0, h1, white);
     glow_outline(g, c, &offset_poly(&main, -0.05), h1 - 0.6, 0.18, mul(pick(rng, &pal.led_colors), 0.9));
     for face in c.faces(&main) {
+        // [r41-industry] Panel joints, rain runs, exits and meters.
+        if face.len > 6.0 {
+            cladding(g, c, &face, 0.0, h1, Panel, white, 191);
+            streaks(g, c, &face, h1 - 0.7, (face.len / 8.0) as i32 + 1, Panel, white, false, 192);
+            if !face.is_front && face.len > 12.0 {
+                service_door(g, c, &face, face.len * 0.3, [0.7, 0.72, 0.74], 193);
+                fixture_services(g, c, &face, -face.len * 0.3, 4.5, 194);
+            }
+        }
         if face.len > 6.0 {
             // Thin window slot at the office level only: cleanrooms are blind.
             face.glaze(g, c, 0.0, 3.2, 0.03, face.len * 0.85, 0.9, Pane::Dark);
+            // [r41-industry] The slot set into the panels (Mid).
+            ribbon_frame(g, c, &face, 3.2, face.len * 0.85, 0.9, [0.62, 0.64, 0.66]);
             if coin(rng, c.lit_chance() + 0.3) {
                 face.glaze(g, c, 0.0, 3.2, 0.05, face.len * 0.6, 0.6, Pane::Lit(mul([1.0, 1.1, 1.25], 0.8)));
             }
@@ -269,10 +339,11 @@ pub fn fab_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Panel, &support, 0.0, 5.0, mul(white, 0.9));
         let a = poly_center(&support);
         let b = Vec2::new(a.x + (hi.x - lo.x) * 0.3, mlo.y + 0.5);
-        for k in 0..3 {
-            let y = 4.0 + k as f32 * 0.5;
-            pipe_run(g, f, &[Vec3::new(a.x, y, a.y), Vec3::new(a.x, y, b.y), Vec3::new(b.x, y, b.y)], 0.18, *[mul(pal.steel, 1.0), [0.2, 0.45, 0.8], [0.85, 0.75, 0.2]].get(k).unwrap());
-        }
+        // [r41-industry] The utility lines on a pipe rack of portal frames
+        // (process water, nitrogen, gas), up from the support building.
+        let lines = [(0.18, mul(pal.steel, 1.0)), (0.18, [0.2, 0.45, 0.8]), (0.18, [0.85, 0.75, 0.2]), (0.1, [0.7, 0.7, 0.72])];
+        pipe_rack(g, c, Vec2::new(a.x, a.y), Vec2::new(a.x, b.y), 4.0, &lines, mul(pal.steel, 0.85));
+        pipe_rack(g, c, Vec2::new(a.x, b.y), Vec2::new(b.x, b.y), 4.0, &lines, mul(pal.steel, 0.85));
     }
     // Security: a fence, a gatehouse, floodlights.
     fence_lot(g, c, &yard, 2.6, true);
