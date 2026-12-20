@@ -664,3 +664,158 @@ fn a_train_held_for_its_branch_stands_clear_of_a_level_crossing() {
         assert!(r.s_out < h - t.length() || r.s_in > h, "held at {h:.0} ({:.0}..{h:.0}) over the crossing {:.0}..{:.0}", h - t.length(), r.s_in, r.s_out);
     }
 }
+
+/// [r41-rail] (fix pass) The longest freight train (12 wagons, 200 m)
+/// stands wholly on the yard's loading track, clear of both turnouts: the
+/// loading track runs on past the yard's 110 m lot along the corridor
+/// (`RailLink::loading`). Passenger trains each way run past while it
+/// loads: none is held on the line during its call. (The loading track was
+/// kept to the lot, 90 m between its turnouts: the train's tail stood on
+/// the running line for its whole call and trains behind it waited up to
+/// 30 minutes on dc2_d68.)
+#[test]
+fn the_longest_freight_train_stands_wholly_on_a_yards_loading_track() {
+    let (mut w, yard) = super::r4_rail_tests::yard_town(None);
+    let station = trunk_station(&mut w);
+    let l = w.buildings[yard].rail.clone().unwrap();
+    let lot = w.lots[w.buildings[yard].lot].polygon.clone();
+    let longest = rail::LOCO_LEN + rail::MAX_WAGONS as f32 * (rail::WAGON_LEN + rail::COUPLING);
+    let room = l.loading_room(&lot).unwrap();
+    assert!(l.loading.is_some() && room >= longest, "the loading track takes the longest train: room {room:.0} m for {longest:.0} m ({:?})", l.loading);
+    for west in [false, true] {
+        w.rail.trains.clear();
+        w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 600.0, price: 10.0 }, since: 0 });
+        assert!(w.spawn_train_way(TrainKind::Freight, &[yard], west));
+        let fid = w.rail.trains.keys().next().unwrap();
+        assert_eq!(w.rail.trains[fid].cars, rail::MAX_WAGONS, "west {west}: the longest train");
+        let (mut called, mut held_while_loading, mut loading) = (false, Vec::<String>::new(), false);
+        for minute in 0..600u32 {
+            if minute % 15 == 0 && w.rail.trains.len() < 6 {
+                w.spawn_train_way(TrainKind::Passenger, &[station], minute % 30 == 0);
+            }
+            tick(&mut w, 1);
+            let Some(f) = w.rail.trains.get(fid) else { break };
+            if f.dwelling_at() == Some(yard) {
+                called = true;
+                assert_eq!(f.on_loading_track(), Some(yard), "west {west}: the whole train on the loading track at minute {minute}\n{}", dump_trains(&w));
+                // (From its first minute standing there: the minute it
+                // drew in, its tail still held the way in.)
+                if loading {
+                    held_while_loading.extend(w.rail.trains.iter().filter(|(id, t)| *id != fid && t.kind == TrainKind::Passenger && t.held).map(|(id, t)| format!("minute {minute}: {id:?} west {} s {:.0} {:?}", t.westbound, t.s, w.rail.state(id))));
+                }
+                loading = true;
+            } else {
+                loading = false;
+            }
+        }
+        assert!(called && !w.rail.trains.contains_key(fid), "west {west}: it called and left\n{}", dump_trains(&w));
+        assert!(held_while_loading.is_empty(), "west {west}: passenger trains held while it loaded: {held_while_loading:?}\n{}", dump_trains(&w));
+    }
+}
+
+/// [r41-rail] (fix pass) A yard hemmed in by lots at both ends along the
+/// line keeps its loading track to its own lot (it runs through no
+/// neighbor), and the freight trains calling there are made short enough
+/// to stand on it clear of the running line.
+#[test]
+fn a_yard_hemmed_in_along_the_line_gets_trains_that_fit_its_loading_track() {
+    let (mut w, yard) = super::r4_rail_tests::yard_town(None);
+    let lot_id = w.buildings[yard].lot;
+    let l = w.buildings[yard].rail.clone().unwrap();
+    let along = l.along();
+    let len = w.lots[lot_id].polygon.iter().map(|p| p.dot(along)).fold(f32::MIN, f32::max) - w.lots[lot_id].polygon.iter().map(|p| p.dot(along)).fold(f32::MAX, f32::min);
+    for k in [-1.0f32, 1.0] {
+        let mut n = w.lots[lot_id].clone();
+        let shift = along * (len + 0.5) * k;
+        for p in n.polygon.iter_mut().chain(n.corners.iter_mut()) {
+            *p += shift;
+        }
+        n.center += shift;
+        n.building = None;
+        w.lots.insert(n);
+    }
+    w.refresh_rail_links();
+    let l = w.buildings[yard].rail.clone().unwrap();
+    let lot = w.lots[lot_id].polygon.clone();
+    let track = l.loading_track(&lot).unwrap();
+    let (lo, hi) = lot.iter().map(|p| p.dot(along)).fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s), b.max(s)));
+    assert!(track.iter().all(|p| p.dot(along) >= lo - 2.5 && p.dot(along) <= hi + 2.5), "the loading track stays by its lot");
+    let room = l.loading_room(&lot).unwrap();
+    for west in [false, true] {
+        w.rail.trains.clear();
+        w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 600.0, price: 10.0 }, since: 0 });
+        assert!(w.spawn_train_way(TrainKind::Freight, &[yard], west));
+        let fid = w.rail.trains.keys().next().unwrap();
+        let t = &w.rail.trains[fid];
+        assert!(t.length() <= room && t.cars < rail::MAX_WAGONS, "west {west}: {} wagons, {:.0} m for {room:.0} m of loading track", t.cars, t.length());
+        let mut called = false;
+        for _ in 0..400 {
+            tick(&mut w, 1);
+            let Some(f) = w.rail.trains.get(fid) else { break };
+            if f.dwelling_at() == Some(yard) {
+                called = true;
+                assert_eq!(f.on_loading_track(), Some(yard), "west {west}: clear of the running line");
+            }
+        }
+        assert!(called, "west {west}: it called");
+    }
+}
+
+/// [r41-rail] (fix pass) An island platform where the line curves past its
+/// end (dc2_d68's Clinic Station): the bent near track eases back along the
+/// line as laid, so a train's path steps no more than half a meter sideways
+/// between meter samples. (The shift was measured along the straight
+/// between the platform's ends and fell to nothing in one step where the
+/// line curved more than a meter off it: a 2 m dog-leg in the track and
+/// the trains' path.)
+#[test]
+fn an_island_platform_on_a_curving_line_eases_its_track_without_a_jog() {
+    let y = TRUNK_Y;
+    let pts = [Vec2::new(-3000.0, y), Vec2::new(-340.0, y), Vec2::new(-240.0, y + 30.0), Vec2::new(-140.0, y + 90.0), Vec2::new(200.0, y + 420.0), Vec2::new(1500.0, y + 1800.0)];
+    let mut w = town_with_trunk(&[(&pts, 2)]);
+    let a = w.place_rail_facility(RailFacility::Station, Vec2::new(-410.0, y + 18.0)).expect("a station by the line");
+    tick(&mut w, 2);
+    let lot = w.buildings[a].lot;
+    let mut across = w.lots[lot].clone();
+    let shift = Vec2::new(0.0, -2.0 * (w.lots[lot].center.y - y));
+    for p in across.polygon.iter_mut().chain(across.corners.iter_mut()) {
+        *p += shift;
+    }
+    across.center += shift;
+    across.building = None;
+    w.lots.insert(across);
+    w.refresh_rail_links();
+    let l = w.buildings[a].rail.clone().unwrap();
+    assert!(l.island(), "an island station: {l:?}");
+    assert_eq!(w.roads.rail_bends.len(), 1);
+    let bend = w.roads.rail_bends[0].clone();
+    // The case: the line curves more than a meter off the platform's
+    // straight within the ease.
+    let [la, lb] = l.line_ends();
+    let d = (lb - la).normalize();
+    let off_straight = bend.line.iter().map(|p| ((*p - la) - d * (*p - la).dot(d)).length()).fold(0.0f32, f32::max);
+    assert!(off_straight > 1.0, "the line curves within the ease: {off_straight:.2} m off the straight");
+    let (blo, bhi) = bend.bounds();
+    for west in [false, true] {
+        w.rail.trains.clear();
+        assert!(w.spawn_train_way(TrainKind::Passenger, &[a], west));
+        let t = w.rail.trains.values().next().unwrap();
+        let mut last: Option<f32> = None;
+        let mut s = 0.0f32;
+        let mut worst = 0.0f32;
+        while s < t.total() {
+            let p = rail::point_along(&t.poly, s).0;
+            if p.cmpge(blo - Vec2::splat(5.0)).all() && p.cmple(bhi + Vec2::splat(5.0)).all() {
+                let lat = w.roads.nearest_rail(p).map_or(0.0, |(_, _, q)| q.distance(p));
+                if let Some(x) = last {
+                    worst = worst.max((lat - x).abs());
+                }
+                last = Some(lat);
+            } else {
+                last = None;
+            }
+            s += 1.0;
+        }
+        assert!(worst < 0.5, "west {west}: the path steps {worst:.2} m sideways in a meter by the island");
+    }
+}

@@ -120,6 +120,21 @@ pub struct RailLink {
     /// from the far track cross over to the near one to call.
     #[serde(default)]
     pub far_platform: bool,
+    /// [r41-rail] (fix pass) A freight yard's loading track (siding 1,
+    /// `yard_siding`): where its turnouts are, in meters along the platform
+    /// from `platform[0]` (the first below 0, the second past the platform's
+    /// length). It runs on past the yard's lot along the rail corridor over
+    /// clear ground, as far as the longest freight train needs
+    /// (`yard_room`). `None`: inside the lot, as the other sidings.
+    #[serde(default)]
+    pub loading: Option<[f32; 2]>,
+    /// [r41-rail] (fix pass) An island station's near track: over how many
+    /// meters past each end of the platform it eases back to its place
+    /// (`island_bend`): up to [`TRACK_BLEND`](super::TRACK_BLEND), as long as
+    /// the bent track keeps off the lots there (`island_room`). Zero: no
+    /// room for it, no island.
+    #[serde(default)]
+    pub island_ease: [f32; 2],
 }
 
 impl RailLink {
@@ -305,7 +320,9 @@ impl RailLink {
         // trains route to and turn at (`plan_train_route`).
         let segment = roads.nearest_rail(mid).filter(|(_, _, q)| q.distance(mid) < 1.0).map_or(segment, |(sid, _, _)| sid);
         let far_platform = double && kind.is_passenger() && far_room(roads, others, mid, d, -right * side, half);
-        Some(RailLink { kind, segment, platform: [mid - d * half + off, mid + d * half + off], side, rail_connected: false, road_connected: false, walk_connected: false, double, far_platform })
+        let island_ease = if double && kind.is_passenger() && !far_platform { island_room(roads, others, mid, d, right * side, half) } else { [0.0; 2] };
+        let loading = (kind == RailFacility::FreightYard).then(|| yard_room(roads, polygon, others, a + d * (mid_t - half) + off, d, right * side, 2.0 * half, (lo - (mid_t - half), hi - (mid_t - half)), double));
+        Some(RailLink { kind, segment, platform: [mid - d * half + off, mid + d * half + off], side, rail_connected: false, road_connected: false, walk_connected: false, double, far_platform, loading, island_ease })
     }
 
     /// [r41-rail] The far platform's line (as `platform` is the near one's),
@@ -331,8 +348,10 @@ impl RailLink {
     /// near one, the near track bent out round it (`island_bend`), reached
     /// over a footbridge from the station. Trains each way call at it from
     /// their own track, and nobody walks over a running track.
+    /// [r41-rail] (fix pass) Only where the bent track has room past the
+    /// platform's ends (`island_ease`).
     pub fn island(&self) -> bool {
-        self.double && self.kind.is_passenger() && !self.far_platform
+        self.double && self.kind.is_passenger() && !self.far_platform && self.island_ease.iter().all(|e| *e > 0.0)
     }
 
     /// [r41-rail] (second pass) Unit way from the track to the building
@@ -352,9 +371,22 @@ impl RailLink {
 
     /// [r41-rail] (second pass) An island station's near track, bent out
     /// by [`ISLAND_SHIFT`] along the platform (`RoadNetwork::rail_bends`).
-    pub fn island_bend(&self) -> Option<super::TrackBend> {
+    /// [r41-rail] (fix pass) Along the line as laid (`line_walk`: round a
+    /// curve past the platform's ends), easing over `island_ease`.
+    pub fn island_bend(&self, roads: &RoadNetwork) -> Option<super::TrackBend> {
+        if !self.island() {
+            return None;
+        }
         let [a, b] = self.line_ends();
-        self.island().then(|| super::TrackBend { a, b, side: self.out(), shift: ISLAND_SHIFT })
+        let d = self.along();
+        let [e0, e1] = self.island_ease;
+        let mut back = super::line_walk(roads, a, -d, e0, 2.0);
+        back.reverse();
+        let lo = crate::geom::path_length(&back);
+        let ahead = super::line_walk(roads, a, d, a.distance(b) + e1, 2.0);
+        let line: Vec<Vec2> = back.into_iter().chain(ahead.into_iter().skip(1)).collect();
+        let hi = super::project_on_poly(&line, b).map_or(lo, |(s, _)| s);
+        Some(super::TrackBend { line, lo, hi, side: self.out(), shift: ISLAND_SHIFT })
     }
 
     /// [r41-rail] (second pass) The island platform's middle line (`out`
@@ -369,34 +401,48 @@ impl RailLink {
     /// line), as the yard is laid: off the track beside it (the near track
     /// of a double line) at each end of the yard, `YARD_SIDING_SPACING`
     /// apart, its turnouts kept to the lot's length along the track (`lot`:
-    /// its outline). The yard draws its sidings from this
-    /// (`nd_procgen::buildings::rail`), and on a double line freight trains
-    /// calling there run through siding 1 (`loading_track`).
+    /// its outline). [r41-rail] (fix pass) Siding 1, the loading track, runs
+    /// on to the turnouts `loading` gives (past the lot over clear ground),
+    /// easing out over [`YARD_RAMP`]. The yard draws its sidings from this
+    /// (`nd_procgen::buildings::rail`), and freight trains calling there run
+    /// through siding 1 (`loading_track`).
     pub fn yard_siding(&self, k: usize, lot: &[Vec2]) -> Vec<Vec2> {
         let [pa, pb] = self.platform;
         let along = self.along();
         let out = self.out();
         let length = pa.distance(pb);
         let main = -(RAIL_HALF_WIDTH + 1.4);
-        let (lot_lo, lot_hi) = lot.iter().map(|p| (*p - pa).dot(along)).fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
-        let (lot_lo, lot_hi) = (lot_lo.min(-2.0), lot_hi.max(length + 2.0));
         let off = main + YARD_SIDING_SPACING * k as f32;
-        let reach = 26.0 + 8.0 * k as f32;
-        let s0 = (-reach).max(lot_lo);
-        let s1 = (length + reach).min(lot_hi);
+        let (s0, s1) = match self.loading {
+            Some([s0, s1]) if k == 1 => (s0, s1),
+            _ => yard_in_lot(k, length, lot.iter().map(|p| (*p - pa).dot(along)).fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)))),
+        };
+        // Out to the siding's line over the ramp at each end.
+        let f0 = (s0 + YARD_RAMP).min(0.0);
+        let f1 = (s1 - YARD_RAMP).max(length);
         let a0 = pa + along * s0 + out * main;
-        let a1 = pa + along * (s0 * 0.25) + out * (main + (off - main) * 0.55);
-        let b1 = pa + along * (length + (s1 - length) * 0.75) + out * (main + (off - main) * 0.55);
+        let a1 = pa + along * (f0 + (s0 - f0) * 0.25) + out * (main + (off - main) * 0.55);
+        let b1 = pa + along * (f1 + (s1 - f1) * 0.25) + out * (main + (off - main) * 0.55);
         let b0 = pa + along * s1 + out * main;
-        crate::plan::sample_curve(&[a0, a1, pa + out * off, pb + out * off, b1, b0])
+        crate::plan::sample_curve(&[a0, a1, pa + along * f0 + out * off, pa + along * f1 + out * off, b1, b0])
     }
 
-    /// [r41-rail] (second pass) Where freight trains calling at a yard on a
-    /// double line stand: its siding 1, under the crane, off the running
-    /// lines (`running_line`). `None` for other facilities and for yards
-    /// on single track (trains stand on the line there, under the crane).
+    /// [r41-rail] (second pass) Where freight trains calling at a yard
+    /// stand: its loading track (siding 1), under the crane, off the
+    /// running line (`running_line`). [r41-rail] (fix pass) On single track
+    /// too: a freight train loading there leaves a branch's track free for
+    /// other trains (`Train::parked`). `None` for other facilities.
     pub fn loading_track(&self, lot: &[Vec2]) -> Option<Vec<Vec2>> {
-        (self.kind == RailFacility::FreightYard && self.double).then(|| self.yard_siding(1, lot))
+        (self.kind == RailFacility::FreightYard).then(|| self.yard_siding(1, lot))
+    }
+
+    /// [r41-rail] (fix pass) How long a train may be to stand on this
+    /// yard's loading track, clear of both turnouts (`turnout_length`).
+    pub fn loading_room(&self, lot: &[Vec2]) -> Option<f32> {
+        self.loading_track(lot).map(|pts| {
+            let (t0, t1) = super::turnout_lengths(&pts);
+            super::path_length(&pts) - t0 - t1 - 2.0 * YARD_STAND_MARGIN
+        })
     }
 
     /// [sc-street] The length a train calling here stands along: a
@@ -426,6 +472,153 @@ pub const ISLAND_MID: f32 = ISLAND_SHIFT * 0.5;
 pub const ISLAND_HALF: f32 = (2.0 * super::TRACK_OFFSET + ISLAND_SHIFT - 2.0 * 1.65) * 0.5;
 /// [r41-rail] (second pass) Between a freight yard's sidings, meters.
 pub const YARD_SIDING_SPACING: f32 = 4.6;
+/// [r41-rail] (fix pass) Over how much track at most a siding eases out
+/// from the line to its own place (where it has the room).
+pub const YARD_RAMP: f32 = 30.0;
+/// [r41-rail] (fix pass) The clear track a train standing on a loading
+/// track keeps from each turnout.
+pub const YARD_STAND_MARGIN: f32 = 2.0;
+/// [r41-rail] (fix pass) How long a loading track's turnouts may lie
+/// apart at most: the longest freight train between its turnouts and the
+/// ramps (`yard_room` lays it no longer than that).
+pub const YARD_TRACK_NEED: f32 = LOCO_LEN + MAX_WAGONS as f32 * (WAGON_LEN + COUPLING) + 2.0 * YARD_STAND_MARGIN + 2.0 * YARD_RAMP + 8.0;
+
+/// [r41-rail] (fix pass) Siding `k`'s turnouts kept to the yard's lot
+/// (`lot`: the lot's extent along the platform, from its start), on a
+/// platform `length` long: the old rule, and every siding but the loading
+/// track.
+fn yard_in_lot(k: usize, length: f32, lot: (f32, f32)) -> (f32, f32) {
+    let (lot_lo, lot_hi) = (lot.0.min(-2.0), lot.1.max(length + 2.0));
+    let reach = 26.0 + 8.0 * k as f32;
+    ((-reach).max(lot_lo), (length + reach).min(lot_hi))
+}
+
+/// [r41-rail] (fix pass) Where a freight yard's loading track's turnouts
+/// go (`RailLink::loading`), in meters from the platform's start `p0`
+/// (`d` along the track, `out` towards the yard, `length` the platform's
+/// length, `run` the straight the platform is on, from `p0`): from the
+/// lot's own sidings' ends on along the rail corridor, a meter at a time,
+/// alternately each way, while the siding's strip there is clear of other
+/// lots, of streets and paths at grade and of other track, the line
+/// runs straight on (a turnout's ease clear of its ends) and not into a
+/// dead end, and the track is shorter than the longest freight train needs
+/// ([`YARD_TRACK_NEED`]).
+/// (It was kept to the lot, shorter than a 200 m train: the train's tail
+/// stood on the running line for its whole call, and the trains behind it
+/// waited up to 30 minutes.)
+#[allow(clippy::too_many_arguments)]
+fn yard_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], p0: Vec2, d: Vec2, out: Vec2, length: f32, run: (f32, f32), double: bool) -> [f32; 2] {
+    let lot = polygon.iter().map(|p| (*p - p0).dot(d)).fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
+    let (mut s0, mut s1) = yard_in_lot(1, length, lot);
+    // From the platform line to the line's center, and on to the siding.
+    let back = RAIL_HALF_WIDTH + 1.4 + if double { super::TRACK_OFFSET } else { 0.0 };
+    let siding = back - (RAIL_HALF_WIDTH + 1.4) + YARD_SIDING_SPACING;
+    let (run_lo, run_hi) = (run.0 + super::TRACK_BLEND + 5.0, run.1 - super::TRACK_BLEND - 5.0);
+    let clear = |s: f32| -> bool {
+        if s < run_lo || s > run_hi {
+            return false;
+        }
+        let centre = p0 + d * s - out * back;
+        let on = centre + out * siding;
+        if [-1.3f32, 0.0, 1.3].iter().any(|w| {
+            let p = on + out * *w;
+            others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o))
+        }) {
+            return false;
+        }
+        let pad = Vec2::splat(20.0);
+        !roads.segments_in_box(on - pad, on + pad).any(|sid| {
+            let sg = roads.segment(sid);
+            if !sg.alive || sg.tunnel || sg.bridge {
+                return false;
+            }
+            let (q0, q1) = roads.segment_points(sid);
+            let dist = project_on_segment(on, q0, q1).1.distance(on);
+            if sg.is_rail() {
+                // Other track (a branch's switch): the line itself lies
+                // further off than its corridor (and a meter).
+                dist < sg.corridor_half_width() + 1.0
+            } else {
+                dist <= sg.half_width() + 2.0
+            }
+        })
+    };
+    // Not towards a dead end on the straight (a spur's buffers): a train
+    // calling there turns at the platform's far end (`plan_train_route`),
+    // and runs through the loading track only where it lies short of that.
+    let dead_end = |s: f32| -> bool {
+        if s < -YARD_TRACK_NEED || s > length + YARD_TRACK_NEED {
+            return false;
+        }
+        let p = p0 + d * s - out * back;
+        roads.nearest_rail(p).is_some_and(|(sid, _, q)| {
+            let sg = roads.segment(sid);
+            q.distance(p) < 1.5 && [sg.a, sg.b].into_iter().any(|n| roads.node(n).pos.distance(p) < 2.0 && roads.neighbors(n).filter(|(_, s)| roads.segment(*s).is_rail()).count() <= 1)
+        })
+    };
+    let mut grow = [s0 > run_lo && !dead_end(run.0), s1 < run_hi && !dead_end(run.1)];
+    while s1 - s0 < YARD_TRACK_NEED && (grow[0] || grow[1]) {
+        if grow[0] {
+            if clear(s0 - 1.0) {
+                s0 -= 1.0;
+            } else {
+                grow[0] = false;
+            }
+        }
+        if s1 - s0 >= YARD_TRACK_NEED {
+            break;
+        }
+        if grow[1] {
+            if clear(s1 + 1.0) {
+                s1 += 1.0;
+            } else {
+                grow[1] = false;
+            }
+        }
+    }
+    [s0, s1]
+}
+
+/// [r41-rail] (fix pass) The shortest ease an island station's bent track
+/// takes back to its place past the platform's end.
+pub const ISLAND_EASE_MIN: f32 = 12.0;
+
+/// [r41-rail] (fix pass) Over how many meters past each end of an island
+/// platform of half-length `half` about `mid` (on the line's center,
+/// running `d`; `out` towards the station) the bent near track may ease
+/// back (`RailLink::island_ease`): the longest, up to `TRACK_BLEND`,
+/// whose ease keeps the bent track's outer rail off the lots there
+/// (`others`), as `station_room` keeps the platform off them; 0 (no
+/// island) where even [`ISLAND_EASE_MIN`] does not fit. Along the line as
+/// laid (`line_walk`).
+fn island_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, out: Vec2, half: f32) -> [f32; 2] {
+    let edge = super::TRACK_OFFSET + RAIL_HALF_WIDTH * 0.6;
+    [-1.0f32, 1.0].map(|way| {
+        let end = mid + d * (half * way);
+        let line = super::line_walk(roads, end, d * way, super::TRACK_BLEND, 1.0);
+        let fits = |e: f32| {
+            let mut s = 0.0f32;
+            line.windows(2).all(|w| {
+                s += w[0].distance(w[1]);
+                if s > e {
+                    return true;
+                }
+                let along = (w[1] - w[0]).normalize_or_zero();
+                let side = Vec2::new(-along.y, along.x);
+                let side = if side.dot(out) >= 0.0 { side } else { -side };
+                let shift = ISLAND_SHIFT * (1.0 - crate::geom::smoothstep(0.0, e, s));
+                let p = w[1] + side * (edge + shift);
+                !others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o))
+            })
+        };
+        let longest = crate::geom::path_length(&line).min(super::TRACK_BLEND);
+        let mut e = longest;
+        while e >= ISLAND_EASE_MIN && !fits(e) {
+            e -= 2.0;
+        }
+        if e >= ISLAND_EASE_MIN { e } else { 0.0 }
+    })
+}
 
 /// [r41-rail] Half the width of the far platform's strip, about its middle
 /// line, and how far that middle lies off the line's center: its edge 1.65
@@ -504,7 +697,7 @@ fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Ve
 /// along its direction: rail segments joined end to end and in line with it
 /// (each next node within half a metre of its line). Metres from its `a`
 /// end.
-pub(super) fn straight_run(roads: &RoadNetwork, segment: SegmentId) -> (f32, f32) {
+pub(crate) fn straight_run(roads: &RoadNetwork, segment: SegmentId) -> (f32, f32) {
     let (a, b) = roads.segment_points(segment);
     let len = a.distance(b);
     if len < 0.01 {

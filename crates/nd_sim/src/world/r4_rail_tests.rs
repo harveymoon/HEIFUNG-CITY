@@ -419,10 +419,15 @@ fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
 
 /// [r41-rail] (second pass) As it was before double track: a single-track
 /// spur and its 60-minute limit. Ignored for now: on main only eastbound
-/// trains ran; with trains both ways the single spur (one train in it at a
-/// time, a freight visit about an hour) queues trains more than an hour
-/// at its switch. No deadlock: the queue moves. Needs a passing place on
-/// the spur (filed in todo.md).
+/// trains ran; with the timetable's trains both ways the single spur (one
+/// train in it at a time, a visit to the halt or the yard 40 to 45 minutes
+/// with its reversals) has more trains than it can take, and a train waits
+/// two visits at the switch. No deadlock: the queue moves. [r41-rail] (fix
+/// pass) Tried and taken out: freight trains loading on the yard's loading
+/// track off the spur's track (the spur free meanwhile), and the trains
+/// done loading there queuing with those at the switch; the waits moved
+/// from train to train but stayed over an hour. Needs a passing place on
+/// the spur, or fewer trains sent into a busy spur (todo.md, r41-rail).
 /// [r23-trains] A soak of the spur town: freight trains to the dead-end
 /// yard and passenger trains through on the trunk for two game days. No
 /// train stands for an hour away from a stop (a deadlock), none runs
@@ -439,6 +444,7 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
         let mut stood: std::collections::HashMap<crate::rail::TrainId, u32> = Default::default();
         let (mut freights, mut passengers, mut left) = (0u32, 0u32, 0usize);
         let mut seen: Vec<crate::rail::TrainId> = Vec::new();
+        let mut log: std::collections::VecDeque<String> = Default::default();
         for minute in 0..2 * 1440 {
             if w.rail.trains.len() < rail::MAX_TRAINS {
                 if minute % 110 == 0 {
@@ -460,6 +466,11 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                     }
                 }
             }
+            let line: Vec<String> = w.rail.trains.iter().filter(|(_, t)| t.branch.is_some()).map(|(i, t)| format!("{i:?}{}{} s{:.0} {:?} cb{} pk{} d{:.0} r{:?} n{:?}", if t.kind == TrainKind::Freight { "F" } else { "P" }, if t.westbound { "w" } else { "e" }, t.s, w.rail.state(i), t.claims_branch() as u8, t.parked() as u8, t.dwell, t.turn.reserved, t.next_shunt())).collect();
+            log.push_back(format!("{minute}: {}", line.join(" | ")));
+            if log.len() > 70 {
+                log.pop_front();
+            }
             for (id, t) in &w.rail.trains {
                 if let Some(pair) = through_itself(t) {
                     panic!("east {east}: train {id:?} runs through itself {pair:?} at minute {minute}");
@@ -467,7 +478,7 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                 if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 {
                     let n = stood.entry(id).or_insert(0);
                     *n += 1;
-                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), dump_trains(&w));
+                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), format!("{}\n{}", dump_trains(&w), log.iter().cloned().collect::<Vec<_>>().join("\n")));
                 } else {
                     stood.remove(&id);
                 }

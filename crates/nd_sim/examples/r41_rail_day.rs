@@ -37,6 +37,11 @@ fn main() {
                 let seg = w.roads.try_segment(l.segment);
                 let trunk = seg.is_some_and(|s| w.on_trunk(w.roads.node(s.a).pos) && w.on_trunk(w.roads.node(s.b).pos));
                 println!("  facility {:?} {:?} centre ({:.0},{:.0}) on trunk {} works {}", l.kind, b.name, l.centre().x, l.centre().y, trunk, l.works());
+                if let Some(pts) = w.lots.get(b.lot).and_then(|lot| l.loading_track(&lot.polygon)) {
+                    let len = nd_sim::rail::path_length(&pts);
+                    let (t0, t1) = nd_sim::rail::turnout_lengths(&pts);
+                    println!("    loading track {len:.0} m, between turnouts {:.0} m, turnouts at {:?}", len - t0 - t1, l.loading);
+                }
             }
             for c in &w.level_crossings.list {
                 println!("  crossing ({:.0},{:.0}) on trunk {} guard {:?}", c.pos.x, c.pos.y, w.on_trunk(c.pos), c.guard);

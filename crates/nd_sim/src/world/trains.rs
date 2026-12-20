@@ -25,9 +25,12 @@ impl World {
             .collect();
         // [r41-rail] (second pass) The island stations' bent near tracks,
         // for the trains and the street mesh.
-        let bends: Vec<rail::TrackBend> = self.buildings.values().filter_map(|b| b.rail.as_ref()).filter(|l| l.rail_connected).filter_map(|l| l.island_bend()).collect();
+        let bends: Vec<rail::TrackBend> = self.buildings.values().filter_map(|b| b.rail.as_ref()).filter(|l| l.rail_connected).filter_map(|l| l.island_bend(&self.roads)).collect();
         if self.roads.rail_bends != bends {
             self.roads.rail_bends = bends;
+            // [r41-rail] (fix pass) The street mesh draws the bent tracks:
+            // it is redrawn on a new version.
+            self.roads.version += 1;
         }
         // [r41-rail] (second pass) The rides the passenger service runs.
         let stations: Vec<BuildingId> = self.stations.iter().chain(self.halts.iter()).copied().collect();
@@ -245,9 +248,11 @@ impl World {
             let lot_poly = self.lots.get(self.buildings[id].lot).map(|l| (l.polygon.clone(), l.center, l.front_edge));
             let kind = self.buildings[id].rail.as_ref().expect("filtered to rail").kind;
             let length = kind.platform_length();
-            let others = match (&lot_poly, kind) {
-                (Some((_, c, _)), k) if k.is_passenger() => self.lots_round(self.buildings[id].lot, *c, length),
-                _ => Vec::new(),
+            // [r41-rail] (fix pass) A yard's too: its loading track runs on
+            // past its lot over clear ground only.
+            let others = match &lot_poly {
+                Some((_, c, _)) => self.lots_round(self.buildings[id].lot, *c, kind),
+                None => Vec::new(),
             };
             let others: Vec<&[Vec2]> = others.iter().map(|p| p.as_slice()).collect();
             let fresh = lot_poly.and_then(|(poly, center, front)| RailLink::beside(&self.roads, &poly, center, front, kind, length, &others));
@@ -287,10 +292,12 @@ impl World {
     }
 
     /// [sc-street] Outlines of the lots (other than `own`) within reach of
-    /// a platform of `length` centred near `center`: what a station's
-    /// platform must not run onto (`RailLink::beside`).
-    fn lots_round(&self, own: LotId, center: Vec2, length: f32) -> Vec<Vec<Vec2>> {
-        let reach = length + 80.0;
+    /// the platform of a `kind` centred near `center`: what a station's
+    /// platform must not run onto (`RailLink::beside`), and [r41-rail] (fix
+    /// pass) a yard's loading track (`yard_room`: up to its full length,
+    /// past either end of the lot).
+    fn lots_round(&self, own: LotId, center: Vec2, kind: RailFacility) -> Vec<Vec<Vec2>> {
+        let reach = kind.platform_length() + if kind == RailFacility::FreightYard { rail::YARD_TRACK_NEED } else { 80.0 };
         self.lots.iter().filter(|(id, l)| *id != own && l.center.distance(center) <= reach && l.polygon.len() >= 3).map(|(_, l)| l.polygon.clone()).collect()
     }
 
@@ -298,7 +305,7 @@ impl World {
     pub(super) fn attach_rail_building(&mut self, lot_id: LotId, kind: RailFacility) -> Result<BuildingId, String> {
         let lot = self.lots.get(lot_id).ok_or("no such lot")?;
         let (jobs, length) = (kind.jobs(), kind.platform_length());
-        let others = if kind.is_passenger() { self.lots_round(lot_id, lot.center, length) } else { Vec::new() };
+        let others = self.lots_round(lot_id, lot.center, kind);
         let others: Vec<&[Vec2]> = others.iter().map(|p| p.as_slice()).collect();
         let link = RailLink::beside(&self.roads, &lot.polygon, lot.center, lot.front_edge, kind, length, &others).ok_or("the track stub did not get laid")?;
         let name = match kind {
@@ -618,13 +625,36 @@ impl World {
         // orders for the yards it calls at are loaded, oldest first, and it
         // gets wagons for them and for the exports waiting on its way.
         let mut cargo: Vec<Cargo> = Vec::new();
+        // [r41-rail] (second pass) A freight train calling at a yard runs
+        // through its loading track (`RailLink::loading_track`).
+        let yard_tracks: Vec<(BuildingId, Vec<Vec2>, f32)> = if kind == TrainKind::Freight {
+            stops.iter().filter_map(|&(b, _)| self.buildings.get(b).and_then(|x| x.rail.as_ref().zip(self.lots.get(x.lot))).and_then(|(l, lot)| Some((b, l.loading_track(&lot.polygon)?, l.loading_room(&lot.polygon)?)))).collect()
+        } else {
+            Vec::new()
+        };
         let (cars, speed) = match kind {
             TrainKind::Passenger => (4, rail::PASSENGER_SPEED),
             TrainKind::Freight => {
                 let yards: Vec<BuildingId> = stops.iter().map(|s| s.0).collect();
                 let imports: f32 = self.rail.orders.iter().filter(|o| yards.contains(&o.cargo.from)).map(|o| o.cargo.amount).sum();
                 let exports: f32 = yards.iter().filter_map(|y| self.buildings.get(*y)).map(|b| b.rail_outbound).sum();
-                (rail::wagons_for(imports.max(exports)), rail::FREIGHT_SPEED)
+                // [r41-rail] (fix pass) No longer than the shortest loading
+                // track it calls at (most run on past their lots and take
+                // the longest train): a train too long for it stood with its
+                // tail on the running line for its whole call.
+                // Only where it runs through the loading track: not where
+                // its route turns by the yard (a dead-end spur's yard, where
+                // it stands on the spur's own track as before).
+                let folds = rail::fold_points(&poly);
+                let through = |pts: &[Vec2]| {
+                    let c: Vec<Option<f32>> = [pts[0], pts[pts.len() - 1]].iter().map(|e| rail::project_on_poly(&poly, *e).filter(|q| q.1 < rail::TRACK_OFFSET + 1.0).map(|q| q.0)).collect();
+                    match (c[0], c[1]) {
+                        (Some(a), Some(b)) => !folds.iter().any(|&f| f > a.min(b) - rail::TRACK_BLEND && f < a.max(b) + rail::TRACK_BLEND),
+                        _ => false,
+                    }
+                };
+                let fit = yard_tracks.iter().filter(|y| y.1.len() >= 2 && through(&y.1)).map(|y| ((y.2 - rail::LOCO_LEN) / (rail::WAGON_LEN + rail::COUPLING)).floor().max(1.0) as u8).min().unwrap_or(rail::MAX_WAGONS);
+                (rail::wagons_for(imports.max(exports)).min(fit), rail::FREIGHT_SPEED)
             }
         };
         // [r23-trains] Where the route doubles back at a switch, it runs on
@@ -693,14 +723,11 @@ impl World {
         // station stand on it too), the near one at a switch, and the
         // crossovers between; every arc found on the line's center is moved
         // onto them.
-        // [r41-rail] (second pass) A freight train calling at a yard on a
-        // double line runs through its loading track (`RailLink::loading_track`).
-        let yard_tracks: Vec<rail::YardTrack> = if kind == TrainKind::Freight {
-            stops.iter().filter_map(|&(b, at)| self.buildings.get(b).and_then(|x| x.rail.as_ref().zip(self.lots.get(x.lot))).and_then(|(l, lot)| l.loading_track(&lot.polygon)).map(|points| rail::YardTrack { points, at })).collect()
-        } else {
-            Vec::new()
-        };
-        let line = rail::running_line(&self.roads, &centre, &yard_tracks);
+        let calls: Vec<rail::YardTrack> = stops.iter().filter_map(|&(b, at)| yard_tracks.iter().find(|y| y.0 == b).map(|y| rail::YardTrack { points: y.1.clone(), at })).collect();
+        let line = rail::running_line(&self.roads, &centre, &calls);
+        // Which yard each loading track it runs through is.
+        let yard_of = |pts: &[Vec2]| yard_tracks.iter().find(|y| y.1.first() == pts.first() && y.1.last() == pts.last() || y.1.first() == pts.last() && y.1.last() == pts.first()).map(|y| y.0);
+        let turn_yards: Vec<(f32, f32, BuildingId)> = line.yards.iter().filter_map(|(lo, hi, pts)| yard_of(pts).map(|b| (*lo + rail::YARD_STAND_MARGIN, *hi - rail::YARD_STAND_MARGIN, b))).collect();
         // [r41-rail] (second pass) Single stretches of the main line, worked
         // both ways: a train holds the whole stretch for its way before it
         // goes on, waiting on the double track before it (a passing loop).
@@ -790,7 +817,7 @@ impl World {
                 }
             }
         }
-        let turn = rail::Turn { folds, shunts, branch_nodes, hold, double_branch, singles, ..Default::default() };
+        let turn = rail::Turn { folds, shunts, branch_nodes, hold, double_branch, singles, yards: turn_yards, ..Default::default() };
         let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn, westbound, queued: 0.0 };
         self.pull_into_calls(&mut t);
         // [r41-rail] (second pass) At a yard's loading track it stands with
@@ -799,7 +826,7 @@ impl World {
         // head short of the way out where the track is long enough.
         for (lo, hi, _) in &line.yards {
             for stop in t.stops.iter_mut().filter(|st| st.1 > *lo - 1.0 && st.1 < hi + length) {
-                stop.1 = (lo + length + 2.0).min(*hi).max(stop.1.min(*hi));
+                stop.1 = (lo + length + rail::YARD_STAND_MARGIN).min(*hi).max(stop.1.min(*hi));
             }
         }
         // [r41-rail] (review) Standing at its branch's hold point the whole
@@ -1063,6 +1090,7 @@ impl World {
             // [rail-crossing] Short of a crossing not yet closed and clear.
             let crossing = self.crossing_hold(id);
             let branch_busy = self.rail.branch_busy_for(id);
+            let branch_taken = self.rail.branch_taken_for(id);
             // A stop whose station or yard was pulled down is passed.
             while self.rail.trains[id].next_stop < self.rail.trains[id].stops.len() && !self.buildings.contains_key(self.rail.trains[id].stops[self.rail.trains[id].next_stop].0) {
                 self.rail.trains[id].next_stop += 1;
@@ -1130,6 +1158,12 @@ impl World {
                 // other way.
                 if let Some(k) = t.next_single().filter(|&k| !t.turn.singles[k].granted && t.s <= t.turn.singles[k].hold + 0.5) {
                     limit = limit.min(t.turn.singles[k].hold);
+                    held = true;
+                }
+                // [r41-rail] (fix pass) Done loading off a branch's track:
+                // out once the trains that went in past it are out.
+                if branch_taken {
+                    limit = limit.min(t.s);
                     held = true;
                 }
                 if let Some((gap, _)) = ahead {

@@ -118,6 +118,11 @@ pub struct Turn {
     /// stretch's hold point so far: the longest waiting goes first.
     #[serde(default)]
     pub single_wait: f32,
+    /// [r41-rail] (fix pass) The yards' loading tracks it runs through
+    /// (`RunningLine::yards`): the arcs where it stands clear of both
+    /// turnouts, and the yard.
+    #[serde(default)]
+    pub yards: Vec<(f32, f32, BuildingId)>,
 }
 
 /// [r41-rail] (second pass) A single-track stretch of the main line on a
@@ -267,8 +272,25 @@ impl Train {
     /// waited for it, and not yet clear of it. Two trains never meet head
     /// on on single track, so a train that has passed its hold point has
     /// the branch.
+    /// [r41-rail] (fix pass) Not while it loads on a yard's loading track
+    /// off the branch's track (`parked`): other trains may run in past it
+    /// meanwhile, and it waits for them to be out before it leaves
+    /// (`Rail::branch_taken_for`).
     pub fn claims_branch(&self) -> bool {
-        self.hold_point().is_some_and(|h| self.s > h + 0.5) && self.branch.is_some_and(|(_, b)| self.s - self.length() < b)
+        self.hold_point().is_some_and(|h| self.s > h + 0.5) && self.branch.is_some_and(|(_, b)| self.s - self.length() < b) && !self.parked()
+    }
+
+    /// [r41-rail] (fix pass) The yard whose loading track the whole train
+    /// stands on, clear of both its turnouts.
+    pub fn on_loading_track(&self) -> Option<BuildingId> {
+        let tail = self.s - self.length();
+        self.turn.yards.iter().find(|(lo, hi, _)| tail >= lo - 0.5 && self.s <= hi + 0.5).map(|y| y.2)
+    }
+
+    /// [r41-rail] (fix pass) Loading on a yard's loading track: off the
+    /// running track, its call not yet done.
+    pub fn parked(&self) -> bool {
+        self.dwell > 0.0 && self.on_loading_track().is_some()
     }
 
     /// On a branch right now.

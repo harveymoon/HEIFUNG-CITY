@@ -276,7 +276,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             if ui.selectable_label(!tools.single_track, "Double track").on_hover_text("Two tracks 4 m apart, one each way: trains both ways pass without waiting (main lines)").clicked() {
                 tools.single_track = false;
             }
-            if ui.selectable_label(tools.single_track, "Single track").on_hover_text("One track for both ways: a quiet branch line, trains to and from it taking turns. Laid on the main line, trains run there one way only (west to east)").clicked() {
+            if ui.selectable_label(tools.single_track, "Single track").on_hover_text("One track for both ways: a quiet branch line, trains to and from it taking turns. Laid on the main line, a single stretch is worked both ways, one direction at a time: trains the other way wait on the double track before it").clicked() {
                 tools.single_track = true;
             }
         });

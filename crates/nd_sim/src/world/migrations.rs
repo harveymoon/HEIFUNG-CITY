@@ -757,14 +757,7 @@ mod tests {
         // `plan_version` and cache versions, and the day's ledger tallies,
         // where every load books the opening balances again: filed.)
         let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
-        // [r41-rail] Which part, and where it first differs.
-        let parts = |w: &World| [("roads", ron::to_string(&*w.roads).unwrap()), ("lots", ron::to_string(&*w.lots).unwrap()), ("buildings", ron::to_string(&*w.buildings).unwrap()), ("citizens", ron::to_string(&w.citizens).unwrap()), ("households", ron::to_string(&w.households).unwrap()), ("master", ron::to_string(&w.master).unwrap()), ("legacy_ways", ron::to_string(&w.legacy_ways).unwrap())];
-        let diff: Vec<String> = parts(&first).into_iter().zip(parts(&second)).filter(|(a, b)| a.1 != b.1).map(|(a, b)| {
-            let at = a.1.bytes().zip(b.1.bytes()).position(|(x, y)| x != y).unwrap_or(0);
-            let lo = at.saturating_sub(120);
-            format!("{}: ...{}... vs ...{}...", a.0, &a.1[lo..(at + 120).min(a.1.len())], &b.1[lo..(at + 120).min(b.1.len())])
-        }).collect();
-        assert!(city(&first) == city(&second), "a second load changed the city: {diff:?}");
+        assert!(city(&first) == city(&second), "a second load changed the city");
     }
 
     /// [r28-saves] States play still makes are repaired on every load, a

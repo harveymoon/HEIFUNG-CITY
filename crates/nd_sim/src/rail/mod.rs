@@ -348,13 +348,22 @@ impl Rail {
             if let Some(by) = self.blocked_by(id) {
                 return Some(TrainState::HeldBlock { by: Some(by) });
             }
-            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) || t.waiting_single() {
+            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) || t.waiting_single() || self.branch_taken_for(id) {
                 return Some(TrainState::HeldBranch);
             }
             return Some(TrainState::HeldBlock { by: None });
         }
         Some(if t.next_stop >= t.stops.len() { TrainState::Leaving } else { TrainState::Running })
     }
+}
+
+/// [r23-trains] Whether trains `me` and `o` share a branch (a node off the
+/// trunk on both routes; either's route has no such node listed).
+/// [r41-rail] On a double branch a train each way has its own track (in,
+/// and back out after reversing): only trains the same way share it.
+fn shares_branch(me: &Train, o: &Train) -> bool {
+    let other_track = me.turn.double_branch && o.turn.double_branch && me.westbound != o.westbound;
+    !other_track && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n)))
 }
 
 /// [r23-trains] Whether two shunts share track: [r41-rail] a point of one
@@ -394,8 +403,13 @@ impl Rail {
         // [r41-rail] On a double branch a train each way has its own track
         // (in, and back out after reversing): only trains the same way
         // share it.
-        let other_track = |o: &Train| me.turn.double_branch && o.turn.double_branch && me.westbound != o.westbound;
-        let shared = |o: &Train| !other_track(o) && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n)));
+        let shared = |o: &Train| shares_branch(me, o);
+        // [r41-rail] (fix pass) A train loading at a yard off the branch's
+        // track gives the branch back (`Train::parked`), but not to a
+        // train that would call there too: that one would stand in the
+        // branch waiting for the loading track, and the one loading could
+        // not get out past it.
+        let same_yard = |o: &Train| o.on_loading_track().is_some_and(|y| me.turn.yards.iter().any(|m| m.2 == y));
         // [r41-rail] Trains come to a branch from both ends of the line now:
         // one already standing at its hold point goes first, the one that
         // has stood longest when both stand (the one listed first when
@@ -404,7 +418,20 @@ impl Rail {
         let standing = |t: &Train| t.v < 0.1 && t.hold_point().is_some_and(|h| (t.s - h).abs() <= 0.5);
         let short = me.hold_point().is_some_and(|h| me.s <= h + 0.5);
         let first = |oid: TrainId, o: &Train| !standing(me) || o.queued > me.queued || (o.queued == me.queued && oid < id);
-        self.trains.iter().any(|(oid, o)| oid != id && shared(o) && ((o.claims_branch() && !behind(o)) || (short && standing(o) && first(oid, o))))
+        self.trains.iter().any(|(oid, o)| oid != id && shared(o) && ((o.claims_branch() && !behind(o)) || (short && standing(o) && first(oid, o)) || same_yard(o)))
+    }
+
+    /// [r41-rail] (fix pass) Whether train `id`, done loading on a yard's
+    /// loading track off its branch's track, must stay there: another train
+    /// went in past it while it loaded and holds the branch still. (It holds
+    /// the branch again from the end of its call, so no more go in.)
+    pub fn branch_taken_for(&self, id: TrainId) -> bool {
+        let Some(me) = self.trains.get(id) else { return false };
+        let called = me.on_loading_track().is_some_and(|y| me.stops[..me.next_stop.min(me.stops.len())].iter().any(|s| s.0 == y));
+        if me.dwell > 0.0 || !called || me.branch.is_none() {
+            return false;
+        }
+        self.trains.iter().any(|(oid, o)| oid != id && shares_branch(me, o) && o.claims_branch())
     }
     /// [r41-rail] (second pass) The single stretches of the main line,
     /// once a tick before the trains move: a train coming up to one (within
@@ -462,6 +489,9 @@ impl Rail {
             // started it and must wait for its branch (a train on the branch
             // may be coming out onto the shunt's track).
             let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0 && t.hold_point().is_none_or(|h| t.turn.shunts[i].to >= h)) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            // [r41-rail] (fix pass) Nor on its way out of a yard's loading
+            // track while another train is still in the branch.
+            let waiting = waiting || self.branch_taken_for(id);
             if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) || waiting {
                 self.trains[id].turn.reserved = None;
             }
@@ -473,7 +503,12 @@ impl Rail {
             // [r41-rail] A claim short of its branch's hold point (a
             // crossover on the double line on the way there) is asked for
             // without waiting for the branch.
-            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5 || sh.to < h);
+            // [r41-rail] (fix pass) Nor one it reaches only after a call
+            // (the way out of a yard's loading track): asked for on the way
+            // in, it was held through the whole call, and the trains on the
+            // line beside it waited that long.
+            let calls_first = t.stops.get(t.next_stop).is_some_and(|st| st.1 < sh.from - 1.0);
+            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && !calls_first && t.hold_point().is_none_or(|h| t.s > h + 0.5 || sh.to < h);
             if !into && (!asking || waiting) {
                 continue;
             }

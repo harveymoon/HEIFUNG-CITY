@@ -857,7 +857,7 @@ fn extras_paths_stay_on_their_lot() {
                 let along = if Vec2::new(-d.y, d.x).dot(lot.front_dir) * side > 0.0 { d } else { -d };
                 let centre = (a + b) * 0.5 - lot.front_dir * 4.0;
                 let half = (a.distance(b) * 0.45).min(40.0);
-                let link = RailLink { kind, segment: nd_sim::SegmentId(0), platform: [centre - along * half, centre + along * half], side, rail_connected: true, road_connected: true, walk_connected: true, double: false, far_platform: false };
+                let link = RailLink { kind, segment: nd_sim::SegmentId(0), platform: [centre - along * half, centre + along * half], side, rail_connected: true, road_connected: true, walk_connected: true, double: false, far_platform: false, loading: None, island_ease: [0.0; 2] };
                 let g = generate_building(lot, LandUse::Industrial, 2, Tier::Mid, 0.8, 5 + li as u64, &rules, &pal, &Extras { rail: Some(&link), ..Extras::default() });
                 check_mesh(&g, "rail");
                 let (over, _, low, culprit) = extent(&g, lot, Some(&link));
