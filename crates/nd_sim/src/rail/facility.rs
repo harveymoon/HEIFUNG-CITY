@@ -587,8 +587,9 @@ fn yard_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], p0: Vec2
 /// tunnel; none on a bridge unless `bridges`) comes within `reach` of `p`
 /// past its own half width: a way crossing or joining the track at grade
 /// there. One check for a platform's room, a far platform's and an island
-/// station's bent track.
-fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool) -> bool {
+/// station's bent track. With `pavements` it is measured from the way's
+/// whole corridor (a level crossing's box spans its pavements too).
+fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool, pavements: bool) -> bool {
     let pad = Vec2::splat(reach + 16.0);
     roads.segments_in_box(p - pad, p + pad).any(|sid| {
         let s = roads.segment(sid);
@@ -596,7 +597,7 @@ fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool) -> bool {
             return false;
         }
         let (p0, p1) = roads.segment_points(sid);
-        project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + reach
+        project_on_segment(p, p0, p1).1.distance(p) <= if pavements { s.corridor_half_width() } else { s.half_width() } + reach
     })
 }
 
@@ -632,7 +633,7 @@ fn island_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, out:
                 let shift = ISLAND_SHIFT * (1.0 - crate::geom::smoothstep(0.0, e, s));
                 let p = w[1] + side * (edge + shift);
                 let bent = w[1] + side * (super::TRACK_OFFSET + shift);
-                !others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) && (shift < 0.05 || !way_near(roads, bent, RAIL_HALF_WIDTH + 0.8, false))
+                !others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) && (shift < 0.05 || !way_near(roads, bent, RAIL_HALF_WIDTH + 0.8, false, true))
             })
         };
         let longest = crate::geom::path_length(&line).min(super::TRACK_BLEND);
@@ -662,7 +663,7 @@ fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: V
             if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
                 return false;
             }
-            !way_near(roads, p, 1.0, true)
+            !way_near(roads, p, 1.0, true, false)
         })
     })
 }
@@ -687,7 +688,7 @@ fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Ve
         if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
             return true;
         }
-        way_near(roads, p, reach, false)
+        way_near(roads, p, reach, false, false)
     };
     const STEP: f32 = 1.0;
     let mut lo = plo;

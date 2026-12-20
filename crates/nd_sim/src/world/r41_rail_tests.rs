@@ -882,7 +882,7 @@ fn no_held_train_stands_over_a_level_crossing_by_a_yards_way_in() {
 }
 
 /// [r41-rail] (third pass) An island station with a street crossing the
-/// line 22 m past its platform's end: the bent near track eases back
+/// line 30 m past its platform's end: the bent near track eases back
 /// before the street, so trains cross the level crossing on the track in
 /// its place, where the crossing's rails and walk band are drawn. (The
 /// ease ran up to 40 m past the platform's end, through the crossing, up
@@ -891,8 +891,8 @@ fn no_held_train_stands_over_a_level_crossing_by_a_yards_way_in() {
 fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street() {
     // Where the station's platform ends in the trunk town.
     let (w0, a0, _) = trunk_town();
-    let x = w0.buildings[a0].rail.as_ref().unwrap().platform.iter().map(|p| p.x).fold(f32::MIN, f32::max) + 22.0;
-    // The same town with a street across the line 22 m past it (within
+    let x = w0.buildings[a0].rail.as_ref().unwrap().platform.iter().map(|p| p.x).fold(f32::MIN, f32::max) + 30.0;
+    // The same town with a street across the line 30 m past it (within
     // the 40 m the ease takes where it has room).
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 1_000_000.0;
