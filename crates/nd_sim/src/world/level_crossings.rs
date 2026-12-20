@@ -6,7 +6,7 @@
 //! next step would take them onto a closed one (`rail_stop`).
 
 use super::*;
-use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S, WALK_BAND};
+use crate::level_crossing::{LevelCrossing, BOX_STUCK_S, HELD_EXTRA, PASS_WINDOW, STAND_DOWN_S};
 use crate::rail::{project_on_poly, Train, TrainId};
 use crate::traffic::Wait;
 
@@ -21,12 +21,17 @@ pub(super) struct OnRoute {
 impl World {
     /// The crossings `t` runs over, ahead or behind.
     pub(super) fn crossings_on(&self, t: &Train) -> Vec<OnRoute> {
+        self.crossings_along(&t.poly)
+    }
+
+    /// The crossings on route `poly`.
+    pub(super) fn crossings_along(&self, poly: &[Vec2]) -> Vec<OnRoute> {
         self.level_crossings
             .list
             .iter()
             .enumerate()
             .filter_map(|(k, c)| {
-                let (s, d) = project_on_poly(&t.poly, c.pos)?;
+                let (s, d) = project_on_poly(poly, c.pos)?;
                 (d < 3.0).then_some(OnRoute { k, s_in: s - c.reach - 1.0, s_out: s + c.reach + 1.0 })
             })
             .collect()
@@ -63,7 +68,7 @@ impl World {
                         continue;
                     }
                     let rear = side(lane.point_at((lane.length - back).max(0.0)).0);
-                    if rear.abs() <= WALK_BAND || rear.signum() != far.signum() {
+                    if rear.abs() <= c.band || rear.signum() != far.signum() {
                         out.push(id);
                     }
                 }
@@ -230,13 +235,10 @@ impl World {
     /// Where along its route train `id` must stop short of a crossing that
     /// is not yet closed with its box clear, if any. A train already on a
     /// crossing runs on.
-    pub(super) fn crossing_hold(&self, id: TrainId) -> Option<(f32, usize)> {
+    pub(super) fn crossing_hold(&self, id: TrainId, on_route: &[OnRoute]) -> Option<(f32, usize)> {
         let t = self.rail.trains.get(id)?;
-        if self.level_crossings.list.is_empty() {
-            return None;
-        }
         let mut best: Option<(f32, usize)> = None;
-        for r in self.crossings_on(t) {
+        for r in on_route {
             let hold = r.s_in - 1.0;
             if t.s > hold + 0.01 {
                 continue;

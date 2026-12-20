@@ -108,6 +108,17 @@ impl WaySpec {
         self.lanes_fwd + self.lanes_bwd
     }
 
+    /// [r41-rail] A railway's tracks: its lanes are its tracks, one each
+    /// way (`lanes_fwd` 1, `lanes_bwd` 1) on a double-track line; a line
+    /// drawn with none (every line before round 41) is single track.
+    pub fn tracks(self) -> u8 {
+        if self.kind == RoadKind::Rail && self.lanes_fwd > 0 && self.lanes_bwd > 0 {
+            2
+        } else {
+            1
+        }
+    }
+
     pub fn is_street(self) -> bool {
         self.kind == RoadKind::Street
     }
@@ -293,7 +304,8 @@ impl WayProfile {
         let lanes = match self.spec.kind {
             RoadKind::Street => lanes_half(self.spec.lanes()),
             RoadKind::Path => PATH_HALF_WIDTH,
-            RoadKind::Rail => RAIL_HALF_WIDTH,
+            // [r41-rail] Double track: the far rails' ballast shoulder.
+            RoadKind::Rail => RAIL_HALF_WIDTH + (self.spec.tracks() - 1) as f32 * (RAIL_CORRIDOR - RAIL_HALF_WIDTH),
         };
         // [r34-offroad] A gravel road has a half-metre verge of loose stone
         // beyond its lanes, a dirt track none; neither has a pavement (the
@@ -307,10 +319,19 @@ impl WayProfile {
         let carriageway = lanes + shoulder;
         let paved = self.is_street() && !self.motorway && !self.spec.is_track();
         let pavement = if paved { crate::zoning::SIDEWALK } else { 0.0 };
-        let corridor = carriageway + if self.is_street() { crate::zoning::SIDEWALK } else { 1.0 };
+        let corridor = match self.spec.kind {
+            RoadKind::Street => carriageway + crate::zoning::SIDEWALK,
+            RoadKind::Path => carriageway + 1.0,
+            // [r41-rail] The same land for one track or two.
+            RoadKind::Rail => RAIL_CORRIDOR,
+        };
         // A street drawn with no lanes still has a two-lane deck.
         let deck_carriageway = if self.is_street() && self.spec.lanes() == 0 { lanes_half(2) + shoulder } else { carriageway };
         let deck = deck_carriageway + if paved { crate::zoning::SIDEWALK } else { 0.6 };
+        // [r41-rail] (second pass) A railway's bridge deck stays inside its
+        // corridor: a double line's (its bed and 0.6 m) came out 0.6 m wider
+        // each side than the land the line takes, over the lots beside it.
+        let deck = if self.spec.kind == RoadKind::Rail { deck.min(corridor) } else { deck };
         Widths { lanes, carriageway, pavement, corridor, deck }
     }
 }

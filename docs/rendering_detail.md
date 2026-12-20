@@ -104,6 +104,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
 | Vehicles [r17-cars] | `nd_procgen::vehicles` (far) and `vehicle_near.rs` (near); `render/vehicles.rs` `spawn_lod`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own range: near model within `near_range` (90 m, dithered hand-over over the last 20 %), far model beyond | one mesh per variant and model, one paint material for all bodies: Bevy batches each variant |
+| Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 
 ## People: the near figure [r17-people]
 
@@ -1114,6 +1115,25 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
   out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
   machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+
+## Double track [r41-rail]
+
+- **Main line** (`street/rail_path.rs` `railway`): a rail piece with a track each way (its lanes are
+  its tracks, `Segment::tracks`) is drawn by `parts::railway_double_track`: one ballast bed the
+  carriageway's width (6.8 m) and two tracks 4.0 m apart center to center (`roads::TRACK_SPACING`),
+  each on its own 3.2 m ballast top with sleepers and rails (`parts::railway_rails`, the same
+  sleepers and rails as `railway_track`, without the bed). Single track is drawn as before.
+- **Switches**: a single-track branch leaving a double line starts at the near track and eases onto
+  its own line over 40 m (`rail::onto_near_track`, the trains' `TRACK_BLEND`); the crossover from the
+  far track is drawn on the line's bed at every such switch (`street/draw.rs` `draw_node` ->
+  `switch_crossover`, from `rail::double_switch`, where the trains cross).
+- **Level crossings**: the crossing panel spans both tracks and both tracks' rails are laid flush
+  over the road and the pavements (`level_crossing`, `path_rail_crossing`, `track_offsets`).
+- **Stations** (`buildings/rail.rs` `far_platform`): on a double line with room across it
+  (`RailLink::far_platform`), a second 2.6 m platform along the far track with lamps, benches and a
+  glass shelter, and a covered footbridge over both tracks (stair towers at each end, deck at
+  5.8 m). The near platform moves out by the track offset. Freight yards on a double line put the
+  far crane runway between the two tracks.
 
 ## Homes: the lived-in layer [r41-homes]
 

@@ -101,8 +101,10 @@ impl Yard {
         (p - self.pa).dot(self.along)
     }
     /// [r23-trains] A box on its wagon, as a crane move's end.
+    /// [r41-rail] (second pass) Where the wagon really stands across the
+    /// yard (on a double line, its loading track: `RailLink::loading_track`).
     fn wagon_end(&self, wc: Vec2, heading: f32) -> End {
-        (self.t_of(wc).clamp(0.0, self.length), self.lay.main, DECK_Y, heading)
+        (self.t_of(wc).clamp(0.0, self.length), (wc - self.pa).dot(self.out), DECK_Y, heading)
     }
 
     /// [r23-trains] A box's place in the yard's stack (where the depot draws

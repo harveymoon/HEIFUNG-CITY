@@ -381,7 +381,7 @@ fn back_edge_link(lot: &Lot, kind: RailFacility) -> RailLink {
     // `perp(along) * side` is the direction from the track to the building:
     // here, from behind the lot towards the road.
     let side = if Vec2::new(-d.y, d.x).dot(lot.front_dir) >= 0.0 { 1.0 } else { -1.0 };
-    RailLink { kind, segment: nd_sim::SegmentId(0), platform: [back - d * half, back + d * half], side, rail_connected: true, road_connected: true, walk_connected: true }
+    RailLink { kind, segment: nd_sim::SegmentId(0), platform: [back - d * half, back + d * half], side, rail_connected: true, road_connected: true, walk_connected: true, double: false, far_platform: false, loading: None, island_ease: [0.0; 2] }
 }
 
 #[cfg(test)]

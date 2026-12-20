@@ -55,10 +55,28 @@ fn civic_structures_never_decay_or_burn_down_and_fire_damage_is_repaired() {
         assert!(now >= start[k] || burned, "{n} decayed: {} -> {now}", start[k]);
     }
     // Run down (as by an old save's decay): mended at the next midnight.
-    w.buildings[police].condition = 0.305;
-    to_midnight(&mut w, &mut minds);
-    for _ in 0..12 {
-        w.tick(&mut minds);
+    // [r41-rail] (review) Not while one of the town's own fires has it (the
+    // town's fires are on, and which building they catch moves with any
+    // change to the sim): the fire burns out first, and a night that a
+    // fire catches it is tried again, so the repair is always checked.
+    let fires_on = |w: &World| w.services.incidents.iter().filter(|i| i.building == police && i.kind == nd_sim::services::IncidentKind::Fire).count();
+    for _ in 0..4 {
+        for _ in 0..3000 {
+            if !w.services.is_burning(police) {
+                break;
+            }
+            w.tick(&mut minds);
+        }
+        let before = fires_on(&w);
+        w.buildings[police].condition = 0.305;
+        to_midnight(&mut w, &mut minds);
+        for _ in 0..12 {
+            w.tick(&mut minds);
+        }
+        if fires_on(&w) == before && !w.services.is_burning(police) {
+            break;
+        }
+        println!("a fire caught the police station that night: tried again");
     }
     let x = &w.buildings[police];
     println!("police after one more midnight: condition {:.3} derelict {} crewed_units {}", x.condition, x.is_derelict(), w.crewed_units(police));

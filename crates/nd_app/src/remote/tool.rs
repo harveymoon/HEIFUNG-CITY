@@ -192,6 +192,10 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if let Some(k) = opt_str(cmd, "sub_zone")?.or(opt_str(cmd, "commercial")?) {
         t.set_commercial(k)?;
     }
+    // [r41-rail] The Road tool's Rail track: 2 double (default), 1 single.
+    if let Some(n) = opt_u64(cmd, "tracks")? {
+        t.single_track = n < 2;
+    }
     if let Some(n) = opt_u64(cmd, "lanes_fwd")? {
         t.lanes_fwd = n.min(4) as u8;
     }

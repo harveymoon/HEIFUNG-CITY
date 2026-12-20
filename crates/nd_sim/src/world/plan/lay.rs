@@ -143,6 +143,9 @@ impl World {
         let (fwd, bwd) = match kind {
             RoadKind::Street if fwd == 0 && bwd == 0 => (1, 1),
             RoadKind::Street => (fwd, bwd),
+            // [r41-rail] A railway's lanes are its tracks: one each way on a
+            // double-track line, none on a single track.
+            RoadKind::Rail if fwd > 0 && bwd > 0 => (1, 1),
             RoadKind::Path | RoadKind::Rail => (0, 0),
         };
         // [tools] Its ends as the network lays them (an end dropped on a

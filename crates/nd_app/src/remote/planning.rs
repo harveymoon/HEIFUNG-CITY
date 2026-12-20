@@ -276,7 +276,13 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     // Range-checked as u64 before narrowing: `as u8` wrapped 257 to 1, and
     // a u8 sum of 200 + 100 overflowed (a panic in a dev build).
-    let (lf, lb) = if kind == RoadKind::Street { (opt_u64(cmd, "lanes_fwd")?.unwrap_or(1), opt_u64(cmd, "lanes_bwd")?.unwrap_or(1)) } else { (0, 0) };
+    // [r41-rail] A railway's lanes are its tracks: double by default.
+    let tracks = opt_u64(cmd, "tracks")?.unwrap_or(2);
+    let (lf, lb) = match kind {
+        RoadKind::Street => (opt_u64(cmd, "lanes_fwd")?.unwrap_or(1), opt_u64(cmd, "lanes_bwd")?.unwrap_or(1)),
+        RoadKind::Rail if tracks >= 2 => (1, 1),
+        _ => (0, 0),
+    };
     if lf > 4 || lb > 4 {
         return Err("lanes are 0..4 per direction".into());
     }

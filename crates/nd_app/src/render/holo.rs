@@ -320,7 +320,7 @@ pub fn sync_draw_hologram(
             l.to_bits().hash(&mut h);
         }
         // [AR3] Hard corners too: its toggle redraws (and the grade warnings follow).
-        (tools.lanes_fwd, tools.lanes_bwd, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
+        (tools.lanes_fwd, tools.lanes_bwd, tools.single_track, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
         // [r22-hills] Topology aware: the way up found (a moment after the
         // pointer rests) redraws the hologram as that road.
         tools.topology.hash(&mut h);
@@ -346,7 +346,7 @@ pub fn sync_draw_hologram(
         return;
     };
     let kind = tools.kind;
-    let (f, b) = if kind == RoadKind::Street { (tools.lanes_fwd, tools.lanes_bwd) } else { (0, 0) };
+    let (f, b) = tools.way_lanes();
     // [interchange] The Interchange preset: the whole diamond as it would
     // be laid, or the line red with a pin where it would be refused.
     tools.interchange_refusal = None;

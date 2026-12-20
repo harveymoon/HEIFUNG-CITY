@@ -44,13 +44,17 @@ impl DrawRequest {
     /// highway, nothing snapped.
     pub fn new(points: Vec<Vec2>, levels: Vec<f32>, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> Self {
         let street = kind == RoadKind::Street;
+        // [r41-rail] A railway's lanes are its tracks: one each way on a
+        // double-track line, none on a single track.
+        let double = kind == RoadKind::Rail && lanes_fwd > 0 && lanes_bwd > 0;
+        let (lanes_fwd, lanes_bwd) = if street { (lanes_fwd, lanes_bwd) } else if double { (1, 1) } else { (0, 0) };
         DrawRequest {
             points,
             levels,
             snapped: Vec::new(),
             kind,
-            lanes_fwd: if street { lanes_fwd } else { 0 },
-            lanes_bwd: if street { lanes_bwd } else { 0 },
+            lanes_fwd,
+            lanes_bwd,
             car_only: if street { car_only } else { None },
             curved: false,
             hard_corners: false,

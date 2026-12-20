@@ -327,7 +327,8 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
     let pts = super::circle_road(center, p);
     let levels = vec![tools.elevation; pts.len()];
     let r = center.distance(pts[0]);
-    let mut req = nd_sim::DrawRequest::new(pts, levels, tools.kind, tools.lanes_fwd, tools.lanes_bwd, tools.car_only_flag());
+    let (lf, lb) = tools.way_lanes();
+    let mut req = nd_sim::DrawRequest::new(pts, levels, tools.kind, lf, lb, tools.car_only_flag());
     req.curved = true;
     tools.status = match sim.world.plan_road(&req) {
         Err(no) => format!("Not added: {}.", no.why),

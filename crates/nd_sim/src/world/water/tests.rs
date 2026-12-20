@@ -29,7 +29,7 @@ fn no_lots_on_water_and_bridges_where_roads_cross_it() {
     let a = p + n * 160.0;
     let b = p - n * 160.0;
     w.add_road(&[a, b], 1, 1);
-    let bridges: Vec<SegmentId> = w.roads.alive_segments().filter(|(_, s)| s.bridge && s.lanes() == 2).map(|(id, _)| id).collect();
+    let bridges: Vec<SegmentId> = w.roads.alive_segments().filter(|(_, s)| s.bridge && s.lanes() == 2 && !s.is_rail()).map(|(id, _)| id).collect();
     assert_eq!(bridges.len(), 1, "one bridge span over the river");
     let (b0, b1) = w.roads.segment_points(bridges[0]);
     assert!(b0.distance(b1) >= width && b0.distance(b1) < width + 30.0, "the span is the river plus abutments: {}", b0.distance(b1));

@@ -26,7 +26,7 @@ fn send_train(w: &mut World, k: usize, before: f32) -> crate::rail::TrainId {
     let d = if c.rail_dir.x >= 0.0 { c.rail_dir } else { -c.rail_dir };
     let poly = vec![c.pos - d * 1500.0, c.pos + d * 1500.0];
     let s = 1500.0 - before;
-    w.rail.trains.insert(Train { kind: TrainKind::Passenger, cars: 3, nodes: Vec::new(), poly, s, prev_s: s, speed: rail::PASSENGER_SPEED, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: rail::PASSENGER_SPEED, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() })
+    w.rail.trains.insert(Train { kind: TrainKind::Passenger, cars: 3, nodes: Vec::new(), poly, s, prev_s: s, speed: rail::PASSENGER_SPEED, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: rail::PASSENGER_SPEED, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default(), westbound: false, queued: 0.0 })
 }
 
 /// A car driving north over the crossing from `south` metres south of it.
@@ -301,7 +301,7 @@ fn a_body_hanging_back_over_the_track_is_in_the_box() {
     assert!(!w.crossing_box_clear(&c), "a 7.6 m lorry 2 m past the crossing is still on it");
     // Its rear past the band, on the end of the connector short of the
     // lane past it: clear of the track.
-    let band_out = w.traffic.net.lanes[conn as usize].length * 0.5 + crate::level_crossing::WALK_BAND + 0.5;
+    let band_out = w.traffic.net.lanes[conn as usize].length * 0.5 + c.band + 0.5;
     w.traffic.cars[car].s = 7.6 - (w.traffic.net.lanes[conn as usize].length - band_out);
     assert!(w.crossing_box_clear(&c), "its rear clear of the track's band: clear");
     w.traffic.cars[car].s = 9.0;
@@ -314,10 +314,13 @@ fn a_body_hanging_back_over_the_track_is_in_the_box() {
 /// stood in a lorry's lane). The cross street at 10 to 16 m from the track.
 #[test]
 fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
-    use crate::level_crossing::WALK_BAND;
-    for north in [10.0, 12.0, 14.0, 16.0] {
+    // [r41-rail] The town's main line is double: its band is a meter wider
+    // than a single track's, and so is each case.
+    let wider = crate::roads::RAIL_CORRIDOR - crate::roads::RAIL_HALF_WIDTH;
+    for north in [10.0, 12.0, 14.0, 16.0].map(|d| d + wider) {
         let (w, k, _) = town_with_junction(north);
         let c = &w.level_crossings()[k];
+        let band = c.band;
         let n = Vec2::new(-c.rail_dir.y, c.rail_dir.x);
         let mut seen = 0;
         for x in w.walk.crossings.iter().filter(|x| x.kind == crate::walk::CrossingKind::Junction) {
@@ -330,7 +333,7 @@ fn a_junction_next_to_a_crossing_lays_its_crosswalk_off_the_track() {
             let u = (b - a).normalize_or_zero();
             let side = Vec2::new(-u.y, u.x) * crate::walk::CROSSWALK_HALF;
             let near = [a + side, a - side, b + side, b - side].map(|p| (p - c.pos).dot(n).abs()).into_iter().fold(f32::MAX, f32::min);
-            assert!(near >= WALK_BAND, "cross street {north} m off: the crosswalk {a:?}-{b:?} is {near:.1} m from the track, inside the band ({WALK_BAND} m)");
+            assert!(near >= band, "cross street {north} m off: the crosswalk {a:?}-{b:?} is {near:.1} m from the track, inside the band ({band} m)");
             assert!(c.entry(a, b).is_none() && c.entry(b, a).is_none(), "cross street {north} m off: the crosswalk crosses the band");
         }
         assert!(seen > 0, "the junction's crosswalk across the arm to the crossing");

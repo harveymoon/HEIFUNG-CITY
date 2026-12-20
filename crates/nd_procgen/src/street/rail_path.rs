@@ -3,16 +3,54 @@
 use super::*;
 
 /// Single track: ballast, sleepers, two rails, drawn by the same hand as a
-/// freight yard's sidings.
+/// freight yard's sidings. [r41-rail] A double-track line: two tracks
+/// `TRACK_SPACING` apart on one bed, and at each switch where a branch
+/// leaves it the crossover from the far track (`switch_crossover`); a
+/// single track starting at such a switch runs in from the near track.
 pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run: &Run, points: &[Vec2]) {
     // Stopped at a level crossing's edge, where `level_crossing` lays the
     // rails into the road: the ballast, sleepers and rails used to run on
     // over the asphalt and the kerbs, standing 0.3 m proud of the road.
     // [pt-visual] The same where only a footpath crosses: the track stops at
     // the path's edges and `path_rail_crossing` lays the rails over it.
-    let (t0, t1) = (crossing_reach(roads, run.start_node, points, true, RAIL_HALF_WIDTH), crossing_reach(roads, run.end_node, points, false, RAIL_HALF_WIDTH));
+    let half = roads.segment(run.first).half_width();
+    let (t0, t1) = (crossing_reach(roads, run.start_node, points, true, half), crossing_reach(roads, run.end_node, points, false, half));
     let pts = if t0 == 0.0 && t1 == 0.0 { points.to_vec() } else { trim(points, t0, t1) };
+    if roads.segment(run.first).tracks() == 2 {
+        crate::buildings::parts::railway_double_track_bent(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING, &roads.rail_bends);
+        return;
+    }
+    let mut pts = pts;
+    let k = run.points.len();
+    if k >= 2 && t0 == 0.0 {
+        pts = nd_sim::rail::onto_near_track(roads, run.start_node, &pts, run.points[0].distance(run.points[1]));
+    }
+    if k >= 2 && t1 == 0.0 {
+        pts.reverse();
+        pts = nd_sim::rail::onto_near_track(roads, run.end_node, &pts, run.points[k - 1].distance(run.points[k - 2]));
+        pts.reverse();
+    }
     railway_track(g, pal, &pts, RAIL_HALF_WIDTH * 2.0);
+}
+
+/// [r41-rail] At a switch where a single-track branch leaves a double
+/// line: the crossover from the far track to the near one, on the line's
+/// bed (`nd_sim::rail::double_switch`, where trains cross).
+pub(super) fn switch_crossover(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, node: NodeId) {
+    if let Some(([far, near], _)) = nd_sim::rail::double_switch(roads, node) {
+        crate::buildings::parts::railway_rails(g, pal, &[far, near]);
+    }
+}
+
+/// [r41-rail] The track centers across a level crossing: one, or both of
+/// a double line's.
+fn track_offsets(roads: &RoadNetwork, rail: SegmentId) -> Vec<f32> {
+    if roads.segment(rail).tracks() == 2 {
+        let h = nd_sim::roads::TRACK_SPACING * 0.5;
+        vec![-h, h]
+    } else {
+        vec![0.0]
+    }
 }
 
 /// How far along a path or track from its end at `node` it stays back for
@@ -86,7 +124,9 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
         }
         let at_lat = |lat: f32, v: f32| at + rd * ((lat - v * cv) / cu) + rn * v;
         let hw = PATH_HALF_WIDTH + 0.1;
-        let half = RAIL_HALF_WIDTH.min(1.6);
+        // [r41-rail] Over both tracks of a double line.
+        let offs = track_offsets(roads, rail);
+        let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
         // The panel stands at the rails' height over the ballast and the
         // sleepers (the track runs on under it), the path ramping up to it.
         const TOP: f32 = 0.35;
@@ -105,7 +145,7 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
                 g.part(Matte).quad_facing([v3(a, 0.0), v3(b, 0.0), v3(b, TOP), v3(a, TOP)], Vec3::new(out.x, 0.0, out.y), rubber);
             }
         }
-        for v in [-crate::buildings::parts::RAIL_OFFSET, crate::buildings::parts::RAIL_OFFSET] {
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, TOP + 0.02, rgba(mul(pal.steel, 0.75)));
         }
         // Tactile strips on the paving either side, yellow.
@@ -138,10 +178,12 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
         // The point on the rail's line `v` across it whose offset from the
         // street's centre line is `lat`.
         let at_lat = |lat: f32, v: f32| at + rd * ((lat - v * cv) / cu) + rn * v;
-        let half = RAIL_HALF_WIDTH.min(1.6);
+        // [r41-rail] Across both tracks of a double line.
+        let offs = track_offsets(roads, rail);
+        let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
         let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
         g.part(Wood).ground_polygon(&panel, MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
-        for v in [-crate::buildings::parts::RAIL_OFFSET, crate::buildings::parts::RAIL_OFFSET] {
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
             for side in [-1.0f32, 1.0] {
                 g.part(Metal).ground_strip(&[at_lat(side * hw, v), at_lat(side * (hw + SIDEWALK), v)], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));

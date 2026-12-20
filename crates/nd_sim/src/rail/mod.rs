@@ -35,7 +35,7 @@ new_key_type! {
     pub struct FacilityId;
 }
 
-/// Where the trunk railway runs, in metres south of the centre.
+/// Where the trunk railway runs, in meters south of the center.
 pub const TRUNK_Y: f32 = -480.0;
 /// Tightest curve a train takes; sharper control-point corners are eased.
 pub const MIN_RADIUS: f32 = 120.0;
@@ -58,14 +58,18 @@ pub const ROAD_EDGE_FUSE: f32 = 14.0;
 pub fn fuses_to_street(roads: &RoadNetwork, probe: Vec2) -> bool {
     roads.nearest_street(probe).is_some_and(|(_, _, q)| q.distance(probe) <= ROAD_EDGE_FUSE)
 }
-/// From the footprint edge to the track centreline.
+/// From the footprint edge to the track centerline.
 pub const RAIL_GAP: f32 = 6.0;
-/// From the footprint edge to a 1+1 street's centreline (lane, shoulder, pavement).
+/// From the footprint edge to a 1+1 street's centerline (lane, shoulder, sidewalk).
 pub const ROAD_GAP: f32 = 7.6;
 /// Connector stubs reach this far past the footprint at each end.
 pub const STUB_LEAD: f32 = 24.0;
 /// At most this many trains out at once.
-pub const MAX_TRAINS: usize = 6;
+/// [r41-rail] Sixteen: with double track the passenger service runs both
+/// ways at its full headway (twice the trains out) and freight trains pass
+/// it (the freight plan's F1 step: 6 to about 12-16). At 12, once it was
+/// a real cap, dc2_d68 lost 3 of its 10 westbound passenger runs a day.
+pub const MAX_TRAINS: usize = 16;
 /// How close to the track a lot must come to host a station or yard.
 pub const STATION_REACH: f32 = 24.0;
 pub const STATION_COST: f32 = 25_000.0;
@@ -192,6 +196,11 @@ pub struct Rail {
     pub timetable: Option<Timetable>,
     /// [r4-timetable] The passenger service's day hour by hour.
     pub timeline: Timeline,
+    /// [r41-rail] (second pass) The stations the passenger service calls
+    /// at each way, in order (from the west end, from the east end): the
+    /// rides riders may plan (`Rail::serves`). Worked out with the station
+    /// list (`World::refresh_facility_cache`); not saved.
+    pub runs: [Vec<BuildingId>; 2],
 }
 
 /// [freight] What a save keeps of the railway. Trains are not saved, but
@@ -215,7 +224,7 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline }
+        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
     }
 }
 
@@ -232,6 +241,13 @@ impl From<Rail> for RailSave {
 }
 
 impl Rail {
+    /// [r41-rail] (second pass) Whether a passenger train runs from
+    /// station `board` to `alight`: one way's train calls at both, `board`
+    /// first.
+    pub fn serves(&self, board: BuildingId, alight: BuildingId) -> bool {
+        self.runs.iter().any(|run| run.iter().position(|&b| b == board).is_some_and(|i| run[i + 1..].contains(&alight)))
+    }
+
     pub fn in_service(minute_of_day: u32) -> bool {
         (SERVICE_START..SERVICE_END).contains(&minute_of_day)
     }
@@ -284,7 +300,9 @@ impl Rail {
         let me = self.trains.get(id)?;
         let mut best: Option<(f32, TrainId)> = None;
         for (oid, other) in &self.trains {
-            if oid == id || skip.contains(&oid) {
+            // [r41-rail] (second pass) One still waiting to come on at the
+            // start of its route is in nobody's way.
+            if oid == id || skip.contains(&oid) || other.entering() {
                 continue;
             }
             let head = other.head();
@@ -330,7 +348,7 @@ impl Rail {
             if let Some(by) = self.blocked_by(id) {
                 return Some(TrainState::HeldBlock { by: Some(by) });
             }
-            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) {
+            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) || t.waiting_single() || self.branch_taken_for(id) {
                 return Some(TrainState::HeldBranch);
             }
             return Some(TrainState::HeldBlock { by: None });
@@ -339,10 +357,45 @@ impl Rail {
     }
 }
 
-/// [r23-trains] Whether two shunts share track: an end of one lies on the other.
+/// [r23-trains] Whether trains `me` and `o` share a branch (a node off the
+/// trunk on both routes; either's route has no such node listed).
+/// [r41-rail] On a double branch a train each way has its own track (in,
+/// and back out after reversing): only trains the same way share it.
+fn shares_branch(me: &Train, o: &Train) -> bool {
+    let other_track = me.turn.double_branch && o.turn.double_branch && me.westbound != o.westbound;
+    !other_track && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n)))
+}
+
+/// [r23-trains] Whether two shunts share track: [r41-rail] a point of one
+/// lies on the other.
 fn shunts_overlap(x: &Shunt, y: &Shunt) -> bool {
-    let on = |p: Vec2, a: Vec2, b: Vec2| project_on_segment(p, a, b).1.distance(p) < 3.0;
-    on(x.a, y.a, y.b) || on(x.b, y.a, y.b) || on(y.a, x.a, x.b) || on(y.b, x.a, x.b)
+    x.points(3.0).into_iter().any(|p| y.distance_to(p) < 3.0) || y.points(3.0).into_iter().any(|p| x.distance_to(p) < 3.0)
+}
+
+/// [r41-rail] (third pass) Whether a train `length` long with its head at
+/// `h` (arc) has any part over a level crossing: `crossings` are the arcs
+/// where each crossing on its route starts and ends.
+pub fn over_crossing(crossings: &[(f32, f32)], h: f32, length: f32) -> Option<(f32, f32)> {
+    crossings.iter().copied().find(|&(s_in, s_out)| s_out + 1.0 > h - length && s_in - 1.0 < h)
+}
+
+/// [r41-rail] (third pass) Where a train `length` long waits for anything
+/// (its branch, a single stretch, a claim, another train's claim, the
+/// train ahead) at `h` or short of it, with no part of it over a level
+/// crossing (the street would stay shut as long as it stands): its head
+/// 5 m short of the crossing instead. Never back beyond `floor` (where the
+/// train is now, or the reversal before it): there it stands at `floor`.
+/// One rule for every place a train is held.
+pub fn stand_clear_of(crossings: &[(f32, f32)], h: f32, length: f32, floor: f32) -> f32 {
+    let mut h = h;
+    for _ in 0..16 {
+        let Some((s_in, _)) = over_crossing(crossings, h, length) else { break };
+        h = s_in - 5.0;
+        if h <= floor {
+            return floor;
+        }
+    }
+    h
 }
 
 /// [r23-trains] The closest point to `p` on the part of polyline `pts`
@@ -373,13 +426,76 @@ impl Rail {
         let Some(me) = self.trains.get(id) else { return false };
         // A train behind this one on its way cannot reach the branch first.
         let behind = |o: &Train| project_on_poly_within(&me.poly, o.head(), me.s - 800.0, me.s - 0.5).is_some_and(|(s, d)| d < 3.0 && s < me.s - 0.5);
-        self.trains.iter().any(|(oid, o)| oid != id && o.claims_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))) && !behind(o))
+        // [r41-rail] On a double branch a train each way has its own track
+        // (in, and back out after reversing): only trains the same way
+        // share it.
+        let shared = |o: &Train| shares_branch(me, o);
+        // [r41-rail] (fix pass) A train loading at a yard off the branch's
+        // track gives the branch back (`Train::parked`), but not to a
+        // train that would call there too: that one would stand in the
+        // branch waiting for the loading track, and the one loading could
+        // not get out past it.
+        let same_yard = |o: &Train| o.on_loading_track().is_some_and(|y| me.turn.yards.iter().any(|m| m.2 == y));
+        // [r41-rail] Trains come to a branch from both ends of the line now:
+        // one already standing at its hold point goes first, the one that
+        // has stood longest when both stand (the one listed first when
+        // they came at once), so no train waits there for ever behind
+        // trains that keep coming the other way.
+        let standing = |t: &Train| t.v < 0.1 && t.hold_point().is_some_and(|h| (t.s - h).abs() <= 0.5);
+        let short = me.hold_point().is_some_and(|h| me.s <= h + 0.5);
+        let first = |oid: TrainId, o: &Train| !standing(me) || o.queued > me.queued || (o.queued == me.queued && oid < id);
+        self.trains.iter().any(|(oid, o)| oid != id && shared(o) && ((o.claims_branch() && !behind(o)) || (short && standing(o) && first(oid, o)) || same_yard(o)))
+    }
+
+    /// [r41-rail] (fix pass) Whether train `id`, done loading on a yard's
+    /// loading track off its branch's track, must stay there: another train
+    /// went in past it while it loaded and holds the branch still. (It holds
+    /// the branch again from the end of its call, so no more go in.)
+    pub fn branch_taken_for(&self, id: TrainId) -> bool {
+        let Some(me) = self.trains.get(id) else { return false };
+        let called = me.on_loading_track().is_some_and(|y| me.stops[..me.next_stop.min(me.stops.len())].iter().any(|s| s.0 == y));
+        if me.dwell > 0.0 || !called || me.branch.is_none() {
+            return false;
+        }
+        self.trains.iter().any(|(oid, o)| oid != id && shares_branch(me, o) && o.claims_branch())
+    }
+    /// [r41-rail] (second pass) The single stretches of the main line,
+    /// once a tick before the trains move: a train coming up to one (within
+    /// [`SHUNT_ASK`] of its hold point) gets it for its way unless a train
+    /// the other way holds an overlapping stretch, or stands waiting for one
+    /// and has waited longer (then trains its own way stop coming, the
+    /// stretch empties and the other way goes). A train already past its
+    /// hold point has it (it could not stop). Same-way trains follow each
+    /// other over it on the block (`clear_ahead`).
+    pub fn grant_singles(&mut self) {
+        let ids: Vec<TrainId> = self.trains.keys().collect();
+        for id in ids {
+            let t = &self.trains[id];
+            let Some(k) = t.next_single() else { continue };
+            let sg = &t.turn.singles[k];
+            if sg.granted || t.s < sg.hold - SHUNT_ASK {
+                continue;
+            }
+            let past = t.s > sg.hold + 0.5;
+            let standing = |o: &Train| o.v < 0.1 && o.waiting_single() && o.next_single().is_some_and(|j| (o.s - o.turn.singles[j].hold).abs() <= 0.5);
+            let me_standing = standing(t);
+            let blocked = self.trains.iter().any(|(oid, o)| {
+                oid != id
+                    && o.next_single().is_some_and(|j| {
+                        let x = &o.turn.singles[j];
+                        x.dir.dot(sg.dir) < 0.0 && shunts_overlap(&x.claim, &sg.claim) && (x.granted || (standing(o) && (!me_standing || o.turn.single_wait > t.turn.single_wait || (o.turn.single_wait == t.turn.single_wait && oid < id))))
+                    })
+            });
+            if past || !blocked {
+                self.trains[id].turn.singles[k].granted = true;
+            }
+        }
     }
 
     /// [r23-trains] The shunts reserved now: the train holding each and the
     /// track it holds. Other trains are held short of these.
     pub fn active_shunts(&self) -> Vec<(TrainId, Shunt)> {
-        self.trains.iter().filter_map(|(id, t)| t.turn.reserved.and_then(|i| t.turn.shunts.get(i as usize)).map(|sh| (id, *sh))).collect()
+        self.trains.iter().filter_map(|(id, t)| t.turn.reserved.and_then(|i| t.turn.shunts.get(i as usize)).map(|sh| (id, sh.clone()))).collect()
     }
 
     /// [r23-trains] The block reservation of shunts, once a tick before the
@@ -398,20 +514,31 @@ impl Rail {
             // Kept until its tail is clear; given back while it has not
             // started it and must wait for its branch (a train on the branch
             // may be coming out onto the shunt's track).
-            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0 && t.hold_point().is_none_or(|h| t.turn.shunts[i].to >= h)) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            // [r41-rail] (fix pass) Nor on its way out of a yard's loading
+            // track while another train is still in the branch.
+            let waiting = waiting || self.branch_taken_for(id);
             if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) || waiting {
                 self.trains[id].turn.reserved = None;
             }
             let t = &self.trains[id];
             let Some(i) = next.filter(|_| t.turn.reserved.is_none()) else { continue };
-            let sh = t.turn.shunts[i];
+            let sh = t.turn.shunts[i].clone();
             // Already into it (it could not stop short): it has it.
             let into = t.s >= sh.from - 1.0;
-            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
+            // [r41-rail] A claim short of its branch's hold point (a
+            // crossover on the double line on the way there) is asked for
+            // without waiting for the branch.
+            // [r41-rail] (fix pass) Nor one it reaches only after a call
+            // (the way out of a yard's loading track): asked for on the way
+            // in, it was held through the whole call, and the trains on the
+            // line beside it waited that long.
+            let calls_first = t.stops.get(t.next_stop).is_some_and(|st| st.1 < sh.from - 1.0);
+            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && !calls_first && t.hold_point().is_none_or(|h| t.s > h + 0.5 || sh.to < h);
             if !into && (!asking || waiting) {
                 continue;
             }
-            let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, sh.a, sh.b));
+            let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, &sh));
             let free = !self.trains.iter().any(|(o, ot)| o != id && ot.turn.reserved.and_then(|j| ot.turn.shunts.get(j as usize)).is_some_and(|x| shunts_overlap(x, &sh)));
             if into || clear && free {
                 self.trains[id].turn.reserved = Some(i as u8);
@@ -427,11 +554,11 @@ impl Rail {
     /// held there: the shunt was reserved with it clear, so it is leaving).
     pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
         let me = self.trains.get(id)?;
-        if self.train_on_track(id, sh.a, sh.b) || self.leads_on_approach(id, by, sh) {
+        if self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
             return None;
         }
         let (lo, hi) = (me.s, me.s + 2000.0);
-        let near = [sh.a, sh.b].into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
+        let near = sh.points(4.0).into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
         if me.s >= near - 1.0 {
             return None;
         }
@@ -466,13 +593,13 @@ impl Rail {
     }
 
     /// [r23-trains] Whether any part of train `id` stands on the track
-    /// between `a` and `b` (within 3 m of it).
-    pub fn train_on_track(&self, id: TrainId, a: Vec2, b: Vec2) -> bool {
+    /// `sh` holds (within 3 m of it).
+    pub fn train_on_track(&self, id: TrainId, sh: &Shunt) -> bool {
         let Some(t) = self.trains.get(id) else { return false };
-        let n = (t.length() / 8.0).ceil() as usize + 1;
+        let n = (t.length() / 4.0).ceil() as usize + 1;
         (0..=n).any(|k| {
             let p = point_along(&t.poly, t.s - t.length() * k as f32 / n as f32).0;
-            crate::geom::project_on_segment(p, a, b).1.distance(p) < 3.0
+            sh.distance_to(p) < 3.0
         })
     }
 }

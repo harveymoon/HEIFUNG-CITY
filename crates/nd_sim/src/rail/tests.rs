@@ -42,7 +42,7 @@ fn sharpest_turn_measures_the_worst_corner() {
 }
 
 fn train(poly: Vec<Vec2>, s: f32, branch: Option<(f32, f32)>) -> Train {
-    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
+    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default(), westbound: false, queued: 0.0 }
 }
 
 /// [freight] Wagons fill oldest first up to capacity; what does not
@@ -249,7 +249,7 @@ fn only_reversals_that_retrace_the_track_are_allowed() {
 }
 
 /// [sc-street] A station's 105 m platform runs on past its 64 m lot only
-/// over clear ground: it stops short of a neighbouring lot and of a street
+/// over clear ground: it stops short of a neighboring lot and of a street
 /// crossing the track, and keeps the length of its own lot.
 #[test]
 fn a_station_platform_stays_off_its_neighbours_and_level_crossings() {
@@ -257,7 +257,7 @@ fn a_station_platform_stays_off_its_neighbours_and_level_crossings() {
     let center = Vec2::new(0.0, TRUNK_Y + RAIL_GAP + 14.0);
     let front = [lot[3], lot[2]];
     let span = |l: &RailLink| (l.platform[0].x.min(l.platform[1].x), l.platform[0].x.max(l.platform[1].x));
-    // Open track: the full length, centred on the lot.
+    // Open track: the full length, centered on the lot.
     let net = trunk();
     let open = RailLink::beside(&net, &lot, center, front, RailFacility::Station, STATION_PLATFORM, &[]).expect("by the track");
     let (lo, hi) = span(&open);
@@ -268,7 +268,7 @@ fn a_station_platform_stays_off_its_neighbours_and_level_crossings() {
     net.add_polyline(&[Vec2::new(-45.0, TRUNK_Y - 100.0), Vec2::new(-45.0, TRUNK_Y + 100.0)], 1, 1);
     let link = RailLink::beside(&net, &lot, center, front, RailFacility::Station, STATION_PLATFORM, &[&neighbour]).expect("by the track");
     let (lo, hi) = span(&link);
-    assert!(hi <= 40.0, "short of the neighbour: ends at {hi}");
+    assert!(hi <= 40.0, "short of the neighbor: ends at {hi}");
     assert!(lo >= -45.0 + 5.0, "short of the street: ends at {lo}");
     assert!(hi - lo >= 64.0 - 0.5, "as long as its own lot at least: {}", hi - lo);
     assert!((link.stand_length() - (hi - lo)).abs() < 0.01, "trains stand along the platform as laid");

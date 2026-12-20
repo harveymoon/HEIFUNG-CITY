@@ -23,6 +23,10 @@ pub struct ToolState {
     pub tool: Tool,
     pub lanes_fwd: u8,
     pub lanes_bwd: u8,
+    /// [r41-rail] Rail track laid as a single track (a quiet branch line,
+    /// trains taking turns on it) instead of the default double track, one
+    /// track each way.
+    pub single_track: bool,
     /// [r37-app] (audit 26) What the Zone tool paints: a land use, a public
     /// beach, a nature park or a National Park (`set_zone` sets it).
     pub zone: ZoneTarget,
@@ -773,13 +777,25 @@ impl ToolState {
         self.topology = m == super::DrawMethod::Topology;
     }
 
+    /// [r41-rail] The lanes the way being drawn gets: a street's, a
+    /// railway's tracks (one each way on a double-track line, none on a
+    /// single track), none for a path.
+    pub fn way_lanes(&self) -> (u8, u8) {
+        match self.kind {
+            RoadKind::Street => (self.lanes_fwd, self.lanes_bwd),
+            RoadKind::Rail if !self.single_track => (1, 1),
+            _ => (0, 0),
+        }
+    }
+
     /// [r30-roads] The road being drawn along `pts` at `levels` (the
     /// points clicked, perhaps with the pointer's), as a request for
     /// `World::plan_road`: the kind, lanes, use and draw method picked, the
     /// points snapped onto roads (kept, not rounded), Hard corners, and
     /// whether it is the way up laid as found.
     pub fn draw_request(&self, pts: &[SVec2], levels: &[f32]) -> nd_sim::DrawRequest {
-        let mut r = nd_sim::DrawRequest::new(pts.to_vec(), levels.to_vec(), self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only_flag());
+        let (lf, lb) = self.way_lanes();
+        let mut r = nd_sim::DrawRequest::new(pts.to_vec(), levels.to_vec(), self.kind, lf, lb, self.car_only_flag());
         // The clicks name the points clicked; a point past them (the pointer) is an end.
         if self.point_clicks.len() == self.points.len() {
             r.snapped = (0..pts.len()).map(|i| self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
@@ -950,6 +966,7 @@ impl Default for ToolState {
             tool: Tool::Inspect,
             lanes_fwd: 1,
             lanes_bwd: 1,
+            single_track: false,
             zone: ZoneTarget::Use(LandUse::Residential),
             points: Vec::new(),
             status: String::new(),

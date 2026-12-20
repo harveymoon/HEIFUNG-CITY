@@ -57,6 +57,14 @@ pub struct Train {
     /// changes direction.
     #[serde(default)]
     pub turn: Turn,
+    /// [r41-rail] Running through town from the east end of the line to
+    /// the west (on its own track of a double line: the other one).
+    #[serde(default)]
+    pub westbound: bool,
+    /// [r41-rail] Traffic seconds it has stood at its branch's hold point
+    /// so far (0 elsewhere): the longest waiting goes onto the branch first.
+    #[serde(default)]
+    pub queued: f32,
 }
 
 /// [r23-trains] A train reversing. Where its route doubles back (a dead
@@ -97,17 +105,69 @@ pub struct Turn {
     /// short of a reserved shunt; a train never starts one it has not got.
     #[serde(default)]
     pub reserved: Option<u8>,
+    /// [r41-rail] Its branch is double track all along: a train each way
+    /// keeps to its own track in and out of it, so only trains the same
+    /// way hold it one at a time (`Rail::branch_busy_for`).
+    #[serde(default)]
+    pub double_branch: bool,
+    /// [r41-rail] (second pass) The single-track stretches of the main line
+    /// on its route, in order (`Single`).
+    #[serde(default)]
+    pub singles: Vec<Single>,
+    /// [r41-rail] (second pass) Traffic seconds it has stood at a single
+    /// stretch's hold point so far: the longest waiting goes first.
+    #[serde(default)]
+    pub single_wait: f32,
+    /// [r41-rail] (fix pass) The yards' loading tracks it runs through
+    /// (`RunningLine::yards`): the arcs where it stands clear of both
+    /// turnouts, and the yard.
+    #[serde(default)]
+    pub yards: Vec<(f32, f32, BuildingId)>,
 }
+
+/// [r41-rail] (second pass) A single-track stretch of the main line on a
+/// train's route (between double stretches: the passing loops), worked
+/// both ways. Before it goes on, a train holds the whole stretch for its
+/// way (`granted`, `Rail::grant_singles`): trains the same way follow each
+/// other over it, a train the other way waits at `hold` on the double
+/// track before it until the stretch is clear. So two trains never meet
+/// head on there, and both ways are served.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Single {
+    /// The stretch (arcs of the route) and the track it holds.
+    pub claim: Shunt,
+    /// Where the train stands while the stretch is held the other way.
+    pub hold: f32,
+    /// The way it runs over the stretch (from its start to its end).
+    pub dir: Vec2,
+    #[serde(default)]
+    pub granted: bool,
+}
+
+/// [r41-rail] (second pass) Single stretches with less double track than
+/// this between them are held as one (a train waiting between them would
+/// stand with its tail still on the first).
+pub const SINGLE_JOIN: f32 = SHUNT_CLEAR + 60.0;
+/// [r41-rail] (second pass) How far short of a single stretch a train
+/// waits for it: on its own track, clear of the one coming off it.
+pub const SINGLE_HOLD_GAP: f32 = 10.0;
 
 /// [r23-trains] A shunt past a switch: the train runs on along the line it
 /// joins until it is clear of the switch, stands and reverses. `from`..`to`
 /// is that stretch of the route (arcs), `a` the switch and `b` the far end.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// [r41-rail] Any stretch of its route a train must hold alone before it
+/// goes is one: a shunt, a crossover from one track of a double line to the
+/// other (or a run along the far track past a yard), and joining a double
+/// line from a branch. `track` is the track it holds (the route's own
+/// points over `from`..`to`); `a` and `b` its ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shunt {
     pub from: f32,
     pub to: f32,
     pub a: Vec2,
     pub b: Vec2,
+    #[serde(default)]
+    pub track: Vec<Vec2>,
     /// [r23-trains] Where the train waits for the shunt's track (arc): the
     /// last point before the switch at least [`SHUNT_FOUL`] off its track,
     /// so a train passing on it is never fouled by the one waiting.
@@ -128,6 +188,35 @@ pub const TURN_SECONDS: f32 = 16.0;
 /// [r23-trains] How far a shunt runs past the switch: the longest train
 /// and a margin, so any train clears the switch.
 pub const SHUNT_CLEAR: f32 = LOCO_LEN + MAX_WAGONS as f32 * (WAGON_LEN + COUPLING) + 15.0;
+
+impl Shunt {
+    /// [r41-rail] The stretch of `poly` from `from` to `to` held as one.
+    pub fn along(poly: &[Vec2], from: f32, to: f32) -> Shunt {
+        let track = sub_path(poly, from, to);
+        let (a, b) = (track[0], *track.last().expect("a path has ends"));
+        Shunt { from, to, a, b, track, wait: from - 2.0 }
+    }
+
+    /// [r41-rail] How far `p` is from the track it holds.
+    pub fn distance_to(&self, p: Vec2) -> f32 {
+        if self.track.len() < 2 {
+            return crate::geom::project_on_segment(p, self.a, self.b).1.distance(p);
+        }
+        self.track.windows(2).map(|w| crate::geom::project_on_segment(p, w[0], w[1]).1.distance(p)).fold(f32::INFINITY, f32::min)
+    }
+
+    /// [r41-rail] Points along the track it holds, no more than `step`
+    /// apart.
+    pub fn points(&self, step: f32) -> Vec<Vec2> {
+        let track: Vec<Vec2> = if self.track.len() >= 2 { self.track.clone() } else { vec![self.a, self.b] };
+        let mut out = vec![track[0]];
+        for w in track.windows(2) {
+            let k = (w[0].distance(w[1]) / step).ceil().max(1.0) as usize;
+            out.extend((1..=k).map(|j| w[0].lerp(w[1], j as f32 / k as f32)));
+        }
+        out
+    }
+}
 
 impl Train {
     pub fn car_len(&self) -> f32 {
@@ -183,13 +272,50 @@ impl Train {
     /// waited for it, and not yet clear of it. Two trains never meet head
     /// on on single track, so a train that has passed its hold point has
     /// the branch.
+    /// [r41-rail] (fix pass) Not while it loads on a yard's loading track
+    /// off the branch's track (`parked`): other trains may run in past it
+    /// meanwhile, and it waits for them to be out before it leaves
+    /// (`Rail::branch_taken_for`).
     pub fn claims_branch(&self) -> bool {
-        self.hold_point().is_some_and(|h| self.s > h + 0.5) && self.branch.is_some_and(|(_, b)| self.s - self.length() < b)
+        self.hold_point().is_some_and(|h| self.s > h + 0.5) && self.branch.is_some_and(|(_, b)| self.s - self.length() < b) && !self.parked()
+    }
+
+    /// [r41-rail] (fix pass) The yard whose loading track the whole train
+    /// stands on, clear of both its turnouts.
+    pub fn on_loading_track(&self) -> Option<BuildingId> {
+        let tail = self.s - self.length();
+        self.turn.yards.iter().find(|(lo, hi, _)| tail >= lo - 0.5 && self.s <= hi + 0.5).map(|y| y.2)
+    }
+
+    /// [r41-rail] (fix pass) Loading on a yard's loading track: off the
+    /// running track, its call not yet done.
+    pub fn parked(&self) -> bool {
+        self.dwell > 0.0 && self.on_loading_track().is_some()
     }
 
     /// On a branch right now.
     pub fn on_branch(&self) -> bool {
         self.branch.is_some_and(|(a, b)| self.s > a && self.s - self.length() < b)
+    }
+
+    /// [r41-rail] (second pass) The next single stretch it has still to
+    /// run or clear (its tail not yet past its end).
+    pub fn next_single(&self) -> Option<usize> {
+        let tail = self.s - self.length();
+        self.turn.singles.iter().position(|x| tail < x.claim.to + 1.0)
+    }
+
+    /// [r41-rail] (second pass) Standing (or about to stand) at a single
+    /// stretch's hold point: the stretch is not yet its own.
+    pub fn waiting_single(&self) -> bool {
+        self.next_single().is_some_and(|k| !self.turn.singles[k].granted && self.s <= self.turn.singles[k].hold + 0.5)
+    }
+
+    /// [r41-rail] (second pass) Still at the very start of its route,
+    /// waiting there for a single stretch it starts on: not on the map
+    /// yet, so in nobody's way (a train leaving town runs off past it).
+    pub fn entering(&self) -> bool {
+        self.s < 0.5 && self.waiting_single()
     }
 
     /// The train has run its route to the end.

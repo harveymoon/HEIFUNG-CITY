@@ -532,7 +532,7 @@ fn trains_call_at_stations_and_yards_bring_freight() {
             break;
         }
     }
-    assert!(waited && rode && arrived, "waited {waited} rode {rode} arrived {arrived}: {}", w.citizens[c].activity.label());
+    assert!(waited && rode && arrived, "waited {waited} rode {rode} arrived {arrived}: {}\n{}", w.citizens[c].activity.label(), super::r4_rail_tests::dump_trains(&w));
     assert!(w.citizens[c].savings < 50.0 && w.rail.stats.riders_today >= 1);
     // Freight: an import goes to the connected yard, the buyer saves a
     // fifth, and the next freight train brings it in.
@@ -1145,7 +1145,9 @@ fn bulldozing_the_track_under_a_station_disconnects_it_without_panicking() {
     use crate::rail::RailFacility;
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 200_000.0;
-    let branch = w.add_rail(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)]);
+    // [r41-rail] (third pass) Double, as the Road tool lays it: a single
+    // branch is served from the west end only (`World::on_single_branch`).
+    let branch = w.add_rail_tracks(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)], 2);
     w.add_road(&[Vec2::new(-100.0, 0.0), Vec2::new(1000.0, 0.0)], 1, 1);
     w.add_zone(vec![Vec2::new(150.0, 10.0), Vec2::new(330.0, 10.0), Vec2::new(330.0, 90.0), Vec2::new(150.0, 90.0)], LandUse::Residential);
     let station = w.place_rail_facility(RailFacility::Station, Vec2::new(240.0, -45.0)).expect("station");
@@ -1195,11 +1197,13 @@ fn a_freight_yard_can_be_bulldozed_and_placed_again() {
 /// The rail scenario of `trains_call_at_stations_and_yards_bring_freight`
 /// up to the point where trains run: branch, street, zones, two
 /// connected stations and a connected yard.
-fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
+pub(super) fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     use crate::rail::RailFacility;
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 200_000.0;
-    let branch = w.add_rail(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)]);
+    // [r41-rail] (third pass) Double, as the Road tool lays it: a single
+    // branch is served from the west end only (`World::on_single_branch`).
+    let branch = w.add_rail_tracks(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)], 2);
     w.add_road(&[Vec2::new(-100.0, 0.0), Vec2::new(1000.0, 0.0)], 1, 1);
     w.add_zone(vec![Vec2::new(150.0, 10.0), Vec2::new(330.0, 10.0), Vec2::new(330.0, 90.0), Vec2::new(150.0, 90.0)], LandUse::Residential);
     w.add_zone(vec![Vec2::new(650.0, 10.0), Vec2::new(830.0, 10.0), Vec2::new(830.0, 90.0), Vec2::new(650.0, 90.0)], LandUse::Commercial);
@@ -1216,32 +1220,42 @@ fn rail_city() -> (World, GestureId, BuildingId, BuildingId, BuildingId) {
     (w, branch, a, b, yard)
 }
 
-/// [r39-people] Trains run through one way: nobody plans a ride to, or
-/// boards for, a station the train has already left behind (110 people a
-/// day on DC2 were carried off the map and walked home over the water).
+/// [r39-people] Nobody boards a train that does not go their way.
+/// [r41-rail] Trains now run both ways: the ride back is planned, and the
+/// rider at B for A boards only a westbound train (one whose stops ahead
+/// include A), never the eastbound one that has left A behind, and gets
+/// there.
 #[test]
 fn nobody_boards_a_train_that_does_not_go_there() {
     let (mut w, _, station_a, station_b, _) = rail_city();
     let (a, b) = (w.building_entrance(station_a).unwrap(), w.building_entrance(station_b).unwrap());
     assert!(w.buildings[station_a].rail.as_ref().unwrap().centre().x < w.buildings[station_b].rail.as_ref().unwrap().centre().x);
-    assert!(w.plan_rail_trip(b, a).is_none(), "no train goes back");
+    assert!(w.plan_rail_trip(b, a).is_some(), "a train goes back");
     let rider = w.citizens.insert(Citizen::newcomer("Someone".into(), 7, 30, None, None, b, 0));
     let mut minds = IdleMind;
-    let mut called = false;
-    for _ in 0..1500 {
+    let (mut called_east, mut rode_west) = (false, false);
+    for _ in 0..3000 {
         let tick = w.clock.tick;
-        let c = &mut w.citizens[rider];
-        c.pos = b;
-        c.activity = Activity::Waiting { at: b };
-        c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
+        if !rode_west {
+            let c = &mut w.citizens[rider];
+            c.pos = b;
+            c.activity = Activity::Waiting { at: b };
+            c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: station_b, alight: station_a }, target: station_a, purpose: Purpose::ToStop, since: tick, bike: false });
+        }
         w.tick(&mut minds);
-        assert!(!matches!(w.citizens[rider].activity, Activity::OnTrain { .. }), "aboard a train that has left their station behind");
-        called |= w.rail.trains.values().any(|t| t.kind == crate::rail::TrainKind::Passenger && t.dwell > 0.0 && t.stops.get(t.next_stop).is_some_and(|s| s.0 == station_b));
-        if called && w.rail.trains.is_empty() {
+        if let Activity::OnTrain { train } = w.citizens[rider].activity {
+            let t = &w.rail.trains[train];
+            assert!(t.westbound && t.stops[t.next_stop..].iter().any(|s| s.0 == station_a), "aboard a train that does not go to A");
+            rode_west = true;
+        }
+        called_east |= w.rail.trains.values().any(|t| !t.westbound && t.kind == crate::rail::TrainKind::Passenger && t.dwell > 0.0 && t.stops.get(t.next_stop).is_some_and(|s| s.0 == station_b));
+        if rode_west && called_east && !matches!(w.citizens[rider].activity, Activity::OnTrain { .. }) {
             break;
         }
     }
-    assert!(called, "a train called there");
+    assert!(called_east, "an eastbound train called at B");
+    assert!(rode_west, "the rider rode a westbound train\n{}", super::r4_rail_tests::dump_trains(&w));
+    assert!(!matches!(w.citizens[rider].activity, Activity::OnTrain { .. }), "and got off");
 }
 
 #[test]
@@ -1400,7 +1414,7 @@ fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
         }
     }
     assert!(saved_mid_run, "a train carried goods");
-    assert_eq!((w.rail.orders_for(yard).0, w.rail.aboard_for(yard)), (0, 0.0), "all of it came in within {} minutes", w.clock.tick - start);
+    assert_eq!((w.rail.orders_for(yard).0, w.rail.aboard_for(yard)), (0, 0.0), "all of it came in within {} minutes\n{}", w.clock.tick - start, super::r4_rail_tests::dump_trains(&w));
     assert!(trains_seen.len() >= 3, "{} freight trains for {ordered} units", trains_seen.len());
     assert!(w.clock.tick - start < 600, "within ten hours: {}", w.clock.tick - start);
     // An older save: an order waiting at the yard itself.
