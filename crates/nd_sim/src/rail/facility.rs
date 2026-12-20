@@ -271,7 +271,7 @@ impl RailLink {
     /// platform of `length` centered on the lot.
     /// [sc-street] A station's platform (105 m, longer than its 64 m lot)
     /// runs on past the lot only over clear ground beside the track: not
-    /// into `others` (the lots round it), not over a way crossing or
+    /// into `others` (the lots around it), not over a way crossing or
     /// joining the track at grade (a level crossing, a path), and no
     /// further than the station's own track stub (`STUB_LEAD` past the
     /// lot). Where it cannot run the full length it is as long as there is
@@ -345,7 +345,7 @@ impl RailLink {
     /// [r41-rail] (second pass) A station on a double line with no room
     /// across it for a far platform (dc2's Clinic Station: lots right up to
     /// the line): an island platform between the two tracks instead of the
-    /// near one, the near track bent out round it (`island_bend`), reached
+    /// near one, the near track bent out around it (`island_bend`), reached
     /// over a footbridge from the station. Trains each way call at it from
     /// their own track, and nobody walks over a running track.
     /// [r41-rail] (fix pass) Only where the bent track has room past the
@@ -371,7 +371,7 @@ impl RailLink {
 
     /// [r41-rail] (second pass) An island station's near track, bent out
     /// by [`ISLAND_SHIFT`] along the platform (`RoadNetwork::rail_bends`).
-    /// [r41-rail] (fix pass) Along the line as laid (`line_walk`: round a
+    /// [r41-rail] (fix pass) Along the line as laid (`line_walk`: around a
     /// curve past the platform's ends), easing over `island_ease`.
     pub fn island_bend(&self, roads: &RoadNetwork) -> Option<super::TrackBend> {
         if !self.island() {
@@ -587,9 +587,9 @@ fn yard_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], p0: Vec2
 /// tunnel; none on a bridge unless `bridges`) comes within `reach` of `p`
 /// past its own half width: a way crossing or joining the track at grade
 /// there. One check for a platform's room, a far platform's and an island
-/// station's bent track. With `pavements` it is measured from the way's
-/// whole corridor (a level crossing's box spans its pavements too).
-fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool, pavements: bool) -> bool {
+/// station's bent track. With `sidewalks` it is measured from the way's
+/// whole corridor (a level crossing's box spans its sidewalks too).
+fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool, sidewalks: bool) -> bool {
     let pad = Vec2::splat(reach + 16.0);
     roads.segments_in_box(p - pad, p + pad).any(|sid| {
         let s = roads.segment(sid);
@@ -597,7 +597,7 @@ fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool, pavements: 
             return false;
         }
         let (p0, p1) = roads.segment_points(sid);
-        project_on_segment(p, p0, p1).1.distance(p) <= if pavements { s.corridor_half_width() } else { s.half_width() } + reach
+        project_on_segment(p, p0, p1).1.distance(p) <= if sidewalks { s.corridor_half_width() } else { s.half_width() } + reach
     })
 }
 
@@ -653,7 +653,7 @@ pub const FAR_PLATFORM_MID: f32 = super::TRACK_OFFSET + 1.65 + FAR_PLATFORM_HALF
 
 /// [r41-rail] Whether a far platform of half-length `half` about `mid`
 /// (on the line's center, running `d`) has room on side `away`: its strip
-/// clear of the lots round it and of other ways.
+/// clear of the lots around it and of other ways.
 fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: Vec2, half: f32) -> bool {
     let steps = (half / 3.0).ceil().max(1.0) as i32;
     (-steps..=steps).all(|k| {
@@ -671,7 +671,7 @@ fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: V
 /// [sc-street] The stretch along the track (metres from `a` along `d`,
 /// within the straight `run`) a station's platform may take: its own lot's
 /// length, and on from each end of it while the platform's strip (`off`
-/// from the track) is clear of the lots round it and of ways crossing or
+/// from the track) is clear of the lots around it and of ways crossing or
 /// joining the track at grade, up to the station's track stub
 /// (`STUB_LEAD`).
 fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Vec2, d: Vec2, off: Vec2, run: (f32, f32)) -> (f32, f32) {

@@ -161,7 +161,7 @@ pub fn leg_is_double(roads: &RoadNetwork, p: Vec2, q: Vec2) -> bool {
 /// to make room for an island platform between the two tracks
 /// (`RailLink::island`): `line` is the line's center from where the bend
 /// starts to ease out to where it is eased back in (it follows the line
-/// round a curve), `lo`..`hi` the arcs along it of the platform's length,
+/// around a curve), `lo`..`hi` the arcs along it of the platform's length,
 /// over which the track lies `shift` further out than its usual place on
 /// the side `side` (the unit way from the center to the bent track); it
 /// eases out over `line`'s first `lo` meters and back in after `hi`.
@@ -219,7 +219,7 @@ pub fn bend_shift(bends: &[TrackBend], p: Vec2, side: Vec2) -> f32 {
 }
 
 /// [r41-rail] (fix pass) The center of the rail line through `start`,
-/// followed `length` meters on the way `dir` (round its curves) in steps
+/// followed `length` meters on the way `dir` (around its curves) in steps
 /// of `step`: where the line ends or another track takes over (none within
 /// a meter and a half of the way on), it stops there.
 pub fn line_walk(roads: &RoadNetwork, start: Vec2, dir: Vec2, length: f32, step: f32) -> Vec<Vec2> {
@@ -267,7 +267,7 @@ pub struct YardTrack {
 /// however it was drawn, so no train changes tracks where two drawings
 /// meet. (Before the second pass the side came from the drawing's own
 /// direction, and a train jumped tracks where two drawings met head to
-/// head.) Near tracks bent round an island platform (`roads.rail_bends`)
+/// head.) Near tracks bent around an island platform (`roads.rail_bends`)
 /// are followed, and at a yard in `yards` the train runs through its
 /// loading track.
 pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], yards: &[YardTrack]) -> RunningLine {
@@ -378,7 +378,7 @@ pub fn running_line(roads: &RoadNetwork, centre: &[Vec2], yards: &[YardTrack]) -
         }
     }
     // The offset at arc `s` on leg i (local t in meters): its track, eased
-    // at the ends of the leg, bent out round an island platform, and on
+    // at the ends of the leg, bent out around an island platform, and on
     // the near track by a yard it runs through.
     let offset = |i: usize, t: f32| -> Vec2 {
         let len = arc[i + 1] - arc[i];

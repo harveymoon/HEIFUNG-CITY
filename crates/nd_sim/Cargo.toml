@@ -139,10 +139,6 @@ required-features = ["probes"]
 name = "fingerprint"
 
 [[example]]
-name = "r41_rail_day"
-required-features = ["probes"]
-
-[[example]]
 name = "r37_merge_probe"
 required-features = ["probes"]
 
