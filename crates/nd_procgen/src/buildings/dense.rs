@@ -163,6 +163,12 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         continue;
                     }
                     face.bx(g, f, Panel, t, y, depth * 0.5, Vec3::new(pod - 0.12, pod - 0.12, depth), col);
+                    // [r41-shops] (second pass) A hood over the porthole (mid):
+                    // each pod reads as a box with a window in it, not
+                    // a tile.
+                    g.lod(Lod::Mid, |g| {
+                        face.bx(g, f, Panel, t, y + 0.78, depth + 0.12, Vec3::new(1.5, 0.1, 0.26), mul(col, 0.82));
+                    });
                     // The round window: a dark ring and a lit or dark pane.
                     face.decal(g, f, Matte, t, y, depth + 0.02, 1.3, 1.3, DARK);
                     if coin(rng, c.lit_chance()) {
@@ -179,7 +185,7 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Lobby at the street, a vertical sign up the core.
     let front = c.front_face(poly);
     extrude(g, f, Glass, &offset_poly(poly, 0.3), 0.0, pod, pal.glass(0));
-    storefront(g, c, rng, &front, 0.0, pod);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, pod);
     let cf = c.front_face(&cores[0]);
     vertical_sign(g, c, rng, &cf, 0.0, pod * 1.5, (h - pod * 2.0).max(3.0));
     extrude(g, f, Concrete, &offset_poly(poly, 0.2), pod, pod + 0.3, core_col);
@@ -299,6 +305,13 @@ pub fn night_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         for face in c.faces(&block) {
             if face.len > 3.0 {
                 dense_windows(g, c, rng, &face, roof_y, fl, fh, 2.0, 0.2, 0.02);
+                // [r41-shops] (second pass) The patchwork's grain.
+                let grain = match s {
+                    Brick => super::facade_kit::Grain::Brick,
+                    Panel | Metal => super::facade_kit::Grain::Panels(1.2, fh * 0.5),
+                    _ => super::facade_kit::Grain::Render,
+                };
+                super::facade_kit::wall_grain(g, c, &face, roof_y, roof_y + fl as f32 * fh, col, grain);
             }
             if face.is_front {
                 for k in 0..fl.min(3) {
@@ -374,6 +387,102 @@ pub fn night_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if !face.is_front && face.len > 3.0 {
             graffiti(g, c, rng, &face, 0.0, 2.5, 0.6 + c.wear);
         }
+    }
+    market_dress(g, c, &poly, roof_y, &rows, aisle_u);
+}
+
+/// [r41-shops] What a covered night market has under its roof besides the
+/// stalls: purlins and tie beams under the tin, a gutter along the front
+/// and back with a downpipe at each end, a drain channel down the aisle
+/// (mid); at each stall crates of stock stacked by the counter, a gas
+/// bottle at the cooking ones, a price board, rubbish bags at the back,
+/// wet patches on the paving (near, props from `crate::props`). Hash
+/// picks: the stalls' own draws are untouched.
+fn market_dress(g: &mut Geometry, c: &Ctx, poly: &[Vec2], roof_y: f32, rows: &[f32; 2], aisle_u: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let (lo, hi) = bounds(poly);
+    let pick = |a: u64, b: u64| nd_sim::hash::mix2_01(nd_sim::hash::mix(c.seed, a), b);
+    let steel = mul(pal.steel, 0.55);
+    g.lod(Lod::Mid, |g| {
+        // Purlins along the hall under the roof, tie beams across.
+        let mut u = lo.x + 1.0;
+        while u < hi.x - 0.5 {
+            let (a, b) = (Vec2::new(u, lo.y + 0.6), Vec2::new(u, hi.y - 0.6));
+            if c.spans_lot(a, b) {
+                f.bx(g, Metal, u, roof_y - 0.12, (a.y + b.y) * 0.5, Vec3::new(0.08, 0.16, b.y - a.y), steel);
+            }
+            u += 2.5;
+        }
+        let mut v = lo.y + 2.5;
+        while v < hi.y - 1.0 {
+            let (a, b) = (Vec2::new(lo.x + 0.6, v), Vec2::new(hi.x - 0.6, v));
+            if c.spans_lot(a, b) {
+                f.bx(g, Metal, (a.x + b.x) * 0.5, roof_y - 0.32, v, Vec3::new(b.x - a.x, 0.2, 0.1), mul(steel, 0.9));
+            }
+            v += 5.0;
+        }
+        // The drain down the aisle.
+        let (a, b) = (Vec2::new(aisle_u, lo.y + 1.0), Vec2::new(aisle_u, hi.y - 1.0));
+        if c.spans_lot(a, b) {
+            f.bx(g, Metal, aisle_u, 0.045, (a.y + b.y) * 0.5, Vec3::new(0.3, 0.012, b.y - a.y), [0.08, 0.08, 0.08]);
+        }
+        // Gutters on the long edges and a downpipe at each end.
+        for face in c.faces(poly) {
+            if face.len < 4.0 || c.reach_out(&face) < 0.2 {
+                continue;
+            }
+            face.bx(g, f, Metal, 0.0, roof_y - 0.05, 0.35, Vec3::new(face.len - 0.4, 0.14, 0.16), mul(steel, 1.2));
+            for s in [-1.0f32, 1.0] {
+                face.bx(g, f, Metal, s * (face.len * 0.5 - 0.5), (roof_y - 0.1) * 0.5, 0.35, Vec3::new(0.09, roof_y - 0.1, 0.09), mul(steel, 1.2));
+            }
+        }
+    });
+    // The stalls stand where `night_market` put them: two rows, every 3.4 m.
+    let mut v = lo.y + 3.0;
+    let mut k = 0u64;
+    while v < hi.y - 2.0 {
+        for (ri, u) in rows.iter().enumerate() {
+            let p = Vec2::new(*u, v);
+            let fits = [(-1.6, -1.2), (1.6, 1.2), (1.6, -1.2), (-1.6, 1.2)].iter().all(|(du, dv)| c.inside_local(p + Vec2::new(*du, *dv)));
+            if !fits {
+                continue;
+            }
+            k += 1;
+            // Behind the counter (away from the aisle) and beside it.
+            let back = if ri == 0 { -1.0 } else { 1.0 };
+            let side = if pick(0x5A11, k) < 0.5 { -1.0 } else { 1.0 };
+            let q = Vec2::new(*u + back * 0.25, v + side * 1.65);
+            if c.inside_local(q) {
+                let w = f.to_world(q.x, q.y);
+                let col = [[0.15, 0.3, 0.55], [0.6, 0.15, 0.1], [0.2, 0.45, 0.2], [0.55, 0.5, 0.15]][(pick(0x5A12, k) * 4.0) as usize % 4];
+                crate::props::crate_stack(g, w, 0.04, f.yaw(), 1 + (pick(0x5A13, k) * 3.0) as u32, col, nd_sim::hash::mix(c.seed, k));
+            }
+            if pick(0x5A14, k) < 0.45 {
+                let q = Vec2::new(*u + back * 1.0, v - side * 0.9);
+                if c.inside_local(q) {
+                    let col = [[0.15, 0.25, 0.5], [0.55, 0.12, 0.1], [0.5, 0.5, 0.48]][(pick(0x5A15, k) * 3.0) as usize % 3];
+                    crate::props::gas_bottle(g, f.to_world(q.x, q.y), 0.04, 0.15, mul(col, 1.0 - 0.3 * c.wear));
+                }
+            }
+            g.lod(Lod::Near, |g| {
+                // A price board on a stick at the counter's aisle corner.
+                let pb = Vec2::new(*u - back * 0.75, v + side * 1.0);
+                f.bx(g, Wood, pb.x, 1.45, pb.y, Vec3::new(0.03, 0.5, 0.03), pal.wood);
+                f.bx(g, Matte, pb.x, 1.75, pb.y, Vec3::new(0.04, 0.32, 0.45), [0.05, 0.06, 0.05]);
+                // Rubbish bags at the back of every other stall.
+                if pick(0x5A16, k) < 0.5 {
+                    let rb = Vec2::new(*u + back * 1.2, v + side * 0.5);
+                    if c.inside_local(rb) {
+                        let w = f.to_world(rb.x, rb.y);
+                        g.part(Matte).cylinder(w, 0.28, 0.18, 0.04, 0.6, 7, rgba([0.04, 0.04, 0.045]));
+                    }
+                }
+                // Wet paving where they wash up.
+                f.bx(g, Matte, *u - back * 1.1, 0.043, v, Vec3::new(0.9, 0.004, 1.6), mul(pal.paving, 0.55));
+            });
+        }
+        v += 3.4;
     }
 }
 
@@ -451,11 +560,14 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let dark = mul(pick(rng, &pal.panel), 0.45);
     extrude(g, f, Panel, &body, 0.0, h, dark);
     let front = c.front_face(&body);
-    storefront(g, c, rng, &front, 0.0, fh);
+    super::shopfronts::shop_row(g, c, rng, &front, 0.0, fh);
     // The front is signs from the first floor up: stacked boards of
     // different widths, a screen, and vertical blades on the corners.
     let mut y = fh + 0.6;
     let mut screen = false;
+    // [r41-shops] Each board's place (centre, middle height, width and
+    // height), for its brackets below.
+    let mut boards: Vec<(f32, f32, f32, f32)> = Vec::new();
     while y < h - 1.5 {
         let bh = rng.random_range(1.0f32..2.2).min(h - y - 0.5);
         if !screen && bh > 1.6 && rng.random_bool(0.35) && front.len > 6.0 {
@@ -469,6 +581,7 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // [r23-fix] Boards the sign plan has no business, to-let or ad for
         // are plain neon (since r22-signs they were left bare and the
         // style lost its look).
+        boards.push((t, y + bh * 0.5, w, bh));
         if c.signs.has_board() {
             sign_board(g, c, rng, &front, t, y + bh * 0.5, w, bh);
         } else {
@@ -507,4 +620,32 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     roof_gear(g, c, rng, &body, h, 0.5);
+    // [r41-shops] Behind the signs the front has its storeys' windows (it
+    // was a blank wall between the boards), the boards' steel straps and
+    // the cable runs feeding them (near), and the window bands of the
+    // floors over the shops on a hash, so the stream above is as before.
+    let mut wr = <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(nd_sim::hash::mix(c.seed, 0x4E0F));
+    band_windows(g, c, &mut wr, &front, fh, floors - 1, fh);
+    // [r41-shops] (second pass) Every face's bands with their mullions and
+    // head shadows (mid), the render's grain.
+    for face in c.faces(&body) {
+        if face.len < 3.0 {
+            continue;
+        }
+        super::facade_kit::band_depth(g, c, &face, fh, floors - 1, fh, 1.5, CHARCOAL, None);
+        super::facade_kit::wall_grain(g, c, &face, 0.0, h, mul(pal.concrete.first().copied().unwrap_or(pal.stone), 0.7), super::facade_kit::Grain::Render);
+    }
+    g.lod(Lod::Near, |g| {
+        // Two steel straps behind each board, between it and the wall,
+        // showing a hand's width above and below it.
+        for (t, yc, w, bh) in &boards {
+            for s in [-1.0f32, 1.0] {
+                front.bx(g, f, Metal, t + s * w * 0.35, *yc, 0.055, Vec3::new(0.08, bh + 0.6, 0.08), mul(pal.steel, 0.45));
+            }
+        }
+        for k in 0..3 {
+            let t = -front.len * 0.5 + 0.35 + k as f32 * 0.09;
+            front.bx(g, f, Matte, t, (fh + h) * 0.5, 0.04, Vec3::new(0.035, h - fh, 0.035), DARK);
+        }
+    });
 }

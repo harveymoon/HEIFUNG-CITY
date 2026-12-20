@@ -1327,3 +1327,105 @@ Triangles: `runs/r41-homes/tris_table5.txt` (main, pass 4, pass 5 per band).
   camera (eye 1.7 m, from the street side).
 
 Triangles: `runs/r41-homes/tris_after6.txt`.
+## Shops, downtown and towers [r41-shops]
+
+Round 41 detailing of the shop, office, tower and eat-and-go-out family. The kits, their bands and
+who uses them:
+
+- `buildings/tower_kit.rs`. `curtain_grid(face, y0, floors, fh, module, col)`: the frame of a curtain
+  wall. **Mid** has mullions 14 cm proud every `module` m, a transom at each slab edge and a corner post
+  wrapping each corner. All frames are set 1 cm into the wall, so no face lies in the wall's plane.
+  **Near** has blinds per floor (one tenant: one kind, much the same drop, drawn as tinted glass, not a
+  textured panel), a replacement pane of another tint now and then, and dirt runs. Used by
+  glasscampus `curtain_face` (every glass campus and skyline tower), the slab tower and the podium
+  office.
+- `bmu(poly, y, col)`: the window-cleaning gantry on its roof track (**Mid**: rails, carriage, mast,
+  jib; **Near**: sleepers, hazard stripes). Small roofs get davit posts (**Near**). It is only placed
+  where the whole track fits on the roof. Skyline towers with plant on the roof (not the pool or
+  helipad decks), the slab tower, and podium offices of 8+ floors.
+- `tower_lobby(face, t, w, h, stone, lit)`: base mesh for the stone surround, the double-height glass
+  and the canopy with night downlights; **Mid** for the mullions, transom and revolving door; **Near**
+  for the house number, mat and planters. Used in the skyline `street_podium` when the front is 15 m or
+  more.
+- `shopfronts::bay_dress(face, t, w, h, Bay::{Open, Shut})`: one shop bay's frame. **Mid** has
+  pilasters, the shutter box, a stall riser split round the door, a transom and glazing bars. **Near**
+  has shutter guide rails, the door frame, glass, push bar and threshold, shelf lines and stock, a
+  sticker, and riser dirt (split round the door). `shop_row` replaces `parts::storefront` in this
+  lane's styles (same bay layout). `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
+  a roller box and folding arms.
+- `eatout::vestibule` (diner entry box) and `eatout::dress_block` (the back and sides of a small place).
+  **Mid** has downpipes, coping, the back door, its canopy and night lamp, and the kitchen duct.
+  **Near** has bins, the meter cabinet, a vent, splash dirt and grease stains.
+- Props, `crate::props`, both **Near**: `gas_bottle(w, y, r, color)` and `crate_stack(w, y, yaw, n,
+  color, seed)`. The night market uses them.
+
+Every new pick is a hash of the seed and the place (never the style's rng stream), so a building
+keeps everything else it drew. Triangle counts per kind before and after are in
+Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_before.txt and tris_after.txt (probe
+`--example r41_shops_tris`, 3 seeds x Mid/High tiers).
+
+### Second pass: depth at mid distance [r41-shops]
+
+The second pass gives every kind of the family windows set into the wall, walls that read as a
+material, and a firmer silhouette, all drawn so they show from the mid camera (700 m). New kit:
+
+- `buildings/facade_kit.rs`. Each piece copies the layout of the windows it dresses (no draw from any
+  stream, so a building keeps what it drew).
+  - `opening(face, t, y, w, h, border, lintel)`: one punched window. **Mid** has the head's shadow
+    across the top of the glass, the shadow down one jamb (the same side all over a building), and
+    an optional lintel standing 13 cm proud. **Near** has a rain streak under the sill now and then.
+    [fix pass 3] Openings 0.7 m and up both ways also get real geometry at **Mid** (`inset_frame`,
+    8 triangles): a dark head rail across the top of the glass and a jamb down the shaded side, each
+    a front quad plus the one return the street sees, standing 3 cm out from the glass inside the
+    reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
+    still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
+    of the glass at **Mid** (front and underside, 4 triangles a floor).
+  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
+    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
+    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
+    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
+    changes its spacing, margins or sizes.
+  - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
+    (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
+    `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
+    (mullions and transoms on lofted glass, **Mid**).
+  - `wall_grain(face, y0, y1, wall, Grain::{Render, Panels(w, h), Courses(h), Brick})`. **Mid** has
+    streaks down from the top, patched or odd-toned panels and stones, and soot. **Near** has joints
+    and hairline cracks. Counts are capped per face (8 streaks, 10 patches, 60 courses), so a 400 m
+    wall costs the same as a 20 m one.
+  - `crown` (fascia and cornice with modillions at **Mid**), `courses`, `roof_drains` (scupper,
+    downpipe and shoe at **Mid**), `wall_lamp` (night glow, bracket at **Near**), `fire_exit`,
+    `extract_fan`, `posters` (**Near**).
+- `eatout` shopfront kit: `pilaster`, `ledge`, `riser` and `door_frame` (all **Mid**), and `a_board`
+  (**Near**). Every eatery and venue builds its own front from these plus its signature pieces:
+  - the noodle bar's lattice and menu tags
+  - the pizza place's brick arches and tiled risers
+  - the drive-through's entrance tower
+  - the food hall's piers and steel canopy
+  - fine dining's bronze reveals and sconces
+  - the bubble-tea menu boxes and striped canopy
+  - the pub's baskets and lamps
+  - the karaoke block's slab edges and piers
+  - the bowling alley's 1960s canopy
+  - the gym's aluminum frames
+  - the comedy club's keystone door
+  - the theatre's column bases, capitals and entablature
+  - the music hall's canopy on chains
+  - the multiplex's framed lobby
+- Supertalls (`supertall.rs`). Prism shafts get a mullion every bay line and a spandrel at each floor
+  (every other floor above 200 m) at **Mid** (`glass_grid`). Solid shafts get `wall_grain`, plus
+  `piers` (pilasters and floor ledges standing proud, **Mid**). Lofted towers draw their corner fins
+  at **Mid** (they were **Near**). The podium has its lobby framed, its windows set in, and its stone
+  in courses.
+- The viewer's mid and close cameras frame a whole supertall, which puts them past the **Mid** band,
+  so its new detail shows only from a nearer camera (the sheets' `base` shots).
+- Kinds found in the `choose.rs` check: the arena (concourse glass, shell panels and gate canopies),
+  the capsule hotel (pod hoods), the food market (piers, stone bay heads, coping, clerestory bars), the
+  sky villa (wall coping, pier caps, plinth courses) and the studio block (wing cornice, stage panels
+  and pilasters, back fire stair). The campus quad shares `curtain_block`, so it gets the same frames.
+- Cost control: `band_depth` draws its mullions as lines on the glass with the head's shadow giving the
+  depth (boxes cost 12 triangles a bay a floor: 45k on a twin slab), `crown` spaces its modillions
+  1.1 m apart, and the twin slab's railing posts stand 3 m apart.
+
+Triangles per kind and band for this pass: Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_p2.txt
+(after) against tris_fix.txt (start of the pass) and tris_before.txt (main).

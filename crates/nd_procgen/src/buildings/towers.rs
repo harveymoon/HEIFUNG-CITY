@@ -166,6 +166,34 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let t = d.random_range(-(front.len - w) * 0.4..=(front.len - w) * 0.4);
         hk::podium_billboard(g, c, &mut d, &front, t, fh * 1.55, w, (fh * 0.8).min(2.6));
     }
+    // [r41-shops] Second pass: the openings' depth up the whole shaft, the
+    // wall's grain and streaks, the podium roof's edge and drains, a lift
+    // machine room and a stair hut on the roof (the tower's silhouette).
+    use super::facade_kit as fk;
+    let grain = match wall_s {
+        Panel => fk::Grain::Panels(1.2, fh),
+        Concrete => fk::Grain::Panels(3.6, fh),
+        _ => fk::Grain::Render,
+    };
+    for face in faces.iter().filter(|x| x.len >= 2.5) {
+        fk::flat_openings(g, c, face, y0, shaft, fh, 1.9);
+        fk::wall_grain(g, c, face, y0, y0 + shaft as f32 * fh, wall, grain);
+    }
+    fk::roof_drains(g, c, &tower, y0 + shaft as f32 * fh, mul(pal.steel, 0.55));
+    if form != Form::Low {
+        // 5 cm in from the podium's face (its coping 3 mm inside): where the tower stands on that
+        // face the parapet is inside its wall, not in its plane.
+        g.lod(Lod::Mid, |g| parapet(g, c, &offset_poly(poly, 0.05), podium_h, 1.0, 0.2, Concrete, mul(podium_col, 0.95)));
+    }
+    if let Some(p) = fk::roof_spot(&roof, 1.2).filter(|_| inradius(&roof) > 2.6) {
+        let side = if nd_sim::hash::mix(c.seed, 0x9E7) % 2 == 0 { -1.0 } else { 1.0 };
+        let (lo, hi) = bounds(&roof);
+        let q = Vec2::new(p.x + side * ((hi.x - lo.x) * 0.5 - 1.6).max(0.0), p.y + ((hi.y - lo.y) * 0.5 - 1.6).max(0.0));
+        if nd_sim::zoning::point_in_polygon(q, &roof) && distance_to_boundary(q, &roof) > 1.2 {
+            f.bx(g, wall_s, q.x, top + 1.3, q.y, Vec3::new(2.2, 2.6, 2.2), mul(wall, 0.92));
+            g.lod(Lod::Mid, |g| f.bx(g, Concrete, q.x, top + 2.65, q.y, Vec3::new(2.4, 0.1, 2.4), mul(wall, 0.8)));
+        }
+    }
 }
 
 // ── Shanghai twin slabs ──────────────────────────────────────────────────────
@@ -254,6 +282,10 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 continue;
             }
             band_windows(g, c, rng, &face, 0.0, fl, fh);
+            // [r41-shops] The bands' mullions, the head's shadow, render
+            // spandrels in panels with the rain's streaks.
+            super::facade_kit::band_depth(g, c, &face, 0.0, fl, fh, 1.4, mul(trim, 0.6), Some(mul(wall, 0.97)));
+            super::facade_kit::wall_grain(g, c, &face, 0.0, h, wall, super::facade_kit::Grain::Render);
             // Balcony bands on the long faces, one slab per floor.
             if face.len > 8.0 {
                 let room = c.reach_out(&face).clamp(0.0, 1.1);
@@ -263,6 +295,21 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                         // The railing 2 cm proud of the slab's edge, not in its face.
                         face.decal(g, f, Matte, 0.0, k as f32 * fh + 0.5, room + 0.02, face.len * 0.9, 0.85, mul(pal.steel, 0.5));
                     }
+                    // [r41-shops] A real railing: a handrail and posts
+                    // standing on the slab's edge, the slab's drip edge (mid).
+                    let rail = mul(pal.steel, 0.42);
+                    g.lod(Lod::Mid, |g| {
+                        let posts = ((face.len * 0.9) / 3.0).round().max(1.0) as i32;
+                        for k in 1..fl {
+                            let y = k as f32 * fh;
+                            face.bx(g, f, Metal, 0.0, y + 1.05, room - 0.04, Vec3::new(face.len * 0.9, 0.06, 0.07), rail);
+                            for p in 0..=posts {
+                                let t = -face.len * 0.45 + p as f32 * face.len * 0.9 / posts as f32;
+                                face.bx(g, f, Metal, t, y + 0.6, room - 0.04, Vec3::new(0.05, 0.92, 0.05), rail);
+                            }
+                            face.decal(g, f, Matte, 0.0, y - 0.13, room + 0.004, face.len * 0.9, 0.07, mul(trim, 0.55));
+                        }
+                    });
                 }
             }
             grime(g, c, rng, &face, 0.0, h, 1.2);
@@ -301,7 +348,10 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let fr = c.front_face(slab);
         if fr.len > 4.0 {
             entrance(g, c, rng, &fr, 0.0, 2.6, 3.0);
+            super::facade_kit::wall_lamp(g, c, &fr, -2.3, 2.9);
+            super::facade_kit::wall_lamp(g, c, &fr, 2.3, 2.9);
         }
+        super::facade_kit::roof_drains(g, c, slab, h, mul(trim, 0.5));
     }
     // A glazed link between the slabs, two-thirds up when tall.
     if tops.len() == 2 && form == Form::High {
@@ -341,8 +391,18 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for face in c.faces(&p) {
                 if face.len > 3.0 {
                     band_windows(g, c, rng, &face, y, per, fh);
+                    // [r41-shops] (second pass, the low and mid forms)
+                    // Mullions and head shadows in the bands, the cast
+                    // panels' grain, a coping at each terrace's edge.
+                    super::facade_kit::band_depth(g, c, &face, y, per, fh, 1.5, mul(dark, 0.6), None);
+                    super::facade_kit::wall_grain(g, c, &face, y, y + h, mul(dark, 1.0 + 0.08 * t as f32), super::facade_kit::Grain::Panels(3.0, fh));
                 }
             }
+            g.lod(Lod::Mid, |g| {
+                for face in c.faces(&p) {
+                    face.bx(g, f, Concrete, 0.0, y + h + 0.35, -0.12, Vec3::new(face.len, 0.7, 0.3), mul(dark, 1.15));
+                }
+            });
             glow_outline(g, c, &offset_poly(&p, -0.05), y + h - 0.3, 0.18, accent);
             y += h;
             let next = offset_poly(&p, step);
@@ -360,6 +420,17 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).frustum(&MeshData::ngon(cw, r + 0.05, 14, 0.0, yy), &MeshData::ngon(cw, r + 0.05, 14, 0.0, yy + 0.3), rgba(mul(c.style.window_color(k), 0.9)));
         }
         g.part(Panel).frustum(&MeshData::ngon(cw, r + 0.6, 14, 0.0, y + dh), &MeshData::ngon(cw, r * 0.8, 14, 0.0, y + dh + 1.0), rgba(mul(pal.steel, 0.6)));
+        // The drum's ribs between its light rings (mid), the risers up the
+        // back to the plant on the first terrace, a mast on the drum.
+        g.lod(Lod::Mid, |g| {
+            let c0 = poly_center(&p);
+            for k in 0..14 {
+                let a = (k as f32 + 0.5) / 14.0 * std::f32::consts::TAU;
+                let q = c0 + Vec2::new(a.cos(), a.sin()) * (r + 0.12);
+                f.bx(g, Concrete, q.x, y + dh * 0.5, q.y, Vec3::new(0.3, dh, 0.3), mul(dark, 1.3));
+            }
+        });
+        mega_risers(g, c, poly, per as f32 * fh, &[(poly_center(&p), y + dh + 1.0)]);
         let front = c.front_face(poly);
         entrance(g, c, rng, &front, 0.0, 4.0, fh * 1.2);
         led_screen(g, c, rng, &front, front.len * 0.25, fh * 2.0, (front.len * 0.3).min(8.0), 3.0);
@@ -460,6 +531,49 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     entrance(g, c, rng, &front, 0.0, 5.0, fh * 1.4);
     led_screen(g, c, rng, &front, -front.len * 0.3, base_h * 0.6, (front.len * 0.3).min(10.0), base_h * 0.4);
     bollards(g, c, &front, 6, 1.6);
+    // [r41-shops] The base as cast: the bands' mullions and shadows, the
+    // concrete in panels with their joints and streaks, risers of service
+    // pipes up its back, its roof drained; the cells' towers' tops carry
+    // masts and aircraft lights (mid).
+    use super::facade_kit as fk;
+    for face in c.faces(poly).iter().filter(|x| x.len > 3.0) {
+        fk::band_depth(g, c, face, 0.0, base_floors, fh, 1.6, mul(dark, 0.6), Some(mul(dark, 1.06)));
+        fk::wall_grain(g, c, face, 0.0, base_h, dark, fk::Grain::Panels(3.0, fh));
+    }
+    fk::roof_drains(g, c, poly, base_h, mul(pal.steel, 0.5));
+    mega_risers(g, c, poly, base_h, &tops);
+}
+
+/// [r41-shops] Service risers: a bundle of three pipes on brackets up the
+/// back of the megastructure's base and on up the nearest tower, a cowl at
+/// the top; a mast with a red light on each tower top (mid).
+fn mega_risers(g: &mut Geometry, c: &Ctx, poly: &[Vec2], base_h: f32, tops: &[(Vec2, f32)]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let pipe = mul(pal.steel, 0.5 + 0.2 * (1.0 - c.wear));
+    let Some(back) = c.faces(poly).into_iter().filter(|x| !x.is_front && x.len > 6.0 && c.reach_out(x) > 0.8).max_by(|a, b| a.len.total_cmp(&b.len)) else { return };
+    g.lod(Lod::Mid, |g| {
+        for k in 0..3 {
+            let t = back.len * 0.2 + k as f32 * 0.45;
+            let p = back.at(t, 0.35);
+            let w = f.to_world(p.x, p.y);
+            g.part(Metal).cylinder(w, 0.16, 0.16, 0.0, base_h + 1.2, 8, rgba(mul(pipe, 1.0 - 0.1 * k as f32)));
+        }
+        let n = (base_h / 3.0).floor() as i32;
+        for k in 1..=n {
+            back.bx(g, f, Metal, back.len * 0.2 + 0.45, k as f32 * 3.0 - 0.5, 0.3, Vec3::new(1.4, 0.12, 0.6), mul(pipe, 0.8));
+        }
+        let cowl = back.at(back.len * 0.2 + 0.45, 0.35);
+        let w = f.to_world(cowl.x, cowl.y);
+        g.part(Metal).cylinder_capped(w, 0.55, 0.4, base_h + 1.2, base_h + 1.8, 8, false, true, rgba(pipe));
+        for (p, h) in tops {
+            let w = f.to_world(p.x, p.y);
+            g.part(Metal).cylinder(w, 0.12, 0.06, *h + 2.0, *h + 9.0, 6, rgba(mul(pal.steel, 0.7)));
+        }
+    });
+    for (p, h) in tops {
+        aviation_light(g, pal, f.at2(*p, *h + 9.1), 0.35);
+    }
 }
 
 // ── Ghost-in-the-Shell glass terraces ────────────────────────────────────────
@@ -510,6 +624,12 @@ pub fn glass_terraces(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         extrude(g, f, Glass, &block, y + 0.4, y + h, glass);
         curtain_lights(g, c, rng, &block, y + 0.4, fl, fh);
+        // [r41-shops] Each glass box framed: mullions, slab edges, posts.
+        for face in c.faces(&block) {
+            super::tower_kit::curtain_grid(g, c, &face, y + 0.4, fl, (h - 0.4) / fl as f32, 1.5, mul(white, 0.85));
+        }
+        // A glass balustrade on posts round the terrace the box leaves.
+        terrace_rail(g, c, &plate, &block, y + 0.4, mul(white, 0.8));
         // Thin vertical mullions in white on the long faces.
         for face in c.faces(&block) {
             if face.len > 6.0 && rng.random_bool(0.5) {
@@ -548,6 +668,35 @@ pub fn glass_terraces(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.2), 3.2, pal.lamp);
     }
+    // [r41-shops] Plant on the top terrace behind a louvred screen.
+    if let Some(p) = super::facade_kit::roof_spot(&prev, 2.0) {
+        let pc = poly_center(&prev);
+        let q = p.lerp(pc, 0.0) + Vec2::new(0.0, (inradius(&prev) - 2.4).max(0.0));
+        if nd_sim::zoning::point_in_polygon(q, &prev) && distance_to_boundary(q, &prev) > 1.4 && q.distance(pc) > 2.0 {
+            g.lod(Lod::Mid, |g| louvres(g, f, q, y + 0.4, 3.0, 1.8, 1.6, 0.0, mul(white, 0.75)));
+        }
+    }
+}
+
+/// [r41-shops] A glass balustrade round the part of a terrace `plate`
+/// (at `y`) that the box `block` on it leaves open: glass on posts with a
+/// handrail, set back 15 cm from the plate's edge (mid).
+fn terrace_rail(g: &mut Geometry, c: &Ctx, plate: &[Vec2], block: &[Vec2], y: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    g.lod(Lod::Mid, |g| {
+        for face in c.faces(plate) {
+            if face.len < 2.0 || distance_to_boundary(face.mid(), block) < 1.0 || nd_sim::zoning::point_in_polygon(face.at(0.0, -0.3), block) {
+                continue;
+            }
+            face.decal(g, f, Glass, 0.0, y + 0.55, -0.08, face.len - 0.3, 1.0, mul(c.palette.glass_dark, 1.4));
+            face.bx(g, f, Metal, 0.0, y + 1.08, -0.08, Vec3::new(face.len - 0.3, 0.06, 0.05), col);
+            let n = (face.len / 1.6).floor().max(1.0) as i32;
+            for k in 0..=n {
+                let t = -face.len * 0.5 + 0.15 + k as f32 * (face.len - 0.3) / n as f32;
+                face.bx(g, f, Metal, t, y + 0.55, -0.08, Vec3::new(0.05, 1.1, 0.05), col);
+            }
+        }
+    });
 }
 
 // ── glass castle ─────────────────────────────────────────────────────────────
@@ -625,6 +774,13 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         loft(g, f, Glass, &base, &mid_poly, 0.0, h * 0.55, glass);
         loft(g, f, Glass, &mid_poly, &fit_inside(c, &scale_poly(&mid_poly, 0.95)), h * 0.55, h, mul(glass, 1.08));
         let body_top = fit_inside(c, &scale_poly(&mid_poly, 0.95));
+        // [r41-shops] The crystals' frames: mullions up every facet and a
+        // transom every other floor, on the tilted glass (mid).
+        let frame = if i % 2 == 0 { [0.72, 0.74, 0.76] } else { [0.2, 0.22, 0.25] };
+        let fl_lo = ((h * 0.55) / (fh * 2.0)).round().max(1.0) as i32;
+        let fl_hi = ((h * 0.45) / (fh * 2.0)).round().max(1.0) as i32;
+        super::facade_kit::loft_grid(g, c, &base, &mid_poly, 0.0, h * 0.55, fl_lo, 1.8, frame);
+        super::facade_kit::loft_grid(g, c, &mid_poly, &body_top, h * 0.55, h * 0.45, fl_hi, 1.8, frame);
         // Lit floor seams.
         let floors = (h / fh) as i32;
         for k in (1..floors).step_by(if form == Form::High { 2 } else { 1 }) {
