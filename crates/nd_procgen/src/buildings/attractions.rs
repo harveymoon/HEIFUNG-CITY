@@ -681,6 +681,25 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).tube(arc(t, a0), arc(t, a1), 0.12, 4, rgba(SILVER));
         }
     }
+    // [r41-civic] The vault's ends glazed, with steel mullions (mid): the
+    // walls stopped at the springing and the sky showed under the end ribs.
+    // (No draw from `rng` here: it would change everything drawn after.)
+    let end_glass = rgba(pal.glass.first().copied().unwrap_or(pal.glass_dark));
+    for (t, s) in [(0.0f32, -1.0f32), (1.0, 1.0)] {
+        let out = f.dir3(along * s);
+        let base = w3(c, mid + along * (t - 0.5) * len, h);
+        for j in 0..steps {
+            let (a0, a1) = (j as f32 / steps as f32 * PI, (j + 1) as f32 / steps as f32 * PI);
+            g.part(Glass).tri_facing(base, arc(t, a0), arc(t, a1), out, end_glass);
+        }
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for x in [-0.3f32, 0.0, 0.3] {
+                let top = span * 0.42 * (1.0 - 4.0 * x * x).max(0.0).sqrt();
+                let p = mid + along * ((t - 0.5) * len + s * 0.08) + across * (x * span);
+                g.part(Metal).tube(w3(c, p, h), w3(c, p, h + top - 0.1), 0.07, 4, rgba(SILVER));
+            }
+        });
+    }
     // Lit spine along the crown of the vault.
     g.part(Glow).tube(arc(0.0, FRAC_PI_2) + Vec3::Y * 0.15, arc(1.0, FRAC_PI_2) + Vec3::Y * 0.15, 0.1, 4, rgba(NEON_CYAN));
     let front = c.front_face(&hall);

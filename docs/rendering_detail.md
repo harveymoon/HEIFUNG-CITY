@@ -1345,3 +1345,8 @@ dark; never a window light). No new library prop.
   stopped at the eaves and the sky showed between them and the roof (up to
   5 m at the crown, a gap since the kind was drawn); each end now rises to
   the roof in panels with a glazed lunette.
+- The science museum's glass vault is glazed at both ends with steel
+  mullions (mid): the hall's walls stopped at the springing and the sky
+  showed under the end ribs. The end glass takes the palette's first glass
+  rather than a draw from the kind's random stream, which would have changed
+  everything drawn after it.
