@@ -390,7 +390,32 @@ pub fn freight_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Fence, gate, floodlights, weighbridge.
     let gate = c.front_face(&yard);
-    fence_lot(g, c, &yard, 2.4, true);
+    // [r41-rail] (third pass) Open where its sidings pass (the loading
+    // track runs on past the lot's ends, through the fence's corner on
+    // dc2's Yard 21): no fence within 2.6 m of a siding's middle.
+    let tracks: Vec<Vec<Vec2>> = (1..=sidings).map(|k| link.yard_siding(k, &lot_world).iter().map(|p| f.to_local(*p)).collect()).collect();
+    let on_track = |p: Vec2| tracks.iter().any(|t| t.windows(2).any(|w| nd_sim::geom::project_on_segment(p, w[0], w[1]).1.distance(p) < 2.6));
+    let gate_face = c.front_face_index(&yard);
+    for i in 0..yard.len() {
+        let (a, b) = (yard[i], yard[(i + 1) % yard.len()]);
+        if gate_face == Some(i) {
+            gate(g, c, a, b, 2.4);
+            continue;
+        }
+        let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
+        let mut run: Option<Vec2> = None;
+        for k in 0..=steps {
+            let p = a.lerp(b, k as f32 / steps as f32);
+            match (run, on_track(p) || k == steps) {
+                (Some(r), true) => {
+                    fence(g, c, r, if on_track(p) { a.lerp(b, (k.max(1) - 1) as f32 / steps as f32) } else { p }, 2.4, true);
+                    run = None;
+                }
+                (None, false) => run = Some(p),
+                _ => {}
+            }
+        }
+    }
     barrier(g, c, &gate, gate.len * 0.2, -1.0, 3.5);
     for p in [gate.at(-gate.len * 0.4, -1.5), Vec2::new(lo.x + 2.0, hi.y - 2.0), Vec2::new(hi.x - 2.0, hi.y - 2.0)] {
         if c.inside_local(p) {

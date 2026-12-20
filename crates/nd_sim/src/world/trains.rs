@@ -498,7 +498,14 @@ impl World {
         let leaves = self.roads.rail_leaf_nodes();
         let entry = leaves.iter().copied().min_by(|a, b| x(self.roads.node(*a).pos).total_cmp(&x(self.roads.node(*b).pos)))?;
         let exit = leaves.iter().copied().max_by(|a, b| x(self.roads.node(*a).pos).total_cmp(&x(self.roads.node(*b).pos))).unwrap_or(entry);
-        let mut order: Vec<(BuildingId, SegmentId, Vec2)> = facilities.iter().filter_map(|&f| self.buildings.get(f)?.rail.as_ref().map(|l| (f, l.segment, l.centre()))).filter(|(_, s, _)| self.roads.try_segment(*s).is_some_and(|s| s.alive && s.is_rail())).collect();
+        // [r41-rail] (third pass) Calls on a single-track branch only for
+        // trains from the west end (`on_single_branch`).
+        let mut order: Vec<(BuildingId, SegmentId, Vec2)> = facilities
+            .iter()
+            .filter_map(|&f| self.buildings.get(f)?.rail.as_ref().map(|l| (f, l.segment, l.centre())))
+            .filter(|(_, s, _)| self.roads.try_segment(*s).is_some_and(|s| s.alive && s.is_rail()))
+            .filter(|(_, s, _)| !westbound || !self.on_single_branch(*s))
+            .collect();
         order.sort_by(|a, b| x(a.2).total_cmp(&x(b.2)));
         // Points the train drives through: node positions, plus the platform
         // of the last call, where a train on a dead-end spur turns round
@@ -580,6 +587,19 @@ impl World {
     /// its own line (trains each way pass there; it is no branch).
     pub(super) fn on_main_line(&self, p: Vec2) -> bool {
         self.on_trunk(p) || self.roads.nearest_rail(p).is_some_and(|(sid, _, q)| q.distance(p) < 1.0 && self.roads.segment(sid).tracks() == 2)
+    }
+
+    /// [r41-rail] (third pass) Whether rail piece `sid` is single track off
+    /// the main line (a single-track branch or spur: one train in it at a
+    /// time). Its stations and yards are served from the west end only, as
+    /// they were before double track: with each departure running both ways
+    /// a single spur with a halt or a yard got twice the trains it can take
+    /// (a visit there is 40 to 45 minutes with its reversals) and trains
+    /// stood over an hour at its switch. A busy branch is laid double (the
+    /// Road tool's default) to be served both ways.
+    pub(super) fn on_single_branch(&self, sid: SegmentId) -> bool {
+        let Some(s) = self.roads.try_segment(sid) else { return false };
+        s.tracks() == 1 && !self.on_trunk((self.roads.node(s.a).pos + self.roads.node(s.b).pos) * 0.5)
     }
 
     /// [r41-rail] (second pass) The single-track stretches of the main

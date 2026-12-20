@@ -162,7 +162,14 @@ fn an_old_saves_single_main_line_is_doubled_in_place_on_load() {
 #[test]
 fn westbound_freight_crosses_over_to_a_spur_yard_and_back() {
     for east in [true, false] {
+        // [r41-rail] (third pass) A single-track spur's yard is served from
+        // the west end only (`World::on_single_branch`): no westbound
+        // freight train is sent to it. A double spur takes them.
         let (mut w, yard) = spur_yard_town(east);
+        w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 200.0, price: 10.0 }, since: 0 });
+        assert!(!w.spawn_train_way(TrainKind::Freight, &[yard], true), "east {east}: no westbound freight train into a single spur");
+        assert!(w.spawn_train_way(TrainKind::Freight, &[yard], false), "east {east}: an eastbound one");
+        let (mut w, yard) = spur_yard_town_tracks(east, 2);
         let station = trunk_station(&mut w);
         let mut freight = Vec::new();
         let mut called = false;
@@ -871,5 +878,49 @@ fn no_held_train_stands_over_a_level_crossing_by_a_yards_way_in() {
         }
         assert!(spawned >= 2 && held_any, "west {west}: {spawned} freight trains, one held behind another");
         assert!(over.is_empty(), "west {west}: held trains over the crossing: {:?}\n{}", &over[..over.len().min(8)], dump_trains(&w));
+    }
+}
+
+/// [r41-rail] (third pass) An island station with a street crossing the
+/// line just past its platform's end: the bent near track eases back
+/// before the street, so trains cross the level crossing on the track in
+/// its place, where the crossing's rails and walk band are drawn. (The
+/// ease ran up to 40 m past the platform's end, through the crossing, up
+/// to 4.6 m off the line's center.)
+#[test]
+fn an_island_station_next_to_a_level_crossing_eases_its_track_before_the_street() {
+    let (mut w, a, _) = trunk_town();
+    let lot = w.buildings[a].lot;
+    let mut across = w.lots[lot].clone();
+    let shift = Vec2::new(0.0, -2.0 * (w.lots[lot].center.y - TRUNK_Y));
+    for p in across.polygon.iter_mut().chain(across.corners.iter_mut()) {
+        *p += shift;
+    }
+    across.center += shift;
+    across.building = None;
+    w.lots.insert(across);
+    w.refresh_rail_links();
+    assert!(w.buildings[a].rail.as_ref().unwrap().island(), "an island station to start with");
+    // A street across the line 8 m past the end of the station's lot.
+    let x = w.lots[lot].polygon.iter().map(|p| p.x).fold(f32::MIN, f32::max) + 8.0;
+    w.add_road(&[Vec2::new(x, TRUNK_Y - 150.0), Vec2::new(x, TRUNK_Y + 100.0)], 1, 1);
+    tick(&mut w, 2);
+    w.refresh_rail_links();
+    let x = w.level_crossings.list.iter().map(|c| c.pos.x).find(|cx| (cx - x).abs() < 4.0).unwrap_or_else(|| panic!("a level crossing at x {x:.0}: {:?}", w.level_crossings.list.iter().map(|c| c.pos).collect::<Vec<_>>()));
+    let l = w.buildings[a].rail.clone().unwrap();
+    for west in [false, true] {
+        w.rail.trains.clear();
+        assert!(w.spawn_train_way(TrainKind::Passenger, &[a], west));
+        let t = w.rail.trains.values().next().unwrap();
+        let mut worst = 0.0f32;
+        let mut s = 0.0;
+        while s < t.total() {
+            let p = rail::point_along(&t.poly, s).0;
+            if (p.x - x).abs() < 6.0 + crate::roads::RAIL_HALF_WIDTH {
+                worst = worst.max(((p.y - TRUNK_Y).abs() - rail::TRACK_OFFSET).abs());
+            }
+            s += 0.5;
+        }
+        assert!(worst < 0.05, "west {west}: the train crosses the street {worst:.2} m off its track (island {}, ease {:?})", l.island(), l.island_ease);
     }
 }

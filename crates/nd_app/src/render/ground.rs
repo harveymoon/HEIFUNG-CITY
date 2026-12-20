@@ -119,6 +119,24 @@ impl Corridors {
                 }
             }
         }
+        // [r41-rail] (third pass) And the near track where it is bent out
+        // round an island platform (`RoadNetwork::rail_bends`), up to 2.6 m
+        // past the line's corridor: a tree stood on its ballast by dc2's
+        // Clinic Station.
+        let half = nd_sim::roads::RAIL_HALF_WIDTH * 0.6 + nd_sim::vegetation::ROAD_MARGIN + extra;
+        for bend in &roads.rail_bends {
+            let track: Vec<SVec2> = bend.line.iter().map(|&p| p + bend.side * (nd_sim::rail::TRACK_OFFSET + nd_sim::rail::bend_shift(std::slice::from_ref(bend), p, bend.side))).collect();
+            for w in track.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (c0, r0) = me.cell_of(a.min(b) - SVec2::splat(half));
+                let (c1, r1) = me.cell_of(a.max(b) + SVec2::splat(half));
+                for r in r0.max(0)..=r1.min(cols - 1) {
+                    for c in c0.max(0)..=c1.min(cols - 1) {
+                        me.bins[(r * cols + c) as usize].push((a, b, half));
+                    }
+                }
+            }
+        }
         me
     }
 

@@ -583,6 +583,23 @@ fn yard_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], p0: Vec2
     [s0, s1]
 }
 
+/// [r41-rail] (third pass) Whether a street or path (no rail, none in a
+/// tunnel; none on a bridge unless `bridges`) comes within `reach` of `p`
+/// past its own half width: a way crossing or joining the track at grade
+/// there. One check for a platform's room, a far platform's and an island
+/// station's bent track.
+fn way_near(roads: &RoadNetwork, p: Vec2, reach: f32, bridges: bool) -> bool {
+    let pad = Vec2::splat(reach + 16.0);
+    roads.segments_in_box(p - pad, p + pad).any(|sid| {
+        let s = roads.segment(sid);
+        if !s.alive || s.is_rail() || s.tunnel || (s.bridge && !bridges) {
+            return false;
+        }
+        let (p0, p1) = roads.segment_points(sid);
+        project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + reach
+    })
+}
+
 /// [r41-rail] (fix pass) The shortest ease an island station's bent track
 /// takes back to its place past the platform's end.
 pub const ISLAND_EASE_MIN: f32 = 12.0;
@@ -594,7 +611,9 @@ pub const ISLAND_EASE_MIN: f32 = 12.0;
 /// whose ease keeps the bent track's outer rail off the lots there
 /// (`others`), as `station_room` keeps the platform off them; 0 (no
 /// island) where even [`ISLAND_EASE_MIN`] does not fit. Along the line as
-/// laid (`line_walk`).
+/// laid (`line_walk`). [r41-rail] (third pass) Nor over a street or path
+/// crossing the line (a level crossing's rails and walk band are drawn for
+/// the track in its place): the ease ends short of it.
 fn island_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, out: Vec2, half: f32) -> [f32; 2] {
     let edge = super::TRACK_OFFSET + RAIL_HALF_WIDTH * 0.6;
     [-1.0f32, 1.0].map(|way| {
@@ -612,7 +631,8 @@ fn island_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, out:
                 let side = if side.dot(out) >= 0.0 { side } else { -side };
                 let shift = ISLAND_SHIFT * (1.0 - crate::geom::smoothstep(0.0, e, s));
                 let p = w[1] + side * (edge + shift);
-                !others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o))
+                let bent = w[1] + side * (super::TRACK_OFFSET + shift);
+                !others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) && (shift < 0.05 || !way_near(roads, bent, RAIL_HALF_WIDTH + 0.8, false))
             })
         };
         let longest = crate::geom::path_length(&line).min(super::TRACK_BLEND);
@@ -642,15 +662,7 @@ fn far_room(roads: &RoadNetwork, others: &[&[Vec2]], mid: Vec2, d: Vec2, away: V
             if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
                 return false;
             }
-            let pad = Vec2::splat(16.0);
-            !roads.segments_in_box(p - pad, p + pad).any(|sid| {
-                let s = roads.segment(sid);
-                if !s.alive || s.is_rail() || s.tunnel {
-                    return false;
-                }
-                let (p0, p1) = roads.segment_points(sid);
-                project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + 1.0
-            })
+            !way_near(roads, p, 1.0, true)
         })
     })
 }
@@ -675,15 +687,7 @@ fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Ve
         if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
             return true;
         }
-        let pad = Vec2::splat(reach + 12.0);
-        roads.segments_in_box(p - pad, p + pad).any(|sid| {
-            let s = roads.segment(sid);
-            if !s.alive || s.is_rail() || s.bridge || s.tunnel {
-                return false;
-            }
-            let (p0, p1) = roads.segment_points(sid);
-            project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + reach
-        })
+        way_near(roads, p, reach, false)
     };
     const STEP: f32 = 1.0;
     let mut lo = plo;

@@ -417,23 +417,15 @@ fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
     }
 }
 
-/// [r41-rail] (second pass) As it was before double track: a single-track
-/// spur and its 60-minute limit. Ignored for now: on main only eastbound
-/// trains ran; with the timetable's trains both ways the single spur (one
-/// train in it at a time, a visit to the halt or the yard 40 to 45 minutes
-/// with its reversals) has more trains than it can take, and a train waits
-/// two visits at the switch. No deadlock: the queue moves. [r41-rail] (fix
-/// pass) Tried and taken out: freight trains loading on the yard's loading
-/// track off the spur's track (the spur free meanwhile), and the trains
-/// done loading there queuing with those at the switch; the waits moved
-/// from train to train but stayed over an hour. Needs a passing place on
-/// the spur, or fewer trains sent into a busy spur (todo.md, r41-rail).
+/// [r41-rail] (third pass) A single-track spur keeps its 60-minute limit
+/// with trains both ways on the main line: its halt and yard are served
+/// from the west end only (`World::on_single_branch`). (Served both ways a
+/// passenger train stood 60 minutes at its switch by minute 295.)
 /// [r23-trains] A soak of the spur town: freight trains to the dead-end
 /// yard and passenger trains through on the trunk for two game days. No
 /// train stands for an hour away from a stop (a deadlock), none runs
 /// through itself or into another train, and trains keep coming and going.
 #[test]
-#[ignore = "single spur with trains both ways queues over an hour at its switch; needs a passing place on the spur (todo.md, r41-rail)"]
 fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
     for east in [true, false] {
         let (mut w, yard) = spur_yard_town(east);
@@ -553,13 +545,14 @@ fn trains_on_a_double_spur_town_never_stand_75_minutes_away_from_a_stop() {
                     *stood.entry(id).or_insert(0) += 1;
                     let n = stood[&id];
                     // [r41-rail] The timetable's trains come both ways now,
-                    // to the spur's halt too. A freight train's visit to the
-                    // dead-end yard holds the spur for its way about an hour
-                    // (4 traffic seconds a tick: in, the call, the reversals
-                    // and the junction claims), so a train the same way that
-                    // comes just after it waits that long: 61 min at most
-                    // here (todo: passing loops). It was 91 min on the
-                    // single spur.
+                    // to the spur's halt too (it is double: each way has its
+                    // own track). Trains the same way still take turns in
+                    // the dead end: a freight train's visit to the yard (in,
+                    // the call, the reversals and the junction claims) holds
+                    // the spur for its way about an hour, so a train the same
+                    // way just after it waits that long: 61 min at most here
+                    // (third pass: still 61 at 60 min, so 75 is kept; see
+                    // todo.md, r41-rail). The single spur keeps its hour.
                     assert!(n <= 75, "east {east}: {:?} train {id:?} stood 75 min away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains:\n{}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), format!("{}\nstood (minutes): {stood:?}\n{}", dump_trains(&w), log.iter().cloned().collect::<Vec<_>>().join("\n")));
                 } else {
                     stood.remove(&id);

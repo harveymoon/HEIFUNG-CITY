@@ -1145,7 +1145,9 @@ fn bulldozing_the_track_under_a_station_disconnects_it_without_panicking() {
     use crate::rail::RailFacility;
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 200_000.0;
-    let branch = w.add_rail(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)]);
+    // [r41-rail] (third pass) Double, as the Road tool lays it: a single
+    // branch is served from the west end only (`World::on_single_branch`).
+    let branch = w.add_rail_tracks(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)], 2);
     w.add_road(&[Vec2::new(-100.0, 0.0), Vec2::new(1000.0, 0.0)], 1, 1);
     w.add_zone(vec![Vec2::new(150.0, 10.0), Vec2::new(330.0, 10.0), Vec2::new(330.0, 90.0), Vec2::new(150.0, 90.0)], LandUse::Residential);
     let station = w.place_rail_facility(RailFacility::Station, Vec2::new(240.0, -45.0)).expect("station");
@@ -1199,7 +1201,9 @@ pub(super) fn rail_city() -> (World, GestureId, BuildingId, BuildingId, Building
     use crate::rail::RailFacility;
     let mut w = World::new(WorldConfig::test_town());
     w.economy.treasury = 200_000.0;
-    let branch = w.add_rail(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)]);
+    // [r41-rail] (third pass) Double, as the Road tool lays it: a single
+    // branch is served from the west end only (`World::on_single_branch`).
+    let branch = w.add_rail_tracks(&[Vec2::new(-200.0, TRUNK_Y), Vec2::new(-100.0, -400.0), Vec2::new(-40.0, -300.0), Vec2::new(0.0, -200.0), Vec2::new(0.0, -60.0), Vec2::new(900.0, -60.0)], 2);
     w.add_road(&[Vec2::new(-100.0, 0.0), Vec2::new(1000.0, 0.0)], 1, 1);
     w.add_zone(vec![Vec2::new(150.0, 10.0), Vec2::new(330.0, 10.0), Vec2::new(330.0, 90.0), Vec2::new(150.0, 90.0)], LandUse::Residential);
     w.add_zone(vec![Vec2::new(650.0, 10.0), Vec2::new(830.0, 10.0), Vec2::new(830.0, 90.0), Vec2::new(650.0, 90.0)], LandUse::Commercial);
