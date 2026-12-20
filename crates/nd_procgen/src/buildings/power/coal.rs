@@ -30,16 +30,16 @@ pub struct CoalVent {
 /// the mesh and the renderer's plumes agree.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CoalLayout {
-    /// Boiler houses: centre, half size, height.
+    /// Boiler houses: center, half size, height.
     pub boilers: Vec<(Vec2, Vec2, f32)>,
     /// Smokestacks: base, radius at the foot, height; the boiler it serves.
     pub stacks: Vec<(Vec2, f32, f32, Option<usize>)>,
-    /// Ash filters (precipitators) beside the boilers: centre, half size, height.
+    /// Ash filters (precipitators) beside the boilers: center, half size, height.
     pub filters: Vec<(Vec2, Vec2, f32)>,
     pub turbine: Option<(Vec2, Vec2, f32)>,
     /// Cooling towers: base, radius at the foot, height.
     pub towers: Vec<(Vec2, f32, f32)>,
-    /// Coal heaps: centre, half size, height.
+    /// Coal heaps: center, half size, height.
     pub heaps: Vec<(Vec2, Vec2, f32)>,
     pub transformer: Option<Vec2>,
 }
@@ -257,6 +257,25 @@ pub(super) fn boiler_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec
             face.decal(g, f, Glow, 0.0, 4.2, 0.28, face.len * 0.7, 0.5, mul(EMBER, 0.45));
         }
         grime(g, c, rng, &face, 0.0, bh, 3.0);
+        // [r41-industry] Walkway galleries around the boiler every 8 m, with
+        // a hand rail and the open grating seen from below.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            let mut y = 11.0;
+            while y < bh - 4.0 {
+                let (a, b) = (face.at(-face.len * 0.5 + 0.6, 0.9), face.at(face.len * 0.5 - 0.6, 0.9));
+                if c.inside_local(a) && c.inside_local(b) {
+                    g.part(Metal).slab(f.at(a.x, y, a.y), f.at(b.x, y, b.y), 1.2, 0.1, rgba(mul(BLACK_STEEL, 1.3)));
+                    let (ra, rb) = (face.at(-face.len * 0.5 + 0.6, 1.45), face.at(face.len * 0.5 - 0.6, 1.45));
+                    g.part(Metal).beam(f.at(ra.x, y + 1.05, ra.y), f.at(rb.x, y + 1.05, rb.y), 0.05, rgba(crate::buildings::parts::SAFETY_YELLOW));
+                    let posts = (face.len / 2.5) as i32;
+                    for k in 0..=posts {
+                        let q = face.at(-face.len * 0.5 + 0.6 + (face.len - 1.2) * k as f32 / posts.max(1) as f32, 1.45);
+                        g.part(Metal).beam(f.at(q.x, y, q.y), f.at(q.x, y + 1.05, q.y), 0.045, rgba(crate::buildings::parts::SAFETY_YELLOW));
+                    }
+                }
+                y += 8.0;
+            }
+        });
         // Cross bracing up the side walls.
         if face.out.y.abs() < 0.5 {
             let panels = ((bh / 9.0).floor() as i32).max(1);
@@ -306,7 +325,7 @@ pub fn coal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     transformer_yard(g, c, &lay);
     let front = c.front_face(&yard);
     fence_lot(g, c, &yard, 2.6, true);
-    // Sodium floodlights round the yard.
+    // Sodium floodlights around the yard.
     let (lo, hi) = bounds(&c.lot_poly);
     for p in [front.at(-front.len * 0.4, -1.5), front.at(front.len * 0.4, -1.5), Vec2::new(lo.x + 3.0, hi.y - 3.0), Vec2::new(hi.x - 3.0, hi.y - 3.0)] {
         floodlight(g, c, p, 11.0);
@@ -388,7 +407,31 @@ fn turbine_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lay: &CoalLayout)
             if face.len > 6.0 {
                 face.decal(g, f, Glow, 0.0, th * 0.62, 0.06, face.len * 0.8, 0.5, mul(EMBER, 0.3));
                 grime(g, c, rng, &face, 0.0, th, 2.0);
+                // [r41-industry] The strip window's frame set into the wall
+                // (Mid).
+                ribbon_frame(g, c, &face, th * 0.62, face.len * 0.8, 0.5, mul(BLACK_STEEL, 1.3));
             }
+        }
+        // [r41-industry] Cast panels, a shade apart, with their joints
+        // (base / Mid); the monitor's sheeting and its glazing frame.
+        dress_block(g, c, &hall, 0.0, th - 0.8, (th / 3.0).max(4.0), WallMat::Concrete, mul(SOOT_CONCRETE, 1.1), 0xC0A1);
+        for (i, face) in c.faces(&monitor).iter().enumerate() {
+            if face.len > 4.0 {
+                cladding(g, c, face, th, th + 1.8, Metal, mul(BLACK_STEEL, 0.9), 0xC0A8 + i as u64);
+                ribbon_frame(g, c, face, th + 0.9, face.len * 0.9, 0.7, mul(BLACK_STEEL, 0.6));
+            }
+        }
+        // [r41-industry] The hall's ground floor: the big door the turbine
+        // rotors come through, crew doors, soot runs from the cornice.
+        for (i, face) in c.faces(&hall).iter().enumerate() {
+            if face.len < 8.0 {
+                continue;
+            }
+            streaks(g, c, face, th - 0.5, (face.len / 4.0) as i32 + 2, Concrete, SOOT_CONCRETE, false, 211 + i as u64);
+            if face.is_front {
+                dock_door(g, c, face, -face.len * 0.25, 6.0, (th * 0.5).min(8.0), mul(BLACK_STEEL, 1.4), Dock::DRIVE_IN, 215);
+            }
+            service_door(g, c, face, face.len * 0.3, mul(BLACK_STEEL, 1.2), 216 + i as u64);
         }
         // Pipe racks from the hall back to each boiler.
         for &(b, bh_half, _) in &lay.boilers {
@@ -418,6 +461,27 @@ fn conveyors(g: &mut Geometry, c: &Ctx, lay: &CoalLayout) {
         let a = f.at(foot.x, 3.0, foot.y);
         let top = f.at(side.x, bh - 3.0, side.y);
         g.part(Metal).beam(a, top, 1.5, rgba(mul(RUST_DARK, 0.9)));
+        // [r41-industry] The gallery's clad roof, its sheet ribs and the
+        // drive house at the top end.
+        g.lod(crate::surface::Lod::Mid, |g| {
+            let up = Vec3::Y * 1.0;
+            g.part(Metal).slab(a + up, top + up, 2.3, 0.08, rgba(mul(BLACK_STEEL, 1.2)));
+            let d = Vec2::new(top.x - a.x, top.z - a.z).normalize_or_zero();
+            let side = Vec3::new(-d.y, 0.0, d.x) * 0.8;
+            let n = (a.distance(top) / 3.2) as i32;
+            for k in 1..n {
+                let m = a.lerp(top, k as f32 / n as f32);
+                let (l, r) = (m - side, m + side);
+                let rib = rgba(mul(RUST_DARK, 0.75));
+                g.part(Metal).beam(l - up * 0.8, l + up * 0.8, 0.1, rib);
+                g.part(Metal).beam(r - up * 0.8, r + up * 0.8, 0.1, rib);
+            }
+        });
+        g.lod(crate::surface::Lod::Mid, |g| {
+            let d = Vec2::new(top.x - a.x, top.z - a.z).normalize_or_zero();
+            let q = Vec2::new(top.x, top.z) - d * 1.6;
+            g.part(Metal).beam(Vec3::new(q.x, top.y - 0.9, q.y), Vec3::new(q.x, top.y + 2.1, q.y), 3.0, rgba(mul(BLACK_STEEL, 1.1)));
+        });
         f.bx(g, Metal, foot.x, 2.0, foot.y, Vec3::new(3.0, 4.0, 3.0), mul(BLACK_STEEL, 1.1));
         let n = ((a.distance(top) / 12.0).floor() as i32).max(1);
         for k in 1..=n {
@@ -436,10 +500,9 @@ fn transformer_yard(g: &mut Geometry, c: &Ctx, lay: &CoalLayout) {
         let pen = rect(ty.x, ty.y, 5.0, 4.0);
         ground(g, f, Dirt, &pen, 0.05, pal.gravel);
         fence_poly(g, c, &pen, 2.0, None, true);
-        for k in 0..3 {
+        for k in 0..3u64 {
             let p = ty + Vec2::new((k as f32 - 1.0) * 3.0, 0.0);
-            f.bx(g, Metal, p.x, 1.2, p.y, Vec3::new(1.6, 2.4, 1.2), mul(pal.metal_paint(1), 0.5));
-            f.bx(g, Matte, p.x, 3.3, p.y, Vec3::new(0.15, 1.8, 0.15), [0.45, 0.45, 0.42]);
+            transformer(g, c, p, mul(pal.metal_paint(1), 0.5), 221 + k);
         }
         f.bx(g, Matte, ty.x, 4.3, ty.y, Vec3::new(8.0, 0.08, 0.08), [0.4, 0.4, 0.4]);
     }

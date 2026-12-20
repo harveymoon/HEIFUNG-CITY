@@ -7,7 +7,7 @@
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 use std::f32::consts::FRAC_PI_2;
@@ -31,7 +31,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, WornMetal, &hall, 0.0, hh, wall);
         parapet(g, c, &hall, hh, 0.5, 0.2, Metal, mul(wall, 0.8));
         // Corrugation: ribs down every long face.
-        for face in c.faces(&hall) {
+        for (fi, face) in c.faces(&hall).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
@@ -41,6 +41,23 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, hh * 0.5, 0.05, Vec3::new(0.08, hh * 0.98, 0.1), mul(wall, 0.85));
             }
             grime(g, c, rng, &face, 0.0, hh, 0.8);
+            // [r41-industry] Rust running from the parapet; leachate and
+            // oil soaked into the yard in front of the bays.
+            streaks(g, c, &face, hh, (face.len / 3.0) as i32 + 2, WornMetal, wall, true, 132);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(pal.steel, 0.6), 133);
+            }
+            // [r41-industry] The concrete push wall around the sides and
+            // back, a band of roof-light sheets under the parapet.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 1.2, &gaps, mul(wall, 0.7), 0x7D00 + fi as u64);
+            }
+        }
+        for k in 0..6u64 {
+            let fr = c.front_face(&hall);
+            let p = fr.at((h01(c, 134, k) - 0.5) * fr.len, 2.0 + 7.0 * h01(c, 135, k));
+            oil_stain(g, c, p, 0.8 + 1.4 * h01(c, 136, k), 0.04 + 0.0015 * k as f32, 137 + k);
         }
         // The yard side: bays, half shut, the tipping floor dark inside.
         let front = c.front_face(&hall);
@@ -52,7 +69,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 front.bx(g, f, Matte, tt, 2.3, 0.06, Vec3::new(bw - 0.8, 4.4, 0.08), DARK);
                 front.bx(g, f, Metal, tt, 4.0, 0.12, Vec3::new(bw - 0.8, 1.2, 0.1), mul(pal.steel, 0.6));
             } else {
-                roller_door(g, c, &front, tt, bw - 0.8, 4.4, mul(pal.steel, 0.55));
+                dock_door(g, c, &front, tt, bw - 0.8, 4.4, mul(pal.steel, 0.55), Dock { apron: 6.0, ..Dock::DRIVE_IN }, 131);
             }
             // Hazard stripes on the bay posts.
             front.bx(g, f, Matte, tt - bw * 0.5 + 0.25, 1.0, 0.15, Vec3::new(0.3, 2.0, 0.3), HAZARD);
@@ -107,7 +124,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).boxed(f.at2(interior_anchor(&tower), th + 0.5), Vec3::new(1.2, 0.3, 1.2), 0.0, rgba(mul([0.4, 2.0, 0.6], 0.8)));
         }
     }
-    // Weighbridge hut and plate at the gate, a fence round the rest.
+    // Weighbridge hut and plate at the gate, a fence around the rest.
     let gate = Vec2::new(lo.x + w * 0.8, lo.y + 2.0);
     if c.inside_local(gate) && distance_to_boundary(gate, &c.lot_poly) > 1.2 {
         f.bx(g, Panel, gate.x, 1.3, gate.y, Vec3::new(2.4, 2.6, 2.0), mul(pal.panel(0), 0.9));
@@ -139,7 +156,7 @@ const LEACHATE: [f32; 3] = [0.06, 0.08, 0.03];
 const FURNACE: [f32; 3] = [2.4, 0.9, 0.2];
 const SOOT: [f32; 3] = [0.13, 0.13, 0.14];
 
-/// A rough ring of `n` points round `centre` (half sizes `h`), its radii
+/// A rough ring of `n` points round `center` (half sizes `h`), its radii
 /// jittered, pulled in until every point lies inside the lot.
 fn blob(c: &Ctx, rng: &mut impl Rng, centre: Vec2, h: Vec2, n: usize, jitter: f32) -> Vec<Vec2> {
     (0..n)
@@ -183,7 +200,7 @@ fn junk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y: f32, n:
 }
 
 /// The fence round a site, its front left open at `gate` (lot-local u) for
-/// `half` metres either side (or all of the front when `half` is None).
+/// `half` meters either side (or all of the front when `half` is None).
 fn site_fence(g: &mut Geometry, c: &Ctx, lo_v: f32, gate: Option<(f32, f32)>, h: f32, barbed: bool) {
     let edge = offset_poly(&c.lot_poly, 0.6);
     let n = edge.len();
@@ -321,15 +338,27 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         // Gas vents in the capped lifts; a flare on a big tip.
         let vents = [3, 5, 8][t];
+        let vy = 1.0 + height * 0.3;
+        let mut heads: Vec<Vec2> = Vec::new();
         for k in 0..vents {
             let a = k as f32 / vents as f32 * std::f32::consts::TAU + 0.3;
             let p = centre + Vec2::new(a.cos() * half.x, a.sin() * half.y) * 0.72;
             if !c.inside_local(p) {
                 continue;
             }
-            let vy = 1.0 + height * 0.3;
             g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.2, 0.2, vy - 0.5, vy + 1.8, 6, rgba(mul(pal.steel, 0.55)));
+            heads.push(p);
         }
+        // [r41-industry] The gas wells' wellhead valves and the collection
+        // main run around the capped lifts between them, yellow HDPE (Mid).
+        g.lod(Lod::Mid, |g| {
+            for (i, p) in heads.iter().enumerate() {
+                f.bx(g, Metal, p.x, vy + 0.9, p.y, Vec3::new(0.5, 0.25, 0.5), [0.6, 0.12, 0.08]);
+                if let Some(q) = heads.get(i + 1) {
+                    g.part(Matte).beam(f.at2(*p, vy + 0.1), f.at2(*q, vy + 0.1), 0.16, rgba([0.75, 0.6, 0.1]));
+                }
+            }
+        });
         if t >= 1 && fill > 0.3 {
             let p = Vec2::new(hi.x - 5.0, lo.y + d * 0.25);
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.0 {
@@ -363,12 +392,73 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let cab = gate + Vec2::new(5.0, 1.0);
         if c.all_inside(&[Vec2::new(-3.1, -1.4), Vec2::new(3.1, -1.4), Vec2::new(-3.1, 1.4), Vec2::new(3.1, 1.4)].map(|o| cab + o)) {
-            f.bx(g, WornPanel, cab.x, 1.3, cab.y, Vec3::new(6.0, 2.6, 2.6), mul(pal.panel(0), 0.75));
+            let ccol = mul(pal.panel(0), 0.75);
+            f.bx(g, WornPanel, cab.x, 1.3, cab.y, Vec3::new(6.0, 2.6, 2.6), ccol);
             f.bx(g, Glass, cab.x, 1.5, cab.y - 1.31, Vec3::new(2.5, 0.8, 0.04), pal.glass_dark);
             f.bx(g, Panel, cab.x, 2.75, cab.y - 1.32, Vec3::new(3.5, 0.5, 0.06), SANITATION_GREEN);
+            // [r41-industry] The portacabin's ribbed sheet and rust, its
+            // blocks, a step, the window's grille (Mid / Near).
+            let cr = rect(cab.x, cab.y, 3.0, 1.3);
+            for (i, face) in c.faces(&cr).iter().enumerate() {
+                cladding(g, c, face, 0.0, 2.6, WornPanel, ccol, 0x1F00 + i as u64);
+                streaks(g, c, face, 2.6, 2, WornPanel, ccol, true, 0x1F08 + i as u64);
+            }
+            g.lod(Lod::Mid, |g| {
+                f.bx(g, Concrete, cab.x + 2.0, 0.12, cab.y - 1.7, Vec3::new(1.2, 0.24, 0.8), pal.concrete(1));
+                f.bx(g, Glass, cab.x + 2.0, 1.0, cab.y - 1.31, Vec3::new(0.9, 2.0, 0.035), mul(ccol, 0.5));
+            });
+            g.lod(Lod::Near, |g| {
+                for k in 0..6 {
+                    f.bx(g, Metal, cab.x - 1.1 + k as f32 * 0.44, 1.5, cab.y - 1.36, Vec3::new(0.03, 0.85, 0.03), CHARCOAL);
+                }
+            });
+        }
+        // The weighbridge's ramps and a traffic light; the wheel wash.
+        if c.all_inside(&[Vec2::new(-1.7, -3.6), Vec2::new(1.7, -3.6), Vec2::new(-1.7, 3.6), Vec2::new(1.7, 3.6)].map(|o| plate + o)) {
+            g.lod(Lod::Mid, |g| {
+                for dv in [-3.8f32, 3.8] {
+                    f.bx(g, Concrete, plate.x, 0.06, plate.y + dv, Vec3::new(3.4, 0.12, 0.6), pal.concrete(1));
+                }
+            });
+            // The traffic light's pole and head stay with its lamp (base).
+            f.bx(g, Matte, plate.x + 2.0, 1.3, plate.y - 3.0, Vec3::new(0.12, 2.6, 0.12), CHARCOAL);
+            f.bx(g, Matte, plate.x + 2.0, 2.5, plate.y - 3.0, Vec3::new(0.3, 0.6, 0.25), CHARCOAL);
+            let from = g.part(Glow).positions.len();
+            f.bx(g, Glow, plate.x + 2.0, 2.62, plate.y - 3.13, Vec3::new(0.16, 0.16, 0.02), [0.2, 1.5, 0.3]);
+            mark_glow(g, from, NIGHT_MARK);
+            let wash = plate + Vec2::new(0.0, 9.5);
+            if c.all_inside(&[Vec2::new(-2.0, -3.0), Vec2::new(2.0, 3.0), Vec2::new(-2.0, 3.0), Vec2::new(2.0, -3.0)].map(|o| wash + o)) {
+                ground(g, f, Concrete, &rect(wash.x, wash.y, 2.0, 3.0), 0.05, mul(pal.concrete(0), 0.55));
+                g.lod(Lod::Mid, |g| {
+                    for du in [-1.9f32, 1.9] {
+                        f.bx(g, Metal, wash.x + du, 0.35, wash.y, Vec3::new(0.2, 0.7, 5.6), mul(pal.steel, 0.5));
+                    }
+                });
+            }
         }
     }
     site_fence(g, c, lo.y, Some((gate.x, 6.0)), 3.0, true);
+    // [r41-industry] A tall litter-catch fence behind the working face:
+    // poles and netting, bags caught in it (Mid).
+    let lf = [Vec2::new(lo.x + 4.0, hi.y - 2.5), Vec2::new(hi.x - 4.0, hi.y - 2.5)];
+    if c.all_inside(&lf) {
+        g.lod(Lod::Mid, |g| {
+            let n = (((lf[1].x - lf[0].x) / 8.0) as i32).max(1);
+            for k in 0..=n {
+                let u = lf[0].x + (lf[1].x - lf[0].x) * k as f32 / n as f32;
+                f.bx(g, Metal, u, 3.5, lf[0].y, Vec3::new(0.14, 7.0, 0.14), mul(pal.steel, 0.6));
+            }
+            for y in [2.0f32, 4.5, 6.8] {
+                f.bx(g, Matte, (lf[0].x + lf[1].x) * 0.5, y, lf[0].y, Vec3::new(lf[1].x - lf[0].x, 0.05, 0.04), [0.14, 0.18, 0.14]);
+            }
+            f.bx(g, Matte, (lf[0].x + lf[1].x) * 0.5, 3.6, lf[0].y + 0.01, Vec3::new(lf[1].x - lf[0].x, 6.4, 0.01), [0.1, 0.12, 0.1]);
+            for k in 0..((lf[1].x - lf[0].x) / 3.0) as u64 {
+                let u = lf[0].x + (lf[1].x - lf[0].x) * h01(c, 0x1F20, k);
+                let y = 0.8 + 5.0 * h01(c, 0x1F21, k).powi(2);
+                f.bx(g, Tarp, u, y, lf[0].y - 0.05, Vec3::new(0.45, 0.35, 0.06), BAG_COLORS[(k as usize) % BAG_COLORS.len()]);
+            }
+        });
+    }
     floodlight(g, c, Vec2::new(lo.x + 2.5, lo.y + d * 0.5), 9.0);
     floodlight(g, c, Vec2::new(hi.x - 2.5, lo.y + d * 0.5), 9.0);
 }
@@ -430,6 +520,34 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
             grime(g, c, rng, &face, 0.0, boiler_h, 1.0);
+            // [r41-industry] Rust and soot running down from the parapet.
+            streaks(g, c, &face, boiler_h, (face.len / 3.0) as i32 + 2, WornMetal, SOOT, true, 0x1E00 + (face.len * 10.0) as u64);
+        }
+        // [r41-industry] The boiler house reads as architecture from a few
+        // blocks: a band of the operator's color wrapped around it high up
+        // over the ribs (base), the concrete push wall at its foot on the
+        // sides and back (`shed_skirt`).
+        let band = mul(hpick(c, 0x1E30, &pal.sign_colors), 0.55);
+        for (fi, face) in c.faces(&boiler).into_iter().enumerate() {
+            if face.len < 5.0 {
+                continue;
+            }
+            face.bx(g, f, Panel, 0.0, boiler_h * 0.78 + 0.006 * (fi % 2) as f32, 0.115 + 0.004 * (fi % 2) as f32, Vec3::new(face.len + 0.23, 2.2, 0.23), band);
+            if !face.is_front {
+                shed_skirt(g, c, &face, fi, 0.0, &[], mul(SOOT, 1.6), 0x1E38 + fi as u64);
+            }
+        }
+        // An escape stair tower clad up one end (base: it is silhouette,
+        // and its slit lights hang on it), its slit lights.
+        let bf = c.faces(&boiler);
+        if let Some(end) = bf.iter().filter(|fc| fc.len >= 5.0 && !fc.is_front).min_by(|a, b| a.out.x.total_cmp(&b.out.x)) {
+            let t = end.len * 0.3;
+            if [end.at(t - 1.6, 0.0), end.at(t + 1.6, 0.0), end.at(t - 1.6, 3.2), end.at(t + 1.6, 3.2)].iter().all(|p| c.inside_local(*p) && distance_to_boundary(*p, &c.lot_poly) > 0.3) {
+                end.bx(g, f, Metal, end.len * 0.3, boiler_h * 0.5, 1.6, Vec3::new(3.0, boiler_h, 3.0), mul(SOOT, 1.6));
+                for k in 0..((boiler_h / 3.5) as i32) {
+                    end.decal(g, f, Glow, end.len * 0.3, 2.0 + k as f32 * 3.5, 3.12, 0.25, 1.2, mul(c.palette.street_lamp, 0.6));
+                }
+            }
         }
         // A penthouse and fans on the roof.
         let (bl, bh) = bounds(&boiler);
@@ -442,6 +560,12 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if hall.len() >= 3 && inradius(&hall) > 1.5 && poly_inside(c, &hall) {
             extrude(g, f, WornPanel, &hall, 0.0, hall_h, [0.32, 0.3, 0.28]);
             parapet(g, c, &hall, hall_h, 0.5, 0.2, Metal, mul(SOOT, 1.4));
+            // [r41-industry] The hall's sheet and runs, roof lights.
+            for (i, face) in c.faces(&hall).iter().enumerate() {
+                cladding(g, c, face, 0.0, hall_h, WornPanel, [0.32, 0.3, 0.28], 0x1E20 + i as u64);
+                streaks(g, c, face, hall_h, (face.len / 4.0) as i32 + 1, WornPanel, [0.32, 0.3, 0.28], true, 0x1E28 + i as u64);
+            }
+            flat_roof_kit(g, c, &hall, hall_h, 0x1E30);
             let front = c.front_face(&hall);
             let bays = [2, 3, 4][t].min(((front.len - 2.0) / 5.5).floor().max(1.0) as i32);
             for k in 0..bays {
@@ -473,10 +597,35 @@ pub fn incinerator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
+    // [r41-industry] The office and control block by the gate: two
+    // storeys of precast panels, deep windows, a canopy at the door.
+    let ob = rect(lo.x + w * 0.78, lo.y + d * 0.12, (w * 0.08).clamp(4.0, 8.0), 4.0);
+    let (ol, oh) = bounds(&ob);
+    let clear = |p: Vec2, r: f32| p.x + r < ol.x || p.x - r > oh.x || p.y + r < ol.y || p.y - r > oh.y;
+    if poly_inside(c, &ob) && clear(sp, sr * 1.5 + 1.0) && (0..3).all(|k| clear(Vec2::new(sp.x - sr * 3.0 - 1.0, lo.y + d * 0.42 - k as f32 * 4.6), 2.5)) && !ob.iter().any(|p| nd_sim::zoning::point_in_polygon(*p, &boiler)) {
+        let col = [0.62, 0.6, 0.56];
+        extrude(g, f, Concrete, &ob, 0.0, 7.0, col);
+        parapet(g, c, &ob, 7.0, 0.6, 0.2, Concrete, mul(col, 0.9));
+        dress_block(g, c, &ob, 0.0, 7.0, 3.5, WallMat::Concrete, col, 0x1E40);
+        for (i, face) in c.faces(&ob).iter().enumerate() {
+            window_grid(g, c, face, 0.0, 2, 3.5, 2.6, 1.6, 1.4, 1.0, &WinLook::plain(CHARCOAL).unlit(), 0.0, 0x1E48 + i as u64);
+        }
+        let fr = c.front_face(&ob);
+        canopy(g, c, &fr, 0.0, 2.9, 3.0, 1.5, mul(SOOT, 1.5));
+    }
     // The air-cooled condenser: a deck on legs, fans on top.
     let acc = Vec2::new(lo.x + w * 0.14, lo.y + d * 0.62);
     let acc_h = boiler_h * 0.5;
     if c.all_inside(&[acc + Vec2::new(-5.0, -7.0), acc + Vec2::new(5.0, 7.0), acc + Vec2::new(-5.0, 7.0), acc + Vec2::new(5.0, -7.0)]) {
+        // [r41-industry] The windwall's louvres around the fan deck (Mid).
+        g.lod(Lod::Mid, |g| {
+            for dv in [-7.05f32, 7.05] {
+                f.bx(g, Metal, acc.x, acc_h + 3.3, acc.y + dv, Vec3::new(10.0, 2.6, 0.08), mul(pal.steel, 0.55));
+            }
+            for du in [-5.05f32, 5.05] {
+                f.bx(g, Metal, acc.x + du, acc_h + 3.3, acc.y, Vec3::new(0.08, 2.6, 14.0), mul(pal.steel, 0.55));
+            }
+        });
         for du in [-4.5f32, 4.5] {
             for dv in [-6.0f32, 0.0, 6.0] {
                 f.bx(g, Matte, acc.x + du, acc_h * 0.5, acc.y + dv, Vec3::new(0.4, acc_h, 0.4), mul(pal.steel, 0.5));
@@ -549,7 +698,7 @@ fn bales(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec2, cols: usize, r
 /// [r5-trash] A recycling plant: a long sorting shed with a green band and
 /// a row of roof lights, its belts showing through the open side, belts up
 /// to hoppers and a baler tower, a mountain of mixed recyclables at the
-/// front where the trucks tip, blocks of bales in every colour, glass
+/// front where the trucks tip, blocks of bales in every color, glass
 /// bunkers in three, a front loader and skips.
 pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
@@ -571,11 +720,11 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Glass, u, hh + 0.8, (sl.y + sh.y) * 0.5, Vec3::new(0.15, 1.6, (sh.y - sl.y - 1.0).max(0.5)), pal.glass_dark);
             f.bx(g, Metal, u + 1.5, hh + 0.4, (sl.y + sh.y) * 0.5, Vec3::new(3.0, 0.8, (sh.y - sl.y - 1.0).max(0.5)), mul(wall, 0.8));
         }
-        for face in c.faces(&shed) {
+        for (fi, face) in c.faces(&shed).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
-            // A green band round the shed, ribs, grime.
+            // A green band around the shed, ribs, grime.
             face.bx(g, f, Panel, 0.0, hh - 1.0, 0.1, Vec3::new(face.len, 1.2, 0.1), [0.12, 0.45, 0.22]);
             let ribs = (face.len / 1.4) as i32;
             for k in 0..ribs {
@@ -583,6 +732,18 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, (hh - 1.6) * 0.5, 0.05, Vec3::new(0.08, hh - 1.6, 0.1), mul(wall, 0.85));
             }
             grime(g, c, rng, &face, 0.0, hh, 0.8);
+            // [r41-industry] Rust runs from the band, a crew door and the
+            // meters on the blind sides.
+            streaks(g, c, &face, hh - 1.7, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 261);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 262);
+                wall_services(g, c, &face, -face.len * 0.25, 4.0, 263);
+            }
+            // [r41-industry] The push wall and the light band.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9), (-face.len * 0.25 - 0.6, -face.len * 0.25 + 1.2)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 2.4, &gaps, mul(wall, 0.7), 0x7E00 + fi as u64);
+            }
         }
         let front = c.front_face(&shed);
         // The open side: belts lit inside, mixed waste riding on them.
@@ -649,6 +810,11 @@ pub fn recycling_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     site_fence(g, c, lo.y, None, 2.4, false);
     floodlight(g, c, Vec2::new(lo.x + 2.0, lo.y + d * 0.5), 8.0);
+    // [r41-industry] Leachate and diesel soaked into the yard slab.
+    for k in 0..6u64 {
+        let p = Vec2::new(lo.x + w * (0.15 + 0.7 * h01(c, 264, k)), lo.y + d * (0.1 + 0.4 * h01(c, 265, k)));
+        oil_stain(g, c, p, 1.0 + 1.6 * h01(c, 266, k), 0.033 + 0.0013 * k as f32, 267 + k);
+    }
 }
 
 /// [r5-trash] A transfer station: a tall tipping shed over the compactor
@@ -668,7 +834,7 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if shed.len() >= 3 && inradius(&shed) > 2.0 {
         extrude(g, f, WornMetal, &shed, 0.0, hh, wall);
         parapet(g, c, &shed, hh, 0.5, 0.2, Metal, mul(wall, 0.8));
-        for face in c.faces(&shed) {
+        for (fi, face) in c.faces(&shed).into_iter().enumerate() {
             if face.len < 4.0 {
                 continue;
             }
@@ -678,6 +844,25 @@ pub fn transfer_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 face.bx(g, f, Metal, tt, hh * 0.5, 0.05, Vec3::new(0.08, hh * 0.98, 0.1), mul(wall, 0.8));
             }
             grime(g, c, rng, &face, 0.0, hh, 1.0);
+            // [r41-industry] Runs under the parapet; crew door and meters.
+            streaks(g, c, &face, hh - 0.5, (face.len / 3.5) as i32 + 1, WornMetal, wall, true, 271);
+            if !face.is_front && face.len > 8.0 {
+                service_door(g, c, &face, face.len * 0.3, mul(wall, 1.4), 272);
+                wall_services(g, c, &face, -face.len * 0.25, 4.0, 273);
+            }
+            // [r41-industry] The push wall and the light band.
+            if !face.is_front {
+                let gaps = if face.len > 8.0 { vec![(face.len * 0.3 - 0.9, face.len * 0.3 + 0.9), (-face.len * 0.25 - 0.6, -face.len * 0.25 + 1.2)] } else { vec![] };
+                shed_skirt(g, c, &face, fi, hh - 1.6, &gaps, mul(wall, 0.7), 0x7F00 + fi as u64);
+            }
+        }
+        // The tipping floor's apron: stains where the trucks back in.
+        {
+            let fr = c.front_face(&shed);
+            for k in 0..5u64 {
+                let p = fr.at((h01(c, 274, k) - 0.5) * fr.len * 0.8, 2.0 + 6.0 * h01(c, 275, k));
+                oil_stain(g, c, p, 0.9 + 1.4 * h01(c, 276, k), 0.031 + 0.0013 * k as f32, 277 + k);
+            }
         }
         let front = c.front_face(&shed);
         front.bx(g, f, Matte, 0.0, 3.4, 0.06, Vec3::new((front.len - 2.0).clamp(1.0, 12.0), 6.8, 0.08), DARK);

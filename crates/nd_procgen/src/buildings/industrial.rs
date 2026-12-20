@@ -5,7 +5,8 @@
 use super::kit::{gable_roof, squash};
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::mesh::MeshData;
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -31,6 +32,9 @@ pub fn junkyard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         graffiti(g, c, rng, &outer, 0.1, 2.4, 1.2);
         let inner = Face::from_edge(face.at(t + span * 0.5, -0.26), face.at(t - span * 0.5, -0.26));
         graffiti(g, c, rng, &inner, 0.1, 2.4, 2.0);
+        // [r41-industry] Rust run down the sheets from their top edge.
+        let skin = Face::from_edge(face.at(t + span * 0.5, -0.265), face.at(t - span * 0.5, -0.265));
+        streaks(g, c, &skin, 2.5, (span / 3.0) as i32 + 1, Metal, [0.3, 0.3, 0.3], true, 0x1A00 + (t * 10.0).abs() as u64);
     }
 
     // [K34] A scrap yard cutting containers: a slab along the back where
@@ -106,11 +110,105 @@ pub fn junkyard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     drum_fire(g, f, pal, front.at(-front.len * 0.1, -3.0));
+    // [r41-industry] Oil and fluids soaked in where the wrecks were drained,
+    // tire stacks along the fence, and rust run down the hoardings.
+    for k in 0..7u64 {
+        let p = Vec2::new(c.fw * (h01(c, 141, k) - 0.5) * 0.8, c.fd * (h01(c, 142, k) - 0.5) * 0.8);
+        oil_stain(g, c, p, 0.9 + 1.8 * h01(c, 143, k), 0.04 + 0.0017 * k as f32, 144 + k);
+    }
+    for k in 0..4 {
+        let p = front.at(front.len * (0.12 + 0.08 * k as f32), -1.4);
+        if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.6 {
+            super::kit::tyres(g, f, p, 3 + (h01(c, 145, k as u64) * 5.0) as i32);
+        }
+    }
     // Dog house and weeds.
     if let Some(p) = c.random_inside(rng, 2.0) {
         f.bx(g, Wood, p.x, 0.5, p.y, Vec3::new(1.2, 1.0, 1.0), pal.plywood);
     }
     weeds(g, c, rng, &poly, 12);
+    junkyard_works(g, c, &poly, &front);
+}
+
+/// [r41-industry] A scrap yard's working kit, by hash (the yard's stream is
+/// left as it was): sorting bays of interlocking concrete blocks with
+/// their heaps of copper, steel and aluminum, a material handler with its
+/// grab, the weighbridge at the gate and roll-off skips. Each piece only
+/// where it lies wholly on the lot and clear of the office.
+fn junkyard_works(g: &mut Geometry, c: &Ctx, poly: &[Vec2], front: &Face) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let (lo, hi) = bounds(poly);
+    let block = mul(pal.concrete(1), 0.78);
+    let office = front.at(front.len * 0.3, -4.5);
+    let clear = |r: &[Vec2]| poly_inside(c, r) && r.iter().all(|q| q.distance(office) > 4.5);
+    // Sorting bays along the left side, three walls of stacked blocks
+    // (1.6 x 0.8 x 0.8 m) each, a heap of one metal in each.
+    let bay_w = 5.0;
+    let n = (((hi.y - lo.y) * 0.45 / bay_w) as i32).clamp(0, 4);
+    let heaps = [[0.55, 0.3, 0.16], [0.36, 0.34, 0.33], [0.7, 0.71, 0.72], [0.42, 0.22, 0.12]];
+    for k in 0..n {
+        let v = lo.y + (hi.y - lo.y) * 0.45 + k as f32 * bay_w;
+        let r = rect(lo.x + 3.2, v + bay_w * 0.5, 2.6, bay_w * 0.5);
+        if !clear(&r) {
+            continue;
+        }
+        for (i, layer) in [0.4f32, 1.2, 2.0].iter().enumerate() {
+            if i == 2 && h01(c, 0x1A10, k as u64) < 0.5 {
+                continue;
+            }
+            f.bx(g, Concrete, lo.x + 3.2, *layer, v, Vec3::new(5.2, 0.8, 0.8), mul(block, 0.95 + 0.1 * (i % 2) as f32));
+        }
+        f.bx(g, Concrete, lo.x + 0.95, 0.8, v + bay_w * 0.5, Vec3::new(0.8, 1.6, bay_w), block);
+        let hp = Vec2::new(lo.x + 3.4, v + bay_w * 0.5);
+        let top = ngon(hp.x, hp.y, 0.5, 7, 0.3);
+        let foot = ngon(hp.x, hp.y, 2.0, 7, 0.0);
+        loft(g, f, Rust, &foot, &top, 0.0, 1.0 + 0.8 * h01(c, 0x1A11, k as u64), heaps[k as usize % heaps.len()]);
+    }
+    // The material handler: tracks, the turntable body and cab, a boom and
+    // stick down to the grab (yellow, oily).
+    let mh = Vec2::new((lo.x + hi.x) * 0.5 + (hi.x - lo.x) * 0.12, lo.y + (hi.y - lo.y) * 0.62);
+    if clear(&rect(mh.x, mh.y, 3.0, 3.0)) {
+        let yel = mix(SAFETY_YELLOW, [0.3, 0.28, 0.25], 0.25 * c.wear);
+        for s in [-1.0f32, 1.0] {
+            f.bx(g, Metal, mh.x + s * 1.1, 0.45, mh.y, Vec3::new(0.6, 0.9, 4.0), CHARCOAL);
+        }
+        f.bx(g, Metal, mh.x, 1.5, mh.y, Vec3::new(2.4, 1.2, 3.0), yel);
+        f.bx(g, Metal, mh.x - 0.7, 3.1, mh.y - 0.6, Vec3::new(1.0, 2.0, 1.2), yel);
+        f.bx(g, Glass, mh.x - 0.7, 3.4, mh.y - 1.21, Vec3::new(0.85, 1.1, 0.02), pal.glass_dark);
+        let a = f.at(mh.x + 0.4, 2.2, mh.y - 0.4);
+        let b = f.at(mh.x + 0.4, 6.5, mh.y - 4.0);
+        let grab = f.at(mh.x + 0.4, 2.0, mh.y - 5.5);
+        g.part(Metal).beam(a, b, 0.45, rgba(yel));
+        g.part(Metal).beam(b, grab + Vec3::Y * 0.8, 0.32, rgba(yel));
+        g.part(Rust).boxed(grab, Vec3::new(1.4, 1.0, 1.4), f.yaw() + 0.4, rgba(mul(pal.rust, 0.7)));
+        oil_stain(g, c, mh, 2.2, 0.046, 0x1A20);
+    }
+    // The weighbridge in the gateway.
+    let wb = front.at(-front.len * 0.05, -4.0);
+    let plate = rect(wb.x, wb.y, 1.6, 4.0);
+    if clear(&plate) {
+        ground(g, f, Metal, &plate, 0.12, mul(pal.steel, 0.5));
+        g.lod(Lod::Mid, |g| {
+            for dv in [-4.2f32, 4.2] {
+                f.bx(g, Concrete, wb.x, 0.06, wb.y + dv, Vec3::new(3.3, 0.12, 0.5), pal.concrete(1));
+            }
+        });
+    }
+    // Roll-off skips of sorted scrap.
+    for k in 0..2u64 {
+        let p = Vec2::new(hi.x - 3.0, lo.y + (hi.y - lo.y) * (0.4 + 0.25 * k as f32));
+        if clear(&rect(p.x, p.y, 1.4, 3.2)) {
+            let col = mul([[0.15, 0.3, 0.55], [0.55, 0.45, 0.1]][k as usize], 1.0 - 0.3 * c.wear);
+            f.bx(g, Metal, p.x, 0.8, p.y, Vec3::new(2.4, 1.6, 6.0), col);
+            f.bx(g, Rust, p.x, 1.55, p.y, Vec3::new(2.1, 0.3, 5.6), mul(pal.rust, 0.6 + 0.3 * h01(c, 0x1A30, k)));
+            g.lod(Lod::Near, |g| {
+                for i in 0..4 {
+                    f.bx(g, Metal, p.x + 1.22, 0.8, p.y - 2.2 + i as f32 * 1.45, Vec3::new(0.05, 1.5, 0.12), mul(col, 0.7));
+                }
+            });
+        }
+    }
 }
 
 // ── rusted warehouse ─────────────────────────────────────────────────────────
@@ -142,13 +240,42 @@ pub fn rusty_warehouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         spec.boarded = 0.4 + 0.5 * c.wear;
         spec.ac = 0.0;
         windows(g, c, rng, &face, 0.0, 1, h, &spec);
+        // [r41-industry] The clerestory's sheeting rails, a sill angle and
+        // a head channel the length of the wall (Mid); block courses in
+        // the plinth; the eaves gutter.
+        if c.reach_out(&face) > 0.3 {
+            g.lod(Lod::Mid, |g| {
+                face.bx(g, f, Metal, 0.0, h - 2.3, 0.08, Vec3::new(face.len - 0.2, 0.14, 0.16), mul(paint, 0.7));
+                face.bx(g, f, Metal, 0.0, h - 1.2, 0.07, Vec3::new(face.len - 0.2, 0.12, 0.14), mul(paint, 0.7));
+                face.bx(g, f, Concrete, 0.0, 1.25, 0.07, Vec3::new(face.len, 0.1, 0.14), mul(pal.concrete(1), 0.7));
+            });
+        }
+        if face.out.dot(front.out).abs() > 0.9 {
+            eaves_gutter(g, c, &face, h, mul(paint, 0.6));
+        }
         // Rust patches that have eaten through the sheet.
         for _ in 0..((1.0 + 3.0 * c.wear) as i32) {
             let t = rng.random_range(-face.len * 0.4..face.len * 0.4);
             face.decal(g, f, Rust, t, rng.random_range(1.5..h - 1.0), 0.03, rng.random_range(1.0..3.0), rng.random_range(0.8..2.5), c.palette.rust);
         }
         downpipes(g, c, rng, &face, h);
+        // [r41-industry] Sheet laps and patched sheets above the block
+        // plinth, rust running down from the eaves and the fixings.
+        cladding(g, c, &face, 1.2, h, Metal, paint, 11);
+        streaks(g, c, &face, h, (face.len / 3.5) as i32 + 2, Metal, paint, true, 12);
+        if !face.is_front && face.len > 8.0 {
+            service_door(g, c, &face, -face.len * 0.3, mul(paint, 0.8), 13);
+            wall_services(g, c, &face, face.len * 0.32, h, 14);
+        }
     }
+    // [r41-industry] Block courses in the plinth (its faces stand 0.1 m
+    // proud of the sheet).
+    for (i, face) in c.faces(&offset_poly(poly, -0.1)).iter().enumerate() {
+        wall_dress(g, c, face, 0.0, 1.2, 1.2, WallMat::Stone, mul(pal.concrete(0), 0.8), 0x1B00 + i as u64);
+    }
+    // [r41-industry] Roof lights (some gone dark), the ridge vent and
+    // turbine ventilators.
+    gable_roof_kit(g, c, poly, h, (inradius(poly) * 0.35).clamp(1.5, 4.0), mul(paint, 0.85), 15);
     // Roll-up doors on the front, one hanging open.
     let doors = ((front.len / 8.0) as i32).clamp(1, 4);
     for k in 0..doors {
@@ -159,7 +286,7 @@ pub fn rusty_warehouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             front.bx(g, f, Glow, t, 2.0, -0.3, Vec3::new(2.0, 1.2, 0.05), mul(c.style.window_color(0), 0.5));
             front.bx(g, f, Metal, t, 4.6, 0.05, Vec3::new(4.0, 0.9, 0.3), mul(paint, 0.7));
         } else {
-            roller_door(g, c, &front, t, 4.0, 4.4, mul(paint, 0.75));
+            dock_door(g, c, &front, t, 4.0, 4.4, mul(paint, 0.75), Dock::DRIVE_IN, 16);
         }
     }
     // Faded sign.
@@ -240,23 +367,57 @@ pub fn factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Loading dock and doors on the front.
     let doors = ((front.len / 7.0) as i32).max(1);
-    for k in 0..doors {
-        let t = -front.len * 0.5 + (k as f32 + 0.5) * (front.len / doors as f32);
-        roller_door(g, c, &front, t, 4.0, 4.4, mul(pal.steel, 0.6));
-    }
     // Loading dock: as deep as the forecourt allows, shortened until it fits.
     let dock_d = (3.0f32).min(c.reach_out(&front) - 0.3);
     let mut dock_half = front.len * 0.425;
     while dock_half > 2.0 && !(c.inside_local(front.at(-dock_half, dock_d)) && c.inside_local(front.at(dock_half, dock_d))) {
         dock_half -= 0.5;
     }
-    if dock_d > 0.8 && dock_half > 2.0 {
-        front.bx(g, f, Concrete, 0.0, 0.6, dock_d * 0.5, Vec3::new(dock_half * 2.0, 1.2, dock_d), mul(wall, 0.8));
+    let docked = dock_d > 0.8 && dock_half > 2.0;
+    // [r41-industry] Dock doors over the platform (sill at its deck, a
+    // brush shelter, bumpers and a leveler each), drive-in doors past it.
+    let door_paint = mul(pal.steel, 0.6);
+    let mut on_dock: Vec<(f32, f32)> = Vec::new();
+    for k in 0..doors {
+        let t = -front.len * 0.5 + (k as f32 + 0.5) * (front.len / doors as f32);
+        if docked && t.abs() + 1.7 < dock_half {
+            dock_door(g, c, &front, t, 3.0, 3.2, door_paint, Dock { sill: 1.2, shelter: true, bollards: false, apron: 0.0 }, 21);
+            on_dock.push((t, 3.0));
+        } else {
+            dock_door(g, c, &front, t, 4.0, 4.4, door_paint, Dock::DRIVE_IN, 21);
+        }
+    }
+    if docked {
+        loading_dock(g, c, &front, -dock_half, dock_half, dock_d, 1.2, &on_dock, mul(wall, 0.8));
     }
     for face in c.faces(poly) {
         if face.len > 5.0 {
-            band_windows(g, c, rng, &face, 1.5, 1, 4.0);
+            // On the front the band runs over the dock doors' heads and
+            // shelters (up to ~5.1 m), not through them.
+            band_windows(g, c, rng, &face, if face.is_front { 4.1 } else { 1.5 }, 1, 4.0);
+            band_frame(g, c, &face, if face.is_front { 4.1 } else { 1.5 }, 1, 4.0, c.style.trim_color);
             grime(g, c, rng, &face, 1.5, h, 2.5);
+            // [r41-industry] Panel joints, patched panels, rain streaks from
+            // the roof edge, a service door and the meters on the sides.
+            cladding(g, c, &face, 1.5, h, Panel, wall, 22);
+            streaks(g, c, &face, h, (face.len / 5.0) as i32 + 1, Panel, wall, c.wear > 0.45, 23);
+            // [r41-industry] A pressed coping on the wall head, block
+            // courses in the plinth on the sides (Mid).
+            if c.reach_out(&face) > 0.3 {
+                g.lod(Lod::Mid, |g| face.bx(g, f, Metal, 0.0, h + 0.15, 0.06, Vec3::new(face.len + 0.24, 0.3, 0.24), mul(wall, 0.7)));
+            }
+
+            if !face.is_front && face.len > 10.0 {
+                service_door(g, c, &face, face.len * 0.35, mul(pal.steel, 0.75), 24);
+                wall_services(g, c, &face, -face.len * 0.36, h, 25);
+            }
+        }
+    }
+    // [r41-industry] Block courses in the plinth on the sides (its faces
+    // stand 0.1 m proud of the panels).
+    for (i, face) in c.faces(&offset_poly(poly, -0.1)).iter().enumerate() {
+        if !face.is_front && face.len > 5.0 {
+            wall_dress(g, c, face, 0.0, 1.5, 1.5, WallMat::Stone, mul(pal.concrete(0), 0.85), 0x1B10 + i as u64);
         }
     }
     // Chimneys, tanks and pipes.
@@ -301,7 +462,7 @@ pub fn factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             continue;
         }
         let t = -front.len * 0.5 + (k as f32 + 0.5) * (front.len / doors as f32);
-        let p = front.at(t, 7.5);
+        let p = front.at(t, if docked { 6.4 + dock_d } else { 7.5 });
         if vehicle_fits(c, p, front.yaw() + std::f32::consts::FRAC_PI_2, Vehicle::Truck) {
             let col = pick(rng, &pal.car_colors);
             vehicle(g, f, pal, rng, p, 0.0, front.yaw() + std::f32::consts::FRAC_PI_2, Vehicle::Truck, col);
@@ -350,9 +511,14 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let h = rng.random_range(5.0..12.0);
         let rusty = coin(rng, 0.3 + 0.6 * c.wear);
-        tank_vertical(g, f, p, rr, 0.0, h, if rusty { Rust } else { Metal }, if rusty { pal.rust } else { pick(rng, &pal.metal_paint) });
+        let (ts, tc) = if rusty { (Rust, pal.rust) } else { (Metal, pick(rng, &pal.metal_paint)) };
+        tank_vertical(g, f, p, rr, 0.0, h, ts, tc);
+        // [r41-industry] Foundation ring, seams, wind girder, runs down
+        // the shell, a spiral stair (a caged ladder on a small tank), the
+        // roof rail, a valve at the foot.
+        let top = tank_dress(g, c, p, rr, h, ts, tc, front.out, 61);
         let w = f.to_world(p.x, p.y);
-        aviation_light(g, pal, Vec3::new(w.x, h + 1.3, w.y), 0.3);
+        aviation_light(g, pal, Vec3::new(w.x, top + 0.3, w.y), 0.3);
         tanks.push((p, rr));
     }
     // Pipe runs linking tank tops and running to a manifold by the gate.
@@ -380,10 +546,13 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let ph = front.at(-front.len * 0.3, 5.0);
     if c.inside_local(ph) {
         let house = fit_inside(c, &rect(ph.x, ph.y, 3.0, 2.5));
-        extrude(g, f, Metal, &house, 0.0, 3.5, pick(rng, &pal.metal_paint));
-        let hf = c.front_face(&house);
-        roller_door(g, c, &hf, 0.0, 2.6, 2.8, mul(pal.steel, 0.6));
-        vent_stack(g, f, ph, 3.5, 0.3, 1.5, mul(pal.steel, 0.7));
+        let _ = pick(rng, &pal.metal_paint);
+        // [r41-industry] A brick or block pump house with its windows set
+        // in, a coping and its services (`works_hut`).
+        let brick = h01(c, 68, 0) < 0.5;
+        let (wall, col) = if brick { (WallMat::Brick, mul(hpick(c, 69, &pal.brick), 0.9)) } else { (WallMat::Concrete, mul(pal.concrete(1), 0.95)) };
+        let hh = works_hut(g, c, &house, 1, 3.4, wall, col, &WinLook::works(mul(DARK, 1.4)), 67);
+        vent_stack(g, f, ph, hh, 0.3, 1.5, mul(pal.steel, 0.7));
     }
     if let Some((p, rr)) = tanks.last() {
         let flare = *p + Vec2::new(rr + 3.0, 0.0);
@@ -393,6 +562,15 @@ pub fn tank_farm(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Glow).boxed(Vec3::new(w.x, 18.9, w.y), Vec3::new(0.9, 1.6, 0.9), 0.0, rgba([3.0, 1.4, 0.3]));
         }
     }
+    // [r41-industry] Oil soaked into the yard by the manifold and the pump
+    // house, a gatehouse with its barrier at the gate.
+    for k in 0..4u64 {
+        let p = front.at((h01(c, 62, k) - 0.5) * front.len * 0.7, -3.0 - 6.0 * h01(c, 63, k));
+        oil_stain(g, c, p, 0.8 + 1.6 * h01(c, 64, k), 0.04 + 0.0017 * k as f32, 65 + k);
+    }
+    // The hut stands 3 m along from the gate's floodlight (its 3 m wide
+    // footprint 1.5 m clear of the pole); its paint is a hash pick.
+    gatehouse(g, c, front.at(-front.len * 0.4 + 3.0, -2.2), 4.0, mul(hpick(c, 66, &pal.panel), 0.95));
     // Fence, floodlights, hazard signs.
     fence_lot(g, c, &yard, 2.4, true);
     for p in [front.at(-front.len * 0.4, -1.5), front.at(front.len * 0.4, -1.5)] {
@@ -431,10 +609,46 @@ pub fn datacenter(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             face.bx(g, f, Matte, t, h * 0.5, 0.08, Vec3::new(0.25, h - 1.2, 0.16), mul(panel, 0.6));
         }
         face.decal(g, f, Glow, 0.0, h - 0.9, 0.05, face.len * 0.96, 0.08, mul([0.5, 1.3, 2.2], 0.6));
-        // Louvre bands low down.
+        // Louvre bands low down. [r41-industry] Set in a frame with a
+        // mullion every 3 m and the blades across (Mid), so the intake
+        // reads as a grille, not a painted stripe.
         face.decal(g, f, Matte, 0.0, 2.2, 0.06, face.len * 0.9, 1.0, mul(panel, 0.5));
+        ribbon_frame(g, c, &face, 2.2, face.len * 0.9, 1.0, mul(panel, 0.75));
+        g.lod(Lod::Mid, |g| {
+            for k in 0..4 {
+                face.decal(g, f, Matte, 0.0, 1.85 + k as f32 * 0.24, 0.067, face.len * 0.9, 0.06, mul(panel, 0.85));
+            }
+        });
+        // [r41-industry] Panel joints and a replaced panel, rain runs from
+        // the cornice, a fire exit and the meters on the blind sides.
+        cladding(g, c, &face, 1.0, h - 0.4, Panel, panel, 161);
+        streaks(g, c, &face, h - 0.8, (face.len / 7.0) as i32 + 1, Panel, panel, false, 162);
+        if !face.is_front && face.len > 10.0 {
+            service_door(g, c, &face, face.len * 0.2, mul(panel, 0.75), 163);
+            wall_services(g, c, &face, -face.len * 0.2, 4.5, 164);
+        }
     }
-    // Roof plant: rows of chillers. [pt-visual] A high-end data centre
+    // [r41-industry] The plant screen: a louvred wall standing back from
+    // the roof's edge around the chillers (base: the stepped top of a
+    // real data hall), its blades (Mid).
+    let screen = offset_poly(&hall, 1.2);
+    if screen.len() >= 3 && nd_sim::zoning::polygon_area(&screen).abs() > 120.0 {
+        let sc = mul(panel, 0.72);
+        for (i, face) in c.faces(&screen).iter().enumerate() {
+            if face.len < 2.0 {
+                continue;
+            }
+            // Ends staggered by face so two never share a plane.
+            let over = 0.06 + 0.004 * (i % 2) as f32;
+            face.bx(g, f, Panel, 0.0, h + 1.5, 0.06, Vec3::new(face.len + over, 3.0, 0.12), sc);
+            g.lod(Lod::Mid, |g| {
+                for k in 0..6 {
+                    face.decal(g, f, Matte, 0.0, h + 0.4 + k as f32 * 0.45, 0.124, face.len - 0.1, 0.07, mul(sc, 0.6));
+                }
+            });
+        }
+    }
+    // Roof plant: rows of chillers. [pt-visual] A high-end data center
     // keeps one row of chillers along the front and covers the rest of the
     // roof in solar panels.
     let solar = c.tier == nd_sim::Tier::High && nd_sim::zoning::polygon_area(&hall).abs() > 400.0;
@@ -523,24 +737,45 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         cornice(g, c, &shed, h - 0.3, 0.6, 0.2, Panel, mul(panel, 0.8));
         let dock = c.front_face(&shed);
         let docks = ((dock.len / 5.0) as i32).max(1);
+        // [r41-industry] A raised dock along the shed's yard face: dock
+        // doors with shelters, bumpers and levelers, steps at the end.
+        let dock_d = (2.4f32).min(c.reach_out(&dock) - 0.3);
+        let raised = dock_d > 1.2;
+        let mut bays: Vec<(f32, f32)> = Vec::new();
         for k in 0..docks {
             let t = -dock.len * 0.5 + (k as f32 + 0.5) * (dock.len / docks as f32);
-            roller_door(g, c, &dock, t, 3.4, 4.0, mul(pal.steel, 0.65));
-            f.bx(g, Matte, dock.at(t, 0.3).x, 1.1, dock.at(t, 0.3).y, Vec3::new(1.2, 0.5, 0.4), DARK);
+            let d = if raised { Dock { sill: 1.2, shelter: true, bollards: false, apron: 0.0 } } else { Dock::DRIVE_IN };
+            dock_door(g, c, &dock, t, 3.0, if raised { 3.0 } else { 4.0 }, mul(pal.steel, 0.65), d, 31);
+            bays.push((t, 3.0));
+            if !raised {
+                f.bx(g, Matte, dock.at(t, 0.3).x, 1.1, dock.at(t, 0.3).y, Vec3::new(1.2, 0.5, 0.4), DARK);
+            }
             if rng.random_bool(0.5) {
-                let p = dock.at(t, 6.0);
+                let p = dock.at(t, 6.0 + if raised { dock_d } else { 0.0 });
                 if vehicle_fits(c, p, dock.yaw() + std::f32::consts::FRAC_PI_2, Vehicle::Truck) {
                     let col = pick(rng, &pal.car_colors);
                     vehicle(g, f, pal, rng, p, 0.0, dock.yaw() + std::f32::consts::FRAC_PI_2, Vehicle::Truck, col);
                 }
             }
         }
+        if raised {
+            loading_dock(g, c, &dock, -dock.len * 0.46, dock.len * 0.46, dock_d, 1.2, &bays, mul(hpick(c, 37, &pal.concrete), 0.85));
+        }
         canopy(g, c, &dock, 0.0, 5.0, dock.len * 0.95, 3.0, mul(panel, 0.85));
         sign_board(g, c, rng, &dock, 0.0, h - 1.2, (dock.len * 0.4).min(12.0), 1.3);
         roof_gear(g, c, rng, &shed, h, 0.5);
+        flat_roof_kit(g, c, &shed, h, 32);
         for face in c.faces(&shed) {
             if !face.is_front && face.len > 6.0 {
                 band_windows(g, c, rng, &face, 5.5, 1, 3.0);
+                band_frame(g, c, &face, 5.5, 1, 3.0, c.style.trim_color);
+            }
+            if face.len > 5.0 {
+                cladding(g, c, &face, 1.3, h - 0.7, Panel, panel, 33);
+                streaks(g, c, &face, h - 0.7, (face.len / 6.0) as i32 + 1, Panel, panel, false, 34);
+            }
+            if !face.is_front && face.len > 10.0 {
+                service_door(g, c, &face, -face.len * 0.3, mul(panel, 0.7), 35);
             }
         }
     }
@@ -550,6 +785,7 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, Panel, &office, 0.0, 7.0, mul(panel, 0.95));
         for face in c.faces(&office) {
             band_windows(g, c, rng, &face, 0.0, 2, 3.5);
+            band_frame(g, c, &face, 0.0, 2, 3.5, c.style.trim_color);
         }
         parapet(g, c, &office, 7.0, 0.5, 0.2, Panel, mul(panel, 0.8));
         let of = c.front_face(&office);
@@ -598,7 +834,7 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     if !room_forty && (!c.inside_local(Vec2::new(u + CONTAINER_20 * 0.5, v)) || !c.inside_local(Vec2::new(u - CONTAINER_20 * 0.5, v))) {
                         break;
                     }
-                    // [r4] (K33) The standard box, in a line's colours.
+                    // [r4] (K33) The standard box, in a line's colors.
                     let y = k as f32 * CONTAINER_H;
                     if forty || !room_forty {
                         // (A place too short for a forty-footer: twenties, one on one.)
@@ -664,7 +900,18 @@ pub(super) fn shed(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2],
     gable_roof(g, c, poly, h, (inradius(poly) * 0.45).clamp(1.0, 3.5), mul(wall, 0.7));
     let front = c.front_face(poly);
     if front.len > 4.0 {
-        roller_door(g, c, &front, 0.0, (front.len * 0.35).min(4.0), (h - 0.6).min(4.0), mul(c.palette.steel, 0.6));
+        dock_door(g, c, &front, 0.0, (front.len * 0.35).min(4.0), (h - 0.6).min(4.0), mul(c.palette.steel, 0.6), Dock::PLAIN, 113);
+    }
+    // [r41-industry] Sheet laps and replaced sheets, rust and rain runs,
+    // roof lights and vents on the ridge, gutters along the eaves.
+    let rusty = matches!(s, crate::surface::Surface::WornMetal | crate::surface::Surface::Rust);
+    for (i, face) in c.faces(poly).iter().enumerate() {
+        cladding(g, c, face, 0.0, h, s, wall, 0x5ED0 + i as u64);
+        streaks(g, c, face, h, (face.len / 4.0) as i32 + 1, s, wall, rusty, 0x5ED8 + i as u64);
+    }
+    gable_roof_kit(g, c, poly, h, (inradius(poly) * 0.45).clamp(1.0, 3.5), mul(wall, 0.7), 0x5EE0);
+    for face in [front, c.faces(poly).into_iter().find(|f| f.out.dot(front.out) < -0.9).unwrap_or(front)] {
+        eaves_gutter(g, c, &face, h, mul(wall, 0.6));
     }
     let _ = rng;
 }
@@ -701,6 +948,13 @@ pub fn farmstead(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if nd_sim::zoning::polygon_area(&barn).abs() > 12.0 {
         let red = mix([0.45, 0.12, 0.08], pick(rng, &pal.metal_paint), 0.3);
         shed(g, c, rng, &barn, 4.5, red, Wood);
+        barn_dress(g, c, &barn, 4.5, red);
+        // [r41-industry] Board-and-batten: the boards' lines (Mid) and the
+        // grayed, replaced boards (base), so the barn reads as timber
+        // (`barn_dress` has drawn its rain runs).
+        for (i, face) in c.faces(&barn).iter().enumerate() {
+            wall_dress(g, c, face, 0.0, 4.5, 4.5, WallMat::Timber, red, 0xBA2E + i as u64 * 7);
+        }
     }
     // Silos beside it.
     let silos = rng.random_range(1..=3);
@@ -712,6 +966,17 @@ pub fn farmstead(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             tank_vertical(g, f, p, r, 0.0, h, Metal, mul(pal.steel, 1.1));
             let w = f.to_world(p.x, p.y);
             g.part(Metal).cylinder(w, r * 1.02, 0.25, h + 1.0, h + 2.4, 12, rgba(mul(pal.steel, 0.9)));
+            // [r41-industry] A caged ladder up the silo, runs down its
+            // side, the auger chute from its top.
+            tank_ladder(g, c, p, r, 0.0, h + 1.0, Vec2::new(0.0, -1.0), mul(pal.steel, 0.7));
+            tank_dress_runs(g, c, p, r, h, Metal, mul(pal.steel, 1.1), 101 + k as u64);
+            g.lod(crate::surface::Lod::Mid, |g| {
+                let a = f.at2(p + Vec2::new(r * 0.6, 0.0), h + 1.6);
+                let b = f.at2(p + Vec2::new(r + 2.2, 0.4), 2.2);
+                if c.inside_local(p + Vec2::new(r + 2.2, 0.4)) {
+                    g.part(Metal).tube(a, b, 0.14, 6, rgba(mul(pal.steel, 0.8)));
+                }
+            });
         }
     }
     // Greenhouse at the far end of the yard.
@@ -720,6 +985,19 @@ pub fn farmstead(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if nd_sim::zoning::polygon_area(&gh).abs() > 8.0 {
         extrude(g, f, Glass, &gh, 0.0, 2.6, mul(pick(rng, &pal.glass), 1.1));
         gable_roof(g, c, &gh, 2.6, 1.2, mul(pick(rng, &pal.glass), 1.2));
+        // [r41-industry] The glasshouse's white bars every 0.8 m and its
+        // eaves rail (Mid): it reads as a glasshouse, not a glass box.
+        g.lod(Lod::Mid, |g| {
+            for face in c.faces(&gh) {
+                let n = ((face.len / 0.8) as i32).clamp(1, 30);
+                for k in 0..=n {
+                    let t = -face.len * 0.5 + face.len * k as f32 / n as f32;
+                    face.bx(g, f, Matte, t.clamp(-face.len * 0.5 + 0.03, face.len * 0.5 - 0.03), 1.3, 0.02, Vec3::new(0.05, 2.6, 0.04), [0.86, 0.87, 0.85]);
+                }
+                face.bx(g, f, Matte, 0.0, 2.55, 0.03, Vec3::new(face.len, 0.1, 0.06), [0.86, 0.87, 0.85]);
+                face.bx(g, f, Concrete, 0.0, 0.2, 0.04, Vec3::new(face.len, 0.4, 0.08), mix(hpick(c, 0x6E, &pal.brick), [0.5, 0.5, 0.48], 0.3));
+            }
+        });
         ground(g, f, Foliage, &offset_poly(&gh, 0.4), 0.1, pal.foliage);
     }
     // A tractor (a van will do at this scale) and a water trough.
@@ -728,10 +1006,140 @@ pub fn farmstead(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         vehicle(g, f, pal, rng, t, 0.0, front.yaw(), Vehicle::Van, mix([0.2, 0.45, 0.15], pal.foliage, 0.2));
     }
     water_tank(g, f, front.at(front.len * 0.2, -2.5), 0.0, 0.8, 1.2, Metal, mul(pal.steel, 0.8));
+    farmyard(g, c, &front, yard_d, &lot);
     // Low fence along the road.
     if front.len > 6.0 {
         fence(g, c, front.at(-front.len * 0.48, -0.3), front.at(-front.len * 0.05, -0.3), 1.1, false);
     }
+}
+
+/// [r41-industry] A barn's front: a pair of sliding doors on a track with
+/// braced boards, a hayloft door over them, white trim at the corners and
+/// a vented cupola on the ridge; weathered boards down the walls.
+fn barn_dress(g: &mut Geometry, c: &Ctx, barn: &[Vec2], h: f32, red: [f32; 3]) {
+    let f = &c.frame;
+    let front = c.front_face(barn);
+    if front.len < 4.0 {
+        return;
+    }
+    let white = [0.82, 0.8, 0.74];
+    let dw = (front.len * 0.35).min(4.0);
+    for face in c.faces(barn) {
+        streaks(g, c, &face, h, (face.len / 2.5) as i32 + 1, Wood, red, false, 111);
+    }
+    g.lod(crate::surface::Lod::Mid, |g| {
+        // The door track and the trim boards around the doors.
+        front.bx(g, f, Matte, 0.0, (h - 0.6).min(4.0) + 0.12, 0.12, Vec3::new(dw * 2.0 + 0.4, 0.12, 0.1), CHARCOAL);
+        for s in [-1.0f32, 1.0] {
+            front.decal(g, f, Matte, s * dw * 0.5, (h - 0.6).min(4.0) * 0.5, 0.071, 0.14, (h - 0.6).min(4.0), white);
+            front.decal(g, f, Matte, s * (front.len * 0.5 - 0.08), h * 0.5, 0.012, 0.16, h, white);
+        }
+        // The hayloft door up each gable end (the short faces under the
+        // ridge's ends; the front is an eave): a framed door standing
+        // proud of the gable, which leans in from the 0.4 m overhang at
+        // the eave to the wall line at the ridge (`kit::gable_roof`).
+        let rise = (inradius(barn) * 0.45).clamp(1.0, 3.5);
+        if super::kit::rectangular_enough(barn, front.out) {
+            for face in c.faces(barn) {
+                if face.out.dot(front.out).abs() > 0.5 || face.len < 3.0 {
+                    continue;
+                }
+                let dh = (rise * 0.5).min(1.4);
+                let yb = h + 0.15;
+                let half_top = (face.len * 0.5 + 0.4) * (1.0 - (yb + dh - h) / rise);
+                let dw = (half_top * 2.0 - 0.4).min(1.3);
+                if dw < 0.6 {
+                    continue;
+                }
+                let proud = 0.4 * (1.0 - 0.15 / rise) + 0.06;
+                face.bx(g, f, Matte, 0.0, yb + dh * 0.5, proud * 0.5, Vec3::new(dw + 0.2, dh + 0.2, proud), white);
+                face.bx(g, f, Wood, 0.0, yb + dh * 0.5, proud * 0.5 + 0.02, Vec3::new(dw, dh, proud), mul(red, 0.8));
+            }
+        }
+        // The cupola on the ridge.
+        let ctr = poly_center(barn);
+        let ridge = h + rise;
+        f.bx(g, Wood, ctr.x, ridge + 0.35, ctr.y, Vec3::new(1.1, 0.9, 1.1), white);
+        let w = f.to_world(ctr.x, ctr.y);
+        g.part(Metal).cylinder(w, 0.85, 0.05, ridge + 0.8, ridge + 1.5, 4, rgba(mul(red, 0.6)));
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        // Braces: a white X on each leaf.
+        let dh = (h - 0.6).min(4.0);
+        for s in [-1.0f32, 1.0] {
+            let tc = s * dw * 0.25;
+            for (a, b) in [((-1.0f32, -1.0f32), (1.0f32, 1.0f32)), ((-1.0, 1.0), (1.0, -1.0))] {
+                let pa = f.at2(front.at(tc + a.0 * dw * 0.22, 0.083), dh * 0.5 + a.1 * dh * 0.42);
+                let pb = f.at2(front.at(tc + b.0 * dw * 0.22, 0.083), dh * 0.5 + b.1 * dh * 0.42);
+                flat_bar(g.part(Matte), pa, pb, 0.13, f.dir3(front.out), white);
+            }
+        }
+    });
+}
+
+/// [r41-industry] The farmyard: a dirt track from the gate through the
+/// yard to the fields, round bales stacked by the barn, a muck heap, a
+/// trough, a trailer, and post-and-wire fencing along the field margin.
+fn farmyard(g: &mut Geometry, c: &Ctx, front: &Face, yard_d: f32, lot: &[Vec2]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let a = front.at(-front.len * 0.02, 0.0);
+    let b = front.at(-front.len * 0.02, -yard_d - 2.0);
+    let track = [a, b];
+    let track3: Vec<Vec2> = track.iter().map(|p| clamp_into(lot, *p)).collect();
+    g.part(Dirt).path_strip(&track3.iter().map(|p| f.to_world(p.x, p.y)).collect::<Vec<_>>(), 0.0, 3.2, 0.045, rgba(mul(pal.dirt, 0.78)));
+    g.lod(crate::surface::Lod::Mid, |g| {
+        // Round bales two high, ends to the yard.
+        let base = front.at(-front.len * 0.38, -yard_d * 0.8);
+        let straw = mix(pal.foliage_dry, [0.75, 0.62, 0.32], 0.6);
+        for k in 0..5 {
+            let row = if k < 3 { 0.0 } else { 1.0 };
+            let q = base + front.tangent * ((k % 3) as f32 * 1.6 + row * 0.8);
+            if !c.inside_local(q) || distance_to_boundary(q, &c.lot_poly) < 1.0 {
+                continue;
+            }
+            let w = f.to_world(q.x, q.y);
+            let d = f.dir3(front.out);
+            g.part(Foliage).pipe(w - Vec2::new(d.x, d.z) * 0.6, Vec2::new(d.x, d.z), 1.2, 0.75, 0.75 + row * 1.45, 10, rgba(mul(straw, 0.9 + 0.1 * (k % 2) as f32)));
+        }
+        // The muck heap and a trailer.
+        let m = front.at(front.len * 0.42, -yard_d * 0.75);
+        if c.inside_local(m) && distance_to_boundary(m, &c.lot_poly) > 2.0 {
+            g.part(Dirt).cylinder(f.to_world(m.x, m.y), 1.8, 0.5, 0.0, 1.1, 8, rgba([0.2, 0.16, 0.1]));
+        }
+        let t = front.at(-front.len * 0.3, -2.0);
+        if c.inside_local(t) && distance_to_boundary(t, &c.lot_poly) > 1.6 {
+            front.bx(g, f, Metal, -front.len * 0.3, 0.9, -2.0, Vec3::new(4.0, 0.5, 2.0), mix([0.2, 0.35, 0.6], pal.steel, 0.3));
+            front.bx(g, f, Metal, -front.len * 0.3, 1.35, -1.02, Vec3::new(4.0, 0.4, 0.06), mix([0.2, 0.35, 0.6], pal.steel, 0.3));
+            front.bx(g, f, Metal, -front.len * 0.3, 1.35, -2.98, Vec3::new(4.0, 0.4, 0.06), mix([0.2, 0.35, 0.6], pal.steel, 0.3));
+            for s in [-1.0f32, 1.0] {
+                front.bx(g, f, Matte, -front.len * 0.3 + 0.3 * s, 0.4, -2.0 + s * 1.05, Vec3::new(0.8, 0.8, 0.3), CHARCOAL);
+            }
+        }
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        // Post and wire along the field margin.
+        let (lo, hi) = bounds(lot);
+        let v = lo.y + yard_d - 0.4;
+        let mut u = lo.x + 1.0;
+        let mut last: Option<Vec3> = None;
+        while u < hi.x - 1.0 {
+            let q = Vec2::new(u, v);
+            if c.inside_local(q) && (u - a.x).abs() > 2.2 {
+                let w = f.to_world(q.x, q.y);
+                g.part(Wood).cylinder(w, 0.06, 0.06, 0.0, 1.2, 5, rgba(mul(pal.wood, 0.7)));
+                let top = Vec3::new(w.x, 1.05, w.y);
+                if let Some(l) = last {
+                    g.part(Matte).beam(l, top, 0.015, rgba(mul(GALVANIZED, 0.7)));
+                    g.part(Matte).beam(l - Vec3::Y * 0.45, top - Vec3::Y * 0.45, 0.015, rgba(mul(GALVANIZED, 0.7)));
+                }
+                last = Some(top);
+            } else {
+                last = None;
+            }
+            u += 2.5;
+        }
+    });
 }
 
 // ── oil field ────────────────────────────────────────────────────────────────
@@ -753,6 +1161,7 @@ pub fn oil_field(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Pumpjacks on a loose grid.
     let (lo, hi) = bounds(&offset_poly(&lot, 4.0));
     let mut jacks = 0;
+    let mut taken: Vec<(Vec2, f32)> = Vec::new();
     let (mut v, steel) = (lo.y + 3.0, pick(rng, &pal.metal_paint));
     while v < hi.y && jacks < 6 {
         let mut u = lo.x + 3.0;
@@ -760,6 +1169,7 @@ pub fn oil_field(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let p = Vec2::new(u + rng.random_range(-1.5..1.5), v);
             if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 4.0 {
                 pumpjack(g, c, rng, p, steel);
+                taken.push((p, 4.0));
                 jacks += 1;
             }
             u += 11.0;
@@ -770,6 +1180,7 @@ pub fn oil_field(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if let Some(p) = c.random_inside(rng, 5.0) {
         if distance_to_boundary(p, &c.lot_poly) > 4.0 {
             derrick(g, c, p, rng.random_range(14.0..22.0));
+            taken.push((p, 3.6));
         }
     }
     // Storage tanks and a flare by the gate.
@@ -778,11 +1189,20 @@ pub fn oil_field(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let p = front.at(front.len * (0.25 + 0.15 * k as f32), -4.5);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.0 {
             tank_vertical(g, f, p, 2.2, 0.0, 5.0, Rust, pal.rust);
+            // [r41-industry] A caged ladder, seams, the valve and runs.
+            tank_dress(g, c, p, 2.2, 5.0, Rust, pal.rust, front.out, 171 + k as u64);
         }
     }
     let flare = front.at(-front.len * 0.38, -3.0);
     if c.inside_local(flare) && distance_to_boundary(flare, &c.lot_poly) > 1.0 {
         chimney(g, f, flare, 0.35, 0.0, 12.0, mul(pal.steel, 0.7), [2.4, 1.0, 0.25]);
+    }
+    // [r41-industry] The lease's operator cabin by the gate: block walls,
+    // set-in windows, a coping (`works_hut`), where no pumpjack swings.
+    let cab = front.at(-front.len * 0.1, -3.6);
+    let cab_poly = rect(cab.x, cab.y, 2.4, 1.5);
+    if poly_inside(c, &cab_poly) && cab_poly.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.8) && taken.iter().all(|(p, r)| p.distance(cab) > r + 3.2) {
+        works_hut(g, c, &cab_poly, 1, 3.0, WallMat::Concrete, mul(hpick(c, 172, &pal.panel), 0.95), &WinLook::plain(mul(DARK, 1.6)), 173);
     }
     weeds(g, c, rng, &lot, 6);
 }
@@ -828,7 +1248,7 @@ fn derrick(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32) {
         let b = f.at(p.x + q.x * top, h, p.y + q.y * top);
         g.part(Metal).beam(a, b, 0.18, rgba(steel));
     }
-    // Braces every few metres.
+    // Braces every few meters.
     let levels = (h / 4.0) as i32;
     for k in 1..levels {
         let t = k as f32 / levels as f32;
@@ -869,6 +1289,27 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let h = rng.random_range(16.0..30.0);
         let w = f.to_world(p.x, p.y);
         g.part(Metal).cylinder(w, r, r * 0.9, 0.0, h, 12, rgba(steel));
+        // [r41-industry] The column's dished head and its skirt on a
+        // concrete plinth (base: the column reads as a vessel, not a
+        // post), insulation bands down the shell (Mid).
+        {
+            let a = MeshData::ngon(w, r * 0.9, 12, 0.0, h);
+            let b = MeshData::ngon(w, r * 0.55, 12, 0.0, h + r * 0.35);
+            let top = MeshData::ngon(w, r * 0.12, 12, 0.0, h + r * 0.5);
+            g.part(Metal).frustum_capped(&a, &b, false, false, rgba(mul(steel, 0.95)));
+            g.part(Metal).frustum_capped(&b, &top, false, true, rgba(mul(steel, 0.9)));
+            g.part(Concrete).cylinder_capped(w, r + 0.45, r + 0.45, 0.0, 0.9, 12, false, true, rgba(pal.concrete(1)));
+            g.lod(Lod::Mid, |g| {
+                let mut y = 3.0;
+                while y < h - 2.0 {
+                    let rr = r - (r * 0.1) * y / h + 0.03;
+                    g.part(Matte).cylinder_capped(w, rr, rr, y - 0.08, y + 0.08, 12, false, false, rgba(mul(steel, 0.72)));
+                    y += 3.0;
+                }
+            });
+        }
+        // [r41-industry] A caged ladder up the column, toward the road.
+        tank_ladder(g, c, p, r * 0.95, 0.0, h, Vec2::new(0.0, -1.0), mix(SAFETY_YELLOW, CHARCOAL, 0.3));
         // Platforms ring the column.
         for k in 1..(h / 6.0) as i32 {
             g.part(Matte).cylinder(w, r + 0.6, r + 0.6, k as f32 * 6.0, k as f32 * 6.0 + 0.15, 12, rgba(mul(pal.warning_light, 0.35)));
@@ -879,8 +1320,9 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if tops.len() >= 2 {
         let a = tops[0];
         let b = tops[tops.len() - 1];
-        pipe_run(g, f, &[Vec3::new(a.x, 6.0, a.z + 2.5), Vec3::new(b.x, 6.0, b.z + 2.5)], 0.35, mul(pal.steel, 0.75));
-        pipe_run(g, f, &[Vec3::new(a.x, 4.5, a.z + 2.5), Vec3::new(b.x, 4.5, b.z + 2.5)], 0.25, mul(pick(rng, &pal.metal_paint), 0.9));
+        // [r41-industry] The lines on a pipe rack of portal frames.
+        let paint = mul(pick(rng, &pal.metal_paint), 0.9);
+        pipe_rack(g, c, Vec2::new(a.x - 1.5, a.z + 2.5), Vec2::new(b.x + 1.5, b.z + 2.5), 5.4, &[(0.35, mul(pal.steel, 0.75)), (0.25, paint), (0.18, mix(SAFETY_YELLOW, pal.steel, 0.4)), (0.14, mul(pal.steel, 0.9))], mul(pal.rust, 0.8));
         for t in &tops {
             if c.inside_local(Vec2::new(t.x, t.z + 2.5)) {
                 f.bx(g, Matte, t.x, 3.0, t.z + 2.5, Vec3::new(0.3, 6.0, 0.3), CHARCOAL);
@@ -892,6 +1334,7 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let p = Vec2::new(lo.x + (k as f32 + 0.5) * (hi.x - lo.x) / 3.0, hi.y - 4.0);
         if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 3.5 {
             tank_vertical(g, f, p, 3.0, 0.0, 4.5, Metal, mul(pal.steel, 1.15));
+            tank_dress(g, c, p, 3.0, 4.5, Metal, mul(pal.steel, 1.15), Vec2::new(0.0, -1.0), 71);
         }
     }
     // A cracking unit: a boxy furnace with a stack.
@@ -899,6 +1342,16 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let furnace = fit_inside(c, &rect(fu.x, fu.y, 3.0, 2.5));
     if nd_sim::zoning::polygon_area(&furnace).abs() > 10.0 {
         extrude(g, f, Rust, &furnace, 0.0, 7.0, mul(pal.rust, 0.9));
+        // [r41-industry] The furnace's casing sheets, burner rows and soot.
+        for (i, face) in c.faces(&furnace).iter().enumerate() {
+            cladding(g, c, face, 0.0, 7.0, Rust, mul(pal.rust, 0.9), 0x7EF0 + i as u64);
+            streaks(g, c, face, 7.0, (face.len / 2.0) as i32 + 1, Rust, [0.09, 0.08, 0.08], true, 0x7EF8 + i as u64);
+            if face.len > 3.0 {
+                g.lod(Lod::Mid, |g| {
+                    face.bx(g, f, Metal, 0.0, 1.4, 0.18, Vec3::new(face.len - 0.6, 0.3, 0.36), mul(pal.steel, 0.55));
+                });
+            }
+        }
         let stack = poly_center(&furnace);
         if nd_sim::zoning::point_in_polygon(stack, &furnace) && distance_to_boundary(stack, &furnace) > 0.7 {
             chimney(g, f, stack, 0.6, 7.0, 14.0, mul(pal.steel, 0.6), pal.aviation_light);
@@ -917,7 +1370,16 @@ pub fn refinery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     let front = c.front_face(&lot);
+    // [r41-industry] The blast-proof control room by the gate: cast
+    // concrete with its panel joints, few small windows set deep, a
+    // coping (`works_hut`), where no column stands.
+    let cr = front.at(-front.len * 0.02, -5.5);
+    let cr_poly = rect(cr.x, cr.y, 3.6, 2.4);
+    if poly_inside(c, &cr_poly) && cr_poly.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 1.0) && tops.iter().all(|t| Vec2::new(t.x, t.z).distance(cr) > 7.0) && furnace.iter().all(|q| q.distance(cr) > 5.0) {
+        works_hut(g, c, &cr_poly, 1, 3.6, WallMat::Concrete, mul(pal.concrete(0), 1.05), &WinLook::plain(mul(DARK, 1.6)), 0x7EC0);
+    }
     sign_board(g, c, rng, &front, front.len * 0.1, 2.4, (front.len * 0.3).min(8.0), 0.8);
+    gatehouse(g, c, front.at(-front.len * 0.3, -2.4), 4.0, [0.82, 0.82, 0.8]);
     for p in [front.at(-front.len * 0.45, -1.5), front.at(front.len * 0.45, -1.5)] {
         floodlight(g, c, p, 10.0);
     }
@@ -984,7 +1446,7 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             } else if fits && !coin(rng, 0.15) {
                 let high = rng.random_range(2..=4);
                 for k in 0..high {
-                    // [r4] (K33) The standard box, in a line's colours.
+                    // [r4] (K33) The standard box, in a line's colors.
                     let line = shipping_line(rng.random());
                     let look = if coin(rng, 0.12) { BoxLook::Reefer } else { BoxLook::Dry };
                     iso_container(g, c, rng, u, v, 0.0, true, k as f32 * CONTAINER_H, line, look);
@@ -1049,8 +1511,13 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Gatehouse and lights.
     let gate = front.at(front.len * 0.42, -2.5);
-    if poly_inside(c, &rect(gate.x, gate.y, 1.4, 1.2)) {
-        extrude(g, f, Panel, &rect(gate.x, gate.y, 1.4, 1.2), 0.0, 2.8, pick(rng, &pal.panel));
+    let gate_paint = hpick(c, 85, &pal.panel);
+    // [r41-industry] The gatehouse with its window to the road and a
+    // barrier arm; oil where the lorries wait on the loading lane.
+    gatehouse(g, c, gate, 0.0, gate_paint);
+    for k in 0..5u64 {
+        let p = Vec2::new(lo.x + 4.0 + (hi.x - lo.x - 8.0) * h01(c, 81, k), lane_v + 0.6 * (h01(c, 82, k) - 0.5));
+        oil_stain(g, c, p, 0.7 + 1.0 * h01(c, 83, k), 0.04 + 0.0017 * k as f32, 84 + k);
     }
     for p in [front.at(-front.len * 0.45, -1.5), Vec2::new(lo.x + 1.5, hi.y - 1.5), Vec2::new(hi.x - 1.5, hi.y - 1.5)] {
         floodlight(g, c, p, 14.0);
@@ -1090,6 +1557,19 @@ fn yard_gantry(g: &mut Geometry, c: &Ctx, a0: f32, a1: f32, cross: f32, h: f32, 
     let t = a0 + span * 0.38;
     bx(g, Matte, t, 0.0, h + 1.3, Vec3::new(2.6, 0.7, 3.6), CHARCOAL);
     bx(g, Matte, t - 1.0, 1.2, h + 1.9, Vec3::new(1.2, 1.0, 1.0), steel);
+    // [r41-industry] The driver's cab slung beside the trolley, and the
+    // electrical house riding the girders at one end (base: they make the
+    // crane read as a machine from a few blocks); the house's louvres (Mid).
+    bx(g, Glass, t, 2.65, h - 0.7, Vec3::new(1.8, 1.7, 1.6), mul(c.palette.glass_dark, 1.2));
+    bx(g, Matte, t, 2.65, h + 0.25, Vec3::new(2.0, 0.2, 1.8), mul(steel, 0.8));
+    let eh = a1 - 2.4;
+    bx(g, Metal, eh, 0.0, h + 2.2, Vec3::new(3.6, 2.4, 3.4), mul(steel, 0.92));
+    g.lod(Lod::Mid, |g| {
+        for x in [-1.72f32, 1.72] {
+            bx(g, Matte, eh, x, h + 2.3, Vec3::new(2.4, 0.8, 0.05), mul(DARK, 1.3));
+        }
+        bx(g, Matte, eh, 0.0, h + 3.45, Vec3::new(3.8, 0.1, 3.6), mul(steel, 0.7));
+    });
     let low = 4.0 * crate::CONTAINER_H + 1.2;
     for x in [-0.8f32, 0.8] {
         bx(g, Matte, t, x, (h + low) * 0.5, Vec3::new(0.05, h - low, 0.05), DARK);
@@ -1118,6 +1598,17 @@ pub fn fish_processing(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let sf = c.front_face(&shed_poly);
         sign_board(g, c, rng, &sf, sf.len * 0.25, h - 1.0, (sf.len * 0.3).min(7.0), 0.9);
         band_windows(g, c, rng, &sf, 0.5, 1, 2.6);
+        band_frame(g, c, &sf, 0.5, 1, 2.6, c.style.trim_color);
+        // [r41-industry] Sheet laps, salt-rust runs, a service door and
+        // the wet yard where the crates are hosed down.
+        for face in c.faces(&shed_poly) {
+            cladding(g, c, &face, 0.0, h, Metal, paint, 181);
+            streaks(g, c, &face, h, (face.len / 3.0) as i32 + 1, Metal, paint, true, 182);
+            if !face.is_front && face.len > 7.0 {
+                service_door(g, c, &face, face.len * 0.25, mul(paint, 0.7), 183);
+            }
+        }
+        gable_roof_kit(g, c, &shed_poly, h, (inradius(&shed_poly) * 0.45).clamp(1.0, 3.5), mul(paint, 0.7), 184);
     }
     // Ice plant: a white block with cooling fans on the roof.
     let ice = fit_inside(c, &rect(lo.x + 4.0, lo.y + depth * 0.25, 3.0, (depth * 0.15).clamp(2.0, 3.5)));
@@ -1184,10 +1675,17 @@ pub fn truck_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         v += bay_d + 7.0;
     }
-    for p in &bays {
+    for (i, p) in bays.iter().enumerate() {
         for s in [-1.0f32, 1.0] {
             f.flat(g, Glow, p.x + s * bay_w * 0.5, 0.05, p.y, 0.12, bay_d * 0.95, 0.0, mul(pal.lane_marker, 0.6));
         }
+        // [r41-industry] A wheel stop at the head of the bay and oil
+        // dripped where the engines stand.
+        let k = i as u64;
+        oil_stain(g, c, Vec2::new(p.x + (h01(c, 91, k) - 0.5) * 1.2, p.y + bay_d * 0.3), 0.5 + 0.6 * h01(c, 92, k), 0.04 + 0.0011 * (i % 7) as f32, 93 + k);
+        g.lod(crate::surface::Lod::Near, |g| {
+            f.bx(g, Concrete, p.x, 0.08, p.y + bay_d * 0.5 - 0.5, Vec3::new(1.8, 0.16, 0.25), mix(SAFETY_YELLOW, pal.concrete(0), 0.4));
+        });
     }
     let n = ((bays.len() as f32) * occupancy).round() as usize;
     let mut order: Vec<usize> = (0..bays.len()).collect();
@@ -1211,17 +1709,52 @@ pub fn truck_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Metal, fuel.x + k * 1.2, 0.95, fuel.y, Vec3::new(0.6, 1.3, 0.5), mul(pal.warning_light, 0.5));
         }
         f.bx(g, Matte, fuel.x, 4.2, fuel.y, Vec3::new(6.0, 0.3, 3.0), mul(pal.steel, 0.9));
+        // [r41-industry] The canopy's fascia stripe and downlights, crash
+        // bollards around the pumps, a spill kit bin.
+        for s in [-1.0f32, 1.0] {
+            let fa = Face::new(fuel + Vec2::new(-3.0, s * 1.5), fuel + Vec2::new(3.0, s * 1.5), Vec2::new(0.0, s));
+            fa.decal(g, f, Glow, 0.0, 4.2, 0.012, 5.8, 0.12, mul(pal.hi_vis, 0.8));
+        }
+        for k in [-1.6f32, 0.0, 1.6] {
+            f.bx(g, Glow, fuel.x + k, 4.03, fuel.y, Vec3::new(0.4, 0.04, 0.4), mul(pal.street_lamp, 1.1));
+        }
+        g.lod(crate::surface::Lod::Near, |g| {
+            for k in [-2.2f32, 2.2] {
+                for s in [-0.55f32, 0.55] {
+                    bollard_post(g, c, fuel + Vec2::new(k, s), 0.9);
+                }
+            }
+            f.bx(g, Matte, fuel.x + 2.9, 0.45, fuel.y + 1.1, Vec3::new(0.8, 0.9, 0.6), [0.75, 0.62, 0.08]);
+        });
         for k in [-1.0f32, 1.0] {
             f.bx(g, Matte, fuel.x + k * 2.6, 2.1, fuel.y, Vec3::new(0.2, 4.2, 0.2), mul(pal.steel, 0.7));
         }
     }
     let office = front.at(front.len * 0.35, -3.0);
-    if poly_inside(c, &rect(office.x, office.y, 3.0, 1.3)) {
-        let col = pick(rng, &pal.container_colors);
+    // [r41-industry] Most fleet yards keep their office in a block
+    // building by the gate (two storeys, brick or block, windows set in,
+    // a coping: `works_hut`); the rest in a cabin.
+    let block_office = rect(office.x, office.y + 0.5, 3.2, 2.0);
+    let col = pick(rng, &pal.container_colors);
+    if h01(c, 148, 0) < 0.6 && poly_inside(c, &block_office) && block_office.iter().all(|q| distance_to_boundary(*q, &c.lot_poly) > 0.5) && bays.iter().all(|b| (b.y - bay_d * 0.5) > office.y + 0.5 + 2.6) {
+        let brick = h01(c, 149, 0) < 0.5;
+        let (wall, wc) = if brick { (WallMat::Brick, hpick(c, 150, &pal.brick)) } else { (WallMat::Render, mix(hpick(c, 151, &pal.panel), [0.85, 0.84, 0.8], 0.5)) };
+        let look = if brick { WinLook::brick([0.9, 0.9, 0.88], wc) } else { WinLook::render(UPVC, wc) };
+        works_hut(g, c, &block_office, 2, 3.0, wall, wc, &look, 152);
+    } else if poly_inside(c, &rect(office.x, office.y, 3.0, 1.3)) {
         container_unit(g, c, rng, office.x, office.y, 0.0, CONTAINER_20, CONTAINER_W, CONTAINER_H, 0.0, col);
         let of = Face::new(office + Vec2::new(-3.0, -1.22), office + Vec2::new(3.0, -1.22), Vec2::new(0.0, -1.0));
         of.decal(g, f, Glow, 0.8, 1.5, 0.04, 1.2, 0.7, mul(c.style.window_color(0), 0.9));
+        // [r41-industry] The cabin's door, steps up to it, a lamp, an AC
+        // box on its end wall.
+        of.decal(g, f, Matte, -1.4, 1.1, 0.041, 0.9, 2.0, mul(col, 0.6));
+        of.bx(g, f, Glow, -1.4, 2.35, 0.12, Vec3::new(0.24, 0.12, 0.12), pal.street_lamp);
+        g.lod(crate::surface::Lod::Mid, |g| {
+            of.bx(g, f, Concrete, -1.4, 0.1, 0.45, Vec3::new(1.2, 0.2, 0.8), pal.concrete(0));
+            of.bx(g, f, Metal, 1.8, 1.9, 0.25, Vec3::new(0.8, 0.55, 0.45), [0.85, 0.85, 0.82]);
+        });
     }
+    gatehouse(g, c, front.at(front.len * 0.05, -2.2), 4.0, mul(hpick(c, 147, &pal.panel), 0.9));
     for p in [front.at(-front.len * 0.46, -1.0), front.at(front.len * 0.46, -1.0), Vec2::new(lo.x + 1.0, hi.y - 1.0), Vec2::new(hi.x - 1.0, hi.y - 1.0)] {
         floodlight(g, c, p, 9.0);
     }

@@ -1,6 +1,7 @@
 //! Wind farms: helical turbines in staggered rows.
 
 use super::*;
+use crate::surface::Lod;
 
 /// Height of a wind turbine's mast: the rotor sits on top of it.
 pub const TURBINE_MAST: f32 = 18.0;
@@ -167,6 +168,31 @@ pub fn wind(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let door = Vec3::new(w.x, 1.4, w.y) + toward_front * 0.97;
         g.part(Matte).decal(door, f.dir3(Vec2::X), Vec3::Y, 0.7, 1.8, toward_front, rgba(MATTE_BLACK));
         g.part(Glow).boxed(door + Vec3::Y * 1.2 + toward_front * 0.1, Vec3::new(0.25, 0.08, 0.12), f.yaw(), rgba(mul(pal.street_lamp, 0.8)));
+        // [r41-industry] The mast's section flanges, steps up to the door,
+        // a gravel hardstand for the crane and the pad transformer beside
+        // the footing (Mid).
+        let side = f.dir3(Vec2::X);
+        g.lod(Lod::Mid, |g| {
+            for y in [hub * 0.36, hub * 0.68] {
+                let rr = 0.95 - 0.4 * (y - 0.5) / (hub - 1.1) + 0.05;
+                g.part(Metal).cylinder(w, rr, rr, y - 0.06, y + 0.06, 12, rgba(mul(GUNMETAL, 0.8)));
+            }
+            let st = door - Vec3::Y * 1.4 + toward_front * 1.1;
+            g.part(Metal).boxed(Vec3::new(st.x, 0.5, st.z), Vec3::new(1.0, 0.08, 1.2), f.yaw(), rgba(GALVANIZED));
+            let hs = Vec3::new(w.x, 0.0, w.y) + side * 5.2;
+            let hl = f.to_local(Vec2::new(hs.x, hs.z));
+            if c.field.is_none() && rect(hl.x, hl.y, 2.5, 3.5).iter().all(|q| c.inside_local(*q)) {
+                g.part(Dirt).boxed(Vec3::new(hs.x, 0.04, hs.z), Vec3::new(5.0, 0.06, 7.0), f.yaw(), rgba(pal.gravel));
+            }
+            // The transformer and its plinth only where they stand clear of
+            // the lot's edge (fence, sidewalk), as the hardstand.
+            let tp = Vec3::new(w.x, 0.0, w.y) - side * 3.2;
+            let tl = f.to_local(Vec2::new(tp.x, tp.z));
+            if rect(tl.x, tl.y, 1.1, 1.0).iter().all(|q| c.inside_local(*q)) && distance_to_boundary(tl, &c.lot_poly) > 1.6 {
+                g.part(Metal).boxed(Vec3::new(tp.x, 0.9, tp.z), Vec3::new(1.6, 1.8, 1.4), f.yaw(), rgba([0.36, 0.42, 0.36]));
+                g.part(Concrete).boxed(Vec3::new(tp.x, 0.08, tp.z), Vec3::new(2.2, 0.16, 2.0), f.yaw(), rgba(mul(pal.concrete(0), 0.85)));
+            }
+        });
         if !c.animated_rotors {
             let rotor = wind_rotor(phase);
             for (s, m) in rotor.iter() {
@@ -183,8 +209,36 @@ pub fn wind(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = c.front_face(&yard);
     let cab = front.at(front.len * 0.3, -3.0);
     if c.inside_local(cab) {
+        // [r41-industry] The farm's control and switch house: brick or
+        // block, windows set in, a coping, its door and services
+        // (`works_hut`); a fenced transformer beside it and the met mast's
+        // lattice.
         let cb = fit_inside(c, &rect(cab.x, cab.y, 2.0, 1.6));
-        extrude(g, f, Panel, &cb, 0.0, 2.6, mul(GUNMETAL, 1.4));
+        let brick = h01(c, 0x3100, 0) < 0.5;
+        let (wall, col) = if brick { (WallMat::Brick, mul(hpick(c, 0x3101, &pal.brick), 0.9)) } else { (WallMat::Concrete, mul(pal.concrete(1), 0.95)) };
+        let look = if brick { WinLook::brick([0.85, 0.85, 0.82], col) } else { WinLook::plain(mul(GUNMETAL, 1.2)) };
+        works_hut(g, c, &cb, 1, 3.0, wall, col, &look, 0x3108);
+        let tp = cab + Vec2::new(4.2, 0.0);
+        let pen = rect(tp.x, tp.y, 1.8, 1.6);
+        if poly_inside(c, &pen) {
+            ground(g, f, Dirt, &pen, 0.05, pal.gravel);
+            fence_poly(g, c, &pen, 2.0, None, true);
+            transformer(g, c, tp, [0.36, 0.42, 0.36], 0x3109);
+        }
+        let mp = cab + Vec2::new(-4.0, 1.0);
+        if c.inside_local(mp) && distance_to_boundary(mp, &c.lot_poly) > 1.0 {
+            g.lod(Lod::Mid, |g| {
+                let mh = 16.0;
+                for (du, dv) in [(-0.3, -0.3), (0.3, -0.3), (0.0, 0.3)] {
+                    f.bx(g, Metal, mp.x + du, mh * 0.5, mp.y + dv, Vec3::new(0.05, mh, 0.05), GALVANIZED);
+                }
+                for k in 1..8 {
+                    f.bx(g, Metal, mp.x, k as f32 * 2.0, mp.y, Vec3::new(0.65, 0.03, 0.65), GALVANIZED);
+                }
+                f.bx(g, Metal, mp.x + 0.7, mh - 0.3, mp.y, Vec3::new(1.4, 0.04, 0.04), GALVANIZED);
+                f.bx(g, Matte, mp.x + 1.35, mh - 0.15, mp.y, Vec3::new(0.18, 0.18, 0.18), CHARCOAL);
+            });
+        }
     }
     if c.field.is_none() {
         fence_lot(g, c, &yard, 1.6, false);

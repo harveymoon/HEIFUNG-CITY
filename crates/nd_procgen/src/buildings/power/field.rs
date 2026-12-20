@@ -17,7 +17,7 @@ pub(super) const FIELD_FRONT_CLEAR: f32 = 4.5;
 /// panel rows or turbine grid out in the *anchor* parcel's frame and test
 /// against the whole field's outline, so rows run on across the seams
 /// and nothing is drawn twice: a panel or turbine belongs to the parcel
-/// its centre stands on. Seams get no fence and no margin.
+/// its center stands on. Seams get no fence and no margin.
 #[derive(Clone, Debug)]
 pub struct PlantField {
     frame: crate::buildings::Frame,
@@ -98,15 +98,15 @@ impl PlantField {
         self.members.iter().map(|(_, [a, b])| p.distance(nd_sim::roads::project_on_segment(p, *a, *b).1)).fold(f32::MAX, f32::min)
     }
 
-    /// Room for something at world point `p`: on the field, `edge` metres
+    /// Room for something at world point `p`: on the field, `edge` meters
     /// from its outside and clear of the road fronts.
     fn room(&self, p: Vec2, edge: f32) -> bool {
         self.inside(p) && self.clearance(p) >= edge && self.front_clearance(p) >= FIELD_FRONT_CLEAR
     }
 
     /// Range of grid indices whose points can fall on the parcel being drawn,
-    /// for a grid of `step` (x, y) in the anchor frame, with `pad` metres of
-    /// slack round the parcel.
+    /// for a grid of `step` (x, y) in the anchor frame, with `pad` meters of
+    /// slack around the parcel.
     fn grid_range(&self, step: Vec2, pad: f32) -> (std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>) {
         let local: Vec<Vec2> = self.members[self.own].0.iter().map(|p| self.frame.to_local(*p)).collect();
         let (lo, hi) = bounds(&local);

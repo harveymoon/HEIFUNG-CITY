@@ -1429,3 +1429,84 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
 
 Triangles per kind and band for this pass: Q:/BUILD_CACHE/Heifung_District/shots/r41-shops/tris_p2.txt
 (after) against tris_fix.txt (start of the pass) and tris_before.txt (main).
+## Industry, ports and rail: the fixture kit, round 41 [r41-industry]
+
+One library for the fixtures every working building shares:
+`crates/nd_procgen/src/buildings/parts/industry.rs` (in `parts`, so every style can use it).
+Looks are parameters; picks come from `h01(c, salt, k)` hashes (a color from a list:
+`hpick(c, salt, options)`), never from a style's random stream, so adding a fixture moves nothing
+else on the lot. The kit's roller door is `dock_door(.., Dock::PLAIN, salt)`; the older
+`facades::roller_door` (about 30 callers in other families) is to fold into it (todo.md).
+
+Weathering is a base-band choice, on purpose: rain and rust runs, oil stains, apron lines and
+replaced sheets are flat decals (two triangles each) that read from afar as a building's grime
+does, so they sit in the base mesh beside the mass, silhouette, lit windows and signs. Relief
+(shelters, channels, rails, frames) is `Mid`; small grain (slats, rungs, bumpers, meters) `Near`.
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `dock_door(face, t, w, h, color, Dock { sill, shelter, bollards, apron }, salt)` | leaf, lamp (glow), one in seven galvanized; apron lines and stain | brush shelter or coil box and guide channels | slats, bottom rail, handle, bollards |
+| `loading_dock(face, t0, t1, depth, height, doors, concrete)` | platform | nosing, steps, handrail | bumpers, leveler plates |
+| `service_door(face, t, color, salt)` | frame, leaf, lamp, half with a lit exit sign | hood, step | handle, kick plate |
+| `cladding(face, y0, y1, s, color, salt)` | one to three replaced sheets | every fourth lap as a sheet end (6 cm, darker), sheet rails | the laps between |
+| `streaks(face, y_top, n, s, color, rusty, salt)` | rain or rust runs, 2.1 / 2.9 mm out | | |
+| `oil_stain(p, r, y, salt)` | dark ragged stain on the ground | | |
+| `gable_roof_kit` / `flat_roof_kit` | | rooflight sheets or domes, ridge cap, turbine vents, extract fans | |
+| `tank_dress(p, r, h, ...)` | ring foundation, runs | wind girder; spiral stair (r >= 3 m) or caged ladder | course seams, valve on a stub |
+| `tank_ladder`, `spiral_stair` | | stiles, top rails | rungs, cage hoops from 2.4 m, straps |
+| `pipe_rack(a, b, y, pipes, steel)` | the lines (between the end frames; the whole run when no frame stands) | portal frames | |
+| `gatehouse(p, arm, wall)` | hut, roof, window as a night glow (not a window light: yard styles count no storeys) | mullions, barrier arm | |
+| `wall_services(face, t, y_top, salt)` | lamp (glow) | | meters, conduit, junction box |
+
+Rules learned: rings on a tank are open (`cylinder_capped(.., false, false, ..)`); a capped ring
+paints a disk over the roof. Streaks sit under cladding laps (3.9 / 4.7 mm) and the brick styles'
+bands. Every piece checks the lot (`inside_local`) and shortens or drops itself rather than poke
+past the fence. `industry_tests::industry_triangle_table` (ignored) prints each kind's triangles
+per band.
+
+Dressed with it: rusted warehouse, factory, container depot, workshops, flatted factory, tank farm,
+refinery, container yard, truck lot, farm (barn doors, cupola, silo ladders, bales, track, wire
+fence), oil field, datacenter, fab plant, fish processing, junkyard, car repair doors, sawtooth
+factory, foundry, coal plant (boiler galleries, conveyor roofs, transformer radiators), battery
+modules, solar string boxes, geothermal plant, station hall, freight yard, trash depot, recycling
+plant, transfer station, fish market hall. Triangles per kind and band, frame times and the contact
+sheets: todo.md, Round 41, r41-industry.
+
+### Walls and windows that read from a few blocks (second pass)
+
+The first pass dressed walls in `Near`, so from a few blocks a works or a harbor row was a flat
+box with flat squares. The second pass puts the read in `Mid` (700 m): a window is set back in
+its wall, and a wall shows what it is built of. The kit is
+`crates/nd_procgen/src/buildings/parts/wall_dress.rs`:
+
+| piece | base | `Mid` | `Near` |
+|---|---|---|---|
+| `deep_window(face, t, y, w, h, &WinLook, pane, k)` | frame, pane | reveal `look.depth` deep, lintel, projecting sill, the head's shadow on the glass | glazing bars; one in eight a white uPVC replacement without them |
+| `window_grid(face, y0, floors, fh, spacing, w, h, sill_up, &look, boarded, salt)` | rows of `deep_window`, lit by hash (`WinLook::unlit()` for styles that count no storeys) | | |
+| `deep_pane` / `deep_pane_row` | the same draws from the style's stream as `kit::pane` / `pane_row`, drawn deep | | |
+| `ribbon_frame(face, y, len, h, color)` / `band_frame(face, y0, floors, fh, color)` | | a ribbon window's head and sill standing out, a mullion every 3 m (at `band_windows` lit-segment joints), end jambs (`band_frame` matches `band_windows`) | |
+| `wall_dress(face, y0, y1, fh, WallMat, color, salt)` | repaired patches (each 0.7 mm apart), render's damp foot, precast panels' tones | brick string courses, render floor band, panel joints, stone courses, clapboard laps, vertical boards | render cracks |
+| `dress_block(poly, ..)` | `wall_dress` on every face over 2 m, rain runs on a worn wall | | |
+| `corbel_cornice(poly, y, s, color)` | | two stepped courses under the eaves | |
+| `eaves_gutter(face, y, color)` (industry.rs) | | the kit's gutter (`kit::gutter_box`, recorded in `Geometry::gutters`; `footing`'s downpipes draw the pipes) | hangers |
+| `transformer(p, color, salt)` (industry.rs) | tank, bushing post, oil stain | radiator banks, conservator | porcelain sheds |
+| `drums(p, n, salt)` (industry.rs) | | | 200 l drums |
+| `works_hut(poly, floors, fh, WallMat, color, &WinLook, salt)` (industry.rs) [fix pass] | the walls in their material (`dress_block`), a parapet, rows of `deep_window`s, a steel door with its hood toward the road, meters on the end beside it | coping, reveals, sills | (via the pieces) |
+| `shed_skirt(face, i, y_light, gaps, frame, salt)` (industry.rs) [fix pass] | a precast push wall 2.5 m high, 14 cm proud of a clad shed's sheet, broken at `gaps` (doors, meters), its panels | the push wall's joints; a band of milky roof-light sheets under the eaves in a `ribbon_frame` | |
+| `windsock(p, y, h, len, mast)` (industry.rs) [fix pass] | the mast and its red obstruction light (a light never hangs off a culled pole) | the sock | |
+
+`WinLook::brick / render / works / plain` give the four looks (border, reveal depth, sill,
+lintel, bars). Rules learned: bands and courses stop 3 cm short of a corner, and faces looking
+one way draw them 6 mm taller than the other (`band_skew`), so two bands never share a top
+plane at a corner or back to back on a party wall; a tall decal that reaches the ground is
+drawn in parts under 2.2 m, or `footing` takes it for a wall and gives it a base course of
+its own; a crack's last step stops 10 cm over the foot. Cladding's sheet ends and rails moved
+to `Mid`, so every cladded kind reads ribbed from a few blocks.
+
+[r41-industry fix pass] A light drawn in the base mesh stands on something drawn in the base mesh
+(a tower, a pole); a `Mid` mast with a base lamp left the lamp hanging in the air past 700 m.
+Tank roofs (`tank_dress`) are base: a low cone in the shell's paint on most, an open floating
+roof with a product band painted under the rim on the rest, so a tank farm reads as tanks and
+not posts from a few blocks. Hash keys built from a signed position (`as i64 as u64`) are
+combined with `wrapping_add` / `wrapping_mul` only: a plain `+` overflows (and panics in a debug
+build) when the position is negative.
