@@ -182,6 +182,3 @@ required-features = ["probes"]
 name = "bike_gallery_probe"
 required-features = ["probes"]
 
-[[example]]
-name = "r41_shops_tris"
-required-features = ["probes"]
