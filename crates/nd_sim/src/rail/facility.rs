@@ -500,8 +500,8 @@ fn yard_in_lot(k: usize, length: f32, lot: (f32, f32)) -> (f32, f32) {
 /// lot's own sidings' ends on along the rail corridor, a meter at a time,
 /// alternately each way, while the siding's strip there is clear of other
 /// lots, of streets and paths at grade and of other track, the line
-/// runs straight on (a turnout's ease clear of its ends) and not into a
-/// dead end, and the track is shorter than the longest freight train needs
+/// runs straight on (a turnout's ease clear of its ends) and does not
+/// end nearby (a spur), and the track is shorter than the longest freight train needs
 /// ([`YARD_TRACK_NEED`]).
 /// (It was kept to the lot, shorter than a 200 m train: the train's tail
 /// stood on the running line for its whole call, and the trains behind it
@@ -556,7 +556,11 @@ fn yard_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], p0: Vec2
             q.distance(p) < 1.5 && [sg.a, sg.b].into_iter().any(|n| roads.node(n).pos.distance(p) < 2.0 && roads.neighbors(n).filter(|(_, s)| roads.segment(*s).is_rail()).count() <= 1)
         })
     };
-    let mut grow = [s0 > run_lo && !dead_end(run.0), s1 < run_hi && !dead_end(run.1)];
+    // Nor at all on a line that ends nearby (a spur's yard: the train turns
+    // by the platform on the spur's own track, `plan_train_route`; a
+    // loading track run on one way only lengthened its visits there).
+    let spur = dead_end(run.0) || dead_end(run.1);
+    let mut grow = [s0 > run_lo && !spur, s1 < run_hi && !spur];
     while s1 - s0 < YARD_TRACK_NEED && (grow[0] || grow[1]) {
         if grow[0] {
             if clear(s0 - 1.0) {
