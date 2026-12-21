@@ -19,6 +19,8 @@ use nd_sim::{PowerPlantKind, World};
 mod docks;
 mod earthworks;
 pub mod forest;
+/// [r42-look] The forest floor: litter and undergrowth under dense woods.
+pub mod undergrowth;
 pub mod rocks;
 mod heightfield;
 mod junction_look;

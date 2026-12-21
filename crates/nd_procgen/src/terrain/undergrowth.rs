@@ -1,0 +1,333 @@
+//! [r42-look] The forest floor: what is under the trees of a dense wood.
+//! Before, a wood stood on the same bare grass as the meadow beside it.
+//!
+//! - **The litter** ([`litter`]): dark leaf mold over the ground under a
+//!   closed canopy, soft at the wood's edge, mottled; one flat mesh a forest
+//!   tile, seen from as far as the ground is between the crowns.
+//! - **The undergrowth** ([`clumps`], [`clump_model`]): ferns, low shrubs,
+//!   saplings and fallen leaves in clumps of two to three meters, each an
+//!   instance of one of [`MODELS`] shared meshes, drawn near the camera only.
+//!
+//! Both only where tree cover is dense: under trees that stand close to
+//! others ([`Woods::dense`]). Every pick is a hash of the tree's place, as
+//! the forest's own (`terrain::forest`): clearing one tree moves nothing else.
+
+use super::forest::{h01, Cover, Species, TreeSpot};
+use crate::climate::Flora;
+use crate::color::{mix, mul, rgba};
+use crate::mesh::MeshData;
+use crate::palette::Palette;
+use crate::trees::{card, LeafCell};
+use glam::{Vec2, Vec3};
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+
+/// Trees within this of a point close the canopy over it, meters.
+pub const REACH: f32 = 13.0;
+/// So many of them (weighed by how near they stand) close it wholly.
+const CLOSED: f32 = 3.6;
+/// The litter's mesh step, meters.
+const STEP: f32 = 4.0;
+/// How many clump models each flora has.
+pub const MODELS: u8 = 6;
+
+/// The trees of some land, binned to ask how closed the canopy is.
+pub struct Woods {
+    bins: HashMap<(i32, i32), Vec<Vec2>>,
+}
+
+fn bin(p: Vec2) -> (i32, i32) {
+    ((p.x / REACH).floor() as i32, (p.y / REACH).floor() as i32)
+}
+
+impl Woods {
+    /// Living trees only: a shrub or a burnt snag shades nothing.
+    pub fn new<'a>(spots: impl Iterator<Item = &'a TreeSpot>) -> Self {
+        let mut bins: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+        for s in spots.filter(|s| shades(s)) {
+            bins.entry(bin(s.p)).or_default().push(s.p);
+        }
+        Woods { bins }
+    }
+
+    /// How closed the canopy over `p` is, 0 open .. 1 a dense wood.
+    pub fn dense(&self, p: Vec2) -> f32 {
+        let (i, j) = bin(p);
+        let mut sum = 0.0;
+        for di in -1..=1 {
+            for dj in -1..=1 {
+                for q in self.bins.get(&(i + di, j + dj)).into_iter().flatten() {
+                    let k = (1.0 - p.distance_squared(*q) / (REACH * REACH)).max(0.0);
+                    sum += k * k * (3.0 - 2.0 * k);
+                }
+            }
+        }
+        nd_sim::geom::smoothstep(0.32, 1.0, sum / CLOSED)
+    }
+}
+
+fn shades(s: &TreeSpot) -> bool {
+    s.cover >= Cover::Scattered && !s.burnt && !matches!(s.species, Species::Bush | Species::Dead | Species::Cactus | Species::Yucca)
+}
+
+/// The litter over the square from `lo`, `size` meters a side: on the ground
+/// `height` gives, its alpha how closed the canopy is. The vertices of two
+/// squares side by side agree along their edge.
+pub fn litter(woods: &Woods, flora: Flora, lo: Vec2, size: f32, height: &dyn Fn(Vec2) -> f32) -> MeshData {
+    let n = (size / STEP).round() as i32;
+    let mut m = MeshData::default();
+    // Leaf mold: brown under broadleaves, redder under needles, near black
+    // and wet in the tropics.
+    let mold = match flora {
+        Flora::Conifers | Flora::Moss => [0.060, 0.041, 0.024],
+        Flora::Palms => [0.036, 0.032, 0.018],
+        Flora::Leafy | Flora::Dry => [0.052, 0.040, 0.021],
+    };
+    let mut at: HashMap<(i32, i32), Option<u32>> = HashMap::new();
+    let mut vert = |m: &mut MeshData, i: i32, j: i32| -> Option<u32> {
+        *at.entry((i, j)).or_insert_with(|| {
+            let p = lo + Vec2::new(i as f32, j as f32) * STEP;
+            let d = woods.dense(p);
+            let (gi, gj) = ((p.x / STEP).round() as i32, (p.y / STEP).round() as i32);
+            let a = (d * (0.78 + 0.34 * (h01(0xF1, gi, gj, 1) - 0.5))).clamp(0.0, 0.88);
+            if a <= 0.01 {
+                return None;
+            }
+            // Patches of moss and of paler dry leaves.
+            let t = h01(0xF1, gi.div_euclid(3), gj.div_euclid(3), 2);
+            let c = if t < 0.3 { mix(mold, [0.030, 0.042, 0.014], 0.55) } else if t > 0.8 { mix(mold, [0.10, 0.074, 0.038], 0.5) } else { mold };
+            let c = mul(c, 0.8 + 0.4 * h01(0xF1, gi, gj, 3));
+            m.positions.push([p.x, height(p) + 0.05, p.y]);
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.colors.push([c[0], c[1], c[2], a]);
+            m.uvs.push([p.x, -p.y]);
+            m.tangents.push([1.0, 0.0, 0.0, 1.0]);
+            Some(m.positions.len() as u32 - 1)
+        })
+    };
+    for j in 0..n {
+        for i in 0..n {
+            let q = [vert(&mut m, i, j), vert(&mut m, i + 1, j), vert(&mut m, i, j + 1), vert(&mut m, i + 1, j + 1)];
+            if let [Some(a), Some(b), Some(c), Some(d)] = q {
+                m.indices.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+    }
+    m
+}
+
+/// One clump of undergrowth: which model, where, its turn and its scale, and
+/// how light it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clump {
+    pub model: u8,
+    pub p: Vec2,
+    pub turn: f32,
+    pub scale: f32,
+    pub shade: f32,
+}
+
+/// The undergrowth of `spots`: up to two clumps by each tree of a dense
+/// wood, within a few steps of its trunk (as clear of roads and lots as the
+/// tree is). None in dry country, whose woods stand on bare ground.
+pub fn clumps(spots: &[TreeSpot], woods: &Woods, flora: Flora) -> Vec<Clump> {
+    if flora == Flora::Dry {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for s in spots.iter().filter(|s| shades(s)) {
+        let d = woods.dense(s.p);
+        let (i, j) = ((s.p.x * 10.0).round() as i32, (s.p.y * 10.0).round() as i32);
+        for k in 0..2u64 {
+            let h = |salt: u64| h01(0xFE4, i, j, 10 + k * 8 + salt);
+            if h(0) > d * 0.95 {
+                continue;
+            }
+            let p = s.p + Vec2::from_angle(h(1) * TAU) * (1.3 + 2.4 * h(2));
+            out.push(Clump { model: ((h(3) * MODELS as f32) as u8).min(MODELS - 1), p, turn: h(4) * TAU, scale: 0.75 + 0.55 * h(5), shade: 0.8 + 0.4 * h(6) });
+        }
+    }
+    out
+}
+
+/// One of the shared clump meshes, standing at the origin: leaf cards of the
+/// foliage atlas in the palette's greens (drawn with the foliage material:
+/// its wind, its dissolve with distance).
+pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
+    let seed = 0xC1u64 + model as u64 * 101;
+    let h = |k: u64| nd_sim::hash::mix01(seed, k);
+    let mut m = MeshData::default();
+    // (ferns, shrubs, saplings, fallen leaves)
+    let (ferns, shrubs, saplings, fallen) = match model % MODELS {
+        0 => (5, 0, 0, 6),
+        1 => (2, 2, 0, 4),
+        2 => (3, 0, 1, 5),
+        3 => (1, 1, 0, 9),
+        4 => (0, 3, 0, 3),
+        _ => (2, 0, 2, 4),
+    };
+    let wet = matches!(flora, Flora::Palms);
+    let mut k = 0u64;
+    let mut place = |reach: f32| {
+        k += 1;
+        let (a, r) = (h(k * 7) * TAU, reach * h(k * 7 + 1).sqrt());
+        (Vec3::new(a.cos() * r, 0.0, a.sin() * r), k * 97)
+    };
+    let green = mul(pal.foliage, 0.62);
+    for _ in 0..ferns {
+        let (at, s) = place(1.7);
+        fern(&mut m, at, if wet { 0.95 } else { 0.62 } * (0.8 + 0.5 * h(s)), mix(green, [0.13, 0.2, 0.05], 0.3 * h(s + 1)), &|k| h(s + 10 + k));
+    }
+    for _ in 0..shrubs {
+        let (at, s) = place(1.5);
+        shrub(&mut m, at, 0.45 + 0.35 * h(s), mul(green, 0.8 + 0.3 * h(s + 1)), if wet { LeafCell::Tropical } else { LeafCell::Shrub }, &|k| h(s + 10 + k));
+    }
+    for _ in 0..saplings {
+        let (at, s) = place(1.2);
+        let cell = match flora {
+            Flora::Conifers | Flora::Moss => LeafCell::Birch,
+            Flora::Palms => LeafCell::Tropical,
+            _ => LeafCell::Broadleaf,
+        };
+        sapling(&mut m, at, 1.5 + 1.3 * h(s), mul(green, 1.1), pal.bark, cell, &|k| h(s + 10 + k));
+    }
+    let dead = mix([0.17, 0.1, 0.04], pal.foliage_dry, 0.25);
+    for _ in 0..fallen {
+        let (at, s) = place(2.1);
+        // A drift of leaves lying nearly flat.
+        let a = h(s) * TAU;
+        let dir = Vec3::new(a.cos(), 0.06, a.sin()).normalize();
+        let side = Vec3::new(-a.sin(), 0.05 * (h(s + 1) - 0.5), a.cos());
+        let size = 0.5 + 0.5 * h(s + 2);
+        card(&mut m, at + Vec3::Y * 0.05 - dir * size * 0.5, dir, side, size, size, LeafCell::Broadleaf, false, mul(dead, 0.7 + 0.7 * h(s + 3)), &|_| 1.0, 0.9, &|_| Vec3::Y);
+    }
+    // The wind's: every plant sways a little by its height, about the clump.
+    for (p, c) in m.positions.iter().zip(m.colors.iter_mut()) {
+        c[3] = (0.05 * p[1] * p[1]).clamp(0.0, 0.2);
+    }
+    m.set_aux(0, [0.0, 0.0]);
+    m
+}
+
+/// A fern: seven or eight arching fronds from one crown, two cards each.
+fn fern(m: &mut MeshData, at: Vec3, len: f32, col: [f32; 3], h: &dyn Fn(u64) -> f32) {
+    let n = 7 + (h(0) * 2.0) as u64;
+    for i in 0..n {
+        let a = (i as f32 + 0.4 * h(i + 1)) / n as f32 * TAU;
+        let l = len * (0.8 + 0.35 * h(i + 20));
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-a.sin(), 0.0, a.cos());
+        let (up, down) = ((dir + Vec3::Y * 0.95).normalize(), (dir - Vec3::Y * 0.12).normalize());
+        let knee = at + Vec3::Y * 0.03 + up * l * 0.45;
+        // Dark in the crown, light on the arch.
+        let light = |p: Vec3| 0.45 + 0.75 * ((p - at).length() / l).clamp(0.0, 1.0);
+        let out = |_: Vec3| (Vec3::Y + dir * 0.35).normalize();
+        half_frond(m, at + Vec3::Y * 0.03, up, side, l * 0.45, l * 0.42, (0.0, 0.45), col, &light, &out);
+        half_frond(m, knee, down, side, l * 0.55, l * 0.42, (0.45, 1.0), col, &light, &out);
+    }
+}
+
+/// A stretch `t` of a frond card (the frond cell's length from `t.0` to `t.1`).
+#[allow(clippy::too_many_arguments)]
+fn half_frond(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len: f32, wide: f32, t: (f32, f32), col: [f32; 3], light: &dyn Fn(Vec3) -> f32, out: &dyn Fn(Vec3) -> Vec3) {
+    let from = m.uvs.len();
+    card(m, foot, reach, across, len, wide, LeafCell::Frond, true, col, light, 0.6, out);
+    let [u0, _, u1, _] = LeafCell::Frond.rect();
+    for uv in &mut m.uvs[from..] {
+        let k = (uv[0] - u0) / (u1 - u0);
+        uv[0] = u0 + (u1 - u0) * (t.0 + (t.1 - t.0) * k);
+    }
+}
+
+/// A low shrub: a dozen cards over a flattened dome, dark at its foot.
+fn shrub(m: &mut MeshData, at: Vec3, r: f32, col: [f32; 3], cell: LeafCell, h: &dyn Fn(u64) -> f32) {
+    let c = at + Vec3::Y * r * 0.55;
+    let out = |p: Vec3| ((p - c) * Vec3::new(1.0, 1.3, 1.0)).normalize_or(Vec3::Y);
+    let light = |p: Vec3| 0.42 + 0.7 * (p.y / (r * 1.3)).clamp(0.0, 1.0);
+    for i in 0..11u64 {
+        let z = 1.0 - 1.15 * (i as f32 + 0.5) / 11.0;
+        let rr = (1.0 - z * z).max(0.0).sqrt();
+        let a = i as f32 * 2.399_963 + 0.6 * h(i);
+        let q = c + Vec3::new(rr * a.cos(), z * 0.7, rr * a.sin()) * r * 0.75;
+        let o = out(q);
+        let t0 = o.cross(if o.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let reach = (t0 * (h(i + 40) - 0.5) + o * 0.5 + Vec3::Y * 0.6).normalize();
+        let side = o.cross(reach).normalize_or(t0);
+        let size = r * (0.95 + 0.4 * h(i + 60));
+        let foot = q - reach * size * 0.4;
+        card(m, Vec3::new(foot.x, foot.y.max(0.02), foot.z), reach, side, size, size, cell, false, col, &light, 0.7, &out);
+    }
+}
+
+/// A sapling: a thin stem and a few sprays up it.
+fn sapling(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], bark: [f32; 3], cell: LeafCell, h: &dyn Fn(u64) -> f32) {
+    let lean = Vec3::new(h(0) - 0.5, 0.0, h(1) - 0.5) * 0.3 * tall;
+    let top = at + Vec3::Y * tall + lean;
+    // The stem wears the cell's solid patch, browned: one mesh, one material.
+    let from = m.positions.len();
+    m.beam(at, top, 0.045, rgba(mul(bark, 0.8)));
+    let ([u, v], _) = cell.solid();
+    for uv in &mut m.uvs[from..] {
+        *uv = [u, v];
+    }
+    for i in 0..7u64 {
+        let t = 0.35 + 0.65 * (i as f32 + 0.5) / 7.0;
+        let q = at.lerp(top, t);
+        let a = i as f32 * 2.399_963 + h(i + 4);
+        let dir = Vec3::new(a.cos(), 0.55 + 0.4 * h(i + 20), a.sin()).normalize();
+        let side = Vec3::new(-a.sin(), 0.0, a.cos());
+        let size = tall * (0.42 - 0.18 * t) * (0.85 + 0.3 * h(i + 30));
+        card(m, q, dir, side, size, size, cell, false, mul(col, 0.65 + 0.45 * t), &|_| 1.0, 0.7, &|p| ((p - q) + Vec3::Y * 0.4).normalize_or(Vec3::Y));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wood(n: i32, step: f32, cover: Cover) -> Vec<TreeSpot> {
+        (0..n * n)
+            .map(|k| TreeSpot { p: Vec2::new((k % n) as f32 * step, (k / n) as f32 * step), y: 0.0, species: Species::Oak, h: 14.0, canopy: 4.0, tint: 0.5, cover, burnt: false })
+            .collect()
+    }
+
+    /// The floor is dark and overgrown in a dense wood only: not by lone
+    /// trees, not outside the wood, not in dry country.
+    #[test]
+    fn only_dense_woods_have_a_forest_floor() {
+        let dense = wood(12, 8.0, Cover::Forest);
+        let w = Woods::new(dense.iter());
+        assert!(w.dense(Vec2::splat(44.0)) > 0.9, "in the wood: {}", w.dense(Vec2::splat(44.0)));
+        assert_eq!(w.dense(Vec2::new(-20.0, 44.0)), 0.0);
+        let grown = clumps(&dense, &w, Flora::Leafy);
+        assert!(grown.len() as f32 > dense.len() as f32 * 1.2, "{} clumps under {} trees", grown.len(), dense.len());
+        assert!(grown.iter().all(|c| dense.iter().any(|t| t.p.distance(c.p) < 3.8)));
+        assert!(clumps(&dense, &w, Flora::Dry).is_empty());
+        let lone = wood(6, 24.0, Cover::Scattered);
+        let l = Woods::new(lone.iter());
+        assert!(clumps(&lone, &l, Flora::Leafy).is_empty());
+        assert!(litter(&l, Flora::Leafy, Vec2::ZERO, 120.0, &|_| 0.0).is_empty());
+        let m = litter(&w, Flora::Leafy, Vec2::ZERO, 80.0, &|p| p.x * 0.1);
+        assert!(!m.is_empty());
+        for (p, c) in m.positions.iter().zip(&m.colors) {
+            assert!((p[1] - p[0] * 0.1 - 0.05).abs() < 1e-4, "on its ground");
+            assert!(c[0].max(c[1]).max(c[2]) < 0.12, "dark");
+        }
+    }
+
+    /// The clumps are a few cheap shared meshes, whole and within their size.
+    #[test]
+    fn clump_models_are_few_and_cheap() {
+        for flora in [Flora::Leafy, Flora::Palms, Flora::Conifers, Flora::Moss] {
+            for k in 0..MODELS {
+                let m = clump_model(&Palette::default(), flora, k);
+                let tris = m.indices.len() / 3;
+                assert!((20..=240).contains(&tris), "{flora:?} {k}: {tris} triangles");
+                assert_eq!(m.aux.len(), m.positions.len());
+                for p in &m.positions {
+                    assert!(p.iter().all(|x| x.is_finite()) && p[0].hypot(p[2]) < 4.2 && (-0.6..4.5).contains(&p[1]), "{flora:?} {k}: {p:?}");
+                }
+            }
+        }
+    }
+}

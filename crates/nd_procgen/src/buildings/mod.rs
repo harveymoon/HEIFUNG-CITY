@@ -166,6 +166,8 @@ use serde::{Deserialize, Serialize};
 mod storeys;
 pub use storeys::drawn_storeys;
 mod choose;
+/// [r42-look] Each building's own wall color, glass, roof and dirt.
+pub mod coat;
 mod context;
 mod frame;
 mod crane;
@@ -290,6 +292,10 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
     // [supertall] A league tower's site: the core leading, a jump crane.
     if let Some(t) = extras.tower.filter(|_| style == Style::Supertall) {
         supertall::site(&mut g, ctx, &t, progress);
+        // [r42-look] (B22) The glazing going up behind the frame is its own.
+        if let Some(coat) = &extras.coat {
+            coat::glaze(&mut g, coat, 0.0);
+        }
         return g;
     }
     // [megablocks] An arcology's four stages, a crane per tower.
@@ -353,6 +359,11 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     footing::dress(&mut g, ctx, style);
     // [r25-dense] Split flats and rooftop storeys (from the same walls).
     denser::dress(&mut g, ctx, style);
+    // [r42-look] Its own coat, over everything the style and the passes drew.
+    if let Some(coat) = &extras.coat {
+        let grime = crate::weathering::building_grime(ctx.tier, 1.0 - ctx.wear, extras.age_days, ctx.land_use, Some(style));
+        coat::apply(&mut g, coat, grime);
+    }
     // [capsule] The dome district is spotless whatever its tier or age.
     if weathered(ctx.tier, ctx.wear) && !Style::CAPSULE.contains(&style) {
         g.weather();

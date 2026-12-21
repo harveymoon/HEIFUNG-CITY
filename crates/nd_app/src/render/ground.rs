@@ -572,6 +572,9 @@ pub(super) enum ForestPart {
     Near,
     Far,
     Group,
+    /// [r42-look] A tile's floor (`undergrowth::Floor`: the litter and the
+    /// undergrowth hang on it).
+    Floor,
 }
 
 /// [r19-wild] A forest mesh: its tile (or group) and a hash of its plants,
@@ -672,6 +675,7 @@ pub(super) fn forest_lod(
         let show = detail != NatureDetail::Off
             && match t.part {
                 ForestPart::Group => !split(t.key),
+                ForestPart::Floor => forest_dist(cam, SVec2::new(t.key.0 as f32, t.key.1 as f32) * FOREST_TILE, FOREST_TILE) < super::undergrowth::LITTER_REACH,
                 part => {
                     let d = forest_dist(cam, SVec2::new(t.key.0 as f32, t.key.1 as f32) * FOREST_TILE, FOREST_TILE);
                     // A near tile stays shown out to NEAR + FADE once shown
@@ -923,6 +927,10 @@ fn spawn_forest(
             })
             .collect();
         commands.spawn((Transform::IDENTITY, Visibility::Hidden, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Near, tris: 0 }, NearTrees(trees)));
+        // [r42-look] What is under them (laid when the camera comes near).
+        let round = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (key.0 + i, key.1 + j))).filter(|k| k != key);
+        let floor = super::undergrowth::Floor::new(SVec2::new(key.0 as f32, key.1 as f32) * FOREST_TILE, FOREST_TILE, &tiles[key], round.filter_map(|k| tiles.get(&k)).flatten());
+        commands.spawn((Transform::IDENTITY, Visibility::Inherited, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Floor, tris: 0 }, floor));
         for (s, mesh, tris) in far {
             let tag = ForestTile { key: *key, hash: hashes[key], part: ForestPart::Far, tris };
             commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Hidden, NotShadowCaster));

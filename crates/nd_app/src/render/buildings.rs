@@ -247,6 +247,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         live_parked,
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         kept_trees: &kept_at,
+        // [r42-look] Its own wall color, glass, roof and dirt.
+        coat: styles.coat(id),
         keep_trees: if kept.is_empty() { 0.0 } else { world.keep_trees_share(b.lot) },
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
@@ -255,7 +257,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         // civic take-over, is not what the building's own fields describe),
         // cut down to what is left, with the demolition site around it.
         Some(d) => {
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: styles.neighbours(id), animated_cranes: true, look: d.look, ..Extras::default() };
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: styles.neighbours(id), animated_cranes: true, look: d.look, coat: styles.coat(id), ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),

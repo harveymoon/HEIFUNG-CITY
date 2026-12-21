@@ -185,6 +185,8 @@ mod pipeline_hold;
 mod materials;
 mod daylight;
 mod ground;
+// [r42-look] The forest floor: litter and undergrowth.
+mod undergrowth;
 mod streets;
 mod preview;
 mod lots;
@@ -558,6 +560,8 @@ pub struct RenderStats {
     /// frame (draw items before Bevy's batching) and their triangles:
     /// [forest items, forest triangles, animal items, animal triangles].
     pub nature_drawn: [usize; 4],
+    /// [r42-look] The undergrowth clumps drawn last frame and their triangles.
+    pub undergrowth: [usize; 2],
     /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
     /// and how many of each formation.
     pub rocks: [usize; 4],
@@ -630,6 +634,7 @@ impl Plugin for RenderPlugin {
         // [r17-fixes] Rain and snow fade near the eye (photo F12).
         app.add_plugins(MaterialPlugin::<climate::PrecipMaterial>::default()).add_systems(Startup, climate::add_precip_shader);
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.

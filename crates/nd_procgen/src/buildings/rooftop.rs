@@ -61,9 +61,40 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 
+/// [r42-look] A flat roof as `coat` asks after it: whether a point of the
+/// mesh lies on it.
+pub(super) struct Level {
+    roof: Roof,
+    lo: Vec2,
+    hi: Vec2,
+}
+
+impl Level {
+    pub(super) fn holds(&self, p: Vec3) -> bool {
+        let q = Vec2::new(p.x, p.z);
+        (p.y - self.roof.y).abs() < 0.12 && q.cmpge(self.lo).all() && q.cmple(self.hi).all() && self.roof.inside(q)
+    }
+}
+
+/// [r42-look] Every flat roof big enough to read from the air, from a
+/// shop's up.
+pub(super) fn roof_levels(g: &Geometry) -> Vec<Level> {
+    roofs_from(g, 2.8)
+        .into_iter()
+        .map(|roof| {
+            let (lo, hi) = roof.tris.iter().flatten().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
+            Level { roof, lo: lo - 0.02, hi: hi + 0.02 }
+        })
+        .collect()
+}
+
 /// The flat roofs of the base mesh (upward faces at one height), with
 /// their outlines.
 fn roofs(g: &Geometry) -> Vec<Roof> {
+    roofs_from(g, MIN_Y)
+}
+
+fn roofs_from(g: &Geometry, min_y: f32) -> Vec<Roof> {
     let mut groups: Vec<(i32, Vec<[Vec2; 3]>)> = Vec::new();
     for s in Surface::ALL {
         if s.is_glow() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving | Pavers | Soil | Mulch | Gravel | Sand) {
@@ -74,7 +105,7 @@ fn roofs(g: &Geometry) -> Vec<Roof> {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (p[1] - p[0]).cross(p[2] - p[0]);
             let l = n.length();
-            if l < 1e-4 || n.y / l < 0.995 || p[0].y < MIN_Y {
+            if l < 1e-4 || n.y / l < 0.995 || p[0].y < min_y {
                 continue;
             }
             let key = (p[0].y * 20.0).round() as i32;
@@ -220,14 +251,23 @@ enum Kit {
     Tanks,
     /// A plant room, chillers and condensers (offices, slabs, towers).
     Plant,
+    /// [r42-look] Rows of solar panels, and the stair overrun.
+    Solar,
+    /// [r42-look] A roof garden: lawn and beds behind a planter's rim, shrubs.
+    Garden,
 }
 
-fn kit(style: Style) -> Option<Kit> {
-    Some(match style.def().family {
-        Family::Slum | Family::Walkup => Kit::Tanks,
-        Family::Slab | Family::Spire | Family::Office | Family::Luxury | Family::Retail | Family::Night | Family::Tech => Kit::Plant,
+/// [r42-look] What a building's roofs carry: mostly what its kind of
+/// building does, some of the others by its seed, so a street of one style
+/// is not a street of one roof.
+fn kit(style: Style, seed: u64) -> Option<Kit> {
+    let menu: &[(Kit, f32)] = match style.def().family {
+        Family::Slum | Family::Walkup => &[(Kit::Tanks, 0.62), (Kit::Solar, 0.14), (Kit::Garden, 0.16), (Kit::Plant, 0.08)],
+        Family::Slab | Family::Spire | Family::Office | Family::Luxury | Family::Retail | Family::Night | Family::Tech => &[(Kit::Plant, 0.5), (Kit::Garden, 0.2), (Kit::Solar, 0.18), (Kit::Tanks, 0.12)],
         _ => return None,
-    })
+    };
+    let mut r = nd_sim::hash::unit(nd_sim::hash::mix(seed, 0x700F));
+    Some(menu.iter().find(|m| { r -= m.1; r < 0.0 }).unwrap_or(&menu[0]).0)
 }
 
 /// Dress the bare roofs of a finished building.
@@ -237,7 +277,7 @@ pub(super) fn dress(g: &mut Geometry, c: &Ctx, style: Style, walls: &[Wall]) {
     if style == Style::WalledCity {
         return;
     }
-    let Some(kit) = kit(style) else { return };
+    let Some(kit) = kit(style, c.seed) else { return };
     let mut bare: Vec<Roof> = roofs(g).into_iter().filter(|r| clutter(g, r) < BARE).collect();
     for r in bare.iter_mut() {
         r.cover = cover(g, r);
@@ -365,13 +405,110 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
                 }
             }
         }
+        Kit::Solar => {
+            if let Some(p) = spot(c, r, walls, &taken, 1.3, 2.4, 0.8, 21.0) {
+                taken.push((p, 1.3, 2.4));
+                overrun(g, c, p, y, mul(pal.concrete(c.seed as usize), 0.9));
+            }
+            for k in 0..((r.area / 26.0) as u32).clamp(2, 14) {
+                let w = 4.2 + 1.6 * (k % 2) as f32;
+                if let Some(p) = spot(c, r, walls, &taken, w * 0.5, 0.75, 0.8, 71.0) {
+                    taken.push((p, w * 0.5, 0.75));
+                    solar_row(g, c, p, y, w);
+                }
+            }
+        }
+        Kit::Garden => {
+            if let Some(p) = spot(c, r, walls, &taken, 1.3, 2.4, 0.8, 21.0) {
+                taken.push((p, 1.3, 2.4));
+                overrun(g, c, p, y, mul(pal.concrete(c.seed as usize), 0.9));
+            }
+            for k in 0..((r.area / 45.0) as u32).clamp(1, 6) {
+                let (hx, hz) = (2.0 + 1.4 * h(80 + k), 1.4 + 1.2 * h(90 + k));
+                if let Some(p) = spot(c, r, walls, &taken, hx, hz, 0.9, 81.0 + k as f32) {
+                    taken.push((p, hx, hz));
+                    bed(g, c, p, y, hx, hz, k);
+                }
+            }
+        }
     }
-    // A railing round an edge with no parapet: posts and two rails, 30 cm
-    // in from it.
+    // [r42-look] The edge of a roof with no parapet of its own: a railing
+    // (posts and two rails, 30 cm in from it) or a wall, low or high.
     let perimeter: f32 = r.edges.iter().map(|(a, b)| a.distance(*b)).sum();
     if i == 0 && perimeter < 160.0 && r.cover.is_empty() && !parapeted(g, r) {
-        railing(g, r, y, mul(pal.steel, 0.55));
+        match (h(70) * 3.0) as u32 {
+            0 => railing(g, r, y, mul(pal.steel, 0.55)),
+            k => {
+                let col = walls.iter().filter(|w| (w.top - y).abs() < 0.3).map(|w| (w.surface.base(), w.col)).next().unwrap_or((Concrete, pal.concrete(0)));
+                parapet(g, r, y, if k == 1 { 0.72 } else { 1.38 }, col);
+            }
+        }
     }
+}
+
+/// [r42-look] A wall round a roof's edge, 20 cm thick, in the building's
+/// own wall, with a coping: drawn at every distance (it is the building's
+/// top line from afar).
+fn parapet(g: &mut Geometry, r: &Roof, y: f32, high: f32, (s, col): (Surface, [f32; 3])) {
+    g.lod(Lod::Base, |g| {
+        for &(a, b) in &r.edges {
+            let len = a.distance(b);
+            if len < 0.5 {
+                continue;
+            }
+            let t = (b - a) / len;
+            let n = if r.inside((a + b) * 0.5 + t.perp() * 0.5) { t.perp() } else { -t.perp() };
+            let mid = (a + b) * 0.5 + n * 0.115;
+            let yaw = t.y.atan2(t.x);
+            g.part(s).boxed(Vec3::new(mid.x, y + high * 0.5, mid.y), Vec3::new(len, high, 0.2), yaw, rgba(col));
+            g.part(Concrete).boxed(Vec3::new(mid.x, y + high + 0.045, mid.y), Vec3::new(len + 0.06, 0.09, 0.3), yaw, rgba(mul(col, 1.18)));
+        }
+    });
+}
+
+/// [r42-look] One row of solar panels on a frame, tilted to the sun.
+fn solar_row(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, w: f32) {
+    let f = &c.frame;
+    let (y0, y1, d) = (y + 0.25, y + 0.72, 0.68);
+    let up = [f.at(p.x - w * 0.5, y0, p.y - d), f.at(p.x + w * 0.5, y0, p.y - d), f.at(p.x + w * 0.5, y1, p.y + d), f.at(p.x - w * 0.5, y1, p.y + d)];
+    // The panels read from the air: always drawn, two faces.
+    g.lod(Lod::Base, |g| {
+        let m = g.part(Matte);
+        m.quad_facing(up, Vec3::Y, rgba([0.016, 0.028, 0.075]));
+        m.quad_facing([up[3], up[2], up[1], up[0]], Vec3::NEG_Y, rgba([0.2, 0.2, 0.2]));
+    });
+    let steel = mul(c.palette.steel, 0.6);
+    let n = (w / 1.05).round() as i32;
+    let m = g.part(Matte);
+    for k in 0..=n {
+        let t = k as f32 / n as f32;
+        // The frames between the panels, a hair over them.
+        m.beam(up[0].lerp(up[1], t) + Vec3::Y * 0.012, up[3].lerp(up[2], t) + Vec3::Y * 0.012, 0.025, rgba(steel));
+        if k % 2 == 0 {
+            let (a, b) = (up[0].lerp(up[1], t), up[3].lerp(up[2], t));
+            m.beam(Vec3::new(a.x, y, a.z), a, 0.05, rgba(mul(steel, 0.7)));
+            m.beam(Vec3::new(b.x, y, b.z), b, 0.05, rgba(mul(steel, 0.7)));
+        }
+    }
+}
+
+/// [r42-look] A bed of a roof garden: a planter's rim, grass in it and a few
+/// shrubs.
+fn bed(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, hx: f32, hz: f32, k: u32) {
+    let f = &c.frame;
+    let leaf = c.palette.foliage;
+    g.lod(Lod::Base, |g| {
+        f.bx(g, Concrete, p.x, y + 0.19, p.y, Vec3::new(hx * 2.0, 0.38, hz * 2.0), mul(c.palette.concrete(1), 0.9));
+        let q = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| f.at(p.x + u * (hx - 0.15), y + 0.41, p.y + v * (hz - 0.15)));
+        g.part(Lawn).quad_facing(q, Vec3::Y, rgba(leaf));
+        let n = 2 + (nd_sim::hash::mix(c.seed, k as u64) % 2) as i32;
+        for s in 0..n {
+            let u = p.x + (s as f32 + 0.5) / n as f32 * 2.0 * (hx - 0.6) - (hx - 0.6);
+            let v = p.y + (rank01([u, k as f32, y]) - 0.5) * (hz - 0.6);
+            let r = 0.45 + 0.35 * rank01([v, s as f32, y]);
+            crate::trees::tree_tinted(g, f.to_world(u, v), y + 0.38, crate::trees::Species::Bush, r * 1.7, r, c.palette.bark, mul(leaf, 0.8 + 0.4 * rank01([u, v, 3.0])));
+        }
+    });
 }
 
 /// Whether a roof's edge has a wall standing round it (a parapet).

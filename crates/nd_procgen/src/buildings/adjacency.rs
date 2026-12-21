@@ -14,6 +14,7 @@
 //! does not depend on the order buildings are drawn in, and a building keeps
 //! its style when a later neighbour arrives.
 
+use super::coat::{self, Beside, Coat};
 use super::{choose_style, BuildingRules, Extras, Style};
 use glam::Vec2;
 use nd_sim::buildings::BuildingId;
@@ -301,6 +302,8 @@ struct Entry {
     key: Key,
     style: Style,
     neighbours: Vec<Neighbour>,
+    /// [r42-look] Its own coat, picked against the older buildings round it.
+    coat: Option<Coat>,
 }
 
 /// The styles of a city's buildings, resolved in build order so each one
@@ -384,6 +387,11 @@ impl StyleBook {
         self.entries.get(&id).map(|e| e.neighbours.as_slice()).unwrap_or(&[])
     }
 
+    /// [r42-look] A building's own coat, picked with its style.
+    pub fn coat(&self, id: BuildingId) -> Option<Coat> {
+        self.entries.get(&id).and_then(|e| e.coat)
+    }
+
     /// [r10-chunk-hitch] A book of just these buildings' entries: what a
     /// renderer drawing them on another thread needs (`neighbours`).
     pub fn subset(&self, ids: &[BuildingId]) -> StyleBook {
@@ -435,6 +443,13 @@ impl StyleBook {
                 grid.entry(((c.x / cell).floor() as i32, (c.y / cell).floor() as i32)).or_default().push((id, c));
             }
         }
+        // [r42-look] And of the coats as far as a building of the same style
+        // counts.
+        let wide = |c: Vec2| ((c.x / coat::SAME_STYLE_REACH).floor() as i32, (c.y / coat::SAME_STYLE_REACH).floor() as i32);
+        let mut coats: HashMap<(i32, i32), Vec<(BuildingId, Vec2)>> = HashMap::new();
+        for (id, c) in grid.values().flatten() {
+            coats.entry(wide(*c)).or_default().push((*id, *c));
+        }
         for id in pending {
             let b = &world.buildings[id];
             let Some(lot) = world.lots.get(b.lot) else { continue };
@@ -461,7 +476,20 @@ impl StyleBook {
             near.sort_by(|a, b| a.distance.total_cmp(&b.distance).then((a.style as usize).cmp(&(b.style as usize))));
             let extras = style_extras(world, id, &near);
             let style = choose_style(lot, b.land_use, b.floors, b.tier, b.seed, rules, &extras);
-            self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near });
+            let mut beside: Vec<Beside> = Vec::new();
+            let (wx, wy) = wide(c);
+            for (other, oc) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (wx + dx, wy + dy))).filter_map(|k| coats.get(&k)).flatten() {
+                let distance = oc.distance(c);
+                if *other == id || distance >= coat::SAME_STYLE_REACH || rank(&world.buildings[*other]) >= my_rank {
+                    continue;
+                }
+                if let Some((s, k)) = self.entries.get(other).and_then(|e| e.coat.map(|k| (e.style, k))) {
+                    beside.push(Beside { coat: k, akin: coat::akin(s, style), distance });
+                }
+            }
+            beside.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+            let coat = coat::pick(style, b.look, b.land_use, b.seed, &beside).filter(|_| b.service.is_none() && b.plant.is_none());
+            self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near, coat });
         }
     }
 }
@@ -546,6 +574,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         site: super::architects::site_look(world, id),
         // [r14-builders] the site's builder's vans; a yard's fleet colour
         site_builder: world.site_builder_livery(id).map(|(c, local)| (nd_sim::companies::fleet_rgb(c), local)),
+        age_days: world.clock.tick.saturating_sub(b.built_tick) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32,
         fleet_colour: b.business().filter(|z| matches!(z.kind, nd_sim::BusinessKind::Contractor | nd_sim::BusinessKind::BuildersMerchant)).map(|_| nd_sim::companies::fleet_rgb(world.fleet_colour_or_default(id))),
         ..Extras::default()
     }
