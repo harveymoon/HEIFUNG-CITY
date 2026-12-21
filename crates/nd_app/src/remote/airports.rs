@@ -56,7 +56,7 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx, size: AirportSize, p: SVec2) -> 
     let w = &mut ctx.sim.world;
     if opt_bool(cmd, "check")?.unwrap_or(false) {
         return Ok(match w.plan_airport_with(size, p, heading, clear) {
-            Ok(a) => json!({ "ok": true, "heading_deg": round(a.along.y.atan2(a.along.x).to_degrees().rem_euclid(180.0)), "level_m": round(a.level), "footprint": points(&a.footprint()), "cost": round(size.cost() + a.earthwork_cost), "earthworks_and_clearing": round(a.earthwork_cost), "streets_cleared_m": round(a.cleared_m) }),
+            Ok(a) => json!({ "ok": true, "heading_deg": round(a.along.y.atan2(a.along.x).to_degrees().rem_euclid(180.0)), "level_m": round(a.level), "footprint": points(&a.footprint()), "cost": round(size.cost() + a.earthwork_cost), "earthworks_and_clearing": round(a.earthwork_cost), "streets_cleared_m": round(a.cleared_m), "takes": w.takes_line(&w.buy_outs_under(&a.footprint())) }),
             Err(why) => json!({ "ok": false, "reason": why }),
         });
     }

@@ -139,17 +139,39 @@ impl World {
         taken.iter().filter_map(|b| self.buildings.get(*b)).fold((0, 0), |(h, p), b| (h + b.households.len(), p + b.residents.len()))
     }
 
+    /// The grown buildings on `footprint` that a dock, station, airport or
+    /// base put down there buys out.
+    pub fn buy_outs_under(&self, footprint: &[Vec2]) -> Vec<BuildingId> {
+        self.buildings_under(footprint).into_iter().map(|x| x.0).filter(|b| self.buildings.get(*b).is_some_and(|x| !x.is_city_structure() && x.demolition.is_none())).collect()
+    }
+
     /// [r42-hkbugs] (B13) What putting something down on `site` takes, for
-    /// the placement check and the preview: "buys out Marrow Terrace for
-    /// $27.4K: 12 households (31 people) must move". None when it takes
-    /// nothing.
+    /// the placement check and the preview (`takes_line`).
     pub fn site_takes(&self, site: &crate::world::PlacementSite) -> Option<String> {
-        let (taken, cost) = self.site_buy_outs(site);
+        self.takes_line(&self.site_buy_outs(site).0)
+    }
+
+    /// "buys out Marrow Terrace for $27k: 12 households (31 people) must
+    /// move". None when `taken` is empty.
+    pub fn takes_line(&self, taken: &[BuildingId]) -> Option<String> {
         let first = self.buildings.get(*taken.first()?)?.name.clone();
         let what = if taken.len() == 1 { first } else { format!("{} buildings", taken.len()) };
-        let (households, people) = self.living_in(&taken);
+        let cost: f64 = taken.iter().map(|b| self.buy_out_price(*b)).sum();
+        let (households, people) = self.living_in(taken);
         let moves = if people == 0 { "nobody lives there".to_string() } else { must_move(households, people) };
         Some(format!("buys out {what} for {}: {moves}", crate::fmt::money(cost)))
+    }
+
+    /// [r42-hkbugs] (B11) Why the treasury cannot pay for `what` at `cost`
+    /// and for buying out `taken`: the one refusal of every placement. None
+    /// when it can.
+    pub(in crate::world) fn cannot_pay(&self, what: &str, cost: f32, taken: &[BuildingId]) -> Option<String> {
+        let (has, buy_out) = (self.economy.treasury, taken.iter().map(|b| self.buy_out_price(*b)).sum::<f64>() as f32);
+        let what = crate::names::a(what);
+        if has < cost {
+            return Some(format!("the treasury has {has:.0}; {what} costs {cost:.0}"));
+        }
+        (has < cost + buy_out).then(|| format!("the treasury has {has:.0}; {what} costs {cost:.0} and buying out what stands there {buy_out:.0}"))
     }
 
     /// What `bid` would be worth rebuilt at `tier` and `floors`: its land

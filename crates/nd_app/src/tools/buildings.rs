@@ -287,7 +287,7 @@ pub(crate) fn verdict_at(w: &nd_sim::World, what: nd_sim::Placeable, p: SVec2) -
         // says where; `military {place, check}` in the remote API).
         Placeable::Toll(_) | Placeable::MilitaryBase => None,
         Placeable::Dock(_) | Placeable::Rail(_) => piece_here(w, what, p),
-        Placeable::Airport(size) => Some(airport_here(size, airport_plan(w, size, p))),
+        Placeable::Airport(size) => Some(airport_here(w, size, airport_plan(w, size, p))),
         _ => Some(match w.placement_site(what, p) {
             Ok(site) => site_here(w, what, &site),
             Err(why) => BuildHere::refused(what, why),
@@ -391,7 +391,7 @@ fn what_plant(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_sim::Placeme
 
 /// [airport] The airport fitted to the ground at the pointer: its cost
 /// with the earthworks, its upkeep and its real footprint; or why not.
-fn airport_here(size: nd_sim::airport::AirportSize, plan: Result<nd_sim::airport::Airport, String>) -> BuildHere {
+fn airport_here(w: &nd_sim::World, size: nd_sim::airport::AirportSize, plan: Result<nd_sim::airport::Airport, String>) -> BuildHere {
     use crate::ui::cursor_info::Line;
     use crate::ui::fmt::capitalise;
     let what = nd_sim::Placeable::Airport(size);
@@ -406,7 +406,11 @@ fn airport_here(size: nd_sim::airport::AirportSize, plan: Result<nd_sim::airport
                 lines: vec![
                     Line::plain(format!("costs {} ({} of it earthworks)  ·  {}/day  ·  site {} m²", thousands(size.cost() + a.earthwork_cost), thousands(a.earthwork_cost), thousands(size.upkeep_per_day()), thousands(area))),
                     Line::weak(format!("runways at {heading:.0}°, the ground levelled to {:.0} m", a.level)),
-                ],
+                ]
+                .into_iter()
+                // [r42-hkbugs] What it buys out, for how much, and who must move.
+                .chain(w.takes_line(&w.buy_outs_under(&fp)).map(Line::plain))
+                .collect(),
                 outline: fp,
             }
         }

@@ -94,8 +94,8 @@ impl World {
         if let Some(why) = self.base_site_problem(&base, 1) {
             return Err(why);
         }
-        if self.economy.treasury < PLACE_COST {
-            return Err(format!("the treasury has {:.0}; the city's share of a base (its road, mains and land) is {PLACE_COST:.0}", self.economy.treasury));
+        if let Some(why) = self.cannot_pay("military base", PLACE_COST, &self.buy_outs_under(&base.footprint())) {
+            return Err(format!("{why} (the city's share: its road, mains and land)"));
         }
         Ok(base)
     }
@@ -189,8 +189,8 @@ impl World {
         if let Some(why) = self.base_upgrade_problem() {
             return Err(why);
         }
-        if self.economy.treasury < cost {
-            return Err(format!("the treasury has {:.0}; stepping it up costs {cost:.0}", self.economy.treasury));
+        if let Some(why) = self.cannot_pay("bigger base", cost, &self.buy_outs_under(&fp)) {
+            return Err(why);
         }
         // The bigger lot first: nothing is bought out or paid for a step
         // that finds no street to front.

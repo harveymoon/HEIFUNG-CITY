@@ -74,7 +74,7 @@ fn a_shop_over_the_water_is_not_the_near_one() {
 #[test]
 fn people_out_over_the_harbor_take_the_last_metro_home() {
     let mut w = two_banks();
-    for (x, y) in [(-650.0, 230.0), (-650.0, -30.0)] {
+    for (x, y) in [(-650.0, 230.0), (-330.0, -30.0)] {
         w.place_building(Placeable::MetroStation, Vec2::new(x, y)).expect("a station");
     }
     w.add_zone(rect(-300.0, -58.0, 100.0, 50.0), LandUse::Commercial);

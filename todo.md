@@ -1475,15 +1475,15 @@ Looked at and not bugs: the many people "Traveling" 10 h and more (they walk at 
   - [ ] B2 Import note: the map center lies in the harbor, so `wi info` says "playable false"
   - [ ] B3 A road tunnel under the sea comes up as a 7 m bridge stub in open water
   - [ ] B4 Road works go through with no money check and no price shown
-  - [ ] B5 A new street tunnel has no walkways until its use is set again
-  - [ ] B6 A park lot priced at a $539,722 buy-out in the plan's demolition list
-  - [ ] B7 Groceries with finance firms' names
-  - [ ] B8 A footpath to a ferry pier's stub does not connect the pier; zoning a lot on the stub does
-  - [ ] B9 "Only 2 of 4 ambulances have a crew" with every post filled; the alert asks to "let yours hire"
-  - [ ] B10 A one-year-old alone in a household, homeless, "loitering"; a homeless adult "at home"
-  - [ ] B11 A plan's $2.1M buy-out is never charged (stage 4, day 20)
-  - [ ] B12 The cable car tool says "off the map" for the whole island strip and bought land
-  - [ ] B13 Households bought out by a city building sleep in vans with 1,000+ homes free
+  - [x] B5 A new street tunnel has no walkways until its use is set again -> DONE [r42-hkbugs]: a street drawn down into a tunnel with no use set is laid with the use it shows (Mixed: walkways along the bore; `plan/draw.rs`). Tunnels already built stay as they are. Test `a_new_tunnel_that_reads_mixed_has_its_walkways`.
+  - [x] B6 A park lot priced at a $539,722 buy-out in the plan's demolition list -> DONE [r42-hkbugs]: $0, the city's own ground (`World::buy_out_price`).
+  - [x] B7 Groceries with finance firms' names -> DONE [r42-hkbugs]: a business with a name the generator gives another trade takes one for its own (`names::name_misfits`); saves from before are put right on load (migration 30). hk_d08: 5 of 43 groceries renamed (Zenith Capital is Big Sky Market).
+  - [x] B8 A footpath to a ferry pier's stub does not connect the pier; zoning a lot on the stub does -> DONE [r42-hkbugs]: whether people can walk to a dock or station is read off the walk graph (`World::city_walks`), so a path to a park's gate counts, the park's walks leading on into town; a path end near a stub's end starts at it (`RoadNetwork::dead_end_near`; it was 9 m off). Pictures `Q:/BUILD_CACHE/Heifung_District/shots/r42-hkbugs/b08_pier_before.png`, `b08_pier_after.png`.
+  - [x] B9 "Only 2 of 4 ambulances have a crew" with every post filled; the alert asks to "let yours hire" -> DONE [r42-hkbugs]: the other two ambulances were the hospital's still being built (each low clinic has one, crewed). Only open stations count (`World::service_fleet`), and the alerts name what helps: "Ridgeline General Hospital opens about day 18; if that is not enough, build another clinic or hospital or upgrade the tier"; "let yours hire" only where a post is empty.
+  - [x] B10 A one-year-old alone in a household, homeless, "loitering"; a homeless adult "at home" -> DONE [r42-hkbugs]: the child was not alone (household 2231:1 has five people, all homeless: a developer pulled their block down); the 65 are housed the same minute now (B13): hk_d18 65 -> 2 unhoused.
+  - [x] B11 A plan's $2.1M buy-out is never charged (stage 4, day 20) -> DONE [r42-hkbugs]: one price for a buy-out (`World::buy_out_price`: land and structure without the business's goodwill, a tenth of it down as every buyer in town pays, the bank the rest), shown by the plan and the placement check, charged on implementing or placing on its own ledger line (`Flow::BuyOuts`). hk_d20's three buildings: $2.1M shown, $0 charged -> $185k shown and charged.
+  - [x] B12 The cable car tool says "off the map" for the whole island strip and bought land -> DONE [r42-hkbugs]: the tool takes the city's land (`Landscape::owns`), bought tiles too; the Peak Tram previews (1,347 m, $118k).
+  - [x] B13 Households bought out by a city building sleep in vans with 1,000+ homes free -> DONE [r42-hkbugs]: whoever loses their home with its building moves into a free one they can pay for the same minute (`World::rehouse_displaced`); the placement check and the Build tool say "buys out 2 buildings for $50k: 33 households (73 people) must move". hk_d24, the same three buildings: 139 unhoused after 2 h -> 2.
   - [ ] B14 People walk through the harbor road tunnels for 13-22 hours and starve on the way
   - [ ] B15 Walkers inside a tunnel when it becomes car-only stand there for days and starve
   - [ ] B16 A gridlock ring of 46-49 vehicles round one Tsim Sha Tsui block lasts 5+ hours
@@ -1494,7 +1494,7 @@ Looked at and not bugs: the many people "Traveling" 10 h and more (they walk at 
   - [ ] B21 (photographer) Night falls in one step: 17:48 orange haze, 18:12 full night; at 21:30 wide views are almost black (tour/28, 29, 34)
   - [ ] B22 (photographer) The same slim white tower with a pale green crown repeats 5-6 times within 200 m on Nathan Road (tour/22, 04)
   - [ ] B23 (photographer) The walk camera with a given yaw lands nose-to-wall on the sidewalk; without a yaw it faces along the street
-  - [ ] note: The trunk railway along the Kowloon shore shows a single track in a city started on the round 41 build: check whether double track applies to a new game's starting railway (tour/07b)
+  - [x] note: The trunk railway along the Kowloon shore shows a single track in a city started on the round 41 build: check whether double track applies to a new game's starting railway (tour/07b) -> CHECKED [r42-hkbugs]: it is double track: every trunk piece of the city is (2,015 of 2,015), and so is a new game's on generated maps and real sites (tests `a_new_games_railway_is_double_track`, `the_ways_to_elsewhere_are_routed_over_the_ground`). The picture shows both tracks, ballast between them, the train on the far one: enlarged in `Q:/BUILD_CACHE/Heifung_District/shots/r42-hkbugs/item9_07b_zoom.png`.
   - [ ] note: Every metro train carried 0-4 riders at noon on day 40 though the metro carries about 7,000 a day; every Kowloon sidewalk lined with bike racks; only 2-3 ferries and one freighter in the harbor at noon
 
 ### Round 42 (2026-12-21; Harvey: "yes go for it")

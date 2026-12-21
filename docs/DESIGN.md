@@ -1913,7 +1913,8 @@ Citizens are rendered from their simulated positions every frame.
   side is missing. [dock-access] No road is needed to place one. A passenger station whose
   track is joined but whose street is not is a halt (`World::halts`): passenger trains call
   and stand their time, nobody gets on or off, it hires nobody. "The roads" are a road
-  component holding zoned lots or reaching off the map (`World::network_components`). The
+  component holding zoned lots or reaching off the map (`World::drive_networks`); on foot it is the
+  walk graph (`World::city_walks`), so a path through a park's walks joins a station or a pier. The
   free ends of an unjoined street stub carry an amber "connect a road here" ring and label
   (`nd_app::stub_marks`), and the inspector, the Build tool's hover card and the alerts say so. Track drawn by the player is eased when built: ends joining existing
   track leave or arrive along it through a 60 m turnout, corners are rounded to a 120 m
@@ -2266,6 +2267,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   leaving rubble for two days. Workers near a school earn up to 12 % more; school-age children whose home a school covers go there at 07:30 until it closes at 16:00. Stations, hospitals and dispatch work three round-the-clock shifts; the sick are weighted by age (small children and the old most); a hospital stay bills the household 60, the city covering what it cannot pay. Stadiums host a game on
   30-60 % of evenings; fans within 1.6 km buy a ticket and go. Upkeep is booked at midnight under
   `service upkeep`, tickets under `tickets`. A placed special buys out whatever grew on its lot.
+  [r42-hkbugs] The alerts count the stations that are open and name what helps (`World::service_fleet`,
+  `ServiceFleet::fix`): the next to open, another or a higher tier, hiring only where a post is empty.
   With no crewed station of the kind but a dispatcher at a dispatch centre, a unit comes from out of
   town 45 minutes after dispatch and is billed (fire 1500, police 600, ambulance 800); with no
   dispatcher nobody asks. Arrests go to the nearest jail with room for 2-5 days; without one the
@@ -2524,7 +2527,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   without a search. Mode choice, the shop, park or night out chosen, a stroll, a job and a nearer
   job all go by it. With no other way nobody sets off past `WALK_FAR`, whatever for, except home
   (flagged on the trip card, `MODE_NO_OTHER_WAY`); two days running without a way to work and the
-  job is given up. When a tunnel closes to walkers, those in it (its open cuttings included) come
+  job is given up. For such a trip people walk further to a metro or rail station
+  (`World::station_reach_for`: a third of the way, 1 km at most); they go out by transit only when
+  it will bring them back, and those out over there leave for home two hours before the last ride
+  (`catch_the_last_train`, as the islands' last boat). Newcomers get off the train at a station
+  they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
   up at the nearest walkway along it (`tunnel_portal`), and anyone off every walkway makes for the
   nearest first (`ashore_from`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs

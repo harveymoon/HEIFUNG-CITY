@@ -415,6 +415,9 @@ impl World {
     /// the site go first (`plan_airport_with`).
     pub fn place_airport_with(&mut self, size: AirportSize, p: Vec2, heading_deg: Option<f32>, clear: bool) -> Result<BuildingId, String> {
         let mut a = self.plan_airport_with(size, p, heading_deg, clear)?;
+        if let Some(why) = self.cannot_pay(size.label(), size.cost() + a.earthwork_cost, &self.buy_outs_under(&a.footprint())) {
+            return Err(why);
+        }
         for (_, lot) in self.buildings_under(&a.footprint()) {
             self.take_over_lot(lot, size.label())?;
         }

@@ -224,15 +224,8 @@ impl World {
             Placeable::Plant(k) => k.cost_at(k.size_scale(lot.area())),
             _ => what.cost(),
         };
-        if self.economy.treasury < cost {
-            return Some(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(what.label()), cost));
-        }
-        // [r42-hkbugs] (B11) And what stands there, bought out.
-        let buy_out = lot.building.map_or(0.0, |b| self.buy_out_price(b)) as f32;
-        if self.economy.treasury < cost + buy_out {
-            return Some(format!("the treasury has {:.0}; {} costs {:.0} and buying out what stands there {:.0}", self.economy.treasury, crate::names::a(what.label()), cost, buy_out));
-        }
-        None
+        // [r42-hkbugs] (B11) With what stands there, bought out.
+        self.cannot_pay(&what.label(), cost, lot.building.as_slice())
     }
 
     /// [r4-decks] Why `what` cannot go on ground of this outline under a

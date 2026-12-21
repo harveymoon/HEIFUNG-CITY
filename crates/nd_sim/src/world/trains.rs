@@ -72,8 +72,8 @@ impl World {
     pub fn place_rail_facility(&mut self, kind: RailFacility, p: Vec2) -> Result<BuildingId, String> {
         let (facility, rail_fused, road_fused) = Facility::plan(kind, p, &self.roads);
         let cost = kind.cost();
-        if self.economy.treasury < cost {
-            return Err(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(kind.label()), cost));
+        if let Some(why) = self.cannot_pay(kind.label(), cost, &self.buy_outs_under(&facility.footprint())) {
+            return Err(why);
         }
         if let Some(why) = self.rail_piece_problem(&facility) {
             return Err(why);

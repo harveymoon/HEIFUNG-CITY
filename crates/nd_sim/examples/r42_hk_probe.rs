@@ -120,6 +120,14 @@ fn main() {
             }
         }
         if jam && (k + 1) % 30 == 0 { println!("  m{}", k + 1); rings(&w, (k + 1) % 60 == 0); }
+        if (k + 1) % 1440 == 0 {
+            let mut why: BTreeMap<String, u32> = BTreeMap::new();
+            for (id, c) in w.citizens.iter().filter(|(_, c)| c.hungry_days >= 2) {
+                *why.entry(format!("{:?} last trip {}h groceries {} home {}", c.stage(), c.commute.last_minutes / 60, if c.groceries >= 1.0 { "yes" } else { "none" }, c.home.is_some())).or_default() += 1;
+                if why.values().sum::<u32>() <= 12 { println!("  HUNGRY {id:?} age {} sat {:.2} {} | last {:?} {} min | {:?}", c.age, c.satiety, w.activity_line(id), c.commute.last_mode, c.commute.last_minutes, c.memories.iter().rev().take(4).map(|m| (m.tick % 1440 / 60, m.text.clone())).collect::<Vec<_>>()); }
+            }
+            println!("  hungry: {why:?}");
+        }
         if (k + 1) % 360 == 0 { clusters(&w); }
         if (k + 1) % 360 == 0 {
             println!("h{} pop {} hungry2,nohome {:?} {:.0}s", (k + 1) / 60, w.citizens.len(), hungry(&w), t.elapsed().as_secs_f32());

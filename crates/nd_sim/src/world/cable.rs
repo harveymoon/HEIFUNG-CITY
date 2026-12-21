@@ -267,7 +267,7 @@ impl World {
                     return Err("the lot is too small for a station (140 m² at least)".into());
                 }
                 let ground = self.cable_ground(l.center);
-                Ok(StationSite { pos: l.center, floor: ground + cable::GROUND_FLOOR, ground, roof: false, lot: Some(lid), host: None, entrance: l.entrance(), what: format!("buys out {} for a ground station", b.name) })
+                Ok(StationSite { pos: l.center, floor: ground + cable::GROUND_FLOOR, ground, roof: false, lot: Some(lid), host: None, entrance: l.entrance(), what: format!("{} (for a ground station)", self.takes_line(&[bid]).unwrap_or_default()) })
             }
             (Some(lid), None) => {
                 if want == SiteWant::Roof {
@@ -326,8 +326,8 @@ impl World {
     /// Build a station at a site (paid from the treasury).
     fn build_cable_station(&mut self, site: &StationSite, kind: CableKind) -> Result<CableStationId, String> {
         let spec = kind.spec();
-        if self.economy.treasury < spec.station_cost {
-            return Err(format!("the treasury has {:.0}; a {} station costs {:.0}", self.economy.treasury, kind.label(), spec.station_cost));
+        if let Some(why) = self.cannot_pay(&format!("{} station", kind.label()), spec.station_cost, site.lot.and_then(|l| self.lots.get(l)?.building).as_slice()) {
+            return Err(why);
         }
         let name = self.cable_station_name(site.pos);
         let mut building = site.host;

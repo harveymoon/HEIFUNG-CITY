@@ -33,8 +33,8 @@ impl World {
     /// along its landward side unless a street is already there.
     pub fn place_port(&mut self, kind: PortKind, p: Vec2) -> Result<BuildingId, String> {
         let port = self.plan_port(kind, p)?;
-        if self.economy.treasury < kind.cost() {
-            return Err(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(kind.label()), kind.cost()));
+        if let Some(why) = self.cannot_pay(kind.label(), kind.cost(), &self.buy_outs_under(&port.footprint())) {
+            return Err(why);
         }
         for (_, lot) in self.buildings_under(&port.footprint()) {
             self.take_over_lot(lot, kind.label())?;

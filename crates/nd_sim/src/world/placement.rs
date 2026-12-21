@@ -295,9 +295,7 @@ impl World {
     pub fn site_problem(&self, what: Placeable, site: &PlacementSite) -> Option<String> {
         self.site_ground_problem(what, site).or_else(|| {
             // [r42-hkbugs] (B11) The plots joined to it are bought out too.
-            let (cost, buy_out) = (what.cost(), self.site_buy_outs(site).1 as f32);
-            (!site.joined.is_empty() && self.economy.treasury < cost + buy_out)
-                .then(|| format!("the treasury has {:.0}; {} costs {:.0} and buying out what stands on its {} plots {:.0}", self.economy.treasury, crate::names::a(what.label()), cost, site.joined.len() + 1, buy_out))
+            (!site.joined.is_empty()).then(|| self.cannot_pay(&what.label(), what.cost(), &self.site_buy_outs(site).0)).flatten()
         })
     }
 
