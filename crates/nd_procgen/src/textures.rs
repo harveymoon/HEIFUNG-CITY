@@ -61,6 +61,7 @@ pub fn texture_set(s: Surface) -> Option<&'static str> {
         // [r36-trees] The leaf-cluster atlas and real bark.
         Leaves => "foliage",
         Bark => "bark",
+        Tile => "facade_tile",
     })
 }
 
@@ -85,7 +86,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Rust => (0.3, 0.14),
         Plaster | Stucco => (0.3, 0.11),
         WornPlaster => (0.15, 0.11),
-        Brick | WornBrick | Wood => (0.0, 0.11),
+        Brick | WornBrick | Wood | Tile => (0.0, 0.11),
         Shingles | ClayTile => (0.0, 0.12),
         RoofFelt => (0.3, 0.15),
         Tarp => (0.2, 0.08),

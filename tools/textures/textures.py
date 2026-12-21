@@ -86,6 +86,8 @@ SETS = [
     Set("siding", "acg", "WoodSiding009", 2.0, "painted wood weatherboard", chroma=0.2, contrast=1.3),
     Set("painted_wood", "acg", "PaintedWood007C", 1.2, "painted timber trim", chroma=0.2),
     Set("planks", "ph", "weathered_planks", 2.0, "rough planks"),
+    # [r42-look] Glazed facade tile: what most East Asian blocks wear.
+    Set("facade_tile", "ph", "rounded_square_tiled_wall", 2.0, "small glazed facade tiles", chroma=0.2, contrast=1.3),
     Set("panel", "ph", "concrete_tile_facade", 2.09, "cladding panels", metal=True, chroma=0.15, contrast=1.3),
     Set("glazing", "ph", "blue_metal_plate", 2.5, "glazing: smooth, a seam now and then", metal=True, chroma=0.15),
     Set("panel_rusty", "ph", "rusty_metal_02", 1.0, "weathered cladding", metal=True, chroma=0.8),

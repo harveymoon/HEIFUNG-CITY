@@ -698,7 +698,8 @@ fn sync_grade(
     }
     let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
     let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
-    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (look.adapt_ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
+    let ev = look.adapt_ev + if mode.street() { 0.0 } else { wide_night_ev(look.daylight, orbit.distance) };
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
     if *last == Some(key) && grading.is_some() {
         return;
     }
@@ -707,7 +708,7 @@ fn sync_grade(
     if *tone != want {
         *tone = want;
     }
-    let g = grade(look.daylight, low_sun, overcast, look.adapt_ev, photo);
+    let g = grade(look.daylight, low_sun, overcast, ev, photo);
     match grading {
         Some(mut c) => *c = g,
         None => {
@@ -721,6 +722,15 @@ fn sync_grade(
         bloom.composite_mode = BloomCompositeMode::Additive;
         bloom.prefilter = BloomPrefilter { threshold, threshold_softness: 0.5 };
     }
+}
+
+/// [r42-look] (B21) How many stops the camera opens up for a wide night view
+/// from `distance` meters: a photographer (and the eye) gives a skyline
+/// across the harbor two or three times the light of a neon street seen from
+/// its sidewalk, whose own lamps are bright enough. None in the street and by
+/// day.
+pub(super) fn wide_night_ev(daylight: f32, distance: f32) -> f32 {
+    1.6 * (1.0 - smoothstep(0.0, 0.35, daylight)) * smoothstep(200.0, 1400.0, distance)
 }
 
 // ── reflections of the sky ──────────────────────────────────────────────────
@@ -1183,6 +1193,21 @@ mod tests {
         let fx = Fx::of(Quality::High, false);
         assert!(!fx.motion_blur && fx.volumetric.is_some());
         assert_eq!(Fx::of(Quality::Low, false).aa, Aa::Msaa4);
+    }
+
+    /// [r42-look] (B21) A wide night view gets a longer exposure, the street
+    /// and the day none, and zooming out opens it smoothly.
+    #[test]
+    fn a_wide_night_view_opens_up() {
+        assert_eq!(wide_night_ev(0.0, 60.0), 0.0);
+        assert_eq!(wide_night_ev(0.5, 3000.0), 0.0);
+        assert!(wide_night_ev(0.0, 1400.0) > 1.2);
+        let mut last = 0.0;
+        for d in (0..3000).step_by(50) {
+            let ev = wide_night_ev(0.0, d as f32);
+            assert!(ev >= last && ev - last < 0.12, "{d}");
+            last = ev;
+        }
     }
 
     /// [r36-light] Warm by a clear low sun, cool at night; photo mode a

@@ -46,7 +46,7 @@ pub(crate) const PAINT: [[f32; 3]; 10] = [
 /// Surfaces paint goes on: walls, not glass. ([r36-houses fix 2] With
 /// r36-tex's house walls, weatherboard and stucco: without them no kit
 /// house had a wall to paint.)
-const PAINTABLE: [Surface; 17] = [Concrete, Plaster, Brick, Stone, Panel, Metal, Rust, Wood, WornConcrete, WornPlaster, WornBrick, WornPanel, WornMetal, Container, WornContainer, Siding, Stucco];
+const PAINTABLE: [Surface; 18] = [Concrete, Tile, Plaster, Brick, Stone, Panel, Metal, Rust, Wood, WornConcrete, WornPlaster, WornBrick, WornPanel, WornMetal, Container, WornContainer, Siding, Stucco];
 /// Side of a cell when reading a wall, metres.
 const WALL_CELL: f32 = 0.5;
 /// The biggest mural a crew paints, metres.

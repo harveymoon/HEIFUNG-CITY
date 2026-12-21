@@ -82,7 +82,7 @@ pub(super) struct WeatherParams {
 
 /// [r42-look] (B21) The street's light at the foot of a wall at night:
 /// sodium lamps, shop fronts, headlights.
-const STREET_RGB: [f32; 3] = [0.42, 0.27, 0.155];
+const STREET_RGB: [f32; 3] = [0.56, 0.36, 0.205];
 
 /// [r42-look] The street's light on the walls at `daylight`: with the lamps
 /// (`street_look::lamp_night`), in 24 steps (each a write of every
@@ -600,7 +600,7 @@ fn street_on_wall(world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>) -> vec3<f32> {
     let t = normalize(vec2(-n.z, n.x) + vec2(1e-4, 0.0));
     let along = w_noise(vec2(dot(world.xz, t) * 0.07, 2.7) + floor(world.xz / 60.0));
     let pools = mix(0.55 + 0.9 * along, 1.0, smoothstep(4.0, 30.0, h));
-    let rise = 0.88 * exp(-h / 15.0) + 0.12 * exp(-h / 90.0);
+    let rise = 0.84 * exp(-h / 15.0) + 0.16 * exp(-h / 90.0);
     return weather.street.rgb * rise * pools * smoothstep(0.75, 0.1, n.y);
 }
 

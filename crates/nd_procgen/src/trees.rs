@@ -473,8 +473,8 @@ fn crown_out(crown: (Vec3, f32, f32), p: Vec3) -> Vec3 {
 }
 
 /// [r42-look] How much of the sky a leaf at `p` sees through the crown over
-/// and round it, against a leaf on the sunny top: about 1.1 there, half that
-/// on the underside, a third of it deep at the core. A path tracer finds this
+/// and round it, against a leaf on the sunny top: about 1.25 there, under half
+/// that on the underside, a quarter of it deep at the core. A path tracer finds this
 /// by itself; here it is baked into the leaves' colors when the tree is made,
 /// so a crown has depth (dark gaps, a dark underside, light tips) under any
 /// sun, at no cost a frame. (Until round 42 a whole card had one shade and
@@ -484,7 +484,7 @@ fn canopy_light(crown: (Vec3, f32, f32), p: Vec3) -> f32 {
     let d = (p - c) / Vec3::new(rx.max(0.05), ry.max(0.05), rx.max(0.05));
     let deep = nd_sim::geom::smoothstep(0.35, 1.02, d.length());
     let under = nd_sim::geom::smoothstep(-0.95, 0.55, d.y);
-    1.16 * (0.34 + 0.66 * deep) * (0.48 + 0.52 * under)
+    1.27 * (0.26 + 0.74 * deep) * (0.42 + 0.58 * under)
 }
 
 /// One lobe of a crown: an ellipsoid (`rx` round, `ry` half-height) whose
@@ -753,6 +753,20 @@ fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCel
     g.lod(Lod::Base, |g| {
         let from = g.part(Leaves).positions.len();
         leafy_core(g, rings, col, cell, crown, light);
+        // [r42-look] Broken up as leaves are: every corner its own shade and
+        // its normal knocked off the ellipsoid's, or a far crown is a smooth
+        // green balloon.
+        let m = g.part(Leaves);
+        for i in from..m.positions.len() {
+            let q = m.positions[i].map(|x| (x * 16.0).round() as i64 as u64);
+            let s = crate::hash::hash2(q[0] ^ q[1] << 24, q[2]);
+            let k = 0.74 + 0.52 * h01(s, 1);
+            for c in &mut m.colors[i][..3] {
+                *c *= k;
+            }
+            let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * 0.9;
+            m.normals[i] = (Vec3::from(m.normals[i]) + knock).normalize_or(Vec3::Y).to_array();
+        }
         for uv in &mut g.part(Leaves).uvs[from..] {
             uv[0] += SHELL_U;
         }
@@ -955,7 +969,7 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
             rings.push(ring(y0 + gap * 0.66, rr * 0.22));
         }
         rings.push(ring(y + h * 0.97, 0.05));
-        leafy_core(g, &rings, mul(leaf, 0.72), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2), &light);
+        leafy_core(g, &rings, mul(leaf, 0.5), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2), &light);
         // [r36-trees] (fix 4) Its far crown: the cone the tiers make.
         let rings = [ring(base_y, canopy * 0.95), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.58), ring(y + h * 0.97, 0.05)];
         far_shell(g, &rings, mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2), &light);

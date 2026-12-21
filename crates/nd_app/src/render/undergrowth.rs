@@ -93,14 +93,17 @@ impl FloorKit {
     }
 }
 
+/// Meters from `p` to the edge of the nearest street or path.
+fn off_ways(w: &World, p: SVec2) -> f32 {
+    w.roads.nearest_on_network(p).map_or(f32::MAX, |(id, _, r)| r.distance(p) - w.roads.segment(id).half_width())
+}
+
 /// The litter of one tile, off the ways and wherever `open` says no.
 fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, open: &dyn Fn(SVec2) -> bool) -> MeshData {
     let mut m = litter(&f.woods, flora, f.lo, f.size, &|p| nd_procgen::drawn_ground::height(w, p));
     for (p, c) in m.positions.iter().zip(m.colors.iter_mut()) {
         let q = SVec2::new(p[0], p[2]);
-        let street = |(id, _, r): (nd_sim::SegmentId, f32, SVec2)| r.distance(q) - w.roads.segment(id).half_width();
-        let clear = w.roads.nearest_on_network(q).map_or(f32::MAX, street);
-        c[3] *= if open(q) { smoothstep(1.0, 5.0, clear) } else { 0.0 };
+        c[3] *= if open(q) { smoothstep(1.0, 5.0, off_ways(w, q)) } else { 0.0 };
     }
     m
 }
@@ -109,7 +112,7 @@ fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, open: &d
 fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
     let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
-    for c in clumps(&f.spots, &f.woods, flora).into_iter().filter(|c| open(c.p)) {
+    for c in clumps(&f.spots, &f.woods, flora).into_iter().filter(|c| open(c.p) && off_ways(w, c.p) > 2.0) {
         // Lying on its slope.
         let e = 1.2;
         let n = Vec3::new(ground(c.p - SVec2::X * e) - ground(c.p + SVec2::X * e), 2.0 * e, ground(c.p - SVec2::Y * e) - ground(c.p + SVec2::Y * e)).normalize_or(Vec3::Y);

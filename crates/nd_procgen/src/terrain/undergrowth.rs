@@ -79,9 +79,9 @@ pub fn litter(woods: &Woods, flora: Flora, lo: Vec2, size: f32, height: &dyn Fn(
     // Leaf mold: brown under broadleaves, redder under needles, near black
     // and wet in the tropics.
     let mold = match flora {
-        Flora::Conifers | Flora::Moss => [0.060, 0.041, 0.024],
-        Flora::Palms => [0.036, 0.032, 0.018],
-        Flora::Leafy | Flora::Dry => [0.052, 0.040, 0.021],
+        Flora::Conifers | Flora::Moss => [0.13, 0.09, 0.052],
+        Flora::Palms => [0.088, 0.074, 0.044],
+        Flora::Leafy | Flora::Dry => [0.12, 0.092, 0.05],
     };
     let mut at: HashMap<(i32, i32), Option<u32>> = HashMap::new();
     let mut vert = |m: &mut MeshData, i: i32, j: i32| -> Option<u32> {
@@ -95,7 +95,7 @@ pub fn litter(woods: &Woods, flora: Flora, lo: Vec2, size: f32, height: &dyn Fn(
             }
             // Patches of moss and of paler dry leaves.
             let t = h01(0xF1, gi.div_euclid(3), gj.div_euclid(3), 2);
-            let c = if t < 0.3 { mix(mold, [0.030, 0.042, 0.014], 0.55) } else if t > 0.8 { mix(mold, [0.10, 0.074, 0.038], 0.5) } else { mold };
+            let c = if t < 0.3 { mix(mold, [0.062, 0.086, 0.032], 0.55) } else if t > 0.8 { mix(mold, [0.2, 0.15, 0.08], 0.5) } else { mold };
             let c = mul(c, 0.8 + 0.4 * h01(0xF1, gi, gj, 3));
             m.positions.push([p.x, height(p) + 0.05, p.y]);
             m.normals.push([0.0, 1.0, 0.0]);
@@ -127,7 +127,7 @@ pub struct Clump {
     pub shade: f32,
 }
 
-/// The undergrowth of `spots`: up to two clumps by each tree of a dense
+/// The undergrowth of `spots`: up to four clumps by each tree of a dense
 /// wood, within a few steps of its trunk (as clear of roads and lots as the
 /// tree is). None in dry country, whose woods stand on bare ground.
 pub fn clumps(spots: &[TreeSpot], woods: &Woods, flora: Flora) -> Vec<Clump> {
@@ -138,12 +138,12 @@ pub fn clumps(spots: &[TreeSpot], woods: &Woods, flora: Flora) -> Vec<Clump> {
     for s in spots.iter().filter(|s| shades(s)) {
         let d = woods.dense(s.p);
         let (i, j) = ((s.p.x * 10.0).round() as i32, (s.p.y * 10.0).round() as i32);
-        for k in 0..2u64 {
+        for k in 0..4u64 {
             let h = |salt: u64| h01(0xFE4, i, j, 10 + k * 8 + salt);
-            if h(0) > d * 0.95 {
+            if h(0) > d * 0.9 {
                 continue;
             }
-            let p = s.p + Vec2::from_angle(h(1) * TAU) * (1.3 + 2.4 * h(2));
+            let p = s.p + Vec2::from_angle(h(1) * TAU) * (1.2 + 3.4 * h(2));
             out.push(Clump { model: ((h(3) * MODELS as f32) as u8).min(MODELS - 1), p, turn: h(4) * TAU, scale: 0.75 + 0.55 * h(5), shade: 0.8 + 0.4 * h(6) });
         }
     }
@@ -159,12 +159,12 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
     let mut m = MeshData::default();
     // (ferns, shrubs, saplings, fallen leaves)
     let (ferns, shrubs, saplings, fallen) = match model % MODELS {
-        0 => (5, 0, 0, 6),
-        1 => (2, 2, 0, 4),
-        2 => (3, 0, 1, 5),
-        3 => (1, 1, 0, 9),
-        4 => (0, 3, 0, 3),
-        _ => (2, 0, 2, 4),
+        0 => (5, 0, 0, 14),
+        1 => (2, 2, 0, 11),
+        2 => (3, 0, 1, 13),
+        3 => (1, 1, 0, 24),
+        4 => (0, 3, 0, 10),
+        _ => (2, 0, 2, 12),
     };
     let wet = matches!(flora, Flora::Palms);
     let mut k = 0u64;
@@ -191,15 +191,15 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
         };
         sapling(&mut m, at, 1.5 + 1.3 * h(s), mul(green, 1.1), pal.bark, cell, &|k| h(s + 10 + k));
     }
-    let dead = mix([0.17, 0.1, 0.04], pal.foliage_dry, 0.25);
+    let dead = mix([0.2, 0.115, 0.045], pal.foliage_dry, 0.25);
     for _ in 0..fallen {
         let (at, s) = place(2.1);
         // A drift of leaves lying nearly flat.
         let a = h(s) * TAU;
         let dir = Vec3::new(a.cos(), 0.06, a.sin()).normalize();
         let side = Vec3::new(-a.sin(), 0.05 * (h(s + 1) - 0.5), a.cos());
-        let size = 0.5 + 0.5 * h(s + 2);
-        card(&mut m, at + Vec3::Y * 0.05 - dir * size * 0.5, dir, side, size, size, LeafCell::Broadleaf, false, mul(dead, 0.7 + 0.7 * h(s + 3)), &|_| 1.0, 0.9, &|_| Vec3::Y);
+        let size = 0.2 + 0.26 * h(s + 2);
+        card(&mut m, at + Vec3::Y * 0.05 - dir * size * 0.5, dir, side, size, size, LeafCell::Broadleaf, false, mul(dead, 0.55 + 0.8 * h(s + 3)), &|_| 1.0, 0.9, &|_| Vec3::Y);
     }
     // The wind's: every plant sways a little by its height, about the clump.
     for (p, c) in m.positions.iter().zip(m.colors.iter_mut()) {
@@ -300,8 +300,8 @@ mod tests {
         assert!(w.dense(Vec2::splat(44.0)) > 0.9, "in the wood: {}", w.dense(Vec2::splat(44.0)));
         assert_eq!(w.dense(Vec2::new(-20.0, 44.0)), 0.0);
         let grown = clumps(&dense, &w, Flora::Leafy);
-        assert!(grown.len() as f32 > dense.len() as f32 * 1.2, "{} clumps under {} trees", grown.len(), dense.len());
-        assert!(grown.iter().all(|c| dense.iter().any(|t| t.p.distance(c.p) < 3.8)));
+        assert!(grown.len() as f32 > dense.len() as f32 * 2.4, "{} clumps under {} trees", grown.len(), dense.len());
+        assert!(grown.iter().all(|c| dense.iter().any(|t| t.p.distance(c.p) < 4.7)));
         assert!(clumps(&dense, &w, Flora::Dry).is_empty());
         let lone = wood(6, 24.0, Cover::Scattered);
         let l = Woods::new(lone.iter());
@@ -311,7 +311,7 @@ mod tests {
         assert!(!m.is_empty());
         for (p, c) in m.positions.iter().zip(&m.colors) {
             assert!((p[1] - p[0] * 0.1 - 0.05).abs() < 1e-4, "on its ground");
-            assert!(c[0].max(c[1]).max(c[2]) < 0.12, "dark");
+            assert!(c[0].max(c[1]).max(c[2]) < 0.25, "dark");
         }
     }
 

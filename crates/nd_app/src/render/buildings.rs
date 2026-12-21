@@ -33,7 +33,7 @@ pub(super) const PLANT_FIELD_REACH: f32 = 300.0;
 /// roofs; not masts, signs or lights), above its pad.
 pub(super) fn mass_top(g: &Geometry) -> f32 {
     use Surface as S;
-    [S::Concrete, S::Plaster, S::Brick, S::Stone, S::Panel, S::Glass, S::WornConcrete, S::WornPlaster, S::WornBrick, S::WornPanel]
+    [S::Concrete, S::Tile, S::Plaster, S::Brick, S::Stone, S::Panel, S::Glass, S::WornConcrete, S::WornPlaster, S::WornBrick, S::WornPanel]
         .iter()
         .filter_map(|s| g.parts.get(s.index()))
         .flat_map(|m| m.positions.iter().map(|p| p[1]))

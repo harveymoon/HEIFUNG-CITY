@@ -155,16 +155,16 @@ const HOMES: &[Finish] = &[
     f(Brick, 0x9A5644, 0x7C8E98, 0.80),
     f(Brick, 0x6B4C40, 0x6F7C84, 0.80),
     f(Brick, 0xB09A7C, 0x7F908E, 0.80),
-    f(Panel, 0xD6D3CA, 0x8A9FAE, 1.00),
+    f(Tile, 0xD6D3CA, 0x8A9FAE, 1.00),
     f(Plaster, 0xD2C3A2, 0x7C8E98, 1.00),
-    f(Plaster, 0xC4A092, 0x86949A, 0.70),
+    f(Tile, 0xC4A092, 0x86949A, 0.70),
     f(Plaster, 0xA3B09E, 0x768A87, 0.50),
     f(Plaster, 0x9DAAB4, 0x7990A0, 0.50),
     f(Plaster, 0xB8936A, 0x7F8888, 0.50),
     f(Concrete, 0x99968F, 0x7C8890, 1.00),
-    f(Panel, 0x5E6266, 0x647078, 0.70),
+    f(Tile, 0x5E6266, 0x647078, 0.70),
     f(Plaster, 0xA06E5A, 0x7F8888, 0.50),
-    f(Panel, 0x8A9C97, 0x6F8785, 0.50),
+    f(Tile, 0x8A9C97, 0x6F8785, 0.50),
     f(Plaster, 0xDEDACF, 0x8A9CA6, 1.00),
 ];
 
@@ -263,10 +263,10 @@ const LANES: &[Finish] = &[
     f(Plaster, 0xC99C5C, 0x7F8C8C, 0.80),
     f(Plaster, 0xC48C80, 0x7F8C8C, 0.80),
     f(Brick, 0x7C4436, 0x7F8C8C, 0.80),
-    f(Panel, 0x7C9C9C, 0x7F8C8C, 0.80),
+    f(Tile, 0x7C9C9C, 0x7F8C8C, 0.80),
     f(Concrete, 0x8F8D86, 0x7F8C8C, 0.80),
     f(Plaster, 0xA5523C, 0x7F8C8C, 0.80),
-    f(Panel, 0xBCC2BC, 0x7F8C8C, 0.80),
+    f(Tile, 0xBCC2BC, 0x7F8C8C, 0.80),
     f(Plaster, 0x7C90A8, 0x7F8C8C, 0.80),
 ];
 
@@ -446,13 +446,13 @@ fn roof_covers(family: Family) -> &'static [(RoofCover, f32)] {
 
 /// The surfaces a wall is made of.
 fn is_wall(s: Surface) -> bool {
-    matches!(s.base(), Concrete | Plaster | Brick | Stone | Panel | Metal | Siding | Stucco)
+    matches!(s.base(), Concrete | Plaster | Brick | Stone | Panel | Tile | Metal | Siding | Stucco)
 }
 
 /// Walls that may stand for one another (sheet walls keep their ribs, and
 /// masonry never becomes sheet).
 fn masonry(s: Surface) -> bool {
-    matches!(s.base(), Concrete | Plaster | Brick | Stone | Panel | Stucco | Siding)
+    matches!(s.base(), Concrete | Plaster | Brick | Stone | Panel | Tile | Stucco | Siding)
 }
 
 /// A vertex normal of an upright face.

@@ -102,10 +102,13 @@ pub enum Surface {
     /// Tree bark: trunks and limbs (UVs in metres round and along the limb;
     /// `aux` the wind's, as the leaves').
     Bark,
+    /// [r42-look] Small glazed facade tiles: what most East Asian blocks
+    /// wear (a coat's material, `buildings::coat`; appended, as above).
+    Tile,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 41] = [
+    pub const ALL: [Surface; 42] = [
         Surface::Concrete,
         Surface::Plaster,
         Surface::Brick,
@@ -147,6 +150,7 @@ impl Surface {
         Surface::Sand,
         Surface::Leaves,
         Surface::Bark,
+        Surface::Tile,
     ];
 
     /// The surfaces that have a weathered variant, paired with it.
@@ -188,6 +192,8 @@ impl Surface {
             Surface::Glass => 0.25,
             Surface::Metal | Surface::Container => 0.8,
             Surface::Panel => 0.7,
+            // Glazed: it takes a sheen in the sun, seen from far off.
+            Surface::Tile => 0.6,
             Surface::Matte => 0.9,
             _ => 1.0,
         }
