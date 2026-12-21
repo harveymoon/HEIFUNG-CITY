@@ -181,19 +181,22 @@ impl World {
         // [bike-parking] Off a bench to a bike left at the park gate: ridden
         // home (it was left behind in the park, and the bike trips with it).
         let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated || self.bike_waiting_here(id, walk_from) };
-        let ranked = crate::prof!("tt_choose_mode", self.choose_mode(id, &q));
-        // [r26-traffic] (PT31-23) A long walk because there is no other way
-        // (no car or bike at hand, no line, no cab). [r42-hkbugs] (B14)
-        // Nobody sets off on one, whatever it is for (a park, the shops, a
-        // shift), except to go home: a walk past `WALK_FAR` takes over a
-        // third of the day by the clock, and people starved on them. The
-        // trip card of a long way home says why.
+        let mut ranked = crate::prof!("tt_choose_mode", self.choose_mode(id, &q));
+        // [r42-hkbugs] (B14) Out by the metro, a train or a bus only while
+        // one will bring them back after a couple of hours there, when it is
+        // too far to walk home (as the islands' boats: `ferry_option`).
         let far = self.on_foot(walk_from, entrance);
-        let no_other_way = fresh && far > WALK_FAR && !ranked.is_empty() && ranked.iter().all(|o| o.mode == TripMode::Walk);
-        if no_other_way && purpose != Purpose::Home && self.walk.linked(walk_from, entrance) {
-            self.stay_for_want_of_a_way(id, purpose, far);
-            return;
+        if fresh && far > WALK_FAR && !matches!(purpose, Purpose::Home | Purpose::Work) {
+            if let Some(door) = self.citizens[id].home.and_then(|h| self.building_entrance(h)).filter(|h| self.on_foot(entrance, *h) > WALK_FAR) {
+                let now = self.clock.tick;
+                ranked.retain(|o| !matches!(o.mode, TripMode::Bus | TripMode::Train | TripMode::Subway) || self.rides_at(entrance, door, now + o.minutes as u64 + super::super::islands::LAST_BOAT_LEAD as u64));
+            }
         }
+        // [r26-traffic] (PT31-23) A long walk because there is no other way
+        // (no car or bike at hand, no line, no cab): only home, and the trip
+        // card says why ([r42-hkbugs] (B14) nobody sets off on one for
+        // anything else, below).
+        let no_other_way = fresh && far > WALK_FAR && ranked.iter().all(|o| o.mode == TripMode::Walk);
         // [taxis] A trip that would have gone by cab had one been in reach
         // is the demand a taxi company opens on.
         if fresh {
@@ -282,6 +285,14 @@ impl World {
                     if !self.set_off_by_car_ferry(id, car, at, board, alight, target, purpose, walk_from) {
                         continue;
                     }
+                }
+                // [r42-hkbugs] (B14) Hours on foot, whatever it is for (a
+                // park, the shops, a shift, the rest of the way when no cab
+                // came): not made. A walk past `WALK_FAR` takes a third of
+                // the day by the clock and more, and people starved on them.
+                ModePlan::Walk if far > WALK_FAR && purpose != Purpose::Home && self.walk.linked(walk_from, entrance) => {
+                    self.stay_for_want_of_a_way(id, purpose, far);
+                    return;
                 }
                 ModePlan::Walk | ModePlan::Bike => {
                     let mode = if matches!(opt.plan, ModePlan::Bike) { TravelMode::Bike } else { TravelMode::Walk };

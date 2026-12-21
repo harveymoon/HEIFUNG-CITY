@@ -383,7 +383,9 @@ impl World {
         if stations.len() < 2 {
             return None;
         }
-        let near = |p: Vec2| stations.iter().map(|(id, q, r)| (*id, *q, q.distance(p), *r)).filter(|(_, _, d, r)| *d <= *r).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, q, d, _)| (id, q, d));
+        // [r42-hkbugs] Further to one for a trip too long to walk.
+        let far = self.station_reach_for(from, to);
+        let near = |p: Vec2| stations.iter().map(|(id, q, r)| (*id, *q, q.distance(p), r.max(far))).filter(|(_, _, d, r)| *d <= *r).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, q, d, _)| (id, q, d));
         let (a, pa, da) = near(from)?;
         let (b, _, db) = near(to)?;
         if a == b || da + db + 200.0 > from.distance(to) {

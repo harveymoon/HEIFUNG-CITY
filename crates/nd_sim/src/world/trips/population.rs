@@ -322,6 +322,10 @@ impl World {
             };
             let tick = self.clock.tick;
             let by_train = if !self.stations.is_empty() && (entry.is_none() || self.rng.random_bool(0.6)) { self.stations.choose(&mut self.rng).copied() } else { None };
+            // [r42-hkbugs] (B14) By train to a station they can walk home
+            // from with their bags, not one across the harbor.
+            let door = self.building_entrance(home);
+            let by_train = by_train.filter(|s| matches!((self.building_entrance(*s), door), (Some(a), Some(b)) if self.on_foot(a, b) <= super::travel::WALK_FAR));
             // Off the train at the station; otherwise by road: drivers bring
             // their car in from the edge (`arrive_by_car`), the rest are
             // dropped at the door (the road end is out of sight, miles off).

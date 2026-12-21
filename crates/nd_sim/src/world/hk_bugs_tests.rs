@@ -69,6 +69,50 @@ fn a_shop_over_the_water_is_not_the_near_one() {
     assert_eq!(w.choose_shop(c, Resource::Groceries, Vec2::new(-700.0, 8.0)), Some(here));
 }
 
+/// (B14) People out too far from home to walk go home while the metro still
+/// runs; and nobody goes out by it when it will not bring them back.
+#[test]
+fn people_out_over_the_harbor_take_the_last_metro_home() {
+    let mut w = two_banks();
+    for (x, y) in [(-650.0, 230.0), (-650.0, -30.0)] {
+        w.place_building(Placeable::MetroStation, Vec2::new(x, y)).expect("a station");
+    }
+    w.add_zone(rect(-300.0, -58.0, 100.0, 50.0), LandUse::Commercial);
+    let build = |w: &mut World, lu: LandUse, north: bool| {
+        let l = w.lots.iter().find(|(_, l)| l.usable() && l.land_use == lu && l.building.is_none() && (l.center.y > 100.0) == north).map(|(id, _)| id).expect("a plot");
+        w.build_on(l);
+        w.lots[l].building.unwrap()
+    };
+    let (home, bar) = (build(&mut w, LandUse::Residential, true), build(&mut w, LandUse::Commercial, false));
+    finish_all(&mut w);
+    let stations: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.metro).map(|(id, _)| id).collect();
+    let line = w.add_metro_line(&stations).expect("a line");
+    let (door, there) = (w.building_entrance(home).unwrap(), w.building_entrance(bar).unwrap());
+    let day = 1440 * 5;
+    let runs = |w: &World, m: u64| w.rides_at(there, door, day + m);
+    let last = (12 * 60..24 * 60 + 300).rev().find(|m| runs(&w, *m)).expect("the metro takes them home");
+    assert!(!runs(&w, last + 1) && w.on_foot(there, door) > 2000.0, "{line:?}");
+    let hid = move_in(&mut w, home);
+    let c = w.households[hid].members[0];
+    let put_out = |w: &mut World| {
+        let x = &mut w.citizens[c];
+        (x.pos, x.prev_pos, x.inside, x.activity, x.next_decision_tick) = (there, there, None, Activity::Idle, u64::MAX);
+    };
+    // Three hours before the last ride they stay out; an hour before it, home.
+    put_out(&mut w);
+    w.clock.tick = day + last - 180;
+    w.catch_the_last_train();
+    assert!(matches!(w.citizens[c].activity, Activity::Idle), "still early");
+    w.clock.tick = day + last - 60;
+    w.catch_the_last_train();
+    assert!(w.citizens[c].transit.is_some(), "on the way to the metro: {:?}, {}", w.citizens[c].activity, w.citizens[c].thought);
+    // At home then, an outing over there is not made: no ride back.
+    let x = &mut w.citizens[c];
+    (x.pos, x.inside, x.activity, x.transit) = (door, Some(home), Activity::AtHome, None);
+    w.travel_to(c, Some(bar), Purpose::Visit(LandUse::Commercial));
+    assert!(matches!(w.citizens[c].activity, Activity::AtHome) && w.citizens[c].thought.contains("Not today"), "{:?}", w.citizens[c].activity);
+}
+
 /// A street tunnel with a long cutting at its south end: the joint at the
 /// foot of the cutting, deep down and far from any walkway.
 fn harbor_tunnel() -> (World, GestureId) {

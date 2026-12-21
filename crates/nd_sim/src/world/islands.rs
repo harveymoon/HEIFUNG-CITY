@@ -779,6 +779,48 @@ impl World {
         }
     }
 
+    /// [r42-hkbugs] (B14) `catch_the_last_boat` for everyone else: people out
+    /// too far from home to walk back (`WALK_FAR`), with no car or bike by
+    /// them, set off for home while the metro, a train or a bus still takes
+    /// them there. (In the Hong Kong run some 400 a night came out of the
+    /// bars over the harbor to a shut metro and walked till noon.)
+    pub(in crate::world) fn catch_the_last_train(&mut self) {
+        if self.subway.lines.is_empty() && self.stations.is_empty() && self.transit.routes.is_empty() {
+            return;
+        }
+        let tick = self.clock.tick;
+        let mut going: Vec<(CitizenId, BuildingId)> = Vec::new();
+        for (id, c) in &self.citizens {
+            if !matches!(c.activity, Activity::Visiting(_) | Activity::Sitting { .. } | Activity::Working | Activity::Idle) || c.asleep || c.home.is_none() || c.inside == c.home {
+                continue;
+            }
+            let Some(home) = c.home.filter(|h| self.held(id).is_none() && self.island_of(*h).is_none()) else { continue };
+            let Some(door) = self.building_entrance(home) else { continue };
+            let here = c.inside.and_then(|b| self.building_entrance(b)).unwrap_or(c.pos);
+            if self.on_foot(here, door) <= trips::travel::WALK_FAR || self.car_ready(id, here).is_some() || self.bike_here(id, here) {
+                continue;
+            }
+            if self.rides_at(here, door, tick) && !self.rides_at(here, door, tick + LAST_BOAT_LEAD as u64) {
+                going.push((id, home));
+            }
+        }
+        for (id, home) in going {
+            let c = &mut self.citizens[id];
+            c.thought = if matches!(c.activity, Activity::Working) { "Off early for the last ride home.".to_string() } else { "Last ride home soon. Better go.".to_string() };
+            c.next_decision_tick = tick + 1;
+            self.travel_to(id, Some(home), Purpose::Home);
+        }
+    }
+
+    /// [r42-hkbugs] Does the metro, a train or a bus take someone setting off
+    /// at tick `when` from `from` to `to`?
+    pub(in crate::world) fn rides_at(&self, from: Vec2, to: Vec2, when: u64) -> bool {
+        let m = (when % crate::clock::MINUTES_PER_DAY) as u32;
+        self.plan_subway_trip_at(from, to, when).is_some()
+            || (self.rail.headway_at(m).is_some() && self.plan_rail_trip(from, to).is_some())
+            || (self.economy.transit.buses > 0 && self.transit.plan_trip_when(from, to, &|r, _| r.buses_at(m) > 0).is_some())
+    }
+
     // ── freight ──────────────────────────────────────────────────────────
 
     /// [ferry-islands] The island (index) a building's lot is on.

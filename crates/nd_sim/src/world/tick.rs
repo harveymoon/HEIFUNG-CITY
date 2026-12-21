@@ -125,6 +125,10 @@ impl World {
         crate::prof!("step_taxis", self.step_taxis());
         // [r14-foodtrucks] Food trucks out to the crowds and home.
         crate::prof!("step_food_trucks", self.step_food_trucks());
+        // [r42-hkbugs] Home by the last metro, train or bus.
+        if tick % 30 == 11 {
+            crate::prof!("catch_the_last_train", self.catch_the_last_train());
+        }
         // [ped-highway] Nobody stands about on a highway or ramp.
         if tick % kerbside::STRANDED_SWEEP_EVERY == 7 {
             crate::prof!("rescue_stranded", self.rescue_stranded());
