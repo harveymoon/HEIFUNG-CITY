@@ -602,11 +602,7 @@ impl LaneNetwork {
                     continue;
                 }
                 // [r42-transit] Bus lanes are for the buses.
-                let keep_out = if self.has_bus_lanes && !d.bus && self.lanes[next as usize].bus {
-                    if here.is_beside(next) { BUS_LANE_STEP } else { self.lanes[next as usize].length * BUS_LANE_WEIGHT }
-                } else {
-                    0.0
-                };
+                let keep_out = if self.has_bus_lanes && !d.bus { self.bus_lane_cost(here, next, d.queue_cost) } else { 0.0 };
                 let cost = gl + step * track_k + keep_out + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
                 if sc.g(next).map_or(true, |old| cost < old) {
                     let hn = bound(next);
@@ -620,6 +616,23 @@ impl LaneNetwork {
         }
         probe_add!(EXPANDED, expansions);
         (None, expansions, false)
+    }
+
+    /// [r42-transit] What a step from lane `here` onto `next` costs a vehicle
+    /// that is not a bus for the bus lanes in it: its meters again
+    /// `BUS_LANE_WEIGHT` times over (or `BUS_LANE_STEP` to move over into
+    /// one), as long a queue as the lane beside it has (an empty bus lane
+    /// beside a jam is not a way past it: a third of the traffic in Hong
+    /// Kong's bus lanes drove straight on down them), and `BUS_LANE_STRAIGHT`
+    /// for going straight on from one.
+    fn bus_lane_cost(&self, here: &Lane, next: LaneId, queue_cost: f32) -> f32 {
+        let n = &self.lanes[next as usize];
+        if n.bus {
+            let beside = n.left.map_or(0, |l| self.lanes[l as usize].cars.len());
+            let queue = queue_cost * beside.saturating_sub(n.cars.len()) as f32;
+            return queue + if here.is_beside(next) { BUS_LANE_STEP } else { n.length * BUS_LANE_WEIGHT };
+        }
+        if here.bus && n.is_connector() && n.turn == 0 { BUS_LANE_STRAIGHT } else { 0.0 }
     }
 
     /// [r24-routing] The landmarks the route searches use on this network
@@ -841,6 +854,8 @@ pub struct Detour<'a> {
 /// where it turns right or stops at the curb, never to go round the block.
 pub const BUS_LANE_WEIGHT: f32 = 2.0;
 pub const BUS_LANE_STEP: f32 = 4.0;
+/// [r42-transit] And going straight on from one: it is for turning right.
+pub const BUS_LANE_STRAIGHT: f32 = 120.0;
 
 impl Detour<'static> {
     /// The plain search: nothing avoided, the usual weights.

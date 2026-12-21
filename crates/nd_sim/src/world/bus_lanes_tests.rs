@@ -67,6 +67,16 @@ fn cars_keep_out_of_a_bus_lane_but_to_turn_right() {
     let (used, arrived) = drive(&mut w.traffic, car, 400);
     assert!(arrived && used.iter().any(|u| u.0 == inner), "{used:?}");
     w.traffic.remove_car(car);
+    // Not even past a jam in the lane beside it.
+    let mut jam = Vec::new();
+    for k in 0..38 {
+        jam.push(w.traffic.spawn_car(CitizenId::default(), None, vec![inner], 560.0 - k as f32 * 14.0, 565.0, 0));
+    }
+    let (r, ..) = route(&w, Vec2::new(-560.0, 0.5 * W), Vec2::new(500.0, 0.5 * W));
+    assert!(!r.contains(&curb), "it queues with the others: {r:?}");
+    for c in jam {
+        w.traffic.remove_car(c);
+    }
     // Turning right at the crossing: it stays beside the bus lane until the
     // last stretch, then turns from it.
     let right = Vec2::new(-0.5 * W, 300.0);
