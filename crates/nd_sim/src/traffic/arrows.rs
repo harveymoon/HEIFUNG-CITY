@@ -175,7 +175,6 @@ impl Traffic {
             }
             None => {
                 self.store_lanes(roads, ai, None);
-                
                 let a = self.net.own_arrows(ai, None, None);
                 self.net.approaches[ai].fixed = false;
                 self.net.approaches[ai].paths = None;

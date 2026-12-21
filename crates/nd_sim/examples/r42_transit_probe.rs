@@ -2,6 +2,9 @@
 //! minutes by mode, each bus line's speed and where its buses' time goes,
 //! riders per vehicle by hour (buses, metro, ferries), and how cars fare.
 //!
+//! `lanes` after the hours marks bus lanes on every bus line's streets first,
+//! `riders` has every bus and metro line follow its riders.
+//!
 //! cargo run --profile fast -p nd_sim --features probes --example r42_transit_probe -- save.ron [hours]
 
 use nd_sim::citizens::TripMode;
@@ -15,6 +18,17 @@ fn main() {
     let mut w = World::read_save(&src).expect("load");
     let mut minds = nd_minds::RuleBasedMind::default();
     let secs = w.config.traffic_seconds_per_tick;
+    if args.iter().any(|a| a == "lanes") {
+        w.economy.treasury += 10_000_000.0;
+        for r in w.transit.routes.keys().collect::<Vec<_>>() {
+            println!("   {}: {:?}", w.transit.routes[r].name, w.set_line_bus_lanes(r, true));
+        }
+    }
+    if args.iter().any(|a| a == "riders") {
+        for l in w.timetabled_lines() {
+            let _ = w.set_line_preset(l, nd_sim::timetable::Preset::Riders);
+        }
+    }
     let start = w.clock.tick;
     println!("== {src}: day {} {:02}:{:02}, people {}, {} s of traffic a tick", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, w.citizens.len(), secs);
     println!("   bus lines {}, metro lines {}, ferry docks {}", w.transit.routes.len(), w.subway.lines.len(), w.ports.ports.values().filter(|p| p.kind.is_ferry()).count());
@@ -106,6 +120,22 @@ fn main() {
             e.0.push(t.minutes);
             e.1 += a.distance(b) as f64;
         }
+    }
+    // Fresh trips by mode: the minutes expected when choosing, and taken.
+    let mut told: BTreeMap<&'static str, Vec<(f32, f32)>> = BTreeMap::new();
+    for (id, _) in &w.citizens {
+        let Some(p) = w.insight.people.get(id) else { continue };
+        for r in p.log.records() {
+            let nd_sim::insight::Ev::Trip { mode, minutes, leg: false, .. } = r.ev else { continue };
+            let Some(t) = w.travel.trips(id).find(|t| t.done && t.depart == r.tick && t.depart >= start && t.events & nd_sim::travel_log::ev::CUT == 0) else { continue };
+            if minutes > 0.0 {
+                told.entry(nd_sim::insight::mode_key(mode)).or_default().push((minutes, t.minutes as f32));
+            }
+        }
+    }
+    for (k, v) in &told {
+        let mid = |mut x: Vec<f32>| { x.sort_by(f32::total_cmp); x[x.len() / 2] };
+        println!("   {k}: {} trips expected {:.0} min and took {:.0} (medians), took over expected {:.2}", v.len(), mid(v.iter().map(|x| x.0).collect()), mid(v.iter().map(|x| x.1).collect()), mid(v.iter().map(|x| x.1 / x.0).collect()));
     }
     for (k, (mut v, m)) in by {
         v.sort_unstable();

@@ -148,7 +148,8 @@ pub fn preview(w: &nd_sim::World, edit: &LineEdit, hit: Hit, shift: bool) -> Opt
     let r = w.transit.routes.get(edit.route)?;
     let at = match hit {
         Hit::Other(o, i) if o != edit.route => w.transit.routes.get(o)?.stops.get(i)?.pos,
-        Hit::Street(p) => nd_sim::transit::BusStop::snap(&w.roads, p)?.pos,
+        // [r42-transit] On the side of the street the line drives.
+        Hit::Street(p) => w.stop_for_line(edit.route, target(edit, shift), p)?.0.pos,
         _ => return None,
     };
     let stops: Vec<SVec2> = r.stops.iter().map(|s| s.pos).collect();

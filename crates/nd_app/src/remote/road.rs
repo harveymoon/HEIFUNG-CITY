@@ -60,9 +60,40 @@ pub fn road_detail(w: &World, sid: SegmentId) -> Option<Value> {
         "decay": decay,
         "tolls": c.tolls.iter().map(|(id, name, price)| json!({ "id": id, "name": name, "price": round(*price) })).collect::<Vec<_>>(),
         "crossings": { "junction": c.crossings.0, "zebra": c.crossings.1, "push_button": c.crossings.2, "footbridge": c.crossings.3 },
+        "bus_lane": w.bus_lane_info(sid).map(|b| json!({ "way": b.way, "on": b.on, "metres": round(b.metres), "cost": round(b.cost), "lines": b.lines })),
         "bus_stops": c.bus_stops, "kerb_parking": c.kerb_parking, "kerb_parked": c.kerb_parked,
         "note": "figures are for this piece (a run between junctions may be several pieces: `run`); flow counts vehicles driving onto it, both ways; hourly: the last 72 hours, oldest first, the last the hour under way; decay is null for ways the city's crews do not mend",
     }))
+}
+
+/// [r42-transit] `bus_lane {road | route, on}`: a bus lane on the street
+/// piece `road` (an id or `[x, y]`; the whole street as drawn) or on every
+/// street bus line `route` drives with room for one. Without `on`: what
+/// there is and what it would cost.
+pub(super) fn bus_lane(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let on = super::view::opt_bool(cmd, "on")?;
+    let depth = ctx.tools.depth;
+    let w = &mut ctx.sim.world;
+    if let Some(r) = field(cmd, "route") {
+        let id: nd_sim::RouteId = super::view::key_from(r)?;
+        if !w.transit.routes.contains_key(id) {
+            return Err("no such route".into());
+        }
+        let message = match on {
+            Some(on) => Some(w.set_line_bus_lanes(id, on)?),
+            None => None,
+        };
+        let (have, lack, cost) = w.line_bus_lanes(id);
+        return Ok(json!({ "message": message, "with_bus_lane": have, "without": lack, "cost_of_the_rest": round(cost), "treasury": round(w.economy.treasury) }));
+    }
+    let sid = road_id(w, field(cmd, "road").ok_or("name a street: road (id or [x, y]), or route (a bus line's id)")?, depth)?;
+    let info = w.bus_lane_info(sid).ok_or("no room for a bus lane there: the street needs two lanes or more in one direction")?;
+    let message = match on {
+        Some(on) => Some(w.set_bus_lane(info.way, on)?),
+        None => None,
+    };
+    let b = w.bus_lane_info(sid).unwrap_or(info);
+    Ok(json!({ "message": message, "road": sid.0, "way": b.way, "on": b.on, "metres": round(b.metres), "cost": round(b.cost), "lines": b.lines, "treasury": round(w.economy.treasury) }))
 }
 
 /// [road-inspect] `repair_road {road?}`: "Repair now" on a piece (by id or

@@ -1957,7 +1957,12 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
 - **Buses** (`nd_sim::transit`): the player draws lines and places a depot; without a
   depot no bus runs. A line is a loop of stops on streets; a click snaps to the nearest
   street and the stop sits on the kerb of the side clicked, so buses driving that way
-  serve it (the two sides of a street are two stops). Each leg is a lane route between
+  serve it (the two sides of a street are two stops). [r42-transit] Where the bus would drive
+  150 m further to that curb than to the one across the street, the stop goes across, on the side
+  the line drives (`World::stop_for_line`; the line's first stop too, once the second gives it a
+  direction); a stop dragged to a curb stays there. A bus goes around the block to face the other
+  way and never turns back, unless that saves it 800 m (`traffic::routing::BUS_TURN_SAVES`): then
+  it turns at the nearest lights or dead end instead of driving to the edge of the map. Each leg is a lane route between
   consecutive stops; legs with no road are flagged and the line does not run. Buses are
   cars of the traffic model with a `Bus` state: 12 m long, so following cars keep a
   longer gap, and a `hold` that keeps them standing at a stop for 18 traffic seconds
@@ -1973,6 +1978,20 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   Editing: stops can be added, dragged, deleted; buses per line set; lines deleted (the
   buses are taken off and riders stranded on the kerb). Roads changing re-snap the stops
   or drop them.
+- **Bus lanes** [r42-transit] (`world/bus_lanes.rs`, `Lane::bus`): the player gives a street (as
+  drawn, `World::bus_lanes`) or all the streets a line drives a bus lane: the curb lane each way
+  that has two lanes or more, for $9 a meter. Buses and lights and sirens drive it. For anyone else
+  a route search weighs its meters three times (`BUS_LANE_WEIGHT`) and a driver moves over into it
+  only for the last 77 m before a right turn or a stop at the curb. On a two-lane approach the other
+  lane then always goes straight on as well as left (`LaneNetwork::own_arrows`). Drawn with the lane
+  arrows (`street::lane_arrows`): red surfacing worn along the wheel paths, a solid line that breaks
+  up before a junction, BUS LANE lettered every 85 m.
+- **Services that follow their riders** [r42-transit] (`Preset::Riders`, `Timetable::for_riders`):
+  each midnight every part of the day gets the headway (or the buses out) at which yesterday's runs
+  and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.05))`, or
+  shorter where that would leave no room, and at most twice or half what it was. Metro lines and
+  ferry terminals the player has set nothing for run so from their first midnight; any other line
+  can be given the preset.
 - **Subway** (`nd_sim::subway`, `world/subway.rs`): the Cities: Skylines metro. A station is a
   lot taken by the city (any land use, 120 m² or more, 160 m from the next station; 15,000 to build,
   140 a day): at street level only its entrance shows, a plaza with a stairwell under an arched glass
@@ -1988,8 +2007,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   railway's own `Train` records (poses, stops, riders) in a map of their own, not saved: every
   `headway` minutes (default 10, 4..60) from 05:00 to midnight a four-car set leaves each terminus,
   runs at 22 m/s, stands 16 s at every platform and is gone at the far end (each run costs 2.5). Riders: a
-  trip of 420 m or more with an entrance within 320 m of each end on one line (450 m for the
-  Central Station) and walks that save real distance (`Subway::plan_trip`; no transfers yet) is an
+  trip of 420 m or more with an entrance within 500 m of each end (650 m for the Central Station)
+  on one line, or [r42-transit] on two that meet at a station (`Subway::plan_transfer`: a fare each),
+  and walks that save real distance (`Subway::plan_trip`) is an
   option in the mode choice (`TripMode::Subway`: the walks, two minutes of stairs, half a headway,
   the ride and its dwells; fare 2.5; the crowd-shy mind it a little less than the bus). They walk
   to the entrance, wait on the platform (shown at the entrance), board a train going their way
@@ -2993,7 +3013,13 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   stand on water that reaches the map edge; it is given one or two towns off the map
   (`ports::RemoteTerminal`, named from a list per edge) beyond the edges its water reaches
   (`Landscape::water_routes_out`: a coast reaches only the edge its sea opens onto, so a terminal on a
-  west coast sails west; a river running off both sides reaches both). Its two ferries take turns
+  west coast sails west; a river running off both sides reaches both). [r42-transit] Locals come to the pier by the minute (a
+  twelfth of the people living within 500 m of either end every 90 minutes, more in the rushes:
+  `World::pier_rate`), wait up to `PIER_PATIENCE` and take the next boat with room; those who give up
+  are counted, and the terminal's service follows its riders (above), down to a boat every 20
+  minutes. It runs as many boats as its shortest headway takes on its longest crossing
+  (`World::ferry_fleet`, two to six, `FERRY_BOAT_PER_DAY` each past two); a passenger boat turns
+  around in 12 minutes, a car ferry in 20. Its ferries take turns
   between those towns and the other terminals in town; a run off the map sails out over the edge
   (hurried along out of sight), stands at the far pier and comes back. Visitors who come by water
   ride in on it and step off when it ties up; on the morning boats commuters come for a shift at

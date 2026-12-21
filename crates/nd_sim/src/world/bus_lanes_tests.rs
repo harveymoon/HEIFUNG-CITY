@@ -2,7 +2,8 @@
 //! outlast an edit and a save.
 
 use super::*;
-use crate::traffic::{Bus, CarId, LaneId, Traffic, LANE_WIDTH as W};
+use crate::roads::LANE_WIDTH as W;
+use crate::traffic::{Bus, CarId, LaneId, Traffic};
 
 /// Two 2+2 avenues crossing at the middle.
 fn cross() -> World {

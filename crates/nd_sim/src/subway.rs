@@ -823,7 +823,7 @@ mod tests {
         assert!(sub.plan_trip(Vec2::new(0.0, 900.0), Vec2::new(1600.0, 900.0), 4.0, walk, at, |_, _, _, _| true).is_none(), "no entrance within reach");
         assert!(sub.plan_trip(Vec2::new(400.0, 300.0), Vec2::new(400.0, -300.0), 4.0, walk, at, |_, _, _, _| true).is_none(), "walking to the stations is no shorter");
         // A Central Station's longer reach draws riders from further off.
-        let far = Vec2::new(0.0, 420.0);
+        let far = Vec2::new(0.0, 0.5 * (REACH + CENTRAL_REACH));
         assert!(sub.plan_trip(far, Vec2::new(1600.0, 50.0), 4.0, walk, at, |_, _, _, _| true).is_none());
         let wide = |b: BuildingId| at(b).map(|(p, _)| (p, if b == bid(1) { CENTRAL_REACH } else { REACH }));
         assert_eq!(sub.plan_trip(far, Vec2::new(1600.0, 50.0), 4.0, walk, wide, |_, _, _, _| true).map(|p| p.board), Some(bid(1)));

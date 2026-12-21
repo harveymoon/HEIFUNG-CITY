@@ -1097,6 +1097,22 @@ transit, kind: cable}`; trips by cable car count as `cable` in the trip shares.
 {"cmd": "cable", "action": "inspect_line", "line": "1:1"}
 ```
 
+### Bus lanes [r42-transit]
+
+`bus_lane {road | route, on?}` (also `bus_lanes`): the curb lane of a street, each way that has two
+lanes or more, kept for the buses along the whole street as it was drawn. `road` is a street piece (id
+or `[x, y]`), `route` a bus line's id (every street it drives with room for one). `on: true` marks it
+($9 a meter of lane, from the treasury), `on: false` gives the lane back for free; without `on` the
+reply only says what there is: `way`, `on`, `metres`, `cost`, `lines` (the bus lines on the street), or
+for a line `with_bus_lane`, `without` (ways) and `cost_of_the_rest`. Buses and lights and sirens drive
+it; other traffic keeps to the lanes beside it and moves over only on the last stretch before a right
+turn or a stop at the curb. In the game: a street's card (Inspect, or picked in Edit), or an open bus
+line in the Lines window. A road's `inspect` has `bus_lane`.
+
+New bus stops go on the side of the street the line drives when the curb clicked is a long way around
+(`World::stop_for_line`; dragging a stop, `move_stop`, puts it where it is dropped), and a line turns
+around at lights or in a dead end near its end rather than drive 800 m more to face the other way.
+
 ### Timetables and the day on each line [r4-timetable]
 
 `timetable {action, line?, ...}` (also `timetables`, `schedule`; `nd_app/src/remote/timetable.rs`)
@@ -1117,12 +1133,19 @@ bus line (extra buses leave the depot as a busier part starts; a bus no longer w
 on, lets its riders off at their stops and goes home), minutes between departures for the metro,
 the trains and the ferries. A line with no timetable of its own runs the standard: its kind's old
 hours and one frequency all day (buses 05:30–23:30, the metro 05:00–24:00, trains 05:00–23:00,
-ferries 06:00–22:00), so an older save runs as it did. Presets scale from the line's day value:
+ferries 06:00–22:00). [r42-transit] A metro line or ferry terminal nobody has set anything for takes
+the `riders` preset at its first midnight: `follows_riders` in the reply, each part's value worked out
+again every midnight from the day's riders (those who boarded and those who gave up), so that the
+runs and the riders' waits together cost least and everyone has room (`Timetable::for_riders`; no
+more than twice or half yesterday's; the metro never beyond 20 min, ferries 90). Setting a value by
+hand ends it; setting the hours does not. Presets scale from the line's day value:
+`riders` (the above, for any line),
 `commuter` (twice as often in the rushes, a third less in the evening), `all_day` (the standard
 hours, one value), `24h` (round the clock), `night_owl` (the evening as busy as the day and a
 sparse night service). Running costs follow the runs: buses per bus-minute, the metro per run;
 trains and ferries pay their stations' and terminals' upkeep for the standard timetable and
-`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it. Riders only choose a line
+`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it, and `FERRY_BOAT_PER_DAY` (120) for each boat past two that a terminal's
+shortest headway needs (`World::ferry_fleet`, at most six). Riders only choose a line
 that will still run when they reach the stop or platform (for the metro: a train still due at
 their station, within a headway), and riders still waiting give up only once their line's own
 service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).
@@ -1131,8 +1154,8 @@ service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).
 | --- | --- |
 | `list` (default) | `default` (the city's timetable for new lines), `presets`, `lines`: every line's `{line, name, timetable, now}` |
 | `get` (also `timeline`) | one line: `timetable`, `now` (the part running now) and `timeline` {today, yesterday: {boarded, mean_wait_min, missed, runs, by_part [{part, boarded, mean_wait_min}], hours [{hour, boarded, mean_wait_min, waiting, riding, runs, missed}]}} |
-| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..10; metro 4..60 min; trains and ferries 30..240 min); edges are kept in order inside the hours |
-| `preset` | `preset: commuter | all_day | 24h | night_owl | standard` |
+| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..10; metro 4..60 min; trains 30..240 min; ferries 20..240 min); edges are kept in order inside the hours |
+| `preset` | `preset: riders | commuter | all_day | 24h | night_owl | standard` |
 | `default` | `preset` for new lines (`standard` for none); `apply: true` gives every line it too |
 
 A `timetable` reply: kind, custom, preset (or null for an edited one), hours ("05:00–24:00", "24

@@ -846,6 +846,11 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "waterfront_parcels", aliases: &[], effect: Game, run: shore_command, help: &[
         ("on", "bool, omitted reads: parcels along a road near the water run down to it (on for new cities; a save from before has it off; lots follow at the next implement)"),
     ] },
+    Cmd { name: "bus_lane", aliases: &["bus_lanes"], effect: Game, run: road::bus_lane, help: &[
+        ("road", "[r42-transit] a street piece (id or [x,y]): the whole street as drawn gets or loses a bus lane (its curb lane each way with two lanes or more)"),
+        ("route", "or a bus line's id: every street it drives with room for one"),
+        ("on", "bool; left out: only say what there is and what it would cost"),
+    ] },
     Cmd { name: "bus", aliases: &[], effect: Game, run: bus::bus, help: &[
         ("action", "select|new_route|add_stop|insert_stop|move_stop|remove_stop|set_buses|set_fare|remove_route|rename|recolour|line|problems|check|select_stop|list|edit|new_line|finish_edit|click|slot|select_metro|two_way"),
         ("on", "two_way: bool, run the line out and back along the far kerbs (true) or round its loop (false)"),
@@ -903,7 +908,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("part", "set: one part, with value"),
         ("value", "set: that part's buses or headway"),
         ("standard", "set: true, back to the standard hours and one frequency all day"),
-        ("preset", "preset: commuter | all_day | 24h | night_owl | standard; default: the same, for new lines"),
+        ("preset", "preset: riders | commuter | all_day | 24h | night_owl | standard; default: the same, for new lines"),
         ("apply", "default: bool, every line takes it too"),
         ("returns", "list: every line's timetable and the city default; get: the timetable, the part running now, and the timeline today and yesterday (hourly boarded, mean wait, waiting, riding, runs, missed; by part)"),
     ] },

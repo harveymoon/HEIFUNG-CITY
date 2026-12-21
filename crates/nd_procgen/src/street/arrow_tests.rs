@@ -71,3 +71,23 @@ fn no_arrow_is_painted_over_a_placed_crosswalk() {
     assert!(over.is_empty(), "paint over the crosswalk at x {:.1}: {over:?}", at.x);
     assert!(placed.get(Paint).positions.iter().any(|p| p[0] > 1.0 && p[2].abs() < 8.0), "the arrows moved back, not gone");
 }
+
+/// [r42-transit] A bus lane is surfaced and lettered along the curb lane, and
+/// only there; without one nothing is drawn but the arrows.
+#[test]
+fn a_bus_lane_is_painted_on_the_curb_lane() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 2, 2);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let pal = Palette::default();
+    assert!(lane_arrows(&roads, &net, &[], &[], &[], &pal).get(Asphalt).is_empty());
+    assert!(net.apply_bus_lanes(|_| true));
+    let g = lane_arrows(&roads, &net, &[], &[], &[], &pal);
+    let (coat, paint) = (g.get(Asphalt), g.get(Paint));
+    assert!(!coat.is_empty() && !paint.is_empty());
+    let w = nd_sim::roads::LANE_WIDTH;
+    assert!(coat.positions.iter().all(|p| p[2].abs() > w && p[2].abs() < 2.0 * w), "on the curb lanes, both ways");
+    assert!(coat.colors.iter().all(|c| c[0] > 1.5 * c[2]), "red");
+    assert!(coat.positions.iter().all(|p| p[1] < MARK_Y) && paint.positions.iter().all(|p| p[1] >= MARK_Y), "the lettering lies on it");
+}

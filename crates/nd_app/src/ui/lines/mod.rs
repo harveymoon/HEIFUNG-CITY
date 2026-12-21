@@ -80,6 +80,9 @@ enum Act {
     MetroSlot(usize),
     /// [w1] Run a bus line both ways or as a loop.
     TwoWay(RouteId, bool),
+    /// [r42-transit] Bus lanes on every street the line drives with room for
+    /// one, or none.
+    BusLanes(RouteId, bool),
     /// [r4-timetable] A line's own timetable (or the standard), a preset,
     /// the city's default for new lines (and to every line), and the rail
     /// or ferry row opened.
@@ -189,7 +192,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             ui.label(egui::RichText::new("new lines run").small().weak());
             let mut pick = cur;
             egui::ComboBox::from_id_salt("lines_default_timetable").selected_text(egui::RichText::new(cur.map_or("Standard", |p| p.label())).small()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, "Standard").on_hover_text("The standard hours, one frequency all day");
+                ui.selectable_value(&mut pick, None, "Standard").on_hover_text("Buses and trains: the standard hours, one frequency all day. The metro and the ferries follow their riders from their first midnight");
                 for pr in Preset::ALL {
                     ui.selectable_value(&mut pick, Some(pr), pr.label()).on_hover_text(pr.blurb());
                 }
@@ -409,6 +412,22 @@ fn line_row(ui: &mut egui::Ui, col: Color32, name: &str, open: bool, dimmed: boo
 
 /// An open bus line: name and colour, buses, Edit line, figures, problems,
 /// the diagram, and the picked stop.
+/// [r42-transit] A line's streets with a bus lane, those with room for one
+/// and what they would cost (`World::line_bus_lanes`), worked out again only
+/// when the lines or the lanes change.
+fn bus_lanes(ctx: &egui::Context, w: &nd_sim::World, generation: u64, rid: RouteId) -> (usize, usize, f32) {
+    let net = &w.traffic.net;
+    let key = (generation, w.transit.version, net.version, net.arrows_version, rid);
+    let id = egui::Id::new("lines_bus_lanes");
+    if let Some((_, v)) = ctx.data(|d| d.get_temp::<((u64, u64, u64, u64, RouteId), (usize, usize, f32))>(id)).filter(|c| c.0 == key) {
+        return v;
+    }
+    let (have, lack, cost) = w.line_bus_lanes(rid);
+    let v = (have.len(), lack.len(), cost);
+    ctx.data_mut(|d| d.insert_temp(id, (key, v)));
+    v
+}
+
 fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Problem], act: &mut Option<Act>) {
     let w = &p.sim.world;
     let r = &w.transit.routes[rid];
@@ -494,6 +513,19 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
         .changed()
     {
         *act = Some(Act::TwoWay(rid, two_way));
+    }
+    // [r42-transit] Bus lanes along the line.
+    let (have, lack, cost) = bus_lanes(ui.ctx(), w, p.sim.generation, rid);
+    if have + lack > 0 {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("bus lanes on {have} of the {} streets with room for one", have + lack)).small());
+            if lack > 0 && ui.small_button(format!("mark the rest (${cost:.0})")).on_hover_text("Keeps the curb lane for the buses on every street this line drives that has two lanes or more its way: the buses pass the queues; other traffic turns right from it and otherwise keeps out. One street at a time: click the street (Inspect).").clicked() {
+                *act = Some(Act::BusLanes(rid, true));
+            }
+            if have > 0 && ui.small_button("remove").on_hover_text("Gives the curb lanes back to all traffic, on this line's streets").clicked() {
+                *act = Some(Act::BusLanes(rid, false));
+            }
+        });
     }
     // Problems: all of them while editing; otherwise the ones that stop it
     // and [r25-buses] the ones about the way it drives (a U-turn, a detour),
@@ -861,6 +893,12 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
         },
         // Kept in the window's memory (`window`).
         Act::PickOther(_) => {}
+        Act::BusLanes(r, on) => {
+            p.flags.message = match w.set_line_bus_lanes(r, on) {
+                Ok(m) => format!("{m}."),
+                Err(e) => format!("No bus lanes: {e}."),
+            }
+        }
         Act::TwoWay(r, on) => match w.set_bus_route_two_way(r, on) {
             Ok(()) => {
                 p.tools.stop_sel = None;

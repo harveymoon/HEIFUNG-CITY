@@ -79,6 +79,14 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
         hint(ui, if ferry { "no routes: build another terminal on connected water, or one on water that reaches the edge of the map" } else { "no lane: the water here does not reach the edge of the map" });
         return;
     }
+    // [r42-transit] The service: boats, how often, and who it leaves behind.
+    if let Some(p) = w.ports.port_of(id).filter(|_| ferry) {
+        let t = p.schedule();
+        let missed = p.timeline.totals(true).2;
+        let gap = t.peak(nd_sim::timetable::Kind::Ferry);
+        let how = if t.follow { "as often as its riders need" } else { "on its timetable" };
+        hint(ui, &format!("{} boats  ·  every {gap} min at the busiest, {how} (the Lines window sets it)  ·  {:.0} locals left for the next boat  ·  {missed} gave up yesterday", w.ferry_fleet(id), p.left_behind));
+    }
     let now = w.clock.tick;
     for i in &infos {
         let l = &net.lines[i.line];

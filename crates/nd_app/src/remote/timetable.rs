@@ -60,7 +60,7 @@ fn timetable_json(kind: Kind, t: &Timetable, custom: bool) -> Value {
         .collect();
     json!({
         "kind": kind.key(), "custom": custom, "preset": if custom { t.preset(kind).map(|p| p.key()) } else { Some("standard") },
-        "hours": t.hours_text(), "start": hm(t.start), "end": hm(t.end), "am_rush": [hm(t.am.0), hm(t.am.1)], "pm_rush": [hm(t.pm.0), hm(t.pm.1)], "night": t.night,
+        "hours": t.hours_text(), "start": hm(t.start), "end": hm(t.end), "am_rush": [hm(t.am.0), hm(t.am.1)], "pm_rush": [hm(t.pm.0), hm(t.pm.1)], "night": t.night, "follows_riders": t.follow,
         "unit": if kind.per_bus() { "buses out" } else { "minutes between departures" },
         "parts": parts,
         if kind.per_bus() { "bus_minutes_per_day" } else { "departures_per_day" }: round(t.daily_work(kind)),
@@ -184,17 +184,17 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
         }
         "preset" => {
             let l = line_arg(w, cmd)?;
-            let name = opt_str(cmd, "preset")?.or(opt_str(cmd, "name")?).ok_or("preset: commuter | all_day | 24h | night_owl | standard")?;
+            let name = opt_str(cmd, "preset")?.or(opt_str(cmd, "name")?).ok_or("preset: riders | commuter | all_day | 24h | night_owl | standard")?;
             if name == "standard" {
                 w.set_line_timetable(l, None)?;
             } else {
-                let p = Preset::from_key(name).ok_or_else(|| format!("unknown preset {name:?}: commuter | all_day | 24h | night_owl | standard"))?;
+                let p = Preset::from_key(name).ok_or_else(|| format!("unknown preset {name:?}: riders | commuter | all_day | 24h | night_owl | standard"))?;
                 w.set_line_preset(l, p)?;
             }
             Ok(line_json(w, l, false))
         }
         "default" => {
-            let name = opt_str(cmd, "preset")?.or(opt_str(cmd, "name")?).ok_or("preset: commuter | all_day | 24h | night_owl | standard")?;
+            let name = opt_str(cmd, "preset")?.or(opt_str(cmd, "name")?).ok_or("preset: riders | commuter | all_day | 24h | night_owl | standard")?;
             let p = if name == "standard" { None } else { Some(Preset::from_key(name).ok_or_else(|| format!("unknown preset {name:?}"))?) };
             let apply = opt_bool(cmd, "apply")?.unwrap_or(false);
             w.set_default_preset(p, apply)?;

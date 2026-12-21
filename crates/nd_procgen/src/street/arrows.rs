@@ -98,7 +98,109 @@ pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inne
             }
         }
     }
+    bus_lanes(&mut g, roads, net, heights, inner, &cuts, pal);
     g
+}
+
+/// How far along a bus lane its surfacing is cut into pieces, meters: each
+/// its own shade, and short enough to follow the road's rise.
+const BUS_LANE_PIECE: f32 = 6.0;
+/// BUS LANE is lettered every this far, meters.
+const BUS_LANE_WORDS: f32 = 85.0;
+
+/// [r42-transit] The bus lanes (`Lane::bus`): red surfacing the width of the
+/// lane, patched and worn gray where the wheels run, a solid white line
+/// against the lane beside it that breaks up for the last stretch before a
+/// junction (where cars may cross it to turn), and BUS LANE lettered along
+/// it to be read by whoever drives in. Left out under crosswalks.
+fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>], cuts: &HashMap<u32, Vec<Cut>>, pal: &Palette) {
+    if !net.has_bus_lanes {
+        return;
+    }
+    use crate::color::mix;
+    use crate::depth::BUS_LANE_Y;
+    let red = mix([0.30, 0.055, 0.04], pal.asphalt, 0.18);
+    let white = mul(pal.lane_marker, 1.15);
+    for (id, lane) in net.lanes.iter().enumerate().filter(|(_, l)| l.bus) {
+        let nd_sim::traffic::LaneKind::Road { segment, .. } = lane.kind else { continue };
+        if lane.length < 2.0 {
+            continue;
+        }
+        let first = (g.part(Asphalt).positions.len(), g.part(Paint).positions.len());
+        let none = Vec::new();
+        let zebras = cuts.get(&segment.0).unwrap_or(&none);
+        let on_zebra = |p: Vec2| zebras.iter().any(|k| k.near(p) && k.u(p).abs() < k.half + 0.4);
+        let w = nd_sim::roads::LANE_WIDTH;
+        let shade = |k: usize, salt: u64| (nd_sim::hash::mix(id as u64 * 7919 + k as u64, salt) % 1000) as f32 / 1000.0;
+        let n = (lane.length / BUS_LANE_PIECE).ceil().max(1.0) as usize;
+        let to_junction = net.ends_at_junction(id as nd_sim::traffic::LaneId);
+        for k in 0..n {
+            let (s0, s1) = (lane.length * k as f32 / n as f32, lane.length * (k + 1) as f32 / n as f32);
+            let ((a, d), (b, _)) = (lane.point_at(s0), lane.point_at(s1));
+            if on_zebra(a) || on_zebra(b) || on_zebra((a + b) * 0.5) {
+                continue;
+            }
+            let right = Vec2::new(-d.y, d.x);
+            let coat = mix(mul(red, 0.82 + 0.30 * shade(k, 1)), pal.asphalt, 0.10 + 0.22 * shade(k / 3, 2));
+            // Worn through to the asphalt along the two wheel paths, and
+            // between them only soiled.
+            let m = g.part(Asphalt);
+            let strip = |m: &mut crate::mesh::MeshData, at: f32, wide: f32, c: [f32; 3]| m.ground_polygon(&[a + right * (at - wide * 0.5), b + right * (at - wide * 0.5), b + right * (at + wide * 0.5), a + right * (at + wide * 0.5)], BUS_LANE_Y, rgba(c));
+            let worn = mix(coat, mul(pal.asphalt, 0.9), 0.30 + 0.30 * shade(k, 3));
+            let half = w * 0.5 - 0.12;
+            strip(m, -(half + 1.15) * 0.5, half - 1.15, coat);
+            strip(m, -0.875, 0.55, worn);
+            strip(m, 0.0, 1.2, mul(coat, 0.9));
+            strip(m, 0.875, 0.55, worn);
+            strip(m, (half + 1.15) * 0.5, half - 1.15, mul(coat, 0.86));
+            // The line against the lane beside: solid, then broken.
+            let broken = to_junction && lane.length - s1 < 60.0;
+            if !broken || k % 2 == 0 {
+                let edge = -w * 0.5;
+                g.part(Paint).ground_polygon(&[a + right * (edge - 0.13), b + right * (edge - 0.13), b + right * (edge + 0.13), a + right * (edge + 0.13)], MARK_Y + 0.002, rgba(mul(white, 0.8 + 0.2 * shade(k, 4))));
+            }
+        }
+        // The words, foot toward the driver, clear of the arrows' ground at
+        // the stop line and of any crosswalk.
+        let mut s = 14.0;
+        while s + 11.0 < lane.length - if to_junction { 42.0 } else { 6.0 } {
+            let (p, _) = lane.point_at(s + 5.5);
+            if on_zebra(p) || on_zebra(lane.point_at(s).0) || on_zebra(lane.point_at(s + 11.0).0) {
+                s += 6.0;
+                continue;
+            }
+            road_word(g.part(Paint), lane, s, "BUS", rgba(white));
+            road_word(g.part(Paint), lane, s + 6.2, "LANE", rgba(white));
+            s += BUS_LANE_WORDS;
+        }
+        if !heights.is_empty() {
+            let (sa, sb) = roads.segment_points(segment);
+            let len = sa.distance(sb).max(1e-3);
+            for (part, from) in [(Asphalt, first.0), (Paint, first.1)] {
+                for p in g.part(part).positions[from..].iter_mut() {
+                    let t = (Vec2::new(p[0], p[2]) - sa).dot(sb - sa) / (len * len);
+                    p[1] += nd_sim::landscape::way_height(roads, heights, inner, segment, t);
+                }
+            }
+        }
+    }
+}
+
+/// `word` painted on `lane` with its foot `s` along it, letters stretched
+/// along the road (4.4 m tall, 2.4 m across the word) as road lettering is.
+fn road_word(m: &mut crate::mesh::MeshData, lane: &nd_sim::traffic::Lane, s: f32, word: &str, c: [f32; 4]) {
+    const TALL: f32 = 4.4;
+    const WIDE: f32 = 2.4;
+    let cells = word.len() as f32 * 4.0 - 1.0;
+    let (cw, ch) = (WIDE / cells, TALL / 5.0);
+    let (foot, d) = lane.point_at(s);
+    let right = Vec2::new(-d.y, d.x);
+    for (i, ch8) in word.bytes().enumerate() {
+        for (x0, y0, x1, y1) in crate::buildings::parts::boxes::glyph_rects(ch8) {
+            let at = |x: u8, y: u8| foot + right * ((i as f32 * 4.0 + x as f32) * cw - WIDE * 0.5) + d * ((5 - y) as f32 * ch);
+            m.ground_polygon(&[at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], MARK_Y + 0.003, c);
+        }
+    }
 }
 
 /// One painted lane arrow whose foremost point is near `front`, pointing

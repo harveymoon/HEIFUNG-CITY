@@ -117,6 +117,20 @@ pub fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, sid: nd
             }
         }
     }
+    // [r42-transit] The bus lane: the curb lane each way for the buses.
+    if let Some(b) = sim.world.bus_lane_info(sid) {
+        section(ui, "BUS LANE");
+        let lines = if b.lines.is_empty() { "No bus line drives this street.".to_string() } else { format!("Buses: {}.", b.lines.join(", ")) };
+        let text = if b.on { format!("The curb lane is the buses' ({:.0} m, both ways). Other traffic keeps out except to turn right or stop at the curb. {lines}", b.metres) } else { format!("The curb lane can be kept for buses along the whole street ({:.0} m, both ways): they pass the queues, and other traffic has a lane less. {lines}", b.metres) };
+        hint(ui, &text);
+        let label = if b.on { "Give the lane back to all traffic".to_string() } else { format!("Mark a bus lane (${:.0})", b.cost) };
+        if ui.button(label).clicked() {
+            return Some(match sim.world.set_bus_lane(b.way, !b.on) {
+                Ok(m) => format!("{}.", capitalise(&m)),
+                Err(e) => format!("No bus lane: {e}."),
+            });
+        }
+    }
     let w = &sim.world;
     if card.run.len() > 1 {
         hint(ui, &format!("Piece {} of {} between junctions ({:.0} m in all; the rest traced faintly). Figures are for this piece.", card.run_index + 1, card.run.len(), card.run_length));
