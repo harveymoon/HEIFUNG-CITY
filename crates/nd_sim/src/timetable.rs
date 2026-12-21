@@ -69,7 +69,7 @@ impl Kind {
     /// The values a part may take.
     pub fn limits(self) -> (u32, u32) {
         match self {
-            Kind::Bus => (0, crate::transit::DEPOT_CAPACITY),
+            Kind::Bus => (0, crate::transit::MAX_LINE_BUSES),
             Kind::Metro => (crate::subway::MIN_HEADWAY, crate::subway::MAX_HEADWAY),
             Kind::Rail => (30, 240),
             // [r42-transit] A pier turns a boat round in about twenty minutes.

@@ -95,6 +95,10 @@ pub const BUS_UPKEEP_PER_DAY: f32 = 150.0;
 pub const DEPOT_COST: f32 = 15_000.0;
 pub const DEPOT_UPKEEP_PER_DAY: f32 = 250.0;
 pub const DEPOT_CAPACITY: u32 = 10;
+/// [r42-transit] The most buses one line runs, from as many depots as it
+/// takes. (It was one depot's ten whatever the line's length: an 8 km line
+/// in traffic had a bus every hour at best.)
+pub const MAX_LINE_BUSES: u32 = 30;
 pub const DEPOT_JOBS: u16 = 12;
 pub const DEPOT_MIN_AREA: f32 = 500.0;
 /// A ride may be this many times the crow-flight distance, plus

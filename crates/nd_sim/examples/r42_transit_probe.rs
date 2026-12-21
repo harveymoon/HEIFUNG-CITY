@@ -93,7 +93,14 @@ fn main() {
             for c in w.traffic.cars.values() {
                 let lane = &net.lanes[c.route[c.idx] as usize];
                 if lane.bus {
-                    *in_lane.entry(format!("{} going {}{}", role(c), next(c), if c.entering { " (at the curb)" } else { "" })).or_default() += 1;
+                    // Going straight on: could it have from the lane beside,
+                    // and how long is this piece?
+                    let why = if c.bus.is_none() && next(c) == "straight" {
+                        let beside = lane.left.map(|l| &net.lanes[l as usize]);
+                        let could = beside.is_some_and(|b| b.next.iter().any(|&n| net.lanes[n as usize].turn == 0 && net.lanes[n as usize].permitted));
+                        format!(", lane beside {} straight on, piece {} m, came in by {}", if could { "goes" } else { "does not go" }, if lane.length < 40.0 { "under 40" } else if lane.length < 90.0 { "40 to 90" } else { "over 90" }, if c.idx == 0 { "starting here" } else if net.lanes[c.route[c.idx - 1] as usize].is_connector() { ["a left turn", "straight on", "a right turn"][(net.lanes[c.route[c.idx - 1] as usize].turn + 1) as usize] } else { "a lane change" })
+                    } else { String::new() };
+                    *in_lane.entry(format!("{} going {}{}{why}", role(c), next(c), if c.entering { " (at the curb)" } else { "" })).or_default() += 1;
                 }
                 if !c.bus.as_ref().is_some_and(|b| !b.to_depot) || c.hold > 0.0 || c.v > 1.0 {
                     continue;

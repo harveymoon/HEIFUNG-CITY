@@ -534,7 +534,7 @@ impl World {
     /// evening and the night keep theirs).
     pub fn set_route_buses(&mut self, route: RouteId, n: u8) {
         if let Some(r) = self.transit.routes.get_mut(route) {
-            r.buses = n.min(transit::DEPOT_CAPACITY as u8);
+            r.buses = n.min(transit::MAX_LINE_BUSES as u8);
             if let Some(t) = r.timetable.as_mut() {
                 t.values[timetable::Part::Day.index()] = r.buses as u32;
                 t.follow = false;

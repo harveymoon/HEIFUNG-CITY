@@ -1155,7 +1155,7 @@ service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).
 | --- | --- |
 | `list` (default) | `default` (the city's timetable for new lines), `presets`, `lines`: every line's `{line, name, timetable, now}` |
 | `get` (also `timeline`) | one line: `timetable`, `now` (the part running now) and `timeline` {today, yesterday: {boarded, mean_wait_min, missed, runs, by_part [{part, boarded, mean_wait_min}], hours [{hour, boarded, mean_wait_min, waiting, riding, runs, missed}]}} |
-| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..10; metro 4..60 min; trains 30..240 min; ferries 20..240 min); edges are kept in order inside the hours |
+| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..30; metro 4..60 min; trains 30..240 min; ferries 20..240 min); edges are kept in order inside the hours |
 | `preset` | `preset: riders | commuter | all_day | 24h | night_owl | standard` |
 | `default` | `preset` for new lines (`standard` for none); `apply: true` gives every line it too |
 
