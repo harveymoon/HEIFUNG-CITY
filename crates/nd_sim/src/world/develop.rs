@@ -752,7 +752,7 @@ impl World {
             // demo town's days 18-22 unemployment rose from 7.1% to 10.2%
             // over 16 seeds; with this rule back it is 6.6% (bisected:
             // `docs/density.md`).
-            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
+            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].plot.form != Some(crate::estate::Form::PodiumTower) && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
                 let floors = self.pick_floors(lot, lu, target);
                 self.redevelop(bid, target, floors.max(1), value);
                 self.estate.stats.business_rebuilds_total += 1;
@@ -938,6 +938,17 @@ impl World {
                 // [r8-parks] A park goes up as one project, all its lots.
                 if lu == LandUse::Park {
                     self.build_park(lot_id);
+                } else if self.tall_floors_at(lot_id).is_some() {
+                    // [r42-density] Land for towers builds a tower, or
+                    // stands empty until the town would fill one; a plot too
+                    // small for one with nothing to join takes what fits.
+                    let mut rng = crate::rng_for(self.fresh_seed(), 0x70D1);
+                    if self.raise_podium(lot_id, &mut rng).is_none() {
+                        if self.podium_site(lot_id).is_some() && !self.cheap_homes_crisis() {
+                            continue;
+                        }
+                        self.build_on(lot_id);
+                    }
                 } else {
                     self.build_on(lot_id);
                 }
@@ -1274,6 +1285,9 @@ impl World {
         };
         let mut b = Building::new(lot_id, lu, floors, tier, seed, name, self.clock.tick, value);
         b.look = look;
+        // [r42-density] Its posts go by its floor area.
+        b.ground = self.lots[lot_id].area();
+        b.recompute_capacity();
         // [r25-dense] (Harvey's answer 5) No Stacks, shacks or huts but on
         // a low-density block away from the towers, or in the Walled
         // Quarter and the Shantytown.

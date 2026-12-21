@@ -89,7 +89,7 @@ impl World {
     }
 
     /// The area of every plot under `bid`, m².
-    fn plot_area(&self, bid: BuildingId) -> f32 {
+    pub(in crate::world) fn plot_area(&self, bid: BuildingId) -> f32 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum()
     }

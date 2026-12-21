@@ -558,6 +558,10 @@ pub struct Economy {
     /// Jobs in finished buildings (site crews are temporary and not counted).
     #[serde(default)]
     pub jobs_permanent: u32,
+    /// [r42-density] Desks the town's offices could still put on the floors
+    /// they have (`World::open_posts`, once a day).
+    #[serde(default)]
+    pub posts_room: u32,
     /// How well each kind of business pays its way (`BusinessKind::index`):
     /// takings over costs (wages and inputs), smoothed over a few days; 1 is
     /// break-even. Only kinds marked in `business_cover_seen` have a reading.
@@ -686,6 +690,9 @@ impl Economy {
         let adults_per_home = if self.households > 0 { (adults / self.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let workers = adults + (self.homes_free + homes_building) as f32 * adults_per_home;
         let jobs = (self.jobs_permanent + jobs_building) as f32;
+        // [r42-density] Desks the offices have room for meet a shortage
+        // before anything new is built for it (they never make one of homes).
+        let jobs = jobs + (self.posts_room as f32).min((workers - jobs).max(0.0));
         ((workers - jobs) / workers.max(50.0)).clamp(-1.0, 1.0)
     }
 

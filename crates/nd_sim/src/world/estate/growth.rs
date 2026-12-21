@@ -70,7 +70,8 @@ impl World {
             if self.economy.demand_for(b.land_use) < 0.2 {
                 continue;
             }
-            let pf = self.pressure_floors(b.lot);
+            // [r42-density] Land for towers wants what it would build at once.
+            let pf = self.pressure_floors(b.lot).max(if b.floors <= crate::podium::MAX_OLD_FLOORS { self.tall_floors_at(b.lot).unwrap_or(0) } else { 0 });
             if pf >= b.floors.saturating_mul(2).max(b.floors + 3) {
                 cands.push((pf - b.floors, id));
             }
@@ -98,6 +99,12 @@ impl World {
             }
             let chance = ((gap as f32 / 8.0).min(1.0) * (0.3 + demand)).clamp(0.05, 0.85);
             if rng.random::<f32>() >= chance {
+                continue;
+            }
+            // [r42-density] Land for towers builds the tower, not the next
+            // step up to one; while the town has no use for one it waits.
+            if self.tall_floors_at(lot).is_some() {
+                done += self.raise_podium(lot, &mut rng).is_some() as usize;
                 continue;
             }
             let cap = self.height_cap(lot);
@@ -306,6 +313,7 @@ impl World {
         n.put_business(None);
         n.plot.form = Some(Form::Merged);
         n.plot.extra_lots = picked.clone();
+        n.ground = area;
         n.recompute_capacity();
         // [r25-dense] No net loss of homes: the new block holds at least
         // the homes standing on its plots.

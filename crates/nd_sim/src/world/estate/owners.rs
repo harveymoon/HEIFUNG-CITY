@@ -311,7 +311,8 @@ impl World {
         if !b.plot.extra_lots.contains(&lot) && b.lot != lot {
             b.plot.extra_lots.push(lot);
         }
-        b.recompute_capacity();
+        self.measure_ground(bid);
+        self.buildings[bid].recompute_capacity();
         self.lots[lot].building = Some(bid);
         self.events.push(SimEvent::BuildingChanged(bid));
         self.events.push(SimEvent::LotsChanged);

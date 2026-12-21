@@ -25,6 +25,7 @@ pub use growth::DealStep;
 mod redevelop;
 pub use redevelop::*;
 mod split;
+mod podium;
 mod elite;
 mod convoys;
 
@@ -69,6 +70,8 @@ impl World {
         self.daily_mobility();
         // [r25-dense] Who lives where, before anything reads it.
         self.daily_density();
+        // [r42-density] The ground each building stands on, for its posts.
+        self.measure_grounds();
         self.reface_by_towers();
         // [r25-dense] Full cheap blocks get denser in place.
         self.daily_split();
@@ -84,6 +87,8 @@ impl World {
         self.settle_holdouts();
         self.densify();
         self.expand_firms();
+        // [r42-density] Firms put more people on the floors they have.
+        self.open_posts();
         // [r18-jobs] Busy firms short of room grow in place while they
         // trade; workers far from work take nearer jobs.
         self.extend_busy_firms();

@@ -81,6 +81,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 28, name: "cab companies have posts", stage: Stage::Data, run: World::migrate_cab_posts },
     // [r41-rail]
     Migration { version: 29, name: "main line doubled in place", stage: Stage::Settled, run: World::migrate_double_track },
+    // [r42-density] (easy to renumber: nothing else names the number)
+    Migration { version: 30, name: "posts from floor area", stage: Stage::Settled, run: World::migrate_posts },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -452,6 +454,25 @@ impl World {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for id in ids {
             self.plan_units(id, true);
+        }
+    }
+
+    /// [r42-density] A city from before posts went by floor area keeps the
+    /// posts it has: each business runs one on the floor area it did
+    /// (`Building::post_m2`, `Unit::post_m2`), and fills its floors from
+    /// there (`World::open_posts`).
+    fn migrate_posts(&mut self) {
+        let ids: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| !b.is_tenant()).map(|(id, _)| id).collect();
+        for id in ids {
+            self.measure_ground(id);
+            let b = &mut self.buildings[id];
+            for u in b.units.iter_mut().filter(|u| !u.vacant() && u.jobs > 0) {
+                u.post_m2 = u.area / u.jobs as f32;
+            }
+            let own = b.jobs.saturating_sub(b.back_jobs);
+            if b.operating() && !b.is_special() && b.units.is_empty() && own > 0 && b.land_use != LandUse::Park {
+                b.post_m2 = b.floor_area() / own as f32;
+            }
         }
     }
 

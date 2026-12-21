@@ -242,7 +242,7 @@ pub fn unit_jobs(shopfront: bool, area: f32) -> u16 {
 /// (third floor to the podium roof).
 pub fn layout(m: &MegaBlock, plate: f32) -> Vec<crate::buildings::Unit> {
     use crate::buildings::{Occupant, Unit, UnitRole};
-    let unit = |lo: u8, hi: u8, share: f32, shopfront: bool, role: UnitRole| Unit { lo, hi, share, area: plate * share * (hi - lo + 1) as f32, shopfront, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role, sign: None };
+    let unit = |lo: u8, hi: u8, share: f32, shopfront: bool, role: UnitRole| Unit { lo, hi, share, area: plate * share * (hi - lo + 1) as f32, shopfront, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role, sign: None, post_m2: 0.0 };
     let mut v = Vec::new();
     // The halls: shops take 70% of each of the two storeys (the rest is the
     // halls, the lifts and the car ramps).

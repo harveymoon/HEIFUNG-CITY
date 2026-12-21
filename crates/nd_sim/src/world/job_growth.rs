@@ -8,6 +8,9 @@
 //! - `extend_busy_firms` (daily, from `daily_estate`): starts extensions on
 //!   fully staffed, paying businesses whose land or trade has room, and
 //!   finishes those whose works are done (`Building::extension`).
+//! - `open_posts` (daily, before them): [r42-density] firms fill the floors
+//!   they have (`crate::posts`): an office while the town has people for the
+//!   desks, a shop or a works while it is busy and pays.
 //! - `commute_job_moves` (daily): workers with a long way to work take a
 //!   free job at least half as far, paying about as well.
 //! - `commute_home_move` (per household, from `daily_household`): a
@@ -17,7 +20,7 @@
 //!   still work outside, which outsiders do not take (`pick_job_for`).
 
 use super::*;
-use crate::buildings::Extension;
+use crate::buildings::{Extension, Occupant};
 use crate::citizens::HouseholdId;
 use crate::hash::{hash01, mix, unit};
 use slotmap::Key;
@@ -52,6 +55,20 @@ pub const MOVE_CHANCE: f32 = 0.12;
 /// Days in a home before a household moves again for the commute.
 pub const MOVE_SETTLE_DAYS: u64 = 7;
 
+/// [r42-density] A firm takes on at most this share more people a day.
+pub const POSTS_STEP: f32 = 0.15;
+/// [r42-density] The posts opened in a day over the town: this share of the
+/// people it has for them, and at most this share of its jobs (and a few).
+pub const POSTS_POOL_SHARE: f32 = 0.25;
+pub const POSTS_TOWN_STEP: f32 = 0.04;
+pub const POSTS_TOWN_MIN: f32 = 15.0;
+/// [r42-density] People out of work between two jobs: not a pool to hire from.
+pub const BETWEEN_JOBS: f32 = 0.03;
+/// [r42-density] Offices give up empty desks once more than this share of
+/// the town's posts stand open, and a firm those over this share of its own.
+pub const POSTS_TOWN_VACANT: f32 = 0.08;
+pub const POSTS_FIRM_VACANT: f32 = 0.15;
+
 /// [r18-jobs] City-wide tallies of job-side growth. Old saves: zeros.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct JobGrowthStats {
@@ -74,9 +91,112 @@ pub struct JobGrowthStats {
     /// came first.
     #[serde(default)]
     pub newcomers_behind_locals_total: u32,
+    /// [r42-density] Posts firms opened on the floors they had, and the
+    /// empty desks offices gave up.
+    #[serde(default)]
+    pub posts_opened_total: u32,
+    #[serde(default)]
+    pub posts_opened_today: u32,
+    #[serde(default)]
+    pub posts_closed_total: u32,
 }
 
 impl World {
+    /// [r42-density] Posts the business at `bid` could still open on the
+    /// floors it has: a real place of its kind's (`posts::real_m2`) less its
+    /// own. 0 for trades that work their ground, sites, the city's places.
+    pub fn posts_room(&self, bid: BuildingId) -> u16 {
+        let Some(b) = self.buildings.get(bid) else { return 0 };
+        let Some(z) = b.business() else { return 0 };
+        if z.closed || !b.operating() || b.is_derelict() || (b.is_special() && !b.is_tenant()) || !z.kind.market_role().going_concern() {
+            return 0;
+        }
+        let Some(m2) = crate::posts::real_m2(z.kind) else { return 0 };
+        ((self.business_area(bid) / m2).floor() as u16).saturating_sub(b.jobs)
+    }
+
+    /// [r42-density] The business at `bid` runs `posts` posts on the floors
+    /// it has from now on (a tenant's units are its host's).
+    fn set_posts(&mut self, bid: BuildingId, posts: u16) {
+        let area = self.business_area(bid);
+        let Some(b) = self.buildings.get(bid).filter(|_| area > 0.0 && posts > 0) else { return };
+        let m2 = area / posts as f32;
+        let (host, who) = match b.unit_of {
+            Some(h) => (h, Occupant::Tenant(bid)),
+            None => (bid, Occupant::Main),
+        };
+        let Some(h) = self.buildings.get_mut(host) else { return };
+        for u in h.units.iter_mut().filter(|u| u.occupant == who) {
+            u.post_m2 = m2;
+        }
+        if h.units.is_empty() {
+            h.post_m2 = m2;
+        }
+        h.recompute_capacity();
+        if host != bid {
+            let jobs = self.buildings[host].units.iter().filter(|u| u.occupant == who).map(|u| u.jobs).sum();
+            self.buildings[bid].jobs = jobs;
+        }
+    }
+
+    /// [r42-density] Firms with every post filled take on more people on
+    /// the floors they have, before they build or rent more: a shop, a
+    /// kitchen or a works while its trade pays, an office while the town has
+    /// people for the desks (its clients are out of town). No more posts a
+    /// day than the town's jobless and the grown-ups its empty homes would
+    /// bring can fill in a few days, so jobs and homes fill together and a
+    /// city saved with sparse offices fills them over weeks. When too many
+    /// posts stand open, offices give up empty desks (nobody is let go).
+    pub(in crate::world) fn open_posts(&mut self) {
+        self.job_growth.posts_opened_today = 0;
+        let e = &self.economy;
+        let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
+        let hands = e.unemployed as f32 - e.working_age as f32 * BETWEEN_JOBS + e.homes_free as f32 * adults - e.jobs_free as f32;
+        let mut budget = (hands * POSTS_POOL_SHARE).min(e.jobs_permanent as f32 * POSTS_TOWN_STEP + POSTS_TOWN_MIN).max(0.0) as u32;
+        let slack = e.jobs_free as f32 > e.jobs_permanent as f32 * POSTS_TOWN_VACANT;
+        let day = self.clock.day();
+        let mut desks = 0u32;
+        let mut firms: Vec<(bool, f32, BuildingId, u16)> = Vec::new();
+        let mut spare: Vec<(BuildingId, u16)> = Vec::new();
+        for (id, b) in self.buildings.iter() {
+            let Some(z) = b.business() else { continue };
+            let office = z.kind == BusinessKind::Office;
+            let room = self.posts_room(id);
+            if office {
+                desks += room as u32;
+                let keep = b.workers.len() as f32 * (1.0 + POSTS_FIRM_VACANT);
+                if slack && b.operating() && !z.closed && b.jobs as f32 > keep.max(crate::posts::MIN_POSTS as f32) {
+                    spare.push((id, b.jobs - (b.jobs - keep.ceil() as u16).div_ceil(2)));
+                    continue;
+                }
+            }
+            if room == 0 || b.free_jobs() > 0 || z.days_open < 2 || !(office || z.trading(3, 1.05, true)) {
+                continue;
+            }
+            firms.push((office, hash01(b.seed, day, 0x9057), id, room));
+        }
+        self.economy.posts_room = desks;
+        for (id, posts) in spare {
+            let was = self.buildings[id].jobs;
+            self.set_posts(id, posts.max(crate::posts::MIN_POSTS));
+            self.job_growth.posts_closed_total += was.saturating_sub(self.buildings[id].jobs) as u32;
+        }
+        // The shops, kitchens and works first: the town eats before it types.
+        firms.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (_, _, id, room) in firms {
+            if budget == 0 {
+                break;
+            }
+            let was = self.buildings[id].jobs;
+            let more = ((was as f32 * POSTS_STEP).ceil() as u16).max(1).min(room).min(budget.min(u16::MAX as u32) as u16);
+            self.set_posts(id, was + more);
+            let opened = self.buildings[id].jobs.saturating_sub(was) as u32;
+            budget = budget.saturating_sub(opened);
+            self.job_growth.posts_opened_today += opened;
+            self.job_growth.posts_opened_total += opened;
+        }
+    }
+
     /// [r18-jobs] Is the town big enough for the commute to count
     /// ([`WorldConfig::commute_min_pop`])?
     pub(in crate::world) fn commute_counts(&self) -> bool {
@@ -101,6 +221,10 @@ impl World {
             return None;
         }
         if !z.kind.market_role().going_concern() || self.grows_over_land(bid) {
+            return None;
+        }
+        // [r42-density] It fills the floors it has before it adds one.
+        if self.posts_room(bid) > 0 {
             return None;
         }
         let tick = self.clock.tick;

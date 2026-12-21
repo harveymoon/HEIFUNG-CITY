@@ -194,6 +194,9 @@ pub enum Form {
     /// [megablocks] A mega-corp's arcology over a block of plots: homes,
     /// shops, offices and sky gardens in one (`Plot::megablock`).
     MegaBlock,
+    /// [r42-density] A podium of shops filling the plot with a slender tower
+    /// of flats or offices on it (`crate::podium`).
+    PodiumTower,
 }
 
 impl Form {
@@ -209,6 +212,7 @@ impl Form {
             Form::Mall => "mall",
             Form::MegaMall => "mega-mall",
             Form::MegaBlock => "mega-block",
+            Form::PodiumTower => "podium tower",
         }
     }
 
@@ -574,6 +578,9 @@ pub struct EstateStats {
     /// keep as many homes as stood (no net loss, Harvey's answer 3).
     #[serde(default)]
     pub held_for_homes_total: u32,
+    /// [r42-density] Podium towers started (`World::raise_podium`).
+    #[serde(default)]
+    pub podium_towers_total: u32,
     /// [r25-dense] Flats split (a building one step further) and joined
     /// again; rooftop storeys added; the Stacks of the Walled Quarter and
     /// the Shantytown grown into denser blocks.
