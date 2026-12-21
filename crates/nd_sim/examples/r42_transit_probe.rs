@@ -1,0 +1,133 @@
+//! [r42-transit] The transit table of a save over `hours`: mode split and
+//! minutes by mode, each bus line's speed and where its buses' time goes,
+//! riders per vehicle by hour (buses, metro, ferries), and how cars fare.
+//!
+//! cargo run --profile fast -p nd_sim --features probes --example r42_transit_probe -- save.ron [hours]
+
+use nd_sim::citizens::TripMode;
+use nd_sim::World;
+use std::collections::BTreeMap;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let src = args.get(1).cloned().expect("save path");
+    let hours: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(48);
+    let mut w = World::read_save(&src).expect("load");
+    let mut minds = nd_minds::RuleBasedMind::default();
+    let secs = w.config.traffic_seconds_per_tick;
+    let start = w.clock.tick;
+    println!("== {src}: day {} {:02}:{:02}, people {}, {} s of traffic a tick", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, w.citizens.len(), secs);
+    println!("   bus lines {}, metro lines {}, ferry docks {}", w.transit.routes.len(), w.subway.lines.len(), w.ports.ports.values().filter(|p| p.kind.is_ferry()).count());
+    // Bus: metres driven and ticks by what held the bus, per line.
+    let mut metres: BTreeMap<String, f64> = BTreeMap::new();
+    let mut held: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    let (mut car_m, mut car_t, mut car_still) = (0f64, 0u64, 0u64);
+    // Riders and vehicles by hour.
+    let mut bus_h = [[0u64; 2]; 24];
+    let mut metro_h = [[0u64; 3]; 24];
+    let mut ferry_h = [[0u64; 2]; 24];
+    let mut metro_max = 0usize;
+    let mut trips = [0u64; 16];
+    let mut last = w.vehicles.stats.trips_today;
+    let mut sailings: BTreeMap<String, u32> = BTreeMap::new();
+    let mut left_on_pier = 0u64;
+    while w.clock.tick < start + hours * 60 {
+        w.tick(&mut minds);
+        w.drain_events();
+        let now = w.vehicles.stats.trips_today;
+        for i in 0..now.len().min(16) {
+            trips[i] += if now[i] >= last[i] { now[i] - last[i] } else { now[i] } as u64;
+        }
+        last = now;
+        let h = w.clock.hour() as usize % 24;
+        for c in w.traffic.cars.values() {
+            let d = c.pos.distance(c.prev_pos) as f64;
+            if d > 200.0 {
+                continue;
+            }
+            if let Some(b) = &c.bus {
+                let name = w.transit.routes.get(b.route).map_or("gone".to_string(), |r| r.name.clone());
+                bus_h[h][0] += b.passengers.len() as u64;
+                bus_h[h][1] += (!b.to_depot) as u64;
+                let what = if b.to_depot { "going home".to_string() } else if c.hold > 0.0 { "at a stop".into() } else { format!("{:?}", c.wait) };
+                if !b.to_depot {
+                    *metres.entry(name.clone()).or_default() += d;
+                }
+                *held.entry(name).or_default().entry(what).or_default() += 1;
+            } else if c.owned.is_some() && c.hold <= 0.0 {
+                car_m += d;
+                car_t += 1;
+                car_still += (d < 1.0) as u64;
+            }
+        }
+        for t in w.subway.trains.values() {
+            let n = t.run.passengers.len();
+            metro_max = metro_max.max(n);
+            metro_h[h][0] += n as u64;
+            metro_h[h][1] += 1;
+            metro_h[h][2] += (n == 0) as u64;
+        }
+        for s in w.ports.ships.values().filter(|s| s.kind.is_ferry() && !s.home) {
+            ferry_h[h][0] += s.passengers as u64;
+            ferry_h[h][1] += 1;
+        }
+        if w.clock.minute_of_day() == 1439 {
+            for p in w.ports.ports.values().filter(|p| p.kind.is_ferry()) {
+                let Some(b) = p.building else { continue };
+                let n = w.buildings.get(b).map_or(String::new(), |x| x.name.clone());
+                let (on, wait, _, runs) = p.timeline.totals(false);
+                println!("   day {} ferry {n}: {runs} sailings ({} extra), boarded {on}, mean wait {:?}", w.clock.day(), p.extra_today, wait);
+                *sailings.entry(n).or_default() += runs;
+            }
+            for r in w.transit.routes.values() {
+                let (on, wait, miss, _) = r.timeline.totals(false);
+                println!("   day {} bus {}: boarded {on}, mean wait {:?} min, gave up {miss}, loop {:.0} min, buses {}, headway {}", w.clock.day(), r.name, wait, r.loop_minutes(secs), r.buses, r.headway(secs));
+            }
+            for l in w.subway.lines.values() {
+                let (on, wait, _, runs) = l.timeline.totals(false);
+                println!("   day {} metro {}: boarded {on}, mean wait {:?} min, runs {runs}, headway {}, {:.1} km, {} stations", w.clock.day(), l.name, wait, l.headway, l.length() / 1000.0, l.stations.len());
+            }
+        }
+        if w.clock.tick % 60 == 0 {
+            left_on_pier += w.ports.boarding.values().map(|n| *n as u64).sum::<u64>();
+        }
+    }
+    let all: u64 = trips.iter().sum();
+    let split: Vec<String> = TripMode::ALL.iter().filter(|m| trips[m.index()] > 0).map(|m| format!("{} {:.1}%", m.key(), trips[m.index()] as f64 * 100.0 / all.max(1) as f64)).collect();
+    println!("trips begun {all}: {}", split.join(", "));
+    // Done trips by mode set: minutes door to door and crow-flight metres.
+    let mut by: BTreeMap<&'static str, (Vec<u16>, f64)> = BTreeMap::new();
+    for (id, _) in &w.citizens {
+        for t in w.travel.trips(id).filter(|t| t.done && t.depart >= start && t.events & nd_sim::travel_log::ev::CUT == 0) {
+            let keys = t.mode_keys();
+            let Some(k) = ["bus", "subway", "metro", "ferry", "train", "car", "taxi", "bike", "walk"].into_iter().find(|k| keys.contains(k)) else { continue };
+            let (Some(a), Some(b)) = (t.from.and_then(|b| w.building_entrance(b)), t.to.and_then(|b| w.building_entrance(b))) else { continue };
+            let e = by.entry(k).or_default();
+            e.0.push(t.minutes);
+            e.1 += a.distance(b) as f64;
+        }
+    }
+    for (k, (mut v, m)) in by {
+        v.sort_unstable();
+        let n = v.len();
+        println!("   {k}: {n} trips, median {} min, p90 {} min, mean {:.0} m", v[n / 2], v[n * 9 / 10], m / n as f64);
+    }
+    println!("cars (private): mean speed {:.1} km/h, standing {:.1}%", car_m / (car_t.max(1) as f64 * secs as f64) * 3.6, car_still as f64 * 100.0 / car_t.max(1) as f64);
+    for (n, h) in &held {
+        let on: u64 = h.iter().filter(|(k, _)| *k != "going home").map(|x| *x.1).sum();
+        let parts: Vec<String> = h.iter().map(|(k, v)| format!("{k} {:.0}%", *v as f64 * 100.0 / h.values().sum::<u64>().max(1) as f64)).collect();
+        println!("bus {n}: {:.1} km/h, {:.1} km driven | {}", metres.get(n).unwrap_or(&0.0) / (on.max(1) as f64 * secs as f64) * 3.6, metres.get(n).unwrap_or(&0.0) / 1000.0, parts.join(", "));
+    }
+    println!("hour: riders per bus (buses) | per metro train (trains, empty%) | per ferry");
+    let days = hours as f64 / 24.0;
+    for h in 0..24 {
+        let r = |x: u64, n: u64| x as f64 / n.max(1) as f64;
+        println!("  {h:02}: {:5.1} ({:4.1}) | {:5.1} ({:4.1}, {:3.0}%) | {:5.1}", r(bus_h[h][0], bus_h[h][1]), bus_h[h][1] as f64 / 60.0 / days, r(metro_h[h][0], metro_h[h][1]), metro_h[h][1] as f64 / 60.0 / days, r(metro_h[h][2], metro_h[h][1]) * 100.0, r(ferry_h[h][0], ferry_h[h][1]));
+    }
+    println!("fullest metro train {metro_max} of {}; people on piers on the hour, summed {left_on_pier}", nd_sim::subway::CAPACITY);
+    for (_, r) in &w.transit.routes {
+        println!("line {} {} stops two-way {} fare {}: problems {:?}", r.name, r.stops.len(), r.two_way, r.fare, r.route_problems().iter().map(|p| p.to_string()).collect::<Vec<_>>());
+    }
+    println!("ridership {}", format!("{:?}", w.ridership_report(100_000)));
+    println!("after: people {}, treasury {:.0}", w.citizens.len(), w.economy.treasury);
+}
