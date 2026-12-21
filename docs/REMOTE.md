@@ -1428,8 +1428,9 @@ A citizen's `inspect` also carries `vehicles` {bike, car {id, body, class, price
 - [land] building `land`: `owner` ({id, name, properties, spent, detail {kind: firm (business) |
   developer | household | elite (citizen) | builder (founder) | company (founder)}}, or {kind: independent}), `sale_price`, `for_sale` ([r32-econ] `true`, or why the market may not buy it: `World::may`), `lots` (every
   plot it spans, primary first), `merged`, `pending_lots` (bought, still clearing), `form`
-  (mcmansion | mansion | merged | mega_hotel | museum | tower | strip_mall | mall | mega_mall | null), `pressure` and `pressure_floors` at
-  its lot, `height_cap`, `wants_to_expand`, `owned_with` (every property of its owner),
+  (mcmansion | mansion | merged | mega_hotel | museum | tower | strip_mall | mall | mega_mall | mega_block | podium_tower | null), `pressure` and `pressure_floors` at
+  its lot, `height_cap`, `tower_plan` ([r42-density] the podium tower its land would get today,
+  {use, floors, plots}, or why none, in words: `World::podium_plan`), `wants_to_expand`, `owned_with` (every property of its owner),
   [p2-look] `mall` (a strip mall, mall or mega-mall; else null: `shops`, `let`, `tenants`,
   `parking_spaces`, `parking_used`, `reach` (how many times further than a street shop it draws
   shoppers from), `reach_m` (the distance they weigh, m), `units` [{role shop/anchor/foodcourt,
@@ -1550,7 +1551,8 @@ ledger), hours, sign and rent, standing on its building's lot.
   rent_per_day, area_m2, hours}], `units` [{place, floors [lo, hi], shopfront, area_m2, jobs,
   occupant "vacant" | "own" | "tenant", business (id), name, kind, vacant_days}], `units_vacant`
   and, on a tenant, `tenant_of` {id, name}. `business.rent_per_day` and `business.area_m2`: the
-  rent it pays for its floor area.
+  rent it pays for its floor area. [r42-density] `business.posts_room`: posts it could still open
+  on that floor (a real place of its kind's, `crate::posts`; 0 for trades that work their ground).
 - `list businesses` has every tenant with `tenant_of`, `rent_per_day`, `area_m2`; `list
   buildings` lists structures only, each with `tenants` and `units_vacant`.
 - Rent: a unit's floor area times a share of a home's rent in the building per m² (so by tier,

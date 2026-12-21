@@ -91,6 +91,8 @@ pub mod rail;
 pub mod waterworks;
 pub mod transit;
 mod residential;
+/// [r42-density] The podium tower: shops to the sidewalk, 30-60 storeys on them.
+mod podium;
 mod stacks;
 #[cfg(test)]
 mod stacks_tests;

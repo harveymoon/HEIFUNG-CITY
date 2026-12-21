@@ -1123,6 +1123,7 @@ impl Building {
             LandUse::Residential => 0,
             LandUse::Park => 1 + self.rangers,
             _ if self.post_m2 > 0.0 => crate::posts::posts_at(area, self.post_m2).max(1),
+            LandUse::Commercial if self.plot.tower.is_some() => crate::posts::posts_at(area, crate::posts::OPENING_TOWER),
             lu => crate::posts::opening_posts(lu, area, self.floors, self.plots()),
         };
         // [land] A one-storey row of cheap homes (shacks, a trailer park,
@@ -1258,6 +1259,7 @@ impl Building {
     fn split_unit_jobs(&mut self) -> u16 {
         let mega = self.plot.form == Some(crate::estate::Form::MegaBlock);
         let mall = self.plot.form.is_some_and(|f| f.is_mall());
+        let tower = self.plot.tower.is_some();
         let mut own = 0u16;
         for u in self.units.iter_mut() {
             let n = if u.post_m2 > 0.0 {
@@ -1268,7 +1270,7 @@ impl Building {
             } else if mall {
                 crate::posts::posts_at(u.area, crate::posts::OPENING_MALL)
             } else {
-                crate::posts::unit_opening_posts(u.shopfront, u.area)
+                crate::posts::unit_opening_posts(u.shopfront, u.area, tower)
             };
             u.jobs = n.max(if u.shopfront { 2 } else { 1 });
             if u.occupant == Occupant::Main {

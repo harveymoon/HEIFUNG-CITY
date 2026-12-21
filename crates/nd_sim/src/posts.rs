@@ -26,6 +26,10 @@ pub const PLOT_M2: f32 = 400.0;
 const OPENING_OFFICE: f32 = 60.0;
 const OPENING_VENUE: f32 = 100.0;
 const OPENING_CIVIC: f32 = 45.0;
+/// ... in a league tower, whose hundreds of floors fill over years: one
+/// tower opening does not swamp a town's balance (it held 1,500 posts at
+/// most).
+pub const OPENING_TOWER: f32 = 160.0;
 /// ... in a shop unit on the street and in a mall's.
 pub const OPENING_SHOP_UNIT: f32 = 50.0;
 pub const OPENING_MALL: f32 = 37.0;
@@ -59,9 +63,9 @@ pub fn opening_posts(lu: LandUse, area: f32, storeys: u8, plots: u16) -> u16 {
     }
 }
 
-/// Posts a unit of `area` m2 opens with.
-pub fn unit_opening_posts(shopfront: bool, area: f32) -> u16 {
-    posts_at(area, if shopfront { OPENING_SHOP_UNIT } else { OPENING_OFFICE })
+/// Posts a unit of `area` m2 opens with (`tower`: in a league tower).
+pub fn unit_opening_posts(shopfront: bool, area: f32, tower: bool) -> u16 {
+    posts_at(area, if shopfront { OPENING_SHOP_UNIT } else if tower { OPENING_TOWER } else { OPENING_OFFICE })
 }
 
 /// Gross floor area a flat in a podium tower takes, m2, its share of the

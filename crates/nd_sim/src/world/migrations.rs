@@ -474,6 +474,7 @@ impl World {
                 b.post_m2 = b.floor_area() / own as f32;
             }
         }
+        self.economy.posts_room = self.desks_room();
     }
 
     /// [r30-water] (PT31-20) A city on a real site from before rules 3: a

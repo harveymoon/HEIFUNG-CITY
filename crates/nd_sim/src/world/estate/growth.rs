@@ -31,6 +31,7 @@ impl World {
         let max = (2 + self.buildings.len() / 200).min(6);
         let tick = self.clock.tick;
         let mut cands: Vec<(u8, BuildingId)> = Vec::new();
+        let towers_wanted = self.homes_wanted() > 0.0 || self.offices_wanted();
         for (id, b) in self.buildings.iter() {
             // [pt-growth] A developer's own building (a block it assembled
             // or rebuilt before) may be rebuilt taller again as the street
@@ -70,8 +71,16 @@ impl World {
             if self.economy.demand_for(b.land_use) < 0.2 {
                 continue;
             }
-            // [r42-density] Land for towers wants what it would build at once.
-            let pf = self.pressure_floors(b.lot).max(if b.floors <= crate::podium::MAX_OLD_FLOORS { self.tall_floors_at(b.lot).unwrap_or(0) } else { 0 });
+            // [r42-density] Land for towers wants what it would build at once,
+            // where a site can be had and the town would fill it.
+            let pf = match if b.floors <= crate::podium::MAX_OLD_FLOORS { self.tall_floors_at(b.lot) } else { None } {
+                Some(_) if !towers_wanted => continue,
+                Some(_) => match self.podium_plan(b.lot) {
+                    Ok((_, floors, _)) => floors,
+                    Err(_) => continue,
+                },
+                None => self.pressure_floors(b.lot),
+            };
             if pf >= b.floors.saturating_mul(2).max(b.floors + 3) {
                 cands.push((pf - b.floors, id));
             }
@@ -590,6 +599,13 @@ impl World {
         }
         if !self.notice_cleared(bid) {
             return DealStep::Waiting;
+        }
+        // [r42-density] On land for towers, a tower, with the plots next
+        // door that can be had.
+        if !self.estate.rezoned.contains_key(&lot) && self.raise_podium(lot, rng).is_some() {
+            self.estate.stats.buyouts_total += 1;
+            self.estate.stats.buyouts_today += 1;
+            return DealStep::Done;
         }
         // [companies] Bought by a local builder (the nearest, or a new one).
         let dev = self.builder_for(lot, rng);

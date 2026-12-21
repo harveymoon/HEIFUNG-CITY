@@ -58,10 +58,11 @@ pub const MOVE_SETTLE_DAYS: u64 = 7;
 /// [r42-density] A firm takes on at most this share more people a day.
 pub const POSTS_STEP: f32 = 0.15;
 /// [r42-density] The posts opened in a day over the town: this share of the
-/// people it has for them, and at most this share of its jobs (and a few).
+/// people it has for them, and at most this times the root of its jobs (6%
+/// of a town of 4,000 jobs a day, 3% of a city of 18,000: a city loaded with
+/// sparse offices fills them over weeks).
 pub const POSTS_POOL_SHARE: f32 = 0.25;
-pub const POSTS_TOWN_STEP: f32 = 0.04;
-pub const POSTS_TOWN_MIN: f32 = 15.0;
+pub const POSTS_TOWN_STEP: f32 = 4.0;
 /// [r42-density] People out of work between two jobs: not a pool to hire from.
 pub const BETWEEN_JOBS: f32 = 0.03;
 /// [r42-density] Offices give up empty desks once more than this share of
@@ -115,6 +116,12 @@ impl World {
         ((self.business_area(bid) / m2).floor() as u16).saturating_sub(b.jobs)
     }
 
+    /// [r42-density] Desks every office in town could still put on the
+    /// floors it has (`Economy::posts_room`).
+    pub(in crate::world) fn desks_room(&self) -> u32 {
+        self.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Office)).map(|(id, _)| self.posts_room(id) as u32).sum()
+    }
+
     /// [r42-density] The business at `bid` runs `posts` posts on the floors
     /// it has from now on (a tenant's units are its host's).
     fn set_posts(&mut self, bid: BuildingId, posts: u16) {
@@ -152,10 +159,9 @@ impl World {
         let e = &self.economy;
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let hands = e.unemployed as f32 - e.working_age as f32 * BETWEEN_JOBS + e.homes_free as f32 * adults - e.jobs_free as f32;
-        let mut budget = (hands * POSTS_POOL_SHARE).min(e.jobs_permanent as f32 * POSTS_TOWN_STEP + POSTS_TOWN_MIN).max(0.0) as u32;
+        let mut budget = (hands * POSTS_POOL_SHARE).min((e.jobs_permanent as f32).sqrt() * POSTS_TOWN_STEP).max(0.0) as u32;
         let slack = e.jobs_free as f32 > e.jobs_permanent as f32 * POSTS_TOWN_VACANT;
         let day = self.clock.day();
-        let mut desks = 0u32;
         let mut firms: Vec<(bool, f32, BuildingId, u16)> = Vec::new();
         let mut spare: Vec<(BuildingId, u16)> = Vec::new();
         for (id, b) in self.buildings.iter() {
@@ -163,7 +169,6 @@ impl World {
             let office = z.kind == BusinessKind::Office;
             let room = self.posts_room(id);
             if office {
-                desks += room as u32;
                 let keep = b.workers.len() as f32 * (1.0 + POSTS_FIRM_VACANT);
                 if slack && b.operating() && !z.closed && b.jobs as f32 > keep.max(crate::posts::MIN_POSTS as f32) {
                     spare.push((id, b.jobs - (b.jobs - keep.ceil() as u16).div_ceil(2)));
@@ -175,7 +180,6 @@ impl World {
             }
             firms.push((office, hash01(b.seed, day, 0x9057), id, room));
         }
-        self.economy.posts_room = desks;
         for (id, posts) in spare {
             let was = self.buildings[id].jobs;
             self.set_posts(id, posts.max(crate::posts::MIN_POSTS));
@@ -195,6 +199,7 @@ impl World {
             self.job_growth.posts_opened_today += opened;
             self.job_growth.posts_opened_total += opened;
         }
+        self.economy.posts_room = self.desks_room();
     }
 
     /// [r18-jobs] Is the town big enough for the commute to count

@@ -35,6 +35,11 @@ fn town() -> (World, BuildingId, BuildingId) {
 /// A grown-up living in the town, at home, with no bike and no car yet.
 fn resident(w: &mut World) -> CitizenId {
     let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.can_work()).map(|(id, _)| id).expect("someone moved in");
+    settle(w, id)
+}
+
+/// `id` at home, with no bike and no car.
+fn settle(w: &mut World, id: CitizenId) -> CitizenId {
     if let Some(vid) = w.citizens[id].car {
         w.drop_car(vid, CarEvent::Sold);
     }
@@ -48,6 +53,14 @@ fn resident(w: &mut World) -> CitizenId {
     c.income = 80.0;
     c.next_decision_tick = u64::MAX;
     id
+}
+
+/// [`resident`], the one living farthest from the shops: a trip long enough
+/// to drive.
+fn far_resident(w: &mut World) -> CitizenId {
+    let far = |w: &World, c: &crate::citizens::Citizen| c.home.and_then(|h| w.building_entrance(h)).map(|p| p.x);
+    let far = w.citizens.iter().filter(|(_, c)| c.can_work()).filter_map(|(id, c)| Some((far(w, c)?, id))).max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))).map(|(_, id)| id).expect("someone moved in");
+    settle(w, far)
 }
 
 /// Drive until the car is parked again (or give up after `limit` ticks).
@@ -147,7 +160,7 @@ fn a_driver_pays_at_the_lot_parks_there_and_leaves_from_there() {
 #[test]
 fn a_car_parks_at_the_kerb_where_it_stops_and_pulls_out_from_there() {
     let (mut w, shop, _lot) = town();
-    let c = resident(&mut w);
+    let c = far_resident(&mut w);
     let home = w.citizens[c].home.unwrap();
     // The car waits near the shops; its owner is in the shop.
     let near_shop = w.building_entrance(shop).unwrap();

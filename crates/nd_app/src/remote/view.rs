@@ -544,7 +544,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         let b = bz_b;
         let recipe = z.kind.recipe();
         json!({
-            "id": key_str(bz_id), "name": b.name, "rent_per_day": round(z.rent_day), "area_m2": round(w.business_area(bz_id)),
+            "id": key_str(bz_id), "name": b.name, "rent_per_day": round(z.rent_day), "area_m2": round(w.business_area(bz_id)), "posts_room": w.posts_room(bz_id),
             "kind": z.kind.label(), "industry": z.kind.industry().map(|k| k.label()), "closed": z.closed, "money": round(z.money), "revenue_today": round(z.revenue_today),
             // [r15-lots] (F10) Open for trade: built, standing and not shut.
             // A site's payroll is its building crew (`site_crew`), not staff.

@@ -26,6 +26,7 @@ mod redevelop;
 pub use redevelop::*;
 mod split;
 mod podium;
+pub use podium::DenseGround;
 mod elite;
 mod convoys;
 

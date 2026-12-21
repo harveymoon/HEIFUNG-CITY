@@ -419,6 +419,15 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         }
     }
 
+    // [r42-density] How full it runs its floors.
+    if let Some(z) = b.business().filter(|_| b.jobs > 0 && b.operating()) {
+        let (area, room) = (w.business_area(id), w.posts_room(id));
+        if nd_sim::posts::real_m2(z.kind).is_some() && area > 0.0 {
+            let more = if room > 0 { format!("; room for {room} more as it does well and people want the work") } else { String::new() };
+            ui.label(egui::RichText::new(format!("{:.0} m² of floor, a post every {:.0} m²{more}", area, area / b.jobs as f32)).small());
+        }
+    }
+
     // ── Money: its rent and its account ──
     if let Some(bz) = &b.business() {
         card::section(ui, "building", "money", "Money", &format!("{} cash", fmt::dollars(bz.money as f64)), false, |ui| {

@@ -357,9 +357,20 @@ impl World {
         };
         let staff = if migrate { b.workers.len() as u16 } else { 0 };
         let b = &mut self.buildings[bid];
+        // [r42-density] A save from before units is from before posts went
+        // by floor area too: its floors keep the posts they had.
+        if migrate && b.jobs > 0 {
+            let m2 = units.iter().map(|u| u.area).sum::<f32>() / b.jobs as f32 * 0.98;
+            for u in units.iter_mut() {
+                u.post_m2 = m2;
+            }
+        }
         b.units = units;
         b.recompute_capacity();
         assign_main(b, keep_shops, staff);
+        for u in b.units.iter_mut().filter(|u| u.vacant()) {
+            u.post_m2 = 0.0;
+        }
         b.recompute_capacity();
         // Staff beyond the business's units (none on a migration).
         self.trim_staff(bid, "let part of its floors");

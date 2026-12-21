@@ -17,7 +17,11 @@ use crate::podium::{floors_for_score, score, MAX_LOTS, MAX_OLD_FLOORS, MIN_FLOOR
 
 /// A developer puts up flats for the people the town will have when they
 /// open: this many days of today's growth ...
-const LOOK_AHEAD_DAYS: f32 = 8.0;
+const LOOK_AHEAD_DAYS: f32 = 10.0;
+/// ... or, in a town that has stopped growing because its homes are full,
+/// the people its open jobs and empty desks would bring, up to this share
+/// of the homes it has (2.5% a day over those days) ...
+const COMING_FOR_WORK: f32 = 0.25;
 /// ... and this share of the homes standing empty, for people to move.
 const SPARE_HOMES: f32 = 0.08;
 /// Offices go up while the desks the town could still put in the offices it
@@ -37,7 +41,7 @@ impl World {
         if !matches!(l.land_use, LandUse::Residential | LandUse::Commercial) || !l.usable() || !l.car_access() {
             return None;
         }
-        if !self.pressure_active() || self.citizens.len() < crate::towers::TOWER_MIN_POP {
+        if !self.pressure_active() || (!self.skyline.always && self.citizens.len() < crate::towers::TOWER_MIN_POP) {
             return None;
         }
         let s = score(self.lot_value(lot), self.district_look_for(lot, l.land_use), self.land_density_at(l.center))?;
@@ -45,18 +49,21 @@ impl World {
         if self.estate.in_nimby(l.center) || self.district_frozen(lot) || self.under_a_deck(lot) || self.lot_on_track(lot) {
             return None;
         }
-        let limit = self.height_limit_at(lot).unwrap_or(f32::MAX).min(crate::towers::height_for_population(self.citizens.len()));
+        let limit = self.height_limit_at(lot).unwrap_or(f32::MAX).min(if self.skyline.always { crate::towers::TOWER_MAX_M } else { crate::towers::height_for_population(self.citizens.len()) });
         let cap = (limit / crate::towers::FLOOR_M[l.land_use.index()]).floor().clamp(0.0, 255.0) as u8;
         (cap >= MIN_FLOORS).then_some(want.min(cap))
     }
 
     /// Homes a developer would still put up: what the town's growth takes
-    /// while they are built and a few standing empty, less the homes free
-    /// and going up.
+    /// while they are built, or the work it has for more people than it can
+    /// house, and a few standing empty, less the homes free and going up.
     pub fn homes_wanted(&self) -> f32 {
         let e = &self.economy;
         let per_home = if e.households > 0 { (e.population as f32 / e.households as f32).max(1.0) } else { 2.0 };
-        let coming = e.growth_per_day.max(0.0) * e.population as f32 / per_home * LOOK_AHEAD_DAYS;
+        let growth = e.growth_per_day.max(0.0) * e.population as f32 / per_home * LOOK_AHEAD_DAYS;
+        let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
+        let work = (e.posts_room + e.jobs_free) as f32 - e.unemployed as f32;
+        let coming = growth.max((work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32));
         coming + SPARE_HOMES * e.homes_total as f32 + e.unhoused as f32 / per_home - e.homes_free as f32 - e.homes_building as f32
     }
 
@@ -113,22 +120,35 @@ impl World {
         (area >= MIN_SITE_M2 && whole.width() >= MIN_SIDE && whole.depth() >= MIN_SIDE).then_some(ours)
     }
 
-    /// A developer puts a podium tower on `primary` and the plots round it:
-    /// on empty ground, or in place of a building nobody lives in. `None`
-    /// where the land, the town's need, the site or the sums say no.
-    pub fn raise_podium(&mut self, primary: LotId, rng: &mut SimRng) -> Option<BuildingId> {
-        let want = self.tall_floors_at(primary)?;
-        let lu = self.tower_use_at(primary)?;
-        let old = self.lots[primary].building;
-        if old.and_then(|b| self.buildings.get(b)).is_some_and(|b| !b.households.is_empty() || b.plot.form.is_some_and(|f| f != Form::Merged)) {
-            return None;
+    /// The podium tower `primary` would get today: its use, storeys and
+    /// plots; or why it gets none (the land, the town's need, what stands
+    /// there, the site).
+    pub fn podium_plan(&self, primary: LotId) -> Result<(LandUse, u8, Vec<LotId>), &'static str> {
+        let want = self.tall_floors_at(primary).ok_or("not land for towers")?;
+        let lu = self.tower_use_at(primary).ok_or("the town has homes and offices to spare")?;
+        let old = self.lots.get(primary).and_then(|l| l.building).and_then(|b| self.buildings.get(b));
+        if old.is_some_and(|b| !b.households.is_empty()) {
+            return Err("people live there");
         }
-        let plots = self.podium_site(primary)?;
+        if old.is_some_and(|b| b.plot.form.is_some_and(|f| f != Form::Merged)) {
+            return Err("a building of its own kind stands there");
+        }
+        let plots = self.podium_site(primary).ok_or("the plots next door cannot be had")?;
         let area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
         let floors = want.min(crate::towers::floors_for_plot(area, lu, true));
         if floors < MIN_FLOORS {
-            return None;
+            return Err("the site is too small");
         }
+        Ok((lu, floors, plots))
+    }
+
+    /// A developer puts a podium tower on `primary` and the plots round it:
+    /// on empty ground, or in place of a building nobody lives in. `None`
+    /// where [`World::podium_plan`] or the sums say no.
+    pub fn raise_podium(&mut self, primary: LotId, rng: &mut SimRng) -> Option<BuildingId> {
+        let (lu, floors, plots) = self.podium_plan(primary).ok()?;
+        let old = self.lots[primary].building;
+        let area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
         let value = self.lot_value(primary);
         let look = self.district_look_for(primary, lu);
         let mut tier = Tier::for_land_value(value);
@@ -224,5 +244,71 @@ impl World {
                 b.recompute_capacity();
             }
         }
+    }
+}
+
+/// How many buildings round a scrap of ground, and how high on average,
+/// make it a court inside a dense block.
+const COURT_BUILDINGS: u32 = 5;
+const COURT_FLOORS: f32 = 4.5;
+/// They stand within this of its edge, m, and it is no bigger than this, m2.
+const COURT_REACH: f32 = 26.0;
+const COURT_MAX_M2: f32 = 9_000.0;
+
+/// The buildings of a city by where they stand, for asking whether a piece
+/// of ground lies in a dense block ([`World::dense_ground`]).
+pub struct DenseGround {
+    cells: std::collections::HashMap<(i32, i32), Vec<(Vec2, u8)>>,
+}
+
+impl DenseGround {
+    const CELL: f32 = 40.0;
+
+    /// Is the ground round `p`, `area` m2 of it, inside a dense block:
+    /// homes, shops and offices of some height on every side of it?
+    pub fn encloses(&self, p: Vec2, area: f32) -> bool {
+        if area > COURT_MAX_M2 {
+            return false;
+        }
+        let r = (area.max(0.0) / std::f32::consts::PI).sqrt() + COURT_REACH;
+        let k = (r / Self::CELL).ceil() as i32;
+        let (cx, cy) = ((p.x / Self::CELL).floor() as i32, (p.y / Self::CELL).floor() as i32);
+        let (mut n, mut floors, mut sides) = (0u32, 0u32, [false; 4]);
+        for y in cy - k..=cy + k {
+            for x in cx - k..=cx + k {
+                for (q, f) in self.cells.get(&(x, y)).map_or(&[][..], |v| v) {
+                    let d = *q - p;
+                    if d.length() <= r {
+                        n += 1;
+                        floors += *f as u32;
+                        sides[(d.x > 0.0) as usize * 2 + (d.y > 0.0) as usize] = true;
+                    }
+                }
+            }
+        }
+        n >= COURT_BUILDINGS && floors as f32 >= COURT_FLOORS * n as f32 && sides.iter().filter(|s| **s).count() >= 3
+    }
+}
+
+impl World {
+    /// Where the city's homes, shops, offices and halls stand (the open
+    /// ones and what is going up in their place), for [`DenseGround::encloses`].
+    pub fn dense_ground(&self) -> DenseGround {
+        let mut cells: std::collections::HashMap<(i32, i32), Vec<(Vec2, u8)>> = std::collections::HashMap::new();
+        for b in self.buildings.values().filter(|b| !b.is_tenant() && !b.is_parking() && !b.being_demolished() && matches!(b.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment | LandUse::Civic)) {
+            for l in std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()).filter_map(|l| self.lots.get(l)) {
+                let c = l.center;
+                cells.entry(((c.x / DenseGround::CELL).floor() as i32, (c.y / DenseGround::CELL).floor() as i32)).or_default().push((c, b.floors));
+            }
+        }
+        DenseGround { cells }
+    }
+
+    /// The leftover ground inside dense blocks: parcels with no street and
+    /// no lot (indices into `World::parcels`). Nobody mows a lawn there:
+    /// it is drawn as a paved court or a pocket park.
+    pub fn court_parcels(&self) -> Vec<usize> {
+        let dense = self.dense_ground();
+        self.parcels.parcels.iter().enumerate().filter(|(_, p)| p.lot.is_none() && p.landlocked() && !p.rough && p.water_frontage <= 0.0 && p.area >= 30.0 && dense.encloses(p.center, p.area)).map(|(i, _)| i).collect()
     }
 }

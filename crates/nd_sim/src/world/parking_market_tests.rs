@@ -84,6 +84,11 @@ fn block_with_backland() -> World {
     w.add_gesture(Gesture::ParcelZone { parcels: keys, land_use: Some(LandUse::Commercial), industry: None });
     w.try_implement().expect("backland zoned");
     run(&mut w, 12 * 60);
+    // A full street: every plot on it built on, only the backland empty.
+    let empty: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.usable() && !l.landlocked && l.car_access() && l.land_use == LandUse::Commercial).map(|(id, _)| id).collect();
+    for l in empty {
+        w.build_on(l);
+    }
     let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
     for id in ids {
         w.finish_construction(id);

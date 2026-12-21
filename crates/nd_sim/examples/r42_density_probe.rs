@@ -87,6 +87,21 @@ fn line(w: &World, secs: f32) {
         v.iter().take(25).sum::<u32>() as f32 / (25.0 * 0.4096)
     };
     let closed = w.economy.market.closed_total;
+    let mut why: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
+    for b in w.buildings.values() {
+        if let Some(d) = &b.demolition { let x = why.entry(d.reason.key()).or_default(); x.0 += 1; x.1 += (d.land_use == LandUse::Residential) as u32; }
+    }
+    let pods: Vec<u8> = w.buildings.values().filter(|b| b.plot.form == Some(nd_sim::estate::Form::PodiumTower)).map(|b| b.floors).collect();
+    let up = w.buildings.values().filter(|b| b.plot.form == Some(nd_sim::estate::Form::PodiumTower) && b.operating()).count();
+    let tall_lots = w.lots.keys().filter(|l| w.tall_floors_at(*l).is_some()).count();
+    let mut plans: BTreeMap<&str, u32> = BTreeMap::new();
+    for l in w.lots.keys().filter(|l| w.tall_floors_at(*l).is_some()) {
+        *plans.entry(w.podium_plan(l).map_or_else(|e| e, |_| "tower")).or_default() += 1;
+    }
+    println!("        plans {plans:?}");
+    println!("        coming down {why:?} | podium towers {} ({up} open) floors {:?}..{:?} | tall lots {tall_lots} | homes wanted {:.0} offices wanted {} desks room {} opened {} closed {} | hungry {:.0}%",
+        pods.len(), pods.iter().min(), pods.iter().max(), w.homes_wanted(), w.offices_wanted(), w.economy.posts_room, w.job_growth.posts_opened_total, w.job_growth.posts_closed_total,
+        w.citizens.values().filter(|c| c.satiety < 0.2).count() as f32 * 100.0 / w.citizens.len().max(1) as f32);
     println!(
         "day {:3} pop {:6} homes {:6} free {:5} | jobs {:6} free {:5} jobless {:4.1}% | office {:6} at {:5.1} m2 | floors top {:3} mean {:4.1} 20+ {:3} | res/ha {:5.0} work/ha {:5.0} | shop300 {:3.0}% mixed {}/{} | treasury {:>10.0} | homeless {} left {} closed {} sites {} | {:.0} s",
         w.clock.day(), w.citizens.len(), e.homes_total, e.homes_free, e.jobs_permanent, e.jobs_free, e.unemployment_share() * 100.0,
@@ -112,6 +127,12 @@ fn ground(w: &World) {
         e[3].push(w.height_cap(id) as f32);
         e[4].push(w.land_density_at(l.center));
     }
+    let c = w.court_parcels();
+    let open: f32 = w.parcels.parcels.iter().filter(|p| p.lot.is_none() && p.landlocked()).map(|p| p.area).sum();
+    println!("-- courts: {} of {:.0} m2 (all landlocked unzoned {open:.0} m2)", c.len(), c.iter().map(|i| w.parcels.parcels[*i].area).sum::<f32>());
+    let d = w.dense_ground();
+    let v: Vec<f32> = w.lots.values().filter(|l| l.building.is_none() && l.park.is_none() && d.encloses(l.center, l.area())).map(|l| l.area()).collect();
+    println!("-- empty lots in dense blocks: {} of {:.0} m2", v.len(), v.iter().sum::<f32>());
     println!("-- lots: story look use | n | area p10 p50 p90 | value p10 p50 p90 max | pressure floors p50 p90 max | height cap p50 p90 max | density p50 p90 max");
     for (k, mut v) in t {
         let n = v[0].len();
