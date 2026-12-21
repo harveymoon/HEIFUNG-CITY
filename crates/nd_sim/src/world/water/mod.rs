@@ -22,6 +22,8 @@ pub mod fairway;
 mod fairway_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod bridge_tests;
 
 /// Steepest grade a highway, a slip road, a roundabout or a ramp onto a
 /// deck or down to a cutting keeps; rail and paths have their own, and

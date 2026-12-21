@@ -40,14 +40,14 @@ fn counts(w: &World) -> Counts {
         usable_lots: w.lots.values().filter(|l| l.usable()).count(),
         roads: w.roads.segments.iter().filter(|s| s.alive).count(),
         road_km: w.roads.alive_segments().map(|(id, _)| { let (a, b) = w.roads.segment_points(id); a.distance(b) as f64 }).sum::<f64>() / 1000.0,
-        bridge_m: w.bridge_metres,
+        bridge_m: w.bridges.spans.iter().map(|b| b.len()).sum(),
         cars: w.traffic.cars.len(),
         treasury: w.economy.treasury as f64,
     }
 }
 
 fn show(label: &str, c: &Counts) -> String {
-    format!("{label}: day {} pop {} buildings {} lots {} (usable {}) roads {} ({:.2} km) bridge paid {:.0} m cars {} treasury {:.0}", c.day, c.pop, c.buildings, c.lots, c.usable_lots, c.roads, c.road_km, c.bridge_m, c.cars, c.treasury)
+    format!("{label}: day {} pop {} buildings {} lots {} (usable {}) roads {} ({:.2} km) bridges {:.0} m cars {} treasury {:.0}", c.day, c.pop, c.buildings, c.lots, c.usable_lots, c.roads, c.road_km, c.bridge_m, c.cars, c.treasury)
 }
 
 fn panic_text(e: Box<dyn std::any::Any + Send>) -> String {

@@ -188,7 +188,7 @@ fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool)
     if halt() {
         return None;
     }
-    let works = super::cell_jobs::geometry_meshes(&nd_procgen::terrain::waterworks(w, palette));
+    let works = works_geometry(w, palette).iter().flat_map(super::cell_jobs::geometry_meshes).collect();
     if halt() {
         return None;
     }
@@ -309,8 +309,18 @@ pub(super) fn sync_landscape(
             commands.spawn((Mesh3d(meshes.add(to_mesh(&sheet, false))), MeshMaterial3d(water_mat), Transform::IDENTITY, NotShadowCaster, WaterTag));
         }
     }
-    let geo = nd_procgen::terrain::waterworks(w, &assets.palette);
-    spawn_geometry(&mut commands, &mut meshes, &mats, &geo, WaterworksTag);
+    for geo in works_geometry(w, &assets.palette) {
+        spawn_geometry(&mut commands, &mut meshes, &mats, &geo, WaterworksTag);
+    }
+}
+
+/// The works in and over the water: docks, plants and viaducts in one
+/// geometry, [r42-bridges] every bridge in cells along its length (a detail
+/// band is measured to a mesh's middle).
+fn works_geometry(w: &World, palette: &nd_procgen::Palette) -> Vec<nd_procgen::Geometry> {
+    let mut out = vec![nd_procgen::terrain::waterworks(w, palette)];
+    out.extend(nd_procgen::bridges::bridges(w, palette));
+    out
 }
 
 /// [economy] The ship kinds in `ship_meshes` order.

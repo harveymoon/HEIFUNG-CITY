@@ -241,6 +241,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             ui.label(egui::RichText::new(format!("! Cannot be built: {why}.")).color(WARN).small());
         }
     }
+    road_offer(ui, tools);
     // [r19-hillx] Every grade check that says "too steep" folds into one
     // line: the way up (a button) or why none fits.
     let steep = crate::tools::road::steep_line(tools);
@@ -289,6 +290,56 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
     short_hint(ui, Tool::Road);
 }
 
+/// [r42-bridges] What the road drawn costs, and the bridge it crosses the
+/// water on: every kind with its price, the ones that do not fit grayed
+/// with why.
+fn road_offer(ui: &mut egui::Ui, tools: &mut ToolState) {
+    let Some(offer) = tools.offer.clone() else { return };
+    if !offer.bridges.is_empty() {
+        let water: f32 = offer.crossings.iter().sum();
+        let title = match offer.crossings.len() {
+            1 => format!("Bridge over {water:.0} m of water"),
+            n => format!("Bridges over {water:.0} m of water ({n} crossings)"),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(title).small().strong());
+            if offer.wants_bridge {
+                ui.label(egui::RichText::new("pick one to lay the road").small().strong().color(super::GOLD));
+            }
+        });
+        if let Some(k) = bridge_choice(ui, &offer.bridges, tools.bridge) {
+            tools.bridge = Some(k);
+        }
+    }
+    ui.label(egui::RichText::new(format!("Cost {}", offer.cost.line())).small().strong()).on_hover_text("Paid out of the treasury when the project is implemented: by the meter of lane, more for cuttings, decks, tunnels (twice as much under water) and bridges (by width, span and the water's depth).");
+    if let Some((why, at)) = offer.refusal.filter(|_| !offer.wants_bridge) {
+        let place = at.map(|p| format!(" (red pin at {:.0}, {:.0})", p.x, p.y)).unwrap_or_default();
+        ui.label(egui::RichText::new(format!("! Cannot be built: {why}{place}.")).color(WARN).small());
+    }
+}
+
+/// [r42-bridges] A row of bridge kinds with their prices: the one clicked.
+fn bridge_choice(ui: &mut egui::Ui, offers: &[nd_sim::bridges::BridgeOffer], picked: Option<nd_sim::bridges::BridgeKind>) -> Option<nd_sim::bridges::BridgeKind> {
+    let mut out = None;
+    ui.horizontal_wrapped(|ui| {
+        for o in offers {
+            match &o.unfit {
+                None => {
+                    let text = format!("{} {}", o.kind.label(), super::fmt::money(o.price.into()));
+                    let tip = format!("{}\nClear span {:.0} m, {:.0} m of room over the water: {}.", o.kind.hint(), o.span, o.room, o.ships());
+                    if ui.selectable_label(picked == Some(o.kind), text).on_hover_text(tip).clicked() {
+                        out = Some(o.kind);
+                    }
+                }
+                Some(why) => {
+                    ui.add_enabled(false, egui::Button::selectable(false, o.kind.label())).on_disabled_hover_text(format!("{}\nNot here: {why}.", o.kind.hint()));
+                }
+            }
+        }
+    });
+    out
+}
+
 /// [w1-roads] The lanes forward and back, each 0 to 4 (one at least):
 /// set on their own, they never change what the road is for. True when
 /// changed.
@@ -315,6 +366,23 @@ fn lanes_dials(ui: &mut egui::Ui, f: &mut u8, b: &mut u8) -> bool {
     };
     ui.label(egui::RichText::new(note).small().weak());
     changed
+}
+
+/// [r42-bridges] The bridges the picked road may stand on, worked out once
+/// per plan. None for a road that crosses no water or is built already.
+fn planned_bridges(ctx: &egui::Context, w: &nd_sim::World, id: nd_sim::GestureId) -> Option<Vec<nd_sim::bridges::BridgeOffer>> {
+    if w.landscape.is_flat() || w.bridges.spans.iter().any(|b| b.way == Some(id.0)) {
+        return None;
+    }
+    let key = egui::Id::new("planned_bridges");
+    let of = (id, w.plan_version);
+    let cached = ctx.data(|d| d.get_temp::<((nd_sim::GestureId, u64), Vec<nd_sim::bridges::BridgeOffer>)>(key)).filter(|c| c.0 == of).map(|c| c.1);
+    let offers = cached.unwrap_or_else(|| {
+        let offers = nd_sim::bridges::offers_over(&w.way_crossings(id));
+        ctx.data_mut(|d| d.insert_temp(key, (of, offers.clone())));
+        offers
+    });
+    (!offers.is_empty()).then_some(offers)
 }
 
 /// [w1-roads] What each Use means.
@@ -587,6 +655,16 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
             });
             if let Some((text, _)) = level_note(elevation.iter().copied().fold(0.0f32, |a, l| if l.abs() > a.abs() { l } else { a })) {
                 ui.label(egui::RichText::new(text).small().weak());
+            }
+            // [r42-bridges] A planned road over water: its bridge.
+            if let Some(offers) = planned_bridges(ui.ctx(), &sim.world, id) {
+                ui.label(egui::RichText::new("    Bridge").small().strong());
+                if let Some(kind) = bridge_choice(ui, &offers, sim.world.way_bridge(id)) {
+                    tools.status = match sim.world.set_way_bridge(id, kind) {
+                        Ok(()) => format!("It crosses the water on {}.", kind.noun()),
+                        Err(why) => format!("Not changed: {why}."),
+                    };
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("3  Runs").small().strong());

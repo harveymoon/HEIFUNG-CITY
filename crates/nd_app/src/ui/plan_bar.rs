@@ -112,6 +112,8 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
     // leaves standing, before it is built.
     let key = (id, w.plan_version);
     let impact = p.tools.plan.current(w).map(|(_, i)| i.clone()).filter(|i| !i.lost.is_empty() || !i.staying.is_empty());
+    // [r42-bridges] What its road works cost.
+    let cost = p.tools.plan.shown(w).map(|c| c.cost).filter(|c| c.total() >= 1.0);
     // [r28-plancheck] The check of this version is still running.
     let checking = p.tools.plan.pending(w);
     let asking = p.tools.demolish_ask == Some(key) && impact.as_ref().is_some_and(|i| !i.lost.is_empty());
@@ -152,6 +154,9 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
             });
             if let Some(why) = refusal {
                 ui.label(egui::RichText::new(format!("Will be refused: {}", why.trim_start_matches("Not implemented: "))).small().color(WARN));
+            }
+            if let Some(cost) = cost {
+                ui.label(egui::RichText::new(format!("Road works {}", cost.line())).small().color(IVORY)).on_hover_text("Paid out of the treasury when it is built");
             }
             if checking {
                 ui.label(egui::RichText::new("Checking what it takes...").small().weak());

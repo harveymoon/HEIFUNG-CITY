@@ -399,7 +399,7 @@ fn a_bridge_on_bought_land_is_paid_for_and_one_that_came_with_it_is_not() {
     // Ways to elsewhere already bridging water on it came with the land.
     assert!((treasury - price - w.economy.treasury).abs() < 1.0, "buying the tile cost the tile");
     let treasury = w.economy.treasury;
-    let reach = width * 0.5 + 90.0;
+    let reach = width * 0.5 + 30.0;
     let mut req = DrawRequest::new(vec![p + n * reach, p - n * reach], Vec::new(), RoadKind::Street, 1, 1, None);
     req.bridge = Some(crate::bridges::BridgeKind::Girder);
     let road = w.plan_road(&req).expect("a bridge fits");

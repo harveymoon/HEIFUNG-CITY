@@ -59,7 +59,7 @@ impl World {
     }
 
     /// Find the bridges of a way just laid for a preview (`LaidPreview::spans`).
-    pub(in crate::world) fn find_spans(&self, laid: &mut LaidPreview, way: GestureId, kind: Option<BridgeKind>) {
+    pub fn find_spans(&self, laid: &mut LaidPreview, way: GestureId, kind: Option<BridgeKind>) {
         laid.spans.clear();
         if self.landscape.is_flat() {
             return;

@@ -202,6 +202,12 @@ pub struct ToolState {
     /// What is wrong with the road being drawn (too steep, crossing at an
     /// awkward height), refreshed with its preview.
     pub grade_warnings: Vec<String>,
+    /// [r42-bridges] The bridge picked for the road being drawn. The game
+    /// never picks: it is asked for again for every road over water.
+    pub bridge: Option<nd_sim::bridges::BridgeKind>,
+    /// What the road drawn costs and which bridges fit it (the hologram's
+    /// last look at it).
+    pub offer: Option<RoadOffer>,
     /// [r4-hillside] A zig-zag up the slope for the road being drawn
     /// (`World::switchback`), when its one leg climbs faster than its
     /// kind allows: X (or the pane's button) lays it instead.
@@ -453,6 +459,30 @@ pub fn with_use(u: nd_sim::roads::RoadUse, kind: RoadKind, lanes_fwd: u8, lanes_
         RoadUse::Pedestrian => (RoadKind::Path, lanes_fwd, lanes_bwd, false),
         RoadUse::Mixed => (RoadKind::Street, f, b, false),
         RoadUse::CarOnly => (RoadKind::Street, f, b, true),
+    }
+}
+
+/// [r42-bridges] A road being drawn, as the pane shows it: its price, its
+/// crossings of the water with the bridges that fit, and why it would be
+/// refused.
+#[derive(Clone, Debug, Default)]
+pub struct RoadOffer {
+    pub cost: nd_sim::bridges::WorksCost,
+    /// Meters of water it crosses, bridge by bridge.
+    pub crossings: Vec<f32>,
+    pub bridges: Vec<nd_sim::bridges::BridgeOffer>,
+    /// A bridge must be picked before it is laid.
+    pub wants_bridge: bool,
+    pub refusal: Option<(String, Option<SVec2>)>,
+}
+
+impl RoadOffer {
+    pub fn of(road: &Result<nd_sim::PlannedRoad, nd_sim::RoadRefusal>) -> RoadOffer {
+        let (r, refusal, wants_bridge) = match road {
+            Ok(r) => (r, None, false),
+            Err(no) => (&no.road, Some((no.why.clone(), no.at)), no.wants_bridge()),
+        };
+        RoadOffer { cost: r.cost, crossings: r.crossings.iter().map(|c| c.len).collect(), bridges: r.offers.clone(), wants_bridge, refusal }
     }
 }
 
@@ -803,6 +833,7 @@ impl ToolState {
         r.curved = self.curved || self.circle;
         r.hard_corners = self.hard_corners || self.interchange;
         r.as_found = self.is_laid_route(pts);
+        r.bridge = self.bridge;
         r
     }
 
@@ -1038,6 +1069,8 @@ impl Default for ToolState {
             tunnel: false,
             depth: Depth::Ground,
             grade_warnings: Vec::new(),
+            bridge: None,
+            offer: None,
             switchback: None,
             switchback_asked: false,
             hill: None,

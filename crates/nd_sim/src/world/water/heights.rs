@@ -409,6 +409,10 @@ impl World {
         for k in 1..n {
             let t = k as f32 / n as f32;
             let p = a.lerp(b, t);
+            // [r42-bridges] Over water it is on a bridge, not on earth.
+            if land.is_water(p) {
+                continue;
+            }
             let natural = land.height(p).max(floor);
             let road = if straight {
                 za + (zb - za) * t

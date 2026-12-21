@@ -49,7 +49,7 @@ pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_f
     // Lay it into a copy of the network to see where it joins and crosses.
     let mut net = world.roads.clone();
     let made = net.add_polyline_use(points, levels, f, b, kind, car_only);
-    road_preview_laid(world, &net, &made, points, levels, lanes_fwd, lanes_bwd, kind, car_only, palette, steep, tint, warn, alpha, pillars)
+    road_preview_laid(world, &net, &[], &made, points, levels, lanes_fwd, lanes_bwd, kind, car_only, palette, steep, tint, warn, alpha, pillars)
 }
 
 /// A street drawn with no lanes is laid with one each way.
@@ -63,9 +63,10 @@ fn lanes_or_two(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> (u8, u8) {
 
 /// [r30-roads] `road_preview_with` of a road laid already: `net` is the
 /// city's network with it in (`World::lay_preview`, which the rules judged
-/// too), `made` its pieces along `points`. No copy of the city's roads.
+/// too), `made` its pieces along `points`, `spans` its bridges over water
+/// (it is drawn on their decks). No copy of the city's roads.
 #[allow(clippy::too_many_arguments)]
-pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::SegmentId], points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind, car_only: Option<bool>, palette: &Palette, steep: &[usize], tint: [f32; 3], warn: [f32; 3], alpha: f32, pillars: Option<&nd_sim::pillars::PillarPlan>) -> RoadPreview {
+pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::bridges::BridgeSpan], made: &[nd_sim::SegmentId], points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind, car_only: Option<bool>, palette: &Palette, steep: &[usize], tint: [f32; 3], warn: [f32; 3], alpha: f32, pillars: Option<&nd_sim::pillars::PillarPlan>) -> RoadPreview {
     let mut out = RoadPreview::default();
     if points.len() < 2 {
         return out;
@@ -115,7 +116,12 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::Segme
     // that way's height.
     let ground = |p: Vec2| world.ground_height(p).max(if world.landscape.is_flat() { f32::MIN } else { nd_sim::landscape::WATER_LEVEL });
     let mut z: Vec<f32> = Vec::with_capacity(mini.nodes.len());
+    let on_bridge = |p: Vec2| spans.iter().enumerate().find_map(|(i, b)| b.line.iter().position(|q| q.distance(p) < 0.5).map(|k| (i, b.at[k])));
     for n in &mini.nodes {
+        if let Some((i, s)) = on_bridge(n.pos) {
+            z.push(spans[i].profile(s));
+            continue;
+        }
         let on_road = world.roads.nearest_where(n.pos, |s| !s.is_rail()).filter(|(_, _, q)| q.distance(n.pos) < 1.0);
         let h = match on_road {
             Some((sid, t, _)) if !nd_sim::roads::separated(world.roads.segment(sid).class(), world.roads.segment_level(sid, t), class, n.level) => world.road_height(sid, t),
@@ -124,6 +130,16 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::Segme
         z.push(h);
     }
     let ids: Vec<nd_sim::SegmentId> = mini.alive_segments().map(|(id, _)| id).collect();
+    // [r42-bridges] Its bridges' crests between their nodes.
+    let mut inner: Vec<Vec<(f32, f32)>> = vec![Vec::new(); mini.segments.len()];
+    for &id in &ids {
+        let (a, b) = mini.segment_points(id);
+        let (Some((i, s0)), Some((j, s1))) = (on_bridge(a), on_bridge(b)) else { continue };
+        if i == j && spans[i].layout.crest > 0.0 {
+            let m = ((s1 - s0).abs() / 12.0).ceil().max(1.0) as usize;
+            inner[id.0 as usize] = (1..m).map(|k| k as f32 / m as f32).map(|t| (t, spans[i].profile(s0 + (s1 - s0) * t))).collect();
+        }
+    }
     for id in ids {
         let (a, b) = (mini.segment(id).a, mini.segment(id).b);
         let (la, lb) = (mini.node(a).level, mini.node(b).level);
@@ -135,7 +151,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::Segme
     out.heights = points.iter().enumerate().map(|(i, &p)| mini.node_near(p, 0.5).map_or(ground(p) + level(i), |n| z[n.0 as usize])).collect();
     let mut lanes = LaneNetwork::default();
     lanes.rebuild(&mini);
-    let mut geo = generate_street(&StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+    let mut geo = generate_street(&StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
     // Decks and pillars under the raised parts.
     let concrete = crate::buildings::parts::mul(palette.concrete(0), 0.85);
     for (sid, s) in mini.alive_segments() {
@@ -177,6 +193,22 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::Segme
     }
     out.mesh = tint_hologram(&geo, &pads, points, steep, &gaps, &spots, tint, warn, alpha);
     out
+}
+
+/// [r42-bridges] The hologram of a planned way's bridges over water, each
+/// as the kind picked (plain girders while none is): `spans` in the
+/// network `net` they were laid in (`World::find_spans`).
+pub fn bridge_preview(world: &World, net: &RoadNetwork, spans: &[nd_sim::bridges::BridgeSpan], palette: &Palette, tint: [f32; 3], alpha: f32) -> MeshData {
+    let mut geo = Geometry::default();
+    for b in spans {
+        for g in crate::bridges::bridge(b, net, &|s| b.profile(s), &|p| world.landscape.height(p), palette) {
+            // (The posts and plates of the close bands are too fine for it.)
+            for (s, m) in g.iter() {
+                geo.part(s).append(m);
+            }
+        }
+    }
+    tint_hologram(&geo, &MeshData::default(), &[], &[], &[], &[], tint, tint, alpha)
 }
 
 /// How far round the new road's pieces `crossings_near` looks. A crossing

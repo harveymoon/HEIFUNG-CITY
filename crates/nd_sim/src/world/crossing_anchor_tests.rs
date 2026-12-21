@@ -93,7 +93,8 @@ fn footbridges_follow_their_moved_junction() {
         let (_, nodes) = w.walk.route(a + (a - b).normalize() * 2.0, b + (b - a).normalize() * 2.0).expect("a way over");
         assert!(nodes.iter().any(|&k| w.walk.nodes[k as usize].level > 0.0), "over the bridge");
     }
-    assert_eq!(w.economy.treasury, money, "nothing paid again for moving them");
+    // (The streets laid anew are paid for, a few dollars a meter.)
+    assert!(money - w.economy.treasury < CrossingUpgrade::Footbridge.cost() * 0.5, "nothing paid again for moving them: {}", money - w.economy.treasury);
     assert!(!w.events.iter().any(|e| matches!(e, SimEvent::CrossingRuleRemoved { .. })));
 }
 

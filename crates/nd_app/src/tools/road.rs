@@ -150,7 +150,13 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
             None => String::new(),
         };
         match sim.world.plan_road(&req) {
-            Err(nd_sim::RoadRefusal { why, road }) => {
+            // [r42-bridges] Over water: the player picks the bridge first.
+            Err(no) if no.wants_bridge() => {
+                keep = true;
+                tools.offer = Some(super::RoadOffer::of(&Err(no.clone())));
+                tools.status = format!("Not added yet: {}. Pick one in the pane, then lay the road again. Your points are kept.", no.why);
+            }
+            Err(nd_sim::RoadRefusal { why, road, .. }) => {
                 // [r19-hills] The road drawn is kept (it used to be cleared,
                 // so the player lost the plan): what would work is said.
                 keep = true;
@@ -172,20 +178,22 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 let note = path_note(&road);
                 let n = road.points_levels().0.len();
                 let was_laid = req.as_found;
-                let mut laid = road.warnings;
+                let mut laid = road.warnings.clone();
+                let price = format!(" It costs {}{}.", road.cost.line(), road.bridge.filter(|_| !road.crossings.is_empty()).map(|k| format!(", on {}", k.noun())).unwrap_or_default());
                 // [r19-hillx] The way up laid by the button is not told to zig-zag again.
                 if was_laid {
                     laid.retain(|m| !m.contains("(the Road pane's way up)"));
                 }
                 fold_steep(&mut laid);
-                let gid = sim.world.add_gesture(road.gesture);
+                let gid = sim.world.add_planned_road(road);
+                tools.bridge = None;
                 // [r34-offroad] A gravel road or dirt track keeps its surface.
                 let surface = tools.surface_flag();
                 if kind == RoadKind::Street && surface.is_track() {
                     sim.world.set_way_surface(gid, surface);
                 }
                 let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
-                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street if tools.surface_flag().is_track() => tools.surface_flag().label(), RoadKind::Street => "road" });
+                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{price}{note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street if tools.surface_flag().is_track() => tools.surface_flag().label(), RoadKind::Street => "road" });
             }
         }
     }
@@ -333,7 +341,8 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
     tools.status = match sim.world.plan_road(&req) {
         Err(no) => format!("Not added: {}.", no.why),
         Ok(road) => {
-            sim.world.add_gesture(road.gesture);
+            sim.world.add_planned_road(road);
+            tools.bridge = None;
             format!("Circular {} {:.0} m across added to project. Ctrl+Enter implements.", if tools.kind == RoadKind::Path { "path" } else { "road" }, r * 2.0)
         }
     };

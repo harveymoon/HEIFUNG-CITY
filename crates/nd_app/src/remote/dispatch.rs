@@ -453,8 +453,15 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
         ("implement", "bool, default false (pending in the project)"),
+        ("bridge", "[r42-bridges] the bridge it crosses water on: girder|box_girder|truss|deck_arch|tied_arch|cable_stayed|cable_stayed_two|suspension. Needed when it crosses water (refused without, saying what fits and the prices)"),
+        ("check", "[r42-bridges] bool: only say what it would cost, where it crosses water and which bridges fit (cost, crossings, bridges, refused); nothing is added"),
         ("over_highway", "path only, bool, default true: a path at grade across a highway goes over it on a deck with ramps [r18-bikes]; a path at the tunnel level keeps its ends at grade (portals)"),
         ("returns", "gesture_id, joined (path ends on a grounds gate), path_level (what was done to a path's levels, or null), project state; switchback (points of a way up the hill for legs too steep, to send as points) and hill_route (its numbers, or {why}) [r19-hills]"),
+    ] },
+    Cmd { name: "bridge", aliases: &[], effect: Game, run: planning::bridge, help: &[
+        ("gesture", "a road, railway or path of the plan (its gesture id)"),
+        ("kind", "[r42-bridges] pick its bridge: girder|box_girder|truss|deck_arch|tied_arch|cable_stayed|cable_stayed_two|suspension; omitted: only say what fits. A bridge already built keeps its kind"),
+        ("returns", "gesture, picked, crossings [{at, length, depth}], bridges [{kind, label, fits, price, clear_span, clearance, ships | why}], built [{kind, at, length, clearance}]"),
     ] },
     Cmd { name: "hill_route", aliases: &[], effect: Read, run: planning::hill_route, help: &[
         ("from", "[x,y]: where the road starts (or points)"),
