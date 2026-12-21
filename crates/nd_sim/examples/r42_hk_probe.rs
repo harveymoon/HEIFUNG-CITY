@@ -83,6 +83,7 @@ fn main() {
     let mut b: BTreeMap<(u32, String), u32> = BTreeMap::new();
     let mut seen: BTreeMap<nd_sim::CitizenId, bool> = BTreeMap::new();
     let mut shown = 0;
+    let mut hours_of: BTreeMap<(u64, String), u32> = BTreeMap::new();
     let t = std::time::Instant::now();
     for k in 0..hours * 60 {
         w.tick(&mut *minds);
@@ -109,10 +110,11 @@ fn main() {
                 if let Activity::Traveling { path, idx, purpose, .. } = &c.activity {
                     let l = len(c.pos, &path[(*idx).min(path.len())..]);
                     let crow = path.last().map_or(0.0, |q| q.distance(c.pos));
-                    *b.entry(((l / 1250.0) as u32, format!("{purpose:?}"))).or_default() += 1;
-                    if l > 3750.0 && shown < 25 {
+                    *b.entry(((l / 1250.0) as u32, format!("{}{purpose:?}", if k == 0 { "(under way at load) " } else { "" }))).or_default() += 1;
+                    if l > 2500.0 && k > 0 { *hours_of.entry((w.clock.hour(), format!("{purpose:?}"))).or_default() += 1; }
+                    if l > 3000.0 && k > 0 && shown < 60 && nd_sim::hash::mix(c.seed, 5) % 12 == 0 {
                         shown += 1;
-                        println!("  k{k} {id:?} age {} {purpose:?} {l:.0} m (crow {crow:.0}) from {:?} transit {:?} bike {} car {:?} | {}", c.age, c.pos, c.transit.map(|t| format!("{:?}", t.leg)), c.owns_bike, c.to_car.is_some(), c.thought);
+                        println!("  k{k} {id:?} age {} {purpose:?} {l:.0} m (crow {crow:.0}) h{} last {:?} from {:?} transit {:?} bike {} car {:?} | {}", c.age, w.clock.hour(), c.commute.last_mode, c.pos, c.transit.map(|t| format!("{:?}", t.leg)), c.owns_bike, c.to_car.is_some(), c.thought);
                     }
                 }
             }
@@ -123,6 +125,8 @@ fn main() {
             println!("h{} pop {} hungry2,nohome {:?} {:.0}s", (k + 1) / 60, w.citizens.len(), hungry(&w), t.elapsed().as_secs_f32());
         }
     }
+    println!("long walks set off by hour: {hours_of:?}");
+    println!("stayed no way {} walked no other way {}", w.vehicles.stats.stayed_no_way_today, w.vehicles.stats.walked_no_other_way_today);
     for ((k, p), n) in b {
         println!("{:>5.1} km+ {p}: {n}", k as f32 * 1.25);
     }

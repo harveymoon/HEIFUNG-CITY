@@ -14,10 +14,14 @@ fn flat() -> World {
 }
 
 /// Two streets 200 m apart (a harbor between them, say), joined only by a
-/// road round the far east end.
+/// road round the far east end. Plots along both (a sidewalk has a node at
+/// each).
 fn two_banks() -> World {
     let mut w = flat();
     w.add_road(&[Vec2::new(-800.0, 0.0), Vec2::new(800.0, 0.0), Vec2::new(800.0, 200.0), Vec2::new(-800.0, 200.0)], 1, 1);
+    for y in [-58.0, 208.0] {
+        w.add_zone(rect(-700.0, y, 390.0, 50.0), LandUse::Residential);
+    }
     w
 }
 
@@ -91,7 +95,7 @@ fn harbor_tunnel() -> (World, GestureId) {
 #[test]
 fn nobody_is_left_in_a_tunnel_that_closes() {
     let (mut w, id) = harbor_tunnel();
-    let (south, north) = (Vec2::new(-200.0, 8.0), Vec2::new(200.0, 908.0));
+    let (south, north) = (Vec2::new(-20.0, 8.0), Vec2::new(20.0, 892.0));
     let (mut path, _) = w.walk.route(south, north).expect("a walk through the tunnel");
     path.push(north);
     let mut down = Vec::new();
@@ -265,7 +269,7 @@ fn a_new_tunnel_that_reads_mixed_has_its_walkways() {
     w.try_implement().unwrap();
     let bore = w.roads.alive_segments().find(|(_, s)| s.tunnel).expect("a bore").1;
     assert!(bore.walkable() && bore.road_use() == crate::roads::RoadUse::Mixed);
-    assert!(w.walk.route(Vec2::new(-100.0, 8.0), Vec2::new(-100.0, 392.0)).is_some(), "people walk through");
+    assert!(w.walk.route(Vec2::new(-20.0, 8.0), Vec2::new(-20.0, 392.0)).is_some(), "people walk through");
 }
 
 /// (B8) A path from a dock's stub to a park's gate, and the park's own walks
@@ -287,7 +291,7 @@ fn a_path_through_a_park_joins_a_pier_to_the_city() {
     assert!(snapped.distance(end) < 0.1, "{snapped}");
     let stub_walk = w.walk_comp_at(Vec2::new(7.0, -315.0)).expect("the stub's pavement");
     assert!(!w.city_walks(|_| true).contains(&stub_walk), "cut off");
-    let gate = w.grounds_junctions().iter().filter(|j| j.lot == Some(park)).map(|j| j.pos).min_by(|a, b| a.y.total_cmp(&b.y)).expect("a gate on the south side");
+    let gate = w.grounds_junctions().iter().map(|j| j.pos).filter(|p| p.x.abs() < 60.0).min_by(|a, b| a.y.total_cmp(&b.y)).expect("a gate on the south side");
     w.add_path(&[end, gate]);
     let (s, t) = (w.roads.nearest_street(end).unwrap().0, w.roads.nearest_street(Vec2::ZERO).unwrap().0);
     assert_ne!(w.road_component(w.roads.segment(s).a), w.road_component(w.roads.segment(t).a), "no street or path leads all the way: the park does");

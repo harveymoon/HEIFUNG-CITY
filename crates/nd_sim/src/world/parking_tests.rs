@@ -362,9 +362,11 @@ fn the_city_places_parking_lots_sized_by_their_plots() {
         let apart = |l: LotId, w: &World, placed: &Vec<(LotId, BuildingId)>| placed.iter().all(|(p, _)| w.lots.get(*p).is_none_or(|q| q.center.distance(w.lots[l].center) > 80.0));
         let lot = lots.iter().find(|(a, l)| *a >= size.min_area() && w.lots.contains_key(*l) && apart(*l, &w, &placed)).map(|(_, l)| *l).expect("a lot big enough");
         let area = w.lots[lot].area();
+        // [r42-hkbugs] And what stood on it bought out.
+        let buy_out = w.lots[lot].building.map_or(0.0, |b| w.buy_out_price(b)) as f32;
         let treasury = w.economy.treasury;
         let b = w.place_on_lot(crate::services::Placeable::ParkingLot(size), lot).expect("placed");
-        assert!((treasury - w.economy.treasury - size.cost_for(area)).abs() < 1.0, "paid for by the plot's area");
+        assert!((treasury - w.economy.treasury - size.cost_for(area) - buy_out).abs() < 1.0, "paid for by the plot's area");
         // [parking] A surface lot has the bays its parcel fits (F35); a car
         // park its decks' spaces, [parking-fit] by the plot's area.
         let spaces = if size.floors() == 0 { crate::parking_layout::surface_capacity(&w.lots[lot]) } else { size.capacity_for(area) };

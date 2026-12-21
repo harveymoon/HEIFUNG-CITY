@@ -104,6 +104,7 @@ fn site_assembly_buys_grown_neighbours_never_city_buildings() {
     let old = w.lots[mid].building.unwrap();
     let _ = w.bulldoze_building(old);
     w.finish_demolition(old);
+    w.economy.treasury = 500_000.0;
     let police = w.build_service(mid, crate::services::ServiceKind::Police, Tier::Mid).expect("a police station");
     w.finish_construction(police);
     let near = w.lots[mid].center;

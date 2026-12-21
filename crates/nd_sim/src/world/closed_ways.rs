@@ -574,7 +574,13 @@ impl World {
             // tunnel always closed to them (a highway's) they were never
             // drawn in, so they go on from where they are, at the surface.
             let bore = way.filter(|&sid| this.roads.segment(sid).tunnel && this.was_down_in(old, &old_cells, sid, from, leg, bike));
-            this.open_way_on(id, bore)
+            // [r42-hkbugs] (B15) In an open cutting down to the bore, far
+            // from every walkway now: they walk out along it.
+            let out = way.filter(|_| bore.is_none() && this.walk.nearest(from, PORTAL_WALKWAY).is_none()).and_then(|sid| this.tunnel_portal(sid, from));
+            match out {
+                Some(p) => this.open_way_on(id, None, p).map(|(_, rest)| (from, Some(std::iter::once(p).chain(rest.unwrap_or_default()).collect()))),
+                None => this.open_way_on(id, bore, from),
+            }
         });
         for ((id, way, leg, edge_gone), way_on) in todo.into_iter().zip(ways) {
             let (from, bike) = (self.citizens[id].pos, self.citizens[id].mode == TravelMode::Bike);
@@ -605,13 +611,14 @@ impl World {
     /// The rest of this walk or ride planned again from where they are (from
     /// the tunnel's portal if they are down in the closed bore `bore`):
     /// where it sets off, and the way, None with no open way to where they
-    /// were going. None for someone not on their way.
-    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>) -> Option<(Vec2, Option<Vec<Vec2>>)> {
+    /// were going. None for someone not on their way. `from`: where to plan
+    /// it from.
+    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>, from: Vec2) -> Option<(Vec2, Option<Vec<Vec2>>)> {
         let c = self.citizens.get(id)?;
         let Activity::Traveling { path, .. } = &c.activity else { return None };
         let &dest = path.last()?;
         let mode = c.mode;
-        let mut pos = c.pos;
+        let mut pos = from;
         if let Some(sid) = bore {
             let portal = self.tunnel_portal(sid, pos).filter(|p| p.distance(pos) <= PORTAL_JUMP);
             let up = || self.walk.nearest(pos, PORTAL_JUMP).map(|i| self.walk.nodes[i as usize].pos);

@@ -119,7 +119,9 @@ Citizens are rendered from their simulated positions every frame.
   across over a few seconds, and overtake buses at stops and slower trucks when a
   parallel lane is free. New cars pull out of the kerb only into a gap (the next driver
   lets them in after 15 s); a car stalled 40 s before a full exit, or 10 s at a lane
-  change it cannot make, takes another way, which breaks gridlock rings. Lane changes stop at the solid line before a junction or a roundabout junction
+  change it cannot make, takes another way, which breaks gridlock rings ([r42-hkbugs] in a
+  ring of full lanes, `Traffic::in_lane_ring`, any way however long, tried again every 40 s; one
+  whose destination is on the full road itself goes round the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
   (the last 20 m, more at speed, up to 32 m) and never happen inside one: routing plans
   them on pieces with room before that line (`SHORT_CHANGE_COST`, `SOLID_CHANGE_COST`), and
   a car not in the lane its turn needs by the line carries on in its own lane and finds
@@ -1666,7 +1668,14 @@ Citizens are rendered from their simulated positions every frame.
   the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
   outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
   midnight; a developer's buy-out of a non-conforming building clears the lot, it does not
-  rebuild the old use). Erasing a zone still clears it. `World::plan_impact` lists what a
+  rebuild the old use). Erasing a zone still clears it. [r42-hkbugs] A buy-out has one price,
+  `World::buy_out_price` (`estate/price.rs`): the land and the structure, not the business's
+  goodwill (it moves on), of which the city puts down a tenth like every buyer in town
+  (`LAND_DEPOSIT`) and the bank the rest; the city's own ground, a park too, costs nothing. The
+  plan lists it, the placement check says it with the households that must move
+  (`World::site_takes`), and implementing or placing charges it (`Flow::BuyOuts`, to the owner).
+  Households whose building is taken move into a free home they can pay for the same minute
+  (`World::rehouse_displaced`). `World::plan_impact` lists what a
   project would pull down and what stays (`plan/keep.rs`): the plan bar, the red outlines and
   the remote `plan` all show it, and Implement asks first. Specials own their ground: zoned lots
   under a facility footprint go, placement over a built lot is refused, and development never
@@ -2507,9 +2516,17 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`expected_parking`, each parking capped at 60 minutes). Lifts and cabs use the same ETA. The
   old town-wide drive overhead and the per-tick jam grid were deleted in r28-hygiene;
   `CarStats::eta_*` compare each drive with the ETA it set off with. Walking grows costly past
-  1 km and is out past 3 km when another way exists (strolls, benches and parks exempt); the bike
-  falls off past 5 km; with no other way an outing that can wait is given up and a needed long
-  walk is flagged on the trip card (`MODE_NO_OTHER_WAY`).
+  1 km and is out past 2 km (`WALK_FAR`; 2.5 km as walked, 7.7 hours by the clock) when another
+  way exists (strolls, benches and parks exempt up to there); the bike falls off past 5 km.
+  [r42-hkbugs] How far is as far as it is on foot (`World::on_foot`, `walk::WaysFrom`): the
+  straight line, or where the walkways only go a long way round (a tunnel under a harbor) the
+  line whose usual way round (`USUAL_WAY_ROUND`) is as long, read off the walk graph's landmarks
+  without a search. Mode choice, the shop, park or night out chosen, a stroll, a job and a nearer
+  job all go by it. With no other way nobody sets off past `WALK_FAR`, whatever for, except home
+  (flagged on the trip card, `MODE_NO_OTHER_WAY`); two days running without a way to work and the
+  job is given up. When a tunnel closes to walkers, those in it (its open cuttings included) come
+  up at the nearest walkway along it (`tunnel_portal`), and anyone off every walkway makes for the
+  nearest first (`ashore_from`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,
