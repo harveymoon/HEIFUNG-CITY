@@ -626,7 +626,7 @@ pub const TRACK_COST: f32 = 4.0;
 /// Price of a cubic meter of ground dug out or filled in.
 pub const EARTH_COST: f32 = 0.1;
 /// Price of a square meter of raised deck on its columns, over land.
-pub const VIADUCT_COST: f32 = 3.0;
+pub const VIADUCT_COST: f32 = 2.5;
 /// Price of a square meter of tunnel floor bored through land.
 pub const TUNNEL_COST: f32 = 5.0;
 /// A tunnel under water costs this many times as much: a tube sunk in the bed.

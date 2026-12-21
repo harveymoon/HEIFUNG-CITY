@@ -236,6 +236,7 @@ fn a_street_added_under_a_highway_with_ramps_leaves_the_ramps_alone() {
 #[test]
 fn snapping_never_joins_ways_at_different_levels() {
     let mut w = flat_world();
+    w.economy.treasury = 1_000_000.0;
     // A street along y = 0 and a viaduct 8 m up along x = 0 over it.
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     let had = w.project.take();

@@ -141,7 +141,7 @@ impl World {
     /// stand clear of the bed, in the water ships sail in.
     pub(in crate::world) fn tube_warning(&self, points: &[Vec2], levels: &[f32]) -> Option<String> {
         let land = &self.landscape;
-        if land.is_flat() {
+        if land.is_flat() || crate::plan::line_fault(points).is_some() {
             return None;
         }
         let mut worst: Option<(f32, Vec2)> = None;
@@ -191,6 +191,10 @@ impl World {
     fn way_cost(&self, (points, levels, spec): &WayLine, old: &[WayLine]) -> WorksCost {
         let land = &self.landscape;
         let mut out = WorksCost::default();
+        // (A line off the map is refused, not measured.)
+        if crate::plan::line_fault(points).is_some() {
+            return out;
+        }
         // Earthworks leg by leg: half the worst cut or fill of each.
         let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
         let ground = |p: Vec2| land.height(p).max(crate::landscape::BANK_HEIGHT);

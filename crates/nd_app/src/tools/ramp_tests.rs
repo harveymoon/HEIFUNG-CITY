@@ -26,6 +26,8 @@ fn raised(w: &mut World, pts: &[SVec2], levels: &[f32]) {
 pub(crate) fn ramp_town() -> Sim {
     let mut sim = Sim::new();
     let mut w = World::new(WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() });
+    // A kilometer of viaduct is more than a new town can pay for.
+    w.economy.treasury = 1_000_000.0;
     let v = |x: f32, y: f32| SVec2::new(x, y);
     w.add_road(&[v(-500.0, 0.0), v(500.0, 0.0)], 1, 1);
     w.add_road(&[v(-500.0, 120.0), v(500.0, 120.0)], 1, 1);
