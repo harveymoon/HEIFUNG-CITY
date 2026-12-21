@@ -235,7 +235,7 @@ fn tiles_over(lo: SVec2, hi: SVec2, out: &mut HashSet<(i32, i32)>) {
     }
 }
 
-fn poly_box(poly: &[SVec2]) -> (SVec2, SVec2) {
+pub(super) fn poly_box(poly: &[SVec2]) -> (SVec2, SVec2) {
     let lo = poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
     let hi = poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
     (lo, hi)

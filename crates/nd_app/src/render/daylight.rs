@@ -154,7 +154,16 @@ pub(crate) fn sun_elev(world: &nd_sim::World, lighting: &Lighting) -> f32 {
 /// same sun: the one dusk ramp the smoke, the hover glow, the particles
 /// and the city's sound read.
 pub(crate) fn day_share(world: &nd_sim::World, lighting: &Lighting) -> f32 {
-    smoothstep(-0.12, 0.30, sun_elev(world, lighting))
+    day_of(sun_elev(world, lighting))
+}
+
+/// [r42-look] (B21) How light it is with the sun at elevation (sine) `elev`:
+/// half at sunset, gone when the twilight is (the sun 14 degrees down: 19:12
+/// at a temperate latitude, 19:00 in the tropics). It was 0.2 at sunset and
+/// nothing 25 minutes later, so the night's colors were laid over a sky
+/// still light.
+pub(super) fn day_of(elev: f32) -> f32 {
+    smoothstep(-0.24, 0.22, elev)
 }
 
 /// How dark it is, `0` (day) to `1` (night), from the same sun the
@@ -230,7 +239,7 @@ pub(super) fn update_daylight(
     state.daylight_key = Some(daylight_key);
     let sun_now = sun_path(t, climate);
     let elev = sun_now.y;
-    let daylight = smoothstep(-0.12, 0.30, elev);
+    let daylight = day_of(elev);
     let night = 1.0 - daylight;
     // [r36-light] An overcast hides the sun and greys the sky; broken
     // cloud leaves the sun (its shadows move over the city, `clouds`).
@@ -243,11 +252,13 @@ pub(super) fn update_daylight(
     let precip_q = (precip * 8.0).round() as i32;
     let haze_key = climate_ix * 16 + precip_q;
     let haze = haze_scatter(climate) * (1.0 + 2.0 * precip_q as f32 / 8.0);
-    let day = (elev > -0.2).then(|| {
-        let f = elev * ELEV_STEPS;
+    let day = (elev > TWILIGHT_END).then(|| {
+        // (Past 8 degrees down the table is black: the twilight's own light,
+        // `sky::twilight`, is all there is.)
+        let f = elev.max(-0.14) * ELEV_STEPS;
         let k = f.floor() as i32;
         let table = tables.blended(k, f - k as f32, haze_key, haze);
-        std::sync::Arc::new(sky::DaySky::from_table(table, sun_now, overcast, twilight_gain(elev)))
+        std::sync::Arc::new(sky::DaySky::from_table(table, sun_now, overcast))
     });
     let through = day.as_ref().map_or([0.0; 3], |d| d.sun_through);
     let through_max = through[0].max(through[1]).max(through[2]).max(1e-6);
@@ -257,7 +268,9 @@ pub(super) fn update_daylight(
 
     // Moonlight plus the city's own glow off the haze: night stays night
     // (the sky is dark, the shadows soft and blue) but streets read.
-    let moon_lux = 650.0 * night;
+    // [r42-look] (Was 650: the hills, the roofs and the water between the
+    // lights went black in a wide view.)
+    let moon_lux = 1000.0 * night;
     // Light pollution grows with the city: a village barely tints its sky,
     // a few hundred lit buildings make the low clouds glow.
     let city = (sim.world.buildings.len() as f32 / 350.0).clamp(0.2, 1.0);
@@ -274,7 +287,9 @@ pub(super) fn update_daylight(
     let (light_color, light_lux, light_dir) = if use_sun {
         (sun_tint, sun_lux * smoothstep(SUN_MOON_SWITCH, SUN_MOON_SWITCH + 0.06, elev), sun_now)
     } else {
-        (pal.moon, moon_lux * smoothstep(SUN_MOON_SWITCH, SUN_MOON_SWITCH - 0.08, elev), Vec3::new(0.4, 0.75, -0.5).normalize())
+        // [r42-look] The moon's shadows come in as the twilight goes, not at
+        // sunset under a sky still brighter than it.
+        (pal.moon, moon_lux * smoothstep(-0.05, TWILIGHT_END, elev), Vec3::new(0.4, 0.75, -0.5).normalize())
     };
     for (mut light, mut tf) in &mut sun {
         light.color = Color::linear_rgb(light_color[0], light_color[1], light_color[2]);
@@ -284,7 +299,11 @@ pub(super) fn update_daylight(
     }
 
     // The night's dome and fog from the palette, weighted by the night.
-    let night_fog = [pal.fog[0] + glow_color[0] * 0.15 * pollution, pal.fog[1] + glow_color[1] * 0.15 * pollution, pal.fog[2] + glow_color[2] * 0.15 * pollution];
+    // [r42-look] The haze between the eye and the far streets is dark, tinted
+    // by the city's light; the glow stands over the skyline (the band). Both
+    // were near as bright, and a wide night view was a gray veil with the
+    // city's lights behind it.
+    let night_fog = [0, 1, 2].map(|i| pal.fog[i] * NIGHT_HAZE + glow_color[i] * 0.09 * pollution);
     let night_zenith = lerp3(pal.sky, [0.003, 0.004, 0.016], 0.85);
     let night_band = [pal.fog[0] + glow_color[0] * 0.35 * pollution, pal.fog[1] + glow_color[1] * 0.35 * pollution, pal.fog[2] + glow_color[2] * 0.35 * pollution];
     let nk = night;
@@ -323,13 +342,13 @@ pub(super) fn update_daylight(
         glow_height: 0.12 + 0.18 * pollution + 0.25 * daylight,
         // The real sun while it is near or over the horizon (its glow
         // lingers after sunset), else the moon the night light comes from.
-        sun_dir: if elev > -0.2 { Vec3::new(sun_now.x, sun_now.y.max(0.0), sun_now.z).normalize_or_zero() } else { light_dir },
+        sun_dir: if elev > TWILIGHT_END { Vec3::new(sun_now.x, sun_now.y.max(0.0), sun_now.z).normalize_or_zero() } else { light_dir },
         sun_glare: glare_c.map(|c| c * glare_k),
         daylight,
         day,
         night: night_dome,
         // The moon's halo once the dome's glare has left the sun for it.
-        halo: pal.moon.map(|c| c * 0.04 * night * (elev <= -0.2) as u8 as f32 * smoothstep(-0.2, -0.3, elev)),
+        halo: pal.moon.map(|c| c * 0.04 * night * smoothstep(TWILIGHT_END, TWILIGHT_END - 0.08, elev)),
         ground,
         adapt_ev: adapt_ev(sun_lux * elev.max(0.0) + std::f32::consts::PI * sky::lum3(fill) * 1000.0, elev),
         version: sky_look.version + 1,
@@ -409,16 +428,15 @@ const ADAPT_MAX: f32 = 1.5;
 /// and neon in the dark). Before, dusk was a whole lot darker than the old
 /// palette dusk, and a grey day as dark as the light it lost.
 pub(super) fn adapt_ev(lux: f32, elev: f32) -> f32 {
-    (0.5 * (ADAPT_FROM_LUX / lux.max(1.0)).log2()).clamp(0.0, ADAPT_MAX) * smoothstep(-0.22, -0.1, elev)
+    (0.5 * (ADAPT_FROM_LUX / lux.max(1.0)).log2()).clamp(0.0, ADAPT_MAX) * smoothstep(TWILIGHT_END, -0.1, elev)
 }
 
-/// [r36-light2] Light scattered more than once, which the single-scattering
-/// table leaves out: small by day, but most of the sky's light once the sun
-/// is down (the blue hour's sky was half as bright as a real one, and dusk
-/// went dark too early beside the old palette dusk).
-fn twilight_gain(elev: f32) -> f32 {
-    1.0 + 1.5 * smoothstep(0.08, -0.1, elev)
-}
+/// [r42-look] (B21) The sun's elevation (sine) at which the last of the
+/// twilight is gone.
+const TWILIGHT_END: f32 = -0.25;
+
+/// [r42-look] The night haze's share of the palette's fog color.
+const NIGHT_HAZE: f32 = 0.5;
 
 /// [r36-light2] The glare's colour round a sun just set (the afterglow).
 const AFTERGLOW: [f32; 3] = [1.0, 0.45, 0.15];
@@ -557,6 +575,40 @@ mod tests {
         assert_eq!(adapt_ev(10.0, 0.0), ADAPT_MAX);
         assert_eq!(adapt_ev(1.0, -0.5), 0.0, "night keeps its look");
         assert!(adapt_ev(1.0, -0.15) > 0.3 && adapt_ev(1.0, -0.15) < ADAPT_MAX, "fading out through the twilight");
+    }
+
+    /// [r42-look] (B21) Dusk has a real length: from 17:00 to 19:30 by the
+    /// game's clock the light on open ground (sun, sky, moon, as the camera
+    /// opens up) falls all the way, no six minutes take more than a sixth of
+    /// the whole fall in stops, and half an hour after sunset there is still
+    /// a blue sky well over the night's. (Before: the sky alone fell a
+    /// hundredfold in the 24 minutes round sunset.)
+    #[test]
+    fn dusk_falls_slowly_through_a_blue_hour() {
+        for climate in [nd_sim::Climate::Temperate, nd_sim::Climate::Tropical] {
+            let at = |h: f32| {
+                let sun = sun_path(h / 24.0, climate);
+                let e = sun.y;
+                let sky = (e > TWILIGHT_END).then(|| sky::DaySky::from_table(sky::SkyTable::build(e.max(-0.14), haze_scatter(climate), SUN_TOP / 1000.0 * SKY_GAIN), sun, 0.0));
+                let (through, fill) = sky.as_ref().map_or(([0.0; 3], [0.0; 3]), |d| (d.sun_through, d.fill));
+                let sun_lux = SUN_TOP * sky::lum3(through) * smoothstep(SUN_MOON_SWITCH, SUN_MOON_SWITCH + 0.06, e) * e.max(0.0);
+                let night = 1.0 - day_of(e);
+                let lux = sun_lux + std::f32::consts::PI * sky::lum3(fill) * 1000.0;
+                // (The night's own: its sky, the moon, the haze.)
+                let own = night * (25.0 + 1000.0 * 0.75 * smoothstep(-0.05, TWILIGHT_END, e) * 0.2) + 20.0;
+                ((lux + own) * adapt_ev(lux, e).exp2(), sky.map_or([0.0; 3], |d| d.zenith))
+            };
+            let light: Vec<f32> = (0..=25).map(|k| at(17.0 + k as f32 * 0.1).0.log2()).collect();
+            let fall = light[0] - light[25];
+            for (k, w) in light.windows(2).enumerate() {
+                let step = w[0] - w[1];
+                assert!(step > -0.12, "{climate:?}: lighter again at {:.1}", 17.0 + k as f32 * 0.1);
+                assert!(step < fall / 6.0, "{climate:?}: {step:.2} of {fall:.2} stops in the six minutes from {:.1}", 17.0 + k as f32 * 0.1);
+            }
+            let blue = at(18.4).1;
+            assert!(blue[2] > 1.6 * blue[0] && sky::lum3(blue) > 0.01, "{climate:?}: the blue hour's sky {blue:?}");
+            assert!((0.4..0.6).contains(&day_of(0.0)) && day_of(TWILIGHT_END) == 0.0);
+        }
     }
 
     /// [r36-light2] The sky's tables blend, a missing table stands in with

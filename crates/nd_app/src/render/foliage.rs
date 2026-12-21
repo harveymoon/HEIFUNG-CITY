@@ -156,7 +156,9 @@ pub(super) struct FoliageMats {
 /// a soft sheen in the sun; none at night, when the sky's faint
 /// reflection on every card read as grey speckles over the dark crowns
 /// (the street lamps light the leaves facing them).
-const LEAF_LOOK: [(f32, f32); 2] = [(0.62, 0.35), (0.92, 0.04)];
+/// [r42-look] By day (0.62, 0.35) before: a crown's solid parts (its core,
+/// its far shell) shone like glazed pottery, a white highlight on each.
+const LEAF_LOOK: [(f32, f32); 2] = [(0.86, 0.2), (0.94, 0.04)];
 
 /// [r36-trees] (fix pass) The leaves' (roughness, reflectance) at a
 /// darkness (`daylight::night_strength`, 0 day .. 1 night).

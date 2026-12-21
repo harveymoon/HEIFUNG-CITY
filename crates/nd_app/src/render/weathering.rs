@@ -20,6 +20,12 @@
 //!   and breaks the paving with patches and cracks, all scaled by the
 //!   street's land value, with dirt in the corners again from the AO.
 //!
+//! [r42-look] And by night the light of its street on a wall: lamps, shop
+//! fronts and headlights shine up a facade, strongest at its foot and gone a
+//! dozen storeys up ([`street_light`]). Real lights reach only the 40 lamps
+//! nearest the camera; this is on every building at any distance, so a wide
+//! night view shows blocks standing in lit streets, not windows in the black.
+//!
 //! How much comes from the building (age, condition, tier, land use,
 //! style: new, rich and glass stay clean, the capsule domes spotless) or
 //! the street (land value), baked when the mesh is built; the climate's
@@ -69,6 +75,21 @@ pub(super) struct WeatherParams {
     /// w: [r36-tex] the ground blend ([`ground_kind`]: 1 open ground, 2
     /// mown lawn, 0 none) of the ground's texture sets ([`GroundSets`]).
     pub surface: Vec4,
+    /// [r42-look] rgb: the street's light at the foot of a wall now (0 by
+    /// day), in the wall's own reflected brightness; a: unused.
+    pub street: Vec4,
+}
+
+/// [r42-look] (B21) The street's light at the foot of a wall at night:
+/// sodium lamps, shop fronts, headlights.
+const STREET_RGB: [f32; 3] = [0.42, 0.27, 0.155];
+
+/// [r42-look] The street's light on the walls at `daylight`: with the lamps
+/// (`street_look::lamp_night`), in 24 steps (each a write of every
+/// weathering material).
+pub(super) fn street_light(daylight: f32) -> Vec4 {
+    let k = (super::street_look::lamp_night(daylight) * 24.0).round() / 24.0;
+    Vec4::new(STREET_RGB[0] * k, STREET_RGB[1] * k, STREET_RGB[2] * k, 0.0)
 }
 
 impl WeatherParams {
@@ -86,7 +107,7 @@ impl WeatherParams {
         // Dirt before round 36 and took its edge weeds and soil.
         let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt | Surface::Pavers | Surface::Gravel | Surface::Soil | Surface::Mulch | Surface::Sand) { 1.0 } else { takes_grime(s) };
         let ground = ground_kind(s);
-        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground) }
+        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground), street: Vec4::ZERO }
     }
 
     /// [r36-tex] With the weathering setting off, no grime, damp or weeds
@@ -244,6 +265,7 @@ struct WeatherParams {
     moss: vec4<f32>,
     weeds: vec4<f32>,
     surface: vec4<f32>,
+    street: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> weather: WeatherParams;
 
@@ -566,6 +588,22 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     return out;
 }
 
+// [r42-look] The street's light on a wall at `world`, its ground at
+// `aux.y`: from below, so strongest at the foot and under what juts out,
+// fading up the facade to the glow of the whole city's streets; in pools
+// along the street, not one even wash; none on a roof.
+fn street_on_wall(world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>) -> vec3<f32> {
+    if aux.x <= 0.0 || weather.street.r <= 0.0 {
+        return vec3(0.0);
+    }
+    let h = max(world.y - aux.y, 0.0);
+    let t = normalize(vec2(-n.z, n.x) + vec2(1e-4, 0.0));
+    let along = w_noise(vec2(dot(world.xz, t) * 0.07, 2.7) + floor(world.xz / 60.0));
+    let pools = mix(0.55 + 0.9 * along, 1.0, smoothstep(4.0, 30.0, h));
+    let rise = 0.88 * exp(-h / 15.0) + 0.12 * exp(-h / 90.0);
+    return weather.street.rgb * rise * pools * smoothstep(0.75, 0.1, n.y);
+}
+
 fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>, ao: f32, eye: vec3<f32>) -> vec3<f32> {
     if aux.x == 0.0 {
         return base;
@@ -606,6 +644,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+#ifdef VERTEX_UVS_B
+        // (Under the fog, which `main_pass_post_lighting_processing` lays.)
+        let lit = pbr_input.material.base_color.rgb * pbr_input.diffuse_occlusion * street_on_wall(in.world_position.xyz, normalize(in.world_normal), in.uv_b);
+        out.color = vec4(out.color.rgb + lit, out.color.a);
+#endif
     } else {
         out.color = pbr_input.material.base_color;
     }
@@ -684,11 +727,12 @@ pub(super) fn sync_weather_materials(
     sim: Res<Sim>,
     mats: Res<Materials>,
     lighting: Res<Lighting>,
+    look: Res<super::sky::SkyLook>,
     stats: Res<super::RenderStats>,
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     std_mats: Res<Assets<StandardMaterial>>,
     mut weather_mats: ResMut<Assets<WeatherMaterial>>,
-    mut climate: Local<Option<(nd_sim::Climate, i32, bool, super::look::Quality)>>,
+    mut climate: Local<Option<(nd_sim::Climate, i32, bool, super::look::Quality, i32)>>,
 ) {
     let _t = crate::frame_stats::span("sync_weather_materials");
     // [r14-photofix] And the temperature, in 2 degree steps (the green of
@@ -698,12 +742,15 @@ pub(super) fn sync_weather_materials(
     // [r36-tex] And the weathering setting (off: the open ground still
     // wears its twin for the blend of grass, earth and rock, without the
     // grime) and the quality tier (how far out the ground samples its sets).
-    let key = (now, step, lighting.weathering, stats.graphics.tier);
+    // [r42-look] And the street's light on the walls, by the hour.
+    let street = street_light(look.daylight);
+    let key = (now, step, lighting.weathering, stats.graphics.tier, (street.x * 1000.0) as i32);
     if *climate != Some(key) {
         *climate = Some(key);
         for (&s, h) in Surface::ALL.iter().zip(&mats.weather) {
             if let Some(mut m) = h.as_ref().and_then(|h| weather_mats.get_mut(h)) {
                 m.extension.params = WeatherParams::of_at(now, s, step as f32 * 2.0).with_grime(lighting.weathering);
+                m.extension.params.street = street;
                 m.extension.ground.near.x = ground_near(stats.graphics.tier);
             }
         }
@@ -814,7 +861,8 @@ mod tests {
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
     let g = ground_blend(b, p.xyz, vec3(0.0, 1.0, 0.0), 2.0, vec3(0.0));
-    return vec4(b * g.albedo * GROUND_GAIN + g.bend, g.rough);
+    let s = street_on_wall(p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0));
+    return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough);
 }}",
             format!("{}{WEATHER_FN_SRC}", ground_consts()).replace("#{MATERIAL_BIND_GROUP}", "2")
         );
@@ -891,6 +939,17 @@ mod tests {
         let (a, b) = (pack_edge(0.0, 2.6), pack_edge(2.6, 2.6));
         let (mid, _) = unpack_edge((a + b) * 0.5);
         assert!((mid - 1.3).abs() < 1e-3);
+    }
+
+    /// [r42-look] (B21) The street lights the walls by night and not by day,
+    /// warm, coming on with the lamps.
+    #[test]
+    fn the_street_lights_the_walls_at_night() {
+        assert_eq!(street_light(1.0), Vec4::ZERO);
+        let (dusk, night) = (street_light(0.4), street_light(0.0));
+        assert!(dusk.x > 0.0 && dusk.x < night.x);
+        assert!(night.x > night.y && night.y > night.z && night.x > 0.2);
+        assert!(WEATHER_MAIN_SRC.contains("street_on_wall("));
     }
 
     /// Ground surfaces take their wear from the channel; walls by their

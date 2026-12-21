@@ -1001,7 +1001,9 @@ fn sync_fog_volume(
     }
     let day = look.daylight;
     let night = 1.0 - day;
-    let density = 0.0005 * day + 0.0011 * night;
+    // [r42-look] (Was 0.0011 at night: over a wide view a gray veil on the
+    // lights.)
+    let density = 0.0005 * day + 0.0007 * night;
     // A touch of the light-pollution band's tint in the fog itself at night.
     let g = look.glow;
     let lum = (g[0] + g[1] + g[2]).max(1e-4) / 3.0;

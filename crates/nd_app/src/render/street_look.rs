@@ -318,8 +318,9 @@ const POOL_PATCH: f32 = 300.0;
 /// The falloff from the middle out: (radius share, brightness).
 const POOL_RINGS: [(f32, f32); 3] = [(0.3, 0.55), (0.62, 0.18), (1.0, 0.0)];
 const POOL_SIDES: usize = 10;
-/// Pool brightness at full night, against the lamp's tint.
-const POOL_STRENGTH: f32 = 0.2;
+/// Pool brightness at full night, against the lamp's tint. [r42-look] (B21)
+/// Was 0.2: from the city view the streets were dim dots, not lit lines.
+const POOL_STRENGTH: f32 = 0.42;
 /// [r19-polish] (W1) How far under a lamp's head its pool looks for the
 /// surface it stands on (a park or footpath lamp is 4 m tall), and the most
 /// a pool's ring may rise or fall from it before it folds in.

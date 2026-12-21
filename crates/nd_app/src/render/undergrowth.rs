@@ -38,7 +38,7 @@ pub(super) struct Floor {
 
 impl Floor {
     /// `near`: the trees of the tiles round it.
-    pub(super) fn new<'a>(lo: SVec2, size: f32, spots: &[TreeSpot], near: impl Iterator<Item = &'a TreeSpot>) -> Self {
+    pub(super) fn new<'a>(lo: SVec2, size: f32, spots: &'a [TreeSpot], near: impl Iterator<Item = &'a TreeSpot>) -> Self {
         let m = nd_procgen::terrain::undergrowth::REACH;
         let over = |p: SVec2| p.x > lo.x - m && p.y > lo.y - m && p.x < lo.x + size + m && p.y < lo.y + size + m;
         Floor { lo, size, spots: spots.to_vec(), woods: Woods::new(spots.iter().chain(near.filter(|s| over(s.p)))), laid: None, litter: None, patches: Vec::new() }
