@@ -755,7 +755,9 @@ fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCel
         leafy_core(g, rings, col, cell, crown, light);
         // [r42-look] Broken up as leaves are: every corner its own shade and
         // its normal knocked off the ellipsoid's, or a far crown is a smooth
-        // green balloon.
+        // green balloon. (Less on a flat crown, a banyan's: knocked as far, a
+        // normal there turned against its face.)
+        let far = 0.55 * (crown.2 / crown.1.max(0.01)).min(1.0);
         let m = g.part(Leaves);
         for i in from..m.positions.len() {
             let q = m.positions[i].map(|x| (x * 16.0).round() as i64 as u64);
@@ -764,7 +766,7 @@ fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCel
             for c in &mut m.colors[i][..3] {
                 *c *= k;
             }
-            let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * 0.9;
+            let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * far;
             m.normals[i] = (Vec3::from(m.normals[i]) + knock).normalize_or(Vec3::Y).to_array();
         }
         for uv in &mut g.part(Leaves).uvs[from..] {
@@ -1933,9 +1935,10 @@ mod tests {
 
     /// [r42-look] A crown has depth: its leaves at the core and on the
     /// underside are under 0.6 x as light as those on its sunny top, within
-    /// one card too, and the crown as a whole keeps the lightness the far
-    /// woods were matched at (its area's mean within a sixth of 0.86, what
-    /// the one shade a card gave).
+    /// one card too, and the crown as a whole keeps the lightness the woods
+    /// were matched at. (The mean here counts the leaves inside, which no view
+    /// shows: with it at 0.66 a wood seen from the air is as light as with one
+    /// shade a card, 0.151 against 0.149, its darks 39 % darker.)
     #[test]
     fn crowns_are_dark_inside_and_under() {
         use Species::*;
@@ -1955,7 +1958,7 @@ mod tests {
             let inside = if sp == Conifer { mean(&|y, r| y < 0.3 && r < 0.2) } else { mean(&|y, r| y < 0.3 && r < 0.5) };
             assert!(inside < 0.6 * top, "{sp:?}: inside and under {inside:.2}, top {top:.2}");
             let all = mean(&|_, _| true);
-            assert!((0.68..1.0).contains(&all), "{sp:?}: mean {all:.2}");
+            assert!((0.58..0.95).contains(&all), "{sp:?}: mean {all:.2}");
             let within = m.indices.chunks_exact(3).any(|t| (m.colors[t[0] as usize][1] - m.colors[t[2] as usize][1]).abs() > 0.15);
             assert!(within, "{sp:?}: a card has one shade");
         }

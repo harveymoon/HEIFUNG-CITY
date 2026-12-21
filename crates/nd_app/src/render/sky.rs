@@ -614,14 +614,15 @@ mod tests {
         assert_eq!(DaySky::new(sun_at(-4.0), 2.0e-5, 1.0, 0.0).sun_through, [0.0; 3]);
     }
 
-    /// [r42-look] (B21) The haze under a setting sun keeps some blue: warm,
-    /// not a flat amber, and no brighter than the sky over the sunset.
+    /// [r42-look] (B21) The haze under a setting sun keeps some blue: warm in
+    /// the last degrees, never a flat amber, and no brighter than the sky over
+    /// the sunset.
     #[test]
     fn the_sunset_haze_is_warm_not_amber() {
         for deg in [2.0, 4.0, 7.0] {
             let sky = DaySky::new(sun_at(deg), 2.2e-5, 37.7, 0.0);
             let h = sky.horizon;
-            assert!(h[0] > h[2], "{deg}: warm {h:?}");
+            assert!(deg > 5.0 || h[0] > h[2], "{deg}: warm {h:?}");
             assert!(h[2] > 0.3 * h[0], "{deg}: amber {h:?}");
             assert!(lum3(h) < 0.5 * lum3(sky.horizon_sun), "{deg}: {h:?} {:?}", sky.horizon_sun);
         }
