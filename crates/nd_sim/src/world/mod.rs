@@ -996,9 +996,10 @@ pub struct World {
     /// The ground as built, for drawing and for setting things on it.
     #[serde(skip)]
     pub ground: crate::versioned::Versioned<Ground>,
-    /// Metres of bridge already paid for.
+    /// [r42-bridges] The bridges over water: the kind picked for each way
+    /// (saved), and every bridge as it stands (`crate::bridges`).
     #[serde(default)]
-    pub bridge_metres: f32,
+    pub bridges: crate::bridges::Bridges,
     /// Pavement delivery robots and the day's home-delivery counts.
     #[serde(default)]
     pub bots: crate::bots::Bots,
@@ -1408,7 +1409,7 @@ impl World {
             road_inner: Vec::new(),
             relief: false,
             ground: Default::default(),
-            bridge_metres: 0.0,
+            bridges: Default::default(),
             bots: Default::default(),
             driving: Driving::default(),
             journeys: Default::default(),

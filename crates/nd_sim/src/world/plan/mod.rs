@@ -27,6 +27,14 @@ pub struct ProjectCheck {
     /// [r1-roads] A planned road crossing a way at a height that is
     /// neither a junction nor clear of it (`World::crossing_refusal`).
     pub crossing_refusal: Option<String>,
+    /// [r42-bridges] What the water refuses, in words, and where: a way that
+    /// ends over it, a tunnel that breaks out of it, a bridge not picked or
+    /// that does not fit, a way joined to a landmark bridge mid-water.
+    pub water_refusal: Option<(String, Vec2)>,
+    /// [r42-bridges] What its road works cost: charged when it is built.
+    pub cost: crate::bridges::WorksCost,
+    /// The treasury cannot pay for them, in words.
+    pub cost_refusal: Option<String>,
     /// What implementing would say, word for word, if it refuses: the
     /// structures taken first, then the columns. `try_implement` refuses
     /// exactly when this is set, so a plan shown clear always implements.

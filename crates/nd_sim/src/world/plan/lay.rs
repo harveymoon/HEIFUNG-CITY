@@ -43,6 +43,8 @@ pub struct LaidWay {
 pub struct LaidPreview {
     pub roads: RoadNetwork,
     pub ways: Vec<LaidWay>,
+    /// [r42-bridges] Its bridges over water (`World::find_spans`).
+    pub spans: Vec<crate::bridges::BridgeSpan>,
 }
 
 impl LaidPreview {
@@ -240,7 +242,7 @@ impl World {
         for r in ways.iter_mut().filter_map(|w| w.raised.as_mut()) {
             r.3 = deck.unwrap_or(r.3);
         }
-        LaidPreview { roads, ways }
+        LaidPreview { roads, ways, spans: Vec::new() }
     }
 
     /// [r30-roads] Road `id` of the master plan drawn again now: previewed

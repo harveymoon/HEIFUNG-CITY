@@ -1,66 +1,262 @@
-//! Bridges: what new decks cost, and what passes under them.
+//! Bridges: which one a way over the water gets, what road works cost, what
+//! the water refuses (a way ending over it, a tunnel breaking out of it),
+//! and what passes under the decks. The kinds, their spans and their prices
+//! are in `crate::bridges`.
 
 use super::*;
+use crate::bridges::{self, BridgeKind, BridgeSpan, Crossing, WorksCost, BRIDGE_DECK_DEPTH};
+use crate::roads::{NodeId, WaySpec, TUNNEL_LEVEL, VIADUCT_LEVEL};
 
-/// [sc-cross] Depth of a road bridge's deck under its road surface (m), as
-/// drawn (`nd_procgen::terrain::works` `BRIDGE_DECK.thick`).
-pub const BRIDGE_DECK_DEPTH: f32 = 1.4;
+/// Meters between the samples a way's cost is added up over.
+const COST_STEP: f32 = 6.0;
+/// A sample of a way this near a way it replaces, at about its level, is
+/// built already.
+const SAME_WAY: f32 = 2.0;
+/// Room a road tunnel's tube takes over its road, meters.
+const TUBE: f32 = 5.5;
+
+/// A way to be built or built: its line, a level per point, what it is.
+pub(in crate::world) type WayLine = (Vec<Vec2>, Vec<f32>, WaySpec);
 
 impl World {
-    /// Pay for bridge deck laid since the last rebuild.
-    pub(in crate::world) fn charge_bridges(&mut self) {
-        let metres = self.bridge_metres_now();
-        let new = metres - self.bridge_metres;
-        if new > 1.0 {
-            self.economy.debit_item(Flow::Construction, new * BRIDGE_COST_PER_M, Item::Named("bridges".into()));
+    /// The kind of bridge picked for way `way` of the plan.
+    pub fn way_bridge(&self, way: GestureId) -> Option<BridgeKind> {
+        self.bridges.chosen.get(&way.0).copied()
+    }
+
+    /// Pick the bridge way `way` crosses the water on. A bridge that stands
+    /// keeps its kind: that stretch is bulldozed and drawn again to change it.
+    pub fn set_way_bridge(&mut self, way: GestureId, kind: BridgeKind) -> Result<(), String> {
+        if !matches!(self.gesture(way), Some(Gesture::Road { .. })) {
+            return Err(format!("{} is no road, railway or path", way.0));
         }
-        self.bridge_metres = metres;
-    }
-
-    /// Metres of bridge deck on the map now. Only deck on the map is paid
-    /// for: the ways run on elsewhere at elsewhere's expense. [r24-tiles]
-    /// The map is the city's land: the start map and the tiles bought (deck
-    /// on a bought tile was free).
-    pub(in crate::world) fn bridge_metres_now(&self) -> f32 {
-        let land = &self.landscape;
-        self.roads.alive_segments().filter(|(_, s)| s.bridge).map(|(id, _)| {
-            let (a, b) = self.roads.segment_points(id);
-            let inside = (0..8).filter(|k| land.owns(a.lerp(b, (*k as f32 + 0.5) / 8.0))).count();
-            a.distance(b) * inside as f32 / 8.0
-        }).sum()
-    }
-
-    /// [r24-tiles] Land was just bought (`buy_tile`, the landscape already
-    /// grown; `before` is [`bridge_metres_now`](Self::bridge_metres_now) as
-    /// it was): deck already standing on it (a way to elsewhere crossing
-    /// its water) came with the land and is not charged as new work.
-    pub(in crate::world) fn bridges_came_with_land(&mut self, before: f32) {
-        let now = self.bridge_metres_now();
-        if now > before {
-            self.bridge_metres += now - before;
-        }
-    }
-
-    /// Metres of bridge a road along `points` would need, and the cost.
-    pub fn bridge_cost(&self, points: &[Vec2]) -> (f32, f32) {
-        let mut wet = 0.0;
-        for w in points.windows(2) {
-            let len = w[0].distance(w[1]);
-            let steps = (len / 4.0).ceil().max(1.0) as usize;
-            for k in 0..steps {
-                if self.landscape.is_water(w[0].lerp(w[1], (k as f32 + 0.5) / steps as f32)) {
-                    wet += len / steps as f32;
-                }
+        if let Some(b) = self.bridges.spans.iter().filter(|b| b.way == Some(way.0)).max_by(|a, b| a.len().total_cmp(&b.len())) {
+            if b.kind != kind {
+                return Err(format!("{} stands there already: bulldoze it and draw the way again for another kind", b.kind.noun()));
             }
         }
-        let m = if wet > 0.0 { wet + ABUTMENT * 2.0 } else { 0.0 };
-        (m, m * BRIDGE_COST_PER_M)
+        self.bridges.chosen.insert(way.0, kind);
+        self.plan_changed();
+        Ok(())
     }
+
+    /// Add a road laid out by `plan_road` to the project, with its bridge.
+    pub fn add_planned_road(&mut self, road: PlannedRoad) -> GestureId {
+        let id = self.add_gesture(road.gesture);
+        if let Some(kind) = road.bridge.filter(|_| !road.crossings.is_empty()) {
+            self.bridges.chosen.insert(id.0, kind);
+        }
+        id
+    }
+
+    /// Where way `way` of the plan crosses water once it is laid.
+    pub fn way_crossings(&self, way: GestureId) -> Vec<Crossing> {
+        let Some(g) = self.gesture(way) else { return Vec::new() };
+        let Gesture::Road { lanes_fwd, lanes_bwd, kind, car_only, .. } = &g else { return Vec::new() };
+        let mut laid = self.lay_preview(Some(way), &g.road_polyline(), &g.road_levels(), WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, *car_only));
+        self.find_spans(&mut laid, way, self.way_bridge(way));
+        laid.spans.iter().map(|s| s.crossing).collect()
+    }
+
+    /// Find the bridges of a way just laid for a preview (`LaidPreview::spans`).
+    pub(in crate::world) fn find_spans(&self, laid: &mut LaidPreview, way: GestureId, kind: Option<BridgeKind>) {
+        laid.spans.clear();
+        if self.landscape.is_flat() {
+            return;
+        }
+        let pieces: Vec<SegmentId> = laid.ways.iter().flat_map(|w| w.pieces.iter().copied()).collect();
+        for &p in &pieces {
+            Self::mark_bridge(&self.landscape, &mut laid.roads, p);
+        }
+        let chosen: BTreeMap<u64, BridgeKind> = kind.map(|k| (way.0, k)).into_iter().collect();
+        let roads = &laid.roads;
+        if pieces.iter().any(|&p| roads.try_segment(p).is_some_and(|s| s.alive && s.bridge && !s.viaduct)) {
+            laid.spans = bridges::spans_of(&self.landscape, roads, &chosen, |w| w == Some(way.0), |n| self.planned_bank(roads, n));
+        }
+    }
+
+    /// Height of the deck where a planned bridge reaches the bank at `n`.
+    pub(in crate::world) fn planned_bank(&self, roads: &RoadNetwork, n: NodeId) -> f32 {
+        let n = roads.node(n);
+        (self.landscape.height(n.pos).max(crate::landscape::BANK_HEIGHT) + n.level).max(bridges::bank_deck())
+    }
+
+    // ── what the water refuses ──────────────────────────────────────────────
+
+    /// A place out over the water where nothing but a way could stand: not
+    /// on a dock's or a pleasure pier's deck, and on the city's land (past
+    /// its edge a way runs on to elsewhere).
+    fn open_water(&self, p: Vec2) -> bool {
+        let edge = self.landscape.land_half();
+        self.landscape.is_water(p)
+            && p.x.abs() < edge
+            && p.y.abs() < edge
+            && !self.ports.ports.values().any(|d| crate::geom::project_on_segment(p, d.pier[0], d.pier[1]).1.distance(p) < d.kind.pier().1 * 0.5 + 2.0)
+            && !self.attractions.piers.values().any(|d| d.spans().iter().any(|(a, b, hw)| crate::geom::project_on_segment(p, *a, *b).1.distance(p) < hw + 2.0))
+    }
+
+    /// Why a way must not end where one of `nodes` of `roads` does: over
+    /// the water, joined to nothing. One that ended there before stays.
+    pub(in crate::world) fn water_end_refusal(&self, roads: &RoadNetwork, nodes: impl Iterator<Item = NodeId>) -> Option<(String, Vec2)> {
+        if self.landscape.is_flat() {
+            return None;
+        }
+        let ends = |r: &RoadNetwork, n: NodeId| r.node(n).segments.iter().filter(|&&s| r.try_segment(s).is_some_and(|s| s.alive)).count() == 1;
+        for n in nodes {
+            let at = roads.node(n).pos;
+            if !ends(roads, n) || !self.open_water(at) || self.roads.node_near(at, 1.0).is_some_and(|o| ends(&self.roads, o)) {
+                continue;
+            }
+            let what = roads.node(n).segments.iter().find_map(|&s| roads.try_segment(s).filter(|s| s.alive)).map_or("a road", |s| match s.kind {
+                RoadKind::Rail => "a railway",
+                RoadKind::Path => "a path",
+                RoadKind::Street => "a road",
+            });
+            return Some((format!("{what} cannot end over the water: the end at ({:.0}, {:.0}) would hang there; bring it to land or join it to another way", at.x, at.y), at));
+        }
+        None
+    }
+
+    /// Why a tunnel of one of the ways `ours` takes cannot be built: a piece
+    /// of it crosses water without being deep enough for a tunnel there (it
+    /// came up as a bridge in the open water).
+    pub(in crate::world) fn tunnel_refusal(&self, roads: &RoadNetwork, ours: impl Fn(Option<u64>) -> bool) -> Option<(String, Vec2)> {
+        for (_, s) in roads.alive_segments().filter(|(_, s)| s.bridge && !s.viaduct && ours(s.way)) {
+            let (a, b) = (roads.node(s.a), roads.node(s.b));
+            if a.level.min(b.level) >= -0.5 {
+                continue;
+            }
+            let up = if a.level >= b.level { a } else { b };
+            let depth = if up.level < -0.05 { format!("only {:.1} m down", -up.level) } else { "up at the ground".to_string() };
+            let why = format!(
+                "the tunnel is {depth} at ({:.0}, {:.0}), beside the water: it would break out of the water there. Keep it {:.0} m down or more until it is ashore ({:.0} m does), then climb on the land",
+                up.pos.x, up.pos.y, -TUNNEL_LEVEL, -crate::roads::TUNNEL_DEPTH
+            );
+            return Some((why, up.pos));
+        }
+        None
+    }
+
+    /// Where a tunnel along `points` lies so shallow that its tube would
+    /// stand clear of the bed, in the water ships sail in.
+    pub(in crate::world) fn tube_warning(&self, points: &[Vec2], levels: &[f32]) -> Option<String> {
+        let land = &self.landscape;
+        if land.is_flat() {
+            return None;
+        }
+        let mut worst: Option<(f32, Vec2)> = None;
+        for_samples(points, levels, |p, level, _| {
+            if level <= TUNNEL_LEVEL && land.is_water(p) {
+                let over = crate::landscape::BANK_HEIGHT + level + TUBE - land.height(p);
+                if over > 1.0 && worst.is_none_or(|w| over > w.0) {
+                    worst = Some((over, p));
+                }
+            }
+        });
+        worst.map(|(over, p)| format!("the tunnel's tube would stand {over:.0} m clear of the bed at ({:.0}, {:.0}): lay it {over:.0} m lower there", p.x, p.y))
+    }
+
+    /// Why the bridges of a planned way cannot be built: none is picked, or
+    /// the one picked cannot carry it. `spans`: the way's, as laid.
+    pub(in crate::world) fn bridge_refusal(&self, spans: &[&BridgeSpan], picked: Option<BridgeKind>) -> Option<(String, Vec2)> {
+        let longest = spans.iter().max_by(|a, b| a.len().total_cmp(&b.len()))?;
+        let c = &longest.crossing;
+        let place = format!("{:.0} m of water at ({:.0}, {:.0})", c.len, c.middle.x, c.middle.y);
+        let Some(kind) = picked else {
+            let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
+            let offers: Vec<String> = bridges::offers_over(&crossings).iter().filter(|o| o.unfit.is_none()).map(|o| format!("{} {}", o.kind.label(), crate::fmt::dollars(o.price.into()))).collect();
+            return Some((format!("it crosses {place}: pick its bridge first ({}), or go under in a tunnel", offers.join("; ")), c.middle));
+        };
+        let why = c.layout(kind).err()?;
+        Some((format!("{} does not fit the {place}: {why}", kind.noun()), c.middle))
+    }
+
+    /// Why works that leave the bridges as `spans` spoil a standing landmark
+    /// bridge: a way now joins it over the water. `ours`: the ways the works
+    /// change themselves.
+    pub(in crate::world) fn spoiled_bridge(&self, spans: &[BridgeSpan], ours: impl Fn(Option<u64>) -> bool) -> Option<(String, Vec2)> {
+        self.bridges.spans.iter().filter(|b| !b.kind.simple() && !ours(b.way)).find_map(|b| {
+            let at = b.crossing.middle;
+            let now = spans.iter().filter(|s| s.way == b.way).min_by(|x, y| x.crossing.middle.distance(at).total_cmp(&y.crossing.middle.distance(at)))?;
+            (now.kind != b.kind).then(|| (format!("nothing can join {} over the water at ({:.0}, {:.0}): its frame carries that deck alone; join it on the bank", b.kind.noun(), at.x, at.y), at))
+        })
+    }
+
+    // ── what it costs ───────────────────────────────────────────────────────
+
+    /// What one way costs to build along its line, its bridges over water
+    /// apart: by the meter on the ground, in a tunnel or on a deck, and by
+    /// what it digs out and fills in. Where one of `old` already runs (the
+    /// ways it replaces), only what it costs more than that.
+    fn way_cost(&self, (points, levels, spec): &WayLine, old: &[WayLine]) -> WorksCost {
+        let land = &self.landscape;
+        let mut out = WorksCost::default();
+        // Earthworks leg by leg: half the worst cut or fill of each.
+        let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
+        let ground = |p: Vec2| land.height(p).max(crate::landscape::BANK_HEIGHT);
+        let earth: Vec<f32> = points
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| if land.is_flat() || lv(i) != 0.0 || lv(i + 1) != 0.0 { 0.0 } else { self.leg_earthwork(w[0], w[1], ground(w[0]), ground(w[1]), *spec).abs() * 0.5 })
+            .collect();
+        for_samples(points, levels, |p, level, (leg, len)| {
+            let wet = land.is_water(p);
+            if wet && level > TUNNEL_LEVEL {
+                return;
+            }
+            let was = old
+                .iter()
+                .filter(|(pts, lv, _)| near_line(pts, lv, p).is_some_and(|(d, l)| d < SAME_WAY && (l - level).abs() < SAME_WAY))
+                .map(|(_, _, s)| rate(*s, level, wet, earth[leg]).1)
+                .fold(0.0, f32::max);
+            let (part, price) = rate(*spec, level, wet, earth[leg]);
+            let price = (price - was).max(0.0) * len;
+            match part {
+                Part::Surface => out.surface += price,
+                Part::Viaduct => out.viaducts += price,
+                Part::Tunnel => out.tunnels += price,
+            }
+        });
+        out
+    }
+
+    /// What a way's bridges cost: a stretch where the same bridge stands
+    /// already is paid for.
+    fn spans_cost(&self, spans: &[&BridgeSpan]) -> f32 {
+        spans
+            .iter()
+            .map(|s| {
+                let n = (s.len() / COST_STEP).ceil().max(1.0) as usize;
+                let stands = |p: Vec2| {
+                    self.bridges.spans.iter().any(|b| b.kind == s.kind && b.crossing.hw > s.crossing.hw - 0.1 && b.crossing.way == s.crossing.way && crate::geom::distance_to_polyline(p, &b.line) < SAME_WAY)
+                };
+                let new = (0..n).filter(|k| !stands(s.point((*k as f32 + 0.5) / n as f32 * s.len()).0)).count();
+                s.crossing.price(s.kind, &s.layout) * new as f32 / n as f32
+            })
+            .sum()
+    }
+
+    /// What a way laid along `line` costs to build with its bridges
+    /// (`spans`), beside the ways it takes the place of.
+    pub(in crate::world) fn road_works_cost(&self, line: &WayLine, spans: &[&BridgeSpan], old: &[WayLine]) -> WorksCost {
+        let mut out = self.way_cost(line, old);
+        out.bridges = self.spans_cost(spans);
+        out
+    }
+
+    /// Pay for road works out of the treasury, each part under its name.
+    pub(in crate::world) fn pay_road_works(&mut self, cost: &WorksCost) {
+        for (part, amount) in cost.parts() {
+            self.economy.debit_item(Flow::Construction, amount, Item::Named(part.into()));
+        }
+    }
+
+    // ── what passes under ───────────────────────────────────────────────────
+
     /// [sc-cross] The first road bridge over the water that a vessel
-    /// standing `air_draft` metres over the waterline cannot pass under on
-    /// `path`: the bridge's segment and the room under its deck there (the
-    /// deck's top less its `BRIDGE_DECK_DEPTH`). None when it clears them
-    /// all (or there are none).
+    /// standing `air_draft` meters over the waterline cannot pass under on
+    /// `path`: the bridge's segment and the room under its deck there. None
+    /// when it clears them all (or there are none).
     pub fn low_bridge_on(&self, path: &[Vec2], air_draft: f32) -> Option<(SegmentId, f32)> {
         if path.len() < 2 {
             return None;
@@ -72,7 +268,7 @@ impl World {
                 continue;
             }
             // The deck is its width across: the path's crossing of either
-            // edge or the centre line counts.
+            // edge or the centerline counts.
             let side = (b - a).perp().normalize_or_zero() * s.half_width();
             for w in path.windows(2) {
                 for off in [Vec2::ZERO, side, -side] {
@@ -80,7 +276,7 @@ impl World {
                     if !self.landscape.is_water(w[0].lerp(w[1], 0.5)) && !self.landscape.is_water(a.lerp(b, t)) {
                         continue;
                     }
-                    let room = self.road_height(id, t) - BRIDGE_DECK_DEPTH - WATER_LEVEL;
+                    let room = self.road_height(id, t) - self.deck_depth(id, a.lerp(b, t)) - WATER_LEVEL;
                     if room < air_draft {
                         return Some((id, room));
                     }
@@ -89,4 +285,58 @@ impl World {
         }
         None
     }
+
+    /// How deep the deck of the bridge piece `id` is under its road at `p`.
+    fn deck_depth(&self, id: SegmentId, p: Vec2) -> f32 {
+        let span = self.bridges.spans.iter().find(|b| b.pieces.iter().any(|q| q.0 == id));
+        span.map_or(BRIDGE_DECK_DEPTH, |b| b.depth_at(crate::plan::arc_of(&b.line, p)))
+    }
+}
+
+/// Where on a way a sample's price goes.
+enum Part {
+    Surface,
+    Viaduct,
+    Tunnel,
+}
+
+/// The price of a meter of way of `spec` at `level` (not on a bridge over
+/// water), `earth` meters of ground dug or filled under it at grade.
+fn rate(spec: WaySpec, level: f32, wet: bool, earth: f32) -> (Part, f32) {
+    let w = spec.widths();
+    if level <= TUNNEL_LEVEL {
+        (Part::Tunnel, bridges::tunnel_price(spec, -level, wet))
+    } else if level >= VIADUCT_LEVEL {
+        (Part::Viaduct, w.deck * 2.0 * bridges::VIADUCT_COST * (1.0 + level / 20.0))
+    } else {
+        let deep = earth.max(level.abs());
+        (Part::Surface, bridges::surface_price(spec) + deep * (w.carriageway * 2.0 + deep * 1.5) * bridges::EARTH_COST)
+    }
+}
+
+/// `f` at the middle of every `COST_STEP` or so of a line: the place, the
+/// level there, and the leg it is on with the meters it stands for.
+fn for_samples(points: &[Vec2], levels: &[f32], mut f: impl FnMut(Vec2, f32, (usize, f32))) {
+    let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
+    for (i, w) in points.windows(2).enumerate() {
+        let len = w[0].distance(w[1]);
+        let n = (len / COST_STEP).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let t = (k as f32 + 0.5) / n as f32;
+            f(w[0].lerp(w[1], t), lv(i) + (lv(i + 1) - lv(i)) * t, (i, len / n as f32));
+        }
+    }
+}
+
+/// The point of a line nearest `p`: how far it is, and the line's level there.
+fn near_line(points: &[Vec2], levels: &[f32], p: Vec2) -> Option<(f32, f32)> {
+    let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
+    points
+        .windows(2)
+        .enumerate()
+        .map(|(i, w)| {
+            let (t, q) = crate::geom::project_on_segment(p, w[0], w[1]);
+            (q.distance(p), lv(i) + (lv(i + 1) - lv(i)) * t)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
 }

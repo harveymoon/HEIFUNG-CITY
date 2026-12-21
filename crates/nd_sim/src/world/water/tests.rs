@@ -24,7 +24,6 @@ fn worlds_from_the_same_landscape_are_the_same() {
 fn no_lots_on_water_and_bridges_where_roads_cross_it() {
     let mut w = valley(3);
     let (p, flow, n, width) = river_spot(&w);
-    let treasury = w.economy.treasury;
     // A road across the river, and a zone straddling it.
     let a = p + n * 160.0;
     let b = p - n * 160.0;
@@ -35,9 +34,6 @@ fn no_lots_on_water_and_bridges_where_roads_cross_it() {
     assert!(b0.distance(b1) >= width && b0.distance(b1) < width + 30.0, "the span is the river plus abutments: {}", b0.distance(b1));
     assert!(w.road_height(bridges[0], 0.5) >= WATER_LEVEL + BRIDGE_CLEARANCE - 0.01, "the deck clears the water");
     assert!(w.surface_height(p) > 5.0, "a car on the bridge is on the deck");
-    assert!(w.economy.treasury < treasury - width * BRIDGE_COST_PER_M * 0.9, "the bridge was paid for");
-    let (m, cost) = w.bridge_cost(&[a, b]);
-    assert!(m >= width && cost > 0.0);
     // Gentle grades: no street segment steeper than its limit.
     for (id, s) in w.roads.alive_segments().filter(|(_, s)| s.is_street()) {
         let (pa, pb) = w.roads.segment_points(id);
@@ -737,30 +733,6 @@ fn a_lorry_drives_the_ports_truck_road_before_the_carrier_loads_it() {
     assert_eq!(w.parked_fleet(id), w.containers.depots[&id].parks.iter().flatten().count());
 }
 
-/// [r19-compat] The roads a load lays again (`relay_roads_after_load`) cost
-/// nothing: a save whose deck comes out longer than it paid for (older
-/// laying rules) loaded $2,700-3,200 poorer on every load before. A rebuild
-/// the player makes still pays for new deck.
-#[test]
-fn relaying_roads_on_load_does_not_charge_for_bridges() {
-    let mut w = valley(3);
-    let (p, _, n, width) = river_spot(&w);
-    w.add_road(&[p + n * 160.0, p - n * 160.0], 1, 1);
-    let deck = w.bridge_metres_now();
-    assert!(deck >= width, "a bridge over the river: {deck} m");
-    assert!((w.bridge_metres - deck).abs() < 0.01, "the deck built is the deck paid for");
-    // A save that paid for less deck than today's rules lay.
-    w.bridge_metres = deck - 50.0;
-    let treasury = w.economy.treasury;
-    w.rebuild_on_load();
-    assert_eq!(w.economy.treasury, treasury, "the load's relay charged the treasury");
-    assert!((w.bridge_metres - deck).abs() < 0.01, "the relaid deck counts as paid: {} vs {deck}", w.bridge_metres);
-    // The player's own rebuild still pays for deck not yet paid for.
-    w.bridge_metres = deck - 50.0;
-    w.rebuild_from_master();
-    assert!(w.economy.treasury < treasury - 50.0 * BRIDGE_COST_PER_M * 0.9, "new deck is paid for");
-}
-
 /// [sc-cross] A vessel's way under a road bridge is checked against its
 /// air draft: a sailing yacht's mast does not fit under the 5.6 m a 7 m
 /// deck leaves, a runabout does, and a way that does not pass under the
@@ -774,7 +746,7 @@ fn low_bridges_stop_tall_vessels_only() {
     let under = [p - flow * 60.0, p + flow * 60.0];
     assert!(under.iter().all(|q| w.landscape.is_water(*q)), "the test way is on the river");
     let (_, room) = w.low_bridge_on(&under, BoatKind::Sailboat.air_draft()).expect("the yacht's mast hits the deck");
-    assert!((room - (BRIDGE_CLEARANCE - super::bridges::BRIDGE_DECK_DEPTH)).abs() < 0.3, "room under the deck {room}");
+    assert!((room - (BRIDGE_CLEARANCE - crate::bridges::BRIDGE_DECK_DEPTH)).abs() < 0.3, "room under the deck {room}");
     assert!(w.low_bridge_on(&under, BoatKind::Runabout.air_draft()).is_none(), "a runabout passes under");
     assert!(w.low_bridge_on(&under, crate::ports::ShipKind::Freighter.air_draft()).is_some(), "so does a freighter's mast not");
     let beside = [p + flow * 30.0, p + flow * 90.0];

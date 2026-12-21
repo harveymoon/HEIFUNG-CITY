@@ -327,9 +327,8 @@ impl World {
             return false;
         }
 
-        // Road heights and the ground they are graded into; new bridges are paid for.
+        // Road heights and the ground they are graded into.
         let job = crate::prof!("rb.heights", self.rebuild_road_heights());
-        self.charge_bridges();
         // [r2-traffic] Parked cars keep their slots under the new ids
         // before anyone stranded by the rebuild looks for a free one.
         if roads_changed {
@@ -590,7 +589,7 @@ impl World {
         if crate::prof!("rr_same_layout", same_layout(&self.roads, &roads)) {
             return false;
         }
-        crate::prof!("rr_rebuild_on_load", self.rebuild_on_load());
+        crate::prof!("rr_rebuild_on_load", self.rebuild_from_master());
         // The player's crossing upgrades (footbridges, buttons) are kept by
         // the crossing's middle: one whose crossing moved with the street's
         // nodes (a stub's crosswalk is set back from the junction now) goes
@@ -599,23 +598,6 @@ impl World {
             self.build_walk_graph();
         }
         true
-    }
-
-    /// [r19-compat] The rebuild a load makes (`relay_roads_after_load`):
-    /// the player's roads laid again by today's rules, at no cost. The
-    /// save's bridges were paid for when they were built; deck the relay
-    /// lays a little longer (an abutment moved, a piece split differently)
-    /// is not new work, and was charged before (Harvey's day-9 and day-16
-    /// saves of city 1a18056a832 lost $3,173 on every load, his day-75
-    /// city $2,727). The deck as laid now is the deck paid for.
-    pub(in crate::world) fn rebuild_on_load(&mut self) {
-        self.bridge_metres = f32::INFINITY;
-        self.rebuild_from_master();
-        // `charge_bridges` sets it to the deck laid; a rebuild that left
-        // before it (nothing to lay) must not leave it unbounded.
-        if !self.bridge_metres.is_finite() {
-            self.bridge_metres = self.bridge_metres_now();
-        }
     }
 
     /// [r4-crossings] Crossing rules that match no crossing now

@@ -150,14 +150,8 @@ impl World {
                 pts.pop();
             }
         }
-        // The walkway is part of the wall: what the path's works would
-        // charge is in the wall's price already.
-        let treasury = self.economy.treasury;
+        // The walkway is part of the wall and in its price.
         let id = self.add_path(&pts);
-        let bridge = treasury - self.economy.treasury;
-        if bridge > 0.0 {
-            self.economy.credit_item(Flow::Construction, bridge, Item::Named("bridges".into()));
-        }
         if self.master.gestures.contains_key(&id) {
             wall.path = Some(id);
         }

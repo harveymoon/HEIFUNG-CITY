@@ -159,6 +159,7 @@ pub mod taxi;
 pub mod food_trucks;
 /// [r18-water] Residents' private boats at the marinas.
 pub mod boats;
+pub mod bridges;
 pub mod society;
 /// [r24-stress] Stress: the rules, causes and real-world anchors.
 pub mod stress;

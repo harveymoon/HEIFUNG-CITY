@@ -488,6 +488,10 @@ impl World {
         for rest in it {
             let nid = GestureId(self.next_gesture);
             self.next_gesture += 1;
+            // [r42-bridges] What is left past the gap stands on the same bridge.
+            if let Some(kind) = self.way_bridge(id) {
+                self.bridges.chosen.insert(nid.0, kind);
+            }
             changes.push((nid, Some(rest)));
         }
         self.edit_project(|p| p.push_many(changes));
