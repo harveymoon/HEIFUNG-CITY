@@ -154,7 +154,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
             Err(no) if no.wants_bridge => {
                 keep = true;
                 tools.offer = Some(super::RoadOffer::of(&Err(no.clone())));
-                tools.status = format!("Not added yet: {}. Pick one in the pane, then lay the road again. Your points are kept.", no.why);
+                tools.status = format!("Not added yet: {}. Pick one in the panel on the right, then lay the road again. Your points are kept.", no.why);
             }
             Err(nd_sim::RoadRefusal { why, road, .. }) => {
                 // [r19-hills] The road drawn is kept (it used to be cleared,

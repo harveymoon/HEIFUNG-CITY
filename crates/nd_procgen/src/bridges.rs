@@ -741,8 +741,16 @@ impl Drawer<'_> {
                             g.part(Surface::Matte).boxed(a, Vec3::new(0.7, 0.5, 0.45), yaw, rgba(mul(look.paint, 0.75)));
                             g.part(Surface::Matte).tube(a, a + along * 2.2, 0.16, 8, rgba(look.steel));
                         });
-                        // A bulb low on the stay.
-                        self.cell(s).part(Surface::Glow).boxed(a + along * 3.0, Vec3::splat(0.32), 0.0, rgba(look.bulbs));
+                        // A bulb on each stay over the heads of the walkers,
+                        // and a string of them up the longest.
+                        self.cell(s).part(Surface::Glow).boxed(a + along * 6.0, Vec3::splat(0.2), 0.0, rgba(look.bulbs));
+                        if k == n {
+                            let m = (a.distance(b) / 11.0) as usize;
+                            for j in 1..m {
+                                let q = a.lerp(b, j as f32 / m as f32);
+                                self.cell(if j * 2 < m { s } else { t }).part(Surface::Glow).boxed(q + Vec3::Y * 0.25, Vec3::splat(0.34), 0.0, rgba(look.bulbs));
+                            }
+                        }
                     }
                 }
             }
@@ -840,7 +848,10 @@ impl Drawer<'_> {
             for sgn in [-1.0f32, 1.0] {
                 let st = self.stations(0.0, len, self.step());
                 for w in st.windows(2) {
-                    let (a, b) = (self.at(w[0], sgn * (hw + 0.26), -0.34), self.at(w[1], sgn * (hw + 0.26), -0.34));
+                    // (Outside the arch's tie where that covers the edge.)
+                    let tied = self.b.kind == BridgeKind::TiedArch && l.mains.iter().any(|m| w[1] > m.0 && w[0] < m.1);
+                    let out = if tied { FRAME_OUT + 0.32 } else { 0.26 };
+                    let (a, b) = (self.at(w[0], sgn * (hw + out), -0.34), self.at(w[1], sgn * (hw + out), -0.34));
                     self.cells_glow(w[0]).beam(a, b, 0.14, rgba(look.neon));
                 }
             }

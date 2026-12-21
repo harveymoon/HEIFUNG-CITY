@@ -193,6 +193,27 @@ fn gap_marks(w: &World, g: &nd_sim::pillars::Gap, deck_w: f32, red: &mut MeshDat
     red.ground_strip(&ring, 0.8, z + 0.7, pin);
 }
 
+/// [r42-bridges] Where the water refuses a way (an end over it, a tunnel
+/// breaking out of it, a bridge that cannot be built): a red pin standing
+/// on the water's surface, or on the bank beside it, with a ring around it.
+fn water_mark(w: &World, at: SVec2, red: &mut MeshData) {
+    let z = w.surface_height(at);
+    let pin = [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.6, WARN_TINT[2] * 1.6, 1.0];
+    red.boxed(glam::Vec3::new(at.x, z + 9.0, at.y), glam::Vec3::new(0.7, 18.0, 0.7), 0.0, pin);
+    red.boxed(glam::Vec3::new(at.x, z + 19.0, at.y), glam::Vec3::new(2.8, 2.8, 2.8), 0.785, pin);
+    let ring: Vec<SVec2> = (0..=24).map(|k| at + SVec2::from_angle(k as f32 / 24.0 * std::f32::consts::TAU) * 8.0).collect();
+    red.ground_strip(&ring, 1.0, z + 0.6, pin);
+}
+
+/// The places the water refuses, for the road being drawn and the active
+/// project, each with why in a few words.
+fn water_troubles(w: &World, tools: &ToolState) -> Vec<(SVec2, String)> {
+    let short = |why: &str| why.trim_start_matches("Not implemented: ").split([':', ';']).next().unwrap_or(why).to_string();
+    let drawn = tools.offer.as_ref().filter(|o| !o.wants_bridge).and_then(|o| o.refusal.as_ref()).and_then(|(why, at)| at.map(|at| (at, short(why))));
+    let planned = tools.plan.shown(w).and_then(|c| c.water_refusal.as_ref()).map(|(why, at)| (*at, short(why)));
+    drawn.into_iter().chain(planned).collect()
+}
+
 /// [tools] A city structure the active project would take: its lot
 /// outlined in a wide red border (also for one the rebuild loses, which no
 /// per-road hologram shows), the stretch of the road that takes it red on
@@ -249,7 +270,8 @@ pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: R
         }
     }
     let blocks: Vec<nd_sim::Blocker> = tools.plan.shown(w).map(|c| c.blocks.clone()).unwrap_or_default();
-    if gaps.is_empty() && blocks.is_empty() {
+    let wet = water_troubles(w, &tools);
+    if gaps.is_empty() && blocks.is_empty() && wet.is_empty() {
         return Ok(());
     }
     let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
@@ -276,7 +298,8 @@ pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: R
         .chain(blocks.iter().map(|k| {
             let text = if k.runs_over { format!("The planned road would take {}", k.name) } else { format!("{} would lose its lot", k.name) };
             (k.at, w.ground_height(k.at) + 27.0, text)
-        }));
+        }))
+        .chain(wet.iter().map(|(at, why)| (*at, w.surface_height(*at) + 22.0, why.clone())));
     for (spot, top, text) in labels {
         let Ok(v) = camera.world_to_viewport(gt, Vec3::new(spot.x, top, spot.y)) else { continue };
         let v = crate::ui::theme::to_points(ctx, v);
@@ -312,7 +335,8 @@ pub fn sync_draw_hologram(
     // [r19-hillx] The pointer gone onto the Road pane (to click the way
     // up) with one point down: keep the road drawn to where it was, and
     // its offer. It used to vanish, so the pane's button did too.
-    if tools.tool == Tool::Road && cursor.ground.is_none() && tools.cursor_pin.is_none() && tools.points.len() == 1 && tools.hill_request.is_some() {
+    // [r42-bridges] The bridges offered stay the same way.
+    if tools.tool == Tool::Road && cursor.ground.is_none() && tools.cursor_pin.is_none() && tools.points.len() == 1 && (tools.hill_request.is_some() || tools.offer.as_ref().is_some_and(|o| !o.bridges.is_empty())) {
         return;
     }
     let drawn = drawn_road(&tools, &sim, cursor.ground);
@@ -448,7 +472,7 @@ pub fn sync_draw_hologram(
     let (pts, levels) = (road.built, road.built_levels);
     let (mesh, mut red, plan) = hologram_laid(w, &assets.palette, &laid, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[], true);
     if let Some(at) = trouble {
-        gap_marks(w, &nd_sim::pillars::Gap { a: at, b: at, level: 0.0, end: true, over_road: false }, 6.0, &mut red);
+        water_mark(w, at, &mut red);
     }
     // [tools] The columns, for the sub-pane and the remote API.
     tools.pillars = crate::tools::PillarNote::of(w, &plan);
@@ -642,6 +666,9 @@ pub fn sync_plan_holograms(
     // Gaps the per-road previews did not show (found on the trial rebuild).
     for g in &check.pillar_gaps {
         gap_marks(w, g, 12.0, &mut red);
+    }
+    if let Some((_, at)) = &check.water_refusal {
+        water_mark(w, *at, &mut red);
     }
     // [tools] Every structure implementing would refuse on, as the check
     // found it: the one the refusal names is always marked.

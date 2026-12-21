@@ -278,3 +278,25 @@ fn a_landmark_bridge_is_joined_on_its_banks_only() {
         assert!(ok || got.unwrap_err().contains("nothing can join"));
     }
 }
+
+/// A ship steers around a tower that stands on its line, and its way under
+/// the main span has room for its mast.
+#[test]
+fn ships_go_around_the_towers() {
+    let (mut w, a, b) = strait(420.0, 900.0);
+    w.economy.treasury = 1e7;
+    let mut req = draw(a, b, RoadKind::Street);
+    req.bridge = Some(BridgeKind::Suspension);
+    let id = build(&mut w, &req);
+    let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
+    let (tower, along) = span.point(span.layout.towers[0]);
+    let hull = crate::ports::ShipKind::Freighter.hull();
+    let route = [tower - along.perp() * 160.0, tower + along.perp() * 160.0];
+    let fairways = w.fairways();
+    assert!(fairways.at_pier(tower, 0.0), "the tower stands in the fairway");
+    let kept = fairways.keep(&route, hull);
+    let len = crate::geom::path_length(&kept);
+    let hits = (0..=200).map(|k| crate::geom::point_along(&kept, len * k as f32 / 200.0).0).filter(|p| fairways.at_pier(*p, hull.beam * 0.5)).count();
+    assert_eq!(hits, 0, "the freighter keeps off the tower: {kept:?}");
+    assert!(w.low_bridge_on(&kept, crate::ports::ShipKind::Freighter.air_draft()).is_none(), "and passes under the deck");
+}

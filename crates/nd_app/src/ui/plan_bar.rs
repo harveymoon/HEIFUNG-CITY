@@ -224,7 +224,7 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
     }
 }
 
-fn frame() -> egui::Frame {
+pub(super) fn frame() -> egui::Frame {
     egui::Frame::new()
         .fill(egui::Color32::from_rgb(28, 22, 8))
         .stroke(egui::Stroke::new(2.0, GOLD))

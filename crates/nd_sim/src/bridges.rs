@@ -153,6 +153,8 @@ pub const MAX_BEND: f32 = 4.0;
 /// Deck height over the water that clears every ship in the game: the car
 /// ferry's 14.2 m air draft, the deck and a margin.
 pub const SHIP_DECK: f32 = 14.2 + BRIDGE_DECK_DEPTH + 1.4;
+/// What a railway's deck costs against a street's of the same width.
+const RAIL_LOAD: f32 = 1.6;
 /// How far under the road the top of a deck arch's ribs lies at mid-span.
 const RIB_DROP: f32 = 0.9;
 /// No pier stands closer to the bank than this, meters.
@@ -327,7 +329,9 @@ impl Crossing {
         let width = self.hw * 2.0;
         let span = layout.widest(self.len);
         let reach = 0.8 + 0.2 * (span / GIRDER_SPAN).max(1.0).ln() + span / 1500.0;
-        let deck = self.len * width * kind.deck_price() * reach.max(1.0);
+        // Trains weigh several times what a street's traffic does.
+        let load = if self.way == RoadKind::Rail { RAIL_LOAD } else { 1.0 };
+        let deck = self.len * width * kind.deck_price() * load * reach.max(1.0);
         let sunk = 1.0 + self.depth.max(0.0) / 5.0;
         let pier = 9.0 * width * sunk;
         deck + layout.piers.len() as f32 * pier + layout.towers.len() as f32 * layout.height * width * 4.0 * sunk

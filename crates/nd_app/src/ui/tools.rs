@@ -290,54 +290,17 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
     short_hint(ui, Tool::Road);
 }
 
-/// [r42-bridges] What the road drawn costs, and the bridge it crosses the
-/// water on: every kind with its price, the ones that do not fit grayed
-/// with why.
-fn road_offer(ui: &mut egui::Ui, tools: &mut ToolState) {
-    let Some(offer) = tools.offer.clone() else { return };
-    if !offer.bridges.is_empty() {
-        let water: f32 = offer.crossings.iter().sum();
-        let title = match offer.crossings.len() {
-            1 => format!("Bridge over {water:.0} m of water"),
-            n => format!("Bridges over {water:.0} m of water ({n} crossings)"),
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(title).small().strong());
-            if offer.wants_bridge {
-                ui.label(egui::RichText::new("pick one to lay the road").small().strong().color(super::GOLD));
-            }
-        });
-        if let Some(k) = bridge_choice(ui, &offer.bridges, tools.bridge) {
-            tools.bridge = Some(k);
-        }
-    }
+/// [r42-bridges] What the road drawn costs, and why it would be refused
+/// (its bridge is picked in the panel beside the map, `bridge_panel`).
+fn road_offer(ui: &mut egui::Ui, tools: &ToolState) {
+    let Some(offer) = &tools.offer else { return };
     ui.label(egui::RichText::new(format!("Cost {}", offer.cost.line())).small().strong()).on_hover_text("Paid out of the treasury when the project is implemented: by the meter of lane, more for cuttings, decks, tunnels (twice as much under water) and bridges (by width, span and the water's depth).");
-    if let Some((why, at)) = offer.refusal.filter(|_| !offer.wants_bridge) {
+    if offer.wants_bridge {
+        ui.label(egui::RichText::new("It crosses water: pick its bridge in the panel on the right.").small().strong().color(super::GOLD));
+    } else if let Some((why, at)) = &offer.refusal {
         let place = at.map(|p| format!(" (red pin at {:.0}, {:.0})", p.x, p.y)).unwrap_or_default();
         ui.label(egui::RichText::new(format!("! Cannot be built: {why}{place}.")).color(WARN).small());
     }
-}
-
-/// [r42-bridges] A row of bridge kinds with their prices: the one clicked.
-fn bridge_choice(ui: &mut egui::Ui, offers: &[nd_sim::bridges::BridgeOffer], picked: Option<nd_sim::bridges::BridgeKind>) -> Option<nd_sim::bridges::BridgeKind> {
-    let mut out = None;
-    ui.horizontal_wrapped(|ui| {
-        for o in offers {
-            match &o.unfit {
-                None => {
-                    let text = format!("{} {}", o.kind.label(), super::fmt::money(o.price.into()));
-                    let tip = format!("{}\nClear span {:.0} m, {:.0} m of room over the water: {}.", o.kind.hint(), o.span, o.room, o.ships());
-                    if ui.selectable_label(picked == Some(o.kind), text).on_hover_text(tip).clicked() {
-                        out = Some(o.kind);
-                    }
-                }
-                Some(why) => {
-                    ui.add_enabled(false, egui::Button::selectable(false, o.kind.label())).on_disabled_hover_text(format!("{}\nNot here: {why}.", o.kind.hint()));
-                }
-            }
-        }
-    });
-    out
 }
 
 /// [w1-roads] The lanes forward and back, each 0 to 4 (one at least):
@@ -659,7 +622,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
             // [r42-bridges] A planned road over water: its bridge.
             if let Some(offers) = planned_bridges(ui.ctx(), &sim.world, id) {
                 ui.label(egui::RichText::new("    Bridge").small().strong());
-                if let Some(kind) = bridge_choice(ui, &offers, sim.world.way_bridge(id)) {
+                if let Some(kind) = super::bridge_panel::kinds(ui, &offers, sim.world.way_bridge(id)) {
                     tools.status = match sim.world.set_way_bridge(id, kind) {
                         Ok(()) => format!("It crosses the water on {}.", kind.noun()),
                         Err(why) => format!("Not changed: {why}."),
