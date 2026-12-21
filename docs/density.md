@@ -13,6 +13,166 @@ Before this the game treated three things as one: land value decided the tier, a
 how many homes fit on a floor, so dear land always became big flats for the rich, and every rule that
 "fitted the building to the land" removed homes (r25-tall: rents +22%, homes -5 to -10%).
 
+## Real big-city density [r42-density]
+
+From the Hong Kong run's realism review (items 1, 2 and 6): a 10-25 floor city on lawns, offices with
+4-15 jobs on up to 5,000 m2 while thousands of homes stood empty, districts of homes with no shop and
+of offices with no homes.
+
+### Posts from floor area (`crates/nd_sim/src/posts.rs`)
+
+A workplace's jobs were a count per storey (3 or 4 in a shop or office, 8 in a works, whatever the
+plot). They go by floor area now, in one place:
+
+- **Floor area**: `Building::floor_area`, from the ground it stands on (`Building::ground`, all its
+  plots, measured when it is built and once a day) and the share of it a storey covers (0.55; a podium
+  0.9, the shaft on it 0.36).
+- **A real place's posts**: `floor_per_post` in the business catalogue, gross m2 a post, by kind (the
+  table below). Trades that work their ground (farms, pits, yards, car parks) have none: their posts go
+  by the plot as before.
+- **How full it runs**: a place opens sparsely (an office a post every 60 m2, a street shop 50, a night
+  out 100, a works 8 a storey a plot: about what every place in town ran at before), and
+  `World::open_posts` (once a day) lets a firm with every post filled take on up to 15% more on the
+  floors it has: a shop, a kitchen or a works while its trade pays, an office while the town has people
+  for the desks. The floor a post runs on is saved with the firm (`Building::post_m2`, `Unit::post_m2`).
+- **Balance**: a day's new posts are at most a quarter of the hands there are (the jobless over 3%, and
+  the grown-ups the empty homes would bring) and at most 4 times the root of the town's jobs (250 in a
+  town of 4,000 jobs, 550 in a city of 18,700). When over 8% of the town's posts stand open, offices give
+  up empty desks; nobody is let go for it. Office pay comes from clients out of town, as before, so a
+  fuller office brings its people's pay, taxes and lunches into town and costs nobody here anything.
+- **Room before building**: the desks the offices could still put in (`Economy::posts_room`) meet a
+  shortage of jobs before new workplaces are built for it (`Economy::job_gap`), and never pull homes by
+  themselves. A firm fills its floors before it rents the unit next door or adds a storey.
+- **Older cities** load with exactly the posts they had (migration 30, "posts from floor area") and fill
+  up from there.
+
+The business card says "3,200 m2 of floor, a post every 41 m2; room for 150 more ...";
+`inspect.business.posts_room` in the API.
+
+Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together) and the real figure set:
+
+| kind | places | floor m2 | posts | m2 a post on main | real, gross |
+|---|---|---|---|---|---|
+| Office | 1331 | 1,414,669 | 21,450 | 66 | 14 |
+| Grocery | 844 | 272,169 | 5,078 | 54 | 25 |
+| VertFarm | 67 | 64,254 | 1,534 | 42 | 50 |
+| Fab | 53 | 52,517 | 1,008 | 52 | 40 |
+| Venue | 50 | 102,885 | 839 | 123 | 25 |
+| Feedlot | 85 | 37,670 | 827 | 46 | by its ground |
+| Slaughterhouse | 18 | 36,833 | 626 | 59 | 40 |
+| Parking | 226 | 180,920 | 624 | 290 | by its ground |
+| Mill | 32 | 19,490 | 520 | 37 | 60 |
+| Hotel | 16 | 29,242 | 506 | 58 | 40 |
+| Diner | 120 | 27,042 | 460 | 59 | 15 |
+| ContainerYard | 54 | 26,369 | 456 | 58 | by its ground |
+| Refinery | 28 | 18,419 | 440 | 42 | 100 |
+| CargoHub | 16 | 10,037 | 384 | 26 | by its ground |
+| Contractor | 16 | 21,167 | 360 | 59 | by its ground |
+| Bottler | 16 | 13,468 | 338 | 40 | 55 |
+| TowYard | 32 | 24,028 | 316 | 76 | by its ground |
+| BowlingAlley | 22 | 25,446 | 309 | 82 | 80 |
+| BikeShop | 28 | 15,417 | 283 | 54 | 40 |
+| Bakery | 37 | 15,874 | 276 | 58 | 20 |
+| Gym | 32 | 26,639 | 274 | 97 | 55 |
+| NoodleBar | 54 | 23,891 | 273 | 88 | 15 |
+| Brewery | 12 | 14,832 | 234 | 63 | 60 |
+| ArtStudio | 15 | 12,978 | 224 | 58 | 40 |
+| Arcade | 42 | 16,794 | 213 | 79 | 40 |
+| Theatre | 13 | 20,119 | 206 | 98 | 50 |
+| Smelter | 2 | 11,413 | 205 | 56 | 90 |
+| Mechanic | 18 | 16,694 | 200 | 83 | 45 |
+| BubbleTea | 47 | 9,127 | 190 | 48 | 12 |
+| ProteinVat | 18 | 7,791 | 144 | 54 | 60 |
+| OilWell | 15 | 7,166 | 144 | 50 | by its ground |
+| KaraokeBox | 16 | 12,728 | 138 | 92 | 30 |
+| BeachResort | 6 | 36,087 | 133 | 271 | 60 |
+| Dairy | 16 | 5,831 | 128 | 46 | 60 |
+| GrainFarm | 16 | 8,070 | 128 | 63 | by its ground |
+| CarDealer | 14 | 24,146 | 123 | 196 | by its ground |
+| FleetLot | 15 | 6,530 | 120 | 54 | by its ground |
+| Bar | 13 | 11,063 | 115 | 96 | 18 |
+| PizzaPlace | 22 | 5,851 | 114 | 51 | 15 |
+| FoodHall | 29 | 6,598 | 111 | 59 | 15 |
+| Assembly | 5 | 4,082 | 106 | 39 | 35 |
+| SeafoodRestaurant | 6 | 4,086 | 94 | 43 | 18 |
+| FineDining | 12 | 8,340 | 90 | 93 | 15 |
+| Distillery | 7 | 3,360 | 88 | 38 | 60 |
+| PierRestaurant | 7 | 11,568 | 80 | 145 | 18 |
+| Cinema | 7 | 5,072 | 74 | 69 | 70 |
+| TaxiCompany | 12 | 4,916 | 72 | 68 | by its ground |
+| GarmentWorkshop | 4 | 4,669 | 72 | 65 | 25 |
+| StreetFood | 11 | 5,192 | 65 | 80 | by its ground |
+| FreightForwarder | 5 | 3,958 | 62 | 64 | 40 |
+| GadgetShop | 9 | 3,851 | 58 | 66 | 30 |
+| ComedyClub | 9 | 3,956 | 57 | 69 | 25 |
+| DrugMaker | 5 | 3,258 | 56 | 58 | 45 |
+| BeachBar | 2 | 6,726 | 51 | 132 | 18 |
+| SawMill | 4 | 1,653 | 48 | 34 | 60 |
+| TextileMill | 3 | 2,604 | 48 | 54 | 50 |
+| ConcertHall | 4 | 3,240 | 44 | 74 | 50 |
+| Gallery | 6 | 5,365 | 42 | 128 | 60 |
+| StripMine | 1 | 5,513 | 40 | 138 | by its ground |
+| Marina | 8 | 8,606 | 36 | 239 | by its ground |
+| FishingPort | 2 | 3,120 | 34 | 92 | by its ground |
+| BatchingPlant | 4 | 1,650 | 32 | 52 | by its ground |
+| BoatRental | 5 | 6,195 | 28 | 221 | by its ground |
+| GolfRange | 3 | 6,776 | 27 | 251 | by its ground |
+| ClothesShop | 3 | 1,336 | 26 | 51 | 30 |
+| Pharmacy | 4 | 1,892 | 25 | 76 | 25 |
+| Quarry | 3 | 1,355 | 24 | 56 | by its ground |
+| FishMarket | 1 | 1,346 | 24 | 56 | 25 |
+| FastFood | 5 | 1,586 | 17 | 93 | 15 |
+| ChickenFarm | 2 | 1,089 | 16 | 68 | by its ground |
+| FashionWholesaler | 1 | 984 | 16 | 62 | 35 |
+| FishPlant | 1 | 235 | 16 | 15 | 40 |
+| Bookshop | 2 | 908 | 16 | 57 | 35 |
+| CowFarm | 2 | 674 | 16 | 42 | by its ground |
+| Fishery | 1 | 375 | 16 | 23 | by its ground |
+| BuildersMerchant | 2 | 2,609 | 14 | 186 | 60 |
+| CementWorks | 1 | 405 | 8 | 51 | 90 |
+| ScrapYard | 1 | 317 | 8 | 40 | by its ground |
+| Cafe | 1 | 26 | 6 | 4 | 15 |
+
+### Podium towers (`crates/nd_sim/src/podium.rs`, `world/estate/podium.rs`)
+
+- **Where**: `World::tall_floors_at` scores a lot: its land value, plus the district look (Kowloon 0.25,
+  Skyline Luxe 0.2, Empire and Neon strip 0.1, Tech campus 0.05, no look -0.05; the low looks never),
+  plus up to 0.25 for a busy street. From 0.75 it builds 30 storeys, at 1.25 60, under every height
+  limit and no higher than a town of its size carries (`towers::height_for_population`; none under 1,200
+  people, before the land pressure is measured, beside a mansion, under a deck, on a gravel road or in
+  a historic district).
+- **When**: `World::homes_wanted`: ten days of today's growth, or the people the open jobs and empty
+  desks would bring (at most a quarter of the homes there are), and 8% spare, less the homes free and
+  going up. Offices (`offices_wanted`) only when the desks the town's offices could still put in are under
+  a quarter of its jobs.
+- **What**: flats over shops, on land zoned for homes and on shop land too while offices are not wanted
+  (so a business district has people living in it); offices over shops when they are. Ground the player
+  set aside for offices takes offices only.
+- **The site**: up to 6 plots next to each other, 520 m2 at least and 1,100 wanted, 16 m each way; low
+  buildings (14 floors at most) nobody lives in are bought. Occupied blocks stay the land market's, at its
+  calibrated rate; when one is sold on such land the tower goes up there.
+- **Who builds**: empty plots at once (`develop`; an empty plot for homes on such land waits while the
+  town would not fill a tower, and its card says so), the densifying developers' few a day (`densify`),
+  the land market's sales (`buy_out_step`). It replaces the step-by-step rebuilds on such land.
+- **In it**: a podium of 3-6 storeys (a ninth of its floors) with a row of shops on the street and two big
+  ones over them, let like any units; flats of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
+- **Drawn** by `nd_procgen` `buildings/podium.rs` (style `PodiumTower`); in the Empire District as the
+  setback tower.
+
+`inspect.building.land.tower_plan` says what a lot would get, or why nothing.
+
+### Shops in reach, and courts
+
+- `World::open_shops_in_reach` (daily, before the owners' own lets): where 120 people or more live over
+  300 m from any food shop, the block of flats with the most of them round it lets a shopfront to a grocer,
+  four a day at most.
+- Leftover ground inside a dense block (`World::court_parcels`, `DenseGround::encloses`: five buildings
+  or more on three sides or more, 4.5 floors on average) is drawn paved: a service court, or on a big
+  one a pocket park with a ball court, planters and benches (`vacant::generate_court`). Empty lots there
+  the same, and the ground round the buildings is paved to the lot lines (`LotFill::Court`).
+
+@@NUMBERS@@
+
 ## The block count (phase 1)
 
 Once a day, before the land market (`World::daily_density`, `world/estate/density.rs`), every 64 m

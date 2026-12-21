@@ -67,6 +67,10 @@ pub fn card(ctx: &egui::Context, sim: &Sim, ground: Option<nd_sim::Vec2>) {
         if let Some(note) = cached_back_note(ctx, w, egui::Id::new(("back_lot_note", lot_id)), || w.back_lot_note(lot_id)) {
             lines.push(Line::new(note, Tone::Rgb(170, 220, 150)));
         }
+        // [r42-density] Land for a tower that stands empty: why.
+        if let Some(note) = cached_back_note(ctx, w, egui::Id::new(("tower_note", lot_id)), || w.tower_note(lot_id)) {
+            lines.push(Line::new(note, Tone::Rgb(150, 200, 240)));
+        }
     }
     if let Some(a) = access {
         lines.push(Line::plain(format!("{}  ·  {:+.2} for homes", access_text.clone().unwrap_or_else(|| a.describe()), a.value)));

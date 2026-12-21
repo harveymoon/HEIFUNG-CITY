@@ -142,6 +142,15 @@ impl World {
         Ok((lu, floors, plots))
     }
 
+    /// What an empty plot on land for towers waits for, for its card.
+    pub fn tower_note(&self, lot: LotId) -> Option<String> {
+        let floors = self.tall_floors_at(lot).filter(|_| self.lots[lot].building.is_none())?;
+        Some(match self.podium_plan(lot) {
+            Ok((lu, floors, plots)) => format!("land for a tower: {floors} floors of {} over shops on {} plot{}, as soon as a developer takes it", if lu == LandUse::Commercial { "offices" } else { "flats" }, plots.len(), if plots.len() == 1 { "" } else { "s" }),
+            Err(why) => format!("land for a tower of about {floors} floors: {why}"),
+        })
+    }
+
     /// A developer puts a podium tower on `primary` and the plots round it:
     /// on empty ground, or in place of a building nobody lives in. `None`
     /// where [`World::podium_plan`] or the sums say no.

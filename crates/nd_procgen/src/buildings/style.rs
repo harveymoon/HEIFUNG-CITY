@@ -859,7 +859,7 @@ impl Style {
             || matches!(
                 self,
                 Style::BrickRow | Style::WarehouseLoft | Style::MillLofts | Style::BrickWorkshop | Style::CornerPub | Style::UnionHall | Style::LoftEstate
-                    | Style::WalledCity | Style::PencilTower
+                    | Style::WalledCity | Style::PencilTower | Style::PodiumTower
                     | Style::LedgeHouse | Style::PrairieHall | Style::HillChapel | Style::SkySlab | Style::FanLibrary | Style::CultureHouse
                     | Style::Smelter | Style::Feedlot | Style::ChemicalWorks
             )

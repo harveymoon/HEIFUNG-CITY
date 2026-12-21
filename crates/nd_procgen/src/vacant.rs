@@ -160,6 +160,9 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
         let r = 3.0;
         if site.inside(mid, r + 1.5) {
             planter(&mut g, mid, yaw, 2.2, pal);
+            // [tree-size] The court's one old tree in a big planter: 6-8 m
+            // with a crown 3.6-5.2 m across, as the banyans and Bauhinias of
+            // Hong Kong's sitting-out areas in a few cubic meters of soil.
             crate::trees::climate_tree(&mut g, pal, mid, rng.random_range(6.0..8.0), rng.random_range(1.8..2.6), pal.foliage);
             for k in 0..4 {
                 let a = yaw + k as f32 * std::f32::consts::FRAC_PI_2;
@@ -180,6 +183,9 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
             continue;
         }
         planter(&mut g, p, yaw, 1.6, pal);
+        // [tree-size] Planter trees 4.5-6.5 m, crowns 2.6-3.8 m across
+        // (semi-mature stock kept small by its box), inside the 2.2 m the
+        // grid keeps from the walls.
         crate::trees::climate_tree(&mut g, pal, p, rng.random_range(4.5..6.5), rng.random_range(1.3..1.9), mul(pal.foliage, rng.random_range(0.85..1.1)));
     }
     // The walls' foot: condensers on their frames, bins, crates, pots.

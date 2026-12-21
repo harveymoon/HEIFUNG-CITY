@@ -61,7 +61,7 @@ pub(crate) const RANGES: &[(Style, u8, u8)] = &[
     (S::FanLibrary, 2, 2), (S::CultureHouse, 3, 3), (S::BuildersYard, 1, 1), (S::BuildersMerchant, 1, 1), (S::FashionWholesale, 2, 5),
     (S::BarFlats, 3, 9), (S::Brownstone, 3, 7), (S::WalkUp, 4, 7), (S::PreWarBlock, 6, 255), (S::DecoSetback, 7, 255), (S::Bodega, 2, 5),
     (S::ChromeDiner, 1, 1), (S::TownHallClock, 3, 3), (S::TimberTower, 12, 12), (S::LighthouseHotel, 6, 6), (S::NyWarehouse, 1, 6),
-    (S::FoodMarket, 1, 1), (S::StudioBlock, 2, 2), (S::PodiumTower, 4, 255),
+    (S::FoodMarket, 1, 1), (S::StudioBlock, 2, 2), (S::PodiumTower, 2, 255),
 ];
 /// Styles with no storeys to count: no lit window rows (yards, plants, parks,
 /// landmarks, sheds).

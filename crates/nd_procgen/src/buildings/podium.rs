@@ -20,8 +20,10 @@ use nd_sim::zoning::polygon_area;
 use nd_sim::{LandUse, Tier};
 use rand::Rng;
 
-/// The podium stands this far in from the plot's edge, m.
+/// The podium stands this far in from the plot's edge, m; on the street a
+/// little more, so its ledge, awnings and signs hang over its own ground.
 const EDGE: f32 = 0.35;
+const FRONT: f32 = 1.0;
 /// A podium storey is this much taller than a flat's, m (shop ceilings).
 const TALL: f32 = 0.5;
 /// How far the middle bay of a tower of flats stands out from its wings,
@@ -77,8 +79,17 @@ fn plans(pod: &[Vec2]) -> Vec<Plan> {
     out
 }
 
+/// The podium's outline: the plot's, in by [`EDGE`], the street side by
+/// [`FRONT`].
+fn outline(c: &Ctx) -> Vec<Vec2> {
+    let all = offset_poly(&c.lot_poly, EDGE);
+    let (lo, hi) = bounds(&all);
+    let cut = super::kit::clip_box(&all, lo.x, hi.x, lo.y + FRONT - EDGE, hi.y);
+    if cut.len() >= 3 && polygon_area(&cut).abs() > polygon_area(&all).abs() * 0.5 { cut } else { all }
+}
+
 pub fn podium_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
-    let pod = offset_poly(&c.lot_poly, EDGE);
+    let pod = outline(c);
     let fh = c.fh();
     let pf = nd_sim::podium::podium_floors(c.floors.max(2)) as i32;
     let ph = pf as f32 * (fh + TALL);
@@ -225,6 +236,8 @@ fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], to
         f.bx(g, Concrete, p.x, y + 0.35, p.y, Vec3::new(2.4, 0.7, 1.0), mul(pal.stone, 0.9));
         g.lod(Lod::Mid, |g| f.bx(g, Foliage, p.x, y + 0.85, p.y, Vec3::new(2.1, 0.5, 0.75), mul(pal.foliage, 0.9)));
         if i % 2 == 0 {
+            // [tree-size] A planter tree as every roof terrace's
+            // (`PLANTER_TREE_H`, `PLANTER_TREE_R`).
             crate::trees::tree(g, f.to_world(p.x, p.y), y + 0.7, crate::trees::Species::Broadleaf, PLANTER_TREE_H, PLANTER_TREE_R.min(1.2), pal.bark, pal.foliage);
         }
     }
@@ -404,7 +417,7 @@ mod tests {
                     }
                     hi - lo
                 };
-                let low = span(0.5, 9.0);
+                let low = span(-0.1, 14.0);
                 assert!(low.x > w * 0.95 && low.y > d * 0.9, "{lu:?} {w}x{d}: the podium spans {low:?}");
                 assert!(low.x < w + 4.0 && low.y < d + 4.0, "{lu:?} {w}x{d}: nothing far over the street: {low:?}");
                 let fh = BuildingRules::default().for_land_use(lu).floor_height;

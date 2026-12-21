@@ -938,7 +938,7 @@ impl World {
                 // [r8-parks] A park goes up as one project, all its lots.
                 if lu == LandUse::Park {
                     self.build_park(lot_id);
-                } else if self.tall_floors_at(lot_id).is_some() {
+                } else if self.lots[lot_id].building.is_none() && self.tall_floors_at(lot_id).is_some() {
                     // [r42-density] Land for towers builds a tower; land
                     // for homes stands empty until the town would fill one
                     // (shops do not wait), but a plot too small for one with
