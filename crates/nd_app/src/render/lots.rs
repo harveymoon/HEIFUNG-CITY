@@ -35,6 +35,8 @@ pub(super) enum LotFill {
     /// width of its frontage, so a radial wedge or a long shard of a lot
     /// does not spread a beige fan into the grass round the block.
     Apron,
+    /// [r42-density] A built lot inside a dense block, paved to its edges.
+    Court,
     None,
 }
 
@@ -231,11 +233,12 @@ pub(super) fn sync_lots(
 /// `render/airport.rs`.
 pub(super) fn lot_fills(w: &World, holed: &[LotId]) -> Vec<(ChunkKey, LotId, LotFill)> {
     let mut out = Vec::new();
+    let dense = w.dense_ground();
     for (id, lot) in w.lots.iter() {
         if is_park_lot(lot) || lot.polygon.is_empty() {
             continue;
         }
-        let fill = fill_of(w, id, lot, holed);
+        let fill = fill_of(w, &dense, id, lot, holed);
         if fill != LotFill::None {
             out.push((chunk_of(lot.center), id, fill));
         }
@@ -244,7 +247,7 @@ pub(super) fn lot_fills(w: &World, holed: &[LotId]) -> Vec<(ChunkKey, LotId, Lot
 }
 
 /// The fill of one lot (not a park's).
-pub(super) fn fill_of(w: &World, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) -> LotFill {
+pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) -> LotFill {
     // [r15-lots] (F1) The meadow dressing lays its own ground.
     if is_backland_meadow(lot) {
         return LotFill::None;
@@ -254,6 +257,11 @@ pub(super) fn fill_of(w: &World, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) 
     // [r15-lots] (F8) A building alone on its own street lot has its
     // apron; a site over joined plots (a yard, a pit, a tower's podium)
     // keeps its whole ground.
+    // [r42-density] Inside a dense block the whole lot is paved: no grass
+    // behind the building.
+    if fill == LotFill::Gravel && lot.land_use != nd_sim::LandUse::Industrial && lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.is_grown() && !b.plot.form.is_some_and(|f| f.owner_occupied())) && dense.encloses(lot.center, lot.area()) {
+        return LotFill::Court;
+    }
     if fill == LotFill::Gravel && !lot.landlocked && lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.lot == id && b.plot.extra_lots.is_empty() && !b.is_special()) {
         return LotFill::Apron;
     }
@@ -403,6 +411,7 @@ pub(super) fn fill_lot(fill: &mut MeshData, lot: &nd_sim::Lot, f: LotFill, pal: 
         // [r15-lots] (F1) Rough grass, between the ground and the foliage.
         LotFill::Earth => scale([(pal.ground[0] + pal.foliage[0]) * 0.5, (pal.ground[1] + pal.foliage[1]) * 0.5, (pal.ground[2] + pal.foliage[2]) * 0.5], 1.2),
         LotFill::Gravel | LotFill::Apron => rgba(pal.gravel),
+        LotFill::Court => scale(pal.paving, 0.8),
         LotFill::None => return,
     };
     let cut;
@@ -766,7 +775,7 @@ mod lot_fill_tests {
             if is_park_lot(lot) || lot.polygon.is_empty() {
                 continue;
             }
-            let f = fill_of(&w, id, lot, &holed);
+            let f = fill_of(&w, &w.dense_ground(), id, lot, &holed);
             let from = whole.positions.len();
             let from_index = whole.indices.len();
             fill_lot(&mut whole, lot, f, &pal, lot_wear(&w, lot, f));

@@ -103,6 +103,10 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
     let pal = c.palette;
     let ph = pf as f32 * fh;
     let glassy = c.land_use == LandUse::Commercial || c.tier == Tier::High;
+    // Storeys of big shop windows over the street's, the garage over them:
+    // a storey or two of it, none under offices (theirs is underground).
+    let shops = if c.land_use == LandUse::Commercial { pf - 1 } else { (pf - 2).max(1) };
+    let decks = (pf - 1 - shops).max(0);
     let (s, wall): (Surface, [f32; 3]) = if glassy { (Stone, mul(pal.stone, 1.05 - 0.2 * c.wear)) } else { (Concrete, mul(pick(rng, &pal.concrete), 0.95 - 0.2 * c.wear)) };
     extrude(g, f, s, pod, 0.0, ph, wall);
     let mut d = hk::stream(c);
@@ -122,7 +126,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
             if face.len > 6.0 {
                 hk::pipe_run(g, c, &mut d, face, face.len * 0.36, 0.0, ph, fh, 2);
             }
-            louvers(g, c, face, fh * 2.0, pf - 2, fh, steel);
+            louvers(g, c, face, fh * (1 + shops) as f32, decks, fh, steel);
             continue;
         }
         // Shops along the sidewalk, but for the lobby on the front.
@@ -141,14 +145,15 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
         // The deep ledge over the shops, the big shop windows over it.
         let depth = 1.3f32.min(c.reach_out(face) + 0.7);
         hk::ledge(g, c, face, fh + 0.05, depth, (0.0, 0.0), mul(wall, 0.85));
-        if pf > 1 {
-            show_windows(g, c, rng, face, fh, fh, mul(c.style.trim_color, 0.7));
+        for k in 1..=shops.min(pf - 1) {
+            show_windows(g, c, rng, face, fh * k as f32, fh, mul(c.style.trim_color, 0.7));
         }
-        louvers(g, c, face, fh * 2.0, pf - 2, fh, steel);
+        louvers(g, c, face, fh * (1 + shops) as f32, decks, fh, steel);
         grime(g, c, rng, face, fh, ph, 1.0);
     }
     // String courses between the shop floors and the garage, a crown.
-    facade_kit::courses(g, c, pod, &[fh * 2.0 + 0.15], 0.3, 0.12, s, mul(wall, 1.08));
+    let ys: Vec<f32> = (2..=shops + 1).filter(|k| *k < pf).map(|k| fh * k as f32 + 0.15).collect();
+    facade_kit::courses(g, c, pod, &ys, 0.3, 0.12, s, mul(wall, 1.08));
     parapet(g, c, pod, ph, 1.05, 0.2, s, mul(wall, 0.92));
     // A billboard over the street and the signs hung out along it.
     if front.len > 12.0 && pf >= 3 {

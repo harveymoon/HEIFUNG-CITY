@@ -117,8 +117,9 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
 /// such court in Hong Kong is. A small one is the block's service yard:
 /// bins, condensers, crates, potted trees along the walls. A big one is a
 /// pocket park: a painted ball court or a round of benches, trees in
-/// planters, lamps. `edges` is its outline; laid in 6 m squares, so it
-/// follows ground that is not level.
+/// planters, lamps. `edges` is its outline; laid in 4 m squares a hand over
+/// the ground, so it follows ground that is not level and no grass comes up
+/// through it.
 pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry {
     let mut g = Geometry::default();
     let mut rng = rng_for(seed, 41);
@@ -211,10 +212,16 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
     g
 }
 
-/// `poly` paved in squares of about 6 m in slightly different tones.
+/// How high over the ground a court's paving lies, m, and its ball court on
+/// that (the drawn ground bulges up to a decimeter between the corners it
+/// is lifted at).
+const COURT_Y: f32 = 0.14;
+const BALL_Y: f32 = 0.19;
+
+/// `poly` paved in squares of about 4 m in slightly different tones.
 fn pave(g: &mut Geometry, poly: &[Vec2], col: [f32; 3], seed: u64) {
     use nd_sim::zoning::clip_halfplane;
-    const CELL: f32 = 6.0;
+    const CELL: f32 = 4.0;
     let (lo, hi) = poly.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     let (nx, ny) = (((hi.x - lo.x) / CELL).ceil().max(1.0) as i32, ((hi.y - lo.y) / CELL).ceil().max(1.0) as i32);
     for y in 0..ny {
@@ -228,7 +235,7 @@ fn pave(g: &mut Geometry, poly: &[Vec2], col: [f32; 3], seed: u64) {
                 continue;
             }
             let k = 0.94 + 0.1 * nd_sim::hash::unit(nd_sim::hash::mix2(seed, ((x as u64) << 16) ^ y as u64));
-            g.part(Pavers).ground_polygon(&q, 0.05, rgba(mul(col, k)));
+            g.part(Pavers).ground_polygon(&q, COURT_Y, rgba(mul(col, k)));
         }
     }
 }
@@ -247,19 +254,23 @@ fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Pa
     let at = |a: f32, b: f32| mid + along * a + across * b;
     let [green, red] = [[0.13, 0.30, 0.20], [0.42, 0.14, 0.10]];
     let (base, key) = if nd_sim::hash::mix(seed, 5) % 2 == 0 { (green, red) } else { (red, green) };
-    // In strips, so it lies on uneven ground.
-    let n = (l / 5.0).ceil() as i32;
+    // In squares, so it lies on uneven ground.
+    let (n, m) = ((l / 4.0).ceil() as i32, (w / 4.0).ceil() as i32);
     for i in 0..n {
-        let (a, b) = (-l * 0.5 + l * i as f32 / n as f32, -l * 0.5 + l * (i + 1) as f32 / n as f32);
-        g.part(Asphalt).ground_polygon(&[at(a, -w * 0.5), at(b, -w * 0.5), at(b, w * 0.5), at(a, w * 0.5)], 0.075, rgba(base));
+        for j in 0..m {
+            let u = |k: i32| -l * 0.5 + l * k as f32 / n as f32;
+            let v = |k: i32| -w * 0.5 + w * k as f32 / m as f32;
+            g.part(Asphalt).ground_polygon(&[at(u(i), v(j)), at(u(i + 1), v(j)), at(u(i + 1), v(j + 1)), at(u(i), v(j + 1))], BALL_Y, rgba(base));
+        }
     }
+    let (key_y, line) = (BALL_Y + 0.015, BALL_Y + 0.03);
     let white = [0.82, 0.82, 0.78];
     for s in [-1.0f32, 1.0] {
         let e = s * l * 0.5;
-        g.part(Asphalt).ground_polygon(&[at(e, -1.9), at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9), at(e, 1.9)], 0.09, rgba(key));
-        g.part(Paint).ground_strip(&[at(e - s * 0.1, -w * 0.5), at(e - s * 0.1, w * 0.5)], 0.07, 0.105, rgba(white));
-        g.part(Paint).ground_strip(&[at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9)], 0.07, 0.105, rgba(white));
-        g.part(Paint).ground_strip(&[at(-l * 0.5, s * (w * 0.5 - 0.1)), at(0.0, s * (w * 0.5 - 0.1)), at(l * 0.5, s * (w * 0.5 - 0.1))], 0.07, 0.105, rgba(white));
+        g.part(Asphalt).ground_polygon(&[at(e, -1.9), at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9), at(e, 1.9)], key_y, rgba(key));
+        g.part(Paint).ground_strip(&[at(e - s * 0.1, -w * 0.5), at(e - s * 0.1, w * 0.5)], 0.07, line, rgba(white));
+        g.part(Paint).ground_strip(&[at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9)], 0.07, line, rgba(white));
+        g.part(Paint).ground_strip(&[at(-l * 0.5, s * (w * 0.5 - 0.1)), at(0.0, s * (w * 0.5 - 0.1)), at(l * 0.5, s * (w * 0.5 - 0.1))], 0.07, line, rgba(white));
         // The hoop: post, board, ring.
         bx(g, Metal, at(e + s * 0.6, 0.0), 1.7, Vec3::new(0.16, 3.4, 0.16), yaw, mul(pal.steel, 0.6));
         bx(g, Panel, at(e - s * 0.1, 0.0), 3.35, Vec3::new(0.06, 1.05, 1.8), yaw, white);
@@ -274,7 +285,7 @@ fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Pa
             }
         });
     }
-    g.part(Paint).ground_strip(&[at(0.0, -w * 0.5), at(0.0, w * 0.5)], 0.07, 0.105, rgba(white));
+    g.part(Paint).ground_strip(&[at(0.0, -w * 0.5), at(0.0, w * 0.5)], 0.07, line, rgba(white));
 }
 
 /// The parcel in world coordinates.

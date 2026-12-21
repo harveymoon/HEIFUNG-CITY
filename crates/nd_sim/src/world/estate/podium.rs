@@ -175,7 +175,8 @@ impl World {
         }
         let dev = self.builder_for(primary, rng);
         let dev_name = self.estate.owners.get(dev).map(|o| o.name.clone()).unwrap_or_default();
-        let name = names::building_name(rng, lu);
+        // Offices go by a firm's name, flats by a building's.
+        let name = if lu == LandUse::Commercial { names::business_name(BusinessKind::Office, rng.random()) } else { None }.unwrap_or_else(|| names::building_name(rng, LandUse::Residential));
         let memory = format!("{dev_name} bought the block for {name}, {floors} floors. We had to go.");
         let bid = match old {
             Some(bid) => {
