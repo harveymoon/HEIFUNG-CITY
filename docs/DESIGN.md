@@ -121,7 +121,7 @@ Citizens are rendered from their simulated positions every frame.
   lets them in after 15 s); a car stalled 40 s before a full exit, or 10 s at a lane
   change it cannot make, takes another way, which breaks gridlock rings ([r42-hkbugs] in a
   ring of full lanes, `Traffic::in_lane_ring`, any way however long, tried again every 40 s; one
-  whose destination is on the full road itself goes round the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
+  whose destination is on the full road itself goes around the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
   (the last 20 m, more at speed, up to 32 m) and never happen inside one: routing plans
   them on pieces with room before that line (`SHORT_CHANGE_COST`, `SOLID_CHANGE_COST`), and
   a car not in the lane its turn needs by the line carries on in its own lane and finds
@@ -2522,8 +2522,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   1 km and is out past 2 km (`WALK_FAR`; 2.5 km as walked, 7.7 hours by the clock) when another
   way exists (strolls, benches and parks exempt up to there); the bike falls off past 5 km.
   [r42-hkbugs] How far is as far as it is on foot (`World::on_foot`, `walk::WaysFrom`): the
-  straight line, or where the walkways only go a long way round (a tunnel under a harbor) the
-  line whose usual way round (`USUAL_WAY_ROUND`) is as long, read off the walk graph's landmarks
+  straight line, or where the walkways only go a long way around (a tunnel under a harbor) the
+  line whose usual detour (`USUAL_DETOUR`) is as long, read off the walk graph's landmarks
   without a search. Mode choice, the shop, park or night out chosen, a stroll, a job and a nearer
   job all go by it. With no other way nobody sets off past `WALK_FAR`, whatever for, except home
   (flagged on the trip card, `MODE_NO_OTHER_WAY`); two days running without a way to work and the

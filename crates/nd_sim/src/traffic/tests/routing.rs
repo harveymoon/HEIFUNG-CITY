@@ -88,10 +88,10 @@ fn a_gridlock_ring_is_found_and_broken() {
     assert_eq!(on_time, cars.len(), "the ring was broken by drivers taking another way, nobody timed out");
 }
 
-/// [r42-hkbugs] (B16) A ring round one block where every driver's
+/// [r42-hkbugs] (B16) A ring around one block where every driver's
 /// destination is on the full road ahead of them (the block by the harbor
-/// tunnel in the Hong Kong run stood for five hours): to go round that road
-/// was no way to a place on it, so nobody ever moved. They go round the
+/// tunnel in the Hong Kong run stood for five hours): to go around that road
+/// was no way to a place on it, so nobody ever moved. They go around the
 /// block instead, and within half an hour by the game's clock the ring is
 /// gone.
 #[test]

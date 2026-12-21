@@ -14,7 +14,7 @@ fn flat() -> World {
 }
 
 /// Two streets 200 m apart (a harbor between them, say), joined only by a
-/// road round the far east end. Plots along both (a sidewalk has a node at
+/// road around the far east end. Plots along both (a sidewalk has a node at
 /// each).
 fn two_banks() -> World {
     let mut w = flat();
@@ -34,14 +34,14 @@ fn person(w: &mut World, at: Vec2) -> CitizenId {
 /// (B14) The far bank counts as far as it is to walk; along the street, as
 /// the crow flies.
 #[test]
-fn how_far_on_foot_goes_round_the_harbor() {
+fn how_far_on_foot_goes_around_the_harbor() {
     let w = two_banks();
     let (a, b) = (Vec2::new(-700.0, 8.0), Vec2::new(-700.0, 192.0));
-    let (pts, _) = w.walk.route(a, b).expect("a way round");
-    let round = crate::geom::path_length(&pts);
-    assert!(round > 2800.0, "{round}");
+    let (pts, _) = w.walk.route(a, b).expect("a way around");
+    let walked = crate::geom::path_length(&pts);
+    assert!(walked > 2800.0, "{walked}");
     let d = w.on_foot(a, b);
-    assert!(d > round / crate::walk::USUAL_WAY_ROUND * 0.9 && d <= round / crate::walk::USUAL_WAY_ROUND * 1.02, "{d} for a walk of {round}");
+    assert!(d > walked / crate::walk::USUAL_DETOUR * 0.9 && d <= walked / crate::walk::USUAL_DETOUR * 1.02, "{d} for a walk of {walked}");
     let c = Vec2::new(-400.0, 8.0);
     assert!((w.on_foot(a, c) - a.distance(c)).abs() < 1.0, "{}", w.on_foot(a, c));
 }
@@ -333,7 +333,7 @@ fn a_path_through_a_park_joins_a_pier_to_the_city() {
     let end = Vec2::new(0.0, -300.0);
     let snapped = w.roads.dead_end_near(Vec2::new(4.0, -296.0), 12.0).expect("the stub's end").0;
     assert!(snapped.distance(end) < 0.1, "{snapped}");
-    let stub_walk = w.walk_comp_at(Vec2::new(7.0, -315.0)).expect("the stub's pavement");
+    let stub_walk = w.walk_comp_at(Vec2::new(7.0, -315.0)).expect("the stub's sidewalk");
     assert!(!w.city_walks(|_| true).contains(&stub_walk), "cut off");
     let gate = w.grounds_junctions().iter().map(|j| j.pos).filter(|p| p.x.abs() < 60.0).min_by(|a, b| a.y.total_cmp(&b.y)).expect("a gate on the south side");
     w.add_path(&[end, gate]);

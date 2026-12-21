@@ -1282,8 +1282,8 @@ impl Traffic {
                         full_exit = true;
                         ring = self.in_lane_ring(here);
                         // [r42-hkbugs] Its destination is on the full road
-                        // itself: not by this turn, but round the block (to
-                        // go round the road was no way there at all, and
+                        // itself: not by this turn, but around the block (to
+                        // go around the road was no way there at all, and
                         // the car never moved).
                         (Some(if c.route.last() == Some(&exit) { next } else { exit }), None)
                     }

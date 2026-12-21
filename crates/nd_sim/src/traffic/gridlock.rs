@@ -17,7 +17,7 @@ pub struct Gridlock {
 }
 
 /// Lanes a ring is followed through at most (`Traffic::in_lane_ring`):
-/// round a few blocks.
+/// around a few blocks.
 const RING_LANES: usize = 24;
 
 impl Traffic {

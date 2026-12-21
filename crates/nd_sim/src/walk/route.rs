@@ -151,15 +151,15 @@ struct RouteIndex {
     symmetric: bool,
 }
 
-/// [r42-hkbugs] Metres walked for a metre as the crow flies, by the usual
-/// streets: what every estimate of a walk allows for the way round.
-pub const USUAL_WAY_ROUND: f32 = 1.25;
+/// [r42-hkbugs] Meters walked for a meter as the crow flies, by the usual
+/// streets: what every estimate of a walk allows for the detour.
+pub const USUAL_DETOUR: f32 = 1.25;
 
 /// [r42-hkbugs] How far things are on foot from one place, for choosing
 /// among many (a shop, a park, a job, a way to travel) without a route
 /// search each: the straight line, or where the walkways only lead there a
-/// long way round (one tunnel under a harbor, a railway, a highway) the
-/// straight line whose usual way round is as long. So a place across the
+/// long way around (one tunnel under a harbor, a railway, a highway) the
+/// straight line whose usual detour is as long. So a place across the
 /// water counts as far as it is to walk, not as near as it looks: people
 /// in the Hong Kong run set off for a park 3 km over the harbor and walked
 /// for 13 to 22 hours.
@@ -171,25 +171,25 @@ pub struct WaysFrom<'a> {
 }
 
 impl WaysFrom<'_> {
-    fn metres(&self, node: Option<u32>, crow: f32) -> f32 {
+    fn meters(&self, node: Option<u32>, crow: f32) -> f32 {
         let joined = |n: &u32| self.walk.component(*n) == self.walk.component(self.node);
-        node.filter(joined).map_or(crow, |n| crow.max(self.index.cost_at_least(self.node, n) / USUAL_WAY_ROUND))
+        node.filter(joined).map_or(crow, |n| crow.max(self.index.cost_at_least(self.node, n) / USUAL_DETOUR))
     }
 
     /// To the point `q`. (Where no walkway leads there: the straight line;
     /// whether it can be reached at all is the route's to say.)
     pub fn to(&self, q: Vec2) -> f32 {
-        self.metres(self.walk.snap_end(q), self.at.distance(q))
+        self.meters(self.walk.snap_end(q), self.at.distance(q))
     }
 
     /// To walk node `n`.
     pub fn to_node(&self, n: u32) -> f32 {
-        self.metres(Some(n), self.at.distance(self.walk.nodes[n as usize].pos))
+        self.meters(Some(n), self.at.distance(self.walk.nodes[n as usize].pos))
     }
 
     /// To the lot `id` with its middle at `center`.
     pub fn to_lot(&self, id: LotId, center: Vec2) -> f32 {
-        self.metres(self.index.lot_node.get(&id).copied(), self.at.distance(center))
+        self.meters(self.index.lot_node.get(&id).copied(), self.at.distance(center))
     }
 }
 
@@ -229,7 +229,7 @@ impl RouteIndex {
 
     /// The least a walk from node `a` to node `b` can cost, by the
     /// landmarks: never more than the way there, and close to it where the
-    /// walkways go a long way round (one tunnel under a harbor).
+    /// walkways go a long way around (one tunnel under a harbor).
     fn cost_at_least(&self, a: u32, b: u32) -> f32 {
         let nl = self.landmarks;
         let (ra, rb) = (&self.lm[a as usize * nl..(a as usize + 1) * nl], &self.lm[b as usize * nl..(b as usize + 1) * nl]);

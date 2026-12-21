@@ -369,7 +369,7 @@ impl RoadNetwork {
     /// a station's stub, a dead end) nearest `p` within `reach`, with its
     /// level: a footpath dropped there carries the street on from its end,
     /// where the "connect here" marker stands, instead of landing on the
-    /// pavement 6 to 9 m back along its side.
+    /// sidewalk 6 to 9 m back along its side.
     pub fn dead_end_near(&self, p: Vec2, reach: f32) -> Option<(Vec2, f32)> {
         self.nodes_near(p, reach)
             .into_iter()

@@ -305,7 +305,7 @@ impl World {
             if no_other_way && opt.mode == TripMode::Walk {
                 bits |= crate::travel_log::MODE_NO_OTHER_WAY;
                 self.vehicles.stats.walked_no_other_way_today += 1;
-                self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far * crate::walk::USUAL_WAY_ROUND / 1000.0);
+                self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far * crate::walk::USUAL_DETOUR / 1000.0);
             }
             self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
@@ -415,7 +415,7 @@ impl World {
         true
     }
 
-    /// [r42-hkbugs] The metres a walk from `a` to `b` counts as: the one
+    /// [r42-hkbugs] The meters a walk from `a` to `b` counts as: the one
     /// reading of "how far on foot" (`walk::WaysFrom`).
     pub fn on_foot(&self, a: Vec2, b: Vec2) -> f32 {
         self.walk.ways_from(a).map_or(a.distance(b), |w| w.to(b))
@@ -937,7 +937,7 @@ impl World {
         true
     }
 
-    /// [r42-hkbugs] (B14) `id` stays where they are: `far` metres on foot
+    /// [r42-hkbugs] (B14) `id` stays where they are: `far` meters on foot
     /// is the only way to where they were going. Someone who could not get
     /// to work `NO_WAY_TO_WORK` shifts running gives the job up, for one
     /// they can get to (`job_search`, nearest first).
@@ -945,7 +945,7 @@ impl World {
         self.vehicles.stats.stayed_no_way_today += 1;
         let (tick, today) = (self.clock.tick, self.clock.day());
         let c = &mut self.citizens[id];
-        c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far * crate::walk::USUAL_WAY_ROUND / 1000.0);
+        c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far * crate::walk::USUAL_DETOUR / 1000.0);
         c.next_decision_tick = c.next_decision_tick.max(tick + STAY_AFTER_NO_WAY);
         if purpose != Purpose::Work {
             return;
@@ -1241,7 +1241,7 @@ pub const WALK_FAR_COST: f32 = 15.0;
 /// [r26-traffic] Past this a walk is out when any other way exists
 /// (`WALK_RULED_OUT` on its cost: last, kept only for when every other
 /// way falls through), and with none the trip is not made, except home.
-/// [r42-hkbugs] Crow metres (`World::on_foot`: 2.5 km as walked, half an
+/// [r42-hkbugs] Crow meters (`World::on_foot`: 2.5 km as walked, half an
 /// hour's walk and 7.7 hours by the game's clock; it was 3 km, 11.6 hours).
 pub const WALK_FAR: f32 = 2000.0;
 pub const WALK_RULED_OUT: f32 = 10_000.0;

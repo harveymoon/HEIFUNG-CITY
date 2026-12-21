@@ -431,7 +431,7 @@ impl World {
         for k in 0..WANDER_CANDIDATES {
             let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
             let i = near[(h % near.len() as u64) as usize];
-            // [r42-hkbugs] Not the far bank: near by, but a long way round.
+            // [r42-hkbugs] Not the far bank: near by, but a long way around.
             if ways.as_ref().is_some_and(|w| w.to_node(i) > WANDER_REACH * 2.0) {
                 continue;
             }
