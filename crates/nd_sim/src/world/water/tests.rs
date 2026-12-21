@@ -780,3 +780,42 @@ fn low_bridges_stop_tall_vessels_only() {
     let beside = [p + flow * 30.0, p + flow * 90.0];
     assert!(w.low_bridge_on(&beside, 20.0).is_none(), "a way that stays off the bridge is never stopped by it");
 }
+
+/// [r42-transit] The locals on a pier come by the minute: three boats half an
+/// hour apart carry as many as one after ninety minutes, those left behind
+/// wait for the next, and a short headway takes more boats.
+#[test]
+fn a_ferry_carries_who_comes_to_the_pier_and_runs_the_boats_its_headway_takes() {
+    let mut w = valley(3);
+    w.economy.treasury = 500_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let mut built = Vec::new();
+    for (side, along) in [(1.0, 0.0), (-1.0, 120.0), (1.0, 260.0), (-1.0, -200.0)] {
+        if let Ok(b) = w.place_port(PortKind::FerryTerminal, p + n * side * (width * 0.5 + 20.0) + flow * along) {
+            built.push(b);
+        }
+        if built.len() == 2 {
+            break;
+        }
+    }
+    let [a, b] = built[..] else { panic!("two terminals on the river") };
+    let mut port = w.ports.port_of(a).unwrap().clone();
+    let noon = 12 * 60;
+    let half = w.pier_locals(&port, a, Some(b), noon, 30);
+    let long = w.pier_locals(&port, a, Some(b), noon, 90);
+    assert!(half > 0.0 && (3.0 * half - long).abs() < 1e-3, "{half} each half hour, {long} in ninety minutes");
+    assert_eq!(w.pier_locals(&port, a, Some(b), noon, 600), long, "nobody waits on past their patience");
+    assert!(w.pier_locals(&port, a, Some(b), 8 * 60, 30) > half, "more in the rush");
+    port.left_behind = 40.0;
+    assert_eq!(w.pier_locals(&port, a, Some(b), noon, 30), half + 40.0);
+    // The fleet: two in the upkeep, more to keep a short headway far out.
+    w.refresh_ferry_links();
+    assert_eq!(w.ferry_fleet(a), crate::ports::FERRIES_PER_TERMINAL);
+    for l in &mut w.ports.links {
+        l.metres = 1200.0;
+    }
+    let line = crate::timetable::LineRef::Ferry(a);
+    w.set_line_timetable(line, Some(crate::timetable::Timetable::flat(crate::timetable::Kind::Ferry, 20))).unwrap();
+    let fleet = w.ferry_fleet(a);
+    assert!((4..=crate::ports::FERRY_FLEET_MAX).contains(&fleet), "{fleet} boats for one every 20 minutes over 1.2 km");
+}

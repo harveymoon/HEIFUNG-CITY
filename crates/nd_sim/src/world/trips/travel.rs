@@ -227,6 +227,7 @@ impl World {
                     self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
                     if fresh {
                         self.begin_trip(id, opt.mode, dist);
+                        self.citizens[id].commute.expected = opt.minutes / self.mode_pace(opt.mode);
                         // [passengers] Coworkers and family setting off
                         // from here the same way come along.
                         crate::prof!("tt_pick_up", self.pick_up(id, origin, target, purpose));
@@ -301,6 +302,7 @@ impl World {
             self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
+                self.citizens[id].commute.expected = opt.minutes / self.mode_pace(opt.mode);
             }
             if let (Some(at), TripMode::Walk) = (bike_missing, opt.mode) {
                 let d = &mut self.vehicles.bikes.today;
@@ -425,7 +427,7 @@ impl World {
         let mut push = |mode: TripMode, minutes: f32, money: f32, comfort: f32, plan: ModePlan| {
             let pain = c.commute.pain_of(mode);
             let cost = option_cost(minutes, time_w, money, money_w, comfort, pain);
-            cheapest.set(cheapest.get().min(cost));
+            cheapest.set(cheapest.get().min(cost + minutes * (self.mode_pace(mode) - 1.0) * time_w));
             out.push(ModeOption { mode, minutes, money, comfort, pain, cost, plan });
         };
         // On foot: always possible, tiring when long.
@@ -726,6 +728,12 @@ impl World {
         // fall through when tried); past `BIKE_EASY` the bike likewise
         // falls off. A walk for its own sake (a stroll, a bench, the park)
         // is exempt.
+        // [r42-transit] Every way at the pace trips by it really go.
+        for o in out.iter_mut() {
+            let more = o.minutes * (self.mode_pace(o.mode) - 1.0);
+            o.minutes += more;
+            o.cost += more * time_w;
+        }
         let leisure = is_leisure(q.purpose);
         let other_way = out.iter().any(|o| o.mode != TripMode::Walk);
         for o in out.iter_mut() {

@@ -168,6 +168,7 @@ impl World {
         c.commute.mode = Some(mode);
         c.commute.started = tick;
         c.commute.distance = distance;
+        c.commute.expected = 0.0;
         c.commute.searched = 0.0;
         c.commute.search_since = 0;
         c.commute.fee = 0.0;

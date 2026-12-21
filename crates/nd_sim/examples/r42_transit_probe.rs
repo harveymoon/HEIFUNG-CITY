@@ -21,7 +21,8 @@ fn main() {
     if args.iter().any(|a| a == "lanes") {
         w.economy.treasury += 10_000_000.0;
         for r in w.transit.routes.keys().collect::<Vec<_>>() {
-            println!("   {}: {:?}", w.transit.routes[r].name, w.set_line_bus_lanes(r, true));
+            let done = w.set_line_bus_lanes(r, true);
+            println!("   {}: {done:?}", w.transit.routes[r].name);
         }
     }
     if args.iter().any(|a| a == "riders") {
@@ -125,7 +126,7 @@ fn main() {
     let mut told: BTreeMap<&'static str, Vec<(f32, f32)>> = BTreeMap::new();
     for (id, _) in &w.citizens {
         let Some(p) = w.insight.people.get(id) else { continue };
-        for r in p.log.records() {
+        for r in p.trips.records() {
             let nd_sim::insight::Ev::Trip { mode, minutes, leg: false, .. } = r.ev else { continue };
             let Some(t) = w.travel.trips(id).find(|t| t.done && t.depart == r.tick && t.depart >= start && t.events & nd_sim::travel_log::ev::CUT == 0) else { continue };
             if minutes > 0.0 {

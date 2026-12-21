@@ -254,7 +254,42 @@ impl LaneNetwork {
     /// [r42-transit] Within reason: it turns back too where that saves
     /// `BUS_TURN_SAVES` (`or_turn_back`).
     pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
-        self.or_turn_back(self.find_route_round_by(from_seg, from, to_seg, to, true), || self.find_route_round_by(from_seg, from, to_seg, to, false))
+        let found = self.or_turn_back(self.find_route_round_by(from_seg, from, to_seg, to, true), || self.find_route_round_by(from_seg, from, to_seg, to, false));
+        // Still a long way: around in the street where it stands, from the
+        // curb across it, as a bus does at the end of its line.
+        let metres = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
+        if found.as_ref().is_some_and(|(w, _)| metres(w) <= BUS_TURN_SAVES) {
+            return found;
+        }
+        let turned = || -> Option<BusWay> {
+            let (start, s, _) = self.nearest_lane_on(from_seg, from)?;
+            let (goal, s_end, _) = self.nearest_lane_on(to_seg, to)?;
+            let (opp, s0) = self.across(start, s)?;
+            self.route_search(opp, s0, goal, s_end, &Detour { no_turnback: true, ..Detour::BUS })
+        };
+        match (found, turned()) {
+            (Some((w, _)), Some(t)) if metres(&t) + BUS_TURN_SAVES < metres(&w) => Some((t, true)),
+            (None, Some(t)) => Some((t, true)),
+            (f, _) => f,
+        }
+    }
+
+    /// [r42-transit] The curb lane across the street from `lane` and the
+    /// place on it level with `s`: where a vehicle that turns around in the
+    /// street goes on from. None on a one-way street, a highway, a slip road
+    /// or a roundabout.
+    pub fn across(&self, lane: LaneId, s: f32) -> Option<(LaneId, f32)> {
+        let l = self.lanes.get(lane as usize)?;
+        let LaneKind::Road { segment, forward, .. } = l.kind else { return None };
+        if l.highway || l.ramp || self.rings.circulating.contains(&lane) {
+            return None;
+        }
+        let opp = self.lanes_on(&segment)?.iter().copied().find(|&o| {
+            let o = &self.lanes[o as usize];
+            matches!(o.kind, LaneKind::Road { forward: f, .. } if f != forward) && o.right.is_none()
+        })?;
+        let along = (s / l.length.max(0.1)).clamp(0.0, 1.0);
+        Some((opp, self.lanes[opp as usize].length * (1.0 - along)))
     }
 
     /// [r42-transit] A bus's way `round`, never turning back, or the way

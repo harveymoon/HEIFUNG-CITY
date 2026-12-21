@@ -568,7 +568,7 @@ impl World {
     /// ride used to be a number for each boat, whatever the gap, up to 150:
     /// a boat every half hour would have carried three times the riders of
     /// one every 90 minutes, and nobody was seen to be left behind.
-    fn pier_locals(&self, port: &Port, b: BuildingId, to: Option<BuildingId>, minute: u32, since: u64) -> f32 {
+    pub(super) fn pier_locals(&self, port: &Port, b: BuildingId, to: Option<BuildingId>, minute: u32, since: u64) -> f32 {
         let minutes = (since as f32).min(ports::PIER_PATIENCE);
         port.left_behind + self.pier_rate(port, b, to, minute) * minutes
     }

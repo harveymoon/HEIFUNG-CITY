@@ -29,6 +29,9 @@ pub const BUS_CAPACITY: usize = 40;
 pub const BUS_BIKE_RACK: usize = 4;
 /// Seconds a bus stands at a stop.
 pub const DWELL_SECONDS: f32 = 18.0;
+/// [r42-transit] And how much longer to turn around in the street at the end
+/// of its line, where nothing nearer lets it (`LaneNetwork::find_bus_leg`).
+pub const TURN_SECONDS: f32 = 25.0;
 /// Sim minutes a rider waits before giving up and walking. Vehicles move
 /// `traffic_seconds_per_tick` (4) seconds per clock minute, so a bus loop of
 /// a kilometre comes round in well under an hour; three hours is a generous
@@ -115,8 +118,9 @@ pub const DETOUR_SLACK: f32 = 50.0;
 /// `turns_back`), or a detour against the shortest legal drive.
 pub fn leg_note(net: &LaneNetwork, i: usize, lanes: &[LaneId], s0: f32, s1: f32, line: &[Vec2], turns_back: bool) -> Option<LineProblem> {
     if turns_back {
-        let back = lanes.iter().map(|&l| &net.lanes[l as usize]).find(|l| l.uturn || l.turnaround)?;
-        return Some(LineProblem::TurnsBack { leg: i, at: back.points[0], circle: !back.uturn });
+        // [r42-transit] (Neither: around in the street, where it stands.)
+        let back = lanes.iter().map(|&l| &net.lanes[l as usize]).find(|l| l.uturn || l.turnaround);
+        return Some(LineProblem::TurnsBack { leg: i, at: back.map_or(line[0], |l| l.points[0]), circle: back.is_some_and(|l| !l.uturn) });
     }
     let (first, last) = (*lanes.first()?, *lanes.last()?);
     let metres = crate::geom::path_length(line);
@@ -827,7 +831,11 @@ impl Transit {
             let b = route.stops[(i + 1) % n];
             match leg {
                 Some(((lanes, s0, s1), turns_back)) => {
-                    let line = net.polyline(&lanes, s0, s1);
+                    let mut line = net.polyline(&lanes, s0, s1);
+                    // [r42-transit] Around in the street at the stop.
+                    if line.first().is_some_and(|p| p.distance(a.pos) > crate::roads::LANE_WIDTH) {
+                        line.insert(0, a.pos);
+                    }
                     route.leg_notes.extend(leg_note(net, i, &lanes, s0, s1, &line, turns_back));
                     route.legs.push(line);
                     route.leg_lanes.push(Some((lanes, s0, s1)));

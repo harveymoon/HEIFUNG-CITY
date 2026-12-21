@@ -196,7 +196,7 @@ fn road_word(m: &mut crate::mesh::MeshData, lane: &nd_sim::traffic::Lane, s: f32
     let (foot, d) = lane.point_at(s);
     let right = Vec2::new(-d.y, d.x);
     for (i, ch8) in word.bytes().enumerate() {
-        for (x0, y0, x1, y1) in crate::buildings::parts::boxes::glyph_rects(ch8) {
+        for (x0, y0, x1, y1) in crate::buildings::parts::glyph_rects(ch8) {
             let at = |x: u8, y: u8| foot + right * ((i as f32 * 4.0 + x as f32) * cw - WIDE * 0.5) + d * ((5 - y) as f32 * ch);
             m.ground_polygon(&[at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], MARK_Y + 0.003, c);
         }

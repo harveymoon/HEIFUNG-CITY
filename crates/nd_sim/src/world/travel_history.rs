@@ -85,7 +85,32 @@ fn why_words(t: &TripEntry) -> String {
     }
 }
 
+/// [r42-transit] A trip counts for at most this many times what was reckoned
+/// (`World::mode_pace`).
+const PACE_ODD: f32 = 5.0;
+/// [r42-transit] Minutes of trips by a mode before its pace is known, and the
+/// least and most it says.
+const PACE_KNOWN: f32 = 3000.0;
+const PACE_RANGE: (f32, f32) = (0.8, 2.5);
+
 impl World {
+    /// [r42-transit] How long trips by `mode` really take in this city
+    /// against the sums of the mode choice (straight-line distances at the
+    /// mode's speed, a fair share for the way around): lights and crossings,
+    /// queues, a full rack, a rider's walk around a block. Everyone knows it
+    /// from their own trips, so the choice is made by it
+    /// (`mode_options_with`). Bikes were reckoned at 21 minutes for trips
+    /// that took 41 where the metro's took 1.1 times what was said: half the
+    /// town rode a bike because the bike's sums were the kindest.
+    pub fn mode_pace(&self, mode: crate::citizens::TripMode) -> f32 {
+        let s = &self.vehicles.stats;
+        let (took, reckoned) = (s.trip_took[mode.index()], s.trip_reckoned[mode.index()]);
+        if reckoned < PACE_KNOWN {
+            return 1.0;
+        }
+        (took / reckoned).clamp(PACE_RANGE.0, PACE_RANGE.1)
+    }
+
     /// [r37-people] (audit #29) A trip (`fresh`) or a leg of one set off
     /// by `modes` (`travel_log` bits) from `origin` to `target`: the one
     /// way a leg is recorded, into both the travel history (the person
@@ -120,6 +145,16 @@ impl World {
         if c.commute.rage >= 0.5 {
             events |= ev::RAGE;
         }
+        // [r42-transit] What the trip took against what was reckoned.
+        if let (Some(mode), true) = (c.commute.mode, c.commute.expected > 0.0) {
+            let (m, reckoned) = (mode.index(), c.commute.expected);
+            let took = self.clock.tick.saturating_sub(c.commute.started) as f32;
+            let s = &mut self.vehicles.stats;
+            // (One lost for a day says nothing about the rest.)
+            s.trip_took[m] += took.min(reckoned * PACE_ODD);
+            s.trip_reckoned[m] += reckoned;
+        }
+        let Some(c) = self.citizens.get(id) else { return };
         let paid = c.commute.fee + c.commute.toll;
         self.travel.note(id, events, paid);
         self.travel.finish(id, self.clock.tick, at);

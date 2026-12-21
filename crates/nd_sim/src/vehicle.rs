@@ -1183,6 +1183,13 @@ pub struct CarStats {
     pub trips_today: [u32; MODE_SLOTS],
     #[serde(deserialize_with = "de_slots")]
     pub trips_yesterday: [u32; MODE_SLOTS],
+    /// [r42-transit] Minutes the trips finished lately took, by mode, and
+    /// the minutes their choice had reckoned (halved each midnight):
+    /// `World::mode_pace`.
+    #[serde(deserialize_with = "de_slots")]
+    pub trip_took: [f32; MODE_SLOTS],
+    #[serde(deserialize_with = "de_slots")]
+    pub trip_reckoned: [f32; MODE_SLOTS],
     /// Drivers who had to look beyond their destination for a space.
     pub circled_today: u32,
     /// [r26-movebugs] (PT31-17) Deliveries left near the owner's home

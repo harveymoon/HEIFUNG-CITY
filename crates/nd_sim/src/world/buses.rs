@@ -637,8 +637,16 @@ impl World {
                     Some(n) => *n == 0,
                     None => !in_service,
                 };
-                if home {
-                    bus.to_depot = true;
+                // [r42-transit] With riders aboard it first sets them down
+                // at their stops, taking nobody on (as a bus taken off after
+                // a rush): the last buses of the night drove their riders to
+                // the depot, for hours in the night's queues.
+                if home && !bus.to_depot {
+                    if bus.passengers.is_empty() {
+                        bus.to_depot = true;
+                    } else {
+                        bus.retiring = true;
+                    }
                 }
             }
         }
@@ -953,11 +961,24 @@ impl World {
         // from there is it set on a route from the stop's own street.
         let s_here = self.traffic.cars[car_id].s;
         let lane_here = self.traffic.cars[car_id].route[self.traffic.cars[car_id].idx];
-        let drawn = if next_idx == usize::MAX {
-            None
-        } else {
-            self.transit.routes[bus.route].leg_lanes.get(stop_idx).cloned().flatten().filter(|(lanes, s0, s1)| lanes.first() == Some(&lane_here) && (lanes.len() > 1 || *s1 >= s_here) && *s0 <= s_here + 30.0)
-        };
+        let leg = if next_idx == usize::MAX { None } else { self.transit.routes[bus.route].leg_lanes.get(stop_idx).cloned().flatten() };
+        // [r42-transit] A leg that begins at the curb across the street: the
+        // bus turns around here (`LaneNetwork::find_bus_leg`) and pulls out
+        // from there when the way is clear.
+        let across = self.traffic.net.across(lane_here, s_here);
+        if let Some((lanes, _, s1)) = leg.clone().filter(|(lanes, ..)| lanes.first() != Some(&lane_here) && across.is_some_and(|a| lanes.first() == Some(&a.0))) {
+            let s0 = across.map_or(0.0, |a| a.1);
+            self.traffic.reroute(car_id, lanes, s0, s1);
+            self.traffic.pull_in(car_id, hold + transit::TURN_SECONDS);
+            if let Some(b) = self.traffic.cars[car_id].bus.as_mut() {
+                b.next_stop = next_idx;
+                b.passengers = passengers;
+                b.retiring = retiring;
+            }
+            self.begin_leg(car_id);
+            return;
+        }
+        let drawn = leg.filter(|(lanes, s0, s1)| lanes.first() == Some(&lane_here) && (lanes.len() > 1 || *s1 >= s_here) && *s0 <= s_here + 30.0);
         let goal = self.traffic.net.nearest_lane_on(to_seg, to_pos);
         let from_here = || goal.and_then(|(g, s1, _)| self.traffic.route_from_here(car_id, g, s1).map(|r| (r, s_here, s1)));
         match drawn.map(|(lanes, _, s1)| (lanes, s_here, s1)).or_else(from_here).or_else(|| self.traffic.net.find_route(here.segment, pos, to_seg, to_pos)) {

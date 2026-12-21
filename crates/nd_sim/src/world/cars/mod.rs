@@ -321,6 +321,9 @@ impl World {
         let s = &mut self.vehicles.stats;
         s.trips_yesterday = s.trips_today;
         s.trips_today = Default::default();
+        for m in s.trip_took.iter_mut().chain(s.trip_reckoned.iter_mut()) {
+            *m *= 0.5;
+        }
         s.bought_today = 0;
         s.sold_today = 0;
         s.bikes_bought_today = 0;
