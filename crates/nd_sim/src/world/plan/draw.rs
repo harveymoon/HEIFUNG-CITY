@@ -135,14 +135,9 @@ pub struct RoadRefusal {
     /// [r42-bridges] Where on the map the trouble is, when it has a place:
     /// the end over the water, where a tunnel breaks out, the crossing.
     pub at: Option<Vec2>,
-    pub road: PlannedRoad,
-}
-
-impl RoadRefusal {
     /// [r42-bridges] It only wants its bridge picked.
-    pub fn wants_bridge(&self) -> bool {
-        self.road.bridge.is_none() && !self.road.crossings.is_empty()
-    }
+    pub wants_bridge: bool,
+    pub road: PlannedRoad,
 }
 
 impl World {
@@ -210,18 +205,23 @@ impl World {
         let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
         let cost = self.road_works_cost(&(built.clone(), built_levels.clone(), spec), &spans, &[]);
         let nodes: Vec<crate::roads::NodeId> = laid.ways.iter().flat_map(|w| w.pieces.iter()).filter_map(|&p| laid.roads.try_segment(p)).flat_map(|s| [s.a, s.b]).collect();
-        let water = self
-            .tunnel_refusal(&laid.roads, |w| w == Some(new.0))
-            .or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter()))
-            .or_else(|| self.bridge_refusal(&spans, req.bridge));
+        let water = self.tunnel_refusal(&laid.roads, |w| w == Some(new.0)).or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter()));
+        let bridge = self.bridge_refusal(&spans, req.bridge);
         warnings.extend(self.tube_warning(&built, &built_levels));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
         let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
         let gesture = Gesture::Road { points, lanes_fwd: req.lanes_fwd, lanes_bwd: req.lanes_bwd, curved, kind, elevation, car_only: req.car_only };
         let offers = crate::bridges::offers_over(&crossings);
         let road = PlannedRoad { gesture, built, built_levels, warnings, path, crossings, offers, bridge: req.bridge, cost };
-        let out = match self.road_refusal(&road.built, &road.built_levels, spec).map(|why| (why, None)).or(water.map(|(why, at)| (why, Some(at)))) {
-            Some((why, at)) => Err(RoadRefusal { why, at, road }),
+        // The bridge last: it is picked once the way itself can be laid.
+        let placed = |(why, at): (String, Vec2)| (why, Some(at), false);
+        let wants = req.bridge.is_none();
+        let refusal = water
+            .map(placed)
+            .or_else(|| self.road_refusal(&road.built, &road.built_levels, spec).map(|why| (why, None, false)))
+            .or_else(|| bridge.map(|(why, at)| (why, Some(at), wants)));
+        let out = match refusal {
+            Some((why, at, wants_bridge)) => Err(RoadRefusal { why, at, wants_bridge, road }),
             None => Ok(road),
         };
         (out, laid)

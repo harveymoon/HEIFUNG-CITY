@@ -66,7 +66,7 @@ fn a_way_over_water_wants_its_bridge_picked() {
         let (a, b) = banks(&w);
         let mut req = draw(a, b, kind);
         let no = w.plan_road(&req).expect_err("no bridge picked");
-        assert!(no.wants_bridge() && no.why.contains("pick its bridge first") && no.why.contains("Girder $"), "{kind:?}: {}", no.why);
+        assert!(no.wants_bridge && no.why.contains("pick its bridge first") && no.why.contains("Girder $"), "{kind:?}: {}", no.why);
         assert!(no.at.is_some_and(|p| w.landscape.is_water(p)), "the place is on the water");
         assert!(no.road.offers.iter().any(|o| o.kind == BridgeKind::Girder && o.unfit.is_none() && o.price > 0.0));
         // Put into the plan without one (an edit, a script), it is not built.

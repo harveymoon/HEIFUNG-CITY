@@ -439,7 +439,7 @@ pub fn sync_draw_hologram(
     // the water refuses with a pin at the place (not the bridge still to be
     // picked: the pane asks for that).
     tools.offer = Some(crate::tools::RoadOffer::of(&road));
-    let trouble = road.as_ref().err().filter(|no| !no.wants_bridge()).and_then(|no| no.at);
+    let trouble = road.as_ref().err().filter(|no| !no.wants_bridge).and_then(|no| no.at);
     let road = road.unwrap_or_else(|no| no.road);
     tools.grade_warnings = road.warnings;
     if topology.is_some() {

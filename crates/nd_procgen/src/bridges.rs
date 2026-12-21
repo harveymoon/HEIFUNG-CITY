@@ -62,8 +62,8 @@ impl Look {
             steel: mul(palette.steel, 0.8),
             paint: PAINTS[h % PAINTS.len()],
             cable: mul(palette.steel, 0.72),
-            bulbs: mul(palette.lamp, 1.5),
-            neon: palette.sign_colors[(h / 7) % palette.sign_colors.len()],
+            bulbs: mul(palette.lamp, 5.0),
+            neon: mul(palette.sign_colors[(h / 7) % palette.sign_colors.len()], 2.4),
             beacon: palette.aviation_light,
         }
     }
@@ -385,7 +385,8 @@ impl Drawer<'_> {
             let (p, d) = self.b.point(s);
             let side = Vec2::new(-d.y, d.x);
             let c = self.look.concrete;
-            let under = (self.road)(s) - self.b.depth_at(s) - 0.05;
+            let deep = if self.b.kind == BridgeKind::DeckArch { DECK_DROP + SLAB } else { self.b.depth_at(s) };
+            let under = (self.road)(s) - deep - 0.05;
             let base = WATER_LEVEL + 1.0;
             let tall = under - base;
             match self.b.kind {
@@ -526,14 +527,8 @@ impl Drawer<'_> {
         let ribs: Vec<f32> = if hw > 7.0 { vec![-0.72, 0.0, 0.72] } else { vec![-0.66, 0.66] };
         for (s0, s1) in self.b.layout.mains.clone() {
             let span = s1 - s0;
-            let spring = WATER_LEVEL + 1.0;
-            let mid = (s0 + s1) * 0.5;
-            let deep = (span / 45.0).clamp(0.55, 1.6);
-            let crown = (self.road)(mid) - DECK_DROP - SLAB - 0.6 - deep;
-            let y = |s: f32| {
-                let u = (s - s0) / span;
-                spring + (crown - spring).max(0.5) * 4.0 * u * (1.0 - u)
-            };
+            // Heights of the ribs, as the sim holds ships to them.
+            let rib = |d: &Self, s: f32| d.b.rib(s.clamp(s0 + 0.01, s1 - 0.01)).unwrap_or((0.0, 0.0));
             let w = (hw * 0.16).clamp(0.5, 1.3);
             let st = self.stations(s0, s1, (span / 18.0).max(1.5));
             for &r in &ribs {
@@ -543,8 +538,8 @@ impl Drawer<'_> {
                         let p = d.at(s, side + v, 0.0);
                         Vec3::new(p.x, y, p.z)
                     };
-                    let thick = deep * (1.0 + 0.5 * ((s - mid) / span * 2.0).powi(2));
-                    [q(-w, y(s) + deep), q(w, y(s) + deep), q(w, y(s) + deep - thick), q(-w, y(s) + deep - thick)]
+                    let (top, low) = rib(d, s);
+                    [q(-w, top), q(w, top), q(w, low), q(-w, low)]
                 };
                 for p in st.windows(2) {
                     let (a, b) = (ring(self, p[0]), ring(self, p[1]));
@@ -554,7 +549,7 @@ impl Drawer<'_> {
                 let n = (span / 5.0).round().max(4.0) as usize;
                 for k in 1..n {
                     let s = s0 + span * k as f32 / n as f32;
-                    let (foot, top) = (y(s) + deep - 0.1, (self.road)(s) - DECK_DROP - SLAB);
+                    let (foot, top) = (rib(self, s).0 - 0.1, (self.road)(s) - DECK_DROP - SLAB);
                     if top - foot < 0.7 {
                         continue;
                     }
@@ -566,7 +561,8 @@ impl Drawer<'_> {
             for k in 1..8 {
                 let s = s0 + span * k as f32 / 8.0;
                 let (a, b) = (self.at(s, ribs[0] * hw, 0.0), self.at(s, -ribs[0] * hw, 0.0));
-                let yy = y(s) + deep * 0.5;
+                let (top, low) = rib(self, s);
+                let yy = (top + low) * 0.5;
                 self.cell(s).lod(Lod::Mid, |g| g.part(Surface::Concrete).beam(Vec3::new(a.x, yy, a.z), Vec3::new(b.x, yy, b.z), 0.45, rgba(mul(c, 0.82))));
             }
         }
@@ -686,7 +682,7 @@ impl Drawer<'_> {
         for sgn in [-1.0f32, 1.0] {
             let tip = self.at(s, sgn * top_side, h + 0.35);
             let g = self.cell(s);
-            g.part(Surface::Glow).boxed(tip, Vec3::splat(0.55), yaw, rgba(look.beacon));
+            g.part(Surface::Glow).boxed(tip, Vec3::splat(0.8), yaw, rgba(mul(look.beacon, 2.0)));
             let n = 5;
             for k in 0..n {
                 let (u0, u1) = (0.06 + 0.9 * k as f32 / n as f32, 0.06 + 0.9 * (k as f32 + 0.86) / n as f32);
@@ -697,7 +693,7 @@ impl Drawer<'_> {
                         Vec3::new(at.x, road + h * u, at.y)
                     };
                     let (a, b) = (q(u0), q(u1));
-                    self.cells_glow(s).beam(a, b, 0.16, rgba(mul(look.neon, 0.9)));
+                    self.cells_glow(s).beam(a, b, (w * 0.16).clamp(0.16, 0.5), rgba(look.neon));
                 }
             }
         }
@@ -746,7 +742,7 @@ impl Drawer<'_> {
                             g.part(Surface::Matte).tube(a, a + along * 2.2, 0.16, 8, rgba(look.steel));
                         });
                         // A bulb low on the stay.
-                        self.cell(s).part(Surface::Glow).boxed(a + along * 3.0, Vec3::splat(0.2), 0.0, rgba(look.bulbs));
+                        self.cell(s).part(Surface::Glow).boxed(a + along * 3.0, Vec3::splat(0.32), 0.0, rgba(look.bulbs));
                     }
                 }
             }
@@ -814,7 +810,7 @@ impl Drawer<'_> {
                     });
                 }
                 // The necklace of bulbs along the cable.
-                self.cells_glow(s).boxed(b + Vec3::Y * (r + 0.28), Vec3::splat(0.34), yaw, rgba(look.bulbs));
+                self.cells_glow(s).boxed(b + Vec3::Y * (r + 0.32), Vec3::splat((len / 1500.0).clamp(0.3, 0.75)), yaw, rgba(look.bulbs));
             }
             // Outriggers the hangers hold the deck by.
             self.bar_along(0.0, len, sgn * (hw + w * 0.25), -0.25, w * 0.5 + 0.7, 0.35, Surface::Matte, mul(look.paint, 0.85));
@@ -845,7 +841,7 @@ impl Drawer<'_> {
                 let st = self.stations(0.0, len, self.step());
                 for w in st.windows(2) {
                     let (a, b) = (self.at(w[0], sgn * (hw + 0.26), -0.34), self.at(w[1], sgn * (hw + 0.26), -0.34));
-                    self.cells_glow(w[0]).beam(a, b, 0.07, rgba(mul(look.neon, 0.8)));
+                    self.cells_glow(w[0]).beam(a, b, 0.14, rgba(look.neon));
                 }
             }
         }
@@ -858,7 +854,7 @@ impl Drawer<'_> {
                 let r = ((s1 - s0) / 130.0).clamp(0.32, 1.0);
                 for sgn in [-1.0f32, 1.0] {
                     let p = self.at(s0 + (s1 - s0) * u, sgn * (v + r * 0.8), up);
-                    self.cells_glow(s0 + (s1 - s0) * u).boxed(p, Vec3::splat(0.26), 0.0, rgba(look.bulbs));
+                    self.cells_glow(s0 + (s1 - s0) * u).boxed(p, Vec3::splat(0.42), 0.0, rgba(look.bulbs));
                 }
             }
         }
@@ -869,7 +865,7 @@ impl Drawer<'_> {
                     let s = s0 + (s1 - s0) * k as f32 / n as f32;
                     for sgn in [-1.0f32, 1.0] {
                         let p = self.at(s, sgn * (hw + FRAME_OUT + 0.35), l.height - 0.1);
-                        self.cells_glow(s).boxed(p, Vec3::splat(0.2), 0.0, rgba(mul(look.bulbs, 0.8)));
+                        self.cells_glow(s).boxed(p, Vec3::splat(0.3), 0.0, rgba(mul(look.bulbs, 0.8)));
                     }
                 }
             }

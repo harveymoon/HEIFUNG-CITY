@@ -2769,7 +2769,20 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   slope of about one in ten up the banks); the basin centre stays dry. Road polylines are split at
   every waterline so a bridge is exactly the span; bridge segments are flagged, their ends set at deck
   height (water + 7 m) and every node raised until no segment is steeper than its grade (street 7%,
-  rail 3%, path 10%); new bridge metres are charged on implement. `Ground` is a 4 m raster of the built
+  rail 3%, path 10%). [r42-bridges] **Bridges** (`nd_sim::bridges`, `world/water/bridges.rs`,
+  `nd_procgen::bridges`): a way over water is laid only once its bridge is picked: girder or box
+  girder (simple), truss, deck arch, tied arch, cable-stayed with one or two towers, suspension.
+  `Crossing::layout` is the one rule for what fits (length, no bend over 4 degrees and no way joining
+  mid-water for the special ones) and how it stands (piers, towers, main spans, a crest that climbs at
+  5%, rail 2%, up to the 17 m that clears every ship); the pick is kept per way (`Bridges::chosen`), a
+  way without one (older saves, the game's own works) stands on girders. Heights, the ground's decks,
+  the drawing and the ships' clearance (`low_bridge_on`) all read the same `BridgeSpan`. Refused, with
+  the place: an end over water, a tunnel piece that would surface in it (5 m down until ashore), a way
+  joining a special bridge mid-water. **Road works are paid for** (`WorksCost`, `road_works_cost`):
+  $1 a meter of lane, $0.50 of path, $4 of track, earth moved, viaduct and tunnel floor by the square
+  meter (tunnels by depth, twice under water), bridges by width, span, piers and depth; only what is
+  new is charged, and the project is refused when the treasury is short. `try_implement` is the
+  player's (charged, checked); `implement` is the game's own and scripts' (free). `Ground` is a 4 m raster of the built
   ground: terrain blended into each road's profile within 22 m (where two roads' cores overlap at
   about one height, the lower holds, so the ground stays under both surfaces) and flattened to a pad
   under every lot

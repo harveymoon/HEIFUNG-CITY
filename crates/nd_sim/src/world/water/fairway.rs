@@ -66,6 +66,16 @@ impl World {
         let mut piers: Vec<([Vec2; 2], f32)> = self.ports.ports.values().map(|p| (p.pier, p.kind.pier().1 * 0.5)).collect();
         piers.extend(self.attractions.piers.values().map(|d| ([d.root, d.tip], d.width.max(d.head) * 0.5)));
         piers.extend(self.shore.jetties.values().map(|j| ([j.root, j.tip], 1.5)));
+        // [r42-bridges] The piers and towers of the bridges ships pass under
+        // (a plain girder bridge's stand too close together to steer
+        // between, and its deck is too low for a ship).
+        for b in self.bridges.spans.iter().filter(|b| b.kind != crate::bridges::BridgeKind::Girder) {
+            let half = b.crossing.hw + 2.0;
+            for (at, thick) in b.layout.piers.iter().map(|s| (*s, 2.5)).chain(b.layout.towers.iter().map(|s| (*s, 5.0))) {
+                let (p, d) = b.point(at);
+                piers.push(([p - d.perp() * half, p + d.perp() * half], thick));
+            }
+        }
         Fairways { land: &self.landscape, swim, piers }
     }
 }

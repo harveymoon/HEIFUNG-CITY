@@ -346,7 +346,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     let road = match planned {
         Ok(road) => road,
-        Err(no) if no.wants_bridge() => {
+        Err(no) if no.wants_bridge => {
             let kinds: Vec<&str> = no.road.offers.iter().filter(|o| o.unfit.is_none()).map(|o| o.kind.key()).collect();
             return Err(format!("{}; send bridge: one of {} (check: true lists what each costs)", no.why, kinds.join(", ")));
         }

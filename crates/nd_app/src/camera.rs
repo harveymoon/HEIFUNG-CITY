@@ -877,7 +877,9 @@ pub(crate) fn walk_start_on(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, tar
 /// a pier's deck), not on a deck over it; walking on, it keeps to the
 /// surface nearest its feet.
 pub(crate) fn walk_eye_at(w: &nd_sim::World, p: Vec2) -> f32 {
-    EYE_HEIGHT + w.surface_height_near(p, w.ground_height(p)).max(w.pier_deck_at(p).unwrap_or(f32::MIN))
+    // [r42-bridges] Out over the water it stands on the bridge there.
+    let feet = if w.landscape.is_water(p) { w.surface_height(p) } else { w.surface_height_near(p, w.ground_height(p)) };
+    EYE_HEIGHT + feet.max(w.pier_deck_at(p).unwrap_or(f32::MIN))
 }
 
 /// [r25-camwalk] Room a walk eye wants from a building's lot.

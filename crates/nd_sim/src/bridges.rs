@@ -153,6 +153,8 @@ pub const MAX_BEND: f32 = 4.0;
 /// Deck height over the water that clears every ship in the game: the car
 /// ferry's 14.2 m air draft, the deck and a margin.
 pub const SHIP_DECK: f32 = 14.2 + BRIDGE_DECK_DEPTH + 1.4;
+/// How far under the road the top of a deck arch's ribs lies at mid-span.
+const RIB_DROP: f32 = 0.9;
 /// No pier stands closer to the bank than this, meters.
 const END_CLEAR: f32 = 6.0;
 
@@ -190,6 +192,8 @@ pub struct Layout {
     pub crest: f32,
     /// Height of its towers, trusses or arch over the deck, meters.
     pub height: f32,
+    /// How deep the deck hangs under the road at mid-water, meters.
+    pub depth: f32,
 }
 
 impl Layout {
@@ -200,6 +204,11 @@ impl Layout {
         at.sort_by(f32::total_cmp);
         at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max)
     }
+}
+
+/// Depth of a deck arch's ribs at mid-span.
+fn rib_depth(span: f32) -> f32 {
+    (span / 45.0).clamp(0.55, 1.6)
 }
 
 /// Steepest a bridge's own deck climbs to its crest.
@@ -227,7 +236,7 @@ impl Crossing {
                 return Err(format!("it must run straight over the water, this way turns {:.0} degrees there", self.bend));
             }
         }
-        let mut out = Layout::default();
+        let mut out = Layout { depth: BRIDGE_DECK_DEPTH, ..Default::default() };
         // The crest: as high as the way's grade takes it from the banks, up
         // to what clears every ship. A plain girder deck stays level.
         if kind != BridgeKind::Girder && !self.crossed_over {
@@ -265,6 +274,7 @@ impl Crossing {
                 out.piers.extend(even(0.0, len, n));
                 let span = len / n as f32;
                 out.mains = (0..n).map(|k| (span * k as f32, span * (k + 1) as f32)).collect();
+                out.depth = RIB_DROP + rib_depth(span);
             }
             BridgeKind::TiedArch => {
                 let main = if len <= 220.0 { len } else { (len * 0.4).clamp(90.0, 220.0) };
@@ -325,7 +335,7 @@ impl Crossing {
 
     /// Room for ships under the middle of the deck, meters.
     pub fn room(&self, layout: &Layout) -> f32 {
-        0.5 * (self.ends[0] + self.ends[1]) + layout.crest - BRIDGE_DECK_DEPTH - WATER_LEVEL
+        0.5 * (self.ends[0] + self.ends[1]) + layout.crest - layout.depth - WATER_LEVEL
     }
 
     /// Every kind here: what it costs, or why it does not fit.
@@ -450,9 +460,29 @@ impl BridgeSpan {
         self.crossing.ends[0] + (self.crossing.ends[1] - self.crossing.ends[0]) * u + self.crest_at(s)
     }
 
+    /// A deck arch's ribs at `s`: heights of their top and underside, from
+    /// just over the water at the piers to just under the deck at mid-span.
+    pub fn rib(&self, s: f32) -> Option<(f32, f32)> {
+        if self.kind != BridgeKind::DeckArch {
+            return None;
+        }
+        let (s0, s1) = *self.layout.mains.iter().find(|m| s <= m.1).or(self.layout.mains.last())?;
+        let (span, mid) = (s1 - s0, (s0 + s1) * 0.5);
+        let deep = rib_depth(span);
+        let spring = WATER_LEVEL + 1.0;
+        let crown = self.profile(mid) - RIB_DROP - deep;
+        let u = ((s - s0) / span).clamp(0.0, 1.0);
+        let top = spring + (crown - spring).max(0.5) * 4.0 * u * (1.0 - u) + deep;
+        // Thicker toward its feet.
+        Some((top, top - deep * (1.0 + 0.5 * (2.0 * u - 1.0).powi(2))))
+    }
+
     /// How far its underside hangs under the road at `s`, meters: the deck,
-    /// and a box girder's haunch over its piers.
+    /// a box girder's haunch over its piers, an arch's ribs.
     pub fn depth_at(&self, s: f32) -> f32 {
+        if let Some((_, under)) = self.rib(s) {
+            return self.profile(s) - under;
+        }
         if self.kind != BridgeKind::BoxGirder {
             return BRIDGE_DECK_DEPTH;
         }

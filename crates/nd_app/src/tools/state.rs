@@ -480,7 +480,7 @@ impl RoadOffer {
     pub fn of(road: &Result<nd_sim::PlannedRoad, nd_sim::RoadRefusal>) -> RoadOffer {
         let (r, refusal, wants_bridge) = match road {
             Ok(r) => (r, None, false),
-            Err(no) => (&no.road, Some((no.why.clone(), no.at)), no.wants_bridge()),
+            Err(no) => (&no.road, Some((no.why.clone(), no.at)), no.wants_bridge),
         };
         RoadOffer { cost: r.cost, crossings: r.crossings.iter().map(|c| c.len).collect(), bridges: r.offers.clone(), wants_bridge, refusal }
     }
