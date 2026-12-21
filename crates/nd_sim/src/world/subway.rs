@@ -202,6 +202,10 @@ impl World {
         if let Some(t) = l.timetable.as_mut() {
             t.values[crate::timetable::Part::Day.index()] = l.headway;
         }
+        // [r42-transit] The player's own from now on, not the riders'.
+        if l.headway == metro::DEFAULT_HEADWAY || l.timetable.is_some_and(|t| t.follow) {
+            l.timetable = Some(crate::timetable::Timetable { follow: false, ..l.schedule() });
+        }
         Ok(l.headway)
     }
 
@@ -223,7 +227,16 @@ impl World {
         }
         let now = self.clock.tick;
         let (walk, secs) = (self.config.walk_speed.max(0.1), self.config.traffic_seconds_per_tick);
-        self.subway.plan_trip(from, to, secs, self.config.walk_speed, |s| self.metro_entrance(s), |l, i, j, d| l.still_calls(now, now + (d * 1.5 / walk).ceil() as u64 + METRO_STAIRS, i, j, secs))
+        let at = |d: f32| now + (d * 1.5 / walk).ceil() as u64 + METRO_STAIRS;
+        let one = self.subway.plan_trip(from, to, secs, self.config.walk_speed, |s| self.metro_entrance(s), |l, i, j, d| l.still_calls(now, at(d), i, j, secs));
+        // [r42-transit] Or with a change of line, where that is quicker (the
+        // second fare weighed with the rest by the traveller).
+        let two = self.subway.plan_transfer(from, to, secs, self.config.walk_speed, |s| self.metro_entrance(s), |l, i, j, d| l.still_calls(now, at(d), i, j, secs).then(|| l.headway_at((at(d) % 1440) as u32).unwrap_or(l.headway) as f32 * 0.5));
+        let minutes = |p: &MetroPlan| (from.distance(p.entrance) + p.exit.distance(to)) * 1.25 / walk + p.minutes_riding;
+        match (one, two) {
+            (Some(a), Some(b)) => Some(if minutes(&b) < minutes(&a) { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Lines lose stations that were pulled down (the tunnel is re-laid
@@ -1035,5 +1048,35 @@ mod tests {
         let slot = w.subway.lines[line].timeline.today[0];
         assert_eq!((slot.boarded, slot.timed), (1, 1));
         assert!(slot.wait_min <= 12 && slot.samples > 0, "{slot:?}");
+    }
+
+    /// [r42-transit] Two lines that meet: a trip from the end of one to the
+    /// end of the other is offered with a change, two fares, and ridden so.
+    #[test]
+    fn a_trip_changes_from_one_line_to_another() {
+        let mut w = town();
+        let mut mind = IdleMind;
+        let a = w.build_metro_station(lot_near(&w, Vec2::new(-1050.0, 30.0))).unwrap();
+        let b = w.build_metro_station(lot_near(&w, Vec2::new(0.0, -30.0))).unwrap();
+        let c = w.build_metro_station(lot_near(&w, Vec2::new(1050.0, 30.0))).unwrap();
+        let (one, two) = (w.add_metro_line(&[a, b]).unwrap(), w.add_metro_line(&[b, c]).unwrap());
+        let from = w.building_entrance(a).unwrap();
+        let to = w.building_entrance(c).unwrap();
+        let rider = walker(&mut w, from);
+        w.clock = SimClock::starting_at(0, 8, 0);
+        let p = w.plan_subway_trip_now(from, to).expect("a ride with a change");
+        assert!(p.change && p.line == one && p.board == a && p.alight == b, "{p:?}");
+        let q = super::trips::TripQuery { from, to, target: c, purpose: Purpose::Wander, allow_transit: true, allow_car: false, allow_bike: false };
+        let o = w.mode_options(rider, &q).into_iter().find(|o| o.mode == crate::citizens::TripMode::Subway).expect("offered");
+        assert!((o.money - 2.0 * metro::FARE).abs() < 0.01, "two fares: {}", o.money);
+        w.citizens[rider].transit = Some(TransitTrip { leg: TransitLeg::Subway { line: one, board: a, alight: b }, target: c, purpose: Purpose::Wander, since: w.clock.tick, bike: false });
+        w.citizens[rider].activity = Activity::Waiting { at: from };
+        for _ in 0..200 {
+            w.tick(&mut mind);
+        }
+        assert_eq!((w.subway.lines[one].riders_today, w.subway.lines[two].riders_today), (1, 1), "one ride on each: {}", w.citizens[rider].activity.label());
+        // One line at both ends: no change.
+        let direct = w.add_metro_line(&[a, c]).unwrap();
+        assert!(w.plan_subway_trip_now(from, to).is_some_and(|p| !p.change && p.line == direct));
     }
 }

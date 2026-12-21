@@ -3,7 +3,31 @@
 
 use super::*;
 
+/// [r42-transit] How far before the end of its lane a vehicle that is not a
+/// bus may move over into the bus lane it turns right from (metres): room
+/// for the change before the junction's solid line, no more.
+const BUS_LANE_TURN_IN: f32 = SOLID_LINE_MAX + 45.0;
+
 impl Traffic {
+    /// [r42-transit] May car `id` move over into `target` now, if that is a
+    /// bus lane: a bus and lights and sirens always; anyone else only where
+    /// its route leaves this piece of street from there (a right turn) or
+    /// stops at the curb, and only for the last stretch before it.
+    fn may_enter_bus_lane(&self, id: CarId, target: LaneId) -> bool {
+        if !self.net.has_bus_lanes || !self.net.lanes[target as usize].bus {
+            return true;
+        }
+        let c = &self.cars[id];
+        if c.bus.is_some() || c.siren {
+            return true;
+        }
+        if c.route.get(c.idx + 1) != Some(&target) {
+            return false;
+        }
+        let left = if c.idx + 2 == c.route.len() { c.s_end } else { self.net.lanes[c.route[c.idx] as usize].length } - c.s;
+        left <= BUS_LANE_TURN_IN
+    }
+
     /// Leader on `lane` ahead of position `s` and the follower behind it
     /// (looking back onto the lanes feeding it), as `(id, gap)` measured for
     /// a vehicle of length `len` standing at `s`.
@@ -132,6 +156,10 @@ impl Traffic {
             // next exit rather than stop in a through lane for its gap.
             let solid = !c.siren && (c.bus.is_none() || lane.highway) && self.net.to_junction(&c.route, c.idx, c.s, zone + 1.0) <= zone;
             if let Some(target) = c.change_pending(&self.net) {
+                // [r42-transit] Not into the bus lane till it is time to turn.
+                if !self.may_enter_bus_lane(id, target) {
+                    continue;
+                }
                 // (Retried every `SOLID_RETRY` when there was no other way;
                 // a longer back-off from elsewhere does not hold it at the
                 // line.)
@@ -205,7 +233,7 @@ impl Traffic {
             let gain = OVERTAKE_GAIN * ((1.2 - aggr) / 0.7).max(0.15);
             let (goal, s_end, s) = (*c.route.last().expect("route[idx] is there"), c.s_end, c.s);
             let old_len = self.net.route_length(&c.route[c.idx..], s);
-            for target in [lane.left, lane.right].into_iter().flatten() {
+            for target in [lane.left, lane.right].into_iter().flatten().filter(|&t| self.may_enter_bus_lane(id, t)) {
                 let Some(acc) = self.change_ok(id, target, safe_brake) else { continue };
                 if acc - acc_here < gain {
                     continue;

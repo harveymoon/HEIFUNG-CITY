@@ -47,8 +47,8 @@ pub const RUN_COST: f32 = 2.5;
 /// The flat fare, cheaper than the intercity train, dearer than the bus.
 pub const FARE: f32 = 2.5;
 /// How far people walk to an entrance; a Central Station draws from further.
-pub const REACH: f32 = 320.0;
-pub const CENTRAL_REACH: f32 = 450.0;
+pub const REACH: f32 = 500.0;
+pub const CENTRAL_REACH: f32 = 650.0;
 /// The shortest trip worth going underground for.
 pub const TRIP_MIN: f32 = 420.0;
 /// Cruising speed between stations, m/s.
@@ -64,6 +64,11 @@ pub const CAR_LEN: f32 = 16.0;
 pub const DEFAULT_HEADWAY: u32 = 10;
 pub const MIN_HEADWAY: u32 = 4;
 pub const MAX_HEADWAY: u32 = 60;
+/// [r42-transit] The longest gap a line that follows its riders runs to,
+/// however few they are (`Preset::Riders`).
+pub const LONGEST_HEADWAY: u32 = 20;
+/// [r42-transit] Minutes from one line's platform to another's.
+pub const CHANGE_MINUTES: f32 = 4.0;
 /// Service hours, sim minutes of the day: 05:00 to midnight.
 pub const SERVICE_START: u32 = 5 * 60;
 pub const SERVICE_END: u32 = 24 * 60;
@@ -343,6 +348,9 @@ pub struct MetroPlan {
     pub entrance: Vec2,
     pub exit: Vec2,
     pub minutes_riding: f32,
+    /// [r42-transit] Another line on from `alight`: `exit` is that ride's, and
+    /// `minutes_riding` both rides with the change between.
+    pub change: bool,
 }
 
 impl Subway {
@@ -420,10 +428,58 @@ impl Subway {
                         continue;
                     }
                     let riding = line.ride_minutes(i, j, seconds_per_tick);
-                    let cost = (d_in + d_out) / walk + riding;
-                    let plan = MetroPlan { line: lid, board: line.stations[i], alight: line.stations[j], entrance: pi, exit: pj, minutes_riding: riding };
+                    let cost = (d_in + d_out) * 1.25 / walk + riding;
+                    let plan = MetroPlan { line: lid, board: line.stations[i], alight: line.stations[j], entrance: pi, exit: pj, minutes_riding: riding, change: false };
                     if best.as_ref().is_none_or(|(c, _)| cost < *c - 1e-3) {
                         best = Some((cost, plan));
+                    }
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+    /// [r42-transit] The best ride with one change of line at a station both
+    /// call at, for a trip no line serves at both ends (or serves worse):
+    /// the rider books the first ride and takes the second from the platform
+    /// there, as with buses (`Transit::plan_transfer`). `wait(line, metres)`
+    /// is the minutes to its next train for a rider that far from here, None
+    /// when it has stopped. Every metro trip used to need one line at both
+    /// its ends, however many lines met between.
+    pub fn plan_transfer(&self, from: Vec2, to: Vec2, seconds_per_tick: f32, walk_per_tick: f32, entrance: impl Fn(BuildingId) -> Option<(Vec2, f32)>, wait: impl Fn(&MetroLine, usize, usize, f32) -> Option<f32>) -> Option<MetroPlan> {
+        let direct = from.distance(to);
+        if direct < TRIP_MIN || self.lines.len() < 2 {
+            return None;
+        }
+        let walk = walk_per_tick.max(0.1);
+        // Each line's stations in reach of an end: (station, entrance, metres).
+        let near = |p: Vec2| -> Vec<(MetroLineId, Vec<(usize, Vec2, f32)>)> {
+            self.lines
+                .iter()
+                .filter(|(_, l)| l.stops.len() == l.stations.len())
+                .map(|(id, l)| (id, l.stations.iter().enumerate().filter_map(|(i, &s)| entrance(s).map(|(e, r)| (i, e, e.distance(p), r))).filter(|x| x.2 <= x.3).map(|(i, e, d, _)| (i, e, d)).collect::<Vec<_>>()))
+                .filter(|(_, v)| !v.is_empty())
+                .collect()
+        };
+        let (starts, ends) = (near(from), near(to));
+        let mut best: Option<(f32, MetroPlan)> = None;
+        for (la, boards) in &starts {
+            for (lb, alights) in ends.iter().filter(|(lb, _)| lb != la) {
+                let (a, b) = (&self.lines[*la], &self.lines[*lb]);
+                for (x, s) in a.stations.iter().enumerate() {
+                    let Some(y) = b.index_of(*s) else { continue };
+                    for &(i, pi, d_in) in boards.iter().filter(|e| e.0 != x) {
+                        for &(j, pj, d_out) in alights.iter().filter(|e| e.0 != y) {
+                            if d_in + d_out + 150.0 > direct {
+                                continue;
+                            }
+                            let first = a.ride_minutes(i, x, seconds_per_tick);
+                            let Some(change) = wait(a, i, x, d_in).and_then(|_| wait(b, y, j, d_in + first * walk)) else { continue };
+                            let riding = first + CHANGE_MINUTES + change + b.ride_minutes(y, j, seconds_per_tick);
+                            let cost = (d_in + d_out) * 1.25 / walk + riding;
+                            if best.as_ref().is_none_or(|(c, _)| cost < *c - 1e-3) {
+                                best = Some((cost, MetroPlan { line: *la, board: a.stations[i], alight: *s, entrance: pi, exit: pj, minutes_riding: riding, change: true }));
+                            }
+                        }
                     }
                 }
             }

@@ -88,6 +88,53 @@ pub fn default_arrows(n: usize, exits: u8, left_share: Option<f32>, now: Option<
     a
 }
 
+impl LaneNetwork {
+    /// The arrows approach `ai` has of itself (`default_arrows`), the
+    /// player having set none. [r42-transit] Where the curb lane of two is a
+    /// bus lane the other goes straight on as well as left whatever turns
+    /// are counted: a left-only lane would send everyone going straight on
+    /// down the bus lane.
+    pub(super) fn own_arrows(&self, ai: usize, left_share: Option<f32>, now: Option<&[u8]>) -> Vec<u8> {
+        let ap = &self.approaches[ai];
+        let bus = ap.lanes.len() == 2 && ap.lanes.last().is_some_and(|&l| self.lanes[l as usize].bus);
+        default_arrows(ap.lanes.len(), ap.exits, if bus { Some(0.0) } else { left_share }, now)
+    }
+
+    /// [r42-transit] Make the curb lanes of the streets `is` picks bus lanes
+    /// (and no other lane): of each direction with two lanes or more, on a
+    /// street (never a highway, slip road or roundabout). The arrows of the
+    /// approaches it changes follow. True when any lane changed.
+    pub fn apply_bus_lanes(&mut self, is: impl Fn(SegmentId) -> bool) -> bool {
+        let mut changed = Vec::new();
+        self.has_bus_lanes = false;
+        for l in 0..self.lanes.len() {
+            let lane = &self.lanes[l];
+            let bus = match lane.kind {
+                LaneKind::Road { segment, .. } => lane.right.is_none() && lane.left.is_some() && !lane.highway && !lane.ramp && !self.rings.circulating.contains(&(l as LaneId)) && is(segment),
+                LaneKind::Connector { .. } => false,
+            };
+            self.has_bus_lanes |= bus;
+            if lane.bus != bus {
+                self.lanes[l].bus = bus;
+                changed.push(l as LaneId);
+            }
+        }
+        for ai in 0..self.approaches.len() {
+            let ap = &self.approaches[ai];
+            if !ap.fixed && !self.rings.nodes.contains_key(&ap.node) && ap.lanes.last().is_some_and(|l| changed.contains(l)) {
+                let a = self.own_arrows(ai, None, None);
+                self.set_arrows(ai, a);
+            }
+        }
+        if !changed.is_empty() {
+            self.refresh_uturns();
+            // (The paint is drawn with the arrows.)
+            self.arrows_version += 1;
+        }
+        !changed.is_empty()
+    }
+}
+
 impl Traffic {
     /// Mean and maximum of the recent left turn waits, and how many.
     pub fn left_wait_stats(&self) -> (f32, f32, usize) {
@@ -128,8 +175,8 @@ impl Traffic {
             }
             None => {
                 self.store_lanes(roads, ai, None);
-                let ap = &self.net.approaches[ai];
-                let a = default_arrows(ap.lanes.len(), ap.exits, None, None);
+                
+                let a = self.net.own_arrows(ai, None, None);
                 self.net.approaches[ai].fixed = false;
                 self.net.approaches[ai].paths = None;
                 // [r26-lanepaths] Back from paths: the connectors follow the arrows again.
@@ -182,7 +229,7 @@ impl Traffic {
             // Roundabout arrows follow the ring's lanes, not the counts.
             let ring = self.net.rings.nodes.contains_key(&ap.node);
             if !ap.fixed && !ring && total >= 20.0 {
-                let a = default_arrows(ap.lanes.len(), ap.exits, Some(ap.counts[0] / total), Some(&ap.arrows));
+                let a = self.net.own_arrows(ai, Some(ap.counts[0] / total), Some(&ap.arrows));
                 self.net.set_arrows(ai, a);
             }
             let ap = &mut self.net.approaches[ai];

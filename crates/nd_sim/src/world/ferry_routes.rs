@@ -467,7 +467,7 @@ impl World {
             x += d;
         }
         if !s.docked {
-            ticks += ports::FERRY_DWELL as f32;
+            ticks += s.kind.ferry_dwell() as f32;
         }
         if s.remote.is_some() {
             ticks += ports::FERRY_UNLOAD as f32;
@@ -478,7 +478,7 @@ impl World {
     /// [sweep-sim] The first tick terminal `b` could send a boat as its
     /// ferries stand now: none at its pier (one boarding there leaves after
     /// its dwell; one coming in is in until it is done) and fewer than
-    /// `FERRIES_PER_TERMINAL` out (else the first one home).
+    /// its fleet (`ferry_fleet`) out (else the first one home).
     pub fn ferry_free_at(&self, b: BuildingId) -> u64 {
         let now = self.clock.tick;
         let Some(port) = self.ports.port_of(b) else { return now };
@@ -496,7 +496,7 @@ impl World {
             };
             free = free.max(clear);
         }
-        if mine.len() >= ports::FERRIES_PER_TERMINAL {
+        if mine.len() >= self.ferry_fleet(b) {
             let first_home = mine.iter().map(|s| now + Self::ship_ticks_left(&self.landscape, s)).min().unwrap_or(now);
             free = free.max(first_home);
         }
@@ -527,14 +527,20 @@ impl World {
                         (l.running.then_some(ports::FREIGHT_HEADWAY), l.running.then(|| (due.max(self.clock.tick), Sailing::Turn)), 0)
                     }
                     LineKind::Ferry => {
-                        let span = ROTATION_TURNS as u64 * ports::FERRY_HEADWAY;
-                        // Boats a day of rotation puts on the line, from this
-                        // end and (between two terminals) from the other.
-                        let mut runs = mine.iter().filter(|(_, d, _)| *d == end).count();
+                        // Boats a minute the rotation puts on the line, from
+                        // this end and (between two terminals) from the other,
+                        // over the hours they sail. [r42-transit] At each
+                        // terminal's own headway (it was reckoned at 90 minutes
+                        // whatever the timetable said).
+                        let rate = |x: BuildingId, turns: &[(u64, LineEnd, Sailing)], to: LineEnd| {
+                            let Some(h) = self.ports.port_of(x).map(|p| p.schedule().value_at((turns.first().map_or(self.clock.tick, |t| t.0) % 1440) as u32).unwrap_or(ports::FERRY_HEADWAY as u32)) else { return 0.0 };
+                            turns.iter().filter(|(_, d, _)| *d == to).count() as f32 / turns.len().max(1) as f32 / h.max(1) as f32
+                        };
+                        let mut runs = rate(b, &mine, end);
                         if let LineEnd::Terminal(t) = end {
-                            runs += self.ferry_rotation(net, t, ROTATION_TURNS).iter().filter(|(_, d, _)| *d == LineEnd::Terminal(b)).count();
+                            runs += rate(t, &self.ferry_rotation(net, t, ROTATION_TURNS), LineEnd::Terminal(b));
                         }
-                        let headway = (runs > 0).then(|| span / runs as u64);
+                        let headway = (runs > 0.0).then(|| (1.0 / runs).round() as u64);
                         let next = mine.iter().find(|(_, d, _)| *d == end).map(|(t, _, w)| (*t, *w));
                         let riders = self
                             .ports

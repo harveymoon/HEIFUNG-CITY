@@ -707,6 +707,8 @@ impl World {
             self.events.push(SimEvent::LanePathsDropped { at, street, why: why.to_string() });
         }
         self.apply_tolls();
+        // [r42-transit] The bus lanes, on the lanes as laid now.
+        self.apply_bus_lanes();
         // [events] Wear follows the pieces that are still there.
         self.apply_road_wear();
         for (id, car) in report.lost {

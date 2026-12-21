@@ -724,7 +724,7 @@ impl World {
             self.ports.missed.insert(id);
             self.ports.stats.missed_last_boat_today += 1;
             if let Some(p) = self.ports.ports.values_mut().find(|p| p.building == Some(board)) {
-                p.timeline.miss(m / 60);
+                p.timeline.miss(m / 60, 1);
             }
             let first = self.ports.port_of(board).map(|p| p.schedule().next_running(tick, crate::timetable::Kind::Ferry)).unwrap_or(tick);
             let text = format!("Missed the last boat. First one's at {}. Long night on the pier.", crate::timetable::hm((first % 1440) as u32));

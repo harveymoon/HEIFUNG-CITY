@@ -13,6 +13,12 @@
 //! headway or fleet all day (`Kind::hours`), so old saves keep their
 //! service.
 //!
+//! [r42-transit] A timetable that follows its riders ([`Preset::Riders`],
+//! `Timetable::follow`) is worked out again each midnight from the day just
+//! run ([`Timetable::for_riders`]): shorter gaps in the parts of the day
+//! people ride and fewer runs in the empty ones. Metro lines and ferry
+//! terminals the player has set nothing for run so.
+//!
 //! A [`Timeline`] is what a line did each hour today and yesterday:
 //! riders boarding and their waits, riders waiting and on board (sampled
 //! every quarter hour), runs made and riders left at the stop when the
@@ -66,7 +72,8 @@ impl Kind {
             Kind::Bus => (0, crate::transit::DEPOT_CAPACITY),
             Kind::Metro => (crate::subway::MIN_HEADWAY, crate::subway::MAX_HEADWAY),
             Kind::Rail => (30, 240),
-            Kind::Ferry => (30, 240),
+            // [r42-transit] A pier turns a boat round in about twenty minutes.
+            Kind::Ferry => (20, 240),
         }
     }
 
@@ -75,7 +82,8 @@ impl Kind {
         match self {
             Kind::Bus => 1,
             Kind::Metro => 2,
-            Kind::Rail | Kind::Ferry => 15,
+            Kind::Rail => 15,
+            Kind::Ferry => 5,
         }
     }
 
@@ -195,6 +203,44 @@ pub struct Timetable {
     /// Each part's value, by `Part::index`: buses out, or minutes between
     /// departures (see [`Kind::per_bus`]).
     pub values: [u32; 5],
+    /// [r42-transit] The values follow the riders: worked out again each
+    /// midnight (`for_riders`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
+}
+
+/// [r42-transit] What a minute of one rider's wait is worth against the cost
+/// of running more often, in dollars.
+pub const WAIT_WORTH: f32 = 0.05;
+
+/// [r42-transit] What a run of a line costs and takes, for fitting its
+/// service to its riders (`Timetable::for_riders`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Service {
+    /// One departure (a pair of metro trains, a sailing); for a bus line,
+    /// one bus out for one minute.
+    pub cost: f32,
+    /// The boardings a departure has room for with some to spare.
+    pub room: f32,
+    /// The longest gap between departures, however few ride.
+    pub longest: u32,
+    /// A bus line's minutes around its loop.
+    pub loop_min: f32,
+}
+
+impl Service {
+    /// The value (headway, or buses out) for `per_min` riders a minute: the
+    /// one at which the runs and the riders' waits together cost least (a
+    /// headway of the square root of 2 x cost over riders x `WAIT_WORTH`), or
+    /// as often as it takes to have room for them all.
+    pub fn value(&self, kind: Kind, per_min: f32) -> f32 {
+        let r = per_min.max(1e-4);
+        if kind.per_bus() {
+            let least = (r * self.loop_min * WAIT_WORTH / (2.0 * self.cost)).sqrt();
+            return least.max(r * self.loop_min / self.room);
+        }
+        (2.0 * self.cost / (r * WAIT_WORTH)).sqrt().min(self.room / r).min(self.longest as f32)
+    }
 }
 
 /// Ready-made timetables.
@@ -210,10 +256,13 @@ pub enum Preset {
     /// The day as it is, the evening as busy as the day, and a sparse
     /// service through the night.
     NightOwl,
+    /// [r42-transit] As often as its riders need, part by part, worked out
+    /// again each midnight.
+    Riders,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 4] = [Preset::Commuter, Preset::AllDay, Preset::Hours24, Preset::NightOwl];
+    pub const ALL: [Preset; 5] = [Preset::Riders, Preset::Commuter, Preset::AllDay, Preset::Hours24, Preset::NightOwl];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -221,6 +270,7 @@ impl Preset {
             Preset::AllDay => "all_day",
             Preset::Hours24 => "24h",
             Preset::NightOwl => "night_owl",
+            Preset::Riders => "riders",
         }
     }
 
@@ -230,6 +280,7 @@ impl Preset {
             Preset::AllDay => "All day",
             Preset::Hours24 => "24 hours",
             Preset::NightOwl => "Night owl",
+            Preset::Riders => "Follows riders",
         }
     }
 
@@ -239,6 +290,7 @@ impl Preset {
             "24_hours" | "24hours" | "all_night" => Some(Preset::Hours24),
             "allday" => Some(Preset::AllDay),
             "nightowl" => Some(Preset::NightOwl),
+            "demand" | "auto" => Some(Preset::Riders),
             _ => None,
         })
     }
@@ -249,6 +301,7 @@ impl Preset {
             Preset::AllDay => "the same all through the standard hours, nothing at night",
             Preset::Hours24 => "the same round the clock",
             Preset::NightOwl => "the evening as busy as the day, and a sparse service all night",
+            Preset::Riders => "worked out each midnight from the day's riders: more often when people ride, fewer runs when nobody does",
         }
     }
 
@@ -272,6 +325,7 @@ impl Preset {
                 t.values[Part::Evening.index()] = v(fewer);
             }
             Preset::Hours24 => t.night = true,
+            Preset::Riders => t.follow = true,
             Preset::NightOwl => {
                 t.night = true;
                 t.values[Part::Night.index()] = v(sparse);
@@ -286,7 +340,7 @@ impl Timetable {
     /// through its kind's hours: what every line did before timetables.
     pub fn flat(kind: Kind, value: u32) -> Timetable {
         let (start, end) = kind.hours();
-        Timetable { start, end, am: AM_RUSH, pm: PM_RUSH, night: false, values: [value; 5] }.clamped(kind)
+        Timetable { start, end, am: AM_RUSH, pm: PM_RUSH, night: false, values: [value; 5], follow: false }.clamped(kind)
     }
 
     /// Edges in order and inside the day, every value within the kind's
@@ -303,6 +357,26 @@ impl Timetable {
             *v = (*v).clamp(lo, hi);
         }
         self
+    }
+
+    /// [r42-transit] This timetable with each part's value fitted to the
+    /// riders of `day` (those who boarded and those who gave up waiting):
+    /// `Service::value`, no more than twice or half what the part had, so one
+    /// odd day does not turn the service over. A part with no hour of `day`
+    /// recorded keeps its value.
+    pub fn for_riders(mut self, kind: Kind, day: &[Slot], s: &Service) -> Timetable {
+        for p in Part::ALL {
+            let hours = day.iter().enumerate().filter(|(h, x)| x.samples > 0 && self.part_at(*h as u32 * 60 + 30) == Some(p));
+            let (riders, minutes) = hours.fold((0, 0), |(r, m), (_, x)| (r + x.boarded + x.missed, m + x.samples * SAMPLE_EVERY as u32));
+            if minutes == 0 {
+                continue;
+            }
+            let had = self.value(p).max(1) as f32;
+            let v = s.value(kind, riders as f32 / minutes as f32).clamp(had * 0.5, had * 2.0);
+            let step = if kind == Kind::Metro { 1.0 } else { kind.step() as f32 };
+            self.values[p.index()] = ((v / step).round() * step).max(1.0) as u32;
+        }
+        self.clamped(kind)
     }
 
     /// The part of the day minute `m` falls in, `None` while the line does
@@ -440,6 +514,9 @@ impl Timetable {
     /// Is this a preset as it would be made for a line of `kind` with day
     /// value `base`?
     pub fn preset(&self, kind: Kind) -> Option<Preset> {
+        if self.follow {
+            return Some(Preset::Riders);
+        }
         let base = self.value(Part::Day);
         Preset::ALL.into_iter().find(|p| p.timetable(kind, base) == *self)
     }
@@ -534,8 +611,8 @@ impl Timeline {
         self.slot_mut(hour).runs += n;
     }
 
-    pub fn miss(&mut self, hour: u32) {
-        self.slot_mut(hour).missed += 1;
+    pub fn miss(&mut self, hour: u32, n: u32) {
+        self.slot_mut(hour).missed += n;
     }
 
     /// Midnight: today becomes yesterday.
@@ -627,7 +704,7 @@ mod tests {
 
     #[test]
     fn clamping_keeps_the_edges_in_order() {
-        let t = Timetable { start: 600, end: 500, am: (100, 2000), pm: (0, 0), night: false, values: [0, 999, 3, 4, 5] }.clamped(Kind::Metro);
+        let t = Timetable { start: 600, end: 500, am: (100, 2000), pm: (0, 0), night: false, values: [0, 999, 3, 4, 5], follow: false }.clamped(Kind::Metro);
         assert!(t.start < t.end && t.start <= t.am.0 && t.am.0 <= t.am.1 && t.am.1 <= t.pm.0 && t.pm.0 <= t.pm.1 && t.pm.1 <= t.end);
         assert!(t.values.iter().all(|v| (4..=60).contains(v)));
         assert_eq!(parse_hm("5:30"), Some(330));
@@ -641,7 +718,7 @@ mod tests {
         l.board(7, 3, 30);
         l.sample(7, 6, 10);
         l.sample(7, 2, 20);
-        l.miss(0);
+        l.miss(0, 1);
         assert_eq!(l.today.len(), 24);
         assert_eq!(l.today[7].mean_wait(), Some(10.0));
         assert_eq!(l.today[7].mean_waiting(), 4.0);
@@ -649,6 +726,44 @@ mod tests {
         assert_eq!(l.by_part(&t, false)[Part::MorningRush.index()], (3, Some(10.0)));
         l.roll();
         assert!(l.today.is_empty() && l.yesterday[7].boarded == 3 && l.totals(true).2 == 1);
+    }
+
+    /// [r42-transit] Runs follow the riders: often in a busy rush, seldom
+    /// in an empty midday, room for everyone, and never a leap in one night.
+    #[test]
+    fn a_service_that_follows_its_riders_runs_when_they_ride() {
+        let metro = Service { cost: 5.0, room: 336.0, longest: 20, loop_min: 0.0 };
+        let mut l = Timeline::default();
+        for h in 5..24 {
+            for _ in 0..4 {
+                l.sample(h, 0, 0);
+            }
+            l.board(h, if (6..9).contains(&h) { 400 } else if h < 16 { 30 } else { 120 }, 0);
+        }
+        let mut t = Preset::Riders.timetable(Kind::Metro, 10);
+        assert_eq!(t.preset(Kind::Metro), Some(Preset::Riders));
+        let once = t.for_riders(Kind::Metro, &l.today, &metro);
+        assert_eq!(once.value(Part::Day), 20, "twice as long at most in a night");
+        for _ in 0..4 {
+            t = t.for_riders(Kind::Metro, &l.today, &metro);
+        }
+        assert_eq!((t.value(Part::MorningRush), t.value(Part::Day), t.value(Part::Evening)), (5, 20, 10), "{t:?}");
+        assert!(t.follow && t.value(Part::Night) == 10, "no night service: its value stands");
+        // Full boats bring more: 3 riders a minute need a boat of 150 every 40.
+        let ferry = Service { cost: 1000.0, room: 120.0, longest: 90, loop_min: 0.0 };
+        let mut l = Timeline::default();
+        for h in 6..22 {
+            for _ in 0..4 {
+                l.sample(h, 0, 0);
+            }
+            l.board(h, 100, 0);
+            l.miss(h, 80);
+        }
+        let t = Preset::Riders.timetable(Kind::Ferry, 60).for_riders(Kind::Ferry, &l.today, &ferry);
+        assert_eq!(t.value(Part::Day), 40, "those who gave up count");
+        // A bus line: buses out grow with riders and the length of the loop.
+        let bus = |loop_min: f32| Service { cost: 0.139, room: 112.0, longest: 0, loop_min }.value(Kind::Bus, 0.5);
+        assert!(bus(300.0) > 4.5 && bus(300.0) < 6.0 && bus(600.0) > bus(300.0), "{} {}", bus(300.0), bus(600.0));
     }
 
     #[test]

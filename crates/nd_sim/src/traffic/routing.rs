@@ -251,17 +251,35 @@ impl LaneNetwork {
     /// back (no U-turn, no dead end's turning circle) where there is any
     /// other way; else the way that does, and `true` with it (the line says
     /// so: `LineProblem::TurnsBack`).
+    /// [r42-transit] Within reason: it turns back too where that saves
+    /// `BUS_TURN_SAVES` (`or_turn_back`).
     pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
-        if let Some(r) = self.find_route_round_by(from_seg, from, to_seg, to, true) {
-            return Some((r, false));
+        self.or_turn_back(self.find_route_round_by(from_seg, from, to_seg, to, true), || self.find_route_round_by(from_seg, from, to_seg, to, false))
+    }
+
+    /// [r42-transit] A bus's way `round`, never turning back, or the way
+    /// `back` that does (and `true` with it) where there is no other or the
+    /// other is `BUS_TURN_SAVES` longer. A line ending past the last side
+    /// street drove 5 to 8 km to the edge of the map and back to face the
+    /// other way; Harvey's rule that buses make no U-turns (2026-12-01)
+    /// stands everywhere a block to go round is in reach.
+    fn or_turn_back(&self, round: Option<BusWay>, back: impl FnOnce() -> Option<BusWay>) -> Option<(BusWay, bool)> {
+        let metres = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
+        let Some(round) = round else { return back().map(|b| (b, true)) };
+        let long = metres(&round);
+        if long <= BUS_TURN_SAVES {
+            return Some((round, false));
         }
-        self.find_route_round_by(from_seg, from, to_seg, to, false).map(|r| (r, true))
+        match back() {
+            Some(b) if metres(&b) + BUS_TURN_SAVES < long => Some((b, true)),
+            _ => Some((round, false)),
+        }
     }
 
     fn find_route_round_by(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2, no_turnback: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let (start, s_start, _) = self.nearest_lane_on(from_seg, from)?;
         let (goal, s_end, _) = self.nearest_lane_on(to_seg, to)?;
-        let lanes = |a: LaneId, sa: f32| if no_turnback { self.route_lanes_no_turnback(a, sa, goal, s_end) } else { self.route_lanes(a, sa, goal, s_end) };
+        let lanes = |a: LaneId, sa: f32| self.route_search(a, sa, goal, s_end, &Detour { no_turnback, ..Detour::BUS });
         if let Some(r) = lanes(start, s_start) {
             return Some(r);
         }
@@ -320,14 +338,15 @@ impl LaneNetwork {
     /// circle while another way exists (Harvey 2026-12-01: "busses should
     /// never do u-turns in their route"); with none, the plain re-plan.
     pub fn route_replan_bus(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, avoid: &[LaneId], avoid_step: Option<(LaneId, LaneId)>) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_search(start, s_start, goal, s_end, &Detour { lanes: avoid, step: avoid_step, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, no_turnback: true, ..Detour::PLAIN })
-            .or_else(|| self.route_replan(start, s_start, goal, s_end, avoid, avoid_step))
+        let way = |no_turnback: bool| self.route_search(start, s_start, goal, s_end, &Detour { lanes: avoid, step: avoid_step, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, no_turnback, ..Detour::BUS });
+        self.or_turn_back(way(true), || way(false)).map(|(w, _)| w)
     }
 
-    /// [r25-buses] `route_lanes` that never turns back (no U-turn, no
-    /// dead end's turning circle): a bus line's leg.
-    pub fn route_lanes_no_turnback(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_search(start, s_start, goal, s_end, &Detour { no_turnback: true, ..Detour::PLAIN })
+    /// [r25-buses] `route_lanes` for a bus: no U-turn, no dead end's turning
+    /// circle, but where `or_turn_back` lets it.
+    pub fn route_lanes_bus(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
+        let way = |no_turnback: bool| self.route_search(start, s_start, goal, s_end, &Detour { no_turnback, ..Detour::BUS });
+        self.or_turn_back(way(true), || way(false)).map(|(w, _)| w)
     }
 
     /// The A* behind `route_avoiding`.
@@ -548,7 +567,13 @@ impl LaneNetwork {
                 if lane == start && next == goal && here.is_beside(next) && s_end < s_start + 1.0 {
                     continue;
                 }
-                let cost = gl + step * track_k + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
+                // [r42-transit] Bus lanes are for the buses.
+                let keep_out = if self.has_bus_lanes && !d.bus && self.lanes[next as usize].bus {
+                    if here.is_beside(next) { BUS_LANE_STEP } else { self.lanes[next as usize].length * BUS_LANE_WEIGHT }
+                } else {
+                    0.0
+                };
+                let cost = gl + step * track_k + keep_out + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
                 if sc.g(next).map_or(true, |old| cost < old) {
                     let hn = bound(next);
                     if hn == f32::INFINITY {
@@ -737,6 +762,14 @@ impl LaneNetwork {
     }
 }
 
+/// A bus's way: its lanes, `s` on the first and on the last.
+type BusWay = (Vec<LaneId>, f32, f32);
+
+/// [r42-transit] How much shorter turning back (a U-turn at lights, round a
+/// dead end) must make a bus's drive before it does, metres: the drive round
+/// a few blocks, no more.
+pub const BUS_TURN_SAVES: f32 = 800.0;
+
 /// [r2-traffic] What a route search steers clear of and how it weighs
 /// queues and turning back.
 #[derive(Clone, Copy, Debug)]
@@ -763,11 +796,23 @@ pub struct Detour<'a> {
     /// street. Any other keeps off them unless it starts or ends on one,
     /// and then drives as little of them as it can (`TRACK_ACCESS_COST`).
     pub offroad: bool,
+    /// [r42-transit] A bus: it drives the bus lanes (`Lane::bus`) as any
+    /// lane. Any other vehicle pays for every metre of one.
+    pub bus: bool,
 }
+
+/// [r42-transit] What a metre of bus lane weighs for a vehicle that is not
+/// a bus, on top of the metre itself, and what moving over into one does:
+/// enough to drive in the lane beside it and move over only on the piece
+/// where it turns right or stops at the curb, never to go round the block.
+pub const BUS_LANE_WEIGHT: f32 = 2.0;
+pub const BUS_LANE_STEP: f32 = 4.0;
 
 impl Detour<'static> {
     /// The plain search: nothing avoided, the usual weights.
-    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false, no_turnback: false, offroad: false };
+    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false, no_turnback: false, offroad: false, bus: false };
+    /// [r42-transit] The search for a bus: the bus lanes are its own.
+    pub const BUS: Detour<'static> = Detour { bus: true, ..Detour::PLAIN };
 }
 
 /// [r34-offroad] What a search may make of a gravel road's or dirt track's
@@ -1178,7 +1223,7 @@ impl Traffic {
     pub fn route_from_here(&self, id: CarId, goal: LaneId, s_end: f32) -> Option<Vec<LaneId>> {
         let c = self.cars.get(id)?;
         let (here, s) = (c.route[c.idx], c.s);
-        let bus = c.bus.is_some().then(|| self.net.route_lanes_no_turnback(here, s, goal, s_end)).flatten();
+        let bus = c.bus.is_some().then(|| self.net.route_lanes_bus(here, s, goal, s_end)).flatten();
         // [r34-offroad] An off-road vehicle may take the tracks.
         bus.or_else(|| self.net.route_lanes_for(here, s, goal, s_end, c.offroad())).map(|r| r.0)
     }

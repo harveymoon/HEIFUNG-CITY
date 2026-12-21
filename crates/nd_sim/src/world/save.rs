@@ -345,6 +345,7 @@ impl World {
             }
         }
         crate::prof!("al_apply_tolls", self.apply_tolls());
+        crate::prof!("al_bus_lanes", self.apply_bus_lanes());
         // [events] Worn streets are rough again for the traffic.
         crate::prof!("al_apply_road_wear", self.apply_road_wear());
         crate::prof!("al_sync_park_bays", self.sync_park_bays());
