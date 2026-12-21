@@ -105,6 +105,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
 | Vehicles [r17-cars] | `nd_procgen::vehicles` (far) and `vehicle_near.rs` (near); `render/vehicles.rs` `spawn_lod`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own range: near model within `near_range` (90 m, dithered hand-over over the last 20 %), far model beyond | one mesh per variant and model, one paint material for all bodies: Bevy batches each variant |
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
+| Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | under dense woods only: dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
 
 ## People: the near figure [r17-people]
 
@@ -1934,3 +1935,54 @@ the base mesh, all from look hashes (the main streams are untouched):
   (`false_front_parapet`), flue and ridge cowls (`workshop_plant`); a coped gable over the pub's cut
   corner and a kitchen duct (`pub_dress`); a crow-stepped or coped parapet gable and a ventilator
   lantern on the hall (`hall_crown`).
+
+## What a building looks like from far off: its coat [r42-look]
+
+Everything above is close-up detail, gone by 700 m. What tells one building
+from the next from there is its **coat** (`nd_procgen/src/buildings/coat.rs`),
+one rule for every style:
+
+- **What it is**: a wall material and color (brick, glazed tile
+  `Surface::Tile`, render, concrete, stone, cladding, sheet), a glass tint, a
+  flat-roof cover (felt, membrane, green waterproofing, quarry tile, ballast,
+  silver paint, bare concrete), its upkeep, and its netting while it is a
+  league tower going up.
+- **Who picks it**: the `StyleBook`, with the style and in build order. `pick`
+  takes, from the `menu` of the district look (or of the style's family), the
+  finish and tone least like those of the older buildings round it: the same
+  style, or two glass towers, count up to 200 m away, others up to 90 m.
+- **How it is drawn**: `finished` lays it over the finished mesh (`coat::apply`):
+  the color most of the walls have becomes the coat's, its lighter and darker
+  parts with it; accents keep their color. No vertex is added.
+- **Dirt**: `weathering::building_grime` (age, condition, tier, use) times the
+  building's own upkeep darkens and browns the walls as a whole.
+- **To add a finish**: a line in a menu. A style needs nothing. Services,
+  landmarks, plants and previews (no coat in the `Extras`) keep the
+  generator's colors.
+
+What stands on a bare flat roof (`buildings/rooftop.rs`) is picked by the
+building's seed too: tanks, a plant room, solar rows or a roof garden, and a
+railing, a low or a high parapet round it. The solar panels, the garden beds and
+the parapets are base mesh (they read from the air), the rest Mid.
+
+## Dusk and night [r42-look]
+
+- **One ramp**: `daylight::day_of(elevation)`, half at sunset, nothing once the
+  sun is 14 degrees down (19:12 at a temperate latitude). Everything that turns
+  on or off with the dark reads it (`day_share`, `night_strength`,
+  `SkyLook::daylight`, `street_look::lamp_night`).
+- **The sky after sunset** is `sky::twilight` over the single-scattering table
+  (which alone goes black at sunset): deep blue overhead, slate at the horizon,
+  the afterglow over the sunset. The haze takes its color from the horizon away
+  from the sun.
+- **Walls by night** take the light of their street in the weathering shader
+  (`weathering::street_light`, `street_on_wall`): strongest at the foot, on every
+  building at any distance. The 40 real lamps nearest the view and every lamp's
+  pool on the ground come on top.
+- **A wide night view** is exposed longer (`look::wide_night_ev`, by the orbit
+  distance, up to 1.35 stops); the street and the day are not.
+- **Far towns** show through solid fog only while they stand on the horizon as
+  the camera sees it (`far::on_horizon`); from high up they go with their ground.
+
+Tree crowns are shaded when they are made (`trees::canopy_light`, a leaf card's
+every corner): dark at the core and on the underside.

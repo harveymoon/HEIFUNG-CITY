@@ -239,16 +239,17 @@ fn half_frond(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len: f32,
     }
 }
 
-/// A low shrub: a dozen cards over a flattened dome, dark at its foot.
+/// A low shrub: a dozen cards over a flattened dome down to the ground, dark
+/// at its foot.
 fn shrub(m: &mut MeshData, at: Vec3, r: f32, col: [f32; 3], cell: LeafCell, h: &dyn Fn(u64) -> f32) {
-    let c = at + Vec3::Y * r * 0.55;
+    let c = at + Vec3::Y * r * 0.38;
     let out = |p: Vec3| ((p - c) * Vec3::new(1.0, 1.3, 1.0)).normalize_or(Vec3::Y);
     let light = |p: Vec3| 0.42 + 0.7 * (p.y / (r * 1.3)).clamp(0.0, 1.0);
-    for i in 0..11u64 {
-        let z = 1.0 - 1.15 * (i as f32 + 0.5) / 11.0;
+    for i in 0..14u64 {
+        let z = 1.0 - 1.5 * (i as f32 + 0.5) / 14.0;
         let rr = (1.0 - z * z).max(0.0).sqrt();
         let a = i as f32 * 2.399_963 + 0.6 * h(i);
-        let q = c + Vec3::new(rr * a.cos(), z * 0.7, rr * a.sin()) * r * 0.75;
+        let q = c + Vec3::new(rr * a.cos(), z * 0.75, rr * a.sin()) * r * 0.8;
         let o = out(q);
         let t0 = o.cross(if o.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
         let reach = (t0 * (h(i + 40) - 0.5) + o * 0.5 + Vec3::Y * 0.6).normalize();

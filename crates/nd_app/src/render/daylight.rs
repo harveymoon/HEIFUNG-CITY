@@ -303,7 +303,7 @@ pub(super) fn update_daylight(
     // by the city's light; the glow stands over the skyline (the band). Both
     // were near as bright, and a wide night view was a gray veil with the
     // city's lights behind it.
-    let night_fog = [0, 1, 2].map(|i| pal.fog[i] * NIGHT_HAZE + glow_color[i] * 0.09 * pollution);
+    let night_fog = [0, 1, 2].map(|i| pal.fog[i] * NIGHT_HAZE + glow_color[i] * 0.075 * pollution);
     let night_zenith = lerp3(pal.sky, [0.003, 0.004, 0.016], 0.85);
     let night_band = [pal.fog[0] + glow_color[0] * 0.35 * pollution, pal.fog[1] + glow_color[1] * 0.35 * pollution, pal.fog[2] + glow_color[2] * 0.35 * pollution];
     let nk = night;
@@ -436,7 +436,7 @@ pub(super) fn adapt_ev(lux: f32, elev: f32) -> f32 {
 const TWILIGHT_END: f32 = -0.25;
 
 /// [r42-look] The night haze's share of the palette's fog color.
-const NIGHT_HAZE: f32 = 0.5;
+const NIGHT_HAZE: f32 = 0.42;
 
 /// [r36-light2] The glare's colour round a sun just set (the afterglow).
 const AFTERGLOW: [f32; 3] = [1.0, 0.45, 0.15];

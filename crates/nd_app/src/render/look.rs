@@ -730,7 +730,7 @@ fn sync_grade(
 /// its sidewalk, whose own lamps are bright enough. None in the street and by
 /// day.
 pub(super) fn wide_night_ev(daylight: f32, distance: f32) -> f32 {
-    1.6 * (1.0 - smoothstep(0.0, 0.35, daylight)) * smoothstep(200.0, 1400.0, distance)
+    1.35 * (1.0 - smoothstep(0.0, 0.35, daylight)) * smoothstep(200.0, 1400.0, distance)
 }
 
 // ── reflections of the sky ──────────────────────────────────────────────────

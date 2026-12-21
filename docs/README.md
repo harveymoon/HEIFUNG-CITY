@@ -16,7 +16,7 @@ Where to look. One line each; newest facts win over older notes.
 - `catalogue.md`: the goods and business catalogue (`crates/nd_sim/src/catalogue.rs`): every good and kind of business (a generated list, guarded by `catalogue_md_lists_every_good_and_kind`; `ND_BLESS_DOCS=1` rewrites it), where each fact lives, how to add a good or a kind, the building materials and bills.
 - `NAVIGATION.md`: camera controls for mouse, laptop, keyboard and remote desktop, and the `nav` command.
 - `AI_COMMITTEE.md`: the mayor's AI committee, model voices for citizens, Talk and Ask, and the LLM backends.
-- `rendering_detail.md`: how close-up detail is drawn: the shared distance bands, the shared prop library, who owns washing and clutter, every detail pass.
+- `rendering_detail.md`: how close-up detail is drawn: the shared distance bands, the shared prop library, who owns washing and clutter, every detail pass; [r42-look] each building's coat (what reads from far off), dusk and night.
 - `STYLE_REFERENCE.md`: the building style guide drawn from Harvey's inspiration renders (Hong Kong and cyberpunk families).
 - `playtest/photo_report_<date>.md`: the cleanup round's photographer report (broken / wrong / unrealistic / polish).
   - `playtest/photo_report_2026-11-20.md` (round 12, 17 findings, all worked in round 15) and `playtest/photo_report_2026-11-22.md` (round 13, 12 findings, all worked in round 14).
