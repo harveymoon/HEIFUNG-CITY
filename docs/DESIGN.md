@@ -1961,8 +1961,10 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   150 m further to that curb than to the one across the street, the stop goes across, on the side
   the line drives (`World::stop_for_line`; the line's first stop too, once the second gives it a
   direction); a stop dragged to a curb stays there. A bus goes around the block to face the other
-  way and never turns back, unless that saves it 800 m (`traffic::routing::BUS_TURN_SAVES`): then
-  it turns at the nearest lights or dead end instead of driving to the edge of the map. Each leg is a lane route between
+  way and never turns back while there is any other way, except at the two ends of a two-way line
+  where that saves it 800 m (`LaneNetwork::find_end_leg`, `BUS_TURN_SAVES`): it turns at the
+  nearest lights or dead end, or in the street at its stop, instead of driving to the edge of the
+  map. Each leg is a lane route between
   consecutive stops; legs with no road are flagged and the line does not run. Buses are
   cars of the traffic model with a `Bus` state: 12 m long, so following cars keep a
   longer gap, and a `hold` that keeps them standing at a stop for 18 traffic seconds

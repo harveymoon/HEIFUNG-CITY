@@ -251,26 +251,38 @@ impl LaneNetwork {
     /// back (no U-turn, no dead end's turning circle) where there is any
     /// other way; else the way that does, and `true` with it (the line says
     /// so: `LineProblem::TurnsBack`).
-    /// [r42-transit] Within reason: it turns back too where that saves
-    /// `BUS_TURN_SAVES` (`or_turn_back`).
-    pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
-        let found = self.or_turn_back(self.find_route_round_by(from_seg, from, to_seg, to, true), || self.find_route_round_by(from_seg, from, to_seg, to, false));
-        // Still a long way: around in the street where it stands, from the
-        // curb across it, as a bus does at the end of its line.
+    pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(BusWay, bool)> {
+        self.or_turn_back(self.find_route_round_by(from_seg, from, to_seg, to, true), || self.find_route_round_by(from_seg, from, to_seg, to, false))
+    }
+
+    /// [r42-transit] A bus's drive around the end of its line: from the last
+    /// stop out to the first one back, or from the last one back to the first.
+    /// As `find_bus_leg`, unless turning around saves it `BUS_TURN_SAVES`: at
+    /// lights or in a dead end's circle, or in the street at either stop (the
+    /// way then begins or ends on the curb lane across from it: `across`). A
+    /// line ending past the last side street drove 5 to 8 km to the edge of
+    /// the map and back to face the other way. Harvey's rule that buses make
+    /// no U-turns (2026-12-01) stands everywhere else on the line.
+    pub fn find_end_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(BusWay, bool)> {
+        let around = self.find_bus_leg(from_seg, from, to_seg, to);
         let metres = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
-        if found.as_ref().is_some_and(|(w, _)| metres(w) <= BUS_TURN_SAVES) {
-            return found;
+        if around.as_ref().is_some_and(|(w, _)| metres(w) <= BUS_TURN_SAVES) {
+            return around;
         }
-        let turned = || -> Option<BusWay> {
-            let (start, s, _) = self.nearest_lane_on(from_seg, from)?;
-            let (goal, s_end, _) = self.nearest_lane_on(to_seg, to)?;
-            let (opp, s0) = self.across(start, s)?;
-            self.route_search(opp, s0, goal, s_end, &Detour { no_turnback: true, ..Detour::BUS })
-        };
-        match (found, turned()) {
-            (Some((w, _)), Some(t)) if metres(&t) + BUS_TURN_SAVES < metres(&w) => Some((t, true)),
-            (None, Some(t)) => Some((t, true)),
-            (f, _) => f,
+        let (start, s0, _) = self.nearest_lane_on(from_seg, from)?;
+        let (goal, s1, _) = self.nearest_lane_on(to_seg, to)?;
+        let way = |a: LaneId, sa: f32, b: LaneId, sb: f32| self.route_search(a, sa, b, sb, &Detour { no_turnback: true, ..Detour::BUS });
+        let at_start = self.across(start, s0).and_then(|(o, s)| way(o, s, goal, s1));
+        let at_end = self.across(goal, s1).and_then(|(o, s)| way(start, s0, o, s));
+        // Lights or a circle rather than the street, where they are as near.
+        let best = [(self.find_route_round_by(from_seg, from, to_seg, to, false), 0.0), (at_start, 200.0), (at_end, 200.0)]
+            .into_iter()
+            .filter_map(|(w, more)| w.map(|w| (metres(&w) + more, w)))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match (around, best) {
+            (Some((w, back)), Some((m, t))) => Some(if m + BUS_TURN_SAVES < metres(&w) { (t, true) } else { (w, back) }),
+            (None, Some((_, t))) => Some((t, true)),
+            (w, None) => w,
         }
     }
 
@@ -292,23 +304,10 @@ impl LaneNetwork {
         Some((opp, self.lanes[opp as usize].length * (1.0 - along)))
     }
 
-    /// [r42-transit] A bus's way `round`, never turning back, or the way
-    /// `back` that does (and `true` with it) where there is no other or the
-    /// other is `BUS_TURN_SAVES` longer. A line ending past the last side
-    /// street drove 5 to 8 km to the edge of the map and back to face the
-    /// other way; Harvey's rule that buses make no U-turns (2026-12-01)
-    /// stands everywhere a block to go round is in reach.
+    /// A bus's way `round`, never turning back, else the way `back` that does
+    /// (and `true` with it).
     fn or_turn_back(&self, round: Option<BusWay>, back: impl FnOnce() -> Option<BusWay>) -> Option<(BusWay, bool)> {
-        let metres = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
-        let Some(round) = round else { return back().map(|b| (b, true)) };
-        let long = metres(&round);
-        if long <= BUS_TURN_SAVES {
-            return Some((round, false));
-        }
-        match back() {
-            Some(b) if metres(&b) + BUS_TURN_SAVES < long => Some((b, true)),
-            _ => Some((round, false)),
-        }
+        round.map(|w| (w, false)).or_else(|| back().map(|w| (w, true)))
     }
 
     fn find_route_round_by(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2, no_turnback: bool) -> Option<(Vec<LaneId>, f32, f32)> {
@@ -378,7 +377,7 @@ impl LaneNetwork {
     }
 
     /// [r25-buses] `route_lanes` for a bus: no U-turn, no dead end's turning
-    /// circle, but where `or_turn_back` lets it.
+    /// circle, while there is another way.
     pub fn route_lanes_bus(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
         let way = |no_turnback: bool| self.route_search(start, s_start, goal, s_end, &Detour { no_turnback, ..Detour::BUS });
         self.or_turn_back(way(true), || way(false)).map(|(w, _)| w)
@@ -798,11 +797,11 @@ impl LaneNetwork {
 }
 
 /// A bus's way: its lanes, `s` on the first and on the last.
-type BusWay = (Vec<LaneId>, f32, f32);
+pub type BusWay = (Vec<LaneId>, f32, f32);
 
-/// [r42-transit] How much shorter turning back (a U-turn at lights, round a
-/// dead end) must make a bus's drive before it does, metres: the drive round
-/// a few blocks, no more.
+/// [r42-transit] How much shorter turning around must make a bus's drive at
+/// the end of its line before it does (`find_end_leg`), metres: the drive
+/// around a few blocks, no more.
 pub const BUS_TURN_SAVES: f32 = 800.0;
 
 /// [r2-traffic] What a route search steers clear of and how it weighs

@@ -341,6 +341,11 @@ fn a_line_with_too_few_buses_for_its_loop_says_how_rarely_they_come() {
     assert!(!w.line_problems(line).iter().any(|p| matches!(p, LineProblem::Infrequent { .. })), "{:?}", w.line_problems(line));
 }
 
+/// Somebody in town, standing by the west corner of the block.
+fn someone(w: &mut World) -> CitizenId {
+    w.citizens.insert(Citizen::newcomer("Bo Lindqvist".into(), 77, 34, None, None, Vec2::new(-290.0, 5.0), 0))
+}
+
 /// [r42-transit] When the buses stop for the night a bus with riders aboard
 /// sets them down at their stop before it goes home (it drove them to the
 /// depot, and in Hong Kong's queues until morning).
@@ -352,7 +357,7 @@ fn the_last_bus_sets_its_riders_down_before_it_goes_home() {
     run_to(&mut w, 23 * 60 + 10);
     let id = *buses_on(&w, line).first().expect("a bus out");
     // A rider on it for the stop after next.
-    let (rider, _) = w.citizens.iter().next().map(|(id, c)| (id, c.pos)).expect("someone in town");
+    let rider = someone(&mut w);
     let next = w.traffic.cars[id].bus.as_ref().unwrap().next_stop;
     let alight = (next + 1) % w.transit.routes[line].stops.len();
     let target = w.buildings.keys().next().unwrap();
@@ -431,10 +436,9 @@ fn a_bus_turns_around_at_the_end_of_its_line() {
 fn the_choice_knows_how_long_trips_by_each_mode_really_take() {
     use crate::citizens::TripMode;
     let mut w = block_town();
-    let id = w.citizens.keys().next().expect("someone in town");
-    w.citizens[id].owns_bike = true;
-    let target = w.buildings.keys().next().unwrap();
-    let from = w.citizens[id].home.and_then(|h| w.building_entrance(h)).unwrap_or(Vec2::new(-300.0, 4.0));
+    let id = someone(&mut w);
+    let target = depot(&mut w);
+    let from = w.citizens[id].pos;
     let q = super::trips::TripQuery { from, to: from + Vec2::new(400.0, 0.0), target, purpose: Purpose::Wander, allow_transit: false, allow_car: false, allow_bike: true };
     let walk = |w: &World| w.mode_options(id, &q).into_iter().find(|o| o.mode == TripMode::Walk).map(|o| (o.minutes, o.cost)).unwrap();
     let before = walk(&w);

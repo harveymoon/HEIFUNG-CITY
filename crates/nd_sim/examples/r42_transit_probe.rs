@@ -42,6 +42,10 @@ fn main() {
     let mut metro_h = [[0u64; 3]; 24];
     let mut ferry_h = [[0u64; 2]; 24];
     let mut metro_max = 0usize;
+    // Standing buses: on which lane, and who stands ahead (`diag`).
+    let diag = args.iter().any(|a| a == "diag");
+    let mut stood: BTreeMap<String, u64> = BTreeMap::new();
+    let mut in_lane: BTreeMap<String, u64> = BTreeMap::new();
     let mut trips = [0u64; 16];
     let mut last = w.vehicles.stats.trips_today;
     let mut sailings: BTreeMap<String, u32> = BTreeMap::new();
@@ -73,6 +77,39 @@ fn main() {
                 car_m += d;
                 car_t += 1;
                 car_still += (d < 1.0) as u64;
+            }
+        }
+        if diag && w.clock.tick % 5 == 0 {
+            let net = &w.traffic.net;
+            let role = |c: &nd_sim::Car| if c.bus.is_some() { "bus" } else if c.heavy() { "lorry" } else if c.owned.is_some() { "car" } else { "other" };
+            let next = |c: &nd_sim::Car| {
+                let l = &net.lanes[c.route[c.idx] as usize];
+                match c.route.get(c.idx + 1) {
+                    None => "stops here".to_string(),
+                    Some(&n) if l.is_beside(n) => "changes lane".into(),
+                    Some(&n) => ["left", "straight", "right"][(net.lanes[n as usize].turn + 1) as usize].into(),
+                }
+            };
+            for c in w.traffic.cars.values() {
+                let lane = &net.lanes[c.route[c.idx] as usize];
+                if lane.bus {
+                    *in_lane.entry(format!("{} going {}{}", role(c), next(c), if c.entering { " (at the curb)" } else { "" })).or_default() += 1;
+                }
+                if !c.bus.as_ref().is_some_and(|b| !b.to_depot) || c.hold > 0.0 || c.v > 1.0 {
+                    continue;
+                }
+                let on = if lane.is_connector() { "junction" } else if lane.bus { "bus lane" } else if lane.left.is_some() || lane.right.is_some() { "wide street" } else { "one-lane street" };
+                // The head of the queue it stands in, along its own lane.
+                let mut head = c;
+                for _ in 0..40 {
+                    let Some(n) = head.blocked_by.and_then(|b| w.traffic.cars.get(b)) else { break };
+                    if n.route[n.idx] != head.route[head.idx] {
+                        break;
+                    }
+                    head = n;
+                }
+                let who = if std::ptr::eq(head, c) { "itself".to_string() } else { format!("{} going {}", role(head), next(head)) };
+                *stood.entry(format!("{on}: head of queue {who}, {:?}", head.wait)).or_default() += 1;
             }
         }
         for t in w.subway.trains.values() {
@@ -148,6 +185,14 @@ fn main() {
         let on: u64 = h.iter().filter(|(k, _)| *k != "going home").map(|x| *x.1).sum();
         let parts: Vec<String> = h.iter().map(|(k, v)| format!("{k} {:.0}%", *v as f64 * 100.0 / h.values().sum::<u64>().max(1) as f64)).collect();
         println!("bus {n}: {:.1} km/h, {:.1} km driven | {}", metres.get(n).unwrap_or(&0.0) / (on.max(1) as f64 * secs as f64) * 3.6, metres.get(n).unwrap_or(&0.0) / 1000.0, parts.join(", "));
+    }
+    for (what, m) in [("standing buses", &stood), ("vehicles in bus lanes", &in_lane)] {
+        let all: u64 = m.values().sum();
+        let mut v: Vec<_> = m.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        for (k, n) in v.into_iter().take(16) {
+            println!("   {what} {:.1}%: {k}", *n as f64 * 100.0 / all as f64);
+        }
     }
     println!("hour: riders per bus (buses) | per metro train (trains, empty%) | per ferry");
     let days = hours as f64 / 24.0;

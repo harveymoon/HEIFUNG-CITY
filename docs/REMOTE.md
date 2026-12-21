@@ -1110,8 +1110,9 @@ turn or a stop at the curb. In the game: a street's card (Inspect, or picked in 
 line in the Lines window. A road's `inspect` has `bus_lane`.
 
 New bus stops go on the side of the street the line drives when the curb clicked is a long way around
-(`World::stop_for_line`; dragging a stop, `move_stop`, puts it where it is dropped), and a line turns
-around at lights or in a dead end near its end rather than drive 800 m more to face the other way.
+(`World::stop_for_line`; dragging a stop, `move_stop`, puts it where it is dropped), and a two-way line turns
+around at its ends (at lights, in a dead end, or in the street at its last stop) rather than drive 800 m
+more to face the other way.
 
 ### Timetables and the day on each line [r4-timetable]
 

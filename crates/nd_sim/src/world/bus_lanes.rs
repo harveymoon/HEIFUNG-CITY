@@ -84,7 +84,7 @@ impl World {
     /// lane: (with one already, without, what the rest would cost).
     pub fn line_bus_lanes(&self, route: RouteId) -> (Vec<u64>, Vec<u64>, f32) {
         let (have, lack): (Vec<u64>, Vec<u64>) = self.line_ways(route).into_iter().filter(|&w| self.way_bus_lane_metres(w) > 0.0).partition(|w| self.bus_lanes.contains(w));
-        let cost = lack.iter().map(|&w| self.way_bus_lane_metres(w)).sum::<f32>() * BUS_LANE_COST_PER_M;
+        let cost = lack.iter().map(|&w| self.way_bus_lane_metres(w)).fold(0.0, |a, m| a + m) * BUS_LANE_COST_PER_M;
         (have, lack, cost)
     }
 

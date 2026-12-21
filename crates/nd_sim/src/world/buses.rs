@@ -963,7 +963,7 @@ impl World {
         let lane_here = self.traffic.cars[car_id].route[self.traffic.cars[car_id].idx];
         let leg = if next_idx == usize::MAX { None } else { self.transit.routes[bus.route].leg_lanes.get(stop_idx).cloned().flatten() };
         // [r42-transit] A leg that begins at the curb across the street: the
-        // bus turns around here (`LaneNetwork::find_bus_leg`) and pulls out
+        // bus turns around here (`LaneNetwork::find_end_leg`) and pulls out
         // from there when the way is clear.
         let across = self.traffic.net.across(lane_here, s_here);
         if let Some((lanes, _, s1)) = leg.clone().filter(|(lanes, ..)| lanes.first() != Some(&lane_here) && across.is_some_and(|a| lanes.first() == Some(&a.0))) {

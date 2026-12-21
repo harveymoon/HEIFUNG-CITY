@@ -177,9 +177,14 @@ fn a_line_turns_near_its_end_not_at_the_edge_of_the_map() {
     let leg = |w: &World| {
         let (a, b) = (Vec2::new(-150.0, 1.5 * W), Vec2::new(-300.0, -1.5 * W));
         let sid = w.roads.nearest_street(a).unwrap().0;
-        let ((lanes, s0, s1), back) = w.traffic.net.find_bus_leg(sid, a, w.roads.nearest_street(b).unwrap().0, b).expect("a leg");
+        let ((lanes, s0, s1), back) = w.traffic.net.find_end_leg(sid, a, w.roads.nearest_street(b).unwrap().0, b).expect("a leg");
         (w.traffic.net.route_metres(&lanes, s0, s1, 0.0), back)
     };
     let (metres, back) = leg(&w);
     assert!(back && metres < 700.0, "it turns at the lights: {metres:.0} m, turning back {back}");
+    // Along the line a bus never turns back where there is a way around.
+    let (a, b) = (Vec2::new(-150.0, 1.5 * W), Vec2::new(-300.0, -1.5 * W));
+    let (sa, sb) = (w.roads.nearest_street(a).unwrap().0, w.roads.nearest_street(b).unwrap().0);
+    let ((lanes, s0, s1), back) = w.traffic.net.find_bus_leg(sa, a, sb, b).expect("a leg");
+    assert!(!back && w.traffic.net.route_metres(&lanes, s0, s1, 0.0) > 2000.0, "around the far block");
 }

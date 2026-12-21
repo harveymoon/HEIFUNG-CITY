@@ -30,7 +30,7 @@ pub const BUS_BIKE_RACK: usize = 4;
 /// Seconds a bus stands at a stop.
 pub const DWELL_SECONDS: f32 = 18.0;
 /// [r42-transit] And how much longer to turn around in the street at the end
-/// of its line, where nothing nearer lets it (`LaneNetwork::find_bus_leg`).
+/// of its line, where nothing nearer lets it (`LaneNetwork::find_end_leg`).
 pub const TURN_SECONDS: f32 = 25.0;
 /// Sim minutes a rider waits before giving up and walking. Vehicles move
 /// `traffic_seconds_per_tick` (4) seconds per clock minute, so a bus loop of
@@ -504,7 +504,7 @@ impl std::fmt::Display for LineProblem {
             LineProblem::NoRoad { leg } => write!(f, "no road from stop {} to the next: move one of them, or join the streets", leg + 1),
             LineProblem::OneWayAgainst { leg } => write!(f, "stop {} to the next runs against a one-way street (buses only drive one-way streets and ramps the way they go): swap the two stops round, or add a stop on a street that leads back", leg + 1),
             LineProblem::LongWayRound { leg, metres, direct } => write!(f, "stop {} to the next is a {:.0} m drive for {:.0} m apart (a one-way street, or a stop on the far kerb?)", leg + 1, metres, direct),
-            LineProblem::TurnsBack { leg, circle: false, .. } => write!(f, "the bus makes a U-turn between stop {} and the next: there is no block to go around nearby. Move a stop, or join the streets", leg + 1),
+            LineProblem::TurnsBack { leg, circle: false, .. } => write!(f, "the bus turns back between stop {} and the next, at lights or in the street: there is no block to go around nearby. Move a stop, or join the streets", leg + 1),
             LineProblem::TurnsBack { leg, circle: true, .. } => write!(f, "the bus turns around in a dead end's circle between stop {} and the next: there is no block to go around nearby. Move a stop, or join the streets", leg + 1),
             LineProblem::Detour { leg, metres, shortest, .. } => write!(f, "stop {} to the next is a {:.0} m drive where {:.0} m would do: a turn there the bus is not let into, or a lane it cannot reach in time (lane arrows?)", leg + 1, metres, shortest),
             LineProblem::NoBuses => write!(f, "set to run no buses"),
@@ -826,7 +826,7 @@ impl Transit {
         if n < 2 {
             return;
         }
-        for (i, leg) in Self::plan_bus_legs(net, &route.stops).into_iter().enumerate() {
+        for (i, leg) in Self::plan_bus_legs(net, &route.stops, route.two_way).into_iter().enumerate() {
             let a = route.stops[i];
             let b = route.stops[(i + 1) % n];
             match leg {
@@ -835,6 +835,9 @@ impl Transit {
                     // [r42-transit] Around in the street at the stop.
                     if line.first().is_some_and(|p| p.distance(a.pos) > crate::roads::LANE_WIDTH) {
                         line.insert(0, a.pos);
+                    }
+                    if line.last().is_some_and(|p| p.distance(b.pos) > crate::roads::LANE_WIDTH) {
+                        line.push(b.pos);
                     }
                     route.leg_notes.extend(leg_note(net, i, &lanes, s0, s1, &line, turns_back));
                     route.legs.push(line);
@@ -858,12 +861,14 @@ impl Transit {
     /// that has driven one leg is on the lane the next begins with.
     /// [r25-buses] Never turning back where any other way exists.
     pub fn plan_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<(Vec<LaneId>, f32, f32)>> {
-        Self::plan_bus_legs(net, stops).into_iter().map(|l| l.map(|(r, _)| r)).collect()
+        Self::plan_bus_legs(net, stops, false).into_iter().map(|l| l.map(|(r, _)| r)).collect()
     }
 
     /// [r25-buses] `plan_legs`, and whether each leg can only turn back
     /// (`LaneNetwork::find_bus_leg`).
-    pub fn plan_bus_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<((Vec<LaneId>, f32, f32), bool)>> {
+    /// [r42-transit] On a `two_way` line the legs around its two ends may
+    /// turn around there (`LaneNetwork::find_end_leg`).
+    pub fn plan_bus_legs(net: &LaneNetwork, stops: &[BusStop], two_way: bool) -> Vec<Option<((Vec<LaneId>, f32, f32), bool)>> {
         let n = stops.len();
         if n < 2 {
             return Vec::new();
@@ -871,7 +876,11 @@ impl Transit {
         (0..n)
             .map(|i| {
                 let (a, b) = (stops[i], stops[(i + 1) % n]);
-                net.find_bus_leg(a.segment, a.pos, b.segment, b.pos)
+                if two_way && (i + 1 == n || a.back != b.back || n == 2) {
+                    net.find_end_leg(a.segment, a.pos, b.segment, b.pos)
+                } else {
+                    net.find_bus_leg(a.segment, a.pos, b.segment, b.pos)
+                }
             })
             .collect()
     }

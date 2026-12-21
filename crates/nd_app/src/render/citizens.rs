@@ -226,6 +226,7 @@ pub(super) fn sync_citizens(
     // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
     // (under the shelter in the rain).
     lunch.extend(ferry_queue_spots(w));
+    lunch.extend(bus_stop_spots(w));
     // [r34-builders] Site and clean-up crews at work, on the job where they
     // work (`machine_select::crew_spots`), and the operators up in the cabs
     // of the cranes and excavators (at the cab floor's height).
@@ -656,6 +657,17 @@ mod crowd_tests {
         assert_eq!(queue_files(6.0), 3);
     }
 
+    /// [r42-transit] Riders at a bus stop stand on the sidewalk (1.4 to 4.6 m
+    /// out from the stop point), clear of the road and of each other.
+    #[test]
+    fn a_crowd_at_a_bus_stop_stands_on_the_sidewalk() {
+        let places: Vec<(f32, f32)> = (0..90).map(stop_place).collect();
+        for (i, a) in places.iter().enumerate() {
+            assert!(a.1 > 1.6 && a.1 < 1.4 + nd_sim::zoning::SIDEWALK - 0.4 && a.0 > 0.0 && a.0 < 20.0, "{i}: {a:?}");
+            assert!(places[..i].iter().all(|b| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5), "{i} on another's spot: {a:?}");
+        }
+    }
+
     /// [r11-adopt-frames] A look kept from an earlier scan is the look drawn
     /// afresh, until the citizen ages.
     #[test]
@@ -888,6 +900,72 @@ pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         *c = (key, out.clone());
     }
     out
+}
+
+/// [r42-transit] Where the riders waiting for a bus are drawn: on the sidewalk
+/// at the stop, in the order they came, under the shelter and then in a line
+/// back along the curb behind it, facing where the bus comes from. (They all
+/// stood on the stop itself, which is the point at the curb a bus pulls up
+/// to: thirty people in the road, on top of each other.) Who waits and who
+/// boards is the sim's.
+pub(super) fn bus_stop_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
+    type Spots = ((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>);
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Spots>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(((u64::MAX, u64::MAX, 0), HashMap::new())));
+    let key = (super::observatory::CITY.load(std::sync::atomic::Ordering::Relaxed), w.clock.tick, w.citizens.len());
+    if let Ok(c) = CACHE.lock() {
+        if c.0 == key {
+            return c.1.clone();
+        }
+    }
+    let _t = crate::frame_stats::span("bus_stop_spots");
+    // By where the stop is: lines that share one share its line of people.
+    let mut by_stop: std::collections::BTreeMap<(u32, u32), (nd_sim::transit::BusStop, Vec<(u64, CitizenId)>)> = std::collections::BTreeMap::new();
+    if !w.transit.routes.is_empty() {
+        for (id, c) in w.citizens.iter() {
+            let (nd_sim::Activity::Waiting { .. }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
+            let nd_sim::transit::TransitLeg::Bus { route, board, .. } = t.leg else { continue };
+            let Some(stop) = w.transit.routes.get(route).and_then(|r| r.stops.get(board)) else { continue };
+            if c.pos.distance(stop.pos) < 6.0 {
+                by_stop.entry((stop.pos.x.to_bits(), stop.pos.y.to_bits())).or_insert_with(|| (*stop, Vec::new())).1.push((t.since, id));
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for (stop, mut riders) in by_stop.into_values() {
+        if w.roads.try_segment(stop.segment).is_none_or(|s| !s.alive) {
+            continue;
+        }
+        let (a, b) = w.roads.segment_points(stop.segment);
+        let (_, mid) = nd_sim::roads::project_on_segment(stop.pos, a, b);
+        let away = (stop.pos - mid).normalize_or_zero();
+        // The way the bus comes from: traffic keeps right.
+        let back = SVec2::new(-away.y, away.x);
+        riders.sort();
+        for (k, &(since, id)) in riders.iter().enumerate() {
+            let (along, off) = stop_place(k);
+            let jit = |salt: u64| (nd_sim::hash::mix(since ^ k as u64, salt) & 0xFF) as f32 / 255.0 - 0.5;
+            let p = stop.pos + back * (along + 0.22 * jit(1)) + away * (off + 0.16 * jit(2));
+            let look = back.rotate(SVec2::from_angle(1.1 * jit(3)));
+            out.insert(id, (p, look.y.atan2(look.x)));
+        }
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = (key, out.clone());
+    }
+    out
+}
+
+/// [r42-transit] The `k`th place at a bus stop: meters back from its pole
+/// along the curb, and out from the stop point at the curb (the sidewalk is
+/// 1.4 to 4.6 m out). Twelve in two files in front of the shelter's bench,
+/// the rest four abreast behind it.
+pub(super) fn stop_place(k: usize) -> (f32, f32) {
+    const STEP: f32 = 0.66;
+    if k < 12 {
+        return (0.1 + (k / 2) as f32 * STEP, 1.75 + (k % 2) as f32 * 0.62);
+    }
+    let k = k - 12;
+    (5.0 + (k / 4) as f32 * STEP, 1.8 + (k % 4) as f32 * 0.66)
 }
 
 /// [r25-viewdeck] The `i`th place in a ferry pier's queue (after any under
