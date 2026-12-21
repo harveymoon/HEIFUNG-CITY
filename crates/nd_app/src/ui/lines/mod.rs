@@ -454,7 +454,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
             if c == r.color {
                 ui.painter().circle_stroke(rect.center(), 6.5, egui::Stroke::new(1.5, IVORY));
             }
-            if resp.on_hover_text("Recolour the line and its buses").clicked() && c != r.color {
+            if resp.on_hover_text("Recolor the line and its buses").clicked() && c != r.color {
                 *act = Some(Act::Recolour(rid, c));
             }
         }
@@ -501,15 +501,15 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
         if ui.small_button("−").on_hover_text("Cheaper fare: more riders").clicked() {
             *act = Some(Act::Fare(rid, (r.fare - 0.5).max(0.0)));
         }
-        if ui.small_button("+").on_hover_text("Dearer fare: fewer riders, more per ride").clicked() {
+        if ui.small_button("+").on_hover_text("Higher fare: fewer riders, more per ride").clicked() {
             *act = Some(Act::Fare(rid, r.fare + 0.5));
         }
     });
     // [w1] Out and back instead of round a loop.
     let mut two_way = r.two_way;
     if ui
-        .checkbox(&mut two_way, "two-way: out along the stops and back along the far kerbs")
-        .on_hover_text("The buses run to the last stop, turn, and come back calling at the far kerb of every stop on the way (made and kept in step for you). Off: they run round the stops as a loop, one way.")
+        .checkbox(&mut two_way, "two-way: out along the stops and back along the far curbs")
+        .on_hover_text("The buses run to the last stop, turn, and come back calling at the far curb of every stop on the way (made and kept in step for you). Off: they run round the stops as a loop, one way.")
         .changed()
     {
         *act = Some(Act::TwoWay(rid, two_way));
@@ -518,7 +518,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     let (have, lack, cost) = bus_lanes(ui.ctx(), w, p.sim.generation, rid);
     if have + lack > 0 {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("bus lanes on {have} of the {} streets with room for one", have + lack)).small());
+            ui.label(egui::RichText::new(if lack == 0 { "bus lanes on every street with room for one".to_string() } else { format!("bus lanes on {have} of {} street{} with room for one", have + lack, if have + lack == 1 { "" } else { "s" }) }).small());
             if lack > 0 && ui.small_button(format!("mark the rest (${cost:.0})")).on_hover_text("Keeps the curb lane for the buses on every street this line drives that has two lanes or more its way: the buses pass the queues; other traffic turns right from it and otherwise keeps out. One street at a time: click the street (Inspect).").clicked() {
                 *act = Some(Act::BusLanes(rid, true));
             }
@@ -902,7 +902,7 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
         Act::TwoWay(r, on) => match w.set_bus_route_two_way(r, on) {
             Ok(()) => {
                 p.tools.stop_sel = None;
-                p.flags.message = if on { "Two-way: the buses come back along the far kerbs.".into() } else { "A loop again: the buses run round the stops one way.".into() };
+                p.flags.message = if on { "Two-way: the buses come back along the far curbs.".into() } else { "A loop again: the buses run round the stops one way.".into() };
             }
             Err(e) => p.flags.message = e,
         },

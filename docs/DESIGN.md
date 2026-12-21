@@ -1984,7 +1984,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   drawn, `World::bus_lanes`) or all the streets a line drives a bus lane: the curb lane each way
   that has two lanes or more, for $9 a meter. Buses and lights and sirens drive it. For anyone else
   a route search weighs its meters three times (`BUS_LANE_WEIGHT`) and a driver moves over into it
-  only for the last 77 m before a right turn or a stop at the curb. On a two-lane approach the other
+  only for the last 52 m before a right turn or a stop at the curb. On a two-lane approach the other
   lane then always goes straight on as well as left (`LaneNetwork::own_arrows`). Drawn with the lane
   arrows (`street::lane_arrows`): red surfacing worn along the wheel paths, a solid line that breaks
   up before a junction, BUS LANE lettered every 85 m.

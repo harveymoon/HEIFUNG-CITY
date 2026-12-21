@@ -819,3 +819,31 @@ fn a_ferry_carries_who_comes_to_the_pier_and_runs_the_boats_its_headway_takes() 
     let fleet = w.ferry_fleet(a);
     assert!((4..=crate::ports::FERRY_FLEET_MAX).contains(&fleet), "{fleet} boats for one every 20 minutes over 1.2 km");
 }
+
+/// [r42-transit] Two terminals whose waters do not meet: each goes on sailing
+/// out of town (after one run each their boats never sailed again).
+#[test]
+fn a_ferry_sails_on_when_the_other_terminal_is_on_another_water() {
+    let mut w = valley(3);
+    w.economy.treasury = 500_000.0;
+    let (p, _, n, width) = river_spot(&w);
+    let a = w.place_port(PortKind::FerryTerminal, p + n * (width * 0.5 + 20.0)).expect("a terminal on the river");
+    let mine = w.ports.ports.iter().find(|(_, x)| x.building == Some(a)).unwrap().0;
+    // Another one, no water between them (its berth stands on dry land).
+    let mut other = w.ports.ports[mine].clone();
+    other.berth = p + n * 900.0;
+    other.remote.clear();
+    other.building = w.buildings.keys().find(|b| *b != a).or(Some(a));
+    w.ports.ports.insert(other);
+    w.ports.ports[mine].site = false;
+    assert!(!w.ports.ports[mine].remote.is_empty(), "it has a town to sail to");
+    // Its next turn is for the other terminal in town.
+    w.ports.ports[mine].sailings = 1;
+    w.clock = SimClock::starting_at(1, 10, 0);
+    w.ports.ports[mine].last_sailing = 0;
+    let mut minds = IdleMind;
+    for _ in 0..40 {
+        w.tick(&mut minds);
+    }
+    assert!(w.ports.ports[mine].sailings > 1 && w.ports.ships.values().any(|s| s.port == a && s.remote.is_some()), "out of town instead: {} sailings", w.ports.ports[mine].sailings);
+}

@@ -322,7 +322,7 @@ impl World {
 
     /// Can a bus leave depot `d` and drive to `stop`?
     fn depot_reaches(&self, d: BuildingId, stop: BusStop) -> bool {
-        self.car_stop(d).is_some_and(|(seg, pt)| self.traffic.net.find_bus_leg(seg, pt, stop.segment, stop.pos).is_some())
+        self.car_stop(d).is_some_and(|(seg, pt)| self.traffic.net.find_end_leg(seg, pt, stop.segment, stop.pos).is_some())
     }
 
     /// [pt-transit] Send out the next bus a line is due, from the nearest
@@ -354,8 +354,9 @@ impl World {
             any_room = true;
             let Some((seg, pt)) = self.car_stop(depot) else { continue };
             // [r37-traffic] (#67) Out of the depot as a bus drives: no U-turn
-            // where there is another way.
-            let Some(((lanes, s0, s1), _)) = self.traffic.net.find_bus_leg(seg, pt, first.segment, first.pos) else { continue };
+            // where there is another way. [r42-transit] (Either way out of its
+            // gate, as at the end of a line, where one is much the shorter.)
+            let Some(((lanes, s0, s1), _)) = self.traffic.net.find_end_leg(seg, pt, first.segment, first.pos) else { continue };
             let color = self.transit.routes[route].color;
             let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Bus, CitizenId::default(), None, lanes, s0, s1, color);
             self.traffic.cars[id].model = crate::vehicle::VehicleModel::bus(color, &mut crate::vehicle::model_rng(tick, slotmap::Key::data(&id).as_ffi()));

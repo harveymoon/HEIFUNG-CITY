@@ -431,6 +431,10 @@ impl World {
                 let start = turn / 2;
                 dest = (0..others.len()).map(|i| LineEnd::Terminal(others[(start + i) % others.len()])).find(|&e| has(e));
             }
+            // [r42-transit] (As `dispatch_ships`.)
+            if dest.is_none() && !port.remote.is_empty() {
+                dest = Some(LineEnd::Town(((turn / 2) % port.remote.len()) as u8)).filter(|&e| has(e));
+            }
             if let Some(d) = dest {
                 out.push((t, d, if k == 0 { why } else { Sailing::Turn }));
             }

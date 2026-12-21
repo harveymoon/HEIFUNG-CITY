@@ -6,7 +6,7 @@ use super::*;
 /// [r42-transit] How far before the end of its lane a vehicle that is not a
 /// bus may move over into the bus lane it turns right from (metres): room
 /// for the change before the junction's solid line, no more.
-const BUS_LANE_TURN_IN: f32 = SOLID_LINE_MAX + 45.0;
+const BUS_LANE_TURN_IN: f32 = SOLID_LINE_MAX + 20.0;
 
 impl Traffic {
     /// [r42-transit] May car `id` move over into `target` now, if that is a

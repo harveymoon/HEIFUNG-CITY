@@ -361,10 +361,13 @@ impl World {
                             }
                         }
                     }
+                    let out_of_town = || {
+                        let k = (turn / 2) % port.remote.len().max(1);
+                        let edge = port.remote.get(k)?.edge;
+                        self.landscape.water_routes_out(port.berth).into_iter().find(|(e, _)| *e == edge).map(|(_, r)| (None, Some(k as u8), r))
+                    };
                     if remote_turn && chosen.is_none() {
-                        let k = (turn / 2) % port.remote.len();
-                        let edge = port.remote[k].edge;
-                        chosen = self.landscape.water_routes_out(port.berth).into_iter().find(|(e, _)| *e == edge).map(|(_, r)| (None, Some(k as u8), r));
+                        chosen = out_of_town();
                     }
                     if chosen.is_none() {
                         let start = turn / 2;
@@ -375,6 +378,14 @@ impl World {
                                 break;
                             }
                         }
+                    }
+                    // [r42-transit] No other terminal its water reaches (two
+                    // on different waters): out of town again. The turn never
+                    // came round, and neither terminal of Harvey's DC2 sent a
+                    // boat again, with the visitors for home waiting on the
+                    // piers.
+                    if chosen.is_none() {
+                        chosen = out_of_town();
                     }
                     let Some((to, remote, route)) = chosen else { continue };
                     // [r4-flags-sim] Out and back each on its own right
