@@ -178,8 +178,15 @@ impl World {
         }
         let laid = crate::prof!("pr_lay_preview", self.lay_preview(None, &built, &built_levels, spec));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
+        // [r42-hkbugs] (B5) A street that goes down into a tunnel keeps the
+        // use it reads now (`WayProfile::road_use`): with none set a bore has
+        // no walkways, though its card said Mixed, until the player set the
+        // use it already showed. (Tunnels already built stay as they are.)
+        let bored = kind == RoadKind::Street && built_levels.iter().any(|l| *l <= TUNNEL_LEVEL);
+        let car_only = req.car_only.or_else(|| bored.then(|| spec.road_use() == crate::roads::RoadUse::CarOnly));
+        let spec = WaySpec { car_only, ..spec };
         let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
-        let gesture = Gesture::Road { points, lanes_fwd: req.lanes_fwd, lanes_bwd: req.lanes_bwd, curved, kind, elevation, car_only: req.car_only };
+        let gesture = Gesture::Road { points, lanes_fwd: req.lanes_fwd, lanes_bwd: req.lanes_bwd, curved, kind, elevation, car_only };
         let road = PlannedRoad { gesture, built, built_levels, warnings, path };
         let out = match self.road_refusal(&road.built, &road.built_levels, spec) {
             Some(why) => Err(RoadRefusal { why, road }),

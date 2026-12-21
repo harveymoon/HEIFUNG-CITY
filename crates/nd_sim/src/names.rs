@@ -232,6 +232,9 @@ pub fn business_name(kind: BusinessKind, seed: u64) -> Option<String> {
 /// that fits a `kind` business, so the business may rename it. Names a
 /// player gave, a firm's branch name or a fitting trade are kept.
 pub fn name_misfits(name: &str, kind: BusinessKind) -> bool {
+    if !name_says_trade(name, kind) && named_for_another_trade(name, kind) {
+        return true;
+    }
     let shop = SHOP_PREFIX.iter().find_map(|p| name.strip_prefix(p).and_then(|r| r.strip_prefix(' '))).filter(|t| SHOP.contains(t));
     let fab = CORPS.iter().any(|c| name.strip_prefix(c).and_then(|r| r.strip_prefix(" Fab ")).is_some_and(|n| n.parse::<u32>().is_ok()));
     if shop.is_none() && !fab {
@@ -249,6 +252,18 @@ pub fn name_misfits(name: &str, kind: BusinessKind) -> bool {
         _ => trades.contains(&t),
     };
     !fits
+}
+
+/// [r42-hkbugs] (B7) Whether `name` is one the generator gives businesses
+/// of some other kind ("Zenith Capital", an office's): an office that
+/// became a grocery took its name along.
+fn named_for_another_trade(name: &str, kind: BusinessKind) -> bool {
+    BusinessKind::ALL.iter().filter(|k| **k != kind).filter_map(|k| trade_words(*k)).any(|(pre, trades)| {
+        trades.iter().any(|t| match t.strip_prefix('=') {
+            Some(whole) => name == whole,
+            None => name.strip_suffix(t).and_then(|r| r.strip_suffix(' ')).is_some_and(|p| pre.contains(&p)),
+        })
+    })
 }
 
 /// [r4-leisure-places] Whether `name` says it is a `kind` business: one of

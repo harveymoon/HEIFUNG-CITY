@@ -426,10 +426,15 @@ impl World {
         if near.is_empty() {
             return None;
         }
+        let ways = self.walk.ways_from(here);
         let mut best: Option<(f32, u32)> = None;
         for k in 0..WANDER_CANDIDATES {
             let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
             let i = near[(h % near.len() as u64) as usize];
+            // [r42-hkbugs] Not the far bank: near by, but a long way round.
+            if ways.as_ref().is_some_and(|w| w.to_node(i) > WANDER_REACH * 2.0) {
+                continue;
+            }
             let score = self.stroll_appeal(i) + crate::hash::hash01(h, draw, 0x51) * 0.8;
             if best.is_none_or(|(s, _)| score > s) {
                 best = Some((score, i));

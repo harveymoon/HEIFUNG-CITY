@@ -293,6 +293,15 @@ impl World {
     /// Why `what` cannot go on a site found by [`World::placement_site`]
     /// (the preview keeps the site while the pointer stays on its parcel).
     pub fn site_problem(&self, what: Placeable, site: &PlacementSite) -> Option<String> {
+        self.site_ground_problem(what, site).or_else(|| {
+            // [r42-hkbugs] (B11) The plots joined to it are bought out too.
+            let (cost, buy_out) = (what.cost(), self.site_buy_outs(site).1 as f32);
+            (!site.joined.is_empty() && self.economy.treasury < cost + buy_out)
+                .then(|| format!("the treasury has {:.0}; {} costs {:.0} and buying out what stands on its {} plots {:.0}", self.economy.treasury, crate::names::a(what.label()), cost, site.joined.len() + 1, buy_out))
+        })
+    }
+
+    fn site_ground_problem(&self, what: Placeable, site: &PlacementSite) -> Option<String> {
         if !site.joined.is_empty() {
             // [attractions] A landmark's joined ground is the lot clicked,
             // grown to the outline, as `join_site_lots` makes it (its

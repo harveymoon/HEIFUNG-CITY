@@ -30,6 +30,7 @@ mod setbacks;
 
 pub use build::*;
 pub(crate) use route::verify_routes;
+pub use route::{WaysFrom, USUAL_WAY_ROUND};
 pub use footbridge::*;
 pub use grounds::*;
 pub use setbacks::*;

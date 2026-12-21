@@ -399,6 +399,10 @@ pub struct Commute {
     /// cost in tolls lately (a running average the mode choice weighs).
     pub toll: f32,
     pub toll_avg: f32,
+    /// [r42-hkbugs] Days running they could not get to work but by a walk
+    /// of hours, and the last such day + 1 (0: never).
+    pub no_way_shifts: u8,
+    pub no_way_day: u64,
     /// [rage] The worst road rage on this trip's drive (`0..1`) and the
     /// minutes the drive should have taken.
     pub rage: f32,

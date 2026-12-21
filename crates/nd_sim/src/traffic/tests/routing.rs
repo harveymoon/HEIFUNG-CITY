@@ -88,6 +88,52 @@ fn a_gridlock_ring_is_found_and_broken() {
     assert_eq!(on_time, cars.len(), "the ring was broken by drivers taking another way, nobody timed out");
 }
 
+/// [r42-hkbugs] (B16) A ring round one block where every driver's
+/// destination is on the full road ahead of them (the block by the harbor
+/// tunnel in the Hong Kong run stood for five hours): to go round that road
+/// was no way to a place on it, so nobody ever moved. They go round the
+/// block instead, and within half an hour by the game's clock the ring is
+/// gone.
+#[test]
+fn a_ring_of_drivers_bound_for_the_full_roads_themselves_is_broken() {
+    let mut roads = RoadNetwork::default();
+    for c in [-100.0, 0.0, 100.0] {
+        roads.add_polyline(&[Vec2::new(-100.0, c), Vec2::new(100.0, c)], 1, 1);
+        roads.add_polyline(&[Vec2::new(c, -100.0), Vec2::new(c, 100.0)], 1, 1);
+    }
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let corners = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0), Vec2::new(0.0, 100.0)];
+    let ring: Vec<LaneId> = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            lane_of(&t, roads.nearest_street((a + b) * 0.5).unwrap().0, (b - a).normalize(), 0)
+        })
+        .collect();
+    let conn = |a: LaneId, b: LaneId| *t.net.lanes[a as usize].next.iter().find(|&&c| t.net.lanes[c as usize].next[0] == b).expect("connector");
+    let mut placed: Vec<(Vec<LaneId>, f32, f32)> = Vec::new();
+    for i in 0..4 {
+        let (l0, l1) = (ring[i], ring[(i + 1) % 4]);
+        let len = t.net.lanes[l0 as usize].length;
+        let n = ((len - 6.5) / 6.5).floor() as usize + 1;
+        let step = (len - 6.5) / (n - 1) as f32;
+        for k in 0..n {
+            placed.push((vec![l0, conn(l0, l1), l1], 5.0 + k as f32 * step, t.net.lanes[l1 as usize].length - 3.0));
+        }
+    }
+    let cars: Vec<CarId> = placed.into_iter().map(|(route, s, s_end)| t.spawn_car(CitizenId::default(), None, route, s, s_end, 0)).collect();
+    assert!(cars.iter().all(|&c| !t.cars[c].entering), "all placed on the road");
+    assert_eq!(t.gridlocks().len(), 1, "one ring");
+    assert!(ring.iter().all(|&l| t.in_lane_ring(l)));
+    // Two minutes of traffic: thirty by the clock.
+    for _ in 0..60 {
+        for id in t.step(2.0, 4) {
+            t.remove_car(id);
+        }
+    }
+    assert!(!ring.iter().any(|&l| t.in_lane_ring(l)), "the ring is broken: {:?}", t.gridlocks());
+}
+
 /// A bus leaves a depot onto a lane saturated by a stream queuing at a
 /// signal: the next driver lets it out with room for all 12 m of it,
 /// it commits, and nothing ever waits on anything in a cycle. (The

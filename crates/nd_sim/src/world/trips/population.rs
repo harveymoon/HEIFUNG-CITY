@@ -98,6 +98,9 @@ impl World {
             }
             _ => 0.0,
         };
+        // [r42-hkbugs] The way to work as it is on foot: a job across the
+        // harbor is not a near one.
+        let ways = near.and_then(|h| self.walk.ways_from(h));
         let scored: Vec<(f32, BuildingId)> = self
             .buildings
             .iter()
@@ -109,7 +112,7 @@ impl World {
             .filter(|(id, b)| self.hires_now(*id, b, reserved.unwrap_or(&no_hold)))
             .map(|(id, b)| {
                 let far = match (near, self.lots.get(b.lot)) {
-                    (Some(h), Some(l)) => h.distance(l.center) / 1000.0 * super::job_growth::COMMUTE_WEIGHT_PER_KM,
+                    (Some(h), Some(l)) => ways.as_ref().map_or(h.distance(l.center), |w| w.to_lot(b.lot, l.center)) / 1000.0 * super::job_growth::COMMUTE_WEIGHT_PER_KM,
                     _ => 0.0,
                 };
                 (b.staffing() - bonus(b) + far, id)

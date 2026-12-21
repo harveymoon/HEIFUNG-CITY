@@ -975,6 +975,9 @@ impl World {
                 if h.home == Some(bid) {
                     h.home = None;
                     h.notice = None;
+                    // [r42-hkbugs] (B13) They look for a home at once
+                    // (`rehouse_displaced`), not at midnight.
+                    self.society.homeless.displaced.push(hid);
                 }
             }
         }

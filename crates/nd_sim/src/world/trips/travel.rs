@@ -183,17 +183,15 @@ impl World {
         let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated || self.bike_waiting_here(id, walk_from) };
         let ranked = crate::prof!("tt_choose_mode", self.choose_mode(id, &q));
         // [r26-traffic] (PT31-23) A long walk because there is no other way
-        // (no car or bike at hand, no line, no cab): an outing that can
-        // wait is given up; anything else is walked, and the trip card
-        // says why.
-        let far = walk_from.distance(entrance);
-        let no_other_way = fresh && far > WALK_FAR && !is_leisure(purpose) && !ranked.is_empty() && ranked.iter().all(|o| o.mode == TripMode::Walk);
-        if no_other_way && origin.is_some() && can_wait(purpose) {
-            self.vehicles.stats.stayed_no_way_today += 1;
-            let tick = self.clock.tick;
-            let c = &mut self.citizens[id];
-            c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far / 1000.0);
-            c.next_decision_tick = c.next_decision_tick.max(tick + STAY_AFTER_NO_WAY);
+        // (no car or bike at hand, no line, no cab). [r42-hkbugs] (B14)
+        // Nobody sets off on one, whatever it is for (a park, the shops, a
+        // shift), except to go home: a walk past `WALK_FAR` takes over a
+        // third of the day by the clock, and people starved on them. The
+        // trip card of a long way home says why.
+        let far = self.on_foot(walk_from, entrance);
+        let no_other_way = fresh && far > WALK_FAR && !ranked.is_empty() && ranked.iter().all(|o| o.mode == TripMode::Walk);
+        if no_other_way && purpose != Purpose::Home && self.walk.linked(walk_from, entrance) {
+            self.stay_for_want_of_a_way(id, purpose, far);
             return;
         }
         // [taxis] A trip that would have gone by cab had one been in reach
@@ -296,7 +294,7 @@ impl World {
             if no_other_way && opt.mode == TripMode::Walk {
                 bits |= crate::travel_log::MODE_NO_OTHER_WAY;
                 self.vehicles.stats.walked_no_other_way_today += 1;
-                self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far / 1000.0);
+                self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far * crate::walk::USUAL_WAY_ROUND / 1000.0);
             }
             self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
@@ -316,6 +314,12 @@ impl World {
         // [r23-islands] A site crew going to (or home from) a site no road
         // reaches: by the works boat from the quay.
         if self.crew_boat(id, walk_from, target, purpose) {
+            return;
+        }
+        // [r42-hkbugs] (B15) Stranded where no walkway reaches (out in the
+        // harbor, left behind in a bore that closed): to the walkways first,
+        // whatever the trip; they decide again there.
+        if self.citizens[id].inside.is_none() && self.wade_ashore(id, Some(entrance)) {
             return;
         }
         // Nothing gets there.
@@ -400,6 +404,12 @@ impl World {
         true
     }
 
+    /// [r42-hkbugs] The metres a walk from `a` to `b` counts as: the one
+    /// reading of "how far on foot" (`walk::WaysFrom`).
+    pub fn on_foot(&self, a: Vec2, b: Vec2) -> f32 {
+        self.walk.ways_from(a).map_or(a.distance(b), |w| w.to(b))
+    }
+
     /// [carlife] Every way this citizen could make this trip, with what
     /// each would cost them (`ModeOption`). Extend here for a new mode (air
     /// taxis, say): push an option with its own `ModePlan`.
@@ -412,6 +422,13 @@ impl World {
     pub(in crate::world) fn mode_options_with(&self, id: CitizenId, q: &TripQuery, fresh: &mut crate::world::cars::EtaFresh) -> Vec<ModeOption> {
         let Some(c) = self.citizens.get(id) else { return Vec::new() };
         let dist = q.from.distance(q.to);
+        // [r42-hkbugs] As far as it is on foot, not as the crow flies over
+        // a harbor (`World::on_foot`): the walk, the ride, the walks to and
+        // from the stops, and whether the trip is worth a car.
+        let ways = self.walk.ways_from(q.from);
+        let way = ways.as_ref().map_or(dist, |w| w.to(q.to));
+        let to = |p: Vec2| ways.as_ref().map_or(q.from.distance(p), |w| w.to(p));
+        let from = |p: Vec2| self.on_foot(p, q.to);
         let secs = self.config.traffic_seconds_per_tick;
         let walk = self.config.walk_speed.max(0.1);
         let bike = self.config.bike_speed.max(0.1);
@@ -429,7 +446,7 @@ impl World {
             out.push(ModeOption { mode, minutes, money, comfort, pain, cost, plan });
         };
         // On foot: always possible, tiring when long.
-        let minutes = dist * 1.25 / walk;
+        let minutes = way * 1.25 / walk;
         push(TripMode::Walk, minutes, 0.0, (minutes - 15.0).max(0.0) * 0.35 * frail * (1.2 - 0.5 * curiosity), ModePlan::Walk);
         // A bike, for owners: quick, a little sweaty, risky to the cautious.
         let park_ride = matches!(q.purpose, Purpose::Visit(LandUse::Park));
@@ -441,8 +458,8 @@ impl World {
         // off, the bike appearing from nowhere).
         let has_bike = c.owns_bike && self.bike_here(id, q.from) && !(q.purpose == Purpose::Home && self.home_bike_away(id, q.from));
         let bike_waiting = has_bike && self.bike_waiting_here(id, q.from);
-        if has_bike && q.allow_bike && (park_ride || bike_waiting || dist >= self.config.bike_threshold) {
-            let minutes = dist * 1.2 / bike + 2.0;
+        if has_bike && q.allow_bike && (park_ride || bike_waiting || way >= self.config.bike_threshold) {
+            let minutes = way * 1.2 / bike + 2.0;
             // Riding to the park is the outing itself.
             let comfort = if park_ride { -30.0 } else { minutes * 0.25 * (0.5 + caution) * frail + 4.0 } - if bike_waiting { 12.0 } else { 0.0 };
             push(TripMode::Bike, minutes, 0.0, comfort, ModePlan::Bike);
@@ -473,11 +490,11 @@ impl World {
                 // [pt-transit] The wait is half the line's headway (more
                 // buses, shorter waits), not a flat twelve minutes.
                 // [r4-timetable] With the buses out when the rider gets there.
-                let wait = (r.headway_with(secs, r.buses_at(arrive(q.from.distance(s0)))) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
+                let wait = (r.headway_with(secs, r.buses_at(arrive(to(s0)))) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
                 // [r18-transit] The ride as this line's buses really run it
                 // (timed legs), and the walks the way walking is reckoned.
                 let riding = r.ride_minutes(board, alight, secs);
-                let minutes = (q.from.distance(s0) + s1.distance(q.to)) * 1.25 / walk + wait + riding;
+                let minutes = (to(s0) + from(s1)) * 1.25 / walk + wait + riding;
                 push(TripMode::Bus, minutes, r.fare, crowd, ModePlan::Bus { route, board, alight, stop: s0, bike: false });
                 // [bike-racks] A cyclist facing a long ride may put the bike
                 // on the bus's front rack for the long middle of it: quick
@@ -490,16 +507,16 @@ impl World {
                 // at a stop while bus after bus came with a full rack, and
                 // gave up after three hours).
                 if has_bike && q.allow_bike && dist >= self.config.bike_threshold && self.bikes_waiting_at(route, board) < transit::BUS_BIKE_RACK {
-                    let ends = q.from.distance(s0) + s1.distance(q.to);
+                    let ends = to(s0) + from(s1);
                     let minutes = ends * 1.2 / bike + wait + 1.0 + riding;
                     let comfort = crowd + 3.0 + (ends * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Bus, minutes, r.fare, comfort, ModePlan::Bus { route, board, alight, stop: s0, bike: true });
                 }
                 // [bike-parking] Bike and ride: ride to the stop, lock the
                 // bike at its rack, take the bus; the bike waits there.
-                let to_stop = q.from.distance(s0);
+                let to_stop = to(s0);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(s0, 40.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.0 + wait + riding + s1.distance(q.to) * 1.25 / walk;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + wait + riding + from(s1) * 1.25 / walk;
                     let comfort = crowd + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Bus, minutes, r.fare, comfort, ModePlan::ParkRide { stop: s0, leg: TransitLeg::Bus { route, board, alight } });
                 }
@@ -509,7 +526,7 @@ impl World {
                 // second line is the direct ride from there.
                 let (a, b) = (&self.transit.routes[ra], &self.transit.routes[rb]);
                 let wait = |r: &crate::transit::BusRoute| (r.headway_with(secs, r.buses_at(now).max(1)) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
-                let walking = q.from.distance(a.stops[board].pos) + a.stops[x].pos.distance(b.stops[y].pos) + b.stops[alight].pos.distance(q.to);
+                let walking = to(a.stops[board].pos) + self.on_foot(a.stops[x].pos, b.stops[y].pos) + from(b.stops[alight].pos);
                 let riding = a.ride_minutes(board, x, secs) + b.ride_minutes(y, alight, secs);
                 let minutes = walking * 1.25 / walk + wait(a) + wait(b) + transit::TRANSFER_PENALTY + riding;
                 push(TripMode::Bus, minutes, a.fare + b.fare, crowd, ModePlan::Bus { route: ra, board, alight: x, stop: a.stops[board].pos, bike: false });
@@ -524,12 +541,12 @@ impl World {
                     0 => 30.0,
                     n => (n as f32).min(120.0),
                 };
-                let minutes = (q.from.distance(stop) + end.distance(q.to)) / walk + wait + dist / (15.0 * secs);
+                let minutes = (to(stop) + from(end)) / walk + wait + dist / (15.0 * secs);
                 push(TripMode::Train, minutes, rail::RAIL_FARE, crowd, ModePlan::Train { board, alight, stop });
                 // [bike-parking] Bike and ride to the station's racks.
-                let to_stop = q.from.distance(stop);
+                let to_stop = to(stop);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(stop, 60.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.0 + end.distance(q.to) / walk + wait + dist / (15.0 * secs);
+                    let minutes = to_stop * 1.2 / bike + 1.0 + from(end) / walk + wait + dist / (15.0 * secs);
                     let comfort = crowd + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Train, minutes, rail::RAIL_FARE, comfort, ModePlan::ParkRide { stop, leg: TransitLeg::Rail { board, alight } });
                 }
@@ -542,14 +559,14 @@ impl World {
         // the platform, at the headway they run then.
         if q.allow_transit {
             if let Some(p) = self.plan_subway_trip_now(q.from, q.to) {
-                let at = arrive(q.from.distance(p.entrance));
+                let at = arrive(to(p.entrance));
                 let headway = self.subway.lines.get(p.line).map_or(crate::subway::DEFAULT_HEADWAY, |l| l.headway_at(at).unwrap_or(l.headway)) as f32;
-                let minutes = (q.from.distance(p.entrance) + p.exit.distance(q.to)) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
+                let minutes = (to(p.entrance) + from(p.exit)) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
                 push(TripMode::Subway, minutes, crate::subway::FARE, crowd * 0.8, ModePlan::Subway { line: p.line, board: p.board, alight: p.alight, stop: p.entrance });
                 // [bike-parking] Bike and ride to the metro's racks.
-                let to_stop = q.from.distance(p.entrance);
+                let to_stop = to(p.entrance);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(p.entrance, 50.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.0 + p.exit.distance(q.to) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + from(p.exit) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
                     let comfort = crowd * 0.8 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Subway, minutes, crate::subway::FARE, comfort, ModePlan::ParkRide { stop: p.entrance, leg: TransitLeg::Subway { line: p.line, board: p.board, alight: p.alight } });
                 }
@@ -564,7 +581,7 @@ impl World {
         // for a short hop.
         let drunk_drive = crate::citizens::wants_to_drive_drunk(c);
         let too_drunk = c.drunk >= crate::citizens::DRUNK && !drunk_drive;
-        if q.allow_car && !too_drunk && (dist >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
+        if q.allow_car && !too_drunk && (way >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
             // [r18-motion] Up to a walk of `CAR_WALK_REACH` to it.
             // [r18-parking] That far only setting off from home (the rescue
             // for a car left away from home); from anywhere else a car
@@ -635,7 +652,7 @@ impl World {
                 // the walk on from their door.
                 let lift = self.citizens.get(driver).and_then(|x| x.to_car).and_then(|tc| self.car_trip_eta(driver, tc.car, tc.to, dest, true, true, fresh));
                 if let Some((drive_min, plan)) = lift {
-                    let minutes = drive_min + plan.minutes + dest.distance(q.to) * 1.25 / walk;
+                    let minutes = drive_min + plan.minutes + from(dest) * 1.25 / walk;
                     push(TripMode::Car, minutes, 0.0, -6.0 - 6.0 * sociable, ModePlan::Lift { driver });
                 }
             }
@@ -722,13 +739,14 @@ impl World {
         // other way to go, it is out (kept last, should every other way
         // fall through when tried); past `BIKE_EASY` the bike likewise
         // falls off. A walk for its own sake (a stroll, a bench, the park)
-        // is exempt.
-        let leisure = is_leisure(q.purpose);
+        // is exempt, [r42-hkbugs] up to `WALK_FAR`: three hours across a
+        // harbor to the park is no stroll.
+        let leisure = is_leisure(q.purpose) && way <= WALK_FAR;
         let other_way = out.iter().any(|o| o.mode != TripMode::Walk);
         for o in out.iter_mut() {
             let extra = match o.mode {
-                TripMode::Walk if !leisure => (dist - WALK_EASY).max(0.0) / 100.0 * WALK_FAR_COST + if other_way && dist > WALK_FAR { WALK_RULED_OUT } else { 0.0 },
-                TripMode::Bike if !leisure => (dist - BIKE_EASY).max(0.0) / 1000.0 * BIKE_FAR_COST,
+                TripMode::Walk if !leisure => (way - WALK_EASY).max(0.0) / 100.0 * WALK_FAR_COST + if other_way && way > WALK_FAR { WALK_RULED_OUT } else { 0.0 },
+                TripMode::Bike if !leisure => (way - BIKE_EASY).max(0.0) / 1000.0 * BIKE_FAR_COST,
                 _ => 0.0,
             };
             o.comfort += extra;
@@ -898,12 +916,41 @@ impl World {
     /// [r40-people] (review) Someone out in open water with nowhere to go
     /// from there (`ashore_from`): they wade to the nearest walkway, and
     /// think again there.
-    fn wade_ashore(&mut self, id: CitizenId, toward: Option<Vec2>) {
-        let Some(c) = self.citizens.get(id).filter(|c| c.inside.is_none()) else { return };
-        let Some(shore) = self.ashore_from(c.pos, toward) else { return };
+    /// True when they set off.
+    fn wade_ashore(&mut self, id: CitizenId, toward: Option<Vec2>) -> bool {
+        let Some(c) = self.citizens.get(id).filter(|c| c.inside.is_none()) else { return false };
+        let Some(shore) = self.ashore_from(c.pos, toward) else { return false };
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Walk;
         c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![shore], idx: 0 };
+        true
+    }
+
+    /// [r42-hkbugs] (B14) `id` stays where they are: `far` metres on foot
+    /// is the only way to where they were going. Someone who could not get
+    /// to work `NO_WAY_TO_WORK` shifts running gives the job up, for one
+    /// they can get to (`job_search`, nearest first).
+    fn stay_for_want_of_a_way(&mut self, id: CitizenId, purpose: Purpose, far: f32) {
+        self.vehicles.stats.stayed_no_way_today += 1;
+        let (tick, today) = (self.clock.tick, self.clock.day());
+        let c = &mut self.citizens[id];
+        c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far * crate::walk::USUAL_WAY_ROUND / 1000.0);
+        c.next_decision_tick = c.next_decision_tick.max(tick + STAY_AFTER_NO_WAY);
+        if purpose != Purpose::Work {
+            return;
+        }
+        if c.commute.no_way_day != today + 1 {
+            c.commute.no_way_shifts = if c.commute.no_way_day == today { c.commute.no_way_shifts + 1 } else { 1 };
+            c.commute.no_way_day = today + 1;
+        }
+        if c.commute.no_way_shifts < NO_WAY_TO_WORK {
+            return;
+        }
+        c.commute.no_way_shifts = 0;
+        if let Some(w) = c.work {
+            let name = self.buildings.get(w).map_or_else(String::new, |b| b.name.clone());
+            self.leave_job(id, w, Some(format!("No way to get to {name} but hours on foot. Gave the job up for something nearer.")));
+        }
     }
 
     /// [r40-people] The walk from `from` to `to`: along the walkways where
@@ -1182,8 +1229,10 @@ pub const WALK_EASY: f32 = 1000.0;
 pub const WALK_FAR_COST: f32 = 15.0;
 /// [r26-traffic] Past this a walk is out when any other way exists
 /// (`WALK_RULED_OUT` on its cost: last, kept only for when every other
-/// way falls through), and with none an outing that can wait is given up.
-pub const WALK_FAR: f32 = 3000.0;
+/// way falls through), and with none the trip is not made, except home.
+/// [r42-hkbugs] Crow metres (`World::on_foot`: 2.5 km as walked, half an
+/// hour's walk and 7.7 hours by the game's clock; it was 3 km, 11.6 hours).
+pub const WALK_FAR: f32 = 2000.0;
 pub const WALK_RULED_OUT: f32 = 10_000.0;
 /// [r26-traffic] A ride longer than this falls off: `BIKE_FAR_COST` cost
 /// points every kilometre on.
@@ -1199,12 +1248,9 @@ pub fn is_leisure(p: Purpose) -> bool {
     matches!(p, Purpose::Wander | Purpose::Sit | Purpose::Visit(LandUse::Park))
 }
 
-/// [r26-traffic] A trip that can wait for another day: going out to
-/// shops, venues, friends (not home, work, groceries, a bus stop, a
-/// civic errand).
-pub fn can_wait(p: Purpose) -> bool {
-    matches!(p, Purpose::Visit(LandUse::Commercial | LandUse::Entertainment | LandUse::Residential | LandUse::Industrial))
-}
+/// [r42-hkbugs] Days running someone could not get to work before they give
+/// the job up (`World::stay_for_want_of_a_way`).
+const NO_WAY_TO_WORK: u8 = 2;
 
 /// [r18-parking] What a fully car-light neighbourhood takes off a walk or a
 /// ride, off transit, and adds to a drive (cost points, about minutes).

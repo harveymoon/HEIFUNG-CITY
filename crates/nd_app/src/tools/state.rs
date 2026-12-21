@@ -488,7 +488,7 @@ impl ToolState {
         // [fix/roads-tools] A path dropped by a street ends on its
         // pavement (G12), not on the street's centre or junction node.
         if kind == RoadKind::Path {
-            if let Some((q, at)) = roads.pavement_snap(p, POINT_PICK_RADIUS) {
+            if let Some((q, at)) = roads.dead_end_near(p, POINT_PICK_RADIUS).or_else(|| roads.pavement_snap(p, POINT_PICK_RADIUS)) {
                 if any || (at - level).abs() < nd_sim::roads::GRADE_SEPARATION {
                     return (q, true, at);
                 }

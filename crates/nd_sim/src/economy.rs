@@ -91,13 +91,17 @@ pub enum Flow {
     /// fee to the city (its ground is not taxed; `world/military.rs`).
     /// Appended: old rows are padded.
     Fees,
+    /// [r42-hkbugs] What the city pays for the buildings its works and its
+    /// own buildings take (`World::buy_out_price`). Appended: old rows are
+    /// padded.
+    BuyOuts,
 }
 
 /// Number of `Flow`s; the ledger's row length.
-pub const FLOWS: usize = 33;
+pub const FLOWS: usize = 34;
 
 impl Flow {
-    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales, Flow::Fees];
+    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales, Flow::Fees, Flow::BuyOuts];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -134,6 +138,7 @@ impl Flow {
             Flow::StaffWages => "city staff wages",
             Flow::LandSales => "land sales",
             Flow::Fees => "fees in lieu of rates",
+            Flow::BuyOuts => "property buy-outs",
         }
     }
 

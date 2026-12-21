@@ -229,7 +229,7 @@ impl World {
         // zoned lot's street: there is a city at the other end of it.
         let trunk_ends: Vec<NodeId> = self.roads.rail_leaf_nodes().into_iter().filter(|&n| self.on_trunk(self.roads.node(n).pos)).collect();
         // [dock-access] Or reaches off the map (the highway, a road out).
-        let (city_walk, city) = self.network_components();
+        let (city_walk, city) = (self.city_walks(|_| true), self.drive_networks());
         // [QA11] (r19-fix5) And the network the builders and lorries use
         // (`supply_networks`, from the city's ways in): a street pocket cut
         // off from the city's roads holds zoned lots too, but no truck gets
@@ -239,7 +239,7 @@ impl World {
         // a city with no way in by road.
         let leaves = self.city_leaves();
         let supply: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.drive_component(n)).collect();
-        let supply_walk: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.road_component(n)).collect();
+        let supply_walk = self.city_walks(|l| self.drive_component(l.access_node).is_some_and(|c| supply.contains(&c)));
         let ids: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.rail.is_some()).map(|(id, _)| id).collect();
         for id in ids {
             // The track beside the facility may have been split, re-laid or
@@ -268,7 +268,7 @@ impl World {
             let ferried = supply.is_empty() || self.island_supplied(id);
             let road_ok = node.and_then(|n| self.drive_component(n)).is_some_and(|c| city.contains(&c) && (ferried || supply.contains(&c)));
             // [sweep-sim] On foot: a path to the street stub will do for passengers.
-            let walk_ok = node.and_then(|n| self.road_component(n)).is_some_and(|c| city_walk.contains(&c) && (ferried || supply_walk.contains(&c)));
+            let walk_ok = self.walks_to_city(self.buildings[id].lot, if ferried { &city_walk } else { &supply_walk });
             if let Some(mut fresh) = fresh {
                 fresh.rail_connected = rail_ok;
                 fresh.road_connected = road_ok;

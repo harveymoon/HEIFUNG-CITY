@@ -162,9 +162,8 @@ impl Terrain for CityLand<'_> {
     }
 
     fn pylon_refusal(&self, p: Vec2) -> Option<&'static str> {
-        let half = self.w.config.half_extent + 400.0;
-        if p.x.abs() > half || p.y.abs() > half {
-            return Some("the map ends");
+        if !self.w.landscape.owns(p) {
+            return Some("the city's land ends");
         }
         if !self.w.landscape.is_flat() && self.w.landscape.is_water(p) {
             return Some("water");
@@ -225,10 +224,10 @@ impl World {
 
     /// Where a station clicked at `p` would stand, or why it cannot.
     pub fn cable_station_site(&self, p: Vec2, want: SiteWant) -> Result<StationSite, String> {
-        // The buildable square and the land laid out round it.
-        let half = self.config.half_extent + 400.0;
-        if p.x.abs() > half || p.y.abs() > half {
-            return Err("that is off the map".into());
+        // [r42-hkbugs] (B12) The city's land, the tiles bought with it (it
+        // was a square of its own, 1,320 m from the center).
+        if !self.landscape.owns(p) {
+            return Err("that is off the city's land".into());
         }
         if !self.landscape.is_flat() && self.landscape.is_water(p) {
             return Err("a station cannot stand in the water: put it on the bank".into());
@@ -649,30 +648,16 @@ impl World {
     /// real way round when the straight line crosses water, and the climb.
     pub(super) fn cable_reprice(&self, out: &mut [trips::ModeOption], q: &TripQuery, time_w: f32) {
         use crate::citizens::TripMode as M;
-        let dist = q.from.distance(q.to).max(1.0);
-        let wet = !self.landscape.is_flat() && {
-            let n = (dist / 20.0).ceil() as usize;
-            (1..n).any(|k| self.landscape.is_water(q.from.lerp(q.to, k as f32 / n as f32)))
-        };
-        let detour = if wet {
-            match self.walk.route(q.from, q.to) {
-                Some((pts, _)) => (crate::geom::path_length(&pts) / (dist * 1.25)).clamp(1.0, 4.0),
-                None => 4.0,
-            }
-        } else {
-            1.0
-        };
         let climb = (self.cable_ground(q.to) - self.cable_ground(q.from)).max(0.0);
-        if detour <= 1.01 && climb < 3.0 {
+        if climb < 3.0 {
             return;
         }
         let (walk, bike) = (self.config.walk_speed.max(0.1), self.config.bike_speed.max(0.1));
         for o in out.iter_mut() {
             let (extra, sweat) = match o.mode {
                 // Naismith: a metre up is about eight on the flat.
-                M::Walk => (o.minutes * (detour - 1.0) + climb * 8.0 / walk, climb * 0.12),
-                M::Bike => (o.minutes * (detour - 1.0) + climb * 10.0 / bike, climb * 0.1),
-                M::Car | M::Taxi => (o.minutes * (detour - 1.0) * 0.8, 0.0),
+                M::Walk => (climb * 8.0 / walk, climb * 0.12),
+                M::Bike => (climb * 10.0 / bike, climb * 0.1),
                 _ => continue,
             };
             o.minutes += extra;

@@ -525,7 +525,7 @@ impl World {
             self.close_airport(id);
             self.airports.airports.remove(id);
         }
-        let (_, drive) = self.network_components();
+        let drive = self.drive_networks();
         let ids: Vec<AirportId> = self.airports.airports.keys().collect();
         for id in ids {
             let node = self.airports.airports[id].lot.and_then(|l| self.lots.get(l)).map(|l| l.access_node);

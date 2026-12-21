@@ -1044,7 +1044,7 @@ fn emergency(w: &World) -> Value {
             json!({
                 "id": key_str(id), "name": b.name, "kind": sv.kind.key(), "tier": tier_key(sv.tier), "label": sv.kind.tier_label(sv.tier),
                 "workers": b.workers.len(), "jobs": b.jobs, "radius_m": sv.kind.radius(sv.tier), "upkeep_per_day": round(sv.kind.upkeep_per_day(sv.tier)),
-                "units": units.len(), "units_crewed": w.crewed_units(id), "units_busy": units.iter().filter(|u| u.busy()).count(),
+                "open": b.operating(), "units": units.len(), "units_crewed": w.crewed_units(id), "units_busy": units.iter().filter(|u| u.busy()).count(),
                 "units_on_patrol": units.iter().filter(|u| u.state == nd_sim::services::UnitState::Patrol).count(),
                 "beds_used": if sv.kind == ServiceKind::Health { json!(s.admissions.iter().filter(|a| a.hospital == id).count()) } else { Value::Null },
                 "capacity": sv.kind.capacity(sv.tier), "pos": building_pos(w, b).map_or(Value::Null, v2),
@@ -1152,9 +1152,10 @@ fn saturated_alerts(w: &World) -> Vec<Alert> {
             continue;
         }
         let service = kind.service();
-        let stations: Vec<_> = w.buildings.iter().filter(|(_, b)| b.service.is_some_and(|s| s.kind == service)).collect();
-        let units: usize = stations.iter().map(|(id, _)| w.services.units.values().filter(|u| u.station == *id).count()).sum();
-        let crewed: usize = stations.iter().map(|(id, _)| w.crewed_units(*id)).sum();
+        let stations: Vec<_> = w.buildings.iter().filter(|(_, b)| b.service.is_some_and(|s| s.kind == service) && b.operating()).collect();
+        // [r42-hkbugs] (B9) Of the stations that are open.
+        let fleet = w.service_fleet(service);
+        let crewed = fleet.crewed;
         let label = kind.unit().label();
         let span = if busy_min >= 90 { format!("{:.1} h", busy_min as f32 / 60.0) } else { format!("{busy_min} min") };
         let mut a = Alert::new(
@@ -1165,11 +1166,7 @@ fn saturated_alerts(w: &World) -> Vec<Alert> {
         for (id, b) in &stations {
             a.add(key_str(*id), building_pos(w, b));
         }
-        let fix = if crewed < units {
-            format!("only {crewed} of {units} have a crew: let the {} hire (or raise the budget for staff), or build another", service.label())
-        } else {
-            format!("build another {} or upgrade the tier", service.label())
-        };
+        let fix = fleet.fix(station_words(service));
         let (waited, gave_up, when) = if yday { (st.queue_max_yesterday[k], st.unanswered_why_yesterday[k].all_units_busy, "yesterday") } else { (st.queue_max_today[k], st.unanswered_why_today[k].all_units_busy, "today") };
         a.message = format!("all {crewed} {label}s busy for {span} {when} (up to {waited} calls waiting at once, {gave_up} unanswered calls {when} because every unit was out): {fix}");
         // [r19-fix7] GR6: what the mutual aid cost (all kinds, today).
@@ -1289,20 +1286,28 @@ fn site_opening(w: &World, of: impl Fn(&Building) -> bool) -> Option<u64> {
     w.civic_sites().into_iter().filter(|id| w.buildings.get(*id).is_some_and(&of)).filter_map(|id| w.site_opens_day(id)).min()
 }
 
+/// A service's stations, as a player looks for them in the Build window.
+fn station_words(s: ServiceKind) -> &'static str {
+    match s {
+        ServiceKind::Fire => "fire station",
+        ServiceKind::Police => "police station",
+        _ => "clinic or hospital",
+    }
+}
+
 /// [r19-fix7] GR1: calls the next town answered today, per kind, and what
 /// they cost: the bills were otherwise only visible in Service upkeep.
 fn out_of_town_alerts(w: &World) -> Vec<Alert> {
     let st = &w.services.stats;
     let mut out = Vec::new();
-    for (k, (kind, what)) in [("fire", "fire station"), ("police", "police station"), ("ambulance", "clinic or hospital")].into_iter().enumerate() {
+    for (k, kind) in ["fire", "police", "ambulance"].into_iter().enumerate() {
         let calls = st.out_of_town_calls_by_kind[k];
         if calls == 0 {
             continue;
         }
         let fees = st.out_of_town_fees_by_kind[k];
         let service = [ServiceKind::Fire, ServiceKind::Police, ServiceKind::Health][k];
-        let has = w.buildings.iter().any(|(id, b)| b.service.is_some_and(|s| s.kind == service) && w.crewed_units(id) > 0);
-        let fix = if has { format!("build another {what} or let yours hire") } else { format!("build or staff a {what}") };
+        let fix = w.service_fleet(service).fix(station_words(service));
         let mut a = Alert::new(
             "out_of_town_emergency_fees",
             if w.economy.treasury < 0.0 || fees >= 3_000.0 { 3 } else { 2 },

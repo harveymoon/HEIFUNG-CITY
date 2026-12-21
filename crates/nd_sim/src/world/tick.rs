@@ -80,6 +80,10 @@ impl World {
         }
         self.periodic(tick);
         self.night();
+        // [r42-hkbugs] Whoever just lost their home with its building.
+        if !self.society.homeless.displaced.is_empty() {
+            crate::prof!("rehouse_displaced", self.rehouse_displaced());
+        }
         // [r19-midnight] The cars chosen at midnight, a few a tick after it.
         if !self.vehicles.buys_due.is_empty() && self.clock.minute_of_day() != 0 {
             crate::prof!("car_buys_due", self.car_buys_due());

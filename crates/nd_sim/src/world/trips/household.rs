@@ -492,6 +492,23 @@ impl World {
         self.household_class(hid)
     }
 
+    /// [r42-hkbugs] (B13, B10) Households that have just lost their home
+    /// with the building it was in (a city building, road works, a rebuild)
+    /// move into a free one they can pay for the same minute, near the job
+    /// of whoever works. Those with none look again at the daily round and
+    /// are on the street meanwhile. Everyone used to wait for midnight: 160
+    /// people sat in vans all day beside 1,400 free homes.
+    pub(in crate::world) fn rehouse_displaced(&mut self) {
+        for hid in std::mem::take(&mut self.society.homeless.displaced) {
+            let Some(hh) = self.households.get(hid).filter(|h| h.home.is_none()) else { continue };
+            let job = hh.members.iter().find_map(|m| self.citizens.get(*m).and_then(|c| c.work)).and_then(|w| self.job_spot(w));
+            let (income, family) = (self.household_income(hid), self.has_children(hid));
+            if let Some(home) = self.choose_home_near(income, None, family, job, &|_, _| true) {
+                self.move_household(hid, home, "Found a place the same day: {}.");
+            }
+        }
+    }
+
     /// Move a whole household into `new_home`.
     pub(in crate::world) fn move_household(&mut self, hid: HouseholdId, new_home: BuildingId, template: &str) {
         let tick = self.clock.tick;

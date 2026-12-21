@@ -234,10 +234,10 @@ pub(super) fn plan(ctx: &mut Ctx) -> Value {
     let rows = |rows: &[nd_sim::ImpactRow]| {
         let (homes, jobs, people, value) = nd_sim::PlanImpact::totals(rows);
         json!({
-            "count": rows.len(), "homes": homes, "jobs": jobs, "people_displaced": people, "buy_out": value.round(),
+            "count": rows.len(), "homes": homes, "jobs": jobs, "people_displaced": people, "households": rows.iter().map(|r| r.households).sum::<u32>(), "buy_out": value.round(),
             "buildings": rows.iter().map(|r| json!({
                 "id": key_str(r.building), "name": r.name, "at": [r.at.x, r.at.y], "land_use": r.land_use.label(),
-                "homes": r.homes, "jobs": r.jobs, "people_displaced": r.residents, "workers": r.workers, "buy_out": r.value.round(), "why": r.why,
+                "homes": r.homes, "jobs": r.jobs, "people_displaced": r.residents, "households": r.households, "workers": r.workers, "buy_out": r.value.round(), "why": r.why,
             })).collect::<Vec<_>>(),
         })
     };

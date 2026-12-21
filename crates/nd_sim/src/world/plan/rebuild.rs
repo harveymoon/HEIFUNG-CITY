@@ -292,6 +292,15 @@ impl World {
                 None => demolish.push((bid, old.center, !civic && (hold.taken.contains(&bid) || (roads_changed && hold.lots.contains(&old_id))))),
             }
         }
+        // [r42-hkbugs] (B11) What each building the works pull down costs to
+        // buy out, on the ground it stood on, as the plan listed it. Not a
+        // firm's own alley works: it bought the plot itself.
+        let prices: Vec<f64> = if self.vehicles.market.keep_through_works.is_empty() {
+            let area = |b: &Building| b.plot.lots(b.lot).iter().filter_map(|l| old_lots.get(*l)).map(|l| l.area()).sum::<f32>();
+            demolish.iter().map(|(bid, ..)| self.buildings.get(*bid).map_or(0.0, |b| self.buy_out_on(*bid, area(b)))).collect()
+        } else {
+            vec![0.0; demolish.len()]
+        };
         // [land] Extras follow their building; bought plots still waiting
         // are let go (the works changed them).
         for (bid, b) in self.buildings.iter_mut() {
@@ -301,10 +310,11 @@ impl World {
         self.estate.reserved.clear();
         // [relocate] Where each building stood, for a business that moves.
         let old_site: HashMap<BuildingId, (f32, LandUse)> = old_lots.iter().filter_map(|(_, l)| l.building.map(|b| (b, (l.area(), l.land_use)))).collect();
-        for (bid, at, expropriated) in demolish {
+        for ((bid, at, expropriated), price) in demolish.into_iter().zip(prices) {
             if let Some(&(area, lu)) = old_site.get(&bid) {
                 self.pack_business_at(bid, "the road works", at, area, lu);
             }
+            self.pay_buy_out(bid, price);
             if expropriated {
                 // [review] The old key is stale after the recut: the null key.
                 self.buy_out(bid, LotId::default(), Some(at), "Our block was pulled down for the road works. Homeless again.");
@@ -365,8 +375,10 @@ impl World {
         }
         // [carlife] Parked cars on streets that changed find a kerb again.
         crate::prof!("rb.kerbs", self.refresh_kerbs());
-        crate::prof!("rb.links", { self.refresh_rail_links(); self.refresh_port_links(); self.refresh_airport_links() });
         crate::prof!("rb.walk", self.finish_walk_graph(walk));
+        // [r42-hkbugs] After the walk graph: whether people can walk to a
+        // dock or a station is read off it (`city_walks`).
+        crate::prof!("rb.links", { self.refresh_rail_links(); self.refresh_port_links(); self.refresh_airport_links() });
         // [r4-flags-sim] Footbridges and buttons follow a crosswalk that
         // moved with its junction (Harvey moved a junction a little and
         // "all the footbridges I made are now gone", flag day 8).

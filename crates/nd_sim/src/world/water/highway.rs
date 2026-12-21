@@ -203,13 +203,29 @@ impl World {
     /// components that hold zoned lots (a city at the other end) or reach
     /// off the map (the highway, a road out to elsewhere). A street in an
     /// empty field is neither.
-    /// [sweep-sim] `.0` over streets and paths (walkers), `.1` over
-    /// streets alone (drivers).
-    pub(in crate::world) fn network_components(&self) -> (std::collections::HashSet<u32>, std::collections::HashSet<u32>) {
-        let lots: Vec<NodeId> = self.lots.values().filter(|l| self.zones.contains_key(l.zone) && l.zone != ZoneId::default()).map(|l| l.access_node).collect();
-        let outs: Vec<NodeId> = self.roads.leaf_nodes().into_iter().filter(|&n| self.landscape.is_elsewhere(self.roads.node(n).pos)).collect();
-        let walk = lots.iter().chain(&outs).filter_map(|&n| self.road_component(n)).collect();
-        let drive = lots.iter().chain(&outs).filter_map(|&n| self.drive_component(n)).collect();
-        (walk, drive)
+    /// Over streets (drivers); on foot it is `city_walks`.
+    pub(in crate::world) fn drive_networks(&self) -> std::collections::HashSet<u32> {
+        let lots = self.lots.values().filter(|l| self.is_zoned_lot(l)).map(|l| l.access_node);
+        let outs = self.roads.leaf_nodes().into_iter().filter(|&n| self.landscape.is_elsewhere(self.roads.node(n).pos));
+        lots.chain(outs).filter_map(|n| self.drive_component(n)).collect()
+    }
+
+    fn is_zoned_lot(&self, l: &Lot) -> bool {
+        l.zone != ZoneId::default() && self.zones.contains_key(l.zone)
+    }
+
+    /// [r42-hkbugs] (B8) The parts of the walk graph the city's zoned lots
+    /// that pass `keep` stand on. A dock's or station's walkers come by the
+    /// walkways, whatever they are made of: it was judged on the streets
+    /// and paths alone, and a path from a pier to a park's gate, with the
+    /// park's own walks leading on into town, did not count.
+    pub(in crate::world) fn city_walks(&self, keep: impl Fn(&Lot) -> bool) -> std::collections::HashSet<u32> {
+        let own = |i: &usize| self.walk.nodes[*i].lot.and_then(|l| self.lots.get(l)).is_some_and(|l| self.is_zoned_lot(l) && keep(l));
+        (0..self.walk.nodes.len()).filter(own).filter_map(|i| self.walk.component(i as u32)).collect()
+    }
+
+    /// Can people walk between the lot `id` and one of `walks` (`city_walks`)?
+    pub(in crate::world) fn walks_to_city(&self, id: LotId, walks: &std::collections::HashSet<u32>) -> bool {
+        (0..self.walk.nodes.len()).filter(|&i| self.walk.nodes[i].lot == Some(id)).any(|i| self.walk.component(i as u32).is_some_and(|c| walks.contains(&c)))
     }
 }

@@ -90,7 +90,15 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             let site = w.placement_site(what, p);
             if opt_bool(cmd, "check")?.unwrap_or(false) {
                 return Ok(match (site, w.placement_problem_at(what, p)) {
-                    (Ok(site), Ok(_)) => json!({ "ok": true, "note": site.note(), "lot": site.lot.map(key_str), "parcels": site.parcels.len(), "leaves_zone": site.leaves_zone.map(|l| l.label()), "outline": points(&site.outline) }),
+                    (Ok(site), Ok(_)) => {
+                        // [r42-hkbugs] (B13) What it buys out and who must move.
+                        let (taken, buy_out) = w.site_buy_outs(&site);
+                        let (households, people) = w.living_in(&taken);
+                        json!({
+                            "ok": true, "note": site.note(), "lot": site.lot.map(key_str), "parcels": site.parcels.len(), "leaves_zone": site.leaves_zone.map(|l| l.label()), "outline": points(&site.outline),
+                            "cost": round(what.cost()), "takes": w.site_takes(&site), "buys_out": taken.iter().map(|b| key_str(*b)).collect::<Vec<_>>(), "buy_out": buy_out.round(), "households_must_move": households, "people_must_move": people,
+                        })
+                    }
                     (_, Err(why)) => json!({ "ok": false, "reason": why }),
                     (Err(why), _) => json!({ "ok": false, "reason": why }),
                 });
@@ -99,7 +107,10 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             // [dams] `await_wall: true`: a hydro plant waits for its wall, as the tool places it.
             let await_wall = opt_bool(cmd, "await_wall")?.unwrap_or(false);
             let (id, here) = match site {
-                Ok(site) => (w.place_building(what, p)?, site.note()),
+                Ok(site) => {
+                    let here = [Some(site.note()).filter(|n| !n.is_empty()), w.site_takes(&site)].into_iter().flatten().collect::<Vec<_>>().join("; ");
+                    (w.place_building(what, p)?, here)
+                }
                 Err(_) => {
                     let lot = lot_near(w, p).ok_or("no lot or usable parcel there: aim at ground along a road")?;
                     (w.place_on_lot(what, lot)?, "nearest lot".into())

@@ -21,8 +21,11 @@ impl World {
             return Err(format!("{} stands there; bulldoze it first", b.name));
         }
         let memory = format!("The city bought out {} to build {}. Had to move on.", b.name, crate::names::a(for_what));
+        let price = self.buy_out_price(bid);
         // [relocate] The business looks for a new place.
         self.pack_business(bid, &format!("the city's new {for_what}"));
+        // [r42-hkbugs] (B11) Paid for, as the placement check said.
+        self.pay_buy_out(bid, price);
         self.buy_out(bid, lot_id, None, &memory);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::CityTakeover);
         Ok(())

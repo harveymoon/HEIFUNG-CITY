@@ -375,6 +375,10 @@ pub(crate) fn site_here(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_si
     if !note.is_empty() {
         lines.push(Line::weak(note));
     }
+    // [r42-hkbugs] What it buys out, for how much, and who must move.
+    if let Some(takes) = w.site_takes(site) {
+        lines.push(Line::plain(takes));
+    }
     BuildHere { ok: true, title, lines, outline: site.outline.clone() }
 }
 

@@ -81,6 +81,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 28, name: "cab companies have posts", stage: Stage::Data, run: World::migrate_cab_posts },
     // [r41-rail]
     Migration { version: 29, name: "main line doubled in place", stage: Stage::Settled, run: World::migrate_double_track },
+    // [r42-hkbugs]
+    Migration { version: 30, name: "shops with an office's name", stage: Stage::Data, run: World::migrate_business_names },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -211,6 +213,8 @@ impl World {
     fn migrate_legacy_ways_keyed(&mut self) {}
 
     /// [pt-visual] Generic names that do not fit the business (F38).
+    /// [r42-hkbugs] Run again (row 30) for the shops carrying the name of
+    /// the office they were (B7).
     fn migrate_business_names(&mut self) {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for id in ids {
