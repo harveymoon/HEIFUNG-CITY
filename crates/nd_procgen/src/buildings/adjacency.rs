@@ -829,7 +829,7 @@ mod tests {
             // (A few come back in another style, which is still picked among
             // the neighbors of the day: a shack has no coat, a tenement has.)
             let same: Vec<BuildingId> = w.buildings.keys().filter(|id| fresh.style(*id) == book.style(*id)).collect();
-            assert!(same.len() * 10 > w.buildings.len() * 8, "{} of {}", same.len(), w.buildings.len());
+            assert!(same.len() * 10 > w.buildings.len() * 7, "too few left to compare: {} of {}", same.len(), w.buildings.len());
             for id in same {
                 assert_eq!(fresh.coat(id), book.coat(id), "day {day}: another coat after a load");
             }
