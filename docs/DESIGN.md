@@ -119,7 +119,9 @@ Citizens are rendered from their simulated positions every frame.
   across over a few seconds, and overtake buses at stops and slower trucks when a
   parallel lane is free. New cars pull out of the kerb only into a gap (the next driver
   lets them in after 15 s); a car stalled 40 s before a full exit, or 10 s at a lane
-  change it cannot make, takes another way, which breaks gridlock rings. Lane changes stop at the solid line before a junction or a roundabout junction
+  change it cannot make, takes another way, which breaks gridlock rings ([r42-hkbugs] in a
+  ring of full lanes, `Traffic::in_lane_ring`, any way however long, tried again every 40 s; one
+  whose destination is on the full road itself goes around the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
   (the last 20 m, more at speed, up to 32 m) and never happen inside one: routing plans
   them on pieces with room before that line (`SHORT_CHANGE_COST`, `SOLID_CHANGE_COST`), and
   a car not in the lane its turn needs by the line carries on in its own lane and finds
@@ -1666,7 +1668,21 @@ Citizens are rendered from their simulated positions every frame.
   the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
   outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
   midnight; a developer's buy-out of a non-conforming building clears the lot, it does not
-  rebuild the old use). Erasing a zone still clears it. `World::plan_impact` lists what a
+  rebuild the old use). Erasing a zone still clears it. [r42-hkbugs] A buy-out has one price,
+  `World::buy_out_price` (`estate/price.rs`): the land and the structure, not the business's
+  goodwill (it moves on), of which the city puts down a tenth like every buyer in town
+  (`LAND_DEPOSIT`) and the bank the rest; the city's own ground, a park too, costs nothing. The
+  plan lists it, the placement check says it with the households that must move
+  (`World::site_takes`), and implementing or placing charges it (`Flow::BuyOuts`, to the owner).
+  What was shown is what is paid: the list is priced while the buildings stand, before a plot is
+  joined or a road laid (`World::buy_outs_owed`), and works or a placement the treasury cannot pay
+  for with its buy-outs are refused (`ProjectCheck::cost_refusal`, `World::cannot_pay`). Only the
+  player's works pay (`try_implement`); a rebuild of the game's own (`implement`: a load, bought
+  land, a dock's stub) charges nothing. An airport placed with `clear` lists what rises through its
+  approach too (`World::airport_buy_outs`), a cable line what its stations stand in place of, all of
+  it before the first is built (`CablePreview::buys_out`, `total_cost`).
+  Households whose building is taken move into a free home they can pay for the same minute
+  (`World::rehouse_displaced`). `World::plan_impact` lists what a
   project would pull down and what stays (`plan/keep.rs`): the plan bar, the red outlines and
   the remote `plan` all show it, and Implement asks first. Specials own their ground: zoned lots
   under a facility footprint go, placement over a built lot is refused, and development never
@@ -1904,7 +1920,8 @@ Citizens are rendered from their simulated positions every frame.
   side is missing. [dock-access] No road is needed to place one. A passenger station whose
   track is joined but whose street is not is a halt (`World::halts`): passenger trains call
   and stand their time, nobody gets on or off, it hires nobody. "The roads" are a road
-  component holding zoned lots or reaching off the map (`World::network_components`). The
+  component holding zoned lots or reaching off the map (`World::drive_networks`); on foot it is the
+  walk graph (`World::city_walks`), so a path through a park's walks joins a station or a pier. The
   free ends of an unjoined street stub carry an amber "connect a road here" ring and label
   (`nd_app::stub_marks`), and the inspector, the Build tool's hover card and the alerts say so. Track drawn by the player is eased when built: ends joining existing
   track leave or arrive along it through a 60 m turnout, corners are rounded to a 120 m
@@ -2285,6 +2302,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   leaving rubble for two days. Workers near a school earn up to 12 % more; school-age children whose home a school covers go there at 07:30 until it closes at 16:00. Stations, hospitals and dispatch work three round-the-clock shifts; the sick are weighted by age (small children and the old most); a hospital stay bills the household 60, the city covering what it cannot pay. Stadiums host a game on
   30-60 % of evenings; fans within 1.6 km buy a ticket and go. Upkeep is booked at midnight under
   `service upkeep`, tickets under `tickets`. A placed special buys out whatever grew on its lot.
+  [r42-hkbugs] The alerts count the stations that are open and name what helps (`World::service_fleet`,
+  `ServiceFleet::fix`): the next to open, another or a higher tier, hiring only where a post is empty.
   With no crewed station of the kind but a dispatcher at a dispatch centre, a unit comes from out of
   town 45 minutes after dispatch and is billed (fire 1500, police 600, ambulance 800); with no
   dispatcher nobody asks. Arrests go to the nearest jail with room for 2-5 days; without one the
@@ -2535,9 +2554,25 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`expected_parking`, each parking capped at 60 minutes). Lifts and cabs use the same ETA. The
   old town-wide drive overhead and the per-tick jam grid were deleted in r28-hygiene;
   `CarStats::eta_*` compare each drive with the ETA it set off with. Walking grows costly past
-  1 km and is out past 3 km when another way exists (strolls, benches and parks exempt); the bike
-  falls off past 5 km; with no other way an outing that can wait is given up and a needed long
-  walk is flagged on the trip card (`MODE_NO_OTHER_WAY`).
+  1 km and is out past 2 km (`WALK_FAR`; 2.5 km as walked, 7.7 hours by the clock) when another
+  way exists (strolls, benches and parks exempt up to there); the bike falls off past 5 km.
+  [r42-hkbugs] How far is as far as it is on foot (`World::on_foot`, `walk::WaysFrom`): the
+  straight line, or where the walkways only go a long way around (a tunnel under a harbor) the
+  line whose usual detour (`USUAL_DETOUR`) is as long, read off the walk graph's landmarks
+  without a search. Mode choice, the shop, park or night out chosen, a stroll, a job and a nearer
+  job all go by it. With no other way nobody sets off past `WALK_FAR`, whatever for, except home
+  (flagged on the trip card, `MODE_NO_OTHER_WAY`), and not to a ferry pier either unless the boat is
+  the way home; two days running without a way to work and the job is given up. Someone refused out
+  in the street (the parked car was gone, the bus or the cab never came) is on no trip any more and
+  goes home (`home_for_want_of_a_way`). For such a trip people walk further to a metro or rail station
+  (`World::station_reach_for`: a third of the way, 1 km at most); they go out by transit only when
+  it will bring them back, and those out over there leave for home two hours before the last ride
+  (`catch_the_last_train`, as the islands' last boat), at work too, but not the police, fire,
+  ambulance and dispatch crews on shift (`ServiceKind::emergency`). Newcomers get off the train at a station
+  they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
+  up at the nearest walkway along it (`tunnel_portal`), their trip given up when the tunnel was the
+  only way (`make_for`), and anyone off every walkway makes for the
+  nearest first (`ashore_from`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,

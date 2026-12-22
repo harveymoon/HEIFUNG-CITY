@@ -251,6 +251,16 @@ impl Placeable {
         }
     }
 
+    /// What it costs on a site of `area` m²: a plant and a parking lot are
+    /// priced by the ground they fill, everything else by its kind.
+    pub fn cost_on(self, area: f32) -> f32 {
+        match self {
+            Placeable::Plant(k) => k.cost_at(k.size_scale(area)),
+            Placeable::ParkingLot(s) => s.cost_for(area),
+            _ => self.cost(),
+        }
+    }
+
     pub fn upkeep(self) -> f32 {
         match self {
             Placeable::Plant(k) => k.upkeep_per_day(),

@@ -19,6 +19,8 @@ fn demo() -> World {
     crate::world::test_util::finish_all(&mut w);
     crate::world::test_util::run(&mut w, 10 * 60);
     assert!(w.households.len() >= 3, "people moved in: {}", w.households.len());
+    // [r42-hkbugs] Enough to buy out what the works take.
+    w.economy.treasury = 10_000_000.0;
     w
 }
 

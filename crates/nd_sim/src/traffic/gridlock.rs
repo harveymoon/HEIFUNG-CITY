@@ -16,24 +16,46 @@ pub struct Gridlock {
     pub vehicles: usize,
 }
 
+/// Lanes a ring is followed through at most (`Traffic::in_lane_ring`):
+/// around a few blocks.
+const RING_LANES: usize = 24;
+
 impl Traffic {
+    /// The lane the vehicle at the head of `lane` stands waiting to get
+    /// into, full to its tail. None when it is not held up so.
+    fn lane_waits_on(&self, lane: LaneId) -> Option<LaneId> {
+        let l = &self.net.lanes[lane as usize];
+        if l.is_connector() {
+            return None;
+        }
+        let c = &self.cars[*l.cars.last()?];
+        if c.v >= 0.5 || l.length - c.s > 6.0 {
+            return None;
+        }
+        let conn = *c.route.get(c.idx + 1)?;
+        let exit = *c.route.get(c.idx + 2)?;
+        let cl = &self.net.lanes[conn as usize];
+        (cl.is_connector() && self.exit_blocked(cl, exit, true, c)).then_some(exit)
+    }
+
+    /// [r42-hkbugs] (B16) Is `lane` one of a ring of full lanes whose heads
+    /// each wait for the next (`gridlocks`)? Such a jam never clears by
+    /// waiting: one of the heads has to go another way.
+    pub(super) fn in_lane_ring(&self, lane: LaneId) -> bool {
+        let mut at = lane;
+        for _ in 0..RING_LANES {
+            match self.lane_waits_on(at) {
+                Some(next) if next == lane => return true,
+                Some(next) => at = next,
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Rings of full lanes whose leading vehicles each wait for the next
     /// lane of the ring: true gridlocks, not queues at a light.
     pub fn gridlocks(&self) -> Vec<Gridlock> {
-        let waits_on = |lane: usize| -> Option<usize> {
-            let l = &self.net.lanes[lane];
-            if l.is_connector() {
-                return None;
-            }
-            let c = &self.cars[*l.cars.last()?];
-            if c.v >= 0.5 || l.length - c.s > 6.0 {
-                return None;
-            }
-            let conn = *c.route.get(c.idx + 1)?;
-            let exit = *c.route.get(c.idx + 2)?;
-            let cl = &self.net.lanes[conn as usize];
-            (cl.is_connector() && self.exit_blocked(cl, exit, true, c)).then_some(exit as usize)
-        };
         let mut state = vec![0u8; self.net.lanes.len()];
         let mut out = Vec::new();
         for start in 0..self.net.lanes.len() {
@@ -60,7 +82,7 @@ impl Traffic {
                 }
                 state[cur] = 1;
                 path.push(cur);
-                match waits_on(cur) {
+                match self.lane_waits_on(cur as LaneId).map(|l| l as usize) {
                     Some(n) => cur = n,
                     None => break,
                 }

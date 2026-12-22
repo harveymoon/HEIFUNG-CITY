@@ -3317,8 +3317,8 @@ fn one_rule_says_which_homes_are_on_offer() {
 fn power_is_shared_out_one_way() {
     let id = BuildingId::default();
     let order = [(id, 2.0), (id, 0.0), (id, 3.0), (id, 1.0)];
-    assert_eq!(super::power::share_out(&order, 3.0), vec![1.0, 1.0, 1.0 / 3.0, 0.0]);
-    assert_eq!(super::power::share_out(&order, 10.0), vec![1.0; 4]);
+    assert_eq!(super::power::share_out(&order, 0.5), vec![1.0, 1.0, 1.0 / 3.0, 0.0]);
+    assert_eq!(super::power::share_out(&order, 1.0), vec![1.0; 4]);
 }
 
 /// [r37-people] (audit #29) One way a leg is recorded: a lift (set off by

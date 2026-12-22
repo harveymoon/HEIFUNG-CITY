@@ -234,6 +234,10 @@ impl World {
                 }
             }
         }
+        // [r42-hkbugs] (B11) What stands on the first lot is bought out
+        // while its plot is still its own: priced after the join, on the
+        // whole site, it cost more than the check had said.
+        self.take_over_lot(lot, &what.label())?;
         for &id in &site.joined {
             self.lots.remove(id);
             for p in self.parcels.parcels.iter_mut().filter(|p| p.lot == Some(id)) {
@@ -293,6 +297,13 @@ impl World {
     /// Why `what` cannot go on a site found by [`World::placement_site`]
     /// (the preview keeps the site while the pointer stays on its parcel).
     pub fn site_problem(&self, what: Placeable, site: &PlacementSite) -> Option<String> {
+        self.site_ground_problem(what, site).or_else(|| {
+            // [r42-hkbugs] (B11) The plots joined to it are bought out too.
+            (!site.joined.is_empty()).then(|| self.cannot_pay(&what.label(), what.cost_on(crate::zoning::polygon_area(&site.outline).abs()), &self.site_buy_outs(site).0)).flatten()
+        })
+    }
+
+    fn site_ground_problem(&self, what: Placeable, site: &PlacementSite) -> Option<String> {
         if !site.joined.is_empty() {
             // [attractions] A landmark's joined ground is the lot clicked,
             // grown to the outline, as `join_site_lots` makes it (its

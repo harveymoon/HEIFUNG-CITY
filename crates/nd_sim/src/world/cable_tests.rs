@@ -161,6 +161,37 @@ fn a_line_is_laid_with_pylons_off_the_road_and_paid_for() {
     assert!(w.add_cable_line(CableKind::Gondola, &[CableStop::At(c, SiteWant::Auto), CableStop::At(d, SiteWant::Auto)]).unwrap_err().contains("treasury"));
 }
 
+/// [r42-hkbugs] (B11) A line whose stations go where homes stand counts
+/// buying them out: with money for the line and not for them nothing is
+/// built, pulled down or paid (hk_d23: an office gone, one station and no
+/// line); with enough for both, what it shows is what is paid.
+#[test]
+fn a_line_counts_what_its_stations_buy_out() {
+    let mut w = town();
+    let mut stops = Vec::new();
+    for p in [Vec2::new(-600.0, 45.0), Vec2::new(500.0, -45.0)] {
+        let lot = lot_near(&w, p);
+        crate::world::test_util::built(&mut w, lot).expect("a building");
+        stops.push(CableStop::At(w.lots[lot].center, SiteWant::Ground));
+    }
+    let pv = w.cable_line_preview(CableKind::Gondola, &stops);
+    assert!(pv.refusal.is_none() && pv.buys_out.len() == 2 && pv.buy_out > 1_000.0, "{pv:?}");
+    // For the line alone, for the line and the first station's plot, and
+    // just short of all of it.
+    let first = w.buy_out_price(pv.buys_out[0]) as f32;
+    for money in [pv.build_cost + 50.0, pv.build_cost + first + 50.0, pv.total_cost() as f32 - 50.0] {
+        w.economy.treasury = money;
+        let why = w.cable_line_preview(CableKind::Gondola, &stops).refusal.expect("cannot be paid");
+        assert!(why.contains("buying out"), "{why}");
+        assert_eq!(w.add_cable_line(CableKind::Gondola, &stops), Err(why));
+        assert!(w.economy.treasury == money && w.cable.stations.is_empty() && pv.buys_out.iter().all(|b| w.buildings[*b].demolition.is_none()), "nothing built, taken or paid");
+    }
+    w.economy.treasury = pv.total_cost() as f32 + 100.0;
+    w.add_cable_line(CableKind::Gondola, &stops).expect("line");
+    assert!((w.economy.treasury - 100.0).abs() < 2.0, "shown {}, left with {}", pv.total_cost(), w.economy.treasury);
+    assert!((w.economy.ledger.today_of(Flow::BuyOuts) as f64 + pv.buy_out).abs() < 1.0);
+}
+
 #[test]
 fn a_tall_building_in_the_way_raises_the_pylons_and_a_roof_station_keeps_its_building() {
     let mut w = town();

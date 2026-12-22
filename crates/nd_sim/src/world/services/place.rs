@@ -3,6 +3,38 @@
 
 use super::*;
 
+/// [r42-hkbugs] `World::service_fleet`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServiceFleet {
+    pub stations: usize,
+    pub units: usize,
+    /// Vehicles with a crew: a station still going up has its vehicles, no
+    /// crew and builders in its posts, and counts for none of these.
+    pub crewed: usize,
+    pub empty_posts: usize,
+    /// The next station of the kind to open, and the day.
+    pub opens: Option<(String, u64)>,
+}
+
+impl ServiceFleet {
+    /// What would put more vehicles on the road; `what`: "clinic or
+    /// hospital". Hiring only where a post is empty and a vehicle stands
+    /// for want of its crew: two clinics with every post filled were told
+    /// to hire, beside a hospital four days from opening.
+    pub fn fix(&self, what: &str) -> String {
+        let build = match &self.opens {
+            Some((name, day)) => format!("{name} opens about day {day}; if that is not enough, build another {what} or upgrade the tier (low 1 vehicle, mid 2, high 4)"),
+            None if self.stations == 0 => format!("build a {what}"),
+            None => format!("build another {what} or upgrade the tier (low 1 vehicle, mid 2, high 4)"),
+        };
+        if self.crewed < self.units && self.empty_posts > 0 {
+            let posts = if self.empty_posts == 1 { "1 post is".to_string() } else { format!("{} posts are", self.empty_posts) };
+            return format!("only {} of {} vehicles have a crew: {posts} empty, let yours hire (or raise the budget for staff), or {build}", self.crewed, self.units);
+        }
+        build
+    }
+}
+
 impl World {
     /// Put down anything the Buildings tool offers at `p`: a rail piece
     /// where clicked, everything else on the lot under `p` or, on unzoned
@@ -187,16 +219,8 @@ impl World {
         if needs_street && !lot.car_access() {
             return Some(format!("{} needs a street out front", crate::names::a(what.label())));
         }
-        // [clarity] Solar and wind cost what the lot they fill makes them.
-        // [plant-scale] Coal, nuclear and geothermal by their site too.
-        let cost = match what {
-            Placeable::Plant(k) => k.cost_at(k.size_scale(lot.area())),
-            _ => what.cost(),
-        };
-        if self.economy.treasury < cost {
-            return Some(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(what.label()), cost));
-        }
-        None
+        // [r42-hkbugs] (B11) With what stands there, bought out.
+        self.cannot_pay(&what.label(), what.cost_on(lot.area()), lot.building.as_slice())
     }
 
     /// [r4-decks] Why `what` cannot go on ground of this outline under a
@@ -293,6 +317,26 @@ impl World {
             return 0;
         }
         s.kind.units(s.tier).min(b.workers.len() / uk.crew())
+    }
+
+    /// [r42-hkbugs] (B9) The city's stations of `kind` as a player has to
+    /// read them: the vehicles and crews of those that are open, the posts
+    /// still empty there, and the next one to open.
+    pub fn service_fleet(&self, kind: ServiceKind) -> ServiceFleet {
+        let mut f = ServiceFleet::default();
+        for (id, b) in self.buildings.iter().filter(|(_, b)| b.service.is_some_and(|s| s.kind == kind)) {
+            if !b.operating() {
+                if let Some(day) = self.site_opens_day(id).filter(|d| f.opens.as_ref().is_none_or(|o| *d < o.1)) {
+                    f.opens = Some((b.name.clone(), day));
+                }
+                continue;
+            }
+            f.stations += 1;
+            f.units += self.services.units.values().filter(|u| u.station == id).count();
+            f.crewed += self.crewed_units(id);
+            f.empty_posts += b.free_jobs() as usize;
+        }
+        f
     }
 
     /// [build-highlight] What a building was put down as with the Build

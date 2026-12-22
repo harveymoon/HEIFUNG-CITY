@@ -34,6 +34,11 @@ pub fn thousands(x: f64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// [r42-bridges] A price to the dollar: 12345.6 -> "$12,346".
+pub fn dollars(v: f64) -> String {
+    if v < 0.0 { format!("-${}", thousands(-v)) } else { format!("${}", thousands(v)) }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

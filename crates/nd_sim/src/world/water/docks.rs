@@ -33,8 +33,8 @@ impl World {
     /// along its landward side unless a street is already there.
     pub fn place_port(&mut self, kind: PortKind, p: Vec2) -> Result<BuildingId, String> {
         let port = self.plan_port(kind, p)?;
-        if self.economy.treasury < kind.cost() {
-            return Err(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(kind.label()), kind.cost()));
+        if let Some(why) = self.cannot_pay(kind.label(), kind.cost(), &self.buy_outs_under(&port.footprint())) {
+            return Err(why);
         }
         for (_, lot) in self.buildings_under(&port.footprint()) {
             self.take_over_lot(lot, kind.label())?;
@@ -242,13 +242,13 @@ impl World {
         for id in gone {
             self.ports.ports.remove(id);
         }
-        let (walk_comps, drive_comps) = self.network_components();
+        let (walks, drive_comps) = (self.city_walks(|_| true), self.drive_networks());
         let ids: Vec<PortId> = self.ports.ports.keys().collect();
         for id in ids {
             let (lot, berth) = (self.ports.ports[id].lot, self.ports.ports[id].berth);
             let node = lot.and_then(|l| self.lots.get(l)).map(|l| l.access_node);
             let road = node.and_then(|n| self.drive_component(n)).is_some_and(|c| drive_comps.contains(&c));
-            let walk = node.and_then(|n| self.road_component(n)).is_some_and(|c| walk_comps.contains(&c));
+            let walk = lot.is_some_and(|l| self.walks_to_city(l, &walks));
             let out = self.landscape.water_route(berth, None).is_some();
             // [r19-flags] Its building still clearing or going up.
             let site = self.ports.ports[id].building.and_then(|b| self.buildings.get(b)).is_some_and(|b| !b.operating());

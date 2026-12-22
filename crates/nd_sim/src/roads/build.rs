@@ -365,6 +365,25 @@ impl RoadNetwork {
         Some((a + dir * along + right * side * (hw + crate::zoning::SIDEWALK * 0.55), self.segment_level(sid, along / len.max(1e-3))))
     }
 
+    /// [r42-hkbugs] (B8) The end of a street that goes nowhere (a pier's or
+    /// a station's stub, a dead end) nearest `p` within `reach`, with its
+    /// level: a footpath dropped there carries the street on from its end,
+    /// where the "connect here" marker stands, instead of landing on the
+    /// sidewalk 6 to 9 m back along its side.
+    pub fn dead_end_near(&self, p: Vec2, reach: f32) -> Option<(Vec2, f32)> {
+        self.nodes_near(p, reach)
+            .into_iter()
+            .map(|i| &self.nodes[i as usize])
+            .filter(|n| {
+                let mut on = n.segments.iter().map(|&s| self.segment(s)).filter(|s| s.alive);
+                matches!((on.next(), on.next()), (Some(s), None) if s.is_street() && !s.fronts_nothing())
+            })
+            .map(|n| (n.pos.distance(p), n))
+            .filter(|(d, _)| *d <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, n)| (n.pos, n.level))
+    }
+
     /// Whether ways of two kinds may share an end node.
     pub fn joins(a: RoadKind, b: RoadKind) -> bool {
         (a == RoadKind::Rail) == (b == RoadKind::Rail)

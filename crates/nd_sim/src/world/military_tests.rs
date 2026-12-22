@@ -67,7 +67,18 @@ fn a_step_up_buys_out_what_grew_on_the_new_ground() {
     }
     let had = homes_in(&w);
     assert!(had > 0, "homes stand on the ground the next step takes");
+    // [r42-hkbugs] (B11) The card says what they cost before the step, and
+    // that the city cannot pay when it can pay for the step alone.
+    let price = w.buy_outs_cost(&w.buy_outs_under(&next)) as f32;
+    let step = w.base_report().unwrap().upgrade_cost.unwrap();
+    assert!(price > 1_000.0 && w.base_report().unwrap().upgrade_takes.is_some_and(|t| t.contains("buys out")));
+    w.economy.treasury = step + 50.0;
+    let why = w.base_report().unwrap().upgrade_problem.expect("cannot be paid");
+    assert!(why.contains("buying out"), "{why}");
+    assert_eq!(w.upgrade_military_base(), Err(why));
+    w.economy.treasury = step + price + 100.0;
     w.upgrade_military_base().expect("stepped up over the homes");
+    assert!((w.economy.treasury - 100.0).abs() < 2.0, "left with {}", w.economy.treasury);
     assert_eq!(homes_in(&w), 0, "the {had} buildings on the new ground were bought out");
 }
 

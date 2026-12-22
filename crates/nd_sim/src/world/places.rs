@@ -207,6 +207,7 @@ impl World {
         let who = if lu == LandUse::Entertainment { self.outgoer(id) } else { None };
         // [megablocks] A corp with a standing arcology: its brand draws.
         let brands = self.megablock_brands();
+        let ways = self.walk.ways_from(here);
         for &bid in &there {
             let Some(b) = self.buildings.get(bid) else { continue };
             let landmark = is_landmark(b);
@@ -230,7 +231,9 @@ impl World {
             if lu == LandUse::Park && (self.citizens[id].inside == Some(bid) || in_park(lot, here)) {
                 continue;
             }
-            let d = lot.center.distance(here);
+            // [r42-hkbugs] As far as it is on foot: a park across the harbor
+            // is not near.
+            let d = ways.as_ref().map_or(lot.center.distance(here), |w| w.to_lot(b.lot, lot.center));
             let memory = self.citizens[id].places.get(bid);
             if memory.is_some_and(|m| m.never) {
                 continue;
@@ -326,6 +329,7 @@ impl World {
         let hour = self.clock.hour() as u8;
         let tick = self.clock.tick;
         let taste = self.taste_of(id)?;
+        let ways = self.walk.ways_from(at);
         let mut cands: Vec<(BuildingId, f32, f32, f32)> = Vec::new(); // id, cost, distance, price
         for (bid, b) in self.buildings.iter() {
             let Some(bz) = &b.business() else { continue };
@@ -335,7 +339,8 @@ impl World {
             let Some(lot) = self.lots.get(b.lot) else { continue };
             // [malls] People come further for a mall, from across town for a
             // mega-mall: the distance they weigh is shorter.
-            let d = lot.center.distance(at) / self.shop_reach(bid);
+            // [r42-hkbugs] As far as it is on foot (`walk::WaysFrom`).
+            let d = ways.as_ref().map_or(lot.center.distance(at), |w| w.to_lot(b.lot, lot.center)) / self.shop_reach(bid);
             let price = bz.sell_price(r, b.jobs);
             cands.push((bid, price + d * 0.02, d, price));
         }

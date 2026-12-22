@@ -156,9 +156,8 @@ impl World {
         let mut cut_then: std::collections::HashSet<BuildingId> = Default::default();
         if let Some(r) = worst {
             let order = self.power_order(r.hour as f32, r.temp_c);
-            let total: f32 = order.iter().map(|(_, d)| *d).sum();
             // [r37-people] (audit #70) The grid's own share-out, replayed.
-            let shares = super::power::share_out(&order, r.served.clamp(0.0, 1.0) * total + 1e-3);
+            let shares = super::power::share_out(&order, r.served);
             let mut w = WorstHour { day: r.day, hour: r.hour, demand_mw: r.demand_mw, delivered_mw: r.demand_mw * r.served.clamp(0.0, 1.0), short_mw: r.demand_mw * (1.0 - r.served.clamp(0.0, 1.0)), cut: 0, food_cut: 0, cut_by_tier: [0; 3] };
             for ((id, need), share) in order.into_iter().zip(shares) {
                 if need <= 0.0 {

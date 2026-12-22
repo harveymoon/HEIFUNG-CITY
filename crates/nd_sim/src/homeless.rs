@@ -220,6 +220,9 @@ pub struct Homeless {
     pub since: Vec<(HouseholdId, u64)>,
     /// Where an evicted household lived, so it camps nearby.
     pub origin: Vec<(HouseholdId, Vec2)>,
+    /// [r42-hkbugs] Households whose building was taken from under them
+    /// this tick: they look for a home at once (`World::rehouse_displaced`).
+    pub displaced: Vec<HouseholdId>,
     pub stats: HomelessStats,
 }
 

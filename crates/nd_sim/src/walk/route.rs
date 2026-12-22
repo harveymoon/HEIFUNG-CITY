@@ -140,12 +140,57 @@ struct RouteIndex {
     /// A park walkway or grounds gate (`WalkGraph::shut` when its lot is).
     gated: Vec<bool>,
     pos: Vec<Vec2>,
+    /// [r42-hkbugs] A node of each lot's own walk (its first), for how far
+    /// a lot is (`WaysFrom::lot`).
+    lot_node: HashMap<LotId, u32, crate::hash::BuildFast>,
     /// `landmarks` costs per node, node by node; `INFINITY` out of reach.
     lm: Vec<f32>,
     landmarks: usize,
     /// Every edge has its twin back at the same cost: the bound holds
     /// both ways round.
     symmetric: bool,
+}
+
+/// [r42-hkbugs] Meters walked for a meter as the crow flies, by the usual
+/// streets: what every estimate of a walk allows for the detour.
+pub const USUAL_DETOUR: f32 = 1.25;
+
+/// [r42-hkbugs] How far things are on foot from one place, for choosing
+/// among many (a shop, a park, a job, a way to travel) without a route
+/// search each: the straight line, or where the walkways only lead there a
+/// long way around (one tunnel under a harbor, a railway, a highway) the
+/// straight line whose usual detour is as long. So a place across the
+/// water counts as far as it is to walk, not as near as it looks: people
+/// in the Hong Kong run set off for a park 3 km over the harbor and walked
+/// for 13 to 22 hours.
+pub struct WaysFrom<'a> {
+    walk: &'a WalkGraph,
+    index: std::sync::Arc<RouteIndex>,
+    node: u32,
+    at: Vec2,
+}
+
+impl WaysFrom<'_> {
+    fn meters(&self, node: Option<u32>, crow: f32) -> f32 {
+        let joined = |n: &u32| self.walk.component(*n) == self.walk.component(self.node);
+        node.filter(joined).map_or(crow, |n| crow.max(self.index.cost_at_least(self.node, n) / USUAL_DETOUR))
+    }
+
+    /// To the point `q`. (Where no walkway leads there: the straight line;
+    /// whether it can be reached at all is the route's to say.)
+    pub fn to(&self, q: Vec2) -> f32 {
+        self.meters(self.walk.snap_end(q), self.at.distance(q))
+    }
+
+    /// To walk node `n`.
+    pub fn to_node(&self, n: u32) -> f32 {
+        self.meters(Some(n), self.at.distance(self.walk.nodes[n as usize].pos))
+    }
+
+    /// To the lot `id` with its middle at `center`.
+    pub fn to_lot(&self, id: LotId, center: Vec2) -> f32 {
+        self.meters(self.index.lot_node.get(&id).copied(), self.at.distance(center))
+    }
 }
 
 impl RouteIndex {
@@ -165,7 +210,13 @@ impl RouteIndex {
             offs.push(to.len() as u32);
         }
         let pos: Vec<Vec2> = g.nodes.iter().map(|x| x.pos).collect();
-        let mut x = RouteIndex { version: g.version, offs, to, cost, cross, gated, pos, lm: Vec::new(), landmarks: 0, symmetric: false };
+        let mut lot_node: HashMap<LotId, u32, crate::hash::BuildFast> = HashMap::default();
+        for (i, x) in g.nodes.iter().enumerate() {
+            if let Some(l) = x.lot {
+                lot_node.entry(l).or_insert(i as u32);
+            }
+        }
+        let mut x = RouteIndex { version: g.version, offs, to, cost, cross, gated, pos, lot_node, lm: Vec::new(), landmarks: 0, symmetric: false };
         x.symmetric = (0..n).all(|u| {
             (x.offs[u] as usize..x.offs[u + 1] as usize).all(|k| {
                 let v = x.to[k] as usize;
@@ -174,6 +225,21 @@ impl RouteIndex {
         });
         x.place_landmarks(g);
         x
+    }
+
+    /// The least a walk from node `a` to node `b` can cost, by the
+    /// landmarks: never more than the way there, and close to it where the
+    /// walkways go a long way around (one tunnel under a harbor).
+    fn cost_at_least(&self, a: u32, b: u32) -> f32 {
+        let nl = self.landmarks;
+        let (ra, rb) = (&self.lm[a as usize * nl..(a as usize + 1) * nl], &self.lm[b as usize * nl..(b as usize + 1) * nl]);
+        let mut least = self.pos[a as usize].distance(self.pos[b as usize]) * PARK_FACTOR;
+        for (&x, &y) in ra.iter().zip(rb) {
+            if x.is_finite() && y.is_finite() {
+                least = least.max(if self.symmetric { (x - y).abs() } else { y - x } * LANDMARK_SLACK);
+            }
+        }
+        least
     }
 
     /// Every node's cost from `src` over all edges at their factor (in
@@ -480,12 +546,24 @@ impl WalkGraph {
     /// laid by the first search after the graph changed), so it can be
     /// laid on a thread beside other work.
     pub(crate) fn warm_route_index(&self) {
+        let _ = self.route_index();
+    }
+
+    /// The packed graph the searches go by, laid now if the graph changed.
+    fn route_index(&self) -> Option<std::sync::Arc<RouteIndex>> {
         let n = self.nodes.len();
-        if let Ok(mut m) = self.routes.0.lock() {
-            if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
-                m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
-            }
+        let mut m = self.routes.0.lock().ok()?;
+        if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
+            m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
         }
+        m.index.clone()
+    }
+
+    /// [r42-hkbugs] How far things are on foot from `p` (`WaysFrom`). None
+    /// when `p` is off the walkways.
+    pub fn ways_from(&self, p: Vec2) -> Option<WaysFrom<'_>> {
+        let node = self.snap_end(p)?;
+        Some(WaysFrom { walk: self, index: self.route_index()?, node, at: p })
     }
 
     fn route_stamp(&self) -> u64 {
@@ -737,13 +815,7 @@ impl WalkGraph {
         if self.comp.len() == n && self.comp[a as usize] != self.comp[b as usize] {
             return None;
         }
-        let index = {
-            let mut m = self.routes.0.lock().ok()?;
-            if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
-                m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
-            }
-            m.index.clone().expect("built above")
-        };
+        let index = self.route_index()?;
         let mut costs: Vec<f32> = self.crossings.iter().map(|c| c.route_cost(false).unwrap_or(f32::INFINITY)).collect();
         if let Some(c) = costs.get_mut(avoid as usize) {
             *c = f32::INFINITY;

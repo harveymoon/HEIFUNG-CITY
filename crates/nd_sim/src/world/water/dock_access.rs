@@ -115,9 +115,20 @@ impl World {
     pub fn piece_verdict(&self, what: crate::services::Placeable, p: Vec2) -> Option<Result<String, String>> {
         use crate::services::Placeable;
         let cost = what.cost();
-        let afford = |v: Result<String, String>| if self.economy.treasury < cost { Err(format!("the treasury has {:.0}; it costs {:.0}", self.economy.treasury, cost)) } else { v };
+        // [r42-hkbugs] (B11, B13) With what it buys out and who must move.
+        let afford = |v: Result<String, String>, footprint: Option<Vec<Vec2>>| {
+            let note = v?;
+            let taken = footprint.map_or(Vec::new(), |f| self.buy_outs_under(&f));
+            match self.cannot_pay(&what.label(), cost, &taken) {
+                Some(why) => Err(why),
+                None => Ok([Some(note), self.takes_line(&taken)].into_iter().flatten().collect::<Vec<_>>().join("; ")),
+            }
+        };
         match what {
-            Placeable::Dock(kind) => Some(afford(self.plan_port(kind, p).map(|port| {
+            Placeable::Dock(kind) => {
+                let plan = self.plan_port(kind, p);
+                let ground = plan.as_ref().ok().map(|port| port.footprint());
+                Some(afford(plan.map(|port| {
                 let probe = port.front_mid() - port.seaward * rail::ROAD_GAP;
                 if rail::fuses_to_street(&self.roads, probe) {
                     "on the water's edge, fronting the street here".to_string()
@@ -125,7 +136,8 @@ impl World {
                     let ferry = if kind.is_ferry() { " (its ferries sail meanwhile, carrying no one)" } else { "" };
                     format!("on the water's edge; no road needed: it lays a short access road inland. Draw a road to its marked end to put it on the road network{ferry}")
                 }
-            }))),
+            }), ground))
+            }
             Placeable::Rail(kind) => {
                 let (f, rail_fused, road_fused) = rail::Facility::plan(kind, p, &self.roads);
                 Some(afford(match self.rail_piece_problem(&f) {
@@ -142,7 +154,7 @@ impl World {
                         (false, true) => "by the street; it lays a rail stub: lay track onto it".to_string(),
                         (false, false) => "in open ground; it lays a rail stub and a street stub to join to the track and the roads".to_string(),
                     }),
-                }))
+                }, Some(f.footprint())))
             }
             _ => None,
         }

@@ -162,9 +162,8 @@ impl Terrain for CityLand<'_> {
     }
 
     fn pylon_refusal(&self, p: Vec2) -> Option<&'static str> {
-        let half = self.w.config.half_extent + 400.0;
-        if p.x.abs() > half || p.y.abs() > half {
-            return Some("the map ends");
+        if !self.w.landscape.owns(p) {
+            return Some("the city's land ends");
         }
         if !self.w.landscape.is_flat() && self.w.landscape.is_water(p) {
             return Some("water");
@@ -225,10 +224,10 @@ impl World {
 
     /// Where a station clicked at `p` would stand, or why it cannot.
     pub fn cable_station_site(&self, p: Vec2, want: SiteWant) -> Result<StationSite, String> {
-        // The buildable square and the land laid out round it.
-        let half = self.config.half_extent + 400.0;
-        if p.x.abs() > half || p.y.abs() > half {
-            return Err("that is off the map".into());
+        // [r42-hkbugs] (B12) The city's land, the tiles bought with it (it
+        // was a square of its own, 1,320 m from the center).
+        if !self.landscape.owns(p) {
+            return Err("that is off the city's land".into());
         }
         if !self.landscape.is_flat() && self.landscape.is_water(p) {
             return Err("a station cannot stand in the water: put it on the bank".into());
@@ -268,7 +267,7 @@ impl World {
                     return Err("the lot is too small for a station (140 m² at least)".into());
                 }
                 let ground = self.cable_ground(l.center);
-                Ok(StationSite { pos: l.center, floor: ground + cable::GROUND_FLOOR, ground, roof: false, lot: Some(lid), host: None, entrance: l.entrance(), what: format!("buys out {} for a ground station", b.name) })
+                Ok(StationSite { pos: l.center, floor: ground + cable::GROUND_FLOOR, ground, roof: false, lot: Some(lid), host: None, entrance: l.entrance(), what: format!("{} (for a ground station)", self.takes_line(&[bid]).unwrap_or_default()) })
             }
             (Some(lid), None) => {
                 if want == SiteWant::Roof {
@@ -324,12 +323,10 @@ impl World {
         (0..n).map(|k| cable::STATION_NAMES[(start + k) % n]).find(|name| !taken(name)).map_or_else(|| format!("Cable Station {}", self.cable.stations.len() + 1), str::to_string)
     }
 
-    /// Build a station at a site (paid from the treasury).
+    /// Build a station at a site (paid from the treasury: the line's
+    /// preview asked whether the city can, for the whole line at once).
     fn build_cable_station(&mut self, site: &StationSite, kind: CableKind) -> Result<CableStationId, String> {
         let spec = kind.spec();
-        if self.economy.treasury < spec.station_cost {
-            return Err(format!("the treasury has {:.0}; a {} station costs {:.0}", self.economy.treasury, kind.label(), spec.station_cost));
-        }
         let name = self.cable_station_name(site.pos);
         let mut building = site.host;
         let mut entrance = site.entrance;
@@ -431,8 +428,13 @@ impl World {
         pv.upkeep_per_day = stations_upkeep + line.length() / 1000.0 * spec.upkeep_per_km + line.cabins as f32 * spec.cabin_upkeep;
         pv.scenic = self.cable_scenic(&laid, &floors, &points);
         pv.supports = laid.supports;
-        if pv.build_cost > self.economy.treasury {
-            pv.refusal = Some(format!("the treasury has {:.0}; the line costs {:.0}", self.economy.treasury, pv.build_cost));
+        // [r42-hkbugs] (B11) With what stands where its stations go, all of
+        // it before anything is built: refused at the second station, the
+        // city was left with one station, no line and an office pulled down.
+        pv.buys_out = self.buy_outs_on(places.iter().filter_map(|p| p.4.as_ref()?.lot));
+        pv.buy_out = self.buy_outs_cost(&pv.buys_out);
+        if let Some(why) = self.cannot_pay(&format!("{} line", kind.label()), pv.build_cost, &pv.buys_out) {
+            pv.refusal = Some(why);
         } else if self.cable.lines.len() >= cable::MAX_LINES {
             pv.refusal = Some(format!("the city runs {} cable lines already (the most there may be)", cable::MAX_LINES));
         }
@@ -649,30 +651,16 @@ impl World {
     /// real way round when the straight line crosses water, and the climb.
     pub(super) fn cable_reprice(&self, out: &mut [trips::ModeOption], q: &TripQuery, time_w: f32) {
         use crate::citizens::TripMode as M;
-        let dist = q.from.distance(q.to).max(1.0);
-        let wet = !self.landscape.is_flat() && {
-            let n = (dist / 20.0).ceil() as usize;
-            (1..n).any(|k| self.landscape.is_water(q.from.lerp(q.to, k as f32 / n as f32)))
-        };
-        let detour = if wet {
-            match self.walk.route(q.from, q.to) {
-                Some((pts, _)) => (crate::geom::path_length(&pts) / (dist * 1.25)).clamp(1.0, 4.0),
-                None => 4.0,
-            }
-        } else {
-            1.0
-        };
         let climb = (self.cable_ground(q.to) - self.cable_ground(q.from)).max(0.0);
-        if detour <= 1.01 && climb < 3.0 {
+        if climb < 3.0 {
             return;
         }
         let (walk, bike) = (self.config.walk_speed.max(0.1), self.config.bike_speed.max(0.1));
         for o in out.iter_mut() {
             let (extra, sweat) = match o.mode {
                 // Naismith: a metre up is about eight on the flat.
-                M::Walk => (o.minutes * (detour - 1.0) + climb * 8.0 / walk, climb * 0.12),
-                M::Bike => (o.minutes * (detour - 1.0) + climb * 10.0 / bike, climb * 0.1),
-                M::Car | M::Taxi => (o.minutes * (detour - 1.0) * 0.8, 0.0),
+                M::Walk => (climb * 8.0 / walk, climb * 0.12),
+                M::Bike => (climb * 10.0 / bike, climb * 0.1),
                 _ => continue,
             };
             o.minutes += extra;

@@ -252,6 +252,8 @@ fn the_ways_to_elsewhere_are_routed_over_the_ground() {
             assert!(!crate::geom::segments_cross(a[0], a[1], b[0], b[1]), "the railway crosses the highway");
         }
     }
+    // [r42-hkbugs] A main line: double track all along.
+    assert!(w.roads.alive_segments().filter(|(_, s)| s.is_rail()).all(|(_, s)| s.lanes_fwd == 1 && s.lanes_bwd == 1));
     // The trunk line is known as the trunk.
     let mid = g.trunk[g.trunk.len() / 2];
     assert!(w.on_trunk(mid) && !w.on_trunk(mid + Vec2::new(40.0, 40.0)));

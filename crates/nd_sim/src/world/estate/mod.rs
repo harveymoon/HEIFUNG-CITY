@@ -19,6 +19,7 @@ mod acquire;
 pub(in crate::world) use acquire::PlotBar;
 mod owners;
 mod price;
+pub(in crate::world) use price::must_move;
 mod growth;
 #[cfg(test)]
 pub use growth::DealStep;

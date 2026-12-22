@@ -37,6 +37,10 @@ const PORTAL_SEARCH: usize = 4000;
 /// the surface instead, if one is this near.
 const PORTAL_JUMP: f32 = 60.0;
 
+/// How near (m) a walkway must be to a tunnel's end for people to come out
+/// there.
+const PORTAL_WALKWAY: f32 = 60.0;
+
 /// A leg shorter than this (m) has no direction worth testing: a step
 /// round a corner or onto the road. On DC2 a rider on a 2 m leg at a
 /// street corner above a highway tunnel was taken for one riding along
@@ -352,44 +356,52 @@ impl World {
     }
 
     /// Where someone down in the tunnel `sid` near `pos` comes up: the
-    /// nearest portal along the bore (a node where it meets a way at the
-    /// surface), on the walk graph's nearest node there.
+    /// nearest place along the bore where the walkways are in reach, on the
+    /// walk graph's nearest node there.
+    ///
+    /// [r42-hkbugs] (B15) Along the open cuttings down to the bore too:
+    /// they close with it, and are no tunnel. The joint at the foot of one,
+    /// 19 m down and 100 m from any walkway, was taken for the portal, and
+    /// 51 people stood on two such points under Hong Kong's harbor for days.
     pub(in crate::world) fn tunnel_portal(&self, sid: SegmentId, pos: Vec2) -> Option<Vec2> {
         let s = self.roads.segment(sid);
         let mut stack: Vec<(NodeId, f32)> = vec![(s.a, pos.distance(self.roads.node(s.a).pos)), (s.b, pos.distance(self.roads.node(s.b).pos))];
         let mut best: HashMap<NodeId, f32> = HashMap::new();
-        let mut portal: Option<(f32, NodeId)> = None;
+        let mut portal: Option<(f32, NodeId, Vec2)> = None;
         let mut steps = 0;
         while let Some((n, d)) = stack.pop() {
             steps += 1;
             if steps > PORTAL_SEARCH {
                 break;
             }
-            if best.get(&n).is_some_and(|&b| b <= d) {
+            if best.get(&n).is_some_and(|&b| b <= d) || portal.is_some_and(|(pd, ..)| d > pd) {
                 continue;
             }
             best.insert(n, d);
             let node = self.roads.node(n);
-            let mut up = node.level > -1.0;
-            for (m, sg) in self.roads.neighbors(n) {
-                let g = self.roads.segment(sg);
-                if g.is_rail() {
-                    continue;
+            let closed: Vec<(NodeId, bool)> = self
+                .roads
+                .neighbors(n)
+                .filter(|(_, g)| {
+                    let g = self.roads.segment(*g);
+                    g.is_street() && !g.walkable()
+                })
+                .map(|(m, g)| (m, self.roads.segment(g).tunnel))
+                .collect();
+            // Up where the ground is, or a way that is no bore leaves.
+            let up = node.level > -1.0 || closed.len() < node.segments.len() || closed.iter().any(|c| !c.1);
+            let out = up.then(|| self.walk.nearest(node.pos, PORTAL_WALKWAY)).flatten().map(|i| self.walk.nodes[i as usize].pos);
+            if let Some(w) = out {
+                if portal.is_none_or(|(pd, pn, _)| d < pd || (d == pd && n < pn)) {
+                    portal = Some((d, n, w));
                 }
-                if !g.tunnel {
-                    up = true;
-                    continue;
-                }
+                continue;
+            }
+            for (m, _) in closed {
                 stack.push((m, d + node.pos.distance(self.roads.node(m).pos)));
             }
-            if up && portal.is_none_or(|(pd, pn)| d < pd || (d == pd && n < pn)) {
-                portal = Some((d, n));
-            }
         }
-        let (_, n) = portal?;
-        let at = self.roads.node(n).pos;
-        let w = self.walk.nearest(at, 60.0).map(|i| self.walk.nodes[i as usize].pos);
-        Some(w.unwrap_or_else(|| self.kerbside(at)))
+        portal.map(|(.., w)| w)
     }
 
     /// [r38-edit] Who `reroute_off_closed_ways` sends on: everyone out on
@@ -562,11 +574,25 @@ impl World {
             // tunnel always closed to them (a highway's) they were never
             // drawn in, so they go on from where they are, at the surface.
             let bore = way.filter(|&sid| this.roads.segment(sid).tunnel && this.was_down_in(old, &old_cells, sid, from, leg, bike));
-            this.open_way_on(id, bore)
+            // [r42-hkbugs] (B15) In an open cutting down to the bore, far
+            // from every walkway now: they walk out along it.
+            let out = way.filter(|_| bore.is_none() && this.walk.nearest(from, PORTAL_WALKWAY).is_none()).and_then(|sid| this.tunnel_portal(sid, from));
+            let way_on = match out {
+                Some(p) => this.open_way_on(id, None, p).map(|(_, rest)| (from, rest.map(|r| std::iter::once(p).chain(r).collect()))),
+                None => this.open_way_on(id, bore, from),
+            };
+            (way_on, out)
         });
-        for ((id, way, leg, edge_gone), way_on) in todo.into_iter().zip(ways) {
+        for ((id, way, leg, edge_gone), (way_on, out)) in todo.into_iter().zip(ways) {
             let (from, bike) = (self.citizens[id].pos, self.citizens[id].mode == TravelMode::Bike);
             let stopped = !self.go_on_by(id, way_on);
+            // [r42-hkbugs] No way on from the end of the cutting either: the
+            // trip is off, and they walk out bound for nowhere. With their
+            // building still to go to they counted as there at the end of
+            // it, and stood inside, 2 to 3 km over the harbor.
+            if let (true, Some(p)) = (stopped, out) {
+                self.make_for(id, p);
+            }
             let to = self.citizens.get(id).map_or(from, |c| c.pos);
             self.peds.closed_way_moves.push(crate::pedestrians::ClosedWayMove { id, bike, from, to, leg, way, stopped, edge_gone, version });
         }
@@ -593,13 +619,14 @@ impl World {
     /// The rest of this walk or ride planned again from where they are (from
     /// the tunnel's portal if they are down in the closed bore `bore`):
     /// where it sets off, and the way, None with no open way to where they
-    /// were going. None for someone not on their way.
-    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>) -> Option<(Vec2, Option<Vec<Vec2>>)> {
+    /// were going. None for someone not on their way. `from`: where to plan
+    /// it from.
+    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>, from: Vec2) -> Option<(Vec2, Option<Vec<Vec2>>)> {
         let c = self.citizens.get(id)?;
         let Activity::Traveling { path, .. } = &c.activity else { return None };
         let &dest = path.last()?;
         let mode = c.mode;
-        let mut pos = c.pos;
+        let mut pos = from;
         if let Some(sid) = bore {
             let portal = self.tunnel_portal(sid, pos).filter(|p| p.distance(pos) <= PORTAL_JUMP);
             let up = || self.walk.nearest(pos, PORTAL_JUMP).map(|i| self.walk.nodes[i as usize].pos);

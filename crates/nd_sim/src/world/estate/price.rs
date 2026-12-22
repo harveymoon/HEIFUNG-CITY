@@ -21,6 +21,30 @@ pub(in crate::world) fn unit_worth(tier: Tier) -> f64 {
     }
 }
 
+/// What a mansion adds to its price.
+fn grand(b: &Building) -> f64 {
+    match b.plot.form {
+        Some(Form::Mansion) => 3.0,
+        Some(Form::McMansion) => 1.6,
+        _ => 1.0,
+    }
+}
+
+/// [r42-hkbugs] "12 households (31 people) must move".
+pub(in crate::world) fn must_move(households: usize, people: usize) -> String {
+    let s = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!("{} ({}) must move", s(households, "household", "households"), s(people, "person", "people"))
+}
+
+/// [r42-hkbugs] A building the city buys out: whose it is and what they are
+/// paid (`World::buy_outs_owed`).
+pub(in crate::world) struct BuyOut {
+    building: BuildingId,
+    owner: Option<crate::estate::OwnerId>,
+    name: String,
+    price: f64,
+}
+
 impl World {
     /// [review] What `plots` cost together, each at `plot_price`.
     /// [r37-econ] (audit item 3) A vacant plot costs its land, to every
@@ -51,22 +75,151 @@ impl World {
     /// goodwill (a year of its recent profit). Every owner has one.
     pub fn sale_price(&self, bid: BuildingId) -> f64 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        let land = land_worth(self.plot_area(bid), b.land_value);
-        let (homes, jobs) = b.planned_capacity();
-        // [r42-density] The building's size, not how full its floors are.
-        let jobs = if b.operating() { jobs.min(b.posts_as_opened().saturating_add(b.back_jobs)) } else { jobs };
-        let structure = (homes as f64 + jobs as f64) * unit_worth(b.tier) * (0.4 + 0.6 * b.condition as f64);
         let goodwill = b.business().map_or(0.0, |z| {
             let n = z.books.len().max(1) as f64;
             let profit: f64 = z.books.iter().map(|d| (d.revenue - d.spend) as f64).sum::<f64>() / n;
             (profit * 365.0).max(0.0)
         });
-        let grand = match b.plot.form {
-            Some(Form::Mansion) => 3.0,
-            Some(Form::McMansion) => 1.6,
-            _ => 1.0,
-        };
-        ((land + structure + goodwill) * grand).round()
+        ((Self::property_worth(b, self.plot_area(bid)) + goodwill) * grand(b)).round()
+    }
+
+    /// The land and the structure of `b` on `area` m² (`sale_price` less a
+    /// business's goodwill).
+    fn property_worth(b: &Building, area: f32) -> f64 {
+        let (homes, jobs) = b.planned_capacity();
+        // [r42-density] The building's size, not how full its floors are.
+        let jobs = if b.operating() { jobs.min(b.posts_as_opened().saturating_add(b.back_jobs)) } else { jobs };
+        let structure = (homes as f64 + jobs as f64) * unit_worth(b.tier) * (0.4 + 0.6 * b.condition as f64);
+        land_worth(area, b.land_value) + structure
+    }
+
+    /// [r42-hkbugs] (B6, B11) What taking `bid` costs the treasury: the one
+    /// price of a buy-out, for the road plan's list, the placement check and
+    /// what is charged (`pay_buy_outs`).
+    ///
+    /// The owner is paid for the land and the structure; a business takes
+    /// its trade along to a new place (`pack_business`), so no goodwill.
+    /// The city puts down the share every buyer in town does
+    /// (`land_assembly::LAND_DEPOSIT`) and the bank out of town carries the
+    /// rest. Its own ground (a park, a city building) and a building already
+    /// coming down cost nothing, nor does a tenant: its landlord is paid.
+    pub fn buy_out_price(&self, bid: BuildingId) -> f64 {
+        let Some(b) = self.buildings.get(bid) else { return 0.0 };
+        if b.land_use == LandUse::Park || b.is_city_structure() || b.is_tenant() || b.demolition.is_some() {
+            return 0.0;
+        }
+        (Self::property_worth(b, self.plot_area(bid)) * grand(b) * crate::world::land_assembly::LAND_DEPOSIT).round()
+    }
+
+    /// What buying out `taken` costs together.
+    pub fn buy_outs_cost(&self, taken: &[BuildingId]) -> f64 {
+        taken.iter().map(|b| self.buy_out_price(*b)).sum::<f64>() + 0.0 // sum of nothing is -0.0
+    }
+
+    /// What the city owes for `taken` and to whom, worked out while they
+    /// still stand on their own ground (joining plots and laying roads cut
+    /// it afresh), for `pay_buy_outs`.
+    pub(in crate::world) fn buy_outs_owed(&self, taken: &[BuildingId]) -> Vec<BuyOut> {
+        taken.iter().filter_map(|&building| self.buildings.get(building).map(|b| BuyOut { building, owner: b.plot.owner, name: b.name.clone(), price: self.buy_out_price(building) })).filter(|x| x.price > 0.0).collect()
+    }
+
+    /// The treasury pays `owed`: each to the building's owner, with the
+    /// bank's share on top, or out of town when it has none on record. Only
+    /// what the player was shown is ever paid here: the plan's list on
+    /// implementing (`accept_trial`), a placement's on placing
+    /// (`take_over_lot`). A rebuild charges nothing of its own, so a load,
+    /// bought land or a dock's stub never does.
+    pub(in crate::world) fn pay_buy_outs(&mut self, owed: Vec<BuyOut>) {
+        for BuyOut { building, owner, name, price } in owed {
+            if let Some(b) = self.buildings.get_mut(building) {
+                b.plot.owner = None;
+            }
+            let to = match owner.and_then(|o| Some((o, self.estate.owners.get_mut(o)?))) {
+                Some((o, x)) => {
+                    let worth = price / crate::world::land_assembly::LAND_DEPOSIT;
+                    x.properties.retain(|p| *p != building);
+                    x.earned += worth;
+                    let to = self.owner_account(o);
+                    self.transfer64(Account::Outside, to, worth - price, Kind::PropertySale);
+                    to
+                }
+                None => Account::Outside,
+            };
+            self.city_pays(to, Flow::BuyOuts, price as f32, Some(Item::Named(name)));
+        }
+    }
+
+    /// Of `under`, the buildings the city has to buy out: not its own, nor
+    /// one already coming down, nor a tenant of one. Each once, however
+    /// many plots it stands on.
+    fn bought_out(&self, under: impl IntoIterator<Item = BuildingId>) -> Vec<BuildingId> {
+        let mut out: Vec<BuildingId> = Vec::new();
+        for b in under {
+            if self.buildings.get(b).is_some_and(|x| !x.is_city_structure() && !x.is_tenant() && x.demolition.is_none()) && !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    /// The buildings something of the city's on `lots` takes: a placement, a
+    /// depot, the stations of a cable line.
+    pub fn buy_outs_on(&self, lots: impl IntoIterator<Item = LotId>) -> Vec<BuildingId> {
+        self.bought_out(lots.into_iter().filter_map(|l| self.lots.get(l)?.building))
+    }
+
+    /// The buildings a placement on `site` takes, and what they cost to buy
+    /// out together.
+    pub fn site_buy_outs(&self, site: &crate::world::PlacementSite) -> (Vec<BuildingId>, f64) {
+        let taken = self.buy_outs_on(site.lot.iter().chain(&site.joined).copied());
+        let cost = self.buy_outs_cost(&taken);
+        (taken, cost)
+    }
+
+    /// Households and people living in `taken`.
+    pub fn living_in(&self, taken: &[BuildingId]) -> (usize, usize) {
+        taken.iter().filter_map(|b| self.buildings.get(*b)).fold((0, 0), |(h, p), b| (h + b.households.len(), p + b.residents.len()))
+    }
+
+    /// The grown buildings on `footprint` that a dock, station, airport or
+    /// base put down there buys out.
+    pub fn buy_outs_under(&self, footprint: &[Vec2]) -> Vec<BuildingId> {
+        self.bought_out(self.buildings_under(footprint).into_iter().map(|x| x.0))
+    }
+
+    /// What airport `a` buys out: the buildings on its site and, placed with
+    /// `clear`, those rising through its approaches (`airport_takes`).
+    pub fn airport_buy_outs(&self, a: &crate::airport::Airport, clear: bool) -> Vec<BuildingId> {
+        self.bought_out(self.airport_takes(a, clear).into_iter().map(|x| x.0))
+    }
+
+    /// [r42-hkbugs] (B13) What putting something down on `site` takes, for
+    /// the placement check and the preview (`takes_line`).
+    pub fn site_takes(&self, site: &crate::world::PlacementSite) -> Option<String> {
+        self.takes_line(&self.site_buy_outs(site).0)
+    }
+
+    /// "buys out Marrow Terrace for $27k: 12 households (31 people) must
+    /// move". None when `taken` is empty.
+    pub fn takes_line(&self, taken: &[BuildingId]) -> Option<String> {
+        let first = self.buildings.get(*taken.first()?)?.name.clone();
+        let what = if taken.len() == 1 { first } else { format!("{} buildings", taken.len()) };
+        let cost = self.buy_outs_cost(taken);
+        let (households, people) = self.living_in(taken);
+        let moves = if people == 0 { "nobody lives there".to_string() } else { must_move(households, people) };
+        Some(format!("buys out {what} for {}: {moves}", crate::fmt::money(cost)))
+    }
+
+    /// [r42-hkbugs] (B11) Why the treasury cannot pay for `what` at `cost`
+    /// and for buying out `taken`: the one refusal of every placement. None
+    /// when it can.
+    pub(in crate::world) fn cannot_pay(&self, what: &str, cost: f32, taken: &[BuildingId]) -> Option<String> {
+        let (has, buy_out) = (self.economy.treasury, self.buy_outs_cost(taken) as f32);
+        let what = crate::names::a(what);
+        if has < cost {
+            return Some(format!("the treasury has {has:.0}; {what} costs {cost:.0}"));
+        }
+        (has < cost + buy_out).then(|| format!("the treasury has {has:.0}; {what} costs {cost:.0} and buying out what stands there {buy_out:.0}"))
     }
 
     /// What `bid` would be worth rebuilt at `tier` and `floors`: its land

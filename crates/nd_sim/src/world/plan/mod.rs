@@ -27,6 +27,8 @@ pub struct ProjectCheck {
     /// [r1-roads] A planned road crossing a way at a height that is
     /// neither a junction nor clear of it (`World::crossing_refusal`).
     pub crossing_refusal: Option<String>,
+    /// The treasury cannot pay for what it buys out, in words.
+    pub cost_refusal: Option<String>,
     /// What implementing would say, word for word, if it refuses: the
     /// structures taken first, then the columns. `try_implement` refuses
     /// exactly when this is set, so a plan shown clear always implements.

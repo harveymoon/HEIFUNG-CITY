@@ -1345,7 +1345,11 @@ impl Traffic {
             // change (swapping in at the end of the lane, if need be) and
             // for a full exit to clear, and only goes another way after
             // `BUS_DETOUR_AFTER`, or round a crash.
-                        let mut full_exit = false;
+            let mut full_exit = false;
+            // [r42-hkbugs] (B16) Held in a ring of full lanes: waiting its
+            // turn clears nothing, so any way out will do, however long, and
+            // it goes on looking.
+            let mut ring = false;
             let mut stuck = false;
             let (avoid_lane, avoid_step) = if lane.is_beside(next) {
                 if !c.stuck_at(Rung::GiveUpLaneChange) {
@@ -1370,7 +1374,12 @@ impl Traffic {
                 match c.route.get(c.idx + 2) {
                     Some(&exit) if self.exit_blocked(&self.net.lanes[next as usize], exit, true, c) => {
                         full_exit = true;
-                        (Some(exit), None)
+                        ring = self.in_lane_ring(here);
+                        // [r42-hkbugs] Its destination is on the full road
+                        // itself: not by this turn, but around the block (to
+                        // go around the road was no way there at all, and
+                        // the car never moved).
+                        (Some(if c.route.last() == Some(&exit) { next } else { exit }), None)
                     }
                     // [r19-jams] Two hours at the head of its lane giving
                     // way, or behind a car in the junction that does not
@@ -1401,7 +1410,7 @@ impl Traffic {
             // that long is not clearing, and any way out of it beats it
             // (heads of queues on Harvey's day-81 save stood four to six
             // hours at a full exit before the half-day replan moved them).
-            if full_exit && !c.stuck_at(Rung::AnyWay) {
+            if full_exit && !ring && !c.stuck_at(Rung::AnyWay) {
                 let left = self.net.route_length(&c.route[c.idx..], s);
                 let cap = REROUTE_DETOUR_M.max(left * REROUTE_DETOUR_SHARE);
                 if found.as_ref().is_some_and(|r| self.net.route_length(&r.0, s) > left + cap) {
@@ -1418,7 +1427,8 @@ impl Traffic {
             self.note_replan(id, why, gave_up, found.as_ref().map(|r| &r.0[..]));
             let c = &mut self.cars[id];
             // Back off: a car that keeps standing tries again ever more rarely.
-            c.cooldown = (stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0 * 2f32.powi(c.replans as i32)).min(REROUTE_BACKOFF_MAX);
+            let most = if ring { stuck::rung_after(stuck::StuckRole::Vehicle, Rung::GoRound).0 } else { REROUTE_BACKOFF_MAX };
+            c.cooldown = (stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0 * 2f32.powi(c.replans as i32)).min(most);
             c.replans = c.replans.saturating_add(1).min(8);
             if let Some((route, _, _)) = found {
                 c.route = route;

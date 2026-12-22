@@ -472,6 +472,11 @@ impl ServiceKind {
         }
     }
 
+    /// [r42-hkbugs] Answers 911 calls: its crews stay to the end of the shift.
+    pub fn emergency(self) -> bool {
+        self.unit_kind().is_some() || self == ServiceKind::Dispatch
+    }
+
     pub fn build_cost(self, tier: Tier) -> f32 {
         let base = match self {
             ServiceKind::Police => 12_000.0,

@@ -69,7 +69,7 @@ pub(super) fn military(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if let Some(p) = opt_vec2(cmd, "place")? {
         if opt_bool(cmd, "check")?.unwrap_or(false) {
             return Ok(match w.plan_military_base(p) {
-                Ok(b) => json!({ "ok": true, "name": b.name, "footprint": points(&b.footprint()), "gate": v2(b.gate()), "cost": nd_sim::military::PLACE_COST }),
+                Ok(b) => json!({ "ok": true, "name": b.name, "footprint": points(&b.footprint()), "gate": v2(b.gate()), "cost": nd_sim::military::PLACE_COST, "takes": w.takes_line(&w.buy_outs_under(&b.footprint())) }),
                 Err(why) => json!({ "ok": false, "reason": why }),
             });
         }

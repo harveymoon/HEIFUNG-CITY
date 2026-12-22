@@ -420,30 +420,112 @@ fn walks_fall_off_past_a_kilometre_and_are_out_past_a_few_with_another_way() {
     assert!(walk(&w, &far).cost >= WALK_RULED_OUT);
     let ranked = w.mode_options(c, &far);
     assert_eq!(ranked.iter().min_by(|a, b| a.cost.total_cmp(&b.cost)).unwrap().mode, TripMode::Bike);
-    // A stroll in the park is not.
-    assert!(walk(&w, &at(WALK_FAR + 500.0, Purpose::Visit(LandUse::Park))).cost < WALK_RULED_OUT);
+    // A stroll in the park is not, [r42-hkbugs] up to that far.
+    assert!(walk(&w, &at(WALK_FAR + 500.0, Purpose::Visit(LandUse::Park))).cost >= WALK_RULED_OUT);
+    let (park, work) = (walk(&w, &at(WALK_FAR - 100.0, Purpose::Visit(LandUse::Park))), walk(&w, &at(WALK_FAR - 100.0, Purpose::Work)));
+    assert!(park.cost < work.cost * 0.9, "{} vs {}", park.cost, work.cost);
     // The bike falls off past 5 km.
     let (b4, b9) = (bike(&w, &at(4000.0, Purpose::Work)), bike(&w, &at(9000.0, Purpose::Work)));
     assert!(b9.cost / 9000.0 > b4.cost / 4000.0 * 1.1, "{} vs {}", b9.cost, b4.cost);
 }
 
+/// [r42-hkbugs] (B14) With no other way, nobody sets off on a walk of
+/// hours, for an outing, the park or work, except to go home; two days
+/// without a way to work and the job goes.
 #[test]
-fn with_no_other_way_an_outing_that_can_wait_is_given_up_and_a_walk_to_work_says_so() {
+fn with_no_other_way_nobody_walks_for_hours_except_home() {
     let (mut w, _shop, _lot, far) = town(true);
     let far = far.unwrap();
     let c = resident(&mut w);
     let home = w.citizens[c].home.unwrap();
     assert!(w.building_entrance(home).unwrap().distance(w.building_entrance(far).unwrap()) > WALK_FAR);
-    w.travel_to(c, Some(far), Purpose::Visit(LandUse::Commercial));
-    assert!(matches!(w.citizens[c].activity, Activity::AtHome), "stays home: {:?}", w.citizens[c].activity);
-    assert_eq!(w.vehicles.stats.stayed_no_way_today, 1);
-    assert!(w.citizens[c].thought.contains("Not today"), "{}", w.citizens[c].thought);
-    // Work cannot wait: walked, and the trip card says why.
-    w.citizens[c].next_decision_tick = u64::MAX;
+    for (k, purpose) in [Purpose::Visit(LandUse::Commercial), Purpose::Visit(LandUse::Park), Purpose::Shop(Resource::Groceries)].into_iter().enumerate() {
+        w.travel_to(c, Some(far), purpose);
+        assert!(matches!(w.citizens[c].activity, Activity::AtHome), "stays home: {:?}", w.citizens[c].activity);
+        assert_eq!(w.vehicles.stats.stayed_no_way_today, k as u32 + 1);
+        assert!(w.citizens[c].thought.contains("Not today"), "{}", w.citizens[c].thought);
+    }
+    // Work: not walked either; the second day running the job is given up.
+    if let Some(old) = w.citizens[c].work {
+        w.leave_job(c, old, None);
+    }
+    w.assign_job(c, far);
     w.travel_to(c, Some(far), Purpose::Work);
-    assert!(w.citizens[c].activity.is_traveling(), "walks: {:?}", w.citizens[c].activity);
+    w.travel_to(c, Some(far), Purpose::Work);
+    assert!(!w.citizens[c].activity.is_traveling() && w.citizens[c].work == Some(far), "one day: the job is kept");
+    w.clock.tick += 1440;
+    w.travel_to(c, Some(far), Purpose::Work);
+    assert_eq!(w.citizens[c].work, None, "two days running: given up");
+    assert!(!w.buildings[far].workers.contains(&c));
+    // Out there already, the way home is walked, and the trip card says why.
+    let out = w.building_entrance(far).unwrap();
+    let x = &mut w.citizens[c];
+    (x.pos, x.prev_pos, x.inside, x.activity, x.next_decision_tick) = (out, out, None, Activity::Idle, u64::MAX);
+    w.travel_to(c, Some(home), Purpose::Home);
+    assert!(w.citizens[c].activity.is_traveling(), "walks home: {:?}", w.citizens[c].activity);
     assert_eq!(w.vehicles.stats.walked_no_other_way_today, 1);
     let t = w.travel.trips(c).last().expect("logged");
     assert!(t.modes & crate::travel_log::MODE_NO_OTHER_WAY != 0);
     assert!(w.travel_lines(c, 1).iter().any(|l| l.contains("no car, no line")), "{:?}", w.travel_lines(c, 1));
+}
+
+/// [r42-hkbugs] (B14) A town with a job 3 km out, and someone out in the
+/// street by their home with no car, bike or line to it.
+fn out_of_reach() -> (World, CitizenId, BuildingId, BuildingId) {
+    let (mut w, _shop, _lot, far) = town(true);
+    let far = far.unwrap();
+    let c = resident(&mut w);
+    if let Some(old) = w.citizens[c].work {
+        w.leave_job(c, old, None);
+    }
+    w.assign_job(c, far);
+    let home = w.citizens[c].home.unwrap();
+    let at = w.building_entrance(home).unwrap();
+    assert!(w.on_foot(at, w.building_entrance(far).unwrap()) > WALK_FAR);
+    let x = &mut w.citizens[c];
+    (x.pos, x.prev_pos, x.inside, x.next_decision_tick, x.mode) = (at, at, None, u64::MAX, TravelMode::Walk);
+    (w, c, home, far)
+}
+
+/// [r42-hkbugs] (B14) Someone who walks to their car for the drive to work
+/// and finds it gone goes home. They still counted as walking to work, and
+/// a minute later they were in it, 3.7 km away.
+#[test]
+fn a_walk_to_a_missing_car_does_not_put_them_at_work() {
+    let (mut w, c, home, far) = out_of_reach();
+    let at = w.citizens[c].pos;
+    let x = &mut w.citizens[c];
+    x.to_car = Some(crate::citizens::ToCar { car: Default::default(), to: far, purpose: Purpose::Work });
+    x.activity = Activity::Traveling { to: Some(far), purpose: Purpose::Work, path: vec![at], idx: 0 };
+    let mut minds = IdleMind;
+    for k in 0..10 {
+        w.tick(&mut minds);
+        assert_ne!(w.citizens[c].inside, Some(far), "at work after {k} minutes");
+    }
+    assert_eq!(w.citizens[c].inside, Some(home), "{}, {}", w.citizens[c].activity.label(), w.citizens[c].thought);
+}
+
+/// [r42-hkbugs] (B14) Someone whose bus never comes, with only a walk of
+/// hours left, goes home. They stood at the stop with no ride booked, and
+/// were refused the walk again every 90 minutes, for up to ten hours.
+#[test]
+fn a_bus_that_never_comes_leaves_nobody_at_the_stop() {
+    let (mut w, c, home, far) = out_of_reach();
+    let at = w.citizens[c].pos;
+    let since = w.clock.tick;
+    let x = &mut w.citizens[c];
+    x.activity = Activity::Waiting { at };
+    x.transit = Some(crate::transit::TransitTrip { leg: crate::transit::TransitLeg::Bus { route: Default::default(), board: 0, alight: 0 }, target: far, purpose: Purpose::Visit(LandUse::Commercial), since, bike: false });
+    let mut minds = IdleMind;
+    let mut gave_up = None;
+    for k in 0..crate::transit::WAIT_GIVE_UP + 60 {
+        w.tick(&mut minds);
+        let x = &w.citizens[c];
+        if x.transit.is_none() {
+            gave_up.get_or_insert(k);
+            assert!(!matches!(x.activity, Activity::Waiting { .. }), "waiting for nothing: {}", x.thought);
+        }
+    }
+    assert!(gave_up.is_some(), "the wait has an end");
+    assert_eq!(w.citizens[c].inside, Some(home), "{}, {}", w.citizens[c].activity.label(), w.citizens[c].thought);
 }

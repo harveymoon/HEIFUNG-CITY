@@ -72,8 +72,8 @@ impl World {
     pub fn place_rail_facility(&mut self, kind: RailFacility, p: Vec2) -> Result<BuildingId, String> {
         let (facility, rail_fused, road_fused) = Facility::plan(kind, p, &self.roads);
         let cost = kind.cost();
-        if self.economy.treasury < cost {
-            return Err(format!("the treasury has {:.0}; {} costs {:.0}", self.economy.treasury, crate::names::a(kind.label()), cost));
+        if let Some(why) = self.cannot_pay(kind.label(), cost, &self.buy_outs_under(&facility.footprint())) {
+            return Err(why);
         }
         if let Some(why) = self.rail_piece_problem(&facility) {
             return Err(why);
@@ -104,7 +104,7 @@ impl World {
         // [r19-qa2] Why the stubs' works were refused, if they were: that
         // is the reason given (was "the facility lost its lot").
         let refused = if self.project.is_some() {
-            self.try_implement().err()
+            self.implement_own().err()
         } else {
             self.rebuild_from_master();
             None
@@ -229,7 +229,7 @@ impl World {
         // zoned lot's street: there is a city at the other end of it.
         let trunk_ends: Vec<NodeId> = self.roads.rail_leaf_nodes().into_iter().filter(|&n| self.on_trunk(self.roads.node(n).pos)).collect();
         // [dock-access] Or reaches off the map (the highway, a road out).
-        let (city_walk, city) = self.network_components();
+        let (city_walk, city) = (self.city_walks(|_| true), self.drive_networks());
         // [QA11] (r19-fix5) And the network the builders and lorries use
         // (`supply_networks`, from the city's ways in): a street pocket cut
         // off from the city's roads holds zoned lots too, but no truck gets
@@ -239,7 +239,7 @@ impl World {
         // a city with no way in by road.
         let leaves = self.city_leaves();
         let supply: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.drive_component(n)).collect();
-        let supply_walk: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.road_component(n)).collect();
+        let supply_walk = self.city_walks(|l| self.drive_component(l.access_node).is_some_and(|c| supply.contains(&c)));
         let ids: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.rail.is_some()).map(|(id, _)| id).collect();
         for id in ids {
             // The track beside the facility may have been split, re-laid or
@@ -268,7 +268,7 @@ impl World {
             let ferried = supply.is_empty() || self.island_supplied(id);
             let road_ok = node.and_then(|n| self.drive_component(n)).is_some_and(|c| city.contains(&c) && (ferried || supply.contains(&c)));
             // [sweep-sim] On foot: a path to the street stub will do for passengers.
-            let walk_ok = node.and_then(|n| self.road_component(n)).is_some_and(|c| city_walk.contains(&c) && (ferried || supply_walk.contains(&c)));
+            let walk_ok = self.walks_to_city(self.buildings[id].lot, if ferried { &city_walk } else { &supply_walk });
             if let Some(mut fresh) = fresh {
                 fresh.rail_connected = rail_ok;
                 fresh.road_connected = road_ok;
@@ -383,7 +383,9 @@ impl World {
         if stations.len() < 2 {
             return None;
         }
-        let near = |p: Vec2| stations.iter().map(|(id, q, r)| (*id, *q, q.distance(p), *r)).filter(|(_, _, d, r)| *d <= *r).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, q, d, _)| (id, q, d));
+        // [r42-hkbugs] Further to one for a trip too long to walk.
+        let far = self.station_reach_for(from, to);
+        let near = |p: Vec2| stations.iter().map(|(id, q, r)| (*id, *q, q.distance(p), r.max(far))).filter(|(_, _, d, r)| *d <= *r).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, q, d, _)| (id, q, d));
         let (a, pa, da) = near(from)?;
         let (b, _, db) = near(to)?;
         if a == b || da + db + 200.0 > from.distance(to) {

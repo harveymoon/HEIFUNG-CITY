@@ -78,10 +78,12 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                 let lot = sim.world.lots.iter().find(|(_, l)| point_in_polygon(p, &l.polygon)).map(|(id, _)| id);
                 match lot {
                     Some(lot) => {
+                        let had = sim.world.economy.treasury;
                         tools.status = match sim.world.build_depot(lot) {
                             Ok(id) => {
                                 *selection = Selection::Building(id);
-                                "Bus depot built. Buses leave it in the morning.".into()
+                                // [r42-hkbugs] For what was paid, buy-out and all.
+                                super::buildings::placed_note(&sim.world, nd_sim::Placeable::BusDepot, id, had - sim.world.economy.treasury)
                             }
                             Err(e) => format!("Cannot build: {e}."),
                         };

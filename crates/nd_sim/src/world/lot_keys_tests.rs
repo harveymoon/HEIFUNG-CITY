@@ -88,6 +88,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("walk/mod.rs WalkGraph.closed", Rebuilt, "the walk graph"),
     ("walk/mod.rs WalkNode.lot", Rebuilt, "the walk graph"),
     ("walk/mod.rs WalkNode.near", Rebuilt, "the walk graph"),
+    ("walk/route.rs RouteIndex.lot_node", Rebuilt, "the walk graph's packed index"),
     ("world/cable.rs CityLand.lots", Transient, "a station site search"),
     ("world/cable.rs CityLand.own", Transient, "a station site search"),
     ("world/cable.rs StationSite.lot", Transient, "a station site search"),

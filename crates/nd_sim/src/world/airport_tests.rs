@@ -330,6 +330,30 @@ fn an_airport_site_takes_no_flights_until_open() {
     assert!(flew, "planes come once it opens");
 }
 
+/// [r42-hkbugs] (B11) An airport placed with `clear` buys out what rises
+/// through its approach too: the check lists it, the treasury is held to it
+/// and it is charged, to the dollar.
+#[test]
+fn clearing_the_approach_is_in_the_price_shown() {
+    let mut w = town(3);
+    let tower = building_near(&mut w, 100.0, LandUse::Residential);
+    w.buildings[tower].floors = 14;
+    let (size, p) = (AirportSize::Airfield, Vec2::new(0.0, 900.0));
+    let a = w.plan_airport_with(size, p, Some(90.0), true).expect("cleared");
+    let takes = w.airport_buy_outs(&a, true);
+    assert!(takes.contains(&tower) && !w.airport_buy_outs(&a, false).contains(&tower), "{takes:?}");
+    let shown = w.buy_outs_cost(&takes);
+    assert!(shown >= w.buy_out_price(tower) && shown > 1_000.0, "{shown}");
+    let cost = size.cost() + a.earthwork_cost;
+    w.economy.treasury = cost + shown as f32 - 100.0;
+    assert!(w.plan_airport_with(size, p, Some(90.0), true).is_err_and(|e| e.contains("buying out")));
+    assert!(w.place_airport_with(size, p, Some(90.0), true).is_err());
+    w.economy.treasury = cost + shown as f32 + 100.0;
+    w.place_airport_with(size, p, Some(90.0), true).unwrap();
+    assert!((w.economy.treasury - 100.0).abs() < 2.0, "shown {shown} and {cost}; left with {}", w.economy.treasury);
+    assert!(w.buildings[tower].demolition.is_some());
+}
+
 /// [r25-flags] (PT30-6, Harvey: "0% built, how can I check its progress? is
 /// it stalled?") The materials for an airport going up are its site's:
 /// they used to be booked as exports for the holds (`airport_receive`), so

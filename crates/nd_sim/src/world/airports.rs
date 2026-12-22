@@ -117,15 +117,11 @@ impl World {
             }
         }
         match best {
-            Some((_, a)) if self.economy.treasury < size.cost() + a.earthwork_cost => Err(format!(
-                "the treasury has {:.0}; {} costs {:.0} here ({:.0} and {:.0} of earthworks)",
-                self.economy.treasury,
-                crate::names::a(size.label()),
-                size.cost() + a.earthwork_cost,
-                size.cost(),
-                a.earthwork_cost
-            )),
-            Some((_, a)) => Ok(a),
+            // [r42-hkbugs] (B11) With what it buys out, as it is charged.
+            Some((_, a)) => match self.cannot_pay(size.label(), size.cost() + a.earthwork_cost, &self.airport_buy_outs(&a, clear)) {
+                Some(why) => Err(format!("{why} ({:.0} of it earthworks)", a.earthwork_cost)),
+                None => Ok(a),
+            },
             None => Err(why.map(|w| w.2).unwrap_or_else(|| "no room for it here".into())),
         }
     }
@@ -289,6 +285,18 @@ impl World {
         (tall, why)
     }
 
+    /// [r42-hkbugs] The buildings airport `a` takes, with their lots: those
+    /// on its site and, with `clear`, those rising through its approaches.
+    /// The one list the check, the price and the take-over go by.
+    pub(in crate::world) fn airport_takes(&self, a: &Airport, clear: bool) -> Vec<(BuildingId, LotId)> {
+        let mut out = self.buildings_under(&a.footprint());
+        if clear {
+            let (tall, _) = self.approach_obstacles(a, a.level, &out);
+            out.extend(tall);
+        }
+        out
+    }
+
     /// Whoever was left standing on the new field (people whose homes were
     /// bought out, their parked cars, a camp) moves off it to the nearest
     /// edge: nothing stands about on the runways.
@@ -415,13 +423,11 @@ impl World {
     /// the site go first (`plan_airport_with`).
     pub fn place_airport_with(&mut self, size: AirportSize, p: Vec2, heading_deg: Option<f32>, clear: bool) -> Result<BuildingId, String> {
         let mut a = self.plan_airport_with(size, p, heading_deg, clear)?;
-        for (_, lot) in self.buildings_under(&a.footprint()) {
-            self.take_over_lot(lot, size.label())?;
-        }
-        if clear {
-            let under = self.buildings_under(&a.footprint());
-            let (tall, _) = self.approach_obstacles(&a, a.level, &under);
-            for (_, lot) in tall {
+        let on_site = self.buildings_under(&a.footprint());
+        for (b, lot) in self.airport_takes(&a, clear) {
+            if on_site.iter().any(|x| x.0 == b) {
+                self.take_over_lot(lot, size.label())?;
+            } else {
                 self.take_over_lot(lot, &format!("clear the approach to {}", crate::names::a(size.label())))?;
             }
         }
@@ -525,7 +531,7 @@ impl World {
             self.close_airport(id);
             self.airports.airports.remove(id);
         }
-        let (_, drive) = self.network_components();
+        let drive = self.drive_networks();
         let ids: Vec<AirportId> = self.airports.airports.keys().collect();
         for id in ids {
             let node = self.airports.airports[id].lot.and_then(|l| self.lots.get(l)).map(|l| l.access_node);

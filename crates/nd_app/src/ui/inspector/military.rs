@@ -30,10 +30,12 @@ pub(super) fn military_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim:
     hint(ui, "You do not run what goes on inside; you can only step it up.");
     match (r.upgrade_cost, r.next_step) {
         (Some(cost), Some(next)) => {
-            let ok = r.upgrade_problem.is_none() && w.economy.treasury >= cost;
-            let resp = ui.add_enabled(ok, egui::Button::new(format!("Upgrade to {next} (${cost:.0})"))).on_hover_text("Its ground grows back and sideways from the gate (what grew there is bought out); more jobs, a bigger fee, more vehicles and Chinooks, and more noise.");
+            let resp = ui.add_enabled(r.upgrade_problem.is_none(), egui::Button::new(format!("Upgrade to {next} (${cost:.0})"))).on_hover_text("Its ground grows back and sideways from the gate (what grew there is bought out); more jobs, a bigger fee, more vehicles and Chinooks, and more noise.");
             if resp.clicked() {
                 ui.ctx().data_mut(|d| d.insert_temp(upgrade_key(generation, id), true));
+            }
+            if let Some(takes) = &r.upgrade_takes {
+                hint(ui, &format!("It {takes}."));
             }
             if let Some(why) = &r.upgrade_problem {
                 ui.label(egui::RichText::new(format!("Cannot grow: {why}.")).small().color(WARN));

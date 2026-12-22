@@ -83,6 +83,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 29, name: "main line doubled in place", stage: Stage::Settled, run: World::migrate_double_track },
     // [r42-density] (easy to renumber: nothing else names the number)
     Migration { version: 30, name: "posts from floor area", stage: Stage::Settled, run: World::migrate_posts },
+    // [r42-hkbugs]
+    Migration { version: 31, name: "shops with an office's name", stage: Stage::Data, run: World::migrate_business_names },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -213,6 +215,8 @@ impl World {
     fn migrate_legacy_ways_keyed(&mut self) {}
 
     /// [pt-visual] Generic names that do not fit the business (F38).
+    /// [r42-hkbugs] Run again (row 31) for the shops carrying the name of
+    /// the office they were (B7).
     fn migrate_business_names(&mut self) {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for id in ids {

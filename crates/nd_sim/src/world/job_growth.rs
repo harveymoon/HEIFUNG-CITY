@@ -423,7 +423,8 @@ impl World {
                 continue;
             }
             let (Some(h), Some(w)) = (self.job_spot(home), self.job_spot(work)) else { continue };
-            let d = h.distance(w);
+            // [r42-hkbugs] As far as it is on foot (`World::on_foot`).
+            let d = self.on_foot(h, w);
             if d < SWITCH_MIN_M {
                 continue;
             }

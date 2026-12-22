@@ -576,11 +576,11 @@ impl World {
             }
         }
         // A surplus serves everyone (the rest went to the batteries and the
-        // export line); a shortfall shares what came in. The thousandth of a
-        // megawatt keeps rounding from browning out the last building.
+        // export line); a shortfall shares what came in.
         let delivered = supply + d.discharge_mw + imported - d.grid_charge_mw;
+        let served = if demand > 0.0 { (delivered / demand).min(1.0) } else { 1.0 };
         let order = self.power_order(hour, temp);
-        let shares = share_out(&order, delivered.min(demand + 1e-3));
+        let shares = share_out(&order, served);
         let mut unpowered = 0;
         for ((id, _), powered) in order.into_iter().zip(shares) {
             let b = &mut self.buildings[id];
@@ -600,7 +600,7 @@ impl World {
         p.supply_mw = supply;
         p.demand_mw = demand;
         p.imported_mw = imported;
-        p.served = if demand > 0.0 { (delivered / demand).min(1.0) } else { 1.0 };
+        p.served = served;
         p.plants = plants;
         p.unpowered_buildings = unpowered;
         if !hourly {
@@ -845,17 +845,25 @@ mod tests {
     }
 }
 
-/// [r37-people] (audit #70) Who gets what in a shortfall: `delivered` MW
-/// down `order` (`World::power_order`, the first kept longest), each
-/// building its whole need while it lasts, the one at the edge the rest,
-/// everyone after it nothing. The share (0..1) of each, in order. The one
-/// share-out: the grid's every tick and the Power map's replay of the
-/// worst hour (`world/power_map.rs`).
-pub fn share_out(order: &[(BuildingId, f32)], delivered: f32) -> Vec<f32> {
-    let mut remaining = delivered;
+/// [r37-people] (audit #70) Who gets what in a shortfall: the `served` share
+/// (0..1) of what `order` needs together (`World::power_order`, the first
+/// kept longest), each building its whole need while it lasts, the one at
+/// the edge the rest, everyone after it nothing. The share (0..1) of each,
+/// in order. The one share-out: the grid's every tick and the Power map's
+/// replay of the worst hour (`world/power_map.rs`).
+///
+/// [r42-hkbugs] (B17) With everything served everyone has full power,
+/// whatever 2,363 needs added up in f32 come to: the last in line (a park
+/// drawing 0.02 MW) got what the rounding of 1,010 MW left, 41%.
+pub fn share_out(order: &[(BuildingId, f32)], served: f32) -> Vec<f32> {
+    if served >= 1.0 {
+        return vec![1.0; order.len()];
+    }
+    let mut remaining = served.max(0.0) as f64 * order.iter().map(|&(_, need)| need.max(0.0) as f64).sum::<f64>();
     order
         .iter()
         .map(|&(_, need)| {
+            let need = need as f64;
             if need <= 0.0 {
                 1.0
             } else if remaining >= need {
@@ -864,8 +872,36 @@ pub fn share_out(order: &[(BuildingId, f32)], delivered: f32) -> Vec<f32> {
             } else {
                 let p = remaining / need;
                 remaining = 0.0;
-                p
+                p as f32
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod share_out_tests {
+    use super::*;
+
+    /// [r42-hkbugs] (B17) A big city's rounding browns nobody out while the
+    /// grid serves everything, and a shortfall still cuts the last in line.
+    #[test]
+    fn a_full_grid_leaves_nobody_short_and_a_shortfall_cuts_the_last_in_line() {
+        let order: Vec<(BuildingId, f32)> = (0..2363).map(|i| (BuildingId::default(), if i < 1100 { 0.7 } else if i < 2362 { 0.16 } else { 0.02 })).collect();
+        // Added up and taken off again in f32, as it was done, these needs
+        // leave the park at the end nothing.
+        let demand: f32 = order.iter().map(|o| o.1).sum();
+        let left = order[..2362].iter().fold(demand + 1e-3, |left, o| left - o.1);
+        assert!(left <= 0.0, "{left} of {demand} MW");
+        // All of it delivered, and all but what rounding takes off.
+        for delivered in [demand, demand.next_down()] {
+            let shares = share_out(&order, delivered / demand);
+            assert!(shares.iter().all(|s| *s >= crate::world::power_map::FULL_SHARE), "the park gets {:?} of its need", shares.last());
+        }
+        let short = share_out(&order, 0.9);
+        assert!(short[0] == 1.0 && *short.last().unwrap() == 0.0);
+        let got: f64 = short.iter().zip(&order).map(|(s, o)| *s as f64 * o.1 as f64).sum();
+        let need: f64 = order.iter().map(|o| o.1 as f64).sum();
+        assert!((got / need - 0.9).abs() < 1e-6, "a tenth short: {}", got / need);
+        assert_eq!(short.iter().filter(|s| **s > 0.0 && **s < 1.0).count(), 1, "one building at the edge");
+    }
 }

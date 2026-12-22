@@ -256,6 +256,8 @@ mod r4_rail_tests;
 #[cfg(test)]
 mod r41_rail_tests;
 #[cfg(test)]
+mod hk_bugs_tests;
+#[cfg(test)]
 mod walk_crossings_tests;
 #[cfg(test)]
 mod bridge_riders_tests;

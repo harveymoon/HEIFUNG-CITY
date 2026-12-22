@@ -14,6 +14,8 @@ fn road(points: Vec<Vec2>, lanes: u8) -> Gesture {
 /// (north: y > 0, south: y < 0), and a second built street at y = 300.
 fn built_street() -> (World, GestureId) {
     let mut w = World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    // [r42-hkbugs] Enough to buy out what the works take.
+    w.economy.treasury = 10_000_000.0;
     let main = w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(-400.0, 300.0), Vec2::new(400.0, 300.0)], 1, 1);
     w.add_zone(rect(-300.0, 8.0, 600.0, 50.0), LandUse::Residential);

@@ -365,8 +365,10 @@ impl World {
         }
         // [carlife] Parked cars on streets that changed find a kerb again.
         crate::prof!("rb.kerbs", self.refresh_kerbs());
-        crate::prof!("rb.links", { self.refresh_rail_links(); self.refresh_port_links(); self.refresh_airport_links() });
         crate::prof!("rb.walk", self.finish_walk_graph(walk));
+        // [r42-hkbugs] After the walk graph: whether people can walk to a
+        // dock or a station is read off it (`city_walks`).
+        crate::prof!("rb.links", { self.refresh_rail_links(); self.refresh_port_links(); self.refresh_airport_links() });
         // [r4-flags-sim] Footbridges and buttons follow a crosswalk that
         // moved with its junction (Harvey moved a junction a little and
         // "all the footbridges I made are now gone", flag day 8).

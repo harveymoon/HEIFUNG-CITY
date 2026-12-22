@@ -214,7 +214,22 @@ impl World {
         if self.subway.lines.is_empty() {
             return None;
         }
-        self.subway.plan_trip(from, to, self.config.traffic_seconds_per_tick, self.config.walk_speed, |s| self.metro_entrance(s), |_, _, _, _| true)
+        let far = self.station_reach_for(from, to);
+        self.subway.plan_trip(from, to, self.config.traffic_seconds_per_tick, self.config.walk_speed, |s| self.metro_entrance(s).map(|(p, r)| (p, r.max(far))), |_, _, _, _| true)
+    }
+
+    /// [r42-hkbugs] (B14) How far people walk to a station for a trip too
+    /// long to make on foot (`WALK_FAR`): a third of it, a kilometer at
+    /// most (0: the station's own reach). Homes 400 m from the metro had no
+    /// way over Hong Kong's harbor but four kilometers through the road
+    /// tunnel.
+    pub(super) fn station_reach_for(&self, from: Vec2, to: Vec2) -> f32 {
+        let way = self.on_foot(from, to);
+        if way > trips::travel::WALK_FAR {
+            (way / 3.0).min(trips::travel::WALK_EASY)
+        } else {
+            0.0
+        }
     }
 
     /// [r4-timetable] The best metro ride for a trip setting off now: only
@@ -222,16 +237,22 @@ impl World {
     /// rider has walked to the platform. (Some 300 a night chose the
     /// metro at 23:xx and reached the platform after the last train.)
     pub(super) fn plan_subway_trip_now(&self, from: Vec2, to: Vec2) -> Option<MetroPlan> {
+        self.plan_subway_trip_at(from, to, self.clock.tick)
+    }
+
+    /// `plan_subway_trip_now` for a trip setting off at tick `now`.
+    pub(super) fn plan_subway_trip_at(&self, from: Vec2, to: Vec2, now: u64) -> Option<MetroPlan> {
         if self.subway.lines.is_empty() {
             return None;
         }
-        let now = self.clock.tick;
+        let far = self.station_reach_for(from, to);
         let (walk, secs) = (self.config.walk_speed.max(0.1), self.config.traffic_seconds_per_tick);
         let at = |d: f32| now + (d * 1.5 / walk).ceil() as u64 + METRO_STAIRS;
-        let one = self.subway.plan_trip(from, to, secs, self.config.walk_speed, |s| self.metro_entrance(s), |l, i, j, d| l.still_calls(now, at(d), i, j, secs));
+        let gate = |s| self.metro_entrance(s).map(|(p, r)| (p, r.max(far)));
+        let one = self.subway.plan_trip(from, to, secs, self.config.walk_speed, gate, |l, i, j, d| l.still_calls(now, at(d), i, j, secs));
         // [r42-transit] Or with a change of line, where that is quicker (the
         // second fare weighed with the rest by the traveller).
-        let two = self.subway.plan_transfer(from, to, secs, self.config.walk_speed, |s| self.metro_entrance(s), |l, i, j, d| l.still_calls(now, at(d), i, j, secs).then(|| l.headway_at((at(d) % 1440) as u32).unwrap_or(l.headway) as f32 * 0.5));
+        let two = self.subway.plan_transfer(from, to, secs, self.config.walk_speed, gate, |l, i, j, d| l.still_calls(now, at(d), i, j, secs).then(|| l.headway_at((at(d) % 1440) as u32).unwrap_or(l.headway) as f32 * 0.5));
         let minutes = |p: &MetroPlan| (from.distance(p.entrance) + p.exit.distance(to)) * 1.25 / walk + p.minutes_riding;
         match (one, two) {
             (Some(a), Some(b)) => Some(if minutes(&b) < minutes(&a) { b } else { a }),

@@ -60,14 +60,15 @@ pub fn report(w: &World) -> Value {
     })
 }
 
-/// A preview's figures (and the supports, when asked).
-pub fn preview_json(p: &CablePreview, supports: bool) -> Value {
+/// A preview's figures (and the supports, when asked). [r42-hkbugs] What
+/// its stations buy out under the names the `place` check uses.
+pub fn preview_json(w: &World, p: &CablePreview, supports: bool) -> Value {
     let mut v = json!({
         "kind": p.kind.key(), "stations": p.stations, "new_stations": p.new_stations,
         "length_m": round(p.length_m), "pylons": p.pylons, "tallest_pylon_m": round(p.tallest_pylon_m),
         "highest_over_ground_m": round(p.max_above_ground_m), "over_water": round(p.over_water),
         "ride_min": round(p.ride_min), "cabins": p.cabins, "interval_min": round(p.interval_min), "capacity_per_hour_each_way": round(p.capacity_per_hour),
-        "build_cost": round(p.build_cost), "upkeep_per_day": round(p.upkeep_per_day), "scenic": round(p.scenic),
+        "build_cost": round(p.build_cost), "takes": w.takes_line(&p.buys_out), "buys_out": p.buys_out.iter().map(|b| key_str(*b)).collect::<Vec<_>>(), "buy_out": p.buy_out.round(), "total_cost": p.total_cost().round(), "upkeep_per_day": round(p.upkeep_per_day), "scenic": round(p.scenic),
         "ok": p.refusal.is_none(), "refusal": p.refusal,
     });
     if supports {
@@ -153,7 +154,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             let kind = kind_arg(cmd)?;
             let stops = stops_arg(w, cmd)?;
             let p = w.cable_line_preview(kind, &stops);
-            Ok(json!({ "preview": preview_json(&p, true), "treasury": round(w.economy.treasury) }))
+            Ok(json!({ "preview": preview_json(w, &p, true), "treasury": round(w.economy.treasury) }))
         }
         "build" | "line" | "add_line" => {
             let kind = kind_arg(cmd)?;

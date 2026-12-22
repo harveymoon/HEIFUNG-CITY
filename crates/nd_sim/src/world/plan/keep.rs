@@ -26,7 +26,10 @@ pub struct ImpactRow {
     pub residents: u32,
     /// People working there.
     pub workers: u32,
-    /// What it is worth (`World::sale_price`): the buy-out.
+    /// [r42-hkbugs] Households living there.
+    pub households: u32,
+    /// What buying it out costs the treasury (`World::buy_out_price`), as
+    /// implementing charges it; 0 for one that stays.
     pub value: f64,
     /// Why it would go, or what it is rezoned to.
     pub why: String,
@@ -51,15 +54,17 @@ impl PlanImpact {
         rows.iter().fold((0, 0, 0, 0.0), |t, r| (t.0 + r.homes, t.1 + r.jobs, t.2 + r.residents, t.3 + r.value))
     }
 
-    /// "3 buildings would be demolished: 12 homes, 8 jobs, 31 people
-    /// displaced, buy-out $1.2M" (None when nothing would).
+    /// "3 buildings would be demolished: 12 homes, 8 jobs, 12 households
+    /// (31 people) must move, buy-out $84.0K" (None when nothing would).
     pub fn lost_line(&self) -> Option<String> {
         if self.lost.is_empty() {
             return None;
         }
         let (homes, jobs, people, value) = Self::totals(&self.lost);
         let n = self.lost.len();
-        Some(format!("{n} building{} would be demolished: {homes} homes, {jobs} jobs, {people} people displaced, buy-out {}", if n == 1 { "" } else { "s" }, money(value)))
+        let households: u32 = self.lost.iter().map(|r| r.households).sum();
+        let moves = if people == 0 { "0 people displaced".to_string() } else { crate::world::estate::must_move(households as usize, people as usize) };
+        Some(format!("{n} building{} would be demolished: {homes} homes, {jobs} jobs, {moves}, buy-out {}", if n == 1 { "" } else { "s" }, money(value)))
     }
 
     /// [r25-roadfix] (A5) "3 of them stand 40 m or more from the roads you
@@ -102,7 +107,8 @@ impl World {
             jobs: jobs as u32,
             residents: b.residents.len() as u32,
             workers: b.workers.len() as u32,
-            value: self.sale_price(bid),
+            households: b.households.len() as u32,
+            value: self.buy_out_price(bid),
             why,
         })
     }
@@ -119,7 +125,7 @@ impl World {
         };
         let mut lost: Vec<ImpactRow> = check.lost.iter().filter_map(|b| self.impact_row(*b, why(b))).collect();
         lost.sort_by(|a, b| b.residents.cmp(&a.residents).then(b.jobs.cmp(&a.jobs)).then(a.building.cmp(&b.building)));
-        let mut staying: Vec<ImpactRow> = check.rezoned.iter().filter_map(|(b, to)| self.impact_row(*b, format!("rezoned {}", to.label()))).collect();
+        let mut staying: Vec<ImpactRow> = check.rezoned.iter().filter_map(|(b, to)| self.impact_row(*b, format!("rezoned {}", to.label()))).map(|r| ImpactRow { value: 0.0, ..r }).collect();
         staying.sort_by(|a, b| b.residents.cmp(&a.residents).then(b.jobs.cmp(&a.jobs)).then(a.building.cmp(&b.building)));
         let farthest = check.far_lost.iter().max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|(b, d)| self.buildings.get(*b).map(|x| (x.name.clone(), *d)));
         PlanImpact { lost, staying, far: check.far_lost.len(), farthest }

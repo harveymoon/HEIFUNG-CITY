@@ -20,9 +20,16 @@ impl World {
         if Self::is_civic_structure(b) {
             return Err(format!("{} stands there; bulldoze it first", b.name));
         }
+        // [r42-hkbugs] The city's already (`join_site_lots`).
+        if b.demolition.as_ref().is_some_and(|d| d.clear_lot && d.reason == crate::buildings::DemolitionReason::CityTakeover) {
+            return Ok(());
+        }
         let memory = format!("The city bought out {} to build {}. Had to move on.", b.name, crate::names::a(for_what));
+        let owed = self.buy_outs_owed(&[bid]);
         // [relocate] The business looks for a new place.
         self.pack_business(bid, &format!("the city's new {for_what}"));
+        // [r42-hkbugs] (B11) Paid for, as the placement check said.
+        self.pay_buy_outs(owed);
         self.buy_out(bid, lot_id, None, &memory);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::CityTakeover);
         Ok(())
