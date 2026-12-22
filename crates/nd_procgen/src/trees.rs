@@ -753,26 +753,30 @@ fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCel
     g.lod(Lod::Base, |g| {
         let from = g.part(Leaves).positions.len();
         leafy_core(g, rings, col, cell, crown, light);
-        // [r42-look] Broken up as leaves are: every corner its own shade and
-        // its normal knocked off the ellipsoid's, or a far crown is a smooth
-        // green balloon. (Less on a flat crown, a banyan's: knocked as far, a
-        // normal there turned against its face.)
-        let far = 0.55 * (crown.2 / crown.1.max(0.01)).min(1.0);
-        let m = g.part(Leaves);
-        for i in from..m.positions.len() {
-            let q = m.positions[i].map(|x| (x * 16.0).round() as i64 as u64);
-            let s = crate::hash::hash2(q[0] ^ q[1] << 24, q[2]);
-            let k = 0.74 + 0.52 * h01(s, 1);
-            for c in &mut m.colors[i][..3] {
-                *c *= k;
-            }
-            let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * far;
-            m.normals[i] = (Vec3::from(m.normals[i]) + knock).normalize_or(Vec3::Y).to_array();
-        }
+        ragged(g.part(Leaves), from, crown);
         for uv in &mut g.part(Leaves).uvs[from..] {
             uv[0] += SHELL_U;
         }
     });
+}
+
+/// [r42-look] A crown drawn as one solid shell (a far crown, a far tile's
+/// tree: `m`'s vertices from `from` on) broken up as leaves are: every corner
+/// its own shade and its normal knocked off the ellipsoid's, or it is a smooth
+/// green balloon. (Less on a flat crown, a banyan's: knocked as far, a normal
+/// there turned against its face.)
+fn ragged(m: &mut MeshData, from: usize, crown: (Vec3, f32, f32)) {
+    let far = 0.55 * (crown.2 / crown.1.max(0.01)).min(1.0);
+    for i in from..m.positions.len() {
+        let q = m.positions[i].map(|x| (x * 16.0).round() as i64 as u64);
+        let s = crate::hash::hash2(q[0] ^ q[1] << 24, q[2]);
+        let k = 0.72 + 0.56 * h01(s, 1);
+        for c in &mut m.colors[i][..3] {
+            *c *= k;
+        }
+        let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * far;
+        m.normals[i] = (Vec3::from(m.normals[i]) + knock).normalize_or(Vec3::Y).to_array();
+    }
 }
 
 /// [r36-trees] A clipped crown (the dome and capsule looks' ball, a
@@ -1564,7 +1568,9 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
             let (rings, shell) = lobe_rings(&lb, SHELL_K, y, 5, &SHELL_RINGS);
             let crown = (Vec3::new(p.x, y + cy, p.y), rx, ry);
             let light = |q: Vec3| canopy_light(crown, q);
+            let from = g.part(Leaves).positions.len();
             leafy_core(g, &rings, mul(leaf, FAR_SHADE * 0.88), LeafCell::of(k), shell, &light);
+            ragged(g.part(Leaves), from, shell);
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
             spindle(g.part(Foliage), p, trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(lo));

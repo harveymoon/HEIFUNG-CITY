@@ -719,18 +719,30 @@ mod tests {
         again.refresh(&w, &rules);
         for id in w.buildings.keys() {
             assert_eq!(book.style(id), again.style(id));
+            assert_eq!(book.coat(id), again.coat(id));
+        }
+        // [r42-look] Every one with a menu has its own coat, unlike the
+        // nearest one's of its style.
+        let painted: Vec<(Vec2, Style, Coat)> = w.buildings.iter().filter_map(|(id, b)| Some((w.lots[b.lot].center, book.style(id)?, book.coat(id)?))).collect();
+        assert!(painted.len() > 10, "{} painted", painted.len());
+        for (i, a) in painted.iter().enumerate() {
+            let next = painted.iter().enumerate().filter(|(j, b)| *j != i && b.1 == a.1).min_by(|x, y| x.1 .0.distance(a.0).total_cmp(&y.1 .0.distance(a.0)));
+            if let Some((_, b)) = next.filter(|(_, b)| b.0.distance(a.0) < 40.0) {
+                assert!(coat::difference(a.2.color, b.2.color) > coat::LOOKS_SAME * 0.6 || coat::difference(a.2.glass, b.2.glass) > 6.0, "{:?} at {} and {} look alike", a.1, a.0, b.0);
+            }
         }
         // A newer neighbour does not restyle the old ones.
-        let before: Vec<(BuildingId, Option<Style>)> = w.buildings.keys().map(|id| (id, book.style(id))).collect();
+        let before: Vec<(BuildingId, Option<Style>, Option<Coat>)> = w.buildings.keys().map(|id| (id, book.style(id), book.coat(id))).collect();
         w.add_zone(vec![Vec2::new(-115.0, -115.0), Vec2::new(-5.0, -115.0), Vec2::new(-5.0, -5.0), Vec2::new(-115.0, -5.0)], LandUse::Entertainment);
         let fresh: Vec<_> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none()).map(|(id, _)| id).collect();
         for id in fresh {
             w.build_on(id);
         }
         book.refresh(&w, &rules);
-        for (id, style) in before {
+        for (id, style, coat) in before {
             if w.buildings.contains_key(id) {
                 assert_eq!(book.style(id), style, "an older building changed style");
+                assert_eq!(book.coat(id), coat, "an older building was repainted");
             }
         }
         assert_eq!(book.len(), w.buildings.len());
