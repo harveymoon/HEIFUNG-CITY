@@ -204,7 +204,7 @@ cells; everyone is within 300 m of an open food shop in every row, on main too):
 | demo town 3, 14 days: main | 3,072 | 2,243 (948) | 1,703 (0) | 15.8% | 74.5 | 11 / 4.2 / 0 | 231, 116 | 51 of 196 | 231,517 |
 | demo town 3, 14 days: now | 3,954 | 2,211 (545) | 2,261 (0) | 5.3% | 34.6 | 11 / 4.1 / 0 | 282, 175 | 84 of 195 | 318,386 |
 | generated city, 40 days: main | 16,635 | 13,173 (6,105) | 11,505 (382) | 0.0% | 54.2 | 19 / 6.0 / 0 | 443, 392 | 183 of 1,211 | 7,289,878 |
-| generated city, 40 days: now | 18,501 | 12,329 (4,438) | 13,155 (1,065) | 0.0% | 46.3 | 26 / 6.2 / 6 | 458, 375 | 295 of 1,081 | 7,508,186 |
+| generated city, 40 days: now | 20,098 | 12,953 (4,431) | 13,663 (1,114) | 0.1% | 44.8 | 26 / 6.4 / 9 | 526, not measured | 297 of 1,057 | 7,789,490 |
 | big82 + 1 day: main | 17,409 | 10,341 (1,650) | 11,407 (249) | 0.0% | 65.3 | 70 / 5.1 / 13 | 603, 330 | 149 of 951 | 5,403,584 |
 | big82 + 1 day: now | 17,395 | 10,341 (1,653) | 11,410 (253) | 0.0% | 65.5 | 70 / 5.0 / 13 | 602, 328 | 149 of 954 | 5,404,622 |
 | island_d108 + 1 day: main | 21,125 | 10,458 (1,285) | 15,990 (136) | 4.1% | 68.1 | 81 / 5.4 / 28 | 917, 502 | 257 of 882 | 8,802,512 |
@@ -218,7 +218,9 @@ over weeks: no podium tower started in their first five days, because homes stan
 
 A generated city fills with walk-ups in its first two weeks, before its land is worth a tower, and then
 a third of its homes stand empty (on main nearly half): by day 40 it had no podium tower. Towers come
-once a town would fill them.
+once a town would fill them. Its most expensive empty plots wait ten days at most for one: on day 40, 74
+street plots for homes stand empty, 25 of them waiting (main 50; while they waited for good 158, 116 of
+them held, and 18,501 people).
 
 ## The block count (phase 1)
 
