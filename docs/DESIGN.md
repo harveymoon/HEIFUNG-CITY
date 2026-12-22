@@ -1989,6 +1989,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   arrows (`street::lane_arrows`) along the whole run of street, around its bends and from stop line
   to stop line as the other lane lines: red surfacing worn along the wheel paths, a solid line that
   breaks up before a junction, BUS LANE lettered every 85 m.
+  A street with a block bulldozed out of it is two ways of the plan from then on; the part past the
+  gap keeps the bus lane and the surface (gravel, dirt) the street had (`World::remove_road_piece`,
+  and `Project::cut_from` while the cut waits to be built).
 - **Services that follow their riders** [r42-transit] (`Preset::Riders`, `Timetable::for_riders`):
   each midnight every part of the day gets the headway (or the buses out) at which yesterday's runs
   and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.02))`, or
