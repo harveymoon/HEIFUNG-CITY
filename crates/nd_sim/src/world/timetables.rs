@@ -20,7 +20,7 @@ pub const RAIL_RUN_COST: f32 = 60.0;
 /// (crew and fuel); the standard sailings are in the terminal's upkeep.
 pub const FERRY_RUN_COST: f32 = 40.0;
 /// [r42-transit] What each boat and its crew beyond the
-/// `ports::FERRIES_PER_TERMINAL` in a terminal's upkeep costs a day.
+/// `ports::FERRIES_PER_TERMINAL` in a terminal's upkeep costs a day it sails.
 pub const FERRY_BOAT_PER_DAY: f32 = 120.0;
 
 /// [r42-transit] How full a service that follows its riders plans its runs:
@@ -132,30 +132,22 @@ impl World {
             },
             LineRef::Metro(_) => Service { cost: 2.0 * crate::subway::RUN_COST, room: 2.0 * FILL * crate::subway::CAPACITY as f32, longest: crate::subway::LONGEST_HEADWAY, loop_min: 0.0 },
             LineRef::Rail => Service { cost: RAIL_RUN_COST, room: 2.0 * FILL * crate::subway::CAPACITY as f32, longest: Kind::Rail.standard(), loop_min: 0.0 },
-            LineRef::Ferry(b) => Self::ferry_service(self.ports.kind_of(b)?),
+            LineRef::Ferry(b) => Service { cost: FERRY_RUN_COST, room: FILL * self.ports.kind_of(b)?.ferry_capacity() as f32, longest: Kind::Ferry.standard(), loop_min: 0.0 },
         })
     }
 
-    /// [r42-transit] Minutes between a new ferry terminal's boats once it has
-    /// found its riders, `per_min` of them.
-    pub(super) fn ferry_gap_for(&self, kind: crate::ports::PortKind, per_min: f32) -> f32 {
-        let (lo, hi) = Kind::Ferry.limits();
-        Self::ferry_service(kind).value(Kind::Ferry, per_min).clamp(lo as f32, hi as f32)
-    }
-
-    fn ferry_service(kind: crate::ports::PortKind) -> Service {
-        Service { cost: FERRY_RUN_COST, room: FILL * kind.ferry_capacity() as f32, longest: Kind::Ferry.standard(), loop_min: 0.0 }
-    }
-
     /// [r42-transit] Midnight: the lines that follow their riders take
-    /// tomorrow's service from today's. A metro line or ferry terminal the
-    /// player has set nothing for (no timetable, the headway it was built
-    /// with) starts to.
+    /// tomorrow's service from today's. A metro line the player has set
+    /// nothing for (no timetable, the headway it was built with) starts to. A
+    /// ferry terminal only when asked: a pier takes one boat at a time, and
+    /// when they all ran more boats of themselves, those filled the pier of
+    /// the terminal the others sail to and its own could not leave (Blas
+    /// Islands: from ten sailings a day to one).
     fn fit_to_riders(&mut self) {
         for line in self.timetabled_lines() {
             let Some((t, custom)) = self.line_schedule(line) else { continue };
             let t = match line.kind() {
-                Kind::Metro | Kind::Ferry if !custom && t.value(Part::Day) == line.kind().standard() => Preset::Riders.timetable(line.kind(), t.value(Part::Day)),
+                Kind::Metro if !custom && t.value(Part::Day) == Kind::Metro.standard() => Preset::Riders.timetable(Kind::Metro, t.value(Part::Day)),
                 _ if t.follow => t,
                 _ => continue,
             };
@@ -300,8 +292,8 @@ impl World {
         for (b, x) in charges {
             self.economy.debit_item(Flow::TransitUpkeep, x, Item::Building(b));
         }
-        // [r42-transit] And the boats beyond the two in the upkeep.
-        let boats: Vec<(BuildingId, f32)> = self.ports.ports.values().filter(|p| p.kind.is_ferry() && p.works()).filter_map(|p| p.building).map(|b| (b, self.ferry_fleet(b).saturating_sub(crate::ports::FERRIES_PER_TERMINAL) as f32 * FERRY_BOAT_PER_DAY)).filter(|x| x.1 > 0.0).collect();
+        // [r42-transit] And the boats that sailed beyond the two in the upkeep.
+        let boats: Vec<(BuildingId, f32)> = self.ports.ports.values().filter_map(|p| Some((p.building?, p.boats_today.saturating_sub(crate::ports::FERRIES_PER_TERMINAL as u32) as f32 * FERRY_BOAT_PER_DAY))).filter(|x| x.1 > 0.0).collect();
         for (b, x) in boats {
             self.economy.debit_item(Flow::TransitUpkeep, x, Item::Building(b));
         }
@@ -317,6 +309,7 @@ impl World {
             if p.kind.is_ferry() {
                 p.timeline.roll();
                 p.extra_today = 0;
+                p.boats_today = 0;
             }
         }
     }

@@ -9,7 +9,7 @@ const DEPOT_REACH: f32 = 25.0;
 
 /// [r42-transit] How much further than to the curb across the street a bus
 /// must drive to the curb clicked before a new stop goes across
-/// (`World::stop_for_line`), metres.
+/// (`World::stop_for_line`), meters.
 const CURB_SAVES: f32 = 150.0;
 
 impl World {
@@ -90,17 +90,17 @@ impl World {
             return Some((clicked, None));
         }
         let across = |s: &BusStop| s.far_kerb(&self.roads).map(|f| BusStop { back: false, ..f });
-        let metres = |a: &BusStop, b: &BusStop| {
+        let meters = |a: &BusStop, b: &BusStop| {
             let net = &self.traffic.net;
             net.find_bus_leg(a.segment, a.pos, b.segment, b.pos).map_or(f32::INFINITY, |((l, s0, s1), _)| net.route_metres(&l, s0, s1, 0.0))
         };
         if n == 1 {
             let from: Vec<BusStop> = std::iter::once(r.stops[0]).chain(across(&r.stops[0])).collect();
             let to: Vec<BusStop> = std::iter::once(clicked).chain(across(&clicked)).collect();
-            let mut best = (metres(&from[0], &to[0]), 0, 0);
+            let mut best = (meters(&from[0], &to[0]), 0, 0);
             for (i, a) in from.iter().enumerate() {
                 for (j, b) in to.iter().enumerate().filter(|&(j, _)| i + j > 0) {
-                    let m = metres(a, b);
+                    let m = meters(a, b);
                     if m + CURB_SAVES < best.0 {
                         best = (m, i, j);
                     }
@@ -113,7 +113,7 @@ impl World {
         let before = if idx > 0 { Some(r.stops[idx - 1]) } else { None };
         // (The leg home from the last stop of a loop says nothing yet.)
         let after = if idx < n { Some(r.stops[idx]) } else { None };
-        let drive = |s: &BusStop| before.map_or(0.0, |b| metres(&b, s)) + after.map_or(0.0, |a| metres(s, &a));
+        let drive = |s: &BusStop| before.map_or(0.0, |b| meters(&b, s)) + after.map_or(0.0, |a| meters(s, &a));
         let stop = across(&clicked).filter(|o| drive(o) + CURB_SAVES < drive(&clicked)).unwrap_or(clicked);
         Some((stop, None))
     }

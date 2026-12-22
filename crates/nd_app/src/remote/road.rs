@@ -60,7 +60,7 @@ pub fn road_detail(w: &World, sid: SegmentId) -> Option<Value> {
         "decay": decay,
         "tolls": c.tolls.iter().map(|(id, name, price)| json!({ "id": id, "name": name, "price": round(*price) })).collect::<Vec<_>>(),
         "crossings": { "junction": c.crossings.0, "zebra": c.crossings.1, "push_button": c.crossings.2, "footbridge": c.crossings.3 },
-        "bus_lane": w.bus_lane_info(sid).map(|b| json!({ "way": b.way, "on": b.on, "metres": round(b.metres), "cost": round(b.cost), "lines": b.lines })),
+        "bus_lane": w.bus_lane_info(sid).map(|b| json!({ "way": b.way, "on": b.on, "meters": round(b.meters), "cost": round(b.cost), "lines": b.lines })),
         "bus_stops": c.bus_stops, "kerb_parking": c.kerb_parking, "kerb_parked": c.kerb_parked,
         "note": "figures are for this piece (a run between junctions may be several pieces: `run`); flow counts vehicles driving onto it, both ways; hourly: the last 72 hours, oldest first, the last the hour under way; decay is null for ways the city's crews do not mend",
     }))
@@ -93,7 +93,7 @@ pub(super) fn bus_lane(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         None => None,
     };
     let b = w.bus_lane_info(sid).unwrap_or(info);
-    Ok(json!({ "message": message, "road": sid.0, "way": b.way, "on": b.on, "metres": round(b.metres), "cost": round(b.cost), "lines": b.lines, "treasury": round(w.economy.treasury) }))
+    Ok(json!({ "message": message, "road": sid.0, "way": b.way, "on": b.on, "meters": round(b.meters), "cost": round(b.cost), "lines": b.lines, "treasury": round(w.economy.treasury) }))
 }
 
 /// [road-inspect] `repair_road {road?}`: "Repair now" on a piece (by id or

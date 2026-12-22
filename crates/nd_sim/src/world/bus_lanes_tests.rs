@@ -98,11 +98,39 @@ fn cars_keep_out_of_a_bus_lane_but_to_turn_right() {
     assert!(left < 90.0, "and moved over only for the turn: {left:.0} m before the end");
 }
 
+/// The lane beside a bus lane goes straight on as well as left, however many
+/// turn left there: with a left-only lane everyone going straight on had to
+/// go down the bus lane.
+#[test]
+fn the_lane_beside_a_bus_lane_goes_straight_on() {
+    use crate::traffic::{LEFT, RIGHT, STRAIGHT};
+    let mut w = cross();
+    let (sid, way) = way_at(&w, Vec2::new(-300.0, 0.0));
+    let ai = w.traffic.net.approaches.iter().position(|a| a.segment == sid && a.lanes.len() == 2 && w.roads.node(a.node).pos.length() < 1.0).expect("the west arm's lanes at the crossing");
+    let arrows = |w: &World| w.traffic.net.approaches[ai].arrows.clone();
+    // Nine in ten turn left, and a minute's drive for the counts to be used.
+    let lefts = |w: &mut World| {
+        w.traffic.net.approaches[ai].counts = [900.0, 50.0, 50.0];
+        for _ in 0..1000 {
+            w.traffic.step(1.0, 4);
+        }
+        assert!(w.traffic.net.approaches[ai].counts[0] < 900.0, "the counts were used");
+    };
+    lefts(&mut w);
+    assert_eq!(arrows(&w), vec![LEFT, STRAIGHT | RIGHT], "without a bus lane, a lane for the left turns");
+    w.set_bus_lane(way, true).unwrap();
+    assert_eq!(arrows(&w), vec![LEFT | STRAIGHT, STRAIGHT | RIGHT], "as soon as it is marked");
+    lefts(&mut w);
+    assert_eq!(arrows(&w), vec![LEFT | STRAIGHT, STRAIGHT | RIGHT], "and whatever turns are counted");
+}
+
+/// The avenue full of traffic going straight on, planned as drivers plan
+/// (around the longer queue, over to the freer lane), and a bus from the west
+/// end to the crossing: with a bus lane it passes them, and none of them is
+/// ever in its lane.
 #[test]
 fn a_bus_in_its_lane_passes_the_queue() {
-    // The same avenue with a queue standing in the lane beside the curb and,
-    // without a bus lane, in both; a bus from the west end to the crossing.
-    let minutes = |bus_lane: bool| {
+    let run = |bus_lane: bool| {
         let mut w = cross();
         let (_, way) = way_at(&w, Vec2::new(-300.0, 0.0));
         if bus_lane {
@@ -110,23 +138,28 @@ fn a_bus_in_its_lane_passes_the_queue() {
         }
         let (inner, curb) = eastbound(&w, -300.0);
         let len = w.traffic.net.lanes[inner as usize].length;
-        // Traffic going straight on, planned as drivers plan: it fills
-        // whatever lanes it may use.
         let (a, b) = (way_at(&w, Vec2::new(-300.0, 0.0)).0, way_at(&w, Vec2::new(500.0, 0.0)).0);
         for k in 0..36 {
             let x = -40.0 - k as f32 * 14.0;
             let (r, s0, s1) = w.traffic.net.find_route(a, Vec2::new(x, 0.5 * W), b, Vec2::new(560.0, 0.5 * W)).unwrap();
             w.traffic.spawn_car(CitizenId::default(), None, r, s0, s1, 0);
         }
-        let s_end = len - 45.0;
-        let bus = w.traffic.spawn_car(CitizenId::default(), None, vec![curb], 12.0, s_end, 0);
+        let bus = w.traffic.spawn_car(CitizenId::default(), None, vec![curb], 12.0, len - 45.0, 0);
         w.traffic.cars[bus].bus = Some(Bus { route: Default::default(), next_stop: 0, passengers: Vec::new(), to_depot: false, retiring: false, depot: Default::default() });
-        let (_, arrived) = drive(&mut w.traffic, bus, 900);
-        assert!(arrived, "the bus got to its stop (bus lane {bus_lane})");
-        w.traffic.cars[bus].age
+        let mut in_its_lane = std::collections::BTreeSet::new();
+        for secs in 1..=900 {
+            let done = w.traffic.step(1.0, 4).contains(&bus);
+            in_its_lane.extend(w.traffic.cars.iter().filter(|(_, c)| c.bus.is_none() && c.route[c.idx] == curb).map(|(id, _)| id));
+            if done {
+                return (secs, in_its_lane.len());
+            }
+        }
+        panic!("the bus got to its stop (bus lane {bus_lane})");
     };
-    let (with, without) = (minutes(true), minutes(false));
-    assert!(with < without * 0.8, "with a bus lane {with:.0} s, without {without:.0} s");
+    let ((with, beside), (without, among)) = (run(true), run(false));
+    assert!(among > 5, "drivers going straight on use the curb lane when they may: {among} of 36");
+    assert_eq!(beside, 0, "and keep out of the buses'");
+    assert!(with as f32 <= without as f32 * 0.8, "with a bus lane {with} s, without {without} s");
 }
 
 #[test]
@@ -137,7 +170,7 @@ fn a_bus_lane_is_paid_for_and_outlasts_an_edit_and_a_save() {
     let (_, narrow) = way_at(&w, Vec2::new(300.0, 200.0));
     assert!(w.set_bus_lane(narrow, true).unwrap_err().contains("two lanes"), "no room on a two-lane street");
     let info = w.bus_lane_info(sid).expect("an avenue can have one");
-    assert!(!info.on && (info.metres - 2400.0).abs() < 5.0, "both curbs of 1,200 m: {info:?}");
+    assert!(!info.on && (info.meters - 2400.0).abs() < 5.0, "both curbs of 1,200 m: {info:?}");
     let before = w.economy.treasury;
     w.set_bus_lane(way, true).unwrap();
     assert!((before - w.economy.treasury - info.cost).abs() < 1.0);
@@ -190,8 +223,8 @@ fn a_line_turns_near_its_end_not_at_the_edge_of_the_map() {
         let ((lanes, s0, s1), back) = w.traffic.net.find_end_leg(sid, a, w.roads.nearest_street(b).unwrap().0, b).expect("a leg");
         (w.traffic.net.route_metres(&lanes, s0, s1, 0.0), back)
     };
-    let (metres, back) = leg(&w);
-    assert!(back && metres < 700.0, "it turns at the lights: {metres:.0} m, turning back {back}");
+    let (meters, back) = leg(&w);
+    assert!(back && meters < 700.0, "it turns at the lights: {meters:.0} m, turning back {back}");
     // Along the line a bus never turns back where there is a way around.
     let (a, b) = (Vec2::new(-150.0, 1.5 * W), Vec2::new(-300.0, -1.5 * W));
     let (sa, sb) = (w.roads.nearest_street(a).unwrap().0, w.roads.nearest_street(b).unwrap().0);

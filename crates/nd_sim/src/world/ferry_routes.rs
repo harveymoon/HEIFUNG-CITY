@@ -454,22 +454,12 @@ impl World {
     /// dwell at the far berth if it is not there yet, and on a run off the
     /// map the unloading at home.
     fn ship_ticks_left(land: &crate::landscape::Landscape, s: &Ship) -> u64 {
-        let total = crate::geom::path_length(&s.path);
         let speed = s.speed.max(0.01);
         let mut ticks = s.dwell as f32;
         if s.home {
             return ticks as u64 + 1;
         }
-        // Walk what is left in steps, counting the hurried stretches.
-        let step = 60.0f32;
-        let mut x = s.s;
-        while x < total {
-            let d = step.min(total - x);
-            let p = s.pose_at(x + d * 0.5).0;
-            let off = s.remote.is_some() && land.beyond_map_edge(p, 400.0);
-            ticks += d / (speed * if off { ports::OFF_MAP_SPEEDUP } else { 1.0 });
-            x += d;
-        }
+        ticks += Self::sailing_ticks(land, &s.path, s.s, speed, s.remote.is_some());
         if !s.docked {
             ticks += s.kind.ferry_dwell() as f32;
         }
@@ -477,6 +467,22 @@ impl World {
             ticks += ports::FERRY_UNLOAD as f32;
         }
         ticks.ceil() as u64 + 1
+    }
+
+    /// Ticks a ship making `speed` meters a tick takes along `path` from `s`
+    /// on, on a run off the map (`away`) hurried past the map edge. Walked in
+    /// steps, counting the hurried stretches.
+    pub(in crate::world) fn sailing_ticks(land: &crate::landscape::Landscape, path: &[Vec2], s: f32, speed: f32, away: bool) -> f32 {
+        const STEP: f32 = 60.0;
+        let total = crate::geom::path_length(path);
+        let (mut x, mut ticks) = (s, 0.0);
+        while x < total {
+            let d = STEP.min(total - x);
+            let off = away && land.beyond_map_edge(crate::geom::point_along(path, x + d * 0.5).0, 400.0);
+            ticks += d / (speed * if off { ports::OFF_MAP_SPEEDUP } else { 1.0 });
+            x += d;
+        }
+        ticks
     }
 
     /// [sweep-sim] The first tick terminal `b` could send a boat as its

@@ -25,7 +25,7 @@ pub struct BusLaneInfo {
     pub way: u64,
     pub on: bool,
     /// Meters of curb lane it has or would have (both ways counted).
-    pub metres: f32,
+    pub meters: f32,
     pub cost: f32,
     /// Bus lines that drive the street.
     pub lines: Vec<String>,
@@ -34,32 +34,32 @@ pub struct BusLaneInfo {
 impl World {
     /// The meters of curb lane a bus lane takes on piece `sid` (each
     /// direction with two lanes or more), 0 where it cannot have one.
-    fn bus_lane_metres(&self, sid: SegmentId) -> f32 {
+    fn bus_lane_meters(&self, sid: SegmentId) -> f32 {
         let Some(s) = self.roads.try_segment(sid).filter(|s| s.alive && s.is_street() && !s.is_highway() && !s.ramp && !s.ring && !s.tunnel && !s.is_track()) else { return 0.0 };
         let (a, b) = self.roads.segment_points(sid);
         a.distance(b) * ((s.lanes_fwd >= 2) as u8 + (s.lanes_bwd >= 2) as u8) as f32
     }
 
     /// Way `way`'s meters of bus lane, had or possible.
-    fn way_bus_lane_metres(&self, way: u64) -> f32 {
-        self.roads.alive_segments().filter(|(_, s)| s.way == Some(way)).map(|(sid, _)| self.bus_lane_metres(sid)).sum()
+    fn way_bus_lane_meters(&self, way: u64) -> f32 {
+        self.roads.alive_segments().filter(|(_, s)| s.way == Some(way)).map(|(sid, _)| self.bus_lane_meters(sid)).sum()
     }
 
     /// Has piece `sid` a bus lane?
     pub fn has_bus_lane(&self, sid: SegmentId) -> bool {
-        self.roads.try_segment(sid).and_then(|s| s.way).is_some_and(|w| self.bus_lanes.contains(&w)) && self.bus_lane_metres(sid) > 0.0
+        self.roads.try_segment(sid).and_then(|s| s.way).is_some_and(|w| self.bus_lanes.contains(&w)) && self.bus_lane_meters(sid) > 0.0
     }
 
     /// The bus lane of the street piece `sid` is of, had or possible; None
     /// where there is no room for one.
     pub fn bus_lane_info(&self, sid: SegmentId) -> Option<BusLaneInfo> {
         let way = self.roads.try_segment(sid)?.way?;
-        if self.bus_lane_metres(sid) <= 0.0 {
+        if self.bus_lane_meters(sid) <= 0.0 {
             return None;
         }
-        let metres = self.way_bus_lane_metres(way);
+        let meters = self.way_bus_lane_meters(way);
         let lines = self.transit.routes.iter().filter(|(id, _)| self.line_ways(*id).contains(&way)).map(|(_, r)| r.name.clone()).collect();
-        Some(BusLaneInfo { way, on: self.bus_lanes.contains(&way), metres, cost: metres * BUS_LANE_COST_PER_M, lines })
+        Some(BusLaneInfo { way, on: self.bus_lanes.contains(&way), meters, cost: meters * BUS_LANE_COST_PER_M, lines })
     }
 
     /// Give the street way `way` was drawn as a bus lane (paid from the
@@ -83,8 +83,8 @@ impl World {
     /// The streets bus line `route` drives that have or could have a bus
     /// lane: (with one already, without, what the rest would cost).
     pub fn line_bus_lanes(&self, route: RouteId) -> (Vec<u64>, Vec<u64>, f32) {
-        let (have, lack): (Vec<u64>, Vec<u64>) = self.line_ways(route).into_iter().filter(|&w| self.way_bus_lane_metres(w) > 0.0).partition(|w| self.bus_lanes.contains(w));
-        let cost = lack.iter().map(|&w| self.way_bus_lane_metres(w)).fold(0.0, |a, m| a + m) * BUS_LANE_COST_PER_M;
+        let (have, lack): (Vec<u64>, Vec<u64>) = self.line_ways(route).into_iter().filter(|&w| self.way_bus_lane_meters(w) > 0.0).partition(|w| self.bus_lanes.contains(w));
+        let cost = lack.iter().map(|&w| self.way_bus_lane_meters(w)).fold(0.0, |a, m| a + m) * BUS_LANE_COST_PER_M;
         (have, lack, cost)
     }
 
@@ -103,14 +103,14 @@ impl World {
         if ways.is_empty() {
             return Err(if on { "it has a bus lane already" } else { "it has no bus lane" }.into());
         }
-        let metres: f32 = ways.iter().map(|&w| self.way_bus_lane_metres(w)).sum();
+        let meters: f32 = ways.iter().map(|&w| self.way_bus_lane_meters(w)).sum();
         if on {
-            if metres <= 0.0 {
+            if meters <= 0.0 {
                 return Err(NO_ROOM.into());
             }
-            let cost = metres * BUS_LANE_COST_PER_M;
+            let cost = meters * BUS_LANE_COST_PER_M;
             if self.economy.treasury < cost {
-                return Err(format!("the treasury has {:.0}; {metres:.0} m of bus lane costs {cost:.0}", self.economy.treasury.max(0.0)));
+                return Err(format!("the treasury has {:.0}; {meters:.0} m of bus lane costs {cost:.0}", self.economy.treasury.max(0.0)));
             }
             self.economy.debit_item(Flow::Construction, cost, Item::Named("Bus lanes".into()));
             self.bus_lanes.extend(ways);
@@ -122,7 +122,7 @@ impl World {
         // plans by the lanes as they are now at their next turn.
         self.traffic.replan_forbidden_turns();
         self.transit.refresh_legs(&self.traffic.net);
-        Ok(if on { format!("{metres:.0} m of bus lane marked for {:.0}", metres * BUS_LANE_COST_PER_M) } else { format!("{metres:.0} m of bus lane given back to all traffic") })
+        Ok(if on { format!("{meters:.0} m of bus lane marked for {:.0}", meters * BUS_LANE_COST_PER_M) } else { format!("{meters:.0} m of bus lane given back to all traffic") })
     }
 
     /// Put the bus lanes on the lanes (after a rebuild, a load, a change).

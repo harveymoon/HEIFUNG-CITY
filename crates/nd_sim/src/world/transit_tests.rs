@@ -410,7 +410,8 @@ fn a_bus_turns_around_at_the_end_of_its_line() {
     let r = &w.transit.routes[line];
     let around: f32 = (0..r.stops.len()).map(|i| r.leg_length(i)).sum();
     assert!(r.stops.len() == 4 && around < 1500.0, "out and back, not to the ends of the street: {around:.0} m");
-    assert!(w.line_problems(line).iter().any(|p| matches!(p, LineProblem::TurnsBack { .. })), "and it says so");
+    let ends: Vec<LineProblem> = w.line_problems(line).into_iter().filter(|p| matches!(p, LineProblem::TurnsBack { .. })).collect();
+    assert!(ends.len() == 2 && ends.iter().all(|p| p.is_note() && p.to_string().starts_with("end of the line")), "it says so, as a note: {ends:?}");
     run_to(&mut w, 6 * 60 + 30);
     let mut minds = IdleMind;
     let mut calls = 0;

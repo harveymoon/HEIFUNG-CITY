@@ -244,7 +244,7 @@ impl World {
             }
             // [ferries] A terminal runs two boats, one away while the next
             // sails, but never two at its pier at once.
-            let mine: Vec<&Ship> = self.ports.ships.values().filter(|s| s.port == b).collect();
+            let mine = self.ports.ships.values().filter(|s| s.port == b).count();
             // [r4-flags-sim] Any big ship at the pier: a visitor from
             // another terminal lies there too.
             let at_pier = self.ports.ships.values().any(|s| s.kind.is_big() && s.pose().0.distance(port.berth) < 40.0);
@@ -253,8 +253,8 @@ impl World {
             // off the berth, in sight).
             let backlog = self.ports.inbound.iter().filter(|(p, _)| *p == b).count() >= ports::SECOND_SHIP_LOADS;
             let busy = match port.kind {
-                PortKind::ShippingPort => mine.len() >= 2 || (!mine.is_empty() && !backlog),
-                PortKind::FerryTerminal | PortKind::FerryTerminalLarge => at_pier || mine.len() >= self.ferry_fleet(b),
+                PortKind::ShippingPort => mine >= 2 || (mine > 0 && !backlog),
+                PortKind::FerryTerminal | PortKind::FerryTerminalLarge => at_pier || mine >= self.ferry_fleet(b),
                 _ => true,
             };
             if busy {
@@ -392,7 +392,8 @@ impl World {
                     // hand side, so boats meeting on a route pass apart.
                     // [r39-people] (PT31-14) Clear of the beaches, the
                     // piers and the shallows (`Fairways`).
-                    let hull = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry }.hull();
+                    let kind = port.kind.ferry_ship();
+                    let hull = kind.hull();
                     let route = self.fairways().keep(&route, hull);
                     let mut path = self.keep_to_starboard(&route, STARBOARD_FERRY, hull);
                     let berth_s = crate::geom::path_length(&path);
@@ -459,7 +460,6 @@ impl World {
                         self.ports.stats.extra_sailing_cost_today += super::timetables::FERRY_RUN_COST;
                         self.economy.debit_item(Flow::TransitUpkeep, super::timetables::FERRY_RUN_COST, Item::Building(b));
                     }
-                    let kind = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry };
                     // [r19-flags] Flag 29: alongside the pier, one side or the
                     // other by turns at home (two boats in lie either side);
                     // at a terminal in town on the side it comes in on.
@@ -476,8 +476,10 @@ impl World {
                         o.ferry_quay(len, pick(o, if (from - o.berth).dot(o.along) >= 0.0 { 1.0 } else { -1.0 }))
                     });
                     let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: kind.ferry_dwell(), port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new(), home_quay, clear: Default::default() });
-                    self.ports.ports[*pid].last_sailing = tick;
-                    self.ports.ports[*pid].sailings += 1;
+                    let p = &mut self.ports.ports[*pid];
+                    p.last_sailing = tick;
+                    p.sailings += 1;
+                    p.boats_today = p.boats_today.max(mine as u32 + 1);
                     // [ferry-islands] Residents waiting on the pier for the
                     // other terminal board first (the locals' count above
                     // makes room for them), and loads for there go aboard.
@@ -541,23 +543,40 @@ impl World {
     }
 
     /// [r42-transit] Locals a minute who come to `port`'s pier (`b`) for the
-    /// boat to `to` (None: a town off the map) at `minute` of the day: a
-    /// twelfth of the people living by either end every `FERRY_HEADWAY`, a
-    /// few more for the towns, half as many again in the rushes and fewer in
-    /// the evening; a large terminal draws from further.
+    /// boat to `to` (None: a town off the map) at `minute` of the day
+    /// (`pier_crowd` of the people whose pier it is, half as many again in the
+    /// rushes and fewer in the evening), a few more for the towns.
     fn pier_rate(&self, port: &Port, b: BuildingId, to: Option<BuildingId>, minute: u32) -> f32 {
-        let ends: Vec<Vec2> = [Some(b), to].into_iter().flatten().filter_map(|b| self.building_entrance(b)).collect();
-        let near = self.citizens.values().filter(|c| c.home.and_then(|h| self.building_entrance(h)).is_some_and(|p| ends.iter().any(|e| e.distance(p) < 500.0))).count();
+        let near = self.building_entrance(b).map_or(0, |e| self.pier_people(e, Some(b)));
         // Out to elsewhere draws a few more locals (visitors, commuters
         // and day trippers are counted as they board).
         let base = if to.is_none() { 6.5 } else { 4.5 };
         Self::pier_crowd(near, base, port.kind) * Self::pier_hour(minute) / ports::FERRY_HEADWAY as f32
     }
 
-    /// [r42-transit] Locals who take a ferry of `kind` in `FERRY_HEADWAY`
-    /// minutes, with `near` living by its piers and `base` from elsewhere.
+    /// [r42-transit] The residents whose ferry terminal is the one at `at`
+    /// (`but`, once built): they live within 500 m and no other is nearer.
+    /// Each counts at one pier, whichever of its boats they take. (They were
+    /// counted in full at both ends of every crossing: 50,000 a day gave up on
+    /// the piers of a city of 19,000.)
+    fn pier_people(&self, at: Vec2, but: Option<BuildingId>) -> usize {
+        let others: Vec<Vec2> = self.ports.ports.values().filter(|p| p.kind.is_ferry() && p.works() && p.building != but).filter_map(|p| self.building_entrance(p.building?)).collect();
+        self.citizens
+            .values()
+            .filter_map(|c| self.building_entrance(c.home?))
+            .filter(|p| {
+                let d = p.distance(at);
+                d < 500.0 && others.iter().all(|o| o.distance(*p) >= d)
+            })
+            .count()
+    }
+
+    /// [r42-transit] Locals who come for a ferry of `kind` in `FERRY_HEADWAY`
+    /// minutes: a twelfth of the `near` whose pier it is and `base` from
+    /// elsewhere, never more than fill one boat; a large terminal draws from
+    /// further.
     fn pier_crowd(near: usize, base: f32, kind: PortKind) -> f32 {
-        (near as f32 / 12.0 + base) * kind.ferry_capacity() as f32 / ports::FERRY_CAPACITY as f32
+        (near as f32 / 12.0 + base).min(ports::FERRY_CAPACITY as f32) * kind.ferry_capacity() as f32 / ports::FERRY_CAPACITY as f32
     }
 
     /// [r42-transit] How busy the piers are at `minute` of the day against
@@ -584,18 +603,16 @@ impl World {
         port.left_behind + self.pier_rate(port, b, to, minute) * minutes
     }
 
-    /// [r42-transit] Ferries terminal `b` runs: as many as it takes to keep
-    /// its shortest headway on its longest crossing, there and back, from
-    /// `FERRIES_PER_TERMINAL` (in its upkeep) to `FERRY_FLEET_MAX`
-    /// (`FERRY_BOAT_PER_DAY` each).
+    /// [r42-transit] Ferries terminal `b` may have out: as many as it takes to
+    /// keep its shortest headway on its longest run, there and back, across
+    /// town or off the map (`Port::longest_run`), from `FERRIES_PER_TERMINAL`
+    /// (in its upkeep) to `FERRY_FLEET_MAX` (`FERRY_BOAT_PER_DAY` for each that
+    /// sails).
     pub fn ferry_fleet(&self, b: BuildingId) -> usize {
         let least = ports::FERRIES_PER_TERMINAL;
         let Some(port) = self.ports.port_of(b) else { return least };
-        let Some(metres) = self.ports.links.iter().filter(|l| l.other(b).is_some()).map(|l| l.metres).max_by(f32::total_cmp) else { return least };
         let headway = port.schedule().peak(crate::timetable::Kind::Ferry).max(1) as f32;
-        let kind = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry };
-        let round = 2.0 * (metres / self.config.metres_per_tick(ports::FERRY_SPEED).max(0.01) + kind.ferry_dwell() as f32);
-        ((round / headway).ceil() as usize).clamp(least, ports::FERRY_FLEET_MAX)
+        ((port.longest_run / headway).ceil() as usize).clamp(least, ports::FERRY_FLEET_MAX)
     }
 
     /// [ferries] (D6) Cars driven aboard a car ferry: a share of the
@@ -616,21 +633,15 @@ impl World {
             return None;
         }
         let port = self.plan_port(kind, p).ok()?;
-        let near = self.citizens.values().filter(|c| c.home.and_then(|h| self.building_entrance(h)).is_some_and(|q| q.distance(port.berth) < 500.0)).count() as u32;
+        let near = self.pier_people(port.berth, None);
         let towns = self.landscape.water_routes_out(port.berth).len().min(2) as u32;
         let terminals = self.ports.ports.values().filter(|o| o.kind.is_ferry() && o.sails() && self.landscape.water_route(port.berth, Some(o.berth)).is_some()).count() as u32;
-        // [r42-transit] As often as those riders need (`Preset::Riders`, which
-        // a new terminal follows): more than ten boats a day where a boat
-        // every 90 minutes would leave them on the pier.
-        let hours = (ports::FERRY_SERVICE_END - ports::FERRY_SERVICE_START) as f32;
-        let crowd = Self::pier_crowd(near as usize, if towns > 0 { 6.5 } else { 4.5 }, kind);
-        let gap = self.ferry_gap_for(kind, crowd / ports::FERRY_HEADWAY as f32);
-        let sailings = if towns + terminals == 0 { 0 } else { (hours / gap) as u32 };
-        let per = ((crowd * gap / ports::FERRY_HEADWAY as f32) as u32).min(kind.ferry_capacity());
+        let sailings = if towns + terminals == 0 { 0 } else { ((ports::FERRY_SERVICE_END - ports::FERRY_SERVICE_START) as u64 / ports::FERRY_HEADWAY) as u32 };
+        let per = Self::pier_crowd(near, if towns > 0 { 6.5 } else { 4.5 }, kind) as u32;
         let riders = sailings * per;
         let cars = if kind.car_deck() > 0 { sailings * ((per as f32 * if towns > 0 { 0.22 } else { 0.1 }) as u32 + 2).min(kind.car_deck()) } else { 0 };
         let fares = riders as f32 * ports::FERRY_FARE + cars as f32 * ports::CAR_FERRY_FARE;
-        Some(FerryEstimate { near, towns, terminals, sailings, riders, cars, fares, upkeep: kind.upkeep_per_day() })
+        Some(FerryEstimate { near: near as u32, towns, terminals, sailings, riders, cars, fares, upkeep: kind.upkeep_per_day() })
     }
 
     pub(super) fn ship_docked(&mut self, id: crate::ports::ShipId) {

@@ -4,7 +4,7 @@
 use super::*;
 
 /// [r42-transit] How far before the end of its lane a vehicle that is not a
-/// bus may move over into the bus lane it turns right from (metres): room
+/// bus may move over into the bus lane it turns right from (meters): room
 /// for the change before the junction's solid line, no more.
 const BUS_LANE_TURN_IN: f32 = SOLID_LINE_MAX + 20.0;
 

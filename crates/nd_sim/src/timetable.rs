@@ -16,8 +16,8 @@
 //! [r42-transit] A timetable that follows its riders ([`Preset::Riders`],
 //! `Timetable::follow`) is worked out again each midnight from the day just
 //! run ([`Timetable::for_riders`]): shorter gaps in the parts of the day
-//! people ride and fewer runs in the empty ones. Metro lines and ferry
-//! terminals the player has set nothing for run so.
+//! people ride and fewer runs in the empty ones. Metro lines the player has
+//! set nothing for run so.
 //!
 //! A [`Timeline`] is what a line did each hour today and yesterday:
 //! riders boarding and their waits, riders waiting and on board (sampled
@@ -72,7 +72,7 @@ impl Kind {
             Kind::Bus => (0, crate::transit::MAX_LINE_BUSES),
             Kind::Metro => (crate::subway::MIN_HEADWAY, crate::subway::MAX_HEADWAY),
             Kind::Rail => (30, 240),
-            // [r42-transit] A pier turns a boat round in about twenty minutes.
+            // [r42-transit] A pier turns a boat around in about twenty minutes.
             Kind::Ferry => (20, 240),
         }
     }

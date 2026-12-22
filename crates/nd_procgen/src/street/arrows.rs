@@ -24,31 +24,17 @@ pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inne
     let c = rgba(mul(pal.lane_marker, 1.25));
     let y = MARK_Y + 0.003;
     let cuts = crossing_cuts(roads, midblock);
-    let radius = |n: NodeId| net.node_radius.get(n.0 as usize).copied().unwrap_or(4.0);
-    // [interchange] Where an arm's lanes end at a node (further out at a
-    // sharp fork: `LaneNetwork::stop_back`).
-    let lane_end = |n: NodeId, s: SegmentId| radius(n) + net.stop_back.get(&(n, s)).copied().unwrap_or(0.0);
     for ap in &net.approaches {
-        // How far the painted stop line stands before the lane's end (the
-        // lanes end at the junction's radius; the line is drawn beyond the
-        // crosswalk, `junction::mouths`), and how much of the lane's start
-        // the junction behind it takes.
-        let ahead = if pad_node(roads, ap.node) {
-            mouths(roads, net, ap.node).iter().find(|m| m.seg == ap.segment).map_or(0.0, |m| (m.marks - lane_end(ap.node, ap.segment)).max(0.0))
-        } else {
-            0.0
-        };
+        // How far the painted stop line stands before the lane's end, and how
+        // much of the lane's start the junction behind it takes.
+        let ahead = bare_end(roads, net, ap.node, ap.segment);
         let seg = roads.segment(ap.segment);
         // [r34-offroad] No paint on a gravel road or dirt track.
         if seg.is_track() {
             continue;
         }
         let from = if seg.a == ap.node { seg.b } else { seg.a };
-        let behind = if pad_node(roads, from) {
-            mouths(roads, net, from).iter().find(|m| m.seg == ap.segment).map_or(0.0, |m| (m.marks - lane_end(from, ap.segment)).max(0.0))
-        } else {
-            0.0
-        };
+        let behind = bare_end(roads, net, from, ap.segment);
         let seg_cuts = cuts.get(&ap.segment.0).map(|v| v.as_slice()).unwrap_or(&[]);
         let (sa, sb) = roads.segment_points(ap.segment);
         // [r17-roundabouts] A two-lane arm onto a multi-lane ring is
@@ -102,6 +88,18 @@ pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inne
     g
 }
 
+/// Meters of a lane on `seg` at its end by junction `n` that lie inside the
+/// stop line: the lanes end at the junction's radius (further out at a sharp
+/// fork: `LaneNetwork::stop_back`), the road's paint beyond the crosswalk
+/// (`junction::mouths`). 0 where the street only runs on.
+fn bare_end(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId, seg: SegmentId) -> f32 {
+    if !pad_node(roads, n) {
+        return 0.0;
+    }
+    let lane_end = net.node_radius.get(n.0 as usize).copied().unwrap_or(4.0) + net.stop_back.get(&(n, seg)).copied().unwrap_or(0.0);
+    mouths(roads, net, n).iter().find(|m| m.seg == seg).map_or(0.0, |m| (m.marks - lane_end).max(0.0))
+}
+
 /// How far along a bus lane its surfacing is cut into pieces, meters: each
 /// its own shade, and short enough to follow the road's rise.
 const BUS_LANE_PIECE: f32 = 6.0;
@@ -112,7 +110,8 @@ const BUS_LANE_WORDS: f32 = 85.0;
 /// lane, patched and worn gray where the wheels run, a solid white line
 /// against the lane beside it that breaks up for the last stretch before a
 /// junction (where cars may cross it to turn), and BUS LANE lettered along
-/// it to be read by whoever drives in. Left out under crosswalks.
+/// it to be read by whoever drives in. From stop line to stop line, as the
+/// other lane lines (`bare_end`), and left out under crosswalks.
 fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>], cuts: &HashMap<u32, Vec<Cut>>, pal: &Palette) {
     if !net.has_bus_lanes {
         return;
@@ -122,8 +121,11 @@ fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: 
     let red = mix([0.30, 0.055, 0.04], pal.asphalt, 0.18);
     let white = mul(pal.lane_marker, 1.15);
     for (id, lane) in net.lanes.iter().enumerate().filter(|(_, l)| l.bus) {
-        let nd_sim::traffic::LaneKind::Road { segment, .. } = lane.kind else { continue };
-        if lane.length < 2.0 {
+        let nd_sim::traffic::LaneKind::Road { segment, forward, .. } = lane.kind else { continue };
+        let ends = roads.segment(segment);
+        let (from, to) = if forward { (ends.a, ends.b) } else { (ends.b, ends.a) };
+        let (start, stop) = (bare_end(roads, net, from, segment), lane.length - bare_end(roads, net, to, segment));
+        if stop - start < 2.0 {
             continue;
         }
         let first = (g.part(Asphalt).positions.len(), g.part(Paint).positions.len());
@@ -132,10 +134,11 @@ fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: 
         let on_zebra = |p: Vec2| zebras.iter().any(|k| k.near(p) && k.u(p).abs() < k.half + 0.4);
         let w = nd_sim::roads::LANE_WIDTH;
         let shade = |k: usize, salt: u64| (nd_sim::hash::mix(id as u64 * 7919 + k as u64, salt) % 1000) as f32 / 1000.0;
-        let n = (lane.length / BUS_LANE_PIECE).ceil().max(1.0) as usize;
+        let n = ((stop - start) / BUS_LANE_PIECE).ceil().max(1.0) as usize;
         let to_junction = net.ends_at_junction(id as nd_sim::traffic::LaneId);
         for k in 0..n {
-            let (s0, s1) = (lane.length * k as f32 / n as f32, lane.length * (k + 1) as f32 / n as f32);
+            let along = |k: usize| start + (stop - start) * k as f32 / n as f32;
+            let (s0, s1) = (along(k), along(k + 1));
             let ((a, d), (b, _)) = (lane.point_at(s0), lane.point_at(s1));
             if on_zebra(a) || on_zebra(b) || on_zebra((a + b) * 0.5) {
                 continue;
@@ -154,7 +157,7 @@ fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: 
             strip(m, 0.875, 0.55, worn);
             strip(m, (half + 1.15) * 0.5, half - 1.15, mul(coat, 0.86));
             // The line against the lane beside: solid, then broken.
-            let broken = to_junction && lane.length - s1 < 60.0;
+            let broken = to_junction && stop - s1 < 50.0;
             if !broken || k % 2 == 0 {
                 let edge = -w * 0.5;
                 g.part(Paint).ground_polygon(&[a + right * (edge - 0.13), b + right * (edge - 0.13), b + right * (edge + 0.13), a + right * (edge + 0.13)], MARK_Y + 0.002, rgba(mul(white, 0.8 + 0.2 * shade(k, 4))));
@@ -162,8 +165,8 @@ fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: 
         }
         // The words, foot toward the driver, clear of the arrows' ground at
         // the stop line and of any crosswalk.
-        let mut s = 14.0;
-        while s + 11.0 < lane.length - if to_junction { 42.0 } else { 6.0 } {
+        let mut s = start + 6.0;
+        while s + 11.0 < stop - if to_junction { 32.0 } else { 6.0 } {
             let (p, _) = lane.point_at(s + 5.5);
             if on_zebra(p) || on_zebra(lane.point_at(s).0) || on_zebra(lane.point_at(s + 11.0).0) {
                 s += 6.0;

@@ -441,7 +441,7 @@ impl Subway {
     /// [r42-transit] The best ride with one change of line at a station both
     /// call at, for a trip no line serves at both ends (or serves worse):
     /// the rider books the first ride and takes the second from the platform
-    /// there, as with buses (`Transit::plan_transfer`). `wait(line, metres)`
+    /// there, as with buses (`Transit::plan_transfer`). `wait(line, meters)`
     /// is the minutes to its next train for a rider that far from here, None
     /// when it has stopped. Every metro trip used to need one line at both
     /// its ends, however many lines met between.
@@ -451,7 +451,7 @@ impl Subway {
             return None;
         }
         let walk = walk_per_tick.max(0.1);
-        // Each line's stations in reach of an end: (station, entrance, metres).
+        // Each line's stations in reach of an end: (station, entrance, meters).
         let near = |p: Vec2| -> Vec<(MetroLineId, Vec<(usize, Vec2, f32)>)> {
             self.lines
                 .iter()

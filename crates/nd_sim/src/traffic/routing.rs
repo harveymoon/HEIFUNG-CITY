@@ -265,8 +265,8 @@ impl LaneNetwork {
     /// no U-turns (2026-12-01) stands everywhere else on the line.
     pub fn find_end_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(BusWay, bool)> {
         let around = self.find_bus_leg(from_seg, from, to_seg, to);
-        let metres = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
-        if around.as_ref().is_some_and(|(w, _)| metres(w) <= BUS_TURN_SAVES) {
+        let meters = |w: &BusWay| self.route_metres(&w.0, w.1, w.2, 0.0);
+        if around.as_ref().is_some_and(|(w, _)| meters(w) <= BUS_TURN_SAVES) {
             return around;
         }
         let (start, s0, _) = self.nearest_lane_on(from_seg, from)?;
@@ -277,10 +277,10 @@ impl LaneNetwork {
         // Lights or a circle rather than the street, where they are as near.
         let best = [(self.find_route_round_by(from_seg, from, to_seg, to, false), 0.0), (at_start, 200.0), (at_end, 200.0)]
             .into_iter()
-            .filter_map(|(w, more)| w.map(|w| (metres(&w) + more, w)))
+            .filter_map(|(w, more)| w.map(|w| (meters(&w) + more, w)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match (around, best) {
-            (Some((w, back)), Some((m, t))) => Some(if m + BUS_TURN_SAVES < metres(&w) { (t, true) } else { (w, back) }),
+            (Some((w, back)), Some((m, t))) => Some(if m + BUS_TURN_SAVES < meters(&w) { (t, true) } else { (w, back) }),
             (None, Some((_, t))) => Some((t, true)),
             (w, None) => w,
         }
@@ -304,10 +304,10 @@ impl LaneNetwork {
         Some((opp, self.lanes[opp as usize].length * (1.0 - along)))
     }
 
-    /// A bus's way `round`, never turning back, else the way `back` that does
+    /// A bus's way `around`, never turning back, else the way `back` that does
     /// (and `true` with it).
-    fn or_turn_back(&self, round: Option<BusWay>, back: impl FnOnce() -> Option<BusWay>) -> Option<(BusWay, bool)> {
-        round.map(|w| (w, false)).or_else(|| back().map(|w| (w, true)))
+    fn or_turn_back(&self, around: Option<BusWay>, back: impl FnOnce() -> Option<BusWay>) -> Option<(BusWay, bool)> {
+        around.map(|w| (w, false)).or_else(|| back().map(|w| (w, true)))
     }
 
     fn find_route_round_by(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2, no_turnback: bool) -> Option<(Vec<LaneId>, f32, f32)> {
@@ -813,7 +813,7 @@ impl LaneNetwork {
 pub type BusWay = (Vec<LaneId>, f32, f32);
 
 /// [r42-transit] How much shorter turning around must make a bus's drive at
-/// the end of its line before it does (`find_end_leg`), metres: the drive
+/// the end of its line before it does (`find_end_leg`), meters: the drive
 /// around a few blocks, no more.
 pub const BUS_TURN_SAVES: f32 = 800.0;
 
@@ -844,14 +844,14 @@ pub struct Detour<'a> {
     /// and then drives as little of them as it can (`TRACK_ACCESS_COST`).
     pub offroad: bool,
     /// [r42-transit] A bus: it drives the bus lanes (`Lane::bus`) as any
-    /// lane. Any other vehicle pays for every metre of one.
+    /// lane. Any other vehicle pays for every meter of one.
     pub bus: bool,
 }
 
-/// [r42-transit] What a metre of bus lane weighs for a vehicle that is not
-/// a bus, on top of the metre itself, and what moving over into one does:
+/// [r42-transit] What a meter of bus lane weighs for a vehicle that is not
+/// a bus, on top of the meter itself, and what moving over into one does:
 /// enough to drive in the lane beside it and move over only on the piece
-/// where it turns right or stops at the curb, never to go round the block.
+/// where it turns right or stops at the curb, never to go around the block.
 pub const BUS_LANE_WEIGHT: f32 = 2.0;
 pub const BUS_LANE_STEP: f32 = 4.0;
 /// [r42-transit] And going straight on from one: it is for turning right.
