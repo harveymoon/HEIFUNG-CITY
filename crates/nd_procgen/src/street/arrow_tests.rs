@@ -122,3 +122,41 @@ fn a_bus_lane_ends_at_the_stop_line() {
         assert!((first - m.marks).abs() < 0.2, "the red begins at the stop line: {first:.1} of {:.1} m", m.marks);
     }
 }
+
+/// [r42-transit] The same where a street drawn in short pieces comes in at so
+/// sharp an angle that it overlaps the other past its first piece (Shore Road
+/// in Hong Kong): no red on another street's lanes. And around its bends the
+/// red runs on without a gap.
+#[test]
+fn a_bus_lane_keeps_to_its_own_street_and_runs_on_around_bends() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 2, 2);
+    let d = |deg: f32| Vec2::from_angle(deg.to_radians());
+    let mut arm = vec![Vec2::ZERO];
+    for k in 0..14 {
+        arm.push(arm[k] + d(34.0 + 2.0 * k as f32) * 11.0);
+    }
+    roads.add_polyline(&arm, 2, 2);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let long: Vec<bool> = (0..roads.segments.len()).map(|i| roads.segments[i].alive && { let (a, b) = roads.segment_points(nd_sim::roads::SegmentId(i as u32)); a.y.abs().max(b.y.abs()) < 0.1 }).collect();
+    let on = |p: Vec2, main: bool| {
+        (0..long.len()).filter(|&i| roads.segments[i].alive && long[i] == main).any(|i| {
+            let (a, b) = roads.segment_points(nd_sim::roads::SegmentId(i as u32));
+            nd_sim::geom::project_on_segment(p, a, b).1.distance(p) < roads.segments[i].half_width() - 0.1
+        })
+    };
+    // The bent street alone has the bus lane.
+    assert!(net.apply_bus_lanes(|s| !long[s.0 as usize]));
+    let g = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
+    let red = g.get(Asphalt);
+    let at = |i: u32| Vec2::new(red.positions[i as usize][0], red.positions[i as usize][2]);
+    let stray: Vec<Vec2> = (0..red.positions.len() as u32).map(at).filter(|&p| on(p, true) || !on(p, false)).collect();
+    assert!(stray.is_empty(), "red off its street or on the other: {:?}", &stray[..stray.len().min(4)]);
+    // Both curb lanes, without a gap: as much red as a lane's width along them
+    // from the first piece clear of the crossing to the dead end.
+    let area: f32 = red.indices.chunks(3).map(|t| (at(t[1]) - at(t[0])).perp_dot(at(t[2]) - at(t[0])).abs() * 0.5).sum();
+    let reach = red.positions.iter().map(|p| Vec2::new(p[0], p[2]).length()).fold(f32::INFINITY, f32::min);
+    let along = area / (2.0 * (nd_sim::roads::LANE_WIDTH - 0.24));
+    assert!((along - (14.0 * 11.0 - reach)).abs() < 12.0, "{along:.0} m of red each way, from {reach:.0} m out of 154 m");
+}

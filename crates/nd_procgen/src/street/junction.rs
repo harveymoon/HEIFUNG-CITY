@@ -152,6 +152,25 @@ pub(crate) fn mouths(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId) -> Vec<M
         .collect()
 }
 
+/// [sweep-visual] The arms `m` of pad junction `node` but `seg`, as polylines
+/// with their half widths (only those that front nothing, a ramp or a
+/// highway, with `ramps_only`).
+pub(super) fn arms_beside(roads: &RoadNetwork, runs: &[Run], arm_run: &HashMap<(u32, u32), usize>, node: NodeId, m: &[Mouth], seg: Option<SegmentId>, ramps_only: bool) -> Vec<(Vec<Vec2>, f32)> {
+    m.iter()
+        .filter(|m| Some(m.seg) != seg && (!ramps_only || roads.segment(m.seg).fronts_nothing()))
+        .filter_map(|m| arm_run.get(&(node.0, m.seg.0)).map(|&ri| (runs[ri].points.clone(), roads.segment(m.seg).half_width())))
+        .collect()
+}
+
+/// [sweep-visual] How far along its run (`path`, out from the junction) arm
+/// `seg` of a junction's arms `m` is a strip of its own: from its mouth, or
+/// where its overlap with a neighbor at a sharp angle runs on past its first
+/// piece, from where it is clear of the `others`. None where it is no arm.
+pub(super) fn strip_start(m: &[Mouth], seg: Option<SegmentId>, path: &[Vec2], hw: f32, others: impl FnOnce() -> Vec<(Vec<Vec2>, f32)>) -> Option<f32> {
+    let m = m.iter().find(|m| Some(m.seg) == seg)?;
+    Some(if m.want > m.at + 0.5 { clear_along(path, m.at, path_length(path) * 0.45, &[-hw, 0.0, hw], &others()) } else { m.at })
+}
+
 /// A point of a pad's outline and the arms whose heights it takes: one arm
 /// for a point of a mouth, two for a corner where their kerb lines meet.
 #[derive(Clone, Copy, Debug)]

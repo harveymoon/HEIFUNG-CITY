@@ -73,15 +73,7 @@ impl<'a> StreetCtx<'a> {
         let lifts: Vec<Option<RunProfile>> = profiles.iter().map(|(p, z)| z.iter().any(|h| *h != 0.0).then(|| RunProfile::new(p, z, 40.0))).collect();
         let corners = junction_corners(roads, net, runs);
         let run_worn: Vec<bool> = runs.iter().map(|r| inp.land_value.at(point_along(&r.points, path_length(&r.points) * 0.5).0) < 0.35).collect();
-        let mut arm_run: HashMap<(u32, u32), usize> = HashMap::new();
-        for (ri, r) in runs.iter().enumerate() {
-            if let Some(sg) = r.end_segs[0] {
-                arm_run.insert((r.start_node.0, sg.0), ri);
-            }
-            if let Some(sg) = r.end_segs[1] {
-                arm_run.insert((r.end_node.0, sg.0), ri);
-            }
-        }
+        let arm_run = arm_runs(runs);
         let tapers: Vec<(NodeId, usize, Vec<Vec2>, f32, f32)> = (0..roads.nodes.len())
             .filter_map(|i| {
                 let n = NodeId(i as u32);
@@ -277,16 +269,7 @@ impl<'a> StreetCtx<'a> {
     /// highway, with `ramps_only`).
     pub(super) fn others_at(&self, node: NodeId, seg: Option<SegmentId>, ramps_only: bool) -> Vec<(Vec<Vec2>, f32)> {
         let Some(list) = self.pad_mouths.get(&node.0) else { return Vec::new() };
-        list.iter()
-            .filter(|m| Some(m.seg) != seg && (!ramps_only || self.roads.segment(m.seg).fronts_nothing()))
-            .filter_map(|m| self.arm_run.get(&(node.0, m.seg.0)).map(|&ri| (self.runs[ri].points.clone(), self.roads.segment(m.seg).half_width())))
-            .collect()
-    }
-
-    /// [sweep-visual] Whether an arm's overlap with the junction's other
-    /// arms runs on past its first piece.
-    pub(super) fn overlaps_on(&self, node: NodeId, seg: Option<SegmentId>) -> bool {
-        self.pad_mouths.get(&node.0).and_then(|v| seg.and_then(|s| v.iter().find(|m| m.seg == s))).is_some_and(|m| m.want > m.at + 0.5)
+        junction::arms_beside(self.roads, self.runs, &self.arm_run, node, list, seg, ramps_only)
     }
 
     /// A street that just ends (no other street, path or track at its
@@ -581,8 +564,11 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     // and unmarked.
     let run_len = path_length(pts);
     let rev: Vec<Vec2> = pts.iter().rev().copied().collect();
-    let s0 = if cx.overlaps_on(run.start_node, seg0) { clear_along(pts, c0, run_len * 0.45, &[-hw, 0.0, hw], &cx.others_at(run.start_node, seg0, false)) } else { c0 };
-    let s1 = if cx.overlaps_on(run.end_node, seg1) { clear_along(&rev, c1, run_len * 0.45, &[-hw, 0.0, hw], &cx.others_at(run.end_node, seg1, false)) } else { c1 };
+    let own = |node: NodeId, seg: Option<SegmentId>, path: &[Vec2], c: f32| match cx.pad_mouths.get(&node.0) {
+        Some(m) => junction::strip_start(m, seg, path, hw, || cx.others_at(node, seg, false)).unwrap_or(c),
+        None => c,
+    };
+    let (s0, s1) = (own(run.start_node, seg0, pts, c0), own(run.end_node, seg1, &rev, c1));
     let carriage = cut(s0, s1);
     let marked = cut(m0.max(s0), m1.max(s1));
     if carriage.len() >= 2 {
