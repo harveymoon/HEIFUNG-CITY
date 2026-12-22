@@ -832,7 +832,7 @@ fn people_by_a_pier_count_once_and_fill_no_more_than_the_standard_boats() {
     let (quiet_a, quiet_b) = (come(&w, a, b), come(&w, b, a));
     let settle = |w: &mut World, n: usize| {
         for i in 0..n {
-            w.citizens.insert(Citizen::newcomer(format!("Neighbor {i}"), 100 + i as u64, 40, None, Some(a), Vec2::ZERO, 0));
+            w.citizens.insert(Citizen::newcomer(format!("Neighbor {i}"), 100 + i as u64, 40, Some(a), None, Vec2::ZERO, 0));
         }
     };
     settle(&mut w, 240);

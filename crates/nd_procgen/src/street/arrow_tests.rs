@@ -91,3 +91,34 @@ fn a_bus_lane_is_painted_on_the_curb_lane() {
     assert!(coat.colors.iter().all(|c| c[0] > 1.5 * c[2]), "red");
     assert!(coat.positions.iter().all(|p| p[1] < MARK_Y) && paint.positions.iter().all(|p| p[1] >= MARK_Y), "the lettering lies on it");
 }
+
+/// [r42-transit] The red of a bus lane, its line and its lettering end at the
+/// stop line like every other lane line: at streets that cross at an angle
+/// they ran on past the crosswalk and left loose patches in the junction.
+#[test]
+fn a_bus_lane_ends_at_the_stop_line() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 2, 2);
+    roads.add_polyline(&[Vec2::new(-120.0, -160.0), Vec2::new(120.0, 160.0)], 2, 2);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    assert!(net.apply_bus_lanes(|_| true));
+    let node = (0..roads.nodes.len()).map(|i| nd_sim::roads::NodeId(i as u32)).find(|&n| roads.node(n).pos.length() < 0.5 && roads.node(n).segments.len() == 4).expect("the crossing");
+    let arms = mouths(&roads, &net, node);
+    assert_eq!(arms.len(), 4);
+    let g = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
+    let along = |m: &junction::Mouth, p: Vec2| if p.perp_dot(m.dir).abs() < m.hw { p.dot(m.dir) } else { f32::NEG_INFINITY };
+    for part in [Asphalt, Paint] {
+        let at: Vec<Vec2> = g.get(part).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
+        for m in &arms {
+            let inside: Vec<Vec2> = at.iter().copied().filter(|&p| along(m, p) > 0.0 && along(m, p) < m.marks - 0.1).collect();
+            assert!(inside.is_empty(), "past the stop line at {:.1} m, toward {:?}: {:?}", m.marks, m.dir, &inside[..inside.len().min(4)]);
+        }
+    }
+    // And they reach it, on every arm.
+    let red: Vec<Vec2> = g.get(Asphalt).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
+    for m in &arms {
+        let first = red.iter().map(|&p| along(m, p)).filter(|&a| a > 0.0).fold(f32::INFINITY, f32::min);
+        assert!((first - m.marks).abs() < 0.2, "the red begins at the stop line: {first:.1} of {:.1} m", m.marks);
+    }
+}

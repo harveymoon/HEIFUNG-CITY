@@ -1991,9 +1991,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
 - **Services that follow their riders** [r42-transit] (`Preset::Riders`, `Timetable::for_riders`):
   each midnight every part of the day gets the headway (or the buses out) at which yesterday's runs
   and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.02))`, or
-  shorter where that would leave no room, and at most twice or half what it was. Metro lines and
-  ferry terminals the player has set nothing for run so from their first midnight; any other line
-  can be given the preset.
+  shorter where that would leave no room, and at most twice or half what it was. Metro lines the
+  player has set nothing for run so from their first midnight; any other line can be given the
+  preset. Ferries are never switched by themselves: a pier takes one boat at a time, and with every
+  terminal's extra boats bound for the busiest one, its own could not leave (Blas Islands: ten
+  sailings a day down to one). That waits for piers with room for every boat that calls.
 - **Subway** (`nd_sim::subway`, `world/subway.rs`): the Cities: Skylines metro. A station is a
   lot taken by the city (any land use, 120 m² or more, 160 m from the next station; 15,000 to build,
   140 a day): at street level only its entrance shows, a plaza with a stairwell under an arched glass
@@ -3015,13 +3017,17 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   stand on water that reaches the map edge; it is given one or two towns off the map
   (`ports::RemoteTerminal`, named from a list per edge) beyond the edges its water reaches
   (`Landscape::water_routes_out`: a coast reaches only the edge its sea opens onto, so a terminal on a
-  west coast sails west; a river running off both sides reaches both). [r42-transit] Locals come to the pier by the minute (a
-  twelfth of the people living within 500 m of either end every 90 minutes, more in the rushes:
-  `World::pier_rate`), wait up to `PIER_PATIENCE` and take the next boat with room; those who give up
-  are counted, and the terminal's service follows its riders (above), down to a boat every 20
-  minutes. It runs as many boats as its shortest headway takes on its longest crossing
-  (`World::ferry_fleet`, two to six, `FERRY_BOAT_PER_DAY` each past two); a passenger boat turns
-  around in 12 minutes, a car ferry in 20. Its ferries take turns
+  west coast sails west; a river running off both sides reaches both). [r42-transit] Locals come to the pier by the minute
+  (`World::pier_rate`): these are a formula, not residents on a trip of their own (who wait on the
+  pier too, and board first). Every 90 minutes a twelfth of the people whose pier it is come, those
+  living within 500 m with no other terminal nearer (each counts at one terminal, whichever of its
+  boats they take), at most enough to fill one boat, more in the rushes and fewer in the evening.
+  They wait up to `PIER_PATIENCE` and take the next boat with room; those who give up are counted. A
+  terminal sails every 90 minutes until the player sets a headway, down to a boat every 20 minutes,
+  or asks for a service that follows its riders (above). It may have as many boats out as its
+  shortest headway takes on its longest run, across town or to a town off the map
+  (`Port::longest_run`, `World::ferry_fleet`: two to six; each past two costs `FERRY_BOAT_PER_DAY`
+  on a day it sails); a passenger boat turns around in 12 minutes, a car ferry in 20. Its ferries take turns
   between those towns and the other terminals in town; a run off the map sails out over the edge
   (hurried along out of sight), stands at the far pier and comes back. Visitors who come by water
   ride in on it and step off when it ties up; on the morning boats commuters come for a shift at

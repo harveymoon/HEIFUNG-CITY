@@ -711,7 +711,7 @@ square to it, never over a road (and no road may later be built over the dam).
 
 `ferry_estimate {at, kind?}`: before placing a terminal at `at` ([x, y]; `kind`
 `ferry_terminal`, the default, or `ferry_terminal_large` for car ferries): residents within
-500 m, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
+500 m with no other terminal nearer, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
 day, fares against upkeep, or why it cannot go there.
 
 #### What is already on the map: `build_highlight` [build-highlight]
@@ -947,7 +947,7 @@ mural on that building's street face now (`group`: a street-art crew id, default
 | `remove_stop` | `route`, `index` (the last stop removes the line) |
 | `set_buses` | `route`, `n` |
 | `set_fare` | `route`, `fare` (0..20) |
-| `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, text, at}`; kinds `too_few_stops`, `no_road`, `long_way_round`, `turns_back` (no way but a U-turn or a turning circle; [r25-buses]), `detour` (over 1.3x and 50 m more than the shortest legal drive; [r25-buses]), `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next; `at` [x, y] where a `turns_back` or `detour` is, else null) |
+| `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, note, text, at}` (`note`: nothing wrong, only how the line runs, as its hours or a two-way line's turn at its end; [r42-transit]); kinds `too_few_stops`, `no_road`, `long_way_round`, `turns_back` (no way but a U-turn or a turning circle; [r25-buses]), `detour` (over 1.3x and 50 m more than the shortest legal drive; [r25-buses]), `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next; `at` [x, y] where a `turns_back` or `detour` is, else null) |
 | `check` | `points` [[x,y],...]: the problems a line through those stops would have, before it is built |
 | `health` | [r18-transit] `route` (omit: every line): how well it runs, `lines` [{route, name, grade good/fair/poor, stops, two_way, length_m, direct_m, span_m, round_trip_min, timed, buses (the most it runs), headway_min, wait_min, end_to_end {from, to, ride_min, drive_min, metres}, spacing_mean_m/min/max, homes, jobs (residents and workers within a walk of a stop), overlaps [{route, name, share}], retraced (share of a loop on streets it drives twice), riders_yesterday, suggestions [{kind, leg, text}]}]; kinds `add_buses`, `split`, `straighten`, `stuck`, `stops_close`, `gap`, `overlaps`, `retraces`, `slow_ride` (the Lines window's health block and row badge) |
 | `suggest` | [r18-transit] a line worth drawing: the k-th best (`k`, default 0) pair of busy places no bus or metro joins, `{from, to, commutes, metres, stops [[x,y],...]}`; `build: true` draws it as a two-way line with buses for a bus every 20 min and opens it for editing (`route`, `row`), as the Lines window's "Suggest a line" |
@@ -1103,7 +1103,7 @@ transit, kind: cable}`; trips by cable car count as `cable` in the trip shares.
 lanes or more, kept for the buses along the whole street as it was drawn. `road` is a street piece (id
 or `[x, y]`), `route` a bus line's id (every street it drives with room for one). `on: true` marks it
 ($9 a meter of lane, from the treasury), `on: false` gives the lane back for free; without `on` the
-reply only says what there is: `way`, `on`, `metres`, `cost`, `lines` (the bus lines on the street), or
+reply only says what there is: `way`, `on`, `meters`, `cost`, `lines` (the bus lines on the street), or
 for a line `with_bus_lane`, `without` (ways) and `cost_of_the_rest`. Buses and lights and sirens drive
 it; other traffic keeps to the lanes beside it and moves over only on the last stretch before a right
 turn or a stop at the curb. In the game: a street's card (Inspect, or picked in Edit), or an open bus
@@ -1134,9 +1134,9 @@ bus line (extra buses leave the depot as a busier part starts; a bus no longer w
 on, lets its riders off at their stops and goes home), minutes between departures for the metro,
 the trains and the ferries. A line with no timetable of its own runs the standard: its kind's old
 hours and one frequency all day (buses 05:30–23:30, the metro 05:00–24:00, trains 05:00–23:00,
-ferries 06:00–22:00). [r42-transit] A metro line or ferry terminal nobody has set anything for takes
-the `riders` preset at its first midnight: `follows_riders` in the reply, each part's value worked out
-again every midnight from the day's riders (those who boarded and those who gave up), so that the
+ferries 06:00–22:00). [r42-transit] A metro line nobody has set anything for takes the `riders`
+preset at its first midnight (a ferry terminal only when asked): `follows_riders` in the reply, each
+part's value worked out again every midnight from the day's riders (those who boarded and those who gave up), so that the
 runs and the riders' waits together cost least and everyone has room (`Timetable::for_riders`; no
 more than twice or half yesterday's; the metro never beyond 20 min, ferries 90). Setting a value by
 hand ends it; setting the hours does not. Presets scale from the line's day value:
