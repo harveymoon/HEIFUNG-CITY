@@ -654,12 +654,15 @@ pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, adapt_ev: f32, p
             temperature: 0.01 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
-            post_saturation: 1.0 + 0.04 * p,
+            // The highlights' gamma pales strong colors a little; this gives
+            // it back after the curve. (Before it, more than a touch turns a
+            // sunlit orange netting lemon yellow: its blue goes below nothing.)
+            post_saturation: 1.0 + 0.06 * soft + 0.04 * p,
             midtones_range: (0.2 - 0.35 * (2.0 * soft - 1.0).max(0.0))..0.7,
         },
         shadows: ColorGradingSection { saturation: 0.95 + 0.12 * night, contrast: 1.0, gamma, gain: 1.0, lift: 0.0 },
         midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast, gamma, gain: 1.0, lift: 0.0 },
-        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night + 0.45 * soft, contrast: 1.0, gamma: gamma + 0.45 * soft, gain: 1.0 - 0.1 * soft, lift: 0.0 },
+        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night + 0.14 * soft, contrast: 1.0, gamma: gamma + 0.25 * soft, gain: 1.0 - 0.14 * soft, lift: 0.0 },
     }
 }
 
@@ -1355,6 +1358,7 @@ mod tests {
         let noon = grade(1.0, 0.0, 0.0, 0.0, false, false);
         assert!(noon.global.exposure < 0.0 && noon.shadows.gamma > 1.0);
         assert!(noon.global.midtones_range.start < -0.1 && noon.midtones.contrast == 1.0);
+        assert!(noon.highlights.saturation <= 1.07, "orange netting in the sun turns yellow");
         let legend = grade(1.0, 0.0, 0.0, 0.0, false, true);
         assert_eq!((legend.global.exposure, legend.shadows.gamma, legend.highlights.gain, legend.midtones.contrast), (0.25, 1.0, 1.0, 1.07));
         for g in [grade(0.0, 0.0, 0.0, 0.0, false, false), grade(1.0, 0.0, 1.0, 0.0, false, false)] {

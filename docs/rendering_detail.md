@@ -776,7 +776,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   low (`low_sun_gain`); on a clear day `look.rs` `shade_light` gives a shaded wall 0.65 of the sky's light
   (`SHADE_WALL`) and level ground 1.35 (`SHADE_GROUND`: the sunlit walls light it too), 40 % toward gray.
   `grade` gives a clear day 0.6 stop less exposure and its own curve (`soft`): a gamma of 1.25 opens the
-  shade; the highlights' own gamma (1.7) and gain (0.9) roll them off, with more saturation to keep the
+  shade; the highlights' own gamma (1.5) and gain (0.86) roll them off, a little saturation after the curve keeps the
   color of paint and signs, so only the sun, its glint and lit signs reach white. The midtones reach down to
   black there with no contrast (contrast above 1 crushes the shade; Bevy's blend of shadows into midtones
   runs through the highlights' numbers and would draw an outline along soft shadows). The curve is gone by
