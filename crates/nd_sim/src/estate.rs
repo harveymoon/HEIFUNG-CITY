@@ -855,6 +855,25 @@ impl Pressure {
         self.blended(&self.value, p)
     }
 
+    /// [r42-density] People living within about `r` of `p`, as counted at
+    /// midnight (the blocks whose middle lies within it); 0 before the first
+    /// count.
+    pub fn residents_near(&self, p: Vec2, r: f32) -> f32 {
+        let Some(i) = self.index(p).filter(|_| self.blocks.len() == self.n * self.n) else { return 0.0 };
+        let (x, y) = ((i % self.n) as i64, (i / self.n) as i64);
+        let k = (r / PRESSURE_CELL).ceil() as i64;
+        let mut sum = 0u32;
+        for cy in (y - k).max(0)..=(y + k).min(self.n as i64 - 1) {
+            for cx in (x - k).max(0)..=(x + k).min(self.n as i64 - 1) {
+                let j = cy as usize * self.n + cx as usize;
+                if self.cell_center(j).distance(p) <= r {
+                    sum += self.blocks[j][BLOCK_RESIDENTS] as u32;
+                }
+            }
+        }
+        sum as f32
+    }
+
     /// [r25-dense] How the block at `p` is lived in (its cell, not
     /// blended: a block is its own); `None` before the first count.
     pub fn block_at(&self, p: Vec2) -> Option<BlockDensity> {

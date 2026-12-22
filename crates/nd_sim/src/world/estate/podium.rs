@@ -19,8 +19,9 @@ use crate::podium::{floors_for_score, score, MAX_LOTS, MAX_OLD_FLOORS, MIN_FLOOR
 /// open: this many days of today's growth ...
 const LOOK_AHEAD_DAYS: f32 = 10.0;
 /// ... or, in a town that has stopped growing because its homes are full,
-/// the people its open jobs and empty desks would bring, up to this share
-/// of the homes it has (2.5% a day over those days) ...
+/// the people its open jobs and empty desks would bring; either way no more
+/// than this share of the homes it has (2.5% a day over those days: a
+/// spurt of growth is not taken for the next ten days') ...
 const COMING_FOR_WORK: f32 = 0.25;
 /// ... and this share of the homes standing empty, for people to move.
 const SPARE_HOMES: f32 = 0.08;
@@ -63,7 +64,7 @@ impl World {
         let growth = e.growth_per_day.max(0.0) * e.population as f32 / per_home * LOOK_AHEAD_DAYS;
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let work = (e.posts_room + e.jobs_free) as f32 - e.unemployed as f32;
-        let coming = growth.max((work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32));
+        let coming = growth.max(work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32);
         coming + SPARE_HOMES * e.homes_total as f32 + e.unhoused as f32 / per_home - e.homes_free as f32 - e.homes_building as f32
     }
 
@@ -222,6 +223,9 @@ impl World {
         let office = lu == LandUse::Commercial;
         let posts = self.buildings[bid].planned_capacity().1;
         self.set_business(bid, office.then(|| Business::new(BusinessKind::Office, posts)));
+        // Counted at once: the next developer today knows of it.
+        self.economy.homes_building += self.buildings[bid].planned_capacity().0 as u32;
+        self.economy.jobs_building += posts as u32;
         self.give_to(bid, dev, price);
         self.estate.stats.podium_towers_total += 1;
         self.estate.stats.assembled_lots_total += plots.len() as u32;

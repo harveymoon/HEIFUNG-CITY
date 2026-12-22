@@ -99,6 +99,13 @@ fn line(w: &World, secs: f32) {
         *plans.entry(w.podium_plan(l).map_or_else(|e| e, |_| "tower")).or_default() += 1;
     }
     println!("        plans {plans:?}");
+    let why: Vec<String> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| format!("{r:?} {}", w.economy.left_for(*r))).collect();
+    let mut tiers = [[0u32; 3]; 2];
+    for b in w.buildings.values().filter(|b| b.land_use == LandUse::Residential && b.operating()) {
+        tiers[0][b.tier.index()] += b.homes as u32;
+        tiers[1][b.tier.index()] += b.free_homes() as u32;
+    }
+    println!("        left {} | priced out {} waiting {} | homes by tier {:?} free {:?} | rent {:?} | wages adj {:?}", why.join(" "), w.economy.priced_out_total, w.economy.waiting_immigrants, tiers[0], tiers[1], w.economy.avg_rent.map(|r| r.round()), w.liveability.wage_adj.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<_>>());
     println!("        coming down {why:?} | podium towers {} ({up} open) floors {:?}..{:?} | tall lots {tall_lots} | homes wanted {:.0} offices wanted {} desks room {} opened {} closed {} | hungry {:.0}%",
         pods.len(), pods.iter().min(), pods.iter().max(), w.homes_wanted(), w.offices_wanted(), w.economy.posts_room, w.job_growth.posts_opened_total, w.job_growth.posts_closed_total,
         w.citizens.values().filter(|c| c.satiety < 0.2).count() as f32 * 100.0 / w.citizens.len().max(1) as f32);

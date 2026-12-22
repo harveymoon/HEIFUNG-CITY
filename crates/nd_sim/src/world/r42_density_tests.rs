@@ -236,6 +236,29 @@ fn homes_with_no_shop_in_reach_get_one() {
     assert!(shops.len() <= 6, "and no more than it takes: {}", shops.len());
 }
 
+/// The same offences frighten a crowded street less than an empty one: each
+/// of its people has the less to fear.
+#[test]
+fn fear_is_shared_by_the_people_on_the_street() {
+    let (mut w, homes) = street(6);
+    let at = w.lots[w.buildings[homes[homes.len() / 2]].lot].center;
+    w.society.crime.hotspots.push(crate::crime::Hotspot { pos: at, heat: 6.0 });
+    let quiet = w.fear_at(at);
+    assert!((quiet - 6.0).abs() < 1e-3);
+    for &b in &homes {
+        fill(&mut w, b, 1.0, 4);
+    }
+    w.daily_density();
+    let n = w.estate.pressure.residents_near(at, crate::crime::FEAR_RADIUS);
+    for &b in &homes {
+        fill(&mut w, b, 1.0, 40);
+    }
+    w.daily_density();
+    let crowd = w.estate.pressure.residents_near(at, crate::crime::FEAR_RADIUS);
+    assert!(n > 0.0 && crowd > 2.0 * crate::crime::FEAR_CROWD, "{n} then {crowd} people round it");
+    assert!((w.fear_at(at) - 6.0 * crate::crime::FEAR_CROWD / crowd).abs() < 1e-3);
+}
+
 /// The town's empty desks meet a shortage of jobs before new workplaces
 /// are built for it, and never make a shortage of homes.
 #[test]

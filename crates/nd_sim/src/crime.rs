@@ -123,6 +123,13 @@ pub const HOTSPOT_HEAT: f32 = 3.0;
 /// day (heat capped at `FEAR_CAP`); from `FEAR_LEAVE` the better-off may leave.
 pub const FEAR_RADIUS: f32 = 150.0;
 pub const FEAR_MOOD: f32 = 0.012;
+/// [r42-density] Up to this many people living within `FEAR_RADIUS` (about
+/// 210 a hectare) heat frightens as it is; where more do, the same offences
+/// are shared by more people and each has the less to fear
+/// (`World::fear_at`). Counted by the spot alone, a block of towers was the
+/// most dangerous street in town for having the most people in it: 330 a day
+/// left a Hong Kong of 12,000 over crime.
+pub const FEAR_CROWD: f32 = 1500.0;
 pub const FEAR_CAP: f32 = 5.0;
 pub const FEAR_LEAVE: f32 = 4.0;
 pub const FEAR_LEAVE_CHANCE: [f32; 3] = [0.0, 0.02, 0.06];
@@ -915,7 +922,7 @@ impl World {
             let Some(h) = self.households.get(hid) else { continue };
             let Some(home) = h.home else { continue };
             let Some(at) = self.building_lot(home).map(|l| l.center) else { continue };
-            let heat = *heats.entry(home).or_insert_with(|| self.society.crime.heat_at(at, FEAR_RADIUS));
+            let heat = *heats.entry(home).or_insert_with(|| self.fear_at(at));
             if heat < 0.5 {
                 continue;
             }
@@ -949,6 +956,12 @@ impl World {
         s.stats.offences_today = Default::default();
         s.stats.arrests_today = 0;
         s.stats.stolen_today = 0.0;
+    }
+
+    /// [r42-density] The crime heat round a home at `p` as its people feel
+    /// it: per head, where many live (`FEAR_CROWD`).
+    pub fn fear_at(&self, p: Vec2) -> f32 {
+        self.society.crime.heat_at(p, FEAR_RADIUS) / (self.estate.pressure.residents_near(p, FEAR_RADIUS) / FEAR_CROWD).max(1.0)
     }
 
     pub(crate) fn splat_crime(&self, b: &mut LandValueBuilder) {

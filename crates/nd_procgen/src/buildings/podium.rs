@@ -23,7 +23,7 @@ use rand::Rng;
 /// The podium stands this far in from the plot's edge, m; on the street a
 /// little more, so its ledge, awnings and signs hang over its own ground.
 const EDGE: f32 = 0.35;
-const FRONT: f32 = 1.0;
+const FRONT: f32 = 1.1;
 /// A podium storey is this much taller than a flat's, m (shop ceilings).
 const TALL: f32 = 0.5;
 /// How far the middle bay of a tower of flats stands out from its wings,
@@ -79,12 +79,16 @@ fn plans(pod: &[Vec2]) -> Vec<Plan> {
     out
 }
 
-/// The podium's outline: the plot's, in by [`EDGE`], the street side by
-/// [`FRONT`].
+/// The podium's outline: the plot's, in by [`EDGE`], the sides facing the
+/// street by [`FRONT`].
 fn outline(c: &Ctx) -> Vec<Vec2> {
     let all = offset_poly(&c.lot_poly, EDGE);
-    let (lo, hi) = bounds(&all);
-    let cut = super::kit::clip_box(&all, lo.x, hi.x, lo.y + FRONT - EDGE, hi.y);
+    let faces = c.faces(&c.lot_poly);
+    if faces.len() != c.lot_poly.len() {
+        return all;
+    }
+    let insets: Vec<f32> = faces.iter().map(|f| if f.is_front { FRONT } else { EDGE }).collect();
+    let cut = offset_edges(&c.lot_poly, &insets);
     if cut.len() >= 3 && polygon_area(&cut).abs() > polygon_area(&all).abs() * 0.5 { cut } else { all }
 }
 
