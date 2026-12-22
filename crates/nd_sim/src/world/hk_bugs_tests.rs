@@ -79,7 +79,9 @@ fn people_out_over_the_harbor_take_the_last_metro_home() {
     }
     w.add_zone(rect(-300.0, -58.0, 100.0, 50.0), LandUse::Commercial);
     let build = |w: &mut World, lu: LandUse, north: bool| {
-        let l = w.lots.iter().find(|(_, l)| l.usable() && l.land_use == lu && l.building.is_none() && (l.center.y > 100.0) == north).map(|(id, _)| id).expect("a plot");
+        // The far ends: homes in the west, the bar in the east.
+        let west = |l: &Lot| if north { l.center.x } else { -l.center.x };
+        let l = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == lu && l.building.is_none() && (l.center.y > 100.0) == north).min_by(|a, b| west(a.1).total_cmp(&west(b.1))).map(|(id, _)| id).expect("a plot");
         w.build_on(l);
         w.lots[l].building.unwrap()
     };
