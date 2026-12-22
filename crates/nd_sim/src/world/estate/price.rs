@@ -148,7 +148,8 @@ impl World {
     }
 
     /// Of `under`, the buildings the city has to buy out: not its own, nor
-    /// one already coming down, nor a tenant of one. Each once, however many plots it stands on.
+    /// one already coming down, nor a tenant of one. Each once, however
+    /// many plots it stands on.
     fn bought_out(&self, under: impl IntoIterator<Item = BuildingId>) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = Vec::new();
         for b in under {

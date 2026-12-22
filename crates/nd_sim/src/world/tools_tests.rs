@@ -191,8 +191,9 @@ fn pillars_never_take_a_protected_building() {
         assert!(w.buildings.contains_key(s), "the depot stands");
     }
     // With the grown buildings instead, the same road is built: columns
-    // buy out what is in the way.
+    // buy out what is in the way, paid for.
     let mut w = block();
+    w.economy.treasury = 1_000_000.0;
     let row = lots_on_line(&w, y, 40.0, 215.0);
     for &lot in &row {
         if w.lots[lot].building.is_none() {

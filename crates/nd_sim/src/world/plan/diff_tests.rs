@@ -91,6 +91,8 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
     let mut w = World::new(WorldConfig::default());
     w.drain_events();
     crate::scenarios::demo_district(&mut w);
+    // [r42-hkbugs] Enough to buy out what the edits take.
+    w.economy.treasury = 100_000_000.0;
     // [r38-edit] A bus line, its stops on streets the edits change.
     let line = w.add_bus_route();
     let curbs: Vec<Vec2> = w.roads.alive_segments().filter(|(_, s)| s.stop_allowed()).map(|(id, _)| w.roads.segment_points(id)).filter(|(a, b)| a.distance(*b) > 50.0).map(|(a, b)| a.lerp(b, 0.4)).step_by(4).take(8).collect();

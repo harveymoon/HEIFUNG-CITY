@@ -71,9 +71,9 @@ impl World {
     }
 
     /// Implement the player's project: what it buys out is paid for out of
-    /// the treasury (`pay_buy_outs`), saying why when it
-    /// refuses. Road works may buy out and
-    /// pull down what grew, but never a depot, station, plant, service
+    /// the treasury (`pay_buy_outs`), saying why when it refuses (the
+    /// treasury cannot pay, too). Road works may buy out and pull down what
+    /// grew, but never a depot, station, plant, service
     /// building, dock, metro station or cargo hub the player placed: a
     /// project that would take one (its roads run over the lot, or leave it
     /// with no street to stand on) is refused until the road is moved or
