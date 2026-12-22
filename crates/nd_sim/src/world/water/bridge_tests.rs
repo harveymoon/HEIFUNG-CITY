@@ -179,6 +179,7 @@ fn a_tunnel_never_becomes_a_bridge() {
     let shallow = tunnel(vec![at(0.0), at(len * 0.4), b], vec![-20.0, -20.0, 0.0]);
     let no = w.plan_road(&shallow).expect_err("breaks out of the water");
     assert!(no.why.contains("break out of the water"), "{}", no.why);
+    assert!(no.road.crossings.is_empty() && no.road.offers.is_empty() && no.road.cost.bridges == 0.0, "no bridge is offered for a tunnel");
     let near = no.at.expect("a place");
     assert!(w.landscape.water_distance(near).abs() < 20.0, "at the shore: {near:?}");
     let out = (b - a).normalize();

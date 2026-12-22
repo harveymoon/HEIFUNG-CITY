@@ -201,11 +201,17 @@ impl World {
         // [r42-bridges] The bridges it needs, what fits and what it costs.
         let new = GestureId(u64::MAX);
         crate::prof!("pr_bridges", self.find_spans(&mut laid, new, req.bridge));
+        // A tunnel that breaks out of the water is told so, not offered
+        // bridges for the stretch it comes up in.
+        let tunnel = self.tunnel_refusal(&laid.roads, |w| w == Some(new.0));
+        if tunnel.is_some() {
+            laid.spans.clear();
+        }
         let spans: Vec<&crate::bridges::BridgeSpan> = laid.spans.iter().collect();
         let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
         let cost = self.road_works_cost(&(built.clone(), built_levels.clone(), spec), &spans, &[]);
         let nodes: Vec<crate::roads::NodeId> = laid.ways.iter().flat_map(|w| w.pieces.iter()).filter_map(|&p| laid.roads.try_segment(p)).flat_map(|s| [s.a, s.b]).collect();
-        let water = self.tunnel_refusal(&laid.roads, |w| w == Some(new.0)).or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter()));
+        let water = tunnel.or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter()));
         let bridge = self.bridge_refusal(&spans, req.bridge);
         warnings.extend(self.tube_warning(&built, &built_levels));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
