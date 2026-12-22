@@ -410,8 +410,6 @@ fn line_row(ui: &mut egui::Ui, col: Color32, name: &str, open: bool, dimmed: boo
     resp.inner.union(resp.response.interact(egui::Sense::click()))
 }
 
-/// An open bus line: name and colour, buses, Edit line, figures, problems,
-/// the diagram, and the picked stop.
 /// [r42-transit] A line's streets with a bus lane, those with room for one
 /// and what they would cost (`World::line_bus_lanes`), worked out again only
 /// when the lines or the lanes change.
@@ -428,6 +426,8 @@ fn bus_lanes(ctx: &egui::Context, w: &nd_sim::World, generation: u64, rid: Route
     v
 }
 
+/// An open bus line: name and color, buses, Edit line, figures, problems,
+/// the diagram, and the picked stop.
 fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Problem], act: &mut Option<Act>) {
     let w = &p.sim.world;
     let r = &w.transit.routes[rid];

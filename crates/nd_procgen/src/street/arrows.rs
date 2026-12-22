@@ -224,7 +224,7 @@ impl BusLane {
             }
         };
         let drawn = |g: &mut Geometry| (g.part(Asphalt).positions.len(), g.part(Paint).positions.len());
-        // Lines along the lane at each offset its strips need: mitred around
+        // Lines along the lane at each offset its strips need: mitered around
         // the bends, so nothing opens between two pieces.
         let middle: Vec<Vec2> = self.cross.iter().map(|c| c.1).collect();
         let line = |off: f32| offset_path(&middle, self.lane + off);

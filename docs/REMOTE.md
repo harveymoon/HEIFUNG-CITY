@@ -1145,8 +1145,9 @@ hand ends it; setting the hours does not. Presets scale from the line's day valu
 hours, one value), `24h` (round the clock), `night_owl` (the evening as busy as the day and a
 sparse night service). Running costs follow the runs: buses per bus-minute, the metro per run;
 trains and ferries pay their stations' and terminals' upkeep for the standard timetable and
-`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it, and `FERRY_BOAT_PER_DAY` (120) for each boat past two that a terminal's
-shortest headway needs (`World::ferry_fleet`, at most six). Riders only choose a line
+`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it, and `FERRY_BOAT_PER_DAY` (120)
+for each of a terminal's boats past two that sailed that day (it has as many as its shortest headway
+needs, at most six: `World::ferry_fleet`). Riders only choose a line
 that will still run when they reach the stop or platform (for the metro: a train still due at
 their station, within a headway), and riders still waiting give up only once their line's own
 service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).

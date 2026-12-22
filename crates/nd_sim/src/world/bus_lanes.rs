@@ -7,7 +7,9 @@
 //! Buses and lights and sirens drive it; everyone else drives in the lanes
 //! beside it and moves over only to turn right or stop at the curb
 //! (`traffic/routing.rs`, `traffic/lane_change.rs`). Streets that wide have no
-//! curb parking, so nothing stands in it but buses at their stops.
+//! legal curb parking, but a driver who finds nowhere else leaves the car at
+//! the curb all the same (`ParkKind::Overflow`), partly in the bus lane, and
+//! the buses drive through it (todo.md: tow cars parked in a bus lane).
 
 use super::*;
 use crate::roads::SegmentId;
@@ -104,6 +106,7 @@ impl World {
             return Err(if on { "it has a bus lane already" } else { "it has no bus lane" }.into());
         }
         let meters: f32 = ways.iter().map(|&w| self.way_bus_lane_meters(w)).sum();
+        let parts = ways.iter().flat_map(|&w| self.way_parts(w)).collect::<Vec<u64>>();
         if on {
             if meters <= 0.0 {
                 return Err(NO_ROOM.into());
@@ -113,9 +116,9 @@ impl World {
                 return Err(format!("the treasury has {:.0}; {meters:.0} m of bus lane costs {cost:.0}", self.economy.treasury.max(0.0)));
             }
             self.economy.debit_item(Flow::Construction, cost, Item::Named("Bus lanes".into()));
-            self.bus_lanes.extend(ways);
+            self.bus_lanes.extend(parts);
         } else {
-            self.bus_lanes.retain(|w| !ways.contains(w));
+            self.bus_lanes.retain(|w| !parts.contains(w));
         }
         self.apply_bus_lanes();
         // Turns the new arrows no longer allow; and everyone on the way

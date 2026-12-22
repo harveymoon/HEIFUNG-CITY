@@ -123,18 +123,18 @@ fn a_bus_lane_ends_at_the_stop_line() {
     }
 }
 
-/// [r42-transit] The same where a street drawn in short pieces comes in at so
-/// sharp an angle that it overlaps the other past its first piece (Shore Road
-/// in Hong Kong): no red on another street's lanes. And around its bends the
-/// red runs on without a gap.
+/// [r42-transit] The same where a street drawn in short pieces leaves the other
+/// at an angle and then runs close beside it, so that they overlap past its
+/// first piece and past its own stop line (Shore Road in Hong Kong): no red on
+/// another street's lanes. And around its bends the red runs on without a gap.
 #[test]
 fn a_bus_lane_keeps_to_its_own_street_and_runs_on_around_bends() {
     let mut roads = RoadNetwork::default();
     roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 2, 2);
     let d = |deg: f32| Vec2::from_angle(deg.to_radians());
     let mut arm = vec![Vec2::ZERO];
-    for k in 0..14 {
-        arm.push(arm[k] + d(34.0 + 2.0 * k as f32) * 11.0);
+    for (k, deg) in [40.0, 10.0, 10.0, 10.0, 10.0, 14.0, 18.0, 22.0, 26.0, 30.0, 34.0, 38.0, 42.0, 46.0].into_iter().enumerate() {
+        arm.push(arm[k] + d(deg) * 11.0);
     }
     roads.add_polyline(&arm, 2, 2);
     let mut net = LaneNetwork::default();

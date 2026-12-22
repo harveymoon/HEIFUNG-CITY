@@ -128,8 +128,7 @@ impl World {
         let what = self.way_surface(way).label();
         let (m, _) = self.way_length(way.0);
         self.economy.debit_item(Flow::Construction, cost, Item::Named("Paving a track".to_string()));
-        self.way_surfaces.remove(&way.0);
-        self.relay_surfaces();
+        self.resurface(way, WaySurface::Paved);
         Ok(format!("{what} paved into a street: {m:.0} m for {cost:.0}"))
     }
 
@@ -147,9 +146,17 @@ impl World {
         if lanes > 2 {
             return Err("only a street of one lane each way can become a track".into());
         }
-        self.way_surfaces.insert(way.0, surface);
-        self.relay_surfaces();
+        self.resurface(way, surface);
         Ok(format!("{m:.0} m of street left to go back to {}", surface.label().to_lowercase()))
+    }
+
+    /// Give built way `way` (and the parts of it a pending project cuts off)
+    /// `surface`, and lay the network again.
+    fn resurface(&mut self, way: GestureId, surface: WaySurface) {
+        for part in self.way_parts(way.0) {
+            self.set_way_surface(GestureId(part), surface);
+        }
+        self.relay_surfaces();
     }
 
     /// [r34-offroad] Lay the network again after a surface changed (the
