@@ -12,7 +12,7 @@
 //! (`World::low_bridge_on`).
 
 use crate::landscape::{Landscape, BRIDGE_CLEARANCE, WATER_LEVEL};
-use crate::roads::{NodeId, RoadKind, RoadNetwork, SegmentId, WaySpec};
+use crate::roads::{self, NodeId, RoadKind, RoadNetwork, SegmentId, WaySpec};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -86,8 +86,8 @@ impl BridgeKind {
     /// One line for the tool's hover.
     pub fn hint(self) -> &'static str {
         match self {
-            BridgeKind::Girder => "Plain concrete beams on piers every 28 m or so: the cheapest, any length and any bend. Its deck stays level, 7 m over the water: only small boats pass.",
-            BridgeKind::BoxGirder => "A deep concrete box, haunched over piers 45 to 110 m apart, with a gentle crest: fewer piers in the water. From 45 m.",
+            BridgeKind::Girder => "Plain concrete beams on piers every 28 m or so: the cheapest, any length and any bend. Its deck stays level, 7 m over the water: only small boats have room (a ship with no other way still sails through).",
+            BridgeKind::BoxGirder => "A deep concrete box, haunched over piers 45 to 110 m apart, with a gentle crest (level where another way joins it over the water): fewer piers in the water. From 45 m.",
             BridgeKind::Truss => "Steel trusses either side of the deck, up to 120 m a span: the railway classic. From 40 m, straight.",
             BridgeKind::DeckArch => "Concrete arches under the deck, as wide as the deck's height over the water allows. From 24 m, straight.",
             BridgeKind::TiedArch => "A steel arch up to 220 m wide over the deck, which hangs from it. From 50 m, straight.",
@@ -105,6 +105,11 @@ impl BridgeKind {
     /// The cheap, plain ones; the rest are landmarks and cost more.
     pub fn simple(self) -> bool {
         matches!(self, BridgeKind::Girder | BridgeKind::BoxGirder)
+    }
+
+    /// Steel or cables stand over its deck: nothing passes over it.
+    fn framed(self) -> bool {
+        !matches!(self, BridgeKind::Girder | BridgeKind::BoxGirder | BridgeKind::DeckArch)
     }
 
     /// Price of a square meter of its deck at its shortest spans, piers and
@@ -169,8 +174,12 @@ pub struct Crossing {
     pub bend: f32,
     /// Another way joins it over the water.
     pub joined: bool,
-    /// Another way passes over it there.
-    pub crossed_over: bool,
+    /// Another way passes over it there: the most its deck may climb
+    /// mid-water and stay clear of that way.
+    pub headroom: Option<f32>,
+    /// The share of it on the city's land: past that it runs on to
+    /// elsewhere, at elsewhere's expense.
+    pub owned: f32,
     /// The water's depth at its deepest, meters.
     pub depth: f32,
     /// Heights of the deck at the two banks.
@@ -241,16 +250,22 @@ impl Crossing {
             if self.joined {
                 return Err("another way joins it over the water".into());
             }
+            if self.headroom.is_some() && kind.framed() {
+                return Err("another way passes over it there".into());
+            }
             if self.bend > MAX_BEND {
                 return Err(format!("it must run straight over the water, this way turns {:.0} degrees there", self.bend));
             }
         }
         let mut out = Layout { depth: BRIDGE_DECK_DEPTH, ..Default::default() };
         // The crest: as high as the way's grade takes it from the banks, up
-        // to what clears every ship. A plain girder deck stays level.
-        if kind != BridgeKind::Girder && !self.crossed_over {
+        // to what clears every ship and stays under what passes over it. A
+        // plain girder deck stays level, and so does any that another way
+        // joins over the water: the decks meet at one height there.
+        if kind != BridgeKind::Girder && !self.joined {
             let base = 0.5 * (self.ends[0] + self.ends[1]);
-            out.crest = (crest_grade(self.way) * len * 0.25).min((WATER_LEVEL + SHIP_DECK - base).max(0.0));
+            let climb = (crest_grade(self.way) * len * 0.25).min((WATER_LEVEL + SHIP_DECK - base).max(0.0));
+            out.crest = climb.min(self.headroom.unwrap_or(f32::INFINITY));
         }
         let even = |s0: f32, s1: f32, n: usize| (1..n).map(move |k| s0 + (s1 - s0) * k as f32 / n as f32);
         let girders = |s0: f32, s1: f32| even(s0, s1, ((s1 - s0) / GIRDER_SPAN).ceil().max(1.0) as usize);
@@ -333,8 +348,9 @@ impl Crossing {
         }
     }
 
-    /// What `kind` costs here: its deck by the square meter, more the
-    /// wider its spans, and every pier and tower by how deep the water is.
+    /// What `kind` costs the city here: its deck by the square meter, more
+    /// the wider its spans, and every pier and tower by how deep the water
+    /// is, for the share of it on the city's land.
     pub fn price(&self, kind: BridgeKind, layout: &Layout) -> f32 {
         let width = self.hw * 2.0;
         let span = layout.widest(self.len);
@@ -344,7 +360,7 @@ impl Crossing {
         let deck = self.len * width * kind.deck_price() * load * reach.max(1.0);
         let sunk = 1.0 + self.depth.max(0.0) / 5.0;
         let pier = 9.0 * width * sunk;
-        deck + layout.piers.len() as f32 * pier + layout.towers.len() as f32 * layout.height * width * 4.0 * sunk
+        (deck + layout.piers.len() as f32 * pier + layout.towers.len() as f32 * layout.height * width * 4.0 * sunk) * self.owned
     }
 
     /// Room for ships under the middle of the deck, meters.
@@ -461,17 +477,45 @@ impl BridgeSpan {
         crate::landscape::way_height(roads, z, inner, sid, if forward { t } else { 1.0 - t })
     }
 
-    /// Height its crest adds at `s` over the line between the banks.
-    pub fn crest_at(&self, s: f32) -> f32 {
+    /// Height of the line between its banks at `s`, and the share of its
+    /// crest that stands over it there.
+    fn rise(&self, s: f32) -> (f32, f32) {
         let u = (s / self.crossing.len.max(1e-3)).clamp(0.0, 1.0);
-        4.0 * self.layout.crest * u * (1.0 - u)
+        (self.crossing.ends[0] + (self.crossing.ends[1] - self.crossing.ends[0]) * u, 4.0 * u * (1.0 - u))
     }
 
     /// Height of its deck `s` meters along as it is laid out: the line
     /// between its banks and the crest.
     pub fn profile(&self, s: f32) -> f32 {
-        let u = (s / self.crossing.len.max(1e-3)).clamp(0.0, 1.0);
-        self.crossing.ends[0] + (self.crossing.ends[1] - self.crossing.ends[0]) * u + self.crest_at(s)
+        let (line, share) = self.rise(s);
+        line + self.layout.crest * share
+    }
+
+    /// Height of its deck mid-water.
+    pub fn top(&self) -> f32 {
+        self.profile(self.crossing.len * 0.5)
+    }
+
+    /// It is more than a plain level deck: works beside it must leave it so.
+    pub fn stands_high(&self) -> bool {
+        !self.kind.simple() || self.layout.crest > 0.0
+    }
+
+    /// Hold its crest under what passes over it: `crossings` of the network
+    /// it is in, by the piece below, `z` the height of the road at a node.
+    fn hold_under(&mut self, roads: &RoadNetwork, crossings: &BTreeMap<SegmentId, Vec<&roads::Crossing>>, z: &impl Fn(NodeId) -> f32) {
+        for (k, (piece, forward)) in self.pieces.iter().enumerate() {
+            for c in crossings.get(piece).into_iter().flatten() {
+                let over = roads.segment(c.upper.0);
+                let room = z(over.a) + (z(over.b) - z(over.a)) * c.upper.1 - crate::landscape::crossing_clearance(roads, c);
+                let s = self.at[k] + (self.at[k + 1] - self.at[k]) * if *forward { c.lower.1 } else { 1.0 - c.lower.1 };
+                // Clear of it all the way across.
+                let half = deck_half(over);
+                let climb = [s - half, s, s + half].into_iter().map(|s| self.rise(s)).map(|(line, share)| (room - line) / share.max(0.02)).fold(f32::INFINITY, f32::min);
+                let most = &mut self.crossing.headroom;
+                *most = Some(most.unwrap_or(f32::INFINITY).min(climb.max(0.0)));
+            }
+        }
     }
 
     /// A deck arch's ribs at `s`: heights of their top and underside, from
@@ -539,12 +583,17 @@ pub fn deck_half(seg: &crate::roads::Segment) -> f32 {
 
 /// Every bridge over water in `roads` (its bridges marked,
 /// `World::mark_bridges_on`): each way's runs of pieces from bank to bank,
-/// in the order the pieces were laid. `keep`: only the ways it takes.
-/// `end_z`: the height of the deck at a node on the bank.
-pub fn spans_of(land: &Landscape, roads: &RoadNetwork, chosen: &BTreeMap<u64, BridgeKind>, keep: impl Fn(Option<u64>) -> bool, end_z: impl Fn(NodeId) -> f32) -> Vec<BridgeSpan> {
+/// in the order the pieces were laid. `keep`: only the ways it takes. `z`:
+/// the height of the road at a node, before any crest. `crossings`: where
+/// ways of `roads` pass over each other (`RoadNetwork::grade_crossings`).
+pub fn spans_of(land: &Landscape, roads: &RoadNetwork, chosen: &BTreeMap<u64, BridgeKind>, keep: impl Fn(Option<u64>) -> bool, z: impl Fn(NodeId) -> f32, crossings: &[roads::Crossing]) -> Vec<BridgeSpan> {
     let mut out = Vec::new();
     if land.is_flat() {
         return out;
+    }
+    let mut below: BTreeMap<SegmentId, Vec<&roads::Crossing>> = BTreeMap::new();
+    for c in crossings {
+        below.entry(c.lower.0).or_default().push(c);
     }
     let over = |s: &crate::roads::Segment| s.alive && s.bridge && !s.viaduct;
     let mut taken = vec![false; roads.segments.len()];
@@ -584,12 +633,13 @@ pub fn spans_of(land: &Landscape, roads: &RoadNetwork, chosen: &BTreeMap<u64, Br
         let (pieces, nodes): (Vec<_>, Vec<_>) = (pieces.into(), nodes.into());
         let line: Vec<Vec2> = nodes.iter().map(|n| roads.node(*n).pos).collect();
         let mut at = vec![0.0f32];
-        let (mut depth, mut bend) = (0.0f32, 0.0f32);
+        let (mut depth, mut bend, mut owned) = (0.0f32, 0.0f32, 0.0f32);
         for (k, w) in line.windows(2).enumerate() {
             let len = w[0].distance(w[1]);
             at.push(at[k] + len);
             let n = (len / 12.0).ceil().max(1.0) as usize;
             depth = (0..=n).map(|k| WATER_LEVEL - land.height(w[0].lerp(w[1], k as f32 / n as f32))).fold(depth, f32::max);
+            owned += len / n as f32 * (0..n).filter(|k| land.owns(w[0].lerp(w[1], (*k as f32 + 0.5) / n as f32))).count() as f32;
         }
         for w in line.windows(3) {
             let (u, v) = ((w[1] - w[0]).normalize_or_zero(), (w[2] - w[1]).normalize_or_zero());
@@ -602,27 +652,23 @@ pub fn spans_of(land: &Landscape, roads: &RoadNetwork, chosen: &BTreeMap<u64, Br
             len,
             bend,
             joined,
-            crossed_over: false,
+            headroom: None,
+            owned: (owned / len.max(1e-3)).min(1.0),
             depth,
-            ends: [end_z(nodes[0]), end_z(nodes[nodes.len() - 1])],
+            ends: [z(nodes[0]), z(nodes[nodes.len() - 1])],
             way: seg.kind,
             hw: pieces.iter().map(|p| deck_half(roads.segment(p.0))).fold(0.0, f32::max),
             middle: line[0],
         };
         let mut span = BridgeSpan { way: seg.way, kind: BridgeKind::Girder, crossing, layout: Layout::default(), pieces, nodes, line, at };
         span.crossing.middle = span.point(len * 0.5).0;
-        span.lay(chosen);
+        span.hold_under(roads, &below, &z);
+        // As the kind its way was given (or girders).
+        let want = span.way.and_then(|w| chosen.get(&w)).copied().unwrap_or_default();
+        (span.kind, span.layout) = span.crossing.fitted(want);
         out.push(span);
     }
     out
-}
-
-impl BridgeSpan {
-    /// Lay it out as the kind its way was given (or girders).
-    pub fn lay(&mut self, chosen: &BTreeMap<u64, BridgeKind>) {
-        let want = self.way.and_then(|w| chosen.get(&w)).copied().unwrap_or_default();
-        (self.kind, self.layout) = self.crossing.fitted(want);
-    }
 }
 
 /// The least a bridge's deck stands at on its banks.
@@ -706,7 +752,7 @@ mod tests {
     use super::*;
 
     fn over(len: f32) -> Crossing {
-        Crossing { len, bend: 0.0, joined: false, crossed_over: false, depth: 6.0, ends: [7.0, 7.0], way: RoadKind::Street, hw: 8.0, middle: Vec2::ZERO }
+        Crossing { len, bend: 0.0, joined: false, headroom: None, owned: 1.0, depth: 6.0, ends: [7.0, 7.0], way: RoadKind::Street, hw: 8.0, middle: Vec2::ZERO }
     }
 
     fn fits(c: &Crossing) -> Vec<BridgeKind> {
@@ -725,6 +771,8 @@ mod tests {
         // A bend or a junction over the water leaves the plain ones.
         assert_eq!(fits(&Crossing { bend: 12.0, ..over(1000.0) }), [Girder, BoxGirder]);
         assert_eq!(fits(&Crossing { joined: true, ..over(1000.0) }), [Girder, BoxGirder]);
+        // A way over it stands where trusses, arches and cables would.
+        assert_eq!(fits(&Crossing { headroom: Some(8.0), ..over(1000.0) }), [Girder, BoxGirder, DeckArch]);
     }
 
     /// The price grows with length, width, depth and span; the special
@@ -739,6 +787,8 @@ mod tests {
             assert!(price(&Crossing { hw: 12.0, ..c }, k) > price(&c, k), "{k:?} wider");
             assert!(price(&Crossing { depth: 14.0, ..c }, k) > price(&c, k), "{k:?} deeper");
         }
+        // What runs on past the city's land is not the city's to pay.
+        assert_eq!(price(&Crossing { owned: 0.25, ..c }, BridgeKind::Truss), price(&c, BridgeKind::Truss) * 0.25);
         let cheapest_special = BridgeKind::ALL.into_iter().filter(|k| !k.simple() && c.layout(*k).is_ok()).map(|k| price(&c, k)).fold(f32::MAX, f32::min);
         assert!(price(&c, BridgeKind::Girder) < price(&c, BridgeKind::BoxGirder) && price(&c, BridgeKind::BoxGirder) < cheapest_special);
         let small = price(&over(60.0), BridgeKind::Girder);
@@ -763,6 +813,10 @@ mod tests {
         let c = over(950.0);
         assert!(c.room(&c.layout(BridgeKind::Suspension).unwrap()) >= 14.2, "every ship passes under a long suspension bridge");
         assert!(c.room(&c.layout(BridgeKind::Girder).unwrap()) < 7.0, "girders stay low");
+        // Level where another way joins it, and under what passes over it.
+        assert_eq!(Crossing { joined: true, ..c }.layout(BridgeKind::BoxGirder).unwrap().crest, 0.0);
+        assert_eq!(Crossing { headroom: Some(3.0), ..c }.layout(BridgeKind::DeckArch).unwrap().crest, 3.0);
+        assert_eq!(Crossing { headroom: Some(30.0), ..c }.layout(BridgeKind::BoxGirder), c.layout(BridgeKind::BoxGirder));
         assert_eq!(c.layout(BridgeKind::Suspension).unwrap().widest(950.0).round(), 570.0);
     }
 

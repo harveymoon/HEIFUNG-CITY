@@ -30,6 +30,16 @@ const SLAB: f32 = 0.35;
 /// stand, meters.
 const FRAME_OUT: f32 = 0.55;
 
+/// Half the length and half the width of a suspension bridge's anchor
+/// blocks where they stand on the ground, meters.
+const ANCHOR: (f32, f32) = (7.5, 2.4);
+
+/// How far outside the deck's edge the outriggers of a suspension bridge
+/// with towers `leg` wide reach, meters.
+fn outrigger_edge(leg: f32) -> f32 {
+    FRAME_OUT + leg * 0.5 + 0.35
+}
+
 /// Another deck's parapets give way to it this far from where it joins.
 const JOIN_REACH: f32 = 60.0;
 
@@ -72,11 +82,13 @@ impl Look {
     }
 }
 
-/// One bridge being drawn: its layout, the height of its road and the bed.
+/// One bridge being drawn: its layout and the height of its road, over the
+/// ground (and the bed of the water) of `world`.
 struct Drawer<'a> {
     b: &'a BridgeSpan,
+    world: &'a World,
+    roads: &'a RoadNetwork,
     road: &'a dyn Fn(f32) -> f32,
-    bed: &'a dyn Fn(Vec2) -> f32,
     look: Look,
     cells: Vec<Geometry>,
     /// How far along another way's bridge joins it, and the decks that go on
@@ -87,11 +99,10 @@ struct Drawer<'a> {
 
 /// Every bridge over water of the city, in cells along their lengths.
 pub fn bridges(world: &World, palette: &Palette) -> Vec<Geometry> {
-    let land = &world.landscape;
     let mut out = Vec::new();
     for b in &world.bridges.spans {
         let road = |s: f32| b.deck(s, &world.roads, &world.road_z, &world.road_inner);
-        out.extend(bridge(b, &world.roads, &road, &|p| land.height(p), palette));
+        out.extend(bridge(world, b, &world.roads, &road, palette));
     }
     let mut gores = Geometry::default();
     gore_decks(world, &mut gores, mul(palette.concrete(0), 0.85));
@@ -100,13 +111,13 @@ pub fn bridges(world: &World, palette: &Palette) -> Vec<Geometry> {
     out
 }
 
-/// One bridge: `road` its height along it, `bed` the ground under the
-/// water, `roads` the network its pieces are in. The plan's hologram draws
-/// a bridge not built yet with it too.
-pub fn bridge(b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, bed: &dyn Fn(Vec2) -> f32, palette: &Palette) -> Vec<Geometry> {
+/// One bridge of `world`: `road` its height along it, `roads` the network
+/// its pieces are in. The plan's hologram draws a bridge not built yet with
+/// it too.
+pub fn bridge(world: &World, b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, palette: &Palette) -> Vec<Geometry> {
     let n = (b.len() / CELL).ceil().max(1.0) as usize;
     let (joins, decks) = joined_decks(b, roads);
-    let mut d = Drawer { b, road, bed, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), joins, decks };
+    let mut d = Drawer { b, world, roads, road, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), joins, decks };
     d.deck();
     d.edges();
     d.piers();
@@ -120,7 +131,7 @@ pub fn bridge(b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, be
         BridgeKind::Suspension => d.suspension(),
     }
     d.lights();
-    d.banks(roads);
+    d.banks();
     d.cells
 }
 
@@ -161,6 +172,32 @@ fn joined_decks(b: &BridgeSpan, roads: &RoadNetwork) -> (Vec<f32>, Vec<(Vec2, Ve
 }
 
 impl Drawer<'_> {
+    /// The ground at `p`, the bed under water.
+    fn bed(&self, p: Vec2) -> f32 {
+        self.world.landscape.height(p)
+    }
+
+    /// Does a lot, land cut for one, or another way take ground under
+    /// `outline`?
+    fn taken(&self, outline: &[Vec2]) -> bool {
+        use nd_sim::zoning::polygons_overlap;
+        let w = self.world;
+        let (lo, hi) = nd_sim::geom::bounds(outline);
+        w.parcels.in_box(lo, hi).into_iter().any(|i| polygons_overlap(outline, &w.parcels.parcels[i].polygon))
+            || w.lots.values().any(|l| l.center.distance(lo) < 250.0 && nd_sim::geom::boxes_overlap(nd_sim::geom::bounds(&l.polygon), (lo, hi), 0.0) && polygons_overlap(outline, &l.polygon))
+            || self.roads.segments_in_box(lo - Vec2::splat(30.0), hi + Vec2::splat(30.0)).any(|o| {
+                let s = self.roads.segment(o);
+                let (a, b) = self.roads.segment_points(o);
+                let edges = (0..outline.len()).map(|k| nd_sim::geom::segment_distance_between(outline[k], outline[(k + 1) % outline.len()], a, b));
+                s.way != self.b.way && edges.fold(f32::INFINITY, f32::min) < nd_sim::bridges::deck_half(s)
+            })
+    }
+
+    /// The ground an anchor block at `q` takes, by the bank at `s`.
+    fn block(&self, q: Vec2, s: f32) -> Vec<Vec2> {
+        MeshData::rect(q, ANCHOR.0, ANCHOR.1, self.yaw(s), 0.0).into_iter().map(|c| Vec2::new(c.x, c.z)).collect()
+    }
+
     fn len(&self) -> f32 {
         self.b.len()
     }
@@ -410,7 +447,7 @@ impl Drawer<'_> {
     fn footing(&mut self, s: f32, along: f32, across: f32) {
         let (p, d) = self.b.point(s);
         let side = Vec2::new(-d.y, d.x);
-        let bed = (self.bed)(p).min(WATER_LEVEL - 1.0);
+        let bed = self.bed(p).min(WATER_LEVEL - 1.0);
         let c = self.look.concrete;
         let ring = |grow: f32, y: f32| -> Vec<Vec3> {
             let (a, w) = (along + grow, across + grow);
@@ -840,7 +877,22 @@ impl Drawer<'_> {
         // The cable's height over the road: from an anchorage up to the
         // tower's saddle, down to just over the deck at mid-span.
         let low = 2.4;
-        let (a0, a1) = (0.0, len);
+        // The anchorages: a great block on either side of the road's end,
+        // on the bank or, where a lot or another street has that ground,
+        // as far out toward the water as it takes to stand clear.
+        let blocks = [0.0, len].map(|s| {
+            let inward = if s == 0.0 { 1.0 } else { -1.0 };
+            let at = |back: f32| {
+                let (p, d) = self.b.point(s);
+                // Under the cable, and clear of the sidewalk.
+                let out = (side + 1.0).max(self.hw() + ANCHOR.1 + 0.1);
+                [-1.0f32, 1.0].map(|sgn| p + d.perp() * (sgn * out) + d * (inward * back))
+            };
+            let clear = |back: &f32| at(*back).iter().all(|q| !self.taken(&self.block(*q, s)));
+            let back = (0..).map(|k| k as f32 * 4.0 - 5.0).take_while(|b| *b < t0 * 0.5).find(clear).unwrap_or(-5.0);
+            (s, inward, back, at(back))
+        });
+        let (a0, a1) = (blocks[0].2 + 5.0, len - blocks[1].2 - 5.0);
         let cable = |s: f32| -> f32 {
             if s < t0 {
                 let u = (s - a0) / (t0 - a0);
@@ -857,7 +909,7 @@ impl Drawer<'_> {
         let look = self.look;
         for sgn in [-1.0f32, 1.0] {
             let v = sgn * side;
-            for (s0, s1) in [(0.0, t0), (t0, t1), (t1, len)] {
+            for (s0, s1) in [(a0, t0), (t0, t1), (t1, a1)] {
                 let st = self.stations(s0, s1, ((s1 - s0) / 28.0).clamp(4.0, 16.0));
                 for w2 in st.windows(2) {
                     let (a, b) = (self.at(w2[0], v, cable(w2[0])), self.at(w2[1], v, cable(w2[1])));
@@ -869,7 +921,7 @@ impl Drawer<'_> {
             let n = (len / 9.0).round() as usize;
             for k in 1..n {
                 let s = len * k as f32 / n as f32;
-                if (s - t0).abs() < w + 2.0 || (s - t1).abs() < w + 2.0 {
+                if (s - t0).abs() < w + 2.0 || (s - t1).abs() < w + 2.0 || s < a0 + 1.0 || s > a1 - 1.0 {
                     continue;
                 }
                 let up = cable(s);
@@ -889,17 +941,15 @@ impl Drawer<'_> {
                 self.cells_glow(s).boxed(b + Vec3::Y * (r + 0.32), Vec3::splat((len / 1500.0).clamp(0.3, 0.75)), yaw, rgba(look.bulbs));
             }
             // Outriggers the hangers hold the deck by.
-            self.bar_along(0.0, len, sgn * (hw + w * 0.25), -0.25, w * 0.5 + 0.7, 0.35, Surface::Matte, mul(look.paint, 0.85));
-            // The anchorages: a great block on either bank.
-            for s in [0.0, len] {
-                let out = if s == 0.0 { -1.0 } else { 1.0 };
-                let (p, d) = self.b.point(s);
-                let q = p + Vec2::new(-d.y, d.x) * (sgn * (side + 1.0)) + d * (out * 5.0);
-                let ground = (self.bed)(q).max(WATER_LEVEL) - 1.5;
-                let top = (self.road)(s) + 1.3;
-                let yaw = self.yaw(s);
+            let out = self.hw() + outrigger_edge(w);
+            self.bar_along(0.0, len, sgn * (hw - 0.35 + out) * 0.5, -0.25, out - hw + 0.35, 0.35, Surface::Matte, mul(look.paint, 0.85));
+        }
+        for (s, inward, back, at) in blocks {
+            let (d, yaw, top) = (self.dir(s), self.yaw(s), (self.road)(s + inward * back.max(0.0)) + 1.3);
+            for q in at {
+                let foot = self.block(q, s).iter().map(|c| self.bed(*c)).fold(f32::INFINITY, f32::min) - 1.0;
                 let part = self.cell(s).part(Surface::Concrete);
-                part.frustum(&MeshData::rect(q, 7.5, 2.4, yaw, ground), &MeshData::rect(q - d * (out * 1.2), 5.2, 1.7, yaw, top), rgba(mul(look.concrete, 0.96)));
+                part.frustum(&MeshData::rect(q, ANCHOR.0, ANCHOR.1, yaw, foot), &MeshData::rect(q + d * (inward * 1.2), 5.2, 1.7, yaw, top), rgba(mul(look.concrete, 0.96)));
             }
         }
     }
@@ -916,9 +966,10 @@ impl Drawer<'_> {
             for sgn in [-1.0f32, 1.0] {
                 let st = self.stations(0.0, len, self.step());
                 for w in st.windows(2) {
-                    // (Outside the arch's tie where that covers the edge.)
+                    // (Outside the arch's tie or the outriggers where those
+                    // cover the edge.)
                     let tied = self.b.kind == BridgeKind::TiedArch && l.mains.iter().any(|m| w[1] > m.0 && w[0] < m.1);
-                    let out = if tied { FRAME_OUT + 0.32 } else { 0.26 };
+                    let out = if tied { FRAME_OUT + 0.32 } else if self.b.kind == BridgeKind::Suspension { outrigger_edge(l.leg) + 0.08 } else { 0.26 };
                     let (a, b) = (self.at(w[0], sgn * (hw + out), -0.34), self.at(w[1], sgn * (hw + out), -0.34));
                     self.cells_glow(w[0]).beam(a, b, 0.14, rgba(look.neon));
                 }
@@ -970,8 +1021,8 @@ impl Drawer<'_> {
 
     /// An abutment at each end on the bank, unless another bridge goes on
     /// from there.
-    fn banks(&mut self, roads: &RoadNetwork) {
-        let hw = self.hw();
+    fn banks(&mut self) {
+        let (hw, roads) = (self.hw(), self.roads);
         for (s, n) in [(0.0, self.b.nodes[0]), (self.len(), self.b.nodes[self.b.nodes.len() - 1])] {
             let goes_on = roads.node(n).segments.iter().any(|&o| {
                 let seg = roads.segment(o);
@@ -982,7 +1033,7 @@ impl Drawer<'_> {
             }
             let (p, d) = self.b.point(s);
             let out = if s == 0.0 { d } else { -d };
-            let (z, ground, concrete) = ((self.road)(s), (self.bed)(p).max(WATER_LEVEL - 1.0), self.look.concrete);
+            let (z, ground, concrete) = ((self.road)(s), self.bed(p).max(WATER_LEVEL - 1.0), self.look.concrete);
             crate::terrain::abutment(self.cell(s), p, out, z, hw, ground, concrete);
         }
     }
@@ -1033,7 +1084,7 @@ mod tests {
         let pal = Palette::default();
         let b = world.bridges.spans.iter().find(|b| b.way == Some(from)).expect("a bridge");
         let road = |s: f32| b.deck(s, &world.roads, &world.road_z, &world.road_inner);
-        let cells = bridge(b, &world.roads, &road, &|p| world.landscape.height(p), &pal);
+        let cells = bridge(world, b, &world.roads, &road, &pal);
         let deck = road(b.len() * 0.5);
         cells.iter().flat_map(|g| g.parts[Surface::Matte.index()].positions.iter()).filter(|p| p[1] > deck + 0.9 && p[1] < deck + 1.4).map(|p| Vec2::new(p[0], p[2])).collect()
     }
@@ -1064,5 +1115,55 @@ mod tests {
             let d = nd_sim::geom::distance_to_polyline(p, &line);
             assert!(d > hw - 0.8, "the railing cuts onto the deck at the bend: {d:.1} m from the middle of {hw:.1}");
         }
+    }
+
+    /// A suspension bridge over a strait, its approach streets on both banks.
+    fn suspension() -> (World, BridgeSpan) {
+        let (mut w, a, b) = nd_sim::testkit::strait(420.0, 900.0);
+        let id = w.add_gesture(Gesture::Road { points: vec![a, b], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+        w.set_way_bridge(id, BridgeKind::Suspension).expect("picked");
+        w.implement();
+        let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).expect("a bridge").clone();
+        assert_eq!(span.kind, BridgeKind::Suspension);
+        (w, span)
+    }
+
+    fn drawn(w: &World, b: &BridgeSpan) -> Vec<Geometry> {
+        bridge(w, b, &w.roads, &|s: f32| b.deck(s, &w.roads, &w.road_z, &w.road_inner), &Palette::default())
+    }
+
+    /// The great blocks the main cables end in stand clear of the land cut
+    /// for lots beside the approach, at both ends (one stood in a building
+    /// site on Harvey's Hong Kong, its cable through the hoarding).
+    #[test]
+    fn anchor_blocks_stand_on_nobodys_ground() {
+        let (w, b) = suspension();
+        let inside = |p: Vec2, poly: &[Vec2]| nd_sim::geom::point_in_polygon(p, poly) && nd_sim::geom::distance_to_outline(p, poly) > 0.8;
+        let parcels: Vec<&Vec<Vec2>> = w.parcels.parcels.iter().map(|p| &p.polygon).collect();
+        // There is such land right where they would stand by themselves.
+        let (p, d) = b.point(0.0);
+        let beside = [-1.0f32, 1.0].map(|k| p - d * 5.0 + d.perp() * (k * (b.crossing.hw + 3.5)));
+        assert!(beside.iter().any(|q| parcels.iter().any(|o| inside(*q, o))), "no lot beside the abutment: this proves nothing");
+        let blocks: Vec<Vec2> = drawn(&w, &b).iter().flat_map(|g| g.parts[Surface::Concrete.index()].positions.iter()).map(|p| Vec2::new(p[0], p[2])).collect();
+        let on_lots = blocks.iter().filter(|q| parcels.iter().any(|o| inside(**q, o))).count();
+        assert_eq!(on_lots, 0, "{on_lots} corners of concrete stand on lots");
+    }
+
+    /// The lit line along the deck's edge shows on a suspension bridge: it
+    /// lies outside everything else at its height (it was inside the bar the
+    /// hangers hold the deck by).
+    #[test]
+    fn the_lit_edge_of_a_suspension_bridge_is_not_covered() {
+        let (w, b) = suspension();
+        let mid = b.len() * 0.5;
+        let (at, d) = b.point(mid);
+        let deck = b.profile(mid);
+        let widest = |surface: Surface| -> f32 {
+            let cells = drawn(&w, &b);
+            let near = cells.iter().flat_map(|g| g.parts[surface.index()].positions.iter()).filter(|p| p[1] > deck - 0.75 && p[1] < deck - 0.15);
+            near.map(|p| Vec2::new(p[0], p[2]) - at).filter(|v| v.dot(d).abs() < 40.0).map(|v| v.dot(d.perp())).fold(0.0, f32::max)
+        };
+        let (glow, steel) = (widest(Surface::Glow), widest(Surface::Matte));
+        assert!(steel > b.crossing.hw && glow > steel + 0.05, "the light reaches {glow:.2} m out, the steel {steel:.2} m");
     }
 }

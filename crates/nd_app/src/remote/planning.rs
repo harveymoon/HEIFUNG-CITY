@@ -227,6 +227,7 @@ pub(super) fn plan(ctx: &mut Ctx) -> Value {
     // [r42-bridges] What it costs, and the bridges its ways stand on.
     v["cost"] = cost_json(&check.cost);
     v["cost"]["treasury"] = json!(round(w.economy.treasury));
+    v["notes"] = json!(check.notes);
     v["water_refusal"] = json!(check.water_refusal.as_ref().map(|(why, at)| json!({ "why": why, "at": v2(*at) })));
     v["bridges"] = json!(w.preview().planned_roads.iter().map(|r| way_bridges_json(w, r.0)).filter(|b| b["crossings"].as_array().is_some_and(|c| !c.is_empty())).collect::<Vec<_>>());
     v["pillar_gaps"] = json!(check.pillar_gaps.iter().map(junction::gap_json).collect::<Vec<_>>());

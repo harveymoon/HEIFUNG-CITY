@@ -77,7 +77,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     let level = |i: usize| levels.get(i).copied().unwrap_or(0.0);
     let made = made.to_vec();
     let class = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).laying().class();
-    let separated = crossings_near(&net, &made);
+    let separated = net.grade_crossings_near(&made);
     for &sid in &made {
         let s = net.segment(sid);
         for n in [s.a, s.b] {
@@ -201,7 +201,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
 pub fn bridge_preview(world: &World, net: &RoadNetwork, spans: &[nd_sim::bridges::BridgeSpan], palette: &Palette, tint: [f32; 3], alpha: f32) -> MeshData {
     let mut geo = Geometry::default();
     for b in spans {
-        for g in crate::bridges::bridge(b, net, &|s| b.profile(s), &|p| world.landscape.height(p), palette) {
+        for g in crate::bridges::bridge(world, b, net, &|s| b.profile(s), palette) {
             // (The posts and plates of the close bands are too fine for it.)
             for (s, m) in g.iter() {
                 geo.part(s).append(m);
@@ -209,60 +209,6 @@ pub fn bridge_preview(world: &World, net: &RoadNetwork, spans: &[nd_sim::bridges
         }
     }
     tint_hologram(&geo, &MeshData::default(), &[], &[], &[], &[], tint, tint, alpha)
-}
-
-/// How far round the new road's pieces `crossings_near` looks. A crossing
-/// of the road is dropped as a duplicate only by an earlier one within a
-/// metre of it (`RoadNetwork::grade_crossings`), which may itself have
-/// been dropped by one within a metre of that: 25 m covers any such chain
-/// a real junction makes.
-const CROSSING_REACH: f32 = 25.0;
-
-/// `net.grade_crossings()` as it bears on the new road (`made`): the same
-/// scan over only the pieces near it, in the same order, so the crossings
-/// of the road and the duplicates dropped among them come out the same,
-/// without walking the whole city's network on every cursor move.
-fn crossings_near(net: &RoadNetwork, made: &[nd_sim::SegmentId]) -> Vec<nd_sim::roads::Crossing> {
-    use nd_sim::roads::{passes_over_class, segment_intersection_closed, separated, Crossing};
-    let mut near: Vec<nd_sim::SegmentId> = Vec::new();
-    for &m in made {
-        let (a, b) = net.segment_points(m);
-        near.extend(net.segments_in_box(a.min(b) - Vec2::splat(CROSSING_REACH), a.max(b) + Vec2::splat(CROSSING_REACH)));
-    }
-    near.sort();
-    near.dedup();
-    let mut out: Vec<Crossing> = Vec::new();
-    const EPS: f32 = 1e-3;
-    for sid in near {
-        let s = net.segment(sid);
-        let (p0, p1) = net.segment_points(sid);
-        for oid in net.segments_in_box(p0.min(p1), p0.max(p1)) {
-            if oid <= sid {
-                continue;
-            }
-            let o = net.segment(oid);
-            if !o.alive || o.a == s.a || o.a == s.b || o.b == s.a || o.b == s.b {
-                continue;
-            }
-            let (q0, q1) = net.segment_points(oid);
-            let Some((t, u)) = segment_intersection_closed(p0, p1, q0, q1, EPS) else { continue };
-            let (ls, lo) = (net.segment_level(sid, t), net.segment_level(oid, u));
-            if !separated(s.class(), ls, o.class(), lo) {
-                continue;
-            }
-            let at = p0.lerp(p1, t);
-            let (upper, lower) = if passes_over_class(s.class(), ls, o.class(), lo) { ((sid, t), (oid, u)) } else { ((oid, u), (sid, t)) };
-            let shares = |x: nd_sim::SegmentId, y: nd_sim::SegmentId| {
-                let (a, b) = (net.segment(x), net.segment(y));
-                x == y || a.a == b.a || a.a == b.b || a.b == b.a || a.b == b.b
-            };
-            if out.iter().any(|c| c.at.distance(at) < 1.0 && shares(c.upper.0, upper.0) && shares(c.lower.0, lower.0)) {
-                continue;
-            }
-            out.push(Crossing { at, upper, lower });
-        }
-    }
-    out
 }
 
 /// One translucent mesh from the generated road: markings and lights
@@ -374,11 +320,11 @@ mod tests {
         for _ in 0..runs {
             let mut net = w.roads.clone();
             let made = net.add_polyline_levels(&pts, &levels, 1, 1, RoadKind::Street);
-            std::hint::black_box(crossings_near(&net, &made));
+            std::hint::black_box(net.grade_crossings_near(&made));
         }
         let t4 = Instant::now();
         let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e3 / runs as f64;
-        eprintln!("preview {:.2} ms per move; clone+lay+grade_crossings {:.2} ms, clone+lay+crossings_near {:.2} ms, clone alone {:.2} ms ({} segments)", ms(t0, t1), ms(t1, t2), ms(t3, t4), ms(t2, t3), w.roads.segments.len());
+        eprintln!("preview {:.2} ms per move; clone+lay+grade_crossings {:.2} ms, clone+lay+grade_crossings_near {:.2} ms, clone alone {:.2} ms ({} segments)", ms(t0, t1), ms(t1, t2), ms(t3, t4), ms(t2, t3), w.roads.segments.len());
     }
 
     /// The local scan finds the road's crossings exactly as the whole
@@ -396,7 +342,7 @@ mod tests {
                 let pick = |v: Vec<nd_sim::roads::Crossing>| -> Vec<(u32, u32, u32, u32, u32, u32)> {
                     v.into_iter().filter(|c| made.contains(&c.upper.0) || made.contains(&c.lower.0)).map(|c| (c.at.x.to_bits(), c.at.y.to_bits(), c.upper.0 .0, c.upper.1.to_bits(), c.lower.0 .0, c.lower.1.to_bits())).collect()
                 };
-                assert_eq!(pick(crossings_near(&net, &made)), pick(net.grade_crossings()), "levels {levels:?} direction {d}");
+                assert_eq!(pick(net.grade_crossings_near(&made)), pick(net.grade_crossings()), "levels {levels:?} direction {d}");
             }
         }
     }

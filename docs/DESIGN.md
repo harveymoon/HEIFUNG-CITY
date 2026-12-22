@@ -2774,15 +2774,19 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   girder (simple), truss, deck arch, tied arch, cable-stayed with one or two towers, suspension.
   `Crossing::layout` is the one rule for what fits (length, no bend over 4 degrees and no way joining
   mid-water for the special ones) and how it stands (piers, towers, main spans, a crest that climbs at
-  5%, rail 2%, up to the 17 m that clears every ship); the pick is kept per way (`Bridges::chosen`), a
+  5%, rail 2%, up to the 17 m that clears every ship and stays under any way that passes over it); a
+  bridge another way joins over the water has no crest, so decks that meet there meet at one height; the
+  pick is kept per way (`Bridges::chosen`), a
   way without one (older saves, the game's own works) stands on girders. Heights, the ground's decks,
   the drawing and the ships' clearance (`low_bridge_on`, and `Fairways`, which steers a hull off the
   piers and towers and to where the deck clears its mast) all read the same `BridgeSpan`. Refused, with
   the place: an end over water, a tunnel piece that would surface in it (5 m down until ashore), a way
-  joining a special bridge mid-water. **Road works are paid for** (`WorksCost`, `road_works_cost`):
+  that joins a standing bridge mid-water, or passes low over it, where that would take its frame or bring
+  its deck down (`spoiled_bridge`, the one rule for the tool and the project; what moves a deck without
+  being refused is said in `ProjectCheck::notes`). **Road works are paid for** (`WorksCost`, `road_works_cost`):
   $1 a meter of lane, $0.50 of path, $4 of track, earth moved, viaduct and tunnel floor by the square
   meter (tunnels by depth, twice under water), bridges by width, span, piers and depth; only what is
-  new is charged, and the project is refused when the treasury is short. `try_implement` is the
+  new and on the city's land is charged, and the project is refused when the treasury is short. `try_implement` is the
   player's (charged, checked); `implement` is the game's own and scripts' (free). `Ground` is a 4 m raster of the built
   ground: terrain blended into each road's profile within 22 m (where two roads' cores overlap at
   about one height, the lower holds, so the ground stays under both surfaces) and flattened to a pad

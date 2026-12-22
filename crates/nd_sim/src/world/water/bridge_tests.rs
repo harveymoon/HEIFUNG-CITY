@@ -2,9 +2,10 @@
 //! road works cost, and the decks the traffic rides on.
 
 use super::*;
-use crate::bridges::BridgeKind;
+use crate::bridges::{BridgeKind, Crossing};
+use crate::roads::WaySpec;
 use crate::landscape::{LandscapeParams, LandscapePreset};
-use crate::world::test_util::river_spot;
+use crate::world::test_util::{river_spot, strait};
 
 fn valley() -> World {
     World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 3), ..WorldConfig::default() })
@@ -14,34 +15,6 @@ fn valley() -> World {
 fn banks(w: &World) -> (Vec2, Vec2) {
     let (p, _, n, _) = river_spot(w);
     (p + n * 160.0, p - n * 160.0)
-}
-
-/// An island world and two shores with `lo` to `hi` meters of sea between.
-fn strait(lo: f32, hi: f32) -> (World, Vec2, Vec2) {
-    for seed in 1..12 {
-        let w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Islands, seed), ..WorldConfig::default() });
-        let land = &w.landscape;
-        for k in 0..72 {
-            let dir = Vec2::from_angle(k as f32 / 72.0 * std::f32::consts::TAU);
-            let wet = |r: f32| land.is_water(dir * r);
-            let mut from = None;
-            for i in 20..160 {
-                let r = i as f32 * 10.0;
-                match (from, wet(r)) {
-                    (None, true) => from = Some(r),
-                    (Some(a), false) => {
-                        let (p, q) = (dir * (a - 60.0), dir * (r + 60.0));
-                        if (lo..hi).contains(&(r - a)) && !land.is_water(p) && !land.is_water(q) && w.roads.segments_in_box(p.min(q), p.max(q)).next().is_none() {
-                            return (w, p, q);
-                        }
-                        from = None;
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    panic!("no strait of {lo} to {hi} m");
 }
 
 fn draw(a: Vec2, b: Vec2, kind: RoadKind) -> DrawRequest {
@@ -115,6 +88,27 @@ fn road_works_cost_what_they_say_and_are_refused_when_the_treasury_is_short() {
     g.insert_point(1, a.lerp(b, 0.1));
     w.set_gesture(id, g, true);
     assert!(w.active_project_check().cost.total() < 1.0, "the same road again: {:?}", w.active_project_check().cost);
+}
+
+/// The city pays for what is on its land: a way that runs on past it, and
+/// its bridge there, are elsewhere's to pay for.
+#[test]
+fn the_city_pays_for_its_own_land_only() {
+    let (w, a, b) = strait(200.0, 700.0);
+    let spec = WaySpec::new(RoadKind::Street, 1, 1, None);
+    // The same line, whole and cut where the city's land ends.
+    let edge = w.landscape.land_half();
+    let out = Vec2::new(edge + 900.0, a.y);
+    let inside = Vec2::new(edge - 1.0, a.y);
+    let cost = |to: Vec2| w.road_works_cost(&(vec![a, to], vec![0.0; 2], spec), &[], &[]).total();
+    assert!(cost(inside) > 0.0 && (cost(out) - cost(inside)).abs() < cost(inside) * 0.02, "to the edge {:.0}, 900 m past it {:.0}", cost(inside), cost(out));
+    // A bridge half of which lies past the edge, at half its price.
+    let mut req = draw(a, b, RoadKind::Street);
+    req.bridge = Some(BridgeKind::Girder);
+    let whole = w.plan_road(&req).expect("fits").crossings[0];
+    let layout = whole.layout(BridgeKind::Girder).unwrap();
+    let half = Crossing { owned: 0.5, ..whole };
+    assert!(whole.owned == 1.0 && (half.price(BridgeKind::Girder, &layout) * 2.0 - whole.price(BridgeKind::Girder, &layout)).abs() < 1.0);
 }
 
 /// Scripts and the game's own works pay nothing and pick nothing.
@@ -255,31 +249,6 @@ fn bridges_load_as_they_were() {
     assert_eq!(old.economy.treasury, w.economy.treasury, "nothing is charged for it");
 }
 
-/// Nothing joins a landmark bridge over the water (its cables carry that
-/// deck alone); a plain one can be joined.
-#[test]
-fn a_landmark_bridge_is_joined_on_its_banks_only() {
-    let (w0, a, b) = strait(420.0, 900.0);
-    for (kind, ok) in [(BridgeKind::Suspension, false), (BridgeKind::Girder, true)] {
-        let mut w = w0.clone();
-        w.economy.treasury = 1e7;
-        let mut req = draw(a, b, RoadKind::Street);
-        req.bridge = Some(kind);
-        build(&mut w, &req);
-        let side = (b - a).perp().normalize() * 70.0;
-        let mut join = draw(a + side, a.lerp(b, 0.5), RoadKind::Street);
-        if w.landscape.is_water(join.points[0]) {
-            join.points[0] = a - side;
-        }
-        join.bridge = Some(BridgeKind::Girder);
-        let Ok(road) = w.plan_road(&join) else { panic!("planned: {}", w.plan_road(&join).unwrap_err().why) };
-        w.add_planned_road(road);
-        let got = w.try_implement();
-        assert_eq!(got.is_ok(), ok, "{kind:?}: {got:?}");
-        assert!(ok || got.unwrap_err().contains("nothing can join"));
-    }
-}
-
 /// A ship steers around a tower that stands on its line, and away from the
 /// low end of the deck by the bank, to where its mast has room.
 #[test]
@@ -313,4 +282,188 @@ fn ships_go_around_the_towers_and_under_the_high_part() {
     let low = low.expect("the deck is low by the bank");
     let kept = fairways.keep(&across(low), ferry.hull());
     assert!(w.low_bridge_on(&kept, ferry.air_draft()).is_none(), "the ferry goes where its mast has room: {kept:?}");
+}
+
+/// How steep the road is at its worst within `reach` of `at` along each of
+/// its pieces there, and how far apart the heights are of the pieces that
+/// meet at one node.
+fn slope_through(w: &World, at: Vec2, reach: f32) -> (f32, f32) {
+    let (mut steep, mut step) = (0.0f32, 0.0f32);
+    for (id, s) in w.roads.alive_segments() {
+        let (a, b) = w.roads.segment_points(id);
+        if crate::geom::project_on_segment(at, a, b).1.distance(at) > reach {
+            continue;
+        }
+        let len = a.distance(b);
+        let n = (len / 2.0).ceil().max(1.0) as usize;
+        let z = |k: usize| w.road_height(id, k as f32 / n as f32);
+        for k in 0..n {
+            if a.lerp(b, (k as f32 + 0.5) / n as f32).distance(at) < reach {
+                steep = steep.max((z(k + 1) - z(k)).abs() * n as f32 / len);
+            }
+        }
+        for (node, t) in [(s.a, 0.0), (s.b, 1.0)] {
+            step = step.max((w.road_height(id, t) - w.road_z[node.0 as usize]).abs());
+        }
+    }
+    (steep, step)
+}
+
+/// Where a road joins a bridge out over the water their decks meet: a box
+/// girder into a box girder, a curved girder road into one, and one laid
+/// at grade across a girder bridge, which stays where it stood. (The box
+/// girder used to climb to 17 m and leave the other road at 7 m: a wall.)
+#[test]
+fn decks_that_meet_over_the_water_meet_at_one_height() {
+    let (w0, a, b) = strait(420.0, 900.0);
+    let mid = a.lerp(b, 0.5);
+    let side = (b - a).perp().normalize();
+    let shore = if w0.landscape.is_water(a + side * 70.0) { a - side * 70.0 } else { a + side * 70.0 };
+    let bend = a.lerp(b, 0.3) + (shore - a) * 1.4;
+    // (The tool lays a road into the city as built, so a road onto a bridge
+    // that is only planned goes into the plan as an edit does.)
+    let put = |w: &mut World, points: Vec<Vec2>, curved: bool, kind: BridgeKind| {
+        let mut req = draw(a, b, RoadKind::Street);
+        (req.points, req.curved, req.bridge) = (points, curved, Some(kind));
+        let road = w.plan_road(&req).unwrap_or_else(|no| no.road);
+        w.add_planned_road(road)
+    };
+    for (what, points, curved, kind) in [("a box girder", vec![shore, mid], false, BridgeKind::BoxGirder), ("a curved girder road", vec![shore, bend, mid], true, BridgeKind::Girder)] {
+        let mut w = w0.clone();
+        w.economy.treasury = 1e7;
+        let main = put(&mut w, vec![a, b], false, BridgeKind::BoxGirder);
+        put(&mut w, points, curved, kind);
+        let notes = w.active_project_check().notes;
+        assert!(notes.iter().any(|n| n.contains("box girder bridge") && n.contains("laid level")), "the plan says so: {notes:?}");
+        w.try_implement().expect("both in one plan");
+        let span = w.bridges.spans.iter().find(|b| b.way == Some(main.0)).unwrap();
+        assert!(span.kind == BridgeKind::BoxGirder && span.crossing.joined, "{what} joins it");
+        let (steep, step) = slope_through(&w, mid, 60.0);
+        assert!(steep < 0.08 && step < 0.05, "{what} joins at {:.0}% with a step of {step:.1} m", steep * 100.0);
+        // The side road taken out again, nothing holds the deck down: said.
+        let id = *w.master.gestures.keys().last().unwrap();
+        w.remove_gesture(id);
+        w.try_implement().expect("taken out");
+        assert!(w.plan_warnings.iter().any(|n| n.contains("box girder bridge") && n.contains("rises from 7 to 1")), "{:?}", w.plan_warnings);
+    }
+    // Laid at grade across a girder bridge that stands: neither moves.
+    let mut w = w0.clone();
+    w.economy.treasury = 1e7;
+    build(&mut w, &{ let mut req = draw(a, b, RoadKind::Street); req.bridge = Some(BridgeKind::Girder); req });
+    let stood = w.surface_height(a.lerp(b, 0.45));
+    let turned = Vec2::from_angle(0.12);
+    let mut across = draw(mid + turned.rotate(a - mid), mid + turned.rotate(b - mid), RoadKind::Street);
+    across.bridge = Some(BridgeKind::BoxGirder);
+    build(&mut w, &across);
+    let now = w.surface_height(a.lerp(b, 0.45));
+    assert!((now - stood).abs() < 0.3, "the old bridge moved from {stood:.1} to {now:.1} m");
+    let (steep, step) = slope_through(&w, mid, 60.0);
+    assert!(steep < 0.08 && step < 0.05, "across it at {:.0}% with a step of {step:.1} m", steep * 100.0);
+}
+
+/// A bridge that stands keeps the height it was built to: a road that would
+/// bring its deck down, by joining it over the water or by passing too low
+/// over it, is refused by the tool and by the project, with the place (a
+/// landmark's frame carries its own deck alone); one that passes well over
+/// a deck with nothing on it is built and changes nothing. A plain girder
+/// bridge, level at 7 m, can be joined.
+#[test]
+fn a_standing_bridge_keeps_its_height() {
+    let (w0, a, b) = strait(420.0, 900.0);
+    let mid = a.lerp(b, 0.5);
+    let side = (b - a).perp().normalize();
+    let shore = if w0.landscape.is_water(a + side * 70.0) { a - side * 70.0 } else { a + side * 70.0 };
+    let refused = |w: &World, req: &DrawRequest, why: &str| {
+        let no = w.plan_road(req).expect_err(why);
+        assert!(no.why.contains(why) && no.at.is_some_and(|p| p.distance(mid) < 60.0), "{:?}: {}", no.at, no.why);
+        let mut w = w.clone();
+        let (roads, z) = (w.roads.version(), w.road_z.clone());
+        w.add_planned_road(no.road);
+        let built = w.try_implement().expect_err("the project too");
+        assert!(built.contains(why), "{built}");
+        assert!(w.roads.version() == roads && w.road_z == z, "nothing built");
+    };
+    for kind in [BridgeKind::Girder, BridgeKind::BoxGirder, BridgeKind::DeckArch, BridgeKind::Suspension] {
+        let mut w = w0.clone();
+        w.economy.treasury = 1e7;
+        let mut req = draw(a, b, RoadKind::Street);
+        req.bridge = Some(kind);
+        let id = build(&mut w, &req);
+        if kind == BridgeKind::Girder {
+            let mut join = draw(shore, mid, RoadKind::Street);
+            join.bridge = Some(BridgeKind::Girder);
+            build(&mut w, &join);
+            continue;
+        }
+        let span = |w: &World| w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
+        let stood = span(&w);
+        assert!(stood.layout.crest > 4.0, "{kind:?} climbs {}", stood.layout.crest);
+        let mut join = draw(shore, mid, RoadKind::Street);
+        join.bridge = Some(BridgeKind::Girder);
+        refused(&w, &join, "nothing can join");
+        // Over it on a deck: too low, then high.
+        let turned = Vec2::from_angle(0.5);
+        let (p, q) = (mid + turned.rotate(a - mid) * 0.2, mid + turned.rotate(b - mid) * 0.2);
+        let over = |level: f32| {
+            let mut req = draw(p, q, RoadKind::Path);
+            req.levels = vec![level; 2];
+            w.plan_road(&req)
+        };
+        // (Its ends hang over the water: only what it does to the bridge
+        // below is looked at.)
+        let spoils = |level: f32| {
+            let road = over(level).unwrap_or_else(|no| no.road);
+            let laid = w.lay_preview(None, &road.built, &road.built_levels, WaySpec::new(RoadKind::Path, 0, 0, None));
+            w.spoils_standing(&laid, GestureId(u64::MAX)).map(|s| s.0)
+        };
+        assert!(spoils(8.0).is_some_and(|why| why.contains("nothing can pass so low over")), "{kind:?}: 8 m up");
+        assert_eq!(spoils(26.0).is_none(), kind != BridgeKind::Suspension, "{kind:?}: 26 m up: {:?}", spoils(26.0));
+        if kind != BridgeKind::Suspension {
+            // Built by script: the climb is kept under a deck that clears it.
+            let deck = over(26.0).unwrap_or_else(|no| no.road);
+            w.add_gesture(deck.gesture);
+            w.implement_unchecked();
+            let now = span(&w);
+            assert!(now.crossing.headroom.is_some() && (now.layout.crest - stood.layout.crest).abs() < 0.01, "{kind:?}: {:?}", now.layout);
+        }
+    }
+}
+
+/// Ferries out and back keep to their own side of the water, and still go
+/// under the bridge only where it clears their masts, wherever along it
+/// their route runs: also a mast that only the middle clears, hundreds of
+/// meters along the bridge. (Moved over 22 m point by point, a leg between
+/// two points cut under the low end of the deck.)
+#[test]
+fn ships_on_their_own_side_still_clear_the_deck() {
+    use crate::ports::ShipKind;
+    let (mut w, a, b) = strait(420.0, 900.0);
+    w.economy.treasury = 1e7;
+    let mut req = draw(a, b, RoadKind::Street);
+    req.bridge = Some(BridgeKind::Suspension);
+    let id = build(&mut w, &req);
+    let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
+    let along = (b - a).normalize();
+    let tallest = super::fairway::HullNeeds { air: span.crossing.room(&span.layout) - 0.3, ..ShipKind::Freighter.hull() };
+    let mut seen = 0;
+    for hull in [ShipKind::Ferry.hull(), ShipKind::Freighter.hull(), tallest] {
+        for k in 2..39 {
+            for turn in [-0.6f32, 0.0, 0.6] {
+                let p = span.point(span.len() * k as f32 / 40.0).0;
+                let out = Vec2::from_angle(turn).rotate(along.perp());
+                let straight = [p - out * 230.0, p + out * 190.0];
+                if !(0..=40).all(|i| w.landscape.is_water(straight[0].lerp(straight[1], i as f32 / 40.0))) {
+                    continue;
+                }
+                seen += 1;
+                let route = w.fairways().keep(&straight, hull);
+                let back: Vec<Vec2> = route.iter().rev().copied().collect();
+                for way in [&route, &back] {
+                    let way = w.keep_to_starboard(way, 22.0, hull);
+                    assert!(w.low_bridge_on(&way, hull.air).is_none(), "{hull:?} at {k}/40, {turn}: {:?} on {way:?}", w.low_bridge_on(&way, hull.air));
+                }
+            }
+        }
+    }
+    assert!(seen > 100, "{seen} routes looked at");
 }

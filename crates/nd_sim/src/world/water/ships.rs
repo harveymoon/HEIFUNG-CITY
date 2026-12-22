@@ -515,7 +515,21 @@ impl World {
             let q = [1.0, 0.5].into_iter().map(|f| side * f * ease).find(|&o| wet(p + right * o) && wet(p + right * (o + STARBOARD_BEAM)) && !fairways.foul(p + right * o, hull, &ends)).map_or(p, |o| p + right * o);
             out.push(q);
         }
-        out
+        // [r42-bridges] Each point is moved over on its own: a leg between
+        // two of them that would cut through foul water (under the low end
+        // of a deck, a corner of a pier) goes back to the route's own line.
+        loop {
+            let mut back = false;
+            for i in 1..out.len() {
+                if (out[i - 1], out[i]) != (pts[i - 1], pts[i]) && fairways.foul_leg(out[i - 1], out[i], hull, &ends) {
+                    (out[i - 1], out[i]) = (pts[i - 1], pts[i]);
+                    back = true;
+                }
+            }
+            if !back {
+                return out;
+            }
+        }
     }
 
     /// People living near either end of a sailing who take the ferry.

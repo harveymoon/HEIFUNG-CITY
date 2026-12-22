@@ -71,12 +71,13 @@ impl World {
         let chosen: BTreeMap<u64, BridgeKind> = kind.map(|k| (way.0, k)).into_iter().collect();
         let roads = &laid.roads;
         if pieces.iter().any(|&p| roads.try_segment(p).is_some_and(|s| s.alive && s.bridge && !s.viaduct)) {
-            laid.spans = bridges::spans_of(&self.landscape, roads, &chosen, |w| w == Some(way.0), |n| self.planned_bank(roads, n));
+            laid.spans = bridges::spans_of(&self.landscape, roads, &chosen, |w| w == Some(way.0), |n| self.planned_deck(roads, n), &roads.grade_crossings_near(&pieces));
         }
     }
 
-    /// Height of the deck where a planned bridge reaches the bank at `n`.
-    pub(in crate::world) fn planned_bank(&self, roads: &RoadNetwork, n: NodeId) -> f32 {
+    /// Height of a planned deck at `n`: a bridge's on the bank, a raised
+    /// way's over the ground or the water.
+    pub(in crate::world) fn planned_deck(&self, roads: &RoadNetwork, n: NodeId) -> f32 {
         let n = roads.node(n);
         (self.landscape.height(n.pos).max(crate::landscape::BANK_HEIGHT) + n.level).max(bridges::bank_deck())
     }
@@ -171,15 +172,59 @@ impl World {
         Some((format!("{} does not fit the {place}: {why}", kind.noun()), c.middle))
     }
 
-    /// Why works that leave the bridges as `spans` spoil a standing landmark
-    /// bridge: a way now joins it over the water. `ours`: the ways the works
-    /// change themselves.
+    /// Why works that leave the bridges as `spans` spoil one that stands
+    /// and that they do not change themselves (`ours`): a way now joins it
+    /// over the water or passes over it, and it would lose its frame, or
+    /// its deck would come down on the ships it was built high for.
     pub(in crate::world) fn spoiled_bridge(&self, spans: &[BridgeSpan], ours: impl Fn(Option<u64>) -> bool) -> Option<(String, Vec2)> {
-        self.bridges.spans.iter().filter(|b| !b.kind.simple() && !ours(b.way)).find_map(|b| {
+        self.bridges.spans.iter().filter(|b| b.stands_high() && !ours(b.way)).find_map(|b| {
+            let now = as_left(b, spans)?;
+            if now.kind == b.kind && !comes_down(b, now) {
+                return None;
+            }
             let at = b.crossing.middle;
-            let now = spans.iter().filter(|s| s.way == b.way).min_by(|x, y| x.crossing.middle.distance(at).total_cmp(&y.crossing.middle.distance(at)))?;
-            (now.kind != b.kind).then(|| (format!("nothing can join {} over the water at ({:.0}, {:.0}): its frame carries that deck alone; join it on the bank", b.kind.noun(), at.x, at.y), at))
+            let place = format!("{} over the water at ({:.0}, {:.0})", b.kind.noun(), at.x, at.y);
+            let deck = |b: &BridgeSpan| b.top() - WATER_LEVEL;
+            let why = if now.crossing.headroom.is_some() && !now.crossing.joined {
+                format!("nothing can pass so low over {place}: {}", if now.kind == b.kind { format!("its deck stands {:.0} m over the water and would come down to {:.0} m", deck(b), deck(now)) } else { "its frame stands in the way".into() })
+            } else if b.kind.simple() {
+                format!("nothing can join {place}: its deck stands {:.0} m over the water and would come down to {:.0} m; join it on the bank", deck(b), deck(now))
+            } else {
+                format!("nothing can join {place}: its frame carries that deck alone; join it on the bank")
+            };
+            Some((why, at))
         })
+    }
+
+    /// `spoiled_bridge` for a way just laid for a preview, as way `new`.
+    pub(in crate::world) fn spoils_standing(&self, laid: &LaidPreview, new: GestureId) -> Option<(String, Vec2)> {
+        let high: std::collections::BTreeSet<Option<u64>> = self.bridges.spans.iter().filter(|b| b.stands_high()).map(|b| b.way).collect();
+        if high.is_empty() {
+            return None;
+        }
+        let roads = &laid.roads;
+        let pieces: Vec<SegmentId> = laid.ways.iter().flat_map(|w| w.pieces.iter().copied()).collect();
+        // The city's own nodes keep their numbers and their heights.
+        let z = |n: NodeId| self.road_z.get(n.0 as usize).copied().unwrap_or_else(|| self.planned_deck(roads, n));
+        let spans = bridges::spans_of(&self.landscape, roads, &self.bridges.chosen, |w| high.contains(&w), z, &roads.grade_crossings_near(&pieces));
+        self.spoiled_bridge(&spans, |w| w == Some(new.0))
+    }
+
+    /// What works that leave the bridges as `spans` do to a deck's height,
+    /// in words: one laid level because another way joins it, one that
+    /// rises because nothing joins it any more.
+    pub(in crate::world) fn bridge_notes(&self, spans: &[BridgeSpan]) -> Vec<String> {
+        let place = |b: &BridgeSpan| format!("The {} at ({:.0}, {:.0})", b.kind.noun().trim_start_matches("a "), b.crossing.middle.x, b.crossing.middle.y);
+        let deck = |b: &BridgeSpan| b.top() - WATER_LEVEL;
+        let level = spans.iter().filter(|now| {
+            let alone = Crossing { joined: false, ..now.crossing };
+            now.crossing.joined && alone.fitted(now.kind).1.crest > DECK_MOVES && !self.bridges.spans.iter().any(|b| b.way == now.way && b.kind == now.kind && b.crossing.joined)
+        });
+        let rises = self.bridges.spans.iter().filter_map(|b| as_left(b, spans).filter(|now| comes_down(now, b)).map(|now| (b, now)));
+        level
+            .map(|b| format!("{} is laid level, {:.0} m over the water, as another way joins it there: only small boats have room under it", place(b), deck(b)))
+            .chain(rises.map(|(b, now)| format!("{} rises from {:.0} to {:.0} m over the water, as nothing holds its deck down any more", place(b), deck(b), deck(now))))
+            .collect()
     }
 
     // ── what it costs ───────────────────────────────────────────────────────
@@ -187,7 +232,8 @@ impl World {
     /// What one way costs to build along its line, its bridges over water
     /// apart: by the meter on the ground, in a tunnel or on a deck, and by
     /// what it digs out and fills in. Where one of `old` already runs (the
-    /// ways it replaces), only what it costs more than that.
+    /// ways it replaces), only what it costs more than that. Past the
+    /// city's land a way runs on at elsewhere's expense.
     fn way_cost(&self, (points, levels, spec): &WayLine, old: &[WayLine]) -> WorksCost {
         let land = &self.landscape;
         let mut out = WorksCost::default();
@@ -205,7 +251,7 @@ impl World {
             .collect();
         for_samples(points, levels, |p, level, (leg, len)| {
             let wet = land.is_water(p);
-            if wet && level > TUNNEL_LEVEL {
+            if (wet && level > TUNNEL_LEVEL) || !land.owns(p) {
                 return;
             }
             let was = old
@@ -234,8 +280,9 @@ impl World {
                 let stands = |p: Vec2| {
                     self.bridges.spans.iter().any(|b| b.kind == s.kind && b.crossing.hw > s.crossing.hw - 0.1 && b.crossing.way == s.crossing.way && crate::geom::distance_to_polyline(p, &b.line) < SAME_WAY)
                 };
-                let new = (0..n).filter(|k| !stands(s.point((*k as f32 + 0.5) / n as f32 * s.len()).0)).count();
-                s.crossing.price(s.kind, &s.layout) * new as f32 / n as f32
+                let ours: Vec<Vec2> = (0..n).map(|k| s.point((k as f32 + 0.5) / n as f32 * s.len()).0).filter(|p| self.landscape.owns(*p)).collect();
+                let new = ours.iter().filter(|p| !stands(**p)).count();
+                s.crossing.price(s.kind, &s.layout) * new as f32 / ours.len().max(1) as f32
             })
             .sum()
     }
@@ -295,6 +342,22 @@ impl World {
         let span = self.bridges.spans.iter().find(|b| b.pieces.iter().any(|q| q.0 == id));
         span.map_or(BRIDGE_DECK_DEPTH, |b| b.depth_at(crate::plan::arc_of(&b.line, p)))
     }
+}
+
+/// A deck that ends up this much higher or lower has moved, meters.
+const DECK_MOVES: f32 = 0.5;
+
+/// What works leave of the bridge `b`: of `spans`, the one of the same way
+/// nearest where it stands.
+fn as_left<'a>(b: &BridgeSpan, spans: &'a [BridgeSpan]) -> Option<&'a BridgeSpan> {
+    let at = b.crossing.middle;
+    spans.iter().filter(|s| s.way == b.way).min_by(|x, y| x.crossing.middle.distance(at).total_cmp(&y.crossing.middle.distance(at)))
+}
+
+/// Does the deck of `b` lose its climb, and come down, where it ends up as
+/// `now`? (A bank graded a little higher takes from the climb alone.)
+fn comes_down(b: &BridgeSpan, now: &BridgeSpan) -> bool {
+    now.layout.crest < b.layout.crest - DECK_MOVES && now.top() < b.top() - DECK_MOVES
 }
 
 /// Where on a way a sample's price goes.

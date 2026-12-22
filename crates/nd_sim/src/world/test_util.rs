@@ -132,3 +132,31 @@ pub(super) fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
     }
     (p, flow, n, r.width)
 }
+
+/// [r42-bridges] An island world and two shores with `lo` to `hi` meters of sea between.
+pub fn strait(lo: f32, hi: f32) -> (World, Vec2, Vec2) {
+    for seed in 1..12 {
+        let w = World::new(WorldConfig { landscape: LandscapeParams::preset(crate::landscape::LandscapePreset::Islands, seed), ..WorldConfig::default() });
+        let land = &w.landscape;
+        for k in 0..72 {
+            let dir = Vec2::from_angle(k as f32 / 72.0 * std::f32::consts::TAU);
+            let wet = |r: f32| land.is_water(dir * r);
+            let mut from = None;
+            for i in 20..160 {
+                let r = i as f32 * 10.0;
+                match (from, wet(r)) {
+                    (None, true) => from = Some(r),
+                    (Some(a), false) => {
+                        let (p, q) = (dir * (a - 60.0), dir * (r + 60.0));
+                        if (lo..hi).contains(&(r - a)) && !land.is_water(p) && !land.is_water(q) && w.roads.segments_in_box(p.min(q), p.max(q)).next().is_none() {
+                            return (w, p, q);
+                        }
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    panic!("no strait of {lo} to {hi} m");
+}

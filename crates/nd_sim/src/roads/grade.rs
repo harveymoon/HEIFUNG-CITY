@@ -126,9 +126,34 @@ impl RoadNetwork {
     /// upper way has its vertex over the crossing, the crossing is found
     /// once (on either piece beside the vertex).
     pub fn grade_crossings(&self) -> Vec<Crossing> {
+        self.crossings_among(self.alive_segments().map(|(id, _)| id))
+    }
+
+    /// `grade_crossings` as it bears on the ways `made` (just laid): the
+    /// same scan over only the pieces near them, in the same order, so their
+    /// crossings and the duplicates dropped among them come out the same,
+    /// without walking the whole city's network on every cursor move.
+    pub fn grade_crossings_near(&self, made: &[SegmentId]) -> Vec<Crossing> {
+        // A crossing is dropped as a duplicate only by an earlier one within
+        // a meter of it, which may itself have been dropped by one within a
+        // meter of that: this far covers any such chain a real junction makes.
+        const REACH: f32 = 25.0;
+        let mut near: Vec<SegmentId> = Vec::new();
+        for &m in made {
+            let (a, b) = self.segment_points(m);
+            near.extend(self.segments_in_box(a.min(b) - Vec2::splat(REACH), a.max(b) + Vec2::splat(REACH)));
+        }
+        near.sort();
+        near.dedup();
+        self.crossings_among(near.into_iter())
+    }
+
+    /// The crossings of each of `pieces` (in order) with the pieces after it.
+    fn crossings_among(&self, pieces: impl Iterator<Item = SegmentId>) -> Vec<Crossing> {
         let mut out: Vec<Crossing> = Vec::new();
         const EPS: f32 = 1e-3;
-        for (sid, s) in self.alive_segments() {
+        for sid in pieces {
+            let s = self.segment(sid);
             let (p0, p1) = self.segment_points(sid);
             for oid in self.grid().in_box(p0.min(p1), p0.max(p1)) {
                 let oid = SegmentId(oid);

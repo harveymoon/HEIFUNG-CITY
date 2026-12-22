@@ -39,11 +39,34 @@ const AROUND: f32 = 250.0;
 const FOUL_COST: f32 = 25.0;
 /// And a meter close off a beach, outside its buoys.
 const CLOSE_COST: f32 = 4.0;
+/// [r42-bridges] And one under a deck its mast does not clear: worth going
+/// a long way along the bridge to where it does.
+const LOW_DECK_COST: f32 = 150.0;
 
 struct SwimArea {
     sea: Vec2,
     along: (f32, f32),
     out: f32,
+}
+
+/// [r42-bridges] The deck of a bridge high enough for ships in places.
+struct Deck {
+    /// Half its width.
+    half: f32,
+    /// Its two banks, and how far it bends off the line between them.
+    banks: [Vec2; 2],
+    bend: f32,
+    /// Stretches of it, each with the least room under it.
+    stretches: Vec<([Vec2; 2], f32)>,
+}
+
+impl Deck {
+    /// Is `p` under it where it is too low for something `air` meters tall?
+    fn low(&self, p: Vec2, air: f32) -> bool {
+        // (A quick look first.)
+        project_on_segment(p, self.banks[0], self.banks[1]).1.distance(p) < self.half + self.bend + 1.0
+            && self.stretches.iter().any(|([a, b], room)| *room < air && project_on_segment(p, *a, *b).1.distance(p) < self.half)
+    }
 }
 
 /// The waters as a hull finds them now.
@@ -52,10 +75,7 @@ pub struct Fairways<'a> {
     swim: Vec<SwimArea>,
     /// Piers and jetties: the line and half the width.
     piers: Vec<([Vec2; 2], f32)>,
-    /// [r42-bridges] The bridges high enough for ships in places: half the
-    /// deck's width, its two banks, and stretches of it (a line and the
-    /// least room under it).
-    decks: Vec<(f32, [Vec2; 2], Vec<([Vec2; 2], f32)>)>,
+    decks: Vec<Deck>,
 }
 
 impl World {
@@ -89,7 +109,9 @@ impl World {
             let at = |k: usize| b.len() * k as f32 / n as f32;
             let room = |s: f32| b.deck(s, &self.roads, &self.road_z, &self.road_inner) - b.depth_at(s) - WATER_LEVEL;
             let stretches = (0..n).map(|k| ([b.point(at(k)).0, b.point(at(k + 1)).0], room(at(k)).min(room(at(k + 1))))).collect();
-            decks.push((b.crossing.hw, [b.point(0.0).0, b.point(b.len()).0], stretches));
+            let banks = [b.point(0.0).0, b.point(b.len()).0];
+            let bend = b.line.iter().map(|p| project_on_segment(*p, banks[0], banks[1]).1.distance(*p)).fold(0.0, f32::max);
+            decks.push(Deck { half: b.crossing.hw, banks, bend, stretches });
         }
         Fairways { land: &self.landscape, swim, piers, decks }
     }
@@ -111,11 +133,7 @@ impl Fairways<'_> {
     /// [r42-bridges] Is `p` under a deck too low for something `air` meters
     /// tall?
     pub fn low_deck(&self, p: Vec2, air: f32) -> bool {
-        self.decks.iter().any(|(half, banks, stretches)| {
-            // (A quick look first: the bend of a bridge is small.)
-            let reach = half + banks[0].distance(banks[1]) * 0.5;
-            project_on_segment(p, banks[0], banks[1]).1.distance(p) < reach && stretches.iter().any(|([a, b], room)| *room < air && project_on_segment(p, *a, *b).1.distance(p) < *half)
-        })
+        self.decks.iter().any(|d| d.low(p, air))
     }
 
     pub fn too_shallow(&self, p: Vec2, depth: f32) -> bool {
@@ -130,9 +148,18 @@ impl Fairways<'_> {
         self.swimmers(p, room) || self.low_deck(p, hull.air) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
     }
 
+    /// [r42-bridges] Does the straight leg from `a` to `b` pass through
+    /// water foul for `hull`?
+    pub fn foul_leg(&self, a: Vec2, b: Vec2, hull: HullNeeds, ends: &[Vec2]) -> bool {
+        let n = (a.distance(b) / STEP).ceil().max(1.0) as usize;
+        (0..=n).any(|k| self.foul(a.lerp(b, k as f32 / n as f32), hull, ends))
+    }
+
     /// What a meter of the way costs `hull` at `p`: 1 in clear water.
     fn cost(&self, p: Vec2, hull: HullNeeds, ends: &[Vec2]) -> f32 {
-        if self.foul(p, hull, ends) {
+        if self.low_deck(p, hull.air) {
+            LOW_DECK_COST
+        } else if self.foul(p, hull, ends) {
             FOUL_COST
         } else if ends.iter().all(|e| e.distance(p) > ENDS) && self.swimmers(p, OFF_BEACH) {
             CLOSE_COST
@@ -210,7 +237,17 @@ impl Fairways<'_> {
     fn around(&self, old: &[Vec2], hull: HullNeeds, ends: &[Vec2]) -> Option<Vec<Vec2>> {
         let (a, b) = (*old.first()?, *old.last()?);
         let (lo, hi) = old.iter().fold((a, a), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-        let (lo, hi) = (lo - Vec2::splat(AROUND), hi + Vec2::splat(AROUND));
+        let (mut lo, mut hi) = (lo - Vec2::splat(AROUND), hi + Vec2::splat(AROUND));
+        // [r42-bridges] As far along a deck too low here as to where it
+        // clears the mast.
+        let steps: Vec<Vec2> = old.windows(2).flat_map(|w| (0..=(w[0].distance(w[1]) / STEP) as usize).map(|k| w[0] + (w[1] - w[0]).normalize_or_zero() * (k as f32 * STEP))).collect();
+        for d in &self.decks {
+            let Some(p) = steps.iter().find(|p| d.low(**p, hull.air)) else { continue };
+            let open = d.stretches.iter().filter(|s| s.1 >= hull.air).map(|([a, b], _)| a.lerp(*b, 0.5)).min_by(|a, b| a.distance(*p).total_cmp(&b.distance(*p)));
+            if let Some(q) = open {
+                (lo, hi) = (lo.min(q - Vec2::splat(LEAD)), hi.max(q + Vec2::splat(LEAD)));
+            }
+        }
         let size = hi - lo;
         let cell = (size.x * size.y / CELLS).sqrt().max(CELL);
         let (nx, ny) = ((size.x / cell).ceil() as i32, (size.y / cell).ceil() as i32);

@@ -390,7 +390,7 @@ pub(crate) fn side_panel(
     if !city_data::is_open(ctx) {
         plan_bar::show(ctx, &mut p, top_rect.bottom());
         // [r42-bridges] A road over water: its bridge.
-        bridge_panel::show(ctx, p.tools, top_rect.bottom());
+        bridge_panel::show(ctx, p.sim, p.tools, top_rect.bottom());
     }
     // [walk-networks] A layer or a place asked for by a legend row, an
     // inspector line or an alert.

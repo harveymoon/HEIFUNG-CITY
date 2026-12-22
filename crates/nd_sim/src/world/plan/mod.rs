@@ -29,8 +29,12 @@ pub struct ProjectCheck {
     pub crossing_refusal: Option<String>,
     /// [r42-bridges] What the water refuses, in words, and where: a way that
     /// ends over it, a tunnel that breaks out of it, a bridge not picked or
-    /// that does not fit, a way joined to a landmark bridge mid-water.
+    /// that does not fit, a standing bridge spoiled by a way that joins it
+    /// over the water or passes over it.
     pub water_refusal: Option<(String, Vec2)>,
+    /// [r42-bridges] What it does to a bridge's height, in words
+    /// (`World::bridge_notes`); nothing is refused for it.
+    pub notes: Vec<String>,
     /// [r42-bridges] What its road works cost: charged when it is built.
     pub cost: crate::bridges::WorksCost,
     /// The treasury cannot pay for them, in words.

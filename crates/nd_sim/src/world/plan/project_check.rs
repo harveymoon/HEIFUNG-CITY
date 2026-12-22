@@ -144,22 +144,26 @@ impl World {
             crate::par::drop_aside(trial);
             return Err(why);
         }
-        let cost = trial.paid.then_some(trial.check.cost);
         match trial.world.take() {
             Some(mut world) => {
-                if let Some(cost) = cost {
-                    world.pay_road_works(&cost);
-                }
+                world.settle_works(&trial);
                 Ok(Some(world))
             }
             None => {
                 self.implement_now(false, None)?;
-                if let Some(cost) = cost {
-                    self.pay_road_works(&cost);
-                }
+                self.settle_works(&trial);
                 Ok(None)
             }
         }
+    }
+
+    /// [r42-bridges] The works of `trial` are built in this city: pay for
+    /// them, and say what they did to its bridges.
+    fn settle_works(&mut self, trial: &Trial) {
+        if trial.paid {
+            self.pay_road_works(&trial.check.cost);
+        }
+        self.plan_warnings.extend(trial.check.notes.iter().map(|n| format!("{n}.")));
     }
 
     /// [r28-plancheck] `project` implemented on an exact copy of the city
@@ -429,7 +433,7 @@ impl World {
             None => {
                 let (mut roads, _) = self.lay_roads(&project.apply_to(&self.master));
                 Self::mark_bridges_on(&self.landscape, &mut roads);
-                let spans = crate::bridges::spans_of(&self.landscape, &roads, &self.bridges.chosen, |_| true, |n| self.planned_bank(&roads, n));
+                let spans = crate::bridges::spans_of(&self.landscape, &roads, &self.bridges.chosen, |_| true, |n| self.planned_deck(&roads, n), &roads.grade_crossings());
                 laid = (roads, spans);
                 (&laid.0, &laid.1)
             }
@@ -453,6 +457,7 @@ impl World {
             })
             .or_else(|| self.spoiled_bridge(spans, |w| ours(w) || w.is_some_and(|w| pv.removed_roads.iter().any(|r| r.0 .0 == w))))
             .map(|(why, at)| (format!("Not implemented: {why}."), at));
+        out.notes = self.bridge_notes(spans);
         // What it takes the place of is built already.
         let ring = |r: &crate::roads::Ring| {
             let line = r.polyline(&[]).0;

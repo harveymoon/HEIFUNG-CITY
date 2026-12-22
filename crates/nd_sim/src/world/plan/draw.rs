@@ -211,7 +211,7 @@ impl World {
         let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
         let cost = self.road_works_cost(&(built.clone(), built_levels.clone(), spec), &spans, &[]);
         let nodes: Vec<crate::roads::NodeId> = laid.ways.iter().flat_map(|w| w.pieces.iter()).filter_map(|&p| laid.roads.try_segment(p)).flat_map(|s| [s.a, s.b]).collect();
-        let water = tunnel.or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter()));
+        let water = tunnel.or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter())).or_else(|| crate::prof!("pr_standing", self.spoils_standing(&laid, new)));
         let bridge = self.bridge_refusal(&spans, req.bridge);
         warnings.extend(self.tube_warning(&built, &built_levels));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));

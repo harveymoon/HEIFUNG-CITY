@@ -331,23 +331,6 @@ fn lanes_dials(ui: &mut egui::Ui, f: &mut u8, b: &mut u8) -> bool {
     changed
 }
 
-/// [r42-bridges] The bridges the picked road may stand on, worked out once
-/// per plan. None for a road that crosses no water or is built already.
-fn planned_bridges(ctx: &egui::Context, w: &nd_sim::World, id: nd_sim::GestureId) -> Option<Vec<nd_sim::bridges::BridgeOffer>> {
-    if w.landscape.is_flat() || w.bridges.spans.iter().any(|b| b.way == Some(id.0)) {
-        return None;
-    }
-    let key = egui::Id::new("planned_bridges");
-    let of = (id, w.plan_version);
-    let cached = ctx.data(|d| d.get_temp::<((nd_sim::GestureId, u64), Vec<nd_sim::bridges::BridgeOffer>)>(key)).filter(|c| c.0 == of).map(|c| c.1);
-    let offers = cached.unwrap_or_else(|| {
-        let offers = nd_sim::bridges::offers_over(&w.way_crossings(id));
-        ctx.data_mut(|d| d.insert_temp(key, (of, offers.clone())));
-        offers
-    });
-    (!offers.is_empty()).then_some(offers)
-}
-
 /// [w1-roads] What each Use means.
 pub fn use_hint(u: nd_sim::roads::RoadUse) -> &'static str {
     match u {
@@ -620,14 +603,9 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 ui.label(egui::RichText::new(text).small().weak());
             }
             // [r42-bridges] A planned road over water: its bridge.
-            if let Some(offers) = planned_bridges(ui.ctx(), &sim.world, id) {
-                ui.label(egui::RichText::new("    Bridge").small().strong());
-                if let Some(kind) = super::bridge_panel::kinds(ui, &offers, sim.world.way_bridge(id)) {
-                    tools.status = match sim.world.set_way_bridge(id, kind) {
-                        Ok(()) => format!("It crosses the water on {}.", kind.noun()),
-                        Err(why) => format!("Not changed: {why}."),
-                    };
-                }
+            if super::bridge_panel::planned(ui.ctx(), &sim.world, id).is_some() {
+                let picked = sim.world.way_bridge(id).map_or("not picked yet", |k| k.label());
+                ui.label(egui::RichText::new(format!("    Bridge: {picked} (the panel on the right)")).small().strong());
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("3  Runs").small().strong());
