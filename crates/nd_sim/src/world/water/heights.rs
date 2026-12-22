@@ -56,24 +56,27 @@ impl World {
 
     /// `mark_bridges` of `roads` (laid for a plan, not the city's yet).
     pub(in crate::world) fn mark_bridges_on(land: &crate::landscape::Landscape, roads: &mut RoadNetwork) {
-        let flat = land.is_flat();
         for k in 0..roads.segments.len() {
             let id = SegmentId(k as u32);
-            if roads.try_segment(id).is_none() {
-                continue;
+            if roads.try_segment(id).is_some() {
+                Self::mark_bridge(land, roads, id);
             }
-            let (a, b) = roads.segment_points(id);
-            let wet = !flat && [0.25, 0.5, 0.75].iter().filter(|&&t| land.is_water(a.lerp(b, t))).count() >= 2;
-            let seg = roads.segment(id);
-            let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
-            let viaduct = la.max(lb) >= crate::roads::VIADUCT_LEVEL;
-            // Under the water a tunnel is still a tunnel.
-            let tunnel = la.max(lb) <= crate::roads::TUNNEL_LEVEL;
-            let s = &mut roads.segments[k];
-            s.bridge = (wet && !tunnel) || viaduct;
-            s.viaduct = viaduct && !wet;
-            s.tunnel = tunnel;
         }
+    }
+
+    /// `mark_bridges_on` for one piece.
+    pub(in crate::world) fn mark_bridge(land: &crate::landscape::Landscape, roads: &mut RoadNetwork, id: SegmentId) {
+        let (a, b) = roads.segment_points(id);
+        let wet = !land.is_flat() && [0.25, 0.5, 0.75].iter().filter(|&&t| land.is_water(a.lerp(b, t))).count() >= 2;
+        let seg = roads.segment(id);
+        let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
+        let viaduct = la.max(lb) >= crate::roads::VIADUCT_LEVEL;
+        // Under the water a tunnel is still a tunnel.
+        let tunnel = la.max(lb) <= crate::roads::TUNNEL_LEVEL;
+        let s = &mut roads.segments[id.0 as usize];
+        s.bridge = (wet && !tunnel) || viaduct;
+        s.viaduct = viaduct && !wet;
+        s.tunnel = tunnel;
     }
 
     /// Rivers, lakes and the sea, ready for cutting parcels.
@@ -282,8 +285,40 @@ impl World {
             s.viaduct = true;
         }
         self.relief = !flat || z.iter().any(|h| h.abs() > 1e-3) || self.roads.alive_segments().any(|(_, s)| s.bridge);
+        // [r42-bridges] Each bridge over water laid out as its kind, and its
+        // deck's crest put into the heights (a plain girder deck is level).
+        // Only a bridge that meets no other has one, so no other way's
+        // height is read at a node a crest lifts.
+        let spans = crate::prof!("gh.bridges", crate::bridges::spans_of(&self.landscape, &self.roads, |b| self.kind_of_span(b), |_| true, |n| z[n.0 as usize], &crossings));
+        let level = z.clone();
+        for b in spans.iter().filter(|b| b.layout.crest > 0.0) {
+            for (k, n) in b.nodes.iter().enumerate().skip(1).take(b.nodes.len() - 2) {
+                z[n.0 as usize] = z[n.0 as usize].max(b.profile(b.at[k]));
+            }
+        }
         self.road_z = z;
         self.road_inner = crate::prof!("gh.inner", inner_heights(&self.landscape, &self.roads, &self.road_z, floor, &crossings));
+        for b in spans.iter().filter(|b| b.layout.crest > 0.0) {
+            let step = (b.len() / 40.0).clamp(5.0, 25.0);
+            for (k, &(sid, forward)) in b.pieces.iter().enumerate() {
+                let len = b.at[k + 1] - b.at[k];
+                let m = (len / step).ceil().max(1.0) as usize;
+                let (za, zb) = (level[b.nodes[k].0 as usize], level[b.nodes[k + 1].0 as usize]);
+                let mut inner: Vec<(f32, f32)> = (1..m)
+                    .map(|j| {
+                        let t = j as f32 / m as f32;
+                        (t, b.profile(b.at[k] + len * t).max(za + (zb - za) * t))
+                    })
+                    .collect();
+                if !forward {
+                    inner.reverse();
+                    inner.iter_mut().for_each(|s| s.0 = 1.0 - s.0);
+                }
+                self.road_inner[sid.0 as usize] = inner;
+            }
+        }
+        self.bridges.standing = spans.iter().map(|b| crate::bridges::Standing { line: b.line.clone(), way: b.crossing.way, hw: b.crossing.hw, kind: b.kind }).collect();
+        self.bridges.spans = spans;
         // [stable-parcels] The player's buildings' ground is levelled last.
         let mut locked: Vec<LotId> = self.lots.iter().filter(|(_, l)| self.is_city_ground(l)).map(|(id, _)| id).collect();
         locked.sort();
@@ -371,6 +406,10 @@ impl World {
         for k in 1..n {
             let t = k as f32 / n as f32;
             let p = a.lerp(b, t);
+            // [r42-bridges] Over water it is on a bridge, not on earth.
+            if land.is_water(p) {
+                continue;
+            }
             let natural = land.height(p).max(floor);
             let road = if straight {
                 za + (zb - za) * t

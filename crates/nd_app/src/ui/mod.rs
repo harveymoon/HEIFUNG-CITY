@@ -107,6 +107,7 @@ mod nights;
 pub mod nav_pad;
 mod toolbar;
 /// [fix/roads-tools] The plan bar: Implement / Discard while a plan is pending.
+mod bridge_panel;
 mod plan_bar;
 pub(crate) mod tools;
 pub mod topbar;
@@ -388,6 +389,8 @@ pub(crate) fn side_panel(
     // [fix/roads-tools] A plan not built yet: the bar at the top (G2).
     if !city_data::is_open(ctx) {
         plan_bar::show(ctx, &mut p, top_rect.bottom());
+        // [r42-bridges] A road over water: its bridge.
+        bridge_panel::show(ctx, p.sim, p.tools, top_rect.bottom());
     }
     // [walk-networks] A layer or a place asked for by a legend row, an
     // inspector line or an alert.

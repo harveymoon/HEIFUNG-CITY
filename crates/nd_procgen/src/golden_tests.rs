@@ -453,6 +453,9 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     out.debug(format!("{tag} signal_posts"), &signal_posts(&w.roads, &w.traffic.net));
     out.debug(format!("{tag} ped_signal_posts"), &ped_signal_posts(&w.roads, &w.traffic.net));
     out.geo(format!("{tag} waterworks"), &crate::terrain::waterworks(w, &pal));
+    for (k, g) in crate::bridges::bridges(w, &pal).iter().enumerate() {
+        out.geo(format!("{tag} bridges {k}"), g);
+    }
     let (walls, caps) = crate::terrain::retaining_walls(w, &pal);
     out.mesh(format!("{tag} retaining walls"), &walls);
     out.mesh(format!("{tag} retaining caps"), &caps);

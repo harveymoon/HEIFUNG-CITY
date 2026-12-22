@@ -645,7 +645,7 @@ impl ShipKind {
             ShipKind::Yacht => 2.6,
             ShipKind::Sailboat => 2.4,
         };
-        crate::world::HullNeeds { depth, beam: Ship::beam_of(self) }
+        crate::world::HullNeeds { depth, beam: Ship::beam_of(self), air: self.air_draft() }
     }
 
     /// [r4-flags-sim] A ferry or a freighter: the ships that queue for a

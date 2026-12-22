@@ -340,12 +340,13 @@ fn a_plan_charges_the_buy_out_it_shows_and_a_park_costs_nothing() {
     assert!(shown > 1_000.0 && shown < 100_000.0 * impact.lost.len() as f64, "a price in the city's own scale: {shown}");
     assert!(impact.lost_line().is_some_and(|l| l.contains("1 household (2 people) must move")), "{:?}", impact.lost_line());
     let before = w.economy.treasury;
+    let works = w.active_project_check().cost.total() as f64;
     w.try_implement().expect("implemented");
-    assert!(((before - w.economy.treasury) as f64 - shown).abs() < 1.0, "charged {} for {shown}", before - w.economy.treasury);
+    assert!(((before - w.economy.treasury) as f64 - shown - works).abs() < 1.0, "charged {} for {shown} and {works}", before - w.economy.treasury);
     assert!((w.economy.ledger.today_of(crate::economy::Flow::BuyOuts) as f64 + shown).abs() < 1.0);
 }
 
-/// (B11) Road works whose buy-outs the treasury cannot pay are refused,
+/// (B11) Road works the treasury cannot pay with their buy-outs are refused,
 /// and say so before; the game's own works charge nothing.
 #[test]
 fn road_works_whose_buy_out_the_city_cannot_pay_are_refused() {
@@ -356,11 +357,14 @@ fn road_works_whose_buy_out_the_city_cannot_pay_are_refused() {
     w.new_project(Some("Side street"));
     w.add_gesture(road);
     let check = w.active_project_check();
-    let shown = w.buy_outs_cost(&check.lost);
-    assert!(shown > 1_000.0 && check.refusal.is_none(), "{shown}, {:?}", check.refusal);
-    w.economy.treasury = shown as f32 - 500.0;
+    // The road works and the buy-outs, in one sum: the treasury has more
+    // than either alone, not both.
+    let (works, buy_outs) = (check.cost.total() as f64, w.buy_outs_cost(&check.lost));
+    let shown = works + buy_outs;
+    assert!(works > 100.0 && buy_outs > 1_000.0 && check.refusal.is_none(), "{works}, {buy_outs}, {:?}", check.refusal);
+    w.economy.treasury = (shown - works.min(buy_outs) * 0.5) as f32;
     let why = w.active_project_check().refusal.expect("shown as refused");
-    assert!(why.contains("buying out") && why.contains("the treasury has"), "{why}");
+    assert!(why.contains("the road works cost") && why.contains("buying out") && why.contains("together") && why.contains("the treasury has"), "{why}");
     let had = w.economy.treasury;
     assert_eq!(w.try_implement(), Err(why));
     assert!(w.project.is_some() && w.economy.treasury == had && w.buildings[home].demolition.is_none(), "nothing is built, taken or paid");
@@ -379,7 +383,7 @@ fn a_rebuild_on_load_buys_nobody_out() {
     let c = w.lots[w.buildings[home].lot].center;
     let had = w.economy.treasury;
     w.master.gestures.insert(GestureId(9_999), Gesture::Road { points: vec![Vec2::new(c.x, 0.0), Vec2::new(c.x, 300.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
-    w.rebuild_on_load();
+    w.rebuild_from_master();
     assert!(w.buildings.get(home).is_none_or(|b| b.demolition.is_some()), "the road runs over it");
     assert_eq!((w.economy.treasury, w.economy.ledger.today_of(crate::economy::Flow::BuyOuts)), (had, 0.0));
 }

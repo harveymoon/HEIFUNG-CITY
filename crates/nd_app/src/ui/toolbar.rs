@@ -266,7 +266,7 @@ fn project(ui: &mut egui::Ui, p: &mut UiCtx) {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(460.0);
                     // The structure the refusal names first, else the gap.
-                    let spot = check.blocks.first().map(|k| k.at).or_else(|| check.pillar_gaps.first().map(crate::render::gap_spot));
+                    let spot = check.blocks.first().map(|k| k.at).or_else(|| check.water_refusal.as_ref().map(|w| w.1)).or_else(|| check.pillar_gaps.first().map(crate::render::gap_spot));
                     if let Some(s) = spot {
                         if ui.small_button("show").on_hover_text("Fly to the red pin").clicked() {
                             p.fly_to = Some(bevy::math::Vec2::new(s.x, s.y));

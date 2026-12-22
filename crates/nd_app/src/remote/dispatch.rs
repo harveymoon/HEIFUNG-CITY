@@ -453,8 +453,15 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
         ("implement", "bool, default false (pending in the project)"),
+        ("bridge", "[r42-bridges] the bridge it crosses water on: girder|box_girder|truss|deck_arch|tied_arch|cable_stayed|cable_stayed_two|suspension. Needed when it crosses water (refused without, saying what fits and the prices)"),
+        ("check", "[r42-bridges] bool: only say what it would cost, where it crosses water and which bridges fit (cost, crossings, bridges, refused); nothing is added"),
         ("over_highway", "path only, bool, default true: a path at grade across a highway goes over it on a deck with ramps [r18-bikes]; a path at the tunnel level keeps its ends at grade (portals)"),
         ("returns", "gesture_id, joined (path ends on a grounds gate), path_level (what was done to a path's levels, or null), project state; switchback (points of a way up the hill for legs too steep, to send as points) and hill_route (its numbers, or {why}) [r19-hills]"),
+    ] },
+    Cmd { name: "bridge", aliases: &[], effect: Game, run: planning::bridge, help: &[
+        ("gesture", "a road, railway or path of the plan (its gesture id)"),
+        ("kind", "[r42-bridges] pick its bridge: girder|box_girder|truss|deck_arch|tied_arch|cable_stayed|cable_stayed_two|suspension; omitted: only say what fits. A bridge already built keeps its kind"),
+        ("returns", "gesture, picked, crossings [{at, length, depth}], bridges [{kind, label, fits, price, clear_span, clearance, ships | why}], built [{kind, at, length, clearance}]"),
     ] },
     Cmd { name: "hill_route", aliases: &[], effect: Read, run: planning::hill_route, help: &[
         ("from", "[x,y]: where the road starts (or points)"),
@@ -1681,6 +1688,92 @@ mod dispatch_tests {
         let id = nd_sim::GestureId(body["gesture_id"].as_u64().unwrap() as _);
         let Some(nd_sim::Gesture::Road { points, .. }) = app.world().resource::<Sim>().world.gesture(id) else { panic!("not a road") };
         assert_eq!(points.len(), clicks.len(), "kept hard: {points:?}");
+    }
+
+    /// [r42-bridges] A road over the river: refused until its bridge is
+    /// picked, by the API and by the Road tool alike (which keeps the
+    /// points), with what fits and the prices; an end over the water is
+    /// refused with its place; `plan` says the cost that implementing takes.
+    #[test]
+    fn a_road_over_water_needs_its_bridge_picked() {
+        use nd_sim::landscape::{LandscapeParams, LandscapePreset};
+        let town = || nd_sim::World::new(nd_sim::WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 3), ..Default::default() });
+        let mut app = app();
+        let w = town();
+        let r = &w.landscape.rivers[0];
+        let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
+        let n = r.flow(r.nearest(p).0).perp();
+        let (a, b) = (p + n * 160.0, p - n * 160.0);
+        app.world_mut().resource_mut::<Sim>().world.replace(w);
+        let pts = json!([[a.x, a.y], [b.x, b.y]]);
+        let (s, v) = send(&mut app, json!({"cmd": "add_road", "points": pts, "snap": false}));
+        assert_eq!(s, 400, "{v}");
+        assert!(v["error"].as_str().is_some_and(|e| e.contains("pick its bridge first") && e.contains("send bridge: one of girder")), "{v}");
+        let (s, v) = send(&mut app, json!({"cmd": "add_road", "points": pts, "snap": false, "check": true}));
+        assert_eq!(s, 200, "{v}");
+        let kinds = v["bridges"].as_array().expect("offers");
+        assert_eq!(kinds.len(), nd_sim::bridges::BridgeKind::ALL.len());
+        assert!(kinds.iter().any(|k| k["kind"] == "girder" && k["fits"] == true && k["price"].as_f64().unwrap() > 0.0), "{v}");
+        assert!(kinds.iter().any(|k| k["kind"] == "suspension" && k["fits"] == false && k["why"].is_string()), "{v}");
+        let (s, v) = send(&mut app, json!({"cmd": "add_road", "points": [[a.x, a.y], [p.x, p.y]], "snap": false, "bridge": "girder"}));
+        assert_eq!(s, 400, "{v}");
+        assert!(v["error"].as_str().is_some_and(|e| e.contains("cannot end over the water")), "{v}");
+        let (s, v) = send(&mut app, json!({"cmd": "add_road", "points": pts, "snap": false, "bridge": "girder"}));
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["bridge"], "girder");
+        let id = v["gesture_id"].as_u64().unwrap();
+        // Another kind while it is only planned.
+        let (s, v) = send(&mut app, json!({"cmd": "bridge", "gesture": id, "kind": "truss"}));
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["picked"], "truss");
+        let (_, plan) = send(&mut app, json!({"cmd": "plan"}));
+        let (cost, had) = (plan["cost"]["total"].as_f64().unwrap(), plan["cost"]["treasury"].as_f64().unwrap());
+        assert!(cost > 1000.0 && plan["will_refuse"].is_null() && plan["bridges"][0]["picked"] == "truss", "{plan}");
+        let (s, v) = send(&mut app, json!({"cmd": "project", "action": "implement"}));
+        assert!(s == 200 && v["did"] == true, "{v}");
+        let left = app.world().resource::<Sim>().world.economy.treasury as f64;
+        assert!((had - left - cost).abs() < 2.0, "charged {} of {cost}", had - left);
+        let (s, v) = send(&mut app, json!({"cmd": "bridge", "gesture": id, "kind": "girder"}));
+        assert_eq!(s, 400, "a bridge that stands keeps its kind: {v}");
+        // Walk mode set down out on its deck stays there, eyes above it.
+        {
+            let w = &app.world().resource::<Sim>().world;
+            let mid = w.bridges.spans.iter().find(|s| s.way == Some(id)).unwrap().crossing.middle;
+            let (at, yaw) = crate::camera::walk_start(w, mid);
+            assert!(at == mid && (nd_sim::Vec2::new(yaw.sin(), yaw.cos()).dot((b - a).normalize()).abs() > 0.99), "{at} for {mid}, {yaw}");
+            assert!(crate::camera::walk_eye_at(w, at) > w.surface_height(at) + 1.0);
+        }
+        // The Road tool: the same refusal, the points kept, then built.
+        let mut sim = crate::tools::ramp_tests::ramp_town();
+        sim.world.replace(town());
+        let mut t = crate::tools::ToolState::default();
+        t.tool = crate::tools::Tool::Road;
+        assert!(t.pick_type("Street"));
+        for q in [a, b] {
+            t.click_road_point(&sim, q, 0.0);
+        }
+        crate::tools::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.contains("pick its bridge first") && t.points.len() == 2 && sim.world.effective_plan().gestures.len() == town().master.gestures.len(), "{}", t.status);
+        assert!(t.offer.as_ref().is_some_and(|o| o.wants_bridge && !o.bridges.is_empty()));
+        t.bridge = Some(nd_sim::bridges::BridgeKind::Girder);
+        crate::tools::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.contains("added to project") && t.status.contains("a girder bridge"), "{}", t.status);
+        // The next road over water is asked for its own, whether the last
+        // one was laid or given up with its bridge picked.
+        let lift = n.perp() * 60.0;
+        for give_up in [false, true] {
+            if give_up {
+                t.bridge = Some(nd_sim::bridges::BridgeKind::Truss);
+                t.points.clear();
+                t.tool = crate::tools::Tool::Inspect;
+                t.tool = crate::tools::Tool::Road;
+            }
+            for q in [a + lift, b + lift] {
+                t.click_road_point(&sim, q, 0.0);
+            }
+            crate::tools::road::finish_road(&mut sim, &mut t);
+            assert!(t.bridge.is_none() && t.status.contains("pick its bridge first") && t.points.len() == 2, "given up {give_up}: {}", t.status);
+        }
     }
 
     /// city building and a catalogue style are picked, a note is left on

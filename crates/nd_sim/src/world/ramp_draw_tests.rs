@@ -21,6 +21,7 @@ fn road(points: &[Vec2], elevation: &[f32]) -> Gesture {
 
 fn build(w: &mut World, g: Gesture) {
     w.project = None;
+    w.economy.treasury = w.economy.treasury.max(1_000_000.0);
     w.add_gesture(g);
     w.try_implement().expect("built");
 }

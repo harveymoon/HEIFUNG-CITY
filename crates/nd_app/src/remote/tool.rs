@@ -9,6 +9,17 @@ use super::view::*;
 use super::junction;
 use crate::tools::{Tool, ToolState, TransitMode, ZoneMode, BRUSH_MAX, BRUSH_MIN, ROAD_PRESETS};
 
+/// [r42-bridges] The road being drawn: its price, the bridge picked, the
+/// bridges that fit and why it would be refused.
+fn road_offer(t: &ToolState) -> Value {
+    let Some(o) = &t.offer else { return Value::Null };
+    json!({
+        "cost": super::planning::cost_json(&o.cost), "bridge": t.bridge.map(|k| k.key()), "wants_bridge": o.wants_bridge,
+        "bridges": super::planning::offers_json(&o.bridges),
+        "refused": o.refusal.as_ref().map(|(why, at)| json!({ "why": why, "at": at.map(v2) })),
+    })
+}
+
 pub(super) fn tool_state(t: &ToolState) -> Value {
     json!({
         "name": t.tool.key(), "district": { "selected": t.district.selected, "mode": format!("{:?}", t.district.mode).to_lowercase(), "radius": t.district.radius, "erase": t.district.erase, "points": t.district.points.len() }, "road_kind": road_kind_name(t.kind), "lanes_fwd": t.lanes_fwd, "lanes_bwd": t.lanes_bwd, "curved": t.curved, "road_type": t.road_type(), "use": t.road_use().key(), "draw_method": t.draw_method().label(), "road_label": crate::ui::tools::road_label(t),
@@ -20,6 +31,7 @@ pub(super) fn tool_state(t: &ToolState) -> Value {
         "pillars": junction::pillars_json(&t.pillars), "intersection_editor": t.junction_editor.as_ref().map(|e| v2(e.at)),
         "hill_route": t.hill.as_ref().map(super::planning::hill_json), "hill_tunnel": t.hill_tunnel.as_ref().map(|(p, l)| json!({ "points": points(p), "levels": l })),
         "edit_point": t.edit_point.map(v2),
+        "road": road_offer(t),
     })
 }
 
@@ -100,6 +112,13 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             let l = l.unwrap_or(t.elevation);
             t.click_road_point(&ctx.sim, p, l);
         }
+    }
+    // [r42-bridges] The bridge picked for the road being drawn ("none" lets it go).
+    if let Some(b) = opt_str(cmd, "bridge")? {
+        if t.tool != Tool::Road || t.points.is_empty() {
+            return Err("bridge: no road is being drawn (send its points as draw)".into());
+        }
+        t.bridge = if b.eq_ignore_ascii_case("none") { None } else { Some(nd_sim::bridges::BridgeKind::parse(b).ok_or_else(|| format!("unknown bridge {b:?}; none or one of {}", nd_sim::bridges::BridgeKind::ALL.map(|k| k.key()).join(", ")))?) };
     }
     if let Some(c) = opt_vec2(cmd, "cursor")? {
         t.cursor_pin = Some(c);

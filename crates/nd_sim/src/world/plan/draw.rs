@@ -7,6 +7,7 @@
 //! returns, so the preview, the tool and the API draw the same road.
 
 use super::*;
+use crate::bridges::{BridgeKind, BridgeOffer, Crossing, WorksCost};
 use crate::roads::{WaySpec, TUNNEL_LEVEL};
 
 /// What is asked to be drawn: the points as put down (already snapped onto
@@ -36,6 +37,10 @@ pub struct DrawRequest {
     /// A path at grade crossing the highway goes over it on a footbridge
     /// deck (false keeps it at grade).
     pub over_highway: bool,
+    /// [r42-bridges] The bridge it crosses water on, as the player picked
+    /// it. None: not picked, and a way that crosses water is refused with
+    /// what fits and what each costs.
+    pub bridge: Option<BridgeKind>,
 }
 
 impl DrawRequest {
@@ -60,6 +65,7 @@ impl DrawRequest {
             hard_corners: false,
             as_found: false,
             over_highway: true,
+            bridge: None,
         }
     }
 
@@ -99,6 +105,17 @@ pub struct PlannedRoad {
     pub warnings: Vec<String>,
     /// A path taken over the highway or brought up at its ends.
     pub path: Option<PathLevel>,
+    /// [r42-bridges] Where it crosses water on a bridge to be built, bank to
+    /// bank.
+    pub crossings: Vec<Crossing>,
+    /// Every kind of bridge for those crossings: its price, or why it does
+    /// not fit. Empty when it crosses none.
+    pub offers: Vec<BridgeOffer>,
+    /// The bridge picked for it.
+    pub bridge: Option<BridgeKind>,
+    /// What it costs to build (with the cheapest bridge while none is
+    /// picked).
+    pub cost: WorksCost,
 }
 
 impl PlannedRoad {
@@ -116,6 +133,11 @@ impl PlannedRoad {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoadRefusal {
     pub why: String,
+    /// [r42-bridges] Where on the map the trouble is, when it has a place:
+    /// the end over the water, where a tunnel breaks out, the crossing.
+    pub at: Option<Vec2>,
+    /// [r42-bridges] It only wants its bridge picked.
+    pub wants_bridge: bool,
     pub road: PlannedRoad,
 }
 
@@ -176,7 +198,23 @@ impl World {
         if req.curved {
             warnings.retain(|m| !m.starts_with("turns "));
         }
-        let laid = crate::prof!("pr_lay_preview", self.lay_preview(None, &built, &built_levels, spec));
+        let mut laid = crate::prof!("pr_lay_preview", self.lay_preview(None, &built, &built_levels, spec));
+        // [r42-bridges] The bridges it needs, what fits and what it costs.
+        let new = GestureId(u64::MAX);
+        crate::prof!("pr_bridges", self.find_spans(&mut laid, new, req.bridge));
+        // A tunnel that breaks out of the water is told so, not offered
+        // bridges for the stretch it comes up in.
+        let tunnel = self.tunnel_refusal(&laid.roads, |w| w == Some(new.0));
+        if tunnel.is_some() {
+            laid.spans.clear();
+        }
+        let spans: Vec<&crate::bridges::BridgeSpan> = laid.spans.iter().collect();
+        let crossings: Vec<Crossing> = self.to_bridge(&spans);
+        let cost = self.road_works_cost(&(built.clone(), built_levels.clone(), spec), &spans, &[]);
+        let nodes: Vec<crate::roads::NodeId> = laid.ways.iter().flat_map(|w| w.pieces.iter()).filter_map(|&p| laid.roads.try_segment(p)).flat_map(|s| [s.a, s.b]).collect();
+        let water = tunnel.or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter())).or_else(|| crate::prof!("pr_standing", self.spoils_standing(&laid, new)));
+        let bridge = Self::bridge_refusal(&crossings, req.bridge);
+        warnings.extend(self.tube_warning(&built, &built_levels));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
         // [r42-hkbugs] (B5) A street that goes down into a tunnel keeps the
         // use it reads now (`WayProfile::road_use`): with none set a bore has
@@ -187,9 +225,17 @@ impl World {
         let spec = WaySpec { car_only, ..spec };
         let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
         let gesture = Gesture::Road { points, lanes_fwd: req.lanes_fwd, lanes_bwd: req.lanes_bwd, curved, kind, elevation, car_only };
-        let road = PlannedRoad { gesture, built, built_levels, warnings, path };
-        let out = match self.road_refusal(&road.built, &road.built_levels, spec) {
-            Some(why) => Err(RoadRefusal { why, road }),
+        let offers = crate::bridges::offers_over(&crossings);
+        let road = PlannedRoad { gesture, built, built_levels, warnings, path, crossings, offers, bridge: req.bridge, cost };
+        // The bridge last: it is picked once the way itself can be laid.
+        let placed = |(why, at): (String, Vec2)| (why, Some(at), false);
+        let wants = req.bridge.is_none();
+        let refusal = water
+            .map(placed)
+            .or_else(|| self.road_refusal(&road.built, &road.built_levels, spec).map(|why| (why, None, false)))
+            .or_else(|| bridge.map(|(why, at)| (why, Some(at), wants)));
+        let out = match refusal {
+            Some((why, at, wants_bridge)) => Err(RoadRefusal { why, at, wants_bridge, road }),
             None => Ok(road),
         };
         (out, laid)

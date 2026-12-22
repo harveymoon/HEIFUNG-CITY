@@ -152,13 +152,11 @@ impl World {
             self.discard_project();
             return true;
         }
-        let before = self.parked_projects.len();
-        self.parked_projects.retain(|p| p.id != id);
-        let gone = self.parked_projects.len() != before;
-        if gone {
-            self.plan_changed();
-        }
-        gone
+        let Some(i) = self.parked_projects.iter().position(|p| p.id == id) else { return false };
+        let gone = self.parked_projects.remove(i);
+        self.let_picks_go(&gone);
+        self.plan_changed();
+        true
     }
 
     /// Undo the last step of any project; the others are untouched.
@@ -256,7 +254,8 @@ impl World {
     }
 
     pub fn discard_project(&mut self) {
-        if self.project.take().is_some() {
+        if let Some(gone) = self.project.take() {
+            self.let_picks_go(&gone);
             self.plan_changed();
         }
     }
@@ -490,6 +489,11 @@ impl World {
         for rest in it {
             let nid = GestureId(self.next_gesture);
             self.next_gesture += 1;
+            // [r42-bridges] What is left past the gap has the same bridge
+            // picked for it (one that stands keeps its kind by its place).
+            if let Some(kind) = self.way_bridge(id) {
+                self.bridges.chosen.insert(nid.0, kind);
+            }
             changes.push((nid, Some(rest)));
             cut.push((nid, id));
             // [r42-transit] What the city keeps by the way's number.

@@ -15,6 +15,7 @@ fn way(points: &[Vec2], levels: &[f32], kind: RoadKind, lanes: u8) -> Gesture {
 /// Plan a gesture in a project of its own and implement it.
 fn try_build(w: &mut World, g: Gesture) -> Result<(), String> {
     w.project = None;
+    w.economy.treasury = w.economy.treasury.max(1_000_000.0);
     w.add_gesture(g);
     w.try_implement()
 }

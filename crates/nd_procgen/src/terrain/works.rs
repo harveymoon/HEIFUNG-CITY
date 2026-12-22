@@ -23,7 +23,7 @@ struct Deck {
 /// height its carriageway is drawn at (`deck_run`).
 const STREET_DECK_DROP: f32 = 0.18;
 
-/// Bridges and the decks over underpasses.
+/// Decks over underpasses.
 const BRIDGE_DECK: Deck = Deck { thick: 1.4, rail_y: 1.0, rail: 0.15, walls: true, wall_y: 0.45, wall_w: 0.35, wall_h: 0.5 };
 /// Viaducts (and the plan preview's raised roads).
 const VIADUCT_DECK: Deck = Deck { thick: 1.2, rail_y: 1.05, rail: 0.12, walls: true, wall_y: 0.5, wall_w: 0.3, wall_h: 0.55 };
@@ -1154,8 +1154,8 @@ pub fn viaduct_span(g: &mut Geometry, a: Vec2, b: Vec2, za: f32, zb: f32, hw: f3
     }
 }
 
-/// Everything built in or over the water, and the hot ground: bridge decks
-/// with railings and piers, dock piers with piles, bollards and the crane
+/// Everything built in or over the water but its bridges
+/// (`crate::bridges::bridges`), and the hot ground: dock piers with piles, bollards and the crane
 /// boom, weirs where hydro plants take their water, tidal turbine
 /// caissons, and steaming vents at the hot spots.
 pub fn waterworks(world: &World, palette: &Palette) -> Geometry {
@@ -1175,7 +1175,6 @@ pub fn waterworks(world: &World, palette: &Palette) -> Geometry {
     viaducts(world, &mut g, concrete, steel);
     tunnel_works(world, &mut g, concrete, steel);
     bench_verges(world, &mut g, concrete);
-    bridges(world, &mut g, concrete, steel);
     underpasses(world, &mut g, concrete, steel, super::open_ground_colour(palette));
     port_docks(world, palette, &mut g, concrete);
     water_plants(world, palette, &mut g, concrete, steel);
@@ -1183,81 +1182,6 @@ pub fn waterworks(world: &World, palette: &Palette) -> Geometry {
     // [r15-water] Quay walls and banks where the shore was cut out.
     crate::water_edge::water_edges(world, palette, &mut g);
     g
-}
-
-/// Bridge decks over the water with their rails, abutments on the banks,
-/// the deck under a ramp's gore and piers down to the bed.
-fn bridges(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3]) {
-    use glam::Vec3;
-    let land = &world.landscape;
-    let roads = &world.roads;
-    for (sid, seg) in roads.alive_segments() {
-        if !seg.bridge || seg.viaduct {
-            continue;
-        }
-        let (a, b) = roads.segment_points(sid);
-        let za = world.road_z.get(seg.a.0 as usize).copied().unwrap_or(0.0);
-        let zb = world.road_z.get(seg.b.0 as usize).copied().unwrap_or(0.0);
-        // The deck carries the pavements (a highway's or ramp's, its
-        // shoulders and barriers), with the parapet at its outer edge, as a
-        // viaduct's: it was half a pavement narrower, so the parapet's rail
-        // ran down the middle of the pavement.
-        let motorway = seg.is_motorway() || seg.ring;
-        let hw = seg.half_width() + if seg.is_street() && !motorway { nd_sim::zoning::SIDEWALK } else { 0.6 };
-        let a3 = Vec3::new(a.x, za - 0.05, a.y);
-        let b3 = Vec3::new(b.x, zb - 0.05, b.y);
-        let dir = (b - a).normalize_or_zero();
-        deck(g, a3, b3, hw, Vec2::new(-dir.y, dir.x) * (hw - 0.2), &BRIDGE_DECK, concrete, steel);
-        // [interchange] An abutment at each end on the bank (no other bridge
-        // piece goes on from it): a bank seat under the deck's end and wing
-        // walls back along the approach into the embankment. The deck used
-        // to simply stop, a concrete block standing on the bank.
-        for (n, p, out, z) in [(seg.a, a, dir, za), (seg.b, b, -dir, zb)] {
-            let goes_on = roads.node(n).segments.iter().any(|&o| o != sid && roads.segment(o).alive && roads.segment(o).bridge && !roads.segment(o).viaduct);
-            if !goes_on {
-                abutment(g, p, out, z, hw, land.height(p).max(WATER_LEVEL - 1.0), concrete);
-            }
-        }
-        // [interchange] A ramp leaving (or joining) a highway on the bridge:
-        // deck under the gore between the two, which used to be a thin
-        // asphalt sheet over the water.
-        let seg_len = a.distance(b);
-        if seg.ramp {
-            for (n, p, out) in [(seg.a, a, dir), (seg.b, b, -dir)] {
-                let hw_seg = roads.node(n).segments.iter().copied().find(|&o| o != sid && roads.segment(o).alive && roads.segment(o).is_highway() && roads.segment(o).bridge);
-                let Some(h) = hw_seg else { continue };
-                let (h0, h1) = roads.segment_points(h);
-                let hd = if h0.distance(p) < h1.distance(p) { (h1 - h0).normalize_or_zero() } else { (h0 - h1).normalize_or_zero() };
-                let run = seg_len.min(40.0);
-                let z0 = world.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
-                let z1 = if n == seg.a { za + (zb - za) * (run / seg_len.max(1e-3)) } else { zb + (za - zb) * (run / seg_len.max(1e-3)) };
-                let mut s = 0.0f32;
-                while s < run {
-                    let r = p + out * (s + 2.0);
-                    let q = p + hd * (r - p).dot(hd);
-                    let gap = r.distance(q);
-                    if gap > 0.5 {
-                        let mid = (r + q) * 0.5;
-                        let zz = z0 + (z1 - z0) * (s + 2.0) / run.max(1e-3) - 0.05;
-                        let yaw = hd.y.atan2(hd.x);
-                        g.part(Surface::Concrete).boxed(Vec3::new(mid.x, zz - 0.7, mid.y), Vec3::new(4.2, 1.4, gap), yaw, rgba(concrete));
-                    }
-                    s += 4.0;
-                }
-            }
-        }
-        // Piers down to the bed every 28 m or so.
-        let len = a.distance(b);
-        let spans = (len / 28.0).ceil().max(1.0) as i32;
-        let yaw = dir.y.atan2(dir.x);
-        for k in 1..spans {
-            let t = k as f32 / spans as f32;
-            let p = a.lerp(b, t);
-            let top = za + (zb - za) * t - 1.4;
-            let bed = land.height(p).min(WATER_LEVEL - 1.0);
-            g.part(Surface::Concrete).boxed(Vec3::new(p.x, (top + bed) * 0.5, p.y), Vec3::new(2.2, top - bed, hw * 1.6), yaw, rgba(mul(concrete, 0.8)));
-        }
-    }
 }
 
 /// [r19-feat1] How far a dock still being built has got: `None` once it

@@ -11,7 +11,7 @@ mod heights;
 /// [r19-hills] The earthwork limits, for the hill route search.
 pub(crate) use heights::BENCH_EARTHWORK;
 pub(in crate::world) use heights::ground_of;
-mod bridges;
+pub(in crate::world) mod bridges;
 mod highway;
 mod dock_access;
 mod docks;
@@ -22,9 +22,9 @@ pub mod fairway;
 mod fairway_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod bridge_tests;
 
-/// Price of a metre of new bridge deck.
-pub const BRIDGE_COST_PER_M: f32 = 60.0;
 /// Steepest grade a highway, a slip road, a roundabout or a ramp onto a
 /// deck or down to a cutting keeps; rail and paths have their own, and
 /// [r4-hillside] town streets laid on the land follow it steeper

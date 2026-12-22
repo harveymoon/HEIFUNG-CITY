@@ -140,7 +140,7 @@ pub mod scenarios;
 /// the `testkit` feature (a dev-dependency on `nd_sim` with it).
 #[cfg(feature = "testkit")]
 pub mod testkit {
-    pub use crate::world::test_util::{fit_business, TestCity};
+    pub use crate::world::test_util::{fit_business, strait, TestCity};
 }
 pub mod services;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
@@ -165,6 +165,7 @@ pub mod taxi;
 pub mod food_trucks;
 /// [r18-water] Residents' private boats at the marinas.
 pub mod boats;
+pub mod bridges;
 pub mod society;
 /// [r24-stress] Stress: the rules, causes and real-world anchors.
 pub mod stress;

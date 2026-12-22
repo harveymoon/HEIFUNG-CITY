@@ -661,6 +661,8 @@ const STREET_LAMP_H: f32 = 7.0;
 const POLE_H: std::ops::Range<f32> = 8.9..10.4;
 /// [sc-street] An 8 ft (2.4 m) crossarm, the standard three-wire arm.
 const CROSSARM: f32 = 2.4;
+/// [r42-bridges] The longest span of overhead wire between two poles, m.
+const WIRE_MAX: f32 = 90.0;
 
 /// A highway's or ramp's edges: a low barrier each side (broken where it
 /// would stand on or right beside another motorway's lanes at its height,
@@ -1002,7 +1004,8 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
             g.part(Wood).cylinder(p, 0.135, 0.085, 0.0, h, 6, rgba(pal.bark));
             g.part(Wood).boxed(Vec3::new(p.x, h - 0.5, p.y), Vec3::new(0.09, 0.11, CROSSARM), d.y.atan2(d.x), rgba(pal.bark));
             let top = Vec3::new(p.x, h - 0.3, p.y);
-            if let Some(q) = prev {
+            // [r42-bridges] No wire hangs across a long bridge from bank to bank.
+            if let Some(q) = prev.filter(|q| q.distance(top) < WIRE_MAX) {
                 for dz in [-1.0f32, 0.0, 1.0] {
                     let off = Vec3::new(right.x, 0.0, right.y) * dz;
                     g.part(Matte).wire(q + off, top + off, 0.8, 0.035, rgba(DARK));

@@ -272,9 +272,8 @@ impl World {
                     // for the freighter's 10.3 m air draft when there is
                     // one (another edge of the map); else the nearest, as
                     // before (its low bridges are listed in `docs/scale/cross.md`).
-                    let air = ShipKind::Freighter.air_draft();
-                    let out = if self.low_bridge_on(&out, air).is_some() { self.landscape.water_routes_out(port.berth).into_iter().map(|(_, r)| r).find(|r| self.low_bridge_on(r, air).is_none()).unwrap_or(out) } else { out };
                     let hull = ShipKind::Freighter.hull();
+                    let out = if self.low_bridge_on(&out, hull).is_some() { self.landscape.water_routes_out(port.berth).into_iter().map(|(_, r)| r).find(|r| self.low_bridge_on(r, hull).is_none()).unwrap_or(out) } else { out };
                     let out = self.fairways().keep(&out, hull);
                     // In from elsewhere, to the berth, and back out.
                     let inbound: Vec<Vec2> = out.iter().rev().copied().collect();
@@ -539,7 +538,21 @@ impl World {
             let q = [1.0, 0.5].into_iter().map(|f| side * f * ease).find(|&o| wet(p + right * o) && wet(p + right * (o + STARBOARD_BEAM)) && !fairways.foul(p + right * o, hull, &ends)).map_or(p, |o| p + right * o);
             out.push(q);
         }
-        out
+        // [r42-bridges] Each point is moved over on its own: a leg between
+        // two of them that would cut under the low end of a bridge, or
+        // through its tower, goes back to the route's own line.
+        loop {
+            let mut back = false;
+            for i in 1..out.len() {
+                if (out[i - 1], out[i]) != (pts[i - 1], pts[i]) && fairways.hits_bridge(out[i - 1], out[i], hull) {
+                    (out[i - 1], out[i]) = (pts[i - 1], pts[i]);
+                    back = true;
+                }
+            }
+            if !back {
+                return out;
+            }
+        }
     }
 
     /// [r42-transit] Locals a minute who come to `port`'s pier (`b`) for the

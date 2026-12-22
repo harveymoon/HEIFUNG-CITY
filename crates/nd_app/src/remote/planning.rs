@@ -1,6 +1,7 @@
 //! Planning: projects, roads, roundabouts, interchanges, zones, painting
 //! parcels and bulldozing gestures.
 
+use nd_sim::bridges::BridgeKind;
 use nd_sim::roads::RoadKind;
 use nd_sim::{Gesture, GestureId};
 use serde_json::{json, Value};
@@ -223,6 +224,12 @@ pub(super) fn plan(ctx: &mut Ctx) -> Value {
             "runs_over": k.runs_over, "reason": k.reason(),
         }))
         .collect::<Vec<_>>());
+    // [r42-bridges] What it costs, and the bridges its ways stand on.
+    v["cost"] = cost_json(&check.cost);
+    v["cost"]["treasury"] = json!(round(w.economy.treasury));
+    v["notes"] = json!(check.notes);
+    v["water_refusal"] = json!(check.water_refusal.as_ref().map(|(why, at)| json!({ "why": why, "at": v2(*at) })));
+    v["bridges"] = json!(check.crossings.iter().map(|(id, c)| way_bridges_json(w, *id, c)).collect::<Vec<_>>());
     v["pillar_gaps"] = json!(check.pillar_gaps.iter().map(junction::gap_json).collect::<Vec<_>>());
     // [r25-keep] (PT30-13) What implementing would pull down, as the plan
     // bar lists it before the player confirms, and what a rezoning leaves
@@ -328,8 +335,22 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // [r30-roads] Sharp bends rounded as the Road tool rounds them (a
     // point snapped onto a road kept), unless `hard_corners`.
     req.hard_corners = opt_bool(cmd, "hard_corners")?.unwrap_or(false);
-    let road = match ctx.sim.world.plan_road(&req) {
+    // [r42-bridges] The bridge it crosses water on, picked by the caller.
+    req.bridge = bridge_of(cmd)?;
+    let planned = ctx.sim.world.plan_road(&req);
+    if opt_bool(cmd, "check")?.unwrap_or(false) {
+        let (road, refused) = match planned {
+            Ok(road) => (road, None),
+            Err(no) => (no.road, Some(json!({ "why": no.why, "at": no.at.map(v2) }))),
+        };
+        return Ok(json!({ "checked": true, "refused": refused, "cost": cost_json(&road.cost), "treasury": round(ctx.sim.world.economy.treasury), "crossings": crossings_json(&road.crossings), "bridges": offers_json(&road.offers), "bridge": road.bridge.map(|k| k.key()), "grade_warnings": road.warnings }));
+    }
+    let road = match planned {
         Ok(road) => road,
+        Err(no) if no.wants_bridge => {
+            let kinds: Vec<&str> = no.road.offers.iter().filter(|o| o.unfit.is_none()).map(|o| o.kind.key()).collect();
+            return Err(format!("{}; send bridge: one of {} (check: true lists what each costs)", no.why, kinds.join(", ")));
+        }
         Err(no) => {
             // [r19-hills] Said with the way up the hill, if one fits (send
             // `hill_route` for its points).
@@ -350,8 +371,9 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         nd_sim::PathLevel::UnderHighway(why) => format!("at grade under the highway: {why}"),
         nd_sim::PathLevel::Portals => "a tunnel with its ends at grade (portals)".into(),
     });
-    let warnings = road.warnings;
-    let id = ctx.sim.world.add_gesture(road.gesture);
+    let warnings = road.warnings.clone();
+    let (cost, crossings, bridge) = (cost_json(&road.cost), crossings_json(&road.crossings), road.bridge.filter(|_| !road.crossings.is_empty()).map(|k| k.key()));
+    let id = ctx.sim.world.add_planned_road(road);
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
         let _ = ctx.sim.world.try_implement();
@@ -378,6 +400,9 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     v["grade_warnings"] = json!(warnings);
     v["path_level"] = json!(path_note);
+    v["cost"] = cost;
+    v["crossings"] = crossings;
+    v["bridge"] = json!(bridge);
     // [r5-fixes] What implementing said (a pocket with no way out made).
     if implemented {
         v["plan_warnings"] = json!(ctx.sim.world.plan_warnings);
@@ -395,6 +420,61 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
     }
     Ok(v)
+}
+
+/// [r42-bridges] The `bridge` field: a kind's key.
+fn bridge_of(cmd: &Value) -> Result<Option<BridgeKind>, String> {
+    opt_str(cmd, "bridge")?.map(|s| BridgeKind::parse(s).ok_or_else(|| format!("unknown bridge {s:?}; one of {}", BridgeKind::ALL.map(|k| k.key()).join(", ")))).transpose()
+}
+
+/// [r42-bridges] What road works cost, in parts.
+pub(super) fn cost_json(c: &nd_sim::bridges::WorksCost) -> Value {
+    json!({ "total": c.total().round(), "roads": c.surface.round(), "viaducts": c.viaducts.round(), "tunnels": c.tunnels.round(), "bridges": c.bridges.round() })
+}
+
+fn crossings_json(c: &[nd_sim::bridges::Crossing]) -> Value {
+    json!(c.iter().map(|c| json!({ "at": v2(c.middle), "length": round(c.len), "depth": round(c.depth) })).collect::<Vec<_>>())
+}
+
+/// [r42-bridges] Every kind of bridge for a way: what it costs, or why not.
+pub(super) fn offers_json(offers: &[nd_sim::bridges::BridgeOffer]) -> Value {
+    json!(offers
+        .iter()
+        .map(|o| match &o.unfit {
+            None => json!({ "kind": o.kind.key(), "label": o.kind.label(), "fits": true, "price": o.price.round(), "clear_span": round(o.span), "clearance": round(o.room), "ships": o.ships() }),
+            Some(why) => json!({ "kind": o.kind.key(), "label": o.kind.label(), "fits": false, "why": why }),
+        })
+        .collect::<Vec<_>>())
+}
+
+/// [r42-bridges] A planned or built way's bridges. `crossings`: the water it
+/// crosses where none stands yet.
+fn way_bridges_json(w: &nd_sim::World, id: GestureId, crossings: &[nd_sim::bridges::Crossing]) -> Value {
+    let built: Vec<Value> = w.bridges.spans.iter().filter(|b| b.way == Some(id.0)).map(|b| json!({ "kind": b.kind.key(), "at": v2(b.crossing.middle), "length": round(b.len()), "clearance": round(b.room(nd_sim::ports::ShipKind::CarFerry.hull().lane())) })).collect();
+    json!({ "gesture": id.0, "picked": w.way_bridge(id).map(|k| k.key()), "crossings": crossings_json(crossings), "bridges": offers_json(&nd_sim::bridges::offers_over(crossings)), "built": built })
+}
+
+/// [r42-bridges] `bridge {gesture, kind?}`: the bridges a road, railway or
+/// path of the plan may cross its water on, with their prices; `kind` picks
+/// one (before it is built). What is still to be picked is what the plan's
+/// check asks for.
+pub(super) fn bridge(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let id = GestureId(opt_u64(cmd, "gesture")?.ok_or("gesture: the way's gesture id")?);
+    if !matches!(ctx.sim.world.gesture(id), Some(Gesture::Road { .. })) {
+        return Err(format!("gesture {} is not a road, railway or path", id.0));
+    }
+    let crossings = ctx.tools.plan.now(&ctx.sim.world).map_or(Vec::new(), |(c, _)| c.crossings_of(id).to_vec());
+    if let Some(s) = opt_str(cmd, "kind")? {
+        let kind = BridgeKind::parse(s).ok_or_else(|| format!("unknown bridge {s:?}; one of {}", BridgeKind::ALL.map(|k| k.key()).join(", ")))?;
+        if crossings.is_empty() {
+            return Err(format!("gesture {} crosses no water that has no bridge yet; one that stands keeps its kind: for another, bulldoze that stretch, implement, then draw it again", id.0));
+        }
+        if let Some(why) = nd_sim::bridges::offers_over(&crossings).into_iter().find(|o| o.kind == kind).and_then(|o| o.unfit) {
+            return Err(format!("{} does not fit: {why}", kind.noun()));
+        }
+        ctx.sim.world.set_way_bridge(id, kind)?;
+    }
+    Ok(way_bridges_json(&ctx.sim.world, id, &crossings))
 }
 
 /// [r19-hills] A way up the hill as JSON: points, levels, length, rise,

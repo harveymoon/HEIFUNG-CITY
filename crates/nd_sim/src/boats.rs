@@ -214,7 +214,7 @@ impl BoatKind {
             BoatKind::Sailboat => 2.4,
             BoatKind::Fireboat | BoatKind::Yacht | BoatKind::WorksBarge => 2.6,
         };
-        crate::world::HullNeeds { depth, beam: self.size().1 }
+        crate::world::HullNeeds { depth, beam: self.size().1, air: self.air_draft() }
     }
 
     /// How far out a trip goes, metres (shortest, longest).

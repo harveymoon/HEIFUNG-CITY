@@ -999,10 +999,24 @@ impl Ground {
         let mut decks: Vec<(Vec2, Vec2, f32, f32, f32)> = roads
             .alive_segments()
             .filter(|(_, s)| s.bridge)
-            .map(|(id, s)| {
+            .flat_map(|(id, s)| {
                 let (a, b) = roads.segment_points(id);
                 let hw = s.half_width() + if s.is_street() { crate::zoning::SIDEWALK } else { 0.5 };
-                (a, b, hw, node_z.get(s.a.0 as usize).copied().unwrap_or(0.0), node_z.get(s.b.0 as usize).copied().unwrap_or(0.0))
+                let z = |n: crate::roads::NodeId| node_z.get(n.0 as usize).copied().unwrap_or(0.0);
+                // [r42-bridges] A crested deck in the straight runs between
+                // its height samples.
+                let samples = inner.get(id.0 as usize).map_or(&[][..], |v| &v[..]);
+                let mut from = (0.0, z(s.a));
+                samples
+                    .iter()
+                    .copied()
+                    .chain([(1.0, z(s.b))])
+                    .map(|to| {
+                        let run = (a.lerp(b, from.0), a.lerp(b, to.0), hw, from.1, to.1);
+                        from = to;
+                        run
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         let outer: Vec<(Vec2, Vec2, f32, f32, f32)> = roads

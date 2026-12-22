@@ -26,6 +26,8 @@ pub mod trees;
 /// Named heights and decal depths (what stands proud of what).
 pub mod depth;
 pub mod footbridge;
+/// [r42-bridges] Bridges over water, every kind.
+pub mod bridges;
 /// Stateless hashes and their salts.
 pub mod hash;
 // [r5-hillside] storeys stepping down the hill under a building

@@ -28,11 +28,8 @@ impl World {
         let old = self.landscape.way_reach();
         // [r25-site2] The extents the built ground was made for.
         let extent = (self.landscape.land_half(), self.ground_half());
-        let deck = self.bridge_metres_now();
         let land = crate::prof!("tl.with_tiles", self.landscape.with_tiles(tiles));
         self.landscape.set(land);
-        // [r24-tiles] Deck already on the new land came with it.
-        crate::prof!("tl.bridges", self.bridges_came_with_land(deck));
         crate::prof!("tl.grids", self.grow_grids());
         let half = self.landscape.land_half();
         self.contamination.grow_to(half);

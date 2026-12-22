@@ -393,22 +393,23 @@ fn a_bridge_on_bought_land_is_paid_for_and_one_that_came_with_it_is_not() {
         panic!("a river on a tile to buy: {:?}", land.rivers.iter().map(|r| (r.stream, r.width, r.points.len(), r.points.first().copied(), r.points.last().copied())).collect::<Vec<_>>())
     });
     w.economy.treasury = 10_000_000.0;
-    let deck_before = w.bridge_metres_now();
-    let paid_before = w.bridge_metres;
     let treasury = w.economy.treasury;
     let price = w.tile_offer(t).unwrap();
     w.buy_tile(t).unwrap();
     // Ways to elsewhere already bridging water on it came with the land.
-    assert!((w.bridge_metres - paid_before - (w.bridge_metres_now() - deck_before)).abs() < 0.01, "deck on the tile counts as paid");
     assert!((treasury - price - w.economy.treasury).abs() < 1.0, "buying the tile cost the tile");
     let treasury = w.economy.treasury;
-    let deck_tile = w.bridge_metres_now();
-    let reach = width * 0.5 + 90.0;
-    w.add_road(&[p + n * reach, p - n * reach], 1, 1);
-    let deck = w.bridge_metres_now() - deck_tile;
+    let reach = width * 0.5 + 30.0;
+    let mut req = DrawRequest::new(vec![p + n * reach, p - n * reach], Vec::new(), RoadKind::Street, 1, 1, None);
+    req.bridge = Some(crate::bridges::BridgeKind::Girder);
+    let road = w.plan_road(&req).expect("a bridge fits");
+    let price = road.cost.bridges;
+    let id = w.add_planned_road(road);
+    w.try_implement().expect("built and paid for");
+    let deck: f32 = w.bridges.spans.iter().filter(|b| b.way == Some(id.0)).map(|b| b.len()).sum();
     assert!(deck >= width * 0.8, "a bridge over the river on the bought tile: {deck} m (river {width} m)");
     let spent = treasury - w.economy.treasury;
-    assert!(spent >= deck * super::water::BRIDGE_COST_PER_M * 0.9, "the deck is paid for: spent {spent:.0} for {deck:.0} m");
+    assert!(price > 0.0 && spent >= price * 0.9, "the deck is paid for: spent {spent:.0} for {deck:.0} m priced {price:.0}");
 }
 
 #[test]

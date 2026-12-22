@@ -58,9 +58,10 @@ impl World {
     /// `implement_refused`) while the project's roads would take one of
     /// the city's own structures: see `try_implement`.
     ///
-    /// [r42-hkbugs] For the game's own works (a dock's stub, the highway, a
+    /// [r42-bridges] For the game's own works (a dock's stub, the highway, a
     /// generated city, whose price is elsewhere) and for scripts: nothing is
-    /// charged. What the player plans goes through `try_implement`.
+    /// charged, and a way over water stands on girders unless a bridge was
+    /// picked for it. What the player plans goes through `try_implement`.
     pub fn implement(&mut self) {
         let _ = self.implement_own();
     }
@@ -70,10 +71,10 @@ impl World {
         self.implement_trial_of(false)
     }
 
-    /// Implement the player's project: what it buys out is paid for out of
-    /// the treasury (`pay_buy_outs`), saying why when it refuses (the
-    /// treasury cannot pay, too). Road works may buy out and pull down what
-    /// grew, but never a depot, station, plant, service
+    /// Implement the player's project: its road works (`ProjectCheck::cost`)
+    /// and what it buys out (`pay_buy_outs`) paid for out of the treasury,
+    /// its bridges picked, saying why when it refuses. Road works may buy
+    /// out and pull down what grew, but never a depot, station, plant, service
     /// building, dock, metro station or cargo hub the player placed: a
     /// project that would take one (its roads run over the lot, or leave it
     /// with no street to stand on) is refused until the road is moved or
@@ -147,15 +148,26 @@ impl World {
         let owed = if trial.paid { self.buy_outs_owed(&trial.check.lost) } else { Vec::new() };
         match trial.world.take() {
             Some(mut world) => {
+                world.settle_works(&trial);
                 world.pay_buy_outs(owed);
                 Ok(Some(world))
             }
             None => {
                 self.implement_now(false, None)?;
+                self.settle_works(&trial);
                 self.pay_buy_outs(owed);
                 Ok(None)
             }
         }
+    }
+
+    /// [r42-bridges] The works of `trial` are built in this city: pay for
+    /// them, and say what they did to its bridges.
+    fn settle_works(&mut self, trial: &Trial) {
+        if trial.paid {
+            self.pay_road_works(&trial.check.cost);
+        }
+        self.plan_warnings.extend(trial.check.notes.iter().map(|n| format!("{n}.")));
     }
 
     /// [r28-plancheck] `project` implemented on an exact copy of the city
@@ -243,6 +255,7 @@ impl World {
             _ => crate::prof!("impl.mend_junctions", self.mend_junctions()),
         };
         crate::prof!("impl.industry", self.apply_industry_strokes(&project));
+        self.let_picks_go(&project);
         let made = crate::prof!("impl.traps", new_traps(&traps_before, &self.roads.traps()));
         self.plan_warnings.extend(made.iter().map(|t| format!("Warning: {}.", crate::roads::trap_warning(t))));
         Ok(())
@@ -403,18 +416,87 @@ impl World {
             let levels = pv.planned_levels.get(i).map_or(&[][..], |l| &l[..]);
             self.crossing_refusal(pts, levels, crate::roads::WaySpec::new(*k, *f, *b, project.car_only(&self.master, *gid)), &replaced).map(|why| format!("Not implemented: {} ({}).", why, self.planned_road_label(pts)))
         });
-        // [r42-hkbugs] (B11) What it buys out, and whether the city can.
-        let buy_outs = self.buy_outs_cost(&out.lost);
-        if paid && buy_outs >= 1.0 && buy_outs > self.economy.treasury.into() {
-            let n = out.lost.len();
-            out.cost_refusal = Some(format!("Not implemented: buying out {n} building{} costs {} and the treasury has {}.", if n == 1 { "" } else { "s" }, crate::fmt::dollars(buy_outs), crate::fmt::dollars(self.economy.treasury.into())));
+        // [r42-bridges] The water, the bridges and the price.
+        if paid && roads_change {
+            self.check_water_and_cost(project, pv, trial, &mut out);
+        }
+        // [r42-hkbugs] (B11) What it buys out, and whether the city can pay
+        // for that and the road works together.
+        if paid {
+            out.cost_refusal = self.works_unpayable(&out);
         }
         out.refusal = Self::blocks_refusal(&out.blocks)
             .or_else(|| out.dam_refusal.clone())
+            .or_else(|| out.water_refusal.as_ref().map(|w| w.0.clone()))
             .or_else(|| out.crossing_refusal.clone())
             .or_else(|| out.pillar_refusal.clone())
             .or_else(|| out.cost_refusal.clone());
         out
+    }
+
+    /// [r42-bridges] What the player's works cost, and why the water
+    /// refuses them: judged on the roads as they would be built.
+    fn check_water_and_cost(&self, project: &Project, pv: &PlanPreview, trial: Option<&World>, out: &mut ProjectCheck) {
+        let laid;
+        let (roads, spans) = match trial {
+            Some(t) => (&*t.roads, &t.bridges.spans),
+            None => {
+                let (mut roads, _) = self.lay_roads(&project.apply_to(&self.master));
+                Self::mark_bridges_on(&self.landscape, &mut roads);
+                let spans = crate::bridges::spans_of(&self.landscape, &roads, |b| self.kind_of_span(b), |_| true, |n| self.planned_deck(&roads, n), &roads.grade_crossings());
+                laid = (roads, spans);
+                (&laid.0, &laid.1)
+            }
+        };
+        let planned: std::collections::BTreeSet<u64> = pv.planned_roads.iter().map(|r| r.0 .0).chain(pv.planned_rings.iter().map(|r| r.0 .0)).collect();
+        let ours = |w: Option<u64>| w.is_some_and(|w| planned.contains(&w));
+        let of = |way: u64| spans.iter().filter(move |s| s.way == Some(way)).collect::<Vec<_>>();
+        out.crossings = pv.planned_roads.iter().map(|(gid, ..)| (*gid, self.to_bridge(&of(gid.0)))).filter(|c| !c.1.is_empty()).collect();
+        out.water_refusal = self
+            .tunnel_refusal(roads, ours)
+            .or_else(|| self.water_end_refusal(roads, (0..roads.nodes.len()).map(|k| NodeId(k as u32))))
+            .or_else(|| out.crossings.iter().find_map(|(gid, c)| Self::bridge_refusal(c, self.way_bridge(*gid))))
+            .or_else(|| self.spoiled_bridge(spans, |w| ours(w) || w.is_some_and(|w| pv.removed_roads.iter().any(|r| r.0 .0 == w))))
+            .map(|(why, at)| (format!("Not implemented: {why}."), at));
+        out.notes = self.bridge_notes(spans);
+        // What it takes the place of is built already.
+        let ring = |r: &crate::roads::Ring| {
+            let line = r.polyline(&[]).0;
+            let levels = vec![r.level; line.len()];
+            (line, levels, crate::roads::WaySpec::ring(r.lanes))
+        };
+        let old: Vec<crate::world::water::bridges::WayLine> = pv
+            .removed_roads
+            .iter()
+            .map(|(gid, pts, f, b, k)| (pts.clone(), self.master.gestures.get(gid).map(|g| g.road_levels()).unwrap_or_default(), crate::roads::WaySpec::new(*k, *f, *b, self.master.car_only(*gid))))
+            .chain(pv.removed_rings.iter().map(|(_, r)| ring(r)))
+            .collect();
+        for ((gid, pts, f, b, k), levels) in pv.planned_roads.iter().zip(&pv.planned_levels) {
+            let line = (pts.clone(), levels.clone(), crate::roads::WaySpec::new(*k, *f, *b, project.car_only(&self.master, *gid)));
+            out.cost.add(self.road_works_cost(&line, &of(gid.0), &old));
+        }
+        for (gid, r) in pv.planned_rings.iter().filter_map(|(id, e)| Some((id, e.ring?))) {
+            out.cost.add(self.road_works_cost(&ring(&r), &of(gid.0), &old));
+        }
+    }
+
+    /// Why the treasury cannot pay for a project's road works and buy-outs,
+    /// in words (None: it can). One sum: each alone may fit and both not.
+    fn works_unpayable(&self, check: &ProjectCheck) -> Option<String> {
+        let (works, buy_outs) = (f64::from(check.cost.total()), self.buy_outs_cost(&check.lost));
+        let treasury = f64::from(self.economy.treasury);
+        let total = works + buy_outs;
+        if total < 1.0 || total <= treasury {
+            return None;
+        }
+        let n = check.lost.len();
+        let taken = format!("buying out {n} building{} costs {}", if n == 1 { "" } else { "s" }, crate::fmt::dollars(buy_outs));
+        let what = match (works >= 1.0, buy_outs >= 1.0) {
+            (true, true) => format!("the road works cost {}, {taken}, together {},", check.cost.line(), crate::fmt::dollars(total)),
+            (false, true) => taken,
+            _ => format!("the road works cost {}", check.cost.line()),
+        };
+        Some(format!("Not implemented: {what} and the treasury has {}.", crate::fmt::dollars(treasury)))
     }
 
     /// The refusal for structures a project would take, naming the first

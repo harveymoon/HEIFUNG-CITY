@@ -574,6 +574,8 @@ impl World {
             eprintln!("load: {} piece(s) of single track in the main line doubled with it ({} more drawing(s) doubled)", inline.len(), more.len());
         }
         self.refresh_rail_links();
+        // [r42-bridges] Its bridges carry two tracks.
+        self.refresh_bridge_widths();
         let km: f32 = ids.iter().filter_map(|id| self.master.gestures.get(id)).map(|g| crate::geom::path_length(&g.road_polyline())).sum::<f32>() / 1000.0;
         eprintln!("load: main line doubled in place: {} drawing(s), {km:.1} km, {} piece(s); no lot, building or road moved", ids.len(), pieces.len());
     }
