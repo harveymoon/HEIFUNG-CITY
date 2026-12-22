@@ -1114,14 +1114,18 @@ fn nd_cloud_shadow(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
 
 // The green of grass and leaves under the city's light: the loud part of it
 // taken out, turned a little toward olive. Bare earth, sand and rock (no green
-// in them) and an autumn crown stay as they are.
+// in them) and an autumn crown stay as they are. The louder, the more: a lot's
+// lawn tinted a pure green ends up no louder than the park's.
 fn nd_plant_color(c: vec3<f32>) -> vec3<f32> {
-    let green = clamp((c.g - max(c.r, c.b)) / max(c.g, 1e-4) * 4.0, 0.0, 1.0);
+    let loud = max((c.g - max(c.r, c.b)) / max(c.g, 1e-4), 0.0);
+    let green = min(loud * 4.0, 1.0);
     let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let olive = mix(c, l * vec3<f32>(1.04, 1.02, 0.62), ND_PLANT_CALM);
+    let olive = mix(c, l * vec3<f32>(1.04, 1.02, 0.62), max(ND_PLANT_CALM, 1.0 - ND_PLANT_LOUD / max(loud, 1e-4)));
     return mix(c, olive * ND_PLANT_DARK, green);
 }
 const ND_PLANT_CALM: f32 = 0.5;
+// The most a plant's green may stand over its red, as a share of the green.
+const ND_PLANT_LOUD: f32 = 0.22;
 const ND_PLANT_DARK: f32 = 0.75;
 
 // How wide the edge of a shadow is for each meter between what casts it and
@@ -1179,6 +1183,21 @@ fn nd_sun_cascade(light_id: u32, ci: u32, p: vec4<f32>, n: vec3<f32>, frag: vec2
         }
     }
     let edge = clamp(sum / max(hits, 1.0) * ND_SUN_SPREAD, texel * 0.8, ND_SUN_EDGE_MAX);
+    // Well inside a shadow, and out in the open but for a thin rail or a
+    // wire: most of the picture, for one look instead of eight.
+    if hits > 7.5 && edge < ND_SUN_EDGE_MAX * 0.6 {
+        return 0.0;
+    }
+    if hits < 0.5 {
+        let d = nd_disk(3u, cs) * edge;
+        return textureSampleCompareLevel(
+            view_bindings::directional_shadow_textures,
+            view_bindings::directional_shadow_textures_comparison_sampler,
+            at.xy + d * to_uv,
+            layer,
+            at.z + dot(slope, d) * kz,
+        );
+    }
     var lit = 0.0;
     for (var k = 0u; k < 8u; k = k + 1u) {
         let d = nd_disk(k, cs) * edge;
@@ -1214,15 +1233,27 @@ fn nd_sun_shadow(light_id: u32, p: vec4<f32>, n: vec3<f32>, view_z: f32, frag: v
     if ci >= (*light).num_cascades {
         return 1.0;
     }
-    let shadow = nd_sun_cascade(light_id, ci, p, n, frag);
+    // A face turned from the sun gets none of it: nothing to look up.
+    if dot(n, (*light).direction_to_light.xyz) <= 0.0 {
+        return 0.0;
+    }
     let end = (*light).cascades[ci].far_bound;
     let blend = (1.0 - (*light).cascades_overlap_proportion) * end;
+#ifdef SHADOW_FILTER_METHOD_TEMPORAL
+    // One cascade or the next by a moving dither, which the temporal
+    // anti-aliasing blends, instead of both.
+    if ci + 1u < (*light).num_cascades {
+        let next = -view_z - blend > (end - blend) * utils::interleaved_gradient_noise(frag, view_bindings::globals.frame_count + 7u);
+        return nd_sun_cascade(light_id, ci + u32(next), p, n, frag);
+    }
+#endif
+    let shadow = nd_sun_cascade(light_id, ci, p, n, frag);
     if -view_z < blend {
         return shadow;
     }
-    var next = 1.0;
-    if ci + 1u < (*light).num_cascades {
-        next = nd_sun_cascade(light_id, ci + 1u, p, n, frag);
+    let share = (-view_z - blend) / (end - blend);
+    if ci + 1u >= (*light).num_cascades {
+        return mix(shadow, 1.0, share);
     }
-    return mix(shadow, next, (-view_z - blend) / (end - blend));
+    return mix(shadow, nd_sun_cascade(light_id, ci + 1u, p, n, frag), share);
 }

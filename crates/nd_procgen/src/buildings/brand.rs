@@ -363,7 +363,7 @@ pub fn university(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if qv1 - qv0 > 4.0 {
         let quad = fit_inside(c, &rect((lo.x + hi.x) * 0.5, (qv0 + qv1) * 0.5, w * 0.46, (qv1 - qv0) * 0.5));
         if quad.len() >= 3 {
-            ground(g, f, Matte, &quad, 0.05, lawn);
+            ground(g, f, Lawn, &quad, 0.05, lawn);
             let (qlo, qhi) = bounds(&quad);
             let qc = (qlo + qhi) * 0.5;
             // Crossing paths, kept on the lawn.

@@ -94,24 +94,24 @@ impl Lighting {
 /// [r43-light] How far off (m from the eye) each of the sun's shadow cascades
 /// ends. In the street: the sidewalk, the street, the block, the view down
 /// the avenue. From above nothing stands near the eye but a tower's top, so
-/// the bounds go by the orbit distance `d`: up to half way, to what the
-/// camera looks at (the finest map that city is seen in), past it, and the
-/// far side of the view. Low has the last three only (each cascade is a pass
-/// over the whole city).
+/// the bounds go by the orbit distance `d`: to what the camera looks at, past
+/// it, and the far side of the view. (A cascade is as wide as the view at its
+/// far end, so one more in the empty air in front of the city bought nothing
+/// for its 1.2 ms a frame: each is a pass over the whole city.) Low does
+/// without the sidewalk's.
 ///
 /// Before, there were three from 45 m to 1.9 `d`: at the city camera (450 m)
 /// two of them lay in the empty air in front of the city and the third drew
 /// all of it at 0.36 m a texel (now 0.2 m), and from 1,000 m the shadows
 /// stopped short of the far blocks.
 pub(super) fn shadow_bounds(orbit: Option<f32>, tier: Quality) -> Vec<f32> {
-    let b = match orbit {
-        None => [16.0, 55.0, 190.0, 800.0],
+    match orbit {
+        None => [16.0, 55.0, 190.0, 800.0][(tier == Quality::Low) as usize..].to_vec(),
         Some(d) => {
             let d = d.max(30.0);
-            [0.5 * d, 1.05 * d, 2.0 * d, (3.6 * d).clamp(650.0, 7000.0).max(2.4 * d)]
+            vec![1.05 * d, 2.0 * d, (3.6 * d).clamp(650.0, 7000.0).max(2.4 * d)]
         }
-    };
-    b[(tier == Quality::Low) as usize..].to_vec()
+    }
 }
 
 /// The sun's cascades ([`shadow_bounds`]) for a view.
@@ -595,7 +595,7 @@ mod tests {
 
     /// [r43-light] From the city camera (450 m) the map drawn over what it
     /// looks at is finer than a balcony (it was 0.36 m a texel), and from
-    /// 1,000 m the shadows reach the far blocks. Low has one cascade less.
+    /// 1,000 m the shadows reach the far blocks.
     #[test]
     fn the_shadow_cascades_are_fine_where_the_camera_looks() {
         // A cascade's square covers the view's slice corner to corner
@@ -607,12 +607,12 @@ mod tests {
         };
         let b = shadow_bounds(Some(450.0), Quality::High);
         let k = b.iter().position(|x| *x >= 450.0).unwrap();
-        assert!(k > 0 && texel(b[k - 1], b[k]) < 0.25, "{}", texel(b[k - 1], b[k]));
+        assert!(texel(0.0, b[k]) < 0.25, "{}", texel(0.0, b[k]));
         assert!(*shadow_bounds(Some(1000.0), Quality::High).last().unwrap() >= 3000.0);
         for tier in [Quality::Low, Quality::Medium, Quality::High] {
             for d in [None, Some(5.0), Some(60.0), Some(450.0), Some(3000.0), Some(8000.0)] {
                 let b = shadow_bounds(d, tier);
-                assert_eq!(b.len(), if tier == Quality::Low { 3 } else { 4 });
+                assert_eq!(b.len(), if tier == Quality::Low || d.is_some() { 3 } else { 4 });
                 assert!(b.windows(2).all(|w| w[0] < w[1]), "{d:?} {b:?}");
             }
         }
