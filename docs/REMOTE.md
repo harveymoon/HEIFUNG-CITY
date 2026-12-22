@@ -1843,7 +1843,8 @@ style, so it still reads once the building or the city is gone. Actions:
   [r25-camwalk] The walk eye is set down on open pavement (or a path, or walkable ground) near the
   point, clear of buildings, retaining walls, columns, footbridge stairs, decks overhead and parked
   cars, facing along the street (or back the other way where that view is blocked); the same point
-  always gives the same spot. In walk mode a `distance` without `mode` leaves walk for the orbit
+  always gives the same spot. [r42-bridges] A point on a bridge over the water stands on its deck there.
+  In walk mode a `distance` without `mode` leaves walk for the orbit
   view, which keeps the pose given. A new game or a load ends walk mode.
 - [r25-camwalk] The orbit eye stays 3 m over the ground as drawn (and the water) and is raised, eased
   over half a second or so, until the target is in sight over a hill between them; `pitch` and

@@ -1730,6 +1730,14 @@ mod dispatch_tests {
         assert!((had - left - cost).abs() < 2.0, "charged {} of {cost}", had - left);
         let (s, v) = send(&mut app, json!({"cmd": "bridge", "gesture": id, "kind": "girder"}));
         assert_eq!(s, 400, "a bridge that stands keeps its kind: {v}");
+        // Walk mode set down out on its deck stays there, eyes above it.
+        {
+            let w = &app.world().resource::<Sim>().world;
+            let mid = w.bridges.spans.iter().find(|s| s.way == Some(id)).unwrap().crossing.middle;
+            let (at, yaw) = crate::camera::walk_start(w, mid);
+            assert!(at == mid && (nd_sim::Vec2::new(yaw.sin(), yaw.cos()).dot((b - a).normalize()).abs() > 0.99), "{at} for {mid}, {yaw}");
+            assert!(crate::camera::walk_eye_at(w, at) > w.surface_height(at) + 1.0);
+        }
         // The Road tool: the same refusal, the points kept, then built.
         let mut sim = crate::tools::ramp_tests::ramp_town();
         sim.world.replace(town());

@@ -795,7 +795,8 @@ pub(crate) fn walk_footing(w: &nd_sim::World, p: Vec2) -> Vec2 {
 /// side, a few metres along, then along it both ways, then the other side;
 /// on a path, the path; then rings outwards from the nearest footway
 /// (`walk_footing`). All in a fixed order, so the same view always starts
-/// at the same spot. On a pier's deck (r25-viewdeck) the deck.
+/// at the same spot. On a pier's deck (r25-viewdeck) or a bridge's over
+/// the water, the deck.
 pub(crate) fn walk_start(w: &nd_sim::World, target: Vec2) -> (Vec2, f32) {
     let drawn = nd_procgen::drawn_ground::current(w);
     let ground = |q: Vec2| drawn_surface(w, drawn.as_deref(), q);
@@ -804,6 +805,13 @@ pub(crate) fn walk_start(w: &nd_sim::World, target: Vec2) -> (Vec2, f32) {
 
 /// [`walk_start`] over the ground `ground` (tests pass the sim's).
 pub(crate) fn walk_start_on(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, target: Vec2) -> (Vec2, f32) {
+    // [r42-bridges] On a bridge over the water: there, looking along it (it
+    // was set down on the shore wherever one was within 200 m).
+    let on_deck = |b: &&nd_sim::bridges::BridgeSpan| nd_sim::geom::distance_to_polyline(target, &b.line) < b.crossing.hw;
+    if let Some(b) = w.bridges.spans.iter().filter(|_| w.landscape.is_water(target)).find(on_deck) {
+        let along = b.point(nd_sim::plan::arc_of(&b.line, target)).1;
+        return (target, along.x.atan2(along.y));
+    }
     let mut stairs = raised_walkways(w, target, 160.0);
     stairs.extend(raised_ways(w, target, 160.0));
     let columns = span_columns(w, target, 160.0);
