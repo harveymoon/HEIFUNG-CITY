@@ -133,9 +133,6 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 | ScrapYard | 1 | 317 | 8 | 40 | by its ground |
 | Cafe | 1 | 26 | 6 | 4 | 15 |
 
-- **Empty homes hold back new ones** (`Economy::homes_let`): over 15% of the town's homes empty, the demand
-  for homes falls, to a seventh at 35%. Builders used to go on at the same pace with half the town to let.
-
 ### Podium towers (`crates/nd_sim/src/podium.rs`, `world/estate/podium.rs`)
 
 - **Where**: `World::tall_floors_at` scores a lot: its land value, plus the district look (Kowloon 0.25,
