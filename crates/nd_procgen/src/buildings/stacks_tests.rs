@@ -251,6 +251,33 @@ fn stacks_stairs_wires_and_boxes_attach_to_the_pile() {
     assert!(ladders > 0 && roof_doors > 0 && planks > 0, "ladders {ladders}, roof doors {roof_doors}, planks {planks}");
 }
 
+/// [r42-density] The ground between the boxes is paved, never the color of
+/// grass, whatever the climate makes of bare earth: Hong Kong's container
+/// blocks read as lawns.
+#[test]
+fn the_ground_between_the_boxes_is_no_lawn() {
+    let rules = BuildingRules::default();
+    let lot = lot_of(&rect(18.0, 24.0), 0.0, glam::Vec2::ZERO);
+    for climate in [nd_sim::Climate::Desert, nd_sim::Climate::Temperate, nd_sim::Climate::Tropical] {
+        let pal = crate::climate::palette_for(&Palette::default(), climate);
+        let g = generate_styled(&lot, LandUse::Residential, 3, Tier::Low, 0.6, 5, Style::Stacks, &rules, &pal);
+        let mut floor = 0.0;
+        for (s, m) in g.iter() {
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+                if a.y.max(b.y).max(c.y) > 0.1 {
+                    continue;
+                }
+                let area = (b - a).cross(c - a).length() * 0.5;
+                let col = m.colors[t[0] as usize];
+                assert!(!(col[1] > col[0] * 1.04 && col[1] > col[2] * 1.04 && area > 2.0), "{climate:?}: {area:.0} m2 of {s:?} is green: {col:?}");
+                floor += area;
+            }
+        }
+        assert!(floor > 18.0 * 24.0 * 0.95, "{climate:?}: only {floor:.0} m2 floored");
+    }
+}
+
 /// The drawn Stacks stay clean meshes on their lots (the sweep's checks).
 #[test]
 fn stacks_draw_clean_on_every_lot() {
