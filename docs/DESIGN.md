@@ -3548,7 +3548,7 @@ trait MindProvider {
   camera: there are no walk-mode-only props (the old `nd_procgen::walk` street clutter was
   removed 2026-10-15).
 - Performance: the sim gets a real-time budget per frame (12 ms) and drops its
-  backlog instead of stalling the renderer; shadows use three cascades out to 650 m;
+  backlog instead of stalling the renderer; shadows use three cascades (four at street level; "Light and color" in rendering_detail.md);
   the HUD shows fps, meshes and triangles.
 - Building chunks [r10-chunk-hitch] (`render/buildings.rs`, `render/chunk_jobs.rs`): buildings
   are merged per 128 m chunk in two layers, the settled buildings and the live ones whose look
@@ -3592,7 +3592,7 @@ trait MindProvider {
   so glass, paint and wet-looking asphalt reflect the sky and the city's glow and shadowed
   sides take the sky's colour; the flat ambient is cut to what that leaves. Screen-space
   ambient occlusion uses Bevy's shader with a radius that grows with view depth
-  (`ssao_city.wgsl`, 0.73 to 5 m) so buildings darken the street at their feet from the
+  (`ssao_city.wgsl`, 1.2 to 9 m) so buildings darken the street at their feet from the
   orbit camera. TAA stops lamp posts and lane markings shimmering (window lights are in the
   depth prepass with the same discard, so dark windows leave no depth). Volumetric fog fills
   a 140 m slab of haze round the camera, lit by the sun or moon (light shafts) and by the

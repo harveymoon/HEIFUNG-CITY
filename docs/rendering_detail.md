@@ -525,7 +525,10 @@ bands, the building base meshes themselves get a far version:
   building material) cost ~30 s of 100+ ms frames after the first load and
   gave the GPU nothing back.
 - **Shadows.** Detail-layer meshes (`DetailShadow`) stop casting shadows
-  past 280 m from the camera (back on inside 250 m); far cells cast from the
+  past 760 m from the camera on High, 280 m on Medium and Low
+  (`detail_shadow_reach` [r43-light]); vehicles and people cast within
+  700 / 160 m on High, 250 / 70 m on Medium, never on Low
+  (`mover_shadow_reach`, the `MoverShadow` marker); far cells cast from the
   simplified mesh. Weathered twins (`weathering.rs`) copy the marks
   (`copy_marks`), since the twin is the mesh drawn.
 - `ND_FAR_LOD=0` draws every chunk at full detail at every distance (for
@@ -731,12 +734,13 @@ top). One place for each step:
   weeds, cracks) and the worn variants (`Geometry::weather`, which now move
   a run-down building onto dirtier photo sets) still layer over the sets;
   glow, windows and neon are unchanged.
-## Light and colour [r36-light]
+## Light and color [r36-light] [r43-light]
 
 Art direction since 2026-12-09: realistic, with the grit on top. Where each part lives:
 
 - **Sun** (`render/daylight.rs` `sun_path`, `sun_elev`): the equinox path at a latitude by climate
-  (Temperate 40, Desert 33, Tropical 15, Arctic and Volcanic 64 degrees), rising east (+x) at 06:00,
+  (Temperate 45, Desert 38, Tropical 32, Arctic and Volcanic 64 degrees: the noon sun stands 45, 52, 58
+  and 26 degrees high, so buildings throw shadows all day), rising east (+x) at 06:00,
   highest at noon towards +z. `sun_elev` is the one place the renderer asks how high the sun is. The
   sim's hours and solar output (`nd_sim::power::sun_direction`) are unchanged.
 - **Sky** (`render/sky.rs` `DaySky`): single scattering (Rayleigh, Mie haze by climate, ozone) over a
@@ -768,11 +772,30 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   r36-light), a grey day a little brighter than the light it lost.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
+- **Day light and shade** [r43-light]: the sun is stronger (`SUN_TOP` 18,100) and up to half again so when
+  low (`low_sun_gain`); on a clear day `look.rs` `shade_light` gives a shaded wall 0.45 of the sky's light
+  (`SHADE_WALL`) and level ground 0.9 (`SHADE_GROUND`), 30 % toward gray. `grade` exposes a clear day 0.4
+  stop down with a gamma of 1.15 in all three sections (a gamma on the shadows alone draws an outline along
+  soft shadows: Bevy weighs the highlights' numbers in the band between). The walk and drive cameras open
+  by `STREET_EV`, a low sun by `LOW_SUN_EV`. A map layer and heat vision keep the old exposure (`legend`).
+- **Haze** [r43-light] (`street_look.rs` `fog_falloff`, `far.rs` `FogCurve`, `nd_city_fog`): a smoothstep
+  between a start and an end, 900 m + 0.9 x to 7.5 km + 1.1 x the camera's distance from above on a clear
+  day (200 m to 3.2 km on foot), pulled in by visibility^1.5; heat vision keeps its own (`HEAT_REACH`).
+  `haze_color` is paler than the sky, so near land no longer goes blue.
+- **Contact** [r43-light] (`ssao_city.wgsl`): the occlusion radius is 0.018 x the view depth, 1.2 to 9 m,
+  the assumed thickness growing with it.
+- **Plants** [r43-light] (`nd_plant_color` in `pbr_functions_city.wgsl`): the one place every green is
+  calmed, for the `Dirt`, `Lawn`, `Foliage` and `Leaves` surfaces and the blended ground; the louder the
+  tint, the more. Tint plants freely; do not mute them one by one.
 - **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;
   bloom additive over a threshold (3.2 by day, 0.8 at night). Photo mode: more contrast, and
   tilt-shift focus when the View window's Lighting checkbox is on.
 - **Shadows** (`look.rs` `Fx`): temporal shadow filtering under TAA (soft, no shimmer), Gaussian
-  under MSAA; contact shadows at Medium and High.
+  under MSAA; contact shadows at Medium and High. [r43-light] The cascades follow the camera
+  (`daylight.rs` `shadow_bounds`): from above, three, ending at 1.05 x and 2 x its distance and at
+  650 m to 7 km, so the first is 0.2 m a texel at 450 m; at street level four, to 16, 55, 190 and
+  800 m (three on Low). `nd_sun_shadow` softens the edge by how far off the caster is (`ND_SUN_SPREAD`,
+  2 m either side at most).
 - **Tiers**: Low: MSAA, 2048 shadows, no SSAO. Medium: TAA, SSAO Medium, 2048 shadows, contact
   shadows. High: TAA, SSAO High, volumetric haze, 4096 shadows, contact shadows. Auto keeps a step
   down only when it buys frame time (big cities are CPU-bound: it used to fall to Low for nothing).

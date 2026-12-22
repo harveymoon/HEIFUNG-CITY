@@ -512,6 +512,30 @@ mod tests {
         assert_eq!(with_wetness(wet, 0.0), surface_code(Surface::Asphalt));
     }
 
+    /// [r43-light] No plant is louder than the rule allows, whatever green its
+    /// builder tinted it (the numbers read from the shader): a campus lawn's
+    /// pure green comes out about as calm as the open grass.
+    #[test]
+    fn loud_greens_are_calmed_to_the_same_level() {
+        let s = include_str!("pbr_functions_city.wgsl");
+        let num = |name: &str| -> f32 {
+            let at = s.find(&format!("const {name}: f32 = ")).unwrap() + format!("const {name}: f32 = ").len();
+            s[at..].split(';').next().unwrap().parse().unwrap()
+        };
+        let (calm, loudest) = (num("ND_PLANT_CALM"), num("ND_PLANT_LOUD"));
+        let over = |c: [f32; 3]| (c[1] - c[0].max(c[2])) / c[1];
+        let calmed = |c: [f32; 3]| {
+            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let k = calm.max(1.0 - loudest / over(c));
+            [0, 1, 2].map(|i| c[i] + (l * [1.04, 1.02, 0.62][i] - c[i]) * k)
+        };
+        for c in [[0.14, 0.30, 0.10], [0.12, 0.34, 0.09], [0.22, 0.34, 0.18]] {
+            assert!(over(calmed(c)) < loudest + 0.02, "{c:?} -> {}", over(calmed(c)));
+            assert!(over(calmed(c)) > 0.05, "still green: {c:?}");
+        }
+        assert!(s.contains("max(ND_PLANT_CALM, 1.0 - ND_PLANT_LOUD / max(loud, 1e-4))"));
+    }
+
     /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to
     /// `// [r36-tex] end`) taken out is, line for line, the `pbr_fragment.wgsl`
     /// of the bevy_pbr in Cargo.lock, so a Bevy upgrade fails here instead of

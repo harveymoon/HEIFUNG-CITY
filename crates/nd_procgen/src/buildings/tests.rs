@@ -1084,6 +1084,18 @@ fn a_beach_annexed_by_a_campus_is_still_a_beach() {
     assert_eq!(choose_style(&lot, LandUse::Park, 1, Tier::Mid, 3, &rules, &extras), Style::Plaza);
 }
 
+/// [r43-light] The university's quad is grass (the `Lawn` surface), not a
+/// painted green slab.
+#[test]
+fn the_university_quad_is_grass() {
+    let (rules, pal) = (BuildingRules::default(), Palette::default());
+    let laid = many_lots(LandUse::Civic).iter().any(|lot| {
+        let g = generate_styled_extras(lot, LandUse::Civic, 3, Tier::Mid, 1.0, 3, Style::University, &rules, &pal, &Extras::default());
+        !g.get(Surface::Lawn).positions.is_empty()
+    });
+    assert!(laid);
+}
+
 /// [K39] A Capsule building goes up in its own shape: half way through,
 /// the site already shows the finished building's own painted shell (cut
 /// at the work's height), not a box of bare concrete.

@@ -889,7 +889,7 @@ fn specular_bytes(look: &sky::SkyLook) -> Vec<u8> {
 
 /// [r43-light] How much of the clear sky's light a shaded wall gets, and level
 /// ground (open to the sky: the shaded street stays readable), and how far
-/// its blue is taken to grey.
+/// its blue is taken to gray.
 const SHADE_WALL: f32 = 0.45;
 const SHADE_GROUND: f32 = 0.9;
 const SHADE_NEUTRAL: f32 = 0.3;
@@ -897,15 +897,15 @@ const SHADE_NEUTRAL: f32 = 0.3;
 /// [r43-light] The sky's light on a surface in the shade. On a clear day a
 /// street's shade is lit by a slice of the sky and by the sunlit walls and
 /// ground around it, not by the whole blue dome over an open field: less of
-/// it on the walls, and closer to neutral. Under an overcast, and at dusk and night, the sky
-/// is the light and stays as it is.
+/// it on the walls, and closer to neutral. Under an overcast, and at dusk and
+/// night, the sky is the light and stays as it is.
 fn shade_light(look: &sky::SkyLook, up: f32, c: [f32; 3]) -> [f32; 3] {
     let clear = look.daylight * (1.0 - look.day.as_ref().map_or(0.0, |d| d.overcast));
     let l = sky::lum3(c);
     let open = SHADE_WALL + (SHADE_GROUND - SHADE_WALL) * smoothstep(0.3, 1.0, up);
     let k = 1.0 - (1.0 - open) * clear;
-    let grey = SHADE_NEUTRAL * clear;
-    c.map(|x| (x + (l - x) * grey) * k)
+    let gray = SHADE_NEUTRAL * clear;
+    c.map(|x| (x + (l - x) * gray) * k)
 }
 
 /// The diffuse cubemap: for each normal, the cosine-weighted average of
@@ -1304,7 +1304,7 @@ mod tests {
     }
 
     /// [r43-light] By clear day a shaded wall gets under half the sky's light,
-    /// closer to grey; level ground gets most of it; at night and under an
+    /// closer to gray; level ground gets most of it; at night and under an
     /// overcast the sky's light is left alone.
     #[test]
     fn the_shade_is_dark_and_neutral_on_walls_and_open_on_the_street() {
