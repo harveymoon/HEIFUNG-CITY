@@ -30,6 +30,9 @@ const SLAB: f32 = 0.35;
 /// stand, meters.
 const FRAME_OUT: f32 = 0.55;
 
+/// Another deck's parapets give way to it this far from where it joins.
+const JOIN_REACH: f32 = 60.0;
+
 fn rgba(c: [f32; 3]) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
 }
@@ -76,8 +79,10 @@ struct Drawer<'a> {
     bed: &'a dyn Fn(Vec2) -> f32,
     look: Look,
     cells: Vec<Geometry>,
-    /// Stretches of the edges left open: another way joins there.
-    open: Vec<(f32, f32)>,
+    /// How far along another way's bridge joins it, and the decks that go on
+    /// from there (centerline, half width): no parapet stands on them.
+    joins: Vec<f32>,
+    decks: Vec<(Vec2, Vec2, f32)>,
 }
 
 /// Every bridge over water of the city, in cells along their lengths.
@@ -100,17 +105,8 @@ pub fn bridges(world: &World, palette: &Palette) -> Vec<Geometry> {
 /// a bridge not built yet with it too.
 pub fn bridge(b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, bed: &dyn Fn(Vec2) -> f32, palette: &Palette) -> Vec<Geometry> {
     let n = (b.len() / CELL).ceil().max(1.0) as usize;
-    let mut open = Vec::new();
-    for (k, node) in b.nodes.iter().enumerate() {
-        for &o in &roads.node(*node).segments {
-            let s = roads.segment(o);
-            if s.alive && !b.pieces.iter().any(|p| p.0 == o) && k > 0 && k + 1 < b.nodes.len() {
-                let half = nd_sim::bridges::deck_half(s) + b.crossing.hw + 2.0;
-                open.push((b.at[k] - half, b.at[k] + half));
-            }
-        }
-    }
-    let mut d = Drawer { b, road, bed, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), open };
+    let (joins, decks) = joined_decks(b, roads);
+    let mut d = Drawer { b, road, bed, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), joins, decks };
     d.deck();
     d.edges();
     d.piers();
@@ -126,6 +122,42 @@ pub fn bridge(b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, be
     d.lights();
     d.banks(roads);
     d.cells
+}
+
+/// Where other ways' bridges join this one, and their decks within
+/// `JOIN_REACH` of there: a ramp's runs beside the highway it leaves for a
+/// long way, so more than its first piece counts.
+fn joined_decks(b: &BridgeSpan, roads: &RoadNetwork) -> (Vec<f32>, Vec<(Vec2, Vec2, f32)>) {
+    let other = |o: nd_sim::SegmentId| {
+        let s = roads.segment(o);
+        s.alive && s.bridge && !b.pieces.iter().any(|p| p.0 == o)
+    };
+    let (mut joins, mut found): (Vec<f32>, Vec<nd_sim::SegmentId>) = (Vec::new(), Vec::new());
+    for (k, node) in b.nodes.iter().enumerate() {
+        let at = roads.node(*node).pos;
+        let mut next: Vec<nd_sim::SegmentId> = roads.node(*node).segments.iter().copied().filter(|&o| other(o)).collect();
+        if !next.is_empty() {
+            joins.push(b.at[k]);
+        }
+        while let Some(o) = next.pop() {
+            if found.contains(&o) {
+                continue;
+            }
+            found.push(o);
+            let s = roads.segment(o);
+            for n in [s.a, s.b].map(|n| roads.node(n)).into_iter().filter(|n| n.pos.distance(at) < JOIN_REACH) {
+                next.extend(n.segments.iter().copied().filter(|&o| other(o)));
+            }
+        }
+    }
+    let decks = found
+        .into_iter()
+        .map(|o| {
+            let (p, q) = roads.segment_points(o);
+            (p, q, nd_sim::bridges::deck_half(roads.segment(o)))
+        })
+        .collect();
+    (joins, decks)
 }
 
 impl Drawer<'_> {
@@ -144,10 +176,19 @@ impl Drawer<'_> {
     }
 
     /// The point `s` along, `side` to the right of the centerline, `up`
-    /// over the road.
+    /// over the road. At a bend it is on the miter of the two pieces, so
+    /// what runs along an edge meets at the corner.
     fn at(&self, s: f32, side: f32, up: f32) -> Vec3 {
         let (p, d) = self.b.point(s);
-        let q = p + Vec2::new(-d.y, d.x) * side;
+        let mut across = d.perp();
+        let bend = self.b.at.partition_point(|a| *a < s - 0.01);
+        if bend > 0 && bend + 1 < self.b.at.len() && (self.b.at[bend] - s).abs() < 0.01 {
+            let line = &self.b.line;
+            let (u, v) = ((line[bend] - line[bend - 1]).normalize_or_zero(), (line[bend + 1] - line[bend]).normalize_or_zero());
+            let m = (u + v).normalize_or_zero();
+            across = m.perp() / m.dot(u).max(0.5);
+        }
+        let q = p + across * side;
         Vec3::new(q.x, (self.road)(s) + up, q.y)
     }
 
@@ -164,11 +205,33 @@ impl Drawer<'_> {
     /// bend between them.
     fn stations(&self, s0: f32, s1: f32, step: f32) -> Vec<f32> {
         let n = ((s1 - s0) / step).ceil().max(1.0) as usize;
-        let mut out: Vec<f32> = (0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect();
+        self.with_bends((0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect(), s0, s1)
+    }
+
+    /// `out` with a station right on every bend between `s0` and `s1` (the
+    /// even ones beside it make way for it).
+    fn with_bends(&self, mut out: Vec<f32>, s0: f32, s1: f32) -> Vec<f32> {
         if self.b.crossing.bend > 0.5 {
-            out.extend(self.b.at.iter().copied().filter(|s| *s > s0 + 0.5 && *s < s1 - 0.5));
+            let bends: Vec<f32> = self.b.at.iter().copied().filter(|s| *s > s0 + 0.5 && *s < s1 - 0.5).collect();
+            out.retain(|s| *s <= s0 || *s >= s1 || bends.iter().all(|b| (b - s).abs() > 0.8));
+            out.extend(bends);
             out.sort_by(f32::total_cmp);
-            out.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        }
+        out
+    }
+
+    /// Stations for the parapets: closer together near where another way
+    /// joins, to stop at its deck's edge.
+    fn edge_stations(&self) -> Vec<f32> {
+        let mut out = self.stations(0.0, self.len(), self.step());
+        if !self.joins.is_empty() {
+            let len = self.len();
+            let n = (len / 2.0).ceil().max(1.0) as usize;
+            let fine = (0..=n).map(|k| len * k as f32 / n as f32).filter(|s| self.joins.iter().any(|j| (j - s).abs() < JOIN_REACH));
+            out.extend(fine);
+            out.sort_by(f32::total_cmp);
+            out.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+            out = self.with_bends(out, 0.0, len);
         }
         out
     }
@@ -178,8 +241,11 @@ impl Drawer<'_> {
         if self.b.layout.crest > 0.0 { (self.len() / 40.0).clamp(5.0, 14.0) } else { 28.0 }
     }
 
-    fn open_at(&self, s: f32) -> bool {
-        self.open.iter().any(|(a, b)| s > *a && s < *b)
+    /// Another way's deck goes on where the edge at `side` is: no parapet.
+    fn open_at(&self, s: f32, side: f32) -> bool {
+        let p = self.at(s, side, 0.0);
+        let p = Vec2::new(p.x, p.z);
+        self.decks.iter().any(|(a, b, half)| nd_sim::roads::project_on_segment(p, *a, *b).1.distance(p) < half - 0.35)
     }
 
     /// A bar along the deck at a side and height over the road.
@@ -187,8 +253,10 @@ impl Drawer<'_> {
     fn bar_along(&mut self, s0: f32, s1: f32, side: f32, up: f32, w: f32, h: f32, surface: Surface, color: [f32; 3]) {
         let st = self.stations(s0, s1, self.step());
         for w2 in st.windows(2) {
-            let (a, b) = (self.at(w2[0], side, up), self.at(w2[1], side, up));
-            self.cell(w2[0]).part(surface).slab(a, b, w, h, rgba(color));
+            // Corner to corner, so the pieces of a bent deck leave no wedge.
+            let ring = |d: &Self, s: f32| [d.at(s, side - w * 0.5, up), d.at(s, side + w * 0.5, up), d.at(s, side + w * 0.5, up - h), d.at(s, side - w * 0.5, up - h)];
+            let (a, b) = (ring(self, w2[0]), ring(self, w2[1]));
+            self.cell(w2[0]).part(surface).frustum_capped(&a, &b, w2[0] <= s0, w2[1] >= s1, rgba(color));
         }
     }
 
@@ -274,9 +342,9 @@ impl Drawer<'_> {
         let way = self.b.crossing.way;
         for sgn in [-1.0f32, 1.0] {
             let side = sgn * (hw - 0.2);
-            let st = self.stations(0.0, len, self.step());
+            let st = self.edge_stations();
             for w in st.windows(2) {
-                if self.open_at((w[0] + w[1]) * 0.5) {
+                if self.open_at((w[0] + w[1]) * 0.5, side) {
                     continue;
                 }
                 // The fascia beam along the slab's edge.
@@ -303,7 +371,7 @@ impl Drawer<'_> {
             let n = (len / 2.4).ceil() as usize;
             for k in 0..=n {
                 let s = len * k as f32 / n as f32;
-                if self.open_at(s) {
+                if self.open_at(s, side) {
                     continue;
                 }
                 let (a, b) = (self.at(s, side, 0.1), self.at(s, side, if way == RoadKind::Path { 1.2 } else { 1.12 }));
@@ -949,6 +1017,52 @@ fn gore_decks(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
                 }
                 s += 4.0;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::landscape::{LandscapeParams, LandscapePreset};
+    use nd_sim::{Gesture, WorldConfig};
+
+    /// The parapets' vertices of `geo` (their tops, between the deck and
+    /// the rail).
+    fn over(world: &World, from: u64) -> Vec<Vec2> {
+        let pal = Palette::default();
+        let b = world.bridges.spans.iter().find(|b| b.way == Some(from)).expect("a bridge");
+        let road = |s: f32| b.deck(s, &world.roads, &world.road_z, &world.road_inner);
+        let cells = bridge(b, &world.roads, &road, &|p| world.landscape.height(p), &pal);
+        let deck = road(b.len() * 0.5);
+        cells.iter().flat_map(|g| g.parts[Surface::Matte.index()].positions.iter()).filter(|p| p[1] > deck + 0.9 && p[1] < deck + 1.4).map(|p| Vec2::new(p[0], p[2])).collect()
+    }
+
+    /// A road joined to another out over the water, with a sharp bend of
+    /// its own: neither's railing crosses the other's deck, and along the
+    /// bend the railing keeps to the deck's edge (it cut the corner).
+    #[test]
+    fn railings_keep_off_a_joining_deck_and_follow_a_bend() {
+        let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Coast, 3), ..WorldConfig::default() });
+        // Open sea with nothing on it.
+        let sea = (-14..14)
+            .flat_map(|x| (-14..14).map(move |y| Vec2::new(x as f32 * 100.0, y as f32 * 100.0)))
+            .find(|c| (0..36).all(|k| w.landscape.is_water(*c + Vec2::from_angle(k as f32 * 0.1745) * 260.0)) && w.landscape.is_water(*c) && w.roads.segments_near(*c, 320.0).is_empty())
+            .expect("open sea");
+        let main = w.add_road(&[sea + Vec2::new(-200.0, 0.0), sea + Vec2::new(200.0, 0.0)], 1, 1);
+        let side = w.add_road(&[sea, sea + Vec2::new(0.0, 100.0), sea + Vec2::new(90.0, 140.0)], 1, 1);
+        assert!(matches!(w.gesture(side), Some(Gesture::Road { .. })));
+        let hw = w.bridges.spans.iter().find(|b| b.way == Some(main.0)).unwrap().crossing.hw;
+        // The street's own railings are at y = +-(hw - 0.2): none across the
+        // joining road's mouth.
+        let mouth = over(&w, main.0).into_iter().filter(|p| p.y > sea.y && (p.x - sea.x).abs() < hw - 1.5).count();
+        assert_eq!(mouth, 0, "a railing across the junction");
+        let rails = over(&w, side.0);
+        assert!(!rails.is_empty() && rails.iter().all(|p| p.y > sea.y + hw - 1.5), "the side road's railing stands on the main road's deck");
+        let line = [sea, sea + Vec2::new(0.0, 100.0), sea + Vec2::new(90.0, 140.0)];
+        for p in rails {
+            let d = nd_sim::geom::distance_to_polyline(p, &line);
+            assert!(d > hw - 0.8, "the railing cuts onto the deck at the bend: {d:.1} m from the middle of {hw:.1}");
         }
     }
 }
