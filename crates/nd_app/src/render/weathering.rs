@@ -22,7 +22,7 @@
 //!
 //! [r42-look] And by night the light of its street on a wall: lamps, shop
 //! fronts and headlights shine up a facade, strongest at its foot and gone a
-//! dozen storeys up ([`street_light`]). Real lights reach only the 40 lamps
+//! dozen floors up ([`street_light`]). Real lights reach only the 40 lamps
 //! nearest the camera; this is on every building at any distance, so a wide
 //! night view shows blocks standing in lit streets, not windows in the black.
 //!

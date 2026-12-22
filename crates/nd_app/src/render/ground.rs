@@ -95,6 +95,7 @@ impl NearWays {
 /// scrub stood back 40 m from every way before (Harvey 2026-12-03: "making
 /// roads removes too many trees").
 pub(super) struct Corridors {
+    extra: f32,
     cell: f32,
     origin: SVec2,
     cols: i32,
@@ -107,7 +108,7 @@ impl Corridors {
         let pad = 40.0;
         let origin = SVec2::splat(-half_size - pad);
         let cols = ((half_size + pad) * 2.0 / cell).ceil() as i32 + 1;
-        let mut me = Self { cell, origin, cols, bins: vec![Vec::new(); (cols * cols) as usize] };
+        let mut me = Self { extra, cell, origin, cols, bins: vec![Vec::new(); (cols * cols) as usize] };
         for (sid, seg) in roads.alive_segments() {
             let clear = seg.corridor_half_width() + nd_sim::vegetation::ROAD_MARGIN + extra;
             let (a, b) = roads.segment_points(sid);
@@ -144,12 +145,24 @@ impl Corridors {
         (((p.x - self.origin.x) / self.cell).floor() as i32, ((p.y - self.origin.y) / self.cell).floor() as i32)
     }
 
-    pub(super) fn inside(&self, p: SVec2) -> bool {
+    /// The meters from `p` to the edge of each corridor near it, less than
+    /// none inside.
+    fn edges(&self, p: SVec2) -> impl Iterator<Item = f32> + '_ {
         let (c, r) = self.cell_of(p);
-        if c < 0 || r < 0 || c >= self.cols || r >= self.cols {
-            return false;
-        }
-        self.bins[(r * self.cols + c) as usize].iter().any(|&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < clear)
+        let on = c >= 0 && r >= 0 && c < self.cols && r < self.cols;
+        let bin = if on { self.bins[(r * self.cols + c) as usize].as_slice() } else { &[] };
+        bin.iter().map(move |&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - clear)
+    }
+
+    pub(super) fn inside(&self, p: SVec2) -> bool {
+        self.edges(p).any(|d| d < 0.0)
+    }
+
+    /// [r42-look] How far `p` stands from the ways' cleared ground (without
+    /// the `extra`), meters: less than none on it, and told only as far off
+    /// as the `extra` reaches (`f32::MAX` where no way is that near).
+    pub(super) fn room(&self, p: SVec2) -> f32 {
+        self.edges(p).fold(f32::MAX, f32::min) + self.extra
     }
 }
 
@@ -928,8 +941,8 @@ fn spawn_forest(
             .collect();
         commands.spawn((Transform::IDENTITY, Visibility::Hidden, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Near, tris: 0 }, NearTrees(trees)));
         // [r42-look] What is under them (laid when the camera comes near).
-        let round = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (key.0 + i, key.1 + j))).filter(|k| k != key);
-        let floor = super::undergrowth::Floor::new(SVec2::new(key.0 as f32, key.1 as f32) * FOREST_TILE, FOREST_TILE, &tiles[key], round.filter_map(|k| tiles.get(&k)).flatten());
+        let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (key.0 + i, key.1 + j))).filter(|k| k != key);
+        let floor = super::undergrowth::Floor::new(SVec2::new(key.0 as f32, key.1 as f32) * FOREST_TILE, FOREST_TILE, &tiles[key], around.filter_map(|k| tiles.get(&k)).flatten());
         commands.spawn((Transform::IDENTITY, Visibility::Inherited, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Floor, tris: 0 }, floor));
         for (s, mesh, tris) in far {
             let tag = ForestTile { key: *key, hash: hashes[key], part: ForestPart::Far, tris };

@@ -582,7 +582,7 @@ mod tests {
     /// opens up) falls all the way, no six minutes take more than a sixth of
     /// the whole fall in stops, and half an hour after sunset there is still
     /// a blue sky well over the night's. (Before: the sky alone fell a
-    /// hundredfold in the 24 minutes round sunset.)
+    /// hundredfold in the 24 minutes around sunset.)
     #[test]
     fn dusk_falls_slowly_through_a_blue_hour() {
         for climate in [nd_sim::Climate::Temperate, nd_sim::Climate::Tropical] {

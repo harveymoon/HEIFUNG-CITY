@@ -1943,14 +1943,20 @@ from the next from there is its **coat** (`nd_procgen/src/buildings/coat.rs`),
 one rule for every style:
 
 - **What it is**: a wall material and color (brick, glazed tile
-  `Surface::Tile`, render, concrete, stone, cladding, sheet), a glass tint, a
+  `Surface::Tile`, stucco, concrete, stone, cladding, sheet), a glass tint, a
   flat-roof cover (felt, membrane, green waterproofing, quarry tile, ballast,
   silver paint, bare concrete), its upkeep, and its netting while it is a
   league tower going up.
 - **Who picks it**: the `StyleBook`, with the style and in build order. `pick`
   takes, from the `menu` of the district look (or of the style's family), the
-  finish and tone least like those of the older buildings round it: the same
+  finish and tone least like those of the older buildings around it: the same
   style, or two glass towers, count up to 200 m away, others up to 90 m.
+- **Once in its life**: the pick (finish, tone, netting) is kept in the city by
+  the building's seed (`World::paintwork`, `nd_sim/src/paintwork.rs`) and saved
+  with it; `painted` gives the same coat back after a load, whatever came down
+  or was rebuilt next door since. A rebuilt building has a new seed and gets a
+  coat of its own, the old one comes down in its old coat. Nothing in the
+  simulation reads it and `World::fingerprint` leaves it out.
 - **How it is drawn**: `finished` lays it over the finished mesh (`coat::apply`):
   the color most of the walls have becomes the coat's, its lighter and darker
   parts with it; accents keep their color. No vertex is added.
@@ -1962,7 +1968,7 @@ one rule for every style:
 
 What stands on a bare flat roof (`buildings/rooftop.rs`) is picked by the
 building's seed too: tanks, a plant room, solar rows or a roof garden, and a
-railing, a low or a high parapet round it. The solar panels, the garden beds and
+railing, a low or a high parapet around it. The solar panels, the garden beds and
 the parapets are base mesh (they read from the air), the rest Mid.
 
 ## Dusk and night [r42-look]
@@ -1974,13 +1980,15 @@ the parapets are base mesh (they read from the air), the rest Mid.
 - **The sky after sunset** is `sky::twilight` over the single-scattering table
   (which alone goes black at sunset): deep blue overhead, slate at the horizon,
   the afterglow over the sunset. The haze takes its color from the horizon away
-  from the sun.
+  from the sun; around the sun itself the blue keeps off (`sky::sunward`), so a
+  sunset stays orange.
 - **Walls by night** take the light of their street in the weathering shader
   (`weathering::street_light`, `street_on_wall`): strongest at the foot, on every
   building at any distance. The 40 real lamps nearest the view and every lamp's
   pool on the ground come on top.
 - **A wide night view** is exposed longer (`look::wide_night_ev`, by the orbit
-  distance, up to 1.35 stops); the street and the day are not.
+  distance, up to 1.35 stops); the street and the day are not, nor a map layer
+  or heat vision, whose colors are read off a scale.
 - **Far towns** show through solid fog only while they stand on the horizon as
   the camera sees it (`far::on_horizon`); from high up they go with their ground.
 

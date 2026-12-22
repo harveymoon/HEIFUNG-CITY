@@ -8,8 +8,8 @@
 //!   saplings and fallen leaves in clumps of two to three meters, each an
 //!   instance of one of [`MODELS`] shared meshes, drawn near the camera only.
 //!
-//! Both only where tree cover is dense: under trees that stand close to
-//! others ([`Woods::dense`]). Every pick is a hash of the tree's place, as
+//! Both only where tree cover is dense: where the crowns close over the
+//! ground ([`Woods::dense`]). Every pick is a hash of the tree's place, as
 //! the forest's own (`terrain::forest`): clearing one tree moves nothing else.
 
 use super::forest::{h01, Cover, Species, TreeSpot};
@@ -24,8 +24,15 @@ use std::f32::consts::TAU;
 
 /// Trees within this of a point close the canopy over it, meters.
 pub const REACH: f32 = 13.0;
-/// So many of them (weighed by how near they stand) close it wholly.
+/// So many of them (weighed by how near they stand and how much ground their
+/// crowns cover) close it wholly.
 const CLOSED: f32 = 3.6;
+/// The crown radius, meters, that closes a stand of the forest's own spacing
+/// (`forest::TREE_STEP`): a grown broadleaf's. The slim birches and spruces
+/// of a northern wood cover a half of the ground or less, and leaf mold
+/// drawn as under a closed canopy lay on the meadow between them as orange
+/// stains.
+const CLOSING_CROWN: f32 = 5.0;
 /// The litter's mesh step, meters.
 const STEP: f32 = 4.0;
 /// How many clump models each flora has.
@@ -33,7 +40,8 @@ pub const MODELS: u8 = 6;
 
 /// The trees of some land, binned to ask how closed the canopy is.
 pub struct Woods {
-    bins: HashMap<(i32, i32), Vec<Vec2>>,
+    /// Each tree and the share of its ground its crown covers.
+    bins: HashMap<(i32, i32), Vec<(Vec2, f32)>>,
 }
 
 fn bin(p: Vec2) -> (i32, i32) {
@@ -43,9 +51,9 @@ fn bin(p: Vec2) -> (i32, i32) {
 impl Woods {
     /// Living trees only: a shrub or a burnt snag shades nothing.
     pub fn new<'a>(spots: impl Iterator<Item = &'a TreeSpot>) -> Self {
-        let mut bins: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+        let mut bins: HashMap<(i32, i32), Vec<(Vec2, f32)>> = HashMap::new();
         for s in spots.filter(|s| shades(s)) {
-            bins.entry(bin(s.p)).or_default().push(s.p);
+            bins.entry(bin(s.p)).or_default().push((s.p, (crown_radius(s) / CLOSING_CROWN).min(1.0).powi(2)));
         }
         Woods { bins }
     }
@@ -56,9 +64,9 @@ impl Woods {
         let mut sum = 0.0;
         for di in -1..=1 {
             for dj in -1..=1 {
-                for q in self.bins.get(&(i + di, j + dj)).into_iter().flatten() {
+                for (q, cover) in self.bins.get(&(i + di, j + dj)).into_iter().flatten() {
                     let k = (1.0 - p.distance_squared(*q) / (REACH * REACH)).max(0.0);
-                    sum += k * k * (3.0 - 2.0 * k);
+                    sum += cover * k * k * (3.0 - 2.0 * k);
                 }
             }
         }
@@ -68,6 +76,16 @@ impl Woods {
 
 fn shades(s: &TreeSpot) -> bool {
     s.cover >= Cover::Scattered && !s.burnt && !matches!(s.species, Species::Bush | Species::Dead | Species::Cactus | Species::Yucca)
+}
+
+/// A tree's crown radius as drawn (`trees`: a palm's `canopy` is 0, its
+/// fronds reach about four meters; a conifer's is kept to its height).
+fn crown_radius(s: &TreeSpot) -> f32 {
+    match s.species {
+        Species::Palm => 4.0,
+        Species::Conifer => s.canopy.min(s.h * 0.25),
+        _ => s.canopy,
+    }
 }
 
 /// The litter over the square from `lo`, `size` meters a side: on the ground
@@ -286,10 +304,31 @@ fn sapling(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], bark: [f32; 3],
 mod tests {
     use super::*;
 
-    fn wood(n: i32, step: f32, cover: Cover) -> Vec<TreeSpot> {
+    fn wood_of(n: i32, step: f32, cover: Cover, species: Species, canopy: f32) -> Vec<TreeSpot> {
         (0..n * n)
-            .map(|k| TreeSpot { p: Vec2::new((k % n) as f32 * step, (k / n) as f32 * step), y: 0.0, species: Species::Oak, h: 14.0, canopy: 4.0, tint: 0.5, cover, burnt: false })
+            .map(|k| TreeSpot { p: Vec2::new((k % n) as f32 * step, (k / n) as f32 * step), y: 0.0, species, h: 20.0, canopy, tint: 0.5, cover, burnt: false })
             .collect()
+    }
+
+    fn wood(n: i32, step: f32, cover: Cover) -> Vec<TreeSpot> {
+        wood_of(n, step, cover, Species::Oak, 5.5)
+    }
+
+    /// It is the crowns that close a canopy, not the trunks: slim birches as
+    /// close as a forest's oaks leave the grass between them as it is, and
+    /// have next to no undergrowth.
+    #[test]
+    fn slim_trees_do_not_stain_the_meadow() {
+        let mid = Vec2::splat(44.0);
+        let dense = |species, canopy| Woods::new(wood_of(12, 9.0, Cover::Forest, species, canopy).iter()).dense(mid);
+        assert!(dense(Species::Oak, 5.5) > 0.8, "{}", dense(Species::Oak, 5.5));
+        let birches = wood_of(12, 9.0, Cover::Forest, Species::Birch, 3.0);
+        let w = Woods::new(birches.iter());
+        assert!(w.dense(mid) < 0.1, "{}", w.dense(mid));
+        let m = litter(&w, Flora::Conifers, Vec2::ZERO, 100.0, &|_| 0.0);
+        assert!(m.colors.iter().all(|c| c[3] < 0.1));
+        assert!(clumps(&birches, &w, Flora::Conifers).len() * 5 < birches.len());
+        assert!(dense(Species::Palm, 0.0) > 0.2, "a palm's canopy is its fronds");
     }
 
     /// The floor is dark and overgrown in a dense wood only: not by lone

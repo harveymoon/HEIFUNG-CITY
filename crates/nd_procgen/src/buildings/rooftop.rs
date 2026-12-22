@@ -446,7 +446,7 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
     }
 }
 
-/// [r42-look] A wall round a roof's edge, 20 cm thick, in the building's
+/// [r42-look] A wall around a roof's edge, 20 cm thick, in the building's
 /// own wall, with a coping: drawn at every distance (it is the building's
 /// top line from afar).
 fn parapet(g: &mut Geometry, r: &Roof, y: f32, high: f32, (s, col): (Surface, [f32; 3])) {

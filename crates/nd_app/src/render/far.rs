@@ -524,7 +524,7 @@ pub(super) fn on_horizon(eye: Vec3, p: Vec3) -> f32 {
 
 /// [r31-faraway] A town's lit windows stand up out of the haze: while it
 /// stands on the horizon (`level`, [`on_horizon`]) a little of them shows
-/// through solid fog (the glow round them), all where its ground shows.
+/// through solid fog (the glow around them), all where its ground shows.
 pub(super) fn windows_seen(fog: f32, level: f32) -> f32 {
     light_seen(fog).max(0.45 * level)
 }

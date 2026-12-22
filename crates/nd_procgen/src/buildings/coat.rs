@@ -10,10 +10,13 @@
 //!   district look has materials of its own, for the look (Old Town stays
 //!   stone, the harbor pastel). Each finish comes in three tones.
 //! - **Which one** ([`pick`]) is the finish least like those already standing
-//!   round it: a hash of the building's seed decides between equals, and
+//!   around it: a hash of the building's seed decides between equals, and
 //!   every older neighbor counts against what looks like it, a neighbor of
 //!   the same style the most and up to [`SAME_STYLE_REACH`] away. The
-//!   `StyleBook` picks in build order and keeps it with the style.
+//!   `StyleBook` picks in build order, once in a building's life: the pick
+//!   ([`Paint`]) is kept in the city (`World::paintwork`, saved), and
+//!   [`painted`] gives the same coat back whatever has come and gone next
+//!   door since.
 //! - **How it is laid on** ([`apply`]): the color most of the walls have (the
 //!   style's own main wall color) becomes the coat's, lighter and darker
 //!   parts of it with it; accents of another color (painted doors, signs,
@@ -37,6 +40,7 @@ use crate::surface::{Geometry, Surface};
 use glam::Vec3;
 use nd_sim::districts::Look;
 use nd_sim::hash::{mix as hmix, unit};
+use nd_sim::paintwork::Paint;
 use nd_sim::LandUse;
 use Surface::*;
 
@@ -109,8 +113,12 @@ pub struct Coat {
     pub roof: RoofCover,
     /// How well it is kept, `0.55` (washed every year) to `1.5` (never).
     pub upkeep: f32,
-    /// Its contractor's netting while it is a tower going up ([`NETS`]).
-    pub net: u8,
+    /// What the city keeps of it ([`painted`]); its netting is one of
+    /// [`NETS`].
+    pub paint: Paint,
+    /// `color` and `glass` in Lab: every younger building near compares its
+    /// own with them.
+    labs: [Vec3; 2],
 }
 
 /// [r42-look] (B22) Debris netting on a tower going up, the contractor's own
@@ -121,7 +129,7 @@ pub const NETS: [u32; 6] = [0x5F7F6A, 0x4F6F94, 0xC9C8C0, 0x4A4C50, 0xB58A5C, 0x
 impl Coat {
     /// The netting's color, linear.
     pub fn netting(&self) -> [f32; 3] {
-        linear(NETS[self.net as usize % NETS.len()])
+        linear(NETS[self.paint.net as usize % NETS.len()])
     }
 }
 
@@ -145,12 +153,18 @@ pub fn lab(c: [f32; 3]) -> [f32; 3] {
 
 /// How different two linear colors look (CIE76).
 pub fn difference(a: [f32; 3], b: [f32; 3]) -> f32 {
-    Vec3::from(lab(a)).distance(Vec3::from(lab(b)))
+    seen(a).distance(seen(b))
+}
+
+/// A linear color where the eye puts it (Lab): how far apart two stand is
+/// how different they look.
+fn seen(c: [f32; 3]) -> Vec3 {
+    Vec3::from(lab(c))
 }
 
 // ── the menus ──────────────────────────────────────────────────────────────
 
-/// Homes: brick, tile, render and concrete, as a dense Asian city wears.
+/// Homes: brick, tile, stucco and concrete, as a dense Asian city wears.
 const HOMES: &[Finish] = &[
     f(Brick, 0x9A5644, 0x7C8E98, 0.80),
     f(Brick, 0x6B4C40, 0x6F7C84, 0.80),
@@ -256,7 +270,7 @@ const PASTEL: &[Finish] = &[
     f(Siding, 0xCBD6D0, 0x86A2AC, 0.80),
 ];
 
-/// Lantern Alley and the walled lanes: stained render and faded tile.
+/// Lantern Alley and the walled lanes: stained stucco and faded tile.
 const LANES: &[Finish] = &[
     f(Plaster, 0xCFC09C, 0x7F8C8C, 0.80),
     f(Plaster, 0x8CA894, 0x7F8C8C, 0.80),
@@ -270,7 +284,7 @@ const LANES: &[Finish] = &[
     f(Plaster, 0x7C90A8, 0x7F8C8C, 0.80),
 ];
 
-/// Garden suburbs and the eco village: render, brick, boards, clay.
+/// Garden suburbs and the eco village: stucco, brick, boards, clay.
 const GREEN: &[Finish] = &[
     f(Plaster, 0xE0D8C0, 0x86A2AC, 0.80),
     f(Brick, 0xA05C46, 0x86A2AC, 0.80),
@@ -388,48 +402,63 @@ fn glassy(s: Style) -> bool {
     matches!(s.def().family, Family::Spire | Family::Office) || s == Style::Supertall
 }
 
-/// How much a neighbor `n` counts against wearing `color` and `glass`.
-fn likeness(n: &Beside, color: [f32; 3], glass: [f32; 3], glassy: bool) -> f32 {
-    let reach = if n.akin { SAME_STYLE_REACH } else { OTHER_STYLE_REACH };
-    let near = 1.0 - n.distance / reach;
-    if near <= 0.0 {
-        return 0.0;
-    }
-    // A glass tower is told from the next by its glass as much as its frame.
-    let walls = difference(n.coat.color, color);
-    let d = if glassy { 0.5 * walls + 0.5 * difference(n.coat.glass, glass) } else { walls };
-    let alike = (-(d / LOOKS_SAME).powi(2) * 0.7).exp();
-    let weight = if n.akin { 3.0 } else { 1.2 };
-    // Next door counts far more than the other end of the street.
-    weight * alike * (near + 3.0 * near.powi(6))
-}
-
 /// The coat a building of `style` puts on beside `near` (the older buildings
-/// round it): the finish and tone least like theirs, by its seed between
+/// around it): the finish and tone least like theirs, by its seed between
 /// equals. `None`: it keeps the generator's colors.
 pub fn pick(style: Style, look: Option<Look>, land_use: LandUse, seed: u64, near: &[Beside]) -> Option<Coat> {
-    let menu = menu(style, look, land_use);
     let glassy = glassy(style);
-    let mut best: Option<(f32, [f32; 3], &Finish)> = None;
-    for (i, fin) in menu.iter().enumerate() {
-        let glass = weathered_tone(fin.glass, 1.0);
+    // Each neighbor in reach: its colors, and how much it counts. Next door
+    // counts far more than the other end of the street.
+    let others: Vec<([Vec3; 2], f32, f32)> = near
+        .iter()
+        .filter_map(|n| {
+            let (reach, weight) = if n.akin { (SAME_STYLE_REACH, 3.0) } else { (OTHER_STYLE_REACH, 1.2) };
+            let k = 1.0 - n.distance / reach;
+            (k > 0.0).then(|| (n.coat.labs, weight, k + 3.0 * k.powi(6)))
+        })
+        .collect();
+    let mut best: Option<(f32, usize, &Finish)> = None;
+    for (i, fin) in menu(style, look, land_use).iter().enumerate() {
+        let glass = seen(weathered_tone(fin.glass, 1.0));
         for (j, k) in TONES.iter().enumerate() {
-            let color = weathered_tone(fin.color, *k);
+            let wall = seen(weathered_tone(fin.color, *k));
             let taste = unit(hmix(seed, (0xC0A7 + i * 8 + j) as u64)) * 0.8 + if j == 1 { 0.0 } else { 0.15 } + (1.0 - fin.common) * 0.9;
-            let cost = taste + near.iter().map(|n| likeness(n, color, glass, glassy)).sum::<f32>();
-            if best.as_ref().is_none_or(|b| cost < b.0) {
-                best = Some((cost, color, fin));
+            let likeness = |(labs, weight, close): &([Vec3; 2], f32, f32)| {
+                // A glass tower is told from the next by its glass as much
+                // as its frame.
+                let walls = labs[0].distance(wall);
+                let d = if glassy { 0.5 * walls + 0.5 * labs[1].distance(glass) } else { walls };
+                weight * (-(d / LOOKS_SAME).powi(2) * 0.7).exp() * close
+            };
+            let cost = taste + others.iter().map(likeness).sum::<f32>();
+            if best.is_none_or(|b| cost < b.0) {
+                best = Some((cost, j, fin));
             }
         }
     }
-    let (_, color, fin) = best?;
+    let (_, tone, fin) = best?;
+    // The debris netting of its site: the one least worn around it.
+    let net = (0..NETS.len()).min_by_key(|&k| (near.iter().filter(|n| n.akin && n.coat.paint.net == k as u8).count(), hmix(seed, 0x9E7 + k as u64))).unwrap_or(0) as u8;
+    Some(wear(fin, Paint { finish: fin.color, tone: tone as u8, net }, style, seed))
+}
+
+/// The coat of a building painted before ([`pick`], kept as `paint`).
+/// `None`: a building of this kind wears no such finish (it was of another
+/// kind then, or the menus have changed): it is painted anew.
+pub fn painted(style: Style, look: Option<Look>, land_use: LandUse, seed: u64, paint: Paint) -> Option<Coat> {
+    let fin = menu(style, look, land_use).iter().find(|f| f.color == paint.finish)?;
+    (usize::from(paint.tone) < TONES.len()).then(|| wear(fin, paint, style, seed))
+}
+
+/// Finish `fin` as `paint` says, on a building of `style`: its roof and its
+/// upkeep are its own, by its seed.
+fn wear(fin: &Finish, paint: Paint, style: Style, seed: u64) -> Coat {
     let covers = roof_covers(style.def().family);
     let total: f32 = covers.iter().map(|c| c.1).sum();
     let mut r = unit(hmix(seed, 0xB00F)) * total;
     let roof = covers.iter().find(|c| { r -= c.1; r < 0.0 }).unwrap_or(&covers[0]).0;
-    // The debris netting of its site: the one least worn round it.
-    let net = (0..NETS.len()).min_by_key(|&k| (near.iter().filter(|n| n.akin && n.coat.net == k as u8).count(), hmix(seed, 0x9E7 + k as u64))).unwrap_or(0) as u8;
-    Some(Coat { wall: fin.wall, color, glass: weathered_tone(fin.glass, 1.0), roof, net, upkeep: 0.55 + 0.95 * unit(hmix(seed, 0x5011)) })
+    let (color, glass) = (weathered_tone(fin.color, TONES[usize::from(paint.tone)]), weathered_tone(fin.glass, 1.0));
+    Coat { wall: fin.wall, color, glass, roof, paint, upkeep: 0.55 + 0.95 * unit(hmix(seed, 0x5011)), labs: [seen(color), seen(glass)] }
 }
 
 /// The flat-roof covers of a kind of building, with their weights.

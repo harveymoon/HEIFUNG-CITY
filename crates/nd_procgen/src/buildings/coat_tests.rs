@@ -50,7 +50,7 @@ fn buildings_of_one_style_side_by_side_look_different() {
 #[test]
 fn towers_going_up_on_one_street_have_their_own_netting() {
     let s = street(Style::Supertall, None, LandUse::Commercial);
-    let nets: std::collections::HashSet<u8> = s[..5].iter().map(|c| c.1.net).collect();
+    let nets: std::collections::HashSet<u8> = s[..5].iter().map(|c| c.1.paint.net).collect();
     assert_eq!(nets.len(), 5);
 }
 
@@ -96,4 +96,24 @@ fn looks_keep_their_materials_and_landmarks_their_colors() {
     for s in [Style::Cathedral, Style::School, Style::PowerCoal, Style::Observatory] {
         assert!(pick(s, None, LandUse::Civic, 3, &[]).is_none(), "{s:?}");
     }
+}
+
+/// A coat comes back whole from what the city keeps of it, on every menu (no
+/// two finishes of one share a color); a kind of building that has no such
+/// finish is painted anew.
+#[test]
+fn a_coat_comes_back_from_its_paint() {
+    let looks = std::iter::once(None).chain([Look::Historic, Look::BrickSteel, Look::HarbourPastel, Look::Lantern, Look::Garden, Look::GlassCampus, Look::NeonStrip, Look::Capsule].map(Some));
+    for look in looks {
+        for (style, lu) in [(Style::BalconySlab, LandUse::Residential), (Style::SlabTower, LandUse::Commercial), (Style::Factory, LandUse::Industrial)] {
+            let colors: std::collections::HashSet<u32> = menu(style, look, lu).iter().map(|f| f.color).collect();
+            assert_eq!(colors.len(), menu(style, look, lu).len(), "{style:?} {look:?}");
+            for (k, (_, c)) in street(style, look, lu).into_iter().enumerate() {
+                assert_eq!(painted(style, look, lu, k as u64 * 77 + 5, c.paint), Some(c), "{style:?} {look:?}");
+            }
+        }
+    }
+    let c = street(Style::BalconySlab, None, LandUse::Residential)[0].1;
+    assert_eq!(painted(Style::StoneHouse, Some(Look::Historic), LandUse::Residential, 5, c.paint), None);
+    assert_eq!(painted(Style::BalconySlab, None, LandUse::Residential, 5, Paint { tone: 9, ..c.paint }), None, "a damaged save");
 }

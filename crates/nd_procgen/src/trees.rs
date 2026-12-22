@@ -473,7 +473,7 @@ fn crown_out(crown: (Vec3, f32, f32), p: Vec3) -> Vec3 {
 }
 
 /// [r42-look] How much of the sky a leaf at `p` sees through the crown over
-/// and round it, against a leaf on the sunny top: about 1.25 there, under half
+/// and around it, against a leaf on the sunny top: about 1.25 there, under half
 /// that on the underside, a quarter of it deep at the core. A path tracer finds this
 /// by itself; here it is baked into the leaves' colors when the tree is made,
 /// so a crown has depth (dark gaps, a dark underside, light tips) under any

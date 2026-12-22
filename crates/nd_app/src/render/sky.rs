@@ -309,12 +309,13 @@ fn fill_of(cell: &dyn Fn(usize, usize) -> [f32; 3]) -> [f32; 3] {
 /// [r42-look] (B21) The twilight: the light of a sky whose sun is at or
 /// under the horizon (elevation sine `sun_y`), scattered down from the high
 /// air still in the sun, on the screen's scale, toward a point `up` (sine of
-/// its elevation) and `az` radians round from where the sun went down. It
+/// its elevation) and `az` radians around from where the sun went down. It
 /// comes in as the sun nears the horizon and fades through the civil and the
 /// nautical twilight (about an hour and a quarter by the clock), as the eye
 /// takes the fall: real dusk loses its light evenly in stops. Deep blue
 /// overhead (the ozone's), slate toward the horizon, the afterglow over the
-/// sunset while the sun is less than about 8 degrees down.
+/// sunset while the sun is less than about 8 degrees down ([`sunward`]: the
+/// blue keeps off it).
 fn twilight(sun_y: f32, up: f32, az: f32) -> [f32; 3] {
     let come = smoothstep(0.14, -0.01, sun_y);
     if come <= 0.0 {
@@ -323,12 +324,24 @@ fn twilight(sun_y: f32, up: f32, az: f32) -> [f32; 3] {
     let down = ((0.02 - sun_y).max(0.0) / 0.095).powf(1.3);
     // (Nothing left at the twilight's end.)
     let level = 0.15 * come * (-down).exp() * smoothstep(-0.25, -0.19, sun_y);
-    let (zenith, horizon, glow) = ([0.42, 0.72, 1.75], [0.92, 0.98, 1.42], [3.4, 1.45, 0.62]);
+    let (zenith, horizon, glow) = ([0.42, 0.72, 1.75], [0.92, 0.98, 1.42], [3.4, 1.3, 0.35]);
     let k = up.clamp(0.0, 1.0).sqrt();
     let toward = (0.5 + 0.5 * az.cos()).powi(3);
     let after = 1.5 * toward * (-7.0 * up).exp() * smoothstep(-0.15, -0.01, sun_y);
-    [0, 1, 2].map(|i| level * (horizon[i] + (zenith[i] - horizon[i]) * k + glow[i] * after))
+    let blue = 1.0 - SUNSET_KEEPS * sunward(up, az);
+    [0, 1, 2].map(|i| level * ((horizon[i] + (zenith[i] - horizon[i]) * k) * blue + glow[i] * after))
 }
+
+/// How much a point of the sky, as [`twilight`] takes it, is of the sunset
+/// itself: `1` where the sun goes down .. `0` across from it and overhead.
+fn sunward(up: f32, az: f32) -> f32 {
+    (0.5 + 0.5 * az.cos()).powi(2) * (-2.0 * up).exp()
+}
+
+/// The share of the blue light laid over a low sun's sky that the sunset
+/// itself is spared: spread evenly over the whole sky, it turned the orange
+/// around a setting sun to a pale pink.
+const SUNSET_KEEPS: f32 = 0.92;
 
 impl DaySky {
     /// The sky for the sun in `sun`, with `haze` (see [`scatter`]),
@@ -344,7 +357,8 @@ impl DaySky {
     /// (cheap: the summaries only), with the light scattered more than once
     /// laid over it: the twilight ([`twilight`]) and, under a low sun, the
     /// sky's own light in the haze along the horizon (one scattering leaves
-    /// the long way through it a flat orange with no blue at all).
+    /// the long way through it a flat orange with no blue at all; toward the
+    /// sun that is what a sunset looks like, and it stays).
     pub fn from_table(table: SkyTable, sun: Vec3, overcast: f32) -> DaySky {
         let SkyTable { mut lut, sun_through } = table;
         // How low the sun is, for what only matters then.
@@ -354,7 +368,9 @@ impl DaySky {
             let up = el_of_row(i).max(0.0).sin();
             let haze_light = 0.55 * low * (-6.0 * up).exp();
             for j in 0..LUT_AZ {
-                let tw = twilight(sun.y, up, j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI);
+                let az = j as f32 / (LUT_AZ - 1) as f32 * std::f32::consts::PI;
+                let tw = twilight(sun.y, up, az);
+                let haze_light = haze_light * (1.0 - SUNSET_KEEPS * sunward(up, az));
                 let c = &mut lut[i * LUT_AZ + j];
                 for k in 0..3 {
                     c[k] += clear_fill[k] * haze_light + tw[k];
@@ -364,10 +380,10 @@ impl DaySky {
         let mut sky = DaySky { lut, sun_through, horizon: [0.0; 3], horizon_sun: [0.0; 3], zenith: [0.0; 3], fill: [0.0; 3], overcast: overcast.clamp(0.0, 1.0), overcast_l: 0.0, sun };
         sky.overcast_l = lum3(sky.mean_clear());
         // The summaries, read through the overcast.
-        // [r42-look] The horizon all round, under a low sun mostly that away
-        // from it: the fog takes this color in every direction (its glow
-        // toward the sun is its own), and an average with the glare round a
-        // setting sun in it drowned the whole city in amber.
+        // [r42-look] The horizon all the way around, under a low sun mostly
+        // that away from it: the fog takes this color in every direction (its
+        // glow toward the sun is its own), and an average with the glare
+        // around a setting sun in it drowned the whole city in amber.
         let row = row_of_el(0.0).round() as usize;
         let (mut h, mut n) = ([0.0; 3], 0.0);
         for j in 0..LUT_AZ {
@@ -490,11 +506,11 @@ pub(super) fn sky_color(l: &SkyLook, d: Vec3) -> [f32; 3] {
     // [r42-look] Out of the haze along the horizon: the last three degrees
     // of sky are the color the far ground fades into, so the two meet without
     // a line (not toward the sun, where the haze glows by itself).
-    let haze = (1.0 - smoothstep(0.0, 0.055, up)) * (1.0 - cosang.powi(8));
+    let haze = (1.0 - smoothstep(0.0, 0.055, up)) * (1.0 - cosang.powi(3));
     for i in 0..3 {
         c[i] += (l.horizon[i] - c[i]) * haze;
     }
-    // Glare round the moon: a broad halo and a tighter core.
+    // Glare around the moon: a broad halo and a tighter core.
     let halo = cosang.powf(6.0) * 0.45 + cosang.powf(48.0) * 1.2;
     let low = 1.0 - up * 0.6;
     for i in 0..3 {
@@ -625,6 +641,22 @@ mod tests {
             assert!(deg > 5.0 || h[0] > h[2], "{deg}: warm {h:?}");
             assert!(h[2] > 0.3 * h[0], "{deg}: amber {h:?}");
             assert!(lum3(h) < 0.5 * lum3(sky.horizon_sun), "{deg}: {h:?} {:?}", sky.horizon_sun);
+        }
+    }
+
+    /// [r42-look] ... and the sky around the setting sun stays orange: the
+    /// blue laid over the rest of the sky keeps off it (it came out a pale
+    /// pink), while the sky across from it is no warmer than its haze.
+    #[test]
+    fn the_sunset_is_orange_around_the_sun() {
+        for deg in [0.0, 1.5, 3.0] {
+            let sky = DaySky::new(sun_at(deg), 2.2e-5, 37.7, 0.0);
+            for (row, az) in [(0.03f32, 0usize), (0.03, 4), (0.12, 0), (0.12, 4)] {
+                let c = sky.cell(row_of_el(row).round() as usize, az);
+                assert!(c[0] > 1.8 * c[1] && c[0] > 3.2 * c[2], "{deg} at {row}, {az}: pale {c:?}");
+            }
+            let across = sky.cell(row_of_el(0.03).round() as usize, LUT_AZ - 1);
+            assert!(across[2] > 0.3 * across[0], "{deg}: {across:?}");
         }
     }
 

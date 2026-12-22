@@ -42,7 +42,7 @@ use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
 
-use super::{sky, smoothstep, Lighting, RenderStats, SunTag};
+use super::{sky, smoothstep, Lighting, Overlays, RenderStats, SunTag};
 use crate::camera::OrbitCamera;
 use crate::sim::Sim;
 
@@ -673,6 +673,7 @@ fn sync_grade(
     flags: Res<crate::ui::UiFlags>,
     mut cams: Query<(Entity, &OrbitCamera, &Projection, &mut Tonemapping, Option<&mut ColorGrading>, &mut Bloom, Option<&mut DepthOfField>)>,
     mode: Res<crate::camera::CameraMode>,
+    overlays: Res<Overlays>,
     mut last: Local<Option<(i32, i32, i32, i32, bool, bool, ToneCurve)>>,
 ) {
     let Ok((cam, orbit, proj, mut tone, grading, mut bloom, dof)) = cams.single_mut() else { return };
@@ -698,7 +699,10 @@ fn sync_grade(
     }
     let low_sun = 1.0 - smoothstep(0.08, 0.5, look.sun_dir.y.abs());
     let overcast = look.day.as_ref().map_or(0.0, |d| d.overcast);
-    let ev = look.adapt_ev + if mode.street() { 0.0 } else { wide_night_ev(look.daylight, orbit.distance) };
+    // A map layer's colors are a legend and heat vision's a scale: they mean
+    // the same at any hour, so neither gets the night's longer exposure.
+    let plain = !mode.street() && !lighting.heat && crate::map_layers::active(&overlays).is_none();
+    let ev = look.adapt_ev + if plain { wide_night_ev(look.daylight, orbit.distance) } else { 0.0 };
     let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
     if *last == Some(key) && grading.is_some() {
         return;
@@ -727,8 +731,8 @@ fn sync_grade(
 /// [r42-look] (B21) How many stops the camera opens up for a wide night view
 /// from `distance` meters: a photographer (and the eye) gives a skyline
 /// across the harbor two or three times the light of a neon street seen from
-/// its sidewalk, whose own lamps are bright enough. None in the street and by
-/// day.
+/// its sidewalk, whose own lamps are bright enough. None in the street, by
+/// day, or over a view whose colors are read off a scale ([`sync_grade`]).
 pub(super) fn wide_night_ev(daylight: f32, distance: f32) -> f32 {
     1.35 * (1.0 - smoothstep(0.0, 0.35, daylight)) * smoothstep(200.0, 1400.0, distance)
 }
@@ -1208,6 +1212,26 @@ mod tests {
             assert!(ev >= last && ev - last < 0.12, "{d}");
             last = ev;
         }
+    }
+
+    /// [r42-look] ... but not over colors that are read off a scale: with a
+    /// map layer or heat vision on, the picture is exposed as it is up close.
+    #[test]
+    fn a_map_layer_keeps_its_colors_at_night() {
+        let exposure = |set: &dyn Fn(&mut Overlays, &mut Lighting)| {
+            let (mut overlays, mut lighting) = (Overlays::default(), Lighting::default());
+            set(&mut overlays, &mut lighting);
+            let mut app = App::new();
+            app.insert_resource(sky::SkyLook { daylight: 0.0, ..default() }).insert_resource(overlays).insert_resource(lighting);
+            app.init_resource::<crate::ui::UiFlags>().init_resource::<crate::camera::CameraMode>().add_systems(Update, sync_grade);
+            app.world_mut().spawn((OrbitCamera { distance: 1200.0, ..default() }, Projection::default(), Tonemapping::default(), Bloom::default()));
+            app.update();
+            app.world_mut().query::<&ColorGrading>().single(app.world()).expect("graded").global.exposure
+        };
+        assert!(exposure(&|_, _| {}) > 1.0);
+        assert_eq!(exposure(&|o, _| o.traffic = true), 0.0);
+        assert_eq!(exposure(&|o, _| o.land = Some(nd_sim::survey::LandLayer::ALL[0])), 0.0);
+        assert_eq!(exposure(&|_, l| l.heat = true), 0.0);
     }
 
     /// [r36-light] Warm by a clear low sun, cool at night; photo mode a
