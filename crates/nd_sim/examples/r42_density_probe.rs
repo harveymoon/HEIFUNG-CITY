@@ -99,6 +99,21 @@ fn line(w: &World, secs: f32) {
         *plans.entry(w.podium_plan(l).map_or_else(|e| e, |_| "tower")).or_default() += 1;
     }
     println!("        plans {plans:?}");
+    use nd_sim::BusinessKind as K;
+    let shops: Vec<String> = [K::Grocery, K::Bakery, K::GadgetShop, K::Diner, K::NoodleBar, K::PizzaPlace, K::BubbleTea]
+        .iter()
+        .map(|k| {
+            let v: Vec<&nd_sim::buildings::Building> = w.buildings.values().filter(|b| b.operating() && b.business().is_some_and(|z| z.kind == *k && !z.closed)).collect();
+            let sites = w.buildings.values().filter(|b| b.construction.is_some() && b.business().is_some_and(|z| z.kind == *k && !z.closed)).count();
+            let full = k.recipe().outputs.first().map_or(0.0, |(r, per)| {
+                let (stock, day) = v.iter().fold((0.0, 0.0), |a, b| (a.0 + b.business().map_or(0.0, |z| z.stock_of(*r)), a.1 + per * b.jobs as f32 * nd_sim::market::JOB_RATE * 24.0));
+                stock / f32::max(day, 1e-3)
+            });
+            format!("{k:?} {}x{:.1} cover {:.2} sites {sites} stock {full:.2}", v.len(), v.iter().map(|b| b.jobs as f32).sum::<f32>() / v.len().max(1) as f32, w.economy.cover_of(*k).unwrap_or(0.0))
+        })
+        .collect();
+    let empty = w.buildings.values().filter(|b| b.land_use == LandUse::Residential && b.operating()).map(|b| b.units.iter().filter(|u| u.shopfront && u.vacant()).count()).sum::<usize>();
+    println!("        shops {} | empty shopfronts under homes {empty} let {} | demand {:.2} hungry town {}", shops.join(", "), w.economy.market.tenants_let_total, w.economy.demand_for(LandUse::Commercial), w.food_need.town_hungry());
     let why: Vec<String> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| format!("{r:?} {}", w.economy.left_for(*r))).collect();
     let mut tiers = [[0u32; 3]; 2];
     for b in w.buildings.values().filter(|b| b.land_use == LandUse::Residential && b.operating()) {

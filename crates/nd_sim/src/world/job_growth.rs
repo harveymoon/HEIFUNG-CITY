@@ -57,6 +57,14 @@ pub const MOVE_SETTLE_DAYS: u64 = 7;
 
 /// [r42-density] A firm takes on at most this share more people a day.
 pub const POSTS_STEP: f32 = 0.15;
+/// [r42-density] Takings over costs at which a business with every post
+/// filled takes on more people: a works as soon as it pays; a shop or a
+/// kitchen only when it is run off its feet. Between the two its trade
+/// pays for a second one (`develop::COVER_TO_EXPAND`), under other homes:
+/// when shops hired at the same margin they ate the earnings that brought
+/// the next, and shopfronts stood empty.
+pub const POSTS_MARGIN: f32 = 1.05;
+pub const POSTS_MARGIN_SHOP: f32 = 1.3;
 /// [r42-density] The posts opened in a day over the town: this share of the
 /// people it has for them, and never more than this many (6% of the jobs of
 /// a town of 4,000, 1.3% of a city's of 18,000: a big city loaded with
@@ -175,7 +183,8 @@ impl World {
                     continue;
                 }
             }
-            if room == 0 || b.free_jobs() > 0 || z.days_open < 2 || !(office || z.trading(3, 1.05, true)) {
+            let margin = if super::tenants::fits_shopfront(z.kind) { POSTS_MARGIN_SHOP } else { POSTS_MARGIN };
+            if room == 0 || b.free_jobs() > 0 || z.days_open < 2 || !(office || z.trading(3, margin, true)) {
                 continue;
             }
             firms.push((office, hash01(b.seed, day, 0x9057), id, room));

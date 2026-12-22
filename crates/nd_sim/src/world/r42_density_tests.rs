@@ -244,17 +244,57 @@ fn homes_with_no_shop_in_reach_get_one() {
     }
     let grocers = |w: &World| w.buildings.values().filter(|b| b.is_tenant() && b.business().is_some_and(|z| z.kind == BusinessKind::Grocery)).count();
     assert_eq!(grocers(&w), 0);
-    w.let_units();
+    w.let_to_the_street();
     let n = grocers(&w);
-    assert!((1..=tenants::REACH_LETS_PER_DAY).contains(&n), "{n} grocers on a street of 1.2 km");
-    w.let_units();
-    w.let_units();
+    assert!((1..=tenants::STREET_LETS_PER_DAY).contains(&n), "{n} grocers on a street of 1.2 km");
+    w.let_to_the_street();
+    w.let_to_the_street();
     let shops: Vec<Vec2> = w.buildings.values().filter(|b| b.is_tenant()).map(|b| w.lots[b.lot].center).collect();
     for &b in &homes {
         let p = w.lots[w.buildings[b].lot].center;
         assert!(shops.iter().any(|s| s.distance(p) <= tenants::SHOP_REACH + 1.0), "everyone within reach of a shop");
     }
     assert!(shops.len() <= 6, "and no more than it takes: {}", shops.len());
+}
+
+/// A street of many homes has many shops under them: a shop for every
+/// ninety people living round it, of kinds that pay, whatever is being
+/// built or stands on shelves across town.
+#[test]
+fn a_crowded_street_fills_its_shopfronts() {
+    let (mut w, homes) = street(6);
+    for &b in &homes {
+        w.plan_units(b, false);
+        fill(&mut w, b, 1.0, 6);
+    }
+    w.economy.population = 5_000;
+    let opened = |w: &World| -> Vec<(Vec2, BusinessKind)> { w.buildings.values().filter(|b| b.is_tenant()).map(|b| (w.lots[b.lot].center, b.business().unwrap().kind)).collect() };
+    let shops_pay = |w: &mut World, cover: f32| {
+        for k in [BusinessKind::Grocery, BusinessKind::Bakery, BusinessKind::Diner, BusinessKind::NoodleBar] {
+            w.economy.business_cover[k.index()] = cover;
+            w.economy.business_cover_seen[k.index()] = true;
+        }
+    };
+    shops_pay(&mut w, 0.95);
+    for _ in 0..10 {
+        w.let_to_the_street();
+    }
+    let few = opened(&w);
+    assert!(few.iter().all(|s| s.1 == BusinessKind::Grocery) && few.len() <= 6, "nothing pays: only the grocers in reach, {}", few.len());
+    shops_pay(&mut w, 1.3);
+    w.let_to_the_street();
+    assert_eq!(opened(&w).len(), few.len() + tenants::STREET_LETS_PER_DAY);
+    for _ in 0..20 {
+        w.let_to_the_street();
+    }
+    let shops = opened(&w);
+    assert!(BusinessKind::ALL.iter().filter(|k| shops.iter().any(|s| s.1 == **k)).count() >= 3, "of several kinds");
+    for &b in homes.iter().filter(|b| w.buildings[**b].units.iter().any(|u| u.vacant() && u.shopfront)) {
+        let p = w.lots[w.buildings[b].lot].center;
+        let near = shops.iter().filter(|s| s.0.distance(p) <= tenants::STREET_REACH).count();
+        let people: usize = homes.iter().filter(|h| w.lots[w.buildings[**h].lot].center.distance(p) <= tenants::STREET_REACH).map(|h| w.buildings[*h].residents.len()).sum();
+        assert!(people < (near + 1) * tenants::PEOPLE_A_SHOP, "{people} people and {near} shops on the street");
+    }
 }
 
 /// Ground with buildings of some height round it is inside a dense block

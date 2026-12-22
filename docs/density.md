@@ -33,8 +33,8 @@ plot). They go by floor area now, in one place:
 - **How full it runs**: a place opens sparsely (an office a post every 60 m2, a street shop 50, a night
   out 100, a works 8 a storey a plot: about what every place in town ran at before), and
   `World::open_posts` (once a day) lets a firm with every post filled take on up to 15% more on the
-  floors it has: a shop, a kitchen or a works while its trade pays, an office while the town has people
-  for the desks. The floor a post runs on is saved with the firm (`Building::post_m2`, `Unit::post_m2`).
+  floors it has: a works while its trade pays, a shop or a kitchen when it takes 1.3 times what it costs
+  (from 1.05 its trade pays for a second shop instead), an office while the town has people for the desks. The floor a post runs on is saved with the firm (`Building::post_m2`, `Unit::post_m2`).
 - **Balance**: a day's new posts are at most a quarter of the hands there are (the jobless over 3%, and
   the grown-ups the empty homes would bring) and at most 250 (6% of the jobs of a town of 4,000, 1.3% of
   a city's of 18,700: a big city loaded with sparse offices fills them over weeks). When over 8% of the town's posts stand open, offices give
@@ -163,9 +163,13 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 
 ### Shops in reach, and courts
 
-- `World::open_shops_in_reach` (daily, before the owners' own lets): where 120 people or more live over
-  300 m from any food shop, the block of flats with the most of them round it lets a shopfront to a grocer,
-  four a day at most.
+- `World::let_to_the_street` (daily, before the owners' own lets): shops under homes follow the people who
+  live round them. A block of flats with an empty shopfront lets it where more than 90 people live within
+  150 m for every shop open there (Hong Kong's old districts have one for every 80 to 100), the shortest
+  street first, eight a day at most, to a kind that pays its way in town and the street has fewest of.
+  First of all come homes with no food shop within 300 m (120 people or more): they get a grocer.
+  The owners' own lets still go by the whole city's market, which held every shopfront empty for days
+  while a dozen grocers were being built elsewhere or shelves across town were full.
 - Leftover ground inside a dense block (`World::court_parcels`, `DenseGround::encloses`: five buildings
   or more on three sides or more, 4 floors on average) is drawn paved: a service court, or on a big
   one a pocket park with a ball court, planters and benches (`vacant::generate_court`). Empty lots there
