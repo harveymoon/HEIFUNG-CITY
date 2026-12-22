@@ -593,6 +593,58 @@ fn night_ground_fill() -> f32 {
 mod tests {
     use super::*;
 
+    /// [r43-light] From the city camera (450 m) the map drawn over what it
+    /// looks at is finer than a balcony (it was 0.36 m a texel), and from
+    /// 1,000 m the shadows reach the far blocks. Low has one cascade less.
+    #[test]
+    fn the_shadow_cascades_are_fine_where_the_camera_looks() {
+        // A cascade's square covers the view's slice corner to corner
+        // (45 degrees high, 16:9).
+        let texel = |near: f32, far: f32| {
+            let half = |z: f32| Vec2::new(z * 0.414 * 16.0 / 9.0, z * 0.414);
+            let across = (half(far).extend(far) - (-half(near)).extend(near)).length().max(2.0 * half(far).length());
+            across / 4096.0
+        };
+        let b = shadow_bounds(Some(450.0), Quality::High);
+        let k = b.iter().position(|x| *x >= 450.0).unwrap();
+        assert!(k > 0 && texel(b[k - 1], b[k]) < 0.25, "{}", texel(b[k - 1], b[k]));
+        assert!(*shadow_bounds(Some(1000.0), Quality::High).last().unwrap() >= 3000.0);
+        for tier in [Quality::Low, Quality::Medium, Quality::High] {
+            for d in [None, Some(5.0), Some(60.0), Some(450.0), Some(3000.0), Some(8000.0)] {
+                let b = shadow_bounds(d, tier);
+                assert_eq!(b.len(), if tier == Quality::Low { 3 } else { 4 });
+                assert!(b.windows(2).all(|w| w[0] < w[1]), "{d:?} {b:?}");
+            }
+        }
+        let s = include_str!("pbr_functions_city.wgsl");
+        assert!(s.contains("nd_sun_shadow(") && s.contains("ND_SUN_SPREAD"));
+    }
+
+    /// [r43-light] How high the noon sun stands in each climate, and that a
+    /// building throws a shadow of a real length at noon and a long one at
+    /// 08:00 and 17:00 everywhere.
+    #[test]
+    fn the_sun_stands_low_enough_for_shadows_all_day() {
+        use nd_sim::Climate::*;
+        for (c, noon) in [(Temperate, 45.0), (Tropical, 58.0), (Desert, 52.0), (Arctic, 26.0), (Volcanic, 26.0)] {
+            let up = |h: f32| sun_path(h / 24.0, c).y.asin();
+            assert!((up(12.0).to_degrees() - noon).abs() < 0.1, "{c:?}: {}", up(12.0).to_degrees());
+            assert!(1.0 / up(12.0).tan() > 0.6, "{c:?} noon");
+            assert!(1.0 / up(8.0).tan() > 1.9 && 1.0 / up(17.0).tan() > 4.0, "{c:?}: {} {}", 1.0 / up(8.0).tan(), 1.0 / up(17.0).tan());
+        }
+        assert!(low_sun_gain(0.1) > 1.4 && low_sun_gain(0.7) == 1.0);
+    }
+
+    /// [r43-light] By day the haze is less blue than the sky's horizon and
+    /// no darker; at night it is the horizon.
+    #[test]
+    fn the_haze_is_whiter_than_the_sky() {
+        let sky = [0.35, 0.5, 0.8];
+        let h = haze_color(sky, 1.0);
+        assert!(h[2] / h[0] < 0.85 * sky[2] / sky[0] && sky::lum3(h) > sky::lum3(sky), "{h:?}");
+        assert_eq!(haze_color(sky, 0.0), sky);
+    }
+
     /// [r36-light2] The overcast rises smoothly with the cover, the
     /// climate's average cover is partly grey, and rain never falls from a
     /// clear sky.

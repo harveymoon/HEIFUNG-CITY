@@ -1276,15 +1276,54 @@ mod tests {
     /// by day.
     #[test]
     fn the_grade_follows_the_hour() {
-        let noon = grade(1.0, 0.0, 0.0, 0.0, false);
-        let evening = grade(1.0, 1.0, 0.0, 0.5, false);
-        let night = grade(0.0, 0.0, 0.0, 0.0, false);
-        assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature > 0.0);
+        let noon = grade(1.0, 0.0, 0.0, 0.0, false, false);
+        let evening = grade(1.0, 1.0, 0.0, 0.5, false, false);
+        let night = grade(0.0, 0.0, 0.0, 0.0, false, false);
+        assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature == 0.0);
         assert!(night.global.temperature < 0.0);
-        assert!(grade(1.0, 0.0, 0.0, 0.0, true).midtones.contrast > noon.midtones.contrast);
+        assert!(grade(1.0, 0.0, 0.0, 0.0, true, false).midtones.contrast > noon.midtones.contrast);
         assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
         assert_eq!(ToneCurve::default(), ToneCurve::Aces);
         assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));
+    }
+
+    /// [r43-light] A clear day is exposed for its sunlit side, with one gamma
+    /// in all three sections (Bevy's blend between them runs through the
+    /// highlights': a gamma of the shadows' own drew an edge along every soft
+    /// shadow); the night is as it was, and a map layer's colors stay put.
+    #[test]
+    fn the_day_is_exposed_for_the_sun_and_legends_keep_their_colors() {
+        let noon = grade(1.0, 0.0, 0.0, 0.0, false, false);
+        assert!(noon.global.exposure < 0.0 && noon.shadows.gamma > 1.0);
+        assert!(noon.shadows.gamma == noon.midtones.gamma && noon.midtones.gamma == noon.highlights.gamma);
+        let legend = grade(1.0, 0.0, 0.0, 0.0, false, true);
+        assert_eq!((legend.global.exposure, legend.shadows.gamma), (0.25, 1.0));
+        for g in [grade(0.0, 0.0, 0.0, 0.0, false, false), grade(1.0, 0.0, 1.0, 0.0, false, false)] {
+            assert_eq!((g.global.exposure, g.shadows.gamma), (0.0, 1.0), "night and overcast untouched");
+        }
+    }
+
+    /// [r43-light] By clear day a shaded wall gets under half the sky's light,
+    /// closer to grey; level ground gets it all; at night and under an
+    /// overcast the sky's light is left alone.
+    #[test]
+    fn the_shade_is_dark_and_neutral_on_walls_and_open_on_the_street() {
+        let day = sky::SkyLook { daylight: 1.0, ..default() };
+        let blue = [0.3, 0.45, 0.8];
+        let wall = shade_light(&day, 0.0, blue);
+        assert!(sky::lum3(wall) < 0.5 * sky::lum3(blue));
+        assert!(wall[2] / wall[0] < blue[2] / blue[0]);
+        assert!(sky::lum3(shade_light(&day, 1.0, blue)) >= sky::lum3(blue));
+        assert_eq!(shade_light(&sky::SkyLook { daylight: 0.0, ..default() }, 0.0, blue), blue);
+    }
+
+    /// [r43-light] The occlusion's reach, depth and strength at city scale.
+    #[test]
+    fn the_occlusion_reaches_the_foot_of_a_wall_from_the_city_camera() {
+        let s = include_str!("ssao_city.wgsl");
+        assert!(s.contains("clamp(-pixel_position.z * 0.018, 1.2, 9.0)"));
+        assert!(s.contains("let back = thickness * effect_radius / 1.2;") && s.contains("n, samples_per_slice_side * 2.0, back, &bitmask"));
+        assert!(s.contains("pow(visibility, 1.4)"));
     }
 
     /// The tilt-shift's aperture: twice as far as the focus blurs by the

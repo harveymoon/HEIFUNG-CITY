@@ -702,12 +702,31 @@ mod tests {
         assert!(s < e && e < fog_falloff(CameraMode::Orbit, 1.0, 100.0).1);
     }
 
+    /// [r43-light] A clear day's haze: hardly there over the near city, a
+    /// matter of the far hills past 2-3 km, and solid before the drawn ground
+    /// ends. In fog and heavy rain it still closes in.
+    #[test]
+    fn a_clear_days_haze_is_for_the_far_hills() {
+        let at = |vis: f32, orbit: f32, d: f32| {
+            let (start, end) = fog_falloff(CameraMode::Orbit, vis, orbit);
+            super::super::far::FogCurve { start, end, mist: 0.0, scale: 1.0 }.at(Vec3::ZERO, Vec3::X * d)
+        };
+        assert!(at(1.0, 450.0, 1000.0) < 0.02, "{}", at(1.0, 450.0, 1000.0));
+        assert!(at(1.0, 450.0, 2500.0) < 0.2 && at(1.0, 450.0, 2500.0) > 0.03, "{}", at(1.0, 450.0, 2500.0));
+        assert!(at(1.0, 450.0, 7500.0) > 0.99);
+        let vis = visibility(Climate::Temperate, 1.0, 1.0);
+        assert!(at(vis, 450.0, 2500.0) > 0.8, "heavy rain: {}", at(vis, 450.0, 2500.0));
+        for orbit in [450.0, 1300.0, 3000.0] {
+            assert!(fog_falloff(CameraMode::Orbit, 1.0, orbit).1 < nd_procgen::horizon::GROUND_REACH[4], "{orbit}");
+        }
+    }
+
     /// [w1-render] Zoomed far out, the fog starts past the city under the
     /// camera rather than in front of it; up close it is as it was.
     #[test]
     fn fog_draws_back_with_the_camera() {
         let sight = nd_sim::landscape::SIGHT;
-        assert_eq!(fog_falloff(CameraMode::Orbit, 1.0, 120.0), (500.0, sight));
+        assert_eq!(fog_falloff(CameraMode::Orbit, 1.0, 120.0), (900.0, 7500.0));
         let (s, e) = fog_falloff(CameraMode::Orbit, 1.0, 2500.0);
         assert!(s >= 2500.0 && e > s + 2000.0, "{s} {e}");
         // Never past the far ground's edge.

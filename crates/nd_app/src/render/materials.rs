@@ -501,6 +501,11 @@ mod tests {
         assert_eq!(marks(Surface::Paving), MARK_JOINTS);
         assert_eq!(marks(Surface::WornAsphalt), MARK_STAINS | MARK_SEALS);
         assert_eq!(marks(Surface::Brick), 0);
+        // [r43-light] Everything green goes through the one plant color.
+        for s in [Surface::Dirt, Surface::Lawn, Surface::Foliage, Surface::Leaves] {
+            assert_eq!(marks(s) & 3, MARK_PLANTS, "{s:?}");
+        }
+        assert!(PBR_FRAGMENT_CITY.contains("pbr_functions::nd_plant_color(pbr_input.material.base_color.rgb)"));
         assert_eq!(surface_code(Surface::Brick) >> 24, 0xA5);
         let wet = with_wetness(surface_code(Surface::Asphalt), 1.0);
         assert_eq!((wet >> 20) & 15, 15);

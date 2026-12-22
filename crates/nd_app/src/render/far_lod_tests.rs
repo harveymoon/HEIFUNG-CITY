@@ -273,3 +273,35 @@ fn a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin() {
         }
     }
 }
+
+/// [r43-light] Balconies and roof units cast as far as they are drawn on High,
+/// and vehicles and people near the camera cast too: turned on and off by
+/// distance and tier, with nothing cast on Low.
+#[test]
+fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
+    use super::super::look::Quality;
+    assert!(detail_shadow_reach(Quality::High) >= nd_procgen::DetailBand::Mid.range());
+    assert!(mover_shadow_reach(Quality::High, MoverShadow::Vehicle) > 450.0);
+    let casts = |tier: Quality, m: MoverShadow, x: f32| {
+        let mut app = App::new();
+        let mut stats = super::super::RenderStats::default();
+        stats.graphics.tier = tier;
+        app.insert_resource(stats).add_systems(Update, mover_shadows);
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
+        let e = app.world_mut().spawn((m, NotShadowCaster, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(x, 0.0, 0.0))).id();
+        for _ in 0..8 {
+            app.update();
+        }
+        let near = !app.world().entity(e).contains::<NotShadowCaster>();
+        app.world_mut().entity_mut(e).insert(GlobalTransform::from_xyz(5000.0, 0.0, 0.0));
+        for _ in 0..8 {
+            app.update();
+        }
+        assert!(app.world().entity(e).contains::<NotShadowCaster>(), "off again far away");
+        near
+    };
+    assert!(casts(Quality::High, MoverShadow::Vehicle, 450.0));
+    assert!(casts(Quality::High, MoverShadow::Person, 100.0) && !casts(Quality::High, MoverShadow::Person, 300.0));
+    assert!(casts(Quality::Medium, MoverShadow::Vehicle, 200.0) && !casts(Quality::Medium, MoverShadow::Vehicle, 450.0));
+    assert!(!casts(Quality::Low, MoverShadow::Vehicle, 20.0));
+}
