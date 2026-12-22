@@ -128,7 +128,7 @@ pub fn editor(ui: &mut egui::Ui, id: egui::Id, kind: Kind, t: &Timetable, custom
                 out = Some(Edit::Preset(p));
             }
         }
-        if ui.selectable_label(!custom, egui::RichText::new("Standard").small()).on_hover_text(if matches!(kind, Kind::Metro | Kind::Ferry) { "The standard hours; from the next midnight as often as its riders need (All day keeps one frequency)" } else { "The standard hours, one frequency all day" }).clicked() && custom {
+        if ui.selectable_label(!custom, egui::RichText::new("Standard").small()).on_hover_text(if kind == Kind::Metro { "The standard hours; from the next midnight as often as its riders need (All day keeps one frequency)" } else { "The standard hours, one frequency all day" }).clicked() && custom {
             out = Some(Edit::Set(None));
         }
     });

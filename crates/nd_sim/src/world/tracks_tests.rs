@@ -210,6 +210,32 @@ fn paving_a_track_makes_a_street() {
     assert!(w.pave_way(g).is_err(), "paved once");
 }
 
+/// [r42-transit] A block bulldozed out of a gravel road leaves gravel on both
+/// sides of the gap (the part past it used to come back as a paved street),
+/// and paving the road while the cut is still waiting paves both.
+#[test]
+fn a_track_cut_in_two_keeps_its_surface_on_both_parts() {
+    let cut = |pave: bool| {
+        let mut w = crate::world::test_util::TestCity::flat().quiet().build();
+        let g = w.add_track(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], WaySurface::Gravel);
+        for x in [-100.0, 100.0] {
+            w.add_road(&[Vec2::new(x, -200.0), Vec2::new(x, 200.0)], 1, 1);
+        }
+        w.economy.treasury = 1_000_000.0;
+        assert_eq!(w.remove_road_piece(g, 200.0, 400.0), 2);
+        if pave {
+            w.pave_way(g).expect("paved");
+        }
+        w.implement();
+        [-200.0, 200.0].map(|x| {
+            let s = w.roads.segment(w.roads.nearest_street(Vec2::new(x, 0.0)).unwrap().0);
+            (s.way == Some(g.0), s.surface)
+        })
+    };
+    assert_eq!(cut(false), [(true, WaySurface::Gravel), (false, WaySurface::Gravel)]);
+    assert_eq!(cut(true), [(true, WaySurface::Paved), (false, WaySurface::Paved)]);
+}
+
 /// A dirt track turns to mud in the rain and rides rougher.
 #[test]
 fn a_dirt_track_turns_to_mud_in_rain() {

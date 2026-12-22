@@ -478,20 +478,47 @@ impl World {
 
     /// [pt-ux] Take the stretch `s0`..`s1` metres along road `id` out of the
     /// plan, leaving the road either side (one undo step). The piece after
-    /// the gap is a new gesture. How many roads are left of it.
+    /// the gap is a new gesture, with the road's bus lane and surface. How
+    /// many roads are left of it.
     pub fn remove_road_piece(&mut self, id: GestureId, s0: f32, s1: f32) -> usize {
         let Some(g) = self.gesture(id) else { return 0 };
         let parts = g.cut_out(s0, s1);
         let left = parts.len();
         let mut it = parts.into_iter();
         let mut changes = vec![(id, it.next())];
+        let mut cut = Vec::new();
         for rest in it {
             let nid = GestureId(self.next_gesture);
             self.next_gesture += 1;
             changes.push((nid, Some(rest)));
+            cut.push((nid, id));
+            // [r42-transit] What the city keeps by the way's number.
+            if self.bus_lanes.contains(&id.0) {
+                self.bus_lanes.insert(nid.0);
+            }
+            self.set_way_surface(nid, self.way_surface(id));
         }
-        self.edit_project(|p| p.push_many(changes));
+        self.edit_project(|p| {
+            p.push_many(changes);
+            p.cut_from.extend(cut);
+        });
         left
+    }
+
+    /// [r42-transit] Way `way` and every part of it a pending project cuts
+    /// off: one street until the project is built, so what is done to the
+    /// street meanwhile (a bus lane, paving) is done to its parts.
+    pub(in crate::world) fn way_parts(&self, way: u64) -> Vec<u64> {
+        let mut out = vec![way];
+        for p in self.all_projects() {
+            // (A part's number is higher than its road's: parts of parts too.)
+            for (part, of) in &p.cut_from {
+                if out.contains(&of.0) {
+                    out.push(part.0);
+                }
+            }
+        }
+        out
     }
 
     /// Change the land use of a zone gesture in place.

@@ -615,6 +615,11 @@ pub struct Project {
     pub redo: Vec<PlanDelta>,
     /// Bumped on every change so previews know when to rebuild.
     pub version: u64,
+    /// [r42-transit] The roads this project makes by cutting a piece out of
+    /// another (the part past the gap), and the road each is a part of
+    /// until the project is built (`World::way_parts`). Kept through undo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cut_from: BTreeMap<GestureId, GestureId>,
 }
 
 impl Project {

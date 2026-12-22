@@ -67,16 +67,6 @@ fn cars_keep_out_of_a_bus_lane_but_to_turn_right() {
     let (used, arrived) = drive(&mut w.traffic, car, 400);
     assert!(arrived && used.iter().any(|u| u.0 == inner), "{used:?}");
     w.traffic.remove_car(car);
-    // Not even past a jam in the lane beside it.
-    let mut jam = Vec::new();
-    for k in 0..38 {
-        jam.push(w.traffic.spawn_car(CitizenId::default(), None, vec![inner], 560.0 - k as f32 * 14.0, 565.0, 0));
-    }
-    let (r, ..) = route(&w, Vec2::new(-560.0, 0.5 * W), Vec2::new(500.0, 0.5 * W));
-    assert!(!r.contains(&curb), "it queues with the others: {r:?}");
-    for c in jam {
-        w.traffic.remove_car(c);
-    }
     // Turning right at the crossing: it stays beside the bus lane until the
     // last stretch, then turns from it.
     let right = Vec2::new(-0.5 * W, 300.0);
@@ -96,6 +86,43 @@ fn cars_keep_out_of_a_bus_lane_but_to_turn_right() {
     }
     let left = joined.expect("it turned from the bus lane");
     assert!(left < 90.0, "and moved over only for the turn: {left:.0} m before the end");
+}
+
+/// An empty bus lane is no way past a jam, and nobody goes straight on down
+/// one he is in. The middle block of an avenue has the bus lane, the blocks
+/// before and after it have none.
+#[test]
+fn a_bus_lane_is_no_way_past_a_jam_nor_straight_on() {
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, ..WorldConfig::test_town() });
+    for (x0, x1) in [(-1100.0, -600.0), (-600.0, 0.0), (0.0, 600.0)] {
+        w.add_road(&[Vec2::new(x0, 0.0), Vec2::new(x1, 0.0)], 2, 2);
+    }
+    for x in [-600.0, 0.0] {
+        w.add_road(&[Vec2::new(x, -300.0), Vec2::new(x, 300.0)], 1, 1);
+    }
+    w.economy.treasury = 1_000_000.0;
+    let (_, way) = way_at(&w, Vec2::new(-300.0, 0.0));
+    let ((before, _), (inner, curb), (after, after_curb)) = (eastbound(&w, -900.0), eastbound(&w, -300.0), eastbound(&w, 300.0));
+    // A jam in the inner lane, seven meters a car. A driver who looks for
+    // another way counts each of them for `REPLAN_QUEUE_COST` meters: more
+    // than the curb lane's own meters weigh for him.
+    let n = (w.traffic.net.lanes[inner as usize].length / 7.0) as usize - 2;
+    for k in 0..n {
+        let s = (n - k) as f32 * 7.0;
+        w.traffic.spawn_car(CitizenId::default(), None, vec![inner], s, s + 5.0, 0);
+    }
+    let around = |w: &World| w.traffic.net.route_replan(before, 100.0, after, 400.0, &[], None).expect("a way").0;
+    assert!(around(&w).contains(&curb), "without a bus lane he passes the jam: {:?}", around(&w));
+    w.set_bus_lane(way, true).unwrap();
+    let r = around(&w);
+    assert!(!r.contains(&curb) && r.contains(&inner), "with one he queues with the others: {r:?}");
+    // In the bus lane himself, no jam beside him, and straight on along a
+    // curb lane without one: over into the lane beside, then straight on.
+    for c in w.traffic.cars.keys().collect::<Vec<_>>() {
+        w.traffic.remove_car(c);
+    }
+    let r = w.traffic.net.route_replan(curb, 60.0, after_curb, 400.0, &[], None).expect("a way").0;
+    assert_eq!(r[..2], [curb, inner], "out of the bus lane before the crossing: {r:?}");
 }
 
 /// The lane beside a bus lane goes straight on as well as left, however many
@@ -193,6 +220,75 @@ fn a_bus_lane_is_paid_for_and_outlasts_an_edit_and_a_save() {
     assert!((marked(&back) - marked(&w)).abs() < 0.1, "after a save");
     w.set_bus_lane(way, false).unwrap();
     assert!(marked(&w) == 0.0 && !w.traffic.net.has_bus_lanes);
+}
+
+/// A block bulldozed out of a street takes that block's bus lane and no more:
+/// the street past the gap is a way of its own from then on, with the lane it
+/// had. So it is through undo and redo, a save, and a lane marked or given
+/// back while the cut is still waiting in the project.
+#[test]
+fn a_street_cut_in_two_keeps_its_bus_lane_on_both_parts() {
+    // The avenue in three blocks: 300 m, 300 m and 600 m.
+    let town = || {
+        let mut w = cross();
+        w.add_road(&[Vec2::new(-300.0, -300.0), Vec2::new(-300.0, 300.0)], 1, 1);
+        w
+    };
+    let way = way_at(&town(), Vec2::new(-450.0, 0.0)).1;
+    // Meters of bus lane, both curbs, of the street before and past the gap.
+    let sides = |w: &World| [-450.0, 300.0].map(|x| w.bus_lane_info(way_at(w, Vec2::new(x, 0.0)).0).filter(|i| i.on).map_or(0.0, |i| i.meters));
+    let near = |a: [f32; 2], b: [f32; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 5.0);
+    let cut = |w: &mut World| {
+        let click = Vec2::new(-150.0, 0.0);
+        let (s0, s1) = w.road_piece_span(GestureId(way), w.roads.nearest_street(click).map(|n| n.0), click).expect("a block");
+        assert!((s0 - 300.0).abs() < 2.0 && (s1 - 600.0).abs() < 2.0, "the inner block: {s0}..{s1}");
+        assert_eq!(w.remove_road_piece(GestureId(way), s0, s1), 2);
+    };
+    let built = |w: &mut World| {
+        w.implement();
+        assert_ne!(way_at(w, Vec2::new(300.0, 0.0)).1, way, "past the gap it is a way of its own");
+        assert!(w.roads.nearest_street(Vec2::new(-150.0, 0.0)).is_none_or(|n| w.roads.segment(n.0).way != Some(way) || n.2.distance(Vec2::new(-150.0, 0.0)) > 5.0), "the block is gone");
+        sides(w)
+    };
+
+    let mut w = town();
+    w.set_bus_lane(way, true).unwrap();
+    assert!(near(sides(&w), [2400.0, 2400.0]), "one street: {:?}", sides(&w));
+    let paid = w.economy.treasury;
+    cut(&mut w);
+    let s = built(&mut w);
+    assert!(near(s, [600.0, 1200.0]), "only the block's own 600 m are gone: {s:?}");
+    assert_eq!(w.economy.treasury, paid, "and nothing is paid twice");
+
+    // Undone, the street is whole; redone, it is cut as before.
+    let mut w = town();
+    w.set_bus_lane(way, true).unwrap();
+    cut(&mut w);
+    assert!(w.undo());
+    w.implement();
+    assert!(near(sides(&w), [2400.0, 2400.0]), "undone: {:?}", sides(&w));
+    cut(&mut w);
+    assert!(w.undo() && w.redo());
+    let s = built(&mut w);
+    assert!(near(s, [600.0, 1200.0]), "redone: {s:?}");
+
+    // Marked while the cut is waiting, through a save: both parts have it.
+    let mut w = town();
+    cut(&mut w);
+    let mut w = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    w.set_bus_lane(way, true).unwrap();
+    let s = built(&mut w);
+    assert!(near(s, [600.0, 1200.0]), "marked after the cut: {s:?}");
+
+    // Given back while the cut is undone: redone, neither part has it.
+    let mut w = town();
+    w.set_bus_lane(way, true).unwrap();
+    cut(&mut w);
+    assert!(w.undo());
+    w.set_bus_lane(way, false).unwrap();
+    assert!(w.redo());
+    let s = built(&mut w);
+    assert!(near(s, [0.0, 0.0]) && !w.traffic.net.has_bus_lanes, "given back: {s:?}");
 }
 
 /// (R3) A stop clicked on the wrong side of an avenue goes on the side the
