@@ -2776,7 +2776,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   mid-water for the special ones) and how it stands (piers, towers, main spans, a crest that climbs at
   5%, rail 2%, up to the 17 m that clears every ship); the pick is kept per way (`Bridges::chosen`), a
   way without one (older saves, the game's own works) stands on girders. Heights, the ground's decks,
-  the drawing and the ships' clearance (`low_bridge_on`) all read the same `BridgeSpan`. Refused, with
+  the drawing and the ships' clearance (`low_bridge_on`, and `Fairways`, which steers a hull off the
+  piers and towers and to where the deck clears its mast) all read the same `BridgeSpan`. Refused, with
   the place: an end over water, a tunnel piece that would surface in it (5 m down until ashore), a way
   joining a special bridge mid-water. **Road works are paid for** (`WorksCost`, `road_works_cost`):
   $1 a meter of lane, $0.50 of path, $4 of track, earth moved, viaduct and tunnel floor by the square

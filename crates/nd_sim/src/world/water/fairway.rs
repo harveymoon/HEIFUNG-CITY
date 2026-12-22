@@ -6,11 +6,13 @@
 use super::*;
 use crate::geom::project_on_segment;
 
-/// What a hull needs: the least depth of water and its beam, meters.
+/// What a hull needs: the least depth of water, its beam, and the room over
+/// the water it stands in (its air draft), meters.
 #[derive(Clone, Copy, Debug)]
 pub struct HullNeeds {
     pub depth: f32,
     pub beam: f32,
+    pub air: f32,
 }
 
 /// The swimming area off a beach: from the waterline out to its buoys
@@ -25,6 +27,8 @@ const ENDS: f32 = 60.0;
 /// A way is looked at this often, and a detour leaves it this far ahead.
 const STEP: f32 = 6.0;
 const LEAD: f32 = 60.0;
+/// Room under a bridge's deck is taken every so far along it.
+const DECK_STEP: f32 = 12.0;
 /// The detour's grid: its cells (larger over a long stretch) and how far
 /// around the stretch it looks.
 const CELL: f32 = 8.0;
@@ -48,6 +52,10 @@ pub struct Fairways<'a> {
     swim: Vec<SwimArea>,
     /// Piers and jetties: the line and half the width.
     piers: Vec<([Vec2; 2], f32)>,
+    /// [r42-bridges] The bridges high enough for ships in places: half the
+    /// deck's width, its two banks, and stretches of it (a line and the
+    /// least room under it).
+    decks: Vec<(f32, [Vec2; 2], Vec<([Vec2; 2], f32)>)>,
 }
 
 impl World {
@@ -69,14 +77,21 @@ impl World {
         // [r42-bridges] The piers and towers of the bridges ships pass under
         // (a plain girder bridge's stand too close together to steer
         // between, and its deck is too low for a ship).
+        let mut decks = Vec::new();
         for b in self.bridges.spans.iter().filter(|b| b.kind != crate::bridges::BridgeKind::Girder) {
             let half = b.crossing.hw + 2.0;
-            for (at, thick) in b.layout.piers.iter().map(|s| (*s, 2.5)).chain(b.layout.towers.iter().map(|s| (*s, 5.0))) {
+            for (at, thick) in b.layout.piers.iter().map(|s| (*s, 2.7)).chain(b.layout.towers.iter().map(|s| (*s, b.layout.tower_footing()))) {
                 let (p, d) = b.point(at);
                 piers.push(([p - d.perp() * half, p + d.perp() * half], thick));
             }
+            // And how much room there is under it, bank to bank.
+            let n = (b.len() / DECK_STEP).ceil().max(1.0) as usize;
+            let at = |k: usize| b.len() * k as f32 / n as f32;
+            let room = |s: f32| b.deck(s, &self.roads, &self.road_z, &self.road_inner) - b.depth_at(s) - WATER_LEVEL;
+            let stretches = (0..n).map(|k| ([b.point(at(k)).0, b.point(at(k + 1)).0], room(at(k)).min(room(at(k + 1))))).collect();
+            decks.push((b.crossing.hw, [b.point(0.0).0, b.point(b.len()).0], stretches));
         }
-        Fairways { land: &self.landscape, swim, piers }
+        Fairways { land: &self.landscape, swim, piers, decks }
     }
 }
 
@@ -93,15 +108,26 @@ impl Fairways<'_> {
         self.piers.iter().any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room)
     }
 
+    /// [r42-bridges] Is `p` under a deck too low for something `air` meters
+    /// tall?
+    pub fn low_deck(&self, p: Vec2, air: f32) -> bool {
+        self.decks.iter().any(|(half, banks, stretches)| {
+            // (A quick look first: the bend of a bridge is small.)
+            let reach = half + banks[0].distance(banks[1]) * 0.5;
+            project_on_segment(p, banks[0], banks[1]).1.distance(p) < reach && stretches.iter().any(|([a, b], room)| *room < air && project_on_segment(p, *a, *b).1.distance(p) < *half)
+        })
+    }
+
     pub fn too_shallow(&self, p: Vec2, depth: f32) -> bool {
         p.abs().max_element() < self.land.land_half() && crate::landscape::WATER_LEVEL - self.land.height(p) < depth
     }
 
     /// No water for `hull` at `p`. `ends`: the berths it sails between,
-    /// where piers and shallows are its own business (swimmers never).
+    /// where piers and shallows are its own business (swimmers and low
+    /// decks never).
     pub fn foul(&self, p: Vec2, hull: HullNeeds, ends: &[Vec2]) -> bool {
         let room = hull.beam * 0.5 + CLEAR_OF;
-        self.swimmers(p, room) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
+        self.swimmers(p, room) || self.low_deck(p, hull.air) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
     }
 
     /// What a meter of the way costs `hull` at `p`: 1 in clear water.

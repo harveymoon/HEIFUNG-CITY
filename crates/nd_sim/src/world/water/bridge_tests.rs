@@ -280,24 +280,37 @@ fn a_landmark_bridge_is_joined_on_its_banks_only() {
     }
 }
 
-/// A ship steers around a tower that stands on its line, and its way under
-/// the main span has room for its mast.
+/// A ship steers around a tower that stands on its line, and away from the
+/// low end of the deck by the bank, to where its mast has room.
 #[test]
-fn ships_go_around_the_towers() {
+fn ships_go_around_the_towers_and_under_the_high_part() {
+    use crate::ports::ShipKind;
     let (mut w, a, b) = strait(420.0, 900.0);
     w.economy.treasury = 1e7;
     let mut req = draw(a, b, RoadKind::Street);
     req.bridge = Some(BridgeKind::Suspension);
     let id = build(&mut w, &req);
     let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
-    let (tower, along) = span.point(span.layout.towers[0]);
-    let hull = crate::ports::ShipKind::Freighter.hull();
-    let route = [tower - along.perp() * 160.0, tower + along.perp() * 160.0];
     let fairways = w.fairways();
-    assert!(fairways.at_pier(tower, 0.0), "the tower stands in the fairway");
-    let kept = fairways.keep(&route, hull);
-    let len = crate::geom::path_length(&kept);
-    let hits = (0..=200).map(|k| crate::geom::point_along(&kept, len * k as f32 / 200.0).0).filter(|p| fairways.at_pier(*p, hull.beam * 0.5)).count();
-    assert_eq!(hits, 0, "the freighter keeps off the tower: {kept:?}");
-    assert!(w.low_bridge_on(&kept, crate::ports::ShipKind::Freighter.air_draft()).is_none(), "and passes under the deck");
+    let across = |s: f32| {
+        let (p, along) = span.point(s);
+        [p - along.perp() * 160.0, p + along.perp() * 160.0]
+    };
+    let walk = |way: &[Vec2]| -> Vec<Vec2> {
+        let len = crate::geom::path_length(way);
+        (0..=400).map(|k| crate::geom::point_along(way, len * k as f32 / 400.0).0).collect()
+    };
+    // Through a tower.
+    let ship = ShipKind::Freighter;
+    let tower = span.layout.towers[0];
+    assert!(fairways.at_pier(span.point(tower).0, 0.0), "the tower stands in the fairway");
+    let kept = fairways.keep(&across(tower), ship.hull());
+    assert!(walk(&kept).iter().all(|p| !fairways.at_pier(*p, ship.hull().beam * 0.5)), "the freighter keeps off the tower: {kept:?}");
+    assert!(w.low_bridge_on(&kept, ship.air_draft()).is_none(), "and passes under the deck: {:?}", w.low_bridge_on(&kept, ship.air_draft()));
+    // Close by the bank, where the deck comes down to it.
+    let ferry = ShipKind::Ferry;
+    let low = (1..40).map(|k| span.len() * k as f32 / 40.0).find(|s| w.landscape.is_water(span.point(*s).0) && w.low_bridge_on(&across(*s), ferry.air_draft()).is_some());
+    let low = low.expect("the deck is low by the bank");
+    let kept = fairways.keep(&across(low), ferry.hull());
+    assert!(w.low_bridge_on(&kept, ferry.air_draft()).is_none(), "the ferry goes where its mast has room: {kept:?}");
 }

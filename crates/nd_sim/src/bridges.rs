@@ -196,9 +196,16 @@ pub struct Layout {
     pub height: f32,
     /// How deep the deck hangs under the road at mid-water, meters.
     pub depth: f32,
+    /// Width of a tower's legs where they pass the deck, meters.
+    pub leg: f32,
 }
 
 impl Layout {
+    /// Half a tower's footing along the bridge, meters.
+    pub fn tower_footing(&self) -> f32 {
+        self.leg * 1.4 + 1.4
+    }
+
     /// The widest clear way for ships: between two piers or towers, or a
     /// pier and the bank.
     pub fn widest(&self, len: f32) -> f32 {
@@ -293,12 +300,14 @@ impl Crossing {
                 out.towers = vec![len * 0.5];
                 out.mains = vec![(0.0, len)];
                 out.height = (len * 0.21).max(8.0);
+                out.leg = (out.height / 26.0).clamp(0.7, 3.4);
             }
             BridgeKind::CableStayedTwin => {
                 let side = len * 0.24;
                 out.towers = vec![side, len - side];
                 out.mains = vec![(side, len - side)];
                 out.height = ((len - side * 2.0) * 0.23).max(8.0);
+                out.leg = (out.height / 26.0).clamp(0.7, 3.4);
                 // A pier halfway along each side span holds the main span's pull.
                 if side > 90.0 {
                     out.piers = vec![side * 0.5, len - side * 0.5];
@@ -309,6 +318,7 @@ impl Crossing {
                 out.towers = vec![side, len - side];
                 out.mains = vec![(side, len - side)];
                 out.height = ((len - side * 2.0) * 0.11 + 5.0).max(8.0);
+                out.leg = (out.height / 17.0).clamp(0.8, 4.2);
             }
         }
         out.piers.retain(|s| *s > END_CLEAR && *s < len - END_CLEAR);

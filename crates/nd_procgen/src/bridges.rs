@@ -711,7 +711,7 @@ impl Drawer<'_> {
         let road = (self.road)(s);
         let base = WATER_LEVEL + 1.0;
         let foot_side = hw + (road - base) * 0.05;
-        self.footing(s, w * 1.4 + 1.4, foot_side + w);
+        self.footing(s, self.b.layout.tower_footing(), foot_side + w);
         let (p, d) = self.b.point(s);
         let across = Vec2::new(-d.y, d.x);
         let leg = |v: f32, y: f32, k: f32| MeshData::rect(p + across * v, w * 0.62 * k, w * 0.5 * k, yaw, y);
@@ -774,7 +774,7 @@ impl Drawer<'_> {
     /// A tower or two with their stays fanning down to the deck's edges.
     fn stays(&mut self) {
         let (hw, h, len) = (self.hw() + FRAME_OUT, self.b.layout.height, self.len());
-        let w = (h / 26.0).clamp(0.7, 3.4);
+        let w = self.b.layout.leg;
         let top = (hw * 0.28).max(w * 0.55);
         let towers = self.b.layout.towers.clone();
         let concrete = self.look.concrete;
@@ -829,7 +829,7 @@ impl Drawer<'_> {
     /// hangers from the cables to the deck.
     fn suspension(&mut self) {
         let (hw, h, len) = (self.hw() + FRAME_OUT, self.b.layout.height, self.len());
-        let w = (h / 17.0).clamp(0.8, 4.2);
+        let w = self.b.layout.leg;
         let side = hw + w * 0.5;
         let towers = self.b.layout.towers.clone();
         let [t0, t1] = towers[..] else { return };
