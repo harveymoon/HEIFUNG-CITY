@@ -50,6 +50,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("estate.rs EstateMarket.backlots", Remapped, "remap_lot_keys, only while still touching its holder"),
     ("estate.rs EstateMarket.reserved", Cleared, "cleared by the rebuild (campus plots renewed)"),
     ("estate.rs EstateMarket.rezoned", Moves, "re-cut with the zoning (plan/parcels.rs, plan/keep.rs)"),
+    ("estate.rs EstateMarket.tower_waits", Remapped, "remap_lot_keys; pruned daily to empty plots (`World::forget_tower_waits`)"),
     ("estate.rs Plot.extra_lots", Moves, "rebuild: the extras follow their building"),
     ("estate.rs Plot.pending_lots", Cleared, "plots still waiting are let go by the rebuild"),
     ("events.rs SimEvent::BuildingRemoved.1", Transient, "an event: drained and read the same frame"),
