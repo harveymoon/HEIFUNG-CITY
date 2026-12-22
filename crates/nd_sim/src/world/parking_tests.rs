@@ -1224,6 +1224,8 @@ fn into_pound(w: &mut World, vid: VehicleId) {
 #[test]
 fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
     let mut w = town();
+    // (On the second day: a day is taken off the clock below.)
+    w.clock.tick += 1440;
     let yard = tow_yard(&mut w);
     let (id, vid) = parked_far(&mut w);
     w.vehicles.cars[vid].model.body = crate::vehicle::BodyType::Coupe;
