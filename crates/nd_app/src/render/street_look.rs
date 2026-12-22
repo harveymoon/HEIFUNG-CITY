@@ -574,15 +574,19 @@ pub(super) fn fog_short_of_edge((start, end): (f32, f32), edge: f32) -> (f32, f3
     }
 }
 
+/// [r43-light] Heat vision's own reach, meters.
+const HEAT_REACH: (f32, f32) = (200.0, nd_sim::landscape::SIGHT);
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_fog_reach(sim: Res<Sim>, look: Res<sky::SkyLook>, mode: Res<CameraMode>, lighting: Res<Lighting>, clouds: Res<super::clouds::CloudSky>, cams: Query<(&OrbitCamera, &GlobalTransform)>, mut fogs: Query<&mut DistanceFog, With<OrbitCamera>>) {
     let _t = crate::frame_stats::span("sync_fog_reach");
     if lighting.heat {
-        // [r22-sky] Heat vision keeps the reach; the mist and the cloud
-        // shadows go (`CloudSky` has them off under heat).
+        // [r22-sky] The mist and the cloud shadows go in heat vision
+        // (`CloudSky` has them off under heat). [r43-light] Its black falloff
+        // is the instrument's, not the weather's: with a clear day's reach
+        // the far water, lit by the sky, read as hot.
         for mut fog in &mut fogs {
-            let (start, end) = super::clouds::fog_range(&fog.falloff).unwrap_or((500.0, nd_sim::landscape::SIGHT));
-            super::clouds::apply_fog(&mut fog, start, end, &clouds);
+            super::clouds::apply_fog(&mut fog, HEAT_REACH.0, HEAT_REACH.1, &clouds);
         }
         return;
     }
