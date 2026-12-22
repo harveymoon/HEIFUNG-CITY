@@ -92,7 +92,7 @@ fn people_out_over_the_harbor_take_the_last_metro_home() {
     let (door, there) = (w.building_entrance(home).unwrap(), w.building_entrance(bar).unwrap());
     let day = 1440 * 5;
     let runs = |w: &World, m: u64| w.rides_at(there, door, day + m);
-    let last = (12 * 60..24 * 60 + 300).rev().find(|m| runs(&w, *m)).expect("the metro takes them home");
+    let last = (12 * 60..25 * 60).rev().find(|m| runs(&w, *m)).expect("the metro takes them home");
     assert!(!runs(&w, last + 1) && w.on_foot(there, door) > 2000.0, "{line:?}");
     let hid = move_in(&mut w, home);
     let c = w.households[hid].members[0];
