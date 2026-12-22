@@ -32,8 +32,23 @@ pub const MAX_SHOPFRONTS: usize = 4;
 /// Shops in a supertall's mall base: four, two more for each extra plot of
 /// its podium, at most this many.
 pub const MAX_MALL_SHOPS: usize = 10;
-/// Share of a plot a building covers, for its floor area.
-pub const BUILT_COVER: f32 = 0.55;
+/// [r42-density] Shops on the ground floor of a podium tower at most, and
+/// the big floors over them (a gym, a food hall, a supermarket).
+pub const MAX_PODIUM_SHOPS: usize = 8;
+pub const PODIUM_BIG_SHOPS: usize = 2;
+/// [r42-density] How far people walk for bread, m (straight line: about
+/// four minutes on foot), and how many must live within it for a block of
+/// apartments there to open a shop of its own when none is.
+pub const SHOP_REACH: f32 = 300.0;
+pub const SHOP_REACH_PEOPLE: usize = 120;
+/// [r42-density] People living within this of a shopfront, m, are its
+/// street, and this many of them keep a shop (Hong Kong's old districts
+/// have one for every 80 to 100): with more, another opens under the homes.
+pub const STREET_REACH: f32 = 150.0;
+pub const PEOPLE_A_SHOP: usize = 90;
+/// [r42-density] Shops let that way in a day, at most, over the owners' own
+/// allowance.
+pub const STREET_LETS_PER_DAY: usize = 8;
 /// A shop as its building's own business keeps upper floors only up to
 /// this many jobs; the floors above are let as offices.
 pub const RETAIL_MAX_JOBS: u16 = 24;
@@ -131,7 +146,7 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     // on its ground floor beside its own ticket office: real businesses
     // that sell to the passengers waiting for the boat.
     if b.port.is_some_and(|k| k.is_ferry()) && b.operating() && !b.is_tenant() {
-        return FERRY_UNITS.iter().map(|&(area, jobs)| Unit { lo: 0, hi: 0, share: 0.0, area, shopfront: true, jobs, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None }).collect();
+        return FERRY_UNITS.iter().map(|&(area, jobs)| Unit { lo: 0, hi: 0, share: 0.0, area, shopfront: true, jobs, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 }).collect();
     }
     if !b.operating() || b.is_special() || b.is_parking() || b.plot.form.is_some_and(|f| f.owner_occupied()) {
         return Vec::new();
@@ -150,6 +165,9 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     }
     let tower = b.plot.tower.is_some();
     let floors = b.floors.max(1);
+    if b.plot.form == Some(crate::estate::Form::PodiumTower) {
+        return podium_layout(b.land_use, floors, frontage, plate);
+    }
     let ok = match b.land_use {
         LandUse::Residential => tower || (floors >= 3 && frontage > 0.0),
         LandUse::Commercial => tower || floors >= 2,
@@ -167,7 +185,7 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     let mut v = Vec::new();
     let share = 1.0 / shops as f32;
     for _ in 0..shops {
-        v.push(Unit { lo: 0, hi: base_top, share, area: plate * share * (base_top + 1) as f32, shopfront: true, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None });
+        v.push(Unit { lo: 0, hi: base_top, share, area: plate * share * (base_top + 1) as f32, shopfront: true, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 });
     }
     if b.land_use == LandUse::Commercial {
         // Upper floors in ranges: a floor each in a low block, up to eight
@@ -179,9 +197,39 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
             let mut lo = first;
             while lo < floors {
                 let hi = (lo + band - 1).min(floors - 1);
-                v.push(Unit { lo, hi, share: 1.0, area: plate * (hi - lo + 1) as f32, shopfront: false, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None });
+                v.push(Unit { lo, hi, share: 1.0, area: plate * (hi - lo + 1) as f32, shopfront: false, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 });
                 lo = hi + 1;
             }
+        }
+    }
+    v
+}
+
+/// [r42-density] The units of a podium tower whose podium floor is `plate`
+/// m2: a row of shops along the street, big shops over them, and offices
+/// in the rest of the podium and up the tower where it is an office tower
+/// (under apartments the rest of the podium is the lobby, the garage and the
+/// residents' own).
+fn podium_layout(lu: LandUse, floors: u8, frontage: f32, plate: f32) -> Vec<Unit> {
+    let unit = |lo: u8, hi: u8, share: f32, area: f32, shopfront: bool| Unit { lo, hi, share, area, shopfront, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 };
+    let pod = crate::podium::podium_floors(floors);
+    let shaft = plate * crate::podium::TOWER_COVER / crate::podium::PODIUM_COVER;
+    let shops = ((frontage / SHOPFRONT_WIDTH * 1.5).round() as usize).clamp(3, MAX_PODIUM_SHOPS);
+    // A tenth of the ground floor is the lobbies'.
+    let share = 0.9 / shops as f32;
+    let mut v: Vec<Unit> = (0..shops).map(|_| unit(0, 0, share, plate * share, true)).collect();
+    let big = 1.0 / PODIUM_BIG_SHOPS as f32;
+    v.extend((0..PODIUM_BIG_SHOPS).map(|_| unit(1, 1, big, plate * big, true)));
+    if lu == LandUse::Commercial {
+        if pod > 2 {
+            v.push(unit(2, pod - 1, 1.0, plate * (pod - 2) as f32, false));
+        }
+        let band = floors.saturating_sub(pod).div_ceil(8).max(3);
+        let mut lo = pod;
+        while lo < floors {
+            let hi = (lo + band - 1).min(floors - 1);
+            v.push(unit(lo, hi, 1.0, shaft * (hi - lo + 1) as f32, false));
+            lo = hi + 1;
         }
     }
     v
@@ -282,7 +330,7 @@ impl World {
         match b.unit_of {
             Some(h) => self.buildings.get(h).map_or(0.0, |h| h.units.iter().filter(|u| u.occupant == Occupant::Tenant(bid)).map(|u| u.area).sum()),
             None if !b.units.is_empty() => b.units.iter().filter(|u| u.occupant == Occupant::Main).map(|u| u.area).sum(),
-            None => self.lots.get(b.lot).map_or(0.0, |l| l.area() * (1 + b.plot.extra_lots.len()) as f32) * BUILT_COVER * b.floors.max(1) as f32,
+            None => b.floor_area(),
         }
     }
 
@@ -290,13 +338,14 @@ impl World {
     /// yet (`unit_layout`). `migrate`: a building from a save before units,
     /// whose business keeps units for all its staff.
     pub(super) fn plan_units(&mut self, bid: BuildingId, migrate: bool) {
+        self.measure_ground(bid);
         let Some(b) = self.buildings.get(bid) else { return };
         if !b.units.is_empty() || b.is_tenant() {
             return;
         }
         let Some(lot) = self.footprint(bid) else { return };
         let frontage = if lot.landlocked { 0.0 } else { lot.front_edge[0].distance(lot.front_edge[1]) };
-        let plate = lot.area() * BUILT_COVER;
+        let plate = b.storey_m2(0);
         let mut units = unit_layout(b, frontage, plate);
         if units.is_empty() {
             return;
@@ -313,9 +362,20 @@ impl World {
         };
         let staff = if migrate { b.workers.len() as u16 } else { 0 };
         let b = &mut self.buildings[bid];
+        // [r42-density] A save from before units is from before posts went
+        // by floor area too: its floors keep the posts they had.
+        if migrate && b.jobs > 0 {
+            let m2 = units.iter().map(|u| u.area).sum::<f32>() / b.jobs as f32 * 0.98;
+            for u in units.iter_mut() {
+                u.post_m2 = m2;
+            }
+        }
         b.units = units;
         b.recompute_capacity();
         assign_main(b, keep_shops, staff);
+        for u in b.units.iter_mut().filter(|u| u.vacant()) {
+            u.post_m2 = 0.0;
+        }
         b.recompute_capacity();
         // Staff beyond the business's units (none on a migration).
         self.trim_staff(bid, "let part of its floors");
@@ -391,7 +451,7 @@ impl World {
         }
         if let Some(h) = self.buildings.get_mut(host) {
             for u in h.units.iter_mut().filter(|u| u.occupant == Occupant::Tenant(tid)) {
-                u.occupant = Occupant::Vacant;
+                (u.occupant, u.post_m2) = (Occupant::Vacant, 0.0);
                 u.vacant_since = tick;
             }
         }
@@ -412,7 +472,7 @@ impl World {
         let name = h.name.clone();
         let from = self.lots.get(h.lot).map_or(Vec2::ZERO, |l| l.center);
         for t in tenants {
-            let area = self.business_area(t) / self.buildings[t].floors.max(1) as f32 / BUILT_COVER;
+            let area = self.business_area(t) / self.buildings[t].floors.max(1) as f32 / crate::posts::BUILT_COVER;
             self.pack_business_at(t, why, from, area, LandUse::Commercial);
             self.retire_tenant(t, Some(format!("{name} is coming down; the shop downstairs had to go.")));
         }
@@ -445,7 +505,7 @@ impl World {
         }
         if let Some(h) = self.buildings.get_mut(host) {
             for u in h.units.iter_mut().filter(|u| u.occupant == Occupant::Tenant(tid)) {
-                u.occupant = Occupant::Vacant;
+                (u.occupant, u.post_m2) = (Occupant::Vacant, 0.0);
                 u.vacant_since = tick;
             }
         }
@@ -534,16 +594,14 @@ impl World {
             self.vacate_tenant(t, None);
         }
         self.sync_tenants();
+        self.let_to_the_street();
         self.let_units();
         self.grow_into_units();
     }
 
-    /// [tenants] What an empty shopfront in `host` would open as: one of
-    /// the shop kinds the market would open now (`kinds_viable`), cafés and
-    /// bookshops on dear streets too; picked by hash. `None`: nothing would
-    /// pay its way here.
-    pub(in crate::world) fn shop_for_unit(&self, host: BuildingId, jobs: u16, salt: u64, role: UnitRole) -> Option<BusinessKind> {
-        let h = self.buildings.get(host)?;
+    /// [tenants] The kinds of shop an empty shopfront in `host` could be.
+    fn shopfront_menu(&self, host: BuildingId, jobs: u16, role: UnitRole) -> &'static [BusinessKind] {
+        let Some(h) = self.buildings.get(host) else { return &[] };
         let dear = self.lots.get(h.lot).is_some_and(|l| self.land_value.at(l.center) >= super::campus::DOWNTOWN_VALUE);
         let mall = h.plot.form.is_some_and(|f| f.is_mall());
         // [malls] Anchors are big stores, the food court cafés and bakeries;
@@ -554,7 +612,7 @@ impl World {
         // courts, arcades and gyms.
         use BusinessKind as K;
         let ferry = h.port.is_some_and(|k| k.is_ferry());
-        let menu: &[BusinessKind] = if ferry && jobs >= 3 {
+        if ferry && jobs >= 3 {
             // [r25-viewdeck] A terminal's cafe; its kiosk.
             &[K::Cafe, K::Bakery, K::BubbleTea]
         } else if ferry {
@@ -578,7 +636,17 @@ impl World {
             &[K::Grocery, K::Bakery, K::GadgetShop, K::Diner, K::NoodleBar, K::PizzaPlace, K::BubbleTea]
         } else {
             &[K::Grocery, K::Bakery, K::GadgetShop]
-        };
+        }
+    }
+
+    /// [tenants] What an empty shopfront in `host` would open as: one of
+    /// the shop kinds the market would open now (`kinds_viable`), cafés and
+    /// bookshops on expensive streets too; picked by hash. `None`: nothing would
+    /// pay its way here.
+    pub(in crate::world) fn shop_for_unit(&self, host: BuildingId, jobs: u16, salt: u64, role: UnitRole) -> Option<BusinessKind> {
+        let h = self.buildings.get(host)?;
+        use BusinessKind as K;
+        let menu = self.shopfront_menu(host, jobs, role);
         let mut viable = self.kinds_viable_as(menu, Some(jobs), true);
         // [r12-hunger] Where people are hungry, the kinds on the menu that
         // feed them.
@@ -612,7 +680,7 @@ impl World {
         let day = self.clock.day();
         let demand = self.economy.demand_for(LandUse::Commercial).clamp(0.0, 1.0);
         let short_of_jobs = self.economy.job_gap();
-        let hosts: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.vacant_units() > 0 && b.operating() && !b.is_derelict()).map(|(id, _)| id).collect();
+        let hosts = self.hosts_to_let();
         let mut today = [0usize; LetClass::ALL.len()];
         for host in hosts {
             if LetClass::ALL.iter().all(|c| today[*c as usize] >= c.allowance()) {
@@ -666,6 +734,100 @@ impl World {
         }
     }
 
+    /// [tenants] Open buildings with a unit to let.
+    fn hosts_to_let(&self) -> Vec<BuildingId> {
+        self.buildings.iter().filter(|(_, b)| b.vacant_units() > 0 && b.operating() && !b.is_derelict()).map(|(id, _)| id).collect()
+    }
+
+    /// [r42-density] Shops under homes follow the people who live around them:
+    /// a block of apartments with an empty shopfront lets it where more than
+    /// [`PEOPLE_A_SHOP`] live within [`STREET_REACH`] for every shop open
+    /// there, or in the block itself for every shop open in it (six hundred
+    /// people over a podium keep its shops, however many the office street
+    /// around it has), the shortest first, [`STREET_LETS_PER_DAY`] a day. The
+    /// first of all is a grocer where [`SHOP_REACH_PEOPLE`] have no food
+    /// shop within [`SHOP_REACH`] (Hong Kong's Mid-Levels grew to 4,000
+    /// people with not one shop); else a kind that pays its way in town, the
+    /// one the street has fewest of. What stands on shelves or goes up
+    /// across town does not matter here: that is the market's own letting
+    /// (`let_units`), which left shopfronts empty for days in streets of a
+    /// thousand people because a dozen grocers were being built elsewhere.
+    pub(super) fn let_to_the_street(&mut self) {
+        let hosts = self.hosts_to_let();
+        let sells_food = |k: BusinessKind| k.recipe().outputs.iter().any(|(r, _)| matches!(r, crate::market::Resource::Groceries | crate::market::Resource::BakedGoods));
+        let spot = |b: &Building| self.lots.get(b.lot).map(|l| l.center);
+        let mut shops: Vec<(Vec2, BusinessKind)> = Vec::new();
+        let mut homes: Vec<(Vec2, usize)> = Vec::new();
+        for b in self.buildings.values().filter(|b| b.operating()) {
+            let Some(p) = spot(b) else { continue };
+            if let Some(z) = b.business().filter(|z| !z.closed && fits_shopfront(z.kind)) {
+                shops.push((p, z.kind));
+            }
+            if !b.residents.is_empty() {
+                homes.push((p, b.residents.len()));
+            }
+        }
+        let people = |p: Vec2, r: f32| homes.iter().filter(|h| h.0.distance(p) <= r).map(|h| h.1).sum::<usize>();
+        // Each host: where it is, its empty shopfront, the people in it and
+        // around it.
+        let streets: Vec<(BuildingId, usize, Vec2, [usize; 3])> = hosts
+            .iter()
+            .filter_map(|h| {
+                let b = self.buildings.get(*h).filter(|b| b.land_use == LandUse::Residential && b.homes > 0 && LetClass::of(b) == LetClass::Street)?;
+                let i = b.units.iter().position(|u| u.vacant() && u.shopfront)?;
+                let p = spot(b)?;
+                Some((*h, i, p, [b.residents.len(), people(p, STREET_REACH), people(p, SHOP_REACH)]))
+            })
+            .collect();
+        let mut let_to: Vec<(BuildingId, usize, BusinessKind, usize)> = Vec::new();
+        let mut passed: Vec<BuildingId> = Vec::new();
+        while let_to.len() < STREET_LETS_PER_DAY {
+            let best = streets
+                .iter()
+                .filter(|s| !passed.contains(&s.0))
+                .filter_map(|&(h, i, p, [own, near, reach])| {
+                    let no_food = reach >= SHOP_REACH_PEOPLE && !shops.iter().any(|(q, k)| sells_food(*k) && q.distance(p) <= SHOP_REACH);
+                    let open = |r: f32| shops.iter().filter(|(q, _)| q.distance(p) <= r).count();
+                    // (A tenant stands where its host does.)
+                    let short = |people: usize, r: f32| people as i64 - ((open(r) + 1) * PEOPLE_A_SHOP) as i64;
+                    let short = short(near, STREET_REACH).max(short(own, 1.0));
+                    (no_food || short >= 0).then_some((no_food, short, h, i, p, reach))
+                })
+                .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.cmp(&a.2)));
+            let Some((no_food, _, h, i, p, reach)) = best else { break };
+            passed.push(h);
+            let kind = if no_food {
+                BusinessKind::Grocery
+            } else {
+                let near = |k: BusinessKind| shops.iter().filter(|(q, s)| *s == k && q.distance(p) <= STREET_REACH).count();
+                let jobs = self.buildings[h].units[i].jobs;
+                let menu = self.shopfront_menu(h, jobs, UnitRole::Shop);
+                let best = menu.iter().filter_map(|k| self.pays_its_way(*k).map(|c| (near(*k), c, *k))).min_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+                let Some((_, _, k)) = best else { continue };
+                k
+            };
+            shops.push((p, kind));
+            let_to.push((h, i, kind, if no_food { reach } else { 0 }));
+        }
+        for (host, i, kind, alone) in let_to {
+            let mut z = Business::new(kind, self.buildings[host].units[i].jobs);
+            let name = &self.buildings[host].name;
+            z.origin = Some(if alone > 0 { format!("Opened under {name}: {alone} people live around here and there was no food shop in walking reach.") } else { format!("Opened under {name}, for the people who live on this street.") });
+            if self.open_tenant(host, i, z, None).is_some() {
+                self.economy.market.tenants_let_total += 1;
+            }
+        }
+    }
+
+    /// [r42-density] Takings over costs of a kind of shop, where its places
+    /// in town earn enough for another ([`super::develop::COVER_TO_EXPAND`]).
+    fn pays_its_way(&self, kind: BusinessKind) -> Option<f32> {
+        if kind.is_eat_or_go_out() && self.economy.population < crate::leisure::MIN_TOWN {
+            return None;
+        }
+        self.economy.cover_of(kind).filter(|c| *c >= super::develop::COVER_TO_EXPAND)
+    }
+
     /// [tenants] A business that has outgrown its units (fully staffed,
     /// its trade paying its way, cash for the fit-out) takes the next empty
     /// unit of its kind in its building: a shop a shopfront, the rest a
@@ -687,6 +849,10 @@ impl World {
                 let b = &self.buildings[bid];
                 let Some(z) = b.business() else { continue };
                 if z.closed || z.days_open < 3 || b.jobs == 0 || b.workers.len() < b.jobs as usize || self.economy.cover_of(z.kind).is_none_or(|c| c < super::develop::COVER_TO_EXPAND) {
+                    continue;
+                }
+                // [r42-density] It fills the floor it has first.
+                if self.posts_room(bid) > 0 {
                     continue;
                 }
                 let shop = fits_shopfront(z.kind);
@@ -721,7 +887,7 @@ impl World {
         let tick = self.clock.tick;
         if let Some(b) = self.buildings.get_mut(bid) {
             for u in b.units.iter_mut().filter(|u| u.occupant == Occupant::Main) {
-                u.occupant = Occupant::Vacant;
+                (u.occupant, u.post_m2) = (Occupant::Vacant, 0.0);
                 u.vacant_since = tick;
             }
             b.recompute_capacity();

@@ -113,6 +113,14 @@ fn a_busy_works_grows_a_floor_while_it_trades() {
         z.money = 50_000.0;
         z.books = vec![DayBook { revenue: 900.0, spend: 400.0 }; 3];
     }
+    // [r42-density] Not while its own floors would take more staff.
+    assert_eq!(w.extension_room(id), None, "it fills its floors first");
+    {
+        let b = &mut w.buildings[id];
+        b.post_m2 = 30.0;
+        b.recompute_capacity();
+        b.workers = (0..b.jobs).map(|_| CitizenId::default()).collect();
+    }
     let jobs_before = w.buildings[id].jobs;
     assert_eq!(w.extension_room(id), Some(1), "full, paying and with room: it grows");
     assert!(w.start_extension(id));

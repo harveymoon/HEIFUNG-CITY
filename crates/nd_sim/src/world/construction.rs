@@ -594,6 +594,8 @@ impl World {
         let park_lead = b.land_use == LandUse::Park && !site.follows_park;
         let park_lot = b.lot;
         let crew = std::mem::take(&mut b.workers);
+        self.measure_ground(bid);
+        let b = &mut self.buildings[bid];
         b.recompute_capacity();
         if !car_access {
             b.parking_capacity = 0;
@@ -1069,6 +1071,8 @@ impl World {
         // (outside the Walled Quarter and the Shantytown).
         b.split = 0;
         b.rooftop = 0;
+        // [r42-density] What opens here fills its own floors from scratch.
+        b.post_m2 = 0.0;
         b.tier = tier;
         b.floors = floors.max(1);
         b.condition = 1.0;

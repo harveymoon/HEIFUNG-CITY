@@ -53,6 +53,8 @@ impl World {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         let land = land_worth(self.plot_area(bid), b.land_value);
         let (homes, jobs) = b.planned_capacity();
+        // [r42-density] The building's size, not how full its floors are.
+        let jobs = if b.operating() { jobs.min(b.posts_as_opened().saturating_add(b.back_jobs)) } else { jobs };
         let structure = (homes as f64 + jobs as f64) * unit_worth(b.tier) * (0.4 + 0.6 * b.condition as f64);
         let goodwill = b.business().map_or(0.0, |z| {
             let n = z.books.len().max(1) as f64;
@@ -89,7 +91,7 @@ impl World {
     }
 
     /// The area of every plot under `bid`, m².
-    fn plot_area(&self, bid: BuildingId) -> f32 {
+    pub(in crate::world) fn plot_area(&self, bid: BuildingId) -> f32 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum()
     }

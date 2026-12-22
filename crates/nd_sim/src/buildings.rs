@@ -769,6 +769,16 @@ pub struct Building {
     /// works for the cooldown and the count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension: Option<Extension>,
+    /// [r42-density] The ground it stands on, m2, all its plots together
+    /// (`World::measure_ground`); 0 until measured. Its floor area
+    /// ([`Building::floor_area`]) and so its posts follow from it.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub ground: f32,
+    /// [r42-density] The floor area its own business runs a post on, m2
+    /// (`crate::posts`); 0: as it opened. A let building's units have
+    /// their own.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub post_m2: f32,
 }
 
 /// [r18-jobs] An extension of a business's building, built while it trades
@@ -823,6 +833,10 @@ pub struct Unit {
     /// business in it (kept by `World::sync_tenants`); `None` when empty.
     #[serde(default)]
     pub sign: Option<crate::market::BusinessKind>,
+    /// [r42-density] The floor area whoever has it runs a post on, m2
+    /// (`crate::posts`); 0: as it opened (every empty unit).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub post_m2: f32,
 }
 
 /// [malls] A mall unit's part: an ordinary shop, a big anchor store at an
@@ -859,9 +873,10 @@ fn one() -> f32 {
     1.0
 }
 
-/// [tenants] A shopfront's staff against an office floor of the same area:
-/// a shop floor is busier (tills, stockroom, the door).
-pub const SHOPFRONT_STAFFING: f32 = 1.5;
+/// For `skip_serializing_if` on a measure nobody has taken.
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
 
 /// [r25-dense] Homes a floor of `tier` holds at `split` (0, 1, 2): Low 3,
 /// 4, 6; Mid 2, 3, 4; High 1 (never split).
@@ -883,6 +898,9 @@ pub fn split_homes(tier: Tier, split: u8) -> u16 {
 /// (`Tier::HIGH_FROM`). Cheap homes still go up on such land when the town
 /// is short of them, as plain walk-ups.
 pub const SLUM_MAX_LAND_VALUE: f32 = 0.5;
+
+/// [r42-density] Most spaces a building's own garage has.
+pub const PARKING_MAX: u16 = 400;
 
 impl Building {
     /// The business operating here, if any.
@@ -979,6 +997,8 @@ impl Building {
             plot: Default::default(),
             units: Vec::new(),
             unit_of: None,
+            ground: 0.0,
+            post_m2: 0.0,
         };
         b.recompute_capacity();
         b.update_rent(land_value);
@@ -1094,21 +1114,17 @@ impl Building {
             return;
         }
         let f = self.floors as u16;
-        let (homes, jobs) = match self.land_use {
-            LandUse::Residential => {
-                (f * self.homes_per_floor(), 0)
-            }
-            LandUse::Commercial => (0, f * if self.tier == Tier::High { 4 } else { 3 }),
-            LandUse::Industrial => (0, f * 8),
-            LandUse::Entertainment => (0, f * 2 + 2),
-            // [pt-growth] Civic halls are two to five storeys at any tier
-            // (what their styles draw); a grand one holds more staff a floor.
-            LandUse::Civic => (0, f * match self.tier {
-                Tier::Low => 4,
-                Tier::Mid => 5,
-                Tier::High => 8,
-            }),
-            LandUse::Park => (0, 1 + self.rangers),
+        // [r42-density] Homes go by the floor, posts by the floor area
+        // (`crate::posts`): as the place opened, or what its business has
+        // filled its floors to since (`World::open_posts`).
+        let area = self.floor_area();
+        let homes = if self.land_use == LandUse::Residential { f * self.homes_per_floor() } else { 0 };
+        let jobs = match self.land_use {
+            LandUse::Residential => 0,
+            LandUse::Park => 1 + self.rangers,
+            _ if self.post_m2 > 0.0 => crate::posts::posts_at(area, self.post_m2).max(1),
+            LandUse::Commercial if self.plot.tower.is_some() => crate::posts::posts_at(area, crate::posts::OPENING_TOWER),
+            lu => crate::posts::opening_posts(lu, area, self.floors, self.plots()),
         };
         // [land] A one-storey row of cheap homes (shacks, a trailer park,
         // huts) houses as many as the two-storey walk-up it replaces; a
@@ -1125,23 +1141,17 @@ impl Building {
                 let podium = self.plot.extra_lots.len() as f32;
                 match self.land_use {
                     LandUse::Residential => ((eff * 2.0 + podium * 6.0).min(900.0) as u16, 0),
-                    LandUse::Commercial => (0, (eff * 6.0 + podium * 12.0).min(1500.0) as u16),
                     _ => (homes, jobs),
                 }
             }
+            // [r42-density] A podium tower: its shaft's floor area in apartments.
+            Some(crate::estate::Form::PodiumTower) => (self.podium_homes(), jobs),
             // [megablocks] An arcology's homes are its towers' (its plan);
             // its jobs are all in its units (tenants), none its own.
             Some(crate::estate::Form::MegaBlock) if self.plot.megablock.is_some() => (self.plot.megablock.map_or(0, |m| m.homes), 0),
-            // [malls] A mall's shop floors are busier than an office floor:
-            // twice a shop building's staff a floor.
-            Some(crate::estate::Form::Mall | crate::estate::Form::MegaMall) => {
-                let k = 1 + self.plot.extra_lots.len() as u16;
-                (0, jobs * k * 2)
-            }
             _ => {
                 let homes = if self.land_use == LandUse::Residential && self.tier == Tier::Low && self.floors == 1 { 6 } else { homes };
-                let k = 1 + self.plot.extra_lots.len() as u16;
-                (homes * k, jobs * k)
+                (homes * self.plots(), jobs)
             }
         };
         // [r26-backlots] A granny flat or a second block on its back plot.
@@ -1151,7 +1161,7 @@ impl Building {
         // [tenants] Jobs split over the units by floor area; the building's
         // own business has those of its own units only.
         if !self.units.is_empty() {
-            self.jobs = self.split_unit_jobs(jobs);
+            self.jobs = self.split_unit_jobs();
         }
         // [r23-backlots] The wings over its back plots: the firm that bought
         // them has their jobs, not the building's tenants.
@@ -1160,7 +1170,6 @@ impl Building {
         if has_wing_firm {
             self.jobs = self.jobs.saturating_add(self.back_jobs);
         }
-        let jobs = if has_wing_firm { jobs.saturating_add(self.back_jobs) } else { jobs };
         // [r34-builders] A contractor's posts are its crews' (taken on and
         // let go with its order book), not its yard's floors.
         if let Some(n) = self.business.as_ref().filter(|z| z.kind == crate::market::BusinessKind::Contractor).map(|z| z.crews).filter(|n| *n > 0) {
@@ -1172,11 +1181,15 @@ impl Building {
             self.jobs = crate::taxi::COMPANY_JOBS;
         }
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
+        // [r42-density] Reckoned on the posts its floors open with (a space
+        // for about 120 m2 of offices), not on how full they are since.
+        let desks = crate::posts::opening_posts(self.land_use, area, self.floors, self.plots()).saturating_add(if has_wing_firm { self.back_jobs } else { 0 });
         self.parking_capacity = match self.tier {
-            Tier::High => (homes + jobs) / 2 + 2,
-            Tier::Mid => (homes + jobs) / 4,
+            Tier::High => (homes + desks) / 2 + 2,
+            Tier::Mid => (homes + desks) / 4,
             Tier::Low => 0,
-        };
+        }
+        .min(PARKING_MAX);
         match self.plot.form {
             // [malls] The bays of a mall's own car park, as drawn
             // (`World::count_mall_bays`).
@@ -1196,31 +1209,89 @@ impl Building {
         }
     }
 
-    /// [tenants] Each unit's jobs from the building's (`jobs`, all floors):
-    /// an office or shop building's spread by floor area (its jobs as
-    /// before, however it is let), a shopfront under homes at a shop's
-    /// staffing for its share of the ground floor
-    /// ([`SHOPFRONT_STAFFING`] times a shop floor). Returns the jobs of the
-    /// units the building's own business has.
-    fn split_unit_jobs(&mut self, jobs: u16) -> u16 {
-        let floors = self.floors.max(1) as f32;
-        let k = 1 + self.plot.extra_lots.len() as u16;
-        let shop_floor = (if self.tier == Tier::High { 4 } else { 3 }) * k;
-        let homes_above = self.land_use == LandUse::Residential;
-        let mega = self.plot.form == Some(crate::estate::Form::MegaBlock);
+    /// [r42-density] Plots it stands on.
+    pub fn plots(&self) -> u16 {
+        1 + self.plot.extra_lots.len() as u16
+    }
+
+    /// [r42-density] The ground it stands on, m2 (a middling plot each while
+    /// nobody has measured it).
+    pub fn ground_m2(&self) -> f32 {
+        if self.ground > 0.0 { self.ground } else { crate::posts::PLOT_M2 * self.plots() as f32 }
+    }
+
+    /// [r42-density] Gross floor area of one floor, m2: `floor` counted
+    /// from the street (a podium fills its plot, the tower over it does
+    /// not).
+    pub fn storey_m2(&self, floor: u8) -> f32 {
+        let cover = match self.plot.form {
+            Some(crate::estate::Form::PodiumTower) if floor < crate::podium::podium_floors(self.floors) => crate::podium::PODIUM_COVER,
+            Some(crate::estate::Form::PodiumTower) => crate::podium::TOWER_COVER,
+            _ => crate::posts::BUILT_COVER,
+        };
+        self.ground_m2() * cover
+    }
+
+    /// [r42-density] Gross floor area of the whole building, m2. A league
+    /// tower's upper floors thin out (`towers::effective_floors`).
+    pub fn floor_area(&self) -> f32 {
+        match self.plot.form {
+            Some(crate::estate::Form::PodiumTower) => crate::podium::floor_area(self.ground_m2(), self.floors),
+            Some(crate::estate::Form::Tower) => self.storey_m2(0) * crate::towers::effective_floors(self.floors),
+            _ => self.storey_m2(0) * self.floors.max(1) as f32,
+        }
+    }
+
+    /// [r42-density] Homes in a podium tower: its shaft's floor area in
+    /// apartments of its tier (`posts::flat_m2`), more in split ones.
+    fn podium_homes(&self) -> u16 {
+        if self.land_use != LandUse::Residential {
+            return 0;
+        }
+        let up = self.floors.saturating_sub(crate::podium::podium_floors(self.floors)) as f32;
+        let split = self.homes_per_floor() as f32 / split_homes(self.tier, 0) as f32;
+        (self.storey_m2(self.floors) * up / crate::posts::flat_m2(self.tier) * split).round().clamp(1.0, 1200.0) as u16
+    }
+
+    /// [r42-density] Posts `u` opens with here, whoever takes it.
+    fn unit_opening(&self, u: &Unit) -> u16 {
+        let n = if self.plot.form == Some(crate::estate::Form::MegaBlock) {
+            // [megablocks] An arcology's halls open full of people.
+            crate::megablock::unit_jobs(u.shopfront, u.area)
+        } else if self.plot.form.is_some_and(|f| f.is_mall()) {
+            crate::posts::posts_at(u.area, crate::posts::OPENING_MALL)
+        } else {
+            crate::posts::unit_opening_posts(u.shopfront, u.area, self.plot.tower.is_some())
+        };
+        n.max(if u.shopfront { 2 } else { 1 })
+    }
+
+    /// [r42-density] The posts its own business opened with: the measure of
+    /// the building (what it is worth), however full its floors are since.
+    pub fn posts_as_opened(&self) -> u16 {
+        if !self.units.is_empty() {
+            return self.units.iter().filter(|u| u.occupant == Occupant::Main).map(|u| self.unit_opening(u)).sum();
+        }
+        if self.post_m2 <= 0.0 {
+            return self.jobs;
+        }
+        let area = self.floor_area();
+        match self.land_use {
+            LandUse::Commercial if self.plot.tower.is_some() => crate::posts::posts_at(area, crate::posts::OPENING_TOWER),
+            lu => crate::posts::opening_posts(lu, area, self.floors, self.plots()),
+        }
+    }
+
+    /// [tenants] [r42-density] Each unit's posts from its own floor area
+    /// (`crate::posts`): as whoever has it runs it, or as it opens. Returns
+    /// the posts of the units the building's own business has.
+    fn split_unit_jobs(&mut self) -> u16 {
+        let posts: Vec<u16> = self.units.iter().map(|u| if u.post_m2 > 0.0 { crate::posts::posts_at(u.area, u.post_m2).max(if u.shopfront { 2 } else { 1 }) } else { self.unit_opening(u) }).collect();
         let mut own = 0u16;
-        for u in self.units.iter_mut() {
-            let n = if mega {
-                // [megablocks] By floor area: shops, market counters, offices.
-                crate::megablock::unit_jobs(u.shopfront, u.area) as f32
-            } else if homes_above {
-                shop_floor as f32 * SHOPFRONT_STAFFING * u.share * u.floors() as f32
-            } else {
-                jobs as f32 / floors * u.share * u.floors() as f32
-            };
-            u.jobs = (n.round() as u16).max(if u.shopfront { 2 } else { 1 });
+        for (u, n) in self.units.iter_mut().zip(posts) {
+            u.jobs = n;
             if u.occupant == Occupant::Main {
-                own += u.jobs;
+                own += n;
             }
         }
         own

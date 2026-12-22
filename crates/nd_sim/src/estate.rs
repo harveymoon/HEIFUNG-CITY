@@ -194,6 +194,9 @@ pub enum Form {
     /// [megablocks] A mega-corp's arcology over a block of plots: homes,
     /// shops, offices and sky gardens in one (`Plot::megablock`).
     MegaBlock,
+    /// [r42-density] A podium of shops filling the plot with a slender tower
+    /// of apartments or offices on it (`crate::podium`).
+    PodiumTower,
 }
 
 impl Form {
@@ -209,6 +212,7 @@ impl Form {
             Form::Mall => "mall",
             Form::MegaMall => "mega-mall",
             Form::MegaBlock => "mega-block",
+            Form::PodiumTower => "podium tower",
         }
     }
 
@@ -574,6 +578,9 @@ pub struct EstateStats {
     /// keep as many homes as stood (no net loss, Harvey's answer 3).
     #[serde(default)]
     pub held_for_homes_total: u32,
+    /// [r42-density] Podium towers started (`World::raise_podium`).
+    #[serde(default)]
+    pub podium_towers_total: u32,
     /// [r25-dense] Flats split (a building one step further) and joined
     /// again; rooftop storeys added; the Stacks of the Walled Quarter and
     /// the Shantytown grown into denser blocks.
@@ -846,6 +853,25 @@ impl Pressure {
     /// neighbours, so a block and the street beside it agree.
     pub fn at(&self, p: Vec2) -> f32 {
         self.blended(&self.value, p)
+    }
+
+    /// [r42-density] People living within about `r` of `p`, as counted at
+    /// midnight (the blocks whose middle lies within it); 0 before the first
+    /// count.
+    pub fn residents_near(&self, p: Vec2, r: f32) -> f32 {
+        let Some(i) = self.index(p).filter(|_| self.blocks.len() == self.n * self.n) else { return 0.0 };
+        let (x, y) = ((i % self.n) as i64, (i / self.n) as i64);
+        let k = (r / PRESSURE_CELL).ceil() as i64;
+        let mut sum = 0u32;
+        for cy in (y - k).max(0)..=(y + k).min(self.n as i64 - 1) {
+            for cx in (x - k).max(0)..=(x + k).min(self.n as i64 - 1) {
+                let j = cy as usize * self.n + cx as usize;
+                if self.cell_center(j).distance(p) <= r {
+                    sum += self.blocks[j][BLOCK_RESIDENTS] as u32;
+                }
+            }
+        }
+        sum as f32
     }
 
     /// [r25-dense] How the block at `p` is lived in (its cell, not

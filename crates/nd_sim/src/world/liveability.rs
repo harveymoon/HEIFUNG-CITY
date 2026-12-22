@@ -285,7 +285,7 @@ impl World {
     /// clean air (each 0..1).
     pub fn place_parts_at(&self, lot: LotId, p: Vec2) -> [f32; 4] {
         let health = self.services.coverage_of(lot, ServiceKind::Health).clamp(0.0, 1.0);
-        let heat = self.society.crime.heat_at(p, crate::crime::FEAR_RADIUS);
+        let heat = self.fear_at(p);
         let safety = 1.0 - (heat / 3.0).clamp(0.0, 1.0);
         let parks = match self.land_value.access_at(p) {
             Some(a) => match a.park_min {

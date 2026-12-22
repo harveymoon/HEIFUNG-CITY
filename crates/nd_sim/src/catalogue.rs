@@ -840,6 +840,11 @@ pub struct BusinessRow {
     /// [r37-econ] (audit item 59, refactor review Step 7.1) The pressure
     /// that asks for one more of it (was `PressureKind::business`'s match).
     pub pressure: Option<PressureKind>,
+    /// [r42-density] Gross floor area one post takes here, m2 (a real place of
+    /// its kind fully staffed: an office 14, a shop 25-30, a kitchen 15, a
+    /// works 35-60). 0: it works its ground, not its floors (a farm, a pit,
+    /// a yard, a parking lot), and its posts go by the plot (`crate::posts`).
+    pub floor_per_post: f32,
 }
 
 /// A kind's place in the land market: an ordinary trade, or one the
@@ -981,6 +986,7 @@ const BASE: BusinessRow = BusinessRow {
     growth: Growth::Rebuild,
     soil_loss: 0.0,
     pressure: None,
+    floor_per_post: 0.0,
 };
 
 // Inspector lines shared by several kinds.
@@ -995,6 +1001,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // hours: Plants run two shifts.
     BusinessRow {
         kind: K::VertFarm,
+        floor_per_post: 50.0,
         label: "vertical farm",
         outputs: &[(R::Produce, 3.0)],
         hours: Hours::new(6, 22),
@@ -1024,6 +1031,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ProteinVat,
+        floor_per_post: 60.0,
         label: "protein vat",
         inputs: &[(R::Grain, 1.0)],
         outputs: &[(R::Meat, 1.0)],
@@ -1038,6 +1046,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Dairy,
+        floor_per_post: 60.0,
         label: "dairy",
         inputs: &[(R::Grain, 0.5)],
         outputs: &[(R::Dairy, 1.5)],
@@ -1056,6 +1065,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // what it bought to pay its wages.
     BusinessRow {
         kind: K::Mill,
+        floor_per_post: 60.0,
         label: "mill",
         inputs: &[(R::Grain, 6.0)],
         outputs: &[(R::Flour, 6.0)],
@@ -1071,6 +1081,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Fab,
+        floor_per_post: 40.0,
         label: "parts fab",
         outputs: &[(R::Parts, 1.0)],
         hours: Hours::new(6, 22),
@@ -1084,6 +1095,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // bought and could never pay wages.
     BusinessRow {
         kind: K::Assembly,
+        floor_per_post: 35.0,
         label: "assembly plant",
         inputs: &[(R::Parts, 2.0)],
         outputs: &[(R::Electronics, 0.8)],
@@ -1099,6 +1111,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // about 84.
     BusinessRow {
         kind: K::Grocery,
+        floor_per_post: 25.0,
         label: "grocery",
         inputs: &[(R::Produce, 1.0), (R::Flour, 0.4), (R::Meat, 0.3), (R::Dairy, 0.4), (R::Drinks, 0.3)],
         outputs: &[(R::Groceries, 4.0)],
@@ -1118,6 +1131,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Bakery,
+        floor_per_post: 20.0,
         label: "bakery",
         inputs: &[(R::Flour, 1.2)],
         outputs: &[(R::BakedGoods, 4.0)],
@@ -1138,6 +1152,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::GadgetShop,
+        floor_per_post: 30.0,
         label: "gadget shop",
         inputs: &[(R::Electronics, 0.5)],
         outputs: &[(R::Goods, 0.8)],
@@ -1157,6 +1172,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Venue,
+        floor_per_post: 25.0,
         label: "venue",
         inputs: &[(R::Drinks, 0.36)],
         hours: Hours::new(18, 3),
@@ -1171,6 +1187,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Office,
+        floor_per_post: 14.0,
         label: "office",
         hours: Hours::new(8, 18),
         about: Some("Office work: steady, well-paid jobs. Its staff buy lunch and coffee nearby."),
@@ -1204,6 +1221,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Refinery,
+        floor_per_post: 100.0,
         label: "refinery",
         inputs: &[(R::Crude, 1.5)],
         outputs: &[(R::Fuel, 0.8), (R::Plastics, 0.4)],
@@ -1260,6 +1278,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishPlant,
+        floor_per_post: 40.0,
         label: "fish processing plant",
         inputs: &[(R::Fish, 1.5)],
         outputs: &[(R::Meat, 1.0)],
@@ -1290,6 +1309,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // (`World::tourism_nightly`).
     BusinessRow {
         kind: K::Hotel,
+        floor_per_post: 40.0,
         label: "hotel",
         inputs: &[(R::Groceries, 0.15)],
         hours: Hours::ALWAYS,
@@ -1329,6 +1349,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // (`world/cars.rs`) and contracts (`trash.rs`).
     BusinessRow {
         kind: K::Mechanic,
+        floor_per_post: 45.0,
         pressure: Some(PressureKind::Mechanic),
         label: "car repair shop",
         hours: Hours::new(8, 18),
@@ -1371,6 +1392,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::BikeShop,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::BikeShop),
         label: "bike shop",
         hours: Hours::new(9, 19),
@@ -1422,6 +1444,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Slaughterhouse,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::Slaughterhouse),
         label: "slaughterhouse",
         inputs: &[(R::Livestock, 2.0)],
@@ -1482,6 +1505,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishGutting,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::FishGutting),
         label: "fish gutting shed",
         inputs: &[(R::Fish, 2.0)],
@@ -1499,6 +1523,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishStickFactory,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::FishStickFactory),
         label: "fish-stick factory",
         inputs: &[(R::Fillets, 1.5)],
@@ -1516,6 +1541,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FishMarket,
+        floor_per_post: 25.0,
         pressure: Some(PressureKind::FishMarket),
         label: "fish market",
         inputs: &[(R::Fish, 2.0)],
@@ -1535,6 +1561,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Diners and golfers pay at the door (`World::venue_tabs`).
     BusinessRow {
         kind: K::SeafoodRestaurant,
+        floor_per_post: 18.0,
         pressure: Some(PressureKind::SeafoodRestaurant),
         label: "seafood restaurant",
         inputs: &[(R::Fillets, 0.3), (R::Drinks, 0.1)],
@@ -1569,6 +1596,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ArtStudio,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::ArtStudio),
         label: "artists' studios",
         outputs: &[(R::Art, 0.5)],
@@ -1584,6 +1612,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // tab_factor: Entry is free; sales and donations pay (`world/pressure.rs`).
     BusinessRow {
         kind: K::Gallery,
+        floor_per_post: 60.0,
         pressure: Some(PressureKind::Gallery),
         label: "gallery",
         inputs: &[(R::Art, 0.1)],
@@ -1604,6 +1633,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // imported ore the margin is thin, so smelters stay by the mines.
     BusinessRow {
         kind: K::Smelter,
+        floor_per_post: 90.0,
         label: "smelter",
         inputs: &[(R::Ore, 1.5), (R::Fuel, 0.1)],
         outputs: &[(R::Metal, 1.0)],
@@ -1638,6 +1668,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ChemicalWorks,
+        floor_per_post: 90.0,
         label: "chemical works",
         inputs: &[(R::Crude, 1.2)],
         outputs: &[(R::Plastics, 0.7)],
@@ -1654,6 +1685,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // [waterfront] Breakfasts and the bar; rooms are paid by the night (`World::daily_tourism`).
     BusinessRow {
         kind: K::BeachResort,
+        floor_per_post: 60.0,
         pressure: Some(PressureKind::BeachResort),
         label: "beach resort",
         inputs: &[(R::Groceries, 0.25)],
@@ -1671,6 +1703,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // pedalo.
     BusinessRow {
         kind: K::PierRestaurant,
+        floor_per_post: 18.0,
         pressure: Some(PressureKind::PierRestaurant),
         label: "pier restaurant",
         inputs: &[(R::Groceries, 0.35), (R::Drinks, 0.15)],
@@ -1690,6 +1723,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // max_floors: [waterfront] Low on the shore: a resort spreads, it does not climb.
     BusinessRow {
         kind: K::BeachBar,
+        floor_per_post: 18.0,
         pressure: Some(PressureKind::BeachBar),
         label: "beach bar",
         inputs: &[(R::Drinks, 0.24)],
@@ -1726,6 +1760,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // sits people down), a bookseller's about 17 against a gadget seller's 25.
     BusinessRow {
         kind: K::Cafe,
+        floor_per_post: 15.0,
         label: "cafe",
         inputs: &[(R::Flour, 0.6), (R::Dairy, 0.3)],
         outputs: &[(R::BakedGoods, 2.5)],
@@ -1746,6 +1781,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Bookshop,
+        floor_per_post: 35.0,
         label: "bookshop",
         inputs: &[(R::Plastics, 0.25)],
         outputs: &[(R::Goods, 0.35)],
@@ -1785,6 +1821,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // stay low; karaoke stacks its boxes.
     BusinessRow {
         kind: K::Diner,
+        floor_per_post: 15.0,
         label: "diner",
         inputs: &[(R::Meat, 0.3), (R::Dairy, 0.3), (R::Flour, 0.4), (R::Produce, 0.4), (R::Drinks, 0.08)],
         outputs: &[(R::BakedGoods, 2.5)],
@@ -1807,6 +1844,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::NoodleBar,
+        floor_per_post: 15.0,
         label: "noodle bar",
         inputs: &[(R::Flour, 0.5), (R::Meat, 0.25), (R::Produce, 0.4), (R::Drinks, 0.08)],
         outputs: &[(R::BakedGoods, 2.6)],
@@ -1830,6 +1868,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::PizzaPlace,
+        floor_per_post: 15.0,
         label: "pizza place",
         inputs: &[(R::Flour, 0.6), (R::Dairy, 0.4), (R::Meat, 0.15), (R::Produce, 0.2), (R::Drinks, 0.08)],
         outputs: &[(R::BakedGoods, 2.6)],
@@ -1852,6 +1891,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FastFood,
+        floor_per_post: 15.0,
         label: "fast-food drive-through",
         inputs: &[(R::Meat, 0.4), (R::Flour, 0.4), (R::Produce, 0.3)],
         outputs: &[(R::BakedGoods, 3.2)],
@@ -1874,6 +1914,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FoodHall,
+        floor_per_post: 15.0,
         label: "food hall",
         inputs: &[(R::Groceries, 0.3), (R::Meat, 0.2), (R::Produce, 0.4), (R::Drinks, 0.08)],
         outputs: &[(R::BakedGoods, 2.4)],
@@ -1917,6 +1958,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FineDining,
+        floor_per_post: 15.0,
         label: "fine-dining restaurant",
         inputs: &[(R::Meat, 0.3), (R::Produce, 0.3), (R::Dairy, 0.2), (R::Drinks, 0.15)],
         hours: Hours::new(18, 24),
@@ -1936,6 +1978,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::BubbleTea,
+        floor_per_post: 12.0,
         label: "bubble-tea bar",
         inputs: &[(R::Dairy, 0.4), (R::Produce, 0.3)],
         outputs: &[(R::BakedGoods, 2.2)],
@@ -1959,6 +2002,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Bar,
+        floor_per_post: 18.0,
         label: "bar",
         inputs: &[(R::Drinks, 0.36)],
         hours: Hours::new(16, 2),
@@ -1978,6 +2022,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::KaraokeBox,
+        floor_per_post: 30.0,
         label: "karaoke box",
         inputs: &[(R::Drinks, 0.36)],
         hours: Hours::new(19, 5),
@@ -1997,6 +2042,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Cinema,
+        floor_per_post: 70.0,
         label: "cinema",
         inputs: &[(R::Groceries, 0.12)],
         hours: Hours::new(12, 24),
@@ -2019,6 +2065,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Theatre,
+        floor_per_post: 50.0,
         label: "theatre",
         inputs: &[(R::Groceries, 0.12)],
         hours: Hours::new(14, 23),
@@ -2038,6 +2085,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ConcertHall,
+        floor_per_post: 50.0,
         label: "live-music hall",
         inputs: &[(R::Drinks, 0.14)],
         hours: Hours::new(19, 1),
@@ -2059,6 +2107,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::BowlingAlley,
+        floor_per_post: 80.0,
         label: "bowling alley",
         inputs: &[(R::Groceries, 0.12)],
         hours: Hours::new(10, 24),
@@ -2079,6 +2128,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Machines wear out: a little electronics for spares.
     BusinessRow {
         kind: K::Arcade,
+        floor_per_post: 40.0,
         label: "arcade",
         inputs: &[(R::Electronics, 0.02)],
         hours: Hours::new(10, 24),
@@ -2099,6 +2149,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Gym,
+        floor_per_post: 55.0,
         label: "gym",
         hours: Hours::new(6, 23),
         customers_per_job: Some(12),
@@ -2118,6 +2169,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::ComedyClub,
+        floor_per_post: 25.0,
         label: "comedy club",
         inputs: &[(R::Drinks, 0.14)],
         hours: Hours::new(19, 1),
@@ -2139,6 +2191,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // [r8] Its lorries burn fuel; its trade is the fees.
     BusinessRow {
         kind: K::FreightForwarder,
+        floor_per_post: 40.0,
         pressure: Some(PressureKind::FreightForwarder),
         label: "freight forwarder",
         inputs: &[(R::Fuel, 0.1)],
@@ -2170,6 +2223,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // recipe is the DIY floor: paint, tools and garden things (goods) for residents.
     BusinessRow {
         kind: K::BuildersMerchant,
+        floor_per_post: 60.0,
         pressure: Some(PressureKind::BuildersMerchant),
         label: "builders' merchant",
         inputs: &[(R::Plastics, 0.3)],
@@ -2216,6 +2270,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Drinks. A brewer's hand turns a tonne of grain (1) into three crates of beer (15).
     BusinessRow {
         kind: K::Brewery,
+        floor_per_post: 60.0,
         pressure: Some(PressureKind::Brewery),
         label: "brewery",
         inputs: &[(R::Grain, 1.0)],
@@ -2234,6 +2289,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Distillery,
+        floor_per_post: 60.0,
         label: "distillery",
         inputs: &[(R::Grain, 0.8), (R::Produce, 0.4)],
         outputs: &[(R::Drinks, 2.6)],
@@ -2251,6 +2307,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::Bottler,
+        floor_per_post: 55.0,
         label: "bottling plant",
         inputs: &[(R::Produce, 1.0), (R::Plastics, 0.1)],
         outputs: &[(R::Drinks, 3.0)],
@@ -2268,6 +2325,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Medicine: four tenths of plastics (6.4) make half a crate of medicine (15).
     BusinessRow {
         kind: K::DrugMaker,
+        floor_per_post: 45.0,
         pressure: Some(PressureKind::DrugMaker),
         label: "drug maker",
         inputs: &[(R::Plastics, 0.4)],
@@ -2285,6 +2343,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // A chemist: a fifth of a crate of medicine (6) an hour sold with the sundries as goods (21).
     BusinessRow {
         kind: K::Pharmacy,
+        floor_per_post: 25.0,
         label: "pharmacy",
         inputs: &[(R::Medicine, 0.2)],
         outputs: &[(R::Goods, 0.35)],
@@ -2323,6 +2382,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // One and a half of limestone (4.5) and a little fuel (0.6) make 1.2 of cement (7.2).
     BusinessRow {
         kind: K::CementWorks,
+        floor_per_post: 90.0,
         pressure: Some(PressureKind::CementWorks),
         label: "cement works",
         inputs: &[(R::Limestone, 1.5), (R::Fuel, 0.05)],
@@ -2360,6 +2420,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Timber: one and a half of logs (5.25) saw into 1.2 of boards (9.6).
     BusinessRow {
         kind: K::SawMill,
+        floor_per_post: 60.0,
         pressure: Some(PressureKind::SawMill),
         label: "saw mill",
         inputs: &[(R::Logs, 1.5)],
@@ -2378,6 +2439,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // Textiles and clothing.
     BusinessRow {
         kind: K::TextileMill,
+        floor_per_post: 50.0,
         pressure: Some(PressureKind::TextileMill),
         label: "textile mill",
         inputs: &[(R::Produce, 0.6), (R::Plastics, 0.15)],
@@ -2394,6 +2456,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::GarmentWorkshop,
+        floor_per_post: 25.0,
         pressure: Some(PressureKind::GarmentWorkshop),
         label: "garment workshop",
         inputs: &[(R::Cloth, 0.8)],
@@ -2409,6 +2472,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     // A clothes seller's job adds about what a gadget seller's does: 0.4 of clothing (7.2) out as 0.35 of goods (21).
     BusinessRow {
         kind: K::ClothesShop,
+        floor_per_post: 30.0,
         label: "clothes shop",
         inputs: &[(R::Clothing, 0.4)],
         outputs: &[(R::Goods, 0.35)],
@@ -2429,6 +2493,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
     },
     BusinessRow {
         kind: K::FashionWholesaler,
+        floor_per_post: 35.0,
         pressure: Some(PressureKind::FashionDistrict),
         label: "fashion wholesaler",
         inputs: &[(R::Clothing, 0.6)],

@@ -13,7 +13,7 @@
 //! rectangle without spilling onto the street.
 
 use crate::buildings::kit::{fence_run, hedge_run};
-use crate::buildings::parts::{bench_world, bin_world, distance_to_boundary, graffiti_world, mix, mul, ragged_blob, offset_poly, pick, random_in_poly, rgba, rock_world, scrub_world, CHARCOAL, DARK};
+use crate::buildings::parts::{bench_world, bin_world, lamp_post_world, distance_to_boundary, graffiti_world, mix, mul, ragged_blob, offset_poly, pick, random_in_poly, rgba, rock_world, scrub_world, CHARCOAL, DARK};
 use crate::palette::Palette;
 use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
@@ -110,6 +110,188 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
         }
     }
     g
+}
+
+/// [r42-density] Leftover ground inside a dense block (backland no street
+/// reaches, a plot waiting for its tower): paved from wall to wall, as every
+/// such court in Hong Kong is. A small one is the block's service yard:
+/// bins, condensers, crates, potted trees along the walls. A big one is a
+/// pocket park: a painted ball court or a round of benches, trees in
+/// planters, lamps. `edges` is its outline; laid in 4 m squares a hand over
+/// the ground, so it follows ground that is not level and no grass comes up
+/// through it.
+pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry {
+    let mut g = Geometry::default();
+    let mut rng = rng_for(seed, 41);
+    let mut poly = edges.to_vec();
+    if poly.len() < 3 {
+        return g;
+    }
+    if polygon_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    let inner = offset_poly(&poly, 0.05);
+    if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
+        return g;
+    }
+    let mid = nd_sim::zoning::inner_center(&poly);
+    // Square with its longest side.
+    let n = poly.len();
+    let along = (0..n).map(|i| poly[(i + 1) % n] - poly[i]).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec2::X).normalize_or(Vec2::X);
+    let yaw = along.y.atan2(along.x);
+    let across = along.perp();
+    let site = Site { inner, lot: poly, front: [mid, mid], inward: across };
+    let pal = palette;
+    let area = site.area();
+    pave(&mut g, &site.inner, mul(pal.paving, 0.82), seed);
+    // The ball court: the biggest that fits with a walk around it.
+    let court = [(26.0f32, 14.0f32), (20.0, 11.0), (15.0, 8.5)].into_iter().find(|(l, w)| {
+        let c = |a: f32, b: f32| mid + along * (l * 0.5 + 2.2) * a + across * (w * 0.5 + 2.2) * b;
+        area > 700.0 && [c(1.0, 1.0), c(1.0, -1.0), c(-1.0, 1.0), c(-1.0, -1.0), c(1.0, 0.0), c(-1.0, 0.0), c(0.0, 1.0), c(0.0, -1.0)].iter().all(|p| site.inside(*p, 0.2))
+    });
+    let keep_off = |p: Vec2, r: f32| {
+        let d = p - mid;
+        court.is_none_or(|(l, w)| d.dot(along).abs() > l * 0.5 + r || d.dot(across).abs() > w * 0.5 + r)
+    };
+    if let Some((l, w)) = court {
+        ball_court(&mut g, mid, along, l, w, pal, seed);
+    } else if area > 260.0 {
+        // Benches in a round about a tree.
+        let r = 3.0;
+        if site.inside(mid, r + 1.5) {
+            planter(&mut g, mid, yaw, 2.2, pal);
+            // [tree-size] The court's one old tree in a big planter: 6-8 m
+            // with a crown 3.6-5.2 m across, as the banyans and Bauhinias of
+            // Hong Kong's sitting-out areas in a few cubic meters of soil.
+            crate::trees::climate_tree(&mut g, pal, mid, rng.random_range(6.0..8.0), rng.random_range(1.8..2.6), pal.foliage);
+            for k in 0..4 {
+                let a = yaw + k as f32 * std::f32::consts::FRAC_PI_2;
+                bench_world(&mut g, mid + Vec2::from_angle(a) * r, a + std::f32::consts::FRAC_PI_2, pal.wood, pal.steel);
+            }
+        }
+    }
+    // Trees in planters, lamps between them.
+    let max = ((area / 130.0) as usize).clamp(1, 14);
+    let mut trees = 0;
+    for p in site.grid(&mut rng, 8.0, 2.2) {
+        if trees >= max || !keep_off(p, 2.4) || p.distance(mid) < 4.5 {
+            continue;
+        }
+        trees += 1;
+        if trees % 4 == 0 {
+            lamp_post_world(&mut g, p, 4.2, mul(pal.window_warm, 1.2));
+            continue;
+        }
+        planter(&mut g, p, yaw, 1.6, pal);
+        // [tree-size] Planter trees 4.5-6.5 m, crowns 2.6-3.8 m across
+        // (semi-mature stock kept small by its box), inside the 2.2 m the
+        // grid keeps from the walls.
+        crate::trees::climate_tree(&mut g, pal, p, rng.random_range(4.5..6.5), rng.random_range(1.3..1.9), mul(pal.foliage, rng.random_range(0.85..1.1)));
+    }
+    // The walls' foot: condensers on their frames, bins, crates, pots.
+    for i in 0..n {
+        let (a, b) = (site.lot[i], site.lot[(i + 1) % n]);
+        let len = a.distance(b);
+        if len < 4.0 {
+            continue;
+        }
+        let d = (b - a) / len;
+        let inward = Vec2::new(-d.y, d.x);
+        let wall_yaw = d.y.atan2(d.x);
+        let mut t = rng.random_range(1.2..3.5);
+        while t < len - 1.2 {
+            let p = a + d * t + inward * 0.75;
+            t += rng.random_range(2.6..6.5);
+            if !site.inside(p, 0.5) || !keep_off(p, 1.0) {
+                continue;
+            }
+            let (steel, ply) = (pal.steel, pal.plywood);
+            match rng.random_range(0..6) {
+                0 | 1 => g.lod(Lod::Mid, |g| bx(g, Metal, p, 0.62, Vec3::new(0.95, 0.75, 0.42), wall_yaw, mul(steel, 0.95))),
+                2 => bin_world(&mut g, p, mul(steel, 0.5)),
+                3 => bx(&mut g, Wood, p, 0.35, Vec3::new(1.2, 0.7, 0.8), wall_yaw, mul(ply, 0.85)),
+                4 => scrub_world(&mut g, &mut rng, p, 0.35, 0.5, mul(pal.foliage, 0.95)),
+                _ => {}
+            }
+        }
+    }
+    g
+}
+
+/// How high over the ground a court's paving lies, m, and its ball court on
+/// that (the drawn ground bulges up to a decimeter between the corners it
+/// is lifted at).
+const COURT_Y: f32 = 0.14;
+const BALL_Y: f32 = 0.19;
+
+/// `poly` paved in squares of about 4 m in slightly different tones.
+fn pave(g: &mut Geometry, poly: &[Vec2], col: [f32; 3], seed: u64) {
+    use nd_sim::zoning::clip_halfplane;
+    const CELL: f32 = 4.0;
+    let (lo, hi) = poly.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let (nx, ny) = (((hi.x - lo.x) / CELL).ceil().max(1.0) as i32, ((hi.y - lo.y) / CELL).ceil().max(1.0) as i32);
+    for y in 0..ny {
+        for x in 0..nx {
+            let a = lo + Vec2::new(x as f32, y as f32) * CELL;
+            let mut q = clip_halfplane(poly, a, Vec2::X);
+            q = clip_halfplane(&q, a + Vec2::splat(CELL), Vec2::NEG_X);
+            q = clip_halfplane(&q, a, Vec2::Y);
+            q = clip_halfplane(&q, a + Vec2::splat(CELL), Vec2::NEG_Y);
+            if q.len() < 3 {
+                continue;
+            }
+            let k = 0.94 + 0.1 * nd_sim::hash::unit(nd_sim::hash::mix2(seed, ((x as u64) << 16) ^ y as u64));
+            g.part(Pavers).ground_polygon(&q, COURT_Y, rgba(mul(col, k)));
+        }
+    }
+}
+
+/// A square concrete planter, soil in it.
+fn planter(g: &mut Geometry, p: Vec2, yaw: f32, side: f32, pal: &Palette) {
+    bx(g, Concrete, p, 0.25, Vec3::new(side, 0.5, side), yaw, mul(pal.stone, 0.95));
+    bx(g, Soil, p, 0.51, Vec3::new(side - 0.3, 0.04, side - 0.3), yaw, pal.dirt);
+}
+
+/// A painted ball court `l` by `w`: the playing ground, its lines, a hoop
+/// at each end, a mesh fence along the long sides.
+fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Palette, seed: u64) {
+    let across = along.perp();
+    let yaw = along.y.atan2(along.x);
+    let at = |a: f32, b: f32| mid + along * a + across * b;
+    let [green, red] = [[0.13, 0.30, 0.20], [0.42, 0.14, 0.10]];
+    let (base, key) = if nd_sim::hash::mix(seed, 5) % 2 == 0 { (green, red) } else { (red, green) };
+    // In squares, so it lies on uneven ground.
+    let (n, m) = ((l / 4.0).ceil() as i32, (w / 4.0).ceil() as i32);
+    for i in 0..n {
+        for j in 0..m {
+            let u = |k: i32| -l * 0.5 + l * k as f32 / n as f32;
+            let v = |k: i32| -w * 0.5 + w * k as f32 / m as f32;
+            g.part(Asphalt).ground_polygon(&[at(u(i), v(j)), at(u(i + 1), v(j)), at(u(i + 1), v(j + 1)), at(u(i), v(j + 1))], BALL_Y, rgba(base));
+        }
+    }
+    let (key_y, line) = (BALL_Y + 0.015, BALL_Y + 0.03);
+    let white = [0.82, 0.82, 0.78];
+    for s in [-1.0f32, 1.0] {
+        let e = s * l * 0.5;
+        g.part(Asphalt).ground_polygon(&[at(e, -1.9), at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9), at(e, 1.9)], key_y, rgba(key));
+        g.part(Paint).ground_strip(&[at(e - s * 0.1, -w * 0.5), at(e - s * 0.1, w * 0.5)], 0.07, line, rgba(white));
+        g.part(Paint).ground_strip(&[at(e - s * 4.6, -1.9), at(e - s * 4.6, 1.9)], 0.07, line, rgba(white));
+        g.part(Paint).ground_strip(&[at(-l * 0.5, s * (w * 0.5 - 0.1)), at(0.0, s * (w * 0.5 - 0.1)), at(l * 0.5, s * (w * 0.5 - 0.1))], 0.07, line, rgba(white));
+        // The hoop: post, board, ring.
+        bx(g, Metal, at(e + s * 0.6, 0.0), 1.7, Vec3::new(0.16, 3.4, 0.16), yaw, mul(pal.steel, 0.6));
+        bx(g, Panel, at(e - s * 0.1, 0.0), 3.35, Vec3::new(0.06, 1.05, 1.8), yaw, white);
+        g.lod(Lod::Near, |g| bx(g, Metal, at(e - s * 0.4, 0.0), 3.05, Vec3::new(0.5, 0.04, 0.5), yaw, [0.75, 0.25, 0.08]));
+        g.lod(Lod::Mid, |g| {
+            let k = (l / 3.0) as i32;
+            for i in 0..=k {
+                bx(g, Metal, at(-l * 0.5 + l * i as f32 / k as f32, s * (w * 0.5 + 0.9)), 1.5, Vec3::new(0.06, 3.0, 0.06), yaw, mul(pal.steel, 0.55));
+            }
+            for y in [0.4f32, 1.7, 3.0] {
+                bx(g, Metal, at(0.0, s * (w * 0.5 + 0.9)), y, Vec3::new(l, 0.05, 0.05), yaw, mul(pal.steel, 0.55));
+            }
+        });
+    }
+    g.part(Paint).ground_strip(&[at(0.0, -w * 0.5), at(0.0, w * 0.5)], 0.07, line, rgba(white));
 }
 
 /// The parcel in world coordinates.
@@ -757,6 +939,31 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
 #[cfg(test)]
 mod back_use_tests {
     use super::*;
+
+    /// [r42-density] A court in a dense block is paved from wall to wall:
+    /// no lawn, nothing outside its outline, a ball court on a big one.
+    #[test]
+    fn a_court_is_paved_wall_to_wall_and_stays_inside() {
+        let pal = Palette::default();
+        for (w, d) in [(9.0f32, 7.0f32), (24.0, 14.0), (52.0, 40.0)] {
+            let poly = [Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w, d), Vec2::new(0.0, d)];
+            let g = generate_court(&poly, 9, &pal);
+            let mut paved = 0.0;
+            for (s, m) in g.iter() {
+                assert!(!matches!(s, Lawn | Dirt | Gravel), "{s:?} in a {w} x {d} court");
+                if s == Pavers {
+                    paved += m.indices.chunks(3).map(|t| { let p = |i: u32| { let q = m.positions[i as usize]; Vec2::new(q[0], q[2]) }; (p(t[1]) - p(t[0])).perp_dot(p(t[2]) - p(t[0])).abs() * 0.5 }).sum::<f32>();
+                }
+                for p in &m.positions {
+                    // (A tree's crown may lean over the wall.)
+                    let slack = if matches!(s, Leaves | Bark | Foliage) { 3.0 } else { 0.6 };
+                    assert!(p[0] > -slack && p[0] < w + slack && p[2] > -slack && p[2] < d + slack, "{s:?} at {p:?} outside {w} x {d}");
+                }
+            }
+            assert!(paved > w * d * 0.93, "{paved:.0} of {:.0} m2 paved", w * d);
+            assert_eq!(g.iter().any(|(s, _)| s == Paint), w > 40.0, "a ball court on the big one");
+        }
+    }
 
     fn any_lot() -> Lot {
         use nd_sim::roads::RoadNetwork;

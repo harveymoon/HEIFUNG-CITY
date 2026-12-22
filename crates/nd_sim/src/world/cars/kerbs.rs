@@ -223,6 +223,12 @@ impl World {
         }
         let near = self.roads.nearest_where(p, |s| s.is_street() && !s.fronts_nothing() && !s.ramp && !s.bridge && !s.tunnel && !s.ring && s.lanes() > 0);
         let Some((sid, _, _)) = near else { return ParkSpot { kind: ParkKind::Overflow, pos: p, slot: u16::MAX, since: tick, ..Default::default() } };
+        // [r42-density] Every curb full for a kilometer (a town of 4,000
+        // people does that): along the nearest streets, a gap between the
+        // cars left there already, not on top of the last one.
+        if let Some((sid, side, pos, heading)) = self.gap_on_streets_near(p) {
+            return ParkSpot { kind: ParkKind::Overflow, segment: Some(sid), side, slot: u16::MAX, pos, heading, since: tick, ..Default::default() };
+        }
         let (a, b) = self.roads.segment_points(sid);
         let len = a.distance(b).max(0.01);
         let d = (b - a) / len;
@@ -232,6 +238,47 @@ impl World {
         let side = if ((p - a).dot(right) >= 0.0 && sides[0]) || !sides[1] { 0 } else { 1 };
         let (pos, heading) = self.kerb_pose(sid, side, if side == 0 { along } else { len - along });
         ParkSpot { kind: ParkKind::Overflow, segment: Some(sid), side, slot: u16::MAX, pos, heading, since: tick, ..Default::default() }
+    }
+
+    /// [r42-density] The place nearest `p` along one of the nearest streets
+    /// a car may stand on (forty of them), clear of the junctions and a car's
+    /// length from every car parked on the street.
+    fn gap_on_streets_near(&self, p: Vec2) -> Option<(SegmentId, u8, Vec2, f32)> {
+        const STREETS: usize = 40;
+        let mut near: Vec<(f32, SegmentId)> = self
+            .roads
+            .alive_segments()
+            .filter(|(_, s)| s.is_street() && !s.fronts_nothing() && !s.ramp && !s.bridge && !s.tunnel && !s.ring && s.lanes() > 0)
+            .map(|(sid, _)| {
+                let (a, b) = self.roads.segment_points(sid);
+                (crate::geom::project_on_segment(p, a, b).1.distance(p), sid)
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let parked: Vec<Vec2> = self.vehicles.cars.values().filter_map(|c| c.spot()).filter(|s| s.kind.on_street()).map(|s| s.pos).collect();
+        let mut best: Option<(f32, (SegmentId, u8, Vec2, f32))> = None;
+        for (d, sid) in near.into_iter().take(STREETS) {
+            if best.is_some_and(|x| d > x.0) {
+                break;
+            }
+            let (a, b) = self.roads.segment_points(sid);
+            let len = a.distance(b);
+            if !self.kerb_physical(sid) || len < 2.0 * SQUEEZE_AT {
+                continue;
+            }
+            let sides = self.kerb_sides(sid);
+            let n = ((len - 2.0 * SQUEEZE_AT) / KERB_PITCH).floor() as i32;
+            for side in [0u8, 1].into_iter().filter(|k| sides[*k as usize]) {
+                for k in 0..=n {
+                    let (pos, heading) = self.kerb_pose(sid, side, SQUEEZE_AT + k as f32 * KERB_PITCH);
+                    let d = pos.distance(p);
+                    if best.is_none_or(|x| d < x.0) && self.kerb_clear(sid, pos, heading) && parked.iter().all(|q| q.distance(pos) >= 5.0) {
+                        best = Some((d, (sid, side, pos, heading)));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 
     pub(in crate::world) fn slot_pose(&self, sid: SegmentId, side: u8, slot: u16) -> (Vec2, f32) {

@@ -91,6 +91,9 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         // [garden] A family's or a billionaire's house in a district look
         // that has its own (the story's mansion).
         _ if extras.form.is_some_and(|f| f.owner_occupied()) && extras.look.and_then(district::look_mansion).is_some() => district::look_mansion(extras.look.unwrap()).unwrap(),
+        // [r42-density] The Empire District's dense block is New York's: a
+        // setback tower filling its lot, shops at its foot.
+        _ if extras.form == Some(nd_sim::estate::Form::PodiumTower) && extras.look == Some(nd_sim::districts::Look::Empire) => Style::DecoSetback,
         // [land] McMansions, mansions, mega hotels and museums.
         _ if Style::for_form(extras.form).is_some() => Style::for_form(extras.form).unwrap(),
         // [subway] Before the depot: the Central Station is a bus terminal too.

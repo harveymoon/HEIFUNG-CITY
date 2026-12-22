@@ -350,7 +350,7 @@ mod tests {
         lots.sort_by(|a, b| b.area().total_cmp(&a.area()));
         let lot = &lots[0];
         let (rules, pal) = (BuildingRules::default(), Palette::default());
-        let unit = |occupant| Unit { lo: 0, hi: 0, share: 1.0 / 3.0, area: 80.0, shopfront: true, jobs: 3, occupant, vacant_since: 0, role: Default::default(), sign: None };
+        let unit = |occupant| Unit { lo: 0, hi: 0, share: 1.0 / 3.0, area: 80.0, shopfront: true, jobs: 3, occupant, vacant_since: 0, role: Default::default(), sign: None, post_m2: 0.0 };
         let units = [unit(Occupant::Main), unit(Occupant::Vacant), unit(Occupant::Main)];
         let mut drawn = 0;
         for seed in 0..12u64 {
@@ -381,7 +381,7 @@ mod tests {
         use crate::ads::Ad;
         use crate::logo::Mark;
         use nd_sim::BuildingId;
-        let unit = |shopfront, occupant| Unit { lo: 0, hi: 0, share: 0.5, area: 80.0, shopfront, jobs: 3, occupant, vacant_since: 0, role: Default::default(), sign: None };
+        let unit = |shopfront, occupant| Unit { lo: 0, hi: 0, share: 0.5, area: 80.0, shopfront, jobs: 3, occupant, vacant_since: 0, role: Default::default(), sign: None, post_m2: 0.0 };
         let src = |_: u64| Vec::new();
         let live = || Some(crate::ads::AdSource(&src));
         fn take_all<'a>(p: &SignPlan<'a>) -> Vec<Board<'a>> {

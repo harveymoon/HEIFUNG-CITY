@@ -684,6 +684,9 @@ styles! {
     /// [r34-wild] A campground: gravel, a host's hut, a washroom block
     /// (the pitches, tents and fires are drawn live). Appended.
     Campground { label: "campground", family: Special, cluster: 0.0, draw: |g, c, r, _| camping::campground(g, c, r) },
+    /// [r42-density] A podium of shops filling the plot, slender towers of
+    /// apartments or offices on it (`nd_sim::podium`). Appended.
+    PodiumTower { label: "podium tower", family: Spire, cluster: 0.8, draw: |g, c, r, _| podium::podium_tower(g, c, r) },
 }
 
 impl Style {
@@ -814,6 +817,7 @@ impl Style {
             Form::Mall => Some(Style::Mall),
             Form::MegaMall => Some(Style::MegaMall),
             Form::MegaBlock => Some(Style::MegaBlock),
+            Form::PodiumTower => Some(Style::PodiumTower),
         }
     }
 
@@ -855,7 +859,7 @@ impl Style {
             || matches!(
                 self,
                 Style::BrickRow | Style::WarehouseLoft | Style::MillLofts | Style::BrickWorkshop | Style::CornerPub | Style::UnionHall | Style::LoftEstate
-                    | Style::WalledCity | Style::PencilTower
+                    | Style::WalledCity | Style::PencilTower | Style::PodiumTower
                     | Style::LedgeHouse | Style::PrairieHall | Style::HillChapel | Style::SkySlab | Style::FanLibrary | Style::CultureHouse
                     | Style::Smelter | Style::Feedlot | Style::ChemicalWorks
             )

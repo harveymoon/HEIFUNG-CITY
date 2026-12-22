@@ -77,6 +77,7 @@ impl World {
         let (mut jobs_permanent, mut homes_total, mut homes_free, mut jobs_total, mut jobs_free) = (0u32, 0u32, 0u32, 0u32, 0u32);
         let (mut parking_capacity, mut parking_used, mut parking_lots, mut sites, mut homes_building, mut jobs_building) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
         let mut tier_counts = [0u32; 3];
+        let (mut homes_high, mut homes_high_free) = (0u32, 0u32);
         let mut rent_sum = [0.0f32; 3];
         let mut depots = 0u32;
         // [civic-demand] Civic floor space and park ground: open, going up.
@@ -89,6 +90,10 @@ impl World {
             }
             homes_total += b.homes as u32;
             homes_free += b.free_homes() as u32;
+            if b.tier == Tier::High {
+                homes_high += b.homes as u32;
+                homes_high_free += b.free_homes() as u32;
+            }
             jobs_total += b.jobs as u32;
             jobs_free += b.free_jobs() as u32;
             parking_capacity += b.parking_capacity as u32;
@@ -122,6 +127,8 @@ impl World {
         e.jobs_permanent = jobs_permanent;
         e.homes_total = homes_total;
         e.homes_free = homes_free;
+        e.homes_high = homes_high;
+        e.homes_high_free = homes_high_free;
         e.jobs_total = jobs_total;
         e.jobs_free = jobs_free;
         e.parking_capacity = parking_capacity;
@@ -752,7 +759,7 @@ impl World {
             // demo town's days 18-22 unemployment rose from 7.1% to 10.2%
             // over 16 seeds; with this rule back it is 6.6% (bisected:
             // `docs/density.md`).
-            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
+            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].plot.form != Some(crate::estate::Form::PodiumTower) && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
                 let floors = self.pick_floors(lot, lu, target);
                 self.redevelop(bid, target, floors.max(1), value);
                 self.estate.stats.business_rebuilds_total += 1;
@@ -938,6 +945,18 @@ impl World {
                 // [r8-parks] A park goes up as one project, all its lots.
                 if lu == LandUse::Park {
                     self.build_park(lot_id);
+                } else if self.lots[lot_id].building.is_none() && self.tall_floors_at(lot_id).is_some() {
+                    // [r42-density] Land for towers builds a tower; land
+                    // for homes stands empty until the town would fill one
+                    // (shops do not wait), but a plot too small for one with
+                    // nothing to join takes what fits.
+                    let mut rng = crate::rng_for(self.fresh_seed(), 0x70D1);
+                    if self.raise_podium(lot_id, &mut rng).is_none() {
+                        if lu == LandUse::Residential && !self.cheap_homes_crisis() && self.podium_site(lot_id).is_some() {
+                            continue;
+                        }
+                        self.build_on(lot_id);
+                    }
                 } else {
                     self.build_on(lot_id);
                 }
@@ -1274,6 +1293,9 @@ impl World {
         };
         let mut b = Building::new(lot_id, lu, floors, tier, seed, name, self.clock.tick, value);
         b.look = look;
+        // [r42-density] Its posts go by its floor area.
+        b.ground = self.lots[lot_id].area();
+        b.recompute_capacity();
         // [r25-dense] (Harvey's answer 5) No Stacks, shacks or huts but on
         // a low-density block away from the towers, or in the Walled
         // Quarter and the Shantytown.

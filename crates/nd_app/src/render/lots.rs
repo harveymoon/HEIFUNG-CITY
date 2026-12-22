@@ -35,6 +35,8 @@ pub(super) enum LotFill {
     /// width of its frontage, so a radial wedge or a long shard of a lot
     /// does not spread a beige fan into the grass round the block.
     Apron,
+    /// [r42-density] A built lot inside a dense block, paved to its edges.
+    Court,
     None,
 }
 
@@ -231,11 +233,12 @@ pub(super) fn sync_lots(
 /// `render/airport.rs`.
 pub(super) fn lot_fills(w: &World, holed: &[LotId]) -> Vec<(ChunkKey, LotId, LotFill)> {
     let mut out = Vec::new();
+    let dense = w.dense_ground();
     for (id, lot) in w.lots.iter() {
         if is_park_lot(lot) || lot.polygon.is_empty() {
             continue;
         }
-        let fill = fill_of(w, id, lot, holed);
+        let fill = fill_of(w, &dense, id, lot, holed);
         if fill != LotFill::None {
             out.push((chunk_of(lot.center), id, fill));
         }
@@ -244,7 +247,7 @@ pub(super) fn lot_fills(w: &World, holed: &[LotId]) -> Vec<(ChunkKey, LotId, Lot
 }
 
 /// The fill of one lot (not a park's).
-pub(super) fn fill_of(w: &World, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) -> LotFill {
+pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) -> LotFill {
     // [r15-lots] (F1) The meadow dressing lays its own ground.
     if is_backland_meadow(lot) {
         return LotFill::None;
@@ -254,6 +257,11 @@ pub(super) fn fill_of(w: &World, id: LotId, lot: &nd_sim::Lot, holed: &[LotId]) 
     // [r15-lots] (F8) A building alone on its own street lot has its
     // apron; a site over joined plots (a yard, a pit, a tower's podium)
     // keeps its whole ground.
+    // [r42-density] Inside a dense block the whole lot is paved: no grass
+    // behind the building.
+    if fill == LotFill::Gravel && lot.land_use != nd_sim::LandUse::Industrial && lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.is_grown() && !b.plot.form.is_some_and(|f| f.owner_occupied())) && dense.encloses(lot.center, lot.area()) {
+        return LotFill::Court;
+    }
     if fill == LotFill::Gravel && !lot.landlocked && lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.lot == id && b.plot.extra_lots.is_empty() && !b.is_special()) {
         return LotFill::Apron;
     }
@@ -403,6 +411,7 @@ pub(super) fn fill_lot(fill: &mut MeshData, lot: &nd_sim::Lot, f: LotFill, pal: 
         // [r15-lots] (F1) Rough grass, between the ground and the foliage.
         LotFill::Earth => scale([(pal.ground[0] + pal.foliage[0]) * 0.5, (pal.ground[1] + pal.foliage[1]) * 0.5, (pal.ground[2] + pal.foliage[2]) * 0.5], 1.2),
         LotFill::Gravel | LotFill::Apron => rgba(pal.gravel),
+        LotFill::Court => scale(pal.paving, 0.8),
         LotFill::None => return,
     };
     let cut;
@@ -533,6 +542,15 @@ pub(super) fn sync_parks(
     }
 }
 
+/// [r42-density] Ground with nothing built on it, as `sync_vacant` draws it:
+/// a lot (in a dense block a paved court, else by its land's value), or an
+/// unzoned parcel inside a dense block (an index into `World::parcels`).
+#[derive(Clone, Copy)]
+enum Bare {
+    Lot(LotId, bool),
+    Court(usize),
+}
+
 /// Which look a vacant lot gets for a land value: dormant, wild or parklet.
 pub(super) fn vacant_bucket(land_value: f32) -> u8 {
     if land_value < nd_procgen::vacant::LOW {
@@ -563,11 +581,19 @@ pub(super) fn sync_vacant(
     // [r26-backlots] (re-review) And the styles resolved: after a load the
     // lots are drawn before the buildings' styles are, so a granny flat or
     // second block drawn then is drawn again in its owner's style.
-    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len(), w.landscape.version())) && !rebuild_all {
+    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len(), w.landscape.version(), w.parcels.version)) && !rebuild_all {
         return;
     }
     // Per chunk: the lots in it and a hash of what their dressing depends on.
-    let mut per_chunk: HashMap<ChunkKey, (DefaultHasher, Vec<LotId>)> = HashMap::new();
+    let mut per_chunk: HashMap<ChunkKey, (DefaultHasher, Vec<Bare>)> = HashMap::new();
+    // [r42-density] Leftover ground inside dense blocks: courts.
+    for i in w.court_parcels() {
+        let p = &w.parcels.parcels[i];
+        let (h, bare) = per_chunk.entry(chunk_of(p.center)).or_insert_with(|| (DefaultHasher::new(), Vec::new()));
+        hash_f32s(h, p.polygon.iter().copied());
+        bare.push(Bare::Court(i));
+    }
+    let dense = w.dense_ground();
     for (id, lot) in w.lots.iter() {
         let meadow = is_backland_meadow(lot);
         if !is_vacant_lot(lot) && !meadow {
@@ -576,6 +602,8 @@ pub(super) fn sync_vacant(
         let (h, ids) = per_chunk.entry(chunk_of(lot.center)).or_insert_with(|| (DefaultHasher::new(), Vec::new()));
         id.hash(h);
         meadow.hash(h);
+        let court = w.back_lot_use(id).is_none() && !lot.shore.beach && dense.encloses(lot.center, lot.area());
+        court.hash(h);
         // [r34-trees] (fix pass) A lot that holds its wild trees is drawn
         // as the wood it is (`World::lot_holds_wild`): no dressing.
         let wild = w.lot_holds_wild(id);
@@ -591,9 +619,9 @@ pub(super) fn sync_vacant(
         vacant_bucket(w.land_value.at(lot.center)).hash(h);
         hash_f32s(h, lot.polygon.iter().copied());
         nd_procgen::lot_memory::slab_trace(w, lot).map(|(t, s)| (t.id, s)).hash(h);
-        ids.push(id);
+        ids.push(Bare::Lot(id, court));
     }
-    let wanted: HashMap<ChunkKey, (u64, Vec<LotId>)> = per_chunk.into_iter().map(|(k, (h, ids))| (k, (h.finish(), ids))).collect();
+    let wanted: HashMap<ChunkKey, (u64, Vec<Bare>)> = per_chunk.into_iter().map(|(k, (h, ids))| (k, (h.finish(), ids))).collect();
     let stale: Vec<ChunkKey> = state.vacant_chunks.iter().filter(|(k, (key, _))| rebuild_all || wanted.get(k).map(|(h, _)| h) != Some(key)).map(|(k, _)| *k).collect();
     for k in stale {
         if let Some((_, ents)) = state.vacant_chunks.remove(&k) {
@@ -605,13 +633,26 @@ pub(super) fn sync_vacant(
     // [r38-load] Drawn on a few threads (a load draws every chunk).
     let pal = &assets.palette;
     let (styles, rules): (&StyleBook, &GameAssets) = (&sim.styles, &assets);
-    let todo: Vec<(ChunkKey, (u64, Vec<LotId>))> = wanted.into_iter().filter(|(k, _)| !state.vacant_chunks.contains_key(k)).collect();
+    let todo: Vec<(ChunkKey, (u64, Vec<Bare>))> = wanted.into_iter().filter(|(k, _)| !state.vacant_chunks.contains_key(k)).collect();
     let drawn = super::mesh_util::par_map(&todo, 2, |(k, (_, ids))| {
         let mut geo = Geometry::default();
-        for &id in ids {
+        for &bare in ids {
+            let seed_at = |p: nd_sim::Vec2| w.config.seed ^ ((p.x * 31.0 + p.y * 17.0).abs() as u64);
+            let (id, court) = match bare {
+                Bare::Court(i) => {
+                    let p = &w.parcels.parcels[i];
+                    geo.append(&nd_procgen::generate_court(&p.polygon, seed_at(p.center), pal));
+                    continue;
+                }
+                Bare::Lot(id, court) => (id, court),
+            };
             let lot = &w.lots[id];
-            let seed = w.config.seed ^ ((lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64);
+            let seed = seed_at(lot.center);
             if w.lot_holds_wild(id) {
+                continue;
+            }
+            if court {
+                geo.append(&nd_procgen::generate_court(&lot.polygon, seed, pal));
                 continue;
             }
             if is_backland_meadow(lot) {
@@ -734,7 +775,7 @@ mod lot_fill_tests {
             if is_park_lot(lot) || lot.polygon.is_empty() {
                 continue;
             }
-            let f = fill_of(&w, id, lot, &holed);
+            let f = fill_of(&w, &w.dense_ground(), id, lot, &holed);
             let from = whole.positions.len();
             let from_index = whole.indices.len();
             fill_lot(&mut whole, lot, f, &pal, lot_wear(&w, lot, f));

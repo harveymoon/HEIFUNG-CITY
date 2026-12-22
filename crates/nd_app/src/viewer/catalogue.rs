@@ -80,6 +80,7 @@ pub fn group(s: Style) -> &'static str {
         Shacks | TrailerPark | Huts | Suburb | McMansion | Mansion | MegaHotel | Museum => "Homes and estates",
         // [megablocks] the corps' arcologies sit with the league towers
         Supertall | MegaBlock => "League towers",
+        PodiumTower => "Residential",
         BeachResort | WaterfrontHotel | PierRestaurant | BeachBar | BoatRental => "Waterfront",
         DomeHouse | SaucerHouse | PopsicleDome | TwinDomes | DomePods | CapsuleTower | SaucerStack | StiltTower | DomeHall | DomeCampus => "Capsule district",
         StripMall | Mall | MegaMall => "Malls",

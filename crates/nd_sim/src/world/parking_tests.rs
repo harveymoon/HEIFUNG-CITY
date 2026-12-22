@@ -861,6 +861,30 @@ fn cars_given_up_at_a_roundabout_stand_at_a_kerb_off_the_ring_one_to_a_place() {
     assert!(placed.len() >= 8, "a corner each side of every arm, both ends ({})", placed.len());
 }
 
+/// [r42-density] With every squeeze place within a kilometer taken, a car
+/// given up still finds a gap between the cars standing there: none is left
+/// on top of another (two were, at one spot, in a town of 4,000 people).
+#[test]
+fn cars_given_up_on_full_streets_never_stand_on_each_other() {
+    let mut w = ring_town();
+    let p = w.roads.alive_segments().find(|(id, _)| w.on_ring(*id)).map(|(id, _)| w.roads.segment_points(id).0).unwrap();
+    let mut last_resort = 0;
+    let mut placed: Vec<Vec2> = Vec::new();
+    for _ in 0..400 {
+        let spot = w.squeezed_spot(p);
+        if spot.slot == u16::MAX {
+            last_resort += 1;
+            assert!(placed.iter().all(|q| q.distance(spot.pos) > 4.5), "car {} on another at {:?}", placed.len(), spot.pos);
+            if last_resort == 6 {
+                return;
+            }
+        }
+        placed.push(spot.pos);
+        put(&mut w, spot);
+    }
+    panic!("the squeeze places never ran out ({last_resort} past them)");
+}
+
 #[test]
 fn roundabouts_and_slip_roads_never_offer_kerb_parking() {
     let mut w = ring_town();
@@ -1200,6 +1224,8 @@ fn into_pound(w: &mut World, vid: VehicleId) {
 #[test]
 fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
     let mut w = town();
+    // (On the second day: a day is taken off the clock below.)
+    w.clock.tick += 1440;
     let yard = tow_yard(&mut w);
     let (id, vid) = parked_far(&mut w);
     w.vehicles.cars[vid].model.body = crate::vehicle::BodyType::Coupe;

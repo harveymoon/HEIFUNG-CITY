@@ -2630,9 +2630,10 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   or another tower, as long as they make one compact block (hull within 18%). The grown buildings
   come down (residents move with a memory), the plots join as their rubble goes, and the podium and
   tower go up over 12 + height/15 days (a month for a skyscraper, two for a megatall). The sim counts
-  floors at 4 m (88% of the height: the spire is not floors); homes (2 a floor) or offices (6 a floor)
-  count all of the first 40 floors, half of the next 80 and a quarter above, capped at 900 homes or
-  1,500 jobs; power is the usual per floor x 1.25 (lifts, cooling). A finished tower lifts the land
+  floors at 4 m (88% of the height: the spire is not floors); homes (2 a floor)
+  count all of the first 40 floors, half of the next 80 and a quarter above, capped at 900; offices go
+  by the floor area counted the same way, a post every 160 m2 as it opens and filled up from there
+  ([r42-density], `docs/density.md`); power is the usual per floor x 1.25 (lifts, cooling). A finished tower lifts the land
   round it (up to 460 m, by its height). Topping out writes the record book when it is the tallest and
   a line of news either way ("Kestrel Group tops out Meridian Spire at 412 m, the city's tallest").
   Towers are never bought out, refitted to a district's look, retiered into a redevelopment, given a

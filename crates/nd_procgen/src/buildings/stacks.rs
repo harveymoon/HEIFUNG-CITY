@@ -381,7 +381,9 @@ pub fn stacks(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 fn stack_alleys(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2) {
     let f = &c.frame;
     let pal = c.palette;
-    ground(g, f, Dirt, &c.lot_poly, 0.03, pal.dirt);
+    // [r42-density] Worn concrete, not bare earth: earth is green where it
+    // rains (`climate::look`), and blocks of these read as lawn.
+    ground(g, f, WornConcrete, &c.lot_poly, 0.03, mul(pal.concrete(0), 0.6));
     // Alleys: trodden paving through the middle of the lot both ways.
     // Laid in 2 m pieces so they stop at the edge of odd-shaped lots.
     let mut v = lo.y + 1.0;

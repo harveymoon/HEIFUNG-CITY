@@ -31,6 +31,7 @@ impl World {
         let max = (2 + self.buildings.len() / 200).min(6);
         let tick = self.clock.tick;
         let mut cands: Vec<(u8, BuildingId)> = Vec::new();
+        let towers_wanted = self.homes_wanted() > 0.0 || self.offices_wanted();
         for (id, b) in self.buildings.iter() {
             // [pt-growth] A developer's own building (a block it assembled
             // or rebuilt before) may be rebuilt taller again as the street
@@ -70,7 +71,16 @@ impl World {
             if self.economy.demand_for(b.land_use) < 0.2 {
                 continue;
             }
-            let pf = self.pressure_floors(b.lot);
+            // [r42-density] Land for towers wants what it would build at once,
+            // where a site can be had and the town would fill it.
+            let pf = match if b.floors <= crate::podium::MAX_OLD_FLOORS { self.tall_floors_at(b.lot) } else { None } {
+                Some(_) if !towers_wanted => continue,
+                Some(_) => match self.podium_plan(b.lot) {
+                    Ok((_, floors, _)) => floors,
+                    Err(_) => continue,
+                },
+                None => self.pressure_floors(b.lot),
+            };
             if pf >= b.floors.saturating_mul(2).max(b.floors + 3) {
                 cands.push((pf - b.floors, id));
             }
@@ -98,6 +108,12 @@ impl World {
             }
             let chance = ((gap as f32 / 8.0).min(1.0) * (0.3 + demand)).clamp(0.05, 0.85);
             if rng.random::<f32>() >= chance {
+                continue;
+            }
+            // [r42-density] Land for towers builds the tower, not the next
+            // step up to one; while the town has no use for one it waits.
+            if self.tall_floors_at(lot).is_some() {
+                done += self.raise_podium(lot, &mut rng).is_some() as usize;
                 continue;
             }
             let cap = self.height_cap(lot);
@@ -306,6 +322,7 @@ impl World {
         n.put_business(None);
         n.plot.form = Some(Form::Merged);
         n.plot.extra_lots = picked.clone();
+        n.ground = area;
         n.recompute_capacity();
         // [r25-dense] No net loss of homes: the new block holds at least
         // the homes standing on its plots.
@@ -582,6 +599,13 @@ impl World {
         }
         if !self.notice_cleared(bid) {
             return DealStep::Waiting;
+        }
+        // [r42-density] On land for towers, a tower, with the plots next
+        // door that can be had.
+        if !self.estate.rezoned.contains_key(&lot) && self.raise_podium(lot, rng).is_some() {
+            self.estate.stats.buyouts_total += 1;
+            self.estate.stats.buyouts_today += 1;
+            return DealStep::Done;
         }
         // [companies] Bought by a local builder (the nearest, or a new one).
         let dev = self.builder_for(lot, rng);

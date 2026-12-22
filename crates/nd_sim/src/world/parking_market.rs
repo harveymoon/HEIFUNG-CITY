@@ -172,7 +172,9 @@ impl World {
     /// [r38-load] How the ground about `at` lies: every plot near by, its
     /// outline and what stands on it, and the city's plan.
     fn ground_about(&self, at: Vec2) -> u64 {
-        let mut h = mix(self.plan_version, self.roads.alive_segments().count() as u64);
+        // [r42-density] The plan by what is in it: its version moves with
+        // every load, and a trial that fits was thrown away after one.
+        let mut h = mix(self.master.gestures.len() as u64, self.roads.alive_segments().count() as u64);
         for (id, l) in self.lots.iter().filter(|(_, l)| l.center.distance(at) < 250.0) {
             h = mix(h, slotmap::Key::data(&id).as_ffi());
             h = mix(h, l.building.map_or(0, |b| slotmap::Key::data(&b).as_ffi()));
