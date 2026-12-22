@@ -155,8 +155,53 @@ fn trains_and_ferries_follow_their_timetables_and_pay_for_extra_runs() {
         timeline: Default::default(),
         extra_today: 0,
         site: false,
+        left_behind: 0.0,
+        boats_today: 0,
+        longest_run: 0.0,
     };
     assert_eq!((p.ferry_headway_at(5 * 60 + 59), p.ferry_headway_at(6 * 60), p.ferry_headway_at(22 * 60)), (None, Some(crate::ports::FERRY_HEADWAY), None));
     p.timetable = Some(Preset::Hours24.timetable(Kind::Ferry, 60));
     assert_eq!(p.ferry_headway_at(3 * 60), Some(60));
+}
+
+/// [r42-transit] A metro line nobody has set a timetable for takes its
+/// riders' from the first midnight; one the player has set keeps it.
+#[test]
+fn a_line_left_alone_follows_its_riders_and_one_the_player_set_does_not() {
+    let (mut w, route, line) = lined_town();
+    let day = |w: &mut World| {
+        let l = &mut w.subway.lines[line];
+        for h in 5..24 {
+            for _ in 0..4 {
+                l.timeline.sample(h, 0, 0);
+            }
+            l.timeline.board(h, if (6..9).contains(&h) { 1200 } else { 5 }, 0);
+        }
+        w.daily_timetables();
+    };
+    // Set to every 30 minutes by the player: left as it is.
+    day(&mut w);
+    assert_eq!((w.subway.lines[line].timetable, w.subway.lines[line].headway), (None, 30));
+    // As built: more trains in the rush, fewer in the empty hours.
+    w.subway.lines[line].headway = crate::subway::DEFAULT_HEADWAY;
+    for _ in 0..3 {
+        day(&mut w);
+    }
+    let (t, own) = w.line_schedule(LineRef::Metro(line)).unwrap();
+    assert!(own && t.follow && t.preset(Kind::Metro) == Some(Preset::Riders));
+    assert!(t.value(Part::MorningRush) <= 6 && t.value(Part::Day) == crate::subway::LONGEST_HEADWAY, "{t:?}");
+    // Its hours set by hand, it still follows; a value set by hand ends that.
+    let late = Timetable { start: 6 * 60, ..t };
+    assert!(w.set_line_timetable(LineRef::Metro(line), Some(late)).unwrap().follow);
+    w.set_metro_headway(line, 10).unwrap();
+    let set = w.line_schedule(LineRef::Metro(line)).unwrap().0;
+    assert!(!set.follow && set.value(Part::Day) == 10);
+    day(&mut w);
+    assert_eq!(w.line_schedule(LineRef::Metro(line)).unwrap().0, set, "the player's");
+    // Buses keep the fleet they are given, unless asked to follow.
+    assert!(w.transit.routes[route].timetable.is_none());
+    w.set_line_preset(LineRef::Bus(route), Preset::Riders).unwrap();
+    assert!(w.line_schedule(LineRef::Bus(route)).unwrap().0.follow);
+    w.set_route_buses(route, 4);
+    assert!(!w.line_schedule(LineRef::Bus(route)).unwrap().0.follow);
 }

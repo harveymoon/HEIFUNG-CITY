@@ -43,7 +43,7 @@ pub const OVERLAP_SHARE: f32 = 0.4;
 /// Metres per second a car is reckoned to average (as `mode_options`).
 pub const DRIVE_SPEED: f32 = 9.0;
 /// Most buses one line may run (`World::set_route_buses`).
-pub const MAX_LINE_BUSES: u32 = transit::DEPOT_CAPACITY;
+pub use crate::transit::MAX_LINE_BUSES;
 
 /// How a line does at a glance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

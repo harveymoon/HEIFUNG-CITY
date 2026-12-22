@@ -14,6 +14,9 @@ pub struct Problem {
     pub leg: Option<usize>,
     /// It keeps the line from running at all (else a warning).
     pub blocks: bool,
+    /// [r42-transit] Nothing wrong, only how the line runs (its turn at the
+    /// end, its hours): said plainly, no mark on the line.
+    pub note: bool,
     /// [r25-buses] About the shape of the line's drive (a U-turn, a detour,
     /// the long way round): shown even when not editing, with a fly-to.
     pub route: bool,
@@ -31,7 +34,7 @@ pub fn bus_line(w: &World, rid: RouteId) -> Vec<Problem> {
         .map(|p| {
             let route = matches!(p, nd_sim::LineProblem::TurnsBack { .. } | nd_sim::LineProblem::Detour { .. } | nd_sim::LineProblem::LongWayRound { .. });
             let at = p.at().or_else(|| p.leg().and_then(|i| stops.get(i)).map(|s| s.pos));
-            Problem { text: p.to_string(), leg: p.leg(), blocks: p.blocks(), route, at }
+            Problem { text: p.to_string(), leg: p.leg(), blocks: p.blocks(), note: p.is_note(), route, at }
         })
         .collect()
 }

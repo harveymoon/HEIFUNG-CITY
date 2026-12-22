@@ -128,7 +128,7 @@ pub fn editor(ui: &mut egui::Ui, id: egui::Id, kind: Kind, t: &Timetable, custom
                 out = Some(Edit::Preset(p));
             }
         }
-        if ui.selectable_label(!custom, egui::RichText::new("Standard").small()).on_hover_text("As every line ran before timetables: the standard hours, one frequency all day").clicked() && custom {
+        if ui.selectable_label(!custom, egui::RichText::new("Standard").small()).on_hover_text(if matches!(kind, Kind::Metro | Kind::Ferry) { "The standard hours; from the next midnight as often as its riders need (All day keeps one frequency)" } else { "The standard hours, one frequency all day" }).clicked() && custom {
             out = Some(Edit::Set(None));
         }
     });
@@ -197,10 +197,10 @@ pub fn editor(ui: &mut egui::Ui, id: egui::Id, kind: Kind, t: &Timetable, custom
         Kind::Bus => format!("{:.0} bus-hours a day (standard {:.0}): about {:.0} a day in running costs", work / 60.0, standard / 60.0, work / (nd_sim::transit::SERVICE_END - nd_sim::transit::SERVICE_START) as f32 * nd_sim::transit::BUS_UPKEEP_PER_DAY),
         Kind::Metro => format!("{:.0} trains a day each way (standard {:.0}): about {:.0} a day in runs", work, standard, 2.0 * work * nd_sim::subway::RUN_COST),
         Kind::Rail => format!("{:.0} trains a day (standard {:.0}); each beyond the standard costs {:.0}", work, Timetable::flat(kind, kind.standard()).daily_work(kind), nd_sim::world::timetables::RAIL_RUN_COST),
-        Kind::Ferry => format!("{:.0} sailings a day (standard {:.0}); each beyond the standard costs {:.0}", work, Timetable::flat(kind, kind.standard()).daily_work(kind).ceil(), nd_sim::world::timetables::FERRY_RUN_COST),
+        Kind::Ferry => format!("{:.0} sailings a day (standard {:.0}); each beyond the standard costs {:.0}, and each boat beyond two {:.0} a day it sails. A pier takes one boat at a time: short gaps at several terminals crowd the one they share", work, Timetable::flat(kind, kind.standard()).daily_work(kind).ceil(), nd_sim::world::timetables::FERRY_RUN_COST, nd_sim::world::timetables::FERRY_BOAT_PER_DAY),
     };
     ui.label(egui::RichText::new(text).small().weak());
-    ui.label(egui::RichText::new(format!("yesterday: {b} boarded, average wait {}, {missed} left waiting after the last run", w.map_or("—".to_string(), |m| format!("{m:.0} min")))).small().weak());
+    ui.label(egui::RichText::new(format!("yesterday: {b} boarded, average wait {}, {missed} gave up waiting", w.map_or("—".to_string(), |m| format!("{m:.0} min")))).small().weak());
     out
 }
 

@@ -186,7 +186,7 @@ impl Traffic {
                 self.net.approaches[ai].exits = exits;
                 self.net.approaches[ai].fixed = false;
                 self.net.approaches[ai].paths = None;
-                let a = default_arrows(lanes.len(), exits, None, None);
+                let a = self.net.own_arrows(ai, None, None);
                 // Force the connectors to follow even if the arrows match.
                 self.net.approaches[ai].arrows.clear();
                 self.net.set_arrows(ai, a);
@@ -296,10 +296,9 @@ impl Traffic {
             if exits == 0 {
                 continue; // a left-only approach keeps its left
             }
-            let n = ap.lanes.len();
             self.net.approaches[ai].exits = exits;
             self.net.approaches[ai].fixed = false;
-            self.net.set_arrows(ai, default_arrows(n, exits, None, None));
+            self.net.set_arrows(ai, self.net.own_arrows(ai, None, None));
         }
     }
 

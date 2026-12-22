@@ -7,6 +7,11 @@ use crate::timetable::{self, Kind};
 /// be in (metres): farther, it drives there first.
 const DEPOT_REACH: f32 = 25.0;
 
+/// [r42-transit] How much further than to the curb across the street a bus
+/// must drive to the curb clicked before a new stop goes across
+/// (`World::stop_for_line`), meters.
+const CURB_SAVES: f32 = 150.0;
+
 impl World {
     /// Place a bus depot on a lot with street access. Whatever grew there
     /// is bought out and pulled down, as for every civic structure.
@@ -59,8 +64,58 @@ impl World {
     /// Snapped like `add_bus_stop`. Buses, leg timings and riders bound for
     /// later stops shift up with the list. The index it took.
     pub fn insert_bus_stop(&mut self, route: RouteId, at: Option<usize>, p: Vec2) -> Result<usize, String> {
-        let stop = self.transit.stop_for_click(&self.roads, p).ok_or_else(|| transit::stop_refusal(&self.roads, p))?;
+        let (stop, first) = self.stop_for_line(route, at, p).ok_or_else(|| transit::stop_refusal(&self.roads, p))?;
+        // [r42-transit] The line's only stop so far, across the street.
+        if let Some(f) = first {
+            if let Some(r) = self.transit.routes.get_mut(route) {
+                r.stops[0] = BusStop { stats: r.stops[0].stats, ..f };
+            }
+        }
         self.put_bus_stop(route, at, stop)
+    }
+
+    /// [r42-transit] The stop a click at `p` puts into line `route` (at `at`,
+    /// as `insert_bus_stop`): the stop of another line clicked, else at the
+    /// curb clicked, unless the bus would drive `CURB_SAVES` further to reach
+    /// it (and the stop after it) than to the curb across the street: then
+    /// that one, on the side the line drives. With it, the same for the
+    /// line's first stop, which was put down before the line had a
+    /// direction. A stop dragged onto a curb (`move_bus_stop`) stays there.
+    pub fn stop_for_line(&self, route: RouteId, at: Option<usize>, p: Vec2) -> Option<(BusStop, Option<BusStop>)> {
+        let clicked = self.transit.stop_for_click(&self.roads, p)?;
+        let r = self.transit.routes.get(route)?;
+        let n = r.outbound_len();
+        let shared = self.transit.routes.iter().any(|(id, o)| id != route && o.stops.iter().any(|s| s.pos.distance(clicked.pos) < 0.5));
+        if n == 0 || shared {
+            return Some((clicked, None));
+        }
+        let across = |s: &BusStop| s.far_kerb(&self.roads).map(|f| BusStop { back: false, ..f });
+        let meters = |a: &BusStop, b: &BusStop| {
+            let net = &self.traffic.net;
+            net.find_bus_leg(a.segment, a.pos, b.segment, b.pos).map_or(f32::INFINITY, |((l, s0, s1), _)| net.route_metres(&l, s0, s1, 0.0))
+        };
+        if n == 1 {
+            let from: Vec<BusStop> = std::iter::once(r.stops[0]).chain(across(&r.stops[0])).collect();
+            let to: Vec<BusStop> = std::iter::once(clicked).chain(across(&clicked)).collect();
+            let mut best = (meters(&from[0], &to[0]), 0, 0);
+            for (i, a) in from.iter().enumerate() {
+                for (j, b) in to.iter().enumerate().filter(|&(j, _)| i + j > 0) {
+                    let m = meters(a, b);
+                    if m + CURB_SAVES < best.0 {
+                        best = (m, i, j);
+                    }
+                }
+            }
+            return Some((to[best.2], (best.1 == 1).then(|| from[1])));
+        }
+        let legs: &[Vec<Vec2>] = if r.two_way { &[] } else { &r.legs };
+        let idx = at.unwrap_or_else(|| bus_edit::insert_index(&r.stops[..n].iter().map(|s| s.pos).collect::<Vec<_>>(), legs, clicked.pos)).min(n);
+        let before = if idx > 0 { Some(r.stops[idx - 1]) } else { None };
+        // (The leg home from the last stop of a loop says nothing yet.)
+        let after = if idx < n { Some(r.stops[idx]) } else { None };
+        let drive = |s: &BusStop| before.map_or(0.0, |b| meters(&b, s)) + after.map_or(0.0, |a| meters(s, &a));
+        let stop = across(&clicked).filter(|o| drive(o) + CURB_SAVES < drive(&clicked)).unwrap_or(clicked);
+        Some((stop, None))
     }
 
     /// [lines] Give a line a stop at the very kerb another line's stop
@@ -267,7 +322,7 @@ impl World {
 
     /// Can a bus leave depot `d` and drive to `stop`?
     fn depot_reaches(&self, d: BuildingId, stop: BusStop) -> bool {
-        self.car_stop(d).is_some_and(|(seg, pt)| self.traffic.net.find_bus_leg(seg, pt, stop.segment, stop.pos).is_some())
+        self.car_stop(d).is_some_and(|(seg, pt)| self.traffic.net.find_end_leg(seg, pt, stop.segment, stop.pos).is_some())
     }
 
     /// [pt-transit] Send out the next bus a line is due, from the nearest
@@ -299,8 +354,9 @@ impl World {
             any_room = true;
             let Some((seg, pt)) = self.car_stop(depot) else { continue };
             // [r37-traffic] (#67) Out of the depot as a bus drives: no U-turn
-            // where there is another way.
-            let Some(((lanes, s0, s1), _)) = self.traffic.net.find_bus_leg(seg, pt, first.segment, first.pos) else { continue };
+            // where there is another way. [r42-transit] (Either way out of its
+            // gate, as at the end of a line, where one is much the shorter.)
+            let Some(((lanes, s0, s1), _)) = self.traffic.net.find_end_leg(seg, pt, first.segment, first.pos) else { continue };
             let color = self.transit.routes[route].color;
             let id = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Bus, CitizenId::default(), None, lanes, s0, s1, color);
             self.traffic.cars[id].model = crate::vehicle::VehicleModel::bus(color, &mut crate::vehicle::model_rng(tick, slotmap::Key::data(&id).as_ffi()));
@@ -479,9 +535,10 @@ impl World {
     /// evening and the night keep theirs).
     pub fn set_route_buses(&mut self, route: RouteId, n: u8) {
         if let Some(r) = self.transit.routes.get_mut(route) {
-            r.buses = n.min(transit::DEPOT_CAPACITY as u8);
+            r.buses = n.min(transit::MAX_LINE_BUSES as u8);
             if let Some(t) = r.timetable.as_mut() {
                 t.values[timetable::Part::Day.index()] = r.buses as u32;
+                t.follow = false;
             }
             self.transit.version += 1;
         }
@@ -581,8 +638,16 @@ impl World {
                     Some(n) => *n == 0,
                     None => !in_service,
                 };
-                if home {
-                    bus.to_depot = true;
+                // [r42-transit] With riders aboard it first sets them down
+                // at their stops, taking nobody on (as a bus taken off after
+                // a rush): the last buses of the night drove their riders to
+                // the depot, for hours in the night's queues.
+                if home && !bus.to_depot {
+                    if bus.passengers.is_empty() {
+                        bus.to_depot = true;
+                    } else {
+                        bus.retiring = true;
+                    }
                 }
             }
         }
@@ -622,7 +687,7 @@ impl World {
                 let Some(trip) = self.citizens[id].transit.take() else { continue };
                 if night {
                     if let Some(l) = self.leg_timeline(&trip.leg) {
-                        l.miss(minute as u32 / 60);
+                        l.miss(minute as u32 / 60, 1);
                     }
                 }
                 // [pt-transit] Up from the metro platform to the street first.
@@ -897,11 +962,24 @@ impl World {
         // from there is it set on a route from the stop's own street.
         let s_here = self.traffic.cars[car_id].s;
         let lane_here = self.traffic.cars[car_id].route[self.traffic.cars[car_id].idx];
-        let drawn = if next_idx == usize::MAX {
-            None
-        } else {
-            self.transit.routes[bus.route].leg_lanes.get(stop_idx).cloned().flatten().filter(|(lanes, s0, s1)| lanes.first() == Some(&lane_here) && (lanes.len() > 1 || *s1 >= s_here) && *s0 <= s_here + 30.0)
-        };
+        let leg = if next_idx == usize::MAX { None } else { self.transit.routes[bus.route].leg_lanes.get(stop_idx).cloned().flatten() };
+        // [r42-transit] A leg that begins at the curb across the street: the
+        // bus turns around here (`LaneNetwork::find_end_leg`) and pulls out
+        // from there when the way is clear.
+        let across = self.traffic.net.across(lane_here, s_here);
+        if let Some((lanes, _, s1)) = leg.clone().filter(|(lanes, ..)| lanes.first() != Some(&lane_here) && across.is_some_and(|a| lanes.first() == Some(&a.0))) {
+            let s0 = across.map_or(0.0, |a| a.1);
+            self.traffic.reroute(car_id, lanes, s0, s1);
+            self.traffic.pull_in(car_id, hold + transit::TURN_SECONDS);
+            if let Some(b) = self.traffic.cars[car_id].bus.as_mut() {
+                b.next_stop = next_idx;
+                b.passengers = passengers;
+                b.retiring = retiring;
+            }
+            self.begin_leg(car_id);
+            return;
+        }
+        let drawn = leg.filter(|(lanes, s0, s1)| lanes.first() == Some(&lane_here) && (lanes.len() > 1 || *s1 >= s_here) && *s0 <= s_here + 30.0);
         let goal = self.traffic.net.nearest_lane_on(to_seg, to_pos);
         let from_here = || goal.and_then(|(g, s1, _)| self.traffic.route_from_here(car_id, g, s1).map(|r| (r, s_here, s1)));
         match drawn.map(|(lanes, _, s1)| (lanes, s_here, s1)).or_else(from_here).or_else(|| self.traffic.net.find_route(here.segment, pos, to_seg, to_pos)) {

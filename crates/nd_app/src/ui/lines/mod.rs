@@ -80,6 +80,9 @@ enum Act {
     MetroSlot(usize),
     /// [w1] Run a bus line both ways or as a loop.
     TwoWay(RouteId, bool),
+    /// [r42-transit] Bus lanes on every street the line drives with room for
+    /// one, or none.
+    BusLanes(RouteId, bool),
     /// [r4-timetable] A line's own timetable (or the standard), a preset,
     /// the city's default for new lines (and to every line), and the rail
     /// or ferry row opened.
@@ -189,7 +192,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             ui.label(egui::RichText::new("new lines run").small().weak());
             let mut pick = cur;
             egui::ComboBox::from_id_salt("lines_default_timetable").selected_text(egui::RichText::new(cur.map_or("Standard", |p| p.label())).small()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, "Standard").on_hover_text("The standard hours, one frequency all day");
+                ui.selectable_value(&mut pick, None, "Standard").on_hover_text("Buses, trains and ferries: the standard hours, one frequency all day. The metro follows its riders from its first midnight");
                 for pr in Preset::ALL {
                     ui.selectable_value(&mut pick, Some(pr), pr.label()).on_hover_text(pr.blurb());
                 }
@@ -223,7 +226,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
         for (id, r) in &w.transit.routes {
             let probs = problems.get(&id).map_or(&[][..], |v| v.as_slice());
-            let mark = if probs.iter().any(|p| p.blocks) { Some(WARN) } else if probs.iter().any(|p| !p.text.starts_with("night")) { Some(AMBER) } else { None };
+            let mark = if probs.iter().any(|p| p.blocks) { Some(WARN) } else if probs.iter().any(|p| !p.note) { Some(AMBER) } else { None };
             let out = out_by_route.get(&id).copied().unwrap_or(0);
             let open = sel == Some(id);
             let dimmed = editing.is_some_and(|e| e.route != id);
@@ -409,6 +412,22 @@ fn line_row(ui: &mut egui::Ui, col: Color32, name: &str, open: bool, dimmed: boo
 
 /// An open bus line: name and colour, buses, Edit line, figures, problems,
 /// the diagram, and the picked stop.
+/// [r42-transit] A line's streets with a bus lane, those with room for one
+/// and what they would cost (`World::line_bus_lanes`), worked out again only
+/// when the lines or the lanes change.
+fn bus_lanes(ctx: &egui::Context, w: &nd_sim::World, generation: u64, rid: RouteId) -> (usize, usize, f32) {
+    let net = &w.traffic.net;
+    let key = (generation, w.transit.version, net.version, net.arrows_version, rid);
+    let id = egui::Id::new("lines_bus_lanes");
+    if let Some((_, v)) = ctx.data(|d| d.get_temp::<((u64, u64, u64, u64, RouteId), (usize, usize, f32))>(id)).filter(|c| c.0 == key) {
+        return v;
+    }
+    let (have, lack, cost) = w.line_bus_lanes(rid);
+    let v = (have.len(), lack.len(), cost);
+    ctx.data_mut(|d| d.insert_temp(id, (key, v)));
+    v
+}
+
 fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Problem], act: &mut Option<Act>) {
     let w = &p.sim.world;
     let r = &w.transit.routes[rid];
@@ -435,7 +454,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
             if c == r.color {
                 ui.painter().circle_stroke(rect.center(), 6.5, egui::Stroke::new(1.5, IVORY));
             }
-            if resp.on_hover_text("Recolour the line and its buses").clicked() && c != r.color {
+            if resp.on_hover_text("Recolor the line and its buses").clicked() && c != r.color {
                 *act = Some(Act::Recolour(rid, c));
             }
         }
@@ -482,39 +501,55 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
         if ui.small_button("−").on_hover_text("Cheaper fare: more riders").clicked() {
             *act = Some(Act::Fare(rid, (r.fare - 0.5).max(0.0)));
         }
-        if ui.small_button("+").on_hover_text("Dearer fare: fewer riders, more per ride").clicked() {
+        if ui.small_button("+").on_hover_text("Higher fare: fewer riders, more per ride").clicked() {
             *act = Some(Act::Fare(rid, r.fare + 0.5));
         }
     });
     // [w1] Out and back instead of round a loop.
     let mut two_way = r.two_way;
     if ui
-        .checkbox(&mut two_way, "two-way: out along the stops and back along the far kerbs")
-        .on_hover_text("The buses run to the last stop, turn, and come back calling at the far kerb of every stop on the way (made and kept in step for you). Off: they run round the stops as a loop, one way.")
+        .checkbox(&mut two_way, "two-way: out along the stops and back along the far curbs")
+        .on_hover_text("The buses run to the last stop, turn, and come back calling at the far curb of every stop on the way (made and kept in step for you). Off: they run around the stops as a loop, one way.")
         .changed()
     {
         *act = Some(Act::TwoWay(rid, two_way));
     }
+    // [r42-transit] Bus lanes along the line.
+    let (have, lack, cost) = bus_lanes(ui.ctx(), w, p.sim.generation, rid);
+    if have + lack > 0 {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(if lack == 0 { "bus lanes on every street with room for one".to_string() } else { format!("bus lanes on {have} of {} street{} with room for one", have + lack, if have + lack == 1 { "" } else { "s" }) }).small());
+            if lack > 0 && ui.small_button(format!("mark the rest (${cost:.0})")).on_hover_text("Keeps the curb lane for the buses on every street this line drives that has two lanes or more its way: the buses pass the queues; other traffic turns right from it and otherwise keeps out. One street at a time: click the street (Inspect).").clicked() {
+                *act = Some(Act::BusLanes(rid, true));
+            }
+            if have > 0 && ui.small_button("remove").on_hover_text("Gives the curb lanes back to all traffic, on this line's streets").clicked() {
+                *act = Some(Act::BusLanes(rid, false));
+            }
+        });
+    }
     // Problems: all of them while editing; otherwise the ones that stop it
     // and [r25-buses] the ones about the way it drives (a U-turn, a detour),
     // each with a button to fly there.
-    let shown: Vec<&problems::Problem> = probs.iter().filter(|p| edit.is_some() || p.blocks || p.route).collect();
-    if !shown.is_empty() {
-        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(60, 20, 20, 120)).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
-            for pr in shown {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(format!("{} {}", if pr.blocks { "✖" } else { "!" }, pr.text)).small().color(if pr.blocks { WARN } else { AMBER }));
-                    if let Some(at) = pr.at.filter(|_| pr.route) {
-                        if ui.small_button("show").on_hover_text("Fly the camera there").clicked() {
-                            *act = Some(Act::FlyTo(Vec2::new(at.x, at.y)));
-                        }
-                    }
-                });
+    // [r42-transit] What is only a note (the turn at the end of a two-way
+    // line) stands below them in plain text.
+    let (notes, wrong): (Vec<&problems::Problem>, Vec<&problems::Problem>) = probs.iter().filter(|p| edit.is_some() || p.blocks || p.route).partition(|p| p.note);
+    let mut say = |ui: &mut egui::Ui, pr: &problems::Problem| {
+        ui.horizontal_wrapped(|ui| {
+            let text = egui::RichText::new(if pr.note { pr.text.clone() } else { format!("{} {}", if pr.blocks { "✖" } else { "!" }, pr.text) }).small();
+            ui.label(if pr.note { text.weak() } else { text.color(if pr.blocks { WARN } else { AMBER }) });
+            if let Some(at) = pr.at.filter(|_| pr.route) {
+                if ui.small_button("show").on_hover_text("Fly the camera there").clicked() {
+                    *act = Some(Act::FlyTo(Vec2::new(at.x, at.y)));
+                }
             }
         });
+    };
+    if !wrong.is_empty() {
+        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(60, 20, 20, 120)).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| wrong.iter().for_each(|pr| say(ui, pr)));
     } else if edit.is_some() {
         ui.label(egui::RichText::new("✔ runs as drawn").small().color(GOOD));
     }
+    notes.iter().for_each(|pr| say(ui, pr));
     if edit.is_some() {
         hint(ui, "On the map: click a street to add a stop (it goes in where it belongs along the loop); a + below picks the gap instead. Drag a stop to move it, right-click or Delete removes it, click another line's stop to share it.");
     }
@@ -545,7 +580,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
                 let broken = r.broken.contains(&i) || probs.iter().any(|p| p.blocks && p.leg == Some(i));
                 let (mins, timed) = r.leg_minutes(i, tsp);
                 // [r25-buses] A leg that turns back or goes round: marked.
-                let odd = probs.iter().any(|p| p.route && p.leg == Some(i));
+                let odd = probs.iter().any(|p| p.route && !p.note && p.leg == Some(i));
                 Leg { text: if broken && r.against.contains(&i) { "ONE-WAY".into() } else if broken { "NO ROAD".into() } else { format!("{}{}{:.0} min", if odd { "! " } else { "" }, if timed { "" } else { "~" }, mins.max(1.0)) }, broken }
             })
             .collect()
@@ -861,10 +896,16 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
         },
         // Kept in the window's memory (`window`).
         Act::PickOther(_) => {}
+        Act::BusLanes(r, on) => {
+            p.flags.message = match w.set_line_bus_lanes(r, on) {
+                Ok(m) => format!("{m}."),
+                Err(e) => format!("No bus lanes: {e}."),
+            }
+        }
         Act::TwoWay(r, on) => match w.set_bus_route_two_way(r, on) {
             Ok(()) => {
                 p.tools.stop_sel = None;
-                p.flags.message = if on { "Two-way: the buses come back along the far kerbs.".into() } else { "A loop again: the buses run round the stops one way.".into() };
+                p.flags.message = if on { "Two-way: the buses come back along the far curbs.".into() } else { "A loop again: the buses run around the stops one way.".into() };
             }
             Err(e) => p.flags.message = e,
         },

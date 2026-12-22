@@ -16,6 +16,9 @@ pub const PAVE_Y: f32 = 0.155;
 pub const LOT_Y: f32 = 0.04;
 /// The carriageway's surface.
 pub const ASPHALT_Y: f32 = 0.05;
+/// [r42-transit] A bus lane's colored surfacing, over the asphalt and under
+/// every line and letter.
+pub const BUS_LANE_Y: f32 = 0.072;
 /// Lane lines and arrows, over the asphalt.
 pub const MARK_Y: f32 = 0.085;
 

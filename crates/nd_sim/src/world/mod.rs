@@ -44,6 +44,8 @@ mod flags_s_tests;
 mod lot_memory_tests;
 /// [benches] Seats on park benches.
 pub mod benches;
+/// [r42-transit] Bus lanes on the streets.
+pub mod bus_lanes;
 mod buses;
 /// [lines] Inserting and sharing bus stops.
 pub mod bus_edit;
@@ -1318,6 +1320,11 @@ pub struct World {
     /// other way is paved. Old saves load with none (`world/tracks.rs`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub way_surfaces: BTreeMap<u64, crate::roads::WaySurface>,
+    /// [r42-transit] The ways of the plan whose curb lanes are bus lanes, by
+    /// their gesture numbers (`Segment::way`). Old saves load with none
+    /// (`world/bus_lanes.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub bus_lanes: std::collections::BTreeSet<u64>,
     /// [r34-offroad] The military base, if one is placed: its upgrade
     /// step, footprint, motor pool, events and fee (`crate::military`,
     /// `world/military.rs`). Old saves load with none.
@@ -1489,6 +1496,7 @@ impl World {
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
             way_surfaces: BTreeMap::new(),
+            bus_lanes: Default::default(),
             military: Default::default(),
         };
         let on_site = site.is_some();

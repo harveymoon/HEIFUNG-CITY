@@ -166,6 +166,9 @@ pub struct LaneNetwork {
     /// [r34-offroad] Some lane is a gravel road or dirt track
     /// (`Lane::track`): the route searches skip the track rule when none is.
     pub has_tracks: bool,
+    /// [r42-transit] Some lane is a bus lane (`Lane::bus`): the route
+    /// searches and lane changes skip the bus lane rule when none is.
+    pub has_bus_lanes: bool,
     /// [r4-flags-sim] Per lane: no way out of it to the rest of the roads
     /// (`mark_traps`).
     pub trap: Vec<bool>,
@@ -368,6 +371,7 @@ impl LaneNetwork {
         }
         self.rail_closed_any = false;
         self.has_tracks = false;
+        self.has_bus_lanes = false;
         // [r30-junctions] (PT31-31) Short pieces in a junction's room go
         // into the junction (before the lanes are cut back to the radii).
         let swallow_joins = crate::prof!("ln.swallow", self.swallow_short_arms(roads));

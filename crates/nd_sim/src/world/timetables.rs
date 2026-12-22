@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::subway::MetroLineId;
-use crate::timetable::{Kind, LineRef, Preset, Timeline, Timetable};
+use crate::timetable::{Kind, LineRef, Part, Preset, Service, Timeline, Timetable};
 
 /// [r4-timetable] What a passenger train run beyond the standard timetable
 /// costs (crew, power, track access); the standard timetable's trains are
@@ -19,6 +19,13 @@ pub const RAIL_RUN_COST: f32 = 60.0;
 /// [r4-timetable] What a ferry sailing beyond the standard timetable costs
 /// (crew and fuel); the standard sailings are in the terminal's upkeep.
 pub const FERRY_RUN_COST: f32 = 40.0;
+/// [r42-transit] What each boat and its crew beyond the
+/// `ports::FERRIES_PER_TERMINAL` in a terminal's upkeep costs a day it sails.
+pub const FERRY_BOAT_PER_DAY: f32 = 120.0;
+
+/// [r42-transit] How full a service that follows its riders plans its runs:
+/// room to spare, so a busy quarter hour still finds a seat.
+const FILL: f32 = 0.7;
 
 impl World {
     /// Every line there is to timetable, in the Lines window's order: bus
@@ -69,6 +76,13 @@ impl World {
     /// `headway` follow its day part, so the old controls and readers
     /// still say what runs most of the day.
     pub fn set_line_timetable(&mut self, line: LineRef, t: Option<Timetable>) -> Result<Timetable, String> {
+        // [r42-transit] Values set by hand are the player's: no longer the
+        // riders'. (Its hours may be theirs and the values still follow.)
+        let had = self.line_schedule(line).map(|(t, _)| t.values);
+        self.put_line_timetable(line, t.map(|t| Timetable { follow: t.follow && had == Some(t.values), ..t }))
+    }
+
+    fn put_line_timetable(&mut self, line: LineRef, t: Option<Timetable>) -> Result<Timetable, String> {
         let t = t.map(|t| t.clamped(line.kind()));
         let day = t.map(|t| t.value(crate::timetable::Part::Day));
         match line {
@@ -101,7 +115,46 @@ impl World {
     pub fn set_line_preset(&mut self, line: LineRef, preset: Preset) -> Result<Timetable, String> {
         let (now, _) = self.line_schedule(line).ok_or("no such line")?;
         let t = preset.timetable(line.kind(), now.value(crate::timetable::Part::Day));
-        self.set_line_timetable(line, Some(t))
+        self.put_line_timetable(line, Some(t))
+    }
+
+    /// [r42-transit] What a run of `line` costs and holds, for fitting its
+    /// service to its riders.
+    fn line_service(&self, line: LineRef) -> Option<Service> {
+        Some(match line {
+            // The riders aboard at once are about a quarter of those who
+            // board in a loop.
+            LineRef::Bus(r) => Service {
+                cost: crate::transit::BUS_UPKEEP_PER_DAY / (crate::transit::SERVICE_END - crate::transit::SERVICE_START) as f32,
+                room: 4.0 * FILL * crate::transit::BUS_CAPACITY as f32,
+                longest: 0,
+                loop_min: self.transit.routes.get(r)?.loop_minutes(self.config.traffic_seconds_per_tick),
+            },
+            LineRef::Metro(_) => Service { cost: 2.0 * crate::subway::RUN_COST, room: 2.0 * FILL * crate::subway::CAPACITY as f32, longest: crate::subway::LONGEST_HEADWAY, loop_min: 0.0 },
+            LineRef::Rail => Service { cost: RAIL_RUN_COST, room: 2.0 * FILL * crate::subway::CAPACITY as f32, longest: Kind::Rail.standard(), loop_min: 0.0 },
+            LineRef::Ferry(b) => Service { cost: FERRY_RUN_COST, room: FILL * self.ports.kind_of(b)?.ferry_capacity() as f32, longest: Kind::Ferry.standard(), loop_min: 0.0 },
+        })
+    }
+
+    /// [r42-transit] Midnight: the lines that follow their riders take
+    /// tomorrow's service from today's. A metro line the player has set
+    /// nothing for (no timetable, the headway it was built with) starts to. A
+    /// ferry terminal only when asked: a pier takes one boat at a time, and
+    /// when they all ran more boats of themselves, those filled the pier of
+    /// the terminal the others sail to and its own could not leave (Blas
+    /// Islands: from ten sailings a day to one).
+    fn fit_to_riders(&mut self) {
+        for line in self.timetabled_lines() {
+            let Some((t, custom)) = self.line_schedule(line) else { continue };
+            let t = match line.kind() {
+                Kind::Metro if !custom && t.value(Part::Day) == Kind::Metro.standard() => Preset::Riders.timetable(Kind::Metro, t.value(Part::Day)),
+                _ if t.follow => t,
+                _ => continue,
+            };
+            let (Some(s), Some(day)) = (self.line_service(line), self.line_timeline(line).map(|l| l.today.clone())) else { continue };
+            // (Only a line that is gone is refused.)
+            let _ = self.put_line_timetable(line, Some(t.for_riders(line.kind(), &day, &s)));
+        }
     }
 
     /// The city's default timetable for new lines; with `apply`, every
@@ -239,6 +292,12 @@ impl World {
         for (b, x) in charges {
             self.economy.debit_item(Flow::TransitUpkeep, x, Item::Building(b));
         }
+        // [r42-transit] And the boats that sailed beyond the two in the upkeep.
+        let boats: Vec<(BuildingId, f32)> = self.ports.ports.values().filter_map(|p| Some((p.building?, p.boats_today.saturating_sub(crate::ports::FERRIES_PER_TERMINAL as u32) as f32 * FERRY_BOAT_PER_DAY))).filter(|x| x.1 > 0.0).collect();
+        for (b, x) in boats {
+            self.economy.debit_item(Flow::TransitUpkeep, x, Item::Building(b));
+        }
+        self.fit_to_riders();
         for r in self.transit.routes.values_mut() {
             r.timeline.roll();
         }
@@ -250,6 +309,7 @@ impl World {
             if p.kind.is_ferry() {
                 p.timeline.roll();
                 p.extra_today = 0;
+                p.boats_today = 0;
             }
         }
     }

@@ -130,6 +130,8 @@ impl World {
 
     /// Every pair of ferry terminals in town a boat can sail between, with
     /// the length of the sailing. Worked out with the port links.
+    /// [r42-transit] With them, how long each terminal's longest run keeps a
+    /// boat away (`Port::longest_run`).
     pub(in crate::world) fn refresh_ferry_links(&mut self) {
         let terms: Vec<(BuildingId, Vec2, PortKind)> = self.ports.ports.values().filter(|p| p.kind.is_ferry() && p.sails()).filter_map(|p| p.building.map(|b| (b, p.berth, p.kind))).collect();
         let mut pairs = Vec::new();
@@ -140,7 +142,8 @@ impl World {
                 ends.push((i, j));
             }
         }
-        let (routes, _) = self.landscape.water_routes_batch(&pairs, &[]);
+        let berths: Vec<Vec2> = terms.iter().map(|t| t.1).collect();
+        let (routes, outs) = self.landscape.water_routes_batch(&pairs, &berths);
         let mut links = Vec::new();
         for ((i, j), r) in ends.into_iter().zip(routes) {
             let Some(r) = r else { continue };
@@ -148,6 +151,16 @@ impl World {
             links.push(FerryLink { a: terms[i].0, b: terms[j].0, metres: crate::geom::path_length(&r), cars: large(terms[i].2) && large(terms[j].2) });
         }
         self.ports.links = links;
+        let speed = self.config.metres_per_tick(ports::FERRY_SPEED).max(0.01);
+        for ((b, ..), out) in terms.iter().zip(outs) {
+            let across = self.ports.links.iter().filter(|l| l.other(*b).is_some()).map(|l| l.metres / speed).fold(0.0, f32::max);
+            let land = &self.landscape;
+            let Some(port) = self.ports.ports.values_mut().find(|p| p.building == Some(*b)) else { continue };
+            // (Hurried along once out of sight, and unloading at home.)
+            let away = out.iter().filter(|(e, _)| port.remote.iter().any(|r| r.edge == *e)).map(|(_, r)| Self::sailing_ticks(land, r, 0.0, speed, true)).fold(0.0, f32::max);
+            let to_town = if away > 0.0 { 2.0 * away + ports::FERRY_UNLOAD as f32 } else { 0.0 };
+            port.longest_run = to_town.max(2.0 * across) + 2.0 * port.kind.ferry_ship().ferry_dwell() as f32;
+        }
     }
 
     /// [ferry-islands] The links at terminal `b`.
@@ -724,7 +737,7 @@ impl World {
             self.ports.missed.insert(id);
             self.ports.stats.missed_last_boat_today += 1;
             if let Some(p) = self.ports.ports.values_mut().find(|p| p.building == Some(board)) {
-                p.timeline.miss(m / 60);
+                p.timeline.miss(m / 60, 1);
             }
             let first = self.ports.port_of(board).map(|p| p.schedule().next_running(tick, crate::timetable::Kind::Ferry)).unwrap_or(tick);
             let text = format!("Missed the last boat. First one's at {}. Long night on the pier.", crate::timetable::hm((first % 1440) as u32));

@@ -407,6 +407,10 @@ pub struct Commute {
     /// drive under way set off with; 0: none.
     #[serde(default)]
     pub eta_drive: f32,
+    /// [r42-transit] Minutes the way chosen for the trip under way should
+    /// take by its own sums (before `World::mode_pace`); 0: not chosen.
+    #[serde(default)]
+    pub expected: f32,
     /// [carlife] The day (plus one; 0: never) this person last bought or
     /// sold a car. Nobody trades their car again for `WHEELS_HOLD_DAYS`:
     /// in a jammed city drivers sold for the jams and bought again for

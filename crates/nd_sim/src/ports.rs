@@ -47,6 +47,7 @@ pub const FREIGHTER_SPEED: f32 = 6.0;
 pub const FERRY_SPEED: f32 = 8.0;
 /// Sim minutes a ship stands at the pier.
 pub const FREIGHTER_DWELL: u32 = 60;
+/// (A car ferry; a passenger boat takes `ShipKind::ferry_dwell`.)
 pub const FERRY_DWELL: u32 = 20;
 /// Minutes between freighters calling at a port, and between ferries.
 pub const FREIGHT_HEADWAY: u64 = 240;
@@ -90,6 +91,11 @@ pub fn crane_hold_step(held: Option<u64>, room: bool, tick: u64) -> (bool, Optio
 /// [ferries] Ferries a terminal runs at once (one can be away off the map
 /// while the next sails).
 pub const FERRIES_PER_TERMINAL: usize = 2;
+/// [r42-transit] The most a terminal runs to keep a short headway
+/// (`World::ferry_fleet`).
+pub const FERRY_FLEET_MAX: usize = 6;
+/// [r42-transit] Minutes locals wait on a pier before they give the boat up.
+pub const PIER_PATIENCE: f32 = 90.0;
 /// [ferries] How much faster a ship goes once it is beyond the map edge,
 /// out of sight, so a run to the next town does not take half a day.
 pub const OFF_MAP_SPEEDUP: f32 = 6.0;
@@ -189,6 +195,11 @@ impl PortKind {
             PortKind::FerryTerminalLarge => 40,
             _ => 0,
         }
+    }
+
+    /// The boat a ferry terminal of this kind runs.
+    pub fn ferry_ship(self) -> ShipKind {
+        if self.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry }
     }
 
     pub fn label(self) -> &'static str {
@@ -393,6 +404,19 @@ pub struct Port {
     /// boats until it opens. Kept by `World::refresh_port_links`.
     #[serde(default)]
     pub site: bool,
+    /// [r42-transit] Locals the last boat had no room for, still on the pier
+    /// (`World::pier_locals`).
+    #[serde(default)]
+    pub left_behind: f32,
+    /// [r42-transit] The most of its ferries out at once today, each beyond
+    /// `FERRIES_PER_TERMINAL` paid for at midnight.
+    #[serde(default)]
+    pub boats_today: u32,
+    /// [r42-transit] Minutes its longest run takes a boat, out and back: to
+    /// another terminal in town or to a town off the map. Worked out with
+    /// the links (`World::refresh_ferry_links`; not saved).
+    #[serde(skip)]
+    pub longest_run: f32,
 }
 
 /// [pt-visual] See [`Port::moored`].
@@ -541,7 +565,7 @@ impl Port {
         let root = shore.point - seaward * (back + 1.0);
         let tip = shore.point + seaward * reach;
         let berth = shore.point + seaward * (reach + if matches!(kind, PortKind::ShippingPort | PortKind::FishingPortLarge) { 9.0 } else { 5.0 }).min(if w.width.is_finite() { w.width * 0.5 } else { f32::MAX });
-        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0, site: false };
+        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0, site: false, left_behind: 0.0, boats_today: 0, longest_run: 0.0 };
         for c in port.corners().iter().chain(std::iter::once(&center)) {
             if land.is_water(*c) {
                 return Err("the shore is too ragged here: part of the dock would stand in the water".into());
@@ -585,6 +609,12 @@ impl ShipKind {
     /// [ferries] (D6) A ferry, small or a car ferry.
     pub fn is_ferry(self) -> bool {
         matches!(self, ShipKind::Ferry | ShipKind::CarFerry)
+    }
+
+    /// [r42-transit] Minutes a ferry stands at each pier: a passenger boat
+    /// ties up, lets off and boards in twelve; cars take longer.
+    pub fn ferry_dwell(self) -> u32 {
+        if self == ShipKind::Ferry { 12 } else { FERRY_DWELL }
     }
 
     /// [sc-cross] Air draft: how high it stands over the waterline (m), as
@@ -1310,7 +1340,7 @@ impl Ports {
 /// (`World::ferry_estimate`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FerryEstimate {
-    /// Residents within 500 m of the pier.
+    /// Residents within 500 m of the pier with no other terminal nearer.
     pub near: u32,
     /// Towns off the map its water reaches, other terminals it would link.
     pub towns: u32,
@@ -1329,7 +1359,7 @@ impl FerryEstimate {
             return format!("no ferries would run: its water reaches no other terminal and no town off the map ({} residents within 500 m)", self.near);
         }
         let cars = if self.cars > 0 { format!(" and {} cars", self.cars) } else { String::new() };
-        format!("about {} riders{cars} a day on {} sailings ({} residents within 500 m; {} town{} off the map, {} other terminal{}): fares about {:.0} a day against {:.0} upkeep", self.riders, self.sailings, self.near, self.towns, if self.towns == 1 { "" } else { "s" }, self.terminals, if self.terminals == 1 { "" } else { "s" }, self.fares, self.upkeep)
+        format!("about {} riders{cars} a day on {} sailings ({} residents within 500 m and nearest to it; {} town{} off the map, {} other terminal{}): fares about {:.0} a day against {:.0} upkeep", self.riders, self.sailings, self.near, self.towns, if self.towns == 1 { "" } else { "s" }, self.terminals, if self.terminals == 1 { "" } else { "s" }, self.fares, self.upkeep)
     }
 }
 

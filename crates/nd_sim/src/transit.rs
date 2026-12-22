@@ -29,6 +29,9 @@ pub const BUS_CAPACITY: usize = 40;
 pub const BUS_BIKE_RACK: usize = 4;
 /// Seconds a bus stands at a stop.
 pub const DWELL_SECONDS: f32 = 18.0;
+/// [r42-transit] And how much longer to turn around in the street at the end
+/// of its line, where nothing nearer lets it (`LaneNetwork::find_end_leg`).
+pub const TURN_SECONDS: f32 = 25.0;
 /// Sim minutes a rider waits before giving up and walking. Vehicles move
 /// `traffic_seconds_per_tick` (4) seconds per clock minute, so a bus loop of
 /// a kilometre comes round in well under an hour; three hours is a generous
@@ -92,6 +95,10 @@ pub const BUS_UPKEEP_PER_DAY: f32 = 150.0;
 pub const DEPOT_COST: f32 = 15_000.0;
 pub const DEPOT_UPKEEP_PER_DAY: f32 = 250.0;
 pub const DEPOT_CAPACITY: u32 = 10;
+/// [r42-transit] The most buses one line runs, from as many depots as it
+/// takes. (It was one depot's ten whatever the line's length: an 8 km line
+/// in traffic had a bus every hour at best.)
+pub const MAX_LINE_BUSES: u32 = 30;
 pub const DEPOT_JOBS: u16 = 12;
 pub const DEPOT_MIN_AREA: f32 = 500.0;
 /// A ride may be this many times the crow-flight distance, plus
@@ -112,11 +119,13 @@ pub const DETOUR_SLACK: f32 = 50.0;
 
 /// [r25-buses] What is odd about leg `i` driven on `lanes` (`line` its
 /// polyline): turning back (only when there is no other way:
-/// `turns_back`), or a detour against the shortest legal drive.
-pub fn leg_note(net: &LaneNetwork, i: usize, lanes: &[LaneId], s0: f32, s1: f32, line: &[Vec2], turns_back: bool) -> Option<LineProblem> {
+/// `turns_back`; around the `end` of a two-way line, as such a line does),
+/// or a detour against the shortest legal drive.
+pub fn leg_note(net: &LaneNetwork, i: usize, lanes: &[LaneId], s0: f32, s1: f32, line: &[Vec2], turns_back: bool, end: bool) -> Option<LineProblem> {
     if turns_back {
-        let back = lanes.iter().map(|&l| &net.lanes[l as usize]).find(|l| l.uturn || l.turnaround)?;
-        return Some(LineProblem::TurnsBack { leg: i, at: back.points[0], circle: !back.uturn });
+        // [r42-transit] (Neither: around in the street, where it stands.)
+        let back = lanes.iter().map(|&l| &net.lanes[l as usize]).find(|l| l.uturn || l.turnaround);
+        return Some(LineProblem::TurnsBack { leg: i, at: back.map_or(line[0], |l| l.points[0]), circle: back.is_some_and(|l| !l.uturn), end });
     }
     let (first, last) = (*lanes.first()?, *lanes.last()?);
     let metres = crate::geom::path_length(line);
@@ -423,7 +432,9 @@ pub enum LineProblem {
     /// [r25-buses] No way from stop `leg` to the next but turning back: a
     /// U-turn at a junction, or (`circle`) round a dead end's turning
     /// circle, at `at`. Buses never turn back where any other way exists.
-    TurnsBack { leg: usize, at: Vec2, circle: bool },
+    /// [r42-transit] But around the `end` of a two-way line, where that is
+    /// how the line is meant to run: a note, nothing to put right.
+    TurnsBack { leg: usize, at: Vec2, circle: bool, end: bool },
     /// [r25-buses] The leg's drive (`metres`) is more than `DETOUR_FACTOR`
     /// times the shortest legal one (`shortest`: permitted turns, no
     /// U-turn, no lane change across a junction's solid line); `at` is
@@ -453,6 +464,12 @@ impl LineProblem {
     /// Stops a line from running at all (as opposed to a warning).
     pub fn blocks(&self) -> bool {
         matches!(self, LineProblem::TooFewStops | LineProblem::NoRoad { .. } | LineProblem::OneWayAgainst { .. } | LineProblem::NoBuses | LineProblem::NoDepot | LineProblem::DepotUnreachable)
+    }
+
+    /// [r42-transit] Nothing wrong: how the line runs, worth knowing (its
+    /// turn at the end, its hours at night).
+    pub fn is_note(&self) -> bool {
+        matches!(self, LineProblem::TurnsBack { end: true, .. } | LineProblem::OutOfService { .. })
     }
 
     /// The leg it is about, for marking on the map or the strip.
@@ -500,8 +517,9 @@ impl std::fmt::Display for LineProblem {
             LineProblem::NoRoad { leg } => write!(f, "no road from stop {} to the next: move one of them, or join the streets", leg + 1),
             LineProblem::OneWayAgainst { leg } => write!(f, "stop {} to the next runs against a one-way street (buses only drive one-way streets and ramps the way they go): swap the two stops round, or add a stop on a street that leads back", leg + 1),
             LineProblem::LongWayRound { leg, metres, direct } => write!(f, "stop {} to the next is a {:.0} m drive for {:.0} m apart (a one-way street, or a stop on the far kerb?)", leg + 1, metres, direct),
-            LineProblem::TurnsBack { leg, circle: false, .. } => write!(f, "stop {} to the next has no way but a U-turn: move a stop, or join the streets so the bus can go round the block", leg + 1),
-            LineProblem::TurnsBack { leg, circle: true, .. } => write!(f, "stop {} to the next has no way but round a dead end's turning circle: move a stop, or join the streets so the bus can go round the block", leg + 1),
+            LineProblem::TurnsBack { leg, circle, end: true, .. } => write!(f, "end of the line: after stop {} the bus turns around {}", leg + 1, if *circle { "in the dead end's circle" } else { "at the lights or in the street" }),
+            LineProblem::TurnsBack { leg, circle: false, .. } => write!(f, "the bus turns back between stop {} and the next, at lights or in the street: there is no block to go around nearby. Move a stop, or join the streets", leg + 1),
+            LineProblem::TurnsBack { leg, circle: true, .. } => write!(f, "the bus turns around in a dead end's circle between stop {} and the next: there is no block to go around nearby. Move a stop, or join the streets", leg + 1),
             LineProblem::Detour { leg, metres, shortest, .. } => write!(f, "stop {} to the next is a {:.0} m drive where {:.0} m would do: a turn there the bus is not let into, or a lane it cannot reach in time (lane arrows?)", leg + 1, metres, shortest),
             LineProblem::NoBuses => write!(f, "set to run no buses"),
             LineProblem::NoDepot => write!(f, "no bus depot: build one, buses start and end the day there"),
@@ -822,13 +840,21 @@ impl Transit {
         if n < 2 {
             return;
         }
-        for (i, leg) in Self::plan_bus_legs(net, &route.stops).into_iter().enumerate() {
+        let (stops, two_way) = (route.stops.clone(), route.two_way);
+        for (i, leg) in Self::plan_bus_legs(net, &stops, two_way).into_iter().enumerate() {
             let a = route.stops[i];
             let b = route.stops[(i + 1) % n];
             match leg {
                 Some(((lanes, s0, s1), turns_back)) => {
-                    let line = net.polyline(&lanes, s0, s1);
-                    route.leg_notes.extend(leg_note(net, i, &lanes, s0, s1, &line, turns_back));
+                    let mut line = net.polyline(&lanes, s0, s1);
+                    // [r42-transit] Around in the street at the stop.
+                    if line.first().is_some_and(|p| p.distance(a.pos) > crate::roads::LANE_WIDTH) {
+                        line.insert(0, a.pos);
+                    }
+                    if line.last().is_some_and(|p| p.distance(b.pos) > crate::roads::LANE_WIDTH) {
+                        line.push(b.pos);
+                    }
+                    route.leg_notes.extend(leg_note(net, i, &lanes, s0, s1, &line, turns_back, two_way && Self::around_the_end(&stops, i)));
                     route.legs.push(line);
                     route.leg_lanes.push(Some((lanes, s0, s1)));
                 }
@@ -850,12 +876,21 @@ impl Transit {
     /// that has driven one leg is on the lane the next begins with.
     /// [r25-buses] Never turning back where any other way exists.
     pub fn plan_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<(Vec<LaneId>, f32, f32)>> {
-        Self::plan_bus_legs(net, stops).into_iter().map(|l| l.map(|(r, _)| r)).collect()
+        Self::plan_bus_legs(net, stops, false).into_iter().map(|l| l.map(|(r, _)| r)).collect()
+    }
+
+    /// [r42-transit] Is leg `i` of a two-way line the drive around one of its
+    /// ends: from the last stop out to the first one back, or home?
+    fn around_the_end(stops: &[BusStop], i: usize) -> bool {
+        let n = stops.len();
+        i + 1 == n || n == 2 || stops[i].back != stops[i + 1].back
     }
 
     /// [r25-buses] `plan_legs`, and whether each leg can only turn back
     /// (`LaneNetwork::find_bus_leg`).
-    pub fn plan_bus_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<((Vec<LaneId>, f32, f32), bool)>> {
+    /// [r42-transit] On a `two_way` line the legs around its two ends may
+    /// turn around there (`LaneNetwork::find_end_leg`).
+    pub fn plan_bus_legs(net: &LaneNetwork, stops: &[BusStop], two_way: bool) -> Vec<Option<((Vec<LaneId>, f32, f32), bool)>> {
         let n = stops.len();
         if n < 2 {
             return Vec::new();
@@ -863,7 +898,11 @@ impl Transit {
         (0..n)
             .map(|i| {
                 let (a, b) = (stops[i], stops[(i + 1) % n]);
-                net.find_bus_leg(a.segment, a.pos, b.segment, b.pos)
+                if two_way && Self::around_the_end(stops, i) {
+                    net.find_end_leg(a.segment, a.pos, b.segment, b.pos)
+                } else {
+                    net.find_bus_leg(a.segment, a.pos, b.segment, b.pos)
+                }
             })
             .collect()
     }

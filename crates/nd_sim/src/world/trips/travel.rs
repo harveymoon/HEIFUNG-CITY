@@ -227,6 +227,7 @@ impl World {
                     self.record_leg(id, log_from, target, purpose, crate::travel_log::mode_bit(opt.mode), fresh, Some((modes.as_slice(), k)));
                     if fresh {
                         self.begin_trip(id, opt.mode, dist);
+                        self.citizens[id].commute.expected = opt.minutes / self.mode_pace(opt.mode);
                         // [passengers] Coworkers and family setting off
                         // from here the same way come along.
                         crate::prof!("tt_pick_up", self.pick_up(id, origin, target, purpose));
@@ -301,6 +302,7 @@ impl World {
             self.record_leg(id, log_from, target, purpose, bits, fresh, Some((modes.as_slice(), k)));
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
+                self.citizens[id].commute.expected = opt.minutes / self.mode_pace(opt.mode);
             }
             if let (Some(at), TripMode::Walk) = (bike_missing, opt.mode) {
                 let d = &mut self.vehicles.bikes.today;
@@ -425,7 +427,7 @@ impl World {
         let mut push = |mode: TripMode, minutes: f32, money: f32, comfort: f32, plan: ModePlan| {
             let pain = c.commute.pain_of(mode);
             let cost = option_cost(minutes, time_w, money, money_w, comfort, pain);
-            cheapest.set(cheapest.get().min(cost));
+            cheapest.set(cheapest.get().min(cost + minutes * (self.mode_pace(mode) - 1.0) * time_w));
             out.push(ModeOption { mode, minutes, money, comfort, pain, cost, plan });
         };
         // On foot: always possible, tiring when long.
@@ -524,12 +526,14 @@ impl World {
                     0 => 30.0,
                     n => (n as f32).min(120.0),
                 };
-                let minutes = (q.from.distance(stop) + end.distance(q.to)) / walk + wait + dist / (15.0 * secs);
+                // [r42-transit] The walks as every walk is reckoned (x 1.25 of
+                // the crow's: the train's and the metro's went by the crow).
+                let minutes = (q.from.distance(stop) + end.distance(q.to)) * 1.25 / walk + wait + dist / (15.0 * secs);
                 push(TripMode::Train, minutes, rail::RAIL_FARE, crowd, ModePlan::Train { board, alight, stop });
                 // [bike-parking] Bike and ride to the station's racks.
                 let to_stop = q.from.distance(stop);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(stop, 60.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.0 + end.distance(q.to) / walk + wait + dist / (15.0 * secs);
+                    let minutes = to_stop * 1.2 / bike + 1.0 + end.distance(q.to) * 1.25 / walk + wait + dist / (15.0 * secs);
                     let comfort = crowd + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Train, minutes, rail::RAIL_FARE, comfort, ModePlan::ParkRide { stop, leg: TransitLeg::Rail { board, alight } });
                 }
@@ -544,14 +548,15 @@ impl World {
             if let Some(p) = self.plan_subway_trip_now(q.from, q.to) {
                 let at = arrive(q.from.distance(p.entrance));
                 let headway = self.subway.lines.get(p.line).map_or(crate::subway::DEFAULT_HEADWAY, |l| l.headway_at(at).unwrap_or(l.headway)) as f32;
-                let minutes = (q.from.distance(p.entrance) + p.exit.distance(q.to)) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
-                push(TripMode::Subway, minutes, crate::subway::FARE, crowd * 0.8, ModePlan::Subway { line: p.line, board: p.board, alight: p.alight, stop: p.entrance });
+                let minutes = (q.from.distance(p.entrance) + p.exit.distance(q.to)) * 1.25 / walk + 2.0 + headway * 0.5 + p.minutes_riding;
+                let fare = if p.change { 2.0 } else { 1.0 } * crate::subway::FARE;
+                push(TripMode::Subway, minutes, fare, crowd * 0.8, ModePlan::Subway { line: p.line, board: p.board, alight: p.alight, stop: p.entrance });
                 // [bike-parking] Bike and ride to the metro's racks.
                 let to_stop = q.from.distance(p.entrance);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(p.entrance, 50.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.0 + p.exit.distance(q.to) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + p.exit.distance(q.to) * 1.25 / walk + 2.0 + headway * 0.5 + p.minutes_riding;
                     let comfort = crowd * 0.8 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
-                    push(TripMode::Subway, minutes, crate::subway::FARE, comfort, ModePlan::ParkRide { stop: p.entrance, leg: TransitLeg::Subway { line: p.line, board: p.board, alight: p.alight } });
+                    push(TripMode::Subway, minutes, fare, comfort, ModePlan::ParkRide { stop: p.entrance, leg: TransitLeg::Subway { line: p.line, board: p.board, alight: p.alight } });
                 }
             }
         }
@@ -723,6 +728,12 @@ impl World {
         // fall through when tried); past `BIKE_EASY` the bike likewise
         // falls off. A walk for its own sake (a stroll, a bench, the park)
         // is exempt.
+        // [r42-transit] Every way at the pace trips by it really go.
+        for o in out.iter_mut() {
+            let more = o.minutes * (self.mode_pace(o.mode) - 1.0);
+            o.minutes += more;
+            o.cost += more * time_w;
+        }
         let leisure = is_leisure(q.purpose);
         let other_way = out.iter().any(|o| o.mode != TripMode::Walk);
         for o in out.iter_mut() {

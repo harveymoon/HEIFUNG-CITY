@@ -92,7 +92,7 @@ fn a_leg_with_no_way_but_turning_back_keeps_it_and_says_where() {
     }).collect();
     assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0, 1], "both legs say so: {problems:?}");
     assert!(at.iter().all(|x| x.1.x < 10.0 && x.1.y.abs() < 410.0), "with where: {at:?}");
-    assert!(problems.iter().all(|p| !p.blocks()), "a warning: the line still runs");
+    assert!(problems.iter().all(|p| !p.blocks() && !p.is_note()), "a warning: the line still runs");
 }
 
 /// A 2+2 main street from the east ending in a T on a 2+2 street at

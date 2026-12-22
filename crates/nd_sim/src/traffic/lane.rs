@@ -80,6 +80,12 @@ pub struct Lane {
     /// capable vehicles route along it, others only to or from a place on
     /// it (`Detour::offroad`, `routing::track_step`).
     pub track: bool,
+    /// [r42-transit] A bus lane: the curb lane of a street the player gave
+    /// one (`World::bus_lanes`), set by the world after every rebuild
+    /// (`LaneNetwork::apply_bus_lanes`). Buses drive it as any lane; other
+    /// vehicles keep out of it but to turn right or stop at the curb
+    /// (`routing::BUS_LANE_WEIGHT`, `lane_change::may_enter_bus_lane`).
+    pub bus: bool,
 }
 
 /// [tolls] A toll booth on a lane: where along it, what it charges and how
@@ -116,7 +122,7 @@ fn along(points: &[Vec2]) -> (Vec<f32>, f32) {
 impl Lane {
     pub(super) fn new(points: Vec<Vec2>, kind: LaneKind, end_node: NodeId, speed_limit: f32) -> Self {
         let (cum, length) = along(&points);
-        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, rail_box: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false }
+        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, rail_box: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false, bus: false }
     }
 
     /// Lay the lane along `points` instead.

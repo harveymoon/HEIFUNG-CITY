@@ -780,3 +780,147 @@ fn low_bridges_stop_tall_vessels_only() {
     let beside = [p + flow * 30.0, p + flow * 90.0];
     assert!(w.low_bridge_on(&beside, 20.0).is_none(), "a way that stays off the bridge is never stopped by it");
 }
+
+/// [r42-transit] The locals on a pier come by the minute: three boats half an
+/// hour apart carry as many as one after ninety minutes, those left behind
+/// wait for the next.
+#[test]
+fn a_ferry_carries_who_comes_to_the_pier() {
+    let (w, a, b) = two_terminals();
+    let mut port = w.ports.port_of(a).unwrap().clone();
+    let noon = 12 * 60;
+    let half = w.pier_locals(&port, a, Some(b), noon, 30);
+    let long = w.pier_locals(&port, a, Some(b), noon, 90);
+    assert!(half > 0.0 && (3.0 * half - long).abs() < 1e-3, "{half} each half hour, {long} in ninety minutes");
+    assert_eq!(w.pier_locals(&port, a, Some(b), noon, 600), long, "nobody waits on past their patience");
+    assert!(w.pier_locals(&port, a, Some(b), 8 * 60, 30) > half, "more in the rush");
+    port.left_behind = 40.0;
+    assert_eq!(w.pier_locals(&port, a, Some(b), noon, 30), half + 40.0);
+}
+
+/// Two open ferry terminals, either side of a river: (world, one, the other).
+fn two_terminals() -> (World, BuildingId, BuildingId) {
+    let mut w = valley(3);
+    w.economy.treasury = 500_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let mut built = Vec::new();
+    for (side, along) in [(1.0, 0.0), (-1.0, 120.0), (1.0, 260.0), (-1.0, -200.0)] {
+        if let Ok(b) = w.place_port(PortKind::FerryTerminal, p + n * side * (width * 0.5 + 20.0) + flow * along) {
+            built.push(b);
+        }
+        if built.len() == 2 {
+            break;
+        }
+    }
+    let [a, b] = built[..] else { panic!("two terminals on the river") };
+    for p in w.ports.ports.values_mut() {
+        (p.walk_connected, p.road_connected, p.site) = (true, true, false);
+    }
+    w.refresh_ferry_links();
+    (w, a, b)
+}
+
+/// [r42-transit] Everyone living by a pier counts at one terminal, the
+/// nearest, not at both ends of every crossing; and however many they are, no
+/// more come than fill a boat every `FERRY_HEADWAY`.
+#[test]
+fn people_by_a_pier_count_once_and_fill_no_more_than_the_standard_boats() {
+    let (mut w, a, b) = two_terminals();
+    let noon = 12 * 60;
+    let port = |w: &World, x: BuildingId| w.ports.port_of(x).unwrap().clone();
+    let come = |w: &World, at: BuildingId, to: BuildingId| w.pier_locals(&port(w, at), at, Some(to), noon, 90);
+    let (quiet_a, quiet_b) = (come(&w, a, b), come(&w, b, a));
+    let settle = |w: &mut World, n: usize| {
+        for i in 0..n {
+            w.citizens.insert(Citizen::newcomer(format!("Neighbor {i}"), 100 + i as u64, 40, Some(a), None, Vec2::ZERO, 0));
+        }
+    };
+    settle(&mut w, 240);
+    assert!((come(&w, a, b) - quiet_a - 240.0 / 12.0 * 0.8).abs() < 0.01, "a twelfth of them, off the rush: {} and {quiet_a}", come(&w, a, b));
+    assert_eq!(come(&w, b, a), quiet_b, "and not again across the river");
+    settle(&mut w, 20_000);
+    let full = come(&w, a, b);
+    assert!(full <= crate::ports::FERRY_CAPACITY as f32, "{full} for one boat");
+}
+
+/// [r42-transit] The boats a terminal runs: two in its upkeep, more to keep
+/// its headway on its longest run, a town off the map included; each one more
+/// that sailed is paid for at midnight, and none that did not.
+#[test]
+fn a_ferry_terminal_runs_the_boats_its_headway_takes_and_pays_for_those_that_sailed() {
+    use crate::timetable::{Kind, LineRef, Timetable};
+    let (mut w, a, _) = two_terminals();
+    let id = w.ports.ports.iter().find(|(_, p)| p.building == Some(a)).unwrap().0;
+    let across = w.ports.links.iter().map(|l| l.metres).fold(0.0, f32::max) / w.config.metres_per_tick(crate::ports::FERRY_SPEED);
+    assert!(!w.ports.ports[id].remote.is_empty());
+    let run = w.ports.ports[id].longest_run;
+    assert!(run > 2.0 * across + 100.0, "the run to the town off the map counts: {run:.0} minutes, {across:.0} across the river");
+    w.set_line_timetable(LineRef::Ferry(a), Some(Timetable::flat(Kind::Ferry, 60))).unwrap();
+    let want = ((run / 60.0).ceil() as usize).clamp(crate::ports::FERRIES_PER_TERMINAL, crate::ports::FERRY_FLEET_MAX);
+    assert!(want > crate::ports::FERRIES_PER_TERMINAL && w.ferry_fleet(a) == want, "{} boats, {want} for a run of {run:.0} minutes", w.ferry_fleet(a));
+    let paid = |w: &mut World| {
+        let before = w.economy.treasury;
+        w.daily_timetables();
+        before - w.economy.treasury
+    };
+    assert_eq!(paid(&mut w), 0.0, "none of them sailed");
+    w.ports.ports[id].boats_today = 4;
+    assert_eq!(paid(&mut w), 2.0 * crate::world::timetables::FERRY_BOAT_PER_DAY);
+    assert_eq!(paid(&mut w), 0.0, "counted afresh each day");
+}
+
+/// [r42-transit] Ferries keep the standard timetable, however many ride,
+/// until the player asks for one that follows them: a pier takes one boat at
+/// a time, and more boats from everywhere filled the busiest one's.
+#[test]
+fn a_ferry_terminal_keeps_its_timetable_until_the_player_changes_it() {
+    use crate::timetable::{Kind, LineRef, Part, Preset, Timetable};
+    let (mut w, a, _) = two_terminals();
+    let id = w.ports.ports.iter().find(|(_, p)| p.building == Some(a)).unwrap().0;
+    let line = LineRef::Ferry(a);
+    let busy_day = |w: &mut World| {
+        let t = &mut w.ports.ports[id].timeline;
+        for h in 6..22 {
+            for _ in 0..4 {
+                t.sample(h, 0, 0);
+            }
+            t.board(h, 600, 0);
+        }
+        w.daily_timetables();
+    };
+    busy_day(&mut w);
+    busy_day(&mut w);
+    assert_eq!(w.line_schedule(line), Some((Timetable::flat(Kind::Ferry, crate::ports::FERRY_HEADWAY as u32), false)));
+    w.set_line_preset(line, Preset::Riders).unwrap();
+    busy_day(&mut w);
+    let (t, own) = w.line_schedule(line).unwrap();
+    assert!(own && t.follow && t.value(Part::Day) < crate::ports::FERRY_HEADWAY as u32, "{t:?}");
+}
+
+/// [r42-transit] Two terminals whose waters do not meet: each goes on sailing
+/// out of town (after one run each their boats never sailed again).
+#[test]
+fn a_ferry_sails_on_when_the_other_terminal_is_on_another_water() {
+    let mut w = valley(3);
+    w.economy.treasury = 500_000.0;
+    let (p, _, n, width) = river_spot(&w);
+    let a = w.place_port(PortKind::FerryTerminal, p + n * (width * 0.5 + 20.0)).expect("a terminal on the river");
+    let mine = w.ports.ports.iter().find(|(_, x)| x.building == Some(a)).unwrap().0;
+    // Another one, no water between them (its berth stands on dry land).
+    let mut other = w.ports.ports[mine].clone();
+    other.berth = p + n * 900.0;
+    other.remote.clear();
+    other.building = w.buildings.keys().find(|b| *b != a).or(Some(a));
+    w.ports.ports.insert(other);
+    w.ports.ports[mine].site = false;
+    assert!(!w.ports.ports[mine].remote.is_empty(), "it has a town to sail to");
+    // Its next turn is for the other terminal in town.
+    w.ports.ports[mine].sailings = 1;
+    w.clock = SimClock::starting_at(1, 10, 0);
+    w.ports.ports[mine].last_sailing = 0;
+    let mut minds = IdleMind;
+    for _ in 0..40 {
+        w.tick(&mut minds);
+    }
+    assert!(w.ports.ports[mine].sailings > 1 && w.ports.ships.values().any(|s| s.port == a && s.remote.is_some()), "out of town instead: {} sailings", w.ports.ports[mine].sailings);
+}

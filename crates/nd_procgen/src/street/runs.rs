@@ -61,6 +61,19 @@ pub(super) fn continuation(roads: &RoadNetwork, node: NodeId, from_seg: SegmentI
     (f == lanes_fwd && b == lanes_bwd && roads.segment(next).tunnel == roads.segment(from_seg).tunnel && roads.segment(next).surface == roads.segment(from_seg).surface).then_some(next)
 }
 
+/// The run that arm (node, segment) at either end of a run is part of.
+pub(super) fn arm_runs(runs: &[Run]) -> HashMap<(u32, u32), usize> {
+    let mut out = HashMap::new();
+    for (ri, r) in runs.iter().enumerate() {
+        for (node, seg) in [(r.start_node, r.end_segs[0]), (r.end_node, r.end_segs[1])] {
+            if let Some(s) = seg {
+                out.insert((node.0, s.0), ri);
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn build_runs(roads: &RoadNetwork) -> Vec<Run> {
     let mut used: HashSet<u32> = HashSet::new();
     let mut runs = Vec::new();

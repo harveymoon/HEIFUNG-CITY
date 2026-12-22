@@ -198,20 +198,11 @@ impl Traffic {
         }
         let here = c.route[c.idx];
         let (goal, s_end) = (*c.route.last().expect("route[idx] is there"), c.s_end);
-        let lane = &self.net.lanes[here as usize];
-        let LaneKind::Road { segment, forward, .. } = lane.kind else { return false };
-        let along = (c.s / lane.length.max(0.1)).clamp(0.0, 1.0);
-        let opposite = self.net.lanes_on(&segment).and_then(|ls| {
-            ls.iter().copied().find(|&l| {
-                let o = &self.net.lanes[l as usize];
-                matches!(o.kind, LaneKind::Road { forward: f, .. } if f != forward) && o.right.is_none()
-            })
-        });
+        let opposite = self.net.across(here, c.s);
         // Its own kerb queue counts too: it waits there no longer for a
         // way that went on along this lane.
         self.cars[id].stalled = 0.0;
-        let Some(opp) = opposite else { return false };
-        let s_opp = self.net.lanes[opp as usize].length * (1.0 - along);
+        let Some((opp, s_opp)) = opposite else { return false };
         let avoid: Vec<LaneId> = if here == goal { Vec::new() } else { vec![here] };
         let found = self.net.route_replan(opp, s_opp, goal, s_end, &avoid, None).or_else(|| self.net.route_lanes(opp, s_opp, goal, s_end));
         self.note_replan(id, crate::insight::Why::Stuck, Some(here), found.as_ref().map(|r| &r.0[..]));

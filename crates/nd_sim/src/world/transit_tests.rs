@@ -340,3 +340,120 @@ fn a_line_with_too_few_buses_for_its_loop_says_how_rarely_they_come() {
     w.transit.routes[line].buses = (loop_min / 10.0).ceil() as u8 + 1;
     assert!(!w.line_problems(line).iter().any(|p| matches!(p, LineProblem::Infrequent { .. })), "{:?}", w.line_problems(line));
 }
+
+/// Somebody in town, standing by the west corner of the block.
+fn someone(w: &mut World) -> CitizenId {
+    w.citizens.insert(Citizen::newcomer("Bo Lindqvist".into(), 77, 34, None, None, Vec2::new(-290.0, 5.0), 0))
+}
+
+/// [r42-transit] When the buses stop for the night a bus with riders aboard
+/// sets them down at their stop before it goes home (it drove them to the
+/// depot, and in Hong Kong's queues until morning).
+#[test]
+fn the_last_bus_sets_its_riders_down_before_it_goes_home() {
+    let mut w = block_town();
+    let line = block_line(&mut w);
+    depot(&mut w);
+    run_to(&mut w, 23 * 60 + 10);
+    let id = *buses_on(&w, line).first().expect("a bus out");
+    // A rider on it for the stop after next.
+    let rider = someone(&mut w);
+    let next = w.traffic.cars[id].bus.as_ref().unwrap().next_stop;
+    let alight = (next + 1) % w.transit.routes[line].stops.len();
+    let target = w.buildings.keys().next().unwrap();
+    w.citizens[rider].inside = None;
+    w.citizens[rider].activity = Activity::Riding { bus: id };
+    w.citizens[rider].transit = Some(TransitTrip { leg: TransitLeg::Bus { route: line, board: next, alight }, target, purpose: Purpose::Wander, since: 1, bike: false });
+    w.traffic.cars[id].bus.as_mut().unwrap().passengers = vec![rider];
+    // The service ends now.
+    let mut t = crate::timetable::Timetable::flat(crate::timetable::Kind::Bus, 1);
+    t.end = 23 * 60 + 15;
+    w.set_line_timetable(crate::timetable::LineRef::Bus(line), Some(t)).unwrap();
+    let mut minds = IdleMind;
+    let mut down = None;
+    for _ in 0..240 {
+        w.tick(&mut minds);
+        if !matches!(w.citizens[rider].activity, Activity::Riding { .. }) {
+            down = Some(w.citizens[rider].pos);
+            break;
+        }
+        assert!(!w.traffic.cars[id].bus.as_ref().unwrap().to_depot, "not home with a rider aboard");
+    }
+    let at = down.expect("set down");
+    assert!(at.distance(w.transit.routes[line].stops[alight].pos) < 60.0, "at their stop: {at}");
+    for _ in 0..240 {
+        w.tick(&mut minds);
+    }
+    assert!(buses_on(&w, line).iter().all(|b| w.traffic.cars[*b].bus.as_ref().unwrap().to_depot), "and then home");
+}
+
+/// (R3) [r42-transit] A two-way line along one long street that ends past
+/// its last corner: at each end the bus turns around at the stop and comes
+/// back, instead of driving to the far end of the street.
+#[test]
+fn a_bus_turns_around_at_the_end_of_its_line() {
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, ..WorldConfig::test_town() });
+    w.economy.treasury = 500_000.0;
+    // Long arms either side of town; the only blocks to go around are at
+    // the far ends, a kilometer and more from the line.
+    w.add_road(&[Vec2::new(-1900.0, 0.0), Vec2::new(1900.0, 0.0)], 1, 1);
+    for x in [-1800.0f32, 1600.0] {
+        w.add_road(&[Vec2::new(x, 0.0), Vec2::new(x, 200.0), Vec2::new(x + 200.0, 200.0), Vec2::new(x + 200.0, 0.0)], 1, 1);
+    }
+    w.add_zone(vec![Vec2::new(-100.0, -150.0), Vec2::new(100.0, -150.0), Vec2::new(100.0, -10.0), Vec2::new(-100.0, -10.0)], LandUse::Industrial);
+    depot(&mut w);
+    let line = w.add_bus_route();
+    for x in [-300.0, 0.0, 300.0] {
+        w.add_bus_stop(line, Vec2::new(x, 4.0)).unwrap();
+    }
+    w.set_bus_route_two_way(line, true).unwrap();
+    let r = &w.transit.routes[line];
+    let around: f32 = (0..r.stops.len()).map(|i| r.leg_length(i)).sum();
+    assert!(r.stops.len() == 4 && around < 1500.0, "out and back, not to the ends of the street: {around:.0} m");
+    let ends: Vec<LineProblem> = w.line_problems(line).into_iter().filter(|p| matches!(p, LineProblem::TurnsBack { .. })).collect();
+    assert!(ends.len() == 2 && ends.iter().all(|p| p.is_note() && p.to_string().starts_with("end of the line")), "it says so, as a note: {ends:?}");
+    run_to(&mut w, 6 * 60 + 30);
+    let mut minds = IdleMind;
+    let mut calls = 0;
+    let mut last = usize::MAX;
+    for _ in 0..600 {
+        w.tick(&mut minds);
+        for id in buses_on(&w, line) {
+            let c = &w.traffic.cars[id];
+            assert!(c.pos.x.abs() < 700.0, "the bus never leaves the line for the end of the street: {}", c.pos);
+            let n = c.bus.as_ref().unwrap().next_stop;
+            if n != last {
+                calls += 1;
+                last = n;
+            }
+        }
+    }
+    assert!(calls >= 8, "around the line twice and more: {calls} calls");
+}
+
+/// [r42-transit] The mode choice goes by how long trips really take: a mode
+/// whose trips take twice what is reckoned is offered at twice the minutes.
+#[test]
+fn the_choice_knows_how_long_trips_by_each_mode_really_take() {
+    use crate::citizens::TripMode;
+    let mut w = block_town();
+    let id = someone(&mut w);
+    let target = depot(&mut w);
+    let from = w.citizens[id].pos;
+    let q = super::trips::TripQuery { from, to: from + Vec2::new(400.0, 0.0), target, purpose: Purpose::Wander, allow_transit: false, allow_car: false, allow_bike: true };
+    let walk = |w: &World| w.mode_options(id, &q).into_iter().find(|o| o.mode == TripMode::Walk).map(|o| (o.minutes, o.cost)).unwrap();
+    let before = walk(&w);
+    let m = TripMode::Walk.index();
+    // A few trips say nothing yet; a day of them does.
+    (w.vehicles.stats.trip_took[m], w.vehicles.stats.trip_reckoned[m]) = (200.0, 100.0);
+    assert_eq!(w.mode_pace(TripMode::Walk), 1.0);
+    (w.vehicles.stats.trip_took[m], w.vehicles.stats.trip_reckoned[m]) = (12_000.0, 6_000.0);
+    let after = walk(&w);
+    assert!((after.0 - 2.0 * before.0).abs() < 0.01 && after.1 > before.1, "{before:?} then {after:?}");
+    // And a trip finished adds what it took to what was reckoned.
+    w.begin_trip(id, TripMode::Walk, 400.0);
+    w.citizens[id].commute.expected = 60.0;
+    w.clock.tick += 90;
+    w.log_arrived(id, None);
+    assert_eq!((w.vehicles.stats.trip_took[m], w.vehicles.stats.trip_reckoned[m]), (12_090.0, 6_060.0));
+}

@@ -124,7 +124,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `bus_lane` (`bus_lanes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -711,7 +711,7 @@ square to it, never over a road (and no road may later be built over the dam).
 
 `ferry_estimate {at, kind?}`: before placing a terminal at `at` ([x, y]; `kind`
 `ferry_terminal`, the default, or `ferry_terminal_large` for car ferries): residents within
-500 m, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
+500 m with no other terminal nearer, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
 day, fares against upkeep, or why it cannot go there.
 
 #### What is already on the map: `build_highlight` [build-highlight]
@@ -947,7 +947,7 @@ mural on that building's street face now (`group`: a street-art crew id, default
 | `remove_stop` | `route`, `index` (the last stop removes the line) |
 | `set_buses` | `route`, `n` |
 | `set_fare` | `route`, `fare` (0..20) |
-| `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, text, at}`; kinds `too_few_stops`, `no_road`, `long_way_round`, `turns_back` (no way but a U-turn or a turning circle; [r25-buses]), `detour` (over 1.3x and 50 m more than the shortest legal drive; [r25-buses]), `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next; `at` [x, y] where a `turns_back` or `detour` is, else null) |
+| `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, note, text, at}` (`note`: nothing wrong, only how the line runs, as its hours or a two-way line's turn at its end; [r42-transit]); kinds `too_few_stops`, `no_road`, `long_way_round`, `turns_back` (no way but a U-turn or a turning circle; [r25-buses]), `detour` (over 1.3x and 50 m more than the shortest legal drive; [r25-buses]), `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next; `at` [x, y] where a `turns_back` or `detour` is, else null) |
 | `check` | `points` [[x,y],...]: the problems a line through those stops would have, before it is built |
 | `health` | [r18-transit] `route` (omit: every line): how well it runs, `lines` [{route, name, grade good/fair/poor, stops, two_way, length_m, direct_m, span_m, round_trip_min, timed, buses (the most it runs), headway_min, wait_min, end_to_end {from, to, ride_min, drive_min, metres}, spacing_mean_m/min/max, homes, jobs (residents and workers within a walk of a stop), overlaps [{route, name, share}], retraced (share of a loop on streets it drives twice), riders_yesterday, suggestions [{kind, leg, text}]}]; kinds `add_buses`, `split`, `straighten`, `stuck`, `stops_close`, `gap`, `overlaps`, `retraces`, `slow_ride` (the Lines window's health block and row badge) |
 | `suggest` | [r18-transit] a line worth drawing: the k-th best (`k`, default 0) pair of busy places no bus or metro joins, `{from, to, commutes, metres, stops [[x,y],...]}`; `build: true` draws it as a two-way line with buses for a bus every 20 min and opens it for editing (`route`, `row`), as the Lines window's "Suggest a line" |
@@ -1097,6 +1097,23 @@ transit, kind: cable}`; trips by cable car count as `cable` in the trip shares.
 {"cmd": "cable", "action": "inspect_line", "line": "1:1"}
 ```
 
+### Bus lanes [r42-transit]
+
+`bus_lane {road | route, on?}` (also `bus_lanes`): the curb lane of a street, each way that has two
+lanes or more, kept for the buses along the whole street as it was drawn. `road` is a street piece (id
+or `[x, y]`), `route` a bus line's id (every street it drives with room for one). `on: true` marks it
+($9 a meter of lane, from the treasury), `on: false` gives the lane back for free; without `on` the
+reply only says what there is: `way`, `on`, `meters`, `cost`, `lines` (the bus lines on the street), or
+for a line `with_bus_lane`, `without` (ways) and `cost_of_the_rest`. Buses and lights and sirens drive
+it; other traffic keeps to the lanes beside it and moves over only on the last stretch before a right
+turn or a stop at the curb. In the game: a street's card (Inspect, or picked in Edit), or an open bus
+line in the Lines window. A road's `inspect` has `bus_lane`.
+
+New bus stops go on the side of the street the line drives when the curb clicked is a long way around
+(`World::stop_for_line`; dragging a stop, `move_stop`, puts it where it is dropped), and a two-way line turns
+around at its ends (at lights, in a dead end, or in the street at its last stop) rather than drive 800 m
+more to face the other way.
+
 ### Timetables and the day on each line [r4-timetable]
 
 `timetable {action, line?, ...}` (also `timetables`, `schedule`; `nd_app/src/remote/timetable.rs`)
@@ -1117,12 +1134,19 @@ bus line (extra buses leave the depot as a busier part starts; a bus no longer w
 on, lets its riders off at their stops and goes home), minutes between departures for the metro,
 the trains and the ferries. A line with no timetable of its own runs the standard: its kind's old
 hours and one frequency all day (buses 05:30–23:30, the metro 05:00–24:00, trains 05:00–23:00,
-ferries 06:00–22:00), so an older save runs as it did. Presets scale from the line's day value:
+ferries 06:00–22:00). [r42-transit] A metro line nobody has set anything for takes the `riders`
+preset at its first midnight (a ferry terminal only when asked): `follows_riders` in the reply, each
+part's value worked out again every midnight from the day's riders (those who boarded and those who gave up), so that the
+runs and the riders' waits together cost least and everyone has room (`Timetable::for_riders`; no
+more than twice or half yesterday's; the metro never beyond 20 min, ferries 90). Setting a value by
+hand ends it; setting the hours does not. Presets scale from the line's day value:
+`riders` (the above, for any line),
 `commuter` (twice as often in the rushes, a third less in the evening), `all_day` (the standard
 hours, one value), `24h` (round the clock), `night_owl` (the evening as busy as the day and a
 sparse night service). Running costs follow the runs: buses per bus-minute, the metro per run;
 trains and ferries pay their stations' and terminals' upkeep for the standard timetable and
-`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it. Riders only choose a line
+`RAIL_RUN_COST` (60) a train, `FERRY_RUN_COST` (40) a sailing beyond it, and `FERRY_BOAT_PER_DAY` (120) for each boat past two that a terminal's
+shortest headway needs (`World::ferry_fleet`, at most six). Riders only choose a line
 that will still run when they reach the stop or platform (for the metro: a train still due at
 their station, within a headway), and riders still waiting give up only once their line's own
 service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).
@@ -1131,8 +1155,8 @@ service has ended (`transit::service_over` on its hours, plus `LAST_RUN_GRACE`).
 | --- | --- |
 | `list` (default) | `default` (the city's timetable for new lines), `presets`, `lines`: every line's `{line, name, timetable, now}` |
 | `get` (also `timeline`) | one line: `timetable`, `now` (the part running now) and `timeline` {today, yesterday: {boarded, mean_wait_min, missed, runs, by_part [{part, boarded, mean_wait_min}], hours [{hour, boarded, mean_wait_min, waiting, riding, runs, missed}]}} |
-| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..10; metro 4..60 min; trains and ferries 30..240 min); edges are kept in order inside the hours |
-| `preset` | `preset: commuter | all_day | 24h | night_owl | standard` |
+| `set` | change the line's timetable: `start`, `end`, `am_rush` [from, to], `pm_rush`, `night` (bool), `values` ({part: n} or five numbers), or `part` + `value`; `standard: true` goes back to the standard. Values are clamped (buses 0..30; metro 4..60 min; trains 30..240 min; ferries 20..240 min); edges are kept in order inside the hours |
+| `preset` | `preset: riders | commuter | all_day | 24h | night_owl | standard` |
 | `default` | `preset` for new lines (`standard` for none); `apply: true` gives every line it too |
 
 A `timetable` reply: kind, custom, preset (or null for an edited one), hours ("05:00–24:00", "24
