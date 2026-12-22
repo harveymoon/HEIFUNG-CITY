@@ -794,6 +794,9 @@ impl World {
         // follow their building (kept or carried): one carried onto a new
         // lot stays in the deal, so its notice is withdrawn with the deal's.
         self.estate.remap_deal_lots(&same);
+        // [r42-density] Plots waiting for a tower go on waiting from the same day.
+        let waits = std::mem::take(&mut self.estate.tower_waits);
+        self.estate.tower_waits = waits.into_iter().filter_map(|(l, day)| map.get(&l).map(|n| (*n, day))).collect();
         // Gardens by where they grow, murals by their wall's building.
         let gardens = std::mem::take(&mut self.social.gardens);
         self.social.gardens = gardens.into_iter().filter_map(|mut g| (map.get(&g.lot).copied().or_else(|| lot_at(g.pos))).map(|n| { g.lot = n; g })).collect();

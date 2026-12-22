@@ -105,7 +105,7 @@ impl World {
         let class: Vec<f32> = inside.iter().filter_map(|c| self.citizens.get(*c)).map(|c| c.class().index() as f32).collect();
         let at = self.building_lot(b).map_or(Vec2::ZERO, |l| l.center);
         let mean = if class.is_empty() { None } else { Some(class.iter().sum::<f32>() / class.len() as f32) };
-        (mean, self.society.crime.heat_at(at, crate::crime::FEAR_RADIUS))
+        (mean, self.fear_at(at))
     }
 
     fn surroundings_read(&self, b: BuildingId, inside: usize, (mean_class, heat): (Option<f32>, f32)) -> Surroundings {

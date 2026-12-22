@@ -124,7 +124,7 @@ pub const HOTSPOT_HEAT: f32 = 3.0;
 pub const FEAR_RADIUS: f32 = 150.0;
 pub const FEAR_MOOD: f32 = 0.012;
 /// [r42-density] Up to this many people living within `FEAR_RADIUS` (about
-/// 210 a hectare) heat frightens as it is; where more do, the same offences
+/// 210 a hectare) heat frightens as it is; where more do, the same offenses
 /// are shared by more people and each has the less to fear
 /// (`World::fear_at`). Counted by the spot alone, a block of towers was the
 /// most dangerous street in town for having the most people in it: 330 a day
@@ -958,8 +958,9 @@ impl World {
         s.stats.stolen_today = 0.0;
     }
 
-    /// [r42-density] The crime heat around a home at `p` as its people feel
-    /// it: per head, where many live (`FEAR_CROWD`).
+    /// [r42-density] The crime heat around `p` as its people feel it: per
+    /// head, where many live (`FEAR_CROWD`). The one measure of fear: homes,
+    /// livability, petitions and the records of places all ask here.
     pub fn fear_at(&self, p: Vec2) -> f32 {
         self.society.crime.heat_at(p, FEAR_RADIUS) / (self.estate.pressure.residents_near(p, FEAR_RADIUS) / FEAR_CROWD).max(1.0)
     }

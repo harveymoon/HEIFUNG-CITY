@@ -74,6 +74,7 @@ impl World {
         self.daily_density();
         // [r42-density] The ground each building stands on, for its posts.
         self.measure_grounds();
+        self.forget_tower_waits();
         self.reface_by_towers();
         // [r25-dense] Full cheap blocks get denser in place.
         self.daily_split();

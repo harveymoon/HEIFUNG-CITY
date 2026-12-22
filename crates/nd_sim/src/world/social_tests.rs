@@ -422,6 +422,33 @@ fn a_neighbourhood_petitions_the_player_and_protests_when_ignored() {
     assert_eq!(t.w.social.petitions.first().unwrap().state, PetitionState::Answered);
 }
 
+/// [r42-density] A neighborhood asks for police as it fears crime, and
+/// that is per head (`World::fear_at`), as in its homes: the crimes that
+/// have an empty street asking for police leave a crowded one with other
+/// worries.
+#[test]
+fn a_crowded_neighborhood_asks_for_police_only_as_it_fears() {
+    let ask = |people: u16| {
+        let mut t = town(19);
+        let g = group_of(&mut t, GroupKind::Neighbourhood);
+        t.w.social.group_mut(g).unwrap().momentum = 5.0;
+        let at = t.w.lots[t.w.buildings[t.homes[0]].lot].center;
+        t.w.society.crime.hotspots.push(crate::crime::Hotspot { pos: at, heat: 4.0 });
+        t.w.estate.pressure = crate::estate::Pressure::new(t.w.grid_half(crate::estate::PRESSURE_CELL));
+        let n = t.w.estate.pressure.value.len();
+        let mut block = crate::estate::BlockCell::default();
+        block[crate::estate::BLOCK_RESIDENTS] = people;
+        t.w.estate.pressure.blocks = vec![block; n];
+        t.w.produce();
+        let p = t.w.social.petitions.first().expect("a petition").clone();
+        (p.ask, p.text)
+    };
+    let (quiet, text) = ask(20);
+    assert_eq!(quiet, Ask::MorePolice, "{text}");
+    let (crowded, text) = ask(900);
+    assert_eq!(crowded, Ask::Jobs, "{text}");
+}
+
 #[test]
 fn partners_move_in_together_and_friends_find_each_other_jobs() {
     let mut t = town(20);

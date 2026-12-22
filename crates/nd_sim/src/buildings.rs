@@ -1243,14 +1243,14 @@ impl Building {
     }
 
     /// [r42-density] Homes in a podium tower: its shaft's floor area in
-    /// apartments of its tier (`posts::flat_m2`), more in split ones.
+    /// apartments of its tier (`posts::apartment_m2`), more in split ones.
     fn podium_homes(&self) -> u16 {
         if self.land_use != LandUse::Residential {
             return 0;
         }
         let up = self.floors.saturating_sub(crate::podium::podium_floors(self.floors)) as f32;
         let split = self.homes_per_floor() as f32 / split_homes(self.tier, 0) as f32;
-        (self.storey_m2(self.floors) * up / crate::posts::flat_m2(self.tier) * split).round().clamp(1.0, 1200.0) as u16
+        (self.storey_m2(self.floors) * up / crate::posts::apartment_m2(self.tier) * split).round().clamp(1.0, 1200.0) as u16
     }
 
     /// [r42-density] Posts `u` opens with here, whoever takes it.

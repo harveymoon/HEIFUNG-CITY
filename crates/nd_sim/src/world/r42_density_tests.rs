@@ -102,7 +102,7 @@ fn a_full_office_is_worth_what_its_building_is() {
 /// Twice the plot, twice the posts (posts went by the floor: an office
 /// had 4 on 5,000 m2).
 #[test]
-fn posts_follow_the_plot_as_well_as_the_storeys() {
+fn posts_follow_the_plot_as_well_as_the_floors() {
     let mut w = downtown(LandUse::Commercial, 0.5);
     let id = office(&mut w, 4);
     let one = w.buildings[id].jobs;
@@ -142,7 +142,7 @@ fn an_older_city_loads_with_the_posts_it_had() {
 /// on plots joined until the site carries it; apartments hold hundreds, shops
 /// fill the podium. The same land under a low look builds none.
 #[test]
-fn dear_busy_land_builds_a_podium_tower_at_once() {
+fn expensive_busy_land_builds_a_podium_tower_at_once() {
     let mut w = downtown(LandUse::Residential, 0.8);
     let lot = plots(&w, LandUse::Residential)[3];
     let want = w.tall_floors_at(lot).expect("land for towers");
@@ -183,7 +183,7 @@ fn dear_busy_land_builds_a_podium_tower_at_once() {
 
 /// Nobody puts up a tower of apartments in a town full of empty ones.
 #[test]
-fn no_tower_of_flats_while_homes_stand_empty() {
+fn no_tower_of_apartments_while_homes_stand_empty() {
     let mut w = downtown(LandUse::Residential, 0.8);
     let lot = plots(&w, LandUse::Residential)[3];
     w.economy.homes_total = 5_000;
@@ -203,6 +203,43 @@ fn no_tower_of_flats_while_homes_stand_empty() {
     w.economy.posts_room = 3_000;
     assert!(w.homes_wanted() > movers + 1_000.0, "{movers} -> {}", w.homes_wanted());
     assert_eq!(w.tower_use_at(lot), Some(LandUse::Residential));
+}
+
+/// An empty home plot on land for towers waits ten days for the town to
+/// fill one, then takes an ordinary building (it stood empty for good, and
+/// the most expensive streets of a new town with it). The wait outlives a
+/// save and roads laid elsewhere, and ends when something is built.
+#[test]
+fn a_home_plot_waits_ten_days_for_a_tower_and_no_longer() {
+    let mut w = downtown(LandUse::Residential, 0.8);
+    w.economy.homes_total = 5_000;
+    w.economy.homes_free = 2_000;
+    w.economy.demand[LandUse::Residential.index()] = 8.0;
+    let day = w.clock.day();
+    let homes = |w: &World| w.buildings.values().filter(|b| b.land_use == LandUse::Residential).count();
+    let builders = |w: &mut World| (0..20).for_each(|_| w.develop());
+    builders(&mut w);
+    let waiting = w.estate.tower_waits.len();
+    assert!(homes(&w) == 0 && waiting > 10, "{waiting} plots wait for a tower");
+    let lot = *w.estate.tower_waits.keys().next().unwrap();
+    let note = w.tower_note(lot).expect("its card says so");
+    assert!(note.contains("homes and offices to spare") && note.contains(&format!("from day {}", day + 10)), "{note}");
+    // Saved, and a street laid at the other end of the map.
+    let mut w = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    w.add_road(&[Vec2::new(-500.0, -400.0), Vec2::new(500.0, -400.0)], 1, 1);
+    assert_eq!(w.estate.tower_waits.len(), waiting);
+    assert!(w.estate.tower_waits.iter().all(|(l, d)| *d == day && w.tall_floors_at(*l).is_some()));
+    w.clock = SimClock::starting_at(day + 9, 12, 0);
+    builders(&mut w);
+    assert_eq!(homes(&w), 0, "nine days on they still wait");
+    w.clock = SimClock::starting_at(day + 10, 12, 0);
+    builders(&mut w);
+    let built = homes(&w);
+    assert!(built > 5, "{built} built on the tenth day");
+    assert!(w.buildings.values().all(|b| b.plot.form != Some(Form::PodiumTower)), "ordinary buildings");
+    w.forget_tower_waits();
+    assert!(w.estate.tower_waits.keys().all(|l| w.lots[*l].building.is_none()));
+    assert!(w.estate.tower_waits.len() + built >= waiting);
 }
 
 /// Shop land takes apartments over shops while the offices have floors to
@@ -353,7 +390,7 @@ fn ground_inside_a_dense_block_is_known() {
     assert!(!w.dense_ground().encloses(mid, 400.0), "bungalows keep their lawns");
 }
 
-/// The same offences frighten a crowded street less than an empty one: each
+/// The same offenses frighten a crowded street less than an empty one: each
 /// of its people has the less to fear.
 #[test]
 fn fear_is_shared_by_the_people_on_the_street() {
@@ -374,6 +411,16 @@ fn fear_is_shared_by_the_people_on_the_street() {
     let crowd = w.estate.pressure.residents_near(at, crate::crime::FEAR_RADIUS);
     assert!(n > 0.0 && crowd > 2.0 * crate::crime::FEAR_CROWD, "{n} then {crowd} people around it");
     assert!((w.fear_at(at) - 6.0 * crate::crime::FEAR_CROWD / crowd).abs() < 1e-3);
+    // The bar on that street is as safe as its people feel, too.
+    let bar = homes[homes.len() / 2];
+    w.set_business(bar, Some(Business::new(BusinessKind::Venue, 4)));
+    let crowded = w.place_character(bar).expect("a place").safety;
+    for &b in &homes {
+        fill(&mut w, b, 1.0, 0);
+    }
+    w.daily_density();
+    let empty = w.place_character(bar).expect("a place").safety;
+    assert!(crowded > empty + 0.1, "safety {crowded} on the crowded street, {empty} on the empty one");
 }
 
 /// The town's empty desks meet a shortage of jobs before new workplaces

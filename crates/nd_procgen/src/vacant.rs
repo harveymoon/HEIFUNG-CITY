@@ -116,7 +116,7 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
 /// reaches, a plot waiting for its tower): paved from wall to wall, as every
 /// such court in Hong Kong is. A small one is the block's service yard:
 /// bins, condensers, crates, potted trees along the walls. A big one is a
-/// pocket park: a painted ball court or a round of benches, trees in
+/// pocket park: a painted ball court or a ring of benches, trees in
 /// planters, lamps. `edges` is its outline; laid in 4 m squares a hand over
 /// the ground, so it follows ground that is not level and no grass comes up
 /// through it.
@@ -156,7 +156,7 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
     if let Some((l, w)) = court {
         ball_court(&mut g, mid, along, l, w, pal, seed);
     } else if area > 260.0 {
-        // Benches in a round about a tree.
+        // Benches in a ring around a tree.
         let r = 3.0;
         if site.inside(mid, r + 1.5) {
             planter(&mut g, mid, yaw, 2.2, pal);

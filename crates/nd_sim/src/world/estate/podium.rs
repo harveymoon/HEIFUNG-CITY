@@ -30,6 +30,11 @@ const SPARE_HOMES: f32 = 0.08;
 /// Offices go up while the desks the town could still put in the offices it
 /// has are under this share of its jobs.
 const SPARE_DESKS: f32 = 0.25;
+/// An empty home plot waits this many days for a tower, from the first
+/// builder who came for it; then it takes the building any other plot would.
+/// (It waited for good: on day 40 a new town's most expensive streets had
+/// 116 plots standing empty for towers nobody would fill.)
+pub(in crate::world) const TOWER_WAIT_DAYS: u64 = 10;
 /// A podium is at least this wide and deep, m.
 const MIN_SIDE: f32 = 16.0;
 
@@ -145,12 +150,28 @@ impl World {
         Ok((lu, floors, plots))
     }
 
+    /// A builder comes for the empty home plot `lot`, on land for a tower
+    /// the town would not fill yet: does the plot go on waiting for one?
+    pub(in crate::world) fn waits_for_tower(&mut self, lot: LotId) -> bool {
+        let day = self.clock.day();
+        day < *self.estate.tower_waits.entry(lot).or_insert(day) + TOWER_WAIT_DAYS
+    }
+
+    /// Once a day: plots built on since, or gone, wait no more.
+    pub(in crate::world) fn forget_tower_waits(&mut self) {
+        let lots = &self.lots;
+        self.estate.tower_waits.retain(|l, _| lots.get(*l).is_some_and(|x| x.building.is_none()));
+    }
+
     /// What an empty plot on land for towers waits for, for its card.
     pub fn tower_note(&self, lot: LotId) -> Option<String> {
         let floors = self.tall_floors_at(lot).filter(|_| self.lots[lot].building.is_none())?;
         Some(match self.podium_plan(lot) {
-            Ok((lu, floors, plots)) => format!("land for a tower: {floors} floors of {} over shops on {} plot{}, as soon as a developer takes it", if lu == LandUse::Commercial { "offices" } else { "flats" }, plots.len(), if plots.len() == 1 { "" } else { "s" }),
-            Err(why) => format!("land for a tower of about {floors} floors: {why}"),
+            Ok((lu, floors, plots)) => format!("land for a tower: {floors} floors of {} over shops on {} plot{}, as soon as a developer takes it", if lu == LandUse::Commercial { "offices" } else { "apartments" }, plots.len(), if plots.len() == 1 { "" } else { "s" }),
+            Err(why) => {
+                let until = self.estate.tower_waits.get(&lot).map(|d| format!("; from day {} it takes an ordinary building", d + TOWER_WAIT_DAYS));
+                format!("land for a tower of about {floors} floors: {why}{}", until.unwrap_or_default())
+            }
         })
     }
 
@@ -232,7 +253,7 @@ impl World {
         self.estate.stats.podium_towers_total += 1;
         self.estate.stats.assembled_lots_total += plots.len() as u32;
         let (tick, pos) = (self.clock.tick, self.lots[primary].center);
-        let what = if office { "offices" } else { "flats" };
+        let what = if office { "offices" } else { "apartments" };
         self.skyline.push_news(tick, format!("{dev_name} starts {name}: {floors} floors of {what} over shops on {} plots", plots.len()), pos, Some(bid));
         self.events.push(SimEvent::BuildingChanged(bid));
         self.events.push(SimEvent::LotsChanged);

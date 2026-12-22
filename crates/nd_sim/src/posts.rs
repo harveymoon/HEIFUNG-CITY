@@ -35,7 +35,7 @@ pub const OPENING_SHOP_UNIT: f32 = 50.0;
 pub const OPENING_MALL: f32 = 37.0;
 /// A factory opens with this many posts a floor on each plot (a line, a
 /// store, a yard), whatever the plot.
-pub const WORKS_POSTS_A_STOREY: u16 = 8;
+pub const WORKS_POSTS_A_FLOOR: u16 = 8;
 /// Fewest posts of a building that is one business.
 pub const MIN_POSTS: u16 = 3;
 
@@ -51,12 +51,12 @@ pub fn posts_at(area: f32, m2: f32) -> u16 {
     (area / m2.max(1.0)).round().clamp(0.0, 20_000.0) as u16
 }
 
-/// Posts a building of `lu` with `area` m2 of floor on `storeys` floors
+/// Posts a building of `lu` with `area` m2 of floor on `floors` floors
 /// over `plots` plots opens with.
-pub fn opening_posts(lu: LandUse, area: f32, storeys: u8, plots: u16) -> u16 {
+pub fn opening_posts(lu: LandUse, area: f32, floors: u8, plots: u16) -> u16 {
     match lu {
         LandUse::Residential | LandUse::Park => 0,
-        LandUse::Industrial => storeys as u16 * WORKS_POSTS_A_STOREY * plots,
+        LandUse::Industrial => floors as u16 * WORKS_POSTS_A_FLOOR * plots,
         LandUse::Commercial => posts_at(area, OPENING_OFFICE).max(MIN_POSTS),
         LandUse::Entertainment => posts_at(area, OPENING_VENUE).max(MIN_POSTS),
         LandUse::Civic => posts_at(area, OPENING_CIVIC).max(MIN_POSTS),
@@ -69,9 +69,9 @@ pub fn unit_opening_posts(shopfront: bool, area: f32, tower: bool) -> u16 {
 }
 
 /// Gross floor area an apartment in a podium tower takes, m2, its share of the
-/// lifts and landings included (Hong Kong's small, middling and large
+/// elevators and landings included (Hong Kong's small, middling and large
 /// apartments; ordinary blocks keep their homes a floor).
-pub fn flat_m2(tier: Tier) -> f32 {
+pub fn apartment_m2(tier: Tier) -> f32 {
     match tier {
         Tier::Low => 45.0,
         Tier::Mid => 65.0,

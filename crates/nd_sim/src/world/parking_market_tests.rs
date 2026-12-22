@@ -97,14 +97,14 @@ fn block_with_backland() -> World {
     w
 }
 
-#[test]
-fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
+/// [`block_with_backland`] with few buildings standing: a shop, the plot
+/// behind it and nothing else within 70 m, so an alley there re-cuts no one
+/// else's plot and is cut (on a full street the trial refuses it).
+fn quiet_block_with_backland() -> (World, BuildingId, LotId) {
     let mut w = block_with_backland();
     assert!(w.lots.values().any(|l| l.landlocked), "the block has plots behind");
     let (shop, plot) = shop_with_plot(&mut w, true);
     let at = w.lots[plot].center;
-    // A street of few buildings: an alley here re-cuts no one else's plot
-    // (on a full street the trial refuses it: see the next test).
     let others: Vec<BuildingId> = w.buildings.iter().filter(|(id, b)| *id != shop && w.lots.get(b.lot).is_some_and(|l| l.center.distance(at) < 70.0)).map(|(id, _)| id).collect();
     for b in others {
         let l = w.buildings[b].lot;
@@ -113,6 +113,13 @@ fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
             w.lots[l].building = None;
         }
     }
+    (w, shop, plot)
+}
+
+#[test]
+fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
+    let (mut w, shop, plot) = quiet_block_with_backland();
+    let at = w.lots[plot].center;
     w.vehicles.market.missed_at.insert(shop, 5.0);
     let segs = w.roads.alive_segments().count();
     let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
@@ -293,13 +300,13 @@ fn a_refused_alley_leaves_the_city_exactly_as_it_was() {
 }
 
 /// [r38-load] The night's alley is tried on a copy off the tick and read at
-/// its minute: the same answer as tried at once; a save made in between has
-/// it; and if the ground about it changed meanwhile nothing is cut and the
-/// misses are kept.
+/// its minute: the same answer as tried at once; [r42-density] a save made
+/// in between has it, and cuts the alley too (loading moves the plan's
+/// version, not the plan); and if the player drew something meanwhile
+/// nothing is cut and the misses are kept.
 #[test]
 fn an_alley_tried_off_the_tick_is_cut_as_if_tried_at_once() {
-    let mut w = block_with_backland();
-    let (shop, _) = shop_with_plot(&mut w, true);
+    let (mut w, shop, _) = quiet_block_with_backland();
     w.vehicles.market.missed_at.insert(shop, 5.0);
     let mut now = w.exact_copy();
     now.buy_back_lot(shop);
@@ -314,13 +321,17 @@ fn an_alley_tried_off_the_tick_is_cut_as_if_tried_at_once() {
         assert_eq!(count(x), count(&now));
         assert!(x.vehicles.market.trial.is_none());
     }
-    assert_eq!(count(&w).0 + count(&w).1, 1, "one alley tried");
-    if count(&now).0 > 0 {
-        moved.plan_version += 1;
-        moved.end_alley_trial();
-        assert_eq!(moved.roads.alive_segments().count(), roads, "the plan changed: not cut tonight");
-        assert!(moved.vehicles.market.missed_at.contains_key(&shop));
-    }
+    assert_eq!((count(&w).0, count(&w).1), (1, 0), "one alley tried, and cut");
+    assert!(w.roads.alive_segments().count() > roads);
+    // A field zoned across the street, far from the alley.
+    let plan = moved.master.gestures.len();
+    moved.add_zone(square(-200.0, 310.0, 60.0, 60.0), LandUse::Industrial);
+    assert!(moved.master.gestures.len() > plan, "drawn and built");
+    assert_eq!(moved.roads.alive_segments().count(), roads);
+    moved.end_alley_trial();
+    assert_eq!(moved.roads.alive_segments().count(), roads, "the plan changed: not cut tonight");
+    assert_eq!(count(&moved).0, 0);
+    assert!(moved.vehicles.market.missed_at.contains_key(&shop));
 }
 
 /// A shop of the town with a lot of its own (`spaces`, `used` of them

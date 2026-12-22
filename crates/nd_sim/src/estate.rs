@@ -949,6 +949,11 @@ pub struct EstateMarket {
     /// a premium, on its `sell_day` ("the money eventually wins").
     #[serde(default)]
     pub holdouts: BTreeMap<BuildingId, Holdout>,
+    /// [r42-density] Empty home plots on land for towers that a builder came
+    /// for and left to wait for one, and the day of the first
+    /// (`World::waits_for_tower`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tower_waits: BTreeMap<LotId, u64>,
 }
 
 /// [r25-dense] A block that would not sell to a tower's site.

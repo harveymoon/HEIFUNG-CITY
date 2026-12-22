@@ -947,12 +947,12 @@ impl World {
                     self.build_park(lot_id);
                 } else if self.lots[lot_id].building.is_none() && self.tall_floors_at(lot_id).is_some() {
                     // [r42-density] Land for towers builds a tower; land
-                    // for homes stands empty until the town would fill one
-                    // (shops do not wait), but a plot too small for one with
-                    // nothing to join takes what fits.
+                    // for homes waits some days for the town to fill one
+                    // (`waits_for_tower`; shops do not wait), but a plot too
+                    // small for one with nothing to join takes what fits.
                     let mut rng = crate::rng_for(self.fresh_seed(), 0x70D1);
                     if self.raise_podium(lot_id, &mut rng).is_none() {
-                        if lu == LandUse::Residential && !self.cheap_homes_crisis() && self.podium_site(lot_id).is_some() {
+                        if lu == LandUse::Residential && !self.cheap_homes_crisis() && self.podium_site(lot_id).is_some() && self.waits_for_tower(lot_id) {
                             continue;
                         }
                         self.build_on(lot_id);

@@ -10,7 +10,8 @@ impl World {
         let n = g.members.len().max(1) as f32;
         let stressed = g.members.iter().filter(|m| self.citizens.get(**m).is_some_and(|c| c.rent_stress_days > 0 || c.household.and_then(|h| self.households.get(h)).is_some_and(|h| h.rent_stress_days > 0))).count() as f32;
         let jobless = g.members.iter().filter(|m| self.citizens.get(**m).is_some_and(|c| c.can_work() && c.work.is_none())).count() as f32;
-        let heat = self.society.crime.heat_at(at, crate::crime::FEAR_RADIUS);
+        // What they ask for goes by how afraid they are, the count by the crimes.
+        let (fear, heat) = (self.fear_at(at), self.society.crime.heat_at(at, crate::crime::FEAR_RADIUS));
         let lot = self.citizens.get(g.founder)?.home.and_then(|h| self.buildings.get(h)).map(|b| b.lot);
         let police = lot.map_or(0.0, |l| self.services.coverage_of(l, ServiceKind::Police));
         let near_misses = self.peds.recent.iter().filter(|p| p.pos.distance(at) < 300.0).count() as f32;
@@ -19,7 +20,7 @@ impl World {
         let noise = self.land_value.nuisance_at(at);
         let street = self.street_of_home(g.founder).unwrap_or_else(|| "our street".into());
         let mut asks: Vec<(f32, Ask, String)> = vec![
-            (heat * 0.6 + (1.0 - police) * 0.4 * (heat > 0.3) as u8 as f32, Ask::MorePolice, format!("more police on {street}: {} break-ins and fights this month", (heat * 3.0).round().max(1.0))),
+            (fear * 0.6 + (1.0 - police) * 0.4 * (fear > 0.3) as u8 as f32, Ask::MorePolice, format!("more police on {street}: {} break-ins and fights this month", (heat * 3.0).round().max(1.0))),
             (stressed / n * 1.2, Ask::LowerRent, format!("something done about rents round {street}: {} of us can barely pay", stressed as u32)),
             (near_misses * 0.25, Ask::Crossing, format!("a safe crossing on {street}: people keep nearly getting hit")),
             (mess * 0.3, Ask::CleanStreets, format!("the bins on {street} emptied: the rubbish is piling up")),

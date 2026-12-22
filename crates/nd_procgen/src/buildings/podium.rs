@@ -79,17 +79,22 @@ fn plans(pod: &[Vec2]) -> Vec<Plan> {
     out
 }
 
-/// The podium's outline: the plot's, in by [`EDGE`], the sides facing the
-/// street by [`FRONT`].
+/// The podium's outline: the plot's, in by [`EDGE`], the sides on a street
+/// by [`FRONT`].
 fn outline(c: &Ctx) -> Vec<Vec2> {
     let all = offset_poly(&c.lot_poly, EDGE);
     let faces = c.faces(&c.lot_poly);
     if faces.len() != c.lot_poly.len() {
         return all;
     }
-    let insets: Vec<f32> = faces.iter().map(|f| if f.is_front { FRONT } else { EDGE }).collect();
+    let insets: Vec<f32> = faces.iter().map(|f| if c.on_street(f) { FRONT } else { EDGE }).collect();
     let cut = offset_edges(&c.lot_poly, &insets);
     if cut.len() >= 3 && polygon_area(&cut).abs() > polygon_area(&all).abs() * 0.5 { cut } else { all }
+}
+
+/// The outlines of the towers on the podium, the tallest first.
+pub(super) fn shafts(c: &Ctx) -> Vec<Vec<Vec2>> {
+    plans(&outline(c)).iter().map(Plan::poly).collect()
 }
 
 pub fn podium_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -107,7 +112,7 @@ pub fn podium_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if c.land_use == LandUse::Commercial {
             office_shaft(g, c, rng, p, ph, n, fh);
         } else {
-            flats(g, c, rng, p, ph, n, fh, i as u64);
+            apartments(g, c, rng, p, ph, n, fh, i as u64);
         }
     }
 }
@@ -125,7 +130,10 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
     let (s, wall): (Surface, [f32; 3]) = if glassy { (Stone, mul(pal.stone, 1.05 - 0.2 * c.wear)) } else { (Concrete, mul(pick(rng, &pal.concrete), 0.95 - 0.2 * c.wear)) };
     extrude(g, f, s, pod, 0.0, ph, wall);
     let mut d = hk::stream(c);
-    let faces = c.faces(pod);
+    // The front first: the names and TO LET boards go up there before the
+    // side street's.
+    let mut faces = c.faces(pod);
+    faces.sort_by_key(|f| !f.is_front);
     // The street front is the long one facing the road.
     let front = c.front_face(pod);
     let steel = mul(pal.steel, 0.7);
@@ -133,8 +141,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
         if face.len < 2.5 {
             continue;
         }
-        let street = face.is_front || c.reach_out(face) > 3.5;
-        if !street {
+        if !c.on_street(face) {
             // A party wall: render, grime, pipes, a fan or two.
             facade_kit::wall_grain(g, c, face, 0.0, ph, wall, facade_kit::Grain::Render);
             grime(g, c, rng, face, 0.0, ph, 1.6);
@@ -223,7 +230,7 @@ fn louvers(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32
     }
 }
 
-/// The podium's roof round the towers: paved, planters and trees along the
+/// The podium's roof around the towers: paved, planters and trees along the
 /// street edge, a pool on an expensive one, plant along the back.
 fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], towers: &[Plan], y: f32) {
     let f = &c.frame;
@@ -272,7 +279,7 @@ fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], to
 /// A tower of apartments: the cross plan, floor over floor of small windows,
 /// a refuge floor, tanks and lift rooms on its roof.
 #[allow(clippy::too_many_arguments)]
-fn flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, floors: i32, fh: f32, which: u64) {
+fn apartments(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, floors: i32, fh: f32, which: u64) {
     let f = &c.frame;
     let pal = c.palette;
     let h = mix_hash(c.seed, 0xF1A7 + which);
@@ -430,6 +437,91 @@ mod tests {
                 let top = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).fold(0.0, f32::max);
                 assert!(top > floors as f32 * fh && top < floors as f32 * fh + 16.0, "{lu:?} {floors} floors: {top:.0} m");
             }
+        }
+    }
+
+    /// Under construction it goes up in its own shape: over the podium the
+    /// site is as slender as the tower will be (it was a slab over the whole
+    /// plot, which shrank to the tower on the day it opened), and a pair of
+    /// towers has a deck each, none across the gap.
+    #[test]
+    fn a_site_goes_up_as_the_tower_it_will_be() {
+        for (w, d) in [(24.0, 26.0), (40.0, 28.0), (56.0, 24.0)] {
+            let lot = site(w, d);
+            for (lu, floors) in [(LandUse::Residential, 32u8), (LandUse::Commercial, 48)] {
+                let at = |progress: Option<f32>| {
+                    let extras = Extras { form: Some(Form::PodiumTower), prime_site: true, animated_cranes: true, construction: progress, ..Extras::default() };
+                    generate_building(&lot, lu, floors, Tier::Mid, 0.9, 11, &BuildingRules::default(), &Palette::default(), &extras)
+                };
+                let (frame, _) = Frame::lot_local(&lot);
+                let ph = nd_sim::podium::podium_floors(floors) as f32 * 4.6;
+                // The triangles between two heights, on the plan, and their
+                // areas (the crane's mast stands there too: thin steel).
+                let tris = |g: &Geometry, y0: f32, y1: f32| -> Vec<([Vec2; 3], f32)> {
+                    let mut out = Vec::new();
+                    for (_, m) in g.iter() {
+                        for t in m.indices.chunks_exact(3) {
+                            let v = [0, 1, 2].map(|k| m.positions[t[k] as usize]);
+                            if v.iter().all(|p| p[1] > y0 && p[1] < y1) {
+                                let [a, b, c] = v.map(Vec3::from);
+                                out.push((v.map(|p| frame.to_local(Vec2::new(p[0], p[2]))), (b - a).cross(c - a).length() * 0.5));
+                            }
+                        }
+                    }
+                    out
+                };
+                for progress in [0.4, 0.7, 0.9] {
+                    let g = at(Some(progress));
+                    let name = format!("{lu:?} {floors} floors on {w}x{d} at {progress}");
+                    let top = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).fold(0.0, f32::max);
+                    assert!(top > ph + 15.0, "{name}: {top:.0} m so far");
+                    let (sw, sd) = (w * 0.5 - 1.8, d * 0.5 - 1.8);
+                    let edge: f32 = tris(&g, ph + 1.5, top + 1.0).iter().filter(|(t, _)| t.iter().any(|p| p.x.abs() > sw || p.y.abs() > sd)).map(|t| t.1).sum();
+                    assert!(edge < 20.0, "{name}: {edge:.0} m2 of walls over the podium's edges");
+                    // The gap between a pair is open from the podium up.
+                    if w > 50.0 {
+                        let across = tris(&g, ph + 1.5, top + 1.0).iter().filter(|(t, _)| t.iter().any(|p| p.x < -3.0) && t.iter().any(|p| p.x > 3.0)).count();
+                        assert_eq!(across, 0, "{name}: no deck across the gap");
+                    }
+                    assert_eq!(g.cranes.len(), 1, "{name}: its crane");
+                }
+            }
+        }
+    }
+
+    /// On a corner plot the podium has shops along both streets, a blank
+    /// party wall only where a neighbor may stand.
+    #[test]
+    fn a_corner_podium_has_shops_on_both_streets() {
+        let lot = site(30.0, 34.0);
+        let (frame, _) = Frame::lot_local(&lot);
+        let draw = |street_edges: &[[Vec2; 2]]| {
+            let extras = Extras { form: Some(Form::PodiumTower), prime_site: true, street_edges, ..Extras::default() };
+            generate_building(&lot, LandUse::Residential, 36, Tier::Mid, 0.9, 5, &BuildingRules::default(), &Palette::default(), &extras)
+        };
+        // Glass (dark or lit) at the sidewalk within a meter of a side wall.
+        let glass = |g: &Geometry, side: f32| {
+            let mut area = 0.0;
+            for (_, m) in g.iter().filter(|(s, _)| matches!(s, Surface::Glass | Surface::Glow)) {
+                for t in m.indices.chunks_exact(3) {
+                    let v = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+                    let on = v.iter().all(|p| p.y < 9.0 && (frame.to_local(Vec2::new(p.x, p.z)).x * side - 15.0).abs() < 1.4);
+                    let flat = (v[1] - v[0]).cross(v[2] - v[0]);
+                    if on && flat.y.abs() < 0.1 * flat.length() {
+                        area += flat.length() * 0.5;
+                    }
+                }
+            }
+            area
+        };
+        let c = &lot.corners;
+        let front = [c[0], c[1]];
+        let one = draw(&[front]);
+        assert!(glass(&one, 1.0) < 2.0 && glass(&one, -1.0) < 2.0, "party walls are blank");
+        for (edge, side) in [([c[1], c[2]], 1.0), ([c[3], c[0]], -1.0)] {
+            let g = draw(&[front, edge]);
+            let (street, wall) = (glass(&g, side), glass(&g, -side));
+            assert!(street > 40.0 && wall < 2.0, "{street:.0} m2 of shop windows on the side street, {wall:.0} m2 on the party wall");
         }
     }
 

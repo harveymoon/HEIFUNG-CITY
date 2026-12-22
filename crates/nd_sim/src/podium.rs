@@ -42,7 +42,7 @@ pub fn podium_floors(floors: u8) -> u8 {
 /// are low by design (suburbs, lanes, terraces, eco villages, shacks).
 pub fn look_lift(look: Option<Look>) -> Option<f32> {
     match look {
-        // The plain city: only its dearest, busiest streets.
+        // The plain city: only its most expensive, busiest streets.
         None => Some(-0.05),
         Some(Look::Kowloon) => Some(0.25),
         Some(Look::SkylineLuxe) => Some(0.2),
@@ -90,14 +90,14 @@ mod tests {
         // town: no.
         assert_eq!(f(0.1, Some(Look::Kowloon), 400.0), None);
         assert_eq!(f(0.72, None, 30.0), None);
-        // Dearer land goes higher, to the top and no further.
+        // More expensive land goes higher, to the top and no further.
         let (a, b) = (f(0.5, Some(Look::SkylineLuxe), 100.0).unwrap(), f(0.8, Some(Look::SkylineLuxe), 100.0).unwrap());
         assert!(a < b && b <= MAX_FLOORS && a >= MIN_FLOORS, "{a} {b}");
         assert_eq!(f(1.0, Some(Look::Kowloon), 400.0), Some(MAX_FLOORS));
     }
 
     #[test]
-    fn a_podium_is_three_to_six_storeys_and_fills_the_plot() {
+    fn a_podium_is_three_to_six_floors_and_fills_the_plot() {
         for f in MIN_FLOORS..=MAX_FLOORS {
             assert!((3..=6).contains(&podium_floors(f)));
         }

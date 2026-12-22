@@ -47,7 +47,8 @@ plot). They go by floor area now, in one place:
   are, so a busy office is no harder to buy and rebuild than it was half empty.
 - **Fear of crime** is per head where many live (`World::fear_at`: over 1,500 people within 150 m the
   heat of a hot spot is shared by them). Counted by the spot alone, the fullest blocks frightened their
-  people most just for being full.
+  people most just for being full. Homes, livability, neighborhood petitions and what people think of a
+  bar or a shop all read this one measure.
 - **Older cities** load with exactly the posts they had (migration 30, "posts from floor area") and fill
   up from there.
 
@@ -157,12 +158,15 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
   buildings (14 floors at most) nobody lives in are bought. Occupied blocks stay the land market's, at its
   calibrated rate; when one is sold on such land the tower goes up there.
 - **Who builds**: empty plots at once (`develop`; an empty plot for homes on such land waits while the
-  town would not fill a tower, and its card says so), the densifying developers' few a day (`densify`),
+  town would not fill a tower, ten days at most from the first builder who came for it
+  (`World::waits_for_tower`, `TOWER_WAIT_DAYS`), then takes an ordinary building; its card says until
+  when), the densifying developers' few a day (`densify`),
   the land market's sales (`buy_out_step`). It replaces the step-by-step rebuilds on such land.
-- **In it**: a podium of 3-6 floors (a ninth of its floors) with a row of shops on the street and two big
-  ones over them, let like any units; apartments of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
+- **In it**: a podium of 3-6 floors (a ninth of its floors) with a row of shops on every street it stands
+  on (`zoning::street_edges`: both, on a corner plot) and two big ones over them, let like any units; apartments of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
 - **Drawn** by `nd_procgen` `buildings/podium.rs` (style `PodiumTower`); in the Empire District as the
-  setback tower.
+  setback tower. Its building site goes up in the same shape (`construction::shaped_site`): the podium
+  first, then the slender tower, the crane beside it on the podium.
 
 `inspect.building.land.tower_plan` says what a lot would get, or why nothing.
 
@@ -200,7 +204,7 @@ cells; everyone is within 300 m of an open food shop in every row, on main too):
 | demo town 3, 14 days: main | 3,072 | 2,243 (948) | 1,703 (0) | 15.8% | 74.5 | 11 / 4.2 / 0 | 231, 116 | 51 of 196 | 231,517 |
 | demo town 3, 14 days: now | 3,954 | 2,211 (545) | 2,261 (0) | 5.3% | 34.6 | 11 / 4.1 / 0 | 282, 175 | 84 of 195 | 318,386 |
 | generated city, 40 days: main | 16,635 | 13,173 (6,105) | 11,505 (382) | 0.0% | 54.2 | 19 / 6.0 / 0 | 443, 392 | 183 of 1,211 | 7,289,878 |
-| generated city, 40 days: now | 18,501 | 12,329 (4,438) | 13,155 (1,065) | 0.0% | 46.3 | 26 / 6.2 / 6 | 458, 375 | 295 of 1,081 | 7,508,186 |
+| generated city, 40 days: now | 20,098 | 12,953 (4,431) | 13,663 (1,114) | 0.1% | 44.8 | 26 / 6.4 / 9 | 526, not measured | 297 of 1,057 | 7,789,490 |
 | big82 + 1 day: main | 17,409 | 10,341 (1,650) | 11,407 (249) | 0.0% | 65.3 | 70 / 5.1 / 13 | 603, 330 | 149 of 951 | 5,403,584 |
 | big82 + 1 day: now | 17,395 | 10,341 (1,653) | 11,410 (253) | 0.0% | 65.5 | 70 / 5.0 / 13 | 602, 328 | 149 of 954 | 5,404,622 |
 | island_d108 + 1 day: main | 21,125 | 10,458 (1,285) | 15,990 (136) | 4.1% | 68.1 | 81 / 5.4 / 28 | 917, 502 | 257 of 882 | 8,802,512 |
@@ -214,7 +218,9 @@ over weeks: no podium tower started in their first five days, because homes stan
 
 A generated city fills with walk-ups in its first two weeks, before its land is worth a tower, and then
 a third of its homes stand empty (on main nearly half): by day 40 it had no podium tower. Towers come
-once a town would fill them.
+once a town would fill them. Its most expensive empty plots wait ten days at most for one: on day 40, 74
+street plots for homes stand empty, 25 of them waiting (main 50; while they waited for good 158, 116 of
+them held, and 18,501 people).
 
 ## The block count (phase 1)
 
