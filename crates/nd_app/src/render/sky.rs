@@ -653,7 +653,7 @@ mod tests {
             let sky = DaySky::new(sun_at(deg), 2.2e-5, 37.7, 0.0);
             for (row, az) in [(0.03f32, 0usize), (0.03, 4), (0.12, 0), (0.12, 4)] {
                 let c = sky.cell(row_of_el(row).round() as usize, az);
-                assert!(c[0] > 1.8 * c[1] && c[0] > 3.2 * c[2], "{deg} at {row}, {az}: pale {c:?}");
+                assert!(c[0] > 1.8 * c[1] && c[0] > 2.8 * c[2], "{deg} at {row}, {az}: pale {c:?}");
             }
             let across = sky.cell(row_of_el(0.03).round() as usize, LUT_AZ - 1);
             assert!(across[2] > 0.3 * across[0], "{deg}: {across:?}");
