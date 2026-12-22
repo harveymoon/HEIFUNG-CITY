@@ -84,6 +84,21 @@ fn a_full_office_fills_its_floors_while_the_town_has_hands() {
     assert_eq!(World::from_ron(&w.to_ron().unwrap()).unwrap().buildings[id].jobs, real);
 }
 
+/// A building is worth its size: an office that has filled its floors with
+/// people is no dearer to buy and pull down than it was half empty.
+#[test]
+fn a_full_office_is_worth_what_its_building_is() {
+    let mut w = downtown(LandUse::Commercial, 0.5);
+    let id = office(&mut w, 6);
+    let price = w.sale_price(id);
+    let b = &mut w.buildings[id];
+    let opened = b.jobs;
+    b.post_m2 = 14.0;
+    b.recompute_capacity();
+    assert!(b.jobs > opened * 3 && b.posts_as_opened() == opened);
+    assert_eq!(w.sale_price(id), price);
+}
+
 /// Twice the plot, twice the posts (posts went by the storey: an office
 /// had 4 on 5,000 m2).
 #[test]

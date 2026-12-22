@@ -1253,28 +1253,45 @@ impl Building {
         (self.storey_m2(self.floors) * up / crate::posts::flat_m2(self.tier) * split).round().clamp(1.0, 1200.0) as u16
     }
 
+    /// [r42-density] Posts `u` opens with here, whoever takes it.
+    fn unit_opening(&self, u: &Unit) -> u16 {
+        let n = if self.plot.form == Some(crate::estate::Form::MegaBlock) {
+            // [megablocks] An arcology's halls open full of people.
+            crate::megablock::unit_jobs(u.shopfront, u.area)
+        } else if self.plot.form.is_some_and(|f| f.is_mall()) {
+            crate::posts::posts_at(u.area, crate::posts::OPENING_MALL)
+        } else {
+            crate::posts::unit_opening_posts(u.shopfront, u.area, self.plot.tower.is_some())
+        };
+        n.max(if u.shopfront { 2 } else { 1 })
+    }
+
+    /// [r42-density] The posts its own business opened with: the measure of
+    /// the building (what it is worth), however full its floors are since.
+    pub fn posts_as_opened(&self) -> u16 {
+        if !self.units.is_empty() {
+            return self.units.iter().filter(|u| u.occupant == Occupant::Main).map(|u| self.unit_opening(u)).sum();
+        }
+        if self.post_m2 <= 0.0 {
+            return self.jobs;
+        }
+        let area = self.floor_area();
+        match self.land_use {
+            LandUse::Commercial if self.plot.tower.is_some() => crate::posts::posts_at(area, crate::posts::OPENING_TOWER),
+            lu => crate::posts::opening_posts(lu, area, self.floors, self.plots()),
+        }
+    }
+
     /// [tenants] [r42-density] Each unit's posts from its own floor area
     /// (`crate::posts`): as whoever has it runs it, or as it opens. Returns
     /// the posts of the units the building's own business has.
     fn split_unit_jobs(&mut self) -> u16 {
-        let mega = self.plot.form == Some(crate::estate::Form::MegaBlock);
-        let mall = self.plot.form.is_some_and(|f| f.is_mall());
-        let tower = self.plot.tower.is_some();
+        let posts: Vec<u16> = self.units.iter().map(|u| if u.post_m2 > 0.0 { crate::posts::posts_at(u.area, u.post_m2).max(if u.shopfront { 2 } else { 1 }) } else { self.unit_opening(u) }).collect();
         let mut own = 0u16;
-        for u in self.units.iter_mut() {
-            let n = if u.post_m2 > 0.0 {
-                crate::posts::posts_at(u.area, u.post_m2)
-            } else if mega {
-                // [megablocks] An arcology's halls open full of people.
-                crate::megablock::unit_jobs(u.shopfront, u.area)
-            } else if mall {
-                crate::posts::posts_at(u.area, crate::posts::OPENING_MALL)
-            } else {
-                crate::posts::unit_opening_posts(u.shopfront, u.area, tower)
-            };
-            u.jobs = n.max(if u.shopfront { 2 } else { 1 });
+        for (u, n) in self.units.iter_mut().zip(posts) {
+            u.jobs = n;
             if u.occupant == Occupant::Main {
-                own += u.jobs;
+                own += n;
             }
         }
         own

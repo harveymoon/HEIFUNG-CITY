@@ -53,6 +53,8 @@ impl World {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         let land = land_worth(self.plot_area(bid), b.land_value);
         let (homes, jobs) = b.planned_capacity();
+        // [r42-density] The building's size, not how full its floors are.
+        let jobs = if b.operating() { jobs.min(b.posts_as_opened().saturating_add(b.back_jobs)) } else { jobs };
         let structure = (homes as f64 + jobs as f64) * unit_worth(b.tier) * (0.4 + 0.6 * b.condition as f64);
         let goodwill = b.business().map_or(0.0, |z| {
             let n = z.books.len().max(1) as f64;
