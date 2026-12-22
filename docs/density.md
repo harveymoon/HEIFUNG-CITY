@@ -43,6 +43,11 @@ plot). They go by floor area now, in one place:
 - **Room before building**: the desks the offices could still put in (`Economy::posts_room`) meet a
   shortage of jobs before new workplaces are built for it (`Economy::job_gap`), and never pull homes by
   themselves. A firm fills its floors before it rents the unit next door or adds a floor.
+- **Worth**: a building is priced by its size (`Building::posts_as_opened`), not by how full its floors
+  are, so a busy office is no harder to buy and rebuild than it was half empty.
+- **Fear of crime** is per head where many live (`World::fear_at`: over 1,500 people within 150 m the
+  heat of a hot spot is shared by them). Counted by the spot alone, the fullest blocks frightened their
+  people most just for being full.
 - **Older cities** load with exactly the posts they had (migration 30, "posts from floor area") and fill
   up from there.
 
@@ -175,7 +180,41 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
   one a pocket park with a ball court, planters and benches (`vacant::generate_court`). Empty lots there
   the same, and the ground around the buildings is paved to the lot lines (`LotFill::Court`).
 
-@@NUMBERS@@
+### Measured
+
+The same saves run by main's code and by this branch's (a core figure is the mean of the 25 fullest 64 m
+cells; everyone is within 300 m of an open food shop in every row, on main too):
+
+| city | people | homes (free) | jobs (free) | jobless | office m2 a post | floors: top / mean / blocks of 20+ | residents, workers a ha (core) | home blocks with an open shop | treasury |
+|---|---|---|---|---|---|---|---|---|---|
+| Hong Kong, day 10 + 25 days: main | 10,046 | 5,714 (1,284) | 7,434 (257) | 1.5% | 62.3 | 29 / 7.3 / 6 | 765, 339 | 127 of 271 | 2,838,894 |
+| Hong Kong, day 10 + 25 days: now | 12,842 | 6,744 (1,038) | 9,354 (201) | 5.3% | 46.2 | 41 / 8.0 / 10 | 857, 428 | 173 of 276 | 3,639,637 |
+| big82 + 5 days: main | 19,189 | 12,285 (3,060) | 12,697 (0) | 0.7% | 62.5 | 70 / 5.2 / 13 | 655, 351 | 177 of 1,102 | 5,976,216 |
+| big82 + 5 days: now | 19,678 | 12,210 (2,785) | 13,086 (4) | 0.0% | 64.2 | 70 / 5.2 / 13 | 655, 353 | 200 of 1,096 | 5,987,923 |
+| island_d108 + 5 days: main | 22,031 | 10,829 (1,204) | 16,196 (0) | 5.8% | 77.9 | 89 / 5.6 / 29 | 972, 530 | 245 of 881 | 9,703,086 |
+| island_d108 + 5 days: now | 22,902 | 10,923 (901) | 17,699 (13) | 0.0% | 67.3 | 89 / 5.6 / 29 | 1043, 594 | 273 of 879 | 9,733,995 |
+| dc2_d68 + 5 days: main | 30,256 | 18,452 (4,894) | 21,506 (143) | 0.1% | 61.4 | 70 / 5.2 / 34 | 693, 508 | 168 of 1,567 | 6,527,964 |
+| dc2_d68 + 5 days: now | 32,397 | 18,579 (4,076) | 23,286 (469) | 0.1% | 57.6 | 70 / 5.2 / 34 | 715, 534 | 210 of 1,571 | 6,613,622 |
+| demo town 7, 14 days: main | 3,034 | 2,295 (1,009) | 1,375 (0) | 23.4% | 74.6 | 9 / 4.1 / 0 | 217, 96 | 54 of 201 | 221,542 |
+| demo town 7, 14 days: now | 4,798 | 2,246 (219) | 2,819 (0) | 3.4% | 31.5 | 12 / 4.2 / 0 | 353, 224 | 83 of 196 | 367,124 |
+| demo town 3, 14 days: main | 3,072 | 2,243 (948) | 1,703 (0) | 15.8% | 74.5 | 11 / 4.2 / 0 | 231, 116 | 51 of 196 | 231,517 |
+| demo town 3, 14 days: now | 3,954 | 2,211 (545) | 2,261 (0) | 5.3% | 34.6 | 11 / 4.1 / 0 | 282, 175 | 84 of 195 | 318,386 |
+| generated city, 40 days: main | 16,635 | 13,173 (6,105) | 11,505 (382) | 0.0% | 54.2 | 19 / 6.0 / 0 | 443, 392 | 183 of 1,211 | 7,289,878 |
+| generated city, 40 days: now | 18,501 | 12,329 (4,438) | 13,155 (1,065) | 0.0% | 46.3 | 26 / 6.2 / 6 | 458, 375 | 295 of 1,081 | 7,508,186 |
+| big82 + 1 day: main | 17,409 | 10,341 (1,650) | 11,407 (249) | 0.0% | 65.3 | 70 / 5.1 / 13 | 603, 330 | 149 of 951 | 5,403,584 |
+| big82 + 1 day: now | 17,395 | 10,341 (1,653) | 11,410 (253) | 0.0% | 65.5 | 70 / 5.0 / 13 | 602, 328 | 149 of 954 | 5,404,622 |
+| island_d108 + 1 day: main | 21,125 | 10,458 (1,285) | 15,990 (136) | 4.1% | 68.1 | 81 / 5.4 / 28 | 917, 502 | 257 of 882 | 8,802,512 |
+| island_d108 + 1 day: now | 21,125 | 10,458 (1,285) | 15,990 (136) | 4.1% | 68.1 | 81 / 5.4 / 28 | 917, 502 | 257 of 882 | 8,802,508 |
+| dc2_d68 + 1 day: main | 27,372 | 17,261 (4,933) | 18,642 (208) | 0.0% | 62.1 | 70 / 5.2 / 25 | 636, 454 | 161 of 1,511 | 5,261,771 |
+| dc2_d68 + 1 day: now | 27,454 | 17,261 (4,922) | 18,666 (193) | 0.0% | 62.3 | 70 / 5.2 / 25 | 635, 455 | 161 of 1,511 | 5,261,550 |
+
+Hong Kong after those 25 days has 10 podium towers of 33 to 48 floors, five of them open, where main has
+none; their shops are let and staffed within about four days of opening. The big cities load as they were and change
+over weeks: no podium tower started in their first five days, because homes stand empty there.
+
+A generated city fills with walk-ups in its first two weeks, before its land is worth a tower, and then
+a third of its homes stand empty (on main nearly half): by day 40 it had no podium tower. Towers come
+once a town would fill them.
 
 ## The block count (phase 1)
 
