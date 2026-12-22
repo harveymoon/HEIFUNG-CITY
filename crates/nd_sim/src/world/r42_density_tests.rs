@@ -175,6 +175,12 @@ fn no_tower_of_flats_while_homes_stand_empty() {
     w.economy.homes_free = 2_000;
     assert_eq!(w.tower_use_at(lot), None);
     assert!(w.raise_podium(lot, &mut crate::rng_for(1, 1)).is_none());
+    // Dear flats standing empty are no homes for the people who come.
+    w.economy.homes_high = 2_100;
+    w.economy.homes_high_free = 1_950;
+    assert_eq!(w.economy.homes_open(), 50 + 175);
+    w.economy.homes_high = 0;
+    w.economy.homes_high_free = 0;
     w.economy.homes_free = 50;
     // A full town with no work to offer builds for a few movers only; one
     // with desks standing empty for the people who would come for them.

@@ -77,6 +77,7 @@ impl World {
         let (mut jobs_permanent, mut homes_total, mut homes_free, mut jobs_total, mut jobs_free) = (0u32, 0u32, 0u32, 0u32, 0u32);
         let (mut parking_capacity, mut parking_used, mut parking_lots, mut sites, mut homes_building, mut jobs_building) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
         let mut tier_counts = [0u32; 3];
+        let (mut homes_high, mut homes_high_free) = (0u32, 0u32);
         let mut rent_sum = [0.0f32; 3];
         let mut depots = 0u32;
         // [civic-demand] Civic floor space and park ground: open, going up.
@@ -89,6 +90,10 @@ impl World {
             }
             homes_total += b.homes as u32;
             homes_free += b.free_homes() as u32;
+            if b.tier == Tier::High {
+                homes_high += b.homes as u32;
+                homes_high_free += b.free_homes() as u32;
+            }
             jobs_total += b.jobs as u32;
             jobs_free += b.free_jobs() as u32;
             parking_capacity += b.parking_capacity as u32;
@@ -122,6 +127,8 @@ impl World {
         e.jobs_permanent = jobs_permanent;
         e.homes_total = homes_total;
         e.homes_free = homes_free;
+        e.homes_high = homes_high;
+        e.homes_high_free = homes_high_free;
         e.jobs_total = jobs_total;
         e.jobs_free = jobs_free;
         e.parking_capacity = parking_capacity;

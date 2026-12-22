@@ -158,7 +158,7 @@ impl World {
         self.job_growth.posts_opened_today = 0;
         let e = &self.economy;
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
-        let hands = e.unemployed as f32 - e.working_age as f32 * BETWEEN_JOBS + e.homes_free as f32 * adults - e.jobs_free as f32;
+        let hands = e.unemployed as f32 - e.working_age as f32 * BETWEEN_JOBS + e.homes_open() as f32 * adults - e.jobs_free as f32;
         let mut budget = (hands * POSTS_POOL_SHARE).min((e.jobs_permanent as f32).sqrt() * POSTS_TOWN_STEP).max(0.0) as u32;
         let slack = e.jobs_free as f32 > e.jobs_permanent as f32 * POSTS_TOWN_VACANT;
         let day = self.clock.day();

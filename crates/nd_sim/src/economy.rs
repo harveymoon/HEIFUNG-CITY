@@ -562,6 +562,11 @@ pub struct Economy {
     /// they have (`World::open_posts`, once a day).
     #[serde(default)]
     pub posts_room: u32,
+    /// [r42-density] High-tier homes, and those of them standing free.
+    #[serde(default)]
+    pub homes_high: u32,
+    #[serde(default)]
+    pub homes_high_free: u32,
     /// How well each kind of business pays its way (`BusinessKind::index`):
     /// takings over costs (wages and inputs), smoothed over a few days; 1 is
     /// break-even. Only kinds marked in `business_cover_seen` have a reading.
@@ -694,6 +699,15 @@ impl Economy {
         // before anything new is built for it (they never make one of homes).
         let jobs = jobs + (self.posts_room as f32).min((workers - jobs).max(0.0));
         ((workers - jobs) / workers.max(50.0)).clamp(-1.0, 1.0)
+    }
+
+    /// [r42-density] Free homes people would move into: the cheap and middle
+    /// ones, and of the dear ones the few that change hands (Harvey's big
+    /// city had 1,900 dear flats empty and 150 others: to nearly everyone
+    /// coming for work it was full).
+    pub fn homes_open(&self) -> u32 {
+        let dear = self.homes_high_free.min(self.homes_free);
+        self.homes_free - dear + dear.min(self.homes_high / 12)
     }
 
     /// The smoothed cover of a kind of business, once it has one.

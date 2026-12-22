@@ -65,7 +65,7 @@ impl World {
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let work = (e.posts_room + e.jobs_free) as f32 - e.unemployed as f32;
         let coming = growth.max(work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32);
-        coming + SPARE_HOMES * e.homes_total as f32 + e.unhoused as f32 / per_home - e.homes_free as f32 - e.homes_building as f32
+        coming + SPARE_HOMES * e.homes_total as f32 + e.unhoused as f32 / per_home - e.homes_open() as f32 - e.homes_building as f32
     }
 
     /// Would the town use another office tower: are the desks its offices
