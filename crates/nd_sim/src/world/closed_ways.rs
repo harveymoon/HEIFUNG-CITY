@@ -577,14 +577,22 @@ impl World {
             // [r42-hkbugs] (B15) In an open cutting down to the bore, far
             // from every walkway now: they walk out along it.
             let out = way.filter(|_| bore.is_none() && this.walk.nearest(from, PORTAL_WALKWAY).is_none()).and_then(|sid| this.tunnel_portal(sid, from));
-            match out {
-                Some(p) => this.open_way_on(id, None, p).map(|(_, rest)| (from, Some(std::iter::once(p).chain(rest.unwrap_or_default()).collect()))),
+            let way_on = match out {
+                Some(p) => this.open_way_on(id, None, p).map(|(_, rest)| (from, rest.map(|r| std::iter::once(p).chain(r).collect()))),
                 None => this.open_way_on(id, bore, from),
-            }
+            };
+            (way_on, out)
         });
-        for ((id, way, leg, edge_gone), way_on) in todo.into_iter().zip(ways) {
+        for ((id, way, leg, edge_gone), (way_on, out)) in todo.into_iter().zip(ways) {
             let (from, bike) = (self.citizens[id].pos, self.citizens[id].mode == TravelMode::Bike);
             let stopped = !self.go_on_by(id, way_on);
+            // [r42-hkbugs] No way on from the end of the cutting either: the
+            // trip is off, and they walk out bound for nowhere. With their
+            // building still to go to they counted as there at the end of
+            // it, and stood inside, 2 to 3 km over the harbor.
+            if let (true, Some(p)) = (stopped, out) {
+                self.make_for(id, p);
+            }
             let to = self.citizens.get(id).map_or(from, |c| c.pos);
             self.peds.closed_way_moves.push(crate::pedestrians::ClosedWayMove { id, bike, from, to, leg, way, stopped, edge_gone, version });
         }

@@ -323,12 +323,10 @@ impl World {
         (0..n).map(|k| cable::STATION_NAMES[(start + k) % n]).find(|name| !taken(name)).map_or_else(|| format!("Cable Station {}", self.cable.stations.len() + 1), str::to_string)
     }
 
-    /// Build a station at a site (paid from the treasury).
+    /// Build a station at a site (paid from the treasury: the line's
+    /// preview asked whether the city can, for the whole line at once).
     fn build_cable_station(&mut self, site: &StationSite, kind: CableKind) -> Result<CableStationId, String> {
         let spec = kind.spec();
-        if let Some(why) = self.cannot_pay(&format!("{} station", kind.label()), spec.station_cost, site.lot.and_then(|l| self.lots.get(l)?.building).as_slice()) {
-            return Err(why);
-        }
         let name = self.cable_station_name(site.pos);
         let mut building = site.host;
         let mut entrance = site.entrance;
@@ -430,8 +428,13 @@ impl World {
         pv.upkeep_per_day = stations_upkeep + line.length() / 1000.0 * spec.upkeep_per_km + line.cabins as f32 * spec.cabin_upkeep;
         pv.scenic = self.cable_scenic(&laid, &floors, &points);
         pv.supports = laid.supports;
-        if pv.build_cost > self.economy.treasury {
-            pv.refusal = Some(format!("the treasury has {:.0}; the line costs {:.0}", self.economy.treasury, pv.build_cost));
+        // [r42-hkbugs] (B11) With what stands where its stations go, all of
+        // it before anything is built: refused at the second station, the
+        // city was left with one station, no line and an office pulled down.
+        pv.buys_out = self.buy_outs_on(places.iter().filter_map(|p| p.4.as_ref()?.lot));
+        pv.buy_out = self.buy_outs_cost(&pv.buys_out);
+        if let Some(why) = self.cannot_pay(&format!("{} line", kind.label()), pv.build_cost, &pv.buys_out) {
+            pv.refusal = Some(why);
         } else if self.cable.lines.len() >= cable::MAX_LINES {
             pv.refusal = Some(format!("the city runs {} cable lines already (the most there may be)", cable::MAX_LINES));
         }

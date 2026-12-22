@@ -886,8 +886,17 @@ mod share_out_tests {
     /// grid serves everything, and a shortfall still cuts the last in line.
     #[test]
     fn a_full_grid_leaves_nobody_short_and_a_shortfall_cuts_the_last_in_line() {
-        let order: Vec<(BuildingId, f32)> = (0..2400).map(|i| (BuildingId::default(), if i < 2390 { 0.4231 + i as f32 * 1e-5 } else { 0.02 })).collect();
-        assert!(share_out(&order, 1.0).iter().all(|s| *s == 1.0));
+        let order: Vec<(BuildingId, f32)> = (0..2363).map(|i| (BuildingId::default(), if i < 1100 { 0.7 } else if i < 2362 { 0.16 } else { 0.02 })).collect();
+        // Added up and taken off again in f32, as it was done, these needs
+        // leave the park at the end nothing.
+        let demand: f32 = order.iter().map(|o| o.1).sum();
+        let left = order[..2362].iter().fold(demand + 1e-3, |left, o| left - o.1);
+        assert!(left <= 0.0, "{left} of {demand} MW");
+        // All of it delivered, and all but what rounding takes off.
+        for delivered in [demand, demand.next_down()] {
+            let shares = share_out(&order, delivered / demand);
+            assert!(shares.iter().all(|s| *s >= crate::world::power_map::FULL_SHARE), "the park gets {:?} of its need", shares.last());
+        }
         let short = share_out(&order, 0.9);
         assert!(short[0] == 1.0 && *short.last().unwrap() == 0.0);
         let got: f64 = short.iter().zip(&order).map(|(s, o)| *s as f64 * o.1 as f64).sum();

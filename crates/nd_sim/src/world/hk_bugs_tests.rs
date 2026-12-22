@@ -150,31 +150,43 @@ fn harbor_tunnel() -> (World, GestureId) {
     (w, id)
 }
 
-/// (B15) Everyone down in a tunnel that closes to walkers comes up where
-/// there is a walkway and goes on; nobody is left standing in the harbor.
-#[test]
-fn nobody_is_left_in_a_tunnel_that_closes() {
-    let (mut w, id) = harbor_tunnel();
-    let (south, north) = (Vec2::new(-20.0, 8.0), Vec2::new(20.0, 892.0));
-    let (mut path, _) = w.walk.route(south, north).expect("a walk through the tunnel");
+/// People on foot down in the tunnel of `harbor_tunnel`, one on each leg of
+/// the way from its south end to `to`'s door (or the far street).
+fn people_down(w: &mut World, to: Option<BuildingId>) -> Vec<CitizenId> {
+    let north = to.and_then(|b| w.building_entrance(b)).unwrap_or(Vec2::new(20.0, 892.0));
+    let (mut path, _) = w.walk.route(Vec2::new(-20.0, 8.0), north).expect("a walk through the tunnel");
     path.push(north);
     let mut down = Vec::new();
     for idx in 1..path.len() {
         let at = path[idx - 1].lerp(path[idx], 0.5);
         if at.y > 60.0 && at.y < 840.0 {
-            let c = person(&mut w, at);
+            let c = person(w, at);
             let x = &mut w.citizens[c];
             x.mode = TravelMode::Walk;
-            x.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: path.clone(), idx };
+            x.activity = Activity::Traveling { to, purpose: if to.is_some() { Purpose::Home } else { Purpose::Wander }, path: path.clone(), idx };
             down.push(c);
         }
     }
     assert!(down.len() >= 3, "people down in the bore and the cuttings: {}", down.len());
+    down
+}
+
+/// The road `id` set to Cars only.
+fn close_to_walkers(w: &mut World, id: GestureId) {
     let Some(Gesture::Road { points, lanes_fwd, lanes_bwd, curved, kind, elevation, .. }) = w.gesture(id) else { panic!("a road") };
     let had = w.project.take();
     w.set_gesture(id, Gesture::Road { points, lanes_fwd, lanes_bwd, curved, kind, elevation, car_only: Some(true) }, true);
     w.implement();
     w.project = had;
+}
+
+/// (B15) Everyone down in a tunnel that closes to walkers comes up where
+/// there is a walkway and goes on; nobody is left standing in the harbor.
+#[test]
+fn nobody_is_left_in_a_tunnel_that_closes() {
+    let (mut w, id) = harbor_tunnel();
+    let down = people_down(&mut w, None);
+    close_to_walkers(&mut w, id);
     // (Whoever has no way on to the far bank decides again at once.)
     for &c in &down {
         w.citizens[c].next_decision_tick = 0;
@@ -183,6 +195,34 @@ fn nobody_is_left_in_a_tunnel_that_closes() {
     for &c in &down {
         let p = w.citizens[c].pos;
         assert!(w.walk.nearest(p, 60.0).is_some(), "{c:?} is left at {p}, no walkway within 60 m");
+    }
+}
+
+/// (B15) People on their way home to the far bank when the tunnel closes
+/// walk out of it; none is at home the minute they reach the portal
+/// (hk_d28: 45 people, 2 to 3 km over the harbor).
+#[test]
+fn nobody_in_a_tunnel_that_closes_appears_on_the_far_bank() {
+    let (mut w, id) = harbor_tunnel();
+    w.add_zone(rect(-300.0, 842.0, 200.0, 50.0), LandUse::Residential);
+    let l = w.lots.iter().find(|(_, l)| l.usable() && l.land_use == LandUse::Residential).map(|(id, _)| id).expect("a plot");
+    w.build_on(l);
+    finish_all(&mut w);
+    let far = w.lots[l].building.unwrap();
+    let down = people_down(&mut w, Some(far));
+    close_to_walkers(&mut w, id);
+    let at = |w: &World, c: CitizenId| w.citizens[c].inside.and_then(|b| w.building_entrance(b)).unwrap_or(w.citizens[c].pos);
+    let mut was: Vec<Vec2> = down.iter().map(|&c| at(&w, c)).collect();
+    for minute in 0..60 {
+        run(&mut w, 1);
+        for (p, &c) in was.iter_mut().zip(&down) {
+            let now = at(&w, c);
+            assert!(now.distance(*p) < 200.0, "{c:?} went {:.0} m in minute {minute}: {p} to {now}, inside {:?}", now.distance(*p), w.citizens[c].inside);
+            *p = now;
+        }
+    }
+    for (p, c) in was.iter().zip(&down) {
+        assert!(w.walk.nearest(*p, 60.0).is_some(), "{c:?} is left at {p}, no walkway within 60 m");
     }
 }
 
@@ -365,6 +405,27 @@ fn a_building_over_two_plots_costs_what_the_check_shows() {
     assert!((w.economy.ledger.today_of(crate::economy::Flow::BuyOuts) as f64 + shown).abs() < 1.0);
     let told = w.drain_events().into_iter().filter(|e| matches!(e, SimEvent::Expropriated(..))).count();
     assert_eq!(told, taken.len(), "each bought out once");
+}
+
+/// (B11) A bus depot put down by the Transit tool on a plot with homes: held
+/// to its own price and theirs, like the Build tool's.
+#[test]
+fn a_depot_counts_what_stands_on_its_plot() {
+    let mut w = homes_and_a_park();
+    let homes: Vec<LotId> = w.buildings.values().filter(|b| b.land_use == LandUse::Residential).map(|b| b.lot).collect();
+    let lot = homes.into_iter().find(|l| w.placement_problem(Placeable::BusDepot, *l).is_none()).expect("homes on a plot big enough");
+    let taken = w.buy_outs_on([lot]);
+    let shown = w.buy_outs_cost(&taken) as f32;
+    assert!(shown > 1_000.0, "{shown}");
+    let had = crate::transit::DEPOT_COST + shown - 100.0;
+    w.economy.treasury = had;
+    assert!(w.build_depot(lot).is_err_and(|e| e.contains("buying out")));
+    assert!(w.economy.treasury == had && w.buildings[taken[0]].demolition.is_none(), "nothing taken or paid");
+    w.economy.treasury = had + 200.0;
+    w.build_depot(lot).expect("a depot");
+    assert!((w.economy.treasury - 100.0).abs() < 2.0, "left with {}", w.economy.treasury);
+    // Nothing bought out costs 0, not -0 (the remote check printed -0.0).
+    assert!(w.buy_outs_cost(&[]).is_sign_positive());
 }
 
 /// (B13) A city building over homes: the check says who must move and what

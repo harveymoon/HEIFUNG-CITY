@@ -1679,7 +1679,8 @@ Citizens are rendered from their simulated positions every frame.
   for with its buy-outs are refused (`ProjectCheck::cost_refusal`, `World::cannot_pay`). Only the
   player's works pay (`try_implement`); a rebuild of the game's own (`implement`: a load, bought
   land, a dock's stub) charges nothing. An airport placed with `clear` lists what rises through its
-  approach too (`World::airport_buy_outs`).
+  approach too (`World::airport_buy_outs`), a cable line what its stations stand in place of, all of
+  it before the first is built (`CablePreview::buys_out`, `total_cost`).
   Households whose building is taken move into a free home they can pay for the same minute
   (`World::rehouse_displaced`). `World::plan_impact` lists what a
   project would pull down and what stays (`plan/keep.rs`): the plan bar, the red outlines and

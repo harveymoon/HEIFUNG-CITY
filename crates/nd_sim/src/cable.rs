@@ -1160,10 +1160,21 @@ pub struct CablePreview {
     pub interval_min: f32,
     pub capacity_per_hour: f32,
     pub build_cost: f32,
+    /// [r42-hkbugs] The buildings its new stations take the place of,
+    /// bought out with it, and what that costs on top of `build_cost`.
+    pub buys_out: Vec<BuildingId>,
+    pub buy_out: f64,
     pub upkeep_per_day: f32,
     pub scenic: f32,
     /// Why it cannot be built (the rest is what could be worked out).
     pub refusal: Option<String>,
+}
+
+impl CablePreview {
+    /// [r42-hkbugs] What building it takes out of the treasury.
+    pub fn total_cost(&self) -> f64 {
+        self.build_cost as f64 + self.buy_out
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

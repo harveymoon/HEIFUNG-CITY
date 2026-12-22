@@ -65,6 +65,9 @@ pub struct BaseReport {
     pub upgrade_cost: Option<f32>,
     pub next_step: Option<&'static str>,
     pub upgrade_problem: Option<String>,
+    /// [r42-hkbugs] What the next step buys out, for how much, and who
+    /// must move, on top of `upgrade_cost`.
+    pub upgrade_takes: Option<String>,
     pub placed_day: u64,
 }
 
@@ -189,9 +192,6 @@ impl World {
         if let Some(why) = self.base_upgrade_problem() {
             return Err(why);
         }
-        if let Some(why) = self.cannot_pay("bigger base", cost, &self.buy_outs_under(&fp)) {
-            return Err(why);
-        }
         // The bigger lot first: nothing is bought out or paid for a step
         // that finds no street to front.
         let mut trial = self.military.base.clone().expect("the base");
@@ -246,7 +246,14 @@ impl World {
         if base.step >= 4 {
             return Some("the base is at its last step".into());
         }
-        self.base_site_problem(base, base.step + 1)
+        // [r42-hkbugs] (B11) With what its new ground buys out.
+        self.base_site_problem(base, base.step + 1).or_else(|| self.cannot_pay("bigger base", base.upgrade_cost()?, &self.base_upgrade_buys_out()))
+    }
+
+    /// [r42-hkbugs] The buildings on the ground the base's next step grows
+    /// over.
+    fn base_upgrade_buys_out(&self) -> Vec<BuildingId> {
+        self.military.base.as_ref().filter(|b| b.step < 4).map_or(Vec::new(), |b| self.buy_outs_under(&b.corners_at(b.step + 1)))
     }
 
     /// The network and lots laid again round the base (a project, if any,
@@ -585,6 +592,7 @@ impl World {
             upgrade_cost: b.upgrade_cost(),
             next_step: (b.step < 4).then(|| crate::military::STEPS[b.step as usize].0),
             upgrade_problem: self.base_upgrade_problem().filter(|_| b.step < 4),
+            upgrade_takes: self.takes_line(&self.base_upgrade_buys_out()),
             placed_day: b.placed_day,
         })
     }

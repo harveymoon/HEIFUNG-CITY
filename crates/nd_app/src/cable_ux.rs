@@ -132,7 +132,11 @@ pub fn input(w: &mut World, tools: &mut ToolState, ground: Option<SVec2>, click:
             tools.status = match (&d.preview, d.stops.len()) {
                 (_, 1) => "Line started. Click the next station (an existing one, a roof, a lot or open ground).".into(),
                 (Some(p), _) if p.refusal.is_some() => format!("Cannot build it like that: {}. Backspace takes the stop back.", p.refusal.as_deref().unwrap_or("")),
-                (Some(p), n) => format!("{n} stops: {:.2} km, {} pylons, {:.0} to build. Click the next stop or Enter to build.", p.length_m / 1000.0, p.pylons, p.build_cost),
+                (Some(p), n) => {
+                    // [r42-hkbugs] With what its stations buy out.
+                    let takes = w.takes_line(&p.buys_out).map_or(String::new(), |t| format!(" (it {t})"));
+                    format!("{n} stops: {:.2} km, {} pylons, {:.0} to build{takes}. Click the next stop or Enter to build.", p.length_m / 1000.0, p.pylons, p.total_cost())
+                }
                 _ => String::new(),
             };
         }
@@ -292,9 +296,14 @@ fn panel(mut contexts: EguiContexts, mut sim: ResMut<Sim>, mut tools: ResMut<Too
                     r("highest", format!("{:.0} m over the ground", p.max_above_ground_m));
                     r("ride", format!("{:.0} min end to end, a cabin every {:.1} min", p.ride_min, p.interval_min));
                     r("capacity", format!("{:.0} an hour each way ({} cabins)", p.capacity_per_hour, p.cabins));
-                    r("cost", format!("{:.0} to build, {:.0}/day", p.build_cost, p.upkeep_per_day));
+                    r("cost", format!("{:.0} to build, {:.0}/day", p.total_cost(), p.upkeep_per_day));
                     r("view", format!("{:.0}% scenic{}", p.scenic * 100.0, if p.scenic >= 0.2 { " (draws visitors)" } else { "" }));
                 });
+                // [r42-hkbugs] What of the cost is for the buildings its
+                // stations take the place of, and who must move.
+                if let Some(t) = w.takes_line(&p.buys_out) {
+                    ui.label(egui::RichText::new(format!("It {t} (in the cost).")).small().color(GOLD));
+                }
                 if let Some(why) = &p.refusal {
                     ui.label(egui::RichText::new(format!("Cannot build: {why}")).small().color(WARN));
                 }
@@ -479,5 +488,38 @@ pub fn building_card(ui: &mut egui::Ui, w: &World, b: nd_sim::BuildingId) {
                 nd_sim::timetable::hm(l.close)
             )).small());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::LandUse;
+
+    /// [r42-hkbugs] The line tool says what the line takes out of the
+    /// treasury, buy-outs and all, and the click that builds it pays that.
+    #[test]
+    fn the_line_tool_shows_the_buy_outs_it_charges() {
+        let mut w = nd_sim::testkit::TestCity::flat().quiet().treasury(2_000_000.0).build();
+        w.add_road(&[SVec2::new(-800.0, 0.0), SVec2::new(800.0, 0.0)], 1, 1);
+        let mut at = Vec::new();
+        for (x, y) in [(-600.0, 8.0), (500.0, -58.0)] {
+            w.add_zone([(0.0, 0.0), (60.0, 0.0), (60.0, 50.0), (0.0, 50.0)].map(|(a, b)| SVec2::new(x + a, y + b)).to_vec(), LandUse::Residential);
+            let lot = w.lots.iter().find(|(_, l)| l.building.is_none() && l.usable() && l.center.distance(SVec2::new(x, y)) < 90.0).map(|(id, _)| id).expect("a plot");
+            w.build_on(lot);
+            w.finish_construction(w.lots[lot].building.unwrap());
+            at.push(w.lots[lot].center);
+        }
+        let mut t = ToolState::default();
+        t.cable.want = SiteWant::Ground;
+        for p in at {
+            input(&mut w, &mut t, Some(p), true, false, false, false);
+        }
+        let pv = t.cable.preview.clone().expect("laid");
+        assert!(pv.refusal.is_none() && pv.buy_out > 1_000.0, "{}", t.status);
+        assert!(t.status.contains(&format!("{:.0} to build (it buys out 2 buildings for ", pv.total_cost())), "{}", t.status);
+        let had = w.economy.treasury;
+        input(&mut w, &mut t, None, false, false, true, false);
+        assert!(((had - w.economy.treasury) as f64 - pv.total_cost()).abs() < 2.0, "paid {}: {}", had - w.economy.treasury, t.status);
     }
 }

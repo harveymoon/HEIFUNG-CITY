@@ -19,6 +19,21 @@ pub fn take_fly(ctx: &egui::Context) -> Option<Vec2> {
     ctx.data_mut(|d| d.remove_temp::<[f32; 2]>(egui::Id::new(FLY_KEY))).map(|[x, y]| Vec2::new(x, y))
 }
 
+/// [r42-hkbugs] What the player has to put right before dock `id` runs,
+/// built or still going up: a ferry pier people can walk to needs no road.
+fn not_running(w: &World, id: BuildingId) -> Option<String> {
+    let p = w.ports.port_of(id)?;
+    if w.access_serves(id) == Some(false) {
+        return Some(if p.walk_connected { "goods need a road to its street stub (a path is not enough)" } else { "join its street stub to the city's roads" }.to_string());
+    }
+    if p.kind.is_ferry() || p.reaches_elsewhere {
+        return None;
+    }
+    // [r30-water] Which rule keeps the ships out.
+    let rule = w.landscape.way_out_problem(p.berth).map_or(String::new(), |r| format!(" ({r})"));
+    Some(format!("no ship can reach it from off the map{rule}"))
+}
+
 /// The FERRIES / SHIPPING LANE section of a dock's inspector.
 pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
     let Some(kind) = w.ports.kind_of(id).filter(|_| crate::ferry_select::is_route_dock(w, id)) else { return };
@@ -63,14 +78,10 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
             hint(ui, &t);
         }
     }
-    if w.ports.port_of(id).is_some_and(|p| !p.works()) {
-        let why = if w.ports.port_of(id).is_some_and(|p| !p.road_connected && !p.walk_connected) { "join its street stub to the city's roads" } else if w.ports.port_of(id).is_some_and(|p| !p.road_connected) { "goods need a road to its street stub (a path is not enough)" } else { "no ship can reach it from off the map" };
-        // [r30-water] Which rule keeps the ships out.
-        let rule = w.ports.port_of(id).filter(|p| p.road_connected && !p.reaches_elsewhere).and_then(|p| w.landscape.way_out_problem(p.berth));
-        let why = match &rule {
-            Some(r) => format!("{why} ({r})"),
-            None => why.to_string(),
-        };
+    if w.ports.port_of(id).is_some_and(|p| p.site) {
+        hint(ui, if ferry { "under construction: its boats start once it opens" } else { "under construction: ships call once it opens" });
+    }
+    if let Some(why) = not_running(w, id) {
         ui.label(egui::RichText::new(format!("not running: {why}")).color(WARN));
     }
     let (_, net) = crate::ferry_select::net(w);
@@ -167,6 +178,34 @@ pub fn ship_card(ui: &mut egui::Ui, w: &World, selection: &mut Selection, id: nd
     if let Some(b) = w.buildings.get(s.port) {
         if ui.small_button(format!("Select {}", b.name)).on_hover_text("Its home terminal, with all its routes").clicked() {
             *selection = Selection::Building(s.port);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::PortKind;
+
+    /// [r42-hkbugs] A pier people can walk to, still being built, has nothing
+    /// for the player to put right (its card said goods need a road); one
+    /// nobody can reach has, and a shipping port needs its road.
+    #[test]
+    fn a_pier_reached_on_foot_is_not_told_to_get_a_road() {
+        let mut w = nd_sim::testkit::TestCity::new().treasury(5_000_000.0).build();
+        let r = &w.landscape.rivers[0];
+        let (p, seg) = (r.points[r.points.len() / 2], r.points.len() / 2 - 1);
+        let (across, half) = (r.flow(seg).perp(), r.width * 0.5 + 18.0);
+        let id = [1.0, -1.0].iter().find_map(|k| w.place_port(PortKind::FerryTerminal, p + across * *k * half).ok()).expect("a ferry terminal on the bank");
+        let mut set = |kind: PortKind, walk: bool, site: bool| {
+            let q = w.ports.ports.values_mut().find(|q| q.building == Some(id)).unwrap();
+            (q.kind, q.road_connected, q.walk_connected, q.site) = (kind, false, walk, site);
+            not_running(&w, id)
+        };
+        for site in [true, false] {
+            assert_eq!(set(PortKind::FerryTerminal, true, site), None);
+            assert!(set(PortKind::FerryTerminal, false, site).is_some_and(|s| s.contains("street stub")));
+            assert!(set(PortKind::ShippingPort, true, site).is_some_and(|s| s.contains("goods need a road")));
         }
     }
 }

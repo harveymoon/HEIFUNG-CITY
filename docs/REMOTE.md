@@ -1065,7 +1065,7 @@ can refuse a click.
 |---|---|---|
 | `status` (default) | | the `cable` report section (below) |
 | `site` | `pos` [x, y], `site` auto / ground / roof | where a station clicked there would stand: `ok`, `roof`, `platform_m`, `ground_m`, `entrance`, `what` ("on the roof of ...", "buys out ...", "on open ground"), or `refusal` |
-| `preview` | `kind` gondola (default) / tramway, `points` [[x, y], ...] or `stations` [id \| [x, y] \| {at, site}, ...], `sites` [auto \| ground \| roof, ...] | what the line would be, built nothing: `preview` {kind, stations, new_stations, length_m, pylons, tallest_pylon_m, highest_over_ground_m, over_water, ride_min, cabins, interval_min, capacity_per_hour_each_way, build_cost, upkeep_per_day, scenic, ok, refusal, supports [{pos, s, base, top, height, station}]} and the treasury |
+| `preview` | `kind` gondola (default) / tramway, `points` [[x, y], ...] or `stations` [id \| [x, y] \| {at, site}, ...], `sites` [auto \| ground \| roof, ...] | what the line would be, built nothing: `preview` {kind, stations, new_stations, length_m, pylons, tallest_pylon_m, highest_over_ground_m, over_water, ride_min, cabins, interval_min, capacity_per_hour_each_way, build_cost, upkeep_per_day, scenic, ok, refusal, supports [{pos, s, base, top, height, station}]} and the treasury; [r42-hkbugs] what its new stations buy out, as in the `place` check: `takes` ("buys out ... for $109k: ..."), `buys_out` ids, `buy_out`, and `total_cost`, what building it takes out of the treasury |
 | `build` (also `line`) | as `preview`, plus `cabins`, `fare`, `open`, `close` ("HH:MM") | builds the stations that are points (a station within 30 m of a point is used) and the line, and pays: `line` (as `inspect_line` without the detail), `paid`, `treasury`; an error with the refusal |
 | `cabins` | `line`, `n` | a gondola's cabins on the loop (clamped to 24..160 m apart) |
 | `hours` | `line`, `open`, `close` | opening hours ("HH:MM" or minutes) |
@@ -2412,7 +2412,8 @@ emergency airlift's Chinook takes off from a free pad and flies back to it.
 
 `military` (aliases `military_base`, `army_base`) returns its card and layout; `military {place: [x,y],
 check?}`, `{upgrade: true}`, `{event: routine|convoy|exercise|flyover}`, `{convoy: true}`,
-`{recall: true}`, `{flyover: true}` act on it.
+`{recall: true}`, `{flyover: true}` act on it. [r42-hkbugs] `base.upgrade_takes` says what the next step
+buys out and for how much, on top of `upgrade_cost`; `upgrade_problem` counts both.
 
 ### Emergency units and the fire scene [fire-scene]
 

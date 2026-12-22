@@ -30,8 +30,9 @@ impl World {
         if lot.area() < transit::DEPOT_MIN_AREA {
             return Err(format!("too small: a depot needs {:.0} m²", transit::DEPOT_MIN_AREA));
         }
-        if self.economy.treasury < transit::DEPOT_COST {
-            return Err(format!("the treasury has {:.0}; a depot costs {:.0}", self.economy.treasury, transit::DEPOT_COST));
+        // [r42-hkbugs] (B11) With what stands there, bought out.
+        if let Some(why) = self.cannot_pay("bus depot", transit::DEPOT_COST, &self.buy_outs_on([lot_id])) {
+            return Err(why);
         }
         self.take_over_lot(lot_id, "bus depot")?;
         self.economy.debit_item(Flow::Construction, transit::DEPOT_COST, Item::Named("bus depot".into()));

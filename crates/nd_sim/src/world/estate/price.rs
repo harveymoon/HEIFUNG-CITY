@@ -111,7 +111,7 @@ impl World {
 
     /// What buying out `taken` costs together.
     pub fn buy_outs_cost(&self, taken: &[BuildingId]) -> f64 {
-        taken.iter().map(|b| self.buy_out_price(*b)).sum()
+        taken.iter().map(|b| self.buy_out_price(*b)).sum::<f64>() + 0.0 // sum of nothing is -0.0
     }
 
     /// What the city owes for `taken` and to whom, worked out while they
@@ -160,10 +160,16 @@ impl World {
         out
     }
 
+    /// The buildings something of the city's on `lots` takes: a placement, a
+    /// depot, the stations of a cable line.
+    pub fn buy_outs_on(&self, lots: impl IntoIterator<Item = LotId>) -> Vec<BuildingId> {
+        self.bought_out(lots.into_iter().filter_map(|l| self.lots.get(l)?.building))
+    }
+
     /// The buildings a placement on `site` takes, and what they cost to buy
     /// out together.
     pub fn site_buy_outs(&self, site: &crate::world::PlacementSite) -> (Vec<BuildingId>, f64) {
-        let taken = self.bought_out(site.lot.iter().chain(&site.joined).filter_map(|l| self.lots.get(*l)?.building));
+        let taken = self.buy_outs_on(site.lot.iter().chain(&site.joined).copied());
         let cost = self.buy_outs_cost(&taken);
         (taken, cost)
     }

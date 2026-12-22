@@ -936,10 +936,19 @@ impl World {
     fn wade_ashore(&mut self, id: CitizenId, toward: Option<Vec2>) -> bool {
         let Some(c) = self.citizens.get(id).filter(|c| c.inside.is_none()) else { return false };
         let Some(shore) = self.ashore_from(c.pos, toward) else { return false };
+        self.make_for(id, shore);
+        true
+    }
+
+    /// [r42-hkbugs] `id` is off whatever trip they were on (the ride, the car
+    /// they were walking to) and walks straight to `at`, bound for nowhere;
+    /// they think again there.
+    pub(in crate::world) fn make_for(&mut self, id: CitizenId, at: Vec2) {
         let c = &mut self.citizens[id];
         c.mode = TravelMode::Walk;
-        c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![shore], idx: 0 };
-        true
+        c.to_car = None;
+        c.transit = None;
+        c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![at], idx: 0 };
     }
 
     /// [r42-hkbugs] What a leg is for: one to a pier or a works boat's quay
