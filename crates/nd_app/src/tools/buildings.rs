@@ -415,13 +415,17 @@ fn airport_here(w: &nd_sim::World, size: nd_sim::airport::AirportSize, fit: Airp
                 outline: fp,
             }
         }
-        // [r42-hkbugs] (B11) Refused as it is, but not with the way cleared:
-        // what the shift-click charges, before it is made.
+        // [r42-hkbugs] (B11) Refused as it is: what it costs with the way
+        // cleared, before the shift-click that charges it, or why not then.
         Err(why) => {
-            let mut no = BuildHere::refused(what, why);
-            if let Some(a) = fit.cleared {
-                no.lines.push(Line::plain(format!("shift-click clears the way for it: costs {} ({} of it earthworks and clearing)", thousands(size.cost() + a.earthwork_cost), thousands(a.earthwork_cost))));
-                no.lines.extend(takes(&a, true));
+            let mut no = BuildHere::refused(what, why.clone());
+            match fit.cleared {
+                Some(Ok(a)) => {
+                    no.lines.push(Line::plain(format!("shift-click clears the way for it: costs {} ({} of it earthworks and clearing)", thousands(size.cost() + a.earthwork_cost), thousands(a.earthwork_cost))));
+                    no.lines.extend(takes(&a, true));
+                }
+                Some(Err(still)) if still != why => no.lines.push(Line::plain(format!("with the way cleared for it: {still}"))),
+                _ => {}
             }
             no
         }
@@ -459,7 +463,7 @@ fn thousands(x: f32) -> String {
 #[derive(Clone)]
 struct AirportFit {
     plan: Result<nd_sim::airport::Airport, String>,
-    cleared: Option<nd_sim::airport::Airport>,
+    cleared: Option<Result<nd_sim::airport::Airport, String>>,
 }
 
 /// [airport] `World::plan_airport` for the pointer, worked out again only
@@ -477,7 +481,7 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
         }
     }
     let plan = w.plan_airport(size, p, None);
-    let cleared = if plan.is_err() { w.plan_airport_with(size, p, None, true).ok() } else { None };
+    let cleared = plan.is_err().then(|| w.plan_airport_with(size, p, None, true));
     let r = AirportFit { plan, cleared };
     *cache = Some((key, r.clone()));
     r
@@ -566,6 +570,10 @@ mod tests {
         assert!(!here.ok);
         let note = here.note();
         let before = w.economy.treasury;
+        w.economy.treasury = 1_000.0;
+        let poor = super::verdict_at(&w, nd_sim::Placeable::Airport(size), Vec2::ZERO).expect("a verdict").note();
+        assert!(poor.contains("with the way cleared for it: the treasury has 1000"), "{poor}");
+        w.economy.treasury = before;
         w.place_airport_with(size, Vec2::ZERO, None, true).expect("placed, the street cleared");
         let paid = super::thousands(before - w.economy.treasury);
         assert!(note.contains(&format!("shift-click clears the way for it: costs {paid} ")), "paid {paid}: {note}");
