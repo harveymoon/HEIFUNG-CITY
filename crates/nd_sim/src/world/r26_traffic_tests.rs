@@ -468,3 +468,64 @@ fn with_no_other_way_nobody_walks_for_hours_except_home() {
     assert!(t.modes & crate::travel_log::MODE_NO_OTHER_WAY != 0);
     assert!(w.travel_lines(c, 1).iter().any(|l| l.contains("no car, no line")), "{:?}", w.travel_lines(c, 1));
 }
+
+/// [r42-hkbugs] (B14) A town with a job 3 km out, and someone out in the
+/// street by their home with no car, bike or line to it.
+fn out_of_reach() -> (World, CitizenId, BuildingId, BuildingId) {
+    let (mut w, _shop, _lot, far) = town(true);
+    let far = far.unwrap();
+    let c = resident(&mut w);
+    if let Some(old) = w.citizens[c].work {
+        w.leave_job(c, old, None);
+    }
+    w.assign_job(c, far);
+    let home = w.citizens[c].home.unwrap();
+    let at = w.building_entrance(home).unwrap();
+    assert!(w.on_foot(at, w.building_entrance(far).unwrap()) > WALK_FAR);
+    let x = &mut w.citizens[c];
+    (x.pos, x.prev_pos, x.inside, x.next_decision_tick, x.mode) = (at, at, None, u64::MAX, TravelMode::Walk);
+    (w, c, home, far)
+}
+
+/// [r42-hkbugs] (B14) Someone who walks to their car for the drive to work
+/// and finds it gone goes home. They still counted as walking to work, and
+/// a minute later they were in it, 3.7 km away.
+#[test]
+fn a_walk_to_a_missing_car_does_not_put_them_at_work() {
+    let (mut w, c, home, far) = out_of_reach();
+    let at = w.citizens[c].pos;
+    let x = &mut w.citizens[c];
+    x.to_car = Some(crate::citizens::ToCar { car: Default::default(), to: far, purpose: Purpose::Work });
+    x.activity = Activity::Traveling { to: Some(far), purpose: Purpose::Work, path: vec![at], idx: 0 };
+    let mut minds = IdleMind;
+    for k in 0..10 {
+        w.tick(&mut minds);
+        assert_ne!(w.citizens[c].inside, Some(far), "at work after {k} minutes");
+    }
+    assert_eq!(w.citizens[c].inside, Some(home), "{}, {}", w.citizens[c].activity.label(), w.citizens[c].thought);
+}
+
+/// [r42-hkbugs] (B14) Someone whose bus never comes, with only a walk of
+/// hours left, goes home. They stood at the stop with no ride booked, and
+/// were refused the walk again every 90 minutes, for up to ten hours.
+#[test]
+fn a_bus_that_never_comes_leaves_nobody_at_the_stop() {
+    let (mut w, c, home, far) = out_of_reach();
+    let at = w.citizens[c].pos;
+    let since = w.clock.tick;
+    let x = &mut w.citizens[c];
+    x.activity = Activity::Waiting { at };
+    x.transit = Some(crate::transit::TransitTrip { leg: crate::transit::TransitLeg::Bus { route: Default::default(), board: 0, alight: 0 }, target: far, purpose: Purpose::Visit(LandUse::Commercial), since, bike: false });
+    let mut minds = IdleMind;
+    let mut gave_up = None;
+    for k in 0..crate::transit::WAIT_GIVE_UP + 60 {
+        w.tick(&mut minds);
+        let x = &w.citizens[c];
+        if x.transit.is_none() {
+            gave_up.get_or_insert(k);
+            assert!(!matches!(x.activity, Activity::Waiting { .. }), "waiting for nothing: {}", x.thought);
+        }
+    }
+    assert!(gave_up.is_some(), "the wait has an end");
+    assert_eq!(w.citizens[c].inside, Some(home), "{}, {}", w.citizens[c].activity.label(), w.citizens[c].thought);
+}

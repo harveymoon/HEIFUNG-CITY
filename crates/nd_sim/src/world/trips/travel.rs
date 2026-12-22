@@ -279,7 +279,12 @@ impl World {
                     }
                 }
                 // [ferry-islands] To the pier, to wait for the boat.
-                ModePlan::Ferry { board, alight, stop } => self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh),
+                ModePlan::Ferry { board, alight, stop } => {
+                    // [r42-hkbugs] Too far to walk to the pier: they stay.
+                    if !self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh) {
+                        return;
+                    }
+                }
                 // [r18-ferries] The car to the ramp, and across on the car ferry.
                 ModePlan::CarFerry { car, at, board, alight } => {
                     if !self.set_off_by_car_ferry(id, car, at, board, alight, target, purpose, walk_from) {
@@ -290,8 +295,8 @@ impl World {
                 // park, the shops, a shift, the rest of the way when no cab
                 // came): not made. A walk past `WALK_FAR` takes a third of
                 // the day by the clock and more, and people starved on them.
-                ModePlan::Walk if far > WALK_FAR && purpose != Purpose::Home && self.walk.linked(walk_from, entrance) => {
-                    self.stay_for_want_of_a_way(id, purpose, far);
+                ModePlan::Walk if far > WALK_FAR && self.trip_for(id, purpose) != Purpose::Home && self.walk.linked(walk_from, entrance) => {
+                    self.stay_for_want_of_a_way(id, self.trip_for(id, purpose), far);
                     return;
                 }
                 ModePlan::Walk | ModePlan::Bike => {
@@ -937,19 +942,49 @@ impl World {
         true
     }
 
+    /// [r42-hkbugs] What a leg is for: one to a pier or a works boat's quay
+    /// is for whatever lies over the water (home, a shift).
+    fn trip_for(&self, id: CitizenId, purpose: Purpose) -> Purpose {
+        if purpose != Purpose::ToStop {
+            return purpose;
+        }
+        let ferry = self.ports.to_pier.iter().find(|t| t.citizen == id).map(|t| t.purpose);
+        ferry.or_else(|| self.boats.crew_rides.iter().find(|r| r.citizen == id).map(|r| r.purpose)).unwrap_or(purpose)
+    }
+
     /// [r42-hkbugs] (B14) `id` stays where they are: `far` meters on foot
     /// is the only way to where they were going. Someone who could not get
     /// to work `NO_WAY_TO_WORK` shifts running gives the job up, for one
     /// they can get to (`job_search`, nearest first).
+    ///
+    /// Someone refused on the way (the car was not where they left it, the
+    /// bus or the cab never came) is on no trip any more: idle where they
+    /// stand, and home from there with the next tick (`home_for_want_of_a_way`).
+    /// Left as they were, they counted as still walking to work, and stood
+    /// at the door a minute later, 3.7 km on; or waited at the stop for a
+    /// bus they had given up on, refused again every 90 minutes.
     fn stay_for_want_of_a_way(&mut self, id: CitizenId, purpose: Purpose, far: f32) {
         self.vehicles.stats.stayed_no_way_today += 1;
         let (tick, today) = (self.clock.tick, self.clock.day());
         let c = &mut self.citizens[id];
         c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far * crate::walk::USUAL_DETOUR / 1000.0);
         c.next_decision_tick = c.next_decision_tick.max(tick + STAY_AFTER_NO_WAY);
+        if c.inside.is_none() && !matches!(c.activity, Activity::AtHome | Activity::Working | Activity::Sitting { .. } | Activity::Visiting(_)) {
+            c.activity = Activity::Idle;
+            c.mode = TravelMode::Walk;
+            c.pending_footfall.clear();
+            c.commute.mode = None;
+            if c.home.is_some() {
+                c.commute.no_way_home = true;
+                c.next_decision_tick = tick + 1;
+            }
+        }
+        // The crossing this was the way to is off too.
+        self.ports.to_pier.retain(|t| t.citizen != id);
         if purpose != Purpose::Work {
             return;
         }
+        let c = &mut self.citizens[id];
         if c.commute.no_way_day != today + 1 {
             c.commute.no_way_shifts = if c.commute.no_way_day == today { c.commute.no_way_shifts + 1 } else { 1 };
             c.commute.no_way_day = today + 1;
@@ -962,6 +997,20 @@ impl World {
             let name = self.buildings.get(w).map_or_else(String::new, |b| b.name.clone());
             self.leave_job(id, w, Some(format!("No way to get to {name} but hours on foot. Gave the job up for something nearer.")));
         }
+    }
+
+    /// [r42-hkbugs] Home, for someone out in the street who could not go on
+    /// (`stay_for_want_of_a_way`): however far, going home is never refused.
+    /// True when they set off.
+    pub(in crate::world) fn home_for_want_of_a_way(&mut self, id: CitizenId) -> bool {
+        let c = &mut self.citizens[id];
+        if !std::mem::take(&mut c.commute.no_way_home) || c.inside.is_some() {
+            return false;
+        }
+        c.next_decision_tick = self.clock.tick + CUT_OFF_RETHINK;
+        let home = c.home;
+        self.travel_to(id, home, Purpose::Home);
+        self.citizens[id].activity.is_traveling()
     }
 
     /// [r40-people] The walk from `from` to `to`: along the walkways where

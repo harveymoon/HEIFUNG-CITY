@@ -104,7 +104,7 @@ impl World {
         // [r19-qa2] Why the stubs' works were refused, if they were: that
         // is the reason given (was "the facility lost its lot").
         let refused = if self.project.is_some() {
-            self.try_implement().err()
+            self.implement_own().err()
         } else {
             self.rebuild_from_master();
             None

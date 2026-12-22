@@ -28,7 +28,8 @@ impl ServiceFleet {
             None => format!("build another {what} or upgrade the tier (low 1 vehicle, mid 2, high 4)"),
         };
         if self.crewed < self.units && self.empty_posts > 0 {
-            return format!("only {} of {} vehicles have a crew: {} posts are empty, let yours hire (or raise the budget for staff), or {build}", self.crewed, self.units, self.empty_posts);
+            let posts = if self.empty_posts == 1 { "1 post is".to_string() } else { format!("{} posts are", self.empty_posts) };
+            return format!("only {} of {} vehicles have a crew: {posts} empty, let yours hire (or raise the budget for staff), or {build}", self.crewed, self.units);
         }
         build
     }
@@ -218,14 +219,8 @@ impl World {
         if needs_street && !lot.car_access() {
             return Some(format!("{} needs a street out front", crate::names::a(what.label())));
         }
-        // [clarity] Solar and wind cost what the lot they fill makes them.
-        // [plant-scale] Coal, nuclear and geothermal by their site too.
-        let cost = match what {
-            Placeable::Plant(k) => k.cost_at(k.size_scale(lot.area())),
-            _ => what.cost(),
-        };
         // [r42-hkbugs] (B11) With what stands there, bought out.
-        self.cannot_pay(&what.label(), cost, lot.building.as_slice())
+        self.cannot_pay(&what.label(), what.cost_on(lot.area()), lot.building.as_slice())
     }
 
     /// [r4-decks] Why `what` cannot go on ground of this outline under a

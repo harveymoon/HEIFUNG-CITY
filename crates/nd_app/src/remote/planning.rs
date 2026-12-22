@@ -179,7 +179,7 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let (gesture, painted) = w.paint_parcels_with(&ids, land_use, industry, None);
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        w.implement();
+        let _ = w.try_implement();
     }
     let what = land_use.map_or("unzoned".to_string(), |l| format!("zoned {}", l.label()));
     ctx.tools.status = format!("{painted} parcels {what} by remote{}", if implemented { " and implemented" } else { " (pending)" });
@@ -354,7 +354,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let id = ctx.sim.world.add_gesture(road.gesture);
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     ctx.tools.status = match &ctx.sim.world.implement_refused {
         Some(why) if implemented => why.clone(),
@@ -477,7 +477,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let car_only = if k == RoadKind::Street { Some(co) } else { None };
     ctx.sim.world.set_gesture(id, Gesture::Road { points, lanes_fwd: f, lanes_bwd: b, curved, kind: k, elevation, car_only }, true);
     if opt_bool(cmd, "implement")?.unwrap_or(false) {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     Ok(json!({ "gesture": id.0, "use": nd_sim::roads::WaySpec::new(k, f, b, car_only).road_use().key(), "was": was.key(), "lanes_fwd": f, "lanes_bwd": b, "implement_refused": ctx.sim.world.implement_refused }))
 }
@@ -506,7 +506,7 @@ pub(super) fn add_roundabout(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String
     let takes: Vec<Value> = ctx.sim.world.roundabout_takes(ring).into_iter().filter_map(|l| ctx.sim.world.lots.get(l).and_then(|x| x.building)).map(|b| json!(key_str(b))).collect();
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     ctx.tools.status = format!("Roundabout {:.0} m across added by remote{}", ring.radius * 2.0, if implemented { " and implemented" } else { " (pending)" });
     let mut v = project_state(ctx);
@@ -549,7 +549,7 @@ pub(super) fn widen_roundabout(cmd: &Value, ctx: &mut Ctx) -> Result<Value, Stri
     let takes: Vec<Value> = ctx.sim.world.ring_change_takes(before, ring).into_iter().filter_map(|l| ctx.sim.world.lots.get(l).and_then(|x| x.building)).map(|b| json!(key_str(b))).collect();
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     ctx.tools.status = format!("Roundabout at ({:.0}, {:.0}) set to {} lanes by remote{}", ring.center.x, ring.center.y, ring.lanes, if implemented { " and implemented" } else { " (pending)" });
     let mut v = project_state(ctx);
@@ -592,7 +592,7 @@ pub(super) fn add_interchange(cmd: &Value, ctx: &mut Ctx) -> Result<Value, Strin
     };
     let implemented = !check && opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     if !check {
         ctx.tools.status = format!("Diamond interchange added by remote{}", if implemented { " and implemented" } else { " (pending)" });
@@ -632,7 +632,7 @@ pub(super) fn add_zone(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     };
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     ctx.tools.status = format!("{} zone added by remote{}", land_use.label(), if implemented { " and implemented" } else { " (pending)" });
     let mut v = project_state(ctx);
@@ -679,7 +679,7 @@ pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let left = ctx.sim.world.remove_road_piece(id, a, b);
         let now = opt_bool(cmd, "implement")?.unwrap_or(false);
         if now {
-            ctx.sim.world.implement();
+            let _ = ctx.sim.world.try_implement();
         }
         ctx.tools.status = if now { format!("Road piece ({:.0} m) removed.", (b - a).abs()) } else { format!("Road piece ({:.0} m) marked for removal. Ctrl+Enter implements.", (b - a).abs()) };
         let mut v = project_state(ctx);
@@ -692,7 +692,7 @@ pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     ctx.sim.world.remove_gesture(id);
     if opt_bool(cmd, "implement")?.unwrap_or(false) {
-        ctx.sim.world.implement();
+        let _ = ctx.sim.world.try_implement();
     }
     ctx.tools.status = "Marked for removal. Ctrl+Enter implements.".into();
     Ok(project_state(ctx))

@@ -521,22 +521,28 @@ impl World {
     /// [ferry-islands] Set off for a crossing: from near the pier, walk
     /// out onto it; from farther, get to the terminal any way (bus, car,
     /// on foot: a trip of its own) and walk out from there (`reach_pier`).
+    /// [r42-hkbugs] False when the terminal is too far to walk to with no
+    /// other way there and the trip is not home (`stay_for_want_of_a_way`):
+    /// some dozen people a night walked 4.1 km to it all the same.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::world) fn set_off_for_pier(&mut self, id: CitizenId, from: Vec2, board: BuildingId, alight: BuildingId, stop: Vec2, target: BuildingId, purpose: Purpose, fresh: bool) {
+    pub(in crate::world) fn set_off_for_pier(&mut self, id: CitizenId, from: Vec2, board: BuildingId, alight: BuildingId, stop: Vec2, target: BuildingId, purpose: Purpose, fresh: bool) -> bool {
         let leg = TransitLeg::Ferry { board, alight };
         if from.distance(stop) <= PIER_WALK {
             self.walk_to_pier(id, from, stop, leg, target, purpose, fresh);
-            return;
+            return true;
         }
         let since = self.clock.tick;
         self.ports.to_pier.retain(|t| t.citizen != id);
         self.ports.to_pier.push(crate::ports::ToPier { citizen: id, board, alight, target, purpose, since });
         self.travel_with(id, Some(board), Purpose::ToStop, true, false, true);
         let going = self.citizens.get(id).is_some_and(|c| c.activity.is_traveling() || c.to_car.is_some() || c.transit.is_some());
-        if !going {
+        // (A refusal took the crossing off the list.)
+        let refused = !self.ports.to_pier.iter().any(|t| t.citizen == id);
+        if !going && !refused {
             self.ports.to_pier.retain(|t| t.citizen != id);
             self.walk_to_pier(id, from, stop, leg, target, purpose, fresh);
         }
+        !refused
     }
 
     /// [r18-ferries] Walk to a pier spot: from a network the terminal
@@ -783,7 +789,8 @@ impl World {
     /// too far from home to walk back (`WALK_FAR`), with no car or bike by
     /// them, set off for home while the metro, a train or a bus still takes
     /// them there. (In the Hong Kong run some 400 a night came out of the
-    /// bars over the harbor to a shut metro and walked till noon.)
+    /// bars over the harbor to a shut metro and walked till noon.) Not the
+    /// police, fire, ambulance and dispatch crews on shift: they see it out.
     pub(in crate::world) fn catch_the_last_train(&mut self) {
         if self.subway.lines.is_empty() && self.stations.is_empty() && self.transit.routes.is_empty() {
             return;
@@ -792,6 +799,9 @@ impl World {
         let mut going: Vec<(CitizenId, BuildingId)> = Vec::new();
         for (id, c) in &self.citizens {
             if !matches!(c.activity, Activity::Visiting(_) | Activity::Sitting { .. } | Activity::Working | Activity::Idle) || c.asleep || c.home.is_none() || c.inside == c.home {
+                continue;
+            }
+            if matches!(c.activity, Activity::Working) && c.work.and_then(|w| self.buildings.get(w)?.service).is_some_and(|s| s.kind.emergency()) {
                 continue;
             }
             let Some(home) = c.home.filter(|h| self.held(id).is_none() && self.island_of(*h).is_none()) else { continue };

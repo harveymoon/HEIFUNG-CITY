@@ -119,6 +119,10 @@ impl World {
                 continue;
             }
             last_decided = Some(id);
+            // [r42-hkbugs] (B14) No way on from here but hours on foot: home.
+            if self.home_for_want_of_a_way(id) {
+                continue;
+            }
             // [r19-feat2] Lunch over: back to work.
             if !self.economy.market.lunch_out.is_empty() && self.back_from_lunch(id) {
                 continue;

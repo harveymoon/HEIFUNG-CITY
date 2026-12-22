@@ -10,25 +10,25 @@ use crate::citizens::TripMode;
 use crate::world::test_util::{river_spot, tick};
 
 /// Tick on to minute `m` of the day.
-fn until(w: &mut World, m: u32) {
+pub(super) fn until(w: &mut World, m: u32) {
     let mut minds = IdleMind;
     while w.clock.minute_of_day() as u32 != m {
         w.tick(&mut minds);
     }
 }
 
-struct Isle {
-    w: World,
+pub(super) struct Isle {
+    pub(super) w: World,
     /// Terminals: on the town's bank and on the island's.
-    town: BuildingId,
-    isle: BuildingId,
+    pub(super) town: BuildingId,
+    pub(super) isle: BuildingId,
     /// A home on the island and a shop in town, both open.
-    home: BuildingId,
-    shop: BuildingId,
+    pub(super) home: BuildingId,
+    pub(super) shop: BuildingId,
     /// The island's side (unit vector away from the town).
-    out: Vec2,
-    at: Vec2,
-    flow: Vec2,
+    pub(super) out: Vec2,
+    pub(super) at: Vec2,
+    pub(super) flow: Vec2,
 }
 
 fn lot_near(w: &World, p: Vec2, lu: LandUse) -> Option<LotId> {
@@ -82,7 +82,7 @@ fn isle_with(kind: PortKind) -> Isle {
     Isle { w, town, isle, home, shop, out: -n, at: p, flow }
 }
 
-fn isle() -> Isle {
+pub(super) fn isle() -> Isle {
     isle_with(PortKind::FerryTerminal)
 }
 

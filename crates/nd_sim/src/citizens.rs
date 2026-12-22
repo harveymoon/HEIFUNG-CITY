@@ -403,6 +403,9 @@ pub struct Commute {
     /// of hours, and the last such day + 1 (0: never).
     pub no_way_shifts: u8,
     pub no_way_day: u64,
+    /// [r42-hkbugs] Out in the street with no way on to where they were
+    /// going: home from here (`World::home_for_want_of_a_way`).
+    pub no_way_home: bool,
     /// [rage] The worst road rage on this trip's drive (`0..1`) and the
     /// minutes the drive should have taken.
     pub rage: f32,

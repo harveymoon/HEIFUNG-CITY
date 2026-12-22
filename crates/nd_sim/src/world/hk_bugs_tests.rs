@@ -108,6 +108,20 @@ fn people_out_over_the_harbor_take_the_last_metro_home() {
     w.clock.tick = day + last - 60;
     w.catch_the_last_train();
     assert!(w.citizens[c].transit.is_some(), "on the way to the metro: {:?}, {}", w.citizens[c].activity, w.citizens[c].thought);
+    // Nor does a crew that answers 911 calls leave its shift for it; anyone
+    // else at work does.
+    w.buildings[bar].service = Some(crate::services::ServiceSite { kind: ServiceKind::Fire, tier: Tier::Low });
+    let at_work = |w: &mut World| {
+        put_out(w);
+        let x = &mut w.citizens[c];
+        (x.work, x.inside, x.activity, x.transit) = (Some(bar), Some(bar), Activity::Working, None);
+        w.catch_the_last_train();
+        matches!(w.citizens[c].activity, Activity::Working)
+    };
+    assert!(at_work(&mut w), "the fire crew sees its shift out");
+    w.buildings[bar].service = None;
+    assert!(!at_work(&mut w), "the bar's staff do not");
+    w.citizens[c].work = None;
     // At home then, an outing over there is not made: no ride back.
     let x = &mut w.citizens[c];
     (x.pos, x.inside, x.activity, x.transit) = (door, Some(home), Activity::AtHome, None);
@@ -170,6 +184,60 @@ fn nobody_is_left_in_a_tunnel_that_closes() {
         let p = w.citizens[c].pos;
         assert!(w.walk.nearest(p, 60.0).is_some(), "{c:?} is left at {p}, no walkway within 60 m");
     }
+}
+
+/// (B14) A terminal too far to walk to with nothing else going there: no
+/// outing over the water is made, on foot or otherwise; home it is walked
+/// to, and not with "not today" in mind.
+#[test]
+fn a_ferry_pier_hours_away_is_walked_to_only_for_home() {
+    let mut s = super::islands_tests::isle();
+    // A street with bends enough that its far end is some 3 km on foot.
+    let w = &mut s.w;
+    let side = -s.out;
+    let foot = w.lots.values().filter(|l| l.usable()).map(|l| w.roads.segment_points(l.front_segment).0).filter(|p| (*p - s.at).dot(side) > 0.0).max_by(|a, b| (*a - s.at).dot(s.flow).total_cmp(&(*b - s.at).dot(s.flow))).expect("the town's street");
+    let mut pts = vec![foot];
+    for k in 0..12 {
+        let row = foot + s.flow * (40.0 + 45.0 * k as f32);
+        let (near, far) = (row, row + side * 260.0);
+        pts.extend(if k % 2 == 0 { [near, far] } else { [far, near] });
+    }
+    let end = *pts.last().unwrap();
+    w.add_road(&pts, 1, 1);
+    w.refresh_connectivity();
+    super::islands_tests::until(w, 11 * 60);
+    let gate = w.building_entrance(s.town).unwrap();
+    let far = w.on_foot(end, gate);
+    assert!(far > trips::WALK_FAR, "the pier is {far} m off");
+    for (purpose, goes) in [(Purpose::Visit(LandUse::Residential), false), (Purpose::Home, true)] {
+        let c = person(w, end);
+        w.citizens[c].home = goes.then_some(s.home);
+        w.travel_to(c, Some(s.home), purpose);
+        let x = &w.citizens[c];
+        assert_eq!(x.activity.is_traveling(), goes, "{purpose:?}: {}, {}", x.activity.label(), x.thought);
+        assert_eq!(x.thought.contains("Not today"), !goes, "{purpose:?}: {}", x.thought);
+        assert_eq!(w.ports.to_pier.iter().any(|t| t.citizen == c), goes);
+        assert_eq!(w.travel.trips(c).count() > 0, goes, "a trip not made is not in the history");
+    }
+}
+
+/// (B15) Someone down in the harbor, off every walkway, who is bound for an
+/// island after the last boat: that they must wait for the boat was all
+/// they were told, and they stood there. Ashore first, then the boat.
+#[test]
+fn someone_in_the_harbor_bound_for_an_island_comes_ashore() {
+    let mut s = super::islands_tests::isle();
+    let w = &mut s.w;
+    super::islands_tests::until(w, 2 * 60);
+    let out = (0..40).map(|k| s.at + s.flow * (150.0 + 10.0 * k as f32)).find(|p| w.ashore_from(*p, None).is_some()).expect("open water off every walkway");
+    let c = person(w, out);
+    w.citizens[c].home = Some(s.home);
+    w.travel_to(c, Some(s.home), Purpose::Home);
+    let shore = match &w.citizens[c].activity {
+        Activity::Traveling { path, .. } => *path.last().unwrap(),
+        a => panic!("still in the water: {a:?}, {}", w.citizens[c].thought),
+    };
+    assert!(w.walk.nearest(shore, 5.0).is_some(), "makes for the walkways: {shore}");
 }
 
 /// (B15) Someone a load finds out where no walkway reaches makes for the
@@ -248,6 +316,68 @@ fn a_plan_charges_the_buy_out_it_shows_and_a_park_costs_nothing() {
     assert!((w.economy.ledger.today_of(crate::economy::Flow::BuyOuts) as f64 + shown).abs() < 1.0);
 }
 
+/// (B11) Road works whose buy-outs the treasury cannot pay are refused,
+/// and say so before; the game's own works charge nothing.
+#[test]
+fn road_works_whose_buy_out_the_city_cannot_pay_are_refused() {
+    let mut w = homes_and_a_park();
+    let home = w.buildings.iter().find(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).unwrap();
+    let c = w.lots[w.buildings[home].lot].center;
+    let road = Gesture::Road { points: vec![Vec2::new(c.x, 0.0), Vec2::new(c.x, 300.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
+    w.new_project(Some("Side street"));
+    w.add_gesture(road);
+    let check = w.active_project_check();
+    let shown = w.buy_outs_cost(&check.lost);
+    assert!(shown > 1_000.0 && check.refusal.is_none(), "{shown}, {:?}", check.refusal);
+    w.economy.treasury = shown as f32 - 500.0;
+    let why = w.active_project_check().refusal.expect("shown as refused");
+    assert!(why.contains("buying out") && why.contains("the treasury has"), "{why}");
+    let had = w.economy.treasury;
+    assert_eq!(w.try_implement(), Err(why));
+    assert!(w.project.is_some() && w.economy.treasury == had && w.buildings[home].demolition.is_none(), "nothing is built, taken or paid");
+    // With just enough it is built, and the city is not in the red for it.
+    w.economy.treasury = shown as f32 + 500.0;
+    w.try_implement().expect("implemented");
+    assert!((w.economy.treasury - 500.0).abs() < 2.0, "{}", w.economy.treasury);
+}
+
+/// (B11) A rebuild nobody was shown a price for charges none: the roads a
+/// load lays again take a building the save's rules had left standing.
+#[test]
+fn a_rebuild_on_load_buys_nobody_out() {
+    let mut w = homes_and_a_park();
+    let home = w.buildings.iter().find(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).unwrap();
+    let c = w.lots[w.buildings[home].lot].center;
+    let had = w.economy.treasury;
+    w.master.gestures.insert(GestureId(9_999), Gesture::Road { points: vec![Vec2::new(c.x, 0.0), Vec2::new(c.x, 300.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+    w.rebuild_on_load();
+    assert!(w.buildings.get(home).is_none_or(|b| b.demolition.is_some()), "the road runs over it");
+    assert_eq!((w.economy.treasury, w.economy.ledger.today_of(crate::economy::Flow::BuyOuts)), (had, 0.0));
+}
+
+/// (B11) A city building over two plots, each with a home on it: what the
+/// check shows for them is what is charged (the first was priced on the
+/// whole joined site), and what the treasury is held to.
+#[test]
+fn a_building_over_two_plots_costs_what_the_check_shows() {
+    let mut w = homes_and_a_park();
+    let what = Placeable::Service(ServiceKind::TrashDepot, Tier::Low);
+    let homes: Vec<Vec2> = w.buildings.values().filter(|b| b.land_use == LandUse::Residential).map(|b| w.lots[b.lot].center).collect();
+    let (at, site) = homes.into_iter().filter_map(|p| Some((p, w.placement_problem_at(what, p).ok()?))).find(|(_, s)| s.lot.is_some() && !s.joined.is_empty()).expect("homes it joins the plots of");
+    let (taken, shown) = w.site_buy_outs(&site);
+    assert!(taken.len() >= 2 && shown > 0.0, "{taken:?} {shown}");
+    let cost = what.cost();
+    w.economy.treasury = cost + shown as f32 - 100.0;
+    assert!(w.placement_problem_at(what, at).is_err_and(|e| e.contains("buying out")));
+    assert!(w.place_building(what, at).is_err() && w.economy.treasury == cost + shown as f32 - 100.0);
+    w.economy.treasury = cost + shown as f32 + 100.0;
+    w.place_building(what, at).expect("placed");
+    assert!((w.economy.treasury - 100.0).abs() < 2.0, "shown {shown} and {cost}; left with {}", w.economy.treasury);
+    assert!((w.economy.ledger.today_of(crate::economy::Flow::BuyOuts) as f64 + shown).abs() < 1.0);
+    let told = w.drain_events().into_iter().filter(|e| matches!(e, SimEvent::Expropriated(..))).count();
+    assert_eq!(told, taken.len(), "each bought out once");
+}
+
 /// (B13) A city building over homes: the check says who must move and what
 /// it costs, that is charged with its own price, and the household is in
 /// another home a minute later.
@@ -297,7 +427,10 @@ fn a_station_being_built_is_not_a_station_short_of_crews() {
     let gone = w.buildings[clinic].workers.pop().unwrap();
     w.citizens[gone].work = None;
     w.buildings[clinic].workers.truncate(1);
-    assert!(w.service_fleet(ServiceKind::Health).fix("clinic or hospital").contains("let yours hire"));
+    let fix = w.service_fleet(ServiceKind::Health).fix("clinic or hospital");
+    assert!(fix.contains("let yours hire"), "{fix}");
+    let short = |n| super::services::ServiceFleet { stations: 1, units: 2, crewed: 1, empty_posts: n, opens: None }.fix("clinic");
+    assert!(short(1).contains("1 post is empty") && short(2).contains("2 posts are empty"), "{}", short(1));
 }
 
 /// (B5) A street tunnel drawn with no use set is laid with the use it

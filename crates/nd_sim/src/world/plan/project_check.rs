@@ -30,6 +30,9 @@ pub struct Trial {
     pub check: ProjectCheck,
     /// Why implementing refuses (the check's refusal first), if it does.
     pub refusal: Option<String>,
+    /// [r42-bridges] The player's works, paid for by the city (`try_implement`);
+    /// else the game's own or a script's (`implement`).
+    paid: bool,
     /// The city after implementing; None when the project changes no road
     /// (zoning only: implementing in place is cheap and needs no copy).
     world: Option<Box<World>>,
@@ -54,11 +57,22 @@ impl World {
     /// Refused (the project stays pending, the reason in
     /// `implement_refused`) while the project's roads would take one of
     /// the city's own structures: see `try_implement`.
+    ///
+    /// [r42-hkbugs] For the game's own works (a dock's stub, the highway, a
+    /// generated city, whose price is elsewhere) and for scripts: nothing is
+    /// charged. What the player plans goes through `try_implement`.
     pub fn implement(&mut self) {
-        let _ = self.try_implement();
+        let _ = self.implement_own();
     }
 
-    /// `implement`, saying why when it refuses. Road works may buy out and
+    /// `implement`, saying why when it refuses.
+    pub(in crate::world) fn implement_own(&mut self) -> Result<(), String> {
+        self.implement_trial_of(false)
+    }
+
+    /// Implement the player's project: what it buys out is paid for out of
+    /// the treasury (`pay_buy_outs`), saying why when it
+    /// refuses. Road works may buy out and
     /// pull down what grew, but never a depot, station, plant, service
     /// building, dock, metro station or cargo hub the player placed: a
     /// project that would take one (its roads run over the lot, or leave it
@@ -69,7 +83,11 @@ impl World {
     /// [r28-plancheck] Implemented once, on a copy (`active_trial`), which
     /// then becomes the city: the trial is the implement.
     pub fn try_implement(&mut self) -> Result<(), String> {
-        match self.active_trial() {
+        self.implement_trial_of(true)
+    }
+
+    fn implement_trial_of(&mut self, paid: bool) -> Result<(), String> {
+        match self.active_trial_paid(paid) {
             Some(trial) => {
                 if let Some(world) = self.accept_trial(trial)? {
                     crate::par::drop_aside(std::mem::replace(self, *world));
@@ -90,9 +108,13 @@ impl World {
     /// [r28-plancheck] The active project implemented on a copy of the city
     /// (`Trial`). None when there is no project.
     pub fn active_trial(&self) -> Option<Trial> {
+        self.active_trial_paid(true)
+    }
+
+    fn active_trial_paid(&self, paid: bool) -> Option<Trial> {
         let key = self.check_key()?;
         let project = self.project.as_ref()?;
-        Some(self.trial_of(project, key))
+        Some(self.trial_of(project, key, paid))
     }
 
     /// [r28-plancheck] Make `trial` (of this very city: the caller vouches
@@ -104,8 +126,9 @@ impl World {
     pub fn accept_trial(&mut self, mut trial: Trial) -> Result<Option<Box<World>>, String> {
         if self.check_key() != Some(trial.key) {
             // Not this city's: implement afresh (a fresh trial has its key).
+            let paid = trial.paid;
             drop(trial);
-            return match self.active_trial() {
+            return match self.active_trial_paid(paid) {
                 Some(t) => self.accept_trial(t),
                 None => self.implement_now(false, None).map(|_| None),
             };
@@ -120,9 +143,18 @@ impl World {
             crate::par::drop_aside(trial);
             return Err(why);
         }
+        // [r42-hkbugs] (B11) What the check lists is what is paid.
+        let owed = if trial.paid { self.buy_outs_owed(&trial.check.lost) } else { Vec::new() };
         match trial.world.take() {
-            Some(world) => Ok(Some(world)),
-            None => self.implement_now(false, None).map(|_| None),
+            Some(mut world) => {
+                world.pay_buy_outs(owed);
+                Ok(Some(world))
+            }
+            None => {
+                self.implement_now(false, None)?;
+                self.pay_buy_outs(owed);
+                Ok(None)
+            }
         }
     }
 
@@ -130,11 +162,11 @@ impl World {
     /// (as the active project: a parked one is checked the same way), when
     /// it changes roads that something could be lost to; else checked
     /// without a copy (zoning alone is worked out from the plan).
-    fn trial_of(&self, project: &Project, key: CheckKey) -> Trial {
+    fn trial_of(&self, project: &Project, key: CheckKey, paid: bool) -> Trial {
         let pv = preview(&self.master, project);
         if project.is_empty() || !self.needs_trial(&pv) {
-            let check = self.check_with(project, &pv, None);
-            return Trial { key, refusal: check.refusal.clone(), check, world: None };
+            let check = self.check_with(project, &pv, None, paid);
+            return Trial { key, refusal: check.refusal.clone(), check, paid, world: None };
         }
         // [r38-edit] What it builds is worked out beside the copy.
         let (works, copy) = crate::prof!("check.copy", crate::par::beside(|| self.works_of(project, true), || self.exact_copy()));
@@ -143,9 +175,9 @@ impl World {
             world.project = Some(project.clone());
         }
         let built = world.implement_now(false, Some(works));
-        let check = crate::prof!("check.with", self.check_with(project, &pv, Some(&world)));
+        let check = crate::prof!("check.with", self.check_with(project, &pv, Some(&world), paid));
         let refusal = check.refusal.clone().or(built.err());
-        Trial { key, check, refusal, world: Some(world) }
+        Trial { key, check, refusal, paid, world: Some(world) }
     }
 
     /// [r28-plancheck] Whether checking takes a trial: the project changes
@@ -281,12 +313,13 @@ impl World {
     /// were active.
     pub fn project_check(&self, project: &Project) -> ProjectCheck {
         let key = self.check_key().unwrap_or(CheckKey { project: project.id, plan_version: self.plan_version, tick: self.clock.tick, roads: 0, lots: 0, buildings: 0 });
-        self.trial_of(project, key).check
+        self.trial_of(project, key, true).check
     }
 
     /// The check of `project` (previewed as `pv`) against `trial`, the city
     /// after implementing it (None: no roads change, nothing to try).
-    fn check_with(&self, project: &Project, pv: &PlanPreview, trial: Option<&World>) -> ProjectCheck {
+    /// `paid`: the player's works (`try_implement`).
+    fn check_with(&self, project: &Project, pv: &PlanPreview, trial: Option<&World>, paid: bool) -> ProjectCheck {
         let mut out = ProjectCheck { blocks: self.road_blocks(pv), ..Default::default() };
         let roads_change = !pv.planned_roads.is_empty() || !pv.removed_roads.is_empty() || !pv.planned_rings.is_empty() || !pv.removed_rings.is_empty();
         out.roads = pv.planned_roads.len();
@@ -370,7 +403,17 @@ impl World {
             let levels = pv.planned_levels.get(i).map_or(&[][..], |l| &l[..]);
             self.crossing_refusal(pts, levels, crate::roads::WaySpec::new(*k, *f, *b, project.car_only(&self.master, *gid)), &replaced).map(|why| format!("Not implemented: {} ({}).", why, self.planned_road_label(pts)))
         });
-        out.refusal = Self::blocks_refusal(&out.blocks).or_else(|| out.dam_refusal.clone()).or_else(|| out.crossing_refusal.clone()).or_else(|| out.pillar_refusal.clone());
+        // [r42-hkbugs] (B11) What it buys out, and whether the city can.
+        let buy_outs = self.buy_outs_cost(&out.lost);
+        if paid && buy_outs >= 1.0 && buy_outs > self.economy.treasury.into() {
+            let n = out.lost.len();
+            out.cost_refusal = Some(format!("Not implemented: buying out {n} building{} costs {} and the treasury has {}.", if n == 1 { "" } else { "s" }, crate::fmt::dollars(buy_outs), crate::fmt::dollars(self.economy.treasury.into())));
+        }
+        out.refusal = Self::blocks_refusal(&out.blocks)
+            .or_else(|| out.dam_refusal.clone())
+            .or_else(|| out.crossing_refusal.clone())
+            .or_else(|| out.pillar_refusal.clone())
+            .or_else(|| out.cost_refusal.clone());
         out
     }
 
