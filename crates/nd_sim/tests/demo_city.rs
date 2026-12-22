@@ -282,6 +282,8 @@ fn demo_city_parked_cars_never_overlap_and_towing_keeps_every_car() {
     for t in 0..5 * 1440u32 {
         world.tick(&mut minds);
         if t == 1440 {
+            // [r42-hkbugs] Enough to buy out what stands on the two plots.
+            world.grant_treasury(1_000_000.0);
             let free = |w: &World, lu: LandUse| w.lots.iter().filter(|(_, l)| l.usable() && l.car_access() && l.land_use == lu && l.area() > 460.0).map(|(id, _)| id).next();
             if let Some(lot) = free(&world, LandUse::Commercial) {
                 world.place_on_lot(Placeable::Service(ServiceKind::ParkingEnforcement, Tier::Mid), lot).expect("office");
