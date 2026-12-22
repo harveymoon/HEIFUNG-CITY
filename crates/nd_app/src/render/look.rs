@@ -673,7 +673,7 @@ fn tilt_shift_stops(focus_m: f32, fov: f32, sensor_h: f32, height_px: f32, coc_p
 /// [r43-light] By clear day a street camera opens up this many stops (the
 /// eye down there is adapted to the shaded street, not to the sunlit roofs),
 /// and every camera this much for the low sun.
-const STREET_EV: f32 = 0.75;
+const STREET_EV: f32 = 0.85;
 const LOW_SUN_EV: f32 = 0.45;
 
 /// [r36-light] Tone curve, grade, bloom and photo mode's tilt-shift focus,
@@ -891,7 +891,7 @@ fn specular_bytes(look: &sky::SkyLook) -> Vec<u8> {
 /// ground (open to the sky: the shaded street stays readable), and how far
 /// its blue is taken to grey.
 const SHADE_WALL: f32 = 0.45;
-const SHADE_GROUND: f32 = 1.4;
+const SHADE_GROUND: f32 = 0.9;
 const SHADE_NEUTRAL: f32 = 0.3;
 
 /// [r43-light] The sky's light on a surface in the shade. On a clear day a
@@ -1304,7 +1304,7 @@ mod tests {
     }
 
     /// [r43-light] By clear day a shaded wall gets under half the sky's light,
-    /// closer to grey; level ground gets it all; at night and under an
+    /// closer to grey; level ground gets most of it; at night and under an
     /// overcast the sky's light is left alone.
     #[test]
     fn the_shade_is_dark_and_neutral_on_walls_and_open_on_the_street() {
@@ -1313,7 +1313,7 @@ mod tests {
         let wall = shade_light(&day, 0.0, blue);
         assert!(sky::lum3(wall) < 0.5 * sky::lum3(blue));
         assert!(wall[2] / wall[0] < blue[2] / blue[0]);
-        assert!(sky::lum3(shade_light(&day, 1.0, blue)) >= sky::lum3(blue));
+        assert!(sky::lum3(shade_light(&day, 1.0, blue)) > 0.85 * sky::lum3(blue));
         assert_eq!(shade_light(&sky::SkyLook { daylight: 0.0, ..default() }, 0.0, blue), blue);
     }
 
