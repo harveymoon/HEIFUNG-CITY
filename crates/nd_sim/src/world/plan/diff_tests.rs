@@ -197,13 +197,22 @@ fn an_implement_redoes_only_what_it_touched_and_makes_the_full_rebuild() {
             // [r38-edit] Paths to a few of the parks' gates (not every one is
             // joined: a park's other side may be another park), and the next
             // edit drives a street along a gate: the path there is cut back.
+            // (Gates with a building in the path's way are passed over: over
+            // a depot or a yard the whole project would be refused.)
             12 => {
-                let gates: Vec<Vec2> = w.grounds_junctions().iter().filter(|j| j.kind == crate::walk::GroundsKind::Park && !j.attached).map(|j| j.pos).collect();
-                let first = rnd(gates.len());
-                for gate in gates.iter().cycle().skip(first).step_by(3).take(gates.len().min(6)).copied() {
+                let stub = |gate: Vec2| {
                     let park = w.lots.values().filter(|l| l.land_use == LandUse::Park).min_by(|a, b| a.center.distance(gate).total_cmp(&b.center.distance(gate))).map_or(gate, |l| l.center);
                     let out = (gate - park).normalize_or_zero();
-                    w.add_gesture(Gesture::Road { points: vec![gate + out * 40.0, gate + out * 20.0, gate], lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: Vec::new(), car_only: None });
+                    vec![gate + out * 40.0, gate + out * 20.0, gate]
+                };
+                let clear = |points: &[Vec2]| {
+                    let reach = |l: &crate::zoning::Lot| (1..=20).any(|i| crate::geom::point_in_polygon(points[2].lerp(points[0], i as f32 / 20.0), &l.polygon));
+                    !w.lots.values().any(|l| l.building.is_some() && l.land_use != LandUse::Park && reach(l))
+                };
+                let gates: Vec<Vec<Vec2>> = w.grounds_junctions().iter().filter(|j| j.kind == crate::walk::GroundsKind::Park && !j.attached).map(|j| stub(j.pos)).filter(|p| clear(p)).collect();
+                let first = rnd(gates.len());
+                for points in gates.iter().cycle().skip(first).step_by(3).take(gates.len().min(6)).cloned() {
+                    w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: Vec::new(), car_only: None });
                 }
             }
             13 => {
