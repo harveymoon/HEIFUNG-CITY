@@ -2542,7 +2542,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`catch_the_last_train`, as the islands' last boat), at work too, but not the police, fire,
   ambulance and dispatch crews on shift (`ServiceKind::emergency`). Newcomers get off the train at a station
   they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
-  up at the nearest walkway along it (`tunnel_portal`), and anyone off every walkway makes for the
+  up at the nearest walkway along it (`tunnel_portal`), their trip given up when the tunnel was the
+  only way (`make_for`), and anyone off every walkway makes for the
   nearest first (`ashore_from`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
