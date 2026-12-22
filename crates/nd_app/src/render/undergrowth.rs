@@ -147,6 +147,26 @@ fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Co
     cells.into_iter().map(|(c, clumps)| Patch { mid: (SVec2::new(c.0 as f32, c.1 as f32) + SVec2::splat(0.5)) * CELL, clumps, shown: None }).collect()
 }
 
+/// Stand a patch's clumps up under `tile`: the entity they hang on.
+///
+/// Their place in the world is written with them (the tile and the patch
+/// stand at the origin). Left to the engine's transform propagation it was
+/// not worked out when the camera came back to a wood it had left: the
+/// clumps were there, all of them at the map's middle, and the wood's floor
+/// was bare.
+fn stand_up<M: Material>(commands: &mut Commands, tile: Entity, clumps: &[(u8, Transform, u32)], models: &[(Handle<Mesh>, u32)], leaves: &Handle<M>) -> Entity {
+    let e = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(tile))).id();
+    let batch: Vec<_> = clumps
+        .iter()
+        .map(|(k, tf, tint)| {
+            let (mesh, tris) = &models[*k as usize];
+            (Mesh3d(mesh.clone()), MeshMaterial3d(leaves.clone()), *tf, GlobalTransform::from(*tf), MeshTag(*tint), ClumpTag(*tris), NotShadowCaster, ChildOf(e))
+        })
+        .collect();
+    commands.spawn_batch(batch);
+    e
+}
+
 /// How far from the camera undergrowth is drawn (as `foliage`'s crossfade
 /// measures it), by the graphics tier and the Nature detail setting.
 fn reach(tier: look::Quality, nature: NatureDetail) -> f32 {
@@ -242,17 +262,7 @@ pub(super) fn sync_undergrowth(
                 p.shown = None;
             }
             if want && p.shown.is_none() {
-                let e = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(tile))).id();
-                let batch: Vec<_> = p
-                    .clumps
-                    .iter()
-                    .map(|(k, tf, tint)| {
-                        let (mesh, tris) = &kit.models[*k as usize];
-                        (Mesh3d(mesh.clone()), MeshMaterial3d(fm.leaves[super::foliage::Lod::Near as usize].clone()), *tf, MeshTag(*tint), ClumpTag(*tris), NotShadowCaster, ChildOf(e))
-                    })
-                    .collect();
-                commands.spawn_batch(batch);
-                p.shown = Some(e);
+                p.shown = Some(stand_up(&mut commands, tile, &p.clumps, &kit.models, &fm.leaves[super::foliage::Lod::Near as usize]));
             }
         }
     }
@@ -271,6 +281,23 @@ mod tests {
     use super::*;
     use nd_procgen::climate::Flora;
     use nd_procgen::terrain::forest::{Cover, Species};
+
+    /// The clumps stand where they were put from their first frame, whether
+    /// or not the engine works their places out: a wood left and come back to
+    /// has its undergrowth.
+    #[test]
+    fn clumps_know_their_place() {
+        let mut w = bevy::ecs::world::World::new();
+        let tile = w.spawn((Transform::IDENTITY, Visibility::Hidden)).id();
+        let at = Transform::from_xyz(1650.0, 12.0, -680.0).with_scale(Vec3::splat(1.2));
+        let models = [(Handle::<Mesh>::default(), 90)];
+        let e = stand_up(&mut w.commands(), tile, &[(0, at, 7), (0, at, 8)], &models, &Handle::<StandardMaterial>::default());
+        w.flush();
+        let places: Vec<(GlobalTransform, Entity)> = w.query_filtered::<(&GlobalTransform, &ChildOf), With<ClumpTag>>().iter(&w).map(|(g, c)| (*g, c.parent())).collect();
+        assert_eq!(places, vec![(GlobalTransform::from(at), e); 2]);
+        w.entity_mut(tile).despawn();
+        assert_eq!(w.query::<&ClumpTag>().iter(&w).count(), 0, "gone with its tile");
+    }
 
     /// The floor keeps off the ways as its trees do, the railway among them:
     /// no clump within a way's cleared corridor, no litter on it. (It asked

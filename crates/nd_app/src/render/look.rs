@@ -1224,7 +1224,7 @@ mod tests {
             let mut app = App::new();
             app.insert_resource(sky::SkyLook { daylight: 0.0, ..default() }).insert_resource(overlays).insert_resource(lighting);
             app.init_resource::<crate::ui::UiFlags>().init_resource::<crate::camera::CameraMode>().add_systems(Update, sync_grade);
-            app.world_mut().spawn((OrbitCamera { distance: 1200.0, ..default() }, Projection::default(), Tonemapping::default(), Bloom::default()));
+            app.world_mut().spawn((OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.5, distance: 1200.0, lift: 0.0 }, Projection::default(), Tonemapping::default(), Bloom::default()));
             app.update();
             app.world_mut().query::<&ColorGrading>().single(app.world()).expect("graded").global.exposure
         };

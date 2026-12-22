@@ -115,8 +115,9 @@ impl World {
     /// that was drawn is the same city as one that was not).
     pub fn fingerprint(&self) -> Result<(u64, usize), ron::Error> {
         let ron = self.to_ron()?;
-        let (drawn, mut lines): (Vec<&str>, Vec<&str>) = ron.lines().partition(|l| l.trim_start().starts_with(crate::paintwork::FIELD));
-        let len = ron.len() - drawn.iter().map(|l| l.len() + 1).sum::<usize>();
+        let drawn = |l: &&str| l.trim_start().starts_with(crate::paintwork::FIELD);
+        let len = ron.len() - ron.split_inclusive('\n').filter(drawn).map(str::len).sum::<usize>();
+        let mut lines: Vec<&str> = ron.lines().filter(|l| !drawn(l)).collect();
         lines.sort_unstable();
         let mut h: u64 = crate::hash::FNV_OFFSET;
         for l in lines {
