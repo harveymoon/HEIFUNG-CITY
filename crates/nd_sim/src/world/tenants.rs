@@ -742,7 +742,9 @@ impl World {
     /// [r42-density] Shops under homes follow the people who live round them:
     /// a block of flats with an empty shopfront lets it where more than
     /// [`PEOPLE_A_SHOP`] live within [`STREET_REACH`] for every shop open
-    /// there, the shortest street first, [`STREET_LETS_PER_DAY`] a day. The
+    /// there, or in the block itself for every shop open in it (six hundred
+    /// people over a podium keep its shops, however many the office street
+    /// round it has), the shortest first, [`STREET_LETS_PER_DAY`] a day. The
     /// first of all is a grocer where [`SHOP_REACH_PEOPLE`] have no food
     /// shop within [`SHOP_REACH`] (Hong Kong's Mid-Levels grew to 4,000
     /// people with not one shop); else a kind that pays its way in town, the
@@ -766,14 +768,15 @@ impl World {
             }
         }
         let people = |p: Vec2, r: f32| homes.iter().filter(|h| h.0.distance(p) <= r).map(|h| h.1).sum::<usize>();
-        // Each host: where it is, its empty shopfront, the people round it.
-        let streets: Vec<(BuildingId, usize, Vec2, usize, usize)> = hosts
+        // Each host: where it is, its empty shopfront, the people in it and
+        // round it.
+        let streets: Vec<(BuildingId, usize, Vec2, [usize; 3])> = hosts
             .iter()
             .filter_map(|h| {
                 let b = self.buildings.get(*h).filter(|b| b.land_use == LandUse::Residential && b.homes > 0 && LetClass::of(b) == LetClass::Street)?;
                 let i = b.units.iter().position(|u| u.vacant() && u.shopfront)?;
                 let p = spot(b)?;
-                Some((*h, i, p, people(p, STREET_REACH), people(p, SHOP_REACH)))
+                Some((*h, i, p, [b.residents.len(), people(p, STREET_REACH), people(p, SHOP_REACH)]))
             })
             .collect();
         let mut let_to: Vec<(BuildingId, usize, BusinessKind, usize)> = Vec::new();
@@ -782,10 +785,12 @@ impl World {
             let best = streets
                 .iter()
                 .filter(|s| !passed.contains(&s.0))
-                .filter_map(|&(h, i, p, near, reach)| {
+                .filter_map(|&(h, i, p, [own, near, reach])| {
                     let no_food = reach >= SHOP_REACH_PEOPLE && !shops.iter().any(|(q, k)| sells_food(*k) && q.distance(p) <= SHOP_REACH);
-                    let open = shops.iter().filter(|(q, _)| q.distance(p) <= STREET_REACH).count();
-                    let short = near as i64 - ((open + 1) * PEOPLE_A_SHOP) as i64;
+                    let open = |r: f32| shops.iter().filter(|(q, _)| q.distance(p) <= r).count();
+                    // (A tenant stands where its host does.)
+                    let short = |people: usize, r: f32| people as i64 - ((open(r) + 1) * PEOPLE_A_SHOP) as i64;
+                    let short = short(near, STREET_REACH).max(short(own, 1.0));
                     (no_food || short >= 0).then_some((no_food, short, h, i, p, reach))
                 })
                 .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.cmp(&a.2)));

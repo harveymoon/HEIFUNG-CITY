@@ -297,6 +297,41 @@ fn a_crowded_street_fills_its_shopfronts() {
     }
 }
 
+/// A tower's own people keep the shops in its podium, on a street that has
+/// shops enough for everyone else.
+#[test]
+fn a_full_tower_lets_the_shops_in_its_podium() {
+    let mut w = downtown(LandUse::Commercial, 0.8);
+    let lot = plots(&w, LandUse::Commercial)[3];
+    w.economy.homes_total = 10_000;
+    w.economy.jobs_permanent = 4_000;
+    w.economy.posts_room = 8_000;
+    let id = w.raise_podium(lot, &mut crate::rng_for(1, 1)).expect("flats over shops");
+    w.finish_construction(id);
+    w.economy.population = 5_000;
+    for k in [BusinessKind::Grocery, BusinessKind::Bakery, BusinessKind::NoodleBar] {
+        w.economy.business_cover[k.index()] = 1.2;
+        w.economy.business_cover_seen[k.index()] = true;
+    }
+    // Ten bakers across the street: shops enough by the street's count.
+    let next = w.lots.keys().find(|l| *l != lot && w.lots[*l].building.is_none() && w.lots[*l].center.distance(w.lots[lot].center) < tenants::STREET_REACH).expect("a plot near it");
+    for i in 0..10 {
+        let mut b = Building::new(next, LandUse::Commercial, 1, Tier::Mid, i, format!("Baker {i}"), 0, 0.5);
+        b.jobs = 2;
+        let b = w.buildings.insert(b);
+        w.set_business(b, Some(Business::new(BusinessKind::Bakery, 2)));
+    }
+    let shops = |w: &World| w.buildings.values().filter(|b| b.unit_of == Some(id)).count();
+    w.buildings[id].residents = (0..80).map(|_| CitizenId::default()).collect();
+    w.let_to_the_street();
+    assert_eq!(shops(&w), 0, "eighty people and ten bakers across the street");
+    w.buildings[id].residents = (0..300).map(|_| CitizenId::default()).collect();
+    for _ in 0..5 {
+        w.let_to_the_street();
+    }
+    assert_eq!(shops(&w), 300 / tenants::PEOPLE_A_SHOP, "a shop for every ninety of its own");
+}
+
 /// Ground with buildings of some height round it is inside a dense block
 /// (paved, not lawn); between bungalows, at the edge of town or as wide as
 /// a park it is not.

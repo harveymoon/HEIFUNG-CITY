@@ -165,8 +165,8 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 
 - `World::let_to_the_street` (daily, before the owners' own lets): shops under homes follow the people who
   live round them. A block of flats with an empty shopfront lets it where more than 90 people live within
-  150 m for every shop open there (Hong Kong's old districts have one for every 80 to 100), the shortest
-  street first, eight a day at most, to a kind that pays its way in town and the street has fewest of.
+  150 m for every shop open there (Hong Kong's old districts have one for every 80 to 100), or in the
+  block itself for every shop open in it (a tower keeps its podium), the shortest first, eight a day at most, to a kind that pays its way in town and the street has fewest of.
   First of all come homes with no food shop within 300 m (120 people or more): they get a grocer.
   The owners' own lets still go by the whole city's market, which held every shopfront empty for days
   while a dozen grocers were being built elsewhere or shelves across town were full.
