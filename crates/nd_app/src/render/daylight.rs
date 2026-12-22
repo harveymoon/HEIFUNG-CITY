@@ -206,11 +206,11 @@ pub(super) fn night_strength(sim: &Sim, lighting: &Lighting) -> f32 {
 /// and a shaded one of the same building read apart.
 const SUN_TOP: f32 = 18_100.0;
 
-/// [r43-light] The low sun drawn up to half again as strong as the air lets
+/// [r43-light] The low sun drawn up to a third stronger than the air lets
 /// through (from 27 degrees up down to 6): the morning's and the late
 /// afternoon's long shadows need a sun that carries over the sky's light.
 fn low_sun_gain(elev: f32) -> f32 {
-    1.0 + 0.5 * (1.0 - smoothstep(0.1, 0.45, elev))
+    1.0 + 0.3 * (1.0 - smoothstep(0.1, 0.45, elev))
 }
 /// [r36-light] The single-scattering sky is darker and bluer than a real
 /// one (no light scattered twice, thin haze): this gain brings its
@@ -632,7 +632,7 @@ mod tests {
             assert!(1.0 / up(12.0).tan() > 0.6, "{c:?} noon");
             assert!(1.0 / up(8.0).tan() > 1.9 && 1.0 / up(17.0).tan() > 4.0, "{c:?}: {} {}", 1.0 / up(8.0).tan(), 1.0 / up(17.0).tan());
         }
-        assert!(low_sun_gain(0.1) > 1.4 && low_sun_gain(0.7) == 1.0);
+        assert!(low_sun_gain(0.1) > 1.25 && low_sun_gain(0.7) == 1.0);
     }
 
     /// [r43-light] By day the haze is less blue than the sky's horizon and

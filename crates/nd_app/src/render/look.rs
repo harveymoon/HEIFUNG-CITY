@@ -620,36 +620,46 @@ impl ToneCurve {
 }
 
 /// [r36-light] The colour grade for the hour: warm sunlit afternoons (white
-/// balance follows the sun down), a little midtone contrast, highlights
+/// balance follows the sun down), a softer curve by clear day, highlights
 /// eased off; cooler at night with the neon's saturation kept. `photo`
-/// is photo mode's preset: a touch more contrast and colour.
+/// is photo mode's preset: a touch more color, and more contrast after dark.
 pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, adapt_ev: f32, photo: bool, legend: bool) -> ColorGrading {
     let night = 1.0 - daylight;
     let clear_day = daylight * (1.0 - overcast);
     let p = if photo { 1.0 } else { 0.0 };
-    // [r43-light] The ACES curve crushes what is darkest: a shaded asphalt
-    // street was black. A gentle gamma by clear day opens it. The same in all
-    // three sections: Bevy blends shadows into midtones through the
-    // highlights' numbers, so a gamma of the shadows' own draws an edge.
-    let (ev, gamma) = if legend { (0.25, 1.0) } else { (-0.4, 1.0 + 0.15 * clear_day) };
+    // [r43-light] The clear day's own curve. The ACES curve crushes what is
+    // darkest (a shaded asphalt street was black) and burns out what is
+    // brightest: a gamma opens the first, and a stronger one in the highlights
+    // rolls the second off, so sunlit concrete, white walls and the sky keep
+    // their texture and only the sun, its glint and lit signs reach white.
+    // It gives way before sunset: dusk, night and gray days keep the plain one.
+    // Bevy blends shadows into midtones through the highlights' numbers, which
+    // would draw an edge along every soft shadow, so by then there are no
+    // shadows to blend: the midtones reach down to black. Contrast turns
+    // around middle gray and would crush them, so it is gone first.
+    let clear = if legend { 0.0 } else { clear_day };
+    let soft = smoothstep(0.45, 0.8, clear);
+    let contrast = 1.0 + (0.07 + 0.05 * p - 0.04 * overcast) * (1.0 - (2.0 * soft).min(1.0));
+    let gamma = 1.0 + 0.15 * clear + 0.1 * soft;
+    let ev = if legend { 0.25 * clear_day } else { -0.4 * clear - 0.2 * soft };
     ColorGrading {
         global: ColorGradingGlobal {
-            // [r43-light] 0.4 stop down by clear day (a quarter up before):
+            // [r43-light] Down by clear day (a quarter stop up before):
             // exposed for the sunlit side, the shade falls into place.
             // [r36-light2] Plus the camera opening up for a dimmer scene (a
             // grey day, the low sun, the twilight: `SkyLook::adapt_ev`).
             // `legend` (a map layer, heat vision: colors that are a scale) keeps
             // the quarter up and the plain curve they were chosen under.
-            exposure: ev * clear_day + adapt_ev,
-            temperature: 0.015 * low_sun * clear_day - 0.025 * night,
+            exposure: ev + adapt_ev,
+            temperature: 0.01 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
             post_saturation: 1.0 + 0.04 * p,
-            midtones_range: 0.2..0.7,
+            midtones_range: (0.2 - 0.35 * (2.0 * soft - 1.0).max(0.0))..0.7,
         },
         shadows: ColorGradingSection { saturation: 0.95 + 0.12 * night, contrast: 1.0, gamma, gain: 1.0, lift: 0.0 },
-        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast: 1.07 + 0.05 * p - 0.04 * overcast, gamma, gain: 1.0, lift: 0.0 },
-        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night, contrast: 1.0, gamma, gain: 1.0, lift: 0.0 },
+        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast, gamma, gain: 1.0, lift: 0.0 },
+        highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night + 0.45 * soft, contrast: 1.0, gamma: gamma + 0.45 * soft, gain: 1.0 - 0.1 * soft, lift: 0.0 },
     }
 }
 
@@ -673,8 +683,8 @@ fn tilt_shift_stops(focus_m: f32, fov: f32, sensor_h: f32, height_px: f32, coc_p
 /// [r43-light] By clear day a street camera opens up this many stops (the
 /// eye down there is adapted to the shaded street, not to the sunlit roofs),
 /// and every camera this much for the low sun.
-const STREET_EV: f32 = 0.85;
-const LOW_SUN_EV: f32 = 0.45;
+const STREET_EV: f32 = 0.4;
+const LOW_SUN_EV: f32 = 0.5;
 
 /// [r36-light] Tone curve, grade, bloom and photo mode's tilt-shift focus,
 /// rewritten only when they change. Heat vision keeps its own bloom.
@@ -888,11 +898,12 @@ fn specular_bytes(look: &sky::SkyLook) -> Vec<u8> {
 }
 
 /// [r43-light] How much of the clear sky's light a shaded wall gets, and level
-/// ground (open to the sky: the shaded street stays readable), and how far
-/// its blue is taken to gray.
-const SHADE_WALL: f32 = 0.45;
-const SHADE_GROUND: f32 = 0.9;
-const SHADE_NEUTRAL: f32 = 0.3;
+/// ground (over the sky's own: the sunlit walls around it light it too, and
+/// asphalt in the shade was close to black), and how far its blue is taken to
+/// gray.
+const SHADE_WALL: f32 = 0.65;
+const SHADE_GROUND: f32 = 1.35;
+const SHADE_NEUTRAL: f32 = 0.4;
 
 /// [r43-light] The sky's light on a surface in the shade. On a clear day a
 /// street's shade is lit by a slice of the sky and by the sunlit walls and
@@ -1281,39 +1292,87 @@ mod tests {
         let night = grade(0.0, 0.0, 0.0, 0.0, false, false);
         assert!(evening.global.temperature > noon.global.temperature && noon.global.temperature == 0.0);
         assert!(night.global.temperature < 0.0);
-        assert!(grade(1.0, 0.0, 0.0, 0.0, true, false).midtones.contrast > noon.midtones.contrast);
+        // Photo mode: more contrast at night (by clear day it would crush the
+        // shade), more color at any hour.
+        assert!(grade(0.0, 0.0, 0.0, 0.0, true, false).midtones.contrast > night.midtones.contrast);
+        assert!(grade(1.0, 0.0, 0.0, 0.0, true, false).global.post_saturation > noon.global.post_saturation);
         assert!(bloom_for(0.0).1 > 2.5 && bloom_for(1.0).1 < 1.0);
         assert_eq!(ToneCurve::default(), ToneCurve::Aces);
         assert_eq!(ToneCurve::parse("AgX"), Some(ToneCurve::Agx));
     }
 
-    /// [r43-light] A clear day is exposed for its sunlit side, with one gamma
-    /// in all three sections (Bevy's blend between them runs through the
-    /// highlights': a gamma of the shadows' own drew an edge along every soft
-    /// shadow); the night is as it was, and a map layer's colors stay put.
+    /// What the screen shows (0..1) of a gray of `x` (1 = 1,000 lux off a
+    /// surface): Bevy's sectional grade and the ACES curve, for a gray.
+    fn shown(x: f32, g: &ColorGrading) -> f32 {
+        let (lo, hi) = (g.global.midtones_range.start, g.global.midtones_range.end);
+        let up = |at: f32| ((x - at) * 5.0 + 0.5).clamp(0.0, 1.0);
+        // Bevy's own blend: shadows go to midtones by way of the highlights.
+        let (s, m, h) = if x < lo - 0.1 {
+            (1.0, 0.0, 0.0)
+        } else if x < lo + 0.1 {
+            (0.0, up(lo), 1.0 - up(lo))
+        } else {
+            (0.0, 1.0 - up(hi), up(hi))
+        };
+        let of = |f: fn(&ColorGradingSection) -> f32| s * f(&g.shadows) + m * f(&g.midtones) + h * f(&g.highlights);
+        let y = ((0.5 + (x - 0.5) * of(|c| c.contrast)) * of(|c| c.gain)).max(0.0).powf(1.0 / of(|c| c.gamma)) * g.global.exposure.exp2();
+        let f = (y * (y + 0.0245786) - 0.000090537) / (y * (0.983729 * y + 0.432951) + 0.238081);
+        let f = f.clamp(0.0, 1.0);
+        if f <= 0.0031308 { 12.92 * f } else { 1.055 * f.powf(1.0 / 2.4) - 0.055 }
+    }
+
+    /// [r43-light] The clear day's curve in the street: a sunlit white wall
+    /// (about 3) stays below white, the sun's glint reaches it, shaded asphalt
+    /// (about 0.03) is not black; and at no hour or cloud between day and
+    /// night does a brighter thing show darker or the shade get crushed.
+    #[test]
+    fn highlights_roll_off_and_the_shade_opens() {
+        let g = grade(1.0, 0.0, 0.0, STREET_EV, false, false);
+        assert!(shown(3.0, &g) < 0.92 && shown(100.0, &g) > 0.98, "{} {}", shown(3.0, &g), shown(100.0, &g));
+        assert!(shown(0.03, &g) > 0.1, "{}", shown(0.03, &g));
+        for photo in [false, true] {
+            for k in 0..=40 {
+                let day = k as f32 / 40.0;
+                for g in [grade(day, 0.0, 0.0, 0.0, photo, false), grade(1.0, 0.0, day, 0.0, photo, false)] {
+                    let mut last = 0.0;
+                    for i in 1..400 {
+                        let v = shown((i as f32 * 0.02).powi(2), &g);
+                        assert!(v >= last - 1e-3, "day {day} photo {photo}: {v} after {last} at {}", (i as f32 * 0.02).powi(2));
+                        last = v;
+                    }
+                    assert!(shown(0.03, &g) > 0.04, "day {day} photo {photo}: {}", shown(0.03, &g));
+                }
+            }
+        }
+    }
+
+    /// [r43-light] A clear day is exposed for its sunlit side and its midtones
+    /// reach down to black, so Bevy's blend of shadows into midtones (which runs
+    /// through the highlights' numbers) draws no edge along a soft shadow; the
+    /// night is as it was, and a map layer's colors stay put.
     #[test]
     fn the_day_is_exposed_for_the_sun_and_legends_keep_their_colors() {
         let noon = grade(1.0, 0.0, 0.0, 0.0, false, false);
         assert!(noon.global.exposure < 0.0 && noon.shadows.gamma > 1.0);
-        assert!(noon.shadows.gamma == noon.midtones.gamma && noon.midtones.gamma == noon.highlights.gamma);
+        assert!(noon.global.midtones_range.start < -0.1 && noon.midtones.contrast == 1.0);
         let legend = grade(1.0, 0.0, 0.0, 0.0, false, true);
-        assert_eq!((legend.global.exposure, legend.shadows.gamma), (0.25, 1.0));
+        assert_eq!((legend.global.exposure, legend.shadows.gamma, legend.highlights.gain, legend.midtones.contrast), (0.25, 1.0, 1.0, 1.07));
         for g in [grade(0.0, 0.0, 0.0, 0.0, false, false), grade(1.0, 0.0, 1.0, 0.0, false, false)] {
             assert_eq!((g.global.exposure, g.shadows.gamma), (0.0, 1.0), "night and overcast untouched");
         }
     }
 
-    /// [r43-light] By clear day a shaded wall gets under half the sky's light,
-    /// closer to gray; level ground gets most of it; at night and under an
+    /// [r43-light] By clear day a shaded wall gets two thirds of the sky's light,
+    /// closer to gray; level ground gets twice the wall's; at night and under an
     /// overcast the sky's light is left alone.
     #[test]
     fn the_shade_is_dark_and_neutral_on_walls_and_open_on_the_street() {
         let day = sky::SkyLook { daylight: 1.0, ..default() };
         let blue = [0.3, 0.45, 0.8];
         let wall = shade_light(&day, 0.0, blue);
-        assert!(sky::lum3(wall) < 0.5 * sky::lum3(blue));
+        assert!(sky::lum3(wall) < 0.7 * sky::lum3(blue));
         assert!(wall[2] / wall[0] < blue[2] / blue[0]);
-        assert!(sky::lum3(shade_light(&day, 1.0, blue)) > 0.85 * sky::lum3(blue));
+        assert!(sky::lum3(shade_light(&day, 1.0, blue)) > 2.0 * sky::lum3(wall));
         assert_eq!(shade_light(&sky::SkyLook { daylight: 0.0, ..default() }, 0.0, blue), blue);
     }
 

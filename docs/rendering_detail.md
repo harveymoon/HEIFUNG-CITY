@@ -772,12 +772,16 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   r36-light), a grey day a little brighter than the light it lost.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
-- **Day light and shade** [r43-light]: the sun is stronger (`SUN_TOP` 18,100) and up to half again so when
-  low (`low_sun_gain`); on a clear day `look.rs` `shade_light` gives a shaded wall 0.45 of the sky's light
-  (`SHADE_WALL`) and level ground 0.9 (`SHADE_GROUND`), 30 % toward gray. `grade` exposes a clear day 0.4
-  stop down with a gamma of 1.15 in all three sections (a gamma on the shadows alone draws an outline along
-  soft shadows: Bevy weighs the highlights' numbers in the band between). The walk and drive cameras open
-  by `STREET_EV`, a low sun by `LOW_SUN_EV`. A map layer and heat vision keep the old exposure (`legend`).
+- **Day light and shade** [r43-light]: the sun is stronger (`SUN_TOP` 18,100) and up to a third more so when
+  low (`low_sun_gain`); on a clear day `look.rs` `shade_light` gives a shaded wall 0.65 of the sky's light
+  (`SHADE_WALL`) and level ground 1.35 (`SHADE_GROUND`: the sunlit walls light it too), 40 % toward gray.
+  `grade` gives a clear day 0.6 stop less exposure and its own curve (`soft`): a gamma of 1.25 opens the
+  shade; the highlights' own gamma (1.7) and gain (0.9) roll them off, with more saturation to keep the
+  color of paint and signs, so only the sun, its glint and lit signs reach white. The midtones reach down to
+  black there with no contrast (contrast above 1 crushes the shade; Bevy's blend of shadows into midtones
+  runs through the highlights' numbers and would draw an outline along soft shadows). The curve is gone by
+  sunset and under an overcast. The walk and drive cameras open by `STREET_EV` (0.4), a low sun by
+  `LOW_SUN_EV` (0.5). A map layer and heat vision keep the old exposure and curve (`legend`).
 - **Haze** [r43-light] (`street_look.rs` `fog_falloff`, `far.rs` `FogCurve`, `nd_city_fog`): a smoothstep
   between a start and an end, 900 m + 0.9 x to 7.5 km + 1.1 x the camera's distance from above on a clear
   day (200 m to 3.2 km on foot), pulled in by visibility^1.5; heat vision keeps its own (`HEAT_REACH`).
@@ -788,7 +792,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   calmed, for the `Dirt`, `Lawn`, `Foliage` and `Leaves` surfaces and the blended ground; the louder the
   tint, the more. Tint plants freely; do not mute them one by one.
 - **Tone and grade** (`look.rs` `ToneCurve`, `grade`, `sync_grade`): ACES; a ColorGrading by the hour;
-  bloom additive over a threshold (3.2 by day, 0.8 at night). Photo mode: more contrast, and
+  bloom additive over a threshold (3.2 by day, 0.8 at night). Photo mode: more color, more contrast after dark, and
   tilt-shift focus when the View window's Lighting checkbox is on.
 - **Shadows** (`look.rs` `Fx`): temporal shadow filtering under TAA (soft, no shimmer), Gaussian
   under MSAA; contact shadows at Medium and High. [r43-light] The cascades follow the camera
