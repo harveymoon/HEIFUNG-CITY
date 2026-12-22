@@ -436,6 +436,11 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.base_color = vec4(nd_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), nd_k), pbr_input.material.base_color.a);
     }
     // [r36-tex] end
+    // [r36-tex] [r43-light] Grass and leaves under the city's light.
+    if ((nd_code >> 16u) & 3u) == 3u {
+        pbr_input.material.base_color = vec4(pbr_functions::nd_plant_color(pbr_input.material.base_color.rgb), pbr_input.material.base_color.a);
+    }
+    // [r36-tex] end
     // [r36-tex] [r36-ground] The surface's marks (frames, joints, stains, puddles).
     var nd_m: NdMarks;
     nd_m.tint = vec3(1.0);

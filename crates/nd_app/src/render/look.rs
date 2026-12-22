@@ -633,15 +633,15 @@ pub(super) fn grade(daylight: f32, low_sun: f32, overcast: f32, adapt_ev: f32, p
             // ACES curve left sunlit afternoons a touch dark.
             // [r36-light2] Plus the camera opening up for a dimmer scene (a
             // grey day, the low sun, the twilight: `SkyLook::adapt_ev`).
-            exposure: 0.25 * clear_day + adapt_ev,
-            temperature: 0.008 * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
+            exposure: super::daylight::tune("ev", -0.1) * clear_day + adapt_ev,
+            temperature: super::daylight::tune("temp", 0.008) * clear_day + 0.015 * low_sun * clear_day - 0.025 * night,
             tint: 0.0,
             hue: 0.0,
             post_saturation: 1.0 + 0.04 * p,
             midtones_range: 0.2..0.7,
         },
         shadows: ColorGradingSection { saturation: 0.95 + 0.12 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
-        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast: 1.07 + 0.05 * p - 0.04 * overcast, gamma: 1.0, gain: 1.0, lift: 0.0 },
+        midtones: ColorGradingSection { saturation: 1.06 + 0.04 * p, contrast: super::daylight::tune("contrast", 1.07) + 0.05 * p - 0.04 * overcast, gamma: 1.0, gain: 1.0, lift: 0.0 },
         highlights: ColorGradingSection { saturation: 0.92 + 0.1 * night, contrast: 1.0, gamma: 1.0, gain: 1.0, lift: 0.0 },
     }
 }
@@ -702,8 +702,10 @@ fn sync_grade(
     // A map layer's colors are a legend and heat vision's a scale: they mean
     // the same at any hour, so neither gets the night's longer exposure.
     let plain = !mode.street() && !lighting.heat && crate::map_layers::active(&overlays).is_none();
-    let ev = look.adapt_ev + if plain { wide_night_ev(look.daylight, orbit.distance) } else { 0.0 };
-    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (ev * 32.0).round() as i32, photo, lighting.heat, lighting.tone);
+    let clear = look.daylight * (1.0 - overcast);
+    let street = if mode.street() && !lighting.heat { super::daylight::tune("streetev", 0.7) * clear } else { 0.0 };
+    let ev = look.adapt_ev + street + super::daylight::tune("lowev", 0.2) * low_sun * clear + if plain { wide_night_ev(look.daylight, orbit.distance) } else { 0.0 };
+    let key = ((look.daylight * 64.0).round() as i32, (low_sun * 32.0).round() as i32, (overcast * 16.0).round() as i32, (ev * 32.0).round() as i32 + super::daylight::tune("rev", 0.0) as i32 * 1000, photo, lighting.heat, lighting.tone);
     if *last == Some(key) && grading.is_some() {
         return;
     }
@@ -871,6 +873,19 @@ fn specular_bytes(look: &sky::SkyLook) -> Vec<u8> {
     out
 }
 
+/// [r43-light] The sky's light on a surface in the shade. On a clear day a
+/// street's shade is lit by a slice of the sky and by the sunlit walls and
+/// ground around it, not by the whole blue dome over an open field: less of
+/// it, and close to neutral. Under an overcast, and at dusk and night, the sky
+/// is the light and stays as it is.
+fn shade_light(look: &sky::SkyLook, c: [f32; 3]) -> [f32; 3] {
+    let clear = look.daylight * (1.0 - look.day.as_ref().map_or(0.0, |d| d.overcast));
+    let l = sky::lum3(c);
+    let k = 1.0 - (1.0 - super::daylight::tune("shade", 0.45)) * clear;
+    let grey = super::daylight::tune("neutral", 0.65) * clear;
+    c.map(|x| (x + (l - x) * grey) * k)
+}
+
 /// The diffuse cubemap: for each normal, the cosine-weighted average of
 /// the sky round it (what a matte surface facing that way is lit by).
 fn diffuse_bytes(look: &sky::SkyLook) -> Vec<u8> {
@@ -901,7 +916,7 @@ fn diffuse_bytes(look: &sky::SkyLook) -> Vec<u8> {
                         w += k;
                     }
                 }
-                push_rgba(&mut out, [sum[0] / w, sum[1] / w, sum[2] / w]);
+                push_rgba(&mut out, shade_light(look, [sum[0] / w, sum[1] / w, sum[2] / w]));
             }
         }
     }
@@ -1017,7 +1032,7 @@ fn sync_fog_volume(
     let night = 1.0 - day;
     // [r42-look] (Was 0.0011 at night: over a wide view a gray veil on the
     // lights.)
-    let density = 0.0005 * day + 0.0007 * night;
+    let density = super::daylight::tune("vold", 0.00025) * day + 0.0007 * night;
     // A touch of the light-pollution band's tint in the fog itself at night.
     let g = look.glow;
     let lum = (g[0] + g[1] + g[2]).max(1e-4) / 3.0;

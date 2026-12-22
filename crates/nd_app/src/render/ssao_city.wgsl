@@ -158,7 +158,7 @@ fn ssao(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let pixel_normal = load_normal_view_space(uv);
     let view_vec = normalize(-pixel_position);
     // [look] City scale: the radius grows with distance (see the header).
-    let effect_radius = clamp(-pixel_position.z * 0.012, base_radius, 5.0);
+    let effect_radius = clamp(-pixel_position.z * 0.018, 1.2, 9.0);
 
     let noise = load_noise(pixel_coordinates);
     let sample_scale = (-0.5 * effect_radius * view.clip_from_view[0][0]) / pixel_position.z;

@@ -544,11 +544,13 @@ pub(super) fn visibility(climate: Climate, daylight: f32, precip: f32) -> f32 {
 /// orbit camera `distance` metres from what it looks at. Walk view sees
 /// less (the far ground is not drawn at street level).
 pub(super) fn fog_falloff(mode: CameraMode, vis: f32, distance: f32) -> (f32, f32) {
-    let sight = nd_sim::landscape::SIGHT;
+    use super::daylight::tune;
+    // [r43-light] Weather closes the view in faster than it dims it.
+    let vis = vis.powf(tune("vispow", 1.5));
     match mode {
-        CameraMode::Walk => (120.0 * vis, 900.0 * vis),
+        CameraMode::Walk => (200.0 * vis, tune("walkfog", 3200.0) * vis),
         // [r5-drive] At a car's speed the street ahead needs more reach.
-        CameraMode::Drive => (220.0 * vis, 1500.0 * vis),
+        CameraMode::Drive => (300.0 * vis, 3600.0 * vis),
         // The far end stays at the edge of what is drawn, a little nearer
         // in thick weather. [w1-render] Pulled back as the camera does:
         // the city under a camera zoomed far out sits 2-3 km away, and
@@ -557,7 +559,7 @@ pub(super) fn fog_falloff(mode: CameraMode, vis: f32, distance: f32) -> (f32, f3
         // where the city does and is solid well past the map's edge.
         CameraMode::Orbit => {
             let out = smoothstep(250.0, 2500.0, distance);
-            (500.0 * vis + 0.9 * distance * out, sight * (0.75 + 0.25 * vis).min(1.0) + 1.1 * distance * out)
+            (tune("fogstart", 900.0) * vis + 0.9 * distance * out, tune("fogend", 7500.0) * vis + 1.1 * distance * out)
         }
     }
 }

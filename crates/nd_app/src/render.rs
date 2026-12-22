@@ -10,7 +10,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight, NotShadowCaster, NotShadowReceiver};
+use bevy::light::{GlobalAmbientLight, NotShadowCaster, NotShadowReceiver};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};

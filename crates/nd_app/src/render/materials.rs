@@ -163,12 +163,15 @@ pub(super) fn surface_marks(s: Surface) -> u32 {
         Paving | WornPaving => MARK_JOINTS,
         Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
         WornAsphalt => MARK_STAINS | MARK_SEALS,
+        Dirt | Foliage => MARK_PLANTS,
         _ => 0,
     }
 }
 
 pub(super) const MARK_MULLIONS: u32 = 1;
 pub(super) const MARK_JOINTS: u32 = 2;
+/// [r43-light] Grass and leaves: their greens calmed (`nd_plant_color`).
+pub(super) const MARK_PLANTS: u32 = 3;
 pub(super) const MARK_STAINS: u32 = 4;
 pub(super) const MARK_SEALS: u32 = 8;
 
@@ -400,7 +403,7 @@ pub(super) fn setup(
     commands.insert_resource(GlobalAmbientLight { color: Color::linear_rgb(0.35, 0.45, 0.9), brightness: 70.0, ..default() });
     commands.spawn((
         DirectionalLight { color: Color::linear_rgb(0.45, 0.55, 1.0), illuminance: 700.0, shadow_maps_enabled: sun_shadows(), ..default() },
-        CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.5, maximum_distance: SHADOW_FAR, first_cascade_far_bound: SHADOW_FIRST, ..default() }.build(),
+        daylight::sun_cascades(None, look::Quality::High),
         Transform::from_xyz(300.0, 500.0, -200.0).looking_at(Vec3::ZERO, Vec3::Y),
         SunTag,
     ));

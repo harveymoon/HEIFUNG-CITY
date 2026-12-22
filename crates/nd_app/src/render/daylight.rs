@@ -2,6 +2,7 @@
 //!
 //! [refactor/app] Split out of `render.rs`.
 
+use super::look::Quality;
 use super::*;
 
 /// [r19-wild] Nature detail (Settings, Graphics): how much of the open
@@ -90,31 +91,56 @@ impl Lighting {
     }
 }
 
-/// Near shadow cascade bounds (m): the defaults, kept while the orbit
-/// camera is close enough for them to cover what it sees.
-pub(super) const SHADOW_FAR: f32 = 650.0;
-pub(super) const SHADOW_FIRST: f32 = 45.0;
+/// [r43-light] How far off (m from the eye) each of the sun's shadow cascades
+/// ends. In the street: the sidewalk, the street, the block, the view down
+/// the avenue. From above nothing stands near the eye but a tower's top, so
+/// the bounds go by the orbit distance `d`: up to half way, to what the
+/// camera looks at (the finest map that city is seen in), past it, and the
+/// far side of the view. Low has the last three only (each cascade is a pass
+/// over the whole city).
+///
+/// Before, there were three from 45 m to 1.9 `d`: at the city camera (450 m)
+/// two of them lay in the empty air in front of the city and the third drew
+/// all of it at 0.36 m a texel (now 0.2 m), and from 1,000 m the shadows
+/// stopped short of the far blocks.
+pub(super) fn shadow_bounds(orbit: Option<f32>, tier: Quality) -> Vec<f32> {
+    let b = match orbit {
+        None => [16.0, 55.0, 190.0, 800.0],
+        Some(d) => {
+            let d = d.max(30.0);
+            [0.5 * d, 1.05 * d, 2.0 * d, (3.6 * d).clamp(650.0, 7000.0).max(2.4 * d)]
+        }
+    };
+    b[(tier == Quality::Low) as usize..].to_vec()
+}
 
-/// [sweep-visual] The sun's cascades for the camera: the defaults up close;
-/// zoomed out past where the 650 m cascade reaches, they stretch with the
-/// orbit distance (to 3 km), so a long view over the skyline keeps its
-/// towers' shadows instead of losing every shadow at once. Walk view keeps
-/// the defaults. Only rewritten when the reach moves by a tenth.
+/// The sun's cascades ([`shadow_bounds`]) for a view.
+pub(super) fn sun_cascades(orbit: Option<f32>, tier: Quality) -> bevy::light::CascadeShadowConfig {
+    bevy::light::CascadeShadowConfig { bounds: shadow_bounds(orbit, tier), overlap_proportion: 0.2, minimum_distance: 0.5 }
+}
+
+/// [sweep-visual] The cascades follow the camera; rewritten only when the
+/// orbit distance moves by a tenth (or the tier or the mode changes).
 pub(super) fn sun_cascades_follow_camera(
     mode: Res<crate::camera::CameraMode>,
     cams: Query<&crate::camera::OrbitCamera>,
+    stats: Res<RenderStats>,
     mut sun: Query<&mut bevy::light::CascadeShadowConfig, With<SunTag>>,
-    mut last: Local<f32>,
+    mut last: Local<Option<(Option<f32>, Quality)>>,
 ) {
-    let d = if mode.street() { 0.0 } else { cams.iter().next().map_or(0.0, |c| c.distance) };
-    let far = (d * 1.9).clamp(SHADOW_FAR, 3000.0);
-    if *last > 0.0 && (far / *last - 1.0).abs() < 0.1 {
+    let d = if mode.street() { None } else { cams.iter().next().map(|c| c.distance) };
+    let tier = stats.graphics.tier;
+    let same = match (*last, d) {
+        (Some((None, t)), None) => t == tier,
+        (Some((Some(a), t)), Some(b)) => t == tier && (a / b.max(1.0) - 1.0).abs() < 0.1,
+        _ => false,
+    };
+    if same {
         return;
     }
-    *last = far;
-    let first = SHADOW_FIRST * far / SHADOW_FAR;
+    *last = Some((d, tier));
     for mut c in sun.iter_mut() {
-        *c = CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.5, maximum_distance: far, first_cascade_far_bound: first, ..default() }.build();
+        *c = sun_cascades(d, tier);
     }
 }
 
@@ -123,9 +149,9 @@ pub(super) fn sun_cascades_follow_camera(
 /// climate is the nearest match): its noon stands at 90 degrees less this.
 fn latitude(c: nd_sim::Climate) -> f32 {
     match c {
-        nd_sim::Climate::Temperate => 40.0,
-        nd_sim::Climate::Desert => 33.0,
-        nd_sim::Climate::Tropical => 15.0,
+        nd_sim::Climate::Temperate => tune("lat", 45.0),
+        nd_sim::Climate::Desert => 38.0,
+        nd_sim::Climate::Tropical => tune("lattrop", 32.0),
         nd_sim::Climate::Arctic => 64.0,
         nd_sim::Climate::Volcanic => 64.0,
     }
@@ -194,6 +220,21 @@ fn haze_scatter(c: nd_sim::Climate) -> f32 {
 /// [r36-light] The ground's albedo as the sky sees it (roofs, roads, grass).
 const GROUND_ALBEDO: f32 = 0.16;
 
+/// TUNE (r43-light, temporary): live numbers from the file `ND_TUNE`.
+pub(crate) fn tune(name: &str, default: f32) -> f32 {
+    use std::sync::{Mutex, OnceLock};
+    static T: OnceLock<Mutex<(std::time::Instant, std::collections::HashMap<String, f32>)>> = OnceLock::new();
+    let load = || std::env::var("ND_TUNE").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().lines().filter_map(|l| { let (a, b) = l.split_once('=')?; Some((a.trim().to_string(), b.trim().parse().ok()?)) }).collect();
+    let mut g = T.get_or_init(|| Mutex::new((std::time::Instant::now(), load()))).lock().unwrap();
+    if g.0.elapsed().as_secs_f32() > 0.5 {
+        *g = (std::time::Instant::now(), load());
+    }
+    g.1.get(name).copied().unwrap_or(default)
+}
+fn tune_sum() -> i32 {
+    (tune("rev", 0.0)) as i32
+}
+
 /// Sun, ambient light, sky, fog and glow strength follow the sim clock.
 ///
 /// Everything is written only when the quantised time of day moves, which
@@ -232,7 +273,7 @@ pub(super) fn update_daylight(
     let precip = climate::precip_shown(&sim.world, &lighting).map(|(_, i)| i).unwrap_or(0.0);
     let cover = if lighting.show_weather { sim.world.weather.cloud.clamp(0.0, 1.0) } else { 0.0 };
     let climate_ix = nd_sim::Climate::ALL.iter().position(|c| *c == climate).unwrap_or(0) as i32;
-    let daylight_key = (t * 4096.0).round() as i32 + 8192 * (climate_ix * 16 + (precip * 15.0).round() as i32) + 8192 * 16 * 8 * (cover * 20.0).round() as i32;
+    let daylight_key = (t * 4096.0).round() as i32 + 8192 * (climate_ix * 16 + (precip * 15.0).round() as i32) + 8192 * 16 * 8 * (cover * 20.0).round() as i32 + tune_sum() * 7919;
     if state.daylight_key == Some(daylight_key) && !assets.palette_changed {
         return;
     }
@@ -264,7 +305,7 @@ pub(super) fn update_daylight(
     let through_max = through[0].max(through[1]).max(through[2]).max(1e-6);
     let sun_tint = [through[0] / through_max, through[1] / through_max, through[2] / through_max];
     // The sun's light at the ground, lux (the overcast takes most of it).
-    let sun_lux = SUN_TOP * sky::lum3(through) * sun_through_cloud(overcast);
+    let sun_lux = tune("sun", 1.25) * (1.0 + tune("sunlow", 0.5) * (1.0 - smoothstep(0.1, 0.45, elev))) * SUN_TOP * sky::lum3(through) * sun_through_cloud(overcast);
 
     // Moonlight plus the city's own glow off the haze: night stays night
     // (the sky is dark, the shadows soft and blue) but streets read.
@@ -313,6 +354,7 @@ pub(super) fn update_daylight(
     // into it, which is the aerial perspective of the reference shots.
     let (day_h, day_z, day_hs) = day.as_ref().map_or(([0.0; 3], [0.0; 3], [0.0; 3]), |d| (d.horizon, d.zenith, d.horizon_sun));
     let fog_c = [day_h[0] + night_dome[1][0], day_h[1] + night_dome[1][1], day_h[2] + night_dome[1][2]];
+    let fog_c = haze_color(fog_c, daylight);
     let fog_c = street_look::tint_fog(fog_c, climate, daylight, precip);
     let zenith = [day_z[0] + night_dome[0][0], day_z[1] + night_dome[0][1], day_z[2] + night_dome[0][2]];
     clear.0 = Color::linear_rgb(zenith[0], zenith[1], zenith[2]);
@@ -358,7 +400,7 @@ pub(super) fn update_daylight(
     // (`look`, painted from this dome, blue from above, the warm ground
     // from below) leaves out: light bounced between the buildings. By day
     // a little warm fill; at night the city's light off the haze, violet.
-    ambient.brightness = 0.6 * (95.0 + 105.0 * pollution) + DAY_BOUNCE * daylight * (1.0 - 0.5 * overcast);
+    ambient.brightness = 0.6 * (95.0 + 105.0 * pollution) + tune("bounce", DAY_BOUNCE) * daylight * (1.0 - 0.5 * overcast);
     let amb_night = lerp3([0.35, 0.45, 0.9], [0.85, 0.5, 0.85], 0.45 * city);
     let amb = lerp3(amb_night, [1.0, 0.93, 0.84], daylight);
     ambient.color = Color::linear_rgb(amb[0], amb[1], amb[2]);
@@ -529,6 +571,17 @@ impl SkyTables {
 /// light bounced off the sunlit street and the walls opposite. It was 420
 /// and drowned the sky's blue in the shade with a flat grey.
 const DAY_BOUNCE: f32 = 110.0;
+
+/// [r43-light] The haze between the eye and the city, from the sky's color
+/// at the horizon: by day the light in it has been scattered many times, so it
+/// is whiter and darker over the city than the sky behind it. (The blue horizon
+/// itself lay over everything past 500 m: the far half of every day view was
+/// one pale blue sheet.)
+fn haze_color(horizon: [f32; 3], daylight: f32) -> [f32; 3] {
+    let l = sky::lum3(horizon);
+    let (k, dim) = (tune("hazewhite", 0.5) * daylight, 1.0 - tune("hazedim", 0.15) * daylight);
+    horizon.map(|c| (c + (l - c) * k) * dim)
+}
 
 /// [r15-polish] The night ground fill's colour (moonlit blue-grey, a touch
 /// of the haze's violet) and strength (linear, added before tone mapping).

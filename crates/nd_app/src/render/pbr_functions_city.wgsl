@@ -1,16 +1,17 @@
 #define_import_path bevy_pbr::pbr_functions
 // [r22-sky] Bevy 0.19.1's `bevy_pbr/render/pbr_functions.wgsl`, registered under
 // the same embedded path by `render/clouds.rs` (as `ssao_city.wgsl` is), with
-// two changes marked [r22-sky]: the sun's shadow takes the clouds' shadow, and
-// the "atmospheric" fog mode is the city's fog (linear haze plus a height fog
-// layer of mist or fog). The main camera's `DistanceFog` carries that mode with
+// changes marked [r22-sky] and [r43-light]: the sun's shadow is the city's own
+// look-up (`nd_sun_shadow`) and takes the clouds' shadow, and the "atmospheric"
+// fog mode is the city's fog (a distance haze plus a height fog layer of mist or
+// fog). The main camera's `DistanceFog` carries that mode with
 // its fields re-purposed (see `clouds::encode_fog`):
 //   be = (linear start, linear end, mist density at the water per metre)
 //   bi = (mist scale height m, cloud offset x, cloud offset z)
 //   directional_light_exponent = 18 (the sun glare's) + 0.99 * cloud cover 0..1
 //   base_color.a = cloud height m (whole metres) + cloud shadow strength (0..0.99)
 // The turntable's camera keeps plain linear fog. On a Bevy upgrade, copy the new
-// file and redo the [r22-sky] parts.
+// file and redo the marked parts.
 
 #import bevy_pbr::{
     pbr_types,
@@ -21,6 +22,7 @@
     lighting::{LAYER_BASE, LAYER_CLEARCOAT},
     clustered_forward as clustering,
     shadows,
+    shadow_sampling,
     ambient,
     view_transformations,
     raymarch,
@@ -626,7 +628,8 @@ fn apply_pbr_lighting(
         var shadow: f32 = 1.0;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-            shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
+            // [r43-light] The city's own look-up (`nd_sun_shadow`).
+            shadow = nd_sun_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
         }
         // [r22-sky] The clouds' shadows sliding over the city (`render/clouds.rs`).
 #ifdef DISTANCE_FOG
@@ -1065,7 +1068,10 @@ fn nd_city_fog(
     }
     let start = fog_params.be.x;
     let end = fog_params.be.y;
-    let lin = 1.0 - clamp((end - distance) / max(end - start, 1.0), 0.0, 1.0);
+    // [r43-light] Smoothly in from the start and solid at the end (it was a
+    // straight line, which put a visible edge where it began and most of its
+    // veil over the near city). `far::FogCurve` is this on the CPU.
+    let lin = smoothstep(start, max(end, start + 1.0), distance);
     var rgb = mix(input_color.rgb, fog_rgb, lin);
     // Height fog: density rho0 * exp(-y / h) above the water (y = 0),
     // integrated along the ray from the eye to the fragment.
@@ -1103,3 +1109,120 @@ fn nd_cloud_shadow(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
     return 1.0 - strength * d;
 }
 #endif  // DISTANCE_FOG
+
+// ── [r43-light] the sun's shadows and the plants' green ─────────────────────
+
+// The green of grass and leaves under the city's light: the loud part of it
+// taken out, turned a little toward olive. Bare earth, sand and rock (no green
+// in them) and an autumn crown stay as they are.
+fn nd_plant_color(c: vec3<f32>) -> vec3<f32> {
+    let green = clamp((c.g - max(c.r, c.b)) / max(c.g, 1e-4) * 4.0, 0.0, 1.0);
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let olive = mix(c, l * vec3<f32>(1.04, 1.02, 0.62), ND_PLANT_CALM);
+    return mix(c, olive * ND_PLANT_DARK, green);
+}
+const ND_PLANT_CALM: f32 = 0.45;
+const ND_PLANT_DARK: f32 = 0.85;
+
+// How wide the edge of a shadow is for each meter between what casts it and
+// what it falls on, either side of its middle: the sun is half a degree across
+// (0.0046), drawn a little larger so the softening reads.
+const ND_SUN_SPREAD: f32 = 0.008;
+// The widest edge, meters either side.
+const ND_SUN_EDGE_MAX: f32 = 2.0;
+
+// One cascade's shadow at a point. Under temporal anti-aliasing the edge is
+// sharp where the caster touches the ground and widens with its height over it
+// (Bevy's own soft shadows measure that in the map's depth units, which here
+// change with every cascade). Each sample is compared with the receiver's own
+// plane, not its middle, so a wide edge under a low sun does not shade itself.
+fn nd_sun_cascade(light_id: u32, ci: u32, p: vec4<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
+    let light = &view_bindings::lights.directional_lights[light_id];
+    let cascade = &(*light).cascades[ci];
+    let to_sun = (*light).direction_to_light.xyz;
+    let texel = (*cascade).texel_size;
+    let off = n * ((*light).shadow_normal_bias * texel) + to_sun * (*light).shadow_depth_bias;
+    let at = shadows::world_to_directional_light_local(light_id, ci, vec4<f32>(p.xyz + off, p.w));
+    if at.w == 0.0 {
+        return 1.0;
+    }
+    let layer = i32((*light).depth_texture_base_index + ci);
+#ifdef SHADOW_FILTER_METHOD_TEMPORAL
+    // The map's axes in the world: across, up and toward the sun, per meter.
+    let m = (*cascade).clip_from_world;
+    let ax = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let ay = vec3<f32>(m[0].y, m[1].y, m[2].y);
+    let az = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    let kx = length(ax);
+    let ky = length(ay);
+    let kz = length(az);
+    // How the receiver's plane rises toward the sun, per meter across and up.
+    let nl = max(dot(n, to_sun), 0.08);
+    let slope = clamp(-vec2<f32>(dot(n, ax) / kx, dot(n, ay) / ky) / nl, vec2<f32>(-6.0), vec2<f32>(6.0));
+    let to_uv = vec2<f32>(0.5 * kx, -0.5 * ky);
+    let angle = 6.2831853 * utils::interleaved_gradient_noise(frag, view_bindings::globals.frame_count);
+    let cs = vec2<f32>(cos(angle), sin(angle));
+    let size = vec2<f32>(textureDimensions(view_bindings::directional_shadow_textures));
+    // What stands between here and the sun, and how far off on average.
+    var sum = 0.0;
+    var hits = 0.0;
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let d = nd_disk(k, cs) * max(ND_SUN_EDGE_MAX * 0.6, texel);
+        let q = vec2<i32>((at.xy + d * to_uv) * size);
+        if any(q < vec2<i32>(0)) || any(q >= vec2<i32>(size)) {
+            continue;
+        }
+        let gap = textureLoad(view_bindings::directional_shadow_textures, q, layer, 0) - (at.z + dot(slope, d) * kz);
+        if gap > 0.0 {
+            sum += gap / kz;
+            hits += 1.0;
+        }
+    }
+    let edge = clamp(sum / max(hits, 1.0) * ND_SUN_SPREAD, texel * 0.8, ND_SUN_EDGE_MAX);
+    var lit = 0.0;
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let d = nd_disk(k, cs) * edge;
+        lit += textureSampleCompareLevel(
+            view_bindings::directional_shadow_textures,
+            view_bindings::directional_shadow_textures_comparison_sampler,
+            at.xy + d * to_uv,
+            layer,
+            at.z + dot(slope, d) * kz,
+        );
+    }
+    return lit * 0.125;
+#else
+    return shadow_sampling::sample_shadow_map(at.xy, at.z, layer, frag, texel);
+#endif
+}
+
+// Eight points spread evenly over the unit disk (a sunflower), turned by the
+// angle whose cosine and sine are `cs`.
+fn nd_disk(k: u32, cs: vec2<f32>) -> vec2<f32> {
+    let r = sqrt((f32(k) + 0.5) / 8.0);
+    let a = f32(k) * 2.3999632;
+    let p = vec2<f32>(cos(a), sin(a)) * r;
+    return vec2<f32>(p.x * cs.x - p.y * cs.y, p.x * cs.y + p.y * cs.x);
+}
+
+// How much of the sun reaches a point (Bevy's `fetch_directional_shadow`
+// around `nd_sun_cascade`): its cascade, blended into the next at its end, the
+// last fading out so shadows do not stop at a line.
+fn nd_sun_shadow(light_id: u32, p: vec4<f32>, n: vec3<f32>, view_z: f32, frag: vec2<f32>) -> f32 {
+    let light = &view_bindings::lights.directional_lights[light_id];
+    let ci = shadows::get_cascade_index(light_id, view_z);
+    if ci >= (*light).num_cascades {
+        return 1.0;
+    }
+    let shadow = nd_sun_cascade(light_id, ci, p, n, frag);
+    let end = (*light).cascades[ci].far_bound;
+    let blend = (1.0 - (*light).cascades_overlap_proportion) * end;
+    if -view_z < blend {
+        return shadow;
+    }
+    var next = 1.0;
+    if ci + 1u < (*light).num_cascades {
+        next = nd_sun_cascade(light_id, ci + 1u, p, n, frag);
+    }
+    return mix(shadow, next, (-view_z - blend) / (end - blend));
+}

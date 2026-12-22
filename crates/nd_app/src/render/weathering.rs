@@ -248,6 +248,7 @@ const WEATHER_SHADER: Handle<Shader> = uuid_handle!("5d0e7c21-9a43-4b8e-b6f1-2c8
 const WEATHER_HEAD_SRC: &str = r#"
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions,
     pbr_functions::alpha_discard,
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -629,7 +630,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if weather.surface.w > 0.5 {
         let n = normalize(in.world_normal);
         let g = ground_blend(in.color.rgb, in.world_position.xyz, n, weather.surface.w, view.world_position);
-        let rgb = nd_macro(in.color.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, n, GROUND_MACRO);
+        let rgb = pbr_functions::nd_plant_color(nd_macro(in.color.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, n, GROUND_MACRO));
         pbr_input.material.base_color = vec4(rgb, pbr_input.material.base_color.a);
         pbr_input.N = normalize(pbr_input.N + g.bend);
         pbr_input.material.perceptual_roughness = g.rough;

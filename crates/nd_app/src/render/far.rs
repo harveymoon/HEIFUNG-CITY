@@ -468,8 +468,8 @@ pub(super) fn clarity(fog_end: f32) -> f32 {
 }
 
 /// [r31-faraway] The camera's fog as the shader draws it
-/// (`nd_city_fog` in `pbr_functions_city.wgsl`): a linear haze from
-/// `start` to `end` metres, then the low fog layer, density `mist` per
+/// (`nd_city_fog` in `pbr_functions_city.wgsl`): a haze coming in smoothly
+/// from `start` to solid at `end` meters, then the low fog layer, density `mist` per
 /// metre at the water falling off over `scale` metres up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct FogCurve {
@@ -492,7 +492,7 @@ impl FogCurve {
     /// (0 clear, 1 solid): the shader's mix weights, combined.
     pub fn at(&self, eye: Vec3, p: Vec3) -> f32 {
         let distance = eye.distance(p);
-        let lin = 1.0 - ((self.end - distance) / (self.end - self.start).max(1.0)).clamp(0.0, 1.0);
+        let lin = nd_sim::geom::smoothstep(self.start, self.end.max(self.start + 1.0), distance);
         let mut mist = 0.0;
         if self.mist > 0.0 {
             let h = self.scale.max(0.5);

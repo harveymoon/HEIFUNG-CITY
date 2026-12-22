@@ -28,7 +28,7 @@
 //!   change too often to merge) has its own far meshes, switched with its
 //!   cell. The glow keeps one mesh at every distance.
 //! - **Shadows.** The detail layers stop casting shadows past
-//!   [`DETAIL_SHADOW_OFF`] (back on inside [`DETAIL_SHADOW_ON`]); far cells
+//!   [`detail_shadow_reach`] (by the graphics tier); far cells
 //!   cast from the simplified mesh.
 //!
 //! `ND_FAR_LOD=0` turns it off (every chunk drawn as before).
@@ -46,9 +46,6 @@ pub(super) const SWITCH_OUT: f32 = 900.0;
 pub(super) const SWITCH_IN: f32 = 860.0;
 /// Triangles smaller than this (m²) are left out of the far mesh.
 pub(super) const MIN_AREA: f32 = 0.2;
-/// Detail layers cast shadows only within this of the camera (hysteresis).
-pub(super) const DETAIL_SHADOW_OFF: f32 = 280.0;
-pub(super) const DETAIL_SHADOW_ON: f32 = 250.0;
 /// Far cells merged at once on the pool.
 const MAX_JOBS: usize = 3;
 
@@ -120,6 +117,17 @@ pub(super) struct DetailShadow(pub Vec3);
 /// by the graphics tier ([`leaf_shadow_reach`]).
 #[derive(Component, Clone, Copy)]
 pub(super) struct LeafDetail;
+
+/// [r43-light] How far from the camera a building's detail layers (balconies,
+/// sills, rooftop units) cast shadows: on High as far as they are drawn (the
+/// mid band's 700 m: at the city camera, 450 m, every balcony and roof unit
+/// throws one); 280 m on the tiers whose shadow map is too coarse for them.
+pub(super) fn detail_shadow_reach(tier: super::look::Quality) -> f32 {
+    match tier {
+        super::look::Quality::High => nd_procgen::DetailBand::Mid.range() + 60.0,
+        _ => 280.0,
+    }
+}
 
 /// [r36-trees] (fix 2) How far from the camera a chunk's leaf-card detail
 /// layers cast shadows, by tier (the base cards and cores always do, so a
@@ -514,12 +522,13 @@ pub(super) fn switch_cells(cams: Query<&GlobalTransform, With<Camera3d>>, mut st
     }
 }
 
-/// The detail layers cast shadows only near the camera: a sill or an AC
-/// unit 300 m off throws a shadow smaller than a texel of the far cascades
-/// but costs the shadow passes its triangles.
+/// The detail layers cast shadows only within [`detail_shadow_reach`] of the
+/// camera: past it their shadows are under a texel of the shadow map but cost
+/// its passes their triangles.
 pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>, Has<LeafDetail>)>) {
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
-    let (off2, on2) = (DETAIL_SHADOW_OFF * DETAIL_SHADOW_OFF, DETAIL_SHADOW_ON * DETAIL_SHADOW_ON);
+    let reach = detail_shadow_reach(stats.graphics.tier);
+    let (off2, on2) = (reach * reach, (reach - 30.0).powi(2));
     let leaf = leaf_shadow_reach(stats.graphics.tier);
     let (leaf_off2, leaf_on2) = (leaf * leaf, (leaf - 25.0).max(0.0).powi(2));
     for (e, d, none, leaves) in &q {
