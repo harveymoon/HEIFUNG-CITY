@@ -1506,6 +1506,7 @@ Looked at and not bugs: the many people "Traveling" 10 h and more (they walk at 
 - [ ] [r42-look] The hill road to the Peak observatory (hk_d40, -1300, 2850) stands on torn retaining walls: loose dark wedges beside the road, wall pieces that step in and out, white streaks of bare slope round the pads (Q:/BUILD_CACHE/Heifung_District/shots/r42-look/probe_road.jpg). On main too.
 - [ ] [r42-look] The mountain ridges on the horizon read as loose crescents from high up: their feet fade to nothing over the sky (`far.rs`, the haze material), so the crest hangs over a gap (pair_skyline_b18.jpg, top). On main too.
 - [ ] [r42-look] Window lights follow the sim's clock and who is home, not the hour the view is pinned to (`lighting {hour}`): a picture pinned at 21:30 of a save standing at 00:05 shows a sleeping city. Step the save to the hour before judging a night picture (or let the photo hour drive the lights).
+- [ ] [r42-look] Past about 300 m a tree is a five-sided shell and six cards (`trees::far`): matte and broken up now, still a simple lump at full size (after/dc2_d68_forest_far.png). A leafier far crown (a few more cards, or an impostor) is the next step for the woods from the air.
 - [ ] [r42-look] A street's light on the walls stays on in a blackout (`weathering::street_light` knows the hour, not the power); the windows and signs go dark as before.
 - [ ] [r42-look] Buildings in tin and boxes (Stacks, shacks, trailers, huts, patch stacks) and city services keep the generator's colors (no menu in `coat::menu`).
 
