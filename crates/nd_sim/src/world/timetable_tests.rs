@@ -173,7 +173,7 @@ fn a_line_left_alone_follows_its_riders_and_one_the_player_set_does_not() {
             for _ in 0..4 {
                 l.timeline.sample(h, 0, 0);
             }
-            l.timeline.board(h, if (6..9).contains(&h) { 300 } else { 5 }, 0);
+            l.timeline.board(h, if (6..9).contains(&h) { 1200 } else { 5 }, 0);
         }
         w.daily_timetables();
     };

@@ -1990,7 +1990,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   up before a junction, BUS LANE lettered every 85 m.
 - **Services that follow their riders** [r42-transit] (`Preset::Riders`, `Timetable::for_riders`):
   each midnight every part of the day gets the headway (or the buses out) at which yesterday's runs
-  and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.05))`, or
+  and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.02))`, or
   shorter where that would leave no room, and at most twice or half what it was. Metro lines and
   ferry terminals the player has set nothing for run so from their first midnight; any other line
   can be given the preset.

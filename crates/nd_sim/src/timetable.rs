@@ -210,8 +210,10 @@ pub struct Timetable {
 }
 
 /// [r42-transit] What a minute of one rider's wait is worth against the cost
-/// of running more often, in dollars.
-pub const WAIT_WORTH: f32 = 0.05;
+/// of running more often, in dollars. (A minute of the clock: the streets
+/// move four seconds in it, so waits are long by the clock. At 0.05 a metro
+/// of 6,000 riders a day ran a train every six minutes with four aboard.)
+pub const WAIT_WORTH: f32 = 0.02;
 
 /// [r42-transit] What a run of a line costs and takes, for fitting its
 /// service to its riders (`Timetable::for_riders`).
@@ -747,7 +749,7 @@ mod tests {
         for _ in 0..4 {
             t = t.for_riders(Kind::Metro, &l.today, &metro);
         }
-        assert_eq!((t.value(Part::MorningRush), t.value(Part::Day), t.value(Part::Evening)), (5, 20, 10), "{t:?}");
+        assert_eq!((t.value(Part::MorningRush), t.value(Part::Day), t.value(Part::Evening)), (9, 20, 16), "{t:?}");
         assert!(t.follow && t.value(Part::Night) == 10, "no night service: its value stands");
         // Full boats bring more: 3 riders a minute need a boat of 150 every 40.
         let ferry = Service { cost: 1000.0, room: 120.0, longest: 90, loop_min: 0.0 };
@@ -763,7 +765,7 @@ mod tests {
         assert_eq!(t.value(Part::Day), 40, "those who gave up count");
         // A bus line: buses out grow with riders and the length of the loop.
         let bus = |loop_min: f32| Service { cost: 0.139, room: 112.0, longest: 0, loop_min }.value(Kind::Bus, 0.5);
-        assert!(bus(300.0) > 4.5 && bus(300.0) < 6.0 && bus(600.0) > bus(300.0), "{} {}", bus(300.0), bus(600.0));
+        assert!(bus(300.0) > 2.8 && bus(300.0) < 4.0 && bus(600.0) > bus(300.0), "{} {}", bus(300.0), bus(600.0));
     }
 
     #[test]
