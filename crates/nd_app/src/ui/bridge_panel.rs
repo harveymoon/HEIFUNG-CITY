@@ -39,10 +39,17 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, top: f32)
     }
 }
 
+/// The panel's width at the most, with its margins.
+const WIDTH: f32 = 370.0;
+
 fn frame(ctx: &egui::Context, top: f32, add: impl FnOnce(&mut egui::Ui)) {
+    // Under the plan bar where a narrow window has that reach over here.
+    let bar = egui::Id::new("plan_bar");
+    let bar = ctx.memory(|m| m.areas().visible_last_frame(&egui::LayerId::new(egui::Order::Middle, bar)).then(|| m.area_rect(bar)).flatten());
+    let top = bar.filter(|r| r.right() > ctx.viewport_rect().right() - WIDTH).map_or(top, |r| r.bottom());
     egui::Area::new(egui::Id::new("bridge_panel")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-10.0, top + 8.0)).show(ctx, |ui| {
         super::plan_bar::frame().show(ui, |ui| {
-            ui.set_max_width(330.0);
+            ui.set_max_width(WIDTH - 40.0);
             add(ui);
         });
     });

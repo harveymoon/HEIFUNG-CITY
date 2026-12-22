@@ -287,8 +287,8 @@ impl World {
         self.relief = !flat || z.iter().any(|h| h.abs() > 1e-3) || self.roads.alive_segments().any(|(_, s)| s.bridge);
         // [r42-bridges] Each bridge over water laid out as its kind, and its
         // deck's crest put into the heights (a plain girder deck is level).
-        // Only a bridge no other way joins has one, so no other way's height
-        // is read at a node a crest lifts.
+        // Only a bridge that meets no other has one, so no other way's
+        // height is read at a node a crest lifts.
         let spans = crate::prof!("gh.bridges", crate::bridges::spans_of(&self.landscape, &self.roads, &self.bridges.chosen, |_| true, |n| z[n.0 as usize], &crossings));
         let level = z.clone();
         for b in spans.iter().filter(|b| b.layout.crest > 0.0) {

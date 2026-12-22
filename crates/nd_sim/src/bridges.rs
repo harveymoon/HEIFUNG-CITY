@@ -87,7 +87,7 @@ impl BridgeKind {
     pub fn hint(self) -> &'static str {
         match self {
             BridgeKind::Girder => "Plain concrete beams on piers every 28 m or so: the cheapest, any length and any bend. Its deck stays level, 7 m over the water: only small boats have room (a ship with no other way still sails through).",
-            BridgeKind::BoxGirder => "A deep concrete box, haunched over piers 45 to 110 m apart, with a gentle crest (level where another way joins it over the water): fewer piers in the water. From 45 m.",
+            BridgeKind::BoxGirder => "A deep concrete box, haunched over piers 45 to 110 m apart, with a gentle crest (level where it meets another bridge): fewer piers in the water. From 45 m.",
             BridgeKind::Truss => "Steel trusses either side of the deck, up to 120 m a span: the railway classic. From 40 m, straight.",
             BridgeKind::DeckArch => "Concrete arches under the deck, as wide as the deck's height over the water allows. From 24 m, straight.",
             BridgeKind::TiedArch => "A steel arch up to 220 m wide over the deck, which hangs from it. From 50 m, straight.",
@@ -172,11 +172,13 @@ pub struct Crossing {
     pub len: f32,
     /// How far the way turns over the water, degrees.
     pub bend: f32,
-    /// Another way joins it over the water.
-    pub joined: bool,
-    /// Another way passes over it there: the most its deck may climb
-    /// mid-water and stay clear of that way.
-    pub headroom: Option<f32>,
+    /// Where another way joins it over the water.
+    pub joined: Option<Vec2>,
+    /// It ends on another bridge's deck, out over the water or on the bank.
+    pub on_deck: bool,
+    /// Another way passes over it: the most its deck may climb mid-water
+    /// and stay clear of that way, and where that is.
+    pub headroom: Option<(f32, Vec2)>,
     /// The share of it on the city's land: past that it runs on to
     /// elsewhere, at elsewhere's expense.
     pub owned: f32,
@@ -238,6 +240,11 @@ fn crest_grade(way: RoadKind) -> f32 {
 }
 
 impl Crossing {
+    /// Its deck meets another bridge's.
+    pub fn meets(&self) -> bool {
+        self.joined.is_some() || self.on_deck
+    }
+
     /// How `kind` would stand here, or why it cannot.
     pub fn layout(&self, kind: BridgeKind) -> Result<Layout, String> {
         let len = self.len;
@@ -247,7 +254,7 @@ impl Crossing {
             return Err(format!("it takes a crossing {range}, this one is {len:.0} m"));
         }
         if !kind.simple() {
-            if self.joined {
+            if self.joined.is_some() {
                 return Err("another way joins it over the water".into());
             }
             if self.headroom.is_some() && kind.framed() {
@@ -260,12 +267,13 @@ impl Crossing {
         let mut out = Layout { depth: BRIDGE_DECK_DEPTH, ..Default::default() };
         // The crest: as high as the way's grade takes it from the banks, up
         // to what clears every ship and stays under what passes over it. A
-        // plain girder deck stays level, and so does any that another way
-        // joins over the water: the decks meet at one height there.
-        if kind != BridgeKind::Girder && !self.joined {
+        // plain girder deck stays level, and so does any that meets
+        // another's: the two lie side by side for a way there, and must do
+        // so at one height.
+        if kind != BridgeKind::Girder && !self.meets() {
             let base = 0.5 * (self.ends[0] + self.ends[1]);
             let climb = (crest_grade(self.way) * len * 0.25).min((WATER_LEVEL + SHIP_DECK - base).max(0.0));
-            out.crest = climb.min(self.headroom.unwrap_or(f32::INFINITY));
+            out.crest = climb.min(self.headroom.map_or(f32::INFINITY, |h| h.0));
         }
         let even = |s0: f32, s1: f32, n: usize| (1..n).map(move |k| s0 + (s1 - s0) * k as f32 / n as f32);
         let girders = |s0: f32, s1: f32| even(s0, s1, ((s1 - s0) / GIRDER_SPAN).ceil().max(1.0) as usize);
@@ -513,7 +521,9 @@ impl BridgeSpan {
                 let half = deck_half(over);
                 let climb = [s - half, s, s + half].into_iter().map(|s| self.rise(s)).map(|(line, share)| (room - line) / share.max(0.02)).fold(f32::INFINITY, f32::min);
                 let most = &mut self.crossing.headroom;
-                *most = Some(most.unwrap_or(f32::INFINITY).min(climb.max(0.0)));
+                if most.is_none_or(|m| climb < m.0) {
+                    *most = Some((climb.max(0.0), c.at));
+                }
             }
         }
     }
@@ -646,12 +656,14 @@ pub fn spans_of(land: &Landscape, roads: &RoadNetwork, chosen: &BTreeMap<u64, Br
             bend += u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
         }
         // (A bend of a hundredth of a degree is a rounding.)
-        let joined = nodes[1..nodes.len() - 1].iter().any(|n| roads.node(*n).segments.iter().filter(|&&o| roads.segment(o).alive).count() > 2);
+        let joined = nodes[1..nodes.len() - 1].iter().map(|n| roads.node(*n)).find(|n| n.segments.iter().filter(|&&o| roads.segment(o).alive).count() > 2).map(|n| n.pos);
+        let on_deck = [nodes[0], nodes[nodes.len() - 1]].iter().any(|n| roads.node(*n).segments.iter().filter(|&&o| over(roads.segment(o))).count() > 1);
         let len = at[at.len() - 1];
         let crossing = Crossing {
             len,
             bend,
             joined,
+            on_deck,
             headroom: None,
             owned: (owned / len.max(1e-3)).min(1.0),
             depth,
@@ -752,7 +764,7 @@ mod tests {
     use super::*;
 
     fn over(len: f32) -> Crossing {
-        Crossing { len, bend: 0.0, joined: false, headroom: None, owned: 1.0, depth: 6.0, ends: [7.0, 7.0], way: RoadKind::Street, hw: 8.0, middle: Vec2::ZERO }
+        Crossing { len, bend: 0.0, joined: None, on_deck: false, headroom: None, owned: 1.0, depth: 6.0, ends: [7.0, 7.0], way: RoadKind::Street, hw: 8.0, middle: Vec2::ZERO }
     }
 
     fn fits(c: &Crossing) -> Vec<BridgeKind> {
@@ -770,9 +782,9 @@ mod tests {
         assert_eq!(fits(&over(4000.0)), [Girder, BoxGirder]);
         // A bend or a junction over the water leaves the plain ones.
         assert_eq!(fits(&Crossing { bend: 12.0, ..over(1000.0) }), [Girder, BoxGirder]);
-        assert_eq!(fits(&Crossing { joined: true, ..over(1000.0) }), [Girder, BoxGirder]);
+        assert_eq!(fits(&Crossing { joined: Some(Vec2::ZERO), ..over(1000.0) }), [Girder, BoxGirder]);
         // A way over it stands where trusses, arches and cables would.
-        assert_eq!(fits(&Crossing { headroom: Some(8.0), ..over(1000.0) }), [Girder, BoxGirder, DeckArch]);
+        assert_eq!(fits(&Crossing { headroom: Some((8.0, Vec2::ZERO)), ..over(1000.0) }), [Girder, BoxGirder, DeckArch]);
     }
 
     /// The price grows with length, width, depth and span; the special
@@ -813,10 +825,11 @@ mod tests {
         let c = over(950.0);
         assert!(c.room(&c.layout(BridgeKind::Suspension).unwrap()) >= 14.2, "every ship passes under a long suspension bridge");
         assert!(c.room(&c.layout(BridgeKind::Girder).unwrap()) < 7.0, "girders stay low");
-        // Level where another way joins it, and under what passes over it.
-        assert_eq!(Crossing { joined: true, ..c }.layout(BridgeKind::BoxGirder).unwrap().crest, 0.0);
-        assert_eq!(Crossing { headroom: Some(3.0), ..c }.layout(BridgeKind::DeckArch).unwrap().crest, 3.0);
-        assert_eq!(Crossing { headroom: Some(30.0), ..c }.layout(BridgeKind::BoxGirder), c.layout(BridgeKind::BoxGirder));
+        // Level where it meets another, and under what passes over it.
+        assert_eq!(Crossing { joined: Some(Vec2::ZERO), ..c }.layout(BridgeKind::BoxGirder).unwrap().crest, 0.0);
+        assert_eq!(Crossing { on_deck: true, ..c }.layout(BridgeKind::Suspension).unwrap().crest, 0.0);
+        assert_eq!(Crossing { headroom: Some((3.0, Vec2::ZERO)), ..c }.layout(BridgeKind::DeckArch).unwrap().crest, 3.0);
+        assert_eq!(Crossing { headroom: Some((30.0, Vec2::ZERO)), ..c }.layout(BridgeKind::BoxGirder), c.layout(BridgeKind::BoxGirder));
         assert_eq!(c.layout(BridgeKind::Suspension).unwrap().widest(950.0).round(), 570.0);
     }
 

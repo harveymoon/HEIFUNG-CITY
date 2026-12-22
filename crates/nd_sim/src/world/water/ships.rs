@@ -516,12 +516,12 @@ impl World {
             out.push(q);
         }
         // [r42-bridges] Each point is moved over on its own: a leg between
-        // two of them that would cut through foul water (under the low end
-        // of a deck, a corner of a pier) goes back to the route's own line.
+        // two of them that would cut under the low end of a bridge, or
+        // through its tower, goes back to the route's own line.
         loop {
             let mut back = false;
             for i in 1..out.len() {
-                if (out[i - 1], out[i]) != (pts[i - 1], pts[i]) && fairways.foul_leg(out[i - 1], out[i], hull, &ends) {
+                if (out[i - 1], out[i]) != (pts[i - 1], pts[i]) && fairways.hits_bridge(out[i - 1], out[i], hull) {
                     (out[i - 1], out[i]) = (pts[i - 1], pts[i]);
                     back = true;
                 }

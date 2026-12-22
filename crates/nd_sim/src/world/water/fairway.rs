@@ -49,8 +49,12 @@ struct SwimArea {
     out: f32,
 }
 
-/// [r42-bridges] The deck of a bridge high enough for ships in places.
+/// [r42-bridges] A bridge high enough for ships in places (a plain girder
+/// bridge's piers stand too close together to steer between, and its deck
+/// is too low for a ship).
 struct Deck {
+    /// Its piers and towers: the line across the bridge and half the width.
+    footings: Vec<([Vec2; 2], f32)>,
     /// Half its width.
     half: f32,
     /// Its two banks, and how far it bends off the line between them.
@@ -94,16 +98,14 @@ impl World {
         let mut piers: Vec<([Vec2; 2], f32)> = self.ports.ports.values().map(|p| (p.pier, p.kind.pier().1 * 0.5)).collect();
         piers.extend(self.attractions.piers.values().map(|d| ([d.root, d.tip], d.width.max(d.head) * 0.5)));
         piers.extend(self.shore.jetties.values().map(|j| ([j.root, j.tip], 1.5)));
-        // [r42-bridges] The piers and towers of the bridges ships pass under
-        // (a plain girder bridge's stand too close together to steer
-        // between, and its deck is too low for a ship).
         let mut decks = Vec::new();
         for b in self.bridges.spans.iter().filter(|b| b.kind != crate::bridges::BridgeKind::Girder) {
             let half = b.crossing.hw + 2.0;
-            for (at, thick) in b.layout.piers.iter().map(|s| (*s, 2.7)).chain(b.layout.towers.iter().map(|s| (*s, b.layout.tower_footing()))) {
+            let supports = b.layout.piers.iter().map(|s| (*s, 2.7)).chain(b.layout.towers.iter().map(|s| (*s, b.layout.tower_footing())));
+            let footings = supports.map(|(at, thick)| {
                 let (p, d) = b.point(at);
-                piers.push(([p - d.perp() * half, p + d.perp() * half], thick));
-            }
+                ([p - d.perp() * half, p + d.perp() * half], thick)
+            }).collect();
             // And how much room there is under it, bank to bank.
             let n = (b.len() / DECK_STEP).ceil().max(1.0) as usize;
             let at = |k: usize| b.len() * k as f32 / n as f32;
@@ -111,7 +113,7 @@ impl World {
             let stretches = (0..n).map(|k| ([b.point(at(k)).0, b.point(at(k + 1)).0], room(at(k)).min(room(at(k + 1))))).collect();
             let banks = [b.point(0.0).0, b.point(b.len()).0];
             let bend = b.line.iter().map(|p| project_on_segment(*p, banks[0], banks[1]).1.distance(*p)).fold(0.0, f32::max);
-            decks.push(Deck { half: b.crossing.hw, banks, bend, stretches });
+            decks.push(Deck { footings, half: b.crossing.hw, banks, bend, stretches });
         }
         Fairways { land: &self.landscape, swim, piers, decks }
     }
@@ -127,7 +129,7 @@ impl Fairways<'_> {
     }
 
     pub fn at_pier(&self, p: Vec2, room: f32) -> bool {
-        self.piers.iter().any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room)
+        self.piers.iter().chain(self.decks.iter().flat_map(|d| &d.footings)).any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room)
     }
 
     /// [r42-bridges] Is `p` under a deck too low for something `air` meters
@@ -148,11 +150,14 @@ impl Fairways<'_> {
         self.swimmers(p, room) || self.low_deck(p, hull.air) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
     }
 
-    /// [r42-bridges] Does the straight leg from `a` to `b` pass through
-    /// water foul for `hull`?
-    pub fn foul_leg(&self, a: Vec2, b: Vec2, hull: HullNeeds, ends: &[Vec2]) -> bool {
+    /// [r42-bridges] Does the straight leg from `a` to `b` run into a
+    /// bridge: under its deck where that is too low for `hull`, or through
+    /// one of its piers or towers?
+    pub fn hits_bridge(&self, a: Vec2, b: Vec2, hull: HullNeeds) -> bool {
         let n = (a.distance(b) / STEP).ceil().max(1.0) as usize;
-        (0..=n).any(|k| self.foul(a.lerp(b, k as f32 / n as f32), hull, ends))
+        let room = hull.beam * 0.5 + CLEAR_OF;
+        let hits = |d: &Deck, p: Vec2| d.low(p, hull.air) || d.footings.iter().any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room);
+        self.decks.iter().any(|d| (0..=n).any(|k| hits(d, a.lerp(b, k as f32 / n as f32))))
     }
 
     /// What a meter of the way costs `hull` at `p`: 1 in clear water.

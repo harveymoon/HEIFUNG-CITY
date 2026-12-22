@@ -182,15 +182,14 @@ impl World {
             if now.kind == b.kind && !comes_down(b, now) {
                 return None;
             }
-            let at = b.crossing.middle;
-            let place = format!("{} over the water at ({:.0}, {:.0})", b.kind.noun(), at.x, at.y);
-            let deck = |b: &BridgeSpan| b.top() - WATER_LEVEL;
-            let why = if now.crossing.headroom.is_some() && !now.crossing.joined {
-                format!("nothing can pass so low over {place}: {}", if now.kind == b.kind { format!("its deck stands {:.0} m over the water and would come down to {:.0} m", deck(b), deck(now)) } else { "its frame stands in the way".into() })
-            } else if b.kind.simple() {
-                format!("nothing can join {place}: its deck stands {:.0} m over the water and would come down to {:.0} m; join it on the bank", deck(b), deck(now))
-            } else {
-                format!("nothing can join {place}: its frame carries that deck alone; join it on the bank")
+            let c = &now.crossing;
+            let place = |at: Vec2| format!("{} over the water at ({:.0}, {:.0})", b.kind.noun(), at.x, at.y);
+            let drop = format!("its deck stands {:.0} m over the water and would come down to {:.0} m", b.top() - WATER_LEVEL, now.top() - WATER_LEVEL);
+            let (why, at) = match (c.joined, c.headroom) {
+                (Some(at), _) if b.kind.simple() => (format!("nothing can join {}: {drop}; join it on the bank", place(at)), at),
+                (Some(at), _) => (format!("nothing can join {}: its frame carries that deck alone; join it on the bank", place(at)), at),
+                (None, Some((_, at))) if !c.on_deck => (format!("nothing can pass so low over {}: {}", place(at), if now.kind == b.kind { drop } else { "its frame stands in the way".into() }), at),
+                _ => (format!("no other bridge can start where {} starts: {drop}; start it farther along the bank", place(b.crossing.middle)), b.crossing.middle),
             };
             Some((why, at))
         })
@@ -211,18 +210,18 @@ impl World {
     }
 
     /// What works that leave the bridges as `spans` do to a deck's height,
-    /// in words: one laid level because another way joins it, one that
-    /// rises because nothing joins it any more.
+    /// in words: one laid level because it meets another bridge, one that
+    /// rises because it no longer does.
     pub(in crate::world) fn bridge_notes(&self, spans: &[BridgeSpan]) -> Vec<String> {
         let place = |b: &BridgeSpan| format!("The {} at ({:.0}, {:.0})", b.kind.noun().trim_start_matches("a "), b.crossing.middle.x, b.crossing.middle.y);
         let deck = |b: &BridgeSpan| b.top() - WATER_LEVEL;
         let level = spans.iter().filter(|now| {
-            let alone = Crossing { joined: false, ..now.crossing };
-            now.crossing.joined && alone.fitted(now.kind).1.crest > DECK_MOVES && !self.bridges.spans.iter().any(|b| b.way == now.way && b.kind == now.kind && b.crossing.joined)
+            let alone = Crossing { joined: None, on_deck: false, ..now.crossing };
+            now.crossing.meets() && alone.fitted(now.kind).1.crest > DECK_MOVES && !self.bridges.spans.iter().any(|b| b.way == now.way && b.kind == now.kind && b.crossing.meets())
         });
         let rises = self.bridges.spans.iter().filter_map(|b| as_left(b, spans).filter(|now| comes_down(now, b)).map(|now| (b, now)));
         level
-            .map(|b| format!("{} is laid level, {:.0} m over the water, as another way joins it there: only small boats have room under it", place(b), deck(b)))
+            .map(|b| format!("{} is laid level, {:.0} m over the water, as its deck meets another bridge's: only small boats have room under it", place(b), deck(b)))
             .chain(rises.map(|(b, now)| format!("{} rises from {:.0} to {:.0} m over the water, as nothing holds its deck down any more", place(b), deck(b), deck(now))))
             .collect()
     }

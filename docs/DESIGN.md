@@ -2775,7 +2775,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   `Crossing::layout` is the one rule for what fits (length, no bend over 4 degrees and no way joining
   mid-water for the special ones) and how it stands (piers, towers, main spans, a crest that climbs at
   5%, rail 2%, up to the 17 m that clears every ship and stays under any way that passes over it); a
-  bridge another way joins over the water has no crest, so decks that meet there meet at one height; the
+  bridge that meets another's deck (joined over the water, or ending on it) has no crest, so the two lie
+  at one height; the
   pick is kept per way (`Bridges::chosen`), a
   way without one (older saves, the game's own works) stands on girders. Heights, the ground's decks,
   the drawing and the ships' clearance (`low_bridge_on`, and `Fairways`, which steers a hull off the
