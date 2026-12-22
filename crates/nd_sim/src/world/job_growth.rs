@@ -58,11 +58,11 @@ pub const MOVE_SETTLE_DAYS: u64 = 7;
 /// [r42-density] A firm takes on at most this share more people a day.
 pub const POSTS_STEP: f32 = 0.15;
 /// [r42-density] The posts opened in a day over the town: this share of the
-/// people it has for them, and at most this times the root of its jobs (6%
-/// of a town of 4,000 jobs a day, 3% of a city of 18,000: a city loaded with
+/// people it has for them, and never more than this many (6% of the jobs of
+/// a town of 4,000, 1.3% of a city's of 18,000: a big city loaded with
 /// sparse offices fills them over weeks).
 pub const POSTS_POOL_SHARE: f32 = 0.25;
-pub const POSTS_TOWN_STEP: f32 = 4.0;
+pub const POSTS_A_DAY: f32 = 250.0;
 /// [r42-density] People out of work between two jobs: not a pool to hire from.
 pub const BETWEEN_JOBS: f32 = 0.03;
 /// [r42-density] Offices give up empty desks once more than this share of
@@ -159,7 +159,7 @@ impl World {
         let e = &self.economy;
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let hands = e.unemployed as f32 - e.working_age as f32 * BETWEEN_JOBS + e.homes_open() as f32 * adults - e.jobs_free as f32;
-        let mut budget = (hands * POSTS_POOL_SHARE).min((e.jobs_permanent as f32).sqrt() * POSTS_TOWN_STEP).max(0.0) as u32;
+        let mut budget = (hands * POSTS_POOL_SHARE).min(POSTS_A_DAY).max(0.0) as u32;
         let slack = e.jobs_free as f32 > e.jobs_permanent as f32 * POSTS_TOWN_VACANT;
         let day = self.clock.day();
         let mut firms: Vec<(bool, f32, BuildingId, u16)> = Vec::new();

@@ -21,8 +21,10 @@ const LOOK_AHEAD_DAYS: f32 = 10.0;
 /// ... or, in a town that has stopped growing because its homes are full,
 /// the people its open jobs and empty desks would bring; either way no more
 /// than this share of the homes it has (2.5% a day over those days: a
-/// spurt of growth is not taken for the next ten days') ...
+/// spurt of growth is not taken for the next ten days') and this many (what
+/// the town's builders take on at once) ...
 const COMING_FOR_WORK: f32 = 0.25;
+const COMING_MAX: f32 = 1500.0;
 /// ... and this share of the homes standing empty, for people to move.
 const SPARE_HOMES: f32 = 0.08;
 /// Offices go up while the desks the town could still put in the offices it
@@ -64,7 +66,7 @@ impl World {
         let growth = e.growth_per_day.max(0.0) * e.population as f32 / per_home * LOOK_AHEAD_DAYS;
         let adults = if e.households > 0 { (e.working_age as f32 / e.households as f32).clamp(0.5, 3.0) } else { 1.3 };
         let work = (e.posts_room + e.jobs_free) as f32 - e.unemployed as f32;
-        let coming = growth.max(work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32);
+        let coming = growth.max(work.max(0.0) / adults).min(COMING_FOR_WORK * e.homes_total as f32).min(COMING_MAX);
         coming + SPARE_HOMES * e.homes_total as f32 + e.unhoused as f32 / per_home - e.homes_open() as f32 - e.homes_building as f32
     }
 
@@ -264,9 +266,9 @@ impl World {
 /// How many buildings round a scrap of ground, and how high on average,
 /// make it a court inside a dense block.
 const COURT_BUILDINGS: u32 = 5;
-const COURT_FLOORS: f32 = 4.5;
+const COURT_FLOORS: f32 = 4.0;
 /// They stand within this of its edge, m, and it is no bigger than this, m2.
-const COURT_REACH: f32 = 26.0;
+const COURT_REACH: f32 = 36.0;
 const COURT_MAX_M2: f32 = 9_000.0;
 
 /// The buildings of a city by where they stand, for asking whether a piece

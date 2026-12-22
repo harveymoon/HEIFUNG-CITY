@@ -242,6 +242,27 @@ fn homes_with_no_shop_in_reach_get_one() {
     assert!(shops.len() <= 6, "and no more than it takes: {}", shops.len());
 }
 
+/// Ground with buildings of some height round it is inside a dense block
+/// (paved, not lawn); between bungalows, at the edge of town or as wide as
+/// a park it is not.
+#[test]
+fn ground_inside_a_dense_block_is_known() {
+    let mut w = town();
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_zone(rect(-300.0, 8.0, 600.0, 36.0), LandUse::Residential);
+    w.add_zone(rect(-300.0, -44.0, 600.0, 36.0), LandUse::Residential);
+    let lots = plots(&w, LandUse::Residential);
+    let all: Vec<BuildingId> = lots.into_iter().filter_map(|l| crate::world::test_util::built(&mut w, l)).collect();
+    let mid = Vec2::new(0.0, 20.0);
+    let set = |w: &mut World, floors: u8| all.iter().for_each(|b| w.buildings[*b].floors = floors);
+    set(&mut w, 8);
+    assert!(w.dense_ground().encloses(mid, 400.0));
+    assert!(!w.dense_ground().encloses(mid, 20_000.0), "a park, not a court");
+    assert!(!w.dense_ground().encloses(Vec2::new(0.0, 200.0), 400.0), "open land behind the street");
+    set(&mut w, 2);
+    assert!(!w.dense_ground().encloses(mid, 400.0), "bungalows keep their lawns");
+}
+
 /// The same offences frighten a crowded street less than an empty one: each
 /// of its people has the less to fear.
 #[test]

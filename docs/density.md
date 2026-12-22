@@ -36,8 +36,8 @@ plot). They go by floor area now, in one place:
   floors it has: a shop, a kitchen or a works while its trade pays, an office while the town has people
   for the desks. The floor a post runs on is saved with the firm (`Building::post_m2`, `Unit::post_m2`).
 - **Balance**: a day's new posts are at most a quarter of the hands there are (the jobless over 3%, and
-  the grown-ups the empty homes would bring) and at most 4 times the root of the town's jobs (250 in a
-  town of 4,000 jobs, 550 in a city of 18,700). When over 8% of the town's posts stand open, offices give
+  the grown-ups the empty homes would bring) and at most 250 (6% of the jobs of a town of 4,000, 1.3% of
+  a city's of 18,700: a big city loaded with sparse offices fills them over weeks). When over 8% of the town's posts stand open, offices give
   up empty desks; nobody is let go for it. Office pay comes from clients out of town, as before, so a
   fuller office brings its people's pay, taxes and lunches into town and costs nobody here anything.
 - **Room before building**: the desks the offices could still put in (`Economy::posts_room`) meet a
@@ -142,8 +142,8 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
   people, before the land pressure is measured, beside a mansion, under a deck, on a gravel road or in
   a historic district).
 - **When**: `World::homes_wanted`: ten days of today's growth, or the people the open jobs and empty
-  desks would bring (at most a quarter of the homes there are), and 8% spare, less the homes free and
-  going up. Offices (`offices_wanted`) only when the desks the town's offices could still put in are under
+  desks would bring (at most a quarter of the homes there are, and 1,500), and 8% spare, less the homes
+  going up and those free (of the dear flats only a twelfth: `Economy::homes_open`). Offices (`offices_wanted`) only when the desks the town's offices could still put in are under
   a quarter of its jobs.
 - **What**: flats over shops, on land zoned for homes and on shop land too while offices are not wanted
   (so a business district has people living in it); offices over shops when they are. Ground the player
@@ -167,7 +167,7 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
   300 m from any food shop, the block of flats with the most of them round it lets a shopfront to a grocer,
   four a day at most.
 - Leftover ground inside a dense block (`World::court_parcels`, `DenseGround::encloses`: five buildings
-  or more on three sides or more, 4.5 floors on average) is drawn paved: a service court, or on a big
+  or more on three sides or more, 4 floors on average) is drawn paved: a service court, or on a big
   one a pocket park with a ball court, planters and benches (`vacant::generate_court`). Empty lots there
   the same, and the ground round the buildings is paved to the lot lines (`LotFill::Court`).
 
