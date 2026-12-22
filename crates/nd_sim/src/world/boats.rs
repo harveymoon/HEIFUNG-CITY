@@ -732,7 +732,7 @@ impl World {
                 let (_, i) = near[(h >> 21) as usize % near.len()];
                 let spot = &self.boats.spots[i];
                 // [sc-cross] Not under a bridge too low for it.
-                land.water_route(from, Some(spot.at)).filter(|r| r.len() >= 2 && crate::geom::path_length(r) <= hi * 1.4 && self.low_bridge_on(r, kind.air_draft()).is_none()).map(|r| (r, spot))
+                land.water_route(from, Some(spot.at)).filter(|r| r.len() >= 2 && crate::geom::path_length(r) <= hi * 1.4 && self.low_bridge_on(r, kind.hull()).is_none()).map(|r| (r, spot))
             };
             match found {
                 Some((route, spot)) => {
@@ -779,7 +779,7 @@ impl World {
         // [sc-cross] A boat stays where its air draft clears the bridges: a
         // sailing yacht's 11 m mast does not go under a 5.6 m road bridge
         // (`BRIDGE_CLEARANCE` less the deck). It sailed through the deck.
-        if self.low_bridge_on(&path, kind.air_draft()).is_some() {
+        if self.low_bridge_on(&path, kind.hull()).is_some() {
             return None;
         }
         // Time: out and back at cruising speed (dead slow near the berth),

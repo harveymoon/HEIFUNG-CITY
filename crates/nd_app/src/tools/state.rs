@@ -203,7 +203,8 @@ pub struct ToolState {
     /// awkward height), refreshed with its preview.
     pub grade_warnings: Vec<String>,
     /// [r42-bridges] The bridge picked for the road being drawn. The game
-    /// never picks: it is asked for again for every road over water.
+    /// never picks: the first point of the next road lets it go, whether
+    /// this one was laid or given up (`push_resolved`).
     pub bridge: Option<nd_sim::bridges::BridgeKind>,
     /// What the road drawn costs and which bridges fit it (the hologram's
     /// last look at it).
@@ -562,6 +563,10 @@ impl ToolState {
 
     fn push_resolved(&mut self, click: PointClick, p: SVec2, level: f32) {
         self.sync_clicks();
+        // [r42-bridges] Another road: its bridge is asked for again.
+        if self.points.is_empty() {
+            self.bridge = None;
+        }
         self.points.push(p);
         self.point_levels.push(level);
         self.point_clicks.push(click);

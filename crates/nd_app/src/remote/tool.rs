@@ -90,11 +90,6 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if let Some(h) = field(cmd, "hard_corners").and_then(|v| v.as_bool()) {
         t.hard_corners = h;
     }
-    // [r42-bridges] The bridge picked for the road being drawn ("none" lets it go).
-    if let Some(b) = opt_str(cmd, "bridge")? {
-        t.bridge = if b.eq_ignore_ascii_case("none") { None } else { Some(nd_sim::bridges::BridgeKind::parse(b).ok_or_else(|| format!("unknown bridge {b:?}; none or one of {}", nd_sim::bridges::BridgeKind::ALL.map(|k| k.key()).join(", ")))?) };
-        t.tool = Tool::Road;
-    }
     if let Some(e) = opt_f32(cmd, "elevation")? {
         t.elevation = e.clamp(crate::tools::ELEVATION_MIN, crate::tools::ELEVATION_MAX);
     }
@@ -117,6 +112,13 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             let l = l.unwrap_or(t.elevation);
             t.click_road_point(&ctx.sim, p, l);
         }
+    }
+    // [r42-bridges] The bridge picked for the road being drawn ("none" lets it go).
+    if let Some(b) = opt_str(cmd, "bridge")? {
+        if t.tool != Tool::Road || t.points.is_empty() {
+            return Err("bridge: no road is being drawn (send its points as draw)".into());
+        }
+        t.bridge = if b.eq_ignore_ascii_case("none") { None } else { Some(nd_sim::bridges::BridgeKind::parse(b).ok_or_else(|| format!("unknown bridge {b:?}; none or one of {}", nd_sim::bridges::BridgeKind::ALL.map(|k| k.key()).join(", ")))?) };
     }
     if let Some(c) = opt_vec2(cmd, "cursor")? {
         t.cursor_pin = Some(c);

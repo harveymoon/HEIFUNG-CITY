@@ -24,20 +24,57 @@ impl World {
         self.bridges.chosen.get(&way.0).copied()
     }
 
-    /// Pick the bridge way `way` crosses the water on. A bridge that stands
+    /// Pick the bridge way `way` of the project crosses the water on where
+    /// none stands yet (`ProjectCheck::crossings`). A bridge that stands
     /// keeps its kind: that stretch is bulldozed and drawn again to change it.
     pub fn set_way_bridge(&mut self, way: GestureId, kind: BridgeKind) -> Result<(), String> {
         if !matches!(self.gesture(way), Some(Gesture::Road { .. })) {
             return Err(format!("{} is no road, railway or path", way.0));
         }
-        if let Some(b) = self.bridges.spans.iter().filter(|b| b.way == Some(way.0)).max_by(|a, b| a.len().total_cmp(&b.len())) {
-            if b.kind != kind {
-                return Err(format!("{} stands there already: bulldoze it and draw the way again for another kind", b.kind.noun()));
-            }
+        if !self.project.as_ref().is_some_and(|p| p.steps.iter().any(|s| s.contains_key(&way))) {
+            return Err(match self.bridges.spans.iter().find(|b| b.way == Some(way.0)) {
+                Some(b) => format!("{} stands there already: bulldoze it and draw the way again for another kind", b.kind.noun()),
+                None => format!("{} is built and crosses no water", way.0),
+            });
         }
         self.bridges.chosen.insert(way.0, kind);
         self.plan_changed();
         Ok(())
+    }
+
+    /// `project` is built or thrown away: the bridges picked for its ways go
+    /// with it, and the next water one of them crosses is asked for again.
+    pub(in crate::world) fn let_picks_go(&mut self, project: &Project) {
+        for way in project.steps.iter().chain(&project.redo).flat_map(|s| s.keys()) {
+            self.bridges.chosen.remove(&way.0);
+        }
+    }
+
+    /// The kind of bridge that stands where `b` crosses the water, if one
+    /// does: all of its water is crossed already by a way like it. What
+    /// stands keeps its kind and is not asked for, by whatever number the
+    /// way goes now (a road with a piece taken out goes on as another).
+    pub(in crate::world) fn standing_kind(&self, b: &BridgeSpan) -> Option<BridgeKind> {
+        let n = (b.len() / COST_STEP).ceil().max(4.0) as usize;
+        let mut wet: Vec<Vec2> = (0..n).map(|k| b.point((k as f32 + 0.5) / n as f32 * b.len()).0).filter(|p| self.landscape.is_water(*p)).collect();
+        if wet.is_empty() {
+            wet.push(b.crossing.middle);
+        }
+        let over = |p: Vec2| self.bridges.standing.iter().find(|s| s.way == b.crossing.way && crate::geom::distance_to_polyline(p, &s.line) < SAME_WAY);
+        let kind = over(wet[wet.len() / 2])?.kind;
+        wet.iter().all(|p| over(*p).is_some()).then_some(kind)
+    }
+
+    /// What `b` stands as, or is to: as it does already, else as it was
+    /// picked for its way, else girders.
+    pub(in crate::world) fn kind_of_span(&self, b: &BridgeSpan) -> BridgeKind {
+        self.standing_kind(b).or_else(|| b.way.and_then(|w| self.way_bridge(GestureId(w)))).unwrap_or_default()
+    }
+
+    /// Where `spans` cross water that has no bridge yet: what a bridge is
+    /// picked for.
+    pub(in crate::world) fn to_bridge(&self, spans: &[&BridgeSpan]) -> Vec<Crossing> {
+        spans.iter().filter(|s| self.standing_kind(s).is_none()).map(|s| s.crossing).collect()
     }
 
     /// Add a road laid out by `plan_road` to the project, with its bridge.
@@ -49,16 +86,8 @@ impl World {
         id
     }
 
-    /// Where way `way` of the plan crosses water once it is laid.
-    pub fn way_crossings(&self, way: GestureId) -> Vec<Crossing> {
-        let Some(g) = self.gesture(way) else { return Vec::new() };
-        let Gesture::Road { lanes_fwd, lanes_bwd, kind, car_only, .. } = &g else { return Vec::new() };
-        let mut laid = self.lay_preview(Some(way), &g.road_polyline(), &g.road_levels(), WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, *car_only));
-        self.find_spans(&mut laid, way, self.way_bridge(way));
-        laid.spans.iter().map(|s| s.crossing).collect()
-    }
-
-    /// Find the bridges of a way just laid for a preview (`LaidPreview::spans`).
+    /// Find the bridges of a way just laid for a preview
+    /// (`LaidPreview::spans`), the new ones as `kind`.
     pub fn find_spans(&self, laid: &mut LaidPreview, way: GestureId, kind: Option<BridgeKind>) {
         laid.spans.clear();
         if self.landscape.is_flat() {
@@ -68,10 +97,10 @@ impl World {
         for &p in &pieces {
             Self::mark_bridge(&self.landscape, &mut laid.roads, p);
         }
-        let chosen: BTreeMap<u64, BridgeKind> = kind.map(|k| (way.0, k)).into_iter().collect();
         let roads = &laid.roads;
+        let kind = |b: &BridgeSpan| self.standing_kind(b).or(kind).unwrap_or_default();
         if pieces.iter().any(|&p| roads.try_segment(p).is_some_and(|s| s.alive && s.bridge && !s.viaduct)) {
-            laid.spans = bridges::spans_of(&self.landscape, roads, &chosen, |w| w == Some(way.0), |n| self.planned_deck(roads, n), &roads.grade_crossings_near(&pieces));
+            laid.spans = bridges::spans_of(&self.landscape, roads, kind, |w| w == Some(way.0), |n| self.planned_deck(roads, n), &roads.grade_crossings_near(&pieces));
         }
     }
 
@@ -158,14 +187,12 @@ impl World {
     }
 
     /// Why the bridges of a planned way cannot be built: none is picked, or
-    /// the one picked cannot carry it. `spans`: the way's, as laid.
-    pub(in crate::world) fn bridge_refusal(&self, spans: &[&BridgeSpan], picked: Option<BridgeKind>) -> Option<(String, Vec2)> {
-        let longest = spans.iter().max_by(|a, b| a.len().total_cmp(&b.len()))?;
-        let c = &longest.crossing;
+    /// the one picked cannot carry it. `crossings`: the way's (`to_bridge`).
+    pub(in crate::world) fn bridge_refusal(crossings: &[Crossing], picked: Option<BridgeKind>) -> Option<(String, Vec2)> {
+        let c = crossings.iter().max_by(|a, b| a.len.total_cmp(&b.len))?;
         let place = format!("{:.0} m of water at ({:.0}, {:.0})", c.len, c.middle.x, c.middle.y);
         let Some(kind) = picked else {
-            let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
-            let offers: Vec<String> = bridges::offers_over(&crossings).iter().filter(|o| o.unfit.is_none()).map(|o| format!("{} {}", o.kind.label(), crate::fmt::dollars(o.price.into()))).collect();
+            let offers: Vec<String> = bridges::offers_over(crossings).iter().filter(|o| o.unfit.is_none()).map(|o| format!("{} {}", o.kind.label(), crate::fmt::dollars(o.price.into()))).collect();
             return Some((format!("it crosses {place}: pick its bridge first ({}), or go under in a tunnel", offers.join("; ")), c.middle));
         };
         let why = c.layout(kind).err()?;
@@ -205,7 +232,7 @@ impl World {
         let pieces: Vec<SegmentId> = laid.ways.iter().flat_map(|w| w.pieces.iter().copied()).collect();
         // The city's own nodes keep their numbers and their heights.
         let z = |n: NodeId| self.road_z.get(n.0 as usize).copied().unwrap_or_else(|| self.planned_deck(roads, n));
-        let spans = bridges::spans_of(&self.landscape, roads, &self.bridges.chosen, |w| high.contains(&w), z, &roads.grade_crossings_near(&pieces));
+        let spans = bridges::spans_of(&self.landscape, roads, |b| self.kind_of_span(b), |w| high.contains(&w), z, &roads.grade_crossings_near(&pieces));
         self.spoiled_bridge(&spans, |w| w == Some(new.0))
     }
 
@@ -217,7 +244,7 @@ impl World {
         let deck = |b: &BridgeSpan| b.top() - WATER_LEVEL;
         let level = spans.iter().filter(|now| {
             let alone = Crossing { joined: None, on_deck: false, ..now.crossing };
-            now.crossing.meets() && alone.fitted(now.kind).1.crest > DECK_MOVES && !self.bridges.spans.iter().any(|b| b.way == now.way && b.kind == now.kind && b.crossing.meets())
+            now.crossing.meets() && alone.fitted(now.kind).1.crest > DECK_MOVES && !self.bridges.spans.iter().any(|b| b.kind == now.kind && b.crossing.meets() && runs_through(b, now.crossing.middle))
         });
         let rises = self.bridges.spans.iter().filter_map(|b| as_left(b, spans).filter(|now| comes_down(now, b)).map(|now| (b, now)));
         level
@@ -303,11 +330,11 @@ impl World {
 
     // ── what passes under ───────────────────────────────────────────────────
 
-    /// [sc-cross] The first road bridge over the water that a vessel
-    /// standing `air_draft` meters over the waterline cannot pass under on
-    /// `path`: the bridge's segment and the room under its deck there. None
-    /// when it clears them all (or there are none).
-    pub fn low_bridge_on(&self, path: &[Vec2], air_draft: f32) -> Option<(SegmentId, f32)> {
+    /// [sc-cross] The first road bridge over the water that `hull` cannot
+    /// pass under on `path`: the bridge's segment and the room under its
+    /// deck there, over the whole width of the hull. None when it clears
+    /// them all (or there are none).
+    pub fn low_bridge_on(&self, path: &[Vec2], hull: HullNeeds) -> Option<(SegmentId, f32)> {
         if path.len() < 2 {
             return None;
         }
@@ -326,8 +353,8 @@ impl World {
                     if !self.landscape.is_water(w[0].lerp(w[1], 0.5)) && !self.landscape.is_water(a.lerp(b, t)) {
                         continue;
                     }
-                    let room = self.road_height(id, t) - self.deck_depth(id, a.lerp(b, t)) - WATER_LEVEL;
-                    if room < air_draft {
+                    let room = self.room_under(id, t, hull.beam);
+                    if room < hull.air {
                         return Some((id, room));
                     }
                 }
@@ -336,21 +363,35 @@ impl World {
         None
     }
 
-    /// How deep the deck of the bridge piece `id` is under its road at `p`.
-    fn deck_depth(&self, id: SegmentId, p: Vec2) -> f32 {
-        let span = self.bridges.spans.iter().find(|b| b.pieces.iter().any(|q| q.0 == id));
-        span.map_or(BRIDGE_DECK_DEPTH, |b| b.depth_at(crate::plan::arc_of(&b.line, p)))
+    /// Room over the water under the bridge piece `id`, `t` along it, for a
+    /// hull `beam` meters wide.
+    fn room_under(&self, id: SegmentId, t: f32, beam: f32) -> f32 {
+        let (a, b) = self.roads.segment_points(id);
+        let Some(span) = self.bridges.spans.iter().find(|b| b.pieces.iter().any(|q| q.0 == id)) else {
+            return self.road_height(id, t) - BRIDGE_DECK_DEPTH - WATER_LEVEL;
+        };
+        bridges::across(crate::plan::arc_of(&span.line, a.lerp(b, t)), beam, span.len()).map(|s| self.span_room(span, s)).fold(f32::INFINITY, f32::min)
+    }
+
+    /// Room over the water under a bridge, `s` meters along it.
+    pub(in crate::world) fn span_room(&self, b: &BridgeSpan, s: f32) -> f32 {
+        b.deck(s, &self.roads, &self.road_z, &self.road_inner) - b.depth_at(s) - WATER_LEVEL
     }
 }
 
 /// A deck that ends up this much higher or lower has moved, meters.
 const DECK_MOVES: f32 = 0.5;
 
-/// What works leave of the bridge `b`: of `spans`, the one of the same way
-/// nearest where it stands.
+/// Does `b` run through `p`?
+fn runs_through(b: &BridgeSpan, p: Vec2) -> bool {
+    crate::geom::distance_to_polyline(p, &b.line) < SAME_WAY
+}
+
+/// What works leave of the bridge `b`: of `spans`, the one where it stands
+/// (its way may go by another number since).
 fn as_left<'a>(b: &BridgeSpan, spans: &'a [BridgeSpan]) -> Option<&'a BridgeSpan> {
     let at = b.crossing.middle;
-    spans.iter().filter(|s| s.way == b.way).min_by(|x, y| x.crossing.middle.distance(at).total_cmp(&y.crossing.middle.distance(at)))
+    spans.iter().filter(|s| s.crossing.way == b.crossing.way && runs_through(s, at)).min_by(|x, y| x.crossing.middle.distance(at).total_cmp(&y.crossing.middle.distance(at)))
 }
 
 /// Does the deck of `b` lose its climb, and come down, where it ends up as

@@ -289,7 +289,7 @@ impl World {
         // deck's crest put into the heights (a plain girder deck is level).
         // Only a bridge that meets no other has one, so no other way's
         // height is read at a node a crest lifts.
-        let spans = crate::prof!("gh.bridges", crate::bridges::spans_of(&self.landscape, &self.roads, &self.bridges.chosen, |_| true, |n| z[n.0 as usize], &crossings));
+        let spans = crate::prof!("gh.bridges", crate::bridges::spans_of(&self.landscape, &self.roads, |b| self.kind_of_span(b), |_| true, |n| z[n.0 as usize], &crossings));
         let level = z.clone();
         for b in spans.iter().filter(|b| b.layout.crest > 0.0) {
             for (k, n) in b.nodes.iter().enumerate().skip(1).take(b.nodes.len() - 2) {
@@ -317,6 +317,7 @@ impl World {
                 self.road_inner[sid.0 as usize] = inner;
             }
         }
+        self.bridges.standing = spans.iter().map(|b| crate::bridges::Standing { line: b.line.clone(), way: b.crossing.way, kind: b.kind }).collect();
         self.bridges.spans = spans;
         // [stable-parcels] The player's buildings' ground is levelled last.
         let mut locked: Vec<LotId> = self.lots.iter().filter(|(_, l)| self.is_city_ground(l)).map(|(id, _)| id).collect();

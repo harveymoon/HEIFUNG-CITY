@@ -251,6 +251,7 @@ impl World {
             _ => crate::prof!("impl.mend_junctions", self.mend_junctions()),
         };
         crate::prof!("impl.industry", self.apply_industry_strokes(&project));
+        self.let_picks_go(&project);
         let made = crate::prof!("impl.traps", new_traps(&traps_before, &self.roads.traps()));
         self.plan_warnings.extend(made.iter().map(|t| format!("Warning: {}.", crate::roads::trap_warning(t))));
         Ok(())
@@ -433,7 +434,7 @@ impl World {
             None => {
                 let (mut roads, _) = self.lay_roads(&project.apply_to(&self.master));
                 Self::mark_bridges_on(&self.landscape, &mut roads);
-                let spans = crate::bridges::spans_of(&self.landscape, &roads, &self.bridges.chosen, |_| true, |n| self.planned_deck(&roads, n), &roads.grade_crossings());
+                let spans = crate::bridges::spans_of(&self.landscape, &roads, |b| self.kind_of_span(b), |_| true, |n| self.planned_deck(&roads, n), &roads.grade_crossings());
                 laid = (roads, spans);
                 (&laid.0, &laid.1)
             }
@@ -441,20 +442,11 @@ impl World {
         let planned: std::collections::BTreeSet<u64> = pv.planned_roads.iter().map(|r| r.0 .0).chain(pv.planned_rings.iter().map(|r| r.0 .0)).collect();
         let ours = |w: Option<u64>| w.is_some_and(|w| planned.contains(&w));
         let of = |way: u64| spans.iter().filter(move |s| s.way == Some(way)).collect::<Vec<_>>();
+        out.crossings = pv.planned_roads.iter().map(|(gid, ..)| (*gid, self.to_bridge(&of(gid.0)))).filter(|c| !c.1.is_empty()).collect();
         out.water_refusal = self
             .tunnel_refusal(roads, ours)
             .or_else(|| self.water_end_refusal(roads, (0..roads.nodes.len()).map(|k| NodeId(k as u32))))
-            .or_else(|| {
-                pv.planned_roads.iter().find_map(|(gid, ..)| {
-                    let picked = self.way_bridge(*gid);
-                    // A bridge from before the choice is changed as the plain
-                    // one it is.
-                    if picked.is_none() && self.bridges.spans.iter().any(|b| b.way == Some(gid.0)) {
-                        return None;
-                    }
-                    self.bridge_refusal(&of(gid.0), picked)
-                })
-            })
+            .or_else(|| out.crossings.iter().find_map(|(gid, c)| Self::bridge_refusal(c, self.way_bridge(*gid))))
             .or_else(|| self.spoiled_bridge(spans, |w| ours(w) || w.is_some_and(|w| pv.removed_roads.iter().any(|r| r.0 .0 == w))))
             .map(|(why, at)| (format!("Not implemented: {why}."), at));
         out.notes = self.bridge_notes(spans);

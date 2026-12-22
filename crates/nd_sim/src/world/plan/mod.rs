@@ -32,6 +32,10 @@ pub struct ProjectCheck {
     /// that does not fit, a standing bridge spoiled by a way that joins it
     /// over the water or passes over it.
     pub water_refusal: Option<(String, Vec2)>,
+    /// [r42-bridges] The water each of its ways crosses where no bridge
+    /// stands yet: what `water_refusal` asks a bridge for, and what one is
+    /// offered for (`bridges::offers_over`, `World::set_way_bridge`).
+    pub crossings: Vec<(GestureId, Vec<crate::bridges::Crossing>)>,
     /// [r42-bridges] What it does to a bridge's height, in words
     /// (`World::bridge_notes`); nothing is refused for it.
     pub notes: Vec<String>,
@@ -87,6 +91,13 @@ pub struct Blocker {
     /// leaves it no lot (no street left to front). The label of a road the
     /// project takes out reads "taking out <street>".
     pub runs_over: bool,
+}
+
+impl ProjectCheck {
+    /// [r42-bridges] The water way `id` crosses where no bridge stands yet.
+    pub fn crossings_of(&self, id: GestureId) -> &[crate::bridges::Crossing] {
+        self.crossings.iter().find(|c| c.0 == id).map_or(&[], |c| &c.1)
+    }
 }
 
 impl Blocker {

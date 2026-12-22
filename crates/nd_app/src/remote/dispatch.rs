@@ -1744,7 +1744,23 @@ mod dispatch_tests {
         assert!(t.offer.as_ref().is_some_and(|o| o.wants_bridge && !o.bridges.is_empty()));
         t.bridge = Some(nd_sim::bridges::BridgeKind::Girder);
         crate::tools::road::finish_road(&mut sim, &mut t);
-        assert!(t.status.contains("added to project") && t.status.contains("a girder bridge") && t.bridge.is_none(), "asked for again next time: {}", t.status);
+        assert!(t.status.contains("added to project") && t.status.contains("a girder bridge"), "{}", t.status);
+        // The next road over water is asked for its own, whether the last
+        // one was laid or given up with its bridge picked.
+        let lift = n.perp() * 60.0;
+        for give_up in [false, true] {
+            if give_up {
+                t.bridge = Some(nd_sim::bridges::BridgeKind::Truss);
+                t.points.clear();
+                t.tool = crate::tools::Tool::Inspect;
+                t.tool = crate::tools::Tool::Road;
+            }
+            for q in [a + lift, b + lift] {
+                t.click_road_point(&sim, q, 0.0);
+            }
+            crate::tools::road::finish_road(&mut sim, &mut t);
+            assert!(t.bridge.is_none() && t.status.contains("pick its bridge first") && t.points.len() == 2, "given up {give_up}: {}", t.status);
+        }
     }
 
     /// city building and a catalogue style are picked, a note is left on

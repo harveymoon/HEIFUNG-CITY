@@ -218,14 +218,135 @@ fn traffic_rides_every_kind_of_deck_exactly() {
         // No kink where the deck meets the bank, none steeper than a street.
         let mid = span.point(span.len() * 0.5).0;
         let under = [mid - out.perp() * 60.0, mid + out.perp() * 60.0];
-        let ferry = crate::ports::ShipKind::Freighter.air_draft();
+        let freighter = crate::ports::ShipKind::Freighter.hull();
         if kind == BridgeKind::Girder {
-            assert!(span.layout.crest == 0.0 && w.low_bridge_on(&under, ferry).is_some(), "a freighter does not pass under girders");
+            assert!(span.layout.crest == 0.0 && w.low_bridge_on(&under, freighter).is_some(), "a freighter does not pass under girders");
         } else {
             assert!(span.layout.crest > 4.0, "{kind:?} climbs {}", span.layout.crest);
-            assert!(kind == BridgeKind::BoxGirder || w.low_bridge_on(&under, ferry).is_none(), "{kind:?}: a freighter passes: {:?}", w.low_bridge_on(&under, ferry));
+            assert!(kind == BridgeKind::BoxGirder || w.low_bridge_on(&under, freighter).is_none(), "{kind:?}: a freighter passes: {:?}", w.low_bridge_on(&under, freighter));
         }
     }
+}
+
+/// `w` loaded from a save from before the choice: its bridges are not in it.
+fn as_an_old_save(mut w: World) -> World {
+    (w.bridges.chosen, w.bridges.standing) = Default::default();
+    World::from_ron(&w.to_ron().unwrap()).unwrap()
+}
+
+/// The kinds of the bridges ways number `ids` stand on.
+fn kinds(w: &World, ids: &[GestureId]) -> Vec<BridgeKind> {
+    w.bridges.spans.iter().filter(|b| ids.iter().any(|id| b.way == Some(id.0))).map(|b| b.kind).collect()
+}
+
+/// A road of an old save, its bridge never picked, takes every edit that
+/// leaves the bridge where it stands, for nothing on the bridge and without
+/// a word about it: a piece taken out on land before the bridge (what is
+/// left past the gap goes by a new number: it was refused, with nothing to
+/// pick from), after it, more lanes, another use, a point put in and moved
+/// on land, taken out and drawn again. So does one whose bridge was picked,
+/// which keeps its kind.
+#[test]
+fn a_road_with_a_bridge_is_edited_without_picking_it_again() {
+    let mut picked = strait(420.0, 900.0);
+    picked.0.economy.treasury = 1e7;
+    let id = build(&mut picked.0, &{ let mut req = draw(picked.1, picked.2, RoadKind::Street); req.bridge = Some(BridgeKind::Suspension); req });
+    let mut old = valley();
+    let (a, b) = banks(&old);
+    let old_id = old.add_road(&[a, b], 1, 1);
+    let mut old = as_an_old_save(old);
+    old.economy.treasury = 1e7;
+    assert!(old.way_bridge(old_id).is_none());
+    for (w0, id, a, b, kind) in [(old, old_id, a, b, BridgeKind::Girder), (picked.0, id, picked.1, picked.2, BridgeKind::Suspension)] {
+        let len = a.distance(b);
+        let at = |s: f32| a.lerp(b, s / len);
+        let g = w0.gesture(id).unwrap();
+        let edited = |f: &dyn Fn(&mut Vec<Vec2>, &mut u8, &mut Option<bool>)| {
+            let mut g = g.clone();
+            let Gesture::Road { points, lanes_fwd, car_only, .. } = &mut g else { unreachable!() };
+            f(points, lanes_fwd, car_only);
+            g
+        };
+        let side = (b - a).perp().normalize() * 6.0;
+        type Edit<'a> = Box<dyn Fn(&mut World) + 'a>;
+        let edits: Vec<(&str, f32, Edit)> = vec![
+            ("a piece out before the bridge", 0.0, Box::new(|w: &mut World| assert_eq!(w.remove_road_piece(id, 12.0, 32.0), 2))),
+            ("a piece out after the bridge", 0.0, Box::new(|w: &mut World| assert_eq!(w.remove_road_piece(id, len - 32.0, len - 12.0), 2))),
+            ("a point more on land, moved", 40.0, Box::new(|w: &mut World| w.set_gesture(id, edited(&|p, _, _| { p.insert(1, at(16.0) + side); p.insert(2, at(34.0)); }), true))),
+            ("another use", 0.0, Box::new(|w: &mut World| w.set_gesture(id, edited(&|_, _, car_only| *car_only = Some(false)), true))),
+            ("taken out and drawn again", 0.0, Box::new(|w: &mut World| { w.remove_gesture(id); w.add_gesture(g.clone()); })),
+            ("a lane more", f32::INFINITY, Box::new(|w: &mut World| w.set_gesture(id, edited(&|_, f, _| *f += 1), true))),
+        ];
+        for (what, most, edit) in &edits {
+            let mut w = w0.clone();
+            edit(&mut w);
+            let check = w.active_project_check();
+            assert!(check.refusal.is_none(), "{kind:?}, {what}: {:?}", check.refusal);
+            assert!(check.crossings.is_empty() && check.notes.is_empty(), "{kind:?}, {what}: {:?} {:?}", check.crossings, check.notes);
+            assert!(check.cost.total() <= *most && (most.is_infinite() || check.cost.bridges == 0.0), "{kind:?}, {what} costs {:?}", check.cost);
+            // Undone, nothing is left of it.
+            let mut undone = w.clone();
+            undone.undo();
+            assert!(undone.active_project_check().refusal.is_none() && kinds(&undone, &[id]) == [kind]);
+            w.try_implement().unwrap_or_else(|why| panic!("{kind:?}, {what}: {why}"));
+            assert!((w0.economy.treasury - w.economy.treasury - check.cost.total()).abs() < 2.0, "{kind:?}, {what}");
+            // The same bridge stands, whichever way it carries now.
+            let all: Vec<GestureId> = w.master.gestures.keys().copied().collect();
+            assert_eq!(kinds(&w, &all), kinds(&w0, &all), "{kind:?}, {what}");
+            let stood = w0.bridges.spans.iter().find(|b| b.way == Some(id.0)).unwrap();
+            assert_eq!(w.standing_kind(stood), Some(kind), "{kind:?}, {what}");
+            // And in a save.
+            let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+            assert_eq!(kinds(&back, &all), kinds(&w, &all), "{kind:?}, {what}");
+        }
+    }
+}
+
+/// A road with a bridge that is dragged on over more water is asked for the
+/// new bridge, and for that one only: what stands keeps its kind, and only
+/// the new one is paid for. A pick goes with the project it was made for.
+#[test]
+fn new_water_on_an_old_road_wants_a_bridge_of_its_own() {
+    let mut w = valley();
+    let (a, b) = banks(&w);
+    let flow = (b - a).perp().normalize();
+    let id = w.add_road(&[a, b], 1, 1);
+    let mut w = as_an_old_save(w);
+    w.economy.treasury = 1e7;
+    // On along the bank and back over the river.
+    let drag = |w: &mut World, more: &[Vec2]| {
+        let mut g = w.gesture(id).unwrap();
+        let Gesture::Road { points, .. } = &mut g else { unreachable!() };
+        points.extend(more);
+        w.set_gesture(id, g, true);
+    };
+    drag(&mut w, &[b + flow * 220.0, a + flow * 220.0]);
+    let check = w.active_project_check();
+    let new = check.crossings_of(id).to_vec();
+    assert_eq!(new.len(), 1, "one bridge to pick: {new:?}");
+    assert!(new[0].middle.distance(a.lerp(b, 0.5)) > 100.0, "not the one that stands");
+    assert!(check.water_refusal.as_ref().is_some_and(|(why, at)| why.contains("pick its bridge first") && *at == new[0].middle), "{:?}", check.water_refusal);
+    let price = |k: BridgeKind| crate::bridges::offers_over(&new).into_iter().find(|o| o.kind == k).unwrap().price;
+    // Thrown away, the pick goes too.
+    let mut gone = w.clone();
+    gone.set_way_bridge(id, BridgeKind::Truss).unwrap();
+    gone.discard_project();
+    assert!(gone.way_bridge(id).is_none() && kinds(&gone, &[id]) == [BridgeKind::Girder]);
+    // Picked: built and paid for as offered, beside the girders.
+    w.set_way_bridge(id, BridgeKind::Truss).unwrap();
+    let check = w.active_project_check();
+    assert!(check.refusal.is_none(), "{:?}", check.refusal);
+    assert!((check.cost.bridges - price(BridgeKind::Truss)).abs() < 1.0, "{} of {}", check.cost.bridges, price(BridgeKind::Truss));
+    w.try_implement().expect("built");
+    let mut w = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    let mut both = kinds(&w, &[id]);
+    both.sort();
+    assert_eq!(both, [BridgeKind::Girder, BridgeKind::Truss]);
+    // The next water is asked for again.
+    assert!(w.way_bridge(id).is_none());
+    drag(&mut w, &[a + flow * 440.0, b + flow * 440.0]);
+    assert_eq!(w.active_project_check().crossings_of(id).len(), 1);
+    assert!(w.active_project_check().water_refusal.is_some());
 }
 
 /// The kinds picked are saved, and the bridges stand the same after a load.
@@ -237,14 +358,12 @@ fn bridges_load_as_they_were() {
     let mut req = draw(a, b, RoadKind::Street);
     req.bridge = Some(BridgeKind::Suspension);
     let id = build(&mut w, &req);
-    let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert_eq!(back.way_bridge(id), Some(BridgeKind::Suspension));
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert!(back.bridges.spans.iter().any(|b| b.way == Some(id.0) && b.kind == BridgeKind::Suspension));
     assert_eq!(back.road_z, w.road_z);
     assert_eq!(back.road_inner, w.road_inner);
     assert_eq!(back.economy.treasury, w.economy.treasury);
-    // As an old save has it.
-    back.bridges.chosen.clear();
-    let old = World::from_ron(&back.to_ron().unwrap()).unwrap();
+    let old = as_an_old_save(back);
     assert!(old.bridges.spans.iter().all(|b| b.kind == BridgeKind::Girder) && !old.bridges.spans.is_empty());
     assert_eq!(old.economy.treasury, w.economy.treasury, "nothing is charged for it");
 }
@@ -275,13 +394,13 @@ fn ships_go_around_the_towers_and_under_the_high_part() {
     assert!(fairways.at_pier(span.point(tower).0, 0.0), "the tower stands in the fairway");
     let kept = fairways.keep(&across(tower), ship.hull());
     assert!(walk(&kept).iter().all(|p| !fairways.at_pier(*p, ship.hull().beam * 0.5)), "the freighter keeps off the tower: {kept:?}");
-    assert!(w.low_bridge_on(&kept, ship.air_draft()).is_none(), "and passes under the deck: {:?}", w.low_bridge_on(&kept, ship.air_draft()));
+    assert!(w.low_bridge_on(&kept, ship.hull()).is_none(), "and passes under the deck: {:?}", w.low_bridge_on(&kept, ship.hull()));
     // Close by the bank, where the deck comes down to it.
     let ferry = ShipKind::Ferry;
-    let low = (1..40).map(|k| span.len() * k as f32 / 40.0).find(|s| w.landscape.is_water(span.point(*s).0) && w.low_bridge_on(&across(*s), ferry.air_draft()).is_some());
+    let low = (1..40).map(|k| span.len() * k as f32 / 40.0).find(|s| w.landscape.is_water(span.point(*s).0) && w.low_bridge_on(&across(*s), ferry.hull()).is_some());
     let low = low.expect("the deck is low by the bank");
     let kept = fairways.keep(&across(low), ferry.hull());
-    assert!(w.low_bridge_on(&kept, ferry.air_draft()).is_none(), "the ferry goes where its mast has room: {kept:?}");
+    assert!(w.low_bridge_on(&kept, ferry.hull()).is_none(), "the ferry goes where its mast has room: {kept:?}");
 }
 
 /// How steep the road is at its worst within `reach` of `at` along each of
@@ -445,35 +564,38 @@ fn a_standing_bridge_keeps_its_height() {
 #[test]
 fn ships_on_their_own_side_still_clear_the_deck() {
     use crate::ports::ShipKind;
-    let (mut w, a, b) = strait(420.0, 900.0);
-    w.economy.treasury = 1e7;
-    let mut req = draw(a, b, RoadKind::Street);
-    req.bridge = Some(BridgeKind::Suspension);
-    let id = build(&mut w, &req);
-    let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
-    let along = (b - a).normalize();
-    let tallest = super::fairway::HullNeeds { air: span.crossing.room(&span.layout) - 0.3, ..ShipKind::Freighter.hull() };
     let mut seen = 0;
-    for hull in [ShipKind::Ferry.hull(), ShipKind::Freighter.hull(), tallest] {
-        for k in 2..39 {
-            for turn in [-0.6f32, 0.0, 0.6] {
-                let p = span.point(span.len() * k as f32 / 40.0).0;
-                let out = Vec2::from_angle(turn).rotate(along.perp());
-                let straight = [p - out * 230.0, p + out * 190.0];
-                if !(0..=40).all(|i| w.landscape.is_water(straight[0].lerp(straight[1], i as f32 / 40.0))) {
-                    continue;
-                }
-                seen += 1;
-                let route = w.fairways().keep(&straight, hull);
-                let back: Vec<Vec2> = route.iter().rev().copied().collect();
-                for way in [&route, &back] {
-                    let way = w.keep_to_starboard(way, 22.0, hull);
-                    assert!(w.low_bridge_on(&way, hull.air).is_none(), "{hull:?} at {k}/40, {turn}: {:?} on {way:?}", w.low_bridge_on(&way, hull.air));
+    // (Under a deck arch the ribs come down either side of the hull.)
+    for kind in [BridgeKind::Suspension, BridgeKind::DeckArch] {
+        let (mut w, a, b) = strait(420.0, 900.0);
+        w.economy.treasury = 1e7;
+        let mut req = draw(a, b, RoadKind::Street);
+        req.bridge = Some(kind);
+        let id = build(&mut w, &req);
+        let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
+        let along = (b - a).normalize();
+        let tallest = (kind == BridgeKind::Suspension).then(|| HullNeeds { air: span.room(ShipKind::Freighter.hull().beam) - 0.3, ..ShipKind::Freighter.hull() });
+        for hull in [ShipKind::Ferry.hull(), ShipKind::Freighter.hull()].into_iter().chain(tallest) {
+            for k in 2..39 {
+                for turn in [-0.6f32, 0.0, 0.6] {
+                    let p = span.point(span.len() * k as f32 / 40.0).0;
+                    let out = Vec2::from_angle(turn).rotate(along.perp());
+                    let straight = [p - out * 230.0, p + out * 190.0];
+                    if !(0..=40).all(|i| w.landscape.is_water(straight[0].lerp(straight[1], i as f32 / 40.0))) {
+                        continue;
+                    }
+                    seen += 1;
+                    let route = w.fairways().keep(&straight, hull);
+                    let back: Vec<Vec2> = route.iter().rev().copied().collect();
+                    for way in [&route, &back] {
+                        let way = w.keep_to_starboard(way, 22.0, hull);
+                        assert!(w.low_bridge_on(&way, hull).is_none(), "{kind:?}, {hull:?} at {k}/40, {turn}: {:?} on {way:?}", w.low_bridge_on(&way, hull));
+                    }
                 }
             }
         }
     }
-    assert!(seen > 100, "{seen} routes looked at");
+    assert!(seen > 200, "{seen} routes looked at");
 }
 
 /// Under a long bridge the tallest ship clears the deck only hundreds of
@@ -508,9 +630,9 @@ fn a_tall_ship_goes_all_the_way_to_the_high_part() {
     let hull = ShipKind::CarFerry.hull();
     let p = from + d * 110.0;
     let straight = [p - d.perp() * 250.0, p + d.perp() * 250.0];
-    assert!(w.low_bridge_on(&straight, hull.air).is_some(), "too low by the end");
+    assert!(w.low_bridge_on(&straight, hull).is_some(), "too low by the end");
     let way = w.keep_to_starboard(&w.fairways().keep(&straight, hull), 22.0, hull);
-    assert!(w.low_bridge_on(&way, hull.air).is_none(), "{way:?}");
+    assert!(w.low_bridge_on(&way, hull).is_none(), "{way:?}");
     let out = way.iter().map(|p| (*p - from).dot(d)).fold(0.0, f32::max);
     assert!((300.0..800.0).contains(&out), "it goes {out:.0} m out");
 }

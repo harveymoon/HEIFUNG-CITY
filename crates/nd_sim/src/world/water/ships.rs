@@ -269,9 +269,8 @@ impl World {
                     // for the freighter's 10.3 m air draft when there is
                     // one (another edge of the map); else the nearest, as
                     // before (its low bridges are listed in `docs/scale/cross.md`).
-                    let air = ShipKind::Freighter.air_draft();
-                    let out = if self.low_bridge_on(&out, air).is_some() { self.landscape.water_routes_out(port.berth).into_iter().map(|(_, r)| r).find(|r| self.low_bridge_on(r, air).is_none()).unwrap_or(out) } else { out };
                     let hull = ShipKind::Freighter.hull();
+                    let out = if self.low_bridge_on(&out, hull).is_some() { self.landscape.water_routes_out(port.berth).into_iter().map(|(_, r)| r).find(|r| self.low_bridge_on(r, hull).is_none()).unwrap_or(out) } else { out };
                     let out = self.fairways().keep(&out, hull);
                     // In from elsewhere, to the berth, and back out.
                     let inbound: Vec<Vec2> = out.iter().rev().copied().collect();

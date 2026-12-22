@@ -603,7 +603,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 ui.label(egui::RichText::new(text).small().weak());
             }
             // [r42-bridges] A planned road over water: its bridge.
-            if super::bridge_panel::planned(ui.ctx(), &sim.world, id).is_some() {
+            if super::bridge_panel::planned(&sim.world, tools, id).is_some() {
                 let picked = sim.world.way_bridge(id).map_or("not picked yet", |k| k.label());
                 ui.label(egui::RichText::new(format!("    Bridge: {picked} (the panel on the right)")).small().strong());
             }

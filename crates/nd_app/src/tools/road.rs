@@ -186,7 +186,6 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 }
                 fold_steep(&mut laid);
                 let gid = sim.world.add_planned_road(road);
-                tools.bridge = None;
                 // [r34-offroad] A gravel road or dirt track keeps its surface.
                 let surface = tools.surface_flag();
                 if kind == RoadKind::Street && surface.is_track() {
@@ -338,11 +337,17 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
     let (lf, lb) = tools.way_lanes();
     let mut req = nd_sim::DrawRequest::new(pts, levels, tools.kind, lf, lb, tools.car_only_flag());
     req.curved = true;
+    req.bridge = tools.bridge;
     tools.status = match sim.world.plan_road(&req) {
+        // [r42-bridges] Over water: the center stays while the bridge is picked.
+        Err(no) if no.wants_bridge => {
+            tools.offer = Some(super::RoadOffer::of(&Err(no.clone())));
+            tools.status = format!("Not added yet: {}. Pick one in the panel on the right, then click the edge again.", no.why);
+            return;
+        }
         Err(no) => format!("Not added: {}.", no.why),
         Ok(road) => {
             sim.world.add_planned_road(road);
-            tools.bridge = None;
             format!("Circular {} {:.0} m across added to project. Ctrl+Enter implements.", if tools.kind == RoadKind::Path { "path" } else { "road" }, r * 2.0)
         }
     };

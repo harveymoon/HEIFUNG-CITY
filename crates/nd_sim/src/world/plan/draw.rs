@@ -105,7 +105,8 @@ pub struct PlannedRoad {
     pub warnings: Vec<String>,
     /// A path taken over the highway or brought up at its ends.
     pub path: Option<PathLevel>,
-    /// [r42-bridges] Where it crosses water on a bridge, bank to bank.
+    /// [r42-bridges] Where it crosses water on a bridge to be built, bank to
+    /// bank.
     pub crossings: Vec<Crossing>,
     /// Every kind of bridge for those crossings: its price, or why it does
     /// not fit. Empty when it crosses none.
@@ -208,11 +209,11 @@ impl World {
             laid.spans.clear();
         }
         let spans: Vec<&crate::bridges::BridgeSpan> = laid.spans.iter().collect();
-        let crossings: Vec<Crossing> = spans.iter().map(|s| s.crossing).collect();
+        let crossings: Vec<Crossing> = self.to_bridge(&spans);
         let cost = self.road_works_cost(&(built.clone(), built_levels.clone(), spec), &spans, &[]);
         let nodes: Vec<crate::roads::NodeId> = laid.ways.iter().flat_map(|w| w.pieces.iter()).filter_map(|&p| laid.roads.try_segment(p)).flat_map(|s| [s.a, s.b]).collect();
         let water = tunnel.or_else(|| self.water_end_refusal(&laid.roads, nodes.into_iter())).or_else(|| crate::prof!("pr_standing", self.spoils_standing(&laid, new)));
-        let bridge = self.bridge_refusal(&spans, req.bridge);
+        let bridge = Self::bridge_refusal(&crossings, req.bridge);
         warnings.extend(self.tube_warning(&built, &built_levels));
         warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
         let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };

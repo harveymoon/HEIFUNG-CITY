@@ -18,7 +18,7 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, top: f32)
         Tool::Road if !tools.roundabout && !tools.interchange => drawing(ctx, tools, top),
         Tool::Edit => {
             let Some(id) = tools.selected_gesture else { return };
-            let Some(offer) = planned(ctx, &sim.world, id) else { return };
+            let Some(offer) = planned(&sim.world, tools, id) else { return };
             let picked = sim.world.way_bridge(id);
             let mut click = None;
             frame(ctx, top, |ui| {
@@ -80,23 +80,12 @@ fn drawing(ctx: &egui::Context, tools: &mut ToolState, top: f32) {
     });
 }
 
-/// The crossings of a planned road and the bridges it may stand on, worked
-/// out once per plan. None for a road that crosses no water or is built
-/// already.
-pub fn planned(ctx: &egui::Context, w: &World, id: GestureId) -> Option<RoadOffer> {
-    if w.landscape.is_flat() || w.bridges.spans.iter().any(|b| b.way == Some(id.0)) {
-        return None;
-    }
-    let key = egui::Id::new("planned_bridges");
-    let of = (id, w.plan_version);
-    let cached = ctx.data(|d| d.get_temp::<((GestureId, u64), RoadOffer)>(key)).filter(|c| c.0 == of).map(|c| c.1);
-    let offer = cached.unwrap_or_else(|| {
-        let crossings = w.way_crossings(id);
-        let offer = RoadOffer { crossings: crossings.iter().map(|c| c.len).collect(), bridges: nd_sim::bridges::offers_over(&crossings), ..Default::default() };
-        ctx.data_mut(|d| d.insert_temp(key, (of, offer.clone())));
-        offer
-    });
-    (!offer.bridges.is_empty()).then_some(offer)
+/// The water a planned road crosses where no bridge stands yet, and the
+/// bridges it may stand on: what the plan's check asks one for, so there is
+/// always something to pick when it does. None when it asks for none.
+pub fn planned(w: &World, tools: &ToolState, id: GestureId) -> Option<RoadOffer> {
+    let crossings = tools.plan.shown(w)?.crossings_of(id);
+    (!crossings.is_empty()).then(|| RoadOffer { crossings: crossings.iter().map(|c| c.len).collect(), bridges: nd_sim::bridges::offers_over(crossings), ..Default::default() })
 }
 
 fn title(offer: &RoadOffer) -> String {
@@ -145,7 +134,7 @@ mod tests {
     /// The panel's words: how much water, and "from" while none is picked.
     #[test]
     fn the_panel_says_what_is_still_to_be_picked() {
-        let girder = BridgeOffer { kind: BridgeKind::Girder, price: 9000.0, span: 28.0, room: 5.6, unfit: None };
+        let girder = BridgeOffer { kind: BridgeKind::Girder, price: 9000.0, span: 28.0, room: 5.6, tallest: None, unfit: None };
         let offer = RoadOffer { crossings: vec![380.4], bridges: vec![girder], ..Default::default() };
         assert_eq!(title(&offer), "Bridge over 380 m of water");
         assert_eq!(title(&RoadOffer { crossings: vec![100.0, 50.0], ..Default::default() }), "2 bridges over 150 m of water");

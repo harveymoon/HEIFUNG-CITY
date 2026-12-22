@@ -2777,10 +2777,13 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   5%, rail 2%, up to the 17 m that clears every ship and stays under any way that passes over it); a
   bridge that meets another's deck (joined over the water, or ending on it) has no crest, so the two lie
   at one height; the
-  pick is kept per way (`Bridges::chosen`), a
-  way without one (older saves, the game's own works) stands on girders. Heights, the ground's decks,
+  pick is kept per way of a project (`Bridges::chosen`) until it is built; what stands keeps its kind
+  by its place (`Bridges::standing`, `World::standing_kind`), whichever way runs over it after an edit
+  (a road with a piece taken out goes on by a new number) and is not asked for or paid for again; new
+  water on the same way is (`ProjectCheck::crossings`, what the Edit tool's panel offers for); with
+  neither (older saves, the game's own works) it is girders. Heights, the ground's decks,
   the drawing and the ships' clearance (`low_bridge_on`, and `Fairways`, which steers a hull off the
-  piers and towers and to where the deck clears its mast) all read the same `BridgeSpan`. Refused, with
+  piers and towers and to where the deck clears its mast across its whole beam) all read the same `BridgeSpan`. Refused, with
   the place: an end over water, a tunnel piece that would surface in it (5 m down until ashore), a way
   that joins a standing bridge mid-water, or passes low over it, where that would take its frame or bring
   its deck down (`spoiled_bridge`, the one rule for the tool and the project; what moves a deck without
