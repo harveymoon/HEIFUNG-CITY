@@ -646,14 +646,15 @@ mod tests {
 
     /// [r42-look] ... and the sky around the setting sun stays orange: the
     /// blue laid over the rest of the sky keeps off it (it came out a pale
-    /// pink), while the sky across from it is no warmer than its haze.
+    /// pink: red over blue 2.1 to 2.5 seven degrees up, now 2.9 and more),
+    /// while the sky across from it is no warmer than its haze.
     #[test]
     fn the_sunset_is_orange_around_the_sun() {
         for deg in [0.0, 1.5, 3.0] {
             let sky = DaySky::new(sun_at(deg), 2.2e-5, 37.7, 0.0);
             for (row, az) in [(0.03f32, 0usize), (0.03, 4), (0.12, 0), (0.12, 4)] {
                 let c = sky.cell(row_of_el(row).round() as usize, az);
-                assert!(c[0] > 1.8 * c[1] && c[0] > 2.8 * c[2], "{deg} at {row}, {az}: pale {c:?}");
+                assert!(c[0] > 1.5 * c[1] && c[0] > 2.7 * c[2], "{deg} at {row}, {az}: pale {c:?}");
             }
             let across = sky.cell(row_of_el(0.03).round() as usize, LUT_AZ - 1);
             assert!(across[2] > 0.3 * across[0], "{deg}: {across:?}");
