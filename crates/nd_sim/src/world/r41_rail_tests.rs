@@ -153,6 +153,31 @@ fn an_old_saves_single_main_line_is_doubled_in_place_on_load() {
     assert!(!tracks.is_empty() && tracks.iter().all(|&t| t == 2), "double after a relay: {tracks:?}");
 }
 
+/// [r42-bridges] And its bridges with it: their decks carry two tracks (they
+/// stood as wide as for one), so a piece of the line bulldozed on land is
+/// not charged for wider bridges.
+#[test]
+fn the_doubled_main_lines_bridges_are_as_wide_as_it_is() {
+    use crate::landscape::{LandscapeParams, LandscapePreset};
+    let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 3), ..WorldConfig::default() });
+    make_trunk_single(&mut w);
+    let ron = w.to_ron().unwrap();
+    let mut lines: Vec<&str> = ron.lines().collect();
+    let ver = lines.iter().position(|l| l.trim_start().starts_with("version: ")).unwrap();
+    lines[ver] = "    version: 28,";
+    let mut old = World::from_ron(&lines.join("\n")).expect("a round-40 save loads");
+    let b = old.bridges.spans.iter().find(|b| b.crossing.way == RoadKind::Rail).expect("the main line crosses the river").clone();
+    let track = old.roads.segment(b.pieces[0].0);
+    assert!(track.lanes_fwd == 1 && (b.crossing.hw - crate::bridges::deck_half(track)).abs() < 0.01, "{} m either side", b.crossing.hw);
+    let id = GestureId(b.way.unwrap());
+    let len = old.road_length(id).unwrap();
+    let at = crate::plan::arc_of(&old.gesture(id).unwrap().road_polyline(), b.crossing.middle);
+    let from = if at > len * 0.5 { len * 0.3 } else { len * 0.7 };
+    assert_eq!(old.remove_road_piece(id, from, from + 20.0), 2);
+    let check = old.active_project_check();
+    assert!(check.refusal.is_none() && check.cost.total() < 1.0, "{:?} {:?}", check.refusal, check.cost);
+}
+
 /// [r41-rail] Freight trains from the east to a yard on a spur off the
 /// near side of the double line, the spur facing either way: they cross
 /// over from their own (far) track to the switch and back, holding the

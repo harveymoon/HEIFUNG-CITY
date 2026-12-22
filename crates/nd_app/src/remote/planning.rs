@@ -450,7 +450,7 @@ pub(super) fn offers_json(offers: &[nd_sim::bridges::BridgeOffer]) -> Value {
 /// [r42-bridges] A planned or built way's bridges. `crossings`: the water it
 /// crosses where none stands yet.
 fn way_bridges_json(w: &nd_sim::World, id: GestureId, crossings: &[nd_sim::bridges::Crossing]) -> Value {
-    let built: Vec<Value> = w.bridges.spans.iter().filter(|b| b.way == Some(id.0)).map(|b| json!({ "kind": b.kind.key(), "at": v2(b.crossing.middle), "length": round(b.len()), "clearance": round(b.room(nd_sim::ports::ShipKind::CarFerry.hull().beam)) })).collect();
+    let built: Vec<Value> = w.bridges.spans.iter().filter(|b| b.way == Some(id.0)).map(|b| json!({ "kind": b.kind.key(), "at": v2(b.crossing.middle), "length": round(b.len()), "clearance": round(b.room(nd_sim::ports::ShipKind::CarFerry.hull().lane())) })).collect();
     json!({ "gesture": id.0, "picked": w.way_bridge(id).map(|k| k.key()), "crossings": crossings_json(crossings), "bridges": offers_json(&nd_sim::bridges::offers_over(crossings)), "built": built })
 }
 

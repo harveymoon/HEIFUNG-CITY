@@ -160,6 +160,16 @@ fn nothing_ends_over_the_water() {
     assert!(why.contains("cannot end over the water"), "{why}");
 }
 
+/// The road `g` begun farther back on land, at `from` and then `a`.
+fn shallow_gesture(g: &Gesture, a: Vec2, from: Vec2) -> Gesture {
+    let mut g = g.clone();
+    let Gesture::Road { points, elevation, .. } = &mut g else { panic!("no road") };
+    points[0] = a;
+    points.insert(0, from);
+    elevation.insert(0, elevation[0]);
+    g
+}
+
 /// A tunnel that comes up before it is ashore is refused with the place (it
 /// was built as a bridge in open water); one that stays down is built, and
 /// costs more than a girder bridge.
@@ -176,6 +186,21 @@ fn a_tunnel_never_becomes_a_bridge() {
     assert!(no.road.crossings.is_empty() && no.road.offers.is_empty() && no.road.cost.bridges == 0.0, "no bridge is offered for a tunnel");
     let near = no.at.expect("a place");
     assert!(w.landscape.water_distance(near).abs() < 20.0, "at the shore: {near:?}");
+    // One an old save has stays, and the road can still be edited on land;
+    // it is not taken any nearer the water.
+    let mut old = w.clone();
+    let id = old.add_gesture(shallow_gesture(&no.road.gesture, a, at(-30.0)));
+    old.implement();
+    let g = old.gesture(id).unwrap();
+    let edit = |old: &World, f: &dyn Fn(&mut Vec<Vec2>)| {
+        let (mut old, mut g) = (old.clone(), g.clone());
+        let Gesture::Road { points, .. } = &mut g else { unreachable!() };
+        f(points);
+        old.set_gesture(id, g, true);
+        old.active_project_check().water_refusal
+    };
+    assert!(edit(&old, &|p| p[0] += (b - a).perp().normalize() * 3.0).is_none(), "an old tunnel moved on land: {:?}", edit(&old, &|p| p[0] += (b - a).perp().normalize() * 3.0));
+    assert!(edit(&old, &|p| p[2] += (b - a).perp().normalize() * 40.0).is_some_and(|w| w.0.contains("break out of the water")), "moved over the water");
     let out = (b - a).normalize();
     let deep = tunnel(vec![a - out * 1.0, at(len * 0.3), at(len * 0.6), b], vec![-16.0, -20.0, -20.0, -16.0]);
     let road = w.plan_road(&deep).unwrap_or_else(|no| panic!("a deep tunnel: {}", no.why));
@@ -272,7 +297,7 @@ fn a_road_with_a_bridge_is_edited_without_picking_it_again() {
         let edits: Vec<(&str, f32, Edit)> = vec![
             ("a piece out before the bridge", 0.0, Box::new(|w: &mut World| assert_eq!(w.remove_road_piece(id, 12.0, 32.0), 2))),
             ("a piece out after the bridge", 0.0, Box::new(|w: &mut World| assert_eq!(w.remove_road_piece(id, len - 32.0, len - 12.0), 2))),
-            ("a point more on land, moved", 40.0, Box::new(|w: &mut World| w.set_gesture(id, edited(&|p, _, _| { p.insert(1, at(16.0) + side); p.insert(2, at(34.0)); }), true))),
+            ("a point more on land, moved", 100.0, Box::new(|w: &mut World| w.set_gesture(id, edited(&|p, _, _| { p.insert(1, at(16.0) + side); p.insert(2, at(34.0)); }), true))),
             ("another use", 0.0, Box::new(|w: &mut World| w.set_gesture(id, edited(&|_, _, car_only| *car_only = Some(false)), true))),
             ("taken out and drawn again", 0.0, Box::new(|w: &mut World| { w.remove_gesture(id); w.add_gesture(g.clone()); })),
             ("a lane more", f32::INFINITY, Box::new(|w: &mut World| w.set_gesture(id, edited(&|_, f, _| *f += 1), true))),
@@ -294,7 +319,7 @@ fn a_road_with_a_bridge_is_edited_without_picking_it_again() {
             let all: Vec<GestureId> = w.master.gestures.keys().copied().collect();
             assert_eq!(kinds(&w, &all), kinds(&w0, &all), "{kind:?}, {what}");
             let stood = w0.bridges.spans.iter().find(|b| b.way == Some(id.0)).unwrap();
-            assert_eq!(w.standing_kind(stood), Some(kind), "{kind:?}, {what}");
+            assert_eq!(w.bridge_standing(stood).map(|b| b.kind), Some(kind), "{kind:?}, {what}");
             // And in a save.
             let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
             assert_eq!(kinds(&back, &all), kinds(&w, &all), "{kind:?}, {what}");
@@ -308,8 +333,15 @@ fn a_road_with_a_bridge_is_edited_without_picking_it_again() {
 #[test]
 fn new_water_on_an_old_road_wants_a_bridge_of_its_own() {
     let mut w = valley();
-    let (a, b) = banks(&w);
-    let flow = (b - a).perp().normalize();
+    let river = w.landscape.rivers[0].clone();
+    let (mid, down, ..) = river_spot(&w);
+    // Two places either side of the river, `k` meters down it.
+    let banks = |k: f32| {
+        let (i, q, _) = river.nearest(mid + down * k);
+        let across = river.flow(i).perp() * 160.0;
+        [q + across, q - across]
+    };
+    let [a, b] = banks(0.0);
     let id = w.add_road(&[a, b], 1, 1);
     let mut w = as_an_old_save(w);
     w.economy.treasury = 1e7;
@@ -320,7 +352,8 @@ fn new_water_on_an_old_road_wants_a_bridge_of_its_own() {
         points.extend(more);
         w.set_gesture(id, g, true);
     };
-    drag(&mut w, &[b + flow * 220.0, a + flow * 220.0]);
+    let [c, d] = banks(220.0);
+    drag(&mut w, &[d, c]);
     let check = w.active_project_check();
     let new = check.crossings_of(id).to_vec();
     assert_eq!(new.len(), 1, "one bridge to pick: {new:?}");
@@ -344,7 +377,7 @@ fn new_water_on_an_old_road_wants_a_bridge_of_its_own() {
     assert_eq!(both, [BridgeKind::Girder, BridgeKind::Truss]);
     // The next water is asked for again.
     assert!(w.way_bridge(id).is_none());
-    drag(&mut w, &[a + flow * 440.0, b + flow * 440.0]);
+    drag(&mut w, &banks(440.0));
     assert_eq!(w.active_project_check().crossings_of(id).len(), 1);
     assert!(w.active_project_check().water_refusal.is_some());
 }
@@ -574,8 +607,13 @@ fn ships_on_their_own_side_still_clear_the_deck() {
         let id = build(&mut w, &req);
         let span = w.bridges.spans.iter().find(|s| s.way == Some(id.0)).unwrap().clone();
         let along = (b - a).normalize();
-        let tallest = (kind == BridgeKind::Suspension).then(|| HullNeeds { air: span.room(ShipKind::Freighter.hull().beam) - 0.3, ..ShipKind::Freighter.hull() });
-        for hull in [ShipKind::Ferry.hull(), ShipKind::Freighter.hull()].into_iter().chain(tallest) {
+        let mut hulls = vec![ShipKind::Ferry.hull()];
+        if kind == BridgeKind::Suspension {
+            let freighter = ShipKind::Freighter.hull();
+            hulls.extend([freighter, HullNeeds { air: span.room(freighter.lane()) - 0.3, ..freighter }]);
+        }
+        assert!(hulls.iter().all(|h| span.room(h.lane()) >= h.air), "the tool says they pass");
+        for hull in hulls {
             for k in 2..39 {
                 for turn in [-0.6f32, 0.0, 0.6] {
                     let p = span.point(span.len() * k as f32 / 40.0).0;

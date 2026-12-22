@@ -317,7 +317,7 @@ impl World {
                 self.road_inner[sid.0 as usize] = inner;
             }
         }
-        self.bridges.standing = spans.iter().map(|b| crate::bridges::Standing { line: b.line.clone(), way: b.crossing.way, kind: b.kind }).collect();
+        self.bridges.standing = spans.iter().map(|b| crate::bridges::Standing { line: b.line.clone(), way: b.crossing.way, hw: b.crossing.hw, kind: b.kind }).collect();
         self.bridges.spans = spans;
         // [stable-parcels] The player's buildings' ground is levelled last.
         let mut locked: Vec<LotId> = self.lots.iter().filter(|(_, l)| self.is_city_ground(l)).map(|(id, _)| id).collect();

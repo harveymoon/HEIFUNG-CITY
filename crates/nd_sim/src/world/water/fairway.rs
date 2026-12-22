@@ -15,6 +15,14 @@ pub struct HullNeeds {
     pub air: f32,
 }
 
+impl HullNeeds {
+    /// [r42-bridges] The clear water it takes past a pier or under a deck:
+    /// its beam and `CLEAR_OF` either side.
+    pub fn lane(&self) -> f32 {
+        self.beam + 2.0 * CLEAR_OF
+    }
+}
+
 /// The swimming area off a beach: from the waterline out to its buoys
 /// (`SWIM_OUT`, where the beach is drawn with them), along the whole lot.
 pub const SWIM_OUT: f32 = 30.0;
@@ -68,21 +76,21 @@ struct Deck {
 }
 
 impl Deck {
-    /// Is a hull with its middle at `p` under it where it is too low for it,
-    /// anywhere over its beam?
-    fn low(&self, p: Vec2, hull: HullNeeds) -> bool {
+    /// Is something `width` meters wide and `air` tall with its middle at
+    /// `p` under it where it is too low for it?
+    fn low(&self, p: Vec2, width: f32, air: f32) -> bool {
         // (A quick look first.)
         let banks = [self.line[0], self.line[self.line.len() - 1]];
         project_on_segment(p, banks[0], banks[1]).1.distance(p) < self.half + self.bend + 1.0
             && crate::geom::distance_to_polyline(p, &self.line) < self.half
-            && self.room(crate::plan::arc_of(&self.line, p), hull.beam) < hull.air
+            && self.room(crate::plan::arc_of(&self.line, p), width) < air
     }
 
-    /// The least room under it over a hull `beam` meters wide at `s`.
-    fn room(&self, s: f32, beam: f32) -> f32 {
+    /// The least room under it over something `width` meters wide at `s`.
+    fn room(&self, s: f32, width: f32) -> f32 {
         let last = self.rooms.len() - 1;
-        let from = (((s - beam * 0.5) / self.step).floor().max(0.0) as usize).min(last);
-        let to = (((s + beam * 0.5) / self.step).ceil().max(0.0) as usize).min(last);
+        let from = (((s - width * 0.5) / self.step).floor().max(0.0) as usize).min(last);
+        let to = (((s + width * 0.5) / self.step).ceil().max(0.0) as usize).min(last);
         self.rooms[from..=to].iter().copied().fold(f32::INFINITY, f32::min)
     }
 }
@@ -145,9 +153,10 @@ impl Fairways<'_> {
         self.piers.iter().chain(self.decks.iter().flat_map(|d| &d.footings)).any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room)
     }
 
-    /// [r42-bridges] Is `hull` at `p` under a deck too low for it?
-    pub fn low_deck(&self, p: Vec2, hull: HullNeeds) -> bool {
-        self.decks.iter().any(|d| d.low(p, hull))
+    /// [r42-bridges] Is `p` under a deck too low for something `air` meters
+    /// tall and `width` wide?
+    pub fn low_deck(&self, p: Vec2, width: f32, air: f32) -> bool {
+        self.decks.iter().any(|d| d.low(p, width, air))
     }
 
     pub fn too_shallow(&self, p: Vec2, depth: f32) -> bool {
@@ -158,8 +167,8 @@ impl Fairways<'_> {
     /// where piers and shallows are its own business (swimmers and low
     /// decks never).
     pub fn foul(&self, p: Vec2, hull: HullNeeds, ends: &[Vec2]) -> bool {
-        let room = hull.beam * 0.5 + CLEAR_OF;
-        self.swimmers(p, room) || self.low_deck(p, hull) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
+        let room = hull.lane() * 0.5;
+        self.swimmers(p, room) || self.low_deck(p, hull.lane(), hull.air) || (ends.iter().all(|e| e.distance(p) > ENDS) && (self.at_pier(p, room) || self.too_shallow(p, hull.depth)))
     }
 
     /// [r42-bridges] Does the straight leg from `a` to `b` run into a
@@ -167,14 +176,14 @@ impl Fairways<'_> {
     /// one of its piers or towers?
     pub fn hits_bridge(&self, a: Vec2, b: Vec2, hull: HullNeeds) -> bool {
         let n = (a.distance(b) / STEP).ceil().max(1.0) as usize;
-        let room = hull.beam * 0.5 + CLEAR_OF;
-        let hits = |d: &Deck, p: Vec2| d.low(p, hull) || d.footings.iter().any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room);
+        let room = hull.lane() * 0.5;
+        let hits = |d: &Deck, p: Vec2| d.low(p, hull.lane(), hull.air) || d.footings.iter().any(|([a, b], half)| project_on_segment(p, *a, *b).1.distance(p) < half + room);
         self.decks.iter().any(|d| (0..=n).any(|k| hits(d, a.lerp(b, k as f32 / n as f32))))
     }
 
     /// What a meter of the way costs `hull` at `p`: 1 in clear water.
     fn cost(&self, p: Vec2, hull: HullNeeds, ends: &[Vec2]) -> f32 {
-        if self.low_deck(p, hull) {
+        if self.low_deck(p, hull.beam, hull.air) {
             LOW_DECK_COST
         } else if self.foul(p, hull, ends) {
             FOUL_COST
@@ -259,8 +268,8 @@ impl Fairways<'_> {
         // clears the mast.
         let steps: Vec<Vec2> = old.windows(2).flat_map(|w| (0..=(w[0].distance(w[1]) / STEP) as usize).map(|k| w[0] + (w[1] - w[0]).normalize_or_zero() * (k as f32 * STEP))).collect();
         for d in &self.decks {
-            let Some(p) = steps.iter().find(|p| d.low(**p, hull)) else { continue };
-            let along = (0..d.rooms.len()).map(|k| k as f32 * d.step).filter(|s| d.room(*s, hull.beam) >= hull.air);
+            let Some(p) = steps.iter().find(|p| d.low(**p, hull.lane(), hull.air)) else { continue };
+            let along = (0..d.rooms.len()).map(|k| k as f32 * d.step).filter(|s| d.room(*s, hull.lane()) >= hull.air);
             let open = along.map(|s| crate::geom::point_along(&d.line, s).0).min_by(|a, b| a.distance(*p).total_cmp(&b.distance(*p)));
             if let Some(q) = open {
                 (lo, hi) = (lo.min(q - Vec2::splat(LEAD)), hi.max(q + Vec2::splat(LEAD)));

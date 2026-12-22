@@ -234,10 +234,10 @@ impl Layout {
     }
 }
 
-/// The middle and the two sides of a hull `beam` meters wide that passes
-/// under a bridge `len` meters long at `s`.
-pub fn across(s: f32, beam: f32, len: f32) -> impl Iterator<Item = f32> {
-    [-0.5, 0.0, 0.5].into_iter().map(move |k| (s + beam * k).clamp(0.0, len))
+/// The middle and the two sides of what passes, `width` meters wide, under
+/// a bridge `len` meters long at `s`.
+pub fn across(s: f32, width: f32, len: f32) -> impl Iterator<Item = f32> {
+    [-0.5, 0.0, 0.5].into_iter().map(move |k| (s + width * k).clamp(0.0, len))
 }
 
 /// Depth of a deck arch's ribs at mid-span.
@@ -394,8 +394,8 @@ impl Crossing {
                     let (price, span) = (self.price(kind, &l), l.widest(self.len));
                     // The ships are judged under it as they are when it stands.
                     let b = BridgeSpan { way: None, kind, crossing: *self, layout: l, pieces: Vec::new(), nodes: Vec::new(), line: Vec::new(), at: Vec::new() };
-                    let tallest = [ShipKind::CarFerry, ShipKind::Freighter, ShipKind::Ferry].into_iter().find(|s| b.room(s.hull().beam) >= s.air_draft());
-                    BridgeOffer { kind, price, span, room: b.room(ShipKind::CarFerry.hull().beam), tallest, unfit: None }
+                    let tallest = [ShipKind::CarFerry, ShipKind::Freighter, ShipKind::Ferry].into_iter().find(|s| b.room(s.hull().lane()) >= s.air_draft());
+                    BridgeOffer { kind, price, span, room: b.room(ShipKind::CarFerry.hull().lane()), tallest, unfit: None }
                 }
                 Err(why) => BridgeOffer { kind, price: 0.0, span: 0.0, room: 0.0, tallest: None, unfit: Some(why) },
             })
@@ -411,7 +411,7 @@ pub struct BridgeOffer {
     pub price: f32,
     /// The widest clear way between its supports, meters.
     pub span: f32,
-    /// Room over the water for the whole width of the widest ship, meters.
+    /// Room over the water across the lane of the widest ship, meters.
     pub room: f32,
     /// The tallest ship that passes under it.
     pub tallest: Option<ShipKind>,
@@ -558,14 +558,14 @@ impl BridgeSpan {
         Some((top, top - deep * (1.0 + 0.5 * (2.0 * u - 1.0).powi(2))))
     }
 
-    /// Room over the water for a hull `beam` meters wide where there is most
-    /// of it: in the middle of a clear way, over the hull's whole width (an
-    /// arch comes down either side of its crown).
-    pub fn room(&self, beam: f32) -> f32 {
+    /// Room over the water across `width` meters where there is most of it:
+    /// in the middle of a clear way (an arch comes down either side of its
+    /// crown). A ship is given its lane (`HullNeeds::lane`).
+    pub fn room(&self, width: f32) -> f32 {
         let len = self.crossing.len;
         let under = |s: f32| self.profile(s) - self.depth_at(s) - WATER_LEVEL;
-        let over_hull = |mid: f32| across(mid, beam, len).map(under).fold(f32::INFINITY, f32::min);
-        self.layout.clear_ways(len).iter().map(|w| over_hull((w.0 + w.1) * 0.5)).fold(f32::NEG_INFINITY, f32::max)
+        let over = |mid: f32| across(mid, width, len).map(under).fold(f32::INFINITY, f32::min);
+        self.layout.clear_ways(len).iter().map(|w| over((w.0 + w.1) * 0.5)).fold(f32::NEG_INFINITY, f32::max)
     }
 
     /// How far its underside hangs under the road at `s`, meters: the deck,
@@ -596,11 +596,12 @@ impl BridgeSpan {
 }
 
 /// A bridge that stands, as a save keeps it: its line from bank to bank,
-/// what it carries and its kind.
+/// what it carries, half its deck's width and its kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Standing {
     pub line: Vec<Vec2>,
     pub way: RoadKind,
+    pub hw: f32,
     pub kind: BridgeKind,
 }
 
@@ -613,7 +614,7 @@ pub struct Bridges {
     #[serde(default)]
     pub chosen: BTreeMap<u64, BridgeKind>,
     /// What stands, in the order of `spans`: a crossing of the same water
-    /// keeps its kind (`World::standing_kind`).
+    /// keeps its kind (`World::bridge_standing`).
     #[serde(default)]
     pub standing: Vec<Standing>,
     /// Every bridge over water as it stands (`World::rebuild_road_heights`).
@@ -863,10 +864,10 @@ mod tests {
         let offer = |k: BridgeKind| c.offers().into_iter().find(|o| o.kind == k).unwrap();
         assert!(offer(BridgeKind::Suspension).room >= 14.2 && offer(BridgeKind::Suspension).ships() == "every ship passes");
         assert!(offer(BridgeKind::Girder).room < 7.0 && offer(BridgeKind::Girder).ships() == "only small boats pass");
-        // An arch comes down either side of its crown: the crown clears the
-        // car ferry's mast, the ribs beside it do not.
+        // An arch comes down either side of its crown: the crown clears
+        // every mast, the ribs beside it only the ferry's.
         let arch = offer(BridgeKind::DeckArch);
-        assert!(arch.room < 14.2 && arch.ships() == "freighters pass, car ferries do not", "{:.1} m: {}", arch.room, arch.ships());
+        assert!(arch.room < 14.2 && arch.ships() == "ferries pass, freighters do not", "{:.1} m: {}", arch.room, arch.ships());
         // Level where it meets another, and under what passes over it.
         assert_eq!(Crossing { joined: Some(Vec2::ZERO), ..c }.layout(BridgeKind::BoxGirder).unwrap().crest, 0.0);
         assert_eq!(Crossing { on_deck: true, ..c }.layout(BridgeKind::Suspension).unwrap().crest, 0.0);

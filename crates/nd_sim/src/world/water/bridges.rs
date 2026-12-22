@@ -50,31 +50,47 @@ impl World {
         }
     }
 
-    /// The kind of bridge that stands where `b` crosses the water, if one
-    /// does: all of its water is crossed already by a way like it. What
-    /// stands keeps its kind and is not asked for, by whatever number the
+    /// The bridge that stands where `b` crosses the water, if one does: all
+    /// of its water is crossed already by a way like it. What stands keeps
+    /// its kind and is neither asked nor paid for, by whatever number the
     /// way goes now (a road with a piece taken out goes on as another).
-    pub(in crate::world) fn standing_kind(&self, b: &BridgeSpan) -> Option<BridgeKind> {
+    pub(in crate::world) fn bridge_standing(&self, b: &BridgeSpan) -> Option<&bridges::Standing> {
         let n = (b.len() / COST_STEP).ceil().max(4.0) as usize;
         let mut wet: Vec<Vec2> = (0..n).map(|k| b.point((k as f32 + 0.5) / n as f32 * b.len()).0).filter(|p| self.landscape.is_water(*p)).collect();
         if wet.is_empty() {
             wet.push(b.crossing.middle);
         }
-        let over = |p: Vec2| self.bridges.standing.iter().find(|s| s.way == b.crossing.way && crate::geom::distance_to_polyline(p, &s.line) < SAME_WAY);
-        let kind = over(wet[wet.len() / 2])?.kind;
-        wet.iter().all(|p| over(*p).is_some()).then_some(kind)
+        let (lo, hi) = crate::geom::bounds(&wet);
+        let near = |s: &&bridges::Standing| {
+            let (a, z) = crate::geom::bounds(&s.line);
+            s.way == b.crossing.way && a.cmplt(hi + SAME_WAY).all() && z.cmpgt(lo - SAME_WAY).all()
+        };
+        let under = |s: &bridges::Standing, p: &Vec2| crate::geom::distance_to_polyline(*p, &s.line) < SAME_WAY;
+        let stands: Vec<&bridges::Standing> = self.bridges.standing.iter().filter(near).collect();
+        // (Where others join it or cross it, the one under most of it.)
+        let most = stands.iter().max_by_key(|s| wet.iter().filter(|p| under(s, p)).count())?;
+        wet.iter().all(|p| stands.iter().any(|s| under(s, p))).then_some(*most)
+    }
+
+    /// The lanes of ways that stand were changed in place (the main line
+    /// doubled on load): their bridges' decks are as wide as they are now.
+    pub(in crate::world) fn refresh_bridge_widths(&mut self) {
+        for (b, s) in self.bridges.spans.iter_mut().zip(&mut self.bridges.standing) {
+            b.crossing.hw = b.pieces.iter().map(|p| bridges::deck_half(self.roads.segment(p.0))).fold(0.0, f32::max);
+            s.hw = b.crossing.hw;
+        }
     }
 
     /// What `b` stands as, or is to: as it does already, else as it was
     /// picked for its way, else girders.
     pub(in crate::world) fn kind_of_span(&self, b: &BridgeSpan) -> BridgeKind {
-        self.standing_kind(b).or_else(|| b.way.and_then(|w| self.way_bridge(GestureId(w)))).unwrap_or_default()
+        self.bridge_standing(b).map(|s| s.kind).or_else(|| b.way.and_then(|w| self.way_bridge(GestureId(w)))).unwrap_or_default()
     }
 
     /// Where `spans` cross water that has no bridge yet: what a bridge is
     /// picked for.
     pub(in crate::world) fn to_bridge(&self, spans: &[&BridgeSpan]) -> Vec<Crossing> {
-        spans.iter().filter(|s| self.standing_kind(s).is_none()).map(|s| s.crossing).collect()
+        spans.iter().filter(|s| self.bridge_standing(s).is_none()).map(|s| s.crossing).collect()
     }
 
     /// Add a road laid out by `plan_road` to the project, with its bridge.
@@ -98,7 +114,7 @@ impl World {
             Self::mark_bridge(&self.landscape, &mut laid.roads, p);
         }
         let roads = &laid.roads;
-        let kind = |b: &BridgeSpan| self.standing_kind(b).or(kind).unwrap_or_default();
+        let kind = |b: &BridgeSpan| self.bridge_standing(b).map(|s| s.kind).or(kind).unwrap_or_default();
         if pieces.iter().any(|&p| roads.try_segment(p).is_some_and(|s| s.alive && s.bridge && !s.viaduct)) {
             laid.spans = bridges::spans_of(&self.landscape, roads, kind, |w| w == Some(way.0), |n| self.planned_deck(roads, n), &roads.grade_crossings_near(&pieces));
         }
@@ -149,11 +165,20 @@ impl World {
 
     /// Why a tunnel of one of the ways `ours` takes cannot be built: a piece
     /// of it crosses water without being deep enough for a tunnel there (it
-    /// came up as a bridge in the open water).
+    /// came up as a bridge in the open water). One that does so already, in
+    /// an old save, stays.
     pub(in crate::world) fn tunnel_refusal(&self, roads: &RoadNetwork, ours: impl Fn(Option<u64>) -> bool) -> Option<(String, Vec2)> {
-        for (_, s) in roads.alive_segments().filter(|(_, s)| s.bridge && !s.viaduct && ours(s.way)) {
+        let breaks_out = |r: &RoadNetwork, s: &crate::roads::Segment| s.bridge && !s.viaduct && r.node(s.a).level.min(r.node(s.b).level) < -0.5;
+        let reach = Vec2::splat(SAME_WAY);
+        for (id, s) in roads.alive_segments().filter(|(_, s)| breaks_out(roads, s) && ours(s.way)) {
             let (a, b) = (roads.node(s.a), roads.node(s.b));
-            if a.level.min(b.level) >= -0.5 {
+            let (p, q) = roads.segment_points(id);
+            let at = p.lerp(q, 0.5);
+            let stands = |o: SegmentId| {
+                let (p, q) = self.roads.segment_points(o);
+                breaks_out(&self.roads, self.roads.segment(o)) && self.roads.segment(o).kind == s.kind && crate::geom::project_on_segment(at, p, q).1.distance(at) < SAME_WAY
+            };
+            if self.roads.segments_in_box(at - reach, at + reach).any(stands) {
                 continue;
             }
             let up = if a.level >= b.level { a } else { b };
@@ -296,21 +321,11 @@ impl World {
         out
     }
 
-    /// What a way's bridges cost: a stretch where the same bridge stands
-    /// already is paid for.
+    /// What a way's bridges cost: one that stands already, as wide, is paid
+    /// for; any other costs what it was offered for.
     fn spans_cost(&self, spans: &[&BridgeSpan]) -> f32 {
-        spans
-            .iter()
-            .map(|s| {
-                let n = (s.len() / COST_STEP).ceil().max(1.0) as usize;
-                let stands = |p: Vec2| {
-                    self.bridges.spans.iter().any(|b| b.kind == s.kind && b.crossing.hw > s.crossing.hw - 0.1 && b.crossing.way == s.crossing.way && crate::geom::distance_to_polyline(p, &b.line) < SAME_WAY)
-                };
-                let ours: Vec<Vec2> = (0..n).map(|k| s.point((k as f32 + 0.5) / n as f32 * s.len()).0).filter(|p| self.landscape.owns(*p)).collect();
-                let new = ours.iter().filter(|p| !stands(**p)).count();
-                s.crossing.price(s.kind, &s.layout) * new as f32 / ours.len().max(1) as f32
-            })
-            .sum()
+        let new = |s: &&&BridgeSpan| !self.bridge_standing(s).is_some_and(|b| b.kind == s.kind && b.hw > s.crossing.hw - 0.1);
+        spans.iter().filter(new).map(|s| s.crossing.price(s.kind, &s.layout)).sum()
     }
 
     /// What a way laid along `line` costs to build with its bridges
