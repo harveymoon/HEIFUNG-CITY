@@ -113,6 +113,12 @@ pub(super) fn edge_on_road(roads: &RoadNetwork, a: Vec2, b: Vec2, allow_paths: b
     }
 }
 
+/// [r42-density] The edges of `poly` that run along a street's sidewalk:
+/// its front, and on a corner plot the side along the other street.
+pub fn street_edges(poly: &[Vec2], roads: &RoadNetwork) -> Vec<[Vec2; 2]> {
+    (0..poly.len()).map(|i| [poly[i], poly[(i + 1) % poly.len()]]).filter(|[a, b]| edge_on_road(roads, *a, *b, false).is_some()).collect()
+}
+
 /// [r34-offroad] Does `poly` front streets only where they are gravel roads
 /// or dirt tracks (at least one edge on a track, none on a paved street)?
 pub fn fronts_only_tracks(poly: &[Vec2], roads: &RoadNetwork) -> bool {

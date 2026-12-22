@@ -47,7 +47,8 @@ plot). They go by floor area now, in one place:
   are, so a busy office is no harder to buy and rebuild than it was half empty.
 - **Fear of crime** is per head where many live (`World::fear_at`: over 1,500 people within 150 m the
   heat of a hot spot is shared by them). Counted by the spot alone, the fullest blocks frightened their
-  people most just for being full.
+  people most just for being full. Homes, livability, neighborhood petitions and what people think of a
+  bar or a shop all read this one measure.
 - **Older cities** load with exactly the posts they had (migration 30, "posts from floor area") and fill
   up from there.
 
@@ -157,12 +158,15 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
   buildings (14 floors at most) nobody lives in are bought. Occupied blocks stay the land market's, at its
   calibrated rate; when one is sold on such land the tower goes up there.
 - **Who builds**: empty plots at once (`develop`; an empty plot for homes on such land waits while the
-  town would not fill a tower, and its card says so), the densifying developers' few a day (`densify`),
+  town would not fill a tower, ten days at most from the first builder who came for it
+  (`World::waits_for_tower`, `TOWER_WAIT_DAYS`), then takes an ordinary building; its card says until
+  when), the densifying developers' few a day (`densify`),
   the land market's sales (`buy_out_step`). It replaces the step-by-step rebuilds on such land.
-- **In it**: a podium of 3-6 floors (a ninth of its floors) with a row of shops on the street and two big
-  ones over them, let like any units; apartments of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
+- **In it**: a podium of 3-6 floors (a ninth of its floors) with a row of shops on every street it stands
+  on (`zoning::street_edges`: both, on a corner plot) and two big ones over them, let like any units; apartments of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
 - **Drawn** by `nd_procgen` `buildings/podium.rs` (style `PodiumTower`); in the Empire District as the
-  setback tower.
+  setback tower. Its building site goes up in the same shape (`construction::shaped_site`): the podium
+  first, then the slender tower, the crane beside it on the podium.
 
 `inspect.building.land.tower_plan` says what a lot would get, or why nothing.
 

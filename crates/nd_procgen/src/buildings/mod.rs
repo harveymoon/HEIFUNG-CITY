@@ -304,7 +304,14 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
         // finished building (from the same stream, so the same building)
         // cut at the height the work has reached.
         let shell = finished(ctx, style, &mut rng.clone(), extras);
-        construction::shaped_site(&mut g, ctx, rng, progress, shell);
+        construction::shaped_site(&mut g, ctx, rng, progress, shell, &[]);
+        return g;
+    }
+    // [r42-density] A podium tower likewise: the podium, then its slender
+    // towers, not a slab over the whole plot at full height.
+    if style == Style::PodiumTower {
+        let shell = finished(ctx, style, &mut rng.clone(), extras);
+        construction::shaped_site(&mut g, ctx, rng, progress, shell, &podium::shafts(ctx));
         return g;
     }
     construction::construction_site_by(&mut g, ctx, rng, progress, extras.site_builder);

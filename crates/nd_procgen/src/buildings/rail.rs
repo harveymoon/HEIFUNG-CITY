@@ -605,6 +605,7 @@ fn draw_free(seed: u64, wear: f32, pal: &Palette, draw: impl FnOnce(&mut Geometr
         rooftop: 0,
         kept: Vec::new(),
         keep: 0.0,
+        street_edges: Vec::new(),
     };
     let mut g = Geometry::default();
     draw(&mut g, &c);

@@ -218,6 +218,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     // then they are drawn where the house, yard and drive left them.
     let kept = if b.land_use != nd_sim::LandUse::Park && b.demolition.is_none() && world.deck_soffit_over(&lot.polygon).is_none() { kept_wild_spots(world, kit, b.lot, &lot.polygon) } else { Vec::new() };
     let kept_at: Vec<nd_sim::Vec2> = kept.iter().map(|s| s.p).collect();
+    // [r42-density] A podium tower has shops on both streets of a corner.
+    let street_edges = if b.plot.form == Some(nd_sim::estate::Form::PodiumTower) { nd_sim::zoning::street_edges(&lot.polygon, &world.roads) } else { Vec::new() };
     // What decides the style comes from `style_extras`, the same inputs the
     // style book and the inspector's label use (a taxi company's yard is a
     // surface lot whose cabs `render/taxis.rs` stands in the bays); only
@@ -248,6 +250,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         kept_trees: &kept_at,
         keep_trees: if kept.is_empty() { 0.0 } else { world.keep_trees_share(b.lot) },
+        street_edges: &street_edges,
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
     let g = match &b.demolition {

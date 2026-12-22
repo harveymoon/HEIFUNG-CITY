@@ -27,7 +27,7 @@ fn sub(c: &Ctx, salt: u64) -> nd_sim::SimRng {
 /// van in the builder's colors (`builder.0`), and for a firm in town
 /// (`builder.1`) its own lorry with a load on the back.
 pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, builder: Option<([f32; 3], bool)>) {
-    construction_site_of(g, c, rng, progress, None, builder);
+    construction_site_of(g, c, rng, progress, None, &[], builder);
 }
 
 /// [K39] A site whose building goes up in its own shape: `shell` is the
@@ -36,15 +36,33 @@ pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progr
 /// down), lights out, a raw deck with starter bars on the cut while the
 /// work goes on, the crane over it; its lawns, paths and trees go in last.
 /// Not a box that turns into domes on the day it is finished.
-pub fn shaped_site(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, shell: Geometry) {
-    construction_site_of(g, c, rng, progress, Some(shell), None);
+/// [r42-density] `shafts`: the outlines of the towers standing on a podium
+/// that fills the lot (none: an ordinary building). The crane stands on the
+/// podium beside the first and each tower has a deck of its own.
+pub fn shaped_site(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, shell: Geometry, shafts: &[Vec<Vec2>]) {
+    construction_site_of(g, c, rng, progress, Some(shell), shafts, None);
+}
+
+/// [r42-density] The points of a cut by the tower they belong to, when all
+/// of them lie at `shafts`; together otherwise (one mass, or the podium).
+fn by_shaft(points: Vec<Vec2>, shafts: &[Vec<Vec2>]) -> Vec<Vec<Vec2>> {
+    // (With what hangs on a tower's walls.)
+    let around: Vec<Vec<Vec2>> = shafts.iter().map(|s| offset_poly(s, -1.6)).collect();
+    let mut out = vec![Vec::new(); shafts.len()];
+    for p in &points {
+        match around.iter().position(|s| point_in_polygon(*p, s)) {
+            Some(i) => out[i].push(*p),
+            None => return vec![points],
+        }
+    }
+    out
 }
 
 /// Progress past which a shaped site's grounds (lawn, paths, trees) are
 /// laid: the landscaping is the last job.
 const LANDSCAPE_FROM: f32 = 0.93;
 
-fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, shell: Option<Geometry>, builder: Option<([f32; 3], bool)>) {
+fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, shell: Option<Geometry>, shafts: &[Vec<Vec2>], builder: Option<([f32; 3], bool)>) {
     let f = &c.frame;
     let pal = c.palette;
     let progress = progress.clamp(0.0, 1.0);
@@ -86,12 +104,13 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         let share = ((progress - 0.08) / 0.84).clamp(0.0, 1.0);
         if share < 1.0 {
             let cut = built.max(0.0);
-            let points = clip_above(&mut shell, cut);
-            let hull: Vec<Vec2> = convex_hull(&points.iter().map(|p| f.to_local(*p)).collect::<Vec<_>>());
-            let hull = if hull.len() >= 3 && polygon_area(&hull).abs() > 6.0 && inradius(&hull) > 0.8 && poly_inside(c, &hull) { hull } else { Vec::new() };
-            if !hull.is_empty() {
-                // The deck being worked: a raw slab, starter bars round it.
-                broken_top(g, c, &hull, cut, concrete);
+            let points: Vec<Vec2> = clip_above(&mut shell, cut).iter().map(|p| f.to_local(*p)).collect();
+            for points in by_shaft(points, shafts) {
+                let hull = convex_hull(&points);
+                if hull.len() >= 3 && polygon_area(&hull).abs() > 6.0 && inradius(&hull) > 0.8 && poly_inside(c, &hull) {
+                    // The deck being worked: a raw slab, starter bars around it.
+                    broken_top(g, c, &hull, cut, concrete);
+                }
             }
         }
         lights_out(&mut shell);
@@ -99,7 +118,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
             g.parts[k].append(m);
         }
         if height >= 18.0 && progress > 0.06 && progress < 0.98 {
-            mobile = !tower_crane(g, c, &mut sub(c, 3), poly, built, height);
+            mobile = !tower_crane(g, c, &mut sub(c, 3), shafts.first().unwrap_or(poly), built, height);
         }
     } else if poly.len() >= 3 {
         extrude(g, f, Concrete, poly, 0.0, 0.35, mul(pal.concrete(0), 0.7));
@@ -124,7 +143,8 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     }
 
     // Site clutter: everything stays off the footprint and inside the fence.
-    let keep_out = offset_poly(poly, -1.2);
+    // (A podium leaves no yard at all.)
+    let keep_out = if shafts.is_empty() { offset_poly(poly, -1.2) } else { c.lot_poly.clone() };
     let clear = |p: Vec2| c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.4 && !(keep_out.len() >= 3 && point_in_polygon(p, &keep_out));
     let yard_front = front.out * -1.0;
     // [r23-islands] Harvey's flag 2 of 2026-11-30: a site no road reaches
