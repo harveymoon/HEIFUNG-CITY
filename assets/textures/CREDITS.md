@@ -21,6 +21,7 @@ No attribution is required by CC0; it is given here anyway.
 | siding | ambientCG `WoodSiding009` https://ambientcg.com/a/WoodSiding009 | CC0 1.0 | 2.0 | painted wood weatherboard |
 | painted_wood | ambientCG `PaintedWood007C` https://ambientcg.com/a/PaintedWood007C | CC0 1.0 | 1.2 | painted timber trim |
 | planks | Poly Haven `weathered_planks` https://polyhaven.com/a/weathered_planks | CC0 1.0 | 2.0 | rough planks |
+| facade_tile | Poly Haven `rounded_square_tiled_wall` https://polyhaven.com/a/rounded_square_tiled_wall | CC0 1.0 | 2.0 | small glazed facade tiles |
 | panel | Poly Haven `concrete_tile_facade` https://polyhaven.com/a/concrete_tile_facade | CC0 1.0 | 2.09 | cladding panels |
 | glazing | Poly Haven `blue_metal_plate` https://polyhaven.com/a/blue_metal_plate | CC0 1.0 | 2.5 | glazing: smooth, a seam now and then |
 | panel_rusty | Poly Haven `rusty_metal_02` https://polyhaven.com/a/rusty_metal_02 | CC0 1.0 | 1.0 | weathered cladding |

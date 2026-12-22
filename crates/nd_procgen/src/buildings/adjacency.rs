@@ -14,6 +14,7 @@
 //! does not depend on the order buildings are drawn in, and a building keeps
 //! its style when a later neighbour arrives.
 
+use super::coat::{self, Beside, Coat};
 use super::{choose_style, BuildingRules, Extras, Style};
 use glam::Vec2;
 use nd_sim::buildings::BuildingId;
@@ -301,6 +302,10 @@ struct Entry {
     key: Key,
     style: Style,
     neighbours: Vec<Neighbour>,
+    /// [r42-look] Its own coat, picked against the older buildings around it.
+    coat: Option<Coat>,
+    /// And that of the building coming down on its lot, while one is.
+    coming_down: Option<Coat>,
 }
 
 /// The styles of a city's buildings, resolved in build order so each one
@@ -384,6 +389,17 @@ impl StyleBook {
         self.entries.get(&id).map(|e| e.neighbours.as_slice()).unwrap_or(&[])
     }
 
+    /// [r42-look] A building's own coat, picked with its style.
+    pub fn coat(&self, id: BuildingId) -> Option<Coat> {
+        self.entries.get(&id).and_then(|e| e.coat)
+    }
+
+    /// [r42-look] The coat of the older building being pulled down where `id`
+    /// will stand (`Building::demolition` with a seed of its own).
+    pub fn coat_coming_down(&self, id: BuildingId) -> Option<Coat> {
+        self.entries.get(&id).and_then(|e| e.coming_down)
+    }
+
     /// [r10-chunk-hitch] A book of just these buildings' entries: what a
     /// renderer drawing them on another thread needs (`neighbours`).
     pub fn subset(&self, ids: &[BuildingId]) -> StyleBook {
@@ -435,6 +451,10 @@ impl StyleBook {
                 grid.entry(((c.x / cell).floor() as i32, (c.y / cell).floor() as i32)).or_default().push((id, c));
             }
         }
+        // [r42-look] And, once a building has to be painted, a wider one of
+        // the coats, as far as a building of the same style counts.
+        let wide = |c: Vec2| ((c.x / coat::SAME_STYLE_REACH).floor() as i32, (c.y / coat::SAME_STYLE_REACH).floor() as i32);
+        let mut coats: Option<HashMap<(i32, i32), Vec<(BuildingId, Vec2)>>> = None;
         for id in pending {
             let b = &world.buildings[id];
             let Some(lot) = world.lots.get(b.lot) else { continue };
@@ -461,8 +481,47 @@ impl StyleBook {
             near.sort_by(|a, b| a.distance.total_cmp(&b.distance).then((a.style as usize).cmp(&(b.style as usize))));
             let extras = style_extras(world, id, &near);
             let style = choose_style(lot, b.land_use, b.floors, b.tier, b.seed, rules, &extras);
-            self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near });
+            // [r42-look] What it was painted, once and for all; else the coat
+            // least like those of the older buildings around it.
+            let painted = |style, look, land_use, seed| world.paintwork.of(seed).and_then(|p| coat::painted(style, look, land_use, seed, p));
+            let coat = if b.service.is_some() || b.plant.is_some() {
+                None
+            } else if let Some(c) = painted(style, b.look, b.land_use, b.seed) {
+                Some(c)
+            } else {
+                let coats = coats.get_or_insert_with(|| {
+                    let mut wider: HashMap<(i32, i32), Vec<(BuildingId, Vec2)>> = HashMap::new();
+                    for (id, c) in grid.values().flatten() {
+                        wider.entry(wide(*c)).or_default().push((*id, *c));
+                    }
+                    wider
+                });
+                let mut beside: Vec<Beside> = Vec::new();
+                let (wx, wy) = wide(c);
+                for (other, oc) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (wx + dx, wy + dy))).filter_map(|k| coats.get(&k)).flatten() {
+                    let distance = oc.distance(c);
+                    if *other == id || distance >= coat::SAME_STYLE_REACH || rank(&world.buildings[*other]) >= my_rank {
+                        continue;
+                    }
+                    if let Some((s, k)) = self.entries.get(other).and_then(|e| e.coat.map(|k| (e.style, k))) {
+                        beside.push(Beside { coat: k, akin: coat::akin(s, style), distance });
+                    }
+                }
+                beside.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+                coat::pick(style, b.look, b.land_use, b.seed, &beside)
+            };
+            if let Some(c) = &coat {
+                world.paintwork.keep(b.seed, c.paint);
+            }
+            let coming_down = b.demolition.as_ref().filter(|d| d.seed != b.seed).and_then(|d| {
+                let style = choose_style(lot, d.land_use, d.floors, d.tier, d.seed, rules, &Extras { look: d.look, neighbours: &near, ..Extras::default() });
+                painted(style, d.look, d.land_use, d.seed)
+            });
+            self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near, coat, coming_down });
         }
+        // [r42-look] The city keeps the paint of what stands.
+        let stands: std::collections::HashSet<u64> = world.buildings.values().flat_map(|b| [Some(b.seed), b.demolition.as_ref().map(|d| d.seed)]).flatten().collect();
+        world.paintwork.retain(|seed| stands.contains(&seed));
     }
 }
 
@@ -546,6 +605,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         site: super::architects::site_look(world, id),
         // [r14-builders] the site's builder's vans; a yard's fleet colour
         site_builder: world.site_builder_livery(id).map(|(c, local)| (nd_sim::companies::fleet_rgb(c), local)),
+        age_days: world.clock.tick.saturating_sub(b.built_tick) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32,
         fleet_colour: b.business().filter(|z| matches!(z.kind, nd_sim::BusinessKind::Contractor | nd_sim::BusinessKind::BuildersMerchant)).map(|_| nd_sim::companies::fleet_rgb(world.fleet_colour_or_default(id))),
         ..Extras::default()
     }
@@ -690,21 +750,98 @@ mod tests {
         again.refresh(&w, &rules);
         for id in w.buildings.keys() {
             assert_eq!(book.style(id), again.style(id));
+            assert_eq!(book.coat(id), again.coat(id));
+        }
+        // [r42-look] Every one with a menu has its own coat, unlike the
+        // nearest one's of its style.
+        let painted: Vec<(Vec2, Style, Coat)> = w.buildings.iter().filter_map(|(id, b)| Some((w.lots[b.lot].center, book.style(id)?, book.coat(id)?))).collect();
+        assert!(painted.len() > 10, "{} painted", painted.len());
+        for (i, a) in painted.iter().enumerate() {
+            let next = painted.iter().enumerate().filter(|(j, b)| *j != i && b.1 == a.1).min_by(|x, y| x.1 .0.distance(a.0).total_cmp(&y.1 .0.distance(a.0)));
+            if let Some((_, b)) = next.filter(|(_, b)| b.0.distance(a.0) < 40.0) {
+                assert!(coat::difference(a.2.color, b.2.color) > coat::LOOKS_SAME * 0.6 || coat::difference(a.2.glass, b.2.glass) > 6.0, "{:?} at {} and {} look alike", a.1, a.0, b.0);
+            }
         }
         // A newer neighbour does not restyle the old ones.
-        let before: Vec<(BuildingId, Option<Style>)> = w.buildings.keys().map(|id| (id, book.style(id))).collect();
+        let before: Vec<(BuildingId, Option<Style>, Option<Coat>)> = w.buildings.keys().map(|id| (id, book.style(id), book.coat(id))).collect();
         w.add_zone(vec![Vec2::new(-115.0, -115.0), Vec2::new(-5.0, -115.0), Vec2::new(-5.0, -5.0), Vec2::new(-115.0, -5.0)], LandUse::Entertainment);
         let fresh: Vec<_> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none()).map(|(id, _)| id).collect();
         for id in fresh {
             w.build_on(id);
         }
         book.refresh(&w, &rules);
-        for (id, style) in before {
+        for (id, style, coat) in before {
             if w.buildings.contains_key(id) {
                 assert_eq!(book.style(id), style, "an older building changed style");
+                assert_eq!(book.coat(id), coat, "an older building was repainted");
             }
         }
         assert_eq!(book.len(), w.buildings.len());
+    }
+
+    /// [r42-look] A city saved and loaded wears the coats it wore, whatever
+    /// came down or was rebuilt meanwhile; a building coming down keeps its
+    /// own. (Picked again from the city as it stood at the save, a fifth to
+    /// half of a district changed color.)
+    #[test]
+    fn a_load_paints_nobody_anew() {
+        let mut w = town();
+        for id in w.buildings.keys().collect::<Vec<_>>() {
+            w.finish_construction(id);
+        }
+        let rules = BuildingRules::default();
+        let mut book = StyleBook::default();
+        book.refresh(&w, &rules);
+        let mut mind = nd_sim::mind::IdleMind;
+        for day in 0..4 {
+            let worn: Vec<(BuildingId, u64, Option<Coat>)> = w.buildings.iter().map(|(id, b)| (id, b.seed, book.coat(id))).collect();
+            let mut oldest: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none() && !b.is_tenant()).map(|(id, _)| id).collect();
+            oldest.sort_by_key(|id| rank(&w.buildings[*id]));
+            // Two of the older ones come down, three are rebuilt.
+            for id in oldest.iter().skip(day).step_by(9).take(2) {
+                w.dev_demolish(*id).expect("comes down");
+            }
+            let rebuilt: Vec<BuildingId> = oldest.iter().skip(day + 1).step_by(9).take(3).copied().collect();
+            for &id in &rebuilt {
+                let tick = w.clock.tick;
+                let b = &mut w.buildings[id];
+                b.demolition = Some(nd_sim::buildings::Demolition::of(b, false));
+                b.construction = Some(nd_sim::buildings::Construction::new(1.0));
+                (b.seed, b.built_tick, b.floors) = (nd_sim::hash::mix(b.seed, 77), tick, b.floors + 2);
+            }
+            book.refresh(&w, &rules);
+            for (id, seed, coat) in &worn {
+                let Some(b) = w.buildings.get(*id) else { continue };
+                if b.seed == *seed {
+                    assert_eq!(book.coat(*id), *coat, "repainted in play");
+                } else {
+                    assert_eq!(book.coat_coming_down(*id), *coat, "the old building came down in another coat");
+                }
+            }
+            for _ in 0..1440 {
+                w.tick(&mut mind);
+            }
+            w.drain_events();
+            book.refresh(&w, &rules);
+            let loaded = World::from_ron(&w.to_save_ron().unwrap()).unwrap();
+            let mut fresh = StyleBook::default();
+            fresh.refresh(&loaded, &rules);
+            // (A few come back in another style, which is still picked among
+            // the neighbors of the day: a shack has no coat, a tenement has.)
+            let same: Vec<BuildingId> = w.buildings.keys().filter(|id| fresh.style(*id) == book.style(*id)).collect();
+            assert!(same.len() * 10 > w.buildings.len() * 8, "{} of {}", same.len(), w.buildings.len());
+            for id in same {
+                assert_eq!(fresh.coat(id), book.coat(id), "day {day}: another coat after a load");
+            }
+        }
+        // The town was one a load would have repainted: without what was
+        // kept, the same buildings pick other coats.
+        let old = World::from_ron(&w.to_save_ron().unwrap()).unwrap();
+        old.paintwork.retain(|_| false);
+        let mut anew = StyleBook::default();
+        anew.refresh(&old, &rules);
+        let changed = w.buildings.keys().filter(|id| anew.coat(*id).map(|c| c.paint) != book.coat(*id).map(|c| c.paint)).count();
+        assert!(changed > 20, "{changed} of {}", w.buildings.len());
     }
 
     /// [inspector] One decision: the book, the renderer's extras and the

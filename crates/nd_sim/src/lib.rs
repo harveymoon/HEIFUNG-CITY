@@ -84,6 +84,7 @@ pub mod market;
 pub mod megablock;
 pub mod mind;
 pub mod names;
+pub mod paintwork;
 pub mod par;
 pub mod park;
 /// [r19-nature] Nature parks: trails on the hillside as it lies.

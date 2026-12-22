@@ -33,7 +33,7 @@ pub(super) const PLANT_FIELD_REACH: f32 = 300.0;
 /// roofs; not masts, signs or lights), above its pad.
 pub(super) fn mass_top(g: &Geometry) -> f32 {
     use Surface as S;
-    [S::Concrete, S::Plaster, S::Brick, S::Stone, S::Panel, S::Glass, S::WornConcrete, S::WornPlaster, S::WornBrick, S::WornPanel]
+    [S::Concrete, S::Tile, S::Plaster, S::Brick, S::Stone, S::Panel, S::Glass, S::WornConcrete, S::WornPlaster, S::WornBrick, S::WornPanel]
         .iter()
         .filter_map(|s| g.parts.get(s.index()))
         .flat_map(|m| m.positions.iter().map(|p| p[1]))
@@ -247,6 +247,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         live_parked,
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         kept_trees: &kept_at,
+        // [r42-look] Its own wall color, glass, roof and dirt.
+        coat: styles.coat(id),
         keep_trees: if kept.is_empty() { 0.0 } else { world.keep_trees_share(b.lot) },
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
@@ -255,7 +257,10 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         // civic take-over, is not what the building's own fields describe),
         // cut down to what is left, with the demolition site around it.
         Some(d) => {
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: styles.neighbours(id), animated_cranes: true, look: d.look, ..Extras::default() };
+            // [r42-look] In its own coat and dirt, not the next building's.
+            let coat = if d.seed == b.seed { styles.coat(id) } else { styles.coat_coming_down(id) };
+            let age_days = world.clock.tick.saturating_sub(d.built) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32;
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: styles.neighbours(id), animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),

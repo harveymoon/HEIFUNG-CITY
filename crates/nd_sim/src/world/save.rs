@@ -110,10 +110,14 @@ impl World {
     /// RON's sorted lines: a few maps (tourism's per-building tallies) are
     /// `HashMap`s and save in a different order every run, which says
     /// nothing about the simulation. (perf_probe's `ND_FINGERPRINT` and the
-    /// remote `fingerprint` command.) Returns the hash and the RON's size.
+    /// remote `fingerprint` command.) Returns the hash and the RON's size,
+    /// both without the renderer's own line ([r42-look] `paintwork`: a city
+    /// that was drawn is the same city as one that was not).
     pub fn fingerprint(&self) -> Result<(u64, usize), ron::Error> {
         let ron = self.to_ron()?;
-        let mut lines: Vec<&str> = ron.lines().collect();
+        let drawn = |l: &&str| l.trim_start().starts_with(crate::paintwork::FIELD);
+        let len = ron.len() - ron.split_inclusive('\n').filter(drawn).map(str::len).sum::<usize>();
+        let mut lines: Vec<&str> = ron.lines().filter(|l| !drawn(l)).collect();
         lines.sort_unstable();
         let mut h: u64 = crate::hash::FNV_OFFSET;
         for l in lines {
@@ -122,7 +126,7 @@ impl World {
                 h = h.wrapping_mul(crate::hash::FNV_PRIME);
             }
         }
-        Ok((h, ron.len()))
+        Ok((h, len))
     }
 
     /// [memory] The save, byte for byte as [`World::to_ron`], streamed into

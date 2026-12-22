@@ -898,6 +898,10 @@ pub struct World {
     /// [r34-trees] Lots' wild densities read so far (not saved).
     #[serde(skip)]
     pub(crate) wild_cache: crate::vegetation::WildCache,
+    /// [r42-look] What each building was painted: the renderer's, kept with
+    /// the city so a load paints nothing anew (`paintwork.rs`).
+    #[serde(default, skip_serializing_if = "crate::paintwork::Paintwork::is_empty")]
+    pub paintwork: crate::paintwork::Paintwork,
     #[serde(skip)]
     pub events: Vec<SimEvent>,
     next_seed: u64,
@@ -1385,6 +1389,7 @@ impl World {
             land_value_work: LandValueWork::default(),
             vegetation: Default::default(),
             wild_cache: Default::default(),
+            paintwork: Default::default(),
             events: Vec::new(),
             next_seed: 1,
             road_component: Vec::new(),

@@ -42,7 +42,7 @@ pub const ABUT: f32 = 2.0;
 /// Width of a column of the ghost, m.
 const STEP: f32 = 0.5;
 /// The wall surfaces a ghost is painted on (not glass).
-const WALLS: [Surface; 9] = [Concrete, Plaster, Brick, Stone, Panel, WornConcrete, WornPlaster, WornBrick, WornPanel];
+const WALLS: [Surface; 10] = [Tile, Concrete, Plaster, Brick, Stone, Panel, WornConcrete, WornPlaster, WornBrick, WornPanel];
 /// Old plaster, limewash and render.
 const PLASTERS: [[f32; 3]; 5] = [[0.66, 0.62, 0.55], [0.58, 0.55, 0.50], [0.62, 0.57, 0.47], [0.52, 0.52, 0.50], [0.60, 0.52, 0.46]];
 /// Faded wallpaper and room paint: rose, sage, cream, duck egg, ochre,

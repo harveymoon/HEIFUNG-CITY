@@ -93,6 +93,9 @@ pub struct Ctx<'a> {
     pub kept: Vec<Vec2>,
     /// [r34-trees] See [`Extras::keep_trees`].
     pub keep: f32,
+    /// [r42-look] (B22) The debris netting of a tower going up
+    /// (`coat::Coat::netting`; green without a coat).
+    pub net: [f32; 3],
 }
 
 /// [r19-nature] The ground under a world point, metres over the pad the
@@ -448,11 +451,17 @@ pub struct Extras<'a> {
     /// (`World::keep_trees_share`): from a half up, a garden in the woods
     /// leaves out the planted trees, beds and washing line.
     pub keep_trees: f32,
+    /// [r42-look] The building's own coat (`StyleBook::coat`): its walls,
+    /// glass and roofs are painted with it when it is finished. `None`: the
+    /// style's own colors (previews, services, landmarks).
+    pub coat: Option<super::coat::Coat>,
+    /// [r42-look] Days since it was built: its coat dirties with them.
+    pub age_days: f32,
 }
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, own_parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, campground: false, ground: None, kept_trees: &[], keep_trees: 0.0 }
+        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, own_parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, campground: false, ground: None, kept_trees: &[], keep_trees: 0.0, coat: None, age_days: 0.0 }
     }
 }
 
@@ -538,6 +547,7 @@ impl<'a> Ctx<'a> {
             rooftop: extras.rooftop,
             kept: extras.kept_trees.iter().map(|&p| frame.to_local(p)).collect(),
             keep: extras.keep_trees,
+            net: extras.coat.map_or([0.18, 0.32, 0.22], |k| k.netting()),
         }
     }
 }

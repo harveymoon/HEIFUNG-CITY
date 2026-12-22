@@ -79,7 +79,7 @@ impl Wall {
 
 fn wall_kind(s: Surface) -> Option<Corner> {
     Some(match s {
-        Plaster | WornPlaster | Concrete | WornConcrete | Panel | WornPanel | Stucco => Corner::Bead,
+        Plaster | WornPlaster | Concrete | WornConcrete | Panel | Tile | WornPanel | Stucco => Corner::Bead,
         Brick | WornBrick | Stone => Corner::Quoin,
         Metal | WornMetal | Rust | Wood | Siding => Corner::None,
         _ => return None,

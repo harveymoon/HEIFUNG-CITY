@@ -132,6 +132,18 @@
   "res": "1k",
   "site": "ph"
  },
+ "facade_tile": {
+  "asset": "rounded_square_tiled_wall",
+  "files": {
+   "rounded_square_tiled_wall_ao_1k.png": "32d90c5ef67c765a6dca2b29d7f7d2e100e942c50a6c39d6200eb8107345c734",
+   "rounded_square_tiled_wall_diff_1k.png": "34d8bfb5faffdfa74d429f4ac2f86d48cf429402aac6d6b4ce91de518fbdedac",
+   "rounded_square_tiled_wall_disp_1k.png": "8ea84bbd4d6f8bccd8848d527925ebb40013da568464f3f29ad34f8e80c533b8",
+   "rounded_square_tiled_wall_nor_gl_1k.png": "4dade074d02237b1f73856e38778818d7ca11dcecde5eeb43c72f567a9511e42",
+   "rounded_square_tiled_wall_rough_1k.png": "f344dd6389aded4882410d0cff16a57c01ade2606d8d416429cf7efdaed5ca58"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
  "glazing": {
   "asset": "blue_metal_plate",
   "files": {

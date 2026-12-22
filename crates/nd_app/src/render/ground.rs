@@ -95,6 +95,7 @@ impl NearWays {
 /// scrub stood back 40 m from every way before (Harvey 2026-12-03: "making
 /// roads removes too many trees").
 pub(super) struct Corridors {
+    extra: f32,
     cell: f32,
     origin: SVec2,
     cols: i32,
@@ -107,7 +108,7 @@ impl Corridors {
         let pad = 40.0;
         let origin = SVec2::splat(-half_size - pad);
         let cols = ((half_size + pad) * 2.0 / cell).ceil() as i32 + 1;
-        let mut me = Self { cell, origin, cols, bins: vec![Vec::new(); (cols * cols) as usize] };
+        let mut me = Self { extra, cell, origin, cols, bins: vec![Vec::new(); (cols * cols) as usize] };
         for (sid, seg) in roads.alive_segments() {
             let clear = seg.corridor_half_width() + nd_sim::vegetation::ROAD_MARGIN + extra;
             let (a, b) = roads.segment_points(sid);
@@ -144,12 +145,24 @@ impl Corridors {
         (((p.x - self.origin.x) / self.cell).floor() as i32, ((p.y - self.origin.y) / self.cell).floor() as i32)
     }
 
-    pub(super) fn inside(&self, p: SVec2) -> bool {
+    /// The meters from `p` to the edge of each corridor near it, less than
+    /// none inside.
+    fn edges(&self, p: SVec2) -> impl Iterator<Item = f32> + '_ {
         let (c, r) = self.cell_of(p);
-        if c < 0 || r < 0 || c >= self.cols || r >= self.cols {
-            return false;
-        }
-        self.bins[(r * self.cols + c) as usize].iter().any(|&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < clear)
+        let on = c >= 0 && r >= 0 && c < self.cols && r < self.cols;
+        let bin = if on { self.bins[(r * self.cols + c) as usize].as_slice() } else { &[] };
+        bin.iter().map(move |&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - clear)
+    }
+
+    pub(super) fn inside(&self, p: SVec2) -> bool {
+        self.edges(p).any(|d| d < 0.0)
+    }
+
+    /// [r42-look] How far `p` stands from the ways' cleared ground (without
+    /// the `extra`), meters: less than none on it, and told only as far off
+    /// as the `extra` reaches (`f32::MAX` where no way is that near).
+    pub(super) fn room(&self, p: SVec2) -> f32 {
+        self.edges(p).fold(f32::MAX, f32::min) + self.extra
     }
 }
 
@@ -235,7 +248,7 @@ fn tiles_over(lo: SVec2, hi: SVec2, out: &mut HashSet<(i32, i32)>) {
     }
 }
 
-fn poly_box(poly: &[SVec2]) -> (SVec2, SVec2) {
+pub(super) fn poly_box(poly: &[SVec2]) -> (SVec2, SVec2) {
     let lo = poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
     let hi = poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
     (lo, hi)
@@ -572,6 +585,9 @@ pub(super) enum ForestPart {
     Near,
     Far,
     Group,
+    /// [r42-look] A tile's floor (`undergrowth::Floor`: the litter and the
+    /// undergrowth hang on it).
+    Floor,
 }
 
 /// [r19-wild] A forest mesh: its tile (or group) and a hash of its plants,
@@ -672,6 +688,7 @@ pub(super) fn forest_lod(
         let show = detail != NatureDetail::Off
             && match t.part {
                 ForestPart::Group => !split(t.key),
+                ForestPart::Floor => forest_dist(cam, SVec2::new(t.key.0 as f32, t.key.1 as f32) * FOREST_TILE, FOREST_TILE) < super::undergrowth::LITTER_REACH,
                 part => {
                     let d = forest_dist(cam, SVec2::new(t.key.0 as f32, t.key.1 as f32) * FOREST_TILE, FOREST_TILE);
                     // A near tile stays shown out to NEAR + FADE once shown
@@ -923,6 +940,10 @@ fn spawn_forest(
             })
             .collect();
         commands.spawn((Transform::IDENTITY, Visibility::Hidden, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Near, tris: 0 }, NearTrees(trees)));
+        // [r42-look] What is under them (laid when the camera comes near).
+        let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (key.0 + i, key.1 + j))).filter(|k| k != key);
+        let floor = super::undergrowth::Floor::new(SVec2::new(key.0 as f32, key.1 as f32) * FOREST_TILE, FOREST_TILE, &tiles[key], around.filter_map(|k| tiles.get(&k)).flatten());
+        commands.spawn((Transform::IDENTITY, Visibility::Inherited, ForestTile { key: *key, hash: hashes[key], part: ForestPart::Floor, tris: 0 }, floor));
         for (s, mesh, tris) in far {
             let tag = ForestTile { key: *key, hash: hashes[key], part: ForestPart::Far, tris };
             commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag, Visibility::Hidden, NotShadowCaster));

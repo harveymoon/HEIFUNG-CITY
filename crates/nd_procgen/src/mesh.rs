@@ -339,6 +339,38 @@ impl MeshData {
         a
     }
 
+    /// [r42-look] Drop the vertices no triangle uses (after triangles were
+    /// taken out), the rest in their order.
+    pub fn drop_unused(&mut self) {
+        let mut map = vec![u32::MAX; self.positions.len()];
+        for &i in &self.indices {
+            map[i as usize] = 0;
+        }
+        let used: Vec<bool> = map.iter().map(|m| *m == 0).collect();
+        let mut n = 0;
+        for m in map.iter_mut().filter(|m| **m == 0) {
+            *m = n;
+            n += 1;
+        }
+        fn keep<T>(v: &mut Vec<T>, used: &[bool]) {
+            let mut i = 0;
+            v.retain(|_| {
+                i += 1;
+                used[i - 1]
+            });
+        }
+        keep(&mut self.positions, &used);
+        keep(&mut self.normals, &used);
+        keep(&mut self.colors, &used);
+        keep(&mut self.uvs, &used);
+        keep(&mut self.tangents, &used);
+        // (The weathering channel may stop short of the last vertices.)
+        keep(&mut self.aux, &used);
+        for i in &mut self.indices {
+            *i = map[*i as usize];
+        }
+    }
+
     /// Split off everything added since the mesh had `vstart` vertices and
     /// `istart` indices, rebased to start at zero. Meshes only grow by
     /// appending, so the tail's indices all point into the tail.

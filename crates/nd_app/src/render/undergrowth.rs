@@ -1,0 +1,335 @@
+//! [r42-look] The forest floor drawn (`nd_procgen::terrain::undergrowth`):
+//! the dark litter under dense woods, one flat mesh a forest tile, and near
+//! the camera the undergrowth, instances of a few shared clump meshes.
+//!
+//! `ground::spawn_forest` gives every forest tile a [`Floor`] beside its
+//! trees; [`sync_undergrowth`] lays it (litter, and where the clumps stand)
+//! once the camera is within [`LITTER_REACH`], on the ground as drawn
+//! (`drawn_ground`, so after the landscape; again when that changes). The
+//! clump instances exist while the camera is within [`reach`] of their
+//! [`CELL`], and dissolve toward its edge in the foliage material as the
+//! trees' detail cards do (`foliage::Lod::Near`). No shadows cast (they
+//! stand in the crowns' shade).
+
+use super::ground::Corridors;
+use super::*;
+use bevy::mesh::MeshTag;
+use nd_procgen::terrain::forest::TreeSpot;
+use nd_procgen::terrain::undergrowth::{clump_model, clumps, litter, Woods, MODELS};
+
+/// The clumps come and go by squares this wide.
+const CELL: f32 = 60.0;
+/// The litter is drawn with the camera within this of its tile: past it the
+/// crowns hide the ground.
+pub(super) const LITTER_REACH: f32 = 1500.0;
+/// The litter comes in over this many meters from a way's cleared ground.
+const EDGE: f32 = 4.0;
+
+/// The floor of one forest tile: its trees, the woods they stand in (with
+/// the trees just over the tile's edge), and what was laid from them.
+#[derive(Component)]
+pub(super) struct Floor {
+    lo: SVec2,
+    size: f32,
+    spots: Vec<TreeSpot>,
+    woods: Woods,
+    /// The drawn ground it was laid on (`drawn_ground::serial`).
+    laid: Option<u64>,
+    litter: Option<Entity>,
+    patches: Vec<Patch>,
+}
+
+impl Floor {
+    /// `near`: the trees of the tiles around it.
+    pub(super) fn new<'a>(lo: SVec2, size: f32, spots: &'a [TreeSpot], near: impl Iterator<Item = &'a TreeSpot>) -> Self {
+        let m = nd_procgen::terrain::undergrowth::REACH;
+        let over = |p: SVec2| p.x > lo.x - m && p.y > lo.y - m && p.x < lo.x + size + m && p.y < lo.y + size + m;
+        Floor { lo, size, spots: spots.to_vec(), woods: Woods::new(spots.iter().chain(near.filter(|s| over(s.p)))), laid: None, litter: None, patches: Vec::new() }
+    }
+}
+
+struct Patch {
+    mid: SVec2,
+    clumps: Vec<(u8, Transform, u32)>,
+    /// The entity its instances hang on while they exist.
+    shown: Option<Entity>,
+}
+
+/// A clump instance and its triangles (`status.render.forest.undergrowth`).
+#[derive(Component)]
+pub(super) struct ClumpTag(u32);
+
+/// The shared clump meshes of the palette, and the litter's material.
+#[derive(Resource, Default)]
+pub(super) struct FloorKit {
+    key: Option<u64>,
+    models: Vec<(Handle<Mesh>, u32)>,
+    litter: Option<Handle<StandardMaterial>>,
+    clear: Option<Cleared>,
+}
+
+/// The ground the wild trees keep off, by the forest's own rules
+/// (`ground::sync_scatter`): the ways' corridors, the railway's and its
+/// station bends' among them ([`Corridors`]), and what is paved outside the
+/// lots. (The lots change more often: [`sync_undergrowth`] looks them up.)
+struct Cleared {
+    key: (u64, usize),
+    ways: Corridors,
+    paved: Vec<(SVec2, SVec2, Vec<SVec2>)>,
+}
+
+impl Cleared {
+    fn key(w: &World) -> (u64, usize) {
+        (w.cleared_ground_stamp(), w.roads.rail_bends.len())
+    }
+
+    fn new(w: &World) -> Self {
+        let paved = w.cleared_ground().into_iter().filter(|p| !p.is_empty()).map(|p| { let (lo, hi) = poly_box(&p); (lo, hi, p) }).collect();
+        Cleared { key: Self::key(w), ways: Corridors::new(&w.roads, EDGE, terrain_config(w).half_size), paved }
+    }
+}
+
+impl FloorKit {
+    /// Made again when the palette's greens or its flora change.
+    fn sync(&mut self, meshes: &mut Assets<Mesh>, palette: &nd_procgen::Palette) {
+        let mut h = DefaultHasher::new();
+        format!("{:?}{:?}{:?}{:?}", palette.foliage, palette.foliage_dry, palette.bark, palette.flora).hash(&mut h);
+        let key = h.finish();
+        if self.key == Some(key) {
+            return;
+        }
+        self.key = Some(key);
+        self.models = (0..MODELS)
+            .map(|k| {
+                let m = clump_model(palette, palette.flora, k);
+                (meshes.add(to_mesh(&m, true)), (m.indices.len() / 3) as u32)
+            })
+            .collect();
+    }
+
+    /// Bark mulch's texture over the vertex colors, blended into the ground.
+    fn litter(&mut self, materials: &mut Assets<StandardMaterial>, mats: &Materials) -> Handle<StandardMaterial> {
+        self.litter
+            .get_or_insert_with(|| {
+                let base = materials.get(&mats.surface(Surface::Mulch)).cloned().unwrap_or_default();
+                materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.05, alpha_mode: AlphaMode::Blend, depth_bias: 40.0, ..base })
+            })
+            .clone()
+    }
+}
+
+/// The litter of one tile, off the ways and wherever `open` says no.
+fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, open: &dyn Fn(SVec2) -> bool) -> MeshData {
+    let mut m = litter(&f.woods, flora, f.lo, f.size, &|p| nd_procgen::drawn_ground::height(w, p));
+    for (p, c) in m.positions.iter().zip(m.colors.iter_mut()) {
+        let q = SVec2::new(p[0], p[2]);
+        // (Bare already: nothing to ask.)
+        if c[3] > 0.0 {
+            c[3] *= if open(q) { smoothstep(0.0, EDGE, ways.room(q)) } else { 0.0 };
+        }
+    }
+    m
+}
+
+/// A tile's undergrowth, binned.
+fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
+    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
+    let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
+    for c in clumps(&f.spots, &f.woods, flora).into_iter().filter(|c| open(c.p) && ways.room(c.p) > 0.0) {
+        // Lying on its slope.
+        let e = 1.2;
+        let n = Vec3::new(ground(c.p - SVec2::X * e) - ground(c.p + SVec2::X * e), 2.0 * e, ground(c.p - SVec2::Y * e) - ground(c.p + SVec2::Y * e)).normalize_or(Vec3::Y);
+        let tf = Transform { translation: Vec3::new(c.p.x, ground(c.p), c.p.y), rotation: Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(c.turn), scale: Vec3::splat(c.scale) };
+        let k = c.shade;
+        let cell = ((c.p.x / CELL).floor() as i32, (c.p.y / CELL).floor() as i32);
+        cells.entry(cell).or_default().push((c.model, tf, super::foliage::tint_tag([k, k, k * 0.96])));
+    }
+    cells.into_iter().map(|(c, clumps)| Patch { mid: (SVec2::new(c.0 as f32, c.1 as f32) + SVec2::splat(0.5)) * CELL, clumps, shown: None }).collect()
+}
+
+/// Stand a patch's clumps up under `tile`: the entity they hang on.
+///
+/// Their place in the world is written with them (the tile and the patch
+/// stand at the origin). Left to the engine's transform propagation it was
+/// not worked out when the camera came back to a wood it had left: the
+/// clumps were there, all of them at the map's middle, and the wood's floor
+/// was bare.
+fn stand_up<M: Material>(commands: &mut Commands, tile: Entity, clumps: &[(u8, Transform, u32)], models: &[(Handle<Mesh>, u32)], leaves: &Handle<M>) -> Entity {
+    let e = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(tile))).id();
+    let batch: Vec<_> = clumps
+        .iter()
+        .map(|(k, tf, tint)| {
+            let (mesh, tris) = &models[*k as usize];
+            (Mesh3d(mesh.clone()), MeshMaterial3d(leaves.clone()), *tf, GlobalTransform::from(*tf), MeshTag(*tint), ClumpTag(*tris), NotShadowCaster, ChildOf(e))
+        })
+        .collect();
+    commands.spawn_batch(batch);
+    e
+}
+
+/// How far from the camera undergrowth is drawn (as `foliage`'s crossfade
+/// measures it), by the graphics tier and the Nature detail setting.
+fn reach(tier: look::Quality, nature: NatureDetail) -> f32 {
+    match nature {
+        NatureDetail::Off => 0.0,
+        NatureDetail::Low => 0.6 * (super::foliage::fade_at(tier) + super::foliage::FADE_HALF),
+        NatureDetail::Full => super::foliage::fade_at(tier) + super::foliage::FADE_HALF,
+    }
+}
+
+/// Main-thread time a frame may spend laying floors before the rest wait
+/// (at least one is laid).
+const BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+
+/// Lay the floors the camera came near; stand up the clumps the camera came near, take down those it left.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_undergrowth(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    sim: Res<Sim>,
+    assets: Res<GameAssets>,
+    mats: Res<Materials>,
+    lighting: Res<Lighting>,
+    fm: Option<Res<super::foliage::FoliageMats>>,
+    camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
+    mut kit: ResMut<FloorKit>,
+    mut tiles: Query<(Entity, &mut Floor)>,
+    drawn: Query<(&ClumpTag, &ViewVisibility)>,
+    mut stats: ResMut<RenderStats>,
+) {
+    let _t = crate::frame_stats::span("sync_undergrowth");
+    let (Some(fm), Some(cam)) = (fm, camera.iter().next().map(|t| t.translation())) else { return };
+    let old = kit.key;
+    kit.sync(&mut meshes, &assets.palette);
+    let fresh = old != kit.key;
+    let up = (cam.y - sim.world.ground_height(SVec2::new(cam.x, cam.z))).max(0.0) * 0.8;
+    let far = reach(stats.graphics.tier, lighting.nature);
+    let w = &sim.world;
+    let serial = nd_procgen::drawn_ground::serial();
+    // The tiles to lay, nearest first (all in one read: a write marks a tile
+    // changed).
+    let mut todo: Vec<(f32, Entity)> = tiles
+        .iter()
+        .filter(|(_, f)| fresh || f.laid != Some(serial))
+        .map(|(e, f)| (SVec2::new(cam.x, cam.z).distance(f.lo + SVec2::splat(f.size * 0.5)) - f.size * 0.7, e))
+        .filter(|(d, _)| *d < LITTER_REACH && lighting.nature != NatureDetail::Off)
+        .collect();
+    if !todo.is_empty() {
+        todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let t0 = std::time::Instant::now();
+        if kit.clear.as_ref().map(|c| c.key) != Some(Cleared::key(w)) {
+            kit.clear = Some(Cleared::new(w));
+        }
+        let Some(clear) = kit.clear.take() else { return };
+        let lots = w.wild_free_lots().map(|(_, l)| { let (lo, hi) = poly_box(&l.polygon); (lo, hi, l.polygon.as_slice()) });
+        let lots: Vec<(SVec2, SVec2, &[SVec2])> = lots.chain(clear.paved.iter().map(|(lo, hi, p)| (*lo, *hi, p.as_slice()))).collect();
+        for (_, e) in todo {
+            let Ok((_, mut f)) = tiles.get_mut(e) else { continue };
+            for old in f.litter.take().into_iter().chain(std::mem::take(&mut f.patches).into_iter().filter_map(|p| p.shown)) {
+                commands.entity(old).despawn();
+            }
+            f.laid = Some(serial);
+            let (lo, hi) = (f.lo, f.lo + SVec2::splat(f.size));
+            let near: Vec<&(SVec2, SVec2, &[SVec2])> = lots.iter().filter(|(a, b, _)| a.x < hi.x && a.y < hi.y && b.x > lo.x && b.y > lo.y).collect();
+            let open = |p: SVec2| !near.iter().any(|(a, b, poly)| p.x >= a.x && p.y >= a.y && p.x <= b.x && p.y <= b.y && nd_sim::zoning::point_in_polygon(p, poly));
+            let m = litter_mesh(w, &f, assets.palette.flora, &clear.ways, &open);
+            if !m.is_empty() {
+                let mat = kit.litter(&mut materials, &mats);
+                f.litter = Some(commands.spawn((Mesh3d(meshes.add(to_mesh(&m, true))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster, ChildOf(e))).id());
+            }
+            f.patches = patches_of(w, &f, assets.palette.flora, &clear.ways, &open);
+            if t0.elapsed() > BUDGET {
+                break;
+            }
+        }
+        kit.clear = Some(clear);
+    }
+    let corner = CELL * std::f32::consts::FRAC_1_SQRT_2;
+    for (tile, mut f) in &mut tiles {
+        // (Read first: a write marks every tile changed.)
+        let wanted = |p: &Patch| {
+            let d = (SVec2::new(cam.x, cam.z).distance(p.mid) - corner).max(0.0).hypot(up);
+            d < if p.shown.is_some() { far + 12.0 } else { far }
+        };
+        if f.patches.iter().all(|p| wanted(p) == p.shown.is_some()) {
+            continue;
+        }
+        for p in &mut f.patches {
+            let want = wanted(p);
+            if let Some(e) = p.shown.filter(|_| !want) {
+                commands.entity(e).despawn();
+                p.shown = None;
+            }
+            if want && p.shown.is_none() {
+                p.shown = Some(stand_up(&mut commands, tile, &p.clumps, &kit.models, &fm.leaves[super::foliage::Lod::Near as usize]));
+            }
+        }
+    }
+    let (mut n, mut tris) = (0, 0);
+    for (c, seen) in &drawn {
+        if seen.get() {
+            n += 1;
+            tris += c.0 as usize;
+        }
+    }
+    stats.undergrowth = [n, tris];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_procgen::climate::Flora;
+    use nd_procgen::terrain::forest::{Cover, Species};
+
+    /// The clumps stand where they were put from their first frame, whether
+    /// or not the engine works their places out: a wood left and come back to
+    /// has its undergrowth.
+    #[test]
+    fn clumps_know_their_place() {
+        let mut w = bevy::ecs::world::World::new();
+        let tile = w.spawn((Transform::IDENTITY, Visibility::Hidden)).id();
+        let at = Transform::from_xyz(1650.0, 12.0, -680.0).with_scale(Vec3::splat(1.2));
+        let models = [(Handle::<Mesh>::default(), 90)];
+        let e = stand_up(&mut w.commands(), tile, &[(0, at, 7), (0, at, 8)], &models, &Handle::<StandardMaterial>::default());
+        w.flush();
+        let places: Vec<(GlobalTransform, Entity)> = w.query_filtered::<(&GlobalTransform, &ChildOf), With<ClumpTag>>().iter(&w).map(|(g, c)| (*g, c.parent())).collect();
+        assert_eq!(places, vec![(GlobalTransform::from(at), e); 2]);
+        w.entity_mut(tile).despawn();
+        assert_eq!(w.query::<&ClumpTag>().iter(&w).count(), 0, "gone with its tile");
+    }
+
+    /// The floor keeps off the ways as its trees do, the railway among them:
+    /// no clump within a way's cleared corridor, no litter on it. (It asked
+    /// for the nearest street or path, which never is the railway: ferns
+    /// grew on the ballast.)
+    #[test]
+    fn nothing_grows_on_the_tracks() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        w.add_rail_tracks(&[SVec2::new(-300.0, 60.0), SVec2::new(300.0, 60.0)], 2);
+        w.add_road(&[SVec2::new(-300.0, 180.0), SVec2::new(300.0, 180.0)], 1, 1);
+        assert!(w.roads.alive_segments().any(|(_, s)| s.is_rail()) && w.roads.alive_segments().any(|(_, s)| !s.is_rail()));
+        let clear = Cleared::new(&w);
+        // A dense wood, planted up to the trees' own line on both.
+        let spots: Vec<TreeSpot> = (0..40 * 40)
+            .map(|k| SVec2::new((k % 40) as f32 * 6.0, (k / 40) as f32 * 6.0 + 1.0))
+            .filter(|p| clear.ways.room(*p) > 0.0)
+            .map(|p| TreeSpot { p, y: 0.0, species: Species::Oak, h: 18.0, canopy: 5.0, tint: 0.5, cover: Cover::Forest, burnt: false })
+            .collect();
+        let f = Floor::new(SVec2::ZERO, 240.0, &spots, std::iter::empty());
+        let from_way = |p: SVec2| {
+            w.roads.alive_segments().map(|(id, s)| { let (a, b) = w.roads.segment_points(id); nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - s.corridor_half_width() }).fold(f32::MAX, f32::min)
+        };
+        let grown: Vec<SVec2> = patches_of(&w, &f, Flora::Leafy, &clear.ways, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| SVec2::new(c.1.translation.x, c.1.translation.z)).collect();
+        assert!(grown.len() > 1500, "{} clumps", grown.len());
+        assert!(grown.iter().all(|p| from_way(*p) > nd_sim::vegetation::ROAD_MARGIN - 0.01), "{:?}", grown.iter().find(|p| from_way(**p) < nd_sim::vegetation::ROAD_MARGIN));
+        assert!(grown.iter().any(|p| from_way(*p) < 6.0), "right up to it");
+        let m = litter_mesh(&w, &f, Flora::Leafy, &clear.ways, &|_| true);
+        let (mut on, mut off) = (0.0f32, 0.0f32);
+        for (p, c) in m.positions.iter().zip(&m.colors) {
+            let d = from_way(SVec2::new(p[0], p[2]));
+            if d < nd_sim::vegetation::ROAD_MARGIN { on = on.max(c[3]) } else if d > 8.0 { off = off.max(c[3]) }
+        }
+        assert!(on == 0.0 && off > 0.6, "{on} on the ways, {off} in the wood");
+    }
+}
