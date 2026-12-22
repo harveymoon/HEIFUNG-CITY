@@ -88,50 +88,60 @@ fn a_gridlock_ring_is_found_and_broken() {
     assert_eq!(on_time, cars.len(), "the ring was broken by drivers taking another way, nobody timed out");
 }
 
-/// [r42-hkbugs] (B16) A ring around one block where every driver's
-/// destination is on the full road ahead of them (the block by the harbor
-/// tunnel in the Hong Kong run stood for five hours): to go around that road
-/// was no way to a place on it, so nobody ever moved. They go around the
-/// block instead, and within half an hour by the game's clock the ring is
-/// gone.
+/// [r42-hkbugs] (B16) A ring around one block, packed solid, where every
+/// driver's destination is on the full road ahead of them (the block by the
+/// harbor tunnel in the Hong Kong run stood for five hours): to go around
+/// that road was no way to a place on it, so nobody ever moved. They go
+/// around the block instead, and everyone gets there.
 #[test]
 fn a_ring_of_drivers_bound_for_the_full_roads_themselves_is_broken() {
-    let mut roads = RoadNetwork::default();
-    for c in [-100.0, 0.0, 100.0] {
-        roads.add_polyline(&[Vec2::new(-100.0, c), Vec2::new(100.0, c)], 1, 1);
-        roads.add_polyline(&[Vec2::new(c, -100.0), Vec2::new(c, 100.0)], 1, 1);
-    }
-    let mut t = Traffic::default();
-    t.rebuild(&roads);
-    let corners = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0), Vec2::new(0.0, 100.0)];
-    let ring: Vec<LaneId> = (0..4)
-        .map(|i| {
-            let (a, b) = (corners[i], corners[(i + 1) % 4]);
-            lane_of(&t, roads.nearest_street((a + b) * 0.5).unwrap().0, (b - a).normalize(), 0)
-        })
-        .collect();
-    let conn = |a: LaneId, b: LaneId| *t.net.lanes[a as usize].next.iter().find(|&&c| t.net.lanes[c as usize].next[0] == b).expect("connector");
-    let mut placed: Vec<(Vec<LaneId>, f32, f32)> = Vec::new();
+    // A block whose lanes hold a whole number of cars: with a car's length
+    // to spare the queues close up, the heads slip in and it is no ring.
+    let (first, gap) = (5.5, CAR_LENGTH + IDM_MIN_GAP);
+    let grid = |g: f32| {
+        let mut roads = RoadNetwork::default();
+        for c in [-g, 0.0, g, 2.0 * g] {
+            roads.add_polyline(&[Vec2::new(-g, c), Vec2::new(2.0 * g, c)], 1, 1);
+            roads.add_polyline(&[Vec2::new(c, -g), Vec2::new(c, 2.0 * g)], 1, 1);
+        }
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let corners = [Vec2::new(0.0, 0.0), Vec2::new(g, 0.0), Vec2::new(g, g), Vec2::new(0.0, g)];
+        let ring: Vec<LaneId> = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                lane_of(&t, roads.nearest_street((a + b) * 0.5).unwrap().0, (b - a).normalize(), 0)
+            })
+            .collect();
+        (t, ring)
+    };
+    let spare = |t: &Traffic, l: LaneId| (t.net.lanes[l as usize].length - 1.0 - first).rem_euclid(gap);
+    let (mut t, ring) = (0..60).map(|k| grid(100.0 + k as f32 * 0.25)).find(|(t, ring)| ring.iter().all(|&l| spare(t, l) < 1.0)).expect("a block that fits");
+    let conn = |t: &Traffic, a: LaneId, b: LaneId| *t.net.lanes[a as usize].next.iter().find(|&&c| t.net.lanes[c as usize].next[0] == b).expect("connector");
+    let mut cars: Vec<CarId> = Vec::new();
     for i in 0..4 {
         let (l0, l1) = (ring[i], ring[(i + 1) % 4]);
-        let len = t.net.lanes[l0 as usize].length;
-        let n = ((len - 6.5) / 6.5).floor() as usize + 1;
-        let step = (len - 6.5) / (n - 1) as f32;
+        let n = ((t.net.lanes[l0 as usize].length - 1.0 - first) / gap) as usize + 1;
+        let route = vec![l0, conn(&t, l0, l1), l1];
+        let s_end = t.net.lanes[l1 as usize].length - 3.0;
         for k in 0..n {
-            placed.push((vec![l0, conn(l0, l1), l1], 5.0 + k as f32 * step, t.net.lanes[l1 as usize].length - 3.0));
+            cars.push(t.spawn_car(CitizenId::default(), None, route.clone(), first + k as f32 * gap, s_end, 0));
         }
     }
-    let cars: Vec<CarId> = placed.into_iter().map(|(route, s, s_end)| t.spawn_car(CitizenId::default(), None, route, s, s_end, 0)).collect();
     assert!(cars.iter().all(|&c| !t.cars[c].entering), "all placed on the road");
-    assert_eq!(t.gridlocks().len(), 1, "one ring");
-    assert!(ring.iter().all(|&l| t.in_lane_ring(l)));
-    // Two minutes of traffic: thirty by the clock.
-    for _ in 0..60 {
+    let mut on_time = 0;
+    for k in 0..900 {
+        // (Half a minute: before anyone looks for another way.)
+        if k == 15 {
+            assert_eq!(t.gridlocks().len(), 1, "one ring");
+            assert!(ring.iter().all(|&l| t.in_lane_ring(l)));
+        }
         for id in t.step(2.0, 4) {
+            on_time += (t.cars[id].age < REPLAN_AFTER) as usize;
             t.remove_car(id);
         }
     }
-    assert!(!ring.iter().any(|&l| t.in_lane_ring(l)), "the ring is broken: {:?}", t.gridlocks());
+    assert_eq!(on_time, cars.len(), "everyone found a way within half an hour of traffic: {:?}", t.gridlocks());
 }
 
 /// A bus leaves a depot onto a lane saturated by a stream queuing at a

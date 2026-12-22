@@ -100,10 +100,10 @@ impl World {
     /// The city puts down the share every buyer in town does
     /// (`land_assembly::LAND_DEPOSIT`) and the bank out of town carries the
     /// rest. Its own ground (a park, a city building) and a building already
-    /// coming down cost nothing.
+    /// coming down cost nothing, nor does a tenant: its landlord is paid.
     pub fn buy_out_price(&self, bid: BuildingId) -> f64 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        if b.land_use == LandUse::Park || b.is_city_structure() || b.demolition.is_some() {
+        if b.land_use == LandUse::Park || b.is_city_structure() || b.is_tenant() || b.demolition.is_some() {
             return 0.0;
         }
         (Self::property_worth(b, self.plot_area(bid)) * grand(b) * crate::world::land_assembly::LAND_DEPOSIT).round()
@@ -148,11 +148,11 @@ impl World {
     }
 
     /// Of `under`, the buildings the city has to buy out: not its own, nor
-    /// one already coming down. Each once, however many plots it stands on.
+    /// one already coming down, nor a tenant of one. Each once, however many plots it stands on.
     fn bought_out(&self, under: impl IntoIterator<Item = BuildingId>) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = Vec::new();
         for b in under {
-            if self.buildings.get(b).is_some_and(|x| !x.is_city_structure() && x.demolition.is_none()) && !out.contains(&b) {
+            if self.buildings.get(b).is_some_and(|x| !x.is_city_structure() && !x.is_tenant() && x.demolition.is_none()) && !out.contains(&b) {
                 out.push(b);
             }
         }

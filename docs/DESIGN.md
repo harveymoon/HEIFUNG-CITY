@@ -1674,6 +1674,12 @@ Citizens are rendered from their simulated positions every frame.
   (`LAND_DEPOSIT`) and the bank the rest; the city's own ground, a park too, costs nothing. The
   plan lists it, the placement check says it with the households that must move
   (`World::site_takes`), and implementing or placing charges it (`Flow::BuyOuts`, to the owner).
+  What was shown is what is paid: the list is priced while the buildings stand, before a plot is
+  joined or a road laid (`World::buy_outs_owed`), and works or a placement the treasury cannot pay
+  for with its buy-outs are refused (`ProjectCheck::cost_refusal`, `World::cannot_pay`). Only the
+  player's works pay (`try_implement`); a rebuild of the game's own (`implement`: a load, bought
+  land, a dock's stub) charges nothing. An airport placed with `clear` lists what rises through its
+  approach too (`World::airport_buy_outs`).
   Households whose building is taken move into a free home they can pay for the same minute
   (`World::rehouse_displaced`). `World::plan_impact` lists what a
   project would pull down and what stays (`plan/keep.rs`): the plan bar, the red outlines and
@@ -2526,11 +2532,14 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   line whose usual detour (`USUAL_DETOUR`) is as long, read off the walk graph's landmarks
   without a search. Mode choice, the shop, park or night out chosen, a stroll, a job and a nearer
   job all go by it. With no other way nobody sets off past `WALK_FAR`, whatever for, except home
-  (flagged on the trip card, `MODE_NO_OTHER_WAY`); two days running without a way to work and the
-  job is given up. For such a trip people walk further to a metro or rail station
+  (flagged on the trip card, `MODE_NO_OTHER_WAY`), and not to a ferry pier either unless the boat is
+  the way home; two days running without a way to work and the job is given up. Someone refused out
+  in the street (the parked car was gone, the bus or the cab never came) is on no trip any more and
+  goes home (`home_for_want_of_a_way`). For such a trip people walk further to a metro or rail station
   (`World::station_reach_for`: a third of the way, 1 km at most); they go out by transit only when
   it will bring them back, and those out over there leave for home two hours before the last ride
-  (`catch_the_last_train`, as the islands' last boat). Newcomers get off the train at a station
+  (`catch_the_last_train`, as the islands' last boat), at work too, but not the police, fire,
+  ambulance and dispatch crews on shift (`ServiceKind::emergency`). Newcomers get off the train at a station
   they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
   up at the nearest walkway along it (`tunnel_portal`), and anyone off every walkway makes for the
   nearest first (`ashore_from`).

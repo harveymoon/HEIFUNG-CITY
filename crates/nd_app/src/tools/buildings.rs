@@ -226,7 +226,7 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
     }
     // [airport] Its runways and the approach surfaces off their ends.
     if let nd_sim::Placeable::Airport(size) = what {
-        match airport_plan(w, size, c) {
+        match airport_plan(w, size, c).plan {
             Ok(a) => {
                 let y = |p: SVec2| Vec3::new(p.x, w.surface_height(p) + 1.5, p.y);
                 for r in size.runways() {
@@ -367,7 +367,7 @@ pub(crate) fn site_here(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_si
             format!("{} on {:.0} m²{unzoned}", capitalise(k.label()), p.area)
         }
         _ => {
-            lines.push(Line::plain(format!("costs {}  ·  {}/day  ·  site {area:.0} m²{unzoned}", thousands(what.cost()), thousands(what.upkeep()))));
+            lines.push(Line::plain(format!("costs {}  ·  {}/day  ·  site {area:.0} m²{unzoned}", thousands(what.cost_on(area)), thousands(what.upkeep()))));
             format!("{} here", capitalise(&what.label()))
         }
     };
@@ -391,11 +391,13 @@ fn what_plant(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_sim::Placeme
 
 /// [airport] The airport fitted to the ground at the pointer: its cost
 /// with the earthworks, its upkeep and its real footprint; or why not.
-fn airport_here(w: &nd_sim::World, size: nd_sim::airport::AirportSize, plan: Result<nd_sim::airport::Airport, String>) -> BuildHere {
+fn airport_here(w: &nd_sim::World, size: nd_sim::airport::AirportSize, fit: AirportFit) -> BuildHere {
     use crate::ui::cursor_info::Line;
     use crate::ui::fmt::capitalise;
     let what = nd_sim::Placeable::Airport(size);
-    match plan {
+    // [r42-hkbugs] What it buys out, for how much, and who must move.
+    let takes = |a: &nd_sim::airport::Airport, clear: bool| w.takes_line(&w.airport_buy_outs(a, clear)).map(Line::plain);
+    match fit.plan {
         Ok(a) => {
             let heading = a.along.y.atan2(a.along.x).to_degrees().rem_euclid(180.0);
             let fp = a.footprint();
@@ -408,13 +410,21 @@ fn airport_here(w: &nd_sim::World, size: nd_sim::airport::AirportSize, plan: Res
                     Line::weak(format!("runways at {heading:.0}°, the ground levelled to {:.0} m", a.level)),
                 ]
                 .into_iter()
-                // [r42-hkbugs] What it buys out, for how much, and who must move.
-                .chain(w.takes_line(&w.buy_outs_under(&fp)).map(Line::plain))
+                .chain(takes(&a, false))
                 .collect(),
                 outline: fp,
             }
         }
-        Err(why) => BuildHere::refused(what, why),
+        // [r42-hkbugs] (B11) Refused as it is, but not with the way cleared:
+        // what the shift-click charges, before it is made.
+        Err(why) => {
+            let mut no = BuildHere::refused(what, why);
+            if let Some(a) = fit.cleared {
+                no.lines.push(Line::plain(format!("shift-click clears the way for it: costs {} ({} of it earthworks and clearing)", thousands(size.cost() + a.earthwork_cost), thousands(a.earthwork_cost))));
+                no.lines.extend(takes(&a, true));
+            }
+            no
+        }
     }
 }
 
@@ -444,13 +454,21 @@ fn thousands(x: f32) -> String {
     crate::ui::fmt::thousands(x as f64)
 }
 
+/// [airport] How an airport fits at the pointer: as a click places it and,
+/// where that is refused, as a shift-click does (the way cleared for it).
+#[derive(Clone)]
+struct AirportFit {
+    plan: Result<nd_sim::airport::Airport, String>,
+    cleared: Option<nd_sim::airport::Airport>,
+}
+
 /// [airport] `World::plan_airport` for the pointer, worked out again only
 /// when it moves 10 m or the city under it changes (it tries every heading).
-fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2) -> Result<nd_sim::airport::Airport, String> {
+fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2) -> AirportFit {
     use std::hash::{Hash, Hasher};
-    static CACHE: std::sync::Mutex<Option<(u64, Result<nd_sim::airport::Airport, String>)>> = std::sync::Mutex::new(None);
+    static CACHE: std::sync::Mutex<Option<(u64, AirportFit)>> = std::sync::Mutex::new(None);
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (size, (p.x / 10.0).round() as i32, (p.y / 10.0).round() as i32, w.buildings.len(), w.roads.version, w.lots.len(), w.airports.airports.len(), w.economy.treasury >= size.cost()).hash(&mut h);
+    (size, (p.x / 10.0).round() as i32, (p.y / 10.0).round() as i32, w.buildings.len(), w.roads.version, w.lots.len(), w.airports.airports.len(), (w.economy.treasury / 1000.0) as i64).hash(&mut h);
     let key = h.finish();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, r)) = cache.as_ref() {
@@ -458,7 +476,9 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
             return r.clone();
         }
     }
-    let r = w.plan_airport(size, p, None);
+    let plan = w.plan_airport(size, p, None);
+    let cleared = if plan.is_err() { w.plan_airport_with(size, p, None, true).ok() } else { None };
+    let r = AirportFit { plan, cleared };
     *cache = Some((key, r.clone()));
     r
 }
@@ -533,6 +553,23 @@ pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: Str
 #[cfg(test)]
 mod tests {
     use nd_sim::{Vec2, World, WorldConfig};
+
+    /// [r42-hkbugs] (B11) An airport refused for the street across its site
+    /// says what clearing the way costs, and a shift-click charges that.
+    #[test]
+    fn a_refused_airport_says_what_the_shift_click_costs() {
+        let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() });
+        w.economy.treasury = 5_000_000.0;
+        w.add_road(&[Vec2::new(-700.0, 0.0), Vec2::new(700.0, 0.0)], 1, 1);
+        let size = nd_sim::airport::AirportSize::Airfield;
+        let here = super::verdict_at(&w, nd_sim::Placeable::Airport(size), Vec2::ZERO).expect("a verdict");
+        assert!(!here.ok);
+        let note = here.note();
+        let before = w.economy.treasury;
+        w.place_airport_with(size, Vec2::ZERO, None, true).expect("placed, the street cleared");
+        let paid = super::thousands(before - w.economy.treasury);
+        assert!(note.contains(&format!("shift-click clears the way for it: costs {paid} ")), "paid {paid}: {note}");
+    }
 
     /// [r37-app] (audit 11) The tool and the remote API word a toll by what
     /// was paid on its road: a four-lane booth says 6,500 and 105 a day,

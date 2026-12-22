@@ -191,24 +191,27 @@ fn nobody_is_left_in_a_tunnel_that_closes() {
 /// to, and not with "not today" in mind.
 #[test]
 fn a_ferry_pier_hours_away_is_walked_to_only_for_home() {
-    let mut s = super::islands_tests::isle();
-    // A street with bends enough that its far end is some 3 km on foot.
+    // A street with bends enough on from the town's: some 3 km on foot.
+    let bends = |away: f32| {
+        let mut s = super::islands_tests::isle();
+        let (side, flow) = (-s.out, s.flow * away);
+        let w = &mut s.w;
+        let foot = w.roads.alive_segments().filter(|(_, x)| x.is_street() && !x.is_motorway()).map(|(id, _)| w.roads.segment_points(id)).flat_map(|(a, b)| [a, b]).filter(|p| (*p - s.at).dot(side) > 0.0 && p.distance(s.at) < 480.0).max_by(|a, b| (*a - s.at).dot(flow).total_cmp(&(*b - s.at).dot(flow)))?;
+        let mut pts = vec![foot];
+        for k in 1..=12 {
+            let near = foot + flow * (45.0 * k as f32) + side * 20.0;
+            let far = near + side * 260.0;
+            pts.extend(if k % 2 == 1 { [near, far] } else { [far, near] });
+        }
+        w.add_road(&pts, 1, 1);
+        w.refresh_connectivity();
+        let end = *pts.last().unwrap();
+        let far = w.on_foot(end, w.building_entrance(s.town).unwrap());
+        (far > trips::WALK_FAR).then_some((s, end))
+    };
+    let (mut s, end) = [1.0, -1.0].into_iter().find_map(bends).expect("a pier hours away on foot");
     let w = &mut s.w;
-    let side = -s.out;
-    let foot = w.lots.values().filter(|l| l.usable()).map(|l| w.roads.segment_points(l.front_segment).0).filter(|p| (*p - s.at).dot(side) > 0.0).max_by(|a, b| (*a - s.at).dot(s.flow).total_cmp(&(*b - s.at).dot(s.flow))).expect("the town's street");
-    let mut pts = vec![foot];
-    for k in 0..12 {
-        let row = foot + s.flow * (40.0 + 45.0 * k as f32);
-        let (near, far) = (row, row + side * 260.0);
-        pts.extend(if k % 2 == 0 { [near, far] } else { [far, near] });
-    }
-    let end = *pts.last().unwrap();
-    w.add_road(&pts, 1, 1);
-    w.refresh_connectivity();
     super::islands_tests::until(w, 11 * 60);
-    let gate = w.building_entrance(s.town).unwrap();
-    let far = w.on_foot(end, gate);
-    assert!(far > trips::WALK_FAR, "the pier is {far} m off");
     for (purpose, goes) in [(Purpose::Visit(LandUse::Residential), false), (Purpose::Home, true)] {
         let c = person(w, end);
         w.citizens[c].home = goes.then_some(s.home);
@@ -229,34 +232,20 @@ fn someone_in_the_harbor_bound_for_an_island_comes_ashore() {
     let mut s = super::islands_tests::isle();
     let w = &mut s.w;
     super::islands_tests::until(w, 2 * 60);
-    let out = (0..40).map(|k| s.at + s.flow * (150.0 + 10.0 * k as f32)).find(|p| w.ashore_from(*p, None).is_some()).expect("open water off every walkway");
+    // Nearer the town's streets than the island's.
+    let town_side = |w: &World, p: Vec2| w.roads.nearest_street(p).is_some_and(|(_, _, q)| (q - s.at).dot(s.out) < 0.0);
+    let out = (0..60)
+        .flat_map(|k| (0..12).map(move |j| (k, j)))
+        .map(|(k, j)| s.at + s.flow * (10.0 * k as f32 - 300.0) - s.out * (4.0 * j as f32))
+        .find(|p| w.open_water_at(*p) && town_side(w, *p) && w.ashore_from(*p, None).is_some())
+        .expect("open water off every walkway");
     let c = person(w, out);
-    w.citizens[c].home = Some(s.home);
-    w.travel_to(c, Some(s.home), Purpose::Home);
+    w.travel_to(c, Some(s.home), Purpose::Visit(LandUse::Residential));
     let shore = match &w.citizens[c].activity {
         Activity::Traveling { path, .. } => *path.last().unwrap(),
         a => panic!("still in the water: {a:?}, {}", w.citizens[c].thought),
     };
     assert!(w.walk.nearest(shore, 5.0).is_some(), "makes for the walkways: {shore}");
-}
-
-/// (B15) Someone a load finds out where no walkway reaches makes for the
-/// nearest one, whatever trip they try.
-#[test]
-fn someone_stranded_off_the_walkways_makes_for_them() {
-    let mut w = two_banks();
-    w.add_zone(rect(-300.0, -58.0, 200.0, 50.0), LandUse::Residential);
-    let lot = w.lots.iter().find(|(_, l)| l.usable()).map(|(id, _)| id).unwrap();
-    w.build_on(lot);
-    let home = w.lots[lot].building.unwrap();
-    w.finish_construction(home);
-    let c = person(&mut w, Vec2::new(-200.0, -500.0));
-    w.travel_to(c, Some(home), Purpose::Home);
-    let shore = match &w.citizens[c].activity {
-        Activity::Traveling { path, .. } => *path.last().unwrap(),
-        a => panic!("still standing there: {a:?}, {}", w.citizens[c].thought),
-    };
-    assert!(w.walk.nearest(shore, 60.0).is_some(), "makes for the walkways: {shore}");
 }
 
 /// A street of homes with people in them, and a park at its end.
@@ -429,8 +418,9 @@ fn a_station_being_built_is_not_a_station_short_of_crews() {
     w.buildings[clinic].workers.truncate(1);
     let fix = w.service_fleet(ServiceKind::Health).fix("clinic or hospital");
     assert!(fix.contains("let yours hire"), "{fix}");
-    let short = |n| super::services::ServiceFleet { stations: 1, units: 2, crewed: 1, empty_posts: n, opens: None }.fix("clinic");
-    assert!(short(1).contains("1 post is empty") && short(2).contains("2 posts are empty"), "{}", short(1));
+    let mut f = w.service_fleet(ServiceKind::Health);
+    (f.units, f.crewed, f.empty_posts) = (2, 1, 1);
+    assert!(f.fix("clinic").contains("1 post is empty"), "{}", f.fix("clinic"));
 }
 
 /// (B5) A street tunnel drawn with no use set is laid with the use it

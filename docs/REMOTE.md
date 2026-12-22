@@ -582,7 +582,8 @@ entertainment for a stadium, ...) and lot rows carry `city_ground: true`, zone t
 zoning ("unzoned parcel: fine, a lot is made for it", "takes this lot out of the residential
 zone"). With `check: true` nothing is built: the reply is `{ok, note, lot, parcels,
 leaves_zone, outline}` or `{ok: false, reason}`, [r42-hkbugs] with `cost`, and where it stands on
-someone's building `takes` ("buys out Marrow Terrace for $27.4K: 12 households (31 people) must
+someone's building `takes` (all of it charged, and refused when the treasury cannot pay it; for an
+airport with `clear: true` what stands in its approach counts too; "buys out Marrow Terrace for $27.4K: 12 households (31 people) must
 move"), `buys_out` (ids), `buy_out`, `households_must_move` and `people_must_move`. [r19-qa2] For a station, freight yard,
 Central Station or dock `check: true` gives the Build tool's verdict (`{ok, note}` or `{ok: false,
 reason}`); for parking and tolls it is refused (`ok: false`); it never places anything (it used

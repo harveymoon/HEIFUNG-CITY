@@ -96,7 +96,7 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                         let (households, people) = w.living_in(&taken);
                         json!({
                             "ok": true, "note": site.note(), "lot": site.lot.map(key_str), "parcels": site.parcels.len(), "leaves_zone": site.leaves_zone.map(|l| l.label()), "outline": points(&site.outline),
-                            "cost": round(what.cost()), "takes": w.site_takes(&site), "buys_out": taken.iter().map(|b| key_str(*b)).collect::<Vec<_>>(), "buy_out": buy_out.round(), "households_must_move": households, "people_must_move": people,
+                            "cost": round(what.cost_on(nd_sim::zoning::polygon_area(&site.outline).abs())), "takes": w.site_takes(&site), "buys_out": taken.iter().map(|b| key_str(*b)).collect::<Vec<_>>(), "buy_out": buy_out.round(), "households_must_move": households, "people_must_move": people,
                         })
                     }
                     (_, Err(why)) => json!({ "ok": false, "reason": why }),
