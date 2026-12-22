@@ -195,7 +195,7 @@ pub enum Form {
     /// shops, offices and sky gardens in one (`Plot::megablock`).
     MegaBlock,
     /// [r42-density] A podium of shops filling the plot with a slender tower
-    /// of flats or offices on it (`crate::podium`).
+    /// of apartments or offices on it (`crate::podium`).
     PodiumTower,
 }
 

@@ -2,12 +2,12 @@
 //! builds them and how high, whether the town would fill one, the site one
 //! needs, and putting one up on empty plots or in place of low buildings.
 //!
-//! Dear, busy land in a high-rise district goes to 30-60 storeys at once.
+//! Expensive, busy land in a high-rise district goes to 30-60 floors at once.
 //! (Every new building there was a walk-up or a mid-rise: the tier's 2-15
 //! floors, then a step of the densifying developers', then another. A
 //! 40-day Hong Kong stood 10-25 floors high on lawns.) What it is for
 //! follows the town, not the zone's name alone: shop land where the offices
-//! have floors to spare takes flats over the shops, so a business district
+//! have floors to spare takes apartments over the shops, so a business district
 //! has people living in it.
 //!
 //! No draws from the world's stream.
@@ -15,7 +15,7 @@
 use super::*;
 use crate::podium::{floors_for_score, score, MAX_LOTS, MAX_OLD_FLOORS, MIN_FLOORS, MIN_SITE_M2, WANT_SITE_M2};
 
-/// A developer puts up flats for the people the town will have when they
+/// A developer puts up apartments for the people the town will have when they
 /// open: this many days of today's growth ...
 const LOOK_AHEAD_DAYS: f32 = 10.0;
 /// ... or, in a town that has stopped growing because its homes are full,
@@ -34,7 +34,7 @@ const SPARE_DESKS: f32 = 0.25;
 const MIN_SIDE: f32 = 16.0;
 
 impl World {
-    /// Storeys land here builds in one go: a podium tower's height from the
+    /// Floors land here builds in one go: a podium tower's height from the
     /// land's value, the district's architecture and the life on its street
     /// (`podium::score`), under every height limit and no higher than a town
     /// this size carries; `None` where the land builds no towers (cheap or
@@ -77,7 +77,7 @@ impl World {
         (e.posts_room + e.jobs_free) as f32 <= SPARE_DESKS * e.jobs_permanent as f32
     }
 
-    /// What a tower on `lot` would be: offices where they are wanted, flats
+    /// What a tower on `lot` would be: offices where they are wanted, apartments
     /// over shops where homes are (on shop land too, but for ground the
     /// player set aside for offices); `None` while neither is.
     pub fn tower_use_at(&self, lot: LotId) -> Option<LandUse> {
@@ -123,7 +123,7 @@ impl World {
         (area >= MIN_SITE_M2 && whole.width() >= MIN_SIDE && whole.depth() >= MIN_SIDE).then_some(ours)
     }
 
-    /// The podium tower `primary` would get today: its use, storeys and
+    /// The podium tower `primary` would get today: its use, floors and
     /// plots; or why it gets none (the land, the town's need, what stands
     /// there, the site).
     pub fn podium_plan(&self, primary: LotId) -> Result<(LandUse, u8, Vec<LotId>), &'static str> {
@@ -154,7 +154,7 @@ impl World {
         })
     }
 
-    /// A developer puts a podium tower on `primary` and the plots round it:
+    /// A developer puts a podium tower on `primary` and the plots around it:
     /// on empty ground, or in place of a building nobody lives in. `None`
     /// where [`World::podium_plan`] or the sums say no.
     pub fn raise_podium(&mut self, primary: LotId, rng: &mut SimRng) -> Option<BuildingId> {
@@ -178,7 +178,7 @@ impl World {
         b.plot.extra_lots = rest.clone();
         b.ground = area;
         b.recompute_capacity();
-        // Not a tower whose flats would stand empty.
+        // Not a tower whose apartments would stand empty.
         if lu == LandUse::Residential && b.homes as f32 > self.homes_wanted() + b.homes as f32 * 0.5 {
             return None;
         }
@@ -187,7 +187,7 @@ impl World {
         }
         let dev = self.builder_for(primary, rng);
         let dev_name = self.estate.owners.get(dev).map(|o| o.name.clone()).unwrap_or_default();
-        // Offices go by a firm's name, flats by a building's.
+        // Offices go by a firm's name, apartments by a building's.
         let name = if lu == LandUse::Commercial { names::business_name(BusinessKind::Office, rng.random()) } else { None }.unwrap_or_else(|| names::building_name(rng, LandUse::Residential));
         let memory = format!("{dev_name} bought the block for {name}, {floors} floors. We had to go.");
         let bid = match old {
@@ -263,7 +263,7 @@ impl World {
     }
 }
 
-/// How many buildings round a scrap of ground, and how high on average,
+/// How many buildings around a scrap of ground, and how high on average,
 /// make it a court inside a dense block.
 const COURT_BUILDINGS: u32 = 5;
 const COURT_FLOORS: f32 = 4.0;
@@ -280,7 +280,7 @@ pub struct DenseGround {
 impl DenseGround {
     const CELL: f32 = 40.0;
 
-    /// Is the ground round `p`, `area` m2 of it, inside a dense block:
+    /// Is the ground around `p`, `area` m2 of it, inside a dense block:
     /// homes, shops and offices of some height on every side of it?
     pub fn encloses(&self, p: Vec2, area: f32) -> bool {
         if area > COURT_MAX_M2 {

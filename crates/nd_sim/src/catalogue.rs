@@ -843,7 +843,7 @@ pub struct BusinessRow {
     /// [r42-density] Gross floor area one post takes here, m2 (a real place of
     /// its kind fully staffed: an office 14, a shop 25-30, a kitchen 15, a
     /// works 35-60). 0: it works its ground, not its floors (a farm, a pit,
-    /// a yard, a car park), and its posts go by the plot (`crate::posts`).
+    /// a yard, a parking lot), and its posts go by the plot (`crate::posts`).
     pub floor_per_post: f32,
 }
 

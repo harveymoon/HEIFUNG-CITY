@@ -1144,7 +1144,7 @@ impl Building {
                     _ => (homes, jobs),
                 }
             }
-            // [r42-density] A podium tower: its shaft's floor area in flats.
+            // [r42-density] A podium tower: its shaft's floor area in apartments.
             Some(crate::estate::Form::PodiumTower) => (self.podium_homes(), jobs),
             // [megablocks] An arcology's homes are its towers' (its plan);
             // its jobs are all in its units (tenants), none its own.
@@ -1220,7 +1220,7 @@ impl Building {
         if self.ground > 0.0 { self.ground } else { crate::posts::PLOT_M2 * self.plots() as f32 }
     }
 
-    /// [r42-density] Gross floor area of one storey, m2: `floor` counted
+    /// [r42-density] Gross floor area of one floor, m2: `floor` counted
     /// from the street (a podium fills its plot, the tower over it does
     /// not).
     pub fn storey_m2(&self, floor: u8) -> f32 {
@@ -1243,7 +1243,7 @@ impl Building {
     }
 
     /// [r42-density] Homes in a podium tower: its shaft's floor area in
-    /// flats of its tier (`posts::flat_m2`), more in split ones.
+    /// apartments of its tier (`posts::flat_m2`), more in split ones.
     fn podium_homes(&self) -> u16 {
         if self.land_use != LandUse::Residential {
             return 0;

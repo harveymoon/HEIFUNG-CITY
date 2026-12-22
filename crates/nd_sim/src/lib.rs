@@ -102,7 +102,7 @@ pub mod undercroft;
 // [r34-trees] The wild trees: the density field, the clearing rules, burnt ground.
 pub mod vegetation;
 /// What the Buildings tool places: the catalogue, its categories and costs.
-/// [r42-density] The podium tower: what dear, busy land in a high-rise
+/// [r42-density] The podium tower: what expensive, busy land in a high-rise
 /// district builds.
 pub mod podium;
 /// [r42-density] Posts from floor area: the one rule for a workplace's jobs.

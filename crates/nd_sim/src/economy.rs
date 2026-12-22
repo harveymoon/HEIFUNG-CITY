@@ -702,8 +702,8 @@ impl Economy {
     }
 
     /// [r42-density] Free homes people would move into: the cheap and middle
-    /// ones, and of the dear ones the few that change hands (Harvey's big
-    /// city had 1,900 dear flats empty and 150 others: to nearly everyone
+    /// ones, and of the expensive ones the few that change hands (Harvey's big
+    /// city had 1,900 expensive apartments empty and 150 others: to nearly everyone
     /// coming for work it was full).
     pub fn homes_open(&self) -> u32 {
         let dear = self.homes_high_free.min(self.homes_free);

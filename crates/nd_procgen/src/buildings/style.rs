@@ -685,7 +685,7 @@ styles! {
     /// (the pitches, tents and fires are drawn live). Appended.
     Campground { label: "campground", family: Special, cluster: 0.0, draw: |g, c, r, _| camping::campground(g, c, r) },
     /// [r42-density] A podium of shops filling the plot, slender towers of
-    /// flats or offices on it (`nd_sim::podium`). Appended.
+    /// apartments or offices on it (`nd_sim::podium`). Appended.
     PodiumTower { label: "podium tower", family: Spire, cluster: 0.8, draw: |g, c, r, _| podium::podium_tower(g, c, r) },
 }
 

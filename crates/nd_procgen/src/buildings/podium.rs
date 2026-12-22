@@ -1,11 +1,11 @@
 //! [r42-density] The podium tower (`nd_sim::podium`): Hong Kong's ordinary
 //! dense building. A podium of shops fills the plot to the sidewalk, three
-//! to six storeys: shop bays and a deep ledge along the street, big shop
+//! to six floors: shop bays and a deep ledge along the street, big shop
 //! windows over them, louvered garage floors up to a paved podium garden.
-//! On it stand one or two slender towers: flats in the cross plan of every
+//! On it stand one or two slender towers: apartments in the cross plan of every
 //! Hong Kong estate (a middle bay standing out between two wings, crammed
 //! windows, a refuge floor part way up) or an office shaft in curtain wall.
-//! Storeys drawn are the sim's (`Ctx::floors`), the podium's share of them
+//! Floors drawn are the sim's (`Ctx::floors`), the podium's share of them
 //! `podium_floors`. Walls, glass, signs and wear are the palette's and the
 //! shared kits', as on every style.
 
@@ -24,9 +24,9 @@ use rand::Rng;
 /// little more, so its ledge, awnings and signs hang over its own ground.
 const EDGE: f32 = 0.35;
 const FRONT: f32 = 1.1;
-/// A podium storey is this much taller than a flat's, m (shop ceilings).
+/// A podium floor is this much taller than an apartment's, m (shop ceilings).
 const TALL: f32 = 0.5;
-/// How far the middle bay of a tower of flats stands out from its wings,
+/// How far the middle bay of a tower of apartments stands out from its wings,
 /// share of the depth.
 const BAY: f32 = 0.11;
 
@@ -71,7 +71,7 @@ fn plans(pod: &[Vec2]) -> Vec<Plan> {
         let fit = (0..12).map(|k| k as f32 / 11.0).map(|t| Plan { at: Vec2::new(u, v).lerp(to, t), w: w * (1.0 - 0.45 * t), d: d * (1.0 - 0.45 * t) }).find(stands);
         out.extend(fit);
     }
-    // A plot too odd for that: a tower as big as fits round its middle.
+    // A plot too odd for that: a tower as big as fits around its middle.
     if out.is_empty() {
         let r = inradius(pod).max(4.0);
         out.push(Plan { at: mid, w: r * 1.2, d: r * 1.2 });
@@ -102,7 +102,7 @@ pub fn podium_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let towers = plans(&pod);
     podium_garden(g, c, rng, &pod, &towers, ph);
     for (i, p) in towers.iter().enumerate() {
-        // The second of a pair a few storeys lower.
+        // The second of a pair a few floors lower.
         let n = if i == 0 { up } else { (up - 2 - (mix_hash(c.seed, 0x70D) % 3) as i32).max(1) };
         if c.land_use == LandUse::Commercial {
             office_shaft(g, c, rng, p, ph, n, fh);
@@ -112,14 +112,14 @@ pub fn podium_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
 }
 
-/// The podium on `pod`, `pf` storeys of `fh`.
+/// The podium on `pod`, `pf` floors of `fh`.
 fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, fh: f32) {
     let f = &c.frame;
     let pal = c.palette;
     let ph = pf as f32 * fh;
     let glassy = c.land_use == LandUse::Commercial || c.tier == Tier::High;
-    // Storeys of big shop windows over the street's, the garage over them:
-    // a storey or two of it, none under offices (theirs is underground).
+    // Floors of big shop windows over the street's, the garage over them:
+    // a floor or two of it, none under offices (theirs is underground).
     let shops = if c.land_use == LandUse::Commercial { pf - 1 } else { (pf - 2).max(1) };
     let decks = (pf - 1 - shops).max(0);
     let (s, wall): (Surface, [f32; 3]) = if glassy { (Stone, mul(pal.stone, 1.05 - 0.2 * c.wear)) } else { (Concrete, mul(pick(rng, &pal.concrete), 0.95 - 0.2 * c.wear)) };
@@ -182,7 +182,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], pf: i32, 
     hk::corner_neon(g, c, &mut d, &front, hk::street_end(&front), fh + 0.8, ph - fh - 1.2);
 }
 
-/// A storey of big shop windows on `face` from `y0`: a pane every 3.4 m in
+/// A floor of big shop windows on `face` from `y0`: a pane every 3.4 m in
 /// a dark frame, lit when the shop is open.
 fn show_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, fh: f32, frame: [f32; 3]) {
     let n = ((face.len - 1.0) / 3.4).floor() as i32;
@@ -204,8 +204,8 @@ fn show_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: 
     }
 }
 
-/// Garage storeys: a dark opening the length of the wall behind three
-/// blades a storey.
+/// Garage floors: a dark opening the length of the wall behind three
+/// blades a floor.
 fn louvers(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, col: [f32; 3]) {
     let f = &c.frame;
     let w = face.len - 1.6;
@@ -224,7 +224,7 @@ fn louvers(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32
 }
 
 /// The podium's roof round the towers: paved, planters and trees along the
-/// street edge, a pool on a dear one, plant along the back.
+/// street edge, a pool on an expensive one, plant along the back.
 fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], towers: &[Plan], y: f32) {
     let f = &c.frame;
     let pal = c.palette;
@@ -246,7 +246,7 @@ fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], to
         }
     }
     let (lo, hi) = bounds(pod);
-    // The pool of a dear block, on whichever side has the room.
+    // The pool of an expensive block, on whichever side has the room.
     if c.tier == Tier::High && c.land_use != LandUse::Commercial {
         for u in [lo.x + 5.0, hi.x - 5.0] {
             let p = Vec2::new(u, (lo.y + hi.y) * 0.5);
@@ -269,7 +269,7 @@ fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], to
     }
 }
 
-/// A tower of flats: the cross plan, storey over storey of small windows,
+/// A tower of apartments: the cross plan, floor over floor of small windows,
 /// a refuge floor, tanks and lift rooms on its roof.
 #[allow(clippy::too_many_arguments)]
 fn flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, floors: i32, fh: f32, which: u64) {
@@ -300,7 +300,7 @@ fn flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, floor
         if let Some(t) = bands {
             hk::tile_bands(g, c, face, y0, floors - 1, fh, t);
         }
-        // Two runs of storeys, the refuge floor between them left open.
+        // Two runs of floors, the refuge floor between them left open.
         let cut = refuge.unwrap_or(floors);
         hk::flat_windows_on(g, c, rng, face, y0, cut, fh, spacing, 0.12 + 0.15 * c.style.clutter, cages, dress, Some((s, col)));
         if let Some(r) = refuge {

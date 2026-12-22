@@ -6,7 +6,7 @@
 //! every office in town ran at before) and fills its floors as it does well
 //! and the town has the hands for it, up to a real place of its kind: the
 //! catalogue's `floor_per_post` (an office 14 m2 gross a worker, a shop
-//! 25-30, a kitchen 15, a works 35-60). How far a firm has got is saved
+//! 25-30, a kitchen 15, a factory 35-60). How far a firm has got is saved
 //! with it as the floor area it runs a post on (`Building::post_m2`,
 //! `Unit::post_m2`; 0: as it opened), so the size of the building, not the
 //! number of its floors, sets its staff, and a city saved before the rule
@@ -33,14 +33,14 @@ pub const OPENING_TOWER: f32 = 160.0;
 /// ... in a shop unit on the street and in a mall's.
 pub const OPENING_SHOP_UNIT: f32 = 50.0;
 pub const OPENING_MALL: f32 = 37.0;
-/// A works opens with this many posts a storey on each plot (a line, a
+/// A factory opens with this many posts a floor on each plot (a line, a
 /// store, a yard), whatever the plot.
 pub const WORKS_POSTS_A_STOREY: u16 = 8;
 /// Fewest posts of a building that is one business.
 pub const MIN_POSTS: u16 = 3;
 
 /// Gross floor area a post takes in a real place of `kind`, m2; `None` for
-/// the trades that work their ground (farms, pits, yards, car parks).
+/// the trades that work their ground (farms, pits, yards, parking lots).
 pub fn real_m2(kind: BusinessKind) -> Option<f32> {
     let m = kind.row().floor_per_post;
     (m > 0.0).then_some(m)
@@ -51,7 +51,7 @@ pub fn posts_at(area: f32, m2: f32) -> u16 {
     (area / m2.max(1.0)).round().clamp(0.0, 20_000.0) as u16
 }
 
-/// Posts a building of `lu` with `area` m2 of floor on `storeys` storeys
+/// Posts a building of `lu` with `area` m2 of floor on `storeys` floors
 /// over `plots` plots opens with.
 pub fn opening_posts(lu: LandUse, area: f32, storeys: u8, plots: u16) -> u16 {
     match lu {
@@ -68,9 +68,9 @@ pub fn unit_opening_posts(shopfront: bool, area: f32, tower: bool) -> u16 {
     posts_at(area, if shopfront { OPENING_SHOP_UNIT } else if tower { OPENING_TOWER } else { OPENING_OFFICE })
 }
 
-/// Gross floor area a flat in a podium tower takes, m2, its share of the
+/// Gross floor area an apartment in a podium tower takes, m2, its share of the
 /// lifts and landings included (Hong Kong's small, middling and large
-/// flats; ordinary blocks keep their homes a floor).
+/// apartments; ordinary blocks keep their homes a floor).
 pub fn flat_m2(tier: Tier) -> f32 {
     match tier {
         Tier::Low => 45.0,

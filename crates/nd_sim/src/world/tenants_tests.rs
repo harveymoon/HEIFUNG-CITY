@@ -45,7 +45,7 @@ fn units_follow_floors_and_street_front() {
 #[test]
 fn the_buildings_own_business_keeps_the_units_its_kind_wants() {
     let mut b = plain(LandUse::Commercial, 4, Tier::Mid);
-    // (A storey of 300 m2, as the units are cut from.)
+    // (A floor of 300 m2, as the units are cut from.)
     b.ground = 300.0 / crate::posts::BUILT_COVER;
     b.recompute_capacity();
     let all = b.jobs;

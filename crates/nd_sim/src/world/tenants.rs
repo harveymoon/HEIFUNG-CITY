@@ -38,7 +38,7 @@ pub const MAX_PODIUM_SHOPS: usize = 8;
 pub const PODIUM_BIG_SHOPS: usize = 2;
 /// [r42-density] How far people walk for bread, m (straight line: about
 /// four minutes on foot), and how many must live within it for a block of
-/// flats there to open a shop of its own when none is.
+/// apartments there to open a shop of its own when none is.
 pub const SHOP_REACH: f32 = 300.0;
 pub const SHOP_REACH_PEOPLE: usize = 120;
 /// [r42-density] People living within this of a shopfront, m, are its
@@ -205,10 +205,10 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     v
 }
 
-/// [r42-density] The units of a podium tower whose podium storey is `plate`
+/// [r42-density] The units of a podium tower whose podium floor is `plate`
 /// m2: a row of shops along the street, big shops over them, and offices
 /// in the rest of the podium and up the tower where it is an office tower
-/// (under flats the rest of the podium is the lobby, the garage and the
+/// (under apartments the rest of the podium is the lobby, the garage and the
 /// residents' own).
 fn podium_layout(lu: LandUse, floors: u8, frontage: f32, plate: f32) -> Vec<Unit> {
     let unit = |lo: u8, hi: u8, share: f32, area: f32, shopfront: bool| Unit { lo, hi, share, area, shopfront, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 };
@@ -641,7 +641,7 @@ impl World {
 
     /// [tenants] What an empty shopfront in `host` would open as: one of
     /// the shop kinds the market would open now (`kinds_viable`), cafés and
-    /// bookshops on dear streets too; picked by hash. `None`: nothing would
+    /// bookshops on expensive streets too; picked by hash. `None`: nothing would
     /// pay its way here.
     pub(in crate::world) fn shop_for_unit(&self, host: BuildingId, jobs: u16, salt: u64, role: UnitRole) -> Option<BusinessKind> {
         let h = self.buildings.get(host)?;
@@ -739,12 +739,12 @@ impl World {
         self.buildings.iter().filter(|(_, b)| b.vacant_units() > 0 && b.operating() && !b.is_derelict()).map(|(id, _)| id).collect()
     }
 
-    /// [r42-density] Shops under homes follow the people who live round them:
-    /// a block of flats with an empty shopfront lets it where more than
+    /// [r42-density] Shops under homes follow the people who live around them:
+    /// a block of apartments with an empty shopfront lets it where more than
     /// [`PEOPLE_A_SHOP`] live within [`STREET_REACH`] for every shop open
     /// there, or in the block itself for every shop open in it (six hundred
     /// people over a podium keep its shops, however many the office street
-    /// round it has), the shortest first, [`STREET_LETS_PER_DAY`] a day. The
+    /// around it has), the shortest first, [`STREET_LETS_PER_DAY`] a day. The
     /// first of all is a grocer where [`SHOP_REACH_PEOPLE`] have no food
     /// shop within [`SHOP_REACH`] (Hong Kong's Mid-Levels grew to 4,000
     /// people with not one shop); else a kind that pays its way in town, the
@@ -769,7 +769,7 @@ impl World {
         }
         let people = |p: Vec2, r: f32| homes.iter().filter(|h| h.0.distance(p) <= r).map(|h| h.1).sum::<usize>();
         // Each host: where it is, its empty shopfront, the people in it and
-        // round it.
+        // around it.
         let streets: Vec<(BuildingId, usize, Vec2, [usize; 3])> = hosts
             .iter()
             .filter_map(|h| {
@@ -812,7 +812,7 @@ impl World {
         for (host, i, kind, alone) in let_to {
             let mut z = Business::new(kind, self.buildings[host].units[i].jobs);
             let name = &self.buildings[host].name;
-            z.origin = Some(if alone > 0 { format!("Opened under {name}: {alone} people live round here and there was no food shop in walking reach.") } else { format!("Opened under {name}, for the people who live on this street.") });
+            z.origin = Some(if alone > 0 { format!("Opened under {name}: {alone} people live around here and there was no food shop in walking reach.") } else { format!("Opened under {name}, for the people who live on this street.") });
             if self.open_tenant(host, i, z, None).is_some() {
                 self.economy.market.tenants_let_total += 1;
             }

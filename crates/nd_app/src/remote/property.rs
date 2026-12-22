@@ -60,7 +60,7 @@ pub fn building_land(w: &World, id: BuildingId) -> Value {
         "land_density": round(w.lots.get(b.lot).map_or(0.0, |l| w.land_density_at(l.center))),
         "pressure_floors": w.pressure_floors(b.lot),
         "height_cap": w.height_cap(b.lot),
-        // [r42-density] Storeys a tower here would have, or why none.
+        // [r42-density] Floors a tower here would have, or why none.
         "tower_plan": w.podium_plan(b.lot).map_or_else(|why| json!(why), |(lu, floors, plots)| json!({ "use": lu.label().to_lowercase(), "floors": floors, "plots": plots.len() })),
         "wants_to_expand": w.wants_to_expand(id),
         "owned_with": w.owned_with(id).iter().map(|p| key_str(*p)).collect::<Vec<_>>(),

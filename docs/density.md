@@ -21,19 +21,19 @@ of offices with no homes.
 
 ### Posts from floor area (`crates/nd_sim/src/posts.rs`)
 
-A workplace's jobs were a count per storey (3 or 4 in a shop or office, 8 in a works, whatever the
+A workplace's jobs were a count per floor (3 or 4 in a shop or office, 8 in a factory, whatever the
 plot). They go by floor area now, in one place:
 
 - **Floor area**: `Building::floor_area`, from the ground it stands on (`Building::ground`, all its
-  plots, measured when it is built and once a day) and the share of it a storey covers (0.55; a podium
+  plots, measured when it is built and once a day) and the share of it a floor covers (0.55; a podium
   0.9, the shaft on it 0.36).
 - **A real place's posts**: `floor_per_post` in the business catalogue, gross m2 a post, by kind (the
-  table below). Trades that work their ground (farms, pits, yards, car parks) have none: their posts go
+  table below). Trades that work their ground (farms, pits, yards, parking lots) have none: their posts go
   by the plot as before.
 - **How full it runs**: a place opens sparsely (an office a post every 60 m2, a street shop 50, a night
-  out 100, a works 8 a storey a plot: about what every place in town ran at before), and
+  out 100, a factory 8 a floor a plot: about what every place in town ran at before), and
   `World::open_posts` (once a day) lets a firm with every post filled take on up to 15% more on the
-  floors it has: a works while its trade pays, a shop or a kitchen when it takes 1.3 times what it costs
+  floors it has: a factory while its trade pays, a shop or a kitchen when it takes 1.3 times what it costs
   (from 1.05 its trade pays for a second shop instead), an office while the town has people for the desks. The floor a post runs on is saved with the firm (`Building::post_m2`, `Unit::post_m2`).
 - **Balance**: a day's new posts are at most a quarter of the hands there are (the jobless over 3%, and
   the grown-ups the empty homes would bring) and at most 250 (6% of the jobs of a town of 4,000, 1.3% of
@@ -42,7 +42,7 @@ plot). They go by floor area now, in one place:
   fuller office brings its people's pay, taxes and lunches into town and costs nobody here anything.
 - **Room before building**: the desks the offices could still put in (`Economy::posts_room`) meet a
   shortage of jobs before new workplaces are built for it (`Economy::job_gap`), and never pull homes by
-  themselves. A firm fills its floors before it rents the unit next door or adds a storey.
+  themselves. A firm fills its floors before it rents the unit next door or adds a floor.
 - **Older cities** load with exactly the posts they had (migration 30, "posts from floor area") and fill
   up from there.
 
@@ -137,15 +137,15 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 
 - **Where**: `World::tall_floors_at` scores a lot: its land value, plus the district look (Kowloon 0.25,
   Skyline Luxe 0.2, Empire and Neon strip 0.1, Tech campus 0.05, no look -0.05; the low looks never),
-  plus up to 0.25 for a busy street. From 0.75 it builds 30 storeys, at 1.25 60, under every height
+  plus up to 0.25 for a busy street. From 0.75 it builds 30 floors, at 1.25 60, under every height
   limit and no higher than a town of its size carries (`towers::height_for_population`; none under 1,200
   people, before the land pressure is measured, beside a mansion, under a deck, on a gravel road or in
   a historic district).
 - **When**: `World::homes_wanted`: ten days of today's growth, or the people the open jobs and empty
   desks would bring (at most a quarter of the homes there are, and 1,500), and 8% spare, less the homes
-  going up and those free (of the dear flats only a twelfth: `Economy::homes_open`). Offices (`offices_wanted`) only when the desks the town's offices could still put in are under
+  going up and those free (of the expensive apartments only a twelfth: `Economy::homes_open`). Offices (`offices_wanted`) only when the desks the town's offices could still put in are under
   a quarter of its jobs.
-- **What**: flats over shops, on land zoned for homes and on shop land too while offices are not wanted
+- **What**: apartments over shops, on land zoned for homes and on shop land too while offices are not wanted
   (so a business district has people living in it); offices over shops when they are. Ground the player
   set aside for offices takes offices only.
 - **The site**: up to 6 plots next to each other, 520 m2 at least and 1,100 wanted, 16 m each way; low
@@ -154,8 +154,8 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 - **Who builds**: empty plots at once (`develop`; an empty plot for homes on such land waits while the
   town would not fill a tower, and its card says so), the densifying developers' few a day (`densify`),
   the land market's sales (`buy_out_step`). It replaces the step-by-step rebuilds on such land.
-- **In it**: a podium of 3-6 storeys (a ninth of its floors) with a row of shops on the street and two big
-  ones over them, let like any units; flats of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
+- **In it**: a podium of 3-6 floors (a ninth of its floors) with a row of shops on the street and two big
+  ones over them, let like any units; apartments of 45, 65 or 100 m2 gross by tier in the shaft, or offices.
 - **Drawn** by `nd_procgen` `buildings/podium.rs` (style `PodiumTower`); in the Empire District as the
   setback tower.
 
@@ -164,7 +164,7 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 ### Shops in reach, and courts
 
 - `World::let_to_the_street` (daily, before the owners' own lets): shops under homes follow the people who
-  live round them. A block of flats with an empty shopfront lets it where more than 90 people live within
+  live around them. A block of apartments with an empty shopfront lets it where more than 90 people live within
   150 m for every shop open there (Hong Kong's old districts have one for every 80 to 100), or in the
   block itself for every shop open in it (a tower keeps its podium), the shortest first, eight a day at most, to a kind that pays its way in town and the street has fewest of.
   First of all come homes with no food shop within 300 m (120 people or more): they get a grocer.
@@ -173,7 +173,7 @@ Measured on main (hk_d10, big82, dc2_d68 and island_d108 as they load, together)
 - Leftover ground inside a dense block (`World::court_parcels`, `DenseGround::encloses`: five buildings
   or more on three sides or more, 4 floors on average) is drawn paved: a service court, or on a big
   one a pocket park with a ball court, planters and benches (`vacant::generate_court`). Empty lots there
-  the same, and the ground round the buildings is paved to the lot lines (`LotFill::Court`).
+  the same, and the ground around the buildings is paved to the lot lines (`LotFill::Court`).
 
 @@NUMBERS@@
 

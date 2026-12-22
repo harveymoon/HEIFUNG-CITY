@@ -958,7 +958,7 @@ impl World {
         s.stats.stolen_today = 0.0;
     }
 
-    /// [r42-density] The crime heat round a home at `p` as its people feel
+    /// [r42-density] The crime heat around a home at `p` as its people feel
     /// it: per head, where many live (`FEAR_CROWD`).
     pub fn fear_at(&self, p: Vec2) -> f32 {
         self.society.crime.heat_at(p, FEAR_RADIUS) / (self.estate.pressure.residents_near(p, FEAR_RADIUS) / FEAR_CROWD).max(1.0)

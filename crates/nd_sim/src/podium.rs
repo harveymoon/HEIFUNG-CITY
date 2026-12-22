@@ -1,20 +1,20 @@
 //! [r42-density] The podium tower: Hong Kong's ordinary dense building. A
-//! podium of shops fills the whole plot to the sidewalk, 3 to 6 storeys;
-//! one or two slender towers of flats or offices, 30 to 60 storeys in all,
-//! stand on it. It is what dear, busy land in a high-rise district builds
+//! podium of shops fills the whole plot to the sidewalk, 3 to 6 floors;
+//! one or two slender towers of apartments or offices, 30 to 60 floors in all,
+//! stand on it. It is what expensive, busy land in a high-rise district builds
 //! (`World::tall_floors_at`), from the first building, not a tier at a
 //! time. The facts are here; the sites and the deals are
 //! `world/estate/podium.rs`; `nd_procgen` `buildings/podium.rs` draws it.
 
 use crate::districts::Look;
 
-/// Storeys of a podium tower, podium included.
+/// Floors of a podium tower, podium included.
 pub const MIN_FLOORS: u8 = 30;
 pub const MAX_FLOORS: u8 = 60;
 /// Share of the site its podium and its tower (or towers) cover.
 pub const PODIUM_COVER: f32 = 0.9;
 pub const TOWER_COVER: f32 = 0.36;
-/// The site it needs, m2 (a slender 30-storey block and its podium), and
+/// The site it needs, m2 (a slender 30-floor block and its podium), and
 /// the plots it is assembled from at most.
 pub const MIN_SITE_M2: f32 = 520.0;
 /// A developer goes on buying the plots next door until the site is this
@@ -32,7 +32,7 @@ pub const SCORE_FULL: f32 = 1.25;
 pub const BUSY_DENSITY: f32 = 150.0;
 pub const BUSY_WEIGHT: f32 = 0.25;
 
-/// Storeys of the podium under a tower of `floors`.
+/// Floors of the podium under a tower of `floors`.
 pub fn podium_floors(floors: u8) -> u8 {
     (floors / 9).clamp(3, 6).min(floors.saturating_sub(1).max(1))
 }
@@ -58,14 +58,14 @@ pub fn score(value: f32, look: Option<Look>, density: f32) -> Option<f32> {
     Some(value + look_lift(look)? + (density / BUSY_DENSITY).clamp(0.0, 1.0) * BUSY_WEIGHT)
 }
 
-/// Storeys such land builds, or `None` where it builds no towers.
+/// Floors such land builds, or `None` where it builds no towers.
 pub fn floors_for_score(s: f32) -> Option<u8> {
     let t = (s - SCORE_FROM) / (SCORE_FULL - SCORE_FROM);
     (t >= 0.0).then(|| (MIN_FLOORS as f32 + (MAX_FLOORS - MIN_FLOORS) as f32 * t.min(1.0)).round() as u8)
 }
 
 /// Floor area of a podium tower of `floors` on `ground` m2: the podium's
-/// storeys and the tower's.
+/// floors and the tower's.
 pub fn floor_area(ground: f32, floors: u8) -> f32 {
     let p = podium_floors(floors) as f32;
     ground * (PODIUM_COVER * p + TOWER_COVER * (floors as f32 - p).max(0.0))
@@ -80,13 +80,13 @@ mod tests {
         let f = |v, l, d| score(v, l, d).and_then(floors_for_score);
         // Tsim Sha Tsui on day 10: middling land, a full street, Kowloon.
         assert!(f(0.4, Some(Look::Kowloon), 120.0).is_some());
-        // Central: dear, not busy yet.
+        // Central: expensive, not busy yet.
         assert!(f(0.68, Some(Look::SkylineLuxe), 20.0).is_some());
         // The same land in a suburb, a lane, an eco village: never.
         for l in [Look::Suburban, Look::Garden, Look::Lantern, Look::SolarpunkGreen, Look::Historic, Look::Patchwork] {
             assert_eq!(f(0.95, Some(l), 400.0), None, "{l:?}");
         }
-        // Cheap land in the Walled Quarter, a quiet dear street in a plain
+        // Cheap land in the Walled Quarter, a quiet expensive street in a plain
         // town: no.
         assert_eq!(f(0.1, Some(Look::Kowloon), 400.0), None);
         assert_eq!(f(0.72, None, 30.0), None);

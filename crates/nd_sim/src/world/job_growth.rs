@@ -10,7 +10,7 @@
 //!   finishes those whose works are done (`Building::extension`).
 //! - `open_posts` (daily, before them): [r42-density] firms fill the floors
 //!   they have (`crate::posts`): an office while the town has people for the
-//!   desks, a shop or a works while it is busy and pays.
+//!   desks, a shop or a factory while it is busy and pays.
 //! - `commute_job_moves` (daily): workers with a long way to work take a
 //!   free job at least half as far, paying about as well.
 //! - `commute_home_move` (per household, from `daily_household`): a
@@ -58,7 +58,7 @@ pub const MOVE_SETTLE_DAYS: u64 = 7;
 /// [r42-density] A firm takes on at most this share more people a day.
 pub const POSTS_STEP: f32 = 0.15;
 /// [r42-density] Takings over costs at which a business with every post
-/// filled takes on more people: a works as soon as it pays; a shop or a
+/// filled takes on more people: a factory as soon as it pays; a shop or a
 /// kitchen only when it is run off its feet. Between the two its trade
 /// pays for a second one (`develop::COVER_TO_EXPAND`), under other homes:
 /// when shops hired at the same margin they ate the earnings that brought
@@ -156,7 +156,7 @@ impl World {
 
     /// [r42-density] Firms with every post filled take on more people on
     /// the floors they have, before they build or rent more: a shop, a
-    /// kitchen or a works while its trade pays, an office while the town has
+    /// kitchen or a factory while its trade pays, an office while the town has
     /// people for the desks (its clients are out of town). No more posts a
     /// day than the town's jobless and the grown-ups its empty homes would
     /// bring can fill in a few days, so jobs and homes fill together and a
@@ -194,7 +194,7 @@ impl World {
             self.set_posts(id, posts.max(crate::posts::MIN_POSTS));
             self.job_growth.posts_closed_total += was.saturating_sub(self.buildings[id].jobs) as u32;
         }
-        // The shops, kitchens and works first: the town eats before it types.
+        // The shops, kitchens and factories first: the town eats before it types.
         firms.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         for (_, _, id, room) in firms {
             if budget == 0 {

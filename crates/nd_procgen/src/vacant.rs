@@ -144,7 +144,7 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
     let pal = palette;
     let area = site.area();
     pave(&mut g, &site.inner, mul(pal.paving, 0.82), seed);
-    // The ball court: the biggest that fits with a walk round it.
+    // The ball court: the biggest that fits with a walk around it.
     let court = [(26.0f32, 14.0f32), (20.0, 11.0), (15.0, 8.5)].into_iter().find(|(l, w)| {
         let c = |a: f32, b: f32| mid + along * (l * 0.5 + 2.2) * a + across * (w * 0.5 + 2.2) * b;
         area > 700.0 && [c(1.0, 1.0), c(1.0, -1.0), c(-1.0, 1.0), c(-1.0, -1.0), c(1.0, 0.0), c(-1.0, 0.0), c(0.0, 1.0), c(0.0, -1.0)].iter().all(|p| site.inside(*p, 0.2))

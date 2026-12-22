@@ -9,7 +9,7 @@ use crate::districts::Look;
 use crate::estate::{Form, Pressure, PRESSURE_CELL};
 use crate::world::test_util::rect;
 
-/// A dear, busy grid of empty `lu` plots in a town of towers.
+/// An expensive, busy grid of empty `lu` plots in a town of towers.
 fn downtown(lu: LandUse, value: f32) -> World {
     let mut w = town();
     w.add_road(&[Vec2::new(-500.0, 0.0), Vec2::new(500.0, 0.0)], 1, 1);
@@ -85,7 +85,7 @@ fn a_full_office_fills_its_floors_while_the_town_has_hands() {
 }
 
 /// A building is worth its size: an office that has filled its floors with
-/// people is no dearer to buy and pull down than it was half empty.
+/// people is no pricier to buy and pull down than it was half empty.
 #[test]
 fn a_full_office_is_worth_what_its_building_is() {
     let mut w = downtown(LandUse::Commercial, 0.5);
@@ -99,7 +99,7 @@ fn a_full_office_is_worth_what_its_building_is() {
     assert_eq!(w.sale_price(id), price);
 }
 
-/// Twice the plot, twice the posts (posts went by the storey: an office
+/// Twice the plot, twice the posts (posts went by the floor: an office
 /// had 4 on 5,000 m2).
 #[test]
 fn posts_follow_the_plot_as_well_as_the_storeys() {
@@ -121,7 +121,7 @@ fn an_older_city_loads_with_the_posts_it_had() {
     let mut had = Vec::new();
     for (k, id) in ids.iter().enumerate() {
         let b = &mut w.buildings[*id];
-        // As the old rule had it: 3 a storey, 4 a high one.
+        // As the old rule had it: 3 a floor, 4 a high one.
         b.jobs = b.floors as u16 * if k % 2 == 0 { 3 } else { 4 };
         b.ground = 0.0;
         b.post_m2 = 0.0;
@@ -138,8 +138,8 @@ fn an_older_city_loads_with_the_posts_it_had() {
     }
 }
 
-/// Dear, busy land in a high-rise district builds a podium tower at once,
-/// on plots joined until the site carries it; flats hold hundreds, shops
+/// Expensive, busy land in a high-rise district builds a podium tower at once,
+/// on plots joined until the site carries it; apartments hold hundreds, shops
 /// fill the podium. The same land under a low look builds none.
 #[test]
 fn dear_busy_land_builds_a_podium_tower_at_once() {
@@ -160,7 +160,7 @@ fn dear_busy_land_builds_a_podium_tower_at_once() {
     let b = &w.buildings[id];
     assert!(b.homes >= 60, "{} homes on {} m2", b.homes, b.ground);
     let shops: Vec<_> = b.units.iter().filter(|u| u.shopfront).collect();
-    assert!(shops.len() >= 5 && shops.iter().any(|u| u.lo == 1), "shops on two storeys of the podium");
+    assert!(shops.len() >= 5 && shops.iter().any(|u| u.lo == 1), "shops on two floors of the podium");
     assert!(shops.iter().map(|u| u.area).sum::<f32>() > b.ground, "over the whole plot, not a corner of it");
     // No plot of it is anyone else's.
     for l in b.plot.lots(b.lot) {
@@ -181,7 +181,7 @@ fn dear_busy_land_builds_a_podium_tower_at_once() {
     assert!(crate::podium::look_lift(Some(Look::Garden)).is_none());
 }
 
-/// Nobody puts up a tower of flats in a town full of empty ones.
+/// Nobody puts up a tower of apartments in a town full of empty ones.
 #[test]
 fn no_tower_of_flats_while_homes_stand_empty() {
     let mut w = downtown(LandUse::Residential, 0.8);
@@ -190,7 +190,7 @@ fn no_tower_of_flats_while_homes_stand_empty() {
     w.economy.homes_free = 2_000;
     assert_eq!(w.tower_use_at(lot), None);
     assert!(w.raise_podium(lot, &mut crate::rng_for(1, 1)).is_none());
-    // Dear flats standing empty are no homes for the people who come.
+    // Expensive apartments standing empty are no homes for the people who come.
     w.economy.homes_high = 2_100;
     w.economy.homes_high_free = 1_950;
     assert_eq!(w.economy.homes_open(), 50 + 175);
@@ -205,7 +205,7 @@ fn no_tower_of_flats_while_homes_stand_empty() {
     assert_eq!(w.tower_use_at(lot), Some(LandUse::Residential));
 }
 
-/// Shop land takes flats over shops while the offices have floors to
+/// Shop land takes apartments over shops while the offices have floors to
 /// spare, offices once they are full; ground set aside for offices waits.
 #[test]
 fn shop_land_takes_homes_over_shops_until_offices_are_wanted() {
@@ -215,7 +215,7 @@ fn shop_land_takes_homes_over_shops_until_offices_are_wanted() {
     w.economy.jobs_permanent = 4_000;
     w.economy.posts_room = 8_000;
     assert_eq!(w.tower_use_at(lot), Some(LandUse::Residential));
-    let id = w.raise_podium(lot, &mut crate::rng_for(1, 1)).expect("flats over shops");
+    let id = w.raise_podium(lot, &mut crate::rng_for(1, 1)).expect("apartments over shops");
     assert_eq!((w.buildings[id].land_use, w.lots[lot].land_use), (LandUse::Residential, LandUse::Commercial));
     w.finish_construction(id);
     assert!(w.buildings[id].homes > 0 && w.buildings[id].units.iter().any(|u| u.shopfront));
@@ -234,7 +234,7 @@ fn shop_land_takes_homes_over_shops_until_offices_are_wanted() {
 }
 
 /// A dense street of homes with no food shop in reach opens one under its
-/// flats, one for the whole street, staffed like any shop.
+/// apartments, one for the whole street, staffed like any shop.
 #[test]
 fn homes_with_no_shop_in_reach_get_one() {
     let (mut w, homes) = street(6);
@@ -258,7 +258,7 @@ fn homes_with_no_shop_in_reach_get_one() {
 }
 
 /// A street of many homes has many shops under them: a shop for every
-/// ninety people living round it, of kinds that pay, whatever is being
+/// ninety people living around it, of kinds that pay, whatever is being
 /// built or stands on shelves across town.
 #[test]
 fn a_crowded_street_fills_its_shopfronts() {
@@ -306,7 +306,7 @@ fn a_full_tower_lets_the_shops_in_its_podium() {
     w.economy.homes_total = 10_000;
     w.economy.jobs_permanent = 4_000;
     w.economy.posts_room = 8_000;
-    let id = w.raise_podium(lot, &mut crate::rng_for(1, 1)).expect("flats over shops");
+    let id = w.raise_podium(lot, &mut crate::rng_for(1, 1)).expect("apartments over shops");
     w.finish_construction(id);
     w.economy.population = 5_000;
     for k in [BusinessKind::Grocery, BusinessKind::Bakery, BusinessKind::NoodleBar] {
@@ -332,7 +332,7 @@ fn a_full_tower_lets_the_shops_in_its_podium() {
     assert_eq!(shops(&w), 300 / tenants::PEOPLE_A_SHOP, "a shop for every ninety of its own");
 }
 
-/// Ground with buildings of some height round it is inside a dense block
+/// Ground with buildings of some height around it is inside a dense block
 /// (paved, not lawn); between bungalows, at the edge of town or as wide as
 /// a park it is not.
 #[test]
@@ -372,7 +372,7 @@ fn fear_is_shared_by_the_people_on_the_street() {
     }
     w.daily_density();
     let crowd = w.estate.pressure.residents_near(at, crate::crime::FEAR_RADIUS);
-    assert!(n > 0.0 && crowd > 2.0 * crate::crime::FEAR_CROWD, "{n} then {crowd} people round it");
+    assert!(n > 0.0 && crowd > 2.0 * crate::crime::FEAR_CROWD, "{n} then {crowd} people around it");
     assert!((w.fear_at(at) - 6.0 * crate::crime::FEAR_CROWD / crowd).abs() < 1e-3);
 }
 
