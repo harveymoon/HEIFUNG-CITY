@@ -377,6 +377,13 @@ pub const PARK_M2_PER_HEAD: f32 = 6.0;
 /// leave that zoning alone can ease: zoning shows, only building meets it.
 pub const ZONED_CREDIT: f32 = 0.25;
 pub const ZONED_EASE_MAX: f32 = 0.5;
+/// [r42-density] Shares of a town's homes standing empty from which fewer
+/// new ones go up, and by which hardly any do; not counted in a town of
+/// fewer homes than this (its first streets).
+pub const HOMES_EMPTY_FROM: f32 = 0.15;
+pub const HOMES_EMPTY_TO: f32 = 0.35;
+pub const HOMES_EMPTY_COUNTS: u32 = 400;
+
 /// [civic-demand] Share of a civic lot a civic building covers, and the
 /// floors a vacant civic lot is reckoned to get (they are two to five).
 pub const CIVIC_COVERAGE: f32 = 0.5;
@@ -710,6 +717,19 @@ impl Economy {
         self.homes_free - dear + dear.min(self.homes_high / 12)
     }
 
+    /// [r42-density] How readily new homes go up for the homes standing
+    /// empty: as ever while up to [`HOMES_EMPTY_FROM`] of them are, hardly
+    /// at all from [`HOMES_EMPTY_TO`]. (Builders went on at the same pace
+    /// with half the town to let: a new city's every plot was a walk-up
+    /// before anyone could want a tower on it.)
+    pub fn homes_let(&self) -> f32 {
+        if self.homes_total < HOMES_EMPTY_COUNTS {
+            return 1.0;
+        }
+        let empty = self.homes_open() as f32 / self.homes_total as f32;
+        ((HOMES_EMPTY_TO - empty) / (HOMES_EMPTY_TO - HOMES_EMPTY_FROM)).clamp(0.15, 1.0)
+    }
+
     /// The smoothed cover of a kind of business, once it has one.
     pub fn cover_of(&self, kind: crate::market::BusinessKind) -> Option<f32> {
         let i = kind.index();
@@ -837,7 +857,8 @@ impl Economy {
         // Residential demand: a trickle so the city starts, held back while
         // work is short, plus the people waiting for a home (never held back:
         // they are here already).
-        d[LandUse::Residential.index()] = ((0.35 + home_pull) * home_damp + housing_pressure).min(1.0);
+        // [r42-density] Nor while the homes there are stand empty.
+        d[LandUse::Residential.index()] = ((0.35 + home_pull) * home_damp * self.homes_let() + housing_pressure).min(1.0);
         d[LandUse::Commercial.index()] = (0.2 + job_pressure * 1.2).min(1.0);
         d[LandUse::Industrial.index()] = (0.15 + job_pressure).min(1.0);
         d[LandUse::Entertainment.index()] = ((0.1 + entertainment_pressure * 0.8) * venue_room).min(1.0);

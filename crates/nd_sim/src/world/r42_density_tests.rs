@@ -301,6 +301,26 @@ fn fear_is_shared_by_the_people_on_the_street() {
     assert!((w.fear_at(at) - 6.0 * crate::crime::FEAR_CROWD / crowd).abs() < 1e-3);
 }
 
+/// Fewer homes go up the more of them stand empty.
+#[test]
+fn empty_homes_hold_back_new_ones() {
+    let mut e = Economy { working_age: 3_000, households: 2_000, homes_total: 2_100, homes_free: 100, jobs_permanent: 3_000, ..Economy::default() };
+    let demand = |e: &mut Economy| {
+        e.recompute();
+        e.demand_for(LandUse::Residential)
+    };
+    let full = demand(&mut e);
+    e.homes_total = 4_000;
+    e.homes_free = 2_000;
+    // (With the jobs for everyone who would come.)
+    e.jobs_permanent = 6_000;
+    let glut = demand(&mut e);
+    assert!(full > 0.3 && glut < full * 0.3, "{full} with 5% empty, {glut} with half");
+    e.homes_total = 300;
+    e.homes_free = 150;
+    assert_eq!(e.homes_let(), 1.0, "a hamlet's first streets");
+}
+
 /// The town's empty desks meet a shortage of jobs before new workplaces
 /// are built for it, and never make a shortage of homes.
 #[test]
