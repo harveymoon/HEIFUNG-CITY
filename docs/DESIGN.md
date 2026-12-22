@@ -1986,8 +1986,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   a route search weighs its meters three times (`BUS_LANE_WEIGHT`) and a driver moves over into it
   only for the last 52 m before a right turn or a stop at the curb. On a two-lane approach the other
   lane then always goes straight on as well as left (`LaneNetwork::own_arrows`). Drawn with the lane
-  arrows (`street::lane_arrows`): red surfacing worn along the wheel paths, a solid line that breaks
-  up before a junction, BUS LANE lettered every 85 m.
+  arrows (`street::lane_arrows`) along the whole run of street, around its bends and from stop line
+  to stop line as the other lane lines: red surfacing worn along the wheel paths, a solid line that
+  breaks up before a junction, BUS LANE lettered every 85 m.
 - **Services that follow their riders** [r42-transit] (`Preset::Riders`, `Timetable::for_riders`):
   each midnight every part of the day gets the headway (or the buses out) at which yesterday's runs
   and its riders' waits together cost least, `sqrt(2 x run cost / (riders a minute x $0.02))`, or
