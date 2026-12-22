@@ -150,9 +150,14 @@ pub(super) fn spawn_lod<M: Component + Clone>(commands: &mut Commands, far: (Han
     if let Some((mesh, tris)) = near {
         commands.entity(e).insert(far_visibility());
         let c = commands.spawn((Mesh3d(mesh), mat, Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(tris), ChildOf(e))).id();
-        if !lit {
+        if lit {
+            commands.entity(c).insert(super::far_lod::MoverShadow::Vehicle);
+        } else {
             commands.entity(c).insert(NotShadowReceiver);
         }
+    }
+    if lit {
+        commands.entity(e).insert(super::far_lod::MoverShadow::Vehicle);
     }
     e
 }
@@ -186,10 +191,10 @@ impl VariantMeshes {
     /// variant's body, standing: the far mesh on it, the near model (wheels
     /// in place) as its child.
     pub(super) fn dress_body(&self, commands: &mut Commands, e: Entity, paint: Handle<super::car_paint::CarPaintMaterial>) {
-        commands.entity(e).insert((Mesh3d(self.body.clone()), MeshMaterial3d(paint.clone()), CarFar(self.tris.0), NotShadowCaster));
+        commands.entity(e).insert((Mesh3d(self.body.clone()), MeshMaterial3d(paint.clone()), CarFar(self.tris.0), NotShadowCaster, super::far_lod::MoverShadow::Vehicle));
         if let Some(n) = &self.near {
             commands.entity(e).insert(far_visibility());
-            commands.spawn((Mesh3d(n.body.clone()), MeshMaterial3d(paint), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(n.tris.0), ChildOf(e)));
+            commands.spawn((Mesh3d(n.body.clone()), MeshMaterial3d(paint), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(n.tris.0), super::far_lod::MoverShadow::Vehicle, ChildOf(e)));
         }
     }
 
@@ -980,7 +985,7 @@ pub(super) fn sync_bots(
         // [carlife] Spawned where it is, not at the origin (see `sync_cars`).
         let pose = Transform::from_translation(Vec3::new(bot.pos.x, 0.16, bot.pos.y)).with_rotation(Quat::from_rotation_y(-bot.heading));
         let mut ents = vec![
-            commands.spawn((Mesh3d(v.body), MeshMaterial3d(finish), pose, NotShadowCaster, BotTag, Grounded)).id(),
+            commands.spawn((Mesh3d(v.body), MeshMaterial3d(finish), pose, NotShadowCaster, super::far_lod::MoverShadow::Vehicle, BotTag, Grounded)).id(),
             commands.spawn((Mesh3d(v.lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)).id(),
         ];
         if let (Some(fx), Some(mat)) = (v.fx, vr.fx.clone()) {

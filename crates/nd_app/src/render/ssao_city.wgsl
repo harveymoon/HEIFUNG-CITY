@@ -1,10 +1,11 @@
 // HEIFUNG://CITY: Bevy 0.19.1's SSAO shader (bevy_pbr/src/ssao/ssao.wgsl,
-// MIT OR Apache-2.0) with one change, swapped in for the original by
+// MIT OR Apache-2.0) changed in three places, swapped in for the original by
 // `render/look.rs`: the effect radius grows with distance. Bevy's is a fixed
 // 0.73 m, which at a city-builder's camera distance (hundreds of metres) is
 // under a pixel, so buildings never darkened the street at their feet. Here
-// it is 1.2% of the view depth, between 0.73 m and 5 m. Everything else is
-// Bevy's, and this file must follow it if Bevy is upgraded.
+// it is 1.8% of the view depth, between 1.2 m and 9 m, the assumed depth of
+// what occludes grows with it, and the result is deepened a little.
+// Everything else is Bevy's, and this file must follow it if Bevy is upgraded.
 
 // Visibility Bitmask Ambient Occlusion (VBAO)
 // Paper: ttps://ar5iv.labs.arxiv.org/html/2301.11376
@@ -122,9 +123,10 @@ fn processSample(
     sampling_direction: f32,
     n: vec2<f32>,
     samples_per_slice: f32,
+    back: f32,
     bitmask: ptr<function, u32>,
 ) {
-    let delta_position_back_face = delta_position - view_vec * thickness;
+    let delta_position_back_face = delta_position - view_vec * back;
 
     var front_back_horizon = vec2(
         fast_acos(dot(normalize(delta_position), view_vec)),
@@ -159,6 +161,10 @@ fn ssao(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let view_vec = normalize(-pixel_position);
     // [look] City scale: the radius grows with distance (see the header).
     let effect_radius = clamp(-pixel_position.z * 0.018, 1.2, 9.0);
+
+    // What is seen counts as solid to a depth in step with the radius, so a
+    // wall seen from the city camera still shades the street at its foot.
+    let back = thickness * effect_radius / 1.2;
 
     let noise = load_noise(pixel_coordinates);
     let sample_scale = (-0.5 * effect_radius * view.clip_from_view[0][0]) / pixel_position.z;
@@ -199,8 +205,8 @@ fn ssao(@builtin(global_invocation_id) global_id: vec3<u32>) {
             let sample_difference_1 = sample_position_1 - pixel_position;
             let sample_difference_2 = sample_position_2 - pixel_position;
 
-            processSample(sample_difference_1, view_vec, -1.0, n, samples_per_slice_side * 2.0, &bitmask);
-            processSample(sample_difference_2, view_vec, 1.0, n, samples_per_slice_side * 2.0, &bitmask);
+            processSample(sample_difference_1, view_vec, -1.0, n, samples_per_slice_side * 2.0, back, &bitmask);
+            processSample(sample_difference_2, view_vec, 1.0, n, samples_per_slice_side * 2.0, back, &bitmask);
         }
 
         occluded_sample_count += countOneBits(bitmask);
@@ -208,7 +214,9 @@ fn ssao(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
     visibility = 1.0 - f32(occluded_sample_count) / (slice_count * 2.0 * samples_per_slice_side);
 
-    visibility = clamp(visibility, 0.03, 1.0);
+    // [r43-light] Deeper where it is dark already: the foot of a wall, under
+    // a car or an awning.
+    visibility = clamp(pow(visibility, 1.4), 0.03, 1.0);
 
     textureStore(ambient_occlusion, pixel_coordinates, vec4<f32>(visibility, 0.0, 0.0, 0.0));
 }

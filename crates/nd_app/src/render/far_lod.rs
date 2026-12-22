@@ -142,6 +142,29 @@ pub(super) fn leaf_shadow_reach(tier: super::look::Quality) -> f32 {
     }
 }
 
+/// [r43-light] What moves or stands about and casts a sun shadow near the
+/// camera: a vehicle's body, a person. Spawned `NotShadowCaster`;
+/// [`mover_shadows`] lifts that within [`mover_shadow_reach`].
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MoverShadow {
+    Vehicle,
+    Person,
+}
+
+/// How far from the camera vehicles and people cast shadows, by tier. High:
+/// every car the city camera (450 m) sees has its shadow under it, people
+/// while a figure is more than a few pixels tall. Low has none.
+pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> f32 {
+    use super::look::Quality;
+    match (tier, m) {
+        (Quality::High, MoverShadow::Vehicle) => 700.0,
+        (Quality::High, MoverShadow::Person) => 160.0,
+        (Quality::Medium, MoverShadow::Vehicle) => 250.0,
+        (Quality::Medium, MoverShadow::Person) => 70.0,
+        (Quality::Low, _) => 0.0,
+    }
+}
+
 /// A chunk's far mesh: per surface, world positions.
 pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
 
@@ -537,6 +560,29 @@ pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransfor
         if !none && d2 > off2 {
             commands.entity(e).try_insert(NotShadowCaster);
         } else if none && d2 < on2 {
+            commands.entity(e).try_remove::<NotShadowCaster>();
+        }
+    }
+}
+
+/// [r43-light] Vehicles and people cast shadows within
+/// [`mover_shadow_reach`]: looked over every eighth frame (a car covers a
+/// few meters in that time, against a reach of hundreds).
+#[allow(clippy::type_complexity)]
+pub(super) fn mover_shadows(mut commands: Commands, mut frame: Local<u32>, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &GlobalTransform, &MoverShadow, &InheritedVisibility, Has<NotShadowCaster>)>) {
+    *frame = frame.wrapping_add(1);
+    if *frame % 8 != 0 {
+        return;
+    }
+    let _t = crate::frame_stats::span("mover_shadows");
+    let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
+    let reach = [MoverShadow::Vehicle, MoverShadow::Person].map(|m| mover_shadow_reach(stats.graphics.tier, m));
+    for (e, t, m, vis, none) in &q {
+        let r = reach[*m as usize];
+        let d2 = eye.distance_squared(t.translation());
+        if !none && d2 > r * r {
+            commands.entity(e).try_insert(NotShadowCaster);
+        } else if none && vis.get() && d2 < (r * 0.93).powi(2) {
             commands.entity(e).try_remove::<NotShadowCaster>();
         }
     }

@@ -163,7 +163,7 @@ pub(super) fn surface_marks(s: Surface) -> u32 {
         Paving | WornPaving => MARK_JOINTS,
         Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
         WornAsphalt => MARK_STAINS | MARK_SEALS,
-        Dirt | Foliage => MARK_PLANTS,
+        Dirt | Foliage | Lawn | Leaves => MARK_PLANTS,
         _ => 0,
     }
 }

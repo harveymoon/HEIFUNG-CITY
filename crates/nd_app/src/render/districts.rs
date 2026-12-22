@@ -138,7 +138,7 @@ pub(super) fn sync_tourists(
     let rain = near_on && super::climate::umbrella_weather(w, &lighting);
     for (id, t) in w.tourism.tourists.iter() {
         let Some(&e) = state.tourists.get(&id) else {
-            let e = commands.spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, Grounded, TouristTag)).id();
+            let e = commands.spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, Grounded, TouristTag)).id();
             state.tourists.insert(id, e);
             continue;
         };

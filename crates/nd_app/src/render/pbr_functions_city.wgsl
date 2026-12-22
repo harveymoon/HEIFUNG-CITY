@@ -1121,8 +1121,8 @@ fn nd_plant_color(c: vec3<f32>) -> vec3<f32> {
     let olive = mix(c, l * vec3<f32>(1.04, 1.02, 0.62), ND_PLANT_CALM);
     return mix(c, olive * ND_PLANT_DARK, green);
 }
-const ND_PLANT_CALM: f32 = 0.45;
-const ND_PLANT_DARK: f32 = 0.85;
+const ND_PLANT_CALM: f32 = 0.5;
+const ND_PLANT_DARK: f32 = 0.75;
 
 // How wide the edge of a shadow is for each meter between what casts it and
 // what it falls on, either side of its middle: the sun is half a degree across

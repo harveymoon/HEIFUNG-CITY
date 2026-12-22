@@ -59,7 +59,7 @@ pub(super) fn sync_drive_car(
         let v = vr.variant(&mut meshes, &m, &assets.palette);
         // [r17-cars] The player's car is always the near model.
         let (body_mesh, lights_mesh) = v.near.as_ref().map_or((v.body.clone(), v.lights.clone()), |n| (n.body.clone(), n.lights.clone()));
-        let body = commands.spawn((Mesh3d(body_mesh), MeshMaterial3d(vr.paint()), pose, Visibility::Inherited, NotShadowCaster, SelfLifted, DriveCarTag)).id();
+        let body = commands.spawn((Mesh3d(body_mesh), MeshMaterial3d(vr.paint()), pose, Visibility::Inherited, NotShadowCaster, super::far_lod::MoverShadow::Vehicle, SelfLifted, DriveCarTag)).id();
         let lights = commands.spawn((Mesh3d(lights_mesh), MeshMaterial3d(mats.glow()), pose, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, SelfLifted, DriveCarTag)).id();
         dr.ents = vec![body, lights];
         if let (Some(fx), Some(fx_mat)) = (v.fx, vr.fx.clone()) {

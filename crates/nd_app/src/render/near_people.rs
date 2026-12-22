@@ -624,7 +624,7 @@ pub(super) fn sync_near_people(
                 commands.entity(p).insert(proxy_range(band));
                 p
             }
-            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat_for(c.glow)), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, MeshTag(0), proxy_range(band), NearProxy)).id(),
+            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat_for(c.glow)), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, far_lod::MoverShadow::Person, MeshTag(0), proxy_range(band), NearProxy)).id(),
         };
         commands.entity(c.src).try_insert(far_range(band));
         st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX, glow: u8::MAX, below: false });

@@ -149,9 +149,9 @@ pub(super) fn sun_cascades_follow_camera(
 /// climate is the nearest match): its noon stands at 90 degrees less this.
 fn latitude(c: nd_sim::Climate) -> f32 {
     match c {
-        nd_sim::Climate::Temperate => tune("lat", 45.0),
+        nd_sim::Climate::Temperate => 45.0,
         nd_sim::Climate::Desert => 38.0,
-        nd_sim::Climate::Tropical => tune("lattrop", 32.0),
+        nd_sim::Climate::Tropical => 32.0,
         nd_sim::Climate::Arctic => 64.0,
         nd_sim::Climate::Volcanic => 64.0,
     }
@@ -201,7 +201,17 @@ pub(super) fn night_strength(sim: &Sim, lighting: &Lighting) -> f32 {
 /// [r36-light] The sun's light above the air, in the renderer's lux (the
 /// camera's exposure makes 1000 of them one unit on the screen): about
 /// 11,000 reach a city at noon through clear air, as the old fixed sun did.
-const SUN_TOP: f32 = 14_500.0;
+/// [r43-light] A quarter more than that sun (14,500 before): the picture is
+/// exposed for the sunlit side and the shade gets less fill, so a sunlit wall
+/// and a shaded one of the same building read apart.
+const SUN_TOP: f32 = 18_100.0;
+
+/// [r43-light] The low sun drawn up to half again as strong as the air lets
+/// through (from 27 degrees up down to 6): the morning's and the late
+/// afternoon's long shadows need a sun that carries over the sky's light.
+fn low_sun_gain(elev: f32) -> f32 {
+    1.0 + 0.5 * (1.0 - smoothstep(0.1, 0.45, elev))
+}
 /// [r36-light] The single-scattering sky is darker and bluer than a real
 /// one (no light scattered twice, thin haze): this gain brings its
 /// brightness to a clear sky's, about a sixth of a sunlit white wall overhead.
@@ -219,21 +229,6 @@ fn haze_scatter(c: nd_sim::Climate) -> f32 {
 }
 /// [r36-light] The ground's albedo as the sky sees it (roofs, roads, grass).
 const GROUND_ALBEDO: f32 = 0.16;
-
-/// TUNE (r43-light, temporary): live numbers from the file `ND_TUNE`.
-pub(crate) fn tune(name: &str, default: f32) -> f32 {
-    use std::sync::{Mutex, OnceLock};
-    static T: OnceLock<Mutex<(std::time::Instant, std::collections::HashMap<String, f32>)>> = OnceLock::new();
-    let load = || std::env::var("ND_TUNE").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().lines().filter_map(|l| { let (a, b) = l.split_once('=')?; Some((a.trim().to_string(), b.trim().parse().ok()?)) }).collect();
-    let mut g = T.get_or_init(|| Mutex::new((std::time::Instant::now(), load()))).lock().unwrap();
-    if g.0.elapsed().as_secs_f32() > 0.5 {
-        *g = (std::time::Instant::now(), load());
-    }
-    g.1.get(name).copied().unwrap_or(default)
-}
-fn tune_sum() -> i32 {
-    (tune("rev", 0.0)) as i32
-}
 
 /// Sun, ambient light, sky, fog and glow strength follow the sim clock.
 ///
@@ -273,7 +268,7 @@ pub(super) fn update_daylight(
     let precip = climate::precip_shown(&sim.world, &lighting).map(|(_, i)| i).unwrap_or(0.0);
     let cover = if lighting.show_weather { sim.world.weather.cloud.clamp(0.0, 1.0) } else { 0.0 };
     let climate_ix = nd_sim::Climate::ALL.iter().position(|c| *c == climate).unwrap_or(0) as i32;
-    let daylight_key = (t * 4096.0).round() as i32 + 8192 * (climate_ix * 16 + (precip * 15.0).round() as i32) + 8192 * 16 * 8 * (cover * 20.0).round() as i32 + tune_sum() * 7919;
+    let daylight_key = (t * 4096.0).round() as i32 + 8192 * (climate_ix * 16 + (precip * 15.0).round() as i32) + 8192 * 16 * 8 * (cover * 20.0).round() as i32;
     if state.daylight_key == Some(daylight_key) && !assets.palette_changed {
         return;
     }
@@ -305,7 +300,7 @@ pub(super) fn update_daylight(
     let through_max = through[0].max(through[1]).max(through[2]).max(1e-6);
     let sun_tint = [through[0] / through_max, through[1] / through_max, through[2] / through_max];
     // The sun's light at the ground, lux (the overcast takes most of it).
-    let sun_lux = tune("sun", 1.25) * (1.0 + tune("sunlow", 0.5) * (1.0 - smoothstep(0.1, 0.45, elev))) * SUN_TOP * sky::lum3(through) * sun_through_cloud(overcast);
+    let sun_lux = SUN_TOP * low_sun_gain(elev) * sky::lum3(through) * sun_through_cloud(overcast);
 
     // Moonlight plus the city's own glow off the haze: night stays night
     // (the sky is dark, the shadows soft and blue) but streets read.
@@ -400,7 +395,7 @@ pub(super) fn update_daylight(
     // (`look`, painted from this dome, blue from above, the warm ground
     // from below) leaves out: light bounced between the buildings. By day
     // a little warm fill; at night the city's light off the haze, violet.
-    ambient.brightness = 0.6 * (95.0 + 105.0 * pollution) + tune("bounce", DAY_BOUNCE) * daylight * (1.0 - 0.5 * overcast);
+    ambient.brightness = 0.6 * (95.0 + 105.0 * pollution) + DAY_BOUNCE * daylight * (1.0 - 0.5 * overcast);
     let amb_night = lerp3([0.35, 0.45, 0.9], [0.85, 0.5, 0.85], 0.45 * city);
     let amb = lerp3(amb_night, [1.0, 0.93, 0.84], daylight);
     ambient.color = Color::linear_rgb(amb[0], amb[1], amb[2]);
@@ -574,13 +569,13 @@ const DAY_BOUNCE: f32 = 110.0;
 
 /// [r43-light] The haze between the eye and the city, from the sky's color
 /// at the horizon: by day the light in it has been scattered many times, so it
-/// is whiter and darker over the city than the sky behind it. (The blue horizon
-/// itself lay over everything past 500 m: the far half of every day view was
-/// one pale blue sheet.)
+/// is whiter than the clear sky behind it (a third less blue) and as bright as
+/// sunlit air. (The blue horizon itself lay over everything past 500 m: the
+/// far half of every day view was one pale blue sheet.)
 fn haze_color(horizon: [f32; 3], daylight: f32) -> [f32; 3] {
     let l = sky::lum3(horizon);
-    let (k, dim) = (tune("hazewhite", 0.5) * daylight, 1.0 - tune("hazedim", 0.15) * daylight);
-    horizon.map(|c| (c + (l - c) * k) * dim)
+    let (white, bright) = (0.35 * daylight, 1.0 + 0.35 * daylight);
+    horizon.map(|c| (c + (l - c) * white) * bright)
 }
 
 /// [r15-polish] The night ground fill's colour (moonlit blue-grey, a touch

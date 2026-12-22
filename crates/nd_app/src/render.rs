@@ -729,7 +729,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, animate_cranes.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, buildings::detail_stats.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, buildings::mesh_stats);
-        app.add_systems(Update, (far_lod::sync_far_cells, far_lod::switch_cells, far_lod::detail_shadows).chain().after(sync_buildings).in_set(SimSet::Sync));
+        app.add_systems(Update, (far_lod::sync_far_cells, far_lod::switch_cells, far_lod::detail_shadows, far_lod::mover_shadows).chain().after(sync_buildings).in_set(SimSet::Sync));
         // [r17-cars] The car paint, its night and rain, and the vehicles' draw counts.
         app.add_plugins(MaterialPlugin::<car_paint::CarPaintMaterial>::default());
         app.add_systems(Startup, (car_paint::add_shader, car_paint::setup_car_paint));

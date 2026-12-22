@@ -252,7 +252,7 @@ pub(super) fn sync_citizens(
         for (id, _) in w.citizens.iter() {
             if !state.citizens.contains_key(&id) {
                 let e = commands
-                    .spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, CitizenTag, WayHeight::default(), FigureCache::default()))
+                    .spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, CitizenTag, WayHeight::default(), FigureCache::default()))
                     .id();
                 state.citizens.insert(id, e);
             }
