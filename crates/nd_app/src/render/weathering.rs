@@ -688,18 +688,14 @@ fn g_cliff(rock: f32, world: vec3<f32>, n: vec3<f32>, away: f32) -> GLayer {
 // or smoother (held level by the streets), so it could face a sun its whole
 // triangle turned its back on: the triangle's own shadow then stood on a lit
 // slope as a dark block 8 m wide. Level ground keeps all its light.
-fn sun_leaves(n: vec3<f32>, own: vec3<f32>) -> vec3<f32> {
-    var out = n;
-    for (var i = 0u; i < view_bindings::lights.n_directional_lights; i++) {
-        let to = view_bindings::lights.directional_lights[i].direction_to_light;
-        let lit = dot(out, to);
-        if lit > 0.0 && to.y > 0.0 {
-            let full = clamp(to.y, 0.02, 0.45);
-            let left = smoothstep(full * 0.3, full, dot(own, to));
-            out = normalize(out - to * lit * (1.0 - left));
-        }
+fn sun_leaves(n: vec3<f32>, own: vec3<f32>, to: vec3<f32>) -> vec3<f32> {
+    let lit = dot(n, to);
+    if lit <= 0.0 || to.y <= 0.0 {
+        return n;
     }
-    return out;
+    let full = clamp(to.y, 0.02, 0.45);
+    let left = smoothstep(full * 0.3, full, dot(own, to));
+    return normalize(n - to * lit * (1.0 - left));
 }
 
 fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare: f32, eye: vec3<f32>) -> Ground {
@@ -945,7 +941,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_UVS_B
         if !lot {
             let own = vec3(in.uv_b.x, sqrt(max(1.0 - dot(in.uv_b, in.uv_b), 0.0)), in.uv_b.y);
-            pbr_input.N = sun_leaves(pbr_input.N, own);
+            for (var i = 0u; i < view_bindings::lights.n_directional_lights; i++) {
+                pbr_input.N = sun_leaves(pbr_input.N, own, view_bindings::lights.directional_lights[i].direction_to_light);
+            }
         }
 #endif
     }
@@ -1201,7 +1199,7 @@ mod tests {
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
     let l = land_at(b, p.xyz, vec3(0.0, 1.0, 0.0));
-    let g = ground_blend(l.rgb, p.xyz, l.n, 3.0, l.rock, vec3(0.0));
+    let g = ground_blend(l.rgb, p.xyz, sun_leaves(l.n, p.xyz, p.zyx), 3.0, l.rock, vec3(0.0));
     let s = street_on_wall(p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0));
     return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough * land_clear(p.xyz, vec3(0.0)) * l.open);
 }}",
