@@ -360,8 +360,8 @@ fn shore_ground(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, eye: vec3<f32>,
     let flat_ = smoothstep(0.8, 0.93, n.y);
     let ground = is_shore * edge * low * flat_;
     var sand = coast.sand.rgb * vec3(0.9, 0.86, 0.79) * (0.86 + 0.2 * n1 + 0.1 * n3);
-    let grey = dot(coast.sand.rgb, vec3(0.3, 0.55, 0.15));
-    let stone = mix(vec3(grey * 0.42), coast.sand.rgb * 0.42, 0.35) * (0.7 + 0.6 * n3);
+    let gray = dot(coast.sand.rgb, vec3(0.3, 0.55, 0.15));
+    let stone = mix(vec3(gray * 0.42), coast.sand.rgb * 0.42, 0.35) * (0.7 + 0.6 * n3);
     let stony = smoothstep(0.55, 0.2, sandy + 0.5 * (n2 - 0.5));
     sand = mix(sand, stone, stony * 0.85);
     // Thin grass coming in over the back of the sand.
