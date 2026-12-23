@@ -5,7 +5,7 @@
 //! [`pose::HANDBAG`]); a bike's wheels and cranks turn.
 
 use super::body::{rig_aux, unpack_aux, Rig, Stuff};
-use super::pose::{self, Act, Doing, Joint};
+use super::pose::{self, Act, Bones, Doing, Duals, Joint};
 use super::{Level, Look};
 use crate::color::rgba;
 use crate::people::PersonKey;
@@ -30,17 +30,17 @@ fn dim(c: Rgb, k: f32) -> Rgb {
 pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     let fine = level == Level::Closest;
     let (k, x) = (&key.base, &key.extras);
-    let trunk = Trunk::of(m);
+    let trunk = Trunk::of(m, &pose::upright(&look.rig));
     let mut b = Build { m, rig: &look.rig, fine };
     if k.tourist {
         // Visitors' packs are loud outdoor colors whatever their taste.
         const PACKS: [Rgb; 5] = [[0.50, 0.14, 0.03], [0.50, 0.33, 0.04], [0.03, 0.20, 0.32], [0.36, 0.04, 0.05], [0.09, 0.27, 0.12]];
-        b.backpack(&trunk, PACKS[(k.fav[0] as usize + k.skin as usize) % PACKS.len()], 1.22, true);
+        b.pack(&trunk, k, PACKS[(k.fav[0] as usize + k.skin as usize) % PACKS.len()], 1.22, true);
         b.camera(&trunk);
     }
     match x.carry {
         Carry::None => {}
-        Carry::Backpack => b.backpack(&trunk, dim(look.accent, 0.8), if k.child { 1.12 } else { 1.0 }, k.child),
+        Carry::Backpack => b.pack(&trunk, k, dim(look.accent, 0.8), if k.child { 1.12 } else { 1.0 }, k.child),
         Carry::ShoulderBag => b.shoulder_bag(&trunk, if k.wear == 2 { LEATHER } else { dim(look.accent, 0.75) }, k.sit == crate::people::SIT_GROUND),
         Carry::Tote => b.tote(if (k.skin + k.fav[0]) % 2 == 0 { [0.46, 0.41, 0.32] } else { dim(look.accent, 0.85) }),
         Carry::Briefcase => b.briefcase(),
@@ -57,27 +57,52 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
 
 // ── where a strap lies ───────────────────────────────────────────────────────
 
-/// The body's trunk as dressed, for things that lie on it.
+/// The body's trunk as dressed, the arms down ([`pose::upright`]), for
+/// things that lie on it: what is laid there goes back to where the cloth
+/// was drawn, and then moves with it.
 struct Trunk {
-    tris: Vec<([Vec3; 3], [f32; 2])>,
+    bones: Duals,
+    tris: Vec<([Vec3; 3], [[f32; 2]; 3])>,
+}
+
+/// A place on it: where, the way out, the rig of the cloth there.
+type Place = (Vec3, Vec3, [f32; 2]);
+
+/// The rig of a place between three vertices: their bones by their shares,
+/// the strongest four.
+fn blend(aux: &[[f32; 2]; 3], share: [f32; 3]) -> [f32; 2] {
+    let mut all = [0.0f32; super::SLOTS];
+    for (a, s) in aux.iter().zip(share) {
+        let (b, w, _) = unpack_aux(*a);
+        b.iter().zip(w).for_each(|(b, w)| all[*b] += w * s);
+    }
+    let mut top: [usize; super::SLOTS] = std::array::from_fn(|i| i);
+    top.sort_by(|a, b| all[*b].total_cmp(&all[*a]));
+    let sum: f32 = top[..4].iter().map(|b| all[*b]).sum();
+    let mut w: [u8; 4] = std::array::from_fn(|i| (all[top[i]] / sum.max(1e-6) * 255.0).round() as u8);
+    w[0] = 255 - w[1..].iter().sum::<u8>();
+    rig_aux(std::array::from_fn(|i| if w[i] > 0 { top[i] as u8 } else { 0 }), w, Stuff::Cloth)
 }
 
 impl Trunk {
-    fn of(m: &MeshData) -> Trunk {
+    /// Of someone dressed and nothing else, as `bones` have them.
+    fn of(m: &MeshData, bones: &Bones) -> Trunk {
+        let bones = bones.map(|b| b.dual());
+        // All cloth but the sleeves.
         let on = |i: u32| {
             let (b, w, stuff) = unpack_aux(m.aux[i as usize]);
-            let arms: f32 = b.iter().zip(w).filter(|(b, _)| **b > bone::CHEST && !bone::SIDE.iter().any(|s| **b == s + bone::CLAVICLE)).map(|(_, w)| w).sum();
-            stuff == Stuff::Cloth as u32 && arms < 0.45
+            let arm = |b: usize| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&b));
+            stuff == Stuff::Cloth as u32 && b.iter().zip(w).filter(|(b, _)| arm(**b)).map(|(_, w)| w).sum::<f32>() < 0.55
         };
-        let at = |i: u32| Vec3::from(m.positions[i as usize]);
-        let tris = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| on(*i))).map(|t| ([at(t[0]), at(t[1]), at(t[2])], m.aux[t[0] as usize])).collect();
-        Trunk { tris }
+        let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), Vec3::Y, m.aux[i as usize], &bones).0;
+        let tris = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| on(*i))).map(|t| ([at(t[0]), at(t[1]), at(t[2])], [t[0], t[1], t[2]].map(|i| m.aux[i as usize]))).collect();
+        Trunk { bones, tris }
     }
 
     /// Where a ray first meets it: the place, the outward normal, the rig of
     /// the cloth there.
-    fn hit(&self, from: Vec3, dir: Vec3) -> Option<(Vec3, Vec3, [f32; 2])> {
-        let mut best: Option<(f32, Vec3, [f32; 2])> = None;
+    fn hit(&self, from: Vec3, dir: Vec3) -> Option<Place> {
+        let mut best: Option<(f32, Vec3, &[[f32; 2]; 3], [f32; 3])> = None;
         for ([a, b, c], aux) in &self.tris {
             let (e, f) = (*b - *a, *c - *a);
             let n = e.cross(f);
@@ -87,22 +112,29 @@ impl Trunk {
             }
             let t = n.dot(*a - from) / d;
             let q = (from + dir * t - *a).cross(dir);
-            let (u, v) = (-f.dot(q) / -d, e.dot(q) / -d);
+            let (u, v) = (-f.dot(q) / d, e.dot(q) / d);
             if t > 0.0 && u >= 0.0 && v >= 0.0 && u + v <= 1.0 && best.is_none_or(|b| t < b.0) {
-                best = Some((t, n.normalize_or(Vec3::Y), *aux));
+                best = Some((t, n.normalize_or(Vec3::Y), aux, [1.0 - u - v, u, v]));
             }
         }
-        best.map(|(t, n, aux)| (from + dir * t, n, aux))
+        best.map(|(t, n, aux, share)| (from + dir * t, n, blend(aux, share)))
+    }
+
+    /// A strap's two edges, `half` to either side of a ray; none where one
+    /// of them misses or lies on something else.
+    fn lay(&self, from: Vec3, dir: Vec3, half: Vec3) -> Option<[Place; 2]> {
+        let (a, b) = (self.hit(from - half, dir)?, self.hit(from + half, dir)?);
+        (a.0.distance(b.0) < half.length() * 3.4).then_some([a, b])
     }
 
     /// A strap's way around: from outside toward `c` at each angle in the
     /// plane of `x` and `y`.
-    fn around(&self, c: Vec3, x: Vec3, y: Vec3, from: f32, to: f32, n: usize) -> Vec<(Vec3, Vec3, [f32; 2])> {
+    fn around(&self, c: Vec3, x: Vec3, y: Vec3, width: f32, (from, to): (f32, f32), n: usize) -> Vec<[Place; 2]> {
         (0..=n)
             .filter_map(|i| {
                 let a = from + (to - from) * i as f32 / n as f32;
                 let d = x * a.cos() + y * a.sin();
-                self.hit(c + d * 1.2, -d)
+                self.lay(c + d * 1.2, -d, x.cross(y) * width * 0.5)
             })
             .collect()
     }
@@ -165,29 +197,35 @@ impl Build<'_> {
         self.m.strip(&rings, rgba(c));
     }
 
-    /// A flat strap over points with the way out of each: its face and both
-    /// edges.
-    fn strap(&mut self, pts: &[(Vec3, Vec3, [f32; 2])], width: f32, thick: f32, c: Rgb) {
-        for w in pts.windows(2) {
-            let ((a, na, xa), (b, nb, xb)) = (w[0], w[1]);
-            let dir = (b - a).normalize_or(Vec3::Y);
-            let (sa, sb) = (dir.cross(na).normalize_or(Vec3::Z) * width * 0.5, dir.cross(nb).normalize_or(Vec3::Z) * width * 0.5);
-            let (ta, tb) = (na * thick, nb * thick);
+    /// A flat strap laid by its two edges: its face and both sides, every
+    /// corner with the cloth under it.
+    fn strap(&mut self, trunk: &Trunk, way: &[[Place; 2]], thick: f32, c: Rgb) {
+        for w in way.windows(2) {
+            let [a, b, d, e] = [w[0][0], w[0][1], w[1][0], w[1][1]];
+            let up = |p: Place| p.0 + p.1 * thick;
+            let side = b.0 - a.0 + e.0 - d.0;
             let v0 = self.mark();
-            self.m.quad_facing([a - sa + ta, b - sb + tb, b + sb + tb, a + sa + ta], na + nb, rgba(c));
-            self.m.quad_facing([a - sa, b - sb, b - sb + tb, a - sa + ta], -sa, rgba(dim(c, 0.8)));
-            self.m.quad_facing([a + sa, b + sb, b + sb + tb, a + sa + ta], sa, rgba(dim(c, 0.8)));
-            self.m.set_aux(v0, xa);
-            // Each end with the cloth under it.
+            self.m.quad_facing([up(a), up(d), up(e), up(b)], a.1 + b.1 + d.1 + e.1, rgba(c));
+            let face = v0..self.mark();
+            self.m.quad_facing([a.0, d.0, up(d), up(a)], -side, rgba(dim(c, 0.8)));
+            self.m.quad_facing([b.0, e.0, up(e), up(b)], side, rgba(dim(c, 0.8)));
+            self.m.set_aux(v0, a.2);
             for i in v0..self.mark() {
-                if Vec3::from(self.m.positions[i]).distance_squared(b) < Vec3::from(self.m.positions[i]).distance_squared(a) {
-                    self.m.aux[i] = xb;
-                }
+                let p = Vec3::from(self.m.positions[i]);
+                let on = [a, b, d, e].into_iter().min_by(|x, y| x.0.distance_squared(p).total_cmp(&y.0.distance_squared(p))).unwrap();
+                let n = if face.contains(&i) { on.1 } else { self.m.normals[i].into() };
+                let (p, n) = pose::unpose_vertex(p, n, on.2, &trunk.bones);
+                (self.m.positions[i], self.m.normals[i], self.m.aux[i]) = (p.into(), n.into(), on.2);
             }
         }
     }
 
     // ── bags ─────────────────────────────────────────────────────────────────
+
+    /// A backpack: on the back, or put down by who sits.
+    fn pack(&mut self, trunk: &Trunk, k: &PersonKey, c: Rgb, big: f32, band: bool) {
+        if k.sit == 0 { self.backpack(trunk, c, big, band) } else { self.put_down(k, c, big) }
+    }
 
     fn backpack(&mut self, trunk: &Trunk, c: Rgb, big: f32, band: bool) {
         let sh = (self.rig.side(0, bone::UPPER_ARM) + self.rig.side(1, bone::UPPER_ARM)) * 0.5;
@@ -209,10 +247,39 @@ impl Build<'_> {
         }
         self.done(v0, bone::CHEST, Stuff::Cloth);
         for s in [-1.0f32, 1.0] {
-            let c0 = Vec3::new(0.0, sh.y - 0.10, s * sh.z.abs().max(self.rig.side(1, bone::UPPER_ARM).z) * 0.52);
-            let way = trunk.around(c0, Vec3::X, Vec3::Y, 2.9, -0.75, self.sides(6, 11));
-            self.strap(&way, 0.045, 0.009, dim(c, 0.45));
+            // Over the shoulder and down the chest; then, narrower and
+            // turned on edge, back under the arm to the pack's lower corner.
+            let c0 = Vec3::new(0.0, sh.y - 0.10, s * self.rig.side(1, bone::UPPER_ARM).z * 0.60);
+            let mut way = trunk.around(c0, Vec3::X, Vec3::Y, 0.040, (2.9, -0.45), self.sides(8, 13));
+            let n = self.sides(5, 9);
+            way.extend((1..=n).filter_map(|i| {
+                let f = i as f32 / n as f32;
+                let (t, y) = (0.75 + 1.95 * f, sh.y - 0.175 + (mid - h * 0.38 - sh.y + 0.175) * f);
+                let d = Vec3::new(t.cos(), 0.0, t.sin() * s);
+                let turn = (f * 2.5).min(1.0);
+                let half = Vec3::new(0.0, s * turn, 1.0 - turn).normalize_or(Vec3::Y) * (0.020 - 0.009 * turn);
+                trunk.lay(Vec3::Y * y + d * 1.2, -d, half)
+            }));
+            self.strap(trunk, &way, 0.011, dim(c, 0.45));
         }
+    }
+
+    /// A pack its owner has put down: under the bench behind their feet, or
+    /// on the ground beside them.
+    fn put_down(&mut self, k: &PersonKey, c: Rgb, big: f32) {
+        let on_ground = k.sit == crate::people::SIT_GROUND;
+        let bones = pose::bones(self.rig, &Act { doing: if on_ground { Doing::Ground } else { Doing::Bench }, ..Act::default() });
+        let (w, h, d) = (0.145 * big, 0.43 * big, 0.085 * big);
+        // Its foot, the way up and the way its back faces.
+        let (at, up, back) = if on_ground { (Vec3::new(-0.06, 0.0, 0.44), Vec3::new(-0.12, 0.99, 0.0), Vec3::X) } else { (Vec3::new(0.24, d, 0.0), Vec3::NEG_X, Vec3::Y) };
+        let side = back.cross(up);
+        let v0 = self.mark();
+        let n = self.sides(8, 14);
+        let body: Vec<Vec<Vec3>> = [(0.0, 0.62f32), (0.06, 0.92), (0.3, 1.0), (0.65, 1.0), (0.90, 0.86), (1.0, 0.52)].iter().map(|&(y, k)| ring(at + up * (h * y), back * d * k, side * w * k, n, 0.45)).collect();
+        self.m.strip(&body, rgba(c));
+        let bone = if on_ground { bone::PELVIS } else { bone::SIDE[0] + bone::FOOT };
+        self.done(v0, bone, Stuff::Cloth);
+        self.back(v0, &bones[bone]);
     }
 
     fn shoulder_bag(&mut self, trunk: &Trunk, c: Rgb, on_ground: bool) {
@@ -221,10 +288,12 @@ impl Build<'_> {
         // shoulder.
         let (lo, hi) = (Vec3::new(0.0, hip.y + 0.02, hip.z * 1.9), Vec3::new(0.0, sh.y + 0.06, sh.z * 0.55));
         let (u, mid) = ((hi - lo).normalize_or(Vec3::Y), lo.lerp(hi, 0.55));
-        let way = trunk.around(mid, Vec3::X, u, -1.22, TAU - 1.92, self.sides(12, 22));
-        self.strap(&way, 0.036, 0.006, dim(LEATHER, 0.6));
-        let (at, n) = trunk.hit(Vec3::new(-0.02, hip.y + 0.02, 1.0), Vec3::NEG_Z).map_or((Vec3::new(-0.02, hip.y, hip.z * 1.9), Vec3::Z), |h| (h.0, h.1));
-        let at = at + Vec3::new(0.0, if on_ground { 0.06 } else { 0.0 }, 0.045 + 0.02 * n.z.abs());
+        let way = trunk.around(mid, Vec3::X, u, 0.036, (-1.22, TAU - 1.92), self.sides(18, 30));
+        self.strap(trunk, &way, 0.008, dim(LEATHER, 0.6));
+        // A little behind the arm that hangs there.
+        let x = -0.08;
+        let (at, n) = trunk.hit(Vec3::new(x, hip.y + 0.02, 1.0), Vec3::NEG_Z).map_or((Vec3::new(x, hip.y, hip.z * 1.9), Vec3::Z), |h| (h.0, h.1));
+        let at = at + Vec3::new(0.0, if on_ground { 0.06 } else { 0.0 }, 0.030 * n.z.abs());
         let v0 = self.mark();
         let rings: Vec<Vec<Vec3>> = [(-0.125, 0.9), (-0.11, 1.0), (0.06, 1.0), (0.085, 0.85)].iter().map(|&(y, k)| ring(at + Vec3::Y * y, Vec3::X * 0.135 * k, Vec3::Z * 0.042 * k, self.sides(8, 14), 0.55)).collect();
         self.m.strip(&rings, rgba(c));
@@ -278,9 +347,9 @@ impl Build<'_> {
         for s in [-1.0f32, 1.0] {
             let way: Vec<_> = (0..=self.sides(4, 7)).filter_map(|i| {
                 let f = i as f32 / self.sides(4, 7) as f32;
-                trunk.hit(Vec3::new(1.0, y + 0.04 + (sh + 0.005 - y - 0.04) * f, s * (0.05 + 0.035 * f)), Vec3::NEG_X)
+                trunk.lay(Vec3::new(1.0, y + 0.04 + (sh + 0.005 - y - 0.04) * f, s * (0.05 + 0.035 * f)), Vec3::NEG_X, Vec3::Z * 0.007)
             }).collect();
-            self.strap(&way, 0.014, 0.004, BLACK);
+            self.strap(trunk, &way, 0.005, BLACK);
         }
         let v0 = self.mark();
         let c = p + Vec3::X * 0.030;
@@ -352,7 +421,8 @@ impl Build<'_> {
     // ── the bike ─────────────────────────────────────────────────────────────
 
     fn wheel(&mut self, c: Vec3, f: f32, slot: usize) {
-        let n = self.sides(18, 30);
+        // (By fours, so it stands on a corner and is as high as it should be.)
+        let n = self.sides(20, 32);
         let hoop = |b: &mut Self, profile: &[(f32, f32)], col: Rgb| {
             let rings: Vec<Vec<Vec3>> = (0..=n)
                 .map(|i| {
@@ -466,6 +536,47 @@ impl Build<'_> {
             self.m.strip(&rings, rgba([0.13, 0.085, 0.040]));
             self.done(v0, bone::PELVIS, Stuff::Leather);
             self.back(v0, &bones[bone::PELVIS]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::people_near::NearExtras;
+
+    /// [r45-people] A strap lies on the clothes all the way, whatever its
+    /// wearer does: it ran through the chest and the shoulders in places.
+    #[test]
+    fn straps_lie_on_the_clothes() {
+        for (woman, build, years, outfit) in [(true, 0u8, 31u8, 0u8), (false, 1, 31, 1), (true, 2, 55, 0), (false, 2, 82, 2), (true, 1, 9, 0)] {
+            for carry in [Carry::Backpack, Carry::ShoulderBag] {
+                let base = PersonKey { woman, build, years, outfit, child: years < 12, ..PersonKey::default() };
+                let old = years > 60;
+                let key = NearKey { base, extras: NearExtras { carry, umbrella: false, hood_up: false, old }, face: 3 };
+                let look = Look::of(&base, Some(key.face));
+                let clothes = look.mesh(Level::Closest);
+                let mut m = clothes.clone();
+                add(&mut m, &key, &look, Level::Closest);
+                let strap = rgba(if carry == Carry::Backpack { dim(dim(look.accent, 0.8), 0.45) } else { dim(LEATHER, 0.6) });
+                let faces: Vec<_> = m.indices[clothes.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == strap).collect();
+                assert!(faces.len() > 18, "{carry:?} {base:?}: {} pieces", faces.len());
+                for (what, act) in [("stands", Act::default()), ("walks", Act { pace: 1.0, phase: 0.15, ..Act::default() }), ("walks", Act { pace: 1.0, phase: 0.65, ..Act::default() }), ("looks at a phone", Act { doing: Doing::Phone, ..Act::default() }), ("sits", Act { doing: Doing::Bench, ..Act::default() })] {
+                    let bones = pose::bones(&look.rig, &Act { old, ..act });
+                    let trunk = Trunk::of(&clothes, &bones);
+                    let mut sunk = 0;
+                    for q in &faces {
+                        let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), m.normals[i as usize].into(), m.aux[i as usize], &trunk.bones);
+                        let c = [at(q[0]), at(q[1]), at(q[2]), at(q[5])];
+                        let (p, n) = (c.iter().map(|c| c.0).sum::<Vec3>() / 4.0, c.iter().map(|c| c.1).sum::<Vec3>().normalize());
+                        let long = c.iter().map(|a| a.0.distance(c[0].0)).fold(0.0, f32::max);
+                        assert!(long < 0.20, "{carry:?} {base:?} {what}: a piece {long} m long");
+                        // Cloth over the strap's face?
+                        sunk += trunk.hit(p + n * 0.05, -n).is_some_and(|h| (h.0 - p).dot(n) > 0.002) as usize;
+                    }
+                    assert!(sunk * 12 <= faces.len(), "{carry:?} {base:?} {what}: {sunk} of {} pieces under the cloth", faces.len());
+                }
+            }
         }
     }
 }

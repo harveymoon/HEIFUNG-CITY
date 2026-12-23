@@ -185,7 +185,7 @@ def levels(kit, part, goals, looks):
         for turns in rg.test_poses(looks[i].heads):
             shapes.append(rg.bend(shapes[i], part.w, looks[i].heads, turns))
     shapes = np.array(shapes)
-    w, attr = np.ones(shapes.shape[1]), part.w
+    w, attr = getattr(part, "care", np.ones(shapes.shape[1])).copy(), part.w
     if part.name == "head":
         v = part.mix(kit.ref.v)
         attr = np.concatenate([part.w, tones(part, kit)[:, None] * 0.8], 1)
@@ -217,7 +217,8 @@ def levels(kit, part, goals, looks):
         ids, t = mo.compact(who["p"][c])
         if len(t) <= goal:
             return c
-        _, d = mo.decimate(shapes[:, ids], t, [goal], weight=w[ids], corner=c if seams else None, attr=attr[ids], attr_k=0.05, **k)[0]
+        # (Nobody sees a neckline from where a figure has forty faces.)
+        _, d = mo.decimate(shapes[:, ids], t, [goal], weight=w[ids] if seams else None, corner=c if seams else None, attr=attr[ids], attr_k=0.05, **k)[0]
         if seams:
             return d
         some = {}
@@ -536,6 +537,34 @@ def sheet(out):
     s.save(out)
 
 
+def lining_seen(part, level):
+    """What is turned in at a border, or closes an opening, must not come out
+    through the cloth before it: how much of it is seen from its back, walking
+    around some bodies of all ages (the most, in square centimeters)."""
+    t = part.faces[level]
+    inside = (part.band[t] == ct.INSIDE).all(1)
+    t = part.p[t]
+    if not inside.any():
+        return 0.0
+    most, per_m = 0.0, 300
+    for sex in ("female", "male"):
+        for age, weight in ((4, 0.0), (9, 0.4), (17, -0.4), (31, 0.0), (45, 0.7), (82, 0.0)):
+            p = part.shape(fl.mixing(CORNERS, sex, age, weight))
+            lo, size = p.min(0), np.ptp(p, axis=0)
+            w, h = int(max(size[0], size[2]) * 1.5 * per_m) + 4, int(size[1] * per_m) + 4
+            for yaw in np.arange(10) / 10 * 2 * np.pi:
+                c, s = np.cos(yaw), np.sin(yaw)
+                q = p - (lo + size / 2)
+                x, z = q[:, 0] * c + q[:, 2] * s, -q[:, 0] * s + q[:, 2] * c
+                xy = np.stack([w / 2 + x * per_m, h / 2 - q[:, 1] * per_m], 1)[t]
+                a, b, d = xy[:, 0], xy[:, 1], xy[:, 2]
+                away = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (d[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]) >= 0
+                seen = raster.nearest(xy, z[t], w, h)[0]
+                seen = seen[seen >= 0]
+                most = max(most, (inside & away)[seen].sum() / per_m**2 * 1e4)
+    return most
+
+
 def check():
     """The files against what they promise; the source's hashes if it is here."""
     import hashlib
@@ -558,6 +587,9 @@ def check():
             bad.append(f"{n}: {len(p.sliders)} sliders of {len(body.faces)}")
         if n in SKIN and not open_skin(p, body):
             bad.append(f"{n}: skin where clothes should be")
+        for level in (1, 2):
+            if n not in SKIN and lining_seen(p, level) > 0.8:
+                bad.append(f"{n}: its lining comes through at the {fl.LEVELS[level]} level")
     unknown = [n for n in parts if n not in SKIN and n not in NOT_SKIN]
     if unknown:
         bad.append(f"say whether these are skin: {unknown}")

@@ -4,7 +4,7 @@ more line in people.py's list of parts."""
 
 import numpy as np
 
-from cuts import ARM_L, ARM_R, LEG_L, LEG_R, TORSO, Cut, Hem, along, folds, smoothstep
+from cuts import ARM_L, ARM_R, LEG_L, LEG_R, TORSO, Cut, Hem, folds, smoothstep
 
 # Heights count from the hip joints. Where a top's own cloth leaves the suit
 # and hangs on by itself: over the hips, above where the legs part.
@@ -13,7 +13,7 @@ HIPS = 0.42
 
 def neckline(kit, p, wide, front):
     """How far outside a round neck's line: `wide` about the root of the neck
-    at the sides and the back, `front` at the throat."""
+    at the sides, `front` at the throat."""
     r = kit.ref
     a, b = r.h("neck"), r.h("head")
     d = (b - a) / np.linalg.norm(b - a)
@@ -22,7 +22,8 @@ def neckline(kit, p, wide, front):
     q = q - np.outer(h, d)
     x, z = q[:, 0], q @ np.array([0, -d[2], d[1]])
     ang = np.arctan2(np.abs(x), z)
-    return np.hypot(np.hypot(x, z), 1.15 * np.minimum(h, 0)) - (wide + (front - wide) * smoothstep(1.5, 0.3, ang))
+    # (Higher at the nape, where the line would else dip between the shoulders.)
+    return np.hypot(np.hypot(x, z), 1.15 * np.minimum(h, 0)) - (wide + (front - wide) * smoothstep(1.5, 0.3, ang) - 0.12 * smoothstep(2.0, 3.0, ang))
 
 
 def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.13, cuffs=False, seed=1):
@@ -33,9 +34,11 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
     f = np.minimum(y - HIPS, neckline(kit, p, wide, front))
     f = np.where(arm, (sleeve - t) * 2.2, f)
     e = 0.06 + 0.07 * smoothstep(4.6, 3.4, y) + 0.10 * smoothstep(3.2, 1.6, y) - 0.03 * smoothstep(0.9, 0.0, y)
+    # A sleeve: room from under the arm on, less of it down the forearm, a
+    # little gathered over a cuff.
     ea = 0.07 + sleeve_room * smoothstep(0.05, 0.45, t)
     if sleeve > 1.5:
-        ea = ea + 0.05 * smoothstep(0.9, 1.0, t) - (0.19 if cuffs else 0.06) * smoothstep(1.70, 1.86, t)
+        ea = ea - 0.35 * sleeve_room * smoothstep(1.05, 1.6, t) - (0.6 * sleeve_room if cuffs else 0.2 * sleeve_room) * smoothstep(1.68, 1.84, t)
     e = np.where(arm, ea, e) * room
     hang = {TORSO: 0.16}
     if sleeve < 1.2:
@@ -46,38 +49,40 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
             return Hem(0.035, 0.30)
         if at[1] > 3.5:
             return Hem(0.05, 0.12)
-        return Hem(0.035, 0.35, longer=HIPS - hem, rings=4, room=0.17 * room, close=0.25 if cuffs else 0.02)
+        return Hem(0.035, 0.22 if cuffs else 0.35, longer=HIPS - hem, rings=4, room=0.17 * room, close=0.25 if cuffs else 0.02)
 
+    # (Broader than the cloth's own faces are long, or they come out as dents.)
     w = [
         # Around the waist over the hem, under the arms, across the back.
-        (TORSO, 0.7, 0.0, 0.45, 2.8, 0.25, 0.9, 0.16, 0.06, 7),
-        (TORSO, 1.9, 2.0, 0.6, 1.0, 0.55, 0.8, 0.15, 0.05, 5),
-        (TORSO, 1.9, -2.0, 0.6, 1.0, -0.55, 0.8, 0.15, 0.05, 5),
-        (TORSO, 3.5, 0.85, 0.35, 0.3, 0.8, 0.7, 0.13, 0.04, 3),
-        (TORSO, 3.5, -0.85, 0.35, 0.3, -0.8, 0.7, 0.13, 0.04, 3),
-        (TORSO, 3.0, 3.1, 0.7, 0.6, 0.1, 0.9, 0.18, 0.04, 4),
+        (TORSO, 0.75, 0.0, 0.45, 2.8, 0.25, 1.2, 0.30, 0.065, 5),
+        (TORSO, 1.9, 2.0, 0.6, 1.0, 0.55, 1.1, 0.30, 0.055, 3),
+        (TORSO, 1.9, -2.0, 0.6, 1.0, -0.55, 1.1, 0.30, 0.055, 3),
+        (TORSO, 3.5, 0.85, 0.35, 0.3, 0.8, 0.9, 0.26, 0.045, 2),
+        (TORSO, 3.5, -0.85, 0.35, 0.3, -0.8, 0.9, 0.26, 0.045, 2),
+        (TORSO, 2.9, 3.1, 0.7, 0.6, 0.1, 1.2, 0.32, 0.045, 3),
     ]
     for k, m in ((ARM_L, 1), (ARM_R, -1)):
-        w.append((k, 0.22, 0.4 * m, 0.12, 0.6, 0.5 * m, 0.4, 0.10, 0.04, 3))
+        w.append((k, 0.22, 0.4 * m, 0.12, 0.6, 0.5 * m, 0.5, 0.20, 0.045, 2))
         if sleeve > 1.5:
-            w += [(k, 1.0, 0.3 * m, 0.20, 0.7, 0.2 * m, 0.45, 0.10, 0.07, 5), (k, 1.55, 0.0, 0.22, 2.5, 0.25 * m, 0.4, 0.09, 0.04, 4)]
+            w += [(k, 0.98, 0.3 * m, 0.24, 0.7, 0.2 * m, 0.55, 0.20, 0.05, 3), (k, 1.5, 0.0, 0.2, 2.5, 0.25 * m, 0.5, 0.18, 0.04, 3)]
             if cuffs:
-                w.append((k, 1.80, 0.0, 0.06, 3.0, 0.1, 0.5, 0.09, 0.06, 3))
+                w.append((k, 1.72, 0.0, 0.05, 3.0, 0.1, 0.7, 0.16, 0.05, 2))
 
-    def band(cut, base):
-        # 1 the neck band, 2 cuffs and waistband.
-        c = base[cut.tris].mean(1)
-        b = np.zeros(len(cut.tris), int)
-        b[neckline(kit, c, wide, front) < 0.18] = 1
-        if cuffs:
-            b[(c[:, 1] - kit.hip < hem + 0.55) & (np.abs(c[:, 0]) < 2.2)] = 2
-            for s, m in (("L", c[:, 0] > 1.8), ("R", c[:, 0] < -1.8)):
-                b[m & (along(c, kit.ref.limb("arm", s))[0] > sleeve - 0.24)] = 2
-        return b
+    # 1 the neck band, 2 cuffs and (where the cloth runs on) the waistband.
+    lines = [(1, 0.18 - neckline(kit, p, wide, front) - 9.0 * arm)]
+    if cuffs:
+        lines.append((2, np.where(arm, t - (sleeve - 0.24), -1.0)))
+
+    def care(cut, base):
+        # The neck's edge is what one sees first: it stays round.
+        c = np.ones(len(base))
+        by = np.abs(neckline(kit, base, wide, front)) < 0.10
+        c[by & (base[:, 1] - kit.hip > 3.5)] = 5.0
+        return c
 
     # Over the hips it must stay outside the pants whatever smooths it.
     least = np.where(arm, 0.05, 0.05 + 0.10 * smoothstep(2.0, 1.0, y))
-    return Cut(kit, name, f, np.maximum(e, least), least=least, hang=hang, folds=folds(seed, w), hem_of=hem_of, band=band, over_legs=True)
+    return Cut(kit, name, f, np.maximum(e, least), least=least, hang=hang, folds=folds(seed, w), hem_of=hem_of, lines=lines, rim=2 if cuffs else 0, care=care, over_legs=True)
 
 
 def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, seed=7):
@@ -101,11 +106,11 @@ def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, se
     w = []
     for k, m in ((LEG_L, 1), (LEG_R, -1)):
         w += [
-            (k, 0.10, 0.0, 0.07, 0.5, 0.45 * m, 0.55, 0.12, 0.05, 4),
-            (k, 0.12, 3.1, 0.06, 0.5, 0.1, 0.6, 0.13, 0.04, 3),
-            (k, 1.02, 3.1, 0.10, 0.5, 0.15 * m, 0.6, 0.11, 0.06, 5),
-            (k, 0.93, 0.0, 0.10, 0.9, 0.3 * m, 0.5, 0.11, 0.035, 3),
+            (k, 0.10, 0.0, 0.07, 0.5, 0.45 * m, 0.7, 0.24, 0.055, 2),
+            (k, 0.13, 3.1, 0.06, 0.5, 0.1, 0.8, 0.26, 0.045, 2),
+            (k, 1.02, 3.1, 0.10, 0.5, 0.15 * m, 0.8, 0.22, 0.06, 3),
+            (k, 0.93, 0.0, 0.10, 0.9, 0.3 * m, 0.7, 0.24, 0.035, 2),
         ]
         if leg > 1.5:
-            w += [(k, 1.86, 0.0, 0.12, 2.6, 0.12, 0.6, 0.13, 0.07, 6), (k, 1.45, 1.0 * m, 0.2, 1.6, 0.7, 0.8, 0.14, 0.035, 4)]
+            w += [(k, 1.84, 0.0, 0.12, 2.6, 0.12, 0.8, 0.24, 0.07, 4), (k, 1.45, 1.0 * m, 0.2, 1.6, 0.7, 1.0, 0.28, 0.04, 3)]
     return Cut(kit, name, f, e, least=0.04, hang={LEG_L: fall, LEG_R: fall}, folds=folds(seed, w), hem_of=hem_of)

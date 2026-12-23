@@ -26,7 +26,8 @@ class Skin:
         tris, uvs = mo.tris_of(src.quads["body"]), mo.tris_of(src.quad_uvs["body"])
         tris, uvs = tris[faces], uvs[faces]
         ids, t = mo.compact(tris)
-        mix, t, old = mo.clip(t, field[ids], len(ids))
+        # (Under the clothes: the edge may be a little uneven, the texture not.)
+        mix, t, old = mo.clip(t, field[ids], len(ids), move=False)
         self.mix = mo.Mix.of(ids).then(mix)
         # Texture coordinates at the new corners, from the old face's.
         self.uv = bary_uv(self.mix(kit.ref.v)[t], kit.ref.v[tris[old]], src.uv[uvs[old]])

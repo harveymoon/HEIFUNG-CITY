@@ -101,6 +101,14 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
         .collect()
 }
 
+/// A hair color as a head of hair shows it: between the strands it is dark,
+/// so all of it is deeper and duller than one lock; a dye sits on dark hair.
+fn strands(c: Rgb, dyed: bool) -> Rgb {
+    let l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    let (dull, light) = if dyed { (0.35, 0.42) } else { (0.25, 0.60) };
+    mul(mix(c, [l; 3], dull), light)
+}
+
 // ── clothes ──────────────────────────────────────────────────────────────────
 
 /// A favorite color as cloth takes it: dyed and washed, never paint.
@@ -157,8 +165,10 @@ impl Look {
         let mut wears = Vec::with_capacity(9);
         let mut wear = |name: &str, stuff: Stuff, paint: Paint| wears.push(Wear { part: part(name), stuff, paint });
 
-        // Skin: as the sim has it, redder at the lips, dark inside the mouth.
-        let skin = linear(skin_srgb((f32::from(k.skin) + 0.5) / f32::from(SKIN_STEPS)));
+        // Skin: as the sim has it (the palest a little less than paper, for
+        // the light of a real sun), redder at the lips, dark inside the mouth.
+        let tone = (f32::from(k.skin) + 0.5) / f32::from(SKIN_STEPS);
+        let skin = mul(linear(skin_srgb(tone)), 1.0 - 0.20 * smooth(0.36, 0.0, tone));
         let lips = [skin[0] * 0.86, skin[1] * 0.52, skin[2] * 0.54];
         let bare = move |s: Spot| if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { mix(skin, lips, s.tone) };
         wear("head", Stuff::Skin, Box::new(bare));
@@ -166,7 +176,7 @@ impl Look {
         // Eyes: brown for most, lighter ones only with light skin.
         let e = chance(f, 31);
         let iris: Rgb = if k.skin <= 3 && e < 0.45 {
-            pick(&[[0.10, 0.17, 0.27], [0.16, 0.22, 0.27], [0.11, 0.16, 0.09], [0.17, 0.12, 0.05]], chance(f, 32))
+            pick(&[[0.055, 0.095, 0.150], [0.085, 0.115, 0.140], [0.060, 0.085, 0.050], [0.105, 0.070, 0.030]], chance(f, 32))
         } else {
             pick(&[[0.055, 0.026, 0.012], [0.095, 0.045, 0.018], [0.030, 0.015, 0.009]], chance(f, 32))
         };
@@ -175,12 +185,9 @@ impl Look {
         wear("eyes", Stuff::Eye, Box::new(move |s| if s.uv[1] < 0.47 { iris } else { [0.52, 0.49, 0.46] }));
 
         // Hair, and brows a shade nearer the skin.
-        let hair = {
-            let c = hair_rgb(k);
-            if k.hair >= 8 { mix(c, [0.03, 0.025, 0.022], 0.45) } else { c }
-        };
+        let hair = strands(hair_rgb(k), k.hair >= 8);
         let brow = if k.hair >= 8 { [0.035, 0.022, 0.015] } else { mul(hair, 0.8) };
-        let brow = mix(brow, skin, 0.22);
+        let brow = mix(brow, skin, if k.child { 0.55 } else { 0.38 });
         wear("brows", Stuff::Hair, Box::new(move |_| brow));
         let style = HairStyle::ALL[(k.style as usize).min(HairStyle::ALL.len() - 1)];
         match style {

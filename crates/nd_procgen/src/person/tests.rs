@@ -90,9 +90,10 @@ fn near_and_far_are_one_body() {
     for k in bodies() {
         let l = Look::of(&k, None);
         let c = size(&l.mesh(Level::Closest));
-        for (level, off) in [(Level::Near, 0.012), (Level::Far, 0.035)] {
+        // (A far hand is a mitten, a little short of the fingertips.)
+        for (level, off) in [(Level::Near, Vec3::splat(0.015)), (Level::Far, Vec3::new(0.06, 0.02, 0.03))] {
             let o = size(&l.mesh(level));
-            assert!(o.0.abs_diff_eq(c.0, off) && o.1.abs_diff_eq(c.1, off), "{k:?} {level:?}: {o:?} against {c:?}");
+            assert!((o.0 - c.0).abs().cmple(off).all() && (o.1 - c.1).abs().cmple(off).all(), "{k:?} {level:?}: {o:?} against {c:?}");
         }
     }
 }
@@ -111,7 +112,7 @@ fn the_levels_keep_to_their_budgets() {
                 assert!(m.positions.len() == m.aux.len() && m.positions.iter().chain(&m.normals).flatten().all(|v| v.is_finite()));
                 let i = level as usize;
                 most[i] = most[i].max(n);
-                let (lo, hi) = [(0, 0), (1400, 3300), (6000, 11_500)][i];
+                let (lo, hi) = [(0, 0), (1400, 3400), (6000, 11_500)][i];
                 assert!((lo..=hi).contains(&n), "{k:?} {x:?} {level:?}: {n} triangles");
             }
         }
@@ -253,13 +254,16 @@ fn cloth_and_skin_hold_together_in_every_pose() {
             let mut m = rest.clone();
             pose::bake(&mut m, &pose::bones(&rig, &a));
             let len = |m: &MeshData, a: u32, b: u32| Vec3::from(m.positions[a as usize]).distance(Vec3::from(m.positions[b as usize]));
-            let mut worst = 0.0f32;
+            let mut worst = (0.0f32, 0, 0);
             for t in rest.indices.chunks_exact(3) {
                 for (i, j) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                    worst = worst.max(len(&m, i, j) - len(&rest, i, j));
+                    let more = len(&m, i, j) - len(&rest, i, j);
+                    if more > worst.0 {
+                        worst = (more, i as usize, j as usize);
+                    }
                 }
             }
-            assert!(worst < 0.10, "{key:?} {a:?}: an edge {worst} m longer than drawn");
+            assert!(worst.0 < 0.10, "{key:?} {a:?}: an edge {} m longer than drawn, {:?} to {:?}, bones {:?} and {:?}", worst.0, rest.positions[worst.1], rest.positions[worst.2], body::unpack_aux(rest.aux[worst.1]), body::unpack_aux(rest.aux[worst.2]));
             // Shorts and a shirt still meet: no one's middle opens.
             assert!(m.positions.iter().all(|p| p[1] > -0.75 && p[1] < 2.0), "{a:?}");
         }

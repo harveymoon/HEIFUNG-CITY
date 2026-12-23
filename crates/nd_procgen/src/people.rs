@@ -26,7 +26,7 @@ pub const SKIN_STEPS: u8 = 10;
 /// Triangle budget for a figure on foot or seated.
 pub const MAX_TRIS: usize = 200;
 /// A rider's bike has round 16-sided wheels and a tube frame.
-pub const MAX_RIDER_TRIS: usize = 440;
+pub const MAX_RIDER_TRIS: usize = 490;
 /// Segments round a bike wheel's tyre.
 pub const WHEEL_SIDES: usize = 16;
 /// A visitor carries a backpack as well.
@@ -624,7 +624,8 @@ mod tests {
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
-                assert!(p[1] >= -0.02 && p[1] < 2.2, "{k:?}: {p:?}");
+                // (Someone on the ground sits on the hem of their sweater.)
+                assert!(p[1] >= if k.sit == SIT_GROUND { -0.07 } else { -0.02 } && p[1] < 2.2, "{k:?}: {p:?}");
             }
             assert!(m.colors.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
             for uv in &m.uvs {
@@ -641,7 +642,7 @@ mod tests {
             let m = person_mesh(&k);
             let ys: Vec<f32> = m.positions.iter().map(|p| p[1]).collect();
             let (lo, hi) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
-            assert!(lo >= -0.02 && lo < 0.1, "{k:?}: feet at {lo}");
+            assert!(lo >= if k.sit == SIT_GROUND { -0.07 } else { -0.02 } && lo < 0.1, "{k:?}: feet at {lo}");
             let seat = if k.sit == SIT_BENCH { BENCH_SEAT } else { 0.0 };
             let want = seat + if k.child { 0.95 } else { 0.9 };
             assert!(hi > want * 0.85 && hi < want + 0.35, "{k:?}: head top {hi} (seat {seat})");
@@ -699,7 +700,7 @@ mod tests {
                 // grown-up (1.654 m): Bodyspace bideltoid 0.395-0.465 m,
                 // p99 men about 0.53 m, and the clothes over it.
                 let shoulder = look.rig.side(0, nd_people::bone::UPPER_ARM).y;
-                let wide = m.positions.iter().filter(|p| (p[1] - shoulder).abs() < 0.12 * want / FIGURE_CROWN_M).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
+                let wide = person_mesh(&k).positions.iter().filter(|p| (p[1] - shoulder).abs() < 0.12 * want / FIGURE_CROWN_M).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
                 assert!((0.34..0.58).contains(&wide), "build {build} child {child} woman {woman}: {wide} m over the arms");
             }
         }
@@ -746,7 +747,7 @@ mod tests {
                 let want = bike_wheel_m(look.height_m(age), age);
                 let plain = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
                 let near = NearKey { base: k, extras: plain, face: 0 };
-                for (which, m) in [("far", person_mesh(&k)), ("near", person::posed(&near, Level::Near, &person::act_of(&near, 1)))] {
+                for (which, m) in [("far", person_mesh(&k)), ("near", person::posed(&near, Level::Near, &Act { phase: 0.0, ..person::act_of(&near, 1) }))] {
                     // The rear wheel's top, straight over its axle.
                     let ax = -0.53 * f;
                     let wheel = m.positions.iter().filter(|p| (p[0] - ax).abs() < 1e-3 && p[1] > 0.4 * f).map(|p| p[1]).fold(0.0, f32::max) * s;

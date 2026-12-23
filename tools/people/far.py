@@ -45,8 +45,8 @@ class Rings:
         self._add([s[0] for s in spots], rows, swell)
 
     def rim(self, angles, z, swell=1.0):
-        """Corners on the part's long edge."""
-        loop = max(mo.loops(self.t), key=len)
+        """Corners on the part's widest edge."""
+        loop = max(mo.loops(self.t), key=lambda l: np.ptp(self.p[l], 0).max())
         q = self.p[loop]
         a = np.degrees(np.arctan2(q[:, 0], q[:, 2] - z))
         rows = []

@@ -11,6 +11,7 @@ import numpy as np
 
 import meshops as mo
 import rig as rg
+from meshops import wrap
 
 LIMBS = {
     "arm": ("upperarm", "forearm", "hand"),
@@ -134,6 +135,7 @@ class Kit:
         v = (src.average("female", "young") + src.average("male", "young")) / 2
         self.ref = Shape(self, v)
         self.part, self.t = self.parts_of(self.ref.cc, self.w)
+        self.share = {k: self.w[:, self.bones_of(k)].sum(1) for k in LIMB_OF}
         # What of the limbs lies under each of the suit's vertices.
         self.limbs = np.nonzero((self.part != TORSO) & (self.t < 2.02))[0]
         self.draw = np.where(self.part != TORSO, smoothstep(0.1, 0.45, self.t), 0.0)
@@ -151,13 +153,18 @@ class Kit:
         self.ref = Shape(self, v)
         self.ref.k = 1.0
 
+    @staticmethod
+    def bones_of(k):
+        l, s = LIMB_OF[k]
+        names = ("upperarm", "forearm", "twist", "hand", "fingers", "tips", "thumb") if l == "arm" else ("thigh", "shin", "foot", "toes")
+        return [rg.INDEX[f"{b}.{s}"] for b in names]
+
     def parts_of(self, p, w):
         """Which part of the reference's body each point is of, and how far
         along its limb."""
         part, t = np.zeros(len(p), int), np.zeros(len(p))
         for k, (l, s) in LIMB_OF.items():
-            names = ("upperarm", "forearm", "twist", "hand", "fingers", "tips", "thumb") if l == "arm" else ("thigh", "shin", "foot", "toes")
-            m = sum(w[:, rg.INDEX[f"{b}.{s}"]] for b in names) > 0.5
+            m = w[:, self.bones_of(k)].sum(1) > 0.5
             part[m] = k
             t[m] = along(p[m], self.ref.limb(l, s))[0]
         return part, t
@@ -183,12 +190,26 @@ class Cut:
     """A piece of clothing: `field` is >= 0 on the suit's vertices where it is,
     `ease` the room over the body, `hang`: per part, how fast cloth may close
     in again below a wide spot; `folds`; `hem_of(middle, part)` the `Hem` of
-    each border; `band` marks faces of another cloth (ribs, cuffs)."""
+    each border. `lines`: (number, field) of each band of another cloth (ribs,
+    cuffs), >= 0 where it is: the cloth is cut along its edge, so that runs
+    straight; `rim` the band of a border that runs on. `care(cut, p)`: how much
+    each vertex counts when faces are thinned (a neckline must stay round)."""
 
-    def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), band=None, over_legs=False):
-        self.kit, self.name, self.hang, self.smooth = kit, name, hang or {}, smooth
+    def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), lines=(), rim=0, care=None, over_legs=False):
+        self.kit, self.name, self.hang = kit, name, hang or {}
         r = kit.ref
         self.mix, tris, _ = mo.clip(kit.cc_tris, field, len(r.cc))
+        band, chart = np.zeros(len(tris), int), np.zeros(len(tris), int)
+        # Each limb has cloth coordinates of its own, from where a vertex is
+        # more the limb's than the torso's.
+        for k, share in kit.share.items():
+            g = self.mix(share) - 0.5
+            if (g > 0).any() and not (over_legs and k >= LEG_L):
+                mix, tris, there, old = mo.cut_along(tris, g, len(self.mix.idx))
+                self.mix, band, chart = self.mix.then(mix), band[old], np.where(there, k, chart[old])
+        for number, g in lines:
+            mix, tris, there, old = mo.cut_along(tris, self.mix(g), len(self.mix.idx))
+            self.mix, band, chart = self.mix.then(mix), np.where(there, number, band[old]), chart[old]
         n0 = len(self.mix.idx)
         self.n0 = n0
         near = self.mix.idx[np.arange(n0), np.argmax(self.mix.w, 1)]
@@ -199,7 +220,7 @@ class Cut:
         t, ease, w = self.mix(kit.t), self.mix(ease), self.mix(kit.w)
         self.least = self.mix(np.broadcast_to(np.asarray(least, float), len(r.cc)))
         # Borders that run on.
-        self.on, self.hems, n, faces = [], [], n0, [tris]
+        self.on, self.hems, n, faces, bands, charts = [], [], n0, [tris], [band], [chart]
         for loop in mo.loops(tris):
             loop = np.array(loop)
             h = hem_of(r.cc[near[loop]].mean(0) - [0, kit.hip, 0], part[loop[0]])
@@ -210,6 +231,8 @@ class Cut:
                     ring = np.arange(n, n + len(loop))
                     n += len(loop)
                     faces += self._band(last, ring)
+                    bands.append(np.full(2 * len(loop), rim))
+                    charts.append(np.full(2 * len(loop), part[loop[0]]))
                     rings.append(ring)
                     last = ring
                 self.on.append((h, loop, rings))
@@ -219,6 +242,9 @@ class Cut:
                 w = np.concatenate([w, np.tile(w[loop], (h.rings, 1))])
             self.hems.append((h, last))
         self.part, self.t, self.ease, self.n1 = part, t, ease, n
+        # Cloth spans the body's hollows: the torso's more than a sleeve, and
+        # the bend of an elbow or a knee more than the rest of it.
+        self.evens = np.where(part == TORSO, smooth[0], smooth[1] + 26 * np.exp(-(((t - 1) / 0.22) ** 2)))
         self.cloth = np.concatenate(faces)
         self.relax = mo.Smooth(self.cloth, n)
         # And turn in.
@@ -227,17 +253,18 @@ class Cut:
             a, b = np.arange(n, n + len(last)), np.arange(n + len(last), n + 2 * len(last))
             n += 2 * len(last)
             faces += self._band(last, a) + self._band(a, b)
+            charts.append(np.full(4 * len(last), part[last[0]]))
             self.turn.append((h, last, a, b))
         self.n, self.tris = n, np.concatenate(faces)
         self.fold = np.zeros(self.n1)
         base = self.shape(r, folds=False)[0]
         self._follow(base, w)
-        self.uv, self.chart = self._unwrap(base)
+        self.uv = self._unwrap(base, np.concatenate(charts))
         for f in folds:
             self.fold += f(self, base[: self.n1])
-        self.band = np.zeros(len(self.tris), int) if band is None else band(self, base)
         # What is turned in shows only from close by.
-        self.band[len(self.cloth) :] = INSIDE
+        self.band = np.concatenate(bands + [np.full(len(self.tris) - len(self.cloth), INSIDE)])
+        self.care = np.ones(self.n) if care is None else care(self, base)
 
     @staticmethod
     def _band(last, ring):
@@ -323,7 +350,15 @@ class Cut:
                 v = np.cross(d, u)
             o = q[loop] - c
             r, ang, skew = np.hypot(o @ u, o @ v), np.arctan2(o @ v, o @ u), o @ d
+            if k == TORSO:
+                # Evenly around, so the rings below have no narrow strips.
+                on = np.concatenate([[0.0], np.cumsum(wrap(np.diff(ang)))]) + ang[0]
+                full = 2 * np.pi * np.sign(on[-1] - on[0])
             for i, ring in enumerate(rings):
+                if k == TORSO:
+                    for _ in range(10):
+                        on = (np.concatenate([[on[-1] - full], on[:-1]]) + 2 * on + np.concatenate([on[1:], [on[0] + full]])) / 4
+                    r, ang = np.interp(on, ang, r, period=2 * np.pi), on
                 step = h.longer * s.k * (i + 1) / len(rings)
                 r = r - h.close * h.longer * s.k / len(rings)
                 least = np.zeros(len(r))
@@ -347,18 +382,25 @@ class Cut:
         s.v_part = self.kit.part
         p, nr = self.mix(s.cc), unit(self.mix(s.nc))
         q = np.zeros((self.n1, 3))
-        q[: self.n0] = p + nr * (self.ease[: self.n0] * s.k)[:, None]
+        # Out by the way the cloth faces, not every dent under it: over a
+        # hollow the normals meet, and the cloth would cross itself.
+        out = np.zeros((self.n1, 3))
+        out[: self.n0] = nr
+        out = unit(self.relax.run(out, 14, 0.6)[: self.n0] + 0.05 * nr)
+        q[: self.n0] = p + out * (self.ease[: self.n0] * s.k)[:, None]
         if self.hang:
             q[: self.n0] = self._drape(s, q)[: self.n0]
         q, floor = self._run_on(s, q)
         low = np.minimum(self.least, self.ease[: self.n0]) * s.k
-        # Cloth spans the body's hollows: the torso's more than a sleeve.
-        most = max(self.smooth)
-        for i in range(most):
-            still = np.where(self.part == TORSO, i >= self.smooth[0], i >= self.smooth[1]).astype(float)
-            q = self.relax.run(q, 1, 0.5, still)
+        for i in range(int(np.ceil(self.evens.max()))):
+            q = self.relax.run(q, 1, 0.5, np.clip(1 + i - self.evens, 0, 1))
             d = ((q[: self.n0] - p) * nr).sum(1)
             q[: self.n0] += nr * np.maximum(low - d, 0)[:, None]
+            for h, loop, _ in self.on:
+                if self.part[loop[0]] == TORSO:
+                    # A waistband's upper edge runs level.
+                    y = q[loop, 1]
+                    q[loop, 1] = (np.roll(y, 1) + 2 * y + np.roll(y, -1)) / 4
             for ring, c, u, v, least in floor:
                 x, z = (q[ring] - c) @ u, (q[ring] - c) @ v
                 grow = np.maximum(least / np.maximum(np.hypot(x, z), 1e-6) - 1, 0)
@@ -373,32 +415,28 @@ class Cut:
             off = np.cross(tan, nq[last])
             off = unit(off + np.roll(off, 1, 0) + np.roll(off, -1, 0))
             out[a] = q[last] - nq[last] * h.thick * s.k + off * 0.01
-            out[b] = out[a] - off * h.deep * s.k - nq[last] * 0.02 * s.k
+            # (Well inside: the thinned cloth before it is flatter than here.)
+            out[b] = out[a] - (off + nq[last] * 0.35) * h.deep * s.k
         return out, mo.vertex_normals(out, self.tris)
 
-    def _unwrap(self, p):
+    def _unwrap(self, p, chart):
         """Cloth coordinates in meters for every face corner: around the limb
-        and along it, one chart a limb."""
-        part = np.concatenate([self.part] + [np.tile(self.part[last], 2) for _, last, _, _ in self.turn])
-        fp = np.array([np.bincount(part[t], minlength=5).argmax() for t in self.tris])
+        and along it, one chart a limb, each slit along one line of edges:
+        down the back of the torso and the inside of a limb."""
         uv = np.zeros((len(self.tris), 3, 2))
-        for k in range(5):
-            f = np.nonzero(fp == k)[0]
-            if not len(f):
-                continue
-            q = p[self.tris[f]].reshape(-1, 3)
+        for k in np.unique(chart):
+            f = np.nonzero(chart == k)[0]
+            t = self.tris[f]
             if k == TORSO:
-                ang, down = np.arctan2(q[:, 0], q[:, 2] - 0.1), -q[:, 1]
+                o = p - [0, 0, 0.1]
+                ang, down, off, seam = np.arctan2(o[:, 0], o[:, 2]), -p[:, 1], np.hypot(o[:, 0], o[:, 2]), np.pi
             else:
                 j = self.kit.ref.limb(*LIMB_OF[k])
-                t, ang = round_limb(q, j)
-                down = t * np.linalg.norm(j[1] - j[0])
-            ang = ang.reshape(-1, 3)
-            # Corners of one face on one side of the seam.
-            mid = np.angle(np.exp(1j * ang).mean(1))
-            ang = mid[:, None] + np.angle(np.exp(1j * (ang - mid[:, None])))
-            uv[f] = np.stack([ang * GIRTH[k] * 0.1, down.reshape(-1, 3) * 0.1], 2)
-        return uv, fp
+                x, ang = round_limb(p, j)
+                down, off, seam = x * np.linalg.norm(j[1] - j[0]), np.ones(len(p)), -np.pi / 2 if k in (ARM_L, LEG_L) else np.pi / 2
+            a = mo.unroll(t, ang, mo.slit(t, p, ang, seam, off), seam + np.pi)
+            uv[f] = np.stack([a * GIRTH[k] * 0.1, down[t] * 0.1], 2)
+        return uv
 
 
 def crease(part, t, ang, tilt, length, width, high):

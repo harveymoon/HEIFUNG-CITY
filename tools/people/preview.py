@@ -39,9 +39,9 @@ def picture(meshes, w, h, center, scale, yaw=0.0, pitch=0.0, wire=False, aa=2):
         at += len(v)
     P, N, C, T = np.concatenate(P), np.concatenate(N), np.concatenate(C), np.concatenate(T)
     xy = np.stack([W / 2 + P[:, 0] * scale * aa, H / 2 - P[:, 1] * scale * aa], 1)
-    # Front faces only, as the game draws them.
+    # Both sides, as the game draws them; the inside of a cloth sees little sky.
     a, b, c = xy[T[:, 0]], xy[T[:, 1]], xy[T[:, 2]]
-    T = T[((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])) < 0]
+    inside = ((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])) >= 0
     tri, u, v, _ = raster.nearest(xy[T], P[:, 2][T], W, H)
     img = np.ones((H, W, 3)) * [0.62, 0.66, 0.70]
     m = tri >= 0
@@ -50,6 +50,9 @@ def picture(meshes, w, h, center, scale, yaw=0.0, pitch=0.0, wire=False, aa=2):
     n = (N[f] * wts).sum(1)
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
     col = (C[f] * wts).sum(1)
+    away = inside[tri[m]]
+    n[away] *= -1
+    col[away] *= 0.35
     hv = SUN + [0, 0, 1]
     hv = hv / np.linalg.norm(hv)
     d = np.clip(n @ SUN, 0, 1)[:, None]

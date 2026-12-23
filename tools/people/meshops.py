@@ -149,52 +149,74 @@ def split(tris, n, times=1):
     return mix, tris
 
 
-def clip(tris, f, n):
-    """The part of the triangles where the vertex field `f` is >= 0, cut along
-    its zero line: (Mix of the old vertices, triangles, old triangle of each)."""
-    f = np.asarray(f, float).copy()
-    f[np.abs(f) < 1e-6] = 1e-6
-    ins = f[tris] >= 0
-    keep = ins.all(1)
-    out, src = [tris[keep]], [np.nonzero(keep)[0]]
+def cut_along(tris, f, n, snap=0.16, move=True):
+    """The triangles cut along the zero line of the vertex field `f`: (Mix of
+    the old vertices, triangles, whether each is on the side where `f` is
+    positive, old triangle of each). A vertex within `snap` of an edge's length
+    of the line goes onto it (or, without `move`, counts as on it where it
+    is), so no slivers are left along the cut."""
+    f = np.asarray(f, float)
+    ins = f >= 0
+    e = np.unique(np.sort(np.concatenate([tris[:, [i, (i + 1) % 3]] for i in range(3)]), 1), axis=0)
+    e = e[ins[e[:, 0]] != ins[e[:, 1]]]
+    a, b = np.where(ins[e[:, 0]], e[:, 0], e[:, 1]), np.where(ins[e[:, 0]], e[:, 1], e[:, 0])
+    t = f[a] / np.maximum(f[a] - f[b], 1e-30)
+    idx, w = np.stack([np.arange(n)] * 2, 1), np.tile([1.0, 0.0], (n, 1))
+    side, near = np.where(ins, 1, -1), np.full(n, snap)
+    for x, y, d in list(zip(a, b, t)) + list(zip(b, a, 1 - t)):
+        if d < near[x]:
+            near[x], side[x] = d, 0
+            if move:
+                idx[x], w[x] = [x, y], [1 - d, d]
     new, extra = {}, []
 
-    def cut(a, b):
-        k = (min(a, b), max(a, b))
+    def cut(x, y):
+        k = (x, y) if ins[x] else (y, x)
         if k not in new:
             new[k] = n + len(extra)
-            t = f[k[0]] / (f[k[0]] - f[k[1]])
-            extra.append((k[0], k[1], 1 - t, t))
+            d = f[k[0]] / (f[k[0]] - f[k[1]])
+            extra.append((k[0], k[1], 1 - d, d))
         return new[k]
 
-    part, psrc = [], []
-    for i in np.nonzero(ins.any(1) & ~keep)[0]:
-        t = [int(x) for x in tris[i]]
-        s = ins[i]
-        if s.sum() == 1:
-            k = int(np.nonzero(s)[0][0])
-            a, b, c = t[k], t[(k + 1) % 3], t[(k + 2) % 3]
-            part.append([a, cut(a, b), cut(a, c)])
-            psrc.append(i)
-        else:
-            k = int(np.nonzero(~s)[0][0])
-            a, b, c = t[k], t[(k + 1) % 3], t[(k + 2) % 3]
-            ab, ac = cut(a, b), cut(a, c)
-            part += [[ab, b, c], [ab, c, ac]]
+    st = side[tris]
+    lo, hi = st.min(1), st.max(1)
+    whole = lo * hi >= 0
+    # (One wholly on the line belongs where its middle was.)
+    up = np.where(hi > 0, True, np.where(lo < 0, False, f[tris].mean(1) >= 0))
+    out, pos, src = [tris[whole]], [up[whole]], [np.nonzero(whole)[0]]
+    part, ppos, psrc = [], [], []
+    for i in np.nonzero(~whole)[0]:
+        q, s = [int(x) for x in tris[i]], st[i]
+        if (s == 0).any():
+            k = int(np.nonzero(s == 0)[0][0])
+            z, x, y = q[k], q[(k + 1) % 3], q[(k + 2) % 3]
+            c = cut(x, y)
+            part += [[z, x, c], [z, c, y]]
+            ppos += [side[x] > 0, side[y] > 0]
             psrc += [i, i]
+        else:
+            k = int(np.nonzero(s == (1 if (s > 0).sum() == 1 else -1))[0][0])
+            x, y, z = q[k], q[(k + 1) % 3], q[(k + 2) % 3]
+            xy, xz = cut(x, y), cut(x, z)
+            part += [[x, xy, xz], [xy, y, z], [xy, z, xz]]
+            ppos += [side[x] > 0, side[y] > 0, side[y] > 0]
+            psrc += [i, i, i]
     if part:
         out.append(np.array(part))
+        pos.append(np.array(ppos))
         src.append(np.array(psrc))
-    t = np.concatenate(out)
-    idx = np.zeros((n + len(extra), 2), int)
-    w = np.zeros((n + len(extra), 2))
-    idx[:n, 0] = np.arange(n)
-    w[:n, 0] = 1
-    for j, (a, b, wa, wb) in enumerate(extra):
-        idx[n + j] = [a, b]
-        w[n + j] = [wa, wb]
-    ids, t = compact(t)
-    return Mix(idx[ids], w[ids]), t, np.concatenate(src)
+    if extra:
+        x = np.array(extra)
+        idx, w = np.concatenate([idx, x[:, :2].astype(int)]), np.concatenate([w, x[:, 2:]])
+    return Mix(idx, w), np.concatenate(out), np.concatenate(pos), np.concatenate(src)
+
+
+def clip(tris, f, n, move=True):
+    """The part of the triangles where the vertex field `f` is >= 0, cut along
+    its zero line: (Mix of the old vertices, triangles, old triangle of each)."""
+    mix, t, pos, src = cut_along(tris, f, n, move=move)
+    ids, t = compact(t[pos])
+    return mix.take(ids), t, src[pos]
 
 
 def largest(tris, n):
@@ -235,6 +257,76 @@ def loops(tris):
                 break
             loop.append(b)
         out.append(loop)
+    return out
+
+
+def wrap(a):
+    return (a + np.pi) % (2 * np.pi) - np.pi
+
+
+def slit(tris, p, ang, seam, off):
+    """The edges to cut a tube open along: from one of the borders that go
+    around it to the other (or, if it has a bottom, to where that is nearest
+    the axis: `off` is each vertex's way from it), as near the angle `seam` as
+    the edges allow. A set of (smaller, larger) vertices."""
+    ends = [l for l in loops(tris) if abs(wrap(np.diff(ang[l + l[:1]])).sum()) > np.pi]
+    e = np.unique(np.sort(np.concatenate([tris[:, [i, (i + 1) % 3]] for i in range(3)]), 1), axis=0)
+    far = np.abs(wrap(ang - seam)) * np.minimum(off, 1.0)
+    cost = np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) * (1 + 40 * far[e].mean(1) ** 2) + 1e-6
+    to = {}
+    for (a, b), c in zip(e.tolist(), cost.tolist()):
+        to.setdefault(a, []).append((b, c))
+        to.setdefault(b, []).append((a, c))
+    first = ends[0][int(np.argmin(far[ends[0]]))]
+    ids = np.unique(tris)
+    goal = set(ends[1]) if len(ends) > 1 else {int(ids[np.argmin(off[ids])])}
+    best, back, heap = {first: 0.0}, {}, [(0.0, first)]
+    while heap:
+        d, a = heapq.heappop(heap)
+        if a in goal:
+            break
+        if d > best[a]:
+            continue
+        for b, c in to[a]:
+            if d + c < best.get(b, 1e30):
+                best[b], back[b] = d + c, a
+                heapq.heappush(heap, (d + c, b))
+    out = set()
+    while a != first:
+        out.add((min(a, back[a]), max(a, back[a])))
+        a = back[a]
+    return out
+
+
+def unroll(tris, ang, slit, front):
+    """The angle at every face corner, going on without a jump from face to
+    face but over the edges of `slit`; about `front` in the middle."""
+    of = {}
+    for i, t in enumerate(tris.tolist()):
+        for k in range(3):
+            a, b = t[k], t[(k + 1) % 3]
+            of.setdefault((min(a, b), max(a, b)), []).append(i)
+    out = np.full(tris.shape, np.nan)
+    order = np.argsort(np.abs(wrap(ang[tris] - front)).max(1))
+    for i in order.tolist():
+        if not np.isnan(out[i, 0]):
+            continue
+        mid = front + wrap(ang[tris[i]] - front).mean()
+        out[i] = mid + wrap(ang[tris[i]] - mid)
+        todo = [i]
+        while todo:
+            f = todo.pop()
+            t = tris[f].tolist()
+            for k in range(3):
+                a, b = t[k], t[(k + 1) % 3]
+                e = (min(a, b), max(a, b))
+                if e in slit:
+                    continue
+                for g in of[e]:
+                    if np.isnan(out[g, 0]):
+                        mid = (out[f, k] + out[f, (k + 1) % 3]) / 2
+                        out[g] = mid + wrap(ang[tris[g]] - mid)
+                        todo.append(g)
     return out
 
 

@@ -352,6 +352,19 @@ impl<'a> Poser<'a> {
         self.set(o + bone::TOES, toes);
     }
 
+    /// The pelvis at `at`, or as far below it as both legs need to reach their
+    /// ankles.
+    fn within_reach(&self, at: Vec3, pelvis: Quat, ankles: [Vec3; 2]) -> Vec3 {
+        let r = self.rig;
+        let long = r.leg() * 0.998;
+        let over = [0, 1].map(|s| {
+            let hip = at + pelvis * (r.side(s, bone::THIGH) - r.joint[bone::PELVIS]);
+            let d = hip - ankles[s];
+            d.y - (long * long - d.x * d.x - d.z * d.z).max(0.05).sqrt()
+        });
+        at - Vec3::Y * over[0].max(over[1]).max(0.0)
+    }
+
     /// The foot's own way ahead as drawn, on the ground.
     fn foot_dir(&self, s: usize) -> Vec3 {
         ((self.rig.side_point(s, point::TOETIP) - self.rig.side_point(s, point::HEEL)) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::X)
@@ -377,6 +390,15 @@ impl<'a> Poser<'a> {
         let ankle = Vec3::new(x, floor + a0.y, z);
         let pivot = ankle + flat * (pivot0 - a0);
         (pivot + q * (a0 - pivot0), q, if pitch < 0.0 { flat } else { q })
+    }
+
+    /// How far under the hip joints someone's seat is, by their build: `k`
+    /// of the leg, the trunk and the hips' width (measured on the bodies as
+    /// dressed, within 2 cm).
+    fn seat(&self, k: [f32; 3]) -> f32 {
+        let r = self.rig;
+        let hip = r.side(1, bone::THIGH);
+        k[0] * r.leg() + k[1] * (r.joint[bone::NECK].y - hip.y) + k[2] * hip.z
     }
 
     fn done(self) -> Pose {
@@ -472,26 +494,18 @@ fn walk(rig: &Rig, a: &Act) -> Pose {
             (Vec3::new(x, y, z), q, q)
         }
     });
-    // The hips ride over the standing leg, no higher than both legs reach.
-    let half = |s: usize| Vec3::new(0.0, 0.0, out(s) * hips);
-    let bob = |phase: f32| {
-        let (hi, lo) = (rig.side(0, bone::FOOT).y + legs * 0.988, rig.side(0, bone::FOOT).y + legs * (0.988 - 0.052 * k * k));
-        (hi + lo) * 0.5 + (hi - lo) * 0.5 * ((phase - 0.29) * 2.0 * TAU).cos()
-    };
+    // The hips ride over the standing leg.
+    let (hi, lo) = (rig.side(0, bone::FOOT).y + legs * 0.988, rig.side(0, bone::FOOT).y + legs * (0.988 - 0.052 * k * k));
+    let y = (hi + lo) * 0.5 + (hi - lo) * 0.5 * ((a.phase - 0.29) * 2.0 * TAU).cos();
     let sway = (phi - 0.9).sin() * 0.018 * k;
-    let mut y = bob(a.phase);
-    for (s, f) in feet.iter().enumerate() {
-        let d = f.0 - (half(s) + Vec3::new(0.0, 0.0, -sway));
-        let flat = d.x * d.x + d.z * d.z;
-        y = y.min(f.0.y + ((legs * 0.998).powi(2) - flat).max(0.05).sqrt());
-    }
     // The pelvis joint over the hip joints.
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let pelvis = yaw(-0.085 * phi.cos() * k) * tilt(-0.06 * (phi - 0.7).sin() * k) * lean(0.03 + if a.old { 0.09 } else { 0.0 });
     let chest = yaw(0.10 * phi.cos() * swingy) * tilt(0.03 * (phi - 0.7).sin() * k) * lean(0.045 + if a.old { 0.26 } else { 0.02 * a.pace });
     let look = wander(a.seed, 3, a.time, 5.0, 0.9) * 0.18;
     let head = yaw(look) * lean(0.03 + if a.old { 0.12 } else { 0.0 });
-    p.trunk(Vec3::new(0.0, y, -sway) + pelvis * up, pelvis, chest, head);
+    let at = p.within_reach(Vec3::new(0.0, y, -sway) + pelvis * up, pelvis, feet.map(|f| f.0));
+    p.trunk(at, pelvis, chest, head);
     for (s, f) in feet.iter().enumerate() {
         let pole = Vec3::new(1.0, 0.12, out(s) * 0.10);
         p.leg(s, f.0, pole, f.1, f.2);
@@ -504,8 +518,8 @@ fn walk(rig: &Rig, a: &Act) -> Pose {
             carrying(&mut p, ahead);
             continue;
         }
-        p.swing(s, ahead, 0.11, bend, 0.30, 0.0);
-        p.fingers(s, 0.42, 0.52, 0.10);
+        p.swing(s, ahead, 0.11, bend, 0.20, 0.0);
+        p.fingers(s, 0.32, 0.40, 0.06);
     }
     p.done()
 }
@@ -540,14 +554,16 @@ fn stand(rig: &Rig, a: &Act) -> Pose {
     let head = yaw(turned + look * 0.75) * tilt(look * 0.06) * lean(0.04 + nod * 0.10 + if a.old { 0.08 } else { 0.0 });
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let wide = hips * (0.95 + 0.5 * chance(a.seed, 8));
-    let y = ankle + legs * 0.992 - hips * list.abs().sin() * 0.6;
-    p.trunk(Vec3::new(0.0, y, w * hips * 0.42) + pelvis * up, pelvis, chest, head);
-    for s in 0..2 {
-        // The feet stay where they were put, one a little ahead and turned
-        // out; only the hips go over to the other leg, whose knee was soft.
-        let rest = (0.5 - 0.5 * w * out(s)).clamp(0.0, 1.0);
+    // The feet stay where they were put, one a little ahead and turned out;
+    // only the hips go over to the other leg, whose knee was soft.
+    let feet = [0, 1].map(|s| {
         let ahead = if (chance(a.seed, 9) < 0.5) == (s == 0) { 0.05 + 0.06 * chance(a.seed, 10) } else { 0.0 };
-        let f = p.foot(s, 0.015 + ahead, out(s) * (wide + ahead * 0.3), 0.16 + ahead * 2.2, 0.0, 0.0);
+        p.foot(s, 0.015 + ahead, out(s) * (wide + ahead * 0.3), 0.16 + ahead * 2.2, 0.0, 0.0)
+    });
+    let at = p.within_reach(Vec3::new(0.0, ankle + legs * 0.992, w * hips * 0.42) + pelvis * up, pelvis, feet.map(|f| f.0));
+    p.trunk(at, pelvis, chest, head);
+    for (s, f) in feet.iter().enumerate() {
+        let rest = (0.5 - 0.5 * w * out(s)).clamp(0.0, 1.0);
         p.leg(s, f.0, Vec3::new(1.0, 0.0, out(s) * (0.18 + 0.25 * rest)), f.1, f.2);
     }
     arms_at_ease(&mut p, a, breath);
@@ -583,8 +599,8 @@ fn arms_at_ease(p: &mut Poser, a: &Act, breath: f32) {
             p.reach(s, wrist, Vec3::new(-0.45, 0.0, out(s)), Some((fingers, palm)));
             p.fingers(s, 0.35, 0.30, 0.0);
         } else {
-            p.swing(s, 0.02 + 0.06 * small + breath * 0.008, 0.10 + 0.03 * small, 0.22 + 0.10 * small, 0.35, 0.0);
-            p.fingers(s, 0.40 + 0.15 * small, 0.50, 0.10);
+            p.swing(s, 0.01 + 0.05 * small + breath * 0.008, 0.10 + 0.03 * small, 0.15 + 0.09 * small, 0.22, 0.0);
+            p.fingers(s, 0.28 + 0.15 * small, 0.36, 0.06);
         }
     }
 }
@@ -672,8 +688,7 @@ fn on_a_bench(rig: &Rig, a: &Act) -> Pose {
     let pelvis = lean(back - 0.08);
     let chest = lean(back + 0.10 + breath) * yaw(look * 0.10);
     let head = yaw(look * 0.7) * lean(0.05 + 0.08 * wander(a.seed, 5, a.time, 5.0, 0.6));
-    // Hip joints a hand above the seat.
-    p.trunk(Vec3::new(0.0, a.seat + 0.092 * (rig.leg() / 0.85), 0.0) + pelvis * up, pelvis, chest, head);
+    p.trunk(Vec3::new(0.0, a.seat + p.seat([0.047, 0.335, -1.174]), 0.0) + pelvis * up, pelvis, chest, head);
     let thigh = rig.side(0, bone::THIGH).distance(rig.side(0, bone::SHIN));
     let apart = 1.05 + 0.9 * chance(a.seed, 42);
     let mut knees = [Vec3::ZERO; 2];
@@ -705,7 +720,7 @@ fn on_the_ground(rig: &Rig, a: &Act) -> Pose {
     let pelvis = lean(-0.20);
     let chest = lean(0.20) * yaw(look * 0.08);
     let head = yaw(look * 0.6) * lean(0.10 + 0.10 * wander(a.seed, 5, a.time, 5.0, 0.6));
-    p.trunk(Vec3::new(-0.05, 0.105 * size, 0.0) + pelvis * up, pelvis, chest, head);
+    p.trunk(Vec3::new(-0.05, p.seat([0.047, 0.435, -1.857]), 0.0) + pelvis * up, pelvis, chest, head);
     let mut knees = [Vec3::ZERO; 2];
     for s in 0..2 {
         let f = p.foot(s, (0.42 + 0.10 * chance(a.seed, 51 + s as u32)) * size, out(s) * hips * 1.25, 0.18, 0.0, 0.0);
@@ -804,6 +819,17 @@ pub fn bones(rig: &Rig, a: &Act) -> Bones {
     finish(rig, a, pose(rig, a))
 }
 
+/// The body as drawn but for the arms, which hang: how what lies on the
+/// clothes is put on.
+pub fn upright(rig: &Rig) -> Bones {
+    let mut p = Poser::new(rig);
+    for s in 0..2 {
+        p.swing(s, 0.0, 0.10, 0.18, 0.20, 0.0);
+        p.fingers(s, 0.4, 0.5, 0.1);
+    }
+    finish(rig, &Act::default(), p.done())
+}
+
 /// On the way from one thing to another, `k` of it (0 to 1).
 pub fn between(rig: &Rig, from: &Act, to: &Act, k: f32) -> Bones {
     finish(rig, to, pose(rig, from).toward(&pose(rig, to), smooth(0.0, 1.0, k)))
@@ -869,9 +895,9 @@ fn finish(rig: &Rig, a: &Act, pose: Pose) -> Bones {
     out
 }
 
-/// A point and a normal posed by their rig channel, as the shader does it
-/// (blended dual quaternions, so a bent joint keeps its volume).
-pub fn pose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &[[[f32; 4]; 2]; SLOTS]) -> (Vec3, Vec3) {
+/// The turn and the move a rig channel makes of the bones, as the shader
+/// blends them (dual quaternions, so a bent joint keeps its volume).
+fn blended(aux: [f32; 2], bones: &Duals) -> (Quat, Vec3) {
     let (b, w, _) = unpack_aux(aux);
     let first = Quat::from_array(bones[b[0]][0]);
     let (mut r, mut d) = (Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), Quat::from_xyzw(0.0, 0.0, 0.0, 0.0));
@@ -881,11 +907,26 @@ pub fn pose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &[[[f32; 4]; 2]; SLOT
         r = r + q * w;
         d = d + e * w;
     }
-    let len = r.length().max(1e-6);
-    let (r, d) = (r * (1.0 / len), d * (1.0 / len));
+    let len = 1.0 / r.length().max(1e-6);
+    let (r, d) = (r * len, d * len);
     let (rv, dv) = (Vec3::new(r.x, r.y, r.z), Vec3::new(d.x, d.y, d.z));
-    let turn = |v: Vec3| v + 2.0 * rv.cross(rv.cross(v) + v * r.w);
-    (turn(p) + 2.0 * (dv * r.w - rv * d.w + rv.cross(dv)), turn(n))
+    (r, 2.0 * (dv * r.w - rv * d.w + rv.cross(dv)))
+}
+
+/// Bones as dual quaternions ([`Joint::dual`]).
+pub type Duals = [[[f32; 4]; 2]; SLOTS];
+
+/// A point and a normal posed by their rig channel.
+pub fn pose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &Duals) -> (Vec3, Vec3) {
+    let (q, t) = blended(aux, bones);
+    (q * p + t, q * n)
+}
+
+/// Where a posed point and normal were drawn: [`pose_vertex`] the other way.
+pub fn unpose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &Duals) -> (Vec3, Vec3) {
+    let (q, t) = blended(aux, bones);
+    let q = q.inverse();
+    (q * (p - t), q * n)
 }
 
 /// A mesh posed for good; its rig channel is dropped.
