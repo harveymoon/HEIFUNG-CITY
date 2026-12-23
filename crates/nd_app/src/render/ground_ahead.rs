@@ -137,8 +137,9 @@ pub(super) fn look_ahead(mut sim: ResMut<Sim>, assets: Res<GameAssets>, lighting
     if sim.world.let_in_already(batch) {
         return;
     }
-    // (The keys look at every pad and lot: once a batch.)
-    let cleared = w.cleared_ground_key() | 1;
+    // (The keys look at every pad and lot: once a batch. The cleared ground's
+    // by the rule the frame has, or an update made here is never taken in.)
+    let cleared = land.cleared_key(w);
     let signature = landscape_signature(w, cleared);
     if land.signature == Some(signature) || w.landscape.is_flat() || land.water_signature != Some(map_signature(w)) {
         sim.world.let_in(batch);

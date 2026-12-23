@@ -357,7 +357,14 @@ impl SimCore {
         }
         // A save still holds it: this copy is the hitch the old autosave
         // paid every day, now only when an edit meets a save in progress.
-        Arc::make_mut(&mut self.world);
+        // [r44-ground] The exact copy: it is the same city going on. A plain
+        // clone gave every part of it a new version, and all that is drawn
+        // was drawn again in that frame (the ground alone 200 to 300 ms).
+        if Arc::get_mut(&mut self.world).is_none() {
+            let copy = Arc::new(self.world.exact_copy());
+            let old = std::mem::replace(&mut self.world, copy);
+            self.drop_later(Garbage::Shared(old));
+        }
     }
 
     fn receive(&mut self, msg: FromWorker) {
@@ -819,6 +826,49 @@ mod tests {
         let seen_b = run_here(&mut b, 300);
         assert_eq!(seen_a, seen_b, "every event shown once");
         assert_eq!(fp(&a), fp(&b), "the same city");
+    }
+
+    /// [r44-ground] An edit made while a save still holds the city copies
+    /// it, and the copy is the same city going on: what the edit did not
+    /// touch keeps its version, so nothing of it is drawn again.
+    #[test]
+    fn an_edit_beside_a_save_leaves_the_rest_as_it_was() {
+        let (mut a, _) = twins();
+        let versions = |w: &nd_sim::World| (w.ground.version(), w.roads.version(), w.lots.version(), w.buildings.version(), w.landscape.version());
+        let was = versions(&a.world);
+        let held = a.world.share();
+        a.world.economy.treasury += 1.0;
+        assert_eq!(versions(&a.world), was);
+        assert!(held.economy.treasury < a.world.economy.treasury, "the save has the city as it was");
+    }
+
+    /// [r44-ground] A batch waits until the renderer let it in, and only
+    /// while it looks ahead; an edit throws away the one that waits.
+    #[test]
+    fn a_batch_waits_for_the_renderer() {
+        let (mut a, _) = twins();
+        a.world.look_ahead(true);
+        let start = a.world.clock.tick;
+        let mut wait = |a: &mut Sim| {
+            for _ in 0..50 {
+                a.advance(1.0);
+                a.world.wait_batch(Duration::from_secs(30));
+            }
+        };
+        wait(&mut a);
+        assert_eq!(a.world.clock.tick, start, "shown before it was let in");
+        let (batch, tick) = a.world.waiting().map(|(b, w)| (b, w.clock.tick)).expect("one waits");
+        assert!(tick > start);
+        a.world.let_in(batch);
+        a.advance(1.0);
+        assert_eq!(a.world.clock.tick, tick);
+        wait(&mut a);
+        assert_eq!(a.world.clock.tick, tick, "the next one waits too");
+        a.world.economy.treasury += 1.0;
+        assert!(a.world.waiting().is_none(), "an edit voids it");
+        a.world.look_ahead(false);
+        wait(&mut a);
+        assert!(a.world.clock.tick > tick, "nobody looks ahead: shown as it comes");
     }
 
     /// An edit lands between the ticks the screen showed, whatever the

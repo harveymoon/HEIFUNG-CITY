@@ -122,7 +122,7 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
         road_preview_laid(w, net, &laid.spans, made, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan))
     };
     let mut mesh = pv.mesh;
-    fill_sides(&mut mesh, w, pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck * 0.5, alpha, pal.preview);
+    fill_sides(&mut mesh, &|p| nd_procgen::drawn_ground::surface(w, p), pts, levels, &pv.heights, nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck * 0.5, alpha, pal.preview);
     let mut red = MeshData::default();
     // [r30-roads] (r25-keep follow-up) The corridor's estimate of what comes
     // down, only while no trial says (a project checked shows the trial's
@@ -177,15 +177,15 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
 /// [r44-ground] The fill a road at grade will lie on where open country is
 /// drawn lower than the ground the city builds on (a gully, up to 5 m): its
 /// two sides, from the road's edges down to the ground as drawn, so the road
-/// shown does not hang over it.
-fn fill_sides(m: &mut MeshData, w: &World, pts: &[SVec2], levels: &[f32], half: f32, alpha: f32, tint: [f32; 3]) {
-    if w.landscape.is_flat() {
-        return;
-    }
+/// shown does not hang over it. `heights`: the road's, at its points
+/// (`RoadPreview::heights`; it runs straight between them).
+#[allow(clippy::too_many_arguments)]
+fn fill_sides(m: &mut MeshData, ground: &dyn Fn(SVec2) -> f32, pts: &[SVec2], levels: &[f32], heights: &[f32], half: f32, alpha: f32, tint: [f32; 3]) {
     let color = [tint[0] * 0.55, tint[1] * 0.55, tint[2] * 0.55, alpha];
     for (i, leg) in pts.windows(2).enumerate() {
         let level = |k: usize| levels.get(k).copied().unwrap_or(0.0);
         let (la, lb) = (level(i), level(i + 1));
+        let (Some(&za), Some(&zb)) = (heights.get(i), heights.get(i + 1)) else { return };
         if la.abs() > 0.05 || lb.abs() > 0.05 {
             continue;
         }
@@ -196,9 +196,9 @@ fn fill_sides(m: &mut MeshData, w: &World, pts: &[SVec2], levels: &[f32], half: 
             // (top, foot) at each step along the edge.
             let edge: Vec<(SVec2, f32, f32)> = (0..=n)
                 .map(|k| {
-                    let c = leg[0].lerp(leg[1], k as f32 / n as f32);
-                    let top = w.ground_height(c).max(nd_sim::landscape::WATER_LEVEL);
-                    (c + side, top, nd_procgen::drawn_ground::surface(w, c + side).min(top))
+                    let t = k as f32 / n as f32;
+                    let (c, top) = (leg[0].lerp(leg[1], t), za + (zb - za) * t);
+                    (c + side, top, ground(c + side).min(top))
                 })
                 .collect();
             for e in edge.windows(2).filter(|e| e.iter().any(|x| x.1 - x.2 > 0.3)) {
@@ -815,5 +815,39 @@ pub fn sync_tunnel_hints(
         if *v != want {
             *v = want;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r44-ground] A road's hologram over a gully has sides down to the
+    /// ground as drawn, none over it, and hangs from the road's own height.
+    #[test]
+    fn a_road_over_a_gully_is_shown_with_its_fill() {
+        let w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..nd_sim::WorldConfig::default() });
+        let drawn = nd_procgen::drawn_ground::DrawnGround::new(&w);
+        let drawn = |p: SVec2| drawn.surface(&w, p);
+        let gap = |p: SVec2| w.ground_height(p) - drawn(p);
+        let deep = (0..40_000).map(|k| SVec2::new((k % 200) as f32 * 15.0 - 1500.0, (k / 200) as f32 * 15.0 - 1500.0)).filter(|p| !w.landscape.is_water(*p)).max_by(|a, b| gap(*a).total_cmp(&gap(*b))).unwrap();
+        assert!(gap(deep) > 1.0, "no gully: {}", gap(deep));
+        let pts = [deep - SVec2::X * 20.0, deep + SVec2::X * 20.0];
+        let z = pts.map(|p| w.ground_height(p).max(w.ground_height(deep)));
+        let mut m = MeshData::default();
+        fill_sides(&mut m, &drawn, &pts, &[0.0; 2], &z, 5.0, 0.5, [1.0; 3]);
+        assert!(m.positions.len() >= 8, "nothing under the road");
+        for q in m.positions.chunks_exact(4) {
+            for (top, foot) in [(q[0], q[3]), (q[1], q[2])] {
+                let road = z[0] + (z[1] - z[0]) * (top[0] - pts[0].x) / 40.0;
+                assert!((top[1] - road).abs() < 0.01, "the side starts at {} on a road at {road}", top[1]);
+                let ground = drawn(SVec2::new(foot[0], foot[2]));
+                assert!((foot[1] - ground.min(road)).abs() < 0.05, "its foot at {}, the ground at {ground}", foot[1]);
+            }
+        }
+        // Raised, it stands on columns, not on fill.
+        let mut up = MeshData::default();
+        fill_sides(&mut up, &drawn, &pts, &[6.0; 2], &z.map(|z| z + 6.0), 5.0, 0.5, [1.0; 3]);
+        assert!(up.positions.is_empty());
     }
 }
