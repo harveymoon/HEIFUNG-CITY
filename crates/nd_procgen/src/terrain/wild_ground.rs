@@ -93,8 +93,11 @@ impl LandColours {
         }
         // Rock: on the steep crests first, everywhere on a cliff; scree
         // (paler broken stone) round and below it.
-        let show = full * 0.55 + steep * 0.6 + r.crest * 0.17 + (mid - 0.5) * 0.30 + (fine - 0.5) * 0.12 + 0.12 * smoothstep(150.0, 480.0, lift);
-        let rock = smoothstep(look.bare_from - 0.03, look.bare_from + 0.26, show).max(smoothstep(0.95, 1.25, steep));
+        // Where the rain feeds a thick growth, a low hill keeps its soil and
+        // stays green on slopes that stand bare higher up.
+        let kept = look.scrubby * 0.75 * (1.0 - smoothstep(60.0, 118.0, lift));
+        let show = full * 0.55 + steep * 0.6 + r.crest * 0.17 + (mid - 0.5) * 0.30 + (fine - 0.5) * 0.12 + 0.12 * smoothstep(150.0, 480.0, lift) - kept;
+        let rock = smoothstep(look.bare_from - 0.03, look.bare_from + 0.26, show).max(smoothstep(0.95 + kept, 1.25 + kept, steep));
         let scree = smoothstep(look.bare_from - 0.16, look.bare_from + 0.08, show) * (1.0 - rock) * smoothstep(0.40, 0.72, mid);
         let face = self.face(s.h, broad * 0.4 + mid * 0.35 + fine * 0.25);
         rgb = mix(rgb, mix(mul(face, 1.15), look.earth, 0.35), scree * 0.6);
@@ -326,6 +329,16 @@ mod tests {
                 assert!(bed.1 < flat.1 * 0.85, "{climate:?}: beds {} flat {}", bed.1, flat.1);
             }
         }
+    }
+
+    /// A low hill in the tropics keeps its green on a slope that is bare rock
+    /// high up (the small islands' cones had turned to gray heaps).
+    #[test]
+    fn low_tropical_hills_stay_green() {
+        let c = LandColours::for_climate(Climate::Tropical, &crate::Palette::default());
+        let rock = |h: f32| (0..1600).map(|k| c.wild(spot(Vec2::new((k % 40) as f32 * 31.0, (k / 40) as f32 * 31.0), h, Vec2::new(0.95, 0.0), Relief { crest: 0.3, cut: 0.6, ..Default::default() })).rock).sum::<f32>() / 1600.0;
+        let (low, high) = (rock(40.0), rock(300.0));
+        assert!(low < 0.35 && high > 0.6, "rock at 40 m {low}, at 300 m {high}");
     }
 
     /// Open level country is no flat carpet, and in no climate near black (a

@@ -251,7 +251,7 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
     }
     for _ in 0..shrubs {
         let (at, s) = place(1.5);
-        let (r, c) = if model % MODELS >= WOOD_MODELS { (0.55 + 0.45 * h(s), mix(mul(pal.foliage, 0.85), pal.foliage_dry, 0.3 + 0.4 * h(s + 2))) } else { (0.45 + 0.35 * h(s), green) };
+        let (r, c) = if model % MODELS >= WOOD_MODELS { (0.55 + 0.45 * h(s), mix(mul(pal.foliage, 1.1), mul(pal.foliage_dry, 1.25), 0.3 + 0.4 * h(s + 2))) } else { (0.45 + 0.35 * h(s), green) };
         shrub(&mut m, at, r, mul(c, 0.8 + 0.3 * h(s + 1)), if wet { LeafCell::Tropical } else { LeafCell::Shrub }, &|k| h(s + 10 + k));
     }
     for _ in 0..saplings {

@@ -769,6 +769,26 @@ fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCel
     });
 }
 
+/// [r43-land] A conifer's crown from far off: three whorls of boughs, one
+/// over the other, each stepping out past the one above, no two boughs as
+/// long. A near tree's far crown and a far tile's tree wear the same.
+fn whorls(p: Vec2, y: f32, h: f32, r: f32, seed: u64) -> Vec<Vec<Vec3>> {
+    let rot = h01(seed, 599) * TAU;
+    [(0.05, 0.66), (0.21, 1.0), (0.37, 0.56), (0.47, 0.76), (0.60, 0.34), (0.70, 0.50), (1.0, 0.02)]
+        .iter()
+        .enumerate()
+        .map(|(j, (t, k))| {
+            (0..5)
+                .map(|i| {
+                    let a = rot + i as f32 * TAU / 5.0 + 0.5 * (j / 2) as f32;
+                    let out = r * k * (0.84 + 0.32 * h01(seed, 600 + (j * 5 + i) as u64));
+                    Vec3::new(p.x + a.cos() * out, y + h * t, p.y + a.sin() * out)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// [r42-look] A crown drawn as one solid shell (a far crown, a far tile's
 /// tree: `m`'s vertices from `from` on) broken up as leaves are: every corner
 /// its own shade and its normal knocked off the ellipsoid's, or it is a smooth
@@ -785,6 +805,24 @@ fn ragged(m: &mut MeshData, from: usize, crown: (Vec3, f32, f32)) {
         }
         let knock = Vec3::new(h01(s, 2) - 0.5, h01(s, 3) - 0.5, h01(s, 4) - 0.5) * far;
         m.normals[i] = (Vec3::from(m.normals[i]) + knock).normalize_or(Vec3::Y).to_array();
+    }
+    // [r43-land] Never past the face it lights: the steps of a conifer's
+    // whorls lie nearly flat, and a normal knocked there turned against its
+    // own triangle.
+    for t in 0..m.indices.len() / 3 {
+        let v = [0, 1, 2].map(|k| m.indices[t * 3 + k] as usize);
+        if v[0] < from {
+            continue;
+        }
+        let [a, b, c] = v.map(|i| Vec3::from(m.positions[i]));
+        let face = (b - a).cross(c - a).normalize_or_zero();
+        for i in v {
+            let n = Vec3::from(m.normals[i]);
+            let d = n.dot(face);
+            if d < 0.15 {
+                m.normals[i] = (n + face * (0.15 - d)).normalize_or(face).to_array();
+            }
+        }
     }
 }
 
@@ -985,9 +1023,8 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
         }
         rings.push(ring(y + h * 0.97, 0.05));
         leafy_core(g, &rings, mul(leaf, 0.5), LeafCell::Conifer, (crown.0, canopy * 0.55, crown.2), &light);
-        // [r36-trees] (fix 4) Its far crown: the cone the tiers make.
-        let rings = [ring(base_y, canopy * 0.95), ring(base_y + (y + h - base_y) * 0.5, canopy * 0.58), ring(y + h * 0.97, 0.05)];
-        far_shell(g, &rings, mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2), &light);
+        // Its far crown.
+        far_shell(g, &whorls(w, y, h, canopy, seed), mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2), &light);
     }
     for k in 0..tiers {
         let kf = k as f32;
@@ -1624,20 +1661,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
         Species::Conifer => {
             let r = c.min(h * 0.25);
             let crown = (Vec3::new(p.x, y + h * 0.58, p.y), r, h * 0.42);
-            let seed = seed_of(w);
-            let rings: Vec<Vec<Vec3>> = [(0.12, 0.45), (0.19, 1.0), (0.40, 0.52), (0.44, 0.76), (0.63, 0.32), (0.67, 0.50), (1.0, 0.02)]
-                .iter()
-                .enumerate()
-                .map(|(j, (t, k))| {
-                    (0..5)
-                        .map(|i| {
-                            let a = rot + i as f32 * TAU / 5.0 + 0.5 * (j / 2) as f32;
-                            let out = r * k * (0.84 + 0.32 * h01(seed, 600 + (j * 5 + i) as u64));
-                            Vec3::new(p.x + a.cos() * out, y + h * t, p.y + a.sin() * out)
-                        })
-                        .collect()
-                })
-                .collect();
+            let rings = whorls(p, y, h, r, seed_of(w));
             let from = g.part(Leaves).positions.len();
             leafy_core(g, &rings, mul(leaf, FAR_SHADE), LeafCell::Conifer, crown, &|q: Vec3| 0.62 + 0.5 * ((q.y - y) / h).clamp(0.0, 1.0));
             ragged(g.part(Leaves), from, crown);
