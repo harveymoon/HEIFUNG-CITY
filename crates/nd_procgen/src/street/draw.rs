@@ -1337,14 +1337,25 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     // A ramp meeting a highway: a taper and a hatched gore instead of a
     // junction pad, crossings and stop lines.
     if let Some(ramp) = gore_ramp(roads, nid) {
+        let Some(gl) = gore_lines(roads, nid, ramp) else { return };
+        let [along, own] = [gl.carriageway, ramp].map(|s| cx.arm_run.get(&(nid.0, s.0)).copied());
         // Bright paint, as the lane arrows: the hatching is the one
         // marking that tells a driver where not to be.
-        let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
-        ramp_gore(g, roads, nid, ramp, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
+        let (from, v, ix) = (marks(g), g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
+        ramp_gore(g, &gl, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
+        // [r44-bends] From the carriageway's height to the ramp's (the node
+        // pass adds the node's own). It lay level at the node's, 60 m of
+        // asphalt and hatching, while both roads climbed away beside it.
+        if let (false, Some(along), Some(own)) = (cx.lifts.is_empty(), along, own) {
+            let z0 = cx.node_z(nid);
+            lift_since(g, &from, |p| {
+                let (a, b) = (cx.run_z(along, p), cx.run_z(own, p));
+                a + (b - a) * gl.ramp_share(p) - z0
+            });
+        }
         // In the same asphalt as the carriageway it widens out of (a
         // highway out of town is worn; the gore was a pale patch on it).
-        let carriageway = gore_lines(roads, nid, ramp).and_then(|_| node.segments.iter().copied().find(|&s| s != ramp && roads.segment(s).alive && roads.segment(s).is_highway()));
-        if carriageway.and_then(|s| cx.arm_run.get(&(nid.0, s.0))).is_some_and(|&ri| cx.run_worn[ri]) {
+        if along.is_some_and(|ri| cx.run_worn[ri]) {
             weather_tail(g, vec![(Asphalt, v, ix)]);
         }
         return;

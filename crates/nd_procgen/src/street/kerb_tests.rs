@@ -626,3 +626,51 @@ fn a_junction_lies_no_higher_than_its_streets() {
         assert!(wrong.is_empty(), "grade {grade}: {} of {seen} points off (where, top, the street's height there, lowest and highest street): {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
     }
 }
+
+/// [r44-bends] Where a ramp leaves a highway on a slope, the asphalt between
+/// them climbs with both: at the highway's height along its lanes, at the
+/// ramp's on the ramp's outer edge and all across it once it is clear, and
+/// between the two elsewhere. It lay level at the junction's height.
+#[test]
+fn a_ramps_join_climbs_with_both_roads() {
+    for (grade, ramp_grade) in [(0.05f32, 0.02f32), (0.03, 0.06), (-0.04, -0.07), (0.05, 0.05)] {
+        let d = Vec2::from_angle(-13f32.to_radians());
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(300.0, 0.0)], 3, 0);
+        roads.add_polyline(&[Vec2::ZERO, d * 150.0], 2, 0);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + if n.pos.y == 0.0 { grade * n.pos.x } else { ramp_grade * 150.0 }).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        // To the highway's edge line, the ramp's, and the ramp's asphalt edge.
+        let (to_line, ramp_line, ramp_edge) = (1.5 * LANE_WIDTH + SHOULDER * 0.5, LANE_WIDTH + SHOULDER * 0.5, LANE_WIDTH + SHOULDER);
+        let (mut wrong, mut join, mut clear) = (Vec::new(), 0, 0);
+        for (x, y) in (0..=180).flat_map(|x| (-70..=0).map(move |y| (x, y))) {
+            let p = Vec2::new(x as f32, y as f32) * 0.5;
+            let (on_highway, on_ramp) = (20.0 + grade * p.x, 20.0 + ramp_grade * p.dot(d));
+            // Out from the highway's middle; from the ramp's, away from it.
+            let (out, off) = (-p.y, -p.dot(d.perp()));
+            // How far apart the two edge lines are here.
+            let gap = out - to_line - (off + ramp_line);
+            let (lo, hi) = if out < to_line - 0.1 {
+                (on_highway, on_highway)
+            } else if out < to_line + SHOULDER || off.abs() > ramp_edge - 0.1 {
+                continue; // The highway's own shoulder, or beside the ramp.
+            } else if gap > SHOULDER + 0.6 && off > 0.1 - ramp_line {
+                clear += 1;
+                (on_ramp, on_ramp)
+            } else {
+                join += 1;
+                // (Its outer edge at the ramp's own height, or near it.)
+                let far = if off > ramp_edge - 0.4 { on_ramp + (on_highway - on_ramp) * 0.25 } else { on_highway };
+                (far.min(on_ramp), far.max(on_ramp))
+            };
+            let top = tops.over(p).max_by(f32::total_cmp).map(|t| t - ASPHALT_Y);
+            if top.is_none_or(|t| t < lo - 0.04 || t > hi + 0.04) {
+                wrong.push((p, top, lo, hi));
+            }
+        }
+        assert!(join > 50 && clear > 200, "{join} points on the join, {clear} on the ramp alone");
+        assert!(wrong.is_empty(), "grades {grade} and {ramp_grade}: {} points off (where, top, from, to): {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+}
