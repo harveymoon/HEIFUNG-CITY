@@ -976,3 +976,43 @@ mod compass_tests {
         assert_eq!(COMPASS8[compass8_of(359.0)].0, "N");
     }
 }
+
+#[cfg(test)]
+mod packed_grid_tests {
+    use super::*;
+
+    /// [r44-tick] The packed grid answers as a look at every box does, in
+    /// one cell and over many, with items added since it was laid out and
+    /// after it was laid out again.
+    #[test]
+    fn a_grid_answers_as_a_linear_scan_while_items_are_added() {
+        let r = |k: u64, m: f32| (crate::hash::mix(k, 0x6772_6964) % 10_000) as f32 / 10_000.0 * m;
+        let item = |k: u64| {
+            let a = Vec2::new(r(k * 4, 900.0), r(k * 4 + 1, 900.0));
+            (a, a + Vec2::new(r(k * 4 + 2, 60.0), r(k * 4 + 3, 9.0)))
+        };
+        // The corners first, so everything added later fits.
+        let mut boxes = vec![(Vec2::ZERO, Vec2::ZERO), (Vec2::splat(990.0), Vec2::splat(990.0)), (Vec2::splat(5.0), Vec2::ZERO)];
+        boxes.extend((0..150).map(item));
+        let mut grid = Grid::new(40.0, boxes.iter().copied());
+        for step in 0..GRID_LATE as u64 * 2 + 9 {
+            for q in 0..12 {
+                let k = 10_000 + step * 100 + q;
+                let lo = Vec2::new(r(k, 1000.0) - 20.0, r(k + 50, 1000.0) - 20.0);
+                // Points, a cell's worth and a good part of the map.
+                let hi = lo + Vec2::splat([0.0, 12.0, 300.0][q as usize % 3]);
+                let want: Vec<u32> = (0..boxes.len() as u32).filter(|&i| box_valid(&boxes[i as usize]) && boxes_overlap(boxes[i as usize], (lo, hi), 0.0)).collect();
+                assert_eq!(grid.in_box(lo, hi), want, "step {step}, {lo:?} to {hi:?}");
+                let dist = |i: u32| {
+                    let b = boxes[i as usize];
+                    if box_valid(&b) { lo.distance(lo.clamp(b.0, b.1)) } else { f32::INFINITY }
+                };
+                let near = (0..boxes.len() as u32).map(|i| (i, dist(i))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                assert_eq!(grid.nearest(lo, dist), near, "step {step}, nearest {lo:?}");
+            }
+            let b = item(1_000 + step);
+            boxes.push(b);
+            assert!(grid.push(b), "it fits");
+        }
+    }
+}

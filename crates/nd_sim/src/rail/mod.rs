@@ -691,3 +691,71 @@ impl Rail {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod near_line_tests {
+    use super::*;
+
+    /// A line that bends, doubles back beside itself and has a zero-length
+    /// piece in it.
+    fn line() -> Vec<Vec2> {
+        let mut pts: Vec<Vec2> = (0..400).map(|k| Vec2::new(k as f32 * 11.0, (k as f32 * 0.21).sin() * 90.0)).collect();
+        pts.push(pts[399]);
+        pts.extend((0..400).rev().map(|k| Vec2::new(k as f32 * 11.0, (k as f32 * 0.21).sin() * 90.0 + 4.0)));
+        pts
+    }
+
+    fn points() -> impl Iterator<Item = Vec2> {
+        (0..600u64).map(|k| {
+            let r = |s: u64, m: f32| (crate::hash::mix(k, s) % 10_000) as f32 / 10_000.0 * m;
+            Vec2::new(r(1, 4500.0) - 50.0, r(2, 220.0) - 110.0)
+        })
+    }
+
+    /// [r44-tick] Many points held against one line at once find what each
+    /// alone finds against all of it, where the line passes within reach.
+    #[test]
+    fn points_near_a_line_are_placed_as_against_all_of_it() {
+        let pts = line();
+        let all: Vec<Vec2> = points().collect();
+        let found = project_near(&pts, all.iter().copied(), 3.0);
+        assert!(found.iter().flatten().count() > 20, "some lie on it");
+        for (p, f) in all.iter().zip(found) {
+            assert_eq!(f, crate::geom::project_on_poly(&pts, *p).filter(|&(_, d)| d < 3.0), "{p:?}");
+        }
+    }
+
+    /// [r44-tick] And on a stretch of it: a stretch read off once for the
+    /// points of a box answers as a look along the whole line for each.
+    #[test]
+    fn a_stretch_read_once_answers_as_the_line_does() {
+        let pts = line();
+        // The rule as it stood: every piece between the two arc lengths.
+        let plain = |p: Vec2, lo: f32, hi: f32| {
+            let (mut best, mut acc): (Option<(f32, f32)>, f32) = (None, 0.0);
+            for w in pts.windows(2) {
+                let len = w[0].distance(w[1]);
+                if acc + len >= lo && acc <= hi {
+                    let (t, q) = project_on_segment(p, w[0], w[1]);
+                    let s = (acc + t * len).clamp(lo, hi);
+                    let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(&pts, s).0 } else { q };
+                    let d = p.distance(q);
+                    if best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((s, d));
+                    }
+                }
+                acc += len;
+            }
+            best
+        };
+        let all: Vec<Vec2> = points().collect();
+        for (k, some) in all.chunks(20).enumerate() {
+            let (lo, hi) = (k as f32 * 300.0 - 100.0, k as f32 * 300.0 + 1900.0);
+            let near = Stretch::near(&pts, lo, hi, some, 3.0);
+            for &p in some {
+                assert_eq!(project_on_poly_within(&pts, p, lo, hi), plain(p, lo, hi), "{p:?}");
+                assert_eq!(near.project(p).filter(|x| x.1 < 3.0), plain(p, lo, hi).filter(|x| x.1 < 3.0), "{p:?} from {lo} to {hi}");
+            }
+        }
+    }
+}

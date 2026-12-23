@@ -271,3 +271,31 @@ pub(super) fn kept_look(c: &nd_sim::Citizen, kept: Option<&KeptLook>) -> (nd_sim
         }
     }
 }
+
+/// [r44-tick] The crowd sorted from the eye: the nearest first (someone
+/// drawn elsewhere by where they are drawn), each look protected once.
+#[cfg(test)]
+#[test]
+fn the_crowd_is_sorted_from_where_it_is_drawn() {
+    let mut keys: slotmap::SlotMap<CitizenId, ()> = Default::default();
+    let ids: Vec<CitizenId> = (0..4).map(|_| keys.insert(())).collect();
+    let mut c = Crowd::default();
+    let look = figure_with_seed(1);
+    c.looks_out = vec![look, PersonKey { child: !look.child, ..look }];
+    c.outdoors = ids.iter().enumerate().map(|(k, &id)| Outdoors { id, e: Entity::PLACEHOLDER, look: (k % 2) as u32, stature: 1.0, at: SVec2::new(k as f32 * 10.0, 0.0) }).collect();
+    c.sort_from(SVec2::ZERO);
+    assert_eq!(c.order.iter().map(|o| o.1).collect::<Vec<_>>(), [0, 1, 2, 3]);
+    assert_eq!(c.protected, [0, 1]);
+    // The third is out at a door right by the eye.
+    c.spots.insert(ids[2], (SVec2::new(-1.0, 0.0), 0.0));
+    c.sort_from(SVec2::ZERO);
+    assert_eq!(c.order.iter().map(|o| o.1).collect::<Vec<_>>(), [0, 2, 1, 3]);
+    c.sort_from(SVec2::new(30.0, 0.0));
+    assert_eq!(c.order.iter().map(|o| o.1).collect::<Vec<_>>(), [3, 1, 0, 2]);
+    assert_eq!(c.protected, [1, 0]);
+}
+
+#[cfg(test)]
+fn figure_with_seed(seed: u64) -> PersonKey {
+    person_key(&nd_sim::looks::Appearance::of_seed(seed, 30, nd_sim::Tier::Mid), 30, nd_sim::Tier::Mid, false)
+}
