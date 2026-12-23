@@ -731,7 +731,9 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
             bonfire(g, at, seed);
         }
     }
-    beach_water(g, look.is_some(), &state, seed, drop, sea, across, (u0, u1), v1);
+    // [r43-surf] The water begins where the drawn sand ends.
+    let waterline = v1 + look.map_or(0.0, |l| if l.bank <= MAX_BANK { l.bank } else { 0.0 });
+    beach_water(g, look.is_some(), &state, seed, drop, sea, across, (u0, u1), waterline);
     if anchor {
         lifeguard_tower(g, pal, &state, &lot, sea, across, (u0, u1), v1);
     }
@@ -1149,7 +1151,9 @@ pub fn bank_width(world: &nd_sim::World, lot: &nd_sim::zoning::Lot) -> f32 {
     while d - edge <= MAX_BANK {
         let p = lot.center + sea * d;
         if land.water_distance(p) < 0.0 && world.ground_height(p) < nd_sim::landscape::WATER_LEVEL - 0.1 {
-            return d - edge;
+            // [r43-surf] And over the beach drawn outside the shoreline.
+            let sand = crate::terrain::coast::Coast::spot(world, p).map_or(0.0, |s| s.up().max(0.0));
+            return (d - edge + sand).min(MAX_BANK);
         }
         d += 0.5;
     }

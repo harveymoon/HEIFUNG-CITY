@@ -123,7 +123,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     let n = landscape_n(half, cell);
     let colours = LandColours::new(world, palette);
     let spots = ground_spots(world, cell, n);
-    let (raw, kept) = landscape_heights(world, cell, n);
+    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n);
     let mut mesh = MeshData::default();
     for j in 0..n {
         for i in 0..n {
@@ -147,7 +147,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let (raw, kept) = landscape_heights(world, cell, n);
+    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n);
     crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, crate::holes::HoleSet::new(crate::holes::ground_holes(world)))
 }
 
@@ -261,7 +261,7 @@ fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
 /// `f` at every vertex of an `n` by `n` grid, row by row, the rows shared
 /// out over a few threads (each vertex stands alone, so the result is the
 /// same however they are shared).
-fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
+pub(super) fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 8);
     let rows_per = n.div_ceil(threads);
     let mut parts: Vec<Vec<T>> = Vec::new();
@@ -326,6 +326,13 @@ fn open_grass(c: [f32; 3]) -> [f32; 3] {
 pub(crate) fn open_ground_colour(palette: &Palette) -> [f32; 3] {
     let g = open_grass(palette.ground);
     [0, 1, 2].map(|k| g[k] + palette.ground_variation[k] * 0.5)
+}
+
+/// [r43-surf] What the coast is drawn in on this land: its sand, and its
+/// water over the shallows and over the deep.
+pub fn coast_colors(land: &nd_sim::Landscape, palette: &Palette) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let (shallow, deep) = super::water::water_colors(land, palette);
+    (LandColours::for_land(land, palette).sand, shallow, deep)
 }
 
 impl LandColours {
@@ -480,10 +487,15 @@ impl LandColours {
 
 /// The graded ground's height at every vertex (a hair under it, so road
 /// and lot meshes win), and the same held under the streets.
-fn landscape_heights(world: &World, cell: f32, n: usize) -> (Vec<f32>, Vec<f32>) {
+///
+/// [r43-surf] Outside the shoreline the drawn beach and sea floor
+/// (`coast`): the ground there is raised to them, never lowered.
+fn landscape_heights(world: &World, coast: &coast::Coast, cell: f32, n: usize) -> (Vec<f32>, Vec<f32>) {
     let raw = by_rows(n, |i, j| {
         let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
-        world.ground_height(Vec2::new(x, z)) - 0.08
+        let p = Vec2::new(x, z);
+        let h = world.ground_height(p);
+        coast.floor(p).map_or(h, |f| h.max(f)) - 0.08
     });
     let mut kept = raw.clone();
     keep_under_streets(world, cell, n, &mut kept);
@@ -533,6 +545,8 @@ pub struct LandscapeTiles {
     /// [p2-look] The holes cut through the ground (`holes::ground_holes`).
     holes: crate::holes::HoleSet,
     meshes: Vec<MeshData>,
+    /// [r43-surf] The beaches the ground was drawn with.
+    coast: coast::Coast,
 }
 
 impl LandscapeTiles {
@@ -543,9 +557,10 @@ impl LandscapeTiles {
         let half = world.landscape.land_half();
         let n = landscape_n(half, cell);
         let per_side = (n - 1).div_ceil(Self::TILE);
-        let (raw, kept) = landscape_heights(world, cell, n);
+        let coast = coast::Coast::of(world);
+        let (raw, kept) = landscape_heights(world, &coast, cell, n);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(world));
-        let mut t = Self { half, cell, n, per_side, colours: LandColours::new(world, palette), spots: ground_spots(world, cell, n), raw, kept, holes, meshes: Vec::new() };
+        let mut t = Self { coast, half, cell, n, per_side, colours: LandColours::new(world, palette), spots: ground_spots(world, cell, n), raw, kept, holes, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
         t.meshes = t.build_tiles(&all);
         t
@@ -569,7 +584,8 @@ impl LandscapeTiles {
     /// Re-read the graded ground and rebuild the tiles it changed; returns
     /// their indices (ascending).
     pub fn update(&mut self, world: &World) -> Vec<usize> {
-        let (raw, kept) = landscape_heights(world, self.cell, self.n);
+        self.coast.update(world);
+        let (raw, kept) = landscape_heights(world, &self.coast, self.cell, self.n);
         let mut dirty = vec![false; self.meshes.len()];
         let n = self.n;
         for k in 0..n * n {
@@ -618,6 +634,11 @@ impl LandscapeTiles {
     /// [r16-ground] The ground as these tiles draw it, to set things on.
     pub fn drawn(&self, world: &World) -> crate::drawn_ground::DrawnGround {
         crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, self.raw.clone(), self.kept.clone(), self.holes.clone())
+    }
+
+    /// [r43-surf] The coast these tiles are drawn with.
+    pub fn coast(&self) -> &coast::Coast {
+        &self.coast
     }
 
     /// How many tiles there are (some may be empty).

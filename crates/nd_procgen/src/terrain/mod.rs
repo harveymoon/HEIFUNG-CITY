@@ -16,6 +16,8 @@ use nd_sim::ports::PortKind;
 use nd_sim::ShipKind;
 use nd_sim::{PowerPlantKind, World};
 
+/// [r43-surf] Where the beaches, the surf and the hard edges are.
+pub mod coast;
 mod docks;
 mod earthworks;
 pub mod forest;

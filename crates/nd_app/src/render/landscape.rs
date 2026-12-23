@@ -22,6 +22,8 @@ pub(super) struct LandscapeRender {
     /// on its own): an edit rebuilds only the tiles it moved.
     pub(super) tiles: Option<nd_procgen::terrain::LandscapeTiles>,
     pub(super) tile_ents: Vec<Option<Entity>>,
+    /// [r43-surf] Counts the ground's redraws, for `coast_look`.
+    pub(super) coast_version: u64,
     /// [r38-load] A new city's ground, built on a worker thread
     /// (`first_build`), to be spawned.
     pub(super) ready: Option<GroundReady>,
@@ -136,6 +138,8 @@ pub(super) fn landscape_signature(w: &World) -> u64 {
     nd_procgen::holes::holes_key(w).hash(&mut h);
     // [r19-feat1] A dock site's pier grows a stage.
     nd_procgen::terrain::dock_sites_key(w).hash(&mut h);
+    // [r43-surf] The sand gives way to docks and jetties.
+    nd_procgen::terrain::coast::built_key(w).hash(&mut h);
     h.finish()
 }
 
@@ -218,7 +222,7 @@ pub(super) fn sync_landscape(
     let _t = crate::frame_stats::span("sync_landscape");
     let w = &sim.world;
     let fresh = !assets.palette_changed && !sim.full_rebuild;
-    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w), w.ground.version())) && state.signature.is_some() && fresh {
+    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w) ^ nd_procgen::terrain::coast::built_key(w), w.ground.version())) && state.signature.is_some() && fresh {
         return;
     }
     let sig = landscape_signature(w);
@@ -226,6 +230,7 @@ pub(super) fn sync_landscape(
         return;
     }
     state.signature = Some(sig);
+    state.coast_version += 1;
     let map = map_signature(w);
     let fresh = assets.palette_changed || sim.full_rebuild;
     despawn_all(&mut commands, &works);
