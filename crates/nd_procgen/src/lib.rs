@@ -51,6 +51,8 @@ pub mod lights;
 /// [subway] Metro tunnels, platforms and cars for the Underground view.
 pub mod metro;
 pub mod mesh;
+/// [r43-color] What the weather leaves of a paint card's color.
+pub mod old_paint;
 pub mod overlay;
 pub mod palette;
 pub mod preview;

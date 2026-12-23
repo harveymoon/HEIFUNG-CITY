@@ -528,7 +528,7 @@ fn court(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, b: &BayLook, head: f32, 
         let u0 = s * cl;
         let u1 = s * (cl - 4.0f32.min(cl * 0.4));
         let (a, c) = (u0.min(u1), u0.max(u1));
-        m.ground_polygon(&f.rect(a, c, -1.8f32.min(cw), 1.8f32.min(cw)), y + 0.001, rgba([0.5, 0.18, 0.12]));
+        m.ground_polygon(&f.rect(a, c, -1.8f32.min(cw), 1.8f32.min(cw)), y + 0.001, rgba([0.32, 0.17, 0.13]));
     }
     // Hoops: a post, the backboard, the rim.
     let rim = 3.05f32.min(head - 0.6);

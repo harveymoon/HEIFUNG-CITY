@@ -261,9 +261,10 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         // cut down to what is left, with the demolition site around it.
         Some(d) => {
             // [r42-look] In its own coat and dirt, not the next building's.
-            let coat = if d.seed == b.seed { styles.coat(id) } else { styles.coat_coming_down(id) };
+            // [r43-color] And in its own style: among the neighbors it had.
+            let (coat, among) = if d.seed == b.seed { (styles.coat(id), styles.neighbours(id)) } else { (styles.coat_coming_down(id), styles.neighbors_coming_down(id)) };
             let age_days = world.clock.tick.saturating_sub(d.built) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32;
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: styles.neighbours(id), animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),

@@ -434,7 +434,7 @@ fn scaffolding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], top
         // A stream per face, its netting drawn first: the lifts above
         // change with every floor, the sheeting on a side does not.
         let rng = &mut nd_sim::rng_for(rng.random::<u64>(), 0x5CAF);
-        let net = rng.random_bool(0.55).then(|| pick(rng, &c.palette.tarp_colors));
+        let net = rng.random_bool(0.55);
         if face.len < 3.0 {
             continue;
         }
@@ -483,12 +483,12 @@ fn scaffolding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], top
             face.bx(g, f, Metal, 0.0, y + 1.0, d_out, Vec3::new(face.len, 0.06, 0.06), steel);
             face.bx(g, f, Wood, 0.0, y + 0.18, d_out - 0.04, Vec3::new(face.len, 0.2, 0.03), mul(c.palette.wood, 0.9));
         }
-        // Diagonal brace, and a sheet of netting on some faces.
+        // Diagonal brace, and netting on some faces.
         let a = f.at2(face.at(-face.len * 0.5, d_out), 0.1);
         let b = f.at2(face.at((face.len * 0.5).min(-face.len * 0.5 + lift * 2.5), d_out), top.min(lift * 2.5));
         g.part(Metal).tube(a, b, 0.04, 5, rgba(steel));
-        if let Some(tarp) = net {
-            netting(g, c, &face, d_out + 0.08, 0.25, top - lift, step, tarp);
+        if net {
+            netting(g, c, &face, d_out + 0.08, 0.25, top - lift, step);
         }
     }
 }
@@ -502,9 +502,7 @@ fn scaffolding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], top
 fn siding(g: &mut Geometry, c: &Ctx, poly: &[Vec2], top: f32, steel: [f32; 3], open: Option<usize>) {
     let f = &c.frame;
     let d = 1.0;
-    let rng = &mut sub(c, 0x51D);
     for (fi, face) in c.faces(poly).into_iter().enumerate() {
-        let net = if rng.random_bool(0.5) { DEBRIS_NET } else { pick(rng, &c.palette.tarp_colors) };
         if face.len < 3.0 || open == Some(fi) {
             continue;
         }
@@ -521,22 +519,32 @@ fn siding(g: &mut Geometry, c: &Ctx, poly: &[Vec2], top: f32, steel: [f32; 3], o
             face.bx(g, f, Metal, 0.0, y, d - 0.1, Vec3::new(face.len, 0.08, 0.08), steel);
             y += 6.0;
         }
-        netting(g, c, &face, d + 0.02, 0.25, top, face.len / bays as f32, net);
+        netting(g, c, &face, d + 0.02, 0.25, top, face.len / bays as f32);
     }
 }
 
-/// [r20-scene] (PD4) Scaffold sheeting on one side, `d` out from `face`,
-/// from `y0` up to `y1`: hung in drops a bay wide (`bay`, about 2.2 m), each
-/// a shade of its own, every other one 2.5 cm further out and 6 cm wider so
-/// the drops overlap at a seam; each drop billows between its ties (its
-/// middle 5 cm proud of its edges, its rows bellying out between the tie
-/// rows every two lifts), and here and there a drop is torn or rolled up a
-/// row or two short of the top, showing the frame behind. The top lift is
-/// left open. Was one flat sheet of a single color the height of the
-/// building (photographer's "flat single-color sheets"). The picks are
-/// hashes of the site and the drop: no draws from the site's random stream.
+/// Storeys of netting, meters: two scaffold lifts, tie line to tie line.
+const NET_ROW: f32 = 4.0;
+/// How far down from the top of the work a side is netted all along.
+const NET_WORKED: f32 = 12.0;
+/// Of the rest of a side, how much is still netted.
+const NET_LEFT: f64 = 0.16;
+
+/// [r20-scene] (PD4) [r43-color] Debris netting on one side of a scaffold,
+/// `d` out from `face`, from `y0` up to `y1`, in the contractor's one color
+/// (`Ctx::net`): see-through mesh ([`Net`]), hung in drops a bay wide
+/// (`bay`) and two lifts high, tied to a grid that stands still while the
+/// work climbs. Where the work is (the top [`NET_WORKED`]) nearly every drop
+/// hangs; further down only pieces a few bays wide are left ([`NET_LEFT`]),
+/// the bare tube and the building showing between them. (It was a sheet from
+/// the ground to the roof in a tarp's blue or orange: a colored wall the size
+/// of the building, the loudest thing in the city from any distance.) Each
+/// drop is a shade of its own, bleached by its months in the sun, dusty along
+/// its lower hem, denser where it laps over the next one, bellied out between
+/// its ties; one in nine is rolled up half way. The picks are hashes of the
+/// site, the side and the drop: no draws from the site's random stream.
 #[allow(clippy::too_many_arguments)]
-fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y1: f32, bay: f32, col: [f32; 3]) {
+pub(super) fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y1: f32, bay: f32) {
     if y1 - y0 < 1.0 || face.len < 1.0 {
         return;
     }
@@ -544,46 +552,56 @@ fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y1: f32, bay
     let out = f.dir3(face.out);
     let drops = (face.len / bay.max(1.0)).round().max(1.0) as i32;
     let w = face.len / drops as f32;
-    // Rows between tie lines: two lifts high, at most eight up a side.
-    let rows = ((y1 - y0) / 4.0).ceil().clamp(1.0, 8.0) as i32;
-    let rh = (y1 - y0) / rows as f32;
+    let rows = ((y1 - y0) / NET_ROW).ceil().max(1.0) as i32;
     let key = crate::hash::hash2(c.seed ^ 0x4E77, (face.mid().x * 8.0) as i64 as u64 ^ ((face.mid().y * 8.0) as i64 as u64).rotate_left(29));
-    let sheet = g.part(Tarp);
-    for k in 0..drops {
-        let h = crate::hash::hash2(key, k as u64);
-        let shade = if k % 2 == 0 { 1.0 } else { 0.88 } * (0.94 + 0.1 * ((h & 0xFF) as f32 / 255.0));
-        let colr = rgba(mul(col, shade));
-        let lip = if k % 2 == 1 { 0.025 } else { 0.0 };
-        let (t0, t1) = (-face.len * 0.5 + k as f32 * w - lip * 2.4, -face.len * 0.5 + (k + 1) as f32 * w + lip * 2.4);
-        let (t0, t1) = (t0.max(-face.len * 0.5), t1.min(face.len * 0.5));
-        let tm = (t0 + t1) * 0.5;
-        // One drop in seven torn or rolled up a row or two short.
-        let short = if (h >> 8) % 7 == 0 { 1 + ((h >> 12) % 2) as i32 } else { 0 };
-        let top_row = (rows - short).max(1);
-        let p = |t: f32, y: f32, bulge: f32| f.at2(face.at(t, d + lip + bulge), y);
-        for r in 0..top_row {
-            let (ya, yb) = (y0 + r as f32 * rh, y0 + (r + 1) as f32 * rh);
-            let ym = (ya + yb) * 0.5;
-            // Edges at the ties, the middle of the drop and of the row
-            // bellied out.
-            let (b_edge, b_mid) = (0.015, 0.05);
+    let roll = |a: i32, b: i32, salt: u64| nd_sim::hash::unit(crate::hash::hash2(key ^ salt, a as u64 ^ (b as u64) << 20));
+    let sheet = g.part(Net);
+    for r in 0..rows {
+        let (ya, yb) = (y0 + r as f32 * NET_ROW, (y0 + (r + 1) as f32 * NET_ROW).min(y1));
+        let worked = y1 - yb < NET_WORKED;
+        for k in 0..drops {
+            // A piece left lower down: about four bays wide, a row or two high.
+            let left = f64::from(roll((k + r % 2 * 2) / 4, r / 2, 0x1EF7)) < NET_LEFT && roll(k, r, 0x7E4) > 0.12;
+            if !(left || worked && roll(k, r, 0x90D) > 0.1) || yb - ya < 0.5 {
+                continue;
+            }
+            let ya = if roll(k, r, 0x4011) < 0.11 { (ya + yb) * 0.5 } else { ya };
+            let lip = if k % 2 == 1 { 0.025 } else { 0.0 };
+            let (t0, t1) = ((-face.len * 0.5 + k as f32 * w - lip * 2.4).max(-face.len * 0.5), (-face.len * 0.5 + (k + 1) as f32 * w + lip * 2.4).min(face.len * 0.5));
+            let (tm, ym) = ((t0 + t1) * 0.5, (ya + yb) * 0.5);
+            let col = mix(c.net, NET_BLEACH, 0.08 + 0.3 * roll(k, r, 0xB1E));
+            let col = mul(col, 0.86 + 0.2 * roll(k, r, 0x5AD) - if k % 2 == 0 { 0.0 } else { 0.06 });
+            let (hem, thin) = (mix(col, NET_DUST, 0.4), 0.6 + 0.12 * roll(k, r, 0x741));
+            // (along, up, bellied out, color, how dense)
+            let p = |t: f32, y: f32, bulge: f32, col: [f32; 3], a: f32| (f.at2(face.at(t, d + lip + bulge), y), [col[0], col[1], col[2], a]);
             let grid = [
-                [p(t0, ya, 0.0), p(tm, ya, b_edge), p(t1, ya, 0.0)],
-                [p(t0, ym, b_edge), p(tm, ym, b_mid), p(t1, ym, b_edge)],
-                [p(t0, yb, 0.0), p(tm, yb, b_edge), p(t1, yb, 0.0)],
+                [p(t0, ya, 0.0, hem, 0.88), p(tm, ya, 0.03, hem, thin + 0.14), p(t1, ya, 0.0, hem, 0.88)],
+                [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12, col, thin), p(t1, ym, 0.03, col, 0.84)],
+                [p(t0, yb, 0.0, mul(col, 0.9), 0.88), p(tm, yb, 0.03, col, thin + 0.1), p(t1, yb, 0.0, mul(col, 0.9), 0.88)],
             ];
             for i in 0..2 {
                 for j in 0..2 {
-                    sheet.quad_facing([grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]], out, colr);
+                    let q = [grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]];
+                    let at = sheet.positions.len();
+                    sheet.quad_facing(q.map(|v| v.0), out, q[0].1);
+                    // (`quad_facing` may turn the ring round.)
+                    for n in at..sheet.positions.len() {
+                        let v = Vec3::from(sheet.positions[n]);
+                        sheet.colors[n] = q.iter().min_by(|a, b| a.0.distance_squared(v).total_cmp(&b.0.distance_squared(v))).map_or(q[0].1, |v| v.1);
+                    }
                 }
             }
         }
     }
 }
 
+/// What the sun turns netting toward, and the dust on its hem.
+const NET_BLEACH: [f32; 3] = [0.46, 0.45, 0.42];
+const NET_DUST: [f32; 3] = [0.26, 0.235, 0.2];
+
 /// Paints tower cranes come in: the orange and red of the big rental
 /// fleets, the classic yellow, and white. Picked per site from its seed.
-const CRANE_PAINTS: [[f32; 3]; 4] = [[0.95, 0.36, 0.05], [0.72, 0.07, 0.05], [0.92, 0.70, 0.08], [0.82, 0.83, 0.80]];
+const CRANE_PAINTS: [[f32; 3]; 4] = [[0.70, 0.29, 0.08], [0.48, 0.08, 0.06], [0.74, 0.56, 0.13], [0.74, 0.74, 0.70]];
 /// Share of cranes carrying an LED billboard on the counter-jib.
 const CRANE_BILLBOARD_CHANCE: f64 = 0.45;
 /// Ad looks for the counter-jib billboards: background, lettering, logo.
@@ -1072,10 +1090,6 @@ fn worker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32) {
     f.bx_yaw(g, Matte, p.x, y + 1.52, p.y, Vec3::new(0.24, 0.24, 0.24), c.palette.citizen, yaw);
     f.bx_yaw(g, Matte, p.x, y + 1.7, p.y, Vec3::new(0.3, 0.14, 0.32), c.palette.helmet, yaw);
 }
-
-/// [fix/buildings-ui] Netting for a demolition's scaffold when the face's
-/// own pick drew none: the dull green of debris mesh.
-const DEBRIS_NET: [f32; 3] = [0.16, 0.30, 0.20];
 
 /// [fix/buildings-ui] Paint of the X on a condemned roof.
 const CONDEMNED_X: [f32; 3] = [0.85, 0.08, 0.06];

@@ -258,7 +258,7 @@ fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Pa
     let across = along.perp();
     let yaw = along.y.atan2(along.x);
     let at = |a: f32, b: f32| mid + along * a + across * b;
-    let [green, red] = [[0.13, 0.30, 0.20], [0.42, 0.14, 0.10]];
+    let [green, red] = [[0.15, 0.25, 0.19], [0.30, 0.16, 0.12]];
     let (base, key) = if nd_sim::hash::mix(seed, 5) % 2 == 0 { (green, red) } else { (red, green) };
     // In squares, so it lies on uneven ground.
     let (n, m) = ((l / 4.0).ceil() as i32, (w / 4.0).ceil() as i32);

@@ -288,6 +288,17 @@ pub fn generate_styled_extras(
     g
 }
 
+/// [r43-color] What the weather has left of the paint on a finished mesh
+/// (`old_paint`): a district known for its colors keeps more of them.
+fn age_paint(g: &mut Geometry, ctx: &Ctx, look: Option<nd_sim::districts::Look>) {
+    use nd_sim::districts::Look as L;
+    let keep = match look {
+        Some(L::HarbourPastel | L::Lantern | L::NightMarket | L::Capsule | L::SolarpunkGreen) => crate::old_paint::CARED_FOR,
+        _ => crate::old_paint::OLD,
+    };
+    crate::old_paint::fade(g, keep, ctx.seed);
+}
+
 /// A building still going up: its site at `progress`.
 fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras, progress: f32) -> Geometry {
     let mut g = Geometry::default();
@@ -321,6 +332,7 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
         return g;
     }
     construction::construction_site_by(&mut g, ctx, rng, progress, extras.site_builder);
+    age_paint(&mut g, ctx, None);
     if weathered(ctx.tier, ctx.wear) {
         g.weather();
     }
@@ -368,6 +380,8 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     footing::dress(&mut g, ctx, style);
     // [r25-dense] Split flats and rooftop storeys (from the same walls).
     denser::dress(&mut g, ctx, style);
+    // [r43-color] Doors, crates, awnings and shutters as weathered as they are.
+    age_paint(&mut g, ctx, extras.look);
     // [r42-look] Its own coat, over everything the style and the passes drew.
     if let Some(coat) = &extras.coat {
         let grime = crate::weathering::building_grime(ctx.tier, 1.0 - ctx.wear, extras.age_days, ctx.land_use, Some(style));

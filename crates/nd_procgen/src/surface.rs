@@ -105,10 +105,13 @@ pub enum Surface {
     /// [r42-look] Small glazed facade tiles: what most East Asian blocks
     /// wear (a coat's material, `buildings::coat`; appended, as above).
     Tile,
+    /// [r43-color] Debris netting on a scaffold: woven mesh the building
+    /// shows through, as dense as the vertex alpha says (appended, as above).
+    Net,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 42] = [
+    pub const ALL: [Surface; 43] = [
         Surface::Concrete,
         Surface::Plaster,
         Surface::Brick,
@@ -151,6 +154,7 @@ impl Surface {
         Surface::Leaves,
         Surface::Bark,
         Surface::Tile,
+        Surface::Net,
     ];
 
     /// The surfaces that have a weathered variant, paired with it.

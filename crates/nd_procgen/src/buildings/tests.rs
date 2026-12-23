@@ -460,7 +460,7 @@ fn demolition_sites_are_dark_and_marked() {
                 crossed += 1;
             }
             let later = generate_building(lot, lu, 9, Tier::Mid, 1.0, seed, &rules, &pal, &Extras { demolition: Some(0.07), ..Extras::default() });
-            if later.parts[Surface::Tarp.index()].positions.iter().any(|p| p[1] > 10.0) {
+            if later.parts[Surface::Net.index()].positions.iter().any(|p| p[1] > 10.0) {
                 sided += 1;
             }
             n += 1;
