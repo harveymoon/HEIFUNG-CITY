@@ -119,8 +119,8 @@ impl Crowd {
         self.spots.extend(viewing);
         // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
         // (under the shelter in the rain).
-        self.spots.extend(citizens::ferry_queue_spots(w));
-        self.spots.extend(citizens::bus_stop_spots(w));
+        self.spots.extend(nd_sim::standing::ferry_queue_spots(w));
+        self.spots.extend(nd_sim::standing::bus_stop_spots(w));
         // [r34-builders] Site and clean-up crews at work, on the job where
         // they work (`machine_select::crew_spots`), and the operators up in
         // the cabs of the cranes and excavators (at the cab floor's height).

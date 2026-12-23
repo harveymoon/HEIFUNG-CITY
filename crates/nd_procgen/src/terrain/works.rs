@@ -1315,7 +1315,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 // roof on posts over the middle of the pier, benches along
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
-                // (`render/citizens.rs` `ferry_queue_spots`).
+                // (`nd_sim::standing::ferry_queue_spots`).
                 let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
                 let (a, b) = (root + along * len * s0, root + along * len * s1);
                 let roof = deck + nd_sim::ports::FERRY_SHELTER_ROOF;

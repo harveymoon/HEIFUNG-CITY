@@ -162,6 +162,34 @@ pub fn drawn_height(w: &World, c: &Citizen, pos: SVec2) -> f32 {
     stood_on(w, w.person_level(c, pos), pos) + w.walker_level(c, pos)
 }
 
+/// How far up a footbridge's stairs or deck someone is drawn at `pos`
+/// (between last tick's place and this one's).
+///
+/// [r19-polish] (PH5) A walker who came off a flight of stairs this tick is
+/// still on the flight on screen, but its height was read from the leg it is
+/// on now (the sidewalk): it showed sunk to the head in the steps. Where the
+/// drawn place is off the leg it is on now, its level is that of the leg
+/// behind it that the place lies on (a few legs back at most; the same at
+/// the top, coming off the deck).
+pub fn drawn_climb(w: &World, c: &Citizen, pos: SVec2) -> f32 {
+    let raised = w.walker_level(c, pos);
+    match &c.activity {
+        Activity::Traveling { path, idx, .. } if *idx >= 2 && *idx < path.len() && !w.walk.raised.is_empty() => {
+            let off = |a: SVec2, b: SVec2| pos.distance(crate::roads::project_on_segment(pos, a, b).1);
+            let d_now = off(path[*idx - 1], path[*idx]);
+            if d_now <= 0.05 {
+                return raised;
+            }
+            let back = (idx.saturating_sub(6).max(1)..*idx).map(|j| (j, off(path[j - 1], path[j]))).min_by(|x, y| x.1.total_cmp(&y.1));
+            match back {
+                Some((j, d)) if d < d_now => w.walk.level_on_leg(path[j - 1], path[j], pos).max(0.0),
+                _ => raised,
+            }
+        }
+        _ => raised,
+    }
+}
+
 /// The height of the surface someone at `pos` at `level` stands on.
 fn stood_on(w: &World, level: PersonLevel, pos: SVec2) -> f32 {
     level.height().unwrap_or_else(|| w.surface_height_near(pos, w.ground_height(pos)))

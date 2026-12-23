@@ -23,6 +23,7 @@ use slotmap::SlotMap;
 use std::collections::{BinaryHeap, HashMap};
 
 mod build;
+mod flights;
 mod footbridge;
 mod grounds;
 mod route;
@@ -31,6 +32,7 @@ mod setbacks;
 pub use build::*;
 pub(crate) use route::verify_routes;
 pub use route::{WaysFrom, USUAL_DETOUR};
+pub use flights::*;
 pub use footbridge::*;
 pub use grounds::*;
 pub use setbacks::*;
