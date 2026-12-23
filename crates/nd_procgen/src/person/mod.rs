@@ -28,10 +28,14 @@ use crate::MeshData;
 
 /// A near figure's mesh at a level, to be posed by its bones.
 pub fn mesh(key: &NearKey, level: Level) -> MeshData {
+    dressed(key, level).0
+}
+
+fn dressed(key: &NearKey, level: Level) -> (MeshData, Look) {
     let look = Look::of(&key.base, Some(key.face));
     let mut m = look.mesh(level);
     props::add(&mut m, key, &look, level);
-    m
+    (m, look)
 }
 
 /// A figure posed for good: no bones to work out later, its rig channel
@@ -39,9 +43,8 @@ pub fn mesh(key: &NearKey, level: Level) -> MeshData {
 /// above all: `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..Act::default() })`
 /// has the hips at the origin and the hands on that wheel.
 pub fn posed(key: &NearKey, level: Level, act: &Act) -> MeshData {
-    let mut m = mesh(key, level);
-    let rig = Look::rig_of(&key.base);
-    pose::bake(&mut m, &pose::bones(&rig, act));
+    let (mut m, look) = dressed(key, level);
+    pose::bake(&mut m, &pose::bones(&look.rig, act));
     m
 }
 

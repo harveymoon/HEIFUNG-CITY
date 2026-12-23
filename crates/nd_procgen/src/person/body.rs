@@ -3,7 +3,8 @@
 
 use crate::MeshData;
 use glam::Vec3;
-use nd_people::{bone, corner, point, Level, Part, BONES, POINTS};
+use nd_people::{bone, corner, point, shares, Level, Part, BONES, POINTS};
+use std::sync::OnceLock;
 
 /// Who is drawn, as the source's shapes are mixed. The game itself knows
 /// neither a sex nor a kind of face: both are picked for the drawing alone
@@ -58,8 +59,27 @@ pub struct Girth {
 }
 
 impl Girth {
-    /// Of a top and long pants (the others lie closer) on a mix.
-    fn of(mix: &[f32; corner::COUNT], r: &Rig) -> Girth {
+    /// Of a mix: the mix of the corner bodies' own, each measured once.
+    fn of(mix: &[f32; corner::COUNT], scale: f32) -> Girth {
+        static CORNERS: OnceLock<Vec<Girth>> = OnceLock::new();
+        let all = CORNERS.get_or_init(|| (0..corner::COUNT).map(Girth::measured).collect());
+        let mut g = Girth::default();
+        for (c, w) in shares(mix) {
+            let k = w * scale;
+            for (to, from) in g.waist.iter_mut().zip(all[c].waist).chain(g.hips.iter_mut().zip(all[c].hips)) {
+                *to += from * k;
+            }
+        }
+        g
+    }
+
+    /// Of a top and long pants (the others lie closer) on a corner body, as
+    /// large as the source has it.
+    fn measured(c: usize) -> Girth {
+        let mut mix = [0.0; corner::COUNT];
+        mix[c] = 1.0;
+        let points = &nd_people::body().points[c];
+        let r = Rig::bones_only(&mix, points[point::CROWN][1] - points[point::SOLE][1]);
         let mut g = Girth::default();
         let size = r.leg() / 0.85;
         for part in ["sweater", "pants"].map(nd_people::part) {
@@ -68,7 +88,7 @@ impl Girth {
                 part.bones[i].iter().zip(part.weights[i]).filter(|(b, _)| arm(b)).map(|(_, w)| u32::from(w)).sum::<u32>() > 100
             };
             let n = part.levels[Level::Near as usize].positions;
-            for (_, p) in part.shape(mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
+            for (_, p) in part.shape(&mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
                 let d = (r.place(p) - r.joint[bone::PELVIS]) / size;
                 let most = |m: &mut f32, v: f32| *m = m.max(v * size);
                 if (0.0..0.12).contains(&d.y) {
@@ -102,15 +122,24 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(mix: &[f32; corner::COUNT], crown_m: f32) -> Self {
+        let mut r = Rig::bones_only(mix, crown_m);
+        r.girth = Girth::of(mix, r.scale);
+        r
+    }
+
+    fn bones_only(mix: &[f32; corner::COUNT], crown_m: f32) -> Self {
         let b = nd_people::body();
-        let sum = |get: &dyn Fn(usize) -> [f32; 3]| mix.iter().enumerate().fold(Vec3::ZERO, |a, (c, w)| a + Vec3::from(get(c)) * *w);
-        let point: [Vec3; POINTS] = std::array::from_fn(|i| sum(&|c| b.points[c][i]));
-        let joint: [Vec3; BONES] = std::array::from_fn(|i| sum(&|c| b.joints[c][i]));
+        let mut point = [Vec3::ZERO; POINTS];
+        let mut joint = [Vec3::ZERO; BONES];
+        for (c, w) in shares(mix) {
+            for (to, from) in point.iter_mut().zip(&b.points[c]).chain(joint.iter_mut().zip(&b.joints[c])) {
+                *to += Vec3::from(*from) * w;
+            }
+        }
         let sole = point[point::SOLE].y;
         let mut r = Rig { joint, point, girth: Girth::default(), scale: crown_m / (point[point::CROWN].y - sole).max(0.1), sole };
         r.joint = joint.map(|p| r.place(p.into()));
         r.point = point.map(|p| r.place(p.into()));
-        r.girth = Girth::of(mix, &r);
         r
     }
 

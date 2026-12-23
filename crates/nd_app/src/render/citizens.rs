@@ -618,6 +618,18 @@ pub(super) fn sync_citizens(
     // The figure of each look on screen, asked of the cache once.
     let mut meshes_of: Vec<Option<Handle<Mesh>>> = vec![None; people.crowd.looks_out.len()];
     let mut on_screen = vec![false; meshes_of.len()];
+    // [r45-people] Those it lacks are built together first.
+    let mut looks = Vec::new();
+    for s in &seen {
+        if let Seen::Drawn(d) = s {
+            if !std::mem::replace(&mut on_screen[d.look as usize], true) {
+                looks.push(people.crowd.looks_out[d.look as usize]);
+            }
+        }
+    }
+    if !plain {
+        people.prepare(&looks);
+    }
     for s in seen {
         let d = match s {
             Seen::Hide(e) => {
@@ -629,7 +641,6 @@ pub(super) fn sync_citizens(
             Seen::Drawn(d) => d,
         };
         let key = people.crowd.looks_out[d.look as usize];
-        on_screen[d.look as usize] = true;
         let known = meshes_of[d.look as usize].clone();
         let figure = known.or_else(|| {
             if plain {

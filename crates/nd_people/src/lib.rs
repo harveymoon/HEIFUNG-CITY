@@ -160,13 +160,23 @@ pub struct Part {
     pub sliders: Vec<[End; 2]>,
 }
 
+/// The corner bodies a mix has a share of (a dozen of them), and how much.
+pub fn shares(mix: &[f32; corner::COUNT]) -> impl Iterator<Item = (usize, f32)> + '_ {
+    mix.iter().copied().enumerate().filter(|(_, w)| *w != 0.0)
+}
+
 impl Part {
     /// The first `n` positions on a mix of the corner bodies with a face's
     /// sliders (-1 to 1, in [`Body::sliders`]' order).
     pub fn shape(&self, mix: &[f32; corner::COUNT], face: &[f32], n: usize) -> Vec<[f32; 3]> {
         let mut p = self.mean[..n].to_vec();
-        for (k, d) in self.directions.iter().enumerate() {
-            let a: f32 = mix.iter().zip(&self.amounts).map(|(m, c)| m * c[k]).sum();
+        let mut much = vec![0.0f32; self.directions.len()];
+        for (c, w) in shares(mix) {
+            for (a, by) in much.iter_mut().zip(&self.amounts[c]) {
+                *a += w * by;
+            }
+        }
+        for (d, a) in self.directions.iter().zip(much) {
             match d {
                 Direction::Fine(d) => add(&mut p, d.iter().map(|v| v.map(f32::from)), a / 32767.0),
                 Direction::Coarse(d) => add(&mut p, d.iter().map(|v| v.map(f32::from)), a / 127.0),
@@ -422,6 +432,19 @@ mod tests {
                     };
                     assert!(ok, "corner {c}: {name} skin at {q:?}");
                 }
+            }
+        }
+    }
+
+    /// A scalp is shaded as a bald one: hair hides it on everyone else. Shaded
+    /// as under hair, bald heads were black wherever the sun was not.
+    #[test]
+    fn a_scalp_sees_the_sky() {
+        let p = part("head");
+        let top = p.mean.iter().map(|q| q[1]).fold(f32::MIN, f32::max);
+        for l in &p.levels {
+            for (q, &sky) in p.mean.iter().zip(&l.sky).filter(|(q, _)| q[1] > top - 0.05) {
+                assert!(sky > 200, "{q:?}, {} m below the crown, sees {sky} of 255", top - q[1]);
             }
         }
     }

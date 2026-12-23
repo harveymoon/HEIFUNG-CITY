@@ -24,6 +24,8 @@ pub const MESH_CAP: usize = 1024;
 pub(super) struct PeopleRender {
     material: Option<Handle<StandardMaterial>>,
     pub(super) cache: FigureCache<Handle<Mesh>>,
+    /// [r45-people] Figures built for this frame, on their way to the cache.
+    ready: HashMap<PersonKey, Mesh>,
     night_key: Option<i32>,
     /// [r11-adopt-frames] The crowd as `sync_citizens` last worked it out.
     pub(super) crowd: Crowd,
@@ -157,7 +159,7 @@ impl Crowd {
 
 impl Default for PeopleRender {
     fn default() -> Self {
-        Self { material: None, cache: FigureCache::new(MESH_CAP), night_key: None, crowd: Crowd::default() }
+        Self { material: None, cache: FigureCache::new(MESH_CAP), ready: HashMap::default(), night_key: None, crowd: Crowd::default() }
     }
 }
 
@@ -216,12 +218,28 @@ impl PeopleRender {
         }
     }
 
-    pub(super) fn mesh_for(&mut self, key: PersonKey, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
-        self.cache.get_or_build(key, |k| {
-            let _b = crate::frame_stats::span("fig_build");
-            meshes.add(shared_mesh(&person_mesh(k), false))
-        })
+    /// [r45-people] Build those of these looks the cache has none of and room
+    /// for, side by side (a rush hour brings fifty with a tick, and one after
+    /// another they held up the frame): [`Self::mesh_for`] takes them in.
+    pub(super) fn prepare(&mut self, looks: &[PersonKey]) {
+        self.ready.clear();
+        let mut missing: Vec<PersonKey> = looks.iter().filter(|k| !self.cache.contains(k)).copied().collect();
+        if missing.is_empty() {
+            return;
+        }
+        let _b = crate::frame_stats::span("fig_build");
+        missing.truncate(self.cache.room());
+        self.ready.extend(citizens::par_filter_map(&missing, 4, |k| Some((*k, figure(k)))));
     }
+
+    pub(super) fn mesh_for(&mut self, key: PersonKey, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
+        let ready = &mut self.ready;
+        self.cache.get_or_build(key, |k| meshes.add(ready.remove(k).unwrap_or_else(|| figure(k))))
+    }
+}
+
+fn figure(k: &PersonKey) -> Mesh {
+    shared_mesh(&person_mesh(k), false)
 }
 
 /// `ND_PLAIN_PEOPLE=1`: draw everyone as the old plain figure, for

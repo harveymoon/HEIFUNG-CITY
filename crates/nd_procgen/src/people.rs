@@ -550,6 +550,12 @@ impl<H: Clone> FigureCache<H> {
         self.entries.contains_key(key)
     }
 
+    /// How many more looks this frame has room for: free places, and those
+    /// of looks not used this frame.
+    pub fn room(&self) -> usize {
+        self.cap - self.entries.values().filter(|e| e.1 >= self.frame).count().min(self.cap)
+    }
+
     /// Mark a look as on screen this frame.
     pub fn touch(&mut self, key: &PersonKey) {
         if let Some(e) = self.entries.get_mut(key) {

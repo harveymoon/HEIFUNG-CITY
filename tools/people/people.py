@@ -96,8 +96,11 @@ def make(kit, only=None):
     return {n: x for n, x in all_.items() if not only or n in only}
 
 
-# Who wears what together: for the shade each part's neighbors put on it.
+# Who wears what together: for the shade each part's neighbors put on it, in
+# the first line it is in. (The head without hair: under it a scalp sees no
+# sky, and bald heads were black in the shade.)
 OUTFITS = [
+    ("head", "tee"),
     ("head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers"),
     ("head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers"),
     ("head", "eyes", "brows", "hair_buzz", "arms", "shins", "tee", "shorts", "sneakers"),
