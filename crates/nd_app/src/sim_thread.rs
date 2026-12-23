@@ -849,7 +849,7 @@ mod tests {
         let (mut a, _) = twins();
         a.world.look_ahead(true);
         let start = a.world.clock.tick;
-        let mut wait = |a: &mut Sim| {
+        let wait = |a: &mut Sim| {
             for _ in 0..50 {
                 a.advance(1.0);
                 a.world.wait_batch(Duration::from_secs(30));
