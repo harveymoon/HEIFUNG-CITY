@@ -277,7 +277,7 @@ impl B<'_> {
     fn bike_wheel(&mut self, x: f32, r: f32, w: f32, spokes: usize, wire: bool, rim_col: [f32; 3], knobbly: bool) {
         match self.near {
             Some(d) => {
-                let sides = [14, 18, 22, 28][(d.0.clamp(1, NearDetail::MAX) - 1) as usize];
+                let sides = if d.close() { 40 } else { 22 };
                 let mesh = near_wheel_mesh(r, w, sides, spokes, wire, rim_col, knobbly);
                 self.own_wheel(Vec3::new(x, r, 0.0), r, mesh);
             }

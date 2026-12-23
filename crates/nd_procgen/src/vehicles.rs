@@ -429,11 +429,11 @@ pub fn has_near(body: BodyType) -> bool {
     body != BodyType::DeliveryBot && !body.flies()
 }
 
-/// [r17-cars] The near model of a variant at detail step `d` (`None` for a
-/// body without one, or step 0).
+/// [r17-cars] The near model of a variant, in one of its two levels
+/// (`None` for a body without one).
 pub fn vehicle_mesh_near(model: &VehicleModel, pal: &Palette, d: NearDetail) -> Option<VehicleMesh> {
     let m = variant_key(model);
-    if !has_near(m.body) || d.0 == 0 {
+    if !has_near(m.body) {
         return None;
     }
     let paint = at(&pal.vehicle_paint, m.paint as usize);
@@ -2450,7 +2450,7 @@ mod tests {
         assert!((bus.gear.front - (bus_len() * 0.5 - 2.8)).abs() < 0.01 && (bus.gear.rear + bus_len() * 0.5 - 3.4).abs() < 0.01, "{:?}", bus.gear);
         for (body, boxed) in [(BodyType::Semi, 0), (BodyType::Semi, nd_sim::vehicle::CHASSIS_20), (BodyType::Semi, nd_sim::vehicle::CHASSIS_40), (BodyType::ArticulatedBus, 0)] {
             let model = VehicleModel { body, boxed, livery: Livery::Corp(2, 3), ..Default::default() };
-            for v in [vehicle_mesh(&model), vehicle_mesh_near(&model, crate::palette::default_palette(), NearDetail(3)).unwrap()] {
+            for v in [vehicle_mesh(&model), vehicle_mesh_near(&model, crate::palette::default_palette(), NearDetail::Near).unwrap()] {
                 let j = v.gear.joint.unwrap_or_else(|| panic!("{model:?} has no joint"));
                 assert!(j.axle < j.pivot - 3.0, "{model:?}: {j:?}");
                 assert!(j.pivot < v.gear.front && (j.pivot - v.gear.rear).abs() < 1.5, "{model:?}: pivot {j:?} gear {:?}", v.gear);
@@ -2485,8 +2485,8 @@ mod tests {
         }
         models.push(VehicleModel { body: BodyType::ArticulatedBus, ..Default::default() });
         for m in &models {
-            for step in 1..=NearDetail::MAX {
-                let Some(v) = vehicle_mesh_near(m, pal, NearDetail(step)) else { continue };
+            for step in NearDetail::ALL {
+                let Some(v) = vehicle_mesh_near(m, pal, step) else { continue };
                 if v.wheels.is_empty() {
                     continue;
                 }
@@ -2494,12 +2494,12 @@ mod tests {
                 let j = g.joint.unwrap_or_else(|| panic!("{m:?} has no joint"));
                 let on_axle = |x: f32, a: f32| (x - a).abs() < 0.05;
                 let tractor: Vec<_> = v.wheels.iter().filter(|w| on_axle(w.centre.x, g.front) || on_axle(w.centre.x, g.rear)).collect();
-                assert!(tractor.len() >= 4, "step {step} {m:?}: tractor wheels {tractor:?} gear {g:?}");
-                assert!(tractor.iter().all(|w| !w.trailer), "step {step} {m:?}: a tractor wheel is on the trailer: {tractor:?} gear {g:?}");
+                assert!(tractor.len() >= 4, "{step:?} {m:?}: tractor wheels {tractor:?} gear {g:?}");
+                assert!(tractor.iter().all(|w| !w.trailer), "{step:?} {m:?}: a tractor wheel is on the trailer: {tractor:?} gear {g:?}");
                 let trailer: Vec<_> = v.wheels.iter().filter(|w| w.trailer).collect();
-                assert!(!trailer.is_empty(), "step {step} {m:?}: no trailer wheels");
-                assert!(trailer.iter().all(|w| w.centre.x < j.pivot - 2.0), "step {step} {m:?}: {trailer:?} {j:?}");
-                assert_eq!(tractor.len() + trailer.len(), v.wheels.len(), "step {step} {m:?}: a wheel on neither axle group");
+                assert!(!trailer.is_empty(), "{step:?} {m:?}: no trailer wheels");
+                assert!(trailer.iter().all(|w| w.centre.x < j.pivot - 2.0), "{step:?} {m:?}: {trailer:?} {j:?}");
+                assert_eq!(tractor.len() + trailer.len(), v.wheels.len(), "{step:?} {m:?}: a wheel on neither axle group");
             }
         }
     }
@@ -2515,7 +2515,7 @@ mod tests {
             let m = bike_model(kind);
             assert_eq!(bike_kind(&m), Some(kind));
             let far = vehicle_mesh(&m);
-            let near = vehicle_mesh_near(&m, &pal, NearDetail(3)).expect("near");
+            let near = vehicle_mesh_near(&m, &pal, NearDetail::Near).expect("near");
             assert_eq!(near.wheels.len(), 2, "{kind:?}");
             assert!(near.wheels.iter().filter(|w| w.steer).count() == 1, "{kind:?}: the front wheel steers");
             for v in [&far, &near] {
@@ -2586,8 +2586,7 @@ mod tests {
     #[test]
     fn near_variants_are_finite_under_budget_and_match_the_far_size() {
         let pal = Palette::default();
-        for step in 1..=NearDetail::MAX {
-            let d = NearDetail(step);
+        for d in NearDetail::ALL {
             let mut worst = (0, String::new());
             for m in catalogue() {
                 let Some(v) = vehicle_mesh_near(&m, &pal, d) else {
@@ -2595,7 +2594,7 @@ mod tests {
                     continue;
                 };
                 let t = v.triangles();
-                assert!(t <= d.budget_for(m.body), "step {step}: {m:?} has {t} triangles, budget {}", d.budget_for(m.body));
+                assert!(t <= d.budget_for(m.body), "{d:?}: {m:?} has {t} triangles, budget {}", d.budget_for(m.body));
                 if t > worst.0 {
                     worst = (t, format!("{m:?}"));
                 }
@@ -2633,7 +2632,7 @@ mod tests {
                     assert!(reach <= len * 0.5 + 0.2, "{m:?} near reaches {reach} m, length {len}");
                 }
             }
-            eprintln!("step {step}: heaviest near variant {} triangles, {}", worst.0, worst.1);
+            eprintln!("{d:?}: heaviest variant {} triangles, {}", worst.0, worst.1);
         }
     }
 
@@ -2644,7 +2643,7 @@ mod tests {
     fn near_cars_are_rounded_and_tagged() {
         let pal = Palette::default();
         let m = VehicleModel { body: BodyType::Sedan, class: VehicleClass::Mid, ..Default::default() };
-        let v = vehicle_mesh_near(&m, &pal, NearDetail(3)).unwrap();
+        let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
         // Distinct normal directions: a rounded body has many.
         let mut dirs: Vec<[i32; 3]> = v.body.normals.iter().map(|n| [(n[0] * 20.0) as i32, (n[1] * 20.0) as i32, (n[2] * 20.0) as i32]).collect();
         dirs.sort();
@@ -2692,8 +2691,8 @@ mod tests {
         for body in BodyType::ALL {
             let n = |class, tuned, livery| vehicle_mesh(&VehicleModel { body, class, tuned, livery, wear: 2, paint: 1, boxed: 0, ..Default::default() }).triangles();
             eprintln!("{:16} cheap {:4} mid {:4} exp {:4} tuned {:4} livery {:4}", body.label(), n(VehicleClass::Cheap, false, Livery::None), n(VehicleClass::Mid, false, Livery::None), n(VehicleClass::Expensive, false, Livery::None), n(VehicleClass::Expensive, true, Livery::None), n(VehicleClass::Mid, false, Livery::Pizza));
-            let nn = |step: u8, class, tuned| vehicle_mesh_near(&VehicleModel { body, class, tuned, livery: Livery::None, wear: 2, paint: 1, boxed: 0, ..Default::default() }, &Palette::default(), NearDetail(step)).map_or(0, |v| v.triangles());
-            eprintln!("{:16} near mid by step {:?} exp tuned by step {:?}", "", (1..=NearDetail::MAX).map(|s| nn(s, VehicleClass::Mid, false)).collect::<Vec<_>>(), (1..=NearDetail::MAX).map(|s| nn(s, VehicleClass::Expensive, true)).collect::<Vec<_>>());
+            let nn = |d, class, tuned| vehicle_mesh_near(&VehicleModel { body, class, tuned, livery: Livery::None, wear: 2, paint: 1, boxed: 0, ..Default::default() }, &Palette::default(), d).map_or(0, |v| v.triangles());
+            eprintln!("{:16} near and close, mid {:?} exp tuned {:?}", "", NearDetail::ALL.map(|d| nn(d, VehicleClass::Mid, false)), NearDetail::ALL.map(|d| nn(d, VehicleClass::Expensive, true)));
         }
     }
 
@@ -2816,7 +2815,7 @@ mod tests {
     fn the_mixer_drum_is_a_turning_part() {
         let pal = Palette::default();
         let m = VehicleModel { body: BodyType::Mixer, ..Default::default() };
-        let v = vehicle_mesh_near(&m, &pal, NearDetail(3)).unwrap();
+        let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
         let d = v.spinner.as_ref().expect("the mixer's drum turns");
         assert!(d.mesh.indices.len() / 3 > 100, "drum and fins: {} triangles", d.mesh.indices.len() / 3);
         assert_eq!(d.mesh.uvs.len(), d.mesh.positions.len());
@@ -2827,6 +2826,6 @@ mod tests {
         assert_eq!(whole.indices.len(), v.body.indices.len() + v.wheels.iter().map(|w| v.wheel_meshes[w.mesh].indices.len()).sum::<usize>() + d.mesh.indices.len());
         assert!(vehicle_mesh(&m).spinner.is_none(), "far: the drum is in the body");
         let car = VehicleModel { body: BodyType::Sedan, ..Default::default() };
-        assert!(vehicle_mesh_near(&car, &pal, NearDetail(3)).unwrap().spinner.is_none());
+        assert!(vehicle_mesh_near(&car, &pal, NearDetail::Near).unwrap().spinner.is_none());
     }
 }

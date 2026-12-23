@@ -348,7 +348,9 @@ fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, 
     // The greenhouse from inside: the frame and the roof.
     let gside = Sheet::side(&upper, 1.3, lines(d.cab_r - 0.1, d.cab_f + 0.1, 0.22), vec![]);
     let (frame, roof) = super::coach::linings(f, b.m);
-    gside.panel(&mut half, &frame, t.liner, -0.026, None, true);
+    for p in &frame {
+        gside.panel(&mut half, p, t.liner, -0.026, None, true);
+    }
     let gtop = Sheet::top(&upper, 2.6, lines(d.roof_r - 0.3, d.roof_f + 0.3, 0.24), flat_rows(vec![0.2, 0.42, 0.58]));
     gtop.panel(&mut half, &roof, t.liner, -0.030, None, true);
     both(&mut b.body, &half);
@@ -365,13 +367,13 @@ fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, 
         strip4(&mut b.body, [(Vec3::new(a, y, -z), Vec3::Y), (Vec3::new(a, y, z), Vec3::Y), (Vec3::new(c, y, zc), Vec3::Y), (Vec3::new(c, y, -zc), Vec3::Y)], t.carpet);
     }
     // The mirror behind the windshield, and the sun visors.
-    let hy = f.roof_y(d.roof_f, 0.0) - 0.095;
-    let mx = f.screen_x(hy, 0.0) - 0.10;
+    let hy = f.roof_y(d.roof_f, 0.0) - 0.150;
+    let mx = f.screen_x(hy, 0.0) - 0.11;
     puff(&mut b.body, Vec3::new(mx, hy, 0.0), Quat::from_rotation_y(0.18), Vec3::new(0.012, 0.030, 0.105), 0.010, 1, t.black);
-    hose(&mut b.body, &[(Vec3::new(mx + 0.01, hy + 0.02, 0.0), 0.006), (Vec3::new(mx + 0.06, hy + 0.05, 0.0), 0.007)], 4, false, t.black);
+    hose(&mut b.body, &[(Vec3::new(mx + 0.01, hy + 0.02, 0.0), 0.006), (Vec3::new(mx + 0.045, hy + 0.055, 0.0), 0.007)], 4, false, t.black);
     for s in [-1.0f32, 1.0] {
-        let x = d.roof_f - 0.03;
-        puff(&mut b.body, Vec3::new(x, f.roof_y(x, 0.34) - 0.058, s * 0.34), Quat::from_rotation_z(0.10), Vec3::new(0.075, 0.008, 0.16), 0.007, 1, t.liner);
+        let x = d.roof_f - 0.10;
+        puff(&mut b.body, Vec3::new(x, f.roof_y(x, 0.34) - 0.075, s * 0.34), Quat::from_rotation_z(-0.20), Vec3::new(0.075, 0.008, 0.16), 0.007, 1, t.liner);
     }
 }
 

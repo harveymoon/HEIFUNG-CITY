@@ -483,7 +483,7 @@ pub(super) mod crossed {
 }
 
 /// A row of a sheet's grid: its height along the drawing.
-type Row<'a> = Box<dyn Fn(f32) -> f32 + 'a>;
+pub(super) type Row<'a> = Box<dyn Fn(f32) -> f32 + 'a>;
 
 /// A drawing laid on a solid: where each of its points looks from and
 /// which way, and the grid its panels are divided by (columns, and rows

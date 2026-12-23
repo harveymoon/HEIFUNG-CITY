@@ -68,7 +68,7 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
     let step: u8 = s[6].parse().unwrap();
     let t0 = std::time::Instant::now();
     let pal = nd_procgen::palette::default_palette();
-    let v = if step == 0 { vehicle_mesh_with(&m, pal) } else { vehicle_mesh_near(&m, pal, NearDetail(step)).unwrap() };
+    let v = if step == 0 { vehicle_mesh_with(&m, pal) } else { vehicle_mesh_near(&m, pal, if step >= 5 { NearDetail::Close } else { NearDetail::Near }).unwrap() };
     let dt = t0.elapsed();
     for c in crossed_outlines() {
         eprintln!("  crossed: {c}");

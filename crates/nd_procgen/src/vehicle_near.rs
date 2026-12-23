@@ -31,53 +31,43 @@
 use super::*;
 use nd_sim::geom::smoothstep;
 
-/// One step of the near model's detail ladder, 1 (lightest) to
-/// [`NearDetail::MAX`]; 0 means no near model (the far one everywhere).
+/// How much of a vehicle is built. The far model (`vehicles.rs`) is a third,
+/// lighter one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NearDetail(pub u8);
+pub enum NearDetail {
+    /// From a few car lengths off to where the far model takes over: the
+    /// same body in larger cells, its gaps dark lines, its glass opaque.
+    Near,
+    /// [r45-cars] Beside the camera: real gaps, lamps with something in
+    /// them, clear glass over a cabin.
+    Close,
+}
 
 impl NearDetail {
-    pub const MAX: u8 = 5;
-    /// [r45-cars] The closest model: real gaps, lamps with something in
-    /// them, clear glass over a cabin.
-    pub const CLOSE: NearDetail = NearDetail(5);
+    pub const ALL: [NearDetail; 2] = [NearDetail::Near, NearDetail::Close];
     pub fn close(self) -> bool {
-        self.0 >= Self::CLOSE.0
+        self == NearDetail::Close
     }
     /// [r45-cars] Cell size of the coachwork (m).
     pub(super) fn cell(self) -> f32 {
-        [0.62, 0.50, 0.38, 0.28, 0.115][self.s()]
+        if self.close() { 0.115 } else { 0.38 }
     }
-    fn s(self) -> usize {
-        (self.0.clamp(1, Self::MAX) - 1) as usize
-    }
-    /// Most triangles a near variant of this step may have.
+    /// Most triangles a variant may have.
     pub fn budget(self) -> usize {
-        [2400, 3000, 3900, 4800, 24000][self.s()]
+        if self.close() { 52_000 } else { 6_200 }
     }
-    /// [r18-detail] Most triangles a near variant of `body` may have: the
-    /// step's budget, twice it for lorries and buses (their cabs, chassis,
-    /// boxes and up to a dozen wheels).
+    /// [r18-detail] Most triangles a variant of `body` may have: the
+    /// step's budget, half as much again for trucks and buses (their cabs,
+    /// chassis, boxes and up to a dozen wheels).
     pub fn budget_for(self, body: BodyType) -> usize {
         if super::body_length(body) > 5.0 && !matches!(body, BodyType::Pickup | BodyType::CyberTruck) {
-            self.budget() * 2
+            self.budget() * 3 / 2
         } else {
             self.budget()
         }
     }
     pub(super) fn wheel_sides(self) -> usize {
-        [10, 14, 18, 24, 40][self.s()]
-    }
-    fn spokes(self) -> bool {
-        self.0 >= 2
-    }
-    /// Handles, wipers, fins, exhausts, the bonnet's lines.
-    fn extras(self) -> bool {
-        self.0 >= 3
-    }
-    /// Brake calipers, tread grooves, the fine trim.
-    fn fine(self) -> bool {
-        self.0 >= 4
+        if self.close() { 40 } else { 18 }
     }
 }
 
@@ -323,7 +313,7 @@ impl B<'_> {
         for p in &mut m.positions {
             p[1] -= r;
         }
-        if let (Some(cc), true) = (caliper, d.fine()) {
+        if let (Some(cc), true) = (caliper, d.close()) {
             let rr = r * 0.66;
             self.body.boxed(Vec3::new(x - rr * 0.45, r + rr * 0.45, z_out - s * 0.11), Vec3::new(0.12, 0.12, 0.05), 0.0, c4(cc));
         }
@@ -458,11 +448,11 @@ pub(super) fn wheel(m: &mut MeshData, d: NearDetail, x: f32, r: f32, z_out: f32,
     }
     let spoked = match rim {
         Rim::Spokes(c, k) => Some((c, k)),
-        Rim::Mesh(c) => Some((c, if d.fine() { 10 } else { 7 })),
+        Rim::Mesh(c) => Some((c, if d.close() { 10 } else { 7 })),
         Rim::Cap => None,
     };
     if let Some((c, count)) = spoked {
-        if d.spokes() {
+        {
             let out = Vec3::Z * s;
             for i in 0..count {
                 let a = i as f32 / count as f32 * std::f32::consts::TAU + 0.3;
@@ -472,7 +462,7 @@ pub(super) fn wheel(m: &mut MeshData, d: NearDetail, x: f32, r: f32, z_out: f32,
                 let (p0, p1) = (hub + dir * rr * 0.25, hub + dir * rr * 0.93 - out * 0.0);
                 let q = [p0 - side * w0, p1 - side * w1, p1 + side * w1, p0 + side * w0];
                 m.quad_facing(q, out, c4(c));
-                if d.extras() {
+                {
                     // The spoke's two sides, back to the disc.
                     for (e0, e1) in [(q[0], q[1]), (q[3], q[2])] {
                         let back = -out * 0.06;
@@ -485,14 +475,9 @@ pub(super) fn wheel(m: &mut MeshData, d: NearDetail, x: f32, r: f32, z_out: f32,
             let hub = Vec3::new(x, r, z_out - s * 0.04);
             let ring: Vec<Vec3> = (0..6).map(|k| hub + Vec3::new((k as f32 / 6.0 * std::f32::consts::TAU).cos() * rr * 0.27, (k as f32 / 6.0 * std::f32::consts::TAU).sin() * rr * 0.27, 0.0)).collect();
             m.cap(&ring, out, c4(mul(c, 0.8)));
-        } else {
-            // No spokes at this step: the face as a dish.
-            let hub = Vec3::new(x, r, z_out - s * 0.05);
-            let ring: Vec<Vec3> = (0..n).map(|k| hub + Vec3::new(ang(k).cos() * rr * 0.92, ang(k).sin() * rr * 0.92, 0.0)).collect();
-            m.cap(&ring, Vec3::Z * s, c4(mul(c, 0.85)));
         }
     }
-    if let (Some(cc), true) = (caliper, d.fine()) {
+    if let (Some(cc), true) = (caliper, d.close()) {
         // A brake caliper behind the spokes, at the top rear of the disc.
         m.boxed(Vec3::new(x - rr * 0.45, r + rr * 0.45, z_out - s * 0.11), Vec3::new(0.12, 0.12, 0.05), 0.0, c4(cc));
     }
@@ -514,7 +499,7 @@ pub(super) fn cab_mirrors(b: &mut B, x: f32, y: f32, hw: f32, tall: f32) {
 /// A grille and plate on a flat cab face at `x`.
 pub(super) fn cab_face(b: &mut B, x: f32, y: f32, hw: f32, h: f32) {
     b.body.decal(Vec3::new(x + 0.006, y, 0.0), Vec3::Z, Vec3::Y, hw * 1.1, h, Vec3::X, c4(GRILLE));
-    if b.near.is_some_and(|d| d.extras()) {
+    if b.near.is_some() {
         for i in 0..4 {
             let yy = y - h * 0.36 + i as f32 * h * 0.24;
             b.body.decal(Vec3::new(x + 0.01, yy, 0.0), Vec3::Z, Vec3::Y, hw * 1.05, 0.02, Vec3::X, c4(CHROME));

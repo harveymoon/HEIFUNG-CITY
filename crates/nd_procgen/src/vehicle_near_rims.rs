@@ -223,7 +223,7 @@ mod tests {
                 for tuned in [false, true] {
                     let m = VehicleModel { body: BodyType::Sedan, class, paint, tuned, ..Default::default() };
                     for s in [1.0f32, -1.0] {
-                        let o = wheel(NearDetail::CLOSE, 0.33, 0.22, s, &m, None);
+                        let o = wheel(NearDetail::Close, 0.33, 0.22, s, &m, None);
                         let far = o.positions.iter().map(|p| Vec2::new(p[0], p[1]).length()).fold(0.0f32, f32::max);
                         assert!((far - 0.33).abs() < 1e-3, "{far}");
                         for p in &o.positions {
