@@ -104,6 +104,20 @@ impl<'a> TerrainProbe<'a> {
 
     /// The drawn ground's height at `p` (on the cell's triangle).
     pub fn height(&self, p: Vec2) -> f32 {
+        self.height_by(p, &|i, j| self.vertex(i, j))
+    }
+
+    /// [r43-surf] The same out over the water, where the mesh is raised to
+    /// the drawn beach and sea floor (`terrain::coast`).
+    pub fn height_with_coast(&self, coast: &crate::terrain::coast::Coast, p: Vec2) -> f32 {
+        self.height_by(p, &|i, j| {
+            let h = self.vertex(i, j);
+            coast.floor(self.at(i, j)).map_or(h, |f| h.max(f - 0.08))
+        })
+    }
+
+    /// The height at `p` on the grid's triangles with these corner heights.
+    fn height_by(&self, p: Vec2, vertex: &dyn Fn(i32, i32) -> f32) -> f32 {
         let fx = (p.x + self.half) / self.cell;
         let fy = (p.y + self.half) / self.cell;
         let (i, j) = (fx.floor() as i32, fy.floor() as i32);
@@ -111,10 +125,10 @@ impl<'a> TerrainProbe<'a> {
         // Corners a (i, j), b (i+1, j), c (i, j+1), d (i+1, j+1); the
         // triangles a-c-b and b-c-d (split along b-c).
         if u + v <= 1.0 {
-            let (a, b, c) = (self.vertex(i, j), self.vertex(i + 1, j), self.vertex(i, j + 1));
+            let (a, b, c) = (vertex(i, j), vertex(i + 1, j), vertex(i, j + 1));
             a + (b - a) * u + (c - a) * v
         } else {
-            let (b, c, d) = (self.vertex(i + 1, j), self.vertex(i, j + 1), self.vertex(i + 1, j + 1));
+            let (b, c, d) = (vertex(i + 1, j), vertex(i, j + 1), vertex(i + 1, j + 1));
             d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
         }
     }

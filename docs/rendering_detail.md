@@ -2038,7 +2038,9 @@ the distance to a hard edge.
   edges: no sand, no breakers in front of them, and a lap of foam at the wall.
 - **The beach** (`Coast::floor`): the ground mesh is raised to it outside the shoreline,
   never lowered, and the bank behind it is filled 12 m inland. `water_edge` draws no
-  quay wall or bank cut on an open beach (`CoastSpot::beach`). Things set on the ground
+  quay wall or bank cut on an open beach (`CoastSpot::beach`). The bed of a cut
+  strip ends on the ground drawn beyond it (`strip_end`): the water is clear enough to
+  show a step. Things set on the ground
   get its height from `drawn_ground`; the walk camera does too.
 - **Waves** (`coast_look.rs`, `COAST_FN_SRC`): one set of functions for the water and the
   sand. A wave is found from its travel time to the shore over the depth, so it slows,

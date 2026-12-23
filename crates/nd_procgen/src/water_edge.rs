@@ -260,6 +260,15 @@ fn bed_at(t: f32) -> f32 {
     (WATER_LEVEL - 1.2 - t.min(10.0) * 0.35).min(EDGE_BED)
 }
 
+/// The bed's height at a strip's far edge, at `p`: that of the ground drawn
+/// beyond it, or deep where that ground stands over the water. [r43-surf] It was
+/// always deep, and the step up to the floor beyond (3 to 4 m) showed through
+/// the clear water as a dark border along every quay.
+fn strip_end(probe: &TerrainProbe, coast: &crate::terrain::coast::Coast, p: Vec2) -> f32 {
+    let ground = probe.height_with_coast(coast, p);
+    if ground < WATER_LEVEL - 0.3 { ground } else { bed_at(STRIP) }
+}
+
 /// The cut shore drawn: quay walls, earth banks and the bed (absolute
 /// heights), into `g`.
 pub fn water_edges(world: &World, palette: &Palette, g: &mut Geometry) {
@@ -274,6 +283,7 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
     let earth = mul(mix(palette.ground, [0.3, 0.26, 0.2], 0.5), 0.8);
     let mud = mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.6);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let coast = crate::terrain::coast::Coast::of(world);
     // [r19-beach] (BF4) The public beaches' sand: their shore shelves into
     // the water as wet sand, never behind a quay wall.
     let beaches: Vec<&Vec<Vec2>> = world.lots.values().filter(|l| l.shore.beach && l.polygon.len() >= 3).map(|l| &l.polygon).collect();
@@ -297,14 +307,17 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
         // other bank's strip).
         let foot = if walled { 0.0 } else if beach { 5.0 } else { 1.0 };
         let (earth, mud) = if beach { (mul(SHORE_SAND, 0.78), mul(SHORE_SAND, 0.5)) } else { (earth, mud) };
-        let far = |s: f32| {
-            let p = pc.at(s, pc.width);
-            (p, probe.height(p).min(bed_at(pc.width)))
-        };
-        let (fa, fb) = (far(0.0), far(1.0));
+        let (fa, fb) = (pc.at(0.0, pc.width), pc.at(1.0, pc.width));
         let (ma, mb) = (pc.at(0.0, foot), pc.at(1.0, foot));
         let bed = g.part(Surface::Dirt);
-        bed.quad_facing([v(ma, EDGE_BED), v(mb, EDGE_BED), v(fb.0, fb.1), v(fa.0, fa.1)], Vec3::Y, rgba(mud));
+        // (Bending where the ground beyond it bends.)
+        for t in probe.breaks(fa, fb).windows(2) {
+            let end = |t: f32| {
+                let p = fa.lerp(fb, t);
+                v(p, strip_end(probe, &coast, p))
+            };
+            bed.quad_facing([v(ma.lerp(mb, t[0]), EDGE_BED), v(ma.lerp(mb, t[1]), EDGE_BED), end(t[1]), end(t[0])], Vec3::Y, rgba(mud));
+        }
         if walled {
             // A quay wall: stone from under the water to a coping over the
             // bank, dark and wet below the waterline.
@@ -431,6 +444,34 @@ mod tests {
         // A few points at the ends of cut runs and beside bridge abutments.
         assert!(covered * 200 <= wet, "{covered} of {wet} water points drawn under ground");
         assert!(covered * 10 <= before, "the cut shore draws the water ({covered} covered, {before} uncut)");
+    }
+
+    /// [r43-surf] A quay's bed runs on into the sea floor drawn beyond it:
+    /// no step at the strip's edge anywhere on a city's shore.
+    #[test]
+    fn a_quays_bed_meets_the_floor_beyond_it() {
+        let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
+        let probe = TerrainProbe::new(&w);
+        let coast = crate::terrain::coast::Coast::of(&w);
+        let drawn = crate::drawn_ground::DrawnGround::new(&w);
+        // (In a hole, a neighbor's strip say, there is no floor to meet.)
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(&w));
+        let (mut n, mut was) = (0, 0.0f32);
+        for pc in cut_pieces(&w, &probe) {
+            for s in [0.2, 0.5, 0.8] {
+                // (Just past the edge, on the ground left standing.)
+                let p = pc.at(s, pc.width + 0.05);
+                let floor = drawn.height(&w, p) - 0.08;
+                if !w.landscape.is_water(p) || floor > WATER_LEVEL - 0.4 || holes.contains(p) {
+                    continue;
+                }
+                n += 1;
+                was = was.max(floor - probe.height(p).min(bed_at(pc.width)));
+                let end = strip_end(&probe, &coast, p);
+                assert!((end - floor).abs() < 0.12, "at {p}: the bed ends at {end}, the floor is at {floor}");
+            }
+        }
+        assert!(n > 100 && was > 2.0, "{n} places, the old step {was}");
     }
 
     #[test]
