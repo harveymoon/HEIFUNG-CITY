@@ -2045,9 +2045,41 @@ the parapets are base mesh (they read from the air), the rest Mid.
   (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
 - **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
   painted rock's tones; `terrain::undergrowth` stands scrub and tussocks where the
-  ground is painted with brush. They hang on their forest tile and are laid
-  after the forest each frame: a tile taken away takes them with it. The flat green disks of `scatter_nature` are
+  ground is painted with brush. They hang on their forest tile, are
+  worked out on the task pool (2 ms a frame to put them out) and laid again only
+  where the ground, the ways or the trees near them changed (`undergrowth::Kept`)
+  [r44-ground]; a tile taken away takes them with it. The flat green disks of `scatter_nature` are
   now drawn on a map without a landscape only.
+
+### Redrawing the ground and the streets [r44-ground]
+
+- **A growing city**: `render/ground_ahead.rs` looks at the sim thread's next batch
+  before the screen takes it in. If its ground differs, the update (tiles, holes,
+  walls, bridges, the shore's props) is made on the task pool from that batch's
+  world and the batch waits for it (`SimCore::waiting`, `let_in`), so the ground,
+  the streets and the lots change in the same frame. The key must be worked out by
+  the frame's own rule (`LandscapeRender::cleared_key`).
+- **A player's edit** shows in the frame it is made: the same function runs there,
+  its parts on up to 8 threads (`nd_procgen::par`), and only what differs gets a
+  new mesh. Streets, markings and lamps are drawn by squares of 384 m; each has a
+  mark (`street/marks.rs`), a hash of all it is drawn from, and a square whose
+  mark stands is not drawn again. Whatever a street's drawing starts to read must
+  go into the mark: `kit_tests.rs` compares marks and drawings over edits.
+- **An edit while a save is being written** copies the world. The copy is exact
+  (`World::exact_copy`, versions kept); a plain clone has the whole city drawn again.
+
+### The sun on cut slopes, and rock from the side [r44-ground]
+
+- The ground mesh carries a second normal in `MeshData::aux` (UV 1): that of the
+  ground as drawn. The shading normal is finer than the 8 m mesh, so it could face
+  the sun on a triangle that turns its back on it, which then stood in its own shadow
+  as a dark block. `sun_leaves` (`weathering.rs`) takes the sun off by the second
+  normal before the shadow is asked for; bushes and rocks keep their shadows.
+- Steep ground takes the rock texture from the side (`g_cliff`), in sizes that double
+  with the distance, from 25 m to 2.2 km.
+- Low tropical hills keep soil and brush on steeper slopes (`LandColours::clings`).
+- Previews and overlays lie on `drawn_ground::surface`. A road's hologram stays at its
+  planned height and shows its fill down to a gully (`holo::fill_sides`).
 
 ## Paint gets old [r43-color]
 
@@ -2129,6 +2161,9 @@ the distance to a hard edge.
   water line, dune grass at the back; none of it by a shore cut for a wall or bank, few
   boulders on calm water; tiles of 96 m in the usual bands, follows the
   Nature detail setting.
+- **Beside a cut shore** (a quay, a bank) [r44-ground] the sand narrows to nothing
+  between 28 and 8 m from it (`CUT_TAPER`), and low sandy ground is never cut
+  (`CoastSpot::sandy`), so no square notches.
 
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
 not from its box, so geometry in world coordinates under an identity transform

@@ -181,8 +181,3 @@ required-features = ["probes"]
 [[example]]
 name = "bike_gallery_probe"
 required-features = ["probes"]
-
-
-[[example]]
-name = "ground_edit_probe"
-required-features = ["probes"]
