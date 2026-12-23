@@ -374,6 +374,8 @@ pub(super) struct FarCells {
     showing_far: HashSet<CellKey>,
     /// Live layers drawn with a far side of their own.
     live: HashSet<ChunkKey>,
+    /// [r45-cars] Counts the changes to `chunks`.
+    version: u64,
 }
 
 impl FarCells {
@@ -382,8 +384,20 @@ impl FarCells {
         range(far, switch_at(self.showing_far.contains(&k)))
     }
 
+    /// [r45-cars] The settled houses of the chunks that touch the box from
+    /// `lo` to `hi`, and a number that changes when any chunk's do.
+    pub(super) fn parts_between(&self, lo: SVec2, hi: SVec2) -> Vec<FarParts> {
+        let (a, b) = (chunk_of(lo), chunk_of(hi));
+        (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))).filter_map(|k| self.chunks.get(&k).cloned()).collect()
+    }
+
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
     /// A settled chunk drawn again: its far mesh (None or empty: nothing).
     pub(super) fn set(&mut self, chunk: ChunkKey, far: Option<FarParts>) {
+        self.version += 1;
         match far.filter(|f| !f.is_empty()) {
             Some(f) => {
                 self.chunks.insert(chunk, f);

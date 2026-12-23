@@ -154,6 +154,13 @@ pub(super) struct SwapState {
     foliage: ExtSwap<Foliage>,
 }
 
+impl SwapState {
+    /// The view the city is drawn in now.
+    pub(super) fn view(&self) -> View {
+        self.active
+    }
+}
+
 /// What an entity is, for heat (how hot) and the focus views (what lights up).
 type HeatTags = (Has<CarTag>, Has<CitizenTag>, Has<BotTag>, Has<TrainTag>, Has<ParkedTag>, Has<ShipTag>, Has<super::emergency::EmergencyTag>, Has<super::stunts::StuntTag>, Has<super::air::AirTag>, Has<super::haze::Puff>);
 type GhostTags = (Has<super::BuildingTag>, Has<super::air::AirTag>, Has<TrainTag>);

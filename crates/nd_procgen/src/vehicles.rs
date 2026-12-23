@@ -85,6 +85,8 @@ pub struct VehicleMesh {
     /// body turning about [`Joint::pivot`]. Empty on rigid vehicles.
     pub trailer_body: Vec<std::ops::Range<u32>>,
     pub trailer_lights: Vec<std::ops::Range<u32>>,
+    /// [r45-cars] The same of `glass`.
+    pub trailer_glass: Vec<std::ops::Range<u32>>,
 }
 
 /// [r31-vehicles] (PT31-4) A vehicle's running gear as the renderer steers
@@ -484,9 +486,10 @@ struct B<'a> {
     /// vertex ranges, and the joint's pivot.
     axles: Vec<f32>,
     trailer_axles: Vec<f32>,
-    in_trailer: Option<(u32, u32)>,
+    in_trailer: Option<(u32, u32, u32)>,
     trailer_body: Vec<std::ops::Range<u32>>,
     trailer_lights: Vec<std::ops::Range<u32>>,
+    trailer_glass: Vec<std::ops::Range<u32>>,
     pivot: Option<f32>,
 }
 
@@ -503,13 +506,14 @@ impl B<'_> {
     /// the trailer, turning about `pivot`.
     fn trailer_begin(&mut self, pivot: f32) {
         self.pivot = Some(pivot);
-        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32));
+        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32, self.glass.positions.len() as u32));
     }
 
     fn trailer_end(&mut self) {
-        if let Some((b0, l0)) = self.in_trailer.take() {
+        if let Some((b0, l0, g0)) = self.in_trailer.take() {
             self.trailer_body.push(b0..self.body.positions.len() as u32);
             self.trailer_lights.push(l0..self.lights.positions.len() as u32);
+            self.trailer_glass.push(g0..self.glass.positions.len() as u32);
         }
     }
 
@@ -639,7 +643,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -711,7 +715,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
-    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -2827,5 +2831,50 @@ mod tests {
         assert!(vehicle_mesh(&m).spinner.is_none(), "far: the drum is in the body");
         let car = VehicleModel { body: BodyType::Sedan, ..Default::default() };
         assert!(vehicle_mesh_near(&car, &pal, NearDetail::Near).unwrap().spinner.is_none());
+    }
+
+    /// [r45-cars] Whoever sits in a car, of any build, height and hair,
+    /// stays under its roof and inside its doors and glass; a driver's
+    /// hands are on the wheel.
+    #[test]
+    fn everyone_fits_in_the_seat_they_take() {
+        use crate::people::{PersonKey, SKIN_STEPS};
+        use crate::people_near::{seated_person_mesh, Carry, NearExtras, NearKey};
+        let pal = Palette::default();
+        for body in [BodyType::Hatchback, BodyType::Sedan, BodyType::Coupe, BodyType::Suv, BodyType::Pickup] {
+            for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
+                let m = VehicleModel { body, class, ..Default::default() };
+                let f = form::Form::of(&m);
+                let seats = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap().seats;
+                assert!(seats.len() >= 2 && seats[0].wheel.is_some(), "{m:?}");
+                for (i, seat) in seats.iter().enumerate() {
+                    for (build, stature, child) in [(0u8, 0.88, false), (1, 1.0, false), (2, 1.12, false), (2, 0.9, false), (0, 1.12, false), (1, 0.62, true)] {
+                        if child && i < 2 {
+                            continue;
+                        }
+                        for style in 0..7u8 {
+                            let base = PersonKey { style, outfit: style % 7, build, child, skin: 3 % SKIN_STEPS, hair: 2, fav: [1, 4], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
+                            let who = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
+                            let mesh = seated_person_mesh(&who, stature, seat);
+                            for p in &mesh.positions {
+                                let p = Vec3::from(*p);
+                                assert!(p.y <= seat.ceiling + 1e-3, "{body:?} {class:?} seat {i}: {p:?} through the roof");
+                                // (The solids are the outside: glass and door
+                                // skin with their linings are inside them.)
+                                let out = if p.y > f.belt.at(p.x) { f.green(p) } else { f.low(p) };
+                                assert!(out < -0.02, "{body:?} {class:?} seat {i} build {build} {stature} style {style}: {p:?} is {out} from the outside");
+                            }
+                            if let Some(w) = &seat.wheel {
+                                for s in [-1.0f32, 1.0] {
+                                    let rim = w.rim(s * 1.35);
+                                    let near = mesh.positions.iter().map(|p| Vec3::from(*p).distance(rim)).fold(f32::MAX, f32::min);
+                                    assert!(near < 0.05, "{body:?} {class:?} build {build} {stature}: a hand {near} m off the wheel");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

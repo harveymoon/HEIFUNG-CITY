@@ -101,6 +101,23 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
     };
     add(&body, 0);
     add(&v.lights, 1);
+    if let Ok(who) = std::env::var("WHO") {
+        use nd_procgen::people_near::*;
+        let k: u8 = who.parse().unwrap();
+        for (i, s) in v.seats.iter().enumerate() {
+            let i = i as u8;
+            let child = i == 3;
+            let base = nd_procgen::people::PersonKey { style: (k + i * 3) % 7, outfit: (k * 2 + i) % 7, build: (k + i) % 3, child, skin: (k * 5 + i * 3) % nd_procgen::people::SKIN_STEPS, hair: (k + i) % 6, fav: [(k * 3 + i) % 22, (k + i * 7) % 22], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
+            let mut m = seated_person_mesh(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } }, if child { 0.66 } else { [1.0, 0.9, 1.1][(k as usize + i as usize) % 3] }, s);
+            for u in &mut m.uvs {
+                *u = [8.0, 0.0];
+            }
+            for c in &mut m.colors {
+                c[3] = 0.8;
+            }
+            add(&m, 0);
+        }
+    }
     add(&v.glass, 2);
     let l = body_length(m.body);
     let k = l / 4.6;
