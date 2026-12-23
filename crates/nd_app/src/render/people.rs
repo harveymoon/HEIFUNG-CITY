@@ -14,6 +14,7 @@
 //! cached figure of the same silhouette.
 
 use super::*;
+use nd_sim::hash::{FastMap, FastSet};
 use nd_procgen::people::{emissive_palette, person_key, person_mesh, FigureCache, PersonKey, EMISSIVE_CELLS};
 
 /// Figures kept at most.
@@ -35,10 +36,36 @@ pub(super) struct Crowd {
     /// What the crowd was worked out for: the city's change count, its
     /// generation, the Underground view, plain figures.
     pub(super) key: Option<(u64, u64, bool, bool)>,
-    /// Everyone shown: id, entity, look, stature, where they stand.
-    pub(super) outdoors: Vec<(CitizenId, Entity, PersonKey, f32, SVec2)>,
+    /// Everyone shown.
+    pub(super) outdoors: Vec<Outdoors>,
+    /// [r44-tick] The looks among them, each once, and where each is in it.
+    pub(super) looks_out: Vec<PersonKey>,
+    pub(super) look_at: FastMap<PersonKey, u32>,
+    /// [r44-tick] `outdoors` nearest the eye first (distance squared,
+    /// index), where the eye stood when they were sorted, and the looks of
+    /// the nearest: those no newcomer pushes out of the cache.
+    pub(super) order: Vec<(f32, u32)>,
+    pub(super) sorted_from: Option<SVec2>,
+    protected: Vec<u32>,
+    /// [r44-tick] What `spots`, `away`, `down`, `homeless` and `cars` were
+    /// read for: the city (as `key`) and the shop doors drawn.
+    placed: Option<((u64, u64, bool, bool), u64)>,
+    /// Where those stand who are drawn elsewhere than the sim has them, and
+    /// which way they face (`citizens::lunch_spots` and the others).
+    pub(super) spots: FastMap<CitizenId, (SVec2, f32)>,
+    /// Those of them shown though the sim has them indoors: at an
+    /// observatory's viewers, on a site's crew, up in a cab.
+    pub(super) away: FastSet<CitizenId>,
+    /// The operators up in cabs (the cab's floor, their heading).
+    pub(super) cabs: HashMap<CitizenId, (Vec3, f32)>,
+    pub(super) down: HashSet<CitizenId>,
+    /// [r11-adopt-frames] The households sleeping rough, gathered once (each
+    /// idle figure's pose looked through the whole list).
+    pub(super) homeless: HashSet<nd_sim::HouseholdId>,
+    /// [r29-cycling] The cars on the road, for the riders beside them.
+    pub(super) cars: crate::rider_pose::CarCells,
     /// [r11-adopt-frames] Looks drawn from seeds, by citizen ([`kept_look`]).
-    pub(super) looks: HashMap<CitizenId, KeptLook>,
+    pub(super) looks: FastMap<CitizenId, KeptLook>,
     /// Everyone's entity and looks pass flags: shown (1), in the spotlight (2).
     pub(super) flags: Vec<(CitizenId, Entity, u8)>,
     /// What the materials were last chosen for (generation, Underground
@@ -50,8 +77,82 @@ pub(super) struct Crowd {
     /// again), and whether some figure was not reachable yet (spawned that
     /// frame).
     pub(super) looks_seen: Option<u64>,
-    pub(super) applied: HashMap<CitizenId, u8>,
+    pub(super) applied: FastMap<CitizenId, u8>,
     pub(super) looks_missed: bool,
+}
+
+/// [r44-tick] Someone shown: their figure, its look (in `Crowd::looks_out`),
+/// their stature and where they stand.
+#[derive(Clone, Copy)]
+pub(super) struct Outdoors {
+    pub(super) id: CitizenId,
+    pub(super) e: Entity,
+    pub(super) look: u32,
+    pub(super) stature: f32,
+    pub(super) at: SVec2,
+}
+
+impl Crowd {
+    /// [r44-tick] Where those are drawn that the sim has elsewhere, who is
+    /// down, who sleeps rough and the cars on the road, read again when the
+    /// city changed (`key`), a shop door was drawn or a cab moved. True:
+    /// someone may stand elsewhere than before.
+    pub(super) fn place(&mut self, w: &nd_sim::World, key: (u64, u64, bool, bool)) -> bool {
+        let now = (key, citizens::doors_drawn());
+        let cabs = crate::machine_select::cab_seats();
+        if self.placed == Some(now) && self.cabs == cabs {
+            return false;
+        }
+        if self.placed.is_none_or(|(k, _)| k != key) {
+            self.down = w.down_on_street();
+            self.homeless = w.homeless_households();
+            self.cars = crate::rider_pose::road_cars(w);
+        }
+        self.placed = Some(now);
+        self.spots.clear();
+        self.away.clear();
+        // [r19-feat2] Where each of them stands: at their shop's own door.
+        self.spots.extend(citizens::lunch_spots(w));
+        // [r25-viewdeck] Observatory visitors out at its coin-op viewers.
+        let viewing = citizens::viewer_spots(w);
+        self.away.extend(viewing.keys());
+        self.spots.extend(viewing);
+        // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
+        // (under the shelter in the rain).
+        self.spots.extend(citizens::ferry_queue_spots(w));
+        self.spots.extend(citizens::bus_stop_spots(w));
+        // [r34-builders] Site and clean-up crews at work, on the job where
+        // they work (`machine_select::crew_spots`), and the operators up in
+        // the cabs of the cranes and excavators (at the cab floor's height).
+        let crew = crate::machine_select::crew_spots(w);
+        self.away.extend(crew.keys());
+        self.spots.extend(crew);
+        self.away.extend(cabs.keys());
+        self.spots.extend(cabs.iter().map(|(k, (p, h))| (*k, (SVec2::new(p.x, p.z), *h))));
+        self.cabs = cabs;
+        true
+    }
+
+    /// [r44-tick] Sort those outdoors by their distance from `eye`: the
+    /// nearest claim figures before the distant.
+    pub(super) fn sort_from(&mut self, eye: SVec2) {
+        self.sorted_from = Some(eye);
+        let spots = &self.spots;
+        self.order.clear();
+        self.order.extend(self.outdoors.iter().enumerate().map(|(k, o)| (spots.get(&o.id).map_or(o.at, |x| x.0).distance_squared(eye), k as u32)));
+        self.order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        self.protected.clear();
+        let mut taken = vec![false; self.looks_out.len()];
+        for &(_, k) in &self.order {
+            if self.protected.len() >= MESH_CAP {
+                break;
+            }
+            let look = self.outdoors[k as usize].look;
+            if !std::mem::replace(&mut taken[look as usize], true) {
+                self.protected.push(look);
+            }
+        }
+    }
 }
 
 impl Default for PeopleRender {
@@ -109,6 +210,14 @@ impl PeopleRender {
             // A touch by day (the trim catches the eye), more at night.
             let k = 0.15 + 2.2 * key as f32 / 32.0;
             m.emissive = LinearRgba::rgb(k, k, k);
+        }
+    }
+
+    /// The looks nearest the camera are on screen this frame: none of them
+    /// makes room for another.
+    pub(super) fn touch_protected(&mut self) {
+        for &k in &self.crowd.protected {
+            self.cache.touch(&self.crowd.looks_out[k as usize]);
         }
     }
 

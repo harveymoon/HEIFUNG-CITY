@@ -464,7 +464,7 @@ struct RenderState {
     chunk_jobs: HashMap<ChunkKey, chunk_jobs::Job>,
     /// [r10-chunk-hitch] The rules and palette the jobs draw with.
     draw_kit: Option<std::sync::Arc<chunk_jobs::DrawKit>>,
-    citizens: HashMap<CitizenId, Entity>,
+    citizens: nd_sim::hash::FastMap<CitizenId, Entity>,
     cars: HashMap<CarId, [Entity; 2]>,
     overlay_version: u64,
     overlay_shown: bool,
