@@ -499,6 +499,7 @@ pub fn trash_pile(p: Vec2, along: Vec2, out: Vec2, level: f32, dumpster: bool, s
         let col = pick(&mut rng, &[[0.8, 0.78, 0.7], [0.6, 0.45, 0.3], [0.7, 0.15, 0.12], [0.2, 0.5, 0.7]]);
         g.part(Matte).boxed(f.v3(u, v, s * 0.3), Vec3::new(s, s * 0.6, s * 0.8), rng.random_range(0.0..TAU), rgba(col));
     }
+    crate::old_paint::fade(&mut g, crate::old_paint::OLD, seed);
     g
 }
 

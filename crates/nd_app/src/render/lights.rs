@@ -70,7 +70,8 @@ fn ad_hidden(x: f32) -> bool {
 // room's lamp is lost in the sky the pane reflects, so its color goes to a
 // gray glint of glass (a pink or teal panel at noon was the loudest thing on
 // a street). A sign: deeper in its own color, the weak channels pulled down,
-// so the bright grade leaves a magenta sign magenta, not pale pink.
+// so the bright grade leaves a magenta sign magenta, not pale pink; a little
+// of that at night too, where the paint around it has grown quieter.
 fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
     let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     if window {
@@ -78,7 +79,7 @@ fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
     }
     let top = max(c.r, max(c.g, c.b));
     let deep = top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(1.7));
-    return mix(c, deep, day);
+    return mix(c, deep, max(day, 0.45));
 }
 
 // uv.x: the building's slot, or -1 for glow that is always on, -2 for a
