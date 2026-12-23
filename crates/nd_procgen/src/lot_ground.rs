@@ -73,9 +73,22 @@ impl<'a> TerrainProbe<'a> {
     }
 
     pub fn with_cell(world: &'a World, cell: f32) -> Self {
+        Self::on_streets(world, cell, world.roads.alive_segments())
+    }
+
+    /// [r44-ground] For the ground within `r` of `p` only (a building's own
+    /// few questions): of the streets, those that may hold it down there.
+    pub(crate) fn near(world: &'a World, p: Vec2, r: f32) -> Self {
+        /// Farther than any street holds the ground (`street_hold_reach`).
+        const HOLDS: f32 = 64.0;
+        let r = Vec2::splat(r + HOLDS);
+        Self::on_streets(world, LAND_CELL, world.roads.segments_in_box(p - r, p + r).map(|sid| (sid, world.roads.segment(sid))))
+    }
+
+    fn on_streets(world: &'a World, cell: f32, streets: impl Iterator<Item = (nd_sim::SegmentId, &'a nd_sim::Segment)>) -> Self {
         let mut reach = vec![f32::NAN; world.roads.segments.len()];
         let mut max_reach = 0.0f32;
-        for (sid, s) in world.roads.alive_segments() {
+        for (sid, s) in streets {
             if let Some(r) = crate::terrain::street_hold_reach(world, sid, s, cell) {
                 reach[sid.0 as usize] = r;
                 max_reach = max_reach.max(r);
