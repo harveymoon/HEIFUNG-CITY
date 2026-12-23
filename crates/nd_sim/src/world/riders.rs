@@ -479,6 +479,13 @@ impl World {
             if c.mid.x < lo.x || c.mid.y < lo.y || c.mid.x > hi.x || c.mid.y > hi.y {
                 continue;
             }
+            // [r44-tick] And the same for each leg: only one whose own box
+            // comes that near the crossing can pass within 3 m of it.
+            let near = |i: usize| {
+                let (p, q) = (path[i - 1], path[i]);
+                c.mid.x > p.x.min(q.x) - 3.5 && c.mid.x < p.x.max(q.x) + 3.5 && c.mid.y > p.y.min(q.y) - 3.5 && c.mid.y < p.y.max(q.y) + 3.5
+            };
+            let Some(first_near) = (1..path.len()).find(|&i| near(i)) else { continue };
             if path.iter().any(|p| f.top.contains(p)) {
                 continue;
             }
@@ -492,7 +499,7 @@ impl World {
             let sdir = (s1 - s0).normalize_or_zero();
             let (a, b) = (self.walk.nodes[c.a as usize].pos, self.walk.nodes[c.b as usize].pos);
             let half = a.distance(b) * 0.5 + 1.0;
-            for i in 1..path.len() {
+            for i in (first_near..path.len()).filter(|&i| near(i)) {
                 let (p, q) = (path[i - 1], path[i]);
                 let len = p.distance(q);
                 if len < 0.3 {
