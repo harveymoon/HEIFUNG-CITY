@@ -51,7 +51,7 @@ fn draw_marks(mut gizmos: Gizmos, sim: Res<Sim>, tools: Res<ToolState>, time: Re
     let gold = favourite_gold(pulse);
     let blend = |a: SVec2, b: SVec2| if a.distance(b) < 30.0 { a.lerp(b, f) } else { b };
     // On the level walkers and robots are drawn on (under a viaduct, not on it).
-    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + w.surface_height_near(p, w.ground_height(p)), p.y);
+    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::lie(w, p), p.y);
 
     // Favourites: a gold ring and a diamond over the head on foot; the car
     // they drive or ride in outlined in gold; their parked car too.

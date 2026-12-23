@@ -331,7 +331,7 @@ pub(super) fn sync_far(
     let mut seam = None;
     if built.is_none() {
         if !same || state.want.is_none() {
-            seam = seam_of(w, &assets.palette, land_render.tiles.as_ref());
+            seam = seam_of(w, &assets.palette, land_render.tiles.as_deref());
             state.want = seam.as_ref().map(|s| far_key(w, seam_hash(s)));
             if seam.is_none() {
                 // Not drawn yet: next frame.
@@ -355,7 +355,7 @@ pub(super) fn sync_far(
         // calls the city back from a job.)
         None if state.job.is_some() || (!forced && sim.edit_streak >= crate::sim::EDIT_STREAK) => return,
         None => {
-            let Some(seam) = seam.or_else(|| seam_of(w, &assets.palette, land_render.tiles.as_ref())) else { return };
+            let Some(seam) = seam.or_else(|| seam_of(w, &assets.palette, land_render.tiles.as_deref())) else { return };
             if !forced && super::cell_jobs::off_thread(&sim) {
                 let palette = assets.palette.clone();
                 state.job = Some(super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_far(w, &palette, seam, halt)));

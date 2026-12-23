@@ -70,7 +70,7 @@ fn lift(w: &World, m: &mut MeshData) {
         return;
     }
     for p in &mut m.positions {
-        p[1] += w.surface_height(SVec2::new(p[0], p[2]));
+        p[1] += nd_procgen::drawn_ground::surface(w, SVec2::new(p[0], p[2]));
     }
 }
 

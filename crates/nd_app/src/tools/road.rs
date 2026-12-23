@@ -375,7 +375,12 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
     let (cyan, white) = (super::CYAN, super::WHITE);
     // The road itself is a hologram (render/holo.rs); here only the
     // control points, each at its level with a stalk to the ground.
-    let at = |p: SVec2, level: f32| Vec3::new(p.x, sim.world.ground_height(p).max(if sim.world.landscape.is_flat() { 0.0 } else { nd_sim::landscape::WATER_LEVEL }) + level + 0.8, p.y);
+    let water = if sim.world.landscape.is_flat() { 0.0 } else { nd_sim::landscape::WATER_LEVEL };
+    let over = |p: SVec2, ground: f32, up: f32| Vec3::new(p.x, ground.max(water) + up + 0.8, p.y);
+    // On the ground as drawn: open country lies up to 5 m under the ground
+    // the city builds on, from which a raised point's level counts.
+    let foot = |p: SVec2| over(p, nd_procgen::drawn_ground::height(&sim.world, p), 0.0);
+    let at = |p: SVec2, level: f32| if level == 0.0 { foot(p) } else { over(p, sim.world.ground_height(p), level) };
     // [r4-ramp] The points as the preview lays them: the pointer's is the
     // end, the last one clicked a point between.
     let cursor_at = tools.cursor_pin.or(cursor.ground);
@@ -416,7 +421,7 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
         let ring = if gate_snap.is_some() { green } else if snapped { white } else { cyan };
         gizmos.circle(flat_at(top), if snapped { 4.5 } else { 3.0 }, ring);
         if level != 0.0 {
-            gizmos.line(at(c, 0.0), top, cyan);
+            gizmos.line(foot(c), top, cyan);
         }
         ctrl.push(c);
     }
@@ -424,7 +429,7 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
         let l = levels.get(i).copied().unwrap_or(0.0);
         gizmos.circle(flat_at(at(p, l)), 2.0, cyan);
         if l != 0.0 {
-            gizmos.line(at(p, 0.0), at(p, l), cyan);
+            gizmos.line(foot(p), at(p, l), cyan);
         }
     }
     if tools.curved && ctrl.len() >= 3 {

@@ -118,3 +118,45 @@ fn every_story_without_a_kit_keeps_the_plain_street() {
         }
     }
 }
+
+/// [r44-ground] The streets in squares hold what one drawing of them all
+/// does, and a street added leaves the squares away from it as they were, to
+/// the bit (the renderer keeps those).
+#[test]
+fn the_streets_in_squares_are_all_of_them_and_an_edit_stays_local() {
+    let (mut roads, mut net) = city();
+    let (lv, pal, d) = (LandValue::new(400.0, 50.0), Palette::default(), districts(Some(Story::NeoTokyoHeights)));
+    let marked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let squares = |roads: &RoadNetwork, net: &LaneNetwork| {
+        let mut one = input(roads, net, &lv, &pal);
+        one.keep_clear = &[];
+        street_cells(&one, Some(&d), 200.0, Some(&|_, _| false), &|| false, |c| c).unwrap().into_iter().map(|c| { marked.borrow_mut().insert((c.key, c.mark, c.done.as_ref().map(|c| c.geo.fingerprint()))); c.done.unwrap() }).collect::<Vec<_>>()
+    };
+    let cells = squares(&roads, &net);
+    assert!(cells.len() > 6, "{} squares", cells.len());
+    let (whole, dress) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&d));
+    for s in Surface::ALL {
+        assert_eq!(cells.iter().map(|c| c.geo.get(s).indices.len()).sum::<usize>(), whole.get(s).indices.len(), "{s:?}");
+    }
+    assert_eq!(cells.iter().map(|c| c.geo.triangle_count()).sum::<usize>(), whole.triangle_count());
+    assert_eq!(cells.iter().map(|c| c.dress.steam.len()).sum::<usize>(), dress.steam.len());
+    let tris = |c: &[Geometry]| c.iter().map(|g| g.triangle_count()).sum::<usize>();
+    assert_eq!(cells.iter().map(|c| tris(&c.dress.cells)).sum::<usize>(), tris(&dress.cells));
+    // The same city again: the same squares. A street off its east edge:
+    // only squares near it change.
+    let marks = |cells: &[StreetCell]| cells.iter().map(|c| (c.key, c.geo.fingerprint())).collect::<std::collections::BTreeMap<_, _>>();
+    let before = marks(&cells);
+    assert_eq!(before, marks(&squares(&roads, &net)));
+    roads.add_polyline(&[Vec2::new(300.0, 120.0), Vec2::new(420.0, 120.0)], 1, 1);
+    net.rebuild(&roads);
+    let after = marks(&squares(&roads, &net));
+    let moved: Vec<_> = after.iter().filter(|(k, h)| before.get(k) != Some(h)).map(|(k, _)| *k).collect();
+    assert!(!moved.is_empty() && moved.iter().all(|k| k.0 >= 0), "drawn again: {moved:?}");
+    assert!(moved.len() * 2 < after.len(), "drawn again: {moved:?} of {}", after.len());
+    // A square's mark tells: the same mark, the same drawing; and most keep
+    // theirs over the edit.
+    let marked = marked.into_inner();
+    let kinds: std::collections::BTreeSet<_> = marked.iter().map(|m| (m.0, m.1)).collect();
+    assert_eq!(kinds.len(), marked.len(), "one mark, two drawings");
+    assert!(kinds.len() * 2 < after.len() * 3, "{} marks of {} squares", kinds.len(), after.len());
+}

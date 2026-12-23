@@ -86,7 +86,7 @@ pub fn person_box(gizmos: &mut Gizmos, base: Vec3, col: Color) {
 pub fn lot_outline(gizmos: &mut Gizmos, w: &World, b: BuildingId, y: f32, col: Color) {
     // [land] the whole footprint of a building over merged plots
     let Some(lot) = w.footprint(b) else { return };
-    let ground = |p: SVec2| if w.relief { w.ground_height(p) } else { 0.0 };
+    let ground = |p: SVec2| if w.relief { nd_procgen::drawn_ground::height(w, p) } else { 0.0 };
     outline(gizmos, &lot.polygon, |p| Vec3::new(p.x, y + ground(p), p.y), col);
 }
 
@@ -94,7 +94,7 @@ pub fn lot_outline(gizmos: &mut Gizmos, w: &World, b: BuildingId, y: f32, col: C
 /// trip began and an "x" where it ends, standing a little above the road
 /// so they read from any height.
 pub fn route_ends(gizmos: &mut Gizmos, w: &World, origin: Option<SVec2>, end: Option<SVec2>) {
-    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + w.surface_height(p), p.y);
+    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::surface(w, p), p.y);
     if let Some(o) = origin {
         let col = Color::linear_rgb(0.6, 3.0, 1.2);
         for y in [1.2, 1.5] {
@@ -135,7 +135,7 @@ pub fn outline_band(m: &mut MeshData, w: &World, poly: &[SVec2], width: f32, lif
         }
         let side = SVec2::new(-d.y, d.x) * width * 0.5;
         let (a2, b2) = (a - d * width * 0.5, b + d * width * 0.5);
-        let (ya, yb) = (w.ground_height(a) + lift, w.ground_height(b) + lift);
+        let (ya, yb) = (nd_procgen::drawn_ground::height(w, a) + lift, nd_procgen::drawn_ground::height(w, b) + lift);
         let base = m.positions.len() as u32;
         push_vertex(m, Vec3::new(a2.x + side.x, ya, a2.y + side.y), Vec3::Y, color);
         push_vertex(m, Vec3::new(b2.x + side.x, yb, b2.y + side.y), Vec3::Y, color);
@@ -156,7 +156,7 @@ pub fn light_wall(m: &mut MeshData, w: &World, poly: &[SVec2], height: f32, c: [
             continue;
         }
         let nrm = Vec3::new(-d.y, 0.0, d.x);
-        let (ya, yb) = (w.ground_height(a) + 0.3, w.ground_height(b) + 0.3);
+        let (ya, yb) = (nd_procgen::drawn_ground::height(w, a) + 0.3, nd_procgen::drawn_ground::height(w, b) + 0.3);
         let base = m.positions.len() as u32;
         for (t, alpha) in ROWS {
             let col = [c[0], c[1], c[2], alpha * strength];
@@ -175,7 +175,7 @@ pub fn fill(m: &mut MeshData, w: &World, poly: &[SVec2], lift: f32, color: [f32;
     if poly.len() < 3 {
         return;
     }
-    let y = poly.iter().map(|&p| w.ground_height(p)).fold(f32::MIN, f32::max) + lift;
+    let y = poly.iter().map(|&p| nd_procgen::drawn_ground::height(w, p)).fold(f32::MIN, f32::max) + lift;
     m.ground_polygon(poly, y, color);
 }
 

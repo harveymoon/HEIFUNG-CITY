@@ -61,15 +61,16 @@ fn tones(c: Climate) -> ([f32; 3], [f32; 3], f32, [f32; 3]) {
 
 /// The shore's pieces, tile by tile. `clear`: is the ground at a point free;
 /// `cut`: is it cut out of the ground mesh (`LandscapeTiles::is_cut`).
-pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &dyn Fn(Vec2) -> bool, cut: &dyn Fn(Vec2) -> bool, draw_y: &dyn Fn(Vec2) -> f32) -> BTreeMap<(i32, i32), (Geometry, Counts)> {
-    let mut out: BTreeMap<(i32, i32), (Geometry, Counts)> = BTreeMap::new();
+pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &(dyn Fn(Vec2) -> bool + Sync), cut: &(dyn Fn(Vec2) -> bool + Sync), draw_y: &(dyn Fn(Vec2) -> f32 + Sync)) -> BTreeMap<(i32, i32), (Geometry, Counts)> {
     let (_, half) = coast.size();
     let reach = half - 420.0;
     let n = (reach * 2.0 / STEP) as i32;
     let boulder = [stone_mesh(9, 6, 1), stone_mesh(8, 5, 2), stone_mesh(9, 6, 3), stone_mesh(5, 3, 4)];
     // Coarse squares with no shore in them are passed over.
     const SQUARE: i32 = 8;
-    for sj in 0..=n / SQUARE {
+    let rows: Vec<i32> = (0..=n / SQUARE).collect();
+    let rows = crate::par::par_map(&rows, 2, |&sj| {
+        let mut out: BTreeMap<(i32, i32), (Geometry, Counts)> = BTreeMap::new();
         for si in 0..=n / SQUARE {
             let mid = Vec2::new(-reach + ((si * SQUARE) as f32 + 4.0) * STEP, -reach + ((sj * SQUARE) as f32 + 4.0) * STEP);
             if coast.at(mid).is_none_or(|s| s.d.abs() > 60.0) {
@@ -89,6 +90,14 @@ pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &dyn Fn(Ve
                 }
             }
         }
+        out
+    });
+    // A tile's pieces in the order of its rows.
+    let mut out: BTreeMap<(i32, i32), (Geometry, Counts)> = BTreeMap::new();
+    for (key, (g, n)) in rows.into_iter().flatten() {
+        let slot = out.entry(key).or_default();
+        slot.0.append(&g);
+        slot.1 = Counts { boulders: slot.1.boulders + n.boulders, driftwood: slot.1.driftwood + n.driftwood, grass: slot.1.grass + n.grass };
     }
     out.retain(|_, (_, c)| *c != Counts::default());
     out
@@ -96,7 +105,7 @@ pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &dyn Fn(Ve
 
 /// Is the ground cut out within a few meters of `p`: a wall or a bank in the
 /// strip of water along the shore, a lot's floor behind it.
-fn by_a_wall(p: Vec2, cut: &dyn Fn(Vec2) -> bool) -> bool {
+fn by_a_wall(p: Vec2, cut: &(dyn Fn(Vec2) -> bool + Sync)) -> bool {
     cut(p) || [3.5, 7.0].iter().any(|r| (0..8).any(|k| cut(p + Vec2::from_angle(k as f32 / 8.0 * TAU) * *r)))
 }
 
@@ -353,12 +362,12 @@ mod tests {
         let coast = Coast::of(&w);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(&w));
         let pieces = crate::water_edge::cut_pieces(&w, &crate::lot_ground::TerrainProbe::new(&w));
-        let near = |cut: &dyn Fn(Vec2) -> bool| {
-            let props = shore_props(&coast, w.landscape.params.climate, 2, &|_| true, cut, &|p| w.ground_height(p).max(coast.floor(p).unwrap_or(f32::MIN)));
+        let near = |coast: &Coast, cut: &(dyn Fn(Vec2) -> bool + Sync)| {
+            let props = shore_props(coast, w.landscape.params.climate, 2, &|_| true, cut, &|p| w.ground_height(p).max(coast.floor(p).unwrap_or(f32::MIN)));
             let at: Vec<Vec2> = props.values().flat_map(|(g, _)| Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l)).flat_map(|(_, m)| m.positions.iter().step_by(3)).map(|p| Vec2::new(p[0], p[2]))).collect();
             at.iter().filter(|p| pieces.iter().any(|e| nd_sim::geom::project_on_segment(**p, e.a, e.b).1.distance(**p) < 4.0)).count()
         };
-        let (was, now) = (near(&|_| false), near(&|p| holes.contains(p)));
+        let (was, now) = (near(&Coast::uncut(&w), &|_| false), near(&coast, &|p| holes.contains(p)));
         assert!(was > 50 && now == 0, "{now} of {was} left by the walls");
     }
 }

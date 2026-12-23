@@ -57,7 +57,7 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
     let red = Color::linear_rgb(3.0, 0.2, 0.4);
     let white = Color::linear_rgb(3.0, 3.0, 3.0);
     let other_stop = Color::linear_rgb(0.28, 0.28, 0.32);
-    let lift = |p: SVec2| Vec3::new(p.x, 0.8 + sim.world.surface_height(p), p.y);
+    let lift = |p: SVec2| Vec3::new(p.x, 0.8 + nd_procgen::drawn_ground::surface(&sim.world, p), p.y);
     let metro_mode = tools.tool == Tool::Transit && tools.transit_mode == TransitMode::Metro;
     // [lines] In metro mode no bus lines at all (and no metro in bus mode).
     if metro_mode {
@@ -67,7 +67,7 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
     let editing = tools.line_edit.filter(|e| sim.world.transit.routes.contains_key(e.route));
     let all_lines = bus_mode || tools.show_routes || editing.is_some();
     let pulse = 0.5 + 0.5 * (t * 4.0).sin();
-    let road_lift = |p: SVec2| Vec3::new(p.x, 1.2 + sim.world.surface_height(p), p.y);
+    let road_lift = |p: SVec2| Vec3::new(p.x, 1.2 + nd_procgen::drawn_ground::surface(&sim.world, p), p.y);
     if all_lines || tools.route_sel.is_some() {
         let palette = [[0.2, 1.4, 2.2], [2.4, 0.5, 0.3], [0.5, 2.2, 0.5], [2.2, 1.8, 0.3], [1.8, 0.4, 2.0], [0.3, 1.0, 2.4], [2.2, 1.0, 0.6], [1.2, 1.2, 1.2]];
         for (id, route) in &sim.world.transit.routes {
@@ -163,7 +163,7 @@ fn edit_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &S
     let Some(route) = w.transit.routes.get(e.route) else { return };
     let white = Color::linear_rgb(3.0, 3.0, 3.0);
     let green = Color::linear_rgb(0.6, 3.0, 1.0);
-    let lift = |p: SVec2| Vec3::new(p.x, 1.9 + w.surface_height(p), p.y);
+    let lift = |p: SVec2| Vec3::new(p.x, 1.9 + nd_procgen::drawn_ground::surface(w, p), p.y);
     let n = route.stops.len();
     if let Some(s) = e.slot.filter(|_| n >= 2) {
         let leg = (s + n - 1) % n;

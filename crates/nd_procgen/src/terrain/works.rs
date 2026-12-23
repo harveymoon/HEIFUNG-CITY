@@ -49,7 +49,7 @@ fn deck(g: &mut Geometry, a3: glam::Vec3, b3: glam::Vec3, hw: f32, side: Vec2, d
 /// embankment back, stepped down to the ground beyond them. The walls run
 /// from just outside the lower way's pavement to past the cut's edge, so the
 /// drawn terrain's slope into the cut is inside them.
-fn underpasses(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3], ground: [f32; 3]) {
+fn underpasses(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3], ground: [f32; 3]) {
     use glam::Vec3;
     let all = &world.ground.underpasses;
     for u in all.iter() {
@@ -80,7 +80,7 @@ fn underpasses(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32;
             deck(g, p0, p1, hw, side, &spec, concrete, steel);
         }
     }
-    underpass_walls(world, g, concrete, ground, &|_| true);
+    underpass_walls(world, probe, g, concrete, ground, &|_| true);
 }
 
 /// [r27-junctionlook] The abutment and wing walls of every underpass along
@@ -92,11 +92,10 @@ fn underpasses(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32;
 /// and a half-metre coping are concrete, and the fill behind it is a grass
 /// bank (`ground`, the land's colour) from the coping down to the ground at
 /// the cut's edge.
-pub(super) fn underpass_walls(world: &World, g: &mut Geometry, concrete: [f32; 3], ground: [f32; 3], within: &dyn Fn(Vec2) -> bool) -> f32 {
+pub(super) fn underpass_walls(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3], ground: [f32; 3], within: &dyn Fn(Vec2) -> bool) -> f32 {
     use glam::Vec3;
     let all = &world.ground.underpasses;
     let mut apron = 0.0f32;
-    let probe = (!all.is_empty()).then(|| crate::lot_ground::TerrainProbe::new(world));
     let grass = rgba(ground);
     for (i, u) in all.iter().enumerate() {
         // Both carriageways of the highway cut the same street: its walls
@@ -183,7 +182,6 @@ pub(super) fn underpass_walls(world: &World, g: &mut Geometry, concrete: [f32; 3
                 // A coping, then a grass bank down to the drawn ground at
                 // the cut's edge (never over the coping), closed at the back.
                 let c = opening + 0.5;
-                let probe = probe.as_ref().expect("made for underpasses");
                 let ground_at = |al: f32| probe.height(u.at + u.under_dir * al + across * sgn * back);
                 let (g0, g1) = (ground_at(a0).min(t0), ground_at(a1).min(t1));
                 m.quad_facing([at(a0, opening, t0), at(a1, opening, t1), at(a1, c, t1), at(a0, c, t0)], Vec3::Y, coping);
@@ -612,7 +610,7 @@ pub fn pillar_column(g: &mut Geometry, at: Vec2, dir: Vec2, top: f32, foot: f32,
 /// the verge meets the land without one.
 pub const BENCH_WALL_MIN: f32 = 0.5;
 
-pub fn tunnel_works(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3]) {
+pub fn tunnel_works(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3]) {
     use glam::Vec3;
     let roads = &world.roads;
     let z_of = |n: nd_sim::NodeId| world.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
@@ -667,7 +665,7 @@ pub fn tunnel_works(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: 
             continue;
         }
     }
-    earthwork_walls(world, g, concrete);
+    earthwork_walls(world, probe, g, concrete);
 }
 
 /// [r15-hillside] Does `p` lie within another held way's walls (between
@@ -694,14 +692,13 @@ pub(super) fn in_other_band(world: &World, holds: &[Option<nd_sim::landscape::Ho
 /// [r4-hillside] The verge of a way in a bench on a hillside, from the edge
 /// of its paving (a street's pavement) to its walls' faces, at the way's
 /// height: the ground mesh is cut out there (`holes::bench_holes`).
-pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
+pub fn bench_verges(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3]) {
     use glam::Vec3;
     use nd_sim::landscape::Hold;
     let roads = &world.roads;
     let col = rgba(mul(concrete, 0.7));
     // [r19-hillground] The skirts closing the hole's edge: the walls' face.
     let skirt = rgba(mul(concrete, 0.75));
-    let mut probe: Option<crate::lot_ground::TerrainProbe> = None;
     let mut benches: Option<crate::holes::HoleSet> = None;
     let mut pits: Option<Vec<nd_sim::LotId>> = None;
     let mut cut: std::collections::HashMap<nd_sim::LotId, bool> = std::collections::HashMap::new();
@@ -803,7 +800,6 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
         // parapet stops at the verge), and the verge showed as a pale
         // sheet hanging over the slope with the sky or the hill's inside
         // seen through the gap under it.
-        let probe = probe.get_or_insert_with(|| crate::lot_ground::TerrainProbe::new(world));
         let benches = benches.get_or_insert_with(|| crate::holes::HoleSet::new(crate::holes::bench_holes(world)));
         let pits = pits.get_or_insert_with(|| crate::holes::holed_lots(world));
         let mut edges: Vec<(Vec2, Vec2, f32, f32, Vec2)> = Vec::new();
@@ -1157,31 +1153,61 @@ pub fn viaduct_span(g: &mut Geometry, a: Vec2, b: Vec2, za: f32, zb: f32, hw: f3
 /// Everything built in or over the water but its bridges
 /// (`crate::bridges::bridges`), and the hot ground: dock piers with piles, bollards and the crane
 /// boom, weirs where hydro plants take their water, tidal turbine
-/// caissons, and steaming vents at the hot spots.
+/// caissons, and steaming vents at the hot spots; in one geometry.
 pub fn waterworks(world: &World, palette: &Palette) -> Geometry {
     let mut g = Geometry::default();
-    let land = &world.landscape;
+    for part in waterworks_parts(world, palette, &crate::lot_ground::TerrainProbe::new(world), f32::INFINITY) {
+        g.append(&part);
+    }
+    g
+}
+
+/// [r44-ground] The side of the squares the works along the shore and the
+/// cut lots' floors are drawn in, meters.
+const WORKS_CELL: f32 = 512.0;
+
+/// [r44-ground] All that is built in, over or against the ground, in pieces
+/// (the works, every bridge, the retaining walls, the cut lots' floors and
+/// sides), each made on whichever thread is free: a piece an edit did not
+/// touch comes out as it was, to the bit, and the renderer keeps it. `probe`
+/// is at `world`'s ground. None: `halt`ed.
+pub fn ground_works(world: &World, palette: &Palette, probe: &crate::lot_ground::TerrainProbe, halt: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Geometry>> {
+    let both = |(walls, earth): (MeshData, MeshData)| {
+        let mut g = Geometry::default();
+        *g.part(Surface::Concrete) = walls;
+        *g.part(Surface::Dirt) = earth;
+        g
+    };
+    let jobs: [&(dyn Fn() -> Vec<Geometry> + Sync); 4] = [
+        &|| waterworks_parts(world, palette, probe, WORKS_CELL),
+        &|| crate::bridges::bridges(world, palette),
+        &|| if world.relief { vec![both(super::retaining_walls_with(world, palette, probe))] } else { Vec::new() },
+        &|| crate::lot_ground::lot_ground_cells(palette, probe, WORKS_CELL).into_iter().map(|(earth, walls)| both((walls, earth))).collect(),
+    ];
+    let made = crate::par::par_map(&jobs, 2, |job| if halt() { Vec::new() } else { job() });
+    (!halt()).then(|| made.into_iter().flatten().filter(|g| g.triangle_count() > 0).collect())
+}
+
+fn waterworks_parts(world: &World, palette: &Palette, probe: &crate::lot_ground::TerrainProbe, side: f32) -> Vec<Geometry> {
     let concrete = mul(palette.concrete(0), 0.85);
     let steel = mul(palette.steel, 0.8);
-    if land.is_flat() {
-        // The flat map has no water: only what the player built up.
-        if world.relief {
-            viaducts(world, &mut g, concrete, steel);
-            underpasses(world, &mut g, concrete, steel, super::open_ground_colour(palette));
-            tunnel_works(world, &mut g, concrete, steel);
-        }
-        return g;
+    let open = super::open_ground_colour(palette);
+    let flat = world.landscape.is_flat();
+    type Part<'a> = &'a (dyn Fn(&mut Geometry) + Sync);
+    // The flat map has no water: only what the player built up.
+    let built: [Part; 3] = [&|g| viaducts(world, g, concrete, steel), &|g| tunnel_works(world, probe, g, concrete, steel), &|g| underpasses(world, probe, g, concrete, steel, open)];
+    let land: [Part; 4] = [&|g| bench_verges(world, probe, g, concrete), &|g| port_docks(world, palette, g, concrete), &|g| water_plants(world, palette, g, concrete, steel), &|g| hot_vents(world, palette, g)];
+    let parts: Vec<Part> = built.into_iter().filter(|_| !flat || world.relief).chain(land.into_iter().filter(|_| !flat)).collect();
+    let mut out = crate::par::par_map(&parts, 2, |part| {
+        let mut g = Geometry::default();
+        part(&mut g);
+        g
+    });
+    if !flat {
+        // [r15-water] Quay walls and banks where the shore was cut out.
+        out.extend(crate::water_edge::water_edges_cells(world, palette, probe, side));
     }
-    viaducts(world, &mut g, concrete, steel);
-    tunnel_works(world, &mut g, concrete, steel);
-    bench_verges(world, &mut g, concrete);
-    underpasses(world, &mut g, concrete, steel, super::open_ground_colour(palette));
-    port_docks(world, palette, &mut g, concrete);
-    water_plants(world, palette, &mut g, concrete, steel);
-    hot_vents(world, palette, &mut g);
-    // [r15-water] Quay walls and banks where the shore was cut out.
-    crate::water_edge::water_edges(world, palette, &mut g);
-    g
+    out
 }
 
 /// [r19-feat1] How far a dock still being built has got: `None` once it
@@ -1650,8 +1676,8 @@ mod hillground_tests {
         w.implement();
         let c = [0.6; 3];
         let mut g = Geometry::default();
-        tunnel_works(&w, &mut g, c, c);
-        bench_verges(&w, &mut g, c);
+        tunnel_works(&w, &crate::lot_ground::TerrainProbe::new(&w), &mut g, c, c);
+        bench_verges(&w, &crate::lot_ground::TerrainProbe::new(&w), &mut g, c);
         let tris: Vec<[Vec3; 3]> = g.iter().flat_map(|(_, m)| m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]))).collect::<Vec<_>>()).collect();
         let mut bins: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
         for (k, t) in tris.iter().enumerate() {
@@ -1665,8 +1691,8 @@ mod hillground_tests {
         let covered = |q: Vec3| bins.get(&((q.x / 4.0).floor() as i32, (q.z / 4.0).floor() as i32)).is_some_and(|v| v.iter().any(|&k| dist_to_tri(q, &tris[k]) < 0.2));
         let probe = crate::lot_ground::TerrainProbe::new(&w);
         let benches = crate::holes::HoleSet::new(crate::holes::bench_holes(&w));
-        let shore = crate::holes::HoleSet::new(crate::water_edge::water_holes(&w));
-        let lots = crate::holes::HoleSet::new(crate::lot_ground::lot_holes(&w));
+        let shore = crate::holes::HoleSet::new(crate::water_edge::water_holes(&crate::lot_ground::TerrainProbe::new(&w)));
+        let lots = crate::holes::HoleSet::new(crate::lot_ground::lot_holes(&w, &crate::lot_ground::TerrainProbe::new(&w)));
         let roads = &w.roads;
         let bench: Vec<bool> = (0..roads.segments.len())
             .map(|k| {

@@ -441,14 +441,13 @@ fn earthwork_hole(world: &World, holds: &[Option<Hold>], sid: SegmentId) -> Opti
 }
 
 /// Draw every held way's retaining walls ([`earthwork_wall_pieces`]).
-pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
+pub fn earthwork_walls(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3]) {
     let wall = rgba(mul(concrete, 0.75));
     let coping = rgba(mul(concrete, 0.6));
     let m = g.part(Surface::Concrete);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let verge_c = rgba(mul(concrete, 0.7));
     let holds = earthwork_holds(world);
-    let probe = crate::lot_ground::TerrainProbe::new(world);
     {
         for (sid, seg) in world.roads.alive_segments() {
             if seg.tunnel || !cut_out(world, &holds, sid) {
@@ -471,7 +470,7 @@ pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
                 }
             }
             for sgn in [-1.0f32, 1.0] {
-                let e = held_edge(world, &holds, &probe, sid, sgn);
+                let e = held_edge(world, &holds, probe, sid, sgn);
                 let out = {
                     let (a, b) = world.roads.segment_points(sid);
                     let d = (b - a).normalize_or_zero().perp() * sgn;
@@ -491,7 +490,7 @@ pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
             }
         }
     }
-    for run in bench_wall_runs(world, &holds, &probe, false) {
+    for run in bench_wall_runs(world, &holds, probe, false) {
         draw_run(m, &run, wall, coping, false);
     }
 }
@@ -527,5 +526,5 @@ fn draw_run(m: &mut crate::mesh::MeshData, run: &[WallPiece], wall: [f32; 4], co
 /// ways within `within` (m2): the copings of their wing walls past a
 /// metre deep.
 pub fn underpass_apron_area(world: &World, within: &dyn Fn(Vec2) -> bool) -> f32 {
-    super::works::underpass_walls(world, &mut Geometry::default(), [0.5; 3], [0.4; 3], within)
+    super::works::underpass_walls(world, &crate::lot_ground::TerrainProbe::new(world), &mut Geometry::default(), [0.5; 3], [0.4; 3], within)
 }

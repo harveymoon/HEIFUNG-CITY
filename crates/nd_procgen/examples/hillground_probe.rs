@@ -114,10 +114,10 @@ fn main() {
     let concrete = nd_procgen::color::mul(pal.concrete(0), 0.85);
     let steel = nd_procgen::color::mul(pal.steel, 0.8);
     let mut g = Geometry::default();
-    nd_procgen::terrain::tunnel_works(&w, &mut g, concrete, steel);
+    nd_procgen::terrain::tunnel_works(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, concrete, steel);
     let walls = g.triangle_count();
     let t0 = std::time::Instant::now();
-    nd_procgen::terrain::bench_verges(&w, &mut g, concrete);
+    nd_procgen::terrain::bench_verges(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, concrete);
     let verge_ms = t0.elapsed().as_secs_f32() * 1000.0;
     // The verge alone: two quads a side every 2 m or less of each bench.
     let verge_only: usize = w
@@ -140,7 +140,7 @@ fn main() {
     all.part(nd_procgen::surface::Surface::Dirt).append(&floors);
     all.part(nd_procgen::surface::Surface::Concrete).append(&sides);
     let tris_lots = Tris::new(&all);
-    let lot_cut = nd_procgen::holes::HoleSet::new(nd_procgen::lot_ground::lot_holes(&w));
+    let lot_cut = nd_procgen::holes::HoleSet::new(nd_procgen::lot_ground::lot_holes(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w)));
     let bench_flags: Vec<bool> = (0..w.roads.segments.len())
         .map(|k| {
             let sid = nd_sim::roads::SegmentId(k as u32);
@@ -152,8 +152,8 @@ fn main() {
     let probe = TerrainProbe::new(&w);
     // Every hole but the benches': an edge running into a lot's hole or the
     // shore's has no ground to meet.
-    let mut others = nd_procgen::lot_ground::lot_holes(&w);
-    others.extend(nd_procgen::water_edge::water_holes(&w));
+    let mut others = nd_procgen::lot_ground::lot_holes(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w));
+    others.extend(nd_procgen::water_edge::water_holes(&nd_procgen::lot_ground::TerrainProbe::new(&w)));
     let others = nd_procgen::holes::HoleSet::new(others);
     let benches = nd_procgen::holes::HoleSet::new(nd_procgen::holes::bench_holes(&w));
     let roads = &w.roads;

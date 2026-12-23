@@ -80,7 +80,7 @@ fn main() {
     let old = std::env::var("ND_OLD").is_ok();
     let tc = std::time::Instant::now();
     let fresh = TerrainProbe::new(&w);
-    let holes = nd_procgen::water_edge::water_holes_with(&w, &fresh);
+    let holes = nd_procgen::water_edge::water_holes(&fresh);
     eprintln!("water_holes: {} in {:.0} ms", holes.len(), tc.elapsed().as_secs_f32() * 1000.0);
     let tc = std::time::Instant::now();
     let lines = nd_procgen::water_edge::shore_lines(land);

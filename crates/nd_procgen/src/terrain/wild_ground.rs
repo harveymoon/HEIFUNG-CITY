@@ -93,9 +93,7 @@ impl LandColours {
         }
         // Rock: on the steep crests first, everywhere on a cliff; scree
         // (paler broken stone) around and below it.
-        // Where the rain feeds a thick growth, a low hill keeps its soil and
-        // stays green on slopes that stand bare higher up.
-        let kept = look.scrubby * 0.75 * (1.0 - smoothstep(60.0, 118.0, lift));
+        let kept = look.scrubby * 0.75 * (1.0 - smoothstep(60.0, 118.0, lift)) + self.clings(lift);
         let show = full * 0.55 + steep * 0.6 + r.crest * 0.17 + (mid - 0.5) * 0.30 + (fine - 0.5) * 0.12 + 0.12 * smoothstep(150.0, 480.0, lift) - kept;
         let rock = smoothstep(look.bare_from - 0.03, look.bare_from + 0.26, show).max(smoothstep(0.95 + kept, 1.25 + kept, steep));
         let scree = smoothstep(look.bare_from - 0.16, look.bare_from + 0.08, show) * (1.0 - rock) * smoothstep(0.40, 0.72, mid);
@@ -104,6 +102,12 @@ impl LandColours {
         rgb = mix(rgb, face, rock * 0.94);
         let up = 1.0 / (1.0 + steep * steep).sqrt();
         Wild { rgb: self.snowed(rgb, s.h, up, r.crest), rock }
+    }
+
+    /// How much steeper a slope may be `lift` above the low ground and keep
+    /// its soil and brush: where the rain feeds a thick growth, on low hills.
+    fn clings(&self, lift: f32) -> f32 {
+        (self.wild_look.scrubby - 0.5).max(0.0) * 2.0 * (1.0 - smoothstep(70.0, 150.0, lift))
     }
 
     /// How much of a place the scrub of the lower slopes takes, and the brush
@@ -124,15 +128,16 @@ impl LandColours {
         let seed = self.seed;
         let slope = super::relief::slope_of(height, p, SLOPE_STEP);
         let steep = slope.length();
-        if steep > 0.95 {
+        let lift = height(p) - self.base;
+        let clings = self.clings(lift);
+        if steep > 0.95 + clings {
             return 0.0;
         }
-        let lift = height(p) - self.base;
         let r = carve(seed, p, slope, lift, 12.0);
         let broad = patch(seed ^ 0xA1, p, 310.0) * 0.6 + patch(seed ^ 0xA2, p, 120.0) * 0.4;
         let mid = patch(seed ^ 0xA3, p, 47.0) * 0.6 + patch(seed ^ 0xA4, p, 19.0) * 0.4;
         let (scrub, bed) = self.brush(broad, mid, patch(seed ^ 0xA5, p, 8.0), steep, r, lift);
-        (0.10 + 0.55 * scrub + 0.6 * bed).min(0.85) * (1.0 - smoothstep(0.6, 0.95, steep + 0.2 * r.crest))
+        (0.10 + 0.55 * scrub + 0.6 * bed).min(0.85) * (1.0 - smoothstep(0.6, 0.95, steep + 0.2 * r.crest - clings))
     }
 
     /// [`wild`](Self::wild) at `p` on the natural ground `height`, with the
@@ -339,6 +344,16 @@ mod tests {
         let rock = |h: f32| (0..1600).map(|k| c.wild(spot(Vec2::new((k % 40) as f32 * 31.0, (k / 40) as f32 * 31.0), h, Vec2::new(0.95, 0.0), Relief { crest: 0.3, cut: 0.6, ..Default::default() })).rock).sum::<f32>() / 1600.0;
         let (low, high) = (rock(40.0), rock(300.0));
         assert!(low < 0.35 && high > 0.6, "rock at 40 m {low}, at 300 m {high}");
+        // [r44-ground] And its brush on a small cone's steeper sides, on the
+        // ground and growing; the desert's slopes are no green.
+        let cone = (0..1600).map(|k| c.wild(spot(Vec2::new((k % 40) as f32 * 31.0, (k / 40) as f32 * 31.0), 40.0, Vec2::new(1.25, 0.0), Relief { crest: 0.1, cut: 0.6, ..Default::default() })).rock).sum::<f32>() / 1600.0;
+        assert!(cone < 0.6, "rock on a cone's side {cone}");
+        let grows = |k: f32| (0..400).map(|i| c.undergrowth_at(&|p| 40.0 + p.x * k, Vec2::new(0.0, i as f32 * 29.0))).sum::<f32>() / 400.0;
+        assert!(grows(1.1) > 0.1 && grows(2.2) == 0.0, "{} {}", grows(1.1), grows(2.2));
+        let d = LandColours::for_climate(Climate::Desert, &crate::Palette::default()).wild_look;
+        for c in [d.green, d.scrub, d.bed] {
+            assert!(c[1] < c[0] * 0.88, "{c:?} reads green");
+        }
     }
 
     /// Open level country is no flat carpet, and in no climate near black (a

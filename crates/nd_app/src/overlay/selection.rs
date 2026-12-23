@@ -187,7 +187,7 @@ fn stop_mark(gizmos: &mut Gizmos, w: &World, p: SVec2, fade: f32) {
     }
     let c = STOP.to_linear();
     let col = Color::linear_rgba(c.red * fade, c.green * fade, c.blue * fade, fade);
-    let at = |y: f32| Vec3::new(p.x, y + w.surface_height(p), p.y);
+    let at = |y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::surface(w, p), p.y);
     for y in [1.2, 1.5] {
         super::shapes::ring(gizmos, at(y), 3.0, col);
     }
@@ -196,7 +196,7 @@ fn stop_mark(gizmos: &mut Gizmos, w: &World, p: SVec2, fade: f32) {
 
 /// Heights are above the ground there, so lines never sink into hills.
 fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
-    Vec3::new(p.x, y + w.surface_height(p), p.y)
+    Vec3::new(p.x, y + nd_procgen::drawn_ground::surface(w, p), p.y)
 }
 
 /// [r19-polish] (W3) A walker's way point `q`, reached along the leg from
@@ -205,7 +205,7 @@ fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
 /// it). Drawn at the topmost surface, a route along the pavement under an
 /// elevated path jumped up onto the deck and down again at every node.
 fn walk_at(w: &World, from: Option<SVec2>, q: SVec2, y: f32) -> Vec3 {
-    let ground = w.surface_height_near(q, w.ground_height(q));
+    let ground = nd_procgen::drawn_ground::lie(w, q);
     let z = match from {
         Some(a) if a.distance(q) > 1e-3 => w.way_height_on_leg(a, q, q).unwrap_or(ground) + w.walk.level_on_leg(a, q, q).max(0.0),
         _ => ground,
@@ -674,7 +674,7 @@ fn places(gizmos: &mut Gizmos, sim: &Sim, id: CitizenId, t: f32) {
 /// fleet's colour, the door it is heading for and the shop it belongs to.
 fn bot(gizmos: &mut Gizmos, w: &World, f: f32, id: nd_sim::BotId) {
     // On the level walkers and robots are drawn on (under a viaduct, not on it).
-    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + w.surface_height_near(p, w.ground_height(p)), p.y);
+    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::lie(w, p), p.y);
     let Some(b) = w.bots.bots.get(id) else { return };
     let [r, g, bl] = nd_sim::bots::fleet_colour(b.shop);
     let fleet = Color::linear_rgb(r * 3.0, g * 3.0, bl * 3.0);
