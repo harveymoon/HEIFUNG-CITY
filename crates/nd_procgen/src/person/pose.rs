@@ -610,7 +610,7 @@ fn arms_at_ease(p: &mut Poser, a: &Act, breath: f32) {
             let wrist = p.wrist_for(s, grip, fingers, palm);
             p.reach(s, wrist, Vec3::new(-0.35, -0.2, out(s)), Some((fingers, palm)));
             p.fingers(s, 0.10 + 0.14 * s as f32, 0.12 + 0.10 * s as f32, -0.10);
-        } else if how > 0.84 && !busy && s == (how * 1000.0) as usize % 2 {
+        } else if how > 0.91 && !busy && s == (how * 1000.0) as usize % 2 {
             // A hand on the hip.
             let grip = hip + p.q[bone::PELVIS] * Vec3::new(0.055, 0.085, out(s) * (rig.girth.waist[1] + 0.012));
             let fingers = Vec3::new(0.80, -0.50, out(s) * 0.04).normalize();

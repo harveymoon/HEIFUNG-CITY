@@ -102,6 +102,18 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
         .collect()
 }
 
+/// The sim's skin tone (a step of `SKIN_STEPS`) as skin gives light back.
+/// The sim's tones are drawn for portraits on a screen; under a sun the
+/// palest of them would be porcelain. Real skin gives back about 0.62, 0.43
+/// and 0.33 of the red, green and blue light where it is palest, and a tenth
+/// of that where it is deepest.
+fn skin_of(step: u8) -> Rgb {
+    let tone = (f32::from(step.min(SKIN_STEPS - 1)) + 0.5) / f32::from(SKIN_STEPS);
+    let c = mul(linear(skin_srgb(tone)), 0.66 + 0.34 * smooth(0.30, 1.0, tone));
+    let pale = smooth(0.30, 0.0, tone);
+    [c[0], c[1] * (1.0 - 0.10 * pale), c[2] * (1.0 - 0.12 * pale)]
+}
+
 /// A hair color as a head of hair shows it: between the strands it is dark,
 /// so all of it is deeper and duller than one lock; a dye sits on dark hair.
 fn strands(c: Rgb, dyed: bool) -> Rgb {
@@ -166,11 +178,8 @@ impl Look {
         let mut wears = Vec::with_capacity(9);
         let mut wear = |name: &str, stuff: Stuff, paint: Paint| wears.push(Wear { part: part(name), stuff, paint });
 
-        // Skin: as the sim has it, redder at the lips, dark inside the mouth.
-        // The palest gives back two thirds of the red light and a third of
-        // the blue: under a real sun more than that is porcelain.
-        let tone = (f32::from(k.skin) + 0.5) / f32::from(SKIN_STEPS);
-        let skin = mul(linear(skin_srgb(tone)), 1.0 - 0.32 * smooth(0.48, 0.0, tone));
+        // Skin: redder at the lips, dark inside the mouth.
+        let skin = skin_of(k.skin);
         let lips = [skin[0] * 0.86, skin[1] * 0.52, skin[2] * 0.54];
         let bare = move |s: Spot| if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { mix(skin, lips, s.tone) };
         wear("head", Stuff::Skin, Box::new(bare));
@@ -236,5 +245,21 @@ impl Look {
     #[cfg(test)]
     pub(super) fn parts(&self) -> Vec<&'static str> {
         self.wears.iter().map(|w| w.part.name).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each step of skin gives back less light than the one before, in every
+    /// color, and the palest no more than skin does.
+    #[test]
+    fn skin_deepens_step_by_step() {
+        let all: Vec<Rgb> = (0..SKIN_STEPS).map(skin_of).collect();
+        assert!(all[0][0] < 0.66 && all[0][2] < 0.36, "{:?}", all[0]);
+        for (a, b) in all.iter().zip(&all[1..]) {
+            assert!((0..3).all(|i| b[i] < a[i]), "{a:?} then {b:?}");
+        }
     }
 }
