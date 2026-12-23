@@ -638,8 +638,36 @@ fn spawn_tile(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materia
         .collect()
 }
 
+/// The ground taken by lots, zones and clearings, each with its bounds.
+fn taken_ground<'a>(w: &'a nd_sim::World, cleared: &'a [Vec<SVec2>]) -> impl Iterator<Item = (SVec2, SVec2, &'a [SVec2])> {
+    let polys = w.zones.values().map(|z| z.polygon.as_slice()).chain(w.lots.values().map(|l| l.polygon.as_slice())).chain(cleared.iter().map(|p| p.as_slice()));
+    polys.filter(|poly| poly.len() >= 3).map(|poly| {
+        let (lo, hi) = nd_sim::geom::bounds(poly);
+        (lo, hi, poly)
+    })
+}
+
+/// [r43-final] A key for the taken ground the shore's props could lie on.
+/// They were laid again whenever a building anywhere in the city was
+/// finished, 0.1 to 0.16 s in one frame every few seconds of fast growth.
+fn shore_taken_key(w: &nd_sim::World, coast: &nd_procgen::terrain::coast::Coast) -> u64 {
+    let mut h = DefaultHasher::new();
+    for (lo, hi, poly) in taken_ground(w, &w.cleared_ground()) {
+        // (Props lie up to 24 m inland; the map's distances are read between
+        // its 10 m grid points.)
+        let reach = (hi - lo).length() * 0.5 + 24.0 + 2.0 * nd_procgen::terrain::coast::COAST_CELL;
+        if coast.at((lo + hi) * 0.5).is_some_and(|s| s.d.abs() < reach) {
+            poly.len().hash(&mut h);
+            for p in poly {
+                (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
 /// Boulders, driftwood and dune grass, laid again when the ground or what is
-/// built on it changes; only the tiles that came out different are redrawn.
+/// built by the shore changes; only the tiles that came out different are redrawn.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync_shore_props(
     mut commands: Commands,
@@ -649,6 +677,7 @@ pub(super) fn sync_shore_props(
     lighting: Res<super::Lighting>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut last: Local<Option<(u64, u64, u64, bool)>>,
+    mut laid: Local<Option<(u64, u64, u64, bool, u64)>>,
     mut drawn: Local<HashMap<(i32, i32), (u64, Vec<Entity>)>>,
 ) {
     let w = &sim.world;
@@ -660,23 +689,18 @@ pub(super) fn sync_shore_props(
     let _t = crate::frame_stats::span("sync_shore_props");
     *last = Some(key);
     let coast = land.tiles.as_ref().map(|t| t.coast()).filter(|_| !w.landscape.is_flat() && !off);
+    // Something was built or cleared somewhere: by the shore?
+    let now = (sim.generation, land.coast_version, w.roads.version, off, coast.map_or(0, |c| shore_taken_key(w, c)));
+    if *laid == Some(now) && !sim.full_rebuild {
+        return;
+    }
+    *laid = Some(now);
     let mut tiles = match coast {
         Some(c) => {
             let half = w.landscape.land_half();
             let ways = super::ground::Corridors::new(&w.roads, 1.0, half);
             let cleared = w.cleared_ground();
-            let taken: Vec<(SVec2, SVec2, &[SVec2])> = w
-                .zones
-                .values()
-                .map(|z| z.polygon.as_slice())
-                .chain(w.lots.values().map(|l| l.polygon.as_slice()))
-                .chain(cleared.iter().map(|p| p.as_slice()))
-                .filter(|poly| poly.len() >= 3)
-                .map(|poly| {
-                    let (lo, hi) = nd_sim::geom::bounds(poly);
-                    (lo, hi, poly)
-                })
-                .collect();
+            let taken: Vec<(SVec2, SVec2, &[SVec2])> = taken_ground(w, &cleared).collect();
             let bins = super::ground::ZoneBins::new(&taken, half, 0.0);
             let clear = |p: SVec2| !ways.inside(p) && !bins.at(p).iter().any(|&i| nd_sim::zoning::point_in_polygon(p, taken[i as usize].2) || nd_sim::geom::distance_to_outline(p, taken[i as usize].2) < 1.5);
             nd_procgen::terrain::shore_props::shore_props(c, w.landscape.params.climate, w.config.seed, &clear, &|p| land.tiles.as_ref().is_some_and(|t| t.is_cut(p)), &|p| nd_procgen::drawn_ground::height(w, p))
@@ -730,6 +754,22 @@ mod tests {
         .replace("#{MATERIAL_BIND_GROUP}", "2");
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+    }
+
+    /// [r43-final] What is built inland does not lay the shore's props anew;
+    /// what is built by the water does.
+    #[test]
+    fn only_building_by_the_shore_lays_its_props_again() {
+        let (mut w, _, _) = nd_procgen::citygen::generate_world(nd_procgen::citygen::CityPreset::CoastalRiver, 2);
+        let coast = nd_procgen::terrain::coast::Coast::of(&w);
+        let from = |l: &nd_sim::Lot| coast.at(l.center).map_or(f32::MAX, |s| s.d);
+        let inland = w.lots.iter().find(|(_, l)| (120.0..1e6).contains(&from(l))).map(|(id, _)| id).expect("a lot inland");
+        let shore = w.lots.iter().find(|(_, l)| (0.0..30.0).contains(&from(l))).map(|(id, _)| id).expect("a lot by the water");
+        let was = shore_taken_key(&w, &coast);
+        w.lots.remove(inland);
+        assert_eq!(shore_taken_key(&w, &coast), was, "a lot inland counted");
+        w.lots.remove(shore);
+        assert_ne!(shore_taken_key(&w, &coast), was, "a lot by the water did not count");
     }
 
     #[test]
