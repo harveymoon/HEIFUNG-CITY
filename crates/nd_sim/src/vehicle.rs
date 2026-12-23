@@ -222,6 +222,12 @@ pub enum Livery {
     /// (`crate::military`): drab olive, a canvas tilt, black bumpers, no
     /// insignia (fictional, story-neutral).
     Military,
+    /// [r45-cars] The emergency services' own vehicles. No car in the sim
+    /// wears them, so none is saved: the renderer draws the car a unit
+    /// drives as one (`nd_procgen::vehicles::Service::model`).
+    Police,
+    Ambulance,
+    Fire,
 }
 
 impl Livery {

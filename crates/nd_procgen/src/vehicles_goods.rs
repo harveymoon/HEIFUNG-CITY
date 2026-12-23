@@ -14,8 +14,16 @@ pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
     let hw = 1.22;
     let (rx, cr) = site_lorry(b, col, hw, 1.1);
-    let (x0, x1, y0, top) = (rx, cr - 0.12, 0.95, 3.1);
+    let (x0, x1, y0, top) = (rx, cr - 0.12, 1.08, 3.1);
     let body = if m.livery == Livery::None { [0.62, 0.08, 0.07] } else { col };
+    let gold = [0.95, 0.72, 0.2];
+    if b.near.is_some() {
+        super::works::drinks_bays(b, (x0, x1), (y0, top), hw, body, 4);
+        for s in [-1.0f32, 1.0] {
+            super::marks::letters(&mut b.body, Vec3::new((x0 + x1) * 0.5, top - 0.004, s * (hw + 0.012)), Vec3::Z * s, x1 - x0 - 0.6, 0.105, "ICE COLD DRINKS", gold);
+        }
+        return;
+    }
     // The frame: floor, roof, the posts between the bays, front and back walls.
     b.bx(((x0 + x1) * 0.5, y0, 0.0), (x1 - x0, 0.14, hw * 2.0), mul(body, 0.6));
     b.bx(((x0 + x1) * 0.5, top, 0.0), (x1 - x0, 0.16, hw * 2.04), body);
@@ -23,7 +31,6 @@ pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
     b.bx((x0 + 0.06, (y0 + top) * 0.5, 0.0), (0.12, top - y0, hw * 2.0), mul(body, 0.85));
     let bays = 4;
     let bw = (x1 - x0) / bays as f32;
-    let gold = [0.95, 0.72, 0.2];
     for k in 0..bays {
         let x = x0 + (k as f32 + 0.5) * bw;
         b.bx((x0 + k as f32 * bw, (y0 + top) * 0.5, 0.0), (0.12, top - y0, hw * 2.02), mul(body, 0.8));
@@ -46,10 +53,7 @@ pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
     }
     // A gold band along the roof line.
     b.sides((x0 + x1) * 0.5, top - 0.08, hw + 0.01, x1 - x0, 0.1, gold);
-    b.lamps(rx, 1.0, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
-    if b.near.is_none() {
-        b.wear_marks(x0 + 0.3, x1 - 0.3, y0 + 0.2, top - 0.2, hw, body);
-    }
+    b.wear_marks(x0 + 0.3, x1 - 0.3, y0 + 0.2, top - 0.2, hw, body);
 }
 
 /// A cement tanker: the cab and a long pale tank on its frame, two
@@ -145,10 +149,11 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
 
 /// A convoy escort's marks on its car: a dark blue body, a white band, a
 /// blue-and-amber light bar on the roof.
-pub(super) fn escort_marks(b: &mut B, roof: f32, hw: f32) {
-    b.sides(0.0, 0.75, hw + 0.01, 3.2, 0.25, [0.85, 0.85, 0.88]);
-    b.lights.boxed(Vec3::new(-0.2, roof + 0.12, -0.35), Vec3::new(0.3, 0.16, 0.6), 0.0, c4([0.2, 0.5, 3.0]));
-    b.lights.boxed(Vec3::new(-0.2, roof + 0.12, 0.35), Vec3::new(0.3, 0.16, 0.6), 0.0, c4(AMBER));
+pub(super) fn escort_marks(b: &mut B, hw: f32) {
+    b.sides(0.0, 0.82, hw + 0.01, 1.8, 0.20, [0.85, 0.85, 0.88]);
+    if let Some((x, y, _)) = b.roof {
+        super::marks::light_bar(b, x, y - 0.012, 1.24, [0.2, 0.5, 3.0], AMBER, true);
+    }
 }
 
 /// [r17-goods] Logs between the stanchions of a log lorry's deck, pale ends

@@ -63,8 +63,8 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
     let s: Vec<&str> = spec.split(',').collect();
     let body = BodyType::ALL.into_iter().find(|b| format!("{b:?}").eq_ignore_ascii_case(s[0])).expect("body");
     let class = [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][s[1].parse::<usize>().unwrap()];
-    let livery = Livery::ALL.into_iter().find(|b| format!("{b:?}").eq_ignore_ascii_case(s[5])).unwrap_or(Livery::None);
-    let m = VehicleModel { body, class, paint: s[2].parse().unwrap(), wear: s[3].parse().unwrap(), tuned: s[4] == "1", livery, ..Default::default() };
+    let livery = Livery::ALL.into_iter().chain([Livery::Police, Livery::Ambulance, Livery::Fire, Livery::Military, Livery::FoodTruck(1), Livery::FoodTruck(2), Livery::FoodTruck(3), Livery::FoodTruck(5), Livery::FoodTruck(6)]).find(|b| format!("{b:?}").eq_ignore_ascii_case(s[5])).unwrap_or(Livery::None);
+    let m = VehicleModel { body, class, paint: s[2].parse().unwrap(), wear: s[3].parse().unwrap(), tuned: s[4] == "1", livery, boxed: std::env::var("BOXED").map_or(0, |v| v.parse().unwrap()), ..Default::default() };
     let step: u8 = s[6].parse().unwrap();
     let t0 = std::time::Instant::now();
     let pal = nd_procgen::palette::default_palette();
@@ -119,7 +119,7 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
         }
     }
     add(&v.glass, 2);
-    let l = body_length(m.body);
+    let l = drawn_length(&m);
     let k = l / 4.6;
     let (eye, at, fov) = match s[7] {
         "f34" => (Vec3::new(3.6, 1.65, 3.3) * k.max(1.0), Vec3::new(0.15, 0.62, 0.0), 40f32),

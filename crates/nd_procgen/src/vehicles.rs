@@ -51,7 +51,16 @@ mod kit;
 mod cab;
 #[path = "vehicle_near_bus.rs"]
 mod bus;
+// What stands on them: signs and lamps, working gear, the emergency
+// services' marks.
+#[path = "vehicle_near_marks.rs"]
+mod marks;
+#[path = "vehicle_near_works.rs"]
+mod works;
+#[path = "vehicle_near_service.rs"]
+mod service;
 pub use cabin::{Seat, SteeringWheel};
+pub use service::{Service, ENGINE_DECK, TURNTABLE_X};
 
 /// Most triangles any far variant may have (body, lights and fx together).
 /// [r17-cars] The near model's budget is its step's ([`NearDetail::budget`]).
@@ -293,6 +302,9 @@ fn livery_code(l: Livery) -> u64 {
         Livery::Fashion => 10,
         Livery::Escort => 11,
         Livery::Military => 12,
+        Livery::Police => 13,
+        Livery::Ambulance => 14,
+        Livery::Fire => 15,
     }
 }
 
@@ -339,6 +351,10 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
         // [r34-offroad] Drab olive, black bumpers and trim, a dim amber
         // convoy light: no insignia.
         Livery::Military => ([0.16, 0.17, 0.10], [0.05, 0.05, 0.045], [1.6, 0.9, 0.15]),
+        // [r45-cars] The emergency services: body, second color, lamp.
+        Livery::Police => ([0.014, 0.014, 0.016], service::WHITE, service::LAMP_BLUE),
+        Livery::Ambulance => (service::WHITE, [0.52, 0.022, 0.020], service::LAMP_RED),
+        Livery::Fire => ([0.46, 0.018, 0.013], [0.62, 0.42, 0.10], service::LAMP_RED),
         // [megacorp] A dark body tinted with the brand, the brand as accent
         // and lit sign.
         Livery::Corp(c, _) => {
@@ -364,6 +380,17 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
 /// the sim's own (`nd_sim::vehicle`), which queues them by it.
 pub use nd_sim::vehicle::{body_length, model_length};
 
+/// [r45-cars] The length a model is drawn at: the sim's, but an emergency
+/// vehicle its own (in the sim its unit drives a car like any other).
+pub fn drawn_length(m: &VehicleModel) -> f32 {
+    match m.livery {
+        Livery::Fire => service::ENGINE,
+        Livery::Ambulance => service::AMBULANCE,
+        _ if m.body == BodyType::Semi => nd_sim::vehicle::semi_length(m.boxed),
+        _ => body_length(m.body),
+    }
+}
+
 /// The variant a model is drawn as. Everything that changes the mesh is in
 /// the key; the renderer caches by it.
 pub fn variant_key(m: &VehicleModel) -> VehicleModel {
@@ -379,6 +406,9 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         if nd_sim::vehicle::Load::from_code(k.boxed).is_none() {
             k.boxed = 0;
         }
+    } else if k.livery.base() == Livery::Taxi {
+        // [r45-cars] 1: a hired cab, its roof sign off.
+        k.boxed = k.boxed.min(1);
     } else if k.body != BodyType::Semi {
         k.boxed = 0;
     } else if let Some(forty) = nd_sim::vehicle::chassis_of(k.boxed) {
@@ -484,6 +514,9 @@ struct B<'a> {
     /// and where people sit in it.
     glass: MeshData,
     seats: Vec<Seat>,
+    /// [r45-cars] The roof over the driver, for signs and beacons: the `x`
+    /// of its middle, its height there, half its flat width.
+    roof: Option<(f32, f32, f32)>,
     /// [r18-detail] A near model's road wheels, kept apart to turn.
     wheels: Vec<near::WheelPart>,
     /// [r23-fix] A near model's turning part: centre, axis and its mesh
@@ -587,14 +620,13 @@ impl B<'_> {
             return;
         }
         if let Some(d) = self.near {
-            // [r17-cars] Turned tyres and rims.
-            let rim = match self.m.class {
-                VehicleClass::Cheap => near::Rim::Cap,
-                VehicleClass::Mid => near::Rim::Spokes(near::STEEL, 6),
-                VehicleClass::Expensive => near::Rim::Spokes(near::ALLOY, 8),
-            };
-            for s in [-1.0f32, 1.0] {
-                self.near_wheel(d, x, r, s * hw, w, rim, None);
+            // [r45-cars] A car's rims on a van, a truck's steel wheels on
+            // the rest: domed out on the steered axle, hollow on the others.
+            if matches!(self.m.body, BodyType::DeliveryVan | BodyType::FoodTruck | BodyType::CyberTruck) {
+                rims::axle(self, d, x, r, hw, w);
+            } else {
+                let deep = self.in_trailer.is_some() || self.axles.iter().any(|a| *a > x + 0.05);
+                rims::truck_axle(self, d, x, r, hw, w, deep);
             }
             return;
         }
@@ -671,7 +703,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -681,6 +713,8 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         col = mix(col, [0.3, 0.29, 0.27], 0.12);
     }
     match m.body {
+        _ if m.livery == Livery::Fire => service::fire_engine(&mut b),
+        _ if m.livery == Livery::Ambulance => service::ambulance(&mut b),
         BodyType::Hatchback | BodyType::Sedan | BodyType::Coupe | BodyType::Suv | BodyType::Pickup => match near {
             Some(d) => coach::car(&mut b, col, d),
             None => car(&mut b, col),
@@ -739,8 +773,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     let (wheels, wheel_meshes) = near::finish_wheels(b.wheels, m, pal, top);
     let spinner = b.spinner.map(|(centre, axis, mesh)| near::finish_spinner(mesh, centre, axis, m, pal, top));
     // [r31-vehicles] (PT31-4) The running gear the renderer steers by.
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
-    let mut gear = Gear::from_axles(&b.axles, len);
+    let mut gear = Gear::from_axles(&b.axles, drawn_length(m));
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
@@ -851,8 +884,9 @@ fn car(b: &mut B, col: [f32; 3]) {
     let ghw = hw - 0.1 - 0.04 * k;
     b.ext(&[(cab_r, belt), (cab_f, belt), (roof_f, roof), (roof_r, roof)], ghw, GLASS);
     if b.detail {
-        b.ext(&[(roof_r - 0.03, roof - 0.02), (roof_f + 0.03, roof - 0.02), (roof_f - 0.02, roof + 0.05), (roof_r + 0.02, roof + 0.05)], ghw + 0.015, col);
+        b.ext(&[(roof_r - 0.03, roof - 0.02), (roof_f + 0.03, roof - 0.02), (roof_f - 0.02, roof + 0.05), (roof_r + 0.02, roof + 0.05)], ghw + 0.015, if m.livery == Livery::Police { service::WHITE } else { col });
     }
+    b.roof = Some((lerp_f(roof_r, roof_f, 0.55), roof + 0.05, ghw - 0.10));
     // B-pillar.
     if b.detail {
         let px = (cab_f + cab_r) * 0.5 - 0.1;
@@ -918,6 +952,9 @@ fn car(b: &mut B, col: [f32; 3]) {
         b.lit_sides(0.0, sill + 0.04, hw, len * 0.7, 0.04, neon);
         b.underglow(len * 0.85, hw * 1.05, neon);
     }
+    if m.livery == Livery::Police {
+        service::police_far(b);
+    }
 }
 
 fn cyber_truck(b: &mut B, col: [f32; 3]) {
@@ -977,6 +1014,8 @@ struct CabShape {
     rear: Option<(f32, f32, f32)>,
     /// A van's load bay with sliding doors.
     bay: bool,
+    /// A crew cab's second pair of doors: back and front edge.
+    crew: Option<(f32, f32)>,
 }
 
 impl CabShape {
@@ -998,6 +1037,7 @@ impl CabShape {
             bumper: y(0.82),
             rear: None,
             bay: false,
+            crew: None,
         }
     }
 
@@ -1019,6 +1059,7 @@ impl CabShape {
             bumper: y(0.96),
             rear: None,
             bay: false,
+            crew: None,
         }
     }
 
@@ -1053,12 +1094,14 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
 
 /// Draws a cab (a van from end to end) in color `col`.
 fn truck_cab(b: &mut B, s: &CabShape, col: [f32; 3]) {
+    let nose = skin::Curve::new(&s.nose);
+    let x = |y: f32| s.fx - nose.at(y);
+    let top = x(s.roof);
+    b.roof = Some(((s.cr.max(top - 1.8) + top) * 0.5, s.roof - 0.012, s.hw - s.round()));
     if let Some(d) = b.near {
         cab::draw(b, d, s, col);
         return;
     }
-    let nose = skin::Curve::new(&s.nose);
-    let x = |y: f32| s.fx - nose.at(y);
     let mut p = vec![(s.cr, s.sill)];
     p.extend(s.nose.iter().filter(|n| n.0 < s.roof - 0.02).map(|&(y, back)| (s.fx - back, y)));
     p.push((x(s.roof) - 0.05, s.roof - 0.03));
@@ -1071,6 +1114,9 @@ fn truck_cab(b: &mut B, s: &CabShape, col: [f32; 3]) {
     let top = s.roof - 0.20;
     let (w0, w1) = (d0 + 0.08, (d1 - 0.05).min(x((belt + top) * 0.5) - 0.22));
     b.sides((w0 + w1) * 0.5, (belt + top) * 0.5, s.hw, w1 - w0, top - belt, GLASS);
+    if let Some((x0, x1)) = s.crew {
+        b.sides((x0 + x1) * 0.5, (belt + top) * 0.5, s.hw, x1 - x0 - 0.15, top - belt, GLASS);
+    }
     let ((z0, z1), (l0, l1)) = s.lamps();
     let yl = (l0 + l1) * 0.5;
     let (low, front) = if s.kind == cab::Cab::Van { (s.sill, 0.02) } else { (s.sill - 0.13, 0.045) };
@@ -1102,6 +1148,7 @@ fn delivery_van(b: &mut B, col: [f32; 3]) {
         bumper: 0.66,
         rear: None,
         bay: true,
+        crew: None,
     };
     truck_cab(b, &shape, col);
     for x in axles {
@@ -1133,19 +1180,22 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     truck_cab(b, &shape, cab_col);
     // Box.
     let top = if panel { 3.5 } else { 3.0 };
+    // [r45-cars] Its floor clear of the tires (it was 0.75 m up, the wheels
+    // of the panel truck stand 0.96 m tall).
+    let floor = if panel { 1.02 } else { 0.86 };
     let box_col = if m.livery == Livery::None { [0.78, 0.78, 0.76] } else { col };
     if b.near.is_none() {
-        b.ext(&[(rx, 0.75), (cr - 0.08, 0.75), (cr - 0.08, top), (rx, top)], hw, box_col);
+        b.ext(&[(rx, floor), (cr - 0.08, floor), (cr - 0.08, top), (rx, top)], hw, box_col);
         // Chassis rail.
         b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
     }
     if panel && b.detail && b.near.is_none() {
         for i in 1..6 {
             let x = rx + (cr - rx) * i as f32 / 6.0;
-            b.sides(x, (0.75 + top) * 0.5, hw, 0.05, top - 0.85, mul(box_col, 0.8));
+            b.sides(x, (floor + top) * 0.5, hw, 0.05, top - floor - 0.1, mul(box_col, 0.8));
         }
         // Roller door slats.
-        b.lamp(rx - 0.005, (0.75 + top) * 0.5, 0.0, hw * 1.8, top - 0.9, -1.0, mul(box_col, 0.35));
+        b.lamp(rx - 0.005, (floor + top) * 0.5, 0.0, hw * 1.8, top - floor - 0.15, -1.0, mul(box_col, 0.35));
     }
     // [sc-vehicles] The panel truck on 295/80 R22.5 (0.48 m radius
     // loaded); the box van, a 3.5-7.5 t light truck, on 215/85 R16 or
@@ -1159,11 +1209,11 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     if b.near.is_none() {
         b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
     }
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw, box_col);
+    b.wear_marks(rx + 0.3, cr - 0.3, floor + 0.2, top - 0.3, hw, box_col);
     if b.near.is_some() {
         let rears: &[f32] = if panel { &[rx + 1.1, rx + 2.2] } else { &[rx + 1.1] };
         heavy::chassis(b, fx - 0.9, rears, r, hw, Some((rx, 0.55)));
-        heavy::box_body(b, (rx, cr - 0.08), (0.75, top), hw, box_col, heavy::Walls::Sheet, if panel || near::look_hash(&m) % 2 == 0 { heavy::Doors::Roller } else { heavy::Doors::Swing });
+        heavy::box_body(b, (rx, cr - 0.08), (floor, top), hw, box_col, heavy::Walls::Sheet, if panel || near::look_hash(&m) % 2 == 0 { heavy::Doors::Roller } else { heavy::Doors::Swing });
     }
 }
 
@@ -1440,7 +1490,13 @@ fn tipper(b: &mut B, col: [f32; 3]) {
     let hw = 1.2;
     let (rx, cr) = site_lorry(b, col, hw, 1.2);
     let body = if m.livery == Livery::None { mul(col, 0.8) } else { col };
-    let (x0, x1, y0, y1) = (rx + 0.05, cr - 0.25, 1.0, 2.3);
+    let (x0, x1, y0, y1) = (rx + 0.05, cr - 0.25, 1.08, 2.3);
+    let sand = [0.52, 0.43, 0.29];
+    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1 - 0.2, hw, body);
+    if b.near.is_some() {
+        works::tipper_bed(b, (x0, x1), (y0, y1), hw, body, sand);
+        return;
+    }
     // Floor, sides, front wall (a cab guard) and tailgate.
     b.bx(((x0 + x1) * 0.5, y0, 0.0), (x1 - x0, 0.15, hw * 2.0), body);
     for s in [-1.0f32, 1.0] {
@@ -1449,9 +1505,8 @@ fn tipper(b: &mut B, col: [f32; 3]) {
     b.bx((x1, (y0 + y1) * 0.5 + 0.15, 0.0), (0.1, y1 - y0 + 0.3, hw * 2.0), body);
     b.bx((x0, (y0 + y1) * 0.5, 0.0), (0.1, y1 - y0, hw * 2.0), mul(body, 0.85));
     // The load: a sand heap just over the rim.
-    b.bx(((x0 + x1) * 0.5, y1 - 0.25, 0.0), (x1 - x0 - 0.3, 0.6, hw * 1.8), [0.68, 0.6, 0.45]);
-    b.bx(((x0 + x1) * 0.5, y1 + 0.1, 0.0), (x1 - x0 - 1.4, 0.25, hw * 1.2), [0.62, 0.55, 0.42]);
-    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1 - 0.2, hw, body);
+    b.bx(((x0 + x1) * 0.5, y1 - 0.25, 0.0), (x1 - x0 - 0.3, 0.6, hw * 1.8), sand);
+    b.bx(((x0 + x1) * 0.5, y1 + 0.1, 0.0), (x1 - x0 - 1.4, 0.25, hw * 1.2), mul(sand, 0.92));
 }
 
 /// A curtain-sider: a box body whose sides are tarpaulin curtains, with
@@ -1472,10 +1527,10 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
         mix(col, [0.2, 0.2, 0.22], 0.3)
     };
     if b.near.is_none() {
-        b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);
+        b.ext(&[(rx, 1.03), (cr - 0.1, 1.03), (cr - 0.1, top), (rx, top)], hw, tarp);
         // Roof rail and floor rail in steel.
         b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
-        b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
+        b.bx(((rx + cr) * 0.5, 1.08, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
         if b.detail {
             for i in 1..9 {
                 let x = rx + (cr - 0.1 - rx) * i as f32 / 9.0;
@@ -1485,7 +1540,7 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
         b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
         b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw, tarp);
     } else {
-        heavy::box_body(b, (rx, cr - 0.1), (0.9, top), hw, tarp, heavy::Walls::Curtain, heavy::Doors::Swing);
+        heavy::box_body(b, (rx, cr - 0.1), (1.03, top), hw, tarp, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
 }
 
@@ -1647,12 +1702,14 @@ fn semi(b: &mut B, col: [f32; 3]) {
     b.bx((cr - 0.15, 2.6, -hw + 0.3), (0.16, 1.9, 0.16), mul(TRIM, 1.6));
     b.axle(fx - 0.75, hw, r, 0.3);
     b.axle(tr + 1.1, hw, r, 0.3);
+    // The wind deflector on its roof, up to the trailer's height.
+    let (y0, y1) = (3.16, 3.80);
     if b.near.is_none() {
         b.lamps(fx - 0.10, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
+        b.ext(&[(cr + 0.08, y0), (fx - 0.50, y0), (cr + 0.60, y1), (cr + 0.08, y1)], hw - 0.10, cab_col);
     } else {
         heavy::chassis(b, fx - 0.75, &[tr + 1.1], r, hw, None);
-        // A roof fairing over the cab.
-        b.ext(&[(cr + 0.1, 3.2), (fx - 0.6, 3.2), (cr + 0.4, 3.75), (cr + 0.1, 3.75)], hw - 0.15, cab_col);
+        works::fairing(b, (cr + 0.08, fx - 0.42), (y0, y1), hw - 0.10, cab_col);
     }
     // [r31-vehicles] (PT31-4) The trailer turns on its kingpin over the
     // fifth wheel, just ahead of the tractor's drive axle, and at least
@@ -1796,15 +1853,27 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     shape.rear = Some(if heavy { (0.62, 1.95, 2.55) } else { (0.55, 1.50, 2.02) });
     truck_cab(b, &shape, col);
     // Amber light bar across the roof.
-    let bar = roof + 0.09;
-    b.bx((cr + 0.6, roof + 0.04, 0.0), (0.3, 0.06, hw * 1.6), TRIM);
-    b.lights.boxed(Vec3::new(cr + 0.6, bar, 0.0), Vec3::new(0.24, 0.12, hw * 1.5), 0.0, c4(AMBER));
+    marks::light_bar(b, cr + 0.6, roof - 0.01, hw * 1.55, AMBER, AMBER, true);
+    b.axle(fx - 0.85, hw, r, 0.3);
+    b.axle(rx + 1.2, hw, r, 0.34);
+    if heavy {
+        b.axle(rx + 2.4, hw, r, 0.34);
+    }
     // Chassis and the deck behind the cab.
     let deck = sill + 0.35;
+    let lockers = if heavy { 2.6 } else { 1.4 };
+    let (bx1, by1) = (rx + if heavy { 0.6 } else { 0.35 }, if heavy { 3.3 } else { 2.55 });
+    b.wear_marks(cr - lockers, cr - 0.3, deck + 0.15, deck + 0.55, hw - 0.01, col);
+    if b.near.is_some() {
+        let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
+        heavy::chassis(b, fx - 0.85, rears, r, hw, None);
+        works::tow_deck(b, rx, cr, hw, deck, col, lockers, (bx1, by1), heavy);
+        b.lamps(rx, deck - 0.26, hw - 0.20, 0.30, 0.13, -1.0, TAIL);
+        return;
+    }
     b.bx(((rx + cr) * 0.5, sill + 0.1, 0.0), (cr - rx, 0.3, hw * 1.2), TRIM);
     b.bx(((rx + cr) * 0.5 + 0.2, deck, 0.0), (cr - rx - 0.4, 0.12, hw * 2.0 - 0.1), mul(col, 0.8));
     // Tool lockers down both sides.
-    let lockers = if heavy { 2.6 } else { 1.4 };
     for s in [-1.0f32, 1.0] {
         b.bx((cr - 0.15 - lockers * 0.5, deck + 0.35, s * (hw - 0.22)), (lockers, 0.6, 0.42), col);
     }
@@ -1812,7 +1881,6 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     // hook hanging off its end.
     let boom = 0.18;
     let (bx0, by0) = (cr - 0.3, deck + 0.1);
-    let (bx1, by1) = (rx + if heavy { 0.6 } else { 0.35 }, if heavy { 3.3 } else { 2.55 });
     b.ext(&[(bx0, by0), (bx0 + 0.45, by0), (bx1 + 0.2, by1 - 0.15), (bx1, by1)], boom, [0.12, 0.12, 0.13]);
     b.bx((bx1 - 0.05, (by1 + deck) * 0.5, 0.0), (0.04, by1 - deck - 0.2, 0.04), CHROME);
     b.bx((bx1 - 0.05, deck + 0.12, 0.0), (0.16, 0.2, 0.1), [0.85, 0.5, 0.05]);
@@ -1831,17 +1899,7 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
             b.lamp(rx - 0.01, sill + 0.2 + i as f32 * 0.12, 0.0, hw * 1.6, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
         }
     }
-    b.axle(fx - 0.85, hw, r, 0.3);
-    b.axle(rx + 1.2, hw, r, 0.34);
-    if heavy {
-        b.axle(rx + 2.4, hw, r, 0.34);
-    }
     b.lamps(rx, sill + 0.15, hw - 0.15, 0.22, 0.14, -1.0, TAIL);
-    b.wear_marks(cr - lockers, cr - 0.3, deck + 0.15, deck + 0.55, hw - 0.01, col);
-    if b.near.is_some() {
-        let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
-        heavy::chassis(b, fx - 0.85, rears, r, hw, None);
-    }
 }
 
 fn garbage_truck(b: &mut B, col: [f32; 3]) {
@@ -1862,23 +1920,23 @@ fn garbage_truck(b: &mut B, col: [f32; 3]) {
     truck_cab(b, &shape, [0.62, 0.62, 0.61]);
     // Compactor body with a rounded top and a hopper.
     let body_col = mix(col, [0.15, 0.32, 0.12], if b.m.livery.base() == Livery::Utility || matches!(b.m.livery, Livery::Fleet(..)) { 0.0 } else { 0.6 });
-    b.ext(&[(rx + 0.9, 0.8), (cr - 0.1, 0.8), (cr - 0.1, 3.0), (cr - 0.5, 3.35), (rx + 1.3, 3.35), (rx + 0.9, 3.0)], hw, body_col);
-    b.ext(&[(rx, 0.7), (rx + 0.9, 0.7), (rx + 0.9, 3.2), (rx + 0.3, 2.9), (rx, 2.0)], hw - 0.05, mul(body_col, 0.7));
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
+    let floor = 1.05;
     b.axle(fx - 0.8, hw, r, 0.3);
-    b.axle(rx + 1.6, hw, r, 0.3);
-    b.axle(rx + 2.7, hw, r, 0.3);
-    b.lamps(fx - 0.6, 2.85, 0.4, 0.2, 0.12, 1.0, AMBER);
-    b.lamps(rx, 1.0, hw - 0.2, 0.25, 0.25, -1.0, TAIL);
-    b.wear_marks(rx + 1.1, cr - 0.3, 1.0, 2.8, hw, body_col);
+    b.axle(rx + 1.75, hw, r, 0.3);
+    b.axle(rx + 2.85, hw, r, 0.3);
+    marks::light_bar(b, cr + 0.75, 2.79, 1.5, AMBER, AMBER, true);
+    b.wear_marks(rx + 1.1, cr - 0.3, floor + 0.35, 2.8, hw, body_col);
     if b.near.is_some() {
-        heavy::chassis(b, fx - 0.8, &[rx + 1.6, rx + 2.7], r, hw, None);
-        // The bin lift arms and the hopper lip at the back.
-        for s in [-1.0f32, 1.0] {
-            b.body.beam(Vec3::new(rx - 0.05, 0.6, s * (hw - 0.25)), Vec3::new(rx - 0.05, 1.6, s * (hw - 0.25)), 0.08, c4([0.85, 0.55, 0.05]));
-        }
-        b.bx((rx - 0.08, 1.0, 0.0), (0.12, 0.1, hw * 1.5), [0.85, 0.55, 0.05]);
+        heavy::chassis(b, fx - 0.8, &[rx + 1.75, rx + 2.85], r, hw, None);
+        works::packer(b, rx, (cr - 0.1, floor), hw, body_col);
+        b.lamps(rx, 2.62, hw - 0.32, 0.30, 0.12, -1.0, TAIL);
+        b.lamps(rx, 0.56, hw - 0.30, 0.34, 0.12, -1.0, TAIL);
+        return;
     }
+    b.ext(&[(rx + 0.9, floor), (cr - 0.1, floor), (cr - 0.1, 3.0), (cr - 0.5, 3.35), (rx + 1.3, 3.35), (rx + 0.9, 3.0)], hw, body_col);
+    b.ext(&[(rx, 0.7), (rx + 0.9, 0.7), (rx + 0.9, 3.2), (rx + 0.3, 2.9), (rx, 2.0)], hw - 0.05, mul(body_col, 0.7));
+    b.bx(((rx + fx) * 0.5, 0.72, 0.0), (len - 0.4, 0.45, hw * 1.2), TRIM);
+    b.lamps(rx, 1.0, hw - 0.2, 0.25, 0.25, -1.0, TAIL);
 }
 
 // ── buses ───────────────────────────────────────────────────────────────────
@@ -2260,14 +2318,18 @@ pub fn food_stall(k: u8) -> (MeshData, MeshData) {
 
 // ── fleet liveries ──────────────────────────────────────────────────────────
 
-/// Stripes and a lit sign panel for a business fleet, placed for the body.
+/// A business fleet's marks, placed for the body: a stripe and a lit panel
+/// with the trade's word on a van or a box, a decal and a roof sign on a
+/// car, beacons on site and city vehicles.
 fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
     let m = *b.m;
-    // [r34-offroad] No marks on a military vehicle: no insignia.
-    if m.livery == Livery::Transit || m.livery == Livery::Military || m.body.is_bus() || m.body == BodyType::DeliveryBot {
+    // [r34-offroad] No marks on a military vehicle: no insignia. (The
+    // emergency services' own are `service`'s.)
+    if matches!(m.livery, Livery::Transit | Livery::Military) || Service::of(m.livery).is_some() || m.body.is_bus() || m.body == BodyType::DeliveryBot {
         return;
     }
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
+    let len = drawn_length(&m);
+    let word = marks::trade(m.livery);
     match m.body {
         BodyType::DeliveryVan | BodyType::BoxVan | BodyType::PanelTruck | BodyType::GarbageTruck | BodyType::Curtainsider => {
             let (hw, x, y, w, h) = match m.body {
@@ -2275,44 +2337,42 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
                 BodyType::BoxVan => (1.05, -1.2, 1.9, 3.4, 1.4),
                 BodyType::PanelTruck => (1.2, -1.0, 2.2, 4.4, 1.6),
                 BodyType::Curtainsider => (1.22, -1.0, 2.2, 4.4, 1.6),
-                _ => (1.2, -0.8, 2.1, 3.0, 1.3),
+                _ => (1.22, -0.55, 2.1, 3.0, 1.3),
             };
             // A stripe along the bottom and a lit logo panel.
             b.sides(x, y - h * 0.5 - 0.2, hw, w + 0.6, 0.18, accent);
-            if m.livery.base() == Livery::Construction {
-                for i in 0..5 {
-                    b.lamp(-len * 0.5 - 0.01, 0.7 + i as f32 * 0.12, 0.0, 1.8, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
+            if m.livery.base() == Livery::Construction && m.body != BodyType::GarbageTruck {
+                if b.near.is_some() {
+                    marks::chevrons(b, -len * 0.5 - 0.075, 0.44, 1.5, 0.12, [0.62, 0.38, 0.02], [0.02, 0.02, 0.022]);
+                } else {
+                    for i in 0..3 {
+                        b.lamp(-len * 0.5 - 0.01, 0.38 + i as f32 * 0.09, 0.0, 1.5, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
+                    }
                 }
             }
             if let Livery::Corp(colour, mark) = m.livery {
                 // [megacorp] The corp's logo, big on the box.
                 corp_logo(b, x, y, hw, (h * 0.85).min(w * 0.6), colour, mark);
             } else {
-                b.sides(x, y, hw, w * 0.5, h * 0.6, accent);
-                b.lit_sides(x, y, hw + 0.005, w * 0.42, h * 0.45, sign);
-                // Brand emblem: a dark square inside the lit panel.
-                b.lit_sides(x, y, hw + 0.01, h * 0.25, h * 0.25, mul(accent, 0.2));
+                marks::side_sign(b, x, y, hw, w * 0.5, h * 0.6, accent, sign, word);
             }
         }
         BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Coupe if m.livery.base() == Livery::Taxi => taxi_marks(b, accent, sign),
         // [r17-goods] A nuclear convoy's escort.
-        BodyType::Suv | BodyType::Pickup if m.livery == Livery::Escort => goods::escort_marks(b, 1.87, 0.97),
+        BodyType::Suv | BodyType::Pickup if m.livery == Livery::Escort => goods::escort_marks(b, 0.97),
         BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Pickup | BodyType::Coupe | BodyType::CyberTruck => {
-            // Door decal and a lit roof topper.
-            b.sides(0.0, 0.7, if matches!(m.body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck) { 0.97 } else { 0.89 }, 1.2, 0.3, accent);
-            let roof = match m.body {
-                BodyType::Suv | BodyType::Pickup => 1.87,
-                BodyType::CyberTruck => 1.95,
-                BodyType::Coupe => 1.27,
-                _ => 1.55,
-            };
-            b.lights.boxed(Vec3::new(-0.4, roof + 0.13, 0.0), Vec3::new(0.5, 0.22, 0.12), 0.0, c4(sign));
+            // A decal on the doors and a lit sign on the roof.
+            let (hw, y) = if matches!(m.body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck) { (0.97, 0.80) } else { (0.89, 0.62) };
+            b.sides(0.0, y, hw, 1.2, 0.22, accent);
+            if let Some((x, y, _)) = b.roof {
+                marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.16, 0.21, 0.66), word, sign, true);
+            }
         }
         // [r31-vehicles] A delivery scooter's sign is on its top box
         // (`bikes::delivery`).
         BodyType::Scooter | BodyType::Motorcycle => return,
         BodyType::Semi => {
-            b.lit_sides(len * 0.5 - 1.1, 2.75, 1.17, 0.9, 0.3, sign);
+            marks::side_sign(b, len * 0.5 - 2.2 + 0.44, 3.46, 1.12, 0.62, 0.30, accent, sign, word);
             // [megacorp] The logo on the trailer (a bare chassis has none).
             if let Livery::Corp(colour, mark) = m.livery {
                 if nd_sim::vehicle::chassis_of(m.boxed).is_none() {
@@ -2327,16 +2387,14 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
         }
         _ => {}
     }
-    if matches!(m.livery.base(), Livery::Construction | Livery::Utility) {
-        // Beacon on the roof of the cab.
-        let (x, y) = match m.body {
-            BodyType::PanelTruck | BodyType::BoxVan | BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::Curtainsider | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (len * 0.5 - 1.0, 2.5),
-            BodyType::Semi => (len * 0.5 - 1.0, 3.2),
-            BodyType::GarbageTruck => (len * 0.5 - 1.0, 2.85),
-            BodyType::Pickup => (0.0, 1.9),
-            _ => (0.0, 2.55),
-        };
-        b.lights.boxed(Vec3::new(x, y + 0.08, 0.0), Vec3::new(0.18, 0.14, 0.5), 0.0, c4(AMBER));
+    // Beacons on the cab's roof (some bodies have a light bar there).
+    let bar = matches!(m.body, BodyType::TowTruck | BodyType::HeavyTow | BodyType::GarbageTruck | BodyType::FlaskCarrier);
+    if let (Livery::Construction | Livery::Utility, Some((x, y, hw)), false) = (m.livery.base(), b.roof, bar) {
+        let car = matches!(m.body, BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Pickup | BodyType::Coupe | BodyType::CyberTruck);
+        for s in [-1.0f32, 1.0] {
+            // Beside the sign on a car, over the corners of a cab.
+            marks::beacon(b, Vec3::new(if car { x - 0.02 } else { x }, y, s * if car { 0.47f32.min(hw) } else { hw * 0.72 }));
+        }
     }
 }
 
@@ -2345,8 +2403,10 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
 /// length and height. Above the logo panel on a box, on the cab doors of
 /// the site lorries and wreckers; `None` for bodies with no place for it.
 pub fn name_strip(m: &VehicleModel) -> Option<(f32, f32, f32, f32, f32)> {
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
-    let fx = len * 0.5;
+    if Service::of(m.livery).is_some() {
+        return None;
+    }
+    let fx = drawn_length(m) * 0.5;
     Some(match m.body {
         BodyType::DeliveryVan => (-0.6, 2.12, 1.0, 2.6, 0.34),
         BodyType::BoxVan => (-1.2, 2.72, 1.05, 3.4, 0.42),
@@ -2354,9 +2414,9 @@ pub fn name_strip(m: &VehicleModel) -> Option<(f32, f32, f32, f32, f32)> {
         BodyType::Curtainsider => (-1.0, 3.12, 1.22, 4.4, 0.46),
         BodyType::GarbageTruck => (-0.8, 2.86, 1.2, 3.0, 0.4),
         BodyType::Semi if nd_sim::vehicle::chassis_of(m.boxed).is_none() => (-1.4, 3.45, crate::CONTAINER_W * 0.5, 5.0, 0.48),
-        BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (fx - 0.95, 1.22, if m.body == BodyType::FlaskCarrier { 1.2 } else { 1.17 }, 0.95, 0.28),
-        BodyType::TowTruck => (fx - 1.05, 1.12, 1.0, 0.9, 0.26),
-        BodyType::HeavyTow => (fx - 1.25, 1.32, 1.2, 1.1, 0.3),
+        BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (fx - 0.84, 1.46, if m.body == BodyType::FlaskCarrier { 1.2 } else { 1.17 }, 0.95, 0.26),
+        BodyType::TowTruck => (fx - 0.84, 1.10, 1.0, 0.85, 0.26),
+        BodyType::HeavyTow => (fx - 0.86, 1.50, 1.2, 0.95, 0.28),
         _ => return None,
     })
 }
@@ -2392,47 +2452,30 @@ pub fn fleet_name_mesh(model: &VehicleModel, pal: &Palette) -> Option<MeshData> 
     Some(m)
 }
 
-/// [taxis] A cab: a checker band along both sides, a wide lit TAXI sign on
-/// the roof (two bright faces, readable from above and from the street), a
-/// neon sill strip and underglow in the cab's accent so the fleet glows at
-/// night: the cyberpunk cab.
+/// [taxis] A cab: a checker band along the doors, the lit TAXI sign across
+/// the roof (dark while the cab is hired: `boxed` 1 in the variant), a neon
+/// strip along the sills and an underglow in the cab's accent.
 fn taxi_marks(b: &mut B, dark: [f32; 3], sign: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let tall = matches!(m.body, BodyType::Suv);
-    let hw = match m.body {
-        BodyType::Hatchback => 0.84,
-        BodyType::Suv => 0.97,
-        BodyType::Coupe => 0.93,
-        _ => 0.89,
-    };
-    let roof = match m.body {
-        BodyType::Suv => 1.87,
-        BodyType::Coupe => 1.27,
-        _ => 1.5,
-    };
-    // Checker band: alternating dark squares along the doors.
-    let y = if tall { 0.95 } else { 0.72 };
-    let sq = 0.16;
-    let n = ((len * 0.62) / sq) as i32;
-    let x0 = -(n as f32) * sq * 0.5;
+    let CarDims { len, sill, belt, hw, ax_f, ax_r, r, .. } = CarDims::of(&m);
+    // Two rows of squares between the wheels.
+    let sq = 0.105;
+    let y = lerp_f(sill, belt, 0.62) - sq * 0.5;
+    let (x0, x1) = (ax_r + r + 0.14, ax_f - r - 0.14);
+    let n = ((x1 - x0) / sq) as i32;
+    let x0 = (x0 + x1 - n as f32 * sq) * 0.5;
     for i in 0..n {
-        for row in 0..2 {
-            if (i + row) % 2 == 0 {
-                let x = x0 + (i as f32 + 0.5) * sq;
-                b.sides(x, y + row as f32 * sq, hw + 0.004, sq, sq, dark);
-            }
-        }
+        let row = i % 2;
+        b.sides(x0 + (i as f32 + 0.5) * sq, y + row as f32 * sq, hw + 0.004, sq, sq, dark);
     }
-    // Roof sign: a lit box across the roof, its top lit too for the
-    // camera overhead.
-    if b.detail {
-        b.bx((-0.25, roof + 0.03, 0.0), (0.9, 0.06, 0.7), dark);
+    if let Some((x, y, _)) = b.roof {
+        marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.23, 0.20, 0.76), "TAXI", sign, m.boxed == 0);
     }
-    b.lights.boxed(Vec3::new(-0.25, roof + 0.2, 0.0), Vec3::new(0.75, 0.26, 0.6), 0.0, c4(sign));
-    // Neon sill strip and underglow in the cab's accent.
     let neon = at(&b.pal.vehicle_neon, m.paint as usize);
-    b.lit_sides(0.0, if tall { 0.46 } else { 0.32 }, hw, len * 0.7, 0.05, neon);
+    match (&b.form, b.near) {
+        (Some(f), Some(d)) => kit::sill_light(&mut b.lights, f, d.close(), neon),
+        _ => b.lit_sides(0.0, sill + 0.04, hw, len * 0.5, 0.05, neon),
+    }
     b.underglow(len * 0.85, hw * 1.05, neon);
 }
 

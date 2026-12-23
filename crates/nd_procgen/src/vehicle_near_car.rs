@@ -192,6 +192,9 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
 
     let paint = part(col, kind::PAINT, 1.0);
     let black = part(TRIM, kind::TRIM, 1.0);
+    // The doors of a black-and-white.
+    let police = m.livery == Livery::Police;
+    let leaf = if police { part(super::service::WHITE, kind::PAINT, 1.0) } else { paint };
     let cheap = m.class == VehicleClass::Cheap;
     // ── the lines the sides are cut along ──
     let ra = f.arch;
@@ -276,7 +279,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
             let mut one = MeshData::default();
             k.wrap.panel(&mut one, &out, c, 0.0, k.hem, false);
             let mut own = MeshData::default();
-            k.wrap.panel(&mut own, &out, paint, 0.0, k.hem, false);
+            k.wrap.panel(&mut own, &out, leaf, 0.0, k.hem, false);
             // The odd door on one side, its own on the other.
             if b.rng.random_bool(0.5) {
                 odd_side.append(&one);
@@ -286,7 +289,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
                 mirrored(&mut odd_side, &one);
             }
         } else {
-            k.wrap_panel(&out, paint);
+            k.wrap_panel(&out, leaf);
         }
     }
     // The rear door's back edge: down from the rear pillar and round the
@@ -314,7 +317,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
             p.push(pt(g.along(rear_edge(y)), y));
         }
         let out = dense(&p, k.seg);
-        k.wrap_panel(&out, paint);
+        k.wrap_panel(&out, leaf);
     }
     // ── rockers ──
     {
@@ -390,6 +393,9 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     underside(&mut k);
     fittings(&mut k, &m, col, doors);
     super::kit::dress(b, &mut k, doors, col);
+    if police {
+        super::service::police_marks(b, &mut k, doors);
+    }
 
     let (body, lights, glass, whole) = (k.body, k.lights, k.glass, k.whole);
     both(&mut b.body, &body);
@@ -410,6 +416,8 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
         let z = f.half(ax, cy + ra + 0.01) - 0.012;
         super::rims::axle(b, d, ax, r, z, tire);
     }
+    let x = lerp(roof_r, roof_f, 0.55);
+    b.roof = Some((x, f.roof_y(x, 0.0), f.gutter(x).z - 0.10));
     b.form = Some(f.clone());
 }
 
@@ -820,7 +828,13 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let rubber = part(RUBBER, kind::TRIM, 0.8);
     let h = look_hash(m);
     let two_tone = m.livery == Livery::None && ((m.tuned && h % 3 == 0) || (dear && h % 4 == 1));
-    let roof_c = if two_tone { gloss } else { paint };
+    let roof_c = if m.livery == Livery::Police {
+        part(super::service::WHITE, kind::PAINT, 1.0)
+    } else if two_tone {
+        gloss
+    } else {
+        paint
+    };
     let glass_c = part(GLASS, kind::GLASS, 1.0);
     let house = &k.house;
     let (x0, xe, x1, x2) = (house.x0, house.xe, house.x1, house.x2);

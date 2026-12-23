@@ -34,7 +34,8 @@ fn on(s: &Shell, close: bool, step: f32, f: impl FnOnce(&Box5)) {
     let l = Lines::of(s, close);
     let dist = |q: Vec3| s.d(q);
     let skin = Skin { d: &dist };
-    f(&Box5::with_step(s, &l, &skin, close, step))
+    let bx = Box5::with_step(s, &l, &skin, close, step);
+    f(&bx);
 }
 
 /// The wind deflector over a tractor's cab from `x.0` to `x.1`, `y.0` to
@@ -71,8 +72,8 @@ pub(super) fn fairing(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f3
 }
 
 /// A refuse truck's packer behind the cab: the ribbed body from `x1` back
-/// to the tailgate, the hopper in it, the lift for the bins.
-pub(super) fn packer(b: &mut B, rx: f32, x1: f32, hw: f32, col: [f32; 3]) {
+/// to the tailgate, its floor at `y0`, the hopper, the lift for the bins.
+pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f32; 3]) {
     let Some(d) = b.near else { return };
     let close = d.close();
     let step = if close { 0.35 } else { 0.9 };
@@ -81,10 +82,10 @@ pub(super) fn packer(b: &mut B, rx: f32, x1: f32, hw: f32, col: [f32; 3]) {
     let body = Shell {
         nose: flat(x1),
         tail: flat(xg),
-        wide: Curve::new(&[(0.8, hw - 0.02), (1.1, hw), (9.0, hw)]),
+        wide: Curve::new(&[(y0, hw - 0.02), (y0 + 0.25, hw), (9.0, hw)]),
         roof: Curve::new(&[(xg, 3.10), (xg + 0.35, 3.34), (x1 - 0.45, 3.35), (x1, 3.05)]),
         hw,
-        y0: 0.82,
+        y0,
         bow: 0.0,
         bow_back: 0.0,
         crown: 0.06,
@@ -100,14 +101,18 @@ pub(super) fn packer(b: &mut B, rx: f32, x1: f32, hw: f32, col: [f32; 3]) {
         for i in 0..=n {
             let x = lerp(xg + 0.10, x1 - 0.10, i as f32 / n as f32);
             let y1 = bx.l.side_top(x);
-            rail(&bx.side, &mut o.body, &[Vec2::new(x, 0.90), Vec2::new(x, (0.9 + y1) * 0.5), Vec2::new(x, y1)], 0.070, -0.004, 0.020, c);
+            rail(&bx.side, &mut o.body, &[Vec2::new(x, y0 + 0.08), Vec2::new(x, (y0 + y1) * 0.5), Vec2::new(x, y1)], 0.070, -0.004, 0.020, c);
         }
-        for y in [0.93, 1.32] {
+        for y in [y0 + 0.10, y0 + 0.36] {
             let p: Vec<Vec2> = lines(xg + 0.06, x1 - 0.06, 0.8).into_iter().map(|x| Vec2::new(x, y)).collect();
             rail(&bx.side, &mut o.body, &p, 0.080, -0.004, 0.022, c);
         }
         o.both(b);
     });
+    // The frame it stands on.
+    for s in [-1.0f32, 1.0] {
+        puff(&mut b.body, Vec3::new((x1 + xg) * 0.5, (y0 + 0.70) * 0.5, s * 0.42), ID, Vec3::new((x1 - xg) * 0.5, (y0 - 0.70) * 0.5 + 0.02, 0.05), 0.012, 1, plastic(0.4));
+    }
     // ── the tailgate with the hopper ──
     let gate = Shell {
         nose: flat(xg - 0.02),

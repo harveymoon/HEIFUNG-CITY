@@ -108,7 +108,7 @@ const ENGINE_CAB: f32 = 2.78;
 pub const ENGINE_DECK: f32 = 2.80;
 pub const TURNTABLE_X: f32 = -3.3;
 
-const WHITE: [f32; 3] = [0.80, 0.80, 0.785];
+pub(super) const WHITE: [f32; 3] = [0.74, 0.74, 0.725];
 const LIME: [f32; 3] = [0.56, 0.66, 0.05];
 
 fn paint(c: [f32; 3]) -> [f32; 4] {

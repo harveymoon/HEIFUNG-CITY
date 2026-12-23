@@ -376,6 +376,41 @@ impl<'a> Box5<'a> {
         }
     }
 
+    /// A panel in level bands of color, each up to its height.
+    pub fn banded(&self, sheet: &Sheet, m: &mut MeshData, ring: &[Pt], bands: &[(f32, [f32; 4])], hem: Option<Hem>) {
+        let mut rest = vec![ring.to_vec()];
+        for &(top, c) in bands {
+            let mut above = Vec::new();
+            for q in rest {
+                let hi = q.iter().map(|p| p.q.y).fold(f32::MIN, f32::max);
+                let lo = q.iter().map(|p| p.q.y).fold(f32::MAX, f32::min);
+                let (here, up) = if hi <= top {
+                    (vec![q], vec![])
+                } else if lo >= top {
+                    (vec![], vec![q])
+                } else {
+                    cut_level(&q, top)
+                };
+                for p in here {
+                    sheet.panel(m, &dense(&p, self.seg), c, 0.0, hem, false);
+                }
+                above.extend(up);
+            }
+            rest = above;
+        }
+    }
+
+    /// The whole shell in plain panels: its faces in `c`, the bends between
+    /// them in `edge`.
+    pub fn hull(&self, o: &mut Out, c: [f32; 4], edge: [f32; 4]) {
+        let y0 = self.s.y0;
+        let l = self.l;
+        for (sheet, ring) in [(&self.side, l.side(y0, &[], self.close)), (&self.front, l.end(y0, true)), (&self.back, l.end(y0, false)), (&self.top, l.roof())] {
+            sheet.panel(&mut o.body, &dense(&ring, self.seg), c, 0.0, None, false);
+        }
+        self.bends(&mut o.body, edge, edge, edge, false);
+    }
+
     /// A window's glass, its black print and rubber, and the walls of its
     /// opening in to the lining.
     pub fn pane(&self, sheet: &Sheet, o: &mut Out, w: &Window) {
@@ -562,6 +597,8 @@ struct Plan {
     color: [f32; 3],
     /// A window in the back, half width and heights, if any.
     rear: Option<(f32, f32, f32)>,
+    /// A crew cab's second door.
+    crew: Option<(f32, f32)>,
     /// A van's load bay with its sliding doors (not a food truck's kitchen).
     bay: bool,
     /// The headlamps.
@@ -603,6 +640,7 @@ impl Plan {
             wall: if van { x0 - 0.10 } else { s.cr + 0.06 },
             color,
             rear: s.rear,
+            crew: s.crew,
             bay: van && s.bay,
             lamps: s.lamps(),
         }
@@ -726,6 +764,14 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
         }
         panels.push((ring, w.paint));
         windows.push(Window { ring: l.bay((dr.x0 + 0.075, dr.x1 - 0.055), dr.belt, 0.080, 0.085, 0.045), dark: 0.20, print: 0.0 });
+    }
+    if let Some((x0, x1)) = p.crew {
+        let mut ring = l.bay((x0, x1), (s.y0 + 0.05, s.y0 + 0.05), 0.012, 0.014, 0.05);
+        for a in &p.arches {
+            ring = clear_of(ring, (a.0, a.1, a.2 + 0.055));
+        }
+        panels.push((ring, w.paint));
+        windows.push(Window { ring: l.bay((x0 + 0.075, x1 - 0.075), (dr.belt.0, dr.belt.0), 0.080, 0.085, 0.045), dark: 0.55, print: 0.0 });
     }
     if p.bay {
         van_sides(&bx, &mut o, p, &w);
@@ -1116,16 +1162,21 @@ pub(super) fn tail_lamp(close: bool, seg: f32, sheet: &Sheet, o: &mut Out, ring:
 
 /// A pull handle on the side at `q`, its backing dish dark.
 fn handle(bx: &Box5, o: &mut Out, q: Vec2, w: &Dress) {
-    let dish = rect((q.x - 0.085, q.x + 0.085), (q.y - 0.026, q.y + 0.026), 0.018);
-    bx.side.panel(&mut o.body, &dense(&dish, bx.seg), part(UNDER, kind::TRIM, 0.4), 0.0008, None, false);
-    let pts: Vec<(Vec3, f32)> = [(-0.080, 0.004), (-0.055, 0.022), (0.055, 0.022), (0.080, 0.004)]
+    handle_bar(&bx.side, &mut o.body, q, 0.080, if w.dear { w.chrome } else { w.black });
+}
+
+/// The same on any face, `half` as long either way, its bar in color `c`.
+pub(super) fn handle_bar(sheet: &Sheet, m: &mut MeshData, q: Vec2, half: f32, c: [f32; 4]) {
+    let dish = rect((q.x - half - 0.005, q.x + half + 0.005), (q.y - 0.026, q.y + 0.026), 0.018);
+    sheet.panel(m, &dense(&dish, 0.09), part(UNDER, kind::TRIM, 0.4), 0.0008, None, false);
+    let pts: Vec<(Vec3, f32)> = [(-half, 0.004), (-half * 0.7, 0.022), (half * 0.7, 0.022), (half, 0.004)]
         .iter()
         .map(|&(x, off)| {
-            let (p, n) = bx.side.at(q + Vec2::new(x, 0.0));
+            let (p, n) = sheet.at(q + Vec2::new(x, 0.0));
             (p + n * off, 0.011)
         })
         .collect();
-    hose(&mut o.body, &pts, 6, true, if w.dear { w.chrome } else { w.black });
+    hose(m, &pts, 6, true, c);
 }
 
 /// Door handles, mirrors on their arms, the steps under the doors, marker
@@ -1274,6 +1325,16 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
         // On a pedestal.
         puff(&mut b.body, Vec3::new(hx + 0.10, p.floor + (up_h - 0.30) * 0.5, z), glam::Quat::IDENTITY, Vec3::new(0.18, ((up_h - 0.28) * 0.5).max(0.03), 0.17), 0.02, 1, t.black);
         b.seats.push(Seat { hip, recline, feet, floor: p.floor, ceiling, wheel: (z < 0.0).then_some(wheel), aft: false });
+    }
+    if p.crew.is_some() {
+        // The crew behind them, on a bench along the back wall.
+        let hx = x_wall + 0.46;
+        for z in [-zs * 1.15, 0.0, zs * 1.15] {
+            let hip = Vec3::new(hx, p.floor + 0.44, z);
+            seat(&mut b.body, hip, 0.46, 0.16, &t, true);
+            b.seats.push(Seat { hip, recline: 0.16, feet: 0.60, floor: p.floor, ceiling, wheel: None, aft: false });
+        }
+        puff(&mut b.body, Vec3::new(hx + 0.08, p.floor + 0.12, 0.0), glam::Quat::IDENTITY, Vec3::new(0.24, 0.12, zi - 0.10), 0.02, 1, t.black);
     }
     // ── dashboard: a deep shelf under the windshield, a binnacle, the
     // middle panel turned to the driver ──
