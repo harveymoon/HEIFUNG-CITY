@@ -159,15 +159,18 @@ impl World {
         if !self.traffic.net.tolls {
             return;
         }
-        for (cid, s0) in checks {
-            let Some(car) = self.traffic.cars.get(cid) else { continue };
-            if car.bus.is_some() || car.siren || self.services.unit_of_car(cid).is_some() {
-                continue;
-            }
-            for id in self.traffic.net.avoided_booths(&car.route, s0, car.s_end) {
-                if let Some(b) = self.tolls.get_mut(id) {
-                    b.count_avoided();
-                }
+        let paying: Vec<(&[crate::traffic::LaneId], f32, f32)> = checks
+            .iter()
+            .filter_map(|&(cid, s0)| self.traffic.cars.get(cid).filter(|c| c.bus.is_none() && !c.siren && self.services.unit_of_car(cid).is_none()).map(|c| (&c.route[..], s0, c.s_end)))
+            .collect();
+        // [r44-tick] Side by side: each a search across town, and the trade's
+        // cars all set off out of it at one tick (95 ms of it on DC2).
+        let net = &self.traffic.net;
+        let look = |&(route, s0, s_end): &(&[crate::traffic::LaneId], f32, f32)| net.avoided_booths(route, s0, s_end);
+        let avoided: Vec<Vec<u32>> = if paying.len() < 3 { paying.iter().map(look).collect() } else { crate::par::each(&paying, 4, look) };
+        for id in avoided.into_iter().flatten() {
+            if let Some(b) = self.tolls.get_mut(id) {
+                b.count_avoided();
             }
         }
     }

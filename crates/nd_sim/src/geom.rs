@@ -470,27 +470,43 @@ pub fn inset_ring(poly: &[Vec2], d: f32) -> Vec<Vec2> {
 ///
 /// Built once per rebuild and queried many times; a rebuild is `O(n)` so
 /// building per query would be no better than the linear scan it replaces.
+///
+/// [r44-tick] The cells lie one after another in one list, each item with
+/// its box beside it, so a query reads straight on; items added later
+/// (`push`) wait in a short list of their own until it is worth laying
+/// the cells out again.
 #[derive(Clone, Debug, Default)]
 pub struct Grid {
     cell: f32,
     origin: Vec2,
     nx: i32,
     ny: i32,
-    cells: Vec<Vec<u32>>,
+    /// Where each cell's items start in `items` (and the last one's end).
+    starts: Vec<u32>,
+    items: Vec<(u32, Vec2, Vec2)>,
     /// Every item's box, so a box query can answer exactly.
     boxes: Vec<(Vec2, Vec2)>,
+    /// Items added since the cells were laid out.
+    late: Vec<u32>,
+}
+
+/// Items `Grid::push` leaves beside the cells before it lays them out again.
+const GRID_LATE: usize = 32;
+
+/// Has a box an inside or an edge at all (neither empty nor infinite)?
+fn box_valid(b: &(Vec2, Vec2)) -> bool {
+    b.0.is_finite() && b.1.is_finite() && b.0.x <= b.1.x && b.0.y <= b.1.y
 }
 
 impl Grid {
-    /// Index boxes of `cell` metres per cell. Items with an inverted (empty)
+    /// Index boxes of `cell` meters per cell. Items with an inverted (empty)
     /// or non-finite box are left out and never returned.
     pub fn new(cell: f32, boxes: impl IntoIterator<Item = (Vec2, Vec2)>) -> Grid {
         let boxes: Vec<(Vec2, Vec2)> = boxes.into_iter().collect();
         let cell = if cell.is_finite() && cell > 0.0 { cell } else { 1.0 };
-        let valid = |b: &(Vec2, Vec2)| b.0.is_finite() && b.1.is_finite() && b.0.x <= b.1.x && b.0.y <= b.1.y;
-        let (lo, hi) = boxes.iter().filter(|b| valid(b)).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), b| (lo.min(b.0), hi.max(b.1)));
+        let (lo, hi) = boxes.iter().filter(|b| box_valid(b)).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), b| (lo.min(b.0), hi.max(b.1)));
         if lo.x > hi.x {
-            return Grid { cell, origin: Vec2::ZERO, nx: 0, ny: 0, cells: Vec::new(), boxes };
+            return Grid { cell, boxes, ..Default::default() };
         }
         // Cap the cell count so a huge sparse set does not allocate a sea of
         // empty cells; the grid just gets coarser.
@@ -498,21 +514,48 @@ impl Grid {
         let cell = cell.max(span.max_element() / 512.0);
         let nx = ((span.x / cell).floor() as i32 + 1).max(1);
         let ny = ((span.y / cell).floor() as i32 + 1).max(1);
-        let mut g = Grid { cell, origin: lo, nx, ny, cells: vec![Vec::new(); (nx * ny) as usize], boxes };
-        for i in 0..g.boxes.len() {
-            let b = g.boxes[i];
-            if !valid(&b) {
-                continue;
-            }
-            let (x0, y0) = g.cell_of(b.0);
-            let (x1, y1) = g.cell_of(b.1);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    g.cells[(y * nx + x) as usize].push(i as u32);
-                }
+        let mut g = Grid { cell, origin: lo, nx, ny, boxes, ..Default::default() };
+        g.lay_out();
+        g
+    }
+
+    /// Lay the cells out over every item.
+    fn lay_out(&mut self) {
+        self.late.clear();
+        let mut at = vec![0u32; (self.nx * self.ny) as usize + 1];
+        let spans: Vec<Option<[i32; 4]>> = self
+            .boxes
+            .iter()
+            .map(|b| {
+                box_valid(b).then(|| {
+                    let ((x0, y0), (x1, y1)) = (self.cell_of(b.0), self.cell_of(b.1));
+                    [x0, y0, x1, y1]
+                })
+            })
+            .collect();
+        let nx = self.nx;
+        let cells = |[x0, y0, x1, y1]: [i32; 4]| (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| (y * nx + x) as usize));
+        for c in spans.iter().flatten().flat_map(|&s| cells(s)) {
+            at[c + 1] += 1;
+        }
+        for i in 1..at.len() {
+            at[i] += at[i - 1];
+        }
+        self.starts = at.clone();
+        self.items = vec![(0, Vec2::ZERO, Vec2::ZERO); at[at.len() - 1] as usize];
+        for (i, (s, b)) in spans.iter().zip(&self.boxes).enumerate() {
+            for c in s.iter().flat_map(|&s| cells(s)) {
+                self.items[at[c] as usize] = (i as u32, b.0, b.1);
+                at[c] += 1;
             }
         }
-        g
+    }
+
+    /// The items of cells `x0..=x1` of row `y`.
+    #[inline]
+    fn row(&self, y: i32, x0: i32, x1: i32) -> &[(u32, Vec2, Vec2)] {
+        let k = (y * self.nx) as usize;
+        &self.items[self.starts[k + x0 as usize] as usize..self.starts[k + x1 as usize + 1] as usize]
     }
 
     /// [r28-plancheck] Add the next item (index `len()`) with box `b`: an
@@ -521,21 +564,16 @@ impl Grid {
     /// answer exactly as a grid built with the item from the start.
     pub fn push(&mut self, b: (Vec2, Vec2)) -> bool {
         self.boxes.push(b);
-        let valid = b.0.is_finite() && b.1.is_finite() && b.0.x <= b.1.x && b.0.y <= b.1.y;
-        if !valid {
+        if !box_valid(&b) {
             return true;
         }
         let grid_hi = self.origin + Vec2::new(self.nx as f32, self.ny as f32) * self.cell;
-        if self.cells.is_empty() || b.0.x < self.origin.x || b.0.y < self.origin.y || b.1.x >= grid_hi.x || b.1.y >= grid_hi.y {
+        if self.is_empty() || b.0.x < self.origin.x || b.0.y < self.origin.y || b.1.x >= grid_hi.x || b.1.y >= grid_hi.y {
             return false;
         }
-        let i = (self.boxes.len() - 1) as u32;
-        let (x0, y0) = self.cell_of(b.0);
-        let (x1, y1) = self.cell_of(b.1);
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                self.cells[(y * self.nx + x) as usize].push(i);
-            }
+        self.late.push((self.boxes.len() - 1) as u32);
+        if self.late.len() > GRID_LATE {
+            self.lay_out();
         }
         true
     }
@@ -546,7 +584,7 @@ impl Grid {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty()
+        self.starts.is_empty()
     }
 
     /// Cell coordinates of a point, clamped onto the grid.
@@ -559,7 +597,7 @@ impl Grid {
     /// order (the order a linear scan would visit them).
     pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<u32> {
         let mut out = Vec::new();
-        if self.cells.is_empty() || !(lo.is_finite() && hi.is_finite()) {
+        if self.is_empty() || !(lo.is_finite() && hi.is_finite()) {
             return out;
         }
         // A box entirely off the grid touches nothing.
@@ -570,12 +608,21 @@ impl Grid {
         let (x0, y0) = self.cell_of(lo);
         let (x1, y1) = self.cell_of(hi);
         for y in y0..=y1 {
-            for x in x0..=x1 {
-                out.extend(self.cells[(y * self.nx + x) as usize].iter().copied().filter(|&i| boxes_overlap(self.boxes[i as usize], (lo, hi), 0.0)));
+            for &(i, a, b) in self.row(y, x0, x1) {
+                if boxes_overlap((a, b), (lo, hi), 0.0) {
+                    if out.capacity() == 0 {
+                        out.reserve(16);
+                    }
+                    out.push(i);
+                }
             }
         }
-        out.sort_unstable();
-        out.dedup();
+        // (One cell's items are in order already, each once.)
+        if (x0, y0) != (x1, y1) && out.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
+        out.extend(self.late.iter().copied().filter(|&i| boxes_overlap(self.boxes[i as usize], (lo, hi), 0.0)));
         out
     }
 
@@ -594,7 +641,7 @@ impl Grid {
     /// graph's lot fronts with no pavement node in reach: 65 ms of a build
     /// on DC2).
     pub fn nearest_within(&self, p: Vec2, reach: f32, mut dist: impl FnMut(u32) -> f32) -> Option<(u32, f32)> {
-        if self.cells.is_empty() || !p.is_finite() {
+        if self.is_empty() || !p.is_finite() {
             return None;
         }
         let (cx, cy) = self.cell_of(p);
@@ -616,21 +663,22 @@ impl Grid {
                 _ => *best = Some((i, d)),
             }
         };
+        for &i in &self.late {
+            consider(i, &mut best);
+        }
         for r in 0..=max_ring {
             let (x0, x1) = ((cx - r).max(0), (cx + r).min(self.nx - 1));
             let (y0, y1) = ((cy - r).max(0), (cy + r).min(self.ny - 1));
             for y in y0..=y1 {
                 let edge_row = y == cy - r || y == cy + r;
                 if edge_row {
-                    for x in x0..=x1 {
-                        for &i in &self.cells[(y * self.nx + x) as usize] {
-                            consider(i, &mut best);
-                        }
+                    for &(i, ..) in self.row(y, x0, x1) {
+                        consider(i, &mut best);
                     }
                 } else {
                     for x in [cx - r, cx + r] {
                         if x >= 0 && x < self.nx {
-                            for &i in &self.cells[(y * self.nx + x) as usize] {
+                            for &(i, ..) in self.row(y, x, x) {
                                 consider(i, &mut best);
                             }
                         }
@@ -926,5 +974,45 @@ mod compass_tests {
         assert_eq!(compass8(Vec2::new(1.0, 1.0)), "south-east");
         assert_eq!(compass8(Vec2::new(-1.0, -1.0)), "north-west");
         assert_eq!(COMPASS8[compass8_of(359.0)].0, "N");
+    }
+}
+
+#[cfg(test)]
+mod packed_grid_tests {
+    use super::*;
+
+    /// [r44-tick] The packed grid answers as a look at every box does, in
+    /// one cell and over many, with items added since it was laid out and
+    /// after it was laid out again.
+    #[test]
+    fn a_grid_answers_as_a_linear_scan_while_items_are_added() {
+        let r = |k: u64, m: f32| (crate::hash::mix(k, 0x6772_6964) % 10_000) as f32 / 10_000.0 * m;
+        let item = |k: u64| {
+            let a = Vec2::new(r(k * 4, 900.0), r(k * 4 + 1, 900.0));
+            (a, a + Vec2::new(r(k * 4 + 2, 60.0), r(k * 4 + 3, 9.0)))
+        };
+        // The corners first, so everything added later fits.
+        let mut boxes = vec![(Vec2::ZERO, Vec2::ZERO), (Vec2::splat(990.0), Vec2::splat(990.0)), (Vec2::splat(5.0), Vec2::ZERO)];
+        boxes.extend((0..150).map(item));
+        let mut grid = Grid::new(40.0, boxes.iter().copied());
+        for step in 0..GRID_LATE as u64 * 2 + 9 {
+            for q in 0..12 {
+                let k = 10_000 + step * 100 + q;
+                let lo = Vec2::new(r(k, 1000.0) - 20.0, r(k + 50, 1000.0) - 20.0);
+                // Points, a cell's worth and a good part of the map.
+                let hi = lo + Vec2::splat([0.0, 12.0, 300.0][q as usize % 3]);
+                let want: Vec<u32> = (0..boxes.len() as u32).filter(|&i| box_valid(&boxes[i as usize]) && boxes_overlap(boxes[i as usize], (lo, hi), 0.0)).collect();
+                assert_eq!(grid.in_box(lo, hi), want, "step {step}, {lo:?} to {hi:?}");
+                let dist = |i: u32| {
+                    let b = boxes[i as usize];
+                    if box_valid(&b) { lo.distance(lo.clamp(b.0, b.1)) } else { f32::INFINITY }
+                };
+                let near = (0..boxes.len() as u32).map(|i| (i, dist(i))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                assert_eq!(grid.nearest(lo, dist), near, "step {step}, nearest {lo:?}");
+            }
+            let b = item(1_000 + step);
+            boxes.push(b);
+            assert!(grid.push(b), "it fits");
+        }
     }
 }

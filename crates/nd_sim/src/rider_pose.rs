@@ -269,7 +269,7 @@ pub fn rider_spread(id: CitizenId, prev: SVec2, now: SVec2, heading: f32) -> SVe
 
 /// [r29-cycling] The cars on the road (`World::traffic`), by 8 m cell:
 /// (front, unit heading, length), for `clear_of_cars`.
-pub type CarCells = std::collections::HashMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
+pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
 
 /// [r29-cycling] The cars on the road, gathered once a frame.
 /// [third fix pass] And the cars parked at the kerb: the review's queue shot
@@ -277,7 +277,7 @@ pub type CarCells = std::collections::HashMap<(i32, i32), Vec<(SVec2, SVec2, f32
 /// kerb (the remote `find cars` there found no traffic car), where the bike
 /// line runs over the parking strip.
 pub fn road_cars(w: &World) -> CarCells {
-    let mut cells = CarCells::new();
+    let mut cells = CarCells::default();
     let mut add = |front: SVec2, fwd: SVec2, len: f32| cells.entry(((front.x / 8.0).floor() as i32, (front.y / 8.0).floor() as i32)).or_default().push((front, fwd, len));
     for (_, car) in w.traffic.cars.iter() {
         if !car.entering {
@@ -397,7 +397,7 @@ mod tests {
     /// clear of every car is drawn where it is.
     #[test]
     fn a_standing_rider_is_drawn_beside_a_car_not_on_it() {
-        let mut cars = CarCells::new();
+        let mut cars = CarCells::default();
         cars.entry((0, 0)).or_default().push((SVec2::new(5.0, 1.0), SVec2::X, 4.5));
         let on = SVec2::new(3.0, 1.3);
         let push = clear_of_cars(&cars, on, 0.0);

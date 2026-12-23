@@ -15,7 +15,7 @@ use crate::buildings::BuildingId;
 use crate::citizens::CitizenId;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// Grid cell for the rack index, metres.
 pub const CELL: f32 = 64.0;
@@ -338,7 +338,7 @@ pub struct BikeParking {
     pub disabled: bool,
     /// Rack keys by grid cell. Rebuilt with the racks; not saved.
     #[serde(skip)]
-    grid: HashMap<(i32, i32), Vec<u64>>,
+    grid: crate::hash::FastMap<(i32, i32), Vec<u64>>,
     #[serde(skip)]
     indexed: bool,
 }

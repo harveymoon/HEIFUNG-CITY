@@ -80,9 +80,9 @@ const RING_CREEP: f32 = 0.5;
 #[derive(Clone, Debug, Default)]
 pub struct RingLanes {
     /// Every node on a ring (junctions and plain bends).
-    pub nodes: HashMap<NodeId, RingNode>,
+    pub nodes: crate::hash::FastMap<NodeId, RingNode>,
     /// Ring road lanes and the connectors between them.
-    pub circulating: HashSet<LaneId>,
+    pub circulating: crate::hash::FastSet<LaneId>,
     /// Extra routing cost per lane (empty when there are no rings).
     penalty: Vec<f32>,
 }

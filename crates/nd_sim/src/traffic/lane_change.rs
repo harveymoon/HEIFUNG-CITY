@@ -33,11 +33,17 @@ impl Traffic {
     /// a vehicle of length `len` standing at `s`.
     pub(super) fn neighbours_at(&self, lane: LaneId, s: f32, len: f32, skip: CarId) -> (Option<(CarId, f32)>, Option<(CarId, f32)>) {
         let tl = &self.net.lanes[lane as usize];
-        let cars: Vec<CarId> = tl.cars.iter().copied().filter(|&c| c != skip).collect();
-        let pos = cars.iter().position(|&o| self.cars[o].s > s).unwrap_or(cars.len());
-        let leader = cars.get(pos).map(|&l| (l, self.cars[l].s - s - self.cars[l].length()));
-        let follower = if pos > 0 {
-            let f = cars[pos - 1];
+        // The first ahead of `s`, and the last before that one.
+        let (mut ahead, mut behind) = (None, None);
+        for &o in tl.cars.iter().filter(|&&c| c != skip) {
+            if self.cars[o].s > s {
+                ahead = Some(o);
+                break;
+            }
+            behind = Some(o);
+        }
+        let leader = ahead.map(|l| (l, self.cars[l].s - s - self.cars[l].length()));
+        let follower = if let Some(f) = behind {
             Some((f, s - self.cars[f].s - len))
         } else {
             tl.prev

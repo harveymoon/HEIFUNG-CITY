@@ -358,9 +358,20 @@ impl World {
             if h.cost < best.cost * 0.9 {
                 // Near a company: a rider it had no cab for (it buys more).
                 // Far from any: the demand a new company opens on.
-                let near = self
-                    .taxi_companies()
-                    .into_iter()
+                // [r44-tick] (Looked up once for everyone deciding this tick:
+                // it is a look at every building.)
+                let fresh;
+                let yards = match &self.taxis.yards {
+                    Some(y) => y,
+                    None => {
+                        fresh = self.taxi_companies();
+                        &fresh
+                    }
+                };
+                debug_assert_eq!(*yards, self.taxi_companies());
+                let near = yards
+                    .iter()
+                    .copied()
                     .filter_map(|c| self.building_lot(c).map(|l| (c, l.center.distance(q.from))))
                     .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                     .filter(|(_, d)| *d < taxi::PICKUP_REACH * 1.5);

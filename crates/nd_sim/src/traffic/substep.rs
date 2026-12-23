@@ -28,7 +28,7 @@ pub(super) struct Step {
 }
 
 /// Kerb spots claimed this substep, per lane: `(front at, length, car)`.
-pub(super) type Claims = HashMap<LaneId, Vec<(f32, f32, CarId)>>;
+pub(super) type Claims = crate::hash::FastMap<LaneId, Vec<(f32, f32, CarId)>>;
 
 impl Traffic {
     /// Kerb positions where a car has waited long enough to be let in.
@@ -36,7 +36,7 @@ impl Traffic {
         // Each claim: where the kerb car's front will be, how long it is
         // and who it is. A spot near the start of a lane also holds up
         // traffic still on the lanes feeding it.
-        let mut claims: Claims = HashMap::new();
+        let mut claims: Claims = Default::default();
         // A car stopped at the end of its lane for the lane change its
         // turn needs is let in the same way (the zip: the driver behind
         // in the next lane leaves it a gap as the queue moves up).

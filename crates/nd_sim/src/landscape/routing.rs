@@ -16,6 +16,23 @@ impl Landscape {
         g.route(self, from, to)
     }
 
+    /// [r44-tick] How far it is over the water from `from` to each of `to`,
+    /// as `meters` reckons it from the route there (it may read nothing else
+    /// but the water); None where no water leads. Worked out once for each
+    /// two points while the water stays the same: the islands' hourly cover
+    /// asked for the same ways across the sea every hour, 165 ms on a map
+    /// with a long coast.
+    pub fn sails(&self, from: Vec2, to: impl IntoIterator<Item = Vec2>, meters: impl Fn(&[Vec2]) -> f32) -> Vec<Option<f32>> {
+        let key = self.water_key();
+        let mut kept = self.water_cache.sails.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.0 != key || kept.1.len() > SAILS_KEPT {
+            *kept = (key, Default::default());
+        }
+        to.into_iter()
+            .map(|t| *kept.1.entry([from.x, from.y, t.x, t.y].map(f32::to_bits)).or_insert_with(|| self.water_route(from, Some(t)).map(|r| meters(&r))))
+            .collect()
+    }
+
     /// [ferries] Every edge of the map that water from `from` reaches,
     /// with the shortest route out across it, nearest first. A dock on a
     /// river that runs off both sides of the map reaches both; one on a
@@ -212,14 +229,20 @@ impl MapEdge {
 pub(super) struct WaterCache {
     graph: Mutex<Option<(String, Arc<WaterGraph>)>>,
     sea: Mutex<Option<(String, Arc<Vec<bool>>)>>,
+    /// [r44-tick] How far it is over the water between two points
+    /// ([`Landscape::sails`]).
+    sails: Mutex<(String, crate::hash::FastMap<[u32; 4], Option<f32>>)>,
 }
+
+/// Sails kept at most.
+const SAILS_KEPT: usize = 4096;
 
 impl Clone for WaterCache {
     /// Empty, but for [`crate::versioned::exact_clone`]: the same graphs.
     fn clone(&self) -> Self {
         if crate::versioned::cloning_exact() {
-            if let (Ok(g), Ok(s)) = (self.graph.lock(), self.sea.lock()) {
-                return WaterCache { graph: Mutex::new(g.clone()), sea: Mutex::new(s.clone()) };
+            if let (Ok(w), Ok(g), Ok(s)) = (self.sails.lock(), self.graph.lock(), self.sea.lock()) {
+                return WaterCache { graph: Mutex::new(g.clone()), sea: Mutex::new(s.clone()), sails: Mutex::new(w.clone()) };
             }
         }
         WaterCache::default()
@@ -549,3 +572,32 @@ impl WaterGraph {
 /// (for the before/after route numbers).
 #[cfg(feature = "probes")]
 pub static PROBE_OLD_NEAREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+mod sails_tests {
+    use super::*;
+
+    /// [r44-tick] A sail is worked out once while the water stays the same,
+    /// is as long as its route, and is asked for again on other water.
+    #[test]
+    fn a_sail_is_worked_out_once() {
+        let count = std::cell::Cell::new(0);
+        let meters = |r: &[Vec2]| {
+            count.set(count.get() + 1);
+            crate::geom::path_length(r)
+        };
+        let mut l = Landscape::new(&LandscapeParams::preset(LandscapePreset::RiverValley, 3));
+        let nodes: Vec<Vec2> = l.rivers.iter().flat_map(|r| r.points.iter().step_by(7).copied()).collect();
+        let (from, to) = (nodes[0], &nodes[1..5]);
+        let first = l.sails(from, to.iter().copied(), meters);
+        let want: Vec<Option<f32>> = to.iter().map(|t| l.water_route(from, Some(*t)).map(|r| crate::geom::path_length(&r))).collect();
+        assert_eq!(first, want);
+        let asked = count.get();
+        assert!(asked > 0, "some are reached");
+        assert_eq!(l.sails(from, to.iter().copied(), meters), want);
+        assert_eq!(count.get(), asked, "kept");
+        l.rivers[0].width += 1.0;
+        l.sails(from, to.iter().copied(), meters);
+        assert!(count.get() > asked, "other water, other sails");
+    }
+}

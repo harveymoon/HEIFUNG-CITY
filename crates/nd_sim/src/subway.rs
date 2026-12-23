@@ -460,7 +460,11 @@ impl Subway {
                 .filter(|(_, v)| !v.is_empty())
                 .collect()
         };
-        let (starts, ends) = (near(from), near(to));
+        let starts = near(from);
+        if starts.is_empty() {
+            return None;
+        }
+        let ends = near(to);
         let mut best: Option<(f32, MetroPlan)> = None;
         for (la, boards) in &starts {
             for (lb, alights) in ends.iter().filter(|(lb, _)| lb != la) {

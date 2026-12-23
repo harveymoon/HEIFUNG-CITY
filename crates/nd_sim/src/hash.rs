@@ -509,6 +509,40 @@ impl std::hash::Hasher for FastHasher {
     }
 }
 
+/// [r44-tick] [`BuildFast`] for keys made of the bits of coordinates: a
+/// round coordinate's low bits are all zero, and a map takes its bucket
+/// from the low bits of the hash, so the high ones are folded into them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuildPos;
+
+impl std::hash::BuildHasher for BuildPos {
+    type Hasher = PosHasher;
+    fn build_hasher(&self) -> PosHasher {
+        PosHasher(FastHasher(0))
+    }
+}
+
+/// The hasher of [`BuildPos`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PosHasher(FastHasher);
+
+impl std::hash::Hasher for PosHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.0 ^ (self.0.0 >> 32)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+    #[inline]
+    fn write_u32(&mut self, n: u32) {
+        // Two mixes a word: the bits of a pair must not cancel.
+        self.0.add((n as u64) | (n as u64) << 32);
+    }
+}
+
+/// A `HashMap` with [`BuildPos`].
+pub type PosMap<K, V> = std::collections::HashMap<K, V, BuildPos>;
 /// A `HashMap` with [`BuildFast`].
 pub type FastMap<K, V> = std::collections::HashMap<K, V, BuildFast>;
 /// A `HashSet` with [`BuildFast`].

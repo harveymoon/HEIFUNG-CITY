@@ -270,8 +270,11 @@ impl World {
         }
         let mut notes: Vec<(CitizenId, f32, Option<&'static str>)> = Vec::new();
         let bp = &mut self.vehicles.bikes;
+        // [r44-tick] (Each one's own bike is the only one its turn changes.)
+        let mut away: slotmap::SecondaryMap<CitizenId, crate::bike_parking::ParkedBike> = slotmap::SecondaryMap::with_capacity(self.citizens.capacity());
+        away.extend(bp.bikes.iter().map(|(&id, &b)| (id, b)));
         for (id, c) in &self.citizens {
-            let entry = bp.bikes.get(&id).copied();
+            let entry = away.get(id).copied();
             if !c.owns_bike {
                 if entry.is_some() {
                     bp.home(id);
