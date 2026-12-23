@@ -1349,6 +1349,7 @@ mod dispatch_tests {
             .init_resource::<crate::nav::NavPad>()
             .init_resource::<crate::nav::NavRemote>()
             .init_resource::<crate::drive::Drive>()
+            .init_resource::<crate::render::show_cars::VehicleShow>()
             .insert_resource(crate::audio::Sound::silent());
         app
     }

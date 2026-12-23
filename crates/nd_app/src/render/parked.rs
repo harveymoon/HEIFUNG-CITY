@@ -69,15 +69,17 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         // [boot] An orange clamp on the front wheel on the street side.
         let clamp = spot.booted.then(|| {
             let (mesh, mat) = pr.clamp.get_or_insert_with(|| (meshes.add(clamp_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.45, 0.02), emissive: LinearRgba::rgb(0.9, 0.3, 0.0), perceptual_roughness: 0.5, ..default() }))).clone();
-            let len = nd_procgen::vehicles::model_length(&car.model);
-            let ax = len * 0.5 - 0.85;
             let (h, p) = (spot.heading, spot.pos);
             let left = SVec2::new(-h.sin(), h.cos());
             let middle = spot.segment.and_then(|s| w.roads.try_segment(s).map(|_| w.roads.segment_points(s))).map(|(a, b)| nd_sim::geom::project_on_segment(p, a, b).1);
             let side = if middle.is_none_or(|m| (m - p).dot(left) >= 0.0) { 1.0 } else { -1.0 };
-            let half = if car.model.body.two_wheeler() { 0.25 } else { 0.98 };
-            let local = Vec3::new(if car.model.body.two_wheeler() { len * 0.35 } else { ax }, 0.3, side * half);
-            let t = pose * Transform::from_translation(local);
+            // [r45-cars] Where the model has that wheel, its jaw behind it.
+            let two = car.model.body.two_wheeler();
+            let wheels = v.near.iter().flat_map(|n| n.wheels.iter()).map(|w| w.1);
+            let wheel = wheels.filter(|w| two || w.centre.z * side > 0.0).max_by(|a, b| a.centre.x.total_cmp(&b.centre.x));
+            let hub = wheel.map_or(Vec3::new(v.gear.front, 0.32, side * 0.80), |w| w.centre);
+            let turn = if side > 0.0 { 0.0 } else { std::f32::consts::PI };
+            let t = pose * Transform::from_translation(hub.with_z(hub.z + side * if two { 0.10 } else { 0.15 })).with_rotation(Quat::from_rotation_y(turn));
             commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded)).id()
         });
         pr.cars.insert(vid, (at, e, clamp));

@@ -21,7 +21,7 @@ use super::car_paint::CarPaintMaterial;
 use super::look::Quality;
 use super::people::{kept_look, PeopleRender};
 use super::swap::{SwapState, View};
-use super::vehicles::{near_range, near_visibility, CarDetail, VehicleRender, WheelRender, WheelTag};
+use super::vehicles::{near_range, near_visibility, CarDetail, Rolls, VehicleRender, WheelRender, WheelTag};
 use super::*;
 use crate::camera::OrbitCamera;
 use bevy::mesh::MeshTag;
@@ -76,10 +76,45 @@ pub(super) enum Part {
 #[derive(Component, Clone, Copy)]
 pub(super) struct Driven(pub CarId);
 
-/// People in the seats of a vehicle the sim knows nothing of
-/// (`show_cars.rs`), from the driver's on.
-#[derive(Component, Clone, Copy)]
-pub(super) struct Manned(pub u8);
+/// Who sits in a vehicle, on its body. Without it, it is empty: parked, on a
+/// lot, in a yard.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) enum Aboard {
+    /// The people the sim has in a road vehicle.
+    Car(CarId),
+    /// The crew of a unit standing on its beat; on scene they are out.
+    Unit(nd_sim::UnitId),
+    /// So many plain people, the same ones for the same seed: a cab waiting
+    /// for a fare, the player's car, one set down for a picture.
+    Plain { people: u8, seed: u64 },
+}
+
+impl Aboard {
+    /// From the driver's seat on; `None` is a plain person.
+    fn people(self, w: &World) -> Vec<Option<CitizenId>> {
+        match self {
+            Aboard::Car(id) => w.traffic.cars.get(id).map_or(Vec::new(), |car| in_car(w, id, car)),
+            Aboard::Unit(u) => w.services.units.get(u).filter(|u| u.state != nd_sim::services::UnitState::OnScene).map_or(Vec::new(), |_| crew(w, u)),
+            Aboard::Plain { people, .. } => vec![None; people as usize],
+        }
+    }
+
+    /// What the plain ones among them are picked by.
+    fn seed(self) -> u64 {
+        match self {
+            Aboard::Car(id) => key_of(id),
+            Aboard::Unit(u) => key_of(u),
+            Aboard::Plain { seed, .. } => seed,
+        }
+    }
+}
+
+/// A unit's crew: the station's people by name, two plain ones for a station
+/// with nobody on its payroll.
+fn crew(w: &World, u: nd_sim::UnitId) -> Vec<Option<CitizenId>> {
+    let named: Vec<Option<CitizenId>> = w.unit_crew(u).into_iter().map(Some).collect();
+    if named.is_empty() { vec![None; 2] } else { named }
+}
 
 /// A part of a closest model.
 #[derive(Component)]
@@ -192,8 +227,11 @@ fn plate_of(car: Option<nd_sim::VehicleId>, or: u64) -> u32 {
 
 /// The people the sim has in a road vehicle, by seat: whoever drives it
 /// first, then those who ride along. Nobody named at the wheel: a plain
-/// driver, the same one for the same vehicle (`None`).
-fn aboard(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
+/// driver (`None`).
+fn in_car(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
+    if let Some(u) = w.services.unit_of_car(id) {
+        return crew(w, u);
+    }
     let driver = Some(car.citizen).filter(|c| w.citizens.contains_key(*c)).or_else(|| w.cab_driver(id)).or_else(|| w.truck_driver(id));
     let mut out = vec![driver];
     let mut ride = |c: CitizenId| {
@@ -201,6 +239,11 @@ fn aboard(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
             out.push(Some(c));
         }
     };
+    if let nd_sim::Errand::Taxi(c) = car.errand {
+        if let Some(nd_sim::taxi::CabJob::Fare { rider, .. }) = w.taxis.cabs.get(c).map(|c| c.job) {
+            ride(rider);
+        }
+    }
     if let Some(b) = &car.bus {
         b.passengers.iter().copied().for_each(&mut ride);
     }
@@ -231,7 +274,7 @@ pub(super) fn sync_close_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut paints: ResMut<Assets<CarPaintMaterial>>,
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Manned>)>,
+    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>)>,
     near: Query<(), (With<CarDetail>, Without<CloseTag>, Without<WheelTag>)>,
     mut ranges: Query<&mut VisibilityRange>,
     mut wheel_meshes: Query<&mut Mesh3d, With<WheelTag>>,
@@ -304,7 +347,7 @@ pub(super) fn sync_close_cars(
         if let Some(mut v) = l.near.and_then(|n| ranges.get_mut(n).ok()) {
             *v = near_visibility();
         }
-        if let Some((ents, near_wheels)) = cars.get(e).ok().and_then(|c| c.4).and_then(|d| wr.wheels_of(d.0)) {
+        if let Some((ents, near_wheels)) = wr.wheels_of(e) {
             for (w, m) in ents.iter().zip(near_wheels) {
                 if let Ok(mut on) = wheel_meshes.get_mut(*w) {
                     on.0 = m;
@@ -316,7 +359,7 @@ pub(super) fn sync_close_cars(
     let paint = vr.paint();
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
     for &(d, e) in &close {
-        let Ok((_, _, up, _, driven, children, _)) = cars.get(e) else { continue };
+        let Ok((_, _, up, _, driven, children, ..)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
                 let (key, pal) = (up.key, assets.palette.clone());
@@ -379,9 +422,9 @@ pub(super) fn sync_close_cars(
         if !matches!(l.part, Part::Standing | Part::Rolling | Part::Half(0)) {
             continue;
         }
-        let Ok((driven, manned)) = cars.get(*e).map(|c| (c.4.map(|d| d.0), c.6)) else { continue };
+        let Ok((aboard, trailer)) = cars.get(*e).map(|c| (c.6, c.7.and_then(|r| r.trailer))) else { continue };
         let Some(Some(set)) = cc.sets.get(&l.key) else { continue };
-        if let Some((ents, _)) = driven.and_then(|id| wr.wheels_of(id)) {
+        if let Some((ents, _)) = wr.wheels_of(*e) {
             for (on, (m, ..)) in ents.iter().zip(set.wheels.iter()) {
                 if let Ok(mut have) = wheel_meshes.get_mut(*on) {
                     if have.0 != *m {
@@ -396,13 +439,10 @@ pub(super) fn sync_close_cars(
             continue;
         }
         l.looked = 0.0;
-        let (people, seed) = match (driven.and_then(|id| Some((id, w.traffic.cars.get(id)?))), manned) {
-            (Some((id, car)), _) => (aboard(w, id, car), key_of(id)),
-            (None, Some(m)) => (vec![None; m.0 as usize], e.to_bits()),
-            _ => continue,
-        };
+        let Some(aboard) = aboard else { continue };
+        let seed = aboard.seed();
         let mut want: Vec<SitterKey> = Vec::new();
-        for (i, who) in people.into_iter().take(set.seats.len()).enumerate() {
+        for (i, who) in aboard.people(w).into_iter().take(set.seats.len()).enumerate() {
             let (look, stature) = match who.and_then(|c| w.citizens.get(c).map(|x| (c, x))) {
                 Some((cid, c)) => {
                     let (look, new) = kept_look(c, cc.looks.get(&cid));
@@ -442,7 +482,9 @@ pub(super) fn sync_close_cars(
                     continue;
                 }
             };
-            let s = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), Transform::IDENTITY, NotShadowCaster, close_visibility(r), CloseTag, ChildOf(*e))).id();
+            // (In the back half of a bendy bus they turn with it.)
+            let on = trailer.filter(|_| set.seats[k.3 as usize].aft).unwrap_or(*e);
+            let s = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), Transform::IDENTITY, NotShadowCaster, close_visibility(r), CloseTag, ChildOf(on))).id();
             now.push((k, s));
         }
         for (_, old) in std::mem::replace(&mut l.sitters, now) {

@@ -165,6 +165,9 @@ impl SwapState {
 type HeatTags = (Has<CarTag>, Has<CitizenTag>, Has<BotTag>, Has<TrainTag>, Has<ParkedTag>, Has<ShipTag>, Has<super::emergency::EmergencyTag>, Has<super::stunts::StuntTag>, Has<super::air::AirTag>, Has<super::haze::Puff>);
 type GhostTags = (Has<super::BuildingTag>, Has<super::air::AirTag>, Has<TrainTag>);
 type FocusTags = (Has<CarTag>, Has<focus::UnitTag>, Has<focus::PoliceTag>, Has<focus::FocusKeep>, Has<super::emergency::EmergencyTag>);
+/// [r45-cars] What hangs on a vehicle (its nearer models, wheels, panes,
+/// lamps, trailer) and has no tags of its own: it counts as the vehicle.
+type OnVehicle = Or<(With<super::vehicles::CarDetail>, With<super::vehicles::TrailerTag>, With<super::switch_lamps::SwitchLamp>)>;
 
 /// Put every mesh in the material the current view wants: a stand-in of its
 /// original, or the original itself. A view change revisits every mesh; in
@@ -184,10 +187,18 @@ pub(super) fn swap_materials(
     mut q: Query<(Entity, &mut MeshMaterial3d<StandardMaterial>, Option<&SwapOriginal>, HeatTags, FocusTags, GhostTags)>,
     mut windows: Query<(Entity, &mut MeshMaterial3d<WindowMaterial>, Option<&SwapOriginalWindow>)>,
     mut paint_mats: ResMut<Assets<CarPaintMaterial>>,
-    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
+    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>)>,
     mut fol_mats: ResMut<Assets<FoliageMaterial>>,
     mut fols: Query<(Entity, &mut MeshMaterial3d<FoliageMaterial>, Option<&SwapOriginalExt<Foliage>>, HeatTags, FocusTags, GhostTags)>,
+    (tags, hung): (Query<(HeatTags, FocusTags, GhostTags)>, Query<&ChildOf, OnVehicle>),
 ) {
+    // What an entity counts as.
+    let counts_as = |mut e: Entity| {
+        while let Ok(on) = hung.get(e) {
+            e = on.parent();
+        }
+        tags.get(e).unwrap_or_default()
+    };
     let want = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted));
     // [r25-quickfix] A data layer's lit city by day, flat after dark.
     let want = match (want, sim.as_deref()) {
@@ -200,9 +211,12 @@ pub(super) fn swap_materials(
     }
     state.active = want;
     let overlay = mats.overlay.id();
-    for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut q {
+    for (e, mut mat, orig, mut heat_tags, mut focus_tags, mut ghost_tags) in &mut q {
         if !changed && !mat.is_changed() {
             continue;
+        }
+        if hung.contains(e) {
+            (heat_tags, focus_tags, ghost_tags) = counts_as(e);
         }
         let showing_stand_in = state.stand_ins.contains(&mat.0.id());
         // What the entity really wears: the original behind a stand-in, or
@@ -249,15 +263,12 @@ pub(super) fn swap_materials(
         }
     }
     // [r17-cars] Vehicle bodies in the car paint: the paint's effects off
-    // in a stand-in. A near model counts as its car.
-    for (e, mut mat, orig, mut heat_tags, mut focus_tags, ghost_tags, detail) in &mut paints {
+    // in a stand-in.
+    for (e, mut mat, orig) in &mut paints {
         if !changed && !mat.is_changed() {
             continue;
         }
-        if detail {
-            heat_tags.0 = true;
-            focus_tags.0 = true;
-        }
+        let (heat_tags, focus_tags, ghost_tags) = counts_as(e);
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
         swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.paints, &mut paint_mats, |p| p.params.look.z = 1.0);
     }

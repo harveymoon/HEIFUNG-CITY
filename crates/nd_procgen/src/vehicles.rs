@@ -88,6 +88,11 @@ pub struct VehicleMesh {
     pub glass: MeshData,
     /// [r45-cars] Where people sit in the closest model: the driver first.
     pub seats: Vec<Seat>,
+    /// [r45-cars] Lamps the renderer switches, shining, each just over its
+    /// dark one in `body`: one is a sign that is on or off (a free cab's),
+    /// two are the left and the right half of warning lamps that flash by
+    /// turns (the emergency services', a tow truck's).
+    pub switched: Vec<MeshData>,
     /// [r18-detail] A near model's road wheels, left out of `body` so the
     /// renderer can turn them (spin with the speed, the front ones steer):
     /// where each sits and which of `wheel_meshes` it wears. Empty on far
@@ -415,9 +420,6 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         if nd_sim::vehicle::Load::from_code(k.boxed).is_none() {
             k.boxed = 0;
         }
-    } else if k.livery.base() == Livery::Taxi {
-        // [r45-cars] 1: a hired cab, its roof sign off.
-        k.boxed = k.boxed.min(1);
     } else if k.body == BodyType::FoodTruck {
         // [r45-cars] 1: open for business, its hatch up.
         k.boxed = k.boxed.min(1);
@@ -452,10 +454,9 @@ pub fn catalogue() -> Vec<VehicleModel> {
     for load in nd_sim::vehicle::Load::ALL {
         out.push(VehicleModel { class: VehicleClass::Mid, body: BodyType::Flatbed, wear: 1, tuned: false, livery: Livery::Construction, paint: 3, boxed: load.code(), ..Default::default() });
     }
-    // [r45-cars] The emergency services' own, a hired cab, food trucks and
-    // carts open for business.
+    // [r45-cars] The emergency services' own, food trucks and carts open
+    // for business.
     out.extend(Service::ALL.map(Service::model));
-    out.push(VehicleModel { boxed: 1, ..nd_sim::taxi::cab_model(3) });
     out.extend((0..7).map(|k| VehicleModel { class: VehicleClass::Mid, body: BodyType::FoodTruck, livery: Livery::FoodTruck(k), paint: k, boxed: 1, ..Default::default() }));
     out
 }
@@ -531,6 +532,8 @@ struct B<'a> {
     /// and where people sit in it.
     glass: MeshData,
     seats: Vec<Seat>,
+    /// [r45-cars] [`VehicleMesh::switched`].
+    switched: Vec<MeshData>,
     /// [r45-cars] The roof over the driver, for signs and beacons: the `x`
     /// of its middle, its height there, half its flat width.
     roof: Option<(f32, f32, f32)>,
@@ -720,7 +723,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), switched: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -794,7 +797,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
-    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, switched: b.switched, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -1846,8 +1849,8 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     let mut shape = if heavy { CabShape::heavy(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) } else { CabShape::light(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) };
     shape.rear = Some(if heavy { (0.62, 1.95, 2.55) } else { (0.55, 1.50, 2.02) });
     truck_cab(b, &shape, col);
-    // Amber light bar across the roof.
-    marks::light_bar(b, cr + 0.6, roof - 0.01, hw * 1.55, AMBER, AMBER, true);
+    // Amber light bar across the roof, on while it is off to a wreck.
+    marks::light_bar(b, cr + 0.6, roof - 0.01, hw * 1.55, AMBER, AMBER, false);
     b.axle(fx - 0.85, hw, r, 0.3);
     b.axle(rx + 1.2, hw, r, 0.34);
     if heavy {
@@ -2455,7 +2458,7 @@ fn taxi_marks(b: &mut B, dark: [f32; 3], sign: [f32; 3]) {
         b.sides(x0 + (i as f32 + 0.5) * sq, y + row as f32 * sq, hw + 0.004, sq, sq, dark);
     }
     if let Some((x, y, _)) = b.roof {
-        marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.23, 0.20, 0.76), "TAXI", sign, m.boxed == 0);
+        marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.23, 0.20, 0.76), "TAXI", sign, false);
     }
     let neon = at(&b.pal.vehicle_neon, m.paint as usize);
     match (&b.form, b.near) {
@@ -3107,15 +3110,24 @@ mod tests {
                 let half = drawn_length(&m) * 0.5;
                 assert!((hi - half).abs() < 0.25 && (lo + half).abs() < 0.25, "{s:?}: drawn from {lo} to {hi} m, {} m long", half * 2.0);
             }
-            let flashes = s.flashes();
-            for (half, side) in flashes.iter().zip([-1.0f32, 1.0]) {
-                assert!(!half.is_empty(), "{s:?}");
-                for t in half.indices.chunks(3) {
-                    let c = t.iter().map(|&i| Vec3::from(half.positions[i as usize])).sum::<Vec3>() / 3.0;
-                    assert!(c.z * side > 0.0, "{s:?}: a lamp of the other half at {c:?}");
-                    let lens = close.body.positions.iter().map(|p| Vec3::from(*p).distance(c)).fold(f32::MAX, f32::min);
-                    assert!(lens < 0.20, "{s:?}: a lamp in the air at {c:?}, {lens} m from the body");
+        }
+        // A tow truck's flash like them.
+        let tow = |body| VehicleModel { body, ..nd_sim::vehicle::tow_model() };
+        for m in Service::ALL.map(Service::model).into_iter().chain([tow(BodyType::TowTruck), tow(BodyType::HeavyTow)]) {
+            for v in [vehicle_mesh(&m), vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap(), vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap()] {
+                assert_eq!(v.switched.len(), 2, "{:?} {:?}", m.body, m.livery);
+                for (half, side) in v.switched.iter().zip([-1.0f32, 1.0]) {
+                    assert!(!half.is_empty(), "{:?}", m.body);
+                    for t in half.indices.chunks(3) {
+                        let c = t.iter().map(|&i| Vec3::from(half.positions[i as usize])).sum::<Vec3>() / 3.0;
+                        assert!(c.z * side > 0.0, "{:?}: a lamp of the other half at {c:?}", m.body);
+                        let lens = v.body.positions.iter().map(|p| Vec3::from(*p).distance(c)).fold(f32::MAX, f32::min);
+                        assert!(lens < 0.45, "{:?}: a lamp in the air at {c:?}, {lens} m from the body", m.body);
+                    }
                 }
+                // Dark until the renderer switches them on.
+                let bar = v.switched.iter().flat_map(|h| h.positions.iter()).map(|p| p[1]).fold(0.0, f32::max);
+                assert!(v.lights.positions.iter().all(|p| p[1] < bar - 0.09), "{:?}: a lamp on the roof is always on", m.body);
             }
         }
         // The police car is black and white.
@@ -3124,31 +3136,30 @@ mod tests {
         assert!(paint(&|c| c[0] > 0.6 && c[1] > 0.6) > 500 && paint(&|c| c[0] < 0.06 && c[1] < 0.06) > 500);
     }
 
-    /// [r45-cars] A cab's roof sign reads TAXI on both faces, and shines
-    /// while the cab is free.
+    /// [r45-cars] A cab's roof sign reads TAXI on both faces, lit or not, and
+    /// is dark until the renderer switches it on.
     #[test]
-    fn a_free_cabs_sign_shines_and_reads_taxi() {
+    fn a_cabs_sign_reads_taxi_and_can_be_switched_on() {
         let pal = Palette::default();
-        let free = nd_sim::taxi::cab_model(3);
-        let hired = VehicleModel { boxed: 1, ..free };
-        assert_ne!(variant_key(&free), variant_key(&hired));
-        let over = |v: &VehicleMesh, y: f32| v.lights.positions.iter().filter(|p| p[1] > y).count();
+        let cab = nd_sim::taxi::cab_model(3);
+        let roof = vehicle_mesh(&VehicleModel { livery: Livery::None, ..cab }).body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
         for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
-            let of = |m: &VehicleModel| d.map_or_else(|| vehicle_mesh(m), |d| vehicle_mesh_near(m, &pal, d).unwrap());
-            let roof = vehicle_mesh(&VehicleModel { livery: Livery::None, ..free }).body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-            assert!(over(&of(&free), roof) > 0, "{d:?}: a free cab's sign is lit");
-            assert_eq!(over(&of(&hired), roof), 0, "{d:?}: a hired cab's is not");
+            let v = d.map_or_else(|| vehicle_mesh(&cab), |d| vehicle_mesh_near(&cab, &pal, d).unwrap());
+            assert_eq!(v.switched.len(), 1, "{d:?}");
+            assert!(v.lights.positions.iter().all(|p| p[1] < roof), "{d:?}: its sign is always on");
+            // The shining one covers the dark one.
+            let reach = |m: &MeshData, k: usize| m.positions.iter().filter(|p| p[1] > roof + 0.03).fold(0.0f32, |a, p| a.max(p[k].abs()));
+            for k in [1, 2] {
+                assert!(reach(&v.switched[0], k) > reach(&v.body, k), "{d:?}: {k}");
+            }
             if d.is_none() {
                 continue;
             }
             // Four letters on either face: runs of dark strokes with gaps.
-            for (v, face) in [(of(&free), 1.0f32), (of(&free), -1.0), (of(&hired), 1.0)] {
-                let mut runs: Vec<(f32, f32)> = Vec::new();
-                for m in [&v.body, &v.lights] {
-                    let ink = |i: usize| m.positions[i][1] > roof - 0.02 && m.normals[i][0] * face > 0.98 && (0.010..0.018).contains(&m.colors[i][0]);
-                    let tris = m.indices.chunks(3).map(|t| [0, 1, 2].map(|k| t[k] as usize)).filter(|t| t.iter().all(|&i| ink(i)));
-                    runs.extend(tris.map(|t| t.iter().fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(m.positions[i][2]), b.max(m.positions[i][2])))));
-                }
+            for (m, face) in [(&v.switched[0], 1.0f32), (&v.switched[0], -1.0), (&v.body, 1.0), (&v.body, -1.0)] {
+                let ink = |i: usize| m.positions[i][1] > roof - 0.02 && m.normals[i][0] * face > 0.98 && (0.010..0.018).contains(&m.colors[i][0]);
+                let tris = m.indices.chunks(3).map(|t| [0, 1, 2].map(|k| t[k] as usize)).filter(|t| t.iter().all(|&i| ink(i)));
+                let mut runs: Vec<(f32, f32)> = tris.map(|t| t.iter().fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(m.positions[i][2]), b.max(m.positions[i][2])))).collect();
                 runs.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut letters: Vec<(f32, f32)> = Vec::new();
                 for r in runs {

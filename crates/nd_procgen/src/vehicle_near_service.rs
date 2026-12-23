@@ -60,18 +60,6 @@ impl Service {
         }
     }
 
-    /// The two halves of its warning lamps, shining: the renderer shows them
-    /// by turns.
-    pub fn flashes(self) -> [MeshData; 2] {
-        let (x, y, w) = self.bar();
-        let c = self.lamps();
-        let mut out = [marks::bar_half(x, y, w, -1.0, c[0]), marks::bar_half(x, y, w, 1.0, c[1])];
-        for (at, h, left) in self.corners() {
-            skin::puff(&mut out[!left as usize], at, ID, h + Vec3::splat(0.004), 0.012, 1, c4(c[!left as usize]));
-        }
-        out
-    }
-
     /// The small lamps up at the corners of its body: where, half their
     /// size, and which half they flash with.
     fn corners(self) -> Vec<(Vec3, Vec3, bool)> {
@@ -109,20 +97,23 @@ pub const TURNTABLE_X: f32 = -3.3;
 pub(super) const WHITE: [f32; 3] = [0.74, 0.74, 0.725];
 const LIME: [f32; 3] = [0.56, 0.66, 0.05];
 
-/// The warning lamps on the roof and the corners, off.
+/// The warning lamps on the roof and the corners, off, and what they flash
+/// like.
 fn dark_lamps(b: &mut B, s: Service) {
     let (x, y, w) = s.bar();
     let c = s.lamps();
     marks::light_bar(b, x, y, w, c[0], c[1], false);
     for (at, h, left) in s.corners() {
-        let c = c[!left as usize];
-        let top = c.iter().fold(0.1f32, |a, v| a.max(*v));
-        let c = c.map(|v| 0.015 + 0.40 * v / top);
+        let k = !left as usize;
+        let off = marks::unlit(c[k]);
+        let on = &mut b.switched[k];
         if b.near.is_some() {
+            skin::puff(on, at, ID, h + Vec3::splat(0.004), 0.012, 1, c4(c[k]));
             skin::puff(&mut b.body, at, ID, h + Vec3::splat(0.012), 0.012, 1, plastic(1.0));
-            skin::puff(&mut b.body, at, ID, h, 0.012, 1, part(c, kind::GLOSS_BLACK, 1.0));
+            skin::puff(&mut b.body, at, ID, h, 0.012, 1, part(off, kind::GLOSS_BLACK, 1.0));
         } else if b.detail {
-            b.body.boxed(at, h * 2.0, 0.0, c4(c));
+            on.boxed(at, h * 2.0 + Vec3::splat(0.012), 0.0, c4(c[k]));
+            b.body.boxed(at, h * 2.0, 0.0, c4(off));
         }
     }
 }
@@ -313,50 +304,42 @@ pub(super) fn fire_engine(b: &mut B) {
     let bands = [(0.60, c), (0.68, paint(LIME)), (f32::MAX, c)];
     let arches = [(ar, r + 0.012, r + 0.075)];
     let slat = part([0.50, 0.505, 0.515], kind::ALLOY, 1.0);
-    for right in [true, false] {
-        let mut o = Out::default();
-        let outline = l.side(y0, &arches, close);
-        let rings: Vec<Vec<Pt>> = bays.iter().map(|&(a, z, lo)| rect((a, z), (lo, lid), 0.025)).collect();
-        for q in if close { carve(&outline, &rings) } else { vec![outline.clone()] } {
-            bx.banded(&bx.side, &mut o.body, &q, &bands, close.then_some(Hem::lip(0.005, 0.020, None)));
-        }
-        for (i, (&(a, z, lo), ring)) in bays.iter().zip(&rings).enumerate() {
-            let ring = dense(ring, bx.seg);
-            if !close {
-                bx.side.panel(&mut o.body, &ring, slat, 0.004, None, false);
-                continue;
-            }
-            walls(&bx.side, &mut o.body, &ring, 0.004, 0.045, steel(0.8));
-            // The pump's panel stands open on the left behind the cab.
-            if i == 0 && !right {
-                pump(&bx, &mut o, (a, z), (lo, lid));
-                continue;
-            }
-            let n = ((lid - lo) / 0.085).round() as usize;
-            for k in 0..n {
-                let y = lerp(lo, lid, (k as f32 + 0.5) / n as f32);
-                rail(&bx.side, &mut o.body, &[Vec2::new(a, y), Vec2::new(z, y)], (lid - lo) / n as f32 - 0.003, -0.036, -0.024, slat);
-            }
-            bx.side.panel(&mut o.body, &ring, part(UNDER, kind::ROUGH, 0.3), -0.035, None, false);
-            rail(&bx.side, &mut o.body, &[Vec2::new(a + 0.01, lo + 0.045), Vec2::new(z - 0.01, lo + 0.045)], 0.070, -0.030, -0.008, steel(1.0));
-            rail(&bx.side, &mut o.body, &[Vec2::new((a + z) * 0.5 - 0.16, lo + 0.05), Vec2::new((a + z) * 0.5 + 0.16, lo + 0.05)], 0.022, -0.010, 0.012, plastic(1.0));
-        }
-        let (ax, cy, ra) = arches[0];
-        super::cab::well(&bx, &mut o.body, ax, ra, cy);
-        let n = if close { 18 } else { 7 };
-        let path: Vec<Vec2> = (0..=n).map(|i| i as f32 / n as f32 * std::f32::consts::PI).map(|t| Vec2::new(ax + (ra + 0.02) * t.cos(), cy + (ra + 0.02) * t.sin())).collect();
-        rail(&bx.side, &mut o.body, &path, 0.050, -0.010, 0.022, steel(1.0));
-        // A lamp rail under the roof's edge.
-        let run: Vec<Vec2> = lines(rx + 0.2, x1 - 0.1, 0.8).into_iter().map(|x| Vec2::new(x, 2.44)).collect();
-        rail(&bx.side, &mut o.body, &run, 0.030, -0.002, 0.026, plastic(1.0));
-        if right {
-            o.once(b);
-        } else {
-            for (to, from) in [(&mut b.body, &o.body), (&mut b.lights, &o.lights), (&mut b.glass, &o.glass)] {
-                mirrored(to, from);
-            }
-        }
+    let mut o = Out::default();
+    let outline = l.side(y0, &arches, close);
+    let rings: Vec<Vec<Pt>> = bays.iter().map(|&(a, z, lo)| rect((a, z), (lo, lid), 0.025)).collect();
+    for q in if close { carve(&outline, &rings) } else { vec![outline.clone()] } {
+        bx.banded(&bx.side, &mut o.body, &q, &bands, close.then_some(Hem::lip(0.005, 0.020, None)));
     }
+    for (i, (&(a, z, lo), ring)) in bays.iter().zip(&rings).enumerate() {
+        let ring = dense(ring, bx.seg);
+        if !close {
+            bx.side.panel(&mut o.body, &ring, slat, 0.004, None, false);
+            continue;
+        }
+        walls(&bx.side, &mut o.body, &ring, 0.004, 0.045, steel(0.8));
+        // The pump's panel stands open behind the cab, on either side.
+        if i == 0 {
+            pump(&bx, &mut o, (a, z), (lo, lid));
+            continue;
+        }
+        let n = ((lid - lo) / 0.085).round() as usize;
+        for k in 0..n {
+            let y = lerp(lo, lid, (k as f32 + 0.5) / n as f32);
+            rail(&bx.side, &mut o.body, &[Vec2::new(a, y), Vec2::new(z, y)], (lid - lo) / n as f32 - 0.003, -0.036, -0.024, slat);
+        }
+        bx.side.panel(&mut o.body, &ring, part(UNDER, kind::ROUGH, 0.3), -0.035, None, false);
+        rail(&bx.side, &mut o.body, &[Vec2::new(a + 0.01, lo + 0.045), Vec2::new(z - 0.01, lo + 0.045)], 0.070, -0.030, -0.008, steel(1.0));
+        rail(&bx.side, &mut o.body, &[Vec2::new((a + z) * 0.5 - 0.16, lo + 0.05), Vec2::new((a + z) * 0.5 + 0.16, lo + 0.05)], 0.022, -0.010, 0.012, plastic(1.0));
+    }
+    let (ax, cy, ra) = arches[0];
+    super::cab::well(&bx, &mut o.body, ax, ra, cy);
+    let n = if close { 18 } else { 7 };
+    let path: Vec<Vec2> = (0..=n).map(|i| i as f32 / n as f32 * std::f32::consts::PI).map(|t| Vec2::new(ax + (ra + 0.02) * t.cos(), cy + (ra + 0.02) * t.sin())).collect();
+    rail(&bx.side, &mut o.body, &path, 0.050, -0.010, 0.022, steel(1.0));
+    // A lamp rail under the roof's edge.
+    let run: Vec<Vec2> = lines(rx + 0.2, x1 - 0.1, 0.8).into_iter().map(|x| Vec2::new(x, 2.44)).collect();
+    rail(&bx.side, &mut o.body, &run, 0.030, -0.002, 0.026, plastic(1.0));
+    o.both(b);
     // ── the back, the ends, the deck ──
     let (mut o, mut one) = (Out::default(), Out::default());
     let zw = l.back_side();
@@ -389,18 +372,21 @@ pub(super) fn fire_engine(b: &mut B) {
         hose(&mut o.body, &[(Vec3::new(x, top, zr), 0.014), (Vec3::new(x, yr, zr), 0.014)], round, false, steel(1.0));
     }
     puff(&mut o.body, Vec3::new(x1 - 1.05, top + 0.11, 0.86), ID, Vec3::new(0.72, 0.11, 0.24), 0.02, 1, steel(1.0));
+    // The ways up: steps on either side of the back.
+    for z in [0.98f32, 0.70] {
+        hose(&mut o.body, &[(Vec3::new(rx - 0.05, 0.62, z), 0.015), (Vec3::new(rx - 0.05, top + 0.18, z), 0.015), (Vec3::new(rx + 0.22, top + 0.20, z), 0.015)], round, false, steel(1.0));
+    }
+    for i in 0..7 {
+        let y = 0.78 + i as f32 * 0.29;
+        hose(&mut o.body, &[(Vec3::new(rx - 0.05, y, 0.98), 0.013), (Vec3::new(rx - 0.05, y, 0.70), 0.013)], round, false, steel(1.0));
+    }
+    // The rest its ladder lies on behind the cab.
+    puff(&mut o.body, Vec3::new(x1 - 0.20, top + 0.09, 0.46), ID, Vec3::new(0.035, 0.095, 0.035), 0.008, 1, steel(1.0));
+    puff(&mut o.body, Vec3::new(x1 - 0.20, top + 0.20, 0.25), ID, Vec3::new(0.05, 0.022, 0.27), 0.008, 1, plastic(1.0));
     o.both(b);
     plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.76), Vec2::new(0.22, 0.0), true, 5);
     puff(&mut one.body, Vec3::new(rx - 0.07, 0.48, 0.0), ID, Vec3::new(0.12, 0.028, hw - 0.06), 0.014, 1, steel(1.0));
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.38, 0.0), ID, Vec3::new(0.05, 0.085, hw - 0.10), 0.02, 1, plastic(1.0));
-    // The way up: a ladder on the left of the back.
-    for z in [-0.98f32, -0.70] {
-        hose(&mut one.body, &[(Vec3::new(rx - 0.05, 0.62, z), 0.015), (Vec3::new(rx - 0.05, top + 0.18, z), 0.015), (Vec3::new(rx + 0.22, top + 0.20, z), 0.015)], round, false, steel(1.0));
-    }
-    for i in 0..7 {
-        let y = 0.78 + i as f32 * 0.29;
-        hose(&mut one.body, &[(Vec3::new(rx - 0.05, y, -0.98), 0.013), (Vec3::new(rx - 0.05, y, -0.70), 0.013)], round, false, steel(1.0));
-    }
     let gold = [0.62, 0.42, 0.10];
     for side in [-1.0f32, 1.0] {
         marks::letters(&mut one.body, Vec3::new((rx + x1) * 0.5, 2.61, side * (hw + 0.002)), Vec3::Z * side, 4.6, 0.20, "CITY FIRE BRIGADE", gold);

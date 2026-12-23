@@ -1,8 +1,7 @@
-//! [land] Billionaires on the move: a flashing red and blue light bar on
-//! the police car leading the richest one's convoy (the black escort SUVs
-//! and the supercar are ordinary car models), and black-suited bodyguards
-//! on foot round a billionaire walking about, or standing at the kerb where
-//! the convoy dropped them off.
+//! [land] Billionaires on the move: black-suited bodyguards on foot around a
+//! billionaire walking about, or standing at the curb where the convoy
+//! dropped them off. (The convoy's cars are drawn with the other traffic, the
+//! police car ahead of it as the police's: `vehicles::car_model`.)
 
 use super::*;
 
@@ -11,24 +10,8 @@ pub(super) struct ConvoyTag;
 
 #[derive(Resource, Default)]
 pub(super) struct ConvoyRender {
-    /// Light bar meshes: red side lit, blue side lit.
-    bars: Option<[Handle<Mesh>; 2]>,
     guard: Option<Handle<Mesh>>,
-    lit: HashMap<CarId, Entity>,
     guards: Vec<Entity>,
-}
-
-fn bar_mesh(red_on: bool) -> MeshData {
-    let mut m = MeshData::default();
-    // [r37-app] (audit 52) The units' lenses: lit, or a tenth when dark.
-    let lens = |c: [f32; 3], on: bool| {
-        let k = if on { 1.0 } else { 0.1 };
-        [c[0] * k, c[1] * k, c[2] * k, 1.0]
-    };
-    let (r, b) = (lens(super::emergency::LIGHT_RED, red_on), lens(super::emergency::LIGHT_BLUE, !red_on));
-    m.boxed(Vec3::new(-0.3, 0.0, -0.45), Vec3::new(0.5, 0.18, 0.8), 0.0, r);
-    m.boxed(Vec3::new(-0.3, 0.0, 0.45), Vec3::new(0.5, 0.18, 0.8), 0.0, b);
-    m
 }
 
 /// A bodyguard: black suit, white shirt at the collar, dark glasses.
@@ -46,48 +29,15 @@ fn guard_mesh() -> MeshData {
     m
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Materials>, mut cr: ResMut<ConvoyRender>, mut meshes: ResMut<Assets<Mesh>>, time: Res<Time>, mut q: Query<(&mut Transform, &mut Mesh3d), With<ConvoyTag>>) {
+pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Materials>, mut cr: ResMut<ConvoyRender>, mut meshes: ResMut<Assets<Mesh>>) {
     let _t = crate::frame_stats::span("sync_convoys");
     let w = &sim.world;
-    if w.estate.convoys.is_empty() && w.estate.elites.is_empty() && cr.lit.is_empty() && cr.guards.is_empty() {
+    if w.estate.elites.is_empty() && cr.guards.is_empty() {
         return;
     }
-    if cr.bars.is_none() {
-        cr.bars = Some([meshes.add(to_mesh(&bar_mesh(true), false)), meshes.add(to_mesh(&bar_mesh(false), false))]);
-        cr.guard = Some(meshes.add(to_mesh(&guard_mesh(), false)));
-    }
-    let [red, blue] = cr.bars.clone().unwrap();
-    let guard_mesh = cr.guard.clone().unwrap();
+    let guard_mesh = cr.guard.get_or_insert_with(|| meshes.add(to_mesh(&guard_mesh(), false))).clone();
     let f = sim.frac();
-    let t = time.elapsed_secs();
-    // Light bars on the police cars leading a convoy.
-    let police: Vec<CarId> = w.estate.convoys.iter().filter_map(|c| c.police).filter(|p| w.traffic.cars.contains_key(*p)).collect();
-    let stale: Vec<CarId> = cr.lit.keys().copied().filter(|c| !police.contains(c) || sim.full_rebuild).collect();
-    for c in stale {
-        if let Some(e) = cr.lit.remove(&c) {
-            commands.entity(e).despawn();
-        }
-    }
-    for id in police {
-        let car = &w.traffic.cars[id];
-        let mut pose = car_pose(car, f, w);
-        pose.translation.y += 1.55;
-        let mesh = if super::emergency::flash_on(t, id) { red.clone() } else { blue.clone() };
-        match cr.lit.get(&id).copied() {
-            Some(e) => {
-                if let Ok((mut tf, mut m)) = q.get_mut(e) {
-                    *tf = pose;
-                    m.0 = mesh;
-                }
-            }
-            None => {
-                let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, ConvoyTag)).id();
-                cr.lit.insert(id, e);
-            }
-        }
-    }
-    // Bodyguards: round a billionaire on foot, or at the kerb where the
+    // Bodyguards: around a billionaire on foot, or at the curb where the
     // convoy left them, for the hour after.
     let tick = w.clock.tick;
     let mut spots: Vec<(SVec2, f32)> = Vec::new();

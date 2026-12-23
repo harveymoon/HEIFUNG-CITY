@@ -3,8 +3,9 @@
 //! people in the seats if asked for. They are drawn like parked ones and
 //! nothing else: the sim knows nothing of them and they are never saved.
 
-use super::close_cars::Manned;
+use super::close_cars::Aboard;
 use super::lift::Grounded;
+use super::switch_lamps::LampOf;
 use super::vehicles::VehicleRender;
 use super::*;
 
@@ -35,10 +36,12 @@ pub(super) fn sync_vehicle_show(mut commands: Commands, assets: Res<GameAssets>,
         commands.entity(e).try_despawn();
     }
     let mut out = Vec::new();
-    for c in &show.cars {
+    for (i, c) in show.cars.iter().enumerate() {
         let v = vr.variant(&mut meshes, &c.model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(c.at.x, 0.05, c.at.y)).with_rotation(Quat::from_rotation_y(-c.heading));
-        out.push(v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, Manned(c.people), Grounded)));
+        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, Aboard::Plain { people: c.people, seed: i as u64 }, Grounded));
+        v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Shown);
+        out.push(body);
         out.push(v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, Grounded)));
     }
     show.drawn.1 = out;

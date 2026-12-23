@@ -211,6 +211,7 @@ mod lot_cars;
 mod car_paint;
 mod close_cars;
 pub(crate) mod show_cars;
+mod switch_lamps;
 mod street_mirror;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
@@ -677,9 +678,10 @@ impl Plugin for RenderPlugin {
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [r14-foodtrucks] Food trucks at the kerb, open or not.
         app.init_resource::<food_trucks::FoodTruckRender>().add_systems(Update, food_trucks::sync_food_trucks.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        // Emergency vehicles, fires and rubble, after the cars they hide.
+        // Units standing, the engines' ladders, fires and rubble.
         app.add_systems(Update, emergency::sync_emergency.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        app.add_systems(Update, emergency::amber_beacons.after(sync_cars).in_set(SimSet::Sync));
+        // [r45-cars] Cabs' signs and warning lamps.
+        app.add_systems(Update, switch_lamps::switch_lamps.after(sync_cars).in_set(SimSet::Sync));
         app.add_systems(Update, emergency::hurt_markers.in_set(SimSet::Sync));
         app.add_systems(Update, fire_scene::sync_fire_scene.after(emergency::sync_emergency).in_set(SimSet::Sync));
         // [driving] Tyre smoke, skid marks, wrecks and tows.

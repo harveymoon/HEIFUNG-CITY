@@ -1,9 +1,8 @@
-//! [r14-foodtrucks] Food trucks standing at the kerb (`world.food_trucks`):
-//! the van or cart itself (the vehicle mesh in its type's livery), and when
-//! it is open for business the stall it puts out: the hatch open and lit,
-//! the awning raised over the pavement with bulbs along its edge, an
-//! A-board menu, stools and a high table (a cart's umbrella). The lights
-//! take the shared glow material, so a truck trading after dark glows.
+//! [r14-foodtrucks] Food trucks standing at the curb (`world.food_trucks`):
+//! the van or cart itself (the vehicle mesh in its type's livery, its hatch
+//! up over a lit kitchen while it is open for business), and then what it
+//! puts out on the sidewalk: an A-board menu, stools and a high table. The
+//! lights take the shared glow material, so a truck trading after dark glows.
 //! Trucks on the road are cars of the traffic model and drawn with them;
 //! at home they are out of sight in the yard.
 
@@ -44,6 +43,7 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
                 commands.entity(e).despawn();
             }
         }
+        let model = nd_sim::VehicleModel { boxed: open as u8, ..model };
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let finish = vr.finish_of(model.class);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));

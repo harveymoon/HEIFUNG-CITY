@@ -18,6 +18,9 @@ use nd_procgen::vehicles::Gear;
 
 /// The most the front wheels turn (rad): about a real car's lock.
 pub(super) const MAX_STEER: f32 = 0.65;
+/// [r45-cars] The most they are drawn turned: swung further, a wheel stood
+/// out of its arch by half a tire.
+pub(super) const LOCK: f32 = 0.5;
 /// The most a trailer folds against its tractor (rad) before it is held.
 pub(super) const MAX_HITCH: f32 = 1.3;
 /// A front axle that moves further than this in one frame jumped (a load,

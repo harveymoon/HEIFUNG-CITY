@@ -38,11 +38,44 @@ pub(super) fn letters(m: &mut MeshData, at: Vec3, n: Vec3, w: f32, h: f32, text:
     m.append(&one);
 }
 
-/// A lit box across a roof, its foot at `at` and `size` thick (x), high and
-/// wide, with `text` on its two faces; a pale dark box while not `lit`.
+/// The box of a roof sign shining, with `text` on its two faces, `over` so
+/// much larger than the box that is dark.
+fn shining(near: Option<NearDetail>, c: Vec3, size: Vec3, text: &str, sign: [f32; 3], over: f32) -> MeshData {
+    let mut m = MeshData::default();
+    let h = size * 0.5 + Vec3::splat(over);
+    let Some(d) = near else {
+        m.boxed(c, h * 2.0, 0.0, c4(sign));
+        return m;
+    };
+    puff(&mut m, c, ID, h, (size.x * 0.375).min(0.045), if d.close() { 3 } else { 1 }, c4(mul(sign, 0.85)));
+    word(&mut m, c, h.x, size, text, None);
+    m
+}
+
+/// A roof sign's word on the faces of its box, `x` from the middle `c`: in
+/// paint of a color, or black against the light.
+fn word(m: &mut MeshData, c: Vec3, x: f32, size: Vec3, text: &str, paint: Option<[f32; 4]>) {
+    for s in [-1.0f32, 1.0] {
+        let mut one = MeshData::default();
+        sign_line(&mut one, Vec3::new(c.x + s * (x + 0.001), c.y + 0.010, 0.0), -Vec3::Z * s, Vec3::X * s, size.z - 0.08, size.y - 0.055, None, text, &ink([0.012, 0.012, 0.014]), Ink::Brand);
+        if let Some(p) = paint {
+            one.colors.iter_mut().for_each(|v| *v = p);
+        }
+        m.append(&one);
+    }
+}
+
+/// A box across a roof, its foot at `at` and `size` thick (x), high and
+/// wide, with `text` on its two faces: always `lit`, or dark with its
+/// shining self for the renderer to switch on.
 pub(super) fn roof_sign(b: &mut B, at: Vec3, size: Vec3, text: &str, sign: [f32; 3], lit: bool) {
     let h = size * 0.5;
     let c = at + Vec3::Y * (h.y + 0.025);
+    if lit {
+        b.lights.append(&shining(b.near, c, size, text, sign, 0.0));
+    } else {
+        b.switched.push(shining(b.near, c, size, text, sign, 0.003));
+    }
     // Its plastic with the lamp off.
     let top = sign.iter().fold(0.1f32, |a, v| a.max(*v));
     let off = sign.map(|v| 0.10 + 0.34 * v / top);
@@ -50,33 +83,17 @@ pub(super) fn roof_sign(b: &mut B, at: Vec3, size: Vec3, text: &str, sign: [f32;
         if b.detail {
             b.bx((at.x, at.y + 0.012, 0.0), (size.x * 1.1, 0.03, size.z * 0.7), TRIM);
         }
-        if lit {
-            b.lights.boxed(c, size, 0.0, c4(sign));
-        } else {
+        if !lit {
             b.body.boxed(c, size, 0.0, c4(off));
         }
         return;
     };
-    let n = if d.close() { 3 } else { 1 };
     puff(&mut b.body, Vec3::new(at.x, at.y + 0.010, 0.0), ID, Vec3::new(h.x * 1.10, 0.017, h.z * 0.78), 0.010, 1, plastic(1.0));
-    let r = (h.x * 0.75).min(0.045);
-    if lit {
-        puff(&mut b.lights, c, ID, h, r, n, c4(mul(sign, 0.85)));
-    } else {
-        puff(&mut b.body, c, ID, h, r, n, part(off, kind::GLOSS_BLACK, 1.0));
-    }
-    // A dark frame along the foot, and the word.
-    puff(&mut b.body, c - Vec3::Y * (h.y - 0.014), ID, Vec3::new(h.x + 0.003, 0.016, h.z + 0.003), 0.010, 1, plastic(1.0));
-    for s in [-1.0f32, 1.0] {
-        let at = Vec3::new(c.x + s * (h.x + 0.001), c.y + 0.010, 0.0);
-        let mut one = MeshData::default();
-        sign_line(&mut one, at, -Vec3::Z * s, Vec3::X * s, size.z - 0.08, size.y - 0.055, None, text, &ink([0.012, 0.012, 0.014]), Ink::Brand);
-        if !lit {
-            one.colors.iter_mut().for_each(|v| *v = part([0.015, 0.015, 0.017], kind::GLOSS_BLACK, 1.0));
-            b.body.append(&one);
-        } else {
-            b.lights.append(&one);
-        }
+    // A dark frame along the foot.
+    puff(&mut b.body, c - Vec3::Y * (h.y - 0.014), ID, Vec3::new(h.x + 0.006, 0.016, h.z + 0.006), 0.010, 1, plastic(1.0));
+    if !lit {
+        puff(&mut b.body, c, ID, h, (h.x * 0.75).min(0.045), if d.close() { 3 } else { 1 }, part(off, kind::GLOSS_BLACK, 1.0));
+        word(&mut b.body, c, h.x, size, text, Some(part([0.015, 0.015, 0.017], kind::GLOSS_BLACK, 1.0)));
     }
 }
 
@@ -98,45 +115,47 @@ fn lenses(x: f32, y: f32, w: f32, s: f32) -> [(Vec3, Vec3); 3] {
     [0, 1, 2].map(|i| (Vec3::new(x, y + 0.092, s * (0.07 + each * (i as f32 + 0.5))), Vec3::new(0.105 - 0.012 * (i == 2) as u8 as f32, 0.038, each * 0.5 - 0.004)))
 }
 
-/// A half of a light bar shining, to flash over its dark lenses.
-pub(super) fn bar_half(x: f32, y: f32, w: f32, s: f32, c: [f32; 3]) -> MeshData {
-    let mut m = MeshData::default();
-    for (at, h) in lenses(x, y, w, s) {
-        puff(&mut m, at, ID, h + Vec3::splat(0.004), 0.022, 1, c4(c));
-    }
-    m
+/// The plastic of a warning lamp of color `c` that is off.
+pub(super) fn unlit(c: [f32; 3]) -> [f32; 3] {
+    let top = c.iter().fold(0.1f32, |a, v| a.max(*v));
+    c.map(|v| 0.015 + 0.40 * v / top)
 }
 
 /// A light bar across a roof at `(x, y)`, `w` wide: a dark base on feet,
-/// three lenses to a side in the colors of its lamps, off; `lit` ones shine.
+/// three lenses to a side in the colors of its lamps. They are always `lit`,
+/// or dark with their shining halves for the renderer to flash.
 pub(super) fn light_bar(b: &mut B, x: f32, y: f32, w: f32, left: [f32; 3], right: [f32; 3], lit: bool) {
-    let dark = |c: [f32; 3]| {
-        let top = c.iter().fold(0.1f32, |a, v| a.max(*v));
-        c.map(|v| 0.015 + 0.40 * v / top)
-    };
+    let sides = [(-1.0f32, left), (1.0, right)];
     let Some(d) = b.near else {
         b.bx((x, y + 0.03, 0.0), (0.24, 0.05, w), TRIM);
-        for (s, c) in [(-1.0f32, left), (1.0, right)] {
+        for (s, c) in sides {
             let (at, size) = (Vec3::new(x, y + 0.095, s * w * 0.25), Vec3::new(0.22, 0.08, w * 0.48));
             if lit {
                 b.lights.boxed(at, size, 0.0, c4(c));
             } else {
-                b.body.boxed(at, size, 0.0, c4(dark(c)));
+                b.body.boxed(at, size, 0.0, c4(unlit(c)));
+                let mut on = MeshData::default();
+                on.boxed(at, size + Vec3::splat(0.012), 0.0, c4(c));
+                b.switched.push(on);
             }
         }
         return;
     };
     let n = if d.close() { 2 } else { 1 };
     puff(&mut b.body, Vec3::new(x, y + 0.042, 0.0), ID, Vec3::new(0.125, 0.014, w * 0.5), 0.010, 1, plastic(1.0));
-    for s in [-1.0f32, 1.0] {
+    for (s, c) in sides {
         puff(&mut b.body, Vec3::new(x, y + 0.012, s * w * 0.36), ID, Vec3::new(0.05, 0.026, 0.035), 0.010, 1, plastic(1.0));
-        let c = if s < 0.0 { left } else { right };
+        let mut on = MeshData::default();
         for (at, h) in lenses(x, y, w, s) {
             if lit {
                 puff(&mut b.lights, at, ID, h, 0.022, n, c4(mul(c, 0.8)));
             } else {
-                puff(&mut b.body, at, ID, h, 0.022, n, part(dark(c), kind::GLOSS_BLACK, 1.0));
+                puff(&mut b.body, at, ID, h, 0.022, n, part(unlit(c), kind::GLOSS_BLACK, 1.0));
+                puff(&mut on, at, ID, h + Vec3::splat(0.004), 0.022, 1, c4(c));
             }
+        }
+        if !lit {
+            b.switched.push(on);
         }
     }
     // The middle: a white lamp to each end, a cap on it.

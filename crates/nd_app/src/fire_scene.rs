@@ -20,14 +20,16 @@
 
 use bevy::prelude::Vec3;
 use nd_procgen::people::FirePose;
+use nd_procgen::vehicles::{ENGINE_DECK, TURNTABLE_X};
 use nd_procgen::BuildingRules;
 use nd_sim::services::{IncidentKind, Outcome, UnitKind, UnitState};
 use nd_sim::{BuildingId, CitizenId, UnitId, Vec2 as SVec2, World};
 
-/// The roof ladder: its pivot on the turntable (truck frame: x forward, y
-/// up, z to the left), one section's length, and the longest it reaches.
+/// The roof ladder: its pivot on the turntable (truck frame: x forward from
+/// the body's middle, y up, z to the side the sim calls left), one section's
+/// length, and the longest it reaches.
 /// [sc-vehicles] Over the back of the 10 m body, as on a real appliance.
-pub const LADDER_PIVOT: [f32; 3] = [-4.4, 3.2, 0.0];
+pub const LADDER_PIVOT: [f32; 3] = [TURNTABLE_X, 3.2, 0.0];
 pub const LADDER_SECTION: f32 = 7.0;
 pub const LADDER_SECTIONS: usize = 4;
 pub const LADDER_REACH: f32 = 26.0;
@@ -40,6 +42,16 @@ pub const LADDER_FLOW: f32 = 1900.0;
 const PACE: f32 = 2.2;
 /// Climbing pace on the ladder (m/s).
 const CLIMB: f32 = 3.5;
+/// [r45-cars] Seconds up the steps at the engine's back and across its deck
+/// to the turntable, and back down.
+const UP: f32 = 1.6;
+const DOWN: f32 = 1.2;
+/// [r45-cars] Places in the engine's frame (x ahead of its middle, z out to
+/// the side they are on): the cab's front and back doors, the pump's panel
+/// behind the cab, the steps at the back.
+const DOORS: [f32; 2] = [3.9, 2.75];
+const PUMP_X: f32 = 1.25;
+const STEPS: (f32, f32) = (-5.32, 0.84);
 /// [fire-scene] The hose crew stands at least this far (m) from the
 /// engine's middle towards the building: on the pavement side, never out in
 /// the traffic lanes (the engine stands at the kerb).
@@ -248,8 +260,8 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let packing = u.packing() || !inc.active();
     let pack = if packing { ((tick.saturating_sub(inc.resolved.unwrap_or(tick))) as f32 + frac) * spt } else { 0.0 };
     let (h, fwd) = (u.heading, SVec2::new(u.heading.cos(), u.heading.sin()));
-    // The engine's own frame: where its mesh is drawn (`unit_pose`).
-    let p = u.pos + fwd * mesh_origin(u.kind);
+    // The engine's own frame, around its body's middle.
+    let p = u.pos;
     let left = SVec2::new(-h.sin(), h.cos());
     let ground = ground_at(w, p);
     let building = Some(inc.building).filter(|b| w.buildings.contains_key(*b));
@@ -298,8 +310,8 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // ── the crew ──
     let crew = w.unit_crew(uid);
     let n = u.kind.crew().max(crew.len()).max(3);
-    let door = |i: usize| local(if i == 0 { 2.9 } else { 1.7 }, side * 1.5);
-    let pump_at = local(-0.4, side * 1.85);
+    let door = |i: usize| local(DOORS[i], side * 1.5);
+    let pump_at = local(PUMP_X, side * 1.85);
     // The hose crew stands off the building, to the front of the ladder's line.
     let dist = face.distance(p);
     let to_b = (face - p).normalize_or(left * side);
@@ -314,7 +326,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // Where the hand line's water lands: over a low roof, else the facade
     // a few floors up.
     let hand_goal = if height <= 16.0 { world(face + (centre - face).normalize_or_zero() * depth.min(3.0), face_ground + height + 0.3) } else { world(face, face_ground + height.min(13.0)) };
-    let rear = local(-4.0, side * 0.6);
+    let rear = local(STEPS.0, side * STEPS.1);
     let mut figures = Vec::new();
     let mut nozzle_hand: Option<Vec3> = None;
     let mut nozzle_on = 0.0f32;
@@ -338,7 +350,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         let from = door(i.min(1));
         let start = 0.9 + 0.45 * i as f32;
         let back_at = match role {
-            Role::Ladder => 8.0,
+            Role::Ladder => 6.6 + DOWN,
             Role::Pump => 2.5,
             _ => 1.0,
         };
@@ -348,16 +360,19 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
             Role::Backup => face - to_b * back_off((dist * 0.45).clamp(5.0, 11.0) + 1.3 * (i - 2) as f32) + perp * 3.9,
             Role::Ladder => rear,
         };
-        let leg = from.distance(station).max(0.1);
+        // [r45-cars] The ladder crew goes along the truck and around its
+        // back corner (they went through its side).
+        let way: Vec<SVec2> = if role == Role::Ladder { vec![from, local(STEPS.0 - 0.1, side * 1.55), station] } else { vec![from, station] };
+        let leg = way.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>().max(0.1);
         let walk_secs = leg / PACE;
         // Walking out (and back in when packing): how far along the leg.
         let t_out = ((secs - start) / walk_secs).clamp(0.0, 1.0);
         let t_back = if packing { ((pack - back_at) / walk_secs).clamp(0.0, 1.0) } else { 0.0 };
         let k = (t_out - t_back).max(0.0);
         let aboard = secs < start || (packing && t_back >= 1.0);
-        let mut pos2 = from + (station - from) * k;
+        let (mut pos2, ahead) = nd_procgen::mesh::Polyline::new(&way).at(k * leg);
         let moving = !aboard && ((t_out > 0.0 && t_out < 1.0) || (t_back > 0.0 && t_back < 1.0));
-        let mut yaw = if t_back > 0.0 { heading_of(from - station) } else { heading_of(station - from) };
+        let mut yaw = heading_of(if t_back > 0.0 { -ahead } else { ahead });
         let mut y = ground_at(w, pos2);
         let mut pose = FirePose::Stand;
         let arrived = t_out >= 1.0 && t_back <= 0.0;
@@ -377,20 +392,23 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
                 }
             }
             Role::Ladder if !aboard => {
-                // Out at the back, up onto the turntable, up the ladder to
-                // the tip; down and back the same way.
+                // Up the steps at the back, over the deck to the turntable,
+                // up the ladder to the tip; down and back the same way.
                 let up_at = start + walk_secs;
-                let climb_up = smooth((secs - up_at) / 1.0);
-                let climb_down = if packing { smooth((pack - 7.4) / 0.6) } else { 0.0 };
+                let climb_up = ((secs - up_at) / UP).clamp(0.0, 1.0);
+                let climb_down = if packing { ((pack - 6.6) / DOWN).clamp(0.0, 1.0) } else { 0.0 };
                 let on_deck = (climb_up - climb_down).max(0.0);
+                // (The ladder is ready 6.5 s after the engine stopped.)
+                let set_off = (up_at + UP).max(6.5);
                 if on_deck > 0.0 && t_back <= 0.0 {
-                    let stand = pivot + Vec3::new(0.0, -0.25, 0.0) + Vec3::new(-fwd.x, 0.0, -fwd.y) * 0.6;
-                    let foot = world(rear, ground_at(w, rear));
-                    let mut at = foot.lerp(stand, on_deck);
+                    let deck = |x: f32, z: f32, h: f32| world(local(x, side * z), ground + ENGINE_DECK + h);
+                    let (foot, edge) = (world(rear, ground_at(w, rear)), deck(STEPS.0 + 0.45, STEPS.1, 0.0));
+                    let stand = deck(LADDER_PIVOT[0] - 0.6, 0.0, 0.22);
+                    let mut at = if on_deck < 0.6 { foot.lerp(foot.with_y(edge.y), on_deck / 0.6) } else { foot.with_y(edge.y).lerp(edge, ((on_deck - 0.6) / 0.1).min(1.0)).lerp(stand, ((on_deck - 0.7) / 0.3).max(0.0)) };
                     // Up the ladder once it is extending.
-                    let mut on_ladder = (CLIMB * (secs - 6.5)).max(0.0).min(ladder.length - 0.8);
+                    let mut on_ladder = (CLIMB * (secs - set_off)).max(0.0).min(ladder.length - 0.8);
                     if packing {
-                        on_ladder = on_ladder.min((ladder.length - 0.8 - CLIMB * (pack - 5.0).max(0.0)).max(0.0));
+                        on_ladder = on_ladder.min((ladder.length - 0.8 - CLIMB * (pack - 4.8).max(0.0)).max(0.0));
                     }
                     if on_ladder > 0.0 && on_deck >= 1.0 {
                         at = along(on_ladder) + Vec3::Y * 0.2;
@@ -400,7 +418,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
                     yaw = h + ladder.yaw_rel;
                     if on_ladder >= ladder.length - 0.85 && extend >= 0.98 {
                         pose = FirePose::Nozzle;
-                        ladder_on = smooth((secs - 6.5 - (ladder.length - 0.8) / CLIMB - 0.6) / 0.8);
+                        ladder_on = smooth((secs - set_off - (ladder.length - 0.8) / CLIMB - 0.6) / 0.8);
                     }
                 }
             }
@@ -422,7 +440,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
 
     // ── hoses and water ──
     let mut hoses = Vec::new();
-    let outlet = world(local(-0.4, side * 1.3), ground + 0.9);
+    let outlet = world(local(PUMP_X, side * 1.28), ground + 0.9);
     if let Some(hand) = nozzle_hand {
         // Down from the panel, out in a lazy S along the ground to the hands.
         let a = SVec2::new(outlet.x, outlet.z) + left * side * 1.0;
@@ -522,30 +540,16 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
 
 // ── units as things to click ───────────────────────────────────────────────
 
-/// [r39-cars] How far ahead of its body's middle a unit's mesh has its origin
-/// (m): the meshes are built round the cab's wheels, not their middle
-/// (`render::emergency::make_assets`).
-fn mesh_origin(k: UnitKind) -> f32 {
-    match k {
-        UnitKind::FireEngine => 1.1,
-        UnitKind::PoliceCar => 0.0,
-        UnitKind::Ambulance => 0.55,
-    }
-}
-
-/// Where a unit is drawn this frame: on the road (its car, its bumpers where
-/// the traffic has them), or standing (on scene, on a beat). `None` while it
-/// is in its station.
+/// Where the middle of a unit's body is drawn this frame: on the road (its
+/// car's), or standing (on scene, on a beat). `None` while it is in its
+/// station.
 pub fn unit_pose(w: &World, uid: UnitId, frac: f32) -> Option<(SVec2, f32)> {
     let u = w.services.units.get(uid)?;
     match u.car.and_then(|c| w.traffic.cars.get(c)) {
-        Some(car) => {
-            let (p, h) = car.body_pose_at(frac);
-            Some((p + SVec2::new(h.cos(), h.sin()) * mesh_origin(u.kind), h))
-        }
+        Some(car) => Some(car.body_pose_at(frac)),
         // [r40-parking] Standing: its place is its body's middle, as the
         // car's was (it was drawn as if its nose, jumping ahead as it stopped).
-        None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos + SVec2::new(u.heading.cos(), u.heading.sin()) * mesh_origin(u.kind), u.heading)),
+        None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos, u.heading)),
         None => None,
     }
 }
