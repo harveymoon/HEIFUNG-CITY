@@ -310,6 +310,31 @@ pub fn clear() {
     }
 }
 
+/// [r44-ground] For tests, which all share the one installed ground: `w`'s,
+/// installed until this is let go, the next test waiting for it.
+#[doc(hidden)]
+pub struct TestGround(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl TestGround {
+    pub fn of(w: &World) -> Self {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let it = TestGround(ONE.lock().unwrap_or_else(|e| e.into_inner()));
+        it.again(w);
+        it
+    }
+
+    /// `w` changed: its ground drawn again.
+    pub fn again(&self, w: &World) {
+        install(DrawnGround::new(w));
+    }
+}
+
+impl Drop for TestGround {
+    fn drop(&mut self) {
+        clear();
+    }
+}
+
 /// Bumped whenever the installed ground changes: whatever was set on the
 /// old one is set again.
 pub fn serial() -> u64 {
@@ -403,7 +428,7 @@ mod tests {
         // Another world (a fresh landscape) gets the sim's answer.
         let other = built_demo();
         let p = Vec2::new(500.0, 500.0);
-        install(DrawnGround::new(&w));
+        let _drawn = TestGround::of(&w);
         assert!(current(&w).is_some());
         assert!(current(&other).is_none());
         assert_eq!(height(&other, p), other.ground_height(p));

@@ -6,8 +6,10 @@
 //! trees; [`sync_undergrowth`] lays it (litter, and where the clumps stand)
 //! once the camera is within [`LITTER_REACH`], on the ground as drawn
 //! (`drawn_ground`). [r44-ground] It is laid again when the ground, the ways or
-//! the lots under it change ([`Kept::mark`]), a few tiles at a time on the task
-//! pool, the old floor in place until the new one is made. It runs after the forest: a
+//! the lots under it change ([`Kept::mark`]). While a city grows something
+//! changes somewhere with every batch, so the task pool finds that out too, and
+//! lays the few floors that did ([`look_over`]), the old one in place until the
+//! new one is made. It runs after the forest: a
 //! floor laid on a tile the forest takes away in the same frame would outlive
 //! it ([`under`] sees to it that none does). The
 //! clump instances exist while the camera is within [`reach`] of their
@@ -81,16 +83,19 @@ pub(super) struct FloorKit {
     made: u64,
     /// [r44-ground] Each tile's mark on the ground as it is, for the ground
     /// and the obstacles of the first (worked out as the camera comes near).
-    marks: ((u64, u64, u64), HashMap<Entity, u64>),
-    job: Option<super::cell_jobs::CellJob<Vec<Laid>>>,
+    marks: (GroundKey, HashMap<Entity, u64>),
+    job: Option<(super::cell_jobs::CellJob<Vec<Looked>>, GroundKey)>,
 }
 
-/// A tile's floor, laid: what was asked, the litter and the clumps.
-struct Laid {
+/// Changes with whatever any tile's mark may depend on.
+type GroundKey = (u64, u64, u64);
+
+/// A tile looked at: its mark on the ground as it is and, if it was laid on
+/// another, its floor anew (the litter and the clumps).
+struct Looked {
     tile: Entity,
     mark: u64,
-    litter: Option<Mesh>,
-    patches: Vec<Patch>,
+    floor: Option<(Option<Mesh>, Vec<Patch>)>,
 }
 
 /// What a floor keeps off, by the forest's own rules (`ground::sync_scatter`):
@@ -143,23 +148,28 @@ impl Kept {
     }
 }
 
-/// Lay the floors of `plots` (None: told to stop).
-fn lay_floors(w: &World, palette: &nd_procgen::Palette, plots: &[(Entity, Arc<Plot>)], made: u64, halt: &dyn Fn() -> bool) -> Option<Vec<Laid>> {
+/// Go over `tiles` (each with the mark it was laid on), nearest first, and lay
+/// the floors that lie on another ground now, up to [`PER_JOB`] of them.
+/// None: told to stop.
+fn look_over(w: &World, palette: &nd_procgen::Palette, tiles: &[(Entity, Arc<Plot>, Option<u64>)], made: u64, halt: &dyn Fn() -> bool) -> Option<Vec<Looked>> {
     let kept = Kept::new(w);
     let low = nd_procgen::terrain::wild_ground::low_plants(&w.landscape, palette);
     let flat = w.landscape.is_flat();
     let thick = |p: SVec2| if flat { 0.0 } else { low(p) };
-    plots
-        .iter()
-        .map(|(tile, plot)| {
-            if halt() {
-                return None;
-            }
-            let mark = kept.mark(w, plot, made);
-            let (litter, patches) = kept.lay(w, plot, palette.flora, &thick);
-            Some(Laid { tile: *tile, mark, litter, patches })
-        })
-        .collect()
+    let (mut out, mut laid_now) = (Vec::with_capacity(tiles.len()), 0);
+    for (tile, plot, laid) in tiles {
+        if halt() {
+            return None;
+        }
+        let mark = kept.mark(w, plot, made);
+        let floor = (*laid != Some(mark)).then(|| kept.lay(w, plot, palette.flora, &thick));
+        laid_now += usize::from(floor.is_some());
+        out.push(Looked { tile: *tile, mark, floor });
+        if laid_now == PER_JOB {
+            break;
+        }
+    }
+    Some(out)
 }
 
 impl FloorKit {
@@ -271,8 +281,6 @@ fn reach(tier: look::Quality, nature: NatureDetail) -> f32 {
     }
 }
 
-/// Main-thread time a frame may spend finding out which floors to lay.
-const BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
 /// Floors laid by one job (5 ms each).
 const PER_JOB: usize = 12;
 
@@ -298,17 +306,24 @@ pub(super) fn sync_undergrowth(
     kit.sync(&mut meshes, &assets.palette);
     let up = (cam.y - sim.world.ground_height(SVec2::new(cam.x, cam.z))).max(0.0) * 0.8;
     let far = reach(stats.graphics.tier, lighting.nature);
-    let w = &sim.world;
+    let key = Kept::key(&sim.world);
+    let now = (nd_procgen::drawn_ground::serial() ^ kit.made.rotate_left(32) ^ sim.generation.rotate_left(48), key.0, key.1);
+    if kit.marks.0 != now {
+        kit.marks = (now, HashMap::new());
+    }
     // Floors laid on the pool: down they go, in place of the old.
-    if kit.job.as_ref().is_some_and(|j| j.finished()) {
-        for l in kit.job.take().and_then(|mut j| j.take()).into_iter().flatten() {
-            let Ok((_, mut f)) = tiles.get_mut(l.tile) else { continue };
+    if let Some((mut job, of)) = kit.job.take_if(|j| j.0.finished()) {
+        for l in job.take().into_iter().flatten() {
+            if of == now {
+                kit.marks.1.insert(l.tile, l.mark);
+            }
+            let (Some((litter, patches)), Ok((_, mut f))) = (l.floor, tiles.get_mut(l.tile)) else { continue };
             for old in f.litter.take().into_iter().chain(std::mem::take(&mut f.patches).into_iter().filter_map(|p| p.shown)) {
                 commands.entity(old).despawn();
             }
             f.laid = Some(l.mark);
-            f.patches = l.patches;
-            f.litter = l.litter.map(|m| {
+            f.patches = patches;
+            f.litter = litter.map(|m| {
                 let mat = kit.litter(&mut materials, &mats);
                 let sheet = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster)).id();
                 under(&mut commands, l.tile, sheet);
@@ -316,35 +331,17 @@ pub(super) fn sync_undergrowth(
             });
         }
     }
-    let key = Kept::key(w);
-    let now = (nd_procgen::drawn_ground::serial() ^ kit.made.rotate_left(32) ^ sim.generation.rotate_left(48), key.0, key.1);
-    if kit.marks.0 != now {
-        kit.marks = (now, HashMap::new());
-    }
     if kit.job.is_none() && lighting.nature != NatureDetail::Off {
-        // The tiles to lay, nearest first. (Read only: a write marks a tile
-        // changed.)
+        // The tiles near the camera not known to lie as they should, nearest
+        // first. (Read only: a write marks a tile changed.)
         let away = |f: &Floor| SVec2::new(cam.x, cam.z).distance(f.plot.lo + SVec2::splat(f.plot.size * 0.5)) - f.plot.size * 0.7;
         let mut near: Vec<(f32, Entity, &Floor)> = tiles.iter().map(|(e, f)| (away(f), e, f)).filter(|x| x.0 < LITTER_REACH).collect();
         near.retain(|(_, e, f)| f.laid.is_none() || kit.marks.1.get(e) != f.laid.as_ref());
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !near.is_empty() {
-            let t0 = std::time::Instant::now();
-            let mut kept = None;
-            let mut todo = Vec::new();
-            for (_, e, f) in near {
-                if todo.len() >= PER_JOB || t0.elapsed() > BUDGET {
-                    break;
-                }
-                let made = kit.made;
-                if f.laid.is_none() || *kit.marks.1.entry(e).or_insert_with(|| kept.get_or_insert_with(|| Kept::new(w)).mark(w, &f.plot, made)) != f.laid.unwrap_or_default() {
-                    todo.push((e, f.plot.clone()));
-                }
-            }
-            if !todo.is_empty() {
-                let (palette, made) = (assets.palette.clone(), kit.made);
-                kit.job = Some(super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| lay_floors(w, &palette, &todo, made, halt)));
-            }
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let look: Vec<_> = near.into_iter().map(|(_, e, f)| (e, f.plot.clone(), f.laid)).collect();
+            let (palette, made) = (assets.palette.clone(), kit.made);
+            kit.job = Some((super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| look_over(w, &palette, &look, made, halt)), now));
         }
     }
     let corner = CELL * std::f32::consts::FRAC_1_SQRT_2;
@@ -453,23 +450,29 @@ mod tests {
     }
 
     /// [r44-ground] A street laid elsewhere, or ground regraded there, leaves
-    /// a floor be; one through it does not.
+    /// a floor be; one through it does not. A look at them all says so for
+    /// each, and lays that one alone.
     #[test]
     fn a_floor_is_laid_again_only_for_what_is_near_it() {
         let mut w = World::new(nd_sim::WorldConfig::default());
-        let plot = |x: f32| Floor::new(SVec2::new(x, 0.0), 240.0, &[], std::iter::empty()).plot;
-        let (here, there) = (plot(-480.0), plot(240.0));
-        let marks = |w: &World| {
-            nd_procgen::drawn_ground::install(nd_procgen::drawn_ground::DrawnGround::new(w));
-            let k = Kept::new(w);
-            (k.mark(w, &here, 1), k.mark(w, &there, 1))
+        let drawn = nd_procgen::drawn_ground::TestGround::of(&w);
+        let palette = nd_procgen::Palette::default();
+        let tile = |x: f32| (Entity::PLACEHOLDER, Floor::new(SVec2::new(x, 0.0), 240.0, &[], std::iter::empty()).plot, None);
+        let mut tiles = [tile(-480.0), tile(240.0)];
+        // Which are laid anew on the ground as it is.
+        let mut look = |w: &World| {
+            let seen = look_over(w, &palette, &tiles, 1, &|| false).unwrap();
+            assert_eq!(seen.len(), tiles.len());
+            tiles.iter_mut().zip(&seen).for_each(|(t, s)| t.2 = Some(s.mark));
+            seen.iter().map(|s| s.floor.is_some()).collect::<Vec<_>>()
         };
-        let was = marks(&w);
-        assert_eq!(was, marks(&w));
+        assert_eq!(look(&w), [true, true], "none was laid yet");
+        assert_eq!(look(&w), [false, false], "nothing changed");
         w.add_road(&[SVec2::new(280.0, 100.0), SVec2::new(420.0, 110.0)], 1, 1);
-        let now = marks(&w);
-        assert_eq!(was.0, now.0, "a street 600 m off");
-        assert_ne!(was.1, now.1, "a street through it");
-        nd_procgen::drawn_ground::clear();
+        drawn.again(&w);
+        assert_eq!(look(&w), [false, true], "a street through the second, 600 m from the first");
+        // A camera jump's many tiles, a job's worth at a time.
+        let many: Vec<_> = (0..PER_JOB + 3).map(|_| tile(-480.0)).collect();
+        assert_eq!(look_over(&w, &palette, &many, 1, &|| false).unwrap().len(), PER_JOB);
     }
 }
