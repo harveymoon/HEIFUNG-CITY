@@ -277,6 +277,12 @@ impl World {
         self.parcel_cut.loading = false;
     }
 
+    /// [r44-tidy] Whether a save of today's version is being loaded: what
+    /// play has not caught up with yet is left for play to do.
+    pub(in crate::world) fn loads_as_saved(&self) -> bool {
+        self.parcel_cut.loading && self.load_report.as_ref().is_some_and(|r| r.from_version >= SAVE_VERSION)
+    }
+
     /// Settings derived from the saved ones: speeds follow the time scale,
     /// the landscape's climate and a real place's weather numbers.
     fn derive_settings(&mut self) {
@@ -412,9 +418,6 @@ impl World {
             self.citizens[id].transit = None;
             crate::prof!("al_strand_driver", self.strand_driver(id, pos));
         }
-        // [ped-highway] People a save left standing on a highway or ramp
-        // walk to the pavement.
-        crate::prof!("al_rescue_stranded", self.rescue_stranded());
         crate::prof!("al_refresh_facility_cache", self.refresh_facility_cache());
         // [land] A cold pressure grid (it warms on the first hourly sample)
         // when the save's cannot be used; stale references dropped.
@@ -451,8 +454,10 @@ impl World {
     }
 
     /// [`World::catch_up`] for what reads the caches: the ferry riders'
-    /// spots on the deck, the tenants and the economy's figures.
+    /// spots on the deck, people left standing on a highway or ramp, the
+    /// tenants and the economy's figures.
     fn settle_older(&mut self) {
+        crate::prof!("al_rescue_stranded", self.rescue_stranded());
         crate::prof!("al_riders_onto_the_deck", self.riders_onto_the_deck());
         crate::prof!("al_sync_tenants", self.sync_tenants());
         crate::prof!("al_update_economy", self.update_economy());
@@ -552,8 +557,11 @@ impl World {
                 Activity::Visiting(b) | Activity::Sitting { park: b, .. } => !buildings.contains_key(*b),
                 Activity::Traveling { to: Some(b), .. } | Activity::Driving { to: Some(b), .. } => !buildings.contains_key(*b),
                 Activity::AtHome => c.home.is_none(),
-                Activity::Working => c.work.is_none(),
-                Activity::Waiting { .. } | Activity::Riding { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
+                // [r44-tidy] (Laid off at the desk: they stay till they next decide.)
+                Activity::Working => c.work.is_none() && c.inside.is_none(),
+                // (A food truck's crew and a cab's fare ride with no line.)
+                Activity::Riding { bus } => !self.traffic.cars.contains_key(*bus),
+                Activity::Waiting { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
                 Activity::OnFerry { to, .. } => c.transit.is_none() || !buildings.contains_key(*to),
                 Activity::Flying { drone } => self.air.drones.get(*drone).and_then(|d| d.aboard()) != Some(id),
                 // (No such train: `subway_after_load` sets riders down.)

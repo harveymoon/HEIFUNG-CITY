@@ -27,6 +27,7 @@ fn items(ron: &str) -> Vec<Item<'_>> {
         let from = at;
         at += line.len();
         let t = line.trim();
+        let opens = t.ends_with(['(', '[', '{']);
         let mut from_key = None;
         if t.starts_with([')', ']', '}']) {
             if let Some((i, start)) = open.pop() {
@@ -38,11 +39,11 @@ fn items(ron: &str) -> Vec<Item<'_>> {
                     out.truncate(i);
                 }
             }
-            if from_key.is_none() {
+            // (`), (` closes one of a list and opens the next.)
+            if from_key.is_none() && !opens {
                 continue;
             }
         }
-        let opens = t.ends_with(['(', '[', '{']);
         let (name, head) = match (from_key, name_end(t)) {
             (Some(k), _) => (k, t),
             (None, Some(i)) => (&t[..i], t[i + 1..].trim()),
@@ -158,66 +159,105 @@ fn differences(a: &str, b: &str) -> Found {
     s.found
 }
 
-fn after_a_load(name: &str, w: &World) -> usize {
+/// The compare itself: a list of pairs, a map with keys of several lines, a
+/// nested field, something gone.
+#[test]
+fn the_compare_names_every_field_that_differs() {
+    let a = "(\n    pairs: [\n        ((\n            idx: 1,\n        ), (\n            2,\n        )),\n    ],\n    shops: {\n        (\n            idx: 7,\n        ): (\n            rent: 10,\n            sign: \"A: (b\",\n        ),\n    },\n    money: 5,\n)\n";
+    assert!(differences(a, a).is_empty());
+    let found = |b: &str| differences(a, b).into_keys().collect::<Vec<_>>();
+    assert_eq!(found(&a.replace("money: 5", "money: 6")), [".money"]);
+    assert_eq!(found(&a.replace("rent: 10", "rent: 11")), [".shops.*.rent"]);
+    assert_eq!(found(&a.replace("            2,\n", "            3,\n")).len(), 1);
+    assert_eq!(found(&a.replace("            sign: \"A: (b\",\n", "")).len(), 1);
+}
+
+/// What a load works out again on purpose, and why.
+const WORKED_OUT: &[(&str, &str)] = &[
+    (".plan_version", "the app's plan caches start afresh"),
+    (".economy.bank.fixed.units", "the other side of every balance in town: opened as what makes the accounts add up to nothing"),
+];
+
+/// What differs in `w` after a save and a load, one line for each field, and
+/// the buildings that would be drawn as another kind.
+fn after_a_load(w: &World, book: &mut StyleBook) -> Vec<String> {
     let rules = BuildingRules::default();
-    let mut book = StyleBook::default();
     book.refresh(w, &rules);
     let text = w.to_ron().unwrap();
     let back = World::from_ron(&text).unwrap();
-    let v = items(&text);
-    for k in Saves::nested(&v, 0) {
-        if v[k].name.is_empty() {
-            println!("{name} UNNAMED {}", v[k].text.chars().take(300).collect::<String>());
-        }
-    }
-    for (i, (a, b)) in w.traffic.net.lanes.iter().zip(&back.traffic.net.lanes).enumerate().filter(|(_, (a, b))| (a.length - b.length).abs() > 1e-6).take(12) {
-        println!("{name} LANE {i} {:?} {} -> {}, {} points -> {}", a.kind, a.length, b.length, a.points.len(), b.points.len());
-    }
-    for (id, c) in w.traffic.cars.iter() {
-        let l = &w.traffic.net.lanes[c.route[c.idx] as usize];
-        if c.s > l.length {
-            println!("{name} PAST {id:?} s {} of {} {:?} v {} s_end {} entering {} {:?} role {:?}", c.s, l.length, l.kind, c.v, c.s_end, c.entering, c.errand, c.role);
-        }
-    }
-    for (id, b) in w.buildings.iter().filter(|(id, b)| back.buildings.get(*id).is_some_and(|x| x.mall_bays != b.mall_bays)) {
-        println!("{name} MALL {id:?} {:?} {:?} construction {} demolition {} extra {}", b.name, b.plot.form, b.construction.is_some(), b.demolition.is_some(), b.plot.extra_lots.len());
-    }
-    let found = differences(&text, &back.to_ron().unwrap());
-    for (path, (n, at)) in &found {
-        println!("{name} {path}: {n}");
-        for a in at {
-            println!("      {a}");
-        }
-    }
+    let mut out: Vec<String> = differences(&text, &back.to_ron().unwrap())
+        .into_iter()
+        .filter(|(path, _)| !WORKED_OUT.iter().any(|(p, _)| p == path))
+        .map(|(path, (n, at))| format!("{path}: {n}\n      {}", at.join("\n      ")))
+        .collect();
     let mut fresh = StyleBook::default();
     fresh.refresh(&back, &rules);
     for (id, b) in w.buildings.iter() {
         if fresh.style(id) != book.style(id) {
-            println!("{name} STYLE {id:?} {:?} {:?} form {:?}: {:?} -> {:?}", b.lot, b.business().map(|z| z.kind), b.plot.form, book.style(id), fresh.style(id));
+            out.push(format!("{id:?} on {:?} is drawn as {:?}, was {:?}", b.lot, fresh.style(id), book.style(id)));
         }
     }
-    println!("{name} trains {} -> {}, metro {} -> {}", w.rail.trains.len(), back.rail.trains.len(), w.subway.trains.len(), back.subway.trains.len());
-    found.len()
+    out
 }
 
+/// Play `hours` on, the styles picked every hour as the app does.
+fn play(w: &mut World, minds: &mut HybridMind, book: &mut StyleBook, hours: u64) {
+    let rules = BuildingRules::default();
+    for _ in 0..hours {
+        for _ in 0..60 {
+            w.tick(minds);
+        }
+        w.drain_events();
+        book.refresh(w, &rules);
+    }
+}
+
+/// The demo district with a metro line through it, at every hour of its
+/// second day: people, shops, homes, money, cars, buses and trains.
+#[test]
+fn a_town_comes_back_from_a_save_as_it_was() {
+    let mut w = World::new(nd_sim::WorldConfig::default());
+    nd_sim::scenarios::demo_district(&mut w);
+    let (mut minds, mut book) = (HybridMind::new(Box::new(MockBackend::default())), StyleBook::default());
+    let plots: Vec<_> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.car_access()).map(|(id, l)| (id, l.center)).collect();
+    let far = |a: nd_sim::Vec2| plots.iter().max_by(|x, y| x.1.distance(a).total_cmp(&y.1.distance(a))).unwrap();
+    let one = far(plots[0].1);
+    let two = far(one.1);
+    w.grant_treasury(5_000_000.0);
+    let stations = [one.0, two.0].map(|l| w.build_metro_station(l).expect("a metro station"));
+    w.add_metro_line(&stations).expect("a metro line");
+    play(&mut w, &mut minds, &mut book, 24);
+    let (mut trains, mut metro, mut cars) = (0, 0, 0);
+    for hour in 0..24 {
+        play(&mut w, &mut minds, &mut book, 1);
+        trains += w.rail.trains.len();
+        metro += w.subway.trains.len();
+        cars += w.traffic.cars.len();
+        let found = after_a_load(&w, &mut book);
+        assert!(found.is_empty(), "saved at hour {hour} of day 2, {} fields differ:\n{}", found.len(), found.join("\n"));
+    }
+    assert!(w.citizens.len() > 20 && trains > 0 && metro > 0 && cars > 0, "nothing to compare: {} people, {trains} trains, {metro} metro trains, {cars} cars", w.citizens.len());
+}
+
+/// The same on real cities: `ND_SAVES=folder/a.ron,folder/b.ron`, played on
+/// for `ND_HOURS` (24) first.
 #[test]
 #[ignore = "needs a folder of saves"]
 fn saves_of_real_cities() {
-    let dir = std::env::var("ND_SAVES").expect("ND_SAVES=folder/a.ron,folder/b.ron");
+    let list = std::env::var("ND_SAVES").expect("ND_SAVES=folder/a.ron,folder/b.ron");
     let hours: u64 = std::env::var("ND_HOURS").ok().and_then(|h| h.parse().ok()).unwrap_or(24);
-    for path in dir.split(',') {
-        let name = path.rsplit('/').next().unwrap();
+    let mut bad = 0;
+    for path in list.split(',') {
         let mut w = World::read_save(path).unwrap();
-        let rules = BuildingRules::default();
-        let mut minds = HybridMind::new(Box::new(MockBackend::default()));
-        let mut book = StyleBook::default();
-        for _ in 0..hours {
-            for _ in 0..60 {
-                w.tick(&mut minds);
-            }
-            w.drain_events();
-            book.refresh(&w, &rules);
-        }
-        after_a_load(name, &w);
+        let (mut minds, mut book) = (HybridMind::new(Box::new(MockBackend::default())), StyleBook::default());
+        play(&mut w, &mut minds, &mut book, hours);
+        let found = after_a_load(&w, &mut book);
+        println!(
+            "{path}, {hours} h on: {} buildings, {} shops let, {} lots, {} people, {} households, {} cars, {} trains, {} metro trains, treasury {:.0}: {} fields differ",
+            w.buildings.len(), w.buildings.values().map(|b| b.units.len()).sum::<usize>(), w.lots.len(), w.citizens.len(), w.households.len(), w.traffic.cars.len(), w.rail.trains.len(), w.subway.trains.len(), w.economy.treasury, found.len()
+        );
+        found.iter().for_each(|f| println!("  {f}"));
+        bad += found.len();
     }
+    assert_eq!(bad, 0, "a save and a load changed something");
 }

@@ -184,7 +184,10 @@ impl World {
             self.park_stranded(vid, pos);
         }
         self.vehicles.reindex_kerbs();
-        self.recount_malls(false);
+        // [r44-tidy] (Not a mall whose count play has yet to bring up.)
+        if !self.loads_as_saved() {
+            self.recount_malls(false);
+        }
     }
 
     /// [r2-traffic] Roads rebuilt renumber their pieces: a car whose kerb

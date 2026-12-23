@@ -1297,9 +1297,6 @@ impl World {
                 TruckPlace::Road(car) => {
                     if !self.traffic.cars.get(car).is_some_and(|c| c.errand == Errand::FoodTruck(id)) {
                         self.truck_home_now(id);
-                    } else if let Some(c) = crew.and_then(|c| self.citizens.get_mut(c)) {
-                        c.activity = Activity::Riding { bus: car };
-                        c.inside = None;
                     }
                 }
                 TruckPlace::Pitch { .. } | TruckPlace::Base => {

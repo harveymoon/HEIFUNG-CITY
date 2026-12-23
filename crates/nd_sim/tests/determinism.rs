@@ -1,6 +1,6 @@
 //! [review] Whole-world determinism and save/load continuity on the demo
 //! district with the rule-based mind: the same seed runs to the same
-//! world byte for byte, and (ignored until traffic and rail state is
+//! world byte for byte, and (ignored until all of the traffic's state is
 //! saved) a loaded game goes on exactly as the running one does.
 //!
 //! cargo test --profile fast -p nd_sim --test determinism -- --nocapture
@@ -53,15 +53,13 @@ fn the_same_seed_runs_to_the_same_world() {
 /// - `traffic`: the lane network's live state (`Traffic::net`: queues,
 ///   signal waits), `Car::blocked_by`, `offlaw`, `dodge`, `Traffic::peds`;
 ///   cars move differently on the very first tick;
-/// - `rail`: trains and their orders come back reordered or not at all
-///   (`rail.stats.trains` is 0 straight after a load);
 /// - `land_value_work`: an access pass in progress restarts differently;
 /// - `road_wear`, which follows the traffic.
 ///
 /// [refactor/sim-core, phase 2b] Tried and parked as
-/// `docs/review/save_determinism_wip.patch`: saving the trains in motion
-/// (`RailSave::trains`, riders of a saved train kept aboard) fixes the rail
-/// drift; saving the lane network's live state (`traffic/live.rs`:
+/// `docs/review/save_determinism_wip.patch` ([r44-tidy] its trains in motion
+/// are saved now, and what a save holds comes back as it was: nd_procgen's
+/// `tests/save_load.rs`): saving the lane network's live state (`traffic/live.rs`:
 /// signals, phases, timers, approach counts and arrows, applied after the
 /// rebuild when the shape matches), `Traffic::left_waits`, `adapt_clock`,
 /// `peds` and the cars' `blocked_by`/`offlaw`/`dodge` makes a fresh
@@ -77,7 +75,7 @@ fn the_same_seed_runs_to_the_same_world() {
 /// (`FIX=walk,journeys,wear` in the scratch `loaddiff` probe the patch notes).
 /// Run it with `--ignored` once those are saved.
 #[test]
-#[ignore = "traffic, rail and land-value work in progress are not saved yet (see the doc comment)"]
+#[ignore = "traffic and land-value work in progress are not saved yet (see the doc comment)"]
 fn a_saved_city_loads_and_goes_on_exactly_as_the_running_one() {
     // Two identical runs (their minds identical too), one of them saved
     // and loaded mid-afternoon on day 2, with emergencies and society on.
