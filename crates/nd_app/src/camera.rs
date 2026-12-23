@@ -766,7 +766,7 @@ pub(crate) fn walk_footing(w: &nd_sim::World, p: Vec2) -> Vec2 {
     if let Some(q) = near.filter(|q| !w.landscape.is_water(*q) || w.landscape.is_flat()) {
         return q;
     }
-    if w.landscape.is_flat() || !w.landscape.is_water(p) {
+    if w.landscape.is_flat() || !wet_underfoot(w, p) {
         return p;
     }
     // On water with no footway near: out along rings to the first dry spot.
@@ -887,7 +887,22 @@ pub(crate) fn walk_start_on(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, tar
 pub(crate) fn walk_eye_at(w: &nd_sim::World, p: Vec2) -> f32 {
     // [r42-bridges] Out over the water it stands on the bridge there.
     let feet = if w.landscape.is_water(p) { w.surface_height(p) } else { w.surface_height_near(p, w.ground_height(p)) };
-    EYE_HEIGHT + feet.max(w.pier_deck_at(p).unwrap_or(f32::MIN))
+    EYE_HEIGHT + feet.max(w.pier_deck_at(p).unwrap_or(f32::MIN)).max(sand_underfoot(w, p))
+}
+
+/// [r43-surf] The beach drawn over and outside the simulation's shoreline: on
+/// ground as low as its banks a walker stands on the ground as drawn (the
+/// simulation has open water there, or the dip down to it, and the eye was
+/// under the sand).
+fn sand_underfoot(w: &nd_sim::World, p: Vec2) -> f32 {
+    use nd_sim::landscape::{BANK_HEIGHT, WATER_LEVEL};
+    if !w.landscape.is_flat() && w.ground_height(p) < WATER_LEVEL + BANK_HEIGHT { chase_ground(w, p) } else { f32::MIN }
+}
+
+/// [r43-surf] Too wet to set a walker down: water, but for the dry sand drawn
+/// in it.
+fn wet_underfoot(w: &nd_sim::World, p: Vec2) -> bool {
+    w.landscape.is_water(p) && sand_underfoot(w, p) < nd_sim::landscape::WATER_LEVEL + 0.3
 }
 
 /// [r25-camwalk] Room a walk eye wants from a building's lot.
@@ -910,7 +925,7 @@ pub(crate) fn walk_spot_clear(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, p
         return false;
     }
     let on_pier = w.pier_deck_at(p).is_some();
-    if !on_pier && w.relief && !w.landscape.is_flat() && w.landscape.is_water(p) {
+    if !on_pier && w.relief && !w.landscape.is_flat() && wet_underfoot(w, p) {
         return false;
     }
     // Columns, and decks overhead (the columns of the decks drawn without
@@ -1394,7 +1409,7 @@ pub(crate) fn control_camera(
         // one); onto a bridge from its abutment it carries on along the deck.
         let at = Vec2::new(walk.pos.x, walk.pos.z);
         let feet = walk.pos.y - EYE_HEIGHT;
-        walk.pos.y = EYE_HEIGHT + sim.world.surface_height_near(at, feet).max(sim.world.pier_deck_at(at).unwrap_or(f32::MIN));
+        walk.pos.y = EYE_HEIGHT + sim.world.surface_height_near(at, feet).max(sim.world.pier_deck_at(at).unwrap_or(f32::MIN)).max(sand_underfoot(&sim.world, at));
         let (sp, cp) = walk.pitch.sin_cos();
         let look = Vec3::new(sy * cp, sp, cy * cp);
         tf.translation = walk.pos;
@@ -1961,6 +1976,33 @@ mod pitch_tests {
 #[cfg(test)]
 mod r25_camwalk_tests {
     use super::*;
+
+    /// [r43-surf] Out on the beach a walker's eye is over the sand as drawn,
+    /// though the simulation has open water there.
+    #[test]
+    fn a_walker_stands_on_the_beach() {
+        use nd_sim::landscape::{LandscapeParams, LandscapePreset};
+        let land = LandscapeParams { climate: nd_sim::Climate::Tropical, ..LandscapeParams::preset(LandscapePreset::Islands, 3) };
+        let w = nd_sim::World::new(nd_sim::WorldConfig { landscape: land, ..Default::default() });
+        let coast = nd_procgen::terrain::coast::Coast::of(&w);
+        let half = w.landscape.land_half() - 40.0;
+        let p = (0..40_000)
+            .map(|k| Vec2::new(-half + (k % 200) as f32 / 200.0 * 2.0 * half, -half + (k / 200) as f32 / 200.0 * 2.0 * half))
+            .find(|p| coast.at(*p).is_some_and(|s| s.d < -3.0 && s.up() > 9.0))
+            .expect("a wide beach");
+        nd_procgen::drawn_ground::install(nd_procgen::drawn_ground::DrawnGround::new(&w));
+        let sand = coast.floor(p).unwrap();
+        let eye = walk_eye_at(&w, p);
+        assert!(sand > 0.5 && (eye - EYE_HEIGHT - sand).abs() < 0.35, "eye {eye} over sand at {sand}");
+        // Set down there it stays there, and on the bank behind the sand,
+        // where the simulation's ground dips to the water, it is over the
+        // bank as drawn.
+        assert!(walk_start(&w, p).0.distance(p) < 6.0);
+        for k in 0..60 {
+            let q = p + (coast.at(p + Vec2::X).unwrap().d - coast.at(p - Vec2::X).unwrap().d) * Vec2::X * k as f32 * 0.5;
+            assert!(walk_eye_at(&w, q) - EYE_HEIGHT > chase_ground(&w, q) - 0.35, "at {q}");
+        }
+    }
 
     /// A sheer 30 m wall along x = 0 (the hill side for x > 0).
     fn cliff(p: Vec2) -> f32 {
