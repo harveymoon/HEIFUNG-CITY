@@ -149,11 +149,15 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         // here: its walls came out as a row of saw teeth across a mountain.
         // It is filled to its lower rim, more and more with the distance;
         // a valley open to one side, or a wide one, stays.
-        let deep = smoothstep(5600.0, 8800.0, p.x.abs().max(p.y.abs())) * (1.0 - smoothstep(FAR_D * 0.6, FAR_D * 0.95, d));
+        let deep = smoothstep(5600.0, 8800.0, p.x.abs().max(p.y.abs())) * (1.0 - smoothstep(FAR_D * 0.8, FAR_D * 0.99, d));
         let h = height(p);
         let h = if deep > 0.0 {
-            let r = cell * 1.5 + 90.0;
-            let rim = [Vec2::X, Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(0.7, -0.7)].iter().map(|e| height(p + *e * r).min(height(p - *e * r))).fold(h, f32::max);
+            // (From the foot of its walls to past a bed 150 m wide.)
+            let rim = [cell.max(110.0), cell.max(200.0), (cell * 1.5 + 90.0).max(320.0)]
+                .iter()
+                .flat_map(|r| [Vec2::X, Vec2::Y, Vec2::ONE, Vec2::new(1.0, -1.0)].map(|e| e * *r))
+                .map(|o| height(p + o).min(height(p - o)))
+                .fold(h, f32::max);
             h + (rim - h) * deep * smoothstep(15.0, 60.0, rim - h)
         } else {
             h

@@ -443,6 +443,34 @@ fn the_far_land_keeps_its_height() {
     }
 }
 
+/// [r43-land] A river's gorge through the far mountains is no row of saw
+/// teeth: out where the cells are wider than it, nothing stands far below the
+/// ground on both sides of it.
+#[test]
+fn far_gorges_are_filled() {
+    let pal = Palette::default();
+    let w = world(LandscapePreset::RiverValley, 5, Climate::Arctic);
+    let g = build(&w, &pal);
+    let key = |x: f32, z: f32| (x.round() as i32, z.round() as i32);
+    let at: std::collections::HashMap<(i32, i32), f32> = g.ground.iter().flat_map(|m| &m.positions).map(|p| (key(p[0], p[2]), p[1])).collect();
+    let mut n = 0;
+    for m in &g.ground {
+        for p in &m.positions {
+            let r = p[0].abs().max(p[2].abs());
+            if !(9500.0..11000.0).contains(&r) {
+                continue;
+            }
+            for (dx, dz) in [(128.0, 0.0), (0.0, 128.0), (128.0, 128.0), (128.0, -128.0)] {
+                if let (Some(a), Some(b)) = (at.get(&key(p[0] + dx, p[2] + dz)), at.get(&key(p[0] - dx, p[2] - dz))) {
+                    n += 1;
+                    assert!(a.min(*b) - p[1] < 90.0, "a slot at {:?}: {} m between {a} and {b}", (p[0], p[2]), p[1]);
+                }
+            }
+        }
+    }
+    assert!(n > 10_000, "{n}");
+}
+
 /// [r43-land] The mountains past the map are the ground itself: opaque, and
 /// closed out to the horizon, so none hangs over the haze.
 #[test]

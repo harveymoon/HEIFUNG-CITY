@@ -58,7 +58,7 @@ impl Flora {
 impl WildLook {
     /// The country's usual ground, as open lots, verges and banks wear it.
     pub fn typical(&self) -> [f32; 3] {
-        mix(mix(self.green, self.dry, 0.15 + 0.6 * self.dryness), self.earth, 0.15)
+        mix(mix(self.green, self.dry, 0.05 + 0.5 * self.dryness), self.earth, 0.15)
     }
 }
 
