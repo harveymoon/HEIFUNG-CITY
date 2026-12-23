@@ -298,6 +298,8 @@ pub fn holes_key(world: &nd_sim::World) -> u64 {
     let mut pads: Vec<(nd_sim::LotId, u32)> = world.ground.pads.iter().map(|(id, p)| (*id, p.to_bits())).collect();
     pads.sort();
     pads.hash(&mut h);
+    // [r43-surf] The shore is cut only where no beach is drawn.
+    crate::terrain::coast::built_key(world).hash(&mut h);
     for (id, b) in world.buildings.iter() {
         if b.construction.is_none() && b.demolition.is_none() && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine) {
             id.hash(&mut h);

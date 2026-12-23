@@ -469,10 +469,17 @@ pub(super) fn wet_look(wet: f32) -> (f32, f32) {
     (1.0 - 0.45 * wet, 1.0 - 0.78 * wet)
 }
 
-pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Lighting>, mats: Res<Materials>, mut materials: ResMut<Assets<StandardMaterial>>, mut wet: Local<f32>, mut applied: Local<Option<i32>>) {
+/// [r43-surf] How wet the ground lies under the sky, 0..1: soaking in the
+/// rain, drying after it (the streets here, the sand in `coast_look`).
+#[derive(Resource, Default)]
+pub(super) struct GroundWet(pub f32);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Lighting>, mats: Res<Materials>, mut materials: ResMut<Assets<StandardMaterial>>, mut ground: ResMut<GroundWet>, mut applied: Local<Option<i32>>) {
     let _t = crate::frame_stats::span("sync_wet_roads");
     let rain = super::climate::precip_shown(&sim.world, &lighting).filter(|(k, _)| *k == "rain").map(|(_, i)| i).unwrap_or(0.0);
     let dt = time.delta_secs().min(0.25);
+    let wet = &mut ground.0;
     *wet = if rain > *wet { (*wet + dt / WET_UP_S).min(rain.max(0.35)) } else { (*wet - dt / DRY_S).max(rain) };
     // [show-weather] Weather hidden: the streets dry at once.
     if !lighting.show_weather {

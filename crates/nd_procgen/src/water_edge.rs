@@ -5,14 +5,14 @@
 //! as a height field of 8 m cells (`terrain::LandscapeTiles`) and the water
 //! as one flat sheet at `WATER_LEVEL` under it. Where the bank stands high
 //! (a town raised to its bridges' decks, a quay street on fill) a cell
-//! running from the bank down to the bed rose over the sheet metres into the
+//! running from the bank down to the bed rose over the sheet meters into the
 //! water: a 14 m stream through Harvey's city was drawn as a strip of brown
 //! bed colour, or not at all, though the sim still called it a river.
 //!
 //! The sim now keeps its free ground under the water
 //! (`nd_sim::landscape::keep_water_open`); here every stretch of shore where
 //! the drawn ground still stands over the water is cut out of the ground
-//! mesh, a strip [`STRIP`] metres into the water (the whole of a narrow
+//! mesh, a strip [`STRIP`] meters into the water (the whole of a narrow
 //! river), and drawn as it would be built: a stone quay wall from the bank
 //! down into the water where the bank is high, a short earth bank where it
 //! is low, and the bed below.
@@ -24,6 +24,7 @@ use crate::surface::{Geometry, Surface};
 use glam::{Vec2, Vec3};
 use nd_sim::landscape::{Landscape, WATER_LEVEL};
 use nd_sim::World;
+use std::collections::HashMap;
 
 /// How far into the water the cut reaches from the shore. Longer than an
 /// 8 m cell's diagonal, so no cell left beyond it touches the land.
@@ -158,6 +159,7 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let coast = crate::terrain::coast::Coast::of(world);
     for line in shore_lines(land) {
         let covered: Vec<bool> = line
             .iter()
@@ -171,6 +173,11 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
             })
             .collect();
         for k in 0..line.len() {
+            // [r43-surf] An open coast has its beach there, not a cut bank
+            // or a quay wall.
+            if coast.at(line[k].at(0.5, 0.0)).is_some_and(|s| s.beach()) {
+                continue;
+            }
             if covered[k] || (k > 0 && covered[k - 1]) || covered.get(k + 1).copied().unwrap_or(false) {
                 out.push(line[k]);
             }
@@ -188,27 +195,142 @@ pub fn water_holes_with(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
     cut_pieces(world, probe).iter().flat_map(|p| p.triangles()).collect()
 }
 
-/// Is the bank of a cut piece high enough for a quay wall: the highest the
-/// drawn ground stands along its shore line.
-pub fn walled(probe: &TerrainProbe, pc: &ShorePiece) -> bool {
-    probe.breaks(pc.a, pc.b).into_iter().map(|t| probe.height(pc.a.lerp(pc.b, t))).fold(f32::MIN, f32::max) > WALL_FROM
+/// A cut piece as it is drawn: a quay wall or a bank from the ground's edge
+/// down into the water, and the bed from its foot to the floor beyond.
+struct Edge {
+    pc: ShorePiece,
+    /// A stone wall, not a bank of earth or a beach's sand.
+    walled: bool,
+    /// [r19-beach] (BF4) On a public beach: its shore shelves into the water
+    /// as wet sand, never behind a quay wall.
+    beach: bool,
+    /// The highest the drawn ground stands along its shore line.
+    high: f32,
+    /// How far out the bank's foot is.
+    foot: f32,
+    /// Beside its two ends: the foot of the piece that goes on there, or
+    /// none where the shore is not cut.
+    beside: [Option<f32>; 2],
+}
+
+/// [r43-surf] The cut shore on the ground as drawn, raised to the coast's
+/// bank and sand (`terrain::coast`): on the simulation's ground alone, which
+/// dips early, the banks hung a meter under the grass behind them.
+struct CutShore<'a> {
+    probe: &'a TerrainProbe<'a>,
+    coast: crate::terrain::coast::Coast,
+    edges: Vec<Edge>,
+}
+
+impl<'a> CutShore<'a> {
+    fn new(world: &World, probe: &'a TerrainProbe<'a>, cut: &[ShorePiece]) -> Self {
+        let coast = crate::terrain::coast::Coast::of(world);
+        let beaches: Vec<&Vec<Vec2>> = world.lots.values().filter(|l| l.shore.beach && l.polygon.len() >= 3).map(|l| &l.polygon).collect();
+        let mut edges: Vec<Edge> = cut
+            .iter()
+            .map(|&pc| {
+                let mid = pc.a.lerp(pc.b, 0.5);
+                let beach = beaches.iter().any(|poly| nd_sim::geom::point_in_polygon(mid, poly) || nd_sim::geom::distance_to_outline(mid, poly) < 4.0);
+                let high = probe.breaks(pc.a, pc.b).into_iter().map(|t| probe.height_with_coast(&coast, pc.a.lerp(pc.b, t))).fold(f32::MIN, f32::max);
+                let walled = high > WALL_FROM && !beach;
+                // At the line for a wall, a meter out for an earth bank, a
+                // few for a beach's sand.
+                let foot = if walled { 0.0 } else if beach { 5.0f32.min(pc.width * 0.5) } else { 1.0 };
+                Edge { pc, walled, beach, high, foot, beside: [None; 2] }
+            })
+            .collect();
+        // Which end meets which (a ring's last piece meets its first).
+        let bin = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+        let mut ends: HashMap<(i32, i32), Vec<(Vec2, usize, f32)>> = HashMap::new();
+        for e in &edges {
+            ends.entry(bin(e.pc.a)).or_default().push((e.pc.a, 0, e.foot));
+            ends.entry(bin(e.pc.b)).or_default().push((e.pc.b, 1, e.foot));
+        }
+        for e in &mut edges {
+            for (k, p) in [e.pc.a, e.pc.b].into_iter().enumerate() {
+                let (x, y) = bin(p);
+                e.beside[k] = (-1..=1).flat_map(|j| (-1..=1).map(move |i| (x + i, y + j))).filter_map(|c| ends.get(&c)).flatten().find(|(q, end, _)| *end == 1 - k && q.distance(p) < 0.02).map(|x| x.2);
+            }
+        }
+        Self { probe, coast, edges }
+    }
+
+    fn ground(&self, p: Vec2) -> f32 {
+        self.probe.height_with_coast(&self.coast, p)
+    }
+
+    /// The bed's height at a strip's far edge, at `p`: that of the ground
+    /// drawn beyond it, or deep where that ground stands over the water.
+    /// It was always deep, and the step up to the floor beyond (3 to 4 m)
+    /// showed through the clear water as a dark border along every quay.
+    fn strip_end(&self, p: Vec2) -> f32 {
+        let ground = self.ground(p);
+        if ground < WATER_LEVEL - 0.3 { ground } else { bed_at(STRIP) }
+    }
+
+    /// The point `s` (0..1) along a piece and `t` meters out over its strip.
+    fn point(pc: &ShorePiece, s: f32, t: f32) -> Vec2 {
+        (pc.a + pc.na * t).lerp(pc.b + pc.nb * t, s)
+    }
+
+    /// How far a piece has given way to the uncut ground beside it at `s`: 1
+    /// at an end where the cut stops, 0 along the rest of a run.
+    fn opening(e: &Edge, s: f32) -> f32 {
+        match e.beside {
+            [None, None] => (2.0 * s - 1.0).abs(),
+            [None, _] => 1.0 - s,
+            [_, None] => s,
+            _ => 0.0,
+        }
+    }
+
+    /// The height drawn there: the bank and the bed, brought up to the
+    /// ground at an end where the cut stops, so no side of it is left open.
+    fn height(&self, e: &Edge, s: f32, t: f32) -> f32 {
+        let own = if t < e.foot {
+            let top = self.ground(e.pc.a.lerp(e.pc.b, s));
+            top + (EDGE_BED - top) * t / e.foot
+        } else {
+            let end = self.strip_end(Self::point(&e.pc, s, e.pc.width));
+            EDGE_BED + (end - EDGE_BED) * ((t - e.foot) / (e.pc.width - e.foot).max(0.01)).min(1.0)
+        };
+        let k = Self::opening(e, s);
+        if k > 0.0 { own + (self.ground(Self::point(&e.pc, s, t)) - own) * k } else { own }
+    }
+
+    /// Where a piece's surface bends, along it (0..1) and out over the strip
+    /// (meters): at its foot, and where the ground it meets does.
+    fn bends(&self, e: &Edge) -> (Vec<f32>, Vec<f32>) {
+        let pc = &e.pc;
+        let far = |p: Vec2, n: Vec2| p + n * pc.width;
+        let mut ss = self.probe.breaks(pc.a, pc.b);
+        ss.extend(self.probe.breaks(far(pc.a, pc.na), far(pc.b, pc.nb)));
+        let mut ts = vec![0.0, e.foot, pc.width];
+        for (p, n, _) in [(pc.a, pc.na, e.beside[0]), (pc.b, pc.nb, e.beside[1])].into_iter().filter(|x| x.2.is_none()) {
+            ts.extend(self.probe.breaks(p, far(p, n)).into_iter().map(|t| t * pc.width));
+        }
+        for v in [&mut ss, &mut ts] {
+            v.sort_by(f32::total_cmp);
+            v.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
+        }
+        (ss, ts)
+    }
 }
 
 /// The ground as drawn with the shore cut: the terrain mesh, and inside a
 /// cut strip the bank or wall and the bed drawn there (for probes and
 /// tests: is the sim's water drawn as water?).
 pub struct DrawnGround<'a> {
-    pub probe: &'a TerrainProbe<'a>,
-    cut: Vec<(ShorePiece, bool)>,
-    bins: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    cut: CutShore<'a>,
+    bins: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl<'a> DrawnGround<'a> {
     pub fn new(world: &World, probe: &'a TerrainProbe<'a>) -> Self {
-        let cut: Vec<(ShorePiece, bool)> = cut_pieces(world, probe).into_iter().map(|pc| (pc, walled(probe, &pc))).collect();
-        let mut bins: std::collections::HashMap<(i32, i32), Vec<u32>> = Default::default();
-        for (k, (pc, _)) in cut.iter().enumerate() {
-            let [t0, t1] = pc.triangles();
+        let cut = CutShore::new(world, probe, &cut_pieces(world, probe));
+        let mut bins: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (k, e) in cut.edges.iter().enumerate() {
+            let [t0, t1] = e.pc.triangles();
             let (lo, hi) = nd_sim::geom::bounds(&[t0, t1].concat());
             for j in (lo.y / 16.0).floor() as i32..=(hi.y / 16.0).floor() as i32 {
                 for i in (lo.x / 16.0).floor() as i32..=(hi.x / 16.0).floor() as i32 {
@@ -216,39 +338,30 @@ impl<'a> DrawnGround<'a> {
                 }
             }
         }
-        Self { probe, cut, bins }
+        Self { cut, bins }
     }
 
     /// How many pieces of shore are cut.
     pub fn cut_len(&self) -> usize {
-        self.cut.len()
+        self.cut.edges.len()
     }
 
     /// The drawn ground's height at `p`.
     pub fn height(&self, p: Vec2) -> f32 {
         let key = ((p.x / 16.0).floor() as i32, (p.y / 16.0).floor() as i32);
-        if let Some(v) = self.bins.get(&key) {
-            for &k in v {
-                let (pc, walled) = &self.cut[k as usize];
-                let [t0, t1] = pc.triangles();
-                if !nd_sim::geom::point_in_polygon(p, &t0) && !nd_sim::geom::point_in_polygon(p, &t1) {
-                    continue;
-                }
-                let (s, on) = nd_sim::geom::project_on_segment(p, pc.a, pc.b);
-                let t = (p - on).length();
-                let _ = s;
-                if *walled || t >= 1.0 {
-                    return bed_at(t);
-                }
-                let h = self.probe.height(on).max(EDGE_BED);
-                return h + (EDGE_BED - h) * t;
+        for &k in self.bins.get(&key).into_iter().flatten() {
+            let e = &self.cut.edges[k as usize];
+            let [t0, t1] = e.pc.triangles();
+            if nd_sim::geom::point_in_polygon(p, &t0) || nd_sim::geom::point_in_polygon(p, &t1) {
+                let (s, on) = nd_sim::geom::project_on_segment(p, e.pc.a, e.pc.b);
+                return self.cut.height(e, s, p.distance(on).min(e.pc.width));
             }
         }
-        self.probe.height(p)
+        self.cut.ground(p)
     }
 }
 
-/// The natural bed `t` metres out from the shore (as the landscape carves
+/// The natural bed `t` meters out from the shore (as the landscape carves
 /// it), at least [`EDGE_BED`] deep.
 fn bed_at(t: f32) -> f32 {
     (WATER_LEVEL - 1.2 - t.min(10.0) * 0.35).min(EDGE_BED)
@@ -268,65 +381,52 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
     let earth = mul(mix(palette.ground, [0.3, 0.26, 0.2], 0.5), 0.8);
     let mud = mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.6);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    // [r19-beach] (BF4) The public beaches' sand: their shore shelves into
-    // the water as wet sand, never behind a quay wall.
-    let beaches: Vec<&Vec<Vec2>> = world.lots.values().filter(|l| l.shore.beach && l.polygon.len() >= 3).map(|l| &l.polygon).collect();
-    for pc in cut {
+    let sand = mul(crate::terrain::coast_colors(&world.landscape, palette).0, 0.6);
+    let shore = CutShore::new(world, probe, cut);
+    for e in &shore.edges {
+        let pc = &e.pc;
         let into = pc.na.lerp(pc.nb, 0.5).normalize_or_zero();
         let into3 = Vec3::new(into.x, 0.0, into.y);
-        // The shore line as the cut ground meets it: the drawn height at
-        // every place the mesh bends along it.
-        let ts = probe.breaks(pc.a, pc.b);
-        let top: Vec<(Vec2, f32)> = ts.iter().map(|&t| {
-            let p = pc.a.lerp(pc.b, t);
-            (p, probe.height(p))
-        }).collect();
-        let high = top.iter().map(|x| x.1).fold(f32::MIN, f32::max);
-        let mid = pc.a.lerp(pc.b, 0.5);
-        let beach = beaches.iter().any(|poly| nd_sim::geom::point_in_polygon(mid, poly) || nd_sim::geom::distance_to_outline(mid, poly) < 4.0);
-        let walled = high > WALL_FROM && !beach;
-        // The bed: from the foot of the bank (at the line for a wall, a
-        // metre out for an earth bank, a few for a beach's sand) to the
-        // strip's far edge, where it meets the ground left beyond (or the
-        // other bank's strip).
-        let foot = if walled { 0.0 } else if beach { 5.0 } else { 1.0 };
-        let (earth, mud) = if beach { (mul(SHORE_SAND, 0.78), mul(SHORE_SAND, 0.5)) } else { (earth, mud) };
-        let far = |s: f32| {
-            let p = pc.at(s, pc.width);
-            (p, probe.height(p).min(bed_at(pc.width)))
-        };
-        let (fa, fb) = (far(0.0), far(1.0));
-        let (ma, mb) = (pc.at(0.0, foot), pc.at(1.0, foot));
-        let bed = g.part(Surface::Dirt);
-        bed.quad_facing([v(ma, EDGE_BED), v(mb, EDGE_BED), v(fb.0, fb.1), v(fa.0, fa.1)], Vec3::Y, rgba(mud));
-        if walled {
+        let (earth, mud) = if e.beach { (mul(SHORE_SAND, 0.78), mul(SHORE_SAND, 0.5)) } else { (earth, mud) };
+        let (ss, ts) = shore.bends(e);
+        // The bank and the bed, bending with the ground they meet all around.
+        let ground = g.part(Surface::Dirt);
+        for t in ts.windows(2) {
+            let own = if t[0] < e.foot { earth } else { mud };
+            for s in ss.windows(2) {
+                let at = |s: f32, t: f32| v(CutShore::point(pc, s, t), shore.height(e, s, t));
+                let k = CutShore::opening(e, (s[0] + s[1]) * 0.5);
+                ground.quad_facing([at(s[0], t[0]), at(s[1], t[0]), at(s[1], t[1]), at(s[0], t[1])], Vec3::Y, rgba(mix(own, sand, k)));
+            }
+        }
+        // The side of a bank that reaches further out than its neighbor.
+        for (k, p, n) in [(0, pc.a, pc.na), (1, pc.b, pc.nb)] {
+            if let Some(foot) = e.beside[k].filter(|f| *f < e.foot) {
+                let out = (pc.a - pc.b).normalize_or_zero() * if k == 0 { 1.0 } else { -1.0 };
+                let top = shore.ground(p);
+                ground.tri_facing(v(p, top), v(p + n * foot, EDGE_BED), v(p + n * e.foot, EDGE_BED), Vec3::new(out.x, 0.0, out.y), rgba(earth));
+            }
+        }
+        if e.walled {
             // A quay wall: stone from under the water to a coping over the
             // bank, dark and wet below the waterline.
             // [r17-fixes] (photo 2026-11-24 F5) A level coping along the
             // piece, at its highest bank: following the 8 m ground cells'
             // heights the wall's top ran up and down in a saw-tooth under
             // the lots above.
-            let level = high.max(0.6) + 0.2;
+            let level = e.high.max(0.6) + 0.2;
             let wall = g.part(Surface::Stone);
-            for w in top.windows(2) {
-                let ((p0, _), (p1, _)) = (w[0], w[1]);
-                let (t0, t1) = (level, level);
-                wall.quad_facing([v(p0, EDGE_BED), v(p1, EDGE_BED), v(p1, 0.35), v(p0, 0.35)], into3, rgba(wet));
-                wall.quad_facing([v(p0, 0.35), v(p1, 0.35), v(p1, t1), v(p0, t0)], into3, rgba(stone));
-                // The coping, half a metre back over the bank.
-                let back = -into * 0.5;
-                wall.quad_facing([v(p0, t0), v(p1, t1), v(p1 + back, t1), v(p0 + back, t0)], Vec3::Y, rgba(mul(stone, 1.1)));
-            }
-        } else {
-            // An earth bank shelving into the water.
-            let bank = g.part(Surface::Dirt);
-            for w in top.windows(2) {
-                let ((p0, h0), (p1, h1)) = (w[0], w[1]);
-                let (q0, q1) = (p0 + into * foot, p1 + into * foot);
-                if h0.max(h1) <= EDGE_BED {
-                    continue;
+            let back = -into * 0.5;
+            wall.quad_facing([v(pc.a, EDGE_BED), v(pc.b, EDGE_BED), v(pc.b, 0.35), v(pc.a, 0.35)], into3, rgba(wet));
+            wall.quad_facing([v(pc.a, 0.35), v(pc.b, 0.35), v(pc.b, level), v(pc.a, level)], into3, rgba(stone));
+            // The coping, half a meter back over the bank.
+            wall.quad_facing([v(pc.a, level), v(pc.b, level), v(pc.b + back, level), v(pc.a + back, level)], Vec3::Y, rgba(mul(stone, 1.1)));
+            // Its end, where no wall goes on.
+            for (k, p) in [(0, pc.a), (1, pc.b)] {
+                if e.beside[k] != Some(0.0) {
+                    let out = (pc.a - pc.b).normalize_or_zero() * if k == 0 { 1.0 } else { -1.0 };
+                    wall.quad_facing([v(p, EDGE_BED), v(p + back, EDGE_BED), v(p + back, level), v(p, level)], Vec3::new(out.x, 0.0, out.y), rgba(stone));
                 }
-                bank.quad_facing([v(p0, h0.max(EDGE_BED)), v(p1, h1.max(EDGE_BED)), v(q1, EDGE_BED), v(q0, EDGE_BED)], Vec3::Y, rgba(earth));
             }
         }
     }
@@ -425,6 +525,93 @@ mod tests {
         // A few points at the ends of cut runs and beside bridge abutments.
         assert!(covered * 200 <= wet, "{covered} of {wet} water points drawn under ground");
         assert!(covered * 10 <= before, "the cut shore draws the water ({covered} covered, {before} uncut)");
+    }
+
+    /// [r43-surf] A quay's bed runs on into the sea floor drawn beyond it:
+    /// no step at the strip's edge anywhere on a city's shore.
+    #[test]
+    fn a_quays_bed_meets_the_floor_beyond_it() {
+        let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
+        let probe = TerrainProbe::new(&w);
+        let shore = CutShore::new(&w, &probe, &[]);
+        let drawn = crate::drawn_ground::DrawnGround::new(&w);
+        // (In a hole, a neighbor's strip say, there is no floor to meet.)
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(&w));
+        let (mut n, mut was) = (0, 0.0f32);
+        for pc in cut_pieces(&w, &probe) {
+            for s in [0.2, 0.5, 0.8] {
+                // (Just past the edge, on the ground left standing.)
+                let p = pc.at(s, pc.width + 0.05);
+                let floor = drawn.height(&w, p) - 0.08;
+                if !w.landscape.is_water(p) || floor > WATER_LEVEL - 0.4 || holes.contains(p) {
+                    continue;
+                }
+                n += 1;
+                was = was.max(floor - probe.height(p).min(bed_at(pc.width)));
+                let end = shore.strip_end(p);
+                assert!((end - floor).abs() < 0.12, "at {p}: the bed ends at {end}, the floor is at {floor}");
+            }
+        }
+        assert!(n > 100 && was > 2.0, "{n} places, the old step {was}");
+    }
+
+    /// [r43-surf] No slit in the ground along a cut shore: the banks' tops
+    /// and the sides where a run of them ends meet the ground as drawn. (The
+    /// banks stood on the simulation's own ground, up to 1.6 m under the grass
+    /// raised to the coast's bank, and the harbor showed blue through it.)
+    #[test]
+    fn a_cut_shore_meets_the_drawn_ground_all_around() {
+        for (preset, seed) in [(crate::citygen::CityPreset::CoastalRiver, 2), (crate::citygen::CityPreset::OldTown, 2)] {
+            let (w, _, _) = crate::citygen::generate_world(preset, seed);
+            let probe = TerrainProbe::new(&w);
+            let shore = CutShore::new(&w, &probe, &cut_pieces(&w, &probe));
+            let mut g = Geometry::default();
+            water_edges(&w, &Palette::default(), &mut g);
+            // The banks' and the beds' own corners, by the centimeter.
+            let bin = |x: f32, y: f32| ((x * 50.0).round() as i32, (y * 50.0).round() as i32);
+            let mut at: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
+            for p in &g.part(Surface::Dirt).positions {
+                at.entry(bin(p[0], p[2])).or_default().push(p[1]);
+            }
+            let met = |p: Vec2, h: f32| {
+                let (x, y) = bin(p.x, p.y);
+                (-1..=1).any(|j| (-1..=1).any(|i| at.get(&(x + i, y + j)).is_some_and(|v| v.iter().any(|z| (z - h).abs() < 0.03))))
+            };
+            // The ground mesh itself, what the holes leave of it.
+            let mesh = crate::drawn_ground::DrawnGround::new(&w);
+            let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(&w));
+            let lots: Vec<&Vec<Vec2>> = w.lots.values().map(|l| &l.polygon).collect();
+            let built = |p: Vec2| crate::drawn_ground::street_surface(&w, p).is_some() || lots.iter().any(|l| nd_sim::geom::point_in_polygon(p, l) || nd_sim::geom::distance_to_outline(p, l) < 1.0);
+            let (mut banks, mut sides, mut raised) = (0, 0, 0);
+            for e in &shore.edges {
+                let mut line = |a: Vec2, b: Vec2, off: Vec2, n: &mut usize| {
+                    for t in probe.breaks(a, b) {
+                        let p = a.lerp(b, t);
+                        let h = shore.ground(p);
+                        assert!(met(p, h), "{preset:?}: the cut is open at {p}, the ground at {h}");
+                        let q = p + off;
+                        // (On a street or a lot that is what is drawn.)
+                        if !holes.contains(q) && !built(q) {
+                            assert!((mesh.height(&w, q) - 0.08 - h).abs() < 0.1, "{preset:?}: the ground is drawn at {} by {p}, not {h}", mesh.height(&w, q) - 0.08);
+                            *n += 1;
+                            raised += (h > probe.height(p) + 0.1) as usize;
+                        }
+                    }
+                };
+                if !e.walled {
+                    line(e.pc.a, e.pc.b, -e.pc.na.lerp(e.pc.nb, 0.5) * 0.02, &mut banks);
+                }
+                let along = (e.pc.b - e.pc.a).normalize_or_zero() * 0.02;
+                if e.beside[0].is_none() {
+                    line(e.pc.a, e.pc.a + e.pc.na * e.pc.width, -along, &mut sides);
+                }
+                if e.beside[1].is_none() {
+                    line(e.pc.b, e.pc.b + e.pc.nb * e.pc.width, along, &mut sides);
+                }
+            }
+            println!("{preset:?}: {banks} places along banks, {sides} along sides, {raised} on raised ground");
+            assert!(banks > 100 && sides > 5 && (raised > 20 || preset != crate::citygen::CityPreset::CoastalRiver), "{banks} {sides} {raised}");
+        }
     }
 
     #[test]

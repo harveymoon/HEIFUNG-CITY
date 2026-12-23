@@ -226,6 +226,8 @@ mod carriers;
 mod landscape;
 /// [r15-water] The water surface shader.
 mod water_look;
+/// [r43-surf] The coast's map and waves, for the water and the ground.
+mod coast_look;
 /// [r4-tiles] The Land for sale layer's outlines.
 pub mod land_tiles;
 mod lift;
@@ -636,6 +638,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
+        app.init_resource::<coast_look::CoastLook>().add_systems(Update, (coast_look::sync_coast, coast_look::sync_shore_props).in_set(SimSet::Sync).after(sync_landscape));
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
@@ -723,6 +726,7 @@ impl Plugin for RenderPlugin {
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()
             .add_systems(Update, (street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
+            .init_resource::<street_look::GroundWet>()
             .add_systems(Update, street_look::sync_wet_roads.after(update_daylight).in_set(SimSet::Sync))
             .add_systems(PostUpdate, street_look::sync_fog_reach.before(heat::apply_heat));
         // Tower cranes slewing on building sites.

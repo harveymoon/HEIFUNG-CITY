@@ -258,6 +258,12 @@ pub(super) struct Weathering {
     pub land_color: Handle<Image>,
     #[texture(110, dimension = "2d_array")]
     pub land_shape: Handle<Image>,
+    /// [r43-surf] The drawn coast (`coast_look`), for the open ground's.
+    #[texture(111)]
+    #[sampler(112)]
+    pub coast_map: Handle<Image>,
+    #[uniform(113)]
+    pub coast: super::coast_look::CoastParams,
 }
 
 /// [r43-land] Where the pictures of the country lie, and how far its high
@@ -274,7 +280,7 @@ pub(super) struct LandParams {
 
 impl Weathering {
     pub(super) fn new(params: WeatherParams, ground: &GroundSets) -> Self {
-        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params, land: LandParams::default(), land_color: ground.blank.clone(), land_shape: ground.blank.clone() }
+        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params, land: LandParams::default(), land_color: ground.blank.clone(), land_shape: ground.blank.clone(), coast_map: Handle::default(), coast: Default::default() }
     }
 }
 
@@ -335,7 +341,7 @@ const WEATHER_HEAD_SRC: &str = r#"
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
     mesh_view_bindings as view_bindings,
     mesh_view_types,
     shadows,
@@ -829,17 +835,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             here = land_at(in.color.rgb, in.world_position.xyz, here.n);
             pbr_input.N = here.n;
         }
-        let g = ground_blend(here.rgb, in.world_position.xyz, here.n, weather.surface.w, here.rock, view.world_position);
-        let rgb = pbr_functions::nd_plant_color(nd_macro(here.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, here.n, GROUND_MACRO));
+        // [r43-surf] Beaches, the wash and the floor of the sea (the
+        // terrain only: a lot's own ground has its second UV set), laid over
+        // the country, whose pictures give way by the water.
+        var shore: Shore;
+        shore.rgb = here.rgb;
+#ifndef VERTEX_UVS_B
+        shore = shore_ground(here.rgb, in.world_position.xyz, here.n, view.world_position, globals.time);
+#endif
+        let g = ground_blend(shore.rgb, in.world_position.xyz, here.n, weather.surface.w, here.rock * (1.0 - shore.on), view.world_position);
+        let rgb = pbr_functions::nd_plant_color(nd_macro(shore.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, here.n, GROUND_MACRO));
         pbr_input.material.base_color = vec4(rgb * mix(0.72, 1.0, here.open), pbr_input.material.base_color.a);
         pbr_input.N = normalize(pbr_input.N + g.bend);
         pbr_input.material.perceptual_roughness = g.rough;
         pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao * here.open));
         if weather.surface.w > 2.5 {
             // Grass and earth do not shine: a low sun laid a glare like wet
-            // stone over an open field.
+            // stone over an open field. Wet sand does.
+            let dull = 1.0 - max(shore.wet, shore.film) * (1.0 - shore.sunk);
             pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
-            pbr_input.material.reflectance *= 0.35;
+            pbr_input.material.reflectance *= mix(1.0, 0.35, dull);
+        }
+        if shore.on > 0.0 {
+            // Wet sand is darker and smoother, with the water's own skin
+            // over it while the wash runs; foam is white and dull.
+            var wet_rgb = pbr_input.material.base_color.rgb * mix(1.0, 0.5, shore.wet);
+            wet_rgb = mix(wet_rgb, coast.shallow.rgb * 0.55, shore.film * 0.3);
+            wet_rgb = mix(wet_rgb, vec3(0.7, 0.74, 0.75), shore.foam * 0.9);
+            pbr_input.material.base_color = vec4(wet_rgb, pbr_input.material.base_color.a);
+            pbr_input.N = normalize(pbr_input.N + shore.bend * (1.0 - shore.film));
+            pbr_input.N = normalize(mix(pbr_input.N, here.n, 0.85 * max(shore.film, shore.wet * 0.6)));
+            var rough = mix(pbr_input.material.perceptual_roughness, 0.42, shore.wet);
+            rough = mix(rough, 0.12, shore.film);
+            rough = mix(rough, 1.0, shore.sunk);
+            pbr_input.material.perceptual_roughness = mix(rough, 0.85, shore.foam);
         }
     }
 #endif
@@ -871,7 +900,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
     let cut = super::cutaway::cut_wgsl(100);
-    let main = format!("{WEATHER_HEAD_SRC}{cut}{}{WEATHER_FN_SRC}{WEATHER_MAIN_SRC}", ground_consts());
+    let main = format!("{WEATHER_HEAD_SRC}{cut}{}{WEATHER_FN_SRC}{}{}{}", ground_consts(), super::coast_look::coast_wgsl(111), super::coast_look::SHORE_GROUND_SRC, WEATHER_MAIN_SRC);
     let _ = shaders.insert(WEATHER_SHADER.id(), Shader::from_wgsl(main, "nd_app/weathering.wgsl"));
 }
 

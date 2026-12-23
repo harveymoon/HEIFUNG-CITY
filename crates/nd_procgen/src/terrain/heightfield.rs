@@ -123,7 +123,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     let n = landscape_n(half, cell);
     let colours = LandColours::new(world, palette);
     let spots = ground_spots(world, &colours, cell, n);
-    let at = landscape_heights(world, cell, n, &relief_depths(world, cell, n));
+    let at = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n));
     let mut mesh = MeshData::default();
     for j in 0..n {
         for i in 0..n {
@@ -147,7 +147,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let (raw, kept) = landscape_heights(world, cell, n, &relief_depths(world, cell, n)).for_drawn();
+    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n)).for_drawn();
     crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, crate::holes::HoleSet::new(crate::holes::ground_holes(world)))
 }
 
@@ -326,6 +326,13 @@ fn snow_line(c: nd_sim::Climate) -> f32 {
     }
 }
 
+/// [r43-surf] What the coast is drawn in on this land: its sand, and its
+/// water over the shallows and over the deep.
+pub fn coast_colors(land: &nd_sim::Landscape, palette: &Palette) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let (shallow, deep) = super::water::water_colors(land, palette);
+    (LandColours::for_land(land, palette).sand, shallow, deep)
+}
+
 impl LandColours {
     /// `rgb` with the snow of height `h` on it, on ground facing `up` (its
     /// normal's y): deep in the beds of gullies, blown off the crests.
@@ -485,10 +492,16 @@ impl LandColours {
 
 /// The graded ground's height at every vertex (a hair under it, so road
 /// and lot meshes win), and the same held under the streets.
-fn landscape_heights(world: &World, cell: f32, n: usize, depths: &[f32]) -> Heights {
+///
+/// [r43-surf] Outside the shoreline the drawn beach and sea floor
+/// (`coast`): the ground there is raised to them, never lowered.
+/// [r43-land] `depths`: the relief's ([`relief_depths`]), cut into open country.
+fn landscape_heights(world: &World, coast: &coast::Coast, cell: f32, n: usize, depths: &[f32]) -> Heights {
     let raw = by_rows(n, |i, j| {
         let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
-        world.ground_height(Vec2::new(x, z)) - 0.08
+        let p = Vec2::new(x, z);
+        let h = world.ground_height(p);
+        coast.floor(p).map_or(h, |f| h.max(f)) - 0.08
     });
     let mut kept = raw.clone();
     keep_under_streets(world, cell, n, &mut kept);
@@ -681,6 +694,8 @@ pub struct LandscapeTiles {
     /// [p2-look] The holes cut through the ground (`holes::ground_holes`).
     holes: crate::holes::HoleSet,
     meshes: Vec<MeshData>,
+    /// [r43-surf] The beaches the ground was drawn with.
+    coast: coast::Coast,
 }
 
 impl LandscapeTiles {
@@ -692,10 +707,11 @@ impl LandscapeTiles {
         let n = landscape_n(half, cell);
         let per_side = (n - 1).div_ceil(Self::TILE);
         let depths = relief_depths(world, cell, n);
-        let at = landscape_heights(world, cell, n, &depths);
+        let coast = coast::Coast::of(world);
+        let at = landscape_heights(world, &coast, cell, n, &depths);
         let colours = LandColours::new(world, palette);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(world));
-        let mut t = Self { half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, holes, meshes: Vec::new() };
+        let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, holes, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
         t.meshes = t.build_tiles(&all);
         t
@@ -719,7 +735,8 @@ impl LandscapeTiles {
     /// Re-read the graded ground and rebuild the tiles it changed; returns
     /// their indices (ascending).
     pub fn update(&mut self, world: &World) -> Vec<usize> {
-        let at = landscape_heights(world, self.cell, self.n, &self.depths);
+        self.coast.update(world);
+        let at = landscape_heights(world, &self.coast, self.cell, self.n, &self.depths);
         let mut dirty = vec![false; self.meshes.len()];
         let n = self.n;
         for k in 0..n * n {
@@ -768,6 +785,16 @@ impl LandscapeTiles {
     pub fn drawn(&self, world: &World) -> crate::drawn_ground::DrawnGround {
         let (raw, kept) = self.at.for_drawn();
         crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, raw, kept, self.holes.clone())
+    }
+
+    /// [r43-surf] Is the ground cut out at `p`, for a quay, a bank, a lot?
+    pub fn is_cut(&self, p: Vec2) -> bool {
+        self.holes.contains(p)
+    }
+
+    /// [r43-surf] The coast these tiles are drawn with.
+    pub fn coast(&self) -> &coast::Coast {
+        &self.coast
     }
 
     /// How many tiles there are (some may be empty).
@@ -979,8 +1006,9 @@ mod tile_tests {
         let cell = 8.0;
         let n = landscape_n(w.landscape.land_half(), cell);
         let depths = relief_depths(&w, cell, n);
-        let with = landscape_heights(&w, cell, n, &depths);
-        let without = landscape_heights(&w, cell, n, &vec![0.0; n * n]);
+        let coast = coast::Coast::of(&w);
+        let with = landscape_heights(&w, &coast, cell, n, &depths);
+        let without = landscape_heights(&w, &coast, cell, n, &vec![0.0; n * n]);
         let (mut near, mut cut, mut deepest) = (0, 0, 0.0f32);
         for k in 0..n * n {
             let (x, z) = grid_xz(w.landscape.land_half(), cell, k % n, k / n);

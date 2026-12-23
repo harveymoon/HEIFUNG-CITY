@@ -17,7 +17,7 @@ pub fn build_water(world: &World, palette: &Palette) -> MeshData {
     let half = edge + 400.0;
     let n = ((half * 2.0) / cell) as i32;
     let look = climate::look(land.params.climate);
-    let (shallow, deep) = look.water.unwrap_or((mix(mul(palette.water, 0.45), [0.2, 0.3, 0.28], 0.4), mul(palette.water, 0.22)));
+    let (shallow, deep) = water_colors(land, palette);
     // [climate] Still water frozen over: lakes, and the sea out to
     // `sea_ice` from the shore. Rivers and streams keep running.
     let crack = Fbm::<Perlin>::new(land.params.seed as u32 ^ 0x1CE).set_octaves(3);
@@ -92,6 +92,11 @@ pub fn build_water(world: &World, palette: &Palette) -> MeshData {
         }
     }
     mesh
+}
+
+/// The water's color over the shallows and over the deep, by climate.
+pub(super) fn water_colors(land: &nd_sim::Landscape, palette: &Palette) -> ([f32; 3], [f32; 3]) {
+    climate::look(land.params.climate).water.unwrap_or((mix(mul(palette.water, 0.45), [0.2, 0.3, 0.28], 0.4), mul(palette.water, 0.22)))
 }
 
 /// [r15-water] The current at `p`, in metres per second: a river's or

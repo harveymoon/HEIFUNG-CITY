@@ -276,7 +276,7 @@ fn small_pier(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, from: O
         g.part(Matte).beam(a + f.dir3(sea) * 0.25, b + f.dir3(sea) * 0.25, 0.05, rgba(mul(pal.steel, 0.7)));
         g.part(Matte).beam(a - f.dir3(sea) * 0.25, b - f.dir3(sea) * 0.25, 0.05, rgba(mul(pal.steel, 0.7)));
         // A dinghy tied alongside.
-        let boat = root + sea * (len * 0.55) - across * (w * 0.5 + 1.1);
+        let boat = root + sea * (len * 0.55).max((look.bank + 2.4).min(len - 1.8)) - across * (w * 0.5 + 1.1);
         let yaw = sea.y.atan2(sea.x) - f.yaw();
         let hull = BRIGHT[rng.random_range(0..BRIGHT.len())];
         f.bx_yaw(g, Matte, boat.x, -drop + 0.25, boat.y, Vec3::new(3.6, 0.5, 1.3), mul(hull, 0.85 - 0.3 * c.wear), yaw);

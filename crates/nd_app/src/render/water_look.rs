@@ -18,6 +18,11 @@
 //! Frozen water (`uv_b.y`, or the ice's alpha) keeps its flat, still look.
 //! No texture is sampled: nothing repeats on a grid.
 //!
+//! [r43-surf] Off an open coast the swell comes ashore and breaks
+//! (`coast_look`), the shallows are clear over the sea floor, and by the
+//! camera the water is a fine mesh that stands up with the waves (the vertex
+//! shader here).
+//!
 //! [r18-water] Open water far from any shore (the sea, a wide lake; the
 //! far water past the map) is choppier: more and shorter waves, rougher,
 //! with whitecaps scattered over it, all the more in a wind; harbours,
@@ -43,14 +48,16 @@ const WATER_SHADER_SRC: &str = r#"
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-    forward_io::{VertexOutput, FragmentOutput},
-    mesh_view_bindings::view,
-    view_transformations::depth_ndc_to_view_z,
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    mesh_functions,
+    mesh_view_bindings::{view, globals},
+    view_transformations::{depth_ndc_to_view_z, position_world_to_clip},
 }
 #ifdef DEPTH_PREPASS
 #import bevy_pbr::prepass_utils::prepass_depth
 #endif
 
+//#coast
 // x: seconds (wrapped), y: night 0..1, z: wave strength (wind), w: wakes.
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water_clock: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> water_zenith: vec4<f32>;
@@ -185,8 +192,63 @@ fn wakes_at(p: vec2<f32>, t: f32) -> vec3<f32> {
     return vec3(min(foam, 1.0), g);
 }
 
+// [r43-surf] Is p in the fine mesh's part of the water: by the camera,
+// off an open coast? The sheet leaves it out, the fine mesh draws only it.
+fn in_fine(p: vec2<f32>, c: vec4<f32>) -> bool {
+    let q = abs(p - coast.fine.xy);
+    return coast.fine.w > 0.5 && max(q.x, q.y) < coast.fine.z - 1.0 && c.z > 0.02 && c.y > 0.25 && -(c.x + c.y) < 128.0;
+}
+
+// The swell off this stretch of coast, meters.
+fn swell_at(c: vec4<f32>) -> f32 {
+    return coast.sea.x * c.z * smoothstep(0.25, 3.0, c.y);
+}
+
+@vertex
+fn vertex(v: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let model = mesh_functions::get_world_from_local(v.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(model, vec4(v.position, 1.0));
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index);
+#ifdef VERTEX_UVS_A
+    out.uv = v.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = v.uv_b;
+    // [r43-surf] The fine mesh stands up with the waves.
+    if v.uv_b.y > 1.5 {
+        let p = out.world_position.xz;
+        let c = coast_at(p);
+        let s = -(c.x + c.y);
+        if c.z > 0.02 && c.y > 0.25 && s > -4.0 {
+            let q = abs(p - coast.fine.xy);
+            let rim = 1.0 - smoothstep(coast.fine.z - 26.0, coast.fine.z - 4.0, max(q.x, q.y));
+            let f = surf_at(s, p + coast_up(p) * s, swell_at(c), globals.time, 0.0);
+            out.world_position.y += f.height * rim;
+        }
+    }
+#endif
+#ifdef VERTEX_COLORS
+    out.color = v.color;
+#endif
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+    return out;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    let px = length(fwidth(in.world_position.xz)) * 0.7;
+    let c = coast_at(in.world_position.xz);
+    var is_fine = false;
+#ifdef VERTEX_UVS_B
+    is_fine = in.uv_b.y > 1.5;
+#endif
+    if in_fine(in.world_position.xz, c) != is_fine {
+        discard;
+    }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let t = water_clock.x;
     let night = water_clock.y;
@@ -199,14 +261,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_UVS_B
     flow = in.uv;
     shore = in.uv_b.x;
-    frozen = frozen || in.uv_b.y > 0.5;
+    shore = select(shore, c.x, is_fine);
+    frozen = frozen || (in.uv_b.y > 0.5 && !is_fine);
 #endif
     let to_eye = view.world_position - in.world_position.xyz;
     let dist = length(to_eye);
     let V = to_eye / max(dist, 1e-3);
 
     // How deep the water is under this pixel.
-    var thick = clamp(-shore, 0.0, 40.0) * 0.3 + 0.4;
+    // (Without the depth picture, on Low: as the coast's map has it.)
+    var thick = select(clamp(-shore, 0.0, 40.0) * 0.3 + 0.4, coast_depth(-(c.x + c.y), c.y), coast.map.z > 0.5 && c.y > 0.5);
 #ifdef DEPTH_PREPASS
     let raw = prepass_depth(in.position, 0u);
     if raw > 0.0 {
@@ -219,7 +283,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // [r18-water] How far out on open water: away from every shore and
     // still (a river's or canal's current keeps it calm).
-    let open = smoothstep(35.0, 260.0, -shore) * (1.0 - smoothstep(0.05, 0.5, length(flow)));
+    let open = smoothstep(35.0, 260.0, -shore) * (1.0 - smoothstep(0.05, 0.5, length(flow))) * mix(0.25, 1.0, c.z);
+    // [r43-surf] The surf: meters out from the drawn waterline, and the
+    // wave there.
+    let s = -(c.x + c.y);
+    let swell = swell_at(c);
+    let ashore = coast_up(p);
+    var surf: Surf;
+    let in_surf = !frozen && swell > 0.02 && s > -14.0 && s < 126.0;
     // The ripples, fading with distance so they never shimmer (open water's
     // further out: its waves are bigger); the wakes on top.
     var N = vec3(0.0, 1.0, 0.0);
@@ -231,6 +302,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             wake = wakes_at(p, t);
             g += wake.yz * (1.0 / (1.0 + dist / 400.0));
         }
+        if in_surf {
+            let rag = 0.75 * (c_noise(p * 0.55) - 0.5) + 0.45 * (c_noise(c_turn(p) * 1.9) - 0.5);
+            surf = surf_at(s, p + ashore * s, swell, t, rag * (1.0 - smoothstep(0.8, 3.0, px)));
+            g += ashore * clamp(surf.slope, -1.1, 1.1) * (1.0 / (1.0 + dist / 1100.0));
+            // Broken water is rough.
+            g += (vec2(c_noise(p * 2.3), c_noise(p * 2.3 + 40.0)) - 0.5) * 1.1 * max(surf.white, surf.lace * 0.5) * (1.0 - smoothstep(0.2, 1.0, px));
+        }
         N = normalize(vec3(-g.x, 1.0, -g.y));
     }
     pbr_input.N = N;
@@ -240,18 +318,50 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var alpha = base.a;
     var foam = 0.0;
     if !frozen {
-        // Clear over the shallows, murky deep down.
-        let murk = 1.0 - exp(-thick * 0.9);
-        let clear = base.rgb + vec3(0.0, 0.015, 0.012);
-        rgb = mix(clear, base.rgb * 0.7, murk);
-        alpha = mix(0.45, 0.95, murk);
-        // Foam lapping at whatever the water washes against.
+        // [r43-surf] Clear over the shallows, so the sea floor shows, then
+        // turquoise, green and the blue of the deep, by how much water the
+        // light goes through and how clear it is here.
+        // (Past the shelf the bed falls away faster than the ground's coarse
+        // mesh does.)
+        // (The map's distance: one field over the near and the far sheet. Past
+        // the map, the sheet's own.)
+        let off = -mix(c.x, shore, max(1.0 - coast.map.z, smoothstep(-60.0, 0.0, max(abs(p.x), abs(p.y)) - coast.map.x)));
+        let deeper = mix(thick, 60.0, smoothstep(30.0, 95.0, off) * smoothstep(30.0, 95.0, off));
+        let murk = 1.0 - exp(-deeper * coast.sea.z * 1.25);
+        let body = 1.0 - exp(-deeper * 0.42);
+        let blue = smoothstep(25.0, 130.0, off) * 0.94;
+        let green = mix(coast.shallow.rgb, coast.deep.rgb, 0.62) * vec3(0.8, 1.12, 0.92);
+        rgb = mix(coast.shallow.rgb * 0.62, green, smoothstep(0.1, 0.72, body));
+        rgb = mix(rgb, coast.deep.rgb * vec3(0.5, 0.62, 0.8), max(smoothstep(0.6, 0.97, body) * 0.75, blue));
+        alpha = mix(0.06, 0.96, murk);
+        // Foam lapping at whatever the water washes against: a thin edge on
+        // sand, a slap on a wall, a quay or a pile.
         let n = vnoise(p * 0.9 + vec2(t * 0.25, -t * 0.18)).x;
-        let edge = 1.0 - smoothstep(0.0, 0.22 + 0.18 * n, thick);
+        let wall = 1.0 - smoothstep(6.0, 22.0, c.w);
+        let slap = wall * (0.35 + 0.65 * c.z) * (0.4 + 0.6 * coast.sea.y) * pow(0.5 + 0.5 * sin(t * 0.84 + n * 5.0 + dot(p, vec2(0.13, 0.09))), 3.0);
+        let edge = 1.0 - smoothstep(0.0, (0.22 + 0.18 * n) * mix(1.0, 0.3, smoothstep(1.0, 4.0, c.y)) + 0.9 * slap, thick);
         let lap = 0.5 + 0.5 * sin(thick * 16.0 - t * 1.7 + n * 4.0);
-        foam = edge * (0.45 + 0.55 * lap) * smoothstep(0.25, 0.65, n + 0.3 * edge);
+        foam = edge * (0.45 + 0.55 * lap) * smoothstep(0.25, 0.65, n + 0.3 * edge + 0.3 * slap);
+        // (A pond's or a river's edge hardly foams.)
+        foam *= mix(0.3, 1.0, max(smoothstep(0.0, 0.3, c.z), slap));
         rgb = mix(rgb, vec3(0.7, 0.75, 0.76), foam * 0.6);
         alpha = max(alpha, foam * 0.75);
+        // The breakers: a smooth dark face the light comes green through, a
+        // torn white crest, lace left lying behind.
+        if in_surf {
+            // (Over deep water no greener than a shade off the water around it.)
+            let face = mix(mix(green, coast.shallow.rgb, 0.3) * 0.75, rgb * vec3(0.8, 1.2, 1.05), 0.8 * smoothstep(0.03, 0.75, blue));
+            rgb = mix(rgb, face, surf.face * 0.7);
+            alpha = max(alpha, surf.face * 0.88);
+            let torn = 0.62 + 0.38 * smoothstep(0.25, 0.6, c_noise(p * 1.7) * 0.6 + c_noise(c_turn(p) * 4.3) * 0.4);
+            let froth = c_noise(p * 6.0) * 0.5 + c_noise(c_turn(p) * 17.0) * 0.5;
+            let crest = surf.white * mix(torn, 0.85, smoothstep(0.8, 2.5, px)) * mix(1.0, 0.62 + 0.55 * froth, 1.0 - smoothstep(0.03, 0.2, px));
+            let lace = surf_lace(p, surf.lace, px) * 0.85;
+            let w = clamp(max(crest, lace), 0.0, 1.0);
+            rgb = mix(rgb, vec3(0.74, 0.79, 0.8) * mix(0.8, 1.0, crest), w * 0.92);
+            alpha = max(alpha, w * 0.95);
+            foam = max(foam, w);
+        }
         // [r18-water] Whitecaps scattered over open water, more in a wind:
         // short-lived flecks where two noises crest together.
         let wind = clamp(water_clock.z - 0.6, 0.0, 1.0);
@@ -277,6 +387,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rgb = mix(rgb, vec3(0.82, 0.86, 0.88), white * 0.7);
         alpha = max(alpha, white * 0.8);
         foam = max(foam, white);
+        // [r43-surf] Foam does not shine.
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.85, foam);
         // Open water is less glassy.
         pbr_input.material.perceptual_roughness = pbr_input.material.perceptual_roughness + 0.1 * open;
     }
@@ -296,7 +408,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     sky += water_glare.rgb * pow(max(dot(R, water_sun.xyz), 0.0), 220.0) * 4.0;
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
     // [r18-water] Toned down at night (the sky's glow mirrored less).
-    var refl = sky * fres * select(0.5, 0.25, frozen) * (1.0 - 0.35 * night);
+    var refl = sky * fres * select(0.5, 0.25, frozen) * (1.0 - 0.35 * night) * (1.0 - 0.9 * foam);
     // At night, the city's neon smeared across the water: streaks toward
     // the eye, broken up by the ripples.
     if night > 0.02 && !frozen {
@@ -350,6 +462,12 @@ pub(super) struct WaterSurface {
     /// [r18-water] The wakes: two vec4 per boat under way (see the shader).
     #[uniform(106)]
     pub wakes: [Vec4; MAX_WAKES * 2],
+    /// [r43-surf] The drawn coast (`coast_look`).
+    #[texture(107)]
+    #[sampler(108)]
+    pub coast_map: Handle<Image>,
+    #[uniform(109)]
+    pub coast: super::coast_look::CoastParams,
 }
 
 /// [r18-water] Boats whose wakes the water draws, the nearest the camera.
@@ -357,11 +475,14 @@ pub(super) const MAX_WAKES: usize = 48;
 
 impl Default for WaterSurface {
     fn default() -> Self {
-        Self { clock: Vec4::ZERO, zenith: Vec4::ZERO, horizon: Vec4::ZERO, glow: Vec4::ZERO, sun: Vec4::ZERO, glare: Vec4::ZERO, wakes: [Vec4::ZERO; MAX_WAKES * 2] }
+        Self { clock: Vec4::ZERO, zenith: Vec4::ZERO, horizon: Vec4::ZERO, glow: Vec4::ZERO, sun: Vec4::ZERO, glare: Vec4::ZERO, wakes: [Vec4::ZERO; MAX_WAKES * 2], coast_map: Handle::default(), coast: Default::default() }
     }
 }
 
 impl MaterialExtension for WaterSurface {
+    fn vertex_shader() -> ShaderRef {
+        WATER_SHADER.into()
+    }
     fn fragment_shader() -> ShaderRef {
         WATER_SHADER.into()
     }
@@ -377,6 +498,8 @@ pub(super) fn add_water_shader(mut shaders: ResMut<Assets<Shader>>) {
     // `ND_WATER_SHADER=<file.wgsl>`: the surface from a file instead, for
     // tuning the look without a rebuild (a restart picks it up).
     let src = std::env::var("ND_WATER_SHADER").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| WATER_SHADER_SRC.to_string());
+    // [r43-surf] The coast and its waves, after the imports.
+    let src = src.replacen("//#coast", &super::coast_look::coast_wgsl(107), 1);
     let _ = shaders.insert(WATER_SHADER.id(), Shader::from_wgsl(src, "nd_app/water_surface.wgsl"));
 }
 
