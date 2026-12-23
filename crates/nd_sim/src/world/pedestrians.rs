@@ -16,7 +16,7 @@ use crate::pedestrians::{ButtonLight, DangerMark, PedCause, hash01, jaywalk_chan
 use crate::traffic::{Hold, LaneId};
 use crate::walk::{CrossingKind, CROSSWALK_HALF};
 use std::collections::BTreeMap;
-use crate::hash::{FastMap, FastSet};
+use crate::hash::FastMap;
 
 /// Cell of the walkers' spatial grid, metres.
 const CELL: f32 = 2.0;
@@ -63,6 +63,10 @@ pub(super) struct BikeSnap {
     /// the tick: a rider's place changes only on its own ride, so until it
     /// has ridden this is its place now (read without a map lookup).
     pub slot: u8,
+    /// [r44-tick] Whether it has ridden this tick already, and where it is
+    /// now (`Feet::rode`; until then `pos`).
+    pub ridden: bool,
+    pub now: Vec2,
 }
 
 /// Scratch for one tick of walking.
@@ -99,8 +103,10 @@ pub(super) struct Feet {
     /// red, it went another way) held places past the junction for it, and
     /// the riders with the green stood behind riders waiting at a red.
     pub(super) box_rank: FastMap<CitizenId, ((u32, u8), u64)>,
-    /// [r18-motion] Riders who have ridden this tick already.
-    pub(super) ridden: FastSet<CitizenId>,
+    /// [r18-motion] Riders who have ridden this tick already
+    /// (`Feet::rode`): true; the others in `bikes` false. With the cell of
+    /// `bikes` each is in.
+    riders: slotmap::SecondaryMap<CitizenId, (bool, (i32, i32))>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
     /// ridden (rider, the one ahead), and whether a rider may still be put
     /// off (the last pass rides everyone).
@@ -132,6 +138,33 @@ pub(super) struct Feet {
     waiting: u32,
     /// [tools] Push-button crossings someone pressed the button of.
     pub(super) presses: Vec<u32>,
+}
+
+impl Feet {
+    /// [r44-tick] Rider `id` has ridden this tick, to `to`.
+    pub(super) fn rode(&mut self, id: CitizenId, to: Vec2) {
+        let Some((done, cell)) = self.riders.get_mut(id) else {
+            // Set off this tick: in nobody's snapshot.
+            self.riders.insert(id, (true, bike_cell(to)));
+            return;
+        };
+        *done = true;
+        if let Some(s) = self.bikes.get_mut(cell).and_then(|v| v.iter_mut().find(|s| s.id == id)) {
+            (s.ridden, s.now) = (true, to);
+        }
+    }
+
+    /// [r44-tick] Rider `id`, who has ridden this tick, stands at `at` now:
+    /// arrived, and perhaps off on the next trip from another spot.
+    pub(super) fn moved_to(&mut self, id: CitizenId, at: Vec2) {
+        if self.has_ridden(id) {
+            self.rode(id, at);
+        }
+    }
+
+    pub(super) fn has_ridden(&self, id: CitizenId) -> bool {
+        self.riders.get(id).is_some_and(|r| r.0)
+    }
 }
 
 /// [r27-crossings] What someone at crossing `cr` sees of the traffic, for
@@ -187,6 +220,10 @@ fn walking(c: &Citizen) -> bool {
     c.mode == TravelMode::Walk && matches!(c.activity, Activity::Traveling { .. })
 }
 
+/// [r44-tick] Further than this from every street's middle nobody is on a
+/// street or its sidewalk, m (no street is half as wide).
+const STREET_REACH: f32 = 60.0;
+
 impl World {
     /// [r18-motion] The riders put off until the one ahead had ridden
     /// (`Feet::deferred`), front of each column first; a second pass for
@@ -195,7 +232,7 @@ impl World {
         let mut pass = 0;
         while !feet.deferred.is_empty() {
             let mut list = std::mem::take(&mut feet.deferred);
-            let lead: HashMap<CitizenId, CitizenId> = list.iter().copied().collect();
+            let lead: FastMap<CitizenId, CitizenId> = list.iter().copied().collect();
             let depth = |mut id: CitizenId| {
                 let mut d = 0usize;
                 while let Some(&l) = lead.get(&id) {
@@ -207,12 +244,15 @@ impl World {
                 }
                 d
             };
-            list.sort_by_key(|&(id, _)| (depth(id), id));
+            list.sort_by_cached_key(|&(id, _)| (depth(id), id));
             feet.may_defer = pass < 2;
             for (id, _) in list {
                 let riding = self.citizens.get(id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }));
                 if riding && self.step_rider(id, feet) {
                     self.arrive(id);
+                    if let Some(c) = self.citizens.get(id) {
+                        feet.moved_to(id, c.pos);
+                    }
                 }
             }
             pass += 1;
@@ -240,6 +280,7 @@ impl World {
         self.peds.held_by.clear();
         let mut grid: FastMap<(i32, i32), Vec<CitizenId>> = FastMap::default();
         let mut bikes: FastMap<(i32, i32), Vec<BikeSnap>> = FastMap::default();
+        let mut riders = slotmap::SecondaryMap::with_capacity(self.citizens.capacity());
         for (id, c) in self.citizens.iter() {
             if walking(c) {
                 grid.entry(cell(c.pos)).or_default().push(id);
@@ -255,7 +296,8 @@ impl World {
                     None => 0,
                 });
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
-                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved, slot: self.rider_slot(id) });
+                riders.insert(id, (false, bike_cell(c.pos)));
+                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved, slot: self.rider_slot(id), ridden: false, now: c.pos });
             }
         }
         crate::work!("riders_out", bikes.values().map(Vec::len).sum::<usize>());
@@ -289,7 +331,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: FastMap::default(), occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, queue: FastMap::default(), occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -493,7 +535,7 @@ impl World {
         self.peds.key = key;
         let net = &self.traffic.net;
         let roads = &self.roads;
-        let mut stop_lines = HashMap::new();
+        let mut stop_lines = FastMap::default();
         let infos: Vec<CrossingInfo> = self
             .walk
             .crossings
@@ -666,7 +708,9 @@ impl World {
                 return (-half, half);
             }
         }
-        let Some((sid, _, q)) = self.roads.nearest_street(mid) else { return open };
+        // (Further off than this it is no street's sidewalk.)
+        let Some((sid, _, q)) = self.roads.nearest_where_within(mid, STREET_REACH, crate::roads::Segment::is_street) else { return open };
+        debug_assert_eq!(self.roads.nearest_street(mid).map(|x| x.0), Some(sid));
         let hw = self.roads.segment(sid).half_width();
         let to = q - mid;
         let d = to.length();
@@ -1050,7 +1094,9 @@ impl World {
             // Personal space: fall in behind someone going the same way
             // (or standing), step aside for anyone else.
             let (cx, cy) = cell(p);
-            let mut near: Vec<(Vec2, Vec2, bool, f32)> = Vec::new();
+            // (Where they are, who, and how far they came this tick; which way
+            // they face and whether they stand is asked of those in the way.)
+            let mut near: Vec<(Vec2, CitizenId, f32)> = Vec::new();
             for dx in -1..=1 {
                 for dy in -1..=1 {
                     let Some(list) = feet.grid.get(&(cx + dx, cy + dy)) else { continue };
@@ -1059,8 +1105,7 @@ impl World {
                             continue;
                         }
                         let Some(oc) = self.citizens.get(o) else { continue };
-                        let standing = self.peds.walkers.get(&o).is_some_and(|ow| ow.waiting.is_some());
-                        near.push((oc.pos, Vec2::from_angle(oc.heading), standing, oc.pos.distance(oc.prev_pos)));
+                        near.push((oc.pos, o, oc.pos.distance(oc.prev_pos)));
                     }
                 }
             }
@@ -1077,12 +1122,14 @@ impl World {
                 // A few passes: stepping clear of one may bring another close.
                 for _ in 0..3 {
                     let mut clear = true;
-                    for &(op, odir, standing, omoved) in &near {
+                    for &(op, o, omoved) in &near {
                         let d = op.distance(p);
                         if d >= r {
                             continue;
                         }
                         clear = false;
+                        let standing = self.peds.walkers.get(&o).is_some_and(|ow| ow.waiting.is_some());
+                        let odir = self.citizens.get(o).map_or(Vec2::X, |oc| Vec2::from_angle(oc.heading));
                         let along = (op - p).dot(dir);
                         let lateral = (op - p).dot(right);
                         let same_way = standing || odir.dot(dir) > 0.3;

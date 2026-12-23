@@ -276,6 +276,10 @@ pub struct TaxiStats {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Taxis {
     pub cabs: slotmap::SlotMap<CabId, Cab>,
+    /// [r44-tick] The working companies as counted this tick
+    /// (`World::note_taxi_demand`).
+    #[serde(skip)]
+    pub yards: Option<(u64, Vec<BuildingId>)>,
     #[serde(default)]
     pub requests: Vec<TaxiRequest>,
     #[serde(default)]

@@ -312,7 +312,8 @@ impl Rail {
             // pass already run (or still to come after a reversal) is not
             // what lies ahead now.
             let (lo, hi) = (me.s - me.length() - 5.0, me.s + 2000.0);
-            let on = |p: Vec2| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
+            let line = Stretch::near(&me.poly, lo, hi, &[head, tail], 3.0);
+            let on = |p: Vec2| line.project(p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
             let (sh, st) = (on(head), on(tail));
             let gap = match (sh, st) {
                 // Its body reaches over this train's head.
@@ -401,22 +402,102 @@ pub fn stand_clear_of(crossings: &[(f32, f32)], h: f32, length: f32, floor: f32)
 /// [r23-trains] The closest point to `p` on the part of polyline `pts`
 /// between arc lengths `lo` and `hi`: its arc length and distance.
 pub fn project_on_poly_within(pts: &[Vec2], p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
-    let mut best: Option<(f32, f32)> = None;
+    closest_on(pts, pieces_within(pts, lo, hi), p, lo, hi)
+}
+
+/// [r44-tick] A straight piece of a polyline: the arc length it starts at,
+/// its length and its ends.
+#[derive(Clone, Copy)]
+struct Piece {
+    at: f32,
+    len: f32,
+    a: Vec2,
+    b: Vec2,
+}
+
+impl Piece {
+    /// Does its box touch the box `lo..hi`?
+    #[inline]
+    fn touches(&self, lo: Vec2, hi: Vec2) -> bool {
+        self.a.min(self.b).cmple(hi).all() && self.a.max(self.b).cmpge(lo).all()
+    }
+}
+
+/// [r44-tick] The pieces of `pts` that reach between arc lengths `lo` and
+/// `hi`, in order.
+fn pieces_within(pts: &[Vec2], lo: f32, hi: f32) -> impl Iterator<Item = Piece> + '_ {
     let mut acc = 0.0;
-    for w in pts.windows(2) {
-        let len = w[0].distance(w[1]);
-        if acc + len >= lo && acc <= hi {
-            let (t, q) = project_on_segment(p, w[0], w[1]);
-            let s = (acc + t * len).clamp(lo, hi);
-            let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
-            let d = p.distance(q);
-            if best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((s, d));
-            }
+    pts.windows(2)
+        .map(move |w| {
+            let x = Piece { at: acc, len: w[0].distance(w[1]), a: w[0], b: w[1] };
+            acc += x.len;
+            x
+        })
+        // (Arc lengths only grow: nothing past `hi` counts.)
+        .take_while(move |x| x.at <= hi)
+        .filter(move |x| x.at + x.len >= lo)
+}
+
+/// The closest point to `p` on `pieces` of `pts` (`project_on_poly_within`).
+fn closest_on(pts: &[Vec2], pieces: impl IntoIterator<Item = Piece>, p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    for x in pieces {
+        let (t, q) = project_on_segment(p, x.a, x.b);
+        let s = (x.at + t * x.len).clamp(lo, hi);
+        let q = if (s - (x.at + t * x.len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
+        let d = p.distance(q);
+        if best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((s, d));
         }
-        acc += len;
     }
     best
+}
+
+/// [r44-tick] `geom::project_on_poly` for many points on one long polyline:
+/// its arc length and distance where the polyline passes within `reach` of
+/// the point. The lengths along it are worked out once, and only the pieces
+/// near a point are looked at closely.
+pub fn project_near(pts: &[Vec2], points: impl IntoIterator<Item = Vec2>, reach: f32) -> Vec<Option<(f32, f32)>> {
+    let (lo, hi) = (f32::NEG_INFINITY, f32::INFINITY);
+    let pieces: Vec<Piece> = pieces_within(pts, lo, hi).collect();
+    points
+        .into_iter()
+        .map(|p| {
+            let r = Vec2::splat(reach + 0.1);
+            closest_on(pts, pieces.iter().copied().filter(|x| x.touches(p - r, p + r)), p, lo, hi).filter(|&(_, d)| d < reach)
+        })
+        .collect()
+}
+
+/// [r44-tick] A stretch of a polyline many points near one place are held
+/// against: its pieces that come within `reach` of a box, read off the
+/// polyline once. On a route of a few thousand pieces a shunt's every point
+/// went over all of them, for every train and every shunt held, twice a
+/// tick (20 ms of each tick on DC2's twelve trains).
+struct Stretch<'a> {
+    pts: &'a [Vec2],
+    pieces: Vec<Piece>,
+    lo: f32,
+    hi: f32,
+}
+
+impl<'a> Stretch<'a> {
+    /// The part of `pts` between arc lengths `lo` and `hi` that comes within
+    /// `reach` of the box around `about`.
+    fn near(pts: &'a [Vec2], lo: f32, hi: f32, about: &[Vec2], reach: f32) -> Self {
+        // (A little over, for the rounding in the distances.)
+        let r = Vec2::splat(reach + 0.1);
+        let (a, b) = about.iter().fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(a, b), &p| (a.min(p), b.max(p)));
+        let (a, b) = (a - r, b + r);
+        let pieces = pieces_within(pts, lo, hi).filter(|x| x.touches(a, b)).collect();
+        Stretch { pts, pieces, lo, hi }
+    }
+
+    /// `project_on_poly_within` for a point of the box: the same answer
+    /// where that is within `reach`, else none or one further off than that.
+    fn project(&self, p: Vec2) -> Option<(f32, f32)> {
+        closest_on(self.pts, self.pieces.iter().copied(), p, self.lo, self.hi)
+    }
 }
 
 impl Rail {
@@ -554,11 +635,14 @@ impl Rail {
     /// held there: the shunt was reserved with it clear, so it is leaving).
     pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
         let me = self.trains.get(id)?;
-        if self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
+        let (lo, hi) = (me.s, me.s + 2000.0);
+        let track = sh.points(4.0);
+        let line = Stretch::near(&me.poly, lo, hi, &track, 3.0);
+        // (Most shunts are nowhere on its way: known before the rest.)
+        if line.pieces.is_empty() || self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
             return None;
         }
-        let (lo, hi) = (me.s, me.s + 2000.0);
-        let near = sh.points(4.0).into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
+        let near = track.iter().filter_map(|&p| line.project(p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
         if me.s >= near - 1.0 {
             return None;
         }
@@ -566,7 +650,8 @@ impl Rail {
         // Clear of where the shunting train goes next (a branch beside the
         // line at a turnout).
         if let Some(o) = self.trains.get(by) {
-            let fouls = |s: f32| project_on_poly_within(&o.poly, point_along(&me.poly, s).0, sh.from, sh.to + 300.0).is_some_and(|(_, d)| d < SHUNT_FOUL);
+            let next: Vec<Piece> = pieces_within(&o.poly, sh.from, sh.to + 300.0).collect();
+            let fouls = |s: f32| closest_on(&o.poly, next.iter().copied(), point_along(&me.poly, s).0, sh.from, sh.to + 300.0).is_some_and(|(_, d)| d < SHUNT_FOUL);
             let mut k = 0;
             while fouls(at) && k < 40 && at > me.s {
                 at -= 4.0;

@@ -106,8 +106,8 @@ impl RoadNetwork {
         let goal = self.node(to).pos;
         let h = |n: NodeId| self.node(n).pos.distance(goal) * least;
         let mut open = BinaryHeap::new();
-        let mut came_from: HashMap<NodeId, NodeId> = HashMap::new();
-        let mut g: HashMap<NodeId, f32> = HashMap::new();
+        let mut came_from: crate::hash::FastMap<NodeId, NodeId> = Default::default();
+        let mut g: crate::hash::FastMap<NodeId, f32> = Default::default();
         g.insert(from, 0.0);
         open.push(Open { f: h(from), g: 0.0, node: from });
         while let Some(Open { node, g: popped_g, .. }) = open.pop() {
@@ -149,8 +149,8 @@ impl RoadNetwork {
         }
         let goal = self.node(to).pos;
         let mut open = BinaryHeap::new();
-        let mut came_from: HashMap<NodeId, NodeId> = HashMap::new();
-        let mut g: HashMap<NodeId, f32> = HashMap::new();
+        let mut came_from: crate::hash::FastMap<NodeId, NodeId> = Default::default();
+        let mut g: crate::hash::FastMap<NodeId, f32> = Default::default();
         g.insert(from, 0.0);
         open.push(Open { f: self.node(from).pos.distance(goal), g: 0.0, node: from });
 

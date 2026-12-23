@@ -243,7 +243,7 @@ pub struct Ground {
     /// alone ramped down to the side street across a cell).
     pub(super) terraces: Vec<Terrace>,
     /// `terraces` by square of `TERRACE_BUCKET` metres.
-    pub(super) terrace_index: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    pub(super) terrace_index: crate::hash::FastMap<(i32, i32), Vec<u32>>,
     /// [r33-edit] What the grading worked from and came to, for the next
     /// rebuild to regrade only the cells whose inputs changed (shared by
     /// the copies of the world: never changed in place).

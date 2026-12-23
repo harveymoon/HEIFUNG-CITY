@@ -138,11 +138,11 @@ pub fn road_rank(roads: &RoadNetwork, seg: SegmentId) -> u8 {
 pub struct LaneNetwork {
     pub lanes: Vec<Lane>,
     pub intersections: Vec<Intersection>,
-    pub segment_lanes: HashMap<SegmentId, Vec<LaneId>>,
+    pub segment_lanes: crate::hash::FastMap<SegmentId, Vec<LaneId>>,
     pub node_radius: Vec<f32>,
     /// [interchange] Lanes of an arm ending further out than its node's
     /// radius (`walk::stop_back`: a sharp fork's stop line), by (node, arm).
-    pub stop_back: HashMap<(NodeId, SegmentId), f32>,
+    pub stop_back: crate::hash::FastMap<(NodeId, SegmentId), f32>,
     /// Index into `intersections` per node, `usize::MAX` for none.
     pub node_intersection: Vec<usize>,
     pub approaches: Vec<Approach>,
@@ -186,7 +186,7 @@ pub struct LaneNetwork {
     /// have no lanes and the junction is built over them. Each maps to the
     /// street whose lanes arrive at the junction in its place (the first
     /// piece of the arm that kept its lanes).
-    pub swallowed: HashMap<SegmentId, SegmentId>,
+    pub swallowed: crate::hash::FastMap<SegmentId, SegmentId>,
     /// [r30-junctions] Build as before r30, with no pieces taken into
     /// junctions: the lanes a save from then numbered its cars' routes by
     /// (`World::migrate_swallowed_arms`).

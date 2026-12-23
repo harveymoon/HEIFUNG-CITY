@@ -91,7 +91,7 @@ pub struct PedTraffic {
     pub in_lane: BTreeMap<LaneId, Vec<Hold>>,
     /// Stop lines before signalised crosswalks, per incoming lane: where
     /// a car waiting at a red stops. [r32-ids] Bound to its lane network.
-    pub stop_lines: super::NetBound<HashMap<LaneId, f32>>,
+    pub stop_lines: super::NetBound<crate::hash::FastMap<LaneId, f32>>,
     /// Cars that went over an occupied crossing at speed since the world
     /// last drained this: (car, crossing, speed).
     pub conflicts: Vec<(CarId, u32, f32)>,

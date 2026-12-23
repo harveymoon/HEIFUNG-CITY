@@ -17,13 +17,19 @@ pub(super) const STRANDED_SWEEP_EVERY: u64 = 10;
 /// How far the nearest pavement is looked for, metres.
 const PAVEMENT_REACH: f32 = 150.0;
 
+/// Further than this from every motorway's middle nobody is out on one, m.
+const MOTORWAY_REACH: f32 = 60.0;
+
 impl World {
     /// Is `p` out on a highway or slip road carriageway (at its level, not
     /// under a viaduct or over a tunnel), with no street or path crossing
     /// there that a walker could be standing on (a street passing under a
     /// highway keeps its pavements)?
     pub fn stranded_on_motorway(&self, p: Vec2) -> bool {
-        let Some((sid, t, q)) = self.roads.nearest_where(p, |s| s.is_street() && s.is_motorway() && !s.tunnel) else { return false };
+        // [r44-tick] No carriageway is wider than this from its middle: with
+        // no reach the search went out over the whole city for the nearest.
+        let reach = MOTORWAY_REACH;
+        let Some((sid, t, q)) = self.roads.nearest_where_within(p, reach, |s| s.is_street() && s.is_motorway() && !s.tunnel) else { return false };
         let s = self.roads.segment(sid);
         if q.distance(p) > s.half_width() + 0.5 || self.roads.segment_level(sid, t).abs() >= crate::roads::GRADE_SEPARATION {
             return false;

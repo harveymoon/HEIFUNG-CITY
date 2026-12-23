@@ -43,6 +43,8 @@ impl World {
             let k = ids.partition_point(|id| *id < first) % ids.len().max(1);
             ids.rotate_left(k);
         }
+        // Counted afresh: businesses open and shut before anyone decides.
+        self.taxis.yards = None;
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
@@ -92,6 +94,11 @@ impl World {
             };
             if arrived {
                 self.arrive(id);
+                if riding {
+                    if let Some(c) = self.citizens.get(id) {
+                        feet.moved_to(id, c.pos);
+                    }
+                }
                 continue;
             }
 

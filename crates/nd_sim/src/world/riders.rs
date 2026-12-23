@@ -1354,7 +1354,7 @@ impl World {
             .filter(|&n| roads.street_degree(n) >= 3 && !roads.streets_at(n).any(|s| roads.segment(s).ring))
             .map(|n| (n, roads.node(n).pos, roads.streets_at(n).map(|s| roads.segment(s).half_width()).fold(0.0f32, f32::max), !lit.contains(&n.0)))
             .collect();
-        let mut grid: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        let mut grid: crate::hash::FastMap<(i32, i32), Vec<u32>> = Default::default();
         for (i, (_, c, _, _)) in cores.iter().enumerate() {
             grid.entry(((c.x / CORE_CELL).floor() as i32, (c.y / CORE_CELL).floor() as i32)).or_default().push(i as u32);
         }
@@ -2090,29 +2090,25 @@ impl World {
                 let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
                 crate::work!("rider_gap_entries", ids.len());
                 for snap in ids {
-                    let (o, level, place) = (snap.id, snap.level, snap.place);
-                    if o == id || level.abs() > ON_WALKWAY {
-                        continue;
-                    }
+                    let (o, place, ridden) = (snap.id, snap.place, snap.ridden);
                     // [r32-play] The tests below only refuse, so the cheap
                     // ones go first: where the other one is (from the
                     // snapshot unless it has ridden), then the citizen and
                     // its place abreast (a map lookup each). In a queue of
                     // a hundred riders every rider looked up every other.
-                    let ridden = feet.ridden.contains(&o);
-                    let c = if ridden { self.citizens.get(o) } else { None };
-                    let rel = match c {
-                        Some(c) => c.pos - pos,
-                        None if ridden => continue,
-                        None => snap.pos - pos,
-                    };
+                    // [r44-tick] And where one that has ridden got to stands
+                    // in the snapshot too (`Feet::rode`): on DC2 312,000 of
+                    // these a tick, half of them a set and a citizen looked
+                    // up, were 9 ms of it.
+                    debug_assert!(!ridden || self.citizens.get(o).is_none_or(|c| c.mode != TravelMode::Bike || !c.activity.is_traveling() || c.pos == snap.now), "a rider moved after its ride");
+                    let rel = snap.now - pos;
                     if rel.dot(dir) > reach || rel.dot(dir) < -0.01 || rel.perp_dot(dir).abs() > FOLLOW_LANE {
                         continue;
                     }
-                    if rel.dot(dir) < NEAR && o > id {
+                    if o == id || snap.level.abs() > ON_WALKWAY || (rel.dot(dir) < NEAR && o > id) {
                         continue;
                     }
-                    let Some(c) = c.or_else(|| self.citizens.get(o)) else { continue };
+                    let Some(c) = self.citizens.get(o) else { continue };
                     if c.mode != TravelMode::Bike || !c.activity.is_traveling() {
                         continue;
                     }
@@ -2365,7 +2361,7 @@ impl World {
                 // the column stood and surged in pulses (the motion probe at
                 // Harvey's flag of 2026-11-26).
                 if feet.may_defer && room < budget - 1e-3 {
-                    if let Some(o) = by.filter(|o| !feet.ridden.contains(o) && self.citizens.get(*o).is_some_and(|c| c.mode == TravelMode::Bike && c.activity.is_traveling())) {
+                    if let Some(o) = by.filter(|o| !feet.has_ridden(*o) && self.citizens.get(*o).is_some_and(|c| c.mode == TravelMode::Bike && c.activity.is_traveling())) {
                         feet.deferred.push((id, o));
                         self.citizens[id].activity = act;
                         // Kept as it was (with the ride fitted to the
@@ -2483,7 +2479,7 @@ impl World {
         } else if r.stood_since == 0 {
             r.stood_since = self.clock.tick.max(1);
         }
-        feet.ridden.insert(id);
+        feet.rode(id, pos);
         self.citizens[id].activity = act;
         {
             let c = &mut self.citizens[id];
