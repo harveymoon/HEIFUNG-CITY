@@ -235,6 +235,7 @@ impl World {
         let from = self.version;
         self.load_report = Some(super::migrations::LoadReport { from_version: from, ..Default::default() });
         self.derive_settings();
+        let shares = self.services.stats.coverage;
         self.repair();
         if from < SAVE_VERSION {
             self.catch_up();
@@ -272,6 +273,11 @@ impl World {
         crate::prof!("al_refresh_car_light", self.refresh_car_light());
         // [r39-crash] The lots as they settled.
         crate::prof!("al_coverage_settled", self.coverage_in_step());
+        // [r44-tidy] (The shares of homes covered as saved: play counts them
+        // when a station, a road or a lot changes.)
+        if self.loads_as_saved() {
+            self.services.stats.coverage = shares;
+        }
         // Why each vehicle stands (not saved), for the inspector at once.
         self.traffic.refresh_reasons();
         self.parcel_cut.loading = false;
@@ -532,15 +538,23 @@ impl World {
                 c.household = None;
             }
         }
+        // [r44-tidy] What play leaves for a while and then sees to itself
+        // stays in a save of today's version: a trip to a building that has
+        // just gone (`arrive`), a car in a garage pulled down
+        // (`hourly_vehicles`), a rider whose vehicle has left.
+        let as_saved = self.loads_as_saved();
         let buildings = &self.buildings;
         let routes = &self.transit.routes;
         for (id, c) in self.citizens.iter_mut() {
             let mut lost = false;
-            for slot in [&mut c.home, &mut c.work, &mut c.inside, &mut c.parked_at] {
+            for slot in [&mut c.home, &mut c.work, &mut c.inside] {
                 if slot.is_some_and(|b| !buildings.contains_key(b)) {
                     *slot = None;
                     lost = true;
                 }
+            }
+            if !as_saved && c.parked_at.is_some_and(|b| !buildings.contains_key(b)) {
+                c.parked_at = None;
             }
             let trip_ok = match c.transit.map(|t| t.leg) {
                 None => true,
@@ -551,19 +565,20 @@ impl World {
                 Some(TransitLeg::Taxi) => true,
                 Some(TransitLeg::Ferry { board, alight }) => buildings.contains_key(board) && buildings.contains_key(alight),
                 Some(TransitLeg::Cable { line, board, alight }) => self.cable.lines.get(line).is_some_and(|l| l.index_of(board).is_some() && l.index_of(alight).is_some()),
-            } && c.transit.is_none_or(|t| buildings.contains_key(t.target));
+            } && (as_saved || c.transit.is_none_or(|t| buildings.contains_key(t.target)));
             if !trip_ok {
                 c.transit = None;
                 lost = true;
             }
             let target_gone = match &c.activity {
                 Activity::Visiting(b) | Activity::Sitting { park: b, .. } => !buildings.contains_key(*b),
-                Activity::Traveling { to: Some(b), .. } | Activity::Driving { to: Some(b), .. } => !buildings.contains_key(*b),
-                Activity::AtHome => c.home.is_none(),
-                // [r44-tidy] (Laid off at the desk: they stay till they next decide.)
+                Activity::Traveling { to: Some(b), .. } | Activity::Driving { to: Some(b), .. } => !as_saved && !buildings.contains_key(*b),
+                // [r44-tidy] (Moved out while in, laid off at the desk: they
+                // stay till they next decide.)
+                Activity::AtHome => c.home.is_none() && c.inside.is_none(),
                 Activity::Working => c.work.is_none() && c.inside.is_none(),
                 // (A food truck's crew and a cab's fare ride with no line.)
-                Activity::Riding { bus } => !self.traffic.cars.contains_key(*bus),
+                Activity::Riding { bus } => !as_saved && !self.traffic.cars.contains_key(*bus),
                 Activity::Waiting { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
                 Activity::OnFerry { to, .. } => c.transit.is_none() || !buildings.contains_key(*to),
                 Activity::Flying { drone } => self.air.drones.get(*drone).and_then(|d| d.aboard()) != Some(id),

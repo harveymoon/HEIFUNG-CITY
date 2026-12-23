@@ -172,11 +172,11 @@ fn the_compare_names_every_field_that_differs() {
     assert_eq!(found(&b.replace("3)", "4)")), [".some.*.*"]);
 }
 
-/// What a load works out again on purpose, and why.
+/// What a load works out again on purpose (its place in the save), and why.
 const WORKED_OUT: &[(&str, &str)] = &[
     (".plan_version", "the app's plan caches start afresh"),
     (".foot_wear.version", "the app draws the ground of a loaded city anew"),
-    (".economy.bank.fixed.*.units", "the other side of every balance in town: opened as what makes the accounts add up to nothing"),
+    (".economy.bank.fixed.0.units", "the outside world, the other side of every balance in town: opened as what makes the accounts add up to nothing"),
 ];
 
 /// What differs in `w` after a save and a load, one line for each field, and
@@ -188,7 +188,7 @@ fn after_a_load(w: &World, book: &mut StyleBook) -> Vec<String> {
     let back = World::from_ron(&text).unwrap();
     let mut out: Vec<String> = differences(&text, &back.to_ron().unwrap())
         .into_iter()
-        .filter(|(path, _)| !WORKED_OUT.iter().any(|(p, _)| p == path))
+        .filter(|(_, (n, at))| *n > at.len() || at.iter().any(|a| !WORKED_OUT.iter().any(|(p, _)| a.split(": ").next() == Some(*p))))
         .map(|(path, (n, at))| format!("{path}: {n}\n      {}", at.join("\n      ")))
         .collect();
     let mut fresh = StyleBook::default();
@@ -240,8 +240,8 @@ fn a_town_comes_back_from_a_save_as_it_was() {
     assert!(w.citizens.len() > 20 && trains > 0 && metro > 0 && cars > 0, "nothing to compare: {} people, {trains} trains, {metro} metro trains, {cars} cars", w.citizens.len());
 }
 
-/// The same on real cities: `ND_SAVES=folder/a.ron,folder/b.ron`, played on
-/// for `ND_HOURS` (24) first.
+/// The same on real cities: `ND_SAVES=folder/a.ron,folder/b.ron`, at every
+/// hour of the next `ND_HOURS` (24).
 #[test]
 #[ignore = "needs a folder of saves"]
 fn saves_of_real_cities() {
@@ -251,14 +251,18 @@ fn saves_of_real_cities() {
     for path in list.split(',') {
         let mut w = World::read_save(path).unwrap();
         let (mut minds, mut book) = (HybridMind::new(Box::new(MockBackend::default())), StyleBook::default());
-        play(&mut w, &mut minds, &mut book, hours);
-        let found = after_a_load(&w, &mut book);
+        let mut found = 0;
+        for hour in 1..=hours {
+            play(&mut w, &mut minds, &mut book, 1);
+            let now = after_a_load(&w, &mut book);
+            now.iter().for_each(|f| println!("  {path} {hour} h on: {f}"));
+            found += now.len();
+        }
         println!(
             "{path}, {hours} h on: {} buildings, {} shops let, {} lots, {} people, {} households, {} cars, {} trains, {} metro trains, treasury {:.0}: {} fields differ",
-            w.buildings.len(), w.buildings.values().map(|b| b.units.len()).sum::<usize>(), w.lots.len(), w.citizens.len(), w.households.len(), w.traffic.cars.len(), w.rail.trains.len(), w.subway.trains.len(), w.economy.treasury, found.len()
+            w.buildings.len(), w.buildings.values().map(|b| b.units.len()).sum::<usize>(), w.lots.len(), w.citizens.len(), w.households.len(), w.traffic.cars.len(), w.rail.trains.len(), w.subway.trains.len(), w.economy.treasury, found
         );
-        found.iter().for_each(|f| println!("  {f}"));
-        bad += found.len();
+        bad += found;
     }
     assert_eq!(bad, 0, "a save and a load changed something");
 }

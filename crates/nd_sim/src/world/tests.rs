@@ -4,7 +4,7 @@ use super::*;
 use super::trips::{DEBT_LEAVE_PER_HEAD, DEBT_MOVE_PER_HEAD, VENUE_COVER};
 use crate::market::Resource;
 use crate::mind::IdleMind;
-use crate::world::test_util::{finish_all, lot_near, square};
+use crate::world::test_util::{as_an_older_save, finish_all, lot_near, run, square};
 
 /// The old flat map with no river or highway, for tests that count
 /// gestures or depend on the exact random stream of a dry town.
@@ -1551,6 +1551,64 @@ fn a_save_with_dangling_ids_and_missing_fields_loads_cleanly() {
     for _ in 0..200 {
         back.tick(&mut minds);
     }
+}
+
+/// [r44-tidy] (review) Play leaves some things pointing at a building that
+/// has just gone and sees to them itself (`arrive`, `hourly_vehicles`): a
+/// load of today's save leaves them too, and nobody at home or at work is
+/// sent out because the garage their car stood in is gone.
+#[test]
+fn a_load_leaves_to_play_what_play_sees_to_itself() {
+    let mut w = World::new(WorldConfig::test_town());
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential);
+    w.add_zone(square(-200.0, 10.0, 190.0), LandUse::Commercial);
+    run(&mut w, 10 * 60);
+    finish_all(&mut w);
+    run(&mut w, 120);
+    let gone = {
+        let any = w.buildings.values().next().unwrap().clone();
+        let id = w.buildings.insert(any);
+        w.buildings.remove(id);
+        id
+    };
+    let place = w.buildings.keys().next().unwrap();
+    let people: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+    let [walker, sitter, mover] = people[..] else { panic!("three people moved in: {}", people.len()) };
+    let later = w.clock.tick + 90;
+    for id in [walker, sitter, mover] {
+        w.citizens[id].next_decision_tick = later;
+    }
+    let at = w.citizens[walker].pos;
+    let c = &mut w.citizens[walker];
+    c.inside = None;
+    c.activity = Activity::Traveling { to: Some(gone), purpose: Purpose::Work, path: vec![at, at + Vec2::new(5.0, 0.0)], idx: 0 };
+    let c = &mut w.citizens[sitter];
+    c.home = Some(place);
+    c.inside = Some(place);
+    c.activity = Activity::AtHome;
+    c.parked_at = Some(gone);
+    let c = &mut w.citizens[mover];
+    c.home = None;
+    c.inside = Some(place);
+    c.activity = Activity::AtHome;
+    let back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+    assert!(matches!(back.citizens[walker].activity, Activity::Traveling { to: Some(b), .. } if b == gone), "still on the way: {:?}", back.citizens[walker].activity);
+    for id in [sitter, mover] {
+        let c = &back.citizens[id];
+        assert!(matches!(c.activity, Activity::AtHome) && c.inside == Some(place), "sent out by the load: {:?} in {:?}", c.activity, c.inside);
+        assert_eq!(c.next_decision_tick, later, "made to decide again by the load");
+    }
+    // An older save is put right: the walker decides again; the garage is
+    // forgotten without sending anyone out.
+    let older = World::from_ron(&as_an_older_save(&w)).expect("loads");
+    assert!(matches!(older.citizens[walker].activity, Activity::Idle));
+    let c = &older.citizens[sitter];
+    assert!(c.parked_at.is_none() && c.inside == Some(place) && matches!(c.activity, Activity::AtHome), "{:?} in {:?}", c.activity, c.inside);
+    // And play goes on from there.
+    let mut back = back;
+    run(&mut back, 200);
+    assert!(!matches!(back.citizens[walker].activity, Activity::Traveling { to: Some(b), .. } if b == gone), "play sees to it on arrival");
 }
 
 #[test]

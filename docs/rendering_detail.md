@@ -945,7 +945,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
   budget test counts them against the detail allowance, since they are collapsed wherever the
   detail layers draw), in the cards'
-  colour (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  color (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
   300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
@@ -1436,7 +1436,8 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
   - One layout per helper [r44-tidy]: `punched_slots`, `pane_row_slots`, `band_slot` and
     `hk::FlatGrid` are the layouts themselves. The window helpers (`parts::windows`,
     `kit::pane_row`, `parts::band_windows`, `hk::flat_windows`, `kit::window_grid`) draw their
-    glass on them and the kit its frames and shadows, so the two cannot come apart.
+    glass on them and the kit its frames and shadows, so the two stay together. (Older copies of a
+    window layout are left in `windows_depth` and `band_depth` below.)
   - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
     (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
     `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`

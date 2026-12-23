@@ -412,7 +412,7 @@ fn entities<'a>(w: &'a World, kind: &str) -> Result<Vec<Entity<'a>>, String> {
         "unit" | "units" => slots(&w.services.units),
         "drone" | "drones" => slots(&w.air.drones),
         "bot" | "bots" => slots(&w.bots.bots),
-        // Metro trains are not saved (rebuilt from the lines): their Debug form.
+        // Metro trains: their Debug form.
         "metro" | "metros" => w.subway.trains.iter().map(|(k, v)| -> Entity<'a> { (key_str(k), Box::new(move || json!({ "debug": format!("{v:?}") }))) }).collect(),
         "metro_line" | "metro_lines" => slots(&w.subway.lines),
         "owner" | "owners" => slots(&w.estate.owners),

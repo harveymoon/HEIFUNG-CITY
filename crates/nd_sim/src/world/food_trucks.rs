@@ -1307,7 +1307,8 @@ impl World {
                     }
                 }
                 TruckPlace::Pitch { .. } | TruckPlace::Base => {
-                    if crew.is_some_and(|c| !self.citizens.contains_key(c)) {
+                    // [r44-tidy] (In a save of today's version play does it.)
+                    if !self.loads_as_saved() && crew.is_some_and(|c| !self.citizens.contains_key(c)) {
                         self.food_trucks.trucks[id].crew = None;
                     }
                 }

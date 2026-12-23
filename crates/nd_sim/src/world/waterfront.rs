@@ -12,7 +12,7 @@
 //! and draw seafood restaurants (`crate::pressure`).
 //!
 //! Boats: sailing boats and motor yachts go out for a few hours by day.
-//! They are ships of the port model (`ports::Ship`, not saved), drawn
+//! They are ships of the port model (`ports::Ship`), drawn
 //! moving; the rest lie at their berths (drawn with the dock,
 //! `nd_procgen::terrain`). [fishing] Trawlers are the fishing fleets of
 //! `crate::fishing` (`world/fishing.rs`): out to the grounds in the

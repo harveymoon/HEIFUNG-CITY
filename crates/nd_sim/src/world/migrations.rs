@@ -784,17 +784,17 @@ mod tests {
         let r2 = second.load_report.clone().unwrap();
         assert!(r2.migrations.is_empty() && r2.relay.is_none(), "{r2:?}");
         // The city itself is the same. (Not compared: counters a load bumps,
-        // `plan_version` and cache versions, and the day's ledger tallies,
-        // where every load books the opening balances again: filed.)
+        // `plan_version` and cache versions. `nd_procgen/tests/save_load.rs`
+        // compares every saved field.)
         let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
         assert!(city(&first) == city(&second), "a second load changed the city");
     }
 
-    /// [r28-saves] States play still makes are repaired on every load, a
-    /// save of today's version too (`perf_probe livecheck` found them on
-    /// cities played a day with this build): a role kept after the job
-    /// ended (job titles are put in step on every load), a newcomer with
-    /// no birth day yet.
+    /// [r44-tidy] States play still makes (`perf_probe livecheck` found them
+    /// on cities played a day with this build: a role kept after the job
+    /// ended, a newcomer with no birth day yet) stay as they were saved in a
+    /// save of today's version, for play to put right on its own clock; an
+    /// older save is caught up on load.
     #[test]
     fn only_an_older_save_is_caught_up() {
         let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");

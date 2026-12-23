@@ -3602,7 +3602,7 @@ trait MindProvider {
   before; `ND_CHUNK_JOBS=0` or the in-frame sim keeps the cell work on the main thread.
   `frame_stats.systems` gives each named system's cost on the frames that took in a batch and the rest.
 - Look ("grounded neon", `render/look.rs`): realistic light under the neon. Surfaces carry a
-  metallic-roughness map beside their colour and normal maps (grime
+  metallic-roughness map beside their color and normal maps (grime
   and cracks rougher, clean spots glossier, rust less metallic); expensive car paint has a
   clear coat. The dome's colours are painted, prefiltered on the CPU, into two small cubemaps
   (reflection levels and diffuse) for an environment light, repainted at most twice a second,
