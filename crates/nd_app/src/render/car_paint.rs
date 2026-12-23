@@ -88,8 +88,11 @@ const CAR_HEAD_SRC: &str = r#"
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     mesh_view_bindings as bindings,
-    mesh_view_bindings::{view, lights, light_probes},
+    mesh_view_bindings::{view, lights, light_probes, globals},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     lighting::F_AB,
+    shadows,
+    utils::interleaved_gradient_noise,
 }
 #ifdef VISIBILITY_RANGE_DITHER
 #import bevy_pbr::pbr_functions::visibility_range_dither
@@ -117,11 +120,20 @@ const CHROME: u32 = 3u;
 const GLOSS_BLACK: u32 = 7u;
 const LENS: u32 = 10u;
 const PLATE: u32 = 11u;
+const RUST: u32 = 12u;
 
 fn c_hash(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2(0.1031, 0.1030));
     q += dot(q, q.yx + 33.33);
     return fract((q.x + q.y) * q.x);
+}
+
+// Smooth noise, 0..1, one swing to a unit.
+fn grain(p: vec2<f32>) -> f32 {
+    let c = floor(p);
+    let f = fract(p);
+    let w = f * f * (vec2(3.0) - 2.0 * f);
+    return mix(mix(c_hash(c), c_hash(c + vec2(1.0, 0.0)), w.x), mix(c_hash(c + vec2(0.0, 1.0)), c_hash(c + vec2(1.0, 1.0)), w.x), w.y);
 }
 
 struct CarSurf {
@@ -154,7 +166,9 @@ fn car_surface(base: vec3<f32>, kind: u32, fin: u32, dirt: f32, wet: f32) -> Car
                 default: { s.rough = 0.72; s.coat = 0.12; s.coat_rough = 0.3; }
             }
         }
-        case 1u: { s.rough = 0.035; }
+        // (The street and the sky in it are laid on apart; this is the glint
+        // of the sun and the lamps, which would drown half the windshield.)
+        case 1u: { s.rough = 0.035; s.refl = 0.13; }
         case 2u: { s.rough = 0.88; s.refl = 0.25; }
         case 3u: { s.rough = 0.1; s.metal = 1.0; }
         case 4u: { s.rough = 0.58; s.refl = 0.35; }
@@ -162,13 +176,13 @@ fn car_surface(base: vec3<f32>, kind: u32, fin: u32, dirt: f32, wet: f32) -> Car
         case 6u: { s.rough = 0.92; s.refl = 0.3; }
         case 8u: { s.rough = 0.95; s.refl = 0.2; }
         case 9u: { s.rough = 0.55; s.refl = 0.35; }
-        case 10u: { s.rough = 0.05; }
+        case 10u: { s.rough = 0.05; s.refl = 0.16; }
         case 11u: { s.rough = 0.42; s.refl = 0.4; }
         default: { s.rough = 0.1; s.coat = 1.0; s.coat_rough = 0.04; }
     }
     // Road dirt: browner, rougher, the coat dulled (glass keeps a little).
     let d = select(dirt, dirt * 0.35, kind == GLASS || kind == LENS);
-    s.base = mix(s.base, vec3(0.13, 0.115, 0.095) * 0.6 + s.base * 0.4, d * 0.6);
+    s.base = mix(s.base, vec3(0.15, 0.135, 0.115) * 0.6 + s.base * 0.4, d * 0.6);
     s.rough = mix(s.rough, 0.9, d * 0.75);
     s.coat = s.coat * (1.0 - d * 0.8);
     // A film of water: glossier, rough parts darker, a full coat. The
@@ -179,6 +193,72 @@ fn car_surface(base: vec3<f32>, kind: u32, fin: u32, dirt: f32, wet: f32) -> Car
     s.coat = max(s.coat, film * 0.9);
     s.coat_rough = mix(s.coat_rough, 0.02, film);
     return s;
+}
+
+// How the dirt lies at `q` (meters over the body): in drifts a hand wide,
+// and in runs down the sides. Around 1.
+fn drifts(q: vec2<f32>) -> f32 {
+    return 0.35 + 0.8 * grain(q * vec2(4.3, 5.1)) + 0.5 * grain(vec2(q.x * 26.0, q.y * 3.1 + 7.0));
+}
+
+// Bare spots at `q`: chips that stones and doors knock out, and hairline
+// scratches. x how much of the paint is gone, y how light what shows is.
+fn knocks(q: vec2<f32>, wear: f32) -> vec2<f32> {
+    let c = q * 64.0;
+    let cell = floor(c);
+    var o = vec2(0.0);
+    if c_hash(cell + 5.9) < wear * 0.035 {
+        let m = fract(c) - vec2(0.5);
+        let r = 0.12 + 0.3 * c_hash(cell + 1.1);
+        let edge = length(m * vec2(1.0, 0.75 + 0.6 * c_hash(cell + 2.2))) + 0.10 * (grain(q * 420.0) - 0.5);
+        o = vec2(1.0 - smoothstep(r - 0.05, r + 0.05, edge), c_hash(cell + 8.4));
+    }
+    // One scratch to a patch of 30 cm at most, any way it likes.
+    let s = q * 3.3;
+    let tile = floor(s);
+    if c_hash(tile + 3.3) < wear * 0.55 {
+        let a = 6.2831853 * c_hash(tile + 6.1);
+        let way = vec2(cos(a), 0.35 * sin(a));
+        let m = fract(s) - vec2(0.5) - 0.25 * (vec2(c_hash(tile + 0.7), c_hash(tile + 9.2)) - vec2(0.5));
+        let l = dot(m, normalize(way));
+        let off = dot(m, normalize(vec2(-way.y, way.x))) + 0.012 * sin(l * 9.0);
+        let on = (1.0 - smoothstep(0.0022, 0.0050, abs(off))) * (1.0 - smoothstep(0.14, 0.34, abs(l))) * smoothstep(0.25, 0.45, grain(vec2(l * 40.0, tile.x)));
+        o = mix(o, vec2(1.0, 0.7), on * 0.8);
+    }
+    return o;
+}
+
+// Water on the body at `q` (meters over it). Both give the slope of its
+// surface (xy, by the drop's own size) and how much of the place it wets (z).
+//
+// Beads: one to a cell of a grid of `n` to a meter, `share` of the cells.
+fn beads(q: vec2<f32>, n: f32, share: f32) -> vec3<f32> {
+    let c = q * n;
+    let cell = floor(c);
+    if c_hash(cell + 2.3) > share {
+        return vec3(0.0);
+    }
+    let r = 0.15 + 0.2 * c_hash(cell + 7.7);
+    let m = fract(c) - vec2(0.5) - (vec2(c_hash(cell + 9.1), c_hash(cell + 4.7)) - vec2(0.5)) * (1.0 - 2.0 * r);
+    let on = 1.0 - smoothstep(0.7, 1.0, length(m) / r);
+    return vec3(m / r * on, on);
+}
+
+// What runs down a door or a window: thin threads, each with a drop at its
+// lower end.
+fn trickle(q: vec2<f32>) -> vec3<f32> {
+    let column = floor(q.x * 24.0);
+    let h = c_hash(vec2(column, 3.0));
+    let run = q.y * 2.6 + h * 9.0;
+    if c_hash(vec2(column, floor(run))) > 0.4 {
+        return vec3(0.0);
+    }
+    let f = fract(run);
+    let x = fract(q.x * 24.0) - 0.5 - 0.16 * sin(q.y * 31.0 + h * 40.0);
+    let drop = 1.0 - smoothstep(0.03, 0.06, f);
+    let w = mix(0.05, 0.10, drop);
+    let on = (1.0 - smoothstep(0.55 * w, w, abs(x))) * smoothstep(0.0, 0.02, f) * (1.0 - smoothstep(0.6, 0.95, f));
+    return vec3(x / w * on, -0.6 * drop * on, on);
 }
 
 // The street's neon as seen along `r` from `p`: lit sign strips of three
@@ -192,14 +272,16 @@ fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
         return vec3(0.0);
     }
     let az = atan2(r.z, r.x);
-    let a = az * 3.2 + dot(p.xz, vec2(0.061, 0.047));
+    // (A whole number of places round, so none is cut at the seam.)
+    let a = az * 44.0 / 6.2831853 + dot(p.xz, vec2(0.13, 0.10));
     let k = floor(a);
     let f = fract(a);
-    let lit = step(0.3, c_hash(vec2(k, 17.0))) * (0.6 + 0.8 * c_hash(vec2(k, 23.0)));
-    let strip = smoothstep(0.04, 0.12, f) * (1.0 - smoothstep(0.42, 0.52, f));
-    let lo = -0.45 + 0.4 * c_hash(vec2(k + 5.0, 3.0));
-    let hi = lo + 0.18 + 0.35 * c_hash(vec2(k + 9.0, 7.0));
-    let v = smoothstep(lo - 0.03, lo + 0.02, el) * (1.0 - smoothstep(hi - 0.03, hi + 0.02, el));
+    let lit = step(0.52, c_hash(vec2(k, 17.0))) * (0.4 + 0.8 * c_hash(vec2(k, 23.0)));
+    let wide = 0.3 + 0.35 * c_hash(vec2(k, 29.0));
+    let strip = smoothstep(0.03, 0.26, f) * (1.0 - smoothstep(wide, wide + 0.26, f));
+    let lo = -0.42 + 0.5 * c_hash(vec2(k + 5.0, 3.0));
+    let hi = lo + 0.10 + 0.25 * c_hash(vec2(k + 9.0, 7.0));
+    let v = smoothstep(lo - 0.10, lo + 0.05, el) * (1.0 - smoothstep(hi - 0.05, hi + 0.10, el));
     let pick = c_hash(vec2(k * 1.3, 11.0));
     var col = car.neon_c.rgb;
     if pick < 0.36 {
@@ -207,9 +289,9 @@ fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     } else if pick < 0.7 {
         col = car.neon_b.rgb;
     }
-    // The street's glow, strongest around the horizon and in the road.
-    let glow = (1.0 - smoothstep(0.0, 0.6, abs(el + 0.1))) * 0.14;
-    return col * (lit * strip * v + glow);
+    // The glow of all of it, strongest around the horizon and in the road.
+    let glow = (car.neon_a.rgb + car.neon_b.rgb + car.neon_c.rgb) * ((1.0 - smoothstep(0.0, 0.6, abs(el + 0.1))) * 0.02);
+    return col * (lit * strip * v) + glow;
 }
 
 // ── the street in the paint ──
@@ -237,13 +319,16 @@ struct Met {
 
 // What the ray from `p` along `r` meets first in the street: growing steps
 // over the map's heights, then the crossing narrowed down.
-fn street_ray(p: vec3<f32>, r: vec3<f32>, jitter: f32) -> Met {
+// `jitter` (each -0.5..0.5, another every frame) moves the look by up to half
+// a cell, so the map's squares melt into each other.
+fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
     var m: Met;
     m.normal = vec3(0.0, 1.0, 0.0);
     if car.street.w < 1.0 {
         return m;
     }
-    var t = 0.9 + 0.5 * jitter;
+    let p = place + vec3(jitter.x, 0.0, jitter.y) * car.street.z;
+    var t = 1.1 + 0.4 * jitter.x;
     var before = 0.0;
     for (var i = 0; i < 18; i++) {
         let q = p + r * t;
@@ -401,14 +486,44 @@ fn sky(r: vec3<f32>, rough: f32) -> vec3<f32> {
     return vec3(0.0);
 }
 
+// Whether the sun reaches the ground at `at`, from the shadow map (the car's
+// own shadow is in it, and the trees'): x, and whether the map knows: y.
+fn sun_on_ground(at: vec3<f32>) -> vec2<f32> {
+    let light = &lights.directional_lights[0];
+    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
+        return vec2(0.0);
+    }
+    let m = view.view_from_world;
+    let c = shadows::get_cascade_index(0u, dot(vec4(m[0].z, m[1].z, m[2].z, m[3].z), vec4(at, 1.0)));
+    if c >= (*light).num_cascades {
+        return vec2(0.0);
+    }
+    let q = shadows::world_to_directional_light_local(0u, c, vec4(at + vec3(0.0, 0.04, 0.0) + (*light).direction_to_light * 0.04, 1.0));
+    if q.w == 0.0 {
+        return vec2(0.0);
+    }
+#ifdef NO_ARRAY_TEXTURES_SUPPORT
+    return vec2(0.0);
+#else
+    let layer = i32((*light).depth_texture_base_index + c);
+    return vec2(textureSampleCompareLevel(bindings::directional_shadow_textures, bindings::directional_shadow_textures_comparison_sampler, q.xy, layer, q.z), 1.0);
+#endif
+}
+
 // The daylight on a wall or the ground met by a mirrored ray: the sun where
-// no house stands in its way, and the sky.
+// nothing stands in its way, and the sky.
 fn daylight(at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var light = sky(normalize(n + vec3(0.0, 0.6, 0.0)), 1.0) * 0.55;
     if lights.n_directional_lights > 0u {
         let l = lights.directional_lights[0].direction_to_light;
         var sun = max(dot(n, l), 0.0);
-        if sun > 0.0 {
+        var known = vec2(0.0);
+        if sun > 0.0 && n.y > 0.5 {
+            known = sun_on_ground(at);
+        }
+        if known.y > 0.5 {
+            sun *= known.x;
+        } else if sun > 0.0 {
             let from_wall = at + n * 0.9 + vec3(0.0, 0.3, 0.0);
             var t = 2.5;
             for (var i = 0; i < 6; i++) {
@@ -432,7 +547,7 @@ struct Mirrored {
     soft: vec3<f32>,
 }
 
-fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, jitter: f32) -> Mirrored {
+fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, jitter: vec2<f32>) -> Mirrored {
     var o: Mirrored;
     o.sharp = sky(r, sharp_rough);
     o.soft = sky(r, soft_rough);
@@ -467,15 +582,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // With a normal prepass the standard input reads its normal back from
+    // there, too coarse for a mirror, and leaves the coat's at zero.
+    pbr_input.clearcoat_N = normalize(in.world_normal);
+#ifdef VERTEX_UVS_B
+    // Which way the body's own drawing (`uv_b`, meters) runs in the world
+    // here, for the water on it.
+    let p_x = dpdx(in.world_position.xyz);
+    let p_y = dpdy(in.world_position.xyz);
+    let q_x = dpdx(in.uv_b);
+    let q_y = dpdy(in.uv_b);
+    let det = q_x.x * q_y.y - q_x.y * q_y.x;
+    let scale = sign(det) / max(abs(det), 1e-12);
+    let along_u = (p_x * q_y.y - p_y * q_x.y) * scale;
+    let along_v = (p_y * q_x.x - p_x * q_y.x) * scale;
+#endif
     var add = vec3(0.0);
     var alpha = pbr_input.material.base_color.a;
     let unlit = (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u;
     var clear_part = false;
 #ifdef VERTEX_UVS_A
     if car.look.z < 0.5 && !unlit {
-        let kind = u32(in.uv.x + 0.5);
+        var kind = u32(in.uv.x + 0.5);
         let fin = u32(floor(in.uv.y + 0.001));
-        let dirt = clamp(in.uv.y - f32(fin), 0.0, 0.95);
+        var dirt = clamp(in.uv.y - f32(fin), 0.0, 0.95);
         clear_part = car.mode.x > 0.5;
         var base = pbr_input.material.base_color.rgb;
         // How much light reaches it, or how much a clear part holds back.
@@ -486,11 +616,47 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             base = plate(in.color.r, in.color.g, in.color.b, mesh_functions::get_tag(in.instance_index));
         }
 #endif
-        var s = car_surface(base, kind, fin, dirt, car.look.y);
+        // Closed panes: as dark as the cabin that shows through a clear one.
+        if kind == GLASS && !clear_part {
+            base = vec3(0.018, 0.020, 0.022);
+        }
+        let away = distance(in.world_position.xyz, view.world_position.xyz);
+        // ── years on the road ──
+        var bare = 0.0;
+        var eaten = 0.0;
+#ifdef VERTEX_UVS_B
+        let worn = smoothstep(0.10, 0.60, dirt + select(0.0, 0.12, fin == 5u));
+        let fine = 1.0 - smoothstep(9.0, 16.0, away);
+        dirt = clamp(dirt * mix(1.0, drifts(in.uv_b), 1.0 - smoothstep(22.0, 34.0, away)), 0.0, 0.95);
+        if kind == PAINT && fine > 0.0 && worn > 0.0 {
+            let k = knocks(in.uv_b, worn);
+            bare = k.x * fine;
+            base = mix(base, mix(vec3(0.085, 0.05, 0.035), vec3(0.36, 0.35, 0.33), k.y), bare);
+        }
+        if kind == RUST {
+            // The light says how deep in the patch this is: eaten out from
+            // there, blistered around it.
+            let q = in.uv_b;
+            let n = 0.55 * grain(q * 34.0) + 0.3 * grain(q * 95.0) + 0.15 * grain(q * 260.0);
+            let depth = reach + (n - 0.5) * 1.15;
+            eaten = smoothstep(0.50, 0.58, depth);
+            let red = mix(vec3(0.075, 0.032, 0.018), vec3(0.27, 0.105, 0.035), smoothstep(0.25, 0.75, grain(q * 61.0 + 3.0)));
+            base = mix(base * mix(1.0, 0.72, smoothstep(0.36, 0.50, depth)), red, eaten);
+            reach = 1.0;
+            kind = PAINT;
+        }
+#endif
+        // Rain wets the outside, not the cabin or the wheel wells.
+        let wet = car.look.y * select(smoothstep(0.5, 0.8, reach), 1.0, clear_part);
+        var s = car_surface(base, kind, fin, dirt, wet);
+        let gone = max(bare, eaten);
+        if gone > 0.0 {
+            s.rough = mix(s.rough, mix(0.92, 0.45, wet), gone);
+            s.metal = s.metal * (1.0 - gone);
+            s.coat = s.coat * (1.0 - gone * (1.0 - 0.7 * wet));
+        }
         let v = pbr_input.V;
         let world = in.world_position.xyz;
-        let away = distance(world, view.world_position.xyz);
-        let near = 1.0 - smoothstep(4.0, 22.0, away);
         let ndv = clamp(dot(pbr_input.N, v), 0.0, 1.0);
         if kind == PAINT && fin == 3u {
             // Pearl: the hue turns towards the edges.
@@ -499,43 +665,54 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         var bead = 0.0;
 #ifdef VERTEX_UVS_B
-        if kind == PAINT && (fin == 2u || fin == 3u) && near > 0.0 {
-            // Metallic flakes under the coat: a few cells tilt their
-            // normal and catch the light.
-            let cell = floor(in.uv_b * 700.0);
-            let h = c_hash(cell);
+        let close = 1.0 - smoothstep(1.5, 6.0, away);
+        if kind == PAINT && (fin == 2u || fin == 3u) && close > 0.0 {
+            // Metallic flakes under the coat: some cells tilt their normal a
+            // little and catch the light.
+            let cell = floor(in.uv_b * 900.0);
             let j = vec3(c_hash(cell + 1.7), c_hash(cell + 3.1), c_hash(cell + 5.3)) - vec3(0.5);
-            pbr_input.N = normalize(pbr_input.N + j * 0.5 * near * step(0.55, h));
+            pbr_input.N = normalize(pbr_input.N + j * 0.2 * close * step(0.55, c_hash(cell)));
         }
-        if car.look.y > 0.05 {
-            // Beads of rain on the upper surfaces, and on the windows.
-            let up = select(smoothstep(0.35, 0.85, pbr_input.N.y), 0.75, clear_part);
-            let cell = floor(in.uv_b * 55.0);
-            let drop = c_hash(cell);
-            let mid = fract(in.uv_b * 55.0) - vec2(0.5) + (vec2(c_hash(cell + 9.1), c_hash(cell + 4.7)) - vec2(0.5)) * 0.4;
-            bead = step(0.7, drop) * (1.0 - smoothstep(0.12, 0.3, length(mid) * (1.6 - drop))) * up * car.look.y * near;
-            s.base = s.base * (1.0 - bead * 0.35);
+        let drops = wet * (1.0 - smoothstep(3.0, 10.0, away));
+        if drops > 0.05 && kind != TIRE {
+            // Rain: beads on what lies flat, fewer and with threads running
+            // down between them on what stands.
+            let flat = smoothstep(0.3, 0.7, abs(pbr_input.clearcoat_N.y));
+            var w = beads(in.uv_b, 90.0, mix(0.22, 0.55, flat));
+            let big = beads(in.uv_b + vec2(3.7, 1.9), 34.0, mix(0.04, 0.12, flat));
+            w = mix(w, big, big.z);
+            let run = trickle(in.uv_b);
+            w = mix(w, run, run.z * (1.0 - flat));
+            bead = w.z * drops;
+            s.base = s.base * (1.0 - bead * 0.12);
             s.rough = mix(s.rough, 0.05, bead);
-            if bead > 0.0 {
-                let bump = vec3(mid.x, 0.0, mid.y) * 1.6 * bead;
-                pbr_input.N = normalize(pbr_input.N + bump);
-                pbr_input.clearcoat_N = normalize(pbr_input.clearcoat_N + bump);
-            }
+            s.coat = max(s.coat, bead);
+            s.coat_rough = mix(s.coat_rough, 0.02, bead);
+            let bump = (along_u * w.x + along_v * w.y) * drops;
+            pbr_input.N = normalize(pbr_input.N + bump);
+            pbr_input.clearcoat_N = normalize(pbr_input.clearcoat_N + bump);
         }
 #endif
         pbr_input.material.metallic = s.metal;
         pbr_input.material.reflectance = vec3(s.refl);
-        pbr_input.material.perceptual_roughness = s.rough;
+        // (The lights' own shine: under a rain sky the sun is a bright patch
+        // of cloud, not a spot. The mirror image below keeps its sharpness.)
+        let veil = car.look.y * (1.0 - car.look.x);
+        pbr_input.material.perceptual_roughness = max(s.rough, 0.42 * veil);
         pbr_input.material.clearcoat = s.coat;
-        pbr_input.material.clearcoat_perceptual_roughness = s.coat_rough;
+        pbr_input.material.clearcoat_perceptual_roughness = max(s.coat_rough, 0.42 * veil);
         // ── what it mirrors ──
         let glossy = kind == PAINT || kind == GLASS || kind == CHROME || kind == GLOSS_BLACK || kind == LENS;
         let night = car.look.x * car.look.w;
         if glossy {
-            let n = normalize(select(pbr_input.N, pbr_input.clearcoat_N, s.coat > 0.0));
+            let n = pbr_input.clearcoat_N;
             let cv = clamp(dot(n, v), 0.0, 1.0);
             var r = reflect(-v, n);
-            let jitter = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))));
+#ifdef SHADOW_FILTER_METHOD_TEMPORAL
+            let jitter = vec2(interleaved_gradient_noise(in.position.xy, globals.frame_count), interleaved_gradient_noise(in.position.yx + 17.3, globals.frame_count)) - vec2(0.5);
+#else
+            let jitter = vec2(0.0);
+#endif
             let detail = 1.0 - smoothstep(55.0, 75.0, away);
             let grazing = pow(1.0 - cv, 5.0);
             let glass = kind == GLASS || kind == LENS;
@@ -546,22 +723,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 neon = neon_env(r, world) * night;
             }
             if glass {
-                let f = min(0.075 + 0.925 * grazing, 1.0);
-                add = env.sharp * f * view.exposure + neon * f;
+                // Both faces of the pane.
+                let f = min(0.15 + 0.85 * grazing, 1.0);
+                add = env.sharp * f * view.exposure + neon * f * select(1.0, 0.35, kind == LENS);
                 if clear_part {
                     let closed = select(0.0, smoothstep(car.mode.z, car.mode.w, away), kind == GLASS);
                     var hold = mix(reach, 1.0, closed);
                     // Dust, thicker low down and in the corners the wipers miss.
                     let dust = select(0.0, dirt * 0.30, kind == GLASS);
                     s.base = mix(base * hold, vec3(0.30, 0.27, 0.23), dust);
-                    hold = 1.0 - (1.0 - hold) * (1.0 - dust) * (1.0 - bead * 0.35);
+                    hold = 1.0 - (1.0 - hold) * (1.0 - dust) * (1.0 - bead * 0.15);
                     alpha = 1.0 - (1.0 - hold) * (1.0 - f);
                     reach = 1.0;
                 }
             } else {
                 // As the standard lighting lays a coat over its base
                 // (`environment_map_light_clearcoat`).
-                let fc = (0.04 + 0.96 * grazing) * s.coat;
+                // (A little more than a real coat gives back head on, 0.04:
+                // the pictures are exposed for the street, not for the car.)
+                let fc = (0.065 + 0.935 * grazing) * s.coat;
                 let ab = F_AB(s.rough, ndv);
                 let f0 = mix(vec3(0.16 * s.refl * s.refl), s.base, s.metal);
                 let gloss = max(s.coat * (1.0 - s.coat_rough * 4.0), (1.0 - s.rough) * 0.5);
@@ -617,9 +797,9 @@ pub(crate) fn base_paint() -> StandardMaterial {
 fn neons(pal: &nd_procgen::Palette) -> [Vec4; 3] {
     let at = |i: usize| -> Vec4 {
         let c = pal.vehicle_neon.get(i % pal.vehicle_neon.len().max(1)).copied().unwrap_or([1.0, 0.3, 1.0]);
-        // The palette's neon is HDR; a sign seen in glossy paint at a grazing
-        // angle is about as bright as the sign.
-        Vec4::new(c[0] * 1.5, c[1] * 1.5, c[2] * 1.5, 1.0)
+        // The palette's neon is HDR and as bright as the sign itself; most
+        // signs stand some way off down the street.
+        Vec4::new(c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, 1.0)
     };
     [at(0), at(1), at(3)]
 }
@@ -686,7 +866,8 @@ mod tests {
         acc += s.base * s.rough + vec3(s.metal + s.refl + s.coat + s.coat_rough);
     }}
     acc += neon_env(normalize(vec3(1.0, 0.1, 0.3)), p.xyz);
-    let m = street_ray(p.xyz, normalize(vec3(0.3, 0.1, 0.8)), 0.4);
+    acc += beads(p.xy, 90.0, 0.5) + trickle(p.xy);
+    let m = street_ray(p.xyz, normalize(vec3(0.3, 0.1, 0.8)), vec2(0.2, -0.3));
     let f = facade(m, 0.0, 0.05, 0.5);
     acc += f.albedo + f.glow + plate(p.x, p.y, 1.0, 4711u);
     return vec4(acc, 1.0);

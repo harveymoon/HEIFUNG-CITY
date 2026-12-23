@@ -45,6 +45,8 @@ mod face;
 mod rims;
 #[path = "vehicle_near_cabin.rs"]
 mod cabin;
+#[path = "vehicle_near_kit.rs"]
+mod kit;
 pub use cabin::{Seat, SteeringWheel};
 
 /// Most triangles any far variant may have (body, lights and fx together).
@@ -231,8 +233,10 @@ impl VehicleMesh {
 pub const PAINT: [[f32; 3]; PAINTS as usize] = [
     [0.025, 0.025, 0.03],
     [0.11, 0.12, 0.14],
-    [0.60, 0.62, 0.66],
-    [0.78, 0.78, 0.76],
+    // [r45-cars] Silver and white as dark as the real paints (they were 0.6
+    // and 0.78 and burned out in the sun, with nothing left to mirror).
+    [0.46, 0.475, 0.505],
+    [0.64, 0.64, 0.625],
     [0.04, 0.08, 0.24],
     [0.30, 0.03, 0.045],
     // [r43-color] A gray green and a bronze (were teal and orange: a quarter
@@ -767,12 +771,16 @@ impl CarDims {
         // Cheap: taller and boxier; expensive: lower and raked.
         let tall = matches!(m.body, BodyType::Suv | BodyType::Pickup);
         let sill = if tall { 0.42 } else { 0.28 - 0.04 * k };
-        let belt = if tall { 1.12 } else { 0.92 - 0.12 * k } + if m.body == BodyType::Coupe { -0.08 } else { 0.0 };
-        let hood = belt - 0.06 - 0.08 * k;
+        // [r45-cars] The waist and the hood as high as on real cars (a
+        // compact sedan 1.44 m tall has its sills at 0.95 m, a low one at
+        // 0.88 m): they were so low on the dear ones (0.80 and 0.66 m) that
+        // the front wheels, 0.70 m tall, stood through the fenders.
+        let belt = if tall { 1.12 } else { 0.94 - 0.04 * k } + if m.body == BodyType::Coupe { -0.025 } else { 0.0 };
+        let hood = belt - 0.07 - 0.03 * k;
         let roof = match m.body {
             BodyType::Suv | BodyType::Pickup => 1.80,
-            BodyType::Coupe => 1.30,
-            _ => 1.5 - 0.12 * k,
+            BodyType::Coupe => 1.32,
+            _ => 1.5 - 0.08 * k,
         };
         let nose = 0.05 + 0.35 * k; // how far the hood line sweeps back
         // [r45-cars] Where the glass meets the body and the roof, as on real
@@ -780,10 +788,10 @@ impl CarDims {
         // glass behind a rear passenger's head.
         let (cab_f, roof_f) = match m.body {
             BodyType::Pickup => (1.05, 0.30),
-            BodyType::Hatchback => (fx - 1.18, fx - 1.92 - 0.06 * k),
+            BodyType::Hatchback => (fx - 1.16, fx - 1.82 - 0.05 * k),
             BodyType::Coupe => (fx - 1.55 - 0.05 * k, fx - 2.42 - 0.08 * k),
-            BodyType::Suv => (fx - 1.45 - 0.05 * k, fx - 2.22 - 0.10 * k),
-            _ => (fx - 1.42 - 0.06 * k, fx - 2.30 - 0.12 * k),
+            BodyType::Suv => (fx - 1.45 - 0.05 * k, fx - 2.14 - 0.10 * k),
+            _ => (fx - 1.38 - 0.06 * k, fx - 2.10 - 0.12 * k),
         };
         let (cab_r, roof_r) = match m.body {
             BodyType::Hatchback => (rx + 0.10, rx + 0.34 + 0.08 * k),
@@ -2859,9 +2867,10 @@ mod tests {
                             for p in &mesh.positions {
                                 let p = Vec3::from(*p);
                                 assert!(p.y <= seat.ceiling + 1e-3, "{body:?} {class:?} seat {i}: {p:?} through the roof");
-                                // (The solids are the outside: glass and door
-                                // skin with their linings are inside them.)
-                                let out = if p.y > f.belt.at(p.x) { f.green(p) } else { f.low(p) };
+                                // (The two solids are the outside: glass and
+                                // door skin with their linings are inside
+                                // them, and the cabin runs through both.)
+                                let out = f.green(p).min(f.low(p));
                                 assert!(out < -0.02, "{body:?} {class:?} seat {i} build {build} {stature} style {style}: {p:?} is {out} from the outside");
                             }
                             if let Some(w) = &seat.wheel {

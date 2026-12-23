@@ -157,9 +157,22 @@ pub(super) fn seats(f: &Form, m: &VehicleModel, doors: super::coach::Doors) -> V
     let coupe = m.body == BodyType::Coupe;
     let floor = floor(f);
     let recline = if d.tall { RECLINE - 0.08 } else if coupe { RECLINE + 0.10 } else { RECLINE };
-    let ceiling = |x: f32| f.roof_y(x.clamp(d.roof_r, d.roof_f), 0.36) - 0.045;
+    // Under the lining over a head at `x`, on the side the roof turns down.
+    let ceiling = |x: f32| -> f32 {
+        [-0.10f32, 0.0, 0.10]
+            .map(|dx| {
+                let (x, z) = (x + dx, d.hw * 0.41 + 0.05);
+                let mut y = f.roof_y(x, z) - 0.03;
+                while f.green(Vec3::new(x, y, z)) > -0.035 && y > 1.0 {
+                    y -= 0.004;
+                }
+                y
+            })
+            .into_iter()
+            .fold(f32::MAX, f32::min)
+    };
     let hy = if d.tall { floor + 0.36 } else if coupe { floor + 0.235 } else { floor + 0.285 };
-    let hx = if m.body == BodyType::Pickup { d.cab_r + 0.50 } else if doors.two { doors.bp + 0.36 } else { doors.bp + 0.23 };
+    let hx = if m.body == BodyType::Pickup { d.cab_r + 0.60 } else if doors.two { doors.bp + 0.36 } else { doors.bp + 0.23 };
     let z = d.hw * 0.41;
     let wheel = SteeringWheel { center: Vec3::new(hx + if d.tall { 0.40 } else { 0.43 }, hy + if d.tall { 0.33 } else { 0.30 }, -z), radius: 0.182, tilt: if d.tall { 0.50 } else { 0.40 } };
     let feet = if d.tall { 0.74 } else { 0.82 };

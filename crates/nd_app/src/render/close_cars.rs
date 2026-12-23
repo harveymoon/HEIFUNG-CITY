@@ -76,6 +76,11 @@ pub(super) enum Part {
 #[derive(Component, Clone, Copy)]
 pub(super) struct Driven(pub CarId);
 
+/// People in the seats of a vehicle the sim knows nothing of
+/// (`show_cars.rs`), from the driver's on.
+#[derive(Component, Clone, Copy)]
+pub(super) struct Manned(pub u8);
+
 /// A part of a closest model.
 #[derive(Component)]
 pub(super) struct CloseTag;
@@ -226,7 +231,7 @@ pub(super) fn sync_close_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut paints: ResMut<Assets<CarPaintMaterial>>,
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>)>,
+    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Manned>)>,
     near: Query<(), (With<CarDetail>, Without<CloseTag>, Without<WheelTag>)>,
     mut ranges: Query<&mut VisibilityRange>,
     mut wheel_meshes: Query<&mut Mesh3d, With<WheelTag>>,
@@ -311,7 +316,7 @@ pub(super) fn sync_close_cars(
     let paint = vr.paint();
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
     for &(d, e) in &close {
-        let Ok((_, _, up, _, driven, children)) = cars.get(e) else { continue };
+        let Ok((_, _, up, _, driven, children, _)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
                 let (key, pal) = (up.key, assets.palette.clone());
@@ -371,12 +376,12 @@ pub(super) fn sync_close_cars(
     let mut fresh = SITTERS_A_FRAME;
     let frame = cc.frame;
     for (e, l) in cc.lent.iter_mut() {
-        if !matches!(l.part, Part::Rolling | Part::Half(0)) {
+        if !matches!(l.part, Part::Standing | Part::Rolling | Part::Half(0)) {
             continue;
         }
-        let Some(id) = cars.get(*e).ok().and_then(|c| c.4).map(|d| d.0) else { continue };
+        let Ok((driven, manned)) = cars.get(*e).map(|c| (c.4.map(|d| d.0), c.6)) else { continue };
         let Some(Some(set)) = cc.sets.get(&l.key) else { continue };
-        if let Some((ents, _)) = wr.wheels_of(id) {
+        if let Some((ents, _)) = driven.and_then(|id| wr.wheels_of(id)) {
             for (on, (m, ..)) in ents.iter().zip(set.wheels.iter()) {
                 if let Ok(mut have) = wheel_meshes.get_mut(*on) {
                     if have.0 != *m {
@@ -386,13 +391,18 @@ pub(super) fn sync_close_cars(
             }
         }
         l.looked += dt;
-        let (Some(skin), Some(car)) = (&skin, w.traffic.cars.get(id)) else { continue };
+        let Some(skin) = &skin else { continue };
         if l.looked < 0.5 || set.seats.is_empty() {
             continue;
         }
         l.looked = 0.0;
+        let (people, seed) = match (driven.and_then(|id| Some((id, w.traffic.cars.get(id)?))), manned) {
+            (Some((id, car)), _) => (aboard(w, id, car), key_of(id)),
+            (None, Some(m)) => (vec![None; m.0 as usize], e.to_bits()),
+            _ => continue,
+        };
         let mut want: Vec<SitterKey> = Vec::new();
-        for (i, who) in aboard(w, id, car).into_iter().take(set.seats.len()).enumerate() {
+        for (i, who) in people.into_iter().take(set.seats.len()).enumerate() {
             let (look, stature) = match who.and_then(|c| w.citizens.get(c).map(|x| (c, x))) {
                 Some((cid, c)) => {
                     let (look, new) = kept_look(c, cc.looks.get(&cid));
@@ -403,7 +413,7 @@ pub(super) fn sync_close_cars(
                     let base = nd_procgen::people::PersonKey { ride: false, sit: 0, ..base };
                     (NearKey { base, extras: near_extras(&base, c.seed, c.age, false) }, stature)
                 }
-                None => plain_driver(nd_sim::hash::mix2(key_of(id), 0xD21)),
+                None => plain_driver(nd_sim::hash::mix2(seed, 0xD21 + i as u64)),
             };
             want.push((look, (stature * 100.0).round() as u8, l.key, i as u8));
         }

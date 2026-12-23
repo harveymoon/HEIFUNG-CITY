@@ -253,7 +253,7 @@ pub(super) const GAP: [f32; 4] = [0.012, 0.012, 0.013, PART_BASE + kind::TRIM as
 
 impl Hem {
     /// A shut line between two panels.
-    pub const CUT: Hem = Hem::Cut { half: 0.0040, roll: 0.0035, depth: 0.016, wall: None, floor: Some(GAP) };
+    pub const CUT: Hem = Hem::Cut { half: 0.0024, roll: 0.0030, depth: 0.016, wall: None, floor: Some(GAP) };
     /// An edge that only turns in.
     pub fn lip(roll: f32, depth: f32, wall: Option<[f32; 4]>) -> Hem {
         Hem::Cut { half: 0.0, roll, depth, wall, floor: None }

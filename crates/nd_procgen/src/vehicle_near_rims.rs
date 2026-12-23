@@ -17,6 +17,9 @@ use std::f32::consts::TAU;
 /// `2 sqrt(2 r SINK)` long, 14 cm on a car.
 pub(super) const SINK: f32 = 0.007;
 
+/// A tire on the road: blacker than the asphalt under it.
+const RUBBER_BLACK: [f32; 3] = [0.019, 0.019, 0.020];
+
 /// How a wheel's face looks.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Face {
@@ -88,7 +91,7 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
     };
     let ratio = if truck.is_some() { 0.60 } else { 0.665 + if m.class == VehicleClass::Cheap { -0.045 } else { 0.02 } };
     let rr = r * ratio;
-    let tire = |ao: f32| part(TYRE, kind::TYRE, ao);
+    let tire = |ao: f32| part(RUBBER_BLACK, kind::TYRE, ao);
     // ── the tire: inner shoulder, tread, outer shoulder, sidewall ──
     let side = r - rr;
     if close {
@@ -100,7 +103,28 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
             let rad = if groove { r - 0.006 } else { r };
             turned(&mut o, Vec3::ZERO, out, &[(v[0] * h, rad, false), (v[1] * h, rad, false)], n, tire(if groove { 0.18 } else { 0.9 }));
         }
-        turned(&mut o, Vec3::ZERO, out, &[(h * 0.80, r, false), (h * 0.915, r - 0.006, false), (h * 0.985, r - 0.021, true), (h + 0.003, r - side * 0.36, false), (h + 0.004, rr + side * 0.42, false), (h * 0.985, rr + side * 0.18, false), (h * 0.93, rr + side * 0.05, false), (h * 0.90, rr, false)], n, tire(1.0));
+        // The shoulder, its edge, the bulging sidewall with a rib round it
+        // and the one that keeps the rim off the curb.
+        let at = |t: f32| rr + side * t;
+        turned(&mut o, Vec3::ZERO, out, &[(h * 0.80, r, false), (h * 0.915, r - 0.006, false), (h * 0.985, r - 0.021, true), (h * 0.972, r - 0.025, true), (h + 0.003, at(0.64), false), (h + 0.004, at(0.50), false), (h + 0.002, at(0.31), true), (h + 0.006, at(0.285), false), (h + 0.006, at(0.235), false), (h * 0.985, at(0.20), true), (h * 0.93, at(0.05), false), (h * 0.90, rr, false)], n, tire(1.0));
+        // Raised letters: two words across from each other.
+        let bits = look_hash(m) as u32 | 0x1111;
+        for word in 0..2 {
+            for i in 0..9u32 {
+                let a = word as f32 * std::f32::consts::PI + 0.6 + i as f32 * 0.092;
+                let k = bits.rotate_right(i * 3 + word);
+                // Each a few strokes: an upright, and bars at its ends.
+                let mut stroke = |a0: f32, a1: f32, t0: f32, t1: f32| {
+                    let p = |a: f32, t: f32| (Vec3::new(a.cos(), a.sin(), 0.0) * at(t) + out * (h + 0.0052), out);
+                    strip4(&mut o, [p(a + a0, t0), p(a + a1, t0), p(a + a1, t1), p(a + a0, t1)], part([0.050, 0.050, 0.052], kind::TYRE, 1.0));
+                };
+                stroke(0.0, 0.016, 0.42, 0.60);
+                if k & 1 != 0 { stroke(0.0, 0.056, 0.57, 0.60) }
+                if k & 2 != 0 { stroke(0.0, 0.056, 0.42, 0.45) }
+                if k & 4 != 0 { stroke(0.040, 0.056, 0.42, 0.60) }
+                if k & 3 == 0 { stroke(0.0, 0.050, 0.495, 0.525) }
+            }
+        }
     } else {
         turned(&mut o, Vec3::ZERO, out, &[(-h * 0.9, r - 0.03, false), (-h * 0.75, r, false), (h * 0.80, r, false), (h, r - side * 0.32, false), (h * 0.90, rr, false)], n, tire(0.9));
     }

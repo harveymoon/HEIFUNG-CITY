@@ -1203,6 +1203,14 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("on", "bool, omitted toggles: hide every pane, bar, label and pin so screenshots show the city alone (also key F10)"),
         ("size", "[w, h]: also set the window's size in physical pixels (for screenshots of a known size); reply `window` is the size now"),
     ] },
+    Cmd { name: "vehicle_show", aliases: &[], effect: View, run: look::vehicle_show, help: &[
+        ("at", "[x, y]: [r45-cars] set vehicle models down here for a picture (drawn only: the sim knows nothing of them, nothing is saved)"),
+        ("models", "a list of models {body, class, livery, paint 0..11, wear 0..2, tuned, boxed} with the names a save uses (\"Sedan\", \"Mid\", {\"Fleet\": [7, 0]}); left out: one of every body"),
+        ("heading", "radians, default 0: the way they face; a list stands side by side to the right"),
+        ("spacing", "meters from one to the next, default 3.2"),
+        ("people", "people in the seats of each, from the driver's on; default 0"),
+        ("off", "bool: take them all away; every call replaces the ones before"),
+    ] },
     Cmd { name: "graphics", aliases: &["quality"], effect: View, run: look::graphics, help: &[
         ("quality", "auto|low|medium|high: pin the graphics tier (pin one before screenshots that must compare) or hand it back to the frame-rate throttler; omitted reports the setting, the tier in force, the smoothed frame time and the effects on the camera"),
         ("weathering", "bool: [r12-grime] grime and soft edges drawn (shader weathering on walls, pavements and lot floors); for this run only, the Settings checkbox saves it"),

@@ -81,7 +81,7 @@ impl Form {
         let cowl = belt + if tall { 0.03 } else { 0.045 };
         let f = face as f32;
         // ── lengthwise lines ──
-        let mut top = vec![(fx - 0.02, hood - 0.055), (fx - 0.30, hood + 0.005), (lerp(cab_f, fx, 0.45), lerp(hood, cowl, 0.62)), (cab_f + 0.05, cowl), (cab_f - 0.4, belt + 0.01)];
+        let mut top = vec![(fx - 0.02, hood - 0.055), (fx - 0.30, hood + 0.005), (lerp(cab_f, fx, 0.45), lerp(hood, cowl, 0.74)), (cab_f + 0.05, cowl), (cab_f - 0.4, belt + 0.01)];
         if pickup {
             top.extend([(cab_r + 0.2, belt + 0.02), (cab_r, belt + 0.14), (rx, belt + 0.15)]);
         } else if boot {
@@ -242,6 +242,16 @@ impl Form {
     pub fn screen_x(&self, y: f32, z: f32) -> f32 {
         let t = z / (self.d.hw - 0.1);
         self.d.cab_f - (y - self.cowl) / self.rake_f.tan() - self.bow_f * t * t
+    }
+
+    /// Where the back glass comes up out of the trunk lid, `z` from the
+    /// middle.
+    pub fn back_foot(&self, z: f32) -> f32 {
+        let mut x = self.d.cab_r;
+        for _ in 0..8 {
+            x = self.back_x(self.deck(x, z), z);
+        }
+        x
     }
 
     /// The height the back glass is measured from.
@@ -435,6 +445,28 @@ mod tests {
                             }
                             last = Some(p);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// There is metal over every wheel arch, at least 4 cm of fender
+    /// between the opening and the hood, so no wheel stands through it.
+    #[test]
+    fn the_fenders_stand_over_the_wheel_arches() {
+        for body in [BodyType::Hatchback, BodyType::Sedan, BodyType::Coupe, BodyType::Suv, BodyType::Pickup] {
+            for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
+                for (paint, tuned) in [(0, false), (1, true), (2, false), (3, true)] {
+                    let m = VehicleModel { body, class, paint, tuned, ..Default::default() };
+                    let f = Form::of(&m);
+                    let low = |p: Vec3| f.low(p);
+                    let skin = Skin { d: &low };
+                    for ax in [f.d.ax_f, f.d.ax_r] {
+                        let arch = f.d.r + 0.012 + f.arch;
+                        let z = f.half(ax, arch) - 0.06;
+                        let top = skin.hit(Vec3::new(ax, 1.6, z), -Vec3::Y).y;
+                        assert!(top > arch + 0.04, "{body:?} {class:?} tuned {tuned}: the arch at {ax:.2} is {arch:.3} high, the metal over it {top:.3}");
                     }
                 }
             }

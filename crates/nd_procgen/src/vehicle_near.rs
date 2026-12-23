@@ -54,7 +54,7 @@ impl NearDetail {
     }
     /// Most triangles a variant may have.
     pub fn budget(self) -> usize {
-        if self.close() { 52_000 } else { 6_200 }
+        if self.close() { 52_000 } else { 7_000 }
     }
     /// [r18-detail] Most triangles a variant of `body` may have: the
     /// step's budget, half as much again for trucks and buses (their cabs,
@@ -114,6 +114,9 @@ pub mod kind {
     /// A number plate: its color is the place on it (0 to 1 each way) and
     /// its style; the shader writes the car's number.
     pub const PLATE: u8 = 11;
+    /// A patch of rust on paint: its color is the paint's, its light how
+    /// deep in the patch a place lies; the shader eats it out from there.
+    pub const RUST: u8 = 12;
 }
 
 /// Paint finishes, the whole part of `uv.y` on paint.

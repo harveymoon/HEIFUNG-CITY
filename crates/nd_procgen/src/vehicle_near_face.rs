@@ -89,7 +89,7 @@ fn span(ring: &[Pt], at: f32, flat: bool) -> Option<(f32, f32)> {
 
 /// What fills an opening.
 #[derive(Clone, Copy, PartialEq)]
-enum Fill {
+pub(super) enum Fill {
     /// Bars across, so far apart.
     Bars(f32),
     /// Upright bars.
@@ -101,13 +101,13 @@ enum Fill {
 }
 
 /// An opening in a bumper.
-struct Opening {
-    ring: Vec<Pt>,
-    depth: f32,
-    fill: Fill,
-    bars: [f32; 4],
+pub(super) struct Opening {
+    pub ring: Vec<Pt>,
+    pub depth: f32,
+    pub fill: Fill,
+    pub bars: [f32; 4],
     /// A frame round it.
-    frame: Option<[f32; 4]>,
+    pub frame: Option<[f32; 4]>,
 }
 
 fn chrome() -> [f32; 4] {
@@ -141,17 +141,17 @@ impl Opening {
         out
     }
 
-    fn draw(&self, k: &mut Kit) {
-        let ring = dense(&self.halves(), k.seg);
+    pub fn draw(&self, sheet: &Sheet, m: &mut MeshData, close: bool, seg: f32) {
+        let ring = dense(&self.halves(), seg);
         let dark = part(GRILLE, kind::TRIM, 0.22);
-        if !k.close {
-            k.wrap.panel(&mut k.body, &ring, part(GRILLE, kind::GLOSS_BLACK, 0.5), 0.0015, None, false);
+        if !close {
+            sheet.panel(m, &ring, part(GRILLE, kind::GLOSS_BLACK, 0.5), 0.0015, None, false);
             return;
         }
-        k.wrap.panel(&mut k.body, &ring, dark, -self.depth, None, false);
-        walls(&k.wrap, &mut k.body, &ring, 0.012, self.depth, plastic(0.4));
+        sheet.panel(m, &ring, dark, -self.depth, None, false);
+        walls(sheet, m, &ring, 0.012, self.depth, plastic(0.4));
         let (lo, hi) = ring.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |r, p| (r.0.min(p.q), r.1.max(p.q)));
-        let bar = |k: &mut Kit, flat: bool, at: f32, w: f32, back: f32| {
+        let bar = |m: &mut MeshData, flat: bool, at: f32, w: f32, back: f32| {
             let Some((a, b)) = span(&ring, at, flat) else { return };
             let (a, b) = (if a < 1e-3 { a } else { a + 0.003 }, b - 0.003);
             if b - a < 0.03 {
@@ -159,7 +159,7 @@ impl Opening {
             }
             let n = ((b - a) / 0.09).ceil().max(1.0) as usize;
             let path: Vec<Vec2> = (0..=n).map(|i| lerp(a, b, i as f32 / n as f32)).map(|v| if flat { Vec2::new(v, at) } else { Vec2::new(at, v) }).collect();
-            rail(&k.wrap, &mut k.body, &path, w, -back - 0.018, -back, self.bars);
+            rail(sheet, m, &path, w, -back - 0.018, -back, self.bars);
         };
         let rows = |pitch: f32, a: f32, b: f32| -> Vec<f32> {
             let n = ((b - a) / pitch).round().max(1.0) as usize;
@@ -168,20 +168,20 @@ impl Opening {
         match self.fill {
             Fill::Bars(p) => {
                 for y in rows(p, lo.y, hi.y) {
-                    bar(k, true, y, p * 0.36, 0.010);
+                    bar(m, true, y, p * 0.36, 0.010);
                 }
             }
             Fill::Upright(p) => {
                 for a in rows(p, lo.x - p * 0.5, hi.x) {
-                    bar(k, false, a, p * 0.34, 0.010);
+                    bar(m, false, a, p * 0.34, 0.010);
                 }
             }
             Fill::Mesh(p) => {
                 for y in rows(p, lo.y, hi.y) {
-                    bar(k, true, y, 0.0055, 0.014);
+                    bar(m, true, y, 0.0055, 0.014);
                 }
                 for a in rows(p * 1.7, lo.x, hi.x) {
-                    bar(k, false, a, 0.0055, 0.017);
+                    bar(m, false, a, 0.0055, 0.017);
                 }
             }
             Fill::Dark => {}
@@ -199,13 +199,13 @@ impl Opening {
                     break;
                 }
             }
-            rail(&k.wrap, &mut k.body, &path, 0.013, -0.010, 0.005, c);
+            rail(sheet, m, &path, 0.013, -0.010, 0.005, c);
         }
     }
 }
 
 /// The walls of an opening: from `lo` to `hi` deep, facing its middle.
-fn walls(s: &Sheet, m: &mut MeshData, out: &[Pt], lo: f32, hi: f32, c: [f32; 4]) {
+pub(super) fn walls(s: &Sheet, m: &mut MeshData, out: &[Pt], lo: f32, hi: f32, c: [f32; 4]) {
     let n = out.len();
     let mid = out.iter().map(|p| p.q).sum::<Vec2>() / n as f32;
     for i in 0..n {
@@ -263,60 +263,74 @@ fn dot(m: &mut MeshData, at: Vec3, out: Vec3, r: f32, sides: usize, c: [f32; 3])
     fan(m, &ring, out, c4(c));
 }
 
+/// A lens in a bezel with the light behind it, around `c`, looking `out`.
+pub(super) fn projector(m: &mut MeshData, lights: &mut MeshData, c: Vec3, out: Vec3, r: f32, lit: [f32; 3]) {
+    turned(m, c, out, &[(-0.02, r * 1.42, false), (0.016, r * 1.36, true), (0.018, r * 1.16, true), (0.002, r, false)], 18, part([0.30, 0.31, 0.33], kind::CHROME, 0.8));
+    turned(m, c, out, &[(0.002, r, false), (0.010, r * 0.86, false), (0.016, r * 0.60, false), (0.019, r * 0.30, false), (0.020, 0.0, false)], 16, part([0.10, 0.11, 0.13], kind::CHROME, 0.9));
+    dot(lights, c + out * 0.0212, out, r * 0.62, 12, lit);
+}
+
+/// A reflector: a faceted bright bowl with a bulb in it.
+pub(super) fn bowl(m: &mut MeshData, lights: &mut MeshData, c: Vec3, out: Vec3, r: f32, lit: [f32; 3]) {
+    let prof: Vec<(f32, f32, bool)> = [(0.006, 1.10), (0.0, 1.0), (-0.018, 0.86), (-0.032, 0.62), (-0.040, 0.32), (-0.042, 0.10)].iter().map(|&(a, b)| (a, b * r, true)).collect();
+    turned(m, c, out, &prof, 12, part([0.80, 0.81, 0.84], kind::CHROME, 0.9));
+    turned(m, c - out * 0.042, out, &[(0.0, 0.009, false), (0.026, 0.008, true), (0.030, 0.0, false)], 8, part([0.5, 0.5, 0.52], kind::ALLOY, 0.8));
+    dot(lights, c - out * 0.010, out, r * 0.34, 10, lit);
+}
+
 /// A thin line of light along `path` of the drawing, `deep` under the skin.
-fn tube(k: &mut Kit, path: &[Vec2], r: f32, deep: f32, c: [f32; 3]) {
+pub(super) fn tube(s: &Sheet, lights: &mut MeshData, path: &[Vec2], r: f32, deep: f32, c: [f32; 3]) {
     let pts: Vec<(Vec3, f32)> = path
         .iter()
         .map(|&q| {
-            let (p, n) = k.wrap.at(q);
+            let (p, n) = s.at(q);
             (p - n * deep, r)
         })
         .collect();
-    hose(&mut k.lights, &pts, 5, true, c4(c));
+    hose(lights, &pts, 5, true, c4(c));
 }
 
-/// A plate on the skin's middle line at height `y`: its frame, its bracket,
-/// and a face the paint shader writes the car's number on.
-fn plate(k: &mut Kit, a: f32, y: f32, back: bool) {
-    let (p, n) = k.wrap.at(Vec2::new(a, y));
+/// A plate on a sheet at `q`, its side edge `edge` farther: its frame, its
+/// bracket, and a face the paint shader writes the car's number on.
+pub(super) fn plate(s: &Sheet, m: &mut MeshData, q: Vec2, edge: Vec2, back: bool, look: u64) {
+    let (p, n) = s.at(q);
     // Upright, square to the car.
     let out = Vec3::new(n.x.signum(), if back { 0.10 } else { 0.06 }, 0.0).normalize();
     let up = (Vec3::Y - out * out.y).normalize();
     let right = up.cross(out);
     let (w, h) = (0.44f32, 0.112f32);
     // Clear of the skin over its whole width.
-    let edge = k.wrap.at(Vec2::new(if back { a - w * 0.5 } else { a + w * 0.5 }, y)).0;
+    let edge = s.at(q + edge).0;
     let lift = ((edge - p).dot(out)).max(0.0) + if back { 0.006 } else { 0.012 };
     let c = p + out * lift;
     let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(out, up, right));
-    puff(&mut k.whole, c - out * 0.004, rot, Vec3::new(0.007, h * 0.5 + 0.008, w * 0.5 + 0.008), 0.004, 1, plastic(0.9));
+    puff(m, c - out * 0.004, rot, Vec3::new(0.007, h * 0.5 + 0.008, w * 0.5 + 0.008), 0.004, 1, plastic(0.9));
     let face = c + out * 0.0045;
-    let style = (k.look % 3) as f32;
+    let style = (look % 3) as f32;
     let corner = |u: f32, v: f32| (face + right * ((u - 0.5) * w) + up * ((v - 0.5) * h), out);
     // Its own drawing coordinates, for the shader.
-    let base = k.whole.positions.len() as u32;
+    let base = m.positions.len() as u32;
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
         let (p, n) = corner(u, v);
-        push(&mut k.whole, p, n, part([u, v, style], kind::PLATE, 1.0));
+        push(m, p, n, part([u, v, style], kind::PLATE, 1.0));
     }
     let i = [(corner(0.0, 0.0).0, corner(1.0, 0.0).0, corner(1.0, 1.0).0)];
     let flip = (i[0].1 - i[0].0).cross(i[0].2 - i[0].0).dot(out) < 0.0;
-    k.whole.indices.extend(if flip { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] }.map(|j| base + j));
+    m.indices.extend(if flip { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] }.map(|j| base + j));
 }
 
-/// A small invented badge on the middle line: one of five shapes in a ring.
-fn badge(k: &mut Kit, a: f32, y: f32, r: f32) {
-    let (p, n) = k.wrap.at(Vec2::new(a, y));
+/// A small invented badge: one of five shapes in a ring.
+pub(super) fn badge(s: &Sheet, m: &mut MeshData, q: Vec2, r: f32, look: u64) {
+    let (p, n) = s.at(q);
     let up = (Vec3::Y - n * n.y).normalize();
     let right = up.cross(n);
     let c = chrome();
-    let sides = [3usize, 4, 5, 6, 8][(k.look / 7 % 5) as usize];
+    let sides = [3usize, 4, 5, 6, 8][(look / 7 % 5) as usize];
     let at = |t: f32, r: f32, h: f32| p + n * h + right * (t.cos() * r * 1.35) + up * (t.sin() * r);
-    let m = &mut k.whole;
     // A ring of round wire, and a faceted shape in it.
     let wire: Vec<(Vec3, f32)> = (0..=18).map(|i| i as f32 / 18.0 * TAU).map(|t| (at(t, r, 0.003), 0.0028)).collect();
     hose(m, &wire, 5, false, c);
-    let turn = (k.look / 35 % 2) as f32 * std::f32::consts::PI / sides as f32 + FRAC_PI_2;
+    let turn = (look / 35 % 2) as f32 * std::f32::consts::PI / sides as f32 + FRAC_PI_2;
     let top = p + n * 0.007;
     for i in 0..sides {
         let (t0, t1) = (turn + i as f32 / sides as f32 * TAU, turn + (i + 1) as f32 / sides as f32 * TAU);
@@ -461,21 +475,21 @@ impl Front {
             k.wrap.panel(&mut k.body, &out, paint, 0.0, k.hem, false);
         }
         for o in self.openings.iter().chain(&self.pockets) {
-            o.draw(k);
+            o.draw(&k.wrap, &mut k.body, k.close, k.seg);
         }
         // The lip under it, black plastic standing out a little.
         let (a1, h) = (g.along(fx - 0.30), if self.cheap || k.f.d.tall { 0.24 } else { 0.05 } * (self.y1 - self.y0));
         let h = if self.openings.iter().any(|o| o.ring.iter().any(|q| q.q.y < self.y0 + h + 0.01)) { 0.028 } else { h };
         let lip = [pt(0.0, self.y0 + 0.003), pt(0.75, self.y0 + 0.015), pt(a1, foot + 0.004), pt(a1 - 0.05, foot + h * 0.8), pt(0.7, self.y0 + 0.012 + h), Pt { hem: false, ..pt(0.0, self.y0 + h) }];
         k.wrap.panel(&mut k.body, &dense(&lip, k.seg), plastic(0.9), 0.004, k.close.then_some(Hem::lip(0.003, 0.004, None)), false);
-        plate(k, 0.0, self.plate, false);
+        plate(&k.wrap, &mut k.whole, Vec2::new(0.0, self.plate), Vec2::new(0.22, 0.0), false, k.look);
         if k.close {
             let y = match self.no {
                 0 | 3 => lerp(self.y0, self.y1, 0.965),
                 1 => lerp(self.y0, self.y1, 0.86),
                 _ => lerp(self.y0, self.y1, 0.84),
             };
-            badge(k, 0.0, y, if self.no == 1 { 0.026 } else { 0.030 });
+            badge(&k.wrap, &mut k.whole, Vec2::new(0.0, y), if self.no == 1 { 0.026 } else { 0.030 }, k.look);
         }
         self.lamps(k);
     }
@@ -502,7 +516,7 @@ impl Front {
                 // One big faceted bowl with a bulb, and an amber corner.
                 let r = l.tall(0.36) * 0.44;
                 self.bowl(k, l.at(0.36, 0.5), r, white);
-                self.amber(k, 0.80);
+                self.amber(k, 0.84);
             }
             (0, _) => {
                 self.projector(k, l.at(0.36, 0.54), 0.034, white);
@@ -515,7 +529,7 @@ impl Front {
                 self.projector(k, l.at(0.30, 0.42), 0.036, white);
                 self.bowl(k, l.at(0.62, 0.44), 0.040, white);
                 let path = (0..=8).map(|i| l.at(0.05 + 0.90 * i as f32 / 8.0, 0.88)).collect::<Vec<_>>();
-                tube(k, &path, 0.0055, 0.016, drl);
+                tube(&k.wrap, &mut k.lights, &path, 0.0055, 0.016, drl);
                 self.amber(k, 0.88);
             }
             (2, _) => {
@@ -525,7 +539,7 @@ impl Front {
                     self.cell(k, q, 0.015, white);
                 }
                 let path = (0..=8).map(|i| l.at(0.03 + 0.94 * i as f32 / 8.0, 0.88)).collect::<Vec<_>>();
-                tube(k, &path, 0.004, 0.012, drl);
+                tube(&k.wrap, &mut k.lights, &path, 0.004, 0.012, drl);
             }
             _ => {
                 // Two round eyes in rings of light, one over the other's side.
@@ -563,24 +577,14 @@ impl Front {
         (p - n * deep, out.normalize())
     }
 
-    /// A lens in a bezel with the light behind it.
     fn projector(&self, k: &mut Kit, q: Vec2, r: f32, lit: [f32; 3]) {
         let (c, out) = self.seat(k, q, 0.050);
-        let m = &mut k.body;
-        turned(m, c, out, &[(-0.02, r * 1.42, false), (0.016, r * 1.36, true), (0.018, r * 1.16, true), (0.002, r, false)], 18, part([0.30, 0.31, 0.33], kind::CHROME, 0.8));
-        turned(m, c, out, &[(0.002, r, false), (0.010, r * 0.86, false), (0.016, r * 0.60, false), (0.019, r * 0.30, false), (0.020, 0.0, false)], 16, part([0.10, 0.11, 0.13], kind::CHROME, 0.9));
-        dot(&mut k.lights, c + out * 0.0212, out, r * 0.62, 12, lit);
+        projector(&mut k.body, &mut k.lights, c, out, r, lit);
     }
 
-    /// A reflector: a faceted bright bowl with a bulb in it.
     fn bowl(&self, k: &mut Kit, q: Vec2, r: f32, lit: [f32; 3]) {
         let (c, out) = self.seat(k, q, 0.028);
-        let c0 = part([0.80, 0.81, 0.84], kind::CHROME, 0.9);
-        let m = &mut k.body;
-        let prof: Vec<(f32, f32, bool)> = [(0.006, 1.10), (0.0, 1.0), (-0.018, 0.86), (-0.032, 0.62), (-0.040, 0.32), (-0.042, 0.10)].iter().map(|&(a, b)| (a, b * r, true)).collect();
-        turned(m, c, out, &prof, 12, c0);
-        turned(m, c - out * 0.042, out, &[(0.0, 0.009, false), (0.026, 0.008, true), (0.030, 0.0, false)], 8, part([0.5, 0.5, 0.52], kind::ALLOY, 0.8));
-        dot(&mut k.lights, c - out * 0.010, out, r * 0.34, 10, lit);
+        bowl(&mut k.body, &mut k.lights, c, out, r, lit);
     }
 
     /// A small square cell.
@@ -601,8 +605,12 @@ impl Front {
     /// The indicator in the outer end.
     fn amber(&self, k: &mut Kit, s: f32) {
         let l = &self.lamp;
-        let ring: Vec<Pt> = [(s - 0.08, 0.14), (0.985, 0.18), (0.985, 0.74), (s - 0.06, 0.74)].iter().map(|&(s, t)| l.at(s, t)).map(|q| open(q.x, q.y)).collect();
-        k.wrap.panel(&mut k.body, &dense(&ring, k.seg), part([0.62, 0.20, 0.015], kind::GLOSS_BLACK, 0.8), -0.018, None, false);
+        // Narrow ribs of amber plastic, stepped back one behind the other.
+        for i in 0..4 {
+            let (s0, s1) = (lerp(s, 0.97, i as f32 / 4.0), lerp(s, 0.97, (i as f32 + 0.78) / 4.0));
+            let ring: Vec<Pt> = [(s0, 0.24), (s1, 0.26), (s1, 0.68), (s0, 0.70)].iter().map(|&(s, t)| l.at(s, t)).map(|q| open(q.x, q.y)).collect();
+            k.wrap.panel(&mut k.body, &dense(&ring, k.seg), part([0.36, 0.105, 0.010], kind::GLOSS_BLACK, 0.75), -0.026 + 0.004 * (i % 2) as f32, None, false);
+        }
     }
 
     /// A line of light along the outline drawn in, from near `a` to near `b`.
@@ -615,7 +623,7 @@ impl Front {
         // The way along the lower edge.
         let low = |v: &[Vec2]| v.iter().map(|q| q.y - k.brow(q.x).y).sum::<f32>() / v.len() as f32;
         let path = if low(&p) < low(&q) { p } else { q };
-        tube(k, &path, 0.005, 0.016, lit);
+        tube(&k.wrap, &mut k.lights, &path, 0.005, 0.016, lit);
     }
 }
 
@@ -714,9 +722,10 @@ impl Tail {
         let h = if self.cheap || k.f.d.tall { 0.16 } else { 0.085 };
         let skirt = [pt(g.along(rx + 0.40), foot + 0.004), pt(g.rear(0.6), self.y0 + 0.004), open(end, self.y0 + 0.004), pt(end, self.y0 + h), pt(g.rear(0.50), self.y0 + h), pt(g.rear(0.62), self.y0 + h * 0.75)];
         k.wrap.panel(&mut k.body, &dense(&skirt, k.seg), plastic(0.9), 0.004, k.close.then_some(Hem::lip(0.003, 0.004, None)), false);
-        plate(k, end, self.plate, true);
+        plate(&k.wrap, &mut k.whole, Vec2::new(end, self.plate), Vec2::new(-0.22, 0.0), true, k.look);
         if k.close {
-            badge(k, end, if self.no == 2 { lerp(self.lid, k.brow(end).y, 0.30) } else { lerp(self.lid, k.brow(end).y, 0.72) }, 0.028);
+            let y = lerp(self.lid, k.brow(end).y, if self.no == 2 { 0.30 } else { 0.72 });
+            badge(&k.wrap, &mut k.whole, Vec2::new(end, y), 0.028, k.look);
             script(k, g.rear(0.40).max(self.al + 0.10), self.lid + 0.045);
             // Exhaust tips under the skirt.
             let tips = if self.dear { 0.52 } else { 0.0 };
@@ -752,7 +761,7 @@ impl Tail {
         walls(&k.wrap, &mut k.body, &ring, 0.010, deep, part([0.07, 0.008, 0.008], kind::GLOSS_BLACK, 0.7));
         let line = |k: &mut Kit, s0: f32, s1: f32, t0: f32, t1: f32, r: f32| {
             let path: Vec<Vec2> = (0..=8).map(|i| i as f32 / 8.0).map(|u| l.at(lerp(s0, s1, u), lerp(t0, t1, u))).collect();
-            tube(k, &path, r, 0.018, TAIL);
+            tube(&k.wrap, &mut k.lights, &path, r, 0.018, TAIL);
         };
         // Ribs that catch the light behind the cover.
         let rib = part([0.42, 0.30, 0.30], kind::CHROME, 0.7);
@@ -771,7 +780,7 @@ impl Tail {
                 let a: Vec<Vec2> = (0..=(to + n - from) % n).map(|j| inn[(from + j) % n]).collect();
                 let b: Vec<Vec2> = (0..=(from + n - to) % n).map(|j| inn[(to + j) % n]).collect();
                 let path = if a.len() > b.len() { a } else { b };
-                tube(k, &path, 0.0075, 0.018, TAIL);
+                tube(&k.wrap, &mut k.lights, &path, 0.0075, 0.018, TAIL);
                 line(k, 0.30, 0.86, 0.5, 0.5, 0.006);
             }
             1 => {
