@@ -127,7 +127,7 @@ pub(super) struct FigureCache {
 /// 10.5 ms on one thread, 8.8 on four OS threads, 7.2 on the pool.
 /// [r44-tick] In runs of at least `min_run`, a few for each thread: the ones
 /// near the camera cost more than the ones behind it.
-fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
+pub(super) fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
     let pool = bevy::tasks::ComputeTaskPool::try_get();
     let threads = pool.map_or(1, |p| p.thread_num().clamp(1, 6));
     let (Some(pool), true) = (pool, threads > 1 && items.len() >= min_run * 2) else {
@@ -598,7 +598,7 @@ pub(super) fn sync_citizens(
                 0
             };
             let extras = nd_procgen::people_near::near_extras(&key, c.seed, c.age, rain);
-            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras }, stature, glow });
+            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow });
         }
     }
     drop(sp);

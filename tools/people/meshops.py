@@ -309,7 +309,7 @@ def zip_shut(loop, p):
     return np.array(out, int).reshape(-1, 3)
 
 
-def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None, attr_k=0.0, loose=False, quiet=True):
+def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None, attr_k=0.0, loose=None, quiet=True):
     """Halve edges until each of `goals` triangle counts is met.
 
     `shapes` is (K, N, 3): the same mesh in K shapes and poses; the error of a
@@ -318,7 +318,8 @@ def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None
     face corner (its texture vertex); where a vertex has two, the seam between
     them stays a seam. `weight`: how much a vertex's error counts. `attr`
     (N, d): values that should not be smeared (bone weights, masks). `loose`:
-    for the few faces of far away, faces may turn further.
+    for the few faces of far away, how far they may turn (a cosine) and no
+    care for needles.
     Returns for each goal (triangles, corner ids)."""
     K, N, _ = shapes.shape
     H = np.concatenate([shapes, np.ones((K, N, 1))], 2).transpose(1, 0, 2)  # N K 4
@@ -412,12 +413,12 @@ def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None
             n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
             ln = np.linalg.norm(n, axis=2)
             dot = (n * first[rest]).sum(2)
-            if (dot < (-0.2 if loose else 0.15) * ln).any() or (ln < 1e-9).any():
+            if (dot < (0.15 if loose is None else loose) * ln).any() or (ln < 1e-9).any():
                 continue
             # No needles: the longest side against the height on it.
             s = np.stack([p[:, 1] - p[:, 0], p[:, 2] - p[:, 1], p[:, 0] - p[:, 2]])
             long2 = (s ** 2).sum(-1).max(0)
-            if not loose and (ln.mean(1) < 0.035 * long2.mean(1)).any():
+            if loose is None and (ln.mean(1) < 0.035 * long2.mean(1)).any():
                 continue
             return float(e[j]), u
         return None

@@ -1,0 +1,442 @@
+//! [r45-people] The near figures on the GPU: one material for everyone, and
+//! the bones of every figure in one buffer.
+//!
+//! A look's mesh stands as its parts were drawn, each vertex with up to four
+//! bones and what it is made of in the second UV set
+//! (`nd_procgen::person::body::rig_aux`). Every frame `near_people` works out
+//! each figure's bones (`nd_procgen::person::pose`, the one place for poses)
+//! and the vertex shaders below blend them; which figure a mesh belongs to is
+//! in its `MeshTag`. So everyone who looks alike shares a mesh, and all of
+//! them a material.
+//!
+//! **The buffer** ([`BoneFrame`]): a header, then two halves, this frame's
+//! bones and last frame's, taking turns. The prepass poses each vertex by both:
+//! the limbs' own motion is in the motion vectors, which anti-aliasing over
+//! time needs to keep a swinging arm sharp. The bones travel with the frame
+//! they belong to (extracted, then written in the render world).
+//!
+//! **The surface.** The fragment shader reads what a vertex is made of (cloth,
+//! skin, an eye, hair, leather, something lit, metal) and how much sky it
+//! sees (the color's alpha, baked in `assets/people`).
+
+use super::*;
+use bevy::asset::uuid_handle;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::render::render_resource::{AsBindGroup, Buffer, BufferDescriptor, BufferUsages};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
+use bevy::shader::{Shader, ShaderRef};
+use nd_procgen::person::{Bones, SLOTS};
+
+/// Figures the buffer has room for.
+pub(super) const FIGURES: usize = 384;
+/// Bytes of one figure's bones: a dual quaternion each.
+pub(super) const FIGURE_BYTES: usize = SLOTS * 32;
+const HEAD_BYTES: usize = 16;
+const HALF_BYTES: usize = FIGURES * FIGURE_BYTES;
+
+const RIG_SHADER: Handle<Shader> = uuid_handle!("6b1f2d0e-93c4-4a57-8e21-5d0c7a9e4f36");
+const RIG_PREPASS_SHADER: Handle<Shader> = uuid_handle!("0c4e8a71-2f5b-4d93-a6e8-91b7d3c5f024");
+const RIG_SURFACE_SHADER: Handle<Shader> = uuid_handle!("e2a94c15-7d38-4b60-9f1c-3a86d5b7c042");
+
+pub(super) type RigMaterial = ExtendedMaterial<StandardMaterial, PeopleRig>;
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub(super) struct PeopleRig {
+    /// x: night (0..1), for what gives light of its own.
+    #[uniform(100)]
+    pub params: Vec4,
+    #[storage(101, read_only, buffer)]
+    pub bones: Buffer,
+}
+
+impl MaterialExtension for PeopleRig {
+    fn vertex_shader() -> ShaderRef {
+        RIG_SHADER.into()
+    }
+    // [r17-people] The prepass poses the limbs too: without it the figures
+    // had no depth or motion vectors, and TAA blended the wall behind them
+    // through (stippled, half see-through people close to the camera). The
+    // shadow passes use it as well.
+    fn prepass_vertex_shader() -> ShaderRef {
+        RIG_PREPASS_SHADER.into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        RIG_SURFACE_SHADER.into()
+    }
+}
+
+/// What everyone's material starts from: the vertex colors are the looks;
+/// both sides of a cloth are drawn (one sees into collars and cuffs).
+pub(super) fn base() -> StandardMaterial {
+    StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.35, double_sided: true, cull_mode: None, ..default() }
+}
+
+/// Posing a vertex: `uv_b` as `rig_aux` packs it, `at` where the figure's
+/// bones start. (`pose_vertex` in `nd_procgen` is the same in Rust.)
+const POSE_FN: &str = r#"
+struct PeopleBones {
+    // x: which half is this frame's.
+    head: vec4<u32>,
+    at: array<vec4<f32>>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage, read> people_bones: PeopleBones;
+
+struct Posed {
+    pos: vec3<f32>,
+    nrm: vec3<f32>,
+}
+
+fn rig_turn(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+fn posed(p: vec3<f32>, n: vec3<f32>, uv_b: vec2<f32>, at: u32) -> Posed {
+    let b = u32(uv_b.x);
+    let w = u32(uv_b.y);
+    var weight = vec4<f32>(f32(w & 255u), f32((w >> 8u) & 255u), f32((w >> 16u) & 255u), 0.0) / 255.0;
+    weight.w = max(1.0 - weight.x - weight.y - weight.z, 0.0);
+    let i0 = at + (b & 31u) * 2u;
+    let first = people_bones.at[i0];
+    var r = first * weight.x;
+    var d = people_bones.at[i0 + 1u] * weight.x;
+    for (var k = 1u; k < 4u; k = k + 1u) {
+        let wk = weight[k];
+        if (wk > 0.002) {
+            let i = at + ((b >> (5u * k)) & 31u) * 2u;
+            let q = people_bones.at[i];
+            let s = select(wk, -wk, dot(q, first) < 0.0);
+            r = r + q * s;
+            d = d + people_bones.at[i + 1u] * s;
+        }
+    }
+    let l = 1.0 / max(length(r), 0.000001);
+    r = r * l;
+    d = d * l;
+    let move_ = 2.0 * (r.w * d.xyz - d.w * r.xyz + cross(r.xyz, d.xyz));
+    return Posed(rig_turn(r, p) + move_, rig_turn(r, n));
+}
+
+// Where a figure's bones start in this frame's half, or (`last`) the other.
+fn bones_of(slot: u32, last: bool) -> u32 {
+    let half = select(people_bones.head.x, 1u - people_bones.head.x, last);
+    return (half * FIGURESu + slot) * SLOTSu * 2u;
+}
+"#;
+
+const MAIN_HEAD: &str = r#"
+#import bevy_pbr::{
+    mesh_functions,
+    forward_io::{Vertex, VertexOutput},
+    view_transformations::position_world_to_clip,
+}
+"#;
+
+const PREPASS_HEAD: &str = r#"
+#import bevy_pbr::{
+    mesh_functions,
+    prepass_io::{Vertex, VertexOutput},
+    view_transformations::position_world_to_clip,
+}
+"#;
+
+const MAIN_VS: &str = r#"
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let at = bones_of(mesh_functions::get_tag(vertex.instance_index), false);
+    let q = posed(vertex.position, vertex.normal, vertex.uv_b, at);
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(q.nrm, vertex.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(q.pos, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    // On to the surface: what this is made of.
+    out.uv_b = vec2<f32>(f32(u32(vertex.uv_b.x) >> 20u), 0.0);
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
+#endif
+    return out;
+}
+"#;
+
+const PREPASS_VS: &str = r#"
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    var nrm = vec3<f32>(0.0, 1.0, 0.0);
+#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+#ifdef VERTEX_NORMALS
+    nrm = vertex.normal;
+#endif
+#endif
+    let slot = mesh_functions::get_tag(vertex.instance_index);
+    let q = posed(vertex.position, nrm, vertex.uv_b, bones_of(slot, false));
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(q.pos, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+#ifdef VERTEX_NORMALS
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(q.nrm, vertex.instance_index);
+#endif
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    // Where this vertex was last frame, by last frame's bones.
+    let was = posed(vertex.position, nrm, vertex.uv_b, bones_of(slot, true));
+    let world_before = mesh_functions::get_previous_world_from_local(vertex.instance_index);
+    out.previous_world_position = mesh_functions::mesh_position_local_to_world(world_before, vec4<f32>(was.pos, 1.0));
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
+#endif
+    return out;
+}
+"#;
+
+const SURFACE_HEAD: &str = r#"
+#import bevy_pbr::{
+    pbr_fragment::pbr_input_from_standard_material,
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+}
+#ifdef VISIBILITY_RANGE_DITHER
+#import bevy_pbr::pbr_functions::visibility_range_dither
+#endif
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> people: vec4<f32>;
+"#;
+
+/// The surface of what a vertex is made of (`person::Stuff`). Kept apart from
+/// the entry point so a test can validate it with naga.
+const SURFACE_FN: &str = r#"
+struct PersonSurface {
+    base: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    refl: f32,
+    glow: f32,
+}
+
+// `ndv`: how squarely we look at it.
+fn person_surface(kind: u32, color: vec3<f32>, uv: vec2<f32>, ndv: f32) -> PersonSurface {
+    var s = PersonSurface(color, 0.92, 0.0, 0.30, 0.0);
+    let edge = pow(1.0 - ndv, 3.0);
+    switch kind {
+        case 0u: {
+            // Cloth: the light caught in its fuzz at the edges.
+            s.base = color + (color * 0.6 + vec3(0.012)) * edge * 0.55;
+        }
+        case 1u: { s.rough = 0.56; s.refl = 0.38; }
+        case 2u: {
+            // An eye from its rings: pupil, iris, its dark rim, the white.
+            let v = uv.y;
+            let ray = 0.86 + 0.14 * sin(uv.x * 157.0) * sin(uv.x * 88.0 + 1.3);
+            var c = mix(vec3(0.004), color * ray, smoothstep(0.16, 0.20, v));
+            c = mix(c, color * 0.30, smoothstep(0.38, 0.46, v));
+            s.base = mix(c, vec3(0.43, 0.40, 0.375), smoothstep(0.455, 0.53, v));
+            s.rough = 0.09;
+            s.refl = 0.55;
+        }
+        case 3u: { s.rough = 0.62; s.refl = 0.35; }
+        case 4u: { s.rough = 0.58; s.refl = 0.42; }
+        case 5u: { s.rough = 0.25; s.glow = 1.0; }
+        default: { s.rough = 0.34; s.metal = 1.0; }
+    }
+    return s;
+}
+"#;
+
+const SURFACE_MAIN: &str = r#"
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+#ifdef VISIBILITY_RANGE_DITHER
+    visibility_range_dither(in.position, in.visibility_range_dither);
+#endif
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let ndv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
+    let s = person_surface(u32(in.uv_b.x + 0.5), in.color.rgb, in.uv, ndv);
+    // The inside of a collar or a sleeve sees little sky.
+    let sky = in.color.a * select(0.35, 1.0, is_front);
+    pbr_input.material.base_color = vec4(s.base * mix(0.62, 1.0, sky), 1.0);
+    pbr_input.material.perceptual_roughness = s.rough;
+    pbr_input.material.metallic = s.metal;
+    pbr_input.material.reflectance = vec3(s.refl);
+    pbr_input.diffuse_occlusion *= sky;
+    pbr_input.specular_occlusion *= sky;
+    pbr_input.material.emissive += vec4(in.color.rgb * s.glow * mix(0.7, 2.6, people.x), 0.0);
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}
+"#;
+
+fn vertex_src(prepass: bool) -> String {
+    let (head, vs) = if prepass { (PREPASS_HEAD, PREPASS_VS) } else { (MAIN_HEAD, MAIN_VS) };
+    format!("{head}{}{vs}", POSE_FN.replace("FIGURES", &FIGURES.to_string()).replace("SLOTS", &SLOTS.to_string()))
+}
+
+fn add_shaders(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(RIG_SHADER.id(), Shader::from_wgsl(vertex_src(false), "nd_app/people_rig.wgsl"));
+    let _ = shaders.insert(RIG_PREPASS_SHADER.id(), Shader::from_wgsl(vertex_src(true), "nd_app/people_rig_prepass.wgsl"));
+    let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(format!("{SURFACE_HEAD}{SURFACE_FN}{SURFACE_MAIN}"), "nd_app/people_surface.wgsl"));
+}
+
+// ── the bones' way to the GPU ────────────────────────────────────────────────
+
+/// Every figure's bones this frame, on their way to the buffer.
+#[derive(Resource, Default)]
+pub(super) struct BoneFrame {
+    /// [`FIGURE_BYTES`] for each slot. What is not written again stays as it
+    /// was a few frames ago: only figures out of view may be left so.
+    pub at: Vec<u8>,
+    /// Slots whose figure was not on screen last frame: they have no last
+    /// frame to move from, so both halves get this one.
+    pub fresh: Vec<u32>,
+    /// Slots in use, counted from the first.
+    pub used: usize,
+    half: u32,
+    buffer: Option<Buffer>,
+}
+
+impl BoneFrame {
+    /// The buffer, made on first use and again after a lost device.
+    pub(super) fn buffer(&mut self, device: &RenderDevice, lost: bool) -> Buffer {
+        if lost || self.buffer.is_none() {
+            self.buffer = Some(device.create_buffer(&BufferDescriptor {
+                label: Some("people bones"),
+                size: (HEAD_BYTES + 2 * HALF_BYTES) as u64,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        self.buffer.clone().unwrap()
+    }
+
+    /// Start a frame: the other half's turn.
+    pub(super) fn begin(&mut self) {
+        self.half ^= 1;
+        self.fresh.clear();
+        self.at.resize(HALF_BYTES, 0);
+        self.used = 0;
+    }
+}
+
+/// A figure's bones as the buffer has them.
+pub(super) fn bone_bytes(bones: &Bones) -> [u8; FIGURE_BYTES] {
+    let mut out = [0u8; FIGURE_BYTES];
+    for (b, o) in bones.iter().zip(out.chunks_exact_mut(32)) {
+        for (v, o) in b.dual().iter().flatten().zip(o.chunks_exact_mut(4)) {
+            o.copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// [`BoneFrame`] in the render world.
+#[derive(Resource, Default)]
+struct BonesThere(BoneFrame);
+
+fn extract_bones(mut main: ResMut<MainWorld>, mut there: ResMut<BonesThere>) {
+    let Some(mut here) = main.get_resource_mut::<BoneFrame>() else { return };
+    let (here, there) = (here.bypass_change_detection(), &mut there.0);
+    std::mem::swap(&mut here.at, &mut there.at);
+    std::mem::swap(&mut here.fresh, &mut there.fresh);
+    (there.used, there.half) = (here.used, here.half);
+    there.buffer.clone_from(&here.buffer);
+}
+
+fn write_bones(bones: Res<BonesThere>, queue: Res<RenderQueue>) {
+    let b = &bones.0;
+    let Some(buffer) = b.buffer.as_ref().filter(|_| b.used > 0) else { return };
+    let half = |h: u32| (HEAD_BYTES + h as usize * HALF_BYTES) as u64;
+    let mut head = [0u8; HEAD_BYTES];
+    head[..4].copy_from_slice(&b.half.to_le_bytes());
+    queue.write_buffer(buffer, 0, &head);
+    queue.write_buffer(buffer, half(b.half), &b.at[..b.used.min(FIGURES) * FIGURE_BYTES]);
+    for &s in &b.fresh {
+        let at = s as usize * FIGURE_BYTES;
+        queue.write_buffer(buffer, half(1 - b.half) + at as u64, &b.at[at..at + FIGURE_BYTES]);
+    }
+}
+
+pub(super) struct PeopleRigPlugin;
+
+impl Plugin for PeopleRigPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(MaterialPlugin::<RigMaterial>::default()).init_resource::<BoneFrame>().add_systems(Startup, add_shaders);
+        if let Some(r) = app.get_sub_app_mut(RenderApp) {
+            r.init_resource::<BonesThere>().add_systems(ExtractSchedule, extract_bones).add_systems(Render, write_bones.in_set(RenderSystems::PrepareResources));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid(src: &str) {
+        let src = src.replace("#{MATERIAL_BIND_GROUP}", "2");
+        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+    }
+
+    /// A slip in the shaders would leave everyone undrawn.
+    #[test]
+    fn the_shaders_parse_and_validate() {
+        let pose = POSE_FN.replace("FIGURES", &FIGURES.to_string()).replace("SLOTS", &SLOTS.to_string());
+        valid(&format!(
+            "{pose}
+@vertex fn main(@builtin(vertex_index) i: u32, @location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) b: vec2<f32>) -> @builtin(position) vec4<f32> {{
+    let q = posed(p, n, b, bones_of(i, i == 1u));
+    return vec4(q.pos + q.nrm, 1.0);
+}}"
+        ));
+        valid(&format!(
+            "{SURFACE_FN}
+@fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
+    let s = person_surface(u32(p.x), p.xyz, p.xy, p.z);
+    return vec4(s.base * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
+}}"
+        ));
+    }
+
+    #[test]
+    fn the_buffer_holds_bones_as_the_shader_reads_them() {
+        let rig = nd_procgen::person::Look::rig_of(&nd_procgen::people::PersonKey::default());
+        let bones = nd_procgen::person::pose::bones(&rig, &nd_procgen::person::Act { pace: 1.0, phase: 0.3, ..default() });
+        let b = bone_bytes(&bones);
+        let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+        for (i, j) in bones.iter().enumerate() {
+            let d = j.dual();
+            assert_eq!([f(i * 8), f(i * 8 + 3), f(i * 8 + 4), f(i * 8 + 7)], [d[0][0], d[0][3], d[1][0], d[1][3]]);
+        }
+        assert!(FIGURES >= near_people::NEAR_CAP, "a slot for everyone near");
+    }
+}

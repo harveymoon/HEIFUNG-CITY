@@ -1,40 +1,40 @@
-//! [looks] Low-poly people: a figure built from a citizen's look (skin,
-//! hair, build, outfit in their two favourite colours), in vertex colours.
+//! [looks] The far figure: a citizen from some forty meters on, and the key
+//! that says how anyone looks, near or far.
 //!
-//! A figure is keyed by a small quantised [`PersonKey`] so the renderer can
+//! A figure is keyed by a small quantized [`PersonKey`] so the renderer can
 //! share one mesh between everyone who looks alike and cache the rest; size
 //! (a child, a tall adult) is not in the key, it is the entity's scale
 //! ([`Appearance::stature`]).
 //!
-//! Night trim: every vertex's UV points at one cell of a small palette
-//! texture ([`emissive_palette`]) that the renderer uses as the emissive
-//! map of the one shared material. Skin and hair point at black, clothes at
-//! a dim version of their colour, the trim (a waistband, a collar, a tie, a
-//! reflective stripe) at the full favourite colour, so at night people read
-//! as softly lit figures with a thin line of their colour, not as glow sticks.
+//! [r45-people] The figure itself is [`crate::person`]'s, at its far level
+//! and posed for good: the same body in the same clothes as close by.
+//!
+//! Every vertex's UV points at one cell of a small palette texture
+//! ([`emissive_palette`]) that the renderer uses as the emissive map of the
+//! one shared material. People point at black (at night clothes are as dark
+//! as the street light leaves them); a firefighter's stripes shine.
 
 use crate::MeshData;
 use glam::Vec3;
 use nd_sim::buildings::Tier;
 use nd_sim::citizens::ADULT_AGE;
 use nd_sim::looks::{linear, skin_srgb, Appearance, Build, HairColor, HairStyle, Outfit, ShownHair, COLORS};
+use crate::person::{self, Act, Doing, Level, Look};
 
 /// Skin tones a figure is quantised to.
 pub const SKIN_STEPS: u8 = 10;
-/// Triangle budget for a standing figure (a rider has a bike as well).
-pub const MAX_TRIS: usize = 150;
+/// Triangle budget for a figure on foot or seated.
+pub const MAX_TRIS: usize = 200;
 /// A rider's bike has round 16-sided wheels and a tube frame.
 pub const MAX_RIDER_TRIS: usize = 440;
 /// Segments round a bike wheel's tyre.
 pub const WHEEL_SIDES: usize = 16;
-/// [K18] A seated figure's limbs are round tubes.
-pub const MAX_SEATED_TRIS: usize = 180;
-/// A tourist carries a backpack and a camera as well.
-pub const MAX_TOURIST_TRIS: usize = 180;
+/// A visitor carries a backpack as well.
+pub const MAX_TOURIST_TRIS: usize = 220;
 
 /// Everything a figure's mesh depends on, quantised. Ordered, so the
 /// figure cache evicts and lends in the same order every run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PersonKey {
     pub style: u8,
     pub outfit: u8,
@@ -58,6 +58,49 @@ pub struct PersonKey {
     /// ([`bike_fit`]), so it is drawn at its real size whatever the
     /// rider's stature; 0 (not riding, and old keys) is 1.
     pub bike: u8,
+    /// [r45-people] Drawn on the source's female shapes, else on its male
+    /// ones: picked for the drawing alone ([`womanly`]). The game knows no
+    /// sex and shows none.
+    pub woman: bool,
+    /// [r45-people] The age the body is drawn at, in the steps of
+    /// [`YEARS`]; 0 is a grown-up of 30, or a child of 8.
+    pub years: u8,
+}
+
+/// [r45-people] The ages a body is drawn at.
+pub const YEARS: [u8; 14] = [3, 5, 7, 9, 11, 14, 17, 23, 31, 41, 51, 61, 71, 82];
+
+impl PersonKey {
+    /// The years its body is drawn at.
+    pub fn drawn_years(&self) -> u8 {
+        match self.years {
+            0 if self.child => 8,
+            0 => 30,
+            y => y,
+        }
+    }
+}
+
+/// [r45-people] Which of the source's two kinds of shape someone is drawn
+/// on. Their height says most of it: `nd_sim::looks` draws grown-ups from
+/// women's and men's heights pooled (means 159.5 and 171.3 cm, 7 cm within
+/// each), so the odds at a height are those two curves against each other.
+/// Hair and clothes say some, chance (their own, always the same) the rest.
+pub fn womanly(look: &Appearance, age: u8) -> bool {
+    let grown = if nd_sim::looks::child_figure(age) { 0.0 } else { (nd_sim::looks::ADULT_MEAN_M - look.adult_height_m()) * 24.0 };
+    let hair = match look.style {
+        HairStyle::Bun => 2.6,
+        HairStyle::Long => 2.0,
+        HairStyle::Short => -0.8,
+        HairStyle::Buzz => -2.2,
+        HairStyle::Bald => -4.0,
+        HairStyle::Mohawk => -0.6,
+        HairStyle::Afro => 0.0,
+    };
+    let dress = if look.outfit == Outfit::Dress { 3.0 } else { -0.3 };
+    let h = crate::hash::hash2(u64::from(look.height.to_bits()) << 32 | u64::from(look.genes.skin.to_bits()), 0x7368_6170 ^ u64::from(look.grey_at));
+    let u = ((h % 65_536) as f32 + 0.5) / 65_536.0;
+    grown + hair + dress + (u / (1.0 - u)).ln() > 0.0
 }
 
 /// [sc-people] Outside diameter of the modelled bike wheel at scale 1,
@@ -151,6 +194,8 @@ pub fn person_key(look: &Appearance, age: u8, class: Tier, ride: bool) -> Person
         tourist: false,
         sit: 0,
         bike: if ride { bike_fit(look.height_m(age), age, look.stature(age)) } else { 0 },
+        woman: womanly(look, age),
+        years: YEARS.iter().copied().min_by_key(|y| y.abs_diff(age)).unwrap_or(0),
     }
 }
 
@@ -290,247 +335,76 @@ impl Builder<'_> {
     }
 }
 
-/// Head and hair on a head whose bottom centre is `at`.
-/// [sc-people] The head box at scale 1, metres: 0.24 chin to crown, 0.17
-/// across, 0.21 front to back. Pheasant and Haslegrave, *Bodyspace* (3rd
-/// ed., 2006), British adults: head height 232 mm (men) / 217 (women),
-/// breadth 155 / 145, length 195 / 180, at a stature of 1.76 m; a little
-/// over, for the hair the box carries. (It was 0.27 x 0.22 x 0.24, half as
-/// wide again as a real head.)
-pub const HEAD_H: f32 = 0.24;
-const HEAD_W: f32 = 0.17;
-const HEAD_D: f32 = 0.21;
-/// [sc-people] The neck between the shoulders' top and the chin.
-pub const NECK_H: f32 = 0.06;
-/// Shoulder (torso top) height of a standing figure at scale 1.
-pub const SHOULDER_Y: f32 = 1.46;
-/// A child's head is this much bigger than a grown-up's at scale 1 (a
-/// six-year-old's head is about a sixth of their height, a grown-up's a
-/// seventh to an eighth).
-pub const CHILD_HEAD: f32 = 1.28;
-
-fn head(b: &mut Builder, k: &PersonKey, at: Vec3, scale: f32, skin: [f32; 3]) {
-    let hw = HEAD_W * scale;
-    let hd = HEAD_D * scale;
-    let hh = HEAD_H * scale;
-    let (hb, ht) = (at.y, at.y + hh);
-    b.part(Vec3::new(at.x - hd / 2.0, hb, -hw / 2.0), Vec3::new(at.x + hd / 2.0, ht, hw / 2.0), skin, 0, false);
-    // The neck down to the shoulders.
-    b.part(Vec3::new(at.x - 0.05 * scale, hb - NECK_H - 0.01, -0.05 * scale), Vec3::new(at.x + 0.05 * scale, hb + 0.01, 0.05 * scale), skin, 0, false);
-    let hair_rgb = hair_rgb(k);
-    let dyed = k.hair >= 8;
-    let cell = if dyed { dim_cell(k.hair - 8) } else { 0 };
-    let back = at.x - hd / 2.0;
-    let front = at.x + hd / 2.0;
-    let w = |extra: f32| hw / 2.0 + extra * scale;
-    let style = HairStyle::ALL[(k.style as usize).min(HairStyle::ALL.len() - 1)];
-    match style {
-        HairStyle::Short => {
-            b.part(Vec3::new(back - 0.015 * scale, hb + hh * 0.45, -w(0.015)), Vec3::new(front - hd * 0.35, ht + 0.035 * scale, w(0.015)), hair_rgb, cell, true);
-        }
-        HairStyle::Long => {
-            b.part(Vec3::new(back - 0.02 * scale, hb - 0.12 * scale, -w(0.02)), Vec3::new(front - hd * 0.4, ht + 0.035 * scale, w(0.02)), hair_rgb, cell, true);
-        }
-        HairStyle::Bun => {
-            b.part(Vec3::new(back - 0.012 * scale, hb + hh * 0.5, -w(0.012)), Vec3::new(front - hd * 0.35, ht + 0.025 * scale, w(0.012)), hair_rgb, cell, true);
-            let c = Vec3::new(back + hd * 0.15, ht + 0.03 * scale, 0.0);
-            let r = 0.06 * scale;
-            b.part(c - Vec3::new(r, 0.0, r), c + Vec3::new(r, 2.0 * r, r), hair_rgb, cell, true);
-        }
-        HairStyle::Buzz => {
-            b.part(Vec3::new(back - 0.008 * scale, hb + hh * 0.6, -w(0.008)), Vec3::new(front - hd * 0.2, ht + 0.012 * scale, w(0.008)), hair_rgb, cell, false);
-        }
-        HairStyle::Bald => {}
-        HairStyle::Mohawk => {
-            let cell = if dyed { bright_cell(k.hair - 8) } else { 0 };
-            b.part(Vec3::new(back - 0.01 * scale, ht - 0.01, -0.028 * scale), Vec3::new(front - 0.02 * scale, ht + 0.12 * scale, 0.028 * scale), hair_rgb, cell, true);
-        }
-        HairStyle::Afro => {
-            b.part(Vec3::new(back - 0.06 * scale, hb + hh * 0.4, -w(0.07)), Vec3::new(front - hd * 0.25, ht + 0.1 * scale, w(0.07)), hair_rgb, cell, true);
-        }
-    }
-}
-
-/// The figure for `k`, standing (or riding) at the origin facing +X, an
-/// average adult about 1.8 m tall: scale it by the citizen's stature.
+/// The far figure for `k`, standing, sitting or riding at the origin facing
+/// +X: its crown as high as `nd_sim::looks` has it, scaled by the citizen's
+/// stature.
 pub fn person_mesh(k: &PersonKey) -> MeshData {
-    let mut m = MeshData::default();
+    let look = Look::of(k, None);
+    let mut m = look.mesh(Level::Far);
+    // The material here knows nothing of the sky each vertex sees: half of
+    // it goes into the color.
+    for c in &mut m.colors {
+        let k = 0.5 + 0.5 * c[3];
+        *c = [c[0] * k, c[1] * k, c[2] * k, 1.0];
+    }
+    // On their feet: a short step, one foot ahead, some the left and some the
+    // right, which reads as standing and as walking.
+    let h = crate::hash::hash2(u64::from(k.skin) << 24 | u64::from(k.hair) << 16 | u64::from(k.fav[0]) << 8 | u64::from(k.fav[1]), 0x6661_725F);
+    let act = Act {
+        doing: match k {
+            k if k.ride => Doing::Ride,
+            k if k.sit == SIT_BENCH => Doing::Bench,
+            k if k.sit == SIT_GROUND => Doing::Ground,
+            _ => Doing::Up,
+        },
+        pace: 0.35,
+        phase: [0.10, 0.60, 0.16, 0.66][(h % 4) as usize],
+        seed: (h >> 8) as u32,
+        bike: bike_scale(k),
+        ..Act::default()
+    };
+    person::pose::bake(&mut m, &person::pose::bones(&look.rig, &act));
     let mut b = Builder { m: &mut m };
-    let skin = linear(skin_srgb((k.skin as f32 + 0.5) / SKIN_STEPS as f32));
-    let fav = k.fav.map(|f| f.min(COLORS.len() as u8 - 1));
-    let main = worn(linear(COLORS[fav[0] as usize].srgb), k.wear);
-    let accent = worn(linear(COLORS[fav[1] as usize].srgb), k.wear);
-    // The trim glows in whichever favourite is a neon (the accent if both).
-    let trim_idx = if COLORS[fav[1] as usize].neon || !COLORS[fav[0] as usize].neon { fav[1] } else { fav[0] };
-    let trim = linear(COLORS[trim_idx as usize].srgb);
-    let trim_cell = bright_cell(trim_idx);
-    let (main_cell, accent_cell) = (dim_cell(fav[0]), dim_cell(fav[1]));
-    let bw = match k.build {
-        0 => 0.86,
-        2 => 1.18,
-        _ => 1.0,
-    };
-    let head_scale = if k.child { CHILD_HEAD } else { 1.0 };
-    let swim = k.outfit == OUTFIT_SWIM;
-    let outfit = if swim { Outfit::Tee } else { Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)] };
-    // [sc-people] The torso 0.32 m across (was 0.44) and the arms beside
-    // it: 0.52 m over the arms for the average build, as the near figure.
-    // Bodyspace: shoulder (bideltoid) breadth 465 mm (men) / 395 (women),
-    // chest breadth 305 / 280, chest depth 250 / 240.
-    let (tw, td) = (0.32 * bw, 0.25 * bw);
-    let bare_arms = matches!(outfit, Outfit::Tee | Outfit::Dress);
-    let (sleeve, sleeve_cell) = if bare_arms { (skin, 0) } else { (main, main_cell) };
-    let (legs, legs_cell) = match outfit {
-        _ if swim => (skin, 0),
-        Outfit::Suit => (main, main_cell),
-        Outfit::Dress => (skin, 0),
-        _ => (accent, accent_cell),
-    };
-
-    if k.sit != 0 && !k.ride {
-        seated(&mut b, k, bw, td, tw, head_scale, skin, (main, main_cell), (legs, legs_cell), (sleeve, sleeve_cell), (trim, trim_cell), outfit);
-    } else if !k.ride {
-        let hip = 0.86;
-        let top = SHOULDER_Y;
-        // Legs.
-        for s in [-1.0f32, 1.0] {
-            let z = s * 0.085 * bw;
-            b.part(Vec3::new(-0.085 * bw, 0.0, z - 0.075 * bw), Vec3::new(0.085 * bw, hip, z + 0.075 * bw), legs, legs_cell, false);
-        }
-        // Torso, by cut.
-        match outfit {
-            Outfit::Coat => b.part(Vec3::new(-td * 0.56, 0.48, -tw * 0.52), Vec3::new(td * 0.56, top + 0.01, tw * 0.52), main, main_cell, true),
-            _ => b.part(Vec3::new(-td / 2.0, hip - 0.02, -tw / 2.0), Vec3::new(td / 2.0, top, tw / 2.0), main, main_cell, false),
-        }
-        if outfit == Outfit::Dress {
-            let ring = |y: f32, hx: f32, hz: f32| vec![Vec3::new(-hx, y, -hz), Vec3::new(hx, y, -hz), Vec3::new(hx, y, hz), Vec3::new(-hx, y, hz)];
-            let v0 = b.m.positions.len();
-            b.m.frustum(&ring(0.44, 0.2 * bw, 0.22 * bw), &ring(0.9, 0.13 * bw, 0.17 * bw), rgba(main));
-            b.paint(v0, main_cell);
-        }
-        // Arms.
-        for s in [-1.0f32, 1.0] {
-            let z = s * (tw / 2.0 + 0.05);
-            b.part(Vec3::new(-0.06, 0.82, z - 0.05), Vec3::new(0.06, top - 0.02, z + 0.05), sleeve, sleeve_cell, true);
-        }
-        // Trim: the line of colour that shows at night.
-        let band = |b: &mut Builder, y0: f32, y1: f32, grow: f32| b.part(Vec3::new(-td / 2.0 - grow, y0, -tw / 2.0 - grow), Vec3::new(td / 2.0 + grow, y1, tw / 2.0 + grow), trim, trim_cell, false);
-        match outfit {
-            Outfit::Tee => band(&mut b, hip - 0.02, hip + 0.03, 0.01),
-            Outfit::Hoodie => {
-                band(&mut b, hip - 0.02, hip + 0.04, 0.012);
-                b.part(Vec3::new(-td / 2.0 - 0.07, top - 0.08, -0.15 * bw), Vec3::new(-td / 2.0 + 0.03, top + 0.1, 0.15 * bw), main, main_cell, true);
-            }
-            Outfit::WorkJacket => band(&mut b, 1.18, 1.24, 0.012),
-            Outfit::Suit => b.part(Vec3::new(td / 2.0, 1.14, -0.035), Vec3::new(td / 2.0 + 0.012, top - 0.02, 0.035), trim, trim_cell, false),
-            Outfit::Dress => band(&mut b, 0.88, 0.94, 0.012),
-            Outfit::Coat => b.part(Vec3::new(-td * 0.56 - 0.012, top - 0.07, -tw * 0.52 - 0.012), Vec3::new(td * 0.56 + 0.012, top + 0.02, tw * 0.52 + 0.012), trim, trim_cell, false),
-        }
-        head(&mut b, k, Vec3::new(0.0, top + NECK_H, 0.0), head_scale, skin);
-        if k.tourist {
-            // A daypack on the back in the accent colour with a reflective
-            // band that catches the night, and a dark camera at the chest.
-            // Daypacks come in loud outdoor colours whatever the wearer's
-            // taste: that is what marks a visitor from above.
-            const PACKS: [[f32; 3]; 5] = [[0.95, 0.35, 0.04], [0.95, 0.75, 0.05], [0.05, 0.6, 0.85], [0.85, 0.08, 0.1], [0.2, 0.75, 0.25]];
-            let pack = PACKS[(k.fav[0] as usize + k.skin as usize) % PACKS.len()];
-            let back = -td / 2.0;
-            b.part(Vec3::new(back - 0.2, 0.9, -0.15 * bw), Vec3::new(back, 1.4, 0.15 * bw), pack, 0, true);
-            b.part(Vec3::new(back - 0.21, 1.12, -0.152 * bw), Vec3::new(back - 0.19, 1.17, 0.152 * bw), trim, trim_cell, false);
-            b.part(Vec3::new(td / 2.0, 1.08, -0.06), Vec3::new(td / 2.0 + 0.08, 1.17, 0.06), [0.03, 0.03, 0.035], 0, false);
-        }
-    } else {
-        // The bike: round wheels (a 16-sided tyre ring with three spokes
-        // across), a diamond frame of round tubes in the rider's accent
-        // colour, a saddle, a stem and drop of bars. [round-wheels]
-        let dark = [0.03, 0.03, 0.035];
-        let steel = [0.35, 0.36, 0.4];
-        // [sc-people] As the near figure's bike: a 1.06 m wheelbase (a city
-        // bike's 1.05-1.15), 0.68 m wheels (ISO 5775 622 mm rim with a
-        // 35 mm tyre: 0.69), the bars 1.12 m up (they were 1.24, over a
-        // 1.10 m wheelbase). All at scale 1, as the rider.
-        // [sc-people] The wheels and the wheelbase at the bike's own scale
-        // ([`bike_scale`]: real whatever the rider's stature); the saddle,
-        // bars and cranks stay where the rider reaches them, as a bike
-        // fitted to its rider.
-        let f = bike_scale(k);
-        for x in [-0.53f32 * f, 0.53 * f] {
-            b.wheel(Vec3::new(x, 0.34 * f, 0.0), 0.34 * f, 0.29 * f, 0.028, dark);
-        }
-        let (rear, front) = (Vec3::new(-0.53 * f, 0.34 * f, 0.0), Vec3::new(0.53 * f, 0.34 * f, 0.0));
-        let bb = Vec3::new(-0.02, 0.3, 0.0);
-        let seat = Vec3::new(-0.15, 0.86, 0.0);
-        let head_top = Vec3::new(0.36, 0.98, 0.0);
-        let head_low = Vec3::new(0.41, 0.8, 0.0);
-        for (a, c) in [(bb, seat), (seat, head_top), (bb, head_low), (head_top, head_low), (bb, rear), (seat - Vec3::new(0.0, 0.05, 0.0), rear)] {
-            b.tube(a, c, 0.022, accent, accent_cell);
-        }
-        // Fork, stem and the bars across.
-        b.tube(head_low, front, 0.018, steel, 0);
-        b.tube(head_top, Vec3::new(0.36, 1.12, 0.0), 0.02, steel, 0);
-        b.tube(Vec3::new(0.36, 1.12, -0.24), Vec3::new(0.36, 1.12, 0.24), 0.018, dark, 0);
-        b.part(Vec3::new(-0.27, 0.86, -0.06), Vec3::new(-0.03, 0.91, 0.06), dark, 0, true);
-        // The rider, seated, leaning on the bars.
-        for s in [-1.0f32, 1.0] {
-            let z = s * 0.085 * bw;
-            b.part(Vec3::new(-0.2, 0.9, z - 0.07 * bw), Vec3::new(0.2, 1.02, z + 0.07 * bw), legs, legs_cell, true);
-            b.part(Vec3::new(0.12, 0.3, z - 0.06 * bw), Vec3::new(0.24, 0.92, z + 0.06 * bw), legs, legs_cell, true);
-        }
-        // [sc-people] Seat to crown 0.92 m as the near rider's (Bodyspace
-        // sitting height 0.91 m men / 0.85 women; the torso was 8 cm
-        // longer), the arms down to the grips.
-        let top = 1.50;
-        b.part(Vec3::new(-0.24 - td / 2.0 + 0.1, 0.98, -tw / 2.0), Vec3::new(-0.14 + td / 2.0, top, tw / 2.0), main, main_cell, false);
-        for s in [-1.0f32, 1.0] {
-            let z = s * (tw / 2.0 + 0.05);
-            b.tube(Vec3::new(-0.12, top - 0.06, z), Vec3::new(0.33, 1.15, z * 0.9 + s * 0.02), 0.048, sleeve, sleeve_cell);
-        }
-        b.part(Vec3::new(-0.24 - td / 2.0 + 0.09, 1.0, -tw / 2.0 - 0.01), Vec3::new(-0.14 + td / 2.0 + 0.01, 1.06, tw / 2.0 + 0.01), trim, trim_cell, false);
-        head(&mut b, k, Vec3::new(-0.12, top + NECK_H, 0.0), head_scale, skin);
+    b.paint(0, 0);
+    if k.tourist {
+        // A visitor's pack in a loud outdoor color: what marks them from
+        // above.
+        const PACKS: [[f32; 3]; 5] = [[0.50, 0.14, 0.03], [0.50, 0.33, 0.04], [0.03, 0.20, 0.32], [0.36, 0.04, 0.05], [0.09, 0.27, 0.12]];
+        let pack = PACKS[(k.fav[0] as usize + k.skin as usize) % PACKS.len()];
+        b.part(Vec3::new(-0.31, 0.94, -0.165), Vec3::new(-0.12, 1.42, 0.165), pack, 0, true);
+    }
+    if k.ride {
+        far_bike(&mut b, k, look.accent);
     }
     m
 }
 
-/// [K18] A seated figure facing +X: on a bench (the seat [`BENCH_SEAT`]
-/// up, thighs level, shins down to the ground) or on the ground (sat on
-/// the kerb or the pavement, knees drawn up, forearms on them). Limbs are
-/// round tubes along their bones; the torso and head as standing.
-#[allow(clippy::too_many_arguments)]
-fn seated(b: &mut Builder, k: &PersonKey, bw: f32, td: f32, tw: f32, head_scale: f32, skin: [f32; 3], main: ([f32; 3], usize), legs: ([f32; 3], usize), sleeve: ([f32; 3], usize), trim: ([f32; 3], usize), outfit: Outfit) {
-    let bench = k.sit == SIT_BENCH;
-    let leg_r = 0.075 * bw;
-    // Hip, knee and foot in the figure's own (x, y); the torso's foot.
-    let (hip, knee, foot, seat) = if bench {
-        (Vec3::new(-0.05, BENCH_SEAT + 0.07, 0.0), Vec3::new(0.38, BENCH_SEAT + 0.07, 0.0), Vec3::new(0.42, 0.04, 0.0), BENCH_SEAT)
-    } else {
-        (Vec3::new(-0.04, 0.09, 0.0), Vec3::new(0.3, 0.44, 0.0), Vec3::new(0.46, 0.05, 0.0), 0.0)
-    };
-    for s in [-1.0f32, 1.0] {
-        let z = Vec3::Z * (s * 0.09 * bw);
-        b.tube(hip + z, knee + z, leg_r, legs.0, legs.1);
-        b.tube(knee + z, foot + z, leg_r * 0.9, legs.0, legs.1);
-        // The shoe.
-        b.part(foot + z + Vec3::new(-0.06, -0.04, -0.05), foot + z + Vec3::new(0.12, 0.06, 0.05), [0.05, 0.05, 0.06], 0, true);
+/// The bike under a far rider: round wheels (a 16-sided tyre ring with three
+/// spokes across), a diamond frame of round tubes, a saddle, a stem and bars
+/// ([round-wheels], [sc-people]: a 1.06 m wheelbase and 0.68 m wheels at
+/// scale 1, both at the bike's own scale, [`bike_scale`]; the saddle, bars
+/// and cranks where the rider reaches them, as [`person::pose`] has them).
+fn far_bike(b: &mut Builder, k: &PersonKey, paint: [f32; 3]) {
+    let dark = [0.03, 0.03, 0.035];
+    let steel = [0.35, 0.36, 0.4];
+    let f = bike_scale(k);
+    for x in [-0.53f32 * f, 0.53 * f] {
+        b.wheel(Vec3::new(x, 0.34 * f, 0.0), 0.34 * f, 0.29 * f, 0.028, dark);
     }
-    // Torso: upright on a bench, a little forward on the ground.
-    let lean = if bench { 0.0 } else { 0.08 };
-    let (y0, y1) = (seat + 0.04, seat + 0.64);
-    b.part(Vec3::new(-td / 2.0 - 0.04, y0, -tw / 2.0), Vec3::new(td / 2.0 - 0.04 + lean, y1, tw / 2.0), main.0, main.1, true);
-    // The trim band at the waist.
-    b.part(Vec3::new(-td / 2.0 - 0.05, y0 + 0.02, -tw / 2.0 - 0.01), Vec3::new(td / 2.0 - 0.03 + lean, y0 + 0.07, tw / 2.0 + 0.01), trim.0, trim.1, false);
-    // Arms: down to the lap on a bench, forearms on the knees on the ground.
-    let shoulder = |s: f32| Vec3::new(-0.02 + lean, y1 - 0.05, s * (tw / 2.0 + 0.05));
-    for s in [-1.0f32, 1.0] {
-        let hand = if bench { Vec3::new(0.22, seat + 0.2, s * (tw / 2.0 + 0.02)) } else { knee + Vec3::new(-0.02, 0.04, s * 0.13) };
-        let elbow = if bench { Vec3::new(0.02, seat + 0.3, s * (tw / 2.0 + 0.06)) } else { (shoulder(s) + hand) * 0.5 + Vec3::new(0.0, -0.06, 0.0) };
-        b.tube(shoulder(s), elbow, 0.05, sleeve.0, sleeve.1);
-        b.tube(elbow, hand, 0.045, sleeve.0, sleeve.1);
+    let (rear, front) = (Vec3::new(-0.53 * f, 0.34 * f, 0.0), Vec3::new(0.53 * f, 0.34 * f, 0.0));
+    let bb = person::pose::BIKE_BRACKET;
+    let seat = Vec3::new(-0.15, 0.86, 0.0);
+    let head_top = Vec3::new(0.36, 0.98, 0.0);
+    let head_low = Vec3::new(0.41, 0.8, 0.0);
+    for (a, c) in [(bb, seat), (seat, head_top), (bb, head_low), (head_top, head_low), (bb, rear), (seat - Vec3::new(0.0, 0.05, 0.0), rear)] {
+        b.tube(a, c, 0.022, paint, 0);
     }
-    if outfit == Outfit::Coat {
-        // The coat's skirt over the seat.
-        b.part(Vec3::new(-td / 2.0 - 0.06, seat, -tw * 0.55), Vec3::new(td / 2.0 + 0.04, y0 + 0.2, tw * 0.55), main.0, main.1, true);
-    }
-    head(b, k, Vec3::new(-0.02 + lean * 1.5, y1 + NECK_H, 0.0), head_scale, skin);
+    // Fork, stem and the bars across.
+    let g = person::pose::BIKE_GRIP;
+    b.tube(head_low, front, 0.018, steel, 0);
+    b.tube(head_top, Vec3::new(0.37, g.y, 0.0), 0.02, steel, 0);
+    b.tube(Vec3::new(g.x + 0.03, g.y, -g.z - 0.03), Vec3::new(g.x + 0.03, g.y, g.z + 0.03), 0.018, dark, 0);
+    b.part(Vec3::new(-0.28, 0.90, -0.06), Vec3::new(-0.04, 0.95, 0.06), dark, 0, true);
 }
 
 // ── [fire-scene] firefighters ──────────────────────────────────────────────

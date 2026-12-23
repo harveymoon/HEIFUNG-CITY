@@ -76,19 +76,19 @@ def make(kit, only=None):
     hair = lambda name, line, high: lambda: pt.Hair(kit, name, line, high, scalp())
     top_of = lambda p: ct.smoothstep(7.7, 8.3, p[:, 1])
     all_ = {
-        "head": (head, (2800, 500, 36)),
+        "head": (head, (2800, 500, 34)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
         "brows": (lambda: pt.Brows(kit, scalp()), (110, 20, 0)),
-        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1100, 200, 22)),
-        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (900, 160, 18)),
+        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1000, 200, 18)),
+        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (860, 160, 16)),
         "hands": (lambda: pt.Skin(kit, "hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
-        "arms": (lambda: pt.Skin(kit, "arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1300, 340, 24)),
+        "arms": (lambda: pt.Skin(kit, "arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1150, 340, 20)),
         "shins": (lambda: pt.Skin(kit, "shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
-        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.30), (1700, 420, 44)),
-        "sweater": (lambda: wd.top(kit, "sweater", 1.93, -0.08, room=1.25, cuffs=True, seed=3), (1900, 480, 52)),
-        "pants": (lambda: wd.pants(kit, "pants"), (1300, 330, 40)),
-        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (900, 220, 28)),
-        "sneakers": (lambda: pt.Shoes(kit), (1240, 200, 20)),
+        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.30), (1600, 420, 44)),
+        "sweater": (lambda: wd.top(kit, "sweater", 1.93, -0.08, room=1.25, cuffs=True, seed=3), (1800, 480, 48)),
+        "pants": (lambda: wd.pants(kit, "pants"), (1200, 330, 36)),
+        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 26)),
+        "sneakers": (lambda: pt.Shoes(kit), (860, 200, 16)),
     }
     return {n: x for n, x in all_.items() if not only or n in only}
 
@@ -222,7 +222,7 @@ def levels(kit, part, goals, looks):
 
     near = thin(shut(c, False), goals[1], True)
     # From far away there is no texture: seams may close.
-    far = thin(shut(near, True), goals[2], False, loose=part.name != "head") if goals[2] else np.zeros((0, 3), int)
+    far = thin(shut(near, True), goals[2], False, loose=0.02 if part.name == "head" else -0.2) if goals[2] else np.zeros((0, 3), int)
     return who, [closest, near, far]
 
 

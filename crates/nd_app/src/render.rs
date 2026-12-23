@@ -139,6 +139,7 @@ mod street_look;
 mod people;
 /// [r17-people] Near figures: the detailed, walking person close to the camera.
 mod near_people;
+mod people_rig;
 pub use people::MESH_CAP as PEOPLE_MESH_CAP;
 mod stunts;
 /// [events] Rave lights, race markers, road cracks and the road condition layer.
@@ -522,6 +523,8 @@ pub struct RenderStats {
     /// [r17-people] Near figures drawn, their triangles, those lent (drawn
     /// or out of view), near looks cached and built over the run.
     pub people_near: usize,
+    /// [r45-people] Those at the closest level among them.
+    pub people_closest: usize,
     pub people_near_tris: usize,
     pub people_near_lent: usize,
     pub people_near_meshes: usize,
@@ -770,9 +773,8 @@ impl Plugin for RenderPlugin {
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
         // lifted.
-        app.add_plugins(MaterialPlugin::<near_people::RigMaterial>::default())
+        app.add_plugins(people_rig::PeopleRigPlugin)
             .init_resource::<near_people::NearPeople>()
-            .add_systems(Startup, near_people::add_rig_shader)
             .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(lift_movers));
         // [r36-trees] The foliage material on every leaf and bark mesh, the
         // wind, the season and the eye each frame.

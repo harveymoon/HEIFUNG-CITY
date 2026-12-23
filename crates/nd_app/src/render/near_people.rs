@@ -1,6 +1,6 @@
-//! [r17-people] Near figures: within a few dozen metres of the camera a
+//! [r17-people] Near figures: within a few dozen meters of the camera a
 //! citizen (or a visitor) is drawn as the detailed figure of
-//! `nd_procgen::people_near` instead of the low-poly one, and walks.
+//! `nd_procgen::person` instead of the far one, and moves.
 //!
 //! How it fits the far figures:
 //! - The far figure stays as it is (its entity, its pose, its material,
@@ -12,352 +12,73 @@
 //!   where the far one's (given only while a near one is lent) begins, and
 //!   Bevy dithers the two across that band. The band is [`NEAR_BAND`]
 //!   (orbit) or [`STREET_BAND`] (walk, drive, follow: everyone close is
-//!   near), and a figure is lent a few metres before the band and kept a
-//!   few metres past it, so it never flickers between the two.
-//! - Looks: built from the far figure's own `PersonKey` (same skin, hair,
-//!   colours and night trim) plus its extras (carry, umbrella in the rain,
-//!   hood up, an older stoop), cached per look (`NEAR_MESH_CAP`) and shared
-//!   by everyone who looks alike; at most [`BUILDS_PER_FRAME`] are built a
-//!   frame (the rest stay far until their turn).
-//! - The walk is in the vertex shader below: one shared mesh per look, each
-//!   figure's stride phase and swing in its `MeshTag`, worked out here from
-//!   how far the figure moved (so the feet keep pace with the ground, up to
-//!   a brisk cadence at high game speeds).
+//!   near), and a figure is lent a few meters before the band and kept a
+//!   few meters past it, so it never flickers between the two.
+//! - [r45-people] Within [`CLOSE_BAND`] the nearest have a second near
+//!   entity, the closest level (a face to look into, separate fingers), and
+//!   the same cross-fade between the two. Both levels are one body in one
+//!   pose: they share the figure's bones.
+//! - Looks: built from the far figure's own `PersonKey` plus its extras
+//!   (carry, umbrella in the rain, an older stoop) and their own face, cached
+//!   per look and level and shared by everyone who looks alike. They are put
+//!   together on the task pool; until one is there its figure stays a level
+//!   further.
+//! - [r45-people] What each figure does (its `person::Act`: the stride by how
+//!   far it moved, so the feet keep to the ground up to a brisk cadence at
+//!   high game speeds; standing, talking, at a phone, on a bench, on a bike)
+//!   is kept here; every frame `person::pose` gives its bones and
+//!   `people_rig` takes them to the vertex shader.
 //! - Off for the plain figures (`ND_PLAIN_PEOPLE=1`), the stand-in views
 //!   (heat, focus, ghost) and `ND_NEAR_PEOPLE=0` (for comparing frames).
 
+use super::people_rig::{self, BoneFrame, PeopleRig, RigMaterial, FIGURES, FIGURE_BYTES};
 use super::*;
-use bevy::asset::uuid_handle;
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::{NoAutoAabb, VisibilityRange};
 use bevy::mesh::MeshTag;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
-use bevy::render::render_resource::AsBindGroup;
-use bevy::shader::{Shader, ShaderRef};
-use nd_procgen::people_near::{self as near, NearKey};
+use bevy::render::renderer::RenderDevice;
+use bevy::tasks::{block_on, poll_once, AsyncComputeTaskPool, Task};
+use nd_procgen::people_near::NearKey;
+use nd_procgen::person::{self, Act, Doing, Level, Look, Rig};
 
 /// Orbit view: near figures fade out from 30 to 42 m.
 pub(super) const NEAR_BAND: (f32, f32) = (30.0, 42.0);
 /// Walk, drive and follow views: from 44 to 58 m.
 pub(super) const STREET_BAND: (f32, f32) = (44.0, 58.0);
+/// The closest level fades out from 10 to 12 m.
+const CLOSE_BAND: (f32, f32) = (10.0, 12.0);
 /// Lent this far before the band's end, kept this far past it.
 const LEND_BEFORE: f32 = 3.0;
 const KEEP_PAST: f32 = 10.0;
-/// Near figures at most at once.
+/// The same for the closest level.
+const CLOSE_LEND_BEFORE: f32 = 2.0;
+const CLOSE_KEEP_PAST: f32 = 4.0;
+/// Near figures at most at once, and at the closest level.
 pub(super) const NEAR_CAP: usize = 360;
-/// Near looks cached at most.
-pub(super) const NEAR_MESH_CAP: usize = 640;
-/// New near looks built a frame at most.
-pub(super) const BUILDS_PER_FRAME: usize = 10;
-/// How far the candidates reach (the street band's end and the keep).
-#[cfg(test)]
-pub(super) const CANDIDATE_REACH: f32 = STREET_BAND.1 + KEEP_PAST + 2.0;
+const CLOSE_CAP: usize = 48;
+/// Near and closest looks cached at most.
+const NEAR_MESH_CAP: usize = 640;
+const CLOSE_MESH_CAP: usize = 96;
+/// Looks being put together at once, and new ones taken in a frame (each is
+/// 0.1 to 0.4 MB for the graphics card).
+const MAKING_CAP: usize = 24;
+const TAKEN_PER_FRAME: usize = 8;
+/// Those standing closer than this and facing each other talk.
+const TALK_GAP: f32 = 1.7;
+/// Seconds from one thing done to another.
+const CHANGE_S: f32 = 0.45;
 
-/// [r18-motion] `ND_NEAR_SCALE=x` stretches both bands by `x` (for
+/// [r18-motion] `ND_NEAR_SCALE=x` stretches the bands by `x` (for
 /// measuring what a longer near distance costs; 1 by default).
 pub(super) fn band_scale() -> f32 {
     static S: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *S.get_or_init(|| std::env::var("ND_NEAR_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| (0.5..=4.0).contains(v)).unwrap_or(1.0))
 }
 
-/// [`CANDIDATE_REACH`] with the bands as scaled (`band_scale`).
+/// How far the candidates reach, with the bands as scaled: the street band's
+/// end and the keep.
 pub(super) fn candidate_reach() -> f32 {
     STREET_BAND.1 * band_scale() + KEEP_PAST + 2.0
-}
-
-pub(super) const RIG_SHADER: Handle<Shader> = uuid_handle!("6b1f2d0e-93c4-4a57-8e21-5d0c7a9e4f36");
-pub(super) const RIG_PREPASS_SHADER: Handle<Shader> = uuid_handle!("0c4e8a71-2f5b-4d93-a6e8-91b7d3c5f024");
-
-/// The rig shader: the main pass (`prepass` false) or the depth / normal /
-/// motion-vector prepass, both posing the vertices the same way.
-fn rig_shader_src_for(prepass: bool) -> String {
-    let header = if prepass { RIG_PREPASS_HEADER } else { RIG_MAIN_HEADER };
-    let vs = if prepass { RIG_PREPASS_VS } else { RIG_MAIN_VS };
-    format!(
-        "{header}{common}{vs}",
-        common = format!(
-            r#"
-@group(#{{MATERIAL_BIND_GROUP}}) @binding(100) var<uniform> rig_params: vec4<f32>;
-
-const TAU: f32 = 6.28318530718;
-const PI: f32 = 3.14159265359;
-const RIDE_HIP: vec2<f32> = vec2<f32>({hx}, {hy});
-const RIDE_BB: vec2<f32> = vec2<f32>({bx}, {by});
-const RIDE_CRANK: f32 = {crank};
-const RIDE_ANKLE: vec2<f32> = vec2<f32>({ax}, {ay});
-const RIDE_THIGH: f32 = {thigh};
-const RIDE_SHIN: f32 = {shin};
-const RIDE_REST: f32 = {rest};
-const WALK_DIP: f32 = {dip};
-
-fn unpack_pivot(v: u32) -> vec2<f32> {{
-    return vec2<f32>(f32(v >> 8u) * 0.01 - 1.28, f32(v & 255u) * 0.01);
-}}
-
-fn rot2(p: vec2<f32>, pivot: vec2<f32>, a: f32) -> vec2<f32> {{
-    let d = p - pivot;
-    let s = sin(a);
-    let c = cos(a);
-    return pivot + vec2<f32>(d.x * c - d.y * s, d.x * s + d.y * c);
-}}
-
-// Thigh and shin angles of a rider's leg with the pedal at crank angle phi.
-fn ride_leg(phi: f32) -> vec2<f32> {{
-    let ankle = RIDE_BB + vec2<f32>(cos(phi), sin(phi)) * RIDE_CRANK + RIDE_ANKLE;
-    let d = ankle - RIDE_HIP;
-    let len = clamp(length(d), 0.05, RIDE_THIGH + RIDE_SHIN - 0.001);
-    let base = atan2(d.y, d.x);
-    let cos_a = clamp((RIDE_THIGH * RIDE_THIGH + len * len - RIDE_SHIN * RIDE_SHIN) / (2.0 * RIDE_THIGH * len), -1.0, 1.0);
-    let thigh = base + acos(cos_a);
-    let knee = RIDE_HIP + vec2<f32>(cos(thigh), sin(thigh)) * RIDE_THIGH;
-    let s = ankle - knee;
-    return vec2<f32>(thigh, atan2(s.y, s.x));
-}}
-
-// A vertex posed by its limb (uv_b: nd_procgen::people_near::rig_aux) and
-// the figure's stride in the mesh tag (walk_tag).
-struct Posed {{
-    pos: vec3<f32>,
-    nrm: vec3<f32>,
-}}
-
-fn pose(p_in: vec3<f32>, n_in: vec3<f32>, uv_b: vec2<f32>, instance_index: u32) -> Posed {{
-    var pos = p_in;
-    var nrm = n_in;
-    // The limb this vertex belongs to and the joints it turns about
-    // (nd_procgen::people_near::rig_aux), the stride in the mesh tag.
-    let tag = mesh_functions::get_tag(instance_index);
-    let a0 = u32(round(uv_b.x));
-    let code = a0 & 31u;
-    let parent = unpack_pivot(a0 >> 5u);
-    let own = unpack_pivot(u32(round(uv_b.y)));
-    let amp = f32((tag >> 16u) & 255u) / 255.0;
-    let phi = f32(tag & 65535u) / 65536.0 * TAU;
-    let s = sin(phi);
-    let c = cos(phi);
-    var a_own = 0.0;
-    var a_par = 0.0;
-    var bob = true;
-    switch code {{
-        case 1u, 2u: {{
-            let sd = select(-1.0, 1.0, code == 1u);
-            a_own = amp * 0.40 * s * sd;
-        }}
-        case 3u, 4u: {{
-            let sd = select(-1.0, 1.0, code == 3u);
-            a_own = -amp * (0.08 + 0.62 * max(c * sd, 0.0));
-            a_par = amp * 0.40 * s * sd;
-        }}
-        case 5u, 6u: {{
-            let sd = select(-1.0, 1.0, code == 5u);
-            a_own = -amp * 0.32 * s * sd;
-        }}
-        case 7u, 8u: {{
-            let sd = select(-1.0, 1.0, code == 7u);
-            a_own = amp * (0.05 + 0.30 * max(-s * sd, 0.0));
-            a_par = -amp * 0.32 * s * sd;
-        }}
-        case 10u, 11u, 12u, 13u: {{
-            bob = false;
-            let off = select(0.0, PI, code == 11u || code == 13u);
-            let r0 = ride_leg(RIDE_REST + off);
-            let r1 = ride_leg(phi + RIDE_REST + off);
-            let dt = r1.x - r0.x;
-            if (code == 10u || code == 11u) {{
-                a_own = dt;
-            }} else {{
-                a_own = (r1.y - r0.y) - dt;
-                a_par = dt;
-            }}
-        }}
-        case 14u: {{
-            bob = false;
-            a_own = phi;
-        }}
-        default: {{}}
-    }}
-    if (code != 0u) {{
-        var q = rot2(pos.xy, own, a_own);
-        q = rot2(q, parent, a_par);
-        pos = vec3<f32>(q, pos.z);
-        let m = rot2(rot2(nrm.xy, vec2<f32>(0.0), a_own), vec2<f32>(0.0), a_par);
-        nrm = vec3<f32>(m, nrm.z);
-    }}
-    if (bob) {{
-        pos.y = pos.y - amp * WALK_DIP * (0.5 - 0.5 * cos(2.0 * phi));
-    }}
-    return Posed(pos, nrm);
-}}
-
-"#,
-        hx = near::RIDE_HIP.x,
-        hy = near::RIDE_HIP.y,
-        bx = near::RIDE_BB.x,
-        by = near::RIDE_BB.y,
-        crank = near::RIDE_CRANK,
-        ax = near::RIDE_ANKLE.x,
-        ay = near::RIDE_ANKLE.y,
-        thigh = near::RIDE_THIGH,
-        shin = near::RIDE_SHIN,
-        rest = flt(near::RIDE_REST),
-        dip = near::WALK_DIP,
-    
-        )
-    )
-}
-
-#[cfg(test)]
-fn rig_shader_src() -> String {
-    rig_shader_src_for(false)
-}
-
-const RIG_MAIN_HEADER: &str = r#"
-#import bevy_pbr::{
-    mesh_functions,
-    forward_io::{Vertex, VertexOutput},
-    view_transformations::position_world_to_clip,
-}
-"#;
-
-const RIG_PREPASS_HEADER: &str = r#"
-#import bevy_pbr::{
-    mesh_functions,
-    prepass_io::{Vertex, VertexOutput},
-    view_transformations::position_world_to_clip,
-}
-"#;
-
-const RIG_MAIN_VS: &str = r#"
-@vertex
-fn vertex(vertex: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    var pos = vertex.position;
-    var nrm = vec3<f32>(0.0, 1.0, 0.0);
-#ifdef VERTEX_NORMALS
-    nrm = vertex.normal;
-#endif
-#ifdef VERTEX_UVS_B
-    let posed = pose(pos, nrm, vertex.uv_b, vertex.instance_index);
-    pos = posed.pos;
-    nrm = posed.nrm;
-#endif
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-#ifdef VERTEX_NORMALS
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(nrm, vertex.instance_index);
-#endif
-    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pos, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
-#ifdef VERTEX_UVS_A
-    out.uv = vertex.uv;
-#endif
-#ifdef VERTEX_UVS_B
-    out.uv_b = vertex.uv_b;
-#endif
-#ifdef VERTEX_TANGENTS
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
-#endif
-#ifdef VERTEX_COLORS
-    out.color = vertex.color;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = vertex.instance_index;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
-#endif
-    return out;
-}
-"#;
-
-const RIG_PREPASS_VS: &str = r#"
-@vertex
-fn vertex(vertex: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    var pos = vertex.position;
-    var nrm = vec3<f32>(0.0, 1.0, 0.0);
-#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
-#ifdef VERTEX_NORMALS
-    nrm = vertex.normal;
-#endif
-#endif
-#ifdef VERTEX_UVS_B
-    let posed = pose(pos, nrm, vertex.uv_b, vertex.instance_index);
-    pos = posed.pos;
-    nrm = posed.nrm;
-#endif
-    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pos, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z, 1.0);
-#endif
-#ifdef VERTEX_UVS_A
-    out.uv = vertex.uv;
-#endif
-#ifdef VERTEX_UVS_B
-    out.uv_b = vertex.uv_b;
-#endif
-#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
-#ifdef VERTEX_NORMALS
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(nrm, vertex.instance_index);
-#endif
-#ifdef VERTEX_TANGENTS
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
-#endif
-#endif
-#ifdef VERTEX_COLORS
-    out.color = vertex.color;
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    // The limbs' own motion is left out: the figure's move is what TAA needs.
-    let prev_model = mesh_functions::get_previous_world_from_local(vertex.instance_index);
-    out.previous_world_position = mesh_functions::mesh_position_local_to_world(prev_model, vec4<f32>(pos, 1.0));
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = vertex.instance_index;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
-#endif
-    return out;
-}
-"#;
-
-/// A float as WGSL wants it (always with a point).
-fn flt(v: f32) -> String {
-    let s = format!("{v}");
-    if s.contains('.') { s } else { format!("{s}.0") }
-}
-
-pub(super) fn add_rig_shader(mut shaders: ResMut<Assets<Shader>>) {
-    let _ = shaders.insert(RIG_SHADER.id(), Shader::from_wgsl(rig_shader_src_for(false), "nd_app/people_rig.wgsl"));
-    let _ = shaders.insert(RIG_PREPASS_SHADER.id(), Shader::from_wgsl(rig_shader_src_for(true), "nd_app/people_rig_prepass.wgsl"));
-}
-
-/// The near figures' material: the far figures' (vertex colours, the
-/// night-trim palette as emissive map) with the walking vertex shader.
-pub(super) type RigMaterial = ExtendedMaterial<StandardMaterial, PeopleRig>;
-
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-pub(super) struct PeopleRig {
-    /// Unused (a bind group needs something).
-    #[uniform(100)]
-    pub params: Vec4,
-}
-
-impl MaterialExtension for PeopleRig {
-    fn vertex_shader() -> ShaderRef {
-        RIG_SHADER.into()
-    }
-    // [r17-people] The prepass poses the limbs too: without it the figures
-    // had no depth or motion vectors, and TAA blended the wall behind them
-    // through (stippled, half see-through people close to the camera).
-    fn prepass_vertex_shader() -> ShaderRef {
-        RIG_PREPASS_SHADER.into()
-    }
-    fn enable_shadows() -> bool {
-        false
-    }
 }
 
 /// A near entity.
@@ -373,7 +94,7 @@ pub(super) struct NearCandidate {
     pub key: NearKey,
     pub stature: f32,
     /// A fixed rank from the citizen's seed: who keeps their umbrella in a
-    /// tight crowd ([`spread_umbrellas`]).
+    /// tight crowd ([`spread_umbrellas`]), and how they stand and look about.
     pub rank: u32,
     /// [r18-motion] Glowing as the far figure does: 0 none, [`GLOW_SELECTED`]
     /// or [`GLOW_SPOTLIGHT`].
@@ -389,31 +110,102 @@ pub(super) const GLOW_SPOTLIGHT: u8 = 2;
 
 /// A near figure lent to a far one.
 struct Lent {
-    proxy: Entity,
+    /// Its entity, and the closest level's while that is lent too.
+    near: Entity,
+    close: Option<Entity>,
+    /// Whose bones are its own in the buffer.
+    slot: u32,
     key: NearKey,
+    /// The look the closest entity has on.
+    close_key: Option<NearKey>,
+    rig: Box<Rig>,
+    act: Act,
+    /// What it did before, and how far it is into what it does now.
+    before: Option<(Act, f32)>,
     stature: f32,
-    phase: f32,
-    amp: f32,
     last: Option<Vec3>,
-    tag: u32,
     glow: u8,
     /// On the layer below ground, as its source is (`depth`).
     below: bool,
+    /// Meters from the eye.
+    away: f32,
 }
 
-#[derive(Resource, Default)]
+/// A look put together: its mesh, when it was last on screen, its triangles.
+struct Made {
+    mesh: Handle<Mesh>,
+    used: u64,
+    tris: usize,
+}
+
+/// The looks there are and those under way.
+#[derive(Default)]
+struct Looks {
+    made: std::collections::BTreeMap<(Level, NearKey), Made>,
+    making: HashMap<(Level, NearKey), Task<(Mesh, usize)>>,
+    frame: u64,
+    built: usize,
+}
+
+impl Looks {
+    /// A look's mesh and triangles; none yet: it is put on the way.
+    fn get(&mut self, key: &NearKey, level: Level) -> Option<(Handle<Mesh>, usize)> {
+        let k = (level, *key);
+        if let Some(m) = self.made.get_mut(&k) {
+            m.used = self.frame;
+            return Some((m.mesh.clone(), m.tris));
+        }
+        if !self.making.contains_key(&k) && self.making.len() < MAKING_CAP {
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                let data = person::mesh(&k.1, k.0);
+                // Nothing reads it back: its bounds are given (`BOUNDS`).
+                (to_mesh(&data, false), data.indices.len() / 3)
+            });
+            self.making.insert(k, task);
+        }
+        None
+    }
+
+    /// Take in those that are finished.
+    fn take(&mut self, meshes: &mut Assets<Mesh>) {
+        let done: Vec<(Level, NearKey)> = self.making.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).take(TAKEN_PER_FRAME).collect();
+        for k in done {
+            let Some((mesh, tris)) = self.making.remove(&k).and_then(|mut t| block_on(poll_once(&mut t))) else { continue };
+            let _b = crate::frame_stats::span("near_build");
+            let cap = if k.0 == Level::Closest { CLOSE_MESH_CAP } else { NEAR_MESH_CAP };
+            if self.made.keys().filter(|m| m.0 == k.0).count() >= cap {
+                // The look longest off screen goes (in key order among equals).
+                let oldest = self.made.iter().filter(|(m, e)| m.0 == k.0 && e.used < self.frame).min_by_key(|(_, e)| e.used).map(|(m, _)| *m);
+                if let Some(o) = oldest {
+                    self.made.remove(&o);
+                }
+            }
+            self.built += 1;
+            self.made.insert(k, Made { mesh: meshes.add(mesh), used: self.frame, tris });
+        }
+    }
+}
+
+#[derive(Resource)]
 pub(super) struct NearPeople {
     /// Filled by `sync_citizens` and `sync_tourists` each frame.
     pub candidates: Vec<NearCandidate>,
-    mat: Option<Handle<RigMaterial>>,
-    /// [r18-motion] The rig material glowing: selected, spotlit.
-    glow_mats: [Option<Handle<RigMaterial>>; 2],
-    meshes: std::collections::BTreeMap<NearKey, (Handle<Mesh>, u64, usize)>,
-    frame: u64,
+    /// Everyone's material; [r18-motion] glowing: selected, spotlit.
+    mats: Option<[Handle<RigMaterial>; 3]>,
+    night: i32,
+    looks: Looks,
     free: Vec<Entity>,
+    slots: Vec<u32>,
     lent: HashMap<Entity, Lent>,
     band: Option<(f32, f32)>,
-    pub built: usize,
+    /// Seconds the city has not stood still.
+    clock: f64,
+}
+
+impl Default for NearPeople {
+    fn default() -> Self {
+        NearPeople { candidates: Vec::new(), mats: None, night: -1, looks: Looks::default(), free: Vec::new(), slots: (0..FIGURES as u32).rev().collect(), lent: HashMap::default(), band: None, clock: 0.0 }
+    }
 }
 
 /// `ND_NEAR_PEOPLE=0`: no near figures (for comparing frames).
@@ -427,38 +219,26 @@ impl NearPeople {
     pub(super) fn wanted(plain: bool) -> bool {
         !plain && !near_off()
     }
-
-    fn mesh(&mut self, key: &NearKey, builds: &mut usize, meshes: &mut Assets<Mesh>) -> Option<(Handle<Mesh>, usize)> {
-        let frame = self.frame;
-        if let Some(e) = self.meshes.get_mut(key) {
-            e.1 = frame;
-            return Some((e.0.clone(), e.2));
-        }
-        if *builds >= BUILDS_PER_FRAME {
-            return None;
-        }
-        if self.meshes.len() >= NEAR_MESH_CAP {
-            // The look longest off screen goes (in key order among equals).
-            let oldest = self.meshes.iter().filter(|(_, e)| e.1 < frame).min_by_key(|(_, e)| e.1).map(|(k, _)| *k)?;
-            self.meshes.remove(&oldest);
-        }
-        *builds += 1;
-        self.built += 1;
-        let _b = crate::frame_stats::span("near_build");
-        let data = near::near_person_mesh(key);
-        let tris = data.indices.len() / 3;
-        let h = meshes.add(shared_mesh(&data, false));
-        self.meshes.insert(*key, (h.clone(), frame, tris));
-        Some((h, tris))
-    }
 }
 
-fn proxy_range(band: (f32, f32)) -> VisibilityRange {
-    VisibilityRange { start_margin: -2.0..-1.0, end_margin: band.0..band.1, use_aabb: false }
+/// From the eye out to `end`, or from where the closest level leaves off.
+fn proxy_range(end: (f32, f32), after_close: bool) -> VisibilityRange {
+    let start = if after_close { close_band() } else { (-2.0, -1.0) };
+    VisibilityRange { start_margin: start.0..start.1, end_margin: end.0..end.1, use_aabb: false }
+}
+
+fn close_band() -> (f32, f32) {
+    (CLOSE_BAND.0 * band_scale(), CLOSE_BAND.1 * band_scale())
 }
 
 fn far_range(band: (f32, f32)) -> VisibilityRange {
     VisibilityRange { start_margin: band.0..band.1, end_margin: 1.0e6..1.0e6 + 1.0, use_aabb: false }
+}
+
+/// Everything a figure may reach in any pose, on a bike or under an
+/// umbrella (its mesh is posed on the graphics card).
+fn bounds() -> Aabb {
+    Aabb::from_min_max(Vec3::new(-1.0, -0.5, -0.9), Vec3::new(1.2, 2.3, 0.9))
 }
 
 /// Umbrellas closer than this to another one: only one of them stays up.
@@ -498,88 +278,68 @@ fn spread_umbrellas(by_src: &mut HashMap<Entity, NearCandidate>, candidates: &[N
     }
 }
 
+/// Those standing face to face: they talk.
+fn talkers(lent: &HashMap<Entity, Lent>, sources: &Query<(&Transform, &Visibility), Without<NearProxy>>) -> std::collections::HashSet<Entity> {
+    let mut idle: Vec<(Entity, Vec3, Vec3)> = lent
+        .iter()
+        .filter(|(_, l)| l.act.pace < 0.05 && matches!(l.act.doing, Doing::Up | Doing::Talk))
+        .filter_map(|(e, _)| sources.get(*e).ok().filter(|(_, v)| **v != Visibility::Hidden).map(|(t, _)| (*e, t.translation, t.rotation * Vec3::X)))
+        .collect();
+    idle.sort_unstable_by_key(|i| i.0);
+    let cell = |p: Vec3| ((p.x / TALK_GAP).floor() as i32, (p.z / TALK_GAP).floor() as i32);
+    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::default();
+    for (i, p) in idle.iter().enumerate() {
+        grid.entry(cell(p.1)).or_default().push(i);
+    }
+    let mut out = std::collections::HashSet::new();
+    for (i, a) in idle.iter().enumerate() {
+        let (cx, cz) = cell(a.1);
+        let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter_map(|(x, z)| grid.get(&(cx + x, cz + z))).flatten();
+        for &j in near {
+            let b = &idle[j];
+            let d = b.1 - a.1;
+            if i != j && d.length() < TALK_GAP && d.dot(a.2) > 0.4 * d.length() && d.dot(b.2) < -0.4 * d.length() {
+                out.insert(a.0);
+            }
+        }
+    }
+    out
+}
+
 /// Lend, update and take back the near figures (after the far figures
 /// are posed and lifted).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync_near_people(
     mut commands: Commands,
-    time: Res<Time>,
+    (time, sim): (Res<Time>, Res<Sim>),
     mut near_state: ResMut<NearPeople>,
-    people: Res<people::PeopleRender>,
     mode: Res<crate::camera::CameraMode>,
     follow: Res<crate::camera::CameraFollow>,
     (overlays, lighting, tools): (Res<Overlays>, Res<Lighting>, Res<crate::tools::ToolState>),
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
-    (std_mats, mut rig_mats): (Res<Assets<StandardMaterial>>, ResMut<Assets<RigMaterial>>),
+    (std_mats, mats, mut rig_mats): (Res<Assets<StandardMaterial>>, Res<Materials>, ResMut<Assets<RigMaterial>>),
+    (device, mut bones): (Option<Res<RenderDevice>>, ResMut<BoneFrame>),
     camera: Query<&GlobalTransform, With<Camera3d>>,
     (sources, below): (Query<(&Transform, &Visibility), Without<NearProxy>>, Query<(), With<PlatformTag>>),
-    mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag), With<NearProxy>>,
-    (mats, mut proxy_mats): (Res<Materials>, Query<&mut MeshMaterial3d<RigMaterial>, With<NearProxy>>),
+    mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag, &mut MeshMaterial3d<RigMaterial>), With<NearProxy>>,
 ) {
     let _t = crate::frame_stats::span("sync_near_people");
     let st = &mut *near_state;
-    st.frame += 1;
+    st.looks.frame += 1;
+    bones.begin();
     let candidates = std::mem::take(&mut st.candidates);
     let normal = swap::View::wanted(&overlays, &lighting, swap::Ghost::wanted(&tools)) == swap::View::Normal;
-    let on = normal && NearPeople::wanted(people::plain());
-    let take_back = |commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies: &mut Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag), With<NearProxy>>| {
-        if let Some(l) = st.lent.remove(&src) {
-            if let Ok((_, mut vis, _, _)) = proxies.get_mut(l.proxy) {
-                vis.set_if_neq(Visibility::Hidden);
-            }
-            st.free.push(l.proxy);
-            if let Ok(mut e) = commands.get_entity(src) {
-                e.try_remove::<VisibilityRange>();
-            }
-        }
-    };
-    if !on {
+    let Some(device) = device.filter(|_| normal && NearPeople::wanted(people::plain())) else {
         let all: Vec<Entity> = st.lent.keys().copied().collect();
         for src in all {
             take_back(&mut commands, st, src, &mut proxies);
         }
-        stats.people_near = 0;
-        stats.people_near_tris = 0;
+        (stats.people_near, stats.people_near_tris, stats.people_closest) = (0, 0, 0);
         return;
-    }
-    // The material: the far figures' own, with the rig; its glow follows
-    // theirs at night.
-    let far_mat = people.material_handle().and_then(|h| std_mats.get(&h));
-    let Some(far_mat) = far_mat else { return };
-    let mat = match &st.mat {
-        Some(m) => m.clone(),
-        None => {
-            let m = rig_mats.add(RigMaterial { base: far_mat.clone(), extension: PeopleRig::default() });
-            st.mat = Some(m.clone());
-            m
-        }
     };
-    if rig_mats.get(&mat).is_some_and(|m| m.base.emissive != far_mat.emissive) {
-        if let Some(mut m) = rig_mats.get_mut(&mat) {
-            m.base.emissive = far_mat.emissive;
-        }
-    }
-    // [r18-motion] The glowing ones: the far figures' glow (an unlit white,
-    // the spotlight's colour) as emission over the look.
-    for (i, src) in [&mats.citizen_selected, &mats.citizen_spotlight].into_iter().enumerate() {
-        if st.glow_mats[i].is_none() {
-            let glow = std_mats.get(src).map_or(LinearRgba::rgb(2.0, 2.0, 2.0), |m| m.base_color.to_linear());
-            let k = if i == 0 { 0.35 } else { 0.5 };
-            let mut base = far_mat.clone();
-            base.emissive = LinearRgba::rgb(glow.red * k, glow.green * k, glow.blue * k);
-            st.glow_mats[i] = Some(rig_mats.add(RigMaterial { base, extension: PeopleRig::default() }));
-        }
-    }
-    let (glow_sel, glow_spot) = (st.glow_mats[0].clone(), st.glow_mats[1].clone());
-    let mat_for = |glow: u8| -> Handle<RigMaterial> {
-        match glow {
-            GLOW_SELECTED => glow_sel.clone(),
-            GLOW_SPOTLIGHT => glow_spot.clone(),
-            _ => None,
-        }
-        .unwrap_or_else(|| mat.clone())
-    };
+    st.looks.take(&mut meshes);
+    let mats = materials(st, &device, &mut bones, &std_mats, &mats, &mut rig_mats, night_strength(&sim, &lighting));
     let street = mode.street() || follow.target.is_some();
     let band = if street { STREET_BAND } else { NEAR_BAND };
     let band = (band.0 * band_scale(), band.1 * band_scale());
@@ -587,22 +347,29 @@ pub(super) fn sync_near_people(
     st.band = Some(band);
     let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
     let dt = time.delta_secs().clamp(1e-4, 0.25);
+    if !sim.paused {
+        st.clock += f64::from(dt);
+    }
     // Keep or take back those lent: gone from the candidates, or past the
     // keep.
-    let mut by_src: HashMap<Entity, NearCandidate> = HashMap::new();
+    let mut by_src: HashMap<Entity, NearCandidate> = HashMap::default();
     for c in &candidates {
         by_src.entry(c.src).or_insert(*c);
     }
     spread_umbrellas(&mut by_src, &candidates, &st.lent, &sources);
     let lent_now: Vec<Entity> = st.lent.keys().copied().collect();
     for src in lent_now {
-        let keep = by_src.contains_key(&src) && sources.get(src).is_ok_and(|(t, _)| t.translation.distance(eye) < band.1 + KEEP_PAST);
-        if !keep {
+        let away = sources.get(src).map_or(f32::MAX, |(t, _)| t.translation.distance(eye));
+        if !by_src.contains_key(&src) || away > band.1 + KEEP_PAST {
             take_back(&mut commands, st, src, &mut proxies);
+        } else if let Some(l) = st.lent.get_mut(&src) {
+            l.away = away;
         }
     }
+    let spawn = |commands: &mut Commands, mesh: Handle<Mesh>| {
+        commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
+    };
     // Lend to the nearest not yet lent, up to the cap.
-    let mut builds = 0usize;
     for c in &candidates {
         let Some(c) = by_src.get(&c.src) else { continue };
         if st.lent.len() >= NEAR_CAP {
@@ -612,140 +379,278 @@ pub(super) fn sync_near_people(
             continue;
         }
         let Ok((t, _)) = sources.get(c.src) else { continue };
-        if t.translation.distance(eye) > band.1 + LEND_BEFORE {
+        let away = t.translation.distance(eye);
+        if away > band.1 + LEND_BEFORE {
             continue;
         }
-        let Some((mesh, _)) = st.mesh(&c.key, &mut builds, &mut meshes) else { continue };
-        let proxy = match st.free.pop() {
-            Some(p) => {
-                if let Ok((_, _, mut m, _)) = proxies.get_mut(p) {
-                    m.0 = mesh;
-                }
-                commands.entity(p).insert(proxy_range(band));
-                p
-            }
-            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat_for(c.glow)), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, far_lod::MoverShadow::Person, MeshTag(0), proxy_range(band), NearProxy)).id(),
-        };
+        let Some((mesh, _)) = st.looks.get(&c.key, Level::Near) else { continue };
+        let Some(slot) = st.slots.pop() else { break };
+        let near = st.free.pop().unwrap_or_else(|| spawn(&mut commands, mesh));
+        commands.entity(near).insert(proxy_range(band, false));
         commands.entity(c.src).try_insert(far_range(band));
-        st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX, glow: u8::MAX, below: false });
+        let seed = c.rank ^ 0x5CA1_AB1E;
+        let act = Act { phase: (seed % 997) as f32 / 997.0, ..person::act_of(&c.key, seed) };
+        st.lent.insert(c.src, Lent { near, close: None, slot, key: c.key, close_key: None, rig: Box::new(Look::rig_of(&c.key.base)), act, before: None, stature: c.stature, last: None, glow: u8::MAX, below: false, away });
         // (A figure used before may still be marked for a tunnel.)
-        commands.entity(proxy).try_remove::<depth::Shown>();
+        commands.entity(near).try_remove::<depth::Shown>();
     }
-    if band_moved {
-        for (src, l) in st.lent.iter() {
-            commands.entity(*src).try_insert(far_range(band));
-            commands.entity(l.proxy).insert(proxy_range(band));
-        }
-    }
-    // Pose every near figure on its far one, and its stride.
-    let mut shown = 0usize;
-    let mut tris = 0usize;
-    let srcs: Vec<Entity> = st.lent.keys().copied().collect();
-    for src in srcs {
-        let Some(c) = by_src.get(&src).copied() else { continue };
+    // The nearest of them at the closest level.
+    let mut close: Vec<(f32, Entity)> = st.lent.iter().filter(|(_, l)| l.away < close_band().1 + if l.close.is_some() { CLOSE_KEEP_PAST } else { CLOSE_LEND_BEFORE }).map(|(e, l)| (l.away, *e)).collect();
+    close.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    close.truncate(CLOSE_CAP);
+    let close: HashMap<Entity, ()> = close.into_iter().map(|c| (c.1, ())).collect();
+    let talk = talkers(&st.lent, &sources);
+    // Everyone near on their far figure, and what they do.
+    let NearPeople { looks, free, lent, clock, .. } = st;
+    let (mut shown, mut closest, mut tris) = (0usize, 0usize, 0usize);
+    let mut posing: Vec<(u32, Act, Option<(Act, f32)>, Entity)> = Vec::with_capacity(lent.len());
+    for (&src, l) in lent.iter_mut() {
+        let Some(c) = by_src.get(&src) else { continue };
         let Ok((t, vis)) = sources.get(src) else { continue };
-        // A new look (riding now, the rain): its mesh when there is one.
-        let new_mesh = if st.lent[&src].key != c.key { st.mesh(&c.key, &mut builds, &mut meshes) } else { None };
-        let mesh_tris = st.meshes.get(&st.lent[&src].key).map_or(0, |e| e.2);
-        let l = st.lent.get_mut(&src).unwrap();
-        l.stature = c.stature;
         // Down on a platform or in a tunnel: seen where the far figure is.
         let is_below = below.contains(src);
         if l.below != is_below {
             l.below = is_below;
-            if is_below {
-                commands.entity(l.proxy).try_insert(depth::below());
-            } else {
-                commands.entity(l.proxy).try_remove::<depth::Shown>();
+            for e in [Some(l.near), l.close].into_iter().flatten() {
+                mark_below(&mut commands, e, is_below);
             }
         }
-        if l.glow != c.glow {
-            l.glow = c.glow;
-            if let Ok(mut m) = proxy_mats.get_mut(l.proxy) {
-                m.0 = mat_for(c.glow);
+        // A new look (riding now, the rain): its mesh when there is one.
+        let Some((mesh, n)) = looks.get(&c.key, Level::Near).map(|m| (Some(m.0), m.1)).or_else(|| looks.get(&l.key, Level::Near).map(|m| (None, m.1))) else { continue };
+        if mesh.is_some() && l.key != c.key {
+            if l.key.base != c.key.base {
+                l.rig = Box::new(Look::rig_of(&c.key.base));
             }
-        }
-        if let Some((m, _)) = &new_mesh {
             l.key = c.key;
-            if let Ok((_, _, mut pm, _)) = proxies.get_mut(l.proxy) {
-                pm.0 = m.clone();
+        }
+        let mesh = mesh.or_else(|| looks.get(&l.key, Level::Near).map(|m| m.0));
+        // The closest level: lent, dressed anew or taken back.
+        let was = l.close.is_some();
+        let want = if close.contains_key(&src) { looks.get(&l.key, Level::Closest) } else { None };
+        match (&want, l.close) {
+            (Some((m, _)), None) => {
+                let e = free.pop().unwrap_or_else(|| spawn(&mut commands, m.clone()));
+                commands.entity(e).insert(proxy_range(close_band(), false)).try_remove::<depth::Shown>();
+                if l.below {
+                    mark_below(&mut commands, e, true);
+                }
+                l.close = Some(e);
+                l.glow = u8::MAX;
+            }
+            // (Its new look is under way: gone until then, not a stranger's.)
+            (None, Some(e)) => {
+                if let Ok((_, mut v, ..)) = proxies.get_mut(e) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+                free.push(e);
+                l.close = None;
+            }
+            _ => {}
+        }
+        l.close_key = want.as_ref().map(|_| l.key);
+        if band_moved || was != l.close.is_some() {
+            commands.entity(l.near).insert(proxy_range(band, l.close.is_some()));
+            commands.entity(src).try_insert(far_range(band));
+        }
+        l.stature = c.stature;
+        let at = Transform { translation: t.translation, rotation: t.rotation, scale: Vec3::splat(l.stature) };
+        for (e, m) in [(Some(l.near), mesh), (l.close, want.as_ref().map(|w| w.0.clone()))] {
+            let (Some(e), Some(m)) = (e, m) else { continue };
+            // (One spawned this frame has its place from the next.)
+            let Ok((mut pt, mut pv, mut pm, mut tag, mut mat)) = proxies.get_mut(e) else { continue };
+            pv.set_if_neq(*vis);
+            if pm.0 != m {
+                pm.0 = m;
+            }
+            if tag.0 != l.slot {
+                tag.0 = l.slot;
+            }
+            let glow = &mats[usize::from(c.glow).min(2)];
+            if mat.0 != *glow {
+                mat.0 = glow.clone();
+            }
+            if *pt != at {
+                *pt = at;
             }
         }
-        let Ok((mut pt, mut pv, _, mut tag)) = proxies.get_mut(l.proxy) else { continue };
-        pv.set_if_neq(*vis);
+        l.glow = c.glow;
         if *vis == Visibility::Hidden {
             l.last = None;
             continue;
         }
         shown += 1;
-        tris += mesh_tris;
-        let at = t.translation;
-        let moved = l.last.map_or(0.0, |p| SVec2::new(at.x - p.x, at.z - p.z).length());
-        let moved = if moved > 6.0 { 0.0 } else { moved };
-        l.last = Some(at);
-        let speed = moved / dt;
-        let k = &l.key.base;
-        if k.ride {
-            // A turn of the cranks carries a city bike about 4 m.
-            // [bike-parking] Backwards round: the rig's crank angle runs
-            // anticlockwise seen from the left (+x ahead, +y up), front to
-            // top, which is back-pedalling (Harvey 2026-11-26: "all
-            // high-res bikers are moving their legs backwards"). Pedalling
-            // forward is top to front to bottom: the angle falls.
-            l.phase = (l.phase - (moved / 4.0).min(1.6 * dt)).rem_euclid(1.0);
-            l.amp = 0.0;
-        } else if k.sit != 0 {
-            l.amp = 0.0;
-        } else {
-            let stride = 1.45 * l.stature.max(0.4);
-            l.phase = (l.phase + (moved / stride).min(2.1 * dt)).fract();
-            let want = ((speed - 0.08) / 0.7).clamp(0.0, 1.0) * if l.key.extras.old { 0.65 } else { 1.0 };
-            l.amp += (want - l.amp) * (dt * 6.0).min(1.0);
+        tris += if l.away < close_band().0 { want.as_ref().map_or(n, |w| w.1) } else { n };
+        closest += usize::from(l.close.is_some());
+        if l.last.is_none() {
+            bones.fresh.push(l.slot);
         }
-        let new_tag = near::walk_tag(l.phase, l.amp);
-        if new_tag != l.tag {
-            l.tag = new_tag;
-            tag.0 = new_tag;
+        let moved = l.last.map_or(0.0, |p| SVec2::new(at.translation.x - p.x, at.translation.z - p.z).length());
+        l.last = Some(at.translation);
+        go_on(l, if moved > 6.0 { 0.0 } else { moved }, dt, *clock, talk.contains(&src));
+        bones.used = bones.used.max(l.slot as usize + 1);
+        posing.push((l.slot, l.act, l.before, src));
+    }
+    // Their bones, side by side.
+    let sp = crate::frame_stats::span("near_bones");
+    let lent = &*lent;
+    let posed = citizens::par_filter_map(&posing, 24, |(slot, act, before, src)| {
+        let rig = &lent.get(src)?.rig;
+        let b = match before {
+            Some((was, k)) => person::pose::between(rig, was, act, *k),
+            None => person::pose::bones(rig, act),
+        };
+        Some((*slot, people_rig::bone_bytes(&b)))
+    });
+    for (slot, b) in posed {
+        let at = slot as usize * FIGURE_BYTES;
+        bones.at[at..at + FIGURE_BYTES].copy_from_slice(&b);
+    }
+    drop(sp);
+    (stats.people_near, stats.people_near_tris, stats.people_closest) = (shown, tris, closest);
+    (stats.people_near_lent, stats.people_near_meshes, stats.people_near_built) = (st.lent.len(), st.looks.made.len(), st.looks.built);
+}
+
+fn mark_below(commands: &mut Commands, e: Entity, below: bool) {
+    if below {
+        commands.entity(e).try_insert(depth::below());
+    } else {
+        commands.entity(e).try_remove::<depth::Shown>();
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn take_back(commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies: &mut Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag, &mut MeshMaterial3d<RigMaterial>), With<NearProxy>>) {
+    let Some(l) = st.lent.remove(&src) else { return };
+    for e in [Some(l.near), l.close].into_iter().flatten() {
+        if let Ok((_, mut vis, ..)) = proxies.get_mut(e) {
+            vis.set_if_neq(Visibility::Hidden);
         }
-        let want_t = Transform { translation: at, rotation: t.rotation, scale: Vec3::splat(l.stature) };
-        if *pt != want_t {
-            *pt = want_t;
+        st.free.push(e);
+    }
+    st.slots.push(l.slot);
+    if let Ok(mut e) = commands.get_entity(src) {
+        e.try_remove::<VisibilityRange>();
+    }
+}
+
+/// The three materials: everyone's, and [r18-motion] glowing over their look
+/// as the far figures do when selected (an unlit white) or in the spotlight.
+fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [Handle<RigMaterial>; 3] {
+    let lost = st.mats.is_some() && device.is_changed();
+    let buffer = bones.buffer(device, lost);
+    if st.mats.is_none() || lost {
+        let mut make = |glow: Option<(&Handle<StandardMaterial>, f32)>| {
+            let mut base = people_rig::base();
+            if let Some((src, k)) = glow {
+                let c = std_mats.get(src).map_or(LinearRgba::rgb(2.0, 2.0, 2.0), |m| m.base_color.to_linear());
+                base.emissive = LinearRgba::rgb(c.red * k, c.green * k, c.blue * k);
+            }
+            rig_mats.add(RigMaterial { base, extension: PeopleRig { params: Vec4::ZERO, bones: buffer.clone() } })
+        };
+        st.mats = Some([make(None), make(Some((&mats.citizen_selected, 0.10))), make(Some((&mats.citizen_spotlight, 0.14)))]);
+        st.night = -1;
+    }
+    let all = st.mats.clone().unwrap();
+    // What gives light of its own shows more of it at night.
+    let step = (night * 32.0).round() as i32;
+    if st.night != step {
+        st.night = step;
+        for h in &all {
+            if let Some(mut m) = rig_mats.get_mut(h) {
+                m.extension.params.x = step as f32 / 32.0;
+            }
         }
     }
-    stats.people_near = shown;
-    stats.people_near_tris = tris;
-    stats.people_near_lent = st.lent.len();
-    stats.people_near_meshes = st.meshes.len();
-    stats.people_near_built = st.built;
+    all
+}
+
+/// Carry on with what someone does: `moved` meters in `dt` seconds.
+fn go_on(l: &mut Lent, moved: f32, dt: f32, clock: f64, talking: bool) {
+    let was = l.act;
+    let still = person::act_of(&l.key, l.act.seed);
+    let a = &mut l.act;
+    *a = Act { phase: a.phase, pace: a.pace, time: clock as f32, ..still };
+    match a.doing {
+        // A turn of the cranks carries a city bike about 4 m.
+        Doing::Ride => a.phase = (a.phase + (moved / 4.0).min(1.6 * dt)).fract(),
+        Doing::Up | Doing::Phone | Doing::Talk => {
+            let speed = moved / dt / l.stature.max(0.3);
+            let want = ((speed - 0.08) / 1.1).clamp(0.0, 1.0);
+            a.pace += (want - a.pace) * (dt * 6.0).min(1.0);
+            // The feet hold the ground: a stride is as long as the pose makes
+            // it, up to a hurried two a second.
+            let stride = person::pose::stride(&l.rig, a.old, a.pace) * l.stature;
+            a.phase = (a.phase + (moved / stride.max(0.2)).min(2.0 * dt)).fract();
+        }
+        _ => a.pace = 0.0,
+    }
+    if talking && a.doing == Doing::Up {
+        a.doing = Doing::Talk;
+    }
+    // Over to something else in a moment, not at once; onto a bench or a
+    // bike with the place, which changes at once too.
+    let up = |d: Doing| matches!(d, Doing::Up | Doing::Phone | Doing::Talk);
+    if (was.doing != a.doing || was.umbrella != a.umbrella) && up(was.doing) && up(a.doing) {
+        l.before = Some((was, 0.0));
+    }
+    l.before = l.before.map(|(b, k)| (Act { phase: a.phase, pace: a.pace, time: a.time, ..b }, k + dt / CHANGE_S)).filter(|b| b.1 < 1.0 && up(a.doing));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nd_procgen::people::PersonKey;
+    use nd_procgen::people_near::{Carry, NearExtras};
 
-    #[test]
-    fn the_rig_shader_has_the_rust_numbers() {
-        let s = rig_shader_src();
-        assert!(s.contains("const RIDE_HIP: vec2<f32> = vec2<f32>(-0.17, 0.97);"), "{s}");
-        assert!(s.contains("const RIDE_REST: f32 = 0.0;"));
-        assert!(!s.contains("{{"), "the braces came through formatting");
-    }
-
-    #[test]
-    fn the_prepass_poses_and_moves_too() {
-        let s = rig_shader_src_for(true);
-        assert!(s.contains("prepass_io::{Vertex, VertexOutput}") && s.contains("previous_world_position") && s.contains("fn pose("));
-        let m = rig_shader_src_for(false);
-        assert!(m.contains("forward_io::{Vertex, VertexOutput}") && m.contains("pose(pos, nrm, vertex.uv_b"));
+    fn someone(base: PersonKey) -> Lent {
+        let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 1 };
+        Lent { near: Entity::PLACEHOLDER, close: None, slot: 0, key, close_key: None, rig: Box::new(Look::rig_of(&base)), act: person::act_of(&key, 9), before: None, stature: 0.94, last: None, glow: 0, below: false, away: 5.0 }
     }
 
     #[test]
     fn the_bands_cross_fade_and_nest() {
         for band in [NEAR_BAND, STREET_BAND] {
-            assert!(band.0 < band.1);
-            let (p, f) = (proxy_range(band), far_range(band));
+            assert!(CLOSE_BAND.1 + CLOSE_KEEP_PAST < band.0 && band.0 < band.1);
+            let (p, f) = (proxy_range(band, false), far_range(band));
             assert_eq!(p.end_margin, f.start_margin, "the near one fades out where the far one fades in");
+            assert_eq!(proxy_range(CLOSE_BAND, false).end_margin, proxy_range(band, true).start_margin, "and the closest where the near one does");
         }
-        assert!(CANDIDATE_REACH > STREET_BAND.1 + KEEP_PAST);
+        assert!(candidate_reach() > STREET_BAND.1 + KEEP_PAST);
+    }
+
+    /// The feet go as far as the ground: over a stretch walked at any pace the
+    /// phase turns once for every stride the pose takes.
+    #[test]
+    fn strides_keep_pace_with_the_ground() {
+        for speed in [0.8f32, 1.2, 1.5] {
+            let mut l = someone(PersonKey { years: 31, ..PersonKey::default() });
+            let dt = 1.0 / 60.0;
+            for _ in 0..120 {
+                go_on(&mut l, speed * dt, dt, 0.0, false);
+            }
+            let stride = person::pose::stride(&l.rig, false, l.act.pace) * l.stature;
+            let (mut turned, mut last) = (0.0, l.act.phase);
+            for _ in 0..600 {
+                go_on(&mut l, speed * dt, dt, 0.0, false);
+                turned += (l.act.phase - last).rem_euclid(1.0);
+                last = l.act.phase;
+            }
+            assert!((turned * stride - speed * 10.0).abs() < 0.2, "at {speed} m/s: {turned} strides of {stride} m");
+            assert!((0.6..2.0).contains(&(turned / 10.0)), "at {speed} m/s: {} strides a second", turned / 10.0);
+        }
+    }
+
+    #[test]
+    fn a_change_of_mind_takes_a_moment() {
+        let mut l = someone(PersonKey::default());
+        go_on(&mut l, 0.0, 0.016, 0.0, false);
+        assert!(l.before.is_none());
+        go_on(&mut l, 0.0, 0.016, 0.0, true);
+        assert_eq!(l.act.doing, Doing::Talk);
+        assert!(l.before.is_some_and(|b| b.0.doing == Doing::Up));
+        for _ in 0..40 {
+            go_on(&mut l, 0.0, 0.016, 0.0, true);
+        }
+        assert!(l.before.is_none());
     }
 }
