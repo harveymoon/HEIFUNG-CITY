@@ -285,7 +285,7 @@ fn stone_at(g: &mut Geometry, unit: &MeshData, at: Vec3, size: Vec3, yaw: f32, t
         m.tangents.push([t.x, t.y, t.z, 1.0]);
     }
     let (wet, dry): (Vec<[u32; 3]>, Vec<[u32; 3]>) = unit.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).partition(|t| t.iter().map(|k| m.positions[*k as usize][1]).sum::<f32>() / 3.0 < WATER_LEVEL + 0.3);
-    for (faces, surface) in [(wet, Surface::Matte), (dry, Surface::Stucco)] {
+    for (faces, surface) in [(wet, Surface::Matte), (dry, Surface::WornConcrete)] {
         if !faces.is_empty() {
             let mut part = m.clone();
             part.indices = faces.into_iter().flatten().collect();
