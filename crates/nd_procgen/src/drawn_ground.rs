@@ -209,6 +209,16 @@ impl DrawnGround {
         w.ground.decks_at(p).into_iter().fold(ground, |best, z| if (z - hint).abs() < (best - hint).abs() { z } else { best })
     }
 
+    /// [r44-ground] The top surface at `p` as drawn
+    /// (`World::surface_height` on the drawn ground): a deck over it, or the
+    /// ground or the water.
+    pub fn surface(&self, w: &World, p: Vec2) -> f32 {
+        if !w.relief {
+            return 0.0;
+        }
+        w.ground.deck_at(p).unwrap_or_else(|| self.ground_or_water(w, p))
+    }
+
     /// Where something is laid on the ground at `p`: the drawn ground,
     /// under a viaduct still the ground (over the water, a bridge deck is
     /// the nearest surface).
@@ -323,6 +333,12 @@ pub fn near(w: &World, p: Vec2, hint: f32) -> f32 {
     current(w).map_or_else(|| w.surface_height_near(p, hint), |d| d.near(w, p, hint))
 }
 
+/// The top surface at `p` as drawn (see [`DrawnGround::surface`]): what a
+/// tool's preview or an overlay is laid on.
+pub fn surface(w: &World, p: Vec2) -> f32 {
+    current(w).map_or_else(|| w.surface_height(p), |d| d.surface(w, p))
+}
+
 /// Where something is laid on the ground at `p` (see [`DrawnGround::lie`]).
 pub fn lie(w: &World, p: Vec2) -> f32 {
     current(w).map_or_else(|| w.surface_height_near(p, w.ground_height(p)), |d| d.lie(w, p))
@@ -427,5 +443,19 @@ mod tests {
             }
         }
         assert!(pave > 10 && road > 10, "pavements {pave}, carriageways {road}");
+    }
+
+    /// [r44-ground] What a preview is laid on is the ground as drawn, in a
+    /// gully meters under the ground the city builds on; a deck over it still
+    /// carries it.
+    #[test]
+    fn previews_lie_on_the_drawn_ground() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..nd_sim::WorldConfig::default() });
+        w.economy.treasury = 1.0e9;
+        let d = DrawnGround::new(&w);
+        let dry = |p: &Vec2| !w.landscape.is_water(*p) && !d.is_cut(*p);
+        let deep = (0..40_000).map(|k| Vec2::new((k % 200) as f32 * 15.0 - 1500.0, (k / 200) as f32 * 15.0 - 1500.0)).filter(dry).max_by(|a, b| (w.surface_height(*a) - d.surface(&w, *a)).total_cmp(&(w.surface_height(*b) - d.surface(&w, *b)))).unwrap();
+        assert!(w.surface_height(deep) - d.surface(&w, deep) > 1.5, "no gully");
+        assert_eq!(d.surface(&w, deep), d.height(&w, deep));
     }
 }

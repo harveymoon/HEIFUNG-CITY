@@ -121,6 +121,8 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
     } else {
         road_preview_laid(w, net, &laid.spans, made, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan))
     };
+    let mut mesh = pv.mesh;
+    fill_sides(&mut mesh, w, pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck * 0.5, alpha, pal.preview);
     let mut red = MeshData::default();
     // [r30-roads] (r25-keep follow-up) The corridor's estimate of what comes
     // down, only while no trial says (a project checked shows the trial's
@@ -159,7 +161,7 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
         let on_building = plan.buyouts.iter().any(|(lot, _)| w.lots.get(*lot).is_some_and(|l| l.contains(p.at) || nd_sim::geom::distance_to_outline(p.at, &l.polygon) < nd_sim::pillars::PILLAR_RADIUS));
         let c = if on_building { PILLAR_TINT } else { [0.35, 0.9, 1.3] };
         let ring: Vec<SVec2> = (0..=16).map(|k| p.at + SVec2::from_angle(k as f32 / 16.0 * std::f32::consts::TAU) * nd_sim::pillars::PILLAR_RADIUS).collect();
-        red.ground_strip(&ring, if on_building { 0.6 } else { 0.3 }, w.ground_height(p.at) + 0.5, [c[0], c[1], c[2], 1.0]);
+        red.ground_strip(&ring, if on_building { 0.6 } else { 0.3 }, nd_procgen::drawn_ground::height(w, p.at) + 0.5, [c[0], c[1], c[2], 1.0]);
     }
     // No room for a column: the stretch red, with a pin at the spot.
     // [r30-roads] As wide as the deck its columns hold up (the pieces as
@@ -169,7 +171,47 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
     for g in &plan.gaps {
         gap_marks(w, g, deck_w, &mut red);
     }
-    (pv.mesh, red, plan)
+    (mesh, red, plan)
+}
+
+/// [r44-ground] The fill a road at grade will lie on where open country is
+/// drawn lower than the ground the city builds on (a gully, up to 5 m): its
+/// two sides, from the road's edges down to the ground as drawn, so the road
+/// shown does not hang over it.
+fn fill_sides(m: &mut MeshData, w: &World, pts: &[SVec2], levels: &[f32], half: f32, alpha: f32, tint: [f32; 3]) {
+    if w.landscape.is_flat() {
+        return;
+    }
+    let color = [tint[0] * 0.55, tint[1] * 0.55, tint[2] * 0.55, alpha];
+    for (i, leg) in pts.windows(2).enumerate() {
+        let level = |k: usize| levels.get(k).copied().unwrap_or(0.0);
+        let (la, lb) = (level(i), level(i + 1));
+        if la.abs() > 0.05 || lb.abs() > 0.05 {
+            continue;
+        }
+        let d = (leg[1] - leg[0]).normalize_or_zero();
+        let across = SVec2::new(-d.y, d.x) * half;
+        let n = (leg[0].distance(leg[1]) / 4.0).ceil().max(1.0) as usize;
+        for side in [across, -across] {
+            // (top, foot) at each step along the edge.
+            let edge: Vec<(SVec2, f32, f32)> = (0..=n)
+                .map(|k| {
+                    let c = leg[0].lerp(leg[1], k as f32 / n as f32);
+                    let top = w.ground_height(c).max(nd_sim::landscape::WATER_LEVEL);
+                    (c + side, top, nd_procgen::drawn_ground::surface(w, c + side).min(top))
+                })
+                .collect();
+            for e in edge.windows(2).filter(|e| e.iter().any(|x| x.1 - x.2 > 0.3)) {
+                let at = |p: SVec2, y: f32| Vec3::new(p.x, y, p.y);
+                let out = Vec3::new(side.x, 0.0, side.y).normalize_or_zero();
+                let base = m.positions.len() as u32;
+                for p in [at(e[0].0, e[0].1), at(e[1].0, e[1].1), at(e[1].0, e[1].2), at(e[0].0, e[0].2)] {
+                    crate::overlay::shapes::push_vertex(m, p, out, color);
+                }
+                m.indices.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|k| base + k));
+            }
+        }
+    }
 }
 
 /// [tools] Where a stretch with no room for a column is: a red band on the
@@ -177,7 +219,7 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
 /// left in the air, or the middle of the gap) so it can be found on the map.
 fn gap_marks(w: &World, g: &nd_sim::pillars::Gap, deck_w: f32, red: &mut MeshData) {
     let (ga, gb) = (g.a, g.b);
-    red.ground_strip(&[ga, gb], 3.0, w.ground_height(ga.lerp(gb, 0.5)) + 0.6, [WARN_TINT[0] * 2.0, WARN_TINT[1], WARN_TINT[2], 1.0]);
+    red.ground_strip(&[ga, gb], 3.0, nd_procgen::drawn_ground::height(w, ga.lerp(gb, 0.5)) + 0.6, [WARN_TINT[0] * 2.0, WARN_TINT[1], WARN_TINT[2], 1.0]);
     let n = ((ga.distance(gb) / 4.0).ceil() as usize).max(1);
     for k in 0..n {
         let (p, q) = (ga.lerp(gb, k as f32 / n as f32), ga.lerp(gb, (k + 1) as f32 / n as f32));
@@ -185,7 +227,7 @@ fn gap_marks(w: &World, g: &nd_sim::pillars::Gap, deck_w: f32, red: &mut MeshDat
         red.ground_strip(&[p, q], deck_w, w.ground_height(m) + g.level + 0.25, [WARN_TINT[0] * 1.6, WARN_TINT[1] * 0.8, WARN_TINT[2] * 0.8, 1.0]);
     }
     let spot = gap_spot(g);
-    let z = w.ground_height(spot);
+    let z = nd_procgen::drawn_ground::height(w, spot);
     let pin = [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.6, WARN_TINT[2] * 1.6, 1.0];
     red.boxed(glam::Vec3::new(spot.x, z + (g.level + 14.0) * 0.5, spot.y), glam::Vec3::new(0.6, g.level + 14.0, 0.6), 0.0, pin);
     red.boxed(glam::Vec3::new(spot.x, z + g.level + 15.0, spot.y), glam::Vec3::new(2.4, 2.4, 2.4), 0.785, pin);
@@ -197,7 +239,7 @@ fn gap_marks(w: &World, g: &nd_sim::pillars::Gap, deck_w: f32, red: &mut MeshDat
 /// breaking out of it, a bridge that cannot be built): a red pin standing
 /// on the water's surface, or on the bank beside it, with a ring around it.
 fn water_mark(w: &World, at: SVec2, red: &mut MeshData) {
-    let z = w.surface_height(at);
+    let z = nd_procgen::drawn_ground::surface(w, at);
     let pin = [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.6, WARN_TINT[2] * 1.6, 1.0];
     red.boxed(glam::Vec3::new(at.x, z + 9.0, at.y), glam::Vec3::new(0.7, 18.0, 0.7), 0.0, pin);
     red.boxed(glam::Vec3::new(at.x, z + 19.0, at.y), glam::Vec3::new(2.8, 2.8, 2.8), 0.785, pin);
@@ -236,9 +278,9 @@ fn blocker_marks(w: &World, k: &nd_sim::Blocker, red: &mut MeshData) {
     } else {
         (k.a, k.b)
     };
-    red.ground_strip(&[a, b], 4.0, w.ground_height(a.lerp(b, 0.5)) + 0.7, [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.2, WARN_TINT[2] * 1.2, 1.0]);
+    red.ground_strip(&[a, b], 4.0, nd_procgen::drawn_ground::height(w, a.lerp(b, 0.5)) + 0.7, [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.2, WARN_TINT[2] * 1.2, 1.0]);
     let spot = k.at;
-    let z = w.ground_height(spot);
+    let z = nd_procgen::drawn_ground::height(w, spot);
     let pin = [WARN_TINT[0] * 2.4, WARN_TINT[1] * 1.6, WARN_TINT[2] * 1.6, 1.0];
     red.boxed(glam::Vec3::new(spot.x, z + 12.0, spot.y), glam::Vec3::new(0.6, 24.0, 0.6), 0.0, pin);
     red.boxed(glam::Vec3::new(spot.x, z + 25.0, spot.y), glam::Vec3::new(2.4, 2.4, 2.4), 0.785, pin);
@@ -293,13 +335,13 @@ pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: R
             } else {
                 format!("No room for a column for {:.0} m (a span may be {:.0})", g.a.distance(g.b), nd_sim::pillars::PILLAR_MAX_SPAN)
             };
-            (spot, w.ground_height(spot) + g.level + 17.0, text)
+            (spot, nd_procgen::drawn_ground::height(w, spot) + g.level + 17.0, text)
         })
         .chain(blocks.iter().map(|k| {
             let text = if k.runs_over { format!("The planned road would take {}", k.name) } else { format!("{} would lose its lot", k.name) };
-            (k.at, w.ground_height(k.at) + 27.0, text)
+            (k.at, nd_procgen::drawn_ground::height(w, k.at) + 27.0, text)
         }))
-        .chain(wet.iter().map(|(at, why)| (*at, w.surface_height(*at) + 22.0, why.clone())));
+        .chain(wet.iter().map(|(at, why)| (*at, nd_procgen::drawn_ground::surface(w, *at) + 22.0, why.clone())));
     for (spot, top, text) in labels {
         let Ok(v) = camera.world_to_viewport(gt, Vec3::new(spot.x, top, spot.y)) else { continue };
         let v = crate::ui::theme::to_points(ctx, v);
@@ -749,7 +791,7 @@ pub fn sync_tunnel_hints(
             commands.entity(e).despawn();
         }
         let mut m = MeshData::default();
-        let lie = |p: SVec2| if w.relief { w.surface_height(p) } else { 0.0 };
+        let lie = |p: SVec2| if w.relief { nd_procgen::drawn_ground::surface(w, p) } else { 0.0 };
         for (sid, s) in w.roads.alive_segments() {
             if !s.tunnel {
                 continue;

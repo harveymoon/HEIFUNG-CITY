@@ -362,12 +362,12 @@ mod tests {
         let coast = Coast::of(&w);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(&w));
         let pieces = crate::water_edge::cut_pieces(&w, &crate::lot_ground::TerrainProbe::new(&w));
-        let near = |cut: &(dyn Fn(Vec2) -> bool + Sync)| {
-            let props = shore_props(&coast, w.landscape.params.climate, 2, &|_| true, cut, &|p| w.ground_height(p).max(coast.floor(p).unwrap_or(f32::MIN)));
+        let near = |coast: &Coast, cut: &(dyn Fn(Vec2) -> bool + Sync)| {
+            let props = shore_props(coast, w.landscape.params.climate, 2, &|_| true, cut, &|p| w.ground_height(p).max(coast.floor(p).unwrap_or(f32::MIN)));
             let at: Vec<Vec2> = props.values().flat_map(|(g, _)| Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l)).flat_map(|(_, m)| m.positions.iter().step_by(3)).map(|p| Vec2::new(p[0], p[2]))).collect();
             at.iter().filter(|p| pieces.iter().any(|e| nd_sim::geom::project_on_segment(**p, e.a, e.b).1.distance(**p) < 4.0)).count()
         };
-        let (was, now) = (near(&|_| false), near(&|p| holes.contains(p)));
+        let (was, now) = (near(&Coast::uncut(&w), &|_| false), near(&coast, &|p| holes.contains(p)));
         assert!(was > 50 && now == 0, "{now} of {was} left by the walls");
     }
 }

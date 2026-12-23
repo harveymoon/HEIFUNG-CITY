@@ -106,7 +106,7 @@ pub fn build_terrain(cfg: &TerrainConfig, palette: &Palette) -> MeshData {
     // Normals from finite differences.
     for j in 0..n {
         for i in 0..n {
-            mesh.normals[j * n + i] = grid_normal(&heights, n, cfg.cell, i, j);
+            mesh.normals[j * n + i] = grid_normal(|k| heights[k], n, cfg.cell, i, j);
         }
     }
     grid_indices(&mut mesh, 0, n, n);
@@ -129,9 +129,9 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
         for i in 0..n {
             let k = j * n + i;
             let (x, z) = grid_xz(half, cell, i, j);
-            let rgb = colours.rgb_on(spots[k], at.raw[k], grid_normal(&at.raw, n, cell, i, j)[1]);
+            let rgb = colours.rgb_on(spots[k], at.raw[k], grid_normal(|k| at.raw[k], n, cell, i, j)[1]);
             mesh.positions.push([x, at.drawn(k), z]);
-            mesh.normals.push(grid_normal(&at.kept, n, cell, i, j));
+            mesh.normals.push(grid_normal(|k| at.kept[k], n, cell, i, j));
             mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
             mesh.uvs.push([x, -z]);
         }
@@ -657,8 +657,8 @@ fn open_country(world: &World, cell: f32, n: usize, graded: &[bool]) -> Vec<f32>
 
 /// The normal at grid vertex (i, j) of an `n` by `n` height field, from
 /// central differences (one-sided at the edges).
-fn grid_normal(heights: &[f32], n: usize, cell: f32, i: usize, j: usize) -> [f32; 3] {
-    let h = |ii: isize, jj: isize| heights[(jj.clamp(0, n as isize - 1) as usize) * n + ii.clamp(0, n as isize - 1) as usize];
+fn grid_normal(height: impl Fn(usize) -> f32, n: usize, cell: f32, i: usize, j: usize) -> [f32; 3] {
+    let h = |ii: isize, jj: isize| height((jj.clamp(0, n as isize - 1) as usize) * n + ii.clamp(0, n as isize - 1) as usize);
     let dx = h(i as isize + 1, j as isize) - h(i as isize - 1, j as isize);
     let dz = h(i as isize, j as isize + 1) - h(i as isize, j as isize - 1);
     glam::Vec3::new(-dx, 2.0 * cell, -dz).normalize().to_array()
@@ -879,9 +879,13 @@ impl LandscapeTiles {
             for i in i0..=i1 {
                 let k = j * n + i;
                 let (x, z) = grid_xz(self.half, cell, i, j);
-                let rgb = self.colours.rgb_on(self.spots[k], at.raw[k], grid_normal(&at.raw, n, cell, i, j)[1]);
+                let rgb = self.colours.rgb_on(self.spots[k], at.raw[k], grid_normal(|k| at.raw[k], n, cell, i, j)[1]);
                 mesh.positions.push([x, at.drawn(k), z]);
-                mesh.normals.push(grid_normal(&at.kept, n, cell, i, j));
+                mesh.normals.push(grid_normal(|k| at.kept[k], n, cell, i, j));
+                // [r44-ground] And the ground's own as drawn, gullies and
+                // all: the sun leaves by it (`weathering::sun_leaves`).
+                let own = grid_normal(|k| at.drawn(k), n, cell, i, j);
+                mesh.aux.push([own[0], own[2]]);
                 mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
                 mesh.uvs.push([x, -z]);
             }
@@ -1179,5 +1183,54 @@ mod tile_tests {
         for t in 0..tiles.len() {
             assert!(*tiles.mesh(t) == *fresh.mesh(t));
         }
+    }
+
+    /// [r44-ground] Where the ground as drawn turns its back on a low sun, the
+    /// normal the sun leaves by (`MeshData::aux`) says so more often than the
+    /// one it is shaded with, which knows nothing of the gullies: lit by that
+    /// one alone, whole triangles stood in their own shadow on a lit slope.
+    #[test]
+    fn the_ground_carries_its_own_normal_for_the_sun() {
+        let w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams { relief: 1.0, ..nd_sim::landscape::LandscapeParams::preset(nd_sim::landscape::LandscapePreset::RiverValley, 11) }, ..WorldConfig::default() });
+        let tiles = LandscapeTiles::new(&w, &Palette::default(), 8.0);
+        let sun = glam::Vec3::new(0.94, 0.22, 0.26).normalize();
+        let (mut dark, mut shaded, mut own) = (0, 0.0, 0.0);
+        for m in (0..tiles.len()).map(|t| tiles.mesh(t)) {
+            // (The sides of a hole are not the ground's.)
+            assert!(!m.aux.is_empty() && m.aux.len() <= m.positions.len());
+            let aux = m.aux_full();
+            for t in m.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|k| glam::Vec3::from(m.positions[t[k] as usize]));
+                if (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero().dot(sun) > -0.02 {
+                    continue;
+                }
+                let mean = |f: &dyn Fn(usize) -> glam::Vec3| t.iter().map(|&i| f(i as usize)).sum::<glam::Vec3>().normalize().dot(sun).max(0.0);
+                dark += 1;
+                shaded += mean(&|i| glam::Vec3::from(m.normals[i]));
+                own += mean(&|i| { let [x, z] = aux[i]; glam::Vec3::new(x, (1.0 - x * x - z * z).max(0.0).sqrt(), z) });
+            }
+        }
+        assert!(dark > 1000 && own < shaded * 0.6, "{dark} triangles face away; lit {shaded} by the shading, {own} by their own");
+    }
+
+    /// [r44-ground] A plan of an edit is what an update does, and looking
+    /// leaves the tiles on screen as they are.
+    #[test]
+    fn a_plan_changes_nothing_until_it_is_taken_in() {
+        let pal = Palette::default();
+        let mut w = world();
+        let mut tiles = LandscapeTiles::new(&w, &pal, 8.0);
+        let shown: Vec<u64> = (0..tiles.len()).map(|t| tiles.mesh(t).fingerprint()).collect();
+        w.add_gesture(Gesture::Road { points: vec![Vec2::new(100.0, 200.0), Vec2::new(180.0, 330.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+        w.implement();
+        let plan = tiles.plan(&w, &crate::lot_ground::TerrainProbe::with_cell(&w, 8.0));
+        assert!(shown == (0..tiles.len()).map(|t| tiles.mesh(t).fingerprint()).collect::<Vec<_>>(), "drawn before it was taken in");
+        let ground = tiles.drawn_after(&plan, &w);
+        let p = Vec2::new(140.0, 265.0);
+        let changed = tiles.apply(plan);
+        assert!(!changed.is_empty());
+        let fresh = LandscapeTiles::new(&w, &pal, 8.0);
+        assert!((0..tiles.len()).all(|t| *tiles.mesh(t) == *fresh.mesh(t)));
+        assert_eq!(ground.height(&w, p), fresh.drawn(&w).height(&w, p));
     }
 }

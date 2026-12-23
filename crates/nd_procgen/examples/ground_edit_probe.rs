@@ -82,6 +82,7 @@ fn edits(w: &mut World) {
             w.add_road(&[p, q], 1 + (k % 2) as u8, 1);
             "added"
         };
+        w.implement();
         let now = cells(w);
         let marked = now.iter().filter(|(k, v)| was.get(k).is_none_or(|w| w.0 != v.0)).count();
         let drawn = now.iter().filter(|(k, v)| was.get(k).is_none_or(|w| w.1 != v.1)).count();

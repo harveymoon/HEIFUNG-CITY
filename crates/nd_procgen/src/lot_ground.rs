@@ -59,6 +59,7 @@ pub struct TerrainProbe<'a> {
     /// Blocks along a side.
     blocks: usize,
     /// [r44-ground] What several parts of a redraw ask for, worked out once.
+    uncut: OnceLock<crate::terrain::coast::Coast>,
     coast: OnceLock<crate::terrain::coast::Coast>,
     cut_lots: OnceLock<Vec<LotId>>,
     cut_shore: OnceLock<Vec<crate::water_edge::ShorePiece>>,
@@ -82,12 +83,22 @@ impl<'a> TerrainProbe<'a> {
         }
         let half = world.landscape.land_half();
         let blocks = ((half * 2.0 / cell).ceil() as usize + 1).div_ceil(BLOCK);
-        Self { world, cell, half, reach, max_reach, cache: (0..blocks * blocks).map(|_| OnceLock::new()).collect(), blocks, coast: OnceLock::new(), cut_lots: OnceLock::new(), cut_shore: OnceLock::new() }
+        Self { world, cell, half, reach, max_reach, cache: (0..blocks * blocks).map(|_| OnceLock::new()).collect(), blocks, uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), cut_shore: OnceLock::new() }
     }
 
-    /// The coast as the world stands.
+    /// The coast as the world stands, its sand narrowed beside the cut shore.
     pub fn coast(&self) -> &crate::terrain::coast::Coast {
-        self.coast.get_or_init(|| crate::terrain::coast::Coast::of(self.world))
+        self.coast.get_or_init(|| self.uncut_coast().beside_cuts(self.cut_shore()))
+    }
+
+    pub(crate) fn into_coast(self) -> crate::terrain::coast::Coast {
+        self.coast();
+        self.coast.into_inner().expect("just worked out")
+    }
+
+    /// The coast before the shore is cut.
+    pub(crate) fn uncut_coast(&self) -> &crate::terrain::coast::Coast {
+        self.uncut.get_or_init(|| crate::terrain::coast::Coast::uncut(self.world))
     }
 
     /// The lots cut out of the ground mesh ([`cut_lots_with`]).

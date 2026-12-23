@@ -181,7 +181,7 @@ fn district_gizmos(mut gizmos: Gizmos, tools: Res<ToolState>, cursor: Res<Cursor
         return;
     }
     let w = &sim.world;
-    let lift = |p: SVec2| Vec3::new(p.x, w.surface_height(p) + 0.8, p.y);
+    let lift = |p: SVec2| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 0.8, p.y);
     let c = tools.district.selected.map_or([0.6, 1.6, 1.8], |id| district_color(&sim, id));
     let col = if tools.district.erase { Color::linear_rgb(2.2, 1.2, 0.4) } else { Color::linear_rgb(c[0] * 1.4, c[1] * 1.4, c[2] * 1.4) };
     match tools.district.mode {
@@ -235,7 +235,7 @@ fn district_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Over
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("district_labels")));
     for (id, at) in &cache.2 {
         let Some(d) = w.districts.get(*id) else { continue };
-        let p3 = Vec3::new(at.x, w.surface_height(*at) + 6.0, at.y);
+        let p3 = Vec3::new(at.x, nd_procgen::drawn_ground::surface(w, *at) + 6.0, at.y);
         let Ok(screen) = camera.world_to_viewport(gt, p3) else { continue };
         let c = COLORS[d.color as usize % COLORS.len()];
         let col = egui::Color32::from_rgb((c[0].min(1.0) * 255.0) as u8, (c[1].min(1.0) * 255.0) as u8, (c[2].min(1.0) * 255.0) as u8);

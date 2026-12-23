@@ -122,7 +122,10 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
     let t = -o.y / dir.y;
     let mut hit = o + dir * t;
     // On a landscape, walk the ray onto the ground.
+    // (The ground as drawn: the pointer is over what is seen.)
     if !w.landscape.is_flat() {
+        let drawn = nd_procgen::drawn_ground::current(w);
+        let surface = |p: Vec2| drawn.as_ref().map_or_else(|| w.surface_height(p), |d| d.surface(w, p));
         // [r25-flags] (PT30-1, Harvey: "still can't select this 'nature
         // park'" on a mountain top) From above, march from the eye to the
         // first ground the ray meets. It used to start where the ray meets
@@ -131,12 +134,12 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
         // street beyond its top), so a click on a peak picked what lay
         // past it, or nothing.
         if o.y >= 0.0 {
-            if let Some(p) = ray_march(|p| w.surface_height(p), o, dir) {
+            if let Some(p) = ray_march(surface, o, dir) {
                 return Some(p);
             }
         }
         for _ in 0..6 {
-            let h = w.surface_height(Vec2::new(hit.x, hit.z));
+            let h = surface(Vec2::new(hit.x, hit.z));
             let t = (h - o.y) / dir.y;
             let next = o + dir * t;
             let settled = next.distance(hit) < 0.2;

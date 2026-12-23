@@ -139,7 +139,7 @@ pub(crate) fn dam_readout(d: &nd_sim::dams::DamPlan) -> String {
 /// pointer, green when it can go, red when not, and the plant's reach.
 fn draw_dam_preview(gizmos: &mut Gizmos, tools: &ToolState, step: super::DamStep, c: SVec2, sim: &Sim) {
     let w = &sim.world;
-    let lift = |p: SVec2| Vec3::new(p.x, 1.2 + w.surface_height(p).max(nd_sim::landscape::BANK_HEIGHT), p.y);
+    let lift = |p: SVec2| Vec3::new(p.x, 1.2 + nd_procgen::drawn_ground::surface(w, p).max(nd_sim::landscape::BANK_HEIGHT), p.y);
     let ok = tools.dam_note.as_ref().is_some_and(|n| n.0);
     let col = if ok { Color::linear_rgb(0.3, 2.5, 0.6) } else { Color::linear_rgb(3.0, 0.2, 0.4) };
     let cyan = Color::linear_rgb(0.3, 2.0, 3.0);
@@ -207,7 +207,7 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
             Ok((sid, at, dir)) => {
                 let hw = w.roads.segment(sid).half_width() + if size == nd_sim::tolls::TollSize::Plaza { 8.0 } else { 0.5 };
                 let right = SVec2::new(-dir.y, dir.x);
-                let y = |p: SVec2| Vec3::new(p.x, 1.0 + w.surface_height(p), p.y);
+                let y = |p: SVec2| Vec3::new(p.x, 1.0 + nd_procgen::drawn_ground::surface(w, p), p.y);
                 let near = w.tolls.booths.iter().any(|b| b.pos.distance(at) < nd_sim::tolls::SPACING_M);
                 // [toll-fit] Priced by the road it would stand on.
                 let col = if near || w.economy.treasury < size.cost_for(w.roads.segment(sid).lanes()) { red } else { green };
@@ -228,7 +228,7 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
     if let nd_sim::Placeable::Airport(size) = what {
         match airport_plan(w, size, c).plan {
             Ok(a) => {
-                let y = |p: SVec2| Vec3::new(p.x, w.surface_height(p) + 1.5, p.y);
+                let y = |p: SVec2| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 1.5, p.y);
                 for r in size.runways() {
                     let [p, q] = a.runway_ends(r);
                     gizmos.line(y(p), y(q), Color::linear_rgb(3.0, 3.0, 3.0));
