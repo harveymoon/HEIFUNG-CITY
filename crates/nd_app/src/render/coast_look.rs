@@ -59,6 +59,7 @@ pub(super) struct CoastParams {
     /// x: the swell's height (m); y: the wind, 0..1; z: how clear the water
     /// is (murk a meter); w: how much grows on the sea floor.
     pub sea: Vec4,
+    /// The sand's color; w: how wet the rain has made it, 0..1.
     pub sand: Vec4,
     pub shallow: Vec4,
     pub deep: Vec4,
@@ -246,7 +247,7 @@ fn surf_at(s: f32, foot: vec2<f32>, amp: f32, t: f32, rag: f32) -> Surf {
             let fade = 1.0 - u / SURF_T;
             o.height += h * q * fade;
             o.slope += -h * (-2.0 * a * q * q / 1.25 * fade - q / SURF_T) * dtau;
-            o.face = max(o.face, w.y * steep * (1.0 - smoothstep(0.0, 1.6, u)) * far_);
+            o.face = max(o.face, w.y * w.y * steep * (1.0 - smoothstep(0.0, 1.6, u)) * far_);
             let e = u + rag;
             // (Narrower and torn towards the ends of a piece.)
             let last = mix(0.12, 1.15, broken);
@@ -260,7 +261,7 @@ fn surf_at(s: f32, foot: vec2<f32>, amp: f32, t: f32, rag: f32) -> Surf {
             let fade = 1.0 - v / SURF_T;
             o.height += h * q * fade;
             o.slope += h * (-2.0 * a * q * q / l * fade - q / SURF_T) * dtau;
-            o.face = max(o.face, w.y * steep * smoothstep(1.5, 0.25, v) * far_);
+            o.face = max(o.face, w.y * w.y * steep * smoothstep(1.5, 0.25, v) * far_);
             o.white = max(o.white, broken * smoothstep(0.22, 0.0, v + rag));
         }
     }
@@ -385,6 +386,8 @@ fn shore_ground(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, eye: vec3<f32>,
         // Wet as high as the water has been, drying out above it.
         let top = w.w * (0.86 + 0.3 * n1) + 0.6 * (n2 - 0.5);
         o.wet = max(1.0 - smoothstep(top - 0.8, top + 0.9, up), o.film) * ground;
+        // Rain wets the rest, not quite as dark.
+        o.wet = max(o.wet, 0.8 * coast.sand.w * ground);
         // A broken line of weed and drift at the top of the tide.
         let line = top + 1.6 + 1.6 * (n1 - 0.5);
         let wrack = smoothstep(0.7, 0.0, abs(up - line + 1.4 * (n3 - 0.5))) * smoothstep(0.42, 0.75, c_noise(p * 0.6 + 31.0)) * smoothstep(0.45, 0.62, c_noise(p * 7.0)) * smoothstep(1.2, 0.3, px);
@@ -530,6 +533,7 @@ pub(super) fn sync_coast(
     mut water_mats: ResMut<Assets<WaterMaterial>>,
     mut weather_mats: ResMut<Assets<super::weathering::WeatherMaterial>>,
     cams: Query<&GlobalTransform, With<Camera3d>>,
+    rain: Res<super::street_look::GroundWet>,
     mut fine: Query<(&SurfPatch, &mut Transform, &mut Visibility)>,
     mut last: Local<Option<(u64, u64)>>,
 ) {
@@ -547,7 +551,7 @@ pub(super) fn sync_coast(
             let (n, half) = c.size();
             p.map = Vec4::new(half, n as f32, 1.0, 0.0);
             let (sand, shallow, deep) = nd_procgen::terrain::coast_colors(&w.landscape, &assets.palette);
-            let v = |c: [f32; 3]| Vec4::new(c[0], c[1], c[2], 1.0);
+            let v = |c: [f32; 3]| Vec4::new(c[0], c[1], c[2], 0.0);
             (p.sand, p.shallow, p.deep) = (v(sand), v(shallow), v(deep));
         }
     }
@@ -560,6 +564,7 @@ pub(super) fn sync_coast(
     let (clear, weed) = water_by_climate(w.landscape.params.climate);
     let step = |v: f32, by: f32| (v / by).round() * by;
     p.sea = Vec4::new(step(swell, 0.02), step((swell - SWELL[0]) / SWELL[1], 0.02), clear, weed);
+    p.sand.w = step(rain.0, 0.04);
     let ground = CoastParams { fine: Vec4::ZERO, ..p };
     let dirt = mats.weather[nd_procgen::Surface::Dirt.index()].clone();
     if let Some(h) = &dirt {

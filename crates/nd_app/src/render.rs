@@ -726,6 +726,7 @@ impl Plugin for RenderPlugin {
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()
             .add_systems(Update, (street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
+            .init_resource::<street_look::GroundWet>()
             .add_systems(Update, street_look::sync_wet_roads.after(update_daylight).in_set(SimSet::Sync))
             .add_systems(PostUpdate, street_look::sync_fog_reach.before(heat::apply_heat));
         // Tower cranes slewing on building sites.

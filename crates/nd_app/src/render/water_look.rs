@@ -348,7 +348,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The breakers: a smooth dark face the light comes green through, a
         // torn white crest, lace left lying behind.
         if in_surf {
-            rgb = mix(rgb, mix(green, coast.shallow.rgb, 0.3) * 0.75, surf.face * 0.7);
+            // (Over deep water no greener than a shade off the water around it.)
+            let face = mix(mix(green, coast.shallow.rgb, 0.3) * 0.75, rgb * vec3(0.8, 1.2, 1.05), 0.8 * smoothstep(0.03, 0.75, blue));
+            rgb = mix(rgb, face, surf.face * 0.7);
             alpha = max(alpha, surf.face * 0.88);
             let torn = 0.62 + 0.38 * smoothstep(0.25, 0.6, c_noise(p * 1.7) * 0.6 + c_noise(c_turn(p) * 4.3) * 0.4);
             let froth = c_noise(p * 6.0) * 0.5 + c_noise(c_turn(p) * 17.0) * 0.5;
