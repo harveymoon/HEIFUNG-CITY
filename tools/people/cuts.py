@@ -1,0 +1,439 @@
+"""[r45-people] Clothes, cut out of the source's close suit: where a cut ends,
+how much room it has, how it hangs, its folds and hems. Every step follows
+from the shape it is given, so one cut (same vertices, same faces) is made
+again on every body: a child's T-shirt and a heavy man's are the same mesh.
+
+Lengths are the source's (0.1 m) on the reference, the average grown-up
+everything is marked out on; on another body they grow with its height.
+Heights on the torso count from the hip joints."""
+
+import numpy as np
+
+import meshops as mo
+import rig as rg
+
+LIMBS = {
+    "arm": ("upperarm", "forearm", "hand"),
+    "leg": ("thigh", "shin", "foot"),
+}
+# Part numbers: the torso, then each limb.
+TORSO, ARM_L, ARM_R, LEG_L, LEG_R = range(5)
+LIMB_OF = {ARM_L: ("arm", "L"), ARM_R: ("arm", "R"), LEG_L: ("leg", "L"), LEG_R: ("leg", "R")}
+# The band of faces that only show from close by (a hem's inside, a mouth's,
+# a shoe's lining): the closest level alone has them.
+INSIDE = 9
+# About how thick each part is, for cloth coordinates.
+GIRTH = {TORSO: 1.35, ARM_L: 0.6, ARM_R: 0.6, LEG_L: 0.85, LEG_R: 0.85}
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def along(p, joints):
+    """How far along a three-joint limb: 0 at the first, 1 at the second, 2 at
+    the third, straight on past both ends; and the point of its axis there."""
+    a, b, c = joints
+    u, w = b - a, c - b
+    s = ((p - a) @ u) / (u @ u)
+    t = ((p - b) @ w) / (w @ w)
+    # The bisecting plane of the middle joint parts the two.
+    m = u / np.linalg.norm(u) + w / np.linalg.norm(w)
+    low = (p - b) @ m > 0
+    out = np.where(low, 1 + np.maximum(t, 0), np.minimum(s, 1))
+    axis = np.where(low[:, None], b + np.maximum(t, 0)[:, None] * w, a + np.minimum(s, 1)[:, None] * u)
+    return out, axis
+
+
+def round_limb(p, joints):
+    """The angle around a limb (0 in front, toward +x to one side)."""
+    t, ax = along(p, joints)
+    d = unit(joints[2] - joints[0])
+    fw = unit(np.array([0, 0, 1.0]) - d * d[2])
+    sd = np.cross(d, fw)
+    return t, np.arctan2((p - ax) @ sd, (p - ax) @ fw)
+
+
+def under(points, dirs, v, tris, far=1.2):
+    """Where rays from `points` along `dirs` first meet the triangles:
+    (triangle or -1, its second and third corner's shares)."""
+    a, e1, e2 = v[tris[:, 0]], v[tris[:, 1]] - v[tris[:, 0]], v[tris[:, 2]] - v[tris[:, 0]]
+    mid, rad = v[tris].mean(1), None
+    hit, b1, b2 = np.full(len(points), -1), np.zeros(len(points)), np.zeros(len(points))
+    order = np.argsort(mid[:, 1])
+    ys = mid[order, 1]
+    del rad
+    for i, (o, d) in enumerate(zip(points, dirs)):
+        lo, hi = np.searchsorted(ys, [min(o[1], o[1] + d[1] * far) - 0.35, max(o[1], o[1] + d[1] * far) + 0.35])
+        f = order[lo:hi]
+        f = f[((mid[f] - o) ** 2).sum(1) < (far + 0.4) ** 2]
+        h = np.cross(d, e2[f])
+        det = (e1[f] * h).sum(1)
+        ok = np.abs(det) > 1e-9
+        inv = 1 / np.where(ok, det, 1)
+        w = o - a[f]
+        u = (w * h).sum(1) * inv
+        q = np.cross(w, e1[f])
+        x = (q @ d) * inv
+        t = (e2[f] * q).sum(1) * inv
+        ok &= (u > -1e-4) & (x > -1e-4) & (u + x < 1 + 1e-4) & (t > -0.12) & (t < far)
+        if ok.any():
+            j = np.nonzero(ok)[0][np.argmin(t[ok])]
+            hit[i], b1[i], b2[i] = f[j], u[j], x[j]
+    return hit, b1, b2
+
+
+class Shape:
+    """One body to cut on: the suit made smooth and drawn in to the limbs, and
+    where its limbs are."""
+
+    def __init__(self, kit, v):
+        self.kit, self.v = kit, v
+        self.heads = kit.rig.heads(v)
+        self.cc = kit.cc(v)
+        self.nc = mo.vertex_normals(self.cc, kit.cc_tris)
+        if kit.ref is not None:
+            # The source's suit is loose on arms and legs: off with what is
+            # over the limb, evened out.
+            gap, there = np.zeros(len(self.cc)), np.zeros(len(self.cc))
+            on = kit.under(v)
+            gap[kit.limbs] = np.clip(((self.cc[kit.limbs] - on) * self.nc[kit.limbs]).sum(1), 0, 0.6)
+            there[kit.limbs] = 1
+            gap = kit.even.run(gap, 6, 0.5) / np.maximum(kit.even.run(there, 6, 0.5), 0.05) * kit.draw
+            self.cc = self.cc - self.nc * gap[:, None]
+            self.nc = mo.vertex_normals(self.cc, kit.cc_tris)
+        self.sole = v[kit.feet, 1].min()
+        # Its size against the reference.
+        self.k = 1.0 if kit.ref is None else (v[kit.rig.crown, 1] - self.sole) / (kit.ref.v[kit.rig.crown, 1] - kit.ref.sole)
+
+    def h(self, bone):
+        return self.heads[rg.INDEX[bone]]
+
+    def limb(self, which, s):
+        return [self.h(f"{b}.{s}") for b in LIMBS[which]]
+
+
+class Kit:
+    """The suit, one step finer, with what every cut asks of it."""
+
+    def __init__(self, src, rig):
+        self.src, self.rig, self.ref = src, rig, None
+        ids, quads = mo.compact(src.quads["helper-tights"])
+        mix, self.cc_quads = mo.catmull_clark(quads, len(ids))
+        self.cc = mo.Mix.of(ids).then(mix)
+        self.cc_tris = mo.tris_of(self.cc_quads)
+        self.w = self.cc(rig.w)
+        self.w /= self.w.sum(1, keepdims=True)
+        body = np.unique(src.quads["body"])
+        self.feet = body[src.base[body, 1] < -7.6]
+        v = (src.average("female", "young") + src.average("male", "young")) / 2
+        self.ref = Shape(self, v)
+        self.part, self.t = self.parts_of(self.ref.cc, self.w)
+        # What of the limbs lies under each of the suit's vertices.
+        self.limbs = np.nonzero((self.part != TORSO) & (self.t < 2.02))[0]
+        self.draw = np.where(self.part != TORSO, smoothstep(0.1, 0.45, self.t), 0.0)
+        tris = mo.tris_of(src.quads["body"])
+        hit, b1, b2 = under(self.ref.cc[self.limbs] + self.ref.nc[self.limbs] * 0.05, -self.ref.nc[self.limbs], v, tris)
+        self.hip = self.ref.h("thigh.L")[1]
+        self.limbs, hit, b1, b2 = (x[hit >= 0] for x in (self.limbs, hit, b1, b2))
+        self.under = mo.Mix(tris[hit], np.stack([1 - b1 - b2, b1, b2], 1))
+        self.even = mo.Smooth(self.cc_tris, len(self.cc.idx))
+        self.body_tris = tris
+        self.mouth = v[np.linalg.norm(src.target("mouth/mouth-lowerlip-volume-incr"), axis=1) > 0.02].mean(0)
+        # The ears, by what moves them.
+        self.ear = sum(np.linalg.norm(src.target(f"ears/{s}-ear-{n}"), axis=1) for s in "lr" for n in ("scale-incr", "wing-incr"))
+        self.ear = self.ear > 0.45 * self.ear.max()
+        self.ref = Shape(self, v)
+        self.ref.k = 1.0
+
+    def parts_of(self, p, w):
+        """Which part of the reference's body each point is of, and how far
+        along its limb."""
+        part, t = np.zeros(len(p), int), np.zeros(len(p))
+        for k, (l, s) in LIMB_OF.items():
+            names = ("upperarm", "forearm", "twist", "hand", "fingers", "tips", "thumb") if l == "arm" else ("thigh", "shin", "foot", "toes")
+            m = sum(w[:, rg.INDEX[f"{b}.{s}"]] for b in names) > 0.5
+            part[m] = k
+            t[m] = along(p[m], self.ref.limb(l, s))[0]
+        return part, t
+
+
+def hull(points, ang, n=48):
+    """The radius of the points' convex outline (around the origin) at angles."""
+    th = np.arange(n) * 2 * np.pi / n
+    h = (points @ np.stack([np.cos(th), np.sin(th)])).max(0)
+    c = np.cos(ang[:, None] - th[None])
+    return np.where(c > 0.05, h[None] / np.maximum(c, 0.05), 99.0).min(1)
+
+
+class Hem:
+    """How a border ends: cloth of a `thick`ness turned `deep` inside, after
+    running on for `longer` in `rings` steps."""
+
+    def __init__(self, thick=0.035, deep=0.3, longer=0.0, rings=3, room=0.1, close=0.05):
+        self.thick, self.deep, self.longer, self.rings, self.room, self.close = thick, deep, longer, rings, room, close
+
+
+class Cut:
+    """A piece of clothing: `field` is >= 0 on the suit's vertices where it is,
+    `ease` the room over the body, `hang`: per part, how fast cloth may close
+    in again below a wide spot; `folds`; `hem_of(middle, part)` the `Hem` of
+    each border; `band` marks faces of another cloth (ribs, cuffs)."""
+
+    def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), band=None, over_legs=False):
+        self.kit, self.name, self.hang, self.smooth = kit, name, hang or {}, smooth
+        r = kit.ref
+        self.mix, tris, _ = mo.clip(kit.cc_tris, field, len(r.cc))
+        n0 = len(self.mix.idx)
+        self.n0 = n0
+        near = self.mix.idx[np.arange(n0), np.argmax(self.mix.w, 1)]
+        part = kit.part[near]
+        if over_legs:
+            # A top hangs around the hips as one, not around each leg.
+            part = np.where(part > 2, 0, part)
+        t, ease, w = self.mix(kit.t), self.mix(ease), self.mix(kit.w)
+        self.least = self.mix(np.broadcast_to(np.asarray(least, float), len(r.cc)))
+        # Borders that run on.
+        self.on, self.hems, n, faces = [], [], n0, [tris]
+        for loop in mo.loops(tris):
+            loop = np.array(loop)
+            h = hem_of(r.cc[near[loop]].mean(0) - [0, kit.hip, 0], part[loop[0]])
+            last = loop
+            if h.longer:
+                rings = []
+                for _ in range(h.rings):
+                    ring = np.arange(n, n + len(loop))
+                    n += len(loop)
+                    faces += self._band(last, ring)
+                    rings.append(ring)
+                    last = ring
+                self.on.append((h, loop, rings))
+                m = len(loop) * h.rings
+                part, t = np.concatenate([part, np.repeat(part[loop[0]], m)]), np.concatenate([t, np.repeat(t[loop].max(), m)])
+                ease = np.concatenate([ease, np.full(m, h.room)])
+                w = np.concatenate([w, np.tile(w[loop], (h.rings, 1))])
+            self.hems.append((h, last))
+        self.part, self.t, self.ease, self.n1 = part, t, ease, n
+        self.cloth = np.concatenate(faces)
+        self.relax = mo.Smooth(self.cloth, n)
+        # And turn in.
+        self.turn, faces = [], [self.cloth]
+        for h, last in self.hems:
+            a, b = np.arange(n, n + len(last)), np.arange(n + len(last), n + 2 * len(last))
+            n += 2 * len(last)
+            faces += self._band(last, a) + self._band(a, b)
+            self.turn.append((h, last, a, b))
+        self.n, self.tris = n, np.concatenate(faces)
+        self.fold = np.zeros(self.n1)
+        base = self.shape(r, folds=False)[0]
+        self._follow(base, w)
+        self.uv, self.chart = self._unwrap(base)
+        for f in folds:
+            self.fold += f(self, base[: self.n1])
+        self.band = np.zeros(len(self.tris), int) if band is None else band(self, base)
+        # What is turned in shows only from close by.
+        self.band[len(self.cloth) :] = INSIDE
+
+    @staticmethod
+    def _band(last, ring):
+        nx = np.roll(np.arange(len(last)), -1)
+        return [np.stack([last[nx], last, ring], 1), np.stack([last[nx], ring, ring[nx]], 1)]
+
+    def _follow(self, base, w):
+        """Bone weights: the suit's own; where cloth runs on below the hips,
+        those of the body under it, evened out around the ring."""
+        for h, loop, rings in self.on:
+            if self.part[loop[0]] != TORSO:
+                continue
+            for ring in rings:
+                d = ((base[ring][:, None] - self.kit.ref.cc[None, :, :]) ** 2).sum(2)
+                near = np.argsort(d, 1)[:, :12]
+                x = self.kit.w[near].mean(1)
+                for _ in range(12):
+                    x = (x + np.roll(x, 1, 0) + np.roll(x, -1, 0)) / 3
+                w[ring] = x
+        self.w = np.concatenate([w] + [np.concatenate([w[last], w[last]]) for _, last, _, _ in self.turn])
+
+    def _axis(self, s, p):
+        """Each vertex's limb axis point and how far down it is (in lengths)."""
+        ax, down = np.zeros_like(p), np.zeros(len(p))
+        torso = self.part == TORSO
+        y = p[torso, 1]
+        c = s.cc[self.kit.part == TORSO]
+        bins = np.linspace(c[:, 1].min(), c[:, 1].max(), 14)
+        mid = lambda q: (q.min() + q.max()) / 2
+        near = [np.abs(c[:, 1] - b) < 0.45 * s.k for b in bins]
+        z = np.array([mid(c[m, 2]) if m.any() else 0.0 for m in near])
+        ax[torso] = np.stack([np.zeros_like(y), y, np.interp(y, bins, z)], 1)
+        down[torso] = -y
+        for k, (l, d) in LIMB_OF.items():
+            m = self.part == k
+            if m.any():
+                j = s.limb(l, d)
+                t, a = along(p[m], j)
+                ax[m] = a
+                l0, l1 = np.linalg.norm(j[1] - j[0]), np.linalg.norm(j[2] - j[1])
+                down[m] = np.where(t < 1, t * l0, l0 + (t - 1) * l1)
+        return ax, down
+
+    def _drape(self, s, q):
+        """Cloth hangs: a vertex is at least as far out as the ones above it,
+        less what its slope lets it close in."""
+        ax, down = self._axis(s, q)
+        rad = q - ax
+        r = np.linalg.norm(rad, axis=1)
+        e = self.relax.edges
+        e = e[(e < self.n0).all(1)]
+        a = np.where(down[e[:, 0]] < down[e[:, 1]], e[:, 0], e[:, 1])
+        b = e.sum(1) - a
+        slope = np.full(len(q), 9.0)
+        for k, f in self.hang.items():
+            m = self.part == k
+            slope[m] = f(self.t[m]) if callable(f) else f
+        ok = (self.part[a] == self.part[b]) & (slope[b] < 5)
+        a, b = a[ok], b[ok]
+        drop = (down[b] - down[a]) * slope[b]
+        r2 = r.copy()
+        for _ in range(70):
+            old = r2.copy()
+            np.maximum.at(r2, b, old[a] - drop)
+            if np.abs(r2 - old).max() < 1e-4:
+                break
+        return ax + rad * (r2 / np.maximum(r, 1e-6))[:, None]
+
+    def _run_on(self, s, q):
+        """The rings of borders that run on: straight down the torso around
+        everything under it, or along a limb. Also how far out each ring must
+        stay whatever evens it."""
+        floor = []
+        for h, loop, rings in self.on:
+            k = self.part[loop[0]]
+            c = q[loop].mean(0)
+            if k == TORSO:
+                d, u, v = np.array([0, -1.0, 0]), np.array([1.0, 0, 0]), np.array([0, 0, 1.0])
+            else:
+                j = s.limb(*LIMB_OF[k])
+                d = unit(j[2] - j[1])
+                u = unit(np.cross(d, [0, 0, 1.0]))
+                v = np.cross(d, u)
+            o = q[loop] - c
+            r, ang, skew = np.hypot(o @ u, o @ v), np.arctan2(o @ v, o @ u), o @ d
+            for i, ring in enumerate(rings):
+                step = h.longer * s.k * (i + 1) / len(rings)
+                r = r - h.close * h.longer * s.k / len(rings)
+                least = np.zeros(len(r))
+                if k == TORSO:
+                    under = (s.v_part <= TORSO) | (s.v_part >= LEG_L)
+                    m = under & (np.abs(s.cc @ d - (c @ d + step)) < 0.22 * s.k)
+                    if m.any():
+                        least = hull((s.cc[m] - c) @ np.stack([u, v], 1), ang) + h.room * s.k
+                        for _ in range(6):
+                            least = (least + np.roll(least, 1) + np.roll(least, -1)) / 3
+                        r = np.maximum(r, least)
+                else:
+                    least = np.full(len(r), h.room * s.k)
+                    r = np.maximum(r, least)
+                floor.append((ring, c + d * step, u, v, least))
+                q[ring] = c + d * step + d * (skew * (1 - (i + 1) / len(rings)))[:, None] + np.outer(np.cos(ang) * r, u) + np.outer(np.sin(ang) * r, v)
+        return q, floor
+
+    def shape(self, s, folds=True):
+        """This cut on body `s`: positions and normals."""
+        s.v_part = self.kit.part
+        p, nr = self.mix(s.cc), unit(self.mix(s.nc))
+        q = np.zeros((self.n1, 3))
+        q[: self.n0] = p + nr * (self.ease[: self.n0] * s.k)[:, None]
+        if self.hang:
+            q[: self.n0] = self._drape(s, q)[: self.n0]
+        q, floor = self._run_on(s, q)
+        low = np.minimum(self.least, self.ease[: self.n0]) * s.k
+        # Cloth spans the body's hollows: the torso's more than a sleeve.
+        most = max(self.smooth)
+        for i in range(most):
+            still = np.where(self.part == TORSO, i >= self.smooth[0], i >= self.smooth[1]).astype(float)
+            q = self.relax.run(q, 1, 0.5, still)
+            d = ((q[: self.n0] - p) * nr).sum(1)
+            q[: self.n0] += nr * np.maximum(low - d, 0)[:, None]
+            for ring, c, u, v, least in floor:
+                x, z = (q[ring] - c) @ u, (q[ring] - c) @ v
+                grow = np.maximum(least / np.maximum(np.hypot(x, z), 1e-6) - 1, 0)
+                q[ring] += np.outer(x * grow, u) + np.outer(z * grow, v)
+        nq = mo.vertex_normals(q, self.cloth)
+        if folds:
+            q = q + nq * (self.fold * s.k)[:, None]
+            nq = mo.vertex_normals(q, self.cloth)
+        out = np.concatenate([q, np.zeros((self.n - self.n1, 3))])
+        for h, last, a, b in self.turn:
+            tan = unit(q[np.roll(last, -1)] - q[np.roll(last, 1)])
+            off = np.cross(tan, nq[last])
+            off = unit(off + np.roll(off, 1, 0) + np.roll(off, -1, 0))
+            out[a] = q[last] - nq[last] * h.thick * s.k + off * 0.01
+            out[b] = out[a] - off * h.deep * s.k - nq[last] * 0.02 * s.k
+        return out, mo.vertex_normals(out, self.tris)
+
+    def _unwrap(self, p):
+        """Cloth coordinates in meters for every face corner: around the limb
+        and along it, one chart a limb."""
+        part = np.concatenate([self.part] + [np.tile(self.part[last], 2) for _, last, _, _ in self.turn])
+        fp = np.array([np.bincount(part[t], minlength=5).argmax() for t in self.tris])
+        uv = np.zeros((len(self.tris), 3, 2))
+        for k in range(5):
+            f = np.nonzero(fp == k)[0]
+            if not len(f):
+                continue
+            q = p[self.tris[f]].reshape(-1, 3)
+            if k == TORSO:
+                ang, down = np.arctan2(q[:, 0], q[:, 2] - 0.1), -q[:, 1]
+            else:
+                j = self.kit.ref.limb(*LIMB_OF[k])
+                t, ang = round_limb(q, j)
+                down = t * np.linalg.norm(j[1] - j[0])
+            ang = ang.reshape(-1, 3)
+            # Corners of one face on one side of the seam.
+            mid = np.angle(np.exp(1j * ang).mean(1))
+            ang = mid[:, None] + np.angle(np.exp(1j * (ang - mid[:, None])))
+            uv[f] = np.stack([ang * GIRTH[k] * 0.1, down.reshape(-1, 3) * 0.1], 2)
+        return uv, fp
+
+
+def crease(part, t, ang, tilt, length, width, high):
+    """One fold: at `t` along a limb (or, on the torso, at a height) and
+    `ang` around it (0 in front), a ridge with a dip on either side."""
+
+    def f(cut, p):
+        m = cut.part == part
+        out = np.zeros(len(p))
+        if not m.any():
+            return out
+        q = p[m]
+        if part == TORSO:
+            a, s = np.arctan2(q[:, 0], q[:, 2] - 0.1), t - (q[:, 1] - cut.kit.hip)
+        else:
+            j = cut.kit.ref.limb(*LIMB_OF[part])
+            tt, a = round_limb(q, j)
+            s = (tt - t) * np.linalg.norm(j[1] - j[0])
+        u = np.angle(np.exp(1j * (a - ang))) * GIRTH[part]
+        c, sn = np.cos(tilt), np.sin(tilt)
+        x, y = u * c + s * sn, -u * sn + s * c
+        g = lambda k: np.exp(-(((y - k * width * 1.7) / width) ** 2))
+        out[m] = high * np.exp(-((x / length) ** 2)) * (g(0) - 0.45 * g(1) - 0.45 * g(-1))
+        return out
+
+    return f
+
+
+def folds(seed, spec):
+    """A handful of creases about each (part, t, ang, spread_t, spread_ang,
+    tilt, length, width, high, how many)."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for part, t, ang, st, sa, tilt, length, width, high, n in spec:
+        for i in range(n):
+            k = (i + 0.5) / n * 2 - 1 if n > 1 else 0.0
+            out.append(crease(part, t + st * (k + rng.uniform(-0.25, 0.25)), ang + sa * rng.uniform(-1, 1), tilt + rng.uniform(-0.25, 0.25), length * rng.uniform(0.7, 1.3), width * rng.uniform(0.8, 1.2), high * rng.uniform(0.6, 1.1)))
+    return out

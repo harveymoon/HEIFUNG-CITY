@@ -1,0 +1,381 @@
+"""[r45-people] Everything of a person that is not cloth cut from the suit:
+the skin that shows, eyes, brows, hair, shoes. Each part has faces, texture
+coordinates per corner, bone weights, and `shape(body)` -> positions and
+normals, so it follows every body as the clothes do.
+
+Only skin that clothes leave open is ever cut out: head and neck to under a
+collar, hands and arms to under a sleeve, shins between shorts and shoes."""
+
+import numpy as np
+
+import meshops as mo
+import raster
+import rig as rg
+from cuts import INSIDE, smoothstep, unit
+from wardrobe import neckline
+
+EYE_SPOKES = 14
+
+
+class Skin:
+    """A piece of the body's own surface, cut along a field on the reference."""
+
+    def __init__(self, kit, name, faces, field, shut=0.0, inner=None):
+        self.kit, self.name = kit, name
+        src = kit.src
+        tris, uvs = mo.tris_of(src.quads["body"]), mo.tris_of(src.quad_uvs["body"])
+        tris, uvs = tris[faces], uvs[faces]
+        ids, t = mo.compact(tris)
+        mix, t, old = mo.clip(t, field[ids], len(ids))
+        self.mix = mo.Mix.of(ids).then(mix)
+        # Texture coordinates at the new corners, from the old face's.
+        self.uv = bary_uv(self.mix(kit.ref.v)[t], kit.ref.v[tris[old]], src.uv[uvs[old]])
+        self.band = np.zeros(len(t), int) if inner is None else np.where(inner[faces][old], INSIDE, 0)
+        p = self.mix(kit.ref.v)
+        for loop in mo.loops(t):
+            if not shut or np.ptp(p[loop], 0).max() > shut:
+                continue
+            # A hole that leads inside (mouth, nostril, ear, eye socket):
+            # closed by a dark bottom.
+            mid = len(self.mix.idx)
+            self.mix = mo.stack(self.mix, mo.Mix(self.mix.idx[loop].reshape(1, -1), self.mix.w[loop].reshape(1, -1) / len(loop)).pack())
+            a, b = np.array(loop), np.roll(loop, -1)
+            fan = np.stack([b, a, np.full(len(a), mid)], 1)
+            t = np.concatenate([t, fan])
+            self.uv = np.concatenate([self.uv, np.full((len(fan), 3, 2), 0.02)])
+            self.band = np.concatenate([self.band, np.full(len(fan), INSIDE)])
+        self.tris = t
+        self.w = self.mix(kit.rig.w)
+        self.w /= self.w.sum(1, keepdims=True)
+
+    def shape(self, s):
+        # Smooth over the edge of the cut: normals of the whole body.
+        n = mo.vertex_normals(s.v, self.kit.body_tris)
+        return self.mix(s.v), unit(self.mix(n))
+
+
+def bary_uv(p, tri, uv):
+    """Texture coordinates of the corners `p` (T, 3, 3) lying in the triangles
+    `tri` (T, 3, 3) that have `uv` (T, 3, 2)."""
+    a, e1, e2 = tri[:, 0], tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+    d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+    det = np.maximum(d11 * d22 - d12 * d12, 1e-18)
+    out = np.zeros(p.shape[:2] + (2,))
+    for i in range(3):
+        w = p[:, i] - a
+        x, y = (w * e1).sum(1), (w * e2).sum(1)
+        b1, b2 = (d22 * x - d12 * y) / det, (d11 * y - d12 * x) / det
+        out[:, i] = uv[:, 0] * (1 - b1 - b2)[:, None] + uv[:, 1] * b1[:, None] + uv[:, 2] * b2[:, None]
+    return out
+
+
+def shown(kit):
+    """Faces of the head that are ever seen, and the ones behind them (so lips
+    and lids roll inward): not the throat, nor behind the eyes. Two masks:
+    all of these, and those behind alone."""
+    src, tris = kit.src, kit.body_tris
+    eyes = np.concatenate([mo.tris_of(src.quads["helper-l-eye"]), mo.tris_of(src.quads["helper-r-eye"])])
+    v = kit.ref.v
+    c = v[tris].mean(1)
+    region = np.nonzero((c[:, 1] > kit.ref.h("neck")[1] - 0.9) & (np.abs(c[:, 0]) < 2.2))[0]
+    dirs = raster.directions(90)
+    dirs = dirs[dirs[:, 1] > -0.8]
+    seen = np.zeros(len(tris), bool)
+    for s in (v, src.average("female", "child"), src.average("male", "old")):
+        a = raster.seen_from(s, np.concatenate([tris[region], eyes]), dirs, 45)
+        seen[region] |= a[: len(region)] > 0.03
+    first = seen.copy()
+    mouth = np.linalg.norm(c - kit.mouth, axis=1) < 0.45
+    for i in range(4):
+        near = np.zeros(len(v), bool)
+        near[tris[seen]] = True
+        seen |= near[tris].any(1) & (mouth | (i == 0))
+    return seen, seen & ~first
+
+
+# The hairline of short hair, in degrees from the face around to the nape, and
+# its height over the eyes: forehead, temple, sideburn, over the ear, behind
+# it, nape.
+SHORT = [(0, 0.66), (18, 0.67), (34, 0.68), (47, 0.58), (56, 0.36), (63, 0.10), (69, -0.12), (75, -0.16), (80, 0.02), (87, 0.16), (101, 0.17), (112, -0.05), (124, -0.45), (145, -0.86), (180, -0.96)]
+
+
+def hairline(kit, p, line):
+    """How far above the hairline each point is, on the reference."""
+    e = (kit.ref.v[kit.src.quads["helper-l-eye"]].mean((0, 1)) + kit.ref.v[kit.src.quads["helper-r-eye"]].mean((0, 1))) / 2
+    ang = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - 0.42))
+    a, y = np.array(line).T
+    # Rounded corners: the line's average over a few degrees.
+    h = np.mean([np.interp(180 - np.abs(180 - np.abs(ang + d)), a, y) for d in (-5, -2.5, 0, 2.5, 5)], 0)
+    return p[:, 1] - e[1] - h
+
+
+def fine(kit, faces, times):
+    """Faces of the body, each in 4 ** times."""
+    ids, t = mo.compact(kit.body_tris[faces])
+    mix, t = mo.split(t, len(ids), times)
+    return mo.Mix.of(ids).then(mix), t
+
+
+class Hair:
+    """A shell over the scalp from the hairline up, `high(p, far)` thick, `far`
+    being the way to its edge."""
+
+    def __init__(self, kit, name, line, high, faces, evens=8):
+        self.kit, self.name, self.evens = kit, name, evens
+        # Not on the ears.
+        self.mix, t = fine(kit, faces[~kit.ear[kit.body_tris[faces]].any(1)], 2)
+        p = self.mix(kit.ref.v)
+        mix, t, _ = mo.clip(t, hairline(kit, p, line), len(p))
+        ids, self.tris = mo.compact(t[mo.largest(t, len(mix.idx))])
+        self.mix = self.mix.then(mix.take(ids))
+        t, p = self.tris, self.mix(kit.ref.v)
+        rim = p[np.unique(np.concatenate(mo.loops(t)))]
+        far = np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1)
+        self.thick = high(p, far)
+        self.relax = mo.Smooth(t, len(p))
+        w = np.zeros((len(p), len(rg.BONES)))
+        w[:, rg.INDEX["head"]] = 1
+        self.w = w
+        # Along the strands: from the crown out.
+        q = p - kit.ref.h("head") - [0, 0.3, 0]
+        a = np.arctan2(q[:, 0], q[:, 2])
+        self.uv = np.stack([a / (2 * np.pi), np.arccos(np.clip(unit(q)[:, 1], -1, 1)) / np.pi], 1)[t]
+        self.uv[..., 0] = self.uv[:, :1, 0] + (self.uv[..., 0] - self.uv[:, :1, 0] + 0.5) % 1.0 - 0.5
+        self.band = np.zeros(len(t), int)
+
+    def shape(self, s):
+        p = self.mix(s.v)
+        n = unit(self.mix(mo.vertex_normals(s.v, self.kit.body_tris)))
+        n = unit(self.relax.run(n, 4))
+        q = p + n * (self.thick * s.k ** 0.5)[:, None]
+        q = self.relax.run(q, self.evens, 0.5, self.relax.border.astype(float))
+        return q, mo.vertex_normals(q, self.tris)
+
+
+class Brows:
+    """Two thin patches on the brow ridge."""
+
+    def __init__(self, kit, faces):
+        self.kit, self.name = kit, "brows"
+        self.mix, t = fine(kit, faces, 3)
+        p = self.mix(kit.ref.v)
+        e = kit.src.quads["helper-l-eye"]
+        eye = kit.ref.v[e].mean((0, 1))
+        x = np.abs(p[:, 0]) - eye[0]
+        # Inner end thick, outer end thin, the arch past the middle.
+        mid = eye[1] + np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.222, 0.248, 0.268, 0.262, 0.222])
+        half = np.interp(x, [-0.19, -0.13, 0.05, 0.26], [0.020, 0.031, 0.026, 0.010])
+        f = half - np.abs(p[:, 1] - mid)
+        f = np.minimum(f, np.minimum(x + 0.180, 0.262 - x) * 0.35)
+        f = np.where(p[:, 2] > 0.8, f, -1)
+        mix, self.tris, _ = mo.clip(t, f, len(p))
+        self.mix = self.mix.then(mix)
+        self.w = np.zeros((len(self.mix.idx), len(rg.BONES)))
+        self.w[:, rg.INDEX["head"]] = 1
+        q = self.mix(kit.ref.v)
+        self.uv = np.stack([(np.abs(q[:, 0]) - eye[0]) / 0.46 + 0.4, (q[:, 1] - eye[1] - 0.2) / 0.2], 1)[self.tris]
+        self.band = np.zeros(len(self.tris), int)
+
+    def shape(self, s):
+        n = unit(self.mix(mo.vertex_normals(s.v, self.kit.body_tris)))
+        return self.mix(s.v) + n * 0.012, n
+
+
+class Eyes:
+    """The front of both eyeballs as rings around the pupil: the texture's v
+    runs from the pupil's middle (0) to the white behind the lids (1)."""
+
+    IRIS = 0.45  # v where the iris ends
+
+    def __init__(self, kit):
+        self.kit, self.name = kit, "eyes"
+        self.sets = [np.unique(kit.src.quads[f"helper-{s}-eye"]) for s in "lr"]
+        # Angles from the gaze: pupil, iris, its rim, white.
+        ang = np.radians([0, 10, 27, 33, 72])
+        v = np.array([0, 0.18, self.IRIS, 0.52, 1.0])
+        d, uv = [[0, 0, 1.0]], [[0.5, 0.0]]
+        for a, r in zip(ang[1:], v[1:]):
+            for k in range(EYE_SPOKES):
+                f = 2 * np.pi * k / EYE_SPOKES
+                # The cornea stands out a little.
+                out = 1.0 + 0.035 * smoothstep(33, 15, np.degrees(a))
+                d.append(np.array([np.sin(a) * np.cos(f), np.sin(a) * np.sin(f), np.cos(a)]) * out)
+                uv.append([k / EYE_SPOKES, r])
+        d[0] = [0, 0, 1.035]
+        self.dirs, uv = np.array(d), np.array(uv)
+        t = [[0, 1 + k, 1 + (k + 1) % EYE_SPOKES] for k in range(EYE_SPOKES)]
+        for r in range(len(ang) - 2):
+            a, b = 1 + r * EYE_SPOKES, 1 + (r + 1) * EYE_SPOKES
+            for k in range(EYE_SPOKES):
+                n = (k + 1) % EYE_SPOKES
+                t += [[a + k, b + k, b + n], [a + k, b + n, a + n]]
+        t = np.array(t)
+        cu = uv[t]
+        cu[..., 0] = np.where((cu[..., 0].max(1) - cu[..., 0].min(1) > 0.5)[:, None] & (cu[..., 0] < 0.5), cu[..., 0] + 1, cu[..., 0])
+        cu[: EYE_SPOKES, 0, 0] = cu[: EYE_SPOKES, 1:, 0].mean(1)
+        self.tris = np.concatenate([t, t + len(self.dirs)])
+        self.uv = np.concatenate([cu, cu])
+        self.w = np.zeros((2 * len(self.dirs), len(rg.BONES)))
+        self.w[:, rg.INDEX["head"]] = 1
+        self.band = np.zeros(len(self.tris), int)
+
+    def shape(self, s):
+        p, n = [], []
+        for ids in self.sets:
+            c = s.v[ids].mean(0)
+            r = np.linalg.norm(s.v[ids] - c, axis=1).mean()
+            p.append(c + self.dirs * r * 0.995)
+            n.append(unit(self.dirs))
+        return np.concatenate(p), np.concatenate(n)
+
+
+class Shoes:
+    """A pair of low sneakers built around the foot: a sole, a wall, an upper
+    that rises from the toes to the ankle, a turned-in collar, laces."""
+
+    # Around the sole from the toe outward: (forward 0..1, side -1..1).
+    AROUND = 26
+    WALL = [0.0, 0.07, 0.17, 0.23]  # heights of the sole's wall
+    UP = [0.0, 0.10, 0.24, 0.42, 0.62, 0.82, 1.0]  # from the wall to the collar
+
+    def __init__(self, kit, name="sneakers", collar=0.92, laces=4):
+        self.kit, self.name, self.collar = kit, name, collar
+        n = self.AROUND
+        rings = len(self.WALL) + len(self.UP) + 1
+        faces, band = [], []
+        # 0 the sole's wall, 1 the upper, 3 laces; the lining and the
+        # underside are inside.
+        for r in range(rings - 1):
+            for k in range(n):
+                a, b, c, d = r * n + k, r * n + (k + 1) % n, (r + 1) * n + (k + 1) % n, (r + 1) * n + k
+                faces += [[a, b, c], [a, c, d]]
+                band += [0 if r < len(self.WALL) - 1 else 1 if r < rings - 2 else INSIDE] * 2
+        # The sole's underside.
+        m = rings * n
+        for k in range(1, n - 1):
+            faces.append([m, m + k + 1, m + k])
+            band.append(INSIDE)
+        m += n
+        self.per = m + laces * 8
+        self.laces = laces
+        for l in range(laces):
+            o = m + l * 8
+            for q in ([0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6]):
+                faces += [[o + q[0], o + q[1], o + q[2]], [o + q[0], o + q[2], o + q[3]]]
+                band += [3, 3]
+        t = np.array(faces)
+        # The left foot's as built, the right mirrored.
+        self.tris = np.concatenate([t, t[:, [0, 2, 1]] + self.per])
+        self.band = np.array(band + band)
+        base, _ = self.shape(kit.ref)
+        uv = np.stack([base[:, 0] * 0.1, base[:, 2] * 0.1 + base[:, 1] * 0.1], 1)
+        self.uv = uv[self.tris]
+        self.w = np.zeros((2 * self.per, len(rg.BONES)))
+        for i, s in enumerate("LR"):
+            sl = slice(i * self.per, (i + 1) * self.per)
+            ball, toe = kit.ref.h(f"toes.{s}"), kit.ref.h(f"foot.{s}")
+            f = smoothstep(-0.25, 0.25, base[sl, 2] - ball[2] + 0.1)
+            # The collar goes with the shin a little.
+            up = 0.35 * smoothstep(0.55, 1.0, (base[sl, 1] - kit.ref.sole) / (toe[1] - kit.ref.sole + 0.25))
+            self.w[sl, rg.INDEX[f"toes.{s}"]] = f
+            self.w[sl, rg.INDEX[f"shin.{s}"]] = up * (1 - f)
+            self.w[sl, rg.INDEX[f"foot.{s}"]] = (1 - f) * (1 - up)
+
+    def one(self, s, side):
+        """One shoe in its own frame (forward, up, outward), then in place."""
+        ank, ball = s.h(f"foot.{side}"), s.h(f"toes.{side}")
+        tip = s.kit.rig.points(s.v, s.sole)[rg.POINTS.index(f"toetip.{side}")]
+        k = s.k
+        fwd = unit((tip - ank) * [1, 0, 1])
+        out = np.array([fwd[2], 0, -fwd[0]])
+        if out[0] * (1 if side == "L" else -1) < 0:
+            out = -out
+        heel = ank * [1, 0, 1] + [0, s.sole, 0] - fwd * 0.62 * k
+        length = (tip - heel) @ fwd + 0.20 * k
+        ang = np.arange(self.AROUND) * 2 * np.pi / self.AROUND
+        # The sole's outline: round toe, waist on the inner side, round heel.
+        x = 0.5 + 0.5 * np.cos(ang)
+        z = np.sin(ang)
+        x = 0.5 + 0.5 * np.sign(np.cos(ang)) * np.abs(np.cos(ang)) ** 0.86
+        wide = np.interp(x, [0, 0.12, 0.35, 0.55, 0.74, 0.9, 1.0], [0.30, 0.35, 0.36, 0.42, 0.48, 0.42, 0.30]) * k
+        waist = np.where(z < 0, 0.05 * np.exp(-(((x - 0.42) / 0.16) ** 2)), 0) * k
+        zz = np.sign(z) * np.abs(z) ** 0.80 * wide - np.sign(z) * waist
+        # The big toe side runs straighter.
+        zz = zz - 0.05 * k * smoothstep(0.55, 1.0, x)
+        spring = 0.10 * k * smoothstep(0.78, 1.0, x) ** 1.5
+        rings = []
+        for i, h in enumerate(self.WALL):
+            g = [0.93, 1.0, 1.02, 0.99][i]
+            rings.append(np.stack([(0.5 + (x - 0.5) * (1.0 + (g - 1) * 0.4)) * length, h * k + spring * 1.0, zz * g], 1))
+        # The collar: an opening around the ankle, higher at the heel.
+        ax = (ank - heel) @ fwd
+        cx = ax + 0.10 * k + np.cos(ang) * 0.60 * k
+        cz = np.sin(ang) * 0.36 * k
+        cy = (self.collar + 0.10 * np.cos(ang) + 0.06 * np.maximum(-np.cos(ang), 0) ** 2 - 0.10 * np.abs(np.sin(ang))) * k
+        w0 = rings[-1]
+        for u in self.UP:
+            if u == 0.0:
+                r = w0 * [1, 1, 0.965] + [0.0, 0.012, 0]
+                r[:, 0] = length * 0.5 + (w0[:, 0] - length * 0.5) * 0.985
+                rings.append(r)
+                continue
+            # Up the wall first, then in over the foot; the toe box low.
+            toe = smoothstep(-0.2, 0.9, np.cos(ang))
+            rise = (1 - (1 - u) ** 2.1) * (1 - toe) + toe * (0.36 * (1 - (1 - min(u / 0.5, 1)) ** 2.5) + 0.64 * u ** 1.5)
+            go = u ** 1.15 * (1 - toe) + toe * u ** 0.95
+            swell = 0.035 * k * np.sin(np.pi * u) * (1 - toe)
+            p = np.stack([
+                w0[:, 0] * 0.985 + length * 0.0075 + (cx - w0[:, 0]) * go,
+                w0[:, 1] + (cy - w0[:, 1]) * rise,
+                w0[:, 2] * 0.965 + (cz - w0[:, 2] * 0.965) * go + np.sign(np.sin(ang)) * swell * np.abs(np.sin(ang)),
+            ], 1)
+            rings.append(p)
+        last = rings[-1]
+        c = np.array([ax + 0.10 * k, 0, 0])
+        rings.append((last - c) * [0.80, 1, 0.80] + c - [0, 0.22 * k, 0])
+        rings.append(rings[0])
+        pts = list(np.concatenate(rings))
+        # Laces lie across the instep, between the toe box and the collar.
+        first = len(self.WALL)
+        up = np.array(rings[first : first + len(self.UP)])
+        for l in range(self.laces):
+            u = 0.40 + 0.50 * l / max(self.laces - 1, 1)
+            for edge in (-0.028, 0.028):
+                for a in (-0.42, -0.15, 0.15, 0.42):
+                    pts.append(self._on(up, u + edge, a) + np.array([0.0, 0.022 * k, 0.0]))
+        q = np.array(pts)
+        return heel + np.outer(q[:, 0], fwd) + np.outer(q[:, 1], [0, 1.0, 0]) + np.outer(q[:, 2], out)
+
+    def _on(self, up, u, a):
+        i = np.clip(np.searchsorted(self.UP, u) - 1, 0, len(self.UP) - 2)
+        f = (u - self.UP[i]) / (self.UP[i + 1] - self.UP[i])
+        k = a / (2 * np.pi) * self.AROUND
+        j = int(np.floor(k))
+        g = k - j
+        r = up[i] * (1 - f) + up[i + 1] * f
+        return r[j % self.AROUND] * (1 - g) + r[(j + 1) % self.AROUND] * g
+
+    def shape(self, s):
+        p = np.concatenate([self.one(s, "L"), self.one(s, "R")])
+        return p, self._normals(p)
+
+    def _normals(self, p):
+        # The wall, the upper, the lining and the laces each keep their own.
+        n = np.zeros_like(p)
+        for b in (INSIDE, 1, 0, 3):
+            f = self.tris[self.band == b]
+            m = mo.vertex_normals(p, f)
+            u = np.unique(f)
+            n[u] = np.where(np.linalg.norm(n[u], axis=1, keepdims=True) > 0.5, unit(n[u] + m[u]), m[u])
+        return n
+
+
+def lips(kit, p):
+    """How much of each point is lips (0 to 1), by the lip line on the
+    reference: a bow above, a bowl below, up to the corners of the mouth."""
+    q = p - kit.mouth - [0, 0.05, 0]
+    x = np.abs(q[:, 0]) / 0.236
+    up = 0.102 * (1 - x**1.9) - 0.014 * np.exp(-((q[:, 0] / 0.035) ** 2))
+    down = -0.138 * (1 - x**2.3)
+    f = np.minimum(up - q[:, 1], q[:, 1] - down)
+    return np.where((x < 1.05) & (q[:, 2] > -0.5), smoothstep(-0.012, 0.012, f), 0.0)

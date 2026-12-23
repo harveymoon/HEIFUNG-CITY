@@ -1,0 +1,593 @@
+"""[r45-people] The people pipeline: MakeHuman's public-domain body data into
+the small files the game's people are put together from.
+
+What it writes to assets/people/ (Git LFS, embedded by crates/nd_people):
+  <part>.ndp    one piece of a person: a head's skin, a T-shirt, a shoe...
+                Three levels out of ONE set of vertices (the far one's first,
+                then the near one's, then the closest one's), its shape on
+                every corner body, bone weights, texture coordinates;
+  body.ndb      the corner bodies' joints, and the names of a face's sliders;
+  CREDITS.md    where the data comes from.
+The layouts are written down where they are read: crates/nd_people/src/lib.rs.
+
+A CORNER BODY is one of the source's own shapes: a woman or a man, a baby,
+child, grown-up or old one, thin or heavy, slight or strong, of three kinds of
+face. Every person is a mix of them, and a part's file holds the part on all
+of them (as a mean and a few directions). Clothes are cut on each corner body
+(cuts.py), so they fit whoever is mixed.
+
+Everyone is always clothed: skin is only cut where clothes leave it open
+(parts.py), so the files hold no unclothed body, and `check` fails if one
+ever does.
+
+Run isolated, numpy and Pillow only:  python -I tools/people/people.py build
+  build [parts]   make the files (all, or only the named parts)
+  check           read them back: sizes, budgets, no bare skin, the source's hashes
+  sheet <out.png> a picture of dressed people from the game's files alone
+The source (read only, never run) is ND_PEOPLE_SRC, else
+Q:/BUILD_CACHE/Heifung_District/models_src/makehuman. `sources.lock.json` pins
+its version and the hash of every file read; a build never needs it.
+"""
+
+import json
+import os
+import struct
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # -I leaves the script's own folder off the path.
+import cuts as ct  # noqa: E402
+import files as fl  # noqa: E402
+import meshops as mo  # noqa: E402
+import parts as pt  # noqa: E402
+import raster  # noqa: E402
+import rig as rg  # noqa: E402
+import source as so  # noqa: E402
+import wardrobe as wd  # noqa: E402
+
+ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+OUT = os.path.join(ROOT, "assets", "people")
+LOCK = os.path.join(HERE, "sources.lock.json")
+SRC = os.environ.get("ND_PEOPLE_SRC", "Q:/BUILD_CACHE/Heifung_District/models_src/makehuman")
+VERSION = "MakeHuman (github.com/makehumancommunity/makehuman) commit a8bc2d54ff0ac92e78ff71431b1023eda42bf482, 2024-06-26, data/ (CC0 1.0)"
+METER = 0.1  # the source's unit
+
+# ── the parts ────────────────────────────────────────────────────────────────
+
+
+def make(kit, only=None):
+    """name -> (a function that cuts the part, triangles at each level)."""
+    v, tris = kit.ref.v, kit.body_tris
+    part, t = kit.parts_of(v, kit.rig.w)
+    arms, legs = (part == ct.ARM_L) | (part == ct.ARM_R), part >= ct.LEG_L
+    near = lambda m: np.nonzero(m[tris].any(1))[0]
+    scalp = lambda: np.nonzero((v[tris][:, :, 1] > kit.ref.h("neck")[1]).all(1) & (np.abs(v[tris][:, :, 0]) < 1.3).all(1))[0]
+    ankle = kit.ref.h("foot.L")[1]
+
+    def head():
+        # Down to a little under the widest collar.
+        f = np.where(arms | legs | (v[:, 1] - kit.hip < 3.0), -1, -wd.neckline(kit, v, 1.0, 1.16))
+        seen, inner = pt.shown(kit)
+        return pt.Skin(kit, "head", np.nonzero(seen & (f[tris] > 0).any(1))[0], f, shut=1.0, inner=inner)
+
+    hair = lambda name, line, high: lambda: pt.Hair(kit, name, line, high, scalp())
+    top_of = lambda p: ct.smoothstep(7.7, 8.3, p[:, 1])
+    all_ = {
+        "head": (head, (2800, 500, 36)),
+        "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
+        "brows": (lambda: pt.Brows(kit, scalp()), (110, 20, 0)),
+        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1100, 200, 22)),
+        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (900, 160, 18)),
+        "hands": (lambda: pt.Skin(kit, "hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
+        "arms": (lambda: pt.Skin(kit, "arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1300, 340, 24)),
+        "shins": (lambda: pt.Skin(kit, "shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
+        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.30), (1700, 420, 44)),
+        "sweater": (lambda: wd.top(kit, "sweater", 1.93, -0.08, room=1.25, cuffs=True, seed=3), (1900, 480, 52)),
+        "pants": (lambda: wd.pants(kit, "pants"), (1300, 330, 40)),
+        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (900, 220, 28)),
+        "sneakers": (lambda: pt.Shoes(kit), (1240, 200, 20)),
+    }
+    return {n: x for n, x in all_.items() if not only or n in only}
+
+
+# Who wears what together: for the shade each part's neighbors put on it.
+OUTFITS = [
+    ("head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers"),
+    ("head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers"),
+    ("head", "eyes", "brows", "hair_buzz", "arms", "shins", "tee", "shorts", "sneakers"),
+]
+
+# ── the corner bodies ────────────────────────────────────────────────────────
+
+# Every corner is an offset from the first of its sex and age but the averages
+# themselves: (sex, age, what). In this order in every file.
+CORNERS = [(s, a, "average") for s in so.SEXES for a in so.AGES]
+CORNERS += [(s, a, k) for s in so.SEXES for a in so.AGES for k in so.KINDS]
+CORNERS += [(s, a, b) for s in so.SEXES for a in ("child", "young", "old") for b in ("minweight", "maxweight")]
+CORNERS += [(s, a, b) for s in so.SEXES for a in ("young", "old") for b in ("minmuscle", "maxmuscle")]
+
+
+def corner(src, c):
+    sex, age, what = c
+    v = src.average(sex, age)
+    if what in so.KINDS:
+        return v + src.kind(sex, age, what)
+    if what.endswith("weight"):
+        return v + src.build(sex, age, "average", what[:3])
+    if what.endswith("muscle"):
+        return v + src.build(sex, age, what[:3], "average")
+    return v
+
+
+# The sliders of a face: (name, its files; a pair is one slider with two ends,
+# {} the left and the right side together).
+def pair(folder, name, a="decr", b="incr"):
+    return (name, [f"{folder}/{name}-{a}"], [f"{folder}/{name}-{b}"])
+
+
+def both(folder, name, a="decr", b="incr"):
+    return (name, [f"{folder}/{s}-{name}-{a}" for s in "lr"], [f"{folder}/{s}-{name}-{b}" for s in "lr"])
+
+
+FACES = [
+    pair("head", "head-scale-horiz"), pair("head", "head-scale-vert"), pair("head", "head-scale-depth"), pair("head", "head-back-scale-depth"), pair("head", "head-fat"), pair("head", "head-age"),
+    ("head-oval-square", ["head/head-oval"], ["head/head-square"]), ("head-round-rectangular", ["head/head-round"], ["head/head-rectangular"]), ("head-triangular", ["head/head-invertedtriangular"], ["head/head-triangular"]),
+    pair("forehead", "forehead-temple"), pair("forehead", "forehead-nubian"), pair("forehead", "forehead-trans", "backward", "forward"), pair("forehead", "forehead-scale-vert"),
+    pair("eyebrows", "eyebrows-trans", "down", "up"), pair("eyebrows", "eyebrows-angle", "down", "up"),
+    both("eyes", "eye-scale"), both("eyes", "eye-trans", "in", "out"), both("eyes", "eye-trans", "down", "up"), both("eyes", "eye-corner1", "down", "up"), both("eyes", "eye-corner2", "down", "up"),
+    both("eyes", "eye-epicanthus", "in", "out"), both("eyes", "eye-eyefold-angle", "down", "up"), both("eyes", "eye-eyefold", "down", "up"), both("eyes", "eye-height2"), both("eyes", "eye-bag"), both("eyes", "eye-push1", "in", "out"),
+    pair("nose", "nose-scale-horiz"), pair("nose", "nose-scale-vert"), pair("nose", "nose-scale-depth"), pair("nose", "nose-base", "down", "up"), pair("nose", "nose-curve", "concave", "convex"), pair("nose", "nose-greek"), pair("nose", "nose-hump"), pair("nose", "nose-point", "down", "up"),
+    pair("nose", "nose-point-width"), pair("nose", "nose-nostrils-width"), pair("nose", "nose-nostrils-angle", "down", "up"), pair("nose", "nose-width1"), pair("nose", "nose-width2"), pair("nose", "nose-width3"), pair("nose", "nose-volume"), pair("nose", "nose-flaring"),
+    pair("mouth", "mouth-scale-horiz"), pair("mouth", "mouth-scale-vert"), pair("mouth", "mouth-trans", "down", "up"), pair("mouth", "mouth-upperlip-height"), pair("mouth", "mouth-lowerlip-height"), pair("mouth", "mouth-upperlip-volume"), pair("mouth", "mouth-lowerlip-volume"), pair("mouth", "mouth-angles", "down", "up"), pair("mouth", "mouth-cupidsbow"), pair("mouth", "mouth-philtrum-volume"), pair("mouth", "mouth-laugh-lines", "in", "out"),
+    pair("chin", "chin-width"), pair("chin", "chin-height"), pair("chin", "chin-prominent"), pair("chin", "chin-prognathism"), pair("chin", "chin-bones"), pair("chin", "chin-jaw-drop"), pair("chin", "chin-cleft"),
+    both("cheek", "cheek-bones"), both("cheek", "cheek-volume"), both("cheek", "cheek-inner"),
+    both("ears", "ear-scale"), both("ears", "ear-wing"), both("ears", "ear-lobe"), both("ears", "ear-rot", "backward", "forward"),
+    pair("neck", "neck-scale-horiz"), pair("neck", "neck-double"),
+    ("asym-brow", ["asym/asym-brown-1-l"], ["asym/asym-brown-1-r"]), ("asym-eye", ["asym/asym-eye-1-l"], ["asym/asym-eye-1-r"]), ("asym-nose", ["asym/asym-nose-1-l"], ["asym/asym-nose-1-r"]), ("asym-mouth", ["asym/asym-mouth-1-l"], ["asym/asym-mouth-1-r"]), ("asym-jaw", ["asym/asym-jaw-1-l"], ["asym/asym-jaw-1-r"]),
+    # Lids at ease: one end only, for everyone a little.
+    ("lids", [], ["expression/units/caucasian/eye-left-closure", "expression/units/caucasian/eye-right-closure"]),
+    # And the mouth: closed, its corners not hanging.
+    ("calm", [], ["expression/units/caucasian/mouth-compression"]),
+    ("smile", [], ["expression/units/caucasian/mouth-corner-puller"]),
+]
+FACE_PARTS = ("head", "eyes", "brows", "hair_short", "hair_buzz")
+
+# ── levels ───────────────────────────────────────────────────────────────────
+
+
+def corners_of(part):
+    """An id for each face corner: a vertex, its texture coordinates and the
+    cloth it is of. (ids of (vertex, uv, band), corner ids of the faces)."""
+    t = part.tris
+    key = np.concatenate([t.reshape(-1, 1), np.round(part.uv.reshape(-1, 2) * 4096).astype(int), np.repeat(part.band, 3)[:, None]], 1)
+    # The unwrapped angle runs on past the seam: one corner is enough.
+    u, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return dict(p=u[:, 0], uv=part.uv.reshape(-1, 2)[first], band=u[:, 3]), inv.reshape(t.shape)
+
+
+def levels(kit, part, goals, looks):
+    """The part thinned to each level: faces of corner ids, level by level."""
+    who, cor = corners_of(part)
+    shapes = []
+    for s in looks:
+        p, _ = part.shape(s)
+        shapes.append(p)
+    # Bent, on two of them.
+    for i in (0, 1):
+        for turns in rg.test_poses(looks[i].heads):
+            shapes.append(rg.bend(shapes[i], part.w, looks[i].heads, turns))
+    shapes = np.array(shapes)
+    w, attr = np.ones(shapes.shape[1]), part.w
+    if part.name == "head":
+        v = part.mix(kit.ref.v)
+        attr = np.concatenate([part.w, tones(part, kit)[:, None] * 0.8], 1)
+        for c, r, k in ((kit.mouth, 0.34, 8.0), (kit.ref.v[np.unique(kit.src.quads["helper-l-eye"])].mean(0) + [0, 0, 0.12], 0.28, 12.0), (kit.ref.v[np.unique(kit.src.quads["helper-r-eye"])].mean(0) + [0, 0, 0.12], 0.28, 12.0), (kit.mouth + [0, 0.24, 0.05], 0.26, 3.0)):
+            w = np.maximum(w, k * np.exp(-((np.linalg.norm(v - c, axis=1) / r) ** 4)))
+        # The scalp is under hair, or bald and round; the neck is plain.
+        w[v[:, 1] > kit.mouth[1] + 1.25] = 0.5
+        w[v[:, 1] < kit.mouth[1] - 0.75] = 0.5
+        w[kit.ear[np.maximum(part.mix.idx[:, 0], 0)]] = 1.6
+    _, closest = mo.decimate(shapes, part.tris, [min(goals[0], len(part.tris))], weight=w, corner=cor, attr=attr, attr_k=0.02)[0]
+    # The near level: the closest without what only shows from close by.
+    c = closest[who["band"][closest].max(1) < ct.INSIDE]
+    eye = [part.mix(kit.ref.v)] if part.name == "head" else []
+
+    def shut(c, eyes):
+        t = who["p"][c]
+        if not eye:
+            return c
+        at = {(int(a), int(b)): (int(x), int(y)) for f, g in zip(t, c) for a, b, x, y in zip(f, np.roll(f, -1), g, np.roll(g, -1))}
+        for loop in mo.loops(t):
+            p = eye[0][loop]
+            by_eye = p[:, 1].mean() > kit.mouth[1] + 0.45 and np.abs(p[:, 0].mean()) < 0.6
+            if np.ptp(p, 0).max() < 1.0 and (eyes or not by_eye):
+                ids = np.array([at[(loop[i], loop[(i + 1) % len(loop)])][0] for i in range(len(loop))])
+                c = np.concatenate([c, ids[mo.zip_shut(np.array(loop), eye[0])]])
+        return c
+
+    def thin(c, goal, seams, **k):
+        ids, t = mo.compact(who["p"][c])
+        if len(t) <= goal:
+            return c
+        _, d = mo.decimate(shapes[:, ids], t, [goal], weight=w[ids], corner=c if seams else None, attr=attr[ids], attr_k=0.05, **k)[0]
+        if seams:
+            return d
+        some = {}
+        for a, b in zip(t.ravel(), c.ravel()):
+            some.setdefault(int(a), int(b))
+        return np.vectorize(some.get)(d)
+
+    near = thin(shut(c, False), goals[1], True)
+    # From far away there is no texture: seams may close.
+    far = thin(shut(near, True), goals[2], False, loose=part.name != "head") if goals[2] else np.zeros((0, 3), int)
+    return who, [closest, near, far]
+
+
+def near_first(who, lv):
+    """Vertices renumbered: the far level's first, then the near one's, then
+    the closest one's; positions the same way."""
+    order, seen = [], set()
+    for l in reversed(lv):
+        for c in l.ravel().tolist():
+            if c not in seen:
+                seen.add(c)
+                order.append(c)
+    new = {c: i for i, c in enumerate(order)}
+    lv = [np.vectorize(new.get)(l) if len(l) else l for l in lv]
+    order = np.array(order)
+    p = who["p"][order]
+    ps, pn = [], {}
+    for x in p.tolist():
+        if x not in pn:
+            pn[x] = len(ps)
+            ps.append(x)
+    return lv, np.array(ps), np.array([pn[x] for x in p.tolist()]), who["uv"][order], who["band"][order]
+
+
+# ── files ────────────────────────────────────────────────────────────────────
+
+
+def pack(rows, tolerance):
+    """`rows` (corners, 3P) as a mean and directions: (mean, directions,
+    amounts), as few as keep every coordinate within the tolerance."""
+    mean = rows.mean(0)
+    u, s, vt = np.linalg.svd(rows - mean, full_matrices=False)
+    for k in range(1, len(s) + 1):
+        if np.abs((u[:, :k] * s[:k]) @ vt[:k] - (rows - mean)).max() < tolerance or k == len(s):
+            break
+    top = np.abs(vt[:k]).max(1)
+    return mean, vt[:k] / top[:, None], (u[:, :k] * s[:k] * top)
+
+
+def four(w):
+    """The four strongest bones of each vertex, as bytes that add up to 255."""
+    idx = np.argsort(-w, 1, kind="stable")[:, :4]
+    x = np.take_along_axis(w, idx, 1)
+    x = x / x.sum(1, keepdims=True)
+    b = np.floor(x * 255 + 0.5).astype(int)
+    b[:, 0] += 255 - b.sum(1)
+    idx = np.where(b > 0, idx, 0)
+    return idx.astype("u1"), b.astype("u1")
+
+
+def write_part(path, part, lv, ps, vp, uv, band, rows, normals, sky, tone, ends, tolerance):
+    P, V = len(ps), len(vp)
+    mean, dirs, amount = pack(rows, tolerance)
+    b = bytearray(b"NDP1")
+    count = lambda l: (int(vp[l].max()) + 1 if len(l) else 0, int(l.max()) + 1 if len(l) else 0, len(l))
+    b += struct.pack("<IIII", P, V, len(dirs), len(amount))
+    for l in reversed(lv):  # far, near, closest
+        b += struct.pack("<III", *count(l))
+    scale = np.abs(mean).max() / 32767
+    b += struct.pack("<f", scale * METER) + np.round(mean / scale).astype("<i2").tobytes()
+    for d, a in zip(dirs, amount.T):
+        # A direction worth less than its bytes' steps goes in single bytes.
+        fine = np.abs(a).max() / 127 > tolerance * 0.12
+        b += struct.pack("<B", 2 if fine else 1) + (np.round(d * 32767).astype("<i2") if fine else np.round(d * 127).astype("i1")).tobytes()
+    b += (amount * METER).astype("<f4").tobytes()
+    i4, w4 = four(part.w[ps])
+    b += i4.tobytes() + w4.tobytes()
+    lo, hi = uv.min(0), uv.max(0)
+    b += struct.pack("<4f", *lo, *((hi - lo) / 65535))
+    b += vp.astype("<u2").tobytes() + np.round((uv - lo) / np.maximum(hi - lo, 1e-9) * 65535).astype("<u2").tobytes() + band.astype("u1").tobytes()
+    base = rows[0].reshape(-1, 3)
+    for l in reversed(lv):
+        b += l.astype("<u2").tobytes()
+        n = count(l)[0]
+        for x in (sky[ps], tone[ps]):
+            b += np.round(np.clip(spread(x, base, lv[0], vp, band, n), 0, 1) * 255).astype("u1").tobytes()
+        # What the thinned faces' own normals lack.
+        if n:
+            low = mo.vertex_normals(base[:n], vp[l])
+            b += np.round(np.clip(normals[ps[:n]] - low, -1.98, 1.98) * 64).astype("i1").tobytes()
+    # The sliders of a face, for what sits on the head: two ends each, the
+    # offsets of the positions they move.
+    b += struct.pack("<I", len(ends) // 2)
+    for d in ends:
+        i = np.nonzero(np.abs(d).max(1) > 0.004)[0] if d is not None else np.zeros(0, int)
+        scale = max(np.abs(d[i]).max() if len(i) else 0.0, 1e-9) / 127
+        b += struct.pack("<If", len(i), scale * METER) + i.astype("<u2").tobytes()
+        if len(i):
+            b += np.round(d[i] / scale).astype("i1").tobytes()
+    with open(path, "wb") as f:
+        f.write(b)
+    return len(b), len(dirs)
+
+
+def spread(x, p, closest, vp, band, n):
+    """Values for a level's first `n` positions: all there are, or for a
+    thinned level what the closest one has around each (a nostril's shade must
+    not become the whole nose's)."""
+    if n in (0, len(p)):
+        return x[:n]
+    t = vp[closest[band[closest].max(1) < ct.INSIDE]]
+    area = np.linalg.norm(mo.face_normals(p, t), axis=1)
+    w = sum(np.bincount(t[:, i], area, len(p)) for i in range(3))
+    to = np.array([np.argmin(((p[:n] - q) ** 2).sum(1)) for q in p])
+    w = np.maximum(w, 1e-9 * (np.arange(len(p)) < n))
+    return np.bincount(to, w * x, n) / np.bincount(to, w, n)
+
+
+CREDITS = """# The people of HEIFUNG://CITY
+
+The bodies, faces, hands and the close suit that clothes are cut from come
+from the MakeHuman project's public-domain (CC0 1.0) data:
+
+- {version}
+- https://creativecommons.org/publicdomain/zero/1.0/
+
+Only that data was used (the base mesh, its shape targets, the default rig and
+its weights), nothing of the MakeHuman program. `tools/people/people.py` makes
+the files here from it; `tools/people/sources.lock.json` lists every source
+file with its hash. The clothes' cuts, hair, eyes, shoes and the movement are
+this game's own. No file here holds an unclothed body: skin is only kept where
+clothes leave it open.
+"""
+
+
+def tones(part, kit):
+    """How much a vertex of skin is lips (head) - 0 elsewhere."""
+    return pt.lips(kit, part.mix(kit.ref.v)) if part.name == "head" else np.zeros(len(part.w))
+
+
+def build(only):
+    t0 = time.time()
+    say = lambda *a: print(f"[{time.time() - t0:5.0f}s]", *a, flush=True)
+    src = so.Source(SRC)
+    kit = ct.Kit(src, rg.Rig(src))
+    os.makedirs(OUT, exist_ok=True)
+    wanted = make(kit, only)
+    need = set(wanted) | {n for o in OUTFITS if set(o) & set(wanted) for n in o}
+    made = {n: f() for n, (f, _) in make(kit, need).items()}
+    say("cut", {n: len(p.tris) for n, p in made.items()})
+    # Shade: on the average grown-up in each outfit; a part takes its first.
+    sky = {}
+    dirs = raster.directions(110)
+    for o in OUTFITS:
+        if not (set(o) & set(wanted)) - set(sky):
+            continue
+        ps, ns, ts, at, where = [], [], [], 0, {}
+        for n in o:
+            p, nr = made[n].shape(kit.ref)
+            where[n] = slice(at, at + len(p))
+            ps.append(p)
+            ns.append(nr)
+            ts.append(made[n].tris + at)
+            at += len(p)
+        a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), dirs, 40)
+        for n in o:
+            if n not in sky:
+                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
+        say("shade", o[-3:])
+    looks = [ct.Shape(kit, v) for v in (src.average("female", "young"), src.average("male", "young"), src.average("male", "child"), src.average("female", "old") + src.build("female", "old", "average", "max"), src.average("male", "young") + src.build("male", "young", "max", "average"), src.average("female", "young") + src.build("female", "young", "average", "max"))]
+    bodies = [ct.Shape(kit, corner(src, c)) for c in CORNERS]
+    say("corner bodies", len(bodies))
+    slid = []
+    if set(wanted) & set(FACE_PARTS):
+        for _, lo, hi in FACES:
+            for end in (lo, hi):
+                slid.append(ct.Shape(kit, kit.ref.v + sum(src.target(x) for x in end)) if end else None)
+                if end:
+                    slid[-1].k = 1.0
+    for n, (_, goals) in wanted.items():
+        part = made[n]
+        who, lv = levels(kit, part, goals, looks)
+        lv, ps, vp, uv, band = near_first(who, lv)
+        rows = np.array([part.shape(s)[0][ps].ravel() for s in [kit.ref] + bodies])
+        ends = [None if s is None else part.shape(s)[0][ps] - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
+        size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), part, lv, ps, vp, uv, band, rows, part.shape(kit.ref)[1], sky[n], tones(part, kit), ends, 0.02 if n in ("head", "eyes", "brows") else 0.035)
+        say(f"{n}: {[len(l) for l in lv]} faces, {len(ps)} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
+    if not only:
+        write_body(kit, bodies)
+        with open(os.path.join(OUT, "CREDITS.md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(CREDITS.format(version=VERSION))
+        with open(LOCK, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"version": VERSION, "files": dict(sorted(src.used.items()))}, f, indent=1)
+            f.write("\n")
+    say("total", sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT)) // 1024, "KB")
+
+
+def write_body(kit, bodies):
+    """Joints and points on every corner body, and the names of the sliders."""
+    b = bytearray(b"NDB1")
+    all_ = [kit.ref] + bodies
+    b += struct.pack("<IIII", len(all_), len(rg.BONES), len(rg.POINTS), len(FACES))
+    for s in all_:
+        b += (s.heads * METER).astype("<f4").tobytes()
+        b += (kit.rig.points(s.v, s.sole) * METER).astype("<f4").tobytes()
+    for name, _, _ in FACES:
+        b += struct.pack("<B", len(name)) + name.encode()
+    with open(os.path.join(OUT, "body.ndb"), "wb") as f:
+        f.write(b)
+
+
+# ── checks and pictures, from the game's files alone ─────────────────────────
+
+
+def load():
+    names = sorted(f[:-4] for f in os.listdir(OUT) if f.endswith(".ndp"))
+    return {n: fl.Part(OUT, n) for n in names}, fl.Body(OUT)
+
+
+COLORS = {"hair": [0.030, 0.020, 0.015], "skin": [0.50, 0.31, 0.22], "top": [0.30, 0.33, 0.36], "pants": [0.06, 0.08, 0.13]}
+
+
+# A face at rest.
+REST = {"lids": 0.2, "calm": 0.2, "smile": 0.2}
+
+
+def paint(part, n, tone):
+    """Simple colors for the pictures here (the game has its own)."""
+    c = np.zeros((n, 3))
+    band, uv = part.band[:n], part.uv[:n]
+    if part.name in ("head", "hands", "arms", "shins"):
+        lip = tone[part.p[:n]][:, None]
+        c[:] = np.array(COLORS["skin"]) * (1 - lip) + np.array([0.42, 0.16, 0.14]) * lip
+        c[band == ct.INSIDE] *= 0.5
+    elif part.name == "eyes":
+        v = uv[:, 1]
+        c[:] = np.where((v < 0.2)[:, None], [0.01, 0.01, 0.01], np.where((v < 0.47)[:, None], [0.10, 0.06, 0.03], [0.60, 0.56, 0.53]))
+    elif part.name == "brows" or part.name.startswith("hair"):
+        c[:] = COLORS["hair"]
+    elif part.name == "sneakers":
+        c[:] = np.array([[0.6, 0.6, 0.58], [0.10, 0.10, 0.11], [0.05, 0.05, 0.05], [0.6, 0.6, 0.6]])[np.minimum(band, 9) % 7]
+    else:
+        c[:] = COLORS["pants" if part.name in ("pants", "shorts") else "top"]
+        c[(band > 0) & (band < ct.INSIDE)] *= 0.85
+    return c
+
+
+def sheet(out):
+    import preview
+
+    parts, body = load()
+
+    def pose(kind):
+        def f(p, n, bones, weights, heads):
+            turns = rg.test_poses(heads / METER)[kind]
+            w = np.zeros((len(p), len(rg.BONES)))
+            np.add.at(w, (np.arange(len(p))[:, None], bones), weights)
+            q = rg.bend(p / METER, w, heads / METER, turns) * METER
+            r = rg.bend(n, w, heads * 0, turns)
+            return q, r / np.maximum(np.linalg.norm(r, axis=1, keepdims=True), 1e-9)
+
+        return f
+
+    A = ("head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers")
+    B = ("head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers")
+    C = ("head", "eyes", "brows", "hair_buzz", "arms", "shins", "tee", "shorts", "sneakers")
+    rng = np.random.default_rng(3)
+    rows = []
+    who = [("female", 27, A, 0.0, 0.1), ("male", 34, B, 0.1, 0.4), ("female", 68, B, 0.4, -0.2), ("male", 9, C, 0.0, 0.0), ("male", 52, A, 0.7, 0.2), ("female", 41, B, -0.4, 0.0), ("male", 5, C, 0.2, 0.0)]
+    people = []
+    for sex, age, wear, weight, muscle in who:
+        kinds = rng.dirichlet([0.6] * 3)
+        face = [REST.get(n, 0.0) + float(np.clip(rng.normal(0, 0.17), -0.45, 0.45)) * (n not in REST) for n in body.faces]
+        people.append((fl.mixing(CORNERS, sex, age, weight, muscle, kinds), wear, face))
+    for level in (2, 1, 0):
+        ims = []
+        for mix, wear, face in people:
+            m = fl.dressed(parts, body, wear, mix, level, face, pose(0), paint)
+            feet = min(x["v"][:, 1].min() for x in m)
+            ims.append(preview.picture(m, 260, 560, (0, feet + 0.9, 0), 285, 0.5))
+        rows.append(preview.row(ims))
+    ims = []
+    for mix, wear, face in people:
+        m = fl.dressed(parts, body, wear, mix, 2, face, None, paint)
+        c = (mix @ body.heads.reshape(len(mix), -1)).reshape(-1, 3)[rg.INDEX["head"]]
+        ims.append(preview.picture(m, 260, 300, c + [0, 0.045, 0], 1000, 0.35))
+    rows.append(preview.row(ims))
+    ims = []
+    for level, zoom in ((2, 1000), (1, 1000), (2, 300), (1, 300), (0, 300)):
+        mix, wear, face = people[0]
+        m = fl.dressed(parts, body, wear, mix, level, face, None, paint)
+        c = (mix @ body.heads.reshape(len(mix), -1)).reshape(-1, 3)
+        at = c[rg.INDEX["head"]] + [0, 0.045, 0] if zoom == 1000 else c[rg.INDEX["pelvis"]]
+        ims.append(preview.picture(m, 364, 560, at, zoom, 0.35, wire=True))
+    rows.append(preview.row(ims))
+    from PIL import Image
+
+    s = Image.new("RGB", (max(r.width for r in rows), sum(r.height for r in rows)))
+    y = 0
+    for r in rows:
+        s.paste(r, (0, y))
+        y += r.height
+    s.save(out)
+
+
+def check():
+    """The files against what they promise; the source's hashes if it is here."""
+    import hashlib
+
+    parts, body = load()
+    bad = []
+    size = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT))
+    if size > 10_000_000:
+        bad.append(f"{size} bytes of files, over 10 MB")
+    for n, p in parts.items():
+        for level, name in enumerate(fl.LEVELS):
+            t = p.faces[level]
+            if len(t) and t.max() >= p.counts[level][1]:
+                bad.append(f"{n}: a {name} face beyond its vertices")
+        if len(p.sliders) not in (0, len(body.faces)):
+            bad.append(f"{n}: {len(p.sliders)} sliders of {len(body.faces)}")
+        if n in SKIN and not open_skin(p, body):
+            bad.append(f"{n}: skin where clothes should be")
+    unknown = [n for n in parts if n not in SKIN and n not in NOT_SKIN]
+    if unknown:
+        bad.append(f"say whether these are skin: {unknown}")
+    with open(LOCK, encoding="utf-8") as f:
+        lock = json.load(f)
+    if os.path.isdir(SRC):
+        for rel, want in lock["files"].items():
+            with open(os.path.join(SRC, "makehuman", "data", rel), "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != want:
+                    bad.append(f"the source's {rel} is not the one the files were made from")
+    print("\n".join(bad) or f"fine: {len(parts)} parts, {size // 1024} KB, {len(lock['files'])} source files")
+    return not bad
+
+
+# Every part is one or the other; skin has a rule for where it may be.
+SKIN = ("head", "hands", "arms", "shins")
+NOT_SKIN = ("eyes", "brows", "hair_short", "hair_buzz", "tee", "sweater", "pants", "shorts", "sneakers")
+
+
+def open_skin(part, body):
+    """Whether a skin part keeps to what clothes leave open: nothing of the
+    trunk below the collar bones, no thigh above a hand's width over the knee,
+    no arm above a short sleeve's cover. On every corner body."""
+    for c in range(len(body.heads)):
+        mix = np.zeros(len(body.heads))
+        mix[c] = 1
+        p, h = part.shape(mix), body.heads[c]
+        j = lambda n: h[rg.INDEX[n]]
+        size = j("head")[1] - j("pelvis")[1]
+        if part.name == "head":
+            ok = p[:, 1] > j("clavicle.L")[1] - 0.13 * size
+        elif part.name in ("arms", "hands"):
+            ok = np.zeros(len(p), bool)
+            for s in "LR":
+                ok |= ct.along(p, [j(f"{b}.{s}") for b in ct.LIMBS["arm"]])[0] > 0.2
+            ok &= np.abs(p[:, 0]) > abs(j("upperarm.L")[0])
+        else:
+            ok = np.zeros(len(p), bool)
+            for s in "LR":
+                ok |= ct.along(p, [j(f"{b}.{s}") for b in ct.LIMBS["leg"]])[0] > 0.5
+        if not ok.all():
+            return False
+    return True
+
+
+if __name__ == "__main__":
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what == "build":
+        build(sys.argv[2:])
+    elif what == "check":
+        sys.exit(0 if check() else 1)
+    elif what == "sheet":
+        sheet(sys.argv[2])
+    else:
+        print(__doc__)
