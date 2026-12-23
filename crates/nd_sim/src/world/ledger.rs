@@ -518,6 +518,8 @@ impl World {
     /// [ledger] On load (and for a new city): every balance read in from
     /// its money field. A save from before the ledger migrates here.
     pub(in crate::world) fn open_ledger(&mut self) {
+        // Books already kept: reading them in is no move of today's.
+        let today = self.loads_as_saved().then(|| self.economy.bank.today.clone());
         let bank = &mut self.economy.bank;
         bank.opened = false;
         bank.now = self.clock.tick;
@@ -531,6 +533,9 @@ impl World {
         self.close_gone_accounts();
         for a in self.all_accounts() {
             self.sync_account(a);
+        }
+        if let Some(today) = today {
+            self.economy.bank.today = today;
         }
         self.economy.bank.opened = true;
         self.economy.bank.check |= std::env::var_os("ND_LEDGER_CHECK").is_some();

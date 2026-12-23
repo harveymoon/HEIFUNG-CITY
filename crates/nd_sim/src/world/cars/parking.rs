@@ -171,6 +171,12 @@ impl World {
     /// re-found near where the car stands.
     pub(in crate::world) fn refresh_kerbs(&mut self) {
         self.refresh_no_kerb();
+        // [r44-tidy] A load: these are the roads the cars were parked on. A
+        // car left at a full street's edge stays there, as in play.
+        if self.loads_as_saved() {
+            self.vehicles.reindex_kerbs();
+            return;
+        }
         self.remap_kerb_slots();
         let moved: Vec<(VehicleId, Vec2)> = self
             .vehicles
@@ -184,10 +190,7 @@ impl World {
             self.park_stranded(vid, pos);
         }
         self.vehicles.reindex_kerbs();
-        // [r44-tidy] (Not a mall whose count play has yet to bring up.)
-        if !self.loads_as_saved() {
-            self.recount_malls(false);
-        }
+        self.recount_malls(false);
     }
 
     /// [r2-traffic] Roads rebuilt renumber their pieces: a car whose kerb

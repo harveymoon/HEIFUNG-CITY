@@ -427,7 +427,10 @@ impl World {
         // [sweep-sim] Grids that do not cover the far islands grow (cells
         // keep their place; land value refills, pressure warms again).
         crate::prof!("al_grow_grids", self.grow_grids());
-        crate::prof!("al_prune_estate", self.prune_estate());
+        // [r44-tidy] (Play's own, every night.)
+        if !self.loads_as_saved() {
+            crate::prof!("al_prune_estate", self.prune_estate());
+        }
         if self.config.social && self.social_concern.is_none() {
             self.social_concern = self.concern_of_the_week();
         }
@@ -581,7 +584,8 @@ impl World {
         // it gets there (`lorry_arrived` looks every building up), and a bus
         // whose line is gone lets its riders off (`validate` above already
         // set them to decide again) and heads for its depot when it reaches
-        // the end of this leg. Riders who no longer exist get off.
+        // the end of this leg. Riders who no longer exist get off where the
+        // ride ends, as in play.
         for car in self.traffic.cars.values_mut() {
             if let Some(bus) = car.bus.as_mut() {
                 if !routes.contains_key(bus.route) {
@@ -589,16 +593,13 @@ impl World {
                     bus.to_depot = true;
                     bus.next_stop = usize::MAX;
                 }
-                bus.passengers.retain(|p| self.citizens.contains_key(*p));
             }
         }
-        // [r44-tidy] And off the trains, boats and cabins; a train on track
-        // that is not there goes, and its goods are ordered again.
-        let citizens = &self.citizens;
+        // [r44-tidy] A train on track that is not there goes, and its goods
+        // are ordered again.
         let nodes = self.roads.nodes.len();
         let mut unridden = Vec::new();
         self.rail.trains.retain(|_, t| {
-            t.passengers.retain(|p| citizens.contains_key(*p));
             t.cargo.retain(|c| building_ids.contains(&c.to));
             let there = t.poly.len() >= 2 && t.nodes.iter().all(|n| (n.0 as usize) < nodes);
             if !there {
@@ -608,17 +609,8 @@ impl World {
         });
         self.rail.orders.extend(unridden.into_iter().map(|cargo| crate::rail::RailOrder { cargo, since: tick }));
         let lines = &self.subway.lines;
-        self.subway.trains.retain(|_, t| {
-            t.run.passengers.retain(|p| citizens.contains_key(*p));
-            lines.contains_key(t.line) && t.run.poly.len() >= 2
-        });
-        self.ports.ships.retain(|_, s| {
-            s.riders.retain(|p| citizens.contains_key(*p));
-            s.path.len() >= 2 && building_ids.contains(&s.port)
-        });
-        for l in self.cable.lines.values_mut() {
-            l.aboard.retain(|a| citizens.contains_key(a.citizen));
-        }
+        self.subway.trains.retain(|_, t| lines.contains_key(t.line) && t.run.poly.len() >= 2);
+        self.ports.ships.retain(|_, s| s.path.len() >= 2 && building_ids.contains(&s.port));
     }
 
     /// [services] A car with no driver, owner, cargo or bus that no system

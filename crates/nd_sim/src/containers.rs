@@ -923,9 +923,6 @@ impl Containers {
                 moved += 1;
             }
         }
-        for r in self.boxes.values_mut().filter(|r| r.at.stack().is_none()) {
-            r.slot = None;
-        }
         if moved > 0 {
             self.touch();
         }

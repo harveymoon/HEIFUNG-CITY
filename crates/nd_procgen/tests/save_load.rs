@@ -6,71 +6,66 @@ use nd_procgen::buildings::{adjacency::StyleBook, BuildingRules};
 use nd_sim::World;
 use std::collections::{BTreeMap, HashMap};
 
-/// One item of a save's RON: its name (a field, a map's key, nothing in a
+/// One value of a save's RON: its name (a field, a map's key, nothing in a
 /// list) and where it and what is nested in it stand.
 struct Item<'a> {
     name: &'a str,
     text: &'a str,
-    /// Its own first line, after the name.
+    /// A plain value whole, or up to the bracket of one with values in it.
     head: &'a str,
     /// The index past its last nested item.
     end: usize,
 }
 
-/// A save's RON (one item a line, as `World::to_ron` writes it) as a list of
-/// items, each followed by those nested in it.
+/// A save's RON as a list of values, each followed by those nested in it.
 fn items(ron: &str) -> Vec<Item<'_>> {
-    let mut out: Vec<Item> = Vec::new();
-    let mut open: Vec<(usize, usize)> = Vec::new();
-    let mut at = 0;
-    for line in ron.split_inclusive('\n') {
-        let from = at;
-        at += line.len();
-        let t = line.trim();
-        let opens = t.ends_with(['(', '[', '{']);
-        let mut from_key = None;
-        if t.starts_with([')', ']', '}']) {
-            if let Some((i, start)) = open.pop() {
-                out[i].text = &ron[start..at];
-                out[i].end = out.len();
-                // A key of several lines ends here: `): value`.
-                if t.contains("): ") {
-                    from_key = Some(ron[start..from].trim());
-                    out.truncate(i);
-                }
-            }
-            // (`), (` closes one of a list and opens the next.)
-            if from_key.is_none() && !opens {
-                continue;
-            }
-        }
-        let (name, head) = match (from_key, name_end(t)) {
-            (Some(k), _) => (k, t),
-            (None, Some(i)) => (&t[..i], t[i + 1..].trim()),
-            _ => ("", t),
-        };
-        out.push(Item { name, text: line, head, end: out.len() + 1 });
-        if opens {
-            open.push((out.len() - 1, from));
-        }
-    }
+    let mut out = Vec::new();
+    value(ron, space(ron, 0), "", &mut out);
     out
 }
 
-/// Where the name of `name: value` ends (a map's key may hold brackets and
-/// strings of its own).
-fn name_end(t: &str) -> Option<usize> {
-    let (mut deep, mut quoted) = (0, false);
-    for (i, c) in t.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '(' | '[' | '{' if !quoted => deep += 1,
-            ')' | ']' | '}' if !quoted => deep -= 1,
-            ':' if !quoted && deep == 0 => return Some(i),
-            _ => {}
+fn space(ron: &str, at: usize) -> usize {
+    ron[at..].find(|c: char| !c.is_whitespace()).map_or(ron.len(), |n| at + n)
+}
+
+/// Read the value at `at` into `out`; returns where it ends.
+fn value<'a>(ron: &'a str, at: usize, name: &'a str, out: &mut Vec<Item<'a>>) -> usize {
+    let bytes = ron.as_bytes();
+    let me = out.len();
+    out.push(Item { name, text: "", head: "", end: 0 });
+    let mut i = at;
+    while i < bytes.len() && !b",:)]}([{".contains(&bytes[i]) {
+        if let q @ (b'"' | b'\'') = bytes[i] {
+            i += 1;
+            while bytes[i] != q {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
         }
+        i += 1;
     }
-    None
+    let mut head = i;
+    if i < bytes.len() && b"([{".contains(&bytes[i]) {
+        head = i + 1;
+        i = space(ron, head);
+        while !b")]}".contains(&bytes[i]) {
+            let child = out.len();
+            let mut to = value(ron, i, "", out);
+            if bytes[to] == b':' {
+                // That was the name.
+                out.truncate(child);
+                to = value(ron, space(ron, to + 1), ron[i..to].trim(), out);
+            }
+            i = space(ron, to);
+            if bytes[i] == b',' {
+                i = space(ron, i + 1);
+            }
+        }
+        i += 1;
+    }
+    out[me].text = ron[at..i].trim_end();
+    out[me].head = ron[at..head].trim_end();
+    out[me].end = out.len();
+    i
 }
 
 /// Every place two saves differ: the field (list places and keys as `*`),
@@ -110,13 +105,11 @@ impl<'a> Saves<'a> {
         }
         let (xt, yt) = (x.text, y.text);
         let (xs, ys) = (Self::nested(&self.a, i), Self::nested(&self.b, j));
-        if x.head.trim_end_matches(',') != y.head.trim_end_matches(',') || xs.is_empty() || ys.is_empty() {
-            if x.head.trim_end_matches(',') != y.head.trim_end_matches(',') || xs.len() != ys.len() {
-                self.note(path, at, xt, yt);
-            }
+        if x.head != y.head || (xs.is_empty() && ys.is_empty()) {
+            self.note(path, at, xt, yt);
             return;
         }
-        let named = xs.iter().all(|&k| !self.a[k].name.is_empty());
+        let named = xs.iter().map(|&k| self.a[k].name).chain(ys.iter().map(|&k| self.b[k].name)).all(|n| !n.is_empty());
         if named {
             let mut left: HashMap<&str, usize> = ys.iter().map(|&k| (self.b[k].name, k)).collect();
             for k in xs {
@@ -168,14 +161,22 @@ fn the_compare_names_every_field_that_differs() {
     let found = |b: &str| differences(a, b).into_keys().collect::<Vec<_>>();
     assert_eq!(found(&a.replace("money: 5", "money: 6")), [".money"]);
     assert_eq!(found(&a.replace("rent: 10", "rent: 11")), [".shops.*.rent"]);
-    assert_eq!(found(&a.replace("            2,\n", "            3,\n")).len(), 1);
-    assert_eq!(found(&a.replace("            sign: \"A: (b\",\n", "")).len(), 1);
+    assert_eq!(found(&a.replace("            2,\n", "            3,\n")), [".pairs.*.*.*"]);
+    assert_eq!(found(&a.replace("            sign: \"A: (b\",\n", "")), [".shops.*.sign"]);
+    assert_eq!(found(&a.replace("idx: 7", "idx: 8")), [".shops.*"], "one shop for another");
+    let b = "(two: ((n: 1, c: '\\''), (n: 2, c: ')')), day: [], some: Some((\"\\\"(\", 3)))";
+    assert!(differences(b, b).is_empty());
+    let found = |to: &str| differences(b, to).into_keys().collect::<Vec<_>>();
+    assert_eq!(found(&b.replace("n: 2", "n: 3")), [".two.*.n"]);
+    assert_eq!(found(&b.replace("day: []", "day: [(1), (2)]")), [".day.*"]);
+    assert_eq!(found(&b.replace("3)", "4)")), [".some.*.*"]);
 }
 
 /// What a load works out again on purpose, and why.
 const WORKED_OUT: &[(&str, &str)] = &[
     (".plan_version", "the app's plan caches start afresh"),
-    (".economy.bank.fixed.units", "the other side of every balance in town: opened as what makes the accounts add up to nothing"),
+    (".foot_wear.version", "the app draws the ground of a loaded city anew"),
+    (".economy.bank.fixed.*.units", "the other side of every balance in town: opened as what makes the accounts add up to nothing"),
 ];
 
 /// What differs in `w` after a save and a load, one line for each field, and

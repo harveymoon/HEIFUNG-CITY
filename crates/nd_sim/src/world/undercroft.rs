@@ -251,8 +251,12 @@ impl World {
         self.undercroft.key = self.under_key();
     }
 
-    /// After a load: the bays as the saved ground has them.
+    /// After a load: the bays as the saved ground has them (today's saves
+    /// hold them as play last found them).
     pub(super) fn undercroft_after_load(&mut self) {
+        if self.loads_as_saved() {
+            return;
+        }
         if !self.pillars.is_empty() || !self.undercroft.bays.is_empty() {
             self.refresh_bays();
         }

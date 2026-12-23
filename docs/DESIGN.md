@@ -452,7 +452,7 @@ Citizens are rendered from their simulated positions every frame.
   a few seconds (`drop_dead_end_changes`): the highway's lanes used to funnel into one at the map
   edge and queue for minutes.
 - **Parcels and zones**: parcels are cut along every street and path as soon as it is
-  built, zoned or not (`zoning::generate_parcels`, the land within 60 m of the
+  built, zoned or not (`zoning`, the land within 60 m of the
   corridors), at a home's lot size; land behind the rows is backland. Zoning gives
   parcels a land use: a zone polygon (Residential, Commercial, Industrial,
   Entertainment, Civic, Park) zones every parcel whose centre it holds, and the zone
@@ -2593,7 +2593,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   their cheaper prices, as before), else by road at 90% of the import price; the load is addressed
   to the hub. Road orders wait at the hub until 60 units fill a semi or the oldest has waited 30
   minutes, then one semi brings them all from the map edge: one long-haul trip through the city
-  instead of one per order (counted as `long_haul_trips_saved`). A freight yard or port within
+  instead of one per order (counted as `long_haul_saved_today`). A freight yard or port within
   500 m unloads straight into the hub (its siding or quay, no lorry); farther ones truck the loads
   over. From the shed the hub's own lorries (parcel livery) take each load to its buyer, and come
   back to park in its bays: the hub is a truck lot for the fleet code (`BusinessKind::is_truck_lot`),
@@ -3324,8 +3324,7 @@ trait MindProvider {
   (concrete, plaster, brick, stone, panel, metal, rust, glass, wood, tarp, asphalt,
   paving, dirt, foliage, matte, glow), plus seven weathered variants (worn concrete,
   plaster, brick, panel, metal, paving, asphalt) whose textures bake in stains, drip
-  streaks, cracks, worn-through paint and rust bleeding from fixings
-  (`textures::generate_wear`). Low-tier buildings, decayed ones and streets on cheap
+  streaks, cracks, worn-through paint and rust bleeding from fixings. Low-tier buildings, decayed ones and streets on cheap
   land are moved onto the worn materials wholesale (`Geometry::weather`), so grit costs
   no triangles. Each surface is a material with a procedurally
   generated, seamlessly tiling colour texture and normal map (`nd_procgen::textures`),
@@ -3506,7 +3505,7 @@ trait MindProvider {
   private boats; the 48 nearest the camera, `render::boats::wakes`) leaves a wake in the shader:
   the Kelvin wedge's arms with fine feathered lines and foam near the stern, transverse waves
   inside, a churned wash astern, a bow wave, fading behind. Low ground by the water is drawn darker (wet band).
-- Ramps (`roads::is_ramp_spec`: one-way streets narrower than a highway): an end dropped on a
+- Ramps (one-way streets narrower than a highway): an end dropped on a
   highway gets a lead point `RAMP_LEAD` (40 m) before a merge or after a diverge, beside the
   carriageway (`roads::ease_ramp_ends`), so the ramp joins nearly tangent; the join is drawn as a
   taper filled to the carriageway edge with edge lines and a chevron-hatched gore (0.6 m bright
@@ -3590,7 +3589,7 @@ trait MindProvider {
   before; `ND_CHUNK_JOBS=0` or the in-frame sim keeps the cell work on the main thread.
   `frame_stats.systems` gives each named system's cost on the frames that took in a batch and the rest.
 - Look ("grounded neon", `render/look.rs`): realistic light under the neon. Surfaces carry a
-  metallic-roughness map beside their colour and normal maps (`textures::roughness_map`: grime
+  metallic-roughness map beside their colour and normal maps (grime
   and cracks rougher, clean spots glossier, rust less metallic); expensive car paint has a
   clear coat. The dome's colours are painted, prefiltered on the CPU, into two small cubemaps
   (reflection levels and diffuse) for an environment light, repainted at most twice a second,
@@ -3738,7 +3737,7 @@ trait MindProvider {
   cabin and a fence; five status lights on each long face show fifths of charge, cyan charging,
   amber delivering, green holding, with a light line in the same colour. The sim raises
   `BuildingChanged` only when the lights would change (`Battery::status`).
-- Coal smoke (`render/haze.rs`): no geometry in the plant. Each stack (`coal_stacks`) emits
+- Coal smoke (`render/haze.rs`): no geometry in the plant. Each stack (`coal_vents`) emits
   18 camera-facing puffs with a soft generated texture that rise, drift downwind (the wind
   direction veers slowly over days, the distance grows with wind), swell and fade over 36 s;
   14 wide, flat puffs of brown smog lie downwind at 7 to 30 m, which is what the street sees.
@@ -4267,7 +4266,7 @@ Phase 1 of the district stories work (todo "District stories: work scope"), grou
   workshop row (Walled Quarter; the Stacks stay on its menu), the sign-covered venue tower, the
   karaoke tower and flats over bars (Afterglow Mile; homes included). These styles are on no look's
   menu (test `story_styles_are_their_storys_alone`). Afterglow's signs, LEDs, awnings and windows take a
-  warm palette whatever the look (`district::warm_afterglow`), set apart from Neo Tokyo Heights' cold.
+  warm palette whatever the look, set apart from Neo Tokyo Heights' cold.
 
 **Plan for Phase 3 (no rewrite needed).**
 1. *More kits*: add a `StreetKit` per story in `kit.rs` and a line in `kit_for` (Old Town cobbles and

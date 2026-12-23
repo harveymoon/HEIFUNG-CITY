@@ -346,7 +346,7 @@ draws from the sim's random streams):
   by 4-20 % and lit 0.86-1.0 by a hash of the lot's centre; parks keep their
   own `lawn_colour` (`ground_plain`). The open ground and verges where the
   palette's ground is grass green are toned the same way
-  (`terrain::heightfield::open_grass`, shared with the far ground).
+  (shared with the far ground).
 - **Scaffold netting** (`construction.rs netting`, `Surface::Net`) [r43-color]:
   see-through mesh (alpha 0.6-0.88, the scaffold and the wall show behind) in
   one quiet color a site, its contractor's (`Coat::net`), so towers going up
@@ -480,7 +480,7 @@ up to the new pieces:
 - **Gallery checks**: the live-music hall's back (`music_hall_back`: brick
   piers and a cast band on a brick hall, two fire exits with canopy lamps,
   air handlers, downpipes); the twist tower's lit panes laid on the twisted
-  glass (`commercial::twist_lights`: the flat panes crossed the ruled
+  glass (the flat panes crossed the ruled
   facets and showed as white wedges after dark); the tidal plant's land
   side (`waterworks::tidal_pad`: switchyard, control block and car park,
   roadway, grass margins on the free pad).
@@ -753,8 +753,9 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   on the task pool ahead of the sun and blends the two either side of it, so the sky moves smoothly and
   the 1.8 ms build never lands on the main thread (it was a hitch several times a second at 64x and up).
   It paints the dome, gives the sun's colour and strength through the air, the horizon the fog fades
-  into (aerial perspective) and the shade's fill. A twilight gain (`twilight_gain`, up to 2.5x once the
-  sun is down) stands in for the light scattered more than once, which is most of the blue hour's sky.
+  into (aerial perspective) and the shade's fill. The twilight (`sky::twilight`) is
+  added to it: the light still scattered down from the high air once the sun is low or down, deep blue
+  overhead with the afterglow over the sunset, fading out by nautical dusk.
   The night's dome (palette `sky`/`fog`, the light-pollution band) is laid over it. The palette's
   `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
 - **Cloud and rain** [r36-light2] (`daylight.rs` `overcast_of`, `sun_through_cloud`): the sky greys
