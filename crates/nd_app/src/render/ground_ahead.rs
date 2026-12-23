@@ -83,6 +83,9 @@ pub(super) fn build_works(w: &World, palette: &nd_procgen::Palette, probe: &Terr
 #[derive(Default)]
 pub(super) struct Ahead {
     job: Option<(CellJob<GroundUpdate>, Seen)>,
+    /// Called off with a thread at them: each reads the tiles on screen until
+    /// it next looks up.
+    off: Vec<CellJob<GroundUpdate>>,
     pub(super) ready: Option<(GroundUpdate, Seen)>,
 }
 
@@ -95,12 +98,16 @@ pub(super) struct Seen {
 }
 
 impl Ahead {
+    /// Give up the update being made, without waiting for it.
+    fn call_off(&mut self) {
+        self.off.extend(self.job.take().map(|(job, _)| job).filter(|job| !job.call_off()));
+    }
+
     /// Give up what is being made; back once the pool let go of the tiles.
     pub(super) fn drop_all(&mut self) {
         self.ready = None;
-        if let Some((job, _)) = self.job.take() {
-            job.stop_and_wait();
-        }
+        self.call_off();
+        self.off.drain(..).for_each(CellJob::stop_and_wait);
     }
 }
 
@@ -112,10 +119,11 @@ pub(super) fn look_ahead(mut sim: ResMut<Sim>, assets: Res<GameAssets>, lighting
     sim.world.look_ahead(on);
     sim.world.poll();
     let land = &mut *land;
+    land.ahead.off.retain(|job| !job.finished());
     let Some((batch, w)) = sim.world.waiting().filter(|_| on) else {
         if land.ahead.job.is_some() || !on {
             // (An edit threw the batch away, or a new city came.)
-            land.ahead.job = None;
+            land.ahead.call_off();
             land.ahead.ready = None;
         }
         return;
@@ -132,7 +140,7 @@ pub(super) fn look_ahead(mut sim: ResMut<Sim>, assets: Res<GameAssets>, lighting
             sim.world.let_in(batch);
             return;
         }
-        land.ahead.job = None;
+        land.ahead.call_off();
     }
     if sim.world.let_in_already(batch) {
         return;
@@ -154,4 +162,79 @@ pub(super) fn look_ahead(mut sim: ResMut<Sim>, assets: Res<GameAssets>, lighting
     let palette = assets.palette.clone();
     land.ahead.ready = None;
     land.ahead.job = Some((CellJob::start(lease, move |w, halt| build_update(w, &palette, &shown, halt)), seen));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::first_build::pool;
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    /// The player lays a road while the next batch's ground is being made:
+    /// the job is called off, and the ground is drawn in that same frame. By
+    /// then the tiles on screen are the screen's alone, whether a thread was
+    /// at the job or all of them were taken (a camera jump). The job was
+    /// dropped and forgotten, and the game stopped with "no job holds them".
+    #[test]
+    fn an_edit_gets_the_tiles_back_from_the_job_it_calls_off() {
+        let nap = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let (mut app, assets) = (App::new(), GameAssets::for_tests());
+        let sim = Sim::new();
+        let tiles = LandscapeTiles::new(&sim.world, &assets.palette, 8.0);
+        app.insert_resource(sim).insert_resource(assets).init_resource::<Lighting>().init_resource::<ShoreProps>().init_resource::<LandscapeRender>();
+        let mut land = app.world_mut().resource_mut::<LandscapeRender>();
+        (land.tiles, land.signature) = (Some(Arc::new(tiles)), Some(0));
+        for (next_waits, begun) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("a batch waits: {next_waits}, a thread is at the job: {begun}");
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            if next_waits && sim.world.waiting().is_none() {
+                sim.paused = false;
+                sim.advance(1.0);
+                assert!(sim.world.wait_batch(Duration::from_secs(60)), "no batch");
+            }
+            assert_eq!(sim.world.waiting().is_some(), next_waits);
+            let free = Arc::new(AtomicBool::new(false));
+            let (tx, taken) = channel();
+            let busy: Vec<_> = (0..if begun { 0 } else { pool().thread_num() })
+                .map(|_| {
+                    let (free, tx) = (free.clone(), tx.clone());
+                    pool().spawn(async move {
+                        tx.send(()).unwrap();
+                        while !free.load(Ordering::Relaxed) {
+                            nap(1);
+                        }
+                    })
+                })
+                .collect();
+            busy.iter().for_each(|_| taken.recv().unwrap());
+            let lease = app.world().resource::<Sim>().world.lend();
+            let mut land = app.world_mut().resource_mut::<LandscapeRender>();
+            let (tiles, (tx, at_it)) = (land.tiles.clone(), channel());
+            let job = CellJob::start(lease, move |_, halt| {
+                tx.send(()).unwrap();
+                while !halt() {
+                    nap(1);
+                }
+                // (It looks up only now and then.)
+                nap(20);
+                drop(tiles);
+                None
+            });
+            if begun {
+                at_it.recv().unwrap();
+            }
+            land.ahead.job = Some((job, Seen { batch: u64::MAX, signature: 0, over: 0 }));
+            app.world_mut().run_system_once(look_ahead).unwrap();
+            let mut land = app.world_mut().resource_mut::<LandscapeRender>();
+            // As `sync_landscape` does.
+            land.ahead.drop_all();
+            let ours = Arc::get_mut(land.tiles.as_mut().unwrap()).is_some();
+            free.store(true, Ordering::Relaxed);
+            busy.into_iter().for_each(|t| bevy::tasks::block_on(t));
+            assert!(ours, "the job still holds the tiles ({case})");
+        }
+    }
 }
