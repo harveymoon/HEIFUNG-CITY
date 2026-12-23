@@ -43,7 +43,8 @@ pub(super) type RigMaterial = ExtendedMaterial<StandardMaterial, PeopleRig>;
 
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(super) struct PeopleRig {
-    /// x: night (0..1), for what gives light of its own.
+    /// x: night (0..1), for what gives light of its own; yzw: the color
+    /// someone selected or in the spotlight glows in, else 0.
     #[uniform(100)]
     pub params: Vec4,
     #[storage(101, read_only, buffer)]
@@ -289,7 +290,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance = vec3(s.refl);
     pbr_input.diffuse_occlusion *= sky;
     pbr_input.specular_occlusion *= sky;
-    pbr_input.material.emissive += vec4(in.color.rgb * s.glow * mix(0.7, 2.6, people.x), 0.0);
+    // Selected or spotlit: lit in their own colors, bright at the edges.
+    let marked = (s.base * 0.45 + 0.4 * pow(1.0 - ndv, 2.5)) * people.yzw;
+    pbr_input.material.emissive += vec4(in.color.rgb * s.glow * mix(0.7, 2.6, people.x) + marked, 0.0);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

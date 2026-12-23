@@ -170,6 +170,11 @@ bones for the motion vectors: without those TAA blended the street through
 people. The pose rules are in Rust only, so tests, far figures, drivers and the
 game cannot drift apart.
 
+- Far looks: a tick of a rush hour brings dozens of new ones. The frame's
+  missing ones are built together, side by side on the compute pool
+  (`PeopleRender::prepare`), 24 µs of work each.
+- Someone selected or in the spotlight keeps their look and is lit from within
+  in the far figures' glow color, brightest at the edges (`PeopleRig::params`).
 - In a tight crowd only one umbrella in 0.8 m stays up (by seed rank, with hysteresis): `spread_umbrellas`.
 - Off with `ND_NEAR_PEOPLE=0`, `ND_PLAIN_PEOPLE=1`, and in the stand-in views
   (heat, focus, ghost).

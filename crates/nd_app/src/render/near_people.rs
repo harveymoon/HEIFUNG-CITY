@@ -537,20 +537,17 @@ fn take_back(commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies:
 }
 
 /// The three materials: everyone's, and [r18-motion] glowing over their look
-/// as the far figures do when selected (an unlit white) or in the spotlight.
+/// in the color the far figures have when selected or in the spotlight.
 fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [Handle<RigMaterial>; 3] {
     let lost = st.mats.is_some() && device.is_changed();
     let buffer = bones.buffer(device, lost);
     if st.mats.is_none() || lost {
-        let mut make = |glow: Option<(&Handle<StandardMaterial>, f32)>| {
-            let mut base = people_rig::base();
-            if let Some((src, k)) = glow {
-                let c = std_mats.get(src).map_or(LinearRgba::rgb(2.0, 2.0, 2.0), |m| m.base_color.to_linear());
-                base.emissive = LinearRgba::rgb(c.red * k, c.green * k, c.blue * k);
-            }
-            rig_mats.add(RigMaterial { base, extension: PeopleRig { params: Vec4::ZERO, bones: buffer.clone() } })
+        let mut make = |glow: Option<&Handle<StandardMaterial>>| {
+            let c = glow.and_then(|h| std_mats.get(h)).map_or(LinearRgba::BLACK, |m| m.base_color.to_linear());
+            let k = 1.0 / c.red.max(c.green).max(c.blue).max(0.01);
+            rig_mats.add(RigMaterial { base: people_rig::base(), extension: PeopleRig { params: Vec4::new(0.0, c.red * k, c.green * k, c.blue * k), bones: buffer.clone() } })
         };
-        st.mats = Some([make(None), make(Some((&mats.citizen_selected, 0.10))), make(Some((&mats.citizen_spotlight, 0.14)))]);
+        st.mats = Some([make(None), make(Some(&mats.citizen_selected)), make(Some(&mats.citizen_spotlight))]);
         st.night = -1;
     }
     let all = st.mats.clone().unwrap();
