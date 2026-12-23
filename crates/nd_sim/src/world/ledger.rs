@@ -197,6 +197,16 @@ impl World {
     /// into their purse, a gone holder into the outside world, and its
     /// entry in step with its mirror.
     fn settle_account(&mut self, a: Account) -> (Account, Class) {
+        let (a, class) = self.sync_account(a);
+        // The field shows the booked balance exactly from here on.
+        if self.mirror(a).is_some_and(|m| !m.shows(self.economy.bank.balance_units(a))) {
+            self.write_mirror(a);
+        }
+        (a, class)
+    }
+
+    /// `settle_account` with the money field left as it is.
+    fn sync_account(&mut self, a: Account) -> (Account, Class) {
         let a = match a {
             Account::Owner(o) => self.owner_account(o),
             Account::Person(c) if !self.citizens.contains_key(c) => Account::Outside,
@@ -208,10 +218,6 @@ impl World {
         };
         let class = self.account_class(a);
         self.economy.bank.sync(a, class, m);
-        // The field shows the booked balance exactly from here on.
-        if !m.shows(self.economy.bank.balance_units(a)) {
-            self.write_mirror(a);
-        }
         (a, class)
     }
 
@@ -474,16 +480,20 @@ impl World {
     /// found. Daily, and every tick under the debug check.
     pub fn reconcile_ledger(&mut self) -> usize {
         let before = self.economy.bank.untracked_moves;
+        self.close_gone_accounts();
+        for a in self.all_accounts() {
+            self.settle_account(a);
+        }
+        (self.economy.bank.untracked_moves - before) as usize
+    }
+
+    fn close_gone_accounts(&mut self) {
         for a in self.economy.bank.keyed() {
             if self.mirror(a).is_none() {
                 let class = self.account_class(a);
                 self.economy.bank.close(a, class);
             }
         }
-        for a in self.all_accounts() {
-            self.settle_account(a);
-        }
-        (self.economy.bank.untracked_moves - before) as usize
     }
 
     /// Every account the city has now.
@@ -508,6 +518,8 @@ impl World {
     /// [ledger] On load (and for a new city): every balance read in from
     /// its money field. A save from before the ledger migrates here.
     pub(in crate::world) fn open_ledger(&mut self) {
+        // Books already kept: reading them in is no move of today's.
+        let today = self.loads_as_saved().then(|| self.economy.bank.today.clone());
         let bank = &mut self.economy.bank;
         bank.opened = false;
         bank.now = self.clock.tick;
@@ -515,7 +527,16 @@ impl World {
         // saved are read in afresh below, each from outside.
         let s = bank.sum_units();
         *bank.outside_units_mut() -= s;
-        self.reconcile_ledger();
+        // [r44-tidy] The fields stay as saved: one no money has moved
+        // through yet is rounded to ledger units at its first move, as in
+        // play.
+        self.close_gone_accounts();
+        for a in self.all_accounts() {
+            self.sync_account(a);
+        }
+        if let Some(today) = today {
+            self.economy.bank.today = today;
+        }
         self.economy.bank.opened = true;
         self.economy.bank.check |= std::env::var_os("ND_LEDGER_CHECK").is_some();
     }

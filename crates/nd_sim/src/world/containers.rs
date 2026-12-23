@@ -547,7 +547,7 @@ impl World {
             if self.containers.boxes.get(id).is_some_and(|r| matches!(r.at, Where::Ship(s) if s == sid) || r.at == Where::Lifting(sb.port)) {
                 self.quay_move_done(sid, sb.port, id, true);
                 // [r19-port] (F13) Not over the quay's room (a save loaded
-                // with a freighter in: ships are not saved, and the one in
+                // from before ships were, with a freighter in: the one in
                 // Harvey's day-10 city had 330 boxes aboard, landed at once
                 // as "326 out of 48"): the rest go on to a yard with room.
                 if self.box_depot(sb.port) == Some(DepotKind::Port) && self.depot_stock(sb.port) > self.box_room(sb.port, DepotKind::Port) {

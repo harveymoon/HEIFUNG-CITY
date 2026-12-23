@@ -346,7 +346,7 @@ draws from the sim's random streams):
   by 4-20 % and lit 0.86-1.0 by a hash of the lot's centre; parks keep their
   own `lawn_colour` (`ground_plain`). The open ground and verges where the
   palette's ground is grass green are toned the same way
-  (`terrain::heightfield::open_grass`, shared with the far ground).
+  (shared with the far ground).
 - **Scaffold netting** (`construction.rs netting`, `Surface::Net`) [r43-color]:
   see-through mesh (alpha 0.6-0.88, the scaffold and the wall show behind) in
   one quiet color a site, its contractor's (`Coat::net`), so towers going up
@@ -480,7 +480,7 @@ up to the new pieces:
 - **Gallery checks**: the live-music hall's back (`music_hall_back`: brick
   piers and a cast band on a brick hall, two fire exits with canopy lamps,
   air handlers, downpipes); the twist tower's lit panes laid on the twisted
-  glass (`commercial::twist_lights`: the flat panes crossed the ruled
+  glass (the flat panes crossed the ruled
   facets and showed as white wedges after dark); the tidal plant's land
   side (`waterworks::tidal_pad`: switchyard, control block and car park,
   roadway, grass margins on the free pad).
@@ -753,8 +753,9 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   on the task pool ahead of the sun and blends the two either side of it, so the sky moves smoothly and
   the 1.8 ms build never lands on the main thread (it was a hitch several times a second at 64x and up).
   It paints the dome, gives the sun's colour and strength through the air, the horizon the fog fades
-  into (aerial perspective) and the shade's fill. A twilight gain (`twilight_gain`, up to 2.5x once the
-  sun is down) stands in for the light scattered more than once, which is most of the blue hour's sky.
+  into (aerial perspective) and the shade's fill. The twilight (`sky::twilight`) is
+  added to it: the light still scattered down from the high air once the sun is low or down, deep blue
+  overhead with the afterglow over the sunset, fading out by nautical dusk.
   The night's dome (palette `sky`/`fog`, the light-pollution band) is laid over it. The palette's
   `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
 - **Cloud and rain** [r36-light2] (`daylight.rs` `overcast_of`, `sun_through_cloud`): the sky greys
@@ -944,7 +945,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
   budget test counts them against the detail allowance, since they are collapsed wherever the
   detail layers draw), in the cards'
-  colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  colour (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
   300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
@@ -1432,11 +1433,10 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
     reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
     still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
     of the glass at **Mid** (front and underside, 4 triangles a floor).
-  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
-    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
-    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
-    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
-    changes its spacing, margins or sizes.
+  - One layout per helper [r44-tidy]: `punched_slots`, `pane_row_slots`, `band_slot` and
+    `hk::FlatGrid` are the layouts themselves. The window helpers (`parts::windows`,
+    `kit::pane_row`, `parts::band_windows`, `hk::flat_windows`, `kit::window_grid`) draw their
+    glass on them and the kit its frames and shadows, so the two cannot come apart.
   - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
     (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
     `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
@@ -2095,7 +2095,8 @@ quieter in their own lists (`palette.ron`, `vehicles.rs`).
 **Signs and windows by day** (`lights.rs glow_by_day`): in clear day a sign's
 own color is deepened instead of brightened, so magenta stays magenta under the
 day's exposure, and an unlit colored window is gray glass. A little of the
-deepening stays on at night.
+deepening stays on at night, and no more than that under an overcast
+(`lights_clock.w`), whose gray light washes nothing out [r44-tidy].
 
 **Containers by night** take the street's light like other walls: they have the
 weathering channel with no grime in it (`weathering::stands_in_street`).

@@ -244,3 +244,28 @@ fn stints_fit_round_the_crews_shifts() {
         }
     }
 }
+
+/// [r44-tidy] A cook who moved house while out with the truck is let out
+/// when it comes home, not left riding a truck that is no more.
+#[test]
+fn a_cook_who_moved_out_gets_out_of_the_truck() {
+    let mut w = town();
+    let (hh, cook) = owner(&mut w);
+    let id = w.found_food_truck(TruckKind::Taco, Some(hh)).expect("a truck starts up");
+    let (hour, day) = (w.clock.hour() as u8, w.clock.day());
+    w.food_trucks.trucks[id].plan = vec![Stint { kind: SpotKind::Offices, at: Vec2::new(250.0, 20.0), name: "the test offices".into(), from: hour + 1, to: hour + 3, crowd: 50.0, state: StintState::Planned, day }];
+    let mut minds = IdleMind;
+    let car = (0..240)
+        .find_map(|_| {
+            w.tick(&mut minds);
+            match w.citizens[cook].activity {
+                Activity::Riding { bus } => Some(bus),
+                _ => None,
+            }
+        })
+        .expect("the cook drives out");
+    w.citizens[cook].home = None;
+    w.traffic.cars.remove(car);
+    run(&mut w, 2);
+    assert!(!matches!(w.citizens[cook].activity, Activity::Riding { .. }), "still aboard: {:?}", w.citizens[cook].activity);
+}

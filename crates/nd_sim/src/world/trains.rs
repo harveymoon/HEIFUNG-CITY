@@ -29,8 +29,10 @@ impl World {
         if self.roads.rail_bends != bends {
             self.roads.rail_bends = bends;
             // [r41-rail] (fix pass) The street mesh draws the bent tracks:
-            // it is redrawn on a new version.
-            self.roads.version += 1;
+            // it is redrawn on a new version (a load draws it all anyway).
+            if !self.parcel_cut.loading {
+                self.roads.version += 1;
+            }
         }
         // [r41-rail] (second pass) The rides the passenger service runs.
         let stations: Vec<BuildingId> = self.stations.iter().chain(self.halts.iter()).copied().collect();

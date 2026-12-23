@@ -418,6 +418,31 @@ mod tests {
         assert!(grown.len() > 50 && grown.iter().all(|x| *x < half - 10.0), "{} clumps", grown.len());
     }
 
+    /// [r44-tidy] The open country's brush, whole clumps of it, keeps off the
+    /// roads and the railway: it stands 3 m or more from a way's cleared
+    /// strip (2 m of margin, then half a clump), and right up to there.
+    #[test]
+    fn open_country_brush_keeps_off_the_ways() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        w.add_rail_tracks(&[SVec2::new(-300.0, 60.0), SVec2::new(300.0, 60.0)], 2);
+        w.add_road(&[SVec2::new(-300.0, 180.0), SVec2::new(300.0, 180.0)], 1, 1);
+        let f = Floor::new(SVec2::ZERO, 240.0, &[], std::iter::empty());
+        let grown = patches_of(&w, &f, Flora::Leafy, &Cleared::new(&w).ways, &|_| 0.8, &|_| true);
+        let mut nearest = [f32::MAX; 2];
+        for c in grown.iter().flat_map(|p| &p.clumps) {
+            let p = SVec2::new(c.1.translation.x, c.1.translation.z);
+            for (id, s) in w.roads.alive_segments() {
+                let (a, b) = w.roads.segment_points(id);
+                let d = nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - s.corridor_half_width();
+                nearest[s.is_rail() as usize] = nearest[s.is_rail() as usize].min(d);
+            }
+        }
+        for (way, d) in ["road", "railway"].iter().zip(nearest) {
+            assert!(d > 3.0, "brush {d:.2} m from the {way}'s strip");
+            assert!(d < 6.0, "none near the {way} ({d:.2} m): no proof");
+        }
+    }
+
     /// The floor keeps off the ways as its trees do, the railway among them:
     /// no clump within a way's cleared corridor, no litter on it. (It asked
     /// for the nearest street or path, which never is the railway: ferns

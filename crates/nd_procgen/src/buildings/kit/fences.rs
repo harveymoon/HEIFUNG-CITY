@@ -74,13 +74,38 @@ pub fn fence_lot(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, barbed: bool)
 
 /// Fence around a polygon, leaving one face open as a gate.
 pub fn fence_poly(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, skip_face: Option<usize>, barbed: bool) {
-    let n = poly.len();
-    for i in 0..n {
-        if skip_face == Some(i) {
-            gate(g, c, poly[i], poly[(i + 1) % n], h);
-            continue;
+    fence_sides(g, c, poly, h, skip_face, |g, a, b| fence(g, c, a, b, h, barbed));
+}
+
+/// [`fence_lot`] with no fence where `open` says so (a siding passing
+/// through it), to the nearest half meter.
+pub(crate) fn fence_lot_open(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, barbed: bool, open: impl Fn(Vec2) -> bool) {
+    fence_sides(g, c, poly, h, c.front_face_index(poly), |g, a, b| {
+        let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
+        let mut run: Option<Vec2> = None;
+        for k in 0..=steps {
+            let p = a.lerp(b, k as f32 / steps as f32);
+            match (run, open(p) || k == steps) {
+                (Some(r), true) => {
+                    fence(g, c, r, if open(p) { a.lerp(b, (k.max(1) - 1) as f32 / steps as f32) } else { p }, h, barbed);
+                    run = None;
+                }
+                (None, false) => run = Some(p),
+                _ => {}
+            }
         }
-        fence(g, c, poly[i], poly[(i + 1) % n], h, barbed);
+    });
+}
+
+/// Every side of `poly`: the gate on `gate_face`, `side` along the others.
+fn fence_sides(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, gate_face: Option<usize>, side: impl Fn(&mut Geometry, Vec2, Vec2)) {
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        if gate_face == Some(i) {
+            gate(g, c, a, b, h);
+        } else {
+            side(g, a, b);
+        }
     }
 }
 

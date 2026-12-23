@@ -1401,13 +1401,13 @@ fn freight_trains_carry_what_fits_and_extra_trains_take_the_rest() {
                 trains_seen.push(id);
             }
         }
-        // Save while goods are aboard: none are lost.
+        // Save while goods are aboard: they stay aboard.
         if !saved_mid_run && w.rail.aboard_for(yard) > 0.0 {
             saved_mid_run = true;
             let (queued, aboard) = (w.rail.orders_for(yard).1, w.rail.aboard_for(yard));
             let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-            assert!(back.rail.trains.is_empty());
-            assert!((back.rail.orders_for(yard).1 - (queued + aboard)).abs() < 0.01, "goods aboard are saved back into the queue");
+            assert_eq!(back.rail.trains.len(), w.rail.trains.len());
+            assert_eq!((back.rail.orders_for(yard).1, back.rail.aboard_for(yard)), (queued, aboard));
         }
         if w.rail.orders_for(yard).0 == 0 && w.rail.aboard_for(yard) == 0.0 {
             break;

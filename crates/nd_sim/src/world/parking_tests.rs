@@ -8,7 +8,7 @@ use crate::vehicle::{CarEvent, CarPlace, ParkKind, ParkSpot, VehicleId};
 use super::cars::{SQUEEZE_REACH, SQUEEZE_SLOT};
 use super::cars::HUNT_GIVE_UP;
 use crate::Errand;
-use crate::world::test_util::{run, square};
+use crate::world::test_util::{as_an_older_save, run, square};
 
 /// Shops west of a cross street, homes east, a long empty street south.
 fn town() -> World {
@@ -956,7 +956,7 @@ fn an_old_saves_cars_parked_in_the_lanes_move_to_the_kerb_on_load() {
         }
     }
     assert!(lane_gap(&w, Vec2::new(1.75, 0.5)) < 1.0);
-    let text = w.to_ron().unwrap();
+    let text = as_an_older_save(&w);
     let one = World::from_ron(&text).unwrap();
     let two = World::from_ron(&text).unwrap();
     let mut spots = Vec::new();

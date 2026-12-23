@@ -301,6 +301,10 @@ struct Key {
     boxes: bool,
     bike_park: Option<nd_sim::bike_parking::BikeParkSize>,
     campground: bool,
+    /// [r44-tidy] The trade in it. A merged lot whose brewery closed kept
+    /// the brewery's look in play (`role` stops at its form) and came back
+    /// from a load as a junkyard.
+    business: Option<nd_sim::BusinessKind>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -458,6 +462,7 @@ impl StyleBook {
             boxes: real_stack(world, id),
             bike_park: world.vehicles.bikes.parks.get(&id).copied(),
             campground: world.wild.campgrounds.contains_key(&id),
+            business: b.business().map(|z| z.kind),
         };
         let mut pending: Vec<BuildingId> = world
             .buildings
@@ -514,8 +519,12 @@ impl StyleBook {
             // [r43-color] A building this book has not met yet (a load) is
             // styled among the neighbors it had in its day; one that changed
             // under the book's eyes, among today's.
-            let near = match styled_among(world, b.seed) {
-                Some(kept) if !self.entries.contains_key(&id) => kept,
+            // One where only the trade is new keeps its neighbors too.
+            let key = key_of(id, b);
+            let new_trade = |e: &Entry| e.key == Key { business: e.key.business, ..key };
+            let near = match (self.entries.get(&id), styled_among(world, b.seed)) {
+                (None, Some(kept)) => kept,
+                (Some(e), _) if new_trade(e) => e.neighbours.clone(),
                 _ => around(),
             };
             world.paintwork.keep_beside(b.seed, near.iter().map(|n| (n.style as u16, n.distance)));
@@ -558,7 +567,7 @@ impl StyleBook {
                 let style = choose_style(lot, d.land_use, d.floors, d.tier, d.seed, rules, &Extras { look: d.look, neighbours: &neighbors, ..Extras::default() });
                 ComingDown { coat: painted(style, d.look, d.land_use, d.seed), neighbors }
             });
-            self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near, coat, coming_down });
+            self.entries.insert(id, Entry { key, style, neighbours: near, coat, coming_down });
         }
         // [r42-look] The city keeps the paint of what stands.
         let stands: std::collections::HashSet<u64> = world.buildings.values().flat_map(|b| [Some(b.seed), b.demolition.as_ref().map(|d| d.seed)]).flatten().collect();
@@ -838,6 +847,22 @@ mod tests {
         let rules = BuildingRules::default();
         let mut book = StyleBook::default();
         book.refresh(&w, &rules);
+        // [r44-tidy] Merged lots with a farm on them, which then closes.
+        let mut merged: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Commercial && !b.is_tenant()).map(|(id, _)| id).collect();
+        merged.sort_by_key(|id| std::cmp::Reverse(rank(&w.buildings[*id])));
+        merged.truncate(6);
+        assert!(!merged.is_empty(), "shops in town");
+        for &id in &merged {
+            w.buildings[id].plot.form = Some(nd_sim::estate::Form::Merged);
+            nd_sim::testkit::fit_business(&mut w.buildings[id], Some(nd_sim::Business::new(nd_sim::BusinessKind::GrainFarm, 4)));
+        }
+        book.refresh(&w, &rules);
+        let farmed: Vec<Option<Style>> = merged.iter().map(|id| book.style(*id)).collect();
+        for &id in &merged {
+            nd_sim::testkit::fit_business(&mut w.buildings[id], None);
+        }
+        book.refresh(&w, &rules);
+        assert!(merged.iter().zip(&farmed).all(|(id, s)| *s == Some(Style::Farmstead) && book.style(*id) != *s), "still a farm: {farmed:?}");
         let mut mind = nd_sim::mind::IdleMind;
         for day in 0..4 {
             let worn: Vec<(BuildingId, u64, Option<Coat>)> = w.buildings.iter().map(|(id, b)| (id, b.seed, book.coat(id))).collect();

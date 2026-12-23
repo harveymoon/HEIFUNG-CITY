@@ -414,7 +414,7 @@ impl World {
     pub(in crate::world) const LANES_UNIT_MAX: u64 = 6 * 60;
     pub(in crate::world) const LANES_RESIDENT_MAX: u64 = 12 * 60;
 
-    /// [r18-ferries] After a load (the boats are not saved) and every half
+    /// [r18-ferries] After a load and every half
     /// hour: vehicles on a deck whose boat is gone drive off at the far
     /// terminal; those for a terminal that is gone leave the lanes; trips
     /// to a ramp that never got there are forgotten.

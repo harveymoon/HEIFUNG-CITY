@@ -535,7 +535,9 @@ mod tests {
             [0, 1, 2].map(|i| c[i] + (l * [1.04, 1.02, 0.62][i] - c[i]) * k)
         };
         for c in [[0.14, 0.30, 0.10], [0.12, 0.34, 0.09], [0.22, 0.34, 0.18]] {
-            assert!(over(calmed(c)) < loudest + 0.02, "{c:?} -> {}", over(calmed(c)));
+            // [r44-tidy] Fixed limits, not the shader's own numbers: a green
+            // half to two thirds louder than its red comes down to a quarter.
+            assert!(over(c) > 0.3 && over(calmed(c)) < 0.25, "{c:?} -> {}", over(calmed(c)));
             assert!(over(calmed(c)) > 0.05, "still green: {c:?}");
         }
         assert!(s.contains("max(ND_PLANT_CALM, 1.0 - ND_PLANT_LOUD / max(loud, 1e-4))"));

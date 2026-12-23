@@ -168,7 +168,7 @@ fn an_old_saves_footbridges_join_their_junction() {
         r.anchor = None;
     }
     let text = w.to_save_ron().expect("save");
-    assert!(!text.contains("anchor"), "a rule without one is written as before");
+    assert!(!text.contains("anchor:"), "a rule without one is written as before");
     let mut back = World::from_ron(&text).expect("load");
     assert_eq!(back.walk.footbridges.len(), 1);
     let a = back.crosswalks.rules[0].anchor.clone().expect("attached to its junction on load");

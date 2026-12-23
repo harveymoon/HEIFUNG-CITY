@@ -53,3 +53,68 @@ fn industry_triangle_table() {
         println!("{s:?} | {} | {} | {} | {}", t[0], t[1], t[2], t[3]);
     }
 }
+
+/// The least and the most corner of `m`'s points, or `None` with no point.
+fn corners<'m>(meshes: impl Iterator<Item = &'m crate::mesh::MeshData>) -> Option<(Vec3, Vec3)> {
+    let mut points = meshes.flat_map(|m| m.positions.iter().map(|p| Vec3::from(*p)));
+    let first = points.next()?;
+    Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
+}
+
+/// Each industrial fixture draws in the bands `parts::industry` names (what
+/// reads from afar in the base, frames and shelters in Mid, rungs and slats
+/// in Near), never under the ground nor over the height it was asked for,
+/// and keeps on its lot; one with no room for itself draws nothing.
+#[test]
+fn industrial_fixtures_draw_in_their_bands_and_keep_to_their_place() {
+    let rules = BuildingRules::default();
+    let palette = Palette::default();
+    let lot = lot_of(&rect(40.0, 30.0), 0.0, Vec2::ZERO);
+    let finish = Finish { rules: rules.for_land_use(LandUse::Industrial), style: rules.style(Tier::Mid), palette: &palette };
+    let c = Ctx::new(&lot, Style::Factory, LandUse::Industrial, 2, Tier::Mid, 0.5, 7, finish, &Extras::default());
+    let front = Face::new(Vec2::new(-8.0, 0.0), Vec2::new(8.0, 0.0), Vec2::new(0.0, -1.0));
+    let steel = [0.5, 0.5, 0.52];
+    let ground: Vec<Vec3> = c.lot_poly.iter().map(|p| c.frame.to_world(p.x, p.y)).map(|w| Vec3::new(w.x, 0.0, w.y)).collect();
+    let span = |at: fn(&Vec3) -> f32| ground.iter().map(at).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    let ((west, east), (north, south)) = (span(|p| p.x), span(|p| p.z));
+    let edge = c.lot_poly.iter().fold(f32::MIN, |m, p| m.max(p.x));
+    type Draw<'a> = Box<dyn Fn(&mut Geometry) + 'a>;
+    let dock = parts::Dock { sill: 1.2, shelter: true, bollards: false, apron: 7.0 };
+    // name, bands (base, Mid, Near), its top, and the call.
+    let fixtures: Vec<(&str, [bool; 3], f32, Draw)> = vec![
+        ("drive-in door", [true, true, true], 4.8, Box::new(|g| parts::dock_door(g, &c, &front, 0.0, 3.6, 4.0, steel, parts::Dock::DRIVE_IN, 1))),
+        ("dock door", [true, true, true], 5.0, Box::new(|g| parts::dock_door(g, &c, &front, 0.0, 2.8, 3.0, steel, dock, 1))),
+        ("service door", [true, true, true], 2.7, Box::new(|g| parts::service_door(g, &c, &front, 0.0, steel, 1))),
+        ("wall services", [true, false, true], 8.0, Box::new(|g| parts::fixture_services(g, &c, &front, 0.0, 8.0, 1))),
+        ("tank ladder", [false, true, true], 10.2, Box::new(|g| parts::tank_ladder(g, &c, Vec2::ZERO, 3.0, 0.0, 9.0, Vec2::NEG_Y, steel))),
+        ("pipe rack", [true, true, false], 5.6, Box::new(|g| parts::pipe_rack(g, &c, Vec2::new(-12.0, 0.0), Vec2::new(12.0, 0.0), 5.0, &[(0.2, steel), (0.15, steel)], steel))),
+        ("eaves gutter", [false, true, true], 6.05, Box::new(|g| parts::eaves_gutter(g, &c, &front, 6.0, steel))),
+        ("oil drums", [false, false, true], 0.92, Box::new(|g| parts::drums(g, &c, Vec2::ZERO, 6, 1))),
+        ("windsock", [true, true, false], 6.4, Box::new(|g| parts::windsock(g, &c.frame, &palette, Vec2::ZERO, 0.0, 6.0, 2.0, steel))),
+    ];
+    let mut wrong = Vec::new();
+    for (name, bands, top, draw) in &fixtures {
+        let mut g = Geometry::default();
+        draw(&mut g);
+        let drawn = [g.base_triangle_count() > 0, g.detail_triangle_count(Lod::Mid) > 0, g.detail_triangle_count(Lod::Near) > 0];
+        if drawn != *bands {
+            wrong.push(format!("{name}: drawn in (base, Mid, Near) {drawn:?}, not {bands:?}"));
+        }
+        let (lo, hi) = corners(g.parts.iter().chain(g.detail.iter().flatten())).unwrap();
+        if lo.y < -0.05 || hi.y > *top {
+            wrong.push(format!("{name}: from {:.2} m to {:.2} m up, not 0 to {top}", lo.y, hi.y));
+        }
+        if lo.x < west - 0.1 || hi.x > east + 0.1 || lo.z < north - 0.1 || hi.z > south + 0.1 {
+            wrong.push(format!("{name}: off its lot, {lo} to {hi}"));
+        }
+    }
+    // No room: a ladder whose cage would hang over the lot's edge, and
+    // drums past it.
+    let mut g = Geometry::default();
+    parts::tank_ladder(&mut g, &c, Vec2::new(edge - 3.4, 0.0), 3.0, 0.0, 9.0, Vec2::X, steel);
+    parts::drums(&mut g, &c, Vec2::new(edge + 3.0, 0.0), 6, 1);
+    if corners(g.parts.iter().chain(g.detail.iter().flatten())).is_some() {
+        wrong.push("a ladder or drums with no room for them were drawn".into());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
