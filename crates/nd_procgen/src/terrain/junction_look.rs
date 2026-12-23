@@ -289,16 +289,69 @@ pub struct RoadSamples {
     pub over: Vec<(SegmentId, Vec2, f32)>,
 }
 
+/// The streets as drawn: every way above the ground.
+fn drawn_streets(w: &World) -> crate::surface::Geometry {
+    use crate::street::{generate_street, StreetInput, StreetLayer};
+    let pal = crate::palette::Palette::default();
+    let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
+    let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
+    generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() })
+}
+
+/// The level pieces of the streets as drawn (carriageways, sidewalks, curb
+/// tops, junction pads), on a grid.
+pub(crate) struct StreetTops(std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>>);
+
+impl StreetTops {
+    const CELL: f32 = 8.0;
+
+    pub(crate) fn new(g: &crate::surface::Geometry) -> Self {
+        use crate::surface::Surface::*;
+        let mut cells: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>> = Default::default();
+        let key = |v: f32| (v / Self::CELL).floor() as i32;
+        for s in [Asphalt, WornAsphalt, Paving, WornPaving, Concrete, WornConcrete, Tactile] {
+            let m = g.get(s);
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+                let n = (b - a).cross(c - a);
+                if n.length_squared() < 1e-8 || n.normalize().y < 0.7 {
+                    continue;
+                }
+                let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+                for x in key(lo.x)..=key(hi.x) {
+                    for z in key(lo.z)..=key(hi.z) {
+                        cells.entry((x, z)).or_default().push([a, b, c]);
+                    }
+                }
+            }
+        }
+        Self(cells)
+    }
+
+    /// How high each piece over `p` lies there.
+    pub(crate) fn over(&self, p: Vec2) -> impl Iterator<Item = f32> + '_ {
+        let key = |v: f32| (v / Self::CELL).floor() as i32;
+        self.0.get(&(key(p.x), key(p.y))).into_iter().flatten().filter_map(move |[a, b, c]| {
+            let [pa, pb, pc] = [a, b, c].map(|v| Vec2::new(v.x, v.z) - p);
+            let (u, v, k) = (pb.perp_dot(pc), pc.perp_dot(pa), pa.perp_dot(pb));
+            let sum = u + v + k;
+            (sum.abs() > 1e-6 && [u, v, k].iter().all(|x| x / sum > -1e-4)).then(|| (u * a.y + v * b.y + k * c.y) / sum)
+        })
+    }
+
+    /// The highest piece over `p` within 1.5 m of `near`.
+    fn at(&self, p: Vec2, near: f32) -> Option<f32> {
+        self.over(p).filter(|y| (y - near).abs() < 1.5).max_by(f32::total_cmp)
+    }
+}
+
 /// The drawn surfaces that cover a hole in the ground from above: the
 /// streets (lanes, pavements, junction pads), the waterworks (verges,
 /// floors and copings of the held ways, underpasses, decks) and the lots'
 /// floors.
 fn covering_surfaces(w: &World) -> Vec<[Vec3; 3]> {
-    use crate::street::{generate_street, StreetInput, StreetLayer};
     let pal = crate::palette::Palette::default();
-    let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-    let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
-    let streets = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
+    let streets = drawn_streets(w);
     let works = super::waterworks(w, &pal);
     let (floors, _) = crate::lot_ground::lot_ground(w, &pal);
     let mut tris = Vec::new();
@@ -378,11 +431,65 @@ pub fn uncovered_hole_samples(w: &World, areas: &[(Vec2, f32)]) -> (usize, Vec<V
 /// ground mesh is cut out, and those elsewhere with the drawn ground more
 /// than 5 cm above the surface.
 pub fn terrain_over_road_samples(w: &World, areas: &[(Vec2, f32)]) -> RoadSamples {
-    let within = |p: Vec2| areas.iter().any(|(c, r)| p.distance(*c) <= *r);
+    samples_under_ground(w, areas, 0.05, |sid, t, _| Some(w.road_height(sid, t)))
+}
+
+/// [r44-photo 2] The same against the streets as drawn: the samples where the
+/// drawn ground lies over the pieces of the street (grass seen on the road).
+/// The count above takes a way's surface for what is driven on, which its
+/// drawn pieces can leave (`street_off_height`).
+pub fn terrain_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> RoadSamples {
+    let tops = StreetTops::new(&drawn_streets(w));
+    samples_under_ground(w, areas, 0.0, |sid, t, p| w.roads.segment(sid).is_street().then(|| tops.at(p, w.road_height(sid, t))).flatten())
+}
+
+/// [r44-photo 2] How far the streets as drawn leave the height their traffic
+/// runs at: the samples on the carriageways within `areas` whose drawn
+/// surface is more than `slack` off it (way, point, how far above it).
+pub fn street_off_height(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(SegmentId, Vec2, f32)> {
+    let tops = StreetTops::new(&drawn_streets(w));
+    let mut off = Vec::new();
+    each_road_sample(w, areas, |sid, t, p, side| {
+        let seg = w.roads.segment(sid);
+        if !seg.is_street() || side > seg.half_width() - 0.3 {
+            return;
+        }
+        let r = w.road_height(sid, t);
+        if let Some(d) = tops.at(p, r).map(|h| h - r).filter(|d| d.abs() > slack) {
+            off.push((sid, p, d));
+        }
+    });
+    off
+}
+
+/// The road samples within `areas` whose `surface` (way, how far along it,
+/// where; None: neither covered nor clear) has the drawn ground more than
+/// `slack` above it.
+fn samples_under_ground(w: &World, areas: &[(Vec2, f32)], slack: f32, surface: impl Fn(SegmentId, f32, Vec2) -> Option<f32>) -> RoadSamples {
     let probe = crate::lot_ground::TerrainProbe::new(w);
     let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(w));
+    let mut s = RoadSamples { samples: 0, in_holes: 0, over: Vec::new() };
+    each_road_sample(w, areas, |sid, t, p, _| {
+        s.samples += 1;
+        if holes.contains(p) {
+            s.in_holes += 1;
+            return;
+        }
+        let Some(r) = surface(sid, t, p) else { return };
+        let h = probe.height(p);
+        if h > r + slack {
+            s.over.push((sid, p, h - r));
+        }
+    });
+    s
+}
+
+/// Every road sample within `areas` (`terrain_over_road_samples`), to
+/// `visit`: the way, how far along it (0..1), where, and how far from its
+/// middle.
+fn each_road_sample(w: &World, areas: &[(Vec2, f32)], mut visit: impl FnMut(SegmentId, f32, Vec2, f32)) {
+    let within = |p: Vec2| areas.iter().any(|(c, r)| p.distance(*c) <= *r);
     let roads = &w.roads;
-    let (mut n_all, mut in_holes, mut over) = (0usize, 0usize, Vec::new());
     for (sid, seg) in roads.alive_segments() {
         if seg.tunnel {
             continue;
@@ -395,8 +502,7 @@ pub fn terrain_over_road_samples(w: &World, areas: &[(Vec2, f32)]) -> RoadSample
         if !within(a) && !within(b) && !within(a.lerp(b, 0.5)) {
             continue;
         }
-        let dir = (b - a) / len;
-        let side = dir.perp();
+        let side = (b - a).perp() / len;
         let hw = if seg.is_street() && !seg.is_motorway() { seg.corridor_half_width() } else { seg.half_width() } - 0.1;
         let n = len.ceil() as usize;
         let m = (hw * 2.0).ceil().max(1.0) as usize;
@@ -406,22 +512,12 @@ pub fn terrain_over_road_samples(w: &World, areas: &[(Vec2, f32)]) -> RoadSample
             if !within(c) {
                 continue;
             }
-            let r = w.road_height(sid, t);
             for j in 0..=m {
-                let p = c + side * (-hw + 2.0 * hw * j as f32 / m as f32);
-                n_all += 1;
-                if holes.contains(p) {
-                    in_holes += 1;
-                    continue;
-                }
-                let h = probe.height(p);
-                if h > r + 0.05 {
-                    over.push((sid, p, h - r));
-                }
+                let off = -hw + 2.0 * hw * j as f32 / m as f32;
+                visit(sid, t, c + side * off, off.abs());
             }
         }
     }
-    RoadSamples { samples: n_all, in_holes, over }
 }
 
 /// [r27-junctionlook] Footway edges with the ground dug out beside them:

@@ -610,6 +610,8 @@ impl MeshData {
     /// Quad whose normal is made to face `outward`.
     pub fn quad_facing(&mut self, corners: [Vec3; 4], outward: Vec3, color: [f32; 4]) {
         let n = (corners[1] - corners[0]).cross(corners[3] - corners[0]).normalize_or_zero();
+        // A quad run to a point at its first corner (a wedge) by its area.
+        let n = if n == Vec3::ZERO { (corners[2] - corners[0]).cross(corners[3] - corners[1]) } else { n };
         if n.dot(outward) < 0.0 {
             self.quad([corners[0], corners[3], corners[2], corners[1]], color);
         } else {

@@ -3540,8 +3540,13 @@ trait MindProvider {
   change. Street meshes are set on their own run's height profile (`StreetInput::heights`), so a
   viaduct and the street under it are each drawn at their own height.
 - Streets (`nd_procgen::street`): roads are drawn as runs, chains of segments joined
-  at plain bends, with one continuous mitred carriageway and pavement per run so a
-  curved road is one road rather than a string of pieces; asphalt with lane markings, kerbs and paved
+  at plain bends, with one continuous mitered carriageway and sidewalk per run so a
+  curved road is one road rather than a string of pieces. On a run that climbs, the outer edge of
+  a bend has the points it needs to follow the run's heights all the way around
+  (`street::offset_bends`), so road, curb, sidewalk and a raised street's slab stay at the height
+  the ground beside them is held to. A junction's corner lies between its two streets: at the
+  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`).
+  Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm
   and one head per lane, lamps, bins, benches, bus shelters, vending kiosks, bollards
   at the corners, utility poles with sagging wires on cheap streets, trees in planters

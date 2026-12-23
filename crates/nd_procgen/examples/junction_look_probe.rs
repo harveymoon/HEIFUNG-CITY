@@ -31,7 +31,9 @@
 //! with the ground over them and footway edges with the ground dug out
 //! beside them (`footway_edge_dips`).
 //!
-//! With `ND_PROBE_OVER=1` the ways with ground over them, worst first.
+//! Then the same against the streets as drawn (`terrain_over_street_samples`:
+//! grass seen on the road). With `ND_PROBE_OVER=1` the ways with ground over
+//! them as drawn, worst first.
 //!   With `ND_PROBE_SOURCES=1` the triangle count of each works source in
 //!   the area.
 use glam::Vec2;
@@ -73,8 +75,22 @@ fn main() {
             println!("  uncovered ({:.1}, {:.1})", p.x, p.y);
         }
     }
+    // [r44-photo 2] Against the streets as drawn: grass seen on the road, and
+    // the drawn asphalt off the height the traffic runs at.
+    let street = nd_procgen::terrain::terrain_over_street_samples(&w, &areas);
+    println!("streets as drawn: terrain over {} of {} samples ({} in holes), {} of them by over 5 cm", street.over.len(), street.samples, street.in_holes, street.over.iter().filter(|o| o.2 > 0.05).count());
+    // (Farther off than an island or a curb on it is high.)
+    let off = nd_procgen::terrain::street_off_height(&w, &areas, 0.2);
+    let (sunk, proud) = (off.iter().filter(|o| o.2 < 0.0).count(), off.iter().filter(|o| o.2 > 0.0).count());
+    println!("drawn asphalt more than 20 cm off its height: {sunk} samples under it, {proud} over it");
     if std::env::var_os("ND_PROBE_OVER").is_some() {
-        let over = nd_procgen::terrain::terrain_over_road_samples(&w, &areas).over;
+        let mut worst = off;
+        worst.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
+        let mut seen = std::collections::BTreeSet::new();
+        for (sid, p, d) in worst.iter().filter(|o| seen.insert(o.0 .0)).take(25) {
+            println!("  drawn off: seg {} {d:+.2} m at ({:.1}, {:.1})", sid.0, p.x, p.y);
+        }
+        let over = street.over;
         let mut by: std::collections::BTreeMap<u32, (usize, f32, Vec2)> = Default::default();
         for (sid, p, e) in &over {
             let x = by.entry(sid.0).or_insert((0, 0.0, *p));

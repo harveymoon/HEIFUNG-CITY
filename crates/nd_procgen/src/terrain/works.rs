@@ -488,67 +488,61 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
     } else {
         (pts.to_vec(), zs.to_vec())
     };
-    let skip = closed as usize;
-    let off = |o: f32| -> Vec<Vec2> { crate::mesh::offset_path(&line, o).into_iter().skip(skip).collect() };
-    let hs = &hs;
+    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    // The edge of the deck `o` beside the way, on the `side` given (its
+    // sign), with its heights.
     // [r4-flags-look] Under a street (`surface`: its carriageway's half
-    // width) each corner of the slab takes the height the street mesh
-    // gives the carriageway's corner beside it: the height of the nearest
-    // point of the way (`street::run_profile` lifts its vertices so). With
-    // the nodes' heights, a mitred corner a metre or many along its leg
-    // from the node set the slope of the whole leg wrong, and on a climbing
-    // bend the deck stood up through the asphalt (flag day 3 at (974,417)).
-    let nearest_h = |p: Vec2| -> f32 {
-        let mut best = (f32::INFINITY, hs[0]);
-        for (k, w) in line.windows(2).enumerate() {
-            let (t, q) = nd_sim::roads::project_on_segment(p, w[0], w[1]);
-            let dd = q.distance_squared(p);
-            if dd < best.0 {
-                best = (dd, hs[k] + (hs[k + 1] - hs[k]) * t);
+    // width) each point of the slab takes the height the street mesh gives
+    // the carriageway beside it: the height of the nearest point of the way
+    // (`street::run_profile` lifts its vertices so). With the nodes' heights,
+    // a mitered corner a meter or many along its leg from the node set the
+    // slope of the whole leg wrong, and on a climbing bend the deck stood up
+    // through the asphalt (flag day 3 at (974,417)). [r44-bends] And at a
+    // bend it has the points the street's edge has there (`offset_bends`),
+    // so the slab keeps its drop under the asphalt all the way around.
+    let edge = |o: f32, side: f32| -> Vec<Vec3> {
+        let skip = closed as usize;
+        match surface {
+            Some(sw) => {
+                let beside = |o: f32| crate::street::offset_bends(&line, o, side).into_iter().skip(skip);
+                let height = |q: Vec2| crate::street::profile_height(&line, &hs, q) - STREET_DECK_DROP;
+                beside(o).zip(beside(o.clamp(-sw, sw))).map(|(p, q)| v(p, height(q))).collect()
+            }
+            None => crate::mesh::offset_path(&line, o).into_iter().zip(&hs).skip(skip).map(|(p, z)| v(p, z - 0.02)).collect(),
+        }
+    };
+    // A street's slab either side of the way's middle on its own, as its
+    // carriageway is laid.
+    let strips = match surface {
+        Some(_) => vec![[edge(-hw, -1.0), edge(0.0, -1.0)], [edge(0.0, 1.0), edge(hw, 1.0)]],
+        None => vec![[edge(-hw, -1.0), edge(hw, 1.0)]],
+    };
+    let c = rgba(concrete);
+    let down = Vec3::Y * d.thick;
+    for (k, [l, r]) in strips.iter().enumerate() {
+        for i in 0..l.len() - 1 {
+            let m = g.part(Surface::Concrete);
+            m.quad_facing([l[i], l[i + 1], r[i + 1], r[i]], Vec3::Y, c);
+            m.quad_facing([l[i] - down, r[i] - down, r[i + 1] - down, l[i + 1] - down], -Vec3::Y, c);
+            for (e, out, outer) in [(l, -1.0f32, k == 0), (r, 1.0, k + 1 == strips.len())] {
+                if outer {
+                    let dir = (e[i + 1] - e[i]).normalize_or_zero();
+                    m.quad_facing([e[i] - down, e[i + 1] - down, e[i + 1], e[i]], Vec3::new(-dir.z, 0.0, dir.x) * out, c);
+                }
             }
         }
-        best.1
-    };
-    let corner_h = |side: f32| -> Vec<f32> {
-        match surface {
-            // A little lower than a path's deck: the slab's quads are wider
-            // than the carriageway's, so inside them the two interpolate
-            // the same corner heights apart by up to about a decimetre on
-            // a sharp climbing bend.
-            Some(sw) => off(side * sw.min(hw)).into_iter().map(|p| nearest_h(p) - STREET_DECK_DROP).collect(),
-            None => hs.iter().skip(skip).map(|z| z - 0.02).collect(),
-        }
-    };
-    let (zl_all, zr_all) = (corner_h(-1.0), corner_h(1.0));
-    let (l, r) = (off(-hw), off(hw));
-    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    let c = rgba(concrete);
-    let legs = l.len() - 1;
-    for i in 0..legs {
-        let (zl0, zl1, zr0, zr1) = (zl_all[i], zl_all[i + 1], zr_all[i], zr_all[i + 1]);
-        let dir = (l[i + 1] - l[i]).normalize_or_zero();
-        let out_l = Vec3::new(dir.y, 0.0, -dir.x);
-        let m = g.part(Surface::Concrete);
-        let t = d.thick;
-        m.quad_facing([v(l[i], zl0), v(l[i + 1], zl1), v(r[i + 1], zr1), v(r[i], zr0)], Vec3::Y, c);
-        m.quad_facing([v(l[i], zl0 - t), v(r[i], zr0 - t), v(r[i + 1], zr1 - t), v(l[i + 1], zl1 - t)], -Vec3::Y, c);
-        m.quad_facing([v(l[i], zl0 - t), v(l[i + 1], zl1 - t), v(l[i + 1], zl1), v(l[i], zl0)], out_l, c);
-        m.quad_facing([v(r[i], zr0 - t), v(r[i + 1], zr1 - t), v(r[i + 1], zr1), v(r[i], zr0)], -out_l, c);
-    }
-    if !closed {
-        let n = l.len();
-        for (i, j, out) in [(0usize, 1usize, -1.0f32), (n - 1, n - 2, -1.0)] {
-            let dir = (line[i] - line[j]).normalize_or_zero() * -out;
-            let (zl, zr) = (zl_all[i], zr_all[i]);
-            g.part(Surface::Concrete).quad_facing([v(l[i], zl - d.thick), v(r[i], zr - d.thick), v(r[i], zr), v(l[i], zl)], Vec3::new(dir.x, 0.0, dir.y), c);
+        if !closed {
+            let n = l.len();
+            for (i, a, b) in [(0, 0, 1), (n - 1, line.len() - 1, line.len() - 2)] {
+                let dir = (line[a] - line[b]).normalize_or_zero();
+                g.part(Surface::Concrete).quad_facing([l[i] - down, r[i] - down, r[i], l[i]], Vec3::new(dir.x, 0.0, dir.y), c);
+            }
         }
     }
     for s in [-1.0f32, 1.0] {
-        let edge = off(s * (hw - 0.2));
-        for i in 0..edge.len() - 1 {
+        for w in edge(s * (hw - 0.2), s).windows(2) {
             // Along the edge at its own side's corner heights.
-            let zs_edge = if s < 0.0 { &zl_all } else { &zr_all };
-            let (a3, b3) = (v(edge[i], zs_edge[i]), v(edge[i + 1], zs_edge[i + 1]));
+            let (a3, b3) = (w[0], w[1]);
             g.part(Surface::Metal).beam(a3 + Vec3::Y * d.rail_y, b3 + Vec3::Y * d.rail_y, d.rail, rgba(steel));
             if d.walls {
                 g.part(Surface::Concrete).slab(a3 + Vec3::Y * d.wall_y, b3 + Vec3::Y * d.wall_y, d.wall_w, d.wall_h, rgba(mul(concrete, 0.9)));

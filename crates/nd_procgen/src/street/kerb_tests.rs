@@ -289,6 +289,62 @@ fn corners_follow_the_slope_of_their_streets() {
     assert!(seen > 4);
 }
 
+/// [r44-bends] A street climbing around a bend is drawn at its own height on
+/// the outside of it as well, carriageway and sidewalk, right up to the
+/// corner and in the wedge between its two legs. (With one vertex at each
+/// mitered corner the outer lane lay up to 0.6 m low before the bend, under
+/// the lawn, and that high past it.) So it is where the lanes change.
+#[test]
+fn a_climbing_street_keeps_its_height_around_a_bend() {
+    let grade = 0.1;
+    for (bend, lanes) in [(61.0f32, 2), (-61.0, 2), (30.0, 2), (100.0, 2), (45.0, 1), (-45.0, 1)] {
+        let mut roads = RoadNetwork::default();
+        let (from, e) = (Vec2::new(-90.0, 0.0), Vec2::from_angle(bend.to_radians()));
+        if lanes == 2 {
+            roads.add_polyline(&[from, Vec2::ZERO, e * 90.0], 2, 2);
+        } else {
+            roads.add_polyline(&[from, Vec2::ZERO], 2, 2);
+            roads.add_polyline(&[Vec2::ZERO, e * 90.0], lanes, lanes);
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let height = |along: f32| 10.0 + grade * along;
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| height(if n.pos == from { -90.0 } else { n.pos.length() })).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        // The outer side: right of travel (`offset_path`'s +) when it turns
+        // to the left of it.
+        let out = -bend.signum();
+        let mut off = Vec::new();
+        for (dir, sign, n) in [(Vec2::X, -1.0f32, 2), (e, 1.0, lanes)] {
+            let hw = n as f32 * LANE_WIDTH + SHOULDER;
+            for k in 0..=60 {
+                let along = sign * k as f32 * 0.5;
+                let across = (0..(hw * 2.0 - 0.6) as i32).map(|j| (j as f32 * 0.5, ASPHALT_Y));
+                // (Behind the curb cuts of a crosswalk. Where the lanes
+                // change, the sidewalks join in a corner of their own.)
+                let sidewalk = [hw + SIDEWALK * 0.6, hw + SIDEWALK - 0.2].map(|o| (o, KERB_H - 0.01));
+                for (o, up) in across.chain(sidewalk.into_iter().take(if lanes == 2 { 2 } else { 0 })) {
+                    let p = dir * along + dir.perp() * out * o;
+                    let want = height(along) + up;
+                    let near = tops.over(p).map(|h| h - want).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                    if near.is_none_or(|d| d.abs() > 0.03) {
+                        off.push((along, o, near));
+                    }
+                }
+            }
+        }
+        // The wedge between the legs, out to the mitered corner.
+        let corner = (Vec2::Y + e.perp()).normalize() * out;
+        for o in [1.0, 3.0, 5.0, LANE_WIDTH * lanes as f32] {
+            let near = tops.over(corner * o).map(|h| h - height(0.0) - ASPHALT_Y).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            if near.is_none_or(|d| d.abs() > 0.03) {
+                off.push((0.0, o, near));
+            }
+        }
+        assert!(off.is_empty(), "{bend} deg, {lanes} lanes on: {} points off the street's height (along, across, by), e.g. {:?}", off.len(), &off[..off.len().min(6)]);
+    }
+}
+
 /// A roundabout's ring has a pavement round its outside that the arms'
 /// pavements run into, and none on its inside.
 #[test]
@@ -522,5 +578,51 @@ fn corners_of_a_save() {
                 println!("  trim run {} start {} side+ {} at {:.1}", k.0, k.1, k.2, v);
             }
         }
+    }
+}
+
+/// [r44-bends] Where streets climb (or fall) from a junction side by side,
+/// its asphalt and corners lie at their height: the streets' own all along
+/// them, and nothing over the highest or under the lowest of them. (Both
+/// climbs were added up in a corner: at the sharp one here its tip stood
+/// 1.2 m over both streets.)
+#[test]
+fn a_junction_lies_no_higher_than_its_streets() {
+    for grade in [0.1f32, -0.1] {
+        // A sharp corner, two square ones and a wide one.
+        let dirs = [0.0f32, 35.0, 125.0, 215.0].map(|a| Vec2::from_angle(a.to_radians()));
+        let mut roads = RoadNetwork::default();
+        for d in dirs {
+            roads.add_polyline(&[Vec2::ZERO, d * 120.0], 1, 1);
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + grade * n.pos.length()).collect();
+        // (Planters and benches are concrete.)
+        let (all, mut ground) = (draw(&roads, &net, &heights), Geometry::default());
+        for s in [Asphalt, Paving] {
+            ground.part(s).append(all.get(s));
+        }
+        let tops = crate::terrain::StreetTops::new(&ground);
+        let hw = LANE_WIDTH + SHOULDER;
+        // Each street's own height beside `p`, and how far off its middle.
+        let beside = |p: Vec2| dirs.map(|d| (20.0 + grade * p.dot(d).max(0.0), p.distance(d * p.dot(d).max(0.0))));
+        let (mut wrong, mut seen) = (Vec::new(), 0);
+        for (x, y) in (-90..=90).flat_map(|x| (-90..=90).map(move |y| (x, y))) {
+            let p = Vec2::new(x as f32, y as f32) * 0.5;
+            let Some(top) = tops.over(p).max_by(f32::total_cmp) else { continue };
+            let near = beside(p);
+            let (low, high) = near.iter().fold((f32::MAX, f32::MIN), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            // On the lanes of the street it is nearest to, at that one's.
+            let own = near.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).filter(|n| n.1 < hw - 0.4);
+            let ok = own.is_none_or(|n| (top - n.0 - ASPHALT_Y).abs() < 0.04) && top < high + KERB_H + 0.04 && top > low - 0.04;
+            seen += own.is_some() as u32;
+            if !ok {
+                wrong.push((p, top, own.map(|n| n.0), (low, high)));
+            }
+        }
+        assert!(seen > 2000, "{seen}");
+        wrong.sort_by(|a, b| (b.1 - b.3 .1).abs().total_cmp(&(a.1 - a.3 .1).abs()));
+        assert!(wrong.is_empty(), "grade {grade}: {} of {seen} points off (where, top, the street's height there, lowest and highest street): {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
     }
 }
