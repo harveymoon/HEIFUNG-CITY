@@ -269,7 +269,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let V = to_eye / max(dist, 1e-3);
 
     // How deep the water is under this pixel.
-    var thick = clamp(-shore, 0.0, 40.0) * 0.3 + 0.4;
+    // (Without the depth picture, on Low: as the coast's map has it.)
+    var thick = select(clamp(-shore, 0.0, 40.0) * 0.3 + 0.4, coast_depth(-(c.x + c.y), c.y), coast.map.z > 0.5 && c.y > 0.5);
 #ifdef DEPTH_PREPASS
     let raw = prepass_depth(in.position, 0u);
     if raw > 0.0 {
