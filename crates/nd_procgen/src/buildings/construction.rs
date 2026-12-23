@@ -523,7 +523,7 @@ fn siding(g: &mut Geometry, c: &Ctx, poly: &[Vec2], top: f32, steel: [f32; 3], o
     }
 }
 
-/// Storeys of netting, meters: two scaffold lifts, tie line to tie line.
+/// Stories of netting, meters: two scaffold lifts, tie line to tie line.
 const NET_ROW: f32 = 4.0;
 /// How far down from the top of the work a side is netted all along.
 const NET_WORKED: f32 = 12.0;
@@ -584,7 +584,7 @@ pub(super) fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y
                     let q = [grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]];
                     let at = sheet.positions.len();
                     sheet.quad_facing(q.map(|v| v.0), out, q[0].1);
-                    // (`quad_facing` may turn the ring round.)
+                    // (`quad_facing` may turn the ring around.)
                     for n in at..sheet.positions.len() {
                         let v = Vec3::from(sheet.positions[n]);
                         sheet.colors[n] = q.iter().min_by(|a, b| a.0.distance_squared(v).total_cmp(&b.0.distance_squared(v))).map_or(q[0].1, |v| v.1);

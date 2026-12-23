@@ -412,7 +412,7 @@ fn glassy(s: Style) -> bool {
 const TASTE: f32 = 1.3;
 
 /// What a tone other than the finish's own costs: the poor quarters go to
-/// the darker one and leave the pale, the rich the other way round.
+/// the darker one and leave the pale, the rich the other way around.
 fn off_tone(tier: Tier, tone: usize) -> f32 {
     match (tone, tier) {
         (1, _) => 0.0,
