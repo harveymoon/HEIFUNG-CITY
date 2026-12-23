@@ -280,21 +280,42 @@ impl<'a> Poser<'a> {
 
     /// An arm hanging from the shoulder: swung `ahead` and `away` from the
     /// body, bent by `bend`, the forearm turned `inward`, all against the
-    /// chest.
-    fn swing(&mut self, s: usize, ahead: f32, away: f32, bend: f32, inward: f32, roll: f32) {
+    /// chest; further away where its hand would be in the clothes.
+    fn swing(&mut self, s: usize, ahead: f32, mut away: f32, bend: f32, inward: f32, roll: f32) {
         let r = self.rig;
         let o = bone::SIDE[s];
         self.set(o + bone::CLAVICLE, self.q[bone::CHEST]);
         let c = self.q[bone::CHEST];
-        let u = Vec3::new(ahead.sin() * away.cos(), -ahead.cos() * away.cos(), away.sin() * out(s));
-        // Bends forward about +Z, turned inward about the upper arm.
-        let n = Quat::from_axis_angle(u, inward * out(s)) * Vec3::Z;
-        let n = (n - u * n.dot(u)).normalize_or(Vec3::Z);
-        let f = Quat::from_axis_angle(n, bend) * u;
         let (l1, l2) = (r.side(s, bone::UPPER_ARM).distance(r.side(s, bone::FOREARM)), r.side(s, bone::FOREARM).distance(r.side(s, bone::HAND)));
         let sh = self.hang(o + bone::UPPER_ARM);
-        let elbow = sh + c * u * l1;
-        self.arm(s, elbow, elbow + c * f * l2, c * n, roll, 0.0);
+        for _ in 0..3 {
+            let u = Vec3::new(ahead.sin() * away.cos(), -ahead.cos() * away.cos(), away.sin() * out(s));
+            // Bends forward about +Z, turned inward about the upper arm.
+            let n = Quat::from_axis_angle(u, inward * out(s)) * Vec3::Z;
+            let n = (n - u * n.dot(u)).normalize_or(Vec3::Z);
+            let f = Quat::from_axis_angle(n, bend) * u;
+            let elbow = sh + c * u * l1;
+            self.arm(s, elbow, elbow + c * f * l2, c * n, roll, 0.0);
+            // The knuckles, and the tips of half closed fingers.
+            let (w, k) = (r.side(s, bone::HAND), r.side_point(s, point::KNUCKLE));
+            let tip = k + Quat::from_axis_angle(self.across(s), 0.5) * (r.side_point(s, point::FINGERTIP) - k);
+            let lacks = [k, tip].map(|p| self.lacks(s, self.at[o + bone::HAND] + self.q[o + bone::HAND] * (p - w)));
+            let lacks = lacks[0].max(lacks[1]);
+            if lacks < 0.002 {
+                break;
+            }
+            away += lacks / (l1 + l2);
+        }
+    }
+
+    /// How much further out a hand hanging at `p` has to be to be clear of
+    /// what is worn on the hips.
+    fn lacks(&self, s: usize, p: Vec3) -> f32 {
+        let d = self.q[bone::PELVIS].inverse() * (p - self.at[bone::PELVIS]);
+        let [ahead, behind, side] = self.rig.girth.hips;
+        let e = d.x / if d.x > 0.0 { ahead } else { behind };
+        // (Two thighs side by side are squarer than an ellipse.)
+        side * (1.0 - e * e * e.abs()).max(0.0).cbrt() + 0.030 * self.rig.leg() / 0.85 - d.z * out(s)
     }
 
     /// An arm reaching for a wrist's place, the elbow toward `pole`; then the
@@ -582,22 +603,21 @@ fn arms_at_ease(p: &mut Poser, a: &Act, breath: f32) {
         if a.bag && s == 0 {
             carrying(p, 0.02);
         } else if how < 0.22 && !busy {
-            // One hand in the other, low in front.
-            let grip = hip + chest * Vec3::new(0.175 + 0.02 * s as f32, 0.035, out(s) * 0.012);
-            let fingers = Vec3::new(0.22, -0.55, -out(s) * 0.9).normalize();
-            let palm = Vec3::new(-1.0, -0.2, 0.0);
+            // One hand in the other, low in front of the clothes.
+            let grip = hip + chest * Vec3::new(rig.girth.waist[0] + 0.022 + 0.026 * s as f32, 0.035, out(s) * 0.012);
+            let fingers = Vec3::new(0.04, -0.55, -out(s) * 0.9).normalize();
+            let palm = Vec3::new(-1.0, 0.0, 0.0);
             let wrist = p.wrist_for(s, grip, fingers, palm);
             p.reach(s, wrist, Vec3::new(-0.35, -0.2, out(s)), Some((fingers, palm)));
-            p.fingers(s, 0.45, 0.35, 0.15);
+            p.fingers(s, 0.10 + 0.14 * s as f32, 0.12 + 0.10 * s as f32, -0.10);
         } else if how > 0.84 && !busy && s == (how * 1000.0) as usize % 2 {
             // A hand on the hip.
-            let side = rig.side(s, bone::THIGH);
-            let grip = hip + p.q[bone::PELVIS] * Vec3::new(0.055, 0.085, side.z * 1.62);
-            let fingers = Vec3::new(0.75, -0.45, -out(s) * 0.35).normalize();
+            let grip = hip + p.q[bone::PELVIS] * Vec3::new(0.055, 0.085, out(s) * (rig.girth.waist[1] + 0.012));
+            let fingers = Vec3::new(0.80, -0.50, out(s) * 0.04).normalize();
             let palm = Vec3::new(0.1, -0.35, -out(s)).normalize();
             let wrist = p.wrist_for(s, grip, fingers, palm);
             p.reach(s, wrist, Vec3::new(-0.45, 0.0, out(s)), Some((fingers, palm)));
-            p.fingers(s, 0.35, 0.30, 0.0);
+            p.fingers(s, 0.08, 0.14, -0.10);
         } else {
             p.swing(s, 0.01 + 0.05 * small + breath * 0.008, 0.10 + 0.03 * small, 0.15 + 0.09 * small, 0.22, 0.0);
             p.fingers(s, 0.28 + 0.15 * small, 0.36, 0.06);

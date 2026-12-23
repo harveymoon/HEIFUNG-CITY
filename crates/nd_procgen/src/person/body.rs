@@ -47,6 +47,47 @@ impl Body {
     }
 }
 
+/// How far the clothes stand out from the middle joint of the hips, for
+/// hands that hang beside them or rest on them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Girth {
+    /// At the waist: ahead, and to a side.
+    pub waist: [f32; 2],
+    /// Where hands hang: ahead, behind, and to a side.
+    pub hips: [f32; 3],
+}
+
+impl Girth {
+    /// Of a top and long pants (the others lie closer) on a mix.
+    fn of(mix: &[f32; corner::COUNT], r: &Rig) -> Girth {
+        let mut g = Girth::default();
+        let size = r.leg() / 0.85;
+        for part in ["sweater", "pants"].map(nd_people::part) {
+            let on_arm = |i: usize| {
+                let arm = |b: &u8| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&(*b as usize)));
+                part.bones[i].iter().zip(part.weights[i]).filter(|(b, _)| arm(b)).map(|(_, w)| u32::from(w)).sum::<u32>() > 100
+            };
+            let n = part.levels[Level::Near as usize].positions;
+            for (_, p) in part.shape(mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
+                let d = (r.place(p) - r.joint[bone::PELVIS]) / size;
+                let most = |m: &mut f32, v: f32| *m = m.max(v * size);
+                if (0.0..0.12).contains(&d.y) {
+                    most(&mut g.waist[1], d.z.abs());
+                    if d.z.abs() < 0.08 {
+                        most(&mut g.waist[0], d.x);
+                    }
+                }
+                if (-0.17..0.0).contains(&d.y) {
+                    most(&mut g.hips[0], d.x);
+                    most(&mut g.hips[1], -d.x);
+                    most(&mut g.hips[2], d.z.abs());
+                }
+            }
+        }
+        g
+    }
+}
+
 /// A body's joints and points in the figure's space: +X ahead, +Y up, the
 /// left hand on the -Z side, the ground at 0 and the crown at the height
 /// asked for. All of it as the parts are drawn: arms a little out, palms in.
@@ -54,6 +95,7 @@ impl Body {
 pub struct Rig {
     pub joint: [Vec3; BONES],
     pub point: [Vec3; POINTS],
+    pub girth: Girth,
     scale: f32,
     sole: f32,
 }
@@ -65,9 +107,10 @@ impl Rig {
         let point: [Vec3; POINTS] = std::array::from_fn(|i| sum(&|c| b.points[c][i]));
         let joint: [Vec3; BONES] = std::array::from_fn(|i| sum(&|c| b.joints[c][i]));
         let sole = point[point::SOLE].y;
-        let mut r = Rig { joint, point, scale: crown_m / (point[point::CROWN].y - sole).max(0.1), sole };
+        let mut r = Rig { joint, point, girth: Girth::default(), scale: crown_m / (point[point::CROWN].y - sole).max(0.1), sole };
         r.joint = joint.map(|p| r.place(p.into()));
         r.point = point.map(|p| r.place(p.into()));
+        r.girth = Girth::of(mix, &r);
         r
     }
 

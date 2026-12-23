@@ -814,10 +814,11 @@ Citizens are rendered from their simulated positions every frame.
   household's children a mix of their parents' genes, a grandparent the first
   parent's; couples and housemates are unrelated. All drawn from the seeds, never the
   world's dice; saves without looks get them on load. Rendered by
-  `nd_procgen::people` (under 150 triangles, vertex colours, an emissive trim in the
-  favourite colour via a palette texture) through one lit material and a bounded
-  figure cache (`render/people.rs`, 1,024 meshes; the people nearest the camera
-  claim figures first, distant overflow borrows one of the same silhouette).
+  `nd_procgen::people` through one lit material and a bounded figure cache
+  (`render/people.rs`, 1,024 meshes; the people nearest the camera claim figures
+  first, distant overflow borrows one of the same silhouette). [r45-people] The
+  bodies come from public-domain body data in three levels of detail
+  (rendering_detail.md, "People").
 - **Land value**: a 32 m grid summing road access, parks, civic and commercial
   amenities, industrial and nightlife nuisances, traffic noise, vacant lots and the
   tier of neighbouring homes, blurred once. Recomputed every two sim hours.

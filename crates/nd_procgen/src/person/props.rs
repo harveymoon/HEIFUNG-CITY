@@ -579,4 +579,33 @@ mod tests {
             }
         }
     }
+
+    /// Hands at ease rest on the clothes, not in them: none of a standing
+    /// hand is behind cloth both from the front and from its own side.
+    #[test]
+    fn hands_rest_on_the_clothes() {
+        for (woman, build, years, outfit) in [(true, 0u8, 31u8, 0u8), (true, 2, 31, 1), (false, 1, 31, 1), (false, 2, 55, 1), (true, 2, 55, 0), (false, 2, 82, 2), (true, 1, 9, 0)] {
+            let base = PersonKey { woman, build, years, outfit, child: years < 12, ..PersonKey::default() };
+            let look = Look::of(&base, Some(3));
+            let m = look.mesh(Level::Near);
+            for seed in 0..60u32 {
+                let bones = pose::bones(&look.rig, &Act { seed, time: seed as f32, old: years > 60, ..Act::default() });
+                let trunk = Trunk::of(&m, &bones);
+                for s in 0..2 {
+                    let o = bone::SIDE[s];
+                    let hand: Vec<Vec3> = (0..m.positions.len())
+                        .filter(|&i| {
+                            let (b, w, stuff) = unpack_aux(m.aux[i]);
+                            stuff == Stuff::Skin as u32 && b.iter().zip(w).filter(|(b, _)| (o + bone::HAND..=o + bone::THUMB).contains(b)).map(|(_, w)| w).sum::<f32>() > 0.5
+                        })
+                        .map(|i| pose::pose_vertex(m.positions[i].into(), Vec3::Y, m.aux[i], &trunk.bones).0)
+                        .collect();
+                    let side = if s == 0 { Vec3::NEG_Z } else { Vec3::Z };
+                    let behind = |p: Vec3, way: Vec3| trunk.hit(p + way * 0.6, -way).is_some_and(|h| (h.0 - p).dot(way) > 0.006);
+                    let sunk = hand.iter().filter(|p| behind(**p, Vec3::X) && behind(**p, side)).count();
+                    assert!(hand.len() > 40 && sunk * 9 <= hand.len(), "{base:?} seed {seed} hand {s}: {sunk} of {} under the cloth", hand.len());
+                }
+            }
+        }
+    }
 }

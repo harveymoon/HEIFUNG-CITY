@@ -108,36 +108,75 @@ prop from the library. Don't add a private fade or a private bike.
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 | Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
 
-## People: the near figure [r17-people]
+## People [r45-people]
 
-People have their own two levels, not a `DetailBand`: the far figure
-(`nd_procgen::people`, 150-180 triangles, boxes, one mesh per quantised
-`PersonKey`) everywhere, and within a few dozen metres of the camera the
-near figure (`nd_procgen::people_near`, ~900-1,300 triangles on foot, ~1,700-1,950
-riding): a lofted torso by build, round limbs on a skeleton, hands and
-shoes, a head with a face (eyes, brows, nose, mouth, ears), hair with
-volume by style, clothes by cut (short sleeves, hood, work jacket band,
-suit shirt and tie, flared skirt, long coat) and extras from a hash of the
-seed (shoulder bag, backpack, tote, briefcase, lit phone; an umbrella or
-the hood up in rain or snow; an older stoop). Same skin, hair, colours and
-emissive palette cells as the far figure, so the night trim lights the same
-places.
+People have their own three levels, not a `DetailBand`, and all three are ONE
+body, so nobody changes shape at a handover:
 
-- `render/near_people.rs` lends a pooled near entity (at most `NEAR_CAP`)
-  to each far figure close enough, copying its place, turn and visibility
-  after the lift; the far one gets a `VisibilityRange` starting where the
-  near one's ends, so Bevy dithers the swap (orbit 30-42 m, walk / drive /
-  follow 44-58 m; lent 3 m before the band, kept 10 m past it).
-- The walk is in the near material's vertex shader: each vertex's limb and
-  joints are in UV1 (`rig_aux`), each figure's stride phase and swing in its
-  `MeshTag` (`walk_tag`), advanced by the distance it moved. Riders pedal
-  (a two-bone reach to the pedal). `pose_vertex` is the same motion in Rust
-  for the tests.
-- The near material has its own prepass vertex shader posing the limbs the same way: without depth and motion vectors TAA ghosted the background through the figures.
+| Level | Where | Triangles | Moves |
+|---|---|---|---|
+| closest | to 10-12 m, the 48 nearest | 6,000-9,000 (a face, separate fingers) | yes |
+| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,500-2,500 | yes |
+| far | everywhere else, one mesh per `PersonKey` | 150-190, a rider with the bike up to 490 | no: stands, sits or rides |
+
+**Where a body comes from.** `tools/people/people.py` (run with `python -I`,
+numpy) reads MakeHuman's public-domain body data and writes `assets/people/`
+(Git LFS, about 1.1 MB, embedded by the `nd_people` crate; the layouts are in
+`crates/nd_people/src/lib.rs`). A build never needs the source folder;
+`sources.lock.json` pins its version and every file's hash. Everyone is a mix
+of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
+strong, three kinds of face), and each *part* (`<part>.ndp`: head, eyes, brows,
+hands, arms, shins, two heads of hair, T-shirt, sweater, pants, shorts,
+sneakers) holds its shape on all of them, so clothes fit whoever is mixed.
+Skin is only cut where clothes leave it open: no file holds an unclothed body.
+`people.py build [parts]`, `check` (sizes, budgets, bare skin, linings that
+show, the source's hashes) and `sheet` are the commands. A new cut is a
+function in `wardrobe.py`, a line in `make()` and in `OUTFITS`, and its name in
+`nd_people`'s `parts!` list.
+
+**How a look is put together** (`nd_procgen::person`, no Bevy):
+
+- `body.rs`: a key's mix and its joints (`Rig`), and one part made into mesh
+  data on it (`add_part`: color with the open sky in its alpha, and each
+  vertex's bones, weights, stuff and lip tone packed into UV1, `rig_aux`).
+- `look.rs`: `Look::of(key, face)`: body by age, build and height, sex picked
+  from the seed to go with hair and outfit (for the drawing only, shown
+  nowhere), face sliders from the seed, colors (`cloth` is the one place that
+  turns a favorite color into cloth), and `outfit`, the one place that says who
+  wears what.
+- `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
+  are laid on the clothes as they are worn.
+- `pose.rs`: 29 bones and everything a body does (`Doing`: walk or stand with
+  the weight on one leg and look about, phone, talk, bench, ground, ride,
+  steering wheel; plus an umbrella or a bag in hand). `bones(rig, act)` gives
+  dual quaternions, `between` blends from one thing to the next.
+  `person::posed(key, level, act)` bakes a pose into a plain mesh: a driver is
+  `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
+  with the hips at the origin. The far figure is the same thing at `Level::Far`
+  (`people::person_mesh`).
+
+**In the game.** `render/near_people.rs` lends pooled entities to whoever is
+close, copies the far figure's place, turn and visibility after the lift, and
+keeps what each one does (the stride by the distance moved, so feet keep to
+the ground; two who stand close and face each other talk; a paused city holds
+everyone in mid-step). A look is put together on the task pool, never in a
+frame, and shared by all who look alike; until it is there its figure stays a
+level further. The levels cross-fade (`VisibilityRange`).
+`render/people_rig.rs` is the material: every frame the bones of all lent
+figures go into one storage buffer (this frame's and the last one's, 1 KB per
+figure each), a figure's `MeshTag` says which are its own, and one vertex
+function blends them in the main pass and in the prepass, with last frame's
+bones for the motion vectors: without those TAA blended the street through
+people. The pose rules are in Rust only, so tests, far figures, drivers and the
+game cannot drift apart.
+
 - In a tight crowd only one umbrella in 0.8 m stays up (by seed rank, with hysteresis): `spread_umbrellas`.
 - Off with `ND_NEAR_PEOPLE=0`, `ND_PLAIN_PEOPLE=1`, and in the stand-in views
-  (heat, focus, ghost); the selected and spotlit keep their far figure.
-- `status.render.people.near`: drawn, triangles, lent, meshes cached, built.
+  (heat, focus, ghost).
+- `status.render.people.near`: drawn, closest, triangles, lent, meshes cached, built.
+- Pictures without the game: `cargo build -p nd_procgen --features probes
+  --example people_sheet`, `people_sheet <out.bin> walk|doing|crowd|ages|faces|far|bike`,
+  then `python -I tools/people/sheet.py <out.bin> <out.png>`.
 
 ## Measuring
 
