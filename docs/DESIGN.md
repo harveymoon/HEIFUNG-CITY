@@ -3575,6 +3575,15 @@ trait MindProvider {
   mesh onto the ground (`lift_spawned`) run on up to 8 threads; the results are the same as one by
   one. Every `sync_*` render system has a `frame_stats` span. `clone_probe` (nd_sim) and
   `load_rebuild_probe` (nd_procgen) time the copy and the ground's rebuild on a save.
+- Tick speed [r44-tick]: the same day in less time (the same fingerprints). Riders and walkers read
+  each other from the tick's snapshots (`Feet`: `BikeSnap::now`, `WalkGrid`), not by looking each
+  neighbor up; a rail route is held against many points by its pieces near them (`rail::project_near`,
+  `Stretch`); `geom::Grid` keeps its cells in one list. Searches that only read the city run side by
+  side, their answers taken in order (`par::each`, `par::runs`): toll detours (`check_toll_avoiders`),
+  the half-hourly last train home (`catch_the_last_train`), the walks of everyone the last bus leaves
+  (`look_up_walks_on`). The shortcuts are held against the plain look-up by debug assertions: build the
+  `fingerprint` example with `CARGO_PROFILE_FAST_DEBUG_ASSERTIONS=true`, in a target folder of its own,
+  to check them over a city's day.
 - Taking in a batch [r11-adopt-frames]: the renderers react to each world the sim thread hands
   over by redrawing only what changed. Skid row and the trash (`render/society.rs`) and murals and
   gardens (`render/social.rs`) are merged per 512 m cell from pieces kept as built; a cell whose
@@ -3584,7 +3593,11 @@ trait MindProvider {
   and re-lifts its chunk, not the city. `sync_citizens` works out who is out and how they look only
   when the city changed (`SimCore::changes`, bumped by every batch taken in and every write), over
   the compute pool's threads, and sets visibility and materials only on figures whose state moved;
-  poses of a crowd use `World::pose_among` (the homeless households gathered once). Same drawing as
+  poses of a crowd use `World::pose_among` (the homeless households gathered once). [r44-tick] Every
+  frame each figure is looked at on the compute pool, read only (`citizens.rs` `Figures::look`), and
+  the main thread writes only those that changed (`write_figure`); where people stand who are drawn
+  elsewhere than the simulation has them (at a shop's door, in a line, up in a cab) is read again
+  when the city, a drawn shop door or a cab changed (`people.rs` `Crowd::place`). Same drawing as
   before; `ND_CHUNK_JOBS=0` or the in-frame sim keeps the cell work on the main thread.
   `frame_stats.systems` gives each named system's cost on the frames that took in a batch and the rest.
 - Look ("grounded neon", `render/look.rs`): realistic light under the neon. Surfaces carry a

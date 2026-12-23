@@ -1169,8 +1169,8 @@ impl World {
                     let sails = self.landscape.sails(from, landings.iter().map(|l| l.at), |route| crate::geom::path_length(&self.taut(route)));
                     for (l, sail) in landings.iter().zip(sails) {
                         let Some(sail) = sail else { continue };
-                        let metres = exit_len + sail;
-                        take(slot, SCRAMBLE + self.boat_sail_minutes(kind, metres) + self.ashore_minutes(l.ashore), Via::Boat);
+                        let meters = exit_len + sail;
+                        take(slot, SCRAMBLE + self.boat_sail_minutes(kind, meters) + self.ashore_minutes(l.ashore), Via::Boat);
                     }
                 }
             }

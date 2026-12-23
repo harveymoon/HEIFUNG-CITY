@@ -43,8 +43,9 @@ impl World {
             let k = ids.partition_point(|id| *id < first) % ids.len().max(1);
             ids.rotate_left(k);
         }
-        // Counted afresh: businesses open and shut before anyone decides.
-        self.taxis.yards = None;
+        // [r44-tick] For everyone who would have taken a cab
+        // (`note_taxi_demand`).
+        self.taxis.yards = Some(self.taxi_companies());
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
@@ -206,6 +207,7 @@ impl World {
         // [r18-motion] Riders put off until the one ahead had ridden.
         self.ride_deferred(&mut feet);
         self.feet_end(feet);
+        self.taxis.yards = None;
     }
 
     /// A mind's late answer (`MindProvider::poll`, an LLM thinking it over

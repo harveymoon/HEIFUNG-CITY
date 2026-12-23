@@ -251,7 +251,7 @@ impl Figures<'_, '_, '_> {
         let mut cache = kept.cloned().unwrap_or_default();
         // [r6-perf] Out of the camera's view (figures cast no shadow): kept
         // hidden, and nothing worked out for it, until it comes into view.
-        // The test is round where it stands now at the height it was last
+        // The test is around where it stands now at the height it was last
         // drawn, 25 m either way: from the street most of a big city's
         // crowd is behind the camera or the buildings' side of the screen.
         if let (Some(f), Some(_)) = (self.frustum, written) {
@@ -273,7 +273,7 @@ impl Figures<'_, '_, '_> {
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
         let (pos, heading) = crowd.spots.get(&id).copied().unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
-        // [clarity] Benches and kerbs sit; the hurt (and the homeless
+        // [clarity] Benches and curbs sit; the hurt (and the homeless
         // sleeping rough) lie flat on the ground.
         let pose = w.pose_among(id, &crowd.down, &crowd.homeless);
         let seated = matches!(pose, nd_sim::world::Pose::Bench | nd_sim::world::Pose::SittingKerb);
@@ -302,7 +302,7 @@ impl Figures<'_, '_, '_> {
         let below_known = (cache.below_key == Some(bkey)).then_some(cache.below);
         let mut below_found = false;
         // A walker on a plain leg (at grade, nothing raised or sunk near)
-        // stands on the ground: no search of the roads round them.
+        // stands on the ground: no search of the roads around them.
         let plain_leg = match &c.activity {
             nd_sim::Activity::Traveling { path, idx, .. } if *idx > 0 && *idx < path.len() && cached.is_none() => {
                 let (a, b) = (path[*idx - 1], path[*idx]);
@@ -338,7 +338,7 @@ impl Figures<'_, '_, '_> {
         // [r19-polish] (PH5) Drawn between last tick's place and this
         // one's, a walker who came off a flight of stairs this tick is
         // still on the flight on screen, but its height was read from the
-        // leg it is on now (the pavement): it showed sunk to the head in
+        // leg it is on now (the sidewalk): it showed sunk to the head in
         // the steps. Where the drawn place is off the leg it is on now, its
         // level is that of the leg behind it that the place lies on (a few
         // legs back at most; the same at the top, coming off the deck).
@@ -359,16 +359,16 @@ impl Figures<'_, '_, '_> {
             _ => raised,
         };
         let pos = if raised < 0.05 && !below && !self.flights.bins.is_empty() { self.flights.nudge(pos) } else { pos };
-        // [K18] A bench's seat is on the park's ground; a kerb sitter sits
-        // on the pavement (its top, where walkers stand).
-        let kerb = pose == nd_sim::world::Pose::SittingKerb;
-        // [sc-people] The bench figure is modelled on a 0.46 m seat at scale
+        // [K18] A bench's seat is on the park's ground; a curb sitter sits
+        // on the sidewalk (its top, where walkers stand).
+        let curb = pose == nd_sim::world::Pose::SittingKerb;
+        // [sc-people] The bench figure is modeled on a 0.46 m seat at scale
         // 1 and drawn at the sitter's stature: lifted (or lowered) so their
         // seat is the bench's whatever their size, a child's feet off the
         // ground as on a real bench (a scaled figure sat at 0.46 x stature:
         // a child half into the slats).
         let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
-        let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !kerb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
+        let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !curb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
         // [r34-builders] Up in a cab: its floor, over the ground the lift
         // stands it on.
         if let Some((cab, _)) = crowd.cabs.get(&id) {
@@ -381,8 +381,7 @@ impl Figures<'_, '_, '_> {
         if lying {
             t.rotation *= Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         }
-        // The seated figures are modelled sitting (`PersonKey::sit`); only
-        // the plain stand-in is squashed.
+        // (The plain stand-in is squashed to sit: `write_figure`.)
         t.scale = Vec3::splat(stature);
         let settled = *vis == Visibility::Visible && platform == below && way.is_none_or(|x| x.0 == way_h) && kept == Some(&cache);
         Some(Seen::Drawn(Box::new(Drawn { e, look, seated, stature, pose: t, settled, written, mesh: mesh.0.id(), way: way_h, below, cache })))

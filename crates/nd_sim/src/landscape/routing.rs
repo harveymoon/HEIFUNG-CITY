@@ -573,7 +573,6 @@ impl WaterGraph {
 #[cfg(feature = "probes")]
 pub static PROBE_OLD_NEAREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-
 #[cfg(test)]
 mod sails_tests {
     use super::*;
