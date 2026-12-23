@@ -1903,9 +1903,10 @@ Citizens are rendered from their simulated positions every frame.
   childless choose as before. A school's land value lift follows its staffing (x0.8 empty to
   x1.2 full).
 - **Railway** (`RoadKind::Rail`, `nd_sim::rail`): track is a third kind of way in the road
-  network, single track 4.8 m wide. A trunk line crosses the map 480 m south of the
-  centre from the start, edge to edge and on out of sight; the player lays branches off it with the Road tool's Rail
-  preset. Track ends snap only to track and road ends never snap to track; a track
+  network: single track 4.8 m wide, or double track (`Segment::tracks`, one track each way 4 m apart, in
+  the same strip of land) [r41-rail]. A trunk line, double track in a new city, crosses the map 480 m south
+  of the center from the start, edge to edge and on out of sight; the player lays branches off it with the
+  Road tool's Rail preset. Track ends snap only to track and road ends never snap to track; a track
   crossing a street shares a node, which renders as a level crossing. Track cuts a
   corridor out of parcels but never fronts them, carries no lanes or pavements, and
   walkers' and drivers' searches ignore it. Stations and freight yards are pieces
@@ -1929,15 +1930,15 @@ Citizens are rendered from their simulated positions every frame.
   (`nd_app::stub_marks`), and the inspector, the Build tool's hover card and the alerts say so. Track drawn by the player is eased when built: ends joining existing
   track leave or arrive along it through a 60 m turnout, corners are rounded to a 120 m
   radius, long legs stay straight, so there are no right angles or square forks.
-  Trains run west to east from one end of the line to the other, calling at every
-  facility in order; a dead-end spur is run to the last platform and back. Branches
+  Trains run from one end of the line to the other, calling at every facility in order
+  (west to east on single track; on double track passenger trains run both ways, each on
+  its own track); a dead-end spur is run to the last platform and back. Single-track branches
   have no passing loops, so one train holds the branch at a time: others wait at the
   switch, and no new train is dispatched while one is waiting. Passenger trains come
   every two hours of clock from 05:00 to 23:00 when a station exists; freight trains
   every three hours when a yard has goods waiting, or six regardless (and an extra one 45
   minutes after the last when goods were left behind: more than a full train waiting, or an
-  order that already missed one). Trains are not
-  saved; they are back on the next headway. People take the train for trips over 500 m
+  order that already missed one). People take the train for trips over 500 m
   between two stations within 240 m of each end (`TransitLeg::Rail`), pay a fare, and
   newcomers mostly arrive by train when a station exists. With a freight yard, imports
   come by rail at 80% of the price; exports earn 20% more. [freight] The goods really ride the
@@ -1950,7 +1951,8 @@ Citizens are rendered from their simulated positions every frame.
   much as its wagons have room for. The train inspector's manifest is what is aboard: loads with
   their yard and buyer, wagons, units aboard of capacity. A train taken off by a rebuild, or run
   out of town with goods for a yard that went, puts them back in the queue (by road when the yard
-  no longer works); trains are not saved, but goods aboard are saved back into the queue. Orders
+  no longer works). Trains are saved where they are, with their riders and goods [r44-tidy] (a save
+  from before that puts the goods aboard back into the queue). Orders
   for a yard that stops working, when no freight has run for two headways, or after twelve hours
   waiting come by road from the edge instead. Older saves' orders waiting at yards move to the
   queue on load. Stations lift land value, yards lower it. [r23-trains] A train never turns round in its own
@@ -2032,7 +2034,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   never pulls the tunnel off a station; 22 per metre to bore, 90 per km a day to run. Tunnels are
   not in the road network on purpose: track there would join the railway's searches, become entry
   points for intercity trains and make every edit rebuild parcels and lanes. Trains are the
-  railway's own `Train` records (poses, stops, riders) in a map of their own, not saved: every
+  railway's own `Train` records (poses, stops, riders) in a map of their own, saved [r44-tidy]: every
   `headway` minutes (default 10, 4..60) from 05:00 to midnight a four-car set leaves each terminus,
   runs at 22 m/s, stands 16 s at every platform and is gone at the far end (each run costs 2.5). Riders: a
   trip of 420 m or more with an entrance within 500 m of each end (650 m for the Central Station)
@@ -2134,8 +2136,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   middle of a station sets down its riders for there (and everyone at a terminal) and takes on
   riders waiting there going its way, up to its seats; the rest wait for the next. A tramway's two
   cabins are half a cycle apart; arriving, everyone gets off; while it stands, riders board. Cabin
-  places are a pure function of the line and `phase` (saved), so nothing per cabin is saved; who is
-  aboard is not saved and after a load riders are set down at the nearest station of their line.
+  places are a pure function of the line and `phase` (saved); who is aboard which cabin is saved
+  too ([r44-tidy]; riders of an older save are set down at the nearest station of their line).
   Riders ride along (`Activity::OnCable`, hidden), waiting riders stand inside the station
   (`Citizen::in_cable_station`, not drawn), and a rider who gives up (three hours, or the line
   closed for 15 minutes) comes down to the entrance and goes another way.
@@ -3911,15 +3913,19 @@ trait MindProvider {
   (`World::after_load`) repairs what does not hold together (`repair`: dangling references, a
   household for everyone), runs the save fix-ups the file is missing once (`MIGRATIONS`, each a
   numbered row; `SAVE_VERSION` is the newest row's number, so a save written today runs none),
-  rebuilds what is not saved (`rebuild_derived`, then the tenants, economy figures and parcels),
+  rebuilds what is not saved (`rebuild_derived`, then what is on offer and the parcels),
   and lays the roads again and re-judges the lots only when `LAYING_RULES` is newer than the
   save's `laid_by` (the test `the_laying_rules_version_follows_the_laying` fails when the laying
   changes until the number is bumped). What a load changed is `World::load_report` (the remote
   `load` reply's `load_report`); `World::relay_dry_run` says on a copy what laying the roads
   again would demolish (`perf_probe dryrun <save>`). A new fix-up for an old format is a new row,
-  never new code in `after_load`; a fix for a state play can still make is a repair that runs on
-  every load (`repair`, or after the rebuild: ferry riders onto the pier deck, a car-only setting
-  its pieces never took). `perf_probe livecheck <save> <ticks>` plays a city on, then loads it as
+  never new code in `after_load`. [r44-tidy] A save of today's version comes back as it was saved:
+  play's own passes (birth days, staff roles, through cars, tenants, economy figures, riders onto
+  the pier deck) are run ahead of their time only for an older save (`catch_up`, `settle_older`);
+  otherwise a load moved shops and changed rents that play had left for its next pass. The test
+  `crates/nd_procgen/tests/save_load.rs` runs a town, saves, loads and lists every difference;
+  its ignored twin does the same for a folder of real saves (`ND_SAVES`, `ND_HOURS`).
+  `perf_probe livecheck <save> <ticks>` plays a city on, then loads it as
   each older version: a row that changes such a save is a repair, not a migration. Eras dropped
   (older than the 2026-10-08 `tests/fixtures/legacy_town.ron`): see the module notes.
 - **Save storage** [r28-saves] (`nd_app/src/saves.rs`): the files (slots, sidecars, autosave

@@ -944,7 +944,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
   budget test counts them against the detail allowance, since they are collapsed wherever the
   detail layers draw), in the cards'
-  colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  colour (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
   300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
@@ -1432,11 +1432,10 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
     reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
     still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
     of the glass at **Mid** (front and underside, 4 triangles a floor).
-  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
-    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
-    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
-    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
-    changes its spacing, margins or sizes.
+  - One layout per helper [r44-tidy]: `punched_slots`, `pane_row_slots`, `band_slot` and
+    `hk::FlatGrid` are the layouts themselves. The window helpers (`parts::windows`,
+    `kit::pane_row`, `parts::band_windows`, `hk::flat_windows`, `kit::window_grid`) draw their
+    glass on them and the kit its frames and shadows, so the two cannot come apart.
   - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
     (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
     `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
@@ -2063,7 +2062,8 @@ quieter in their own lists (`palette.ron`, `vehicles.rs`).
 **Signs and windows by day** (`lights.rs glow_by_day`): in clear day a sign's
 own color is deepened instead of brightened, so magenta stays magenta under the
 day's exposure, and an unlit colored window is gray glass. A little of the
-deepening stays on at night.
+deepening stays on at night, and no more than that under an overcast
+(`lights_clock.w`), whose gray light washes nothing out [r44-tidy].
 
 **Containers by night** take the street's light like other walls: they have the
 weathering channel with no grime in it (`weathering::stands_in_street`).
