@@ -2037,7 +2037,9 @@ the distance to a hard edge.
   Harbor) get 0. Docks, quays, private jetties and industrial waterfronts are hard
   edges: no sand, no breakers in front of them, and a lap of foam at the wall.
 - **The beach** (`Coast::floor`): the ground mesh is raised to it outside the shoreline,
-  never lowered, and the bank behind it is filled 12 m inland. `water_edge` draws no
+  never lowered, and the bank behind it is filled 12 m inland. Whatever joins the ground
+  by the shore reads that raised ground (`TerrainProbe::height_with_coast`), not the
+  simulation's: a bank built to the lower one leaves a slit. `water_edge` draws no
   quay wall or bank cut on an open beach (`CoastSpot::beach`). The bed of a cut
   strip ends on the ground drawn beyond it (`strip_end`): the water is clear enough to
   show a step. Things set on the ground
@@ -2055,7 +2057,8 @@ the distance to a hard edge.
 - **Sand** (`SHORE_GROUND_SRC`, in the weathering shader): dry and rippled above, dark,
   smooth and shiny where the last waves reached, with tracks along the upper beach.
 - **On the sand** (`shore_props.rs`): boulders on rocky stretches, driftwood along the high
-  water line, dune grass at the back; tiles of 96 m in the usual bands, follows the
+  water line, dune grass at the back; none of it by a shore cut for a wall or bank, few
+  boulders on calm water; tiles of 96 m in the usual bands, follows the
   Nature detail setting.
 
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
