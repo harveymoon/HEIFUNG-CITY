@@ -27,6 +27,8 @@ pub mod rocks;
 mod heightfield;
 mod junction_look;
 mod retaining;
+/// [r43-surf] Boulders, driftwood and dune grass.
+pub mod shore_props;
 mod water;
 mod works;
 

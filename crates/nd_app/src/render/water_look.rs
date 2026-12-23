@@ -287,7 +287,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // wave there.
     let s = -(c.x + c.y);
     let swell = swell_at(c);
-    let up = coast_up(p);
+    let ashore = coast_up(p);
     var surf: Surf;
     let in_surf = !frozen && swell > 0.02 && s > -14.0 && s < 126.0;
     // The ripples, fading with distance so they never shimmer (open water's
@@ -303,8 +303,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if in_surf {
             let rag = 0.75 * (c_noise(p * 0.55) - 0.5) + 0.45 * (c_noise(c_turn(p) * 1.9) - 0.5);
-            surf = surf_at(s, p + up * s, swell, t, rag * (1.0 - smoothstep(0.8, 3.0, px)));
-            g += up * clamp(surf.slope, -1.1, 1.1) * (1.0 / (1.0 + dist / 1100.0));
+            surf = surf_at(s, p + ashore * s, swell, t, rag * (1.0 - smoothstep(0.8, 3.0, px)));
+            g += ashore * clamp(surf.slope, -1.1, 1.1) * (1.0 / (1.0 + dist / 1100.0));
             // Broken water is rough.
             g += (vec2(c_noise(p * 2.3), c_noise(p * 2.3 + 40.0)) - 0.5) * 1.1 * max(surf.white, surf.lace * 0.5) * (1.0 - smoothstep(0.2, 1.0, px));
         }
@@ -320,12 +320,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // [r43-surf] Clear over the shallows, so the sea floor shows, then
         // turquoise, green and the blue of the deep, by how much water the
         // light goes through and how clear it is here.
-        let murk = 1.0 - exp(-thick * coast.sea.z * 1.25);
-        let body = 1.0 - exp(-thick * 0.42);
-        let blue = smoothstep(30.0, 240.0, -shore);
+        // (Past the shelf the bed falls away faster than the ground's coarse
+        // mesh does.)
+        // (The map's distance: one field over the near and the far sheet. Past
+        // the map, the sheet's own.)
+        let off = -mix(c.x, shore, max(1.0 - coast.map.z, smoothstep(-60.0, 0.0, max(abs(p.x), abs(p.y)) - coast.map.x)));
+        let deeper = mix(thick, 60.0, smoothstep(30.0, 95.0, off) * smoothstep(30.0, 95.0, off));
+        let murk = 1.0 - exp(-deeper * coast.sea.z * 1.25);
+        let body = 1.0 - exp(-deeper * 0.42);
+        let blue = smoothstep(25.0, 130.0, off) * 0.94;
         let green = mix(coast.shallow.rgb, coast.deep.rgb, 0.62) * vec3(0.8, 1.12, 0.92);
         rgb = mix(coast.shallow.rgb * 0.62, green, smoothstep(0.1, 0.72, body));
-        rgb = mix(rgb, coast.deep.rgb, max(smoothstep(0.6, 0.95, body) * 0.55, blue));
+        rgb = mix(rgb, coast.deep.rgb * vec3(0.5, 0.62, 0.8), max(smoothstep(0.6, 0.97, body) * 0.75, blue));
         alpha = mix(0.06, 0.96, murk);
         // Foam lapping at whatever the water washes against: a thin edge on
         // sand, a slap on a wall, a quay or a pile.
@@ -343,7 +349,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             rgb = mix(rgb, mix(green, coast.shallow.rgb, 0.3) * 0.75, surf.face * 0.7);
             alpha = max(alpha, surf.face * 0.88);
             let torn = 0.62 + 0.38 * smoothstep(0.25, 0.6, c_noise(p * 1.7) * 0.6 + c_noise(c_turn(p) * 4.3) * 0.4);
-            let crest = surf.white * mix(torn, 0.85, smoothstep(0.8, 2.5, px));
+            let froth = c_noise(p * 6.0) * 0.5 + c_noise(c_turn(p) * 17.0) * 0.5;
+            let crest = surf.white * mix(torn, 0.85, smoothstep(0.8, 2.5, px)) * mix(1.0, 0.62 + 0.55 * froth, 1.0 - smoothstep(0.03, 0.2, px));
             let lace = surf_lace(p, surf.lace, px) * 0.85;
             let w = clamp(max(crest, lace), 0.0, 1.0);
             rgb = mix(rgb, vec3(0.74, 0.79, 0.8) * mix(0.8, 1.0, crest), w * 0.92);
@@ -482,10 +489,11 @@ impl MaterialExtension for WaterSurface {
     }
 }
 
-pub(super) fn add_water_shader(mut shaders: ResMut<Assets<Shader>>) {
+pub(super) fn add_water_shader(mut shaders: ResMut<Assets<Shader>>) { insert_shader(&mut shaders) }
+pub(super) fn insert_shader(shaders: &mut Assets<Shader>) {
     // `ND_WATER_SHADER=<file.wgsl>`: the surface from a file instead, for
     // tuning the look without a rebuild (a restart picks it up).
-    let src = std::env::var("ND_WATER_SHADER").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| WATER_SHADER_SRC.to_string());
+    let src = std::env::var("ND_WATER_SHADER").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| super::coast_look::tune("water", WATER_SHADER_SRC));
     // [r43-surf] The coast and its waves, after the imports.
     let src = src.replacen("//#coast", &super::coast_look::coast_wgsl(107), 1);
     let _ = shaders.insert(WATER_SHADER.id(), Shader::from_wgsl(src, "nd_app/water_surface.wgsl"));

@@ -684,9 +684,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 "#;
 
-pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
+pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) { insert_shader(&mut shaders) }
+pub(super) fn insert_shader(shaders: &mut Assets<Shader>) {
     let cut = super::cutaway::cut_wgsl(100);
-    let main = format!("{WEATHER_HEAD_SRC}{cut}{}{WEATHER_FN_SRC}{}{}{WEATHER_MAIN_SRC}", ground_consts(), super::coast_look::coast_wgsl(107), super::coast_look::SHORE_GROUND_SRC);
+    let main = format!("{WEATHER_HEAD_SRC}{cut}{}{WEATHER_FN_SRC}{}{}{}", ground_consts(), super::coast_look::coast_wgsl(107), super::coast_look::tune("shore", super::coast_look::SHORE_GROUND_SRC), super::coast_look::tune("weather_main", WEATHER_MAIN_SRC));
     let _ = shaders.insert(WEATHER_SHADER.id(), Shader::from_wgsl(main, "nd_app/weathering.wgsl"));
 }
 

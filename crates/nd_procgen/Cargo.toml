@@ -182,3 +182,7 @@ required-features = ["probes"]
 name = "bike_gallery_probe"
 required-features = ["probes"]
 
+
+[[example]]
+name = "coast_probe"
+required-features = ["probes"]

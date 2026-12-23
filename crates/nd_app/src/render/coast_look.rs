@@ -29,18 +29,25 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use nd_procgen::terrain::coast::{self, Coast};
+use nd_sim::Vec2 as SVec2;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use super::water_look::{WaterLook, WaterMaterial};
 use super::{LandscapeRender, Materials};
 use crate::sim::Sim;
 
 /// Seconds from one wave to the next.
-pub(super) const PERIOD: f32 = 7.5;
+pub(super) const PERIOD: f32 = 6.0;
+
+/// The swell in still air, and what a storm adds to it, meters.
+const SWELL: [f32; 2] = [0.6, 1.7];
 
 /// How high the swell stands off an open coast, meters, by the wind (0..1):
 /// small in still air, a real sea in a storm.
 pub(super) fn swell_height(wind: f32) -> f32 {
-    0.5 + 1.7 * wind.clamp(0.0, 1.0).powf(1.4)
+    SWELL[0] + SWELL[1] * wind.clamp(0.0, 1.0).powf(1.4)
 }
 
 /// What both shaders read of the coast.
@@ -75,9 +82,10 @@ pub(super) fn coast_wgsl(at: u32) -> String {
         coast::SHELF,
     );
     format!(
-        "@group(#{{MATERIAL_BIND_GROUP}}) @binding({at}) var coast_map: texture_2d<f32>;\n@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var coast_sampler: sampler;\n{consts}{COAST_TYPES}@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var<uniform> coast: CoastParams;\n{COAST_FN_SRC}",
+        "@group(#{{MATERIAL_BIND_GROUP}}) @binding({at}) var coast_map: texture_2d<f32>;\n@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var coast_sampler: sampler;\n{consts}{COAST_TYPES}@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var<uniform> coast: CoastParams;\n{}",
         at + 1,
-        at + 2
+        at + 2,
+        tune("coast", COAST_FN_SRC)
     )
 }
 
@@ -189,7 +197,7 @@ fn surf_piece(id: f32, foot: vec2<f32>) -> vec2<f32> {
     let r = vec2(c_hash(vec2(id, 11.0)), c_hash(vec2(id, 47.0)));
     let q = c_turn(foot) * 0.027 + r * 380.0;
     let m = c_noise(q) * 0.72 + c_noise(q * 2.7 + 9.1) * 0.28;
-    let from_ = mix(0.61, 0.46, coast.sea.y);
+    let from_ = mix(0.47, 0.36, coast.sea.y);
     let k = smoothstep(from_, from_ + 0.13, m);
     let big = 0.62 + 0.5 * r.x;
     return vec2(big * (0.34 + 0.66 * k), k);
@@ -208,7 +216,7 @@ struct Surf {
 
 // How far out a wave h meters high breaks.
 fn surf_break(h: f32) -> f32 {
-    return pow(max(h, 0.02) / (0.6 * SHELF), 1.5);
+    return pow(max(h, 0.02) / (0.38 * SHELF), 1.5);
 }
 
 // The surf s meters out from the waterline, in front of `foot`. `amp`: the
@@ -239,6 +247,7 @@ fn surf_at(s: f32, foot: vec2<f32>, amp: f32, t: f32, rag: f32) -> Surf {
             let fade = 1.0 - u / SURF_T;
             o.height += h * q * fade;
             o.slope += -h * (-2.0 * a * q * q / 1.25 * fade - q / SURF_T) * dtau;
+            o.face = max(o.face, w.y * steep * (1.0 - smoothstep(0.0, 1.6, u)) * far_);
             let e = u + rag;
             o.white = max(o.white, broken * smoothstep(-0.12, 0.05, e) * (1.0 - smoothstep(0.35, 1.15, e)));
             o.lace = max(o.lace, broken * smoothstep(0.1, 0.5, u) * exp(-max(u - 0.4, 0.0) / 1.9));
@@ -285,7 +294,10 @@ fn surf_lace(p: vec2<f32>, cover: f32, px: f32) -> f32 {
     let c = c_noise(q * 5.0);
     let web = a * 0.45 + b * 0.4 + c * 0.15;
     let from_ = 1.02 - 0.72 * cover;
-    let net = smoothstep(from_, from_ + 0.16, web);
+    // Bubbles in it and a ragged rim, close by.
+    let near_ = 1.0 - smoothstep(0.02, 0.14, px);
+    let froth = c_noise(p * 8.5) * 0.55 + c_noise(c_turn(p) * 23.0) * 0.45;
+    let net = smoothstep(from_, from_ + 0.2, web + (froth - 0.5) * 0.3 * near_) * (1.0 - 0.55 * near_ * smoothstep(0.62, 0.3, froth));
     return mix(net, cover * cover * 0.55, smoothstep(0.7, 2.6, px));
 }
 "#;
@@ -374,7 +386,7 @@ fn shore_ground(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, eye: vec3<f32>,
         o.wet = max(1.0 - smoothstep(top - 0.8, top + 0.9, up), o.film) * ground;
         // A broken line of weed and drift at the top of the tide.
         let line = top + 1.6 + 1.6 * (n1 - 0.5);
-        let wrack = smoothstep(0.5, 0.1, abs(up - line + 0.8 * (n3 - 0.5))) * smoothstep(0.5, 0.7, c_noise(p * 0.6 + 31.0)) * smoothstep(2.6, 0.7, px);
+        let wrack = smoothstep(0.7, 0.0, abs(up - line + 1.4 * (n3 - 0.5))) * smoothstep(0.42, 0.75, c_noise(p * 0.6 + 31.0)) * smoothstep(0.45, 0.62, c_noise(p * 7.0)) * smoothstep(1.2, 0.3, px);
         rgb = mix(rgb, vec3(0.055, 0.045, 0.028), wrack * 0.75 * ground);
         let dry = ground * (1.0 - o.wet);
         // Humps and footprints in the dry sand, wind ripples, a pair of
@@ -546,7 +558,7 @@ pub(super) fn sync_coast(
     look.swell = Some(swell);
     let (clear, weed) = water_by_climate(w.landscape.params.climate);
     let step = |v: f32, by: f32| (v / by).round() * by;
-    p.sea = Vec4::new(step(swell, 0.02), step((swell - 0.5) / 1.7, 0.02), clear, weed);
+    p.sea = Vec4::new(step(swell, 0.02), step((swell - SWELL[0]) / SWELL[1], 0.02), clear, weed);
     let ground = CoastParams { fine: Vec4::ZERO, ..p };
     let dirt = mats.weather[nd_procgen::Surface::Dirt.index()].clone();
     if let Some(h) = &dirt {
@@ -591,6 +603,81 @@ pub(super) fn sync_coast(
     }
 }
 
+/// A tile of what lies and grows on the shore (`shore_props`).
+#[derive(Component, Clone)]
+pub(super) struct ShorePropTag;
+
+/// Boulders, driftwood and dune grass, laid again when the ground or what is
+/// built on it changes; only the tiles that came out different are redrawn.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn sync_shore_props(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    land: Res<LandscapeRender>,
+    mats: Res<Materials>,
+    lighting: Res<super::Lighting>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut last: Local<Option<(u64, u64, u64, bool)>>,
+    mut drawn: Local<HashMap<(i32, i32), (u64, Vec<Entity>)>>,
+) {
+    let w = &sim.world;
+    let off = lighting.nature == super::NatureDetail::Off;
+    let key = (sim.generation, land.coast_version, w.cleared_ground_stamp(), off);
+    if *last == Some(key) && !sim.full_rebuild {
+        return;
+    }
+    let _t = crate::frame_stats::span("sync_shore_props");
+    *last = Some(key);
+    let coast = land.tiles.as_ref().map(|t| t.coast()).filter(|_| !w.landscape.is_flat() && !off);
+    let mut tiles = match coast {
+        Some(c) => {
+            let half = w.landscape.land_half();
+            let ways = super::ground::Corridors::new(&w.roads, 1.0, half);
+            let cleared = w.cleared_ground();
+            let taken: Vec<(SVec2, SVec2, &[SVec2])> = w
+                .zones
+                .values()
+                .map(|z| z.polygon.as_slice())
+                .chain(w.lots.values().map(|l| l.polygon.as_slice()))
+                .chain(cleared.iter().map(|p| p.as_slice()))
+                .filter(|poly| poly.len() >= 3)
+                .map(|poly| {
+                    let (lo, hi) = nd_sim::geom::bounds(poly);
+                    (lo, hi, poly)
+                })
+                .collect();
+            let bins = super::ground::ZoneBins::new(&taken, half, 0.0);
+            let clear = |p: SVec2| !ways.inside(p) && !bins.at(p).iter().any(|&i| nd_sim::zoning::point_in_polygon(p, taken[i as usize].2) || nd_sim::geom::distance_to_outline(p, taken[i as usize].2) < 1.5);
+            nd_procgen::terrain::shore_props::shore_props(c, w.landscape.params.climate, w.config.seed, &clear, &|p| nd_procgen::drawn_ground::height(w, p))
+        }
+        None => Default::default(),
+    };
+    let hash = |g: &nd_procgen::Geometry| {
+        let mut h = DefaultHasher::new();
+        for (_, s, m) in super::mesh_util::geometry_layers(g) {
+            s.index().hash(&mut h);
+            for p in &m.positions {
+                p.map(f32::to_bits).hash(&mut h);
+            }
+        }
+        h.finish()
+    };
+    let full = sim.full_rebuild;
+    drawn.retain(|k, (was, ents)| {
+        let keep = !full && tiles.get(k).is_some_and(|(g, _)| hash(g) == *was);
+        if keep {
+            tiles.remove(k);
+        } else {
+            ents.drain(..).for_each(|e| commands.entity(e).despawn());
+        }
+        keep
+    });
+    for (k, (g, _)) in tiles {
+        let h = hash(&g);
+        drawn.insert(k, (h, super::spawn_geometry(&mut commands, &mut meshes, &mats, &g, ShorePropTag)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,3 +718,18 @@ mod tests {
         assert!(h[0] <= 0.6 && h[3] >= 2.0, "{h:?}");
     }
 }
+
+// TUNE-BEGIN
+pub(super) fn tune(name: &str, src: &str) -> String {
+    std::fs::read_to_string(format!("Q:/BUILD_CACHE/Heifung_District/runs/r43-surf/surf/{name}.wgsl")).unwrap_or_else(|_| src.to_string())
+}
+pub(super) fn tune_reload(mut last: Local<Option<std::time::SystemTime>>, shaders: ResMut<Assets<Shader>>) {
+    let m = std::fs::metadata("Q:/BUILD_CACHE/Heifung_District/runs/r43-surf/surf/go").and_then(|m| m.modified()).ok();
+    if m != *last {
+        *last = m;
+        let mut shaders = shaders;
+        super::weathering::insert_shader(&mut shaders);
+        super::water_look::insert_shader(&mut shaders);
+    }
+}
+// TUNE-END

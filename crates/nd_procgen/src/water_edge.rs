@@ -158,6 +158,7 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let coast = crate::terrain::coast::Coast::of(world);
     for line in shore_lines(land) {
         let covered: Vec<bool> = line
             .iter()
@@ -171,6 +172,11 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
             })
             .collect();
         for k in 0..line.len() {
+            // [r43-surf] An open coast has its beach there, not a cut bank
+            // or a quay wall.
+            if coast.at(line[k].at(0.5, 0.0)).is_some_and(|s| s.beach()) {
+                continue;
+            }
             if covered[k] || (k > 0 && covered[k - 1]) || covered.get(k + 1).copied().unwrap_or(false) {
                 out.push(line[k]);
             }

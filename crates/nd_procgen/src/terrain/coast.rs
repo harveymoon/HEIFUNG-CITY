@@ -45,6 +45,9 @@ pub const OPEN_REACH: [f32; 2] = [5.0, 19.0];
 /// at s meters out (the equilibrium beach of Bruun and Dean, medium sand).
 pub const BEACH_SLOPE: f32 = 0.085;
 pub const SHELF: f32 = 0.2;
+/// How far inside the shoreline the bank is filled up to its height, meters
+/// (the simulation's ground is a coarse grid that dips early).
+pub const BANK_FILL: f32 = 12.0;
 /// As far as a hard edge matters, meters.
 pub const HARD_REACH: f32 = 60.0;
 
@@ -67,6 +70,13 @@ impl CoastSpot {
     /// negative.
     pub fn up(&self) -> f32 {
         self.d + self.reach
+    }
+
+    /// Is this a beach on the open coast: sand wide enough to stand for the
+    /// shore, where calm water keeps its earth bank or quay wall
+    /// (`water_edge`).
+    pub fn beach(&self) -> bool {
+        self.surf > 0.3 && self.reach > 3.0
     }
 
     /// How sandy the shore is, 0 (rock) to 1 (sand).
@@ -234,7 +244,8 @@ impl Coast {
         let inside = |p: Vec2| p.x.abs() <= edge && p.y.abs() <= edge;
         let dist = |p: Vec2| if inside(p) { land.water_distance(p) } else { far.water_distance(p) };
         let sea = |p: Vec2| if inside(p) { land.in_sea(p) } else { far.is_sea(p) };
-        let d = super::heightfield::by_rows(n, |i, j| dist(Vec2::new(-half + i as f32 * COAST_CELL, -half + j as f32 * COAST_CELL)));
+        let mut d = super::heightfield::by_rows(n, |i, j| dist(Vec2::new(-half + i as f32 * COAST_CELL, -half + j as f32 * COAST_CELL)));
+        even_out(&mut d, n);
         // Which water is the sea, a cell or so soft at a river's mouth and
         // carried up the beach.
         let salt = Field::new(half, 40.0, |p| {
@@ -334,11 +345,17 @@ impl Coast {
     }
 
     /// The height of the sand or the sea floor at `p`, where the drawn beach
-    /// lies outside the simulation's waterline: the ground there is raised to
-    /// it, never lowered.
+    /// lies outside the simulation's waterline, and the bank it starts from:
+    /// the ground there is raised to it, never lowered.
     pub fn floor(&self, p: Vec2) -> Option<f32> {
         let s = self.at(p)?;
-        (s.d < 0.0 && s.reach > 0.5).then(|| floor_height(&s))
+        if s.reach <= 0.5 || s.d > BANK_FILL {
+            return None;
+        }
+        // Just inside the shoreline the simulation's coarse ground already
+        // dips to the sea bed: filled to the bank, or a ditch of water lay
+        // between the grass and the sand.
+        Some(if s.d < 0.0 { floor_height(&s) } else { WATER_LEVEL + BANK_HEIGHT * (1.0 - smoothstep(0.5 * BANK_FILL, BANK_FILL, s.d)) })
     }
 
     /// Side of the grid, and half the side of the square it covers, meters.
@@ -364,6 +381,29 @@ pub fn floor_height(s: &CoastSpot) -> f32 {
     // A narrow beach falls away faster.
     let out = -up * (14.0 / s.reach.max(1.0)).max(1.0);
     WATER_LEVEL - (BEACH_SLOPE * out).min(SHELF * out.powf(2.0 / 3.0))
+}
+
+/// Distances out over the water with no jumps: the simulation's own is only
+/// exact near the shore, and stepped by tens of meters about a hundred out
+/// (a hard edge in the color of the sea). Nowhere further from the shore than
+/// a neighbor by more than the way between them.
+fn even_out(d: &mut [f32], n: usize) {
+    let near = |d: &[f32], k: usize, i: usize, j: usize, s: i32| {
+        let mut out = -d[k];
+        for (a, b, w) in [(-1, 0, 1.0f32), (0, -1, 1.0), (-1, -1, 1.4142), (1, -1, 1.4142)] {
+            let (x, y) = (i as i32 + a * s, j as i32 + b * s);
+            if x >= 0 && y >= 0 && x < n as i32 && y < n as i32 {
+                out = out.min((-d[y as usize * n + x as usize]).max(0.0) + w * COAST_CELL);
+            }
+        }
+        -out
+    };
+    for k in (0..n * n).chain((0..n * n).rev().map(|k| k + n * n)) {
+        let (k, s) = if k < n * n { (k, 1) } else { (k - n * n, -1) };
+        if d[k] < 0.0 {
+            d[k] = near(d, k, k % n, k / n, s);
+        }
+    }
 }
 
 /// A field known over water (-1 on land), carried up the beach from the
@@ -458,6 +498,20 @@ mod tests {
         }
     }
 
+    /// The distance to the shore has no jumps out at sea.
+    #[test]
+    fn the_sea_deepens_without_a_step() {
+        let w = world(LandscapePreset::Islands, 3, nd_sim::Climate::Tropical);
+        let c = Coast::of(&w);
+        for k in 0..c.d.len() - c.n {
+            for q in [k + 1, k + c.n] {
+                if q % c.n != 0 && c.d[k] < 0.0 && c.d[q] < 0.0 {
+                    assert!((c.d[k] - c.d[q]).abs() <= COAST_CELL * 1.01, "{} beside {}", c.d[k], c.d[q]);
+                }
+            }
+        }
+    }
+
     /// Drawn only: the land inside the simulation's shoreline keeps its
     /// height, and the ground outside it is raised, never lowered.
     #[test]
@@ -468,15 +522,25 @@ mod tests {
         let (mut land, mut sand) = (0, 0);
         for p in grid(c.n, c.half).filter(|p| p.abs().max_element() < half - 20.0) {
             if !w.landscape.is_water(p) {
-                assert_eq!(c.floor(p), None, "at {p}");
+                assert!(c.floor(p).is_none_or(|f| f <= WATER_LEVEL + BANK_HEIGHT && c.at(p).unwrap().d <= BANK_FILL), "at {p}");
                 land += 1;
             } else if c.floor(p).is_some_and(|f| f > WATER_LEVEL && w.ground_height(p) < WATER_LEVEL) {
                 sand += 1;
             }
         }
         assert!(land > 1000 && sand > 100, "{land} land, {sand} sand");
-        // The drawn ground is that sand.
+        // The drawn ground is that sand, with no ditch behind it.
         let drawn = crate::drawn_ground::DrawnGround::new(&w);
+        let (mut walked, mut wet) = (0, 0);
+        for (p, _) in shallows(&w, 9.0).into_iter().filter(|(_, s)| s.reach > 14.0) {
+            let d = |o: Vec2| c.at(p + o).map_or(0.0, |s| s.d);
+            let up = Vec2::new(d(Vec2::X * 8.0) - d(Vec2::X * -8.0), d(Vec2::Y * 8.0) - d(Vec2::Y * -8.0)).normalize_or(Vec2::X);
+            for k in 0..10 {
+                walked += 1;
+                wet += (drawn.height(&w, p + up * k as f32 * 2.0) < WATER_LEVEL) as u32;
+            }
+        }
+        assert!(walked > 500 && wet * 50 < walked, "{wet} of {walked} points behind the sand are under water");
         let (p, s) = shallows(&w, 9.0).into_iter().find(|(_, s)| s.reach > 14.0 && s.d < -6.0).expect("a beach");
         assert!(drawn.height(&w, p) > 0.1 && w.ground_height(p) < 0.0, "{s:?}: drawn {} over {}", drawn.height(&w, p), w.ground_height(p));
     }

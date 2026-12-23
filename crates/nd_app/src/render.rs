@@ -638,7 +638,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
-        app.init_resource::<coast_look::CoastLook>().add_systems(Update, coast_look::sync_coast.in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, coast_look::tune_reload); app.init_resource::<coast_look::CoastLook>().add_systems(Update, (coast_look::sync_coast, coast_look::sync_shore_props).in_set(SimSet::Sync).after(sync_landscape));
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
