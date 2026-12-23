@@ -23,8 +23,7 @@
 //!
 //! The geometry is derived from the road network (rebuilt when the roads
 //! change); the phase, timers and the counts are saved, every field with a
-//! default so old saves load. Trains are not saved, so after a load the
-//! crossings find none coming and open.
+//! default so old saves load.
 
 use crate::roads::{NodeId, RoadKind, RoadNetwork, SegmentId, PATH_HALF_WIDTH, RAIL_HALF_WIDTH};
 use crate::zoning::SIDEWALK;
@@ -229,20 +228,20 @@ pub struct LevelCrossing {
     /// a vehicle was on it).
     pub trains_held: u32,
     /// The vehicles held in the current closure (counted once each).
-    #[serde(skip)]
+    #[serde(default)]
     pub waiting: Vec<crate::traffic::CarId>,
     /// The trains seen over it in the current closure.
-    #[serde(skip)]
+    #[serde(default)]
     pub seen: Vec<crate::rail::TrainId>,
     /// [r40-crossing] Seconds the arms have been down with a vehicle in the
     /// box and no train over it (see [`BOX_STUCK_S`]).
-    #[serde(skip)]
+    #[serde(default)]
     pub box_stuck: f32,
     /// [r40-crossing] Seconds left of a stand-down ([`STAND_DOWN_S`]).
-    #[serde(skip)]
+    #[serde(default)]
     pub stand_down: f32,
     /// [r40-crossing] The vehicles in its box at the last stand-down.
-    #[serde(skip)]
+    #[serde(default)]
     pub stood: Vec<crate::traffic::CarId>,
     /// [r40-crossing] Times it stood down because its box would not clear,
     /// and the vehicles the city lifted off it.

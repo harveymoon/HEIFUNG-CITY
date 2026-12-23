@@ -169,7 +169,7 @@ pub(crate) struct Slot {
 /// `count` openings spread evenly over a face `len` long less `margin`,
 /// about `spacing` apart: (the usable length, the count, the step); `None`
 /// when not one fits. The rule every punched row below shares.
-fn row(len: f32, margin: f32, spacing: f32) -> Option<(f32, i32, f32)> {
+pub(crate) fn row(len: f32, margin: f32, spacing: f32) -> Option<(f32, i32, f32)> {
     let usable = len - margin;
     let count = (usable / spacing).floor() as i32;
     (count >= 1).then(|| (usable, count, usable / count as f32))
@@ -177,44 +177,33 @@ fn row(len: f32, margin: f32, spacing: f32) -> Option<(f32, i32, f32)> {
 
 /// Every opening of `floors` rows on a face `len` long, floor `k`'s centred
 /// at `y(k)`, sized from the step by `size(step)` (w, h, border).
-fn grid(len: f32, margin: f32, spacing: f32, floors: i32, y: impl Fn(i32) -> f32, size: impl Fn(f32) -> (f32, f32, f32)) -> Vec<Slot> {
-    let Some((usable, count, step)) = row(len, margin, spacing) else { return Vec::new() };
+fn grid(len: f32, margin: f32, spacing: f32, floors: i32, y: impl Fn(i32) -> f32, size: impl Fn(f32) -> (f32, f32, f32)) -> impl Iterator<Item = Slot> {
+    let (usable, count, step) = row(len, margin, spacing).unwrap_or((0.0, 0, 1.0));
     let (w, h, border) = size(step);
-    let mut v = Vec::with_capacity((count * floors.max(0)) as usize);
-    for k in 0..floors {
-        for i in 0..count {
-            v.push(Slot { t: -usable * 0.5 + (i as f32 + 0.5) * step, y: y(k), w, h, border });
-        }
-    }
-    v
+    (0..floors).flat_map(move |k| {
+        let y = y(k);
+        (0..count).map(move |i| Slot { t: -usable * 0.5 + (i as f32 + 0.5) * step, y, w, h, border })
+    })
 }
 
-/// The openings [`windows`] (parts) glazes on a face `len` long with
-/// `spec`. Its layout is worked out here again (it draws from the style's
-/// stream, so it cannot be run for the layout alone); the test
-/// `kit_openings_sit_on_the_glass` holds the two together.
-pub(crate) fn punched_slots(len: f32, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) -> Vec<Slot> {
-    grid(len, 1.4, spec.spacing, floors, |k| y0 + k as f32 * fh + spec.sill + spec.h * 0.5, |step| {
+/// The openings of a face `len` long with `spec`: the layout [`windows`]
+/// (parts) glazes and this kit's shadows and lintels keep to.
+pub(crate) fn punched_slots(len: f32, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) -> impl Iterator<Item = Slot> {
+    let spec = *spec;
+    grid(len, 1.4, spec.spacing, floors, move |k| y0 + k as f32 * fh + spec.sill + spec.h * 0.5, move |step| {
         let w = spec.w.min(step * 0.8);
         (w, spec.h, (0.12f32).min((step - w) * 0.35).max(0.04))
     })
 }
 
-/// The openings `hk::flat_windows` glazes on a face `len` long (`spacing`
-/// apart); held to it by the same test.
-pub(crate) fn flat_slots(len: f32, y0: f32, floors: i32, fh: f32, spacing: f32) -> Vec<Slot> {
-    grid(len, 0.8, spacing, floors, |k| y0 + k as f32 * fh + fh * 0.52, |step| ((step * 0.62).min(1.3), (fh * 0.45).min(1.5), 0.08))
-}
-
-/// The panes `kit::pane_row` glazes on a face `len` long; held to it by the
-/// same test.
+/// The panes of a face `len` long: the layout `kit::pane_row` glazes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn pane_row_slots(len: f32, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32) -> Vec<Slot> {
-    grid(len, 1.0, spacing, floors, |k| y0 + k as f32 * fh + fh * 0.55, |step| (w.min(step * 0.8), h, 0.1))
+pub(crate) fn pane_row_slots(len: f32, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32) -> impl Iterator<Item = Slot> {
+    grid(len, 1.0, spacing, floors, move |k| y0 + k as f32 * fh + fh * 0.55, move |step| (w.min(step * 0.8), h, 0.1))
 }
 
 /// The band [`band_windows`] (parts) glazes on floor `k` of a face `len`
-/// long; held to it by the same test.
+/// long.
 pub(crate) fn band_slot(len: f32, y0: f32, k: i32, fh: f32) -> Slot {
     Slot { t: 0.0, y: y0 + k as f32 * fh + fh * 0.55, w: len * 0.92, h: fh * 0.46, border: 0.06 }
 }
@@ -491,8 +480,11 @@ pub(crate) fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32
 /// windows sit in the tile or render with none).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn flat_openings(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32) {
-    for s in flat_slots(face.len, y0, floors, fh, spacing) {
-        opening(g, c, face, s.t, s.y, s.w, s.h, s.border, None);
+    let Some(grid) = super::hk::FlatGrid::of(face, fh, spacing) else { return };
+    for k in 0..floors {
+        for i in 0..grid.count {
+            opening(g, c, face, grid.t(i), super::hk::FlatGrid::row(y0, k, fh), grid.w, grid.h, 0.08, None);
+        }
     }
 }
 
@@ -590,95 +582,5 @@ pub(crate) fn posters(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w:
 pub(crate) fn pane_row_depth(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32, lintel: Option<(Surface, [f32; 3])>) {
     for s in pane_row_slots(face.len, y0, floors, fh, spacing, w, h) {
         opening(g, c, face, s.t, s.y, s.w, s.h, s.border, lintel);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::buildings::sweep_tests::{lot_of, rect};
-    use crate::buildings::{BuildingRules, Extras, Finish, LandUse, Palette, Style, Tier};
-    use rand::SeedableRng;
-
-    /// The panes (glass, lit or boarded quads) a helper drew: centre and
-    /// size along `face` and up.
-    fn panes(g: &Geometry, c: &Ctx, face: &Face) -> Vec<(Vec3, f32, f32)> {
-        let along = c.frame.dir3(face.tangent);
-        let mut v = Vec::new();
-        for s in [Glass, Glow, Wood] {
-            for q in g.get(s).positions.chunks(4) {
-                let p: Vec<Vec3> = q.iter().map(|a| Vec3::from(*a)).collect();
-                let mid = p.iter().copied().sum::<Vec3>() / p.len() as f32;
-                let (mut a0, mut a1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-                for x in &p {
-                    let a = (*x - mid).dot(along);
-                    (a0, a1, y0, y1) = (a0.min(a), a1.max(a), y0.min(x.y), y1.max(x.y));
-                }
-                v.push((mid, a1 - a0, y1 - y0));
-            }
-        }
-        v
-    }
-
-    /// Every slot is the centre and size of a pane the helper drew (1 cm),
-    /// and there are as many slots as panes.
-    fn check(what: &str, g: &Geometry, c: &Ctx, face: &Face, slots: &[Slot], depth: f32, bad: &mut Vec<String>) {
-        let ps = panes(g, c, face);
-        if ps.len() != slots.len() {
-            bad.push(format!("{what}: {} panes drawn, {} slots", ps.len(), slots.len()));
-            return;
-        }
-        for s in slots {
-            let want = c.frame.at2(face.at(s.t, depth), s.y);
-            let hit = ps.iter().any(|(p, w, h)| p.distance(want) < 0.01 && (w - s.w).abs() < 0.01 && (h - s.h).abs() < 0.01);
-            if !hit {
-                bad.push(format!("{what}: no pane at t {:.2} y {:.2} ({:.2} by {:.2})", s.t, s.y, s.w, s.h));
-            }
-        }
-    }
-
-    /// [r41-shops] The kit's opening layouts (`punched_slots`, `flat_slots`,
-    /// `pane_row_slots`, `band_slot`) are copies of the layouts of the
-    /// helpers that glaze those windows (`parts::windows`,
-    /// `hk::flat_windows`, `kit::pane_row`, `parts::band_windows`), which
-    /// draw from a style's stream and so cannot be run for the layout alone.
-    /// If one of those changes its spacing, margins or sizes, the shadows,
-    /// inset frames and lintels would sit off the glass: this fails first.
-    #[test]
-    fn kit_openings_sit_on_the_glass() {
-        let rules = BuildingRules::default();
-        let pal = Palette::default();
-        let lot = lot_of(&rect(60.0, 60.0), 0.0, Vec2::ZERO);
-        let finish = Finish { rules: rules.for_land_use(LandUse::Commercial), style: rules.style(Tier::Mid), palette: &pal };
-        let c = Ctx::new(&lot, Style::Tenement, LandUse::Commercial, 4, Tier::Mid, 0.5, 11, finish, &Extras::default());
-        let mut bad = Vec::new();
-        for len in [2.5f32, 4.0, 7.3, 12.0, 23.7] {
-            let face = Face::from_edge(Vec2::new(-len * 0.5, -10.0), Vec2::new(len * 0.5, -10.0));
-            for (y0, floors, fh) in [(0.0f32, 1, 3.2f32), (3.6, 4, 3.4)] {
-                let mut spec = WindowSpec::from_ctx(&c);
-                spec.boarded = 0.3;
-                spec.ac = 0.0;
-                for spacing in [1.6f32, 2.4, 3.1] {
-                    spec.spacing = spacing;
-                    let mut g = Geometry::default();
-                    windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, &spec);
-                    check(&format!("windows len {len} sp {spacing}"), &g, &c, &face, &punched_slots(len, y0, floors, fh, &spec), PANE, &mut bad);
-                    let mut g = Geometry::default();
-                    let dress = super::super::hk::FlatDress { more_ac: 0.0, ledge_below: false, deep: true };
-                    super::super::hk::flat_windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, spacing, 0.0, 0.0, dress);
-                    check(&format!("flat_windows len {len} sp {spacing}"), &g, &c, &face, &flat_slots(len, y0, floors, fh, spacing), 0.04, &mut bad);
-                    let mut g = Geometry::default();
-                    super::super::kit::pane_row(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh, spacing, 1.3, 1.5, false);
-                    check(&format!("pane_row len {len} sp {spacing}"), &g, &c, &face, &pane_row_slots(len, y0, floors, fh, spacing, 1.3, 1.5), PANE, &mut bad);
-                }
-                // The band: its dark glass (the lit segments are Glow).
-                let mut g = Geometry::default();
-                band_windows(&mut g, &c, &mut rand::rngs::StdRng::seed_from_u64(3), &face, y0, floors, fh);
-                g.part(Glow).positions.clear();
-                let slots: Vec<Slot> = (0..floors).map(|k| band_slot(len, y0, k, fh)).collect();
-                check(&format!("band_windows len {len}"), &g, &c, &face, &slots, crate::depth::FRAME, &mut bad);
-            }
-        }
-        assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
     }
 }

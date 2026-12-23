@@ -498,10 +498,12 @@ impl World {
         s.stations = self.buildings.values().filter(|b| b.metro).count() as u32;
     }
 
-    /// After a load: trains are not saved, so riders aboard are set down
-    /// at the nearest entrance of their line and go on from there.
+    /// After a load: riders of a train that is not there (a save from
+    /// before trains were saved) are set down at the nearest entrance of
+    /// their line and go on from there.
     pub(super) fn subway_after_load(&mut self) {
-        let riders: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::OnMetro { .. })).map(|(id, _)| id).collect();
+        let trains = &self.subway.trains;
+        let riders: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| matches!(c.activity, Activity::OnMetro { train } if !trains.get(train).is_some_and(|t| t.run.passengers.contains(id)))).map(|(id, _)| id).collect();
         for id in riders {
             let pos = self.citizens[id].pos;
             let near = self.metro_stations().into_iter().filter_map(|s| self.building_entrance(s)).min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos))).unwrap_or(pos);
@@ -773,7 +775,7 @@ mod tests {
         let l = back.subway.lines.values().next().unwrap();
         assert_eq!((l.headway, l.stations.len()), (7, 2));
         assert!(back.buildings.values().filter(|b| b.metro).count() == 2);
-        assert!(!matches!(back.citizens[rider].activity, Activity::OnMetro { .. }), "nobody is left on a train that was not saved");
+        assert!(!matches!(back.citizens[rider].activity, Activity::OnMetro { .. }), "nobody is left on a train that is not there");
     }
 
     // [metro-ux] The line tool: clicking stations into a draft.

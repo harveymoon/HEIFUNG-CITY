@@ -5,8 +5,8 @@
 //! for the next freighter, which hands them to lorries; exports earn more.
 //! A ferry terminal runs a ferry to every other terminal on connected water,
 //! or out to "elsewhere" when it is the only one, carrying passengers for a
-//! fare. Ships are drawn moving along their water route; they are not saved
-//! (the next sailing brings fresh ones).
+//! fare. Ships are drawn moving along their water route, and saved where
+//! they are.
 //!
 //! [ferries] A ferry terminal on water that reaches the edge of the map is
 //! also given one or two remote terminals in towns off the map
@@ -1091,7 +1091,7 @@ pub struct PortStats {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ports {
     pub ports: slotmap::SlotMap<PortId, Port>,
-    #[serde(skip)]
+    #[serde(default)]
     pub ships: slotmap::SlotMap<ShipId, Ship>,
     /// Imports waiting at a port for the next freighter: (port building, load).
     #[serde(default)]
@@ -1127,13 +1127,12 @@ pub struct Ports {
     #[serde(default)]
     pub outbound: f32,
     /// [r19-port] (Harvey F13) Freighters lying at anchor out at sea for
-    /// room on their port's quay, and since when (tick). Ships are not
-    /// saved, so neither is this.
-    #[serde(skip)]
+    /// room on their port's quay, and since when (tick).
+    #[serde(default)]
     pub anchored: std::collections::BTreeMap<ShipId, u64>,
     /// [r19-port] Freighters alongside whose crane waits for room on the
     /// quay before landing its next box, and since when (tick).
-    #[serde(skip)]
+    #[serde(default)]
     pub crane_held: std::collections::BTreeMap<ShipId, u64>,
     /// [ferry-islands] Loads for an island with no road from the city,
     /// waiting at the mainland terminal for the next boat across (a car
@@ -1150,7 +1149,7 @@ pub struct Ports {
     pub links: Vec<FerryLink>,
     /// [ferry-islands] Riders on a pier who have been told the last boat
     /// has gone (so it is said once a night).
-    #[serde(skip)]
+    #[serde(default)]
     pub missed: std::collections::BTreeSet<crate::citizens::CitizenId>,
     /// [r18-ferries] Vehicles in the marshalling lanes of a terminal for
     /// the car ferry across, and those on its deck now (`aboard`):
@@ -1181,8 +1180,8 @@ pub enum Crossing {
 
 /// [r18-ferries] A vehicle at terminal `at` for the car ferry to `to`,
 /// in the lanes since `since`; `aboard` once it has driven onto a deck
-/// (the boat itself, `ship`, is not saved: a vehicle aboard when the city
-/// is loaded drives off at `to`).
+/// (the boat itself, `ship`; one aboard a boat that is gone drives off at
+/// `to`).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct QueuedCar {
     pub at: BuildingId,
@@ -1191,7 +1190,7 @@ pub struct QueuedCar {
     pub who: Crossing,
     #[serde(default)]
     pub aboard: bool,
-    #[serde(skip)]
+    #[serde(default)]
     pub ship: Option<ShipId>,
 }
 

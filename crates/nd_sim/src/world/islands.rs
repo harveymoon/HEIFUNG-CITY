@@ -685,7 +685,7 @@ impl World {
     }
 
     /// Riders on a boat that is gone (pulled out of service, or a save
-    /// that does not keep ships): set down at the pier they were sailing to.
+    /// from before ships were kept): set down at the pier they were sailing to.
     pub(in crate::world) fn ferries_after_load(&mut self) {
         // [r18-ferries] (Drivers with their cars in the lanes or on a deck
         // are the car queue's: `car_queue_after_load`.)

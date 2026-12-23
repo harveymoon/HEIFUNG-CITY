@@ -60,6 +60,8 @@ pub(super) struct SkyLook {
     /// [look] How much day it is, `0..1` (night to full day): the haze's
     /// density and colour follow it.
     pub daylight: f32,
+    /// [r44-tidy] How overcast it is, `0..1` (`daylight::overcast_of`).
+    pub overcast: f32,
     /// [r36-light] The clear day sky, scaled to the screen and faded with
     /// the day (`None` at night).
     pub day: Option<Arc<DaySky>>,
@@ -82,7 +84,7 @@ pub(super) struct SkyLook {
 impl Default for SkyLook {
     fn default() -> Self {
         let n = [[0.01, 0.01, 0.03], [0.05, 0.045, 0.06], [0.05, 0.045, 0.06]];
-        Self { zenith: n[0], horizon: n[1], glow: n[2], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, day: None, night: n, halo: [0.0; 3], ground: [0.02; 3], adapt_ev: 0.0, version: 0 }
+        Self { zenith: n[0], horizon: n[1], glow: n[2], glow_height: 0.2, sun_dir: Vec3::Y, sun_glare: [0.0; 3], daylight: 1.0, overcast: 0.0, day: None, night: n, halo: [0.0; 3], ground: [0.02; 3], adapt_ev: 0.0, version: 0 }
     }
 }
 

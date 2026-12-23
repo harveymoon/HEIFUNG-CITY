@@ -6,8 +6,7 @@
 //! are loaded onto the next freight train as it sets off from the edge of
 //! the map, ride in on it and come off at their yard; exports are picked
 //! up at the yards and leave on it. Wagons hold [`WAGON_CAPACITY`] each.
-//! Trains are not saved: they are back on the next headway after a load,
-//! and goods that were aboard go back to wait for it.
+//! [r44-tidy] Trains are saved where they are, with who and what is aboard.
 
 use crate::buildings::BuildingId;
 use crate::citizens::CitizenId;
@@ -203,11 +202,12 @@ pub struct Rail {
     pub runs: [Vec<BuildingId>; 2],
 }
 
-/// [freight] What a save keeps of the railway. Trains are not saved, but
-/// the imports aboard them are: they go back to wait out of town and ride
-/// in on the next train, so a save never loses an order.
+/// [freight] What a save keeps of the railway: [r44-tidy] the trains on the
+/// line too (a save from before has none, and its goods aboard in `orders`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct RailSave {
+    #[serde(default)]
+    trains: SlotMap<TrainId, Train>,
     #[serde(default)]
     stats: RailStats,
     #[serde(default)]
@@ -224,19 +224,13 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
+        Rail { trains: s.trains, stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
     }
 }
 
 impl From<Rail> for RailSave {
     fn from(r: Rail) -> Self {
-        let mut orders = r.orders;
-        // Aboard a train: back in the queue, ordered when that train left.
-        let since = r.last_freight_tick;
-        for t in r.trains.values() {
-            orders.extend(t.cargo.iter().map(|c| RailOrder { cargo: *c, since }));
-        }
-        RailSave { stats: r.stats, last_passenger_tick: r.last_passenger_tick, last_freight_tick: r.last_freight_tick, orders, timetable: r.timetable, timeline: r.timeline }
+        RailSave { trains: r.trains, stats: r.stats, last_passenger_tick: r.last_passenger_tick, last_freight_tick: r.last_freight_tick, orders: r.orders, timetable: r.timetable, timeline: r.timeline }
     }
 }
 

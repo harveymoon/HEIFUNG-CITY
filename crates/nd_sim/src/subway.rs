@@ -265,7 +265,7 @@ impl MetroLine {
 }
 
 /// A train running a line, one way.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MetroTrain {
     pub line: MetroLineId,
     /// First station to last.
@@ -320,9 +320,8 @@ pub struct SubwayStats {
 pub struct Subway {
     #[serde(default)]
     pub lines: SlotMap<MetroLineId, MetroLine>,
-    /// Trains are not saved: like the railway's they are back on the next
-    /// headway after a load, and their riders are set down at a platform.
-    #[serde(skip)]
+    /// [r44-tidy] Saved with their riders, as the railway's are.
+    #[serde(default)]
     pub trains: SlotMap<MetroTrainId, MetroTrain>,
     #[serde(default)]
     pub stats: SubwayStats,

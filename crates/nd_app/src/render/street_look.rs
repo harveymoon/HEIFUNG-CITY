@@ -722,8 +722,10 @@ mod tests {
             let (start, end) = fog_falloff(CameraMode::Orbit, vis, orbit);
             super::super::far::FogCurve { start, end, mist: 0.0, scale: 1.0 }.at(Vec3::ZERO, Vec3::X * d)
         };
-        assert!(at(1.0, 450.0, 1000.0) < 0.02, "{}", at(1.0, 450.0, 1000.0));
-        assert!(at(1.0, 450.0, 2500.0) < 0.2 && at(1.0, 450.0, 2500.0) > 0.03, "{}", at(1.0, 450.0, 2500.0));
+        // ([r44-tidy] Fixed limits the old haze, from 500 m on, does not
+        // meet: 1.5% at 1 km, 20% at 2.5 km.)
+        assert!(at(1.0, 450.0, 1000.0) < 0.005, "{}", at(1.0, 450.0, 1000.0));
+        assert!(at(1.0, 450.0, 2500.0) < 0.17 && at(1.0, 450.0, 2500.0) > 0.03, "{}", at(1.0, 450.0, 2500.0));
         assert!(at(1.0, 450.0, 7500.0) > 0.99);
         let vis = visibility(Climate::Temperate, 1.0, 1.0);
         assert!(at(vis, 450.0, 2500.0) > 0.8, "heavy rain: {}", at(vis, 450.0, 2500.0));

@@ -1042,20 +1042,12 @@ fn villa_dress(g: &mut Geometry, c: &Ctx, house: &[Vec2], upper: Option<&[Vec2]>
             }
             // The windows' mullions and transom, where `windows` put them
             // ([r41-homes] third pass: mid detail, they read from afar).
-            let usable = face.len - 1.4;
-            let count = (usable / spec.spacing).floor() as i32;
-            if count >= 1 {
-                let step = usable / count as f32;
-                let w = spec.w.min(step * 0.8);
-                let y = y0 + spec.sill + spec.h * 0.5;
-                g.lod(Lod::Mid, |g| {
-                    for i in 0..count {
-                        let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-                        face.decal(g, f, Metal, t, y, 0.0615, 0.05, spec.h, alu);
-                        face.decal(g, f, Metal, t, y + spec.h * 0.28, 0.0623, w, 0.045, alu);
-                    }
-                });
-            }
+            g.lod(Lod::Mid, |g| {
+                for s in super::facade_kit::punched_slots(face.len, *y0, 1, h1, &spec) {
+                    face.decal(g, f, Metal, s.t, s.y, 0.0615, 0.05, s.h, alu);
+                    face.decal(g, f, Metal, s.t, s.y + s.h * 0.28, 0.0623, s.w, 0.045, alu);
+                }
+            });
             // One face of the villa clad in cedar boards behind its glass.
             if si == storeys.len() - 1 && fi == clad % faces.len() && face.len > 3.0 {
                 let hh = if si == 0 { h1 } else { h1 };

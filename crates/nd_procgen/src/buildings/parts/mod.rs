@@ -264,7 +264,7 @@ pub fn aviation_light_local(g: &mut Geometry, f: &Frame, pal: &Palette, u: f32, 
     f.bx(g, Glow, u, y, v, Vec3::splat(size), pal.aviation_light);
 }
 
-pub(crate) use super::kit::{fence, fence_lot, fence_poly, gate, hedge};
+pub(crate) use super::kit::{fence, fence_lot, fence_lot_open, fence_poly, gate, hedge};
 
 mod polygons;
 mod solids;

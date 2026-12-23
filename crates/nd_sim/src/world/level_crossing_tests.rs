@@ -207,11 +207,14 @@ fn the_crossing_state_round_trips_and_old_saves_load() {
     let partial: LevelCrossings = ron::from_str("(list: [(phase: Closed, closures: 3)])").unwrap();
     assert_eq!(partial.list[0].phase, CrossingPhase::Closed);
     assert_eq!(partial.list[0].arm, 0.0);
-    // The trains are not saved: after a load the crossing opens.
+    // The train is saved too: the crossing goes on as it would have.
     let mut back = back;
-    tick(&mut back, 6);
-    let c = &back.level_crossings()[k];
-    assert_eq!(c.phase, CrossingPhase::Open, "no train after a load: open again ({:?})", c.phase);
+    assert_eq!(back.rail.trains.len(), w.rail.trains.len());
+    for _ in 0..12 {
+        tick(&mut w, 1);
+        tick(&mut back, 1);
+        assert_eq!(back.level_crossings()[k].phase, w.level_crossings()[k].phase);
+    }
 }
 
 /// [r40-crossing] (BH40-1) A town with a street of 1+1 lanes over the trunk

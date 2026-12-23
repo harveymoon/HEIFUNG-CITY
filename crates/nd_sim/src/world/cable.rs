@@ -978,10 +978,14 @@ impl World {
         self.cable.roll_day();
     }
 
-    /// After a load: cabins' riders are not saved, so anyone aboard is set
-    /// down at the nearest station of their line.
+    /// After a load: anyone riding a cabin that does not list them (a save
+    /// from before the riders were saved) is set down at the nearest station
+    /// of their line.
     pub(super) fn cable_after_load(&mut self) {
-        let riders: Vec<(CitizenId, Option<CableLineId>)> = self.citizens.iter().filter_map(|(id, c)| if let Activity::OnCable { line, .. } = c.activity { Some((id, Some(line))) } else { None }).collect();
+        let riders: Vec<(CitizenId, Option<CableLineId>)> = self.citizens.iter().filter_map(|(id, c)| match c.activity {
+            Activity::OnCable { line, .. } if !self.cable.lines.get(line).is_some_and(|l| l.aboard.iter().any(|a| a.citizen == id)) => Some((id, Some(line))),
+            _ => None,
+        }).collect();
         for (id, line) in riders {
             let pos = self.citizens[id].pos;
             let at = match line.and_then(|l| self.cable.lines.get(l)) {

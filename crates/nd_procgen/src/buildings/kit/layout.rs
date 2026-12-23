@@ -106,16 +106,8 @@ pub(crate) fn pane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t
 /// A row of panes across a face, `n` per floor for `floors` floors.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pane_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spacing: f32, w: f32, h: f32, warm: bool) {
-    let n = ((face.len - 1.0) / spacing).floor() as i32;
-    if n < 1 {
-        return;
-    }
-    let step = (face.len - 1.0) / n as f32;
-    for k in 0..floors {
-        for i in 0..n {
-            let t = -(face.len - 1.0) * 0.5 + (i as f32 + 0.5) * step;
-            pane(g, c, rng, face, t, y0 + k as f32 * fh + fh * 0.55, w.min(step * 0.8), h, warm);
-        }
+    for s in super::super::facade_kit::pane_row_slots(face.len, y0, floors, fh, spacing, w, h) {
+        pane(g, c, rng, face, s.t, s.y, s.w, s.h, warm);
     }
 }
 

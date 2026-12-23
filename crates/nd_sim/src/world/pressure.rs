@@ -1118,8 +1118,7 @@ impl World {
             let (rich, mood, savings, artist, hh) = {
                 let c = &self.citizens[cid];
                 let hh = c.household.filter(|h| self.households.contains_key(*h));
-                let purse = hh.map_or(0.0, |h| self.households[h].money.max(0.0));
-                (c.class() == Tier::High, c.mood, c.savings.max(0.0) + purse, is_artist(c), hh)
+                (c.class() == Tier::High, c.mood, self.spendable(c), is_artist(c), hh)
             };
             if opening {
                 if let Some(o) = self.scene.openings.iter_mut().rev().find(|o| o.gallery == g && o.on_at(tick)) {

@@ -164,6 +164,24 @@ fn after_a_load(name: &str, w: &World) -> usize {
     book.refresh(w, &rules);
     let text = w.to_ron().unwrap();
     let back = World::from_ron(&text).unwrap();
+    let v = items(&text);
+    for k in Saves::nested(&v, 0) {
+        if v[k].name.is_empty() {
+            println!("{name} UNNAMED {}", v[k].text.chars().take(300).collect::<String>());
+        }
+    }
+    for (i, (a, b)) in w.traffic.net.lanes.iter().zip(&back.traffic.net.lanes).enumerate().filter(|(_, (a, b))| (a.length - b.length).abs() > 1e-6).take(12) {
+        println!("{name} LANE {i} {:?} {} -> {}, {} points -> {}", a.kind, a.length, b.length, a.points.len(), b.points.len());
+    }
+    for (id, c) in w.traffic.cars.iter() {
+        let l = &w.traffic.net.lanes[c.route[c.idx] as usize];
+        if c.s > l.length {
+            println!("{name} PAST {id:?} s {} of {} {:?} v {} s_end {} entering {} {:?} role {:?}", c.s, l.length, l.kind, c.v, c.s_end, c.entering, c.errand, c.role);
+        }
+    }
+    for (id, b) in w.buildings.iter().filter(|(id, b)| back.buildings.get(*id).is_some_and(|x| x.mall_bays != b.mall_bays)) {
+        println!("{name} MALL {id:?} {:?} {:?} construction {} demolition {} extra {}", b.name, b.plot.form, b.construction.is_some(), b.demolition.is_some(), b.plot.extra_lots.len());
+    }
     let found = differences(&text, &back.to_ron().unwrap());
     for (path, (n, at)) in &found {
         println!("{name} {path}: {n}");
