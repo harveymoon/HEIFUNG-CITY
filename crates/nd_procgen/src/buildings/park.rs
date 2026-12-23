@@ -1021,9 +1021,9 @@ fn railing(g: &mut Geometry, c: &Ctx, face: &Face, t0: f32, t1: f32) {
 fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     let (spacing, cap): (f32, usize) = match park.tier {
-        Tier::Low => (13.0, 3 + (area / 1500.0) as usize),
-        Tier::Mid => (7.0, (area / 55.0) as usize + 2),
-        Tier::High => (7.5, (area / 65.0) as usize + 2),
+        Tier::Low => (10.0, 3 + (area / 800.0) as usize),
+        Tier::Mid => (7.0, (area / 44.0) as usize + 2),
+        Tier::High => (6.8, (area / 59.0) as usize + 2),
     };
     let mut placed: Vec<(Vec2, f32)> = Vec::new();
     // Formal avenues: trees flanking the paths on dear land.

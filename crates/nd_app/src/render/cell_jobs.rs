@@ -64,7 +64,7 @@ pub(super) struct CellJob<T: Send + 'static> {
 impl<T: Send + 'static> CellJob<T> {
     /// Run `work` on the pool with the world lent; `work` asks its `halt`
     /// between pieces and gives up (None) when it says stop.
-    pub(super) fn start(lease: crate::sim_thread::Lease, work: impl FnOnce(&World, &dyn Fn() -> bool) -> Option<T> + Send + 'static) -> Self {
+    pub(super) fn start(lease: crate::sim_thread::Lease, work: impl FnOnce(&World, &(dyn Fn() -> bool + Sync)) -> Option<T> + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let task = pool().spawn(async move {

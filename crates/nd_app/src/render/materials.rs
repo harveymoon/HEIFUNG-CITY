@@ -37,6 +37,8 @@ pub(super) struct Materials {
     /// [r12-grime] The weathering copy of each lit surface's material, by
     /// `Surface::index()` (`weathering`).
     pub(super) weather: Vec<Option<Handle<weathering::WeatherMaterial>>>,
+    /// [r43-land] The land's own (`weathering::LandGround`).
+    pub(super) land: Option<Handle<weathering::WeatherMaterial>>,
 }
 
 impl Materials {
@@ -72,6 +74,7 @@ impl Materials {
             windows,
             lit: default(),
             weather: Vec::new(),
+            land: None,
         }
     }
 }
@@ -375,9 +378,11 @@ pub(super) fn setup(
         meshes.add(shared_mesh(&m, false))
     };
     let weather = weathering::make_materials(&surfaces, &materials, &mut weather_materials, &ground);
+    let land = weathering::land_material(&weather, &mut weather_materials);
     let cab_glass = materials.add(StandardMaterial { base_color: Color::linear_rgba(0.32, 0.42, 0.46, 0.28), perceptual_roughness: 0.08, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
     commands.insert_resource(Materials {
         weather,
+        land,
         surfaces,
         citizen,
         citizen_spotlight,

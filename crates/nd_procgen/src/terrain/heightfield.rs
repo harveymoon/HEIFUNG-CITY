@@ -122,16 +122,16 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
     let colours = LandColours::new(world, palette);
-    let spots = ground_spots(world, cell, n);
-    let (raw, kept) = landscape_heights(world, cell, n);
+    let spots = ground_spots(world, &colours, cell, n);
+    let at = landscape_heights(world, cell, n, &relief_depths(world, cell, n));
     let mut mesh = MeshData::default();
     for j in 0..n {
         for i in 0..n {
             let k = j * n + i;
             let (x, z) = grid_xz(half, cell, i, j);
-            let rgb = colours.rgb_on(spots[k], raw[k], grid_normal(&raw, n, cell, i, j)[1]);
-            mesh.positions.push([x, kept[k], z]);
-            mesh.normals.push(grid_normal(&kept, n, cell, i, j));
+            let rgb = colours.rgb_on(spots[k], at.raw[k], grid_normal(&at.raw, n, cell, i, j)[1]);
+            mesh.positions.push([x, at.drawn(k), z]);
+            mesh.normals.push(grid_normal(&at.kept, n, cell, i, j));
             mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
             mesh.uvs.push([x, -z]);
         }
@@ -147,7 +147,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let (raw, kept) = landscape_heights(world, cell, n);
+    let (raw, kept) = landscape_heights(world, cell, n, &relief_depths(world, cell, n)).for_drawn();
     crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, crate::holes::HoleSet::new(crate::holes::ground_holes(world)))
 }
 
@@ -168,8 +168,8 @@ pub(crate) struct GroundSpot {
     pub(crate) v: f32,
     pub(crate) d: f32,
     pub(crate) hot: Option<f32>,
-    /// [r25-site] On a real site: what covers the ground here.
-    pub(crate) cover: Option<SpotCover>,
+    /// [r43-land] What the open country is made of here (`wild_ground`).
+    pub(crate) wild: super::wild_ground::Wild,
     /// [r34-wild] How much of a cliff's bare rock face this is (0..1, by
     /// the natural ground's slope), and how much talus (scree fallen to
     /// the foot of a cliff just uphill).
@@ -197,7 +197,7 @@ pub(crate) fn cliff_spot(land: &nd_sim::Landscape, p: Vec2) -> (f32, f32) {
 }
 
 /// [r25-site] A real site's cover at a vertex.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct SpotCover {
     pub(crate) class: nd_sim::landscape::LandClass,
     /// The next most common cover round the vertex and its share, 0..0.5:
@@ -235,7 +235,7 @@ impl SpotCover {
     }
 }
 
-fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
+fn ground_spots(world: &World, colours: &LandColours, cell: f32, n: usize) -> Vec<GroundSpot> {
     let land = &world.landscape;
     let detail = Fbm::<Perlin>::new(land.params.seed as u32 ^ 99).set_octaves(3);
     by_rows(n, |i, j| {
@@ -254,14 +254,15 @@ fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
             (t > 0.0).then_some(t * (0.25 + 0.35 * v))
         });
         let (rock, talus) = if d > 6.0 { cliff_spot(land, p) } else { (0.0, 0.0) };
-        GroundSpot { v, d, hot, cover: SpotCover::at(land, p, 0.0), rock, talus }
+        let (wild, _) = super::wild_ground::wild_vertex(colours, &|q| land.height(q), p, d, SpotCover::at(land, p, 0.0), cell);
+        GroundSpot { v, d, hot, wild, rock, talus }
     })
 }
 
 /// `f` at every vertex of an `n` by `n` grid, row by row, the rows shared
 /// out over a few threads (each vertex stands alone, so the result is the
 /// same however they are shared).
-fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
+pub(super) fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 8);
     let rows_per = n.div_ceil(threads);
     let mut parts: Vec<Vec<T>> = Vec::new();
@@ -286,12 +287,14 @@ fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T + Sync) -> V
     parts.concat()
 }
 
-/// The landscape's colours: ground and hills from the palette, the shore
-/// and the hot ground from the climate's row.
+/// The landscape's colors: the open country, the shore and the hot ground
+/// from the climate's row ([r43-land] the rule for open country is
+/// `LandColours::wild`).
 pub(crate) struct LandColours {
-    ground: [f32; 3],
-    variation: [f32; 3],
-    hills: [f32; 3],
+    pub(super) wild_look: climate::WildLook,
+    pub(super) seed: u64,
+    /// Where snow begins to lie on high ground, meters over the sea.
+    snow_line: f32,
     sand: [f32; 3],
     mud: [f32; 3],
     sulphur: [f32; 3],
@@ -300,35 +303,40 @@ pub(crate) struct LandColours {
     dirt: [f32; 3],
     /// [r25-site] "High ground" is measured from here (a real site's low
     /// ground; the sea on a generated map).
-    base: f32,
+    pub(super) base: f32,
     /// [r34-wild] Arid canyon country: rock faces in banded strata.
     arid: bool,
-    /// [r34-wild] Bare rock: the palette's stone towards the hills.
-    rock: [f32; 3],
-}
-
-/// [r20-scene] (PD11) The open ground and verges where the palette's
-/// ground is a grass green: a fifth of the way to grey and a little towards
-/// straw, as round 19 toned the parks' lawns (tropical and leafy palettes
-/// laid a saturated toy green between the lots: the new city's verges read
-/// sRGB ~70, 150, 50). Other grounds (earth, sand, snow) are left alone; the
-/// far ground uses the same colours.
-fn open_grass(c: [f32; 3]) -> [f32; 3] {
-    if !(c[1] > c[0] * 1.15 && c[1] > c[2] * 1.15) {
-        return c;
-    }
-    let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    mix(mix(c, [lum, lum, lum], 0.22), [lum * 1.22, lum * 1.08, lum * 0.62], 0.1)
 }
 
 /// [r27-junctionlook] The open ground's grass as the ground mesh draws it
 /// on the flat (mid variation): for banks drawn beside the mesh.
 pub(crate) fn open_ground_colour(palette: &Palette) -> [f32; 3] {
-    let g = open_grass(palette.ground);
+    let g = palette.ground;
     [0, 1, 2].map(|k| g[k] + palette.ground_variation[k] * 0.5)
 }
 
+/// Where snow begins to lie on high ground, by climate (meters).
+fn snow_line(c: nd_sim::Climate) -> f32 {
+    use nd_sim::Climate::*;
+    match c {
+        Arctic => 80.0,
+        Volcanic => 240.0,
+        Temperate => 620.0,
+        Tropical | Desert => f32::INFINITY,
+    }
+}
+
 impl LandColours {
+    /// `rgb` with the snow of height `h` on it, on ground facing `up` (its
+    /// normal's y): deep in the beds of gullies, blown off the crests.
+    pub(super) fn snowed(&self, rgb: [f32; 3], h: f32, up: f32, crest: f32) -> [f32; 3] {
+        if !self.snow_line.is_finite() {
+            return rgb;
+        }
+        let lies = smoothstep(self.snow_line, self.snow_line + 260.0, h) * smoothstep(0.55, 0.85, up) * (1.0 - 0.75 * smoothstep(0.05, 0.6, crest));
+        mix(rgb, [0.56, 0.59, 0.64], lies * 0.9)
+    }
+
     fn new(world: &World, palette: &Palette) -> Self {
         Self::for_land(&world.landscape, palette)
     }
@@ -336,16 +344,19 @@ impl LandColours {
     /// [r25-site] The colours for a landscape: its climate's, with a real
     /// site's base level.
     pub(crate) fn for_land(land: &nd_sim::Landscape, palette: &Palette) -> Self {
-        Self { base: land.base_level(), arid: land.is_arid(), ..Self::for_climate(land.params.climate, palette) }
+        // An arid real site is desert country whatever its climate's row.
+        let own = Self::for_climate(land.params.climate, palette);
+        let wild_look = if land.is_arid() { climate::look(nd_sim::Climate::Desert).wild } else { own.wild_look };
+        Self { base: land.base_level(), arid: land.is_arid(), seed: land.params.seed, wild_look, ..own }
     }
 
     /// [horizon] The same colours for a climate (the far ground's).
     pub(crate) fn for_climate(climate: nd_sim::Climate, palette: &Palette) -> Self {
         let look = climate::look(climate);
         Self {
-            ground: open_grass(palette.ground),
-            variation: palette.ground_variation,
-            hills: palette.hills,
+            wild_look: look.wild,
+            seed: 0,
+            snow_line: snow_line(climate),
             sand: look.shore.unwrap_or_else(|| mix(palette.ground, [0.62, 0.56, 0.42], 0.6)),
             mud: mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.7),
             sulphur: look.hot_ground,
@@ -353,7 +364,6 @@ impl LandColours {
             dirt: look.dirt.unwrap_or_else(|| mix(palette.ground, [0.25, 0.22, 0.16], 0.5)),
             base: 0.0,
             arid: climate == nd_sim::Climate::Desert,
-            rock: mix(palette.stone, palette.hills, 0.35),
         }
     }
 
@@ -362,7 +372,7 @@ impl LandColours {
     /// and sand, wetland dark and soaked, snow white, a real town's ground
     /// worn and empty; under trees the darker forest floor (and, where the
     /// trees are not drawn, the canopy's own green).
-    fn covered(&self, flat: [f32; 3], c: SpotCover, v: f32) -> [f32; 3] {
+    pub(super) fn covered(&self, flat: [f32; 3], c: SpotCover, v: f32) -> [f32; 3] {
         use nd_sim::landscape::LandClass as L;
         let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let l = lum(flat).max(0.004);
@@ -407,25 +417,30 @@ impl LandColours {
     ///
     /// [`STRATA_BAND`]: nd_sim::landscape::cliffs::STRATA_BAND
     fn cliff_rgb(&self, flat: [f32; 3], s: GroundSpot, h: f32) -> [f32; 3] {
-        let face = if self.arid {
+        let face = self.face(h, s.v);
+        let scree = mix(mul(face, 1.12), flat, 0.35 + 0.2 * s.v);
+        let out = mix(flat, scree, s.talus.clamp(0.0, 1.0) * 0.85);
+        mix(out, face, s.rock.clamp(0.0, 1.0))
+    }
+
+    /// A rock face's color at height `h`, `v` (0..1) its mottle.
+    pub(super) fn face(&self, h: f32, v: f32) -> [f32; 3] {
+        if self.arid {
             const STRATA: [[f32; 3]; 5] = [[0.42, 0.22, 0.13], [0.55, 0.38, 0.24], [0.62, 0.52, 0.38], [0.36, 0.27, 0.22], [0.50, 0.30, 0.18]];
             let band = nd_sim::landscape::cliffs::STRATA_BAND * 0.5;
-            let u = (h - self.base) / band + s.v * 0.35;
+            let u = (h - self.base) / band + v * 0.35;
             let k = u.floor() as i64;
             let pick = |k: i64| STRATA[(crate::hash::hash2(k as u64, 0x57A7A) % STRATA.len() as u64) as usize];
             let f = u - u.floor();
             // A hard line between beds, a little softened.
             let c = mix(pick(k), pick(k + 1), smoothstep(0.88, 1.0, f));
-            mul(mix(c, self.rock, 0.25), 0.85 + 0.3 * s.v)
+            mul(mix(c, self.wild_look.rock, 0.25), 0.6 + 0.3 * v)
         } else {
             // Granite: exfoliation sheets a few metres apart, faintly
             // banded, mottled by the noise; darker than the bare ground.
-            let sheet = 0.93 + 0.07 * ((h - self.base) / 7.0 + s.v * 2.0).sin();
-            mul(self.rock, (0.58 + 0.34 * s.v) * sheet)
-        };
-        let scree = mix(mul(face, 1.12), flat, 0.35 + 0.2 * s.v);
-        let out = mix(flat, scree, s.talus.clamp(0.0, 1.0) * 0.85);
-        mix(out, face, s.rock.clamp(0.0, 1.0))
+            let sheet = 0.93 + 0.07 * ((h - self.base) / 7.0 + v * 2.0).sin();
+            mul(self.wild_look.rock, (0.72 + 0.46 * v) * sheet)
+        }
     }
 
     /// A vertex's colour at height `h` (the graded ground's, before it is
@@ -437,17 +452,7 @@ impl LandColours {
 
     /// [`rgb`](Self::rgb) on ground whose normal points `up` (its y).
     pub(crate) fn rgb_on(&self, s: GroundSpot, h: f32, up: f32) -> [f32; 3] {
-        // [r25-site] Where the cover is known the hills' tint is halved
-        // (the data says what grows on a slope).
-        let hill_t = ((h - self.base - 12.0) / 120.0).clamp(0.0, 1.0) * if s.cover.is_some() { 0.5 } else { 1.0 };
-        let mut flat = [0.0f32; 3];
-        for k in 0..3 {
-            let f = self.ground[k] + self.variation[k] * s.v;
-            flat[k] = f * (1.0 - hill_t) + self.hills[k] * hill_t;
-        }
-        if let Some(c) = s.cover {
-            flat = self.covered(flat, c, s.v);
-        }
+        let mut flat = s.wild.rgb;
         if s.rock > 0.0 || s.talus > 0.0 {
             // The rock face only where the drawn ground is itself steep: a
             // pad or a street graded level across a natural cliff keeps
@@ -480,14 +485,156 @@ impl LandColours {
 
 /// The graded ground's height at every vertex (a hair under it, so road
 /// and lot meshes win), and the same held under the streets.
-fn landscape_heights(world: &World, cell: f32, n: usize) -> (Vec<f32>, Vec<f32>) {
+fn landscape_heights(world: &World, cell: f32, n: usize, depths: &[f32]) -> Heights {
     let raw = by_rows(n, |i, j| {
         let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
         world.ground_height(Vec2::new(x, z)) - 0.08
     });
     let mut kept = raw.clone();
     keep_under_streets(world, cell, n, &mut kept);
-    (raw, kept)
+    let sunk = open_country(world, cell, n).into_iter().zip(depths).map(|(open, d)| open * d).collect();
+    Heights { raw, kept, sunk }
+}
+
+/// The ground mesh's heights at every vertex.
+struct Heights {
+    /// The graded ground's, a hair under it.
+    raw: Vec<f32>,
+    /// The same held under the streets: what the normals and colors are
+    /// read from.
+    kept: Vec<f32>,
+    /// [r43-land] How far the vertex is drawn below `kept`: the gullies cut
+    /// into open country.
+    sunk: Vec<f32>,
+}
+
+impl Heights {
+    fn drawn(&self, k: usize) -> f32 {
+        self.kept[k] - self.sunk[k]
+    }
+
+    /// (raw, kept) as drawn, for `drawn_ground` (which tells a vertex held
+    /// under a street by the two differing).
+    fn for_drawn(&self) -> (Vec<f32>, Vec<f32>) {
+        let less = |v: &[f32]| v.iter().zip(&self.sunk).map(|(h, s)| h - s).collect();
+        (less(&self.raw), less(&self.kept))
+    }
+}
+
+/// [r43-land] How deep the water's relief cuts the ground at every vertex
+/// were nothing built (`relief`): fixed for a map.
+fn relief_depths(world: &World, cell: f32, n: usize) -> Vec<f32> {
+    let land = &world.landscape;
+    if land.is_flat() {
+        return vec![0.0; n * n];
+    }
+    let (half, base) = (land.land_half(), land.base_level());
+    by_rows(n, |i, j| {
+        let (x, z) = grid_xz(half, cell, i, j);
+        let p = Vec2::new(x, z);
+        let d = land.water_distance(p);
+        // None by the water (the shore is its own), nor at the land's edge,
+        // where the far ground takes over.
+        let edge = smoothstep(24.0, 90.0, half - x.abs().max(z.abs()));
+        if d < 30.0 || edge <= 0.0 {
+            return 0.0;
+        }
+        let slope = super::relief::slope_of(&|q| land.height(q), p, super::wild_ground::SLOPE_STEP);
+        super::relief::carve(land.params.seed, p, slope, land.height(p) - base, cell * 2.2).depth * edge * smoothstep(30.0, 80.0, d)
+    })
+}
+
+/// [r43-land] How far from anything built the ground mesh keeps exactly to
+/// the sim's ground, and from where it is cut in full, meters.
+pub const KEEP_CLEAR: f32 = 28.0;
+const FULLY_OPEN: f32 = 84.0;
+
+/// [r43-land] Where the ground mesh may leave the sim's ground: 0 within
+/// [`KEEP_CLEAR`] of every way (rails, paths, tunnels and planned ones
+/// too), lot, zone, cleared ground, graded slope, dam, pylon and hot spot, 1
+/// from [`FULLY_OPEN`] on.
+fn open_country(world: &World, cell: f32, n: usize) -> Vec<f32> {
+    let land = &world.landscape;
+    let half = land.land_half();
+    let mut far = vec![f32::MAX; n * n];
+    let index = |v: f32| (((v + half) / cell).round().max(0.0) as usize).min(n - 1);
+    // Every vertex within half a diagonal of a thing is taken for on it.
+    let slack = cell * std::f32::consts::FRAC_1_SQRT_2;
+    let line = |far: &mut [f32], a: Vec2, b: Vec2, r: f32| {
+        let r = r + slack;
+        let (lo, hi) = (a.min(b) - Vec2::splat(r), a.max(b) + Vec2::splat(r));
+        for j in index(lo.y)..=index(hi.y) {
+            for i in index(lo.x)..=index(hi.x) {
+                let (x, z) = grid_xz(half, cell, i, j);
+                let p = Vec2::new(x, z);
+                if nd_sim::roads::project_on_segment(p, a, b).1.distance(p) <= r {
+                    far[j * n + i] = 0.0;
+                }
+            }
+        }
+    };
+    for (sid, s) in world.roads.alive_segments() {
+        let (a, b) = world.roads.segment_points(sid);
+        line(&mut far, a, b, s.corridor_half_width());
+    }
+    for d in &world.dams.walls {
+        line(&mut far, d.a, d.b, 30.0);
+    }
+    for s in &land.hot_spots {
+        line(&mut far, s.pos, s.pos, s.radius);
+    }
+    for l in world.cable.lines.values() {
+        for s in &l.supports {
+            line(&mut far, s.pos, s.pos, 12.0);
+        }
+    }
+    let cleared = world.cleared_ground();
+    let polys = world.lots.values().map(|l| l.polygon.as_slice()).chain(world.zones.values().map(|z| z.polygon.as_slice())).chain(cleared.iter().map(|p| p.as_slice()));
+    for poly in polys.filter(|p| p.len() >= 2) {
+        for k in 0..poly.len() {
+            line(&mut far, poly[k], poly[(k + 1) % poly.len()], 0.0);
+        }
+        let (lo, hi) = nd_sim::geom::bounds(poly);
+        for j in index(lo.y)..=index(hi.y) {
+            for i in index(lo.x)..=index(hi.x) {
+                let (x, z) = grid_xz(half, cell, i, j);
+                if far[j * n + i] > 0.0 && nd_sim::geom::point_in_polygon(Vec2::new(x, z), poly) {
+                    far[j * n + i] = 0.0;
+                }
+            }
+        }
+    }
+    // Ground the city graded, whatever for.
+    let graded = by_rows(n, |i, j| {
+        let (x, z) = grid_xz(half, cell, i, j);
+        let p = Vec2::new(x, z);
+        (world.ground_height(p) - land.height(p)).abs() > 0.05
+    });
+    for (f, g) in far.iter_mut().zip(graded) {
+        if g {
+            *f = 0.0;
+        }
+    }
+    // Distances grown out from there, row by row and back (a chamfer sweep:
+    // never more than the true distance by over 8 %, so ask a little more).
+    let (one, diag) = (cell, cell * std::f32::consts::SQRT_2);
+    for back in [false, true] {
+        for a in 0..n {
+            for b in 0..n {
+                let (j, i) = if back { (n - 1 - a, n - 1 - b) } else { (a, b) };
+                let s: isize = if back { 1 } else { -1 };
+                let mut d = far[j * n + i];
+                for (di, dj, step) in [(s, 0, one), (0, s, one), (s, s, diag), (-s, s, diag)] {
+                    let (x, y) = (i as isize + di, j as isize + dj);
+                    if x >= 0 && y >= 0 && x < n as isize && y < n as isize {
+                        d = d.min(far[y as usize * n + x as usize] + step);
+                    }
+                }
+                far[j * n + i] = d;
+            }
+        }
+    }
+    far.iter().map(|d| smoothstep(KEEP_CLEAR * 1.1 + slack, FULLY_OPEN, *d)).collect()
 }
 
 /// The normal at grid vertex (i, j) of an `n` by `n` height field, from
@@ -528,8 +675,9 @@ pub struct LandscapeTiles {
     per_side: usize,
     colours: LandColours,
     spots: Vec<GroundSpot>,
-    raw: Vec<f32>,
-    kept: Vec<f32>,
+    at: Heights,
+    /// [r43-land] The relief's depth at every vertex were nothing built.
+    depths: Vec<f32>,
     /// [p2-look] The holes cut through the ground (`holes::ground_holes`).
     holes: crate::holes::HoleSet,
     meshes: Vec<MeshData>,
@@ -543,9 +691,11 @@ impl LandscapeTiles {
         let half = world.landscape.land_half();
         let n = landscape_n(half, cell);
         let per_side = (n - 1).div_ceil(Self::TILE);
-        let (raw, kept) = landscape_heights(world, cell, n);
+        let depths = relief_depths(world, cell, n);
+        let at = landscape_heights(world, cell, n, &depths);
+        let colours = LandColours::new(world, palette);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(world));
-        let mut t = Self { half, cell, n, per_side, colours: LandColours::new(world, palette), spots: ground_spots(world, cell, n), raw, kept, holes, meshes: Vec::new() };
+        let mut t = Self { half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, holes, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
         t.meshes = t.build_tiles(&all);
         t
@@ -569,11 +719,11 @@ impl LandscapeTiles {
     /// Re-read the graded ground and rebuild the tiles it changed; returns
     /// their indices (ascending).
     pub fn update(&mut self, world: &World) -> Vec<usize> {
-        let (raw, kept) = landscape_heights(world, self.cell, self.n);
+        let at = landscape_heights(world, self.cell, self.n, &self.depths);
         let mut dirty = vec![false; self.meshes.len()];
         let n = self.n;
         for k in 0..n * n {
-            if raw[k].to_bits() == self.raw[k].to_bits() && kept[k].to_bits() == self.kept[k].to_bits() {
+            if at.raw[k].to_bits() == self.at.raw[k].to_bits() && at.kept[k].to_bits() == self.at.kept[k].to_bits() && at.sunk[k].to_bits() == self.at.sunk[k].to_bits() {
                 continue;
             }
             // The tiles holding the vertex or one of its four neighbours
@@ -606,8 +756,7 @@ impl LandscapeTiles {
             }
             self.holes = crate::holes::HoleSet::new(holes);
         }
-        self.raw = raw;
-        self.kept = kept;
+        self.at = at;
         let changed: Vec<usize> = (0..dirty.len()).filter(|&t| dirty[t]).collect();
         for (&t, m) in changed.iter().zip(self.build_tiles(&changed)) {
             self.meshes[t] = m;
@@ -617,7 +766,8 @@ impl LandscapeTiles {
 
     /// [r16-ground] The ground as these tiles draw it, to set things on.
     pub fn drawn(&self, world: &World) -> crate::drawn_ground::DrawnGround {
-        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, self.raw.clone(), self.kept.clone(), self.holes.clone())
+        let (raw, kept) = self.at.for_drawn();
+        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, raw, kept, self.holes.clone())
     }
 
     /// How many tiles there are (some may be empty).
@@ -631,6 +781,13 @@ impl LandscapeTiles {
 
     pub fn mesh(&self, tile: usize) -> &MeshData {
         &self.meshes[tile]
+    }
+
+    /// The square of ground a tile covers.
+    pub fn bounds(&self, tile: usize) -> (Vec2, Vec2) {
+        let ((i0, i1), (j0, j1)) = self.range(tile);
+        let at = |i: usize, j: usize| Vec2::from(grid_xz(self.half, self.cell, i, j));
+        (at(i0, j0), at(i1, j1))
     }
 
     /// The vertex range of a tile, inclusive: its cells and the shared edge.
@@ -649,9 +806,9 @@ impl LandscapeTiles {
             for i in i0..=i1 {
                 let k = j * n + i;
                 let (x, z) = grid_xz(self.half, cell, i, j);
-                let rgb = self.colours.rgb_on(self.spots[k], self.raw[k], grid_normal(&self.raw, n, cell, i, j)[1]);
-                mesh.positions.push([x, self.kept[k], z]);
-                mesh.normals.push(grid_normal(&self.kept, n, cell, i, j));
+                let rgb = self.colours.rgb_on(self.spots[k], self.at.raw[k], grid_normal(&self.at.raw, n, cell, i, j)[1]);
+                mesh.positions.push([x, self.at.drawn(k), z]);
+                mesh.normals.push(grid_normal(&self.at.kept, n, cell, i, j));
                 mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
                 mesh.uvs.push([x, -z]);
             }
@@ -750,6 +907,17 @@ pub(crate) fn street_hold_reach(world: &World, sid: nd_sim::roads::SegmentId, s:
     })
 }
 
+/// [r43-land] Whether `p` is farther than [`KEEP_CLEAR`] from every way and
+/// lot: the only ground the relief may cut (tests).
+#[cfg(test)]
+pub(crate) fn ground_is_open(world: &World, p: Vec2) -> bool {
+    let near_way = world.roads.alive_segments().any(|(sid, s)| {
+        let (a, b) = world.roads.segment_points(sid);
+        nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < s.half_width() + KEEP_CLEAR
+    });
+    !near_way && !world.lots.values().any(|l| nd_sim::geom::point_in_polygon(p, &l.polygon) || nd_sim::geom::distance_to_outline(p, &l.polygon) < KEEP_CLEAR)
+}
+
 #[cfg(test)]
 mod tile_tests {
     use super::*;
@@ -799,6 +967,41 @@ mod tile_tests {
             }
         }
         assert!(worst.0 < 0.12, "the ground over a pavement by {:.2} m at {}", worst.0, worst.1);
+    }
+
+    /// [r43-land] The gullies cut into the ground mesh never reach anything
+    /// built: at every vertex near enough to touch a way, a lot or a building the
+    /// ground is drawn exactly as without them, bit for bit, so nothing is
+    /// covered or bared; farther off they are really there, and only downward.
+    #[test]
+    fn the_drawn_relief_keeps_off_everything_built() {
+        let w = world();
+        let cell = 8.0;
+        let n = landscape_n(w.landscape.land_half(), cell);
+        let depths = relief_depths(&w, cell, n);
+        let with = landscape_heights(&w, cell, n, &depths);
+        let without = landscape_heights(&w, cell, n, &vec![0.0; n * n]);
+        let (mut near, mut cut, mut deepest) = (0, 0, 0.0f32);
+        for k in 0..n * n {
+            let (x, z) = grid_xz(w.landscape.land_half(), cell, k % n, k / n);
+            let p = Vec2::new(x, z);
+            let (a, b) = (with.drawn(k), without.drawn(k));
+            assert!(a <= b && b - a <= super::super::relief::MAX_DEPTH, "raised or cut too deep at {p}: {a} {b}");
+            if a == b {
+                continue;
+            }
+            assert!(ground_is_open(&w, p), "the ground is cut by {} m at {p}, by a way or a lot", b - a);
+            cut += 1;
+            deepest = deepest.max(b - a);
+        }
+        for l in w.lots.values().map(|l| l.center).chain(w.roads.alive_segments().map(|(s, _)| w.roads.segment_points(s).0)) {
+            let (i, j) = (((l.x + w.landscape.land_half()) / cell) as usize, ((l.y + w.landscape.land_half()) / cell) as usize);
+            for k in [j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1] {
+                assert_eq!(with.drawn(k).to_bits(), without.drawn(k).to_bits());
+                near += 1;
+            }
+        }
+        assert!(near > 40 && cut > 2000 && deepest > 1.5, "{near} vertices by things built, {cut} cut, {deepest} m at most");
     }
 
     /// The tiles hold the whole mesh's triangles, and after an edit the

@@ -103,11 +103,26 @@ fn key(p: Vec2) -> (i32, i32) {
 
 /// The rings as four meshes, one per quadrant (so the renderer can cull
 /// what is behind the camera), sampling `sample(point, cell)` once per
-/// distinct vertex over a few threads. `keep(cell centre, cell)` can drop
+/// distinct vertex over a few threads. `keep(cell center, cell)` can drop
 /// cells (water meshes keep only the wet ones; ground keeps all).
 pub fn build(rings: &[Ring], sample: &(dyn Fn(Vec2, f32) -> Sample + Sync), keep: &dyn Fn(Vec2, f32) -> bool) -> [MeshData; 4] {
-    // Every cell's polygon, and each distinct vertex with the finest cell
-    // it is reached from (its normal's step).
+    let grid = grid(rings, keep);
+    let samples = par_map(&grid.verts, |&(p, cell)| sample(p, cell));
+    grid.meshes(&samples)
+}
+
+/// The rings' cells and vertices, before anything is known of them.
+pub struct Grid {
+    /// Each cell's quadrant and polygon.
+    polys: Vec<(usize, Vec<Vec2>)>,
+    /// Each distinct vertex with the finest cell it is reached from (its
+    /// normal's step).
+    pub verts: Vec<(Vec2, f32)>,
+    index: HashMap<(i32, i32), u32>,
+}
+
+/// The grid of `rings` (`keep` as [`build`]'s).
+pub fn grid(rings: &[Ring], keep: &dyn Fn(Vec2, f32) -> bool) -> Grid {
     let mut polys: Vec<(usize, Vec<Vec2>)> = Vec::new();
     let mut verts: Vec<(Vec2, f32)> = Vec::new();
     let mut index: HashMap<(i32, i32), u32> = HashMap::new();
@@ -128,41 +143,52 @@ pub fn build(rings: &[Ring], sample: &(dyn Fn(Vec2, f32) -> Sample + Sync), keep
             polys.push((quadrant(centre), poly));
         }
     }
-    let samples = par_map(&verts, |&(p, cell)| sample(p, cell));
-    let mut out: [MeshData; 4] = Default::default();
-    let mut local: [HashMap<u32, u32>; 4] = Default::default();
-    for (q, poly) in &polys {
-        let mesh = &mut out[*q];
-        let ids: Vec<u32> = poly
-            .iter()
-            .map(|p| {
-                let g = index[&key(*p)];
-                *local[*q].entry(g).or_insert_with(|| {
-                    let s = samples[g as usize];
-                    mesh.positions.push([p.x, s.h, p.y]);
-                    mesh.normals.push(s.normal);
-                    mesh.colors.push(s.rgba);
-                    mesh.uvs.push([p.x, -p.y]);
-                    (mesh.positions.len() - 1) as u32
+    Grid { polys, verts, index }
+}
+
+impl Grid {
+    /// The vertex at `p`, if one stands there and its cell is `cell`.
+    pub fn at(&self, p: Vec2, cell: f32) -> Option<usize> {
+        self.index.get(&key(p)).map(|&i| i as usize).filter(|&i| self.verts[i] == (p, cell))
+    }
+
+    /// The four meshes, `samples` in the order of `verts`.
+    pub fn meshes(&self, samples: &[Sample]) -> [MeshData; 4] {
+        let mut out: [MeshData; 4] = Default::default();
+        let mut local: [HashMap<u32, u32>; 4] = Default::default();
+        for (q, poly) in &self.polys {
+            let mesh = &mut out[*q];
+            let ids: Vec<u32> = poly
+                .iter()
+                .map(|p| {
+                    let g = self.index[&key(*p)];
+                    *local[*q].entry(g).or_insert_with(|| {
+                        let s = samples[g as usize];
+                        mesh.positions.push([p.x, s.h, p.y]);
+                        mesh.normals.push(s.normal);
+                        mesh.colors.push(s.rgba);
+                        mesh.uvs.push([p.x, -p.y]);
+                        (mesh.positions.len() - 1) as u32
+                    })
                 })
-            })
-            .collect();
-        if ids.len() == 4 {
-            mesh.indices.extend_from_slice(&[ids[0], ids[1], ids[3], ids[3], ids[1], ids[2]]);
-        } else {
-            // A fan from the corner two past the midpoint (never on its edge).
-            let m = poly.len();
-            let mid = (0..m).find(|&i| {
-                let (a, b) = (poly[(i + m - 1) % m], poly[(i + 1) % m]);
-                ((a + b) * 0.5 - poly[i]).length() < 0.01
-            });
-            let s = mid.map_or(0, |i| (i + 2) % m);
-            for t in 1..m - 1 {
-                mesh.indices.extend_from_slice(&[ids[s], ids[(s + t) % m], ids[(s + t + 1) % m]]);
+                .collect();
+            if ids.len() == 4 {
+                mesh.indices.extend_from_slice(&[ids[0], ids[1], ids[3], ids[3], ids[1], ids[2]]);
+            } else {
+                // A fan from the corner two past the midpoint (never on its edge).
+                let m = poly.len();
+                let mid = (0..m).find(|&i| {
+                    let (a, b) = (poly[(i + m - 1) % m], poly[(i + 1) % m]);
+                    ((a + b) * 0.5 - poly[i]).length() < 0.01
+                });
+                let s = mid.map_or(0, |i| (i + 2) % m);
+                for t in 1..m - 1 {
+                    mesh.indices.extend_from_slice(&[ids[s], ids[(s + t) % m], ids[(s + t + 1) % m]]);
+                }
             }
         }
+        out
     }
-    out
 }
 
 /// `f` over `items` on a few threads, in order.

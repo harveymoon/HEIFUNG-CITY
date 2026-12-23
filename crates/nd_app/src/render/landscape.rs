@@ -28,7 +28,13 @@ pub(super) struct LandscapeRender {
     /// [r38-load] And its far land, for `far::sync_far`.
     pub(super) far_ready: Option<super::far::FarBuilt>,
     /// [refactor/app] The counters `signature` was hashed under.
-    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64, u64)>,
+    pub(super) gate: Gate<((u64, u64, u64, usize, usize, u64, bool, u64, u64, u64), (u64, usize, u64))>,
+    /// [r43-land] The cleared ground's key (`World::cleared_ground_key`,
+    /// which visits every lot) and the stamp it was read at.
+    cleared: (u64, u64),
+    /// [r43-land] The squares of ground drawn again since the forest last
+    /// looked: its trees there are set on the ground anew.
+    pub(super) regraded: Vec<(SVec2, SVec2)>,
     /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
     pub(super) ship_meshes: Option<[Handle<Mesh>; 6]>,
     /// Each drawn ship and the kind its mesh shows.
@@ -37,6 +43,18 @@ pub(super) struct LandscapeRender {
     /// spreader, the box on it), drawn while a freighter is worked.
     pub(super) cranes: HashMap<nd_sim::ports::PortId, [Entity; 4]>,
     pub(super) crane_meshes: Option<[Handle<Mesh>; 4]>,
+}
+
+impl LandscapeRender {
+    /// The cleared ground's key: read again only when what it depends on
+    /// changed (`cleared_ground_stamp`, a few counters).
+    pub(super) fn cleared_key(&mut self, w: &World) -> u64 {
+        let stamp = w.cleared_ground_stamp();
+        if self.cleared.0 != stamp || self.cleared.1 == 0 {
+            self.cleared = (stamp, w.cleared_ground_key() | 1);
+        }
+        self.cleared.1
+    }
 }
 
 /// [berthing] The boom the trolley runs under, the spreader's lowest over
@@ -115,7 +133,8 @@ pub(super) fn map_signature(w: &World) -> u64 {
     h.finish()
 }
 
-pub(super) fn landscape_signature(w: &World) -> u64 {
+/// `cleared`: [`LandscapeRender::cleared_key`].
+pub(super) fn landscape_signature(w: &World, cleared: u64) -> u64 {
     let mut h = DefaultHasher::new();
     w.landscape.params.seed.hash(&mut h);
     format!("{:?}", w.landscape.params.preset).hash(&mut h);
@@ -136,6 +155,9 @@ pub(super) fn landscape_signature(w: &World) -> u64 {
     nd_procgen::holes::holes_key(w).hash(&mut h);
     // [r19-feat1] A dock site's pier grows a stage.
     nd_procgen::terrain::dock_sites_key(w).hash(&mut h);
+    // [r43-land] The gullies keep off whatever is built or planned
+    // (`heightfield::open_country`): zones, cleared ground, pylons.
+    (w.cable.version, w.zones.len(), cleared).hash(&mut h);
     h.finish()
 }
 
@@ -150,6 +172,8 @@ pub(super) struct GroundReady {
     water: Option<Mesh>,
     works: Vec<super::cell_jobs::ReadyMesh>,
     far: Option<super::far::FarBuilt>,
+    /// [r43-land] The country drawn from above.
+    pictures: super::weathering::LandPictures,
     /// The vehicle models the city drives that were not drawn before.
     pub(super) vehicles: Vec<super::vehicles::NewVariant>,
     /// Every building's style.
@@ -157,7 +181,7 @@ pub(super) struct GroundReady {
 }
 
 /// [r38-load] Build all of `w`'s ground (None: told to stop).
-pub(super) fn build_ground(w: &World, rules: &nd_procgen::BuildingRules, palette: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider, halt: &dyn Fn() -> bool) -> Option<GroundReady> {
+pub(super) fn build_ground(w: &World, rules: &nd_procgen::BuildingRules, palette: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider, halt: &(dyn Fn() -> bool + Sync)) -> Option<GroundReady> {
     std::thread::scope(|s| {
         let styles = s.spawn(|| {
             let mut book = StyleBook::default();
@@ -171,7 +195,22 @@ pub(super) fn build_ground(w: &World, rules: &nd_procgen::BuildingRules, palette
     })
 }
 
-fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool) -> Option<GroundReady> {
+/// [r43-land] The open country around `w`'s map, drawn from above: from its
+/// natural ground, so nothing the city builds changes it.
+pub(super) fn wild_map(w: &World, palette: &nd_procgen::Palette) -> nd_procgen::terrain::wild_ground::WildMap {
+    let t0 = std::time::Instant::now();
+    let far = nd_procgen::horizon::FarLand::new(&w.landscape);
+    let cfg = terrain_config(w);
+    let hills = nd_procgen::flat_height(&cfg);
+    let flat = w.landscape.is_flat();
+    let half = if flat { cfg.half_size } else { w.landscape.land_half() };
+    let height = |p: SVec2| nd_procgen::horizon::land_height(&far, if flat { hills(p) } else { w.landscape.height(p) }, p);
+    let m = nd_procgen::terrain::wild_ground::WildMap::build(&far, &height, half, palette);
+    info!("land: the country drawn in {:.0} ms, {} MB", t0.elapsed().as_secs_f32() * 1000.0, m.bytes() >> 20);
+    m
+}
+
+fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &(dyn Fn() -> bool + Sync)) -> Option<GroundReady> {
     let tiles = nd_procgen::terrain::LandscapeTiles::new(w, palette, 8.0);
     if halt() {
         return None;
@@ -192,8 +231,12 @@ fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool)
     if halt() {
         return None;
     }
-    let far = super::far::build_far(w, palette, Some(&tiles), None, false);
-    Some(GroundReady { tiles, tile_meshes, drawn, water, works, far, vehicles: Vec::new(), styles: StyleBook::default() })
+    let far = super::far::build_far(w, palette, super::far::seam_of(w, palette, Some(&tiles))?, halt);
+    if halt() {
+        return None;
+    }
+    let pictures = super::weathering::LandPictures::of(&wild_map(w, palette));
+    Some(GroundReady { pictures, tiles, tile_meshes, drawn, water, works, far, vehicles: Vec::new(), styles: StyleBook::default() })
 }
 
 /// The ground of a landscape (graded to the roads and lots), the water
@@ -214,14 +257,17 @@ pub(super) fn sync_landscape(
     works: Query<Entity, With<WaterworksTag>>,
     mut water_mats: ResMut<Assets<super::water_look::WaterMaterial>>,
     mut water_look: ResMut<super::water_look::WaterLook>,
+    (mut images, mut weather_mats): (ResMut<Assets<Image>>, ResMut<Assets<super::weathering::WeatherMaterial>>),
 ) {
     let _t = crate::frame_stats::span("sync_landscape");
     let w = &sim.world;
     let fresh = !assets.palette_changed && !sim.full_rebuild;
-    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w), w.ground.version())) && state.signature.is_some() && fresh {
+    let cleared = state.cleared_key(w);
+    let counters = (sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w), w.ground.version());
+    if state.gate.same((counters, (w.cable.version, w.zones.len(), cleared))) && state.signature.is_some() && fresh {
         return;
     }
-    let sig = landscape_signature(w);
+    let sig = landscape_signature(w, cleared);
     if state.signature == Some(sig) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -252,15 +298,16 @@ pub(super) fn sync_landscape(
     let spawn_tiles = |commands: &mut Commands, meshes: &mut Assets<Mesh>, tiles: &nd_procgen::terrain::LandscapeTiles, which: &[usize]| -> Vec<Option<Entity>> {
         let data: Vec<&nd_procgen::MeshData> = which.iter().map(|&t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
         let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
-        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect()
+        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect()
     };
     let reuse = !fresh && state.water_signature == Some(map);
     let sim_ground = std::env::var_os("ND_SIM_GROUND").is_some();
     // [r38-load] A new city's, built off the frame.
     if let Some(mut g) = state.ready.take().filter(|_| sim.full_rebuild) {
         despawn_all(&mut commands, &terrain);
-        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect();
+        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect();
         state.tiles = Some(g.tiles);
+        g.pictures.lay(&mats, &mut images, &mut weather_mats);
         if sim_ground {
             nd_procgen::drawn_ground::clear();
         } else {
@@ -278,7 +325,9 @@ pub(super) fn sync_landscape(
     match state.tiles.as_mut().filter(|_| reuse) {
         Some(tiles) => {
             let changed = tiles.update(w);
+            let boxes: Vec<(SVec2, SVec2)> = changed.iter().map(|&t| tiles.bounds(t)).collect();
             let ents = spawn_tiles(&mut commands, &mut meshes, tiles, &changed);
+            state.regraded.extend(boxes);
             for (t, e) in changed.into_iter().zip(ents) {
                 if let Some(old) = std::mem::replace(&mut state.tile_ents[t], e) {
                     commands.entity(old).despawn();
@@ -291,6 +340,7 @@ pub(super) fn sync_landscape(
             let all: Vec<usize> = (0..tiles.len()).collect();
             state.tile_ents = spawn_tiles(&mut commands, &mut meshes, &tiles, &all);
             state.tiles = Some(tiles);
+            super::weathering::LandPictures::of(&wild_map(w, &assets.palette)).lay(&mats, &mut images, &mut weather_mats);
         }
     }
     // [r16-ground] What is drawn is what things are set on
@@ -607,6 +657,23 @@ mod reconcile_tests {
         let (gone, spawn) = reconcile(&mut drawn, [(1, 's')].into_iter(), true);
         assert_eq!(gone, vec![e(12)]);
         assert_eq!(spawn, vec![(1, 's')]);
+    }
+
+    /// [r43-land] The ground is drawn again for all the drawn gullies keep
+    /// off: a zone, a cable line's pylons, ground cleared outside the lots.
+    #[test]
+    fn the_ground_follows_all_its_gullies_keep_off() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        let key = |w: &World| landscape_signature(w, w.cleared_ground_key());
+        let mut seen = vec![key(&w)];
+        w.add_gesture(nd_sim::Gesture::Zone { polygon: vec![SVec2::new(300.0, 300.0), SVec2::new(400.0, 300.0), SVec2::new(400.0, 400.0)], land_use: nd_sim::LandUse::Residential });
+        w.implement();
+        assert!(!w.zones.is_empty());
+        seen.push(key(&w));
+        w.cable.version += 1;
+        seen.push(key(&w));
+        seen.push(landscape_signature(&w, w.cleared_ground_key() ^ 1));
+        assert!(seen.windows(2).all(|s| s[0] != s[1]), "{seen:?}");
     }
 }
 

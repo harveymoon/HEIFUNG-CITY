@@ -3657,8 +3657,8 @@ trait MindProvider {
   trashy (dead grass, weeds, rubbish, tyres, drums, a broken fence, a tagged wall, sometimes a
   drum fire); in the middle dirt and gravel with wild grass, shrubs, rocks and a young tree or
   two; from 0.58 (the high tier) a parklet with mown lawn, a hedge with a gap, a path to a bench, bin, lamp and
-  trees. Open ground far from roads gets rocks, scrub and dry trees scattered by noise
-  (`terrain::scatter_nature`, capped at 3500 pieces, kept 40 m from any way).
+  trees. Open ground gets trees, rocks and brush by slope, water and climate
+  (docs/rendering_detail.md, "Land, mountains and wild plants").
 - Grit: `parts::graffiti` paints tags, bubble letters and throw-ups on stacks, tenements,
   warehouses, junkyard hoardings, scrub-lot walls and any worn face; outdoor stairs, fire
   escapes and ladders rust when wear passes 0.4; streets below land value 0.35 get potholes,

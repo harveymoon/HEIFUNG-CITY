@@ -279,6 +279,11 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         } else if b.demolition.is_none() {
             // [r34-trees] The wild trees its builder kept.
             nd_procgen::terrain::forest::draw_kept(&mut g, kit.palette, &kept, &lot.polygon);
+            // [r43-land] And the garden of a low one: what is left of its
+            // lawn and beds is planted.
+            if b.construction.is_none() && b.floors <= 5 && matches!(b.land_use, nd_sim::LandUse::Residential | nd_sim::LandUse::Commercial | nd_sim::LandUse::Civic) {
+                nd_procgen::terrain::forest::plant_yard(&mut g, kit.palette, &lot.polygon, &nd_sim::zoning::street_edges(&lot.polygon, &world.roads));
+            }
         }
     }
     Some(g)

@@ -572,8 +572,8 @@ the height whatever its width; the forest's broadleaf crowns are 0.24-0.42 x the
 (were 0.13-0.2: "lollipops"). The trunk forks at about half the crown base into limbs and a leader.
 The forest's near tiles fold the Mid and Near layers (limbs, leader, a bush's side lobes) into their
 own mesh and drop Close: their detail layers under a `VisibilityRange` never showed in game (the
-tiles are switched by distance in `forest_lod` anyway). Far crowns are a rounded blob, not a double
-cone. Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
+tiles are switched by distance in `forest_lod` anyway). Far crowns are three leafy heads, a conifer's
+three whorls ([r43-land], below). Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
 (`Extras::kept_trees`): fences stop either side of them (`Ctx::kept_runs`), no shed, pool, bed,
 washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
@@ -907,7 +907,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
   ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
   (fix 4) The blob is now the far crown below, always drawn, at 0.88 of its shade (its six cards
-  always lie over it).
+  always lie over it). [r43-land] Three heads now, without the cards.
 - **Detail bands of chunk trees** (fix 2): a chunk's detail layer is one merged mesh at the world's
   origin, and Bevy's crossfade measures its dither level from the mesh's origin
   (`world_from_local[3]`), not from its box: every chunk tree's Mid and Near cards faded by the
@@ -1998,6 +1998,42 @@ What stands on a bare flat roof (`buildings/rooftop.rs`) is picked by the
 building's seed too: tanks, a plant room, solar rows or a roof garden, and a
 railing, a low or a high parapet around it. The solar panels, the garden beds and
 the parapets are base mesh (they read from the air), the rest Mid.
+
+## Land, mountains and wild plants [r43-land]
+
+- **Relief** (`nd_procgen::terrain::relief`): ridges and gullies that run down the
+  slope, finer ones branching off coarser ones. Drawn only: the simulation's
+  heights (`Landscape::height`) do not change. It cuts at most 5 m into the
+  drawn ground, never raises it, and is nothing within 28 m of a way, a lot or
+  a building, so what stands meets the ground it always met. The ground is
+  drawn again when any of those change (`landscape_signature`: zones, cleared
+  ground and pylons too), and its trees and rocks are set on it anew.
+- **One color rule** (`terrain::wild_ground`, `LandColours::wild`): grass in green
+  and dry patches, bare earth, worn paths, scree, rock by slope and height,
+  scrub on the lower slopes and brush in the gullies' beds, snow in the
+  arctic. Each climate is one row (`climate::WildLook`). A low hill where
+  growth is thick keeps its green on slopes that are bare rock higher up.
+- **How it is drawn**: the rule is painted into two 2048 x 2048 pictures (near
+  and far land, 85 MB, made in the background in 1.5 to 3.2 s) that the land's
+  material reads (`render/weathering.rs`, `LAND_KIND`). Banks by the water keep
+  their own colors; a steep bank reads as stone.
+- **Past the map** (`horizon/mod.rs`): the mountains are the ground itself, lit,
+  colored and faded into the haze from the foot up; the separate layer of
+  haze-colored ridges is gone. A river gorge too narrow for the far cells is
+  filled to its lower rim. Past a real site's data the ground eases down to
+  the site's low ground (`horizon::land_height`). After an edit near the map's
+  edge the far land is built on a worker thread (`far.rs`, 1 to 1.5 s) and the
+  old one stands until it is ready.
+- **Trees**: each kind has its own olive (`trees::leaf_tint`). A far broadleaf
+  crown is three heads (`far_heads`), a far conifer three whorls of boughs
+  (`whorls`), a far palm six fronds. Yards are planted on their own soil
+  (`forest::plant_yard`), streets with higher land value every 8.5 to 11 m
+  (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
+- **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
+  painted rock's tones; `terrain::undergrowth` stands scrub and tussocks where the
+  ground is painted with brush. They hang on their forest tile and are laid
+  after the forest each frame: a tile taken away takes them with it. The flat green disks of `scatter_nature` are
+  now drawn on a map without a landscape only.
 
 ## Dusk and night [r42-look]
 

@@ -613,7 +613,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins(pipeline_hold::PipelineHoldPlugin);
         app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Overlays>().init_resource::<Lighting>().init_resource::<RenderStats>().add_plugins(MaterialPlugin::<lights::WindowMaterial>::default()).add_plugins(MaterialPlugin::<street_look::PoolMaterial>::default()).add_plugins(MaterialPlugin::<cutaway::CutMaterial>::default()).add_plugins(MaterialPlugin::<weathering::WeatherMaterial>::default()).add_plugins(MaterialPlugin::<water_look::WaterMaterial>::default()).init_resource::<water_look::WaterLook>().add_systems(Startup, water_look::add_water_shader).add_systems(Startup, weathering::add_shader).init_resource::<cutaway::CutState>().add_systems(Startup, cutaway::add_shader).init_resource::<sky::SkyLook>().add_systems(Startup, (lights::add_shader, street_look::add_pool_shader, setup)).add_systems(
             Update,
-            (sync_terrain, sync_scatter.run_if(turn(Turn::Scatter)), sync_roads, sync_signals, sync_preview, sync_lots.run_if(turn(Turn::Lots)), sync_parks.run_if(turn(Turn::Parks)), sync_vacant.run_if(turn(Turn::Vacant)), sync_overlay, sync_paths, sync_walk_networks, sync_transit, sync_buildings, sync_citizens, sync_cars.run_if(turn(Turn::Cars)), sync_bots, sync_trains, update_daylight)
+            (sync_terrain, sync_roads, sync_signals, sync_preview, sync_lots.run_if(turn(Turn::Lots)), sync_parks.run_if(turn(Turn::Parks)), sync_vacant.run_if(turn(Turn::Vacant)), sync_overlay, sync_paths, sync_walk_networks, sync_transit, sync_buildings, sync_citizens, sync_cars.run_if(turn(Turn::Cars)), sync_bots, sync_trains, update_daylight)
                 .chain()
                 .in_set(SimSet::Sync),
         );
@@ -633,8 +633,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
         // [r17-fixes] Rain and snow fade near the eye (photo F12).
         app.add_plugins(MaterialPlugin::<climate::PrecipMaterial>::default()).add_systems(Startup, climate::add_precip_shader);
-        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
-        app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_landscape));
+        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.

@@ -5,7 +5,7 @@ use super::towns::{place, skyline};
 use super::ways::{lane_lights, lane_starts, lanes, way_ends, ways};
 use super::*;
 use crate::terrain::{build_water, LandscapeTiles};
-use nd_sim::landscape::{LandscapeParams, LandscapePreset, WAY_REACH};
+use nd_sim::landscape::{Climate, LandscapeParams, LandscapePreset, WAY_REACH};
 use nd_sim::{World, WorldConfig};
 
 fn world(preset: LandscapePreset, seed: u64, climate: Climate) -> World {
@@ -19,7 +19,7 @@ fn seam_of(w: &World, pal: &Palette) -> Seam {
 
 fn build(w: &World, pal: &Palette) -> FarGround {
     let far = FarLand::new(&w.landscape);
-    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal)
+    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal, &|| false).expect("not halted")
 }
 
 fn hash(meshes: &[MeshData]) -> u64 {
@@ -94,7 +94,7 @@ fn the_far_landscape_is_deterministic_per_seed() {
     let c = world(LandscapePreset::Coast, 12, Climate::Arctic);
     let ground = |w: &World| {
         let g = build(w, &pal);
-        hash(&g.ground) ^ hash(&g.ridges).rotate_left(7)
+        hash(&g.ground)
     };
     let water = |w: &World| hash(&far_water(&FarLand::new(&w.landscape), &pal));
     let towns = |w: &World| {
@@ -193,9 +193,10 @@ fn covered(m: &MeshData, p: Vec2) -> bool {
 }
 
 /// The whole horizon keeps to its triangle and draw budget: the far
-/// ground under 150k triangles in four meshes (the old single mesh was
-/// 320k out to 5.3 km; this reaches 12 km, and the ridges 20), the ridges
-/// and water small, each town a few thousand.
+/// ground under 700k triangles in four meshes out to the horizon ([r43-land]
+/// fine enough for mountains with sides: 128 m cells at 20 km, where a
+/// separate layer of silhouettes had 256 m), the water small, each town a few
+/// thousand.
 #[test]
 fn the_horizon_keeps_to_its_budget() {
     let pal = Palette::default();
@@ -205,14 +206,12 @@ fn the_horizon_keeps_to_its_budget() {
         let g = build(&w, &pal);
         let built = t0.elapsed();
         let ground: usize = g.ground.iter().map(|m| m.indices.len() / 3).sum();
-        let ridges: usize = g.ridges.iter().map(|m| m.indices.len() / 3).sum();
-        assert!(ground < 150_000, "{preset:?}: far ground {ground} triangles");
+        assert!(ground < 700_000, "{preset:?}: far ground {ground} triangles");
         // Every climate's colours and shapes are numbers (a desert has no
         // snow line: no NaN from it).
-        for m in g.ground.iter().chain(g.ridges.iter()) {
+        for m in g.ground.iter() {
             assert!(m.positions.iter().chain(m.normals.iter()).flatten().chain(m.colors.iter().flatten()).all(|v| v.is_finite()), "{preset:?} {climate:?}: a NaN");
         }
-        assert!(ridges < 40_000, "{preset:?}: ridges {ridges}");
         let far = FarLand::new(&w.landscape);
         let water: usize = far_water(&far, &pal).iter().map(|m| m.indices.len() / 3).sum();
         assert!(water < 90_000, "{preset:?}: far water {water}");
@@ -232,7 +231,7 @@ fn the_horizon_keeps_to_its_budget() {
         let lane_mesh = lane_lights(&lanes(&far, &lane_starts(&w)));
         let rest = (ribbons.indices.len() + lamps.indices.len() + lane_mesh.indices.len()) / 3;
         assert!(town_tris + rest < 60_000, "{preset:?}: towns {town_tris}, ways and lanes {rest}");
-        eprintln!("{preset:?}: ground {ground}, ridges {ridges}, water {water}, towns {} ({town_tris}), ways+lanes {rest}, built in {built:?}", towns.len());
+        eprintln!("{preset:?}: ground {ground}, water {water}, towns {} ({town_tris}), ways+lanes {rest}, built in {built:?}", towns.len());
     }
 }
 
@@ -392,29 +391,20 @@ fn a_sites_horizon_is_its_own_far_land() {
     let w = World::new_on_site(WorldConfig::default(), land);
     let pal = Palette::default();
     let far = FarLand::new(&w.landscape);
-    let from = 4000.0;
-    let r = ridges(&far, from);
+    // [r43-land] The range is part of the far ground itself, on its feet: tall
+    // to the north (-y), and nothing raised over the sea to the south.
+    let g = build(&w, &pal);
     let mut north = 0;
-    let mut sea = 0;
-    for m in &r {
-        for (p, c) in m.positions.iter().zip(&m.colors) {
-            if c[3] <= 0.05 {
-                continue;
-            }
-            let q = Vec2::new(p[0], p[2]);
-            assert!(!far.is_water(q), "a silhouette over water at {q}");
-            assert!(w.landscape.site_data_edge(q) > 0.0, "a silhouette past the site's data at {q}");
-            // North is -y.
-            if q.y < -3800.0 {
-                north += 1;
-            }
-            if q.y > 3000.0 {
-                sea += 1;
-            }
+    for p in g.ground.iter().flat_map(|m| &m.positions) {
+        let q = Vec2::new(p[0], p[2]);
+        if q.y < -3800.0 && p[1] > 150.0 {
+            north += 1;
+        }
+        if q.y > 3000.0 && far.is_water(q) {
+            assert!(p[1] < 60.0, "land standing {} m over the sea at {q}", p[1]);
         }
     }
     assert!(north > 20, "the real range to the north stands on the horizon: {north}");
-    assert_eq!(sea, 0, "nothing over the sea to the south");
     // Towns: only where ways lead, on dry land with data.
     let exits: Vec<Vec2> = way_ends(&w).iter().map(|e| e.dir).collect();
     let towns = place(&far, &exits, &|p| far.natural(p));
@@ -423,8 +413,104 @@ fn a_sites_horizon_is_its_own_far_land() {
         assert!(t.on_way && !far.is_water(t.pos) && w.landscape.site_data_edge(t.pos) > 600.0, "{t:?}");
     }
     assert!(place(&far, &[], &|p| far.natural(p)).is_empty(), "no way out, no far town");
+    // Past a site's data its heights only repeat: with no far land in the
+    // file, the range at the edge of it is no wall out to the horizon.
+    let bare = site_file::Site { far: None, ..site };
+    let land = Landscape::from_site(&bare.to_bytes().unwrap(), &SiteStart::default()).unwrap();
+    let cut = World::new_on_site(WorldConfig::default(), land);
+    let low = cut.landscape.base_level();
+    let edge = |p: &[f32; 3]| cut.landscape.site_data_edge(Vec2::new(p[0], p[2]));
+    let g_cut = build(&cut, &pal);
+    let past: Vec<f32> = g_cut.ground.iter().flat_map(|m| &m.positions).filter(|p| edge(p) < -PAST_DATA).map(|p| p[1]).collect();
+    let top = past.iter().copied().fold(f32::MIN, f32::max);
+    assert!(past.len() > 1000 && top < low + 3.0, "{} places past the data, the highest {top} m over a low ground of {low} m", past.len());
+    assert!(g_cut.ground.iter().flat_map(|m| &m.positions).any(|p| edge(p) >= 0.0 && p[1] > 150.0), "the range itself stands");
     // The same site, the same horizon.
-    assert_eq!(hash(&r), hash(&ridges(&far, from)));
-    let g = build(&w, &pal);
     assert_eq!(hash(&g.ground), hash(&build(&w, &pal).ground));
+}
+
+/// [r43-land] No floating pieces: the far ground is one unbroken surface from
+/// the map's edge to the horizon, opaque everywhere, so a mountain always
+/// stands on the land below it (the old silhouettes went clear where the land
+/// was low and hung over the haze as crescents).
+#[test]
+fn the_far_land_keeps_its_height() {
+    let pal = Palette::default();
+    for (preset, seed) in [(LandscapePreset::RiverValley, 7), (LandscapePreset::Coast, 5)] {
+        let w = world(preset, seed, Climate::Temperate);
+        let far = FarLand::new(&w.landscape);
+        let g = build(&w, &pal);
+        let (mut n, mut high) = (0, 0.0f32);
+        for p in g.ground.iter().flat_map(|m| &m.positions) {
+            let q = Vec2::new(p[0], p[2]);
+            if q.x.abs().max(q.y.abs()) < 5200.0 || far.water_distance(q) < FAR_D - 1.0 {
+                continue;
+            }
+            let h = far.natural(q);
+            assert!((p[1] - h).abs() < 1.0, "{preset:?} at {q}: drawn at {} m, the land is {h} m high", p[1]);
+            high = high.max(p[1]);
+            n += 1;
+        }
+        assert!(n > 5000 && high > 150.0, "{preset:?}: {n} places, highest {high} m");
+    }
+}
+
+/// [r43-land] A river's gorge through the far mountains is no row of saw
+/// teeth: out where the cells are wider than it, nothing stands far below the
+/// ground on both sides of it.
+#[test]
+fn far_gorges_are_filled() {
+    let pal = Palette::default();
+    let w = world(LandscapePreset::RiverValley, 5, Climate::Arctic);
+    let g = build(&w, &pal);
+    let key = |x: f32, z: f32| (x.round() as i32, z.round() as i32);
+    let at: std::collections::HashMap<(i32, i32), f32> = g.ground.iter().flat_map(|m| &m.positions).map(|p| (key(p[0], p[2]), p[1])).collect();
+    let mut n = 0;
+    for m in &g.ground {
+        for p in &m.positions {
+            let r = p[0].abs().max(p[2].abs());
+            if !(9500.0..11000.0).contains(&r) {
+                continue;
+            }
+            for (dx, dz) in [(128.0, 0.0), (0.0, 128.0), (128.0, 128.0), (128.0, -128.0)] {
+                if let (Some(a), Some(b)) = (at.get(&key(p[0] + dx, p[2] + dz)), at.get(&key(p[0] - dx, p[2] - dz))) {
+                    n += 1;
+                    assert!(a.min(*b) - p[1] < 90.0, "a slot at {:?}: {} m between {a} and {b}", (p[0], p[2]), p[1]);
+                }
+            }
+        }
+    }
+    assert!(n > 10_000, "{n}");
+}
+
+/// [r43-land] The mountains past the map are the ground itself: opaque, and
+/// closed out to the horizon, so none hangs over the haze.
+#[test]
+fn far_mountains_stand_on_the_ground() {
+    let pal = Palette::default();
+    for (preset, climate) in [(LandscapePreset::RiverValley, Climate::Arctic), (LandscapePreset::Coast, Climate::Tropical)] {
+        let w = world(preset, 5, climate);
+        let g = build(&w, &pal);
+        let mut edges: std::collections::HashMap<[(i32, i32); 2], u32> = Default::default();
+        let key = |p: [f32; 3]| ((p[0] * 4.0).round() as i32, (p[2] * 4.0).round() as i32);
+        let mut top = 0.0f32;
+        for m in &g.ground {
+            assert!(m.colors.iter().all(|c| c[3] == 1.0), "clear ground");
+            for t in m.indices.chunks(3) {
+                for k in 0..3 {
+                    let (a, b) = (m.positions[t[k] as usize], m.positions[t[(k + 1) % 3] as usize]);
+                    top = top.max(a[1]);
+                    let (a, b) = (key(a), key(b));
+                    *edges.entry(if a < b { [a, b] } else { [b, a] }).or_default() += 1;
+                }
+            }
+        }
+        assert!(top > 200.0, "{preset:?}: mountains {top} m");
+        let rim = |k: (i32, i32)| {
+            let r = k.0.abs().max(k.1.abs()) as f32 / 4.0;
+            r <= LAND_HALF + 0.1 || r >= HORIZON - 0.1
+        };
+        let open = edges.iter().filter(|(e, n)| **n == 1 && !(rim(e[0]) && rim(e[1]))).count();
+        assert_eq!(open, 0, "{preset:?}: open edges past the map");
+    }
 }

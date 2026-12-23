@@ -35,8 +35,14 @@ const CLOSED: f32 = 3.6;
 const CLOSING_CROWN: f32 = 5.0;
 /// The litter's mesh step, meters.
 const STEP: f32 = 4.0;
-/// How many clump models each flora has.
-pub const MODELS: u8 = 6;
+/// How many clump models each flora has: the woods' first, then the open
+/// country's.
+pub const MODELS: u8 = 9;
+const WOOD_MODELS: u8 = 6;
+/// Low plants on open ground are looked for this far apart, meters.
+const SCRUB_STEP: f32 = 3.6;
+/// How thickly they stand is asked for this far apart, meters.
+const THICK_STEP: f32 = 10.0;
 
 /// The trees of some land, binned to ask how closed the canopy is.
 pub struct Woods {
@@ -162,7 +168,50 @@ pub fn clumps(spots: &[TreeSpot], woods: &Woods, flora: Flora) -> Vec<Clump> {
                 continue;
             }
             let p = s.p + Vec2::from_angle(h(1) * TAU) * (1.2 + 3.4 * h(2));
-            out.push(Clump { model: ((h(3) * MODELS as f32) as u8).min(MODELS - 1), p, turn: h(4) * TAU, scale: 0.75 + 0.55 * h(5), shade: 0.8 + 0.4 * h(6) });
+            out.push(Clump { model: ((h(3) * WOOD_MODELS as f32) as u8).min(WOOD_MODELS - 1), p, turn: h(4) * TAU, scale: 0.75 + 0.55 * h(5), shade: 0.8 + 0.4 * h(6) });
+        }
+    }
+    out
+}
+
+/// [r43-land] The low plants of open country over the square from `lo`: brush
+/// and tussocks as thickly as `thick` says (`LandColours::undergrowth_at`),
+/// thinner in dry and cold country.
+pub fn scrub(flora: Flora, lo: Vec2, size: f32, thick: &dyn Fn(Vec2) -> f32) -> Vec<Clump> {
+    let share = match flora {
+        Flora::Palms => 0.75,
+        Flora::Leafy => 0.7,
+        Flora::Dry => 0.4,
+        Flora::Conifers | Flora::Moss => 0.35,
+    };
+    let (i0, j0) = ((lo.x / SCRUB_STEP).ceil() as i32, (lo.y / SCRUB_STEP).ceil() as i32);
+    let (i1, j1) = (((lo.x + size) / SCRUB_STEP).ceil() as i32, ((lo.y + size) / SCRUB_STEP).ceil() as i32);
+    // How thick, on a coarse lattice of the world's: it is costly to ask.
+    let (a, b) = ((lo / THICK_STEP).floor(), ((lo + Vec2::splat(size)) / THICK_STEP).ceil() + 2.0);
+    let n = (b - a).as_ivec2();
+    let at: Vec<f32> = (0..n.x * n.y).map(|k| thick((a + Vec2::new((k % n.x) as f32, (k / n.x) as f32)) * THICK_STEP)).collect();
+    let thick = |p: Vec2| {
+        let q = (p / THICK_STEP - a).clamp(Vec2::ZERO, (n - 2).as_vec2());
+        let (i, f) = (q.floor().as_ivec2().min(n - 2), q - q.floor());
+        let g = |x: i32, y: i32| at[((i.y + y) * n.x + i.x + x) as usize];
+        (g(0, 0) * (1.0 - f.x) + g(1, 0) * f.x) * (1.0 - f.y) + (g(0, 1) * (1.0 - f.x) + g(1, 1) * f.x) * f.y
+    };
+    let mut out = Vec::new();
+    for j in j0..j1 {
+        for i in i0..i1 {
+            let h = |salt: u64| h01(0x5C2B, i, j, salt);
+            // (The cheap test first: no place is thicker than 0.85.)
+            if h(0) > share * 0.85 {
+                continue;
+            }
+            let p = (Vec2::new(i as f32, j as f32) + Vec2::new(h(1) - 0.5, h(2) - 0.5) * 0.9) * SCRUB_STEP;
+            let t = thick(p);
+            if h(0) > share * t {
+                continue;
+            }
+            // Tussocks where it is thin, brush where it is thick.
+            let brush = h(3) < t * 1.3;
+            out.push(Clump { model: if !brush { WOOD_MODELS + 2 } else { WOOD_MODELS + (h(4) * 2.0) as u8 }, p, turn: h(5) * TAU, scale: 0.7 + 0.7 * h(6), shade: 0.8 + 0.4 * h(7) });
         }
     }
     out
@@ -182,7 +231,15 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
         2 => (3, 0, 1, 13),
         3 => (1, 1, 0, 24),
         4 => (0, 3, 0, 10),
-        _ => (2, 0, 2, 12),
+        5 => (2, 0, 2, 12),
+        // (The open country's: brush, brush with grass, and grass alone.)
+        _ => (0, 0, 0, 0),
+    };
+    let (bushes, tussocks) = match model % MODELS {
+        6 => (4, 0),
+        7 => (2, 3),
+        8 => (0, 5),
+        _ => (0, 0),
     };
     let wet = matches!(flora, Flora::Palms);
     let mut k = 0u64;
@@ -200,6 +257,11 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
         let (at, s) = place(1.5);
         shrub(&mut m, at, 0.45 + 0.35 * h(s), mul(green, 0.8 + 0.3 * h(s + 1)), if wet { LeafCell::Tropical } else { LeafCell::Shrub }, &|k| h(s + 10 + k));
     }
+    for _ in 0..bushes {
+        let (at, s) = place(1.6);
+        let c = mix(mul(pal.foliage, 1.1), mul(pal.foliage_dry, 1.25), 0.3 + 0.4 * h(s + 2));
+        bush(&mut m, at, 0.8 + 0.8 * h(s), mul(c, 0.85 + 0.3 * h(s + 1)), &|k| h(s + 10 + k));
+    }
     for _ in 0..saplings {
         let (at, s) = place(1.2);
         let cell = match flora {
@@ -208,6 +270,10 @@ pub fn clump_model(pal: &Palette, flora: Flora, model: u8) -> MeshData {
             _ => LeafCell::Broadleaf,
         };
         sapling(&mut m, at, 1.5 + 1.3 * h(s), mul(green, 1.1), pal.bark, cell, &|k| h(s + 10 + k));
+    }
+    for _ in 0..tussocks {
+        let (at, s) = place(1.8);
+        tussock(&mut m, at, 0.45 + 0.4 * h(s), mix(mix(pal.foliage, pal.foliage_dry, 0.7), [0.2, 0.17, 0.085], 0.3 + 0.35 * h(s + 1)), &|k| h(s + 10 + k));
     }
     let dead = mix([0.2, 0.115, 0.045], pal.foliage_dry, 0.25);
     for _ in 0..fallen {
@@ -278,6 +344,55 @@ fn shrub(m: &mut MeshData, at: Vec3, r: f32, col: [f32; 3], cell: LeafCell, h: &
     }
 }
 
+/// [r43-land] A bush of open country, `tall` meters: half a dozen shoots
+/// fanning out of one foot, no two as long, each with small sprays up it and
+/// gaps between them. (A dome of a few big leaves read as a head of lettuce.)
+fn bush(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], h: &dyn Fn(u64) -> f32) {
+    const SHOOTS: u64 = 6;
+    let turn = h(0) * TAU;
+    for i in 0..SHOOTS {
+        let a = turn + (i as f32 + 0.7 * h(i + 1)) / SHOOTS as f32 * TAU;
+        let long = tall * (0.62 + 0.55 * h(i + 20));
+        let shoot = Vec3::new(a.cos(), 1.1 + 1.3 * h(i + 30), a.sin()).normalize();
+        for j in 0..4u64 {
+            let t = (j as f32 + 0.75) / 4.0;
+            let q = at + shoot * long * t;
+            let b = a + (h(i * 4 + j + 40) - 0.5) * 3.6;
+            let reach = Vec3::new(b.cos() * 0.8, 0.35 + 0.8 * h(i * 4 + j + 70), b.sin() * 0.8).normalize();
+            let side = Vec3::new(-b.sin(), 0.5 * (h(i * 4 + j + 100) - 0.5), b.cos()).normalize();
+            let size = long * (0.50 - 0.16 * t) * (0.85 + 0.3 * h(i * 4 + j + 130));
+            // Dark at the foot and within, light at the tips.
+            let light = |p: Vec3| 0.45 + 0.6 * ((p.y - at.y) / tall).clamp(0.0, 1.0) + 0.15 * t;
+            card(m, q - reach * size * 0.25 + Vec3::Y * 0.05, reach, side, size, size, LeafCell::Birch, false, col, &light, 0.65, &|p| ((p - at) + Vec3::Y * 0.5 * tall).normalize_or(Vec3::Y));
+        }
+    }
+}
+
+/// [r43-land] A tussock: blades standing up out of one foot and bending over
+/// at the tips, `tall` meters.
+fn tussock(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], h: &dyn Fn(u64) -> f32) {
+    // (Every blade wears the solid patch of a cell that stays green.)
+    let ([u, v], _) = LeafCell::Frond.solid();
+    for i in 0..13u64 {
+        let a = i as f32 * 2.399_963 + 0.8 * h(i);
+        let (out, across) = (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin(), 0.0, a.cos()));
+        let (long, lean) = (tall * (0.6 + 0.5 * h(i + 20)), 0.12 + 0.4 * h(i + 40));
+        let foot = at + out * 0.09 * h(i + 60);
+        let knee = foot + (Vec3::Y + out * lean * 0.6).normalize() * long * 0.6;
+        let tip = knee + (Vec3::Y * 0.8 + out * lean * 2.2).normalize() * long * 0.4;
+        let from = m.positions.len() as u32;
+        let wide = 0.018 + 0.02 * h(i + 80);
+        for (p, k) in [(foot - across * wide, 0.42), (foot + across * wide, 0.42), (knee - across * wide * 0.8, 0.95), (knee + across * wide * 0.8, 0.95), (tip, 1.25)] {
+            m.positions.push(p.to_array());
+            m.normals.push((Vec3::Y + out * 0.6).normalize().to_array());
+            m.colors.push(rgba(mul(col, k * (0.85 + 0.3 * h(i + 100)))));
+            m.uvs.push([u, v]);
+            m.tangents.push([across.x, across.y, across.z, 1.0]);
+        }
+        m.indices.extend([0, 1, 2, 2, 1, 3, 2, 3, 4].map(|k| from + k));
+    }
+}
+
 /// A sapling: a thin stem and a few sprays up it.
 fn sapling(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], bark: [f32; 3], cell: LeafCell, h: &dyn Fn(u64) -> f32) {
     let lean = Vec3::new(h(0) - 0.5, 0.0, h(1) - 0.5) * 0.3 * tall;
@@ -303,6 +418,35 @@ fn sapling(m: &mut MeshData, at: Vec3, tall: f32, col: [f32; 3], bark: [f32; 3],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r43-land] Low plants stand where the ground is brushy, none where it
+    /// is bare; two squares side by side share nothing and miss nothing.
+    #[test]
+    fn scrub_follows_the_brush() {
+        let thick = |p: Vec2| if p.x < 62.0 { 0.8 } else { 0.0 };
+        let all = scrub(Flora::Leafy, Vec2::ZERO, 120.0, &thick);
+        assert!(all.len() > 300 && all.iter().all(|c| c.p.x < 70.0 && (WOOD_MODELS..MODELS).contains(&c.model)), "{}", all.len());
+        let halves: usize = [Vec2::ZERO, Vec2::new(60.0, 0.0), Vec2::new(0.0, 60.0), Vec2::splat(60.0)].iter().map(|lo| scrub(Flora::Leafy, *lo, 60.0, &thick).len()).sum();
+        assert_eq!(halves, all.len());
+    }
+
+    /// [r43-land] The open country's bushes are taller than wide and its
+    /// tussocks stand up (they lay on the grass as flat stars).
+    #[test]
+    fn open_country_plants_stand_up() {
+        let none = |_: u64| 0.5;
+        let size = |m: &MeshData| {
+            let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+            let reach = m.positions.iter().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
+            (top, reach)
+        };
+        let (mut b, mut t) = (MeshData::default(), MeshData::default());
+        bush(&mut b, Vec3::ZERO, 1.2, [0.2; 3], &none);
+        tussock(&mut t, Vec3::ZERO, 0.6, [0.2; 3], &none);
+        let ((bt, br), (tt, tr)) = (size(&b), size(&t));
+        assert!(bt > 0.9 && bt > br, "bush {bt} m tall, {br} m out");
+        assert!(tt > 0.4 && tt > tr * 1.5, "tussock {tt} m tall, {tr} m out");
+    }
 
     fn wood_of(n: i32, step: f32, cover: Cover, species: Species, canopy: f32) -> Vec<TreeSpot> {
         (0..n * n)

@@ -969,7 +969,9 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 g.take_detail_since(&marks, &mut tree_detail);
                 tree_ts.push((s, side));
             }
-            s += 13.0 + rng.random_range(0.0..3.0);
+            // [r43-land] A crown's width and a half apart (it was 13-16 m):
+            // the crowns of a street of trees nearly touch.
+            s += 8.5 + rng.random_range(0.0..2.5);
         }
     }
     if tree_detail.has_detail() {
