@@ -301,14 +301,10 @@ fn node_at(w: &World, at: Vec2) -> usize {
     w.roads.nodes.iter().position(|n| n.pos.distance(at) < 0.5).unwrap()
 }
 
-/// A takeover at (0, 0) with police in town. Returns its record, the
-/// cars in the show, the donut cars and whether the junction was shut.
-fn takeover_night(seed: u64) -> (takeover::Record, usize, usize, bool) {
-    let mut w = town(seed);
-    let folk: Vec<CitizenId> = w.citizens.keys().collect();
-    station(&mut w, ServiceKind::Police, -450.0, &folk[0..4]);
+/// `who` made a takeover crew: rebellious, at home, a tuned coupe each.
+fn crew(w: &mut World, who: &[CitizenId]) {
     let mut s = 1;
-    for &c in &folk[8..12] {
+    for &c in who {
         s = rebel_seed(s + 1);
         let p = &mut w.citizens[c];
         p.seed = s;
@@ -322,6 +318,15 @@ fn takeover_night(seed: u64) -> (takeover::Record, usize, usize, bool) {
         let vid = w.give_car_parked(c, near);
         w.vehicles.cars[vid].model = VehicleModel { tuned: true, ..VehicleModel::new(VehicleClass::Expensive, BodyType::Coupe) };
     }
+}
+
+/// A takeover at (0, 0) with police in town. Returns its record, the
+/// cars in the show, the donut cars and whether the junction was shut.
+fn takeover_night(seed: u64) -> (takeover::Record, usize, usize, bool) {
+    let mut w = town(seed);
+    let folk: Vec<CitizenId> = w.citizens.keys().collect();
+    station(&mut w, ServiceKind::Police, -450.0, &folk[0..4]);
+    crew(&mut w, &folk[8..12]);
     let id = w.start_takeover(Some(Vec2::ZERO)).expect("starts");
     assert!(w.takeover().is_some_and(|t| t.id == id && t.residents.len() == 4));
     let show = tick(&mut w, 300, |w| w.takeover().is_some_and(|t| t.stage == Stage::Show));
@@ -354,27 +359,53 @@ fn a_takeover_holds_a_junction_and_breaks_up_when_the_police_arrive() {
     assert_eq!(stunts, s2);
 }
 
+/// [r44-gangs] Works during a takeover number every node afresh. It keeps the
+/// junction it holds (shut, and no other), and ends as any other does; when
+/// the works take the junction itself, it breaks up there and then.
+#[test]
+fn a_takeover_keeps_its_junction_when_the_roads_are_laid_anew() {
+    for junction_goes in [false, true] {
+        let mut w = town(11);
+        let folk: Vec<CitizenId> = w.citizens.keys().collect();
+        crew(&mut w, &folk[8..12]);
+        w.start_takeover(Some(Vec2::ZERO)).expect("starts");
+        assert!(tick(&mut w, 300, |w| w.takeover().is_some_and(|t| t.stage == Stage::Show)), "the show began");
+        let before = w.takeover().unwrap().node;
+        // Every street but the avenue (y 0) and those crossing it there.
+        for (id, line) in w.streets_within(800.0) {
+            let stays = line.iter().all(|p| p.y == 0.0) || !junction_goes && line.iter().all(|p| p.x == 0.0);
+            if !stays {
+                w.remove_gesture(id);
+            }
+        }
+        w.implement();
+        assert!(w.implement_refused.is_none(), "{:?}", w.implement_refused);
+        let shut = |w: &World| -> Vec<Vec2> {
+            let net = &w.traffic.net;
+            net.intersections.iter().filter(|i| i.connectors.iter().any(|&(l, _)| net.lanes[l as usize].blocked)).map(|i| w.roads.node(i.node).pos).collect()
+        };
+        if junction_goes {
+            assert!(w.takeover().is_none(), "its junction is gone");
+        } else {
+            assert_ne!(w.takeover().expect("under way").node, before, "the works numbered the junction afresh");
+            tick(&mut w, 1, |_| false);
+            assert_eq!(shut(&w), [Vec2::ZERO], "its own junction is shut, and no other");
+            assert!(tick(&mut w, 600, |w| w.takeover().is_none()), "it ended");
+        }
+        assert_eq!(shut(&w), [], "every junction is open");
+        assert!(w.traffic.cars.values().all(|c| !c.in_stunt()), "everyone back on the lanes");
+        assert_eq!(w.driving.takeovers.history.len(), 1);
+        tick(&mut w, 60, |_| false);
+    }
+}
+
 /// REVIEW2 L9: when a takeover ends, a stunt car whose driver has no
 /// home and no exit to drive to is towed off, not left spinning.
 #[test]
 fn a_stunt_car_with_nowhere_to_go_is_towed_not_left_spinning() {
     let mut w = town(11);
     let folk: Vec<CitizenId> = w.citizens.keys().collect();
-    let mut s = 1;
-    for &c in &folk[8..12] {
-        s = rebel_seed(s + 1);
-        let p = &mut w.citizens[c];
-        p.seed = s;
-        p.age = 23;
-        p.next_decision_tick = u64::MAX / 2;
-        if let Some(h) = p.home {
-            p.inside = Some(h);
-            p.activity = Activity::AtHome;
-        }
-        let near = w.citizens[c].home.and_then(|h| w.building_entrance(h)).unwrap();
-        let vid = w.give_car_parked(c, near);
-        w.vehicles.cars[vid].model = VehicleModel { tuned: true, ..VehicleModel::new(VehicleClass::Expensive, BodyType::Coupe) };
-    }
+    crew(&mut w, &folk[8..12]);
     w.start_takeover(Some(Vec2::ZERO)).expect("starts");
     assert!(tick(&mut w, 300, |w| w.takeover().is_some_and(|t| t.stage == Stage::Show)), "the show began");
     let mut t = w.driving.takeovers.active.take().unwrap();

@@ -19,6 +19,17 @@ pub fn fit_business(b: &mut Building, z: Option<crate::market::Business>) {
     b.put_business(z);
 }
 
+#[cfg(test)]
+impl World {
+    /// The roads a test laid within `r` of the middle, each with its line:
+    /// not the highway and the railway the map came with, which are the
+    /// plan's first gestures.
+    pub(in crate::world) fn streets_within(&self, r: f32) -> Vec<(crate::plan::GestureId, Vec<Vec2>)> {
+        let roads = self.master.gestures.iter().filter(|(_, g)| matches!(g, crate::plan::Gesture::Road { .. }));
+        roads.map(|(id, g)| (*id, g.road_polyline())).filter(|(_, l)| l.iter().all(|p| p.length() < r)).collect()
+    }
+}
+
 #[derive(Clone)]
 pub struct TestCity {
     config: WorldConfig,

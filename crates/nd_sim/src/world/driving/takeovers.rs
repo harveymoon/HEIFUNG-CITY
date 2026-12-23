@@ -82,18 +82,7 @@ impl World {
         let id = self.driving.takeovers.next_id;
         self.driving.takeovers.next_id += 1;
         let place = self.building_near(centre).and_then(|b| self.buildings.get(b)).map(|b| b.name.clone()).unwrap_or_else(|| "a junction".to_string());
-        // Outsiders come in off the highway (or the farthest road end) and
-        // leave the same way.
-        let (entries, exits) = self.highway_ends();
-        let leaves = self.city_leaves();
-        // The farthest road end with a way in to (or out from) the junction.
-        let far = |w: &World, ns: Vec<NodeId>, inbound: bool| {
-            let mut ns: Vec<NodeId> = ns.into_iter().filter(|&n| w.reaches(n, node, inbound)).collect();
-            ns.sort_by(|a, b| w.roads.node(*b).pos.distance(centre).total_cmp(&w.roads.node(*a).pos.distance(centre)).then(a.0.cmp(&b.0)));
-            ns.first().copied()
-        };
-        let entry = far(self, entries.iter().map(|e| e.0).collect(), true).or_else(|| far(self, leaves.clone(), true));
-        let exit = far(self, exits.iter().map(|e| e.0).collect(), false).or_else(|| far(self, leaves.clone(), false)).or(entry);
+        let (entry, exit) = self.takeover_ends(node, centre);
         let outsiders = if entry.is_some() { rng.random_range(takeover::OUTSIDERS.0..=takeover::OUTSIDERS.1) } else { 0 };
         let mut t = Takeover {
             id,
@@ -136,6 +125,41 @@ impl World {
         self.driving.takeovers.total += 1;
         self.events.push(SimEvent::Takeover(id));
         Ok(id)
+    }
+
+    /// Where a takeover's outsiders come in and leave: off the highway, else
+    /// by the road end farthest from `centre` with a way to the junction at
+    /// `node` (or out from it).
+    fn takeover_ends(&self, node: NodeId, centre: Vec2) -> (Option<NodeId>, Option<NodeId>) {
+        let far = |mut ends: Vec<NodeId>, inbound: bool| {
+            ends.retain(|&n| self.reaches(n, node, inbound));
+            ends.sort_by(|a, b| self.roads.node(*b).pos.distance(centre).total_cmp(&self.roads.node(*a).pos.distance(centre)).then(a.0.cmp(&b.0)));
+            ends.first().copied()
+        };
+        let (entries, exits) = self.highway_ends();
+        let leaves = self.city_leaves();
+        let entry = far(entries.iter().map(|e| e.0).collect(), true).or_else(|| far(leaves.clone(), true));
+        let exit = far(exits.iter().map(|e| e.0).collect(), false).or_else(|| far(leaves, false)).or(entry);
+        (entry, exit)
+    }
+
+    /// [r44-gangs] The takeover under way once the roads are laid anew.
+    /// Every rebuild numbers the nodes afresh, so it finds its junction by
+    /// where it is, and the road ends again; when the works took the
+    /// junction it breaks up. (By the old number some other junction stood
+    /// closed, and the tick that ended the takeover crashed when the network
+    /// had grown smaller: Hong Kong's main railway taken out at night.)
+    pub(in crate::world) fn resettle_takeover(&mut self) {
+        let Some(mut t) = self.driving.takeovers.active.take() else { return };
+        let near = self.takeover_junctions(Some(t.centre)).first().copied();
+        (t.entry, t.exit) = near.map_or((None, None), |(node, at, _)| self.takeover_ends(node, at));
+        if let Some((node, ..)) = near.filter(|j| j.1.distance(t.centre) < 1.0) {
+            t.node = node;
+            self.driving.takeovers.active = Some(t);
+        } else {
+            t.node = NodeId(u32::MAX);
+            self.end_takeover(t, false);
+        }
     }
 
     /// Can a car drive from road end `end` to the junction at `node` (or
@@ -407,11 +431,10 @@ impl World {
             let seg = *self.roads.node(n).segments.iter().find(|&&s| self.roads.segment(s).alive && self.roads.segment(s).is_street())?;
             Some((seg, self.roads.node(n).pos))
         });
-        // Lanes leaving the junction, to pull out onto.
-        let outgoing: Vec<crate::traffic::LaneId> = self
-            .roads
-            .node(t.node)
-            .segments
+        // Lanes leaving the junction, to pull out onto (the streets about
+        // it, when the works took it).
+        let arms = self.roads.nodes.get(t.node.0 as usize).map_or_else(|| self.roads.segments_near(t.centre, 60.0), |n| n.segments.to_vec());
+        let outgoing: Vec<crate::traffic::LaneId> = arms
             .iter()
             .filter_map(|s| self.traffic.net.lanes_on(s))
             .flatten()

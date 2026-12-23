@@ -512,10 +512,17 @@ impl RoadNetwork {
         self.asphalt_at(p, 0.0, |_| false).is_some()
     }
 
+    /// A node by id. An id kept from another network (ids are renumbered by
+    /// every rebuild) panics, naming the line that asked for it: a crash log
+    /// of a player's build has no other way to tell.
+    #[track_caller]
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.0 as usize]
     }
 
+    /// A segment by id, as [`node`](Self::node); `try_segment` for one that
+    /// may be gone.
+    #[track_caller]
     pub fn segment(&self, id: SegmentId) -> &Segment {
         &self.segments[id.0 as usize]
     }
@@ -526,6 +533,7 @@ impl RoadNetwork {
         self.segments.get(id.0 as usize).filter(|s| s.alive)
     }
 
+    #[track_caller]
     pub fn segment_points(&self, id: SegmentId) -> (Vec2, Vec2) {
         let s = self.segment(id);
         (self.node(s.a).pos, self.node(s.b).pos)

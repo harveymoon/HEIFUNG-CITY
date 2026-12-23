@@ -44,6 +44,10 @@ nd_sim = { path = ".", features = ["testkit", "work-counts"] }
 # probes are deleted when the round merges (git keeps them).
 
 [[example]]
+name = "cut_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "bike_parking_probe"
 required-features = ["probes"]
 
