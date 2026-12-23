@@ -1,0 +1,1080 @@
+//! [r45-cars] The near car: hatchback, sedan, coupe, SUV and pickup, drawn
+//! as coachwork ([`super::skin`]) on their shape ([`super::form`]).
+//!
+//! Every panel is its own outline on the solid: bumpers, fenders, doors,
+//! hood, trunk lid, roof, pillars, with the lamps, grilles, windows and
+//! wheel arches cut out of them. Close up ([`NearDetail::CLOSE`]) the cuts
+//! are real gaps with rolled edges, the lamps are bowls with their lenses
+//! under a clear cover and the windows are clear over a cabin; in the middle
+//! distance the same outlines are drawn on a coarser grid, the gaps as
+//! lines, the lamps and windows as plain faces.
+//!
+//! The fronts and backs are in [`super::face`], the wheels in
+//! [`super::rims`], what is behind the glass in [`super::cabin`].
+
+use super::face::{cover, rail, Front, Tail};
+use super::form::{Form, Guide};
+use super::near::*;
+use super::skin::*;
+use super::*;
+
+/// What every part of the car is drawn with.
+pub(super) struct Kit<'a> {
+    pub f: &'a Form,
+    pub close: bool,
+    /// The cut edges of panels.
+    pub hem: Option<Hem>,
+    /// Longest edge of an outline.
+    pub seg: f32,
+    pub g: Guide,
+    /// The variant's number, for choices among designs.
+    pub look: u64,
+    /// The unrolled view of the lower body, its top, the greenhouse from the
+    /// side and from above, the windshield and the back glass.
+    pub wrap: Sheet<'a>,
+    top: Sheet<'a>,
+    side: Sheet<'a>,
+    roof: Sheet<'a>,
+    screen: Sheet<'a>,
+    back: Sheet<'a>,
+    /// Where the lower body's side turns into its top, by `a`.
+    brow: Vec<(f32, Vec3)>,
+    /// The right half: body, lamps' glow, clear parts (mirrored at the end).
+    pub body: MeshData,
+    pub lights: MeshData,
+    pub glass: MeshData,
+    /// What there is only one of.
+    pub whole: MeshData,
+}
+
+/// A smooth interpolation in a table of `(a, point)`.
+fn along(t: &[(f32, Vec3)], a: f32) -> Vec3 {
+    let i = t.partition_point(|v| v.0 < a).clamp(1, t.len() - 1);
+    let (p, q) = (t[i - 1], t[i]);
+    p.1.lerp(q.1, ((a - p.0) / (q.0 - p.0)).clamp(0.0, 1.0))
+}
+
+/// Rows of the unrolled view.
+const ROWS: usize = 13;
+
+impl Kit<'_> {
+    /// The brow at `a`: the side's panels end here.
+    pub fn brow(&self, a: f32) -> Vec3 {
+        along(&self.brow, a)
+    }
+
+    /// The brow over the place `a`, moved `inward` over the top, as a point
+    /// of the top view. The top's panels start here: a hair in from the
+    /// side's, under whose edge a ray from above could slip past and down
+    /// the car's side.
+    fn brow_in(&self, a: f32, inward: f32) -> Vec2 {
+        let p = self.brow(a);
+        let (_, d) = self.g.ray(Vec2::new(a, 0.5));
+        let inward = inward.max(0.0025);
+        Vec2::new(p.x + d.x * inward, p.z + d.z * inward)
+    }
+
+    /// A sheet-metal panel of the lower body in the unrolled view.
+    #[track_caller]
+    fn wrap_panel(&mut self, out: &[Pt], c: [f32; 4]) {
+        self.wrap.panel(&mut self.body, out, c, 0.0, self.hem, false);
+    }
+}
+
+/// The unrolled view's grid: columns closer together round the corners, and
+/// rows that follow the sill, the creases and the brow.
+fn wrap_sheet<'a>(f: &'a Form, skin: &'a Skin<'a>, step: f32) -> (Sheet<'a>, Vec<(f32, Vec3)>) {
+    let g = f.guide();
+    let end = g.end();
+    let fine = Sheet::new(skin, move |q| g.ray(q), vec![], vec![]);
+    // The brow: up each column until the body faces as much up as out.
+    let na = if step < 0.15 { 84 } else { 44 };
+    let brow: Vec<(f32, Vec3)> = (0..=na)
+        .map(|i| {
+            let a = end * i as f32 / na as f32;
+            let x = g.ray(Vec2::new(a, 0.0)).0.x.clamp(f.d.rx, f.d.fx);
+            let top = f.top.at(x.min(f.d.fx - 0.05));
+            let (mut lo, mut hi) = (top - 0.22, top + 0.04);
+            for _ in 0..11 {
+                let y = (lo + hi) * 0.5;
+                if fine.at(Vec2::new(a, y)).1.y < 0.70 { lo = y } else { hi = y }
+            }
+            // The side's panels reach over it by as much as the top's stay
+            // in from it.
+            (a, fine.at(Vec2::new(a, lo + 0.003)).0)
+        })
+        .collect();
+    let table: Vec<[f32; ROWS]> = brow
+        .iter()
+        .map(|&(a, b)| {
+            let x = g.ray(Vec2::new(a, 0.0)).0.x.clamp(f.d.rx, f.d.fx);
+            let lo = f.sill.at(x);
+            let (ll, cr) = (f.low_line.at(x), f.crease.at(x));
+            let hi = b.y;
+            let mut r = [lo + 0.012, lo + 0.055, ll - 0.002, ll + 0.045, lerp(ll, cr, 0.42), lerp(ll, cr, 0.70), cr - 0.035, cr, cr + 0.03, lerp(cr, hi, 0.45), hi - 0.045, hi - 0.020, hi - 0.004];
+            for k in (0..ROWS).rev() {
+                let cap = if k + 1 < ROWS { r[k + 1] - 0.004 } else { hi };
+                r[k] = r[k].min(cap);
+            }
+            r
+        })
+        .collect();
+    let table = std::rc::Rc::new((brow.iter().map(|b| b.0).collect::<Vec<f32>>(), table));
+    let keep: Vec<usize> = if step < 0.15 { (0..ROWS).collect() } else { vec![2, 4, 7, 10] };
+    let rows: Vec<Box<dyn Fn(f32) -> f32 + 'a>> = keep
+        .into_iter()
+        .map(|k| {
+            let t = table.clone();
+            Box::new(move |a: f32| {
+                let i = t.0.partition_point(|v| *v < a).clamp(1, t.0.len() - 1);
+                let u = ((a - t.0[i - 1]) / (t.0[i] - t.0[i - 1])).clamp(0.0, 1.0);
+                lerp(t.1[i - 1][k], t.1[i][k], u)
+            }) as Box<dyn Fn(f32) -> f32 + 'a>
+        })
+        .collect();
+    let (c0, c1) = (g.w - g.r, g.along(f.d.fx - g.r));
+    let (c2, c3) = (g.along(f.d.rx + g.r), g.end() - (g.w - g.r));
+    let mut cols = lines(0.0, c0, step);
+    cols.extend(lines(c0, c1, step * 0.55));
+    cols.extend(lines(c1, c2, step));
+    cols.extend(lines(c2, c3, step * 0.55));
+    cols.extend(lines(c3, end, step));
+    (Sheet::new(skin, move |q| g.ray(q), cols, rows), brow)
+}
+
+/// The near car, on the same dimensions as the far one ([`CarDims`]).
+pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
+    let m = *b.m;
+    let f = Form::of(&m);
+    let CarDims { fx, rx, hw, tall, cab_f, roof_f, cab_r, roof_r, r, ww, ax_f, ax_r, .. } = f.d;
+    let close = d.close();
+    let step = d.cell();
+    let (low, green) = (|p: Vec3| f.low(p), |p: Vec3| f.green(p));
+    let (lower, upper) = (Skin { d: &low }, Skin { d: &green });
+    let (wrap, brow) = wrap_sheet(&f, &lower, step);
+    let zs = |w: f32| if close { vec![w * 0.18, w * 0.36, w * 0.54, w * 0.70, w * 0.82, w * 0.90] } else { vec![w * 0.33, w * 0.72] };
+    let mut tx = lines(rx, cab_r, step);
+    tx.extend(lines(cab_f - 0.1, fx - 0.4, step));
+    tx.extend(lines(fx - 0.4, fx, step * 0.6));
+    let top = Sheet::top(&lower, 1.7, tx, flat_rows(zs(hw)));
+    let gy = |t: f32| move |f: &Form, x: f32| lerp(f.belt.at(x), f.gutter(x).y, t);
+    let fr = &f;
+    let side_rows: Vec<Box<dyn Fn(f32) -> f32 + '_>> = (if close { vec![0.2f32, 0.4, 0.6, 0.78, 0.9, 0.97] } else { vec![0.5, 0.9] }).into_iter().map(|t| Box::new(move |x: f32| gy(t)(fr, x.clamp(roof_r, roof_f))) as Box<dyn Fn(f32) -> f32 + '_>).collect();
+    let side = Sheet::side(&upper, 1.3, lines(cab_r - 0.1, cab_f + 0.1, step), side_rows);
+    let roof = Sheet::top(&upper, 2.6, lines(roof_r - 0.3, roof_f + 0.3, step), flat_rows(zs(hw * 0.78)));
+    let slope = |at: Vec3, ang: f32, dir: f32| {
+        let (u, n) = (Vec3::new(-dir * ang.cos(), ang.sin(), 0.0), Vec3::new(dir * ang.sin(), ang.cos(), 0.0));
+        move |q: Vec2| (at + u * q.y + Vec3::Z * q.x + n * 0.4, -n)
+    };
+    let (fo, ro) = (Vec3::new(cab_f, f.cowl, 0.0), Vec3::new(cab_r, f.back_y(), 0.0));
+    let across = lines(0.0, hw, if close { 0.11 } else { 0.4 });
+    let screen = Sheet::new(&upper, slope(fo, f.rake_f, 1.0), across.clone(), flat_rows(lines(-0.1, 1.4, if close { 0.14 } else { 0.5 })));
+    let back = Sheet::new(&upper, slope(ro, f.rake_r, -1.0), across, flat_rows(lines(-0.1, 1.4, if close { 0.14 } else { 0.5 })));
+    let mut k = Kit { f: &f, close, hem: Some(if close { Hem::CUT } else { Hem::Line(0.012) }), seg: if close { 0.075 } else { 0.3 }, g: f.guide(), look: look_hash(&m), wrap, top, side, roof, screen, back, brow, body: MeshData::default(), lights: MeshData::default(), glass: MeshData::default(), whole: MeshData::default() };
+
+    let paint = part(col, kind::PAINT, 1.0);
+    let black = part(TRIM, kind::TRIM, 1.0);
+    let cheap = m.class == VehicleClass::Cheap;
+    // ── the lines the sides are cut along ──
+    let ra = f.arch;
+    let cy = r + 0.012;
+    let g = k.g;
+    let sill = |x: f32| f.sill.at(x);
+    let rocker = |x: f32| f.sill.at(x) + if tall { 0.13 } else { 0.095 };
+    let doors = Doors::of(&f, &m);
+    let Doors { fd, bp, rd, two } = doors;
+    // The arch over an axle from its front foot to its rear one, between
+    // the heights it is cut at.
+    let arch = |ax: f32, y0: f32, y1: f32| -> Vec<Vec2> {
+        let a0 = ((y0 - cy) / ra).clamp(-0.99, 0.99).asin();
+        let a1 = std::f32::consts::PI - ((y1 - cy) / ra).clamp(-0.99, 0.99).asin();
+        let n = if close { 18 } else { 7 };
+        (0..=n).map(|i| lerp(a0, a1, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect()
+    };
+    let side_pt = |p: Vec2| pt(g.along(p.x), p.y);
+    let door_front = |y: f32| fd + 0.03 * step_down(y, rocker(fd), f.belt.at(fd));
+    let brow_y = |k: &Kit, x: f32| k.brow(g.along(x)).y;
+    let on_arch = |ax: f32, y: f32, s: f32| Vec2::new(ax + s * (ra * ra - (y - cy).powi(2)).max(0.0).sqrt(), y);
+
+    // ── front bumper ──
+    let front = Front::of(&k, &m);
+    let foot = sill(fx - 0.4);
+    let cut = front.cut;
+    let ahead: Vec<Vec2> = {
+        let a = arch(ax_f, foot, foot);
+        let mut v: Vec<Vec2> = a.into_iter().filter(|v| v.x > ax_f && v.y < cut - 0.01).collect();
+        v.push(on_arch(ax_f, cut, 1.0));
+        v
+    };
+    front.draw(&mut k, paint, foot, &ahead);
+    // ── fender ──
+    {
+        let y0 = rocker(fd);
+        let mut p = vec![pt(g.along(door_front(y0)), y0)];
+        p.extend(arch(ax_f, foot, y0).iter().rev().filter(|v| v.x < ax_f || v.y > cut + 0.01).map(|&v| side_pt(v)));
+        p.push(side_pt(on_arch(ax_f, cut, 1.0)));
+        // Along the bumper's cut to the lamp, up its outer end, and back
+        // along the brow to the door.
+        let l = &front.lamp;
+        p.push(pt(l.low[0].x, l.low[0].y));
+        p.extend(l.outer.iter().rev().map(|q| pt(q.x, q.y)));
+        let e = l.top[l.top.len() - 1];
+        p.push(open(e.x, e.y));
+        let a1 = g.along(door_front(f.belt.at(fd)));
+        for i in 1..12 {
+            let a = lerp(e.x, a1, i as f32 / 12.0);
+            p.push(open(a, k.brow(a).y));
+        }
+        p.push(pt(a1, k.brow(a1).y));
+        for i in 1..5 {
+            let y = lerp(k.brow(a1).y, y0, i as f32 / 5.0);
+            p.push(pt(g.along(door_front(y)), y));
+        }
+        let out = dense(&p, k.seg);
+        k.wrap_panel(&out, paint);
+    }
+    // ── doors ──
+    let odd = b.detail && cheap && m.wear >= 1;
+    let odd_col = if odd {
+        let c = if b.rng.random_bool(0.5) { PRIMER } else { let n = b.pal.vehicle_paint.len().max(1); mul(at(&b.pal.vehicle_paint, b.rng.random_range(0..n)), 0.85) };
+        Some(part(c, if c == PRIMER { kind::ROUGH } else { kind::PAINT }, 1.0))
+    } else {
+        None
+    };
+    let mut odd_side = MeshData::default();
+    let bl = |y: f32| bp + 0.012 * step_down(y, rocker(bp), f.belt.at(bp));
+    {
+        let mut p = vec![pt(g.along(bl(rocker(bp))), rocker(bp)), pt(g.along(door_front(rocker(fd))), rocker(fd))];
+        for i in 1..5 {
+            let y = lerp(rocker(fd), brow_y(&k, fd), i as f32 / 5.0);
+            p.push(pt(g.along(door_front(y)), y));
+        }
+        for i in 0..=8 {
+            let x = lerp(fd, bp, i as f32 / 8.0);
+            p.push(Pt { q: Vec2::new(g.along(x), brow_y(&k, x)), hem: i == 8 });
+        }
+        let out = dense(&p, k.seg);
+        if let Some(c) = odd_col {
+            let mut one = MeshData::default();
+            k.wrap.panel(&mut one, &out, c, 0.0, k.hem, false);
+            let mut own = MeshData::default();
+            k.wrap.panel(&mut own, &out, paint, 0.0, k.hem, false);
+            // The odd door on one side, its own on the other.
+            if b.rng.random_bool(0.5) {
+                odd_side.append(&one);
+                mirrored(&mut odd_side, &own);
+            } else {
+                odd_side.append(&own);
+                mirrored(&mut odd_side, &one);
+            }
+        } else {
+            k.wrap_panel(&out, paint);
+        }
+    }
+    // The rear door's back edge: down from the rear pillar and round the
+    // arch.
+    let ar = ra + 0.075;
+    let rear_edge = |y: f32| -> f32 {
+        let dy = y - cy;
+        let round = if dy.abs() < ar { ax_r + (ar * ar - dy * dy).sqrt() } else { f32::MIN };
+        round.max(rd)
+    };
+    if !two {
+        let y0 = rocker(rd + 0.3);
+        let mut p = vec![pt(g.along(rear_edge(y0)), y0), pt(g.along(bl(rocker(bp))), rocker(bp))];
+        for i in 1..3 {
+            let y = lerp(rocker(bp), brow_y(&k, bp), i as f32 / 3.0);
+            p.push(pt(g.along(bl(y)), y));
+        }
+        for i in 0..=8 {
+            let x = lerp(bp, rd, i as f32 / 8.0);
+            p.push(Pt { q: Vec2::new(g.along(x), brow_y(&k, x)), hem: i == 8 });
+        }
+        let n = if close { 14 } else { 6 };
+        for i in 1..n {
+            let y = lerp(brow_y(&k, rd), y0, i as f32 / n as f32);
+            p.push(pt(g.along(rear_edge(y)), y));
+        }
+        let out = dense(&p, k.seg);
+        k.wrap_panel(&out, paint);
+    }
+    // ── rockers ──
+    {
+        let (x0, x1) = (ax_r + ra * 0.985, ax_f - ra * 0.985);
+        let p = [pt(g.along(x0), sill(x0)), pt(g.along(x1), sill(x1)), pt(g.along(x1), rocker(x1)), pt(g.along(x0), rocker(x0))];
+        let out = dense(&p, k.seg);
+        k.wrap_panel(&out, if tall || cheap { black } else { paint });
+    }
+    // ── quarter panel ──
+    let tail = Tail::of(&k, &m);
+    let (tfoot, tcut) = (sill(rx + 0.3), tail.cut);
+    let mut flap = None;
+    {
+        let y0 = if two { rocker(bp) } else { rocker(rd + 0.3) };
+        let mut p = vec![pt(g.along(if two { bl(y0) } else { rear_edge(y0) }), y0)];
+        p.extend(arch(ax_r, y0, tcut).iter().filter(|v| v.x > ax_r || v.y > tcut + 0.01).map(|&v| side_pt(v)));
+        p.push(side_pt(on_arch(ax_r, tcut, -1.0)));
+        // Along the bumper's cut to the lamp, up its front end, and forward
+        // along the brow.
+        let l = &tail.lamp;
+        p.push(pt(l.low[0].x, l.low[0].y));
+        p.extend(l.outer.iter().rev().map(|q| pt(q.x, q.y)));
+        let e = l.top[l.top.len() - 1];
+        p.push(pt(e.x, e.y));
+        p.push(open(e.x, k.brow(e.x).y));
+        let a1 = g.along(if two { bl(0.8) } else { rd });
+        for i in 1..12 {
+            let a = lerp(e.x, a1, i as f32 / 12.0);
+            p.push(open(a, k.brow(a).y));
+        }
+        p.push(pt(a1, k.brow(a1).y));
+        let n = if two { 4 } else if close { 14 } else { 6 };
+        for i in 1..n {
+            let y = lerp(k.brow(a1).y, y0, i as f32 / n as f32);
+            p.push(pt(g.along(if two { bl(y) } else { rear_edge(y) }), y));
+        }
+        // The fuel flap on the right side.
+        let (qx, qy) = (ax_r - 0.03, lerp(cy + ra, f.crease.at(ax_r), 0.45));
+        let room = f.crease.at(ax_r) - cy - ra;
+        if close && !pickup_bed(&m) && room > 0.09 {
+            let (w, h) = (0.075, (room * 0.42).min(0.072));
+            let ring = rounded(&[pt(g.along(qx - w), qy - h), pt(g.along(qx + w), qy - h), pt(g.along(qx + w), qy + h), pt(g.along(qx - w), qy + h)], &[if k.look % 2 == 0 { 0.028 } else { 0.060 }]);
+            flap = Some((dense(&p, k.seg), ring));
+        }
+        if let Some((out, ring)) = &flap {
+            for part in carve(out, std::slice::from_ref(ring)) {
+                k.wrap.panel(&mut odd_side, &dense(&part, k.seg), paint, 0.0, k.hem, false);
+            }
+            k.wrap.panel(&mut odd_side, &dense(ring, k.seg), paint, 0.0, k.hem, false);
+            let mut left = MeshData::default();
+            k.wrap.panel(&mut left, out, paint, 0.0, k.hem, false);
+            mirrored(&mut odd_side, &left);
+        } else {
+            let out = dense(&p, k.seg);
+            k.wrap_panel(&out, paint);
+        }
+    }
+    // ── the back ──
+    let behind: Vec<Vec2> = {
+        let mut v = vec![on_arch(ax_r, tcut, -1.0)];
+        v.extend(arch(ax_r, tfoot, tfoot).into_iter().filter(|v| v.x < ax_r && v.y < tcut - 0.01));
+        v
+    };
+    tail.draw(&mut k, paint, tfoot, &behind);
+    // ── the lower body's top: hood, cowl, trunk lid ──
+    tops(&mut k, &m, paint, black);
+    greenhouse(&mut k, &m, col, doors);
+    // ── under and inside the arches ──
+    for ax in [ax_f, ax_r] {
+        well(&mut k, ax, ra, cy);
+    }
+    underside(&mut k);
+    fittings(&mut k, &m, col, doors);
+
+    let (body, lights, glass, whole) = (k.body, k.lights, k.glass, k.whole);
+    both(&mut b.body, &body);
+    b.body.append(&odd_side);
+    b.body.append(&whole);
+    both(&mut b.lights, &lights);
+    both(&mut b.glass, &glass);
+    if close {
+        super::cabin::car(b, &f, doors);
+        b.seats = super::cabin::seats(&f, &m, doors);
+    }
+    weld(&mut b.body);
+    weld(&mut b.glass);
+    // ── wheels ──
+    let tire = if m.tuned { ww.min(0.29) } else { ww };
+    for ax in [ax_f, ax_r] {
+        // Just inside the arch's edge.
+        let z = f.half(ax, cy + ra + 0.01) - 0.012;
+        super::rims::axle(b, d, ax, r, z, tire);
+    }
+    b.form = Some(f.clone());
+}
+
+/// Whether the car carries a bed instead of a trunk.
+fn pickup_bed(m: &VehicleModel) -> bool {
+    m.body == BodyType::Pickup
+}
+
+/// A patch laid on both sides of a car over `x` by `y` of the side view,
+/// `lift` off it: stripes, livery bands.
+pub(super) fn side_rect(m: &mut MeshData, f: &Form, x: (f32, f32), y: (f32, f32), lift: f32, c: [f32; 4]) {
+    let low = |p: Vec3| f.low(p).min(f.green(p));
+    let skin = Skin { d: &low };
+    let sheet = Sheet::side(&skin, 1.4, lines(x.0, x.1, 0.3), flat_rows(lines(y.0, y.1, 0.14)));
+    let mut one = MeshData::default();
+    sheet.panel(&mut one, &dense(&[open(x.0, y.0), open(x.1, y.0), open(x.1, y.1), open(x.0, y.1)], 0.3), c, lift, None, false);
+    both(m, &one);
+}
+
+/// 1 at `lo`, 0 at `hi`, eased.
+fn step_down(y: f32, lo: f32, hi: f32) -> f32 {
+    1.0 - step(lo, hi, y)
+}
+
+/// Whether a car has two doors rather than four.
+fn two_doors(m: &VehicleModel) -> bool {
+    matches!(m.body, BodyType::Coupe | BodyType::Pickup) || m.body == BodyType::Hatchback && m.class == VehicleClass::Cheap
+}
+
+/// Where the doors are cut: the front door's front edge, its back edge, the
+/// rear door's back edge at the sill; two doors only.
+#[derive(Clone, Copy)]
+pub(super) struct Doors {
+    pub fd: f32,
+    pub bp: f32,
+    pub rd: f32,
+    pub two: bool,
+}
+
+impl Doors {
+    fn of(f: &Form, m: &VehicleModel) -> Doors {
+        let CarDims { tall, cab_f, cab_r, ax_r, .. } = f.d;
+        let two = two_doors(m);
+        let fd = cab_f - 0.10;
+        let bp = if two { (fd - 1.30).max(ax_r + f.arch + 0.10) } else { fd - 0.98 - if tall { 0.05 } else { 0.0 } };
+        let rd = if pickup_bed(m) { cab_r + 0.03 } else { (ax_r + 0.18).max(bp - 1.05) };
+        Doors { fd, bp, rd, two }
+    }
+}
+
+/// The hood, the strip of fender beside it, the cowl, the trunk lid.
+fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
+    let f = k.f;
+    let CarDims { rx, hw, cab_f, cab_r, .. } = f.d;
+    let g = k.g;
+    let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+    let gap_in = 0.030;
+    // The hood's rear edge lies in front of the windshield's foot.
+    let rear = |z: f32| f.screen_x(f.cowl, z) + 0.085;
+    let a_end = g.along(cab_f - 0.02);
+    // Along the nose and the fender, a little in from the brow.
+    let n = if k.close { 34 } else { 14 };
+    let edge: Vec<Vec2> = (0..=n).map(|i| k.brow_in(lerp(0.0, a_end, i as f32 / n as f32), 0.0)).collect();
+    let side_from = hw * 0.62;
+    let cut_in = |a: f32| gap_in * step(side_from - 0.1, side_from + 0.12, a);
+    let cut: Vec<Vec2> = (0..=n).map(|i| lerp(0.0, a_end, i as f32 / n as f32)).map(|a| k.brow_in(a, cut_in(a))).collect();
+    let mut p: Vec<Pt> = Vec::new();
+    for q in cut.iter().filter(|q| q.x > rear(q.y)) {
+        p.push(pt(q.x, q.y));
+    }
+    let zc = p.last().map_or(0.7, |q| q.q.y);
+    for i in (0..=6).rev() {
+        let z = zc * i as f32 / 6.0;
+        p.push(pt(rear(z), z));
+    }
+    // (The last corner, on the middle line, runs back to the nose.)
+    let l = p.len();
+    p[l - 1].hem = false;
+    let out = dense(&p, k.seg);
+    k.top.panel(&mut k.body, &out, paint, 0.0, k.hem, false);
+    // The strip of the fender's top beside it.
+    let i0 = (0..=n).position(|i| cut_in(lerp(0.0, a_end, i as f32 / n as f32)) > 0.002).unwrap_or(0);
+    let mut p: Vec<Pt> = edge[i0..].iter().map(|q| open(q.x, q.y)).collect();
+    let l = p.len();
+    p[l - 1].hem = false;
+    for q in cut[i0..].iter().rev() {
+        p.push(pt(q.x, q.y));
+    }
+    let l = p.len();
+    p[l - 1].hem = false;
+    k.top.panel(&mut k.body, &p, paint, 0.0, k.hem, false);
+    // The cowl: black, from the hood's edge in under the windshield, and on
+    // back under the side glass as the sill's top.
+    let mut p = Vec::new();
+    for i in 0..=6 {
+        let z = zc * i as f32 / 6.0;
+        p.push(open(rear(z) + 0.004, z));
+    }
+    let zo = k.brow_in(a_end, 0.004).y;
+    p.push(open(cab_f - 0.02, zo));
+    p.push(open(cab_f - 0.5, zo));
+    p.push(open(cab_f - 0.5, 0.0));
+    k.top.panel(&mut k.body, &p, black, -0.004, None, false);
+    // The sills under the side windows, and behind the back glass.
+    let xs = |x: f32| k.brow(g.along(x));
+    let back_end = if boot { cab_r - 0.1 } else { rx + 0.10 };
+    let ledge: Vec<(Vec3, f32)> = lines(cab_f - 0.05, back_end, k.seg * 2.0).into_iter().map(|x| (xs(x), f.glass_half(x, f.belt.at(x)) - 0.03)).collect();
+    for w in ledge.windows(2) {
+        let (a, c) = (w[0], w[1]);
+        let i = |v: (Vec3, f32)| Vec3::new(v.0.x, v.0.y - 0.001, v.1);
+        let up = Vec3::new(0.0, 1.0, 0.2).normalize();
+        strip4(&mut k.body, [(a.0, up), (c.0, up), (i(c), up), (i(a), up)], paint);
+    }
+    if boot {
+        let foot = |z: f32| f.back_x(f.back_y(), z) + 0.03;
+        let (a0, a1) = (g.along(cab_r + 0.12), g.end());
+        let n = if k.close { 26 } else { 10 };
+        let cut_in = |a: f32| 0.045 * step(g.rear(hw * 0.62), g.rear(hw * 0.62) - 0.2, a);
+        let line: Vec<Vec2> = (0..=n).map(|i| lerp(a0, a1, i as f32 / n as f32)).map(|a| k.brow_in(a, cut_in(a))).collect();
+        let mut p: Vec<Pt> = Vec::new();
+        for i in 0..=n {
+            let a = lerp(a0, a1, i as f32 / n as f32);
+            let q = line[i];
+            // The lid's back edge folds down into its face.
+            p.push(Pt { q, hem: cut_in(a) > 0.002 });
+        }
+        let z0 = p[0].q.y;
+        p.push(open(foot(0.0), 0.0));
+        for i in 1..6 {
+            let z = z0 * i as f32 / 6.0;
+            p.push(pt(foot(z).max(p[0].q.x), z));
+        }
+        let l = p.len();
+        p[l - 1].hem = true;
+        k.top.panel(&mut k.body, &p, paint, 0.0, k.hem, false);
+        // The quarter panel's top beside it.
+        let mut p: Vec<Pt> = Vec::new();
+        let i1 = (0..=n).rev().find(|&i| cut_in(lerp(a0, a1, i as f32 / n as f32)) > 0.002).unwrap_or(n);
+        for i in 0..=i1 {
+            let q = k.brow_in(lerp(a0, a1, i as f32 / n as f32), 0.0);
+            p.push(open(q.x, q.y));
+        }
+        for i in (0..=i1).rev() {
+            let q = line[i];
+            p.push(pt(q.x, q.y));
+        }
+        let l = p.len();
+        p[l - 1].hem = false;
+        k.top.panel(&mut k.body, &p, paint, 0.0, k.hem, false);
+        // The shelf the back glass stands on.
+        let p = [open(foot(0.0) - 0.01, 0.0), open(foot(z0), z0 + 0.02), open(cab_r + 0.4, z0 + 0.02), open(cab_r + 0.4, 0.0)];
+        k.top.panel(&mut k.body, &dense(&p, k.seg * 2.0), black, -0.006, None, false);
+    }
+}
+
+/// The lines of the greenhouse: where its faces meet, and the window
+/// opening in its side.
+struct House {
+    /// Up the windshield pillar, back along the gutter, down the rear pillar.
+    ap: Vec<Vec3>,
+    gut: Vec<Vec3>,
+    cp: Vec<Vec3>,
+    /// The gutter's ends.
+    rf: f32,
+    rr: f32,
+    /// The opening's outline, its front and back lower corners, the ends of
+    /// its upper edge.
+    opening: Vec<Pt>,
+    x0: f32,
+    xe: f32,
+    x1: f32,
+    x2: f32,
+    rail_h: f32,
+}
+
+impl House {
+    fn belt(f: &Form, x: f32) -> f32 {
+        f.belt.at(x) + 0.012
+    }
+
+    /// The upper edge of the opening.
+    fn head(&self, f: &Form, x: f32) -> f32 {
+        f.gutter(x.clamp(self.rr, self.rf)).y - self.rail_h
+    }
+
+    fn of(f: &Form, m: &VehicleModel, close: bool) -> House {
+        let CarDims { tall, cab_f, roof_f, cab_r, roof_r, .. } = f.d;
+        let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+        let pickup = m.body == BodyType::Pickup;
+        // ── the outline from the side ──
+        let (yb, yt) = (f.belt.at(cab_f - 0.2) - 0.06, f.gutter(roof_f).y);
+        let na = if close { 10 } else { 4 };
+        // The corners put exactly on the solid: both faces that meet there
+        // are cut along the same line.
+        let green = |p: Vec3| f.green(p);
+        let skin = Skin { d: &green };
+        let on = |p: Vec3| {
+            let n = skin.normal(p);
+            skin.hit(p + n * 0.04, -n)
+        };
+        let ap: Vec<Vec3> = (0..=na).map(|i| on(f.a_post(lerp(yb, yt - 0.02, i as f32 / na as f32)))).collect();
+        let rf = ap[na].x - 0.05;
+        let rr = if pickup { f.c_post(yt - 0.05).x + 0.06 } else { roof_r + 0.02 };
+        let gut: Vec<Vec3> = (0..=na).map(|i| on(f.gutter(lerp(rf, rr, i as f32 / na as f32)))).collect();
+        let yr = gut[na].y - 0.02;
+        let ybr = f.belt.at(cab_r) - 0.05;
+        let cp: Vec<Vec3> = (0..=na).map(|i| on(f.c_post(lerp(yr, ybr.min(yr - 0.1), i as f32 / na as f32)))).collect();
+        // ── the window opening ──
+        let belt = |x: f32| House::belt(f, x);
+        let post_w = 0.075 + if tall { 0.02 } else { 0.0 };
+        let rail_h = if tall { 0.075 } else { 0.06 };
+        let sail = 0.10;
+        let fr_x = |y: f32| f.a_post(y).x - post_w / f.rake_f.sin().max(0.4);
+        let head = |x: f32| f.gutter(x.clamp(rr, rf)).y - rail_h;
+        let c_w = if boot { [0.30, 0.17] } else if pickup { [0.09, 0.09] } else { [0.24, 0.20] };
+        let back_x = |y: f32| {
+            let t = ((y - ybr) / (yr - ybr)).clamp(0.0, 1.0);
+            f.c_post(y.clamp(ybr, yr)).x + lerp(c_w[0], c_w[1], t)
+        };
+        let mut o: Vec<Pt> = Vec::new();
+        let x0 = fr_x(belt(cab_f - 0.4)) - sail;
+        o.push(pt(x0, belt(x0)));
+        let n = if close { 8 } else { 3 };
+        // Up the windshield pillar to the roof.
+        let ytop = head(fr_x(yt - rail_h) - 0.12);
+        for i in 1..n {
+            let y = lerp(belt(x0) + 0.05, ytop, i as f32 / n as f32);
+            let x = fr_x(y).min(x0 + 0.02);
+            if y < head(x) - 0.006 {
+                o.push(pt(x, y));
+            }
+        }
+        let x1 = o.last().map_or(x0, |p| p.q.x) - 0.06;
+        let x2 = back_x(yr - 0.05) + 0.02;
+        for i in 0..=n + 2 {
+            let x = lerp(x1, x2, i as f32 / (n + 2) as f32);
+            o.push(pt(x, head(x)));
+        }
+        let hb = head(x2);
+        for i in 1..n {
+            let y = lerp(hb, belt(cab_r), i as f32 / n as f32);
+            o.push(pt(back_x(y), y));
+        }
+        let xe = back_x(belt(cab_r)) + if boot { 0.05 } else { 0.0 };
+        o.push(pt(xe, belt(xe)));
+        for i in 1..n {
+            let x = lerp(xe, x0, i as f32 / n as f32);
+            o.push(pt(x, belt(x)));
+        }
+        House { ap, gut, cp, rf, rr, opening: rounded(&o, &[0.03]), x0, xe, x1, x2, rail_h }
+    }
+
+    /// The frame round the windows, one pressing: from the windshield
+    /// pillar's foot up and over to the rear pillar's, and back along the
+    /// opening's top.
+    fn frame(&self, f: &Form) -> Vec<Pt> {
+        let mut p: Vec<Pt> = self.ap.iter().chain(&self.gut).chain(&self.cp).map(|v| open(v.x, v.y)).collect();
+        let lb = f.belt.at(self.xe) - 0.05;
+        p.push(open(self.xe, lb));
+        // The opening's edge from its back lower corner over the top to
+        // the front lower corner.
+        let o = &self.opening;
+        let nb = o.len();
+        let start = (0..nb).max_by(|&i, &j| (o[j].q.x + o[j].q.y * 0.6).total_cmp(&(o[i].q.x + o[i].q.y * 0.6))).unwrap_or(0);
+        let mut i = start;
+        for _ in 0..nb {
+            let q = o[i];
+            p.push(Pt { q: q.q, hem: true });
+            if (q.q.x - self.x0).abs() < 0.035 && q.q.y < House::belt(f, self.x0) + 0.02 {
+                break;
+            }
+            i = (i + nb - 1) % nb;
+        }
+        let l = p.len();
+        p[l - 1].hem = false;
+        p.push(open(self.x0, lb));
+        p
+    }
+
+    /// How far out the gutter runs at `x`.
+    fn gutter_z(&self, x: f32) -> f32 {
+        let g = &self.gut;
+        let i = g.partition_point(|p| p.x > x).clamp(1, g.len() - 1);
+        let (a, b) = (g[i - 1], g[i]);
+        lerp(a.z, b.z, ((x - a.x) / (b.x - a.x)).clamp(0.0, 1.0))
+    }
+
+    /// Half the roof seen from above, from the windshield's top to the back
+    /// glass's.
+    fn roof(&self, f: &Form, m: &VehicleModel, close: bool) -> Vec<Pt> {
+        let nr = if close { 16 } else { 6 };
+        let gz = |x: f32| self.gutter_z(x);
+        let (zf, zr) = (gz(self.rf), gz(self.rr));
+        let (xa, xb) = (screen_top(f, zf).x, back_top(f, m, zr).x);
+        let mut p: Vec<Pt> = Vec::new();
+        for i in 0..=5 {
+            let z = zf * i as f32 / 5.0;
+            p.push(open(screen_top(f, z).x, z));
+        }
+        for i in 1..nr {
+            let x = lerp(xa, xb, i as f32 / nr as f32);
+            p.push(open(x, gz(x)));
+        }
+        for i in (0..=5).rev() {
+            let z = zr * i as f32 / 5.0;
+            p.push(open(back_top(f, m, z).x, z));
+        }
+        p
+    }
+}
+
+/// Where the windshield ends under the roof's front edge, `z` from the
+/// middle.
+fn screen_top(f: &Form, z: f32) -> Vec3 {
+    let y = f.roof_y(f.d.roof_f, z) - 0.055;
+    Vec3::new(f.screen_x(y, z), y, z)
+}
+
+/// Where the back glass ends under the roof's rear edge.
+fn back_top(f: &Form, m: &VehicleModel, z: f32) -> Vec3 {
+    let y = f.roof_y(f.d.roof_r, z) - if m.body == BodyType::Pickup { 0.05 } else { 0.055 };
+    Vec3::new(f.back_x(y, z), y, z)
+}
+
+/// The outlines of the greenhouse's lining, seen from inside: its frame in
+/// the side view, the roof from above.
+pub(super) fn linings(f: &Form, m: &VehicleModel) -> (Vec<Pt>, Vec<Pt>) {
+    let h = House::of(f, m, false);
+    (dense(&h.frame(f), 0.3), dense(&h.roof(f, m, false), 0.3))
+}
+
+/// The pillars, the roof, the windows and their frames.
+fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
+    let f = k.f;
+    let CarDims { tall, cab_f, roof_f, cab_r, roof_r, .. } = f.d;
+    let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+    let pickup = m.body == BodyType::Pickup;
+    let dear = m.class == VehicleClass::Expensive;
+    let paint = part(col, kind::PAINT, 1.0);
+    let gloss = part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0);
+    let rubber = part(RUBBER, kind::TRIM, 0.8);
+    let h = look_hash(m);
+    let two_tone = m.livery == Livery::None && ((m.tuned && h % 3 == 0) || (dear && h % 4 == 1));
+    let roof_c = if two_tone { gloss } else { paint };
+    let glass_c = part(GLASS, kind::GLASS, 1.0);
+    let house = House::of(f, m, k.close);
+    let (x0, xe, x1, x2, rf, rr) = (house.x0, house.xe, house.x1, house.x2, house.rf, house.rr);
+    let belt = |x: f32| House::belt(f, x);
+    let head = |x: f32| house.head(f, x);
+    let hem = k.close.then_some(Hem::lip(0.004, 0.030, Some(rubber)));
+    let out = dense(&house.frame(f), k.seg);
+    k.side.panel(&mut k.body, &out, paint, 0.0, hem, false);
+    // ── the panes ──
+    // The mirror's sail in the front lower corner is black.
+    let split = |x0: f32, x1: f32| -> Vec<Pt> {
+        // The opening between two uprights.
+        let mut poly: Vec<Vec2> = house.opening.iter().map(|p| p.q).collect();
+        if area(&poly) < 0.0 {
+            poly.reverse();
+        }
+        let mut out = Vec::new();
+        clip_x(&poly, x0, true, &mut out);
+        let p2 = std::mem::take(&mut out);
+        clip_x(&p2, x1, false, &mut out);
+        out.into_iter().map(|q| pt(q.x, q.y)).collect()
+    };
+    let (hi, lo) = (x0 + 0.5, xe - 0.6);
+    let bw = 0.052;
+    let mut panes: Vec<Vec<Pt>> = Vec::new();
+    let mut posts: Vec<(f32, f32)> = Vec::new();
+    if doors.two || pickup && doors.bp < cab_r + 0.35 {
+        panes.push(split(doors.bp + bw * 0.4, hi));
+        panes.push(split(lo, doors.bp - bw * 1.2));
+        posts.push((doors.bp - bw * 1.2, doors.bp + bw * 0.4));
+    } else {
+        panes.push(split(doors.bp + bw * 0.3, hi));
+        let quarter = doors.rd + 0.05;
+        if quarter > xe + 0.16 && !pickup {
+            panes.push(split(quarter + 0.018, doors.bp - bw * 1.2));
+            panes.push(split(lo, quarter - 0.018));
+            posts.push((quarter - 0.018, quarter + 0.018));
+        } else {
+            panes.push(split(lo, doors.bp - bw * 1.2));
+        }
+        posts.push((doors.bp - bw * 1.2, doors.bp + bw * 0.3));
+    }
+    let priv_a = if tall || dear || m.tuned { 0.72 } else { 0.34 };
+    for (i, p) in panes.iter().enumerate() {
+        if p.len() < 3 {
+            continue;
+        }
+        let out = dense(p, k.seg);
+        if k.close {
+            let a = if i == 0 { 0.24 } else { priv_a };
+            k.side.panel(&mut k.glass, &out, cover_dark(a), -0.006, None, false);
+            k.side.band(&mut k.body, &out, 0.012, rubber, -0.005);
+        } else {
+            k.side.panel(&mut k.body, &out, glass_c, -0.006, None, false);
+        }
+    }
+    for (a, c) in posts {
+        let p = split(a, c);
+        if p.len() >= 3 {
+            let post_c = if m.class == VehicleClass::Cheap && !doors.two { paint } else { gloss };
+            k.side.panel(&mut k.body, &dense(&p, k.seg), post_c, -0.003, None, false);
+        }
+    }
+    // The bright (or black) strip along the sill, and over the windows on
+    // the dear ones.
+    let strip = if dear || (m.class == VehicleClass::Mid && h % 2 == 0) { part(CHROME, kind::CHROME, 1.0) } else { rubber };
+    let nn = if k.close { 14 } else { 5 };
+    let path: Vec<Vec2> = (0..=nn).map(|i| lerp(x0 + 0.02, xe + 0.01, i as f32 / nn as f32)).map(|x| Vec2::new(x, belt(x) - 0.004)).collect();
+    rail(&k.side, &mut k.body, &path, 0.020, -0.012, 0.007, strip);
+    if dear && k.close {
+        let path: Vec<Vec2> = (0..=nn).map(|i| lerp(x1, x2, i as f32 / nn as f32)).map(|x| Vec2::new(x, head(x) + 0.005)).collect();
+        rail(&k.side, &mut k.body, &path, 0.012, -0.004, 0.004, strip);
+    }
+    // ── the roof ──
+    let nr = if k.close { 16 } else { 6 };
+    let gz = |x: f32| house.gutter_z(x);
+    // A glass roof on some dear ones.
+    let sun = dear && h % 3 != 0 && !pickup;
+    k.roof.panel(&mut k.body, &dense(&house.roof(f, m, k.close), k.seg), roof_c, 0.0, None, false);
+    if sun {
+        let p = rounded(&[open(roof_f - 0.12, 0.0), pt(roof_f - 0.12, 0.40), pt(roof_r + 0.45, 0.40), open(roof_r + 0.45, 0.0)], &[0.0, 0.05, 0.05, 0.0]);
+        k.roof.panel(&mut k.body, &dense(&p, k.seg), gloss, 0.0015, k.close.then_some(Hem::Cut { half: 0.003, roll: 0.002, depth: 0.004, wall: None, floor: Some(GAP) }), false);
+    }
+    if k.close {
+        // The ditch along the roof where the side pressing meets it.
+        let path: Vec<Vec2> = (0..=nr).map(|i| lerp(rf + 0.02, rr - 0.0, i as f32 / nr as f32)).map(|x| Vec2::new(x, gz(x) - 0.035)).collect();
+        rail(&k.roof, &mut k.body, &path, 0.012, -0.002, 0.0015, rubber);
+    }
+    // ── the windshield and the back glass ──
+    for front in [true, false] {
+        let s = if front { &k.screen } else { &k.back };
+        let (o, ang, dir) = if front { (Vec3::new(cab_f, f.cowl, 0.0), f.rake_f, 1.0) } else { (Vec3::new(cab_r, f.back_y(), 0.0), f.rake_r, -1.0) };
+        let u = Vec3::new(-dir * ang.cos(), ang.sin(), 0.0);
+        let up = |p: Vec3| Vec2::new(p.z, (p - o).dot(u));
+        let posts: Vec<Vec2> = if front { house.ap.iter().map(|&p| up(p)).collect() } else { house.cp.iter().rev().map(|&p| up(p)).collect() };
+        let top_s = |z: f32| up(if front { screen_top(f, z) } else { back_top(f, m, z) }).y;
+        let edge_in = if front { 0.028 } else if boot { 0.05 } else { 0.10 };
+        let ts = top_s(0.0) - if front { 0.015 } else { 0.035 };
+        // The pane: up beside the pillar, across under the roof.
+        let at_s = |s: f32| -> f32 {
+            let i = posts.partition_point(|p| p.y < s).clamp(1, posts.len() - 1);
+            let (a, b) = (posts[i - 1], posts[i]);
+            lerp(a.x, b.x, ((s - a.y) / (b.y - a.y).max(1e-4)).clamp(-0.5, 1.5))
+        };
+        let base = if front { -0.05 } else if boot { -0.03 } else { 0.03 };
+        let mut p = vec![open(0.0, base)];
+        let nn = if k.close { 8 } else { 3 };
+        for i in 0..=nn {
+            let s = lerp(base, ts - 0.01, i as f32 / nn as f32);
+            p.push(pt(at_s(s) - edge_in, s));
+        }
+        for i in (0..4).rev() {
+            let z = (at_s(ts - 0.01) - edge_in) * i as f32 / 4.0;
+            p.push(pt(z, ts - 0.035 * (z / 0.6f32).powi(2)));
+        }
+        let l = p.len();
+        p[l - 1].hem = false;
+        let radii = vec![0.0, 0.0].into_iter().chain(std::iter::repeat_n(0.0, nn - 1)).chain([0.05]).chain(std::iter::repeat_n(0.0, 5)).collect::<Vec<f32>>();
+        let pane = dense(&rounded(&p, &radii), k.seg * 1.3);
+        if k.close {
+            s.panel(&mut k.glass, &pane, cover_dark(if front { 0.13 } else { priv_a }), -0.004, None, false);
+            // The black print round the edge (not on the middle line).
+            let q: Vec<Pt> = pane.iter().filter(|q| q.q.x > 1e-3).copied().collect();
+            edge_print(s, &mut k.body, &q, if front { 0.045 } else { 0.04 }, gloss, -0.006);
+        } else {
+            s.panel(&mut k.body, &pane, glass_c, -0.004, None, false);
+        }
+        // The pillar's face and the header round it: from the middle line
+        // up over the pane, out along the roof's edge, down the pillar.
+        let reach = |s: f32| at_s(s) + 0.0005;
+        let zc = reach(ts - 0.01);
+        let mut q: Vec<Pt> = p.iter().skip(1).rev().copied().collect();
+        // (`p` runs from the pane's foot up its side and in to the middle.)
+        let l = q.len();
+        q[l - 1].hem = false;
+        for i in (0..l - 1).rev() {
+            // Each edge keeps its hem though the outline runs the other way.
+            q[i].hem = true;
+        }
+        for i in 0..=nn {
+            let s = lerp(base - 0.05, ts - 0.01, i as f32 / nn as f32);
+            q.push(open(reach(s), s));
+        }
+        for i in (0..=4).rev() {
+            let z = zc * i as f32 / 4.0;
+            q.push(open(z, top_s(z) + 0.004));
+        }
+        let mut round = radii[1..].to_vec();
+        round.reverse();
+        let e = q.len() - round.len();
+        round.extend(std::iter::repeat_n(0.0, e));
+        let c = if front && dear { gloss } else { paint };
+        s.panel(&mut k.body, &dense(&rounded(&q, &round), k.seg * 1.3), c, 0.0, k.close.then_some(Hem::lip(0.003, 0.012, Some(rubber))), false);
+    }
+}
+
+/// A printed edge along an open path (the pane's own edge, without the
+/// middle line).
+fn edge_print(s: &Sheet, m: &mut MeshData, q: &[Pt], w: f32, c: [f32; 4], lift: f32) {
+    let n = q.len();
+    if n < 3 {
+        return;
+    }
+    let mid = Vec2::new(0.0, q.iter().map(|p| p.q.y).sum::<f32>() / n as f32);
+    let inner: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let d = (q[(i + 1).min(n - 1)].q - q[i.saturating_sub(1)].q).normalize_or_zero().perp();
+            let d = if d.dot(mid - q[i].q) < 0.0 { -d } else { d };
+            q[i].q + d * w
+        })
+        .collect();
+    for i in 0..n - 1 {
+        let v = [q[i].q, q[i + 1].q, inner[i + 1], inner[i]].map(|p| {
+            let (p, n) = s.at(p);
+            (p + n * lift, n)
+        });
+        strip4(m, v, c);
+    }
+}
+
+/// Clear glass: how much of what is behind it it holds back.
+fn cover_dark(a: f32) -> [f32; 4] {
+    let c = cover([0.012, 0.016, 0.018], a);
+    part([c[0], c[1], c[2]], kind::GLASS, a)
+}
+
+/// Cut a polygon to `x >= at` (`keep_right`) or `x <= at`.
+fn clip_x(poly: &[Vec2], at: f32, keep_right: bool, out: &mut Vec<Vec2>) {
+    out.clear();
+    let s = |p: Vec2| if keep_right { p.x - at } else { at - p.x };
+    let n = poly.len();
+    for i in 0..n {
+        let (p, q) = (poly[i], poly[(i + 1) % n]);
+        let (a, b) = (s(p), s(q));
+        if a >= 0.0 {
+            out.push(p);
+        }
+        if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) {
+            out.push(p.lerp(q, a / (a - b)));
+        }
+    }
+}
+
+/// The wheel well: a dark liner over the wheel and the wall behind it.
+fn well(k: &mut Kit, ax: f32, ra: f32, cy: f32) {
+    let f = k.f;
+    let dark = part(UNDER, kind::ROUGH, 0.35);
+    let deep = part(UNDER, kind::ROUGH, 0.12);
+    let zi = f.d.hw - 0.42;
+    let n = if k.close { 16 } else { 7 };
+    let y0 = f.sill.at(ax);
+    let t0 = ((y0 - cy) / ra).clamp(-0.95, 0.95).asin();
+    let ring: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect();
+    for w in ring.windows(2) {
+        let p = |v: Vec2, z: f32| Vec3::new(v.x, v.y, z);
+        let nn = |v: Vec2| (Vec3::new(ax, cy, 0.0) - Vec3::new(v.x, v.y, 0.0)).normalize_or(-Vec3::Y);
+        let zo = |v: Vec2| k.wrap.at(Vec2::new(k.g.along(v.x), v.y + 0.004)).0.z - 0.014;
+        let (a, b) = (w[0], w[1]);
+        let zm = f.d.hw - 0.16;
+        strip4(&mut k.body, [(p(a, zo(a)), nn(a)), (p(b, zo(b)), nn(b)), (p(b, zm), nn(b)), (p(a, zm), nn(a))], dark);
+        strip4(&mut k.body, [(p(a, zm), nn(a)), (p(b, zm), nn(b)), (p(b, zi), nn(b)), (p(a, zi), nn(a))], deep);
+    }
+    let wall: Vec<Vec3> = ring.iter().map(|v| Vec3::new(v.x, v.y, zi)).collect();
+    fan(&mut k.body, &wall, Vec3::Z, deep);
+}
+
+/// The floor under the car.
+fn underside(k: &mut Kit) {
+    let f = k.f;
+    let c = part(UNDER, kind::ROUGH, 0.25);
+    let y = |x: f32| f.sill.at(x) + 0.03;
+    for w in lines(f.d.rx + 0.12, f.d.fx - 0.12, 0.8).windows(2) {
+        for n in [Vec3::Y, -Vec3::Y] {
+            let z = |x: f32| {
+                // Kept clear of the wheels.
+                let near = [f.d.ax_f, f.d.ax_r].iter().any(|a| (x - a).abs() < f.arch + 0.1);
+                if near { f.d.hw - 0.43 } else { f.half(x, f.sill.at(x)) - 0.02 }
+            };
+            let zm = z((w[0] + w[1]) * 0.5).min(z(w[0])).min(z(w[1]));
+            let p = |x: f32, z: f32| (Vec3::new(x, y(x), z), n);
+            strip4(&mut k.body, [p(w[0], 0.0), p(w[1], 0.0), p(w[1], zm), p(w[0], zm)], c);
+        }
+    }
+}
+
+// ── what is fixed to the body ───────────────────────────────────────────────
+
+/// Mirrors, handles, wipers, aerial, side lamps, exhaust; rust on worn cars.
+fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
+    let f = k.f;
+    let CarDims { tall, cab_f, roof_r, .. } = f.d;
+    let (cheap, dear) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
+    let paint = part(col, kind::PAINT, 1.0);
+    let gloss = part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0);
+    let black = part(TRIM, kind::TRIM, 1.0);
+    let chrome = part(CHROME, kind::CHROME, 1.0);
+    // ── mirrors ──
+    let house = House::of(f, m, k.close);
+    let mx = house.x0 + 0.035;
+    let my = f.belt.at(mx) + if tall { 0.115 } else { 0.090 };
+    let z0 = f.glass_half(mx, my);
+    let shell = if cheap { black } else if dear && k.look % 2 == 0 { gloss } else { paint };
+    let c = Vec3::new(mx, my, z0 + 0.150);
+    let turn = glam::Quat::from_rotation_y(0.16);
+    let (hh, hz) = if tall { (0.088, 0.108) } else { (0.068, 0.102) };
+    puff(&mut k.body, c, turn, Vec3::new(0.056, hh, hz), 0.050, if k.close { 3 } else { 1 }, shell);
+    puff(&mut k.body, c - Vec3::new(0.0, hh * 0.72, 0.0), turn, Vec3::new(0.050, 0.022, hz * 0.92), 0.018, 1, black);
+    // Its foot on the black corner of the door.
+    hose(&mut k.body, &[(Vec3::new(mx + 0.01, my - 0.052, z0 - 0.015), 0.030), (Vec3::new(mx + 0.005, my - 0.050, z0 + 0.075), 0.022)], if k.close { 8 } else { 5 }, false, black);
+    let back = turn * -Vec3::X;
+    let side = turn * Vec3::Z;
+    if k.close {
+        let ring: Vec<Vec3> = (0..20).map(|i| i as f32 / 20.0 * std::f32::consts::TAU).map(|t| {
+            // A rounded rectangle.
+            let (x, y) = (t.cos(), t.sin());
+            let q = (x.abs().powf(3.4) + y.abs().powf(3.4)).powf(-1.0 / 3.4);
+            c + back * 0.0572 + side * (x * q * (hz - 0.013)) + Vec3::Y * (y * q * (hh - 0.013))
+        }).collect();
+        fan(&mut k.body, &ring, back, part([0.72, 0.75, 0.80], kind::CHROME, 1.0));
+        // The indicator in its front edge.
+        hose(&mut k.body, &[(c + turn * Vec3::new(0.050, 0.004, -0.02), 0.007), (c + turn * Vec3::new(0.040, 0.004, hz - 0.035), 0.007)], 5, true, part([0.55, 0.24, 0.05], kind::GLOSS_BLACK, 1.0));
+        // The corner's black triangle.
+        let y0 = f.belt.at(mx) + 0.004;
+        let tri = [open(house.x0 - 0.035, y0), open(house.x0 + 0.075, y0), open(house.x0 - 0.015, y0 + 0.115)];
+        k.side.panel(&mut k.body, &dense(&tri, k.seg), black, 0.003, None, false);
+    }
+    // ── handles ──
+    let hy = |x: f32| f.crease.at(x) + if tall { 0.045 } else { 0.035 };
+    let mut at = vec![doors.bp + 0.13];
+    if !doors.two {
+        at.push(doors.rd + 0.15);
+    }
+    for x in at {
+        let y = hy(x).min(f.belt.at(x) - 0.055);
+        let g = k.g;
+        if !k.close {
+            k.wrap.panel(&mut k.body, &[open(g.along(x - 0.08), y - 0.012), open(g.along(x + 0.08), y - 0.012), open(g.along(x + 0.08), y + 0.012), open(g.along(x - 0.08), y + 0.012)], if dear { chrome } else { part(mul(col, 0.8), kind::PAINT, 0.8) }, 0.006, None, false);
+            continue;
+        }
+        // The hollow behind it, and the bar on its two feet.
+        let hollow = rounded(&[pt(g.along(x - 0.055), y - 0.021), pt(g.along(x + 0.055), y - 0.021), pt(g.along(x + 0.055), y + 0.021), pt(g.along(x - 0.055), y + 0.021)], &[0.018]);
+        k.wrap.panel(&mut k.body, &dense(&hollow, k.seg), part(mul(col, 0.35), kind::PAINT, 0.35), 0.0008, None, false);
+        let bar = if dear { chrome } else if cheap { black } else { paint };
+        let (p, n) = k.wrap.at(Vec2::new(g.along(x), y));
+        let rot = glam::Quat::from_rotation_arc(Vec3::Z, n);
+        puff(&mut k.body, p + n * 0.026, rot, Vec3::new(0.088, 0.0125, 0.0075), 0.0072, 2, bar);
+        for s in [-1.0f32, 1.0] {
+            puff(&mut k.body, p + n * 0.012 + Vec3::X * (s * 0.076), rot, Vec3::new(0.013, 0.010, 0.014), 0.006, 1, bar);
+        }
+    }
+    if !k.close {
+        return;
+    }
+    // ── wipers, resting along the foot of the windshield ──
+    for (z0, z1, zp) in [(0.06f32, 0.62f32, 0.36f32), (-0.60, -0.04, -0.20)] {
+        let on = |z: f32, s: f32| k.screen.at(Vec2::new(z, s));
+        let blade: Vec<Vec3> = (0..=8).map(|i| lerp(z0, z1, i as f32 / 8.0)).map(|z| on(z, 0.052 + 0.030 * ((z - z0) / (z1 - z0)))).map(|(p, n)| p + n * 0.010).collect();
+        let tip: Vec<(Vec3, f32)> = blade.iter().map(|&p| (p, 0.0055)).collect();
+        hose(&mut k.whole, &tip, 4, true, black);
+        let (foot, _) = on(zp + 0.16, -0.055);
+        hose(&mut k.whole, &[(foot + Vec3::Y * 0.022, 0.011), (blade[4] + Vec3::new(0.0, 0.014, 0.0), 0.007)], 5, true, black);
+    }
+    // ── the aerial ──
+    if m.body != BodyType::Pickup && !cheap {
+        let x = roof_r + 0.16;
+        let y = f.roof_y(x, 0.0);
+        let fin = [(0.070f32, 0.0f32), (-0.055, 0.0), (-0.060, 0.030), (-0.045, 0.048), (-0.020, 0.040)];
+        for s in [-1.0f32, 1.0] {
+            let ring: Vec<Vec3> = fin.iter().map(|&(dx, dy)| Vec3::new(x + dx, y - 0.004 + dy, s * 0.016 * (1.0 - dy / 0.06))).collect();
+            fan(&mut k.whole, &ring, Vec3::new(0.0, 0.25, s).normalize(), if dear { gloss } else { paint });
+        }
+        hose(&mut k.whole, &fin.iter().map(|&(dx, dy)| (Vec3::new(x + dx, y - 0.004 + dy, 0.0), 0.007)).collect::<Vec<_>>(), 5, true, if dear { gloss } else { paint });
+    } else if m.body != BodyType::Pickup {
+        let (x, z) = (roof_r + 0.10, 0.0);
+        hose(&mut k.whole, &[(Vec3::new(x, f.roof_y(x, z), z), 0.010), (Vec3::new(x - 0.03, f.roof_y(x, z) + 0.05, z), 0.004), (Vec3::new(x - 0.20, f.roof_y(x, z) + 0.30, z), 0.002)], 4, true, black);
+    }
+    // ── the side lamp behind the wheel arch ──
+    let (sx, sy) = (f.d.ax_f - f.arch - 0.115, f.crease.at(f.d.ax_f - 0.5) - 0.045);
+    if sx > cab_f - 0.05 && !dear {
+        let g = k.g;
+        let ring = rounded(&[pt(g.along(sx - 0.030), sy - 0.010), pt(g.along(sx + 0.030), sy - 0.010), pt(g.along(sx + 0.030), sy + 0.010), pt(g.along(sx - 0.030), sy + 0.010)], &[0.009]);
+        k.wrap.panel(&mut k.body, &dense(&ring, k.seg), part([0.60, 0.22, 0.02], kind::GLOSS_BLACK, 1.0), 0.003, Some(Hem::lip(0.002, 0.004, None)), false);
+    }
+}

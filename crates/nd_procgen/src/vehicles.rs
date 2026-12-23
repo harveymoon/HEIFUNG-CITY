@@ -31,6 +31,22 @@ use rand::{Rng, SeedableRng};
 mod near;
 pub use near::{dirt_of, finish, kind, paint_finish, part_kind, NearDetail, WheelSpot};
 
+// [r45-cars] Coachwork: the tool the near bodies are made with, the shape of
+// a car, the car drawn on it, and what is behind its glass.
+#[path = "vehicle_near_skin.rs"]
+mod skin;
+#[path = "vehicle_near_form.rs"]
+mod form;
+#[path = "vehicle_near_car.rs"]
+mod coach;
+#[path = "vehicle_near_face.rs"]
+mod face;
+#[path = "vehicle_near_rims.rs"]
+mod rims;
+#[path = "vehicle_near_cabin.rs"]
+mod cabin;
+pub use cabin::{Seat, SteeringWheel};
+
 /// Most triangles any far variant may have (body, lights and fx together).
 /// [r17-cars] The near model's budget is its step's ([`NearDetail::budget`]).
 pub const TRI_BUDGET: usize = 600;
@@ -41,6 +57,13 @@ pub struct VehicleMesh {
     pub body: MeshData,
     pub lights: MeshData,
     pub fx: MeshData,
+    /// [r45-cars] The closest model's clear parts (windows, lamp covers):
+    /// see-through, drawn apart; the alpha of a vertex is how much of what
+    /// lies behind it holds back. Empty on the other models, whose windows
+    /// are dark faces of the body.
+    pub glass: MeshData,
+    /// [r45-cars] Where people sit in the closest model: the driver first.
+    pub seats: Vec<Seat>,
     /// [r18-detail] A near model's road wheels, left out of `body` so the
     /// renderer can turn them (spin with the speed, the front ones steer):
     /// where each sits and which of `wheel_meshes` it wears. Empty on far
@@ -393,6 +416,13 @@ pub fn vehicle_mesh_with(model: &VehicleModel, pal: &Palette) -> VehicleMesh {
     build(&m, paint, true, pal, None)
 }
 
+/// [r45-cars] The panels drawn since the last call whose outline crosses
+/// itself (probes and tests).
+#[cfg(any(test, feature = "probes"))]
+pub fn crossed_outlines() -> Vec<String> {
+    skin::crossed::FOUND.with_borrow_mut(std::mem::take)
+}
+
 /// [r17-cars] Whether a body has a near model (everything on wheels;
 /// robots and aircraft stay as they are).
 pub fn has_near(body: BodyType) -> bool {
@@ -437,9 +467,13 @@ struct B<'a> {
     detail: bool,
     /// [r17-cars] The near model's detail step (`None`: the far model).
     near: Option<NearDetail>,
-    /// [r17-cars] A near car's skin: side panels and stripes are laid on
+    /// [r45-cars] A near car's shape: side panels and stripes are laid on
     /// it rather than as flat decals at `|z| = hw`.
-    loft: Option<near::Loft>,
+    form: Option<form::Form>,
+    /// [r45-cars] The closest model's clear parts (windows, lamp covers),
+    /// and where people sit in it.
+    glass: MeshData,
+    seats: Vec<Seat>,
     /// [r18-detail] A near model's road wheels, kept apart to turn.
     wheels: Vec<near::WheelPart>,
     /// [r23-fix] A near model's turning part: centre, axis and its mesh
@@ -490,8 +524,8 @@ impl B<'_> {
 
     /// The same panel on both flanks at `|z| = hw`.
     fn sides(&mut self, x: f32, y: f32, hw: f32, w: f32, h: f32, col: [f32; 3]) {
-        if let Some(l) = &self.loft {
-            l.side_rect(&mut self.body, x - w * 0.5, x + w * 0.5, y - h * 0.5, y + h * 0.5, 0.005, col);
+        if let Some(f) = &self.form {
+            coach::side_rect(&mut self.body, f, (x - w * 0.5, x + w * 0.5), (y - h * 0.5, y + h * 0.5), 0.003, c4(col));
             return;
         }
         for s in [-1.0f32, 1.0] {
@@ -500,8 +534,8 @@ impl B<'_> {
     }
 
     fn lit_sides(&mut self, x: f32, y: f32, hw: f32, w: f32, h: f32, col: [f32; 3]) {
-        if let Some(l) = &self.loft {
-            l.side_rect(&mut self.lights, x - w * 0.5, x + w * 0.5, y - h * 0.5, y + h * 0.5, 0.009, col);
+        if let Some(f) = &self.form {
+            coach::side_rect(&mut self.lights, f, (x - w * 0.5, x + w * 0.5), (y - h * 0.5, y + h * 0.5), 0.006, c4(col));
             return;
         }
         for s in [-1.0f32, 1.0] {
@@ -605,7 +639,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -616,7 +650,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     }
     match m.body {
         BodyType::Hatchback | BodyType::Sedan | BodyType::Coupe | BodyType::Suv | BodyType::Pickup => match near {
-            Some(d) => near::car_near(&mut b, col, d),
+            Some(d) => coach::car(&mut b, col, d),
             None => car(&mut b, col),
         },
         BodyType::CyberTruck => cyber_truck(&mut b, col),
@@ -665,6 +699,8 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         None => near::tag_parts(&mut body, m, pal),
     };
+    let mut glass = b.glass;
+    near::tag_parts_to(&mut glass, m, pal, top);
     // [r18-detail] The near wheels, each centred on its axle, tagged as the
     // body (dirt by the body's height) and shared where alike.
     let (wheels, wheel_meshes) = near::finish_wheels(b.wheels, m, pal, top);
@@ -675,7 +711,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
-    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights }
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -722,7 +758,7 @@ impl CarDims {
             BodyType::Hatchback => 0.84,
             BodyType::Suv | BodyType::Pickup => 0.97,
             BodyType::Coupe => 0.93,
-            _ => 0.89,
+            _ => 0.91,
         };
         // Cheap: taller and boxier; expensive: lower and raked.
         let tall = matches!(m.body, BodyType::Suv | BodyType::Pickup);
@@ -730,20 +766,26 @@ impl CarDims {
         let belt = if tall { 1.12 } else { 0.92 - 0.12 * k } + if m.body == BodyType::Coupe { -0.08 } else { 0.0 };
         let hood = belt - 0.06 - 0.08 * k;
         let roof = match m.body {
-            BodyType::Suv | BodyType::Pickup => 1.82,
-            BodyType::Coupe => 1.22,
+            BodyType::Suv | BodyType::Pickup => 1.80,
+            BodyType::Coupe => 1.30,
             _ => 1.5 - 0.12 * k,
         };
         let nose = 0.05 + 0.35 * k; // how far the hood line sweeps back
+        // [r45-cars] Where the glass meets the body and the roof, as on real
+        // cars: the windshield's top ahead of the driver's face, the back
+        // glass behind a rear passenger's head.
         let (cab_f, roof_f) = match m.body {
-            BodyType::Pickup => (1.05, 0.35),
-            _ => (fx - 1.55 - 0.1 * k, fx - 2.45 - 0.35 * k + if m.body == BodyType::Hatchback { 0.45 } else { 0.0 }),
+            BodyType::Pickup => (1.05, 0.30),
+            BodyType::Hatchback => (fx - 1.18, fx - 1.92 - 0.06 * k),
+            BodyType::Coupe => (fx - 1.55 - 0.05 * k, fx - 2.42 - 0.08 * k),
+            BodyType::Suv => (fx - 1.45 - 0.05 * k, fx - 2.22 - 0.10 * k),
+            _ => (fx - 1.42 - 0.06 * k, fx - 2.30 - 0.12 * k),
         };
         let (cab_r, roof_r) = match m.body {
-            BodyType::Hatchback => (rx + 0.08, rx + 0.28 + 0.1 * k),
-            BodyType::Sedan => (rx + 0.85 - 0.1 * k, rx + 1.35 + 0.05 * k),
-            BodyType::Coupe => (rx + 0.45, rx + 1.6),
-            BodyType::Suv => (rx + 0.06, rx + 0.18),
+            BodyType::Hatchback => (rx + 0.10, rx + 0.34 + 0.08 * k),
+            BodyType::Sedan => (rx + 0.52 - 0.06 * k, rx + 1.24),
+            BodyType::Coupe => (rx + 0.45, rx + 1.55),
+            BodyType::Suv => (rx + 0.08, rx + 0.30 + 0.08 * k),
             _ => (-0.75, -0.65), // pickup cab
         };
         let rear_top = if matches!(m.body, BodyType::Sedan | BodyType::Coupe) { belt - 0.02 } else { belt };
