@@ -432,7 +432,47 @@ mod tests {
         for outfit in [["head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers"], ["head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers"]] {
             assert!((6000..=9000).contains(&sum(Level::Closest, &outfit)), "closest {}", sum(Level::Closest, &outfit));
             assert!((1500..=2500).contains(&sum(Level::Near, &outfit)), "near {}", sum(Level::Near, &outfit));
-            assert!(sum(Level::Far, &outfit) <= 235, "far {}", sum(Level::Far, &outfit));
+            assert!(sum(Level::Far, &outfit) <= 190, "far {}", sum(Level::Far, &outfit));
+        }
+    }
+
+    /// Every part is open only where another one begins (a neck, a cuff, a
+    /// hem). A hole anywhere else shows right through someone: the back of
+    /// every bald head was one once.
+    #[test]
+    fn no_part_has_a_hole() {
+        // The edges only one face has, joined up into loops.
+        let openings = |p: &Part, l: &Faces| {
+            let mut edges = std::collections::BTreeMap::new();
+            for f in l.indices.chunks_exact(3) {
+                let f = [0, 1, 2].map(|i| p.at[f[i] as usize]);
+                for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+                    *edges.entry((a.min(b), a.max(b))).or_insert(0u32) += 1;
+                }
+            }
+            let mut of: std::collections::BTreeMap<u16, u16> = Default::default();
+            fn root(of: &std::collections::BTreeMap<u16, u16>, mut a: u16) -> u16 {
+                while of[&a] != a {
+                    a = of[&a];
+                }
+                a
+            }
+            for (a, b) in edges.iter().filter(|(_, n)| **n == 1).map(|(e, _)| *e) {
+                of.entry(a).or_insert(a);
+                of.entry(b).or_insert(b);
+                let (x, y) = (root(&of, a), root(&of, b));
+                of.insert(x, y);
+            }
+            of.iter().filter(|(a, b)| a == b).count()
+        };
+        for (name, want) in [("head", 1), ("hair_short", 1), ("hair_buzz", 1), ("hands", 2), ("arms", 2), ("shins", 4), ("tee", 4), ("sweater", 4), ("pants", 3), ("shorts", 3)] {
+            let p = part(name);
+            for level in [Level::Far, Level::Near, Level::Closest] {
+                // (The near head's eye sockets are open too, behind the eyes.)
+                if (name, level) != ("head", Level::Near) {
+                    assert_eq!(openings(p, &p.levels[level as usize]), want, "{name} {level:?}");
+                }
+            }
         }
     }
 }

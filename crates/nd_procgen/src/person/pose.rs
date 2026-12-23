@@ -543,11 +543,11 @@ fn stand(rig: &Rig, a: &Act) -> Pose {
     let y = ankle + legs * 0.992 - hips * list.abs().sin() * 0.6;
     p.trunk(Vec3::new(0.0, y, w * hips * 0.42) + pelvis * up, pelvis, chest, head);
     for s in 0..2 {
+        // The feet stay where they were put, one a little ahead and turned
+        // out; only the hips go over to the other leg, whose knee was soft.
         let rest = (0.5 - 0.5 * w * out(s)).clamp(0.0, 1.0);
-        // The leg at ease: a step out and ahead, its knee soft.
-        let x = 0.015 + rest * (0.07 + 0.05 * chance(a.seed, 9));
-        let turned_out = 0.16 + 0.20 * rest;
-        let f = p.foot(s, x, out(s) * (wide + rest * 0.035), turned_out, 0.0, 0.0);
+        let ahead = if (chance(a.seed, 9) < 0.5) == (s == 0) { 0.05 + 0.06 * chance(a.seed, 10) } else { 0.0 };
+        let f = p.foot(s, 0.015 + ahead, out(s) * (wide + ahead * 0.3), 0.16 + ahead * 2.2, 0.0, 0.0);
         p.leg(s, f.0, Vec3::new(1.0, 0.0, out(s) * (0.18 + 0.25 * rest)), f.1, f.2);
     }
     arms_at_ease(&mut p, a, breath);

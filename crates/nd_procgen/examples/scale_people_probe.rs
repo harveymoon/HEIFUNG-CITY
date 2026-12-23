@@ -5,7 +5,8 @@
 
 use nd_procgen::mesh::MeshData;
 use nd_procgen::people::{person_mesh, PersonKey, SIT_BENCH, SIT_GROUND};
-use nd_procgen::people_near::{near_person_mesh, Carry, NearExtras, NearKey};
+use nd_procgen::people_near::{Carry, NearExtras, NearKey};
+use nd_procgen::person::{act_of, posed, Level};
 use nd_sim::looks::Appearance;
 use nd_sim::Tier;
 
@@ -28,7 +29,7 @@ fn band_width(m: &MeshData, y0: f32, y1: f32) -> f32 {
 }
 
 fn key(build: u8, child: bool, ride: bool, sit: u8, style: u8) -> PersonKey {
-    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, tourist: false, sit, bike: 0 }
+    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, sit, ..PersonKey::default() }
 }
 
 fn main() {
@@ -49,7 +50,8 @@ fn main() {
         let (lo, hi) = bbox(&m);
         println!("{:<34} {:>6.3} {:>6.3} {:>6.3} {:>7.3} {:>7.3}", name, hi[1], hi[0] - lo[0], hi[2] - lo[2], band_width(&m, 1.30, 1.42), band_width(&m, 0.80, 0.92));
         let none = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
-        let nm = near_person_mesh(&NearKey { base: k, extras: none });
+        let near = NearKey { base: k, extras: none, face: 0 };
+        let nm = posed(&near, Level::Near, &act_of(&near, 0));
         let (lo, hi) = bbox(&nm);
         println!("{:<34} {:>6.3} {:>6.3} {:>6.3} {:>7.3} {:>7.3}", format!("  near {name}"), hi[1], hi[0] - lo[0], hi[2] - lo[2], band_width(&nm, 1.30, 1.42), band_width(&nm, 0.80, 0.92));
     }

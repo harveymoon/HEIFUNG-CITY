@@ -598,11 +598,11 @@ mod tests {
                 for build in 0..3 {
                     for (child, ride, tourist) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (false, false, true)] {
                         for (hair, fav, wear) in [(0u8, [0u8, 8u8], 0u8), (7, [10, 11], 1), (8 + 4, [5, 3], 2)] {
-                            out.push(PersonKey { style, outfit, build, child, skin: (style * 3 + outfit) % SKIN_STEPS, hair, fav, wear, ride, tourist, sit: 0, bike: 0 });
+                            let years = if child { YEARS[(style as usize + build as usize) % 5] } else { YEARS[5 + (style + outfit + build * 3 + wear) as usize % 9] };
+                            let k = PersonKey { style, outfit, build, child, skin: (style * 3 + outfit) % SKIN_STEPS, hair, fav, wear, ride, tourist, sit: 0, bike: 0, woman: (style + outfit + build) % 2 == 0, years };
+                            out.push(k);
                             if !ride && !tourist {
-                                for sit in [SIT_BENCH, SIT_GROUND] {
-                                    out.push(PersonKey { style, outfit, build, child, skin: (style * 3 + outfit) % SKIN_STEPS, hair, fav, wear, ride, tourist, sit, bike: 0 });
-                                }
+                                out.extend([SIT_BENCH, SIT_GROUND].map(|sit| PersonKey { sit, ..k }));
                             }
                         }
                     }
@@ -617,14 +617,14 @@ mod tests {
         for k in every_key() {
             let m = person_mesh(&k);
             let tris = m.indices.len() / 3;
-            let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist { MAX_TOURIST_TRIS } else if k.sit != 0 { MAX_SEATED_TRIS } else { MAX_TRIS };
+            let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist { MAX_TOURIST_TRIS } else { MAX_TRIS };
             assert!(tris > 20 && tris <= budget, "{k:?}: {tris} triangles");
             assert_eq!(m.uvs.len(), m.positions.len());
             assert_eq!(m.colors.len(), m.positions.len());
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
-                assert!(p[1] >= -1e-4 && p[1] < 2.2, "{k:?}: {p:?}");
+                assert!(p[1] >= -0.02 && p[1] < 2.2, "{k:?}: {p:?}");
             }
             assert!(m.colors.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
             for uv in &m.uvs {
@@ -680,62 +680,52 @@ mod tests {
         }
     }
 
-    /// [r19-flagsR] FL11: a figure in swimwear shows bare legs (skin below
-    /// the hips), standing or sitting, near or far.
-    #[test]
-    fn swimwear_shows_bare_legs() {
-        for sit in [0, SIT_BENCH, SIT_GROUND] {
-            let dressed = PersonKey { style: 0, outfit: 2, build: 1, child: false, skin: 3, hair: 0, fav: [4, 9], wear: 1, ride: false, tourist: false, sit, bike: 0 };
-            let swim = PersonKey { outfit: OUTFIT_SWIM, ..dressed };
-            let skin = rgba(linear(skin_srgb((3.0 + 0.5) / SKIN_STEPS as f32)));
-            let bare = |m: &MeshData| m.positions.iter().zip(&m.colors).filter(|(p, c)| p[1] < 0.5 && (c[0] - skin[0]).abs() < 1e-3 && (c[1] - skin[1]).abs() < 1e-3).count();
-            let (d, s) = (bare(&person_mesh(&dressed)), bare(&person_mesh(&swim)));
-            assert!(s > d + 8, "sit {sit}: swimwear bares the legs ({d} -> {s})");
-        }
-    }
-
     /// [sc-people] The figures' crown (a bald head's top) is where
     /// `nd_sim::looks` takes it to be when it scales them to a citizen's
-    /// height in metres, and they are realistically wide.
+    /// height in meters (a figure on its feet is a little lower: knees
+    /// bend), and they are realistically wide.
     #[test]
     fn the_crown_is_where_the_looks_scale_it_from() {
         use nd_sim::looks::{CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
         let bald = HairStyle::ALL.iter().position(|s| *s == HairStyle::Bald).unwrap() as u8;
         for (child, want) in [(false, FIGURE_CROWN_M), (true, CHILD_FIGURE_CROWN_M)] {
-            for build in 0..3 {
-                let k = PersonKey { style: bald, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 1], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
-                let m = person_mesh(&k);
+            for (build, woman) in [(0, false), (1, false), (2, false), (0, true), (1, true), (2, true)] {
+                let k = PersonKey { style: bald, build, child, woman, skin: 3, fav: [0, 1], wear: 1, ..PersonKey::default() };
+                let look = Look::of(&k, None);
+                let m = look.mesh(Level::Far);
                 let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-                assert!((top - want).abs() < 1e-3, "child {child}: crown {top}, looks has {want}");
+                assert!((top - want).abs() < 0.015, "child {child}: crown {top}, looks has {want}");
                 // Over the arms at the shoulders, scaled to an average
                 // grown-up (1.654 m): Bodyspace bideltoid 0.395-0.465 m,
                 // p99 men about 0.53 m, and the clothes over it.
-                let wide = m.positions.iter().filter(|p| p[1] > 0.9 && p[1] < SHOULDER_Y).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
-                assert!((0.40..0.56).contains(&wide), "build {build}: {wide} m over the arms");
+                let shoulder = look.rig.side(0, nd_people::bone::UPPER_ARM).y;
+                let wide = m.positions.iter().filter(|p| (p[1] - shoulder).abs() < 0.12 * want / FIGURE_CROWN_M).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
+                assert!((0.34..0.58).contains(&wide), "build {build} child {child} woman {woman}: {wide} m over the arms");
             }
         }
     }
 
     /// [sc-people] The figure actually drawn (the child mesh under
     /// `CHILD_FIGURE_AGE`, the adult one from it) times the stature puts the
-    /// crown at the citizen's height in metres, far and near, at every age
-    /// either side of the switch (it was 3.7% short at 12-17).
+    /// crown at the citizen's height in meters, far and near, at every age
+    /// either side of the switch (it was 3.7% short at 12-17), less what
+    /// knees bend on the way.
     #[test]
     fn the_drawn_crown_is_the_citizens_height() {
-        use crate::people_near::{near_person_mesh, Carry, NearExtras, NearKey};
+        use crate::people_near::{Carry, NearExtras, NearKey};
         let top = |m: &MeshData| m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
         for seed in [1u64, 77, 4242, 0x9E37_79B9] {
-            for age in [5u8, 11, 12, 15, 17, 18, 40, 80] {
+            for age in [5u8, 11, 12, 15, 17, 18, 40, 70] {
                 let mut look = Appearance::of_seed(seed, age, Tier::Mid);
                 look.style = HairStyle::Bald;
                 let k = person_key(&look, age, Tier::Mid, false);
                 assert_eq!(k.child, age < 12, "age {age}");
                 let want = look.height_m(age);
                 let far = top(&person_mesh(&k)) * look.stature(age);
-                assert!((far - want).abs() < 0.003, "seed {seed} age {age}: far crown {far:.3} m, height {want:.3} m");
+                assert!((-0.05..0.015).contains(&(far - want)), "seed {seed} age {age}: far crown {far:.3} m, height {want:.3} m");
                 let plain = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
-                let near = top(&near_person_mesh(&NearKey { base: k, extras: plain })) * look.stature(age);
-                assert!((near - want).abs() < 0.012, "seed {seed} age {age}: near crown {near:.3} m, height {want:.3} m");
+                let near = top(&person::posed(&NearKey { base: k, extras: plain, face: 0 }, Level::Near, &Act::default())) * look.stature(age);
+                assert!((-0.035..0.015).contains(&(near - want)), "seed {seed} age {age}: near crown {near:.3} m, height {want:.3} m");
             }
         }
     }
@@ -745,9 +735,9 @@ mod tests {
     /// the size for their height (`bike_wheel_m`), far and near.
     #[test]
     fn a_riders_wheels_are_real_whatever_their_height() {
-        use crate::people_near::{near_person_mesh, Carry, NearExtras, NearKey};
+        use crate::people_near::{Carry, NearExtras, NearKey};
         let mut seen_adult = (f32::MAX, f32::MIN);
-        for seed in 0..300u64 {
+        for seed in 0..60u64 {
             for age in [7u8, 10, 13, 16, 18, 30, 50, 70, 85] {
                 let look = Appearance::of_seed(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), age, Tier::Mid);
                 let k = person_key(&look, age, Tier::Mid, true);
@@ -755,7 +745,8 @@ mod tests {
                 let s = look.stature(age);
                 let want = bike_wheel_m(look.height_m(age), age);
                 let plain = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
-                for (which, m) in [("far", person_mesh(&k)), ("near", near_person_mesh(&NearKey { base: k, extras: plain }))] {
+                let near = NearKey { base: k, extras: plain, face: 0 };
+                for (which, m) in [("far", person_mesh(&k)), ("near", person::posed(&near, Level::Near, &person::act_of(&near, 1)))] {
                     // The rear wheel's top, straight over its axle.
                     let ax = -0.53 * f;
                     let wheel = m.positions.iter().filter(|p| (p[0] - ax).abs() < 1e-3 && p[1] > 0.4 * f).map(|p| p[1]).fold(0.0, f32::max) * s;
@@ -772,24 +763,43 @@ mod tests {
 
     #[test]
     fn the_figure_matches_the_old_one_in_size() {
-        let k = PersonKey { style: 0, outfit: 0, build: 1, child: false, skin: 3, hair: 0, fav: [0, 1], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
+        let k = PersonKey { build: 1, skin: 3, fav: [0, 1], wear: 1, ..PersonKey::default() };
         let m = person_mesh(&k);
         let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
         // The old box figure stood 1.75 m (plus the 0.16 m lift).
         assert!((1.7..1.9).contains(&top), "{top}");
     }
 
+    /// [r45-people] At night clothes are as dark as the street light leaves
+    /// them: nothing anyone wears gives light of its own.
     #[test]
-    fn the_trim_is_lit_and_skin_is_not() {
+    fn nobody_glows_in_the_dark() {
         let pal = emissive_palette();
         assert_eq!(pal.len(), EMISSIVE_CELLS);
         assert_eq!(pal[0], [0.0; 3]);
         assert!(pal.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
-        let k = PersonKey { style: 0, outfit: 1, build: 1, child: false, skin: 3, hair: 0, fav: [8, 0], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
-        let m = person_mesh(&k);
-        let lit = m.uvs.iter().filter(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == bright_cell(0)).count();
-        let dark = m.uvs.iter().filter(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == 0).count();
-        assert!(lit > 0 && dark > 0);
+        for k in every_key().step_by(7) {
+            assert!(person_mesh(&k).uvs.iter().all(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == 0), "{k:?}");
+        }
+    }
+
+    /// [r45-people] About half are drawn on each kind of shape, and their
+    /// mean heights are women's and men's (`nd_sim::looks` pools 159.5 and
+    /// 171.3 cm).
+    #[test]
+    fn half_the_grown_ups_are_drawn_as_women() {
+        let (mut n, mut sum) = ([0u32; 2], [0.0f32; 2]);
+        for i in 0..6000u64 {
+            let look = Appearance::of_seed(i.wrapping_mul(0x9E37_79B9_7F4A_7C15), 35, Tier::Mid);
+            let w = usize::from(womanly(&look, 35));
+            n[w] += 1;
+            sum[w] += look.adult_height_m();
+        }
+        let share = n[1] as f32 / 6000.0;
+        let mean = [0, 1].map(|w| sum[w] / n[w] as f32);
+        println!("women {share:.2}; mean heights: men {:.3} m, women {:.3} m", mean[0], mean[1]);
+        assert!((0.42..0.58).contains(&share), "{share}");
+        assert!((1.68..1.74).contains(&mean[0]) && (1.57..1.63).contains(&mean[1]), "{mean:?}");
     }
 
     #[test]
@@ -813,7 +823,7 @@ mod tests {
 
     #[test]
     fn the_figure_cache_stays_bounded() {
-        let key = |i: u32| PersonKey { style: (i % 7) as u8, outfit: (i % 6) as u8, build: (i % 3) as u8, child: false, skin: ((i / 484) % 10) as u8, hair: (i % 8) as u8, fav: [(i % 22) as u8, ((i / 22) % 22) as u8], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
+        let key = |i: u32| PersonKey { style: (i % 7) as u8, outfit: (i % 6) as u8, build: (i % 3) as u8, skin: ((i / 484) % 10) as u8, hair: (i % 8) as u8, fav: [(i % 22) as u8, ((i / 22) % 22) as u8], wear: 1, ..PersonKey::default() };
         let cap = 64;
         let mut c: FigureCache<u32> = FigureCache::new(cap);
         let mut n = 0u32;

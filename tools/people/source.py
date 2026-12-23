@@ -6,6 +6,8 @@ import os
 
 import numpy as np
 
+import rig
+
 AGES = ("baby", "child", "young", "old")
 SEXES = ("female", "male")
 KINDS = ("african", "asian", "caucasian")
@@ -20,7 +22,7 @@ class Source:
     def __init__(self, folder):
         self.folder = folder
         self.used = {}
-        self._targets = {}
+        self._targets, self._rig = {}, {}
         self._read_base()
 
     def read(self, rel):
@@ -62,22 +64,27 @@ class Source:
 
     def skeleton(self):
         """Joint name -> the vertices whose mean it is; bone -> (parent, head, tail)."""
-        s = json.loads(self.read("rigs/default.mhskel").decode("utf-8"))
-        return s["joints"], {n: (b["parent"], b["head"], b["tail"]) for n, b in s["bones"].items()}
+        if "bones" not in self._rig:
+            s = json.loads(self.read("rigs/default.mhskel").decode("utf-8"))
+            self._rig["bones"] = s["joints"], {n: (b["parent"], b["head"], b["tail"]) for n, b in s["bones"].items()}
+        return self._rig["bones"]
 
     def weights(self):
         """Bone -> (vertex indices, weights)."""
-        w = json.loads(self.read("rigs/default_weights.mhw").decode("utf-8"))["weights"]
-        return {b: (np.array([x[0] for x in l], int), np.array([x[1] for x in l])) for b, l in w.items() if l}
+        if "weights" not in self._rig:
+            w = json.loads(self.read("rigs/default_weights.mhw").decode("utf-8"))["weights"]
+            self._rig["weights"] = {b: (np.array([x[0] for x in l], int), np.array([x[1] for x in l])) for b, l in w.items() if l}
+        return self._rig["weights"]
 
     # ── the average people the game mixes ────────────────────────────────
 
     def average(self, sex, age):
-        """The middle build of a sex and age, the three kinds of face in equal parts."""
+        """The middle build of a sex and age, the three kinds of face in equal
+        parts, the hands at ease."""
         d = self.base + self.target(f"macrodetails/universal-{sex}-{age}-averagemuscle-averageweight")
         for k in KINDS:
             d = d + self.target(f"macrodetails/{k}-{sex}-{age}") / 3.0
-        return d
+        return rig.at_ease(self, d)
 
     def build(self, sex, age, muscle, weight):
         """What a build adds to the average of its sex and age."""

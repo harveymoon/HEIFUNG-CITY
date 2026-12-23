@@ -40,6 +40,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # -I leaves the script's own folder off the path.
 import cuts as ct  # noqa: E402
+import far  # noqa: E402
 import files as fl  # noqa: E402
 import meshops as mo  # noqa: E402
 import parts as pt  # noqa: E402
@@ -70,17 +71,19 @@ def make(kit, only=None):
     def head():
         # Down to a little under the widest collar.
         f = np.where(arms | legs | (v[:, 1] - kit.hip < 3.0), -1, -wd.neckline(kit, v, 1.0, 1.16))
+        # (A collar's line says nothing about the back of the skull.)
+        f[(part == ct.TORSO) & (v[:, 1] > kit.ref.h("neck")[1] + 0.3)] = 1.0
         seen, inner = pt.shown(kit)
         return pt.Skin(kit, "head", np.nonzero(seen & (f[tris] > 0).any(1))[0], f, shut=1.0, inner=inner)
 
     hair = lambda name, line, high: lambda: pt.Hair(kit, name, line, high, scalp())
     top_of = lambda p: ct.smoothstep(7.7, 8.3, p[:, 1])
     all_ = {
-        "head": (head, (2800, 500, 34)),
+        "head": (head, (2800, 500, 0)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
         "brows": (lambda: pt.Brows(kit, scalp()), (110, 20, 0)),
-        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1000, 200, 18)),
-        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (860, 160, 16)),
+        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1000, 200, 0)),
+        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (860, 160, 0)),
         "hands": (lambda: pt.Skin(kit, "hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
         "arms": (lambda: pt.Skin(kit, "arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1150, 340, 20)),
         "shins": (lambda: pt.Skin(kit, "shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
@@ -154,6 +157,8 @@ FACES = [
     ("smile", [], ["expression/units/caucasian/mouth-corner-puller"]),
 ]
 FACE_PARTS = ("head", "eyes", "brows", "hair_short", "hair_buzz")
+# Far levels that are built, not thinned.
+FAR = {"head": far.head, "hair_short": far.hair, "hair_buzz": far.hair}
 
 # ── levels ───────────────────────────────────────────────────────────────────
 
@@ -195,7 +200,7 @@ def levels(kit, part, goals, looks):
     c = closest[who["band"][closest].max(1) < ct.INSIDE]
     eye = [part.mix(kit.ref.v)] if part.name == "head" else []
 
-    def shut(c, eyes):
+    def shut(c):
         t = who["p"][c]
         if not eye:
             return c
@@ -203,7 +208,7 @@ def levels(kit, part, goals, looks):
         for loop in mo.loops(t):
             p = eye[0][loop]
             by_eye = p[:, 1].mean() > kit.mouth[1] + 0.45 and np.abs(p[:, 0].mean()) < 0.6
-            if np.ptp(p, 0).max() < 1.0 and (eyes or not by_eye):
+            if np.ptp(p, 0).max() < 1.0 and not by_eye:
                 ids = np.array([at[(loop[i], loop[(i + 1) % len(loop)])][0] for i in range(len(loop))])
                 c = np.concatenate([c, ids[mo.zip_shut(np.array(loop), eye[0])]])
         return c
@@ -220,9 +225,9 @@ def levels(kit, part, goals, looks):
             some.setdefault(int(a), int(b))
         return np.vectorize(some.get)(d)
 
-    near = thin(shut(c, False), goals[1], True)
+    near = thin(shut(c), goals[1], True)
     # From far away there is no texture: seams may close.
-    far = thin(shut(near, True), goals[2], False, loose=0.02 if part.name == "head" else -0.2) if goals[2] else np.zeros((0, 3), int)
+    far = thin(near, goals[2], False, loose=-0.2) if goals[2] else np.zeros((0, 3), int)
     return who, [closest, near, far]
 
 
@@ -273,8 +278,10 @@ def four(w):
     return idx.astype("u1"), b.astype("u1")
 
 
-def write_part(path, part, lv, ps, vp, uv, band, rows, normals, sky, tone, ends, tolerance):
-    P, V = len(ps), len(vp)
+def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
+    """`rows`: every position on every corner body; `of`: weights, normals,
+    sky and tone of each position."""
+    P, V = rows.shape[1] // 3, len(vp)
     mean, dirs, amount = pack(rows, tolerance)
     b = bytearray(b"NDP1")
     count = lambda l: (int(vp[l].max()) + 1 if len(l) else 0, int(l.max()) + 1 if len(l) else 0, len(l))
@@ -288,7 +295,7 @@ def write_part(path, part, lv, ps, vp, uv, band, rows, normals, sky, tone, ends,
         fine = np.abs(a).max() / 127 > tolerance * 0.12
         b += struct.pack("<B", 2 if fine else 1) + (np.round(d * 32767).astype("<i2") if fine else np.round(d * 127).astype("i1")).tobytes()
     b += (amount * METER).astype("<f4").tobytes()
-    i4, w4 = four(part.w[ps])
+    i4, w4 = four(of["weights"])
     b += i4.tobytes() + w4.tobytes()
     lo, hi = uv.min(0), uv.max(0)
     b += struct.pack("<4f", *lo, *((hi - lo) / 65535))
@@ -297,12 +304,12 @@ def write_part(path, part, lv, ps, vp, uv, band, rows, normals, sky, tone, ends,
     for l in reversed(lv):
         b += l.astype("<u2").tobytes()
         n = count(l)[0]
-        for x in (sky[ps], tone[ps]):
+        for x in (of["sky"], of["tone"]):
             b += np.round(np.clip(spread(x, base, lv[0], vp, band, n), 0, 1) * 255).astype("u1").tobytes()
         # What the thinned faces' own normals lack.
         if n:
             low = mo.vertex_normals(base[:n], vp[l])
-            b += np.round(np.clip(normals[ps[:n]] - low, -1.98, 1.98) * 64).astype("i1").tobytes()
+            b += np.round(np.clip(ct.unit(of["normals"][:n]) - low, -1.98, 1.98) * 64).astype("i1").tobytes()
     # The sliders of a face, for what sits on the head: two ends each, the
     # offsets of the positions they move.
     b += struct.pack("<I", len(ends) // 2)
@@ -328,7 +335,9 @@ def spread(x, p, closest, vp, band, n):
     w = sum(np.bincount(t[:, i], area, len(p)) for i in range(3))
     to = np.array([np.argmin(((p[:n] - q) ** 2).sum(1)) for q in p])
     w = np.maximum(w, 1e-9 * (np.arange(len(p)) < n))
-    return np.bincount(to, w * x, n) / np.bincount(to, w, n)
+    near = np.bincount(to, w, n)
+    # (One nobody is next to keeps its own.)
+    return np.where(near > 0, np.bincount(to, w * x, n) / np.maximum(near, 1e-30), x[:n])
 
 
 CREDITS = """# The people of HEIFUNG://CITY
@@ -396,10 +405,19 @@ def build(only):
         part = made[n]
         who, lv = levels(kit, part, goals, looks)
         lv, ps, vp, uv, band = near_first(who, lv)
-        rows = np.array([part.shape(s)[0][ps].ravel() for s in [kit.ref] + bodies])
-        ends = [None if s is None else part.shape(s)[0][ps] - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
-        size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), part, lv, ps, vp, uv, band, rows, part.shape(kit.ref)[1], sky[n], tones(part, kit), ends, 0.02 if n in ("head", "eyes", "brows") else 0.035)
-        say(f"{n}: {[len(l) for l in lv]} faces, {len(ps)} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
+        take = lambda x: x[ps]
+        if n in FAR:
+            # Its far level is built: corners of its own, before all others.
+            m, t = FAR[n](part, kit.ref)
+            own = len(m)
+            lv = [lv[0] + own, lv[1] + own, t]
+            vp, uv, band = np.concatenate([np.arange(own), vp + own]), np.concatenate([np.full((own, 2), 0.5), uv]), np.concatenate([np.zeros(own, int), band])
+            take = lambda x: np.concatenate([m @ x, x[ps]])
+        rows = np.array([take(part.shape(s)[0]).ravel() for s in [kit.ref] + bodies])
+        ends = [None if s is None else take(part.shape(s)[0]) - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
+        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part, kit)))
+        size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), lv, vp, uv, band, rows, of, ends, 0.02 if n in ("head", "eyes", "brows") else 0.035)
+        say(f"{n}: {[len(l) for l in lv]} faces, {rows.shape[1] // 3} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
     if not only:
         write_body(kit, bodies)
         with open(os.path.join(OUT, "CREDITS.md"), "w", encoding="utf-8", newline="\n") as f:
@@ -532,6 +550,10 @@ def check():
             t = p.faces[level]
             if len(t) and t.max() >= p.counts[level][1]:
                 bad.append(f"{n}: a {name} face beyond its vertices")
+        for level in (0, 2):
+            holes = len(mo.loops(p.p[p.faces[level]])) - OPEN.get(n, 99) if len(p.faces[level]) else 0
+            if holes > 0:
+                bad.append(f"{n}: {holes} holes at the {fl.LEVELS[level]} level")
         if len(p.sliders) not in (0, len(body.faces)):
             bad.append(f"{n}: {len(p.sliders)} sliders of {len(body.faces)}")
         if n in SKIN and not open_skin(p, body):
@@ -550,6 +572,9 @@ def check():
     return not bad
 
 
+# Where a part is open, another one begins: a neck, cuffs, hems. More would be
+# a hole to look through someone by.
+OPEN = {"head": 1, "hair_short": 1, "hair_buzz": 1, "hands": 2, "arms": 2, "shins": 4, "tee": 4, "sweater": 4, "pants": 3, "shorts": 3}
 # Every part is one or the other; skin has a rule for where it may be.
 SKIN = ("head", "hands", "arms", "shins")
 NOT_SKIN = ("eyes", "brows", "hair_short", "hair_buzz", "tee", "sweater", "pants", "shorts", "sneakers")

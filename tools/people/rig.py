@@ -91,6 +91,58 @@ class Rig:
         return np.array(out)
 
 
+# The source's hands are spread flat. At ease the fingers lie side by side
+# (rad toward the thumb's side, in the palm's plane) and bend at their three
+# joints, the little one most; the thumb comes in toward them (in the palm's
+# plane, over the palm, and at its two joints).
+EASE = {2: (-0.09, -0.06, 0.12, 0.06), 3: (-0.03, 0.02, 0.16, 0.08), 4: (0.03, 0.10, 0.20, 0.10), 5: (0.09, 0.17, 0.22, 0.12)}
+THUMB = (0.16, 0.34, 0.10, 0.12)
+
+
+def at_ease(src, v):
+    """A body with its hands at ease (the marks of its joints have weights too,
+    so they go along)."""
+    joints, _ = src.skeleton()
+    w = src.weights()
+    out = v.copy()
+    unit = lambda x: x / np.linalg.norm(x)
+    for s in "LR":
+        j = lambda n: v[joints[n.replace("____", f".{s}____")]].mean(0)
+        wrist = j("wrist____head")
+        base = {f: j(f"finger{f}-1____head") for f in range(2, 6)}
+        ahead = unit(np.mean(list(base.values()), 0) - wrist)
+        over = base[2] - base[5]
+        over = unit(over - ahead * (over @ ahead))
+        # Out of the palm, on the side the fingers bend to.
+        palm = np.cross(ahead, over)
+        tips = np.mean([j(f"finger{f}-3____tail") - base[f] for f in (3, 4)], 0)
+        palm = palm * np.sign(palm @ (tips - ahead * (tips @ ahead)))
+        close = np.cross(ahead, palm)  # a turn about it closes the hand
+        moves = {}
+        for f in range(1, 6):
+            at = [j(f"finger{f}-{k}____head") for k in (1, 2, 3)]
+            d = unit(at[1] - at[0])
+            if f == 1:
+                side = np.sign(np.cross(ahead, d) @ palm)
+                r = rot(ahead, THUMB[1] * np.sign(np.cross(ahead, over) @ palm)) @ rot(palm, -THUMB[0] * side)
+                axis = unit(np.cross(d, unit(np.mean([base[2], base[3]], 0) + palm * 0.4 - at[2])))
+                bends = (0.0, THUMB[2], THUMB[3])
+            else:
+                lies, *bends = EASE[f]
+                whole = j(f"finger{f}-3____tail") - at[0]
+                r, axis = rot(np.cross(ahead, over), lies - np.arctan2(whole @ over, whole @ ahead)), close
+            turn, place = r @ rot(axis, bends[0]), at[0]
+            for k in range(3):
+                if k:
+                    place = place + turn @ (at[k] - at[k - 1])
+                    turn = turn @ rot(axis, bends[k])
+                moves[f"finger{f}-{k + 1}"] = (turn, at[k], place)
+        for b, (turn, a, place) in moves.items():
+            i, x = w[f"{b}.{s}"]
+            out[i] += x[:, None] * ((v[i] - a) @ turn.T + place - v[i])
+    return out
+
+
 def rot(axis, a):
     axis = np.asarray(axis, float) / np.linalg.norm(axis)
     x, y, z = axis
