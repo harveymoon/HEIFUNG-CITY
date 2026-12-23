@@ -588,7 +588,9 @@ pub fn site(g: &mut Geometry, c: &Ctx, e: &Extras, progress: f32) {
         }
         // Netting at the working floors.
         if frame_h > fh * 2.0 && k < 1.0 {
-            extrude(g, f, Tarp, &offset_poly(&base, -0.4), y0 + frame_h - 2.0 * fh, y0 + frame_h + 1.0, [0.18, 0.32, 0.22]);
+            for face in c.faces(&offset_poly(&base, -0.4)) {
+                super::construction::netting(g, c, &face, 0.0, y0 + frame_h - 2.0 * fh, y0 + frame_h + 1.0, 3.0);
+            }
         }
         // The cladding climbing in the fit-out, the flats lit behind it.
         if fit_k > 0.0 {

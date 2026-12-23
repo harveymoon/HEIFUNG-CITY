@@ -41,7 +41,7 @@ use glam::Vec3;
 use nd_sim::districts::Look;
 use nd_sim::hash::{mix as hmix, unit};
 use nd_sim::paintwork::Paint;
-use nd_sim::LandUse;
+use nd_sim::{LandUse, Tier};
 use Surface::*;
 
 /// How far off a building of the same style still counts against a finish.
@@ -94,8 +94,8 @@ impl RoofCover {
         match self {
             RoofCover::Felt => (RoofFelt, linear(0x4C4D50)),
             RoofCover::Membrane => (RoofFelt, linear(0xCFCEC8)),
-            RoofCover::GreenPaint => (RoofFelt, linear(0x6A8876)),
-            RoofCover::Tiles => (Pavers, linear(0x8E6353)),
+            RoofCover::GreenPaint => (RoofFelt, linear(0x6F8378)),
+            RoofCover::Tiles => (Pavers, linear(0x86675A)),
             RoofCover::Ballast => (Gravel, linear(0xA39C8E)),
             RoofCover::Silver => (RoofFelt, linear(0x9FA5AA)),
             RoofCover::Bare => (Concrete, linear(0x8B8880)),
@@ -123,8 +123,10 @@ pub struct Coat {
 
 /// [r42-look] (B22) Debris netting on a tower going up, the contractor's own
 /// (sRGB): every league tower wore the same green, and with the same pale
-/// glazing five of them on one street read as one tower copied.
-pub const NETS: [u32; 6] = [0x5F7F6A, 0x4F6F94, 0xC9C8C0, 0x4A4C50, 0xB58A5C, 0x8A857A];
+/// glazing five of them on one street read as one tower copied. [r43-color]
+/// The one list for every scaffold in town, as such nets look after a summer:
+/// green, blue gray, off-white, charcoal, tan, gray.
+pub const NETS: [u32; 6] = [0x5E7567, 0x5C6F84, 0xB4B1A6, 0x4A4C50, 0x9C8A70, 0x827E76];
 
 impl Coat {
     /// The netting's color, linear.
@@ -166,18 +168,18 @@ fn seen(c: [f32; 3]) -> Vec3 {
 
 /// Homes: brick, tile, stucco and concrete, as a dense Asian city wears.
 const HOMES: &[Finish] = &[
-    f(Brick, 0x9A5644, 0x7C8E98, 0.80),
-    f(Brick, 0x6B4C40, 0x6F7C84, 0.80),
+    f(Brick, 0x9A5644, 0x7C8E98, 0.35),
+    f(Brick, 0x6B4C40, 0x6F7C84, 0.40),
     f(Brick, 0xB09A7C, 0x7F908E, 0.80),
     f(Tile, 0xD6D3CA, 0x8A9FAE, 1.00),
     f(Plaster, 0xD2C3A2, 0x7C8E98, 1.00),
-    f(Tile, 0xC4A092, 0x86949A, 0.70),
-    f(Plaster, 0xA3B09E, 0x768A87, 0.50),
-    f(Plaster, 0x9DAAB4, 0x7990A0, 0.50),
-    f(Plaster, 0xB8936A, 0x7F8888, 0.50),
+    f(Tile, 0xC4A092, 0x86949A, 0.50),
+    f(Plaster, 0xA3B09E, 0x768A87, 0.45),
+    f(Plaster, 0x9DAAB4, 0x7990A0, 0.55),
+    f(Plaster, 0xB8936A, 0x7F8888, 0.35),
     f(Concrete, 0x99968F, 0x7C8890, 1.00),
-    f(Tile, 0x5E6266, 0x647078, 0.70),
-    f(Plaster, 0xA06E5A, 0x7F8888, 0.50),
+    f(Tile, 0x5E6266, 0x647078, 0.60),
+    f(Plaster, 0xA06E5A, 0x7F8888, 0.25),
     f(Tile, 0x8A9C97, 0x6F8785, 0.50),
     f(Plaster, 0xDEDACF, 0x8A9CA6, 1.00),
 ];
@@ -186,31 +188,31 @@ const HOMES: &[Finish] = &[
 const TOWERS: &[Finish] = &[
     f(Panel, 0xB4B9BC, 0x6F8CA3, 1.00),
     f(Stone, 0xD6D0C4, 0x7C95A0, 1.00),
-    f(Panel, 0x6B5846, 0x7C6C58, 0.60),
-    f(Panel, 0x3E4246, 0x48535C, 0.80),
+    f(Panel, 0x6B5846, 0x7C6C58, 0.35),
+    f(Panel, 0x3E4246, 0x48535C, 0.55),
     f(Stone, 0xB5A48A, 0x71897F, 0.80),
     f(Panel, 0x737C78, 0x5F8478, 0.50),
-    f(Panel, 0x9A8C74, 0x8F8470, 0.35),
-    f(Stone, 0x9C8880, 0x7C868E, 0.60),
-    f(Panel, 0x4C5A6C, 0x4A6684, 0.60),
+    f(Panel, 0x9A8C74, 0x8F8470, 0.30),
+    f(Stone, 0x9C8880, 0x7C868E, 0.55),
+    f(Panel, 0x4C5A6C, 0x4A6684, 0.50),
     f(Concrete, 0xA3A19B, 0x74899A, 1.00),
-    f(Panel, 0xE2E2DE, 0x93A9B8, 0.90),
-    f(Brick, 0x8A5244, 0x717D84, 0.40),
+    f(Panel, 0xE2E2DE, 0x93A9B8, 1.00),
+    f(Brick, 0x8A5244, 0x717D84, 0.20),
 ];
 
 /// The neon and night looks: dark walls, but each its own dark, and a pale
 /// or a brick one among them.
 const DARK: &[Finish] = &[
     f(Panel, 0x3C3D41, 0x465058, 1.00),
-    f(Brick, 0x63382F, 0x57514E, 0.70),
+    f(Brick, 0x63382F, 0x57514E, 0.35),
     f(Panel, 0x3A4656, 0x3F5A74, 0.70),
-    f(Panel, 0x38463F, 0x446458, 0.50),
-    f(Panel, 0x62503C, 0x75624A, 0.60),
+    f(Panel, 0x38463F, 0x446458, 0.45),
+    f(Panel, 0x62503C, 0x75624A, 0.45),
     f(Plaster, 0x4E444E, 0x565260, 0.25),
-    f(Stone, 0x8A8680, 0x6C8089, 0.80),
+    f(Stone, 0x8A8680, 0x6C8089, 1.00),
     f(Concrete, 0x6C6F72, 0x566B78, 1.00),
-    f(Panel, 0xB5AFA3, 0x7C919E, 0.60),
-    f(Brick, 0x7F5C4A, 0x6B7270, 0.60),
+    f(Panel, 0xB5AFA3, 0x7C919E, 0.80),
+    f(Brick, 0x7F5C4A, 0x6B7270, 0.40),
     f(Panel, 0x78848E, 0x607F97, 0.70),
     f(Panel, 0x857860, 0x827660, 0.30),
 ];
@@ -219,14 +221,14 @@ const DARK: &[Finish] = &[
 const WORKS: &[Finish] = &[
     f(Metal, 0xB0B4B4, 0x7C8A92, 1.00),
     f(Metal, 0x84948A, 0x7C8A92, 0.60),
-    f(Metal, 0x86503F, 0x7C8A92, 0.60),
+    f(Metal, 0x86503F, 0x7C8A92, 0.40),
     f(Metal, 0x5C7284, 0x7C8A92, 0.60),
-    f(Metal, 0xC8C1AC, 0x7C8A92, 0.80),
-    f(Brick, 0x8A5344, 0x7C8A92, 0.80),
+    f(Metal, 0xC8C1AC, 0x7C8A92, 1.00),
+    f(Brick, 0x8A5344, 0x7C8A92, 0.50),
     f(Concrete, 0x96948C, 0x7C8A92, 1.00),
     f(Metal, 0x5D5F60, 0x7C8A92, 0.70),
     f(Brick, 0xA58E72, 0x7C8A92, 0.60),
-    f(Metal, 0xAE9466, 0x7C8A92, 0.30),
+    f(Metal, 0xAE9466, 0x7C8A92, 0.25),
 ];
 
 /// Old Town: stone, lime wash and brick.
@@ -244,13 +246,13 @@ const OLD: &[Finish] = &[
 
 /// Brick quarters (Foundry Row, the Empire District).
 const BRICKS: &[Finish] = &[
-    f(Brick, 0x99503C, 0x74848C, 0.80),
-    f(Brick, 0x7A3A30, 0x74848C, 0.80),
-    f(Brick, 0xBF9C6C, 0x74848C, 0.80),
+    f(Brick, 0x99503C, 0x74848C, 0.65),
+    f(Brick, 0x7A3A30, 0x74848C, 0.55),
+    f(Brick, 0xBF9C6C, 0x74848C, 0.70),
     f(Brick, 0x5C4038, 0x74848C, 0.80),
     f(Brick, 0xB0705A, 0x74848C, 0.80),
-    f(Brick, 0xD4CCBC, 0x74848C, 0.80),
-    f(Stone, 0xC2B598, 0x74848C, 0.80),
+    f(Brick, 0xD4CCBC, 0x74848C, 1.00),
+    f(Stone, 0xC2B598, 0x74848C, 1.00),
     f(Stone, 0x7C5847, 0x74848C, 0.80),
     f(Brick, 0x54585C, 0x74848C, 0.80),
     f(Brick, 0x8F7A62, 0x74848C, 0.80),
@@ -300,15 +302,15 @@ const GREEN: &[Finish] = &[
 
 /// The campuses: pale panels, a dark or a bright one, tinted glass.
 const CAMPUS: &[Finish] = &[
-    f(Panel, 0xE2E2DC, 0x8CB4C8, 0.80),
+    f(Panel, 0xE2E2DC, 0x8CB4C8, 1.00),
     f(Panel, 0xA8B0B4, 0x6C98B8, 0.80),
     f(Panel, 0x54585C, 0x587482, 0.80),
-    f(Concrete, 0xB4B0A6, 0x7CA49C, 0.80),
-    f(Panel, 0xC87C4C, 0x8C9CA4, 0.80),
-    f(Panel, 0x7CA48C, 0x74A894, 0.80),
+    f(Concrete, 0xB4B0A6, 0x7CA49C, 1.00),
+    f(Panel, 0xC87C4C, 0x8C9CA4, 0.40),
+    f(Panel, 0x7CA48C, 0x74A894, 0.55),
     f(Brick, 0xA86C54, 0x7C94A0, 0.80),
-    f(Panel, 0x5C84A4, 0x5C90B8, 0.80),
-    f(Panel, 0xD6BC7C, 0xA89C74, 0.80),
+    f(Panel, 0x5C84A4, 0x5C90B8, 0.55),
+    f(Panel, 0xD6BC7C, 0xA89C74, 0.45),
     f(Siding, 0xA88460, 0x86A2AC, 0.80),
 ];
 
@@ -367,6 +369,9 @@ const TONES: [f32; 3] = [0.62, 1.0, 1.36];
 /// How far a finish is grayed: weather, dust and the camera take that much
 /// of a paint card's color, the pale tones more.
 const FADED: f32 = 0.22;
+/// [r43-color] And of a wall color still strong after that, what a wall that
+/// stands in all weather keeps (`old_paint::faded`).
+const KEPT: f32 = 0.6;
 /// No paint is whiter than this (linear).
 const WHITEST: f32 = 0.86;
 
@@ -374,7 +379,7 @@ const WHITEST: f32 = 0.86;
 fn weathered_tone(hex: u32, k: f32) -> [f32; 3] {
     let c = linear(hex);
     let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    toned(mix(c, [l; 3], FADED + 0.22 * (k - 1.0).max(0.0)), k)
+    crate::old_paint::faded(toned(mix(c, [l; 3], FADED + 0.22 * (k - 1.0).max(0.0)), k), KEPT)
 }
 
 fn toned(c: [f32; 3], k: f32) -> [f32; 3] {
@@ -402,10 +407,24 @@ fn glassy(s: Style) -> bool {
     matches!(s.def().family, Family::Spire | Family::Office) || s == Style::Supertall
 }
 
+/// How much a finish's rarity (`1 - common`) weighs beside the chance of a
+/// seed (0.8) and the likeness of a neighbor next door (up to 12).
+const TASTE: f32 = 1.3;
+
+/// What a tone other than the finish's own costs: the poor quarters go to
+/// the darker one and leave the pale, the rich the other way around.
+fn off_tone(tier: Tier, tone: usize) -> f32 {
+    match (tone, tier) {
+        (1, _) => 0.0,
+        (0, Tier::High) | (2, Tier::Low) => 0.5,
+        _ => 0.15,
+    }
+}
+
 /// The coat a building of `style` puts on beside `near` (the older buildings
 /// around it): the finish and tone least like theirs, by its seed between
 /// equals. `None`: it keeps the generator's colors.
-pub fn pick(style: Style, look: Option<Look>, land_use: LandUse, seed: u64, near: &[Beside]) -> Option<Coat> {
+pub fn pick(style: Style, look: Option<Look>, land_use: LandUse, tier: Tier, seed: u64, near: &[Beside]) -> Option<Coat> {
     let glassy = glassy(style);
     // Each neighbor in reach: its colors, and how much it counts. Next door
     // counts far more than the other end of the street.
@@ -422,7 +441,7 @@ pub fn pick(style: Style, look: Option<Look>, land_use: LandUse, seed: u64, near
         let glass = seen(weathered_tone(fin.glass, 1.0));
         for (j, k) in TONES.iter().enumerate() {
             let wall = seen(weathered_tone(fin.color, *k));
-            let taste = unit(hmix(seed, (0xC0A7 + i * 8 + j) as u64)) * 0.8 + if j == 1 { 0.0 } else { 0.15 } + (1.0 - fin.common) * 0.9;
+            let taste = unit(hmix(seed, (0xC0A7 + i * 8 + j) as u64)) * 0.8 + off_tone(tier, j) + (1.0 - fin.common) * TASTE;
             let likeness = |(labs, weight, close): &([Vec3; 2], f32, f32)| {
                 // A glass tower is told from the next by its glass as much
                 // as its frame.
@@ -465,7 +484,7 @@ fn wear(fin: &Finish, paint: Paint, style: Style, seed: u64) -> Coat {
 fn roof_covers(family: Family) -> &'static [(RoofCover, f32)] {
     use RoofCover::*;
     match family {
-        Family::Slum | Family::Walkup | Family::Slab | Family::Retail | Family::Night | Family::Special => &[(Felt, 1.0), (GreenPaint, 1.0), (Tiles, 0.8), (Silver, 0.7), (Bare, 0.8), (Ballast, 0.6), (Membrane, 0.4)],
+        Family::Slum | Family::Walkup | Family::Slab | Family::Retail | Family::Night | Family::Special => &[(Felt, 1.0), (GreenPaint, 0.45), (Tiles, 0.45), (Silver, 0.8), (Bare, 1.0), (Ballast, 0.9), (Membrane, 0.5)],
         Family::Spire | Family::Office | Family::Luxury | Family::Tech => &[(Membrane, 1.0), (Felt, 1.0), (Ballast, 1.0), (Silver, 0.7), (Bare, 0.5), (Tiles, 0.3), (GreenPaint, 0.2)],
         Family::Heavy | Family::Logistics | Family::Farm => &[(Silver, 1.0), (Felt, 1.0), (Bare, 0.8), (Membrane, 0.5), (Ballast, 0.4)],
     }

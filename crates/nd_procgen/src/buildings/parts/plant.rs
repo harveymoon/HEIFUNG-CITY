@@ -56,7 +56,15 @@ pub fn container_paint(rng: &mut impl Rng, base: [f32; 3], wear: f32) -> [f32; 3
         let chalk = [lum * 1.25 + 0.07, lum * 1.22 + 0.07, lum * 1.18 + 0.07];
         c = mix(c, chalk, rng.random_range(0.25..0.6));
     }
-    c
+    crate::old_paint::faded(c, box_keeps(k))
+}
+
+/// [r43-color] What a box keeps of its paint's strength after years of salt
+/// and sun: most go chalky, one in eight was painted lately. `k` is the
+/// box's own draw.
+fn box_keeps(k: f32) -> f32 {
+    let u = nd_sim::hash::unit(nd_sim::hash::mix(u64::from(k.to_bits()), 0x5A17));
+    if u < 0.125 { 0.85 } else { 0.1 + 0.4 * u }
 }
 
 /// [r8] Road grime and old soot a box's paint takes on over the years.
@@ -72,7 +80,8 @@ pub fn aged_paint(rng: &mut impl Rng, base: [f32; 3], wear: f32) -> [f32; 3] {
     let lum = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
     let w = wear.clamp(0.0, 1.0);
     let muted = mix(c, [lum, lum, lum], 0.45 * w);
-    mix(mul(muted, 1.0 - 0.3 * w), BOX_GRIME, 0.2 * w)
+    let c = mix(mul(muted, 1.0 - 0.3 * w), BOX_GRIME, 0.2 * w);
+    crate::old_paint::faded(c, box_keeps(k).max(0.95 - 1.1 * w))
 }
 
 /// Gradient decal: `top` at its upper edge fading to `bottom` at its lower

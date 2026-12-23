@@ -26,7 +26,7 @@ pub fn texture_set(s: Surface) -> Option<&'static str> {
         // that fought the buildings' own).
         Glass => "glazing",
         Wood => "planks",
-        Tarp => "tarp",
+        Tarp | Net => "tarp",
         Asphalt => "asphalt",
         Paving => "paving_slabs",
         Dirt => "dirt",
@@ -89,7 +89,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Brick | WornBrick | Wood | Tile => (0.0, 0.11),
         Shingles | ClayTile => (0.0, 0.12),
         RoofFelt => (0.3, 0.15),
-        Tarp => (0.2, 0.08),
+        Tarp | Net => (0.2, 0.08),
         Container | WornContainer => (0.0, 0.08),
         Metal | WornMetal | Panel | WornPanel => (0.0, 0.06),
         Siding => (0.0, 0.06),

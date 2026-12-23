@@ -925,7 +925,9 @@ pub fn site(g: &mut Geometry, c: &Ctx, t: &Tower, progress: f32) {
     // Safety netting at the working floors.
     if frame_h > ph {
         let net = offset_poly(&plan, -0.4);
-        extrude(g, f, Tarp, &net, frame_h - 2.0 * FH, frame_h + 1.0, c.net);
+        for face in c.faces(&net) {
+            super::construction::netting(g, c, &face, 0.0, frame_h - 2.0 * FH, frame_h + 1.0, 3.0);
+        }
     }
     // The jump crane on the core ([r25-art] the one crane model,
     // `super::crane`: on a grillage on the core, climbing with it).

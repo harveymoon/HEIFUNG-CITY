@@ -209,9 +209,11 @@ pub const PAINT: [[f32; 3]; PAINTS as usize] = [
     [0.60, 0.62, 0.66],
     [0.78, 0.78, 0.76],
     [0.04, 0.08, 0.24],
-    [0.42, 0.03, 0.05],
-    [0.03, 0.28, 0.30],
-    [0.72, 0.40, 0.04],
+    [0.30, 0.03, 0.045],
+    // [r43-color] A gray green and a bronze (were teal and orange: a quarter
+    // of all cars; the signs are the street's color, not the traffic).
+    [0.14, 0.18, 0.17],
+    [0.30, 0.23, 0.16],
 ];
 
 /// Neon accents (HDR) per paint: underglow, transit stripes, side strips.

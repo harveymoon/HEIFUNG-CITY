@@ -723,8 +723,6 @@ const SCAFFOLD_SALT: u64 = 0x41_5CAF;
 const ROOF_SALT: u64 = 0x41_2007;
 /// Bamboo: a dry straw yellow, grayer with age.
 const BAMBOO: [f32; 3] = [0.62, 0.55, 0.34];
-/// Scaffold nets: the green, blue and orange nylon of Hong Kong sites.
-const NETS: [[f32; 3]; 3] = [[0.16, 0.38, 0.22], [0.14, 0.26, 0.44], [0.62, 0.32, 0.12]];
 
 /// How far a bamboo scaffold stands off the wall: clear of the cages
 /// (0.7 m) and AC units.
@@ -967,18 +965,9 @@ pub fn bamboo_scaffold(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: 
         }
     });
     g.lod(Lod::Mid, |g| {
-        let net = mul(NETS[r.random_range(0..NETS.len())], 1.0 - 0.3 * c.wear);
-        let bays = (span / 2.4).ceil() as i32;
-        let bw = span / bays as f32;
-        for i in 0..bays {
-            if !coin(&mut r, 0.55) {
-                continue;
-            }
-            let from = r.random_range(0..lifts.max(1));
-            let up = r.random_range(1..=(lifts - from).max(1));
-            let (ya, yb2) = (yb + from as f32 * fh, (yb + (from + up) as f32 * fh).min(yt));
-            face.decal(g, f, Tarp, t0 + (i as f32 + 0.5) * bw, (ya + yb2) * 0.5, d + 0.16, bw - 0.05, yb2 - ya, mul(net, 0.9 + 0.2 * r.random::<f32>()));
-        }
+        // [r43-color] The nets every scaffold hangs, over the part it takes up.
+        let up = Face::from_edge(face.at(t0, 0.0), face.at(t0 + span, 0.0));
+        super::construction::netting(g, c, &up, d + 0.16, yb, yt, 2.4);
         // The catch fan: sheet sloping out and up at the scaffold's foot.
         let a = f.at2(face.at(t0 + span * 0.5, d + 0.1), yb + 0.4);
         let b = f.at2(face.at(t0 + span * 0.5, d + out), yb + 0.4 + out * 0.55);

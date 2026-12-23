@@ -46,10 +46,18 @@ pub fn takes_grime(s: Surface) -> f32 {
     match s {
         Concrete | Plaster | Brick | Stone | WornConcrete | WornPlaster | WornBrick | Stucco => 1.0,
         Panel | Tile | WornPanel | Metal | WornMetal | Rust | Wood | Siding | Shingles | ClayTile | RoofFelt => 0.8,
-        Tarp | Matte | Trim => 0.45,
+        Tarp | Net | Matte | Trim => 0.45,
         Glass => 0.3,
         _ => 0.0,
     }
+}
+
+/// [r43-color] Whether a surface is a building's wall to the weathering
+/// shader: what takes grime, and shipping containers, which take none but
+/// stand in the light of their street at night like any wall (homes of
+/// stacked boxes were black holes in the lit city).
+fn stands_in_street(s: Surface) -> bool {
+    takes_grime(s) > 0.0 || s.base() == Surface::Container
 }
 
 /// [r12-grime] A ground vertex's distance in from the soft edge `d` and
@@ -80,12 +88,11 @@ pub fn edge_aux(wear: f32, packed: f32) -> [f32; 2] {
 }
 
 /// Mark every wall part of a building's geometry (base and detail
-/// layers) with its weathering pair; ground, glow and containers stay
-/// unmarked. No vertex is added or moved.
+/// layers) with its weathering pair; ground and glow stay unmarked. No vertex is added or moved.
 pub fn mark_building(g: &mut Geometry, wear: f32, ground: f32) {
     let aux = wall_aux(wear, ground);
     for (s, part) in g.meshes_mut() {
-        if takes_grime(s) > 0.0 && !part.positions.is_empty() {
+        if stands_in_street(s) && !part.positions.is_empty() {
             part.set_aux(0, aux);
         }
     }
@@ -98,7 +105,7 @@ pub fn mark_building(g: &mut Geometry, wear: f32, ground: f32) {
 /// ground" and wore the full grime and dust band: "covered in sand").
 pub fn mark_building_with(g: &mut Geometry, wear: f32, ground: impl Fn(f32, f32) -> f32) {
     for (s, part) in g.meshes_mut() {
-        if takes_grime(s) > 0.0 && !part.positions.is_empty() {
+        if stands_in_street(s) && !part.positions.is_empty() {
             part.set_aux_with(0, |p| wall_aux(wear, ground(p[0], p[2])));
         }
     }
@@ -227,9 +234,13 @@ mod tests {
         g.part(Surface::Brick).quad_facing([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y], Vec3::Z, [1.0; 4]);
         g.part(Surface::Glow).quad_facing([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y], Vec3::Z, [1.0; 4]);
         g.part(Surface::Paving).quad_facing([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, 1.0), Vec3::Z], Vec3::Y, [1.0; 4]);
+        g.part(Surface::WornContainer).quad_facing([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y], Vec3::Z, [1.0; 4]);
         let before = g.clone();
         mark_building(&mut g, 0.6, 12.5);
         assert_eq!(aux_of(g.get(Surface::Brick)), vec![[0.6, 12.5]; 4]);
+        // [r43-color] A container is lit by the street too, and takes no grime.
+        assert_eq!(aux_of(g.get(Surface::WornContainer)), vec![[0.6, 12.5]; 4]);
+        assert_eq!(takes_grime(Surface::WornContainer), 0.0);
         assert!(g.get(Surface::Glow).aux.is_empty() && g.get(Surface::Paving).aux.is_empty());
         assert_eq!(g.get(Surface::Brick).positions, before.get(Surface::Brick).positions);
         // A clean building still marks (the least wear), so its walls take

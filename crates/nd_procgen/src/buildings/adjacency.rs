@@ -295,6 +295,12 @@ struct Key {
     prime: bool,
     split: u8,
     roof_storeys: u8,
+    /// [r43-color] A home built of real boxes (a stack, while it has them),
+    /// a bike park or a campground: styles of their own (left out, the book
+    /// named the building it was before, until the next load).
+    boxes: bool,
+    bike_park: Option<nd_sim::bike_parking::BikeParkSize>,
+    campground: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -304,8 +310,23 @@ struct Entry {
     neighbours: Vec<Neighbour>,
     /// [r42-look] Its own coat, picked against the older buildings around it.
     coat: Option<Coat>,
-    /// And that of the building coming down on its lot, while one is.
-    coming_down: Option<Coat>,
+    /// The building coming down on its lot, while one is.
+    coming_down: Option<ComingDown>,
+}
+
+/// An older building being pulled down where another will stand: the
+/// neighbors it was styled among and the coat it wore.
+#[derive(Clone, Debug, PartialEq)]
+struct ComingDown {
+    neighbors: Vec<Neighbour>,
+    coat: Option<Coat>,
+}
+
+/// [r43-color] The neighbors the building of `seed` was styled among, as the
+/// city kept them (`World::paintwork`).
+fn styled_among(world: &World, seed: u64) -> Option<Vec<Neighbour>> {
+    let kept = world.paintwork.beside(seed)?;
+    kept.iter().map(|&(s, distance)| Some(Neighbour { style: *Style::ALL.get(s as usize)?, distance })).collect()
 }
 
 /// The styles of a city's buildings, resolved in build order so each one
@@ -397,7 +418,12 @@ impl StyleBook {
     /// [r42-look] The coat of the older building being pulled down where `id`
     /// will stand (`Building::demolition` with a seed of its own).
     pub fn coat_coming_down(&self, id: BuildingId) -> Option<Coat> {
-        self.entries.get(&id).and_then(|e| e.coming_down)
+        self.entries.get(&id).and_then(|e| e.coming_down.as_ref()?.coat)
+    }
+
+    /// [r43-color] And the neighbors that one was styled among.
+    pub fn neighbors_coming_down(&self, id: BuildingId) -> &[Neighbour] {
+        self.entries.get(&id).and_then(|e| e.coming_down.as_ref()).map_or(&[], |d| d.neighbors.as_slice())
     }
 
     /// [r10-chunk-hitch] A book of just these buildings' entries: what a
@@ -429,6 +455,9 @@ impl StyleBook {
             prime: b.prime_site,
             split: b.split,
             roof_storeys: b.rooftop,
+            boxes: real_stack(world, id),
+            bike_park: world.vehicles.bikes.parks.get(&id).copied(),
+            campground: world.wild.campgrounds.contains_key(&id),
         };
         let mut pending: Vec<BuildingId> = world
             .buildings
@@ -461,24 +490,35 @@ impl StyleBook {
             let c = lot.center;
             let my_rank = rank(b);
             let (cx, cy) = ((c.x / cell).floor() as i32, (c.y / cell).floor() as i32);
-            let mut near: Vec<Neighbour> = Vec::new();
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for (other, oc) in grid.get(&(cx + dx, cy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
-                        if *other == id {
-                            continue;
-                        }
-                        let d = oc.distance(c);
-                        if d >= RADIUS || rank(&world.buildings[*other]) >= my_rank {
-                            continue;
-                        }
-                        if let Some(e) = self.entries.get(other) {
-                            near.push(Neighbour { style: e.style, distance: d });
+            let around = || {
+                let mut near: Vec<Neighbour> = Vec::new();
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for (other, oc) in grid.get(&(cx + dx, cy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                            if *other == id {
+                                continue;
+                            }
+                            let d = oc.distance(c);
+                            if d >= RADIUS || rank(&world.buildings[*other]) >= my_rank {
+                                continue;
+                            }
+                            if let Some(e) = self.entries.get(other) {
+                                near.push(Neighbour { style: e.style, distance: d });
+                            }
                         }
                     }
                 }
-            }
-            near.sort_by(|a, b| a.distance.total_cmp(&b.distance).then((a.style as usize).cmp(&(b.style as usize))));
+                near.sort_by(|a, b| a.distance.total_cmp(&b.distance).then((a.style as usize).cmp(&(b.style as usize))));
+                near
+            };
+            // [r43-color] A building this book has not met yet (a load) is
+            // styled among the neighbors it had in its day; one that changed
+            // under the book's eyes, among today's.
+            let near = match styled_among(world, b.seed) {
+                Some(kept) if !self.entries.contains_key(&id) => kept,
+                _ => around(),
+            };
+            world.paintwork.keep_beside(b.seed, near.iter().map(|n| (n.style as u16, n.distance)));
             let extras = style_extras(world, id, &near);
             let style = choose_style(lot, b.land_use, b.floors, b.tier, b.seed, rules, &extras);
             // [r42-look] What it was painted, once and for all; else the coat
@@ -508,14 +548,15 @@ impl StyleBook {
                     }
                 }
                 beside.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-                coat::pick(style, b.look, b.land_use, b.seed, &beside)
+                coat::pick(style, b.look, b.land_use, b.tier, b.seed, &beside)
             };
             if let Some(c) = &coat {
                 world.paintwork.keep(b.seed, c.paint);
             }
-            let coming_down = b.demolition.as_ref().filter(|d| d.seed != b.seed).and_then(|d| {
-                let style = choose_style(lot, d.land_use, d.floors, d.tier, d.seed, rules, &Extras { look: d.look, neighbours: &near, ..Extras::default() });
-                painted(style, d.look, d.land_use, d.seed)
+            let coming_down = b.demolition.as_ref().filter(|d| d.seed != b.seed).map(|d| {
+                let neighbors = styled_among(world, d.seed).unwrap_or_else(|| near.clone());
+                let style = choose_style(lot, d.land_use, d.floors, d.tier, d.seed, rules, &Extras { look: d.look, neighbours: &neighbors, ..Extras::default() });
+                ComingDown { coat: painted(style, d.look, d.land_use, d.seed), neighbors }
             });
             self.entries.insert(id, Entry { key: key_of(id, b), style, neighbours: near, coat, coming_down });
         }
@@ -523,6 +564,11 @@ impl StyleBook {
         let stands: std::collections::HashSet<u64> = world.buildings.values().flat_map(|b| [Some(b.seed), b.demolition.as_ref().map(|d| d.seed)]).flatten().collect();
         world.paintwork.retain(|seed| stands.contains(&seed));
     }
+}
+
+/// [K34] Whether a home stands built of real boxes.
+fn real_stack(world: &World, id: BuildingId) -> bool {
+    world.containers.homes.get(&id).is_some_and(|h| h.done && !h.boxes.is_empty())
 }
 
 /// [r25-walled] The story a building's style follows beyond its look: the
@@ -562,7 +608,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         bike_park: world.vehicles.bikes.parks.get(&id).copied(),
         campground: world.wild.campgrounds.contains_key(&id),
         // [K34] a home built of real boxes; a depot whose boxes are real
-        boxes_of: world.containers.homes.get(&id).filter(|h| h.done && !h.boxes.is_empty()).map(|_| (&world.containers, id, world.clock.day() as i64)),
+        boxes_of: real_stack(world, id).then(|| (&world.containers, id, world.clock.day() as i64)),
         real_boxes: world.containers.live && world.box_depot(id).is_some(),
         // Placed services (a vertiport among them) are their own style.
         service: b.service.map(|s| s.kind),
@@ -826,12 +872,16 @@ mod tests {
             let loaded = World::from_ron(&w.to_save_ron().unwrap()).unwrap();
             let mut fresh = StyleBook::default();
             fresh.refresh(&loaded, &rules);
-            // (A few come back in another style, which is still picked among
-            // the neighbors of the day: a shack has no coat, a tenement has.)
-            let same: Vec<BuildingId> = w.buildings.keys().filter(|id| fresh.style(*id) == book.style(*id)).collect();
-            assert!(same.len() * 10 > w.buildings.len() * 7, "too few left to compare: {} of {}", same.len(), w.buildings.len());
-            for id in same {
+            // [r43-color] Nor does one come back in another style (0.5 to
+            // 2.5% of a city did, its neighbors having come and gone since).
+            for id in w.buildings.keys() {
+                assert_eq!(fresh.style(id), book.style(id), "day {day}: another style after a load");
+                assert_eq!(fresh.neighbours(id), book.neighbours(id), "day {day}: styled among others after a load");
                 assert_eq!(fresh.coat(id), book.coat(id), "day {day}: another coat after a load");
+                if w.buildings[id].demolition.is_some() {
+                    assert_eq!(fresh.neighbors_coming_down(id), book.neighbors_coming_down(id));
+                    assert_eq!(fresh.coat_coming_down(id), book.coat_coming_down(id));
+                }
             }
         }
         // The town was one a load would have repainted: without what was
@@ -842,6 +892,8 @@ mod tests {
         anew.refresh(&old, &rules);
         let changed = w.buildings.keys().filter(|id| anew.coat(*id).map(|c| c.paint) != book.coat(*id).map(|c| c.paint)).count();
         assert!(changed > 20, "{changed} of {}", w.buildings.len());
+        let restyled = w.buildings.keys().filter(|id| anew.style(*id) != book.style(*id)).count();
+        assert!(restyled > 0, "nobody would have been restyled: no proof");
     }
 
     /// [inspector] One decision: the book, the renderer's extras and the

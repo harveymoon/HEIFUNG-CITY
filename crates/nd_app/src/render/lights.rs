@@ -66,6 +66,24 @@ fn ad_hidden(x: f32) -> bool {
     return shown != (code & 3u);
 }
 
+// [r43-color] Glow in daylight (`day` 1 at noon, 0 at night). A window: a
+// room's lamp is lost in the sky the pane reflects, so its color goes to a
+// gray glint of glass (a pink or teal panel at noon was the loudest thing on
+// a street). A sign: deeper in its own color, the weak channels pulled down,
+// so the bright grade leaves a magenta sign magenta, not pale pink; a little
+// of that at night too, where the paint around it has grown quieter.
+fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
+    let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    if window {
+        return mix(c, mix(vec3(l), c, 0.3) * vec3(0.5, 0.53, 0.56), day);
+    }
+    let top = max(c.r, max(c.g, c.b));
+    // (Mostly by less light, a little by contrast: more contrast than this
+    // turns magenta red in the rain.)
+    let deep = 0.75 * top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(1.3));
+    return mix(c, deep, max(day, 0.6));
+}
+
 // uv.x: the building's slot, or -1 for glow that is always on, -2 for a
 // landmark's neon (dimmed by day), -3 for glow lit only after dark, -4 and
 // below an ad frame; uv.y: this window's rank. A window lights when its
@@ -131,6 +149,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let k = mix(0.4, 1.0, lights_clock.y);
         pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * k, pbr_input.material.base_color.a);
     }
+    let c = pbr_input.material.base_color;
+    pbr_input.material.base_color = vec4(glow_by_day(c.rgb, in.uv.x >= 0.0, 1.0 - lights_clock.y), c.a);
 #endif
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);

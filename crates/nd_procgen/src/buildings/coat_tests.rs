@@ -15,7 +15,7 @@ fn street(style: Style, look: Option<Look>, lu: LandUse) -> Vec<(glam::Vec2, Coa
     for k in 0..40u64 {
         let at = glam::Vec2::new((k % 8) as f32 * 26.0, (k / 8) as f32 * 30.0);
         let near: Vec<Beside> = out.iter().map(|(p, c)| Beside { coat: *c, akin: true, distance: p.distance(at) }).collect();
-        out.push((at, pick(style, look, lu, k * 77 + 5, &near).expect("a coat")));
+        out.push((at, pick(style, look, lu, Tier::Mid, k * 77 + 5, &near).expect("a coat")));
     }
     out
 }
@@ -81,7 +81,8 @@ fn the_mesh_wears_its_coat() {
 /// Years and neglect dirty a building as a whole.
 #[test]
 fn an_old_building_is_dirtier_than_a_new_one() {
-    let c = street(Style::BalconySlab, None, LandUse::Residential)[3].1;
+    // (The palest of a street: dirt shows on white.)
+    let c = street(Style::BalconySlab, None, LandUse::Residential).into_iter().map(|c| c.1).max_by(|a, b| lab(a.color)[0].total_cmp(&lab(b.color)[0])).unwrap();
     let l = |days| lab(main_wall(&drawn(Style::BalconySlab, 9, LandUse::Residential, Tier::Mid, 12, Some(c), days)).unwrap().0)[0];
     assert!(l(0.0) > l(200.0) + 2.0, "{} {}", l(0.0), l(200.0));
     assert!(soil(0.8, 1.5) > 2.0 * soil(0.8, 0.55));
@@ -94,7 +95,7 @@ fn looks_keep_their_materials_and_landmarks_their_colors() {
     assert!(menu(Style::StoneHouse, Some(Look::Historic), LandUse::Residential).iter().all(|f| matches!(f.wall, Stone | Brick | Plaster)));
     assert!(menu(Style::PopsicleDome, Some(Look::Capsule), LandUse::Residential).iter().all(|f| lab(linear(f.color))[0] > 80.0));
     for s in [Style::Cathedral, Style::School, Style::PowerCoal, Style::Observatory] {
-        assert!(pick(s, None, LandUse::Civic, 3, &[]).is_none(), "{s:?}");
+        assert!(pick(s, None, LandUse::Civic, Tier::Mid, 3, &[]).is_none(), "{s:?}");
     }
 }
 

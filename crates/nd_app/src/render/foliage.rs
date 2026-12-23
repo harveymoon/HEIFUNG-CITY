@@ -197,6 +197,12 @@ pub(super) fn tune(s: Surface, m: &mut StandardMaterial) {
             m.perceptual_roughness = 0.95;
             m.reflectance = 0.3;
         }
+        // [r43-color] The scaffold and the building show through it.
+        Surface::Net => {
+            m.alpha_mode = AlphaMode::Blend;
+            m.perceptual_roughness = 1.0;
+            m.reflectance = 0.2;
+        }
         _ => {}
     }
 }

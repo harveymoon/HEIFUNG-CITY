@@ -434,6 +434,52 @@ fn demolition_sites_stay_on_their_lot() {
 "));
 }
 
+/// [r43-color] A scaffold's netting is see-through mesh in one quiet color,
+/// the contractor's, hung where the work is and in pieces further down: never
+/// a colored wall the size of the building.
+#[test]
+fn netting_is_a_quiet_see_through_mesh_in_pieces() {
+    use crate::buildings::coat;
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let (mut netted, mut hues) = (0, std::collections::HashSet::new());
+    for (li, lot) in many_lots(LandUse::Residential).iter().enumerate().take(14) {
+        for lu in [LandUse::Residential, LandUse::Commercial] {
+            let seed = 40 + li as u64;
+            let coat = coat::pick(Style::SlabTower, None, LandUse::Commercial, Tier::Mid, seed, &[]);
+            let g = generate_building(lot, lu, 24, Tier::Mid, 1.0, seed, &rules, &pal, &Extras { construction: Some(0.8), coat, ..Extras::default() });
+            let (m, tarp) = (&g.parts[Surface::Net.index()], &g.parts[Surface::Tarp.index()]);
+            assert!(tarp.positions.iter().all(|p| p[1] < 12.0), "sheeting up the building");
+            if m.is_empty() {
+                continue;
+            }
+            netted += 1;
+            hues.insert(coat.unwrap().paint.net);
+            let mut sides: std::collections::HashMap<[i32; 2], (f32, f32)> = Default::default();
+            for t in m.indices.chunks_exact(3) {
+                let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let n = m.normals[t[0] as usize];
+                let e = sides.entry([(n[0] * 3.0).round() as i32, (n[2] * 3.0).round() as i32]).or_default();
+                e.0 += (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                e.1 = e.1.max(p.iter().map(|p| p.y).fold(0.0, f32::max));
+            }
+            let top = sides.values().map(|s| s.1).fold(0.0, f32::max);
+            assert!(top > 40.0, "a tall site: {top}");
+            let area: f32 = sides.values().map(|s| s.0).sum();
+            // (Sides are at most the lot's outline around.)
+            let around: f32 = (0..lot.polygon.len()).map(|i| lot.polygon[i].distance(lot.polygon[(i + 1) % lot.polygon.len()])).sum();
+            assert!(area < 0.5 * around * top, "lot {li}: {area:.0} m2 of netting around {around:.0} m, {top:.0} m high");
+            for c in &m.colors {
+                let [_, a, b] = coat::lab([c[0], c[1], c[2]]);
+                assert!(a.hypot(b) < 20.0, "a loud net {c:?}");
+                assert!(c[3] > 0.4 && c[3] < 0.95, "you see through it: {}", c[3]);
+            }
+        }
+    }
+    assert!(netted > 8, "{netted} sites netted");
+    assert!(hues.len() >= 3, "towers differ: {hues:?}");
+}
+
 /// [fix/buildings-ui] A building being stripped out for demolition has
 /// its power off: no lit windows, signs or neon left on it (only the site's
 /// own lamps on the hoarding), a red X on its roof, and once the strip-out
@@ -460,7 +506,7 @@ fn demolition_sites_are_dark_and_marked() {
                 crossed += 1;
             }
             let later = generate_building(lot, lu, 9, Tier::Mid, 1.0, seed, &rules, &pal, &Extras { demolition: Some(0.07), ..Extras::default() });
-            if later.parts[Surface::Tarp.index()].positions.iter().any(|p| p[1] > 10.0) {
+            if later.parts[Surface::Net.index()].positions.iter().any(|p| p[1] > 10.0) {
                 sided += 1;
             }
             n += 1;
