@@ -82,6 +82,15 @@ pub(super) fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
 }
 
+/// The save text as the version before today's wrote it: its load runs the
+/// repairs a save of today's version does not need (`loads_as_saved`).
+pub(super) fn as_an_older_save(w: &World) -> String {
+    let text = w.to_ron().unwrap();
+    let now = format!("version: {SAVE_VERSION},");
+    assert!(text.contains(&now));
+    text.replacen(&now, &format!("version: {},", SAVE_VERSION - 1), 1)
+}
+
 /// `ticks` ticks with the idle mind.
 pub(super) fn run(w: &mut World, ticks: usize) {
     let mut minds = IdleMind;

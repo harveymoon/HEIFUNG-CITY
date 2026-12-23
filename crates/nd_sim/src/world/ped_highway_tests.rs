@@ -9,7 +9,7 @@ use crate::citizens::TripMode;
 use crate::mind::IdleMind;
 use crate::taxi::{self, CabJob, CabPlace, TaxiRequest};
 use crate::walk::NO_CROSSING;
-use crate::world::test_util::{finish_all, run};
+use crate::world::test_util::{as_an_older_save, finish_all, run};
 
 /// An eastbound highway along y = 0, a two-way street along y = -160, an
 /// off-ramp from the highway down to the street and an on-ramp back up, a
@@ -136,10 +136,10 @@ fn someone_stranded_on_a_ramp_is_put_on_the_pavement_and_sets_off() {
     w.travel_to(c, Some(home), Purpose::Home);
     assert_ne!(w.citizens[c].thought, "No way through. The grid doesn't connect.");
     assert!(matches!(w.citizens[c].activity, Activity::Traveling { .. } | Activity::Waiting { .. } | Activity::Driving { .. }), "{:?}", w.citizens[c].activity);
-    // On load too.
+    // On the load of an older save too.
     let d = stood_at(&mut w, ramp + Vec2::new(-1.0, 0.0), 3);
-    let w2 = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert!(!w2.stranded_on_motorway(w2.citizens[d].pos), "a save's stranded walker stays out there");
+    let w2 = World::from_ron(&as_an_older_save(&w)).unwrap();
+    assert!(!w2.stranded_on_motorway(w2.citizens[d].pos), "an old save's stranded walker stays out there");
 }
 
 #[test]
