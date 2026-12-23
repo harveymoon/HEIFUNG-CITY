@@ -2005,7 +2005,9 @@ the parapets are base mesh (they read from the air), the rest Mid.
   slope, finer ones branching off coarser ones. Drawn only: the simulation's
   heights (`Landscape::height`) do not change. It cuts at most 5 m into the
   drawn ground, never raises it, and is nothing within 28 m of a way, a lot or
-  a building, so what stands meets the ground it always met.
+  a building, so what stands meets the ground it always met. The ground is
+  drawn again when any of those change (`landscape_signature`: zones, cleared
+  ground and pylons too), and its trees and rocks are set on it anew.
 - **One color rule** (`terrain::wild_ground`, `LandColours::wild`): grass in green
   and dry patches, bare earth, worn paths, scree, rock by slope and height,
   scrub on the lower slopes and brush in the gullies' beds, snow in the
@@ -2018,7 +2020,10 @@ the parapets are base mesh (they read from the air), the rest Mid.
 - **Past the map** (`horizon/mod.rs`): the mountains are the ground itself, lit,
   colored and faded into the haze from the foot up; the separate layer of
   haze-colored ridges is gone. A river gorge too narrow for the far cells is
-  filled to its lower rim.
+  filled to its lower rim. Past a real site's data the ground eases down to
+  the site's low ground (`horizon::land_height`). After an edit near the map's
+  edge the far land is built on a worker thread (`far.rs`, 1 to 1.5 s) and the
+  old one stands until it is ready.
 - **Trees**: each kind has its own olive (`trees::leaf_tint`). A far broadleaf
   crown is three heads (`far_heads`), a far conifer three whorls of boughs
   (`whorls`), a far palm six fronds. Yards are planted on their own soil
@@ -2026,7 +2031,8 @@ the parapets are base mesh (they read from the air), the rest Mid.
   (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
 - **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
   painted rock's tones; `terrain::undergrowth` stands scrub and tussocks where the
-  ground is painted with brush. The flat green disks of `scatter_nature` are
+  ground is painted with brush. They hang on their forest tile and are laid
+  after the forest each frame: a tile taken away takes them with it. The flat green disks of `scatter_nature` are
   now drawn on a map without a landscape only.
 
 ## Dusk and night [r42-look]

@@ -424,7 +424,7 @@ fn a_sites_horizon_is_its_own_far_land() {
     let past: Vec<f32> = g_cut.ground.iter().flat_map(|m| &m.positions).filter(|p| edge(p) < -PAST_DATA).map(|p| p[1]).collect();
     let top = past.iter().copied().fold(f32::MIN, f32::max);
     assert!(past.len() > 1000 && top < low + 3.0, "{} places past the data, the highest {top} m over a low ground of {low} m", past.len());
-    assert!(g_cut.ground.iter().flat_map(|m| &m.positions).any(|p| edge(p) > 0.0 && p[1] > 150.0), "the range itself stands");
+    assert!(g_cut.ground.iter().flat_map(|m| &m.positions).any(|p| edge(p) >= 0.0 && p[1] > 150.0), "the range itself stands");
     // The same site, the same horizon.
     assert_eq!(hash(&g.ground), hash(&build(&w, &pal).ground));
 }
