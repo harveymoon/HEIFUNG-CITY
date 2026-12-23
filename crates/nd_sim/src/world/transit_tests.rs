@@ -457,3 +457,41 @@ fn the_choice_knows_how_long_trips_by_each_mode_really_take() {
     w.log_arrived(id, None);
     assert_eq!((w.vehicles.stats.trip_took[m], w.vehicles.stats.trip_reckoned[m]), (12_090.0, 6_060.0));
 }
+
+/// [r44-tick] When the last bus has gone, everyone left at the stops walks
+/// on: their ways are looked up side by side first, and each of them finds
+/// theirs there when they set off (no walk is searched for twice, or for a
+/// spot they do not set off from).
+#[test]
+fn those_left_by_the_last_bus_find_their_walks_looked_up() {
+    let mut w = block_town();
+    let line = block_line(&mut w);
+    let target = depot(&mut w);
+    run_to(&mut w, 0);
+    while w.clock.tick % 10 != 0 || !w.leg_service_over(&TransitLeg::Bus { route: line, board: 0, alight: 2 }, w.clock.minute_of_day() as u32) {
+        w.tick(&mut IdleMind);
+    }
+    let left: Vec<CitizenId> = [Vec2::new(-95.0, -8.0), Vec2::new(-55.0, -8.0), Vec2::new(55.0, -8.0), Vec2::new(95.0, -8.0)]
+        .into_iter()
+        .map(|at| {
+            let id = someone(&mut w);
+            let c = &mut w.citizens[id];
+            (c.pos, c.prev_pos, c.inside) = (at, at, None);
+            c.activity = Activity::Waiting { at };
+            c.transit = Some(TransitTrip { leg: TransitLeg::Bus { route: line, board: 0, alight: 2 }, target, purpose: Purpose::Work, since: w.clock.tick, bike: false });
+            id
+        })
+        .collect();
+    let mut searched = |f: &mut dyn FnMut(&mut World)| {
+        crate::work::enable(true);
+        crate::work::take();
+        f(&mut w);
+        crate::work::take().get("walk_searches").copied().unwrap_or(0)
+    };
+    let n = searched(&mut |w| w.look_up_walks_on(&left));
+    assert!((1..=4).contains(&n), "a walk each, those from one spot shared: {n}");
+    assert_eq!(searched(&mut |w| w.step_transit()), 0, "and none again to set off");
+    for id in left {
+        assert!(matches!(w.citizens[id].activity, Activity::Traveling { .. }), "walking: {:?}", w.citizens[id].activity);
+    }
+}
