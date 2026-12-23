@@ -491,11 +491,10 @@ impl MaterialExtension for WaterSurface {
     }
 }
 
-pub(super) fn add_water_shader(mut shaders: ResMut<Assets<Shader>>) { insert_shader(&mut shaders) }
-pub(super) fn insert_shader(shaders: &mut Assets<Shader>) {
+pub(super) fn add_water_shader(mut shaders: ResMut<Assets<Shader>>) {
     // `ND_WATER_SHADER=<file.wgsl>`: the surface from a file instead, for
     // tuning the look without a rebuild (a restart picks it up).
-    let src = std::env::var("ND_WATER_SHADER").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| super::coast_look::tune("water", WATER_SHADER_SRC));
+    let src = std::env::var("ND_WATER_SHADER").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| WATER_SHADER_SRC.to_string());
     // [r43-surf] The coast and its waves, after the imports.
     let src = src.replacen("//#coast", &super::coast_look::coast_wgsl(107), 1);
     let _ = shaders.insert(WATER_SHADER.id(), Shader::from_wgsl(src, "nd_app/water_surface.wgsl"));

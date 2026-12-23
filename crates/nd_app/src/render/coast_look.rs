@@ -82,10 +82,9 @@ pub(super) fn coast_wgsl(at: u32) -> String {
         coast::SHELF,
     );
     format!(
-        "@group(#{{MATERIAL_BIND_GROUP}}) @binding({at}) var coast_map: texture_2d<f32>;\n@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var coast_sampler: sampler;\n{consts}{COAST_TYPES}@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var<uniform> coast: CoastParams;\n{}",
+        "@group(#{{MATERIAL_BIND_GROUP}}) @binding({at}) var coast_map: texture_2d<f32>;\n@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var coast_sampler: sampler;\n{consts}{COAST_TYPES}@group(#{{MATERIAL_BIND_GROUP}}) @binding({}) var<uniform> coast: CoastParams;\n{COAST_FN_SRC}",
         at + 1,
         at + 2,
-        tune("coast", COAST_FN_SRC)
     )
 }
 
@@ -357,7 +356,7 @@ fn shore_ground(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, eye: vec3<f32>,
     let low = 1.0 - smoothstep(2.3, 3.4, world.y);
     let flat_ = smoothstep(0.8, 0.93, n.y);
     let ground = is_shore * edge * low * flat_;
-    var sand = coast.sand.rgb * (0.86 + 0.2 * n1 + 0.1 * n3);
+    var sand = coast.sand.rgb * vec3(0.9, 0.86, 0.79) * (0.86 + 0.2 * n1 + 0.1 * n3);
     let grey = dot(coast.sand.rgb, vec3(0.3, 0.55, 0.15));
     let stone = mix(vec3(grey * 0.42), coast.sand.rgb * 0.42, 0.35) * (0.7 + 0.6 * n3);
     let stony = smoothstep(0.55, 0.2, sandy + 0.5 * (n2 - 0.5));
@@ -743,17 +742,3 @@ mod tests {
     }
 }
 
-// TUNE-BEGIN
-pub(super) fn tune(name: &str, src: &str) -> String {
-    std::fs::read_to_string(format!("Q:/BUILD_CACHE/Heifung_District/runs/r43-surf/surf/{name}.wgsl")).unwrap_or_else(|_| src.to_string())
-}
-pub(super) fn tune_reload(mut last: Local<Option<std::time::SystemTime>>, shaders: ResMut<Assets<Shader>>) {
-    let m = std::fs::metadata("Q:/BUILD_CACHE/Heifung_District/runs/r43-surf/surf/go").and_then(|m| m.modified()).ok();
-    if m != *last {
-        *last = m;
-        let mut shaders = shaders;
-        super::weathering::insert_shader(&mut shaders);
-        super::water_look::insert_shader(&mut shaders);
-    }
-}
-// TUNE-END

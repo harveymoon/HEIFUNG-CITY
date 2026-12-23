@@ -700,6 +700,9 @@ Citizens are rendered from their simulated positions every frame.
   (save migration 15, `ShoreState::stair_lots`) keep judging their water frontage by the old stair
   outlines they were cut against (`mark_shore_lots`), so a load changes no lot's waterfront. Under
   rules 3 a boat in a river's water joins the water graph on that river's own line.
+- **The beach is drawn, not simulated** ([r43-surf], `nd_procgen::terrain::coast`): sand up to 19 m
+  wide and the surf lie outside the simulation's waterline, over its shallow water. Lots, the
+  water graph, docks and boats go by the simulation's line. See `rendering_detail.md`, "The coast".
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's

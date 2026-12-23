@@ -2022,3 +2022,41 @@ the parapets are base mesh (they read from the air), the rest Mid.
 
 Tree crowns are shaded when they are made (`trees::canopy_light`, a leaf card's
 every corner): dark at the core and on the underside.
+
+## The coast: surf, shallows and beaches [r43-surf]
+
+The shoreline of the simulation does not move. The beach is drawn outside it, over
+what the simulation has as shallow water, and everything that draws the shore reads
+one map: `nd_procgen::terrain::coast::Coast`, a grid of 10 m cells over the land and
+400 m of sea around it. Per cell: the distance to the simulation's waterline, the
+width of the sand drawn outside it, how open the shore is to the swell (0 to 1), and
+the distance to a hard edge.
+
+- **Where waves may break** (`openness`): the share of 32 directions with 3 to 7 km of
+  open sea in front. Rivers, lakes, canals and sounds with land across them (Victoria
+  Harbor) get 0. Docks, quays, private jetties and industrial waterfronts are hard
+  edges: no sand, no breakers in front of them, and a lap of foam at the wall.
+- **The beach** (`Coast::floor`): the ground mesh is raised to it outside the shoreline,
+  never lowered, and the bank behind it is filled 12 m inland. `water_edge` draws no
+  quay wall or bank cut on an open beach (`CoastSpot::beach`). Things set on the ground
+  get its height from `drawn_ground`; the walk camera does too.
+- **Waves** (`coast_look.rs`, `COAST_FN_SRC`): one set of functions for the water and the
+  sand. A wave is found from its travel time to the shore over the depth, so it slows,
+  crowds and turns in toward the beach by itself; it stands up, breaks where it is too
+  high for the depth, and runs out as foam and wash. Every wave is cut into pieces of
+  its own place and length, so rows never line up. Height follows the wind
+  (`swell_height`: 0.6 m in still air, 2.3 m in a storm).
+- **Close up** a sheet of 1 m cells (192 m across) follows the camera when it is lower
+  than 70 m, and the vertex shader lifts it by the wave.
+- **Color** by depth: sand, rocks and weed on the sea floor show through the shallows, then
+  the climate's own shallow and deep water colors.
+- **Sand** (`SHORE_GROUND_SRC`, in the weathering shader): dry and rippled above, dark,
+  smooth and shiny where the last waves reached, with tracks along the upper beach.
+- **On the sand** (`shore_props.rs`): boulders on rocky stretches, driftwood along the high
+  water line, dune grass at the back; tiles of 96 m in the usual bands, follows the
+  Nature detail setting.
+
+A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
+not from its box, so geometry in world coordinates under an identity transform
+disappears a few hundred meters from the middle of the map while its shadow stays.
+`coast_look::spawn_tile` gives each tile its own.
