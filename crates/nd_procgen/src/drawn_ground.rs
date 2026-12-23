@@ -80,6 +80,43 @@ impl DrawnGround {
         self.holes.contains(p)
     }
 
+    /// [r44-ground] A number for the ground in the square `lo`..`hi`: while
+    /// it is the same, whatever was set on the ground there still lies on it
+    /// (the mesh's heights, the lots' floors, the holes and the ways, whose
+    /// own surfaces show in them).
+    pub fn mark(&self, w: &World, lo: Vec2, hi: Vec2) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let at = |v: f32| ((v + self.half) / self.cell).clamp(0.0, self.n.saturating_sub(1) as f32);
+        for j in at(lo.y).floor() as usize..=at(hi.y).ceil() as usize {
+            for i in at(lo.x).floor() as usize..=at(hi.x).ceil() as usize {
+                let k = j * self.n + i;
+                (self.raw[k].to_bits(), self.kept[k].to_bits()).hash(&mut h);
+            }
+        }
+        let point = |p: &Vec2| (p.x.to_bits(), p.y.to_bits());
+        let b = |v: f32| (v / LOT_BIN).floor() as i32;
+        let mut lots: Vec<u32> = (b(lo.y)..=b(hi.y)).flat_map(|j| (b(lo.x)..=b(hi.x)).map(move |i| (i, j))).filter_map(|k| self.lot_bins.get(&k)).flatten().copied().collect();
+        lots.sort_unstable();
+        lots.dedup();
+        for (poly, pad, step) in lots.iter().map(|&k| &self.lots[k as usize]) {
+            poly.iter().for_each(|p| point(p).hash(&mut h));
+            (pad.to_bits(), step.map(|s| s.back.to_bits())).hash(&mut h);
+        }
+        for k in self.holes.near((lo, hi)) {
+            self.holes.holes[k as usize].iter().for_each(|p| point(p).hash(&mut h));
+        }
+        let mut ways: Vec<nd_sim::SegmentId> = w.roads.segments_in_box(lo, hi).collect();
+        ways.sort_unstable();
+        ways.dedup();
+        for sid in ways {
+            let Some(s) = w.roads.try_segment(sid) else { continue };
+            let (a, b) = w.roads.segment_points(sid);
+            (point(&a), point(&b), s.corridor_half_width().to_bits(), [0.0, 0.5, 1.0].map(|t| w.road_height(sid, t).to_bits())).hash(&mut h);
+        }
+        h.finish()
+    }
+
     fn fits(&self, w: &World) -> bool {
         self.key == key_of(w) && self.n >= 2
     }

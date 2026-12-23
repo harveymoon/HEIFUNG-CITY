@@ -126,10 +126,11 @@ fn every_story_without_a_kit_keeps_the_plain_street() {
 fn the_streets_in_squares_are_all_of_them_and_an_edit_stays_local() {
     let (mut roads, mut net) = city();
     let (lv, pal, d) = (LandValue::new(400.0, 50.0), Palette::default(), districts(Some(Story::NeoTokyoHeights)));
+    let marked = std::cell::RefCell::new(std::collections::BTreeSet::new());
     let squares = |roads: &RoadNetwork, net: &LaneNetwork| {
         let mut one = input(roads, net, &lv, &pal);
         one.keep_clear = &[];
-        street_cells(&one, Some(&d), 200.0, &|| false, |c| c).unwrap()
+        street_cells(&one, Some(&d), 200.0, Some(&|_, _| false), &|| false, |c| c).unwrap().into_iter().map(|c| { marked.borrow_mut().insert((c.key, c.mark, c.done.as_ref().map(|c| c.geo.fingerprint()))); c.done.unwrap() }).collect::<Vec<_>>()
     };
     let cells = squares(&roads, &net);
     assert!(cells.len() > 6, "{} squares", cells.len());
@@ -152,4 +153,10 @@ fn the_streets_in_squares_are_all_of_them_and_an_edit_stays_local() {
     let moved: Vec<_> = after.iter().filter(|(k, h)| before.get(k) != Some(h)).map(|(k, _)| *k).collect();
     assert!(!moved.is_empty() && moved.iter().all(|k| k.0 >= 0), "drawn again: {moved:?}");
     assert!(moved.len() * 2 < after.len(), "drawn again: {moved:?} of {}", after.len());
+    // A square's mark tells: the same mark, the same drawing; and most keep
+    // theirs over the edit.
+    let marked = marked.into_inner();
+    let kinds: std::collections::BTreeSet<_> = marked.iter().map(|m| (m.0, m.1)).collect();
+    assert_eq!(kinds.len(), marked.len(), "one mark, two drawings");
+    assert!(kinds.len() * 2 < after.len() * 3, "{} marks of {} squares", kinds.len(), after.len());
 }

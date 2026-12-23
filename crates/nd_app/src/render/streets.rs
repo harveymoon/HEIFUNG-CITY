@@ -68,10 +68,22 @@ pub(super) struct StreetMeshes {
 /// One square of them.
 struct CellMeshes {
     key: CellKey,
-    /// What it was made from (`Geometry::fingerprint`s).
+    /// What it is drawn from (`nd_procgen::street::CellDone::mark`).
+    mark: u64,
+    /// None: known by its mark, so not drawn.
+    made: Option<CellMade>,
+}
+
+struct CellMade {
+    /// What came out (`Geometry::fingerprint`s).
     hash: u64,
-    /// None: the same as drawn now.
-    made: Option<CellParts>,
+    /// None: the same as on screen now.
+    parts: Option<CellParts>,
+    lights: CellLights,
+}
+
+/// What a square's streets give the rest of the renderer.
+struct CellLights {
     lamps: Vec<Vec3>,
     tones: HashMap<(i32, i32), nd_procgen::street::kit::LampTone>,
     steam: Vec<Vec3>,
@@ -88,17 +100,23 @@ struct CellParts {
     ground: Vec<nd_procgen::ground_detail::Sites>,
 }
 
-/// [r44-ground] The squares of streets as drawn: what each was made from and
-/// its entities.
-type DrawnCells = HashMap<CellKey, (u64, Vec<Entity>)>;
+/// [r44-ground] A square of streets on screen.
+struct DrawnCell {
+    mark: u64,
+    hash: u64,
+    lights: CellLights,
+    entities: Vec<Entity>,
+}
+
+type DrawnCells = HashMap<CellKey, DrawnCell>;
 
 /// [r32-play] The street meshes for `w` (`StreetMeshes`), but for the squares
-/// that come out as `drawn` has them. [r33-play] On the
+/// that are, or come out, as `drawn` (their mark and hash) has them. [r33-play] On the
 /// pool, `halt` is asked between the passes (and inside the street
 /// drawing, every few runs and nodes): a player's edit recalls the world
 /// and waits for the job to let go of it, so the job stops within a few ms
 /// (None) instead of making the edit wait ~250 ms and then copy the city.
-fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellKey, u64>, halt: &(dyn Fn() -> bool + Sync)) -> Option<StreetMeshes> {
+fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellKey, (u64, u64)>, halt: &(dyn Fn() -> bool + Sync)) -> Option<StreetMeshes> {
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
     let closed = w.closed_crosswalks();
@@ -117,20 +135,21 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
         let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock };
         // [r25-walled] The surface with the district stories' street kits.
-        nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, halt, |c| {
-            let key = (under, c.key.0, c.key.1);
+        let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
+        let known = |key, mark| on_screen(key).is_some_and(|d| d.0 == mark);
+        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |c| {
             let hash = cell_hash(&c);
-            let made = (drawn.get(&key) != Some(&hash)).then(|| cell_parts(&c, under, w.config.seed));
-            CellMeshes { key, hash, made, triangles: c.geo.triangle_count() + c.dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>(), lamps: if under { Vec::new() } else { c.geo.lamps }, tones: c.dress.lamp_tones, steam: c.dress.steam }
-        })
+            let parts = on_screen(c.key).is_none_or(|d| d.1 != hash).then(|| cell_parts(&c, under, w.config.seed));
+            let triangles = c.geo.triangle_count() + c.dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
+            CellMade { hash, parts, lights: CellLights { triangles, lamps: if under { Vec::new() } else { c.geo.lamps }, tones: c.dress.lamp_tones, steam: c.dress.steam } }
+        })?;
+        Some(cells.into_iter().map(|c| CellMeshes { key: (under, c.key.0, c.key.1), mark: c.mark, made: c.done }).collect::<Vec<_>>())
     };
     let mut cells = layer(false)?;
     // The tunnels on their own, shown in the underground view.
     if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
         cells.extend(layer(true)?);
     }
-    // (A square with nothing in it.)
-    cells.retain(|c| c.triangles > 0);
     Some(StreetMeshes { cells })
 }
 
@@ -163,23 +182,28 @@ fn cell_parts(c: &nd_procgen::street::StreetCell, under: bool, seed: u64) -> Cel
 /// place of the old ones, those gone taken away, the rest left.
 #[allow(clippy::too_many_arguments)]
 fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, stats: &mut RenderStats, lamps: &mut street_look::StreetLamps, kits: &mut KitKey, std_mats: &mut Assets<StandardMaterial>, drawn: &mut DrawnCells, built: StreetMeshes) {
-    stats.street_triangles = built.cells.iter().map(|c| c.triangles).sum();
     let mut old = std::mem::take(drawn);
     lamps.lamps.clear();
     lamps.tones.clear();
     lamps.steam.clear();
     lamps.version += 1;
     for c in built.cells {
-        lamps.lamps.extend(c.lamps);
-        lamps.tones.extend(c.tones);
-        lamps.steam.extend(c.steam);
-        let ents = match c.made {
-            Some(parts) => spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts),
-            None => old.remove(&c.key).map(|o| o.1).unwrap_or_default(),
+        let cell = match (c.made, old.remove(&c.key)) {
+            (Some(CellMade { hash, parts: Some(parts), lights }), was) => {
+                was.into_iter().flat_map(|w| w.entities).for_each(|e| commands.entity(e).despawn());
+                DrawnCell { mark: c.mark, hash, lights, entities: spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts) }
+            }
+            (Some(CellMade { hash, parts: None, lights }), Some(was)) => DrawnCell { mark: c.mark, hash, lights, entities: was.entities },
+            (None, Some(was)) => was,
+            (_, None) => unreachable!("a square left out is on screen"),
         };
-        drawn.insert(c.key, (c.hash, ents));
+        lamps.lamps.extend(&cell.lights.lamps);
+        lamps.tones.extend(&cell.lights.tones);
+        lamps.steam.extend(&cell.lights.steam);
+        drawn.insert(c.key, cell);
     }
-    for e in old.into_values().flat_map(|o| o.1) {
+    stats.street_triangles = drawn.values().map(|c| c.lights.triangles).sum();
+    for e in old.into_values().flat_map(|o| o.entities) {
         commands.entity(e).despawn();
     }
 }
@@ -278,7 +302,7 @@ pub(super) fn sync_roads(
     // changed): on the pool, the old streets shown until it is done.
     // [r38-load] And a new city's, under the loading card.
     let repaint = version == state.roads_version && pending.drawn.is_some() && !assets.palette_changed;
-    let known: HashMap<CellKey, u64> = pending.drawn.iter().flatten().map(|(k, d)| (*k, d.0)).collect();
+    let known: HashMap<CellKey, (u64, u64)> = pending.drawn.iter().flatten().map(|(k, d)| (*k, (d.mark, d.hash))).collect();
     if (repaint || sim.full_rebuild) && super::cell_jobs::off_thread(&sim) {
         if sim.full_rebuild {
             // (The old city's may have the same numbers.)

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod arrows;
 mod draw;
+mod marks;
 mod gore;
 mod junction;
 mod kerb;
@@ -46,7 +47,7 @@ mod sweep_visual_tests;
 mod tests;
 
 pub use arrows::*;
-pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, StreetCell};
+pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, CellDone, Known, StreetCell};
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;

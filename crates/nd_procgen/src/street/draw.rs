@@ -343,8 +343,8 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
 /// None comes back as soon as it says stop (a player's edit waiting for the
 /// world the drawing reads). Not halted, the same geometry.
 pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &(dyn Fn() -> bool + Sync)) -> Option<(Geometry, super::kit::StreetDressing)> {
-    let all = street_cells(inp, districts, f32::INFINITY, halt, |c| c)?.pop();
-    Some(all.map_or_else(Default::default, |c| (c.geo, c.dress)))
+    let all = street_cells(inp, districts, f32::INFINITY, None, halt, |c| c)?.pop();
+    Some(all.and_then(|c| c.done).map_or_else(Default::default, |c| (c.geo, c.dress)))
 }
 
 /// [r44-ground] The streets of one square of the map: every run, junction,
@@ -356,12 +356,24 @@ pub struct StreetCell {
     pub dress: super::kit::StreetDressing,
 }
 
+/// Whether the square at a corner with that mark is drawn already.
+pub type Known<'a> = &'a (dyn Fn((i32, i32), u64) -> bool + Sync);
+
+/// A square of [`street_cells`]: what `done` made of it (None: `known`) and
+/// the mark it has (`marks.rs`; 0 when nothing was asked).
+pub struct CellDone<R> {
+    pub key: (i32, i32),
+    pub mark: u64,
+    pub done: Option<R>,
+}
+
 /// [r44-ground] The streets in squares `side` meters wide, drawn on several
-/// threads, each handed to `done` on the thread that drew it (in the order of
-/// their keys). An edit leaves the squares it does not touch as they were,
-/// to the bit: the renderer keeps those on the graphics card. Together the
-/// squares hold what one drawing of all the streets does. None: `halt`ed.
-pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<R>> {
+/// threads, each handed to `done` on the thread that drew it. An edit leaves
+/// the squares it does not touch as they were, to the bit: the renderer keeps
+/// those on the graphics card. A square whose mark is `known` is not drawn.
+/// Together the squares hold what one drawing of all the streets does. None:
+/// `halt`ed.
+pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, known: Option<Known>, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<CellDone<R>>> {
     if halt() {
         return None;
     }
@@ -382,9 +394,18 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
             }
         }
     }
-    let items: Vec<((i32, i32), CellItems)> = CellItems::of(&cx, side).into_iter().collect();
+    let mut items: Vec<((i32, i32), CellItems)> = CellItems::of(&cx, side).into_iter().collect();
+    // The longest first, so no thread is left alone with one at the end (a
+    // street kit's streets take several times as long).
+    let long = |it: &CellItems| it.runs.iter().map(|&r| path_length(&runs[r].points) * if cx.run_story.get(r).copied().flatten().is_some_and(|s| super::kit::kit_for(s).is_some()) { 5.0 } else { 1.0 }).sum::<f32>();
+    items.sort_by_cached_key(|(_, it)| std::cmp::Reverse(long(it) as u32));
     let cx = &cx;
+    let marks = known.map(|_| super::marks::Marks::new(cx));
     let cells = crate::par::par_map(&items, 2, |(key, it)| {
+        let mark = marks.as_ref().map_or(0, |m| m.cell(cx, it));
+        if known.is_some_and(|k| k(*key, mark)) {
+            return Some(CellDone { key: *key, mark, done: None });
+        }
         let mut c = StreetCell { key: *key, geo: Geometry::default(), dress: Default::default() };
         draw_runs(cx, &it.runs, &mut c.geo, &mut c.dress);
         // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
@@ -395,7 +416,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
             }
             pass(cx, it, &mut c.geo);
         }
-        (!cx.halted()).then(|| done(c))
+        (!cx.halted()).then(|| CellDone { key: *key, mark, done: Some(done(c)) })
     });
     cells.into_iter().collect()
 }
@@ -405,13 +426,13 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
 /// mid-block crossings by index, posts and signs as worked out for all.
 #[derive(Default)]
 pub(super) struct CellItems {
-    runs: Vec<usize>,
-    rings: Vec<usize>,
-    nodes: Vec<u32>,
-    corners: Vec<u32>,
-    midblock: Vec<usize>,
-    peds: Vec<PedSignalPost>,
-    signals: Vec<super::signals::SignalGroup>,
+    pub(super) runs: Vec<usize>,
+    pub(super) rings: Vec<usize>,
+    pub(super) nodes: Vec<u32>,
+    pub(super) corners: Vec<u32>,
+    pub(super) midblock: Vec<usize>,
+    pub(super) peds: Vec<PedSignalPost>,
+    pub(super) signals: Vec<super::signals::SignalGroup>,
     pub(super) signs: Vec<super::road_signs::PrioritySign>,
 }
 

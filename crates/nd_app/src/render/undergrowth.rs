@@ -5,7 +5,9 @@
 //! `ground::spawn_forest` gives every forest tile a [`Floor`] beside its
 //! trees; [`sync_undergrowth`] lays it (litter, and where the clumps stand)
 //! once the camera is within [`LITTER_REACH`], on the ground as drawn
-//! (`drawn_ground`; again when that changes). It runs after the forest: a
+//! (`drawn_ground`). [r44-ground] It is laid again when the ground, the ways or
+//! the lots under it change ([`Kept::mark`]), a few tiles at a time on the task
+//! pool, the old floor in place until the new one is made. It runs after the forest: a
 //! floor laid on a tile the forest takes away in the same frame would outlive
 //! it ([`under`] sees to it that none does). The
 //! clump instances exist while the camera is within [`reach`] of their
@@ -18,6 +20,7 @@ use super::*;
 use bevy::mesh::MeshTag;
 use nd_procgen::terrain::forest::TreeSpot;
 use nd_procgen::terrain::undergrowth::{clump_model, clumps, litter, scrub, Woods, MODELS};
+use std::sync::Arc;
 
 /// The clumps come and go by squares this wide.
 const CELL: f32 = 60.0;
@@ -33,14 +36,19 @@ const SPREAD: f32 = 2.6;
 /// the trees just over the tile's edge), and what was laid from them.
 #[derive(Component)]
 pub(super) struct Floor {
+    plot: Arc<Plot>,
+    /// What it was laid on ([`Kept::mark`]).
+    laid: Option<u64>,
+    litter: Option<Entity>,
+    patches: Vec<Patch>,
+}
+
+/// Where a floor lies and what grows over it.
+struct Plot {
     lo: SVec2,
     size: f32,
     spots: Vec<TreeSpot>,
     woods: Woods,
-    /// The drawn ground it was laid on (`drawn_ground::serial`).
-    laid: Option<u64>,
-    litter: Option<Entity>,
-    patches: Vec<Patch>,
 }
 
 impl Floor {
@@ -48,7 +56,7 @@ impl Floor {
     pub(super) fn new<'a>(lo: SVec2, size: f32, spots: &'a [TreeSpot], near: impl Iterator<Item = &'a TreeSpot>) -> Self {
         let m = nd_procgen::terrain::undergrowth::REACH;
         let over = |p: SVec2| p.x > lo.x - m && p.y > lo.y - m && p.x < lo.x + size + m && p.y < lo.y + size + m;
-        Floor { lo, size, spots: spots.to_vec(), woods: Woods::new(spots.iter().chain(near.filter(|s| over(s.p)))), laid: None, litter: None, patches: Vec::new() }
+        Floor { plot: Arc::new(Plot { lo, size, spots: spots.to_vec(), woods: Woods::new(spots.iter().chain(near.filter(|s| over(s.p)))) }), laid: None, litter: None, patches: Vec::new() }
     }
 }
 
@@ -69,28 +77,89 @@ pub(super) struct FloorKit {
     key: Option<u64>,
     models: Vec<(Handle<Mesh>, u32)>,
     litter: Option<Handle<StandardMaterial>>,
-    clear: Option<Cleared>,
+    /// Counts the models' changes: every floor is laid again.
+    made: u64,
+    /// [r44-ground] Each tile's mark on the ground as it is, for the ground
+    /// and the obstacles of the first (worked out as the camera comes near).
+    marks: ((u64, u64, u64), HashMap<Entity, u64>),
+    job: Option<super::cell_jobs::CellJob<Vec<Laid>>>,
 }
 
-/// The ground the wild trees keep off, by the forest's own rules
-/// (`ground::sync_scatter`): the ways' corridors, the railway's and its
-/// station bends' among them ([`Corridors`]), and what is paved outside the
-/// lots. (The lots change more often: [`sync_undergrowth`] looks them up.)
-struct Cleared {
-    key: (u64, usize),
+/// A tile's floor, laid: what was asked, the litter and the clumps.
+struct Laid {
+    tile: Entity,
+    mark: u64,
+    litter: Option<Mesh>,
+    patches: Vec<Patch>,
+}
+
+/// What a floor keeps off, by the forest's own rules (`ground::sync_scatter`):
+/// the ways' corridors, the railway's and its station bends' among them
+/// ([`Corridors`]), what is paved outside the lots, and the lots.
+struct Kept {
     ways: Corridors,
-    paved: Vec<(SVec2, SVec2, Vec<SVec2>)>,
+    built: Vec<(SVec2, SVec2, Vec<SVec2>)>,
 }
 
-impl Cleared {
-    fn key(w: &World) -> (u64, usize) {
-        (w.cleared_ground_stamp(), w.roads.rail_bends.len())
+impl Kept {
+    /// Changes when any of it may have.
+    fn key(w: &World) -> (u64, u64) {
+        (w.cleared_ground_stamp() ^ (w.roads.rail_bends.len() as u64).rotate_left(40), w.wild_lots_key())
     }
 
     fn new(w: &World) -> Self {
-        let paved = w.cleared_ground().into_iter().filter(|p| !p.is_empty()).map(|p| { let (lo, hi) = poly_box(&p); (lo, hi, p) }).collect();
-        Cleared { key: Self::key(w), ways: Corridors::new(&w.roads, EDGE, terrain_config(w).half_size), paved }
+        let lots = w.wild_free_lots().map(|(_, l)| l.polygon.clone());
+        let built = lots.chain(w.cleared_ground()).filter(|p| !p.is_empty()).map(|p| { let (lo, hi) = poly_box(&p); (lo, hi, p) }).collect();
+        Kept { ways: Corridors::new(&w.roads, EDGE, terrain_config(w).half_size), built }
     }
+
+    fn near(&self, lo: SVec2, hi: SVec2) -> Vec<&(SVec2, SVec2, Vec<SVec2>)> {
+        self.built.iter().filter(|(a, b, _)| a.x < hi.x && a.y < hi.y && b.x > lo.x && b.y > lo.y).collect()
+    }
+
+    /// A number for all a floor at `lo` depends on but its trees: the ground
+    /// as drawn, the ways and what is built. `made`: the models' count.
+    fn mark(&self, w: &World, plot: &Plot, made: u64) -> u64 {
+        // (A way's cleared corridor reaches this far over the tile's edge.)
+        let m = SVec2::splat(40.0);
+        let (lo, hi) = (plot.lo, plot.lo + SVec2::splat(plot.size));
+        let mut h = DefaultHasher::new();
+        (made, nd_procgen::drawn_ground::current(w).map(|d| d.mark(w, lo - m, hi + m))).hash(&mut h);
+        for (_, _, poly) in self.near(lo, hi) {
+            poly.iter().for_each(|p| (p.x.to_bits(), p.y.to_bits()).hash(&mut h));
+        }
+        for (a, b, r) in self.ways.near(lo, hi) {
+            [a.x, a.y, b.x, b.y, *r].map(f32::to_bits).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Lay `plot`'s floor.
+    fn lay(&self, w: &World, plot: &Plot, flora: nd_procgen::climate::Flora, thick: &dyn Fn(SVec2) -> f32) -> (Option<Mesh>, Vec<Patch>) {
+        let near = self.near(plot.lo, plot.lo + SVec2::splat(plot.size));
+        let open = |p: SVec2| !near.iter().any(|(a, b, poly)| p.x >= a.x && p.y >= a.y && p.x <= b.x && p.y <= b.y && nd_sim::zoning::point_in_polygon(p, poly));
+        let m = litter_mesh(w, plot, flora, &self.ways, &open);
+        ((!m.is_empty()).then(|| to_mesh(&m, true)), patches_of(w, plot, flora, &self.ways, thick, &open))
+    }
+}
+
+/// Lay the floors of `plots` (None: told to stop).
+fn lay_floors(w: &World, palette: &nd_procgen::Palette, plots: &[(Entity, Arc<Plot>)], made: u64, halt: &dyn Fn() -> bool) -> Option<Vec<Laid>> {
+    let kept = Kept::new(w);
+    let low = nd_procgen::terrain::wild_ground::low_plants(&w.landscape, palette);
+    let flat = w.landscape.is_flat();
+    let thick = |p: SVec2| if flat { 0.0 } else { low(p) };
+    plots
+        .iter()
+        .map(|(tile, plot)| {
+            if halt() {
+                return None;
+            }
+            let mark = kept.mark(w, plot, made);
+            let (litter, patches) = kept.lay(w, plot, palette.flora, &thick);
+            Some(Laid { tile: *tile, mark, litter, patches })
+        })
+        .collect()
 }
 
 impl FloorKit {
@@ -103,6 +172,7 @@ impl FloorKit {
             return;
         }
         self.key = Some(key);
+        self.made += 1;
         self.models = (0..MODELS)
             .map(|k| {
                 let m = clump_model(palette, palette.flora, k);
@@ -123,7 +193,7 @@ impl FloorKit {
 }
 
 /// The litter of one tile, off the ways and wherever `open` says no.
-fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, open: &dyn Fn(SVec2) -> bool) -> MeshData {
+fn litter_mesh(w: &World, f: &Plot, flora: nd_procgen::climate::Flora, ways: &Corridors, open: &dyn Fn(SVec2) -> bool) -> MeshData {
     let mut m = litter(&f.woods, flora, f.lo, f.size, &|p| nd_procgen::drawn_ground::height(w, p));
     for (p, c) in m.positions.iter().zip(m.colors.iter_mut()) {
         let q = SVec2::new(p[0], p[2]);
@@ -136,7 +206,7 @@ fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &C
 }
 
 /// A tile's undergrowth, binned.
-fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, thick: &dyn Fn(SVec2) -> f32, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
+fn patches_of(w: &World, f: &Plot, flora: nd_procgen::climate::Flora, ways: &Corridors, thick: &dyn Fn(SVec2) -> f32, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
     let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
     // [r43-land] The woods' own plants, and the brush and grass of the open
@@ -201,9 +271,10 @@ fn reach(tier: look::Quality, nature: NatureDetail) -> f32 {
     }
 }
 
-/// Main-thread time a frame may spend laying floors before the rest wait
-/// (at least one is laid).
-const BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+/// Main-thread time a frame may spend finding out which floors to lay.
+const BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+/// Floors laid by one job (5 ms each).
+const PER_JOB: usize = 12;
 
 /// Lay the floors the camera came near; stand up the clumps the camera came near, take down those it left.
 #[allow(clippy::too_many_arguments)]
@@ -224,55 +295,57 @@ pub(super) fn sync_undergrowth(
 ) {
     let _t = crate::frame_stats::span("sync_undergrowth");
     let (Some(fm), Some(cam)) = (fm, camera.iter().next().map(|t| t.translation())) else { return };
-    let old = kit.key;
     kit.sync(&mut meshes, &assets.palette);
-    let fresh = old != kit.key;
     let up = (cam.y - sim.world.ground_height(SVec2::new(cam.x, cam.z))).max(0.0) * 0.8;
     let far = reach(stats.graphics.tier, lighting.nature);
     let w = &sim.world;
-    let serial = nd_procgen::drawn_ground::serial();
-    // The tiles to lay, nearest first (all in one read: a write marks a tile
-    // changed).
-    let mut todo: Vec<(f32, Entity)> = tiles
-        .iter()
-        .filter(|(_, f)| fresh || f.laid != Some(serial))
-        .map(|(e, f)| (SVec2::new(cam.x, cam.z).distance(f.lo + SVec2::splat(f.size * 0.5)) - f.size * 0.7, e))
-        .filter(|(d, _)| *d < LITTER_REACH && lighting.nature != NatureDetail::Off)
-        .collect();
-    if !todo.is_empty() {
-        todo.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let t0 = std::time::Instant::now();
-        if kit.clear.as_ref().map(|c| c.key) != Some(Cleared::key(w)) {
-            kit.clear = Some(Cleared::new(w));
-        }
-        let Some(clear) = kit.clear.take() else { return };
-        let lots = w.wild_free_lots().map(|(_, l)| { let (lo, hi) = poly_box(&l.polygon); (lo, hi, l.polygon.as_slice()) });
-        let lots: Vec<(SVec2, SVec2, &[SVec2])> = lots.chain(clear.paved.iter().map(|(lo, hi, p)| (*lo, *hi, p.as_slice()))).collect();
-        let low = nd_procgen::terrain::wild_ground::low_plants(&w.landscape, &assets.palette);
-        let flat = w.landscape.is_flat();
-        let thick = |p: SVec2| if flat { 0.0 } else { low(p) };
-        for (_, e) in todo {
-            let Ok((_, mut f)) = tiles.get_mut(e) else { continue };
+    // Floors laid on the pool: down they go, in place of the old.
+    if kit.job.as_ref().is_some_and(|j| j.finished()) {
+        for l in kit.job.take().and_then(|mut j| j.take()).into_iter().flatten() {
+            let Ok((_, mut f)) = tiles.get_mut(l.tile) else { continue };
             for old in f.litter.take().into_iter().chain(std::mem::take(&mut f.patches).into_iter().filter_map(|p| p.shown)) {
                 commands.entity(old).despawn();
             }
-            f.laid = Some(serial);
-            let (lo, hi) = (f.lo, f.lo + SVec2::splat(f.size));
-            let near: Vec<&(SVec2, SVec2, &[SVec2])> = lots.iter().filter(|(a, b, _)| a.x < hi.x && a.y < hi.y && b.x > lo.x && b.y > lo.y).collect();
-            let open = |p: SVec2| !near.iter().any(|(a, b, poly)| p.x >= a.x && p.y >= a.y && p.x <= b.x && p.y <= b.y && nd_sim::zoning::point_in_polygon(p, poly));
-            let m = litter_mesh(w, &f, assets.palette.flora, &clear.ways, &open);
-            if !m.is_empty() {
+            f.laid = Some(l.mark);
+            f.patches = l.patches;
+            f.litter = l.litter.map(|m| {
                 let mat = kit.litter(&mut materials, &mats);
-                let sheet = commands.spawn((Mesh3d(meshes.add(to_mesh(&m, true))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster)).id();
-                under(&mut commands, e, sheet);
-                f.litter = Some(sheet);
+                let sheet = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster)).id();
+                under(&mut commands, l.tile, sheet);
+                sheet
+            });
+        }
+    }
+    let key = Kept::key(w);
+    let now = (nd_procgen::drawn_ground::serial() ^ kit.made.rotate_left(32) ^ sim.generation.rotate_left(48), key.0, key.1);
+    if kit.marks.0 != now {
+        kit.marks = (now, HashMap::new());
+    }
+    if kit.job.is_none() && lighting.nature != NatureDetail::Off {
+        // The tiles to lay, nearest first. (Read only: a write marks a tile
+        // changed.)
+        let away = |f: &Floor| SVec2::new(cam.x, cam.z).distance(f.plot.lo + SVec2::splat(f.plot.size * 0.5)) - f.plot.size * 0.7;
+        let mut near: Vec<(f32, Entity, &Floor)> = tiles.iter().map(|(e, f)| (away(f), e, f)).filter(|x| x.0 < LITTER_REACH).collect();
+        near.retain(|(_, e, f)| f.laid.is_none() || kit.marks.1.get(e) != f.laid.as_ref());
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !near.is_empty() {
+            let t0 = std::time::Instant::now();
+            let mut kept = None;
+            let mut todo = Vec::new();
+            for (_, e, f) in near {
+                if todo.len() >= PER_JOB || t0.elapsed() > BUDGET {
+                    break;
+                }
+                let made = kit.made;
+                if f.laid.is_none() || *kit.marks.1.entry(e).or_insert_with(|| kept.get_or_insert_with(|| Kept::new(w)).mark(w, &f.plot, made)) != f.laid.unwrap_or_default() {
+                    todo.push((e, f.plot.clone()));
+                }
             }
-            f.patches = patches_of(w, &f, assets.palette.flora, &clear.ways, &thick, &open);
-            if t0.elapsed() > BUDGET {
-                break;
+            if !todo.is_empty() {
+                let (palette, made) = (assets.palette.clone(), kit.made);
+                kit.job = Some(super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| lay_floors(w, &palette, &todo, made, halt)));
             }
         }
-        kit.clear = Some(clear);
     }
     let corner = CELL * std::f32::consts::FRAC_1_SQRT_2;
     for (tile, mut f) in &mut tiles {
@@ -341,7 +414,7 @@ mod tests {
         let lo = SVec2::new(((half - 60.0) / 240.0).floor() * 240.0, 0.0);
         let f = Floor::new(lo, 240.0, &[], std::iter::empty());
         assert!(lo.x + 240.0 > half, "a tile over the edge");
-        let grown: Vec<f32> = patches_of(&w, &f, Flora::Leafy, &Cleared::new(&w).ways, &|_| 0.8, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| c.1.translation.x).collect();
+        let grown: Vec<f32> = patches_of(&w, &f.plot, Flora::Leafy, &Kept::new(&w).ways, &|_| 0.8, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| c.1.translation.x).collect();
         assert!(grown.len() > 50 && grown.iter().all(|x| *x < half - 10.0), "{} clumps", grown.len());
     }
 
@@ -355,7 +428,7 @@ mod tests {
         w.add_rail_tracks(&[SVec2::new(-300.0, 60.0), SVec2::new(300.0, 60.0)], 2);
         w.add_road(&[SVec2::new(-300.0, 180.0), SVec2::new(300.0, 180.0)], 1, 1);
         assert!(w.roads.alive_segments().any(|(_, s)| s.is_rail()) && w.roads.alive_segments().any(|(_, s)| !s.is_rail()));
-        let clear = Cleared::new(&w);
+        let clear = Kept::new(&w);
         // A dense wood, planted up to the trees' own line on both.
         let spots: Vec<TreeSpot> = (0..40 * 40)
             .map(|k| SVec2::new((k % 40) as f32 * 6.0, (k / 40) as f32 * 6.0 + 1.0))
@@ -366,16 +439,37 @@ mod tests {
         let from_way = |p: SVec2| {
             w.roads.alive_segments().map(|(id, s)| { let (a, b) = w.roads.segment_points(id); nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - s.corridor_half_width() }).fold(f32::MAX, f32::min)
         };
-        let grown: Vec<SVec2> = patches_of(&w, &f, Flora::Leafy, &clear.ways, &|_| 0.5, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| SVec2::new(c.1.translation.x, c.1.translation.z)).collect();
+        let grown: Vec<SVec2> = patches_of(&w, &f.plot, Flora::Leafy, &clear.ways, &|_| 0.5, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| SVec2::new(c.1.translation.x, c.1.translation.z)).collect();
         assert!(grown.len() > 1500, "{} clumps", grown.len());
         assert!(grown.iter().all(|p| from_way(*p) > nd_sim::vegetation::ROAD_MARGIN - 0.01), "{:?}", grown.iter().find(|p| from_way(**p) < nd_sim::vegetation::ROAD_MARGIN));
         assert!(grown.iter().any(|p| from_way(*p) < 6.0), "right up to it");
-        let m = litter_mesh(&w, &f, Flora::Leafy, &clear.ways, &|_| true);
+        let m = litter_mesh(&w, &f.plot, Flora::Leafy, &clear.ways, &|_| true);
         let (mut on, mut off) = (0.0f32, 0.0f32);
         for (p, c) in m.positions.iter().zip(&m.colors) {
             let d = from_way(SVec2::new(p[0], p[2]));
             if d < nd_sim::vegetation::ROAD_MARGIN { on = on.max(c[3]) } else if d > 8.0 { off = off.max(c[3]) }
         }
         assert!(on == 0.0 && off > 0.6, "{on} on the ways, {off} in the wood");
+    }
+
+    /// [r44-ground] A street laid elsewhere, or ground regraded there, leaves
+    /// a floor be; one through it does not.
+    #[test]
+    fn a_floor_is_laid_again_only_for_what_is_near_it() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        let plot = |x: f32| Floor::new(SVec2::new(x, 0.0), 240.0, &[], std::iter::empty()).plot;
+        let (here, there) = (plot(-480.0), plot(240.0));
+        let marks = |w: &World| {
+            nd_procgen::drawn_ground::install(nd_procgen::drawn_ground::DrawnGround::new(w));
+            let k = Kept::new(w);
+            (k.mark(w, &here, 1), k.mark(w, &there, 1))
+        };
+        let was = marks(&w);
+        assert_eq!(was, marks(&w));
+        w.add_road(&[SVec2::new(280.0, 100.0), SVec2::new(420.0, 110.0)], 1, 1);
+        let now = marks(&w);
+        assert_eq!(was.0, now.0, "a street 600 m off");
+        assert_ne!(was.1, now.1, "a street through it");
+        nd_procgen::drawn_ground::clear();
     }
 }

@@ -288,7 +288,7 @@ pub(super) fn sync_landscape(
     mut state: ResMut<LandscapeRender>,
     terrain: Query<Entity, With<TerrainTag>>,
     water: Query<Entity, With<WaterTag>>,
-    (lighting, shore): (Res<Lighting>, Res<super::coast_look::ShoreProps>),
+    (lighting, shore, mut stats): (Res<Lighting>, Res<super::coast_look::ShoreProps>, ResMut<RenderStats>),
     mut water_mats: ResMut<Assets<super::water_look::WaterMaterial>>,
     mut water_look: ResMut<super::water_look::WaterLook>,
     (mut images, mut weather_mats): (ResMut<Assets<Image>>, ResMut<Assets<super::weathering::WeatherMaterial>>),
@@ -362,10 +362,12 @@ pub(super) fn sync_landscape(
     // [r44-ground] The update made while the batch waited, if it is this
     // ground's; else (a player's edit) here and now.
     let made = state.ahead.ready.take().filter(|(_, seen)| reuse && seen.signature == sig && seen.over == over).map(|(u, _)| u);
+    stats.ground_runs[usize::from(made.is_none())] += 1;
     let shown = state.shown(shore.lie(lighting.nature == NatureDetail::Off)).filter(|_| reuse);
     match made.or_else(|| shown.map(|shown| build_update(w, &assets.palette, &shown, &|| false).expect("never halted"))) {
         Some(GroundUpdate { plan, tile_meshes, drawn, works, shore }) => {
             state.ahead.drop_all();
+            [stats.ground_runs[2], stats.ground_runs[3]] = [plan.meshes().len(), works.iter().filter(|p| p.1.is_some()).count()];
             let tiles = Arc::get_mut(state.tiles.as_mut().expect("an update of them")).expect("no job holds them");
             state.coast_moved += u64::from(plan.moves_coast());
             let changed = tiles.apply(plan);

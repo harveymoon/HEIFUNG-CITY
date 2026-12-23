@@ -569,6 +569,9 @@ pub struct RenderStats {
     pub rocks: [usize; 4],
     /// [r34-wild] Rock placements run and whole-map candidate scans since the start.
     pub rock_runs: [usize; 2],
+    /// [r44-ground] The ground's redraws: made ahead of their batch, made in
+    /// the frame; and what the last one drew again: tiles, pieces of the works.
+    pub ground_runs: [usize; 4],
     pub rock_kinds: Vec<(String, usize)>,
     pub rock_samples: Vec<(String, [f32; 2])>,
     /// [r34-wild] The wild drawn: static meshes, camp meshes, flames shown, lights lit.

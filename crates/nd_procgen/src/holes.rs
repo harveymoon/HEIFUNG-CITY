@@ -144,7 +144,7 @@ impl HoleSet {
     }
 
     /// The holes whose box overlaps `b`, in their order.
-    fn near(&self, b: (Vec2, Vec2)) -> Vec<u32> {
+    pub(crate) fn near(&self, b: (Vec2, Vec2)) -> Vec<u32> {
         let mut out: Vec<u32> = Vec::new();
         for j in bucket(b.0.y)..=bucket(b.1.y) {
             for i in bucket(b.0.x)..=bucket(b.1.x) {
