@@ -79,7 +79,7 @@ def make(kit, only=None):
     hair = lambda name, line, high: lambda: pt.Hair(kit, name, line, high, scalp())
     top_of = lambda p: ct.smoothstep(7.7, 8.3, p[:, 1])
     all_ = {
-        "head": (head, (2800, 500, 0)),
+        "head": (head, (2980, 500, 0)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
         "brows": (lambda: pt.Brows(kit, scalp()), (110, 20, 0)),
         "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1000, 200, 0)),
@@ -91,7 +91,7 @@ def make(kit, only=None):
         "sweater": (lambda: wd.top(kit, "sweater", 1.93, -0.08, room=1.25, cuffs=True, seed=3), (1800, 480, 48)),
         "pants": (lambda: wd.pants(kit, "pants"), (1200, 330, 36)),
         "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 26)),
-        "sneakers": (lambda: pt.Shoes(kit), (860, 200, 16)),
+        "sneakers": (lambda: pt.Shoes(kit), (700, 200, 16)),
     }
     return {n: x for n, x in all_.items() if not only or n in only}
 
@@ -189,7 +189,7 @@ def levels(kit, part, goals, looks):
     if part.name == "head":
         v = part.mix(kit.ref.v)
         attr = np.concatenate([part.w, tones(part, kit)[:, None] * 0.8], 1)
-        for c, r, k in ((kit.mouth, 0.34, 8.0), (kit.ref.v[np.unique(kit.src.quads["helper-l-eye"])].mean(0) + [0, 0, 0.12], 0.28, 12.0), (kit.ref.v[np.unique(kit.src.quads["helper-r-eye"])].mean(0) + [0, 0, 0.12], 0.28, 12.0), (kit.mouth + [0, 0.24, 0.05], 0.26, 3.0)):
+        for c, r, k in ((kit.mouth, 0.34, 8.0), (kit.ref.v[np.unique(kit.src.quads["helper-l-eye"])].mean(0) + [0, 0.02, 0.12], 0.30, 70.0), (kit.ref.v[np.unique(kit.src.quads["helper-r-eye"])].mean(0) + [0, 0.02, 0.12], 0.30, 70.0), (kit.mouth + [0, 0.24, 0.05], 0.26, 3.0)):
             w = np.maximum(w, k * np.exp(-((np.linalg.norm(v - c, axis=1) / r) ** 4)))
         # The scalp is under hair, or bald and round; the neck is plain.
         w[v[:, 1] > kit.mouth[1] + 1.25] = 0.5
@@ -455,7 +455,7 @@ COLORS = {"hair": [0.030, 0.020, 0.015], "skin": [0.50, 0.31, 0.22], "top": [0.3
 
 
 # A face at rest.
-REST = {"lids": 0.2, "calm": 0.2, "smile": 0.2}
+REST = {"lids": 0.1, "calm": 0.2, "smile": 0.2}
 
 
 def paint(part, n, tone):

@@ -85,6 +85,11 @@ def shown(kit):
     for s in (v, src.average("female", "child"), src.average("male", "old")):
         a = raster.seen_from(s, np.concatenate([tris[region], eyes]), dirs, 45)
         seen[region] |= a[: len(region)] > 0.03
+    # (One with most of its edges on the outside belongs to it: a lid's
+    # corner is too small to be seen by itself.)
+    e = np.sort(np.stack([tris, np.roll(tris, -1, 1)], 2), 2) @ [len(v), 1]
+    for _ in range(3):
+        seen |= np.isin(e, e[seen]).sum(1) > 1
     first = seen.copy()
     mouth = np.linalg.norm(c - kit.mouth, axis=1) < 0.45
     for i in range(4):
@@ -198,8 +203,9 @@ class Eyes:
         for a, r in zip(ang[1:], v[1:]):
             for k in range(EYE_SPOKES):
                 f = 2 * np.pi * k / EYE_SPOKES
-                # The cornea stands out a little.
-                out = 1.0 + 0.035 * smoothstep(33, 15, np.degrees(a))
+                # The cornea stands out a little; the last ring stays behind
+                # the lids' corners.
+                out = 1.0 + 0.035 * smoothstep(33, 15, np.degrees(a)) - 0.03 * (r == 1.0)
                 d.append(np.array([np.sin(a) * np.cos(f), np.sin(a) * np.sin(f), np.cos(a)]) * out)
                 uv.append([k / EYE_SPOKES, r])
         d[0] = [0, 0, 1.035]

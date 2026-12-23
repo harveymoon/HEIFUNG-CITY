@@ -92,7 +92,8 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
         .iter()
         .enumerate()
         .map(|(i, name)| match name.as_str() {
-            "lids" | "calm" | "smile" => 0.2,
+            "lids" => 0.1,
+            "calm" | "smile" => 0.2,
             n => {
                 let much = if n.starts_with("asym") { 0.10 } else if child { 0.12 } else { 0.17 };
                 (normal(i as u64) * much).clamp(-0.45, 0.45)
@@ -165,10 +166,11 @@ impl Look {
         let mut wears = Vec::with_capacity(9);
         let mut wear = |name: &str, stuff: Stuff, paint: Paint| wears.push(Wear { part: part(name), stuff, paint });
 
-        // Skin: as the sim has it (the palest a little less than paper, for
-        // the light of a real sun), redder at the lips, dark inside the mouth.
+        // Skin: as the sim has it, redder at the lips, dark inside the mouth.
+        // The palest gives back two thirds of the red light and a third of
+        // the blue: under a real sun more than that is porcelain.
         let tone = (f32::from(k.skin) + 0.5) / f32::from(SKIN_STEPS);
-        let skin = mul(linear(skin_srgb(tone)), 1.0 - 0.20 * smooth(0.36, 0.0, tone));
+        let skin = mul(linear(skin_srgb(tone)), 1.0 - 0.32 * smooth(0.48, 0.0, tone));
         let lips = [skin[0] * 0.86, skin[1] * 0.52, skin[2] * 0.54];
         let bare = move |s: Spot| if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { mix(skin, lips, s.tone) };
         wear("head", Stuff::Skin, Box::new(bare));

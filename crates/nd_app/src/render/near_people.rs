@@ -99,6 +99,9 @@ pub(super) struct NearCandidate {
     /// [r18-motion] Glowing as the far figure does: 0 none, [`GLOW_SELECTED`]
     /// or [`GLOW_SPOTLIGHT`].
     pub glow: u8,
+    /// On their way, by where the last tick had them: how someone first seen
+    /// while the city stands still is found, in mid-step.
+    pub walking: bool,
 }
 
 /// [r18-motion] The selected citizen keeps the near figure, glowing (Harvey,
@@ -389,7 +392,7 @@ pub(super) fn sync_near_people(
         commands.entity(near).insert(proxy_range(band, false));
         commands.entity(c.src).try_insert(far_range(band));
         let seed = c.rank ^ 0x5CA1_AB1E;
-        let act = Act { phase: (seed % 997) as f32 / 997.0, ..person::act_of(&c.key, seed) };
+        let act = Act { phase: (seed % 997) as f32 / 997.0, pace: f32::from(u8::from(c.walking)), ..person::act_of(&c.key, seed) };
         st.lent.insert(c.src, Lent { near, close: None, slot, key: c.key, close_key: None, rig: Box::new(Look::rig_of(&c.key.base)), act, before: None, stature: c.stature, last: None, glow: u8::MAX, below: false, away });
         // (A figure used before may still be marked for a tunnel.)
         commands.entity(near).try_remove::<depth::Shown>();
@@ -486,7 +489,7 @@ pub(super) fn sync_near_people(
         }
         let moved = l.last.map_or(0.0, |p| SVec2::new(at.translation.x - p.x, at.translation.z - p.z).length());
         l.last = Some(at.translation);
-        go_on(l, if moved > 6.0 { 0.0 } else { moved }, dt, *clock, talk.contains(&src));
+        go_on(l, if moved > 6.0 { 0.0 } else { moved }, if sim.paused { None } else { Some(dt) }, *clock, talk.contains(&src));
         bones.used = bones.used.max(l.slot as usize + 1);
         posing.push((l.slot, l.act, l.before, src));
     }
@@ -564,12 +567,24 @@ fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFr
     all
 }
 
-/// Carry on with what someone does: `moved` meters in `dt` seconds.
-fn go_on(l: &mut Lent, moved: f32, dt: f32, clock: f64, talking: bool) {
+/// Carry on with what someone does: `moved` meters in `dt` seconds. (None:
+/// the city stands still, and everyone in mid-step.)
+fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
     let was = l.act;
     let still = person::act_of(&l.key, l.act.seed);
     let a = &mut l.act;
     *a = Act { phase: a.phase, pace: a.pace, time: clock as f32, ..still };
+    if talking && a.doing == Doing::Up {
+        a.doing = Doing::Talk;
+    }
+    let up = |d: Doing| matches!(d, Doing::Up | Doing::Phone | Doing::Talk);
+    let Some(dt) = dt else {
+        if !up(a.doing) {
+            a.pace = 0.0;
+        }
+        l.before = None;
+        return;
+    };
     match a.doing {
         // A turn of the cranks carries a city bike about 4 m.
         Doing::Ride => a.phase = (a.phase + (moved / 4.0).min(1.6 * dt)).fract(),
@@ -584,12 +599,8 @@ fn go_on(l: &mut Lent, moved: f32, dt: f32, clock: f64, talking: bool) {
         }
         _ => a.pace = 0.0,
     }
-    if talking && a.doing == Doing::Up {
-        a.doing = Doing::Talk;
-    }
     // Over to something else in a moment, not at once; onto a bench or a
     // bike with the place, which changes at once too.
-    let up = |d: Doing| matches!(d, Doing::Up | Doing::Phone | Doing::Talk);
     if (was.doing != a.doing || was.umbrella != a.umbrella) && up(was.doing) && up(a.doing) {
         l.before = Some((was, 0.0));
     }
@@ -626,12 +637,12 @@ mod tests {
             let mut l = someone(PersonKey { years: 31, ..PersonKey::default() });
             let dt = 1.0 / 60.0;
             for _ in 0..120 {
-                go_on(&mut l, speed * dt, dt, 0.0, false);
+                go_on(&mut l, speed * dt, Some(dt), 0.0, false);
             }
             let stride = person::pose::stride(&l.rig, false, l.act.pace) * l.stature;
             let (mut turned, mut last) = (0.0, l.act.phase);
             for _ in 0..600 {
-                go_on(&mut l, speed * dt, dt, 0.0, false);
+                go_on(&mut l, speed * dt, Some(dt), 0.0, false);
                 turned += (l.act.phase - last).rem_euclid(1.0);
                 last = l.act.phase;
             }
@@ -640,16 +651,29 @@ mod tests {
         }
     }
 
+    /// While the city stands still nobody goes on, or stops in mid-step.
+    #[test]
+    fn a_still_city_holds_everyone_as_they_are() {
+        let mut l = someone(PersonKey { years: 31, ..PersonKey::default() });
+        (l.act.pace, l.act.phase) = (1.0, 0.3);
+        for _ in 0..30 {
+            go_on(&mut l, 0.0, None, 5.0, false);
+        }
+        assert_eq!((l.act.pace, l.act.phase, l.act.doing), (1.0, 0.3, Doing::Up));
+        go_on(&mut l, 0.0, Some(0.1), 5.1, false);
+        assert!(l.act.pace < 1.0, "and then they stop if they do not move");
+    }
+
     #[test]
     fn a_change_of_mind_takes_a_moment() {
         let mut l = someone(PersonKey::default());
-        go_on(&mut l, 0.0, 0.016, 0.0, false);
+        go_on(&mut l, 0.0, Some(0.016), 0.0, false);
         assert!(l.before.is_none());
-        go_on(&mut l, 0.0, 0.016, 0.0, true);
+        go_on(&mut l, 0.0, Some(0.016), 0.0, true);
         assert_eq!(l.act.doing, Doing::Talk);
         assert!(l.before.is_some_and(|b| b.0.doing == Doing::Up));
         for _ in 0..40 {
-            go_on(&mut l, 0.0, 0.016, 0.0, true);
+            go_on(&mut l, 0.0, Some(0.016), 0.0, true);
         }
         assert!(l.before.is_none());
     }
