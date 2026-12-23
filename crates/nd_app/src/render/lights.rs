@@ -78,8 +78,10 @@ fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
         return mix(c, mix(vec3(l), c, 0.3) * vec3(0.5, 0.53, 0.56), day);
     }
     let top = max(c.r, max(c.g, c.b));
-    let deep = top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(1.7));
-    return mix(c, deep, max(day, 0.45));
+    // (Mostly by less light, a little by contrast: more contrast than this
+    // turns magenta red in the rain.)
+    let deep = 0.75 * top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(1.3));
+    return mix(c, deep, max(day, 0.6));
 }
 
 // uv.x: the building's slot, or -1 for glow that is always on, -2 for a

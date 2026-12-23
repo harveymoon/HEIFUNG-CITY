@@ -347,11 +347,14 @@ draws from the sim's random streams):
   own `lawn_colour` (`ground_plain`). The open ground and verges where the
   palette's ground is grass green are toned the same way
   (`terrain::heightfield::open_grass`, shared with the far ground).
-- **Scaffold sheeting** (`construction.rs netting`): drops a bay wide, each
-  its own shade, every other one 2.5 cm out and overlapping at a seam,
-  billowing between tie rows every two lifts (a 3 x 3 vertex grid a row), a
-  drop in seven torn or rolled up a row or two short, the top lift open;
-  building sites and demolition siding. Was one flat sheet a side.
+- **Scaffold netting** (`construction.rs netting`, `Surface::Net`) [r43-color]:
+  see-through mesh (alpha 0.6-0.88, the scaffold and the wall show behind) in
+  one quiet color a site, its contractor's (`Coat::net`), so towers going up
+  still differ. Full over the top 12 m, where the work is (`NET_WORKED`), in
+  pieces below (`NET_LEFT`); some sides have none. Folds between the ties,
+  sun-bleached drops, dust at the hem, a drop here and there rolled up. The
+  same for building sites, demolition, megablocks, supertalls and the bamboo
+  scaffolds. Never a colored wall the size of the building.
 - **Pad steps** (`lot_ground::side`): a step between pads over 5 cm is a
   cast kerb (the walls' concrete, a shade paler) with a 22 cm coping on its
   higher side, not a dark earth face. **Terrace back land**
@@ -1985,6 +1988,17 @@ one rule for every style:
   or was rebuilt next door since. A rebuilt building has a new seed and gets a
   coat of its own, the old one comes down in its old coat. Nothing in the
   simulation reads it and `World::fingerprint` leaves it out.
+- **Quiet first** [r43-color]: `pick` leans toward the common finishes of a
+  menu (pale stone, concrete, plaster, glass: each finish has its `common`
+  weight, `TASTE` how hard it leans) and toward tones that fit the tier
+  (`off_tone`: darker and dirtier in poor districts, cleaner in rich ones).
+  The looks that live by color (harbor pastel, night market, capsule,
+  solarpunk) keep strong finishes common in their menus.
+- **The same building after a load** [r43-color]: beside the paint, the
+  paintwork keeps the styles and distances of the neighbors the style was
+  picked against (`Paintwork::beside`), and a load picks against those, so no
+  building comes back as another kind. A save from before that has no such
+  list and picks among today's neighbors once.
 - **How it is drawn**: `finished` lays it over the finished mesh (`coat::apply`):
   the color most of the walls have becomes the coat's, its lighter and darker
   parts with it; accents keep their color. No vertex is added.
@@ -1998,6 +2012,25 @@ What stands on a bare flat roof (`buildings/rooftop.rs`) is picked by the
 building's seed too: tanks, a plant room, solar rows or a roof garden, and a
 railing, a low or a high parapet around it. The solar panels, the garden beds and
 the parapets are base mesh (they read from the air), the rest Mid.
+
+## Paint gets old [r43-color]
+
+`nd_procgen/src/old_paint.rs` is the one rule for loud paint out of doors:
+`faded(color, keep)` leaves quiet colors alone and pulls the part of a strong
+one above the quiet limit back to `keep` of itself, chalkier; `fade` does it
+for a whole mesh, one thing in seven being newly painted. Buildings and sites
+go through it before their coat, container homes and stacks box by box (one in
+eight stronger), trash bins too. Glow, signs and road signs do not: they stay
+the strongest color in the picture. Vehicles, tarps, awnings and asphalt are
+quieter in their own lists (`palette.ron`, `vehicles.rs`).
+
+**Signs and windows by day** (`lights.rs glow_by_day`): in clear day a sign's
+own color is deepened instead of brightened, so magenta stays magenta under the
+day's exposure, and an unlit colored window is gray glass. A little of the
+deepening stays on at night.
+
+**Containers by night** take the street's light like other walls: they have the
+weathering channel with no grime in it (`weathering::stands_in_street`).
 
 ## Dusk and night [r42-look]
 
