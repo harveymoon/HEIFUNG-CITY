@@ -26,6 +26,8 @@ const CELL: f32 = 60.0;
 pub(super) const LITTER_REACH: f32 = 1500.0;
 /// The litter comes in over this many meters from a way's cleared ground.
 const EDGE: f32 = 4.0;
+/// How far a clump of open-country brush reaches from its middle, meters.
+const SPREAD: f32 = 2.6;
 
 /// The floor of one forest tile: its trees, the woods they stand in (with
 /// the trees just over the tile's edge), and what was laid from them.
@@ -138,8 +140,11 @@ fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Co
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
     let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
     // [r43-land] The woods' own plants, and the brush and grass of the open
-    // country around them.
-    let low = scrub(flora, f.lo, f.size, thick).into_iter().filter(|c| f.woods.dense(c.p) < 0.3);
+    // country around them, whole clumps of it clear of the ways; on the map
+    // as the trees are (its last tiles reach past the edge, where the ways
+    // are not looked up: brush stood on the highway there).
+    let half = terrain_config(w).half_size - 20.0;
+    let low = scrub(flora, f.lo, f.size, thick).into_iter().filter(|c| c.p.abs().max_element() < half && f.woods.dense(c.p) < 0.3 && ways.room(c.p) > SPREAD);
     for c in clumps(&f.spots, &f.woods, flora).into_iter().chain(low).filter(|c| open(c.p) && ways.room(c.p) > 0.0) {
         // Lying on its slope.
         let e = 1.2;
@@ -325,6 +330,19 @@ mod tests {
         stand_up(&mut w.commands(), tile, &[(0, at, 7), (0, at, 8)], &models, &Handle::<StandardMaterial>::default());
         w.flush();
         assert_eq!(w.query::<&ClumpTag>().iter(&w).count(), 0, "undergrowth outlived its tile");
+    }
+
+    /// [r43-land] No brush past the map's edge, where nobody knows of the
+    /// ways running out.
+    #[test]
+    fn brush_ends_with_the_map() {
+        let w = World::new(nd_sim::WorldConfig::default());
+        let half = terrain_config(&w).half_size;
+        let lo = SVec2::new(((half - 60.0) / 240.0).floor() * 240.0, 0.0);
+        let f = Floor::new(lo, 240.0, &[], std::iter::empty());
+        assert!(lo.x + 240.0 > half, "a tile over the edge");
+        let grown: Vec<f32> = patches_of(&w, &f, Flora::Leafy, &Cleared::new(&w).ways, &|_| 0.8, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| c.1.translation.x).collect();
+        assert!(grown.len() > 50 && grown.iter().all(|x| *x < half - 10.0), "{} clumps", grown.len());
     }
 
     /// The floor keeps off the ways as its trees do, the railway among them:
