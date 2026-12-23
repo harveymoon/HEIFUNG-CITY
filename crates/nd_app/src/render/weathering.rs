@@ -659,6 +659,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             pbr_input.N = normalize(mix(pbr_input.N, n, 0.85 * max(shore.film, shore.wet * 0.6)));
             var rough = mix(pbr_input.material.perceptual_roughness, 0.42, shore.wet);
             rough = mix(rough, 0.12, shore.film);
+            rough = mix(rough, 1.0, shore.sunk);
             pbr_input.material.perceptual_roughness = mix(rough, 0.85, shore.foam);
         }
     }

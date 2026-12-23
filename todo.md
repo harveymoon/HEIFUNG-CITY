@@ -1574,6 +1574,7 @@ Looked at and not bugs: the many people "Traveling" 10 h and more (they walk at 
 ### Found by r43-surf (2026-12-22)
 - [ ] [r43-surf] **Small detail may vanish far from the middle of the map while its shadow stays:** Bevy measures the fade of a detail mesh from the mesh's origin, not from its box, and `mesh_util::spawn_geometry`, `cell_jobs::spawn_meshes` and `chunk_jobs::spawn_layer` spawn world-coordinate meshes at the origin. Seen for certain with the shore's rocks (gone past some 700 m from the middle; fixed for them in `coast_look::spawn_tile` by giving every tile its own origin); for the other layers suspected, not checked. For the buildings or performance lane.
 - [ ] [r43-surf] People do not use the new sand: bathers and walkers keep to the lots' own beach, since the drawn beach lies in what the simulation has as water.
+- [ ] [r43-surf] For the land lane: grass seen against a low sun shines like wet metal (island_d108 at 15:30, main too: Q:/BUILD_CACHE/Heifung_District/shots/r43-surf/try/glare.jpg). The open ground's roughness wants a floor near 0.9 for grass.
 - [ ] [r43-surf] Heavy fog hides the ground from 450 m but the far islands and the blue sky stay clear over it from the beach (island_d108, Q:/BUILD_CACHE/Heifung_District/shots/r43-surf/after/island_d108_fog_beach.png). Sky and haze (`far.rs`, `street_look.rs`).
 
 ## Follow-ups noted in agent reports (not started)

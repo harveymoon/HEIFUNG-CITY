@@ -316,6 +316,8 @@ struct Shore {
     film: f32,
     foam: f32,
     bend: vec3<f32>,
+    // 1 under water: no glint of the sun down there.
+    sunk: f32,
 }
 
 // A field of soft dents (footprints, wind-blown humps) and its slope.
@@ -421,7 +423,8 @@ fn shore_ground(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, eye: vec3<f32>,
         rgb = mix(rgb, bed, under * is_shore * smoothstep(-170.0, -130.0, c.x));
         o.wet = max(o.wet, under * is_shore);
         let rib = dot(p, nup) * 9.0 + 4.0 * n2;
-        bend += nup * cos(rib) * 0.12 * under * smoothstep(0.1, 0.03, px) * (1.0 - rocks);
+        bend += nup * cos(rib) * 0.12 * under * smoothstep(0.1, 0.03, px) * (1.0 - rocks) * smoothstep(2.4, 0.8, deep);
+        o.sunk = under * is_shore * smoothstep(0.0, 0.4, deep);
     }
     o.rgb = rgb;
     o.on = max(ground, under * is_shore);
@@ -720,7 +723,7 @@ mod tests {
     let up = coast_up(p.xz);
     let s = surf_at(-c.x - c.y, p.xz + up, 1.0, 3.0, 0.1);
     let g = shore_ground(vec3(0.5), p.xyz, vec3(0.0, 1.0, 0.0), vec3(0.0), 3.0);
-    return vec4(g.rgb + g.bend, s.height + s.slope + s.white + s.lace + s.face + g.foam + g.film + g.wet + g.on);
+    return vec4(g.rgb + g.bend, s.height + s.slope + s.white + s.lace + s.face + g.foam + g.film + g.wet + g.on + g.sunk);
 }}",
             coast_wgsl(0)
         )
