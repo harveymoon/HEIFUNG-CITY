@@ -239,6 +239,24 @@ fn lose_placed(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest:
     }
 }
 
+/// [r43-land] Set the placed plants on the squares of ground `boxes` at the
+/// height the ground has there now; the tiles where one moved go into `dirty`.
+fn reseat(placed: &mut HashMap<(i32, i32), Vec<nd_procgen::terrain::forest::TreeSpot>>, boxes: &[(SVec2, SVec2)], height: &dyn Fn(SVec2) -> f32, dirty: &mut HashSet<(i32, i32)>) {
+    for &(lo, hi) in boxes {
+        let mut tiles = HashSet::new();
+        tiles_over(lo, hi, &mut tiles);
+        for t in tiles {
+            for s in placed.get_mut(&t).into_iter().flatten().filter(|s| s.p.cmpge(lo).all() && s.p.cmple(hi).all()) {
+                let y = height(s.p);
+                if y != s.y {
+                    s.y = y;
+                    dirty.insert(t);
+                }
+            }
+        }
+    }
+}
+
 fn forest_tile_of(p: SVec2) -> (i32, i32) {
     ((p.x / FOREST_TILE).floor() as i32, (p.y / FOREST_TILE).floor() as i32)
 }
@@ -277,20 +295,16 @@ pub(super) fn sync_scatter(
     existing: Query<Entity, With<ScatterTag>>,
     mut stats: ResMut<RenderStats>,
     tiles: Query<(Entity, &ForestTile)>,
-    mut cleared_key: Local<(u64, u64)>,
+    mut land: ResMut<super::landscape::LandscapeRender>,
     mut forest: Local<ForestState>,
     mut models: Local<ForestModels>,
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
-    // [r31-island] The cleared ground's key, read again only when the city
-    // on screen changed. [r33-fixes] (r31 review (p)) Changed in what the
-    // cleared ground depends on (`cleared_ground_stamp`, a few counters),
-    // not on every batch: the key visits every lot.
-    let stamp = w.cleared_ground_stamp();
-    if cleared_key.0 != stamp || cleared_key.1 == 0 {
-        *cleared_key = (stamp, w.cleared_ground_key() | 1);
-    }
+    let cleared = land.cleared_key(w);
+    // [r43-land] Ground drawn again (a gully filled under something new):
+    // the trees standing there go with it.
+    let regraded = std::mem::take(&mut land.regraded);
     // [r25-site2] And the land: a tile bought on a real place leaves the
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
@@ -323,7 +337,7 @@ pub(super) fn sync_scatter(
         keys.hash(&mut h);
         forest.scatter_loss = (if keys.is_empty() { 0 } else { h.finish() }, hour);
     }
-    let base = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
+    let base = (w.roads.version, w.zones.len(), w.landscape.version(), cleared, w.ground.version());
     let signature = (base.0, base.1, base.2, base.3 ^ forest.scatter_loss.0, base.4);
     // [r34-trees] The forest also follows the lots it keeps off.
     let place_sig = {
@@ -335,7 +349,7 @@ pub(super) fn sync_scatter(
     let redo_all = assets.palette_changed || super::first_build::fresh(&sim, super::first_build::Turn::Scatter);
     let rescatter = redo_all || state.scatter_signature != Some(signature);
     let replace = redo_all || forest.place_sig != Some(place_sig);
-    if !rescatter && !replace && forest.lots_key == Some(lots_key) && newly_lost.is_empty() {
+    if !rescatter && !replace && forest.lots_key == Some(lots_key) && newly_lost.is_empty() && regraded.is_empty() {
         return;
     }
     state.scatter_signature = Some(signature);
@@ -413,6 +427,9 @@ pub(super) fn sync_scatter(
     let mut dirty: Option<HashSet<(i32, i32)>> = if replace { None } else { Some(HashSet::new()) };
     if let Some(d) = dirty.as_mut() {
         lose_placed(&mut forest.placed, &newly_lost, d);
+        if let Some(ground) = nd_procgen::drawn_ground::current(w).filter(|_| !regraded.is_empty()) {
+            reseat(&mut forest.placed, &regraded, &|p| ground.height(w, p), d);
+        }
     }
     if replace || forest.lots_key != Some(lots_key) {
         let _tl = crate::frame_stats::span("forest_lots");
@@ -1134,5 +1151,25 @@ mod lost_trees_tests {
         assert!(!after.iter().any(|s| loss(s.p).is_some() && s.species == Species::Bush), "no bushes on lost ground");
         assert!(!after.iter().any(|s| loss(s.p) == Some(TreeLoss::Felled)), "nothing on felled ground");
         assert!(!dirty.is_empty() && dirty.len() <= 4, "only the tiles under the cells: {}", dirty.len());
+    }
+
+    /// [r43-land] Ground drawn anew takes the trees on it along (a gully
+    /// filled under a new pylon left them standing in its old bed), and only
+    /// them.
+    #[test]
+    fn trees_go_with_the_ground_drawn_again() {
+        let mut placed: HashMap<(i32, i32), Vec<TreeSpot>> = HashMap::new();
+        for s in place(&|_| false, &|_| true) {
+            placed.entry(forest_tile_of(s.p)).or_default().push(s);
+        }
+        let (lo, hi) = (SVec2::new(-300.0, 100.0), SVec2::new(-100.0, 228.0));
+        let inside = |p: SVec2| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y;
+        let mut dirty = HashSet::new();
+        reseat(&mut placed, &[(lo, hi)], &|_| 0.0, &mut dirty);
+        assert!(dirty.is_empty(), "nothing moved: no tile is drawn again");
+        reseat(&mut placed, &[(lo, hi)], &|p| if p.x < -200.0 { -4.0 } else { 0.0 }, &mut dirty);
+        let sunk = placed.values().flatten().filter(|s| s.y == -4.0).count();
+        assert!(sunk > 3 && placed.values().flatten().all(|s| s.y == if inside(s.p) && s.p.x < -200.0 { -4.0 } else { 0.0 }), "{sunk} trees went down");
+        assert!(dirty.iter().all(|k| placed[k].iter().any(|s| s.y == -4.0)) && !dirty.is_empty());
     }
 }

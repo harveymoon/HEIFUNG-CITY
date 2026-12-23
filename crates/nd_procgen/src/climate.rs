@@ -4,7 +4,7 @@
 //!
 //! The neon city keeps muted, middling ground tones: dark enough that the glow
 //! carries the night, light enough that open country by day is never a flat
-//! dark green carpet. The snow is a soft grey-blue that the sun brightens by
+//! dark green carpet. The snow is a soft gray-blue that the sun brightens by
 //! day, not a white sheet that drowns the lights.
 
 use crate::buildings::parts::{mix, mul};

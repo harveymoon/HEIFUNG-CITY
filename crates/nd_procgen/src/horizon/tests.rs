@@ -19,7 +19,7 @@ fn seam_of(w: &World, pal: &Palette) -> Seam {
 
 fn build(w: &World, pal: &Palette) -> FarGround {
     let far = FarLand::new(&w.landscape);
-    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal)
+    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal, &|| false).expect("not halted")
 }
 
 fn hash(meshes: &[MeshData]) -> u64 {
@@ -413,6 +413,18 @@ fn a_sites_horizon_is_its_own_far_land() {
         assert!(t.on_way && !far.is_water(t.pos) && w.landscape.site_data_edge(t.pos) > 600.0, "{t:?}");
     }
     assert!(place(&far, &[], &|p| far.natural(p)).is_empty(), "no way out, no far town");
+    // Past a site's data its heights only repeat: with no far land in the
+    // file, the range at the edge of it is no wall out to the horizon.
+    let bare = site_file::Site { far: None, ..site };
+    let land = Landscape::from_site(&bare.to_bytes().unwrap(), &SiteStart::default()).unwrap();
+    let cut = World::new_on_site(WorldConfig::default(), land);
+    let low = cut.landscape.base_level();
+    let edge = |p: &[f32; 3]| cut.landscape.site_data_edge(Vec2::new(p[0], p[2]));
+    let g_cut = build(&cut, &pal);
+    let past: Vec<f32> = g_cut.ground.iter().flat_map(|m| &m.positions).filter(|p| edge(p) < -PAST_DATA).map(|p| p[1]).collect();
+    let top = past.iter().copied().fold(f32::MIN, f32::max);
+    assert!(past.len() > 1000 && top < low + 3.0, "{} places past the data, the highest {top} m over a low ground of {low} m", past.len());
+    assert!(g_cut.ground.iter().flat_map(|m| &m.positions).any(|p| edge(p) > 0.0 && p[1] > 150.0), "the range itself stands");
     // The same site, the same horizon.
     assert_eq!(hash(&g.ground), hash(&build(&w, &pal).ground));
 }

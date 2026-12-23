@@ -130,7 +130,7 @@ pub(super) fn green_in(temp_c: f32) -> f32 {
 
 /// [r36-tex] How a surface's weathering twin blends the ground's texture
 /// sets (`WeatherParams::surface.w`): 1 open ground (lot ground: grass,
-/// earth, gravel, sand, rock by colour and slope), 2 a mown lawn (mostly
+/// earth, gravel, sand, rock by color and slope), 2 a mown lawn (mostly
 /// lawn, wilder grass and bare patches here and there), 0 none. [r43-land]
 /// The land's own material is 3 ([`LAND_KIND`]): open ground wearing the
 /// country's pictures.
@@ -247,7 +247,7 @@ pub(super) struct Weathering {
     pub ground_orm: Handle<Image>,
     #[uniform(106)]
     pub ground: GroundParams,
-    /// [r43-land] The open country round the map drawn from above
+    /// [r43-land] The open country around the map drawn from above
     /// (`nd_procgen::terrain::wild_ground`), over the map and out to the
     /// horizon: its color, and its relief. Only the land's material
     /// ([`LandGround`]) has them.

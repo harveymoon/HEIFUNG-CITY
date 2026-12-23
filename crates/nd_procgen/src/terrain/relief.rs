@@ -46,7 +46,7 @@ pub struct Relief {
 
 /// One set of stripes at `p`, `spacing` apart, their phase running along
 /// `across`: (cosine, sine) of the phase, shorter than 1 where stripes meet
-/// out of step. Each lattice cell carries a scrap of plain stripes round a
+/// out of step. Each lattice cell carries a scrap of plain stripes around a
 /// point of its own; the scraps nearby are blended, so the stripes can turn
 /// with the slope without ever being stretched.
 fn stripes(seed: u64, p: Vec2, spacing: f32, across: Vec2) -> Vec2 {

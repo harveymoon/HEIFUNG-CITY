@@ -287,7 +287,7 @@ pub(super) fn by_rows<T: Send + Clone>(n: usize, f: impl Fn(usize, usize) -> T +
     parts.concat()
 }
 
-/// The landscape's colours: the open country, the shore and the hot ground
+/// The landscape's colors: the open country, the shore and the hot ground
 /// from the climate's row ([r43-land] the rule for open country is
 /// `LandColours::wild`).
 pub(crate) struct LandColours {
@@ -781,6 +781,13 @@ impl LandscapeTiles {
 
     pub fn mesh(&self, tile: usize) -> &MeshData {
         &self.meshes[tile]
+    }
+
+    /// The square of ground a tile covers.
+    pub fn bounds(&self, tile: usize) -> (Vec2, Vec2) {
+        let ((i0, i1), (j0, j1)) = self.range(tile);
+        let at = |i: usize, j: usize| Vec2::from(grid_xz(self.half, self.cell, i, j));
+        (at(i0, j0), at(i1, j1))
     }
 
     /// The vertex range of a tile, inclusive: its cells and the shared edge.

@@ -761,8 +761,7 @@ fn lobe_rings(lb: &Lobe, k: f32, floor: f32, sides: usize, ts: &[f32]) -> (Vec<V
 fn far_shell(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCell, crown: (Vec3, f32, f32), light: &dyn Fn(Vec3) -> f32) {
     g.lod(Lod::Base, |g| {
         let from = g.part(Leaves).positions.len();
-        leafy_core(g, rings, col, cell, crown, light);
-        ragged(g.part(Leaves), from, crown);
+        ragged_core(g, rings, col, cell, crown, light);
         for uv in &mut g.part(Leaves).uvs[from..] {
             uv[0] += SHELL_U;
         }
@@ -790,11 +789,17 @@ fn whorls(p: Vec2, y: f32, h: f32, r: f32, seed: u64) -> Vec<Vec<Vec3>> {
 }
 
 /// [r42-look] A crown drawn as one solid shell (a far crown, a far tile's
-/// tree: `m`'s vertices from `from` on) broken up as leaves are: every corner
+/// tree; a [`leafy_core`]) broken up as leaves are: every corner
 /// its own shade and its normal knocked off the ellipsoid's, or it is a smooth
 /// green balloon. (Less on a flat crown, a banyan's: knocked as far, a normal
 /// there turned against its face.)
-fn ragged(m: &mut MeshData, from: usize, crown: (Vec3, f32, f32)) {
+fn ragged_core(g: &mut Geometry, rings: &[Vec<Vec3>], col: [f32; 3], cell: LeafCell, crown: (Vec3, f32, f32), light: &dyn Fn(Vec3) -> f32) {
+    // (Only the new crown's own vertices and triangles are gone over: a far
+    // tile holds thousands of crowns in one mesh.)
+    let m = g.part(Leaves);
+    let (from, from_index) = (m.positions.len(), m.indices.len());
+    leafy_core(g, rings, col, cell, crown, light);
+    let m = g.part(Leaves);
     let far = 0.55 * (crown.2 / crown.1.max(0.01)).min(1.0);
     for i in from..m.positions.len() {
         let q = m.positions[i].map(|x| (x * 16.0).round() as i64 as u64);
@@ -809,11 +814,8 @@ fn ragged(m: &mut MeshData, from: usize, crown: (Vec3, f32, f32)) {
     // [r43-land] Never past the face it lights: the steps of a conifer's
     // whorls lie nearly flat, and a normal knocked there turned against its
     // own triangle.
-    for t in 0..m.indices.len() / 3 {
-        let v = [0, 1, 2].map(|k| m.indices[t * 3 + k] as usize);
-        if v[0] < from {
-            continue;
-        }
+    for t in (from_index..m.indices.len()).step_by(3) {
+        let v = [0, 1, 2].map(|k| m.indices[t + k] as usize);
         let [a, b, c] = v.map(|i| Vec3::from(m.positions[i]));
         let face = (b - a).cross(c - a).normalize_or_zero();
         for i in v {
@@ -1629,9 +1631,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
             let light = |q: Vec3| canopy_light(crown, q);
             for (lb, sides, ts) in far_heads(crown, seed_of(w)) {
                 let (rings, shell) = lobe_rings(&lb, SHELL_K, y, sides, ts);
-                let from = g.part(Leaves).positions.len();
-                leafy_core(g, &rings, mul(leaf, FAR_SHADE * 0.88 * lb.shade), LeafCell::of(k), shell, &light);
-                ragged(g.part(Leaves), from, shell);
+                ragged_core(g, &rings, mul(leaf, FAR_SHADE * 0.88 * lb.shade), LeafCell::of(k), shell, &light);
             }
             // A trunk stub so a crown does not float over open ground.
             let (lo, _) = bark_tones(k, bark);
@@ -1662,9 +1662,7 @@ pub fn far(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32
             let r = c.min(h * 0.25);
             let crown = (Vec3::new(p.x, y + h * 0.58, p.y), r, h * 0.42);
             let rings = whorls(p, y, h, r, seed_of(w));
-            let from = g.part(Leaves).positions.len();
-            leafy_core(g, &rings, mul(leaf, FAR_SHADE), LeafCell::Conifer, crown, &|q: Vec3| 0.62 + 0.5 * ((q.y - y) / h).clamp(0.0, 1.0));
-            ragged(g.part(Leaves), from, crown);
+            ragged_core(g, &rings, mul(leaf, FAR_SHADE), LeafCell::Conifer, crown, &|q: Vec3| 0.62 + 0.5 * ((q.y - y) / h).clamp(0.0, 1.0));
         }
         Species::Palm => {
             let m = g.part(Foliage);
@@ -1820,6 +1818,29 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "round-tree callers with no [tree-size] note: {missed:?}");
+    }
+
+    /// [r43-land] A tree costs the same however many trees its mesh holds:
+    /// drawing one looks at none of the triangles drawn before it (each crown
+    /// went over the whole merged mesh, and every road through a wood froze
+    /// the game for seconds). The earlier triangles here point at no vertex:
+    /// reading one fails.
+    #[test]
+    fn a_tree_never_looks_at_the_trees_before_it() {
+        for kind in [Species::Broadleaf, Species::Oak, Species::Banyan, Species::Pine, Species::Conifer, Species::Palm, Species::Birch, Species::Acacia, Species::Bush] {
+            for distant in [true, false] {
+                let draw = |g: &mut Geometry| {
+                    let (w, bark, leaf) = (Vec2::new(3.3, 7.1), [0.3; 3], [0.2, 0.5, 0.2]);
+                    if distant { far(g, w, 0.0, kind, 9.0, 3.0, bark, leaf) } else { tree(g, w, 0.0, kind, 9.0, 3.0, bark, leaf) }
+                };
+                let (mut fresh, mut full) = (Geometry::default(), Geometry::default());
+                full.part(Leaves).indices.extend([u32::MAX; 300]);
+                draw(&mut fresh);
+                draw(&mut full);
+                assert_eq!(full.part(Leaves).indices[300..], fresh.part(Leaves).indices[..], "{kind:?}");
+                assert_eq!(full.part(Leaves).normals, fresh.part(Leaves).normals, "{kind:?}");
+            }
+        }
     }
 
     /// [sc-nature] A street tree's crown clears the facades by 1 m and sits

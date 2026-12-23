@@ -27,7 +27,7 @@ const ROCK_ROAD_EXTRA: f32 = 4.0;
 
 #[derive(Resource, Default)]
 pub(super) struct RockRender {
-    signature: Option<(u64, usize, u64, u64, u64, u64)>,
+    signature: Option<(u64, usize, u64, u64, u64, usize, u64)>,
     /// [shape][tone][0 near, 1 far].
     meshes: Option<Vec<Vec<[Handle<Mesh>; 2]>>>,
     /// Each tile drawn: a hash of its pieces and its near and far parents,
@@ -63,14 +63,11 @@ pub(super) fn sync_rocks(
     sim: Res<Sim>,
     mut st: ResMut<RockRender>,
     mut stats: ResMut<RenderStats>,
-    mut cleared_key: Local<(u64, u64)>,
+    mut land: ResMut<super::landscape::LandscapeRender>,
 ) {
     let w = &sim.world;
-    let stamp = w.cleared_ground_stamp();
-    if cleared_key.0 != stamp || cleared_key.1 == 0 {
-        *cleared_key = (stamp, w.cleared_ground_key() | 1);
-    }
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version(), w.lots.len() as u64);
+    // [r43-land] And the ground as drawn, which they stand on.
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), land.cleared_key(w), w.ground.version(), w.lots.len(), nd_procgen::drawn_ground::serial());
     if st.signature == Some(signature) && !sim.full_rebuild {
         return;
     }

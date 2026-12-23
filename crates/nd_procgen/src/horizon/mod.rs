@@ -1,6 +1,6 @@
 //! [horizon] The world past the map, drawn out to the horizon: the far
 //! ground and its mountains in rings of ever coarser detail, the far water,
-//! the ways running on to the neighbouring towns, the
+//! the ways running on to the neighboring towns, the
 //! towns' skylines and their lights at night, and the shipping lanes.
 //!
 //! Everything here is a pure function of the saved map (its seed and
@@ -34,6 +34,7 @@ use nd_sim::geom::smoothstep;
 use nd_sim::landscape::{BANK_HEIGHT, LAND_HALF, WATER_LEVEL};
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The far ground's rings end here (each boundary rounded onto the next
 /// ring's grid), the last at [`HORIZON`]. [r43-land] The mountains past the
@@ -125,8 +126,9 @@ impl FarGround {
 /// The far ground round the playable ground: `near(p)` is the map's own
 /// ground under it (the built ground, graded to the ways running out, or
 /// the flat map's hills), and the far land adds its coast, rivers, islands
-/// and ranges past the seam. `seam` holds the playable ground's edge.
-pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Seam, palette: &Palette) -> FarGround {
+/// and ranges past the seam. `seam` holds the playable ground's edge. None
+/// once `halt` says stop.
+pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Seam, palette: &Palette, halt: &(dyn Fn() -> bool + Sync)) -> Option<FarGround> {
     let land = far.landscape();
     let colours = LandColours::for_land(land, palette);
     let fine = Fbm::<Perlin>::new(land.params.seed as u32 ^ 99).set_octaves(3);
@@ -135,7 +137,7 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
     // A hair under the map's ground at the seam (as its tiles are), half a
     // metre a cell out, so the ways out there are never covered.
     let sink = |p: Vec2| 0.08 + 0.42 * smoothstep(half, half + seam.cell(), p.x.abs().max(p.y.abs()));
-    let height = |p: Vec2| near(p) + far.extra(p);
+    let height = |p: Vec2| land_height(far, near(p), p);
     // [r4-edge-bridges] Within a cell or so of the water the ground runs
     // through the waterline linearly in the distance to it, so the shore
     // the water sheet draws on these coarse cells follows the true shore.
@@ -190,12 +192,25 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         let soft = line + (h - line) * smoothstep(lin, band, d.abs());
         h + (soft - h) * reach
     };
-    let sample = |p: Vec2, cell: f32| -> Sample {
+    // Each vertex's height once, then what else it needs: a normal reads its
+    // four neighbors', most of which are vertices too.
+    let grid = rings::grid(&rings::layout(half, seam.cell(), &GROUND_REACH), &|_, _| true);
+    let stopped = AtomicBool::new(false);
+    let stop = || {
+        let now = stopped.load(Ordering::Relaxed) || halt();
+        if now {
+            stopped.store(true, Ordering::Relaxed);
+        }
+        now
+    };
+    let heights = rings::par_map(&grid.verts, |&(p, cell)| if stop() { 0.0 } else { shore(p, cell) });
+    let sample = |k: usize| -> Sample {
+        let (p, cell) = grid.verts[k];
         if let Some(s) = seam.get(p) {
             return s;
         }
-        let shaded = |q: Vec2| shore(q, cell) - sink(q);
-        let h = shore(p, cell);
+        let shaded = |q: Vec2| grid.at(q, cell).map_or_else(|| shore(q, cell), |i| heights[i]) - sink(q);
+        let h = heights[k];
         let w = FarLand::blend(p);
         let v_fine = fine.get([p.x as f64 * 0.02, p.y as f64 * 0.02]) as f32 * 0.5 + 0.5;
         let v_far = coarse.get([p.x as f64 * 0.004, p.y as f64 * 0.004]) as f32 * 0.5 + 0.5;
@@ -208,10 +223,26 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         let normal = rings::normal_of(&shaded, p, cell);
         Sample { h: h - sink(p), normal, rgba: [rgb[0], rgb[1], rgb[2], 1.0] }
     };
-    let ground_rings = rings::layout(half, seam.cell(), &GROUND_REACH);
-    let ground = rings::build(&ground_rings, &sample, &|_, _| true);
-    FarGround { ground }
+    let all: Vec<usize> = (0..grid.verts.len()).collect();
+    let samples = rings::par_map(&all, |&k| if stop() { Sample { h: 0.0, normal: [0.0, 1.0, 0.0], rgba: [1.0; 4] } } else { sample(k) });
+    (!stopped.load(Ordering::Relaxed)).then(|| FarGround { ground: grid.meshes(&samples) })
 }
+
+/// The land's height at `p` out to the horizon, `near` the map's own ground
+/// there. A real site's heights only repeat past its data: a range at the
+/// data's edge would run on as a wall to the horizon. The ground eases down
+/// to the site's low ground there instead.
+pub fn land_height(far: &FarLand, near: f32, p: Vec2) -> f32 {
+    let h = near + far.extra(p);
+    let past = -far.landscape().site_data_edge(p);
+    if past <= 0.0 {
+        return h;
+    }
+    h + (far.landscape().base_level() - h).min(0.0) * smoothstep(0.0, PAST_DATA, past)
+}
+
+/// How far past a real site's data its ground comes down to the low, meters.
+const PAST_DATA: f32 = 2500.0;
 
 /// The far water: the sea and rivers past the fine sheet out to the
 /// horizon, in rings, deep-coloured (sea ice along an Arctic shore).

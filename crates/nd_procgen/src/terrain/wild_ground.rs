@@ -11,7 +11,7 @@
 //! The ground mesh's vertices stand 8 m apart on the map and up to 256 m
 //! apart near the horizon, far too coarse for a gully. So the same rule is
 //! also drawn into two square pictures ([`WildMap`]), one over the map and
-//! the country round it, one out to the horizon: a color, and the relief's
+//! the country around it, one out to the horizon: a color, and the relief's
 //! bend of the normal with how shut in and how rocky the place is.
 
 use super::heightfield::{by_rows, GroundSpot, LandColours, SpotCover};
@@ -92,7 +92,7 @@ impl LandColours {
             rgb = self.covered(rgb, c, broad);
         }
         // Rock: on the steep crests first, everywhere on a cliff; scree
-        // (paler broken stone) round and below it.
+        // (paler broken stone) around and below it.
         // Where the rain feeds a thick growth, a low hill keeps its soil and
         // stays green on slopes that stand bare higher up.
         let kept = look.scrubby * 0.75 * (1.0 - smoothstep(60.0, 118.0, lift));
@@ -159,7 +159,7 @@ pub(crate) const SLOPE_STEP: f32 = 15.0;
 /// One square picture of the country, in mip levels, `side` texels along an
 /// edge at the first.
 pub struct WildLevel {
-    /// Half the side of the square it covers, meters, round the map's middle.
+    /// Half the side of the square it covers, meters, around the map's middle.
     pub half: f32,
     pub side: usize,
     /// sRGB color; alpha how far the ground's own vertex colors give way to
@@ -173,7 +173,7 @@ pub struct WildLevel {
 /// The steepest relief a texel can hold, rise over run.
 pub const GRAD_RANGE: f32 = 1.25;
 
-/// The country round one map, for the ground shader.
+/// The country around one map, for the ground shader.
 pub struct WildMap {
     pub near: WildLevel,
     pub far: WildLevel,
@@ -209,7 +209,7 @@ fn level(colours: &LandColours, far: &FarLand, height: &(dyn Fn(Vec2) -> f32 + S
     let reach = (SLOPE_STEP / texel).round().max(1.0) as usize;
     let n = side + 2 * reach;
     let heights = by_rows(n, |i, j| height(at(i as isize - reach as isize, j as isize - reach as isize)));
-    // The way to water changes slowly and is dear to find: every fourth texel.
+    // The way to water changes slowly and is costly to find: every fourth texel.
     const SKIP: usize = 4;
     let m = side / SKIP + 2;
     let water = by_rows(m, |i, j| far.colour_distance(at((i * SKIP) as isize, (j * SKIP) as isize)));

@@ -1,7 +1,7 @@
 //! [horizon] The world beyond the map, out to the horizon: the far ground
 //! with its mountains and the water in rings of coarser detail
 //! (`nd_procgen::horizon`), the highway, the railway and
-//! the roads off the map running on to the neighbouring towns, the towns'
+//! the roads off the map running on to the neighboring towns, the towns'
 //! skylines (lit at night) and the shipping lanes' buoys.
 //!
 //! Nothing out there is simulated. It is all built from the saved map, the
@@ -83,7 +83,13 @@ pub(super) struct TownMats {
 
 #[derive(Resource, Default)]
 pub(super) struct FarRender {
+    /// What is drawn was built for this ([`far_key`]).
     key: Option<u64>,
+    /// [r43-land] What should be drawn, and the job building it: the far land
+    /// takes a second or more, and a road near the map's edge froze the game
+    /// for it. The old one stands until the new is ready.
+    want: Option<u64>,
+    job: Option<super::cell_jobs::CellJob<FarBuilt>>,
     /// The counters `key` was hashed under: the landscape, the roads, the
     /// built ground, the ports.
     gate: super::Gate<(u64, u64, u64, u64, u32, usize)>,
@@ -215,30 +221,30 @@ struct TownBuilt {
     glow: Option<Mesh>,
 }
 
-/// Build the far land of `w`: `tiles` its landscape's tiles (None on the
-/// flat map, or not drawn yet: nothing is built). Nothing either when it
-/// would be the one drawn for `drawn` (unless `forced`).
-pub(super) fn build_far(w: &World, pal: &nd_procgen::Palette, tiles: Option<&nd_procgen::terrain::LandscapeTiles>, drawn: Option<u64>, forced: bool) -> Option<FarBuilt> {
-    // The playable ground's edge: the landscape's tiles, or the flat map's hills.
+/// The playable ground's edge: that of `tiles`, `w`'s landscape's (None: not
+/// drawn yet), or of the flat map's hills.
+pub(super) fn seam_of(w: &World, pal: &nd_procgen::Palette, tiles: Option<&nd_procgen::terrain::LandscapeTiles>) -> Option<Seam> {
+    if w.landscape.is_flat() {
+        let cfg = terrain_config(w);
+        let m = nd_procgen::build_terrain(&cfg, pal);
+        return Some(Seam::from_meshes([&m], cfg.half_size, cfg.cell));
+    }
+    let tiles = tiles?;
+    Some(Seam::from_meshes((0..tiles.len()).map(|t| tiles.mesh(t)), w.landscape.land_half(), 8.0))
+}
+
+/// Build the far land of `w` past `seam` ([`seam_of`]). None once `halt` says
+/// stop.
+pub(super) fn build_far(w: &World, pal: &nd_procgen::Palette, seam: Seam, halt: &(dyn Fn() -> bool + Sync)) -> Option<FarBuilt> {
     let flat = w.landscape.is_flat();
     let cfg = terrain_config(w);
-    let seam = if flat {
-        let m = nd_procgen::build_terrain(&cfg, pal);
-        Seam::from_meshes([&m], cfg.half_size, cfg.cell)
-    } else {
-        let tiles = tiles?;
-        Seam::from_meshes((0..tiles.len()).map(|t| tiles.mesh(t)), w.landscape.land_half(), 8.0)
-    };
     let key = far_key(w, seam_hash(&seam));
-    if drawn == Some(key) && !forced {
-        return None;
-    }
     let t0 = std::time::Instant::now();
     let far = FarLand::new(&w.landscape);
     let flat_h = nd_procgen::flat_height(&cfg);
     let near = |p: SVec2| if flat { flat_h(p) } else { w.ground_height(p) };
-    let ground = horizon::far_ground(&far, &near, &seam, pal);
-    let height = |p: SVec2| near(p) + far.extra(p);
+    let ground = horizon::far_ground(&far, &near, &seam, pal, halt)?;
+    let height = |p: SVec2| horizon::land_height(&far, near(p), p);
     let mut triangles = ground.triangles();
     let placed = |m: &MeshData| {
         let (local, at) = centred(m);
@@ -252,6 +258,9 @@ pub(super) fn build_far(w: &World, pal: &nd_procgen::Palette, tiles: Option<&nd_
             triangles += m.indices.len() / 3;
             water.push(placed(m));
         }
+    }
+    if halt() {
+        return None;
     }
     // The towns where the ways lead, and the ways on to them.
     let ends = ways::way_ends(w);
@@ -312,21 +321,48 @@ pub(super) fn sync_far(
     let _t = crate::frame_stats::span("sync_far");
     let w = &sim.world;
     let forced = assets.palette_changed || sim.full_rebuild || existing.is_empty();
-    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version(), w.ground.version(), w.config.half_extent.to_bits(), w.ports.ports.len())) && state.key.is_some() && !forced {
-        return;
-    }
+    let same = state.gate.same((sim.generation, w.landscape.version(), w.roads.version(), w.ground.version(), w.config.half_extent.to_bits(), w.ports.ports.len()));
     // [r38-load] A new city's comes built with its ground (`first_build`).
-    let built = match land_render.far_ready.take() {
+    let mut built = land_render.far_ready.take();
+    if built.is_some() || forced {
+        state.job = None;
+        state.want = built.as_ref().map(|b| b.key);
+    }
+    let mut seam = None;
+    if built.is_none() {
+        if !same || state.want.is_none() {
+            seam = seam_of(w, &assets.palette, land_render.tiles.as_ref());
+            state.want = seam.as_ref().map(|s| far_key(w, seam_hash(s)));
+            if seam.is_none() {
+                // Not drawn yet: next frame.
+                state.key = None;
+                return;
+            }
+        }
+        // (One built for an edit ago is drawn too; the next starts after it.
+        // None: recalled by an edit, started again below.)
+        if state.job.as_ref().is_some_and(|j| j.finished()) {
+            built = state.job.take().and_then(|mut j| j.take());
+        }
+    }
+    let built = match built {
         Some(b) => b,
-        None if !w.landscape.is_flat() && land_render.tiles.is_none() => {
-            // Not drawn yet: next frame.
-            state.key = None;
+        None if state.want == state.key && !forced => {
+            state.job = None;
             return;
         }
-        None => match build_far(w, &assets.palette, land_render.tiles.as_ref(), state.key, forced) {
-            Some(b) => b,
-            None => return,
-        },
+        // (While the city is edited every frame, none is started: an edit
+        // calls the city back from a job.)
+        None if state.job.is_some() || (!forced && sim.edit_streak >= crate::sim::EDIT_STREAK) => return,
+        None => {
+            let Some(seam) = seam.or_else(|| seam_of(w, &assets.palette, land_render.tiles.as_ref())) else { return };
+            if !forced && super::cell_jobs::off_thread(&sim) {
+                let palette = assets.palette.clone();
+                state.job = Some(super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_far(w, &palette, seam, halt)));
+                return;
+            }
+            build_far(w, &assets.palette, seam, &|| false).expect("never halted")
+        }
     };
     state.key = Some(built.key);
     despawn_all(&mut commands, &existing);

@@ -5,7 +5,9 @@
 //! `ground::spawn_forest` gives every forest tile a [`Floor`] beside its
 //! trees; [`sync_undergrowth`] lays it (litter, and where the clumps stand)
 //! once the camera is within [`LITTER_REACH`], on the ground as drawn
-//! (`drawn_ground`, so after the landscape; again when that changes). The
+//! (`drawn_ground`; again when that changes). It runs after the forest: a
+//! floor laid on a tile the forest takes away in the same frame would outlive
+//! it ([`under`] sees to it that none does). The
 //! clump instances exist while the camera is within [`reach`] of their
 //! [`CELL`], and dissolve toward its edge in the foliage material as the
 //! trees' detail cards do (`foliage::Lod::Near`). No shadows cast (they
@@ -136,7 +138,7 @@ fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Co
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
     let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
     // [r43-land] The woods' own plants, and the brush and grass of the open
-    // country round them.
+    // country around them.
     let low = scrub(flora, f.lo, f.size, thick).into_iter().filter(|c| f.woods.dense(c.p) < 0.3);
     for c in clumps(&f.spots, &f.woods, flora).into_iter().chain(low).filter(|c| open(c.p) && ways.room(c.p) > 0.0) {
         // Lying on its slope.
@@ -158,7 +160,7 @@ fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Co
 /// clumps were there, all of them at the map's middle, and the wood's floor
 /// was bare.
 fn stand_up<M: Material>(commands: &mut Commands, tile: Entity, clumps: &[(u8, Transform, u32)], models: &[(Handle<Mesh>, u32)], leaves: &Handle<M>) -> Entity {
-    let e = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(tile))).id();
+    let e = commands.spawn((Transform::IDENTITY, Visibility::Inherited)).id();
     let batch: Vec<_> = clumps
         .iter()
         .map(|(k, tf, tint)| {
@@ -167,7 +169,21 @@ fn stand_up<M: Material>(commands: &mut Commands, tile: Entity, clumps: &[(u8, T
         })
         .collect();
     commands.spawn_batch(batch);
+    under(commands, tile, e);
     e
+}
+
+/// Hang `e`, all it holds with it, on `tile`; gone at once where the tile is.
+/// (Bevy only drops the link of a child whose parent does not exist: bushes
+/// of a tile taken away stood on in the new road, and in the next city.)
+fn under(commands: &mut Commands, tile: Entity, e: Entity) {
+    commands.queue(move |w: &mut bevy::ecs::world::World| {
+        if w.get_entity(tile).is_ok() {
+            w.entity_mut(e).insert(ChildOf(tile));
+        } else {
+            w.despawn(e);
+        }
+    });
 }
 
 /// How far from the camera undergrowth is drawn (as `foliage`'s crossfade
@@ -242,7 +258,9 @@ pub(super) fn sync_undergrowth(
             let m = litter_mesh(w, &f, assets.palette.flora, &clear.ways, &open);
             if !m.is_empty() {
                 let mat = kit.litter(&mut materials, &mats);
-                f.litter = Some(commands.spawn((Mesh3d(meshes.add(to_mesh(&m, true))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster, ChildOf(e))).id());
+                let sheet = commands.spawn((Mesh3d(meshes.add(to_mesh(&m, true))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster)).id();
+                under(&mut commands, e, sheet);
+                f.litter = Some(sheet);
             }
             f.patches = patches_of(w, &f, assets.palette.flora, &clear.ways, &thick, &open);
             if t0.elapsed() > BUDGET {
@@ -303,6 +321,10 @@ mod tests {
         assert_eq!(places, vec![(GlobalTransform::from(at), e); 2]);
         w.entity_mut(tile).despawn();
         assert_eq!(w.query::<&ClumpTag>().iter(&w).count(), 0, "gone with its tile");
+        // A tile taken away in the same frame leaves nothing standing either.
+        stand_up(&mut w.commands(), tile, &[(0, at, 7), (0, at, 8)], &models, &Handle::<StandardMaterial>::default());
+        w.flush();
+        assert_eq!(w.query::<&ClumpTag>().iter(&w).count(), 0, "undergrowth outlived its tile");
     }
 
     /// The floor keeps off the ways as its trees do, the railway among them:

@@ -227,7 +227,7 @@ fn choose(g: &Ground, arid: bool, cold: bool, pick: f32, granite: f32) -> Option
     outcrop(g, pick)
 }
 
-/// [r43-land] Rock breaks through where a slope is steep, whatever grows round
+/// [r43-land] Rock breaks through where a slope is steep, whatever grows around
 /// it, but not in woods, fields or wet ground; loose stones lie below.
 fn outcrop(g: &Ground, pick: f32) -> Option<Formation> {
     use LandClass as L;
@@ -440,8 +440,8 @@ struct Cut {
     salt: u64,
 }
 
-/// [r43-land] A rock round the y axis: `profile` is (radius, height) from the
-/// bottom up, `sides` round; its surface swelled and dipped, split along flat
+/// [r43-land] A rock around the y axis: `profile` is (radius, height) from the
+/// bottom up, `sides` around; its surface swelled and dipped, split along flat
 /// joints, shaded face by face, dark and earthy at its foot, streaked, in its
 /// `tone`. (It was a smooth lathe-turned dome in one flat color.)
 fn stone(profile: &[(f32, f32)], sides: usize, cut: &Cut, tone: [f32; 3]) -> MeshData {
